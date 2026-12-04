@@ -29,6 +29,11 @@ jobs:
           cache-dependency-path: shared/package-lock.json
       - run: npm ci
       - run: npm test
+      - name: Navigation regression cases
+        working-directory: .
+        run: |
+          node tools/qa/navigation-acceptance-catalog.mjs
+          node --test tools/qa/tests/*.test.mjs
 
   server-gradle:
     name: Server (${{ matrix.backend }}) tests and coverage
