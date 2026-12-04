@@ -13,10 +13,18 @@ import org.springframework.context.annotation.Configuration;
 @Configuration
 public class ClassicBackendConfig {
 
-    @Bean
     public OnlineSpeechProvider onlineSpeechProvider(AsrProvider asr, LlmProvider llm,
                                                      NavigationDialog navigationDialog,
-                                                     TravelGuideProvider travelGuide) {
-        return new ClassicOnlineSpeechProvider(asr, llm, navigationDialog, travelGuide);
+                                                     TravelGuideProvider travelGuide,
+                                                     com.autovoice.server.contracts.LocationContextEnricher locationEnricher) {
+        return new ClassicOnlineSpeechProvider(asr, llm, navigationDialog, travelGuide, locationEnricher);
     }
+    @Bean
+    public OnlineSpeechProvider onlineSpeechProvider(AsrProvider asr, LlmProvider llm,
+            NavigationDialog navigationDialog, TravelGuideProvider travelGuide,
+            com.autovoice.server.contracts.LocationContextEnricher locationEnricher,
+            com.autovoice.server.contracts.BusinessDialogue businessDialogue) {
+        return new ClassicOnlineSpeechProvider(asr,llm,navigationDialog,travelGuide,locationEnricher,businessDialogue);
+    }
+
 }

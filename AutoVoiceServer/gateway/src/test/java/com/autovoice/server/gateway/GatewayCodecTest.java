@@ -21,6 +21,26 @@ class GatewayCodecTest {
 
     private static final ObjectMapper MAPPER = new ObjectMapper();
 
+    @Test void requestLocationSurvivesAudioAndTextCodecRoundTrip() {
+        Map<String, Object> location = Map.of("version", 1, "latitude", 39.9, "longitude", 116.4,
+                "coordinateSystem", "WGS84", "capturedAtEpochMs", 1_800_000_000_000L,
+                "ageMs", 1000, "accuracyMeters", 25, "source", "cached");
+        for (String type : new String[]{"audio_start", "text_request"}) {
+            Map<String, Object> payload = new LinkedHashMap<>();
+            payload.put("sessionId", "s");
+            payload.put("locationContext", location);
+            if ("audio_start".equals(type)) {
+                payload.putAll(Map.of("sampleRate", 16000, "channels", 1, "encoding", "pcm_s16le"));
+            } else {
+                payload.putAll(Map.of("requestId", "r", "utteranceId", "u", "segmentId", "seg",
+                        "text", "找博物馆", "language", "zh-CN", "inputSource", "text", "contextVersion", 1,
+                        "context", Map.of()));
+            }
+            var decoded = GatewayCodec.decode(GatewayCodec.encode(type, payload));
+            assertEquals(location, ((Map<?, ?>) decoded.get("payload")).get("locationContext"), type);
+        }
+    }
+
     // ---------- decode：合法消息 ----------
 
     @Test

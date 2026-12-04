@@ -25,6 +25,7 @@ dependencies {
     implementation(project(":gateway"))
     implementation(project(":offline-command"))
     implementation(project(":navigation-domain"))
+    implementation(project(":business-dialogue"))
     implementation(project(":telemetry"))
     implementation(project(":skill-mcp"))
     implementation(project(":llm"))

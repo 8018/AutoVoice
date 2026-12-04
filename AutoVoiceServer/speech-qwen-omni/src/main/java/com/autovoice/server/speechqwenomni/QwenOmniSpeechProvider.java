@@ -245,6 +245,8 @@ public final class QwenOmniSpeechProvider implements OnlineSpeechProvider, AutoC
                 + navigationDialogPolicy(requestToolSnapshot)
                 + locationPolicy(context, requestToolSnapshot));
 
+        com.autovoice.server.contracts.RequestMemory.appendMessages(context, (role, text) ->
+                messages.addObject().put("role", role).put("content", text));
         ObjectNode user = messages.addObject();
         user.put("role", "user");
         ArrayNode content = user.putArray("content");
@@ -310,15 +312,22 @@ public final class QwenOmniSpeechProvider implements OnlineSpeechProvider, AutoC
                     @Override
                     public Optional<OnlineSpeechResult> terminal(
                             StreamResult message, List<AgentToolCall> calls) {
-                        // Omni must make one final no-tools call to synthesize the spoken confirmation.
+                        // Validate terminal tools before deciding how the client receives the action.
                         return Optional.empty();
                     }
 
                     @Override
                     public Optional<OnlineSpeechResult> terminalAfterTools(
                             StreamResult message, List<AgentToolResult> results) {
-                        return NavigationCandidateReplies.from(results)
+                        Optional<OnlineSpeechResult> navigationReply = NavigationCandidateReplies.from(results)
                                 .map(reply -> new OnlineSpeechResult(reply, ""));
+                        if (navigationReply.isPresent()) return navigationReply;
+                        Intent intent = terminalIntent.get();
+                        if (intent != null && "navigation".equals(intent.domain())) {
+                            // The device speaks only once it knows whether the map accepted the handoff.
+                            return Optional.of(new OnlineSpeechResult(Reply.ofAction(intent, "请查看地图"), ""));
+                        }
+                        return Optional.empty();
                     }
 
                     @Override
@@ -381,11 +390,10 @@ public final class QwenOmniSpeechProvider implements OnlineSpeechProvider, AutoC
     }
 
     private static String locationPolicy(SessionContext context, List<FunctionTool> enabledTools) {
-        Object lat = context == null ? null : context.attrs().get("latitude");
-        Object lon = context == null ? null : context.attrs().get("longitude");
-        if (!(lat instanceof Number) || !(lon instanceof Number)) return "";
-        String location = "\n车辆坐标(lon,lat)=" + ((Number) lon).doubleValue() + ","
-                + ((Number) lat).doubleValue() + ". ";
+        String policy = com.autovoice.server.contracts.RequestLocation.planningPolicy(context);
+        String point = com.autovoice.server.contracts.RequestLocation.nearbyLocation(context);
+        if (point == null) return policy;
+        String location = policy + "\n车辆坐标(lon,lat,GCJ02)=" + point + ". ";
         return enabledTools.stream().anyMatch(t -> "resolve_navigation".equals(t.name()))
                 ? location + "Pass it as resolve_navigation.location; prefer nearby candidates. Preserve stop order."
                 : location + "Prefer nearby candidates and preserve stop order.";
@@ -394,10 +402,16 @@ public final class QwenOmniSpeechProvider implements OnlineSpeechProvider, AutoC
     private static String navigationDialogPolicy(List<FunctionTool> enabledTools) {
         return enabledTools.stream().anyMatch(t -> "resolve_navigation".equals(t.name()))
                 ? "\nFor a single destination, call resolve_navigation first to show candidates. "
-                    + "Do not choose one or call navigate in that turn; navigation starts only after "
-                    + "the user's next-turn ordinal or place-name selection. For multiple destinations, "
-                    + "send every stop in spoken order in one resolve_navigation call; the system selects "
-                    + "one best match per stop and opens route preview without starting guidance."
+                    + "Wait for the user's next-turn ordinal or place-name selection before handing off. "
+                    + "For multiple destinations, send every stop in spoken order in one resolve_navigation call. "
+                    + "Use 家 or 公司 for the user's saved home or workplace. Never omit a stop or choose "
+                    + "one of several matches. The device shows a draft and waits for confirmation before opening the map."
+                    + "Put explicit brand, category, feature or alias, and open-now requirements in per-stop constraints. "
+                    + "Use chargingPlan for compatible charging along a route, minimum arrival battery, or charging with a rest stop. "
+                    + "Report unknown conditions and missing planning inputs as returned by the tool."
+                    + "For route preview, route comparison, travel time, distance, or a stated routing preference, "
+                    + "call resolve_navigation with routePreviewPreference, using DEFAULT for an unspecified preference. "
+                    + "Wait for the user to choose the destination and never call navigate for these requests."
                 : "";
     }
 

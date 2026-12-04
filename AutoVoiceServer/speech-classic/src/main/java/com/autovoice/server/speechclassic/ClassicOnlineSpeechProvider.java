@@ -28,7 +28,9 @@ public final class ClassicOnlineSpeechProvider implements OnlineSpeechProvider, 
     private final AsrProvider asr;
     private final LlmProvider llm;
     private final NavigationDialog navigationDialog;
+    private final com.autovoice.server.contracts.BusinessDialogue businessDialogue;
     private final TravelGuideProvider travelGuide;
+    private final com.autovoice.server.contracts.LocationContextEnricher locationEnricher;
 
     public ClassicOnlineSpeechProvider(AsrProvider asr, LlmProvider llm) {
         this(asr, llm, NavigationDialog.NONE);
@@ -41,10 +43,25 @@ public final class ClassicOnlineSpeechProvider implements OnlineSpeechProvider, 
 
     public ClassicOnlineSpeechProvider(AsrProvider asr, LlmProvider llm,
                                        NavigationDialog navigationDialog, TravelGuideProvider travelGuide) {
+        this(asr, llm, navigationDialog, travelGuide, com.autovoice.server.contracts.LocationContextEnricher.NONE);
+    }
+
+    public ClassicOnlineSpeechProvider(AsrProvider asr, LlmProvider llm,
+            NavigationDialog navigationDialog, TravelGuideProvider travelGuide,
+            com.autovoice.server.contracts.LocationContextEnricher locationEnricher) {
+        this(asr, llm, navigationDialog, travelGuide, locationEnricher, com.autovoice.server.contracts.BusinessDialogue.NONE);
+    }
+
+    public ClassicOnlineSpeechProvider(AsrProvider asr, LlmProvider llm,
+            NavigationDialog navigationDialog, TravelGuideProvider travelGuide,
+            com.autovoice.server.contracts.LocationContextEnricher locationEnricher,
+            com.autovoice.server.contracts.BusinessDialogue businessDialogue) {
+        this.businessDialogue = Objects.requireNonNull(businessDialogue, "businessDialogue");
         this.asr = Objects.requireNonNull(asr, "asr");
         this.llm = Objects.requireNonNull(llm, "llm");
         this.navigationDialog = Objects.requireNonNull(navigationDialog, "navigationDialog");
         this.travelGuide = Objects.requireNonNull(travelGuide, "travelGuide");
+        this.locationEnricher = Objects.requireNonNull(locationEnricher, "locationEnricher");
     }
 
     @Override
@@ -116,12 +133,18 @@ public final class ClassicOnlineSpeechProvider implements OnlineSpeechProvider, 
 
     private CompletableFuture<OnlineSpeechResult> completeFromText(
             String text, SessionContext context, String utteranceId, String asrText, OnlineAudioSink sink) {
+        return locationEnricher.then(context,
+                enriched -> completeEnriched(text, enriched, utteranceId, asrText, sink));
+    }
+
+    private CompletableFuture<OnlineSpeechResult> completeEnriched(
+            String text, SessionContext context, String utteranceId, String asrText, OnlineAudioSink sink) {
         CompletableFuture<com.autovoice.server.contracts.Reply> source = DialogueControlNlu
                 .understand(text)
                 .map(intent -> CompletableFuture.completedFuture(
                         Reply.ofAction(intent, "好的，已退出当前对话")))
-                .orElseGet(() -> navigationDialog.complete(
-                        context, text, () -> llm.chat(text, context, utteranceId)));
+                .orElseGet(() -> businessDialogue.complete(context, text, (fixed, input) ->
+                        navigationDialog.complete(fixed, input, () -> llm.chat(input, fixed, utteranceId))));
         CompletableFuture<OnlineSpeechResult> out = new CompletableFuture<>() {
             @Override
             public boolean cancel(boolean mayInterruptIfRunning) {

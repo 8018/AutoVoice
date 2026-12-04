@@ -59,6 +59,8 @@ public final class HybridBusinessChatSpeechProvider
     private final OnlineSpeechProvider chatSpeech;
     private final QwenOmniRealtimeChatProvider realtimeChat;
     private final NavigationDialog navigationDialog;
+    private final com.autovoice.server.contracts.BusinessDialogue businessDialogue;
+    private final com.autovoice.server.contracts.LocationContextEnricher locationEnricher;
     private final com.autovoice.server.contracts.TravelGuideProvider travelGuide;
     /** Active chat domains, ordered by admission sequence for deterministic bounded eviction. */
     private final ConcurrentHashMap<String, Long> chatSessions = new ConcurrentHashMap<>();
@@ -87,12 +89,32 @@ public final class HybridBusinessChatSpeechProvider
                                             NavigationDialog navigationDialog,
                                             QwenOmniRealtimeChatProvider realtimeChat,
                                             com.autovoice.server.contracts.TravelGuideProvider travelGuide) {
+        this(asr, businessLlm, chatSpeech, navigationDialog, realtimeChat, travelGuide,
+                com.autovoice.server.contracts.LocationContextEnricher.NONE);
+    }
+
+    public HybridBusinessChatSpeechProvider(AsrProvider asr, LlmProvider businessLlm,
+            OnlineSpeechProvider chatSpeech, NavigationDialog navigationDialog,
+            QwenOmniRealtimeChatProvider realtimeChat,
+            com.autovoice.server.contracts.TravelGuideProvider travelGuide,
+            com.autovoice.server.contracts.LocationContextEnricher locationEnricher) {
+        this(asr, businessLlm, chatSpeech, navigationDialog, realtimeChat, travelGuide, locationEnricher, com.autovoice.server.contracts.BusinessDialogue.NONE);
+    }
+
+    public HybridBusinessChatSpeechProvider(AsrProvider asr, LlmProvider businessLlm,
+            OnlineSpeechProvider chatSpeech, NavigationDialog navigationDialog,
+            QwenOmniRealtimeChatProvider realtimeChat,
+            com.autovoice.server.contracts.TravelGuideProvider travelGuide,
+            com.autovoice.server.contracts.LocationContextEnricher locationEnricher,
+            com.autovoice.server.contracts.BusinessDialogue businessDialogue) {
+        this.businessDialogue = java.util.Objects.requireNonNull(businessDialogue, "businessDialogue");
         this.asr = asr;
         this.businessLlm = businessLlm;
         this.chatSpeech = chatSpeech;
         this.navigationDialog = navigationDialog;
         this.realtimeChat = realtimeChat;
         this.travelGuide = travelGuide;
+        this.locationEnricher = locationEnricher;
     }
 
     @Override
@@ -253,8 +275,14 @@ public final class HybridBusinessChatSpeechProvider
             return CompletableFuture.completedFuture(new OnlineSpeechResult(
                     Reply.ofAction(enterChatIntent(), ENTER_CHAT_REPLY), asrText));
         }
-        CompletableFuture<Reply> source = navigationDialog.complete(context, transcript,
-                () -> businessLlm.chat(transcript, context, utteranceId));
+        return locationEnricher.then(context,
+                enriched -> completeBusiness(enriched, utteranceId, transcript, asrText, sink));
+    }
+
+    private CompletableFuture<OnlineSpeechResult> completeBusiness(SessionContext context,
+            String utteranceId, String transcript, String asrText, OnlineAudioSink sink) {
+        CompletableFuture<Reply> source = businessDialogue.complete(context, transcript, (fixed, input) ->
+                navigationDialog.complete(fixed, input, () -> businessLlm.chat(input, fixed, utteranceId)));
         CompletableFuture<OnlineSpeechResult> out = new CompletableFuture<>() {
             @Override public boolean cancel(boolean mayInterruptIfRunning) {
                 source.cancel(mayInterruptIfRunning);
@@ -270,6 +298,13 @@ public final class HybridBusinessChatSpeechProvider
     }
 
     private CompletableFuture<OnlineSpeechResult> processChat(
+            byte[] pcm16k, SessionContext context, String utteranceId,
+            OnlineAudioSink audioSink, Intent forcedIntent) {
+        return locationEnricher.then(context,
+                enriched -> processEnrichedChat(pcm16k, enriched, utteranceId, audioSink, forcedIntent));
+    }
+
+    private CompletableFuture<OnlineSpeechResult> processEnrichedChat(
             byte[] pcm16k, SessionContext context, String utteranceId,
             OnlineAudioSink audioSink, Intent forcedIntent) {
         OnlineAudioSink controlled = controlSink(audioSink, forcedIntent, context);

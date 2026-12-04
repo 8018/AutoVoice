@@ -26,6 +26,41 @@ class DeepSeekLlmLoopTest {
 
     static final ObjectMapper MAPPER = new ObjectMapper();
 
+    @Test void cachedCityIsBoundEvenWhenModelOmitsCityAndInventsFreshLocation() throws Exception {
+        try (MockWebServer server = new MockWebServer()) {
+            var body = MAPPER.createObjectNode();
+            body.putArray("choices").addObject().putObject("message").putArray("tool_calls")
+                    .addObject().put("id", "cached-city").put("type", "function").putObject("function")
+                    .put("name", "resolve_navigation")
+                    .put("arguments", "{\"destinations\":[\"博物馆\"],\"location\":\"1,1\"}");
+            server.enqueue(new MockResponse().setHeader("Content-Type", "application/json").setBody(body.toString()));
+            long now = System.currentTimeMillis();
+            var location = com.autovoice.server.contracts.RequestLocation.parse(java.util.Map.of("version", 1,
+                    "latitude", 31.23, "longitude", 121.47, "coordinateSystem", "GCJ02",
+                    "capturedAtEpochMs", now - 180_000, "ageMs", 180_000,
+                    "accuracyMeters", 25, "source", "cached"), now).enriched(31.23, 121.47, "上海市");
+            ToolProvider tools = () -> List.of(new FunctionTool("resolve_navigation", "导航", "{\"type\":\"object\"}",
+                    com.autovoice.server.contracts.ToolExecutionTraits.INDEPENDENT_QUERY));
+            try (var provider = new DeepSeekLlmProvider(new OkHttpClient(), "test-key", server.url("/chat").toString(),
+                    NoopTelemetryRecorder.INSTANCE, tools, 5_000, (name, args) -> {
+                        try {
+                            var bound = MAPPER.readTree(args);
+                            assertFalse(bound.has("location"));
+                            assertFalse(bound.has("city"), "reference must remain lower priority than explicit destination city");
+                            assertEquals("上海市", bound.path("locationReferenceCity").asText());
+                        } catch (java.io.IOException error) { throw new AssertionError(error); }
+                        return "{\"destinations\":[{\"query\":\"博物馆\",\"candidates\":[{\"poiname\":\"上海博物馆\","
+                                + "\"lat\":31.228,\"lon\":121.475}]}]}";
+                    }, null)) {
+                var context = com.autovoice.server.contracts.RequestLocation.attach(new SessionContext("s", "zh", java.util.Map.of()), location);
+                Reply reply = provider.chat("找博物馆", context).get(5, TimeUnit.SECONDS);
+                assertEquals("choose_destination", reply.intent().intent());
+                assertTrue(reply.speakText().contains("上海博物馆"));
+                assertEquals(1, server.getRequestCount());
+            }
+        }
+    }
+
     @Test
     void navigationCannotBypassResolutionAndUsesDeviceCoordinates() throws Exception {
         try (MockWebServer server = new MockWebServer()) {

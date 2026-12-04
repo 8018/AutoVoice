@@ -1,7 +1,7 @@
 package com.autovoice.server.contracts;
 
 /**
- * 回复，sealed 风格（非层级，单类 + kind 字段），与网关协议 reply 消息的三种形态对应。
+ * 回复，单类 + kind 字段；类型化 dialogue 与旧 text/audio/action 互斥。
  *
  * <p>访问器语义（供网关消费）：</p>
  * <ul>
@@ -20,8 +20,14 @@ public final class Reply {
     private final String mime;
     private final byte[] data;
     private final Intent intent;
+    private final DialogueProposal dialogue;
 
     private Reply(String kind, String text, String speakText, String mime, byte[] data, Intent intent) {
+        this(kind, text, speakText, mime, data, intent, null);
+    }
+
+    private Reply(String kind, String text, String speakText, String mime, byte[] data, Intent intent, DialogueProposal dialogue) {
+        this.dialogue = dialogue;
         this.kind = kind;
         this.text = text;
         this.speakText = speakText;
@@ -29,6 +35,12 @@ public final class Reply {
         this.data = data;
         this.intent = intent;
     }
+
+    public static Reply ofDialogue(DialogueProposal dialogue) {
+        return new Reply("dialogue", null, null, null, null, null, java.util.Objects.requireNonNull(dialogue));
+    }
+
+    public DialogueProposal dialogue() { return dialogue; }
 
     public static Reply ofText(String text) {
         // speakText 与 text 一致，匹配 fixture 中 text 形态含 speakText 的惯例
@@ -48,7 +60,7 @@ public final class Reply {
         return new Reply("action", null, speakText, null, null, intent);
     }
 
-    /** "text" / "audio" / "action" 三值之一。 */
+    /** "text" / "audio" / "action" / "dialogue"。 */
     public String kind() {
         return kind;
     }

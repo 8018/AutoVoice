@@ -1,0 +1,776 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://autovoice/shared/business-dialogue.schema.json",
+  "title": "Business dialogue v1 with negotiated ordered-trip extension v1",
+  "$ref": "#/$defs/proposal",
+  "$defs": {
+    "identity": {
+      "type": "string",
+      "pattern": "^[A-Za-z0-9_-]{1,128}$"
+    },
+    "context": {
+      "type": "object",
+      "additionalProperties": false,
+      "properties": {
+        "businessTaskId": {
+          "type": "string",
+          "pattern": "^[A-Za-z0-9_-]{1,128}$"
+        },
+        "businessRevision": {
+          "type": "integer",
+          "minimum": 0,
+          "maximum": 9007199254740991
+        },
+        "expectationId": {
+          "type": "string",
+          "pattern": "^[A-Za-z0-9_-]{1,128}$"
+        }
+      },
+      "required": [
+        "businessTaskId",
+        "businessRevision",
+        "expectationId"
+      ]
+    },
+    "destination": {
+      "type": "object",
+      "additionalProperties": false,
+      "properties": {
+        "label": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 512,
+          "pattern": "\\S"
+        },
+        "latitude": {
+          "type": "number",
+          "minimum": -90,
+          "maximum": 90
+        },
+        "longitude": {
+          "type": "number",
+          "minimum": -180,
+          "maximum": 180
+        },
+        "coordinateSystem": {
+          "enum": [
+            "WGS84",
+            "GCJ02"
+          ]
+        }
+      },
+      "required": [
+        "label",
+        "latitude",
+        "longitude",
+        "coordinateSystem"
+      ]
+    },
+    "command": {
+      "oneOf": [
+        {
+          "$ref": "#/$defs/singleDestinationCommand"
+        },
+        {
+          "$ref": "#/$defs/orderedTripCommand"
+        }
+      ]
+    },
+    "candidate": {
+      "type": "object",
+      "additionalProperties": false,
+      "properties": {
+        "candidateId": {
+          "type": "string",
+          "pattern": "^[A-Za-z0-9_-]{1,128}$"
+        },
+        "label": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 512,
+          "pattern": "\\S"
+        },
+        "command": {
+          "$ref": "#/$defs/command"
+        }
+      },
+      "required": [
+        "candidateId",
+        "label"
+      ]
+    },
+    "directive": {
+      "oneOf": [
+        {
+          "type": "object",
+          "additionalProperties": false,
+          "properties": {
+            "type": {
+              "const": "ASK_INFO"
+            },
+            "prompt": {
+              "type": "string",
+              "minLength": 1,
+              "maxLength": 2048,
+              "pattern": "\\S"
+            },
+            "completion": {
+              "enum": [
+                "RETURN_TO_CLOUD"
+              ]
+            },
+            "slot": {
+              "type": "string",
+              "pattern": "^[A-Za-z0-9_-]{1,128}$"
+            },
+            "answerType": {
+              "enum": [
+                "PLACE",
+                "CITY",
+                "DATE",
+                "TEXT"
+              ]
+            }
+          },
+          "required": [
+            "type",
+            "prompt",
+            "completion",
+            "slot",
+            "answerType"
+          ]
+        },
+        {
+          "type": "object",
+          "additionalProperties": false,
+          "properties": {
+            "type": {
+              "const": "SELECT"
+            },
+            "prompt": {
+              "type": "string",
+              "minLength": 1,
+              "maxLength": 2048,
+              "pattern": "\\S"
+            },
+            "completion": {
+              "enum": [
+                "RETURN_TO_CLOUD",
+                "LOCAL_EXECUTE"
+              ]
+            },
+            "candidateSetId": {
+              "type": "string",
+              "pattern": "^[A-Za-z0-9_-]{1,128}$"
+            },
+            "candidates": {
+              "type": "array",
+              "minItems": 1,
+              "maxItems": 20,
+              "items": {
+                "$ref": "#/$defs/candidate"
+              }
+            }
+          },
+          "required": [
+            "type",
+            "prompt",
+            "completion",
+            "candidateSetId",
+            "candidates"
+          ],
+          "allOf": [
+            {
+              "if": {
+                "properties": {
+                  "completion": {
+                    "const": "LOCAL_EXECUTE"
+                  }
+                }
+              },
+              "then": {
+                "properties": {
+                  "candidates": {
+                    "items": {
+                      "required": [
+                        "command"
+                      ]
+                    }
+                  }
+                }
+              }
+            }
+          ]
+        },
+        {
+          "type": "object",
+          "additionalProperties": false,
+          "properties": {
+            "type": {
+              "const": "CONFIRM"
+            },
+            "prompt": {
+              "type": "string",
+              "minLength": 1,
+              "maxLength": 2048,
+              "pattern": "\\S"
+            },
+            "completion": {
+              "enum": [
+                "RETURN_TO_CLOUD",
+                "LOCAL_EXECUTE"
+              ]
+            },
+            "objectId": {
+              "type": "string",
+              "pattern": "^[A-Za-z0-9_-]{1,128}$"
+            },
+            "command": {
+              "$ref": "#/$defs/command"
+            }
+          },
+          "required": [
+            "type",
+            "prompt",
+            "completion",
+            "objectId"
+          ],
+          "allOf": [
+            {
+              "if": {
+                "properties": {
+                  "completion": {
+                    "const": "LOCAL_EXECUTE"
+                  }
+                }
+              },
+              "then": {
+                "required": [
+                  "command"
+                ]
+              }
+            }
+          ]
+        },
+        {
+          "type": "object",
+          "additionalProperties": false,
+          "properties": {
+            "type": {
+              "const": "EXECUTE"
+            },
+            "prompt": {
+              "type": "string",
+              "minLength": 1,
+              "maxLength": 2048,
+              "pattern": "\\S"
+            },
+            "completion": {
+              "enum": [
+                "LOCAL_EXECUTE"
+              ]
+            },
+            "command": {
+              "$ref": "#/$defs/command"
+            }
+          },
+          "required": [
+            "type",
+            "prompt",
+            "completion",
+            "command"
+          ]
+        },
+        {
+          "type": "object",
+          "additionalProperties": false,
+          "properties": {
+            "type": {
+              "const": "RESULT"
+            },
+            "prompt": {
+              "type": "string",
+              "minLength": 1,
+              "maxLength": 2048,
+              "pattern": "\\S"
+            },
+            "completion": {
+              "enum": [
+                "NONE"
+              ]
+            }
+          },
+          "required": [
+            "type",
+            "prompt",
+            "completion"
+          ]
+        },
+        {
+          "type": "object",
+          "additionalProperties": false,
+          "properties": {
+            "type": {
+              "const": "ERROR"
+            },
+            "prompt": {
+              "type": "string",
+              "minLength": 1,
+              "maxLength": 2048,
+              "pattern": "\\S"
+            },
+            "completion": {
+              "enum": [
+                "NONE"
+              ]
+            },
+            "code": {
+              "type": "string",
+              "pattern": "^[A-Za-z0-9_-]{1,128}$"
+            }
+          },
+          "required": [
+            "type",
+            "prompt",
+            "completion",
+            "code"
+          ]
+        }
+      ]
+    },
+    "proposal": {
+      "type": "object",
+      "additionalProperties": false,
+      "properties": {
+        "businessTaskId": {
+          "type": "string",
+          "pattern": "^[A-Za-z0-9_-]{1,128}$"
+        },
+        "baseRevision": {
+          "type": "integer",
+          "minimum": 0,
+          "maximum": 9007199254740991
+        },
+        "nextRevision": {
+          "type": "integer",
+          "minimum": 1,
+          "maximum": 9007199254740991
+        },
+        "proposalId": {
+          "type": "string",
+          "pattern": "^[A-Za-z0-9_-]{1,128}$"
+        },
+        "expectationId": {
+          "type": "string",
+          "pattern": "^[A-Za-z0-9_-]{1,128}$"
+        },
+        "domain": {
+          "type": "string",
+          "pattern": "^[A-Za-z0-9_-]{1,128}$"
+        },
+        "expiresAtMs": {
+          "type": "integer",
+          "minimum": 1,
+          "maximum": 9007199254740991
+        },
+        "directive": {
+          "$ref": "#/$defs/directive"
+        }
+      },
+      "required": [
+        "businessTaskId",
+        "baseRevision",
+        "nextRevision",
+        "proposalId",
+        "domain",
+        "expiresAtMs",
+        "directive"
+      ],
+      "allOf": [
+        {
+          "if": {
+            "properties": {
+              "directive": {
+                "properties": {
+                  "type": {
+                    "enum": [
+                      "ASK_INFO",
+                      "SELECT",
+                      "CONFIRM"
+                    ]
+                  }
+                }
+              }
+            }
+          },
+          "then": {
+            "required": [
+              "expectationId"
+            ]
+          }
+        }
+      ],
+      "description": "Runtime additionally enforces nextRevision=baseRevision+1, unique candidateId/LOCAL_EXECUTE commandId and serialized UTF-8 size <=65536 bytes."
+    },
+    "event": {
+      "oneOf": [
+        {
+          "type": "object",
+          "additionalProperties": false,
+          "properties": {
+            "sessionId": {
+              "type": "string",
+              "pattern": "^[A-Za-z0-9_-]{1,128}$"
+            },
+            "eventId": {
+              "type": "string",
+              "pattern": "^[A-Za-z0-9_-]{1,128}$"
+            },
+            "businessTaskId": {
+              "type": "string",
+              "pattern": "^[A-Za-z0-9_-]{1,128}$"
+            },
+            "baseRevision": {
+              "type": "integer",
+              "minimum": 0,
+              "maximum": 9007199254740991
+            },
+            "event": {
+              "const": "ADOPT_PROPOSAL"
+            },
+            "proposalId": {
+              "type": "string",
+              "pattern": "^[A-Za-z0-9_-]{1,128}$"
+            }
+          },
+          "required": [
+            "sessionId",
+            "eventId",
+            "businessTaskId",
+            "baseRevision",
+            "event",
+            "proposalId"
+          ]
+        },
+        {
+          "type": "object",
+          "additionalProperties": false,
+          "properties": {
+            "sessionId": {
+              "type": "string",
+              "pattern": "^[A-Za-z0-9_-]{1,128}$"
+            },
+            "eventId": {
+              "type": "string",
+              "pattern": "^[A-Za-z0-9_-]{1,128}$"
+            },
+            "businessTaskId": {
+              "type": "string",
+              "pattern": "^[A-Za-z0-9_-]{1,128}$"
+            },
+            "baseRevision": {
+              "type": "integer",
+              "minimum": 0,
+              "maximum": 9007199254740991
+            },
+            "event": {
+              "const": "SELECT"
+            },
+            "expectationId": {
+              "type": "string",
+              "pattern": "^[A-Za-z0-9_-]{1,128}$"
+            },
+            "candidateSetId": {
+              "type": "string",
+              "pattern": "^[A-Za-z0-9_-]{1,128}$"
+            },
+            "candidateId": {
+              "type": "string",
+              "pattern": "^[A-Za-z0-9_-]{1,128}$"
+            }
+          },
+          "required": [
+            "sessionId",
+            "eventId",
+            "businessTaskId",
+            "baseRevision",
+            "event",
+            "expectationId",
+            "candidateSetId",
+            "candidateId"
+          ]
+        },
+        {
+          "type": "object",
+          "additionalProperties": false,
+          "properties": {
+            "sessionId": {
+              "type": "string",
+              "pattern": "^[A-Za-z0-9_-]{1,128}$"
+            },
+            "eventId": {
+              "type": "string",
+              "pattern": "^[A-Za-z0-9_-]{1,128}$"
+            },
+            "businessTaskId": {
+              "type": "string",
+              "pattern": "^[A-Za-z0-9_-]{1,128}$"
+            },
+            "baseRevision": {
+              "type": "integer",
+              "minimum": 0,
+              "maximum": 9007199254740991
+            },
+            "event": {
+              "const": "CONFIRM"
+            },
+            "expectationId": {
+              "type": "string",
+              "pattern": "^[A-Za-z0-9_-]{1,128}$"
+            },
+            "objectId": {
+              "type": "string",
+              "pattern": "^[A-Za-z0-9_-]{1,128}$"
+            }
+          },
+          "required": [
+            "sessionId",
+            "eventId",
+            "businessTaskId",
+            "baseRevision",
+            "event",
+            "expectationId",
+            "objectId"
+          ]
+        },
+        {
+          "type": "object",
+          "additionalProperties": false,
+          "properties": {
+            "sessionId": {
+              "type": "string",
+              "pattern": "^[A-Za-z0-9_-]{1,128}$"
+            },
+            "eventId": {
+              "type": "string",
+              "pattern": "^[A-Za-z0-9_-]{1,128}$"
+            },
+            "businessTaskId": {
+              "type": "string",
+              "pattern": "^[A-Za-z0-9_-]{1,128}$"
+            },
+            "baseRevision": {
+              "type": "integer",
+              "minimum": 0,
+              "maximum": 9007199254740991
+            },
+            "event": {
+              "const": "REJECT"
+            },
+            "expectationId": {
+              "type": "string",
+              "pattern": "^[A-Za-z0-9_-]{1,128}$"
+            },
+            "objectId": {
+              "type": "string",
+              "pattern": "^[A-Za-z0-9_-]{1,128}$"
+            }
+          },
+          "required": [
+            "sessionId",
+            "eventId",
+            "businessTaskId",
+            "baseRevision",
+            "event",
+            "expectationId",
+            "objectId"
+          ]
+        },
+        {
+          "type": "object",
+          "additionalProperties": false,
+          "properties": {
+            "sessionId": {
+              "type": "string",
+              "pattern": "^[A-Za-z0-9_-]{1,128}$"
+            },
+            "eventId": {
+              "type": "string",
+              "pattern": "^[A-Za-z0-9_-]{1,128}$"
+            },
+            "businessTaskId": {
+              "type": "string",
+              "pattern": "^[A-Za-z0-9_-]{1,128}$"
+            },
+            "baseRevision": {
+              "type": "integer",
+              "minimum": 0,
+              "maximum": 9007199254740991
+            },
+            "event": {
+              "const": "CLOSE"
+            },
+            "reason": {
+              "type": "string",
+              "pattern": "^[A-Za-z0-9_-]{1,128}$"
+            }
+          },
+          "required": [
+            "sessionId",
+            "eventId",
+            "businessTaskId",
+            "baseRevision",
+            "event",
+            "reason"
+          ]
+        },
+        {
+          "type": "object",
+          "additionalProperties": false,
+          "properties": {
+            "sessionId": {
+              "type": "string",
+              "pattern": "^[A-Za-z0-9_-]{1,128}$"
+            },
+            "eventId": {
+              "type": "string",
+              "pattern": "^[A-Za-z0-9_-]{1,128}$"
+            },
+            "businessTaskId": {
+              "type": "string",
+              "pattern": "^[A-Za-z0-9_-]{1,128}$"
+            },
+            "baseRevision": {
+              "type": "integer",
+              "minimum": 0,
+              "maximum": 9007199254740991
+            },
+            "event": {
+              "const": "EXECUTION_RESULT"
+            },
+            "proposalId": {
+              "type": "string",
+              "pattern": "^[A-Za-z0-9_-]{1,128}$"
+            },
+            "commandId": {
+              "type": "string",
+              "pattern": "^[A-Za-z0-9_-]{1,128}$"
+            },
+            "result": {
+              "enum": [
+                "HANDOFF_ACCEPTED",
+                "STARTED",
+                "FAILED",
+                "UNKNOWN"
+              ]
+            }
+          },
+          "required": [
+            "sessionId",
+            "eventId",
+            "businessTaskId",
+            "baseRevision",
+            "event",
+            "proposalId",
+            "commandId",
+            "result"
+          ]
+        }
+      ]
+    },
+    "receipt": {
+      "type": "object",
+      "additionalProperties": false,
+      "properties": {
+        "inReplyToEventId": {
+          "type": "string",
+          "pattern": "^[A-Za-z0-9_-]{1,128}$"
+        },
+        "businessTaskId": {
+          "type": "string",
+          "pattern": "^[A-Za-z0-9_-]{1,128}$"
+        },
+        "status": {
+          "enum": [
+            "ACCEPTED",
+            "DUPLICATE",
+            "STALE_REVISION",
+            "EVENT_CONFLICT",
+            "CONTEXT_MISSING",
+            "TASK_CLOSED",
+            "EXPIRED",
+            "BUSY",
+            "INVALID_REQUEST",
+            "UNSUPPORTED_CAPABILITY"
+          ]
+        },
+        "proposalId": {
+          "type": "string",
+          "pattern": "^[A-Za-z0-9_-]{1,128}$"
+        },
+        "committedRevision": {
+          "type": "integer",
+          "minimum": 0,
+          "maximum": 9007199254740991
+        }
+      },
+      "required": [
+        "inReplyToEventId",
+        "businessTaskId",
+        "status"
+      ]
+    },
+    "singleDestinationCommand": {
+      "type": "object",
+      "additionalProperties": false,
+      "properties": {
+        "commandId": {
+          "type": "string",
+          "pattern": "^[A-Za-z0-9_-]{1,128}$"
+        },
+        "type": {
+          "const": "NAVIGATE"
+        },
+        "destination": {
+          "$ref": "#/$defs/destination"
+        }
+      },
+      "required": [
+        "commandId",
+        "type",
+        "destination"
+      ]
+    },
+    "orderedTripCommand": {
+      "type": "object",
+      "additionalProperties": false,
+      "properties": {
+        "commandId": {
+          "type": "string",
+          "pattern": "^[A-Za-z0-9_-]{1,128}$"
+        },
+        "type": {
+          "const": "NAVIGATE_TRIP"
+        },
+        "destination": {
+          "$ref": "#/$defs/destination"
+        },
+        "waypoints": {
+          "type": "array",
+          "minItems": 1,
+          "maxItems": 4,
+          "items": {
+            "$ref": "#/$defs/destination"
+          },
+          "uniqueItems": true
+        }
+      },
+      "required": [
+        "commandId",
+        "type",
+        "destination",
+        "waypoints"
+      ]
+    }
+  }
+}

@@ -1,0 +1,42 @@
+package com.autovoice.server.contracts;
+
+import java.util.concurrent.CompletableFuture;
+import java.util.concurrent.atomic.AtomicReference;
+import java.util.function.Function;
+
+/** Async, bounded trusted enrichment shared by text, batch speech and streaming speech routing. */
+@FunctionalInterface
+public interface LocationContextEnricher {
+    LocationContextEnricher NONE = CompletableFuture::completedFuture;
+    CompletableFuture<SessionContext> enrich(SessionContext context);
+
+    default <T> CompletableFuture<T> then(SessionContext context,
+            Function<SessionContext, CompletableFuture<T>> next) {
+        AtomicReference<CompletableFuture<?>> stage = new AtomicReference<>();
+        CompletableFuture<T> result = new CompletableFuture<>() {
+            @Override public boolean cancel(boolean interrupt) {
+                boolean cancelled = super.cancel(interrupt);
+                var active = stage.get();
+                if (active != null) active.cancel(interrupt);
+                return cancelled;
+            }
+        };
+        CompletableFuture<SessionContext> enrichment;
+        try { enrichment = enrich(context); }
+        catch (RuntimeException error) { enrichment = CompletableFuture.completedFuture(context); }
+        stage.set(enrichment);
+        enrichment.whenComplete((enriched, error) -> {
+            if (result.isDone()) return;
+            try {
+                var downstream = next.apply(error == null && enriched != null ? enriched : context);
+                stage.set(downstream);
+                if (result.isCancelled()) downstream.cancel(true);
+                downstream.whenComplete((value, failure) -> {
+                    if (failure == null) result.complete(value);
+                    else result.completeExceptionally(failure);
+                });
+            } catch (Throwable failure) { result.completeExceptionally(failure); }
+        });
+        return result;
+    }
+}

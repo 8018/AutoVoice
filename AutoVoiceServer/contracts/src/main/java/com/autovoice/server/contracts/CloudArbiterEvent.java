@@ -24,6 +24,7 @@ public record CloudArbiterEvent(Kind kind, String route, Reason reason, String d
     public enum Reason {
         PRIORITY("priority"),
         LLM_TIMEOUT("llm_timeout"),
+        LLM_FAILED("llm_failed"),
         LLM_ALREADY_WON("llm_already_won"),
         COMMAND_ALREADY_WON("command_already_won"),
         NOT_LATEST_ROUND("not_latest_round"),

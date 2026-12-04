@@ -31,6 +31,34 @@ import static org.junit.jupiter.api.Assertions.assertTrue;
  * 三条收敛路径 + 单赢家守卫 + B3 过程事件（received/won/lost）+ 旧单路入口委托。
  */
 class RaceArbiterTest {
+    @Test void terminalOnlineFailureAndOfflineMissConvergeInEitherOrder() throws Exception {
+        for (boolean onlineFirst : List.of(true,false)) {
+            var offline=new CompletableFuture<OfflineCommandHit>();
+            var online=new CompletableFuture<Reply>();
+            var result=eventArbiter.decide(offline,online,ctx,"failed-"+onlineFirst);
+            if(onlineFirst) online.completeExceptionally(new IllegalStateException("provider failed"));
+            offline.complete(null);
+            if(!onlineFirst) online.completeExceptionally(new IllegalStateException("provider failed"));
+            assertEquals("online_failed",result.get(500,java.util.concurrent.TimeUnit.MILLISECONDS).reason());
+        }
+    }
+
+    @Test void terminalOnlineFailureBoundsOfflineWaitAndRejectsLateWinner() throws Exception {
+        var offline=new CompletableFuture<OfflineCommandHit>();
+        var result=eventArbiter.decide(offline,CompletableFuture.failedFuture(new IllegalStateException("provider failed")),ctx,"failed-wait");
+        assertEquals("online_failed",result.get(700,java.util.concurrent.TimeUnit.MILLISECONDS).reason());
+        offline.complete(hit("公开测试"));
+        var later=eventArbiter.decide(CompletableFuture.completedFuture(null),CompletableFuture.completedFuture(Reply.ofText("recovered")),ctx,"recovered");
+        assertEquals("llm_reply",later.get(500,java.util.concurrent.TimeUnit.MILLISECONDS).reason());
+        assertEquals(1,log.stream().filter(e->e.utteranceId().equals("failed-wait")).count());
+    }
+
+    @Test void priorityOfflineStillWinsDuringOnlineFailureGrace() throws Exception {
+        var offline=new CompletableFuture<OfflineCommandHit>();
+        var result=eventArbiter.decide(offline,CompletableFuture.failedFuture(new IllegalStateException("provider failed")),ctx,"offline-rescue");
+        offline.complete(hit("公开测试"));
+        assertEquals("offline_won",result.get(500,java.util.concurrent.TimeUnit.MILLISECONDS).reason());
+    }
     static final long SAFETY = 1000;
     static final long GRACE = 300;
     final List<DecisionEntry> log = new ArrayList<>();
@@ -205,17 +233,17 @@ class RaceArbiterTest {
     }
 
     @Test
-    void nonAirconOfflineHitLlmErrorFallsBackToSafety() {
-        // 非空调命中 + LLM 失败 → 无候选收敛，safety 兜底
+    void nonAirconOfflineHitLlmErrorConvergesAsFailure() {
+        // 非优先离线结果不能执行；在线已失败时立即结束等待。
         CompletableFuture<OfflineCommandHit> offline = CompletableFuture.completedFuture(
                 new OfflineCommandHit("打开车窗", windowPowerIntent()));
         ArbiterDecision d = eventArbiter.decide(offline, llmError(10).chat("x", ctx), ctx, "utt-42").join();
-        assertEquals("safety_timeout", d.reason());
+        assertEquals("online_failed", d.reason());
         assertEquals(1, log.size());
         sleep(50); // 等 pending 事件回调（sched 线程）
         assertEvents(
                 "utt-42|pending(llm)",
-                "utt-42|won(llm,llm_timeout,safety_timeout)");
+                "utt-42|won(llm,llm_failed,online_failed)");
     }
 
     // ------------------------------------------------------------ B5 pending 占位事件
@@ -317,10 +345,10 @@ class RaceArbiterTest {
     }
 
     @Test
-    void llmErrorFallsBackToSafety() {
+    void llmErrorFallsBackAfterFiniteOfflineGrace() {
         CompletableFuture<OfflineCommandHit> offline = offlineAt(5000, null); // 始终未完成
         ArbiterDecision d = arbiter.decide(offline, llmError(10).chat("x", ctx), ctx, "utt-42").join();
-        assertEquals("safety_timeout", d.reason());
+        assertEquals("online_failed", d.reason());
         assertTrue(d.reply().text().contains("网络开小差"));
         assertEquals(1, log.size());
     }
@@ -430,11 +458,11 @@ class RaceArbiterTest {
     }
 
     @Test
-    void legacyDecideLlmErrorSafetyFallback() {
+    void legacyDecideLlmErrorEndsWait() {
         Reply r = arbiter.decide("打开空调", llmError(10), ctx, "utt-42").join();
         assertTrue(r.text().contains("网络开小差"));
         assertEquals(1, log.size());
-        assertEquals("safety_timeout", log.get(0).reason());
+        assertEquals("online_failed", log.get(0).reason());
     }
 
     // ------------------------------------------------ 每次调用独立，不持有“当前轮”

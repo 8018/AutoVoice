@@ -9,6 +9,7 @@ import com.autovoice.server.agentloop.RequestToolExecutor;
 import com.autovoice.server.agentloop.NavigationRequestContext;
 import com.autovoice.server.agentloop.ToolSchemaCompactor;
 import com.autovoice.server.contracts.FunctionTool;
+import com.autovoice.server.contracts.NavigationTrace;
 import com.autovoice.server.contracts.Intent;
 import com.autovoice.server.contracts.LlmProvider;
 import com.autovoice.server.contracts.Reply;
@@ -88,15 +89,15 @@ public final class DeepSeekLlmProvider implements LlmProvider, AutoCloseable {
     public static final long DEFAULT_TOOL_LOOP_BUDGET_MS = 20_000;
 
     /** 单次 chat 的最大 LLM 调用轮数（最后 1 轮不带 tools 强制直答）。
-     * 正常导航为 resolve_navigation → navigate 两轮；7 轮兼容 selector 和失败恢复。 */
+     * 正常导航一轮 resolve_navigation 后直接返回候选；7 轮兼容其他工具与失败恢复。 */
     static final int MAX_LLM_ROUNDS = 7;
 
     /** OpenAI 兼容 model 名。 */
-    static final String MODEL = "deepseek-chat";
+    public static final String MODEL = "deepseek-flash";
 
     /** 系统提示词：车控指令 → car_control 工具，其余口语回答。 */
     static final String DEFAULT_SYSTEM_PROMPT =
-            "你是车载语音助手。车控必须调用 car_control；导航必须先取得坐标再调用 navigate。"
+            "你是车载语音助手。车控必须调用 car_control；导航遵守本轮提供的工具与候选确认规则。"
                     + "其他回答简短自然，不超过两句。";
 
     /** Platform prompt may change, but the local lifecycle control contract is non-configurable. */
@@ -155,6 +156,17 @@ public final class DeepSeekLlmProvider implements LlmProvider, AutoCloseable {
     private final Supplier<String> systemPrompt;
     /** 阻塞 HTTP/MCP 工具循环使用专用有界池，避免占用 JVM common pool。 */
     private final ExecutorService executorService;
+    private final java.util.concurrent.ScheduledThreadPoolExecutor deadlines = createDeadlineScheduler();
+
+    private static java.util.concurrent.ScheduledThreadPoolExecutor createDeadlineScheduler() {
+        var scheduler = new java.util.concurrent.ScheduledThreadPoolExecutor(1, task -> {
+            Thread thread = new Thread(task, "deepseek-deadline");
+            thread.setDaemon(true);
+            return thread;
+        });
+        scheduler.setRemoveOnCancelPolicy(true);
+        return scheduler;
+    }
     /** D06b:在途 chat 请求登记;close 排空给出确定性终态。 */
     private final java.util.Set<CompletableFuture<Reply>> pending = ConcurrentHashMap.newKeySet();
     private final java.util.concurrent.atomic.AtomicBoolean closed = new java.util.concurrent.atomic.AtomicBoolean();
@@ -255,50 +267,90 @@ public final class DeepSeekLlmProvider implements LlmProvider, AutoCloseable {
                     new IllegalStateException("deepseek llm provider closed"));
             return result;
         }
-        result.whenComplete((reply, error) -> pending.remove(result));
+        long submittedAt = System.nanoTime();
+        long requestBudgetMs = toolLoopBudgetMs == Long.MAX_VALUE ? 45_000
+                : toolLoopBudgetMs > 0 ? toolLoopBudgetMs : 10_000;
         AtomicReference<Call> activeCall = new AtomicReference<>();
         AtomicReference<Future<?>> workerRef = new AtomicReference<>();
-        Runnable task = () -> {
-            long start = System.currentTimeMillis();
-            try {
-                Reply reply = callAndParse(text, ctx, activeCall);
-                recorder.record(utteranceId, TelemetryStages.LLM, "info",
-                        Map.of("text", text, "reply", replySummary(reply),
-                                "durationMs", Math.max(1, System.currentTimeMillis() - start)));
-                result.complete(reply);
-            } catch (IOException e) {
-                String msg = String.valueOf(e.getMessage());
-                recorder.record(utteranceId, TelemetryStages.LLM, "error",
-                        Map.of("text", text, "error", msg,
-                                "durationMs", Math.max(1, System.currentTimeMillis() - start)));
-                result.completeExceptionally(new RuntimeException("deepseek llm request failed: " + msg, e));
-            } catch (RuntimeException e) {
-                // LlmException（HTTP 非 2xx / 解析失败）等：记事件后原样抛（future 异常完成）
-                recorder.record(utteranceId, TelemetryStages.LLM, "error",
-                        Map.of("text", text, "error", String.valueOf(e.getMessage()),
-                                "durationMs", Math.max(1, System.currentTimeMillis() - start)));
-                result.completeExceptionally(e);
-            }
-        };
-        try {
-            Future<?> worker = ((ThreadPoolExecutor) executorService).submit(task);
-            workerRef.set(worker);
-            if (result.isCancelled()) {
-                worker.cancel(true);
-            }
-        } catch (RejectedExecutionException e) {
-            result.completeExceptionally(new LlmException("deepseek llm executor overloaded", e));
-            return result;
-        }
+        AtomicReference<Future<?>> deadlineRef = new AtomicReference<>();
+        var deadlineExpired = new java.util.concurrent.atomic.AtomicBoolean();
         result.whenComplete((reply, error) -> {
-            if (result.isCancelled()) {
+            pending.remove(result);
+            Future<?> deadline = deadlineRef.get();
+            if (deadline != null) deadline.cancel(false);
+            if (error != null) {
                 Call call = activeCall.get();
                 if (call != null) call.cancel();
                 Future<?> worker = workerRef.get();
-                if (worker != null) worker.cancel(true);
+                if (worker != null) {
+                    worker.cancel(true);
+                    ((ThreadPoolExecutor) executorService).remove((Runnable) worker);
+                }
             }
         });
+        Runnable task = () -> {
+            if (result.isDone() || deadlineExpired.get()) return;
+            long start = System.nanoTime();
+            phase(utteranceId, "queue", submittedAt, 0, "ok", "");
+            try {
+                Reply reply = callAndParse(text, ctx, activeCall, utteranceId, submittedAt, requestBudgetMs);
+                if (result.isDone() || deadlineExpired.get()) return;
+                recorder.record(utteranceId, TelemetryStages.LLM, "info",
+                        Map.of("text", text, "reply", replySummary(reply),
+                                "durationMs", elapsedMs(start), "totalMs", elapsedMs(submittedAt)));
+                result.complete(reply);
+            } catch (IOException | RuntimeException e) {
+                if (result.isDone() || deadlineExpired.get()) return;
+                recorder.record(utteranceId, TelemetryStages.LLM, "error",
+                        Map.of("text", text, "error", String.valueOf(e.getMessage()),
+                                "durationMs", elapsedMs(start), "totalMs", elapsedMs(submittedAt)));
+                result.completeExceptionally(e instanceof IOException
+                        ? new RuntimeException("deepseek llm request failed", e) : e);
+            }
+        };
+        try {
+            Future<?> deadline = deadlines.schedule(() -> {
+                if (result.isDone()) return;
+                deadlineExpired.set(true);
+                // Never execute user CompletableFuture callbacks on the shared timing thread.
+                // Each timeout owns its completion thread; cancel work before publishing it.
+                Thread.ofVirtual().name("deepseek-deadline-complete").start(() -> {
+                    Call call = activeCall.get();
+                    if (call != null) call.cancel();
+                    Future<?> worker = workerRef.get();
+                    if (worker != null) {
+                        worker.cancel(true);
+                        ((ThreadPoolExecutor) executorService).remove((Runnable) worker);
+                    }
+                    phase(utteranceId, "deadline", submittedAt, 0, "timeout", "");
+                    result.completeExceptionally(new java.util.concurrent.TimeoutException("model request deadline exceeded"));
+                });
+            }, requestBudgetMs, TimeUnit.MILLISECONDS);
+            deadlineRef.set(deadline);
+            if (result.isDone()) deadline.cancel(false);
+            Future<?> worker = ((ThreadPoolExecutor) executorService).submit(task);
+            workerRef.set(worker);
+            if (result.isDone()) {
+                worker.cancel(true);
+                ((ThreadPoolExecutor) executorService).remove((Runnable) worker);
+            }
+        } catch (RejectedExecutionException e) {
+            result.completeExceptionally(new LlmException("deepseek llm executor overloaded", e));
+        }
         return result;
+    }
+
+    private static long elapsedMs(long start) {
+        return TimeUnit.NANOSECONDS.toMillis(Math.max(0, System.nanoTime() - start));
+    }
+
+    /** Phase metrics deliberately exclude prompts, arguments, results, endpoints and error text. */
+    private void phase(String id, String phase, long start, int round, String outcome, String tool) {
+        // Only server-declared tool names are supplied by the caller, never arbitrary model text.
+        try {
+            recorder.record(id, "llm_phase", "info", Map.of("phase", phase,
+                    "durationMs", elapsedMs(start), "round", round, "outcome", outcome, "tool", tool));
+        } catch (RuntimeException ignored) { /* observability must not change navigation */ }
     }
 
     /** reply 摘要：action → intent 摘要（domain/intent），text → 截断 80 字符。 */
@@ -315,24 +367,44 @@ public final class DeepSeekLlmProvider implements LlmProvider, AutoCloseable {
      * 多轮工具循环：最多 {@link #MAX_LLM_ROUNDS} 次 LLM 调用。模型与工具共享单调时钟预算，
      * 到期结束任务；预算内最后一轮强制直答。car_control 工具调用立即终局。
      */
-    private Reply callAndParse(String text, SessionContext ctx, AtomicReference<Call> activeCall) throws IOException {
-        List<FunctionTool> requestToolSnapshot = ToolSchemaCompactor.compact(this.tools.enabledTools());
+    private Reply callAndParse(String text, SessionContext ctx, AtomicReference<Call> activeCall,
+                              String utteranceId, long submittedAt, long requestBudgetMs) throws IOException {
+        List<FunctionTool> compactTools = ToolSchemaCompactor.compact(this.tools.enabledTools());
+        boolean hasResolver = compactTools.stream().anyMatch(t -> NavigationCandidateReplies.RESOLVE_TOOL.equals(t.name()));
+        List<FunctionTool> requestToolSnapshot = hasResolver
+                ? compactTools.stream().filter(t -> !NAVIGATE_TOOL_NAME.equals(t.name())).toList() : compactTools;
+        AtomicInteger currentRound = new AtomicInteger();
         List<ObjectNode> messages = new ArrayList<>();
         messages.add(systemMessage(ctx, requestToolSnapshot));
+        com.autovoice.server.contracts.RequestMemory.appendMessages(ctx, (role, content) ->
+                messages.add(MAPPER.createObjectNode().put("role", role).put("content", content)));
         messages.add(userMessage(text));
         RequestToolExecutor requestTools = new RequestToolExecutor(
                 call -> {
                     if (NavigationRequestContext.requiresResolution(call.name(), requestToolSnapshot)) {
                         throw new LlmException("请先调用 resolve_navigation，根据本轮定位解析目的地");
                     }
-                    return runTool(call.name(), NavigationRequestContext.bind(
-                            call.name(), call.argumentsJson(), ctx));
+                    long started = System.nanoTime();
+                    String outcome = "error";
+                    try {
+                        NavigationTrace trace=navigationTrace(call.name(),call.argumentsJson(),utteranceId,text);
+                        String value = runTool(call.name(), NavigationRequestContext.bind(
+                                call.name(), call.argumentsJson(), ctx),trace);
+                        outcome = "ok";
+                        return value;
+                    } finally {
+                        String name = requestToolSnapshot.stream().anyMatch(t -> t.name().equals(call.name()))
+                                ? call.name() : "undeclared";
+                        phase(utteranceId, "tool", started, currentRound.get(), outcome, name);
+                    }
                 },
                 (call, error) -> "工具执行失败：" + error.getMessage(),
                 com.autovoice.server.agentloop.ToolExecutionPolicy.declared(requestToolSnapshot),
                 agentRuntime);
+        long remainingMs = requestBudgetMs - elapsedMs(submittedAt);
+        if (remainingMs <= 0 || Thread.currentThread().isInterrupted()) throw new IOException("model request deadline exceeded");
         AgentLoop<JsonNode, Reply> loop = new AgentLoop<>(
-                new AgentLoop.Policy(MAX_LLM_ROUNDS, toolLoopBudgetMs, true), requestTools,
+                new AgentLoop.Policy(MAX_LLM_ROUNDS, toolLoopBudgetMs, true, remainingMs), requestTools,
                 new AgentLoop.Adapter<>() {
                     @Override public void cancelExecution() {
                         Call call = activeCall.get();
@@ -341,7 +413,16 @@ public final class DeepSeekLlmProvider implements LlmProvider, AutoCloseable {
                     @Override
                     public JsonNode callModel(int round, boolean toolsAllowed) throws Exception {
                         List<FunctionTool> enabled = toolsAllowed ? requestToolSnapshot : List.of();
-                        return callChat(messages, enabled, activeCall);
+                        currentRound.set(round);
+                        long started = System.nanoTime();
+                        String outcome = "error";
+                        try {
+                            JsonNode message = callChat(messages, enabled, activeCall);
+                            outcome = "ok";
+                            return message;
+                        } finally {
+                            phase(utteranceId, "model", started, round, outcome, "");
+                        }
                     }
 
                     @Override
@@ -412,6 +493,8 @@ public final class DeepSeekLlmProvider implements LlmProvider, AutoCloseable {
                               AtomicReference<Call> activeCall) throws IOException {
         ObjectNode root = MAPPER.createObjectNode();
         root.put("model", MODEL);
+        // Flash defaults to thinking; this voice tool loop uses ordinary assistant messages.
+        root.putObject("thinking").put("type", "disabled");
         ArrayNode messagesArr = root.putArray("messages");
         messages.forEach(messagesArr::add);
         if (!tools.isEmpty()) {
@@ -559,14 +642,29 @@ public final class DeepSeekLlmProvider implements LlmProvider, AutoCloseable {
     /**
      * 保留失败类型，由 RequestToolExecutor 转成错误 tool_result；失败不可伪装为成功缓存。
      */
-    private String runTool(String name, String argumentsJson) {
+    private NavigationTrace navigationTrace(String name,String arguments,String utteranceId,String input) {
+        String actual=arguments;
+        if (!NavigationCandidateReplies.RESOLVE_TOOL.equals(name)) {
+            if (!"mcp_tools_execute".equals(name)) return NavigationTrace.NONE;
+            try {
+                JsonNode wrapper=MAPPER.readTree(arguments);
+                if (!NavigationCandidateReplies.RESOLVE_TOOL.equals(wrapper.path("name").asText())) return NavigationTrace.NONE;
+                actual=wrapper.path("arguments").toString();
+            } catch (java.io.IOException ignored) { return NavigationTrace.NONE; }
+        }
+        NavigationTrace trace=NavigationTrace.create(recorder,utteranceId,input);
+        trace.arguments("model",actual);
+        return trace;
+    }
+
+    private String runTool(String name, String argumentsJson,NavigationTrace trace) {
         if (Thread.currentThread().isInterrupted()) {
             throw new LlmException("tool call cancelled before execution: " + name);
         }
         if (executor == null) {
             throw new LlmException("工具执行不可用");
         }
-        return executor.execute(name, argumentsJson);
+        return executor.execute(name, argumentsJson,trace);
     }
 
     @Override
@@ -578,6 +676,7 @@ public final class DeepSeekLlmProvider implements LlmProvider, AutoCloseable {
                     new IllegalStateException("deepseek llm provider closed"));
         }
         pending.clear();
+        deadlines.shutdownNow();
         executorService.shutdownNow();
         if (ownsAgentRuntime) agentRuntime.close();
     }
@@ -601,18 +700,34 @@ public final class DeepSeekLlmProvider implements LlmProvider, AutoCloseable {
             prompt += "\n单目的地导航必须先调用 resolve_navigation 展示候选；本轮不要自行选择候选，"
                     + "也不要直接调用 navigate。用户下一轮明确说序号或名称后才开始导航。"
                     + "多地点导航把所有地点按口述顺序放进一次 resolve_navigation；系统会为每站"
-                    + "选最优结果并直接打开路线预览，不询问候选、不自动开始导航。";
+                    + "保留候选并创建草稿，等待用户确认。"
+                    + "多条件找地点时，把明确的品牌、类别、具体别名、描述性特征和当前营业要求写进逐站 constraints。"
+                    + "先区分目的地、到访目的和地点筛选条件：去明确地点买杯咖啡、喝咖啡、吃饭、接人、送人、逛逛或购物，"
+                    + "后半句是到访目的，不能据此给该地点添加 category、feature、brand 或 alias，也不能额外增加一站。"
+                    + "例如‘去人民广场买杯咖啡’只查人民广场，constraints 留空，不承诺那里有咖啡；"
+                    + "‘先去人民广场喝咖啡，再去火车站接人’只保留这两个明确地点及顺序。"
+                    + "只有明确要求找某地附近的咖啡店，才以该地为 reference、咖啡店为搜索目标。"
+                    + "明确提出的品牌、当前营业、有摩天轮等真正筛选条件仍须保留，不能当作到访目的忽略。"
+                    + "沿途兼容快充、到达保留电量、充电并休息用 chargingPlan。单纯找附近充电站用普通地点查询。"
+                    + "工具提示条件未知或缺少规划数据时，按工具结果说明。"
+                    + "用户要求预览路线、比较路线、问去某地要多久或多远、或给出路线偏好时，"
+                    + "调用 resolve_navigation 并填写 routePreviewPreference，无明确偏好填 DEFAULT，等待用户选择目的地。"
+                    + "这些请求禁止调用 navigate。";
         }
-        Object lat = ctx == null ? null : ctx.attrs().get("latitude");
-        Object lon = ctx == null ? null : ctx.attrs().get("longitude");
-        if (lat instanceof Number && lon instanceof Number) {
-            prompt += "\n车辆坐标(lon,lat)=" + ((Number) lon).doubleValue() + ","
-                    + ((Number) lat).doubleValue() + "。";
+        prompt += com.autovoice.server.contracts.RequestLocation.planningPolicy(ctx);
+        String nearbyLocation = com.autovoice.server.contracts.RequestLocation.nearbyLocation(ctx);
+        if (nearbyLocation != null) {
+            prompt += "\n车辆坐标(lon,lat,GCJ02)=" + nearbyLocation + "。";
             if (hasResolver) {
                 prompt += "调用 resolve_navigation 时传 location；候选取附近优先。多站保持口述顺序。";
             } else {
                 prompt += "地点候选取附近优先；多站保持口述顺序。";
             }
+        }
+        if (hasResolver && ctx != null && ctx.language() != null &&
+                (ctx.language().equalsIgnoreCase("zh") || ctx.language().toLowerCase(java.util.Locale.ROOT).startsWith("zh-"))) {
+            prompt += "\n本会话语言为中文。澄清、拒绝、错误提示和普通回复均使用简体中文，"
+                    + "包括没有定位或需要询问城市时；不要切换成英文。";
         }
         ObjectNode m = MAPPER.createObjectNode();
         m.put("role", "system");

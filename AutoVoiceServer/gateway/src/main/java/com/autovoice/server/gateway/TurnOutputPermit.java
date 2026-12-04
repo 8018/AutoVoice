@@ -37,9 +37,16 @@ final class TurnOutputPermit {
         return reason.get() == null;
     }
 
-    boolean revoke(RevocationReason revocationReason) {
+    synchronized boolean revoke(RevocationReason revocationReason) {
         if (!reason.compareAndSet(null, revocationReason)) return false;
         revoked.complete(revocationReason);
+        return true;
+    }
+
+    /** Atomic output admission relative to cancellation; the callback must be bounded. */
+    synchronized boolean admit(Runnable output) {
+        if (!allowsOutput()) return false;
+        output.run();
         return true;
     }
 
