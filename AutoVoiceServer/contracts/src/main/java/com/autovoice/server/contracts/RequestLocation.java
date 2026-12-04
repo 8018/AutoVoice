@@ -8,6 +8,7 @@ public record RequestLocation(double latitude, double longitude, String coordina
         Double amapLatitude, Double amapLongitude, String city) {
     public static final long MAX_AGE_MS = 86_400_000;
     public static final long NEARBY_AGE_MS = 120_000;
+    private static final long MAX_DEVICE_CLOCK_LEAD_MS = 1_000;
     public static final String ATTR = "locationContext";
 
     public static RequestLocation from(SessionContext context) {
@@ -44,7 +45,8 @@ public record RequestLocation(double latitude, double longitude, String coordina
                 || !Double.isFinite(accuracy.doubleValue()) || accuracy.doubleValue() < 0 || accuracy.doubleValue() > 500) return null;
         long captured = ((Number) fields.get("capturedAtEpochMs")).longValue();
         long age = ((Number) fields.get("ageMs")).longValue();
-        if (captured <= 0 || captured > now || age < 0 || age > MAX_AGE_MS || now - captured > MAX_AGE_MS) return null;
+        if (captured <= 0 || captured - now > MAX_DEVICE_CLOCK_LEAD_MS || age < 0
+                || age > MAX_AGE_MS || now - captured > MAX_AGE_MS) return null;
         age = Math.max(age, now - captured);
         double lat = ((Number) fields.get("latitude")).doubleValue();
         double lon = ((Number) fields.get("longitude")).doubleValue();
@@ -98,9 +100,9 @@ public record RequestLocation(double latitude, double longitude, String coordina
                 + "resolve_navigation的city只填用户明确说出的城市，参考城市由服务端独立绑定，不要复制进city。"
                 + (location.nearbyLocation(now) == null
                     ? "位置不可用于当前附近搜索，但参考城市已知时，用户找附近地点也应直接调用resolve_navigation做该城市的城市级查询，"
-                        + "无需再询问是否使用已提供的参考城市；返回时明确只是最后已知城市，不承诺距离近或仍在该城市。"
-                    : "附近搜索可使用服务端绑定的新鲜GCJ02位置。")
-                + "缓存位置不能作为路线起点；精确路线仍需设备提供符合时效及精度要求的新起点。城市未知时询问用户，不得从坐标猜城市。";
+                        + "无需再询问是否使用已提供的参考城市；返回时明确只是最后已知城市，不承诺距离近或仍在该城市。参考城市也未知时询问用户。"
+                    : "用户搜索附近地点时，直接调用resolve_navigation使用服务端绑定的新鲜GCJ02位置。即使反向地理编码城市未知，也无需询问城市。")
+                + "缓存位置不能作为路线起点；精确路线仍需设备提供符合时效及精度要求的新起点。不得从坐标猜城市。";
     }
     /** Never expose coordinates in incidental record logging. */
     @Override public String toString() { return "RequestLocation[redacted]"; }

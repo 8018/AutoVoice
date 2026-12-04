@@ -79,8 +79,7 @@ final class NavigationPlaceConstraintService {
 
         String rejectionReason(String name, String providerCategory, String providerAlias) {
             if (!matchesBrand(name)) return "brand_mismatch";
-            if (!category.isBlank() && Arrays.stream(providerCategory.split(";"))
-                    .map(NavigationPlaceConstraintService::normalize).noneMatch(normalize(category)::equals)) return "category_mismatch";
+            if (!category.isBlank() && matchedCategory(providerCategory).isEmpty()) return "category_mismatch";
             if (!alias.isBlank() && !normalize(alias).equals(normalize(providerAlias))) return "alias_mismatch";
             return "";
         }
@@ -89,6 +88,14 @@ final class NavigationPlaceConstraintService {
             if (!alias.isBlank() && !normalize(query).contains(normalize(alias))) query += " " + alias;
             if (brand.isBlank() || normalize(query).contains(normalize(brand))) return query;
             return brand + " " + query;
+        }
+
+        private String matchedCategory(String providerCategory) {
+            String requested = normalize(category);
+            return Arrays.stream(providerCategory.split(";"))
+                    .filter(type -> normalize(type).equals(requested)
+                            || requested.equals("咖啡店") && normalize(type).equals("咖啡厅"))
+                    .findFirst().orElse("");
         }
 
         void addEvidence(ObjectNode candidate, String name, String providerCategory, String providerAlias, Instant retrievedAt) {
@@ -103,7 +110,7 @@ final class NavigationPlaceConstraintService {
                 evidence.addObject().put("condition", "category").put("field", "type")
                         .put("source", "amap_poi").put("value", providerCategory)
                         .put("retrievedAt", retrievedAt.toString());
-                summary.add("地图分类为“" + category + "”");
+                summary.add("地图分类为“" + matchedCategory(providerCategory) + "”");
             }
             if (!alias.isBlank()) {
                 evidence.addObject().put("condition", "alias").put("field", "alias")

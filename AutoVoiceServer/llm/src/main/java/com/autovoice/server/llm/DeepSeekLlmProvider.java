@@ -389,7 +389,7 @@ public final class DeepSeekLlmProvider implements LlmProvider, AutoCloseable {
                     try {
                         NavigationTrace trace=navigationTrace(call.name(),call.argumentsJson(),utteranceId,text);
                         String value = runTool(call.name(), NavigationRequestContext.bind(
-                                call.name(), call.argumentsJson(), ctx),trace);
+                                call.name(), call.argumentsJson(), ctx, text),trace);
                         outcome = "ok";
                         return value;
                     } finally {

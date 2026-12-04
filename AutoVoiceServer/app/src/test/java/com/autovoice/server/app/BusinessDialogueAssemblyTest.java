@@ -23,6 +23,12 @@ class BusinessDialogueAssemblyTest {
     final McpSkillRegistry registry=mock(McpSkillRegistry.class);
     final BusinessBackendConfig config=new BusinessBackendConfig();
     @AfterEach void close(){runtime.close();}
+    @Test void directNavigationSearchUsesRequestTrace() {
+        var dialogue = config.businessDialogue(true,registry,runtime);
+        var ctx = dialogue.connect(new SessionContext("trace","zh-CN",Map.of("requestId","trace-request")),"connection");
+        dialogue.complete(ctx,"导航去东湖",(c,t)->{throw new AssertionError("unexpected fallback");}).join();
+        verify(registry).callToolWithTrace(eq("resolve_navigation"),contains("东湖"),any(NavigationTrace.class));
+    }
     @Test void serviceIsDisabledByDefaultAndEnabledAssemblyUsesActualRuntime() {
         assertSame(BusinessDialogue.NONE,config.businessDialogue(false,registry,runtime));
         var enabled=config.businessDialogue(true,registry,runtime);assertTrue(enabled.available());

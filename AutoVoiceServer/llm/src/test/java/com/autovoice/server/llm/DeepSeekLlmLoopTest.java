@@ -26,13 +26,17 @@ class DeepSeekLlmLoopTest {
 
     static final ObjectMapper MAPPER = new ObjectMapper();
 
-    @Test void cachedCityIsBoundEvenWhenModelOmitsCityAndInventsFreshLocation() throws Exception {
+    @org.junit.jupiter.params.ParameterizedTest
+    @org.junit.jupiter.params.provider.ValueSource(strings = {
+            "{\"destinations\":[\"博物馆\"],\"location\":\"1,1\"}",
+            "{\"destinations\":[\"武汉博物馆\"],\"city\":\"武汉\",\"location\":\"1,1\"}"})
+    void cachedCityIsBoundEvenWhenModelOmitsOrInventsCity(String modelArguments) throws Exception {
         try (MockWebServer server = new MockWebServer()) {
             var body = MAPPER.createObjectNode();
             body.putArray("choices").addObject().putObject("message").putArray("tool_calls")
                     .addObject().put("id", "cached-city").put("type", "function").putObject("function")
                     .put("name", "resolve_navigation")
-                    .put("arguments", "{\"destinations\":[\"博物馆\"],\"location\":\"1,1\"}");
+                    .put("arguments", modelArguments);
             server.enqueue(new MockResponse().setHeader("Content-Type", "application/json").setBody(body.toString()));
             long now = System.currentTimeMillis();
             var location = com.autovoice.server.contracts.RequestLocation.parse(java.util.Map.of("version", 1,
@@ -46,6 +50,7 @@ class DeepSeekLlmLoopTest {
                         try {
                             var bound = MAPPER.readTree(args);
                             assertFalse(bound.has("location"));
+                            assertEquals("博物馆", bound.path("destinations").get(0).asText());
                             assertFalse(bound.has("city"), "reference must remain lower priority than explicit destination city");
                             assertEquals("上海市", bound.path("locationReferenceCity").asText());
                         } catch (java.io.IOException error) { throw new AssertionError(error); }

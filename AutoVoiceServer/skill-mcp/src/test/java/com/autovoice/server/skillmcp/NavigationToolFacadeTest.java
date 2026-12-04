@@ -19,6 +19,125 @@ import static org.junit.jupiter.api.Assertions.assertFalse;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 
 class NavigationToolFacadeTest {
+    @Test void coffeeShopCategoryRequiresVerifiedCafeTypeNearTheRequestedStation() throws Exception {
+        var facade = new NavigationToolFacade(toolsWithDetail(), (tool, args) -> switch (tool) {
+            case "maps_text_search" -> """
+                    {"pois":[{"name":"北京南站","city":"北京市","location":"116.38,39.87"}]}
+                    """;
+            case "maps_around_search" -> """
+                    {"pois":[{"name":"车站咖啡店","id":"office"},{"name":"站内咖啡","id":"cafe"}]}
+                    """;
+            case "maps_search_detail" -> args.contains("office") ? """
+                    {"id":"office","type":"公司企业;公司","city":"北京市","location":"116.38,39.87"}
+                    """ : """
+                    {"id":"cafe","type":"餐饮服务;咖啡厅","city":"北京市","location":"116.38,39.87"}
+                    """;
+            default -> throw new AssertionError(tool);
+        });
+        for (var category : List.of("咖啡厅","咖啡店")) {
+            var args = JSON.createObjectNode().put("city","北京").put("reference","北京南站");
+            args.putArray("destinations").add("咖啡店");
+            args.putArray("constraints").addObject().put("category",category);
+            var rows = JSON.readTree(facade.resolve(args.toString())).path("destinations").get(0).path("candidates");
+            assertEquals(1, rows.size(), category);
+            assertEquals("站内咖啡", rows.get(0).path("poiname").asText());
+            assertEquals("餐饮服务;咖啡厅", rows.get(0).path("conditionEvidence").get(0).path("value").asText());
+            assertTrue(rows.get(0).path("matchSummary").asText().contains("咖啡厅"));
+        }
+    }
+    @Test void namedLakeShowsOnlyTheLakeIncludingItsOfficialScenicName() throws Exception {
+        var facade = new NavigationToolFacade(tools(), (tool, args) -> {
+            assertEquals("maps_text_search", tool);
+            return """
+                    {"pois":[{"name":"东湖·香榭水岸","city":"武汉市","location":"114.38,30.55"},
+                             {"name":"东湖绿道","city":"武汉市","location":"114.37,30.56"},
+                             {"name":"东湖生态旅游风景区","city":"武汉市","location":"114.38,30.56"},
+                             {"name":"东湖别墅","city":"北京市","location":"116.46,40.01"},
+                             {"name":"东湖(公交站)","city":"北京市","location":"116.47,40.01"},
+                             {"name":"东湖","city":"北京市","location":"116.46,40.02"}]}
+                    """;
+        });
+        for (var entry : Map.of("武汉", "东湖生态旅游风景区", "北京", "东湖").entrySet()) {
+            for (String query : List.of("东湖", entry.getKey() + "东湖")) {
+                var args = JSON.createObjectNode().put("locationReferenceCity", entry.getKey());
+                args.putArray("destinations").add(query);
+                var rows = JSON.readTree(facade.resolve(args.toString())).path("destinations").get(0).path("candidates");
+                assertEquals(1, rows.size(), query);
+                assertEquals(entry.getValue(), rows.get(0).path("poiname").asText());
+            }
+        }
+    }
+
+    @Test void namedLakeFacilitiesRemainSelectableWhenExplicitlyRequested() throws Exception {
+        var facade = new NavigationToolFacade(tools(), (tool, args) -> """
+                {"pois":[{"name":"镜湖","city":"绍兴市","location":"120.57,30.04"},
+                         {"name":"镜湖绿道","city":"绍兴市","location":"120.58,30.04"},
+                         {"name":"镜湖(公交站)","city":"绍兴市","location":"120.57,30.05"}]}
+                """);
+        for (var entry : Map.of("镜湖绿道","镜湖绿道","镜湖公交站","镜湖(公交站)").entrySet()) {
+            var args = JSON.createObjectNode().put("locationReferenceCity", "绍兴市");
+            args.putArray("destinations").add(entry.getKey());
+            var rows = JSON.readTree(facade.resolve(args.toString())).path("destinations").get(0).path("candidates");
+            assertEquals(1, rows.size());
+            assertEquals(entry.getValue(), rows.get(0).path("poiname").asText());
+        }
+    }
+    @Test void citylessUnscopedPoiNeedsLocationEvidenceEvenWhenNameMatches() throws Exception {
+        var facade = new NavigationToolFacade(tools(), (name, args) -> switch (name) {
+            case "maps_text_search" -> """
+                    {"pois":[{"name":"东湖","location":"114.39,30.56"},
+                             {"name":"东湖","location":"104.08,30.61"}]}
+                    """;
+            case "maps_regeocode" -> args.contains("114.39") ? "{\"city\":\"武汉市\"}" : "{\"city\":\"成都市\"}";
+            default -> throw new AssertionError(name);
+        });
+        var candidates = JSON.readTree(facade.resolve("""
+                {"destinations":["东湖"],"locationReferenceCity":"成都市"}
+                """)).path("destinations").get(0).path("candidates");
+        assertEquals(1, candidates.size());
+        assertEquals(104.08, candidates.get(0).path("lon").asDouble());
+    }
+
+    @Test void nearestRailCandidateAcrossBoundaryCannotDisplaceSameCityStation() throws Exception {
+        var facade = new NavigationToolFacade(tools(), (name, args) -> switch (name) {
+            case "maps_around_search" -> """
+                    {"pois":[{"name":"燕郊站","city":"廊坊市","location":"116.80,39.94"},
+                             {"name":"通州站","city":"北京市","location":"116.66,39.90"}]}
+                    """;
+            default -> throw new AssertionError(name);
+        });
+        var candidates = JSON.readTree(facade.resolve("""
+                {"destinations":["火车站"],"locationReferenceCity":"北京市","location":"116.79,39.94","limit":1}
+                """)).path("destinations").get(0).path("candidates");
+        assertEquals("通州站", candidates.get(0).path("poiname").asText());
+    }
+    @Test void namedLakeUsesOnlyCurrentCityUnlessUserNamesAnotherCity() throws Exception {
+        var available = tools();
+        available.put("maps_text_search", new FunctionTool("maps_text_search", "", schema("keywords","city","citylimit")));
+        var cities = new ArrayList<String>();
+        var facade = new NavigationToolFacade(available, (name, args) -> {
+            if (name.equals("maps_regeocode")) return "{\"city\":\"成都市\"}";
+            if (name.equals("maps_geo")) return "{\"geocodes\":[]}";
+            assertEquals("maps_text_search", name);
+            assertTrue(args.contains("\"citylimit\":\"true\""), args);
+            cities.add(args.contains("成都市") ? "成都市" : args.contains("武汉") ? "武汉" : "");
+            return """
+                    {"pois":[{"name":"东湖","city":"成都市","location":"104.08,30.61"},
+                             {"name":"武汉东湖","city":"武汉市","location":"114.39,30.56"}]}
+                    """;
+        });
+        var local = JSON.readTree(facade.resolve("""
+                {"destinations":["东湖"],"location":"104.06,30.65"}
+                """)).path("destinations").get(0).path("candidates");
+        var remote = JSON.readTree(facade.resolve("""
+                {"destinations":["武汉东湖"],"location":"104.06,30.65"}
+                """)).path("destinations").get(0).path("candidates");
+        assertEquals(1, local.size());
+        assertEquals("东湖", local.get(0).path("poiname").asText());
+        assertEquals(1, remote.size());
+        assertEquals("武汉东湖", remote.get(0).path("poiname").asText());
+        assertEquals(List.of("成都市","武汉"),cities);
+    }
     @Test void relativeLocationWordsWithoutAFixAskForCityWithoutGeocodingAnInventedAnchor() throws Exception {
         for (String reference : List.of("附近", "这里", "当前位置", "我附近", "周边", "这儿")) {
             var calls = new AtomicInteger();
@@ -51,7 +170,7 @@ class NavigationToolFacadeTest {
     @Test void geocodeCountsPointsAndFinalSelectionExplainsExclusions() throws Exception {
         var events=new ArrayList<com.autovoice.server.contracts.telemetry.TelemetryEvent>();
         var facade=new NavigationToolFacade(tools(),(name,args)->name.equals("maps_text_search")?
-                "{\"pois\":[{\"name\":\"候选一\"}]}":"{\"geocodes\":[{\"location\":\"115.4696,38.8654\"}]}");
+                "{\"pois\":[{\"name\":\"候选一\"}]}":"{\"geocodes\":[{\"city\":\"保定市\",\"location\":\"115.4696,38.8654\"}]}");
         facade.resolve("{\"destinations\":[\"模糊地点\"],\"city\":\"保定\",\"limit\":1}",
                 com.autovoice.server.contracts.NavigationTrace.create((id,e)->events.add(e),"public",""));
         assertTrue(events.stream().anyMatch(e->"maps_geo".equals(e.payload().get("tool")) && Integer.valueOf(1).equals(e.payload().get("parsedResultCount"))));
@@ -189,9 +308,9 @@ class NavigationToolFacadeTest {
             });
             var request = JSON.createObjectNode().put("locationReferenceCity", "上海市");
             request.putArray("destinations").add(destination);
-            // Without an explicit city or usable named-place resolution, ask rather than use Shanghai.
+            // The city in the spoken name is preserved for subsequent turns.
             var result = JSON.readTree(facade.resolve(request.toString()));
-            assertEquals("", result.path("search").path("city").asText());
+            assertEquals(destination.substring(0, 2), result.path("search").path("city").asText());
             assertTrue(result.path("destinations").get(0).path("candidates").isEmpty());
         }
     }
@@ -294,7 +413,7 @@ class NavigationToolFacadeTest {
                         + "\",\"city\":\"上海市\",\"location\":\"121.33,31.20\"}";
                 default -> "{}";
             });
-            var result = JSON.readTree(facade.resolve("{\"destinations\":[\"虹桥机场\"],\"location\":\"121.4,31.2\"}"));
+            var result = JSON.readTree(facade.resolve("{\"locationReferenceCity\":\"上海市\",\"destinations\":[\"虹桥机场\"],\"location\":\"121.4,31.2\"}"));
             assertEquals(verifiedAlias.equals("虹桥机场") ? 1 : 0,
                     result.path("destinations").get(0).path("candidates").size());
         }
@@ -330,11 +449,11 @@ class NavigationToolFacadeTest {
     @Test
     void museumProperNameAllowsBranchesButNotOtherMuseumsOrAccessories() throws Exception {
         var facade = new NavigationToolFacade(tools(), (name, args) -> """
-                {"pois":[{"name":"上海历史博物馆","location":"121.47,31.23"},
-                         {"name":"上海自然博物馆","location":"121.47,31.23"},
-                         {"name":"上海博物馆停车场","location":"121.47,31.23"},
-                         {"name":"上海博物馆(人民广场馆)","location":"121.47,31.23"},
-                         {"name":"上海博物馆(东馆)","location":"121.54,31.22"}]}
+                {"pois":[{"name":"上海历史博物馆","city":"上海市","location":"121.47,31.23"},
+                         {"name":"上海自然博物馆","city":"上海市","location":"121.47,31.23"},
+                         {"name":"上海博物馆停车场","city":"上海市","location":"121.47,31.23"},
+                         {"name":"上海博物馆(人民广场馆)","city":"上海市","location":"121.47,31.23"},
+                         {"name":"上海博物馆(东馆)","city":"上海市","location":"121.54,31.22"}]}
                 """);
         var exact = JSON.readTree(facade.resolve("""
                 {"destinations":["带我去上海博物馆"],"city":"上海"}
@@ -357,10 +476,10 @@ class NavigationToolFacadeTest {
     @Test
     void museumNestedExhibitionIsNotAnotherBranchIncludingAfterCandidateExhaustion() throws Exception {
         var facade = new NavigationToolFacade(tools(), (name, args) -> """
-                {"pois":[{"name":"上海博物馆东馆青铜馆","location":"121.54,31.22"},
-                         {"name":"上海博物馆(东馆)陶瓷馆","location":"121.54,31.22"},
-                         {"name":"上海博物馆(人民广场馆)","location":"121.47,31.23"},
-                         {"name":"上海博物馆(东馆)","location":"121.54,31.22"}]}
+                {"pois":[{"name":"上海博物馆东馆青铜馆","city":"上海市","location":"121.54,31.22"},
+                         {"name":"上海博物馆(东馆)陶瓷馆","city":"上海市","location":"121.54,31.22"},
+                         {"name":"上海博物馆(人民广场馆)","city":"上海市","location":"121.47,31.23"},
+                         {"name":"上海博物馆(东馆)","city":"上海市","location":"121.54,31.22"}]}
                 """);
         var result = JSON.readTree(facade.resolve("""
                 {"destinations":["上海博物馆"],"city":"上海"}
@@ -403,7 +522,7 @@ class NavigationToolFacadeTest {
             default -> "{}";
         });
         var result = JSON.readTree(facade.resolve("""
-                {"destinations":["虹桥机场"],"location":"121.4,31.2"}
+                {"locationReferenceCity":"上海市","destinations":["虹桥机场"],"location":"121.4,31.2"}
                 """));
         assertEquals(1, result.path("destinations").get(0).path("candidates").size());
         assertEquals("上海虹桥国际机场", result.path("destinations").get(0).path("candidates").get(0).path("poiname").asText());
@@ -455,7 +574,7 @@ class NavigationToolFacadeTest {
             case "maps_text_search" -> """
                     {"pois":[{"id":"airport","name":"三亚凤凰国际机场","address":"机场路"},
                              {"id":"terminal","name":"三亚凤凰国际机场T1航站楼"},
-                             {"id":"different","name":"其他机场","location":"109.51,18.25"}]}
+                             {"id":"different","name":"其他机场","city":"三亚市","location":"109.51,18.25"}]}
                     """;
             case "maps_search_detail" -> {
                 assertTrue(args.contains("airport"));
@@ -536,8 +655,8 @@ class NavigationToolFacadeTest {
     @Test
     void terminalSearchAcceptsEquivalentTerminalNameAndRejectsAirportShops() throws Exception {
         var facade = new NavigationToolFacade(tools(), (name, args) -> """
-                {"pois":[{"name":"虹桥国际机场T2便利店","location":"121.32,31.20"},
-                         {"name":"虹桥国际机场2号航站楼","location":"121.33,31.20"}]}
+                {"pois":[{"name":"虹桥国际机场T2便利店","city":"上海市","location":"121.32,31.20"},
+                         {"name":"虹桥国际机场2号航站楼","city":"上海市","location":"121.33,31.20"}]}
                 """);
         var result = JSON.readTree(facade.resolve("""
                 {"destinations":["虹桥机场 T2"],"city":"上海"}
@@ -571,13 +690,13 @@ class NavigationToolFacadeTest {
                 assertTrue(args.contains("上海"));
                 assertTrue(args.contains("人民大道"));
                 yield """
-                        {"geocodes":[{"formatted_address":"上海市人民大道人民广场","location":"121.47,31.23"}]}
+                        {"geocodes":[{"formatted_address":"上海市人民大道人民广场","city":"上海市","location":"121.47,31.23"}]}
                         """;
             }
             case "maps_around_search" -> {
                 assertTrue(args.contains("121.47,31.23"));
                 yield """
-                        {"pois":[{"name":"咖啡店","location":"121.48,31.23"}]}
+                        {"pois":[{"name":"咖啡店","city":"上海市","location":"121.48,31.23"}]}
                         """;
             }
             default -> throw new AssertionError(name);
@@ -594,8 +713,8 @@ class NavigationToolFacadeTest {
         var facade = new NavigationToolFacade(tools(), (name, args) -> {
             assertEquals("maps_text_search", name);
             return """
-                    {"pois":[{"name":"人民广场","location":"121.47,31.23"},
-                             {"name":"人民广场","location":"121.57,31.20"}]}
+                    {"pois":[{"name":"人民广场","city":"上海市","location":"121.47,31.23"},
+                             {"name":"人民广场","city":"上海市","location":"121.57,31.20"}]}
                     """;
         });
         var result = JSON.readTree(facade.resolve("""
@@ -621,7 +740,7 @@ class NavigationToolFacadeTest {
             assertEquals("maps_text_search", name);
             assertTrue(args.contains("\"city\":\"杭州\""));
             return """
-                    {"pois":[{"name":"万象城","location":"120.22,30.25"}]}
+                    {"pois":[{"name":"万象城","city":"杭州市","location":"120.22,30.25"}]}
                     """;
         });
         var result = JSON.readTree(facade.resolve("""
@@ -638,7 +757,7 @@ class NavigationToolFacadeTest {
             assertTrue(args.contains("杭州"));
             assertTrue(args.contains("上城区"));
             return """
-                    {"pois":[{"name":"万象城","address":"上城区富春路","location":"120.22,30.25"}]}
+                    {"pois":[{"name":"万象城","address":"上城区富春路","city":"杭州市","location":"120.22,30.25"}]}
                     """;
         });
         var result = JSON.readTree(facade.resolve("""
@@ -654,14 +773,14 @@ class NavigationToolFacadeTest {
             case "maps_text_search" -> {
                 assertTrue(args.contains("人民广场"));
                 yield """
-                        {"pois":[{"name":"人民广场","address":"黄浦区","location":"121.47,31.23"}]}
+                        {"pois":[{"name":"人民广场","address":"黄浦区","city":"上海市","location":"121.47,31.23"}]}
                         """;
             }
             case "maps_around_search" -> {
                 assertTrue(args.contains("121.47,31.23"));
                 assertTrue(args.contains("咖啡店"));
                 yield """
-                        {"pois":[{"name":"咖啡店","address":"黄浦区","location":"121.48,31.23"}]}
+                        {"pois":[{"name":"咖啡店","address":"黄浦区","city":"上海市","location":"121.48,31.23"}]}
                         """;
             }
             default -> throw new AssertionError(name);
@@ -678,7 +797,7 @@ class NavigationToolFacadeTest {
         var facade = new NavigationToolFacade(tools(), (name, args) -> {
             assertEquals("maps_text_search", name);
             return """
-                    {"pois":[{"name":"上海虹桥国际机场","location":"121.33,31.20"}]}
+                    {"pois":[{"name":"上海虹桥国际机场","city":"上海市","location":"121.33,31.20"}]}
                     """;
         });
         var result = JSON.readTree(facade.resolve("""
@@ -691,12 +810,12 @@ class NavigationToolFacadeTest {
     void keepsOnlyThreeDistinctUnseenCandidatesInNextBatch() throws Exception {
         var facade = new NavigationToolFacade(tools(), (name, args) -> """
                 {"pois":[
-                  {"name":"门店A","location":"120.1,30.1"},
-                  {"name":"门店B","location":"120.2,30.1"},
-                  {"name":"门店B","location":"120.2,30.1"},
-                  {"name":"门店C","location":"120.3,30.1"},
-                  {"name":"门店D","location":"120.4,30.1"},
-                  {"name":"门店E","location":"120.5,30.1"}]}
+                  {"name":"门店A","city":"杭州市","location":"120.1,30.1"},
+                  {"name":"门店B","city":"杭州市","location":"120.2,30.1"},
+                  {"name":"门店B","city":"杭州市","location":"120.2,30.1"},
+                  {"name":"门店C","city":"杭州市","location":"120.3,30.1"},
+                  {"name":"门店D","city":"杭州市","location":"120.4,30.1"},
+                  {"name":"门店E","city":"杭州市","location":"120.5,30.1"}]}
                 """);
         var result = JSON.readTree(facade.resolve("""
                 {"destinations":["门店"],"city":"杭州","limit":5,
@@ -723,8 +842,8 @@ class NavigationToolFacadeTest {
     @Test
     void constrainedSearchMatchesNamesAndProviderCategoriesBeforeApplyingDisplayLimit() throws Exception {
         var facade = new NavigationToolFacade(tools(), (name, args) -> """
-                {"pois":[{"name":"其他品牌","type":"餐饮服务;咖啡厅","location":"120.1,30.1"},
-                         {"name":"目标品牌","type":"餐饮服务;咖啡厅","location":"120.2,30.2"}]}
+                {"pois":[{"name":"其他品牌","type":"餐饮服务;咖啡厅","city":"杭州市","location":"120.1,30.1"},
+                         {"name":"目标品牌","type":"餐饮服务;咖啡厅","city":"杭州市","location":"120.2,30.2"}]}
                 """);
         var result = JSON.readTree(facade.resolve("""
                 {"destinations":["咖啡厅"],"city":"杭州","limit":1,
@@ -751,9 +870,9 @@ class NavigationToolFacadeTest {
                              {"name":"另一目标品牌","id":"other-id","typecode":"050500"}]}
                     """;
             case "maps_search_detail" -> args.contains("coffee-id") ? """
-                    {"id":"coffee-id","type":"餐饮服务;咖啡厅","location":"120.1,30.1"}
+                    {"id":"coffee-id","type":"餐饮服务;咖啡厅","city":"杭州市","location":"120.1,30.1"}
                     """ : """
-                    {"id":"wrong-id","type":"餐饮服务;咖啡厅","location":"120.2,30.2"}
+                    {"id":"wrong-id","type":"餐饮服务;咖啡厅","city":"杭州市","location":"120.2,30.2"}
                     """;
             default -> throw new AssertionError(name);
         });
@@ -779,7 +898,7 @@ class NavigationToolFacadeTest {
                     {"pois":[{"name":"正式名称","id":"poi-id"}]}
                     """;
             case "maps_search_detail" -> """
-                    {"id":"poi-id","alias":"附近人常用名","location":"120.1,30.1"}
+                    {"id":"poi-id","alias":"附近人常用名","city":"杭州市","location":"120.1,30.1"}
                     """;
             default -> throw new AssertionError(name);
         });
@@ -841,10 +960,10 @@ class NavigationToolFacadeTest {
     @Test
     void chargingSearchReturnsStationWithoutClaimingAvailability() throws Exception {
         var facade = new NavigationToolFacade(tools(), (name, args) -> """
-                {"pois":[{"name":"新能源充电站","location":"120.1,30.1"}]}
+                {"pois":[{"name":"新能源充电站","city":"杭州市","location":"120.1,30.1"}]}
                 """);
         var result = JSON.readTree(facade.resolve("""
-                {"destinations":["附近的充电站"],"location":"120.1,30.1"}
+                {"locationReferenceCity":"杭州市","destinations":["附近的充电站"],"location":"120.1,30.1"}
                 """));
         assertEquals("新能源充电站", result.path("destinations").get(0).path("candidates").get(0)
                 .path("poiname").asText());
@@ -876,8 +995,8 @@ class NavigationToolFacadeTest {
     @Test
     void explicitlyRequestedAirportParkingIsPreserved() throws Exception {
         NavigationToolFacade facade = new NavigationToolFacade(tools(), (name, args) ->
-                "{\"pois\":[{\"name\":\"天府机场停车场\",\"location\":\"104.44,30.31\"}]}");
-        var candidates = JSON.readTree(facade.resolve("{\"destinations\":[\"天府机场停车场\"],\"location\":\"104.06,30.65\"}"))
+                "{\"pois\":[{\"name\":\"天府机场停车场\",\"city\":\"成都市\",\"location\":\"104.44,30.31\"}]}");
+        var candidates = JSON.readTree(facade.resolve("{\"locationReferenceCity\":\"成都市\",\"destinations\":[\"天府机场停车场\"],\"location\":\"104.06,30.65\"}"))
                 .path("destinations").get(0).path("candidates");
         assertEquals("天府机场停车场", candidates.get(0).path("poiname").asText());
     }
@@ -890,11 +1009,11 @@ class NavigationToolFacadeTest {
         NavigationToolFacade facade = new NavigationToolFacade(tools, (name, args) -> {
             if (name.equals("maps_geo")) geoCalls.incrementAndGet();
             assertTrue(args.contains("116.30,39.90"));
-            return "{\"pois\":[{\"name\":\"最近咖啡店\",\"address\":\"中关村\",\"location\":\"116.31,39.91\"}]}";
+            return "{\"pois\":[{\"name\":\"最近咖啡店\",\"address\":\"中关村\",\"city\":\"北京市\",\"location\":\"116.31,39.91\"}]}";
         });
 
         JsonNode result = JSON.readTree(facade.resolve(
-                "{\"destinations\":[\"咖啡店\"],\"location\":\"116.30,39.90\"}"));
+                "{\"locationReferenceCity\":\"北京市\",\"destinations\":[\"咖啡店\"],\"location\":\"116.30,39.90\"}"));
         JsonNode candidate = result.path("destinations").get(0).path("candidates").get(0);
         assertEquals("最近咖啡店", candidate.path("poiname").asText());
         assertEquals(39.91, candidate.path("lat").asDouble(), 0.0001);
@@ -912,7 +1031,7 @@ class NavigationToolFacadeTest {
             }
             assertTrue(args.contains("保定有大旗杆的地方"));
             return "{\"pois\":[{\"name\":\"保定爱情广场\",\"address\":\"竞秀区\","
-                    + "\"location\":\"115.4696,38.8654\"}]}";
+                    + "\"city\":\"保定市\",\"location\":\"115.4696,38.8654\"}]}";
         });
 
         JsonNode candidate = JSON.readTree(facade.resolve(
@@ -934,13 +1053,13 @@ class NavigationToolFacadeTest {
                         "{\"pois\":[{\"name\":\"附近咖啡店\",\"address\":\"人民路\"}]}";
                 case "maps_text_search" ->
                         "{\"pois\":[{\"name\":\"附近咖啡店\",\"address\":\"人民路\","
-                                + "\"location\":\"104.07,30.67\"}]}";
+                                + "\"city\":\"成都市\",\"location\":\"104.07,30.67\"}]}";
                 default -> throw new AssertionError("geocode must not be needed: " + name);
             };
         });
 
         JsonNode candidate = JSON.readTree(facade.resolve(
-                "{\"destinations\":[\"咖啡店\"],\"location\":\"104.06,30.65\"}"))
+                "{\"locationReferenceCity\":\"成都市\",\"destinations\":[\"咖啡店\"],\"location\":\"104.06,30.65\"}"))
                 .path("destinations").get(0).path("candidates").get(0);
 
         assertEquals(List.of("maps_around_search", "maps_text_search"), calls);
@@ -955,7 +1074,7 @@ class NavigationToolFacadeTest {
                 return "{\"pois\":[{\"name\":\"爱情广场\",\"address\":\"竞秀区\"}]}";
             }
             assertTrue(args.contains("爱情广场"));
-            return "{\"geocodes\":[{\"location\":\"115.4696,38.8654\"}]}";
+            return "{\"geocodes\":[{\"city\":\"保定市\",\"location\":\"115.4696,38.8654\"}]}";
         });
 
         JsonNode candidate = JSON.readTree(facade.resolve(
@@ -1009,13 +1128,13 @@ class NavigationToolFacadeTest {
                 case "maps_around_search" -> throw new McpToolException("around temporarily unavailable");
                 case "maps_text_search" ->
                         "{\"pois\":[{\"name\":\"附近咖啡店\",\"address\":\"人民路\"}]}";
-                case "maps_geo" -> "{\"results\":[{\"location\":\"104.441,30.319\"}]}";
+                case "maps_geo" -> "{\"results\":[{\"city\":\"成都市\",\"location\":\"104.441,30.319\"}]}";
                 default -> throw new AssertionError("unexpected call: " + name);
             };
         });
 
         JsonNode candidates = JSON.readTree(facade.resolve(
-                "{\"destinations\":[\"咖啡店\"],\"location\":\"104.0665,30.5728\"}"))
+                "{\"locationReferenceCity\":\"成都市\",\"destinations\":[\"咖啡店\"],\"location\":\"104.0665,30.5728\"}"))
                 .path("destinations").get(0).path("candidates");
 
         assertEquals("附近咖啡店", candidates.get(0).path("poiname").asText());
@@ -1032,7 +1151,7 @@ class NavigationToolFacadeTest {
                         + "{\"name\":\"好候选\",\"address\":\"人民路\"}]}";
             }
             if (geoCalls.incrementAndGet() == 1) throw new McpToolException("one POI cannot geocode");
-            return "{\"results\":[{\"location\":\"104.07,30.67\"}]}";
+            return "{\"results\":[{\"city\":\"成都市\",\"location\":\"104.07,30.67\"}]}";
         });
 
         JsonNode candidates = JSON.readTree(facade.resolve(
@@ -1051,7 +1170,7 @@ class NavigationToolFacadeTest {
             if (name.equals("maps_text_search")) {
                 return "{\"pois\":[{\"name\":\"候选一\"},{\"name\":\"候选二\"}]}";
             }
-            return "{\"geocodes\":[{\"location\":\"115.4696,38.8654\"}]}";
+            return "{\"geocodes\":[{\"city\":\"保定市\",\"location\":\"115.4696,38.8654\"}]}";
         }, now::get, millis -> {
             sleeps.add(millis);
             now.addAndGet(TimeUnit.MILLISECONDS.toNanos(millis));
@@ -1077,7 +1196,7 @@ class NavigationToolFacadeTest {
             if (geoCalls.getAndIncrement() == 0) {
                 throw new McpToolException("API 调用失败：CUQPS_HAS_EXCEEDED_THE_LIMIT");
             }
-            return "{\"geocodes\":[{\"location\":\"115.4696,38.8654\"}]}";
+            return "{\"geocodes\":[{\"city\":\"保定市\",\"location\":\"115.4696,38.8654\"}]}";
         }, now::get, millis -> {
             sleeps.add(millis);
             now.addAndGet(TimeUnit.MILLISECONDS.toNanos(millis));
@@ -1173,11 +1292,11 @@ class NavigationToolFacadeTest {
             if (name.equals("maps_regeocode")) return "{\"city\":\"成都市\"}";
             if (name.equals("maps_around_search")) return """
                     {"pois":[
-                     {"name":"外地火车站","location":"116.40,39.90"},
-                     {"name":"成都东站","location":"104.14,30.63"}]}
+                     {"name":"外地火车站","city":"北京市","location":"116.40,39.90"},
+                     {"name":"成都东站","city":"成都市","location":"104.14,30.63"}]}
                     """;
             if (name.equals("maps_text_search")) return """
-                    {"pois":[{"name":"成都天府国际机场","location":"104.44,30.31"}]}
+                    {"pois":[{"name":"成都天府国际机场","city":"成都市","location":"104.44,30.31"}]}
                     """;
             throw new AssertionError("unexpected call: " + name);
         });
@@ -1199,17 +1318,17 @@ class NavigationToolFacadeTest {
             calls.add(name);
             return switch (name) {
                 case "maps_around_search" ->
-                        "{\"pois\":[{\"name\":\"外地火车站\",\"location\":\"116.40,39.90\"}]}";
+                        "{\"pois\":[{\"name\":\"外地火车站\",\"city\":\"北京市\",\"location\":\"116.40,39.90\"}]}";
                 case "maps_regeocode" -> "{\"city\":\"成都市\"}";
                 case "maps_text_search" -> {
                     if (!args.contains("火车站")) {
-                        yield "{\"pois\":[{\"name\":\"成都天府国际机场\",\"location\":\"104.44,30.31\"}]}";
+                        yield "{\"pois\":[{\"name\":\"成都天府国际机场\",\"city\":\"成都市\",\"location\":\"104.44,30.31\"}]}";
                     }
                     assertTrue(args.contains("成都市"));
                     yield """
                             {"pois":[
-                             {"name":"外地火车站","location":"116.40,39.90"},
-                             {"name":"成都站","location":"104.08,30.69"}]}
+                             {"name":"外地火车站","city":"北京市","location":"116.40,39.90"},
+                             {"name":"成都站","city":"成都市","location":"104.08,30.69"}]}
                             """;
                 }
                 default -> throw new AssertionError("unexpected call: " + name);
@@ -1245,12 +1364,12 @@ class NavigationToolFacadeTest {
     void laterGenericStationStillSearchesFromCurrentVehiclePosition() throws Exception {
         NavigationToolFacade facade = new NavigationToolFacade(tools(), (name, args) -> {
             if (name.equals("maps_text_search")) return """
-                    {"pois":[{"name":"北京天安门","location":"116.40,39.91"}]}
+                    {"pois":[{"name":"北京天安门","city":"北京市","location":"116.40,39.91"}]}
                     """;
             if (name.equals("maps_regeocode")) return "{\"city\":\"成都市\"}";
             if (name.equals("maps_around_search")) {
                 assertTrue(args.contains("104.06,30.65"));
-                return "{\"pois\":[{\"name\":\"成都东站\",\"location\":\"104.14,30.63\"}]}";
+                return "{\"pois\":[{\"name\":\"成都东站\",\"city\":\"成都市\",\"location\":\"104.14,30.63\"}]}";
             }
             throw new AssertionError("unexpected call: " + name);
         });
@@ -1271,11 +1390,11 @@ class NavigationToolFacadeTest {
             assertEquals("maps_around_search", name);
             return """
                     {"pois":[
-                      {"name":"远处火车站","location":"104.8,30.65"},
-                      {"name":"成都东站","location":"104.14,30.63"},
-                      {"name":"成都站地铁站","location":"104.0601,30.6501"},
-                      {"name":"火车站酒店","location":"104.0601,30.6501"},
-                      {"name":"成都站","location":"104.08,30.69"}]}
+                      {"name":"远处火车站","city":"成都市","location":"104.8,30.65"},
+                      {"name":"成都东站","city":"成都市","location":"104.14,30.63"},
+                      {"name":"成都站地铁站","city":"成都市","location":"104.0601,30.6501"},
+                      {"name":"火车站酒店","city":"成都市","location":"104.0601,30.6501"},
+                      {"name":"成都站","city":"成都市","location":"104.08,30.69"}]}
                     """;
         });
         var result = JSON.readTree(facade.resolve("""

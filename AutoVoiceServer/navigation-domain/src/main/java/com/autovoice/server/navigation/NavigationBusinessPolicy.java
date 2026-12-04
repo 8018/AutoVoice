@@ -9,7 +9,7 @@ import java.util.function.*;
 /** Singleton navigation policy. The injected reader is the verified navigation resolver, never a model reply. */
 public final class NavigationBusinessPolicy implements BusinessDomainPolicy {
     private static final ObjectMapper JSON=new ObjectMapper();
-    private final Function<String,CompletableFuture<Reply>> verifiedSearch;
+    private final BiFunction<SessionContext,String,CompletableFuture<Reply>> verifiedSearch;
     private final NavigationAttributeDialogue attributes;
     private final NavigationChargingDialogue charging;
     public NavigationBusinessPolicy(Function<String,CompletableFuture<Reply>> verifiedSearch){this(verifiedSearch,NavigationAttributeSource.UNAVAILABLE,java.time.Clock.systemUTC());}
@@ -17,6 +17,10 @@ public final class NavigationBusinessPolicy implements BusinessDomainPolicy {
         this(verifiedSearch,source,NavigationChargingSource.UNAVAILABLE,clock);
     }
     public NavigationBusinessPolicy(Function<String,CompletableFuture<Reply>> verifiedSearch,NavigationAttributeSource attributes,
+                                    NavigationChargingSource charging,java.time.Clock clock){
+        this((context,arguments)->verifiedSearch.apply(arguments),attributes,charging,clock);
+    }
+    public NavigationBusinessPolicy(BiFunction<SessionContext,String,CompletableFuture<Reply>> verifiedSearch,NavigationAttributeSource attributes,
                                     NavigationChargingSource charging,java.time.Clock clock){
         this.verifiedSearch=Objects.requireNonNull(verifiedSearch);this.attributes=new NavigationAttributeDialogue(attributes,clock);
         this.charging=new NavigationChargingDialogue(charging,clock);
@@ -50,7 +54,7 @@ public final class NavigationBusinessPolicy implements BusinessDomainPolicy {
         String location=RequestLocation.nearbyLocation(input.context());if(location!=null)request.put("location",location);
         var reference=RequestLocation.from(input.context());if(reference!=null && reference.referenceCity(System.currentTimeMillis())!=null)request.put("locationReferenceCity",reference.referenceCity(System.currentTimeMillis()));
         CompletableFuture<Reply> source;
-        try {source=verifiedSearch.apply(request.toString());}catch(RuntimeException failure){source=CompletableFuture.failedFuture(failure);}
+        try {source=verifiedSearch.apply(input.context(),request.toString());}catch(RuntimeException failure){source=CompletableFuture.failedFuture(failure);}
         var pending=source;
         var output=new CompletableFuture<Optional<Decision>>() {
             @Override public boolean cancel(boolean interrupt){boolean changed=super.cancel(interrupt);if(changed)pending.cancel(interrupt);return changed;}
