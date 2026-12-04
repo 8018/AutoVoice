@@ -30,6 +30,16 @@ import java.util.List;
 /** Shared ASR, business LLM and navigation assembly for both speech build variants. */
 @Configuration
 public class BusinessBackendConfig {
+    private final TelemetryRecorder navigationRecorder;
+
+    public BusinessBackendConfig() {
+        this(com.autovoice.server.contracts.telemetry.NoopTelemetryRecorder.INSTANCE);
+    }
+
+    @org.springframework.beans.factory.annotation.Autowired
+    public BusinessBackendConfig(TelemetryRecorder navigationRecorder) {
+        this.navigationRecorder = navigationRecorder;
+    }
 
     @Bean
     public AgentExecutionRuntime agentExecutionRuntime() {
@@ -114,9 +124,12 @@ public class BusinessBackendConfig {
             com.autovoice.server.navigation.NavigationChargingSource charging) {
         if (!enabled) return com.autovoice.server.contracts.BusinessDialogue.NONE;
         return new com.autovoice.server.businessdialogue.BusinessDialogueService(List.of(
-                new com.autovoice.server.navigation.NavigationBusinessPolicy(arguments ->
-                        runtime.submitToolRead(() -> NavigationCandidateReplies.fromResolution(
-                                registry.callTool(NavigationCandidateReplies.RESOLVE_TOOL, arguments)).orElseThrow()),attributes,charging,Clock.systemUTC())));
+                new com.autovoice.server.navigation.NavigationBusinessPolicy((context, arguments) -> {
+                    var trace = com.autovoice.server.contracts.NavigationTrace.create(navigationRecorder,
+                            (String) context.attrs().get("requestId"), "");
+                    return runtime.submitToolRead(() -> NavigationCandidateReplies.fromResolution(
+                            registry.callToolWithTrace(NavigationCandidateReplies.RESOLVE_TOOL, arguments, trace)).orElseThrow());
+                },attributes,charging,Clock.systemUTC())));
     }
 
     public com.autovoice.server.contracts.BusinessDialogue businessDialogue(

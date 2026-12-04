@@ -1,0 +1,938 @@
+{
+  "version": 33,
+  "dialogueWireSuite": {
+    "version": 1,
+    "productIds": [
+      "I01",
+      "I02",
+      "I03"
+    ],
+    "architectureIds": [
+      "DM05",
+      "DM09",
+      "DM11",
+      "DM14"
+    ],
+    "sharedFixtureCases": 55,
+    "catalogue": "tools/qa/navigation-dialogue-wire-cases.mjs",
+    "categories": [
+      "normal",
+      "failure",
+      "boundary",
+      "multi_turn"
+    ],
+    "scope": "typed protocol and actual reply/candidate/dispatcher routes only; business service and app adoption not yet enabled",
+    "retainsPreviousVersion": 16,
+    "fullBusinessDialogueAcceptance": false
+  },
+  "businessAdoptionStoreSuite": {
+    "version": 1,
+    "productIds": [
+      "I02",
+      "I03",
+      "I04"
+    ],
+    "architectureIds": [
+      "DM01",
+      "DM02",
+      "DM03",
+      "DM04",
+      "DM07",
+      "DM08"
+    ],
+    "moduleCases": 19,
+    "catalogue": "tools/qa/navigation-business-adoption-cases.mjs",
+    "source": "BusinessTaskStoreTest",
+    "categories": [
+      "normal",
+      "failure",
+      "boundary",
+      "multi_turn"
+    ],
+    "scope": "real cloud-internal adoption store only; packaged but not wired or advertised; not full business DM",
+    "cloudScope": "unchanged full legacy text/route/voice/statistics regression; no business_dialogue_v1 endpoint acceptance claimed",
+    "retainsPreviousVersion": 15,
+    "gatewayClientAcceptance": false
+  },
+  "museumNestedIdentitySuite": {
+    "version": 1,
+    "productIds": [
+      "A01",
+      "A03",
+      "B05"
+    ],
+    "moduleCasesAdded": 2,
+    "categories": [
+      "normal",
+      "failure",
+      "boundary",
+      "multi_turn"
+    ],
+    "source": "NavigationToolFacadeTest",
+    "trigger": "Full dev gate exact_museum-1 included an internal exhibition room; initial failure retained",
+    "cloudScope": "Existing exact_museum-1 and all original 53 text cases remain unchanged"
+  },
+  "destinationRecoverySuite": {
+    "version": 1,
+    "productIds": [
+      "F05",
+      "G08",
+      "I02",
+      "I03"
+    ],
+    "domainCases": 7,
+    "privateFileCases": 3,
+    "runtimeCases": 10,
+    "categories": [
+      "normal",
+      "failure",
+      "boundary",
+      "multi_turn"
+    ],
+    "scope": "confirmed destination-only local persistence; restart never restores pending or active tasks; explicit replan and route selection required",
+    "evidenceLayers": [
+      "real-domain-store",
+      "real-private-file-storage",
+      "Android-runtime-with-controlled-map-port-on-emulator",
+      "full-dev-text-route-synthetic-voice-statistics"
+    ],
+    "sources": [
+      "NavigationDestinationHistoryTest",
+      "NavigationDestinationHistoryStorageTest",
+      "NavigationRuntimeIntegrationTest"
+    ],
+    "cloudScope": "local capability; existing frozen text v6 and voice v4 retained unchanged",
+    "physicalDeviceAcceptance": false,
+    "drivingAcceptance": false
+  },
+  "description": "业务基准按能力追加；云端文本、端侧行为和管理接口分层验证，不用文本回复冒充设备执行。",
+  "activeEditPreviewSuite": {
+    "version": 1,
+    "productIds": [
+      "E02",
+      "E03",
+      "E04",
+      "E05",
+      "I02",
+      "I03"
+    ],
+    "domainCases": 6,
+    "runtimeCases": 10,
+    "actualSdkCases": 2,
+    "categories": [
+      "normal",
+      "failure",
+      "boundary",
+      "multi_turn"
+    ],
+    "scope": "independent read-only preview for the current active edit; retains live guidance; actual route replacement not enabled",
+    "vendorSubmissionEnabled": false,
+    "sources": [
+      "NavigationEditPreviewTest",
+      "NavigationRuntimeIntegrationTest",
+      "AmapIndependentEditProbeTest#adapterEditPreviewKeepsGuidanceOnBothFailureAndSuccess"
+    ],
+    "cloudScope": "local preview only; existing cloud text v6 and voice v4 cases retained in full"
+  },
+  "activeEditDraftSuite": {
+    "version": 1,
+    "productIds": [
+      "E02",
+      "E03",
+      "E04",
+      "E05",
+      "I03"
+    ],
+    "domainCases": 6,
+    "runtimeCases": 7,
+    "scope": "local draft preparation, editing and invalidation only; vendor submission not enabled or counted as implemented",
+    "vendorSubmissionEnabled": false,
+    "sources": [
+      "NavigationTripEditTest",
+      "NavigationRuntimeIntegrationTest"
+    ]
+  },
+  "progressQuerySuite": {
+    "version": 1,
+    "productIds": [
+      "F01",
+      "F02",
+      "F03",
+      "I03"
+    ],
+    "runtimeCasesAdded": 3,
+    "calendarUnitCases": 3,
+    "scope": "real Android runtime with injected public progress plus calendar boundaries; not driving acceptance",
+    "sources": [
+      "NavigationRuntimeIntegrationTest",
+      "ArrivalDayLabelTest"
+    ]
+  },
+  "stopConfirmationSuite": {
+    "version": 1,
+    "productIds": [
+      "F04",
+      "I02",
+      "I03",
+      "I06"
+    ],
+    "actualSdkCases": 2,
+    "runtimeCasesAdded": 4,
+    "scope": "SDK stop flag must remain unknown without trusted receipt; Android runtime timeout and injected trusted events; no microphone/driving or vendor stop-normal acceptance",
+    "sources": [
+      "AmapNavigationExecutionTest",
+      "NavigationRuntimeIntegrationTest"
+    ]
+  },
+  "savedPlaceConfirmationSuite": {
+    "version": 1,
+    "source": "AutoVoice/voice-business/src/test/kotlin/com/autovoice/voicebusiness/navigation/SavedNavigationConfirmationTest.kt",
+    "productIds": [
+      "C01",
+      "C02",
+      "C04",
+      "C05",
+      "I03",
+      "I04"
+    ],
+    "cases": 9,
+    "categories": [
+      "normal",
+      "failure",
+      "boundary",
+      "multi_turn"
+    ],
+    "scope": "actual local saved-place and dialogue modules; no device microphone or driving acceptance",
+    "cloudScope": "unchanged; local addresses never sent to cloud; all existing text/route/voice/statistics gates retained"
+  },
+  "acceptanceDefinitionSuite": {
+    "version": 2,
+    "source": "tools/qa/navigation-acceptance-catalog.mjs",
+    "readableCases": "docs/navigation-test-cases.md",
+    "machineCases": "docs/qa/navigation-acceptance-cases-v2.json",
+    "productItems": 58,
+    "productCases": 232,
+    "currentArchitectureCases": 20,
+    "futureBusinessDmCases": 16,
+    "retainsManualExpressions": 208,
+    "policy": "candidate selection or confirmation before execution",
+    "status": "definitions_written_not_all_automated_or_executed"
+  },
+  "cloudTextSuite": {
+    "version": 7,
+    "source": "tools/qa/navigation-scenarios.mjs",
+    "scenarios": 45,
+    "requests": 58,
+    "retainsOriginalRequests": 23,
+    "retainsV2Requests": 27,
+    "retainsV3Requests": 33,
+    "latestLocationEvidence": "docs/qa/navigation-benchmark-runs/2026-11-21T14-21-22.865Z-339a159.json",
+    "v5Additions": {
+      "planning_reverse": [
+        "D02",
+        "D03"
+      ],
+      "planning_three": [
+        "D02",
+        "D03"
+      ]
+    },
+    "retainsV4Requests": 44,
+    "retainsV5Requests": 46,
+    "v6Additions": {
+      "purpose_named": [
+        "A01",
+        "B01"
+      ],
+      "purpose_trip": [
+        "D02",
+        "D03"
+      ],
+      "purpose_followup": [
+        "A01",
+        "B01",
+        "B02"
+      ],
+      "purpose_nearby": [
+        "A06",
+        "A08"
+      ],
+      "purpose_boundary": [
+        "A08",
+        "I01"
+      ],
+      "purpose_feature": [
+        "A08",
+        "I01"
+      ]
+    },
+    "retainsV6Requests": 53,
+    "v7Additions": {
+      "location_donghu_local": [
+        "A01",
+        "A03",
+        "B01"
+      ],
+      "location_donghu_boundary": [
+        "A01",
+        "A03"
+      ],
+      "location_donghu_missing": [
+        "A03",
+        "I03"
+      ],
+      "location_donghu_explicit": [
+        "A01",
+        "A03",
+        "B01",
+        "B02"
+      ]
+    },
+    "v7ArchitectureCatalogue": "tools/qa/navigation-architecture-cases.mjs#cityScopeV1"
+  },
+  "addedBusinessCases": [
+    {
+      "id": "I06-N01",
+      "productId": "I06",
+      "category": "normal",
+      "target": "成功、受理、失败和未知分列；成功率只用成功数除以有效唯一终态总数，P50/P95使用真实耗时",
+      "test": "AutoVoiceServer/telemetry/src/test/java/com/autovoice/server/telemetry/NavigationStatisticsTest.java",
+      "status": "offline_passed",
+      "evidence": "docs/navigation-metrics-dashboard-report.md"
+    },
+    {
+      "id": "I06-F01",
+      "productId": "I06",
+      "category": "failure",
+      "target": "上传令牌不能读管理统计；时间范围非法、超范围或缺失被拒绝；页面失败可重试",
+      "test": "AutoVoiceServer/telemetry/src/test/java/com/autovoice/server/telemetry/NavigationStatisticsTest.java",
+      "status": "offline_passed",
+      "evidence": "docs/navigation-metrics-dashboard-report.md"
+    },
+    {
+      "id": "I06-B01",
+      "productId": "I06",
+      "category": "boundary",
+      "target": "重复操作只计一次；过滤错误枚举、非法耗时和匿名记录；空数据不伪造为零延迟成功",
+      "test": "AutoVoiceServer/telemetry/src/test/java/com/autovoice/server/telemetry/NavigationStatisticsTest.java",
+      "status": "offline_passed",
+      "evidence": "docs/navigation-metrics-dashboard-report.md"
+    },
+    {
+      "id": "I06-M01",
+      "productId": "I06",
+      "category": "multi_turn",
+      "target": "操作期间会话改变后，终态仍属于开始时的设备和会话；不混入语音轮次",
+      "test": "AutoVoice/app/src/test/kotlin/com/autovoice/app/telemetry/TelemetryClientTest.kt",
+      "status": "offline_passed",
+      "evidence": "docs/navigation-metrics-dashboard-report.md"
+    },
+    {
+      "id": "I06-M02",
+      "productId": "I06",
+      "category": "multi_turn",
+      "target": "切换设备/时间窗时，旧请求晚到不能覆盖新筛选结果",
+      "test": "AutoVoiceServer/telemetry-web/src/App.test.tsx",
+      "status": "offline_passed",
+      "evidence": "docs/navigation-metrics-dashboard-report.md"
+    },
+    {
+      "id": "D02-N01",
+      "productId": "D02",
+      "category": "normal",
+      "target": "GPS常用地址和GCJ地点混合成草稿，经官方转换后按顺序交接",
+      "status": "offline_passed",
+      "test": "AutoVoice/voice-business/src/test/kotlin/com/autovoice/voicebusiness/navigation/NavigationBusinessBoundaryTest.kt",
+      "evidence": "docs/navigation-mixed-trip-report.md"
+    },
+    {
+      "id": "D02-F01",
+      "productId": "D02",
+      "category": "failure",
+      "target": "转换失败、缺定位、断网或超时不得打开原混合坐标路线",
+      "status": "offline_passed",
+      "test": "AutoVoice/voice-business/src/test/kotlin/com/autovoice/voicebusiness/navigation/NavigationBusinessBoundaryTest.kt",
+      "evidence": "docs/navigation-mixed-trip-report.md"
+    },
+    {
+      "id": "D02-B01",
+      "productId": "D02",
+      "category": "boundary",
+      "target": "数量、顺序、已有GCJ坐标与保存地址版本必须核对",
+      "status": "offline_passed",
+      "test": "AutoVoice/voice-business/src/test/kotlin/com/autovoice/voicebusiness/navigation/NavigationBusinessBoundaryTest.kt",
+      "evidence": "docs/navigation-mixed-trip-report.md"
+    },
+    {
+      "id": "D02-M01",
+      "productId": "D02",
+      "category": "multi_turn",
+      "target": "取消、替换、保存地址变化及晚到或重复回调不得打开旧路线",
+      "status": "offline_passed",
+      "test": "AutoVoice/voice-business/src/test/kotlin/com/autovoice/voicebusiness/navigation/NavigationBusinessBoundaryTest.kt",
+      "evidence": "docs/navigation-mixed-trip-report.md"
+    },
+    {
+      "id": "A01-N01",
+      "productId": "A01",
+      "category": "normal",
+      "target": "保留完整车站和博物馆专名；机场简称由同一地点详情核验",
+      "test": "AutoVoiceServer/skill-mcp/src/test/java/com/autovoice/server/skillmcp/NavigationToolFacadeTest.java",
+      "status": "offline_passed",
+      "evidence": "docs/navigation-exact-place-report.md"
+    },
+    {
+      "id": "A01-F01",
+      "productId": "A01",
+      "category": "failure",
+      "target": "机场详情身份不一致或前缀无证据时拒绝错误候选",
+      "test": "AutoVoiceServer/skill-mcp/src/test/java/com/autovoice/server/skillmcp/NavigationToolFacadeTest.java",
+      "status": "offline_passed",
+      "evidence": "docs/navigation-exact-place-report.md"
+    },
+    {
+      "id": "A01-B01",
+      "productId": "A01",
+      "category": "boundary",
+      "target": "指定地点只返回本体或明确分馆，城市类别与品牌查询仍可返回不同门店",
+      "test": "AutoVoiceServer/skill-mcp/src/test/java/com/autovoice/server/skillmcp/NavigationToolFacadeTest.java",
+      "status": "offline_passed",
+      "evidence": "docs/navigation-exact-place-report.md"
+    },
+    {
+      "id": "B05-M01",
+      "productId": "B05",
+      "category": "multi_turn",
+      "target": "精确目标换批耗尽不拿无关地点凑数；城市纠正保留明确新范围",
+      "test": "AutoVoiceServer/skill-mcp/src/test/java/com/autovoice/server/skillmcp/NavigationToolFacadeTest.java",
+      "status": "offline_passed",
+      "evidence": "docs/navigation-exact-place-report.md"
+    },
+    {
+      "id": "I01-SDK-B01",
+      "productId": "I01",
+      "category": "boundary",
+      "target": "不同讯飞SDK核心不得直接合并；失败保留已有产物",
+      "test": "AutoVoice/tools/tests/test_prepare_iflytek_aikit.py",
+      "status": "offline_passed",
+      "evidence": "docs/navigation-local-asr-device-report.md"
+    },
+    {
+      "id": "I01-SDK-N01",
+      "productId": "I01",
+      "category": "normal",
+      "target": "授权真机上唤醒启用时固定录音仍被本地识别；不执行车控动作",
+      "test": "AutoVoice/app/src/androidTest/kotlin/com/autovoice/app/IflytekCombinedCapabilitiesDeviceTest.kt",
+      "status": "blocked_sdk_identity",
+      "evidence": "docs/navigation-local-asr-device-report.md"
+    },
+    {
+      "id": "A03-VOICE-N01",
+      "productId": "A03",
+      "category": "normal",
+      "target": "公共合成语音“找北京的博物馆”经过实际云端ASR，返回北京范围内的有效候选",
+      "test": "tools/qa/navigation-voice-benchmark.mjs",
+      "status": "synthetic_cloud_voice_passed",
+      "evidence": "docs/qa/navigation-voice-runs/2026-11-13T14-23-22.614Z-926a679.json"
+    },
+    {
+      "id": "B01-VOICE-N01",
+      "productId": "B01",
+      "category": "normal",
+      "target": "候选编号、名称与最多3项结构化列表一致；完整候选文本可返回有效TTS音频，但不证明每个名称实际可听清",
+      "test": "tools/qa/navigation-voice-benchmark.mjs",
+      "status": "synthetic_cloud_voice_passed",
+      "evidence": "docs/qa/navigation-voice-runs/2026-11-13T14-23-22.614Z-926a679.json"
+    },
+    {
+      "id": "B02-VOICE-M01",
+      "productId": "B02",
+      "category": "multi_turn",
+      "target": "同一连接采用列表后说“第二个”，名称、坐标、候选ID和选择ID全部匹配；只检查动作不启动地图",
+      "test": "tools/qa/navigation-voice-benchmark.mjs",
+      "status": "synthetic_cloud_voice_passed",
+      "evidence": "docs/qa/navigation-voice-runs/2026-11-13T14-23-22.614Z-926a679.json"
+    },
+    {
+      "id": "B01-VOICE-F01",
+      "productId": "B01",
+      "category": "failure",
+      "target": "通用提示漏报候选名、缺失回复或ASR、畸形/截断WAV及不明PCM格式均判失败",
+      "test": "tools/qa/tests/navigation-voice.test.mjs",
+      "status": "offline_passed",
+      "evidence": "docs/navigation-benchmark.md"
+    },
+    {
+      "id": "B01-VOICE-B01",
+      "productId": "B01",
+      "category": "boundary",
+      "target": "缺第二候选、重复候选身份、非法北京坐标或超过独立15秒语音门槛不得通过",
+      "test": "tools/qa/tests/navigation-voice.test.mjs",
+      "status": "offline_passed",
+      "evidence": "docs/navigation-benchmark.md"
+    },
+    {
+      "id": "B02-VOICE-F01",
+      "productId": "B02",
+      "category": "failure",
+      "target": "选择其他列表、其他候选或坐标不符，以及识别成第一项必须失败",
+      "test": "tools/qa/tests/navigation-voice.test.mjs",
+      "status": "offline_passed",
+      "evidence": "docs/navigation-benchmark.md"
+    },
+    {
+      "id": "B02-INTERRUPT-N01",
+      "productId": "B02",
+      "category": "normal",
+      "target": "候选出现但尚未播报即可直接说序号，取消待播报并保留候选身份",
+      "test": "AutoVoice/app/src/test/kotlin/com/autovoice/app/RecordingCoordinatorTest.kt",
+      "status": "offline_passed_device_pending",
+      "evidence": "docs/navigation-speaking-selection-report.md"
+    },
+    {
+      "id": "B02-INTERRUPT-M01",
+      "productId": "B02",
+      "category": "multi_turn",
+      "target": "长播报中接受新选择后停止旧输出，旧播放回调不能关闭新轮",
+      "test": "AutoVoice/voice-business/src/test/kotlin/com/autovoice/voicebusiness/VoiceBusinessServiceTest.kt",
+      "status": "offline_passed_device_pending",
+      "evidence": "docs/navigation-speaking-selection-report.md"
+    },
+    {
+      "id": "B02-INTERRUPT-F01",
+      "productId": "B02",
+      "category": "failure",
+      "target": "未被接受的噪音不执行导航，随后仍可再次打断选择",
+      "test": "AutoVoice/app/src/test/kotlin/com/autovoice/app/RecordingCoordinatorTest.kt",
+      "status": "offline_passed_device_pending",
+      "evidence": "docs/navigation-speaking-selection-report.md"
+    },
+    {
+      "id": "B02-INTERRUPT-B01",
+      "productId": "B02",
+      "category": "boundary",
+      "target": "排队的准备阶段VAD在播报开始后不能绕过回声保护",
+      "test": "AutoVoice/app/src/test/kotlin/com/autovoice/app/RecordingCoordinatorTest.kt",
+      "status": "offline_passed_device_pending",
+      "evidence": "docs/navigation-speaking-selection-report.md"
+    },
+    {
+      "id": "B01-PLAYBACK-B01",
+      "productId": "B01",
+      "category": "boundary",
+      "target": "候选播放超过10秒仍保留会话；重复STARTED不能无限延长播放看门狗",
+      "test": "AutoVoice/voice-business/src/test/kotlin/com/autovoice/voicebusiness/VoiceBusinessServiceTest.kt",
+      "status": "offline_passed_device_pending",
+      "evidence": "docs/navigation-speaking-selection-report.md"
+    },
+    {
+      "id": "A03-LOC-N01",
+      "productId": "A03",
+      "category": "normal",
+      "target": "新鲜位置补城市；缓存只作上次城市参考；用户城市优先",
+      "status": "offline_and_dev_passed",
+      "test": "tools/qa/navigation-scenarios.mjs",
+      "evidence": "docs/qa/navigation-location-runs/20261121-location-context/verification-summary.json"
+    },
+    {
+      "id": "A03-LOC-F01",
+      "productId": "A03",
+      "category": "failure",
+      "target": "无效位置、无权限或无位置不继承旧请求",
+      "status": "offline_and_dev_passed",
+      "test": "tools/qa/navigation-scenarios.mjs",
+      "evidence": "docs/qa/navigation-location-runs/20261121-location-context/verification-summary.json"
+    },
+    {
+      "id": "A03-LOC-B01",
+      "productId": "A03",
+      "category": "boundary",
+      "target": "超过24小时缓存不提供当前城市或路线起点",
+      "status": "offline_and_dev_passed",
+      "test": "tools/qa/navigation-scenarios.mjs",
+      "evidence": "docs/qa/navigation-location-runs/20261121-location-context/verification-summary.json"
+    },
+    {
+      "id": "A03-LOC-M01",
+      "productId": "A03",
+      "category": "multi_turn",
+      "target": "同连接位置更新或缺失逐轮替换，取消后不恢复旧位置",
+      "status": "offline_and_dev_passed",
+      "test": "tools/qa/navigation-scenarios.mjs",
+      "evidence": "docs/qa/navigation-location-runs/20261121-location-context/verification-summary.json"
+    }
+  ],
+  "routeApiSuite": {
+    "version": 1,
+    "source": "tools/qa/navigation-route-benchmark.mjs",
+    "requests": 3,
+    "scope": "official provider coordinate conversion and route preview only; not Android handoff acceptance"
+  },
+  "statisticsApiSuite": {
+    "version": 1,
+    "source": "tools/qa/navigation-statistics-benchmark.py",
+    "scope": "read-only admin empty/bounds/assets; no synthetic live uploads",
+    "checks": 3
+  },
+  "cloudVoiceSuite": {
+    "version": 4,
+    "source": "tools/qa/navigation-voice-benchmark.mjs",
+    "voiceRequests": 6,
+    "candidateReplyTtsChecks": 1,
+    "voiceLatencyBudgetMs": 15000,
+    "ttsLatencyBudgetMs": 15000,
+    "measurement": "audio_start to final reply includes paced upload and cloud ASR; fixture TTS, reply TTS and failure recovery text measured separately",
+    "scope": "public synthetic speech and exact candidate identity only; no device microphone, playback audibility, map execution or driving acceptance",
+    "evidence": "docs/qa/navigation-voice-runs/2026-11-21T14-22-27.457Z-339a159.json",
+    "evidenceNote": "Initial recorded second-turn product ID B01 is a metadata error; correct product ID is B02. Original evidence is preserved unchanged.",
+    "retainsV1Cases": 3,
+    "addedCases": [
+      "voice-location_live",
+      "voice-location_cached",
+      "voice-terminal-failure",
+      "voice-failure-recovery",
+      "voice-visit-purpose"
+    ],
+    "baselineEvidence": "docs/qa/navigation-voice-runs/2026-11-13T14-23-22.614Z-926a679.json",
+    "textRecoveryChecks": 1,
+    "retainsV2Cases": 5,
+    "retainsV3Cases": 7,
+    "terminalFailureBudgetMs": 12000,
+    "textRecoveryBudgetMs": 8000
+  },
+  "navigationTraceSuite": {
+    "version": 2,
+    "source": "tools/qa/navigation-trace-judge.mjs",
+    "cases": 8,
+    "retainsV1Cases": 5,
+    "scope": "persisted model and bound arguments plus per-stop map trace for public full-text cases"
+  },
+  "dialogueRuntimeSuite": {
+    "version": 1,
+    "retainsPreviousVersion": 17,
+    "catalogue": "tools/qa/navigation-dialogue-runtime-cases.mjs",
+    "cloudCases": 9,
+    "categories": [
+      "normal",
+      "failure",
+      "boundary",
+      "multi_turn"
+    ],
+    "productIds": [
+      "A01",
+      "B01",
+      "I02",
+      "I03"
+    ],
+    "architectureIds": [
+      "DM01",
+      "DM02",
+      "DM03",
+      "DM04",
+      "DM05",
+      "DM06",
+      "DM07",
+      "DM08",
+      "DM11",
+      "DM12",
+      "DM14",
+      "DM15",
+      "DM16"
+    ],
+    "scope": "actual business runtime and negotiated gateway/Android consumer; legacy complex navigation stays on its existing planner",
+    "executionEvidence": "docs/qa/navigation-completion-runs/20261125-dialogue-runtime",
+    "physicalAcceptance": false
+  },
+  "searchProviderSuite": {
+    "version": 1,
+    "retainsPreviousVersion": 18,
+    "catalogue": "tools/qa/navigation-search-provider-cases.mjs",
+    "catalogueCases": 10,
+    "productIds": [
+      "A01",
+      "A02",
+      "A03",
+      "A05",
+      "A07",
+      "A08",
+      "B01",
+      "I01",
+      "I02",
+      "I03",
+      "I04"
+    ],
+    "provider": "deepseek_search",
+    "coordinates": "amap_geocode",
+    "categories": [
+      "normal",
+      "failure",
+      "boundary",
+      "multi_turn"
+    ],
+    "execution": "offline_passed_cloud_and_emulator_failed",
+    "fullCloudGateRequired": true,
+    "physicalAcceptance": false,
+    "moduleCasesAdded": 72,
+    "actualTestClasses": {
+      "DeepSeekPlaceSearchTest": {
+        "tests": 34,
+        "failures": 0,
+        "errors": 0,
+        "skipped": 0
+      },
+      "DeepSeekRegistryBindingTest": {
+        "tests": 9,
+        "failures": 0,
+        "errors": 0,
+        "skipped": 0
+      },
+      "DeepSeekNearbyFacadeTest": {
+        "tests": 3,
+        "failures": 0,
+        "errors": 0,
+        "skipped": 0
+      },
+      "DeepSeekGeocodeEvidenceTest": {
+        "tests": 15,
+        "failures": 0,
+        "errors": 0,
+        "skipped": 0
+      },
+      "AmapGeocodeRelayTest": {
+        "tests": 5,
+        "failures": 0,
+        "errors": 0,
+        "skipped": 0
+      },
+      "DeepSeekGeocodeRegistryTest": {
+        "tests": 2,
+        "failures": 0,
+        "errors": 0,
+        "skipped": 0
+      },
+      "AppConfigSearchProviderTest": {
+        "tests": 4,
+        "failures": 0,
+        "errors": 0,
+        "skipped": 0
+      }
+    },
+    "latestEvidence": "docs/qa/navigation-completion-runs/20261125-deepseek-search/README.md"
+  },
+  "quotaRecoverySuite": {
+    "version": 1,
+    "retainsPreviousVersion": 19,
+    "catalogue": "tools/qa/navigation-quota-recovery-cases.mjs",
+    "productIds": [
+      "A01",
+      "A03",
+      "A08",
+      "I01",
+      "I02",
+      "I03",
+      "I04"
+    ],
+    "moduleCasesAdded": 9,
+    "execution": "offline_and_amap_cloud_passed_daily_deepseek_unchanged",
+    "scope": "static public POI detail reuse and session-language policy; no live availability evidence",
+    "latestEvidence": "docs/qa/navigation-completion-runs/20261201-quota-recovery"
+  },
+  "voiceEditSuite": {
+    "version": 1,
+    "retainsPreviousVersion": 20,
+    "catalogue": "tools/qa/navigation-voice-edit-cases.mjs",
+    "productIds": [
+      "E02",
+      "E03",
+      "E04",
+      "I03"
+    ],
+    "androidRuntimeMethodsAdded": 15,
+    "connectedOwnerJvmMethodsAdded": 7,
+    "execution": "offline_emulator_and_amap_cloud_regression_passed",
+    "sdkActiveCommitSupported": false,
+    "latestEvidence": "docs/qa/navigation-completion-runs/20261201-voice-edit"
+  },
+  "detourEvidenceSuite": {
+    "version": 1,
+    "retainsPreviousVersion": 21,
+    "catalogue": "tools/qa/navigation-detour-evidence-cases.mjs",
+    "productIds": [
+      "E01"
+    ],
+    "moduleCasesAdded": 7,
+    "runtimeMethodsAdded": 3,
+    "execution": "software_offline_emulator_full_dev_gate_passed",
+    "providerComparableEstimationSupported": false,
+    "latestEvidence": "docs/qa/navigation-completion-runs/20261201-detour-evidence"
+  },
+  "energyKernelSuite": {
+    "version": 1,
+    "retainsPreviousVersion": 22,
+    "catalogue": "tools/qa/navigation-energy-kernel-cases.mjs",
+    "productIds": [
+      "H02",
+      "H03",
+      "H04"
+    ],
+    "moduleCasesAdded": 16,
+    "execution": "offline_and_full_dev_gate_passed",
+    "productionVehicleProviderAvailable": false,
+    "confirmationAndExecutionSupported": false,
+    "latestEvidence": "docs/qa/navigation-completion-runs/20261201-energy-kernel"
+  },
+  "decemberQuotaUserCorrection": {
+    "date": "2026-12-01",
+    "monthlyLimit": 5000,
+    "userReportedRemainingPercent": 90,
+    "billingCountVerified": false,
+    "note": "Supersedes earlier 500/month assumption; continue useful full gates, avoid repeated live probes."
+  },
+  "attributeEvidenceSuite": {
+    "version": 1,
+    "retainsPreviousVersion": 23,
+    "catalogue": "tools/qa/navigation-attribute-evidence-cases.mjs",
+    "productIds": [
+      "A07",
+      "A08"
+    ],
+    "facadeCasesAdded": 14,
+    "consumerCasesAdded": 4,
+    "execution": "offline_full_dev_gate_and_emulator_regression_passed",
+    "productionAttributeProviderAvailable": false,
+    "selectionTimeRevalidationSupported": false,
+    "latestEvidence": "docs/qa/navigation-completion-runs/20261201-attribute-evidence"
+  },
+  "activeDailySearchProvider": {
+    "provider": "amap",
+    "userConfirmed": "2026-12-01",
+    "release": "5a94c3849b442ad03abbcccfc4dcc5c8b0f32a82",
+    "evidence": "docs/qa/navigation-completion-runs/20261203-attribute-revision/search-restored.json",
+    "monthlyLimitUserReported": 5000,
+    "billingCountVerified": false
+  },
+  "revalidatedExecutionSuite": {
+    "version": 1,
+    "retainsPreviousVersion": 24,
+    "catalogue": "tools/qa/navigation-revalidated-execution-cases.mjs",
+    "serverRuntimeCasesAdded": 14,
+    "androidControllerCasesAdded": 2,
+    "execution": "offline_and_full_dev_gate_passed",
+    "scope": "explicit RETURN_TO_CLOUD execution authority and source validity bounds",
+    "attributeEnergySourcePoliciesConnected": false,
+    "latestEvidence": "docs/qa/navigation-completion-runs/20261202-revalidated-execution"
+  },
+  "activeEditCommitSuite": {
+    "version": 1,
+    "retainsPreviousVersion": 25,
+    "catalogue": "tools/qa/navigation-active-commit-cases.mjs",
+    "runtimeCasesAdded": 10,
+    "actualSdkAdapterCasesAdded": 2,
+    "execution": "offline_runtime_actual_sdk_simulation_and_full_dev_gate_passed",
+    "scope": "explicit confirmed itinerary changes before any passed waypoint",
+    "remainingItineraryProjectionSupported": false,
+    "gpsDrivingAcceptance": false,
+    "latestEvidence": "docs/qa/navigation-completion-runs/20261202-active-commit"
+  },
+  "remainingWaypointSuite": {
+    "version": 1,
+    "retainsPreviousVersion": 26,
+    "catalogue": "tools/qa/navigation-remaining-waypoint-cases.mjs",
+    "sessionCasesAdded": 8,
+    "runtimeCasesAdded": 4,
+    "sdkProbeCasesAdded": 4,
+    "execution": "offline_runtime_actual_sdk_simulation_and_full_dev_gate_passed",
+    "scope": "corroborated passage projects a prefix; changed itinerary requires new preview and explicit confirmation",
+    "unknownProviderScopeBlocksCommit": true,
+    "gpsDrivingAcceptance": false,
+    "latestEvidence": "docs/qa/navigation-completion-runs/20261202-remaining-waypoints"
+  },
+  "attributeExecutionSuite": {
+    "version": 1,
+    "retainsPreviousVersion": 27,
+    "catalogue": "tools/qa/navigation-attribute-execution-cases.mjs",
+    "policyCasesAdded": 19,
+    "actualAssemblyCasesAdded": 9,
+    "execution": "offline_actual_assembly_and_full_dev_gate_passed",
+    "controlledProviderOnly": true,
+    "productionAttributeProviderAvailable": false,
+    "liveFeatureNormalAcceptance": "blocked_no_authoritative_provider_or_query_preparation_adapter",
+    "deviceStartDeadlinePropagation": false,
+    "latestEvidence": "docs/qa/navigation-completion-runs/20261202-attribute-execution"
+  },
+  "cancelledScope": {
+    "date": "2026-12-02",
+    "userDecision": "Cancel account and multi-speaker functionality; retain existing device/session security",
+    "productIds": [
+      "I04",
+      "I05"
+    ],
+    "historicalCasesRetained": true
+  },
+  "startAuthorizationSuite": {
+    "version": 1,
+    "retainsPreviousVersion": 28,
+    "catalogue": "tools/qa/navigation-start-authorization-cases.mjs",
+    "jvmCasesAdded": 15,
+    "runtimeCasesAdded": 8,
+    "execution": "offline_runtime_and_full_dev_gate_passed",
+    "scope": "live command identity, deadline and revocation through async map start and active edit commit",
+    "multiStopAuthorizedExecution": false,
+    "gpsDrivingAcceptance": false,
+    "latestEvidence": "docs/qa/navigation-completion-runs/20261202-start-authorization"
+  },
+  "orderedTripCommandSuite": {
+    "version": 1,
+    "retainsPreviousVersion": 29,
+    "catalogue": "tools/qa/navigation-ordered-command-cases.mjs",
+    "sharedFixtures": 9,
+    "serverTests": 1041,
+    "androidTests": 643,
+    "runtimeCasesAdded": 2,
+    "actualSdkCasesAdded": 1,
+    "execution": "offline_runtime_actual_sdk_coordinate_and_full_dev_gate_passed",
+    "scope": "ordered typed trip protocol and exact live device authorization",
+    "chargingPolicyConnected": false,
+    "productionDataSourcesAvailable": false,
+    "latestEvidence": "docs/qa/navigation-completion-runs/20261203-ordered-command"
+  },
+  "chargingExecutionSuite": {
+    "version": 1,
+    "retainsPreviousVersion": 30,
+    "catalogue": "tools/qa/navigation-charging-execution-cases.mjs",
+    "policyCasesAdded": 23,
+    "actualAssemblyCasesAdded": 10,
+    "execution": "offline_actual_assembly_and_full_dev_gate_passed",
+    "controlledProviderOnly": true,
+    "productionChargingSourcesAvailable": false,
+    "liveNormalAcceptance": "blocked_no_authenticated_vehicle_station_energy_sources_or_preparation_revision_adapter",
+    "latestEvidence": "docs/qa/navigation-completion-runs/20261203-charging-execution"
+  },
+  "attributeRevisionSuite": {
+    "version": 1,
+    "retainsPreviousVersion": 31,
+    "catalogue": "tools/qa/navigation-attribute-revision-cases.mjs",
+    "policyCasesAdded": 5,
+    "actualAssemblyCasesAdded": 2,
+    "execution": "offline_actual_assembly_and_full_dev_gate_passed",
+    "scope": "elliptical corrections retain original Query, never ordinary-search fallback, old selections retired",
+    "controlledProviderOnly": true,
+    "productionAttributeProviderAvailable": false,
+    "latestEvidence": "docs/qa/navigation-completion-runs/20261203-attribute-revision"
+  },
+  "currentEvidenceSummary": {
+    "serverTests": 1081,
+    "androidTests": 643,
+    "qaTests": 59,
+    "runtimeCases": 62,
+    "separateProcessCases": 2,
+    "orderedCoordinateSdkCases": 1,
+    "observedDecemberFacadeCalls": 1221,
+    "billingCountVerified": false,
+    "manualMicrophoneAndDrivingAcceptance": false,
+    "attributeAndChargingProductionSourcesAvailable": false,
+    "latestCloudGate": "docs/qa/navigation-completion-runs/20261203-attribute-revision/full-gate.json",
+    "androidEvidence": "docs/qa/navigation-completion-runs/20261203-ordered-command",
+    "remainingAudit": "docs/navigation-remaining-blockers-2026-12-01.md"
+  }
+}

@@ -11,6 +11,7 @@ import com.autovoice.server.contracts.OnlineSpeechResult;
 import com.autovoice.server.contracts.OnlineSpeechStream;
 import com.autovoice.server.contracts.OnlineTextProvider;
 import com.autovoice.server.contracts.Reply;
+import com.autovoice.server.contracts.RequestLocation;
 import com.autovoice.server.contracts.RealtimeChatProvider;
 import com.autovoice.server.contracts.RealtimeChatSession;
 import com.autovoice.server.contracts.RealtimeChatSink;
@@ -44,6 +45,8 @@ public final class HybridBusinessChatSpeechProvider
     public static final String ENTER_CHAT_REPLY = "好呀，想聊什么？";
     public static final String EXIT_CHAT_REPLY = "好的，已退出闲聊";
     private static final int MAX_CHAT_SESSIONS = 1_000;
+    private static final org.slf4j.Logger LOG =
+            org.slf4j.LoggerFactory.getLogger(HybridBusinessChatSpeechProvider.class);
     private static final AtomicInteger WORKER = new AtomicInteger();
     private final ExecutorService asrWorkers = new ThreadPoolExecutor(
             8, 8, 0, TimeUnit.MILLISECONDS, new ArrayBlockingQueue<>(64), r -> {
@@ -281,6 +284,13 @@ public final class HybridBusinessChatSpeechProvider
 
     private CompletableFuture<OnlineSpeechResult> completeBusiness(SessionContext context,
             String utteranceId, String transcript, String asrText, OnlineAudioSink sink) {
+        var location = RequestLocation.from(context);
+        LOG.info("business_location_context recordId={} input={} hasParsedFix={} nearbyAnchor={} referenceCity={}",
+                utteranceId != null && utteranceId.matches("(?i)[0-9a-f]{8}(?:-[0-9a-f]{4}){3}-[0-9a-f]{12}")
+                        ? utteranceId : "unavailable",
+                asrText.isEmpty() ? "text" : "speech", location != null,
+                RequestLocation.nearbyLocation(context) != null,
+                location != null && location.referenceCity(System.currentTimeMillis()) != null);
         CompletableFuture<Reply> source = businessDialogue.complete(context, transcript, (fixed, input) ->
                 navigationDialog.complete(fixed, input, () -> businessLlm.chat(input, fixed, utteranceId)));
         CompletableFuture<OnlineSpeechResult> out = new CompletableFuture<>() {

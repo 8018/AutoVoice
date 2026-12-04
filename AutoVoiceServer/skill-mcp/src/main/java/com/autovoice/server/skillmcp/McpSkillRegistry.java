@@ -77,8 +77,11 @@ public final class McpSkillRegistry implements AutoCloseable {
             com.autovoice.server.contracts.SessionContext context, long deadlineNanos) {
         var location = com.autovoice.server.contracts.RequestLocation.from(context);
         AmapRoutePreview planner = snapshot.routePreview();
+        String requestId = context.attrs().get("requestId") instanceof String id && id.matches("[A-Za-z0-9_-]{1,96}")
+                ? id : "unavailable";
+        if (location != null && planner == null) LOG.info("amap_location requestId={} stage=provider_unavailable", requestId);
         return location == null || planner == null ? context
-                : com.autovoice.server.contracts.RequestLocation.attach(context, planner.enrichLocation(location, deadlineNanos));
+                : com.autovoice.server.contracts.RequestLocation.attach(context, planner.enrichLocation(location, deadlineNanos, requestId));
     }
 
     public NavigationRoutePreview.Result previewRoutes(NavigationRoutePreview.Request request) {

@@ -19,6 +19,7 @@ import java.util.UUID;
 import java.util.stream.Collectors;
 
 final class AmapRoutePreview {
+    private static final org.slf4j.Logger LOG = org.slf4j.LoggerFactory.getLogger(AmapRoutePreview.class);
     private static final ObjectMapper JSON = new ObjectMapper();
     private static final HttpUrl WEB = HttpUrl.get("https://restapi.amap.com/");
     private static final OkHttpClient HTTP = new OkHttpClient.Builder()
@@ -118,17 +119,37 @@ final class AmapRoutePreview {
 
     com.autovoice.server.contracts.RequestLocation enrichLocation(
             com.autovoice.server.contracts.RequestLocation input, long deadlineNanos) {
+        return enrichLocation(input, deadlineNanos, "unavailable");
+    }
+
+    com.autovoice.server.contracts.RequestLocation enrichLocation(
+            com.autovoice.server.contracts.RequestLocation input, long deadlineNanos, String requestId) {
         if (input == null || input.ageAt(clock.millis()) > com.autovoice.server.contracts.RequestLocation.MAX_AGE_MS) return input;
         WebQuery boundedQuery = (path, params) -> {
             long remaining = deadlineNanos - System.nanoTime();
-            if (remaining <= 0 || Thread.currentThread().isInterrupted()) throw new IOException("location deadline reached");
-            return query.get(path, params, Math.max(1, java.util.concurrent.TimeUnit.NANOSECONDS.toMillis(remaining)));
+            String stage = path.endsWith("/convert") ? "coordinate_conversion" : "reverse_geocode";
+            String status = "transport_error";
+            try {
+                if (remaining <= 0 || Thread.currentThread().isInterrupted()) {
+                    status = "deadline";
+                    throw new IOException("location deadline reached");
+                }
+                JsonNode response = query.get(path, params, Math.max(1, java.util.concurrent.TimeUnit.NANOSECONDS.toMillis(remaining)));
+                String code = response == null ? "" : response.path("infocode").asText("");
+                status = code.matches("[0-9]{5}") ? code : "unknown_response";
+                return response;
+            } finally {
+                LOG.info("amap_location requestId={} stage={} status={}", requestId, stage, status);
+            }
         };
         var key = new LocationKey(input.latitude(), input.longitude(), input.coordinateSystem(), input.capturedAtEpochMs());
         synchronized (locationCache) {
             locationCache.values().removeIf(value -> value.expiresAt <= clock.millis());
             LocationValue cached = locationCache.get(key);
-            if (cached != null) return input.enriched(cached.latitude, cached.longitude, cached.city);
+            if (cached != null) {
+                LOG.info("amap_location requestId={} stage=cache cityResolved={}", requestId, cached.city != null);
+                return input.enriched(cached.latitude, cached.longitude, cached.city);
+            }
         }
         Double lat = input.amapLatitude(), lon = input.amapLongitude();
         String city = null;

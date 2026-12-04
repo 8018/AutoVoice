@@ -881,6 +881,10 @@ public final class VoiceGatewayHandler implements WebSocketHandler, AutoCloseabl
         context = com.autovoice.server.contracts.RequestLocation.replace(context, payload, System.currentTimeMillis());
         if (!st.conversationScoped) st.ctx = context;
         st.audioContext = context;
+        LOG.info("audio_start_received recordId={} hasLocationContext={} hasCoordinates={} usableFix={}",
+                st.utteranceId, payload.containsKey("locationContext"),
+                payload.containsKey("latitude") && payload.containsKey("longitude"),
+                com.autovoice.server.contracts.RequestLocation.nearbyLocation(context) != null);
         if (st.onlineStream != null) st.onlineStream.cancel();
         try {
             // The streaming provider may prepare a travel task before arbitration finishes.
