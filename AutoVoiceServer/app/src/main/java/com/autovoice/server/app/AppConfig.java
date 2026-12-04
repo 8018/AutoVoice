@@ -12,6 +12,7 @@ import com.autovoice.server.offlinecommand.OfflineCommandService;
 import com.autovoice.server.offlinecommand.OfflineEnginePool;
 import com.autovoice.server.session.SessionRegistry;
 import com.autovoice.server.skillmcp.McpSkillRegistry;
+import com.autovoice.server.skillmcp.DeepSeekPlaceSearch;
 import com.autovoice.server.skillmcp.ChatSystemPromptStore;
 import com.autovoice.server.skillmcp.McpToolSession;
 import com.autovoice.server.skillmcp.SkillPlatformClient;
@@ -214,7 +215,19 @@ public class AppConfig {
     public McpSkillRegistry mcpSkillRegistry(SkillPlatformClient platformClient,
                                              SystemPromptStore promptStore,
                                              ChatSystemPromptStore chatPromptStore,
-                                             AutovoiceProperties props) {
+                                             AutovoiceProperties props, OkHttpClient client,
+                                             @org.springframework.beans.factory.annotation.Value("${autovoice.navigation.search-provider:${AUTOVOICE_NAVIGATION_SEARCH_PROVIDER:amap}}") String searchProvider) {
+        McpSkillRegistry.PlaceSearch placeSearch = switch (searchProvider) {
+            case "amap" -> null;
+            case "deepseek" -> {
+                if (props.secrets() == null || props.secrets().deepseekApiKey() == null
+                        || props.secrets().deepseekApiKey().isBlank()) {
+                    throw new IllegalStateException("DeepSeek search requires a configured API key");
+                }
+                yield new DeepSeekPlaceSearch(client, props.secrets().deepseekApiKey())::search;
+            }
+            default -> throw new IllegalStateException("autovoice.navigation.search-provider must be amap or deepseek");
+        };
         // 注入策略按"当前启用工具总数"动态选择（≤8 direct / >8 direct+warn，selector 预留）
         ToolInjector dynamic = all -> ToolInjectors.forCount(all.size()).inject(all);
         McpSkillRegistry registry = new McpSkillRegistry(platformClient, dynamic, promptStore, chatPromptStore,
@@ -225,7 +238,7 @@ public class AppConfig {
                     } catch (java.io.IOException e) {
                         throw new RuntimeException(e);
                     }
-                });
+                }, placeSearch);
         registry.start();
         return registry;
     }
@@ -343,13 +356,23 @@ public class AppConfig {
         return new com.autovoice.server.app.health.HealthController(readiness);
     }
 
-    @Bean
     public VoiceGatewayHandler voiceGatewayHandler(OnlineSpeechProvider online,
                                                    TtsProvider tts, OfflineCommandService offline,
                                                    SessionRegistry registry,
                                                    AutovoiceProperties props,
                                                    TelemetryRecorder recorder,
-                                                   NavigationDialog navigationDialog) {
+                                                   NavigationDialog navigationDialog,
+                                                   com.autovoice.server.contracts.NavigationRoutePreview routePreview) {
+        return voiceGatewayHandler(online,tts,offline,registry,props,recorder,navigationDialog,routePreview,
+                com.autovoice.server.contracts.BusinessDialogue.NONE);
+    }
+
+    @Bean
+    public VoiceGatewayHandler voiceGatewayHandler(OnlineSpeechProvider online,
+            TtsProvider tts, OfflineCommandService offline, SessionRegistry registry,
+            AutovoiceProperties props, TelemetryRecorder recorder, NavigationDialog navigationDialog,
+            com.autovoice.server.contracts.NavigationRoutePreview routePreview,
+            com.autovoice.server.contracts.BusinessDialogue businessDialogue) {
         AutovoiceProperties.Gateway g = props.gateway();
         long safetyTimeoutMs = Math.max(
                 props.arbitration().safetyTimeoutMs(), online.minimumTurnTimeoutMs());
@@ -358,7 +381,7 @@ public class AppConfig {
                 props.arbitration().offlineGraceMs(), g.authEnabled(), g.authDevicesMap(), g.maxConnections(),
                 g.maxAudioBytes(), recorder, navigationDialog,
                 new com.autovoice.server.contracts.ConnectionQuota(g.maxConnectionsPerDevice()),
-                g.helloDeadlineMs(), g.drainTimeoutMs());
+                g.helloDeadlineMs(), g.drainTimeoutMs(), routePreview, businessDialogue);
     }
 
     private static final org.slf4j.Logger LOG = org.slf4j.LoggerFactory.getLogger(AppConfig.class);

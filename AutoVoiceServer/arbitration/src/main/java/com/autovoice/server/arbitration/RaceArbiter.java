@@ -105,13 +105,21 @@ public final class RaceArbiter {
                 turn.heldLlm = null;
                 dispatchLlm(turn, ready);
             }
+            if (turn.onlineFailed) dispatchOnlineFailure(turn);
             return;
         }
         dispatchOffline(turn, hit);
     }
 
     private void onLlm(Turn turn, Reply reply, Throwable error) {
-        if (error != null || reply == null) return;
+        if (error != null || reply == null) {
+            turn.onlineFailed = true;
+            if (turn.winner != null) return;
+            if (turn.offlineResolved) dispatchOnlineFailure(turn);
+            else scheduler.schedule(() -> post(turn, () -> dispatchOnlineFailure(turn)),
+                    offlineGraceMs, TimeUnit.MILLISECONDS);
+            return;
+        }
         onEvent(turn.utteranceId, CloudArbiterEvent.received(ROUTE_LLM));
         if (turn.offlineResolved) {
             dispatchLlm(turn, reply);
@@ -172,6 +180,16 @@ public final class RaceArbiter {
                 ROUTE_LLM, CloudArbiterEvent.Reason.LLM_TIMEOUT, "safety_timeout"));
         turn.output.complete(new ArbiterDecision(
                 Reply.ofText(SAFETY_TEXT), "safety_timeout", null));
+    }
+
+    /** Terminal failure is not pending work. Preserve only the finite offline rescue window. */
+    private void dispatchOnlineFailure(Turn turn) {
+        if (!turn.onlineFailed || turn.winner != null) return;
+        turn.winner = Winner.FAILURE;
+        log(entry(turn.utteranceId, ROUTE_LLM, "online_failed"));
+        onEvent(turn.utteranceId, CloudArbiterEvent.won(
+                ROUTE_LLM, CloudArbiterEvent.Reason.LLM_FAILED, "online_failed"));
+        turn.output.complete(new ArbiterDecision(Reply.ofText(SAFETY_TEXT), "online_failed", null));
     }
 
     private void post(Turn turn, Runnable message) {
@@ -250,7 +268,7 @@ public final class RaceArbiter {
                 utteranceId, System.currentTimeMillis());
     }
 
-    private enum Winner { OFFLINE, LLM, SAFETY }
+    private enum Winner { OFFLINE, LLM, SAFETY, FAILURE }
 
     private static final class Turn {
         final String utteranceId;
@@ -259,6 +277,7 @@ public final class RaceArbiter {
         final CompletableFuture<Reply> llmFuture;
         final CompletableFuture<ArbiterDecision> output = new CompletableFuture<>();
         boolean offlineResolved;
+        boolean onlineFailed;
         Reply heldLlm;
         long graceGeneration;
         Winner winner;

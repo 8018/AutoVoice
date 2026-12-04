@@ -3,6 +3,7 @@ package com.autovoice.server.skillmcp;
 import com.autovoice.server.agentloop.ToolSchemaCompactor;
 import com.autovoice.server.contracts.FunctionTool;
 import com.fasterxml.jackson.databind.JsonNode;
+import com.autovoice.server.contracts.NavigationRoutePreview;
 import com.fasterxml.jackson.databind.ObjectMapper;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
@@ -36,6 +37,8 @@ public final class McpSkillRegistry implements AutoCloseable {
     private final long pollMs;
     private final long connectTimeoutMs;
     private final BiFunction<SkillConfig, Long, McpToolSession> sessionFactory;
+    private final PlaceSearch placeSearch;
+    private final java.util.function.Function<SkillConfig, AmapRoutePreview> mapFactory;
 
     private final ScheduledExecutorService scheduler = Executors.newSingleThreadScheduledExecutor(r -> {
         Thread t = new Thread(r, "skill-registry");
@@ -66,6 +69,25 @@ public final class McpSkillRegistry implements AutoCloseable {
         return snapshot;
     }
 
+    public boolean routePreviewAvailable() {
+        return snapshot.routePreview() != null;
+    }
+
+    public com.autovoice.server.contracts.SessionContext enrichLocation(
+            com.autovoice.server.contracts.SessionContext context, long deadlineNanos) {
+        var location = com.autovoice.server.contracts.RequestLocation.from(context);
+        AmapRoutePreview planner = snapshot.routePreview();
+        return location == null || planner == null ? context
+                : com.autovoice.server.contracts.RequestLocation.attach(context, planner.enrichLocation(location, deadlineNanos));
+    }
+
+    public NavigationRoutePreview.Result previewRoutes(NavigationRoutePreview.Request request) {
+        AmapRoutePreview planner = snapshot.routePreview();
+        return planner == null
+                ? NavigationRoutePreview.Result.failure(request.operationId(), NavigationRoutePreview.Status.UNAVAILABLE)
+                : planner.preview(request);
+    }
+
     public McpSkillRegistry(SkillPlatformClient client, ToolInjector injector,
                             SystemPromptStore promptStore, long pollMs, long connectTimeoutMs,
                             BiFunction<SkillConfig, Long, McpToolSession> sessionFactory) {
@@ -77,6 +99,27 @@ public final class McpSkillRegistry implements AutoCloseable {
                             SystemPromptStore promptStore, ChatSystemPromptStore chatPromptStore,
                             long pollMs, long connectTimeoutMs,
                             BiFunction<SkillConfig, Long, McpToolSession> sessionFactory) {
+        this(client, injector, promptStore, chatPromptStore, pollMs, connectTimeoutMs, sessionFactory, null);
+    }
+
+    @FunctionalInterface
+    public interface PlaceSearch {
+        String search(String toolName, String argumentsJson, BiFunction<String, String, String> mapCaller);
+    }
+
+    public McpSkillRegistry(SkillPlatformClient client, ToolInjector injector,
+                            SystemPromptStore promptStore, ChatSystemPromptStore chatPromptStore,
+                            long pollMs, long connectTimeoutMs,
+                            BiFunction<SkillConfig, Long, McpToolSession> sessionFactory, PlaceSearch placeSearch) {
+        this(client, injector, promptStore, chatPromptStore, pollMs, connectTimeoutMs,
+                sessionFactory, placeSearch, AmapRoutePreview::from);
+    }
+
+    McpSkillRegistry(SkillPlatformClient client, ToolInjector injector,
+                    SystemPromptStore promptStore, ChatSystemPromptStore chatPromptStore,
+                    long pollMs, long connectTimeoutMs,
+                    BiFunction<SkillConfig, Long, McpToolSession> sessionFactory, PlaceSearch placeSearch,
+                    java.util.function.Function<SkillConfig, AmapRoutePreview> mapFactory) {
         this.client = client;
         this.injector = injector;
         this.promptStore = promptStore;
@@ -84,6 +127,8 @@ public final class McpSkillRegistry implements AutoCloseable {
         this.pollMs = pollMs < 1 ? 600_000 : pollMs;
         this.connectTimeoutMs = connectTimeoutMs < 1 ? 5_000 : connectTimeoutMs;
         this.sessionFactory = sessionFactory;
+        this.placeSearch = placeSearch;
+        this.mapFactory = mapFactory;
     }
 
     /** 启动：异步首拉一次 + 按 pollMs 定时轮询（daemon 线程，不阻塞启动）。 */
@@ -148,6 +193,8 @@ public final class McpSkillRegistry implements AutoCloseable {
         String prompt = client.fetchSystemPrompt();
         String chatPrompt = client.fetchChatSystemPrompt();
         RegistrySnapshot previous = snapshot;
+        AmapRoutePreview map = configs.stream().map(mapFactory).filter(java.util.Objects::nonNull)
+                .findFirst().orElse(null);
         RegistrySnapshot candidate = new RegistrySnapshot(
                 previous.version() + 1,
                 next,
@@ -156,7 +203,9 @@ public final class McpSkillRegistry implements AutoCloseable {
                         .filter(s -> "llm".equals(s.scope()))
                         .filter(s -> "amap-maps".equals(s.skillId()))
                         .filter(NavigationToolFacade::supports)
-                        .findFirst().map(NavigationToolFacade::new).orElse(null),
+                        .findFirst().map(s -> new NavigationToolFacade(s.tools(),
+                                (name, args) -> callSourceTool(s, name, args, map), placeSearch == null)).orElse(null),
+                map,
                 prompt != null ? prompt : previous.systemPrompt(),
                 chatPrompt != null ? chatPrompt : previous.chatSystemPrompt(),
                 System.currentTimeMillis());
@@ -225,10 +274,20 @@ public final class McpSkillRegistry implements AutoCloseable {
         return callTool("llm", toolName, argumentsJson);
     }
 
+    /** Explicit trace propagation; no global or thread-local request identity. */
+    public String callToolWithTrace(String toolName,String argumentsJson,
+                                   com.autovoice.server.contracts.NavigationTrace trace) {
+        NavigationToolFacade facade=navigationFacade();
+        if (NavigationToolFacade.NAME.equals(toolName) && facade!=null) return facade.resolve(argumentsJson,trace);
+        if (SelectorToolInjector.EXECUTE.equals(toolName)) return executeSelectedTool("llm",argumentsJson,trace);
+        return callTool(toolName,argumentsJson);
+    }
+
     /** 按模型域执行工具；即使模型伪造工具名，也不能越权调用另一域的 Skill。 */
     public String callTool(String scope, String toolName, String argumentsJson) {
+        RegistrySnapshot current = snapshot;
         String normalizedScope = "chat".equals(scope) ? "chat" : "llm";
-        NavigationToolFacade facade = "llm".equals(normalizedScope) ? navigationFacade() : null;
+        NavigationToolFacade facade = "llm".equals(normalizedScope) ? current.navigationFacade() : null;
         if (NavigationToolFacade.NAME.equals(toolName) && facade != null) {
             return facade.resolve(argumentsJson);
         }
@@ -236,9 +295,9 @@ public final class McpSkillRegistry implements AutoCloseable {
         if (SelectorToolInjector.EXECUTE.equals(toolName)) {
             return executeSelectedTool(normalizedScope, argumentsJson);
         }
-        McpToolSession owner = toolOwners().get(ownerKey(normalizedScope, toolName));
+        McpToolSession owner = current.toolOwners().get(ownerKey(normalizedScope, toolName));
         if (owner != null) {
-            return owner.callTool(toolName, argumentsJson);
+            return callSourceTool(owner, toolName, argumentsJson, current.routePreview());
         }
         throw new McpToolException("no " + normalizedScope + " skill owns tool: " + toolName);
     }
@@ -269,19 +328,23 @@ public final class McpSkillRegistry implements AutoCloseable {
     }
 
     private String executeSelectedTool(String scope, String argumentsJson) {
+        return executeSelectedTool(scope,argumentsJson,com.autovoice.server.contracts.NavigationTrace.NONE);
+    }
+    private String executeSelectedTool(String scope,String argumentsJson,com.autovoice.server.contracts.NavigationTrace trace) {
         try {
+            RegistrySnapshot current = snapshot;
             JsonNode args = JSON.readTree(argumentsJson);
             String name = args.path("name").asText("");
             JsonNode actual = args.path("arguments");
             if (name.isBlank() || !actual.isObject()) {
                 throw new IllegalArgumentException("name and object arguments are required");
             }
-            NavigationToolFacade facade = "llm".equals(scope) ? navigationFacade() : null;
+            NavigationToolFacade facade = "llm".equals(scope) ? current.navigationFacade() : null;
             if (NavigationToolFacade.NAME.equals(name) && facade != null) {
-                return facade.resolve(JSON.writeValueAsString(actual));
+                return facade.resolve(JSON.writeValueAsString(actual),trace);
             }
             // 只允许真实 MCP 工具，禁止 meta 工具递归调用自身。
-            McpToolSession owner = toolOwners().get(ownerKey(scope, name));
+            McpToolSession owner = current.toolOwners().get(ownerKey(scope, name));
             if (owner == null) {
                 throw new McpToolException("no " + scope + " skill owns tool: " + name);
             }
@@ -291,7 +354,7 @@ public final class McpSkillRegistry implements AutoCloseable {
             if (selected == null || !selected.executionTraits().readOnly()) {
                 throw new McpToolException("selected tool is not approved read-only: " + name);
             }
-            return owner.callTool(name, JSON.writeValueAsString(actual));
+            return callSourceTool(owner, name, JSON.writeValueAsString(actual), current.routePreview());
         } catch (McpToolException e) {
             throw e;
         } catch (Exception e) {
@@ -312,6 +375,16 @@ public final class McpSkillRegistry implements AutoCloseable {
         }
         if (facade != null) all.add(NavigationToolFacade.TOOL);
         return all;
+    }
+
+    /** Replace only POI discovery in the business map skill; coordinates still come from maps. */
+    private String callSourceTool(McpToolSession owner, String name, String argumentsJson, AmapRoutePreview map) {
+        if (placeSearch != null && "llm".equals(owner.scope()) && "amap-maps".equals(owner.skillId())) {
+            if ("maps_geo".equals(name) && map != null) return map.geocode(argumentsJson);
+            if ("maps_text_search".equals(name) || "maps_around_search".equals(name))
+                return placeSearch.search(name, argumentsJson, owner::callTool);
+        }
+        return owner.callTool(name, argumentsJson);
     }
 
     private static boolean containsQueryTerm(String query, String description) {

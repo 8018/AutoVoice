@@ -41,7 +41,7 @@ import java.util.function.Consumer;
  *       {@link #asrFailWaitMs}：窗口内离线命中 → 离线回复（reason {@code offline_won}）；
  *       否则兜底话术 {@link #FALLBACK_TEXT}（reason {@code asr_failed_fallback}）；</li>
  *   <li>arbiter 调用异常 → 兜底话术（reason {@code arbitration_failed_fallback}）；</li>
- *   <li>LLM 超时/异常由 RaceArbiter safety 兜底（reason {@code safety_timeout}）。</li>
+ *   <li>未完成请求由 safety 兜底；已失败候选在离线宽限内收敛（{@code online_failed}）。</li>
  * </ul>
  *
  * <p>本方法绝不向上抛异常：任何阶段的失败都在内部收敛为可播报的 {@link SegmentResult}。
@@ -95,26 +95,29 @@ public final class SegmentPipeline {
      */
     public record SegmentResult(String text, String speakText, Intent intent, String asrText,
                                 String mime, byte[] audio, boolean streamed, String actionId,
-                                long actionExpiresAtMs) {
+                                long actionExpiresAtMs, com.autovoice.server.contracts.DialogueProposal dialogue) {
+        public SegmentResult(String text, String speakText, Intent intent, String asrText, String mime, byte[] audio, boolean streamed, String actionId, long actionExpiresAtMs) {
+            this(text,speakText,intent,asrText,mime,audio,streamed,actionId,actionExpiresAtMs,null);
+        }
         public SegmentResult(String text, String speakText, Intent intent, String asrText) {
             this(text, speakText, intent, asrText, null, null, false, null, 0L);
         }
 
         SegmentResult asStreamed() {
             return new SegmentResult(text, speakText, intent, asrText, mime, audio, true, actionId,
-                    actionExpiresAtMs);
+                    actionExpiresAtMs, dialogue);
         }
 
         /** D07a:输出准入后签发动作身份,随下行携带;缓存重放复用同一 actionId。 */
         SegmentResult withActionId(String actionId, long actionExpiresAtMs) {
             return new SegmentResult(text, speakText, intent, asrText, mime, audio, streamed,
-                    actionId, actionExpiresAtMs);
+                    actionId, actionExpiresAtMs, dialogue);
         }
 
         /** D14c:签发失败(如审计写失败)时降级——不携带 actionId,客户端不会执行该动作。 */
         SegmentResult withoutAction() {
             return new SegmentResult(text, speakText, intent, asrText, mime, audio, streamed,
-                    null, 0L);
+                    null, 0L, dialogue);
         }
     }
 
@@ -172,10 +175,20 @@ public final class SegmentPipeline {
                     ? streamingOnline
                     : online.process(pcm, ctx, utteranceId, audioGate, downstreamAsr);
         } catch (RuntimeException e) {
+            audioGate.abort(e);
             recordOnlineStartFailure(e, pcm, utteranceId, onlineStart);
             return waitOfflineFallback(offlineF, ctx, utteranceId);
         }
-        CompletableFuture<Reply> replyF = onlineF.thenApply(OnlineSpeechResult::reply);
+        CompletableFuture<Reply> replyF = onlineF.handle((value, error) -> {
+            if (error != null || value == null || value.reply() == null) {
+                Throwable failure = error != null ? error : new IllegalStateException("online returned no reply");
+                // Close buffered audio before publishing terminal failure to arbitration. A later
+                // offline miss must not flush failed audio and suppress the fallback reply.
+                audioGate.abort(failure);
+                throw new java.util.concurrent.CompletionException(failure);
+            }
+            return value.reply();
+        });
         try {
             CompletableFuture<ArbiterDecision> decisionFuture = arbiter.decide(
                     offlineF.thenApply(o -> o.orElse(null)), replyF, ctx, utteranceId, segmentId);
@@ -198,9 +211,10 @@ public final class SegmentPipeline {
                 audioGate.reject();
                 return toResult(decision, "", ctx, utteranceId);
             }
-            if ("safety_timeout".equals(decision.reason())) {
-                audioGate.abort(new java.util.concurrent.TimeoutException(
-                        "online speech timed out: " + utteranceId));
+            if ("safety_timeout".equals(reason) || "online_failed".equals(reason)) {
+                audioGate.abort("online_failed".equals(reason)
+                        ? new IllegalStateException("online speech candidate failed")
+                        : new java.util.concurrent.TimeoutException("online speech timed out"));
                 SegmentResult result = toResult(decision, "", ctx, utteranceId);
                 return audioGate.streamed() ? result.asStreamed() : result;
             }
@@ -313,6 +327,9 @@ public final class SegmentPipeline {
         // asrText：离线胜出用离线原文（更贴近用户语音），其余路径用 ASR 文本
         String textForAsr = decision.offlineText() != null ? decision.offlineText() : asrText;
         switch (reply.kind()) {
+            case "dialogue" -> {
+                return new SegmentResult(null, null, null, textForAsr, null, null, false, null, 0L, reply.dialogue());
+            }
             case "action" -> {
                 Intent intent = reply.intent();
                 String speakText = reply.speakText();

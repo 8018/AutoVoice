@@ -47,6 +47,33 @@ import static org.junit.jupiter.api.Assertions.assertTrue;
  * 决策事件经注入的 DecisionSink 收集断言。
  */
 class SegmentPipelineTest {
+    @Test void failedBufferedAudioCannotEscapeWhenOfflineLaterMisses() throws Exception {
+        var offlineRaw=new CompletableFuture<Optional<String>>();
+        var failedOnline=new CompletableFuture<OnlineSpeechResult>();
+        var audioEvents=new CopyOnWriteArrayList<String>();
+        OnlineSpeechProvider provider=new OnlineSpeechProvider(){
+            public CompletableFuture<OnlineSpeechResult> process(byte[] pcm,SessionContext context,String uid){throw new AssertionError();}
+            public CompletableFuture<OnlineSpeechResult> process(byte[] pcm,SessionContext context,String uid,OnlineAudioSink audio){
+                audio.onStart(24000,1,"pcm_s16le");audio.onChunk(new byte[]{1,2});return failedOnline;
+            }
+            public String id(){return "failure-test";}
+        };
+        var pipeline=new SegmentPipeline(provider,arbiter(),new OfflineCommandService((pcm,ctx)->offlineRaw),ASR_FAIL_WAIT,sink,recorder);
+        var audio=new OnlineAudioSink(){
+            public void onStart(int rate,int channels,String encoding){audioEvents.add("start");}
+            public void onChunk(byte[] pcm){audioEvents.add("chunk");}
+        };
+        var result=CompletableFuture.supplyAsync(()->pipeline.handleSegment(PCM,CTX,"buffered-failure","buffered",audio));
+        long deadline=System.nanoTime()+TimeUnit.SECONDS.toNanos(1);
+        while(failedOnline.getNumberOfDependents()==0&&System.nanoTime()<deadline)Thread.sleep(1);
+        assertTrue(failedOnline.getNumberOfDependents()>0);
+        failedOnline.completeExceptionally(new IllegalStateException("terminal failure"));
+        offlineRaw.complete(Optional.empty());
+        var reply=result.get(1,TimeUnit.SECONDS);
+        assertTrue(audioEvents.isEmpty(),"failed buffered audio must not be released");
+        assertFalse(reply.streamed(),"normal fallback must not be suppressed");
+        assertEquals("网络开小差了，请稍后再试",reply.text());
+    }
 
     static final long SAFETY = 1000;
     static final long GRACE = 200;
@@ -329,12 +356,12 @@ class SegmentPipelineTest {
     }
 
     @Test
-    void llmErrorFallsBackToSafety() {
-        // LLM future 异常完成 → RaceArbiter safety 兜底（safety_timeout + 兜底话术）
+    void llmErrorEndsPendingWaitWithoutSafetyTimeout() {
+        // 已失败的异步候选不再等完整 safety 预算。
         SegmentPipeline p = new SegmentPipeline(new ClassicOnlineSpeechProvider(asr("x"), llmError()),
                 arbiter(), offlineMiss(), ASR_FAIL_WAIT, sink, recorder);
         SegmentPipeline.SegmentResult r = p.handleSegment(PCM, CTX, "u-1");
-        assertEquals("safety_timeout", log.get(0).reason());
+        assertEquals("online_failed", log.get(0).reason());
         assertEquals("网络开小差了，请稍后再试", r.speakText());
         assertNull(r.intent());
     }

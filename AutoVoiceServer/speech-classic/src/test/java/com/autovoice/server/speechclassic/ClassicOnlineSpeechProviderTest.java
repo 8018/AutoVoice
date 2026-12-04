@@ -22,6 +22,30 @@ import java.util.concurrent.atomic.AtomicBoolean;
 import static org.junit.jupiter.api.Assertions.*;
 
 class ClassicOnlineSpeechProviderTest {
+    @Test void textWaitsForEnrichmentAndCarriesTheSameSnapshotToTravelPlanner() throws Exception {
+        var original = new SessionContext("s", "zh", Map.of());
+        var enriched = original.withAttr("trusted-city", "北京市");
+        var pending = new CompletableFuture<SessionContext>();
+        var contexts = new ArrayList<SessionContext>();
+        var travel = new com.autovoice.server.contracts.TravelGuideProvider() {
+            @Override public Reply prepare(Reply reply, String text, SessionContext context, String uid, OnlineAudioSink sink) {
+                contexts.add(context);
+                return reply;
+            }
+        };
+        var provider = new ClassicOnlineSpeechProvider((pcm, context) -> "找博物馆", (text, context) -> {
+            contexts.add(context);
+            return CompletableFuture.completedFuture(Reply.ofText("候选"));
+        }, com.autovoice.server.contracts.NavigationDialog.NONE, travel, ignored -> pending);
+        var result = provider.processText("找博物馆", original, "u");
+        assertFalse(result.isDone());
+        assertTrue(contexts.isEmpty());
+        pending.complete(enriched);
+        result.get(1, TimeUnit.SECONDS);
+        assertEquals(2, contexts.size());
+        contexts.forEach(context -> assertSame(enriched, context));
+    }
+
     @Test
     void explicitTextUsesBusinessPathWithoutInvokingAsr() throws Exception {
         AtomicBoolean asrCalled = new AtomicBoolean();

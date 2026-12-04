@@ -62,7 +62,7 @@
         "none"
       ],
       "default": "rnnoise",
-      "description": "仅legacy软件降噪选择；Open必须显式none，WebRTC NS由frontend策略控制。"
+      "description": "legacy选择软件降噪；system.webrtc使用rnnoise，webrtc.apm使用none以避免重复处理。"
     },
     "local": {
       "type": "object",
@@ -76,7 +76,8 @@
           "enum": [
             "iflytek.offline",
             "iflytek.fake-cmd",
-            "firered.ctc.int8"
+            "firered.ctc.int8",
+            "sensevoice.int8"
           ],
           "description": "iflytek.fake-cmd 仅用于显式 Demo；真实 SDK 不可用时 iflytek.offline 按未命中处理。"
         },
@@ -145,7 +146,8 @@
       "type": "string",
       "enum": [
         "legacy",
-        "webrtc.apm"
+        "webrtc.apm",
+        "system.webrtc"
       ],
       "default": "legacy"
     }
@@ -190,7 +192,10 @@
           "local": {
             "properties": {
               "asr": {
-                "const": "firered.ctc.int8"
+                "enum": [
+                  "firered.ctc.int8",
+                  "sensevoice.int8"
+                ]
               },
               "nlu": {
                 "const": "rule.text"
@@ -200,32 +205,81 @@
         }
       },
       "else": {
-        "properties": {
-          "frontend": {
-            "const": "legacy"
-          },
-          "vad": {
-            "properties": {
-              "provider": {
-                "const": "silero"
+        "if": {
+          "required": [
+            "frontend"
+          ],
+          "properties": {
+            "frontend": {
+              "const": "system.webrtc"
+            }
+          }
+        },
+        "then": {
+          "required": [
+            "frontend",
+            "vad",
+            "ecnr"
+          ],
+          "properties": {
+            "ecnr": {
+              "const": "rnnoise"
+            },
+            "vad": {
+              "required": [
+                "provider"
+              ],
+              "properties": {
+                "provider": {
+                  "const": "webrtc.vad"
+                }
+              },
+              "not": {
+                "required": [
+                  "threshold"
+                ]
               }
             },
-            "not": {
-              "required": [
-                "aggressiveness"
-              ]
+            "local": {
+              "properties": {
+                "asr": {
+                  "const": "sensevoice.int8"
+                },
+                "nlu": {
+                  "const": "rule.text"
+                }
+              }
             }
-          },
-          "local": {
-            "properties": {
-              "asr": {
-                "enum": [
-                  "iflytek.offline",
-                  "iflytek.fake-cmd"
-                ]
+          }
+        },
+        "else": {
+          "properties": {
+            "frontend": {
+              "const": "legacy"
+            },
+            "vad": {
+              "properties": {
+                "provider": {
+                  "const": "silero"
+                }
               },
-              "nlu": {
-                "const": "rule.nlu"
+              "not": {
+                "required": [
+                  "aggressiveness"
+                ]
+              }
+            },
+            "local": {
+              "properties": {
+                "asr": {
+                  "enum": [
+                    "iflytek.offline",
+                    "iflytek.fake-cmd"
+                  ]
+                },
+                "nlu": {
+                  "const": "rule.nlu"
+                }
               }
             }
           }

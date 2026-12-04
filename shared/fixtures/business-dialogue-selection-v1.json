@@ -1,0 +1,195 @@
+{
+  "version": 1,
+  "candidates": [
+    {
+      "candidateId": "c1",
+      "label": "北京站"
+    },
+    {
+      "candidateId": "c2",
+      "label": "北京南站"
+    },
+    {
+      "candidateId": "c3",
+      "label": "北京西站"
+    },
+    {
+      "candidateId": "c4",
+      "label": "北京北站"
+    },
+    {
+      "candidateId": "c5",
+      "label": "北京朝阳站"
+    },
+    {
+      "candidateId": "c6",
+      "label": "北京丰台站"
+    },
+    {
+      "candidateId": "c7",
+      "label": "清河站"
+    },
+    {
+      "candidateId": "c8",
+      "label": "北京大兴国际机场"
+    },
+    {
+      "candidateId": "c9",
+      "label": "北京首都国际机场"
+    },
+    {
+      "candidateId": "c10",
+      "label": "天安门广场"
+    },
+    {
+      "candidateId": "c11",
+      "label": "中国国家博物馆"
+    },
+    {
+      "candidateId": "c12",
+      "label": "首都博物馆"
+    },
+    {
+      "candidateId": "c13",
+      "label": "故宫博物院"
+    },
+    {
+      "candidateId": "c14",
+      "label": "天坛公园"
+    },
+    {
+      "candidateId": "c15",
+      "label": "颐和园"
+    },
+    {
+      "candidateId": "c16",
+      "label": "圆明园"
+    },
+    {
+      "candidateId": "c17",
+      "label": "景山公园"
+    },
+    {
+      "candidateId": "c18",
+      "label": "北海公园"
+    },
+    {
+      "candidateId": "c19",
+      "label": "奥林匹克森林公园"
+    },
+    {
+      "candidateId": "c20",
+      "label": "中国科学技术馆"
+    }
+  ],
+  "cases": [
+    {
+      "text": "第二个",
+      "candidateId": "c2"
+    },
+    {
+      "text": "第2个",
+      "candidateId": "c2"
+    },
+    {
+      "text": "我选第二个",
+      "candidateId": "c2"
+    },
+    {
+      "text": "选择第二家",
+      "candidateId": "c2"
+    },
+    {
+      "text": "就第二号吧",
+      "candidateId": "c2"
+    },
+    {
+      "text": "2",
+      "candidateId": "c2"
+    },
+    {
+      "text": "两",
+      "candidateId": "c2"
+    },
+    {
+      "text": "选二",
+      "candidateId": "c2"
+    },
+    {
+      "text": "第十一个",
+      "candidateId": "c11"
+    },
+    {
+      "text": "第十九个",
+      "candidateId": "c19"
+    },
+    {
+      "text": "第二十个",
+      "candidateId": "c20"
+    },
+    {
+      "text": "第20个",
+      "candidateId": "c20"
+    },
+    {
+      "text": "北京南站",
+      "candidateId": "c2"
+    },
+    {
+      "text": "  我选第 二 个。 ",
+      "candidateId": "c2"
+    },
+    {
+      "text": "",
+      "candidateId": null
+    },
+    {
+      "text": "随便",
+      "candidateId": null
+    },
+    {
+      "text": "不是第二个",
+      "candidateId": null
+    },
+    {
+      "text": "不要第二个",
+      "candidateId": null
+    },
+    {
+      "text": "第二个换成西站",
+      "candidateId": null
+    },
+    {
+      "text": "第21个",
+      "candidateId": null
+    },
+    {
+      "text": "第0个",
+      "candidateId": null
+    },
+    {
+      "text": "第二十一个",
+      "candidateId": null
+    },
+    {
+      "text": "我选第二个和第三个",
+      "candidateId": null
+    },
+    {
+      "text": "先看看第二个",
+      "candidateId": null
+    },
+    {
+      "text": "第二个便宜吗",
+      "candidateId": null
+    },
+    {
+      "text": "第,二个",
+      "candidateId": null
+    },
+    {
+      "text": "导航到北京站",
+      "candidateId": null
+    }
+  ]
+}

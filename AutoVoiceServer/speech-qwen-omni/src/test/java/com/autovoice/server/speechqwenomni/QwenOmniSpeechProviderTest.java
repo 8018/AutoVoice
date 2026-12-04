@@ -40,6 +40,23 @@ class QwenOmniSpeechProviderTest {
         server.close();
     }
 
+    @Test void frozenMemoryPrecedesCurrentAudioAndUsesOnlyConversationRoles() throws Exception {
+        var snapshot = new com.autovoice.server.contracts.RequestMemory("driver", "current", 1,
+                java.util.List.of(new com.autovoice.server.contracts.RequestMemory.Turn("prior", "Find a museum", "Choose a destination")));
+        var ctx = context().withAttr("conversationId", "driver").withAttr("requestId", "current")
+                .withAttr("requestMemory", snapshot);
+        server.enqueue(sse(delta("content", "ok")));
+        provider((name, args) -> "unused").process(new byte[]{1,2}, ctx, "current").get(2, TimeUnit.SECONDS);
+        var request = server.takeRequest(1, TimeUnit.SECONDS);
+        var messages = new ObjectMapper().readTree(request.getBody().readUtf8()).path("messages");
+        assertEquals(4, messages.size());
+        assertEquals("user", messages.get(1).path("role").asText());
+        assertEquals("Find a museum", messages.get(1).path("content").asText());
+        assertEquals("assistant", messages.get(2).path("role").asText());
+        assertEquals("Choose a destination", messages.get(2).path("content").asText());
+        assertEquals("input_audio", messages.at("/3/content/0/type").asText());
+    }
+
     @Test
     void closeRejectsNewRequestsAndIsIdempotent() {
         QwenOmniSpeechProvider provider = provider((name, args) -> "unused");
@@ -352,7 +369,7 @@ class QwenOmniSpeechProviderTest {
         JsonNode body = new ObjectMapper().readTree(
                 server.takeRequest(1, TimeUnit.SECONDS).getBody().readUtf8());
         String prompt = body.path("messages").path(0).path("content").asText();
-        assertTrue(prompt.contains("车辆坐标(lon,lat)=120.1551,30.2741"));
+        assertTrue(prompt.contains("车辆坐标(lon,lat,GCJ02)=120.1551,30.2741"));
         assertTrue(prompt.contains("Prefer nearby candidates"));
         JsonNode navigate = body.path("tools").findValues("function").stream()
                 .filter(fn -> "navigate".equals(fn.path("name").asText())).findFirst().orElseThrow();
@@ -459,6 +476,29 @@ class QwenOmniSpeechProviderTest {
         assertEquals("power_on", result.reply().intent().intent());
         assertEquals("好的，空调已打开", result.reply().speakText());
         assertEquals(12, server.getRequestCount());
+    }
+
+    @Test
+    void terminalNavigationReturnsActionWithoutStreamingUnverifiedConfirmation() throws Exception {
+        server.enqueue(sse(toolCall("navigate", "{\"poiname\":\"北京站\",\"lat\":39.9,\"lon\":116.4}")));
+        server.enqueue(sse(delta("content", "已开始导航"), audio(new byte[]{1, 2})));
+        AtomicInteger starts = new AtomicInteger();
+
+        try (var provider = provider((name, args) -> "unused")) {
+            var result = provider.process(new byte[]{1, 2}, context(), "nav-handoff", new OnlineAudioSink() {
+                @Override public void onStart(int sampleRate, int channels, String encoding) {
+                    starts.incrementAndGet();
+                }
+                @Override public void onChunk(byte[] pcm) {}
+                @Override public void onComplete(String text, com.autovoice.server.contracts.Intent intent) {}
+                @Override public void onError(Throwable error) {}
+            }).get(2, TimeUnit.SECONDS);
+
+            assertEquals("action", result.reply().kind());
+            assertEquals("navigation", result.reply().intent().domain());
+            assertEquals(0, starts.get());
+            assertEquals(1, server.getRequestCount());
+        }
     }
 
     @Test

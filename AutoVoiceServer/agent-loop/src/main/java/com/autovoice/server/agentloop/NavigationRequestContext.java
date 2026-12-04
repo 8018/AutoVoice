@@ -22,13 +22,13 @@ public final class NavigationRequestContext {
                 throw new IllegalArgumentException("navigation arguments must be an object");
             }
             args.remove("location");
-            Object lat = context == null ? null : context.attrs().get("latitude");
-            Object lon = context == null ? null : context.attrs().get("longitude");
-            if (lat instanceof Number a && lon instanceof Number b
-                    && Double.isFinite(a.doubleValue()) && Double.isFinite(b.doubleValue())
-                    && Math.abs(a.doubleValue()) <= 90 && Math.abs(b.doubleValue()) <= 180) {
-                args.put("location", b.doubleValue() + "," + a.doubleValue());
-            }
+            args.remove("locationReferenceCity");
+            String location = com.autovoice.server.contracts.RequestLocation.nearbyLocation(context);
+            if (location != null) args.put("location", location);
+            var reference = com.autovoice.server.contracts.RequestLocation.from(context);
+            String city = reference == null ? null : reference.referenceCity(System.currentTimeMillis());
+            // Keep reference separate from explicit city: the facade parses destination city first.
+            if (city != null && !city.isBlank()) args.put("locationReferenceCity", city);
             return JSON.writeValueAsString(args);
         } catch (java.io.IOException e) {
             throw new IllegalArgumentException("invalid navigation arguments", e);

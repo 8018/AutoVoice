@@ -18,6 +18,24 @@ class GatewayTextEndpointTest {
             CompletableFuture.completedFuture(new OnlineSpeechResult(Reply.ofText(text), "")));
 
     @Test
+    void textDeadlineLeavesDeliveryMarginBeforeDeviceProcessingExpires() {
+        var observedMs = new java.util.concurrent.atomic.AtomicLong();
+        var pending = new CompletableFuture<OnlineSpeechResult>() {
+            @Override public CompletableFuture<OnlineSpeechResult> orTimeout(long timeout, java.util.concurrent.TimeUnit unit) {
+                observedMs.set(unit.toMillis(timeout));
+                completeExceptionally(new java.util.concurrent.TimeoutException("simulated deadline"));
+                return this;
+            }
+        };
+        var endpoint = new GatewayTextEndpoint((text, context, id) -> pending);
+        var failure = assertThrows(java.util.concurrent.CompletionException.class,
+                () -> endpoint.process(endpoint.validate(payload(), session), session,
+                        new CompletableFuture<>(), com.autovoice.server.contracts.OnlineAudioSink.NOOP));
+        org.junit.jupiter.api.Assertions.assertInstanceOf(java.util.concurrent.TimeoutException.class, failure.getCause());
+        assertEquals(45_000L, observedMs.get(), "cloud text must settle before the 50s device deadline");
+    }
+
+    @Test
     void validatesIdentityTextAndContextBeforeInvokingProvider() {
         Map<String, Object> valid = payload();
         assertEquals("导航到公司", endpoint.validate(valid, session).text());

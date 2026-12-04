@@ -9,6 +9,7 @@ const readJson = (file) => JSON.parse(fs.readFileSync(path.join(root, file), "ut
 const ajv = new Ajv2020({ allErrors: true, strict: false });
 addFormats(ajv);
 ajv.addSchema(readJson("contracts/intent.schema.json"));
+ajv.addSchema(readJson("contracts/business-dialogue.schema.json"));
 const validators = new Map();
 
 function validate(schemaFile, dataFile, data = readJson(dataFile)) {

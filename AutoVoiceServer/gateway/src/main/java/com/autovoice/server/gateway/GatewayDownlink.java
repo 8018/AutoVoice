@@ -22,15 +22,34 @@ final class GatewayDownlink {
     private static final Logger LOG = LoggerFactory.getLogger(GatewayDownlink.class);
     private static final int SEND_TIME_LIMIT_MS = 10_000;
     private final int bufferSizeLimit;
+    private final java.util.function.Predicate<WebSocketSession> dialogueAllowed;
     private final Map<WebSocketSession, ConcurrentWebSocketSessionDecorator> sessions =
             new ConcurrentHashMap<>();
+
+    /** Live connection authorization: negotiated capability, installed consumer and current output permit. */
+    GatewayDownlink(java.util.function.Predicate<WebSocketSession> dialogueAllowed) {
+        this(4 * 1024 * 1024, dialogueAllowed);
+    }
 
     GatewayDownlink() {
         this(4 * 1024 * 1024);
     }
 
     GatewayDownlink(int bufferSizeLimit) {
+        this(bufferSizeLimit, session -> false);
+    }
+
+    private final java.util.function.Predicate<WebSocketSession> operationCommands;
+
+    GatewayDownlink(int bufferSizeLimit, java.util.function.Predicate<WebSocketSession> dialogueAllowed) {
+        this(bufferSizeLimit, dialogueAllowed, session -> false);
+    }
+
+    GatewayDownlink(int bufferSizeLimit, java.util.function.Predicate<WebSocketSession> dialogueAllowed,
+                    java.util.function.Predicate<WebSocketSession> operationCommands) {
+        this.operationCommands = java.util.Objects.requireNonNull(operationCommands);
         this.bufferSizeLimit = Math.max(1, bufferSizeLimit);
+        this.dialogueAllowed = java.util.Objects.requireNonNull(dialogueAllowed);
     }
 
     private WebSocketSession writable(WebSocketSession session) {
@@ -40,11 +59,15 @@ final class GatewayDownlink {
     }
 
     void send(WebSocketSession session, String type, Map<String, Object> payload) {
+        if (("reply".equals(type) && "dialogue".equals(payload.get("kind"))
+                || "dialogue_event_result".equals(type)) && !dialogueAllowed.test(session)) {
+            throw new IllegalStateException("business dialogue output is not authorized for this connection");
+        }
         try {
             // Spring's raw WebSocketSession does not guarantee concurrent send safety.
             WebSocketSession writable = writable(session);
             if (writable.isOpen()) {
-                writable.sendMessage(new TextMessage(GatewayCodec.encode(type, payload)));
+                writable.sendMessage(new TextMessage(GatewayCodec.encode(type, payload, operationCommands.test(session))));
             }
         } catch (IOException error) {
             throw new IllegalStateException("failed to send " + type + " message", error);
@@ -67,11 +90,20 @@ final class GatewayDownlink {
 
     void sendReply(WebSocketSession session, SegmentPipeline.SegmentResult result,
                    String segmentId, String requestId) {
+        sendReply(session, result, segmentId, requestId, null);
+    }
+
+    void sendReply(WebSocketSession session, SegmentPipeline.SegmentResult result,
+                   String segmentId, String requestId, SessionContext context) {
         Map<String, Object> payload = new LinkedHashMap<>();
+        putConversation(payload, context);
         if (result.asrText() != null && !result.asrText().isBlank()) {
             payload.put("asrText", result.asrText());
         }
-        if (result.audio() != null) {
+        if (result.dialogue() != null) {
+            payload.put("kind", "dialogue");
+            payload.put("dialogue", result.dialogue());
+        } else if (result.audio() != null) {
             payload.put("kind", "audio");
             payload.put("mime", result.mime());
             payload.put("dataBase64", Base64.getEncoder().encodeToString(result.audio()));
@@ -90,7 +122,7 @@ final class GatewayDownlink {
         }
         if (segmentId != null) payload.put("segmentId", segmentId);
         if (requestId != null) payload.put("requestId", requestId);
-        if (result.actionId() != null) {
+        if (result.dialogue() == null && result.actionId() != null) {
             payload.put("actionId", result.actionId());
             // D14c:随回复下发支持窗口截止时刻(客户端据此明确拒绝过期动作)
             if (result.actionExpiresAtMs() > 0) {
@@ -119,7 +151,7 @@ final class GatewayDownlink {
     void sendError(WebSocketSession session, SessionContext context,
                    String code, String message, String segmentId, String chatId) {
         Map<String, Object> payload = new LinkedHashMap<>();
-        if (context != null) payload.put("sessionId", context.sessionId());
+        putErrorSession(payload, context);
         if (segmentId != null) payload.put("segmentId", segmentId);
         if (chatId != null) payload.put("chatId", chatId);
         payload.put("code", code);
@@ -130,12 +162,25 @@ final class GatewayDownlink {
     void sendTextError(WebSocketSession session, SessionContext context,
                        String code, String message, String segmentId, String requestId) {
         Map<String, Object> payload = new LinkedHashMap<>();
-        if (context != null) payload.put("sessionId", context.sessionId());
+        putErrorSession(payload, context);
         payload.put("segmentId", segmentId);
         payload.put("requestId", requestId);
         payload.put("code", code);
         payload.put("message", message);
         send(session, "error", payload);
+    }
+
+    static void putConversation(Map<String, Object> payload, SessionContext context) {
+        if (context != null && context.attrs().get("conversationId") instanceof String conversationId) {
+            payload.put("conversationId", conversationId);
+            payload.put("requestId", context.attrs().get("requestId"));
+        }
+    }
+
+    private static void putErrorSession(Map<String, Object> payload, SessionContext context) {
+        if (context == null) return;
+        payload.put("sessionId", context.attrs().getOrDefault("transportSessionId", context.sessionId()));
+        putConversation(payload, context);
     }
 
     void closePolicy(WebSocketSession session, String reason) {
