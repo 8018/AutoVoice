@@ -1,11 +1,10 @@
-package com.autovoice.app
+package com.autovoice.common
 
-import android.util.Log
+import java.util.logging.Level
+import java.util.logging.Logger
 import com.autovoice.gatewayclient.GatewayClient
 import com.autovoice.gatewayclient.GatewayException
 import com.autovoice.gatewayclient.GatewayPayloadParser
-import com.autovoice.voiceengine.cloud.CloudReplySlot
-import com.autovoice.voiceengine.cloud.CloudSpeechBridge
 import com.autovoice.messaging.ListenerRegistration
 import com.autovoice.messaging.MessageDispatcher
 import com.autovoice.messaging.MessageListener
@@ -26,10 +25,10 @@ import kotlinx.coroutines.launch
 import kotlinx.coroutines.withTimeoutOrNull
 
 private const val AUDIO_REPLY_QUEUE_CAPACITY = 64
-private const val GATEWAY_BRIDGE_TAG = "GatewayBridge"
+private val logger = Logger.getLogger(GatewayBridge::class.java.name)
 
 /** Gateway application error, distinct from a transport disconnect. */
-internal class GatewayRemoteException(val code: String, message: String) : GatewayException(message)
+class GatewayRemoteException(val code: String, message: String) : GatewayException(message)
 
 internal class PendingSlot<T>(
     val segmentId: String,
@@ -51,8 +50,7 @@ private fun isForSlot(payload: JsonObject, slot: PendingSlot<*>): Boolean {
     val messageSegmentId = payload.get("segmentId")?.takeIf { it.isJsonPrimitive }?.asString
     if (messageSegmentId == null) return true
     if (messageSegmentId != slot.segmentId) {
-        Log.d(
-            GATEWAY_BRIDGE_TAG,
+        logger.fine(
             "丢弃不属于当前话语的消息（segmentId=$messageSegmentId, 期望=${slot.segmentId}）",
         )
         return false
@@ -73,7 +71,7 @@ private fun isForSlot(payload: JsonObject, slot: PendingSlot<*>): Boolean {
  * TTS 槽（A3）：tts_response 走独立的 [pendingTts] 槽，与话语 reply 槽互不干扰
  * （tts 播报与话语回复是两条独立时间线），各自按 segmentId 对账。
  */
-internal class GatewayBridge(
+class GatewayBridge(
     private val client: GatewayClient,
     scope: CoroutineScope,
     /** Realtime 闲聊是长会话，模型回答不依赖普通话语 reply slot。 */
@@ -82,9 +80,9 @@ internal class GatewayBridge(
     private val onChatSpeechStarted: () -> Unit = {},
     /** Realtime 上游断开；调用方在锁域仍有效时重建 chat_start。 */
     private val onChatFailure: () -> Unit = {},
-) : CloudSpeechBridge {
+) {
     private val dispatcher = MessageDispatcher { message, failure ->
-        Log.e(GATEWAY_BRIDGE_TAG, "gateway listener failed: type=${message.type}", failure)
+        logger.log(Level.WARNING, "gateway listener failed: type=${message.type}", failure)
     }
     private val parser = GatewayPayloadParser()
 
@@ -127,6 +125,12 @@ internal class GatewayBridge(
     }
 
     init {
+        dispatcher.register(setOf("reply", "error")) { message ->
+            if (message.type == "error") handleSpeechError(message)
+            else replySlot(message.payload)?.let { slot ->
+                parser.reply(message.payload)?.let { slot.deferred.complete(it) }
+            }
+        }
         val ttsListener = CloudTtsListener()
         val chatListener = RealtimeChatListener()
         val audioListener = CloudAudioReplyListener()
@@ -141,13 +145,12 @@ internal class GatewayBridge(
     }
 
     /** Additional observers may subscribe without becoming part of the gateway transport. */
-    override fun register(types: Set<String>, listener: MessageListener): ListenerRegistration =
+    fun register(types: Set<String>, listener: MessageListener): ListenerRegistration =
         dispatcher.register(types, listener)
 
     /** Protocol-level request correlation; semantic interpretation belongs to cloud speech engines. */
-    override fun replySlot(payload: JsonObject): CloudReplySlot? =
+    internal fun replySlot(payload: JsonObject): PendingSlot<Reply>? =
         findSlot(payload, pendingReplies)?.takeIf { isForSlot(payload, it) }
-            ?.let { CloudReplySlot(it.utteranceId, it.deferred) }
 
     /** 注册当前话语的回复等待槽（先于发送注册，避免 reply 先到被丢）。 */
     fun newReplySlot(segmentId: String, utteranceId: String = ""): CompletableDeferred<Reply> {
@@ -313,7 +316,7 @@ internal class GatewayBridge(
         parser.tts(msg.payload)?.let { slot.deferred.complete(it) }
     }
 
-    override fun handleSpeechError(msg: GatewayMessage) {
+    private fun handleSpeechError(msg: GatewayMessage) {
         val code = msg.payload.get("code")?.takeIf { it.isJsonPrimitive }?.asString ?: "UNKNOWN"
         val message = msg.payload.get("message")?.takeIf { it.isJsonPrimitive }?.asString ?: "网关错误"
         val error = GatewayRemoteException(code, "$message [$code]")

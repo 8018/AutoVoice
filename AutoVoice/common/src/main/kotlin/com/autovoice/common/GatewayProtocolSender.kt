@@ -1,7 +1,14 @@
-package com.autovoice.app
-import com.autovoice.voicebusiness.navigation.NavigationTaskContextRef
+package com.autovoice.common
 
 import com.autovoice.gatewayclient.GatewayClient
+
+data class GatewayNavigationContext(
+    val taskId: String,
+    val revision: Long,
+    val interactionId: String,
+    val selectionId: String,
+    val active: Boolean,
+)
 
 /**
  * AutoVoice protocol commands over a transport-only [GatewayClient].
@@ -9,7 +16,7 @@ import com.autovoice.gatewayclient.GatewayClient
  * Audio lifecycle, chat, TTS and turn control are business protocol concerns. Keeping them here
  * prevents the WebSocket channel from acquiring speech-domain state or APIs.
  */
-internal class GatewayProtocolSender(
+class GatewayProtocolSender(
     private val channel: GatewayClient,
     private val sampleRate: Int = 16_000,
     private val channels: Int = 1,
@@ -20,7 +27,7 @@ internal class GatewayProtocolSender(
     }
     private var segmentBytes = 0L
 
-    fun navigationSelection(sessionId: String, context: NavigationTaskContextRef) = channel.send(
+    fun navigationSelection(sessionId: String, context: GatewayNavigationContext) = channel.send(
         "navigation_selection_start",
         mapOf(
             "sessionId" to sessionId,
@@ -39,7 +46,7 @@ internal class GatewayProtocolSender(
         latitude: Double? = null,
         longitude: Double? = null,
         attempt: Int = 0,
-        navigationContext: NavigationTaskContextRef? = null,
+        navigationContext: GatewayNavigationContext? = null,
     ) {
         val payload = linkedMapOf<String, Any?>(
             "sessionId" to sessionId,

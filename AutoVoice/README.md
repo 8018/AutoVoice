@@ -14,7 +14,8 @@ ASR → 规则 NLU）与云端链路（WS 网关 → 云端传统 NLU/LLM）**�
 ```
 AutoVoice/                      Android 端（Kotlin）
 ├── voice-core/                 公共消息模型与语音处理契约
-├── gateway-client/             WebSocket 通信及网关协议
+├── common/                     WebSocket 客户端、消息分发、请求关联与遥测 HTTP 传输
+│   └── api/                    云端 ASR/NLU 共用的 SpeechCommunication 契约
 ├── engine/                     本地与云端候选、识别仲裁与语义仲裁
 │   ├── api/                    DM 使用的 Engine 控制和事件接口
 │   ├── channels/               iflytek 与 open 渠道装配

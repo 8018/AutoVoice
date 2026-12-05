@@ -1,15 +1,16 @@
 package com.autovoice.app
 
+import com.autovoice.common.GatewayProtocolSender
 import com.autovoice.gatewayclient.GatewayClient
 import com.autovoice.voicecore.TextReply
-import com.autovoice.voiceengine.arbiter.DecisionSink
 import com.autovoice.voicecore.session.CloudRequestFailedException
 import com.autovoice.voiceengine.RecognitionGate
+import com.autovoice.voiceengine.arbiter.DecisionSink
 import com.google.gson.Gson
 import com.google.gson.JsonObject
 import java.util.concurrent.ConcurrentLinkedQueue
-import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.CompletableDeferred
+import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.SupervisorJob
 import kotlinx.coroutines.cancel
@@ -32,7 +33,7 @@ class GatewayBusinessSpeechChannelTest {
         val http = OkHttpClient()
         val client = GatewayClient("ws://127.0.0.1:1/ws", http, Gson())
         val scope = CoroutineScope(SupervisorJob() + Dispatchers.Default)
-        val bridge = GatewayBridge(client, DecisionSink {}, scope)
+        val bridge = speechBridgeFixture(client, DecisionSink {}, scope)
         val gate = RecognitionGate().apply { startRecognition() }
         val enteredReady = CompletableDeferred<Unit>()
         val releaseReady = CompletableDeferred<Unit>()
@@ -104,7 +105,7 @@ class GatewayBusinessSpeechChannelTest {
         val http = OkHttpClient()
         val client = GatewayClient("ws://localhost:${server.port}/", http, Gson())
         val scope = CoroutineScope(SupervisorJob() + Dispatchers.Default)
-        val bridge = GatewayBridge(client, DecisionSink {}, scope)
+        val bridge = speechBridgeFixture(client, DecisionSink {}, scope)
         val gate = RecognitionGate().apply { startRecognition() }
         val enteredReady = CompletableDeferred<Unit>()
         val releaseReady = CompletableDeferred<Unit>()
@@ -183,7 +184,7 @@ class GatewayBusinessSpeechChannelTest {
         val http = OkHttpClient()
         val client = GatewayClient("ws://localhost:${server.port}/", http, Gson())
         val scope = CoroutineScope(SupervisorJob() + Dispatchers.Default)
-        val bridge = GatewayBridge(client, DecisionSink {}, scope)
+        val bridge = speechBridgeFixture(client, DecisionSink {}, scope)
         val failures = mutableListOf<Throwable>()
         val speech = GatewayBusinessSpeechChannel(
             client, bridge, GatewayProtocolSender(client), scope,

@@ -1,5 +1,9 @@
 package com.autovoice.app.telemetry
 
+import com.autovoice.common.telemetry.TelemetryEventBatch
+import com.autovoice.common.telemetry.TelemetryRoundPayload
+import com.autovoice.common.telemetry.TelemetryTransport
+
 import android.util.Log
 import java.util.concurrent.atomic.AtomicBoolean
 import java.util.concurrent.atomic.AtomicInteger

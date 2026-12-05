@@ -1,15 +1,17 @@
 package com.autovoice.app
-import com.autovoice.voiceengine.cloud.CloudAsrEngine
-import com.autovoice.voiceengine.cloud.CloudNluEngine
 
+import com.autovoice.common.GatewayBridge
+import com.autovoice.common.GatewayRemoteException
+import com.autovoice.common.GatewaySpeechCommunication
 import com.autovoice.gatewayclient.GatewayClient
 import com.autovoice.gatewayclient.GatewayException
-import com.autovoice.gatewayclient.GatewayPayloadParser
 import com.autovoice.voicecore.AsrResult
 import com.autovoice.voicecore.AsrSink
-import com.autovoice.voicecore.TextReply
 import com.autovoice.voicecore.StreamingAudioReply
+import com.autovoice.voicecore.TextReply
 import com.autovoice.voiceengine.arbiter.DecisionSink
+import com.autovoice.voiceengine.cloud.CloudAsrEngine
+import com.autovoice.voiceengine.cloud.CloudNluEngine
 import com.google.gson.Gson
 import com.google.gson.JsonObject
 import java.util.concurrent.CountDownLatch
@@ -18,8 +20,8 @@ import java.util.concurrent.atomic.AtomicReference
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.SupervisorJob
-import kotlinx.coroutines.cancel
 import kotlinx.coroutines.async
+import kotlinx.coroutines.cancel
 import kotlinx.coroutines.channels.Channel
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.runBlocking
@@ -143,7 +145,7 @@ class GatewayBridgeTest {
         val bridgeScope = CoroutineScope(SupervisorJob() + Dispatchers.Default)
         val replyRef = AtomicReference<StreamingAudioReply?>()
         val speechStarted = CountDownLatch(1)
-        val bridge = GatewayBridge(
+        val bridge = speechBridgeFixture(
             client = client,
             sink = DecisionSink {},
             scope = bridgeScope,
@@ -184,7 +186,7 @@ class GatewayBridgeTest {
         val replies = Channel<StreamingAudioReply>(Channel.BUFFERED)
         val recognized = Channel<String>(Channel.BUFFERED)
         val speechStarted = CountDownLatch(1)
-        val bridge = GatewayBridge(
+        val bridge = speechBridgeFixture(
             client = client,
             sink = DecisionSink {},
             scope = bridgeScope,
@@ -222,7 +224,7 @@ class GatewayBridgeTest {
         val okHttp = OkHttpClient()
         val client = GatewayClient("ws://localhost:${gateway.server.port}/", okHttp, gson)
         val bridgeScope = CoroutineScope(SupervisorJob() + Dispatchers.Default)
-        val bridge = GatewayBridge(client, DecisionSink {}, bridgeScope)
+        val bridge = speechBridgeFixture(client, DecisionSink {}, bridgeScope)
         try {
             client.connect()
             bridge.beginChat("chat-new")
@@ -249,7 +251,7 @@ class GatewayBridgeTest {
         val client = GatewayClient("ws://localhost:${gateway.server.port}/", okHttp, gson)
         val bridgeScope = CoroutineScope(SupervisorJob() + Dispatchers.Default)
         val failed = CountDownLatch(1)
-        val bridge = GatewayBridge(
+        val bridge = speechBridgeFixture(
             client = client,
             sink = DecisionSink {},
             scope = bridgeScope,
@@ -281,7 +283,7 @@ class GatewayBridgeTest {
         val client = GatewayClient("ws://localhost:${gateway.server.port}/", okHttp, gson)
         // 桥收集器是无限循环协程：挂在独立 scope 上，finally 里 cancel，避免 runBlocking 等子协程永不返回
         val bridgeScope = CoroutineScope(SupervisorJob() + Dispatchers.Default)
-        val bridge = GatewayBridge(client, DecisionSink {}, bridgeScope)
+        val bridge = speechBridgeFixture(client, DecisionSink {}, bridgeScope)
         try {
             client.connect()
             val slot = bridge.newReplySlot("seg-1")
@@ -302,7 +304,7 @@ class GatewayBridgeTest {
         val okHttp = OkHttpClient()
         val client = GatewayClient("ws://localhost:${gateway.server.port}/", okHttp, gson)
         val bridgeScope = CoroutineScope(SupervisorJob() + Dispatchers.Default)
-        val bridge = GatewayBridge(client, DecisionSink {}, bridgeScope)
+        val bridge = speechBridgeFixture(client, DecisionSink {}, bridgeScope)
         try {
             client.connect()
             val old = bridge.newReplySlot("seg-old", "utt-old")
@@ -326,7 +328,7 @@ class GatewayBridgeTest {
         val client = GatewayClient("ws://localhost:${gateway.server.port}/", okHttp, gson)
         // 桥收集器是无限循环协程：挂在独立 scope 上，finally 里 cancel，避免 runBlocking 等子协程永不返回
         val bridgeScope = CoroutineScope(SupervisorJob() + Dispatchers.Default)
-        val bridge = GatewayBridge(client, DecisionSink {}, bridgeScope)
+        val bridge = speechBridgeFixture(client, DecisionSink {}, bridgeScope)
         try {
             client.connect()
             val slot = bridge.newReplySlot("seg-new")
@@ -353,7 +355,7 @@ class GatewayBridgeTest {
         val client = GatewayClient("ws://localhost:${gateway.server.port}/", okHttp, gson)
         // 桥收集器是无限循环协程：挂在独立 scope 上，finally 里 cancel，避免 runBlocking 等子协程永不返回
         val bridgeScope = CoroutineScope(SupervisorJob() + Dispatchers.Default)
-        val bridge = GatewayBridge(client, DecisionSink {}, bridgeScope)
+        val bridge = speechBridgeFixture(client, DecisionSink {}, bridgeScope)
         try {
             client.connect()
             val slot = bridge.newReplySlot("seg-new")
@@ -380,7 +382,7 @@ class GatewayBridgeTest {
         val client = GatewayClient("ws://localhost:${gateway.server.port}/", okHttp, gson)
         // 桥收集器是无限循环协程：挂在独立 scope 上，finally 里 cancel，避免 runBlocking 等子协程永不返回
         val bridgeScope = CoroutineScope(SupervisorJob() + Dispatchers.Default)
-        val bridge = GatewayBridge(client, DecisionSink {}, bridgeScope)
+        val bridge = speechBridgeFixture(client, DecisionSink {}, bridgeScope)
         try {
             client.connect()
             val slot = bridge.newReplySlot("seg-new")
@@ -407,7 +409,7 @@ class GatewayBridgeTest {
         val client = GatewayClient("ws://localhost:${gateway.server.port}/", okHttp, gson)
         // 桥收集器是无限循环协程：挂在独立 scope 上，finally 里 cancel，避免 runBlocking 等子协程永不返回
         val bridgeScope = CoroutineScope(SupervisorJob() + Dispatchers.Default)
-        val bridge = GatewayBridge(client, DecisionSink {}, bridgeScope)
+        val bridge = speechBridgeFixture(client, DecisionSink {}, bridgeScope)
         try {
             client.connect()
             val slot = bridge.newReplySlot("seg-new")
@@ -433,7 +435,7 @@ class GatewayBridgeTest {
         val client = GatewayClient("ws://localhost:${gateway.server.port}/", okHttp, gson)
         val bridgeScope = CoroutineScope(SupervisorJob() + Dispatchers.Default)
         val recognized = Channel<Triple<String, Boolean, String>>(Channel.BUFFERED)
-        val bridge = GatewayBridge(
+        val bridge = speechBridgeFixture(
             client = client,
             sink = DecisionSink {},
             scope = bridgeScope,
@@ -462,7 +464,7 @@ class GatewayBridgeTest {
         val bridgeScope = CoroutineScope(SupervisorJob() + Dispatchers.Default)
         val recognized = Channel<String>(Channel.BUFFERED)
         val established = Channel<String>(Channel.BUFFERED)
-        val bridge = GatewayBridge(
+        val bridge = speechBridgeFixture(
             client = client,
             sink = DecisionSink {},
             scope = bridgeScope,
@@ -497,14 +499,13 @@ class GatewayBridgeTest {
         val bridge = GatewayBridge(client, bridgeScope)
         val recognized = Channel<AsrResult>(Channel.BUFFERED)
         var requests = 0
-        val asr = CloudAsrEngine(bridge, { _, _, _ -> }, {}).also { it.register() }
+        val communication = GatewaySpeechCommunication(bridge) { _, _ ->
+            requests++
+            bridge.newReplySlot("seg-1", "turn-1").await()
+        }
+        val asr = CloudAsrEngine(communication, { _, _, _ -> }, {}).also { it.register() }
         val nlu = CloudNluEngine(
-            bridge, GatewayPayloadParser(), DecisionSink {}, Channel(Channel.BUFFERED), {},
-            { _, _, _ -> },
-            { _, _ ->
-                requests++
-                bridge.newReplySlot("seg-1", "turn-1").await()
-            },
+            communication, DecisionSink {}, Channel(Channel.BUFFERED), {}, { _, _, _ -> },
         ).also { it.register() }
         try {
             client.connect()
@@ -539,7 +540,7 @@ class GatewayBridgeTest {
         val client = GatewayClient("ws://localhost:${gateway.server.port}/", okHttp, gson)
         val bridgeScope = CoroutineScope(SupervisorJob() + Dispatchers.Default)
         val recognized = Channel<Triple<String, Boolean, String>>(Channel.BUFFERED)
-        val bridge = GatewayBridge(
+        val bridge = speechBridgeFixture(
             client = client,
             sink = DecisionSink {},
             scope = bridgeScope,
@@ -568,7 +569,7 @@ class GatewayBridgeTest {
         val client = GatewayClient("ws://localhost:${gateway.server.port}/", okHttp, gson)
         val bridgeScope = CoroutineScope(SupervisorJob() + Dispatchers.Default)
         val replies = Channel<Pair<String, Boolean>>(Channel.BUFFERED)
-        val bridge = GatewayBridge(
+        val bridge = speechBridgeFixture(
             client = client,
             sink = DecisionSink {},
             scope = bridgeScope,
@@ -598,7 +599,7 @@ class GatewayBridgeTest {
         val bridgeScope = CoroutineScope(SupervisorJob() + Dispatchers.Default)
         val signals = Channel<Unit>(Channel.BUFFERED)
         var uiCallback = 0
-        val bridge = GatewayBridge(
+        val bridge = speechBridgeFixture(
             client = client,
             sink = DecisionSink {},
             scope = bridgeScope,
@@ -629,7 +630,7 @@ class GatewayBridgeTest {
         val bridgeScope = CoroutineScope(SupervisorJob() + Dispatchers.Default)
         val signals = Channel<Unit>(Channel.BUFFERED)
         var uiCallback = 0
-        val bridge = GatewayBridge(
+        val bridge = speechBridgeFixture(
             client = client,
             sink = DecisionSink {},
             scope = bridgeScope,
@@ -664,7 +665,7 @@ class GatewayBridgeTest {
         val bridgeScope = CoroutineScope(SupervisorJob() + Dispatchers.Default)
         val signals = Channel<Unit>(Channel.BUFFERED)
         var uiCallback = 0
-        val bridge = GatewayBridge(
+        val bridge = speechBridgeFixture(
             client = client,
             sink = DecisionSink {},
             scope = bridgeScope,

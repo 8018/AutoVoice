@@ -131,7 +131,7 @@ jobs:
         run: |
           ./gradlew test lint :app:testIflytekDebugUnitTest :app:testOpenDebugUnitTest \
             :app:lintIflytekDebug :app:lintOpenDebug :app:assembleIflytekDebug :app:assembleOpenDebug \
-            androidUnitTestCoverage verifyEngineBoundary verifyBusinessBoundary -PuseIflytekStub=true
+            androidUnitTestCoverage verifyEngineBoundary verifyBusinessBoundary verifyCommunicationBoundary -PuseIflytekStub=true
       - name: Verify native tooling and CI APK contents
         run: |
           python3 -m unittest discover -s tools/native/tests
@@ -149,7 +149,7 @@ jobs:
         run: |
           node ../shared/verify-jacoco-coverage.mjs 70 \
             voice-core/build/reports/jacoco/test/jacocoTestReport.xml \
-            gateway-client/build/reports/jacoco/test/jacocoTestReport.xml \
+            common/build/reports/jacoco/test/jacocoTestReport.xml \
             dm/build/reports/jacoco/test/jacocoTestReport.xml \
             business/api/build/reports/jacoco/test/jacocoTestReport.xml \
             business/build/reports/jacoco/test/jacocoTestReport.xml \

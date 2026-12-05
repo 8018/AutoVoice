@@ -1,5 +1,9 @@
 package com.autovoice.app.telemetry
 
+import com.autovoice.common.telemetry.TelemetryEventBatch
+import com.autovoice.common.telemetry.TelemetryRoundPayload
+import com.autovoice.common.telemetry.TelemetryTransport
+
 import java.util.Collections
 import kotlinx.coroutines.CompletableDeferred
 import kotlinx.coroutines.CoroutineScope

@@ -1,5 +1,10 @@
 package com.autovoice.app.telemetry
 
+import com.autovoice.common.telemetry.TelemetryEventBatch
+import com.autovoice.common.telemetry.TelemetryEventPayload
+import com.autovoice.common.telemetry.TelemetryRoundPayload
+import com.autovoice.common.telemetry.TelemetryTransport
+
 import kotlinx.coroutines.CoroutineScope
 import okhttp3.OkHttpClient
 
@@ -31,7 +36,7 @@ class TelemetryClient(
     private val clock: () -> Long = System::currentTimeMillis,
 ) {
     private val uploader = if (enabled) {
-        TelemetryUploadDispatcher(scope, RetrofitTelemetryTransport(okHttp, baseUrl))
+        TelemetryUploadDispatcher(scope, TelemetryTransport.create(okHttp, baseUrl))
     } else {
         null
     }
