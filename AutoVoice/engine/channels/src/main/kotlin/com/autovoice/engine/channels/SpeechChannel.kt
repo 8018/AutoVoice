@@ -8,8 +8,9 @@ import com.autovoice.tts.TtsPlaybackDriver
 import com.autovoice.voicecore.*
 import kotlinx.coroutines.CoroutineScope
 import java.io.FileNotFoundException
-import com.autovoice.audiofrontend.RenderReferenceSink
-import com.autovoice.voicecore.health.ComponentReporter
+import com.autovoice.tts.AudioPlayer
+import com.autovoice.tts.android.DefaultPlaybackDriver
+import com.autovoice.tts.android.PlaybackDriverPorts
 
 /** Known missing implementations at assembly time; runtime model/auth status remains adapter-owned. */
 data class SpeechChannelCapabilities(
@@ -22,9 +23,6 @@ data class SpeechChannelCapabilities(
 )
 
 data class CapturePolicy(val audioSource: Int, val effectsFactory: CaptureEffectsFactory)
-data class PlaybackDriverPorts(val context: Context,val scope: CoroutineScope,val render: RenderReferenceSink?,
-    val events: (String,String,Map<String,Any?>) -> Unit,val playbackReporter: ComponentReporter,val referenceReporter: ComponentReporter)
-
 class LocalEngineAssembly(
     val asr: AsrEngine,
     val nlu: NluEngine<NluResult>,
@@ -47,12 +45,8 @@ interface SpeechChannel {
     fun createLocalEngines(context: Context, config: DemoConfig, scope: CoroutineScope): LocalEngineAssembly
 
     // Only adapts the platform driver port; all identity/cache/stop policy remains in :tts.
-    fun createPlaybackDriver(player: AudioPlayer,ports: PlaybackDriverPorts? = null): TtsPlaybackDriver = object : TtsPlaybackDriver {
-        override fun play(reply: AudioReply, identity: com.autovoice.tts.PlaybackIdentity) = player.play(reply, identity)
-        override suspend fun playStream(reply: StreamingAudioReply, identity: com.autovoice.tts.PlaybackIdentity) =
-            player.playStream(reply, identity)
-        override fun stop() = player.stop()
-    }
+    fun createPlaybackDriver(player: AudioPlayer,ports: PlaybackDriverPorts? = null): TtsPlaybackDriver =
+        DefaultPlaybackDriver(player)
 }
 
 fun DemoConfig.validateProviders(

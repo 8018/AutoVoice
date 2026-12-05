@@ -25,9 +25,11 @@ AutoVoice/                      Android 端（Kotlin）
 │   └── audio-frontend*/        音频前端契约与渠道实现
 ├── business/                   空调、车窗、导航等业务执行
 │   └── api/                    BusinessHandler、BusinessCommand 与稳定操作 ID
+├── tts/                        云端合成、缓存和播放协调
+│   ├── api/                    DM 使用的 TtsOutput 接口
+│   └── android/                Android 播放器、流式 PCM 播放与回声参考
 ├── dm/                         对话状态与上下文
 └── app/                        Compose UI（决策日志/模拟车控/录音）、AudioRecorder、
-                                TtsPlayer（WAV）/SystemTtsFallback（TextToSpeech）、
                                 VoiceEngine 装配接线、demo-full/demo-offline 配置资产
 
 AutoVoiceServer/                云端（Java 21 / Spring Boot）——见 ../docs/runbook.md 约定

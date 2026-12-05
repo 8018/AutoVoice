@@ -4,8 +4,8 @@ import android.util.Log
 import androidx.test.ext.junit.runners.AndroidJUnit4
 import androidx.test.platform.app.InstrumentationRegistry
 import com.autovoice.audiofrontend.*
-import com.autovoice.engine.channels.AudioPlayer
-import com.autovoice.engine.channels.PlaybackDriverPorts
+import com.autovoice.tts.AudioPlayer
+import com.autovoice.tts.android.PlaybackDriverPorts
 import com.autovoice.engine.channels.SelectedSpeechChannel
 import com.autovoice.tts.PlaybackIdentity
 import com.autovoice.voicecore.*

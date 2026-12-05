@@ -18,7 +18,7 @@ class TtsServiceTest {
     @Test
     fun `interruption event carries caller reason`() = runTest {
         val events = mutableListOf<Pair<String, Map<String, Any?>>>()
-        lateinit var output: TtsOutput
+        lateinit var output: TtsPlaybackOutput
         output = createTtsOutput(
             synthesizer = TtsSynthesizer { _, _ -> null },
             cacheDir = null,
@@ -79,7 +79,7 @@ class TtsServiceTest {
         val stages = mutableListOf<PlaybackStage>()
         val order = mutableListOf<String>()
         val end = CompletableDeferred<AudioStreamEnd>()
-        lateinit var output: TtsOutput
+        lateinit var output: TtsPlaybackOutput
         output = createTtsOutput(
             synthesizer = TtsSynthesizer { _, _ -> null },
             cacheDir = null,
@@ -109,7 +109,7 @@ class TtsServiceTest {
     fun `stream failure overrides early playback completion`() = runTest {
         val stages = mutableListOf<PlaybackStage>()
         val end = CompletableDeferred<AudioStreamEnd>()
-        lateinit var output: TtsOutput
+        lateinit var output: TtsPlaybackOutput
         output = createTtsOutput(
             synthesizer = TtsSynthesizer { _, _ -> null },
             cacheDir = null,

@@ -118,6 +118,7 @@ dependencies {
     implementation(project(":dm"))
     implementation(project(":business"))
     implementation(project(":tts"))
+    implementation(project(":tts:android"))
     implementation(project(":engine:channels"))
     "androidTestIflytekImplementation"(project(":engine:audio-frontend-legacy"))
     "androidTestOpenImplementation"(project(":engine:adapter-firered"))

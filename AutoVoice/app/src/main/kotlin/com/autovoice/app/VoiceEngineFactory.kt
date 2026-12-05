@@ -10,13 +10,12 @@ import com.autovoice.app.health.CloudConnectionReporting
 import com.autovoice.app.telemetry.TelemetryClient
 import com.autovoice.app.telemetry.TelemetryStages
 import com.autovoice.audiofrontend.RenderReferenceSink
-import com.autovoice.engine.channels.AudioPlayer
+import com.autovoice.tts.AudioPlayer
 import com.autovoice.engine.channels.LocalEngineAssembly
-import com.autovoice.engine.channels.PlaybackDriverPorts
+import com.autovoice.tts.android.PlaybackDriverPorts
 import com.autovoice.engine.channels.SpeechChannel
 import com.autovoice.engine.channels.health.ChannelComponentReporting
 import com.autovoice.tts.TtsEventSink
-import com.autovoice.tts.TtsSynthesizer
 import com.autovoice.tts.createTtsOutput
 import com.autovoice.voicebusiness.dialog.DialogueSnapshot
 import com.autovoice.voicebusiness.navigation.NavigationExecutor
@@ -179,7 +178,7 @@ internal object VoiceEngineFactory {
                 reporting.reporter("playback"),reporting.reporter("render_reference")))
             selectedPlaybackToClose = selectedPlayback
             val ttsOutput = createTtsOutput(
-                synthesizer = TtsSynthesizer { text, turnId -> cloudRunner.request(text, turnId) },
+                synthesizer = cloudRunner.ttsSynthesizer,
                 cacheDir = File(context.filesDir, "tts_cache"),
                 driver = selectedPlayback,
                 scope = scope,

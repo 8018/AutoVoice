@@ -1,4 +1,4 @@
-package com.autovoice.engine.channels.audio
+package com.autovoice.tts.android
 
 import com.autovoice.audiofrontend.RenderReferenceFrame
 import com.autovoice.audiofrontend.RenderReferenceSink
@@ -30,6 +30,12 @@ internal interface PlaybackPcmPlatform {
     fun openTrack(onRouteChanged: () -> Unit): PlaybackPcmTrack
     suspend fun decode(reply: AudioReply,emit: suspend (PlaybackPcmFormat,ByteArray) -> Unit)
 }
+
+fun createOpenPcmPlaybackDriver(ports: PlaybackDriverPorts): TtsPlaybackDriver =
+    OpenPcmPlaybackDriver(
+        AndroidPlaybackPcmPlatform(ports.context), ports.scope, ports.render, ports.events,
+        ports.playbackReporter, ports.referenceReporter,
+    )
 
 /** One shared-IO owner, one current output and one bounded pending output. No UI decode/write/drain. */
 internal class OpenPcmPlaybackDriver(

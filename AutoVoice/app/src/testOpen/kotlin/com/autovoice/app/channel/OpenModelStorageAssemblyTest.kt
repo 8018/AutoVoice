@@ -6,7 +6,7 @@ import com.autovoice.app.VehicleContext
 import com.autovoice.app.VehicleContextProvider
 import com.autovoice.app.VoiceEngineFactory
 import com.autovoice.app.health.CapabilityEvaluator
-import com.autovoice.engine.channels.AudioPlayer
+import com.autovoice.tts.AudioPlayer
 import com.autovoice.engine.channels.SelectedSpeechChannel
 import com.autovoice.engine.channels.health.ChannelComponentReporting
 import com.autovoice.engine.channels.health.ComponentStatusRegistry
