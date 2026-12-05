@@ -1,5 +1,6 @@
 package com.autovoice.app
 
+import com.autovoice.common.SessionRecovery
 import com.google.gson.Gson
 import com.google.gson.JsonObject
 import org.junit.jupiter.api.Assertions.assertEquals

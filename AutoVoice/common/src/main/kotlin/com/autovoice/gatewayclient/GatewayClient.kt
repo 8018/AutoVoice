@@ -97,6 +97,10 @@ class GatewayClient(
     @Volatile
     private var serverResumeToken: String? = null
 
+    /** The handshake response is independent of the latest message replayed to subscribers. */
+    @Volatile internal var readyFrame: GatewayMessage? = null
+        private set
+
     /** Negotiated capabilities belong to the current socket only, never to a resumed session. */
     @Volatile
     private var serverCapabilities: Set<String> = emptySet()
@@ -165,6 +169,7 @@ class GatewayClient(
     /** 断开连接（幂等）：发送 1000 正常关闭帧；未连接时为 no-op。 */
     fun disconnect() {
         mutableConnectionState.value = GatewayConnectionState.CLOSING
+        readyFrame = null
         serverCapabilities = emptySet()
         val ws = webSocket
         webSocket = null
@@ -173,6 +178,7 @@ class GatewayClient(
     }
 
     private suspend fun doConnect() {
+        readyFrame = null
         serverCapabilities = emptySet()
         val ready = CompletableDeferred<GatewayMessage>()
         val ws = try {
@@ -192,8 +198,9 @@ class GatewayClient(
             val t1 = System.currentTimeMillis()
             readyMsg.payload["serverTime"]?.takeIf { it.isJsonPrimitive && it.asJsonPrimitive.isNumber }
                 ?.let { clockOffsetMs = it.asLong + (t1 - t0) / 2 - t1 }
-            readyMsg.payload["sessionId"]?.takeIf { it.isJsonPrimitive }?.asString
-                ?.takeIf { it.isNotBlank() }?.let { serverSessionId = it }
+            serverSessionId = readyMsg.payload["sessionId"]
+                ?.takeIf { it.isJsonPrimitive && it.asJsonPrimitive.isString }?.asString
+                ?.takeIf { it.isNotBlank() } ?: throw GatewayException("ready 事件缺少 sessionId")
             readyMsg.payload["resumeToken"]?.takeIf { it.isJsonPrimitive }?.asString
                 ?.takeIf { it.isNotBlank() }?.let { serverResumeToken = it }
             serverCapabilities = readyMsg.payload.get("capabilities")?.takeIf { it.isJsonArray }?.asJsonArray
@@ -202,8 +209,10 @@ class GatewayClient(
             if (webSocket !== ws) {
                 throw GatewayException("websocket disconnected before ready completed")
             }
+            readyFrame = readyMsg
             mutableConnectionState.value = GatewayConnectionState.READY
         } catch (e: Exception) {
+            readyFrame = null
             serverCapabilities = emptySet()
             if (webSocket === ws) webSocket = null
             ws.cancel()
@@ -215,6 +224,7 @@ class GatewayClient(
     private fun markDisconnected(socket: GatewaySocket): Boolean {
         if (webSocket !== socket) return false
         webSocket = null
+        readyFrame = null
         serverCapabilities = emptySet()
         mutableConnectionState.value = GatewayConnectionState.DISCONNECTED
         return true

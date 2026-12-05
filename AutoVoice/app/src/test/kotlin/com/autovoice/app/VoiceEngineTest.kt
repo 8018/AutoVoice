@@ -1,5 +1,7 @@
 package com.autovoice.app
 
+import com.autovoice.voiceengine.request.StreamingCloudRunner
+import com.autovoice.voiceengine.request.RealtimeChatRunner
 import com.autovoice.business.vehicle.MockVehicleState
 import com.autovoice.business.DefaultBusinessHandler
 import com.autovoice.common.telemetry.TelemetryClient
@@ -94,12 +96,46 @@ class VoiceEngineTest {
             onCloudWon = winners::add,
         )
 
+        engine.onWake()
+        engine.onListeningStart()
+        val previousCapture = engine.currentUtteranceId
         assertEquals(TextSubmission.ACCEPTED, engine.submitText(" 今天天气 "))
+        assertTrue(engine.currentUtteranceId.isNotBlank() && engine.currentUtteranceId != previousCapture)
+        engine.onVadStart()
+        engine.onTurnSegment(segment)
         withTimeout(2_000) { while (winners.isEmpty()) delay(10) }
         assertEquals(listOf("今天天气"), recognized)
         assertEquals(0, localCalls)
         assertEquals(0, cloudAudioCalls)
         assertTrue(engine.recognitionEnabled, "later voice follow-up remains available")
+        engine.onWake()
+        assertEquals("", engine.currentUtteranceId)
+    }
+
+    @Test
+    fun `capture publishes its id before playback stops and preserves a reentrant recognition stop`() = runBlocking {
+        lateinit var engine: VoiceEngine
+        var callbackId: String? = null
+        engine = engine(
+            scope = this,
+            local = LocalChainRunner { error("stopped input reached local recognition") },
+            cloud = CloudRunner { error("stopped input reached cloud recognition") },
+            player = object : AudioPlayer {
+                override fun play(reply: AudioReply) = Unit
+                override fun stop() {
+                    callbackId = engine.currentUtteranceId
+                    engine.stopRecognition()
+                    engine.candidates.startRecognition()
+                }
+            },
+        ).first
+        engine.onWake()
+        engine.onListeningStart()
+        assertTrue(engine.currentUtteranceId.isNotBlank())
+        assertEquals(engine.currentUtteranceId, callbackId)
+        assertFalse(engine.candidates.isCapturing(engine.currentUtteranceId))
+        engine.onVadStart()
+        engine.onTurnSegment(segment)
     }
 
     private val segment = ByteArray(960) { 7 }

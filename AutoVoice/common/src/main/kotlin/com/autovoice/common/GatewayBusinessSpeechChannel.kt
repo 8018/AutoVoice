@@ -1,18 +1,14 @@
-package com.autovoice.app
+package com.autovoice.common
 
-import android.util.Log
-import com.autovoice.common.GatewayBridge
-import com.autovoice.common.GatewayProtocolSender
-import com.autovoice.common.GatewayRemoteException
+import com.autovoice.common.api.SpeechUpload
+import java.util.logging.Level
+import java.util.logging.Logger
 import com.autovoice.gatewayclient.GatewayClient
 import com.autovoice.gatewayclient.GatewayConnectionState
 import com.autovoice.gatewayclient.GatewayException
-import com.autovoice.voicebusiness.navigation.NavigationTaskContextRef
 import com.autovoice.voicecore.Reply
 import com.autovoice.voicecore.session.CloudRequestFailedException
-import com.autovoice.voicecore.session.CloudRunner
 import com.autovoice.voicecore.session.CloudUnavailableException
-import com.autovoice.voiceengine.RecognitionGate
 import java.util.UUID
 import java.util.concurrent.atomic.AtomicBoolean
 import java.util.concurrent.atomic.AtomicReference
@@ -27,7 +23,7 @@ private const val SPEECH_CHUNK_BYTES = 16_384
 private const val LIVE_UPLOAD_QUEUE_CAPACITY = 128
 
 /** Ordinary business speech owns audio_start/chunk/end and per-turn reply correlation, not the socket. */
-internal class GatewayBusinessSpeechChannel(
+class GatewayBusinessSpeechChannel(
     private val client: GatewayClient,
     private val bridge: GatewayBridge,
     private val protocol: GatewayProtocolSender,
@@ -35,19 +31,18 @@ internal class GatewayBusinessSpeechChannel(
     private val ensureReady: suspend () -> Unit,
     private val sessionId: () -> String,
     private val location: () -> Pair<Double, Double>?,
-    private val navigationContext: () -> NavigationTaskContextRef?,
+    private val navigationContext: () -> GatewayNavigationContext?,
     private val onTransportFailure: (Throwable, Boolean) -> Unit,
     private val clearReplyText: (String) -> Unit,
-    private val recognitionGate: RecognitionGate? = null,
-) : CloudRunner, StreamingCloudRunner {
+) : SpeechUpload {
     private data class LiveUpload(
         val utteranceId: String,
-        val navigationContext: NavigationTaskContextRef?,
+        val navigationContext: GatewayNavigationContext?,
         val coordinates: Pair<Double, Double>?,
         val segmentId: String = UUID.randomUUID().toString(),
         val chunks: Channel<ByteArray> = Channel(LIVE_UPLOAD_QUEUE_CAPACITY),
         val reply: CompletableDeferred<Reply> = CompletableDeferred(),
-        val permit: RecognitionGate.InputPermit? = null,
+        val inputAllowed: () -> Boolean,
         val inputFinalized: AtomicBoolean = AtomicBoolean(false),
         val admitted: AtomicBoolean = AtomicBoolean(false),
         val audioStarted: AtomicBoolean = AtomicBoolean(false),
@@ -55,15 +50,13 @@ internal class GatewayBusinessSpeechChannel(
     )
 
     private val liveUpload = AtomicReference<LiveUpload?>(null)
-    @Volatile var utteranceIdProvider: () -> String = { "" }
 
-    override fun beginStreamingTurn(utteranceId: String, doa: Int) {
+    override fun beginStreamingTurn(utteranceId: String, inputAllowed: () -> Boolean) {
         if (utteranceId.isBlank()) return
-        val permit = recognitionGate?.admitInput(doa)
-        if (recognitionGate != null && !recognitionGate.accepts(permit)) return
+        if (!inputAllowed()) return
         if (liveUpload.get()?.utteranceId == utteranceId) return
         // Capture position at SpeechStart, before connection setup or coroutine scheduling.
-        val upload = LiveUpload(utteranceId, navigationContext(), location(), permit = permit)
+        val upload = LiveUpload(utteranceId, navigationContext(), location(), inputAllowed = inputAllowed)
         while (true) {
             val previous = liveUpload.get()
             // Multiple VAD segments from the same admitted turn belong to one upload.
@@ -98,7 +91,7 @@ internal class GatewayBusinessSpeechChannel(
         }
     }
 
-    fun isInputFinalized(utteranceId: String): Boolean =
+    override fun isInputFinalized(utteranceId: String): Boolean =
         liveUpload.get()?.takeIf { it.utteranceId == utteranceId }?.inputFinalized?.get() == true
 
     override fun cancelStreamingTurn(utteranceId: String) {
@@ -126,7 +119,7 @@ internal class GatewayBusinessSpeechChannel(
         runCatching { protocol.commitTurn(upload.segmentId, upload.utteranceId) }
             .onFailure {
                 upload.commitSent.set(false)
-                Log.w("GatewayBusinessSpeech", "turn commit send failed", it)
+                Logger.getLogger("GatewayBusinessSpeech").log(Level.WARNING, "turn commit send failed", it)
             }
     }
 
@@ -140,7 +133,7 @@ internal class GatewayBusinessSpeechChannel(
             protocol.audioStart(
                 sessionId(), upload.segmentId, upload.utteranceId,
                 coordinates?.first, coordinates?.second,
-                navigationContext = upload.navigationContext?.toGatewayContext(),
+                navigationContext = upload.navigationContext,
             )
             upload.audioStarted.set(true)
             sendCommitIfReady(upload)
@@ -179,7 +172,7 @@ internal class GatewayBusinessSpeechChannel(
     }
 
     private fun acceptsQueuedInput(upload: LiveUpload): Boolean =
-        upload.inputFinalized.get() || recognitionGate?.accepts(upload.permit) != false
+        upload.inputFinalized.get() || upload.inputAllowed()
 
     private fun requireQueuedInput(upload: LiveUpload) {
         if (!acceptsQueuedInput(upload)) {
@@ -187,9 +180,7 @@ internal class GatewayBusinessSpeechChannel(
         }
     }
 
-    override suspend fun run(segment: ByteArray): Reply = run(segment, utteranceIdProvider())
-
-    override suspend fun run(segment: ByteArray, utteranceId: String): Reply {
+    suspend fun run(segment: ByteArray, utteranceId: String): Reply {
         liveUpload.get()?.takeIf { it.utteranceId == utteranceId }?.let { upload ->
             upload.chunks.close()
             return try { upload.reply.await() } finally { liveUpload.compareAndSet(upload, null) }
@@ -204,7 +195,7 @@ internal class GatewayBusinessSpeechChannel(
             val coordinates = location()
             protocol.audioStart(
                 sessionId(), segmentId, utteranceId.takeIf { it.isNotBlank() },
-                coordinates?.first, coordinates?.second, 0, navigationContext = context?.toGatewayContext(),
+                coordinates?.first, coordinates?.second, 0, navigationContext = context,
             )
             var offset = 0
             while (offset < segment.size) {

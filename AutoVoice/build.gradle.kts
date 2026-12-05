@@ -12,6 +12,20 @@ plugins {
     alias(libs.plugins.compose.compiler) apply false
 }
 
+
+// App-level tests exercise the real module classes through both channel assemblies.
+fun JacocoReport.includeAppIntegrationTests() {
+    val app = project(":app")
+    for (channel in listOf("IflytekDebug", "OpenDebug")) {
+        val testTask = "test${channel}UnitTest"
+        val coverageDir = channel.replaceFirstChar { it.lowercase() } + "UnitTest"
+        dependsOn(":app:$testTask")
+        executionData.from(app.layout.buildDirectory.file(
+            "outputs/unit_test_code_coverage/$coverageDir/$testTask.exec",
+        ))
+    }
+}
+
 subprojects {
     pluginManager.withPlugin("java") {
         apply(plugin = "jacoco")
@@ -21,6 +35,7 @@ subprojects {
         }
         tasks.named<JacocoReport>("jacocoTestReport") {
             dependsOn(tasks.withType<Test>())
+            if (project.path in setOf(":engine", ":common")) includeAppIntegrationTests()
             reports {
                 xml.required.set(true)
                 html.required.set(true)
@@ -81,15 +96,7 @@ fun Project.configureAndroidUnitTestCoverage(variant: String = "debug") {
                 "outputs/unit_test_code_coverage/debugUnitTest/testDebugUnitTest.exec",
             ))
             // App integration tests exercise the shared recorder through both channel assemblies.
-            val app = project(":app")
-            for (channel in listOf("IflytekDebug", "OpenDebug")) {
-                val testTask = "test${channel}UnitTest"
-                val coverageDir = channel.replaceFirstChar { it.lowercase() } + "UnitTest"
-                dependsOn(":app:$testTask")
-                executionData.from(app.layout.buildDirectory.file(
-                    "outputs/unit_test_code_coverage/$coverageDir/$testTask.exec",
-                ))
-            }
+            includeAppIntegrationTests()
         }
     }
 }

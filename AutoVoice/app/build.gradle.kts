@@ -115,6 +115,7 @@ dependencies {
     implementation(project(":voice-core"))
     implementation(project(":engine"))
     implementation(project(":common"))
+    implementation(project(":common:android"))
     implementation(project(":dm"))
     implementation(project(":business"))
     implementation(project(":tts"))

@@ -18,6 +18,7 @@ include(
     ":engine:channels",
     ":engine",
     ":common",
+    ":common:android",
     ":common:api",
     ":business:api",
     ":dm",

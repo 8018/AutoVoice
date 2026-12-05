@@ -1,5 +1,6 @@
 package com.autovoice.app
 
+import com.autovoice.common.GatewayBusinessTextChannel
 import com.autovoice.common.GatewayBridge
 import com.autovoice.common.GatewayProtocolSender
 import com.autovoice.common.GatewaySpeechCommunication
@@ -62,14 +63,14 @@ class GatewayBusinessTextChannelTest {
         val client = GatewayClient("ws://localhost:${server.port}/", http, gson)
         val scope = CoroutineScope(SupervisorJob() + Dispatchers.Default)
         val bridge = GatewayBridge(client, scope)
-        val communication = GatewaySpeechCommunication(bridge) { _, _ -> error("Text request only") }
+        val channel = GatewayBusinessTextChannel(client, bridge, GatewayProtocolSender(client),
+            { client.connect() }, { client.currentSessionId() ?: "" }, {})
+        val communication = GatewaySpeechCommunication(bridge, { id, text -> channel.run(id, text) }) { _, _ -> error("Text request only") }
         val nlu = CloudNluEngine(communication, DecisionSink {}, Channel(Channel.BUFFERED),
             {}, { _, _, _ -> })
         val registration = nlu.register()
-        val channel = GatewayBusinessTextChannel(client, bridge, GatewayProtocolSender(client),
-            { client.connect() }, { client.currentSessionId() ?: "" }, {})
         try {
-            val reply = channel.run("req-1", "导航到公司")
+            val reply = nlu.understand("req-1", "导航到公司")
             assertEquals("收到", (reply as TextReply).text)
             assertEquals(listOf("导航到公司"), received)
         } finally {

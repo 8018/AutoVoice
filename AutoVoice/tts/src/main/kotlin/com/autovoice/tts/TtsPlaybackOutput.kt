@@ -8,6 +8,8 @@ import java.io.File
 import java.util.UUID
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.CoroutineScope
+import kotlinx.coroutines.flow.MutableStateFlow
+import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.currentCoroutineContext
 import kotlinx.coroutines.delay
@@ -65,6 +67,8 @@ private class DefaultTtsOutput(
     private val events: TtsEventSink,
     private val onEmptyOutput: (String) -> Unit,
 ) : TtsPlaybackOutput {
+    override val speaking = playback.speaking
+
     override fun speak(turnId: String, text: String) {
         if (!isCurrentTurn(turnId)) return
         if (text.isBlank()) return onEmptyOutput(turnId)
@@ -153,6 +157,8 @@ private class PlaybackCoordinator(
     private val prepareTimeoutMs: Long,
 ) {
     private var current: PlaybackIdentity? = null
+    private val mutableSpeaking = MutableStateFlow(false)
+    val speaking = mutableSpeaking.asStateFlow()
     private var started = false
     private var streamJob: Job? = null
     private var preparationWatchdog: Job? = null
@@ -167,6 +173,7 @@ private class PlaybackCoordinator(
                 val value = Triple(current, started, streamJob)
                 preparationWatchdog?.cancel()
                 current = next
+                mutableSpeaking.value = false
                 started = false
                 streamJob = null
                 streamCompletionPending = false
@@ -226,6 +233,7 @@ private class PlaybackCoordinator(
     fun abandon(identity: PlaybackIdentity) = synchronized(this) {
         if (current != identity) return
         current = null
+        mutableSpeaking.value = false
         started = false
         streamCompletionPending = false
         bufferedStreamEnd = null
@@ -260,13 +268,16 @@ private class PlaybackCoordinator(
             if (kind == PlaybackStage.STARTED) {
                 if (started) return
                 started = true
+                mutableSpeaking.value = true
                 preparationWatchdog?.cancel()
                 preparationWatchdog = null
             } else if (kind == PlaybackStage.COMPLETED && streamCompletionPending) {
+                mutableSpeaking.value = false
                 if (bufferedStreamEnd == null) bufferedStreamEnd = kind to level
                 return
             } else {
                 current = null
+                mutableSpeaking.value = false
                 started = false
                 preparationWatchdog?.cancel()
                 preparationWatchdog = null
@@ -286,6 +297,7 @@ private class PlaybackCoordinator(
             val previous = synchronized(this) {
                 val value = Triple(current, started, streamJob)
                 current = null
+                mutableSpeaking.value = false
                 started = false
                 streamJob = null
                 preparationWatchdog?.cancel()

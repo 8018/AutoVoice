@@ -1,11 +1,8 @@
-package com.autovoice.app
+package com.autovoice.common
 
-import android.util.Log
-import com.autovoice.common.GatewayBridge
-import com.autovoice.common.GatewayProtocolSender
+import java.util.logging.Logger
 import com.autovoice.gatewayclient.GatewayClient
 import com.autovoice.gatewayclient.GatewayConnectionState
-import com.autovoice.tts.RealtimePlaybackToken
 import com.autovoice.voicecore.StreamingAudioReply
 import java.util.UUID
 import java.util.concurrent.atomic.AtomicBoolean
@@ -17,27 +14,27 @@ import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
 
 /** Realtime transport owns chat generation/readiness; the app DM owns whether the chat domain is selected. */
-internal class GatewayRealtimeChatChannel(
+class GatewayRealtimeChatChannel(
     private val client: GatewayClient,
     private val bridge: GatewayBridge,
     private val protocol: GatewayProtocolSender,
     private val scope: CoroutineScope,
     private val ensureReady: suspend () -> Unit,
     private val sessionId: () -> String,
-    private val onReply: (RealtimePlaybackToken, StreamingAudioReply) -> Unit,
-) : RealtimeChatRunner {
+    private val onReply: (Long, String, StreamingAudioReply) -> Unit,
+) {
     @Volatile private var desired = false
     @Volatile private var ready = false
     private val reconnectRunning = AtomicBoolean(false)
     private val generation = AtomicLong(0)
     private val activeChatId = AtomicReference<String?>(null)
 
-    fun isCurrentOutput(token: RealtimePlaybackToken): Boolean =
-        desired && generation.get() == token.generation
+    fun isCurrentOutput(outputGeneration: Long): Boolean =
+        desired && generation.get() == outputGeneration
 
     fun onReply(reply: StreamingAudioReply) {
         if (desired && ready) {
-            onReply(RealtimePlaybackToken(generation.get(), UUID.randomUUID().toString()), reply)
+            onReply(generation.get(), UUID.randomUUID().toString(), reply)
         }
     }
 
@@ -62,14 +59,14 @@ internal class GatewayRealtimeChatChannel(
                     if (recovered) return@launch
                     delayMs *= 2
                 }
-                Log.w("GatewayRealtimeChat", "realtime chat reconnect exhausted")
+                Logger.getLogger("GatewayRealtimeChat").warning("realtime chat reconnect exhausted")
             } finally {
                 reconnectRunning.set(false)
             }
         }
     }
 
-    override suspend fun startRealtimeChat() {
+    suspend fun startRealtimeChat() {
         desired = true
         connect()
     }
@@ -101,11 +98,11 @@ internal class GatewayRealtimeChatChannel(
         }
     }
 
-    override fun appendRealtimeAudio(pcm: ByteArray) {
+    fun appendRealtimeAudio(pcm: ByteArray) {
         if (desired && ready && pcm.isNotEmpty()) protocol.chatAudio(pcm)
     }
 
-    override fun finishRealtimeChat() {
+    fun finishRealtimeChat() {
         generation.incrementAndGet()
         desired = false
         ready = false

@@ -499,7 +499,7 @@ class GatewayBridgeTest {
         val bridge = GatewayBridge(client, bridgeScope)
         val recognized = Channel<AsrResult>(Channel.BUFFERED)
         var requests = 0
-        val communication = GatewaySpeechCommunication(bridge) { _, _ ->
+        val communication = GatewaySpeechCommunication(bridge, { _, _ -> error("No text request in bridge fixture") }) { _, _ ->
             requests++
             bridge.newReplySlot("seg-1", "turn-1").await()
         }

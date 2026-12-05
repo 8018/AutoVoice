@@ -1,8 +1,5 @@
-package com.autovoice.app
+package com.autovoice.common
 
-import com.autovoice.common.GatewayBridge
-import com.autovoice.common.GatewayProtocolSender
-import com.autovoice.common.GatewayRemoteException
 import com.autovoice.gatewayclient.GatewayClient
 import com.autovoice.gatewayclient.GatewayConnectionState
 import com.autovoice.gatewayclient.GatewayException
@@ -13,7 +10,7 @@ import java.util.UUID
 import kotlinx.coroutines.CancellationException
 
 /** One explicit text request over the shared gateway. It owns no audio or ASR lifecycle. */
-internal class GatewayBusinessTextChannel(
+class GatewayBusinessTextChannel(
     private val client: GatewayClient,
     private val bridge: GatewayBridge,
     private val protocol: GatewayProtocolSender,

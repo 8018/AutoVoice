@@ -60,11 +60,17 @@ class CandidateCoordinator(
     private val recognitionGate: RecognitionGate = RecognitionGate(),
     private val onRecognitionStopped: (Int) -> Unit = {},
     private val onTurnConfirmed: (String) -> Unit = {},
+    onReplyCaption: (String, String) -> Unit = { _, _ -> },
     private val onReleaseReplyText: (String) -> Unit = {},
 ) : Engine {
     override fun confirmTurn(recordId: String) = onTurnConfirmed(recordId)
 
-    override fun releaseReplyText(recordId: String) = onReleaseReplyText(recordId)
+    val captions = ReplyCaptionArbiter(onReplyCaption)
+
+    override fun releaseReplyText(recordId: String) {
+        captions.release(recordId)
+        onReleaseReplyText(recordId)
+    }
 
     override val recognitionEnabled: Boolean get() = recognitionGate.recognitionEnabled
 
@@ -115,6 +121,8 @@ class CandidateCoordinator(
         synchronized(captureLock) {
             transcripts.clear()
             transcripts = TranscriptArbiter().apply { begin(captureId, doa, originalPermitValid) }
+            if (currentCaptureId.isNotEmpty() && currentCaptureId != captureId) captions.discard(currentCaptureId)
+            captions.begin(captureId)
             currentCaptureId = captureId
             originalPermit = originalPermitValid
             cloudSegments.clear()
@@ -123,6 +131,7 @@ class CandidateCoordinator(
 
     fun cancelCapture(captureId: String = currentCaptureId): Boolean = synchronized(captureLock) {
         if (captureId.isBlank() || currentCaptureId != captureId) return@synchronized false
+        captions.discard(captureId)
         transcripts.finish(captureId)
         currentCaptureId = ""
         cloudSegments.clear()
@@ -190,6 +199,7 @@ class CandidateCoordinator(
             if (acceptedTextIds.size > MAX_RETAINED_TEXT_IDS) acceptedTextIds.remove(acceptedTextIds.first())
             ready
         }
+        captions.begin(requestId)
         arbiter.openTurn(requestId) { output ->
             if (output is ArbitrationOutput.Winner) resultListener.onResult(requestId, output.value)
         }
@@ -200,6 +210,7 @@ class CandidateCoordinator(
             } catch (cancelled: CancellationException) {
                 throw cancelled
             } catch (failure: Throwable) {
+                captions.discard(requestId)
                 onTextFailure(requestId, failure)
             } finally {
                 synchronized(acceptedTextIds) { textInputFinalized.remove(requestId) }
@@ -232,8 +243,12 @@ class CandidateCoordinator(
     private fun runTurn(utteranceId: String, segment: ByteArray, cloudAudio: ByteArray?, recognition: TranscriptArbiter) {
         arbiter.openTurn(utteranceId, { recognition.select(it, candidateScope) }) { output ->
             when (output) {
-                is ArbitrationOutput.Winner -> resultListener.onResult(utteranceId, output.value)
+                is ArbitrationOutput.Winner -> {
+                    if (output.value is EngineResult.Local) captions.discard(utteranceId)
+                    resultListener.onResult(utteranceId, output.value)
+                }
                 ArbitrationOutput.Exhausted -> {
+                    captions.discard(utteranceId)
                     recognition.finish(utteranceId)
                     onTurnUnrecognized?.invoke(utteranceId)
                 }
@@ -281,6 +296,7 @@ class CandidateCoordinator(
     fun close() {
         synchronized(captureLock) {
             live.set(false)
+            captions.clear()
             transcripts.clear()
             localRequests.keys.forEach(::retireLocal)
             currentCaptureId = ""

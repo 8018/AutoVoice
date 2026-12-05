@@ -26,7 +26,7 @@ internal fun speechBridgeFixture(
     onChatFailure: () -> Unit = {},
 ): GatewayBridge {
     val bridge = GatewayBridge(client, scope, onChatReply, onChatSpeechStarted, onChatFailure)
-    val communication = GatewaySpeechCommunication(bridge) { _, _ -> error("No audio request in bridge fixture") }
+    val communication = GatewaySpeechCommunication(bridge, { _, _ -> error("No text request in bridge fixture") }) { _, _ -> error("No audio request in bridge fixture") }
     CloudAsrEngine(communication, onAsrResult, onAsrTurnEstablished).register()
     CloudNluEngine(
         communication, sink, pendingSignals, onPendingReceived, onReplyText,

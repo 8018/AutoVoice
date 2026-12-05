@@ -26,6 +26,8 @@ interface SpeechCommunication {
     fun subscribeAsr(listener: SpeechAsrListener): SpeechSubscription
     fun subscribeNlu(listener: SpeechNluListener): SpeechSubscription
 
+    suspend fun requestText(turnId: String, text: String): Reply
+
     /** Sends the shared ASR/NLU audio request and awaits its semantic reply. */
     suspend fun requestAudio(segment: ByteArray, turnId: String): Reply
 }

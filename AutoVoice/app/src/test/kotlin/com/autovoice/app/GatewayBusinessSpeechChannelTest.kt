@@ -1,5 +1,6 @@
 package com.autovoice.app
 
+import com.autovoice.common.GatewayBusinessSpeechChannel
 import com.autovoice.common.GatewayProtocolSender
 import com.autovoice.gatewayclient.GatewayClient
 import com.autovoice.voicecore.TextReply
@@ -49,10 +50,9 @@ class GatewayBusinessSpeechChannelTest {
             navigationContext = { null },
             onTransportFailure = { _, _ -> },
             clearReplyText = {},
-            recognitionGate = gate,
         )
         try {
-            speech.beginStreamingTurn("turn-1")
+            speech.beginStreamingTurn("turn-1", gate.admitInput().let { permit -> { gate.accepts(permit) } })
             speech.appendStreamingAudio(byteArrayOf(1, 2, 3, 4))
             withTimeout(2_000) { enteredReady.await() }
             gate.stopRecognition()
@@ -120,12 +120,12 @@ class GatewayBusinessSpeechChannelTest {
             },
             sessionId = { "session-1" },
             location = { reads++; position }, navigationContext = { null },
-            onTransportFailure = { _, _ -> }, clearReplyText = {}, recognitionGate = gate,
+            onTransportFailure = { _, _ -> }, clearReplyText = {},
         )
         try {
-            speech.beginStreamingTurn("turn-1")
+            speech.beginStreamingTurn("turn-1", gate.admitInput().let { permit -> { gate.accepts(permit) } })
             position = 39.9 to 116.4
-            speech.beginStreamingTurn("turn-1") // another VAD segment must preserve the first fix
+            speech.beginStreamingTurn("turn-1", gate.admitInput().let { permit -> { gate.accepts(permit) } }) // another VAD segment must preserve the first fix
             speech.appendStreamingAudio(byteArrayOf(1, 2, 3, 4))
             withTimeout(2_000) { enteredReady.await() }
             speech.finishStreamingTurn("turn-1")

@@ -11,8 +11,11 @@ import com.google.gson.JsonObject
 /** Correlates gateway speech events before delivering them to independently subscribed engines. */
 class GatewaySpeechCommunication(
     private val bridge: GatewayBridge,
+    private val sendText: suspend (String, String) -> Reply,
     private val sendAudio: suspend (ByteArray, String) -> Reply,
 ) : SpeechCommunication {
+    override suspend fun requestText(turnId: String, text: String): Reply = sendText(turnId, text)
+
     override suspend fun requestAudio(segment: ByteArray, turnId: String): Reply = sendAudio(segment, turnId)
 
     override fun subscribeAsr(listener: SpeechAsrListener): SpeechSubscription {

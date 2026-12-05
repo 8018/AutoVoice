@@ -280,6 +280,7 @@ class VoiceBusinessServiceTest {
     }
 
     private class RecordingOutput : TtsOutput {
+        override val speaking = kotlinx.coroutines.flow.MutableStateFlow(false)
         val spoken = mutableListOf<Pair<String, String>>()
         val stops = mutableListOf<PlaybackInterruptionReason>()
 

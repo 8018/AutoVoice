@@ -242,6 +242,10 @@ class ConversationController(
         if (realtime || (recordId == captureId && admission.owns(recordId))) queue.add(publish)
     }
 
+    fun publishReplyCaption(turnId: String, publish: () -> Unit): Unit = mutate { queue ->
+        if (dialogue.isCurrentTurn(turnId)) queue.add(publish)
+    }
+
     fun isVisible(turnId: String): Boolean = synchronized(lock) { isVisibleLocked(turnId) }
 
     private fun isVisibleLocked(turnId: String): Boolean =

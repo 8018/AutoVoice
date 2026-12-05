@@ -1,24 +1,25 @@
 package com.autovoice.app
 
+import com.autovoice.common.GatewaySession
+import com.autovoice.common.CloudConnectionDiagnostic
+import com.autovoice.voiceengine.request.StreamingCloudRunner
+import com.autovoice.voiceengine.request.RealtimeChatRunner
+import com.autovoice.common.GatewayRealtimeChatChannel
+import com.autovoice.common.GatewayBusinessTextChannel
+import com.autovoice.common.GatewayBusinessSpeechChannel
 import com.autovoice.business.TravelGuideSession
 import com.autovoice.business.TravelGuideSnapshot
 
 import android.util.Log
-import com.autovoice.app.health.CloudConnectionDiagnostic
-import com.autovoice.app.health.CloudConnectionOutcome
 import com.autovoice.app.telemetry.TelemetryStages
 import com.autovoice.common.GatewayBridge
 import com.autovoice.common.GatewayProtocolSender
 import com.autovoice.common.GatewaySpeechCommunication
 import com.autovoice.gatewayclient.GatewayClientFactory
 import com.autovoice.gatewayclient.GatewayConnectionPolicy
-import com.autovoice.gatewayclient.GatewayConnectionState
-import com.autovoice.gatewayclient.GatewayException
 import com.autovoice.messaging.MessageListener
 import com.autovoice.tts.RealtimePlaybackToken
 import com.autovoice.voicebusiness.navigation.NavigationTaskContextRef
-import com.autovoice.voicecore.AsrResult
-import com.autovoice.voicecore.AsrSink
 import com.autovoice.tts.GatewayTtsSynthesizer
 import com.autovoice.tts.TtsSynthesizer
 import com.autovoice.voicecore.CloudConfig
@@ -31,17 +32,14 @@ import com.autovoice.voiceengine.CloudTextNluEngine
 import com.autovoice.voiceengine.NluModule
 import com.autovoice.voiceengine.RecognitionGate
 import com.autovoice.voiceengine.arbiter.DecisionSink
+import com.autovoice.voiceengine.cloud.CloudSpeechRoute
 import com.autovoice.voiceengine.cloud.CloudAsrEngine
 import com.autovoice.voiceengine.cloud.CloudNluEngine
-import java.util.concurrent.ConcurrentHashMap
 import java.util.concurrent.atomic.AtomicBoolean
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.channels.Channel
 import kotlinx.coroutines.channels.SendChannel
-import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.launch
-import kotlinx.coroutines.sync.Mutex
-import kotlinx.coroutines.sync.withLock
 
 /**
  * VoiceEngine's cloud speech route backed by a shared gateway transport. It owns the cloud
@@ -65,15 +63,8 @@ internal class GatewayCloudRunner(
     private val nluModule: NluModule,
     onGuideChanged: (TravelGuideSnapshot) -> Unit = {},
 ) : CloudRunner, CloudTextNluEngine, RealtimeChatRunner, StreamingCloudRunner {
-    private val connectLock = Mutex()
-    private val diagnosticLock = Any()
     private val closed = AtomicBoolean(false)
-    private var connectionAttempt = 0L
-    private var readyAttempt = 0L
     @Volatile var onConnectionDiagnostic: (CloudConnectionDiagnostic) -> Unit = {}
-    private fun diagnostic(outcome: CloudConnectionOutcome, attempt: Long = synchronized(diagnosticLock) { connectionAttempt }) {
-        if (!closed.get()) runCatching { onConnectionDiagnostic(CloudConnectionDiagnostic(attempt,outcome)) }
-    }
 
     private val client = GatewayClientFactory.create(
         url = cfg.gatewayUrl,
@@ -93,7 +84,7 @@ internal class GatewayCloudRunner(
         { onRealtimeSpeechStarted() },
         { realtimeChatChannel.onStreamFailed() },
     )
-    private val communication = GatewaySpeechCommunication(bridge) { segment, turnId ->
+    private val communication = GatewaySpeechCommunication(bridge, { id, text -> textChannel.run(id, text) }) { segment, turnId ->
         businessSpeech.run(segment, turnId)
     }
     private val cloudAsr = CloudAsrEngine(
@@ -106,7 +97,7 @@ internal class GatewayCloudRunner(
         sink,
         pendingSignals,
         { turnId -> onPendingReceived(turnId) },
-        { text, final, turnId -> handleReplyText(text, final, turnId) },
+        { text, final, turnId -> onReplyText(turnId, text, final) },
     )
     private val speechRegistrations = listOf(cloudAsr.register(), cloudNlu.register())
     val travelGuide = TravelGuideSession(
@@ -128,28 +119,25 @@ internal class GatewayCloudRunner(
     init {
         asrModule.bindCloud(cloudAsr, cloudAsr::release, cloudAsr::close)
         nluModule.bindCloud(cloudNlu)
-        nluModule.bindCloudText(CloudTextNluEngine { turnId, text ->
-            travelGuide.confirmTurn(turnId)
-            textChannel.run(turnId, text)
-        })
+        nluModule.bindCloudText(cloudNlu)
     }
     private val realtimeChatChannel: GatewayRealtimeChatChannel by lazy {
         GatewayRealtimeChatChannel(client, bridge, protocol, scope, ::ensureReady, { sessionId }) {
-                token, reply -> onRealtimeReply(token, reply)
+                generation, responseId, reply -> onRealtimeReply(RealtimePlaybackToken(generation, responseId), reply)
         }
     }
     val ttsSynthesizer: TtsSynthesizer = GatewayTtsSynthesizer(bridge, protocol, ::ensureReady)
     private val navigationChannel = GatewayNavigationContextChannel(
-        bridge, protocol, client, { readyReceived }, { sessionId }, { onNavigationContextMissing(it) },
+        bridge, protocol, client, ::isGatewayReady, { sessionId }, { onNavigationContextMissing(it) },
     )
     private val businessSpeech = GatewayBusinessSpeechChannel(
         client, bridge, protocol, scope, ::ensureReady, { sessionId },
-        locationProvider, navigationContextProvider, ::onSpeechTransportFailure,
-        { turnId ->
-            pendingReplyText.remove(turnId)
-            releasedReplyTurns.remove(turnId)
-        },
-        recognitionGate,
+        locationProvider, { navigationContextProvider()?.toGatewayContext() }, ::onSpeechTransportFailure,
+        { turnId -> onCaptionReset(turnId) },
+    )
+    private val speechRoute = CloudSpeechRoute(
+        asrModule, nluModule, recognitionGate, businessSpeech,
+        { text, final, turn -> onAsrResult(text, final, turn) }, { onAsrTurnEstablished(it) },
     )
     private val textChannel: GatewayBusinessTextChannel by lazy {
         GatewayBusinessTextChannel(client, bridge, protocol, ::ensureReady, { sessionId }) { error ->
@@ -160,34 +148,26 @@ internal class GatewayCloudRunner(
     /** D05b:采用确认上行;ready 前忽略。 */
     fun sendNavigationSelectionStart(context: NavigationTaskContextRef) = navigationChannel.publish(context)
 
-    private data class ReplyTextSnapshot(val text: String, val isFinal: Boolean)
-
-    private val pendingReplyText = ConcurrentHashMap<String, ReplyTextSnapshot>()
-    private val releasedReplyTurns = ConcurrentHashMap.newKeySet<String>()
-
-    /** 是否已收到 ready（含 sessionId）——据此区分 ready 前/后故障。 */
-    @Volatile
-    private var readyReceived = false
-
-    @Volatile
-    private var sessionId = ""
-
     /** 由 [VoiceEngineFactory.create] 在 engine 装配完成后绑定到候选协调器。 */
     var onCloudUnavailable: () -> Unit = {}
     var onNavigationContextMissing: (NavigationTaskContextRef) -> Unit = {}
 
-    // Observe transport loss even when no recognition request is running (e.g. a displayed list).
-    private val connectionObserver = observeConnectionLoss(scope, client.connectionState) {
-        synchronized(diagnosticLock) {
-            if (client.connectionState.value != GatewayConnectionState.READY && readyAttempt != 0L) {
-                diagnostic(CloudConnectionOutcome.LOST,readyAttempt);readyAttempt = 0
-            }
-        }
-        readyReceived = false
-        travelGuide.transportLost()
-        realtimeChatChannel.onTransportLost()
-        onCloudUnavailable()
-    }
+    private val gatewaySession: GatewaySession = GatewaySession(
+        client, scope,
+        onDiagnostic = { onConnectionDiagnostic(it) },
+        onConnecting = { onConnectionEvent(TelemetryStages.WS_CONNECT_START, "info", emptyMap()) },
+        onReady = { id, recovery ->
+            onSessionRecovery(recovery.state, recovery.navigationCandidatesValid)
+            onReadySessionId(id)
+            onConnectionEvent(TelemetryStages.WS_READY, "info", mapOf("sessionId" to id))
+        },
+        onLost = {
+            travelGuide.transportLost()
+            realtimeChatChannel.onTransportLost()
+            onCloudUnavailable()
+        },
+    )
+    private val sessionId: String get() = gatewaySession.sessionId
 
     /**
      * B5：收到云端 pending 帧的回调（由 [VoiceEngineFactory.create] 装配后绑定 →
@@ -207,7 +187,8 @@ internal class GatewayCloudRunner(
 
     /** 模型回答文本累计快照，用于音频播放期间上屏。 */
     @Volatile
-    var onReplyText: (String, String) -> Unit = { _, _ -> }
+    var onReplyText: (String, String, Boolean) -> Unit = { _, _, _ -> }
+    var onCaptionReset: (String) -> Unit = {}
 
     fun startTravelGuide(turnId: String) = travelGuide.admit(turnId, bridge.segmentForTurn(turnId))
 
@@ -215,45 +196,16 @@ internal class GatewayCloudRunner(
     var onRealtimeReply: (RealtimePlaybackToken, StreamingAudioReply) -> Unit = { _, _ -> }
 
     fun isCurrentRealtimeOutput(token: RealtimePlaybackToken): Boolean =
-        realtimeChatChannel.isCurrentOutput(token)
+        realtimeChatChannel.isCurrentOutput(token.generation)
 
     @Volatile
     var onRealtimeSpeechStarted: () -> Unit = {}
 
     /**
-     * 回复字幕属于云端语义输出，必须等端侧仲裁确认云端胜出；确认后立即发布已缓存的
-     * 最新累计快照，后续 delta 则边播放边直达 UI。ASR 走独立回调，不经过这里。
-     */
-    fun releaseReplyText(turnId: String) {
-        releasedReplyTurns.add(turnId)
-        pendingReplyText[turnId]?.let {
-            onReplyText(turnId, it.text)
-            if (it.isFinal) {
-                pendingReplyText.remove(turnId)
-                releasedReplyTurns.remove(turnId)
-            }
-        }
-    }
-
-    private fun handleReplyText(text: String, isFinal: Boolean, turnId: String) {
-        val snapshot = ReplyTextSnapshot(text, isFinal)
-        pendingReplyText[turnId] = snapshot
-        if (turnId in releasedReplyTurns) {
-            onReplyText(turnId, snapshot.text)
-            if (isFinal) {
-                pendingReplyText.remove(turnId)
-                releasedReplyTurns.remove(turnId)
-            }
-        }
-    }
-
-    /**
      * 当前话语 utteranceId 读取器（T6）：由 [VoiceEngineFactory.create] 在 engine 装配完成后
      * 绑定到 `engine.currentUtteranceId`；空串时发帧不携带 utteranceId（服务端视为未提供）。
      */
-    var utteranceIdProvider: () -> String
-        get() = businessSpeech.utteranceIdProvider
-        set(value) { businessSpeech.utteranceIdProvider = value }
+    @Volatile var utteranceIdProvider: () -> String = { "" }
 
     /**
      * ready 回执的 sessionId 回调（T6 评审 C1）：由 [VoiceEngineFactory.create] 绑定到
@@ -276,14 +228,13 @@ internal class GatewayCloudRunner(
     fun close() {
         if (!closed.compareAndSet(false,true)) return
         travelGuide.close()
-        connectionObserver.cancel()
         speechRegistrations.forEach { it.unregister() }
         travelRegistration.unregister()
         asrModule.closeCloud()
         navigationChannel.close()
         businessSpeech.close()
         finishRealtimeChat()
-        client.disconnect()
+        gatewaySession.close()
     }
 
     /** 前台预热不影响当前会话；失败留给真正话语的 ensureReady 重试并降级。 */
@@ -295,64 +246,32 @@ internal class GatewayCloudRunner(
         }
     }
 
-    private suspend fun ensureReady() = connectLock.withLock {
-        check(!closed.get()) { "gateway owner is closed" }
-        if (client.connectionState.value == GatewayConnectionState.READY && sessionId.isNotBlank()) return
-        val attempt = synchronized(diagnosticLock) { readyAttempt = 0L;++connectionAttempt }
-        diagnostic(CloudConnectionOutcome.STARTED,attempt)
-        readyReceived = false
-        sessionId = ""
-        onConnectionEvent(TelemetryStages.WS_CONNECT_START, "info", emptyMap())
-        try {
-        client.connect()
-        val ready = client.messages.first { it.type == "ready" }
-        sessionId = ready.payload.get("sessionId")?.takeIf { it.isJsonPrimitive }?.asString
-            ?: throw GatewayException("ready 事件缺少 sessionId")
-        readyReceived = true
-        synchronized(diagnosticLock) { readyAttempt = attempt }
-        diagnostic(CloudConnectionOutcome.READY,attempt)
-        val recovery = SessionRecovery.parse(ready.payload)
-        onSessionRecovery(recovery.state, recovery.navigationCandidatesValid)
-        onReadySessionId(sessionId)
-        onConnectionEvent(TelemetryStages.WS_READY, "info", mapOf("sessionId" to sessionId))
-        } catch (error: Throwable) {
-            diagnostic(CloudConnectionOutcome.FAILED,attempt)
-            throw error
-        }
-    }
+    private fun isGatewayReady() = gatewaySession.ready
+
+    private suspend fun ensureReady() = gatewaySession.ensureReady()
 
     override fun beginStreamingTurn(utteranceId: String, doa: Int) {
-        if (cfg.enabled) {
-            asrModule.recognizeCloud(utteranceId, byteArrayOf(), asrSink(utteranceId))
-            businessSpeech.beginStreamingTurn(utteranceId, doa)
-        }
+        if (cfg.enabled) speechRoute.beginStreamingTurn(utteranceId, doa)
     }
 
-    override fun appendStreamingAudio(pcm: ByteArray) = businessSpeech.appendStreamingAudio(pcm)
-    override fun finishStreamingTurn(utteranceId: String) = businessSpeech.finishStreamingTurn(utteranceId)
-    override fun cancelStreamingTurn(utteranceId: String) {
-        businessSpeech.cancelStreamingTurn(utteranceId)
-        asrModule.releaseCloud(utteranceId)
+    override fun appendStreamingAudio(pcm: ByteArray) = speechRoute.appendStreamingAudio(pcm)
+    override fun finishStreamingTurn(utteranceId: String) = speechRoute.finishStreamingTurn(utteranceId)
+    override fun cancelStreamingTurn(utteranceId: String) = speechRoute.cancelStreamingTurn(utteranceId)
+    override fun stopUnfinalizedStreamingTurn(utteranceId: String) = speechRoute.stopUnfinalizedStreamingTurn(utteranceId)
+    override suspend fun understand(turnId: String, text: String): Reply {
+        travelGuide.confirmTurn(turnId)
+        return nluModule.understandCloudText(turnId, text)
     }
-    override fun stopUnfinalizedStreamingTurn(utteranceId: String) {
-        if (!businessSpeech.isInputFinalized(utteranceId)) cancelStreamingTurn(utteranceId)
-    }
-    override suspend fun understand(turnId: String, text: String): Reply =
-        nluModule.understandCloudText(turnId, text)
-    override fun commitStreamingTurn(utteranceId: String) = businessSpeech.commitStreamingTurn(utteranceId)
+    override fun commitStreamingTurn(utteranceId: String) = speechRoute.commitStreamingTurn(utteranceId)
 
     private fun onSpeechTransportFailure(error: Throwable, streaming: Boolean) {
-        diagnostic(CloudConnectionOutcome.LOST)
-        readyReceived = false
-        sessionId = ""
-        client.disconnect()
+        gatewaySession.transportFailed(error)
         if (!streaming) {
             val details = mutableMapOf<String, Any?>(
                 "reason" to "transport_failed", "turnRetried" to false,
             )
             onConnectionEvent(TelemetryStages.WS_RECONNECT_FAILED, "error", details)
         }
-        onCloudUnavailable()
     }
 
     override suspend fun startRealtimeChat() = realtimeChatChannel.startRealtimeChat()
@@ -363,22 +282,5 @@ internal class GatewayCloudRunner(
 
     override suspend fun run(segment: ByteArray): Reply = run(segment, utteranceIdProvider())
 
-    override suspend fun run(segment: ByteArray, utteranceId: String): Reply {
-        asrModule.recognizeCloud(utteranceId, segment, asrSink(utteranceId))
-        return try {
-            nluModule.understandCloud(utteranceId, segment, null)
-        } finally {
-            asrModule.releaseCloud(utteranceId)
-        }
-    }
-
-    private fun asrSink(turnId: String): AsrSink = object : AsrSink {
-        override fun onTranscript(result: AsrResult) {
-            onAsrResult(result.text, result.isFinal, turnId)
-        }
-
-        override fun onTurnEstablished() {
-            onAsrTurnEstablished(turnId)
-        }
-    }
+    override suspend fun run(segment: ByteArray, utteranceId: String): Reply = speechRoute.run(segment, utteranceId)
 }

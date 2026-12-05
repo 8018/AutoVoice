@@ -1,4 +1,4 @@
-package com.autovoice.app
+package com.autovoice.common
 
 import com.google.gson.JsonObject
 

@@ -1,9 +1,8 @@
 package com.autovoice.app.health
 
+import com.autovoice.common.CloudConnectionOutcome
+import com.autovoice.common.CloudConnectionDiagnostic
 import com.autovoice.voicecore.health.*
-
-internal enum class CloudConnectionOutcome { STARTED, READY, FAILED, LOST }
-internal data class CloudConnectionDiagnostic(val attempt: Long, val outcome: CloudConnectionOutcome)
 
 /** Diagnostic ownership is independent of the business ready-before-failure latch. */
 internal class CloudConnectionReporting(private val reporter: ComponentReporter) : AutoCloseable {

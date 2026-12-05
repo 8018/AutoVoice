@@ -30,7 +30,6 @@ import com.autovoice.voicebusiness.navigation.NavigationExecutor
 import com.autovoice.voicebusiness.navigation.NavigationSnapshot
 import com.autovoice.voicecore.DecisionEntry
 import com.autovoice.voicecore.DemoConfig
-import com.autovoice.voicecore.Intent
 import com.autovoice.voicecore.health.*
 import com.autovoice.voiceengine.api.TextSubmission
 import com.autovoice.voiceengine.arbiter.DecisionSink
@@ -40,6 +39,7 @@ import java.time.ZoneId
 import java.time.format.DateTimeFormatter
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.Job
 import kotlinx.coroutines.SupervisorJob
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
@@ -160,7 +160,7 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
     private val openMicDeviceValidated get() = ::speechChannel.isInitialized && speechChannel.capabilities.openMicDeviceValidated
     private val auxiliaryBridgeAvailable get() = ::speechChannel.isInitialized && speechChannel.capabilities.auxiliaryBridgeAvailable
 
-    /** 模拟车控执行器（Task 20 的 executor 经 [applyVehicleIntent] 路由到这里）。 */
+    /** 模拟车控执行器。 */
     val vehicleState = MockVehicleState()
 
     /** 音频播放出口（生产实现：MediaPlayer + wav 临时文件）。 */
@@ -171,7 +171,7 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
      * 2026-08-15：全部播报统一走网络 TTS（TtsPlayer 播放服务端合成音频），不再用系统 TTS。
      */
     private var ttsPlayer: TtsPlayer? = null
-    @Volatile private var openPlaybackSpeaking = false
+    private var playbackObservation: Job? = null
 
     /** 端侧引擎：候选协调 + 仲裁流水线 + 单一对话状态机 + 播报/执行路由。 */
     private lateinit var engine: VoiceEngine
@@ -264,6 +264,7 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
                 onError = { error -> viewModelScope.launch { if (::microphoneRouter.isInitialized) microphoneRouter.deliverWakeError(error) } })
             engine = buildEngine(config)
             microphoneRouter = buildMicrophoneRouter()
+            observePlayback()
             _uiState.update { it.copy(assemblyReady = true,
                 capabilities = CapabilityEvaluator.evaluate(healthRegistry.snapshot.value,mode == DemoMode.DEMO_FULL,
                     auxiliaryBridgeAvailable,localBridgeAvailable,cloudRouteEnabled,capturePathUnavailable,openMicDeviceValidated)) }
@@ -389,13 +390,14 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
         }
         if (dialogueManager.isChatMode) setChatMode(false)
         else cancelRecording() // 录音中切模式：停录音不送识别（引擎随后释放/重建，幂等）
-        engine.close();openPlaybackSpeaking = false
+        engine.close()
         microphoneRouter.reconfigureCapture {
             recorder.configureReporting(reporting.reporter("capture"), reporting.reporter("aec"), reporting.safeFrontendFactory(speechChannel.frontendFactory),
                 reporting.reporter("frontend", if (speechChannel.id == "iflytek") config.ecnr else "webrtc.apm"), reporting.reporter("vad"), reporting.reporter("vad.aux"))
             recorder.configureAudioProcessing(config.vad, config.ecnr, config.testAudio)
         }
         engine = buildEngine(config)
+        observePlayback()
         microphoneRouter.applyRoute(engine.conversation.snapshot.value.microphoneRoute())
         engine.weakNetwork = _uiState.value.weakNetwork // 弱网开关跨引擎保持（Task 20）
         persistMode(mode) // Task 58：模式持久化，重启后保持
@@ -434,11 +436,6 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
         Log.i(TAG, "仲裁 ${entry.arbiter} → ${entry.route}: ${entry.reason} [$time utt=${entry.utteranceId}]")
     }
 
-    /** 车控意图执行：apply 后把执行器状态快照进 UiState；返回播报文本（未知 → null）。 */
-    internal fun applyVehicleIntent(intent: Intent): String? =
-        vehicleState.apply(intent)?.also {
-            _uiState.update { s -> s.copy(vehicle = VehicleUiState.from(vehicleState)) }
-        }
 
     // ------------------------------------------------------------------ 内部
 
@@ -489,7 +486,7 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
             }
         },
         scope = viewModelScope,
-        isPlaybackSpeaking = { if (speechChannel.id == "open") openPlaybackSpeaking else ttsPlayer?.isSpeaking() == true },
+        isPlaybackSpeaking = { engine.playbackSpeaking.value },
         onState = { snapshot ->
             _uiState.update {
                 it.copy(
@@ -507,6 +504,12 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
         onLog = { Log.i(TAG, it) },
         onWakeError = { Log.w(TAG, "离线唤醒不可用", it) },
     )
+
+    private fun observePlayback() {
+        playbackObservation?.cancel()
+        val speaking = engine.playbackSpeaking
+        playbackObservation = viewModelScope.launch { speaking.collect(microphoneRouter::setPlaybackSpeaking) }
+    }
 
     /**
      * 单一引擎装配点（Task 21）：init 与 [setMode] 共用。引擎使用专属协程作用域
@@ -537,11 +540,6 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
             onTextInputError = { error -> _uiState.update { it.copy(textInputError = error) } },
             onGuideChanged = { guide -> _uiState.update { it.copy(travelGuide = guide) } },
             bindGuideDismiss = { dismissGuide = it },
-            // 只在身份有效的真实播放期打开普通话术 VAD；迟到回调不会改变录音状态。
-            onPlaybackStage = { stage ->
-                openPlaybackSpeaking = stage == PlaybackStage.STARTED
-                microphoneRouter.setPlaybackSpeaking(stage == PlaybackStage.STARTED)
-            },
             renderSink = recorder,
         )
         return engine

@@ -1,5 +1,7 @@
 package com.autovoice.gatewayclient
 
+import com.autovoice.common.CloudConnectionOutcome
+import com.autovoice.common.GatewaySession
 import com.google.gson.JsonObject
 import kotlinx.coroutines.runBlocking
 import org.junit.jupiter.api.Assertions.assertEquals
@@ -8,7 +10,10 @@ import org.junit.jupiter.api.Assertions.assertTrue
 import org.junit.jupiter.api.Test
 
 class GatewaySocketTransportTest {
-    private class FakeSocket(private val listener: GatewaySocketListener) : GatewaySocket {
+    private class FakeSocket(
+        private val listener: GatewaySocketListener,
+        private val readyPayload: String = """{"sessionId":"session-1"}""",
+    ) : GatewaySocket {
         val texts = mutableListOf<String>()
         val binaries = mutableListOf<ByteArray>()
         var closed = false
@@ -17,7 +22,7 @@ class GatewaySocketTransportTest {
         override fun send(text: String): Boolean {
             texts += text
             if (text.contains("\"type\":\"hello\"")) {
-                listener.onText(this, """{"type":"ready","payload":{"sessionId":"session-1"}}""")
+                listener.onText(this, """{"type":"ready","payload":$readyPayload}""")
             }
             return true
         }
@@ -33,6 +38,36 @@ class GatewaySocketTransportTest {
         }
 
         override fun cancel() { cancelled = true }
+    }
+
+    @Test
+    fun `malformed ready retires its socket and late failure leaves the retry connected`() = runBlocking {
+        val sockets = mutableListOf<FakeSocket>()
+        val transport = GatewaySocketTransport { _, listener ->
+            val payload = if (sockets.isEmpty()) "{}" else """{"sessionId":"retry"}"""
+            FakeSocket(listener, payload).also(sockets::add)
+        }
+        val client = GatewayClient("ws://gateway.test/ws", transport, maxRetries = 0)
+        val outcomes = mutableListOf<CloudConnectionOutcome>()
+        var losses = 0
+        val session = GatewaySession(client, this, { outcomes += it.outcome }, {}, { _, _ -> }, { losses++ })
+        try {
+            val failure = requireNotNull(runCatching { session.ensureReady() }.exceptionOrNull())
+            assertTrue(failure is GatewayException)
+            assertTrue(sockets.single().cancelled)
+            assertEquals(GatewayConnectionState.DISCONNECTED, client.connectionState.value)
+            session.ensureReady()
+            session.transportFailed(failure)
+            assertTrue(session.ready)
+            assertEquals("retry", session.sessionId)
+            assertFalse(sockets.last().closed)
+            assertEquals(2, sockets.size)
+            assertEquals(0, losses)
+            assertEquals(listOf(CloudConnectionOutcome.STARTED, CloudConnectionOutcome.FAILED,
+                CloudConnectionOutcome.STARTED, CloudConnectionOutcome.READY), outcomes)
+        } finally {
+            session.close()
+        }
     }
 
     @Test
