@@ -39,6 +39,7 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
 import com.autovoice.app.DemoMode
+import com.autovoice.voicebusiness.navigation.NavigationSnapshot
 import com.autovoice.app.UiState
 import com.autovoice.app.VoiceUiPhase
 import com.autovoice.app.health.ComponentHealthPanel
@@ -50,9 +51,9 @@ fun VoiceScreen(
     onModeChange: (DemoMode) -> Unit,
     onWeakNetworkChange: (Boolean) -> Unit,
     onSubmitText: (String) -> Boolean,
-    onDismissNavigationCandidates: () -> Unit,
-    onSelectNavigationCandidate: (com.autovoice.voicebusiness.navigation.NavigationExecutor.NavigationCandidate) -> Unit,
-    onDismissTravelGuide: () -> Unit,
+    onDismissNavigationCandidates: (NavigationSnapshot) -> Unit,
+    onSelectNavigationCandidate: (NavigationSnapshot, com.autovoice.voicebusiness.navigation.NavigationExecutor.NavigationCandidate) -> Unit,
+    onDismissTravelGuide: (String) -> Unit,
 ) {
     if (!state.assemblyReady) {
         Column(Modifier.fillMaxSize().systemBarsPadding().verticalScroll(rememberScrollState()).padding(20.dp), verticalArrangement = Arrangement.spacedBy(12.dp)) {
@@ -113,17 +114,17 @@ fun VoiceScreen(
     if (state.navigationCandidates.isNotEmpty()) {
         NavigationCandidateDialog(
             candidates = state.navigationCandidates,
-            onDismissRequest = onDismissNavigationCandidates,
-            onSelect = onSelectNavigationCandidate,
+            onDismissRequest = { onDismissNavigationCandidates(state.navigation) },
+            onSelect = { candidate -> onSelectNavigationCandidate(state.navigation, candidate) },
         )
     }
     if (state.travelGuide.visible) {
-        TravelGuideDialog(state.travelGuide, onDismissTravelGuide)
+        TravelGuideDialog(state.travelGuide) { onDismissTravelGuide(state.travelGuide.turnId) }
     }
 }
 
 @Composable
-private fun TravelGuideDialog(guide: com.autovoice.app.TravelGuideUiState, onDismiss: () -> Unit) {
+private fun TravelGuideDialog(guide: com.autovoice.business.TravelGuideSnapshot, onDismiss: () -> Unit) {
     val context = LocalContext.current
     val markdownRenderer = remember(context) { Markwon.create(context) }
     AlertDialog(

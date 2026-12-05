@@ -21,6 +21,7 @@ data class DialogueSnapshot(
     val turnId: String? = null,
     /** Identity for a listening window; old timeout callbacks must not close a newer window. */
     val listenWindowGeneration: Long = 0,
+    val followUpOriginTurnId: String? = null,
 )
 
 /**
@@ -56,6 +57,7 @@ class DialogueStateMachine(
         return update(current.copy(
             state = if (inputFinalized) DialogueState.PROCESSING else DialogueState.LISTENING,
             turnId = turnId,
+            followUpOriginTurnId = null,
             listenWindowGeneration = ++nextWindowGeneration,
         ))
     }
@@ -84,7 +86,7 @@ class DialogueStateMachine(
     @Synchronized
     fun onPlaybackEnded(turnId: String): DialogueSnapshot = forTurn(turnId) {
         if (it.state == DialogueState.SPEAKING || it.state == DialogueState.RESPONDING) {
-            it.copy(state = DialogueState.LISTENING, turnId = null,
+            it.copy(state = DialogueState.LISTENING, turnId = null, followUpOriginTurnId = turnId,
                 listenWindowGeneration = ++nextWindowGeneration)
         } else it
     }
@@ -92,7 +94,7 @@ class DialogueStateMachine(
     @Synchronized
     fun onOutputSkipped(turnId: String): DialogueSnapshot = forTurn(turnId) {
         if (it.state == DialogueState.RESPONDING) {
-            it.copy(state = DialogueState.LISTENING, turnId = null,
+            it.copy(state = DialogueState.LISTENING, turnId = null, followUpOriginTurnId = turnId,
                 listenWindowGeneration = ++nextWindowGeneration)
         } else it
     }

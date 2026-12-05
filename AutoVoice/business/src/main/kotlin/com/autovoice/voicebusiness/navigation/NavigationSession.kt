@@ -43,6 +43,7 @@ data class NavigationSnapshot(
     val handoff: NavigationHandoff = NavigationHandoff.NONE,
     val lastTaskEnd: TaskEnd? = null,
     val requiresTaskIdentity: Boolean = false,
+    val originTurnId: String? = null,
 )
 
 /** Navigation adapter for the generic multi-turn task coordinator. */
@@ -170,6 +171,7 @@ class NavigationSession(
             candidateVersion = task?.identity?.revision ?: end?.identity?.revision
                 ?: snapshot.candidateVersion,
             taskId = task?.identity?.taskId,
+            originTurnId = task?.originTurnId,
             interactionId = task?.identity?.interactionId,
             taskStatus = task?.status,
             selectionId = task?.context?.selectionId,

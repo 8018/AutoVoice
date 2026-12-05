@@ -1,13 +1,13 @@
 package com.autovoice.app
 
 import com.autovoice.business.vehicle.MockVehicleState
+import com.autovoice.business.TravelGuideSnapshot
 import android.content.Context
 import android.net.ConnectivityManager
 import android.util.Log
-import com.autovoice.business.BusinessHandler
 import com.autovoice.business.DefaultBusinessHandler
 import com.autovoice.app.health.CloudConnectionReporting
-import com.autovoice.app.telemetry.TelemetryClient
+import com.autovoice.common.telemetry.TelemetryClient
 import com.autovoice.app.telemetry.TelemetryStages
 import com.autovoice.audiofrontend.RenderReferenceSink
 import com.autovoice.tts.AudioPlayer
@@ -18,8 +18,7 @@ import com.autovoice.engine.channels.health.ChannelComponentReporting
 import com.autovoice.tts.TtsEventSink
 import com.autovoice.tts.createTtsOutput
 import com.autovoice.voicebusiness.dialog.DialogueSnapshot
-import com.autovoice.voicebusiness.navigation.NavigationExecutor
-import com.autovoice.voicebusiness.navigation.NavigationTaskContextRef
+import com.autovoice.voicebusiness.navigation.AppDialogueManager
 import com.autovoice.voicecore.DemoConfig
 import com.autovoice.voicecore.health.*
 import com.autovoice.voicecore.session.LocalChainRunner
@@ -64,22 +63,18 @@ internal object VoiceEngineFactory {
         /** 模型回答文本增量回调；S2S 播放期间即可更新回复框。 */
         onReplyText: (String) -> Unit = {},
         /** 导航执行器（spec §4.2）：null → 导航意图记 skipped。 */
-        navigation: NavigationExecutor? = null,
+        dialogueManager: AppDialogueManager? = null,
         /** B5：云端 LLM 处理中占位回调（收到 pending 帧 → true；最终语义/新一轮 → false）。 */
         onCloudPending: (Boolean) -> Unit = {},
         /** S2S 闲聊锁域进入/退出。 */
         onConversationMode: (Boolean) -> Unit = {},
         onDialogueState: (DialogueSnapshot) -> Unit = {},
         onTextInputError: (String) -> Unit = {},
-        onTravelGuideStarted: (String) -> Unit = {},
-        onTravelDocument: (String, String, String) -> Unit = { _, _, _ -> },
+        onGuideChanged: (TravelGuideSnapshot) -> Unit = {},
+        bindGuideDismiss: ((String) -> Unit) -> Unit = {},
         onPlaybackStage: (PlaybackStage) -> Unit = {},
         vehicleContext: VehicleContextProvider = PhoneVehicleContextProvider(context),
-        /** Business-side navigation selection acknowledgement binding; VoiceEngine never sees it. */
-        bindNavigationAdoptionSender: ((NavigationTaskContextRef) -> Unit) -> Unit = {},
-        onNavigationTransportReset: () -> Unit = { navigation?.abortPendingTask() },
         renderSink: RenderReferenceSink? = null,
-        bindUiBusiness: (BusinessHandler) -> Unit = {},
     ): VoiceEngine {
         channel.validateConfig(cfg)
         // 时钟同步：telemetry 先于 cloudRunner 创建，offset 提供者延迟绑定（仿
@@ -88,6 +83,8 @@ internal object VoiceEngineFactory {
         // T6 遥测装配：telemetry 段未配置（enabled 缺省 false）→ enabled=false 全 no-op 实例；
         // clock 注入偏移（ready.serverTime 握手估算），设备端事件统一换算服务器时钟
         val telemetry = TelemetryClient(
+            source = "button",
+            warn = { message, cause -> android.util.Log.w("TelemetryClient", message, cause) },
             okHttp = OkHttpClient.Builder()
                 .connectTimeout(5, TimeUnit.SECONDS)
                 .callTimeout(20, TimeUnit.SECONDS)
@@ -127,24 +124,11 @@ internal object VoiceEngineFactory {
         val cloudRunner = GatewayCloudRunner(
             cfg.cloud, telemetrySink, scope, pendingSignals,
             locationProvider = { vehicleContext.snapshot().position?.let { it.latitude to it.longitude } },
-            navigationContextProvider = {
-                navigation?.session?.snapshot?.let { snapshot ->
-                    val taskId = snapshot.taskId
-                    val interactionId = snapshot.interactionId
-                    val selectionId = snapshot.selectionId
-                    if (taskId != null && interactionId != null && !selectionId.isNullOrBlank()) {
-                        NavigationTaskContextRef(
-                            taskId,
-                            snapshot.candidateVersion,
-                            interactionId,
-                            selectionId,
-                        )
-                    } else null
-                }
-            },
+            navigationContextProvider = { dialogueManager?.navigationContext() },
             recognitionGate = recognitionGate,
             asrModule = asrModule,
             nluModule = nluModule,
+            onGuideChanged = onGuideChanged,
         )
         cloudRunner.onAsrResult = { text, final, turnId ->
             if (text.isNotBlank()) {
@@ -157,7 +141,7 @@ internal object VoiceEngineFactory {
         cloudRunner.onReplyText = { turnId, text ->
             engineRef.get()?.onReplyCaption(turnId, text)
         }
-        cloudRunner.onTravelDocument = onTravelDocument
+        bindGuideDismiss(cloudRunner.travelGuide::dismiss)
         val cloudReporter = reporting.reporter("cloud")
         val cloudHealth = bindCloudHealth(cloudRunner,cloudReporter,cfg.cloud.enabled)
         cloudRunner.onConnectionEvent = { stage, level, payload ->
@@ -199,14 +183,11 @@ internal object VoiceEngineFactory {
             // 业务路由位于引擎之外。只有状态机与仲裁通过后的语义才会抵达此边界。
             val business = DefaultBusinessHandler(
                 vehicle = vehicle,
-                navigation = navigation,
+                navigation = dialogueManager?.navigationExecutor,
                 onVehicleApplied = onVehicleApplied,
                 onConversationMode = onConversationMode,
                 onExitDialogue = { engineRef.get()?.exitCurrentDialogue() },
-                onTravelGuideStarted = { turnId ->
-                    onTravelGuideStarted(turnId)
-                    cloudRunner.startTravelGuide(turnId)
-                },
+                onTravelGuideStarted = cloudRunner::startTravelGuide,
             )
             val onDeviceArbiter = createSemanticArbitration(cfg.cloud.waitMs, telemetrySink, telemetry::recordFor)
             arbiterToClose = onDeviceArbiter
@@ -245,7 +226,7 @@ internal object VoiceEngineFactory {
                 onForeground = cloudRunner::warmUp,
                 onCloudPending = onCloudPending,
                 onCloudWon = cloudRunner::releaseReplyText,
-                onTurnConfirmed = cloudRunner::retireTravelIfDifferent,
+                onTurnConfirmed = cloudRunner.travelGuide::confirmTurn,
                 onDialogueState = onDialogueState,
                 onTextInputError = onTextInputError,
                 streamingCloud = cloudRunner,
@@ -260,13 +241,9 @@ internal object VoiceEngineFactory {
             // ready 后故障才 latch（连接前故障不 latch，Task 15 M1 裁定）
             cloudRunner.onCloudUnavailable = {
                 engine.candidates.onCloudUnavailable()
-                // A transport break ends the local task. We intentionally do not resume or replay a
-                // navigation selection after reconnect; the user must make a fresh request.
-                onNavigationTransportReset()
+                dialogueManager?.onTransportDisconnected()
             }
-            cloudRunner.onNavigationContextMissing = { ref ->
-                if (navigation?.session?.contextMissing(ref) == true) onReplyText("地点选择已失效，请重新搜索")
-            }
+            cloudRunner.onNavigationContextMissing = { ref -> dialogueManager?.onContextMissing(ref) }
             // B5：收到 pending 帧 → 端侧"处理中…"UI 状态（清除由 onTurnResult / onListeningStart 收口）
             cloudRunner.onPendingReceived = { turnId ->
                 onDeviceArbiter.submitPending(turnId)
@@ -276,16 +253,9 @@ internal object VoiceEngineFactory {
             cloudRunner.utteranceIdProvider = { engine.currentUtteranceId }
             // T6 评审 C1：ready 的 sessionId 转发给遥测（与 utteranceIdProvider 同款绑定时机）
             cloudRunner.onReadySessionId = telemetry::onSessionId
-            // A ready frame establishes a new transport generation. Task-dialog state is deliberately
-            // not resumed across it, even when the logical server session itself was resumed.
-            cloudRunner.onSessionRecovery = { _, _ ->
-                onNavigationTransportReset()
-            }
-            // D05b:采用确认属于导航业务与云端协议，不经过 VoiceEngine。
-            bindNavigationAdoptionSender { context ->
-                cloudRunner.sendNavigationSelectionStart(context)
-            }
-            bindUiBusiness(business)
+            cloudRunner.onSessionRecovery = { _, _ -> dialogueManager?.onTransportReady() }
+            dialogueManager?.bindNavigationContextSender(cloudRunner::sendNavigationSelectionStart)
+            dialogueManager?.bindUiActions(business, engine::dismissFollowUp)
             return engine
         } catch (error: Throwable) {
             if (engineToClose != null) runCatching { engineToClose.close() }

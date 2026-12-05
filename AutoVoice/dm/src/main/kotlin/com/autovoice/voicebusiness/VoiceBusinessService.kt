@@ -195,6 +195,10 @@ class VoiceBusinessService(
         conversation.reset()
     }
 
+    fun dismissFollowUp(interactionId: String, originTurnId: String) {
+        if (conversation.dismissFollowUp(interactionId, originTurnId)) finishOpenRounds("listening_expired")
+    }
+
     fun onFollowUpExpired(interactionId: String, expected: DialogueSnapshot? = null) {
         conversation.onFollowUpExpired(interactionId, expected)
         if (conversation.snapshot.value.state == DialogueState.DORMANT) finishOpenRounds("listening_expired")

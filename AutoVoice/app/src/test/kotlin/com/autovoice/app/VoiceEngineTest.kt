@@ -2,7 +2,7 @@ package com.autovoice.app
 
 import com.autovoice.business.vehicle.MockVehicleState
 import com.autovoice.business.DefaultBusinessHandler
-import com.autovoice.app.telemetry.TelemetryClient
+import com.autovoice.common.telemetry.TelemetryClient
 import com.autovoice.app.telemetry.TelemetryStages
 import com.autovoice.tts.AudioPlayer
 import com.autovoice.tts.PlaybackStage
@@ -550,6 +550,7 @@ class VoiceEngineTest {
         sink: DecisionSink = DecisionSink {},
         /** 默认 enabled=false 全 no-op 实例（T6），用例可注入 enabled=true + MockWebServer。 */
         telemetry: TelemetryClient = TelemetryClient(
+            source = "button",
             okHttp = OkHttpClient(),
             baseUrl = "",
             deviceId = null,
@@ -830,6 +831,7 @@ class VoiceEngineTest {
         try {
             runBlocking {
                 val telemetry = TelemetryClient(
+                    source = "button",
                     okHttp = OkHttpClient(),
                     baseUrl = "http://localhost:${server.port}",
                     deviceId = "demo-1",
@@ -999,6 +1001,7 @@ class VoiceEngineTest {
         try {
             runBlocking {
                 val telemetry = TelemetryClient(
+                    source = "button",
                     okHttp = OkHttpClient(),
                     baseUrl = "http://localhost:${server.port}",
                     deviceId = "demo-1",
@@ -1058,6 +1061,7 @@ class VoiceEngineTest {
         try {
             runBlocking {
                 val telemetry = TelemetryClient(
+                    source = "button",
                     okHttp = OkHttpClient(),
                     baseUrl = "http://localhost:${server.port}",
                     deviceId = "demo-1",
@@ -1106,6 +1110,7 @@ class VoiceEngineTest {
         try {
             runBlocking {
                 val telemetry = TelemetryClient(
+                    source = "button",
                     okHttp = OkHttpClient(),
                     baseUrl = "http://localhost:${server.port}",
                     deviceId = "demo-1",
@@ -1150,6 +1155,7 @@ class VoiceEngineTest {
         try {
             runBlocking {
                 val telemetry = TelemetryClient(
+                    source = "button",
                     okHttp = OkHttpClient(),
                     baseUrl = "http://localhost:${server.port}",
                     deviceId = "demo-1",

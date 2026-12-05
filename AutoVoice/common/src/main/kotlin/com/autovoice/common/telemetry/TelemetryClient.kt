@@ -1,9 +1,4 @@
-package com.autovoice.app.telemetry
-
-import com.autovoice.common.telemetry.TelemetryEventBatch
-import com.autovoice.common.telemetry.TelemetryEventPayload
-import com.autovoice.common.telemetry.TelemetryRoundPayload
-import com.autovoice.common.telemetry.TelemetryTransport
+package com.autovoice.common.telemetry
 
 import kotlinx.coroutines.CoroutineScope
 import okhttp3.OkHttpClient
@@ -28,6 +23,8 @@ class TelemetryClient(
     baseUrl: String,
     private val deviceId: String?,
     scope: CoroutineScope,
+    private val source: String,
+    warn: (String, Throwable?) -> Unit = { _, _ -> },
     private val enabled: Boolean = true,
     /**
      * 打戳时钟（时钟同步）：默认设备墙钟；装配方可注入 `{ 设备时间 + 网关握手估算的时钟偏移 }`
@@ -36,7 +33,7 @@ class TelemetryClient(
     private val clock: () -> Long = System::currentTimeMillis,
 ) {
     private val uploader = if (enabled) {
-        TelemetryUploadDispatcher(scope, TelemetryTransport.create(okHttp, baseUrl))
+        TelemetryUploadDispatcher(scope, TelemetryTransport.create(okHttp, baseUrl), warn = warn)
     } else {
         null
     }
@@ -104,7 +101,7 @@ class TelemetryClient(
             utteranceId = round.utteranceId,
             sessionId = sessionId,
             deviceId = deviceId ?: "",
-            source = "button",
+            source = source,
             startMs = round.startMs,
             endMs = clock(),
             events = round.events.toList(),

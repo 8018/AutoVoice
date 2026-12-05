@@ -56,6 +56,24 @@ class ConversationControllerTest {
         assertEquals(thinking, controller.snapshot.value)
     }
 
+    @Test fun `dismissal closes only the window opened by the owning reply`() {
+        val controller = controller()
+        val interactionId = controller.onWake().interactionId!!
+        controller.beginExplicitText("first")
+        controller.onFinalSemantic("first")
+        controller.onOutputSkipped("first")
+        controller.beginExplicitText("second")
+        assertFalse(controller.dismissFollowUp(interactionId, "first"))
+        assertTrue(controller.onFinalSemantic("second"))
+        val next = controller.onPlaybackEnded("second")
+        assertFalse(controller.dismissFollowUp(interactionId, "first"))
+        assertFalse(controller.dismissFollowUp("another", "second"))
+        assertEquals(next, controller.snapshot.value)
+        assertTrue(controller.dismissFollowUp(interactionId, "second"))
+        assertFalse(controller.dismissFollowUp(interactionId, "second"))
+        assertEquals(DialogueSnapshot(), controller.snapshot.value)
+    }
+
     @Test fun `old window expiry cannot close identical looking follow up window`() {
         val controller = ConversationController(newCaptureId = { "capture" })
         val firstWindow = controller.onWake()

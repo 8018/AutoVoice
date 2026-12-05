@@ -1,4 +1,4 @@
-package com.autovoice.app.telemetry
+package com.autovoice.common.telemetry
 
 import java.util.concurrent.TimeUnit
 import kotlinx.coroutines.CoroutineScope
@@ -21,9 +21,6 @@ import org.junit.jupiter.api.Test
  * POST /api/telemetry/round 的 body（utteranceId/sessionId/deviceId/source/events）、
  * POST /api/telemetry/audio 的 multipart 表单；失败静默（500 不抛）、
  * utteranceId 对不上不收包、enabled=false 全 no-op。
- *
- * 注：AGP mockable android.jar 的 org.json 是桩（put 返回 null），拼 JSON 依赖
- * testImplementation 引入的真实 org.json（见 app/build.gradle.kts）。
  */
 class TelemetryClientTest {
 
@@ -38,6 +35,7 @@ class TelemetryClientTest {
             baseUrl = "http://localhost:${server.port}",
             deviceId = "demo-1",
             scope = scope,
+            source = "button",
             enabled = enabled,
             clock = clock,
         ).also(clients::add)
@@ -63,8 +61,8 @@ class TelemetryClientTest {
         val client = client()
         client.onSessionId("srv-sess-1")
         client.begin("utt-1")
-        client.record(TelemetryStages.VAD, "info", mapOf("bytes" to 1600, "durationMs" to 50))
-        client.record(TelemetryStages.DEVICE_ARBITER, "info", mapOf("route" to "local", "reason" to "cloud_won"))
+        client.record("vad", "info", mapOf("bytes" to 1600, "durationMs" to 50))
+        client.record("device_arbiter", "info", mapOf("route" to "local", "reason" to "cloud_won"))
         client.end("utt-1")
 
         val req = server.takeRequest(5, TimeUnit.SECONDS)
@@ -84,11 +82,11 @@ class TelemetryClientTest {
         val events = body.getJSONArray("events")
         assertEquals(2, events.length(), "begin 后 record 的事件应按序入包")
         val vad = events.getJSONObject(0)
-        assertEquals(TelemetryStages.VAD, vad.getString("stage"))
+        assertEquals("vad", vad.getString("stage"))
         assertEquals("info", vad.getString("level"))
         assertEquals(1600, vad.getJSONObject("payload").getInt("bytes"))
         val arbiter = events.getJSONObject(1)
-        assertEquals(TelemetryStages.DEVICE_ARBITER, arbiter.getString("stage"))
+        assertEquals("device_arbiter", arbiter.getString("stage"))
         assertEquals("cloud_won", arbiter.getJSONObject("payload").getString("reason"))
     }
 
@@ -100,7 +98,7 @@ class TelemetryClientTest {
         client.onSessionId("srv-sess-1")
         client.begin("utt-1")
         now = 1_000_100L
-        client.record(TelemetryStages.VAD, "info", mapOf("bytes" to 1600))
+        client.record("vad", "info", mapOf("bytes" to 1600))
         now = 1_000_200L
         client.end("utt-1")
 
@@ -117,7 +115,7 @@ class TelemetryClientTest {
     fun `events recorded before begin are dropped`() {
         server.enqueue(MockResponse().setResponseCode(200))
         val client = client()
-        client.record(TelemetryStages.VAD, "info", mapOf("bytes" to 1))
+        client.record("vad", "info", mapOf("bytes" to 1))
         client.begin("utt-1")
         client.end("utt-1")
 
@@ -136,7 +134,7 @@ class TelemetryClientTest {
         server.enqueue(MockResponse().setResponseCode(200))
         val client = client()
         client.begin("utt-1")
-        client.recordFor("utt-1", TelemetryStages.TTS_PLAY_END, "info", mapOf("source" to "network"))
+        client.recordFor("utt-1", "tts_play_end", "info", mapOf("source" to "network"))
         client.end("utt-1")
 
         val req = server.takeRequest(5, TimeUnit.SECONDS)
@@ -145,7 +143,7 @@ class TelemetryClientTest {
         val events = JSONObject(req.body.readUtf8()).getJSONArray("events")
         assertEquals(1, events.length(), "匹配轮的 recordFor 事件应进 round 包")
         val e = events.getJSONObject(0)
-        assertEquals(TelemetryStages.TTS_PLAY_END, e.getString("stage"))
+        assertEquals("tts_play_end", e.getString("stage"))
         assertEquals("info", e.getString("level"))
         assertEquals("network", e.getJSONObject("payload").getString("source"))
         assertTrue(e.getLong("tsMs") > 0)
@@ -214,7 +212,7 @@ class TelemetryClientTest {
         client.end("utt-1")
         assertNotNull(server.takeRequest(5, TimeUnit.SECONDS), "round 应先收包")
 
-        client.recordFor("utt-1", TelemetryStages.TTS_PLAY_END, "error", mapOf("source" to "system", "result" to "failed"))
+        client.recordFor("utt-1", "tts_play_end", "error", mapOf("source" to "system", "result" to "failed"))
         val req = server.takeRequest(5, TimeUnit.SECONDS)
         assertNotNull(req, "轮关闭后的迟到事件应 POST /api/telemetry/events")
         assertEquals("/api/telemetry/events", req!!.path)
@@ -223,7 +221,7 @@ class TelemetryClientTest {
         val events = body.getJSONArray("events")
         assertEquals(1, events.length())
         val e = events.getJSONObject(0)
-        assertEquals(TelemetryStages.TTS_PLAY_END, e.getString("stage"))
+        assertEquals("tts_play_end", e.getString("stage"))
         assertEquals("error", e.getString("level"))
         assertEquals("failed", e.getJSONObject("payload").getString("result"))
         assertTrue(e.getLong("tsMs") > 0)
@@ -239,7 +237,7 @@ class TelemetryClientTest {
         server.enqueue(MockResponse().setResponseCode(200)) // round POST
         val client = client()
         client.begin("utt-1")
-        client.recordFor("utt-2", TelemetryStages.TTS_PLAY_END, "info", mapOf("source" to "network"))
+        client.recordFor("utt-2", "tts_play_end", "info", mapOf("source" to "network"))
         client.end("utt-1")
 
         // 两个请求先后到达（顺序不依赖：HTTP 异步），按 path 区分
@@ -268,7 +266,7 @@ class TelemetryClientTest {
         server.enqueue(MockResponse().setResponseCode(500))
         val client = client()
         client.begin("utt-1")
-        client.record(TelemetryStages.VAD, "info", mapOf("bytes" to 1600))
+        client.record("vad", "info", mapOf("bytes" to 1600))
         client.end("utt-1")
 
         // 500 响应照常发出请求；失败仅 Log.w，绝不抛（这里能执行到断言即证明静默）
@@ -302,8 +300,8 @@ class TelemetryClientTest {
         val client = client(enabled = false)
         client.onSessionId("srv-sess-1")
         client.begin("utt-1")
-        client.record(TelemetryStages.VAD, "info", mapOf("bytes" to 1600))
-        client.recordFor("utt-1", TelemetryStages.TTS_PLAY_END, "info", mapOf("source" to "network"))
+        client.record("vad", "info", mapOf("bytes" to 1600))
+        client.recordFor("utt-1", "tts_play_end", "info", mapOf("source" to "network"))
         client.end("utt-1")
         client.uploadAudio("utt-1", ByteArray(4))
 

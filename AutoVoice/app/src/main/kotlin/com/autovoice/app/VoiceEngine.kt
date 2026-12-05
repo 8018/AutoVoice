@@ -1,7 +1,7 @@
 package com.autovoice.app
 
 import android.util.Log
-import com.autovoice.app.telemetry.TelemetryClient
+import com.autovoice.common.telemetry.TelemetryClient
 import com.autovoice.app.telemetry.TelemetryStages
 import com.autovoice.business.OperationId
 import com.autovoice.business.BusinessHandler
@@ -54,6 +54,7 @@ class VoiceEngine(
      * 的全 no-op 实例）；JVM 测试不传时用默认 disabled 实例，行为不变。
      */
     private val telemetry: TelemetryClient = TelemetryClient(
+        source = "button",
         okHttp = OkHttpClient(),
         baseUrl = "",
         deviceId = null,
@@ -276,6 +277,9 @@ class VoiceEngine(
     }
 
     val recognitionEnabled: Boolean get() = candidates.recognitionEnabled
+
+    fun dismissFollowUp(interactionId: String, originTurnId: String) =
+        voiceBusiness.dismissFollowUp(interactionId, originTurnId)
 
     fun onFollowUpExpired(interactionId: String, expected: DialogueSnapshot? = null) =
         voiceBusiness.onFollowUpExpired(interactionId, expected)

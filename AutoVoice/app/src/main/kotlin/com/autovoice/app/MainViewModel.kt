@@ -1,8 +1,7 @@
 package com.autovoice.app
 
-import com.autovoice.business.BusinessHandler
-import com.autovoice.business.BusinessResult
 import com.autovoice.business.vehicle.MockVehicleState
+import com.autovoice.business.TravelGuideSnapshot
 import android.app.Application
 import android.content.Context
 import android.content.Intent as AndroidIntent
@@ -25,7 +24,6 @@ import com.autovoice.voicebusiness.dialog.DialogueSnapshot
 import com.autovoice.voicebusiness.dialog.DialogueState
 import com.autovoice.voicebusiness.navigation.AppDialogueManager
 import com.autovoice.voicebusiness.navigation.NavigationExecutor
-import com.autovoice.voicebusiness.navigation.NavigationSession
 import com.autovoice.voicebusiness.navigation.NavigationSnapshot
 import com.autovoice.voicecore.DecisionEntry
 import com.autovoice.voicecore.DemoConfig
@@ -82,14 +80,6 @@ data class VehicleUiState(
 /** Pure presentation projection of [DialogueState]; it never drives dialogue transitions. */
 enum class VoiceUiPhase { IDLE, LISTENING, UNDERSTANDING, EXECUTING, SPEAKING }
 
-data class TravelGuideUiState(
-    val turnId: String = "",
-    val visible: Boolean = false,
-    val generating: Boolean = false,
-    val markdown: String = "",
-    val error: String? = null,
-)
-
 data class UiState(
     val locationHint: String? = null,
     val navigation: NavigationSnapshot = NavigationSnapshot(),
@@ -128,7 +118,7 @@ data class UiState(
     /** 已进入 S2S 闲聊锁域；麦克风常开且绕过端侧 ASR/NLU。 */
     val chatMode: Boolean = false,
     val textInputError: String? = null,
-    val travelGuide: TravelGuideUiState = TravelGuideUiState(),
+    val travelGuide: TravelGuideSnapshot = TravelGuideSnapshot(),
     val componentHealth: ComponentHealthSnapshot = ComponentHealthSnapshot(),
     val capabilities: CapabilitySummary = CapabilitySummary(),
     val assemblyReady: Boolean = true,
@@ -181,7 +171,6 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
     @Volatile private var openPlaybackSpeaking = false
 
     /** 端侧引擎：候选协调 + 仲裁流水线 + 单一对话状态机 + 播报/执行路由。 */
-    private lateinit var business: BusinessHandler
     private lateinit var engine: VoiceEngine
 
     /** 只观察共享 PCM，不自行创建 AudioRecord。 */
@@ -190,6 +179,7 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
     /** 唯一麦克风使用权与音频流路由；不参与 ASR/NLU、仲裁或对话状态转换。 */
     private lateinit var recordingCoordinator: RecordingCoordinator
 
+    private var dismissGuide: (String) -> Unit = {}
     private val _uiState = MutableStateFlow(UiState(assemblyReady = false))
     val uiState: StateFlow<UiState> = _uiState.asStateFlow()
     private val vehicleContext = PhoneVehicleContextProvider(getApplication()) { hint ->
@@ -198,9 +188,9 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
     private val dialogueManager = AppDialogueManager(
         interactionIdProvider = { turnId ->
             engine.conversation.snapshot.value.takeIf { it.turnId == turnId }?.interactionId
-                ?: "interaction:$turnId"
         },
         onNavigation = { snapshot -> _uiState.update { it.copy(navigation = snapshot) } },
+        onReplyText = { text -> _uiState.update { it.copy(lastReplyText = text) } },
         launchNavigation = { uri ->
             runCatching {
                 getApplication<Application>().startActivity(
@@ -213,24 +203,11 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
         applyChatMode = { enabled -> recordingCoordinator.setChatMode(enabled) },
     )
 
-    /**
-     * 用户主动关闭候选框时，同时结束本次导航追问窗口。
-     * 候选状态仍由 [NavigationSession] 统一清理并上报撤销，避免只隐藏 UI。
-     */
-    fun dismissNavigationCandidates() {
-        if (!::engine.isInitialized) return
-        val interactionId = engine.conversation.snapshot.value.interactionId
-        val command = dialogueManager.dismissalCommand() ?: return
-        if (business.handle(command).status == BusinessResult.Status.APPLIED) {
-            interactionId?.let(engine::onFollowUpExpired)
-        }
-    }
+    fun dismissNavigationCandidates(displayed: NavigationSnapshot) =
+        dialogueManager.dismissCandidates(displayed)
 
-    /** UI and voice selection converge on NavigationSession.claimSelection; first claimant wins. */
-    fun selectNavigationCandidate(candidate: NavigationExecutor.NavigationCandidate) {
-        if (!::engine.isInitialized) return
-        dialogueManager.selectionCommand(candidate)?.let(business::handle)
-    }
+    fun selectNavigationCandidate(displayed: NavigationSnapshot, candidate: NavigationExecutor.NavigationCandidate) =
+        dialogueManager.selectCandidate(displayed, candidate)
 
     init {
         reporting.registerDefaults()
@@ -344,7 +321,7 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
     fun onBackground() {
         if (!::recordingCoordinator.isInitialized || !::engine.isInitialized) return
         vehicleContext.stopRefresh()
-        dialogueManager.abortPendingTask()
+        dialogueManager.onBackground()
         recordingCoordinator.onBackground()
         Log.i(TAG, "App 进入后台：共享麦克风已停止，IVW 会话已暂停")
     }
@@ -357,7 +334,7 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
     fun clearPermissionHint() = onAudioPermissionGranted()
 
     private fun handleDialogueState(snapshot: DialogueSnapshot) {
-        dialogueManager.onInteractionChanged(snapshot.interactionId.takeUnless { snapshot.state == DialogueState.DORMANT })
+        dialogueManager.onInteractionChanged(snapshot.interactionId)
         val state = dialogueToUiPhase(snapshot.state)
         _uiState.update { it.copy(sessionState = state) }
         recordingCoordinator.onDialogueState(snapshot)
@@ -419,7 +396,7 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
         recordingCoordinator.onDialogueState(engine.conversation.snapshot.value)
         engine.weakNetwork = _uiState.value.weakNetwork // 弱网开关跨引擎保持（Task 20）
         persistMode(mode) // Task 58：模式持久化，重启后保持
-        dialogueManager.dismissSelection()
+        dialogueManager.onModeChanged()
         _uiState.update { it.copy(mode = mode, speechFrontendUnavailable = recorder.frontendUnavailableReason != null,
             capabilities = CapabilityEvaluator.evaluate(healthRegistry.snapshot.value, mode == DemoMode.DEMO_FULL,auxiliaryBridgeAvailable,localBridgeAvailable,cloudRouteEnabled,capturePathUnavailable,openMicDeviceValidated)) }
     }
@@ -500,12 +477,11 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
             override fun startRealtimeChat() = engine.startRealtimeChat()
             override fun finishRealtimeChat() = engine.finishRealtimeChat()
             override fun onInteractionExpired(interactionId: String) {
-                if (engine.conversation.snapshot.value.interactionId != interactionId) return
-                dialogueManager.abortPendingTask()
+                dialogueManager.onInteractionExpired(interactionId)
                 engine.onInteractionExpired(interactionId)
             }
             override fun resetDialogue() {
-                dialogueManager.abortPendingTask()
+                dialogueManager.onDialogueReset()
                 engine.resetDialogue()
             }
         },
@@ -543,11 +519,10 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
             sink = DecisionSink { addDecision(it) },
             player = ttsPlayer ?: AudioPlayer.unavailable,
             vehicle = vehicleState,
-            bindUiBusiness = { business = it },
             vehicleContext = vehicleContext,
             // 导航执行（spec §4.2）：applicationContext + NEW_TASK 拉起高德 App；
             // 未安装/无处理 Activity 时 runCatching 吞掉异常返回 false（记 skipped）
-            navigation = dialogueManager.navigationExecutor,
+            dialogueManager = dialogueManager,
             scope = CoroutineScope(SupervisorJob() + Dispatchers.Default),
             onVehicleApplied = { _uiState.update { it.copy(vehicle = VehicleUiState.from(vehicleState)) } },
             onLocalRecognized = { text -> _uiState.update { it.copy(lastRecognizedText = text) } },
@@ -557,38 +532,20 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
             onConversationMode = ::setChatMode,
             onDialogueState = ::handleDialogueState,
             onTextInputError = { error -> _uiState.update { it.copy(textInputError = error) } },
-            onTravelGuideStarted = { turnId ->
-                _uiState.update { it.copy(travelGuide = TravelGuideUiState(
-                    turnId = turnId, visible = true, generating = true,
-                )) }
-            },
-            onTravelDocument = { turnId, operation, text ->
-                _uiState.update { state ->
-                    val guide = state.travelGuide
-                    if (guide.turnId != turnId) state else state.copy(travelGuide = when (operation) {
-                        "delta" -> guide.copy(markdown = (guide.markdown + text).take(24_000))
-                        "complete" -> guide.copy(generating = false)
-                        "error" -> guide.copy(generating = false, error = text)
-                        "interrupted" -> guide.copy(generating = false, visible = false)
-                        else -> guide
-                    })
-                }
-            },
+            onGuideChanged = { guide -> _uiState.update { it.copy(travelGuide = guide) } },
+            bindGuideDismiss = { dismissGuide = it },
             // 只在身份有效的真实播放期打开普通话术 VAD；迟到回调不会改变录音状态。
             onPlaybackStage = { stage ->
                 openPlaybackSpeaking = stage == PlaybackStage.STARTED
                 recordingCoordinator.onPlaybackStage(stage)
             },
             renderSink = recorder,
-            bindNavigationAdoptionSender = dialogueManager::bindNavigationContextSender,
-            onNavigationTransportReset = dialogueManager::abortPendingTask,
         )
         return engine
     }
 
-    fun dismissTravelGuide() {
-        if (!::engine.isInitialized) return
-        _uiState.update { it.copy(travelGuide = it.travelGuide.copy(visible = false)) }
+    fun dismissTravelGuide(turn: String) {
+        dismissGuide(turn)
     }
 
     /** 恢复在线/离线选择；旧版本保存的 DEMO_DEV 自动迁移为当前构建的在线环境。 */

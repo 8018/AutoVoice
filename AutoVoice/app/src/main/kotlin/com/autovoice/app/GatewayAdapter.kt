@@ -1,5 +1,8 @@
 package com.autovoice.app
 
+import com.autovoice.business.TravelGuideSession
+import com.autovoice.business.TravelGuideSnapshot
+
 import android.util.Log
 import com.autovoice.app.health.CloudConnectionDiagnostic
 import com.autovoice.app.health.CloudConnectionOutcome
@@ -60,6 +63,7 @@ internal class GatewayCloudRunner(
     private val recognitionGate: RecognitionGate,
     private val asrModule: AsrModule,
     private val nluModule: NluModule,
+    onGuideChanged: (TravelGuideSnapshot) -> Unit = {},
 ) : CloudRunner, CloudTextNluEngine, RealtimeChatRunner, StreamingCloudRunner {
     private val connectLock = Mutex()
     private val diagnosticLock = Any()
@@ -105,25 +109,27 @@ internal class GatewayCloudRunner(
         { text, final, turnId -> handleReplyText(text, final, turnId) },
     )
     private val speechRegistrations = listOf(cloudAsr.register(), cloudNlu.register())
-    private val travelInterceptor = TravelDocumentInterceptor()
+    val travelGuide = TravelGuideSession(
+        startStream = protocol::travelStart,
+        cancelStream = { protocol.cancelTurn(it, "new_admitted_turn") },
+        publish = onGuideChanged,
+    )
     private val travelRegistration = bridge.register(setOf("document_stream"), object : MessageListener {
         override fun onMessage(message: GatewayMessage) {
             val payload = message.payload
             val turnId = payload.get("utteranceId")?.takeIf { it.isJsonPrimitive }?.asString ?: return
             val segmentId = payload.get("segmentId")?.takeIf { it.isJsonPrimitive }?.asString ?: return
-            if (segmentId != bridge.segmentForTurn(turnId)) return
             if (payload.get("format")?.asString != "text/markdown") return
             val operation = payload.get("operation")?.asString ?: return
             val text = payload.get("text")?.takeIf { it.isJsonPrimitive }?.asString ?: ""
-            if (!travelInterceptor.accept(turnId, segmentId, operation, text)) return
-            onTravelDocument(turnId, operation, text)
+            travelGuide.frame(turnId, segmentId, operation, text)
         }
     })
     init {
         asrModule.bindCloud(cloudAsr, cloudAsr::release, cloudAsr::close)
         nluModule.bindCloud(cloudNlu)
         nluModule.bindCloudText(CloudTextNluEngine { turnId, text ->
-            retireTravelIfDifferent(turnId)
+            travelGuide.confirmTurn(turnId)
             textChannel.run(turnId, text)
         })
     }
@@ -178,6 +184,7 @@ internal class GatewayCloudRunner(
             }
         }
         readyReceived = false
+        travelGuide.transportLost()
         realtimeChatChannel.onTransportLost()
         onCloudUnavailable()
     }
@@ -202,19 +209,7 @@ internal class GatewayCloudRunner(
     @Volatile
     var onReplyText: (String, String) -> Unit = { _, _ -> }
 
-    @Volatile var onTravelDocument: (String, String, String) -> Unit = { _, _, _ -> }
-    fun startTravelGuide(turnId: String) {
-        val segmentId = bridge.segmentForTurn(turnId) ?: return
-        travelInterceptor.admit(turnId, segmentId)
-        protocol.travelStart(segmentId, turnId)
-    }
-
-    /** Called after DM admits a different recognized turn, including a local-only command. */
-    fun retireTravelIfDifferent(newTurnId: String) {
-        val (previous, segmentId) = travelInterceptor.retireIfDifferent(newTurnId) ?: return
-        runCatching { protocol.cancelTurn(segmentId, "new_admitted_turn") }
-        onTravelDocument(previous, "interrupted", "")
-    }
+    fun startTravelGuide(turnId: String) = travelGuide.admit(turnId, bridge.segmentForTurn(turnId))
 
     @Volatile
     var onRealtimeReply: (RealtimePlaybackToken, StreamingAudioReply) -> Unit = { _, _ -> }
@@ -268,11 +263,7 @@ internal class GatewayCloudRunner(
     @Volatile
     var onReadySessionId: (String) -> Unit = {}
 
-    /**
-     * D15b:服务端明确的恢复结果与候选有效性。
-     * sessionState: new / resumed / reset(缺省视为 new,兼容旧服务端)。
-     * 客户端**只在 reset 或候选无效时**清理待选列表——正常恢复保留列表。
-     */
+    /** Server-reported recovery state and candidate validity from the ready frame. */
     var onSessionRecovery: (state: String, candidatesValid: Boolean) -> Unit = { _, _ -> }
 
     @Volatile
@@ -284,7 +275,7 @@ internal class GatewayCloudRunner(
     /** 释放：断开网关连接（幂等）；引擎 close() 时调用（Task 21 模式切换）。 */
     fun close() {
         if (!closed.compareAndSet(false,true)) return
-        travelInterceptor.clear()
+        travelGuide.close()
         connectionObserver.cancel()
         speechRegistrations.forEach { it.unregister() }
         travelRegistration.unregister()
