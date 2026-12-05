@@ -19,6 +19,7 @@ include(
     ":gateway-client",
     ":message-dispatch",
     ":business-core",
+    ":dm",
     ":voice-business",
     ":tts",
     ":audio-frontend",
