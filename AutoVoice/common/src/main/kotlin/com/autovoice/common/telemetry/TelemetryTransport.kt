@@ -1,4 +1,4 @@
-package com.autovoice.app.telemetry
+package com.autovoice.common.telemetry
 
 import okhttp3.MediaType.Companion.toMediaType
 import okhttp3.MultipartBody
@@ -14,7 +14,12 @@ import retrofit2.http.POST
 import retrofit2.http.Part
 
 /** Only the telemetry HTTP contract lives here; Gateway WebSocket traffic is separate. */
-internal interface TelemetryTransport {
+interface TelemetryTransport {
+    companion object {
+        fun create(okHttp: OkHttpClient, baseUrl: String): TelemetryTransport =
+            RetrofitTelemetryTransport(okHttp, baseUrl)
+    }
+
     suspend fun postRound(round: TelemetryRoundPayload): Int
     suspend fun postEvents(batch: TelemetryEventBatch): Int
     suspend fun postAudio(utteranceId: String, deviceId: String?, pcm: ByteArray): Int
@@ -37,7 +42,7 @@ private interface TelemetryApi {
 }
 
 /** Retrofit owns REST declarations and JSON conversion; OkHttp owns transport policy. */
-internal class RetrofitTelemetryTransport(okHttp: OkHttpClient, baseUrl: String) : TelemetryTransport {
+private class RetrofitTelemetryTransport(okHttp: OkHttpClient, baseUrl: String) : TelemetryTransport {
     private val api = Retrofit.Builder()
         .baseUrl(baseUrl.trimEnd('/') + "/")
         .client(okHttp)

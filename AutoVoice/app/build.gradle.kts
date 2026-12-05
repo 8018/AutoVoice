@@ -114,8 +114,7 @@ tasks.matching { it.name == "packageOpenRelease" || it.name == "packageOpenRelea
 dependencies {
     implementation(project(":voice-core"))
     implementation(project(":engine"))
-    implementation(project(":gateway-client"))
-    implementation(project(":message-dispatch"))
+    implementation(project(":common"))
     implementation(project(":dm"))
     implementation(project(":business"))
     implementation(project(":tts"))
@@ -129,8 +128,6 @@ dependencies {
     implementation(libs.coroutines.core)
     // 装配 GatewayClient 需要 okhttp 类型；网关 decision 事件解析需要 gson（Task 20）
     implementation(libs.okhttp)
-    implementation(libs.retrofit)
-    implementation(libs.retrofit.gson)
     implementation(libs.gson)
     implementation("io.noties.markwon:core:4.6.2")
 

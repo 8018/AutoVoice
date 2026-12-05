@@ -1,5 +1,7 @@
 package com.autovoice.app
 
+import com.autovoice.common.GatewayBridge
+import com.autovoice.common.GatewayProtocolSender
 import com.autovoice.gatewayclient.GatewayException
 import com.autovoice.voicecore.AudioReply
 import java.util.UUID

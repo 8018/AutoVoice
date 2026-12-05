@@ -1,116 +1,103 @@
 package com.autovoice.voiceengine.cloud
 
-import com.autovoice.gatewayclient.GatewayPayloadParser
-import com.autovoice.messaging.ListenerRegistration
-import com.autovoice.messaging.MessageDispatcher
-import com.autovoice.messaging.MessageListener
+import com.autovoice.common.api.SpeechAsrListener
+import com.autovoice.common.api.SpeechCommunication
+import com.autovoice.common.api.SpeechNluListener
+import com.autovoice.common.api.SpeechSubscription
 import com.autovoice.voicecore.AsrResult
 import com.autovoice.voicecore.AsrSink
 import com.autovoice.voicecore.DecisionEntry
-import com.autovoice.voicecore.GatewayMessage
+import com.autovoice.voicecore.Reply
 import com.autovoice.voicecore.TextReply
 import com.autovoice.voiceengine.arbiter.DecisionSink
-import com.google.gson.JsonObject
-import kotlinx.coroutines.CompletableDeferred
 import kotlinx.coroutines.channels.Channel
 import kotlinx.coroutines.runBlocking
 import org.junit.jupiter.api.Assertions.assertEquals
 import org.junit.jupiter.api.Assertions.assertNull
+import org.junit.jupiter.api.Assertions.assertSame
 import org.junit.jupiter.api.Assertions.assertTrue
 import org.junit.jupiter.api.Test
 
 class CloudSpeechEnginesTest {
     @Test
-    fun `ASR publishes established and partial independently of NLU`() {
-        val bridge = FakeBridge()
-        val transcript = mutableListOf<AsrResult>()
-        var established = 0
-        val asr = CloudAsrEngine(bridge, { _, _, _ -> }, {}).also { it.register() }
-        asr.recognize("turn-1", byteArrayOf(1), object : AsrSink {
-            override fun onTurnEstablished() { established++ }
-            override fun onTranscript(result: AsrResult) { transcript += result }
-        })
-        bridge.send("asr_turn_started")
-        bridge.send("asr_partial", "text" to "导航去机场", "isFinal" to false)
-        assertEquals(1, established)
-        assertEquals(listOf(AsrResult("导航去机场", false)), transcript)
-
-        asr.release("turn-1")
-        bridge.send("asr_partial", "text" to "完整文字", "isFinal" to true)
-        assertEquals(1, transcript.size)
-        asr.close()
+    fun `ASR routes turn callbacks and realtime chat without uploading`() {
+        val communication = FakeCommunication()
+        val fallback = mutableListOf<Triple<String, Boolean, String>>()
+        val fallbackStarts = mutableListOf<String>()
+        val engine = CloudAsrEngine(communication, { text, final, id ->
+            fallback += Triple(text, final, id)
+        }, fallbackStarts::add)
+        val registration = engine.register()
+        val transcripts = mutableListOf<AsrResult>()
+        var starts = 0
+        assertNull(engine.recognize("turn", byteArrayOf(1), object : AsrSink {
+            override fun onTurnEstablished() { starts++ }
+            override fun onTranscript(result: AsrResult) { transcripts += result }
+        }))
+        val listener = requireNotNull(communication.asr)
+        listener.onTurnEstablished("turn")
+        listener.onTranscript("导航", false, "turn")
+        listener.onTranscript("chat", true, "")
+        engine.release("turn")
+        listener.onTurnEstablished("turn")
+        listener.onTranscript("机场", true, "turn")
+        assertEquals(1, starts)
+        assertEquals(listOf(AsrResult("导航", false)), transcripts)
+        assertEquals(listOf("turn"), fallbackStarts)
+        assertEquals(listOf(Triple("chat", true, ""), Triple("机场", true, "turn")), fallback)
+        assertTrue(communication.uploads.isEmpty())
+        registration.unregister()
+        assertNull(communication.asr)
+        engine.close()
     }
 
     @Test
-    fun `NLU routes decision pending text and final reply without starting another upload`() = runBlocking {
-        val bridge = FakeBridge()
+    fun `NLU sends audio once and routes semantic events`() = runBlocking {
+        val communication = FakeCommunication()
         val decisions = mutableListOf<DecisionEntry>()
-        val partials = mutableListOf<String>()
+        val partials = mutableListOf<Triple<String, Boolean, String>>()
+        val pendingTurns = mutableListOf<String>()
         val pending = Channel<Unit>(Channel.BUFFERED)
-        var pendingCount = 0
-        var uploads = 0
-        val nlu = CloudNluEngine(
-            bridge = bridge,
-            parser = GatewayPayloadParser(),
-            sink = DecisionSink(decisions::add),
-            pendingSignals = pending,
-            onPendingReceived = { pendingCount++ },
-            onReplyText = { text, _, _ -> partials += text },
-            request = { _, _ -> uploads++; TextReply("reply") },
-        ).also { it.register() }
+        val engine = CloudNluEngine(communication, DecisionSink(decisions::add), pending,
+            pendingTurns::add, { text, final, id -> partials += Triple(text, final, id) })
+        val registration = engine.register()
+        val segment = byteArrayOf(1, 2)
+        assertSame(communication.reply, engine.understand("turn", segment, null))
+        assertEquals(listOf("turn" to segment), communication.uploads)
 
-        assertEquals("reply", (nlu.understand("turn-1", byteArrayOf(1), null) as TextReply).text)
-        assertEquals(1, uploads)
-        bridge.send("decision", "arbiter" to "cloud", "route" to "llm", "reason" to "model")
-        bridge.send("pending")
-        bridge.send("reply_partial", "text" to "你好", "isFinal" to false)
-        bridge.send("reply", "kind" to "text", "text" to "完成")
-        assertEquals(1, decisions.size)
-        assertEquals(1, pendingCount)
+        val decision = DecisionEntry("cloud", "llm", "model", "turn", 100)
+        val listener = requireNotNull(communication.nlu)
+        listener.onDecision(decision)
+        listener.onPending("turn")
+        listener.onReplyText("你好", false, "turn")
+        listener.onReplyText("chat", true, "")
+        assertEquals(listOf(decision), decisions)
+        assertEquals(listOf("turn"), pendingTurns)
         assertTrue(pending.tryReceive().isSuccess)
-        assertEquals(listOf("你好"), partials)
-        assertEquals("完成", (bridge.reply.await() as TextReply).text)
-        bridge.send("error", "code" to "CLOUD_FAILED")
-        assertEquals(1, bridge.errors)
+        assertEquals(listOf(Triple("你好", false, "turn"), Triple("chat", true, "")), partials)
+        registration.unregister()
+        assertNull(communication.nlu)
     }
 
-    @Test
-    fun `unassociated ASR is ignored while chat ASR goes to dedicated sink`() {
-        val bridge = FakeBridge().apply { associated = false }
-        val chat = mutableListOf<String>()
-        val asr = CloudAsrEngine(bridge, { text, _, _ -> chat += text }, {}).also { it.register() }
-        bridge.send("asr_partial", "text" to "ignored")
-        assertTrue(chat.isEmpty())
-        bridge.send("asr_partial", "text" to "chat speech", "chat" to true)
-        assertEquals(listOf("chat speech"), chat)
-        assertNull(bridge.replySlot(JsonObject()))
-        asr.close()
-    }
+    private class FakeCommunication : SpeechCommunication {
+        var asr: SpeechAsrListener? = null
+        var nlu: SpeechNluListener? = null
+        val uploads = mutableListOf<Pair<String, ByteArray>>()
+        val reply = TextReply("reply")
 
-    private class FakeBridge : CloudSpeechBridge {
-        private val dispatcher = MessageDispatcher()
-        val reply = CompletableDeferred<com.autovoice.voicecore.Reply>()
-        var associated = true
-        var errors = 0
+        override fun subscribeAsr(listener: SpeechAsrListener): SpeechSubscription {
+            asr = listener
+            return SpeechSubscription { asr = null }
+        }
 
-        override fun register(types: Set<String>, listener: MessageListener): ListenerRegistration =
-            dispatcher.register(types, listener)
+        override fun subscribeNlu(listener: SpeechNluListener): SpeechSubscription {
+            nlu = listener
+            return SpeechSubscription { nlu = null }
+        }
 
-        override fun replySlot(payload: JsonObject): CloudReplySlot? =
-            if (associated) CloudReplySlot("turn-1", reply) else null
-
-        override fun handleSpeechError(message: GatewayMessage) { errors++ }
-
-        fun send(type: String, vararg fields: Pair<String, Any>) {
-            val payload = JsonObject()
-            fields.forEach { (name, value) ->
-                when (value) {
-                    is Boolean -> payload.addProperty(name, value)
-                    is Number -> payload.addProperty(name, value)
-                    else -> payload.addProperty(name, value.toString())
-                }
-            }
-            dispatcher.dispatch(GatewayMessage(type, payload))
+        override suspend fun requestAudio(segment: ByteArray, turnId: String): Reply {
+            uploads += turnId to segment
+            return reply
         }
     }
 }

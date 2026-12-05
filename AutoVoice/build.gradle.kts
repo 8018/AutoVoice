@@ -136,3 +136,24 @@ tasks.register("verifyBusinessBoundary") {
         check(":dm" !in dependenciesOf(":business")) { "Business cannot depend on DM implementation" }
     }
 }
+
+tasks.register("verifyCommunicationBoundary") {
+    group = "verification"
+    doLast {
+        fun dependencies(module: String) =
+            project(module).configurations.getByName("compileClasspath").incoming.resolutionResult.allComponents
+        val engine = dependencies(":engine")
+        val commonModules = engine.mapNotNull { (it.id as? ProjectComponentIdentifier)?.projectPath }
+            .filter { it == ":common" || it.startsWith(":common:") }
+        check(commonModules.toSet() == setOf(":common:api")) { "Engine communication dependencies: $commonModules" }
+        check(engine.none { it.moduleVersion?.group in setOf("com.squareup.okhttp3", "com.squareup.retrofit2") }) {
+            "Engine cannot depend on HTTP or WebSocket implementations"
+        }
+        for (module in listOf(":common", ":common:api")) {
+            val projects = dependencies(module).mapNotNull { (it.id as? ProjectComponentIdentifier)?.projectPath }
+            check(projects.all { it in setOf(":voice-core", ":common", ":common:api") }) {
+                "Unexpected application dependency in $module: $projects"
+            }
+        }
+    }
+}

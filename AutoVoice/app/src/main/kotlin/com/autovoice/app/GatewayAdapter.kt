@@ -1,43 +1,43 @@
 package com.autovoice.app
-import com.autovoice.voiceengine.cloud.CloudAsrEngine
-import com.autovoice.voiceengine.cloud.CloudNluEngine
-import com.autovoice.voiceengine.RecognitionGate
-import com.autovoice.voiceengine.AsrModule
-import com.autovoice.voiceengine.NluModule
-import com.autovoice.voiceengine.CloudTextNluEngine
-import com.autovoice.voicebusiness.navigation.NavigationTaskContextRef
 
 import android.util.Log
+import com.autovoice.app.health.CloudConnectionDiagnostic
+import com.autovoice.app.health.CloudConnectionOutcome
 import com.autovoice.app.telemetry.TelemetryStages
-import com.autovoice.gatewayclient.GatewayClient
-import com.autovoice.gatewayclient.GatewayConnectionState
+import com.autovoice.common.GatewayBridge
+import com.autovoice.common.GatewayProtocolSender
+import com.autovoice.common.GatewaySpeechCommunication
 import com.autovoice.gatewayclient.GatewayClientFactory
 import com.autovoice.gatewayclient.GatewayConnectionPolicy
+import com.autovoice.gatewayclient.GatewayConnectionState
 import com.autovoice.gatewayclient.GatewayException
-import com.autovoice.gatewayclient.GatewayPayloadParser
 import com.autovoice.messaging.MessageListener
-import com.autovoice.voicecore.GatewayMessage
-import com.autovoice.voicecore.AudioReply
+import com.autovoice.tts.RealtimePlaybackToken
+import com.autovoice.voicebusiness.navigation.NavigationTaskContextRef
 import com.autovoice.voicecore.AsrResult
 import com.autovoice.voicecore.AsrSink
+import com.autovoice.voicecore.AudioReply
 import com.autovoice.voicecore.CloudConfig
+import com.autovoice.voicecore.GatewayMessage
 import com.autovoice.voicecore.Reply
 import com.autovoice.voicecore.StreamingAudioReply
-import com.autovoice.tts.RealtimePlaybackToken
-import com.autovoice.voiceengine.arbiter.DecisionSink
 import com.autovoice.voicecore.session.CloudRunner
+import com.autovoice.voiceengine.AsrModule
+import com.autovoice.voiceengine.CloudTextNluEngine
+import com.autovoice.voiceengine.NluModule
+import com.autovoice.voiceengine.RecognitionGate
+import com.autovoice.voiceengine.arbiter.DecisionSink
+import com.autovoice.voiceengine.cloud.CloudAsrEngine
+import com.autovoice.voiceengine.cloud.CloudNluEngine
 import java.util.concurrent.ConcurrentHashMap
+import java.util.concurrent.atomic.AtomicBoolean
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.channels.Channel
 import kotlinx.coroutines.channels.SendChannel
 import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.launch
-import kotlinx.coroutines.withTimeoutOrNull
 import kotlinx.coroutines.sync.Mutex
 import kotlinx.coroutines.sync.withLock
-import com.autovoice.app.health.CloudConnectionDiagnostic
-import com.autovoice.app.health.CloudConnectionOutcome
-import java.util.concurrent.atomic.AtomicBoolean
 
 /**
  * VoiceEngine's cloud speech route backed by a shared gateway transport. It owns the cloud
@@ -88,20 +88,20 @@ internal class GatewayCloudRunner(
         { onRealtimeSpeechStarted() },
         { realtimeChatChannel.onStreamFailed() },
     )
-    /** Voice-owned ASR/NLU modules subscribe to the gateway's typed message dispatcher. */
+    private val communication = GatewaySpeechCommunication(bridge) { segment, turnId ->
+        businessSpeech.run(segment, turnId)
+    }
     private val cloudAsr = CloudAsrEngine(
-        bridge,
+        communication,
         { text, final, turnId -> onAsrResult(text, final, turnId) },
         { turnId -> onAsrTurnEstablished(turnId) },
     )
     private val cloudNlu = CloudNluEngine(
-        bridge,
-        GatewayPayloadParser(),
+        communication,
         sink,
         pendingSignals,
         { turnId -> onPendingReceived(turnId) },
         { text, final, turnId -> handleReplyText(text, final, turnId) },
-        { segment, turnId -> businessSpeech.run(segment, turnId) },
     )
     private val speechRegistrations = listOf(cloudAsr.register(), cloudNlu.register())
     private val travelInterceptor = TravelDocumentInterceptor()

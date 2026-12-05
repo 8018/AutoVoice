@@ -5,8 +5,7 @@ plugins {
 kotlin { jvmToolchain(21) }
 
 dependencies {
-    implementation(project(":voice-core"))
-    implementation(libs.gson)
+    api(project(":voice-core"))
     testImplementation(libs.junit)
 }
 

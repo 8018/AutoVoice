@@ -7,8 +7,10 @@ kotlin {
 }
 
 dependencies {
-    implementation(project(":voice-core"))
+    api(project(":common:api"))
     implementation(libs.okhttp)
+    implementation(libs.retrofit)
+    implementation(libs.retrofit.gson)
     implementation(libs.coroutines.core)
     implementation(libs.gson)
     testImplementation(libs.mockwebserver)

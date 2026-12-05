@@ -1,10 +1,13 @@
 package com.autovoice.app
-import com.autovoice.voicebusiness.navigation.NavigationTaskContextRef
 
 import android.util.Log
+import com.autovoice.common.GatewayBridge
+import com.autovoice.common.GatewayProtocolSender
+import com.autovoice.common.GatewayRemoteException
 import com.autovoice.gatewayclient.GatewayClient
 import com.autovoice.gatewayclient.GatewayConnectionState
 import com.autovoice.gatewayclient.GatewayException
+import com.autovoice.voicebusiness.navigation.NavigationTaskContextRef
 import com.autovoice.voicecore.Reply
 import com.autovoice.voicecore.session.CloudRequestFailedException
 import com.autovoice.voicecore.session.CloudRunner
@@ -137,7 +140,7 @@ internal class GatewayBusinessSpeechChannel(
             protocol.audioStart(
                 sessionId(), upload.segmentId, upload.utteranceId,
                 coordinates?.first, coordinates?.second,
-                navigationContext = upload.navigationContext,
+                navigationContext = upload.navigationContext?.toGatewayContext(),
             )
             upload.audioStarted.set(true)
             sendCommitIfReady(upload)
@@ -201,7 +204,7 @@ internal class GatewayBusinessSpeechChannel(
             val coordinates = location()
             protocol.audioStart(
                 sessionId(), segmentId, utteranceId.takeIf { it.isNotBlank() },
-                coordinates?.first, coordinates?.second, 0, navigationContext = context,
+                coordinates?.first, coordinates?.second, 0, navigationContext = context?.toGatewayContext(),
             )
             var offset = 0
             while (offset < segment.size) {

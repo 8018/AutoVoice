@@ -1,6 +1,8 @@
 package com.autovoice.app
 
 import android.util.Log
+import com.autovoice.common.GatewayBridge
+import com.autovoice.common.GatewayProtocolSender
 import com.autovoice.gatewayclient.GatewayClient
 import com.autovoice.gatewayclient.GatewayConnectionState
 import com.autovoice.tts.RealtimePlaybackToken

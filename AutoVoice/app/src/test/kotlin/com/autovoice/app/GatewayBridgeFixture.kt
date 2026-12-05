@@ -1,18 +1,18 @@
 package com.autovoice.app
-import com.autovoice.voiceengine.cloud.CloudAsrEngine
-import com.autovoice.voiceengine.cloud.CloudNluEngine
 
+import com.autovoice.common.GatewayBridge
+import com.autovoice.common.GatewaySpeechCommunication
 import com.autovoice.gatewayclient.GatewayClient
-import com.autovoice.gatewayclient.GatewayPayloadParser
 import com.autovoice.voicecore.StreamingAudioReply
 import com.autovoice.voiceengine.arbiter.DecisionSink
+import com.autovoice.voiceengine.cloud.CloudAsrEngine
+import com.autovoice.voiceengine.cloud.CloudNluEngine
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.channels.Channel
 import kotlinx.coroutines.channels.SendChannel
 
 /** Test composition mirrors VoiceEngineFactory without making GatewayBridge own ASR/NLU. */
-@Suppress("FunctionName")
-internal fun GatewayBridge(
+internal fun speechBridgeFixture(
     client: GatewayClient,
     sink: DecisionSink,
     scope: CoroutineScope,
@@ -26,9 +26,10 @@ internal fun GatewayBridge(
     onChatFailure: () -> Unit = {},
 ): GatewayBridge {
     val bridge = GatewayBridge(client, scope, onChatReply, onChatSpeechStarted, onChatFailure)
-    CloudAsrEngine(bridge, onAsrResult, onAsrTurnEstablished).register()
+    val communication = GatewaySpeechCommunication(bridge) { _, _ -> error("No audio request in bridge fixture") }
+    CloudAsrEngine(communication, onAsrResult, onAsrTurnEstablished).register()
     CloudNluEngine(
-        bridge, GatewayPayloadParser(), sink, pendingSignals, onPendingReceived, onReplyText,
+        communication, sink, pendingSignals, onPendingReceived, onReplyText,
     ).register()
     return bridge
 }

@@ -1,5 +1,8 @@
 package com.autovoice.app
 
+import com.autovoice.common.GatewayBridge
+import com.autovoice.common.GatewayProtocolSender
+import com.autovoice.common.GatewayRemoteException
 import com.autovoice.gatewayclient.GatewayClient
 import com.autovoice.gatewayclient.GatewayConnectionState
 import com.autovoice.gatewayclient.GatewayException

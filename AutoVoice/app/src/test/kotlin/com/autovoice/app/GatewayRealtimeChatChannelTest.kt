@@ -1,5 +1,6 @@
 package com.autovoice.app
 
+import com.autovoice.common.GatewayProtocolSender
 import com.autovoice.gatewayclient.GatewayClient
 import com.autovoice.tts.RealtimePlaybackToken
 import com.autovoice.voiceengine.arbiter.DecisionSink
@@ -23,7 +24,7 @@ class GatewayRealtimeChatChannelTest {
         val http = OkHttpClient()
         val client = GatewayClient("ws://localhost:1/ws", http, Gson())
         val scope = CoroutineScope(SupervisorJob() + Dispatchers.Default)
-        val bridge = GatewayBridge(client, DecisionSink {}, scope)
+        val bridge = speechBridgeFixture(client, DecisionSink {}, scope)
         val entered = CompletableDeferred<Unit>()
         val release = CompletableDeferred<Unit>()
         val chat = GatewayRealtimeChatChannel(

@@ -1,14 +1,16 @@
 package com.autovoice.app
 
+import com.autovoice.common.GatewayBridge
+import com.autovoice.common.GatewayProtocolSender
+import com.autovoice.common.GatewaySpeechCommunication
 import com.autovoice.gatewayclient.GatewayClient
-import com.autovoice.gatewayclient.GatewayPayloadParser
 import com.autovoice.voicecore.TextReply
 import com.autovoice.voiceengine.arbiter.DecisionSink
 import com.autovoice.voiceengine.cloud.CloudNluEngine
 import com.google.gson.Gson
 import com.google.gson.JsonObject
-import java.util.concurrent.CountDownLatch
 import java.util.concurrent.CopyOnWriteArrayList
+import java.util.concurrent.CountDownLatch
 import java.util.concurrent.TimeUnit
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
@@ -60,7 +62,8 @@ class GatewayBusinessTextChannelTest {
         val client = GatewayClient("ws://localhost:${server.port}/", http, gson)
         val scope = CoroutineScope(SupervisorJob() + Dispatchers.Default)
         val bridge = GatewayBridge(client, scope)
-        val nlu = CloudNluEngine(bridge, GatewayPayloadParser(), DecisionSink {}, Channel(Channel.BUFFERED),
+        val communication = GatewaySpeechCommunication(bridge) { _, _ -> error("Text request only") }
+        val nlu = CloudNluEngine(communication, DecisionSink {}, Channel(Channel.BUFFERED),
             {}, { _, _, _ -> })
         val registration = nlu.register()
         val channel = GatewayBusinessTextChannel(client, bridge, GatewayProtocolSender(client),

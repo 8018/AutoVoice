@@ -8,10 +8,8 @@ dependencies {
     api(project(":engine:api"))
     implementation(project(":voice-core"))
     implementation(project(":engine:local-command-rules"))
-    implementation(project(":gateway-client"))
-    implementation(project(":message-dispatch"))
+    implementation(project(":common:api"))
     implementation(libs.coroutines.core)
-    implementation(libs.gson)
     testImplementation(libs.junit)
 }
 
