@@ -1,5 +1,6 @@
 package com.autovoice.app
 
+import com.autovoice.business.vehicle.VehicleContextProvider
 import com.autovoice.business.vehicle.MockVehicleState
 import com.autovoice.business.TravelGuideSnapshot
 import android.content.Context

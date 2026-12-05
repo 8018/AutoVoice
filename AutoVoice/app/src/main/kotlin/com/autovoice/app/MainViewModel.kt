@@ -30,7 +30,6 @@ import com.autovoice.voicebusiness.navigation.NavigationExecutor
 import com.autovoice.voicebusiness.navigation.NavigationSnapshot
 import com.autovoice.voicecore.DecisionEntry
 import com.autovoice.voicecore.DemoConfig
-import com.autovoice.voicecore.Intent
 import com.autovoice.voicecore.health.*
 import com.autovoice.voiceengine.api.TextSubmission
 import com.autovoice.voiceengine.arbiter.DecisionSink
@@ -160,7 +159,7 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
     private val openMicDeviceValidated get() = ::speechChannel.isInitialized && speechChannel.capabilities.openMicDeviceValidated
     private val auxiliaryBridgeAvailable get() = ::speechChannel.isInitialized && speechChannel.capabilities.auxiliaryBridgeAvailable
 
-    /** 模拟车控执行器（Task 20 的 executor 经 [applyVehicleIntent] 路由到这里）。 */
+    /** 模拟车控执行器。 */
     val vehicleState = MockVehicleState()
 
     /** 音频播放出口（生产实现：MediaPlayer + wav 临时文件）。 */
@@ -434,11 +433,6 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
         Log.i(TAG, "仲裁 ${entry.arbiter} → ${entry.route}: ${entry.reason} [$time utt=${entry.utteranceId}]")
     }
 
-    /** 车控意图执行：apply 后把执行器状态快照进 UiState；返回播报文本（未知 → null）。 */
-    internal fun applyVehicleIntent(intent: Intent): String? =
-        vehicleState.apply(intent)?.also {
-            _uiState.update { s -> s.copy(vehicle = VehicleUiState.from(vehicleState)) }
-        }
 
     // ------------------------------------------------------------------ 内部
 

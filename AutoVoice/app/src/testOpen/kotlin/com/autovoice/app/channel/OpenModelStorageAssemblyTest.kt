@@ -2,8 +2,8 @@ package com.autovoice.app.channel
 
 import android.content.ContextWrapper
 import com.autovoice.business.vehicle.MockVehicleState
-import com.autovoice.app.VehicleContext
-import com.autovoice.app.VehicleContextProvider
+import com.autovoice.business.vehicle.VehicleContext
+import com.autovoice.business.vehicle.VehicleContextProvider
 import com.autovoice.app.VoiceEngineFactory
 import com.autovoice.app.health.CapabilityEvaluator
 import com.autovoice.tts.AudioPlayer

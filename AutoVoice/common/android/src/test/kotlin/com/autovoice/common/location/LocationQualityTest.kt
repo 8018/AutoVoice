@@ -1,4 +1,4 @@
-package com.autovoice.app
+package com.autovoice.common.location
 
 import org.junit.jupiter.api.Assertions.*
 import org.junit.jupiter.api.Test
