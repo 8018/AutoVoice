@@ -1,5 +1,8 @@
 package com.autovoice.app
 
+import com.autovoice.engine.channels.MicrophoneRouter
+import com.autovoice.voicebusiness.dialog.RecordingSession
+import com.autovoice.voicebusiness.dialog.microphoneRoute
 import com.autovoice.business.vehicle.MockVehicleState
 import com.autovoice.business.TravelGuideSnapshot
 import android.app.Application
@@ -127,20 +130,20 @@ data class UiState(
 }
 
 /**
- * 主 ViewModel 只装配 [RecordingCoordinator]、[VoiceEngine]、[MockVehicleState] 与 UI 状态。
- * 麦克风所有权、音频扇出及录音定时器均由 RecordingCoordinator 管理。
+ * 主 ViewModel 只装配 [MicrophoneRouter]、[VoiceEngine]、[MockVehicleState] 与 UI 状态。
+ * Engine 管理麦克风与音频分发，DM 管理会话及追问窗口。
  *
  * Task 50 按钮双路接线（按下录音，抬手双路送识别；VAD 保留用于云端路段切分）：
  *  - 按下 → [startRecording]：清段缓冲 → 启动录音 → [VoiceEngine.onListeningStart]
  *    （网络可用则恢复云端路由，否则挂起云端）；
- *  - 按住期间：[AudioRecorder] 产生 PCM/VAD，RecordingCoordinator 组装云端流与本地整段；
+ *  - 按住期间：[AudioRecorder] 产生 PCM/VAD，MicrophoneRouter 组装云端流与本地整段；
  *  - 抬手 → [stopRecording]：停止录音 → 先逐段 [VoiceEngine.onCloudSegment]（云端路），
  *    再把整段降噪 PCM 送 [VoiceEngine.onTurnSegment]（本地路，启动竞速）；
  *    整段 < 300ms（误触）丢弃不送识别，直接回 IDLE；
  *  - 录音中切模式 → [cancelRecording]：停录音、不送识别（引擎随后释放/重建）；
  *  - 会话状态 → [UiState.sessionState]；决策 sink → [MainViewModel.addDecision]；
  *  - 弱网开关 → engine.weakNetwork（云端人为延迟 3s，debug 构建）；
- *  - [onCleared] → RecordingCoordinator 统一释放录音与唤醒资源。
+ *  - [onCleared] → MicrophoneRouter 统一释放录音与唤醒资源。
  *
  * 所有 UI 状态一律走 [uiState] StateFlow，回调线程不触碰 Android 视图。
  */
@@ -177,7 +180,7 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
     private lateinit var wakeObserver: WakeWordPort
 
     /** 唯一麦克风使用权与音频流路由；不参与 ASR/NLU、仲裁或对话状态转换。 */
-    private lateinit var recordingCoordinator: RecordingCoordinator
+    private lateinit var microphoneRouter: MicrophoneRouter
 
     private var dismissGuide: (String) -> Unit = {}
     private val _uiState = MutableStateFlow(UiState(assemblyReady = false))
@@ -200,7 +203,7 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
                 true
             }.getOrDefault(false)
         },
-        applyChatMode = { enabled -> recordingCoordinator.setChatMode(enabled) },
+        applyChatMode = { enabled -> microphoneRouter.setChatMode(enabled) },
     )
 
     fun dismissNavigationCandidates(displayed: NavigationSnapshot) =
@@ -257,10 +260,10 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
                 captureEffectsFactory = speechChannel.capturePolicy.effectsFactory, audioSource = speechChannel.capturePolicy.audioSource,
                 captureReporter = reporting.reporter("capture"), aecReporter = reporting.reporter("aec"), auxVadReporter = reporting.reporter("vad.aux"))
             wakeObserver = WakeWordFactory.create(context = getApplication(), reporting = { reporting },
-                onWake = { keyword -> viewModelScope.launch { if (::recordingCoordinator.isInitialized) recordingCoordinator.deliverWake(keyword) } },
-                onError = { error -> viewModelScope.launch { if (::recordingCoordinator.isInitialized) recordingCoordinator.deliverWakeError(error) } })
+                onWake = { keyword -> viewModelScope.launch { if (::microphoneRouter.isInitialized) microphoneRouter.deliverWake(keyword) } },
+                onError = { error -> viewModelScope.launch { if (::microphoneRouter.isInitialized) microphoneRouter.deliverWakeError(error) } })
             engine = buildEngine(config)
-            recordingCoordinator = buildRecordingCoordinator()
+            microphoneRouter = buildMicrophoneRouter()
             _uiState.update { it.copy(assemblyReady = true,
                 capabilities = CapabilityEvaluator.evaluate(healthRegistry.snapshot.value,mode == DemoMode.DEMO_FULL,
                     auxiliaryBridgeAvailable,localBridgeAvailable,cloudRouteEnabled,capturePathUnavailable,openMicDeviceValidated)) }
@@ -276,12 +279,12 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
     // ------------------------------------------------------------------ 录音生命周期
 
     fun startRecording() {
-        if (!::recordingCoordinator.isInitialized || !_uiState.value.capabilities.canTriggerManual) return
+        if (!::microphoneRouter.isInitialized || !_uiState.value.capabilities.canTriggerManual) return
         vehicleContext.refresh()
-        recordingCoordinator.startManualTurn()
+        microphoneRouter.startManualTurn()
     }
 
-    fun stopRecording() { if (::recordingCoordinator.isInitialized) recordingCoordinator.stopTurn() }
+    fun stopRecording() { if (::microphoneRouter.isInitialized) microphoneRouter.stopTurn() }
 
     fun submitText(text: String): Boolean {
         if (!::engine.isInitialized) return false
@@ -301,34 +304,34 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
         return outcome == TextSubmission.ACCEPTED
     }
 
-    private fun cancelRecording() { if (::recordingCoordinator.isInitialized) recordingCoordinator.cancelTurn() }
+    private fun cancelRecording() { if (::microphoneRouter.isInitialized) microphoneRouter.cancelTurn() }
 
     /** Activity 回到前台时提前恢复 WebSocket 与共享麦克风。 */
     fun onForeground() {
-        if (!::recordingCoordinator.isInitialized || !::engine.isInitialized) return
+        if (!::microphoneRouter.isInitialized || !::engine.isInitialized) return
         vehicleContext.refresh()
         engine.onForeground()
-        recordingCoordinator.onForeground()
+        microphoneRouter.onForeground()
         Log.i(TAG, "App 回到前台：重建共享麦克风与 IVW 会话")
     }
 
     fun onAudioPermissionGranted() {
-        if (!::recordingCoordinator.isInitialized || !::engine.isInitialized) return
+        if (!::microphoneRouter.isInitialized || !::engine.isInitialized) return
         vehicleContext.refresh()
-        recordingCoordinator.onAudioPermissionGranted()
+        microphoneRouter.onAudioPermissionGranted()
     }
 
     fun onBackground() {
-        if (!::recordingCoordinator.isInitialized || !::engine.isInitialized) return
+        if (!::microphoneRouter.isInitialized || !::engine.isInitialized) return
         vehicleContext.stopRefresh()
         dialogueManager.onBackground()
-        recordingCoordinator.onBackground()
+        microphoneRouter.onBackground()
         Log.i(TAG, "App 进入后台：共享麦克风已停止，IVW 会话已暂停")
     }
 
     fun onPermissionDenied() {
         if (::recorder.isInitialized) recorder.reportPermissionDenied()
-        if (::recordingCoordinator.isInitialized) recordingCoordinator.onPermissionDenied()
+        if (::microphoneRouter.isInitialized) microphoneRouter.onPermissionDenied()
     }
 
     fun clearPermissionHint() = onAudioPermissionGranted()
@@ -337,7 +340,7 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
         dialogueManager.onInteractionChanged(snapshot.interactionId)
         val state = dialogueToUiPhase(snapshot.state)
         _uiState.update { it.copy(sessionState = state) }
-        recordingCoordinator.onDialogueState(snapshot)
+        microphoneRouter.applyRoute(snapshot.microphoneRoute())
     }
 
     private fun dialogueToUiPhase(state: DialogueState): VoiceUiPhase = when (state) {
@@ -369,12 +372,12 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
      * 重复点击当前模式为 no-op。
      */
     fun setMode(mode: DemoMode) {
-        if (_uiState.value.mode == mode || !::recordingCoordinator.isInitialized) return
+        if (_uiState.value.mode == mode || !::microphoneRouter.isInitialized) return
         val nextGeneration = healthRegistry.beginGeneration(speechChannel.id)
         reporting = ChannelComponentReporting(healthRegistry, speechChannel.id, nextGeneration)
         reporting.registerDefaults();speechChannel.attachReporting(reporting)
         val config = reporting.readConfig { loadConfig(mode) } ?: run {
-            cancelRecording();recordingCoordinator.onBackground();engine.close()
+            cancelRecording();microphoneRouter.onBackground();engine.close()
             _uiState.update { it.copy(assemblyReady = false) };return
         }
         cloudRouteEnabled = config.cloud.enabled
@@ -387,13 +390,13 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
         if (dialogueManager.isChatMode) setChatMode(false)
         else cancelRecording() // 录音中切模式：停录音不送识别（引擎随后释放/重建，幂等）
         engine.close();openPlaybackSpeaking = false
-        recordingCoordinator.reconfigureCapture {
+        microphoneRouter.reconfigureCapture {
             recorder.configureReporting(reporting.reporter("capture"), reporting.reporter("aec"), reporting.safeFrontendFactory(speechChannel.frontendFactory),
                 reporting.reporter("frontend", if (speechChannel.id == "iflytek") config.ecnr else "webrtc.apm"), reporting.reporter("vad"), reporting.reporter("vad.aux"))
             recorder.configureAudioProcessing(config.vad, config.ecnr, config.testAudio)
         }
         engine = buildEngine(config)
-        recordingCoordinator.onDialogueState(engine.conversation.snapshot.value)
+        microphoneRouter.applyRoute(engine.conversation.snapshot.value.microphoneRoute())
         engine.weakNetwork = _uiState.value.weakNetwork // 弱网开关跨引擎保持（Task 20）
         persistMode(mode) // Task 58：模式持久化，重启后保持
         dialogueManager.onModeChanged()
@@ -453,10 +456,10 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
         }.onFailure { Log.w(TAG, "本地整段落盘失败（静默）", it) }
     }
 
-    private fun buildRecordingCoordinator() = RecordingCoordinator(
+    private fun buildMicrophoneRouter() = MicrophoneRouter(
         capture = recorder,
         wakeWord = wakeObserver,
-        pipeline = object : RecordingPipeline {
+        pipeline = object : RecordingSession() {
             override val dialogueSnapshot: DialogueSnapshot get() = engine.conversation.snapshot.value
             override fun onWake(keyword: String) = engine.onWake(keyword)
             override fun onListeningStart(interruptPlayback: Boolean) =
@@ -537,7 +540,7 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
             // 只在身份有效的真实播放期打开普通话术 VAD；迟到回调不会改变录音状态。
             onPlaybackStage = { stage ->
                 openPlaybackSpeaking = stage == PlaybackStage.STARTED
-                recordingCoordinator.onPlaybackStage(stage)
+                microphoneRouter.setPlaybackSpeaking(stage == PlaybackStage.STARTED)
             },
             renderSink = recorder,
         )
@@ -586,7 +589,7 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
     override fun onCleared() {
         vehicleContext.stopRefresh()
         dialogueManager.close()
-        if (::recordingCoordinator.isInitialized) recordingCoordinator.close()
+        if (::microphoneRouter.isInitialized) microphoneRouter.close()
         else {
             if (::wakeObserver.isInitialized) wakeObserver.close()
             if (::recorder.isInitialized) recorder.close()

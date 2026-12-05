@@ -72,7 +72,7 @@ object AudioFormat {
  * —— 除麦克风采集外整条端云链路可验证，且无需 RECORD_AUDIO 权限。
  *
  * recorder 保持哑通道，只出 PCM 流 + VAD 事件流 + 抬手取段入口；
- * 麦克风使用权、段装配与双路送识别由 RecordingCoordinator 编排。
+ * 麦克风使用权、段装配与双路送识别由 MicrophoneRouter 编排。
  *
  * SileroVad 模型加载失败（assets 缺失等）→ [vadEvents] 不产生事件、[finishSegments]
  * 返回空（VAD 不可用，上层提示），录音降噪流不受影响。
@@ -284,7 +284,7 @@ class AudioRecorder(
 
     private val _pcmBlocks = MutableSharedFlow<ByteArray>(extraBufferCapacity = BUFFER_CAPACITY)
 
-    /** 降噪后 PCM 块流（960B/块，16k 单声道 PCM16）；普通轮由 RecordingCoordinator 收集。 */
+    /** 降噪后 PCM 块流（960B/块，16k 单声道 PCM16）；普通轮由 MicrophoneRouter 收集。 */
     override val pcmBlocks: SharedFlow<ByteArray> = _pcmBlocks.asSharedFlow()
 
     private val _rawPcmBlocks = MutableSharedFlow<ByteArray>(extraBufferCapacity = BUFFER_CAPACITY)
