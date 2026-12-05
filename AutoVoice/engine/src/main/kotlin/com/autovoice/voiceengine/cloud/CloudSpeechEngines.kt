@@ -10,6 +10,7 @@ import com.autovoice.voicecore.AsrSink
 import com.autovoice.voicecore.DecisionEntry
 import com.autovoice.voicecore.NluEngine
 import com.autovoice.voicecore.Reply
+import com.autovoice.voiceengine.CloudTextNluEngine
 import com.autovoice.voiceengine.arbiter.DecisionSink
 import java.util.concurrent.ConcurrentHashMap
 import kotlinx.coroutines.channels.SendChannel
@@ -53,7 +54,9 @@ class CloudNluEngine(
     private val pendingSignals: SendChannel<Unit>,
     private val onPendingReceived: (String) -> Unit,
     private val onReplyText: (String, Boolean, String) -> Unit,
-) : NluEngine<Reply>, SpeechNluListener {
+) : NluEngine<Reply>, CloudTextNluEngine, SpeechNluListener {
+    override suspend fun understand(turnId: String, text: String): Reply = communication.requestText(turnId, text)
+
     fun register(): SpeechSubscription = communication.subscribeNlu(this)
 
     override suspend fun understand(turnId: String, segment: ByteArray, asr: AsrResult?): Reply =

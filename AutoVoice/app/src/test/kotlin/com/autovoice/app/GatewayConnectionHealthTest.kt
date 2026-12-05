@@ -1,5 +1,7 @@
 package com.autovoice.app
 
+import com.autovoice.common.CloudConnectionOutcome
+import com.autovoice.common.CloudConnectionDiagnostic
 import com.autovoice.app.health.*
 import com.autovoice.engine.channels.health.ChannelComponentReporting
 import com.autovoice.engine.channels.health.ComponentStatusRegistry

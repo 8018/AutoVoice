@@ -95,6 +95,8 @@ class CloudSpeechEnginesTest {
             return SpeechSubscription { nlu = null }
         }
 
+        override suspend fun requestText(turnId: String, text: String): Reply = reply
+
         override suspend fun requestAudio(segment: ByteArray, turnId: String): Reply {
             uploads += turnId to segment
             return reply

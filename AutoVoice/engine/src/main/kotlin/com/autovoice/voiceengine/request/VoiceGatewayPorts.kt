@@ -1,7 +1,7 @@
-package com.autovoice.app
+package com.autovoice.voiceengine.request
 
 /** 闲聊域长连接：start 后 PCM 可在模型播报期间持续 append。 */
-internal interface RealtimeChatRunner {
+interface RealtimeChatRunner {
     suspend fun startRealtimeChat()
     fun appendRealtimeAudio(pcm: ByteArray)
     fun finishRealtimeChat()

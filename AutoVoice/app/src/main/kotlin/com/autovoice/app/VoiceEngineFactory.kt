@@ -12,7 +12,6 @@ import com.autovoice.common.telemetry.TelemetryClient
 import com.autovoice.app.telemetry.TelemetryStages
 import com.autovoice.audiofrontend.RenderReferenceSink
 import com.autovoice.tts.AudioPlayer
-import com.autovoice.engine.channels.LocalEngineAssembly
 import com.autovoice.tts.android.PlaybackDriverPorts
 import com.autovoice.engine.channels.SpeechChannel
 import com.autovoice.engine.channels.health.ChannelComponentReporting
@@ -22,7 +21,6 @@ import com.autovoice.voicebusiness.dialog.DialogueSnapshot
 import com.autovoice.voicebusiness.navigation.AppDialogueManager
 import com.autovoice.voicecore.DemoConfig
 import com.autovoice.voicecore.health.*
-import com.autovoice.voicecore.session.LocalChainRunner
 import com.autovoice.voiceengine.AsrModule
 import com.autovoice.voiceengine.NluModule
 import com.autovoice.voiceengine.RecognitionGate
@@ -30,7 +28,6 @@ import com.autovoice.voiceengine.api.RecognitionSource
 import com.autovoice.voiceengine.arbiter.DecisionSink
 import com.autovoice.voiceengine.arbiter.createSemanticArbitration
 import com.autovoice.voiceengine.arbiter.SemanticArbitration
-import com.autovoice.voiceengine.local.LocalSpeechRoute
 import java.io.File
 import java.util.concurrent.TimeUnit
 import java.util.concurrent.atomic.AtomicReference
@@ -48,7 +45,7 @@ private const val FACTORY_TAG = "VoiceEngineFactory"
  * Android 生产环境的组合根。只负责构造依赖与绑定回调，不处理录音、轮次、仲裁结果或播放状态。
  */
 internal object VoiceEngineFactory {
-    /** Selected channel supplies local engines and platform audio ports; shared routing stays here. */
+    /** Selected channel supplies the local speech route and platform audio ports. */
     fun create(
         cfg: DemoConfig,
         context: Context,
@@ -138,9 +135,8 @@ internal object VoiceEngineFactory {
         cloudRunner.onAsrTurnEstablished = { turnId ->
             engineRef.get()?.onAsrTurnEstablished(turnId, RecognitionSource.CLOUD)
         }
-        cloudRunner.onReplyText = { turnId, text ->
-            engineRef.get()?.onReplyCaption(turnId, text)
-        }
+        cloudRunner.onReplyText = { id, text, final -> engineRef.get()?.candidates?.captions?.accept(id, text, final) }
+        cloudRunner.onCaptionReset = { id -> engineRef.get()?.candidates?.captions?.resetText(id) }
         bindGuideDismiss(cloudRunner.travelGuide::dismiss)
         val cloudReporter = reporting.reporter("cloud")
         val cloudHealth = bindCloudHealth(cloudRunner,cloudReporter,cfg.cloud.enabled)
@@ -195,19 +191,39 @@ internal object VoiceEngineFactory {
                 arbiter = onDeviceArbiter,
                 telemetry = telemetry,
                 networkAvailable = networkAvailable,
-                local = buildLocalChain(
-                    localEngines,
-                    { turnId, text, final ->
-                        if (!text.isNullOrBlank()) {
-                            engineRef.get()?.onRecognized(turnId, text, final, RecognitionSource.LOCAL)
-                        }
+                local = localEngines.createRoute(
+                    asrModule = asrModule,
+                    nluModule = nluModule,
+                    onRecognized = { turnId, result ->
+                        engineRef.get()?.onRecognized(turnId, result.text, result.isFinal, RecognitionSource.LOCAL)
+                        telemetry.record(
+                            TelemetryStages.LOCAL_ASR,
+                            "info",
+                            mapOf("text" to result.text, "isFinal" to result.isFinal),
+                        )
                     },
-                    { turnId ->
-                        engineRef.get()?.onAsrTurnEstablished(turnId, RecognitionSource.LOCAL)
+                    onTurnEstablished = { engineRef.get()?.onAsrTurnEstablished(it, RecognitionSource.LOCAL) },
+                    onResult = { _, result, durationMs ->
+                        val intent = result.intent
+                        Log.i(FACTORY_TAG, "本地 NLU 意图: ${intent.domain}/${intent.intent} (${intent.slots})")
+                        telemetry.record(
+                            TelemetryStages.LOCAL_NLU,
+                            "info",
+                            mapOf(
+                                "text" to (result.recognizedText ?: ""),
+                                "intent" to "${intent.domain}/${intent.intent}",
+                                "durationMs" to durationMs,
+                            ),
+                        )
                     },
-                    telemetry,
-                    asrModule,
-                    nluModule,
+                    onFailure = { _, error, durationMs ->
+                        Log.w(FACTORY_TAG, "本地链路异常，降级 unknown 意图", error)
+                        telemetry.record(
+                            TelemetryStages.LOCAL_NLU,
+                            "warn",
+                            mapOf("intent" to "unknown/vehicle", "durationMs" to durationMs),
+                        )
+                    },
                 ),
                 cloud = cloudRunner,
                 tts = ttsOutput,
@@ -224,7 +240,6 @@ internal object VoiceEngineFactory {
                 },
                 onForeground = cloudRunner::warmUp,
                 onCloudPending = onCloudPending,
-                onCloudWon = cloudRunner::releaseReplyText,
                 onTurnConfirmed = cloudRunner.travelGuide::confirmTurn,
                 onDialogueState = onDialogueState,
                 onTextInputError = onTextInputError,
@@ -286,53 +301,6 @@ internal object VoiceEngineFactory {
                 "http://" + gatewayUrl.removePrefix("ws://").removeSuffix("/ws")
             else -> gatewayUrl.removeSuffix("/ws")
         }
-
-    /** Provider-neutral local route and telemetry; selected channel owns initialization/release. */
-    private fun buildLocalChain(
-        engines: LocalEngineAssembly,
-        onLocalRecognized: (String, String?, Boolean) -> Unit,
-        onLocalTurnEstablished: (String) -> Unit,
-        telemetry: TelemetryClient,
-        asrModule: AsrModule,
-        nluModule: NluModule,
-    ): LocalChainRunner {
-        asrModule.bindLocal(engines.asr)
-        nluModule.bindLocal(engines.nlu)
-        return LocalSpeechRoute(
-            asr = asrModule,
-            nlu = nluModule,
-            onRecognized = { turnId, result ->
-                onLocalRecognized(turnId, result.text, result.isFinal)
-                telemetry.record(
-                    TelemetryStages.LOCAL_ASR,
-                    "info",
-                    mapOf("text" to result.text, "isFinal" to result.isFinal),
-                )
-            },
-            onTurnEstablished = onLocalTurnEstablished,
-            onResult = { _, result, durationMs ->
-                val intent = result.intent
-                Log.i(FACTORY_TAG, "本地 NLU 意图: ${intent.domain}/${intent.intent} (${intent.slots})")
-                telemetry.record(
-                    TelemetryStages.LOCAL_NLU,
-                    "info",
-                    mapOf(
-                        "text" to (result.recognizedText ?: ""),
-                        "intent" to "${intent.domain}/${intent.intent}",
-                        "durationMs" to durationMs,
-                    ),
-                )
-            },
-            onFailure = { _, error, durationMs ->
-                Log.w(FACTORY_TAG, "本地链路异常，降级 unknown 意图", error)
-                telemetry.record(
-                    TelemetryStages.LOCAL_NLU,
-                    "warn",
-                    mapOf("intent" to "unknown/vehicle", "durationMs" to durationMs),
-                )
-            },
-        )
-    }
 
     /** ConnectivityManager 网络检查：active network 非空即认为网络可用。 */
     private fun Context.hasActiveNetwork(): Boolean {

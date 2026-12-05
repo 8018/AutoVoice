@@ -1,8 +1,8 @@
 package com.autovoice.app
 
+import com.autovoice.common.GatewayRealtimeChatChannel
 import com.autovoice.common.GatewayProtocolSender
 import com.autovoice.gatewayclient.GatewayClient
-import com.autovoice.tts.RealtimePlaybackToken
 import com.autovoice.voiceengine.arbiter.DecisionSink
 import com.google.gson.Gson
 import kotlinx.coroutines.CancellationException
@@ -31,7 +31,7 @@ class GatewayRealtimeChatChannelTest {
             client, bridge, GatewayProtocolSender(client), scope,
             ensureReady = { entered.complete(Unit); release.await() },
             sessionId = { "session" },
-            onReply = { _, _ -> throw AssertionError("closed chat must not emit a reply") },
+            onReply = { _, _, _ -> throw AssertionError("closed chat must not emit a reply") },
         )
         try {
             val opening = async { runCatching { chat.startRealtimeChat() } }
@@ -39,7 +39,7 @@ class GatewayRealtimeChatChannelTest {
             chat.finishRealtimeChat()
             release.complete(Unit)
             assertTrue(opening.await().exceptionOrNull() is CancellationException)
-            assertFalse(chat.isCurrentOutput(RealtimePlaybackToken(1, "reply")))
+            assertFalse(chat.isCurrentOutput(1L))
         } finally {
             scope.cancel()
             client.disconnect()

@@ -1,5 +1,10 @@
 package com.autovoice.engine.channels
 
+import com.autovoice.voicecore.AsrResult
+import com.autovoice.voicecore.session.LocalChainRunner
+import com.autovoice.voiceengine.AsrModule
+import com.autovoice.voiceengine.NluModule
+import com.autovoice.voiceengine.local.LocalSpeechRoute
 import android.content.Context
 import com.autovoice.audiofrontend.AudioFrontendEngineFactory
 import com.autovoice.audiofrontend.CaptureEffectsFactory
@@ -29,6 +34,19 @@ class LocalEngineAssembly(
     val bindAdmission: (LocalRequestAdmissionProvider) -> Unit = {},
     private val release: () -> Unit = {},
 ) : AutoCloseable {
+    fun createRoute(
+        asrModule: AsrModule,
+        nluModule: NluModule,
+        onRecognized: (String, AsrResult) -> Unit,
+        onTurnEstablished: (String) -> Unit,
+        onResult: (String, NluResult, Long) -> Unit,
+        onFailure: (String, Throwable, Long) -> Unit,
+    ): LocalChainRunner {
+        asrModule.bindLocal(asr)
+        nluModule.bindLocal(nlu)
+        return LocalSpeechRoute(asrModule, nluModule, onRecognized, onTurnEstablished, onResult, onFailure)
+    }
+
     override fun close() = release()
 }
 

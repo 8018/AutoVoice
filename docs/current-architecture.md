@@ -20,6 +20,17 @@ DM 通过 `:business:api` 的 `BusinessHandler.handle(BusinessCommand)` 执行�
 
 DM 通过 `:tts:api` 的 `TtsOutput` 发起文本播报、音频播放、流式播放和停止。`:tts` 负责合成请求、缓存、播放身份与中断，`:tts:android` 负责 MediaPlayer、AudioTrack 及 Open 渠道的回声参考输出。App 装配渠道驱动并订阅播放事件。业务输出与播放完成分开：未请求播放的业务结果通过 `onOutputSkipped` 从 RESPONDING 进入延时聆听，播放结果则由 TTS 生命周期驱动。
 
+## 客户端模块所有权
+
+| 环节 | 状态归属与 App 接线 |
+| --- | --- |
+| 语音输入 | Engine 的 `RecognitionInput` 管理音区准入、采集标识、VAD 事件和实时输入代次。渠道的 `LocalEngineAssembly.createRoute` 将本地 ASR 和 NLU 绑定为 `LocalSpeechRoute`。App 连接平台事件、日志和遥测。 |
+| 回复字幕 | Engine 的 `ReplyCaptionArbiter` 按 turnId 缓存累计回复文本，云端语义被采纳后放行。DM 校验当前轮，再通知 UI。ASR 转写和 PGS 走各自的事件路径。 |
+| 网关与识别 | `:common` 持有网关会话、业务音频上传、文本请求、实时闲聊通道以及断线通知。Engine 的云 ASR/NLU 使用通信接口匹配识别请求，App 连接业务和界面回调。 |
+| 播报 | `TtsOutput.speaking` 提供统一播放状态，App 将它接到打断检测。TTS 按播放身份处理结束、停止与替换。 |
+| 能力展示 | Engine 根据组件健康、设备验证、采集路径和云路由计算功能可用性。App 获取权限变化，映射中文提示与 UI 控件。 |
+| 定位与车况 | `:common:android` 获取手机定位并按单调时钟和精度筛选。App 提供权限检查、前台刷新和状态提示。`:business` 定义车辆坐标、可空电量百分比及校验，车控命令经业务入口执行。 |
+
 ## 当前约束
 
 - 断线结束当前操作；不重放音频、不补执行，不使用持久化动作账本保证恢复。

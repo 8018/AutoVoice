@@ -124,7 +124,7 @@ class VoiceBusinessService(
     }
 
     override fun onReplyCaption(turnId: String, text: String) {
-        if (text.isNotBlank() && conversation.isCurrentTurn(turnId)) onReplyText(text)
+        if (text.isNotBlank()) conversation.publishReplyCaption(turnId) { onReplyText(text) }
     }
 
     override fun onAsrTurnEstablished(turnId: String, source: RecognitionSource) {
