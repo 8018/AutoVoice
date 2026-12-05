@@ -1,14 +1,16 @@
 package com.autovoice.app.channel
 
 import android.content.ContextWrapper
-import com.autovoice.app.AudioPlayer
-import com.autovoice.voicecore.*
+import com.autovoice.engine.channels.AudioPlayer
+import com.autovoice.engine.channels.SelectedSpeechChannel
+import com.autovoice.engine.channels.loadChannelConfig
 import com.autovoice.tts.PlaybackIdentity
+import com.autovoice.voicecore.*
+import java.io.File
+import java.io.FileNotFoundException
 import kotlinx.coroutines.test.runTest
 import org.junit.jupiter.api.Assertions.*
 import org.junit.jupiter.api.Test
-import java.io.File
-import java.io.FileNotFoundException
 
 class SpeechChannelTest {
     private val channel = SelectedSpeechChannel.create()

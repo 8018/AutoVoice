@@ -1,43 +1,44 @@
 package com.autovoice.app
-import com.autovoice.voicebusiness.navigation.NavigationExecutor
-import com.autovoice.voicebusiness.navigation.NavigationTaskContextRef
 
 import android.content.Context
-import com.autovoice.app.channel.SpeechChannel
-import com.autovoice.app.channel.LocalEngineAssembly
-import com.autovoice.app.channel.PlaybackDriverPorts
-import com.autovoice.audiofrontend.RenderReferenceSink
-import com.autovoice.app.health.ChannelComponentReporting
-import com.autovoice.app.health.CloudConnectionReporting
-import com.autovoice.voicecore.health.*
 import android.net.ConnectivityManager
 import android.util.Log
-import com.autovoice.voiceengine.local.LocalSpeechRoute
-import com.autovoice.voiceengine.RecognitionGate
-import com.autovoice.voiceengine.AsrModule
-import com.autovoice.voiceengine.NluModule
 import com.autovoice.app.business.AppBusinessHandler
+import com.autovoice.app.health.CloudConnectionReporting
 import com.autovoice.app.telemetry.TelemetryClient
 import com.autovoice.app.telemetry.TelemetryStages
-import com.autovoice.voicecore.DemoConfig
-import com.autovoice.voicecore.arbiter.DecisionSink
-import com.autovoice.voicecore.arbiter.OnDeviceArbiterEvent
-import com.autovoice.voicecore.arbiter.OnDeviceRaceArbiter
-import com.autovoice.voicebusiness.dialog.AdmissionEvidence
-import com.autovoice.voicebusiness.dialog.DialogueSnapshot
-import com.autovoice.voicecore.session.LocalChainRunner
+import com.autovoice.audiofrontend.RenderReferenceSink
+import com.autovoice.engine.channels.AudioPlayer
+import com.autovoice.engine.channels.LocalEngineAssembly
+import com.autovoice.engine.channels.PlaybackDriverPorts
+import com.autovoice.engine.channels.SpeechChannel
+import com.autovoice.engine.channels.health.ChannelComponentReporting
 import com.autovoice.tts.TtsEventSink
 import com.autovoice.tts.TtsSynthesizer
 import com.autovoice.tts.createTtsOutput
+import com.autovoice.voicebusiness.dialog.DialogueSnapshot
+import com.autovoice.voicebusiness.navigation.NavigationExecutor
+import com.autovoice.voicebusiness.navigation.NavigationTaskContextRef
+import com.autovoice.voicecore.DemoConfig
+import com.autovoice.voicecore.health.*
+import com.autovoice.voicecore.session.LocalChainRunner
+import com.autovoice.voiceengine.AsrModule
+import com.autovoice.voiceengine.NluModule
+import com.autovoice.voiceengine.RecognitionGate
+import com.autovoice.voiceengine.api.RecognitionSource
+import com.autovoice.voiceengine.arbiter.DecisionSink
+import com.autovoice.voiceengine.arbiter.createSemanticArbitration
+import com.autovoice.voiceengine.arbiter.SemanticArbitration
+import com.autovoice.voiceengine.local.LocalSpeechRoute
 import java.io.File
-import java.util.concurrent.atomic.AtomicReference
 import java.util.concurrent.TimeUnit
+import java.util.concurrent.atomic.AtomicReference
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.SupervisorJob
+import kotlinx.coroutines.cancel
 import kotlinx.coroutines.channels.Channel
 import kotlinx.coroutines.launch
-import kotlinx.coroutines.cancel
 import okhttp3.OkHttpClient
 
 private const val FACTORY_TAG = "VoiceEngineFactory"
@@ -145,17 +146,14 @@ internal object VoiceEngineFactory {
         )
         cloudRunner.onAsrResult = { text, final, turnId ->
             if (text.isNotBlank()) {
-                engineRef.get()?.onRecognized(turnId, text) ?: onLocalRecognized(text)
-                if (final && engineRef.get()?.conversation?.isVisible(turnId) == true) {
-                    cloudRunner.retireTravelIfDifferent(turnId)
-                }
+                engineRef.get()?.onRecognized(turnId, text, final, RecognitionSource.CLOUD)
             }
         }
         cloudRunner.onAsrTurnEstablished = { turnId ->
-            engineRef.get()?.onAsrTurnEstablished(turnId, AdmissionEvidence.CLOUD_ASR)
+            engineRef.get()?.onAsrTurnEstablished(turnId, RecognitionSource.CLOUD)
         }
-        cloudRunner.onReplyText = { text, _ ->
-            if (text.isNotBlank()) onReplyText(text)
+        cloudRunner.onReplyText = { turnId, text ->
+            engineRef.get()?.onReplyCaption(turnId, text)
         }
         cloudRunner.onTravelDocument = onTravelDocument
         val cloudReporter = reporting.reporter("cloud")
@@ -170,7 +168,7 @@ internal object VoiceEngineFactory {
         val localEnginesOwner = lazy { channel.createLocalEngines(context, cfg, scope) }
         val localEngines by localEnginesOwner
         var selectedPlaybackToClose: com.autovoice.tts.TtsPlaybackDriver? = null
-        var arbiterToClose: OnDeviceRaceArbiter? = null
+        var arbiterToClose: SemanticArbitration? = null
         var engineToClose: VoiceEngine? = null
         try {
             val selectedPlayback = channel.createPlaybackDriver(player,PlaybackDriverPorts(context,scope,renderSink,
@@ -208,35 +206,7 @@ internal object VoiceEngineFactory {
                     cloudRunner.startTravelGuide(turnId)
                 },
             )
-            val onDeviceArbiter = OnDeviceRaceArbiter(
-                cloudWaitMs = cfg.cloud.waitMs,
-                clock = System::currentTimeMillis,
-                sink = telemetrySink,
-                onTurnEvent = { turnId, event ->
-                    when (event) {
-                        is OnDeviceArbiterEvent.Received -> telemetry.recordFor(turnId,
-                            TelemetryStages.DEVICE_ARBITER_RECEIVED,
-                            "info",
-                            mapOf("route" to event.route),
-                        )
-                        is OnDeviceArbiterEvent.Won -> telemetry.recordFor(turnId,
-                            TelemetryStages.DEVICE_ARBITER_WON,
-                            "info",
-                            mapOf("route" to event.route, "reason" to event.reason),
-                        )
-                        is OnDeviceArbiterEvent.Lost -> telemetry.recordFor(turnId,
-                            TelemetryStages.DEVICE_ARBITER_LOST,
-                            "warn",
-                            mapOf("route" to event.route, "reason" to event.reason),
-                        )
-                        is OnDeviceArbiterEvent.Pending -> telemetry.recordFor(turnId,
-                            TelemetryStages.DEVICE_ARBITER_PENDING,
-                            "info",
-                            mapOf("route" to event.route, "reason" to "llm_pending"),
-                        )
-                    }
-                },
-            )
+            val onDeviceArbiter = createSemanticArbitration(cfg.cloud.waitMs, telemetrySink, telemetry::recordFor)
             arbiterToClose = onDeviceArbiter
             val engine = VoiceEngine(
                 cfg = cfg,
@@ -247,14 +217,11 @@ internal object VoiceEngineFactory {
                     localEngines,
                     { turnId, text, final ->
                         if (!text.isNullOrBlank()) {
-                            engineRef.get()?.onRecognized(turnId, text) ?: onLocalRecognized(text)
-                            if (final && engineRef.get()?.conversation?.isVisible(turnId) == true) {
-                                cloudRunner.retireTravelIfDifferent(turnId)
-                            }
+                            engineRef.get()?.onRecognized(turnId, text, final, RecognitionSource.LOCAL)
                         }
                     },
                     { turnId ->
-                        engineRef.get()?.onAsrTurnEstablished(turnId, AdmissionEvidence.LOCAL_ASR)
+                        engineRef.get()?.onAsrTurnEstablished(turnId, RecognitionSource.LOCAL)
                     },
                     telemetry,
                     asrModule,
@@ -276,6 +243,7 @@ internal object VoiceEngineFactory {
                 onForeground = cloudRunner::warmUp,
                 onCloudPending = onCloudPending,
                 onCloudWon = cloudRunner::releaseReplyText,
+                onTurnConfirmed = cloudRunner::retireTravelIfDifferent,
                 onDialogueState = onDialogueState,
                 onTextInputError = onTextInputError,
                 streamingCloud = cloudRunner,
@@ -284,7 +252,7 @@ internal object VoiceEngineFactory {
             engineRef.set(engine)
             localEngines.bindAdmission(com.autovoice.voicecore.LocalRequestAdmissionProvider(engine.candidates::localAdmission))
             cloudRunner.onRealtimeReply = engine::playRealtimeChatReply
-            cloudRunner.onRealtimeSpeechStarted = engine::stopPlayback
+            cloudRunner.onRealtimeSpeechStarted = engine::onRealtimeSpeechStarted
             // T7 评审 C1 注：onTtsPlayEvent 的网络事件绑定已在 VoiceEngine init 完成
             // （telemetry 为构造参数，构造即绑定），此处无需再装配
             // ready 后故障才 latch（连接前故障不 latch，Task 15 M1 裁定）
@@ -303,7 +271,7 @@ internal object VoiceEngineFactory {
                 engine.setCloudPending(turnId, true)
             }
             // T6：云端链发帧时读取引擎当前话语的 utteranceId
-            cloudRunner.utteranceIdProvider = { engine.conversation.captureId }
+            cloudRunner.utteranceIdProvider = { engine.currentUtteranceId }
             // T6 评审 C1：ready 的 sessionId 转发给遥测（与 utteranceIdProvider 同款绑定时机）
             cloudRunner.onReadySessionId = telemetry::onSessionId
             // A ready frame establishes a new transport generation. Task-dialog state is deliberately

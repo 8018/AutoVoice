@@ -12,9 +12,13 @@ import com.autovoice.voicebusiness.dialog.DialogueSnapshot
 import com.autovoice.voicebusiness.dialog.DialogueState
 import com.autovoice.voicecore.Intent
 import com.autovoice.voicecore.StreamingAudioReply
-import com.autovoice.voicecore.arbiter.RaceWinner
-import com.autovoice.voiceengine.api.RecognitionControl
-import com.autovoice.voiceengine.api.TextInputPort
+import com.autovoice.voiceengine.api.EngineResult
+import com.autovoice.voiceengine.api.CaptureEvent
+import com.autovoice.voiceengine.api.AsrEvent
+import com.autovoice.voiceengine.api.WakeEvent
+import com.autovoice.voiceengine.api.EngineEvents
+import com.autovoice.voiceengine.api.RecognitionSource
+import com.autovoice.voiceengine.api.Engine
 import com.autovoice.voiceengine.api.TextSubmission
 import java.util.UUID
 import kotlinx.coroutines.CoroutineScope
@@ -32,20 +36,17 @@ class VoiceBusinessService(
     business: BusinessHandler,
     private val scope: CoroutineScope,
     private val dialogueIdleTimeoutMs: Long = 10_000,
-    /** During migration the App adapter provides the engine input gate; fake business tests omit it. */
-    private val recognition: RecognitionControl? = null,
+    private val engine: Engine,
     private val onExecution: (String, Intent, BusinessResult) -> Unit = { _, _, _ -> },
     private val onExecutionFailure: (String) -> Unit = {},
     private val onRecognizedText: (String?) -> Unit = {},
     private val onReplyText: (String) -> Unit = {},
     private val onCloudPending: (Boolean) -> Unit = {},
-    private val onCloudWon: (String) -> Unit = {},
     private val onDialogueState: (DialogueSnapshot) -> Unit = {},
-    private val onTurnAdmitted: (String) -> Unit = {},
     private val finishOpenRounds: (String) -> Unit = {},
     private val endRound: (String, String?) -> Unit = { _, _ -> },
     private val onDialogueIdleTimeout: (DialogueSnapshot) -> Unit = {},
-) {
+) : EngineEvents {
     private val output = tts
     private var dialogueIdleJob: Job? = null
     private var lastDialogueSnapshot = DialogueSnapshot()
@@ -53,7 +54,7 @@ class VoiceBusinessService(
         onState = ::onConversationState,
         onTurnAdmitted = { admitted ->
             output.stop(PlaybackInterruptionReason.NEW_TURN)
-            onTurnAdmitted(admitted.turnId)
+            engine.confirmTurn(admitted.turnId)
         },
         onPendingVisible = onCloudPending,
     )
@@ -68,66 +69,83 @@ class VoiceBusinessService(
         onReplyText = onReplyText,
     )
 
-    fun onWake() {
+    @Synchronized
+    override fun onWake(event: WakeEvent) {
         finishOpenRounds("new_interaction")
-        recognition?.startRecognition()
+        if (engine.recognitionEnabled) engine.stopRecognition(0)
+        engine.startRecognition(event.doa)
         conversation.onWake()
     }
 
     /** Business admission owns the turn; the engine port only produces its cloud candidate. */
-    fun submitText(rawText: String, input: TextInputPort, onAccepted: (String) -> Unit = {}): TextSubmission {
+    fun submitText(rawText: String, onAccepted: (String) -> Unit = {}): TextSubmission {
         val text = rawText.trim()
         if (text.isEmpty() || text.length > MAX_TEXT_LENGTH) return TextSubmission.BUSY
         val requestId = UUID.randomUUID().toString()
-        val result = input.submitText(requestId, text)
+        val result = engine.submitText(requestId, text)
         if (result != TextSubmission.ACCEPTED) return result
         finishOpenRounds("new_explicit_text")
         // Opens the interaction gate for later voice follow-up; it does not start microphone capture.
-        recognition?.startRecognition()
+        engine.startRecognition()
         if (!conversation.beginExplicitText(requestId)) return TextSubmission.BUSY
         onAccepted(requestId)
         onRecognizedText(text)
-        input.finalizeTextInput(requestId)
+        engine.finalizeTextInput(requestId)
         return TextSubmission.ACCEPTED
     }
 
-    fun onTextFailure(turnId: String): Boolean {
+    override fun onTextFailure(turnId: String): Boolean {
         if (!conversation.isCurrentTurn(turnId)) return false
         conversation.onThinkingExpired(turnId)
         endRound(turnId, "text_request_failed")
         return true
     }
 
-    fun onCaptureStarted(interruptPlayback: Boolean) {
-        // Capturing audio is not an interaction entry point. Manual input explicitly calls onWake
-        // first; a queued capture/VAD callback must never open recognition on its own.
-        if (interruptPlayback) output.stop(PlaybackInterruptionReason.NEW_TURN)
+    override fun onCapture(event: CaptureEvent) {
+        val id = event.capture.recordId
+        when (event) {
+            is CaptureEvent.Started -> {
+                conversation.beginCapture(id)
+                if (event.interruptPlayback) output.stop(PlaybackInterruptionReason.NEW_TURN)
+            }
+            is CaptureEvent.Opened -> conversation.openCapture(id)
+            is CaptureEvent.Finalized -> conversation.onInputFinalized(id)
+            is CaptureEvent.Cancelled -> conversation.rejectCapture(id)
+        }
     }
 
-    fun setCloudPending(turnId: String, pending: Boolean) {
+    override fun setCloudPending(turnId: String, pending: Boolean) {
         conversation.setPending(turnId, pending)
     }
 
-    fun onRecognized(turnId: String, text: String) {
-        if (text.isBlank()) return
-        if (turnId.isBlank() || conversation.isVisible(turnId)) onRecognizedText(text)
+    override fun onRecognized(event: AsrEvent) {
+        if (event.text.isBlank()) return
+        conversation.publishTranscript(event.recordId, event.realtime) { onRecognizedText(event.text) }
     }
 
-    fun onAsrTurnEstablished(turnId: String, evidence: AdmissionEvidence) {
+    override fun onReplyCaption(turnId: String, text: String) {
+        if (text.isNotBlank() && conversation.isCurrentTurn(turnId)) onReplyText(text)
+    }
+
+    override fun onAsrTurnEstablished(turnId: String, source: RecognitionSource) {
+        val evidence = when (source) {
+            RecognitionSource.LOCAL -> AdmissionEvidence.LOCAL_ASR
+            RecognitionSource.CLOUD -> AdmissionEvidence.CLOUD_ASR
+        }
         if (turnId.isNotBlank()) conversation.confirmTurn(turnId, evidence)
     }
 
-    fun onTurnUnrecognized(turnId: String): Boolean {
+    override fun onTurnUnrecognized(turnId: String): Boolean {
         if (!conversation.isCurrentTurn(turnId)) return false
         conversation.onThinkingExpired(turnId)
         endRound(turnId, "unrecognized_command")
         return true
     }
 
-    fun onTurnResult(turnId: String, winner: RaceWinner) {
+    override fun onTurnResult(turnId: String, winner: EngineResult) {
         when (winner) {
-            is RaceWinner.Cloud -> conversation.confirmTurn(turnId, AdmissionEvidence.CLOUD_FINAL_SEMANTIC)
-            is RaceWinner.Local -> conversation.confirmTurn(turnId, AdmissionEvidence.LOCAL_SEMANTIC)
+            is EngineResult.Cloud -> conversation.confirmTurn(turnId, AdmissionEvidence.CLOUD_FINAL_SEMANTIC)
+            is EngineResult.Local -> conversation.confirmTurn(turnId, AdmissionEvidence.LOCAL_SEMANTIC)
         }
         if (!conversation.isCurrentTurn(turnId)) {
             endRound(turnId, null)
@@ -138,11 +156,11 @@ class VoiceBusinessService(
             return
         }
         val outcome = when (winner) {
-            is RaceWinner.Cloud -> {
-                onCloudWon(turnId)
+            is EngineResult.Cloud -> {
+                engine.releaseReplyText(turnId)
                 responses.dispatchCloud(turnId, winner.reply)
             }
-            is RaceWinner.Local -> responses.dispatchLocal(turnId, winner.nlu)
+            is EngineResult.Local -> responses.dispatchLocal(turnId, winner.nlu)
         }
         if (outcome == ResponseDispatcher.Outcome.NO_OUTPUT) conversation.onOutputSkipped(turnId)
         setCloudPending(turnId, false)
@@ -164,7 +182,10 @@ class VoiceBusinessService(
         if (turnId != null) conversation.onPlaybackEnded(turnId)
     }
 
-    fun playRealtimeChatReply(token: RealtimePlaybackToken, reply: StreamingAudioReply) {
+    override fun onRealtimeSpeechStarted() = stopPlayback()
+
+    override fun onRealtimeReply(generation: Long, responseId: String, reply: StreamingAudioReply) {
+        val token = RealtimePlaybackToken(generation, responseId)
         responses.dispatchRealtime(token, reply)
     }
 
@@ -217,10 +238,8 @@ class VoiceBusinessService(
                 }
             }
         }
+        if (snapshot.state == DialogueState.DORMANT) engine.stopRecognition()
         onDialogueState(snapshot)
-        if (snapshot.state == DialogueState.DORMANT) {
-            recognition?.stopRecognition()
-        }
     }
 
     private companion object { const val MAX_TEXT_LENGTH = 2_000 }

@@ -1,5 +1,7 @@
 package com.autovoice.app.health
 
+import com.autovoice.engine.channels.health.ChannelComponentReporting
+import com.autovoice.engine.channels.health.ComponentStatusRegistry
 import com.autovoice.voicecore.health.*
 import org.junit.jupiter.api.Assertions.*
 import org.junit.jupiter.api.Test

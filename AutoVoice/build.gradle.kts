@@ -1,3 +1,4 @@
+import org.gradle.api.artifacts.component.ProjectComponentIdentifier
 import org.gradle.api.Project
 import org.gradle.api.tasks.testing.Test
 import org.gradle.testing.jacoco.plugins.JacocoPluginExtension
@@ -74,8 +75,8 @@ fun Project.configureAndroidUnitTestCoverage(variant: String = "debug") {
         )
         if (project.name == "audio-frontend" && variant == "debug") {
             // Legacy VadSegmenter tests exercise the same public frontend classes.
-            val legacy = project(":audio-frontend-legacy")
-            dependsOn(":audio-frontend-legacy:testDebugUnitTest")
+            val legacy = project(":engine:audio-frontend-legacy")
+            dependsOn(":engine:audio-frontend-legacy:testDebugUnitTest")
             executionData.from(legacy.layout.buildDirectory.file(
                 "outputs/unit_test_code_coverage/debugUnitTest/testDebugUnitTest.exec",
             ))
@@ -84,7 +85,7 @@ fun Project.configureAndroidUnitTestCoverage(variant: String = "debug") {
 }
 
 subprojects {
-    pluginManager.withPlugin("com.android.application") {
+    fun configureSpeechChannelCoverage() {
         configureAndroidUnitTestCoverage("iflytekDebug")
         configureAndroidUnitTestCoverage("openDebug")
         tasks.register("jacocoDebugUnitTestReport") {
@@ -92,8 +93,9 @@ subprojects {
             dependsOn("jacocoIflytekDebugUnitTestReport", "jacocoOpenDebugUnitTestReport")
         }
     }
+    pluginManager.withPlugin("com.android.application") { configureSpeechChannelCoverage() }
     pluginManager.withPlugin("com.android.library") {
-        configureAndroidUnitTestCoverage()
+        if (path == ":engine:channels") configureSpeechChannelCoverage() else configureAndroidUnitTestCoverage()
     }
 }
 
@@ -101,4 +103,25 @@ tasks.register("androidUnitTestCoverage") {
     group = "verification"
     description = "Runs Android JVM unit tests and generates coverage reports for every Android module."
     dependsOn(subprojects.mapNotNull { it.tasks.findByName("jacocoDebugUnitTestReport") })
+}
+
+/** Guard the actual compile classpaths, including transitive API dependencies. */
+tasks.register("verifyEngineBoundary") {
+    group = "verification"
+    doLast {
+        fun projectPaths(owner: String, configuration: String): Set<String> =
+            project(owner).configurations.getByName(configuration).incoming.resolutionResult
+                .allComponents.mapNotNull { (it.id as? ProjectComponentIdentifier)?.projectPath }.toSet()
+
+        val dmEngineDependencies = projectPaths(":dm", "compileClasspath")
+            .filter { it == ":engine" || it.startsWith(":engine:") }.toSet()
+        check(dmEngineDependencies == setOf(":engine:api")) {
+            "DM must compile against the Engine API only. Found $dmEngineDependencies"
+        }
+        for (flavor in listOf("iflytek", "open")) {
+            val exposedAdapters = projectPaths(":app", "${flavor}DebugCompileClasspath")
+                .filter { it.startsWith(":engine:adapter-") || it == ":engine:iflytek-sdk-stub" }
+            check(exposedAdapters.isEmpty()) { "$flavor exposes Engine adapters to app: $exposedAdapters" }
+        }
+    }
 }

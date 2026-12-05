@@ -1,20 +1,21 @@
 package com.autovoice.app.channel
 
 import android.content.ContextWrapper
-import com.autovoice.app.AudioPlayer
 import com.autovoice.app.MockVehicleState
 import com.autovoice.app.VehicleContext
 import com.autovoice.app.VehicleContextProvider
 import com.autovoice.app.VoiceEngineFactory
 import com.autovoice.app.health.CapabilityEvaluator
-import com.autovoice.app.health.ChannelComponentReporting
-import com.autovoice.app.health.ComponentStatusRegistry
+import com.autovoice.engine.channels.AudioPlayer
+import com.autovoice.engine.channels.SelectedSpeechChannel
+import com.autovoice.engine.channels.health.ChannelComponentReporting
+import com.autovoice.engine.channels.health.ComponentStatusRegistry
 import com.autovoice.voicecore.DemoConfig
-import com.autovoice.voicecore.arbiter.DecisionSink
 import com.autovoice.voicecore.health.CapabilityAvailability
 import com.autovoice.voicecore.health.ComponentUpdate
 import com.autovoice.voicecore.health.ErrorCode
 import com.autovoice.voicecore.health.Lifecycle
+import com.autovoice.voiceengine.arbiter.DecisionSink
 import java.io.File
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers

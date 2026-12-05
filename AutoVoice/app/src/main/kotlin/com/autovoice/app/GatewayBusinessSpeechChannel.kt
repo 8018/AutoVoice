@@ -54,9 +54,9 @@ internal class GatewayBusinessSpeechChannel(
     private val liveUpload = AtomicReference<LiveUpload?>(null)
     @Volatile var utteranceIdProvider: () -> String = { "" }
 
-    override fun beginStreamingTurn(utteranceId: String) {
+    override fun beginStreamingTurn(utteranceId: String, doa: Int) {
         if (utteranceId.isBlank()) return
-        val permit = recognitionGate?.admitInput()
+        val permit = recognitionGate?.admitInput(doa)
         if (recognitionGate != null && !recognitionGate.accepts(permit)) return
         if (liveUpload.get()?.utteranceId == utteranceId) return
         // Capture position at SpeechStart, before connection setup or coroutine scheduling.

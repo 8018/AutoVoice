@@ -1,8 +1,4 @@
 package com.autovoice.app
-import com.autovoice.voicebusiness.navigation.AppDialogueManager
-import com.autovoice.voicebusiness.navigation.NavigationExecutor
-import com.autovoice.voicebusiness.navigation.NavigationSession
-import com.autovoice.voicebusiness.navigation.NavigationSnapshot
 
 import android.app.Application
 import android.content.Context
@@ -13,21 +9,28 @@ import androidx.lifecycle.AndroidViewModel
 import androidx.lifecycle.viewModelScope
 import com.autovoice.app.BuildConfig
 import com.autovoice.app.audio.AudioRecorder
-import com.autovoice.app.channel.SelectedSpeechChannel
-import com.autovoice.app.channel.WakeWordFactory
-import com.autovoice.app.channel.loadChannelConfig
-import com.autovoice.app.channel.SpeechChannel
-import com.autovoice.app.health.*
-import com.autovoice.voicecore.health.*
 import com.autovoice.app.audio.TtsPlayer
+import com.autovoice.app.health.*
+import com.autovoice.engine.channels.AudioPlayer
+import com.autovoice.engine.channels.SelectedSpeechChannel
+import com.autovoice.engine.channels.SpeechChannel
+import com.autovoice.engine.channels.WakeWordFactory
+import com.autovoice.engine.channels.WakeWordPort
+import com.autovoice.engine.channels.health.ChannelComponentReporting
+import com.autovoice.engine.channels.loadChannelConfig
+import com.autovoice.voicebusiness.dialog.DialogueSnapshot
+import com.autovoice.voicebusiness.dialog.DialogueState
+import com.autovoice.voicebusiness.navigation.AppDialogueManager
+import com.autovoice.voicebusiness.navigation.NavigationExecutor
+import com.autovoice.voicebusiness.navigation.NavigationSession
+import com.autovoice.voicebusiness.navigation.NavigationSnapshot
 import com.autovoice.voicecore.DecisionEntry
 import com.autovoice.voicecore.DemoConfig
 import com.autovoice.voicecore.Intent
 import com.autovoice.voicecore.StreamingAudioReply
-import com.autovoice.voicecore.arbiter.DecisionSink
-import com.autovoice.voicebusiness.dialog.DialogueSnapshot
-import com.autovoice.voicebusiness.dialog.DialogueState
+import com.autovoice.voicecore.health.*
 import com.autovoice.voiceengine.api.TextSubmission
+import com.autovoice.voiceengine.arbiter.DecisionSink
 import java.io.File
 import java.time.Instant
 import java.time.ZoneId
@@ -471,7 +474,7 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
         wakeWord = wakeObserver,
         pipeline = object : RecordingPipeline {
             override val dialogueSnapshot: DialogueSnapshot get() = engine.conversation.snapshot.value
-            override fun onWake() = engine.onWake()
+            override fun onWake(keyword: String) = engine.onWake(keyword)
             override fun onListeningStart(interruptPlayback: Boolean) =
                 engine.onListeningStart(interruptPlayback)
             override fun onListeningStop() = engine.onListeningStop()

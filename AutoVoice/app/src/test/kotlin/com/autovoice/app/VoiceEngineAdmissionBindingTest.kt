@@ -1,20 +1,27 @@
 package com.autovoice.app
 
 import android.content.ContextWrapper
-import com.autovoice.app.channel.*
 import com.autovoice.app.health.*
+import com.autovoice.engine.channels.AudioPlayer
+import com.autovoice.engine.channels.LocalEngineAssembly
+import com.autovoice.engine.channels.PlaybackDriverPorts
+import com.autovoice.engine.channels.SelectedSpeechChannel
+import com.autovoice.engine.channels.SpeechChannel
+import com.autovoice.engine.channels.SpeechChannelCapabilities
+import com.autovoice.engine.channels.health.ChannelComponentReporting
+import com.autovoice.engine.channels.health.ComponentStatusRegistry
 import com.autovoice.voicecore.*
-import com.autovoice.voicecore.arbiter.DecisionSink
 import com.autovoice.voicecore.health.*
+import com.autovoice.voiceengine.arbiter.DecisionSink
 import com.autovoice.voiceengine.local.TextRuleNluEngine
-import kotlinx.coroutines.*
-import org.junit.jupiter.api.Assertions.*
-import org.junit.jupiter.api.Test
-import org.junit.jupiter.api.io.TempDir
 import java.io.File
 import java.util.concurrent.CountDownLatch
 import java.util.concurrent.TimeUnit
 import java.util.concurrent.atomic.AtomicReference
+import kotlinx.coroutines.*
+import org.junit.jupiter.api.Assertions.*
+import org.junit.jupiter.api.Test
+import org.junit.jupiter.api.io.TempDir
 
 class VoiceEngineAdmissionBindingTest {
     @TempDir lateinit var dir: File

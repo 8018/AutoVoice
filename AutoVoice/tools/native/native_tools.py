@@ -74,7 +74,7 @@ def plan_build(args, lock):
             "fetch_requested": args.fetch, "verification": "unverified", "recipe": record["build"]}
     if component == "webrtc":
         depot = Path(args.depot_tools or PROJECT / ".native/depot_tools").absolute()
-        native = Path(args.project_native_dir or PROJECT / "adapter-webrtc/native").absolute()
+        native = Path(args.project_native_dir or PROJECT / "engine/adapter-webrtc/native").absolute()
         patch = Path(args.gn_patch or native / "webrtc-root.patch").absolute()
         out = source / "out/AutoVoiceArm64"
         gn_args = "\n".join(f"{k}={json.dumps(v)}" for k, v in record["build"]["gn_args"].items())

@@ -1,0 +1,30 @@
+package com.autovoice.voiceengine
+
+import com.autovoice.voiceengine.api.MONO_INPUT_ZONE
+
+/** Each enabled input zone owns a distinct permit. Reopening a zone cannot revive its old audio. */
+class RecognitionGate {
+    private val permits = mutableMapOf<Int, InputPermit>()
+
+    val recognitionEnabled: Boolean get() = synchronized(permits) { permits.isNotEmpty() }
+
+    fun startRecognition(doa: Int = MONO_INPUT_ZONE) {
+        require(doa > 0)
+        synchronized(permits) { permits.getOrPut(doa) { InputPermit(doa) } }
+    }
+
+    fun stopRecognition(doa: Int = 0) {
+        require(doa >= 0)
+        synchronized(permits) {
+            if (doa == 0) permits.clear() else permits.remove(doa)
+        }
+    }
+
+    fun admitInput(doa: Int = MONO_INPUT_ZONE): InputPermit? = synchronized(permits) { permits[doa] }
+
+    fun accepts(permit: InputPermit?): Boolean = synchronized(permits) {
+        permit != null && permits[permit.doa] === permit
+    }
+
+    class InputPermit internal constructor(val doa: Int)
+}

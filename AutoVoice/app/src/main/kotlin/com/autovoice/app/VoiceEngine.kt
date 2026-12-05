@@ -13,16 +13,23 @@ import com.autovoice.tts.RealtimePlaybackToken
 import com.autovoice.voicecore.DemoConfig
 import com.autovoice.voicecore.Reply
 import com.autovoice.voicecore.StreamingAudioReply
-import com.autovoice.voicecore.arbiter.OnDeviceRaceArbiter
-import com.autovoice.voicebusiness.dialog.AdmissionEvidence
+import com.autovoice.voiceengine.arbiter.SemanticArbitration
+import com.autovoice.voiceengine.api.Capture
+import com.autovoice.voiceengine.api.CaptureEvent
+import com.autovoice.voiceengine.api.AsrEvent
+import com.autovoice.voiceengine.api.WakeEvent
+import com.autovoice.voiceengine.api.MONO_INPUT_ZONE
+import java.util.UUID
+import com.autovoice.voiceengine.api.EngineEvents
+import com.autovoice.voicecore.AsrResult
+import com.autovoice.voiceengine.api.RecognitionSource
 import com.autovoice.voicebusiness.dialog.ConversationController
 import com.autovoice.voicebusiness.dialog.DialogueSnapshot
-import com.autovoice.voicebusiness.dialog.DialogueState
 import com.autovoice.voiceengine.request.CandidateCoordinator
 import com.autovoice.voiceengine.api.TextSubmission
 import com.autovoice.voicecore.session.CloudRunner
 import com.autovoice.voicecore.session.LocalChainRunner
-import com.autovoice.voicecore.session.ResultListener
+import com.autovoice.voiceengine.request.ResultListener
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.CoroutineStart
 import kotlinx.coroutines.Dispatchers
@@ -33,15 +40,14 @@ import kotlinx.coroutines.launch
 import okhttp3.OkHttpClient
 
 /**
- * 过渡期 App 组合适配器：装配 [CandidateCoordinator]，将仲裁结果交给
- * [VoiceBusinessService] 负责 DM、业务执行和 TTS。这里仍持有采集与业务两侧依赖，
- * 尚不是目标设计中不依赖业务/TTS 的 DefaultVoiceEngine。
+ * Android 组合层连接采集回调、[CandidateCoordinator] 与 [VoiceBusinessService]。
+ * 仲裁与识别控制由 Engine 实现提供，对话和输出策略归 DM。
  *
  * 生产装配走 [VoiceEngineFactory.create]；测试可直接注入 fake 链和出口。
  */
 class VoiceEngine(
     cfg: DemoConfig,
-    arbiter: OnDeviceRaceArbiter,
+    arbiter: SemanticArbitration,
     /**
      * 链路数据上报客户端（T6）：生产装配由 [VoiceEngineFactory.create] 注入（telemetry 未配置 → enabled=false
      * 的全 no-op 实例）；JVM 测试不传时用默认 disabled 实例，行为不变。
@@ -80,6 +86,7 @@ class VoiceEngine(
     onCloudPending: (Boolean) -> Unit = {},
     /** 云端语义通过端侧仲裁后释放其回复字幕；ASR 文本不受此门控。 */
     onCloudWon: (String) -> Unit = {},
+    onTurnConfirmed: (String) -> Unit = {},
     /** 本地交互状态；只由 ConversationController 产生，ASR/NLU/仲裁器不直接修改 UI 状态。 */
     onDialogueState: (DialogueSnapshot) -> Unit = {},
     private val onTextInputError: (String) -> Unit = {},
@@ -97,7 +104,8 @@ class VoiceEngine(
      * （audio_start/tts_request 上行 + telemetry 事件）；云端链在 IO 线程读取，
      * volatile 可见。无 VAD 场景（vadUnavailable）由 [onTurnSegment] 兜底产生。
      */
-    private val currentUtteranceId: String get() = conversation.captureId
+    @Volatile internal var currentUtteranceId: String = ""
+        private set
 
     /**
      * TTS 网络播放事件入口（T7）：TtsPlayer（MainViewModel 装配）的 onPlayEvent 接到这里，
@@ -120,53 +128,16 @@ class VoiceEngine(
     val candidates: CandidateCoordinator
 
     /** Input permit is invalidated by stopRecognition; completed NLU output is intentionally not gated here. */
+    @Volatile private var activeCapture: Capture? = null
     @Volatile private var capturePermit: RecognitionGate.InputPermit? = null
     @Volatile private var streamingTurnId: String = ""
     /** Realtime feed has its own admission epoch; reopening recognition cannot revive an old chat. */
     private val realtimeInputLock = Any()
+    private var realtimeRecordId = ""
     private var realtimePermit: RecognitionGate.InputPermit? = null
 
-    /** Transitional application facade: dialogue and response policy are owned by :voice-business. */
-    private val voiceBusiness = VoiceBusinessService(
-        tts = tts,
-        business = business,
-        scope = scope,
-        dialogueIdleTimeoutMs = dialogueIdleTimeoutMs,
-        recognition = recognitionGate,
-        onExecution = { turnId, intent, result ->
-            telemetry.recordFor(
-                turnId,
-                TelemetryStages.EXECUTE,
-                "info",
-                mapOf(
-                    "intent" to "${intent.domain}/${intent.intent}",
-                    "result" to result.status.name.lowercase(),
-                    "speakText" to (result.speakText ?: ""),
-                ),
-            )
-        },
-        onExecutionFailure = { turnId ->
-            telemetry.recordFor(turnId, TelemetryStages.EXECUTE, "warn", mapOf("result" to "failed"))
-        },
-        onRecognizedText = onLocalRecognized,
-        onReplyText = onReplyText,
-        onCloudPending = onCloudPending,
-        onCloudWon = onCloudWon,
-        onDialogueState = { snapshot ->
-            if (snapshot.state == DialogueState.DORMANT) {
-                capturePermit = null
-                streamingCloud?.stopUnfinalizedStreamingTurn(streamingTurnId)
-                finishRealtimeChat()
-            }
-            onDialogueState(snapshot)
-        },
-        onTurnAdmitted = { streamingCloud?.commitStreamingTurn(it) },
-        finishOpenRounds = telemetry::finishOpenRounds,
-        endRound = telemetry::end,
-        onDialogueIdleTimeout = { snapshot ->
-            Log.i(TAG, "对话状态停留 ${dialogueIdleTimeoutMs}ms，退出对话（state=${snapshot.state}）")
-        },
-    )
+    private val voiceBusiness: VoiceBusinessService
+    private val engineEvents: EngineEvents get() = voiceBusiness
     val conversation: ConversationController get() = voiceBusiness.conversation
 
     init {
@@ -184,16 +155,54 @@ class VoiceEngine(
                     return cloud.run(segment, utteranceId)
                 }
             },
-            resultListener = ResultListener { utteranceId, winner -> voiceBusiness.onTurnResult(utteranceId, winner) },
+            resultListener = ResultListener { turnId, winner -> engineEvents.onTurnResult(turnId, winner) },
+            recognitionGate = recognitionGate,
+            onRecognitionStopped = ::closeStoppedInputs,
+            onTurnConfirmed = { turnId ->
+                streamingCloud?.commitStreamingTurn(turnId)
+                onTurnConfirmed(turnId)
+            },
+            onReleaseReplyText = onCloudWon,
             cloudText = cloud as? CloudTextNluEngine,
             onLocalAdmissionPressure = { id -> telemetry.recordFor(id,"local_admission_pressure","warn",
                 mapOf("reason" to "local_request_capacity")) },
             onTurnUnrecognized = if (cfg.frontend == "webrtc.apm") { turnId ->
-                if (voiceBusiness.onTurnUnrecognized(turnId)) Log.i(TAG, "本轮未识别到可执行指令，结束处理")
+                if (engineEvents.onTurnUnrecognized(turnId)) Log.i(TAG, "本轮未识别到可执行指令，结束处理")
             } else null,
             onTextFailure = { requestId, error ->
                 Log.w(TAG, "text NLU request failed: $requestId", error)
-                if (voiceBusiness.onTextFailure(requestId)) onTextInputError("云端处理失败，请重试")
+                if (engineEvents.onTextFailure(requestId)) onTextInputError("云端处理失败，请重试")
+            },
+        )
+        voiceBusiness = VoiceBusinessService(
+            tts = tts,
+            business = business,
+            scope = scope,
+            dialogueIdleTimeoutMs = dialogueIdleTimeoutMs,
+            engine = candidates,
+            onExecution = { turnId, intent, result ->
+                telemetry.recordFor(
+                    turnId,
+                    TelemetryStages.EXECUTE,
+                    "info",
+                    mapOf(
+                        "intent" to "${intent.domain}/${intent.intent}",
+                        "result" to result.status.name.lowercase(),
+                        "speakText" to (result.speakText ?: ""),
+                    ),
+                )
+            },
+            onExecutionFailure = { turnId ->
+                telemetry.recordFor(turnId, TelemetryStages.EXECUTE, "warn", mapOf("result" to "failed"))
+            },
+            onRecognizedText = onLocalRecognized,
+            onReplyText = onReplyText,
+            onCloudPending = onCloudPending,
+            onDialogueState = onDialogueState,
+            finishOpenRounds = telemetry::finishOpenRounds,
+            endRound = telemetry::end,
+            onDialogueIdleTimeout = { snapshot ->
+                Log.i(TAG, "对话状态停留 ${dialogueIdleTimeoutMs}ms，退出对话（state=${snapshot.state}）")
             },
         )
     }
@@ -231,10 +240,16 @@ class VoiceEngine(
 
     fun onForeground() = onForeground.invoke()
 
-    fun onWake() = voiceBusiness.onWake()
+    fun onWake(keyword: String = "", doa: Int = MONO_INPUT_ZONE) {
+        currentUtteranceId = ""
+        engineEvents.onWake(WakeEvent(keyword, doa, UUID.randomUUID().toString()))
+    }
+
+    fun onReplyCaption(turnId: String, text: String) = engineEvents.onReplyCaption(turnId, text)
 
     /** Explicit text bypasses audio capture and ASR but retains turn admission and arbitration. */
-    fun submitText(text: String): TextSubmission = voiceBusiness.submitText(text, candidates) { requestId ->
+    fun submitText(text: String): TextSubmission = voiceBusiness.submitText(text) { requestId ->
+        currentUtteranceId = requestId
         onTurnStarted(requestId)
         telemetry.begin(requestId)
         telemetry.record(TelemetryStages.UTTERANCE_START, "info", mapOf("source" to "explicit_text"))
@@ -243,17 +258,22 @@ class VoiceEngine(
     }
 
     /** Business controls new-input admission independently of capture and completed NLU work. */
-    fun stopRecognition() {
+    fun stopRecognition(doa: Int = 0) = candidates.stopRecognition(doa)
+
+    private fun closeStoppedInputs(doa: Int) {
         synchronized(realtimeInputLock) {
-            recognitionGate.stopRecognition()
-            if (realtimePermit != null) realtimeChat?.finishRealtimeChat()
-            realtimePermit = null
+            if (realtimePermit != null && !recognitionGate.accepts(realtimePermit)) {
+                realtimeChat?.finishRealtimeChat()
+                realtimePermit = null
+            }
         }
-        capturePermit = null
-        streamingCloud?.stopUnfinalizedStreamingTurn(streamingTurnId)
+        if (doa == 0 || capturePermit?.doa == doa) {
+            capturePermit = null
+            streamingCloud?.stopUnfinalizedStreamingTurn(streamingTurnId)
+        }
     }
 
-    val recognitionEnabled: Boolean get() = recognitionGate.recognitionEnabled
+    val recognitionEnabled: Boolean get() = candidates.recognitionEnabled
 
     fun onFollowUpExpired(interactionId: String, expected: DialogueSnapshot? = null) =
         voiceBusiness.onFollowUpExpired(interactionId, expected)
@@ -269,16 +289,18 @@ class VoiceEngine(
      * 场景），否则立即挂起云端（本轮起只跑本地链，reason `cloud_unreachable`），
      * 再进入 LISTENING。
      */
-    fun onListeningStart(interruptPlayback: Boolean = true) {
+    fun onListeningStart(interruptPlayback: Boolean = true, doa: Int = MONO_INPUT_ZONE) {
         // 先建立 captureId 用于链路关联；只有 ASR/有效语义证据才能把它晋升为当前 turn。
-        val captureId = conversation.beginCapture()
+        val capture = Capture(UUID.randomUUID().toString(), doa)
+        val captureId = capture.recordId
+        activeCapture = capture
+        currentUtteranceId = captureId
+        engineEvents.onCapture(CaptureEvent.Started(capture, interruptPlayback))
         // captureId 先用于链路关联；尚未得到语音证据时不替换状态机当前 turnId。
         onTurnStarted(captureId)
         telemetry.begin(captureId)
         telemetry.record(TelemetryStages.UTTERANCE_START, "info", mapOf("source" to "recording_start"))
-        // 明确的新轮立即停播；开放式 VAD 候选由 ASR/NLU 在 confirmTurn 中停播。
-        voiceBusiness.onCaptureStarted(interruptPlayback)
-        val originalPermit = recognitionGate.admitInput()
+        val originalPermit = recognitionGate.admitInput(doa)
         capturePermit = originalPermit
         streamingTurnId = ""
         // T7 vad 聚合统计：本轮从零开始
@@ -289,7 +311,7 @@ class VoiceEngine(
         // WebSocket 的真实 connect/send 结果才是云端是否可用的权威信号。
         if (!networkAvailable()) Log.w(TAG, "activeNetwork unavailable; probing gateway directly")
         candidates.onCloudAvailable()
-        candidates.beginCapture(captureId) { recognitionGate.accepts(originalPermit) }
+        candidates.beginCapture(captureId, doa) { recognitionGate.accepts(originalPermit) }
     }
 
     /**
@@ -299,7 +321,7 @@ class VoiceEngine(
      */
     fun setCloudPending(v: Boolean) = setCloudPending(currentUtteranceId, v)
 
-    fun setCloudPending(turnId: String, v: Boolean) = voiceBusiness.setCloudPending(turnId, v)
+    fun setCloudPending(turnId: String, v: Boolean) = engineEvents.setCloudPending(turnId, v)
 
     /**
      * VAD 语音段开始（录音实时，SpeechStart 触发，需求 2）：
@@ -312,10 +334,11 @@ class VoiceEngine(
         if (!recognitionGate.accepts(capturePermit)) return
         if (!candidates.isCapturing(currentUtteranceId)) return
         awaitingVadStart = false
-        conversation.openCapture(currentUtteranceId)
+        val capture = activeCapture ?: return
+        engineEvents.onCapture(CaptureEvent.Opened(capture))
         telemetry.record(TelemetryStages.VAD_START, "info", emptyMap())
         streamingTurnId = currentUtteranceId
-        streamingCloud?.beginStreamingTurn(currentUtteranceId)
+        capturePermit?.let { streamingCloud?.beginStreamingTurn(currentUtteranceId, it.doa) }
     }
 
     /**
@@ -370,13 +393,9 @@ class VoiceEngine(
             candidates.cancelCapture(currentUtteranceId)
             return
         }
-        val hadCapture = currentUtteranceId.isNotBlank()
-        val captureId = conversation.ensureOpenCapture()
-        // Capture-level endpoint may precede ASR admission; the gate retains that fact.
-        if (!hadCapture) {
-            telemetry.begin(captureId)
-            telemetry.record(TelemetryStages.UTTERANCE_START, "info", mapOf("source" to "button"))
-        }
+        val capture = activeCapture ?: return
+        val captureId = capture.recordId
+        engineEvents.onCapture(CaptureEvent.Opened(capture))
         telemetry.record(
             TelemetryStages.VAD,
             "info",
@@ -389,13 +408,16 @@ class VoiceEngine(
             ),
         )
         telemetry.uploadAudio(captureId, segment)
-        candidates.submitTurn(captureId, segment) { conversation.onInputFinalized(captureId) }
+        candidates.submitTurn(captureId, segment) { engineEvents.onCapture(CaptureEvent.Finalized(capture)) }
     }
 
     /** 进入闲聊域后建立 Realtime 会话；麦克风数据由 [appendRealtimeChatAudio] 连续上送。 */
-    fun startRealtimeChat() {
+    fun startRealtimeChat(doa: Int = MONO_INPUT_ZONE) {
         val permit = synchronized(realtimeInputLock) {
-            recognitionGate.admitInput()?.also { realtimePermit = it }
+            recognitionGate.admitInput(doa)?.also {
+                realtimePermit = it
+                realtimeRecordId = UUID.randomUUID().toString()
+            }
         } ?: return
         // Begin synchronously through the first suspension so finish/stop cannot be overtaken
         // by a start coroutine that was merely queued on another dispatcher.
@@ -424,8 +446,10 @@ class VoiceEngine(
         }
     }
 
+    internal fun onRealtimeSpeechStarted() = engineEvents.onRealtimeSpeechStarted()
+
     internal fun playRealtimeChatReply(token: RealtimePlaybackToken, reply: StreamingAudioReply) {
-        voiceBusiness.playRealtimeChatReply(token, reply)
+        engineEvents.onRealtimeReply(token.generation, token.responseId, reply)
     }
 
     /** 16k 单声道 16bit PCM 字节数 → 毫秒（与 AudioRecorder/TtsPlayer 同口径：32000B/s）。 */
@@ -435,16 +459,27 @@ class VoiceEngine(
     fun onListeningStop() {
         val id = currentUtteranceId
         capturePermit = null
-        conversation.rejectCapture(id)
+        activeCapture?.let { engineEvents.onCapture(CaptureEvent.Cancelled(it)) }
         if (candidates.cancelCapture(id)) telemetry.end(id, "capture_rejected")
     }
 
     /** ASR recognition updates are independent of semantic arbitration. */
-    internal fun onRecognized(turnId: String, text: String) = voiceBusiness.onRecognized(turnId, text)
+    internal fun onRecognized(turnId: String, text: String, final: Boolean, source: RecognitionSource): Boolean {
+        if (turnId.isEmpty()) {
+            // The realtime channel owns its continuous transcript, outside ordinary capture turns.
+            return synchronized(realtimeInputLock) {
+                if (!recognitionGate.accepts(realtimePermit)) return@synchronized false
+                val doa = realtimePermit?.doa ?: return@synchronized false
+                engineEvents.onRecognized(AsrEvent(realtimeRecordId, doa, source, text, final, realtime = true))
+                true
+            }
+        }
+        return candidates.onTranscript(turnId, source, AsrResult(text, final), engineEvents::onRecognized)
+    }
 
     /** ASR evidence is sent to business-owned dialogue admission. */
-    internal fun onAsrTurnEstablished(turnId: String, evidence: AdmissionEvidence) =
-        voiceBusiness.onAsrTurnEstablished(turnId, evidence)
+    internal fun onAsrTurnEstablished(turnId: String, source: RecognitionSource) =
+        engineEvents.onAsrTurnEstablished(turnId, source)
 
     companion object {
         private const val TAG = "VoiceEngine"

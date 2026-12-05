@@ -2,7 +2,7 @@ package com.autovoice.app
 
 import com.autovoice.gatewayclient.GatewayClient
 import com.autovoice.voicecore.TextReply
-import com.autovoice.voicecore.arbiter.DecisionSink
+import com.autovoice.voiceengine.arbiter.DecisionSink
 import com.autovoice.voicecore.session.CloudRequestFailedException
 import com.autovoice.voiceengine.RecognitionGate
 import com.google.gson.Gson

@@ -231,7 +231,7 @@ git rev-parse HEAD
 
 ### 3.2 添加本项目 GN 与 JNI 目标
 
-Task4 已新增 `AutoVoice/adapter-webrtc/native/`，存放 `BUILD.gn`、`frontend_jni.cc`、`frontend_session.cc`、头文件及导出符号规约。构建工具将该目录复制到 WebRTC checkout 的 `src/autovoice_frontend/`，并以受控补丁在根 `BUILD.gn` 的默认 group 中加入对该目标的依赖，使 GN 能发现它。
+Task4 已新增 `AutoVoice/engine/adapter-webrtc/native/`，存放 `BUILD.gn`、`frontend_jni.cc`、`frontend_session.cc`、头文件及导出符号规约。构建工具将该目录复制到 WebRTC checkout 的 `src/autovoice_frontend/`，并以受控补丁在根 `BUILD.gn` 的默认 group 中加入对该目标的依赖，使 GN 能发现它。
 
 核心 GN 目标规约如下。这是已在固定 checkout 通过检查与编译的目标；实际文件还包含本库精确 JNI 导出配置：
 
@@ -422,10 +422,10 @@ Linux 可使用 NDK 工具检查 ELF：
 
 ```bash
 export AUTOVOICE_READELF="$ANDROID_NDK/toolchains/llvm/prebuilt/linux-x86_64/bin/llvm-readelf"
-"$AUTOVOICE_READELF" -h AutoVoice/adapter-webrtc/src/main/jniLibs/arm64-v8a/libautovoice_frontend_jni.so
-"$AUTOVOICE_READELF" -d AutoVoice/adapter-webrtc/src/main/jniLibs/arm64-v8a/libautovoice_frontend_jni.so
-"$AUTOVOICE_READELF" -d AutoVoice/adapter-firered/src/main/jniLibs/arm64-v8a/libsherpa-onnx-jni.so
-"$AUTOVOICE_READELF" -d AutoVoice/adapter-firered/src/main/jniLibs/arm64-v8a/libonnxruntime.so
+"$AUTOVOICE_READELF" -h AutoVoice/engine/adapter-webrtc/src/main/jniLibs/arm64-v8a/libautovoice_frontend_jni.so
+"$AUTOVOICE_READELF" -d AutoVoice/engine/adapter-webrtc/src/main/jniLibs/arm64-v8a/libautovoice_frontend_jni.so
+"$AUTOVOICE_READELF" -d AutoVoice/engine/adapter-firered/src/main/jniLibs/arm64-v8a/libsherpa-onnx-jni.so
+"$AUTOVOICE_READELF" -d AutoVoice/engine/adapter-firered/src/main/jniLibs/arm64-v8a/libonnxruntime.so
 ```
 
 以上 ELF 检查从仓库根目录执行。确认 AArch64、运行库依赖齐全、无构建机绝对路径或测试库。检查实际设备页面大小和全部 JNI 的 segment/zip 对齐，若设备使用 16KB page，需要所有 native 依赖同时满足；不能只重编一个 bridge 就当作整包兼容。
@@ -485,6 +485,6 @@ cd AutoVoice
 
 ## Task5 资源、准入和规则边界
 
-见 [FireRed adapter 与真实 Android 测试说明](../AutoVoice/adapter-firered/README.md)。离线资源准备工具使用同一固定 catalog，完整校验后原子生成工程外版本目录；运行时再次校验。初始 CPU 单线程、单原生所有者、1 执行中 + 2 等待请求、每段最多 30 秒。关闭/超时令旧实例输出失效；运行中 JNI 完成后才释放。Task5 初版桥为关闭状态，Task6 已绑定 Coordinator 的真实请求事实。模型 READY 与完整本地路径可用性分别报告。
+见 [FireRed adapter 与真实 Android 测试说明](../AutoVoice/engine/adapter-firered/README.md)。离线资源准备工具使用同一固定 catalog，完整校验后原子生成工程外版本目录；运行时再次校验。初始 CPU 单线程、单原生所有者、1 执行中 + 2 等待请求、每段最多 30 秒。关闭/超时令旧实例输出失效；运行中 JNI 完成后才释放。Task5 初版桥为关闭状态，Task6 已绑定 Coordinator 的真实请求事实。模型 READY 与完整本地路径可用性分别报告。
 
 规则实际依赖为 `adapter-iflytek → local-command-rules → voice-core` 与 `voice-engine → local-command-rules`，避免厂商 adapter 依赖整套 engine/gateway。旧入口保持原历史行为；Open 仅整句支持既有车窗开关/退出，否定、多意图、引用偶提和其他文本 unknown。

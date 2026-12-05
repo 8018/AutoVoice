@@ -291,7 +291,7 @@ internal interface AsrEngine {
 - 云端 ASR 和 NLU 共享 `CloudSpeechSession`，音频只上传一次。ASR 负责订阅识别事件，NLU 负责关联语义候选，双方都不能自行重复发 `audio_start` 或 PCM。
 - `CloudSpeechSession` 由引擎内部请求协调器管理，共享上行只有在 AsrModule 接受请求后才允许启动。
 - 当前讯飞 2C 本地实现不提供独立 ASR。保留 LocalAsrEngine 槽位并报告此能力限制，不生成假 partial。被 AsrModule 接受的音频可通过内部输入凭据进入 LocalNluEngine 的直出语义适配，不能绕过总识别门禁。
-- ASR 文本按自己的请求身份立即回调，不参与 NLU 仲裁。端云 partial 以来源区分，业务决定展示策略。
+- Engine 按 recordId 和采集音区仲裁本地与云端识别。DM 接收选中的 partial 或 final，按当前对话状态展示。
 - “识别到了文字”和“有效话语成立”分开通知；业务不能靠文本长度或 partial 数量推断话语成立。
 
 ## 7. NLU 模块与仲裁设计
@@ -902,7 +902,7 @@ DM 准入边界补强：`DialogueStateMachine.onSpeechCommitted` 不再从 `DORM
 - [现有语音引擎契约](../AutoVoice/voice-core/src/main/kotlin/com/autovoice/voicecore/SpeechPipeline.kt)
 - [本地语音引擎](../AutoVoice/app/src/main/kotlin/com/autovoice/app/LocalSpeechEngines.kt)
 - [云端语音引擎](../AutoVoice/app/src/main/kotlin/com/autovoice/app/CloudSpeechEngines.kt)
-- [当前仲裁器](../AutoVoice/voice-core/src/main/kotlin/com/autovoice/voicecore/arbiter/OnDeviceRaceArbiter.kt)
+- [当前仲裁器](../AutoVoice/engine/src/main/kotlin/com/autovoice/voiceengine/arbiter/OnDeviceRaceArbiter.kt)
 - [五阶段对话设计](dialogue-state-review-2026-09-29.md)
 - [事件顺序与采集归属](conversation-event-order.md)
 - [TTS 统一输出](../AutoVoice/tts/src/main/kotlin/com/autovoice/tts/TtsOutput.kt)
