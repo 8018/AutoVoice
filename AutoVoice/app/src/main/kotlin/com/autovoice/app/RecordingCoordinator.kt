@@ -1,15 +1,16 @@
 package com.autovoice.app
 
 import com.autovoice.audiofrontend.vad.VadEvent
-import com.autovoice.voicecore.health.rethrowCancellationOrFatal
-import kotlinx.coroutines.currentCoroutineContext
-import kotlinx.coroutines.ensureActive
+import com.autovoice.engine.channels.WakeWordPort
 import com.autovoice.voicebusiness.dialog.DialogueSnapshot
 import com.autovoice.voicebusiness.dialog.DialogueState
-import kotlinx.coroutines.CoroutineScope
+import com.autovoice.voicecore.health.rethrowCancellationOrFatal
 import kotlinx.coroutines.CoroutineDispatcher
+import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
+import kotlinx.coroutines.currentCoroutineContext
+import kotlinx.coroutines.ensureActive
 import kotlinx.coroutines.flow.SharedFlow
 import kotlinx.coroutines.launch
 
@@ -52,20 +53,10 @@ interface RecordingCapture : AutoCloseable {
     fun finishSegments(): List<ByteArray>
 }
 
-/** 唤醒 SDK 只观察共享原始 PCM，不拥有麦克风。 */
-internal interface WakeWordPort : AutoCloseable {
-    val keyword: String
-    fun initialize()
-    fun arm()
-    fun accept(pcm: ByteArray)
-    fun pause()
-    fun disarm()
-}
-
 /** 录音协调器到语音引擎的单向端口；引擎替换时实现可动态转发到新实例。 */
 internal interface RecordingPipeline {
     val dialogueSnapshot: DialogueSnapshot
-    fun onWake()
+    fun onWake(keyword: String = "")
     fun onListeningStart(interruptPlayback: Boolean)
     fun onListeningStop()
     fun onVadStart()
@@ -501,7 +492,7 @@ internal class RecordingCoordinator(
         onLog("离线唤醒命中：$keyword${if (isPlaybackSpeaking()) "（barge-in）" else ""}")
         startingTurn = true
         try {
-            pipeline.onWake()
+            pipeline.onWake(keyword)
             startTurn(fromWake = true)
         } finally {
             startingTurn = false

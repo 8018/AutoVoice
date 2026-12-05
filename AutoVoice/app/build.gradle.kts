@@ -7,13 +7,10 @@ plugins {
     alias(libs.plugins.compose.compiler)
 }
 
-// 讯飞离线唤醒/命令词共享的 AIKit 授权凭据：从 local.properties（gitignored）注入。
-// 未配置时为空字符串 → 讯飞生产候选不可用；仅显式配置 fake-cmd 才使用 Demo 结果。
 val localProps = Properties().apply {
     val f = rootProject.file("local.properties")
     if (f.exists()) FileInputStream(f).use { load(it) }
 }
-fun xfyunProp(key: String): String = "\"" + (localProps.getProperty(key, "")) + "\""
 fun quoted(value: String): String = "\"" + value.replace("\\", "\\\\").replace("\"", "\\\"") + "\""
 fun gatewayAuthToken(): String = System.getenv("AUTOVOICE_GATEWAY_AUTH_TOKEN")
     ?: localProps.getProperty("gateway.authToken", "")
@@ -38,10 +35,6 @@ android {
         // 真机 instrumented 测试（Task 48：Silero VAD 真机验证）
         testInstrumentationRunner = "androidx.test.runner.AndroidJUnitRunner"
 
-        // 讯飞离线命令词凭据（Task 34 接线；空串时本地候选按未命中收口）
-        buildConfigField("String", "XFYUN_APPID", xfyunProp("xfyun.appid"))
-        buildConfigField("String", "XFYUN_API_KEY", xfyunProp("xfyun.apiKey"))
-        buildConfigField("String", "XFYUN_API_SECRET", xfyunProp("xfyun.apiSecret"))
         // 接入令牌不进入配置资产；本地从 local.properties 注入，CI/发行从环境变量注入。
         buildConfigField("String", "GATEWAY_AUTH_TOKEN", quoted(gatewayAuthToken()))
 
@@ -100,7 +93,7 @@ kotlin {
     }
 }
 
-val openReleaseVendorAar = rootProject.file("adapter-iflytek/libs/AIKit.aar")
+val openReleaseVendorAar = rootProject.file("engine/adapter-iflytek/libs/AIKit.aar")
 val openReleaseForceStub = providers.gradleProperty("useIflytekStub").map { it == "true" }.orElse(false)
 val verifyOpenReleaseInputs by tasks.registering(Exec::class) {
     group = "verification"
@@ -109,7 +102,7 @@ val verifyOpenReleaseInputs by tasks.registering(Exec::class) {
     commandLine("python3", "tools/native/native_tools.py", "verify-release-staging")
     doLast {
         check(!openReleaseForceStub.get() && openReleaseVendorAar.isFile) {
-            "Open Release requires the real adapter-iflytek/libs/AIKit.aar and cannot use useIflytekStub=true"
+            "Open Release requires the real engine/adapter-iflytek/libs/AIKit.aar and cannot use useIflytekStub=true"
         }
     }
 }
@@ -120,18 +113,16 @@ tasks.matching { it.name == "packageOpenRelease" || it.name == "packageOpenRelea
 
 dependencies {
     implementation(project(":voice-core"))
-    implementation(project(":voice-engine"))
+    implementation(project(":engine"))
     implementation(project(":gateway-client"))
     implementation(project(":message-dispatch"))
     implementation(project(":business-core"))
     implementation(project(":dm"))
     implementation(project(":voice-business"))
     implementation(project(":tts"))
-    implementation(project(":audio-frontend"))
-    "iflytekImplementation"(project(":audio-frontend-legacy"))
-    "openImplementation"(project(":adapter-webrtc"))
-    "openImplementation"(project(":adapter-firered"))
-    implementation(project(":adapter-iflytek"))
+    implementation(project(":engine:channels"))
+    "androidTestIflytekImplementation"(project(":engine:audio-frontend-legacy"))
+    "androidTestOpenImplementation"(project(":engine:adapter-firered"))
     implementation(platform(libs.compose.bom))
     implementation(libs.compose.material3)
     implementation(libs.activity.compose)
@@ -146,8 +137,8 @@ dependencies {
 
     // compileOnly SDK interfaces do not propagate to the App JVM test runtime.
     if (providers.gradleProperty("useIflytekStub").orNull == "true" ||
-        !rootProject.file("adapter-iflytek/libs/AIKit.aar").isFile) {
-        testImplementation(project(":iflytek-sdk-stub"))
+        !rootProject.file("engine/adapter-iflytek/libs/AIKit.aar").isFile) {
+        testImplementation(project(":engine:iflytek-sdk-stub"))
     }
     testImplementation(libs.junit)
     testImplementation(libs.coroutines.test)

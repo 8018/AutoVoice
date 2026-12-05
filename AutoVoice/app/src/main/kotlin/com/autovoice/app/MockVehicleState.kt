@@ -1,6 +1,5 @@
 package com.autovoice.app
 
-import com.autovoice.adapteriflytek.RuleNluProvider
 import com.autovoice.voicecore.Intent
 import com.autovoice.voicecore.SlotValue
 
@@ -41,7 +40,7 @@ class MockVehicleState(
                     return "已为您关闭空调"
                 }
                 INTENT_SET_TEMPERATURE -> {
-                    val number = intent.slots[RuleNluProvider.TEMPERATURE_SLOT]
+                    val number = intent.slots["temperature"]
                     val temperature = (number as? SlotValue.Number)?.v ?: return null
                     acTemperatureC = temperature
                     return "已为您把空调调到${temperature.toDigitsString()}度"

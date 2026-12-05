@@ -2,7 +2,7 @@ package com.autovoice.app
 
 import com.autovoice.gatewayclient.GatewayClient
 import com.autovoice.tts.RealtimePlaybackToken
-import com.autovoice.voicecore.arbiter.DecisionSink
+import com.autovoice.voiceengine.arbiter.DecisionSink
 import com.google.gson.Gson
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.CompletableDeferred

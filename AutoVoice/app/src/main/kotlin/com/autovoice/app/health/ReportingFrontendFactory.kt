@@ -1,6 +1,7 @@
 package com.autovoice.app.health
 
 import com.autovoice.audiofrontend.*
+import com.autovoice.engine.channels.health.ChannelComponentReporting
 import com.autovoice.voicecore.health.*
 
 /** Construction failure is an explicit unusable frontend; never passthrough audio. */

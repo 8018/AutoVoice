@@ -7,26 +7,27 @@ dependencyResolutionManagement {
     repositories {
         google(); mavenCentral()
         // 讯飞离线命令词 AIKit.aar（本地厂商 SDK，不入库，见 .gitignore）
-        flatDir { dirs("adapter-iflytek/libs") }
+        flatDir { dirs("engine/adapter-iflytek/libs") }
     }
 }
 rootProject.name = "AutoVoice"
 include(
     ":voice-core",
-    ":local-command-rules",
-    ":voice-engine-api",
-    ":voice-engine",
+    ":engine:local-command-rules",
+    ":engine:api",
+    ":engine:channels",
+    ":engine",
     ":gateway-client",
     ":message-dispatch",
     ":business-core",
     ":dm",
     ":voice-business",
     ":tts",
-    ":audio-frontend",
-    ":audio-frontend-legacy",
-    ":adapter-webrtc",
-    ":adapter-firered",
-    ":adapter-iflytek",
-    ":iflytek-sdk-stub",
+    ":engine:audio-frontend",
+    ":engine:audio-frontend-legacy",
+    ":engine:adapter-webrtc",
+    ":engine:adapter-firered",
+    ":engine:adapter-iflytek",
+    ":engine:iflytek-sdk-stub",
     ":app",
 )

@@ -40,7 +40,7 @@ Headless 侧的自动化验证记录见仓库根 `ACCEPTANCE.md`。
 若已申请到**讯飞开放平台「离线命令词」体验版授权**：
 
 1. 将讯飞 SDK 归档（`AIKit.aar` + `resource/` 离线资源）放入
-   `AutoVoice/adapter-iflytek/libs/`（本地文件不入库，见 `.gitignore`；缺失时
+   `AutoVoice/engine/adapter-iflytek/libs/`（本地文件不入库，见 `.gitignore`；缺失时
    用显式 `iflytek.fake-cmd` 链路演示，不影响云端验收）。
 2. 在 `AutoVoice/local.properties` 配置 `xfyun.appid`、`xfyun.apiKey`、
    `xfyun.apiSecret`，重新构建 APK。

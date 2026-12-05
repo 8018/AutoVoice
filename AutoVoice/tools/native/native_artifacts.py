@@ -266,10 +266,10 @@ def reject_symlink_parents(path, root):
         require(not current.is_symlink(), f"destination symlink is forbidden: {current}")
 
 
-def duplicate_ort(root):
-    canonical = root / "adapter-firered/src/main/jniLibs/arm64-v8a/libonnxruntime.so"
+def duplicate_ort(root, module_root):
+    canonical = module_root / "adapter-firered/src/main/jniLibs/arm64-v8a/libonnxruntime.so"
     for module in ("adapter-webrtc", "adapter-firered", "audio-frontend", "app"):
-        source = root / module / "src"
+        source = (root if module == "app" else module_root) / module / "src"
         if not source.exists():
             continue
         reject_symlink_parents(source, root)
@@ -282,7 +282,7 @@ def duplicate_ort(root):
 def verify_release_staging(lock, project_root):
     root = Path(project_root).absolute()
     artifacts = {component: trusted_artifact(lock, component) for component in LIBRARIES}
-    duplicate_ort(root)
+    duplicate_ort(root, root / "engine")
     for component, artifact in artifacts.items():
         receipt_path = root / ".native/receipts" / f"{component}.json"
         reject_symlink_parents(receipt_path, root)
@@ -295,7 +295,7 @@ def verify_release_staging(lock, project_root):
         for field in ("archive_sha256", "manifest_sha256"):
             require(receipt.get(field) == artifact[field], f"release staging receipt {field} mismatch: {component}")
 
-        destination = root / MODULES[component] / "src/main/jniLibs/arm64-v8a"
+        destination = root / "engine" / MODULES[component] / "src/main/jniLibs/arm64-v8a"
         reject_symlink_parents(destination, root)
         require(destination.is_dir(), f"missing release library directory: {component}")
         require({path.name for path in destination.iterdir()} == set(LIBRARIES[component]),
@@ -316,12 +316,13 @@ def install_bundle(component, libraries, receipt, project_root, dev_output=None)
     else:
         require(dev_output is None, "release mode cannot use --dev-output")
         root = project
-    destination = root / MODULES[component] / "src/main/jniLibs/arm64-v8a"
+    module_root = root if dev_output is not None else root / "engine"
+    destination = module_root / MODULES[component] / "src/main/jniLibs/arm64-v8a"
     reject_symlink_parents(destination, root)
     # Check the production tree as well in dev mode; do not conceal an existing packaging conflict.
-    duplicate_ort(project)
+    duplicate_ort(project, project / "engine")
     if root != project:
-        duplicate_ort(root)
+        duplicate_ort(root, root)
     if destination.exists():
         require(destination.is_dir() and all(p.is_file() and not p.is_symlink() and p.name in LIBRARIES[component] for p in destination.iterdir()), "destination contains unmanaged files")
     receipt_dir = root / ".native/receipts"

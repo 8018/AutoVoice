@@ -107,7 +107,7 @@ class NativeToolsTest(unittest.TestCase):
         archive, lock = self.fixture("firered")
         result = self.stage(archive, lock)
         self.assertEqual(0, result.returncode, result.stderr)
-        installed = self.project / "adapter-firered/src/main/jniLibs/arm64-v8a"
+        installed = self.project / "engine/adapter-firered/src/main/jniLibs/arm64-v8a"
         self.assertEqual(set(LIBS["firered"]), {p.name for p in installed.iterdir()})
         self.assertEqual([], list((self.project / "app").rglob("*.so")))
         self.assertEqual([], list(self.project.rglob("*.kt")))
@@ -140,7 +140,7 @@ class NativeToolsTest(unittest.TestCase):
             native_artifacts.verify_release_staging(lock, self.project)
         receipt.write_bytes(original)
 
-        library = self.project / "adapter-firered/src/main/jniLibs/arm64-v8a/libonnxruntime.so"
+        library = self.project / "engine/adapter-firered/src/main/jniLibs/arm64-v8a/libonnxruntime.so"
         library.unlink()
         with self.assertRaisesRegex(native_artifacts.NativeError, "library set mismatch"):
             native_artifacts.verify_release_staging(lock, self.project)
@@ -195,12 +195,12 @@ class NativeToolsTest(unittest.TestCase):
     def test_duplicate_ort_archive_and_existing_other_adapter_fail(self):
         self.fails("duplicate ORT", component="firered", extra=[("extra/libonnxruntime.so", elf())])
         archive, lock = self.fixture("firered")
-        wrong = self.project / "adapter-webrtc/src/main/jniLibs/arm64-v8a/libonnxruntime.so"
+        wrong = self.project / "engine/adapter-webrtc/src/main/jniLibs/arm64-v8a/libonnxruntime.so"
         wrong.parent.mkdir(parents=True);wrong.write_bytes(elf())
         result = self.stage(archive, lock)
         self.assertNotEqual(0, result.returncode)
         self.assertIn("duplicate ORT", result.stderr)
-        self.assertFalse((self.project / "adapter-firered/src/main/jniLibs").exists())
+        self.assertFalse((self.project / "engine/adapter-firered/src/main/jniLibs").exists())
 
     def test_unknown_runtime_dependency_fails(self):
         self.fails("undeclared runtime dependency", needed=("libnot-delivered.so",))
@@ -237,7 +237,8 @@ class NativeToolsTest(unittest.TestCase):
     def test_destination_symlink_cannot_escape_project(self):
         archive, lock = self.fixture()
         outside = self.root / "outside";outside.mkdir()
-        (self.project / "adapter-webrtc").symlink_to(outside, target_is_directory=True)
+        (self.project / "engine").mkdir(exist_ok=True)
+        (self.project / "engine/adapter-webrtc").symlink_to(outside, target_is_directory=True)
         result = self.stage(archive, lock)
         self.assertNotEqual(0, result.returncode);self.assertIn("destination symlink", result.stderr)
         self.assertEqual([], list(outside.iterdir()))
@@ -246,7 +247,7 @@ class NativeToolsTest(unittest.TestCase):
         archive, lock_path = self.fixture()
         component, libraries, receipt = native_artifacts.validate_bundle(
             archive, native_artifacts.load_lock(lock_path), "release")
-        target = self.project / "adapter-webrtc/src/main/jniLibs/arm64-v8a"
+        target = self.project / "engine/adapter-webrtc/src/main/jniLibs/arm64-v8a"
         target.mkdir(parents=True)
         previous = target / LIBS["webrtc"][0]
         previous.write_bytes(b"previous installed library fixture")

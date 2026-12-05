@@ -8,7 +8,7 @@ fi
 
 command_aar="$1"
 wake_aar="$2"
-output_aar="${3:-adapter-iflytek/libs/AIKit.aar}"
+output_aar="${3:-engine/adapter-iflytek/libs/AIKit.aar}"
 if [[ "$output_aar" != /* ]]; then
   output_aar="$(pwd)/$output_aar"
 fi

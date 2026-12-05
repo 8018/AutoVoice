@@ -1,17 +1,19 @@
 package com.autovoice.app
-import com.autovoice.voicebusiness.navigation.NavigationExecutor
 
 import com.autovoice.app.business.AppBusinessHandler
-import com.autovoice.tts.TtsPlaybackDriver
-import com.autovoice.tts.PlaybackStage
-import com.autovoice.tts.TtsSynthesizer
-import com.autovoice.tts.createTtsOutput
 import com.autovoice.app.telemetry.TelemetryClient
 import com.autovoice.app.telemetry.TelemetryStages
-import com.autovoice.voicecore.AudioReply
+import com.autovoice.engine.channels.AudioPlayer
+import com.autovoice.tts.PlaybackStage
+import com.autovoice.tts.TtsPlaybackDriver
+import com.autovoice.tts.TtsSynthesizer
+import com.autovoice.tts.createTtsOutput
+import com.autovoice.voicebusiness.dialog.AdmissionEvidence
+import com.autovoice.voicebusiness.dialog.DialogueState
+import com.autovoice.voicebusiness.navigation.NavigationExecutor
 import com.autovoice.voicecore.ActionReply
+import com.autovoice.voicecore.AudioReply
 import com.autovoice.voicecore.AudioStreamEnd
-import com.autovoice.voicecore.StreamingAudioReply
 import com.autovoice.voicecore.CloudConfig
 import com.autovoice.voicecore.DecisionEntry
 import com.autovoice.voicecore.DemoConfig
@@ -21,31 +23,30 @@ import com.autovoice.voicecore.MockConfig
 import com.autovoice.voicecore.NluResult
 import com.autovoice.voicecore.Reply
 import com.autovoice.voicecore.SlotValue
+import com.autovoice.voicecore.StreamingAudioReply
 import com.autovoice.voicecore.TextReply
 import com.autovoice.voicecore.VadConfig
-import com.autovoice.voicecore.arbiter.DecisionSink
-import com.autovoice.voicecore.arbiter.OnDeviceArbiterEvent
-import com.autovoice.voicecore.arbiter.OnDeviceRaceArbiter
 import com.autovoice.voicecore.session.CloudRunner
 import com.autovoice.voicecore.session.CloudUnavailableException
 import com.autovoice.voicecore.session.LocalChainRunner
-import com.autovoice.voicebusiness.dialog.DialogueState
-import com.autovoice.voicebusiness.dialog.AdmissionEvidence
 import com.autovoice.voiceengine.CloudTextNluEngine
 import com.autovoice.voiceengine.api.TextSubmission
+import com.autovoice.voiceengine.arbiter.DecisionSink
+import com.autovoice.voiceengine.arbiter.OnDeviceArbiterEvent
+import com.autovoice.voiceengine.arbiter.OnDeviceRaceArbiter
+import java.util.concurrent.TimeUnit
 import kotlinx.coroutines.CompletableDeferred
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.SupervisorJob
-import kotlinx.coroutines.cancel
 import kotlinx.coroutines.awaitCancellation
+import kotlinx.coroutines.cancel
 import kotlinx.coroutines.channels.Channel
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.isActive
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.runBlocking
-import java.util.concurrent.TimeUnit
 import kotlinx.coroutines.withTimeout
 import kotlinx.coroutines.withTimeoutOrNull
 import okhttp3.OkHttpClient
@@ -120,7 +121,7 @@ class VoiceEngineTest {
             override suspend fun run(segment: ByteArray): NluResult = error("Expected a capture ID")
 
             override suspend fun run(segment: ByteArray, utteranceId: String): NluResult {
-                voiceEngine.onAsrTurnEstablished(utteranceId, AdmissionEvidence.LOCAL_ASR)
+                voiceEngine.onAsrTurnEstablished(utteranceId, com.autovoice.voiceengine.api.RecognitionSource.LOCAL)
                 localFinished.complete(voiceEngine.conversation.snapshot.value.state)
                 return NluResult(Intent.unknown("rule.text"))
             }
@@ -192,7 +193,7 @@ class VoiceEngineTest {
         var cloudCalls = 0
         val events = mutableListOf<String>()
         val streaming = object : StreamingCloudRunner {
-            override fun beginStreamingTurn(utteranceId: String) { events += "begin" }
+            override fun beginStreamingTurn(utteranceId: String, doa: Int) { events += "begin" }
             override fun appendStreamingAudio(pcm: ByteArray) { events += "audio" }
             override fun finishStreamingTurn(utteranceId: String) { events += "finish" }
             override fun cancelStreamingTurn(utteranceId: String) { events += "cancel" }
@@ -285,7 +286,7 @@ class VoiceEngineTest {
     fun `dialogue exit stops unfinished streaming input`() = runBlocking {
         val stopped = mutableListOf<String>()
         val streaming = object : StreamingCloudRunner {
-            override fun beginStreamingTurn(utteranceId: String) = Unit
+            override fun beginStreamingTurn(utteranceId: String, doa: Int) = Unit
             override fun appendStreamingAudio(pcm: ByteArray) = Unit
             override fun finishStreamingTurn(utteranceId: String) = Unit
             override fun cancelStreamingTurn(utteranceId: String) { stopped += utteranceId }
@@ -313,7 +314,7 @@ class VoiceEngineTest {
         var finalized = false
         var cancelled = false
         val streaming = object : StreamingCloudRunner {
-            override fun beginStreamingTurn(utteranceId: String) = Unit
+            override fun beginStreamingTurn(utteranceId: String, doa: Int) = Unit
             override fun appendStreamingAudio(pcm: ByteArray) = Unit
             override fun finishStreamingTurn(utteranceId: String) { finalized = true }
             override fun cancelStreamingTurn(utteranceId: String) { cancelled = true }
@@ -713,7 +714,7 @@ class VoiceEngineTest {
     fun `vad lifecycle starts appends and finishes streaming cloud turn`() = runBlocking {
         val events = mutableListOf<String>()
         val streaming = object : StreamingCloudRunner {
-            override fun beginStreamingTurn(utteranceId: String) { events += "start:$utteranceId" }
+            override fun beginStreamingTurn(utteranceId: String, doa: Int) { events += "start:$utteranceId" }
             override fun appendStreamingAudio(pcm: ByteArray) { events += "chunk:${pcm.size}" }
             override fun finishStreamingTurn(utteranceId: String) { events += "finish:$utteranceId" }
             override fun cancelStreamingTurn(utteranceId: String) { events += "cancel:$utteranceId" }
@@ -742,7 +743,7 @@ class VoiceEngineTest {
     fun `semantic admission commits streaming candidate with the same turn id`() = runBlocking {
         val events = mutableListOf<String>()
         val streaming = object : StreamingCloudRunner {
-            override fun beginStreamingTurn(utteranceId: String) { events += "start:$utteranceId" }
+            override fun beginStreamingTurn(utteranceId: String, doa: Int) { events += "start:$utteranceId" }
             override fun appendStreamingAudio(pcm: ByteArray) = Unit
             override fun finishStreamingTurn(utteranceId: String) = Unit
             override fun cancelStreamingTurn(utteranceId: String) = Unit

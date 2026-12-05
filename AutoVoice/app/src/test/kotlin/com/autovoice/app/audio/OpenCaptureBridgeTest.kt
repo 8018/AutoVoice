@@ -2,15 +2,16 @@ package com.autovoice.app.audio
 
 import android.content.ContextWrapper
 import com.autovoice.app.*
-import com.autovoice.voicebusiness.dialog.DialogueSnapshot
-import com.autovoice.audiofrontend.vad.VadEvent
-import kotlinx.coroutines.test.runCurrent
 import com.autovoice.audiofrontend.*
+import com.autovoice.audiofrontend.vad.VadEvent
+import com.autovoice.engine.channels.WakeWordPort
+import com.autovoice.voicebusiness.dialog.DialogueSnapshot
 import com.autovoice.voicecore.health.ErrorCode
-import kotlinx.coroutines.test.runTest
-import kotlinx.coroutines.launch
-import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.CoroutineStart
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.launch
+import kotlinx.coroutines.test.runCurrent
+import kotlinx.coroutines.test.runTest
 import org.junit.jupiter.api.Assertions.*
 import org.junit.jupiter.api.Test
 
@@ -121,7 +122,7 @@ class OpenCaptureBridgeTest {
         override val dialogueSnapshot = DialogueSnapshot()
         val local = mutableListOf<ByteArray>();val cloud = mutableListOf<ByteArray>()
         val streamed = java.io.ByteArrayOutputStream();var finish = 0;var cancels = 0
-        override fun onWake() = Unit
+        override fun onWake(keyword: String) = Unit
         override fun onListeningStart(interruptPlayback: Boolean) = Unit
         override fun onListeningStop() = Unit
         override fun onVadStart() = Unit

@@ -13,15 +13,16 @@ ASR → 规则 NLU）与云端链路（WS 网关 → 云端传统 NLU/LLM）**�
 
 ```
 AutoVoice/                      Android 端（Kotlin）
-├── voice-core/                 消息模型（gateway 消息 schema）、DemoConfig、
-│                               Stage SPI、CandidateCoordinator、OnDeviceRaceArbiter
-├── gateway-client/             WS 网关客户端（连接/重连、事件桥、segmentId 对账）
-├── audio-frontend/             公共音频契约、分段与门控
-├── audio-frontend-legacy/      讯飞渠道的 RNNoise/Silero/Android系统效果
-├── adapter-webrtc/             Open WebRTC APM/VAD 前端及 JNI 边界
-├── adapter-firered/            Open FireRed CTC 本地 ASR、模型校验与 JNI 边界
-├── adapter-iflytek/            讯飞离线唤醒 IVW + 离线命令词 AIKit（共享运行时）+
-│                               FakeCommandAsr + RuleNlu（规则意图映射表）
+├── voice-core/                 公共消息模型与语音处理契约
+├── gateway-client/             WebSocket 通信及网关协议
+├── engine/                     本地与云端候选、识别仲裁与语义仲裁
+│   ├── api/                    DM 使用的 Engine 控制和事件接口
+│   ├── channels/               iflytek 与 open 渠道装配
+│   ├── adapter-iflytek/        讯飞唤醒与离线命令识别
+│   ├── adapter-webrtc/         WebRTC 音频前端
+│   ├── adapter-firered/        FireRed 本地 ASR
+│   └── audio-frontend*/        音频前端契约与渠道实现
+├── dm/                         对话状态与上下文
 └── app/                        Compose UI（决策日志/模拟车控/录音）、AudioRecorder、
                                 TtsPlayer（WAV）/SystemTtsFallback（TextToSpeech）、
                                 VoiceEngine 装配接线、demo-full/demo-offline 配置资产

@@ -3,7 +3,7 @@ package com.autovoice.app
 import com.autovoice.gatewayclient.GatewayClient
 import com.autovoice.gatewayclient.GatewayPayloadParser
 import com.autovoice.voicecore.TextReply
-import com.autovoice.voicecore.arbiter.DecisionSink
+import com.autovoice.voiceengine.arbiter.DecisionSink
 import com.autovoice.voiceengine.cloud.CloudNluEngine
 import com.google.gson.Gson
 import com.google.gson.JsonObject

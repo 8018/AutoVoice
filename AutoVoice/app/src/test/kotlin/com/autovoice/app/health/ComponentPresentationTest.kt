@@ -4,13 +4,15 @@ import android.content.ContextWrapper
 import com.autovoice.app.audio.AudioRecorder
 import com.autovoice.app.audio.TestAudioSource
 import com.autovoice.audiofrontend.CaptureEffects
+import com.autovoice.engine.channels.health.ChannelComponentReporting
+import com.autovoice.engine.channels.health.ComponentStatusRegistry
 import com.autovoice.voicecore.VadConfig
 import com.autovoice.voicecore.health.*
+import java.util.concurrent.CountDownLatch
+import java.util.concurrent.TimeUnit
 import kotlinx.coroutines.test.runTest
 import org.junit.jupiter.api.Assertions.*
 import org.junit.jupiter.api.Test
-import java.util.concurrent.CountDownLatch
-import java.util.concurrent.TimeUnit
 
 class ComponentPresentationTest {
     @Test fun `disabled and pending labels do not claim failure and recovery removes stale warning`() {

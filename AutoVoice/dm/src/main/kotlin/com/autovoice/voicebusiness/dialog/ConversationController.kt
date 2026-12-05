@@ -52,11 +52,14 @@ class ConversationController(
     }
 
     /** Starts a capture identity without changing the user-visible dialogue state. */
-    fun beginCapture(): String = mutate { newCaptureId().also { captureId = it } }
+    fun beginCapture(id: String = newCaptureId()): String = mutate {
+        captureId = id
+        id
+    }
 
     /** VAD/recording may open a candidate, but only ASR or final semantic evidence can admit it. */
     fun openCapture(id: String = captureId) = mutate {
-        if (id.isNotBlank()) admission.open(id)
+        if (id.isNotBlank() && id == captureId) admission.open(id)
     }
 
     /** Direct/non-VAD inputs receive an identity and an open admission candidate. */
@@ -221,6 +224,16 @@ class ConversationController(
 
     fun isCurrentTurn(turnId: String): Boolean = synchronized(lock) {
         dialogue.isCurrentTurn(turnId)
+    }
+
+    /** A new capture may publish while the previous turn is speaking. Its own adopted
+     * semantic result closes the transcript, even while the turn remains current for playback. */
+    fun publishTranscript(recordId: String, realtime: Boolean, publish: () -> Unit): Unit = mutate { queue ->
+        val current = dialogue.snapshot.value
+        if (current.state == DialogueState.DORMANT) return@mutate
+        if (recordId == current.turnId &&
+            (current.state == DialogueState.RESPONDING || current.state == DialogueState.SPEAKING)) return@mutate
+        if (realtime || (recordId == captureId && admission.owns(recordId))) queue.add(publish)
     }
 
     fun isVisible(turnId: String): Boolean = synchronized(lock) { isVisibleLocked(turnId) }

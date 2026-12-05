@@ -9,7 +9,7 @@ import com.autovoice.voicecore.AsrResult
 import com.autovoice.voicecore.AsrSink
 import com.autovoice.voicecore.TextReply
 import com.autovoice.voicecore.StreamingAudioReply
-import com.autovoice.voicecore.arbiter.DecisionSink
+import com.autovoice.voiceengine.arbiter.DecisionSink
 import com.google.gson.Gson
 import com.google.gson.JsonObject
 import java.util.concurrent.CountDownLatch

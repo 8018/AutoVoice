@@ -10,7 +10,7 @@ from pathlib import Path
 import shutil
 import tempfile
 
-CATALOG = Path(__file__).resolve().parents[2]/'adapter-firered/src/main/resources/firered-model-catalog.json'
+CATALOG = Path(__file__).resolve().parents[2]/'engine/adapter-firered/src/main/resources/firered-model-catalog.json'
 
 def prepare(model_source, attribution_source, output_root, catalog):
     output_root = Path(output_root).resolve()

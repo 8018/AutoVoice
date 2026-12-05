@@ -1,6 +1,7 @@
 package com.autovoice.app.health
 
 import android.util.Log
+import com.autovoice.engine.channels.health.ComponentStatusRegistry
 import com.autovoice.voicecore.health.*
 import com.google.gson.Gson
 import java.util.UUID

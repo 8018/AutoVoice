@@ -1,6 +1,5 @@
 package com.autovoice.app
 
-import com.autovoice.adapteriflytek.RuleNluProvider
 import com.autovoice.voicecore.Intent
 import com.autovoice.voicecore.SlotValue
 import org.junit.jupiter.api.Assertions.assertEquals
@@ -35,7 +34,7 @@ class MockVehicleStateTest {
             intent(
                 "climate",
                 "set_temperature",
-                mapOf(RuleNluProvider.TEMPERATURE_SLOT to SlotValue.Number(24.0)),
+                mapOf("temperature" to SlotValue.Number(24.0)),
             ),
         )
 
@@ -70,7 +69,7 @@ class MockVehicleStateTest {
         val state = MockVehicleState()
         state.apply(intent("climate", "power_on"))
         state.apply(
-            intent("climate", "set_temperature", mapOf(RuleNluProvider.TEMPERATURE_SLOT to SlotValue.Number(26.0))),
+            intent("climate", "set_temperature", mapOf("temperature" to SlotValue.Number(26.0))),
         )
 
         assertNull(state.apply(Intent.unknown("rule.nlu")))
@@ -111,7 +110,7 @@ class MockVehicleStateTest {
                 intent(
                     "climate",
                     "set_temperature",
-                    mapOf(RuleNluProvider.TEMPERATURE_SLOT to SlotValue.StringValue("24")),
+                    mapOf("temperature" to SlotValue.StringValue("24")),
                 ),
             ),
         )
@@ -124,7 +123,7 @@ class MockVehicleStateTest {
         state.apply(intent("climate", "power_on"))
 
         // window 域不认识 set_temperature / climate 域的 power_on 不影响车窗
-        assertNull(state.apply(intent("window", "set_temperature", mapOf(RuleNluProvider.TEMPERATURE_SLOT to SlotValue.Number(20.0)))))
+        assertNull(state.apply(intent("window", "set_temperature", mapOf("temperature" to SlotValue.Number(20.0)))))
         assertFalse(state.isWindowsOpen)
         assertTrue(state.isAcOn) // 空调保持开
         assertEquals(24.0, state.acTemperature)

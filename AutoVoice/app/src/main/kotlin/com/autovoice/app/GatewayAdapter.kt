@@ -24,7 +24,7 @@ import com.autovoice.voicecore.CloudConfig
 import com.autovoice.voicecore.Reply
 import com.autovoice.voicecore.StreamingAudioReply
 import com.autovoice.tts.RealtimePlaybackToken
-import com.autovoice.voicecore.arbiter.DecisionSink
+import com.autovoice.voiceengine.arbiter.DecisionSink
 import com.autovoice.voicecore.session.CloudRunner
 import java.util.concurrent.ConcurrentHashMap
 import kotlinx.coroutines.CoroutineScope
@@ -199,7 +199,7 @@ internal class GatewayCloudRunner(
 
     /** 模型回答文本累计快照，用于音频播放期间上屏。 */
     @Volatile
-    var onReplyText: (String, Boolean) -> Unit = { _, _ -> }
+    var onReplyText: (String, String) -> Unit = { _, _ -> }
 
     @Volatile var onTravelDocument: (String, String, String) -> Unit = { _, _, _ -> }
     fun startTravelGuide(turnId: String) {
@@ -231,7 +231,7 @@ internal class GatewayCloudRunner(
     fun releaseReplyText(turnId: String) {
         releasedReplyTurns.add(turnId)
         pendingReplyText[turnId]?.let {
-            onReplyText(it.text, it.isFinal)
+            onReplyText(turnId, it.text)
             if (it.isFinal) {
                 pendingReplyText.remove(turnId)
                 releasedReplyTurns.remove(turnId)
@@ -243,7 +243,7 @@ internal class GatewayCloudRunner(
         val snapshot = ReplyTextSnapshot(text, isFinal)
         pendingReplyText[turnId] = snapshot
         if (turnId in releasedReplyTurns) {
-            onReplyText(snapshot.text, snapshot.isFinal)
+            onReplyText(turnId, snapshot.text)
             if (isFinal) {
                 pendingReplyText.remove(turnId)
                 releasedReplyTurns.remove(turnId)
@@ -329,10 +329,10 @@ internal class GatewayCloudRunner(
         }
     }
 
-    override fun beginStreamingTurn(utteranceId: String) {
+    override fun beginStreamingTurn(utteranceId: String, doa: Int) {
         if (cfg.enabled) {
             asrModule.recognizeCloud(utteranceId, byteArrayOf(), asrSink(utteranceId))
-            businessSpeech.beginStreamingTurn(utteranceId)
+            businessSpeech.beginStreamingTurn(utteranceId, doa)
         }
     }
 

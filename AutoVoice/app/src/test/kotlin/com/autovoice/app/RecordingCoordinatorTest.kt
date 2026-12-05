@@ -1,6 +1,7 @@
 package com.autovoice.app
 
 import com.autovoice.audiofrontend.vad.VadEvent
+import com.autovoice.engine.channels.WakeWordPort
 import com.autovoice.voicebusiness.dialog.DialogueSnapshot
 import com.autovoice.voicebusiness.dialog.DialogueState
 import kotlinx.coroutines.ExperimentalCoroutinesApi
@@ -289,7 +290,7 @@ class RecordingCoordinatorTest {
         var dialogueResets = 0
         val hardExpiredInteractions = mutableListOf<String>()
 
-        override fun onWake() { events += "wake" }
+        override fun onWake(keyword: String) { events += "wake" }
         override fun onListeningStart(interruptPlayback: Boolean) { events += "listening:$interruptPlayback" }
         override fun onListeningStop() { events += "listening:false" }
         override fun onVadStart() { events += "vad:start" }

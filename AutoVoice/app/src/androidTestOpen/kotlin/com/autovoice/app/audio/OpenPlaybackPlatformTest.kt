@@ -3,19 +3,19 @@ package com.autovoice.app.audio
 import android.util.Log
 import androidx.test.ext.junit.runners.AndroidJUnit4
 import androidx.test.platform.app.InstrumentationRegistry
-import com.autovoice.app.AudioPlayer
-import com.autovoice.app.channel.PlaybackDriverPorts
-import com.autovoice.app.channel.SelectedSpeechChannel
 import com.autovoice.audiofrontend.*
+import com.autovoice.engine.channels.AudioPlayer
+import com.autovoice.engine.channels.PlaybackDriverPorts
+import com.autovoice.engine.channels.SelectedSpeechChannel
 import com.autovoice.tts.PlaybackIdentity
 import com.autovoice.voicecore.*
 import com.autovoice.voicecore.health.*
+import java.util.concurrent.CopyOnWriteArrayList
 import kotlinx.coroutines.*
 import kotlinx.coroutines.channels.Channel
 import org.junit.Assert.*
 import org.junit.Test
 import org.junit.runner.RunWith
-import java.util.concurrent.CopyOnWriteArrayList
 
 /** Real production selection/MediaCodec/AudioTrack probe. No acoustic, microphone or car-AEC claim. */
 @RunWith(AndroidJUnit4::class)
