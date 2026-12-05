@@ -125,3 +125,14 @@ tasks.register("verifyEngineBoundary") {
         }
     }
 }
+
+tasks.register("verifyBusinessBoundary") {
+    group = "verification"
+    doLast {
+        fun dependenciesOf(module: String) = project(module).configurations.getByName("compileClasspath")
+            .incoming.resolutionResult.allComponents.mapNotNull { (it.id as? ProjectComponentIdentifier)?.projectPath }
+        val dmBusiness = dependenciesOf(":dm").filter { it == ":business" || it.startsWith(":business:") }
+        check(dmBusiness.toSet() == setOf(":business:api")) { "DM business dependencies: $dmBusiness" }
+        check(":dm" !in dependenciesOf(":business")) { "Business cannot depend on DM implementation" }
+    }
+}

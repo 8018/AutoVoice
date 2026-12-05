@@ -1,5 +1,6 @@
 package com.autovoice.app
 
+import com.autovoice.business.vehicle.MockVehicleState
 import android.content.ContextWrapper
 import com.autovoice.app.health.*
 import com.autovoice.engine.channels.AudioPlayer

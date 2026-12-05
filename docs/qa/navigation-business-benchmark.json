@@ -342,7 +342,7 @@
       "category": "normal",
       "target": "GPS常用地址和GCJ地点混合成草稿，经官方转换后按顺序交接",
       "status": "offline_passed",
-      "test": "AutoVoice/voice-business/src/test/kotlin/com/autovoice/voicebusiness/navigation/NavigationBusinessBoundaryTest.kt",
+      "test": "AutoVoice/business/src/test/kotlin/com/autovoice/voicebusiness/navigation/NavigationBusinessBoundaryTest.kt",
       "evidence": "docs/navigation-mixed-trip-report.md"
     },
     {
@@ -351,7 +351,7 @@
       "category": "failure",
       "target": "转换失败、缺定位、断网或超时不得打开原混合坐标路线",
       "status": "offline_passed",
-      "test": "AutoVoice/voice-business/src/test/kotlin/com/autovoice/voicebusiness/navigation/NavigationBusinessBoundaryTest.kt",
+      "test": "AutoVoice/business/src/test/kotlin/com/autovoice/voicebusiness/navigation/NavigationBusinessBoundaryTest.kt",
       "evidence": "docs/navigation-mixed-trip-report.md"
     },
     {
@@ -360,7 +360,7 @@
       "category": "boundary",
       "target": "数量、顺序、已有GCJ坐标与保存地址版本必须核对",
       "status": "offline_passed",
-      "test": "AutoVoice/voice-business/src/test/kotlin/com/autovoice/voicebusiness/navigation/NavigationBusinessBoundaryTest.kt",
+      "test": "AutoVoice/business/src/test/kotlin/com/autovoice/voicebusiness/navigation/NavigationBusinessBoundaryTest.kt",
       "evidence": "docs/navigation-mixed-trip-report.md"
     },
     {
@@ -369,7 +369,7 @@
       "category": "multi_turn",
       "target": "取消、替换、保存地址变化及晚到或重复回调不得打开旧路线",
       "status": "offline_passed",
-      "test": "AutoVoice/voice-business/src/test/kotlin/com/autovoice/voicebusiness/navigation/NavigationBusinessBoundaryTest.kt",
+      "test": "AutoVoice/business/src/test/kotlin/com/autovoice/voicebusiness/navigation/NavigationBusinessBoundaryTest.kt",
       "evidence": "docs/navigation-mixed-trip-report.md"
     },
     {

@@ -93,7 +93,7 @@ class ResponseDispatcher(
         output.playRealtimeStream(token, reply) { end ->
             if (end.speakText.isNotBlank()) onReplyText(end.speakText)
             end.intent?.takeIf { it.domain == "conversation" }?.let {
-                business.handle(BusinessCommand("realtime", it))
+                business.handle(BusinessCommand(token.playbackOwner, it))
             }
         }
     }

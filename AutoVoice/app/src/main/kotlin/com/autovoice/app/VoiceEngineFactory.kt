@@ -1,9 +1,11 @@
 package com.autovoice.app
 
+import com.autovoice.business.vehicle.MockVehicleState
 import android.content.Context
 import android.net.ConnectivityManager
 import android.util.Log
-import com.autovoice.app.business.AppBusinessHandler
+import com.autovoice.business.BusinessHandler
+import com.autovoice.business.DefaultBusinessHandler
 import com.autovoice.app.health.CloudConnectionReporting
 import com.autovoice.app.telemetry.TelemetryClient
 import com.autovoice.app.telemetry.TelemetryStages
@@ -78,6 +80,7 @@ internal object VoiceEngineFactory {
         bindNavigationAdoptionSender: ((NavigationTaskContextRef) -> Unit) -> Unit = {},
         onNavigationTransportReset: () -> Unit = { navigation?.abortPendingTask() },
         renderSink: RenderReferenceSink? = null,
+        bindUiBusiness: (BusinessHandler) -> Unit = {},
     ): VoiceEngine {
         channel.validateConfig(cfg)
         // 时钟同步：telemetry 先于 cloudRunner 创建，offset 提供者延迟绑定（仿
@@ -195,7 +198,7 @@ internal object VoiceEngineFactory {
             // T7：仲裁器 utteranceId provider 延迟读装配后 engine 的会话成员（session 在
             // VoiceEngine init 里由本 arbiter 装配，构造时序上后者先于前者，用可空引用桥接）
             // 业务路由位于引擎之外。只有状态机与仲裁通过后的语义才会抵达此边界。
-            val business = AppBusinessHandler(
+            val business = DefaultBusinessHandler(
                 vehicle = vehicle,
                 navigation = navigation,
                 onVehicleApplied = onVehicleApplied,
@@ -283,6 +286,7 @@ internal object VoiceEngineFactory {
             bindNavigationAdoptionSender { context ->
                 cloudRunner.sendNavigationSelectionStart(context)
             }
+            bindUiBusiness(business)
             return engine
         } catch (error: Throwable) {
             if (engineToClose != null) runCatching { engineToClose.close() }

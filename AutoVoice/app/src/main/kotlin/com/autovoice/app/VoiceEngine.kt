@@ -3,6 +3,7 @@ package com.autovoice.app
 import android.util.Log
 import com.autovoice.app.telemetry.TelemetryClient
 import com.autovoice.app.telemetry.TelemetryStages
+import com.autovoice.business.OperationId
 import com.autovoice.business.BusinessHandler
 import com.autovoice.voiceengine.RecognitionGate
 import com.autovoice.voiceengine.CloudTextNluEngine
@@ -187,6 +188,7 @@ class VoiceEngine(
                     "info",
                     mapOf(
                         "intent" to "${intent.domain}/${intent.intent}",
+                        "operationId" to OperationId.from(intent)?.id,
                         "result" to result.status.name.lowercase(),
                         "speakText" to (result.speakText ?: ""),
                     ),
