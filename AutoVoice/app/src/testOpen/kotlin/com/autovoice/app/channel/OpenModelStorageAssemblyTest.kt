@@ -1,7 +1,7 @@
 package com.autovoice.app.channel
 
 import android.content.ContextWrapper
-import com.autovoice.app.MockVehicleState
+import com.autovoice.business.vehicle.MockVehicleState
 import com.autovoice.app.VehicleContext
 import com.autovoice.app.VehicleContextProvider
 import com.autovoice.app.VoiceEngineFactory

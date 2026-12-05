@@ -22,6 +22,8 @@ AutoVoice/                      Android 端（Kotlin）
 │   ├── adapter-webrtc/         WebRTC 音频前端
 │   ├── adapter-firered/        FireRed 本地 ASR
 │   └── audio-frontend*/        音频前端契约与渠道实现
+├── business/                   空调、车窗、导航等业务执行
+│   └── api/                    BusinessHandler、BusinessCommand 与稳定操作 ID
 ├── dm/                         对话状态与上下文
 └── app/                        Compose UI（决策日志/模拟车控/录音）、AudioRecorder、
                                 TtsPlayer（WAV）/SystemTtsFallback（TextToSpeech）、

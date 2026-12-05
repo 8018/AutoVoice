@@ -74,12 +74,12 @@ class NavigationSessionTest {
         val session = NavigationSession(interactionIdProvider = { "i" })
         val candidates = listOf(NavigationExecutor.NavigationCandidate("airport", 30.0, 104.0, candidateId = "a"))
         session.offer(candidates, "s", "t")
-        session.onDialogueState(com.autovoice.voicebusiness.dialog.DialogueSnapshot())
+        session.onInteractionChanged(null)
         assertTrue(session.snapshot.candidates.isEmpty())
         session.offer(candidates, "s2", "t2")
         assertNotNull(session.claimSelection("s2", "a"))
         assertFalse(session.abortSelection())
-        session.onDialogueState(com.autovoice.voicebusiness.dialog.DialogueSnapshot())
+        session.onInteractionChanged(null)
         assertEquals(com.autovoice.voicebusiness.dialog.TaskStatus.EXECUTING, session.snapshot.taskStatus)
     }
 

@@ -1,5 +1,8 @@
 package com.autovoice.app
 
+import com.autovoice.business.BusinessHandler
+import com.autovoice.business.BusinessResult
+import com.autovoice.business.vehicle.MockVehicleState
 import android.app.Application
 import android.content.Context
 import android.content.Intent as AndroidIntent
@@ -179,6 +182,7 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
     @Volatile private var openPlaybackSpeaking = false
 
     /** 端侧引擎：候选协调 + 仲裁流水线 + 单一对话状态机 + 播报/执行路由。 */
+    private lateinit var business: BusinessHandler
     private lateinit var engine: VoiceEngine
 
     /** 只观察共享 PCM，不自行创建 AudioRecord。 */
@@ -217,14 +221,16 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
     fun dismissNavigationCandidates() {
         if (!::engine.isInitialized) return
         val interactionId = engine.conversation.snapshot.value.interactionId
-        dialogueManager.dismissSelection()
-        interactionId?.let(engine::onFollowUpExpired)
+        val command = dialogueManager.dismissalCommand() ?: return
+        if (business.handle(command).status == BusinessResult.Status.APPLIED) {
+            interactionId?.let(engine::onFollowUpExpired)
+        }
     }
 
     /** UI and voice selection converge on NavigationSession.claimSelection; first claimant wins. */
     fun selectNavigationCandidate(candidate: NavigationExecutor.NavigationCandidate) {
         if (!::engine.isInitialized) return
-        dialogueManager.selectCandidate(candidate, engine.conversation.snapshot.value.turnId ?: "ui-navigation")
+        dialogueManager.selectionCommand(candidate)?.let(business::handle)
     }
 
     init {
@@ -350,7 +356,7 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
     fun clearPermissionHint() = onAudioPermissionGranted()
 
     private fun handleDialogueState(snapshot: DialogueSnapshot) {
-        dialogueManager.onDialogueState(snapshot)
+        dialogueManager.onInteractionChanged(snapshot.interactionId.takeUnless { snapshot.state == DialogueState.DORMANT })
         val state = dialogueToUiPhase(snapshot.state)
         _uiState.update { it.copy(sessionState = state) }
         recordingCoordinator.onDialogueState(snapshot)
@@ -555,6 +561,7 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
                 }
             },
             vehicle = vehicleState,
+            bindUiBusiness = { business = it },
             vehicleContext = vehicleContext,
             // 导航执行（spec §4.2）：applicationContext + NEW_TASK 拉起高德 App；
             // 未安装/无处理 Activity 时 runCatching 吞掉异常返回 false（记 skipped）

@@ -1,6 +1,7 @@
 package com.autovoice.app
 
-import com.autovoice.app.business.AppBusinessHandler
+import com.autovoice.business.vehicle.MockVehicleState
+import com.autovoice.business.DefaultBusinessHandler
 import com.autovoice.app.telemetry.TelemetryClient
 import com.autovoice.app.telemetry.TelemetryStages
 import com.autovoice.engine.channels.AudioPlayer
@@ -634,7 +635,7 @@ class VoiceEngineTest {
             local = local,
             cloud = cloud,
             tts = output,
-            business = AppBusinessHandler(
+            business = DefaultBusinessHandler(
                 vehicle,
                 navigation,
                 onExitDialogue = { engineRef?.exitCurrentDialogue() },
@@ -1852,7 +1853,7 @@ class VoiceEngineTest {
                 scope = scope,
                 isCurrentTurn = { true },
             ),
-            business = AppBusinessHandler(MockVehicleState(), null),
+            business = DefaultBusinessHandler(MockVehicleState(), null),
             scope = scope,
         )
         runBlocking {
