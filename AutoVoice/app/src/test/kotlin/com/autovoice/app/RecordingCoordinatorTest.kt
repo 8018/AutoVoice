@@ -1,5 +1,6 @@
 package com.autovoice.app
 
+import com.autovoice.audiofrontend.capture.RecordingCapture
 import com.autovoice.audiofrontend.vad.VadEvent
 import com.autovoice.engine.channels.WakeWordPort
 import com.autovoice.voicebusiness.dialog.DialogueSnapshot

@@ -1,5 +1,10 @@
 package com.autovoice.app.audio
 
+import com.autovoice.audiofrontend.capture.CaptureFrontendBatch
+import com.autovoice.audiofrontend.capture.CaptureCompletion
+import com.autovoice.audiofrontend.capture.RecordingCapture
+import com.autovoice.audiofrontend.capture.AudioRecorder
+import com.autovoice.audiofrontend.capture.TestAudioSource
 import android.content.ContextWrapper
 import com.autovoice.app.*
 import com.autovoice.audiofrontend.*

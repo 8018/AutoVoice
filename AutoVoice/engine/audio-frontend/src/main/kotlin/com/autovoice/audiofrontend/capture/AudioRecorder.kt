@@ -1,4 +1,4 @@
-package com.autovoice.app.audio
+package com.autovoice.audiofrontend.capture
 
 import android.annotation.SuppressLint
 import android.content.Context
@@ -14,11 +14,6 @@ import com.autovoice.audiofrontend.CaptureEffectsFactory
 import com.autovoice.audiofrontend.VadEngineFactory
 import com.autovoice.audiofrontend.vad.OpenMicBargeInGate
 import com.autovoice.audiofrontend.vad.VadEvent
-import com.autovoice.app.RecordingCapture
-import com.autovoice.app.CaptureFrontendBatch
-import com.autovoice.app.CaptureFrontendFailure
-import com.autovoice.app.CaptureCompletion
-import com.autovoice.app.CaptureStreamingInput
 import com.autovoice.audiofrontend.FrontendBatch
 import com.autovoice.audiofrontend.VadPurpose
 import com.autovoice.audiofrontend.VadObservation

@@ -1,4 +1,4 @@
-package com.autovoice.app.audio
+package com.autovoice.audiofrontend.capture
 
 import org.junit.jupiter.api.Assertions.assertArrayEquals
 import org.junit.jupiter.api.Assertions.assertEquals

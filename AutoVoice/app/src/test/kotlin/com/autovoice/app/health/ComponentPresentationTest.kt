@@ -1,8 +1,8 @@
 package com.autovoice.app.health
 
 import android.content.ContextWrapper
-import com.autovoice.app.audio.AudioRecorder
-import com.autovoice.app.audio.TestAudioSource
+import com.autovoice.audiofrontend.capture.AudioRecorder
+import com.autovoice.audiofrontend.capture.TestAudioSource
 import com.autovoice.audiofrontend.CaptureEffects
 import com.autovoice.engine.channels.health.ChannelComponentReporting
 import com.autovoice.engine.channels.health.ComponentStatusRegistry

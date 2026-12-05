@@ -10,7 +10,7 @@ import android.util.Log
 import androidx.lifecycle.AndroidViewModel
 import androidx.lifecycle.viewModelScope
 import com.autovoice.app.BuildConfig
-import com.autovoice.app.audio.AudioRecorder
+import com.autovoice.audiofrontend.capture.AudioRecorder
 import com.autovoice.tts.android.TtsPlayer
 import com.autovoice.app.health.*
 import com.autovoice.tts.AudioPlayer
