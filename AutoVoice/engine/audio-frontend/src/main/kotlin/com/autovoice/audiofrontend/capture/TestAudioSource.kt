@@ -1,4 +1,4 @@
-package com.autovoice.app.audio
+package com.autovoice.audiofrontend.capture
 
 import android.content.Context
 import android.util.Log
@@ -13,9 +13,11 @@ import android.util.Log
  *
  * 资源缺失 → [fromConfig] 返回 null（AudioRecorder 降级麦克风并记录日志）。
  */
-class TestAudioSource internal constructor(
+class TestAudioSource(
     private val pcm: ByteArray,
 ) {
+    init { require(pcm.isNotEmpty()) }
+
     private var cursor = 0
 
     /**

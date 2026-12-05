@@ -80,6 +80,16 @@ fun Project.configureAndroidUnitTestCoverage(variant: String = "debug") {
             executionData.from(legacy.layout.buildDirectory.file(
                 "outputs/unit_test_code_coverage/debugUnitTest/testDebugUnitTest.exec",
             ))
+            // App integration tests exercise the shared recorder through both channel assemblies.
+            val app = project(":app")
+            for (channel in listOf("IflytekDebug", "OpenDebug")) {
+                val testTask = "test${channel}UnitTest"
+                val coverageDir = channel.replaceFirstChar { it.lowercase() } + "UnitTest"
+                dependsOn(":app:$testTask")
+                executionData.from(app.layout.buildDirectory.file(
+                    "outputs/unit_test_code_coverage/$coverageDir/$testTask.exec",
+                ))
+            }
         }
     }
 }

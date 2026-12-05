@@ -1,10 +1,5 @@
-package com.autovoice.app.telemetry
+package com.autovoice.common.telemetry
 
-import com.autovoice.common.telemetry.TelemetryEventBatch
-import com.autovoice.common.telemetry.TelemetryRoundPayload
-import com.autovoice.common.telemetry.TelemetryTransport
-
-import android.util.Log
 import java.util.concurrent.atomic.AtomicBoolean
 import java.util.concurrent.atomic.AtomicInteger
 import kotlinx.coroutines.CancellationException
@@ -20,6 +15,7 @@ internal class TelemetryUploadDispatcher(
     private val transport: TelemetryTransport,
     jsonCapacity: Int = 64,
     audioCapacity: Int = 2,
+    private val warn: (String, Throwable?) -> Unit = { _, _ -> },
     private val closeGraceMs: Long = 5_000L,
 ) {
     private sealed interface JsonUpload {
@@ -86,21 +82,20 @@ internal class TelemetryUploadDispatcher(
     private suspend fun send(kind: String, request: suspend () -> Int) {
         try {
             val code = request()
-            if (code !in 200..299) Log.w(TAG, "telemetry $kind upload failed: http $code")
+            if (code !in 200..299) warn("telemetry $kind upload failed: http $code", null)
         } catch (cancelled: CancellationException) {
             throw cancelled
         } catch (failure: Exception) {
-            Log.w(TAG, "telemetry $kind upload failed", failure)
+            warn("telemetry $kind upload failed", failure)
         }
     }
 
     private fun noteDrop(kind: String, counter: AtomicInteger) {
         val count = counter.incrementAndGet()
-        if (count == 1 || count % 64 == 0) Log.w(TAG, "telemetry $kind queue full or closed; dropped=$count")
+        if (count == 1 || count % 64 == 0) warn("telemetry $kind queue full or closed; dropped=$count", null)
     }
 
     private companion object {
-        const val TAG = "TelemetryClient"
         const val MAX_AUDIO_UPLOAD_BYTES = 1_920_000
     }
 }

@@ -98,16 +98,22 @@ class ConversationController(
         resetLocked(queue)
     }
 
+    /** Close only the listening window opened by the reply that offered the dismissed task. */
+    fun dismissFollowUp(interactionId: String, originTurnId: String): Boolean = mutate { queue ->
+        val current = dialogue.snapshot.value
+        if (current.interactionId != interactionId || current.state != DialogueState.LISTENING ||
+            current.turnId != null || current.followUpOriginTurnId != originTurnId
+        ) return@mutate false
+        resetLocked(queue)
+        true
+    }
+
     fun onFollowUpExpired(interactionId: String, expected: DialogueSnapshot? = null): DialogueSnapshot = mutate { queue ->
-        // A newer ASR-admitted turn can share the same interaction ID. Only explicit UI dismissal
-        // omits the expected snapshot; timer events must compare the exact listening state.
-        if (expected != null && dialogue.snapshot.value != expected) return@mutate dialogue.snapshot.value
-        if (dialogue.snapshot.value.interactionId == interactionId) {
-            admission.reset()
-            captureId = ""
-            clearPending(queue)
-        }
-        dialogue.onFollowUpExpired(interactionId).also { next -> queue.add { onState(next) } }
+        val current = dialogue.snapshot.value
+        if (current.interactionId != interactionId || current.state != DialogueState.LISTENING ||
+            current.turnId != null || (expected != null && current != expected)
+        ) return@mutate current
+        resetLocked(queue)
     }
 
     fun onThinkingExpired(turnId: String): DialogueSnapshot = mutate { queue ->

@@ -13,6 +13,7 @@ dependencies {
     implementation(libs.retrofit.gson)
     implementation(libs.coroutines.core)
     implementation(libs.gson)
+    testImplementation(libs.orgjson)
     testImplementation(libs.mockwebserver)
     testImplementation(libs.junit)
     testImplementation(libs.coroutines.test)

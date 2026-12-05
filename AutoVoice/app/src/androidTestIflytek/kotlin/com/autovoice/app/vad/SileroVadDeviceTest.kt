@@ -15,7 +15,7 @@ import org.junit.runner.RunWith
  *
  * 确定性输入，不走麦克风：assets 里打包的真实 TTS 语音 wav（cmd_open_ac.wav，
  * "打开空调" 1.43s + 1.5s 尾部静音）逐 1024B 帧喂入，喂帧方式与
- * [com.autovoice.app.audio.AudioRecorder.processBlock] 完全一致：
+ * [com.autovoice.audiofrontend.capture.AudioRecorder.processBlock] 完全一致：
  * `gate.feed(vad.feed(block))`。
  *
  * 验证目标（真机 onnxruntime-android 运行时 + APK 合并的模型资产）：

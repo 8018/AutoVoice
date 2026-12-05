@@ -1,5 +1,10 @@
 package com.autovoice.app
 
+import com.autovoice.engine.channels.MicrophoneRouter
+import com.autovoice.voicebusiness.dialog.RecordingSession
+import com.autovoice.voicebusiness.dialog.microphoneRoute
+import com.autovoice.engine.channels.RecordingLifecycleSnapshot
+import com.autovoice.audiofrontend.capture.RecordingCapture
 import com.autovoice.audiofrontend.vad.VadEvent
 import com.autovoice.engine.channels.WakeWordPort
 import com.autovoice.voicebusiness.dialog.DialogueSnapshot
@@ -83,11 +88,11 @@ class RecordingCoordinatorTest {
 
         val waiting = DialogueSnapshot(DialogueState.LISTENING, "interaction")
         pipeline.dialogueSnapshot = waiting
-        coordinator.onDialogueState(waiting)
+        coordinator.applyRoute(waiting.microphoneRoute())
         assertTrue(capture.followUpEnabled)
 
         pipeline.dialogueSnapshot = DialogueSnapshot()
-        coordinator.onDialogueState(pipeline.dialogueSnapshot)
+        coordinator.applyRoute(pipeline.dialogueSnapshot.microphoneRoute())
         runCurrent()
 
         assertFalse(capture.followUpEnabled)
@@ -104,7 +109,7 @@ class RecordingCoordinatorTest {
         capture.monitoringResult = false
         val waiting = DialogueSnapshot(DialogueState.LISTENING, "interaction")
         pipeline.dialogueSnapshot = waiting
-        coordinator.onDialogueState(waiting)
+        coordinator.applyRoute(waiting.microphoneRoute())
         assertEquals(listOf("interaction"), pipeline.hardExpiredInteractions)
         assertFalse(capture.followUpEnabled)
     }
@@ -119,11 +124,11 @@ class RecordingCoordinatorTest {
         runCurrent()
         val waiting = DialogueSnapshot(DialogueState.LISTENING, "interaction")
         pipeline.dialogueSnapshot = waiting
-        coordinator.onDialogueState(waiting)
+        coordinator.applyRoute(waiting.microphoneRoute())
         capture.detectFollowUp = {
             // Detection was already in flight when the exit semantic reset the dialogue.
             pipeline.dialogueSnapshot = DialogueSnapshot()
-            coordinator.onDialogueState(pipeline.dialogueSnapshot)
+            coordinator.applyRoute(pipeline.dialogueSnapshot.microphoneRoute())
             true
         }
         capture.raw.emit(byteArrayOf(1, 2))
@@ -135,6 +140,26 @@ class RecordingCoordinatorTest {
         assertTrue(wake.armed)
     }
 
+    @Test fun `queued speech from an earlier listening window cannot start the next one`() = runTest {
+        val capture = FakeCapture()
+        val pipeline = FakePipeline()
+        val coordinator = coordinator(capture, FakeWakeWord(), pipeline) {}
+        coordinator.onForeground()
+        runCurrent()
+        val first = DialogueSnapshot(DialogueState.LISTENING, "interaction", listenWindowGeneration = 1)
+        pipeline.dialogueSnapshot = first
+        coordinator.applyRoute(first.microphoneRoute())
+        capture.detectFollowUp = {
+            pipeline.dialogueSnapshot = first.copy(listenWindowGeneration = 2)
+            coordinator.applyRoute(pipeline.microphoneRoute)
+            true
+        }
+        capture.raw.emit(byteArrayOf(1, 2))
+        runCurrent()
+        assertFalse(coordinator.isRecording)
+        assertTrue(capture.followUpEnabled)
+    }
+
     @Test fun `follow up detection still starts capture while dialogue is listening`() = runTest {
         val capture = FakeCapture().apply { detectFollowUp = { true } }
         val pipeline = FakePipeline()
@@ -144,7 +169,7 @@ class RecordingCoordinatorTest {
         runCurrent()
         val waiting = DialogueSnapshot(DialogueState.LISTENING, "interaction")
         pipeline.dialogueSnapshot = waiting
-        coordinator.onDialogueState(waiting)
+        coordinator.applyRoute(waiting.microphoneRoute())
         capture.raw.emit(byteArrayOf(1, 2))
         runCurrent()
         assertTrue(coordinator.isRecording)
@@ -185,7 +210,7 @@ class RecordingCoordinatorTest {
 
         assertFalse(wake.armed)
         assertTrue(states.last().vadUnavailable)
-        coordinator.onDialogueState(DialogueSnapshot())
+        coordinator.applyRoute(DialogueSnapshot().microphoneRoute())
         runCurrent()
         assertTrue(capture.monitoring)
         assertTrue(wake.armed)
@@ -214,7 +239,7 @@ class RecordingCoordinatorTest {
         wake: FakeWakeWord,
         pipeline: FakePipeline,
         onState: (RecordingLifecycleSnapshot) -> Unit,
-    ) = RecordingCoordinator(
+    ) = MicrophoneRouter(
         capture = capture,
         wakeWord = wake,
         pipeline = pipeline,
@@ -277,7 +302,7 @@ class RecordingCoordinatorTest {
         override fun close() = Unit
     }
 
-    private class FakePipeline : RecordingPipeline {
+    private class FakePipeline : RecordingSession() {
         override var dialogueSnapshot = DialogueSnapshot()
         val events = mutableListOf<String>()
         var streamingBlocks = 0

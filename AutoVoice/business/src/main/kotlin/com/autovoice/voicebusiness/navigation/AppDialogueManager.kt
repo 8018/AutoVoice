@@ -1,6 +1,8 @@
 package com.autovoice.voicebusiness.navigation
 
 import com.autovoice.business.BusinessCommand
+import com.autovoice.business.BusinessHandler
+import com.autovoice.business.BusinessResult
 import java.util.UUID
 import com.autovoice.voicecore.Intent
 import com.autovoice.voicecore.SlotValue
@@ -8,9 +10,10 @@ import com.autovoice.voicebusiness.dialog.TaskEndReason
 
 /** Application-level task coordination. Recognition, arbitration and transport remain outside. */
 class AppDialogueManager(
-    interactionIdProvider: (String) -> String,
+    interactionIdProvider: (String) -> String?,
     private val onNavigation: (NavigationSnapshot) -> Unit,
     launchNavigation: (String) -> Boolean,
+    private val onReplyText: (String) -> Unit = {},
     private val applyChatMode: (Boolean) -> Boolean = { true },
 ) {
     private var sendContext: (NavigationTaskContextRef) -> Unit = {}
@@ -29,14 +32,9 @@ class AppDialogueManager(
         return true
     }
 
-    val navigationSession = NavigationSession(interactionIdProvider) { snapshot ->
+    val navigationSession = NavigationSession({ turnId -> interactionIdProvider(turnId) ?: "interaction:$turnId" }) { snapshot ->
         onNavigation(snapshot)
-        val next = if (snapshot.taskId != null && snapshot.interactionId != null &&
-            !snapshot.selectionId.isNullOrBlank()
-        ) {
-            NavigationTaskContextRef(snapshot.taskId, snapshot.candidateVersion,
-                snapshot.interactionId, snapshot.selectionId)
-        } else null
+        val next = snapshot.contextRef()
         if (next != null && next != publishedContext) {
             publishedContext = next
             sendContext(next)
@@ -54,17 +52,55 @@ class AppDialogueManager(
 
     fun onInteractionChanged(activeInteractionId: String?) = navigationSession.onInteractionChanged(activeInteractionId)
 
-    fun dismissSelection() = navigationSession.cancelSelection()
+    fun navigationContext(): NavigationTaskContextRef? = navigationSession.snapshot.contextRef()
 
-    fun abortPendingTask() = navigationExecutor.abortPendingTask()
+    private fun NavigationSnapshot.contextRef(): NavigationTaskContextRef? {
+        if (taskId == null || interactionId == null || selectionId.isNullOrBlank()) return null
+        return NavigationTaskContextRef(taskId, candidateVersion, interactionId, selectionId)
+    }
+
+    fun onContextMissing(ref: NavigationTaskContextRef) {
+        if (navigationSession.contextMissing(ref)) onReplyText("地点选择已失效，请重新搜索")
+    }
+
+    fun onTransportDisconnected() { navigationSession.abortSelection() }
+    fun onTransportReady() { navigationSession.abortSelection() }
+    fun onBackground() { navigationSession.abortSelection() }
+    fun onDialogueReset() { navigationSession.abortSelection() }
+    fun onModeChanged() { navigationSession.cancelSelection() }
+
+    fun onInteractionExpired(interactionId: String) {
+        val identity = navigationSession.activeIdentity() ?: return
+        if (identity.interactionId == interactionId) navigationSession.abortSelection(expected = identity)
+    }
+
+    private var uiBusiness: BusinessHandler? = null
+    private var endFollowUp: (String, String) -> Unit = { _, _ -> }
+
+    fun bindUiActions(handler: BusinessHandler, endFollowUp: (String, String) -> Unit) {
+        uiBusiness = handler
+        this.endFollowUp = endFollowUp
+    }
+
+    fun selectCandidate(displayed: NavigationSnapshot, candidate: NavigationExecutor.NavigationCandidate) {
+        selectionCommand(displayed, candidate)?.let { uiBusiness?.handle(it) }
+    }
+
+    fun dismissCandidates(displayed: NavigationSnapshot) {
+        val interactionId = displayed.interactionId ?: return
+        val originTurnId = displayed.originTurnId ?: return
+        val command = dismissalCommand(displayed) ?: return
+        if (uiBusiness?.handle(command)?.status == BusinessResult.Status.APPLIED &&
+            navigationSession.snapshot.let { it.taskId == null && it.candidateVersion == displayed.candidateVersion }
+        ) endFollowUp(interactionId, originTurnId)
+    }
 
     fun close() {
         setChatMode(false)
         navigationSession.abortSelection(TaskEndReason.ABORTED)
     }
 
-    fun selectionCommand(candidate: NavigationExecutor.NavigationCandidate): BusinessCommand? {
-        val snapshot = navigationSession.snapshot
+    internal fun selectionCommand(snapshot: NavigationSnapshot, candidate: NavigationExecutor.NavigationCandidate): BusinessCommand? {
         if (snapshot.selectionId == null || candidate !in snapshot.candidates) return null
         return candidateCommand(snapshot, NavigationExecutor.INTENT_NAVIGATE, "select", mapOf(
             "candidateId" to SlotValue.StringValue(candidate.candidateId),
@@ -74,8 +110,8 @@ class AppDialogueManager(
         ))
     }
 
-    fun dismissalCommand(): BusinessCommand? = candidateCommand(
-        navigationSession.snapshot, NavigationExecutor.INTENT_CANCEL_NAVIGATION, "cancel", emptyMap(),
+    internal fun dismissalCommand(displayed: NavigationSnapshot): BusinessCommand? = candidateCommand(
+        displayed, NavigationExecutor.INTENT_CANCEL_NAVIGATION, "cancel", emptyMap(),
     )
 
     private fun candidateCommand(
@@ -84,6 +120,7 @@ class AppDialogueManager(
         operation: String,
         candidateSlots: Map<String, SlotValue>,
     ): BusinessCommand? {
+        if (snapshot !== navigationSession.snapshot || snapshot.candidates.isEmpty()) return null
         val slots = mutableMapOf<String, SlotValue>(
             "navigationOperation" to SlotValue.StringValue(operation),
             "taskId" to SlotValue.StringValue(snapshot.taskId ?: return null),

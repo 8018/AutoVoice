@@ -1,9 +1,10 @@
-package com.autovoice.app
+package com.autovoice.engine.channels
 
+import com.autovoice.audiofrontend.capture.CaptureFrontendBatch
+import com.autovoice.audiofrontend.capture.RecordingCapture
 import com.autovoice.audiofrontend.vad.VadEvent
-import com.autovoice.engine.channels.WakeWordPort
-import com.autovoice.voicebusiness.dialog.DialogueSnapshot
-import com.autovoice.voicebusiness.dialog.DialogueState
+import com.autovoice.voiceengine.api.MicrophoneEvents
+import com.autovoice.voiceengine.api.MicrophoneRoute
 import com.autovoice.voicecore.health.rethrowCancellationOrFatal
 import kotlinx.coroutines.CoroutineDispatcher
 import kotlinx.coroutines.CoroutineScope
@@ -11,69 +12,9 @@ import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.currentCoroutineContext
 import kotlinx.coroutines.ensureActive
-import kotlinx.coroutines.flow.SharedFlow
 import kotlinx.coroutines.launch
 
-/** Recorder-owned input epoch; null means idle DSP. Positions remain original capture samples. */
-data class CaptureFrontendBatch(val inputEpoch: Long?, val batch: com.autovoice.audiofrontend.FrontendBatch,
-    val followUpEpoch: Long? = null, val bargeInEpoch: Long? = null, val speechConfirmedForInput: Boolean = false)
-data class CaptureFrontendFailure(val inputEpoch: Long?, val error: com.autovoice.voicecore.health.ComponentError)
-data class CaptureCompletion(val inputEpoch: Long?, val batches: List<CaptureFrontendBatch>,
-    val tail: ByteArray, val segments: List<ByteArray>, val failure: CaptureFrontendFailure? = null)
-data class CaptureStreamingInput(val inputEpoch: Long, val captureStreamEpoch: Long, val startSample: Long)
-
-/** Android 采集驱动边界；实现只管理 AudioRecord/VAD/RNNoise 资源，不决定音频去向。 */
-interface RecordingCapture : AutoCloseable {
-    val frontendBatchSignal: kotlinx.coroutines.flow.StateFlow<Long>? get() = null
-    val inputEpoch: Long? get() = null
-    val frontendFailure: CaptureFrontendFailure? get() = null
-    fun drainFrontendBatches(): List<CaptureFrontendBatch> = emptyList()
-    /** Null preserves the legacy stop/getter path. Open implementations freeze ownership atomically. */
-    fun stopAndSnapshot(): CaptureCompletion? = null
-    /** Continuous processed streaming ownership, without ordinary whole-turn retention. */
-    fun beginStreamingInput(): CaptureStreamingInput? = null
-    fun endStreamingInput() = Unit
-    fun abortInput() = stop()
-    fun detectAuxiliarySpeech(event: CaptureFrontendBatch, purpose: com.autovoice.audiofrontend.VadPurpose): Boolean = false
-    val pcmBlocks: SharedFlow<ByteArray>
-    val rawPcmBlocks: SharedFlow<ByteArray>
-    val vadEvents: SharedFlow<VadEvent>
-    val vadAvailable: Boolean
-    val openMicBargeInAvailable: Boolean
-
-    fun startMonitoring(): Boolean
-    fun stopMonitoring()
-    fun setOpenMicBargeInListening(enabled: Boolean)
-    fun setFollowUpListening(enabled: Boolean)
-    fun detectOpenMicBargeIn(block: ByteArray): Boolean
-    fun detectFollowUpSpeech(block: ByteArray): Boolean
-    fun start(includeBargeInPreRoll: Boolean = false): Boolean
-    fun stop()
-    fun finishProcessedAudio(): ByteArray
-    fun finishSegments(): List<ByteArray>
-}
-
-/** 录音协调器到语音引擎的单向端口；引擎替换时实现可动态转发到新实例。 */
-internal interface RecordingPipeline {
-    val dialogueSnapshot: DialogueSnapshot
-    fun onWake(keyword: String = "")
-    fun onListeningStart(interruptPlayback: Boolean)
-    fun onListeningStop()
-    fun onVadStart()
-    fun onVadEnd()
-    fun appendStreamingCloudAudio(block: ByteArray)
-    fun finishStreamingCloudAudio()
-    fun cancelStreamingCloudAudio()
-    fun onCloudSegment(segment: ByteArray)
-    fun onTurnSegment(segment: ByteArray)
-    fun appendRealtimeChatAudio(block: ByteArray)
-    fun startRealtimeChat()
-    fun finishRealtimeChat()
-    fun onInteractionExpired(interactionId: String)
-    fun resetDialogue()
-}
-
-internal data class RecordingLifecycleSnapshot(
+data class RecordingLifecycleSnapshot(
     val recording: Boolean = false,
     val wakeListening: Boolean = false,
     val permissionRequired: Boolean = false,
@@ -87,10 +28,10 @@ internal data class RecordingLifecycleSnapshot(
  * Owns the microphone-use lifecycle, not dialogue state, ASR/NLU, arbitration or playback.
  * Exactly one shared capture is routed to wake monitoring, a normal turn, follow-up VAD or realtime.
  */
-internal class RecordingCoordinator(
+class MicrophoneRouter(
     private val capture: RecordingCapture,
     private val wakeWord: WakeWordPort,
-    private val pipeline: RecordingPipeline,
+    private val pipeline: MicrophoneEvents,
     private val scope: CoroutineScope,
     private val isPlaybackSpeaking: () -> Boolean,
     private val onState: (RecordingLifecycleSnapshot) -> Unit,
@@ -116,7 +57,7 @@ internal class RecordingCoordinator(
     @Volatile private var wakeTurn = false
     @Volatile private var startingTurn = false
     @Volatile private var cloudVadActive = false
-    @Volatile private var dialogueSnapshot = DialogueSnapshot()
+    @Volatile private var route: MicrophoneRoute = MicrophoneRoute.Idle
     private var wakeInitialized = false
     private var wakeSetupJob: Job? = null
 
@@ -171,7 +112,7 @@ internal class RecordingCoordinator(
             recording = false
             wakeTurn = false
             pipeline.onListeningStop()
-            pipeline.resetDialogue()
+            pipeline.onCaptureStartFailed()
             updateState { it.copy(recording = false, permissionRequired = true) }
             rearmWakeWhenIdle()
             return
@@ -204,7 +145,7 @@ internal class RecordingCoordinator(
 
     /**
      * Pauses the shared microphone before replacing capture configuration. The caller rebuilds the
-     * engine immediately afterwards and [onDialogueState] rearms the appropriate idle listener.
+     * engine immediately afterwards and [applyRoute] rearms the appropriate idle listener.
      */
     fun reconfigureCapture(configure: () -> Unit) {
         require(!recording && !chatLocked) { "capture cannot be reconfigured while recording" }
@@ -224,7 +165,8 @@ internal class RecordingCoordinator(
 
     fun onBackground() = synchronized(captureBatchLock) {
         foreground = false
-        stopFollowUpListening(resetDialogue = true)
+        capture.setFollowUpListening(false)
+        pipeline.onBackgrounded()
         wakeSetupJob?.cancel()
         wakeSetupJob = null
         if (chatLocked) {
@@ -284,8 +226,8 @@ internal class RecordingCoordinator(
         }
         // The input capture has released the microphone. If it was only noise, the same
         // LISTENING snapshot can now start an actual follow-up window.
-        if (dialogueSnapshot.state == DialogueState.LISTENING && dialogueSnapshot.turnId == null) {
-            onDialogueState(pipeline.dialogueSnapshot)
+        if (route is MicrophoneRoute.FollowUp) {
+            applyRoute(pipeline.microphoneRoute)
         }
         rearmWakeWhenIdle()
     }
@@ -303,19 +245,18 @@ internal class RecordingCoordinator(
         if (rearm) rearmWakeWhenIdle()
     }
 
-    fun onPlaybackStage(stage: PlaybackStage) {
-        capture.setOpenMicBargeInListening(stage == PlaybackStage.STARTED && !chatLocked)
+    fun setPlaybackSpeaking(speaking: Boolean) {
+        capture.setOpenMicBargeInListening(speaking && !chatLocked)
     }
 
-    fun onDialogueState(snapshot: DialogueSnapshot) {
-        dialogueSnapshot = snapshot
-        val waiting = snapshot.state == DialogueState.LISTENING && snapshot.turnId == null
-        if (waiting) {
-            armFollowUpListening(snapshot)
+    fun applyRoute(next: MicrophoneRoute) {
+        route = next
+        if (next is MicrophoneRoute.FollowUp) {
+            armFollowUpListening(next)
         } else {
             capture.setFollowUpListening(false)
         }
-        if (snapshot.state == DialogueState.DORMANT) {
+        if (next == MicrophoneRoute.Idle) {
             if (recording && !chatLocked) cancelTurn(rearm = false)
             rearmWakeWhenIdle()
         }
@@ -327,12 +268,12 @@ internal class RecordingCoordinator(
         chatLocked = enabled
         updateState { it.copy(chatMode = enabled) }
         if (enabled) {
-            stopFollowUpListening(resetDialogue = false)
+            capture.setFollowUpListening(false)
             capture.setOpenMicBargeInListening(false)
             startChatCapture()
         } else {
             endChatCapture()
-            pipeline.resetDialogue()
+            pipeline.onChatModeEnded()
             rearmWakeWhenIdle()
         }
         return true
@@ -363,8 +304,9 @@ internal class RecordingCoordinator(
                 continue
             }
             if (event.inputEpoch == null) {
+                val window = route as? MicrophoneRoute.FollowUp
                 if (!recording && capture.detectAuxiliarySpeech(event,com.autovoice.audiofrontend.VadPurpose.BARGE_IN)) onOpenMicBargeInDetected()
-                else if (!recording && capture.detectAuxiliarySpeech(event,com.autovoice.audiofrontend.VadPurpose.FOLLOW_UP)) onFollowUpSpeechDetected()
+                else if (!recording && window != null && capture.detectAuxiliarySpeech(event,com.autovoice.audiofrontend.VadPurpose.FOLLOW_UP)) onFollowUpSpeechDetected(window)
                 continue
             }
             if (!recording || event.inputEpoch != activeInputEpoch) continue
@@ -408,10 +350,11 @@ internal class RecordingCoordinator(
             runCatching { wakeWord.accept(block) }.onFailure(::onWakeFailure)
         }
         if (capture.frontendBatchSignal != null) return // Open auxiliary observations come from the same processed batch, never raw PCM.
+        val window = route as? MicrophoneRoute.FollowUp
         if (capture.detectOpenMicBargeIn(block)) {
             scope.launch { onOpenMicBargeInDetected() }
-        } else if (capture.detectFollowUpSpeech(block)) {
-            scope.launch { onFollowUpSpeechDetected() }
+        } else if (window != null && capture.detectFollowUpSpeech(block)) {
+            scope.launch { onFollowUpSpeechDetected(window) }
         }
     }
 
@@ -509,30 +452,24 @@ internal class RecordingCoordinator(
         startTurn(fromWake = true, includeBargeInPreRoll = true, interruptPlayback = false)
     }
 
-    private fun onFollowUpSpeechDetected() {
+    private fun onFollowUpSpeechDetected(window: MicrophoneRoute.FollowUp) {
         if (!foreground || recording || chatLocked) return
         // Audio callbacks are queued onto the coordinator scope. The dialogue may have
         // exited before this callback runs; a stale VAD signal must not reopen capture.
-        if (dialogueSnapshot.state != DialogueState.LISTENING || dialogueSnapshot.turnId != null) return
+        if (route != window || pipeline.microphoneRoute != window) return
         onLog("延时聆听检测到人声，建立临时 capture")
         startTurn(fromWake = true, includeBargeInPreRoll = true)
     }
 
-    private fun armFollowUpListening(snapshot: DialogueSnapshot) {
-        val interactionId = snapshot.interactionId ?: return
+    private fun armFollowUpListening(window: MicrophoneRoute.FollowUp) {
         if (startingTurn || chatLocked || !foreground || recording) return
         pauseWakeObservation()
         if (!capture.startMonitoring()) {
             updateState { it.copy(permissionRequired = true) }
-            pipeline.onInteractionExpired(interactionId)
+            pipeline.onFollowUpUnavailable(window)
             return
         }
         capture.setFollowUpListening(true)
-    }
-
-    private fun stopFollowUpListening(resetDialogue: Boolean) {
-        capture.setFollowUpListening(false)
-        if (resetDialogue) pipeline.resetDialogue()
     }
 
     private fun onWakeFailure(error: Throwable) {
@@ -548,7 +485,7 @@ internal class RecordingCoordinator(
     }
 
     private fun rearmWakeWhenIdle() {
-        if (!chatLocked && foreground && !recording && dialogueSnapshot.state == DialogueState.DORMANT) {
+        if (!chatLocked && foreground && !recording && route == MicrophoneRoute.Idle) {
             startWakeMonitoring()
         }
     }

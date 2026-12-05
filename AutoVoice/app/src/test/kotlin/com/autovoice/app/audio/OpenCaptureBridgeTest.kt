@@ -1,5 +1,13 @@
 package com.autovoice.app.audio
 
+import com.autovoice.engine.channels.MicrophoneRouter
+import com.autovoice.voicebusiness.dialog.RecordingSession
+import com.autovoice.engine.channels.RecordingLifecycleSnapshot
+import com.autovoice.audiofrontend.capture.CaptureFrontendBatch
+import com.autovoice.audiofrontend.capture.CaptureCompletion
+import com.autovoice.audiofrontend.capture.RecordingCapture
+import com.autovoice.audiofrontend.capture.AudioRecorder
+import com.autovoice.audiofrontend.capture.TestAudioSource
 import android.content.ContextWrapper
 import com.autovoice.app.*
 import com.autovoice.audiofrontend.*
@@ -118,7 +126,7 @@ class OpenCaptureBridgeTest {
         assertEquals(2,f.calls);assertEquals(1,f.aborts);assertTrue(r.finishSegments().isEmpty());assertFalse(r.start(false))
         r.close()
     }
-    private class Pipeline : RecordingPipeline {
+    private class Pipeline : RecordingSession() {
         override val dialogueSnapshot = DialogueSnapshot()
         val local = mutableListOf<ByteArray>();val cloud = mutableListOf<ByteArray>()
         val streamed = java.io.ByteArrayOutputStream();var finish = 0;var cancels = 0
@@ -152,7 +160,7 @@ class OpenCaptureBridgeTest {
         val f = Front();val p = Pipeline()
         val r = AudioRecorder(ContextWrapper(null),testAudioSource = TestAudioSource(ByteArray(1024)),scope = backgroundScope,
             frontendFactory = { _,_,_ -> f },vadFactory = { null },captureEffectsFactory = { effects() })
-        val c = RecordingCoordinator(r,wake(),p,backgroundScope,{false},{})
+        val c = MicrophoneRouter(r,wake(),p,backgroundScope,{false},{})
         c.startManualTurn()
         repeat(10) { sourceBlock(r,it) }
         c.stopTurn() // Collector has not been scheduled yet: stop must drain the owned FIFO.
@@ -167,7 +175,7 @@ class OpenCaptureBridgeTest {
         val f = Front();val p = Pipeline()
         val r = AudioRecorder(ContextWrapper(null),testAudioSource = TestAudioSource(ByteArray(1024)),scope = backgroundScope,
             frontendFactory = { _,_,_ -> f },vadFactory = { null },captureEffectsFactory = { effects() })
-        val c = RecordingCoordinator(r,wake(),p,backgroundScope,{false},{})
+        val c = MicrophoneRouter(r,wake(),p,backgroundScope,{false},{})
         c.startManualTurn();repeat(10) { sourceBlock(r,it) };f.fail = true;sourceBlock(r,11)
         runCurrent()
         assertFalse(c.isRecording)
@@ -215,14 +223,14 @@ class OpenCaptureBridgeTest {
         val p = Pipeline();val states = mutableListOf<RecordingLifecycleSnapshot>()
         val r = AudioRecorder(ContextWrapper(null),testAudioSource = TestAudioSource(ByteArray(1024)),scope = backgroundScope,
             frontendFactory = { _,_,_ -> f },vadFactory = { null },captureEffectsFactory = { effects() })
-        val c = RecordingCoordinator(r,wake(),p,backgroundScope,{false},states::add)
+        val c = MicrophoneRouter(r,wake(),p,backgroundScope,{false},states::add)
         r.setFollowUpListening(true);sourceBlock(r,1);sourceBlock(r,2)
         val confirmation = r.drainFrontendBatches().first()
         assertTrue(r.detectAuxiliarySpeech(confirmation,VadPurpose.FOLLOW_UP))
         for (value in 3..15) sourceBlock(r,value) // Main end at5120, then2560 further idle samples.
         val calls = f.calls
         // Controlled start callback after real auxiliary detection; foreground UI ownership is tested separately.
-        val start = RecordingCoordinator::class.java.getDeclaredMethod("startTurn",Boolean::class.javaPrimitiveType,Boolean::class.javaPrimitiveType,Boolean::class.javaPrimitiveType)
+        val start = MicrophoneRouter::class.java.getDeclaredMethod("startTurn",Boolean::class.javaPrimitiveType,Boolean::class.javaPrimitiveType,Boolean::class.javaPrimitiveType)
         start.isAccessible = true;start.invoke(c,true,true,false)
         assertFalse(c.isRecording)
         val expected = (1..10).flatMap { value -> List(1024) { (value+1).toByte() } }.toByteArray()
@@ -331,7 +339,7 @@ class OpenCaptureBridgeTest {
                 return drained
             }
         }
-        val c = RecordingCoordinator(capture,wake(),p,backgroundScope,{false},{})
+        val c = MicrophoneRouter(capture,wake(),p,backgroundScope,{false},{})
         c.startManualTurn();repeat(10) { sourceBlock(r,it) };inject = true
         c.stopTurn()
         val expected = (0..10).flatMap { value -> List(1024) { (value+1).toByte() } }.toByteArray()
@@ -355,7 +363,7 @@ class OpenCaptureBridgeTest {
                 return r.finishProcessedAudio()
             }
         }
-        val c = RecordingCoordinator(capture,wake(),p,backgroundScope,{false},{})
+        val c = MicrophoneRouter(capture,wake(),p,backgroundScope,{false},{})
         c.startManualTurn();val epoch = r.inputEpoch;repeat(10) { sourceBlock(r,it) }
         c.stopTurn()
         val expected = (0..9).flatMap { value -> List(1024) { (value+1).toByte() } }.toByteArray()
@@ -374,7 +382,7 @@ class OpenCaptureBridgeTest {
             override fun startMonitoring() = true
             override fun drainFrontendBatches() = r.drainFrontendBatches()+late.toList().also { late.clear() }
         }
-        val c = RecordingCoordinator(capture,wake(),p,backgroundScope,{false},{},ioDispatcher = Dispatchers.Unconfined)
+        val c = MicrophoneRouter(capture,wake(),p,backgroundScope,{false},{},ioDispatcher = Dispatchers.Unconfined)
         sourceBlock(r,1) // Idle queue before acceptance, start cutoff is 512 samples.
         c.onForeground();c.setChatMode(true)
         f.position = 256 // Simulates an idle partial DSP frame emitted after admission.
@@ -399,7 +407,7 @@ class OpenCaptureBridgeTest {
             val r = AudioRecorder(ContextWrapper(null),testAudioSource = null,scope = currentScope,
                 frontendFactory = { _,_,_ -> f },vadFactory = { null },captureEffectsFactory = { effects() },frontendQueueCapacity = 1)
             val capture = object : RecordingCapture by r { override fun startMonitoring() = true }
-            val c = RecordingCoordinator(capture,wake(),p,currentScope,{false},states::add,ioDispatcher = Dispatchers.Unconfined)
+            val c = MicrophoneRouter(capture,wake(),p,currentScope,{false},states::add,ioDispatcher = Dispatchers.Unconfined)
             c.onForeground();c.setChatMode(true);sourceBlock(r,1);runCurrent()
             if (overflow) { sourceBlock(r,2);sourceBlock(r,3) } else { f.fail = true;sourceBlock(r,2) }
             val calls = f.calls;sourceBlock(r,4);runCurrent()
@@ -417,7 +425,7 @@ class OpenCaptureBridgeTest {
         val r = AudioRecorder(ContextWrapper(null),testAudioSource = null,scope = backgroundScope,
             frontendFactory = { _,_,_ -> f },vadFactory = { null },captureEffectsFactory = { effects() })
         val capture = object : RecordingCapture by r { override fun startMonitoring() = true }
-        val c = RecordingCoordinator(capture,wake(),p,backgroundScope,{false},{},ioDispatcher = Dispatchers.Unconfined)
+        val c = MicrophoneRouter(capture,wake(),p,backgroundScope,{false},{},ioDispatcher = Dispatchers.Unconfined)
         c.onForeground();c.setChatMode(true)
         repeat(2000) { sourceBlock(r,1);runCurrent() } // 64 seconds; controlled ordinary retention budget is only 2 blocks.
         assertEquals(2000,f.calls);assertEquals(2000,p.realtime.size);assertEquals(0,f.starts)
@@ -436,7 +444,7 @@ class OpenCaptureBridgeTest {
         val closed = requireNotNull(r.stopAndSnapshot())
         val expected = (0..9).flatMap { value -> List(1024) { (value+1).toByte() } }.toByteArray()
         val capture = object : RecordingCapture by r { override fun startMonitoring() = true }
-        val c = RecordingCoordinator(capture,wake(),p,backgroundScope,{false},{},ioDispatcher = Dispatchers.Unconfined)
+        val c = MicrophoneRouter(capture,wake(),p,backgroundScope,{false},{},ioDispatcher = Dispatchers.Unconfined)
         c.onForeground();c.setChatMode(true);f.fail = true;sourceBlock(r,99);runCurrent()
         assertFalse(c.isRecording);assertEquals(1,p.chatFinishes)
         assertNotEquals(closed.inputEpoch,r.frontendFailure?.inputEpoch)
@@ -449,7 +457,7 @@ class OpenCaptureBridgeTest {
         val r = AudioRecorder(ContextWrapper(null),testAudioSource = TestAudioSource(ByteArray(1024)),scope = backgroundScope,
             frontendFactory = { _,_,_ -> f },vadFactory = { null },captureEffectsFactory = { effects() })
         val capture = object : RecordingCapture by r { override fun startMonitoring() = true }
-        val c = RecordingCoordinator(capture,wake(),p,backgroundScope,{false},{},ioDispatcher = Dispatchers.Unconfined)
+        val c = MicrophoneRouter(capture,wake(),p,backgroundScope,{false},{},ioDispatcher = Dispatchers.Unconfined)
         c.onForeground();c.startManualTurn();val ordinary = r.inputEpoch;sourceBlock(r,1)
         c.setChatMode(true);sourceBlock(r,2);runCurrent()
         assertNotEquals(ordinary,r.inputEpoch);assertEquals(1,p.chatStarts)
