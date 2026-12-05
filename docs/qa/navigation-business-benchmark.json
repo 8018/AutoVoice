@@ -494,7 +494,7 @@
       "productId": "B02",
       "category": "multi_turn",
       "target": "长播报中接受新选择后停止旧输出，旧播放回调不能关闭新轮",
-      "test": "AutoVoice/voice-business/src/test/kotlin/com/autovoice/voicebusiness/VoiceBusinessServiceTest.kt",
+      "test": "AutoVoice/dm/src/test/kotlin/com/autovoice/voicebusiness/VoiceBusinessServiceTest.kt",
       "status": "offline_passed_device_pending",
       "evidence": "docs/navigation-speaking-selection-report.md"
     },
@@ -521,7 +521,7 @@
       "productId": "B01",
       "category": "boundary",
       "target": "候选播放超过10秒仍保留会话；重复STARTED不能无限延长播放看门狗",
-      "test": "AutoVoice/voice-business/src/test/kotlin/com/autovoice/voicebusiness/VoiceBusinessServiceTest.kt",
+      "test": "AutoVoice/dm/src/test/kotlin/com/autovoice/voicebusiness/VoiceBusinessServiceTest.kt",
       "status": "offline_passed_device_pending",
       "evidence": "docs/navigation-speaking-selection-report.md"
     },
