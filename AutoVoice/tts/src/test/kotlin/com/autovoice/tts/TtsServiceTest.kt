@@ -16,6 +16,34 @@ import org.junit.jupiter.api.Test
 @OptIn(ExperimentalCoroutinesApi::class)
 class TtsServiceTest {
     @Test
+    fun `only current playback can change speaking state`() = runTest {
+        val played = mutableListOf<PlaybackIdentity>()
+        val output = createTtsOutput(
+            synthesizer = TtsSynthesizer { _, _ -> null },
+            cacheDir = null,
+            driver = TtsPlaybackDriver { _, identity -> played += identity },
+            scope = this,
+            isCurrentTurn = { true },
+        )
+        val audio = AudioReply("audio/pcm", byteArrayOf(1), "hi")
+        output.play("turn", audio)
+        val old = played.single()
+        assertEquals(false, output.speaking.value)
+        output.acceptPlaybackEvent("start", "info", old.payload())
+        assertEquals(true, output.speaking.value)
+
+        output.play("turn", audio)
+        val current = played.last()
+        assertEquals(false, output.speaking.value)
+        output.acceptPlaybackEvent("start", "info", current.payload())
+        output.acceptPlaybackEvent("completed", "info", old.payload())
+        assertEquals(true, output.speaking.value)
+        output.stop()
+        output.acceptPlaybackEvent("start", "info", current.payload())
+        assertEquals(false, output.speaking.value)
+    }
+
+    @Test
     fun `interruption event carries caller reason`() = runTest {
         val events = mutableListOf<Pair<String, Map<String, Any?>>>()
         lateinit var output: TtsPlaybackOutput
@@ -100,6 +128,7 @@ class TtsServiceTest {
         }
         runCurrent()
         assertEquals(listOf(PlaybackStage.STARTED), stages)
+        assertEquals(false, output.speaking.value)
         end.complete(AudioStreamEnd("done", null, ""))
         runCurrent()
         assertEquals(listOf("STARTED", "semantic", "COMPLETED"), order)

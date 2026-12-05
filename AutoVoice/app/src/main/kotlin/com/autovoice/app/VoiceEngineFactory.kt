@@ -73,7 +73,6 @@ internal object VoiceEngineFactory {
         onTextInputError: (String) -> Unit = {},
         onGuideChanged: (TravelGuideSnapshot) -> Unit = {},
         bindGuideDismiss: ((String) -> Unit) -> Unit = {},
-        onPlaybackStage: (PlaybackStage) -> Unit = {},
         vehicleContext: VehicleContextProvider = PhoneVehicleContextProvider(context),
         renderSink: RenderReferenceSink? = null,
     ): VoiceEngine {
@@ -175,7 +174,6 @@ internal object VoiceEngineFactory {
                 },
                 onPlaybackStage = { identity, stage ->
                     engineRef.get()?.onPlaybackLifecycle(identity.turnId, stage)
-                    onPlaybackStage(stage)
                 },
                 onEmptyOutput = { turnId -> engineRef.get()?.conversation?.onPlaybackEnded(turnId) },
             )

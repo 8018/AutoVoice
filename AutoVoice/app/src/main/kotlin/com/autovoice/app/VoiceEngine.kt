@@ -64,7 +64,7 @@ class VoiceEngine(
     private val networkAvailable: () -> Boolean,
     local: LocalChainRunner,
     cloud: CloudRunner,
-    tts: TtsPlaybackOutput,
+    private val tts: TtsPlaybackOutput,
     /** 仲裁后的领域处理出口由业务服务持有；适配器不感知导航、车控实现。 */
     business: BusinessHandler,
     private val scope: CoroutineScope = CoroutineScope(SupervisorJob() + Dispatchers.Default),
@@ -233,6 +233,8 @@ class VoiceEngine(
 
     /** 统一停止当前输出；用于 realtime 对端确认用户开始说话等非普通新轮入口。 */
     fun stopPlayback() = voiceBusiness.stopPlayback()
+
+    val playbackSpeaking get() = tts.speaking
 
     /** Ends the current interaction locally. Candidate producers may finish, but become stale. */
     fun exitCurrentDialogue() = voiceBusiness.exitCurrentDialogue()

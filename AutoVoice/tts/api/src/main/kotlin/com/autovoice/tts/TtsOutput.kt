@@ -1,5 +1,6 @@
 package com.autovoice.tts
 
+import kotlinx.coroutines.flow.StateFlow
 import com.autovoice.voicecore.AudioReply
 import com.autovoice.voicecore.AudioStreamEnd
 import com.autovoice.voicecore.StreamingAudioReply
@@ -21,6 +22,9 @@ enum class PlaybackInterruptionReason(val wire: String) {
 
 /** Unified output API. Consumers do not coordinate synthesis, cache, stream or playback state. */
 interface TtsOutput {
+    /** True while the current driver is playing audible output. */
+    val speaking: StateFlow<Boolean>
+
     fun speak(turnId: String, text: String)
     fun play(turnId: String, reply: AudioReply)
     fun playStream(turnId: String, reply: StreamingAudioReply, onComplete: (AudioStreamEnd) -> Unit)
