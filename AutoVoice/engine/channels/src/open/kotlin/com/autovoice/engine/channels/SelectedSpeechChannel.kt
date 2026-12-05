@@ -13,8 +13,9 @@ import com.autovoice.audiofrontend.*
 import com.autovoice.voicecore.*
 import kotlinx.coroutines.CoroutineScope
 import java.util.concurrent.atomic.AtomicReference
-import com.autovoice.engine.channels.audio.AndroidPlaybackPcmPlatform
-import com.autovoice.engine.channels.audio.OpenPcmPlaybackDriver
+import com.autovoice.tts.AudioPlayer
+import com.autovoice.tts.android.PlaybackDriverPorts
+import com.autovoice.tts.android.createOpenPcmPlaybackDriver
 import com.autovoice.tts.TtsPlaybackDriver
 
 object SelectedSpeechChannel {
@@ -56,8 +57,7 @@ private class OpenSpeechChannel : SpeechChannel {
 
     override fun createPlaybackDriver(player: AudioPlayer,ports: PlaybackDriverPorts?): TtsPlaybackDriver {
         val bound = requireNotNull(ports) { "Open playback ports are required" }
-        return OpenPcmPlaybackDriver(AndroidPlaybackPcmPlatform(bound.context),bound.scope,bound.render,bound.events,
-            bound.playbackReporter,bound.referenceReporter)
+        return createOpenPcmPlaybackDriver(bound)
     }
 
     override fun createLocalEngines(context: Context, config: DemoConfig, scope: CoroutineScope): LocalEngineAssembly {

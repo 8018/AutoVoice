@@ -157,3 +157,13 @@ tasks.register("verifyCommunicationBoundary") {
         }
     }
 }
+
+tasks.register("verifyTtsBoundary") {
+    group = "verification"
+    doLast {
+        val ttsDependencies = project(":dm").configurations.getByName("compileClasspath")
+            .incoming.resolutionResult.allComponents.mapNotNull { (it.id as? ProjectComponentIdentifier)?.projectPath }
+            .filter { it == ":tts" || it.startsWith(":tts:") }.toSet()
+        check(ttsDependencies == setOf(":tts:api")) { "DM TTS dependencies: $ttsDependencies" }
+    }
+}

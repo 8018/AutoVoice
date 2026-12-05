@@ -292,6 +292,5 @@ class VoiceBusinessServiceTest {
             onComplete: (AudioStreamEnd) -> Unit,
         ) = Unit
         override fun stop(reason: PlaybackInterruptionReason) { stops += reason }
-        override fun acceptPlaybackEvent(stage: String, level: String, payload: Map<String, Any?>) = Unit
     }
 }

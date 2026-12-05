@@ -1,4 +1,7 @@
-package com.autovoice.app.audio
+package com.autovoice.tts.android
+
+import com.autovoice.tts.AudioPlayer
+import com.autovoice.tts.PlaybackIdentity
 
 import com.autovoice.audiofrontend.WavHeader
 import android.content.Context
@@ -28,9 +31,10 @@ class TtsPlayer(
     private val context: Context,
     private val onCompleted: (() -> Unit)? = null,
     private val onError: ((Throwable) -> Unit)? = null,
+    private val onSpeakText: (String) -> Unit = {},
     private val onPlayEvent: (stage: String, level: String, payload: Map<String, Any?>) -> Unit =
         { _, _, _ -> },
-) {
+) : AudioPlayer {
 
     @Volatile
     private var player: MediaPlayer? = null
@@ -43,7 +47,7 @@ class TtsPlayer(
 
     /** 播放代次：stop()/新 play() 使旧代次回调失效。 */
     private var playToken = 0
-    private var playbackIdentity = com.autovoice.app.PlaybackIdentity("")
+    private var playbackIdentity = PlaybackIdentity("")
 
     /** 播放中标志（回声抑制：播报期间按录音 → 端侧丢弃本轮，防扬声器回声被 ASR 当指令）。 */
     @Volatile
@@ -58,7 +62,12 @@ class TtsPlayer(
         isPlayingFlag || (windowMs > 0L && System.currentTimeMillis() - lastPlayEndMs < windowMs)
 
     /** 播放一段音频回复；自动中断上一段。失败静默降级。 */
-    fun play(reply: AudioReply, identity: com.autovoice.app.PlaybackIdentity = com.autovoice.app.PlaybackIdentity("")) {
+    override fun play(reply: AudioReply) {
+        if (reply.speakText.isNotBlank()) onSpeakText(reply.speakText)
+        play(reply, PlaybackIdentity(""))
+    }
+
+    override fun play(reply: AudioReply, identity: PlaybackIdentity) {
         stop()
         val token = ++playToken
         playbackIdentity = identity
@@ -115,7 +124,9 @@ class TtsPlayer(
     }
 
     /** 24k PCM 流式输入：由两级仲裁放行后调用，使用 AudioTrack 边收边播。 */
-    suspend fun playStream(reply: StreamingAudioReply, identity: com.autovoice.app.PlaybackIdentity = com.autovoice.app.PlaybackIdentity("")) {
+    override suspend fun playStream(reply: StreamingAudioReply) = playStream(reply, PlaybackIdentity(""))
+
+    override suspend fun playStream(reply: StreamingAudioReply, identity: PlaybackIdentity) {
         require(reply.encoding == "pcm_s16le" && reply.channels == 1) {
             "unsupported stream format: ${reply.encoding}/${reply.channels}ch"
         }
@@ -188,7 +199,7 @@ class TtsPlayer(
     }
 
     /** 停止播放并释放（幂等）。 */
-    fun stop() {
+    override fun stop() {
         if (isPlayingFlag || player != null || streamPlayer != null) {
             Log.i(TAG, "play interrupted by stop()")
             onPlayEvent("interrupted", "warn", mapOf("result" to "interrupted") + playbackIdentity.payload())

@@ -1,4 +1,4 @@
-package com.autovoice.engine.channels.audio
+package com.autovoice.tts.android
 
 import com.autovoice.audiofrontend.WavHeader
 import com.autovoice.audiofrontend.*

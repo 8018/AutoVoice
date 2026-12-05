@@ -4,7 +4,7 @@ import com.autovoice.business.vehicle.MockVehicleState
 import com.autovoice.business.DefaultBusinessHandler
 import com.autovoice.app.telemetry.TelemetryClient
 import com.autovoice.app.telemetry.TelemetryStages
-import com.autovoice.engine.channels.AudioPlayer
+import com.autovoice.tts.AudioPlayer
 import com.autovoice.tts.PlaybackStage
 import com.autovoice.tts.TtsPlaybackDriver
 import com.autovoice.tts.TtsSynthesizer
@@ -559,7 +559,7 @@ class VoiceEngineTest {
         player: AudioPlayer = AudioPlayer {},
         /** 2026-08-15：统一网络 TTS（不用系统 TTS）。默认 TTS 失败（返回 null）→ 静默记
          *  失败事件；用例可注入 fake 返回音频断言播放。 */
-        tts: TtsRequester = TtsRequester { null },
+        tts: TtsSynthesizer = TtsSynthesizer { _, _ -> null },
         /** 导航执行器（spec §4.2）：默认未装配（导航意图记 skipped），用例注入 fake opener。 */
         navigation: NavigationExecutor? = null,
         debugBuild: Boolean = true,
@@ -579,7 +579,7 @@ class VoiceEngineTest {
         // 非最新 uid 拦截在测试里与生产语义一致）
         var engineRef: VoiceEngine? = null
         val output = createTtsOutput(
-            synthesizer = TtsSynthesizer { text, turnId -> tts.request(text, turnId) },
+            synthesizer = tts,
             cacheDir = null,
             driver = object : TtsPlaybackDriver {
                 override fun play(reply: AudioReply, identity: com.autovoice.tts.PlaybackIdentity) =
@@ -693,7 +693,7 @@ class VoiceEngineTest {
             local = LocalChainRunner { delay(100); Intent.unknown("test.local") },
             cloud = CloudRunner { ActionReply(exitDialogueIntent(), "已退出") },
             sink = DecisionSink(decisions::add),
-            tts = TtsRequester { spoken += it; null },
+            tts = TtsSynthesizer { text, _ -> spoken += text; null },
         )
         engine.onWake()
         engine.onListeningStart()
@@ -920,7 +920,7 @@ class VoiceEngineTest {
                 scope = this,
                 local = LocalChainRunner { Intent.unknown("rule.nlu") }, // 本地拒识：不参与胜出
                 cloud = CloudRunner { cloudReply.await() },
-                tts = TtsRequester { text ->
+                tts = TtsSynthesizer { text, _ ->
                     ttsTexts.add(text)
                     null // 只验证请求发出，不验证播放
                 },
@@ -1240,7 +1240,7 @@ class VoiceEngineTest {
                 sink = DecisionSink { entries.add(it) },
                 // 2026-08-15：本地胜出播报统一走网络 TTS（不再用系统 TTS）——
                 // 生产上 ready 未建立时 tts.request 返回 null（记失败事件），fake 记录请求文本
-                tts = TtsRequester { ttsRequests.add(it); null },
+                tts = TtsSynthesizer { text, _ -> ttsRequests.add(text); null },
             )
             engine = pair.first
             vehicle = pair.second
@@ -1288,7 +1288,7 @@ class VoiceEngineTest {
                 cloud = CloudRunner { awaitCancellation() },
                 sink = DecisionSink { entries.add(it) },
                 // 2026-08-15：全败兜底话术同样走网络 TTS（不再用系统 TTS）
-                tts = TtsRequester { ttsRequests.add(it); null },
+                tts = TtsSynthesizer { text, _ -> ttsRequests.add(text); null },
             )
             engine = pair.first
             engine.onListeningStart()
@@ -1347,7 +1347,7 @@ class VoiceEngineTest {
                 scope = this,
                 local = LocalChainRunner { powerOnIntent() },
                 cloud = CloudRunner { TextReply("已为您把空调调到 24 度") },
-                tts = TtsRequester { requested.add(it); audio },
+                tts = TtsSynthesizer { text, _ -> requested.add(text); audio },
                 player = AudioPlayer { played.add(it) },
             )
             engine = pair.first
@@ -1373,7 +1373,7 @@ class VoiceEngineTest {
                         actionId = "test-action-1",
                     )
                 },
-                tts = TtsRequester { requested.add(it); null },
+                tts = TtsSynthesizer { text, _ -> requested.add(text); null },
             )
             engine = pair.first
             vehicle = pair.second
@@ -1404,8 +1404,8 @@ class VoiceEngineTest {
                         actionId = "test-action-1",
                     )
                 },
-                tts = TtsRequester {
-                    requested.add(it)
+                tts = TtsSynthesizer { text, _ ->
+                    requested.add(text)
                     ttsAudio
                 },
                 player = AudioPlayer { played.add(it) },
@@ -1436,7 +1436,7 @@ class VoiceEngineTest {
                         actionId = "test-action-1",
                     )
                 },
-                tts = TtsRequester { requested.add(it); null },
+                tts = TtsSynthesizer { text, _ -> requested.add(text); null },
                 navigation = NavigationExecutor { uri -> opened.add(uri); true },
             )
             engine = pair.first
@@ -1516,7 +1516,7 @@ class VoiceEngineTest {
                         actionId = "test-action-nav",
                     )
                 },
-                tts = TtsRequester { requested.add(it); null },
+                tts = TtsSynthesizer { text, _ -> requested.add(text); null },
                 navigation = NavigationExecutor { uri -> opened.add(uri); true },
             )
             engine = pair.first
@@ -1554,7 +1554,7 @@ class VoiceEngineTest {
                         actionId = "test-action-nav",
                     )
                 },
-                tts = TtsRequester { null },
+                tts = TtsSynthesizer { _, _ -> null },
                 navigation = NavigationExecutor { uri -> opened.add(uri); true },
             )
             engine = pair.first
@@ -1577,7 +1577,7 @@ class VoiceEngineTest {
                         speakText = "好的，已为您打开导航",
                     )
                 },
-                tts = TtsRequester { null },
+                tts = TtsSynthesizer { _, _ -> null },
                 navigation = NavigationExecutor { uri -> opened.add(uri); true },
             )
             engine = pair.first
@@ -1595,7 +1595,7 @@ class VoiceEngineTest {
                 scope = this,
                 local = LocalChainRunner { powerOnIntent() },
                 cloud = CloudRunner { TextReply("已为您把空调调到 24 度") },
-                tts = TtsRequester {
+                tts = TtsSynthesizer { _, _ ->
                     ttsCalled = true
                     null // 模拟超时/合成失败
                 },

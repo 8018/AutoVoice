@@ -16,7 +16,8 @@ import com.autovoice.tts.RealtimePlaybackToken
 import com.autovoice.voicebusiness.navigation.NavigationTaskContextRef
 import com.autovoice.voicecore.AsrResult
 import com.autovoice.voicecore.AsrSink
-import com.autovoice.voicecore.AudioReply
+import com.autovoice.tts.GatewayTtsSynthesizer
+import com.autovoice.tts.TtsSynthesizer
 import com.autovoice.voicecore.CloudConfig
 import com.autovoice.voicecore.GatewayMessage
 import com.autovoice.voicecore.Reply
@@ -59,7 +60,7 @@ internal class GatewayCloudRunner(
     private val recognitionGate: RecognitionGate,
     private val asrModule: AsrModule,
     private val nluModule: NluModule,
-) : CloudRunner, CloudTextNluEngine, TtsRequester, RealtimeChatRunner, StreamingCloudRunner {
+) : CloudRunner, CloudTextNluEngine, RealtimeChatRunner, StreamingCloudRunner {
     private val connectLock = Mutex()
     private val diagnosticLock = Any()
     private val closed = AtomicBoolean(false)
@@ -131,7 +132,7 @@ internal class GatewayCloudRunner(
                 token, reply -> onRealtimeReply(token, reply)
         }
     }
-    private val ttsTransport = GatewayTtsTransport(bridge, protocol, ::ensureReady)
+    val ttsSynthesizer: TtsSynthesizer = GatewayTtsSynthesizer(bridge, protocol, ::ensureReady)
     private val navigationChannel = GatewayNavigationContextChannel(
         bridge, protocol, client, { readyReceived }, { sessionId }, { onNavigationContextMissing(it) },
     )
@@ -389,16 +390,4 @@ internal class GatewayCloudRunner(
             onAsrTurnEstablished(turnId)
         }
     }
-
-    /**
-     * 独立 TTS 播报（A3，TTS 解耦）：发 tts_request 等 tts_response，5s 超时返回 null
-     * （调用方静默处理并记失败事件，2026-08-15 起不再有系统 TTS 兜底），**不重试**。
-     * ready 未建立时先在同一个 5s 总预算内尝试连接，失败返回 null。
-     * 与 [run] 的 reply 槽互不干扰（bridge 独立 tts 槽，各自按 segmentId 对账）。
-     */
-    override suspend fun request(text: String): AudioReply? =
-        request(text, utteranceIdProvider())
-
-    override suspend fun request(text: String, utteranceId: String): AudioReply? =
-        ttsTransport.request(text, utteranceId)
 }

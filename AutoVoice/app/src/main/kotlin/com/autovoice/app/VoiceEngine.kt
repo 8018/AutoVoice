@@ -9,7 +9,7 @@ import com.autovoice.voiceengine.RecognitionGate
 import com.autovoice.voiceengine.CloudTextNluEngine
 import com.autovoice.voicebusiness.VoiceBusinessService
 import com.autovoice.tts.PlaybackStage
-import com.autovoice.tts.TtsOutput
+import com.autovoice.tts.TtsPlaybackOutput
 import com.autovoice.tts.RealtimePlaybackToken
 import com.autovoice.voicecore.DemoConfig
 import com.autovoice.voicecore.Reply
@@ -63,7 +63,7 @@ class VoiceEngine(
     private val networkAvailable: () -> Boolean,
     local: LocalChainRunner,
     cloud: CloudRunner,
-    tts: TtsOutput,
+    tts: TtsPlaybackOutput,
     /** 仲裁后的领域处理出口由业务服务持有；适配器不感知导航、车控实现。 */
     business: BusinessHandler,
     private val scope: CoroutineScope = CoroutineScope(SupervisorJob() + Dispatchers.Default),

@@ -12,9 +12,9 @@ import androidx.lifecycle.AndroidViewModel
 import androidx.lifecycle.viewModelScope
 import com.autovoice.app.BuildConfig
 import com.autovoice.app.audio.AudioRecorder
-import com.autovoice.app.audio.TtsPlayer
+import com.autovoice.tts.android.TtsPlayer
 import com.autovoice.app.health.*
-import com.autovoice.engine.channels.AudioPlayer
+import com.autovoice.tts.AudioPlayer
 import com.autovoice.engine.channels.SelectedSpeechChannel
 import com.autovoice.engine.channels.SpeechChannel
 import com.autovoice.engine.channels.WakeWordFactory
@@ -30,7 +30,6 @@ import com.autovoice.voicebusiness.navigation.NavigationSnapshot
 import com.autovoice.voicecore.DecisionEntry
 import com.autovoice.voicecore.DemoConfig
 import com.autovoice.voicecore.Intent
-import com.autovoice.voicecore.StreamingAudioReply
 import com.autovoice.voicecore.health.*
 import com.autovoice.voiceengine.api.TextSubmission
 import com.autovoice.voiceengine.arbiter.DecisionSink
@@ -266,7 +265,9 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
             val playback = reporting.reporter("playback")
             val playbackToken = playback.start("create")
             try {
-                ttsPlayer = TtsPlayer(getApplication()) { stage, level, payload ->
+                ttsPlayer = TtsPlayer(getApplication(), onSpeakText = { text ->
+                    _uiState.update { it.copy(lastReplyText = text) }
+                }) { stage, level, payload ->
                     if (::engine.isInitialized) engine.onTtsPlayEvent(stage, level, payload)
                 }
                 playback.report(playbackToken, ComponentUpdate.ready())
@@ -540,26 +541,7 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
             channel = speechChannel,
             reporting = reporting,
             sink = DecisionSink { addDecision(it) },
-            player = object : AudioPlayer {
-                override fun play(reply: com.autovoice.voicecore.AudioReply) {
-                    if (reply.speakText.isNotBlank()) {
-                        _uiState.update { s -> s.copy(lastReplyText = reply.speakText) }
-                    }
-                    requireNotNull(ttsPlayer) { "playback unavailable" }.play(reply)
-                }
-                override fun stop() {
-                    ttsPlayer?.stop()
-                }
-                override suspend fun playStream(reply: StreamingAudioReply) {
-                    requireNotNull(ttsPlayer) { "playback unavailable" }.playStream(reply)
-                }
-                override fun play(reply: com.autovoice.voicecore.AudioReply, identity: PlaybackIdentity) {
-                    requireNotNull(ttsPlayer) { "playback unavailable" }.play(reply, identity)
-                }
-                override suspend fun playStream(reply: StreamingAudioReply, identity: PlaybackIdentity) {
-                    requireNotNull(ttsPlayer) { "playback unavailable" }.playStream(reply, identity)
-                }
-            },
+            player = ttsPlayer ?: AudioPlayer.unavailable,
             vehicle = vehicleState,
             bindUiBusiness = { business = it },
             vehicleContext = vehicleContext,

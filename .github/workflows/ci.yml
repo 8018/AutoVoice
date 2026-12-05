@@ -131,7 +131,7 @@ jobs:
         run: |
           ./gradlew test lint :app:testIflytekDebugUnitTest :app:testOpenDebugUnitTest \
             :app:lintIflytekDebug :app:lintOpenDebug :app:assembleIflytekDebug :app:assembleOpenDebug \
-            androidUnitTestCoverage verifyEngineBoundary verifyBusinessBoundary verifyCommunicationBoundary -PuseIflytekStub=true
+            androidUnitTestCoverage verifyEngineBoundary verifyBusinessBoundary verifyCommunicationBoundary verifyTtsBoundary -PuseIflytekStub=true
       - name: Verify native tooling and CI APK contents
         run: |
           python3 -m unittest discover -s tools/native/tests

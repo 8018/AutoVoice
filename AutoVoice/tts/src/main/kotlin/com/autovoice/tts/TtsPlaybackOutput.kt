@@ -17,21 +17,6 @@ data class PlaybackIdentity(val turnId: String, val playbackId: String = UUID.ra
     fun payload(): Map<String, Any?> = mapOf("turnId" to turnId, "playbackId" to playbackId)
 }
 
-/** Realtime chat uses a session generation, not the ordinary dialogue turn ID. */
-data class RealtimePlaybackToken(val generation: Long, val responseId: String) {
-    init { require(generation > 0 && responseId.isNotBlank()) }
-    val playbackOwner: String get() = "chat:$generation:$responseId"
-}
-
-enum class PlaybackStage(val wire: String) {
-    STARTED("start"), COMPLETED("completed"), FAILED("failed"), INTERRUPTED("interrupted")
-}
-
-enum class PlaybackInterruptionReason(val wire: String) {
-    NEW_TURN("new_turn"), STOP_ONLY("stop_only"), INTERACTION_CLOSED("interaction_closed"),
-    REPLACED_OUTPUT("replaced_output"), DRIVER_INTERRUPTED("driver_interrupted"),
-}
-
 /** Android/audio-platform adapter. Generation, cache and playback coordination stay in :tts. */
 fun interface TtsPlaybackDriver {
     fun play(reply: AudioReply, identity: PlaybackIdentity)
@@ -47,14 +32,8 @@ fun interface TtsPlaybackDriver {
     fun close() = stop()
 }
 
-/** Unified output API. Consumers do not coordinate synthesis, cache, stream or playback state. */
-interface TtsOutput {
-    fun speak(turnId: String, text: String)
-    fun play(turnId: String, reply: AudioReply)
-    fun playStream(turnId: String, reply: StreamingAudioReply, onComplete: (AudioStreamEnd) -> Unit)
-    fun playRealtimeStream(token: RealtimePlaybackToken, reply: StreamingAudioReply,
-                           onComplete: (AudioStreamEnd) -> Unit)
-    fun stop(reason: PlaybackInterruptionReason = PlaybackInterruptionReason.STOP_ONLY)
+/** Driver events are wired at composition time and kept outside the DM interface. */
+interface TtsPlaybackOutput : TtsOutput {
     fun acceptPlaybackEvent(stage: String, level: String, payload: Map<String, Any?>)
 }
 
@@ -69,7 +48,7 @@ fun createTtsOutput(
     onPlaybackStage: (PlaybackIdentity, PlaybackStage) -> Unit = { _, _ -> },
     onEmptyOutput: (String) -> Unit = {},
     prepareTimeoutMs: Long = 15_000,
-): TtsOutput {
+): TtsPlaybackOutput {
     val service = createTtsService(synthesizer, cacheDir, events)
     return DefaultTtsOutput(
         service, PlaybackCoordinator(driver, events, onPlaybackStage, scope, prepareTimeoutMs), scope,
@@ -85,7 +64,7 @@ private class DefaultTtsOutput(
     private val isCurrentRealtime: (RealtimePlaybackToken) -> Boolean,
     private val events: TtsEventSink,
     private val onEmptyOutput: (String) -> Unit,
-) : TtsOutput {
+) : TtsPlaybackOutput {
     override fun speak(turnId: String, text: String) {
         if (!isCurrentTurn(turnId)) return
         if (text.isBlank()) return onEmptyOutput(turnId)

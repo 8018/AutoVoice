@@ -23,6 +23,8 @@ include(
     ":dm",
     ":business",
     ":tts",
+    ":tts:api",
+    ":tts:android",
     ":engine:audio-frontend",
     ":engine:audio-frontend-legacy",
     ":engine:adapter-webrtc",

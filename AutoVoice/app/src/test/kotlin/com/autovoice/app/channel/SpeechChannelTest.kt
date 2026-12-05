@@ -1,7 +1,7 @@
 package com.autovoice.app.channel
 
 import android.content.ContextWrapper
-import com.autovoice.engine.channels.AudioPlayer
+import com.autovoice.tts.AudioPlayer
 import com.autovoice.engine.channels.SelectedSpeechChannel
 import com.autovoice.engine.channels.loadChannelConfig
 import com.autovoice.tts.PlaybackIdentity

@@ -12,13 +12,13 @@ DM 通过 `:business:api` 的 `BusinessHandler.handle(BusinessCommand)` 执行�
 
 `:common` 管理网关 WebSocket、消息分发、请求关联和遥测 HTTP 传输。App 在装配时将同一个 `SpeechCommunication` 实例注入 `CloudAsrEngine` 和 `CloudNluEngine`。两个代理只依赖 `:common:api` 的类型化事件与音频请求接口。ASR 订阅识别文本和话语成立事件，NLU 发起共享请求、接收语义回复并订阅 pending、回复文本和决策事件。一轮录音共用一次音频上行。网关协议解析和回复槽匹配在通信侧完成，识别与语义仲裁在 Engine 内完成。DM 通过 `:engine:api` 接收采用后的结果。
 
-`GatewayTtsTransport` 单独管理 TTS 请求超时；`GatewayNavigationContextChannel` 管导航上下文发布和缺失反馈；`GatewayRealtimeChatChannel` 管闲聊连接、重连和输出代次。它们复用同一 WebSocket。闲聊输出使用 `RealtimePlaybackToken(generation,responseId)`，不伪造普通 turnId。新版端云协议还回显 `chatId`，客户端拒绝带旧 `chatId` 的迟到回复；旧服务端不回显时仍走兼容路径，不保证同等隔离。
+`:tts` 的 `GatewayTtsSynthesizer` 单独管理 TTS 请求超时；`GatewayNavigationContextChannel` 管导航上下文发布和缺失反馈；`GatewayRealtimeChatChannel` 管闲聊连接、重连和输出代次。它们复用同一 WebSocket。闲聊输出使用 `RealtimePlaybackToken(generation,responseId)`，不伪造普通 turnId。新版端云协议还回显 `chatId`，客户端拒绝带旧 `chatId` 的迟到回复；旧服务端不回显时仍走兼容路径，不保证同等隔离。
 
 `GatewayBusinessSpeechChannel` 管普通业务话语的分块上传、回复槽与取消/提交；`GatewayCloudRunner` 仅装配共享连接及这些业务通道。普通话语传输失败后结束本轮，不重放 PCM。普通业务与闲聊通道不共享轮次状态。
 
 服务端 `VoiceGatewayHandler` 保留握手、连接配额、普通音频轮次和下行接线；`GatewayTtsEndpoint` 单独负责 TTS 请求的长度限制、有界线程池、合成、下行预算及错误回复。二者共享同一 `GatewayDownlink`，不增加 WebSocket 连接。
 
-`TtsOutput` 内部持有合成、缓存、播放身份。业务输出与播放完成分开：未请求播放的业务结果通过 `onOutputSkipped` 从 RESPONDING 进入延时聆听，播放结果则由 TTS 生命周期驱动。
+DM 通过 `:tts:api` 的 `TtsOutput` 发起文本播报、音频播放、流式播放和停止。`:tts` 负责合成请求、缓存、播放身份与中断，`:tts:android` 负责 MediaPlayer、AudioTrack 及 Open 渠道的回声参考输出。App 装配渠道驱动并订阅播放事件。业务输出与播放完成分开：未请求播放的业务结果通过 `onOutputSkipped` 从 RESPONDING 进入延时聆听，播放结果则由 TTS 生命周期驱动。
 
 ## 当前约束
 
