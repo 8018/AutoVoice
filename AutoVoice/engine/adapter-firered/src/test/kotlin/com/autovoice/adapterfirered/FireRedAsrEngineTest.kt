@@ -30,6 +30,34 @@ class FireRedAsrEngineTest {
     }
     private fun async(block: () -> AsrResult?) = CompletableFuture.supplyAsync(block)
 
+    @Test fun `last owner may close during model validation and the next generation can initialize`() {
+        ModelFixture().use { fixture ->
+            val entered = CountDownLatch(1)
+            val resume = CountDownLatch(1)
+            val unexpected = CompletableFuture<Throwable>()
+            val decoders = AtomicInteger()
+            val runtime = FireRedRuntime({
+                Thread.currentThread().uncaughtExceptionHandler = Thread.UncaughtExceptionHandler { _, e -> unexpected.complete(e) }
+                entered.countDown()
+                check(resume.await(5, TimeUnit.SECONDS))
+                fixture.loader().load()
+            }, { decoders.incrementAndGet(); Decoder() }, {})
+            val first = engine(runtime)
+            assertTrue(entered.await(2, TimeUnit.SECONDS))
+            first.close()
+            val retired = CompletableFuture.runAsync(first::awaitRelease)
+            try { assertFalse(retired.isDone) } finally { resume.countDown() }
+            retired.get(3, TimeUnit.SECONDS)
+            assertEquals(0, decoders.get())
+            val next = engine(runtime)
+            try {
+                assertTrue(next.awaitReady(3000))
+                assertEquals(1, decoders.get())
+                assertFalse(unexpected.isDone)
+            } finally { next.close(); next.awaitRelease() }
+        }
+    }
+
     @Test fun `one model reused PCM is signed little endian normalized and only nonempty actual finals establish once`() {
         ModelFixture().use { f ->
             val d = Decoder();val loads = AtomicInteger();val e = engine(runtime(f,d,loads))

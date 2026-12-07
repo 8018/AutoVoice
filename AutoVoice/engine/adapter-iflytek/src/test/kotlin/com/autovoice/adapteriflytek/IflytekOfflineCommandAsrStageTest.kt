@@ -1,5 +1,6 @@
 package com.autovoice.adapteriflytek
 
+import com.autovoice.voicecore.health.*
 import org.junit.jupiter.api.Assertions.assertEquals
 import org.junit.jupiter.api.Assertions.assertThrows
 import org.junit.jupiter.api.Assertions.assertTrue
@@ -14,6 +15,16 @@ import java.nio.file.Files
  * 真实引擎编译期由 :adapter-iflytek:assembleDebug 验证。
  */
 class IflytekOfflineCommandAsrStageTest {
+
+    @Test fun `native startup errors preserve numeric codes even when caller supplies a resource fallback`() {
+        for ((operation, code) in listOf("IVW start" to 10005, "ESR engineInit" to 18601)) {
+            val error = initializationError(ComponentInitializationException(operation, code), ErrorCode.RESOURCE_MISSING)
+            assertEquals(ErrorCode.COMPONENT_RUNTIME_FAILED, error.code)
+            assertEquals(code, error.vendorCode)
+        }
+        val missing = ComponentInitializationException(ComponentError(ErrorCode.RESOURCE_MISSING), "model absent")
+        assertEquals(ComponentError(ErrorCode.RESOURCE_MISSING), initializationError(missing))
+    }
 
     @Test
     fun `recognize without configured credentials throws clear error`() {

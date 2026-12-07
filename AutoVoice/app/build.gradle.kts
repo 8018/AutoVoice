@@ -77,6 +77,9 @@ android {
         }
     }
 
+    if (providers.gradleProperty("engineDeviceTestFixtures").orNull == "true") {
+        sourceSets.getByName("debug").assets.srcDir("src/engineDeviceTestFixtures/assets")
+    }
     sourceSets.getByName("test").resources.srcDir("../../shared/fixtures")
 
     testOptions {

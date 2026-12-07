@@ -17,7 +17,8 @@ AutoVoice/                      Android 端（Kotlin）
 ├── common/                     WebSocket 客户端、消息分发、请求关联与遥测 HTTP 传输
 │   └── api/                    云端 ASR/NLU 共用的 SpeechCommunication 契约
 ├── engine/                     本地与云端候选、识别仲裁与语义仲裁
-│   ├── api/                    DM 使用的 Engine 控制和事件接口
+│   ├── api/                    VoiceEngine 门面、音区控制与三类监听接口
+│   ├── android/                VoiceEngineFactory、引擎生命周期、物理采集与识别链路装配
 │   ├── channels/               iflytek 与 open 渠道装配
 │   ├── adapter-iflytek/        讯飞唤醒与离线命令识别
 │   ├── adapter-webrtc/         WebRTC 音频前端
@@ -29,8 +30,7 @@ AutoVoice/                      Android 端（Kotlin）
 │   ├── api/                    DM 使用的 TtsOutput 接口
 │   └── android/                Android 播放器、流式 PCM 播放与回声参考
 ├── dm/                         对话状态与上下文
-└── app/                        Compose UI（决策日志/模拟车控/录音）、AudioRecorder、
-                                VoiceEngine 装配接线、demo-full/demo-offline 配置资产
+└── app/                        Compose UI、权限和模式切换，连接 Engine 门面与 DM、业务及 TTS
 
 AutoVoiceServer/                云端（Java 21 / Spring Boot）——见 ../docs/runbook.md 约定
 ├── contracts/                  端云共享契约（Intent / Reply / Asr|Nlu|Llm|Tts Provider SPI）
@@ -118,6 +118,12 @@ adb push <离线唤醒SDK>/resource/ivw /sdcard/iflytek/
 
 凭据继续由根目录 `local.properties` 的 `xfyun.appid`、`xfyun.apiKey`、
 `xfyun.apiSecret` 注入；缺凭据、资源或合并 AAR 时，界面会显示唤醒不可用。
+
+### 离线语义真机测试
+
+构建目标 Debug APK 和 AndroidTest APK 时加入 `-PengineDeviceTestFixtures=true`，分别安装同一渠道的两个 APK。此开关仅将“打开车窗”的合成 PCM 样本打入 Debug 目标应用，供生产 `testAudio` 采集入口读取。Open 需预装固定版本 FireRed 模型，讯飞需真实 SDK、资源及有效授权。
+
+运行 `com.autovoice.app.OfflineSemanticDeviceTest` 时传入 `-e requireOfflineSemanticFixture true`，可让缺少样本的安装明确失败。普通构建省略此开关，未安装样本的日常设备测试会跳过该用例。Open 的测试包为 `com.autovoice.app.open.test`，讯飞为 `com.autovoice.app.test`，两者均使用 `androidx.test.runner.AndroidJUnitRunner`。
 
 ## 验收结果表
 

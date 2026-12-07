@@ -1,6 +1,9 @@
 package com.autovoice.adapteriflytek
 
 import android.content.Context
+import com.autovoice.voicecore.health.ComponentError
+import com.autovoice.voicecore.health.ComponentInitializationException
+import com.autovoice.voicecore.health.ErrorCode
 import com.iflytek.aikit.core.AiAudio
 import com.iflytek.aikit.core.AiHandle
 import com.iflytek.aikit.core.AiHelper
@@ -97,7 +100,7 @@ class IflytekOfflineCommandAsrStage(
         }
         val initRet = runOnEngine { initEngine() }
         if (initRet != 0) {
-            throw IllegalStateException("$NOT_CONFIGURED_MSG（引擎初始化失败 code=$initRet，请确认离线资源已推送到 $workDir（SDK 归档 resource/CNENESR））")
+            throw ComponentInitializationException("ESR engineInit", initRet)
         }
         initialized = true
     }
@@ -110,7 +113,8 @@ class IflytekOfflineCommandAsrStage(
         val requiredModels = if (languageType == LANGUAGE_CN) CN_MODELS else EN_MODELS
         val missing = requiredModels.filter { !File(resourceDir, it).isFile }
         if (!resourceDir.isDirectory || missing.isNotEmpty()) {
-            throw IllegalStateException(
+            throw ComponentInitializationException(
+                ComponentError(ErrorCode.RESOURCE_MISSING),
                 "讯飞离线命令词离线资源缺失${if (missing.isNotEmpty()) "：${missing.joinToString()} " else ""}" +
                     "（workDir=$workDir，SDK 归档 resource/CNENESR）。推送命令：\n" +
                     "adb shell mkdir -p $workDir && adb push <SDK>/resource/CNENESR $workDir/\n" +
@@ -148,12 +152,7 @@ class IflytekOfflineCommandAsrStage(
         // 否则第二次会话 start 报 10017 "fsa resource count should not be 0"）。
         // 注意：本方法由 runOnEngine 提交到引擎线程执行，内部直接调用引擎 API，
         // 不可再嵌套 runOnEngine（单线程 executor 自提交会死锁 → 30s 超时）。
-        val loadRet = reloadFsa()
-        if (loadRet != 0) {
-            // Task 54 诊断增强：引擎自身日志（setLogInfo 写到 workDir/aikit/aeeLog.txt）
-            // 会记录装载失败的具体原因，一并带出，避免只有错误码 18301 无从排查
-            throw IllegalStateException("讯飞引擎 FSA 装载失败：code=$loadRet${engineLogTail()}")
-        }
+        reloadFsa()
         val handle = startSession()
         try {
             feedPcm(handle, pcm)
@@ -173,7 +172,7 @@ class IflytekOfflineCommandAsrStage(
      * 再 loadData + specifyDataSet。文件缺失时按词表自动生成。
      * 仅在引擎线程上调用（runSession 内直接调，不得再经 runOnEngine）。
      */
-    private fun reloadFsa(): Int {
+    private fun reloadFsa() {
         if (fsaLoaded) {
             AiHelper.getInst().unLoadData(ABILITY_ID, "FSA", 0)
             fsaLoaded = false
@@ -187,10 +186,10 @@ class IflytekOfflineCommandAsrStage(
             AiHelper.getInst().unLoadData(ABILITY_ID, "FSA", 0)
             ret = AiHelper.getInst().loadData(ABILITY_ID, customBuilder.build())
         }
-        if (ret != 0) return ret
+        if (ret != 0) throw ComponentInitializationException("ESR loadData", ret)
         ret = AiHelper.getInst().specifyDataSet(ABILITY_ID, "FSA", intArrayOf(0))
-        if (ret == 0) fsaLoaded = true
-        return ret
+        if (ret != 0) throw ComponentInitializationException("ESR specifyDataSet", ret)
+        fsaLoaded = true
     }
 
     private fun startSession(): AiHandle {
@@ -209,7 +208,7 @@ class IflytekOfflineCommandAsrStage(
         paramBuilder.param("vadThreshold", 0.1332) // vad 阈值
         val handle = AiHelper.getInst().start(ABILITY_ID, paramBuilder.build(), null)
         if (!handle.isSuccess) {
-            throw IllegalStateException("讯飞引擎 start 失败：code=${handle.code}")
+            throw ComponentInitializationException("ESR start", handle.code)
         }
         return handle
     }
@@ -354,16 +353,6 @@ class IflytekOfflineCommandAsrStage(
             }
     }
 
-    /** 引擎日志尾部（setLogInfo 输出文件 workDir/aikit/aeeLog.txt），失败排查用；读不到时返回空串。 */
-    private fun engineLogTail(): String {
-        val log = File(workDir, "aikit/aeeLog.txt")
-        if (!log.isFile) return ""
-        return runCatching {
-            val tail = log.readLines().takeLast(ENGINE_LOG_TAIL_LINES).joinToString(" | ")
-            "\n引擎日志: $tail"
-        }.getOrDefault("")
-    }
-
     companion object {
         /** 离线中英命令词能力 ID（SDK 归档 resource/CNENESR/e75f07b62_*.bin 同名）。 */
         const val ABILITY_ID = "e75f07b62"
@@ -394,8 +383,6 @@ class IflytekOfflineCommandAsrStage(
         private const val RECOGNIZE_TIMEOUT_MS = 15_000L
         private const val ENGINE_CALL_TIMEOUT_MS = 30_000L
 
-        /** 引擎日志尾部行数（Task 54 装载失败诊断）。 */
-        private const val ENGINE_LOG_TAIL_LINES = 30
 
         /** 结果结束状态（demo 中 AiStatus 值 2）。 */
         private const val RESULT_END_STATUS = 2

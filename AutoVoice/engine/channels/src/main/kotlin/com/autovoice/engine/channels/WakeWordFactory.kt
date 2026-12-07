@@ -25,8 +25,8 @@ object WakeWordFactory {
             error.rethrowCancellationOrFatal()
             attempt.failed.set(true)
             val h = attempt.reporting
-            if (h != null) h.failure(attempt.reporter, attempt.token, error, ErrorCode.RESOURCE_MISSING, runtimeDependent = true)
-            else attempt.reporter.report(attempt.token, ComponentUpdate.failed(initializationError(error, ErrorCode.RESOURCE_MISSING)))
+            if (h != null) h.failure(attempt.reporter, attempt.token, error, runtimeDependent = true)
+            else attempt.reporter.report(attempt.token, ComponentUpdate.failed(initializationError(error)))
         }
         val observer = try {
             IflytekWakeWordObserver(appId = credentials.appId, apiKey = credentials.apiKey, apiSecret = credentials.apiSecret,

@@ -73,7 +73,10 @@ private class OpenSpeechChannel : SpeechChannel {
         val token = nluReporter.start("create")
         val nlu = TextRuleNluEngine()
         nluReporter.report(token,ComponentUpdate.ready())
-        return LocalEngineAssembly(asr ?: AsrEngine { _, _, _ -> null },nlu,bindAdmission = { owner -> admission.bind(owner);admissionBound = true }) {
+        return LocalEngineAssembly(asr ?: AsrEngine { _, _, _ -> null }, nlu,
+            bindAdmission = { owner -> admission.bind(owner); admissionBound = true },
+            awaitRelease = { kotlinx.coroutines.withContext(kotlinx.coroutines.Dispatchers.IO) { asr?.awaitRelease() }; Unit },
+        ) {
             admission.close()
             admissionBound = false
             asr?.close()

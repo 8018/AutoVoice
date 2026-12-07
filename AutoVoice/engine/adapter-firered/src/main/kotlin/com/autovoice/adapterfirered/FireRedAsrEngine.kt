@@ -31,11 +31,17 @@ internal class FireRedRuntime(
     private val requests = AtomicInteger()
     val pendingRequests get() = requests.get()
     inner class Lease(val key: Any, val ready: CompletableFuture<ValidatedFireRedModel>, val reused: Boolean) : AutoCloseable {
+        val retired = CompletableFuture<Unit>()
         override fun close() { synchronized(lock) {
             if (listeners.remove(key) == null) return
             if (listeners.isEmpty() && !cleanupPending) {
                 cleanupPending = true
-                owner.execute { cleanup() }
+                owner.execute {
+                    try { cleanup(); retired.complete(Unit) }
+                    catch (failure: Throwable) { retired.completeExceptionally(failure); failure.rethrowCancellationOrFatal() }
+                }
+            } else {
+                owner.execute { retired.complete(Unit) }
             }
         } }
     }
@@ -49,7 +55,13 @@ internal class FireRedRuntime(
                     check(!synchronized(lock) { releaseFailed }) { "native release failed" }
                     emit("native_load");bootstrap()
                     emit("resource_validate");val model = load()
-                    if (synchronized(lock) { listeners.isEmpty() }) throw CancellationException("no live model owner")
+                    val orphaned = synchronized(lock) {
+                        listeners.isEmpty().also { if (it) ready = null }
+                    }
+                    if (orphaned) {
+                        future.cancel(false)
+                        return@execute
+                    }
                     emit("model_create");decoder = create(model)
                     future.complete(model)
                 } catch (error: Throwable) { future.completeExceptionally(error);error.rethrowCancellationOrFatal() }
@@ -126,6 +138,8 @@ class FireRedAsrEngine internal constructor(
         inFlight.toList().forEach { it.cancel(false) };inFlight.clear();lease.close()
     } }
     fun awaitReady(timeoutMs: Long): Boolean = try { settled.get(timeoutMs,TimeUnit.MILLISECONDS) } catch (_: TimeoutException) { false }
+    /** Wait on an I/O dispatcher after close; model loading and native teardown share the owner thread. */
+    fun awaitRelease() { lease.retired.get() }
     private fun valid(ticket: FireRedAdmission): Boolean = synchronized(lock) { state == State.READY && ticket.valid(now()) }
     override fun recognize(turnId: String, segment: ByteArray, sink: AsrSink): AsrResult? {
         val provider = synchronized(lock) { if (state in setOf(State.FAILED,State.CLOSED)) null else admission } ?: return null

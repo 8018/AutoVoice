@@ -1,11 +1,32 @@
 package com.autovoice.adapteriflytek
 
+import com.iflytek.aikit.core.AiStatus
 import java.nio.file.Files
 import org.junit.jupiter.api.Assertions.assertEquals
 import org.junit.jupiter.api.Assertions.assertTrue
 import org.junit.jupiter.api.Test
 
 class IflytekWakeWordObserverTest {
+    @Test
+    fun `closing an armed handle before its first audio still writes BEGIN END and ends exactly once`() {
+        val statuses = mutableListOf<AiStatus>()
+        var ends = 0
+        val result = finishWakeSession(false, { statuses.add(it); 0 }, { ends++; 0 }, { _, _ -> })
+        assertEquals(listOf(AiStatus.BEGIN, AiStatus.END), statuses)
+        assertEquals(1, ends)
+        assertEquals(0, result)
+    }
+
+    @Test
+    fun `closing an active handle reports a failed tail write and still checks native end`() {
+        val reports = mutableListOf<Int>()
+        val statuses = mutableListOf<AiStatus>()
+        val result = finishWakeSession(true, { statuses.add(it); 7 }, { 9 }, { _, code -> reports.add(code) })
+        assertEquals(listOf(AiStatus.END), statuses)
+        assertEquals(listOf(7, 9), reports)
+        assertEquals(9, result)
+    }
+
     @Test
     fun `default wake word and ability match delivered ivw sdk`() {
         assertEquals("你好飞飞", IflytekWakeWordObserver.DEFAULT_KEYWORD)
