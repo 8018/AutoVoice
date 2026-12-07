@@ -5,11 +5,11 @@ import com.autovoice.voicecore.Reply
 import com.autovoice.voicecore.StreamingAudioReply
 
 /** DM controls new input. Closing recognition leaves finalized requests eligible for arbitration. */
-interface Engine {
+interface EngineSessionControl {
     val recognitionEnabled: Boolean
-    fun startRecognition(doa: Int = MONO_INPUT_ZONE)
+    fun startRecognition(doa: Int = MONO_INPUT_ZONE): EngineCommandResult
     /** Zero closes all zones. */
-    fun stopRecognition(doa: Int = 0)
+    fun stopRecognition(doa: Int = 0): EngineCommandResult
     fun submitText(requestId: String, text: String): TextSubmission
     fun finalizeTextInput(requestId: String): Boolean
     fun confirmTurn(recordId: String)
@@ -58,6 +58,7 @@ interface EngineEvents {
     fun onAsrTurnEstablished(turnId: String, source: RecognitionSource)
     fun setCloudPending(turnId: String, pending: Boolean)
     fun onTurnResult(turnId: String, winner: EngineResult)
+    fun onAudioResult(turnId: String, winner: EngineResult, doa: Int) = onTurnResult(turnId, winner)
     fun onTurnUnrecognized(turnId: String): Boolean
     fun onTextFailure(turnId: String): Boolean
     fun onRealtimeSpeechStarted()

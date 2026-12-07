@@ -12,8 +12,8 @@ import com.autovoice.audiofrontend.PositionedPcmBlock
 import com.autovoice.audiofrontend.VadObservation
 import com.autovoice.audiofrontend.vad.VadEngine
 import com.autovoice.audiofrontend.vad.VadEvent
-import com.autovoice.engine.channels.health.ChannelComponentReporting
-import com.autovoice.engine.channels.health.ComponentStatusRegistry
+import com.autovoice.voicecore.health.ChannelComponentReporting
+import com.autovoice.voicecore.health.ComponentStatusRegistry
 import com.autovoice.voicecore.DemoConfig
 import com.autovoice.voicecore.VadConfig
 import com.autovoice.voicecore.health.*

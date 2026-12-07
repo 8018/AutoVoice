@@ -24,7 +24,8 @@ internal object IflytekAiKitRuntime {
                 override fun onAuthStateChange(type: ErrType, code: Int) { if (type == ErrType.AUTH) onAuth(code) }
             })
             AiHelper.getInst().setLogInfo(LogLvl.ERROR, 1, "${workDir.trimEnd('/')}/aikit/aeeLog.txt")
-            val params = BaseLibrary.Params.builder().appId(appId).apiKey(apiKey).apiSecret(apiSecret).workDir(workDir).build()
+            val params = BaseLibrary.Params.builder().appId(appId).apiKey(apiKey).apiSecret(apiSecret)
+                .ability(BuildConfig.AIKIT_ABILITIES).workDir(workDir).build()
             Thread({
                 try { AiHelper.getInst().initEntry(appContext, params) }
                 catch (failure: Throwable) { onFailure(failure) }

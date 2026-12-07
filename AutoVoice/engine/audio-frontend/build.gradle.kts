@@ -35,7 +35,7 @@ kotlin {
 }
 
 dependencies {
-    implementation(project(":voice-core"))
+    api(project(":voice-core"))
     implementation(libs.coroutines.core)
 
     testImplementation(libs.junit)

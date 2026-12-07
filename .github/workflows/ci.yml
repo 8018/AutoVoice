@@ -169,7 +169,8 @@ jobs:
           node ../shared/verify-jacoco-coverage.mjs 70 \
             engine/audio-frontend-legacy/build/reports/jacoco/jacocoDebugUnitTestReport/jacocoDebugUnitTestReport.xml
           node ../shared/verify-jacoco-coverage.mjs 20 \
-            engine/adapter-iflytek/build/reports/jacoco/jacocoDebugUnitTestReport/jacocoDebugUnitTestReport.xml
+            engine/adapter-iflytek/build/reports/jacoco/jacocoIflytekDebugUnitTestReport/jacocoIflytekDebugUnitTestReport.xml \
+            engine/adapter-iflytek/build/reports/jacoco/jacocoOpenDebugUnitTestReport/jacocoOpenDebugUnitTestReport.xml
       - name: Upload Android reports
         if: always()
         uses: actions/upload-artifact@v4

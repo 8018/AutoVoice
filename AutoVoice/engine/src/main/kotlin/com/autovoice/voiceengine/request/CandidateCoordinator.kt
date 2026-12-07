@@ -17,7 +17,8 @@ import com.autovoice.voicecore.session.CloudRunner
 import com.autovoice.voicecore.session.CloudUnavailableException
 import com.autovoice.voicecore.session.LocalChainRunner
 import com.autovoice.voiceengine.RecognitionGate
-import com.autovoice.voiceengine.api.Engine
+import com.autovoice.voiceengine.api.EngineCommandResult
+import com.autovoice.voiceengine.api.EngineSessionControl
 import com.autovoice.voiceengine.api.EngineResult
 import com.autovoice.voiceengine.CloudTextNluEngine
 import com.autovoice.voiceengine.api.TextSubmission
@@ -34,6 +35,7 @@ import kotlinx.coroutines.launch
 /** Only real winners are delivered; rejection and silence are handled by the dialogue timer. */
 fun interface ResultListener {
     fun onResult(utteranceId: String, winner: EngineResult)
+    fun onAudioResult(utteranceId: String, winner: EngineResult, doa: Int) = onResult(utteranceId, winner)
 }
 
 /**
@@ -62,7 +64,8 @@ class CandidateCoordinator(
     private val onTurnConfirmed: (String) -> Unit = {},
     onReplyCaption: (String, String) -> Unit = { _, _ -> },
     private val onReleaseReplyText: (String) -> Unit = {},
-) : Engine {
+    private val onTextInputFinalized: (String) -> Unit = {},
+) : EngineSessionControl {
     override fun confirmTurn(recordId: String) = onTurnConfirmed(recordId)
 
     val captions = ReplyCaptionArbiter(onReplyCaption)
@@ -74,11 +77,14 @@ class CandidateCoordinator(
 
     override val recognitionEnabled: Boolean get() = recognitionGate.recognitionEnabled
 
-    override fun startRecognition(doa: Int) = recognitionGate.startRecognition(doa)
+    override fun startRecognition(doa: Int): EngineCommandResult {
+        return if (recognitionGate.startRecognition(doa)) EngineCommandResult.Accepted else EngineCommandResult.AlreadyInState
+    }
 
-    override fun stopRecognition(doa: Int) {
-        recognitionGate.stopRecognition(doa)
+    override fun stopRecognition(doa: Int): EngineCommandResult {
+        if (!recognitionGate.stopRecognition(doa)) return EngineCommandResult.AlreadyInState
         onRecognitionStopped(doa)
+        return EngineCommandResult.Accepted
     }
 
     init { require(localInferenceBudgetMs in 1..300_000) }
@@ -222,7 +228,10 @@ class CandidateCoordinator(
 
     /** Releases cloud processing only after synthetic VAD end and input-finalized are delivered. */
     override fun finalizeTextInput(requestId: String): Boolean = synchronized(acceptedTextIds) {
-        textInputFinalized[requestId]?.complete(Unit) ?: false
+        val ready = textInputFinalized[requestId] ?: return false
+        if (ready.isCompleted) return false
+        onTextInputFinalized(requestId)
+        ready.complete(Unit)
     }
 
     /** 云端不可达（断网/认证失效等，spec §5.1 可达性检查）：此后只跑本地链。 */
@@ -245,7 +254,7 @@ class CandidateCoordinator(
             when (output) {
                 is ArbitrationOutput.Winner -> {
                     if (output.value is EngineResult.Local) captions.discard(utteranceId)
-                    resultListener.onResult(utteranceId, output.value)
+                    resultListener.onAudioResult(utteranceId, output.value, recognition.zone)
                 }
                 ArbitrationOutput.Exhausted -> {
                     captions.discard(utteranceId)

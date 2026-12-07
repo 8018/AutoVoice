@@ -15,6 +15,7 @@ include(
     ":voice-core",
     ":engine:local-command-rules",
     ":engine:api",
+    ":engine:android",
     ":engine:channels",
     ":engine",
     ":common",

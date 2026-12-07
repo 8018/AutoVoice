@@ -1,3 +1,5 @@
+import java.util.zip.ZipFile
+
 plugins {
     alias(libs.plugins.android.library)
     alias(libs.plugins.kotlin.android)
@@ -11,8 +13,21 @@ android {
         minSdk = 26
 
         ndk {
-            // 与讯飞 demo 对齐：离线命令词 so（arm64-v8a）即可
             abiFilters += "arm64-v8a"
+        }
+    }
+
+    flavorDimensions += "speechChannel"
+    buildFeatures { buildConfig = true }
+    productFlavors {
+        create("iflytek") {
+            dimension = "speechChannel"
+            buildConfigField("String", "AIKIT_ABILITIES", "\"e867a88f2;e75f07b62\"")
+        }
+        create("open") {
+            dimension = "speechChannel"
+            minSdk = 27
+            buildConfigField("String", "AIKIT_ABILITIES", "\"e867a88f2\"")
         }
     }
 
@@ -39,40 +54,54 @@ kotlin {
     }
 }
 
+val channelSdk = mapOf("iflytek" to "AIKit", "open" to "AIKit-wake")
+val forceStub = providers.gradleProperty("useIflytekStub").orNull == "true"
+
 dependencies {
     implementation(project(":voice-core"))
-    implementation(project(":engine:local-command-rules"))
-    implementation(libs.coroutines.core)
-    implementation(libs.okhttp)
-    // 讯飞离线命令词 AIKit AEE SDK（aar 内含 jni so），经 settings 的 flatDir 仓库解析；
-    // 本地文件不入库（见 .gitignore）。库模块不能用 files() 直引 aar（AGP 打包限制）
-    val vendorAar = file("libs/AIKit.aar")
-    val forceStub = providers.gradleProperty("useIflytekStub").orNull == "true"
-    if (vendorAar.isFile && !forceStub) {
-        implementation(mapOf("name" to "AIKit", "ext" to "aar"))
-    } else {
-        // GitHub Actions 无法取得厂商私有 AAR。替身只提供编译期 API，任何运行调用都会失败；
-        // 正式/设备构建必须放入 libs/AIKit.aar，不能把替身打进 APK。
-        compileOnly(project(":engine:iflytek-sdk-stub"))
-        testImplementation(project(":engine:iflytek-sdk-stub"))
+    "iflytekImplementation"(project(":engine:local-command-rules"))
+    for ((channel, sdk) in channelSdk) {
+        val testChannel = "test" + channel.replaceFirstChar { it.uppercase() }
+        if (!forceStub && file("libs/$sdk.aar").isFile) {
+            add("${channel}Implementation", mapOf("name" to sdk, "ext" to "aar"))
+        } else {
+            add("${channel}CompileOnly", project(":engine:iflytek-sdk-stub"))
+            add("${testChannel}Implementation", project(":engine:iflytek-sdk-stub"))
+        }
     }
     testImplementation(libs.junit)
 }
 
-// 真机包必须同时包含离线命令词与离线唤醒两个 AEE native 插件。CI 强制 stub，跳过此校验。
-val verifyIflytekVendorAar by tasks.registering {
-    doLast {
-        val vendorAar = file("libs/AIKit.aar")
-        val forceStub = providers.gradleProperty("useIflytekStub").orNull == "true"
-        if (!vendorAar.isFile || forceStub) return@doLast
-        val abilityPlugins = zipTree(vendorAar).matching {
-            include("jni/arm64-v8a/lib*_aee.so")
-        }.files
-        check(abilityPlugins.size >= 2) {
-            "libs/AIKit.aar 只包含 ${abilityPlugins.size} 个能力插件；请运行 " +
-                "tools/prepare-iflytek-aikit.sh 合并离线命令词与离线唤醒 SDK"
+for ((channel, sdk) in channelSdk) {
+    val vendorAar = file("libs/$sdk.aar")
+    if (forceStub || !vendorAar.isFile) continue
+    val channelName = channel.replaceFirstChar { it.uppercase() }
+    val verifySdk = tasks.register("verify${channelName}VendorAar") {
+        inputs.file(vendorAar)
+        doLast {
+            val prefix = "jni/arm64-v8a/"
+            val wake = "libef7d69542_v10260_aee.so"
+            val command = "libeabb2f029_v10170_aee.so"
+            val expected = if (channel == "open") setOf(wake) else setOf(wake, command)
+            val excludedPlugins = if (channel == "iflytek") {
+                setOf("libebd1bade4_v116_aee.so", "libed84113a3_v1028_aee.so")
+            } else emptySet()
+            ZipFile(vendorAar).use { zip ->
+                val entries = zip.entries().asSequence().filter { !it.isDirectory }.map { it.name }.toList()
+                val plugins = entries.filter { it.startsWith(prefix) && it.endsWith("_aee.so") }
+                    .map { it.removePrefix(prefix) }
+                val cores = entries.filter { it.startsWith(prefix) }.map { it.removePrefix(prefix) }
+                    .filter { it.startsWith("libAIKIT", ignoreCase = true) && it.endsWith(".so", ignoreCase = true) }
+                check(entries.count { it == "classes.jar" } == 1 &&
+                    cores == listOf("libAIKIT.so") &&
+                    expected.all { required -> plugins.count { it == required } == 1 } &&
+                    plugins.all { it in expected || it in excludedPlugins }) {
+                    "$sdk.aar must contain classes.jar, one arm64 AIKit core and the $channel ability plugins: $expected"
+                }
+            }
         }
     }
+    tasks.matching { it.name.startsWith("pre$channelName") && it.name.endsWith("Build") }.configureEach {
+        dependsOn(verifySdk)
+    }
 }
-
-tasks.named("preBuild") { dependsOn(verifyIflytekVendorAar) }

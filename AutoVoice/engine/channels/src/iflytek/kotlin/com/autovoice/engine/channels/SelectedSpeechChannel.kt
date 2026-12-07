@@ -6,7 +6,7 @@ import android.util.Log
 import com.autovoice.adapteriflytek.IflytekOfflineCommandAsrStage
 import com.autovoice.adapteriflytek.RuleNluProvider
 import com.autovoice.engine.channels.BuildConfig
-import com.autovoice.engine.channels.health.ChannelComponentReporting
+import com.autovoice.voicecore.health.ChannelComponentReporting
 import com.autovoice.voicecore.health.*
 import com.autovoice.audiofrontend.*
 import com.autovoice.voicecore.*
@@ -16,6 +16,8 @@ import kotlinx.coroutines.CoroutineDispatcher
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.launch
+import kotlinx.coroutines.async
+import kotlinx.coroutines.CoroutineStart
 import kotlinx.coroutines.CompletableDeferred
 import kotlinx.coroutines.SupervisorJob
 import kotlinx.coroutines.cancel
@@ -91,54 +93,44 @@ internal class IflytekSpeechChannel(
             commandTail = current
             previous to current
         } else null
-        val cleanupScope = CoroutineScope(SupervisorJob() + initializationDispatcher)
         val lifecycleLock = Any()
-        var initializationStarted = false
         var closeRequested = false
-        var initializationFinished = command == null
-        var released = false
         var ready = false
         var activeUses = 0
-        var usesFinished: CompletableDeferred<Unit>? = null
-        suspend fun releaseCommand() {
-            // A cancelled queued owner must preserve the entire predecessor chain.
+        val usesDrained = CompletableDeferred<Unit>()
+        val initializationJob = if (command == null) null else scope.launch(initializationDispatcher) {
             lease?.first?.await()
-            val waitingUse = synchronized(lifecycleLock) {
-                if (activeUses == 0) null else usesFinished ?: CompletableDeferred<Unit>().also { usesFinished = it }
-            }
-            waitingUse?.await()
-            val shouldRelease = synchronized(lifecycleLock) { if (released) false else { released = true;true } }
-            if (shouldRelease) try { command?.close() } finally {
-                lease?.second?.complete(Unit)
-                cleanupScope.cancel()
-            }
-        }
-        val initializationJob = if (command != null) scope.launch(initializationDispatcher) {
-                lease?.first?.await()
-                synchronized(lifecycleLock) { initializationStarted = true }
-                try {
-                    if (!synchronized(lifecycleLock) { closeRequested }) {
-                        command!!.initialize(context.applicationContext ?: context)
-                        synchronized(lifecycleLock) {
-                            if (!closeRequested) { ready = true;asrReporter.report(token, ComponentUpdate.ready()) }
+            try {
+                if (!synchronized(lifecycleLock) { closeRequested }) {
+                    command.initialize(context.applicationContext ?: context)
+                    synchronized(lifecycleLock) {
+                        if (!closeRequested) {
+                            ready = true
+                            asrReporter.report(token, ComponentUpdate.ready())
                         }
                     }
-                } catch (error: Throwable) {
-                    error.rethrowCancellationOrFatal()
-                    health?.failure(asrReporter, token, error, runtimeDependent = true)
-                        ?: asrReporter.report(token, ComponentUpdate.failed(initializationError(error)))
-                    Log.w(TAG, "讯飞离线命令词初始化失败，本地真实候选保持不可用")
-                } finally {
-                    val close = synchronized(lifecycleLock) { initializationFinished = true;closeRequested }
-                    if (close) releaseCommand()
                 }
-        } else null
-        initializationJob?.invokeOnCompletion {
-            val release = synchronized(lifecycleLock) {
-                if (!initializationStarted) { initializationFinished = true;closeRequested } else false
+            } catch (error: Throwable) {
+                error.rethrowCancellationOrFatal()
+                health?.failure(asrReporter, token, error, runtimeDependent = true)
+                    ?: asrReporter.report(token, ComponentUpdate.failed(initializationError(error)))
+                Log.w(TAG, "讯飞离线命令词初始化失败，本地真实候选保持不可用")
             }
-            if (release) cleanupScope.launch { releaseCommand() }
         }
+        // The initialization scope may already be cancelled when the SDK returns.
+        // One independent cleanup job retains the predecessor lease until physical close returns.
+        val cleanupScope = CoroutineScope(SupervisorJob() + initializationDispatcher)
+        val released = cleanupScope.async(start = CoroutineStart.LAZY) {
+            try {
+                initializationJob?.join()
+                lease?.first?.await()
+                usesDrained.await()
+                command?.close()
+            } finally {
+                lease?.second?.complete(Unit)
+            }
+        }
+        released.invokeOnCompletion { cleanupScope.cancel() }
         val nlu = LocalNluEngine(
             recognizeCommand = { segment ->
                 if (fake) recognizeLocalCommand(config.local.asr, segment) { null }
@@ -149,18 +141,33 @@ internal class IflytekSpeechChannel(
                     if (!accepted) null else try {
                         recognizeLocalCommand(config.local.asr, segment) { command?.recognize(segment) }
                     } finally {
-                        synchronized(lifecycleLock) { activeUses--;if (activeUses == 0) usesFinished?.complete(Unit) }
+                        synchronized(lifecycleLock) {
+                            activeUses--
+                            if (closeRequested && activeUses == 0) usesDrained.complete(Unit)
+                        }
                     }
                 }
             },
             understandCommand = RuleNluProvider::understand,
             onRecognizerFailure = { Log.w(TAG, "本地 2C 命令词异常，按未命中继续") },
         )
-        return LocalEngineAssembly(LocalAsrEngine(), nlu) {
-            val close = synchronized(lifecycleLock) { closeRequested = true;ready = false;initializationFinished }
-            asrReporter.close(token);nluReporter.close(nluToken)
-            if (close) cleanupScope.launch { releaseCommand() }
+        return LocalEngineAssembly(LocalAsrEngine(), nlu, awaitRelease = { released.await() }) {
+            val firstClose = synchronized(lifecycleLock) {
+                if (closeRequested) false else {
+                    closeRequested = true
+                    ready = false
+                    if (activeUses == 0) usesDrained.complete(Unit)
+                    true
+                }
+            }
+            if (firstClose) {
+                initializationJob?.cancel()
+                released.start()
+                asrReporter.close(token)
+                nluReporter.close(nluToken)
+            }
         }
+
     }
 
     private companion object { const val TAG = "VoiceEngineFactory";val COMMAND_TAIL_LOCK = Any();var commandTail = CompletableDeferred<Unit>().apply { complete(Unit) } }

@@ -60,6 +60,7 @@ object BaseLibrary {
             fun appId(value: String) = this
             fun apiKey(value: String) = this
             fun apiSecret(value: String) = this
+            fun ability(value: String) = this
             fun workDir(value: String) = this
             fun build() = Params()
         }

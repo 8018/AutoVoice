@@ -2,9 +2,10 @@ package com.autovoice.engine.channels
 
 import android.content.Context
 import android.content.ContextWrapper
-import com.autovoice.engine.channels.health.*
+import com.autovoice.voicecore.health.*
 import com.autovoice.voicecore.DemoConfig
 import com.autovoice.voicecore.health.*
+import kotlinx.coroutines.async
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.SupervisorJob
 import kotlinx.coroutines.cancel
@@ -92,6 +93,60 @@ class IflytekComponentReportingTest {
         assertEquals(listOf("init1", "close1", "close2", "init3"), calls)
         last.close();runCurrent()
     }
+
+    @Test fun `shutdown joins a cancelled initialization and holds successors until SDK release completes`() =
+        kotlinx.coroutines.runBlocking {
+            val enteredInit = java.util.concurrent.CountDownLatch(1)
+            val finishInit = java.util.concurrent.CountDownLatch(1)
+            val enteredClose = java.util.concurrent.CountDownLatch(1)
+            val finishClose = java.util.concurrent.CountDownLatch(1)
+            val nextInitialized = kotlinx.coroutines.CompletableDeferred<Unit>()
+            val commandId = java.util.concurrent.atomic.AtomicInteger()
+            val dispatcher = kotlinx.coroutines.Dispatchers.IO
+            val firstScope = CoroutineScope(SupervisorJob() + dispatcher)
+            val nextScope = CoroutineScope(SupervisorJob() + dispatcher)
+            val channel = IflytekSpeechChannel(dispatcher) {
+                val id = commandId.incrementAndGet()
+                object : IflytekCommand {
+                    override fun initialize(context: Context) {
+                        if (id == 1) {
+                            enteredInit.countDown()
+                            check(finishInit.await(5, java.util.concurrent.TimeUnit.SECONDS))
+                        } else nextInitialized.complete(Unit)
+                    }
+                    override fun recognize(segment: ByteArray): String? = null
+                    override fun close() {
+                        if (id == 1) {
+                            enteredClose.countDown()
+                            check(finishClose.await(5, java.util.concurrent.TimeUnit.SECONDS))
+                        }
+                    }
+                }
+            }
+            val first = channel.createLocalEngines(ContextWrapper(null), config(), firstScope)
+            val next = channel.createLocalEngines(ContextWrapper(null), config(), nextScope)
+            try {
+                assertTrue(enteredInit.await(2, java.util.concurrent.TimeUnit.SECONDS))
+                firstScope.cancel()
+                val closing = async(start = kotlinx.coroutines.CoroutineStart.UNDISPATCHED) { first.shutdown() }
+                assertFalse(closing.isCompleted)
+                finishInit.countDown()
+                assertTrue(enteredClose.await(2, java.util.concurrent.TimeUnit.SECONDS))
+                assertFalse(closing.isCompleted)
+                assertFalse(nextInitialized.isCompleted)
+                finishClose.countDown()
+                kotlinx.coroutines.withTimeout(2_000) {
+                    closing.await()
+                    nextInitialized.await()
+                }
+            } finally {
+                finishInit.countDown()
+                finishClose.countDown()
+                first.shutdown()
+                next.shutdown()
+                nextScope.cancel()
+            }
+        }
 
     @Test fun `same generation old local assembly close cannot release new reports`() = runTest {
         val h = reporting()

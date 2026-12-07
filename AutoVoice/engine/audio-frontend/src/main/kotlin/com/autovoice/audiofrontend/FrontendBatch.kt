@@ -2,8 +2,6 @@ package com.autovoice.audiofrontend
 
 import com.autovoice.audiofrontend.vad.VadEvent
 
-/** Capture/render positions count real samples, never DSP padding. */
-data class PcmFormat(val sampleRate: Int = 16000, val channels: Int = 1, val bitsPerSample: Int = 16)
 enum class VadPurpose { SEGMENTATION, FOLLOW_UP, BARGE_IN }
 data class PositionedPcmBlock(val startSample: Long, val pcm: ByteArray, val validSamples: Int = pcm.size / 2,
     val format: PcmFormat = PcmFormat()) {
@@ -32,13 +30,6 @@ data class FrontendBatch(val processedBlocks: List<PositionedPcmBlock>, val vadO
 }
 typealias AudioFrontendFrame = FrontendBatch
 
-data class RenderReferenceFrame(val playbackId: Long, val startSample: Long, val timestampNanos: Long,
-    val pcm: ByteArray, val format: PcmFormat = PcmFormat(), val validSamples: Int = pcm.size / 2)
-interface RenderReferenceSink {
-    /** False explicitly rejects a stale, overflowing or unusable reference. */
-    fun acceptRender(frame: RenderReferenceFrame): Boolean
-    fun invalidateRender(playbackId: Long)
-}
 
 /** Clips PCM only; surviving observations retain their original real sample positions/classifications. */
 fun FrontendBatch.inSampleRange(from: Long, until: Long = Long.MAX_VALUE): FrontendBatch {

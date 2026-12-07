@@ -66,8 +66,17 @@ data class ComponentHealthSnapshot(val appSessionId: String = "", val generation
 fun Throwable.rethrowCancellationOrFatal() {
     if (this is java.util.concurrent.CancellationException || this is VirtualMachineError || this is ThreadDeath) throw this
 }
+/** Carries structured SDK errors across adapter threads without parsing exception messages. */
+class ComponentInitializationException(val componentError: ComponentError, detail: String) : IllegalStateException(detail) {
+    constructor(operation: String, vendorCode: Int) : this(
+        ComponentError(ErrorCode.COMPONENT_RUNTIME_FAILED, vendorCode = vendorCode),
+        "$operation failed (code=$vendorCode)",
+    )
+}
+
 fun initializationError(error: Throwable, fallback: ErrorCode = ErrorCode.COMPONENT_RUNTIME_FAILED): ComponentError {
     error.rethrowCancellationOrFatal()
+    if (error is ComponentInitializationException) return error.componentError.sanitized()
     val code = when (error) {
         is java.util.concurrent.RejectedExecutionException -> ErrorCode.RESOURCE_EXHAUSTED
         is LinkageError -> when {

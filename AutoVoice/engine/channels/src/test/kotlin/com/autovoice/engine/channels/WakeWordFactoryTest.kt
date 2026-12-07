@@ -1,7 +1,7 @@
 package com.autovoice.engine.channels
 
-import com.autovoice.engine.channels.health.ChannelComponentReporting
-import com.autovoice.engine.channels.health.ComponentStatusRegistry
+import com.autovoice.voicecore.health.ChannelComponentReporting
+import com.autovoice.voicecore.health.ComponentStatusRegistry
 import com.autovoice.voicecore.health.*
 import android.content.ContextWrapper
 import com.autovoice.adapteriflytek.IflytekWakeWordObserver

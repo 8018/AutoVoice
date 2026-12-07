@@ -8,15 +8,15 @@ class RecognitionGate {
 
     val recognitionEnabled: Boolean get() = synchronized(permits) { permits.isNotEmpty() }
 
-    fun startRecognition(doa: Int = MONO_INPUT_ZONE) {
+    fun startRecognition(doa: Int = MONO_INPUT_ZONE): Boolean {
         require(doa > 0)
-        synchronized(permits) { permits.getOrPut(doa) { InputPermit(doa) } }
+        return synchronized(permits) { permits.putIfAbsent(doa, InputPermit(doa)) == null }
     }
 
-    fun stopRecognition(doa: Int = 0) {
+    fun stopRecognition(doa: Int = 0): Boolean {
         require(doa >= 0)
-        synchronized(permits) {
-            if (doa == 0) permits.clear() else permits.remove(doa)
+        return synchronized(permits) {
+            if (doa == 0) permits.isNotEmpty().also { permits.clear() } else permits.remove(doa) != null
         }
     }
 

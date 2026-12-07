@@ -17,7 +17,8 @@ AutoVoice/                      Android 端（Kotlin）
 ├── common/                     WebSocket 客户端、消息分发、请求关联与遥测 HTTP 传输
 │   └── api/                    云端 ASR/NLU 共用的 SpeechCommunication 契约
 ├── engine/                     本地与云端候选、识别仲裁与语义仲裁
-│   ├── api/                    DM 使用的 Engine 控制和事件接口
+│   ├── api/                    VoiceEngine 门面、音区控制与三类监听接口
+│   ├── android/                VoiceEngineFactory、引擎生命周期、物理采集与识别链路装配
 │   ├── channels/               iflytek 与 open 渠道装配
 │   ├── adapter-iflytek/        讯飞唤醒与离线命令识别
 │   ├── adapter-webrtc/         WebRTC 音频前端
@@ -29,8 +30,7 @@ AutoVoice/                      Android 端（Kotlin）
 │   ├── api/                    DM 使用的 TtsOutput 接口
 │   └── android/                Android 播放器、流式 PCM 播放与回声参考
 ├── dm/                         对话状态与上下文
-└── app/                        Compose UI（决策日志/模拟车控/录音）、AudioRecorder、
-                                VoiceEngine 装配接线、demo-full/demo-offline 配置资产
+└── app/                        Compose UI、权限和模式切换，连接 Engine 门面与 DM、业务及 TTS
 
 AutoVoiceServer/                云端（Java 21 / Spring Boot）——见 ../docs/runbook.md 约定
 ├── contracts/                  端云共享契约（Intent / Reply / Asr|Nlu|Llm|Tts Provider SPI）
@@ -106,18 +106,33 @@ CI 的 Open 包仅用于构建检查。实用 Debug 包需要已暂存的 native
 VAD `SpeechEnd` 自动提交本轮。退到后台会停止麦克风，若要
 后台常驻唤醒需另行改成 Android 前台服务。
 
-真机 SDK 需把两个交付包合为一个 AAR（Java API 相同，保留两个 native ability 插件）：
+真机构建按渠道安装厂商 AAR。Open 使用原厂 IVW 单能力包（落盘为 `engine/adapter-iflytek/libs/AIKit-wake.aar`），本地识别由 FireRed 提供。讯飞渠道使用同一核心支持 IVW 和 ESR 的原厂双能力包（落盘为 `engine/adapter-iflytek/libs/AIKit.aar`）。脚本按当前交付版本检查 arm64 核心和能力插件，并原样复制 AAR。可仅准备要构建的渠道。
 
 ```bash
 cd AutoVoice
-tools/prepare-iflytek-aikit.sh \
-  <离线命令词SDK>/demo/app/libs/AIKit.aar \
-  <离线唤醒SDK>/demo/app/libs/AIKit.aar
-adb push <离线唤醒SDK>/resource/ivw /sdcard/iflytek/
+adb shell mkdir -p /sdcard/iflytek
+
+# Open
+tools/prepare-iflytek-aikit.sh open "$IVW_SDK/SDK/AIKit.aar"
+adb push "$IVW_SDK/resource/ivw" /sdcard/iflytek/
+
+# 讯飞
+tools/prepare-iflytek-aikit.sh iflytek "$DUAL_SDK/SDK/AIKit.aar"
+adb push "$DUAL_SDK/resource/ivw" /sdcard/iflytek/
+adb push "$DUAL_SDK/resource/CNENESR" /sdcard/iflytek/
 ```
 
-凭据继续由根目录 `local.properties` 的 `xfyun.appid`、`xfyun.apiKey`、
-`xfyun.apiSecret` 注入；缺凭据、资源或合并 AAR 时，界面会显示唤醒不可用。
+仅持有两个单能力交付包时，可在本地忽略目录中暂存一个核心和两个插件的实验 AAR。插件文件检查只验证包结构。需在设备上先唤醒，再实际识别命令词，才能确认该核心支持两项能力。
+
+讯飞 Release 打包会按 SHA-256 拒绝两种已在真机失败的组合：2.2.17_rc6 的 IVW 或 ESR 独立核心，配上原始两款插件、Java 包和供应商配置。Debug 仍可用这些组合复现问题。原厂组合包（AIKit 2.2.17_rc6、IVW 1.0.44、ESR 1.0.36）已在 PHB110 上验证唤醒和离线命令词。该包附带的两款合成插件在讯飞渠道打包时排除。连续两轮的声学验收结果见 [真机验收记录](../docs/qa/engine-facade-device-20261207.md)。
+
+凭据由根目录 `local.properties` 的 `xfyun.appid`、`xfyun.apiKey`、`xfyun.apiSecret` 注入。
+
+### 离线语义真机测试
+
+构建目标 Debug APK 和 AndroidTest APK 时加入 `-PengineDeviceTestFixtures=true`，分别安装同一渠道的两个 APK。此开关仅将“打开车窗”的合成 PCM 样本打入 Debug 目标应用，供生产 `testAudio` 采集入口读取。Open 需预装固定版本 FireRed 模型，讯飞需真实 SDK、资源及有效授权。
+
+运行 `com.autovoice.app.OfflineSemanticDeviceTest` 时传入 `-e requireOfflineSemanticFixture true`，可让缺少样本的安装明确失败。普通构建省略此开关，未安装样本的日常设备测试会跳过该用例。Open 的测试包为 `com.autovoice.app.open.test`，讯飞为 `com.autovoice.app.test`，两者均使用 `androidx.test.runner.AndroidJUnitRunner`。
 
 ## 验收结果表
 

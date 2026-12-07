@@ -2,7 +2,7 @@ package com.autovoice.engine.channels
 
 import android.content.Context
 import android.media.MediaRecorder
-import com.autovoice.engine.channels.health.ChannelComponentReporting
+import com.autovoice.voicecore.health.ChannelComponentReporting
 import com.autovoice.voicecore.health.*
 import com.autovoice.adapterfirered.FireRedAsrEngine
 import com.autovoice.adapterfirered.FireRedAdmissionProvider
@@ -13,10 +13,6 @@ import com.autovoice.audiofrontend.*
 import com.autovoice.voicecore.*
 import kotlinx.coroutines.CoroutineScope
 import java.util.concurrent.atomic.AtomicReference
-import com.autovoice.tts.AudioPlayer
-import com.autovoice.tts.android.PlaybackDriverPorts
-import com.autovoice.tts.android.createOpenPcmPlaybackDriver
-import com.autovoice.tts.TtsPlaybackDriver
 
 object SelectedSpeechChannel {
     fun create(): SpeechChannel = OpenSpeechChannel()
@@ -55,11 +51,6 @@ private class OpenSpeechChannel : SpeechChannel {
     override fun missingAssetConfig(asset: String, onlineAsset: String): DemoConfig =
         throw IllegalStateException("Open channel asset '$asset' is missing; no fallback is permitted")
 
-    override fun createPlaybackDriver(player: AudioPlayer,ports: PlaybackDriverPorts?): TtsPlaybackDriver {
-        val bound = requireNotNull(ports) { "Open playback ports are required" }
-        return createOpenPcmPlaybackDriver(bound)
-    }
-
     override fun createLocalEngines(context: Context, config: DemoConfig, scope: CoroutineScope): LocalEngineAssembly {
         validateConfig(config)
         admissionBound = false
@@ -82,7 +73,10 @@ private class OpenSpeechChannel : SpeechChannel {
         val token = nluReporter.start("create")
         val nlu = TextRuleNluEngine()
         nluReporter.report(token,ComponentUpdate.ready())
-        return LocalEngineAssembly(asr ?: AsrEngine { _, _, _ -> null },nlu,bindAdmission = { owner -> admission.bind(owner);admissionBound = true }) {
+        return LocalEngineAssembly(asr ?: AsrEngine { _, _, _ -> null }, nlu,
+            bindAdmission = { owner -> admission.bind(owner); admissionBound = true },
+            awaitRelease = { kotlinx.coroutines.withContext(kotlinx.coroutines.Dispatchers.IO) { asr?.awaitRelease() }; Unit },
+        ) {
             admission.close()
             admissionBound = false
             asr?.close()

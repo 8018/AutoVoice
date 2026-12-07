@@ -6,6 +6,7 @@ kotlin { jvmToolchain(21) }
 
 dependencies {
     implementation(project(":voice-core"))
+    implementation(project(":common"))
     api(project(":business:api"))
     implementation(libs.gson)
     testImplementation(libs.junit)

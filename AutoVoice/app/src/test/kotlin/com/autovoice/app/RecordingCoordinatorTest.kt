@@ -1,7 +1,7 @@
 package com.autovoice.app
 
 import com.autovoice.engine.channels.MicrophoneRouter
-import com.autovoice.voicebusiness.dialog.RecordingSession
+import com.autovoice.app.RecordingSession
 import com.autovoice.voicebusiness.dialog.microphoneRoute
 import com.autovoice.engine.channels.RecordingLifecycleSnapshot
 import com.autovoice.audiofrontend.capture.RecordingCapture
@@ -50,6 +50,30 @@ class RecordingCoordinatorTest {
         assertEquals(listOf(byteArrayOf(7, 8).toList()), pipeline.cloudSegments.map(ByteArray::toList))
         assertEquals(9_664, pipeline.turnSegments.single().size)
         assertFalse(states.last().recording)
+    }
+
+    @Test fun `wake phrase supersedes a provisional playback capture before it can submit audio`() = runTest {
+        val capture = FakeCapture()
+        val wake = FakeWakeWord()
+        val pipeline = FakePipeline()
+        val router = coordinator(capture, wake, pipeline, isSpeaking = { true }) {}
+        router.onForeground()
+        runCurrent()
+        router.setPlaybackSpeaking(true)
+        capture.raw.emit(byteArrayOf(1))
+        runCurrent()
+        assertEquals(listOf("listening:false"), pipeline.events)
+
+        // IVW needs the rest of the phrase after the auxiliary VAD has detected speech.
+        wake.onAudio = { router.deliverWake(wake.keyword) }
+        capture.raw.emit(byteArrayOf(2))
+        runCurrent()
+        router.deliverWake(wake.keyword)
+        assertEquals(listOf("listening:false", "stream:cancel", "listening:false", "wake", "listening:true"), pipeline.events)
+        assertEquals(listOf(true, false), capture.startPreRoll)
+        assertTrue(pipeline.turnSegments.isEmpty())
+        assertTrue(router.isRecording)
+        assertFalse(wake.armed)
     }
 
     @Test fun `realtime chat exclusively receives raw pcm and resumes wake after exit`() = runTest {
@@ -234,10 +258,56 @@ class RecordingCoordinatorTest {
         assertTrue(states.none { it.wakeError != null })
     }
 
+    @Test fun `physical stop finalizes accepted audio and keeps wake and follow-up off until restart`() = runTest {
+        val capture = FakeCapture().apply {
+            segments = listOf(byteArrayOf(5))
+            processedTail = ByteArray(9600)
+        }
+        val wake = FakeWakeWord()
+        val pipeline = FakePipeline()
+        val router = coordinator(capture, wake, pipeline) {}
+        assertFalse(capture.monitoring)
+        assertTrue(router.startRecording())
+        runCurrent()
+        assertTrue(wake.armed)
+        assertTrue(pipeline.events.isEmpty())
+        router.startManualTurn(requirePhysicalCapture = true)
+        router.stopRecording()
+        assertEquals(9600, pipeline.turnSegments.single().size)
+        assertEquals(1, pipeline.finishStreaming)
+        assertEquals(0, pipeline.dialogueResets)
+        router.applyRoute(com.autovoice.voiceengine.api.MicrophoneRoute.FollowUp("interaction", 2))
+        router.applyRoute(com.autovoice.voiceengine.api.MicrophoneRoute.Idle)
+        router.deliverWake("late")
+        router.startManualTurn(requirePhysicalCapture = true)
+        runCurrent()
+        assertEquals(1, capture.startPreRoll.size)
+        assertFalse(wake.armed)
+        assertFalse(capture.monitoring)
+        assertFalse(capture.followUpEnabled)
+        assertTrue(router.startRecording())
+        runCurrent()
+        assertTrue(wake.armed)
+    }
+
+    @Test fun `physical stop during wake admission invalidates the pending input`() = runTest {
+        val capture = FakeCapture()
+        val pipeline = FakePipeline()
+        val router = coordinator(capture, FakeWakeWord(), pipeline) {}
+        pipeline.duringWake = { router.stopRecording() }
+        assertTrue(router.startRecording())
+        router.deliverWake("late")
+        runCurrent()
+        assertTrue(capture.startPreRoll.isEmpty())
+        assertFalse(capture.monitoring)
+        assertFalse(router.isRecording)
+    }
+
     private fun kotlinx.coroutines.test.TestScope.coordinator(
         capture: FakeCapture,
         wake: FakeWakeWord,
         pipeline: FakePipeline,
+        isSpeaking: () -> Boolean = { false },
         onState: (RecordingLifecycleSnapshot) -> Unit,
     ) = MicrophoneRouter(
         capture = capture,
@@ -245,7 +315,7 @@ class RecordingCoordinatorTest {
         pipeline = pipeline,
         // 协调器持有常驻监控任务,注入 backgroundScope(共享调度器,测试体结束自动取消)
         scope = backgroundScope,
-        isPlaybackSpeaking = { false },
+        isPlaybackSpeaking = isSpeaking,
         onState = onState,
         ioDispatcher = StandardTestDispatcher(testScheduler),
     )
@@ -276,7 +346,7 @@ class RecordingCoordinatorTest {
         override fun stopMonitoring() { monitoring = false }
         override fun setOpenMicBargeInListening(enabled: Boolean) { bargeInListening = enabled }
         override fun setFollowUpListening(enabled: Boolean) { followUpEnabled = enabled }
-        override fun detectOpenMicBargeIn(block: ByteArray) = false
+        override fun detectOpenMicBargeIn(block: ByteArray) = bargeInListening
         override fun detectFollowUpSpeech(block: ByteArray) = detectFollowUp()
         override fun start(includeBargeInPreRoll: Boolean): Boolean {
             startPreRoll += includeBargeInPreRoll
@@ -296,7 +366,8 @@ class RecordingCoordinatorTest {
         var onInitialize: () -> Unit = {}
         override fun initialize() { initialized = true;onInitialize() }
         override fun arm() { armed = true;armCalls++ }
-        override fun accept(pcm: ByteArray) = Unit
+        var onAudio: () -> Unit = {}
+        override fun accept(pcm: ByteArray) { if (armed) onAudio() }
         override fun pause() { armed = false }
         override fun disarm() { armed = false }
         override fun close() = Unit
@@ -315,7 +386,8 @@ class RecordingCoordinatorTest {
         var dialogueResets = 0
         val hardExpiredInteractions = mutableListOf<String>()
 
-        override fun onWake(keyword: String) { events += "wake" }
+        var duringWake: () -> Unit = {}
+        override fun onWake(keyword: String) { events += "wake"; duringWake() }
         override fun onListeningStart(interruptPlayback: Boolean) { events += "listening:$interruptPlayback" }
         override fun onListeningStop() { events += "listening:false" }
         override fun onVadStart() { events += "vad:start" }

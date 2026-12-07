@@ -1,10 +1,8 @@
 package com.autovoice.app.channel
 
 import android.content.ContextWrapper
-import com.autovoice.tts.AudioPlayer
 import com.autovoice.engine.channels.SelectedSpeechChannel
 import com.autovoice.engine.channels.loadChannelConfig
-import com.autovoice.tts.PlaybackIdentity
 import com.autovoice.voicecore.*
 import java.io.File
 import java.io.FileNotFoundException
@@ -89,6 +87,7 @@ class SpeechChannelTest {
         if (channel.id != "open") return@runTest
         val cfg = config()
         val frontend = channel.frontendFactory.create(ContextWrapper(null), cfg.vad, cfg.ecnr)
+        assertFalse(channel.capabilities.openMicDeviceValidated)
         assertNull(channel.capabilities.frontendUnavailableReason) // Actual native construction, not an optimistic static capability.
         assertNotNull(frontend.unavailabilityReason) // JVM has no Android native library.
         assertFalse(frontend.vadAvailable)
@@ -110,28 +109,6 @@ class SpeechChannelTest {
         assertEquals("power_on",semantic.intent.intent)
         assertNull(semantic.recognizedText)
         engines.close();root.deleteRecursively()
-    }
-
-    @Test
-    fun `selected playback driver preserves playback identity and stop`() {
-        var observed: PlaybackIdentity? = null
-        var stopped = false
-        val player = object : AudioPlayer {
-            override fun play(reply: AudioReply) { error("identity missing") }
-            override fun play(reply: AudioReply, identity: PlaybackIdentity) { observed = identity }
-            override fun stop() { stopped = true }
-        }
-        if (channel.id == "open") {
-            assertThrows(IllegalArgumentException::class.java) { channel.createPlaybackDriver(player) }
-            assertFalse(channel.capabilities.openMicDeviceValidated)
-            return // Open's actual PCM driver/identity/resource path has separate controlled/platform tests.
-        }
-        val driver = channel.createPlaybackDriver(player)
-        val identity = PlaybackIdentity("turn", "playback")
-        driver.play(AudioReply("audio/pcm", byteArrayOf(1)), identity)
-        assertEquals(identity, observed)
-        driver.stop()
-        assertTrue(stopped)
     }
 }
 

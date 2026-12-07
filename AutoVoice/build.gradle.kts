@@ -14,13 +14,13 @@ plugins {
 
 
 // App-level tests exercise the real module classes through both channel assemblies.
-fun JacocoReport.includeAppIntegrationTests() {
-    val app = project(":app")
+fun JacocoReport.includeChannelIntegrationTests(module: String) {
+    val owner = project(module)
     for (channel in listOf("IflytekDebug", "OpenDebug")) {
         val testTask = "test${channel}UnitTest"
         val coverageDir = channel.replaceFirstChar { it.lowercase() } + "UnitTest"
-        dependsOn(":app:$testTask")
-        executionData.from(app.layout.buildDirectory.file(
+        dependsOn("$module:$testTask")
+        executionData.from(owner.layout.buildDirectory.file(
             "outputs/unit_test_code_coverage/$coverageDir/$testTask.exec",
         ))
     }
@@ -35,7 +35,10 @@ subprojects {
         }
         tasks.named<JacocoReport>("jacocoTestReport") {
             dependsOn(tasks.withType<Test>())
-            if (project.path in setOf(":engine", ":common")) includeAppIntegrationTests()
+            if (project.path in setOf(":engine", ":common")) {
+                includeChannelIntegrationTests(":app")
+                includeChannelIntegrationTests(":engine:android")
+            }
             reports {
                 xml.required.set(true)
                 html.required.set(true)
@@ -96,7 +99,7 @@ fun Project.configureAndroidUnitTestCoverage(variant: String = "debug") {
                 "outputs/unit_test_code_coverage/debugUnitTest/testDebugUnitTest.exec",
             ))
             // App integration tests exercise the shared recorder through both channel assemblies.
-            includeAppIntegrationTests()
+            includeChannelIntegrationTests(":app")
         }
     }
 }
@@ -112,7 +115,7 @@ subprojects {
     }
     pluginManager.withPlugin("com.android.application") { configureSpeechChannelCoverage() }
     pluginManager.withPlugin("com.android.library") {
-        if (path == ":engine:channels") configureSpeechChannelCoverage() else configureAndroidUnitTestCoverage()
+        if (path in setOf(":engine:channels", ":engine:android", ":engine:adapter-iflytek", ":tts:android")) configureSpeechChannelCoverage() else configureAndroidUnitTestCoverage()
     }
 }
 
@@ -137,8 +140,11 @@ tasks.register("verifyEngineBoundary") {
         }
         for (flavor in listOf("iflytek", "open")) {
             val exposedAdapters = projectPaths(":app", "${flavor}DebugCompileClasspath")
-                .filter { it.startsWith(":engine:adapter-") || it == ":engine:iflytek-sdk-stub" }
+                .filter { it == ":engine" || it.startsWith(":engine:") && it !in setOf(":engine:android", ":engine:api") }
             check(exposedAdapters.isEmpty()) { "$flavor exposes Engine adapters to app: $exposedAdapters" }
+            val domainDependencies = projectPaths(":engine:android", "${flavor}DebugCompileClasspath")
+                .filter { it == ":app" || it == ":dm" || it.startsWith(":business") || it.startsWith(":tts") }
+            check(domainDependencies.isEmpty()) { "$flavor Engine runtime imports $domainDependencies" }
         }
     }
 }

@@ -11,6 +11,15 @@ android {
         minSdk = 26
     }
 
+    flavorDimensions += "speechChannel"
+    productFlavors {
+        create("iflytek") { dimension = "speechChannel" }
+        create("open") {
+            dimension = "speechChannel"
+            minSdk = 27
+        }
+    }
+
     compileOptions {
         sourceCompatibility = JavaVersion.VERSION_21
         targetCompatibility = JavaVersion.VERSION_21
@@ -36,7 +45,8 @@ kotlin {
 
 dependencies {
     api(project(":tts"))
-    api(project(":engine:audio-frontend"))
+    implementation(project(":engine:audio-frontend"))
+    api(project(":voice-core"))
     implementation(libs.coroutines.core)
 
     testImplementation(libs.junit)

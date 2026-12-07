@@ -16,7 +16,8 @@ import com.autovoice.voiceengine.api.RecognitionSource
 /** One partial stream per capture. A local final may be refined once by the cloud before semantics wins. */
 internal class TranscriptArbiter {
     private var turnId: String? = null
-    private var zone = MONO_INPUT_ZONE
+    var zone = MONO_INPUT_ZONE
+        private set
     private var permit: (() -> Boolean)? = null
     private var partialSource: RecognitionSource? = null
     private var finalCommand: Intent? = null

@@ -4,7 +4,7 @@ import android.content.Context
 import com.autovoice.adapteriflytek.IflytekWakeWordObserver
 import com.autovoice.adapteriflytek.IflytekRuntimeStatus
 import com.autovoice.engine.channels.BuildConfig
-import com.autovoice.engine.channels.health.ChannelComponentReporting
+import com.autovoice.voicecore.health.ChannelComponentReporting
 import com.autovoice.voicecore.health.*
 import java.util.concurrent.atomic.AtomicBoolean
 import java.util.concurrent.atomic.AtomicReference
@@ -25,8 +25,8 @@ object WakeWordFactory {
             error.rethrowCancellationOrFatal()
             attempt.failed.set(true)
             val h = attempt.reporting
-            if (h != null) h.failure(attempt.reporter, attempt.token, error, ErrorCode.RESOURCE_MISSING, runtimeDependent = true)
-            else attempt.reporter.report(attempt.token, ComponentUpdate.failed(initializationError(error, ErrorCode.RESOURCE_MISSING)))
+            if (h != null) h.failure(attempt.reporter, attempt.token, error, runtimeDependent = true)
+            else attempt.reporter.report(attempt.token, ComponentUpdate.failed(initializationError(error)))
         }
         val observer = try {
             IflytekWakeWordObserver(appId = credentials.appId, apiKey = credentials.apiKey, apiSecret = credentials.apiSecret,
