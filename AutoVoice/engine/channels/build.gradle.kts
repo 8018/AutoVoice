@@ -57,8 +57,10 @@ dependencies {
 
     testImplementation(libs.junit)
     testImplementation(libs.coroutines.test)
-    if (providers.gradleProperty("useIflytekStub").orNull == "true" ||
-        !rootProject.file("engine/adapter-iflytek/libs/AIKit.aar").isFile) {
-        testRuntimeOnly(project(":engine:iflytek-sdk-stub"))
+    for ((channel, sdk) in mapOf("Iflytek" to "AIKit", "Open" to "AIKit-wake")) {
+        if (providers.gradleProperty("useIflytekStub").orNull == "true" ||
+            !rootProject.file("engine/adapter-iflytek/libs/$sdk.aar").isFile) {
+            add("test${channel}RuntimeOnly", project(":engine:iflytek-sdk-stub"))
+        }
     }
 }

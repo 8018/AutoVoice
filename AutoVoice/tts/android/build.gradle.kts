@@ -11,6 +11,15 @@ android {
         minSdk = 26
     }
 
+    flavorDimensions += "speechChannel"
+    productFlavors {
+        create("iflytek") { dimension = "speechChannel" }
+        create("open") {
+            dimension = "speechChannel"
+            minSdk = 27
+        }
+    }
+
     compileOptions {
         sourceCompatibility = JavaVersion.VERSION_21
         targetCompatibility = JavaVersion.VERSION_21

@@ -1,11 +1,10 @@
 package com.autovoice.app.audio
 
-import com.autovoice.tts.android.createChannelPlaybackDriver
+import com.autovoice.tts.android.createPlaybackDriver
 import android.util.Log
 import androidx.test.ext.junit.runners.AndroidJUnit4
 import androidx.test.platform.app.InstrumentationRegistry
 import com.autovoice.audiofrontend.*
-import com.autovoice.tts.AudioPlayer
 import com.autovoice.tts.android.PlaybackDriverPorts
 import com.autovoice.tts.PlaybackIdentity
 import com.autovoice.voicecore.*
@@ -38,7 +37,7 @@ class OpenPlaybackPlatformTest {
             val terminal = CompletableDeferred<String>();val stages = CopyOnWriteArrayList<String>()
             val health = CopyOnWriteArrayList<ComponentStatusEvent>()
             val reporter = ComponentReporter(ComponentDescriptor("playback","audio.track","open"),1,ComponentStatusSink { health.add(it) })
-            val driver = createChannelPlaybackDriver("open", AudioPlayer { error("unused legacy playback") },
+            val driver = createPlaybackDriver(
                 PlaybackDriverPorts(context,scope,reference,{ stage,_,_ -> stages.add(stage);if (stage != "start") terminal.complete(stage) },reporter,ComponentReporter.none()))
             try {
                 val data = instrumentation.context.assets.open("playback/$name").use { it.readBytes() }
@@ -69,7 +68,7 @@ class OpenPlaybackPlatformTest {
         val instrumentation = InstrumentationRegistry.getInstrumentation();val scope = CoroutineScope(SupervisorJob()+Dispatchers.IO)
         val terminal = CompletableDeferred<Pair<String,Map<String,Any?>>>()
         val reference = Reference();val identity = PlaybackIdentity("platform:stream")
-        val driver = createChannelPlaybackDriver("open", AudioPlayer { error("unused legacy playback") },
+        val driver = createPlaybackDriver(
             PlaybackDriverPorts(instrumentation.targetContext,scope,reference,{ stage,_,payload ->
                 Log.i("OpenPlaybackProbe","stream event=$stage counters=$payload")
                 if (stage != "start") terminal.complete(stage to payload)

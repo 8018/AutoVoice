@@ -1,5 +1,7 @@
 import java.io.FileInputStream
+import java.security.MessageDigest
 import java.util.Properties
+import java.util.zip.ZipFile
 
 plugins {
     alias(libs.plugins.android.application)
@@ -96,22 +98,66 @@ kotlin {
     }
 }
 
-val openReleaseVendorAar = rootProject.file("engine/adapter-iflytek/libs/AIKit.aar")
-val openReleaseForceStub = providers.gradleProperty("useIflytekStub").map { it == "true" }.orElse(false)
+val forceIflytekStub = providers.gradleProperty("useIflytekStub").map { it == "true" }.orElse(false)
 val verifyOpenReleaseInputs by tasks.registering(Exec::class) {
     group = "verification"
     description = "Checks trusted staged native inputs before Open Release APK or bundle packaging."
     workingDir(rootProject.projectDir)
     commandLine("python3", "tools/native/native_tools.py", "verify-release-staging")
-    doLast {
-        check(!openReleaseForceStub.get() && openReleaseVendorAar.isFile) {
-            "Open Release requires the real engine/adapter-iflytek/libs/AIKit.aar and cannot use useIflytekStub=true"
-        }
-    }
 }
 
 tasks.matching { it.name == "packageOpenRelease" || it.name == "packageOpenReleaseBundle" }.configureEach {
     dependsOn(verifyOpenReleaseInputs)
+}
+
+// Both stock 2.2.17_rc6 cores failed the IVW + ESR device probe with these plugins.
+// Include the Java API and supplier configuration so updated vendor packages can be evaluated.
+fun verifyIflytekReleasePayload(aar: File) {
+    val arm64 = "jni/arm64-v8a/"
+    val incompatibleCores = setOf(
+        "06bf11e35962e00802c362f82e8b0fe0726b3b1357733f92c84f98df6d7a9027",
+        "49c807e0963eebbd198b8cd71b56994a545d9aad25d20c7603621e7cb75bd5aa",
+    )
+    val stockPayload = mapOf(
+        arm64 + "libef7d69542_v10260_aee.so" to "56c285a6ff1dd81c8da40b20eef1aa2652d44f4fa03faefb60d3a7d4cdb9a348",
+        arm64 + "libeabb2f029_v10170_aee.so" to "bd513f55d8d29da5a5f57175dee11f9caf55a0b008f229ce9b88c25cf46490b7",
+        "classes.jar" to "a808c777eaeab1edbb19c8c472a57d34319819c8aa2992ad5e69affe8a439c86",
+        "assets/supplierconfig.json" to "57e3df038b8a2e053a16896b0ff953c2f5f85a81085ba9b57f17b904dbdacf94",
+    )
+    ZipFile(aar).use { archive ->
+        fun sha256(path: String): String? {
+            val entry = archive.getEntry(path) ?: return null
+            val digest = MessageDigest.getInstance("SHA-256")
+            archive.getInputStream(entry).use { input ->
+                val buffer = ByteArray(DEFAULT_BUFFER_SIZE)
+                while (true) {
+                    val count = input.read(buffer)
+                    if (count < 0) break
+                    digest.update(buffer, 0, count)
+                }
+            }
+            return digest.digest().joinToString("") { "%02x".format(it) }
+        }
+        val stockCore = sha256(arm64 + "libAIKIT.so") in incompatibleCores
+        check(!stockCore || !stockPayload.all { (path, expected) -> sha256(path) == expected }) {
+            "Iflytek Release contains a known failing standalone IVW/ESR SDK combination. " +
+                "Stage the vendor IVW + ESR runtime; use Iflytek Debug for device experiments."
+        }
+    }
+}
+
+for ((channel, sdk) in mapOf("Iflytek" to "AIKit", "Open" to "AIKit-wake")) {
+    val verifySdk = tasks.register("verify${channel}ReleaseVendorSdk") {
+        doLast {
+            val aar = rootProject.file("engine/adapter-iflytek/libs/$sdk.aar")
+            check(!forceIflytekStub.get() && aar.isFile) {
+                "$channel Release requires the real engine/adapter-iflytek/libs/$sdk.aar"
+            }
+            if (channel == "Iflytek") verifyIflytekReleasePayload(aar)
+        }
+    }
+    tasks.matching { it.name == "package${channel}Release" || it.name == "package${channel}ReleaseBundle" }
+        .configureEach { dependsOn(verifySdk) }
 }
 
 dependencies {
@@ -139,9 +185,11 @@ dependencies {
     implementation("io.noties.markwon:core:4.6.2")
 
     // compileOnly SDK interfaces do not propagate to the App JVM test runtime.
-    if (providers.gradleProperty("useIflytekStub").orNull == "true" ||
-        !rootProject.file("engine/adapter-iflytek/libs/AIKit.aar").isFile) {
-        testImplementation(project(":engine:iflytek-sdk-stub"))
+    for ((channel, sdk) in mapOf("Iflytek" to "AIKit", "Open" to "AIKit-wake")) {
+        if (providers.gradleProperty("useIflytekStub").orNull == "true" ||
+            !rootProject.file("engine/adapter-iflytek/libs/$sdk.aar").isFile) {
+            add("test${channel}RuntimeOnly", project(":engine:iflytek-sdk-stub"))
+        }
     }
     testImplementation(libs.junit)
     testImplementation(libs.coroutines.test)

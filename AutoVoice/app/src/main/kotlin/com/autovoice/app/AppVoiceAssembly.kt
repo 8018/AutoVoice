@@ -11,7 +11,7 @@ import com.autovoice.common.telemetry.TelemetryClient
 import com.autovoice.common.telemetry.TelemetryStages
 import com.autovoice.tts.*
 import com.autovoice.tts.android.PlaybackDriverPorts
-import com.autovoice.tts.android.createChannelPlaybackDriver
+import com.autovoice.tts.android.createPlaybackDriver
 import com.autovoice.voicebusiness.VoiceBusinessService
 import com.autovoice.voicebusiness.bindTo
 import com.autovoice.voicebusiness.dialog.DialogueSnapshot
@@ -34,7 +34,6 @@ internal object AppVoiceAssembly {
         context: Context,
         reporting: ChannelComponentReporting,
         sink: DecisionSink,
-        player: AudioPlayer,
         vehicle: MockVehicleState,
         scope: CoroutineScope = CoroutineScope(SupervisorJob() + Dispatchers.IO),
         onVehicleApplied: () -> Unit = {},
@@ -82,7 +81,7 @@ internal object AppVoiceAssembly {
             ))
             cleanup.addLast { engine.release() }
             val outputRef = AtomicReference<TtsPlaybackOutput?>()
-            val driver = createChannelPlaybackDriver(reporting.channel, player,
+            val driver = createPlaybackDriver(
                 PlaybackDriverPorts(context, scope, object : RenderReferenceSink {
                     override fun acceptRender(frame: RenderReferenceFrame) = render.get()?.acceptRender(frame) ?: false
                     override fun invalidateRender(playbackId: Long) { render.get()?.invalidateRender(playbackId) }

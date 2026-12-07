@@ -115,7 +115,7 @@ subprojects {
     }
     pluginManager.withPlugin("com.android.application") { configureSpeechChannelCoverage() }
     pluginManager.withPlugin("com.android.library") {
-        if (path in setOf(":engine:channels", ":engine:android")) configureSpeechChannelCoverage() else configureAndroidUnitTestCoverage()
+        if (path in setOf(":engine:channels", ":engine:android", ":engine:adapter-iflytek", ":tts:android")) configureSpeechChannelCoverage() else configureAndroidUnitTestCoverage()
     }
 }
 

@@ -15,11 +15,9 @@ import androidx.test.ext.junit.runners.AndroidJUnit4
 import androidx.test.platform.app.InstrumentationRegistry
 import com.autovoice.audiofrontend.RenderReferenceSink
 import com.autovoice.common.GatewayConnectionOwner
-import com.autovoice.tts.AudioPlayer
 import com.autovoice.tts.PlaybackIdentity
-import com.autovoice.tts.android.TtsPlayer
 import com.autovoice.tts.android.PlaybackDriverPorts
-import com.autovoice.tts.android.createChannelPlaybackDriver
+import com.autovoice.tts.android.createPlaybackDriver
 import com.autovoice.voicecore.AudioReply
 import com.autovoice.voicecore.health.Health
 import com.autovoice.voicecore.health.Lifecycle as ComponentLifecycle
@@ -108,8 +106,7 @@ class AcousticCaptureDeviceTest {
                     }
                 }
             }
-            val legacy = if (BuildConfig.FLAVOR == "iflytek") TtsPlayer(context, onPlayEvent = events) else null
-            val driver = createChannelPlaybackDriver(BuildConfig.FLAVOR, legacy ?: AudioPlayer.unavailable,
+            val driver = createPlaybackDriver(
                 PlaybackDriverPorts(context, scope, p.render.get(), events,
                     p.reporting.reporter("playback"), p.reporting.reporter("render_reference")))
             val interrupt = p.engine.registerRecognitionListener { envelope ->
@@ -170,7 +167,7 @@ class AcousticCaptureDeviceTest {
                 val renderProcessed = scope.async(start = CoroutineStart.UNDISPATCHED) {
                     p.reporting.registry.snapshot.first { it.components["aec"]?.health == Health.HEALTHY }
                 }
-                val driver = createChannelPlaybackDriver("open", AudioPlayer.unavailable,
+                val driver = createPlaybackDriver(
                     PlaybackDriverPorts(context, scope, p.render.get(), { stage, _, _ ->
                         if (stage in setOf("completed", "failed", "interrupted")) completion.complete(stage)
                     }, p.reporting.reporter("playback"), p.reporting.reporter("render_reference")))

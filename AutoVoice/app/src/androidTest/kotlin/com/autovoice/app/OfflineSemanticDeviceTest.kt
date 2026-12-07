@@ -79,8 +79,10 @@ class OfflineSemanticDeviceTest {
             engine.initialize(cfg)
             val ready = withTimeoutOrNull(120_000) {
                 state.filterNotNull().first { s ->
-                    s.ready || s.lifecycle == EngineLifecycle.FAILED ||
-                        s.availability.components["local.asr"]?.lifecycle in setOf(Lifecycle.FAILED, Lifecycle.BLOCKED)
+                    val components = s.availability.components
+                    val local = components["local.asr"]
+                    s.ready || s.lifecycle == EngineLifecycle.FAILED || local?.lifecycle == Lifecycle.FAILED ||
+                        (local?.lifecycle == Lifecycle.BLOCKED && components[local.rootCauseId]?.lifecycle == Lifecycle.FAILED)
                 }
             }
             assertTrue("Offline engine unavailable. ${diagnostic()}", ready?.ready == true)

@@ -31,7 +31,7 @@ internal interface PlaybackPcmPlatform {
     suspend fun decode(reply: AudioReply,emit: suspend (PlaybackPcmFormat,ByteArray) -> Unit)
 }
 
-fun createOpenPcmPlaybackDriver(ports: PlaybackDriverPorts): TtsPlaybackDriver =
+fun createPlaybackDriver(ports: PlaybackDriverPorts): TtsPlaybackDriver =
     OpenPcmPlaybackDriver(
         AndroidPlaybackPcmPlatform(ports.context), ports.scope, ports.render, ports.events,
         ports.playbackReporter, ports.referenceReporter,

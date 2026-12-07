@@ -19,9 +19,7 @@ import android.util.Log
 import androidx.lifecycle.AndroidViewModel
 import androidx.lifecycle.viewModelScope
 import com.autovoice.app.BuildConfig
-import com.autovoice.tts.android.TtsPlayer
 import com.autovoice.app.health.*
-import com.autovoice.tts.AudioPlayer
 import com.autovoice.voicebusiness.dialog.DialogueSnapshot
 import com.autovoice.voicebusiness.dialog.DialogueState
 import com.autovoice.voicebusiness.navigation.AppDialogueManager
@@ -138,7 +136,6 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
     private var observations: Job? = null
     private var initializationListener: Registration? = null
     private var inputListener: Registration? = null
-    private var ttsPlayer: TtsPlayer? = null
     private var capture = CaptureState()
     private var cloudRouteEnabled = false
     private var foreground = false
@@ -322,21 +319,9 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
                     _uiState.update { state -> if (current()) change(state) else state }
                 }
                 try {
-                    if (channelId == "iflytek") {
-                        val playback = health.reporter("playback")
-                        val token = playback.start("create")
-                        try {
-                            ttsPlayer = TtsPlayer(app, onSpeakText = { text ->
-                                updateUi { it.copy(lastReplyText = text) }
-                            }) { stage, level, payload ->
-                                if (current()) session?.let { it.onTtsPlayEvent(stage, level, payload) }
-                            }
-                            playback.report(token, ComponentUpdate.ready())
-                        } catch (failure: Throwable) { health.failure(playback, token, failure) }
-                    }
                     val next = AppVoiceAssembly.create(
                         cfg = config, context = app, reporting = health,
-                        sink = { if (current()) addDecision(it) }, player = ttsPlayer ?: AudioPlayer.unavailable,
+                        sink = { if (current()) addDecision(it) },
                         vehicle = vehicleState, vehicleContext = vehicleContext, dialogueManager = dialogueManager,
                         onVehicleApplied = { updateUi { it.copy(vehicle = VehicleUiState.from(vehicleState)) } },
                         onLocalRecognized = { text -> updateUi { it.copy(lastRecognizedText = text) } },
@@ -472,8 +457,6 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
         try {
             previous?.close()
         } finally {
-            ttsPlayer?.release()
-            ttsPlayer = null
             if (releaseHealth) {
                 reporting?.let { healthRegistry.releaseGeneration(it.generation) }
                 reporting = null

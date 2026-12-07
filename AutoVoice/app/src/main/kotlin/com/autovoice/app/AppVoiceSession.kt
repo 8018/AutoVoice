@@ -18,7 +18,6 @@ internal class AppVoiceSession(
     val conversation get() = dm.conversation
     val snapshot get() = dm.conversation.snapshot
     val playbackSpeaking = output.speaking
-    val onTtsPlayEvent = output::acceptPlaybackEvent
     fun submitText(text: String) = dm.submitText(text)
     fun stopPlayback() = dm.stopPlayback()
     fun exitCurrentDialogue() = dm.exitCurrentDialogue()

@@ -106,18 +106,27 @@ CI 的 Open 包仅用于构建检查。实用 Debug 包需要已暂存的 native
 VAD `SpeechEnd` 自动提交本轮。退到后台会停止麦克风，若要
 后台常驻唤醒需另行改成 Android 前台服务。
 
-真机 SDK 需把两个交付包合为一个 AAR（Java API 相同，保留两个 native ability 插件）：
+真机构建按渠道安装厂商 AAR。Open 使用原厂 IVW 单能力包（落盘为 `engine/adapter-iflytek/libs/AIKit-wake.aar`），本地识别由 FireRed 提供。讯飞渠道使用同一核心支持 IVW 和 ESR 的原厂双能力包（落盘为 `engine/adapter-iflytek/libs/AIKit.aar`）。脚本按当前交付版本检查 arm64 核心和能力插件，并原样复制 AAR。可仅准备要构建的渠道。
 
 ```bash
 cd AutoVoice
-tools/prepare-iflytek-aikit.sh \
-  <离线命令词SDK>/demo/app/libs/AIKit.aar \
-  <离线唤醒SDK>/demo/app/libs/AIKit.aar
-adb push <离线唤醒SDK>/resource/ivw /sdcard/iflytek/
+adb shell mkdir -p /sdcard/iflytek
+
+# Open
+tools/prepare-iflytek-aikit.sh open "$IVW_SDK/SDK/AIKit.aar"
+adb push "$IVW_SDK/resource/ivw" /sdcard/iflytek/
+
+# 讯飞
+tools/prepare-iflytek-aikit.sh iflytek "$DUAL_SDK/SDK/AIKit.aar"
+adb push "$DUAL_SDK/resource/ivw" /sdcard/iflytek/
+adb push "$DUAL_SDK/resource/CNENESR" /sdcard/iflytek/
 ```
 
-凭据继续由根目录 `local.properties` 的 `xfyun.appid`、`xfyun.apiKey`、
-`xfyun.apiSecret` 注入；缺凭据、资源或合并 AAR 时，界面会显示唤醒不可用。
+仅持有两个单能力交付包时，可在本地忽略目录中暂存一个核心和两个插件的实验 AAR。插件文件检查只验证包结构。需在设备上先唤醒，再实际识别命令词，才能确认该核心支持两项能力。
+
+讯飞 Release 打包会按 SHA-256 拒绝两种已在真机失败的组合：2.2.17_rc6 的 IVW 或 ESR 独立核心，配上原始两款插件、Java 包和供应商配置。Debug 仍可用这些组合复现问题。新交付的双能力包仍需真机验收。
+
+凭据由根目录 `local.properties` 的 `xfyun.appid`、`xfyun.apiKey`、`xfyun.apiSecret` 注入。
 
 ### 离线语义真机测试
 
