@@ -18,9 +18,17 @@ android {
     }
 
     flavorDimensions += "speechChannel"
+    buildFeatures { buildConfig = true }
     productFlavors {
-        create("iflytek") { dimension = "speechChannel" }
-        create("open") { dimension = "speechChannel"; minSdk = 27 }
+        create("iflytek") {
+            dimension = "speechChannel"
+            buildConfigField("String", "AIKIT_ABILITIES", "\"e867a88f2;e75f07b62\"")
+        }
+        create("open") {
+            dimension = "speechChannel"
+            minSdk = 27
+            buildConfigField("String", "AIKIT_ABILITIES", "\"e867a88f2\"")
+        }
     }
 
     compileOptions {

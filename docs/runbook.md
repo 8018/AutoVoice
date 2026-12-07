@@ -53,6 +53,8 @@ Headless 侧的自动化验证记录见仓库根 `ACCEPTANCE.md`。
 
 在 `AutoVoice/` 下准备所选渠道的构建输入。Open 使用 IVW 唤醒与 FireRed 识别；讯飞渠道使用同一个 AIKit 运行时完成 IVW 唤醒和 ESR 命令词识别。
 
+获取讯飞包时，在聚合 SDK 下载页选择项目对应的应用和 Android 平台，查找 AIKit 离线语音唤醒（`e867a88f2`）与 AIKit 离线命令词（`e75f07b62`）。若页面无法同时选择，请向讯飞技术支持索取包含两项能力的 arm64-v8a 组合包及配套资源。保留完整 ZIP，以便核对 SDK 与模型版本。[讯飞官方接入指引](https://www.xfyun.cn/doc/platform/quickguide.html)
+
 ```bash
 tools/prepare-iflytek-aikit.sh open <IVW-SDK>/SDK/AIKit.aar
 tools/prepare-iflytek-aikit.sh iflytek <IVW-ESR-SDK>/SDK/AIKit.aar
