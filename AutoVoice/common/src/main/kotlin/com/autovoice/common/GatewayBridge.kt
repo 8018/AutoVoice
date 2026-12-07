@@ -144,6 +144,19 @@ class GatewayBridge(
         }
     }
 
+    /** Complete pending waiters when the application retires the transport. */
+    fun close() {
+        val cause = CancellationException("gateway owner closed")
+        finishChat()
+        chatReady.cancel(cause)
+        pendingReplies.values.forEach { it.deferred.cancel(cause) }
+        pendingTts.values.forEach { it.deferred.cancel(cause) }
+        pendingReplies.clear()
+        pendingTts.clear()
+        segmentByTurn.clear()
+        recentTurns.clear()
+    }
+
     /** Additional observers may subscribe without becoming part of the gateway transport. */
     fun register(types: Set<String>, listener: MessageListener): ListenerRegistration =
         dispatcher.register(types, listener)

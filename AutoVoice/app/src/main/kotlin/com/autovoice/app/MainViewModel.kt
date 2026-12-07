@@ -1,11 +1,17 @@
 package com.autovoice.app
 
-import com.autovoice.engine.channels.MicrophoneRouter
-import com.autovoice.voicebusiness.dialog.RecordingSession
 import com.autovoice.voicebusiness.dialog.microphoneRoute
+import com.autovoice.voiceengine.android.loadEngineConfiguration
+import com.autovoice.voiceengine.api.CaptureState
+import kotlinx.coroutines.NonCancellable
+import kotlinx.coroutines.sync.Mutex
+import kotlinx.coroutines.sync.withLock
+import kotlinx.coroutines.withContext
 import com.autovoice.business.vehicle.MockVehicleState
 import com.autovoice.business.TravelGuideSnapshot
+import android.Manifest
 import android.app.Application
+import android.content.pm.PackageManager
 import android.content.Context
 import android.content.Intent as AndroidIntent
 import android.net.Uri
@@ -13,34 +19,27 @@ import android.util.Log
 import androidx.lifecycle.AndroidViewModel
 import androidx.lifecycle.viewModelScope
 import com.autovoice.app.BuildConfig
-import com.autovoice.audiofrontend.capture.AudioRecorder
 import com.autovoice.tts.android.TtsPlayer
 import com.autovoice.app.health.*
 import com.autovoice.tts.AudioPlayer
-import com.autovoice.engine.channels.SelectedSpeechChannel
-import com.autovoice.engine.channels.SpeechChannel
-import com.autovoice.engine.channels.WakeWordFactory
-import com.autovoice.engine.channels.WakeWordPort
-import com.autovoice.engine.channels.health.ChannelComponentReporting
-import com.autovoice.engine.channels.loadChannelConfig
 import com.autovoice.voicebusiness.dialog.DialogueSnapshot
 import com.autovoice.voicebusiness.dialog.DialogueState
 import com.autovoice.voicebusiness.navigation.AppDialogueManager
 import com.autovoice.voicebusiness.navigation.NavigationExecutor
 import com.autovoice.voicebusiness.navigation.NavigationSnapshot
 import com.autovoice.voicecore.DecisionEntry
-import com.autovoice.voicecore.DemoConfig
 import com.autovoice.voicecore.health.*
+import com.autovoice.voiceengine.api.CaptureEvent
+import com.autovoice.voiceengine.api.RecognitionEvent
+import com.autovoice.voiceengine.api.EngineLifecycle
+import com.autovoice.voiceengine.api.Registration
 import com.autovoice.voiceengine.api.TextSubmission
-import com.autovoice.voiceengine.arbiter.DecisionSink
-import java.io.File
 import java.time.Instant
 import java.time.ZoneId
 import java.time.format.DateTimeFormatter
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
-import kotlinx.coroutines.SupervisorJob
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
@@ -125,62 +124,28 @@ data class UiState(
     val componentHealth: ComponentHealthSnapshot = ComponentHealthSnapshot(),
     val capabilities: CapabilitySummary = CapabilitySummary(),
     val assemblyReady: Boolean = true,
+    val engineReady: Boolean = false,
 ) {
     val navigationCandidates: List<NavigationExecutor.NavigationCandidate> get() = navigation.candidates
 }
 
-/**
- * 主 ViewModel 只装配 [MicrophoneRouter]、[VoiceEngine]、[MockVehicleState] 与 UI 状态。
- * Engine 管理麦克风与音频分发，DM 管理会话及追问窗口。
- *
- * Task 50 按钮双路接线（按下录音，抬手双路送识别；VAD 保留用于云端路段切分）：
- *  - 按下 → [startRecording]：清段缓冲 → 启动录音 → [VoiceEngine.onListeningStart]
- *    （网络可用则恢复云端路由，否则挂起云端）；
- *  - 按住期间：[AudioRecorder] 产生 PCM/VAD，MicrophoneRouter 组装云端流与本地整段；
- *  - 抬手 → [stopRecording]：停止录音 → 先逐段 [VoiceEngine.onCloudSegment]（云端路），
- *    再把整段降噪 PCM 送 [VoiceEngine.onTurnSegment]（本地路，启动竞速）；
- *    整段 < 300ms（误触）丢弃不送识别，直接回 IDLE；
- *  - 录音中切模式 → [cancelRecording]：停录音、不送识别（引擎随后释放/重建）；
- *  - 会话状态 → [UiState.sessionState]；决策 sink → [MainViewModel.addDecision]；
- *  - 弱网开关 → engine.weakNetwork（云端人为延迟 3s，debug 构建）；
- *  - [onCleared] → MicrophoneRouter 统一释放录音与唤醒资源。
- *
- * 所有 UI 状态一律走 [uiState] StateFlow，回调线程不触碰 Android 视图。
- */
+/** UI projection of the active application session and its engine generation. */
 class MainViewModel(application: Application) : AndroidViewModel(application) {
-
-    /** 录音器（Task 19 由 UI 驱动；Task 50 按住录音：VAD 云端段 + RNNoise 降噪整段）。 */
-    private lateinit var recorder: AudioRecorder
     private val healthRegistry = ProcessComponentHealth.registry
-    private var reporting = ChannelComponentReporting(healthRegistry, BuildConfig.FLAVOR, healthRegistry.beginGeneration(BuildConfig.FLAVOR))
-    private lateinit var speechChannel: SpeechChannel
-    private var cloudRouteEnabled = false
-    private val capturePathUnavailable get() = ::recorder.isInitialized && recorder.frontendFailure != null
-    private val localBridgeAvailable get() = ::speechChannel.isInitialized && speechChannel.capabilities.localBridgeAvailable
-    private val openMicDeviceValidated get() = ::speechChannel.isInitialized && speechChannel.capabilities.openMicDeviceValidated
-    private val auxiliaryBridgeAvailable get() = ::speechChannel.isInitialized && speechChannel.capabilities.auxiliaryBridgeAvailable
-
-    /** 模拟车控执行器。 */
-    val vehicleState = MockVehicleState()
-
-    /** 音频播放出口（生产实现：MediaPlayer + wav 临时文件）。 */
-    /**
-     * 音频播放（Task 18）。T7：播放事件（start/completed/failed/interrupted）转发到
-     * 引擎的 [VoiceEngine.onTtsPlayEvent]（create() 已绑定 telemetry.record tts_play）；
-     * engine 在 init 完成装配，播放必然发生在引擎就绪之后。
-     * 2026-08-15：全部播报统一走网络 TTS（TtsPlayer 播放服务端合成音频），不再用系统 TTS。
-     */
+    private val modeLock = Mutex()
+    private var reporting: ChannelComponentReporting? = null
+    @Volatile private var session: AppVoiceSession? = null
+    private var observations: Job? = null
+    private var initializationListener: Registration? = null
+    private var inputListener: Registration? = null
     private var ttsPlayer: TtsPlayer? = null
-    private var playbackObservation: Job? = null
-
-    /** 端侧引擎：候选协调 + 仲裁流水线 + 单一对话状态机 + 播报/执行路由。 */
-    private lateinit var engine: VoiceEngine
-
-    /** 只观察共享 PCM，不自行创建 AudioRecord。 */
-    private lateinit var wakeObserver: WakeWordPort
-
-    /** 唯一麦克风使用权与音频流路由；不参与 ASR/NLU、仲裁或对话状态转换。 */
-    private lateinit var microphoneRouter: MicrophoneRouter
+    private var capture = CaptureState()
+    private var cloudRouteEnabled = false
+    private var foreground = false
+    @Volatile private var requestedMode: DemoMode? = null
+    @Volatile private var generation = 0L
+    private var cleared = false
+    val vehicleState = MockVehicleState()
 
     private var dismissGuide: (String) -> Unit = {}
     private val _uiState = MutableStateFlow(UiState(assemblyReady = false))
@@ -190,7 +155,7 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
     }
     private val dialogueManager = AppDialogueManager(
         interactionIdProvider = { turnId ->
-            engine.conversation.snapshot.value.takeIf { it.turnId == turnId }?.interactionId
+            session?.snapshot?.value?.takeIf { it.turnId == turnId }?.interactionId
         },
         onNavigation = { snapshot -> _uiState.update { it.copy(navigation = snapshot) } },
         onReplyText = { text -> _uiState.update { it.copy(lastReplyText = text) } },
@@ -203,7 +168,7 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
                 true
             }.getOrDefault(false)
         },
-        applyChatMode = { enabled -> microphoneRouter.setChatMode(enabled) },
+        applyChatMode = { enabled -> session?.engine?.setRealtimeInput(enabled) == true },
     )
 
     fun dismissNavigationCandidates(displayed: NavigationSnapshot) =
@@ -213,87 +178,43 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
         dialogueManager.selectCandidate(displayed, candidate)
 
     init {
-        reporting.registerDefaults()
         viewModelScope.launch {
             healthRegistry.snapshot.collect { health ->
-                val capabilities = CapabilityEvaluator.evaluate(health, _uiState.value.mode == DemoMode.DEMO_FULL,auxiliaryBridgeAvailable,localBridgeAvailable,cloudRouteEnabled,capturePathUnavailable,openMicDeviceValidated)
-                val vad = health.components["vad"]
-                val frontend = health.components["frontend"]
                 val wake = health.components["wake"]
-                val capture = health.components["capture"]
-                _uiState.update { it.copy(componentHealth = health, capabilities = capabilities,
-                    vadUnavailable = vad?.lifecycle == Lifecycle.FAILED,
-                    speechFrontendUnavailable = capturePathUnavailable || frontend?.lifecycle == Lifecycle.FAILED,
-                    permissionHint = capture?.error?.code == ErrorCode.MIC_PERMISSION_DENIED,
-                    wakeError = wake?.error?.message ?: wake?.rootCauseId?.let { root -> health.components[root]?.error?.message }) }
+                _uiState.update { it.copy(
+                    componentHealth = health,
+                    capabilities = capabilities(health),
+                    vadUnavailable = capture.vadUnavailable || health.components["vad"]?.lifecycle == Lifecycle.FAILED,
+                    speechFrontendUnavailable = capture.frontendUnavailable || health.components["frontend"]?.lifecycle == Lifecycle.FAILED,
+                    permissionHint = capture.permissionRequired,
+                    wakeError = capture.wakeError ?: wake?.error?.message ?: wake?.rootCauseId?.let { id -> health.components[id]?.error?.message },
+                ) }
             }
         }
-        initializeAssembly()
+        setMode(restoreMode())
     }
 
-    private fun initializeAssembly() {
-        try {
-            speechChannel = SelectedSpeechChannel.create()
-            speechChannel.attachReporting(reporting)
-            val mode = restoreMode()
-            val config = reporting.readConfig { loadConfig(mode) } ?: return
-            cloudRouteEnabled = config.cloud.enabled
-            _uiState.update { it.copy(mode = mode) }
-            if (!config.cloud.enabled) reporting.disabled("cloud")
-            reporting.preparePlayback()
-            if (speechChannel.id == "iflytek") {
-            val playback = reporting.reporter("playback")
-            val playbackToken = playback.start("create")
-            try {
-                ttsPlayer = TtsPlayer(getApplication(), onSpeakText = { text ->
-                    _uiState.update { it.copy(lastReplyText = text) }
-                }) { stage, level, payload ->
-                    if (::engine.isInitialized) engine.onTtsPlayEvent(stage, level, payload)
-                }
-                playback.report(playbackToken, ComponentUpdate.ready())
-            } catch (error: Throwable) {
-                reporting.failure(playback, playbackToken, error)
-            }
-            }
-            recorder = AudioRecorder(context = getApplication(), testAudioAsset = config.testAudio, vadConfig = config.vad, ecnr = config.ecnr,
-                frontendFactory = reporting.safeFrontendFactory(speechChannel.frontendFactory), vadFactory = speechChannel.vadFactory,
-                captureEffectsFactory = speechChannel.capturePolicy.effectsFactory, audioSource = speechChannel.capturePolicy.audioSource,
-                captureReporter = reporting.reporter("capture"), aecReporter = reporting.reporter("aec"), auxVadReporter = reporting.reporter("vad.aux"))
-            wakeObserver = WakeWordFactory.create(context = getApplication(), reporting = { reporting },
-                onWake = { keyword -> viewModelScope.launch { if (::microphoneRouter.isInitialized) microphoneRouter.deliverWake(keyword) } },
-                onError = { error -> viewModelScope.launch { if (::microphoneRouter.isInitialized) microphoneRouter.deliverWakeError(error) } })
-            engine = buildEngine(config)
-            microphoneRouter = buildMicrophoneRouter()
-            observePlayback()
-            _uiState.update { it.copy(assemblyReady = true,
-                capabilities = CapabilityEvaluator.evaluate(healthRegistry.snapshot.value,mode == DemoMode.DEMO_FULL,
-                    auxiliaryBridgeAvailable,localBridgeAvailable,cloudRouteEnabled,capturePathUnavailable,openMicDeviceValidated)) }
-        } catch (error: Throwable) {
-            error.rethrowCancellationOrFatal()
-            val reporter = reporting.reporter("config")
-            reporter.report(reporter.start("create"), ComponentUpdate.failed(initializationError(error, ErrorCode.CONFIG_INVALID)))
-            _uiState.update { it.copy(assemblyReady = false, componentHealth = healthRegistry.snapshot.value,
-                capabilities = CapabilityEvaluator.evaluate(healthRegistry.snapshot.value, false,auxiliaryBridgeAvailable,localBridgeAvailable,cloudRouteEnabled,capturePathUnavailable,openMicDeviceValidated)) }
-        }
-    }
+    private fun capabilities(health: ComponentHealthSnapshot = healthRegistry.snapshot.value) =
+        CapabilityEvaluator.evaluate(health, _uiState.value.mode == DemoMode.DEMO_FULL,
+            capture.auxiliaryBridgeAvailable, capture.localBridgeAvailable, cloudRouteEnabled,
+            capture.frontendUnavailable, capture.openMicDeviceValidated)
 
-    // ------------------------------------------------------------------ 录音生命周期
-
+    /** The button opens or finalizes an input turn. The foreground lifecycle owns the physical microphone. */
     fun startRecording() {
-        if (!::microphoneRouter.isInitialized || !_uiState.value.capabilities.canTriggerManual) return
+        if (!_uiState.value.engineReady) return
         vehicleContext.refresh()
-        microphoneRouter.startManualTurn()
+        session?.engine?.startManualInput()
     }
 
-    fun stopRecording() { if (::microphoneRouter.isInitialized) microphoneRouter.stopTurn() }
+    fun stopRecording() { session?.engine?.finishManualInput() }
 
     fun submitText(text: String): Boolean {
-        if (!::engine.isInitialized) return false
+        val current = session ?: return false
         if (_uiState.value.chatMode || _uiState.value.recording) {
             _uiState.update { it.copy(textInputError = "当前正在语音输入，请稍后再发送文字") }
             return false
         }
-        val outcome = engine.submitText(text)
+        val outcome = current.submitText(text)
         _uiState.update {
             it.copy(textInputError = when (outcome) {
                 TextSubmission.ACCEPTED -> null
@@ -305,43 +226,46 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
         return outcome == TextSubmission.ACCEPTED
     }
 
-    private fun cancelRecording() { if (::microphoneRouter.isInitialized) microphoneRouter.cancelTurn() }
-
-    /** Activity 回到前台时提前恢复 WebSocket 与共享麦克风。 */
     fun onForeground() {
-        if (!::microphoneRouter.isInitialized || !::engine.isInitialized) return
+        foreground = true
         vehicleContext.refresh()
-        engine.onForeground()
-        microphoneRouter.onForeground()
-        Log.i(TAG, "App 回到前台：重建共享麦克风与 IVW 会话")
+        session?.engine?.let { engine ->
+            engine.onForeground()
+            val granted = getApplication<Application>().checkSelfPermission(Manifest.permission.RECORD_AUDIO) ==
+                PackageManager.PERMISSION_GRANTED
+            engine.permissionChanged(granted)
+            engine.startRecording()
+        }
     }
 
     fun onAudioPermissionGranted() {
-        if (!::microphoneRouter.isInitialized || !::engine.isInitialized) return
         vehicleContext.refresh()
-        microphoneRouter.onAudioPermissionGranted()
+        session?.engine?.let { engine ->
+            engine.permissionChanged(true)
+            if (foreground) engine.startRecording()
+        }
     }
 
     fun onBackground() {
-        if (!::microphoneRouter.isInitialized || !::engine.isInitialized) return
+        foreground = false
         vehicleContext.stopRefresh()
         dialogueManager.onBackground()
-        microphoneRouter.onBackground()
-        Log.i(TAG, "App 进入后台：共享麦克风已停止，IVW 会话已暂停")
+        session?.let { current ->
+            // Leaving the app abandons an unfinished manual turn. Explicit physical stop finalizes it.
+            current.engine.cancelManualInput()
+            current.resetDialogue()
+            current.engine.stopRecording()
+        }
     }
 
-    fun onPermissionDenied() {
-        if (::recorder.isInitialized) recorder.reportPermissionDenied()
-        if (::microphoneRouter.isInitialized) microphoneRouter.onPermissionDenied()
-    }
-
+    fun onPermissionDenied() { session?.engine?.permissionChanged(false) }
     fun clearPermissionHint() = onAudioPermissionGranted()
 
     private fun handleDialogueState(snapshot: DialogueSnapshot) {
         dialogueManager.onInteractionChanged(snapshot.interactionId)
         val state = dialogueToUiPhase(snapshot.state)
         _uiState.update { it.copy(sessionState = state) }
-        microphoneRouter.applyRoute(snapshot.microphoneRoute())
+        session?.engine?.setRoute(snapshot.microphoneRoute())
     }
 
     private fun dialogueToUiPhase(state: DialogueState): VoiceUiPhase = when (state) {
@@ -359,58 +283,131 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
             it.copy(
                 chatMode = enabled,
                 sessionState = if (enabled) VoiceUiPhase.LISTENING else
-                    dialogueToUiPhase(engine.conversation.snapshot.value.state),
+                    dialogueToUiPhase(session?.snapshot?.value?.state ?: DialogueState.DORMANT),
             )
         }
     }
 
-    // ------------------------------------------------------------------ 设置
-
-    /**
-     * demo-full / demo-offline 切换（Task 21）：加载对应配置资产并重建引擎。
-     * 切换安全策略：录音/竞速进行中先中止（松开按钮语义），再释放旧引擎
-     * （断开网关 + 取消其协程作用域）、装配新引擎；弱网开关状态跨引擎保持。
-     * 重复点击当前模式为 no-op。
-     */
     fun setMode(mode: DemoMode) {
-        if (_uiState.value.mode == mode || !::microphoneRouter.isInitialized) return
-        val nextGeneration = healthRegistry.beginGeneration(speechChannel.id)
-        reporting = ChannelComponentReporting(healthRegistry, speechChannel.id, nextGeneration)
-        reporting.registerDefaults();speechChannel.attachReporting(reporting)
-        val config = reporting.readConfig { loadConfig(mode) } ?: run {
-            cancelRecording();microphoneRouter.onBackground();engine.close()
-            _uiState.update { it.copy(assemblyReady = false) };return
+        if (requestedMode == mode && (_uiState.value.assemblyReady || session == null && modeLock.isLocked)) return
+        requestedMode = mode
+        viewModelScope.launch {
+            modeLock.withLock {
+                if (requestedMode != mode || cleared) return@withLock
+                if (session != null && _uiState.value.mode == mode && _uiState.value.assemblyReady) return@withLock
+                if (dialogueManager.isChatMode) setChatMode(false)
+                session?.engine?.cancelManualInput()
+                ++generation
+                closeSession()
+                dialogueManager.onModeChanged()
+                capture = CaptureState()
+                _uiState.update { it.copy(mode = mode, assemblyReady = false, engineReady = false, recording = false,
+                    chatMode = false, wakeListening = false, openMicBargeInAvailable = false) }
+                val channelId = BuildConfig.FLAVOR
+                val health = ChannelComponentReporting(healthRegistry, channelId, healthRegistry.beginGeneration(channelId))
+                reporting = health
+                health.registerDefaults()
+                val app = getApplication<Application>()
+                val onlineAsset = BuildConfig.ONLINE_CONFIG_ASSET
+                val asset = if (mode == DemoMode.DEMO_FULL) onlineAsset else ASSET_DEMO_OFFLINE
+                val config = health.readConfig {
+                    loadEngineConfiguration(app, asset, onlineAsset, BuildConfig.GATEWAY_AUTH_TOKEN)
+                } ?: return@withLock
+                cloudRouteEnabled = config.cloud.enabled
+                if (!cloudRouteEnabled) health.disabled("cloud")
+                health.preparePlayback()
+                val owner = generation
+                fun current() = generation == owner && requestedMode == mode
+                fun updateUi(change: (UiState) -> UiState) {
+                    _uiState.update { state -> if (current()) change(state) else state }
+                }
+                try {
+                    if (channelId == "iflytek") {
+                        val playback = health.reporter("playback")
+                        val token = playback.start("create")
+                        try {
+                            ttsPlayer = TtsPlayer(app, onSpeakText = { text ->
+                                updateUi { it.copy(lastReplyText = text) }
+                            }) { stage, level, payload ->
+                                if (current()) session?.let { it.onTtsPlayEvent(stage, level, payload) }
+                            }
+                            playback.report(token, ComponentUpdate.ready())
+                        } catch (failure: Throwable) { health.failure(playback, token, failure) }
+                    }
+                    val next = AppVoiceAssembly.create(
+                        cfg = config, context = app, reporting = health,
+                        sink = { if (current()) addDecision(it) }, player = ttsPlayer ?: AudioPlayer.unavailable,
+                        vehicle = vehicleState, vehicleContext = vehicleContext, dialogueManager = dialogueManager,
+                        onVehicleApplied = { updateUi { it.copy(vehicle = VehicleUiState.from(vehicleState)) } },
+                        onLocalRecognized = { text -> updateUi { it.copy(lastRecognizedText = text) } },
+                        onReplyText = { text -> updateUi { it.copy(lastReplyText = text) } },
+                        onCloudPending = { pending -> updateUi { it.copy(cloudPending = pending) } },
+                        onConversationMode = { if (current()) setChatMode(it) },
+                        onDialogueState = { if (current()) handleDialogueState(it) },
+                        onTextInputError = { error -> updateUi { it.copy(textInputError = error) } },
+                        onGuideChanged = { guide -> updateUi { it.copy(travelGuide = guide) } },
+                        bindGuideDismiss = { if (current()) dismissGuide = it },
+                        onReset = {
+                            if (current()) {
+                                dialogueManager.onDialogueReset()
+                                session?.resetDialogue()
+                            }
+                        },
+                        onFollowUpUnavailable = { window ->
+                            if (current() && session?.snapshot?.value?.microphoneRoute() == window) {
+                                dialogueManager.onInteractionExpired(window.interactionId)
+                                session?.onInteractionExpired(window.interactionId)
+                            }
+                        },
+                    )
+                    session = next
+                    if (!current() || cleared || requestedMode != mode) {
+                        closeSession()
+                        return@withLock
+                    }
+                    initializationListener = next.engine.registerInitializationListener { snapshot ->
+                        updateUi { it.copy(assemblyReady = snapshot.lifecycle == EngineLifecycle.INITIALIZED,
+                            engineReady = snapshot.ready) }
+                    }
+                    inputListener = next.engine.registerRecognitionListener { event ->
+                        val input = event.value as? RecognitionEvent.Audio
+                        if (input?.event is CaptureEvent.Opened) viewModelScope.launch {
+                            if (current() && foreground) vehicleContext.refresh()
+                        }
+                    }
+                    observations = viewModelScope.launch {
+                        launch { next.playbackSpeaking.collect(next.engine::setPlaybackSpeaking) }
+                        next.engine.captureState.collect { state ->
+                            if (current()) {
+                                capture = state
+                                _uiState.update { it.copy(recording = state.recording, wakeListening = state.wakeListening,
+                                    chatMode = state.chatMode, openMicBargeInAvailable = state.openMicBargeInAvailable,
+                                    permissionHint = state.permissionRequired, vadUnavailable = state.vadUnavailable,
+                                    speechFrontendUnavailable = state.frontendUnavailable, wakeError = state.wakeError,
+                                    capabilities = capabilities()) }
+                            }
+                        }
+                    }
+                    next.engine.setWeakNetwork(_uiState.value.weakNetwork)
+                    handleDialogueState(next.snapshot.value)
+                    if (foreground) onForeground()
+                    persistMode(mode)
+                    updateUi { it.copy(capabilities = capabilities()) }
+                } catch (failure: Throwable) {
+                    ++generation
+                    closeSession(releaseHealth = false)
+                    _uiState.update { it.copy(assemblyReady = false, engineReady = false) }
+                    failure.rethrowCancellationOrFatal()
+                    val reporter = health.reporter("config")
+                    reporter.report(reporter.start("create"), ComponentUpdate.failed(initializationError(failure, ErrorCode.CONFIG_INVALID)))
+                }
+            }
         }
-        cloudRouteEnabled = config.cloud.enabled
-        if (!config.cloud.enabled) reporting.disabled("cloud")
-        reporting.preparePlayback()
-        if (speechChannel.id == "iflytek") {
-            val playback = reporting.reporter("playback")
-            playback.report(playback.start("create"), if (ttsPlayer != null) ComponentUpdate.ready() else ComponentUpdate.failed(ComponentError(ErrorCode.COMPONENT_RUNTIME_FAILED)))
-        }
-        if (dialogueManager.isChatMode) setChatMode(false)
-        else cancelRecording() // 录音中切模式：停录音不送识别（引擎随后释放/重建，幂等）
-        engine.close()
-        microphoneRouter.reconfigureCapture {
-            recorder.configureReporting(reporting.reporter("capture"), reporting.reporter("aec"), reporting.safeFrontendFactory(speechChannel.frontendFactory),
-                reporting.reporter("frontend", if (speechChannel.id == "iflytek") config.ecnr else "webrtc.apm"), reporting.reporter("vad"), reporting.reporter("vad.aux"))
-            recorder.configureAudioProcessing(config.vad, config.ecnr, config.testAudio)
-        }
-        engine = buildEngine(config)
-        observePlayback()
-        microphoneRouter.applyRoute(engine.conversation.snapshot.value.microphoneRoute())
-        engine.weakNetwork = _uiState.value.weakNetwork // 弱网开关跨引擎保持（Task 20）
-        persistMode(mode) // Task 58：模式持久化，重启后保持
-        dialogueManager.onModeChanged()
-        _uiState.update { it.copy(mode = mode, speechFrontendUnavailable = recorder.frontendUnavailableReason != null,
-            capabilities = CapabilityEvaluator.evaluate(healthRegistry.snapshot.value, mode == DemoMode.DEMO_FULL,auxiliaryBridgeAvailable,localBridgeAvailable,cloudRouteEnabled,capturePathUnavailable,openMicDeviceValidated)) }
     }
 
-    /** 模拟弱网（云端延迟 3s）开关；绑定到引擎的云端人为延迟 hook（Task 20，debug 构建）。 */
     fun setWeakNetwork(enabled: Boolean) {
-        if (!::engine.isInitialized) return
         _uiState.update { it.copy(weakNetwork = enabled) }
-        engine.weakNetwork = enabled
+        session?.engine?.setWeakNetwork(enabled)
     }
 
     // ------------------------------------------------------------------ Task 20 接线点
@@ -437,114 +434,6 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
     }
 
 
-    // ------------------------------------------------------------------ 内部
-
-    /**
-     * 诊断落盘（Task 58 联调）：debug 构建把本地链路整段降噪 PCM（16k 单声道 PCM16）
-     * 写 app 私有目录（免存储权限），adb pull 分析真实麦克风信号电平/内容。
-     * release 构建零开销（常量折叠）。失败静默（仅日志），不阻断识别。
-     */
-    private fun dumpLocalSegment(pcm: ByteArray) {
-        if (!BuildConfig.DEBUG) return
-        runCatching {
-            val f = File(getApplication<Application>().filesDir, "local-${System.currentTimeMillis()}.pcm")
-            f.writeBytes(pcm)
-            Log.i(TAG, "本地整段落盘: ${f.absolutePath} (${pcm.size}B ≈ ${pcm.size / 32}ms)")
-        }.onFailure { Log.w(TAG, "本地整段落盘失败（静默）", it) }
-    }
-
-    private fun buildMicrophoneRouter() = MicrophoneRouter(
-        capture = recorder,
-        wakeWord = wakeObserver,
-        pipeline = object : RecordingSession() {
-            override val dialogueSnapshot: DialogueSnapshot get() = engine.conversation.snapshot.value
-            override fun onWake(keyword: String) = engine.onWake(keyword)
-            override fun onListeningStart(interruptPlayback: Boolean) =
-                engine.onListeningStart(interruptPlayback)
-            override fun onListeningStop() = engine.onListeningStop()
-            override fun onVadStart() {
-                vehicleContext.refresh()
-                engine.onVadStart()
-            }
-            override fun onVadEnd() = engine.onVadEnd()
-            override fun appendStreamingCloudAudio(block: ByteArray) =
-                engine.appendStreamingCloudAudio(block)
-            override fun finishStreamingCloudAudio() = engine.finishStreamingCloudAudio()
-            override fun cancelStreamingCloudAudio() = engine.cancelStreamingCloudAudio()
-            override fun onCloudSegment(segment: ByteArray) = engine.onCloudSegment(segment)
-            override fun onTurnSegment(segment: ByteArray) = engine.onTurnSegment(segment)
-            override fun appendRealtimeChatAudio(block: ByteArray) = engine.appendRealtimeChatAudio(block)
-            override fun startRealtimeChat() = engine.startRealtimeChat()
-            override fun finishRealtimeChat() = engine.finishRealtimeChat()
-            override fun onInteractionExpired(interactionId: String) {
-                dialogueManager.onInteractionExpired(interactionId)
-                engine.onInteractionExpired(interactionId)
-            }
-            override fun resetDialogue() {
-                dialogueManager.onDialogueReset()
-                engine.resetDialogue()
-            }
-        },
-        scope = viewModelScope,
-        isPlaybackSpeaking = { engine.playbackSpeaking.value },
-        onState = { snapshot ->
-            _uiState.update {
-                it.copy(
-                    recording = snapshot.recording,
-                    wakeListening = snapshot.wakeListening,
-                    openMicBargeInAvailable = snapshot.openMicBargeInAvailable,
-                    chatMode = snapshot.chatMode,
-                    speechFrontendUnavailable = recorder.frontendUnavailableReason != null,
-                    capabilities = CapabilityEvaluator.evaluate(healthRegistry.snapshot.value,it.mode == DemoMode.DEMO_FULL,
-                        auxiliaryBridgeAvailable,localBridgeAvailable,cloudRouteEnabled,capturePathUnavailable,openMicDeviceValidated),
-                )
-            }
-        },
-        onLocalSegment = ::dumpLocalSegment,
-        onLog = { Log.i(TAG, it) },
-        onWakeError = { Log.w(TAG, "离线唤醒不可用", it) },
-    )
-
-    private fun observePlayback() {
-        playbackObservation?.cancel()
-        val speaking = engine.playbackSpeaking
-        playbackObservation = viewModelScope.launch { speaking.collect(microphoneRouter::setPlaybackSpeaking) }
-    }
-
-    /**
-     * 单一引擎装配点（Task 21）：init 与 [setMode] 共用。引擎使用专属协程作用域
-     * （不复用 viewModelScope），由 [VoiceEngine.close] 在切换/销毁时取消——旧引擎的
-     * 在途竞速与网关桥接收集随作用域一并终止，不殃及 ViewModel 自己的收集器。
-     */
-    private fun buildEngine(cfg: DemoConfig): VoiceEngine {
-        val engine = VoiceEngineFactory.create(
-            cfg = cfg,
-            context = getApplication(),
-            channel = speechChannel,
-            reporting = reporting,
-            sink = DecisionSink { addDecision(it) },
-            player = ttsPlayer ?: AudioPlayer.unavailable,
-            vehicle = vehicleState,
-            vehicleContext = vehicleContext,
-            // 导航执行（spec §4.2）：applicationContext + NEW_TASK 拉起高德 App；
-            // 未安装/无处理 Activity 时 runCatching 吞掉异常返回 false（记 skipped）
-            dialogueManager = dialogueManager,
-            scope = CoroutineScope(SupervisorJob() + Dispatchers.Default),
-            onVehicleApplied = { _uiState.update { it.copy(vehicle = VehicleUiState.from(vehicleState)) } },
-            onLocalRecognized = { text -> _uiState.update { it.copy(lastRecognizedText = text) } },
-            onReplyText = { text -> _uiState.update { it.copy(lastReplyText = text) } },
-            // B5：云端 LLM 处理中占位 → Header"处理中…"徽标（清除由引擎收口）
-            onCloudPending = { v -> _uiState.update { it.copy(cloudPending = v) } },
-            onConversationMode = ::setChatMode,
-            onDialogueState = ::handleDialogueState,
-            onTextInputError = { error -> _uiState.update { it.copy(textInputError = error) } },
-            onGuideChanged = { guide -> _uiState.update { it.copy(travelGuide = guide) } },
-            bindGuideDismiss = { dismissGuide = it },
-            renderSink = recorder,
-        )
-        return engine
-    }
-
     fun dismissTravelGuide(turn: String) {
         dismissGuide(turn)
     }
@@ -570,31 +459,35 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
         }
     }
 
-    /** Flavor assets preserve environment selection; fallback is explicitly owned by that channel. */
-    private fun loadConfig(mode: DemoMode): DemoConfig {
-        val asset = when (mode) {
-            DemoMode.DEMO_FULL -> BuildConfig.ONLINE_CONFIG_ASSET
-            DemoMode.DEMO_OFFLINE -> ASSET_DEMO_OFFLINE
+    private suspend fun closeSession(releaseHealth: Boolean = true) = withContext(NonCancellable) {
+        inputListener?.unregister()
+        inputListener = null
+        initializationListener?.unregister()
+        initializationListener = null
+        observations?.cancel()
+        observations = null
+        val previous = session
+        session = null
+        dismissGuide = {}
+        try {
+            previous?.close()
+        } finally {
+            ttsPlayer?.release()
+            ttsPlayer = null
+            if (releaseHealth) {
+                reporting?.let { healthRegistry.releaseGeneration(it.generation) }
+                reporting = null
+            }
         }
-        return loadChannelConfig(
-            channel = speechChannel, asset = asset, onlineAsset = BuildConfig.ONLINE_CONFIG_ASSET,
-            authToken = BuildConfig.GATEWAY_AUTH_TOKEN,
-            readAsset = { getApplication<Application>().assets.open(asset).bufferedReader().use { it.readText() } },
-            onMissingAsset = { Log.w(TAG, "$asset 缺失，由所选渠道处理默认配置") },
-        )
     }
 
     override fun onCleared() {
+        cleared = true
+        ++generation
+        foreground = false
         vehicleContext.stopRefresh()
         dialogueManager.close()
-        if (::microphoneRouter.isInitialized) microphoneRouter.close()
-        else {
-            if (::wakeObserver.isInitialized) wakeObserver.close()
-            if (::recorder.isInitialized) recorder.close()
-        }
-        if (::engine.isInitialized) engine.close() // 断开网关 + 取消引擎作用域（Task 21）
-        ttsPlayer?.release()
-        healthRegistry.releaseGeneration(reporting.generation)
+        CoroutineScope(Dispatchers.Main.immediate).launch { modeLock.withLock { closeSession() } }
         super.onCleared()
     }
 

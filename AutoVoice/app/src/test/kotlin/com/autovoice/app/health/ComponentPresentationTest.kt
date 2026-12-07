@@ -1,11 +1,13 @@
 package com.autovoice.app.health
 
+import com.autovoice.voiceengine.android.safeFrontendFactory
+
 import android.content.ContextWrapper
 import com.autovoice.audiofrontend.capture.AudioRecorder
 import com.autovoice.audiofrontend.capture.TestAudioSource
 import com.autovoice.audiofrontend.CaptureEffects
-import com.autovoice.engine.channels.health.ChannelComponentReporting
-import com.autovoice.engine.channels.health.ComponentStatusRegistry
+import com.autovoice.voicecore.health.ChannelComponentReporting
+import com.autovoice.voicecore.health.ComponentStatusRegistry
 import com.autovoice.voicecore.VadConfig
 import com.autovoice.voicecore.health.*
 import java.util.concurrent.CountDownLatch

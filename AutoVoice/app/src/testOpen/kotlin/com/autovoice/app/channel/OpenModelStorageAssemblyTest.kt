@@ -1,21 +1,15 @@
 package com.autovoice.app.channel
 
 import android.content.ContextWrapper
-import com.autovoice.business.vehicle.MockVehicleState
-import com.autovoice.business.vehicle.VehicleContext
-import com.autovoice.business.vehicle.VehicleContextProvider
-import com.autovoice.app.VoiceEngineFactory
 import com.autovoice.app.health.CapabilityEvaluator
-import com.autovoice.tts.AudioPlayer
 import com.autovoice.engine.channels.SelectedSpeechChannel
-import com.autovoice.engine.channels.health.ChannelComponentReporting
-import com.autovoice.engine.channels.health.ComponentStatusRegistry
+import com.autovoice.voicecore.health.ChannelComponentReporting
+import com.autovoice.voicecore.health.ComponentStatusRegistry
 import com.autovoice.voicecore.DemoConfig
 import com.autovoice.voicecore.health.CapabilityAvailability
 import com.autovoice.voicecore.health.ComponentUpdate
 import com.autovoice.voicecore.health.ErrorCode
 import com.autovoice.voicecore.health.Lifecycle
-import com.autovoice.voiceengine.arbiter.DecisionSink
 import java.io.File
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
@@ -51,10 +45,7 @@ class OpenModelStorageAssemblyTest {
             }
             val scope = CoroutineScope(SupervisorJob() + Dispatchers.Default)
             try {
-                val engine = VoiceEngineFactory.create(config, context, channel, reporting,
-                    networkAvailable = { false }, sink = DecisionSink {}, player = AudioPlayer {},
-                    vehicle = MockVehicleState(), scope = scope,
-                    vehicleContext = VehicleContextProvider { VehicleContext() })
+                val local = channel.createLocalEngines(context, config, scope)
                 try {
                     val snapshot = registry.snapshot.value
                     val asr = snapshot.components.getValue("local.asr")
@@ -71,7 +62,7 @@ class OpenModelStorageAssemblyTest {
                     assertTrue(capabilities.canSubmitText)
                     assertEquals(CapabilityAvailability.UNAVAILABLE, capabilities.features["local"])
                 } finally {
-                    engine.close()
+                    local.close()
                 }
             } finally {
                 scope.cancel()

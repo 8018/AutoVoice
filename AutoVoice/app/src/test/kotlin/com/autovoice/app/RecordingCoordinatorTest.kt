@@ -1,7 +1,7 @@
 package com.autovoice.app
 
 import com.autovoice.engine.channels.MicrophoneRouter
-import com.autovoice.voicebusiness.dialog.RecordingSession
+import com.autovoice.app.RecordingSession
 import com.autovoice.voicebusiness.dialog.microphoneRoute
 import com.autovoice.engine.channels.RecordingLifecycleSnapshot
 import com.autovoice.audiofrontend.capture.RecordingCapture
@@ -234,6 +234,51 @@ class RecordingCoordinatorTest {
         assertTrue(states.none { it.wakeError != null })
     }
 
+    @Test fun `physical stop finalizes accepted audio and keeps wake and follow-up off until restart`() = runTest {
+        val capture = FakeCapture().apply {
+            segments = listOf(byteArrayOf(5))
+            processedTail = ByteArray(9600)
+        }
+        val wake = FakeWakeWord()
+        val pipeline = FakePipeline()
+        val router = coordinator(capture, wake, pipeline) {}
+        assertFalse(capture.monitoring)
+        assertTrue(router.startRecording())
+        runCurrent()
+        assertTrue(wake.armed)
+        assertTrue(pipeline.events.isEmpty())
+        router.startManualTurn(requirePhysicalCapture = true)
+        router.stopRecording()
+        assertEquals(9600, pipeline.turnSegments.single().size)
+        assertEquals(1, pipeline.finishStreaming)
+        assertEquals(0, pipeline.dialogueResets)
+        router.applyRoute(com.autovoice.voiceengine.api.MicrophoneRoute.FollowUp("interaction", 2))
+        router.applyRoute(com.autovoice.voiceengine.api.MicrophoneRoute.Idle)
+        router.deliverWake("late")
+        router.startManualTurn(requirePhysicalCapture = true)
+        runCurrent()
+        assertEquals(1, capture.startPreRoll.size)
+        assertFalse(wake.armed)
+        assertFalse(capture.monitoring)
+        assertFalse(capture.followUpEnabled)
+        assertTrue(router.startRecording())
+        runCurrent()
+        assertTrue(wake.armed)
+    }
+
+    @Test fun `physical stop during wake admission invalidates the pending input`() = runTest {
+        val capture = FakeCapture()
+        val pipeline = FakePipeline()
+        val router = coordinator(capture, FakeWakeWord(), pipeline) {}
+        pipeline.duringWake = { router.stopRecording() }
+        assertTrue(router.startRecording())
+        router.deliverWake("late")
+        runCurrent()
+        assertTrue(capture.startPreRoll.isEmpty())
+        assertFalse(capture.monitoring)
+        assertFalse(router.isRecording)
+    }
+
     private fun kotlinx.coroutines.test.TestScope.coordinator(
         capture: FakeCapture,
         wake: FakeWakeWord,
@@ -315,7 +360,8 @@ class RecordingCoordinatorTest {
         var dialogueResets = 0
         val hardExpiredInteractions = mutableListOf<String>()
 
-        override fun onWake(keyword: String) { events += "wake" }
+        var duringWake: () -> Unit = {}
+        override fun onWake(keyword: String) { events += "wake"; duringWake() }
         override fun onListeningStart(interruptPlayback: Boolean) { events += "listening:$interruptPlayback" }
         override fun onListeningStop() { events += "listening:false" }
         override fun onVadStart() { events += "vad:start" }

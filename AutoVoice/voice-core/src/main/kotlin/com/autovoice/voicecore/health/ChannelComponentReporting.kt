@@ -1,7 +1,6 @@
-package com.autovoice.engine.channels.health
+package com.autovoice.voicecore.health
 
 import com.autovoice.voicecore.DemoConfig
-import com.autovoice.voicecore.health.*
 
 /** Small assembly wiring, not a second component owner. Actual adapters decide when to report. */
 class ChannelComponentReporting(val registry: ComponentStatusRegistry, val channel: String, val generation: Long) {

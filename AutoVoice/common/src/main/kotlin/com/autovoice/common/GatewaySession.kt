@@ -32,6 +32,9 @@ class GatewaySession(
         private set
     val ready: Boolean get() = sessionId.isNotBlank() && client.connectionState.value == GatewayConnectionState.READY
 
+    val currentReadyAttempt: Long?
+        get() = synchronized(stateLock) { readyAttempt.takeIf { it > 0 && ready } }
+
     private fun report(id: Long, outcome: CloudConnectionOutcome) {
         if (!closed) runCatching { onDiagnostic(CloudConnectionDiagnostic(id, outcome)) }
     }
@@ -70,6 +73,7 @@ class GatewaySession(
             report(id, CloudConnectionOutcome.READY)
             onReady(session, SessionRecovery.parse(frame.payload))
         } catch (error: Throwable) {
+            if (closed) client.disconnect()
             report(id, CloudConnectionOutcome.FAILED)
             if (error is GatewayException) throw GatewayHandshakeException(error)
             throw error

@@ -1,10 +1,13 @@
-package com.autovoice.voicebusiness.dialog
+package com.autovoice.app
 
-import com.autovoice.voiceengine.api.MicrophoneEvents
+import com.autovoice.voicebusiness.dialog.DialogueSnapshot
+import com.autovoice.voicebusiness.dialog.microphoneRoute
+
+import com.autovoice.engine.channels.MicrophoneEvents
 import com.autovoice.voiceengine.api.MicrophoneRoute
 
 /** Translates dialogue state and microphone outcomes into session policy. */
-abstract class RecordingSession : MicrophoneEvents {
+internal abstract class RecordingSession : MicrophoneEvents {
     abstract val dialogueSnapshot: DialogueSnapshot
     abstract fun onInteractionExpired(interactionId: String)
     abstract fun resetDialogue()
@@ -16,11 +19,4 @@ abstract class RecordingSession : MicrophoneEvents {
     final override fun onFollowUpUnavailable(route: MicrophoneRoute.FollowUp) {
         if (microphoneRoute == route) onInteractionExpired(route.interactionId)
     }
-}
-
-fun DialogueSnapshot.microphoneRoute(): MicrophoneRoute = when {
-    state == DialogueState.DORMANT -> MicrophoneRoute.Idle
-    state == DialogueState.LISTENING && turnId == null && interactionId != null ->
-        MicrophoneRoute.FollowUp(interactionId, listenWindowGeneration)
-    else -> MicrophoneRoute.Turn
 }

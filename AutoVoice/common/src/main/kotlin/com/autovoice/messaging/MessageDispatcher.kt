@@ -25,15 +25,20 @@ class MessageDispatcher(
 
     fun register(types: Set<String>, listener: MessageListener): ListenerRegistration {
         require(types.isNotEmpty()) { "at least one message type is required" }
-        types.forEach { type ->
-            require(type.isNotBlank()) { "message type must not be blank" }
-            listeners.computeIfAbsent(type) { CopyOnWriteArrayList() }.add(listener)
+        val subscribedTypes = types.toSet()
+        require(subscribedTypes.none(String::isBlank)) { "message type must not be blank" }
+        // Each registration has its own identity, even when a consumer reuses its listener.
+        val subscription = MessageListener { message -> listener.onMessage(message) }
+        subscribedTypes.forEach { type ->
+            listeners.compute(type) { _, bucket ->
+                (bucket ?: CopyOnWriteArrayList()).also { it.add(subscription) }
+            }
         }
         return ListenerRegistration {
-            types.forEach { type ->
-                listeners[type]?.let { bucket ->
-                    bucket.remove(listener)
-                    if (bucket.isEmpty()) listeners.remove(type, bucket)
+            subscribedTypes.forEach { type ->
+                listeners.computeIfPresent(type) { _, bucket ->
+                    bucket.remove(subscription)
+                    bucket.takeUnless { it.isEmpty() }
                 }
             }
         }

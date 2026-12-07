@@ -12,3 +12,14 @@ class DefaultPlaybackDriver(private val player: AudioPlayer) : TtsPlaybackDriver
         player.playStream(reply, identity)
     override fun stop() = player.stop()
 }
+
+/** Selects the playback implementation for the configured speech channel. */
+fun createChannelPlaybackDriver(
+    channelId: String,
+    player: AudioPlayer,
+    ports: PlaybackDriverPorts? = null,
+): TtsPlaybackDriver = when (channelId) {
+    "iflytek" -> DefaultPlaybackDriver(player)
+    "open" -> createOpenPcmPlaybackDriver(requireNotNull(ports) { "Open playback ports are required" })
+    else -> error("Unknown playback channel $channelId")
+}

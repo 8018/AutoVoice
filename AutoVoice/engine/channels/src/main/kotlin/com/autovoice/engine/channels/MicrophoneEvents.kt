@@ -1,10 +1,6 @@
-package com.autovoice.voiceengine.api
+package com.autovoice.engine.channels
 
-sealed interface MicrophoneRoute {
-    data object Idle : MicrophoneRoute
-    data object Turn : MicrophoneRoute
-    data class FollowUp(val interactionId: String, val generation: Long) : MicrophoneRoute
-}
+import com.autovoice.voiceengine.api.MicrophoneRoute
 
 interface MicrophoneEvents {
     val microphoneRoute: MicrophoneRoute

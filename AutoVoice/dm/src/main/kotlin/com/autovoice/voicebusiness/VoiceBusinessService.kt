@@ -18,7 +18,7 @@ import com.autovoice.voiceengine.api.AsrEvent
 import com.autovoice.voiceengine.api.WakeEvent
 import com.autovoice.voiceengine.api.EngineEvents
 import com.autovoice.voiceengine.api.RecognitionSource
-import com.autovoice.voiceengine.api.Engine
+import com.autovoice.voiceengine.api.EngineSessionControl
 import com.autovoice.voiceengine.api.TextSubmission
 import java.util.UUID
 import kotlinx.coroutines.CoroutineScope
@@ -36,7 +36,7 @@ class VoiceBusinessService(
     business: BusinessHandler,
     private val scope: CoroutineScope,
     private val dialogueIdleTimeoutMs: Long = 10_000,
-    private val engine: Engine,
+    private val engine: EngineSessionControl,
     private val onExecution: (String, Intent, BusinessResult) -> Unit = { _, _, _ -> },
     private val onExecutionFailure: (String) -> Unit = {},
     private val onRecognizedText: (String?) -> Unit = {},
@@ -46,6 +46,7 @@ class VoiceBusinessService(
     private val finishOpenRounds: (String) -> Unit = {},
     private val endRound: (String, String?) -> Unit = { _, _ -> },
     private val onDialogueIdleTimeout: (DialogueSnapshot) -> Unit = {},
+    private val onCurrentTextFailure: () -> Unit = {},
 ) : EngineEvents {
     private val output = tts
     private var dialogueIdleJob: Job? = null
@@ -98,6 +99,7 @@ class VoiceBusinessService(
         if (!conversation.isCurrentTurn(turnId)) return false
         conversation.onThinkingExpired(turnId)
         endRound(turnId, "text_request_failed")
+        onCurrentTextFailure()
         return true
     }
 

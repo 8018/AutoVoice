@@ -3,7 +3,6 @@ package com.autovoice.engine.channels
 import com.autovoice.audiofrontend.capture.CaptureFrontendBatch
 import com.autovoice.audiofrontend.capture.RecordingCapture
 import com.autovoice.audiofrontend.vad.VadEvent
-import com.autovoice.voiceengine.api.MicrophoneEvents
 import com.autovoice.voiceengine.api.MicrophoneRoute
 import com.autovoice.voicecore.health.rethrowCancellationOrFatal
 import kotlinx.coroutines.CoroutineDispatcher
@@ -58,9 +57,11 @@ class MicrophoneRouter(
     @Volatile private var startingTurn = false
     @Volatile private var cloudVadActive = false
     @Volatile private var route: MicrophoneRoute = MicrophoneRoute.Idle
+    private var captureGeneration = 0L
     private var wakeInitialized = false
     private var wakeSetupJob: Job? = null
 
+    val currentRoute: MicrophoneRoute get() = route
     val isRecording: Boolean get() = recording
     val isChatLocked: Boolean get() = chatLocked
 
@@ -70,24 +71,37 @@ class MicrophoneRouter(
             signal.collect { synchronized(captureBatchLock) { consumeOpenBatches() } }
         } }
         jobs += scope.launch {
-            capture.pcmBlocks.collect(::onDenoisedBlock)
+            capture.pcmBlocks.collect { block -> synchronized(captureBatchLock) { onDenoisedBlock(block) } }
         }
         jobs += scope.launch(ioDispatcher) {
             capture.rawPcmBlocks.collect(::onRawBlock)
         }
         jobs += scope.launch {
-            capture.vadEvents.collect(::onVadEvent)
+            capture.vadEvents.collect { event -> synchronized(captureBatchLock) { onVadEvent(event) } }
         }
     }
 
-    fun startManualTurn() {
-        if (recording) return
-        startingTurn = true
+    fun startManualTurn(requirePhysicalCapture: Boolean = false) =
+        openTurn(null, requirePhysicalCapture)
+
+    /** DM may synchronously enable recognition and publish a new input route on another thread. */
+    private fun openTurn(keyword: String?, requirePhysicalCapture: Boolean) {
+        val epoch = synchronized(captureBatchLock) {
+            if (recording || chatLocked || startingTurn || (requirePhysicalCapture && !foreground)) return
+            startingTurn = true
+            captureGeneration
+        }
         try {
-            pipeline.onWake()
-            startTurn(fromWake = false)
+            pipeline.onWake(keyword.orEmpty())
+            synchronized(captureBatchLock) {
+                if (epoch == captureGeneration && !chatLocked && (!requirePhysicalCapture || foreground)) {
+                    startTurn(fromWake = keyword != null)
+                }
+            }
         } finally {
-            startingTurn = false
+            synchronized(captureBatchLock) {
+                if (captureGeneration == epoch) startingTurn = false
+            }
         }
     }
 
@@ -129,10 +143,45 @@ class MicrophoneRouter(
         synchronized(captureBatchLock) { consumeOpenBatches() }
     }
 
+    /** Arms physical capture without opening a recognition turn. */
+    fun startRecording(): Boolean = synchronized(captureBatchLock) {
+        if (!capture.startMonitoring()) return false
+        foreground = true
+        when {
+            chatLocked -> startChatCapture()
+            route is MicrophoneRoute.FollowUp -> applyRoute(route)
+            else -> startWakeMonitoring()
+        }
+        true
+    }
+
+    /** Close the physical source before any delayed wake/follow-up callback can rearm it. */
+    fun stopRecording() = synchronized(captureBatchLock) {
+        foreground = false
+        captureGeneration++
+        startingTurn = false
+        wakeSetupJob?.cancel()
+        wakeSetupJob = null
+        try {
+            capture.setFollowUpListening(false)
+            capture.setOpenMicBargeInListening(false)
+            pauseWakeObservation()
+            if (chatLocked) {
+                consumeOpenBatches(allowStop = false)
+                endChatCapture()
+            } else if (recording) stopTurn()
+        } finally {
+            capture.stopMonitoring()
+            updateState { it.copy(wakeListening = false, openMicBargeInAvailable = false) }
+        }
+    }
+
     fun onForeground() {
         foreground = true
         if (chatLocked) startChatCapture() else startWakeMonitoring()
     }
+
+    fun clearPermissionHint() = updateState { it.copy(permissionRequired = false) }
 
     fun onAudioPermissionGranted() {
         updateState { it.copy(permissionRequired = false) }
@@ -165,6 +214,8 @@ class MicrophoneRouter(
 
     fun onBackground() = synchronized(captureBatchLock) {
         foreground = false
+        captureGeneration++
+        startingTurn = false
         capture.setFollowUpListening(false)
         pipeline.onBackgrounded()
         wakeSetupJob?.cancel()
@@ -232,7 +283,7 @@ class MicrophoneRouter(
         rearmWakeWhenIdle()
     }
 
-    fun cancelTurn(rearm: Boolean = true) {
+    fun cancelTurn(rearm: Boolean = true): Unit = synchronized(captureBatchLock) {
         if (!recording || chatLocked) return
         recording = false
         resetCloudStreamGate()
@@ -249,7 +300,7 @@ class MicrophoneRouter(
         capture.setOpenMicBargeInListening(speaking && !chatLocked)
     }
 
-    fun applyRoute(next: MicrophoneRoute) {
+    fun applyRoute(next: MicrophoneRoute): Unit = synchronized(captureBatchLock) {
         route = next
         if (next is MicrophoneRoute.FollowUp) {
             armFollowUpListening(next)
@@ -352,14 +403,14 @@ class MicrophoneRouter(
         if (capture.frontendBatchSignal != null) return // Open auxiliary observations come from the same processed batch, never raw PCM.
         val window = route as? MicrophoneRoute.FollowUp
         if (capture.detectOpenMicBargeIn(block)) {
-            scope.launch { onOpenMicBargeInDetected() }
+            scope.launch { synchronized(captureBatchLock) { onOpenMicBargeInDetected() } }
         } else if (window != null && capture.detectFollowUpSpeech(block)) {
-            scope.launch { onFollowUpSpeechDetected(window) }
+            scope.launch { synchronized(captureBatchLock) { onFollowUpSpeechDetected(window) } }
         }
     }
 
     private fun onVadEvent(event: VadEvent) {
-        if (chatLocked) return
+        if (!recording || chatLocked) return
         when (event) {
             VadEvent.SpeechStart -> {
                 pipeline.onVadStart()
@@ -385,10 +436,8 @@ class MicrophoneRouter(
     private fun startWakeMonitoring() {
         if (chatLocked || !foreground || recording || wakeSetupJob?.isActive == true) return
         wakeSetupJob = scope.launch(ioDispatcher) {
-            if (!capture.startMonitoring()) return@launch
-            if (!canMonitorWake()) {
-                capture.stopMonitoring()
-                return@launch
+            synchronized(captureBatchLock) {
+                if (!canMonitorWake() || !capture.startMonitoring()) return@launch
             }
             try {
                 if (!wakeInitialized) {
@@ -396,24 +445,18 @@ class MicrophoneRouter(
                     currentCoroutineContext().ensureActive()
                     wakeInitialized = true
                 }
-                if (!canMonitorWake()) {
-                    wakeWord.pause()
-                    capture.stopMonitoring()
-                    return@launch
-                }
-                wakeWord.arm()
-                currentCoroutineContext().ensureActive()
-                if (!canMonitorWake()) {
-                    wakeWord.pause()
-                    capture.stopMonitoring()
-                    return@launch
-                }
-                updateState {
-                    it.copy(
-                        wakeListening = true,
-                        wakeError = null,
-                        openMicBargeInAvailable = capture.openMicBargeInAvailable,
-                    )
+                val context = currentCoroutineContext()
+                synchronized(captureBatchLock) {
+                    context.ensureActive()
+                    if (!canMonitorWake()) return@launch
+                    wakeWord.arm()
+                    updateState {
+                        it.copy(
+                            wakeListening = true,
+                            wakeError = null,
+                            openMicBargeInAvailable = capture.openMicBargeInAvailable,
+                        )
+                    }
                 }
                 onLog("离线唤醒已启用：${wakeWord.keyword}")
             } catch (error: Throwable) {
@@ -433,13 +476,7 @@ class MicrophoneRouter(
     private fun onWakeDetected(keyword: String) {
         if (!foreground || recording || chatLocked) return
         onLog("离线唤醒命中：$keyword${if (isPlaybackSpeaking()) "（barge-in）" else ""}")
-        startingTurn = true
-        try {
-            pipeline.onWake(keyword)
-            startTurn(fromWake = true)
-        } finally {
-            startingTurn = false
-        }
+        openTurn(keyword, requirePhysicalCapture = true)
     }
 
     fun deliverWake(keyword: String) = onWakeDetected(keyword)
@@ -447,13 +484,13 @@ class MicrophoneRouter(
     fun deliverWakeError(error: Throwable) = onWakeFailure(error)
 
     private fun onOpenMicBargeInDetected() {
-        if (!foreground || recording || chatLocked || !isPlaybackSpeaking()) return
+        if (startingTurn || !foreground || recording || chatLocked || !isPlaybackSpeaking()) return
         onLog("播报期 VAD 命中，仅建立候选 capture；等待 ASR/NLU 确认为新会话")
         startTurn(fromWake = true, includeBargeInPreRoll = true, interruptPlayback = false)
     }
 
     private fun onFollowUpSpeechDetected(window: MicrophoneRoute.FollowUp) {
-        if (!foreground || recording || chatLocked) return
+        if (startingTurn || !foreground || recording || chatLocked) return
         // Audio callbacks are queued onto the coordinator scope. The dialogue may have
         // exited before this callback runs; a stale VAD signal must not reopen capture.
         if (route != window || pipeline.microphoneRoute != window) return
@@ -549,7 +586,11 @@ class MicrophoneRouter(
     }
 
     override fun close() {
-        foreground = false
+        synchronized(captureBatchLock) {
+            foreground = false
+            captureGeneration++
+            startingTurn = false
+        }
         wakeSetupJob?.cancel()
         jobs.forEach(Job::cancel)
         synchronized(captureBatchLock) { if (realtimeSessionActive) endChatCapture() }

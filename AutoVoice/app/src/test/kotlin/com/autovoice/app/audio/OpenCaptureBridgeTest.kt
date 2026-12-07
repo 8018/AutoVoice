@@ -1,7 +1,7 @@
 package com.autovoice.app.audio
 
 import com.autovoice.engine.channels.MicrophoneRouter
-import com.autovoice.voicebusiness.dialog.RecordingSession
+import com.autovoice.app.RecordingSession
 import com.autovoice.engine.channels.RecordingLifecycleSnapshot
 import com.autovoice.audiofrontend.capture.CaptureFrontendBatch
 import com.autovoice.audiofrontend.capture.CaptureCompletion

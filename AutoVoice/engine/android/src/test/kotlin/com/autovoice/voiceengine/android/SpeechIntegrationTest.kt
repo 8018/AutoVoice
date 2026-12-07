@@ -1,12 +1,13 @@
-package com.autovoice.app
+package com.autovoice.voiceengine.android
 
 import com.autovoice.voiceengine.request.StreamingCloudRunner
 import com.autovoice.voiceengine.request.RealtimeChatRunner
 import com.autovoice.business.vehicle.MockVehicleState
 import com.autovoice.business.DefaultBusinessHandler
 import com.autovoice.common.telemetry.TelemetryClient
-import com.autovoice.app.telemetry.TelemetryStages
+import com.autovoice.common.telemetry.TelemetryStages
 import com.autovoice.tts.AudioPlayer
+import com.autovoice.tts.PlaybackIdentity
 import com.autovoice.tts.PlaybackStage
 import com.autovoice.tts.TtsPlaybackDriver
 import com.autovoice.tts.TtsSynthesizer
@@ -73,7 +74,7 @@ import org.junit.jupiter.api.Test
  * 时序：仲裁编排 scope 注入 runBlocking；候选在独立 scope 运行，胜者收敛后
  * 输家可自然完成，不阻塞测试轮次返回。
  */
-class VoiceEngineTest {
+class SpeechIntegrationTest {
 
     @Test
     fun `explicit text reaches cloud arbitration without either audio runner`() = runBlocking {
@@ -114,7 +115,7 @@ class VoiceEngineTest {
 
     @Test
     fun `capture publishes its id before playback stops and preserves a reentrant recognition stop`() = runBlocking {
-        lateinit var engine: VoiceEngine
+        lateinit var engine: SpeechIntegrationFixture
         var callbackId: String? = null
         engine = engine(
             scope = this,
@@ -153,7 +154,7 @@ class VoiceEngineTest {
         val localFinished = CompletableDeferred<DialogueState>()
         val cloudMayFail = CompletableDeferred<Unit>()
         val decisions = java.util.concurrent.CopyOnWriteArrayList<DecisionEntry>()
-        lateinit var voiceEngine: VoiceEngine
+        lateinit var voiceEngine: SpeechIntegrationFixture
         val local = object : LocalChainRunner {
             override suspend fun run(segment: ByteArray): NluResult = error("Expected a capture ID")
 
@@ -610,11 +611,11 @@ class VoiceEngineTest {
         streamingCloud: StreamingCloudRunner? = null,
         config: DemoConfig = cfg(cloudWaitMs),
         dialogueIdleTimeoutMs: Long = 500,
-    ): Pair<VoiceEngine, MockVehicleState> {
+    ): Pair<SpeechIntegrationFixture, MockVehicleState> {
         val vehicle = MockVehicleState()
         // B2：仲裁器 utteranceId 延迟绑定引擎会话（生产 create() 同款 engineRef 模式，
         // 非最新 uid 拦截在测试里与生产语义一致）
-        var engineRef: VoiceEngine? = null
+        var engineRef: SpeechIntegrationFixture? = null
         val output = createTtsOutput(
             synthesizer = tts,
             cacheDir = null,
@@ -664,7 +665,7 @@ class VoiceEngineTest {
                 }
             },
         )
-        val engine = VoiceEngine(
+        val engine = SpeechIntegrationFixture(
             cfg = config,
             arbiter = onDeviceArbiter,
             telemetry = telemetry,
@@ -809,7 +810,7 @@ class VoiceEngineTest {
      * 一轮话语（Task 50 双路）：onListeningStart → onCloudSegment（云端路段，0..n 个）
      * → onTurnSegment（本地整段，启动竞速）。在 runBlocking 内调用。
      */
-    private suspend fun utter(engine: VoiceEngine, cloudSegments: Int = 1) {
+    private suspend fun utter(engine: SpeechIntegrationFixture, cloudSegments: Int = 1) {
         // The production manual-turn entry explicitly opens an interaction before recording.
         // A bare capture must not manufacture an interaction from late ASR/NLU evidence.
         if (engine.conversation.snapshot.value.state == DialogueState.DORMANT) engine.onWake()
@@ -862,7 +863,7 @@ class VoiceEngineTest {
         server.enqueue(MockResponse().setResponseCode(200)) // /events POST
         val telemetryScope = CoroutineScope(SupervisorJob() + Dispatchers.Default)
         val engineScope = CoroutineScope(SupervisorJob() + Dispatchers.Default)
-        lateinit var engine: VoiceEngine
+        lateinit var engine: SpeechIntegrationFixture
         lateinit var playbackIdentity: PlaybackIdentity
         try {
             runBlocking {
@@ -952,7 +953,7 @@ class VoiceEngineTest {
         val cloudReply = CompletableDeferred<Reply>()
         val ttsTexts = mutableListOf<String>()
         var cloudTextReleased = 0
-        lateinit var engine: VoiceEngine
+        lateinit var engine: SpeechIntegrationFixture
         runBlocking {
             val pair = engine(
                 scope = this,
@@ -1187,7 +1188,7 @@ class VoiceEngineTest {
         server.enqueue(MockResponse().setResponseCode(200)) // round POST
         val telemetryScope = CoroutineScope(SupervisorJob() + Dispatchers.Default)
         val entries = mutableListOf<DecisionEntry>()
-        lateinit var engine: VoiceEngine
+        lateinit var engine: SpeechIntegrationFixture
         try {
             runBlocking {
                 val telemetry = TelemetryClient(
@@ -1240,7 +1241,7 @@ class VoiceEngineTest {
                 intent = powerOnIntent(),
                 actionId = "test-action-ac", // 模拟服务端签发,执行网关据此准入
             )
-        lateinit var engine: VoiceEngine
+        lateinit var engine: SpeechIntegrationFixture
         lateinit var vehicle: MockVehicleState
         runBlocking {
             val pair = engine(
@@ -1268,7 +1269,7 @@ class VoiceEngineTest {
         val entries = mutableListOf<DecisionEntry>()
         val ttsRequests = mutableListOf<String>()
         var cloudRan = false
-        lateinit var engine: VoiceEngine
+        lateinit var engine: SpeechIntegrationFixture
         lateinit var vehicle: MockVehicleState
         runBlocking {
             val pair = engine(
@@ -1298,7 +1299,7 @@ class VoiceEngineTest {
     fun `weakNetwork on → cloud delayed past cloudWaitMs → local wins with cloud_timeout_use_local`() {
         val entries = mutableListOf<DecisionEntry>()
         val played = mutableListOf<AudioReply>()
-        lateinit var engine: VoiceEngine
+        lateinit var engine: SpeechIntegrationFixture
         lateinit var vehicle: MockVehicleState
         runBlocking {
             val pair = engine(
@@ -1322,7 +1323,7 @@ class VoiceEngineTest {
     fun `both routes silent stay outside dialogue state without synthetic fallback`() {
         val entries = mutableListOf<DecisionEntry>()
         val ttsRequests = mutableListOf<String>()
-        lateinit var engine: VoiceEngine
+        lateinit var engine: SpeechIntegrationFixture
         runBlocking {
             val pair = engine(
                 scope = this,
@@ -1383,7 +1384,7 @@ class VoiceEngineTest {
         val audio =
             AudioReply(mime = "audio/wav", data = ByteArray(6) { it.toByte() }, speakText = "已为您把空调调到 24 度",
                     actionId = "test-action-ac")
-        lateinit var engine: VoiceEngine
+        lateinit var engine: SpeechIntegrationFixture
         runBlocking {
             val pair = engine(
                 scope = this,
@@ -1402,7 +1403,7 @@ class VoiceEngineTest {
     @Test
     fun `cloud action reply applies intent and requests tts for its speakText`() {
         val requested = mutableListOf<String>()
-        lateinit var engine: VoiceEngine
+        lateinit var engine: SpeechIntegrationFixture
         lateinit var vehicle: MockVehicleState
         runBlocking {
             val pair = engine(
@@ -1433,7 +1434,7 @@ class VoiceEngineTest {
         val ttsAudio =
             AudioReply(mime = "audio/wav", data = ByteArray(6) { it.toByte() }, speakText = "已为您把空调调到24度",
                     actionId = "test-action-ac")
-        lateinit var engine: VoiceEngine
+        lateinit var engine: SpeechIntegrationFixture
         lateinit var vehicle: MockVehicleState
         runBlocking {
             val pair = engine(
@@ -1466,7 +1467,7 @@ class VoiceEngineTest {
     fun `cloud navigate action reply opens amap navi uri and speaks speakText`() {
         val opened = mutableListOf<String>()
         val requested = mutableListOf<String>()
-        lateinit var engine: VoiceEngine
+        lateinit var engine: SpeechIntegrationFixture
         runBlocking {
             val pair = engine(
                 scope = this,
@@ -1541,7 +1542,7 @@ class VoiceEngineTest {
     fun `cloud navigate with waypoints opens amap route plan uri`() {
         val opened = mutableListOf<String>()
         val requested = mutableListOf<String>()
-        lateinit var engine: VoiceEngine
+        lateinit var engine: SpeechIntegrationFixture
         runBlocking {
             val pair = engine(
                 scope = this,
@@ -1579,7 +1580,7 @@ class VoiceEngineTest {
     @Test
     fun `navigate with malformed waypoints json does not open amap`() {
         val opened = mutableListOf<String>()
-        lateinit var engine: VoiceEngine
+        lateinit var engine: SpeechIntegrationFixture
         runBlocking {
             val pair = engine(
                 scope = this,
@@ -1608,7 +1609,7 @@ class VoiceEngineTest {
     @Test
     fun `navigate intent with missing slots is skipped and does not open amap`() {
         val opened = mutableListOf<String>()
-        lateinit var engine: VoiceEngine
+        lateinit var engine: SpeechIntegrationFixture
         runBlocking {
             val pair = engine(
                 scope = this,
@@ -1631,7 +1632,7 @@ class VoiceEngineTest {
     @Test
     fun `cloud text reply stays silent and records failure when tts times out`() {
         var ttsCalled = false
-        lateinit var engine: VoiceEngine
+        lateinit var engine: SpeechIntegrationFixture
         runBlocking {
             val pair = engine(
                 scope = this,
@@ -1660,7 +1661,7 @@ class VoiceEngineTest {
     fun `mid-turn cloud failure falls back to local per turn and retries cloud next utterance`() {
         val entries = mutableListOf<DecisionEntry>()
         var cloudCalls = 0
-        lateinit var engine: VoiceEngine
+        lateinit var engine: SpeechIntegrationFixture
         lateinit var vehicle: MockVehicleState
         runBlocking {
             val pair = engine(
@@ -1702,7 +1703,7 @@ class VoiceEngineTest {
                 speakText = "已为您打开空调",
                 intent = powerOnIntent(),
             )
-        lateinit var engine: VoiceEngine
+        lateinit var engine: SpeechIntegrationFixture
         runBlocking {
             val pair = engine(
                 scope = this,
@@ -1738,7 +1739,7 @@ class VoiceEngineTest {
             completion = completion,
         )
         val played = mutableListOf<Byte>()
-        lateinit var engine: VoiceEngine
+        lateinit var engine: SpeechIntegrationFixture
         lateinit var vehicle: MockVehicleState
         val recognized = mutableListOf<String?>()
         runBlocking {
@@ -1768,7 +1769,7 @@ class VoiceEngineTest {
         val chunks = Channel<ByteArray>(Channel.UNLIMITED).also { it.close() }
         val completion = CompletableDeferred<AudioStreamEnd>()
         val stream = StreamingAudioReply("audio/pcm", 24_000, 1, "pcm_s16le", chunks, completion)
-        lateinit var engine: VoiceEngine
+        lateinit var engine: SpeechIntegrationFixture
         val pair = engine(
             scope = this,
             local = LocalChainRunner { delay(300); Intent.unknown("local") },
@@ -1817,7 +1818,7 @@ class VoiceEngineTest {
             chunks = chunks,
             completion = completion,
         )
-        lateinit var engine: VoiceEngine
+        lateinit var engine: SpeechIntegrationFixture
         lateinit var vehicle: MockVehicleState
 
         runBlocking {
@@ -1842,7 +1843,7 @@ class VoiceEngineTest {
     }
 
     /** 等语义结果被状态机采用；播放收口由独立的 TTS 生命周期事件驱动。 */
-    private suspend fun awaitIdle(engine: VoiceEngine) {
+    private suspend fun awaitIdle(engine: SpeechIntegrationFixture) {
         var admitted = false
         while (true) {
             val snapshot = engine.conversation.snapshot.value
@@ -1875,7 +1876,7 @@ class VoiceEngineTest {
     fun `close cancels engine scope and returns in-flight turn to IDLE without result`() {
         val scope = CoroutineScope(SupervisorJob() + Dispatchers.Default)
         val cloudStarted = CompletableDeferred<Unit>()
-        val engine = VoiceEngine(
+        val engine = SpeechIntegrationFixture(
             cfg = cfg(cloudWaitMs = 10_000),
             arbiter = OnDeviceRaceArbiter(
                 cloudWaitMs = 10_000,

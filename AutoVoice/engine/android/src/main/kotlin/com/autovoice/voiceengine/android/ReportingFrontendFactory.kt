@@ -1,11 +1,11 @@
-package com.autovoice.app.health
+package com.autovoice.voiceengine.android
 
 import com.autovoice.audiofrontend.*
-import com.autovoice.engine.channels.health.ChannelComponentReporting
+import com.autovoice.voicecore.health.ChannelComponentReporting
 import com.autovoice.voicecore.health.*
 
 /** Construction failure is an explicit unusable frontend; never passthrough audio. */
-internal fun ChannelComponentReporting.safeFrontendFactory(delegate: AudioFrontendEngineFactory) = AudioFrontendEngineFactory { context, vad, ecnr ->
+fun ChannelComponentReporting.safeFrontendFactory(delegate: AudioFrontendEngineFactory) = AudioFrontendEngineFactory { context, vad, ecnr ->
     try { delegate.create(context, vad, ecnr) }
     catch (error: Throwable) {
         error.rethrowCancellationOrFatal()

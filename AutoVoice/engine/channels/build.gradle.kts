@@ -48,8 +48,6 @@ kotlin {
 dependencies {
     api(project(":voice-core"))
     api(project(":engine:audio-frontend"))
-    api(project(":tts"))
-    api(project(":tts:android"))
     api(libs.coroutines.core)
     implementation(project(":engine"))
     implementation(project(":engine:adapter-iflytek"))

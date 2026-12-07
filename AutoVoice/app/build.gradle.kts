@@ -113,14 +113,16 @@ tasks.matching { it.name == "packageOpenRelease" || it.name == "packageOpenRelea
 
 dependencies {
     implementation(project(":voice-core"))
-    implementation(project(":engine"))
+    implementation(project(":engine:android"))
+    testImplementation(project(":engine"))
     implementation(project(":common"))
     implementation(project(":common:android"))
     implementation(project(":dm"))
     implementation(project(":business"))
     implementation(project(":tts"))
     implementation(project(":tts:android"))
-    implementation(project(":engine:channels"))
+    testImplementation(project(":engine:channels"))
+    androidTestImplementation(project(":engine:channels"))
     "androidTestIflytekImplementation"(project(":engine:audio-frontend-legacy"))
     "androidTestOpenImplementation"(project(":engine:adapter-firered"))
     implementation(platform(libs.compose.bom))

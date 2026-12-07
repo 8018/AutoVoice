@@ -36,7 +36,8 @@ kotlin {
 
 dependencies {
     api(project(":tts"))
-    api(project(":engine:audio-frontend"))
+    implementation(project(":engine:audio-frontend"))
+    api(project(":voice-core"))
     implementation(libs.coroutines.core)
 
     testImplementation(libs.junit)

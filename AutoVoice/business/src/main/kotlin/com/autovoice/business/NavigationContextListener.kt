@@ -1,11 +1,11 @@
-package com.autovoice.app
+package com.autovoice.business
 import com.autovoice.voicebusiness.navigation.NavigationTaskContextRef
 
 import com.autovoice.messaging.MessageListener
 import com.autovoice.voicecore.GatewayMessage
 
 /** Task protocol listener, independent of ASR, NLU and TTS listeners. */
-internal class NavigationContextListener(
+class NavigationContextListener(
     private val onMissing: (NavigationTaskContextRef) -> Unit,
 ) : MessageListener {
     override fun onMessage(message: GatewayMessage) {

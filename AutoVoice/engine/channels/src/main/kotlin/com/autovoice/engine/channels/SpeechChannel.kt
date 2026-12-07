@@ -9,13 +9,9 @@ import android.content.Context
 import com.autovoice.audiofrontend.AudioFrontendEngineFactory
 import com.autovoice.audiofrontend.CaptureEffectsFactory
 import com.autovoice.audiofrontend.VadEngineFactory
-import com.autovoice.tts.TtsPlaybackDriver
 import com.autovoice.voicecore.*
 import kotlinx.coroutines.CoroutineScope
 import java.io.FileNotFoundException
-import com.autovoice.tts.AudioPlayer
-import com.autovoice.tts.android.DefaultPlaybackDriver
-import com.autovoice.tts.android.PlaybackDriverPorts
 
 /** Known missing implementations at assembly time; runtime model/auth status remains adapter-owned. */
 data class SpeechChannelCapabilities(
@@ -32,6 +28,7 @@ class LocalEngineAssembly(
     val asr: AsrEngine,
     val nlu: NluEngine<NluResult>,
     val bindAdmission: (LocalRequestAdmissionProvider) -> Unit = {},
+    private val awaitRelease: suspend () -> Unit = {},
     private val release: () -> Unit = {},
 ) : AutoCloseable {
     fun createRoute(
@@ -48,12 +45,18 @@ class LocalEngineAssembly(
     }
 
     override fun close() = release()
+
+    /** Mode changes wait until native SDK teardown and in-flight recognition have finished. */
+    suspend fun shutdown() {
+        close()
+        awaitRelease()
+    }
 }
 
 /** App composition contract: provider types never escape the selected flavor. */
 interface SpeechChannel {
     val id: String
-    fun attachReporting(reporting: com.autovoice.engine.channels.health.ChannelComponentReporting)
+    fun attachReporting(reporting: com.autovoice.voicecore.health.ChannelComponentReporting)
     val frontendFactory: AudioFrontendEngineFactory
     val vadFactory: VadEngineFactory
     val capturePolicy: CapturePolicy
@@ -62,9 +65,6 @@ interface SpeechChannel {
     fun missingAssetConfig(asset: String, onlineAsset: String): DemoConfig
     fun createLocalEngines(context: Context, config: DemoConfig, scope: CoroutineScope): LocalEngineAssembly
 
-    // Only adapts the platform driver port; all identity/cache/stop policy remains in :tts.
-    fun createPlaybackDriver(player: AudioPlayer,ports: PlaybackDriverPorts? = null): TtsPlaybackDriver =
-        DefaultPlaybackDriver(player)
 }
 
 fun DemoConfig.validateProviders(

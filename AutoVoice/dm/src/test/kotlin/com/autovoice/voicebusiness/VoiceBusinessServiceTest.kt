@@ -19,7 +19,8 @@ import com.autovoice.voicecore.Intent
 import com.autovoice.voicecore.StreamingAudioReply
 import com.autovoice.voicecore.TextReply
 import com.autovoice.voiceengine.api.EngineResult
-import com.autovoice.voiceengine.api.Engine
+import com.autovoice.voiceengine.api.EngineCommandResult
+import com.autovoice.voiceengine.api.EngineSessionControl
 import com.autovoice.voiceengine.api.TextSubmission
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.ExperimentalCoroutinesApi
@@ -57,13 +58,13 @@ class VoiceBusinessServiceTest {
     fun `new wake takes microphone from previously enabled zones`() {
         val calls = mutableListOf<String>()
         val engine = object : FakeEngine() {
-            override fun startRecognition(doa: Int) {
+            override fun startRecognition(doa: Int): EngineCommandResult {
                 calls += "start:$doa"
-                super.startRecognition(doa)
+                return super.startRecognition(doa)
             }
-            override fun stopRecognition(doa: Int) {
+            override fun stopRecognition(doa: Int): EngineCommandResult {
                 calls += "stop:$doa"
-                super.stopRecognition(doa)
+                return super.stopRecognition(doa)
             }
         }
         val service = service(RecordingOutput(), engine = engine)
@@ -247,7 +248,7 @@ class VoiceBusinessServiceTest {
         onRecognized: (String?) -> Unit = {},
         onReply: (String) -> Unit = {},
         onExecute: () -> Unit = {},
-        engine: Engine = FakeEngine(),
+        engine: EngineSessionControl = FakeEngine(),
         scope: CoroutineScope = CoroutineScope(kotlinx.coroutines.test.StandardTestDispatcher()),
     ): VoiceBusinessService = VoiceBusinessService(
         tts = output,
@@ -261,19 +262,21 @@ class VoiceBusinessServiceTest {
         onReplyText = onReply,
     )
 
-    private open class FakeEngine : Engine {
+    private open class FakeEngine : EngineSessionControl {
         override var recognitionEnabled = false
         override fun confirmTurn(recordId: String) = Unit
         override fun releaseReplyText(recordId: String) = Unit
         var startedZone: Int? = null
         var stoppedZone: Int? = null
-        override fun startRecognition(doa: Int) {
+        override fun startRecognition(doa: Int): EngineCommandResult {
             startedZone = doa
             recognitionEnabled = true
+            return EngineCommandResult.Accepted
         }
-        override fun stopRecognition(doa: Int) {
+        override fun stopRecognition(doa: Int): EngineCommandResult {
             stoppedZone = doa
             recognitionEnabled = false
+            return EngineCommandResult.Accepted
         }
         override fun submitText(requestId: String, text: String) = TextSubmission.NO_ROUTE
         override fun finalizeTextInput(requestId: String) = false

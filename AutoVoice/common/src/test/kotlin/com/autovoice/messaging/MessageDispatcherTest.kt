@@ -7,6 +7,19 @@ import org.junit.jupiter.api.Test
 
 class MessageDispatcherTest {
     @Test
+    fun repeatedUnregisterPreservesIndependentRegistration() {
+        val dispatcher = MessageDispatcher()
+        var calls = 0
+        val listener = MessageListener { calls++ }
+        val first = dispatcher.register(setOf("reply"), listener)
+        dispatcher.register(setOf("reply"), listener)
+        first.unregister()
+        first.unregister()
+        dispatcher.dispatch(GatewayMessage("reply", JsonObject()))
+        assertEquals(1, calls)
+    }
+
+    @Test
     fun `fans one type out to multiple listeners and supports unregister`() {
         val dispatcher = MessageDispatcher()
         val received = mutableListOf<String>()
