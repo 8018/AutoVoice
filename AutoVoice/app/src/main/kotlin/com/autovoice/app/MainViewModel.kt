@@ -25,6 +25,7 @@ import com.autovoice.voicebusiness.dialog.DialogueState
 import com.autovoice.voicebusiness.navigation.AppDialogueManager
 import com.autovoice.voicebusiness.navigation.NavigationExecutor
 import com.autovoice.voicebusiness.navigation.NavigationSnapshot
+import com.autovoice.voicecore.DemoConfig
 import com.autovoice.voicecore.DecisionEntry
 import com.autovoice.voicecore.health.*
 import com.autovoice.voiceengine.api.CaptureEvent
@@ -128,7 +129,12 @@ data class UiState(
 }
 
 /** UI projection of the active application session and its engine generation. */
-class MainViewModel(application: Application) : AndroidViewModel(application) {
+class MainViewModel internal constructor(
+    application: Application,
+    private val readConfiguration: (Context, String, String, String) -> DemoConfig,
+) : AndroidViewModel(application) {
+    constructor(application: Application) : this(application, ::loadEngineConfiguration)
+
     private val healthRegistry = ProcessComponentHealth.registry
     private val modeLock = Mutex()
     private var reporting: ChannelComponentReporting? = null
@@ -308,7 +314,7 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
                 val onlineAsset = BuildConfig.ONLINE_CONFIG_ASSET
                 val asset = if (mode == DemoMode.DEMO_FULL) onlineAsset else ASSET_DEMO_OFFLINE
                 val config = health.readConfig {
-                    loadEngineConfiguration(app, asset, onlineAsset, BuildConfig.GATEWAY_AUTH_TOKEN)
+                    readConfiguration(app, asset, onlineAsset, BuildConfig.GATEWAY_AUTH_TOKEN)
                 } ?: return@withLock
                 cloudRouteEnabled = config.cloud.enabled
                 if (!cloudRouteEnabled) health.disabled("cloud")
