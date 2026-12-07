@@ -83,6 +83,9 @@ for ((channel, sdk) in channelSdk) {
             val wake = "libef7d69542_v10260_aee.so"
             val command = "libeabb2f029_v10170_aee.so"
             val expected = if (channel == "open") setOf(wake) else setOf(wake, command)
+            val excludedPlugins = if (channel == "iflytek") {
+                setOf("libebd1bade4_v116_aee.so", "libed84113a3_v1028_aee.so")
+            } else emptySet()
             ZipFile(vendorAar).use { zip ->
                 val entries = zip.entries().asSequence().filter { !it.isDirectory }.map { it.name }.toList()
                 val plugins = entries.filter { it.startsWith(prefix) && it.endsWith("_aee.so") }
@@ -91,7 +94,8 @@ for ((channel, sdk) in channelSdk) {
                     .filter { it.startsWith("libAIKIT", ignoreCase = true) && it.endsWith(".so", ignoreCase = true) }
                 check(entries.count { it == "classes.jar" } == 1 &&
                     cores == listOf("libAIKIT.so") &&
-                    plugins.size == expected.size && plugins.toSet() == expected) {
+                    expected.all { required -> plugins.count { it == required } == 1 } &&
+                    plugins.all { it in expected || it in excludedPlugins }) {
                     "$sdk.aar must contain classes.jar, one arm64 AIKit core and the $channel ability plugins: $expected"
                 }
             }

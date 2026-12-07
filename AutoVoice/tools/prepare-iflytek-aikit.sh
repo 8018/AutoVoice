@@ -35,11 +35,15 @@ if [[ $cores != 1 ]]; then
   echo "Expected a single arm64 AIKit core in $2 (found $cores)." >&2
   exit 1
 fi
-plugins="$(grep -Ec '^jni/arm64-v8a/[^/]+_aee\.so$' <<< "$entries" || true)"
-if [[ $plugins != ${#expected[@]} ]]; then
-  echo "Unexpected arm64 ability plugins for the $1 channel in $2." >&2
+while IFS= read -r plugin; do
+  case "$plugin" in
+    "$wake") continue ;;
+    "$command"|"$prefix/libebd1bade4_v116_aee.so"|"$prefix/libed84113a3_v1028_aee.so")
+      if [[ $1 == iflytek ]]; then continue; fi ;;
+  esac
+  echo "Unexpected arm64 ability plugin for $1: $plugin" >&2
   exit 1
-fi
+done < <(grep -E '^jni/arm64-v8a/[^/]+_aee\.so$' <<< "$entries")
 
 mv -f -- "$staged" "$target"
 echo "Installed $target. Verify the channel capabilities on the device."

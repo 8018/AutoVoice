@@ -52,6 +52,30 @@ class RecordingCoordinatorTest {
         assertFalse(states.last().recording)
     }
 
+    @Test fun `wake phrase supersedes a provisional playback capture before it can submit audio`() = runTest {
+        val capture = FakeCapture()
+        val wake = FakeWakeWord()
+        val pipeline = FakePipeline()
+        val router = coordinator(capture, wake, pipeline, isSpeaking = { true }) {}
+        router.onForeground()
+        runCurrent()
+        router.setPlaybackSpeaking(true)
+        capture.raw.emit(byteArrayOf(1))
+        runCurrent()
+        assertEquals(listOf("listening:false"), pipeline.events)
+
+        // IVW needs the rest of the phrase after the auxiliary VAD has detected speech.
+        wake.onAudio = { router.deliverWake(wake.keyword) }
+        capture.raw.emit(byteArrayOf(2))
+        runCurrent()
+        router.deliverWake(wake.keyword)
+        assertEquals(listOf("listening:false", "stream:cancel", "listening:false", "wake", "listening:true"), pipeline.events)
+        assertEquals(listOf(true, false), capture.startPreRoll)
+        assertTrue(pipeline.turnSegments.isEmpty())
+        assertTrue(router.isRecording)
+        assertFalse(wake.armed)
+    }
+
     @Test fun `realtime chat exclusively receives raw pcm and resumes wake after exit`() = runTest {
         val capture = FakeCapture()
         val wake = FakeWakeWord()
@@ -283,6 +307,7 @@ class RecordingCoordinatorTest {
         capture: FakeCapture,
         wake: FakeWakeWord,
         pipeline: FakePipeline,
+        isSpeaking: () -> Boolean = { false },
         onState: (RecordingLifecycleSnapshot) -> Unit,
     ) = MicrophoneRouter(
         capture = capture,
@@ -290,7 +315,7 @@ class RecordingCoordinatorTest {
         pipeline = pipeline,
         // 协调器持有常驻监控任务,注入 backgroundScope(共享调度器,测试体结束自动取消)
         scope = backgroundScope,
-        isPlaybackSpeaking = { false },
+        isPlaybackSpeaking = isSpeaking,
         onState = onState,
         ioDispatcher = StandardTestDispatcher(testScheduler),
     )
@@ -321,7 +346,7 @@ class RecordingCoordinatorTest {
         override fun stopMonitoring() { monitoring = false }
         override fun setOpenMicBargeInListening(enabled: Boolean) { bargeInListening = enabled }
         override fun setFollowUpListening(enabled: Boolean) { followUpEnabled = enabled }
-        override fun detectOpenMicBargeIn(block: ByteArray) = false
+        override fun detectOpenMicBargeIn(block: ByteArray) = bargeInListening
         override fun detectFollowUpSpeech(block: ByteArray) = detectFollowUp()
         override fun start(includeBargeInPreRoll: Boolean): Boolean {
             startPreRoll += includeBargeInPreRoll
@@ -341,7 +366,8 @@ class RecordingCoordinatorTest {
         var onInitialize: () -> Unit = {}
         override fun initialize() { initialized = true;onInitialize() }
         override fun arm() { armed = true;armCalls++ }
-        override fun accept(pcm: ByteArray) = Unit
+        var onAudio: () -> Unit = {}
+        override fun accept(pcm: ByteArray) { if (armed) onAudio() }
         override fun pause() { armed = false }
         override fun disarm() { armed = false }
         override fun close() = Unit

@@ -92,6 +92,11 @@ android {
     }
 }
 
+androidComponents.onVariants(androidComponents.selector().withFlavor("speechChannel" to "iflytek")) { variant ->
+    // The combined vendor AAR also ships AiSound and XTTS. This channel registers IVW and ESR.
+    variant.packaging.jniLibs.excludes.addAll("**/libebd1bade4_v116_aee.so", "**/libed84113a3_v1028_aee.so")
+}
+
 kotlin {
     compilerOptions {
         jvmTarget.set(org.jetbrains.kotlin.gradle.dsl.JvmTarget.JVM_21)

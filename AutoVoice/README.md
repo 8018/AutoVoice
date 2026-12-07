@@ -124,7 +124,7 @@ adb push "$DUAL_SDK/resource/CNENESR" /sdcard/iflytek/
 
 仅持有两个单能力交付包时，可在本地忽略目录中暂存一个核心和两个插件的实验 AAR。插件文件检查只验证包结构。需在设备上先唤醒，再实际识别命令词，才能确认该核心支持两项能力。
 
-讯飞 Release 打包会按 SHA-256 拒绝两种已在真机失败的组合：2.2.17_rc6 的 IVW 或 ESR 独立核心，配上原始两款插件、Java 包和供应商配置。Debug 仍可用这些组合复现问题。新交付的双能力包仍需真机验收。
+讯飞 Release 打包会按 SHA-256 拒绝两种已在真机失败的组合：2.2.17_rc6 的 IVW 或 ESR 独立核心，配上原始两款插件、Java 包和供应商配置。Debug 仍可用这些组合复现问题。原厂组合包（AIKit 2.2.17_rc6、IVW 1.0.44、ESR 1.0.36）已在 PHB110 上验证唤醒和离线命令词。该包附带的两款合成插件在讯飞渠道打包时排除。连续两轮的声学验收结果见 [真机验收记录](../docs/qa/engine-facade-device-20261207.md)。
 
 凭据由根目录 `local.properties` 的 `xfyun.appid`、`xfyun.apiKey`、`xfyun.apiSecret` 注入。
 

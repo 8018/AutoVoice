@@ -87,8 +87,12 @@ class MicrophoneRouter(
     /** DM may synchronously enable recognition and publish a new input route on another thread. */
     private fun openTurn(keyword: String?, requirePhysicalCapture: Boolean) {
         val epoch = synchronized(captureBatchLock) {
-            if (recording || chatLocked || startingTurn || (requirePhysicalCapture && !foreground)) return
+            if (chatLocked || startingTurn || (requirePhysicalCapture && !foreground)) return
+            // A provisional playback capture keeps IVW armed. A real keyword supersedes its
+            // unconfirmed audio and opens a new input after the wake listener admits recognition.
+            if (recording && (keyword == null || !state.wakeListening)) return
             startingTurn = true
+            if (recording) cancelTurn(rearm = false)
             captureGeneration
         }
         try {
@@ -113,7 +117,7 @@ class MicrophoneRouter(
         if (recording) return
         // Capture is not ASR admission: keep the DM listening deadline running.
         capture.setFollowUpListening(false)
-        pauseWakeObservation()
+        if (interruptPlayback) pauseWakeObservation()
         if (isPlaybackSpeaking() && interruptPlayback) {
             onLog("检测到新轮录音，停止旧轮播放（barge-in）")
         }
@@ -137,7 +141,6 @@ class MicrophoneRouter(
                 permissionRequired = false,
                 vadUnavailable = !capture.vadAvailable,
                 recording = true,
-                wakeListening = false,
             )
         }
         synchronized(captureBatchLock) { consumeOpenBatches() }
@@ -224,9 +227,8 @@ class MicrophoneRouter(
             endChatCapture()
         } else if (recording) {
             cancelTurn(rearm = false)
-        } else {
-            pauseWakeObservation()
         }
+        pauseWakeObservation()
         capture.stopMonitoring()
         updateState { it.copy(wakeListening = false, openMicBargeInAvailable = false) }
     }
@@ -396,10 +398,10 @@ class MicrophoneRouter(
             if (recording && capture.frontendBatchSignal == null) pipeline.appendRealtimeChatAudio(block)
             return
         }
-        if (recording) return
         if (state.wakeListening) {
             runCatching { wakeWord.accept(block) }.onFailure(::onWakeFailure)
         }
+        if (recording) return
         if (capture.frontendBatchSignal != null) return // Open auxiliary observations come from the same processed batch, never raw PCM.
         val window = route as? MicrophoneRoute.FollowUp
         if (capture.detectOpenMicBargeIn(block)) {
@@ -474,7 +476,7 @@ class MicrophoneRouter(
     }
 
     private fun onWakeDetected(keyword: String) {
-        if (!foreground || recording || chatLocked) return
+        if (!foreground || chatLocked) return
         onLog("离线唤醒命中：$keyword${if (isPlaybackSpeaking()) "（barge-in）" else ""}")
         openTurn(keyword, requirePhysicalCapture = true)
     }
@@ -522,7 +524,7 @@ class MicrophoneRouter(
     }
 
     private fun rearmWakeWhenIdle() {
-        if (!chatLocked && foreground && !recording && route == MicrophoneRoute.Idle) {
+        if (!chatLocked && foreground && !recording && !state.wakeListening && route == MicrophoneRoute.Idle) {
             startWakeMonitoring()
         }
     }
