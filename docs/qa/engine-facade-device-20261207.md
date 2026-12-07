@@ -2,6 +2,12 @@
 
 2026-12-07 使用 PHB110（Android 16，arm64）验证基于 dev `7c908213` 的两个 Debug 渠道。目标 APK 使用真实 AIKit AAR 和设备上的模型。设备已授予录音与模型目录访问权限。Open 的 FireRed 模型修订为 `423be1acfdc5d8aaa5a485fb6263fe4ea8570b06`。
 
+## PHB110 同机扬声器回放复验
+
+在相同的手机媒体音量（100/160）、同一份“打开车窗”PCM、相同的首尾静音下，改变 WAV 的扬声器声道布局。双声道同时播放（单声道源）、仅左声道、左右反相的对照均未通过手动首轮加续听；仅右声道通过。把现场识别成功的人声改由原单声道回放，以及单独关闭显式 Android AEC 的诊断试验，也未恢复两项测试。差异定位在这台手机的外放到麦克风路径，现有测量不能将其进一步归因于某一种系统音效。
+
+最终回放的唤醒词和命令词都使用右声道，左声道静音，首尾各加 500 ms 静音。已逐样本核对右声道的原始语音。正式回归使用原版 Engine、活动的系统 AEC 和原版 AndroidTest。最终两份样本连续三次运行讯飞全套均为 **12/12**（32.0 秒、31.9 秒、31.5 秒）；第三次在重新安装应用及测试 APK 后冷启动。在一次运行中，唤醒首轮返回 `window/power_on`（`254434c1-5b04-43f7-95ec-56e0d2115b9f`），自动续听再次开窗（`e86d53e6-cad6-4060-9f9f-fa78a5731260`）。手动首轮与自动续听也通过原有的双轮语义和独立轮次 ID 断言。
+
 ## 现场人声复测
 
 PHB110 上的讯飞应用在同一进程中于 23:00:53.620 命中一次“你好飞飞”。随后出现四次完整的 VAD 起止事件，各产生一条本地语义。后三轮均有“延时聆听检测到人声，建立临时 capture”日志，期间未再次唤醒。
@@ -13,7 +19,7 @@ PHB110 上的讯飞应用在同一进程中于 23:00:53.620 命中一次“你�
 | 23:01:06.956 | 自动续听 | `window/power_on` |
 | 23:01:10.462 | 自动续听 | `window/power_on` |
 
-现场验证了唤醒首轮开窗，以及连续两次自动续听开窗。第一轮续听未匹配已知意图；日志未记录该轮原话。下节 10/12 为扬声器回放自动化成绩。
+现场验证了唤醒首轮开窗，以及连续两次自动续听开窗。第一轮续听未匹配已知意图；日志未记录该轮原话。下节 10/12 为修正回放样本前的扬声器自动化成绩。
 
 ## 原厂组合包复验
 
@@ -68,3 +74,17 @@ Open 最终全套 13/13 通过。讯飞全套 6/12 通过，其中 5 个失败�
 使用 `-PengineDeviceTestFixtures=true` 构建目标 Debug APK 与 AndroidTest APK，安装同一渠道的两个包。运行 `OfflineSemanticDeviceTest` 时传入 `-e requireOfflineSemanticFixture true`。普通 Debug 构建不打入验收样本。
 
 物理录音与模式切换使用 `VoiceEngineDeviceTest`。声学验收使用 `AcousticCaptureDeviceTest`，在目标应用的私有 `files/acoustic` 目录准备含“你好飞飞”的 `wake.wav` 和含“打开车窗”的 `command.wav`，并将媒体音量设为可听。通过 AndroidJUnitRunner 的 `-e class` 参数可分别复测各方法。
+
+### 重现讯飞 PHB110 同机回放
+
+在 `AutoVoice/` 下准备两个 16 kHz、16 位、单声道 PCM WAV。唤醒样本说“你好飞飞”，下例中的命令样本为仓库内的“打开车窗”。第一个参数替换为实际唤醒文件路径。将生成的两个文件放到讯飞目标应用的私有目录，再将手机媒体音量调至本次实测值（100/160）。该声道布局仅用于 PHB110 的同机外放验收。
+
+```sh
+python tools/prepare-phb110-replay.py /path/to/wake.wav engine/adapter-firered/src/androidTest/assets/open-window.wav app/build/phb110-replay
+adb push app/build/phb110-replay/wake.wav /data/local/tmp/av-wake.wav
+adb push app/build/phb110-replay/command.wav /data/local/tmp/av-command.wav
+adb shell run-as com.autovoice.app mkdir -p files/acoustic
+adb shell "cat /data/local/tmp/av-wake.wav | run-as com.autovoice.app tee files/acoustic/wake.wav > /dev/null"
+adb shell "cat /data/local/tmp/av-command.wav | run-as com.autovoice.app tee files/acoustic/command.wav > /dev/null"
+adb shell am instrument -w -e requireOfflineSemanticFixture true com.autovoice.app.test/androidx.test.runner.AndroidJUnitRunner
+```
