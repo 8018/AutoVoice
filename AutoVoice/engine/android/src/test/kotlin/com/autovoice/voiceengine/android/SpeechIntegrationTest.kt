@@ -395,9 +395,6 @@ class SpeechIntegrationTest {
             override fun appendStreamingAudio(pcm: ByteArray) = Unit
             override fun finishStreamingTurn(utteranceId: String) { finalized = true }
             override fun cancelStreamingTurn(utteranceId: String) { cancelled = true }
-            override fun stopUnfinalizedStreamingTurn(utteranceId: String) {
-                if (!finalized) cancelStreamingTurn(utteranceId)
-            }
         }
         val (engine, _) = engine(
             scope = this,
