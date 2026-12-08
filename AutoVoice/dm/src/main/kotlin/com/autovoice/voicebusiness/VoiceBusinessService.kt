@@ -18,7 +18,10 @@ import com.autovoice.voiceengine.api.AsrEvent
 import com.autovoice.voiceengine.api.WakeEvent
 import com.autovoice.voiceengine.api.EngineEvents
 import com.autovoice.voiceengine.api.RecognitionSource
-import com.autovoice.voiceengine.api.EngineSessionControl
+import com.autovoice.voiceengine.api.EngineDialogueControl
+import com.autovoice.voiceengine.api.EngineTextControl
+import com.autovoice.voiceengine.api.MONO_INPUT_ZONE
+import com.autovoice.voiceengine.api.ALL_INPUT_ZONES
 import com.autovoice.voiceengine.api.TextSubmission
 import java.util.UUID
 import kotlinx.coroutines.CoroutineScope
@@ -36,7 +39,9 @@ class VoiceBusinessService(
     business: BusinessHandler,
     private val scope: CoroutineScope,
     private val dialogueIdleTimeoutMs: Long = 10_000,
-    private val engine: EngineSessionControl,
+    private val engine: EngineDialogueControl,
+    private val textRequests: EngineTextControl,
+    private val onTurnAdmitted: (String) -> Unit = {},
     private val onExecution: (String, Intent, BusinessResult) -> Unit = { _, _, _ -> },
     private val onExecutionFailure: (String) -> Unit = {},
     private val onRecognizedText: (String?) -> Unit = {},
@@ -56,6 +61,7 @@ class VoiceBusinessService(
         onTurnAdmitted = { admitted ->
             output.stop(PlaybackInterruptionReason.NEW_TURN)
             engine.confirmTurn(admitted.turnId)
+            onTurnAdmitted(admitted.turnId)
         },
         onPendingVisible = onCloudPending,
     )
@@ -73,8 +79,7 @@ class VoiceBusinessService(
     @Synchronized
     override fun onWake(event: WakeEvent) {
         finishOpenRounds("new_interaction")
-        if (engine.recognitionEnabled) engine.stopRecognition(0)
-        engine.startRecognition(event.doa)
+        engine.restartRecognitionForWake(event.doa)
         conversation.onWake()
     }
 
@@ -83,16 +88,25 @@ class VoiceBusinessService(
         val text = rawText.trim()
         if (text.isEmpty() || text.length > MAX_TEXT_LENGTH) return TextSubmission.BUSY
         val requestId = UUID.randomUUID().toString()
-        val result = engine.submitText(requestId, text)
-        if (result != TextSubmission.ACCEPTED) return result
-        finishOpenRounds("new_explicit_text")
-        // Opens the interaction gate for later voice follow-up; it does not start microphone capture.
-        engine.startRecognition()
-        if (!conversation.beginExplicitText(requestId)) return TextSubmission.BUSY
-        onAccepted(requestId)
-        onRecognizedText(text)
-        engine.finalizeTextInput(requestId)
-        return TextSubmission.ACCEPTED
+        val reservation = textRequests.reserveText(requestId, text)
+        if (reservation != TextSubmission.ACCEPTED) return reservation
+        var committed = false
+        try {
+            val admitted = conversation.beginExplicitText(requestId) {
+                finishOpenRounds("new_explicit_text")
+                engine.startRecognition(MONO_INPUT_ZONE)
+            }
+            if (!admitted) return TextSubmission.BUSY
+            onAccepted(requestId)
+            onRecognizedText(text)
+            committed = textRequests.commitText(requestId)
+            return if (committed) TextSubmission.ACCEPTED else TextSubmission.BUSY
+        } finally {
+            if (!committed) {
+                textRequests.cancelText(requestId)
+                if (conversation.isCurrentTurn(requestId)) conversation.onThinkingExpired(requestId)
+            }
+        }
     }
 
     override fun onTextFailure(turnId: String): Boolean {
@@ -244,7 +258,7 @@ class VoiceBusinessService(
                 }
             }
         }
-        if (snapshot.state == DialogueState.DORMANT) engine.stopRecognition()
+        if (snapshot.state == DialogueState.DORMANT) engine.stopRecognition(ALL_INPUT_ZONES)
         onDialogueState(snapshot)
     }
 

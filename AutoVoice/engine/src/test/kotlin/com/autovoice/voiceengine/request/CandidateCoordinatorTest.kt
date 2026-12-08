@@ -22,6 +22,12 @@ import com.autovoice.voicecore.ActionReply
 import com.autovoice.voiceengine.api.AsrEvent
 import com.autovoice.voiceengine.api.RecognitionSource
 import com.autovoice.voiceengine.CloudTextNluEngine
+import com.autovoice.voiceengine.RecognitionGate
+import com.autovoice.voiceengine.api.CaptureEvent
+import com.autovoice.voiceengine.api.EngineCommandResult
+import com.autovoice.voiceengine.api.EngineEvents
+import com.autovoice.voiceengine.api.WakeEvent
+import com.autovoice.voicecore.StreamingAudioReply
 import com.autovoice.voiceengine.api.TextSubmission
 import java.util.concurrent.atomic.AtomicBoolean
 import java.util.concurrent.atomic.AtomicInteger
@@ -41,6 +47,85 @@ import org.junit.jupiter.api.Test
 
 /** Candidate production tests. Dialogue lifecycle is deliberately tested in dialog/, not here. */
 class CandidateCoordinatorTest {
+    @Test
+    fun `late cleanup after stop all and reopen preserves new input and the old finalized result`() = runBlocking {
+        val gate = RecognitionGate()
+        val cloudStarted = CompletableDeferred<Unit>()
+        val cloudReply = CompletableDeferred<TextReply>()
+        val winner = CompletableDeferred<String>()
+        val pendingCleanup = mutableListOf<RecognitionGate.InputPermit>()
+        val coordinator = CandidateCoordinator(
+            cfg(true), OnDeviceRaceArbiter(cloudWaitMs = 2_000, sink = DecisionSink {}),
+            LocalChainRunner { awaitCancellation() },
+            CloudRunner { cloudStarted.complete(Unit); cloudReply.await() },
+            resultListener = ResultListener { id, _ -> winner.complete(id) },
+            recognitionGate = gate, onRecognitionStopped = { pendingCleanup.add(it) },
+        )
+        val captures = mutableListOf<CaptureEvent>()
+        val events = object : EngineEvents {
+            override fun onCapture(event: CaptureEvent) { captures += event }
+            override fun onWake(event: WakeEvent) = Unit
+            override fun onRecognized(event: AsrEvent) = Unit
+            override fun onReplyCaption(turnId: String, text: String) = Unit
+            override fun onAsrTurnEstablished(turnId: String, source: RecognitionSource) = Unit
+            override fun setCloudPending(turnId: String, pending: Boolean) = Unit
+            override fun onTurnResult(turnId: String, winner: EngineResult) = Unit
+            override fun onTurnUnrecognized(turnId: String) = false
+            override fun onTextFailure(turnId: String) = false
+            override fun onRealtimeSpeechStarted() = Unit
+            override fun onRealtimeReply(generation: Long, responseId: String, reply: StreamingAudioReply) = Unit
+        }
+        val stoppedStreams = mutableListOf<String>()
+        val streaming = object : StreamingCloudRunner {
+            override fun beginStreamingTurn(utteranceId: String, doa: Int) = Unit
+            override fun appendStreamingAudio(pcm: ByteArray) = Unit
+            override fun finishStreamingTurn(utteranceId: String) = Unit
+            override fun cancelStreamingTurn(utteranceId: String) { stoppedStreams += utteranceId }
+        }
+        val input = RecognitionInput(coordinator, gate, streaming, null, this, { events },
+            onStarted = {}, onVad = {}, onAudio = { _, _, _, _ -> }, onRejected = {}, onFailure = { _, e -> throw e })
+        try {
+            assertEquals(EngineCommandResult.Accepted, coordinator.startRecognition(1))
+            assertEquals(EngineCommandResult.AlreadyInState, coordinator.startRecognition(1))
+            input.onListeningStart()
+            val finalizedId = input.currentUtteranceId
+            input.onVadStart()
+            input.finishStreamingCloudAudio()
+            input.onCloudSegment(segment)
+            input.onTurnSegment(segment)
+            withTimeout(2_000) { cloudStarted.await() }
+
+            input.onListeningStart()
+            val revokedId = input.currentUtteranceId
+            input.onVadStart()
+            input.finishStreamingCloudAudio()
+            assertEquals(EngineCommandResult.Accepted, coordinator.stopRecognition(0))
+            assertEquals(EngineCommandResult.Accepted, coordinator.startRecognition(1))
+            assertFalse(coordinator.appendCloudSegment(revokedId, segment))
+            assertFalse(coordinator.submitTurn(revokedId, segment))
+            input.onTurnSegment(segment)
+            input.onListeningStart()
+            val reopenedId = input.currentUtteranceId
+            input.closeStoppedInputs(pendingCleanup.single())
+            assertTrue(coordinator.isCapturing(reopenedId))
+            assertEquals(listOf(revokedId), stoppedStreams)
+
+            assertEquals(EngineCommandResult.Accepted, coordinator.restartRecognitionForWake(1))
+            input.closeStoppedInputs(pendingCleanup.last())
+            assertFalse(coordinator.isCapturing(reopenedId))
+            input.onTurnSegment(segment)
+            input.onListeningStart()
+            val latestId = input.currentUtteranceId
+            input.onTurnSegment(segment)
+            assertEquals(listOf(finalizedId, latestId), captures.filterIsInstance<CaptureEvent.Finalized>().map { it.capture.recordId })
+            cloudReply.complete(TextReply("first"))
+            assertEquals(finalizedId, withTimeout(2_000) { winner.await() })
+        } finally {
+            input.close()
+            coordinator.close()
+        }
+    }
+
     @Test fun `accepted native ownership has a fixed active bound and closes every outstanding ticket`() = runBlocking {
         val release = CompletableDeferred<Unit>()
         val legacyOverflow = CompletableDeferred<Unit>()
@@ -261,11 +346,13 @@ class CandidateCoordinatorTest {
                 TextReply("answer: $text")
             },
         ).use { h ->
-            assertEquals(TextSubmission.ACCEPTED, h.coordinator.submitText("req-1", "导航到公司"))
-            assertEquals(TextSubmission.DUPLICATE_REQUEST, h.coordinator.submitText("req-1", "导航到公司"))
+            assertEquals(TextSubmission.ACCEPTED, h.coordinator.reserveText("req-1", "导航到公司"))
+            assertEquals(TextSubmission.DUPLICATE_REQUEST, h.coordinator.reserveText("req-1", "导航到公司"))
             delay(30)
             assertEquals(0, called.get(), "model must not run before synthetic input finalization")
-            assertTrue(h.coordinator.finalizeTextInput("req-1"))
+            assertTrue(h.coordinator.commitText("req-1"))
+            assertFalse(h.coordinator.commitText("req-1"))
+            assertFalse(h.coordinator.cancelText("req-1"))
             assertEquals("answer: 导航到公司", (h.awaitResult() as EngineResult.Cloud).reply.let { (it as TextReply).text })
             assertEquals(1, called.get())
             assertEquals("cloud_won", h.decisions.single().reason)
@@ -276,15 +363,102 @@ class CandidateCoordinatorTest {
     fun `text admission is bounded and requires a configured cloud route`() {
         val held = CloudTextNluEngine { _, _ -> awaitCancellation() }
         harness(LocalChainRunner { intent() }, CloudRunner { TextReply("unused") }, cloudText = held).use { h ->
-            assertEquals(TextSubmission.ACCEPTED, h.coordinator.submitText("one", "a"))
-            assertEquals(TextSubmission.ACCEPTED, h.coordinator.submitText("two", "b"))
-            assertEquals(TextSubmission.BUSY, h.coordinator.submitText("three", "c"))
+            assertEquals(TextSubmission.ACCEPTED, h.coordinator.reserveText("one", "a"))
+            assertEquals(TextSubmission.ACCEPTED, h.coordinator.reserveText("two", "b"))
+            assertEquals(TextSubmission.BUSY, h.coordinator.reserveText("three", "c"))
         }
         harness(LocalChainRunner { intent() }, CloudRunner { TextReply("unused") }).use { h ->
-            assertEquals(TextSubmission.NO_ROUTE, h.coordinator.submitText("one", "a"))
+            assertEquals(TextSubmission.NO_ROUTE, h.coordinator.reserveText("one", "a"))
         }
     }
 
+    @Test
+    fun `rejected text releases its slot immediately and keeps the request ID reserved for deduplication`() {
+        val calls = AtomicInteger()
+        harness(LocalChainRunner { intent() }, CloudRunner { TextReply("unused") },
+            cloudText = CloudTextNluEngine { _, _ -> calls.incrementAndGet(); TextReply("answered") }).use { h ->
+            val c = h.coordinator
+            assertEquals(TextSubmission.ACCEPTED, c.reserveText("held", "a"))
+            assertEquals(TextSubmission.ACCEPTED, c.reserveText("rejected", "b"))
+            assertTrue(c.cancelText("rejected"))
+            assertFalse(c.cancelText("rejected"))
+            assertFalse(c.commitText("rejected"))
+            assertEquals(TextSubmission.DUPLICATE_REQUEST, c.reserveText("rejected", "b"))
+            assertEquals(TextSubmission.ACCEPTED, c.reserveText("replacement", "c"))
+            assertEquals(TextSubmission.BUSY, c.reserveText("overflow", "d"))
+            assertEquals(0, calls.get())
+        }
+    }
+
+    @Test
+    fun `close before commit retires all text reservations without invoking cloud`() {
+        val calls = AtomicInteger()
+        val h = harness(LocalChainRunner { intent() }, CloudRunner { TextReply("unused") },
+            cloudText = CloudTextNluEngine { _, _ -> calls.incrementAndGet(); TextReply("answered") })
+        val c = h.coordinator
+        assertEquals(TextSubmission.ACCEPTED, c.reserveText("old", "a"))
+        h.close()
+        assertFalse(c.commitText("old"))
+        assertFalse(c.cancelText("old"))
+        assertEquals(TextSubmission.NO_ROUTE, c.reserveText("new", "b"))
+        assertEquals(0, calls.get())
+    }
+
+    @Test
+    fun `cancel cannot steal a request while commit publishes input acceptance`() = runBlocking {
+        val entered = java.util.concurrent.CountDownLatch(1)
+        val resume = java.util.concurrent.CountDownLatch(1)
+        val result = CompletableDeferred<EngineResult>()
+        val c = CandidateCoordinator(cfg(), OnDeviceRaceArbiter(sink = DecisionSink {}),
+            LocalChainRunner { error("audio") }, CloudRunner { error("audio") },
+            resultListener = ResultListener { _, value -> result.complete(value) },
+            cloudText = CloudTextNluEngine { _, _ -> TextReply("answered") },
+            onTextInputFinalized = {
+                entered.countDown()
+                check(resume.await(3, java.util.concurrent.TimeUnit.SECONDS))
+            })
+        try {
+            assertEquals(TextSubmission.ACCEPTED, c.reserveText("one", "a"))
+            val commit = java.util.concurrent.CompletableFuture.supplyAsync { c.commitText("one") }
+            assertTrue(entered.await(2, java.util.concurrent.TimeUnit.SECONDS))
+            assertFalse(c.cancelText("one"))
+            resume.countDown()
+            assertTrue(commit.get(2, java.util.concurrent.TimeUnit.SECONDS))
+            assertTrue(withTimeout(2_000) { result.await() } is EngineResult.Cloud)
+        } finally {
+            resume.countDown()
+            c.close()
+        }
+    }
+    @Test
+    fun `throwing input acceptance frees capacity and discards captions before arbitration`() {
+        val calls = AtomicInteger()
+        val captions = mutableListOf<String>()
+        val c = CandidateCoordinator(
+            cfg(), OnDeviceRaceArbiter(sink = DecisionSink {}),
+            LocalChainRunner { error("audio") }, CloudRunner { error("audio") },
+            cloudText = CloudTextNluEngine { _, _ ->
+                calls.incrementAndGet()
+                TextReply("answered")
+            },
+            onTextInputFinalized = { error("acceptance failed") },
+            onReplyCaption = { _, text -> captions.add(text) },
+        )
+        try {
+            assertEquals(TextSubmission.ACCEPTED, c.reserveText("held", "a"))
+            assertEquals(TextSubmission.ACCEPTED, c.reserveText("failed", "b"))
+            org.junit.jupiter.api.assertThrows<IllegalStateException> { c.commitText("failed") }
+            c.captions.accept("failed", "late", true)
+            c.releaseReplyText("failed")
+            assertTrue(captions.isEmpty())
+            assertFalse(c.cancelText("failed"))
+            assertEquals(TextSubmission.DUPLICATE_REQUEST, c.reserveText("failed", "retry"))
+            assertEquals(TextSubmission.ACCEPTED, c.reserveText("replacement", "c"))
+            assertEquals(0, calls.get())
+        } finally {
+            c.close()
+        }
+    }
     private suspend fun Harness.awaitResult(timeoutMs: Long = 1_000): EngineResult? {
         withTimeoutOrNull(timeoutMs) {
             while (results.isEmpty()) delay(5)

@@ -10,6 +10,7 @@ import com.autovoice.voiceengine.api.MONO_INPUT_ZONE
 import com.autovoice.voiceengine.api.RecognitionSource
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.CoroutineStart
+import kotlinx.coroutines.Job
 import kotlinx.coroutines.launch
 import java.util.UUID
 
@@ -41,54 +42,69 @@ class RecognitionInput(
     private var awaitingVadStart = true
 
     /** Input permit is invalidated by stopRecognition; completed NLU output is intentionally not gated here. */
+    private val captureLock = Any()
     @Volatile private var activeCapture: Capture? = null
     @Volatile private var capturePermit: RecognitionGate.InputPermit? = null
-    @Volatile private var streamingTurnId: String = ""
+    private val streamingTurns = mutableMapOf<RecognitionGate.InputPermit, CandidateCoordinator.CaptureRequest>()
     /** Realtime feed has its own admission epoch; reopening recognition cannot revive an old chat. */
     private val realtimeInputLock = Any()
     private var realtimeRecordId = ""
     private var realtimePermit: RecognitionGate.InputPermit? = null
+    private var realtimeStart: Job? = null
 
     fun close() {
         synchronized(realtimeInputLock) {
             recognitionGate.stopRecognition()
-            realtimePermit = null
-            realtimeChat?.finishRealtimeChat()
+            finishRealtimeChat()
         }
-        capturePermit = null
+        synchronized(captureLock) {
+            capturePermit = null
+            streamingTurns.clear()
+        }
     }
 
-    fun closeStoppedInputs(doa: Int) {
+    fun closeStoppedInputs(permit: RecognitionGate.InputPermit) {
         synchronized(realtimeInputLock) {
-            if (realtimePermit != null && !recognitionGate.accepts(realtimePermit)) {
-                realtimePermit = null
-                realtimeChat?.finishRealtimeChat()
+            if (realtimePermit === permit) {
+                finishRealtimeChat()
             }
         }
-        if (doa == 0 || capturePermit?.doa == doa) {
-            capturePermit = null
-            streamingCloud?.stopUnfinalizedStreamingTurn(streamingTurnId)
+        val (captureId, stream) = synchronized(captureLock) {
+            val captureId = if (capturePermit === permit) {
+                capturePermit = null
+                activeCapture?.recordId
+            } else null
+            captureId to streamingTurns.remove(permit)
         }
+        if (captureId != null) candidates.cancelCapture(captureId)
+        if (stream != null && !stream.cloudSubmitted) streamingCloud?.cancelStreamingTurn(stream.id)
     }
 
     fun onListeningStart(interruptPlayback: Boolean = true, doa: Int = MONO_INPUT_ZONE) {
         val capture = Capture(UUID.randomUUID().toString(), doa)
         val captureId = capture.recordId
-        activeCapture = capture
-        currentUtteranceId = captureId
-        // A callback may stop and reopen recognition before capture registration finishes.
-        val originalPermit = recognitionGate.admitInput(doa)
-        capturePermit = originalPermit
-        streamingTurnId = ""
-        turnSegmentCount = 0
-        turnSegmentsTotalMs = 0L
-        awaitingVadStart = true
+        val (originalPermit, supersededStream) = synchronized(captureLock) {
+            activeCapture = capture
+            currentUtteranceId = captureId
+            turnSegmentCount = 0
+            turnSegmentsTotalMs = 0L
+            awaitingVadStart = true
+            val permit = recognitionGate.admitInput(doa)
+            capturePermit = permit
+            permit to permit?.let(streamingTurns::remove)
+        }
+        if (supersededStream != null) {
+            candidates.cancelCapture(supersededStream.id)
+            if (!supersededStream.cloudSubmitted) streamingCloud?.cancelStreamingTurn(supersededStream.id)
+        }
         events().onCapture(CaptureEvent.Started(capture, interruptPlayback))
         if (currentUtteranceId != captureId) return
         onStarted(captureId)
-        if (currentUtteranceId != captureId || capturePermit !== originalPermit) return
-        candidates.onCloudAvailable()
-        candidates.beginCapture(captureId, doa) { recognitionGate.accepts(originalPermit) }
+        synchronized(captureLock) {
+            if (currentUtteranceId != captureId || capturePermit !== originalPermit) return
+            candidates.onCloudAvailable()
+            candidates.beginCapture(captureId, doa) { recognitionGate.accepts(originalPermit) }
+        }
     }
 
     fun onVadStart() {
@@ -98,9 +114,12 @@ class RecognitionInput(
         val capture = activeCapture ?: return
         events().onCapture(CaptureEvent.Opened(capture))
         onVad(true)
-        if (currentUtteranceId != capture.recordId || !recognitionGate.accepts(capturePermit)) return
-        streamingTurnId = capture.recordId
-        streamingCloud?.beginStreamingTurn(capture.recordId, capture.doa)
+        synchronized(captureLock) {
+            val permit = capturePermit ?: return
+            if (currentUtteranceId != capture.recordId || !recognitionGate.accepts(permit)) return
+            streamingTurns[permit] = candidates.streamingCapture(capture.recordId) ?: return
+            streamingCloud?.beginStreamingTurn(capture.recordId, capture.doa)
+        }
     }
 
     fun onVadEnd() {
@@ -110,34 +129,46 @@ class RecognitionInput(
     }
 
     fun appendStreamingCloudAudio(pcm: ByteArray) {
-        if (pcm.isNotEmpty() && recognitionGate.accepts(capturePermit)) streamingCloud?.appendStreamingAudio(pcm)
+        synchronized(captureLock) {
+            val permit = capturePermit ?: return
+            if (pcm.isNotEmpty() && streamingTurns[permit]?.id == currentUtteranceId && recognitionGate.accepts(permit)) {
+                streamingCloud?.appendStreamingAudio(pcm)
+            }
+        }
     }
 
     fun finishStreamingCloudAudio() {
-        if (recognitionGate.accepts(capturePermit)) streamingCloud?.finishStreamingTurn(currentUtteranceId)
-        else streamingCloud?.cancelStreamingTurn(currentUtteranceId)
+        synchronized(captureLock) {
+            if (recognitionGate.accepts(capturePermit)) streamingCloud?.finishStreamingTurn(currentUtteranceId)
+        }
     }
 
     fun cancelStreamingCloudAudio() {
-        streamingCloud?.cancelStreamingTurn(streamingTurnId)
-        streamingTurnId = ""
+        val id = synchronized(captureLock) {
+            val permit = capturePermit ?: return
+            if (streamingTurns[permit]?.id != currentUtteranceId) return
+            streamingTurns.remove(permit)?.id
+        }
+        if (id != null) streamingCloud?.cancelStreamingTurn(id)
     }
 
     fun onCloudSegment(segment: ByteArray) {
-        if (!recognitionGate.accepts(capturePermit)) return
-        if (candidates.appendCloudSegment(currentUtteranceId, segment)) {
-            turnSegmentCount += 1
-            turnSegmentsTotalMs += durationMs(segment.size)
+        synchronized(captureLock) {
+            if (!recognitionGate.accepts(capturePermit)) return
+            if (candidates.appendCloudSegment(currentUtteranceId, segment)) {
+                turnSegmentCount += 1
+                turnSegmentsTotalMs += durationMs(segment.size)
+            }
         }
     }
 
     fun onTurnSegment(segment: ByteArray) {
-        if (!recognitionGate.accepts(capturePermit)) {
-            candidates.cancelCapture(currentUtteranceId)
-            return
-        }
         val capture = activeCapture ?: return
         val captureId = capture.recordId
+        if (!recognitionGate.accepts(capturePermit)) {
+            candidates.cancelCapture(captureId)
+            return
+        }
         if (currentUtteranceId != captureId) return
         events().onCapture(CaptureEvent.Opened(capture))
         onAudio(captureId, segment, turnSegmentCount + 1, turnSegmentsTotalMs + durationMs(segment.size))
@@ -145,20 +176,16 @@ class RecognitionInput(
     }
 
     fun startRealtimeChat(doa: Int = MONO_INPUT_ZONE) {
-        val permit = synchronized(realtimeInputLock) {
-            recognitionGate.admitInput(doa)?.also {
-                realtimePermit = it
-                realtimeRecordId = UUID.randomUUID().toString()
+        synchronized(realtimeInputLock) {
+            val permit = recognitionGate.admitInput(doa) ?: return
+            if (realtimePermit != null && realtimePermit !== permit) finishRealtimeChat()
+            realtimePermit = permit
+            realtimeRecordId = UUID.randomUUID().toString()
+            // Install the chat before a concurrent stop can supersede its connection attempt.
+            realtimeStart = scope.launch(start = CoroutineStart.UNDISPATCHED) {
+                runCatching { realtimeChat?.startRealtimeChat() }
+                    .onFailure { if (it !is kotlinx.coroutines.CancellationException) onFailure("start realtime chat failed", it) }
             }
-        } ?: return
-        // Begin synchronously through the first suspension so finish/stop cannot be overtaken
-        // by a start coroutine that was merely queued on another dispatcher.
-        scope.launch(start = CoroutineStart.UNDISPATCHED) {
-            if (!synchronized(realtimeInputLock) {
-                    realtimePermit === permit && recognitionGate.accepts(permit)
-                }) return@launch
-            runCatching { realtimeChat?.startRealtimeChat() }
-                .onFailure { onFailure("start realtime chat failed", it) }
         }
     }
 
@@ -174,6 +201,8 @@ class RecognitionInput(
     fun finishRealtimeChat() {
         synchronized(realtimeInputLock) {
             realtimePermit = null
+            realtimeStart?.cancel()
+            realtimeStart = null
             realtimeChat?.finishRealtimeChat()
         }
     }
@@ -181,10 +210,16 @@ class RecognitionInput(
     private fun durationMs(bytes: Int): Long = bytes * 1000L / 32_000
 
     fun onListeningStop() {
-        val id = currentUtteranceId
-        capturePermit = null
-        activeCapture?.let { events().onCapture(CaptureEvent.Cancelled(it)) }
-        if (candidates.cancelCapture(id)) onRejected(id)
+        val (capture, stream) = synchronized(captureLock) {
+            val capture = activeCapture ?: return
+            val stream = capturePermit?.let(streamingTurns::remove)
+            capturePermit = null
+            capture to stream
+        }
+        events().onCapture(CaptureEvent.Cancelled(capture))
+        val cancelled = candidates.cancelCapture(capture.recordId)
+        if (stream != null && !stream.cloudSubmitted) streamingCloud?.cancelStreamingTurn(stream.id)
+        if (cancelled) onRejected(capture.recordId)
     }
 
     /** ASR recognition updates are independent of semantic arbitration. */

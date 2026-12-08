@@ -51,7 +51,8 @@ class OfflineSemanticDeviceTest {
         val owner = GatewayConnectionOwner(cfg.cloud, scope)
         val telemetry = TelemetryClient(source = "device-test", okHttp = OkHttpClient(), baseUrl = "",
             deviceId = null, scope = scope, enabled = false)
-        val engine = VoiceEngineFactory.create(target, EnginePlatformPorts(owner, telemetry, reporting))
+        val voice = VoiceEngineFactory.createBindings(target, EnginePlatformPorts(owner, telemetry, reporting))
+        val engine = voice.engine
         val state = MutableStateFlow<EngineInitSnapshot?>(null)
         val recognition = CopyOnWriteArrayList<EngineEvent<RecognitionEvent>>()
         val semantics = CopyOnWriteArrayList<EngineEvent<SemanticEvent>>()
@@ -89,13 +90,13 @@ class OfflineSemanticDeviceTest {
             val generation = requireNotNull(ready).generation
             assertEquals(EngineCommandResult.Accepted, engine.startRecognition(MONO_INPUT_ZONE))
             assertEquals(EngineCommandResult.Accepted, engine.startRecording())
-            engine.startManualInput(MONO_INPUT_ZONE)
-            val opened = withTimeoutOrNull(5_000) { engine.captureState.first { it.recording } }
+            voice.app.startManualInput(MONO_INPUT_ZONE)
+            val opened = withTimeoutOrNull(5_000) { voice.app.captureState.first { it.recording } }
             assertNotNull("Manual capture did not start. ${diagnostic()}", opened)
             // Source contains 250 ms of silence, one 1.119 s utterance and 2 s of silence.
             // Release inside the trailing silence, before TestAudioSource loops.
             delay(2_100)
-            engine.finishManualInput()
+            voice.app.finishManualInput()
             assertEquals(EngineCommandResult.Accepted, engine.stopRecognition(MONO_INPUT_ZONE))
             assertEquals(EngineCommandResult.Accepted, engine.stopRecording())
             val outcome = withTimeoutOrNull(65_000) { terminal.await() }

@@ -8,6 +8,7 @@ import com.autovoice.voicecore.health.ChannelComponentReporting
 import com.autovoice.voicecore.health.ComponentStatusRegistry
 import com.autovoice.voicecore.health.Lifecycle
 import com.autovoice.voiceengine.api.EngineCommandResult
+import com.autovoice.voiceengine.api.MONO_INPUT_ZONE
 import kotlinx.coroutines.runBlocking
 import okhttp3.OkHttpClient
 import org.junit.jupiter.api.Assertions.*
@@ -34,7 +35,7 @@ class OfflineFallbackTest {
             assertTrue(snapshot.availability.localReady)
             assertFalse(snapshot.availability.cloudReady)
             assertTrue(engine.isReady())
-            assertEquals(EngineCommandResult.Accepted, engine.startRecognition())
+            assertEquals(EngineCommandResult.Accepted, engine.startRecognition(MONO_INPUT_ZONE))
         } finally {
             engine.release()
             telemetry.close()

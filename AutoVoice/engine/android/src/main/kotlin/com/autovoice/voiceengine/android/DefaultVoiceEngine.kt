@@ -6,19 +6,21 @@ import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import java.util.concurrent.atomic.AtomicLong
 
-internal interface EngineRuntime : EngineSessionControl, CaptureControl, AutoCloseable {
-    suspend fun shutdown() = close()
-    val availability: EngineAvailability
-    fun startRecording(): EngineCommandResult
-    fun stopRecording(): EngineCommandResult
-    fun setWeakNetwork(enabled: Boolean)
-    fun onForeground()
-    fun isCurrentRealtimeOutput(generation: Long): Boolean
-}
+/** Resources owned by one initialization generation. */
+internal class EngineRuntime(
+    val capture: EngineCapture,
+    val dialogue: EngineDialogueControl,
+    val text: EngineTextControl,
+    val availability: () -> EngineAvailability,
+    val setWeakNetwork: (Boolean) -> Unit,
+    val warmUp: () -> Unit,
+    val isCurrentRealtimeOutput: (Long) -> Boolean,
+    val shutdown: suspend () -> Unit,
+)
 
 internal class DefaultVoiceEngine(
     private val open: suspend (EngineConfig, EngineEvents, (EngineAvailability) -> Unit) -> EngineRuntime,
-) : VoiceEngine {
+) : VoiceEngine, EngineDialogueControl, EngineTextControl, EngineAppControl {
     private val scope = CoroutineScope(SupervisorJob() + Dispatchers.IO)
     private val events = EngineEventDispatcher(nextGeneration.incrementAndGet(), ::stopFailedRuntime)
     private val lock = Any()
@@ -50,9 +52,9 @@ internal class DefaultVoiceEngine(
             val opened = open(config, events) { availability -> events.availability(availability) }
             val publish = synchronized(lock) { runtime = opened; closing == null }
             if (publish) {
-                capture.value = opened.captureState.value
-                captureObservation = scope.launch { opened.captureState.collect { capture.value = it } }
-                events.initialized { opened.availability }
+                capture.value = opened.capture.captureState.value
+                captureObservation = scope.launch { opened.capture.captureState.collect { capture.value = it } }
+                events.initialized(opened.availability)
             }
             events.snapshot
         } catch (cancelled: CancellationException) {
@@ -72,7 +74,8 @@ internal class DefaultVoiceEngine(
                     events.state(EngineInitSnapshot(events.generation, EngineLifecycle.RELEASING))
                     drained.await()
                     captureObservation?.cancelAndJoin()
-                    synchronized(lock) { runtime.also { runtime = null } }?.shutdown()
+                    val current = synchronized(lock) { runtime.also { runtime = null } }
+                    if (current != null) current.shutdown()
                 } finally {
                     capture.value = CaptureState()
                     events.state(EngineInitSnapshot(events.generation, EngineLifecycle.RELEASED))
@@ -86,7 +89,7 @@ internal class DefaultVoiceEngine(
     private fun stopFailedRuntime() {
         scope.launch {
             useRuntime(Unit, allowFailed = true) {
-                try { it.stopRecognition(0) } finally { it.stopRecording() }
+                try { it.dialogue.stopRecognition(ALL_INPUT_ZONES) } finally { stopCapture(it.capture) }
                 Unit
             }
         }
@@ -109,34 +112,66 @@ internal class DefaultVoiceEngine(
         useRuntime<EngineCommandResult>(EngineCommandResult.Rejected(
             if (synchronized(lock) { closing != null }) "released" else "not_initialized"), allowFailed, action)
     override fun isReady() = synchronized(lock) { closing == null && events.snapshot.ready }
-    override val recognitionEnabled get() = useRuntime(false) { it.recognitionEnabled }
-    override fun startRecording() = command { it.startRecording() }
-    override fun stopRecording() = command(allowFailed = true) { it.stopRecording() }
-    override fun startRecognition(doa: Int) = command {
+    override fun startRecording() = command { runtime ->
+        val capture = runtime.capture
+        synchronized(capture) {
+            when {
+                !capture.hasPermission -> {
+                    capture.permissionChanged(false)
+                    events.availability(runtime.availability())
+                    EngineCommandResult.Rejected("microphone_permission_denied")
+                }
+                capture.recordingEnabled && capture.captureReady -> EngineCommandResult.AlreadyInState
+                capture.startRecording() -> EngineCommandResult.Accepted
+                else -> EngineCommandResult.Rejected("capture_unavailable")
+            }
+        }
+    }
+
+    private fun stopCapture(capture: EngineCapture) = synchronized(capture) {
+        if (!capture.recordingEnabled) EngineCommandResult.AlreadyInState else {
+            capture.stopRecording()
+            EngineCommandResult.Accepted
+        }
+    }
+
+    override fun stopRecording() = command(allowFailed = true) { stopCapture(it.capture) }
+
+    private fun enableRecognition(doa: Int, enable: (EngineDialogueControl, Int) -> EngineCommandResult) = command {
         val available = events.snapshot.availability
         when {
             doa != MONO_INPUT_ZONE -> EngineCommandResult.Rejected("unsupported_zone")
             !available.localReady && !available.cloudReady -> EngineCommandResult.Rejected("recognition_unavailable")
-            else -> it.startRecognition(doa)
+            else -> enable(it.dialogue, doa)
         }
     }
+    override fun startRecognition(doa: Int) = enableRecognition(doa, EngineDialogueControl::startRecognition)
+    override fun restartRecognitionForWake(doa: Int) = enableRecognition(doa, EngineDialogueControl::restartRecognitionForWake)
     override fun stopRecognition(doa: Int) = command(allowFailed = true) {
-        if (doa == 0 || doa == MONO_INPUT_ZONE) it.stopRecognition(doa) else EngineCommandResult.Rejected("unsupported_zone")
+        if (doa == ALL_INPUT_ZONES || doa == MONO_INPUT_ZONE) it.dialogue.stopRecognition(doa)
+        else EngineCommandResult.Rejected("unsupported_zone")
     }
-    override fun submitText(requestId: String, text: String) = useRuntime(TextSubmission.NO_ROUTE) { it.submitText(requestId, text) }
-    override fun finalizeTextInput(requestId: String) = useRuntime(false) { it.finalizeTextInput(requestId) }
-    override fun confirmTurn(recordId: String) = useRuntime(Unit) { it.confirmTurn(recordId) }
-    override fun releaseReplyText(recordId: String) = useRuntime(Unit) { it.releaseReplyText(recordId) }
-    override fun onForeground() = useRuntime(Unit) { it.onForeground() }
+    override fun reserveText(requestId: String, text: String) =
+        useRuntime(TextSubmission.NO_ROUTE) { it.text.reserveText(requestId, text) }
+    override fun commitText(requestId: String) = useRuntime(false) { it.text.commitText(requestId) }
+    override fun cancelText(requestId: String) = useRuntime(false) { it.text.cancelText(requestId) }
+    override fun confirmTurn(recordId: String) = useRuntime(Unit) { it.dialogue.confirmTurn(recordId) }
+    override fun releaseReplyText(recordId: String) = useRuntime(Unit) { it.dialogue.releaseReplyText(recordId) }
+    override fun onForeground() = useRuntime(Unit) { it.warmUp() }
     override fun setWeakNetwork(enabled: Boolean) = useRuntime(Unit) { it.setWeakNetwork(enabled) }
     override fun isCurrentRealtimeOutput(generation: Long) = useRuntime(false) { it.isCurrentRealtimeOutput(generation) }
-    override fun startManualInput(doa: Int) = useRuntime(Unit) { it.startManualInput(doa) }
-    override fun finishManualInput() = useRuntime(Unit) { it.finishManualInput() }
-    override fun cancelManualInput() = useRuntime(Unit) { it.cancelManualInput() }
-    override fun setRoute(route: MicrophoneRoute) = useRuntime(Unit) { it.setRoute(route) }
-    override fun setRealtimeInput(enabled: Boolean, doa: Int) = useRuntime(false) { it.setRealtimeInput(enabled, doa) }
-    override fun setPlaybackSpeaking(speaking: Boolean) = useRuntime(Unit) { it.setPlaybackSpeaking(speaking) }
-    override fun permissionChanged(granted: Boolean) = useRuntime(Unit) { it.permissionChanged(granted) }
+    override fun startManualInput(doa: Int) = useRuntime(Unit) { it.capture.startManualInput(doa) }
+    override fun finishManualInput() = useRuntime(Unit) { it.capture.finishManualInput() }
+    override fun cancelManualInput() = useRuntime(Unit) { it.capture.cancelManualInput() }
+    override fun setRoute(route: MicrophoneRoute) = useRuntime(Unit) { it.capture.setRoute(route) }
+    override fun setRealtimeInput(enabled: Boolean, doa: Int) = useRuntime(false) { it.capture.setRealtimeInput(enabled, doa) }
+    override fun setPlaybackSpeaking(speaking: Boolean) = useRuntime(Unit) { it.capture.setPlaybackSpeaking(speaking) }
+    override fun permissionChanged(granted: Boolean) = useRuntime(Unit) { runtime ->
+        synchronized(runtime.capture) {
+            runtime.capture.permissionChanged(granted)
+            events.availability(runtime.availability())
+        }
+    }
     override fun registerInitializationListener(listener: InitializationListener) = events.listen(listener)
     override fun registerRecognitionListener(listener: RecognitionListener) = events.listen(listener)
     override fun registerSemanticListener(listener: SemanticListener) = events.listen(listener)

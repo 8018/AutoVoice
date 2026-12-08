@@ -171,7 +171,7 @@ class MainViewModel internal constructor(
                 true
             }.getOrDefault(false)
         },
-        applyChatMode = { enabled -> session?.engine?.setRealtimeInput(enabled) == true },
+        applyChatMode = { enabled -> session?.capture?.setRealtimeInput(enabled) == true },
     )
 
     fun dismissNavigationCandidates(displayed: NavigationSnapshot) =
@@ -203,13 +203,13 @@ class MainViewModel internal constructor(
             capture.frontendUnavailable, capture.openMicDeviceValidated)
 
     /** The button opens or finalizes an input turn. The foreground lifecycle owns the physical microphone. */
-    fun startRecording() {
+    fun startManualInput() {
         if (!_uiState.value.engineReady) return
         vehicleContext.refresh()
-        session?.engine?.startManualInput()
+        session?.capture?.startManualInput()
     }
 
-    fun stopRecording() { session?.engine?.finishManualInput() }
+    fun finishManualInput() { session?.capture?.finishManualInput() }
 
     fun submitText(text: String): Boolean {
         val current = session ?: return false
@@ -232,20 +232,20 @@ class MainViewModel internal constructor(
     fun onForeground() {
         foreground = true
         vehicleContext.refresh()
-        session?.engine?.let { engine ->
-            engine.onForeground()
+        session?.let { current ->
+            current.capture.onForeground()
             val granted = getApplication<Application>().checkSelfPermission(Manifest.permission.RECORD_AUDIO) ==
                 PackageManager.PERMISSION_GRANTED
-            engine.permissionChanged(granted)
-            engine.startRecording()
+            current.capture.permissionChanged(granted)
+            current.engine.startRecording()
         }
     }
 
     fun onAudioPermissionGranted() {
         vehicleContext.refresh()
-        session?.engine?.let { engine ->
-            engine.permissionChanged(true)
-            if (foreground) engine.startRecording()
+        session?.let { current ->
+            current.capture.permissionChanged(true)
+            if (foreground) current.engine.startRecording()
         }
     }
 
@@ -255,20 +255,20 @@ class MainViewModel internal constructor(
         dialogueManager.onBackground()
         session?.let { current ->
             // Leaving the app abandons an unfinished manual turn. Explicit physical stop finalizes it.
-            current.engine.cancelManualInput()
+            current.capture.cancelManualInput()
             current.resetDialogue()
             current.engine.stopRecording()
         }
     }
 
-    fun onPermissionDenied() { session?.engine?.permissionChanged(false) }
+    fun onPermissionDenied() { session?.capture?.permissionChanged(false) }
     fun clearPermissionHint() = onAudioPermissionGranted()
 
     private fun handleDialogueState(snapshot: DialogueSnapshot) {
         dialogueManager.onInteractionChanged(snapshot.interactionId)
         val state = dialogueToUiPhase(snapshot.state)
         _uiState.update { it.copy(sessionState = state) }
-        session?.engine?.setRoute(snapshot.microphoneRoute())
+        session?.capture?.setRoute(snapshot.microphoneRoute())
     }
 
     private fun dialogueToUiPhase(state: DialogueState): VoiceUiPhase = when (state) {
@@ -299,7 +299,7 @@ class MainViewModel internal constructor(
                 if (requestedMode != mode || cleared) return@withLock
                 if (session != null && _uiState.value.mode == mode && _uiState.value.assemblyReady) return@withLock
                 if (dialogueManager.isChatMode) setChatMode(false)
-                session?.engine?.cancelManualInput()
+                session?.capture?.cancelManualInput()
                 ++generation
                 closeSession()
                 dialogueManager.onModeChanged()
@@ -367,8 +367,8 @@ class MainViewModel internal constructor(
                         }
                     }
                     observations = viewModelScope.launch {
-                        launch { next.playbackSpeaking.collect(next.engine::setPlaybackSpeaking) }
-                        next.engine.captureState.collect { state ->
+                        launch { next.playbackSpeaking.collect(next.capture::setPlaybackSpeaking) }
+                        next.capture.captureState.collect { state ->
                             if (current()) {
                                 capture = state
                                 _uiState.update { it.copy(recording = state.recording, wakeListening = state.wakeListening,
@@ -379,7 +379,7 @@ class MainViewModel internal constructor(
                             }
                         }
                     }
-                    next.engine.setWeakNetwork(_uiState.value.weakNetwork)
+                    next.capture.setWeakNetwork(_uiState.value.weakNetwork)
                     handleDialogueState(next.snapshot.value)
                     if (foreground) onForeground()
                     persistMode(mode)
@@ -398,7 +398,7 @@ class MainViewModel internal constructor(
 
     fun setWeakNetwork(enabled: Boolean) {
         _uiState.update { it.copy(weakNetwork = enabled) }
-        session?.engine?.setWeakNetwork(enabled)
+        session?.capture?.setWeakNetwork(enabled)
     }
 
     // ------------------------------------------------------------------ Task 20 接线点

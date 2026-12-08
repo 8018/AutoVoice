@@ -13,6 +13,7 @@ import com.autovoice.tts.RealtimePlaybackToken
 import com.autovoice.voicecore.DemoConfig
 import com.autovoice.voicecore.StreamingAudioReply
 import com.autovoice.voiceengine.arbiter.SemanticArbitration
+import com.autovoice.voiceengine.RecognitionGate
 import com.autovoice.voiceengine.api.MONO_INPUT_ZONE
 import com.autovoice.voiceengine.api.RecognitionSource
 import com.autovoice.voicebusiness.dialog.DialogueSnapshot
@@ -39,13 +40,13 @@ internal class SpeechIntegrationFixture(
     onLocalRecognized: (String?) -> Unit = {},
     streamingCloud: StreamingCloudRunner? = null,
 ) {
+    private val recognitionGate = RecognitionGate()
     private val pipeline = SpeechPipeline(cfg, arbiter, telemetry, networkAvailable, local, cloud, scope,
-        { voiceBusiness }, debugBuild = debugBuild, onCloudWon = onCloudWon, streamingCloud = streamingCloud)
+        { voiceBusiness }, recognitionGate = recognitionGate, debugBuild = debugBuild, onCloudWon = onCloudWon, streamingCloud = streamingCloud)
     var weakNetwork: Boolean
         get() = pipeline.weakNetwork
         set(value) { pipeline.weakNetwork = value }
     val currentUtteranceId get() = pipeline.currentUtteranceId
-    val candidates get() = pipeline.candidates
     val onTtsPlayEvent = tts::acceptPlaybackEvent
     private lateinit var voiceBusiness: VoiceBusinessService
     val conversation get() = voiceBusiness.conversation
@@ -55,7 +56,8 @@ internal class SpeechIntegrationFixture(
             business = business,
             scope = scope,
             dialogueIdleTimeoutMs = dialogueIdleTimeoutMs,
-            engine = candidates,
+            engine = pipeline,
+            textRequests = pipeline,
             onExecution = { turnId, intent, result ->
                 telemetry.recordFor(
                     turnId,
@@ -106,8 +108,10 @@ internal class SpeechIntegrationFixture(
     fun onWake(keyword: String = "", doa: Int = MONO_INPUT_ZONE) = pipeline.onWake(keyword, doa)
     fun submitText(text: String) = voiceBusiness.submitText(text)
     fun onReplyCaption(turnId: String, text: String) = pipeline.onReplyCaption(turnId, text)
-    fun stopRecognition(doa: Int = 0) = candidates.stopRecognition(doa)
-    val recognitionEnabled get() = candidates.recognitionEnabled
+    fun startRecognition(doa: Int) = pipeline.startRecognition(doa)
+    fun stopRecognition(doa: Int) = pipeline.stopRecognition(doa)
+    val recognitionEnabled get() = recognitionGate.recognitionEnabled
+    fun onCloudUnavailable() = pipeline.onCloudUnavailable()
     fun dismissFollowUp(interactionId: String, originTurnId: String) =
         voiceBusiness.dismissFollowUp(interactionId, originTurnId)
 

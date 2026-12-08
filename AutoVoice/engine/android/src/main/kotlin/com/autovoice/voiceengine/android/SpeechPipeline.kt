@@ -31,12 +31,12 @@ internal class SpeechPipeline(
     onTurnConfirmed: (String) -> Unit = {},
     onCloudWon: (String) -> Unit = {},
     streamingCloud: StreamingCloudRunner? = cloud as? StreamingCloudRunner,
-) : AutoCloseable {
+) : EngineDialogueControl, EngineTextControl, AutoCloseable {
     private val engineEvents: EngineEvents get() = events()
     private val realtimeChat = cloud as? RealtimeChatRunner
     @Volatile var weakNetwork = false
     val currentUtteranceId: String get() = input.currentUtteranceId
-    val candidates: CandidateCoordinator
+    private val candidates: CandidateCoordinator
     private val input: RecognitionInput
 
     init {
@@ -122,17 +122,24 @@ internal class SpeechPipeline(
         telemetry.record(TelemetryStages.VAD_END, "info", mapOf("source" to "explicit_text", "synthetic" to true))
     }
 
-    /** Business controls new-input admission independently of capture and completed NLU work. */
-    fun stopRecognition(doa: Int = 0) = candidates.stopRecognition(doa)
+    override fun startRecognition(doa: Int) = candidates.startRecognition(doa)
+    override fun restartRecognitionForWake(doa: Int) = candidates.restartRecognitionForWake(doa)
+    override fun stopRecognition(doa: Int) = candidates.stopRecognition(doa)
+    override fun confirmTurn(recordId: String) = candidates.confirmTurn(recordId)
+    override fun releaseReplyText(recordId: String) = candidates.releaseReplyText(recordId)
+    override fun reserveText(requestId: String, text: String) = candidates.reserveText(requestId, text)
+    override fun commitText(requestId: String) = candidates.commitText(requestId)
+    override fun cancelText(requestId: String) = candidates.cancelText(requestId)
 
-    private fun closeStoppedInputs(doa: Int) = input.closeStoppedInputs(doa)
-
-    val recognitionEnabled: Boolean get() = candidates.recognitionEnabled
+    private fun closeStoppedInputs(permit: RecognitionGate.InputPermit) = input.closeStoppedInputs(permit)
+    fun localAdmission(requestId: String) = candidates.localAdmission(requestId)
+    fun acceptReplyText(id: String, text: String, final: Boolean) = candidates.captions.accept(id, text, final)
+    fun resetReplyText(id: String) = candidates.captions.resetText(id)
+    fun onCloudUnavailable() = candidates.onCloudUnavailable()
 
     fun onListeningStart(interruptPlayback: Boolean = true, doa: Int = MONO_INPUT_ZONE) =
         input.onListeningStart(interruptPlayback, doa)
 
-    fun setCloudPending(v: Boolean) = setCloudPending(currentUtteranceId, v)
     fun setCloudPending(turnId: String, v: Boolean) = engineEvents.setCloudPending(turnId, v)
     fun onVadStart() = input.onVadStart()
     fun onVadEnd() = input.onVadEnd()

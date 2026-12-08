@@ -133,9 +133,15 @@ class VoiceEngineAdmissionBindingTest {
             assertEquals(CapabilityAvailability.AVAILABLE,caps.features["local"])
             assertEquals(CapabilityAvailability.AVAILABLE,caps.features["follow_up"])
             assertEquals(CapabilityAvailability.UNAVAILABLE,caps.features["barge_in"])
-            engine.startRecognition();pipeline.onListeningStart();pipeline.onTurnSegment(ByteArray(1024))
+            assertEquals(EngineCommandResult.Accepted, engine.startRecognition(MONO_INPUT_ZONE))
+            assertEquals(EngineCommandResult.Rejected("unsupported_zone"), engine.startRecognition(ALL_INPUT_ZONES))
+            assertEquals(EngineCommandResult.Rejected("unsupported_zone"), engine.startRecognition(2))
+            assertEquals(EngineCommandResult.Rejected("unsupported_zone"), engine.restartRecognitionForWake(2))
+            assertEquals(EngineCommandResult.AlreadyInState, engine.startRecognition(MONO_INPUT_ZONE))
+            pipeline.onListeningStart()
+            pipeline.onTurnSegment(ByteArray(1024))
             val facts = withTimeout(2000) { entered.await() }
-            assertTrue(facts.finalized());engine.stopRecognition();assertTrue(facts.valid(System.nanoTime()/1_000_000))
+            assertTrue(facts.finalized());engine.stopRecognition(ALL_INPUT_ZONES);assertTrue(facts.valid(System.nanoTime()/1_000_000))
             release.countDown()
             withTimeout(2000) { executed.await() }
             assertEquals(listOf("打开车窗"),recognized)

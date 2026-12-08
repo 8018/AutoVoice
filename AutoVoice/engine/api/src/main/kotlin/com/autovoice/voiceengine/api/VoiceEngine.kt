@@ -54,10 +54,17 @@ sealed interface SemanticEvent {
 }
 fun interface SemanticListener { fun onSemantic(event: EngineEvent<SemanticEvent>) }
 
-interface VoiceEngine : EngineSessionControl, CaptureControl {
-    fun setWeakNetwork(enabled: Boolean)
-    fun onForeground()
-    fun isCurrentRealtimeOutput(generation: Long): Boolean
+/** A positive DOA enables one zone. Zero is accepted only by stopRecognition. */
+interface RecognitionControl {
+    fun startRecognition(doa: Int): EngineCommandResult
+    fun stopRecognition(doa: Int): EngineCommandResult
+}
+
+interface VoiceEngine : RecognitionControl {
+    /** Repeated starts preserve the current input permit for this zone. */
+    override fun startRecognition(doa: Int): EngineCommandResult
+    /** Revokes new input; finalized requests remain eligible for arbitration. */
+    override fun stopRecognition(doa: Int): EngineCommandResult
     suspend fun initialize(config: EngineConfig): EngineInitSnapshot
     suspend fun release()
     fun isReady(): Boolean

@@ -69,7 +69,7 @@ class AcousticCaptureDeviceTest {
         val wake = fixture("wake")
         withProbe(requireRecognition = false) { p ->
             wakeFromSpeaker(p, wake)
-            assertFalse("Wake opened recognition without a permit", p.engine.recognitionEnabled)
+            assertEquals("Wake opened recognition without a permit", EngineCommandResult.AlreadyInState, p.engine.stopRecognition(ALL_INPUT_ZONES))
         }
     }
 
@@ -77,20 +77,20 @@ class AcousticCaptureDeviceTest {
         await("IVW armed for ${BuildConfig.FLAVOR}") {
             val wake = p.reporting.registry.snapshot.value.components["wake"]
             check(wake?.error == null) { "IVW unavailable for ${BuildConfig.FLAVOR}: ${wake?.error?.code}, vendorCode=${wake?.error?.vendorCode}" }
-            p.engine.captureState.value.wakeListening
+            p.capture.captureState.value.wakeListening
         }
         play(wake)
         await("recognized acoustic wake 你好飞飞; ${p.status()}") {
             p.events.filterIsInstance<RecognitionEvent.Wake>().any { it.event.keyword == "你好飞飞" }
         }
-        await("wake input recording") { p.engine.captureState.value.recording }
+        await("wake input recording") { p.capture.captureState.value.recording }
     }
 
     /** The input listener applies the same interruptPlayback policy as the dialogue manager. */
     @Test fun acousticWakeInterruptsIdentifiedPlayback() = runBlocking {
         val wake = fixture("wake")
         withProbe(requireRecognition = false) { p ->
-            await("IVW armed before starting playback") { p.engine.captureState.value.wakeListening }
+            await("IVW armed before starting playback") { p.capture.captureState.value.wakeListening }
             val identity = PlaybackIdentity("acoustic-interruption")
             val started = CompletableDeferred<Unit>()
             val terminal = CompletableDeferred<String>()
@@ -98,10 +98,10 @@ class AcousticCaptureDeviceTest {
             val events: (String, String, Map<String, Any?>) -> Unit = { stage, _, payload ->
                 if (payload["playbackId"] == identity.playbackId && payload["turnId"] == identity.turnId) {
                     if (stage == "start") {
-                        p.engine.setPlaybackSpeaking(true)
+                        p.capture.setPlaybackSpeaking(true)
                         started.complete(Unit)
                     } else if (stage in setOf("completed", "failed", "interrupted")) {
-                        p.engine.setPlaybackSpeaking(false)
+                        p.capture.setPlaybackSpeaking(false)
                         terminal.complete(stage)
                     }
                 }
@@ -141,10 +141,10 @@ class AcousticCaptureDeviceTest {
     @Test fun acousticFollowUpFromManualInput() = runBlocking {
         val command = fixture("command")
         withProbe { p ->
-            p.engine.startManualInput()
-            await("manual input recording") { p.engine.captureState.value.recording }
+            p.capture.startManualInput()
+            await("manual input recording") { p.capture.captureState.value.recording }
             play(command)
-            p.engine.finishManualInput()
+            p.capture.finishManualInput()
             val first = p.awaitWindowCommand(0)
             followUp(p, command, first)
         }
@@ -186,9 +186,9 @@ class AcousticCaptureDeviceTest {
     }
 
     private suspend fun followUp(p: Probe, command: File, first: String) {
-        await("first input fully finalized") { !p.engine.captureState.value.recording }
+        await("first input fully finalized") { !p.capture.captureState.value.recording }
         val wakeCount = p.events.filterIsInstance<RecognitionEvent.Wake>().size
-        p.engine.setRoute(MicrophoneRoute.FollowUp("device-follow-up", 1))
+        p.capture.setRoute(MicrophoneRoute.FollowUp("device-follow-up", 1))
         play(command)
         val second = p.awaitWindowCommand(1)
         assertNotEquals("follow-up reused original input", first, second)
@@ -212,11 +212,11 @@ class AcousticCaptureDeviceTest {
                     }
                     ui.engineReady && micActive()
                 }
-                activity.onActivity { vm.startRecording() }
+                activity.onActivity { vm.startManualInput() }
                 await("manual turn opens") { vm.uiState.value.recording }
-                activity.onActivity { vm.stopRecording() }
+                activity.onActivity { vm.finishManualInput() }
                 await("button release ends turn and retains microphone") { !vm.uiState.value.recording && micActive() }
-                activity.onActivity { vm.startRecording() }
+                activity.onActivity { vm.startManualInput() }
                 await("second manual turn opens") { vm.uiState.value.recording }
                 activity.moveToState(Lifecycle.State.CREATED)
                 await("background closes active microphone and cancels input") { !micActive() && !vm.uiState.value.recording }
@@ -265,7 +265,7 @@ class AcousticCaptureDeviceTest {
         } finally { player.release() }
     }
 
-    private inner class Probe(val engine: VoiceEngine, val reporting: ChannelComponentReporting,
+    private inner class Probe(val engine: VoiceEngine, val capture: EngineAppControl, val reporting: ChannelComponentReporting,
                               val render: AtomicReference<RenderReferenceSink?>) {
         val events = CopyOnWriteArrayList<RecognitionEvent>()
         val winners = CopyOnWriteArrayList<SemanticEvent.Winner>()
@@ -304,8 +304,9 @@ class AcousticCaptureDeviceTest {
         val telemetry = TelemetryClient(source = "acoustic-test", okHttp = OkHttpClient(), baseUrl = "",
             deviceId = null, scope = scope, enabled = false)
         val render = AtomicReference<RenderReferenceSink?>()
-        val engine = VoiceEngineFactory.create(context, EnginePlatformPorts(owner, telemetry, reporting, onRenderSink = render::set))
-        val p = Probe(engine, reporting, render)
+        val voice = VoiceEngineFactory.createBindings(context, EnginePlatformPorts(owner, telemetry, reporting, onRenderSink = render::set))
+        val engine = voice.engine
+        val p = Probe(engine, voice.app, reporting, render)
         try {
             engine.registerRecognitionListener {
                 p.events.add(it.value)
