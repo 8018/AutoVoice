@@ -3,6 +3,7 @@ package com.autovoice.app
 import com.autovoice.tts.TtsPlaybackOutput
 import com.autovoice.voicebusiness.VoiceBusinessService
 import com.autovoice.voicebusiness.dialog.DialogueSnapshot
+import com.autovoice.voiceengine.api.EngineAppControl
 import com.autovoice.voiceengine.api.VoiceEngine
 import kotlinx.coroutines.sync.Mutex
 import kotlinx.coroutines.sync.withLock
@@ -10,6 +11,7 @@ import kotlinx.coroutines.sync.withLock
 /** Application-owned dialogue and playback alongside the public speech engine. */
 internal class AppVoiceSession(
     val engine: VoiceEngine,
+    val capture: EngineAppControl,
     private val dm: VoiceBusinessService,
     output: TtsPlaybackOutput,
     private val release: suspend () -> Unit,

@@ -34,10 +34,6 @@ class CloudSpeechRoute(
         asr.releaseCloud(utteranceId)
     }
 
-    override fun stopUnfinalizedStreamingTurn(utteranceId: String) {
-        if (!upload.isInputFinalized(utteranceId)) cancelStreamingTurn(utteranceId)
-    }
-
     suspend fun run(segment: ByteArray, utteranceId: String): Reply {
         asr.recognizeCloud(utteranceId, segment, asrSink(utteranceId))
         return try {

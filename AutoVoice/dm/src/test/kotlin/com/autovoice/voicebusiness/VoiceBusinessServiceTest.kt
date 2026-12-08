@@ -20,7 +20,8 @@ import com.autovoice.voicecore.StreamingAudioReply
 import com.autovoice.voicecore.TextReply
 import com.autovoice.voiceengine.api.EngineResult
 import com.autovoice.voiceengine.api.EngineCommandResult
-import com.autovoice.voiceengine.api.EngineSessionControl
+import com.autovoice.voiceengine.api.EngineDialogueControl
+import com.autovoice.voiceengine.api.EngineTextControl
 import com.autovoice.voiceengine.api.TextSubmission
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.ExperimentalCoroutinesApi
@@ -58,19 +59,15 @@ class VoiceBusinessServiceTest {
     fun `new wake takes microphone from previously enabled zones`() {
         val calls = mutableListOf<String>()
         val engine = object : FakeEngine() {
-            override fun startRecognition(doa: Int): EngineCommandResult {
-                calls += "start:$doa"
-                return super.startRecognition(doa)
-            }
-            override fun stopRecognition(doa: Int): EngineCommandResult {
-                calls += "stop:$doa"
-                return super.stopRecognition(doa)
+            override fun restartRecognitionForWake(doa: Int): EngineCommandResult {
+                calls += "wake:$doa"
+                return super.restartRecognitionForWake(doa)
             }
         }
         val service = service(RecordingOutput(), engine = engine)
         service.onWake(WakeEvent("wake", 1, "first"))
         service.onWake(WakeEvent("wake", 2, "second"))
-        assertEquals(listOf("start:1", "stop:0", "start:2"), calls)
+        assertEquals(listOf("wake:1", "wake:2"), calls)
     }
 
     @Test
@@ -105,25 +102,29 @@ class VoiceBusinessServiceTest {
         val calls = mutableListOf<String>()
         var requestId = ""
         val port = object : FakeEngine() {
-            override fun submitText(requestId: String, text: String): TextSubmission {
+            override fun reserveText(requestId: String, text: String): TextSubmission {
                 calls += "submit:$text"
                 return TextSubmission.ACCEPTED
             }
-            override fun finalizeTextInput(requestId: String): Boolean {
+            override fun confirmTurn(recordId: String) { calls += "confirm:$recordId" }
+            override fun releaseReplyText(recordId: String) { calls += "release:$recordId" }
+            override fun commitText(requestId: String): Boolean {
                 calls += "finalize:$requestId"
                 return true
             }
         }
 
-        val service = service(output, onRecognized = recognized::add, engine = port)
+        val service = service(output, onRecognized = recognized::add, engine = port,
+            onTurnAdmitted = { calls += "admitted:$it" })
         assertEquals(TextSubmission.ACCEPTED, service.submitText(" 导航到机场 ") { requestId = it })
         assertEquals(DialogueState.PROCESSING, service.conversation.snapshot.value.state)
         assertEquals(requestId, service.conversation.snapshot.value.turnId)
         assertEquals(listOf("导航到机场"), recognized)
-        assertEquals("submit:导航到机场", calls.first())
-        assertEquals("finalize:$requestId", calls.last())
+        assertEquals(listOf("submit:导航到机场", "confirm:$requestId", "admitted:$requestId", "finalize:$requestId"), calls)
 
+        service.onTurnResult("stale-turn", EngineResult.Cloud(TextReply("迟到")))
         service.onTurnResult(requestId, EngineResult.Cloud(TextReply("好的")))
+        assertEquals(listOf("release:$requestId"), calls.filter { it.startsWith("release:") })
         assertEquals(DialogueState.RESPONDING, service.conversation.snapshot.value.state)
         assertEquals(listOf(requestId to "好的"), output.spoken)
     }
@@ -243,16 +244,54 @@ class VoiceBusinessServiceTest {
         assertEquals(DialogueState.DORMANT, service.conversation.snapshot.value.state)
     }
 
+    @Test
+    fun `failed acceptance callback cancels the reserved text without committing`() {
+        val calls = mutableListOf<String>()
+        val port = object : FakeEngine() {
+            override fun reserveText(requestId: String, text: String) = TextSubmission.ACCEPTED
+            override fun commitText(requestId: String) = true.also { calls += "commit" }
+            override fun cancelText(requestId: String) = true.also { calls += "cancel" }
+        }
+        val service = service(RecordingOutput(), engine = port)
+        org.junit.jupiter.api.Assertions.assertThrows(IllegalStateException::class.java) {
+            service.submitText("导航") { error("subscriber failed") }
+        }
+        assertEquals(listOf("cancel"), calls)
+    }
+
+    @Test
+    fun `text submitted from an admission callback is busy and releases its reservation`() {
+        lateinit var service: VoiceBusinessService
+        val committed = mutableListOf<String>()
+        val cancelled = mutableListOf<String>()
+        val port = object : FakeEngine() {
+            override fun reserveText(requestId: String, text: String) = TextSubmission.ACCEPTED
+            override fun commitText(requestId: String) = true.also { committed += requestId }
+            override fun cancelText(requestId: String) = true.also { cancelled += requestId }
+        }
+        service = service(RecordingOutput(), engine = port, onTurnAdmitted = {
+            assertEquals(TextSubmission.BUSY, service.submitText("nested request"))
+        })
+        assertEquals(TextSubmission.ACCEPTED, service.submitText("first request"))
+        assertEquals(1, committed.size)
+        assertEquals(1, cancelled.size)
+        org.junit.jupiter.api.Assertions.assertNotEquals(committed.single(), cancelled.single())
+        assertEquals(committed.single(), service.conversation.snapshot.value.turnId)
+    }
+
     private fun service(
         output: RecordingOutput,
         onRecognized: (String?) -> Unit = {},
         onReply: (String) -> Unit = {},
         onExecute: () -> Unit = {},
-        engine: EngineSessionControl = FakeEngine(),
+        engine: FakeEngine = FakeEngine(),
+        onTurnAdmitted: (String) -> Unit = {},
         scope: CoroutineScope = CoroutineScope(kotlinx.coroutines.test.StandardTestDispatcher()),
     ): VoiceBusinessService = VoiceBusinessService(
         tts = output,
         engine = engine,
+        textRequests = engine,
+        onTurnAdmitted = onTurnAdmitted,
         business = BusinessHandler {
             onExecute()
             BusinessResult.applied()
@@ -262,24 +301,23 @@ class VoiceBusinessServiceTest {
         onReplyText = onReply,
     )
 
-    private open class FakeEngine : EngineSessionControl {
-        override var recognitionEnabled = false
+    private open class FakeEngine : EngineDialogueControl, EngineTextControl {
+        override fun restartRecognitionForWake(doa: Int) = startRecognition(doa)
+        override fun cancelText(requestId: String) = false
         override fun confirmTurn(recordId: String) = Unit
         override fun releaseReplyText(recordId: String) = Unit
         var startedZone: Int? = null
         var stoppedZone: Int? = null
         override fun startRecognition(doa: Int): EngineCommandResult {
             startedZone = doa
-            recognitionEnabled = true
             return EngineCommandResult.Accepted
         }
         override fun stopRecognition(doa: Int): EngineCommandResult {
             stoppedZone = doa
-            recognitionEnabled = false
             return EngineCommandResult.Accepted
         }
-        override fun submitText(requestId: String, text: String) = TextSubmission.NO_ROUTE
-        override fun finalizeTextInput(requestId: String) = false
+        override fun reserveText(requestId: String, text: String) = TextSubmission.NO_ROUTE
+        override fun commitText(requestId: String) = false
     }
 
     private class RecordingOutput : TtsOutput {

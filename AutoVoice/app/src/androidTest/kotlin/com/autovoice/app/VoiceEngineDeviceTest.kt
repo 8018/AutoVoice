@@ -82,8 +82,7 @@ class VoiceEngineDeviceTest {
             assertFalse("Initialization started the microphone", recording())
             assertEquals(EngineCommandResult.Accepted, engine.startRecording())
             withTimeout(5000) { while (!recording()) delay(50) }
-            assertFalse("Starting capture opened recognition", engine.recognitionEnabled)
-            engine.stopRecognition(0)
+            assertEquals("Starting capture opened recognition", EngineCommandResult.AlreadyInState, engine.stopRecognition(0))
             assertTrue("Closing recognition stopped capture", recording())
             assertEquals(EngineCommandResult.Accepted, engine.stopRecording())
             withTimeout(5000) { while (recording()) delay(50) }

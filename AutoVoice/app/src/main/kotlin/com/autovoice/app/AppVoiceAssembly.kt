@@ -75,10 +75,11 @@ internal object AppVoiceAssembly {
             )
             cleanup.addLast { bindings.close() }
             val render = AtomicReference<RenderReferenceSink?>()
-            val engine = VoiceEngineFactory.create(context, EnginePlatformPorts(
+            val voice = VoiceEngineFactory.createBindings(context, EnginePlatformPorts(
                 owner, telemetry, reporting, sink, BuildConfig.DEBUG, render::set,
                 onCaptureState, onReset, onFollowUpUnavailable,
             ))
+            val engine = voice.engine
             cleanup.addLast { engine.release() }
             val outputRef = AtomicReference<TtsPlaybackOutput?>()
             val driver = createPlaybackDriver(
@@ -93,7 +94,7 @@ internal object AppVoiceAssembly {
                 synthesizer = bindings.ttsSynthesizer, cacheDir = File(context.filesDir, "tts_cache"),
                 driver = driver, scope = scope,
                 isCurrentTurn = { dmRef.get()?.conversation?.isCurrentTurn(it) == true },
-                isCurrentRealtime = { engine.isCurrentRealtimeOutput(it.generation) },
+                isCurrentRealtime = { voice.app.isCurrentRealtimeOutput(it.generation) },
                 events = TtsEventSink { stage, level, payload ->
                     telemetry.recordFor(payload["turnId"] as? String ?: "", stage, level, payload - "turnId")
                 },
@@ -105,14 +106,9 @@ internal object AppVoiceAssembly {
                 onVehicleApplied = onVehicleApplied, onConversationMode = onConversationMode,
                 onExitDialogue = { dmRef.get()?.exitCurrentDialogue() },
                 onTravelGuideStarted = bindings::startTravelGuide)
-            val sessionControl = object : EngineSessionControl by engine {
-                override fun confirmTurn(recordId: String) {
-                    engine.confirmTurn(recordId)
-                    bindings.travelGuide.confirmTurn(recordId)
-                }
-            }
             val dm = VoiceBusinessService(
-                tts = output, business = business, scope = scope, engine = sessionControl,
+                tts = output, business = business, scope = scope, engine = voice.dialogue, textRequests = voice.text,
+                onTurnAdmitted = bindings.travelGuide::confirmTurn,
                 onCurrentTextFailure = { onTextInputError("云端处理失败，请重试") },
                 onExecution = { turnId, intent, result ->
                     telemetry.recordFor(
@@ -146,7 +142,7 @@ internal object AppVoiceAssembly {
             bindGuideDismiss(bindings.travelGuide::dismiss)
             dialogueManager?.bindNavigationContextSender(bindings::sendNavigationSelectionStart)
             dialogueManager?.bindUiActions(business, dm::dismissFollowUp)
-            return AppVoiceSession(engine, dm, output, ::release)
+            return AppVoiceSession(engine, voice.app, dm, output, ::release)
         } catch (error: Throwable) {
             release()
             throw error

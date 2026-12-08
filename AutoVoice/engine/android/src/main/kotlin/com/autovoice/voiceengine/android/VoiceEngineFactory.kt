@@ -45,7 +45,14 @@ internal interface EngineCapture : CaptureControl, AutoCloseable {
 }
 
 object VoiceEngineFactory {
-    fun create(context: Context, ports: EnginePlatformPorts): VoiceEngine {
+    fun create(context: Context, ports: EnginePlatformPorts): VoiceEngine = newEngine(context, ports)
+
+    fun createBindings(context: Context, ports: EnginePlatformPorts): EngineBindings {
+        val engine = newEngine(context, ports)
+        return EngineBindings(engine = engine, dialogue = engine, app = engine, text = engine)
+    }
+
+    private fun newEngine(context: Context, ports: EnginePlatformPorts): DefaultVoiceEngine {
         val application = context.applicationContext ?: context
         return DefaultVoiceEngine { config, events, changed ->
             open(application, config, ports, events, changed, SelectedSpeechChannel.create())
@@ -147,14 +154,14 @@ object VoiceEngineFactory {
             cleanup.removeLast() // CandidateCoordinator now owns the arbiter.
             cleanup.addLast { pipeline.close() }
             engineRef.set(pipeline)
-            localEngines.bindAdmission(LocalRequestAdmissionProvider(pipeline.candidates::localAdmission))
+            localEngines.bindAdmission(LocalRequestAdmissionProvider(pipeline::localAdmission))
             cloudRunner.onAsrResult = { text, final, id -> if (text.isNotBlank()) pipeline.onRecognized(id, text, final, RecognitionSource.CLOUD) }
             cloudRunner.onAsrTurnEstablished = { pipeline.onAsrTurnEstablished(it, RecognitionSource.CLOUD) }
-            cloudRunner.onReplyText = { id, text, final -> pipeline.candidates.captions.accept(id, text, final) }
-            cloudRunner.onCaptionReset = pipeline.candidates.captions::resetText
+            cloudRunner.onReplyText = pipeline::acceptReplyText
+            cloudRunner.onCaptionReset = pipeline::resetReplyText
             cloudRunner.onRealtimeReply = events::onRealtimeReply
             cloudRunner.onRealtimeSpeechStarted = events::onRealtimeSpeechStarted
-            cloudRunner.onCloudUnavailable = pipeline.candidates::onCloudUnavailable
+            cloudRunner.onCloudUnavailable = pipeline::onCloudUnavailable
             cloudRunner.onPendingReceived = { id ->
                 onDeviceArbiter.submitPending(id)
                 pipeline.setCloudPending(id, true)
@@ -185,32 +192,16 @@ object VoiceEngineFactory {
                 reporting.registry.snapshot.collect { changed(currentAvailability()) }
             }
             cleanup.addLast { observer.cancel() }
-            return object : EngineRuntime, EngineSessionControl by pipeline.candidates, CaptureControl by capture {
-                override val availability get() = currentAvailability()
-                override fun setWeakNetwork(enabled: Boolean) { pipeline.weakNetwork = enabled }
-                override fun onForeground() = cloudRunner.warmUp()
-                override fun isCurrentRealtimeOutput(generation: Long) = cloudRunner.isCurrentRealtimeOutput(generation)
-                @Synchronized override fun startRecording(): EngineCommandResult = when {
-                    !capture.hasPermission -> {
-                        permissionChanged(false)
-                        EngineCommandResult.Rejected("microphone_permission_denied")
-                    }
-                    capture.recordingEnabled && capture.captureReady -> EngineCommandResult.AlreadyInState
-                    capture.startRecording() -> EngineCommandResult.Accepted
-                    else -> EngineCommandResult.Rejected("capture_unavailable")
-                }
-                @Synchronized override fun stopRecording(): EngineCommandResult {
-                    if (!capture.recordingEnabled) return EngineCommandResult.AlreadyInState
-                    capture.stopRecording()
-                    return EngineCommandResult.Accepted
-                }
-                @Synchronized override fun permissionChanged(granted: Boolean) {
-                    capture.permissionChanged(granted)
-                    changed(availability)
-                }
-                override suspend fun shutdown() = release()
-                override fun close() = runBlocking { shutdown() }
-            }
+            return EngineRuntime(
+                capture = capture,
+                dialogue = pipeline,
+                text = pipeline,
+                availability = ::currentAvailability,
+                setWeakNetwork = { pipeline.weakNetwork = it },
+                warmUp = cloudRunner::warmUp,
+                isCurrentRealtimeOutput = cloudRunner::isCurrentRealtimeOutput,
+                shutdown = ::release,
+            )
         } catch (error: Throwable) {
             release()
             throw error

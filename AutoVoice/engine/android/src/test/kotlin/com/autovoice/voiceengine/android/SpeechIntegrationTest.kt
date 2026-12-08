@@ -1,5 +1,8 @@
 package com.autovoice.voiceengine.android
 
+import com.autovoice.voiceengine.api.ALL_INPUT_ZONES
+import com.autovoice.voiceengine.api.MONO_INPUT_ZONE
+import com.autovoice.voiceengine.api.RecognitionSource
 import com.autovoice.voiceengine.request.StreamingCloudRunner
 import com.autovoice.voiceengine.request.RealtimeChatRunner
 import com.autovoice.business.vehicle.MockVehicleState
@@ -125,8 +128,8 @@ class SpeechIntegrationTest {
                 override fun play(reply: AudioReply) = Unit
                 override fun stop() {
                     callbackId = engine.currentUtteranceId
-                    engine.stopRecognition()
-                    engine.candidates.startRecognition()
+                    engine.stopRecognition(ALL_INPUT_ZONES)
+                    engine.startRecognition(MONO_INPUT_ZONE)
                 }
             },
         ).first
@@ -134,9 +137,45 @@ class SpeechIntegrationTest {
         engine.onListeningStart()
         assertTrue(engine.currentUtteranceId.isNotBlank())
         assertEquals(engine.currentUtteranceId, callbackId)
-        assertFalse(engine.candidates.isCapturing(engine.currentUtteranceId))
         engine.onVadStart()
         engine.onTurnSegment(segment)
+        engine.onAsrTurnEstablished(requireNotNull(callbackId), RecognitionSource.LOCAL)
+        assertNull(engine.conversation.snapshot.value.turnId)
+    }
+
+    @Test
+    fun `wake reentered from playback interruption replaces the old capture`() = runBlocking {
+        lateinit var engine: SpeechIntegrationFixture
+        var interrupted: String? = null
+        engine = engine(
+            scope = this,
+            local = LocalChainRunner { awaitCancellation() },
+            cloud = CloudRunner { awaitCancellation() },
+            player = object : AudioPlayer {
+                override fun play(reply: AudioReply) = Unit
+                override fun stop() {
+                    if (interrupted == null) {
+                        interrupted = engine.currentUtteranceId
+                        engine.onWake()
+                    }
+                }
+            },
+        ).first
+        engine.onWake()
+        engine.onListeningStart()
+        val oldId = requireNotNull(interrupted)
+        assertTrue(oldId.isNotBlank())
+        engine.onVadStart()
+        engine.onTurnSegment(segment)
+        engine.onAsrTurnEstablished(oldId, RecognitionSource.LOCAL)
+        assertNull(engine.conversation.snapshot.value.turnId)
+
+        engine.onListeningStart(interruptPlayback = false)
+        val newId = engine.currentUtteranceId
+        assertTrue(newId.isNotBlank() && newId != oldId)
+        engine.onVadStart()
+        engine.onAsrTurnEstablished(newId, RecognitionSource.LOCAL)
+        assertEquals(newId, engine.conversation.snapshot.value.turnId)
     }
 
     private val segment = ByteArray(960) { 7 }
@@ -248,7 +287,7 @@ class SpeechIntegrationTest {
         engine.onVadStart()
         assertTrue(engine.recognitionEnabled)
 
-        engine.stopRecognition()
+        engine.stopRecognition(ALL_INPUT_ZONES)
         engine.appendStreamingCloudAudio(segment)
         engine.onCloudSegment(segment)
         engine.onTurnSegment(segment)
@@ -294,7 +333,7 @@ class SpeechIntegrationTest {
         assertEquals(1, starts)
         assertEquals(1, audio.size)
 
-        engine.stopRecognition()
+        engine.stopRecognition(ALL_INPUT_ZONES)
         engine.appendRealtimeChatAudio(segment)
         assertEquals(1, finishes)
         assertEquals(1, audio.size)
@@ -356,9 +395,6 @@ class SpeechIntegrationTest {
             override fun appendStreamingAudio(pcm: ByteArray) = Unit
             override fun finishStreamingTurn(utteranceId: String) { finalized = true }
             override fun cancelStreamingTurn(utteranceId: String) { cancelled = true }
-            override fun stopUnfinalizedStreamingTurn(utteranceId: String) {
-                if (!finalized) cancelStreamingTurn(utteranceId)
-            }
         }
         val (engine, _) = engine(
             scope = this,
@@ -370,7 +406,9 @@ class SpeechIntegrationTest {
         engine.onListeningStart()
         engine.onVadStart()
         engine.finishStreamingCloudAudio()
-        engine.stopRecognition()
+        engine.onCloudSegment(segment)
+        engine.onTurnSegment(segment)
+        engine.stopRecognition(ALL_INPUT_ZONES)
 
         assertTrue(finalized)
         assertFalse(cancelled)
@@ -388,7 +426,7 @@ class SpeechIntegrationTest {
         engine.onWake()
         engine.onListeningStart()
         engine.onTurnSegment(segment)
-        engine.stopRecognition()
+        engine.stopRecognition(ALL_INPUT_ZONES)
         result.complete(powerOnIntent())
 
         withTimeout(2_000) {
@@ -435,8 +473,8 @@ class SpeechIntegrationTest {
         engine.onListeningStart()
 
         assertEquals(1, stops)
-        assertTrue(engine.candidates.isCapturing(engine.conversation.captureId))
-        assertEquals(engine.conversation.captureId, engine.candidates.currentCaptureId)
+        assertTrue(engine.conversation.captureId.isNotBlank())
+        assertEquals(engine.conversation.captureId, engine.currentUtteranceId)
         assertNull(engine.conversation.snapshot.value.turnId)
     }
 
@@ -1670,7 +1708,7 @@ class SpeechIntegrationTest {
                 cloud = CloudRunner {
                     cloudCalls++
                     // 与生产 GatewayCloudRunner 相同语义：ready 后故障先 latch 再抛
-                    engine.candidates.onCloudUnavailable()
+                    engine.onCloudUnavailable()
                     throw CloudUnavailableException("网关中途断开")
                 },
                 sink = DecisionSink { entries.add(it) },

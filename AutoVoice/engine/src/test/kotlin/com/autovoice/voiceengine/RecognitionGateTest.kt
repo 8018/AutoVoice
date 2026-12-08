@@ -1,11 +1,29 @@
 package com.autovoice.voiceengine
 
 import org.junit.jupiter.api.Assertions.assertFalse
+import org.junit.jupiter.api.Assertions.assertEquals
 import org.junit.jupiter.api.Assertions.assertNull
+import org.junit.jupiter.api.Assertions.assertSame
 import org.junit.jupiter.api.Assertions.assertTrue
 import org.junit.jupiter.api.Test
 
 class RecognitionGateTest {
+    @Test
+    fun `repeated start keeps its permit and wake replaces all zones with one new permit`() {
+        val gate = RecognitionGate()
+        assertTrue(gate.startRecognition(1))
+        val original = gate.admitInput(1)
+        assertFalse(gate.startRecognition(1))
+        assertSame(original, gate.admitInput(1))
+        gate.startRecognition(2)
+        val passenger = gate.admitInput(2)
+        assertEquals(setOf(original, passenger), gate.restartRecognitionForWake(2).toSet())
+        assertFalse(gate.accepts(original))
+        assertFalse(gate.accepts(passenger))
+        assertNull(gate.admitInput(1))
+        assertTrue(gate.accepts(gate.admitInput(2)))
+    }
+
     @Test
     fun `initially disabled and invalidates old input across disable and reenable`() {
         val gate = RecognitionGate()

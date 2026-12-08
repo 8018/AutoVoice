@@ -18,13 +18,10 @@ import com.autovoice.voicecore.session.CloudUnavailableException
 import com.autovoice.voicecore.session.LocalChainRunner
 import com.autovoice.voiceengine.RecognitionGate
 import com.autovoice.voiceengine.api.EngineCommandResult
-import com.autovoice.voiceengine.api.EngineSessionControl
 import com.autovoice.voiceengine.api.EngineResult
 import com.autovoice.voiceengine.CloudTextNluEngine
 import com.autovoice.voiceengine.api.TextSubmission
-import java.util.concurrent.atomic.AtomicInteger
 import kotlinx.coroutines.CancellationException
-import kotlinx.coroutines.CompletableDeferred
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.CoroutineStart
 import kotlinx.coroutines.Dispatchers
@@ -60,30 +57,36 @@ class CandidateCoordinator(
     private val onLocalAdmissionPressure: (String) -> Unit = {},
     private val onTurnUnrecognized: ((String) -> Unit)? = null,
     private val recognitionGate: RecognitionGate = RecognitionGate(),
-    private val onRecognitionStopped: (Int) -> Unit = {},
+    private val onRecognitionStopped: (RecognitionGate.InputPermit) -> Unit = {},
     private val onTurnConfirmed: (String) -> Unit = {},
     onReplyCaption: (String, String) -> Unit = { _, _ -> },
     private val onReleaseReplyText: (String) -> Unit = {},
     private val onTextInputFinalized: (String) -> Unit = {},
-) : EngineSessionControl {
-    override fun confirmTurn(recordId: String) = onTurnConfirmed(recordId)
+) {
+    fun confirmTurn(recordId: String) = onTurnConfirmed(recordId)
 
     val captions = ReplyCaptionArbiter(onReplyCaption)
 
-    override fun releaseReplyText(recordId: String) {
+    fun releaseReplyText(recordId: String) {
         captions.release(recordId)
         onReleaseReplyText(recordId)
     }
 
-    override val recognitionEnabled: Boolean get() = recognitionGate.recognitionEnabled
+    val recognitionEnabled: Boolean get() = recognitionGate.recognitionEnabled
 
-    override fun startRecognition(doa: Int): EngineCommandResult {
+    fun startRecognition(doa: Int): EngineCommandResult {
         return if (recognitionGate.startRecognition(doa)) EngineCommandResult.Accepted else EngineCommandResult.AlreadyInState
     }
 
-    override fun stopRecognition(doa: Int): EngineCommandResult {
-        if (!recognitionGate.stopRecognition(doa)) return EngineCommandResult.AlreadyInState
-        onRecognitionStopped(doa)
+    fun stopRecognition(doa: Int): EngineCommandResult {
+        val revoked = recognitionGate.revokePermits(doa)
+        if (revoked.isEmpty()) return EngineCommandResult.AlreadyInState
+        revoked.forEach(onRecognitionStopped)
+        return EngineCommandResult.Accepted
+    }
+
+    fun restartRecognitionForWake(doa: Int): EngineCommandResult {
+        recognitionGate.restartRecognitionForWake(doa).forEach(onRecognitionStopped)
         return EngineCommandResult.Accepted
     }
 
@@ -94,19 +97,22 @@ class CandidateCoordinator(
 
     fun onTranscript(turnId: String, source: RecognitionSource, result: AsrResult, publish: (AsrEvent) -> Unit): Boolean =
         transcripts.submit(turnId, source, result, publish)
-    private val textInFlight = AtomicInteger()
+    private class TextRequest(val text: String, var committed: Boolean = false)
+    private val textRequests = HashMap<String, TextRequest>()
     private val acceptedTextIds = LinkedHashSet<String>()
-    private val textInputFinalized = HashMap<String, CompletableDeferred<Unit>>()
     private val live = AtomicBoolean(true)
     private class OwnedRequest(val finalized: AtomicBoolean, val active: AtomicBoolean, val facts: LocalRequestAdmission)
     private val localRequests = ConcurrentHashMap<String,OwnedRequest>()
     private val acceptedAudioIds = LinkedHashSet<String>()
-    private var originalPermit: (() -> Boolean)? = null
+    internal class CaptureRequest(val id: String, val originalPermit: (() -> Boolean)?) {
+        @Volatile var cloudSubmitted = false
+            internal set
+    }
+    @Volatile private var captureRequest: CaptureRequest? = null
+    internal fun streamingCapture(id: String): CaptureRequest? = captureRequest?.takeIf { it.id == id }
     fun localAdmission(requestId: String): LocalRequestAdmission? = localRequests[requestId]?.facts?.takeIf { it.ownerLive() }
 
-    @Volatile
-    var currentCaptureId: String = ""
-        private set
+    val currentCaptureId: String get() = captureRequest?.id.orEmpty()
 
     /** 云端可达性（spec §5.1）：`onCloudUnavailable()` 置 false 后不再启动云端链；
      *  `onCloudAvailable()` 恢复（Task 20 engine 在话语开始时按网络状态调用）。
@@ -129,8 +135,7 @@ class CandidateCoordinator(
             transcripts = TranscriptArbiter().apply { begin(captureId, doa, originalPermitValid) }
             if (currentCaptureId.isNotEmpty() && currentCaptureId != captureId) captions.discard(currentCaptureId)
             captions.begin(captureId)
-            currentCaptureId = captureId
-            originalPermit = originalPermitValid
+            captureRequest = CaptureRequest(captureId, originalPermitValid)
             cloudSegments.clear()
         }
     }
@@ -139,7 +144,7 @@ class CandidateCoordinator(
         if (captureId.isBlank() || currentCaptureId != captureId) return@synchronized false
         captions.discard(captureId)
         transcripts.finish(captureId)
-        currentCaptureId = ""
+        captureRequest = null
         cloudSegments.clear()
         true
     }
@@ -151,7 +156,7 @@ class CandidateCoordinator(
     fun appendCloudSegment(captureId: String, segment: ByteArray): Boolean {
         if (segment.isEmpty() || !cloudRouteActive()) return false
         return synchronized(captureLock) {
-            if (currentCaptureId != captureId) return@synchronized false
+            if (currentCaptureId != captureId || captureRequest?.originalPermit?.invoke() == false) return@synchronized false
             cloudSegments.add(segment.copyOf())
             true
         }
@@ -161,8 +166,9 @@ class CandidateCoordinator(
         var localPressure = false
         val (cloudAudio, recognition) = synchronized(captureLock) {
             if (!live.get() || captureId.isBlank() || currentCaptureId != captureId || captureId in acceptedAudioIds || localRequests.containsKey(captureId)) return false
-            if (originalPermit?.invoke() == false) return false
-            originalPermit?.let { permit ->
+            val request = captureRequest ?: return false
+            if (request.originalPermit?.invoke() == false) return false
+            request.originalPermit?.let { permit ->
                 if (localRequests.size >= MAX_LOCAL_REQUESTS) {
                     localPressure = true
                 } else {
@@ -174,10 +180,11 @@ class CandidateCoordinator(
             }
             acceptedAudioIds.add(captureId)
             if (acceptedAudioIds.size > MAX_LOCAL_REQUESTS) acceptedAudioIds.remove(acceptedAudioIds.first())
-            currentCaptureId = ""
-            originalPermit = null
+            val audio = takeCloudAudioLocked()
+            request.cloudSubmitted = audio != null
+            captureRequest = null
             transcripts.finalizeInput(captureId)
-            takeCloudAudioLocked() to transcripts
+            audio to transcripts
         }
         try {
             onAccepted() // Actual accepted endpoint, before any local worker can start.
@@ -190,48 +197,65 @@ class CandidateCoordinator(
         return true
     }
 
-    /** Explicit text has no local audio candidate; the cloud NLU reply enters the same arbiter. */
-    override fun submitText(requestId: String, text: String): TextSubmission {
+    /** Reserve capacity while DM decides whether to create the turn. */
+    fun reserveText(requestId: String, text: String): TextSubmission = synchronized(textRequests) {
         require(requestId.isNotBlank() && text.isNotBlank())
-        val runner = cloudText ?: return TextSubmission.NO_ROUTE
-        if (!cfg.cloud.enabled) return TextSubmission.NO_ROUTE
-        val inputReady = synchronized(acceptedTextIds) {
-            if (requestId in acceptedTextIds) return TextSubmission.DUPLICATE_REQUEST
-            if (textInFlight.get() >= MAX_TEXT_IN_FLIGHT) return TextSubmission.BUSY
-            textInFlight.incrementAndGet()
-            acceptedTextIds.add(requestId)
-            val ready = CompletableDeferred<Unit>()
-            textInputFinalized[requestId] = ready
-            if (acceptedTextIds.size > MAX_RETAINED_TEXT_IDS) acceptedTextIds.remove(acceptedTextIds.first())
-            ready
+        if (!live.get() || cloudText == null || !cfg.cloud.enabled) return TextSubmission.NO_ROUTE
+        if (requestId in acceptedTextIds || requestId in textRequests) return TextSubmission.DUPLICATE_REQUEST
+        if (textRequests.size >= MAX_TEXT_IN_FLIGHT) return TextSubmission.BUSY
+        textRequests[requestId] = TextRequest(text)
+        acceptedTextIds.add(requestId)
+        if (acceptedTextIds.size > MAX_RETAINED_TEXT_IDS) acceptedTextIds.remove(acceptedTextIds.first())
+        TextSubmission.ACCEPTED
+    }
+
+    fun cancelText(requestId: String): Boolean = synchronized(textRequests) {
+        val request = textRequests[requestId] ?: return false
+        if (request.committed) return false
+        textRequests.remove(requestId)
+        true
+    }
+
+    fun commitText(requestId: String): Boolean {
+        val runner = cloudText ?: return false
+        val request = synchronized(textRequests) {
+            val pending = textRequests[requestId] ?: return false
+            if (pending.committed) return false
+            pending.committed = true
+            captions.begin(requestId)
+            pending
         }
-        captions.begin(requestId)
-        arbiter.openTurn(requestId) { output ->
-            if (output is ArbitrationOutput.Winner) resultListener.onResult(requestId, output.value)
+        try {
+            onTextInputFinalized(requestId)
+        } catch (failure: Throwable) {
+            synchronized(textRequests) {
+                captions.discard(requestId)
+                textRequests.remove(requestId)
+            }
+            throw failure
         }
-        candidateScope.launch(start = CoroutineStart.UNDISPATCHED) {
+        candidateScope.launch {
             try {
-                inputReady.await()
-                arbiter.submitCloud(requestId, runner.understand(requestId, text))
+                val reply = runner.understand(requestId, request.text)
+                // A text request has only one candidate. Open arbitration once that candidate exists.
+                synchronized(textRequests) {
+                    if (!live.get()) return@launch
+                    arbiter.openTurn(requestId) { output ->
+                        if (output is ArbitrationOutput.Winner) resultListener.onResult(requestId, output.value)
+                    }
+                    arbiter.submitCloud(requestId, reply)
+                }
             } catch (cancelled: CancellationException) {
+                captions.discard(requestId)
                 throw cancelled
             } catch (failure: Throwable) {
                 captions.discard(requestId)
-                onTextFailure(requestId, failure)
+                if (live.get()) onTextFailure(requestId, failure)
             } finally {
-                synchronized(acceptedTextIds) { textInputFinalized.remove(requestId) }
-                textInFlight.decrementAndGet()
+                synchronized(textRequests) { textRequests.remove(requestId) }
             }
         }
-        return TextSubmission.ACCEPTED
-    }
-
-    /** Releases cloud processing only after synthetic VAD end and input-finalized are delivered. */
-    override fun finalizeTextInput(requestId: String): Boolean = synchronized(acceptedTextIds) {
-        val ready = textInputFinalized[requestId] ?: return false
-        if (ready.isCompleted) return false
-        onTextInputFinalized(requestId)
-        ready.complete(Unit)
+        return true
     }
 
     /** 云端不可达（断网/认证失效等，spec §5.1 可达性检查）：此后只跑本地链。 */
@@ -303,13 +327,15 @@ class CandidateCoordinator(
     private fun retireLocal(id: String) { localRequests.remove(id)?.active?.set(false) }
 
     fun close() {
-        synchronized(captureLock) {
+        synchronized(textRequests) {
             live.set(false)
+            textRequests.clear()
+        }
+        synchronized(captureLock) {
             captions.clear()
             transcripts.clear()
             localRequests.keys.forEach(::retireLocal)
-            currentCaptureId = ""
-            originalPermit = null
+            captureRequest = null
             cloudSegments.clear()
         }
         candidateScope.cancel()

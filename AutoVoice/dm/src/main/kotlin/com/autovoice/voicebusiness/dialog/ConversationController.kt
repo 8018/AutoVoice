@@ -36,8 +36,10 @@ class ConversationController(
     }
 
     /** A typed utterance is a complete input, not a VAD/ASR observation. Publish only PROCESSING. */
-    fun beginExplicitText(turnId: String): Boolean = mutate { queue ->
-        if (turnId.isBlank()) return@mutate false
+    fun beginExplicitText(turnId: String, beforeAdmission: () -> Unit = {}): Boolean = mutate { queue ->
+        // A synchronous submission must finish its adoption callbacks before cloud commit.
+        // Reject contention instead of waiting for a reentrant listener while holding a lock.
+        if (turnId.isBlank() || drainingEffects) return@mutate false
         if (dialogue.snapshot.value.state == DialogueState.DORMANT) dialogue.onWake()
         admission.open(turnId)
         admission.finalizeInput(turnId)
@@ -46,8 +48,11 @@ class ConversationController(
         val processing = dialogue.onSpeechCommitted(turnId, inputFinalized = true)
         if (processing.turnId != turnId) return@mutate false
         clearPending(queue)
-        queue.add { onTurnAdmitted(admitted) }
-        queue.add { onState(processing) }
+        queue.add {
+            beforeAdmission()
+            onTurnAdmitted(admitted)
+            onState(processing)
+        }
         true
     }
 

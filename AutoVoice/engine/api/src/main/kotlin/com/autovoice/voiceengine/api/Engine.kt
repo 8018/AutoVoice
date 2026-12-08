@@ -4,20 +4,8 @@ import com.autovoice.voicecore.NluResult
 import com.autovoice.voicecore.Reply
 import com.autovoice.voicecore.StreamingAudioReply
 
-/** DM controls new input. Closing recognition leaves finalized requests eligible for arbitration. */
-interface EngineSessionControl {
-    val recognitionEnabled: Boolean
-    fun startRecognition(doa: Int = MONO_INPUT_ZONE): EngineCommandResult
-    /** Zero closes all zones. */
-    fun stopRecognition(doa: Int = 0): EngineCommandResult
-    fun submitText(requestId: String, text: String): TextSubmission
-    fun finalizeTextInput(requestId: String): Boolean
-    fun confirmTurn(recordId: String)
-    fun releaseReplyText(recordId: String)
-}
-
-/** The Android mono capture channel has one simulated direction of arrival. */
 const val MONO_INPUT_ZONE = 1
+const val ALL_INPUT_ZONES = 0
 
 data class Capture(val recordId: String, val doa: Int)
 

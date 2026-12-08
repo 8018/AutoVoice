@@ -13,10 +13,22 @@ class RecognitionGate {
         return synchronized(permits) { permits.putIfAbsent(doa, InputPermit(doa)) == null }
     }
 
-    fun stopRecognition(doa: Int = 0): Boolean {
+    fun restartRecognitionForWake(doa: Int): List<InputPermit> {
+        require(doa > 0)
+        return synchronized(permits) {
+            val revoked = permits.values.toList()
+            permits.clear()
+            permits[doa] = InputPermit(doa)
+            revoked
+        }
+    }
+
+    fun stopRecognition(doa: Int = 0): Boolean = revokePermits(doa).isNotEmpty()
+
+    internal fun revokePermits(doa: Int): List<InputPermit> {
         require(doa >= 0)
         return synchronized(permits) {
-            if (doa == 0) permits.isNotEmpty().also { permits.clear() } else permits.remove(doa) != null
+            if (doa == 0) permits.values.toList().also { permits.clear() } else listOfNotNull(permits.remove(doa))
         }
     }
 
