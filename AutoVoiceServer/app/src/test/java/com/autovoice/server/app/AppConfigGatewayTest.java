@@ -28,8 +28,11 @@ class AppConfigGatewayTest {
 
     @Test
     void malformedJsonFailsFast() {
-        assertThrows(IllegalArgumentException.class,
-                () -> new Gateway(true, "{not-json", 32).authDevicesMap());
+        String secret = "super-secret-device-token-xyz";
+        IllegalArgumentException ex = assertThrows(IllegalArgumentException.class,
+                () -> new Gateway(true, "{\"demo-1\":\"" + secret, 32).authDevicesMap());
+        assertFalse(ex.getMessage().contains(secret),
+                "异常消息不得泄露原始设备令牌");
     }
 
     @Test

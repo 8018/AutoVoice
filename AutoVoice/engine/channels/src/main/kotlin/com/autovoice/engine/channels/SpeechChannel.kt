@@ -21,6 +21,7 @@ data class SpeechChannelCapabilities(
     val auxiliaryBridgeAvailable: Boolean = true,
     val localBridgeAvailable: Boolean = true,
     val openMicDeviceValidated: Boolean = true,
+    val emitsUnrecognizedOnEmptyTurn: Boolean = false,
 )
 
 data class CapturePolicy(val audioSource: Int, val effectsFactory: CaptureEffectsFactory)

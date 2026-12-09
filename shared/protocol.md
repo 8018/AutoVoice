@@ -48,6 +48,12 @@
 | `audio_reply_end` | 服务端 → 客户端 | S2S 流式回复结束，附最终文本/意图（若有） |
 | `tts_request` | 客户端 → 服务端 | 独立 TTS 请求：按文本合成播报音频（§3.4） |
 | `tts_response` | 服务端 → 客户端 | TTS 合成结果：音频数据（§4.6） |
+| `navigation_selection_start` | 客户端 → 服务端 | 发布或精确关闭导航候选选择任务上下文（`task_dialog_v1`） |
+| `navigation_context_result` | 服务端 → 客户端 | 导航任务上下文发布/关闭或缺失的确认回执 |
+| `navigation_route_preview` | 客户端 → 服务端 | 导航路径预览请求（按任务/候选或行程草稿请求路线预览） |
+| `navigation_route_preview_result` | 服务端 → 客户端 | 导航路径预览结果或错误回执 |
+| `dialogue_event` | 客户端 → 服务端 | 通用业务多轮对话状态事件（`business_dialogue_v1`） |
+| `dialogue_event_result` | 服务端 → 客户端 | 业务多轮对话事件受理/拒绝回执 |
 | `error` | 服务端 → 客户端 | 错误通知 |
 | `bye` | 服务端 → 客户端 | 服务端主动结束会话 |
 

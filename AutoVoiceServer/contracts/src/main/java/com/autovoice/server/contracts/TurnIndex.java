@@ -19,7 +19,24 @@ public final class TurnIndex<T> {
         future.whenComplete((value, error) -> entries.remove(key, future));
     }
 
-    /** 取消指定轮次的全部登记(跨会话同名轮次均取消——轮次 ID 为客户端 UUID,冲突概率可忽略)。 */
+    /** 取消指定主体与会话下某轮次的全部登记，避免跨会话同名轮次互相取消。 */
+    public void cancelTurn(String subject, String session, String turn) {
+        if (turn == null || turn.isBlank()) {
+            return;
+        }
+        String normalizedSubject = subject == null ? "" : subject;
+        String normalizedSession = session == null ? "" : session;
+        entries.forEach((key, future) -> {
+            if (key.turn().equals(turn)
+                    && key.subject().equals(normalizedSubject)
+                    && key.session().equals(normalizedSession)) {
+                entries.remove(key, future);
+                future.cancel(true);
+            }
+        });
+    }
+
+    /** 取消指定轮次的全部登记(仅在无会话上下文的兼容路径使用)。 */
     public void cancelTurn(String turn) {
         if (turn == null || turn.isBlank()) {
             return;

@@ -1,4 +1,7 @@
-package com.autovoice.server.agentloop;
+package com.autovoice.server.navigation;
+
+import com.autovoice.server.agentloop.AgentToolCall;
+import com.autovoice.server.agentloop.AgentToolResult;
 
 import com.autovoice.server.contracts.SessionContext;
 import com.fasterxml.jackson.databind.ObjectMapper;

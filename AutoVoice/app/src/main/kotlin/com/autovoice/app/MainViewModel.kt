@@ -39,6 +39,8 @@ import java.time.format.DateTimeFormatter
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
+import kotlinx.coroutines.SupervisorJob
+import kotlinx.coroutines.cancel
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
@@ -180,27 +182,46 @@ class MainViewModel internal constructor(
     fun selectNavigationCandidate(displayed: NavigationSnapshot, candidate: NavigationExecutor.NavigationCandidate) =
         dialogueManager.selectCandidate(displayed, candidate)
 
+    private val shutdownScope = CoroutineScope(SupervisorJob() + Dispatchers.IO)
+
     init {
         viewModelScope.launch {
             healthRegistry.snapshot.collect { health ->
-                val wake = health.components["wake"]
-                _uiState.update { it.copy(
-                    componentHealth = health,
-                    capabilities = capabilities(health),
-                    vadUnavailable = capture.vadUnavailable || health.components["vad"]?.lifecycle == Lifecycle.FAILED,
-                    speechFrontendUnavailable = capture.frontendUnavailable || health.components["frontend"]?.lifecycle == Lifecycle.FAILED,
-                    permissionHint = capture.permissionRequired,
-                    wakeError = capture.wakeError ?: wake?.error?.message ?: wake?.rootCauseId?.let { id -> health.components[id]?.error?.message },
-                ) }
+                _uiState.update { projectHealthAndCapture(it, health, capture) }
             }
         }
         setMode(restoreMode())
     }
 
-    private fun capabilities(health: ComponentHealthSnapshot = healthRegistry.snapshot.value) =
-        CapabilityEvaluator.evaluate(health, _uiState.value.mode == DemoMode.DEMO_FULL,
-            capture.auxiliaryBridgeAvailable, capture.localBridgeAvailable, cloudRouteEnabled,
-            capture.frontendUnavailable, capture.openMicDeviceValidated)
+    /** 单一投影入口：统一合并健康快照与采集快照，消除两路异步流互相覆写 vad/frontend/wakeError 的踩踏。 */
+    private fun projectHealthAndCapture(
+        current: UiState,
+        health: ComponentHealthSnapshot,
+        captureState: CaptureState,
+    ): UiState {
+        val wake = health.components["wake"]
+        return current.copy(
+            componentHealth = health,
+            capabilities = capabilities(health, captureState),
+            recording = captureState.recording,
+            wakeListening = captureState.wakeListening,
+            chatMode = captureState.chatMode,
+            openMicBargeInAvailable = captureState.openMicBargeInAvailable,
+            permissionHint = captureState.permissionRequired,
+            vadUnavailable = captureState.vadUnavailable || health.components["vad"]?.lifecycle == Lifecycle.FAILED,
+            speechFrontendUnavailable = captureState.frontendUnavailable || health.components["frontend"]?.lifecycle == Lifecycle.FAILED,
+            wakeError = captureState.wakeError
+                ?: wake?.error?.message
+                ?: wake?.rootCauseId?.let { id -> health.components[id]?.error?.message },
+        )
+    }
+
+    private fun capabilities(
+        health: ComponentHealthSnapshot = healthRegistry.snapshot.value,
+        captureState: CaptureState = capture,
+    ) = CapabilityEvaluator.evaluate(health, _uiState.value.mode == DemoMode.DEMO_FULL,
+        captureState.auxiliaryBridgeAvailable, captureState.localBridgeAvailable, cloudRouteEnabled,
+        captureState.frontendUnavailable, captureState.openMicDeviceValidated)
 
     /** The button opens or finalizes an input turn. The foreground lifecycle owns the physical microphone. */
     fun startManualInput() {
@@ -371,11 +392,8 @@ class MainViewModel internal constructor(
                         next.capture.captureState.collect { state ->
                             if (current()) {
                                 capture = state
-                                _uiState.update { it.copy(recording = state.recording, wakeListening = state.wakeListening,
-                                    chatMode = state.chatMode, openMicBargeInAvailable = state.openMicBargeInAvailable,
-                                    permissionHint = state.permissionRequired, vadUnavailable = state.vadUnavailable,
-                                    speechFrontendUnavailable = state.frontendUnavailable, wakeError = state.wakeError,
-                                    capabilities = capabilities()) }
+                                val healthSnapshot = healthRegistry.snapshot.value
+                                _uiState.update { projectHealthAndCapture(it, healthSnapshot, state) }
                             }
                         }
                     }
@@ -476,7 +494,13 @@ class MainViewModel internal constructor(
         foreground = false
         vehicleContext.stopRefresh()
         dialogueManager.close()
-        CoroutineScope(Dispatchers.Main.immediate).launch { modeLock.withLock { closeSession() } }
+        shutdownScope.launch {
+            try {
+                modeLock.withLock { closeSession() }
+            } finally {
+                shutdownScope.cancel()
+            }
+        }
         super.onCleared()
     }
 

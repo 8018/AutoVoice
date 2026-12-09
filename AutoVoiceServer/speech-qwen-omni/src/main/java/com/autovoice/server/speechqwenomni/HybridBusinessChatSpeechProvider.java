@@ -11,7 +11,6 @@ import com.autovoice.server.contracts.OnlineSpeechResult;
 import com.autovoice.server.contracts.OnlineSpeechStream;
 import com.autovoice.server.contracts.OnlineTextProvider;
 import com.autovoice.server.contracts.Reply;
-import com.autovoice.server.contracts.RequestLocation;
 import com.autovoice.server.contracts.RealtimeChatProvider;
 import com.autovoice.server.contracts.RealtimeChatSession;
 import com.autovoice.server.contracts.RealtimeChatSink;
@@ -19,6 +18,7 @@ import com.autovoice.server.contracts.SessionContext;
 import com.autovoice.server.contracts.StreamingAsrProvider;
 import com.autovoice.server.contracts.StreamingAsrSession;
 import com.autovoice.server.contracts.Intent;
+import com.autovoice.server.speechclassic.ClassicOnlineSpeechProvider;
 
 import java.util.Locale;
 import java.util.Map;
@@ -58,13 +58,10 @@ public final class HybridBusinessChatSpeechProvider
             "退出闲聊", "结束闲聊", "不聊了", "先不聊了", "停止聊天", "结束聊天");
 
     private final AsrProvider asr;
-    private final LlmProvider businessLlm;
+    private final ClassicOnlineSpeechProvider businessDelegate;
     private final OnlineSpeechProvider chatSpeech;
     private final QwenOmniRealtimeChatProvider realtimeChat;
-    private final NavigationDialog navigationDialog;
-    private final com.autovoice.server.contracts.BusinessDialogue businessDialogue;
     private final com.autovoice.server.contracts.LocationContextEnricher locationEnricher;
-    private final com.autovoice.server.contracts.TravelGuideProvider travelGuide;
     /** Active chat domains, ordered by admission sequence for deterministic bounded eviction. */
     private final ConcurrentHashMap<String, Long> chatSessions = new ConcurrentHashMap<>();
     private final AtomicLong chatSequence = new AtomicLong();
@@ -110,14 +107,18 @@ public final class HybridBusinessChatSpeechProvider
             com.autovoice.server.contracts.TravelGuideProvider travelGuide,
             com.autovoice.server.contracts.LocationContextEnricher locationEnricher,
             com.autovoice.server.contracts.BusinessDialogue businessDialogue) {
-        this.businessDialogue = java.util.Objects.requireNonNull(businessDialogue, "businessDialogue");
         this.asr = asr;
-        this.businessLlm = businessLlm;
+        this.businessDelegate = new ClassicOnlineSpeechProvider(
+                asr,
+                businessLlm,
+                navigationDialog == null ? NavigationDialog.NONE : navigationDialog,
+                travelGuide == null ? com.autovoice.server.contracts.TravelGuideProvider.NONE : travelGuide,
+                locationEnricher == null ? com.autovoice.server.contracts.LocationContextEnricher.NONE : locationEnricher,
+                java.util.Objects.requireNonNull(businessDialogue, "businessDialogue"));
         this.chatSpeech = chatSpeech;
-        this.navigationDialog = navigationDialog;
         this.realtimeChat = realtimeChat;
-        this.travelGuide = travelGuide;
-        this.locationEnricher = locationEnricher;
+        this.locationEnricher = locationEnricher == null
+                ? com.autovoice.server.contracts.LocationContextEnricher.NONE : locationEnricher;
     }
 
     @Override
@@ -278,33 +279,7 @@ public final class HybridBusinessChatSpeechProvider
             return CompletableFuture.completedFuture(new OnlineSpeechResult(
                     Reply.ofAction(enterChatIntent(), ENTER_CHAT_REPLY), asrText));
         }
-        return locationEnricher.then(context,
-                enriched -> completeBusiness(enriched, utteranceId, transcript, asrText, sink));
-    }
-
-    private CompletableFuture<OnlineSpeechResult> completeBusiness(SessionContext context,
-            String utteranceId, String transcript, String asrText, OnlineAudioSink sink) {
-        var location = RequestLocation.from(context);
-        LOG.info("business_location_context recordId={} input={} hasParsedFix={} nearbyAnchor={} referenceCity={}",
-                utteranceId != null && utteranceId.matches("(?i)[0-9a-f]{8}(?:-[0-9a-f]{4}){3}-[0-9a-f]{12}")
-                        ? utteranceId : "unavailable",
-                asrText.isEmpty() ? "text" : "speech", location != null,
-                RequestLocation.nearbyLocation(context) != null,
-                location != null && location.referenceCity(System.currentTimeMillis()) != null);
-        CompletableFuture<Reply> source = businessDialogue.complete(context, transcript, (fixed, input) ->
-                navigationDialog.complete(fixed, input, () -> businessLlm.chat(input, fixed, utteranceId)));
-        CompletableFuture<OnlineSpeechResult> out = new CompletableFuture<>() {
-            @Override public boolean cancel(boolean mayInterruptIfRunning) {
-                source.cancel(mayInterruptIfRunning);
-                return super.cancel(mayInterruptIfRunning);
-            }
-        };
-        source.whenComplete((reply, error) -> {
-            if (error != null) out.completeExceptionally(error);
-            else out.complete(new OnlineSpeechResult(
-                    travelGuide.prepare(reply, transcript, context, utteranceId, sink), asrText));
-        });
-        return out;
+        return businessDelegate.completeBusinessText(transcript, context, utteranceId, asrText, sink);
     }
 
     private CompletableFuture<OnlineSpeechResult> processChat(
@@ -437,13 +412,17 @@ public final class HybridBusinessChatSpeechProvider
 
     @Override public void cancel(SessionContext context, String utteranceId) {
         if (utteranceId == null) return;
-        active.cancelTurn(utteranceId);
+        if (context != null) {
+            active.cancelTurn(context.owner(), context.sessionId(), utteranceId);
+        } else {
+            active.cancelTurn(utteranceId);
+        }
         chatSpeech.cancel(utteranceId);
-        travelGuide.cancel(context, utteranceId);
+        businessDelegate.cancel(context, utteranceId);
     }
 
     @Override public void admitTravel(SessionContext context, String utteranceId) {
-        travelGuide.admit(context, utteranceId);
+        businessDelegate.admitTravel(context, utteranceId);
     }
 
     /** Application-owned router closes its private ASR workers and the composed Qwen HTTP provider. */

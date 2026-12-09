@@ -64,4 +64,46 @@ const actionWithoutSource = readJson("fixtures/gateway-reply-action-no-source.js
 validate("contracts/intent.schema.json", "fixtures/gateway-reply-action-no-source.json#payload.intent",
   actionWithoutSource.payload.intent);
 
-console.log("Schema validation passed for valid/invalid gateway fixtures, demo configs, and canonical intent.");
+const bdSchema = readJson("contracts/business-dialogue.schema.json");
+const bdDefValidators = new Map();
+function getBusinessDialogueValidator(kind) {
+  let check = bdDefValidators.get(kind);
+  if (!check) {
+    check = ajv.getSchema(`${bdSchema.$id}#/$defs/${kind}`);
+    if (!check) {
+      throw new Error(`Unknown business-dialogue $defs kind: ${kind}`);
+    }
+    bdDefValidators.set(kind, check);
+  }
+  return check;
+}
+
+for (const bdFile of ["fixtures/business-dialogue-wire-v1.json", "fixtures/business-dialogue-ordered-trip-v1.json"]) {
+  const cases = readJson(bdFile);
+  for (const item of cases) {
+    // valid=false cases include cross-field semantic invariants (e.g. nextRevision == baseRevision + 1)
+    // enforced by Java/Kotlin domain validators beyond JSON Schema; validate all valid=true wire cases here.
+    if (!item.valid) continue;
+    const check = getBusinessDialogueValidator(item.kind);
+    if (!check(item.value)) {
+      throw new Error(`${bdFile}#${item.id} (${item.kind}) failed validation:\n${ajv.errorsText(check.errors, { separator: "\n" })}`);
+    }
+  }
+}
+
+const gatewaySchema = readJson("contracts/gateway-messages.schema.json");
+const schemaTypes = new Set(gatewaySchema.properties.type.enum);
+const protocolMd = fs.readFileSync(path.join(root, "protocol.md"), "utf8");
+const tableSection = protocolMd.split("## 2. 消息总览")[1]?.split("### 2.1")[0] ?? "";
+const docTypes = new Set(
+  Array.from(tableSection.matchAll(/^\|\s*`([a-z0-9_]+)`\s*\|/gm), (m) => m[1]),
+);
+const missingInDoc = [...schemaTypes].filter((t) => !docTypes.has(t));
+const extraInDoc = [...docTypes].filter((t) => !schemaTypes.has(t));
+if (missingInDoc.length > 0 || extraInDoc.length > 0) {
+  throw new Error(
+    `shared/protocol.md §2 message table drifted from gateway-messages.schema.json: missing=${missingInDoc.join(",") || "none"}, extra=${extraInDoc.join(",") || "none"}`,
+  );
+}
+
+console.log("Schema validation passed for gateway fixtures, business-dialogue fixtures, protocol.md index, demo configs, and canonical intent.");

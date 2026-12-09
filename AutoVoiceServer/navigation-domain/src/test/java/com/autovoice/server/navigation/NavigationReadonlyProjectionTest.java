@@ -1,4 +1,7 @@
-package com.autovoice.server.agentloop;
+package com.autovoice.server.navigation;
+
+import com.autovoice.server.agentloop.AgentToolCall;
+import com.autovoice.server.agentloop.AgentToolResult;
 import org.junit.jupiter.api.Test;
 import static org.junit.jupiter.api.Assertions.*;
 

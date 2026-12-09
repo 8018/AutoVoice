@@ -125,7 +125,7 @@ class HybridBusinessChatSpeechProviderTest {
 
     @Test
     void voiceAndTextPreserveNumberedCandidateSpeechAndSelectionIdentity() throws Exception {
-        Reply candidates = com.autovoice.server.agentloop.NavigationCandidateReplies.fromResolution("""
+        Reply candidates = com.autovoice.server.navigation.NavigationCandidateReplies.fromResolution("""
                 {"destinations":[{"query":"万达广场","candidates":[
                   {"poiname":"万达广场东店","lat":30.1,"lon":120.1,"address":"中山路1号"},
                   {"poiname":"万达广场西店","lat":30.2,"lon":120.2,"address":"人民路8号"}]}]}

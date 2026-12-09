@@ -31,6 +31,7 @@ internal class SpeechPipeline(
     onTurnConfirmed: (String) -> Unit = {},
     onCloudWon: (String) -> Unit = {},
     streamingCloud: StreamingCloudRunner? = cloud as? StreamingCloudRunner,
+    emitsUnrecognizedOnEmptyTurn: Boolean = cfg.frontend == "webrtc.apm",
 ) : EngineDialogueControl, EngineTextControl, AutoCloseable {
     private val engineEvents: EngineEvents get() = events()
     private val realtimeChat = cloud as? RealtimeChatRunner
@@ -71,7 +72,7 @@ internal class SpeechPipeline(
             cloudText = cloud as? CloudTextNluEngine,
             onLocalAdmissionPressure = { id -> telemetry.recordFor(id,"local_admission_pressure","warn",
                 mapOf("reason" to "local_request_capacity")) },
-            onTurnUnrecognized = if (cfg.frontend == "webrtc.apm") { turnId ->
+            onTurnUnrecognized = if (emitsUnrecognizedOnEmptyTurn) { turnId ->
                 engineEvents.onTurnUnrecognized(turnId)
             } else null,
             onTextFailure = { requestId, error ->

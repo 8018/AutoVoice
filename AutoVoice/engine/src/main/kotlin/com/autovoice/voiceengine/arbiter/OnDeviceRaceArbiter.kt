@@ -120,11 +120,11 @@ class OnDeviceRaceArbiter(
 
     /** Registers the result listener and starts the cloud-preference window for a turn. */
     override fun openTurn(turnId: String, select: (EngineResult) -> EngineResult?, output: (ArbitrationOutput) -> Unit) {
-        inbox.trySend(Message.Open(turnId, select, output)).getOrThrow()
+        enqueue(Message.Open(turnId, select, output))
     }
 
     override fun submitCloud(turnId: String, reply: Reply) {
-        inbox.trySend(Message.Cloud(turnId, reply)).getOrThrow()
+        enqueue(Message.Cloud(turnId, reply))
     }
 
     override fun submitLocal(
@@ -133,16 +133,25 @@ class OnDeviceRaceArbiter(
         admission: LocalAdmission,
         immediateReason: String,
     ) {
-        inbox.trySend(Message.Local(turnId, nlu, admission, immediateReason)).getOrThrow()
+        enqueue(Message.Local(turnId, nlu, admission, immediateReason))
     }
 
     override fun submitPending(turnId: String) {
-        inbox.trySend(Message.Pending(turnId)).getOrThrow()
+        enqueue(Message.Pending(turnId))
     }
 
     /** Releases a held/future local semantic immediately because the cloud route cannot answer. */
     override fun submitCloudUnavailable(turnId: String, reason: String) {
-        inbox.trySend(Message.CloudUnavailable(turnId, reason)).getOrThrow()
+        enqueue(Message.CloudUnavailable(turnId, reason))
+    }
+
+    private fun enqueue(message: Message) {
+        val result = inbox.trySend(message)
+        if (result.isSuccess || result.isClosed) return
+        reportFailure(
+            result.exceptionOrNull()
+                ?: IllegalStateException("on-device arbitration inbox full (capacity=$INBOX_CAPACITY)"),
+        )
     }
 
     private suspend fun consume() {
@@ -396,7 +405,7 @@ class OnDeviceRaceArbiter(
     }
 
     private companion object {
-        /** Control messages are low-volume; overflow is explicit at the producer via getOrThrow. */
+        /** Control messages are low-volume; closed submissions are ignored and overflow reports via onPipelineFailure. */
         const val INBOX_CAPACITY = 256
     }
 }

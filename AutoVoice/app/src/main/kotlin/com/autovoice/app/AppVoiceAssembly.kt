@@ -66,8 +66,13 @@ internal object AppVoiceAssembly {
                 navigationContextProvider = { dialogueManager?.navigationContext()?.toGatewayContext() },
             )
             cleanup.addLast { owner.close() }
-            val telemetry = createTelemetry(cfg, owner)
-            cleanup.addLast { telemetry.finishOpenRounds("engine_closed"); telemetry.close() }
+            val telemetryScope = CoroutineScope(SupervisorJob() + Dispatchers.IO)
+            val telemetry = createTelemetry(cfg, owner, telemetryScope)
+            cleanup.addLast {
+                telemetry.finishOpenRounds("engine_closed")
+                telemetry.close()
+                telemetryScope.cancel()
+            }
             val bindings = ApplicationGatewayBindings(owner, onGuideChanged,
                 onNavigationContextMissing = { dialogueManager?.onContextMissing(it) },
                 onSessionRecovery = { _, _ -> dialogueManager?.onTransportReady() },
@@ -149,7 +154,7 @@ internal object AppVoiceAssembly {
         }
     }
 
-    private fun createTelemetry(cfg: DemoConfig, owner: GatewayConnectionOwner) =
+    private fun createTelemetry(cfg: DemoConfig, owner: GatewayConnectionOwner, telemetryScope: CoroutineScope) =
         TelemetryClient(
             source = "button",
             warn = { message, cause -> android.util.Log.w("TelemetryClient", message, cause) },
@@ -160,8 +165,9 @@ internal object AppVoiceAssembly {
                 .build(),
             baseUrl = cfg.cloud.telemetry?.url ?: telemetryBaseUrl(cfg.cloud.gatewayUrl),
             deviceId = cfg.cloud.deviceId,
-            // Diagnostic close-out must survive VoiceEngine.close() cancelling its own scope.
-            scope = CoroutineScope(SupervisorJob() + Dispatchers.IO),
+            // Diagnostic close-out must survive VoiceEngine.close() cancelling its own scope;
+            // telemetryScope is explicitly cancelled after telemetry.close() in release().
+            scope = telemetryScope,
             enabled = cfg.cloud.telemetry?.enabled ?: false,
             clock = { System.currentTimeMillis() + owner.clockOffsetMs() },
         )
