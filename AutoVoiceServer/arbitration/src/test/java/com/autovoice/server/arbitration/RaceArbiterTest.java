@@ -487,4 +487,23 @@ class RaceArbiterTest {
                 "旧轮即使晚到也应独立完成仲裁；是否下行由会话输出层判断");
         assertEquals(2, log.size());
     }
+
+    @Test
+    void winnerCancelsPendingSafetyAndGraceTimersImmediately() {
+        java.util.concurrent.ScheduledThreadPoolExecutor tracked =
+                new java.util.concurrent.ScheduledThreadPoolExecutor(1);
+        tracked.setRemoveOnCancelPolicy(true);
+        try {
+            RaceArbiter trackedArbiter = new RaceArbiter(60_000, 30_000, tracked, sink);
+            CompletableFuture<OfflineCommandHit> offline = new CompletableFuture<>();
+            CompletableFuture<Reply> llm = CompletableFuture.completedFuture(Reply.ofText("llm"));
+            CompletableFuture<ArbiterDecision> decision = trackedArbiter.decide(offline, llm, ctx, "utt-timer");
+            sleep(30); // 让 LLM 进入宽限期调度
+            offline.complete(hit("打开空调"));
+            assertEquals("offline_won", decision.join().reason());
+            assertTrue(tracked.getQueue().isEmpty(), "仲裁胜出后 safety/grace 定时器应立即取消并移出队列");
+        } finally {
+            tracked.shutdownNow();
+        }
+    }
 }

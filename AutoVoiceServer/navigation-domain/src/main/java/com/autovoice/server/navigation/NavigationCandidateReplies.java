@@ -1,4 +1,6 @@
-package com.autovoice.server.agentloop;
+package com.autovoice.server.navigation;
+
+import com.autovoice.server.agentloop.AgentToolResult;
 
 import com.autovoice.server.contracts.Intent;
 import com.autovoice.server.contracts.NavigationRoutePreview;

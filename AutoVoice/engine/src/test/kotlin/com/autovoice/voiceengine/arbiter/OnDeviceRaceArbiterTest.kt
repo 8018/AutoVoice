@@ -299,4 +299,20 @@ class OnDeviceRaceArbiterTest {
             arbiter.close()
         }
     }
+
+    @Test
+    fun `submissions after close are ignored without throwing`() {
+        val failures = CopyOnWriteArrayList<Throwable>()
+        val arbiter = OnDeviceRaceArbiter(
+            sink = DecisionSink {},
+            onPipelineFailure = failures::add,
+        )
+        arbiter.close()
+        arbiter.openTurn("turn-after-close") {}
+        arbiter.submitCloud("turn-after-close", TextReply("late"))
+        arbiter.submitLocal("turn-after-close", nlu(normalIntent()))
+        arbiter.submitPending("turn-after-close")
+        arbiter.submitCloudUnavailable("turn-after-close", "closed")
+        assertTrue(failures.isEmpty())
+    }
 }

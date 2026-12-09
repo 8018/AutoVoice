@@ -43,6 +43,7 @@ private class OpenSpeechChannel : SpeechChannel {
         localBridgeAvailable = admissionBound,
         openMicDeviceValidated = false,
         renderReferenceUnavailableReason = null,
+        emitsUnrecognizedOnEmptyTurn = true,
     )
     override fun validateConfig(config: DemoConfig) = config.validateProviders(
         frontend = setOf("webrtc.apm"), vad = setOf("webrtc.vad"), ecnr = setOf("none"),

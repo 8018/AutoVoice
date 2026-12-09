@@ -147,7 +147,8 @@ public class AppConfig {
                     return JSON.readValue(authDevices, new TypeReference<Map<String, String>>() {});
                 } catch (Exception e) {
                     throw new IllegalArgumentException(
-                            "AUTOVOICE_GATEWAY_AUTH_DEVICES 不是合法的 {deviceId: token} JSON map: " + authDevices, e);
+                            "AUTOVOICE_GATEWAY_AUTH_DEVICES 不是合法的 {deviceId: token} JSON map (length="
+                                    + authDevices.length() + ")", e);
                 }
             }
         }
@@ -376,12 +377,23 @@ public class AppConfig {
         AutovoiceProperties.Gateway g = props.gateway();
         long safetyTimeoutMs = Math.max(
                 props.arbitration().safetyTimeoutMs(), online.minimumTurnTimeoutMs());
-        return new VoiceGatewayHandler(online, tts, offline, registry,
-                safetyTimeoutMs, props.offline().asrFailWaitMs(),
-                props.arbitration().offlineGraceMs(), g.authEnabled(), g.authDevicesMap(), g.maxConnections(),
-                g.maxAudioBytes(), recorder, navigationDialog,
-                new com.autovoice.server.contracts.ConnectionQuota(g.maxConnectionsPerDevice()),
-                g.helloDeadlineMs(), g.drainTimeoutMs(), routePreview, businessDialogue);
+        var options = com.autovoice.server.gateway.GatewayOptions.builder()
+                .safetyTimeoutMs(safetyTimeoutMs)
+                .asrFailWaitMs(props.offline().asrFailWaitMs())
+                .offlineGraceMs(props.arbitration().offlineGraceMs())
+                .authEnabled(g.authEnabled())
+                .authDevices(g.authDevicesMap())
+                .maxConnections(g.maxConnections())
+                .maxAudioBytes(g.maxAudioBytes())
+                .recorder(recorder)
+                .navigationDialog(navigationDialog)
+                .connectionQuota(new com.autovoice.server.contracts.ConnectionQuota(g.maxConnectionsPerDevice()))
+                .helloDeadlineMs(g.helloDeadlineMs())
+                .drainTimeoutMs(g.drainTimeoutMs())
+                .routePreview(routePreview)
+                .businessDialogue(businessDialogue)
+                .build();
+        return new VoiceGatewayHandler(online, tts, offline, registry, options);
     }
 
     private static final org.slf4j.Logger LOG = org.slf4j.LoggerFactory.getLogger(AppConfig.class);

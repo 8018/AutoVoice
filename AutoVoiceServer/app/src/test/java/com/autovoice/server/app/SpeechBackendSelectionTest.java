@@ -1,0 +1,71 @@
+package com.autovoice.server.app;
+
+import com.autovoice.server.agentloop.AgentExecutionRuntime;
+import com.autovoice.server.contracts.AsrProvider;
+import com.autovoice.server.contracts.BusinessDialogue;
+import com.autovoice.server.contracts.LlmProvider;
+import com.autovoice.server.contracts.LocationContextEnricher;
+import com.autovoice.server.contracts.NavigationDialog;
+import com.autovoice.server.contracts.OnlineSpeechProvider;
+import com.autovoice.server.contracts.Reply;
+import com.autovoice.server.contracts.TravelGuideProvider;
+import com.autovoice.server.skillmcp.ChatSystemPromptStore;
+import com.autovoice.server.skillmcp.McpSkillRegistry;
+import com.autovoice.server.skillmcp.SystemPromptStore;
+import com.autovoice.server.speechclassic.ClassicOnlineSpeechProvider;
+import com.autovoice.server.speechqwenomni.HybridBusinessChatSpeechProvider;
+import okhttp3.OkHttpClient;
+import org.junit.jupiter.api.Test;
+import org.springframework.boot.test.context.runner.ApplicationContextRunner;
+
+import java.util.List;
+import java.util.concurrent.CompletableFuture;
+
+import static org.junit.jupiter.api.Assertions.assertEquals;
+import static org.junit.jupiter.api.Assertions.assertInstanceOf;
+import static org.junit.jupiter.api.Assertions.assertTrue;
+
+/**
+ * 验证单一 app.jar 下通过 autovoice.speech.backend 运行时互斥装配 Classic / Omni 语音后端。
+ */
+class SpeechBackendSelectionTest {
+
+    private final ApplicationContextRunner baseRunner = new ApplicationContextRunner()
+            .withUserConfiguration(ClassicBackendConfig.class, OmniBackendConfig.class)
+            .withBean(OkHttpClient.class, OkHttpClient::new)
+            .withBean(AsrProvider.class, () -> (pcm, ctx) -> "测试")
+            .withBean(LlmProvider.class, () -> (text, ctx) -> CompletableFuture.completedFuture(Reply.ofText("ok")))
+            .withBean(NavigationDialog.class, () -> NavigationDialog.NONE)
+            .withBean(TravelGuideProvider.class, () -> TravelGuideProvider.NONE)
+            .withBean(LocationContextEnricher.class, () -> LocationContextEnricher.NONE)
+            .withBean(BusinessDialogue.class, () -> BusinessDialogue.NONE)
+            .withBean(McpSkillRegistry.class, () -> new McpSkillRegistry(
+                    null, null, new SystemPromptStore(),
+                    600_000L, 1_000L, (cfg, timeout) -> null))
+            .withBean(ChatSystemPromptStore.class, ChatSystemPromptStore::new)
+            .withBean(AgentExecutionRuntime.class, AgentExecutionRuntime::new)
+            .withBean(AppConfig.AutovoiceProperties.class, () -> new AppConfig.AutovoiceProperties(
+                    null,
+                    new AppConfig.AutovoiceProperties.Providers("deepseek", "aliyun", "aliyun"),
+                    new AppConfig.AutovoiceProperties.Secrets(
+                            "", "", "", "deepseek-key", "", "", "", "dashscope-key", "ws-1"),
+                    null, null, null, null));
+
+    @Test
+    void defaultsToClassicBackendWhenPropertyMissing() {
+        baseRunner.run(ctx -> {
+            assertTrue(ctx.containsBean("classicBackendConfig"));
+            assertEquals(1, ctx.getBeansOfType(OnlineSpeechProvider.class).size());
+            assertInstanceOf(ClassicOnlineSpeechProvider.class, ctx.getBean(OnlineSpeechProvider.class));
+        });
+    }
+
+    @Test
+    void selectsOmniBackendWhenConfiguredAtRuntime() {
+        baseRunner.withPropertyValues("autovoice.speech.backend=omni").run(ctx -> {
+            assertTrue(ctx.containsBean("omniBackendConfig"));
+            assertEquals(1, ctx.getBeansOfType(OnlineSpeechProvider.class).size());
+            assertInstanceOf(HybridBusinessChatSpeechProvider.class, ctx.getBean(OnlineSpeechProvider.class));
+        });
+    }
+}

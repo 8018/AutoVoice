@@ -1,7 +1,7 @@
 package com.autovoice.server.skillmcp;
 
 import com.autovoice.server.navigation.NavigationAttributeVerifier.*;
-import com.autovoice.server.agentloop.NavigationCandidateReplies;
+import com.autovoice.server.navigation.NavigationCandidateReplies;
 import com.fasterxml.jackson.databind.*;
 import org.junit.jupiter.api.Test;
 import java.time.*;

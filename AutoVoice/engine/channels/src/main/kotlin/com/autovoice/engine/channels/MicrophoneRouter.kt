@@ -39,6 +39,7 @@ class MicrophoneRouter(
     private val onWakeError: (Throwable) -> Unit = {},
     private val ioDispatcher: CoroutineDispatcher = Dispatchers.IO,
 ) : AutoCloseable {
+    private val trackStrategy: CaptureTrackStrategy = CaptureTrackStrategy.forCapture(capture)
     private val jobs = mutableListOf<Job>()
     private val denoisedBlocks = mutableListOf<ByteArray>()
     private val cloudStreamLock = Any()
@@ -250,12 +251,12 @@ class MicrophoneRouter(
             consumeCapturedBatches(completion.batches,allowStop = false)
         }
         recording = false
-        if (capture.frontendBatchSignal == null) resetCloudStreamGate()
+        if (trackStrategy.resetCloudGateBeforeStop()) resetCloudStreamGate()
         wakeTurn = false
         if (completion == null) capture.stop()
         updateState { it.copy(recording = false) }
         val tail = completion?.tail ?: capture.finishProcessedAudio()
-        if (capture.frontendBatchSignal != null) {
+        if (!trackStrategy.resetCloudGateBeforeStop()) {
             if (cloudVadActive && tail.isNotEmpty()) pipeline.appendStreamingCloudAudio(tail)
             resetCloudStreamGate()
         }
@@ -333,7 +334,7 @@ class MicrophoneRouter(
     }
 
     private fun consumeOpenBatches(allowStop: Boolean = true) {
-        if (capture.frontendBatchSignal == null) return
+        if (!trackStrategy.usesBatchSignal) return
         val failure = capture.frontendFailure
         if (failure != null) {
             capture.drainFrontendBatches()
@@ -395,14 +396,14 @@ class MicrophoneRouter(
 
     private fun onRawBlock(block: ByteArray) {
         if (chatLocked) {
-            if (recording && capture.frontendBatchSignal == null) pipeline.appendRealtimeChatAudio(block)
+            if (recording && trackStrategy.shouldForwardRawBlockToChat()) pipeline.appendRealtimeChatAudio(block)
             return
         }
         if (state.wakeListening) {
             runCatching { wakeWord.accept(block) }.onFailure(::onWakeFailure)
         }
         if (recording) return
-        if (capture.frontendBatchSignal != null) return // Open auxiliary observations come from the same processed batch, never raw PCM.
+        if (!trackStrategy.shouldDetectAuxiliaryOnRawBlock()) return // Open auxiliary observations come from the same processed batch, never raw PCM.
         val window = route as? MicrophoneRoute.FollowUp
         if (capture.detectOpenMicBargeIn(block)) {
             scope.launch { synchronized(captureBatchLock) { onOpenMicBargeInDetected() } }
@@ -429,7 +430,7 @@ class MicrophoneRouter(
                 }
                 pipeline.onVadEnd()
                 if (wakeTurn && recording) {
-                    if (capture.frontendBatchSignal != null) stopAfterOpenDrain = true else stopTurn()
+                    if (trackStrategy.deferWakeStopUntilBatchDrain()) stopAfterOpenDrain = true else stopTurn()
                 }
             }
         }
@@ -537,15 +538,13 @@ class MicrophoneRouter(
             updateState { it.copy(permissionRequired = true) }
             return
         }
-        if (capture.frontendBatchSignal != null) {
-            val owner = capture.beginStreamingInput()
-            if (owner == null) {
-                capture.stopMonitoring()
-                updateState { it.copy(recording = false,permissionRequired = false) }
-                return
-            }
-            activeInputEpoch = owner.inputEpoch
+        val (started, epoch) = trackStrategy.beginChatInput(capture)
+        if (!started) {
+            capture.stopMonitoring()
+            updateState { it.copy(recording = false, permissionRequired = false) }
+            return
         }
+        if (epoch != null) activeInputEpoch = epoch
         recording = true
         realtimeSessionActive = true
         pipeline.startRealtimeChat()
@@ -563,7 +562,7 @@ class MicrophoneRouter(
     private fun endChatCapture(clearMode: Boolean = false) {
         if (recording) {
             recording = false
-            if (capture.frontendBatchSignal != null) capture.endStreamingInput() else capture.stop()
+            trackStrategy.endChatInput(capture)
         }
         activeInputEpoch = null
         if (realtimeSessionActive) {

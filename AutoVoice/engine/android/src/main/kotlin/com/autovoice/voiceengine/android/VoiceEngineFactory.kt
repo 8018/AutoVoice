@@ -108,7 +108,8 @@ object VoiceEngineFactory {
             val localEngines = channel.createLocalEngines(context, cfg, scope)
             cleanup.addLast { localEngines.shutdown() }
             val onDeviceArbiter = createSemanticArbitration(cfg.cloud.waitMs, telemetrySink, telemetry::recordFor)
-            cleanup.addLast { onDeviceArbiter.close() }
+            val arbiterCleanup: suspend () -> Unit = { onDeviceArbiter.close() }
+            cleanup.addLast(arbiterCleanup)
             val engineRef = AtomicReference<SpeechPipeline?>()
             val pipeline = SpeechPipeline(
                 cfg = cfg, arbiter = onDeviceArbiter, telemetry = telemetry, events = { events },
@@ -150,8 +151,10 @@ object VoiceEngineFactory {
                 cloud = cloudRunner,
 
                 scope = scope, recognitionGate = recognitionGate, debugBuild = ports.debug,
+                emitsUnrecognizedOnEmptyTurn = channel.capabilities.emitsUnrecognizedOnEmptyTurn,
             )
-            cleanup.removeLast() // CandidateCoordinator now owns the arbiter.
+            // CandidateCoordinator now owns the arbiter; remove by explicit reference rather than stack position.
+            cleanup.remove(arbiterCleanup)
             cleanup.addLast { pipeline.close() }
             engineRef.set(pipeline)
             localEngines.bindAdmission(LocalRequestAdmissionProvider(pipeline::localAdmission))

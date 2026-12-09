@@ -1,7 +1,7 @@
 package com.autovoice.server.app;
 
 import com.autovoice.server.agentloop.AgentExecutionRuntime;
-import com.autovoice.server.agentloop.NavigationCandidateReplies;
+import com.autovoice.server.navigation.NavigationCandidateReplies;
 import com.autovoice.server.asrgateway.AliyunAsrProvider;
 import com.autovoice.server.asrgateway.AliyunTokenClient;
 import com.autovoice.server.asrgateway.IflytekIatAsrProvider;

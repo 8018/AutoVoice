@@ -85,12 +85,12 @@ public final class VoiceGatewayHandler implements WebSocketHandler, AutoCloseabl
     private static final String CONVERSATION_SCOPE = "conversation_scope_v1";
     private static final String TRIP_DRAFT_CAPABILITY = "navigationTripDraft";
     public static final String DEFAULT_LANGUAGE = "zh-CN";
-    private static final long DEFAULT_SAFETY_TIMEOUT_MS = 4000;
-    private static final long DEFAULT_ASR_FAIL_WAIT_MS = 2000;
-    private static final long DEFAULT_OFFLINE_GRACE_MS = 1500;
-    private static final int DEFAULT_MAX_CONNECTIONS = 32;
+    static final long DEFAULT_SAFETY_TIMEOUT_MS = 4000;
+    static final long DEFAULT_ASR_FAIL_WAIT_MS = 2000;
+    static final long DEFAULT_OFFLINE_GRACE_MS = 1500;
+    static final int DEFAULT_MAX_CONNECTIONS = 32;
     /** 单段最多 60 秒 PCM（16kHz / 16bit / mono），防止连接持续推帧耗尽堆内存。 */
-    private static final int DEFAULT_MAX_AUDIO_BYTES = 60 * 16_000 * 2;
+    static final int DEFAULT_MAX_AUDIO_BYTES = 60 * 16_000 * 2;
     /** D10a:每设备并发连接上限(未认证连接按空主体独立计数)。 */
     static final int DEFAULT_PER_DEVICE_CONNECTIONS = 4;
     /** D10a:重建连接后完成握手的期限;超时关闭,避免只占名额不握手。 */
@@ -161,6 +161,18 @@ public final class VoiceGatewayHandler implements WebSocketHandler, AutoCloseabl
     private final ConcurrentMap<TurnKey, Long> completedTurns = new ConcurrentHashMap<>();
     /** Accepted explicit text IDs are never replayed, including after reconnect. */
     private final ConcurrentMap<TurnKey, Long> acceptedTextRequests = new ConcurrentHashMap<>();
+
+    /** 推荐主构造器：通过 {@link GatewayOptions} Builder 注入参数，替代 19 参层叠构造器。 */
+    public VoiceGatewayHandler(OnlineSpeechProvider online, TtsProvider tts,
+                               OfflineCommandService offline, SessionRegistry registry,
+                               GatewayOptions options) {
+        this(online, tts, offline, registry,
+                options.safetyTimeoutMs(), options.asrFailWaitMs(), options.offlineGraceMs(),
+                options.authEnabled(), options.authDevices(), options.maxConnections(),
+                options.maxAudioBytes(), options.recorder(), options.navigationDialog(),
+                options.connectionQuota(), options.helloDeadlineMs(), options.drainTimeoutMs(),
+                options.downlinkBudgetBytes(), options.routePreview(), options.businessDialogue());
+    }
 
     /** demo 默认仲裁参数（安全兜底 4s，ASR 失败等离线窗口 2s，离线宽限期 1.5s）；鉴权关、连接上限 32。 */
     public VoiceGatewayHandler(OnlineSpeechProvider online, TtsProvider tts,
@@ -340,43 +352,19 @@ public final class VoiceGatewayHandler implements WebSocketHandler, AutoCloseabl
 
     /** D05a:获准输出的候选回复在准入后提交(晚到/落败回复到不了这里)。 */
     private static boolean requiresTripDraft(Intent intent) {
-        if (intent == null || !"navigation".equals(intent.domain())) return false;
-        if ("draft_trip".equals(intent.intent())) return true;
-        var waypoints = intent.slots().get("waypoints");
-        return "navigate".equals(intent.intent()) && waypoints != null
-                && waypoints.value() instanceof String value && !value.isBlank();
+        return GatewayNavigationGuards.requiresTripDraft(intent);
     }
 
     private static boolean requiresRoutePreview(Intent intent) {
-        return intent != null && "navigation".equals(intent.domain())
-                && ("preview_routes".equals(intent.intent())
-                    || (intent.slots() != null && intent.slots().containsKey("routePreviewPreference")));
+        return GatewayNavigationGuards.requiresRoutePreview(intent);
     }
 
     private static boolean supportsRoutePreview(SessionContext context) {
-        return context != null && Boolean.TRUE.equals(
-                context.attrs().get(GatewayRoutePreviewEndpoint.CAPABILITY));
+        return GatewayNavigationGuards.supportsRoutePreview(context);
     }
 
     private boolean commitNavigationOnAdmit(SessionContext ctx, SegmentPipeline.SegmentResult result) {
-        Intent intent = result.intent();
-        if (intent == null || ctx == null) return true;
-        if ("navigation".equals(intent.domain()) && ctx.attrs().get(com.autovoice.server.contracts.BusinessDialogue.ATTR_CONTEXT)
-                instanceof com.autovoice.server.contracts.BusinessContext input) {
-            var close = new com.autovoice.server.contracts.DialogueEvent(ctx.sessionId(),UUID.randomUUID().toString(),
-                    com.autovoice.server.contracts.DialogueEvent.Type.CLOSE,input.businessTaskId(),input.businessRevision(),
-                    null,null,null,null,null,"LEGACY_REPLACED",null,null);
-            try {
-                var response=businessDialogue.event(ctx,close).get(5,TimeUnit.SECONDS);
-                if(response==null || response.receipt()==null || !close.eventId().equals(response.receipt().inReplyToEventId())
-                        || !input.businessTaskId().equals(response.receipt().businessTaskId())
-                        || !(response.receipt().status()==com.autovoice.server.contracts.DialogueEventResult.Status.ACCEPTED
-                        || response.receipt().status()==com.autovoice.server.contracts.DialogueEventResult.Status.DUPLICATE))return false;
-            } catch(Exception failure) { if(failure instanceof InterruptedException)Thread.currentThread().interrupt();return false; }
-        }
-        navigationDialog.commit(ctx, Reply.ofAction(intent,
-                result.speakText() == null ? "" : result.speakText()));
-        return true;
+        return GatewayNavigationGuards.commitOnAdmit(ctx, result, businessDialogue, navigationDialog);
     }
 
     @Override
@@ -1512,12 +1500,9 @@ public final class VoiceGatewayHandler implements WebSocketHandler, AutoCloseabl
             pipeline = new SegmentPipeline(online, arbiter, offline, asrFailWaitMs, sink, recorder);
         }
 
-        /** 本连接串行工作线程（M2）：audio_end 后的段处理在此执行，不占 WS 消息线程。 */
-        final ExecutorService connExecutor = Executors.newSingleThreadExecutor(r -> {
-            Thread t = new Thread(r, "gateway-conn-" + CONN_SEQ.incrementAndGet());
-            t.setDaemon(true);
-            return t;
-        });
+        /** 本连接串行工作线程（M2 / JDK 21 虚拟线程）：audio_end 后的段处理按连接 FIFO 串行执行，不占 OS 线程与 WS 消息线程。 */
+        final ExecutorService connExecutor = Executors.newSingleThreadExecutor(
+                Thread.ofVirtual().name("gateway-conn-", CONN_SEQ.incrementAndGet()).factory());
         final java.util.concurrent.atomic.AtomicReference<String> routePreviewPending = new java.util.concurrent.atomic.AtomicReference<>();
         final Queue<DecisionEntry> pendingDecisions = new ConcurrentLinkedQueue<>();
         final ConcurrentMap<String, TurnOutputPermit> outputPermits = new ConcurrentHashMap<>();

@@ -88,7 +88,7 @@ AEC 成功时界面显示“播报时可直接说话打断”，否则安全降�
 
 ### 1.5 网关地址配置
 
-`AutoVoice/app/src/main/assets/demo-full.json` 的云端网关**默认已指向已部署的
+`AutoVoice/app/src/{iflytek,open}/assets/demo-full.json` 的云端网关**默认已指向已部署的
 云服务器**（`AutoVoiceServer` 已部署在公网 `47.94.4.204:8080`，systemd 服务
 `autovoice-gateway` 管理）：
 

@@ -86,11 +86,13 @@ public final class RaceArbiter {
                                                      String segmentId) {
         Turn turn = new Turn(utteranceId, segmentId, offline, llm);
 
+        turn.safetyFuture = scheduler.schedule(
+                () -> post(turn, () -> onSafety(turn)), safetyTimeoutMs, TimeUnit.MILLISECONDS);
+
         // Registration order is explicit. Already-completed futures therefore enter FIFO in this
         // order; otherwise actual callback submission order decides, exactly like a Handler queue.
         offline.whenComplete((hit, error) -> post(turn, () -> onOffline(turn, hit, error)));
         llm.whenComplete((reply, error) -> post(turn, () -> onLlm(turn, reply, error)));
-        scheduler.schedule(() -> post(turn, () -> onSafety(turn)), safetyTimeoutMs, TimeUnit.MILLISECONDS);
         return turn.output;
     }
 
@@ -116,8 +118,9 @@ public final class RaceArbiter {
             turn.onlineFailed = true;
             if (turn.winner != null) return;
             if (turn.offlineResolved) dispatchOnlineFailure(turn);
-            else scheduler.schedule(() -> post(turn, () -> dispatchOnlineFailure(turn)),
-                    offlineGraceMs, TimeUnit.MILLISECONDS);
+            else turn.replaceGraceFuture(scheduler.schedule(
+                    () -> post(turn, () -> dispatchOnlineFailure(turn)),
+                    offlineGraceMs, TimeUnit.MILLISECONDS));
             return;
         }
         onEvent(turn.utteranceId, CloudArbiterEvent.received(ROUTE_LLM));
@@ -127,10 +130,10 @@ public final class RaceArbiter {
         }
         turn.heldLlm = reply;
         long generation = ++turn.graceGeneration;
-        scheduler.schedule(
+        turn.replaceGraceFuture(scheduler.schedule(
                 () -> post(turn, () -> onGraceExpired(turn, generation)),
                 offlineGraceMs,
-                TimeUnit.MILLISECONDS);
+                TimeUnit.MILLISECONDS));
     }
 
     private void onGraceExpired(Turn turn, long generation) {
@@ -150,10 +153,16 @@ public final class RaceArbiter {
             return;
         }
         turn.winner = Winner.OFFLINE;
+        turn.cancelTimers();
         Reply reply = Reply.ofAction(hit.intent(), SpeakTexts.speak(hit.intent()));
         log(entry(turn.utteranceId, ROUTE_NLU_TRADITIONAL, "offline_won"));
         onEvent(turn.utteranceId, CloudArbiterEvent.won(
                 ROUTE_NLU_TRADITIONAL, CloudArbiterEvent.Reason.PRIORITY, "offline_won"));
+        if (turn.heldLlm != null) {
+            turn.heldLlm = null;
+            onEvent(turn.utteranceId, CloudArbiterEvent.lost(
+                    ROUTE_LLM, CloudArbiterEvent.Reason.COMMAND_ALREADY_WON));
+        }
         turn.output.complete(new ArbiterDecision(reply, "offline_won", hit.text()));
     }
 
@@ -166,6 +175,7 @@ public final class RaceArbiter {
             return;
         }
         turn.winner = Winner.LLM;
+        turn.cancelTimers();
         log(entry(turn.utteranceId, ROUTE_LLM, "llm_reply"));
         onEvent(turn.utteranceId, CloudArbiterEvent.won(
                 ROUTE_LLM, CloudArbiterEvent.Reason.PRIORITY, "llm_reply"));
@@ -175,6 +185,8 @@ public final class RaceArbiter {
     private void onSafety(Turn turn) {
         if (turn.winner != null) return;
         turn.winner = Winner.SAFETY;
+        turn.heldLlm = null;
+        turn.cancelTimers();
         log(entry(turn.utteranceId, ROUTE_LLM, "safety_timeout"));
         onEvent(turn.utteranceId, CloudArbiterEvent.won(
                 ROUTE_LLM, CloudArbiterEvent.Reason.LLM_TIMEOUT, "safety_timeout"));
@@ -186,6 +198,8 @@ public final class RaceArbiter {
     private void dispatchOnlineFailure(Turn turn) {
         if (!turn.onlineFailed || turn.winner != null) return;
         turn.winner = Winner.FAILURE;
+        turn.heldLlm = null;
+        turn.cancelTimers();
         log(entry(turn.utteranceId, ROUTE_LLM, "online_failed"));
         onEvent(turn.utteranceId, CloudArbiterEvent.won(
                 ROUTE_LLM, CloudArbiterEvent.Reason.LLM_FAILED, "online_failed"));
@@ -281,6 +295,26 @@ public final class RaceArbiter {
         Reply heldLlm;
         long graceGeneration;
         Winner winner;
+        java.util.concurrent.ScheduledFuture<?> safetyFuture;
+        java.util.concurrent.ScheduledFuture<?> graceFuture;
+
+        void replaceGraceFuture(java.util.concurrent.ScheduledFuture<?> next) {
+            if (graceFuture != null) {
+                graceFuture.cancel(false);
+            }
+            graceFuture = next;
+        }
+
+        void cancelTimers() {
+            if (safetyFuture != null) {
+                safetyFuture.cancel(false);
+                safetyFuture = null;
+            }
+            if (graceFuture != null) {
+                graceFuture.cancel(false);
+                graceFuture = null;
+            }
+        }
 
         Turn(String utteranceId, String segmentId,
              CompletableFuture<OfflineCommandHit> offlineFuture,

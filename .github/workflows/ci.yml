@@ -36,17 +36,8 @@ jobs:
           node --test tools/qa/tests/*.test.mjs
 
   server-gradle:
-    name: Server (${{ matrix.backend }}) tests and coverage
+    name: Server tests and coverage
     runs-on: ubuntu-latest
-    strategy:
-      fail-fast: false
-      matrix:
-        include:
-          - backend: classic
-            test_args: test :app:bootJar
-          - backend: omni
-            # Omni is hybrid: DeepSeek handles business intents and Qwen handles explicit chat mode.
-            test_args: test -x :app:test :app:bootJar
     defaults:
       run:
         working-directory: AutoVoiceServer
@@ -68,7 +59,7 @@ jobs:
           test "$(grep -c '^SKILL_MANAGER_URL=' deploy/env.example-dev)" -eq 1
           grep -Fqx 'SKILL_MANAGER_URL=http://127.0.0.1:8093' deploy/env.example-dev
           grep -Fq "expected_skill_manager_url='SKILL_MANAGER_URL=http://127.0.0.1:8093'" deploy/deploy-release.sh
-      - run: ./gradlew ${{ matrix.test_args }} -PvoiceBackend=${{ matrix.backend }}
+      - run: ./gradlew verifyServerModuleBoundaries test :app:bootJar
       - name: Enforce aggregate server line coverage
         run: node ../shared/verify-jacoco-coverage.mjs 75 .
       - name: Record build artifact digest
@@ -77,25 +68,19 @@ jobs:
           sha256sum app/build/libs/app.jar > app.jar.sha256
           echo "=== app.jar digest ==="
           cat app.jar.sha256
-      - name: Verify selected speech backend is exclusive
+      - name: Verify unified app.jar contains both speech backends for runtime switching
         shell: bash
         run: |
           JAR=app/build/libs/app.jar
-          if [[ "${{ matrix.backend }}" == "classic" ]]; then
-            jar tf "$JAR" | grep -q 'BOOT-INF/lib/speech-classic.jar'
-            ! jar tf "$JAR" | grep -q 'BOOT-INF/lib/speech-qwen-omni.jar'
-          else
-            jar tf "$JAR" | grep -q 'BOOT-INF/lib/speech-qwen-omni.jar'
-            ! jar tf "$JAR" | grep -q 'BOOT-INF/lib/speech-classic.jar'
-            jar tf "$JAR" | grep -q 'BOOT-INF/lib/llm.jar'
-            # ASR routes each turn to the business LLM or explicit S2S chat domain.
-            jar tf "$JAR" | grep -q 'BOOT-INF/lib/asr-gateway.jar'
-          fi
+          jar tf "$JAR" | grep -q 'BOOT-INF/lib/speech-classic.jar'
+          jar tf "$JAR" | grep -q 'BOOT-INF/lib/speech-qwen-omni.jar'
+          jar tf "$JAR" | grep -q 'BOOT-INF/lib/llm.jar'
+          jar tf "$JAR" | grep -q 'BOOT-INF/lib/asr-gateway.jar'
       - name: Upload server reports and digest
         if: always()
         uses: actions/upload-artifact@v4
         with:
-          name: server-${{ matrix.backend }}-test-and-coverage-reports
+          name: server-test-and-coverage-reports
           path: |
             AutoVoiceServer/**/build/test-results/test/*.xml
             AutoVoiceServer/**/build/reports/tests/test/**

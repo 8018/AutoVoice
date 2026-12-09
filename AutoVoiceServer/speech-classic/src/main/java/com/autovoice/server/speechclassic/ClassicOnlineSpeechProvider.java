@@ -131,6 +131,15 @@ public final class ClassicOnlineSpeechProvider implements OnlineSpeechProvider, 
         return completeFromText(text, context, utteranceId, "", sink);
     }
 
+    /**
+     * 执行业务域文本理解（位置补全 → 对话控制 → 业务对话/导航 → LLM → 旅游攻略预备）。
+     * 供经典链路与混合闲聊链路共同复用，避免业务编排逻辑重复。
+     */
+    public CompletableFuture<OnlineSpeechResult> completeBusinessText(
+            String text, SessionContext context, String utteranceId, String asrText, OnlineAudioSink sink) {
+        return completeFromText(text, context, utteranceId, asrText, sink);
+    }
+
     private CompletableFuture<OnlineSpeechResult> completeFromText(
             String text, SessionContext context, String utteranceId, String asrText, OnlineAudioSink sink) {
         return locationEnricher.then(context,

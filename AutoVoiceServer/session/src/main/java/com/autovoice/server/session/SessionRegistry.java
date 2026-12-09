@@ -114,7 +114,13 @@ public final class SessionRegistry {
                 stored.resumeToken().getBytes(StandardCharsets.UTF_8))) {
             return ResumeResult.BAD_CREDENTIAL;
         }
-        sessions.put(sessionId, stored.withActivity(now, sessionTtlMs));
+        synchronized (writeLock) {
+            SessionContext refreshed = sessions.computeIfPresent(
+                    sessionId, (id, current) -> current.withActivity(now, sessionTtlMs));
+            if (refreshed == null) {
+                return ResumeResult.NOT_FOUND;
+            }
+        }
         return ResumeResult.OK;
     }
 
