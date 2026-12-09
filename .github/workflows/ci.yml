@@ -36,8 +36,16 @@ jobs:
           node --test tools/qa/tests/*.test.mjs
 
   server-gradle:
-    name: Server tests and coverage
+    name: Server (${{ matrix.backend }}) tests and coverage
     runs-on: ubuntu-latest
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - backend: classic
+          - backend: omni
+    env:
+      AUTOVOICE_SPEECH_BACKEND: ${{ matrix.backend }}
     defaults:
       run:
         working-directory: AutoVoiceServer
@@ -80,7 +88,7 @@ jobs:
         if: always()
         uses: actions/upload-artifact@v4
         with:
-          name: server-test-and-coverage-reports
+          name: server-${{ matrix.backend }}-test-and-coverage-reports
           path: |
             AutoVoiceServer/**/build/test-results/test/*.xml
             AutoVoiceServer/**/build/reports/tests/test/**
