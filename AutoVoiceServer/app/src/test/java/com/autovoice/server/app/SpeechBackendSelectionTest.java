@@ -17,6 +17,7 @@ import com.autovoice.server.speechqwenomni.HybridBusinessChatSpeechProvider;
 import okhttp3.OkHttpClient;
 import org.junit.jupiter.api.Test;
 import org.springframework.boot.test.context.runner.ApplicationContextRunner;
+import org.springframework.core.env.StandardEnvironment;
 
 import java.util.List;
 import java.util.concurrent.CompletableFuture;
@@ -53,7 +54,19 @@ class SpeechBackendSelectionTest {
 
     @Test
     void defaultsToClassicBackendWhenPropertyMissing() {
-        baseRunner.run(ctx -> {
+        baseRunner
+                .withInitializer(ctx -> ctx.getEnvironment().getPropertySources()
+                        .remove(StandardEnvironment.SYSTEM_ENVIRONMENT_PROPERTY_SOURCE_NAME))
+                .run(ctx -> {
+                    assertTrue(ctx.containsBean("classicBackendConfig"));
+                    assertEquals(1, ctx.getBeansOfType(OnlineSpeechProvider.class).size());
+                    assertInstanceOf(ClassicOnlineSpeechProvider.class, ctx.getBean(OnlineSpeechProvider.class));
+                });
+    }
+
+    @Test
+    void selectsClassicBackendWhenExplicitlyConfigured() {
+        baseRunner.withPropertyValues("autovoice.speech.backend=classic").run(ctx -> {
             assertTrue(ctx.containsBean("classicBackendConfig"));
             assertEquals(1, ctx.getBeansOfType(OnlineSpeechProvider.class).size());
             assertInstanceOf(ClassicOnlineSpeechProvider.class, ctx.getBean(OnlineSpeechProvider.class));
