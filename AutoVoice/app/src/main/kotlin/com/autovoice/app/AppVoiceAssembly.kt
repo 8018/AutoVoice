@@ -80,7 +80,7 @@ internal object AppVoiceAssembly {
             )
             cleanup.addLast { bindings.close() }
             val render = AtomicReference<RenderReferenceSink?>()
-            val voice = VoiceEngineFactory.createBindings(context, EnginePlatformPorts(
+            val voice = VoiceEngineFactory.create(context, EnginePlatformPorts(
                 owner, telemetry, reporting, sink, BuildConfig.DEBUG, render::set,
                 onCaptureState, onReset, onFollowUpUnavailable,
             ))
@@ -112,7 +112,7 @@ internal object AppVoiceAssembly {
                 onExitDialogue = { dmRef.get()?.exitCurrentDialogue() },
                 onTravelGuideStarted = bindings::startTravelGuide)
             val dm = VoiceBusinessService(
-                tts = output, business = business, scope = scope, engine = voice.dialogue, textRequests = voice.text,
+                tts = output, business = business, scope = scope, engine = voice.dialogue,
                 onTurnAdmitted = bindings.travelGuide::confirmTurn,
                 onCurrentTextFailure = { onTextInputError("云端处理失败，请重试") },
                 onExecution = { turnId, intent, result ->
@@ -140,7 +140,7 @@ internal object AppVoiceAssembly {
             )
             dmRef.set(dm)
             cleanup.addLast { dm.close() }
-            val registration = dm.bindTo(engine)
+            val registration = dm.bindTo(voice.dialogue)
             cleanup.addLast { registration.unregister() }
             val initialized = engine.initialize(cfg)
             check(initialized.lifecycle == EngineLifecycle.INITIALIZED) { initialized.availability.issue ?: "Engine initialization failed" }

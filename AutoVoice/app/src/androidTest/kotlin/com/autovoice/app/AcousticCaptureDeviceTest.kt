@@ -304,7 +304,7 @@ class AcousticCaptureDeviceTest {
         val telemetry = TelemetryClient(source = "acoustic-test", okHttp = OkHttpClient(), baseUrl = "",
             deviceId = null, scope = scope, enabled = false)
         val render = AtomicReference<RenderReferenceSink?>()
-        val voice = VoiceEngineFactory.createBindings(context, EnginePlatformPorts(owner, telemetry, reporting, onRenderSink = render::set))
+        val voice = VoiceEngineFactory.create(context, EnginePlatformPorts(owner, telemetry, reporting, onRenderSink = render::set))
         val engine = voice.engine
         val p = Probe(engine, voice.app, reporting, render)
         try {

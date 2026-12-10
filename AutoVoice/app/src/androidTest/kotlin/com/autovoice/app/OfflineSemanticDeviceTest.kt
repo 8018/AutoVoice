@@ -51,7 +51,7 @@ class OfflineSemanticDeviceTest {
         val owner = GatewayConnectionOwner(cfg.cloud, scope)
         val telemetry = TelemetryClient(source = "device-test", okHttp = OkHttpClient(), baseUrl = "",
             deviceId = null, scope = scope, enabled = false)
-        val voice = VoiceEngineFactory.createBindings(target, EnginePlatformPorts(owner, telemetry, reporting))
+        val voice = VoiceEngineFactory.create(target, EnginePlatformPorts(owner, telemetry, reporting))
         val engine = voice.engine
         val state = MutableStateFlow<EngineInitSnapshot?>(null)
         val recognition = CopyOnWriteArrayList<EngineEvent<RecognitionEvent>>()

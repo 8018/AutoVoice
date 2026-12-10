@@ -3,8 +3,8 @@ package com.autovoice.voicebusiness
 import com.autovoice.voiceengine.api.*
 
 /** Bind before initialization so the first wake opens its input zone before capture starts. */
-fun VoiceBusinessService.bindTo(engine: VoiceEngine): Registration {
-    val recognition = engine.registerRecognitionListener { envelope ->
+fun VoiceBusinessService.bindTo(events: EngineEventSource): Registration {
+    val recognition = events.registerRecognitionListener { envelope ->
         when (val event = envelope.value) {
             is RecognitionEvent.Audio -> onCapture(event.event)
             is RecognitionEvent.Wake -> onWake(event.event)
@@ -14,7 +14,7 @@ fun VoiceBusinessService.bindTo(engine: VoiceEngine): Registration {
         }
     }
     val semantic = try {
-        engine.registerSemanticListener { envelope ->
+        events.registerSemanticListener { envelope ->
             when (val event = envelope.value) {
                 is SemanticEvent.Winner -> onTurnResult(event.recordId, event.result)
                 is SemanticEvent.Caption -> onReplyCaption(event.recordId, event.text)

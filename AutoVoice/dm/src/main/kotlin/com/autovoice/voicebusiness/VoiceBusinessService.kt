@@ -10,6 +10,7 @@ import com.autovoice.voicebusiness.dialog.AdmissionEvidence
 import com.autovoice.voicebusiness.dialog.ConversationController
 import com.autovoice.voicebusiness.dialog.DialogueSnapshot
 import com.autovoice.voicebusiness.dialog.DialogueState
+import com.autovoice.voicebusiness.dialog.microphoneRoute
 import com.autovoice.voicecore.Intent
 import com.autovoice.voicecore.StreamingAudioReply
 import com.autovoice.voiceengine.api.EngineResult
@@ -18,8 +19,7 @@ import com.autovoice.voiceengine.api.AsrEvent
 import com.autovoice.voiceengine.api.WakeEvent
 import com.autovoice.voiceengine.api.EngineEvents
 import com.autovoice.voiceengine.api.RecognitionSource
-import com.autovoice.voiceengine.api.EngineDialogueControl
-import com.autovoice.voiceengine.api.EngineTextControl
+import com.autovoice.voiceengine.api.EngineDialoguePort
 import com.autovoice.voiceengine.api.MONO_INPUT_ZONE
 import com.autovoice.voiceengine.api.ALL_INPUT_ZONES
 import com.autovoice.voiceengine.api.TextSubmission
@@ -39,8 +39,7 @@ class VoiceBusinessService(
     business: BusinessHandler,
     private val scope: CoroutineScope,
     private val dialogueIdleTimeoutMs: Long = 10_000,
-    private val engine: EngineDialogueControl,
-    private val textRequests: EngineTextControl,
+    private val engine: EngineDialoguePort,
     private val onTurnAdmitted: (String) -> Unit = {},
     private val onExecution: (String, Intent, BusinessResult) -> Unit = { _, _, _ -> },
     private val onExecutionFailure: (String) -> Unit = {},
@@ -88,7 +87,7 @@ class VoiceBusinessService(
         val text = rawText.trim()
         if (text.isEmpty() || text.length > MAX_TEXT_LENGTH) return TextSubmission.BUSY
         val requestId = UUID.randomUUID().toString()
-        val reservation = textRequests.reserveText(requestId, text)
+        val reservation = engine.reserveText(requestId, text)
         if (reservation != TextSubmission.ACCEPTED) return reservation
         var committed = false
         try {
@@ -99,11 +98,11 @@ class VoiceBusinessService(
             if (!admitted) return TextSubmission.BUSY
             onAccepted(requestId)
             onRecognizedText(text)
-            committed = textRequests.commitText(requestId)
+            committed = engine.commitText(requestId)
             return if (committed) TextSubmission.ACCEPTED else TextSubmission.BUSY
         } finally {
             if (!committed) {
-                textRequests.cancelText(requestId)
+                engine.cancelText(requestId)
                 if (conversation.isCurrentTurn(requestId)) conversation.onThinkingExpired(requestId)
             }
         }
@@ -259,6 +258,7 @@ class VoiceBusinessService(
             }
         }
         if (snapshot.state == DialogueState.DORMANT) engine.stopRecognition(ALL_INPUT_ZONES)
+        engine.setRoute(snapshot.microphoneRoute())
         onDialogueState(snapshot)
     }
 
