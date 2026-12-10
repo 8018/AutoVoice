@@ -60,17 +60,25 @@ interface RecognitionControl {
     fun stopRecognition(doa: Int): EngineCommandResult
 }
 
-interface VoiceEngine : RecognitionControl {
-    /** Repeated starts preserve the current input permit for this zone. */
-    override fun startRecognition(doa: Int): EngineCommandResult
-    /** Revokes new input; finalized requests remain eligible for arbitration. */
-    override fun stopRecognition(doa: Int): EngineCommandResult
+/** Event subscription boundary for dialogue managers; excludes lifecycle and capture control. */
+interface EngineEventSource {
+    fun registerRecognitionListener(listener: RecognitionListener): Registration
+    fun registerSemanticListener(listener: SemanticListener): Registration
+}
+
+interface VoiceEngine : RecognitionControl, EngineEventSource {
+
     suspend fun initialize(config: EngineConfig): EngineInitSnapshot
     suspend fun release()
     fun isReady(): Boolean
     fun startRecording(): EngineCommandResult
     fun stopRecording(): EngineCommandResult
+
+    /** Repeated starts preserve the current input permit for this zone. */
+    override fun startRecognition(doa: Int): EngineCommandResult
+    /** Revokes new input; finalized requests remain eligible for arbitration. */
+    override fun stopRecognition(doa: Int): EngineCommandResult
     fun registerInitializationListener(listener: InitializationListener): Registration
-    fun registerRecognitionListener(listener: RecognitionListener): Registration
-    fun registerSemanticListener(listener: SemanticListener): Registration
+    override fun registerRecognitionListener(listener: RecognitionListener): Registration
+    override fun registerSemanticListener(listener: SemanticListener): Registration
 }

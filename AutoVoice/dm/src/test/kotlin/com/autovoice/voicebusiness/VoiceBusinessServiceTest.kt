@@ -20,8 +20,11 @@ import com.autovoice.voicecore.StreamingAudioReply
 import com.autovoice.voicecore.TextReply
 import com.autovoice.voiceengine.api.EngineResult
 import com.autovoice.voiceengine.api.EngineCommandResult
-import com.autovoice.voiceengine.api.EngineDialogueControl
-import com.autovoice.voiceengine.api.EngineTextControl
+import com.autovoice.voiceengine.api.EngineDialoguePort
+import com.autovoice.voiceengine.api.MicrophoneRoute
+import com.autovoice.voiceengine.api.RecognitionListener
+import com.autovoice.voiceengine.api.Registration
+import com.autovoice.voiceengine.api.SemanticListener
 import com.autovoice.voiceengine.api.TextSubmission
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.ExperimentalCoroutinesApi
@@ -290,7 +293,6 @@ class VoiceBusinessServiceTest {
     ): VoiceBusinessService = VoiceBusinessService(
         tts = output,
         engine = engine,
-        textRequests = engine,
         onTurnAdmitted = onTurnAdmitted,
         business = BusinessHandler {
             onExecute()
@@ -301,13 +303,14 @@ class VoiceBusinessServiceTest {
         onReplyText = onReply,
     )
 
-    private open class FakeEngine : EngineDialogueControl, EngineTextControl {
+    private open class FakeEngine : EngineDialoguePort {
         override fun restartRecognitionForWake(doa: Int) = startRecognition(doa)
         override fun cancelText(requestId: String) = false
         override fun confirmTurn(recordId: String) = Unit
         override fun releaseReplyText(recordId: String) = Unit
         var startedZone: Int? = null
         var stoppedZone: Int? = null
+        var lastRoute: MicrophoneRoute = MicrophoneRoute.Idle
         override fun startRecognition(doa: Int): EngineCommandResult {
             startedZone = doa
             return EngineCommandResult.Accepted
@@ -318,6 +321,9 @@ class VoiceBusinessServiceTest {
         }
         override fun reserveText(requestId: String, text: String) = TextSubmission.NO_ROUTE
         override fun commitText(requestId: String) = false
+        override fun setRoute(route: MicrophoneRoute) { lastRoute = route }
+        override fun registerRecognitionListener(listener: RecognitionListener) = Registration {}
+        override fun registerSemanticListener(listener: SemanticListener) = Registration {}
     }
 
     private class RecordingOutput : TtsOutput {

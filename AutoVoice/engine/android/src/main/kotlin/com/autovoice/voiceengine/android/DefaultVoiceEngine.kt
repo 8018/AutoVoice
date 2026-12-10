@@ -20,7 +20,7 @@ internal class EngineRuntime(
 
 internal class DefaultVoiceEngine(
     private val open: suspend (EngineConfig, EngineEvents, (EngineAvailability) -> Unit) -> EngineRuntime,
-) : VoiceEngine, EngineDialogueControl, EngineTextControl, EngineAppControl {
+) : VoiceEngine, EngineDialoguePort, EngineAppControl {
     private val scope = CoroutineScope(SupervisorJob() + Dispatchers.IO)
     private val events = EngineEventDispatcher(nextGeneration.incrementAndGet(), ::stopFailedRuntime)
     private val lock = Any()

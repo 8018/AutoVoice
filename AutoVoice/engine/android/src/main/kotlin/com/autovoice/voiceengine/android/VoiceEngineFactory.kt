@@ -45,11 +45,10 @@ internal interface EngineCapture : CaptureControl, AutoCloseable {
 }
 
 object VoiceEngineFactory {
-    fun create(context: Context, ports: EnginePlatformPorts): VoiceEngine = newEngine(context, ports)
-
-    fun createBindings(context: Context, ports: EnginePlatformPorts): EngineBindings {
+    /** Single factory entry returning strictly isolated role views for one engine generation. */
+    fun create(context: Context, ports: EnginePlatformPorts): EngineBindings {
         val engine = newEngine(context, ports)
-        return EngineBindings(engine = engine, dialogue = engine, app = engine, text = engine)
+        return EngineBindings(engine = engine, dialogue = engine, app = engine)
     }
 
     private fun newEngine(context: Context, ports: EnginePlatformPorts): DefaultVoiceEngine {

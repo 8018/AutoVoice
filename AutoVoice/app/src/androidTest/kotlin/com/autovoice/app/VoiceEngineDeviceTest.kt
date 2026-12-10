@@ -48,7 +48,7 @@ class VoiceEngineDeviceTest {
         val owner = GatewayConnectionOwner(config.cloud, scope)
         val telemetry = TelemetryClient(source = "device-test", okHttp = OkHttpClient(), baseUrl = "",
             deviceId = null, scope = scope, enabled = false)
-        val engine = VoiceEngineFactory.create(context, EnginePlatformPorts(owner, telemetry, reporting))
+        val engine = VoiceEngineFactory.create(context, EnginePlatformPorts(owner, telemetry, reporting)).engine
         val lifecycle = java.util.concurrent.CopyOnWriteArrayList<EngineLifecycle>()
         val snapshots = MutableStateFlow<EngineInitSnapshot?>(null)
         engine.registerInitializationListener { lifecycle += it.lifecycle; snapshots.value = it }

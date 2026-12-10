@@ -56,8 +56,16 @@ internal class SpeechIntegrationFixture(
             business = business,
             scope = scope,
             dialogueIdleTimeoutMs = dialogueIdleTimeoutMs,
-            engine = pipeline,
-            textRequests = pipeline,
+            engine = object :
+                com.autovoice.voiceengine.api.EngineDialoguePort,
+                com.autovoice.voiceengine.api.EngineDialogueControl by pipeline,
+                com.autovoice.voiceengine.api.EngineTextControl by pipeline {
+                override fun setRoute(route: com.autovoice.voiceengine.api.MicrophoneRoute) = Unit
+                override fun registerRecognitionListener(listener: com.autovoice.voiceengine.api.RecognitionListener) =
+                    com.autovoice.voiceengine.api.Registration {}
+                override fun registerSemanticListener(listener: com.autovoice.voiceengine.api.SemanticListener) =
+                    com.autovoice.voiceengine.api.Registration {}
+            },
             onExecution = { turnId, intent, result ->
                 telemetry.recordFor(
                     turnId,

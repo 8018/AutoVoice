@@ -3,15 +3,24 @@ package com.autovoice.app
 import com.autovoice.tts.TtsPlaybackOutput
 import com.autovoice.voicebusiness.VoiceBusinessService
 import com.autovoice.voicebusiness.dialog.DialogueSnapshot
+import com.autovoice.voiceengine.api.CaptureState
 import com.autovoice.voiceengine.api.EngineAppControl
+import com.autovoice.voiceengine.api.InitializationListener
+import com.autovoice.voiceengine.api.RecognitionListener
+import com.autovoice.voiceengine.api.Registration
 import com.autovoice.voiceengine.api.VoiceEngine
+import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.sync.Mutex
 import kotlinx.coroutines.sync.withLock
 
-/** Application-owned dialogue and playback alongside the public speech engine. */
+/**
+ * Application-owned session facade unifying engine lifecycle, capture controls, dialogue and playback.
+ * Keeps the underlying [VoiceEngine] and [EngineAppControl] handles encapsulated so UI callers
+ * never split calls across two overlapping handles to the same engine generation.
+ */
 internal class AppVoiceSession(
-    val engine: VoiceEngine,
-    val capture: EngineAppControl,
+    private val engine: VoiceEngine,
+    private val app: EngineAppControl,
     private val dm: VoiceBusinessService,
     output: TtsPlaybackOutput,
     private val release: suspend () -> Unit,
@@ -19,7 +28,41 @@ internal class AppVoiceSession(
     private val closeMutex = Mutex()
     val conversation get() = dm.conversation
     val snapshot get() = dm.conversation.snapshot
+    val captureState: StateFlow<CaptureState> get() = app.captureState
     val playbackSpeaking = output.speaking
+
+    fun registerInitializationListener(listener: InitializationListener): Registration =
+        engine.registerInitializationListener(listener)
+
+    fun registerRecognitionListener(listener: RecognitionListener): Registration =
+        engine.registerRecognitionListener(listener)
+
+    fun onForeground(audioPermissionGranted: Boolean) {
+        app.onForeground()
+        app.permissionChanged(audioPermissionGranted)
+        engine.startRecording()
+    }
+
+    fun onAudioPermissionGranted(foreground: Boolean) {
+        app.permissionChanged(true)
+        if (foreground) engine.startRecording()
+    }
+
+    fun onPermissionDenied() = app.permissionChanged(false)
+
+    fun onBackground() {
+        app.cancelManualInput()
+        dm.resetDialogue()
+        engine.stopRecording()
+    }
+
+    fun startManualInput() = app.startManualInput()
+    fun finishManualInput() = app.finishManualInput()
+    fun cancelManualInput() = app.cancelManualInput()
+    fun setRealtimeInput(enabled: Boolean): Boolean = app.setRealtimeInput(enabled)
+    fun setPlaybackSpeaking(speaking: Boolean) = app.setPlaybackSpeaking(speaking)
+    fun setWeakNetwork(enabled: Boolean) = app.setWeakNetwork(enabled)
+
     fun submitText(text: String) = dm.submitText(text)
     fun stopPlayback() = dm.stopPlayback()
     fun exitCurrentDialogue() = dm.exitCurrentDialogue()

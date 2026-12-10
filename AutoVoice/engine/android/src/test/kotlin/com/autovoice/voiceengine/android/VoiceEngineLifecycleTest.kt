@@ -97,7 +97,13 @@ class VoiceEngineLifecycleTest {
             check(resume.await(5, TimeUnit.SECONDS))
         })
         val engine = DefaultVoiceEngine { _, _, _ -> runtime.resources }
-        val bindings = EngineBindings(engine = engine, dialogue = engine, text = engine, app = engine)
+        val bindings = EngineBindings(engine = engine, dialogue = engine, app = engine)
+        assertFalse(bindings.engine is EngineDialoguePort)
+        assertFalse(bindings.engine is EngineAppControl)
+        assertFalse(bindings.dialogue is VoiceEngine)
+        assertFalse(bindings.dialogue is EngineAppControl)
+        assertFalse(bindings.app is VoiceEngine)
+        assertFalse(bindings.app is EngineDialoguePort)
         val releasing = CompletableDeferred<Unit>()
         bindings.engine.registerInitializationListener {
             if (it.lifecycle == EngineLifecycle.RELEASING) releasing.complete(Unit)
@@ -111,7 +117,7 @@ class VoiceEngineLifecycleTest {
             assertFalse(release.isCompleted)
             assertEquals(0, runtime.closes)
             assertTrue(bindings.dialogue.restartRecognitionForWake(MONO_INPUT_ZONE) is EngineCommandResult.Rejected)
-            assertEquals(TextSubmission.NO_ROUTE, bindings.text.reserveText("late", "hello"))
+            assertEquals(TextSubmission.NO_ROUTE, bindings.dialogue.reserveText("late", "hello"))
             assertFalse(bindings.app.setRealtimeInput(true, MONO_INPUT_ZONE))
             resume.countDown()
             foreground.join()
