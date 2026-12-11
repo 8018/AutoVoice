@@ -138,7 +138,7 @@ internal class AndroidCapture(
     }
 
     override fun startManualInput(doa: Int) {
-        if (!active || doa != MONO_INPUT_ZONE) return
+        if (!active || doa !in SUPPORTED_INPUT_ZONES) return
         this.doa = doa
         router.startManualTurn(requirePhysicalCapture = testSource == null)
     }
@@ -146,9 +146,12 @@ internal class AndroidCapture(
     override fun cancelManualInput() = router.cancelTurn()
     override fun setRoute(route: MicrophoneRoute) = router.applyRoute(route)
     override fun setRealtimeInput(enabled: Boolean, doa: Int): Boolean {
-        if (enabled && (!active || doa != MONO_INPUT_ZONE)) return false
-        this.doa = doa
+        if (enabled && (!active || doa !in SUPPORTED_INPUT_ZONES)) return false
+        if (doa in SUPPORTED_INPUT_ZONES) this.doa = doa
         return router.setChatMode(enabled)
+    }
+    override fun setInputZone(doa: Int) {
+        if (doa in SUPPORTED_INPUT_ZONES) this.doa = doa
     }
     override fun setPlaybackSpeaking(speaking: Boolean) {
         this.speaking = speaking

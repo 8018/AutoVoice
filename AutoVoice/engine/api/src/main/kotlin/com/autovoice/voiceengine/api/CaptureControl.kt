@@ -24,6 +24,7 @@ interface CaptureControl {
     fun cancelManualInput()
     fun setRoute(route: MicrophoneRoute)
     fun setRealtimeInput(enabled: Boolean, doa: Int = MONO_INPUT_ZONE): Boolean
+    fun setInputZone(doa: Int) = Unit
     fun setPlaybackSpeaking(speaking: Boolean)
     fun permissionChanged(granted: Boolean)
 }
