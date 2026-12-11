@@ -124,7 +124,9 @@ label > input, label > textarea { margin-top: 4px; color: var(--text); }
 }
 .form-pane button { margin-top: 8px; }
 .tools { margin-top: 12px; border-top: 1px solid var(--border); padding-top: 10px; }
-.tools label { display: flex; align-items: baseline; gap: 6px; }
+.tool-row { display: flex; align-items: center; justify-content: space-between; gap: 12px; margin-bottom: 8px; }
+.tool-main { display: flex; align-items: baseline; gap: 6px; margin-bottom: 0; min-width: 0; flex: 1; }
+.tool-readonly { display: inline-flex; align-items: center; gap: 4px; margin-bottom: 0; white-space: nowrap; color: var(--primary); }
 .tool-desc { color: var(--text-dim); font-size: 12px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .actions { margin-top: 16px; display: flex; align-items: center; gap: 12px; }
 
