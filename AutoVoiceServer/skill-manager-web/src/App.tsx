@@ -79,10 +79,22 @@ export default function App() {
   }
 
   function buildDraft(): SkillDraft {
+    // 保留已有工具条目上的 D04 执行特性（readOnly/parallelSafe/cacheSuccess/approvedOperation）
+    const existingByName: Record<string, Record<string, unknown>> = {};
+    try {
+      const parsed = JSON.parse(form.toolsJson);
+      if (Array.isArray(parsed)) {
+        for (const item of parsed) {
+          if (item && typeof item.name === 'string') {
+            existingByName[item.name] = item as Record<string, unknown>;
+          }
+        }
+      }
+    } catch { /* 忽略非法清单 */ }
     // 全量输出勾选状态（含未勾选）：后端 parseToolsJson 对未列出工具默认 true，
     // 必须显式写 enabled:false 禁用才生效
     const enabledTools = Object.entries(form.checked)
-      .map(([name, v]) => ({ name, enabled: !!v }));
+      .map(([name, v]) => ({ ...existingByName[name], name, enabled: !!v }));
     return {
       id: form.id, name: form.name, description: form.description,
       scope: form.scope,

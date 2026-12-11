@@ -96,6 +96,23 @@ class McpToolSessionTest {
     }
 
     @Test
+    void preservesCustomSubpathEndpoint() throws Exception {
+        try (FakeMcpServer fake = new FakeMcpServer()) {
+            String customUrl = fake.server.url("/mcp/datetime").toString();
+            SkillConfig cfg = new SkillConfig("builtin-datetime", "日期时间查询", "查询日期时间",
+                    customUrl, "", "",
+                    "[{\"name\":\"poi_search\",\"enabled\":true,\"readOnly\":true,\"parallelSafe\":true}]",
+                    true, 1L);
+            try (McpToolSession s = McpToolSession.connect(cfg, 5000)) {
+                assertTrue(s.tools().containsKey("poi_search"));
+                assertTrue(s.tools().get("poi_search").executionTraits().readOnly());
+                assertNotNull(fake.lastRequest);
+                assertEquals("/mcp/datetime", fake.lastRequest.getPath());
+            }
+        }
+    }
+
+    @Test
     void unreachableServerThrowsIOException() throws Exception {
         // 连接拒绝（127.0.0.1:1 无监听）：SDK 抛 RuntimeException，connect 统一转 IOException
         SkillConfig cfg = new SkillConfig("amap-maps", "高德地图", "导航",
