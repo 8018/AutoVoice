@@ -29,9 +29,11 @@ import com.autovoice.voicecore.DemoConfig
 import com.autovoice.voicecore.DecisionEntry
 import com.autovoice.voicecore.health.*
 import com.autovoice.voiceengine.api.CaptureEvent
+import com.autovoice.voiceengine.api.MONO_INPUT_ZONE
 import com.autovoice.voiceengine.api.RecognitionEvent
 import com.autovoice.voiceengine.api.EngineLifecycle
 import com.autovoice.voiceengine.api.Registration
+import com.autovoice.voiceengine.api.SUPPORTED_INPUT_ZONES
 import com.autovoice.voiceengine.api.TextSubmission
 import java.time.Instant
 import java.time.ZoneId
@@ -120,6 +122,8 @@ data class UiState(
     /** 导航 POI 候选；非空时在本应用内显示语音选择弹窗，尚未拉起地图。 */
     /** 已进入 S2S 闲聊锁域；麦克风常开且绕过端侧 ASR/NLU。 */
     val chatMode: Boolean = false,
+    /** 模拟音区 DOA（1=主驾，2=副驾，3=左后，4=右后）。 */
+    val simulatedDoa: Int = MONO_INPUT_ZONE,
     val textInputError: String? = null,
     val travelGuide: TravelGuideSnapshot = TravelGuideSnapshot(),
     val componentHealth: ComponentHealthSnapshot = ComponentHealthSnapshot(),
@@ -173,7 +177,7 @@ class MainViewModel internal constructor(
                 true
             }.getOrDefault(false)
         },
-        applyChatMode = { enabled -> session?.setRealtimeInput(enabled) == true },
+        applyChatMode = { enabled -> session?.setRealtimeInput(enabled, _uiState.value.simulatedDoa) == true },
     )
 
     fun dismissNavigationCandidates(displayed: NavigationSnapshot) =
@@ -223,11 +227,20 @@ class MainViewModel internal constructor(
         captureState.auxiliaryBridgeAvailable, captureState.localBridgeAvailable, cloudRouteEnabled,
         captureState.frontendUnavailable, captureState.openMicDeviceValidated)
 
+    /** 切换模拟音区（主驾/副驾/左后/右后），重置当前轮并更新输入音区。 */
+    fun selectSimulatedDoa(doa: Int) {
+        if (doa !in SUPPORTED_INPUT_ZONES || doa == _uiState.value.simulatedDoa) return
+        if (dialogueManager.isChatMode) setChatMode(false)
+        dialogueManager.onDialogueReset()
+        session?.selectSimulatedDoa(doa)
+        _uiState.update { it.copy(simulatedDoa = doa, cloudPending = false) }
+    }
+
     /** The button opens or finalizes an input turn. The foreground lifecycle owns the physical microphone. */
     fun startManualInput() {
         if (!_uiState.value.engineReady) return
         vehicleContext.refresh()
-        session?.startManualInput()
+        session?.startManualInput(_uiState.value.simulatedDoa)
     }
 
     fun finishManualInput() { session?.finishManualInput() }
@@ -384,6 +397,7 @@ class MainViewModel internal constructor(
                             }
                         }
                     }
+                    next.setInputZone(_uiState.value.simulatedDoa)
                     next.setWeakNetwork(_uiState.value.weakNetwork)
                     handleDialogueState(next.snapshot.value)
                     if (foreground) onForeground()
