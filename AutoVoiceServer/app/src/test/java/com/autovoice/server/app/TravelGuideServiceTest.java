@@ -108,6 +108,62 @@ class TravelGuideServiceTest {
         }
     }
 
+    @Test void fallsBackToLlmWhenSearchCredentialsAreMissing() throws Exception {
+        try (MockWebServer llm = new MockWebServer()) {
+            llm.start();
+            llm.enqueue(new MockResponse().setHeader("Content-Type", "text/event-stream").setBody(
+                    "data: {\"choices\":[{\"delta\":{\"content\":\"# 北京两日游\"}}]}\n\n"
+                    + "data: [DONE]\n\n"));
+            List<String> frames = new CopyOnWriteArrayList<>();
+            CountDownLatch done = new CountDownLatch(1);
+            OnlineAudioSink sink = new OnlineAudioSink() {
+                @Override public void onDocument(String operation, String text) {
+                    frames.add(operation + ":" + text);
+                    if ("complete".equals(operation) || "error".equals(operation)) done.countDown();
+                }
+            };
+            try (TravelGuideService service = new TravelGuideService(new OkHttpClient(), "", "", "",
+                    "llm-key", "https://api.wsa.cloud.tencent.com/SearchPro",
+                    llm.url("/chat/completions").toString())) {
+                service.prepare(travelReply(), "北京两日游攻略", CONTEXT, "u-fallback-1", sink);
+                service.admit(CONTEXT, "u-fallback-1");
+                assertTrue(done.await(5, TimeUnit.SECONDS));
+                assertEquals(List.of("start:", "delta:# 北京两日游", "complete:"), frames);
+                var llmBody = JSON.readTree(llm.takeRequest(1, TimeUnit.SECONDS).getBody().readUtf8());
+                assertTrue(llmBody.path("messages").get(0).path("content").asText().contains("未接入实时联网搜索"));
+            }
+        }
+    }
+
+    @Test void fallsBackToLlmWhenSearchProReturnsError() throws Exception {
+        try (MockWebServer search = new MockWebServer(); MockWebServer llm = new MockWebServer()) {
+            search.start();
+            llm.start();
+            search.enqueue(new MockResponse().setBody(JSON.writeValueAsString(
+                    Map.of("Response", Map.of("Error", Map.of("Code", "AuthFailure", "Message", "invalid key"))))));
+            llm.enqueue(new MockResponse().setHeader("Content-Type", "text/event-stream").setBody(
+                    "data: {\"choices\":[{\"delta\":{\"content\":\"# 北京经典路线\"}}]}\n\n"
+                    + "data: [DONE]\n\n"));
+            List<String> frames = new CopyOnWriteArrayList<>();
+            CountDownLatch done = new CountDownLatch(1);
+            OnlineAudioSink sink = new OnlineAudioSink() {
+                @Override public void onDocument(String operation, String text) {
+                    frames.add(operation + ":" + text);
+                    if ("complete".equals(operation) || "error".equals(operation)) done.countDown();
+                }
+            };
+            try (TravelGuideService service = new TravelGuideService(new OkHttpClient(), "", "AKIDdemo",
+                    "bad-secret", "llm-key", search.url("/").toString(),
+                    llm.url("/chat/completions").toString())) {
+                service.prepare(travelReply(), "北京两日游攻略", CONTEXT, "u-fallback-2", sink);
+                service.admit(CONTEXT, "u-fallback-2");
+                assertTrue(done.await(5, TimeUnit.SECONDS));
+                assertEquals(1, search.getRequestCount());
+                assertEquals(List.of("start:", "delta:# 北京经典路线", "complete:"), frames);
+            }
+        }
+    }
+
     private static Reply travelReply() {
         Intent intent = Intent.of("1.0", "travel", "plan_guide", Map.of(
                 "city", SlotValue.stringValue("北京"), "days", SlotValue.number(2)),
