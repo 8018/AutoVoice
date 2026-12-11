@@ -140,7 +140,7 @@ internal class DefaultVoiceEngine(
     private fun enableRecognition(doa: Int, enable: (EngineDialogueControl, Int) -> EngineCommandResult) = command {
         val available = events.snapshot.availability
         when {
-            doa != MONO_INPUT_ZONE -> EngineCommandResult.Rejected("unsupported_zone")
+            doa !in SUPPORTED_INPUT_ZONES -> EngineCommandResult.Rejected("unsupported_zone")
             !available.localReady && !available.cloudReady -> EngineCommandResult.Rejected("recognition_unavailable")
             else -> enable(it.dialogue, doa)
         }
@@ -148,7 +148,7 @@ internal class DefaultVoiceEngine(
     override fun startRecognition(doa: Int) = enableRecognition(doa, EngineDialogueControl::startRecognition)
     override fun restartRecognitionForWake(doa: Int) = enableRecognition(doa, EngineDialogueControl::restartRecognitionForWake)
     override fun stopRecognition(doa: Int) = command(allowFailed = true) {
-        if (doa == ALL_INPUT_ZONES || doa == MONO_INPUT_ZONE) it.dialogue.stopRecognition(doa)
+        if (doa == ALL_INPUT_ZONES || doa in SUPPORTED_INPUT_ZONES) it.dialogue.stopRecognition(doa)
         else EngineCommandResult.Rejected("unsupported_zone")
     }
     override fun reserveText(requestId: String, text: String) =
@@ -165,6 +165,7 @@ internal class DefaultVoiceEngine(
     override fun cancelManualInput() = useRuntime(Unit) { it.capture.cancelManualInput() }
     override fun setRoute(route: MicrophoneRoute) = useRuntime(Unit) { it.capture.setRoute(route) }
     override fun setRealtimeInput(enabled: Boolean, doa: Int) = useRuntime(false) { it.capture.setRealtimeInput(enabled, doa) }
+    override fun setInputZone(doa: Int) = useRuntime(Unit) { it.capture.setInputZone(doa) }
     override fun setPlaybackSpeaking(speaking: Boolean) = useRuntime(Unit) { it.capture.setPlaybackSpeaking(speaking) }
     override fun permissionChanged(granted: Boolean) = useRuntime(Unit) { runtime ->
         synchronized(runtime.capture) {

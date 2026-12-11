@@ -90,6 +90,7 @@ class MainActivity : ComponentActivity() {
                     VoiceScreen(
                         state = state,
                         onModeChange = viewModel::setMode,
+                        onSelectDoa = viewModel::selectSimulatedDoa,
                         onWeakNetworkChange = viewModel::setWeakNetwork,
                         onSubmitText = viewModel::submitText,
                         onDismissNavigationCandidates = viewModel::dismissNavigationCandidates,

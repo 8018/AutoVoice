@@ -6,6 +6,7 @@ import com.autovoice.voicecore.StreamingAudioReply
 
 const val MONO_INPUT_ZONE = 1
 const val ALL_INPUT_ZONES = 0
+val SUPPORTED_INPUT_ZONES: IntRange = 1..4
 
 data class Capture(val recordId: String, val doa: Int)
 

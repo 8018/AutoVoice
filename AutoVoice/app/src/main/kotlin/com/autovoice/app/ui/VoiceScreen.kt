@@ -49,6 +49,7 @@ import com.autovoice.app.health.ComponentHealthPanel
 fun VoiceScreen(
     state: UiState,
     onModeChange: (DemoMode) -> Unit,
+    onSelectDoa: (Int) -> Unit = {},
     onWeakNetworkChange: (Boolean) -> Unit,
     onSubmitText: (String) -> Boolean,
     onDismissNavigationCandidates: (NavigationSnapshot) -> Unit,
@@ -93,6 +94,16 @@ fun VoiceScreen(
                 color = MaterialTheme.colorScheme.onSurfaceVariant,
             )
             VehiclePanel(state.vehicle, Modifier.fillMaxWidth())
+            Text("模拟音区", style = MaterialTheme.typography.labelMedium, color = MaterialTheme.colorScheme.onSurfaceVariant)
+            Row(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                listOf("主驾", "副驾", "左后", "右后").forEachIndexed { index, label ->
+                    FilterChip(
+                        selected = state.simulatedDoa == index + 1,
+                        onClick = { onSelectDoa(index + 1) },
+                        label = { Text(label) },
+                    )
+                }
+            }
             state.locationHint?.let {
                 Text(it, style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
             }

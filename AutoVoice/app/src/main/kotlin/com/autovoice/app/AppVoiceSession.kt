@@ -3,9 +3,11 @@ package com.autovoice.app
 import com.autovoice.tts.TtsPlaybackOutput
 import com.autovoice.voicebusiness.VoiceBusinessService
 import com.autovoice.voicebusiness.dialog.DialogueSnapshot
+import com.autovoice.voiceengine.api.ALL_INPUT_ZONES
 import com.autovoice.voiceengine.api.CaptureState
 import com.autovoice.voiceengine.api.EngineAppControl
 import com.autovoice.voiceengine.api.InitializationListener
+import com.autovoice.voiceengine.api.MONO_INPUT_ZONE
 import com.autovoice.voiceengine.api.RecognitionListener
 import com.autovoice.voiceengine.api.Registration
 import com.autovoice.voiceengine.api.VoiceEngine
@@ -56,10 +58,17 @@ internal class AppVoiceSession(
         engine.stopRecording()
     }
 
-    fun startManualInput() = app.startManualInput()
+    fun startManualInput(doa: Int = MONO_INPUT_ZONE) = app.startManualInput(doa)
     fun finishManualInput() = app.finishManualInput()
     fun cancelManualInput() = app.cancelManualInput()
-    fun setRealtimeInput(enabled: Boolean): Boolean = app.setRealtimeInput(enabled)
+    fun setRealtimeInput(enabled: Boolean, doa: Int = MONO_INPUT_ZONE): Boolean = app.setRealtimeInput(enabled, doa)
+    fun setInputZone(doa: Int) = app.setInputZone(doa)
+    fun selectSimulatedDoa(doa: Int) {
+        app.cancelManualInput()
+        engine.stopRecognition(ALL_INPUT_ZONES)
+        dm.resetDialogue()
+        app.setInputZone(doa)
+    }
     fun setPlaybackSpeaking(speaking: Boolean) = app.setPlaybackSpeaking(speaking)
     fun setWeakNetwork(enabled: Boolean) = app.setWeakNetwork(enabled)
 
