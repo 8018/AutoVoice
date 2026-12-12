@@ -6,6 +6,19 @@ from climate import parse, infer
 
 
 class ClimateTest(unittest.TestCase):
+    def test_wake_prefix_only_at_start(self):
+        class Model:
+            def scores(self, text):
+                self.seen = text
+                return [.9, .05, .01]
+
+        model = Model()
+        for text in ("你好菲菲，打开空调。", "你好飞飞打开空调", " 你好飞飞！ 打开空调"):
+            self.assertEqual(infer(model, text)["actions"], [{"op": "power", "value": "on"}])
+            self.assertEqual(model.seen, "打开空调")
+        for text in ("你好菲菲。", "不要你好飞飞打开空调", "你好菲菲，别打开空调", "你好飞飞，导航到空调城"):
+            self.assertFalse(infer(model, text))
+
     def test_ordered_contract(self):
         fixture = json.loads(Path("../../shared/fixtures/climate-apply.json").read_text(encoding="utf8"))
         self.assertEqual(parse("打开空调，调到二十三度，风量三档"), json.loads(fixture["slots"]["actions"]["value"]))
@@ -36,6 +49,8 @@ class ClimateTest(unittest.TestCase):
     def test_real_cpu_model(self):
         from classifier import Classifier
         model = Classifier()
+        for text in ["打开空调。", "你好菲菲，打开空调。", "你好飞飞打开空调"]:
+            self.assertEqual(infer(model, text).get("actions"), [{"op": "power", "value": "on"}], text)
         for text in ["打开空调", "打开空调，23度，风量三档", "副驾调到24度", "风小一点", "我有点冷", "吹脸吹脚", "吹窗"]:
             self.assertTrue(infer(model, text), text)
         for text in ["导航到北京", "打开车窗", "讲个笑话", "不要打开空调"]:
