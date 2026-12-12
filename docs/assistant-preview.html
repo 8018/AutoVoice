@@ -1,0 +1,58 @@
+<!doctype html>
+<html lang="zh-CN"><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
+<title>飞飞 · 后台助手交互原型</title>
+<style>
+*{box-sizing:border-box}body{margin:0;background:#10161b;color:#f3f7f8;font:16px/1.5 system-ui,"Microsoft YaHei",sans-serif}main{max-width:1160px;margin:auto;padding:4vw 3vw;display:grid;grid-template-columns:260px 1fr;gap:4vw;align-items:center;min-height:100vh}
+small{color:#65e6c8;letter-spacing:2px}h1{font-size:34px;margin:12px 0}p{color:#abbcc5;font-size:14px}button{font:inherit;cursor:pointer;border:none;background:#2a363f;color:inherit;border-radius:14px;padding:11px 15px}button:hover{filter:brightness(1.22)}button:disabled{opacity:.45;cursor:default}aside button{width:100%;margin-top:9px;text-align:left}button.primary{background:#7de9cc;color:#0d3430;font-weight:650}
+section{position:relative;overflow:hidden;border:6px solid #313e46;border-radius:30px;background:#213238;height:clamp(500px,47vw,640px);isolation:isolate}svg{position:absolute;width:100%;height:100%;z-index:-1}header,article,footer{position:absolute;box-shadow:0 10px 35px #09171e55;background:#101b24f7;border-radius:20px;padding:17px 21px}header{top:5%;left:4%}header strong{font-size:24px}header div,article div{color:#bdd0d8;font-size:14px}footer{bottom:5%;left:4%;font-size:18px}
+article{bottom:4%;left:4%;width:min(92%,450px);border:1px solid #50616a}article[hidden]{display:none}article b{color:#81ebd3}article h2{margin:7px 0 15px;font-size:22px}article button{margin:3px 5px 2px 0}#close{float:right;border-radius:50%;padding:0;width:36px;height:36px;font-size:22px}#info{margin-top:13px}#state{color:#85ddcb}section:has(article:not([hidden])) footer{display:none}
+@media(max-width:780px){main{display:flex;flex-direction:column-reverse;gap:16px}section,aside{width:100%}aside button{width:auto}h1{font-size:24px;margin:4px 0}p{margin:6px 0}article{padding:14px}}
+</style>
+<main><aside><small>AUTOVOICE　/　交互原型</small><h1>飞飞语音助手</h1>
+<p>模拟在地图上唤起助手。点击下方入口，在弹窗里完成一次导航对话。</p>
+<button id="key" class="primary">模拟按下语音键</button>
+<button id="wake">说「你好飞飞」</button>
+<button id="toggle"></button>
+<button id="role"></button>
+<button id="local">应用内试用</button>
+<p id="state" aria-live="polite"></p><p>演示从已授权状态开始。地图与地点均为示例，不录音、不更改系统设置。</p></aside>
+<section>
+<svg viewBox="0 0 800 580" preserveAspectRatio="xMidYMid slice" aria-hidden="true">
+<defs><pattern id="grid" width="161" height="102" patternTransform="rotate(-22)" patternUnits="userSpaceOnUse"><rect width="161" height="102" fill="#26353e" stroke="#45545b" stroke-width="8"/><path d="M60 0V102M0 50H160" stroke="#34444d" stroke-width="4"/></pattern></defs>
+<rect width="800" height="580" fill="url(#grid)"/><path d="M0 210L225 120 280 257 0 370" fill="#284d46"/><path d="M680 -30Q490 200 735 350T700 650" fill="none" stroke="#215377" stroke-width="76"/>
+<g fill="none" stroke-linejoin="round"><path d="M-5 490L475 296 390 85 800 38M40 0L119 194 823 416M475 296L610 620" stroke="#62717a" stroke-width="17"/><path d="M492 338L390 85 800 38" stroke="#133e73" stroke-width="17"/><path d="M492 338L390 85 800 38" stroke="#54aeff" stroke-width="10"/></g>
+<g fill="#c3d1d5" font-size="16"><text x="185" y="201">滨河公园</text><text x="504" y="197">云杉路</text><text x="593" y="457">东岸广场</text></g>
+<g transform="translate(492 338) rotate(-22)"><circle r="33" fill="#60afff44"/><path d="M0 -24L17 16 0 9 -17 16Z" fill="#2e92ff" stroke="white" stroke-width="3"/></g></svg>
+<header><strong>↱　300 米</strong><div>右转进入滨河大道</div></header><footer id="map">18 分钟　·　8.6 公里</footer>
+<article aria-live="polite"><button id="close" aria-label="结束对话">×</button><b id="phase"></b><div id="info"></div><h2 id="reply"></h2><nav></nav></article>
+</section></main>
+<script>
+const el=id=>document.getElementById(id),panel=document.querySelector('article'),actions=document.querySelector('nav')
+let active=true,listening=true,timer,local=false
+function draw(phase,info,reply,buttons){
+ clearTimeout(timer)
+ panel.hidden=false
+ el('phase').textContent='▂▆▃▇▂　飞飞 · '+phase
+ el('info').textContent=info
+ el('reply').textContent=reply
+ actions.replaceChildren()
+ buttons.forEach(([label,fn],i)=>{const b=document.createElement('button');b.textContent=label;b.onclick=fn;if(!i)b.className='primary';actions.append(b)})
+}
+function end(){clearTimeout(timer);panel.hidden=true;local=false;refresh()}
+function refresh(){
+ el('state').textContent=(active?'默认助手已启用':'仅应用内可用')+'　·　'+(listening?'唤醒词监听中':'后台麦克风已关闭')
+ el('role').textContent=active?'模拟切换到其他助手':'模拟设为默认助手'
+ el('toggle').textContent=listening?'暂停后台唤醒':'开启后台唤醒'
+ el('toggle').disabled=!active;el('wake').disabled=!listening;el('key').disabled=!active
+}
+function start(){draw('正在听',local?'应用内模拟':'可以直接说指令','我在听，请说',[['说「找附近的充电站」',search],['取消',end]]);timer=setTimeout(end,8000)}
+function search(){draw('正在查找','找附近的充电站','正在查找附近的充电站…',[['取消',end]]);timer=setTimeout(choose,600)}
+function choose(){draw('等你选择','找附近的充电站','去哪个？可以说“第一个”',[['1　东岸站 · 1.2 km',()=>goTo('东岸站')],['2　公园站 · 2.4 km',()=>goTo('公园站')]]);timer=setTimeout(end,15000)}
+function goTo(name){el('map').textContent='正在前往 '+name;draw('已完成','导航已开始','正在前往'+name,[['继续说',start],['收起',end]]);timer=setTimeout(end,3000)}
+el('close').onclick=end;el('key').onclick=el('wake').onclick=start
+el('local').onclick=()=>{local=true;start()}
+el('role').onclick=()=>{active=!active;listening=false;end()}
+el('toggle').onclick=()=>{listening=!listening;end()}
+document.onkeydown=e=>{if(e.key==='Escape')end()}
+refresh();draw('待命','模拟系统助手窗口','按语音键，或说“你好飞飞”',[['开始体验',start],['查看地图',end]])
+</script></html>

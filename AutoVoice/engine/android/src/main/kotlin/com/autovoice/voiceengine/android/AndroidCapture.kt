@@ -143,6 +143,12 @@ internal class AndroidCapture(
         router.startManualTurn(requirePhysicalCapture = testSource == null)
     }
     override fun finishManualInput() = router.stopTurn()
+    override fun startAssistantInput(doa: Int): Boolean {
+        if (!active || doa !in SUPPORTED_INPUT_ZONES) return false
+        this.doa = doa
+        router.startAssistantTurn()
+        return router.isRecording
+    }
     override fun cancelManualInput() = router.cancelTurn()
     override fun setRoute(route: MicrophoneRoute) = router.applyRoute(route)
     override fun setRealtimeInput(enabled: Boolean, doa: Int): Boolean {

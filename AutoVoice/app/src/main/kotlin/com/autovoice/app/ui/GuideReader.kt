@@ -1,0 +1,179 @@
+package com.autovoice.app.ui
+
+import android.graphics.Color as AndroidColor
+import android.text.method.LinkMovementMethod
+import android.text.SpannableStringBuilder
+import android.text.Spanned
+import android.text.style.LineHeightSpan
+import android.widget.TextView
+import androidx.compose.foundation.background
+import androidx.compose.foundation.layout.*
+import androidx.compose.foundation.lazy.LazyColumn
+import androidx.compose.foundation.lazy.LazyRow
+import androidx.compose.foundation.lazy.itemsIndexed
+import androidx.compose.foundation.lazy.rememberLazyListState
+import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.material3.*
+import androidx.compose.runtime.*
+import androidx.compose.ui.Alignment
+import androidx.compose.ui.Modifier
+import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.unit.dp
+import androidx.compose.ui.unit.sp
+import androidx.compose.ui.viewinterop.AndroidView
+import com.autovoice.business.TravelGuideSnapshot
+import io.noties.markwon.Markwon
+import kotlinx.coroutines.delay
+import kotlinx.coroutines.launch
+
+private val ink = Color(0xFF142F32)
+private val pine = Color(0xFF006961)
+private val paper = Color(0xFFF1F5F3)
+
+@Composable
+internal fun GuideReader(guide: TravelGuideSnapshot, onDismiss: () -> Unit) = key(guide.turnId) {
+    // Sample a continuous stream without restarting the delay on every token.
+    val latest by rememberUpdatedState(guide)
+    var sampled by remember { mutableStateOf(guide.markdown) }
+    LaunchedEffect(guide.generating) {
+        while (latest.generating) {
+            delay(160)
+            sampled = latest.markdown
+        }
+    }
+    val text = if (guide.generating) sampled else guide.markdown
+    val document = remember(text) { parseGuide(text) }
+    val context = LocalContext.current
+    val renderer = remember(context) { Markwon.create(context) }
+    val list = rememberLazyListState()
+    val scope = rememberCoroutineScope()
+    val tabs = rememberLazyListState()
+    val selected by remember {
+        derivedStateOf {
+            if (list.canScrollBackward && !list.canScrollForward) list.layoutInfo.totalItemsCount - 1
+            else list.firstVisibleItemIndex
+        }
+    }
+    Box(
+        Modifier.fillMaxSize().background(Color(0x80081318)).systemBarsPadding().padding(horizontal = 8.dp, vertical = 10.dp),
+        contentAlignment = Alignment.BottomCenter,
+    ) {
+        Surface(
+            modifier = Modifier.widthIn(max = 700.dp).fillMaxWidth().fillMaxHeight(0.94f),
+            shape = RoundedCornerShape(24.dp), color = paper, contentColor = ink,
+        ) {
+            Column {
+                Row(Modifier.fillMaxWidth().background(ink).padding(start = 18.dp, end = 6.dp, top = 4.dp, bottom = 4.dp),
+                    verticalAlignment = Alignment.CenterVertically) {
+                    Text(if (guide.generating) "正在编排行程…" else "行程攻略", Modifier.weight(1f),
+                        color = Color(0xFF9BE7D6), fontWeight = FontWeight.SemiBold, fontSize = 15.sp)
+                    TextButton(onClick = onDismiss) { Text("关闭", color = Color.White) }
+                }
+                if (guide.generating) LinearProgressIndicator(Modifier.fillMaxWidth(), color = pine)
+                val hasDays = document.chapters.any { it.day.isNotBlank() }
+                if (hasDays && document.chapters.size > 1) {
+                    val current = selected.coerceIn(0, document.chapters.lastIndex)
+                    LaunchedEffect(current) {
+                        if (tabs.layoutInfo.visibleItemsInfo.none { it.index == current && it.offset >= 0 &&
+                            it.offset + it.size <= tabs.layoutInfo.viewportEndOffset }) {
+                            tabs.animateScrollToItem(current)
+                        }
+                    }
+                    LazyRow(Modifier.fillMaxWidth(), state = tabs, contentPadding = PaddingValues(horizontal = 14.dp),
+                        horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                        itemsIndexed(document.chapters) { index, chapter ->
+                            val active = index == current
+                            FilterChip(selected = active, onClick = {
+                                scope.launch { list.animateScrollToItem(index) }
+                            }, label = { Text(chapter.day.ifEmpty { "概览" }) },
+                                shape = RoundedCornerShape(18.dp),
+                                border = null,
+                                colors = FilterChipDefaults.filterChipColors(
+                                    containerColor = Color(0xFFDFEAE7), labelColor = ink,
+                                    selectedContainerColor = pine, selectedLabelColor = Color.White,
+                                ))
+                        }
+                    }
+                }
+                LazyColumn(Modifier.fillMaxSize(), state = list,
+                    contentPadding = PaddingValues(start = 12.dp, end = 12.dp, top = if (hasDays) 6.dp else 12.dp, bottom = 26.dp),
+                    verticalArrangement = Arrangement.spacedBy(14.dp)) {
+                    itemsIndexed(document.chapters) { index, chapter ->
+                        Column {
+                            if (index == 0 && document.title.isNotBlank()) GuideTitle(document.title)
+                            Surface(shape = RoundedCornerShape(18.dp), color = Color.White, contentColor = ink) {
+                                Column(Modifier.fillMaxWidth().padding(16.dp)) {
+                                    if (chapter.day.isNotBlank()) {
+                                        Text(chapter.day, color = pine, fontSize = 14.sp, fontWeight = FontWeight.Bold)
+                                        if (chapter.heading.isNotBlank()) {
+                                            Text(chapter.heading, fontSize = 20.sp, lineHeight = 28.sp,
+                                                fontWeight = FontWeight.Bold, modifier = Modifier.padding(top = 4.dp))
+                                        }
+                                        Spacer(Modifier.height(10.dp))
+                                        HorizontalDivider(color = Color(0xFFE0ECE8))
+                                        Spacer(Modifier.height(10.dp))
+                                    }
+                                    if (chapter.markdown.isNotBlank()) GuideBody(renderer, chapter.markdown)
+                                }
+                            }
+                        }
+                    }
+                    if (document.chapters.isEmpty()) item {
+                        if (document.title.isNotBlank()) GuideTitle(document.title)
+                        if (guide.error == null) Text(
+                            if (guide.generating) "正在整理景点、路线和交通建议…" else "未收到攻略正文，请重新试试。",
+                            modifier = Modifier.padding(12.dp), color = pine)
+                    }
+                    guide.error?.let { message ->
+                        item { Text(message, Modifier.padding(12.dp), color = Color(0xFFA63322)) }
+                    }
+                }
+            }
+        }
+    }
+}
+
+@Composable
+private fun GuideTitle(title: String) {
+    Text(title, Modifier.padding(start = 4.dp, end = 4.dp, bottom = 14.dp), fontSize = 25.sp, lineHeight = 33.sp,
+        fontWeight = FontWeight.Bold, color = ink)
+}
+
+@Composable
+private fun GuideBody(renderer: Markwon, markdown: String) {
+    AndroidView(
+        modifier = Modifier.fillMaxWidth(),
+        factory = { context ->
+            TextView(context).apply {
+                textSize = 16f
+                setTextColor(AndroidColor.rgb(38, 58, 63))
+                setLinkTextColor(AndroidColor.rgb(0, 105, 97))
+                setLineSpacing(0f, 1.24f)
+                includeFontPadding = false
+                setTextIsSelectable(true)
+                movementMethod = LinkMovementMethod.getInstance()
+            }
+        },
+        update = { view ->
+            if (view.tag != markdown) {
+                val formatted = SpannableStringBuilder(renderer.toMarkdown(markdown))
+                // Only compact blank paragraph separators. Keep headings, links and list spans intact.
+                val gap = (8 * view.resources.displayMetrics.density).toInt()
+                for (i in 1 until formatted.length) {
+                    if (formatted[i] == '\n' && formatted[i - 1] == '\n') {
+                        formatted.setSpan(LineHeightSpan { _, _, _, _, _, metrics ->
+                            metrics.ascent = -gap
+                            metrics.top = -gap
+                            metrics.descent = 0
+                            metrics.bottom = 0
+                        }, i, i + 1, Spanned.SPAN_EXCLUSIVE_EXCLUSIVE)
+                    }
+                }
+                renderer.setParsedMarkdown(view, formatted)
+                view.tag = markdown
+            }
+        },
+    )
+}

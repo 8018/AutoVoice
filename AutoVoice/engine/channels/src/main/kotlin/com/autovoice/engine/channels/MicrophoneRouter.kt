@@ -85,8 +85,10 @@ class MicrophoneRouter(
     fun startManualTurn(requirePhysicalCapture: Boolean = false) =
         openTurn(null, requirePhysicalCapture)
 
+    fun startAssistantTurn() = openTurn(null, requirePhysicalCapture = true, stopOnSilence = true)
+
     /** DM may synchronously enable recognition and publish a new input route on another thread. */
-    private fun openTurn(keyword: String?, requirePhysicalCapture: Boolean) {
+    private fun openTurn(keyword: String?, requirePhysicalCapture: Boolean, stopOnSilence: Boolean = keyword != null) {
         val epoch = synchronized(captureBatchLock) {
             if (chatLocked || startingTurn || (requirePhysicalCapture && !foreground)) return
             // A provisional playback capture keeps IVW armed. A real keyword supersedes its
@@ -100,7 +102,7 @@ class MicrophoneRouter(
             pipeline.onWake(keyword.orEmpty())
             synchronized(captureBatchLock) {
                 if (epoch == captureGeneration && !chatLocked && (!requirePhysicalCapture || foreground)) {
-                    startTurn(fromWake = keyword != null)
+                    startTurn(fromWake = stopOnSilence)
                 }
             }
         } finally {

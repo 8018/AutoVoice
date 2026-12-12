@@ -9,7 +9,6 @@ import android.os.Build
 import android.os.SystemClock
 import android.util.Log
 import androidx.lifecycle.Lifecycle
-import androidx.lifecycle.ViewModelProvider
 import androidx.test.core.app.ActivityScenario
 import androidx.test.ext.junit.runners.AndroidJUnit4
 import androidx.test.platform.app.InstrumentationRegistry
@@ -203,7 +202,11 @@ class AcousticCaptureDeviceTest {
             prefs.edit().putString("demo_mode", DemoMode.DEMO_OFFLINE.name).commit()
             ActivityScenario.launch(MainActivity::class.java).use { activity ->
                 lateinit var vm: MainViewModel
-                activity.onActivity { vm = ViewModelProvider(it)[MainViewModel::class.java] }
+                await("voice runtime bound") {
+                    var bound = false
+                    activity.onActivity { owner -> owner.runtime?.let { vm = it.model; bound = true } }
+                    bound
+                }
                 await("foreground granted microphone and offline recognition route", 120_000) {
                     val ui = vm.uiState.value
                     val asr = ui.componentHealth.components["local.asr"]

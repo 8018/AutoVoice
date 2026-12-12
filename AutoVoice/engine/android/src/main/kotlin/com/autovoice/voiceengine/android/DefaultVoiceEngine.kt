@@ -161,6 +161,7 @@ internal class DefaultVoiceEngine(
     override fun setWeakNetwork(enabled: Boolean) = useRuntime(Unit) { it.setWeakNetwork(enabled) }
     override fun isCurrentRealtimeOutput(generation: Long) = useRuntime(false) { it.isCurrentRealtimeOutput(generation) }
     override fun startManualInput(doa: Int) = useRuntime(Unit) { it.capture.startManualInput(doa) }
+    override fun startAssistantInput(doa: Int) = useRuntime(false) { it.capture.startAssistantInput(doa) }
     override fun finishManualInput() = useRuntime(Unit) { it.capture.finishManualInput() }
     override fun cancelManualInput() = useRuntime(Unit) { it.capture.cancelManualInput() }
     override fun setRoute(route: MicrophoneRoute) = useRuntime(Unit) { it.capture.setRoute(route) }

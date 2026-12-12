@@ -1,0 +1,5 @@
+<voice-interaction-service xmlns:android="http://schemas.android.com/apk/res/android"
+    android:sessionService="com.autovoice.app.AssistantSessions"
+    android:recognitionService="com.autovoice.app.AssistantRecognizer"
+    android:supportsAssist="true"
+    android:settingsActivity="com.autovoice.app.MainActivity" />
