@@ -97,6 +97,7 @@ data class UiState(
     val permissionHint: Boolean = false,
     /** 按住录音中（Task 50 按钮模式；按钮视觉状态）。 */
     val recording: Boolean = false,
+    val speechDetected: Boolean = false,
     /** Silero VAD 加载失败（云端路段切分不可用，仅提示不阻断）。 */
     val vadUnavailable: Boolean = false,
     /** Presentation-only indication that the selected audio frontend cannot run yet. */
@@ -252,6 +253,22 @@ class MainViewModel internal constructor(
 
     fun finishManualInput() { session?.finishManualInput() }
 
+    internal var onKeyword: (() -> Unit)? = null
+
+    internal fun startAssistantInput(): Boolean {
+        if (!foreground || !_uiState.value.engineReady) return false
+        if (session?.captureState?.value?.recording == true) return true
+        return session?.startAssistantInput(_uiState.value.simulatedDoa) == true
+    }
+
+    internal fun endAssistantInput() {
+        session?.cancelManualInput()
+        if (dialogueManager.isChatMode) setChatMode(false)
+        dialogueManager.onBackground()
+        session?.exitCurrentDialogue()
+        _uiState.update { it.copy(lastRecognizedText = null, lastReplyText = null, cloudPending = false) }
+    }
+
     fun submitText(text: String): Boolean {
         val current = session ?: return false
         if (_uiState.value.chatMode || _uiState.value.recording) {
@@ -389,9 +406,20 @@ class MainViewModel internal constructor(
                             engineReady = snapshot.ready) }
                     }
                     inputListener = next.registerRecognitionListener { event ->
+                        val wake = event.value as? RecognitionEvent.Wake
+                        if (wake != null) viewModelScope.launch {
+                            if (current() && foreground) {
+                                _uiState.update { it.copy(lastRecognizedText = null, lastReplyText = null) }
+                                if (wake.event.keyword.isNotBlank()) onKeyword?.invoke()
+                            }
+                        }
                         val input = event.value as? RecognitionEvent.Audio
-                        if (input?.event is CaptureEvent.Opened) viewModelScope.launch {
-                            if (current() && foreground) vehicleContext.refresh()
+                        if (input != null) viewModelScope.launch {
+                            if (current() && foreground) {
+                                val detected = input.event is CaptureEvent.Opened
+                                _uiState.update { it.copy(speechDetected = detected) }
+                                if (detected) vehicleContext.refresh()
+                            }
                         }
                     }
                     observations = viewModelScope.launch {

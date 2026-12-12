@@ -19,6 +19,25 @@ import org.junit.jupiter.api.Test
 
 @OptIn(ExperimentalCoroutinesApi::class)
 class RecordingCoordinatorTest {
+    @Test fun `assistant requires monitoring and one invocation stops at speech end`() = runTest {
+        val capture = FakeCapture()
+        val pipeline = FakePipeline()
+        val router = coordinator(capture, FakeWakeWord(), pipeline) {}
+        router.startAssistantTurn()
+        assertFalse(router.isRecording)
+        router.onForeground()
+        runCurrent()
+        router.startAssistantTurn()
+        router.startAssistantTurn()
+        assertTrue(router.isRecording)
+        assertEquals(1, pipeline.events.count { it == "wake" })
+        capture.vad.emit(VadEvent.SpeechStart)
+        runCurrent()
+        capture.vad.emit(VadEvent.SpeechEnd)
+        runCurrent()
+        assertFalse(router.isRecording)
+    }
+
     @Test fun `wake turn owns capture then routes vad and completed audio in order`() = runTest {
         val capture = FakeCapture().apply {
             segments = listOf(byteArrayOf(7, 8))

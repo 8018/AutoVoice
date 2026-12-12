@@ -60,6 +60,10 @@ internal class AppVoiceSession(
 
     fun startManualInput(doa: Int = MONO_INPUT_ZONE) = app.startManualInput(doa)
     fun finishManualInput() = app.finishManualInput()
+    fun startAssistantInput(doa: Int): Boolean {
+        if (engine.startRecording() is com.autovoice.voiceengine.api.EngineCommandResult.Rejected) return false
+        return app.startAssistantInput(doa)
+    }
     fun cancelManualInput() = app.cancelManualInput()
     fun setRealtimeInput(enabled: Boolean, doa: Int = MONO_INPUT_ZONE): Boolean = app.setRealtimeInput(enabled, doa)
     fun setInputZone(doa: Int) = app.setInputZone(doa)

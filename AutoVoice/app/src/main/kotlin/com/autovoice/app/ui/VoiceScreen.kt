@@ -56,9 +56,12 @@ fun VoiceScreen(
     onDismissNavigationCandidates: (NavigationSnapshot) -> Unit,
     onSelectNavigationCandidate: (NavigationSnapshot, com.autovoice.voicebusiness.navigation.NavigationExecutor.NavigationCandidate) -> Unit,
     onDismissTravelGuide: (String) -> Unit,
+    assistant: @Composable () -> Unit = {},
+    systemAssistant: Boolean = false,
 ) {
     if (!state.assemblyReady) {
         Column(Modifier.fillMaxSize().systemBarsPadding().verticalScroll(rememberScrollState()).padding(20.dp), verticalArrangement = Arrangement.spacedBy(12.dp)) {
+            assistant()
             Text("语音暂未就绪", style = MaterialTheme.typography.titleLarge)
             Text(state.capabilities.summary)
             ComponentHealthPanel(state.componentHealth, alwaysExpanded = true)
@@ -80,6 +83,7 @@ fun VoiceScreen(
             settingsOpen = settingsOpen,
             onToggleSettings = { settingsOpen = !settingsOpen },
         )
+        assistant()
         if (settingsOpen) {
             SettingsSection(
                 mode = state.mode,
@@ -88,7 +92,7 @@ fun VoiceScreen(
                 onWeakNetworkChange = onWeakNetworkChange,
             )
             ComponentHealthPanel(state.componentHealth)
-        } else {
+        } else if (!systemAssistant) {
             Text(
                 text = "车辆概览",
                 style = MaterialTheme.typography.labelMedium,
@@ -124,7 +128,7 @@ fun VoiceScreen(
         }
 
     }
-    if (state.navigationCandidates.isNotEmpty()) {
+    if (!systemAssistant && state.navigationCandidates.isNotEmpty()) {
         NavigationCandidateDialog(
             candidates = state.navigationCandidates,
             onDismissRequest = { onDismissNavigationCandidates(state.navigation) },

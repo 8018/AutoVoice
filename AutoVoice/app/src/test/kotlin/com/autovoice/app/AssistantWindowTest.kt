@@ -1,0 +1,23 @@
+package com.autovoice.app
+
+import org.junit.jupiter.api.Assertions.assertEquals
+import org.junit.jupiter.api.Test
+
+class AssistantWindowTest {
+    @Test fun `only actual recording shows listening`() {
+        val state = UiState(sessionState = VoiceUiPhase.LISTENING, engineReady = true)
+        assertEquals(WindowPhase.INIT, windowPhase(state, null))
+        assertEquals(WindowPhase.LISTEN, windowPhase(state.copy(recording = true), null))
+        assertEquals(WindowPhase.INPUT, windowPhase(state.copy(recording = true, speechDetected = true), null))
+        assertEquals(8000L, WindowPhase.LISTEN.timeout)
+        assertEquals(WindowPhase.ERROR, windowPhase(state.copy(recording = true), "denied"))
+    }
+
+    @Test fun `completion waits for pending work and playback`() {
+        val state = UiState(lastReplyText = "导航已开始")
+        assertEquals(WindowPhase.THINK, windowPhase(state.copy(cloudPending = true), null))
+        assertEquals(WindowPhase.SPEAK, windowPhase(state.copy(sessionState = VoiceUiPhase.SPEAKING), null))
+        assertEquals(WindowPhase.DONE, windowPhase(state, null))
+        assertEquals(3000L, WindowPhase.DONE.timeout)
+    }
+}

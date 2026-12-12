@@ -3,6 +3,12 @@
 
     <!-- 录音（Task 19 运行时申请）；INTERNET 给 Task 20 的网关 WebSocket 用，现在无害 -->
     <uses-permission android:name="android.permission.RECORD_AUDIO" />
+    <uses-permission android:name="android.permission.FOREGROUND_SERVICE" />
+    <uses-permission android:name="android.permission.FOREGROUND_SERVICE_MICROPHONE" />
+    <uses-permission android:name="android.permission.POST_NOTIFICATIONS" />
+    <queries>
+        <intent><action android:name="android.speech.RecognitionService" /></intent>
+    </queries>
     <uses-permission android:name="android.permission.MODIFY_AUDIO_SETTINGS" />
     <uses-permission android:name="android.permission.INTERNET" />
     <!-- 网络可用性检查（Task 20 engine 的 ConnectivityManager 判定） -->
@@ -34,6 +40,16 @@
         android:requestLegacyExternalStorage="true"
         android:usesCleartextTraffic="${usesCleartextTraffic}"
         android:theme="@android:style/Theme.Material.Light.NoActionBar">
+        <service android:name=".VoiceRuntimeService" android:exported="false"
+            android:foregroundServiceType="microphone" />
+        <service android:name=".AssistantService" android:exported="true"
+            android:permission="android.permission.BIND_VOICE_INTERACTION">
+            <intent-filter><action android:name="android.service.voice.VoiceInteractionService" /></intent-filter>
+            <meta-data android:name="android.voice_interaction" android:resource="@xml/assistant" />
+        </service>
+        <service android:name=".AssistantSessions" android:exported="true"
+            android:permission="android.permission.BIND_VOICE_INTERACTION" />
+        <service android:name=".AssistantRecognizer" android:exported="false" />
         <activity
             android:name=".MainActivity"
             android:exported="true"
