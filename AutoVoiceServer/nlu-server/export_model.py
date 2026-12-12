@@ -47,6 +47,8 @@ with torch.no_grad():
     torch.onnx.export(model, tuple(torch.from_numpy(a) for a in args.values()),
                       "rex.onnx", input_names=list(args), opset_version=17, dynamo=False)
 quantize_dynamic("rex.onnx", "rex-int8.onnx", weight_type=QuantType.QInt8,
+                 # Keep pairwise products in range on AVX2 hosts without VNNI.
+                 reduce_range=True,
                  op_types_to_quantize=["MatMul", "Gather"])
 
 # Freeze optimized operators off-host to avoid allocating optimizer workspaces on ECS.
