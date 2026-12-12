@@ -7,6 +7,7 @@ import android.content.pm.PackageManager
 import android.media.AudioManager
 import android.os.*
 import android.service.voice.VoiceInteractionService
+import android.util.Log
 import androidx.lifecycle.ViewModelProvider
 import androidx.lifecycle.ViewModelStore
 import kotlinx.coroutines.*
@@ -59,8 +60,10 @@ class VoiceRuntimeService : Service() {
     private var watchdog: Job? = null
     private var opening: Job? = null
     private var paused = false
+    private var pausedAt = 0L
     private val screen = object : BroadcastReceiver() {
         override fun onReceive(context: Context, intent: Intent) {
+            if (monitoring.value) Log.i(TAG, "screen event=${intent.action} unlocked=${unlocked()} paused=$paused")
             checkMonitoring(screenOff = intent.action == Intent.ACTION_SCREEN_OFF)
         }
     }
@@ -119,6 +122,7 @@ class VoiceRuntimeService : Service() {
 
     internal fun setPage(visible: Boolean) {
         page = visible
+        if (paused) checkMonitoring()
         reconcile()
     }
 
@@ -155,6 +159,8 @@ class VoiceRuntimeService : Service() {
             WakeTransition.STOP -> suspendAll()
             WakeTransition.PAUSE -> {
                 paused = true
+                pausedAt = SystemClock.elapsedRealtime()
+                Log.i(TAG, "wake paused for screen lock")
                 opening?.cancel()
                 watchdog?.cancel()
                 clearInteraction()
@@ -163,6 +169,7 @@ class VoiceRuntimeService : Service() {
             }
             WakeTransition.RESUME -> {
                 paused = false
+                Log.i(TAG, "wake resume requested after ${SystemClock.elapsedRealtime() - pausedAt} ms")
                 reconcile()
                 updateNotice()
                 watchStartup()
@@ -190,6 +197,11 @@ class VoiceRuntimeService : Service() {
     }
 
     override fun onStartCommand(intent: Intent?, flags: Int, startId: Int): Int {
+        if (intent?.action == RESUME) {
+            // A stale notification action must never opt the user back into monitoring.
+            if (!monitoring.value) stopSelf(startId) else checkMonitoring()
+            return START_NOT_STICKY
+        }
         if (intent?.action != START) {
             suspendAll()
             return START_NOT_STICKY
@@ -219,8 +231,16 @@ class VoiceRuntimeService : Service() {
         val open = PendingIntent.getActivity(this, 0, Intent(this, MainActivity::class.java), PendingIntent.FLAG_IMMUTABLE)
         return Notification.Builder(this, CHANNEL).setSmallIcon(android.R.drawable.ic_btn_speak_now)
             .setContentTitle("飞飞 · 后台唤醒").setOnlyAlertOnce(true)
-            .setContentText(if (paused) "麦克风已暂停，解锁后自动恢复" else "正在使用麦克风检测「你好飞飞」")
+            .setContentText(if (paused) "麦克风已暂停，解锁后可恢复监听" else "正在使用麦克风检测「你好飞飞」")
             .setOngoing(true).setContentIntent(open)
+            .apply {
+                if (paused) {
+                    val resume = PendingIntent.getService(this@VoiceRuntimeService, 0,
+                        Intent(this@VoiceRuntimeService, VoiceRuntimeService::class.java).setAction(RESUME),
+                        PendingIntent.FLAG_IMMUTABLE)
+                    addAction(Notification.Action.Builder(null, "恢复监听", resume).build())
+                }
+            }
             .addAction(Notification.Action.Builder(null, "停止监听", stop).build()).build()
     }
 
@@ -262,6 +282,8 @@ class VoiceRuntimeService : Service() {
     }
 
     companion object {
+        private const val TAG = "AutoVoiceWake"
+        private const val RESUME = "com.autovoice.RESUME_LISTENING"
         const val START = "com.autovoice.START_LISTENING"
         const val STOP = "com.autovoice.STOP_LISTENING"
         private const val CHANNEL = "voice_wake"
