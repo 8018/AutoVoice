@@ -47,7 +47,13 @@ class TravelGuideServiceTest {
             try (TravelGuideService service = new TravelGuideService(new OkHttpClient(), "", "AKIDdemo",
                     "demo-secret", "llm-key", search.url("/").toString(),
                     llm.url("/chat/completions").toString())) {
-                Reply marker = service.prepare(travelReply(), "北京两日游攻略", CONTEXT, "u-1", sink);
+                long now = System.currentTimeMillis();
+                var location = com.autovoice.server.contracts.RequestLocation.parse(Map.of("version", 1,
+                        "latitude", 31.23, "longitude", 121.47, "coordinateSystem", "GCJ02",
+                        "capturedAtEpochMs", now - 3_600_000, "ageMs", 3_600_000,
+                        "accuracyMeters", 25, "source", "cached"), now).enriched(31.23, 121.47, "上海市");
+                var planningContext = com.autovoice.server.contracts.RequestLocation.attach(CONTEXT, location);
+                Reply marker = service.prepare(travelReply(), "北京两日游攻略", planningContext, "u-1", sink);
                 assertEquals("travel", marker.intent().domain());
                 assertEquals(0, search.getRequestCount(), "preparing a marker must not call search");
                 service.admit(CONTEXT, "u-1");
@@ -63,8 +69,16 @@ class TravelGuideServiceTest {
                 assertTrue(searchRequest.getHeader("Authorization").startsWith(
                         "TC3-HMAC-SHA256 Credential=AKIDdemo/"));
                 assertTrue(searchRequest.getBody().readUtf8().contains("北京 2日游"));
-                assertTrue(llm.takeRequest(1, TimeUnit.SECONDS).getBody().readUtf8()
-                        .contains("https://example.org/gugong"));
+                var llmBody = JSON.readTree(llm.takeRequest(1, TimeUnit.SECONDS).getBody().readUtf8());
+                assertEquals("deepseek-flash", llmBody.path("model").asText());
+                assertEquals("disabled", llmBody.path("thinking").path("type").asText());
+                assertTrue(llmBody.toString().contains("https://example.org/gugong"));
+                String system = llmBody.path("messages").get(0).path("content").asText();
+                assertTrue(system.contains("上海市"));
+                assertTrue(system.contains("cached"));
+                assertTrue(system.contains("精度米=25.0"));
+                assertTrue(system.contains("用户明确指定的城市或目的地优先"));
+                assertTrue(llmBody.path("messages").get(1).path("content").asText().contains("城市：北京"));
             }
         }
     }
@@ -91,6 +105,62 @@ class TravelGuideServiceTest {
                 "https://example.org/search", "https://example.org/chat")) {
             assertSame(malformed, service.prepare(malformed, "北京攻略", CONTEXT, "u-3", OnlineAudioSink.NOOP));
             service.admit(CONTEXT, "u-3");
+        }
+    }
+
+    @Test void fallsBackToLlmWhenSearchCredentialsAreMissing() throws Exception {
+        try (MockWebServer llm = new MockWebServer()) {
+            llm.start();
+            llm.enqueue(new MockResponse().setHeader("Content-Type", "text/event-stream").setBody(
+                    "data: {\"choices\":[{\"delta\":{\"content\":\"# 北京两日游\"}}]}\n\n"
+                    + "data: [DONE]\n\n"));
+            List<String> frames = new CopyOnWriteArrayList<>();
+            CountDownLatch done = new CountDownLatch(1);
+            OnlineAudioSink sink = new OnlineAudioSink() {
+                @Override public void onDocument(String operation, String text) {
+                    frames.add(operation + ":" + text);
+                    if ("complete".equals(operation) || "error".equals(operation)) done.countDown();
+                }
+            };
+            try (TravelGuideService service = new TravelGuideService(new OkHttpClient(), "", "", "",
+                    "llm-key", "https://api.wsa.cloud.tencent.com/SearchPro",
+                    llm.url("/chat/completions").toString())) {
+                service.prepare(travelReply(), "北京两日游攻略", CONTEXT, "u-fallback-1", sink);
+                service.admit(CONTEXT, "u-fallback-1");
+                assertTrue(done.await(5, TimeUnit.SECONDS));
+                assertEquals(List.of("start:", "delta:# 北京两日游", "complete:"), frames);
+                var llmBody = JSON.readTree(llm.takeRequest(1, TimeUnit.SECONDS).getBody().readUtf8());
+                assertTrue(llmBody.path("messages").get(0).path("content").asText().contains("未接入实时联网搜索"));
+            }
+        }
+    }
+
+    @Test void fallsBackToLlmWhenSearchProReturnsError() throws Exception {
+        try (MockWebServer search = new MockWebServer(); MockWebServer llm = new MockWebServer()) {
+            search.start();
+            llm.start();
+            search.enqueue(new MockResponse().setBody(JSON.writeValueAsString(
+                    Map.of("Response", Map.of("Error", Map.of("Code", "AuthFailure", "Message", "invalid key"))))));
+            llm.enqueue(new MockResponse().setHeader("Content-Type", "text/event-stream").setBody(
+                    "data: {\"choices\":[{\"delta\":{\"content\":\"# 北京经典路线\"}}]}\n\n"
+                    + "data: [DONE]\n\n"));
+            List<String> frames = new CopyOnWriteArrayList<>();
+            CountDownLatch done = new CountDownLatch(1);
+            OnlineAudioSink sink = new OnlineAudioSink() {
+                @Override public void onDocument(String operation, String text) {
+                    frames.add(operation + ":" + text);
+                    if ("complete".equals(operation) || "error".equals(operation)) done.countDown();
+                }
+            };
+            try (TravelGuideService service = new TravelGuideService(new OkHttpClient(), "", "AKIDdemo",
+                    "bad-secret", "llm-key", search.url("/").toString(),
+                    llm.url("/chat/completions").toString())) {
+                service.prepare(travelReply(), "北京两日游攻略", CONTEXT, "u-fallback-2", sink);
+                service.admit(CONTEXT, "u-fallback-2");
+                assertTrue(done.await(5, TimeUnit.SECONDS));
+                assertEquals(1, search.getRequestCount());
+                assertEquals(List.of("start:", "delta:# 北京经典路线", "complete:"), frames);
+            }
         }
     }
 

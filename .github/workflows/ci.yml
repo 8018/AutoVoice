@@ -22,6 +22,15 @@ jobs:
         working-directory: shared
     steps:
       - uses: actions/checkout@v4
+        with:
+          fetch-depth: 2
+      - name: Detect NLU changes
+        id: nlu
+        if: github.event_name == 'pull_request'
+        run: |
+          if ! git diff --quiet HEAD^ HEAD -- ../AutoVoiceServer/nlu-server; then
+            echo "changed=true" >> "$GITHUB_OUTPUT"
+          fi
       - uses: actions/setup-node@v4
         with:
           node-version: 22
@@ -29,6 +38,27 @@ jobs:
           cache-dependency-path: shared/package-lock.json
       - run: npm ci
       - run: npm test
+      - name: Check RexUniNLU slot parsing and deployment scripts
+        working-directory: AutoVoiceServer/nlu-server
+        run: |
+          python3 -m unittest -v
+          bash -n build.sh
+          bash -n install-dev.sh
+          bash -n upload-runtime.sh
+      - name: Verify model export and portable CPU runtime on NLU changes
+        if: steps.nlu.outputs.changed == 'true'
+        uses: actions/setup-python@v5
+        with:
+          python-version: '3.13'
+      - name: Exercise dev NLU packaging
+        if: steps.nlu.outputs.changed == 'true'
+        working-directory: AutoVoiceServer/nlu-server
+        run: bash build.sh
+      - name: Navigation regression cases
+        working-directory: .
+        run: |
+          node tools/qa/navigation-acceptance-catalog.mjs
+          node --test tools/qa/tests/*.test.mjs
 
   server-gradle:
     name: Server (${{ matrix.backend }}) tests and coverage
@@ -38,10 +68,9 @@ jobs:
       matrix:
         include:
           - backend: classic
-            test_args: test :app:bootJar
           - backend: omni
-            # Omni is hybrid: DeepSeek handles business intents and Qwen handles explicit chat mode.
-            test_args: test -x :app:test :app:bootJar
+    env:
+      AUTOVOICE_SPEECH_BACKEND: ${{ matrix.backend }}
     defaults:
       run:
         working-directory: AutoVoiceServer
@@ -63,7 +92,7 @@ jobs:
           test "$(grep -c '^SKILL_MANAGER_URL=' deploy/env.example-dev)" -eq 1
           grep -Fqx 'SKILL_MANAGER_URL=http://127.0.0.1:8093' deploy/env.example-dev
           grep -Fq "expected_skill_manager_url='SKILL_MANAGER_URL=http://127.0.0.1:8093'" deploy/deploy-release.sh
-      - run: ./gradlew ${{ matrix.test_args }} -PvoiceBackend=${{ matrix.backend }}
+      - run: ./gradlew verifyServerModuleBoundaries test :app:bootJar
       - name: Enforce aggregate server line coverage
         run: node ../shared/verify-jacoco-coverage.mjs 75 .
       - name: Record build artifact digest
@@ -72,20 +101,14 @@ jobs:
           sha256sum app/build/libs/app.jar > app.jar.sha256
           echo "=== app.jar digest ==="
           cat app.jar.sha256
-      - name: Verify selected speech backend is exclusive
+      - name: Verify unified app.jar contains both speech backends for runtime switching
         shell: bash
         run: |
           JAR=app/build/libs/app.jar
-          if [[ "${{ matrix.backend }}" == "classic" ]]; then
-            jar tf "$JAR" | grep -q 'BOOT-INF/lib/speech-classic.jar'
-            ! jar tf "$JAR" | grep -q 'BOOT-INF/lib/speech-qwen-omni.jar'
-          else
-            jar tf "$JAR" | grep -q 'BOOT-INF/lib/speech-qwen-omni.jar'
-            ! jar tf "$JAR" | grep -q 'BOOT-INF/lib/speech-classic.jar'
-            jar tf "$JAR" | grep -q 'BOOT-INF/lib/llm.jar'
-            # ASR routes each turn to the business LLM or explicit S2S chat domain.
-            jar tf "$JAR" | grep -q 'BOOT-INF/lib/asr-gateway.jar'
-          fi
+          jar tf "$JAR" | grep -q 'BOOT-INF/lib/speech-classic.jar'
+          jar tf "$JAR" | grep -q 'BOOT-INF/lib/speech-qwen-omni.jar'
+          jar tf "$JAR" | grep -q 'BOOT-INF/lib/llm.jar'
+          jar tf "$JAR" | grep -q 'BOOT-INF/lib/asr-gateway.jar'
       - name: Upload server reports and digest
         if: always()
         uses: actions/upload-artifact@v4
@@ -122,30 +145,50 @@ jobs:
           packages: platform-tools
       - uses: gradle/actions/setup-gradle@v4
       - run: sdkmanager "platforms;android-34" "build-tools;34.0.0"
-      - run: ./gradlew test lint :app:assembleDebug androidUnitTestCoverage -PuseIflytekStub=true
+      - name: Test both Android flavors and build compile-only CI APKs
+        run: |
+          ./gradlew test lint :app:testIflytekDebugUnitTest :app:testOpenDebugUnitTest \
+            :app:lintIflytekDebug :app:lintOpenDebug :app:assembleIflytekDebug :app:assembleOpenDebug \
+            androidUnitTestCoverage verifyEngineBoundary verifyBusinessBoundary verifyCommunicationBoundary verifyTtsBoundary -PuseIflytekStub=true
+      - name: Verify native tooling and CI APK contents
+        run: |
+          python3 -m unittest discover -s tools/native/tests
+          python3 tools/native/verify_apk.py iflytek-ci app/build/outputs/apk/iflytek/debug/app-iflytek-debug.apk
+          python3 tools/native/verify_apk.py open-ci app/build/outputs/apk/open/debug/app-open-debug.apk
       - name: Verify release build disables cleartext traffic
         run: |
-          ./gradlew :app:processReleaseMainManifest -PuseIflytekStub=true
-          MERGED=$(find app/build/intermediates/merged_manifest -path "*release*" -name "AndroidManifest.xml" | head -1)
-          test -n "$MERGED" || { echo "::error::merged release manifest not found"; exit 1; }
-          grep -q 'usesCleartextTraffic="false"' "$MERGED" || { echo "::error::release manifest must disable cleartext traffic"; exit 1; }
+          ./gradlew :app:processIflytekReleaseMainManifest :app:processOpenReleaseMainManifest -PuseIflytekStub=true
+          for manifest in \
+            app/build/intermediates/merged_manifest/iflytekRelease/processIflytekReleaseMainManifest/AndroidManifest.xml \
+            app/build/intermediates/merged_manifest/openRelease/processOpenReleaseMainManifest/AndroidManifest.xml; do
+            grep -q 'usesCleartextTraffic="false"' "$manifest" || { echo "::error::$manifest must disable cleartext traffic"; exit 1; }
+          done
       - name: Enforce Android line coverage baselines
         run: |
           node ../shared/verify-jacoco-coverage.mjs 70 \
             voice-core/build/reports/jacoco/test/jacocoTestReport.xml \
-            gateway-client/build/reports/jacoco/test/jacocoTestReport.xml \
-            voice-business/build/reports/jacoco/test/jacocoTestReport.xml \
-            voice-engine/build/reports/jacoco/test/jacocoTestReport.xml
+            common/build/reports/jacoco/test/jacocoTestReport.xml \
+            dm/build/reports/jacoco/test/jacocoTestReport.xml \
+            business/api/build/reports/jacoco/test/jacocoTestReport.xml \
+            business/build/reports/jacoco/test/jacocoTestReport.xml \
+            engine/build/reports/jacoco/test/jacocoTestReport.xml
           node ../shared/verify-jacoco-coverage.mjs 70 \
-            voice-business/build/reports/jacoco/test/jacocoTestReport.xml
+            dm/build/reports/jacoco/test/jacocoTestReport.xml \
+            business/api/build/reports/jacoco/test/jacocoTestReport.xml \
+            business/build/reports/jacoco/test/jacocoTestReport.xml
           node ../shared/verify-jacoco-coverage.mjs 70 \
-            voice-engine/build/reports/jacoco/test/jacocoTestReport.xml
+            engine/build/reports/jacoco/test/jacocoTestReport.xml
           node ../shared/verify-jacoco-coverage.mjs 25 \
-            app/build/reports/jacoco/jacocoDebugUnitTestReport/jacocoDebugUnitTestReport.xml
+            app/build/reports/jacoco/jacocoIflytekDebugUnitTestReport/jacocoIflytekDebugUnitTestReport.xml
+          node ../shared/verify-jacoco-coverage.mjs 25 \
+            app/build/reports/jacoco/jacocoOpenDebugUnitTestReport/jacocoOpenDebugUnitTestReport.xml
           node ../shared/verify-jacoco-coverage.mjs 70 \
-            audio-frontend/build/reports/jacoco/jacocoDebugUnitTestReport/jacocoDebugUnitTestReport.xml
+            engine/audio-frontend/build/reports/jacoco/jacocoDebugUnitTestReport/jacocoDebugUnitTestReport.xml
+          node ../shared/verify-jacoco-coverage.mjs 70 \
+            engine/audio-frontend-legacy/build/reports/jacoco/jacocoDebugUnitTestReport/jacocoDebugUnitTestReport.xml
           node ../shared/verify-jacoco-coverage.mjs 20 \
-            adapter-iflytek/build/reports/jacoco/jacocoDebugUnitTestReport/jacocoDebugUnitTestReport.xml
+            engine/adapter-iflytek/build/reports/jacoco/jacocoIflytekDebugUnitTestReport/jacocoIflytekDebugUnitTestReport.xml \
+            engine/adapter-iflytek/build/reports/jacoco/jacocoOpenDebugUnitTestReport/jacocoOpenDebugUnitTestReport.xml
       - name: Upload Android reports
         if: always()
         uses: actions/upload-artifact@v4

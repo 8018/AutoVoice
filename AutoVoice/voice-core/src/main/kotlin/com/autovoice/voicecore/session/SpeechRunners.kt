@@ -3,7 +3,6 @@ package com.autovoice.voicecore.session
 import com.autovoice.voicecore.Intent
 import com.autovoice.voicecore.NluResult
 import com.autovoice.voicecore.Reply
-import com.autovoice.voicecore.arbiter.RaceWinner
 
 /** Local route emits ASR separately; only its NLU result becomes an arbitration candidate. */
 fun interface LocalChainRunner {
@@ -26,11 +25,6 @@ fun interface CloudRunner {
 
     /** A delayed producer must keep the capture ID snapshotted at submission. */
     suspend fun run(segment: ByteArray, utteranceId: String): Reply = run(segment)
-}
-
-/** Only real winners are delivered; rejection and silence are handled by the dialogue timer. */
-fun interface ResultListener {
-    fun onResult(utteranceId: String, winner: RaceWinner)
 }
 
 /** Transport failure opens the local fallback gate without replaying the cloud request. */

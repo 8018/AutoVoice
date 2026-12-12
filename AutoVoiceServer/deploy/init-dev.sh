@@ -21,7 +21,6 @@ install -d -m 0755 \
   "$DEV_ROOT" \
   "$DEV_ROOT/skill-manager" \
   "$DEV_ROOT/tts-cache" \
-  "$DEV_ROOT/iflytek-offline/work" \
   "$DEV_ROOT/releases" \
   "$DEV_ROOT/backups" \
   "$DEV_ROOT/incoming"
@@ -44,13 +43,7 @@ install -m 0644 \
 systemctl daemon-reload
 echo "installed: autovoice-dev-{gateway,tts,skill-manager}.service"
 
-echo "== 4/4 离线 SDK(可选,只读资源共享)=="
-if [[ -d /opt/autovoice/iflytek-offline ]]; then
-  echo "生产离线 SDK 已存在。dev 的 work 目录已独立($DEV_ROOT/iflytek-offline/work);"
-  echo "只读资源(libs/resource/cn_fsa.txt/.so)在 dev 的 .env 中直接指向生产路径即可共享。"
-else
-  echo "skip: 未发现生产离线 SDK,dev 离线链路保持关闭即可。"
-fi
+echo "== 4/4 RexUniNLU 由 dev 发布工作流安装 =="
 
 echo
 echo "初始化完成。接下来:"

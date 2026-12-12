@@ -5,7 +5,7 @@ import com.autovoice.server.contracts.CloudArbiterEvent;
 import com.autovoice.server.contracts.DecisionEntry;
 import com.autovoice.server.contracts.Intent;
 import com.autovoice.server.contracts.LlmProvider;
-import com.autovoice.server.contracts.OfflineCommandHit;
+import com.autovoice.server.contracts.NluHit;
 import com.autovoice.server.contracts.Reply;
 import com.autovoice.server.contracts.SessionContext;
 import com.autovoice.server.contracts.SpeakTexts;
@@ -29,15 +29,15 @@ import java.util.function.BiConsumer;
  * does not know which turn is current; the gateway output permit remains the downstream authority.
  * Cloud-specific policy is intentionally different from the device policy:</p>
  * <ul>
- *   <li>an eligible offline air-condition command enters the ready queue immediately;</li>
- *   <li>an LLM reply is held while offline recognition is unresolved, then released by an offline
- *       miss or the finite offline grace timer;</li>
+ *   <li>an eligible nlu air-condition command enters the ready queue immediately;</li>
+ *   <li>an LLM reply is held while nlu recognition is unresolved, then released by an nlu
+ *       miss or the finite nlu grace timer;</li>
  *   <li>a safety timer posts a synthetic fallback candidate to bound server resources.</li>
  * </ul>
  */
 public final class RaceArbiter {
     private static final Logger LOGGER = System.getLogger(RaceArbiter.class.getName());
-    static final long DEFAULT_OFFLINE_GRACE_MS = 1500;
+    static final long DEFAULT_NLU_GRACE_MS = 450;
 
     private static final String SAFETY_TEXT = "网络开小差了，请稍后再试";
     private static final String ARBITER_CLOUD = "cloud";
@@ -46,7 +46,7 @@ public final class RaceArbiter {
     private static final int MESSAGE_QUEUE_CAPACITY = 1024;
 
     private final long safetyTimeoutMs;
-    private final long offlineGraceMs;
+    private final long nluGraceMs;
     private final ScheduledExecutorService scheduler;
     private final DecisionSink sink;
     private final BiConsumer<String, CloudArbiterEvent> eventSink;
@@ -56,47 +56,49 @@ public final class RaceArbiter {
     private final AtomicBoolean draining = new AtomicBoolean(false);
 
     public RaceArbiter(long safetyTimeoutMs, ScheduledExecutorService scheduler, DecisionSink sink) {
-        this(safetyTimeoutMs, DEFAULT_OFFLINE_GRACE_MS, scheduler, sink, (uid, event) -> {});
+        this(safetyTimeoutMs, DEFAULT_NLU_GRACE_MS, scheduler, sink, (uid, event) -> {});
     }
 
-    public RaceArbiter(long safetyTimeoutMs, long offlineGraceMs,
+    public RaceArbiter(long safetyTimeoutMs, long nluGraceMs,
                        ScheduledExecutorService scheduler, DecisionSink sink) {
-        this(safetyTimeoutMs, offlineGraceMs, scheduler, sink, (uid, event) -> {});
+        this(safetyTimeoutMs, nluGraceMs, scheduler, sink, (uid, event) -> {});
     }
 
-    public RaceArbiter(long safetyTimeoutMs, long offlineGraceMs,
+    public RaceArbiter(long safetyTimeoutMs, long nluGraceMs,
                        ScheduledExecutorService scheduler, DecisionSink sink,
                        BiConsumer<String, CloudArbiterEvent> eventSink) {
         this.safetyTimeoutMs = safetyTimeoutMs;
-        this.offlineGraceMs = offlineGraceMs;
+        this.nluGraceMs = nluGraceMs;
         this.scheduler = scheduler;
         this.sink = sink;
         this.eventSink = eventSink;
     }
 
-    public CompletableFuture<ArbiterDecision> decide(CompletableFuture<OfflineCommandHit> offline,
+    public CompletableFuture<ArbiterDecision> decide(CompletableFuture<NluHit> nlu,
                                                      CompletableFuture<Reply> llm,
                                                      SessionContext ctx, String utteranceId) {
-        return decide(offline, llm, ctx, utteranceId, null);
+        return decide(nlu, llm, ctx, utteranceId, null);
     }
 
-    public CompletableFuture<ArbiterDecision> decide(CompletableFuture<OfflineCommandHit> offline,
+    public CompletableFuture<ArbiterDecision> decide(CompletableFuture<NluHit> nlu,
                                                      CompletableFuture<Reply> llm,
                                                      SessionContext ctx, String utteranceId,
                                                      String segmentId) {
-        Turn turn = new Turn(utteranceId, segmentId, offline, llm);
+        Turn turn = new Turn(utteranceId, segmentId, nlu, llm);
+
+        turn.safetyFuture = scheduler.schedule(
+                () -> post(turn, () -> onSafety(turn)), safetyTimeoutMs, TimeUnit.MILLISECONDS);
 
         // Registration order is explicit. Already-completed futures therefore enter FIFO in this
         // order; otherwise actual callback submission order decides, exactly like a Handler queue.
-        offline.whenComplete((hit, error) -> post(turn, () -> onOffline(turn, hit, error)));
+        nlu.whenComplete((hit, error) -> post(turn, () -> onNlu(turn, hit, error)));
         llm.whenComplete((reply, error) -> post(turn, () -> onLlm(turn, reply, error)));
-        scheduler.schedule(() -> post(turn, () -> onSafety(turn)), safetyTimeoutMs, TimeUnit.MILLISECONDS);
         return turn.output;
     }
 
-    private void onOffline(Turn turn, OfflineCommandHit hit, Throwable error) {
-        turn.offlineResolved = true;
-        if (error != null || hit == null || !isPriorityOfflineCommand(hit.intent())) {
+    private void onNlu(Turn turn, NluHit hit, Throwable error) {
+        turn.nluResolved = true;
+        if (error != null || hit == null || !isPriorityNluCommand(hit.intent())) {
             if (!turn.llmFuture.isDone()) {
                 onEvent(turn.utteranceId, CloudArbiterEvent.pending(ROUTE_LLM, turn.segmentId));
             }
@@ -105,24 +107,33 @@ public final class RaceArbiter {
                 turn.heldLlm = null;
                 dispatchLlm(turn, ready);
             }
+            if (turn.onlineFailed) dispatchOnlineFailure(turn);
             return;
         }
-        dispatchOffline(turn, hit);
+        dispatchNlu(turn, hit);
     }
 
     private void onLlm(Turn turn, Reply reply, Throwable error) {
-        if (error != null || reply == null) return;
+        if (error != null || reply == null) {
+            turn.onlineFailed = true;
+            if (turn.winner != null) return;
+            if (turn.nluResolved) dispatchOnlineFailure(turn);
+            else turn.replaceGraceFuture(scheduler.schedule(
+                    () -> post(turn, () -> dispatchOnlineFailure(turn)),
+                    nluGraceMs, TimeUnit.MILLISECONDS));
+            return;
+        }
         onEvent(turn.utteranceId, CloudArbiterEvent.received(ROUTE_LLM));
-        if (turn.offlineResolved) {
+        if (turn.nluResolved) {
             dispatchLlm(turn, reply);
             return;
         }
         turn.heldLlm = reply;
         long generation = ++turn.graceGeneration;
-        scheduler.schedule(
+        turn.replaceGraceFuture(scheduler.schedule(
                 () -> post(turn, () -> onGraceExpired(turn, generation)),
-                offlineGraceMs,
-                TimeUnit.MILLISECONDS);
+                nluGraceMs,
+                TimeUnit.MILLISECONDS));
     }
 
     private void onGraceExpired(Turn turn, long generation) {
@@ -132,7 +143,7 @@ public final class RaceArbiter {
         dispatchLlm(turn, ready);
     }
 
-    private void dispatchOffline(Turn turn, OfflineCommandHit hit) {
+    private void dispatchNlu(Turn turn, NluHit hit) {
         onEvent(turn.utteranceId, CloudArbiterEvent.received(ROUTE_NLU_TRADITIONAL));
         if (turn.winner != null) {
             if (Winner.LLM == turn.winner) {
@@ -141,23 +152,30 @@ public final class RaceArbiter {
             }
             return;
         }
-        turn.winner = Winner.OFFLINE;
-        Reply reply = Reply.ofAction(hit.intent(), SpeakTexts.speak(hit.intent()));
-        log(entry(turn.utteranceId, ROUTE_NLU_TRADITIONAL, "offline_won"));
+        turn.winner = Winner.NLU;
+        turn.cancelTimers();
+        Reply reply = Reply.ofAction(hit.intent(), "apply".equals(hit.intent().intent()) ? "收到空调指令" : SpeakTexts.speak(hit.intent()));
+        log(entry(turn.utteranceId, ROUTE_NLU_TRADITIONAL, "nlu_won"));
         onEvent(turn.utteranceId, CloudArbiterEvent.won(
-                ROUTE_NLU_TRADITIONAL, CloudArbiterEvent.Reason.PRIORITY, "offline_won"));
-        turn.output.complete(new ArbiterDecision(reply, "offline_won", hit.text()));
+                ROUTE_NLU_TRADITIONAL, CloudArbiterEvent.Reason.PRIORITY, "nlu_won"));
+        if (turn.heldLlm != null) {
+            turn.heldLlm = null;
+            onEvent(turn.utteranceId, CloudArbiterEvent.lost(
+                    ROUTE_LLM, CloudArbiterEvent.Reason.COMMAND_ALREADY_WON));
+        }
+        turn.output.complete(new ArbiterDecision(reply, "nlu_won", hit.text()));
     }
 
     private void dispatchLlm(Turn turn, Reply reply) {
         if (turn.winner != null) {
-            if (Winner.OFFLINE == turn.winner) {
+            if (Winner.NLU == turn.winner) {
                 onEvent(turn.utteranceId, CloudArbiterEvent.lost(
                         ROUTE_LLM, CloudArbiterEvent.Reason.COMMAND_ALREADY_WON));
             }
             return;
         }
         turn.winner = Winner.LLM;
+        turn.cancelTimers();
         log(entry(turn.utteranceId, ROUTE_LLM, "llm_reply"));
         onEvent(turn.utteranceId, CloudArbiterEvent.won(
                 ROUTE_LLM, CloudArbiterEvent.Reason.PRIORITY, "llm_reply"));
@@ -167,11 +185,25 @@ public final class RaceArbiter {
     private void onSafety(Turn turn) {
         if (turn.winner != null) return;
         turn.winner = Winner.SAFETY;
+        turn.heldLlm = null;
+        turn.cancelTimers();
         log(entry(turn.utteranceId, ROUTE_LLM, "safety_timeout"));
         onEvent(turn.utteranceId, CloudArbiterEvent.won(
                 ROUTE_LLM, CloudArbiterEvent.Reason.LLM_TIMEOUT, "safety_timeout"));
         turn.output.complete(new ArbiterDecision(
                 Reply.ofText(SAFETY_TEXT), "safety_timeout", null));
+    }
+
+    /** Terminal failure is not pending work. Preserve only the finite nlu rescue window. */
+    private void dispatchOnlineFailure(Turn turn) {
+        if (!turn.onlineFailed || turn.winner != null) return;
+        turn.winner = Winner.FAILURE;
+        turn.heldLlm = null;
+        turn.cancelTimers();
+        log(entry(turn.utteranceId, ROUTE_LLM, "online_failed"));
+        onEvent(turn.utteranceId, CloudArbiterEvent.won(
+                ROUTE_LLM, CloudArbiterEvent.Reason.LLM_FAILED, "online_failed"));
+        turn.output.complete(new ArbiterDecision(Reply.ofText(SAFETY_TEXT), "online_failed", null));
     }
 
     private void post(Turn turn, Runnable message) {
@@ -232,15 +264,15 @@ public final class RaceArbiter {
     /** Legacy single-route entry uses the same message pipeline. */
     public CompletableFuture<Reply> decide(String text, LlmProvider llm,
                                            SessionContext ctx, String utteranceId) {
-        CompletableFuture<OfflineCommandHit> offline = CompletableFuture.completedFuture(null);
-        return decide(offline, llm.chat(text, ctx, utteranceId), ctx, utteranceId)
+        CompletableFuture<NluHit> nlu = CompletableFuture.completedFuture(null);
+        return decide(nlu, llm.chat(text, ctx, utteranceId), ctx, utteranceId)
                 .thenApply(ArbiterDecision::reply);
     }
 
-    private static boolean isPriorityOfflineCommand(Intent intent) {
+    private static boolean isPriorityNluCommand(Intent intent) {
         if ("conversation".equals(intent.domain()) && "exit_dialogue".equals(intent.intent())) return true;
         if (!"climate".equals(intent.domain())) return false;
-        return "power_on".equals(intent.intent())
+        return "apply".equals(intent.intent()) || "power_on".equals(intent.intent())
                 || "power_off".equals(intent.intent())
                 || "set_temperature".equals(intent.intent());
     }
@@ -250,25 +282,46 @@ public final class RaceArbiter {
                 utteranceId, System.currentTimeMillis());
     }
 
-    private enum Winner { OFFLINE, LLM, SAFETY }
+    private enum Winner { NLU, LLM, SAFETY, FAILURE }
 
     private static final class Turn {
         final String utteranceId;
         final String segmentId;
-        final CompletableFuture<OfflineCommandHit> offlineFuture;
+        final CompletableFuture<NluHit> nluFuture;
         final CompletableFuture<Reply> llmFuture;
         final CompletableFuture<ArbiterDecision> output = new CompletableFuture<>();
-        boolean offlineResolved;
+        boolean nluResolved;
+        boolean onlineFailed;
         Reply heldLlm;
         long graceGeneration;
         Winner winner;
+        java.util.concurrent.ScheduledFuture<?> safetyFuture;
+        java.util.concurrent.ScheduledFuture<?> graceFuture;
+
+        void replaceGraceFuture(java.util.concurrent.ScheduledFuture<?> next) {
+            if (graceFuture != null) {
+                graceFuture.cancel(false);
+            }
+            graceFuture = next;
+        }
+
+        void cancelTimers() {
+            if (safetyFuture != null) {
+                safetyFuture.cancel(false);
+                safetyFuture = null;
+            }
+            if (graceFuture != null) {
+                graceFuture.cancel(false);
+                graceFuture = null;
+            }
+        }
 
         Turn(String utteranceId, String segmentId,
-             CompletableFuture<OfflineCommandHit> offlineFuture,
+             CompletableFuture<NluHit> nluFuture,
              CompletableFuture<Reply> llmFuture) {
             this.utteranceId = utteranceId;
             this.segmentId = segmentId;
-            this.offlineFuture = offlineFuture;
+            this.nluFuture = nluFuture;
             this.llmFuture = llmFuture;
         }
     }

@@ -1,0 +1,13 @@
+{
+  "schemaVersion": "1.0",
+  "domain": "climate",
+  "intent": "apply",
+  "slots": {
+    "actions": {
+      "type": "string",
+      "value": "[{\"op\":\"power\",\"value\":\"on\"},{\"op\":\"temperature\",\"value\":23},{\"op\":\"fan\",\"value\":3}]"
+    }
+  },
+  "confidence": 0.93,
+  "source": "rexuninlu"
+}

@@ -1,15 +1,17 @@
 package com.autovoice.app
 
+import com.autovoice.common.GatewayBusinessSpeechChannel
+import com.autovoice.common.GatewayProtocolSender
 import com.autovoice.gatewayclient.GatewayClient
 import com.autovoice.voicecore.TextReply
-import com.autovoice.voicecore.arbiter.DecisionSink
 import com.autovoice.voicecore.session.CloudRequestFailedException
 import com.autovoice.voiceengine.RecognitionGate
+import com.autovoice.voiceengine.arbiter.DecisionSink
 import com.google.gson.Gson
 import com.google.gson.JsonObject
 import java.util.concurrent.ConcurrentLinkedQueue
-import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.CompletableDeferred
+import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.SupervisorJob
 import kotlinx.coroutines.cancel
@@ -32,7 +34,7 @@ class GatewayBusinessSpeechChannelTest {
         val http = OkHttpClient()
         val client = GatewayClient("ws://127.0.0.1:1/ws", http, Gson())
         val scope = CoroutineScope(SupervisorJob() + Dispatchers.Default)
-        val bridge = GatewayBridge(client, DecisionSink {}, scope)
+        val bridge = speechBridgeFixture(client, DecisionSink {}, scope)
         val gate = RecognitionGate().apply { startRecognition() }
         val enteredReady = CompletableDeferred<Unit>()
         val releaseReady = CompletableDeferred<Unit>()
@@ -48,10 +50,9 @@ class GatewayBusinessSpeechChannelTest {
             navigationContext = { null },
             onTransportFailure = { _, _ -> },
             clearReplyText = {},
-            recognitionGate = gate,
         )
         try {
-            speech.beginStreamingTurn("turn-1")
+            speech.beginStreamingTurn("turn-1", gate.admitInput().let { permit -> { gate.accepts(permit) } })
             speech.appendStreamingAudio(byteArrayOf(1, 2, 3, 4))
             withTimeout(2_000) { enteredReady.await() }
             gate.stopRecognition()
@@ -71,11 +72,13 @@ class GatewayBusinessSpeechChannelTest {
     }
 
     @Test
-    fun `finalized streaming input completes after recognition stops`() = runBlocking {
+    fun `finalized streaming reply survives a newer upload and stop all`() = runBlocking {
         val server = MockWebServer()
         val sentTypes = ConcurrentLinkedQueue<String>()
         val payloads = ConcurrentLinkedQueue<JsonObject>()
         val audioChunks = ConcurrentLinkedQueue<ByteArray>()
+        val firstEnded = CompletableDeferred<Pair<WebSocket, String>>()
+        val secondStarted = CompletableDeferred<Unit>()
         server.enqueue(MockResponse().withWebSocketUpgrade(object : WebSocketListener() {
             override fun onClosing(webSocket: WebSocket, code: Int, reason: String) {
                 webSocket.close(1000, "close reply")
@@ -91,7 +94,9 @@ class GatewayBusinessSpeechChannelTest {
                     payloads.add(frame.getAsJsonObject("payload"))
                     if (type == "audio_end") {
                         val segmentId = payloads.first { it.has("segmentId") }.get("segmentId").asString
-                        webSocket.send("""{"type":"reply","payload":{"kind":"text","text":"ok","segmentId":"$segmentId"}}""")
+                        firstEnded.complete(webSocket to segmentId)
+                    } else if (type == "audio_start" && frame.getAsJsonObject("payload").get("utteranceId").asString == "turn-2") {
+                        secondStarted.complete(Unit)
                     }
                 }
             }
@@ -104,7 +109,7 @@ class GatewayBusinessSpeechChannelTest {
         val http = OkHttpClient()
         val client = GatewayClient("ws://localhost:${server.port}/", http, Gson())
         val scope = CoroutineScope(SupervisorJob() + Dispatchers.Default)
-        val bridge = GatewayBridge(client, DecisionSink {}, scope)
+        val bridge = speechBridgeFixture(client, DecisionSink {}, scope)
         val gate = RecognitionGate().apply { startRecognition() }
         val enteredReady = CompletableDeferred<Unit>()
         val releaseReady = CompletableDeferred<Unit>()
@@ -119,25 +124,35 @@ class GatewayBusinessSpeechChannelTest {
             },
             sessionId = { "session-1" },
             location = { reads++; position }, navigationContext = { null },
-            onTransportFailure = { _, _ -> }, clearReplyText = {}, recognitionGate = gate,
+            onTransportFailure = { _, _ -> }, clearReplyText = {},
         )
         try {
-            speech.beginStreamingTurn("turn-1")
+            speech.beginStreamingTurn("turn-1", gate.admitInput().let { permit -> { gate.accepts(permit) } })
             position = 39.9 to 116.4
-            speech.beginStreamingTurn("turn-1") // another VAD segment must preserve the first fix
+            speech.beginStreamingTurn("turn-1", gate.admitInput().let { permit -> { gate.accepts(permit) } }) // another VAD segment must preserve the first fix
             speech.appendStreamingAudio(byteArrayOf(1, 2, 3, 4))
             withTimeout(2_000) { enteredReady.await() }
             speech.finishStreamingTurn("turn-1")
             assertTrue(speech.isInputFinalized("turn-1"))
             gate.stopRecognition()
+            gate.startRecognition()
+            speech.beginStreamingTurn("turn-2", gate.admitInput().let { permit -> { gate.accepts(permit) } })
             releaseReady.complete(Unit)
+            val (socket, firstSegment) = withTimeout(3_000) { firstEnded.await() }
+            withTimeout(3_000) { secondStarted.await() }
+            gate.stopRecognition()
+            speech.cancelStreamingTurn("turn-2")
+            assertTrue(speech.isInputFinalized("turn-1"))
+            socket.send("""{"type":"reply","payload":{"kind":"text","text":"ok","segmentId":"$firstSegment"}}""")
             val reply = withTimeout(3_000) { speech.run(byteArrayOf(), "turn-1") }
             assertEquals("ok", (reply as TextReply).text)
-            assertEquals(1, sentTypes.count { it == "audio_start" })
+            assertEquals(2, sentTypes.count { it == "audio_start" })
+            assertEquals(listOf("audio_start", "audio_end", "audio_start"),
+                sentTypes.filter { it == "audio_start" || it == "audio_end" })
             val start = payloads.first { it.has("utteranceId") }
             assertEquals(30.65, start.get("latitude").asDouble)
             assertEquals(104.06, start.get("longitude").asDouble)
-            assertEquals(1, reads)
+            assertEquals(2, reads)
             assertEquals(1, sentTypes.count { it == "audio_end" })
             assertTrue(audioChunks.single().contentEquals(byteArrayOf(1, 2, 3, 4)))
         } finally {
@@ -183,7 +198,7 @@ class GatewayBusinessSpeechChannelTest {
         val http = OkHttpClient()
         val client = GatewayClient("ws://localhost:${server.port}/", http, Gson())
         val scope = CoroutineScope(SupervisorJob() + Dispatchers.Default)
-        val bridge = GatewayBridge(client, DecisionSink {}, scope)
+        val bridge = speechBridgeFixture(client, DecisionSink {}, scope)
         val failures = mutableListOf<Throwable>()
         val speech = GatewayBusinessSpeechChannel(
             client, bridge, GatewayProtocolSender(client), scope,

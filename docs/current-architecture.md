@@ -6,15 +6,30 @@
 
 `audio-frontend` 处理信号与 VAD；本地/云端 ASR 负责文本与话语成立，NLU 负责语义。端侧仲裁器是常驻候选流水线，只决定每个 turn 是否已输出及候选优先级；`ConversationController` 才判断是否为当前轮。`VoiceEngine` 负责这些边界的编排，采用后的语义交给 `BusinessHandler`。
 
-`AppDialogueManager` 负责导航任务、候选选择、延时聆听 revision、后台及连接变化的任务收口，并拥有进入/退出闲聊域的业务决定；`MainViewModel` 只转发事件并投影状态。`RecordingCoordinator` 的锁域标记只决定麦克风路由，`GatewayRealtimeChatChannel` 的 desired/ready 与 generation 只表示上游传输事实。普通会话状态仍由 `ConversationController` 管理，导航多轮状态仍由 `NavigationSession` 管理，三者不是同一个状态机。
+DM 通过 `:business:api` 的 `BusinessHandler.handle(BusinessCommand)` 执行已采纳的语义。`turnId` 标识本轮执行，`operationId` 标识稳定的业务动作，例如 `climate.set_temperature`、`window.power_on`、`navigation.select`。本地语义、云端语义和导航候选点击共用业务入口。`:business` 负责分派、重复执行保护、车控状态以及导航任务校验；App 提供拉起高德与刷新界面的回调。
 
-`GatewayClient` 仅负责连接与原始消息，依赖 `GatewaySocketTransport`；`OkHttpGatewaySocketTransport` 封装实际 WebSocket，Retrofit 只用于 REST 遥测。`GatewayProtocolSender` 负责编码上行；`GatewayBridge` 负责按类型分发下行、请求槽与音频流关联，不再构造 ASR/NLU 引擎。`CloudAsrEngine`、`CloudNluEngine` 作为 VoiceEngine 云端候选链的模块向桥注册各自的消息类型，并与本地模块共用 `AsrEngine` / `NluEngine<Result>` 契约。云端两个模块共享一次音频上行；ASR 增量识别直接输出，NLU 语义进入仲裁。`GatewayTtsTransport` 单独管理 TTS 请求超时；`GatewayNavigationContextChannel` 管导航上下文发布和缺失反馈；`GatewayRealtimeChatChannel` 管闲聊连接、重连和输出代次。它们复用同一 WebSocket。闲聊输出使用 `RealtimePlaybackToken(generation,responseId)`，不伪造普通 turnId。新版端云协议还回显 `chatId`，客户端拒绝带旧 `chatId` 的迟到回复；旧服务端不回显时仍走兼容路径，不保证同等隔离。
+导航域管理候选任务、版本校验、选择与取消。App 将界面事件交给业务；DM 根据已接受的取消及对应交互决定是否结束追问。`TravelGuideSession` 管理旅行指南的任务身份、文档拼接、长度上限和结束状态。界面展示业务发布的快照，网关适配层负责传递流消息。Engine 的 `:engine:audio-frontend` 持有 Android 录音驱动、预置 PCM 输入和 `RecordingCapture` 采集接口。Engine 的 `MicrophoneRouter` 将共享麦克风分配给唤醒、普通录音、追问监听和实时对话。DM 的 `RecordingSession` 根据会话状态和追问窗口代次给出路由，并处理采集失败、退后台和退出实时对话。App 装配两者并转发权限和生命周期事件。`GatewayRealtimeChatChannel` 的 desired/ready 与 generation 只表示上游传输事实。普通会话状态仍由 `ConversationController` 管理，导航多轮状态仍由 `NavigationSession` 管理，三者不是同一个状态机。
+
+`:common` 管理网关 WebSocket、消息分发、请求关联和遥测上传。遥测事件按轮聚合后进入有界队列，JSON 和音频分别调度；App 提供生命周期、时钟和日志。App 在装配时将同一个 `SpeechCommunication` 实例注入 `CloudAsrEngine` 和 `CloudNluEngine`。两个代理只依赖 `:common:api` 的类型化事件与音频请求接口。ASR 订阅识别文本和话语成立事件，NLU 发起共享请求、接收语义回复并订阅 pending、回复文本和决策事件。一轮录音共用一次音频上行。网关协议解析和回复槽匹配在通信侧完成，识别与语义仲裁在 Engine 内完成。DM 通过 `:engine:api` 接收采用后的结果。
+
+`:tts` 的 `GatewayTtsSynthesizer` 单独管理 TTS 请求超时；`GatewayNavigationContextChannel` 管导航上下文发布和缺失反馈；`GatewayRealtimeChatChannel` 管闲聊连接、重连和输出代次。它们复用同一 WebSocket。闲聊输出使用 `RealtimePlaybackToken(generation,responseId)`，不伪造普通 turnId。新版端云协议还回显 `chatId`，客户端拒绝带旧 `chatId` 的迟到回复；旧服务端不回显时仍走兼容路径，不保证同等隔离。
 
 `GatewayBusinessSpeechChannel` 管普通业务话语的分块上传、回复槽与取消/提交；`GatewayCloudRunner` 仅装配共享连接及这些业务通道。普通话语传输失败后结束本轮，不重放 PCM。普通业务与闲聊通道不共享轮次状态。
 
 服务端 `VoiceGatewayHandler` 保留握手、连接配额、普通音频轮次和下行接线；`GatewayTtsEndpoint` 单独负责 TTS 请求的长度限制、有界线程池、合成、下行预算及错误回复。二者共享同一 `GatewayDownlink`，不增加 WebSocket 连接。
 
-`TtsOutput` 内部持有合成、缓存、播放身份。业务输出与播放完成分开：未请求播放的业务结果通过 `onOutputSkipped` 从 RESPONDING 进入延时聆听，播放结果则由 TTS 生命周期驱动。
+DM 通过 `:tts:api` 的 `TtsOutput` 发起文本播报、音频播放、流式播放和停止。`:tts` 负责合成请求、缓存、播放身份与中断，`:tts:android` 负责 MediaPlayer、AudioTrack 及 Open 渠道的回声参考输出。App 装配渠道驱动并订阅播放事件。业务输出与播放完成分开：未请求播放的业务结果通过 `onOutputSkipped` 从 RESPONDING 进入延时聆听，播放结果则由 TTS 生命周期驱动。
+
+## 客户端模块所有权
+
+| 环节 | 状态归属与 App 接线 |
+| --- | --- |
+| 语音输入 | Engine 的 `RecognitionInput` 管理音区准入、采集标识、VAD 事件和实时输入代次。渠道的 `LocalEngineAssembly.createRoute` 将本地 ASR 和 NLU 绑定为 `LocalSpeechRoute`。App 连接平台事件、日志和遥测。 |
+| 回复字幕 | Engine 的 `ReplyCaptionArbiter` 按 turnId 缓存累计回复文本，云端语义被采纳后放行。DM 校验当前轮，再通知 UI。ASR 转写和 PGS 走各自的事件路径。 |
+| 网关与识别 | `:common` 持有网关会话、业务音频上传、文本请求、实时闲聊通道以及断线通知。Engine 的云 ASR/NLU 使用通信接口匹配识别请求，App 连接业务和界面回调。 |
+| 播报 | `TtsOutput.speaking` 提供统一播放状态，App 将它接到打断检测。TTS 按播放身份处理结束、停止与替换。 |
+| 能力展示 | Engine 根据组件健康、设备验证、采集路径和云路由计算功能可用性。App 获取权限变化，映射中文提示与 UI 控件。 |
+| 定位与车况 | `:common:android` 获取手机定位并按单调时钟和精度筛选。App 提供权限检查、前台刷新和状态提示。`:business` 定义车辆坐标、可空电量百分比及校验，车控命令经业务入口执行。 |
 
 ## 当前约束
 

@@ -1,5 +1,7 @@
 import java.io.FileInputStream
+import java.security.MessageDigest
 import java.util.Properties
+import java.util.zip.ZipFile
 
 plugins {
     alias(libs.plugins.android.application)
@@ -7,13 +9,10 @@ plugins {
     alias(libs.plugins.compose.compiler)
 }
 
-// 讯飞离线唤醒/命令词共享的 AIKit 授权凭据：从 local.properties（gitignored）注入。
-// 未配置时为空字符串 → 讯飞生产候选不可用；仅显式配置 fake-cmd 才使用 Demo 结果。
 val localProps = Properties().apply {
     val f = rootProject.file("local.properties")
     if (f.exists()) FileInputStream(f).use { load(it) }
 }
-fun xfyunProp(key: String): String = "\"" + (localProps.getProperty(key, "")) + "\""
 fun quoted(value: String): String = "\"" + value.replace("\\", "\\\\").replace("\"", "\\\"") + "\""
 fun gatewayAuthToken(): String = System.getenv("AUTOVOICE_GATEWAY_AUTH_TOKEN")
     ?: localProps.getProperty("gateway.authToken", "")
@@ -33,17 +32,24 @@ android {
         targetSdk = 34
         versionCode = 1
         versionName = "0.1.0"
+        ndk { abiFilters += "arm64-v8a" }
 
         // 真机 instrumented 测试（Task 48：Silero VAD 真机验证）
         testInstrumentationRunner = "androidx.test.runner.AndroidJUnitRunner"
 
-        // 讯飞离线命令词凭据（Task 34 接线；空串时本地候选按未命中收口）
-        buildConfigField("String", "XFYUN_APPID", xfyunProp("xfyun.appid"))
-        buildConfigField("String", "XFYUN_API_KEY", xfyunProp("xfyun.apiKey"))
-        buildConfigField("String", "XFYUN_API_SECRET", xfyunProp("xfyun.apiSecret"))
         // 接入令牌不进入配置资产；本地从 local.properties 注入，CI/发行从环境变量注入。
         buildConfigField("String", "GATEWAY_AUTH_TOKEN", quoted(gatewayAuthToken()))
 
+    }
+
+    flavorDimensions += "speechChannel"
+    productFlavors {
+        create("iflytek") { dimension = "speechChannel" }
+        create("open") {
+            dimension = "speechChannel"
+            minSdk = 27
+            applicationIdSuffix = ".open"
+        }
     }
 
     compileOptions {
@@ -73,6 +79,9 @@ android {
         }
     }
 
+    if (providers.gradleProperty("engineDeviceTestFixtures").orNull == "true") {
+        sourceSets.getByName("debug").assets.srcDir("src/engineDeviceTestFixtures/assets")
+    }
     sourceSets.getByName("test").resources.srcDir("../../shared/fixtures")
 
     testOptions {
@@ -83,22 +92,93 @@ android {
     }
 }
 
+androidComponents.onVariants(androidComponents.selector().withFlavor("speechChannel" to "iflytek")) { variant ->
+    // The combined vendor AAR also ships AiSound and XTTS. This channel registers IVW and ESR.
+    variant.packaging.jniLibs.excludes.addAll("**/libebd1bade4_v116_aee.so", "**/libed84113a3_v1028_aee.so")
+}
+
 kotlin {
     compilerOptions {
         jvmTarget.set(org.jetbrains.kotlin.gradle.dsl.JvmTarget.JVM_21)
     }
 }
 
+val forceIflytekStub = providers.gradleProperty("useIflytekStub").map { it == "true" }.orElse(false)
+val verifyOpenReleaseInputs by tasks.registering(Exec::class) {
+    group = "verification"
+    description = "Checks trusted staged native inputs before Open Release APK or bundle packaging."
+    workingDir(rootProject.projectDir)
+    commandLine("python3", "tools/native/native_tools.py", "verify-release-staging")
+}
+
+tasks.matching { it.name == "packageOpenRelease" || it.name == "packageOpenReleaseBundle" }.configureEach {
+    dependsOn(verifyOpenReleaseInputs)
+}
+
+// Both stock 2.2.17_rc6 cores failed the IVW + ESR device probe with these plugins.
+// Include the Java API and supplier configuration so updated vendor packages can be evaluated.
+fun verifyIflytekReleasePayload(aar: File) {
+    val arm64 = "jni/arm64-v8a/"
+    val incompatibleCores = setOf(
+        "06bf11e35962e00802c362f82e8b0fe0726b3b1357733f92c84f98df6d7a9027",
+        "49c807e0963eebbd198b8cd71b56994a545d9aad25d20c7603621e7cb75bd5aa",
+    )
+    val stockPayload = mapOf(
+        arm64 + "libef7d69542_v10260_aee.so" to "56c285a6ff1dd81c8da40b20eef1aa2652d44f4fa03faefb60d3a7d4cdb9a348",
+        arm64 + "libeabb2f029_v10170_aee.so" to "bd513f55d8d29da5a5f57175dee11f9caf55a0b008f229ce9b88c25cf46490b7",
+        "classes.jar" to "a808c777eaeab1edbb19c8c472a57d34319819c8aa2992ad5e69affe8a439c86",
+        "assets/supplierconfig.json" to "57e3df038b8a2e053a16896b0ff953c2f5f85a81085ba9b57f17b904dbdacf94",
+    )
+    ZipFile(aar).use { archive ->
+        fun sha256(path: String): String? {
+            val entry = archive.getEntry(path) ?: return null
+            val digest = MessageDigest.getInstance("SHA-256")
+            archive.getInputStream(entry).use { input ->
+                val buffer = ByteArray(DEFAULT_BUFFER_SIZE)
+                while (true) {
+                    val count = input.read(buffer)
+                    if (count < 0) break
+                    digest.update(buffer, 0, count)
+                }
+            }
+            return digest.digest().joinToString("") { "%02x".format(it) }
+        }
+        val stockCore = sha256(arm64 + "libAIKIT.so") in incompatibleCores
+        check(!stockCore || !stockPayload.all { (path, expected) -> sha256(path) == expected }) {
+            "Iflytek Release contains a known failing standalone IVW/ESR SDK combination. " +
+                "Stage the vendor IVW + ESR runtime; use Iflytek Debug for device experiments."
+        }
+    }
+}
+
+for ((channel, sdk) in mapOf("Iflytek" to "AIKit", "Open" to "AIKit-wake")) {
+    val verifySdk = tasks.register("verify${channel}ReleaseVendorSdk") {
+        doLast {
+            val aar = rootProject.file("engine/adapter-iflytek/libs/$sdk.aar")
+            check(!forceIflytekStub.get() && aar.isFile) {
+                "$channel Release requires the real engine/adapter-iflytek/libs/$sdk.aar"
+            }
+            if (channel == "Iflytek") verifyIflytekReleasePayload(aar)
+        }
+    }
+    tasks.matching { it.name == "package${channel}Release" || it.name == "package${channel}ReleaseBundle" }
+        .configureEach { dependsOn(verifySdk) }
+}
+
 dependencies {
     implementation(project(":voice-core"))
-    implementation(project(":voice-engine"))
-    implementation(project(":gateway-client"))
-    implementation(project(":message-dispatch"))
-    implementation(project(":business-core"))
-    implementation(project(":voice-business"))
+    implementation(project(":engine:android"))
+    testImplementation(project(":engine"))
+    implementation(project(":common"))
+    implementation(project(":common:android"))
+    implementation(project(":dm"))
+    implementation(project(":business"))
     implementation(project(":tts"))
-    implementation(project(":audio-frontend"))
-    implementation(project(":adapter-iflytek"))
+    implementation(project(":tts:android"))
+    testImplementation(project(":engine:channels"))
+    androidTestImplementation(project(":engine:channels"))
+    "androidTestIflytekImplementation"(project(":engine:audio-frontend-legacy"))
+    "androidTestOpenImplementation"(project(":engine:adapter-firered"))
     implementation(platform(libs.compose.bom))
     implementation(libs.compose.material3)
     implementation(libs.activity.compose)
@@ -106,11 +186,16 @@ dependencies {
     implementation(libs.coroutines.core)
     // 装配 GatewayClient 需要 okhttp 类型；网关 decision 事件解析需要 gson（Task 20）
     implementation(libs.okhttp)
-    implementation(libs.retrofit)
-    implementation(libs.retrofit.gson)
     implementation(libs.gson)
     implementation("io.noties.markwon:core:4.6.2")
 
+    // compileOnly SDK interfaces do not propagate to the App JVM test runtime.
+    for ((channel, sdk) in mapOf("Iflytek" to "AIKit", "Open" to "AIKit-wake")) {
+        if (providers.gradleProperty("useIflytekStub").orNull == "true" ||
+            !rootProject.file("engine/adapter-iflytek/libs/$sdk.aar").isFile) {
+            add("test${channel}RuntimeOnly", project(":engine:iflytek-sdk-stub"))
+        }
+    }
     testImplementation(libs.junit)
     testImplementation(libs.coroutines.test)
     // 桥接对账测试：MockWebServer 假扮网关推送 reply/error（Task 20 fix round）

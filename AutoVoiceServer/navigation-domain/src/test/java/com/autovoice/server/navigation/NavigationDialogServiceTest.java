@@ -26,6 +26,284 @@ class NavigationDialogServiceTest {
             """;
 
     @Test
+    void exactSavedPlaceCommandsSkipModelAndKeepCurrentSelectionIntact() {
+        var dialog = dialog();
+        dialog.remember(CTX, chooseReply());
+        for (String command : java.util.List.of("回家", "带我回家", "去公司", "把这里设为家",
+                "公司换到这里了", "删除我的家庭地址")) {
+            Reply reply = dialog.complete(CTX, command, () -> fail("must not send saved place to POI tools")).join();
+            assertEquals("text", reply.kind());
+            assertTrue(dialog.hasPending(CTX));
+        }
+        assertEquals("regular path", dialog.complete(CTX, "找我家公司附近的停车场", () ->
+                java.util.concurrent.CompletableFuture.completedFuture(Reply.ofText("regular path"))).join().text());
+    }
+
+    @Test
+    void cityCorrectionUsesOriginalSearchAndReplacesSelectionIdentityOnlyAfterAdoption() throws Exception {
+        var json = new ObjectMapper();
+        var calls = new java.util.ArrayList<String>();
+        var dialog = new NavigationDialogService(arguments -> {
+            calls.add(arguments);
+            return java.util.concurrent.CompletableFuture.completedFuture(searchReply("上海", """
+                    [{"poiname":"上海万达广场","lat":31.2,"lon":121.4}]
+                    """));
+        });
+        var initial = dialog.remember(CTX, searchReply("北京", CANDIDATES));
+        String oldId = (String) initial.intent().slots().get("selectionId").value();
+        var oldContext = modern(oldId).withAttr("latitude", 39.9).withAttr("longitude", 116.3);
+        var replacement = dialog.complete(oldContext, "不是北京，是上海", () -> fail("unexpected model call")).join();
+        assertEquals(1, calls.size());
+        var request = json.readTree(calls.getFirst());
+        assertEquals("上海", request.path("city").asText());
+        assertEquals("万达广场", request.path("destinations").get(0).asText());
+        String newId = (String) replacement.intent().slots().get("selectionId").value();
+        assertNotEquals(oldId, newId);
+        assertTrue(dialog.hasAdopted(CTX, oldId));
+        dialog.commit(oldContext, replacement);
+        assertTrue(dialog.adoptExact(CTX, newId));
+        assertNull(dialog.resolve(oldContext, "第二个").orElseThrow().intent());
+        assertEquals("上海万达广场", dialog.resolve(modern(newId), "第一个").orElseThrow()
+                .intent().slots().get("poiname").value());
+    }
+
+    @Test void continuationUsesCurrentFreshnessAndExplicitCorrectionWinsCachedCity() throws Exception {
+        var requests = new java.util.ArrayList<String>();
+        var dialog = new NavigationDialogService(arguments -> {
+            requests.add(arguments);
+            return java.util.concurrent.CompletableFuture.completedFuture(Reply.ofText("无更多候选"));
+        });
+        var initial = dialog.remember(CTX, searchReply("北京", CANDIDATES));
+        String id = (String) initial.intent().slots().get("selectionId").value();
+        long now = System.currentTimeMillis();
+        var location = com.autovoice.server.contracts.RequestLocation.parse(Map.of("version", 1,
+                "latitude", 39.9, "longitude", 116.4, "coordinateSystem", "GCJ02",
+                "capturedAtEpochMs", now - 3_600_000, "ageMs", 3_600_000,
+                "accuracyMeters", 25, "source", "cached"), now).enriched(39.9, 116.4, "北京市");
+        var context = com.autovoice.server.contracts.RequestLocation.attach(modern(id), location);
+        dialog.complete(context, "不是北京，是上海", () -> fail("unexpected model call")).join();
+        var request = new ObjectMapper().readTree(requests.getFirst());
+        assertEquals("上海", request.path("city").asText());
+        assertFalse(request.has("location"));
+    }
+
+    @Test void nextBatchNeverPromotesPreviousCachedCityWhenNewFixChangesOrDisappears() throws Exception {
+        var requests = new java.util.ArrayList<String>();
+        var dialog = new NavigationDialogService(arguments -> {
+            requests.add(arguments);
+            return java.util.concurrent.CompletableFuture.completedFuture(Reply.ofText("没有更多候选"));
+        });
+        long now = System.currentTimeMillis();
+        var shanghai = new com.autovoice.server.contracts.RequestLocation(31.23, 121.47, "GCJ02",
+                now - 180_000, 180_000, 25d, "cached", now, 31.23, 121.47, "上海市");
+        var firstContext = com.autovoice.server.contracts.RequestLocation.attach(CTX, shanghai);
+        // Facade search state deliberately omits a city inferred from the prior request context.
+        var initial = dialog.remember(firstContext, searchReply("", CANDIDATES));
+        var selection = modern((String) initial.intent().slots().get("selectionId").value());
+        for (long age : new long[]{1_000, 180_000, -1}) {
+            var beijing = age < 0 ? null : new com.autovoice.server.contracts.RequestLocation(39.9, 116.4,
+                    "GCJ02", now - age, age, 25d, "cached", now, 39.9, 116.4, "北京市");
+            var current = com.autovoice.server.contracts.RequestLocation.attach(selection, beijing);
+            dialog.complete(current, "换一批", () -> fail("unexpected model call")).join();
+            var request = new ObjectMapper().readTree(requests.getLast());
+            assertFalse(request.has("city"));
+            assertEquals(age < 0 ? "" : "北京市", request.path("locationReferenceCity").asText());
+            assertEquals(age >= 0 && age <= 120_000, request.has("location"));
+            assertFalse(request.toString().contains("上海"));
+        }
+    }
+
+    @Test
+    void placeQualifiersPreserveChineseNumeralsDuringResearch() throws Exception {
+        var requests = new java.util.ArrayList<String>();
+        var dialog = new NavigationDialogService(arguments -> {
+            requests.add(arguments);
+            return java.util.concurrent.CompletableFuture.completedFuture(Reply.ofText("没有匹配地点。"));
+        });
+        var offered = dialog.remember(CTX, searchReply("北京", CANDIDATES));
+        var context = modern((String) offered.intent().slots().get("selectionId").value());
+        for (String qualifier : java.util.List.of("不是北京，是三亚", "三河市", "在二七区")) {
+            dialog.complete(context, qualifier, () -> fail("unexpected model call")).join();
+        }
+
+        var json = new ObjectMapper();
+        assertEquals(3, requests.size());
+        assertEquals("三亚", json.readTree(requests.get(0)).path("city").asText());
+        assertEquals("三河市", json.readTree(requests.get(1)).path("city").asText());
+        assertEquals("二七区", json.readTree(requests.get(2)).path("district").asText());
+    }
+
+    @Test
+    void nextBatchCarriesAllPreviouslyDisplayedCandidatesAndReportsExhaustion() throws Exception {
+        var json = new ObjectMapper();
+        var calls = new java.util.ArrayList<String>();
+        var dialog = new NavigationDialogService(arguments -> {
+            calls.add(arguments);
+            return java.util.concurrent.CompletableFuture.completedFuture(calls.size() == 1
+                    ? searchReply("杭州", """
+                            [{"poiname":"万达广场（南店）","lat":30.3,"lon":120.3}]
+                            """)
+                    : Reply.ofText("没有找到更多候选。"));
+        });
+        var initial = dialog.remember(CTX, searchReply("杭州", CANDIDATES));
+        var first = modern((String) initial.intent().slots().get("selectionId").value());
+        var next = dialog.complete(first, "都不是，换一批", () -> fail("unexpected model call")).join();
+        dialog.commit(first, next);
+        var newId = (String) next.intent().slots().get("selectionId").value();
+        assertTrue(dialog.adoptExact(first, newId));
+        var exhausted = dialog.complete(modern(newId), "再换一批", () -> fail("unexpected model call")).join();
+        assertEquals("没有找到更多候选。", exhausted.text());
+        assertEquals(2, json.readTree(calls.get(0)).path("excluded").size());
+        assertEquals(3, json.readTree(calls.get(1)).path("excluded").size());
+    }
+
+    @Test
+    void retainedPlaceConditionsSurviveBatchAndCityCorrection() throws Exception {
+        var json = new ObjectMapper();
+        var calls = new java.util.ArrayList<String>();
+        var dialog = new NavigationDialogService(arguments -> {
+            calls.add(arguments);
+            return java.util.concurrent.CompletableFuture.completedFuture(Reply.ofText("没有更多地点"));
+        });
+        var offer = chooseReply("咖啡厅", CANDIDATES);
+        var intent = offer.intent();
+        var initial = dialog.remember(CTX, Reply.ofAction(Intent.of("1.0", intent.domain(), intent.intent(),
+                intent.slots(), 1.0, "navigation.resolve", """
+                {"search":{"query":"咖啡厅","city":"杭州","constraints":[{"brand":"目标品牌","category":"咖啡厅"}]}}
+                """), offer.speakText()));
+        var context = modern((String) initial.intent().slots().get("selectionId").value());
+        dialog.complete(context, "换一批", () -> fail("unexpected model call")).join();
+        dialog.complete(context, "不是杭州，是上海", () -> fail("unexpected model call")).join();
+        assertEquals(2, calls.size());
+        for (String arguments : calls) {
+            var constraints = json.readTree(arguments).path("constraints").path(0);
+            assertEquals("目标品牌", constraints.path("brand").asText());
+            assertEquals("咖啡厅", constraints.path("category").asText());
+        }
+        assertEquals("上海", json.readTree(calls.get(1)).path("city").asText());
+    }
+
+    @Test
+    void lateBatchAfterCloseCannotProduceReplacementAction() {
+        var search = new java.util.concurrent.CompletableFuture<Reply>();
+        var dialog = new NavigationDialogService(arguments -> search);
+        var initial = dialog.remember(CTX, searchReply("杭州", CANDIDATES));
+        String oldId = (String) initial.intent().slots().get("selectionId").value();
+        var context = modern(oldId);
+        var future = dialog.complete(context, "换一批", () -> fail("unexpected model call"));
+        dialog.closeExact(context, oldId);
+        search.complete(searchReply("杭州", CANDIDATES));
+        assertNull(future.join().intent());
+        assertFalse(dialog.hasPending(context));
+    }
+
+    private static Reply searchReply(String city, String candidates) {
+        var offer = chooseReply("万达广场", candidates);
+        var intent = offer.intent();
+        return Reply.ofAction(Intent.of("1.0", intent.domain(), intent.intent(), intent.slots(), 1.0,
+                "navigation.resolve", "{\"search\":{\"query\":\"万达广场\",\"city\":\"" + city + "\"}}"), offer.speakText());
+    }
+
+    @Test
+    void routeQuestionMarksCandidatesEvenWhenModelOmitsPreviewPreference() {
+        var service = dialog();
+        var offer = service.complete(CTX, "去机场要多久？", () ->
+                java.util.concurrent.CompletableFuture.completedFuture(chooseReply())).join();
+        assertEquals("DEFAULT", offer.intent().slots().get("routePreviewPreference").value());
+    }
+
+    @Test
+    void routeQuestionRejectsDirectNavigationAndCurrentTripQuestionNeedsLiveEvidence() {
+        var service = dialog();
+        var navigate = Intent.of("1.0", "navigation", "navigate", Map.of(), 1, "model", null);
+        var query = service.complete(CTX, "只算一下去机场的路线，不用导航", () ->
+                java.util.concurrent.CompletableFuture.completedFuture(Reply.ofAction(navigate, "开始导航"))).join();
+        assertNull(query.intent());
+        assertFalse(query.text().contains("开始导航"));
+
+        var current = service.complete(CTX, "还有多久到机场？", () ->
+                fail("remaining trip questions cannot use departure planning")).join();
+        assertNull(current.intent());
+        assertTrue(current.text().contains("实时"));
+    }
+
+    @Test
+    void routePreferenceSurvivesCityCorrectionEvenWhenSecondSearchOmitsIt() throws Exception {
+        var requests = new java.util.ArrayList<String>();
+        var service = new NavigationDialogService(args -> {
+            requests.add(args);
+            return java.util.concurrent.CompletableFuture.completedFuture(searchReply("上海", CANDIDATES));
+        });
+        var offer = service.complete(CTX, "预览去万达广场的路线，不走高速", () ->
+                java.util.concurrent.CompletableFuture.completedFuture(searchReply("北京", CANDIDATES))).join();
+        service.commit(CTX, offer);
+        String selection = (String) offer.intent().slots().get("selectionId").value();
+        service.adoptExact(CTX, selection);
+        var replacement = service.complete(modern(selection), "不是北京，是上海", () ->
+                fail("city correction must use the original lookup")).join();
+        assertEquals("AVOID_HIGHWAYS", new ObjectMapper().readTree(requests.getFirst())
+                .path("routePreviewPreference").asText());
+        assertEquals("AVOID_HIGHWAYS", replacement.intent().slots().get("routePreviewPreference").value());
+    }
+
+    @Test
+    void selectingDestinationForRouteEstimateDoesNotStartNavigation() {
+        var service = dialog();
+        var base = chooseReply("机场", CANDIDATES).intent();
+        var slots = new java.util.LinkedHashMap<>(base.slots());
+        slots.put("routePreviewPreference", SlotValue.stringValue("AVOID_HIGHWAYS"));
+        var intent = Intent.of("1.0", base.domain(), base.intent(), slots, 1.0,
+                "navigation.resolve", "{\"search\":{\"query\":\"机场\"}}");
+        var offer = service.remember(CTX, Reply.ofAction(intent, "选目的地"));
+        var context = modern((String) offer.intent().slots().get("selectionId").value());
+        var reply = service.resolve(context, "第二个").orElseThrow();
+        assertEquals("preview_routes", reply.intent().intent());
+        assertEquals("AVOID_HIGHWAYS", reply.intent().slots().get("routePreviewPreference").value());
+        assertFalse(reply.speakText().contains("开始导航"));
+    }
+
+    @Test
+    void exhaustedBatchProvidesRecoveryWithoutPickingOldCandidate() {
+        var dialog = dialog();
+        var offered = dialog.remember(CTX, chooseReply());
+        var context = modern((String) offered.intent().slots().get("selectionId").value());
+        var reply = dialog.complete(context, "都不是，换一批", () -> fail("must not ask the model to choose")).join();
+        assertNull(reply.intent());
+        assertTrue(reply.text().contains("更多候选"));
+    }
+
+    @Test
+    void negatedOrdinalDoesNotSelectOrCancel() {
+        var dialog = dialog();
+        var offered = dialog.remember(CTX, chooseReply());
+        var context = modern((String) offered.intent().slots().get("selectionId").value());
+        var reply = dialog.resolve(context, "不要去第二个").orElseThrow();
+        assertNull(reply.intent());
+        assertTrue(dialog.hasPending(context));
+    }
+
+    @Test
+    void selectsUniqueDistrictDescription() {
+        var dialog = dialog();
+        var offered = dialog.remember(CTX, chooseReply("机场", """
+                [{"poiname":"虹桥机场","address":"上海市闵行区","lat":31.2,"lon":121.3},
+                 {"poiname":"浦东机场","address":"上海市浦东新区","lat":31.1,"lon":121.8}]
+                """));
+        var context = modern((String) offered.intent().slots().get("selectionId").value());
+        assertEquals("浦东机场", dialog.resolve(context, "浦东的那个").orElseThrow()
+                .intent().slots().get("poiname").value());
+    }
+
+    @Test
+    void replacementWithNegationDoesNotCancelOrSelectOldList() {
+        var dialog = dialog();
+        var offered = dialog.remember(CTX, chooseReply());
+        var context = modern((String) offered.intent().slots().get("selectionId").value());
+        assertTrue(dialog.resolve(context, "不去了，去车站").isEmpty());
+        assertTrue(dialog.hasPending(context));
+    }
+
+    @Test
     void sharedAirportScenarioResolvesOrdinalAndNameToSameCoordinates() throws Exception {
         var json = new ObjectMapper();
         try (var input = getClass().getResourceAsStream("/navigation-selection-scenario.json")) {
@@ -88,7 +366,7 @@ class NavigationDialogServiceTest {
         assertTrue(dialog.hasPending(CTX));
         Reply cancel = dialog.resolve(modern, "算了").orElseThrow();
         assertEquals("cancel_navigation", cancel.intent().intent());
-        assertEquals("已取消导航", cancel.speakText());
+        assertEquals("已取消地点搜索", cancel.speakText());
         assertTrue(dialog.hasPending(CTX));
         dialog.adopt(CTX, "");
         assertFalse(dialog.hasPending(CTX));

@@ -1,5 +1,7 @@
 package com.autovoice.app
 
+import com.autovoice.business.NavigationContextListener
+
 import com.autovoice.voicebusiness.navigation.NavigationExecutor
 import com.autovoice.voicebusiness.navigation.NavigationSession
 import com.autovoice.voicebusiness.navigation.NavigationTrip
@@ -74,12 +76,12 @@ class NavigationSessionTest {
         val session = NavigationSession(interactionIdProvider = { "i" })
         val candidates = listOf(NavigationExecutor.NavigationCandidate("airport", 30.0, 104.0, candidateId = "a"))
         session.offer(candidates, "s", "t")
-        session.onDialogueState(com.autovoice.voicebusiness.dialog.DialogueSnapshot())
+        session.onInteractionChanged(null)
         assertTrue(session.snapshot.candidates.isEmpty())
         session.offer(candidates, "s2", "t2")
         assertNotNull(session.claimSelection("s2", "a"))
         assertFalse(session.abortSelection())
-        session.onDialogueState(com.autovoice.voicebusiness.dialog.DialogueSnapshot())
+        session.onInteractionChanged(null)
         assertEquals(com.autovoice.voicebusiness.dialog.TaskStatus.EXECUTING, session.snapshot.taskStatus)
     }
 
@@ -231,14 +233,5 @@ class NavigationSessionTest {
         second.execute(choose())
         assertTrue(second.execute(intent("cancel_navigation")))
         assertEquals(NavigationHandoff.ACCEPTED, second.session.snapshot.handoff)
-    }
-
-    @Test fun `vehicle context leaves unknown fields empty and accepts test injection`() {
-        assertNull(VehicleContext().position)
-        assertNull(VehicleContext().socPercent)
-        val provider = VehicleContextProvider { VehicleContext(VehiclePosition(30.6, 104.0), 20.0) }
-        assertEquals(20.0, provider.snapshot().socPercent)
-        assertThrows(IllegalArgumentException::class.java) { VehiclePosition(Double.NaN, 104.0) }
-        assertThrows(IllegalArgumentException::class.java) { VehicleContext(socPercent = 101.0) }
     }
 }

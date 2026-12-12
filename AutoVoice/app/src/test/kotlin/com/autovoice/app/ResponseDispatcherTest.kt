@@ -1,7 +1,8 @@
 package com.autovoice.app
 
+import com.autovoice.business.vehicle.MockVehicleState
 import com.autovoice.voicebusiness.ResponseDispatcher
-import com.autovoice.app.business.AppBusinessHandler
+import com.autovoice.business.DefaultBusinessHandler
 import com.autovoice.tts.TtsPlaybackDriver
 import com.autovoice.tts.TtsSynthesizer
 import com.autovoice.tts.createTtsOutput
@@ -28,7 +29,7 @@ class ResponseDispatcherTest {
         )
         return ResponseDispatcher(
             output = output,
-            business = AppBusinessHandler(MockVehicleState(), null),
+            business = DefaultBusinessHandler(MockVehicleState(), null),
             isCurrentTurn = { true },
             onRecognized = {},
             onReplyText = onReplyText,

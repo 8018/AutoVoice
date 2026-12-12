@@ -48,6 +48,12 @@
 | `audio_reply_end` | 服务端 → 客户端 | S2S 流式回复结束，附最终文本/意图（若有） |
 | `tts_request` | 客户端 → 服务端 | 独立 TTS 请求：按文本合成播报音频（§3.4） |
 | `tts_response` | 服务端 → 客户端 | TTS 合成结果：音频数据（§4.6） |
+| `navigation_selection_start` | 客户端 → 服务端 | 发布或精确关闭导航候选选择任务上下文（`task_dialog_v1`） |
+| `navigation_context_result` | 服务端 → 客户端 | 导航任务上下文发布/关闭或缺失的确认回执 |
+| `navigation_route_preview` | 客户端 → 服务端 | 导航路径预览请求（按任务/候选或行程草稿请求路线预览） |
+| `navigation_route_preview_result` | 服务端 → 客户端 | 导航路径预览结果或错误回执 |
+| `dialogue_event` | 客户端 → 服务端 | 通用业务多轮对话状态事件（`business_dialogue_v1`） |
+| `dialogue_event_result` | 服务端 → 客户端 | 业务多轮对话事件受理/拒绝回执 |
 | `error` | 服务端 → 客户端 | 错误通知 |
 | `bye` | 服务端 → 客户端 | 服务端主动结束会话 |
 
@@ -295,7 +301,7 @@ start_new/缺失回执能力，不应宣称混合版本已具备完整任务闭�
 `chat_start {sessionId, chatId}`（`chatId` 是每次建立长会话时新生成的 UUID）。服务端连接
 `qwen3.5-omni-plus-realtime` 并回 `chat_ready {sessionId, chatId}`；从此客户端
 把 16kHz/mono/PCM s16le 麦克风块持续作为二进制帧上送，不经过端侧 ASR/NLU、本地命令识别、
-云端 ASR 或云端离线命令仲裁，也不按本地 VAD 切段。播放模型回答期间仍继续上送。
+云端 ASR 或空调语义仲裁，也不按本地 VAD 切段。播放模型回答期间仍继续上送。
 
 退出时发送 `chat_finish {sessionId, chatId}`；服务端同时支持 Realtime 模型的 `exit_chat` Function Call，
 其 `conversation/exit_chat` 意图会使客户端自动发送 `chat_finish`。
@@ -316,8 +322,7 @@ start_new/缺失回执能力，不应宣称混合版本已具备完整任务闭�
 检查拦截。该意图只退出语音对话，不关闭 Android 应用。
 
 云端规则 NLU 同样识别以上指令及“退出/结束（当前）会话”；在线 ASR 的最终文本先过会话控制
-NLU，命中后返回 action reply，不调用业务 LLM 或导航解析。云端离线命令 NLU 命中该意图也可直接
-胜出（与空调命令同级），不等待 LLM；Linux 原生命令词识别须同步部署含退出词的 FSA 资源。
+NLU，命中后返回 action reply，不调用业务 LLM 或导航解析。
 LLM 通过内置 `exit_dialogue` 工具输出相同意图，不直接修改端侧状态，不把“退出导航”等业务命令
 当作退出对话。自定义业务提示词不会移除已启用工具对应的会话控制约束。
 
@@ -446,7 +451,7 @@ operation:"start"|"delta"|"complete"|"error",text}`。`delta.text` 是新 token�
   强读 `text` 字段，缺失会丢回复）。
 
 > **下行收敛（网关）**：云端网关按语义产出 `action` / `text` 两形态；`asrText`（识别文本，
-> 离线命令命中时为离线原文，供客户端云端胜出时写入识别区）非空时附带；`segmentId`（§3.2）
+> 供客户端云端胜出时写入识别区）非空时附带；`segmentId`（§3.2）
 > 非空时原样回显；`intent` 为 null 时省略字段（不发送 null）。**协议层不再下发 `kind=audio`**
 > （音频见 `tts_response`；客户端对 `audio` 的解析保留为防御分支）。
 
@@ -496,7 +501,7 @@ operation:"start"|"delta"|"complete"|"error",text}`。`delta.text` 是新 token�
 | `text` | string | 仅 `text`：回复文本（客户端强读；与 `speakText` 同带） |
 | `speakText` | string | 供 TTS 朗读的文本（`action` 与 `text` 均必填） |
 | `intent` | object | `action` 必填；字段见下 |
-| `asrText` | string（可选） | 识别文本（ASR 结果；离线命令命中时为离线原文） |
+| `asrText` | string（可选） | 识别文本（ASR 结果） |
 | `segmentId` | string（可选） | 回显对应 `audio_start` 携带的 `segmentId`（§3.2）；未携带时省略 |
 
 `intent` 对象字段（与 `shared/contracts/intent.schema.json` 一致）：
@@ -583,7 +588,7 @@ operation:"start"|"delta"|"complete"|"error",text}`。`delta.text` 是新 token�
 ### 4.8 pending（LLM 处理中占位）
 
 LLM 工具循环（多轮工具调用）耗时可能超过端侧本地等待窗口，端侧会静默超时走本地兜底。
-服务端在**离线命令未命中空调控制、且 LLM 尚未完成**时，先下发一条 `pending` 占位消息，告知端侧
+服务端在**RexUniNLU 未命中空调控制、且 LLM 尚未完成**时，先下发一条 `pending` 占位消息，告知端侧
 "云端仍在处理中"，端侧据此**延长等待窗口**并显示处理中状态。
 
 ```json
@@ -604,8 +609,8 @@ LLM 工具循环（多轮工具调用）耗时可能超过端侧本地等待窗�
 语义约束：
 
 - **占位消息不等于最终结果**：不得替代 `reply`，`reply` 一定仍会到达（或 `error` / `bye`）。
-- **至多一次**：每轮话语服务端至多下发一条 `pending`（离线回调仅触发一次，且 LLM 已完成时跳过）。
-- **空调控制优先**：离线命令命中空调控制时直接胜出，**不下发** `pending`（后续 LLM 结果被拦截）。
+- **至多一次**：每轮话语服务端至多下发一条 `pending`（NLU 回调仅触发一次，且 LLM 已完成时跳过）。
+- **空调控制优先**：RexUniNLU 命中空调控制时直接胜出，**不下发** `pending`（后续 LLM 结果被拦截）。
 - 端侧收到后仅延长等待窗口、更新 UI，**不执行、不播报**；迟到（本地已收敛）的 `pending` 按 §3.2 对账丢弃。
 
 ### 4.9 audio_reply_start / 二进制音频块 / audio_reply_end
@@ -718,7 +723,7 @@ S2S 编译变体的结果阶段替换为：
 
 1. **连接**：客户端发起 WS 连接 → 发 `hello`；服务端校验后回 `ready`。`ready` 之前客户端不得发送音频帧。
 2. **录音段**：客户端发 `audio_start`（携带 PCM 参数）→ 连续发送二进制音频帧 → 发 `audio_end`。录音期间服务端可持续下发 `asr_partial`。
-3. **结果**：服务端完成 ASR / 仲裁 / 回复生成后，先发 `decision`（日志事件，两端对齐），再发最终 `reply`，最后 `bye` 关闭连接。可选步骤：离线命令未命中空调控制且 LLM 尚未完成时，在 `decision` 前先发 `pending`（LLM 处理中占位，至多一次），端侧据此延长等待窗口（§4.8）。
+3. **结果**：服务端完成 ASR / 仲裁 / 回复生成后，先发 `decision`（日志事件，两端对齐），再发最终 `reply`，最后 `bye` 关闭连接。可选步骤：RexUniNLU 未命中空调控制且 LLM 尚未完成时，在 `decision` 前先发 `pending`（LLM 处理中占位，至多一次），端侧据此延长等待窗口（§4.8）。
 4. **TTS 解耦（v1.1）**：设备收到 `reply` 后（action 先执行 `intent`），按 `speakText` 另发
    `tts_request` 获取播报音频——该请求与话语的识别/仲裁**完全独立**，可随时发起（任意轮之间）：
    `tts_request` → `tts_response`；合成失败 → `error`（`TTS_FAILED`，不关连接）。
@@ -761,16 +766,16 @@ S2S 编译变体的结果阶段替换为：
 
 ### 6.1 云端仲裁（arbiter = `cloud`）的 reason 取值
 
-云端链路为**双候选竞速**：离线命令识别（route `nlu-traditional`）与 ASR→LLM（route `llm`）并行，
-离线命中立即胜出；LLM 到达后起 1.5s 宽限期（`offline-grace-ms`）等离线——宽限期内离线命中则
-离线胜出，到点离线无结果则 LLM 胜出（离线已完成时 LLM 立即胜出）。
+云端在收到同一份在线 ASR 最终文本后，并行调用 RexUniNLU 和既有业务链。
+LLM 先返回时，最多等待 450 ms（`nlu-grace-ms`）。NLU 先拒识或超时则立即释放 LLM 结果。
+为兼容现有路由枚举，RexUniNLU 沿用 `nlu-traditional`。
 
 | reason | 含义 |
 | --- | --- |
-| `offline_won` | 离线命令命中（规则映射非 unknown）立即胜出，走传统链路（`nlu-traditional`） |
-| `llm_reply` | LLM 胜出：离线未命中 / 宽限期超时 / 离线已完成时 LLM 到达（`llm`） |
+| `nlu_won` | 通过校验的空调指令立即胜出（`nlu-traditional`） |
+| `llm_reply` | LLM 胜出：NLU 未命中或等待超时（`llm`） |
 | `safety_timeout` | 安全超时兜底：整体处理超时，采用当时已产生的可用结果 |
-| `asr_failed_fallback` | ASR 识别失败（或识别结果为空）且离线窗口内无命中，走兜底话术（`cloud`） |
+| `asr_failed_fallback` | ASR 识别失败（或识别结果为空），走兜底话术（`cloud`） |
 | `arbitration_failed_fallback` | 仲裁调用异常，走兜底话术（`cloud`） |
 
 ### 6.2 端侧仲裁（arbiter = `on-device`）的 reason 取值
@@ -782,7 +787,7 @@ S2S 编译变体的结果阶段替换为：
 | `both_failed` | 两侧均失败，无可用结果（`route` 记录最后尝试的路线） |
 | `cloud_unreachable` | 云端不可达（断网 / 握手失败），直接采用本地（`local`） |
 
-> 与 `route` 的对应关系：`offline_won` → `nlu-traditional`；`llm_reply` → `llm`；`cloud_won` → `cloud`；`cloud_timeout_use_local` / `cloud_unreachable` → `local`。
+> 与 `route` 的对应关系：`nlu_won` → `nlu-traditional`；`llm_reply` → `llm`；`cloud_won` → `cloud`；`cloud_timeout_use_local` / `cloud_unreachable` → `local`。
 
 ## 7. 消息字段与 schema / fixtures 的对应
 
@@ -812,3 +817,11 @@ do not provide cross-device identity protection. A modern list cannot accept an 
 The protocol does not restore pending selections after reconnect or a new server session; users
 are asked to search again. A late close is scoped to its exact task revision and cannot invalidate
 a replacement list.
+
+## 空调域（Intent 1.0）
+
+在线 ASR 最终文本并发交给 RexUniNLU 和业务模型。云端空调动作使用
+`climate.apply`，`slots.actions` 是字符串槽，内容按 [动作协议](contracts/climate-actions.schema.json)
+解析，参见 [复合示例](fixtures/climate-apply.json)。端侧按序原子提交，再用设备反馈播报。
+未指定区位时按同步状态调节。指定单区取消同步，both 恢复同步。温度和风量均为整数，
+绝对值越界整批拒绝，增量在设备能力范围内截断。query 不修改设备设置。

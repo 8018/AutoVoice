@@ -1,0 +1,4 @@
+
+docs/qa/navigation-acceptance-corpus.json -text
+docs/qa/navigation-cloud-text-results.json -text
+docs/qa/navigation-cloud-text-recheck.json -text

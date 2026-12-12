@@ -52,7 +52,7 @@ captures/
 *.jks
 SDK/
 # 讯飞离线命令词 SDK（AIKit.aar + 离线模型资源，本地文件不入库）
-AutoVoice/adapter-iflytek/libs/
+AutoVoice/engine/adapter-iflytek/libs/
 
 # superpowers 实现工作区（git worktree）
 .worktrees/
@@ -66,3 +66,9 @@ coverage/
 
 # D07a 独立业务账本(运行期产物)
 AutoVoiceServer/app/action-ledger.db
+
+# Open-channel native build inputs, receipts and binary staging (never commit generated artifacts)
+/AutoVoice/.native/
+/AutoVoice/engine/adapter-webrtc/src/main/jniLibs/
+/AutoVoice/engine/adapter-firered/src/main/jniLibs/
+/AutoVoice/tools/native/**/__pycache__/

@@ -39,9 +39,7 @@ Headless 侧的自动化验证记录见仓库根 `ACCEPTANCE.md`。
 
 若已申请到**讯飞开放平台「离线命令词」体验版授权**：
 
-1. 将讯飞 SDK 归档（`AIKit.aar` + `resource/` 离线资源）放入
-   `AutoVoice/adapter-iflytek/libs/`（本地文件不入库，见 `.gitignore`；缺失时
-   用显式 `iflytek.fake-cmd` 链路演示，不影响云端验收）。
+1. 准备支持 IVW 和 ESR 两项能力的单运行时 Android AAR，并按下一节安装至本地构建目录。
 2. 在 `AutoVoice/local.properties` 配置 `xfyun.appid`、`xfyun.apiKey`、
    `xfyun.apiSecret`，重新构建 APK。
 3. 确认对应配置资产的 `local.asr` 为 `"iflytek.offline"`。
@@ -53,19 +51,18 @@ Headless 侧的自动化验证记录见仓库根 `ACCEPTANCE.md`。
 
 #### 1.2.1 离线唤醒（IVW）
 
-离线唤醒与离线命令词交付包包含不同的 native ability 插件，不能直接同时依赖两个
-带重复 `classes.jar` / `libAIKIT.so` 的 AAR。先在 `AutoVoice/` 下生成合并包：
+在 `AutoVoice/` 下准备所选渠道的构建输入。Open 使用 IVW 唤醒与 FireRed 识别；讯飞渠道使用同一个 AIKit 运行时完成 IVW 唤醒和 ESR 命令词识别。
+
+获取讯飞包时，在聚合 SDK 下载页选择项目对应的应用和 Android 平台，查找 AIKit 离线语音唤醒（`e867a88f2`）与 AIKit 离线命令词（`e75f07b62`）。若页面无法同时选择，请向讯飞技术支持索取包含两项能力的 arm64-v8a 组合包及配套资源。保留完整 ZIP，以便核对 SDK 与模型版本。[讯飞官方接入指引](https://www.xfyun.cn/doc/platform/quickguide.html)
 
 ```bash
-tools/prepare-iflytek-aikit.sh \
-  <离线命令词SDK>/demo/app/libs/AIKit.aar \
-  <离线唤醒SDK>/demo/app/libs/AIKit.aar
+tools/prepare-iflytek-aikit.sh open <IVW-SDK>/SDK/AIKit.aar
+tools/prepare-iflytek-aikit.sh iflytek <IVW-ESR-SDK>/SDK/AIKit.aar
 adb push <离线唤醒SDK>/resource/ivw /sdcard/iflytek/
 adb shell appops set com.autovoice.app MANAGE_EXTERNAL_STORAGE allow
 ```
 
-合并脚本会校验两个交付包的 Java API 完全一致，并保留命令词、唤醒两个
-`lib*_aee.so`。App 前台取得 `RECORD_AUDIO` 后启动唯一麦克风流。录音源使用
+上述两个命令分别准备 `assembleOpenDebug` 和 `assembleIflytekDebug` 的输入。讯飞包的验收包括同一 APK 内的实际唤醒与离线命令识别。App 前台取得 `RECORD_AUDIO` 后启动唯一麦克风流。讯飞渠道的录音源使用
 `VOICE_COMMUNICATION`，若设备可用则在该 AudioRecord session 启用系统 AEC/降噪；
 AEC 成功时界面显示“播报时可直接说话打断”，否则安全降级为按键/唤醒词打断。音频顺序为：
 
@@ -91,7 +88,7 @@ AEC 成功时界面显示“播报时可直接说话打断”，否则安全降�
 
 ### 1.5 网关地址配置
 
-`AutoVoice/app/src/main/assets/demo-full.json` 的云端网关**默认已指向已部署的
+`AutoVoice/app/src/{iflytek,open}/assets/demo-full.json` 的云端网关**默认已指向已部署的
 云服务器**（`AutoVoiceServer` 已部署在公网 `47.94.4.204:8080`，systemd 服务
 `autovoice-gateway` 管理）：
 
@@ -288,15 +285,17 @@ Omni 若在同一模型轮返回音频与 `tool_calls`，网关不再中断在�
 
 ```bash
 cd AutoVoice
-./gradlew :app:installDebug   # 连接手机后安装 debug 包（含弱网开关）
+./gradlew :app:installIflytekDebug   # 默认讯飞渠道，含 debug 弱网开关
 ```
 
-**期望**：安装成功（`app-debug.apk`），手机桌面出现 AutoVoice 图标。首次启动：
+**期望**：安装成功（`app/build/outputs/apk/iflytek/debug/app-iflytek-debug.apk`），手机桌面出现 AutoVoice 图标。首次启动：
 
 - 弹出 **RECORD_AUDIO 录音权限**授权框（§4.4 检查项）→ 允许；
 - 设置区默认“在线”；debug APK 连接 dev、release APK 连接生产，设置区不提供环境切换；
   在线模式下可开「模拟弱网（云端延迟 3s）」；
-- 按住录音按钮说话，VAD 自动分帧，决策日志逐条出现在屏幕（哪条链路赢、为什么）。
+- 当前 `MainActivity` 没有手动录音按钮。唤醒需有效的讯飞授权。开发探针可调用 `MainViewModel.startRecording()` / `stopRecording()`，并读取决策日志。
+
+Open 独立包和模型安装步骤见 [Open Android 构建与安装](webrtc-firered-android-build.md)。下文涉及手动按钮的验收剧本描述历史操作方式，当前需要授权唤醒或开发探针进入录音。
 
 ---
 

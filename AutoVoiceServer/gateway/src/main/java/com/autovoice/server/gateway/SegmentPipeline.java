@@ -10,13 +10,13 @@ import com.autovoice.server.contracts.OnlineSpeechProvider;
 import com.autovoice.server.contracts.OnlineSpeechResult;
 import com.autovoice.server.contracts.OnlineAudioSink;
 import com.autovoice.server.contracts.OnlineAsrSink;
-import com.autovoice.server.contracts.OfflineCommandHit;
+import com.autovoice.server.contracts.NluHit;
 import com.autovoice.server.contracts.Reply;
 import com.autovoice.server.contracts.SessionContext;
 import com.autovoice.server.contracts.SpeakTexts;
 import com.autovoice.server.contracts.telemetry.TelemetryRecorder;
 import com.autovoice.server.contracts.telemetry.TelemetryStages;
-import com.autovoice.server.offlinecommand.OfflineCommandService;
+import com.autovoice.server.nlu.NluService;
 
 import java.util.Map;
 import java.util.ArrayList;
@@ -26,28 +26,7 @@ import java.util.concurrent.CompletableFuture;
 import java.util.concurrent.TimeUnit;
 import java.util.function.Consumer;
 
-/**
- * 云端语音段处理流水线（两候选并发、固定优先级仲裁）：
- * {@code audio_end 后并行启动 { 空调离线命令识别, 编译时选中的在线语音后端 } → RaceArbiter}。
- *
- * <p>接线（按 RaceArbiter 双候选 API）：{@code arbiter.decide(offlineF, llmF, ctx, utteranceId).join()}——
- * 离线命令命中（规则映射非 unknown）立即胜出；LLM 到达后起离线宽限期等离线（离线已完成
- * 则在线候选立即胜出）；safety 兜底。Classic 返回 text/action，Omni 可直接返回 audio；
- * 普通文本播报仍走独立 {@code tts_request/tts_response} 链路。</p>
- *
- * <p>降级路径（shared/protocol.md §7.2 / §4.4）：</p>
- * <ul>
- *   <li>ASR 失败（抛 {@link AsrException} 或返回空白文本）→ 等离线窗口
- *       {@link #asrFailWaitMs}：窗口内离线命中 → 离线回复（reason {@code offline_won}）；
- *       否则兜底话术 {@link #FALLBACK_TEXT}（reason {@code asr_failed_fallback}）；</li>
- *   <li>arbiter 调用异常 → 兜底话术（reason {@code arbitration_failed_fallback}）；</li>
- *   <li>LLM 超时/异常由 RaceArbiter safety 兜底（reason {@code safety_timeout}）。</li>
- * </ul>
- *
- * <p>本方法绝不向上抛异常：任何阶段的失败都在内部收敛为可播报的 {@link SegmentResult}。
- * 会话层可传入“停止等待”信号来提前释放连接工作槽；该信号只拒绝下行并返回 {@code null}，
- * 不改变本轮仲裁状态，也不取消任何候选。</p>
- */
+/** One online ASR final feeds both the business provider and the NLU candidate. */
 public final class SegmentPipeline {
 
     /** 兜底话术（spec §7.2，与 RaceArbiter 的 safety 兜底文本一致）。 */
@@ -60,13 +39,10 @@ public final class SegmentPipeline {
     private static final String ARBITER_CLOUD = "cloud";
     /** LLM 胜出/安全兜底的路由（与 RaceArbiter sink 日志取值一致，Task 4 插桩复用）。 */
     private static final String ROUTE_LLM = "llm";
-    private static final String ROUTE_NLU_TRADITIONAL = "nlu-traditional";
-    private static final String REASON_OFFLINE_WON = "offline_won";
 
     private final OnlineSpeechProvider online;
     private final RaceArbiter arbiter;
-    private final OfflineCommandService offline;
-    private final long asrFailWaitMs;
+    private final NluService nlu;
     private final DecisionSink sink;
     /** 链路事件记录器（Task 4 插桩：cloud_asr / cloud_arbiter_received|won|lost；禁用时 Noop）。 */
     private final TelemetryRecorder recorder;
@@ -74,16 +50,14 @@ public final class SegmentPipeline {
     private static final org.slf4j.Logger LOG = org.slf4j.LoggerFactory.getLogger(SegmentPipeline.class);
 
     /**
-     * @param asrFailWaitMs ASR 失败后等待离线结果的窗口（asr-fail-wait-ms，默认 2000）
      * @param recorder     链路事件记录器（Task 4 起；telemetry 未启用时由装配层注入 Noop）
      */
     public SegmentPipeline(OnlineSpeechProvider online, RaceArbiter arbiter,
-                           OfflineCommandService offline, long asrFailWaitMs, DecisionSink sink,
+                           NluService nlu, DecisionSink sink,
                            TelemetryRecorder recorder) {
         this.online = online;
         this.arbiter = arbiter;
-        this.offline = offline;
-        this.asrFailWaitMs = asrFailWaitMs;
+        this.nlu = nlu;
         this.sink = sink;
         this.recorder = recorder;
     }
@@ -91,30 +65,33 @@ public final class SegmentPipeline {
     /**
      * 一段录音的处理结果：Classic 通常为 text/action，S2S 可带 mime/audio；
      * text 供 kind=text 下行（与 speakText 同带，端侧 parseReply 对 kind=text 强读 text 字段），
-     * intent 非空时下行 kind=action；asrText = 离线胜出时的离线原文，否则 ASR 识别文本。
+     * intent 非空时下行 kind=action；asrText = NLU胜出时的NLU原文，否则 ASR 识别文本。
      */
     public record SegmentResult(String text, String speakText, Intent intent, String asrText,
                                 String mime, byte[] audio, boolean streamed, String actionId,
-                                long actionExpiresAtMs) {
+                                long actionExpiresAtMs, com.autovoice.server.contracts.DialogueProposal dialogue) {
+        public SegmentResult(String text, String speakText, Intent intent, String asrText, String mime, byte[] audio, boolean streamed, String actionId, long actionExpiresAtMs) {
+            this(text,speakText,intent,asrText,mime,audio,streamed,actionId,actionExpiresAtMs,null);
+        }
         public SegmentResult(String text, String speakText, Intent intent, String asrText) {
             this(text, speakText, intent, asrText, null, null, false, null, 0L);
         }
 
         SegmentResult asStreamed() {
             return new SegmentResult(text, speakText, intent, asrText, mime, audio, true, actionId,
-                    actionExpiresAtMs);
+                    actionExpiresAtMs, dialogue);
         }
 
         /** D07a:输出准入后签发动作身份,随下行携带;缓存重放复用同一 actionId。 */
         SegmentResult withActionId(String actionId, long actionExpiresAtMs) {
             return new SegmentResult(text, speakText, intent, asrText, mime, audio, streamed,
-                    actionId, actionExpiresAtMs);
+                    actionId, actionExpiresAtMs, dialogue);
         }
 
         /** D14c:签发失败(如审计写失败)时降级——不携带 actionId,客户端不会执行该动作。 */
         SegmentResult withoutAction() {
             return new SegmentResult(text, speakText, intent, asrText, mime, audio, streamed,
-                    null, 0L);
+                    null, 0L, dialogue);
         }
     }
 
@@ -160,25 +137,52 @@ public final class SegmentPipeline {
                                        OnlineAsrSink downstreamAsr,
                                        CompletableFuture<OnlineSpeechResult> streamingOnline,
                                        CompletableFuture<?> stopWaiting) {
-        // 同一份音频并发进入云端离线候选和编译时选中的在线候选。这里不做串行路由：
-        // RaceArbiter 只拦截输出，空调离线命中时也不取消在线候选。
-        CompletableFuture<Optional<OfflineCommandHit>> offlineF = offline.recognize(pcm, ctx, utteranceId);
-        CloudAudioGate audioGate = new CloudAudioGate(offlineF, downstreamAudio);
+        return handleSegment(pcm, ctx, utteranceId, segmentId, downstreamAudio, downstreamAsr,
+                streamingOnline, stopWaiting, new CompletableFuture<>());
+    }
+
+    SegmentResult handleSegment(byte[] pcm, SessionContext ctx, String utteranceId,
+                                String segmentId, OnlineAudioSink downstreamAudio,
+                                OnlineAsrSink downstreamAsr, CompletableFuture<OnlineSpeechResult> streamingOnline,
+                                CompletableFuture<?> stopWaiting, CompletableFuture<String> transcript) {
+        var nluF = transcript.thenCompose(text -> text.isBlank()
+                ? NluService.NONE.recognize(text) : nlu.recognize(text));
+        OnlineAsrSink fork = new OnlineAsrSink() {
+            public void onTurnEstablished() { downstreamAsr.onTurnEstablished(); }
+            public void onError(Throwable error) { downstreamAsr.onError(error); }
+            public void onResult(String text, boolean last) {
+                if (last && text != null && !text.isBlank()) transcript.complete(text);
+                downstreamAsr.onResult(text, last);
+            }
+        };
+        CloudAudioGate audioGate = new CloudAudioGate(nluF, downstreamAudio);
         long onlineStart = System.currentTimeMillis();
         final CompletableFuture<OnlineSpeechResult> onlineF;
         try {
             // ASR 事件旁路 audioGate/RaceArbiter；只让 NLU reply 与回答音频/文本受仲裁。
             onlineF = streamingOnline != null
                     ? streamingOnline
-                    : online.process(pcm, ctx, utteranceId, audioGate, downstreamAsr);
+                    : online.process(pcm, ctx, utteranceId, audioGate, fork);
         } catch (RuntimeException e) {
+            audioGate.abort(e);
             recordOnlineStartFailure(e, pcm, utteranceId, onlineStart);
-            return waitOfflineFallback(offlineF, ctx, utteranceId);
+            return fallback(ctx, utteranceId, REASON_ASR_FAILED);
         }
-        CompletableFuture<Reply> replyF = onlineF.thenApply(OnlineSpeechResult::reply);
+        CompletableFuture<Reply> replyF = onlineF.handle((value, error) -> {
+            if (error != null || value == null || value.reply() == null) {
+                Throwable failure = error != null ? error : new IllegalStateException("online returned no reply");
+                // Close buffered audio before publishing terminal failure to arbitration. A later
+                // nlu miss must not flush failed audio and suppress the fallback reply.
+                audioGate.abort(failure);
+                transcript.complete("");
+                throw new java.util.concurrent.CompletionException(failure);
+            }
+            transcript.complete(value.asrText() == null ? "" : value.asrText());
+            return value.reply();
+        });
         try {
             CompletableFuture<ArbiterDecision> decisionFuture = arbiter.decide(
-                    offlineF.thenApply(o -> o.orElse(null)), replyF, ctx, utteranceId, segmentId);
+                    nluF.thenApply(o -> o.orElse(null)), replyF, ctx, utteranceId, segmentId);
             if (stopWaiting != null) {
                 CompletableFuture.anyOf(decisionFuture, stopWaiting).join();
                 if (stopWaiting.isDone()) {
@@ -194,18 +198,19 @@ public final class SegmentPipeline {
                 audioGate.reject();
                 return null;
             }
-            if ("offline_won".equals(reason)) {
+            if ("nlu_won".equals(reason)) {
                 audioGate.reject();
                 return toResult(decision, "", ctx, utteranceId);
             }
-            if ("safety_timeout".equals(decision.reason())) {
-                audioGate.abort(new java.util.concurrent.TimeoutException(
-                        "online speech timed out: " + utteranceId));
+            if ("safety_timeout".equals(reason) || "online_failed".equals(reason)) {
+                audioGate.abort("online_failed".equals(reason)
+                        ? new IllegalStateException("online speech candidate failed")
+                        : new java.util.concurrent.TimeoutException("online speech timed out"));
                 SegmentResult result = toResult(decision, "", ctx, utteranceId);
                 return audioGate.streamed() ? result.asStreamed() : result;
             }
-            // RaceArbiter may release online after its finite offline grace period even if
-            // the offline future is still pending. Mirror that decision in the chunk gate
+            // RaceArbiter may release online after its finite nlu grace period even if
+            // the nlu future is still pending. Mirror that decision in the chunk gate
             // so buffered audio cannot leak later, after a full fallback reply/connection close.
             audioGate.release();
             OnlineSpeechResult onlineResult = onlineF.isCompletedExceptionally()
@@ -280,39 +285,16 @@ public final class SegmentPipeline {
         return Math.max(1, System.currentTimeMillis() - start);
     }
 
-    /**
-     * ASR 失败路径：等离线窗口（asrFailWaitMs）内的离线结果——命中则离线回复
-     * （decision reason=offline_won，route=nlu-traditional），否则 asr_failed_fallback。
-     */
-    private SegmentResult waitOfflineFallback(CompletableFuture<Optional<OfflineCommandHit>> offlineF,
-                                              SessionContext ctx, String utteranceId) {
-        Optional<OfflineCommandHit> hit;
-        try {
-            hit = offlineF.get(asrFailWaitMs, TimeUnit.MILLISECONDS);
-        } catch (Exception e) {
-            LOG.warn("offline miss after ASR failure (utt={}): {}", utteranceId,
-                    String.valueOf(e.getMessage()));
-            hit = Optional.empty();
-        }
-        if (hit.isPresent()) {
-            LOG.info("ASR failed but offline command hit: \"{}\" (utt={})", hit.get().text(), utteranceId);
-            sink.log(new DecisionEntry(ARBITER_CLOUD, ROUTE_NLU_TRADITIONAL, REASON_OFFLINE_WON,
-                    utteranceId, System.currentTimeMillis()));
-            recordArbiterEvent(recorder, utteranceId, CloudArbiterEvent.received(ROUTE_NLU_TRADITIONAL));
-            recordArbiterEvent(recorder, utteranceId, CloudArbiterEvent.won(ROUTE_NLU_TRADITIONAL,
-                    CloudArbiterEvent.Reason.PRIORITY, REASON_OFFLINE_WON));
-            return offlineHitResult(hit.get());
-        }
-        return fallback(ctx, utteranceId, REASON_ASR_FAILED);
-    }
-
     /** 仲裁结果 → SegmentResult；按 kind 分支，无音频语义（text/action 双形态）。 */
     private SegmentResult toResult(ArbiterDecision decision, String asrText,
                                    SessionContext ctx, String utteranceId) {
         Reply reply = decision.reply();
-        // asrText：离线胜出用离线原文（更贴近用户语音），其余路径用 ASR 文本
-        String textForAsr = decision.offlineText() != null ? decision.offlineText() : asrText;
+        // 两路都保留同一份 ASR 原文。
+        String textForAsr = decision.nluText() != null ? decision.nluText() : asrText;
         switch (reply.kind()) {
+            case "dialogue" -> {
+                return new SegmentResult(null, null, null, textForAsr, null, null, false, null, 0L, reply.dialogue());
+            }
             case "action" -> {
                 Intent intent = reply.intent();
                 String speakText = reply.speakText();
@@ -347,11 +329,6 @@ public final class SegmentPipeline {
         }
     }
 
-    /** 离线命中 → 回复（speakText 由 SpeakTexts 模板生成，与 LLM 路径一致）。 */
-    private static SegmentResult offlineHitResult(OfflineCommandHit hit) {
-        return new SegmentResult(null, SpeakTexts.speak(hit.intent()), hit.intent(), hit.text());
-    }
-
     /**
      * 兜底收敛：记一条决策事件（reason 区分 ASR / 仲裁失败）+ llm 路超时胜出事件
      * （B3 映射：safety 兜底同源，reason=llm_timeout，decision=兜底 reason），返回兜底话术。
@@ -363,7 +340,7 @@ public final class SegmentPipeline {
         return new SegmentResult(null, FALLBACK_TEXT, null, null); // 兜底无识别文本
     }
 
-    /** 服务端云端仲裁门：离线明确未命中/失败前只缓存在线音频事件。 */
+    /** 服务端云端仲裁门：NLU明确未命中/失败前只缓存在线音频事件。 */
     private static final class CloudAudioGate implements OnlineAudioSink {
         private enum State { PENDING, RELEASED, REJECTED }
 
@@ -372,18 +349,18 @@ public final class SegmentPipeline {
         private State state = State.PENDING;
         private volatile boolean streamed;
 
-        CloudAudioGate(CompletableFuture<Optional<OfflineCommandHit>> offline,
+        CloudAudioGate(CompletableFuture<Optional<NluHit>> nlu,
                        OnlineAudioSink downstream) {
             this.downstream = downstream == null ? OnlineAudioSink.NOOP : downstream;
-            offline.whenComplete((hit, error) -> resolve(error == null && hit != null && hit.isPresent()
+            nlu.whenComplete((hit, error) -> resolve(error == null && hit != null && hit.isPresent()
                     && isAirConControl(hit.get().intent())));
         }
 
-        private void resolve(boolean offlineWon) {
+        private void resolve(boolean nluWon) {
             synchronized (this) {
                 if (state != State.PENDING) return;
-                state = offlineWon ? State.REJECTED : State.RELEASED;
-                if (offlineWon) {
+                state = nluWon ? State.REJECTED : State.RELEASED;
+                if (nluWon) {
                     buffered.clear();
                     return;
                 }
@@ -469,7 +446,7 @@ public final class SegmentPipeline {
 
         private static boolean isAirConControl(Intent intent) {
             if (intent == null || !"climate".equals(intent.domain())) return false;
-            return "power_on".equals(intent.intent()) || "power_off".equals(intent.intent())
+            return "apply".equals(intent.intent()) || "power_on".equals(intent.intent()) || "power_off".equals(intent.intent())
                     || "set_temperature".equals(intent.intent());
         }
     }

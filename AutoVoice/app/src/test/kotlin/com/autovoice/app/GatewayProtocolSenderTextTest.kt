@@ -1,5 +1,6 @@
 package com.autovoice.app
 
+import com.autovoice.common.GatewayProtocolSender
 import com.autovoice.gatewayclient.GatewayClient
 import com.google.gson.Gson
 import com.google.gson.JsonObject

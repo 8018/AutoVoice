@@ -77,7 +77,7 @@ jobs:
 
       - name: Build deployable jars
         working-directory: AutoVoiceServer
-        run: ./gradlew :app:bootJar :tts-server:bootJar :skill-manager:bootJar -PvoiceBackend="$VOICE_BACKEND"
+        run: ./gradlew :app:bootJar :tts-server:bootJar :skill-manager:bootJar
 
       - name: Configure SSH
         env:
