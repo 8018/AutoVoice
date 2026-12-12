@@ -49,10 +49,22 @@ uv python install 3.13 --no-bin
 runtime=$(uv python find --managed-python 3.13)
 mkdir -p bundle
 cp -a "$(dirname "$(dirname "$runtime")")" bundle/python
-cp rex.ort tokenizer.json serve.py classifier.py climate.py bundle/
+cp rex.ort tokenizer.json serve.py classifier.py climate.py check_runtime.py bundle/
 python -m pip install --no-compile --only-binary=:all: --target bundle/python/lib/python3.13/site-packages -r requirements.txt
 (
   cd bundle
-  python/bin/python3.13 -B -c 'from classifier import Classifier; from climate import infer; assert infer(Classifier(), "你好菲菲，打开空调。")["actions"] == [{"op":"power","value":"on"}]'
-  tar czf ../rex-runtime.tar.gz python rex.ort tokenizer.json serve.py classifier.py climate.py
+  python/bin/python3.13 -B - <<'PY'
+from threading import Thread
+from serve import Classifier, Handler, HTTPServer
+from check_runtime import check
+
+with HTTPServer(("127.0.0.1", 0), Handler) as server:
+    server.model = Classifier()
+    Thread(target=server.serve_forever, daemon=True).start()
+    try:
+        check(f"http://127.0.0.1:{server.server_port}")
+    finally:
+        server.shutdown()
+PY
+  tar czf ../rex-runtime.tar.gz python rex.ort tokenizer.json serve.py classifier.py climate.py check_runtime.py
 )
