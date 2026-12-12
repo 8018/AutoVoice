@@ -73,9 +73,10 @@ gh secret set DEV_SSH_KNOWN_HOSTS --env dev   # 交互粘贴指纹行
 
 dev 的推理服务绑定 127.0.0.1:8094。网关通过 AUTOVOICE_NLU_ENDPOINT 调用，
 默认超时 450 ms。服务不可用时不生成空调动作，导航和车窗仍走原有业务链。
-模型仅在构建机导出。ECS 上需要 Python 3.13、venv 和可用的 pip 软件源。
+模型仅在构建机导出。发布包自带 Python 3.13 和推理依赖，ECS 需要 x86_64 Linux、glibc 2.28 或更新版本。
 
-首次安装在 dev 上手动启动 Deploy dev，勾选 deploy_nlu。后续 Java 发布复用已安装服务。
+首次安装在 dev 上手动启动 Deploy dev，勾选 deploy_nlu。网关已是新版时可单选 nlu_only，保留现有 Java 服务。
+后续 Java 发布复用已安装服务。
 如需每次 dev 发布都重建模型，将 dev 环境变量 DEPLOY_REX_NLU 设为 true。
 发布脚本用真实开机指令检查服务，失败时恢复旧版模型链接。生产环境不会自动安装。
 参见 [模型与资源验证](../../docs/rexuninlu.md)。
