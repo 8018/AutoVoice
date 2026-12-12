@@ -129,7 +129,7 @@ class DeepSeekLlmProviderTest {
     }
 
     @Test
-    void chatParsesToolCallIntoActionReply() throws Exception {
+    void rejectsClimateToolEvenIfModelIgnoresSchema() throws Exception {
         server.enqueue(new MockResponse()
                 .setResponseCode(200)
                 .setHeader("Content-Type", "application/json")
@@ -137,14 +137,8 @@ class DeepSeekLlmProviderTest {
 
         Reply reply = provider.chat("把空调调到二十四度", ctx("s1")).get(5, TimeUnit.SECONDS);
 
-        // tool_calls[0].function.arguments → car_control action 回复（speakText 模板生成）
-        assertEquals("action", reply.kind());
-        assertNotNull(reply.intent());
-        assertEquals("climate", reply.intent().domain());
-        assertEquals("set_temperature", reply.intent().intent());
-        assertEquals(24.0, (double) reply.intent().slots().get("temperature").value(), 0.001);
-        assertEquals("llm.car_control", reply.intent().source());
-        assertEquals("好的，空调温度已调到24度", reply.speakText());
+        assertEquals("text", reply.kind());
+        org.junit.jupiter.api.Assertions.assertNull(reply.intent(), "LLM must not execute climate actions");
 
         // 请求体必须携带 tools（car_control skill 定义）
         RecordedRequest req = server.takeRequest(5, TimeUnit.SECONDS);

@@ -37,6 +37,25 @@
   },
   "allOf": [
     {
+      "if": { "properties": { "domain": { "const": "climate" }, "intent": { "const": "apply" } } },
+      "then": {
+        "properties": {
+          "slots": {
+            "required": ["actions"], "additionalProperties": false,
+            "properties": {
+              "actions": {
+                "properties": {
+                  "type": { "const": "string" },
+                  "value": { "type": "string", "maxLength": 2048, "contentMediaType": "application/json",
+                    "contentSchema": { "$ref": "climate-actions.schema.json" } }
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    {
       "if": {
         "properties": { "domain": { "const": "navigation" }, "intent": { "const": "draft_trip" } },
         "required": ["domain", "intent"]

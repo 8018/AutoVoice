@@ -15,7 +15,7 @@ import java.util.Map;
 public record GatewayOptions(
         long safetyTimeoutMs,
         long asrFailWaitMs,
-        long offlineGraceMs,
+        long nluGraceMs,
         boolean authEnabled,
         Map<String, String> authDevices,
         int maxConnections,
@@ -36,7 +36,7 @@ public record GatewayOptions(
     public static final class Builder {
         private long safetyTimeoutMs = VoiceGatewayHandler.DEFAULT_SAFETY_TIMEOUT_MS;
         private long asrFailWaitMs = VoiceGatewayHandler.DEFAULT_ASR_FAIL_WAIT_MS;
-        private long offlineGraceMs = VoiceGatewayHandler.DEFAULT_OFFLINE_GRACE_MS;
+        private long nluGraceMs = VoiceGatewayHandler.DEFAULT_NLU_GRACE_MS;
         private boolean authEnabled = false;
         private Map<String, String> authDevices = Map.of();
         private int maxConnections = VoiceGatewayHandler.DEFAULT_MAX_CONNECTIONS;
@@ -52,7 +52,7 @@ public record GatewayOptions(
 
         public Builder safetyTimeoutMs(long v) { this.safetyTimeoutMs = v; return this; }
         public Builder asrFailWaitMs(long v) { this.asrFailWaitMs = v; return this; }
-        public Builder offlineGraceMs(long v) { this.offlineGraceMs = v; return this; }
+        public Builder nluGraceMs(long v) { this.nluGraceMs = v; return this; }
         public Builder authEnabled(boolean v) { this.authEnabled = v; return this; }
         public Builder authDevices(Map<String, String> v) { this.authDevices = v == null ? Map.of() : v; return this; }
         public Builder maxConnections(int v) { this.maxConnections = v; return this; }
@@ -68,7 +68,7 @@ public record GatewayOptions(
 
         public GatewayOptions build() {
             return new GatewayOptions(
-                    safetyTimeoutMs, asrFailWaitMs, offlineGraceMs,
+                    safetyTimeoutMs, asrFailWaitMs, nluGraceMs,
                     authEnabled, authDevices, maxConnections, maxAudioBytes,
                     recorder, navigationDialog, connectionQuota,
                     helloDeadlineMs, drainTimeoutMs, downlinkBudgetBytes,

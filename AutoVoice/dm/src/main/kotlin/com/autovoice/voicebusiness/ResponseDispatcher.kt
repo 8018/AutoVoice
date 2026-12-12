@@ -57,11 +57,15 @@ class ResponseDispatcher(
                 }
             }
             is ActionReply -> {
-                when (execute(turnId, reply.intent).status) {
+                val result = execute(turnId, reply.intent)
+                when (result.status) {
                     BusinessResult.Status.APPLIED -> {
-                        if (reply.speakText.isNotBlank()) onReplyText(reply.speakText)
-                        if (reply.speakText.isBlank()) Outcome.NO_OUTPUT else {
-                            output.speak(turnId, reply.speakText)
+                        // Only the device knows the actual post-operation state.
+                        val spoken = if (reply.intent.domain == "climate" && reply.intent.intent == "apply")
+                            result.speakText ?: reply.speakText else reply.speakText
+                        if (spoken.isNotBlank()) onReplyText(spoken)
+                        if (spoken.isBlank()) Outcome.NO_OUTPUT else {
+                            output.speak(turnId, spoken)
                             Outcome.OUTPUT_REQUESTED
                         }
                     }

@@ -13,3 +13,5 @@ dependencies {
 }
 
 tasks.test { useJUnitPlatform() }
+
+sourceSets.test { resources.srcDir("../../shared/fixtures") }

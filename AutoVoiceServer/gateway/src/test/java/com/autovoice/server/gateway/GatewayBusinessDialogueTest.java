@@ -2,7 +2,7 @@ package com.autovoice.server.gateway;
 
 import com.autovoice.server.contracts.*;
 import com.autovoice.server.contracts.telemetry.NoopTelemetryRecorder;
-import com.autovoice.server.offlinecommand.*;
+import com.autovoice.server.nlu.*;
 import com.autovoice.server.session.SessionRegistry;
 import com.fasterxml.jackson.databind.*;
 import org.junit.jupiter.api.Test;
@@ -54,7 +54,7 @@ class GatewayBusinessDialogueTest {
         Harness(Port port,Provider provider) throws Exception {
             this.port=port;this.provider=provider;
             handler=new VoiceGatewayHandler(provider,(text,ctx)->Reply.ofAudio("audio/wav",new byte[]{1}),
-                    new OfflineCommandService(new NoopOfflineCommandProvider()),new SessionRegistry(),1000,50,10,false,Map.of(),32,1920000,
+                    NluService.NONE,new SessionRegistry(),1000,50,10,false,Map.of(),32,1920000,
                     NoopTelemetryRecorder.INSTANCE,NavigationDialog.NONE,new ConnectionQuota(8),10000,30000,NavigationRoutePreview.NONE,port);
             socket=(WebSocketSession)Proxy.newProxyInstance(getClass().getClassLoader(),new Class<?>[]{WebSocketSession.class},(proxy,method,a)->switch(method.getName()){
                 case "getId" -> "socket1"; case "isOpen" -> open.get();case "hashCode" -> System.identityHashCode(proxy);case "equals" -> proxy==a[0];

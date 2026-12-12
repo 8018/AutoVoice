@@ -17,7 +17,7 @@ dependencies {
     api(project(":contracts"))
     implementation(project(":arbitration"))
     implementation(project(":session"))
-    implementation(project(":offline-command"))
+    implementation(project(":nlu-gateway"))
     implementation(libs.spring.boot.starter.websocket)
     implementation(libs.spring.boot.starter.json)
     testImplementation(libs.junit)

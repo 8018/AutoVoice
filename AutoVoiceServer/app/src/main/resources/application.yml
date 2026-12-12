@@ -29,17 +29,10 @@ autovoice:
     # 15000：多目的地导航（先去A再去B）LLM 5-7 轮工具循环实测 7-14s，需放宽 hard 上限；
     # 空调/单目的地轮不受影响（秒级收敛，safety 只兜 LLM 卡死/超长）。
     safety-timeout-ms: 15000
-    offline-grace-ms: 1500   # LLM 到达后等离线命令结果的宽限期（offline_won 竞速）
-  offline:
-    enabled: ${AUTOVOICE_OFFLINE_ENABLED:false}   # 阿里云部署置 true；Mac 本地保持 false（老链路）
-    asr-fail-wait-ms: 2000   # ASR 失败后等离线结果窗口（asr_failed_fallback 前）
-    pool-size: ${AUTOVOICE_OFFLINE_POOL_SIZE:2}   # 引擎池大小（M3）：N 个 worker 各一独立引擎，会话级 sticky，池满快速失败降级
-    sdk:
-      lib-path: ${AUTOVOICE_OFFLINE_LIB_PATH:}
-      resource-dir: ${AUTOVOICE_OFFLINE_RESOURCE_DIR:}
-      work-dir: ${AUTOVOICE_OFFLINE_WORK_DIR:}
-      fsa-path: ${AUTOVOICE_OFFLINE_FSA_PATH:}
-      license-file: ${AUTOVOICE_OFFLINE_LICENSE_FILE:}
+    nlu-grace-ms: 450
+  nlu:
+    endpoint: ${AUTOVOICE_NLU_ENDPOINT:http://127.0.0.1:8094/infer}
+    timeout-ms: 450
   tts:
     # M4 独立服务：网关转发到 tts-server /tts（合成与缓存归 TTS 服务侧；本地需同时起 tts-server）
     remote-url: ${AUTOVOICE_TTS_REMOTE_URL:http://127.0.0.1:8082/tts}

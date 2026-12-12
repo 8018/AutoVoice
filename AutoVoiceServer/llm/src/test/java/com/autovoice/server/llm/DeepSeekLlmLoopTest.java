@@ -185,7 +185,7 @@ class DeepSeekLlmLoopTest {
                     return new MockResponse().setBody("{\"choices\":[{\"message\":{\"role\":\"assistant\","
                             + "\"content\":null,\"tool_calls\":[{\"id\":\"call-1\",\"type\":\"function\","
                             + "\"function\":{\"name\":\"car_control\",\"arguments\":"
-                            + "\"{\\\"domain\\\":\\\"climate\\\",\\\"action\\\":\\\"power_on\\\"}\"}}]}}]}");
+                            + "\"{\\\"domain\\\":\\\"window\\\",\\\"action\\\":\\\"power_on\\\"}\"}}]}}]}");
                 }
                 // 若 provider 续轮，第 2 次请求应出现 —— 断言其不会发生
                 fail("car_control 必须终局，不应有第 2 次 LLM 调用");
@@ -196,10 +196,10 @@ class DeepSeekLlmLoopTest {
         try {
             DeepSeekLlmProvider provider = new DeepSeekLlmProvider(new OkHttpClient(), "test-key",
                     server.url("/").toString(), NoopTelemetryRecorder.INSTANCE);
-            Reply r = provider.chat("打开空调", new SessionContext("s1", "zh", java.util.Map.of()))
+            Reply r = provider.chat("打开车窗", new SessionContext("s1", "zh", java.util.Map.of()))
                     .get(10, TimeUnit.SECONDS);
             assertEquals("action", r.kind());
-            assertEquals("climate", r.intent().domain());
+            assertEquals("window", r.intent().domain());
             assertEquals("power_on", r.intent().intent());
             assertEquals(1, calls.get()); // 单轮终局，不续轮
         } finally {

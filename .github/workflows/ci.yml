@@ -29,6 +29,12 @@ jobs:
           cache-dependency-path: shared/package-lock.json
       - run: npm ci
       - run: npm test
+      - name: Check RexUniNLU slot parsing and deployment scripts
+        working-directory: AutoVoiceServer/nlu-server
+        run: |
+          python3 -m unittest -v
+          bash -n build.sh
+          bash -n install-dev.sh
       - name: Navigation regression cases
         working-directory: .
         run: |

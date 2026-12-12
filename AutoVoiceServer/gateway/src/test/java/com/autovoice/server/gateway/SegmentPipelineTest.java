@@ -7,7 +7,6 @@ import com.autovoice.server.contracts.AsrProvider;
 import com.autovoice.server.contracts.DecisionEntry;
 import com.autovoice.server.contracts.Intent;
 import com.autovoice.server.contracts.LlmProvider;
-import com.autovoice.server.contracts.OfflineCommandProvider;
 import com.autovoice.server.contracts.OnlineSpeechProvider;
 import com.autovoice.server.contracts.OnlineSpeechResult;
 import com.autovoice.server.contracts.OnlineAudioSink;
@@ -18,7 +17,7 @@ import com.autovoice.server.contracts.SlotValue;
 import com.autovoice.server.contracts.telemetry.TelemetryEvent;
 import com.autovoice.server.contracts.telemetry.TelemetryRecorder;
 import com.autovoice.server.contracts.telemetry.TelemetryStages;
-import com.autovoice.server.offlinecommand.OfflineCommandService;
+import com.autovoice.server.nlu.NluService;
 import com.autovoice.server.speechclassic.ClassicOnlineSpeechProvider;
 import org.junit.jupiter.api.AfterEach;
 import org.junit.jupiter.api.Test;
@@ -58,7 +57,7 @@ class SegmentPipelineTest {
             }
             public String id(){return "failure-test";}
         };
-        var pipeline=new SegmentPipeline(provider,arbiter(),new OfflineCommandService((pcm,ctx)->offlineRaw),ASR_FAIL_WAIT,sink,recorder);
+        var pipeline=new SegmentPipeline(provider,arbiter(),input -> offlineRaw.thenApply(raw -> Optional.empty()), sink,recorder);
         var audio=new OnlineAudioSink(){
             public void onStart(int rate,int channels,String encoding){audioEvents.add("start");}
             public void onChunk(byte[] pcm){audioEvents.add("chunk");}
@@ -111,7 +110,7 @@ class SegmentPipelineTest {
 
     static LlmProvider llmAction() {
         return (t, ctx) -> CompletableFuture.completedFuture(
-                Reply.ofAction(climateIntent(), "好的，空调温度已调到24度"));
+                Reply.ofAction(windowIntent(), "好的，车窗已打开"));
     }
 
     static LlmProvider llmText(String text) {
@@ -122,9 +121,8 @@ class SegmentPipelineTest {
         return (t, ctx) -> CompletableFuture.failedFuture(new RuntimeException("llm down"));
     }
 
-    static Intent climateIntent() {
-        return Intent.of("1.0", "climate", "set_temperature",
-                Map.of("temperature", SlotValue.number(24)), 0.95, "test", null);
+    static Intent windowIntent() {
+        return Intent.of("1.0", "window", "power_on", Map.of(), 0.95, "test", null);
     }
 
     static OnlineSpeechProvider online(CompletableFuture<OnlineSpeechResult> result) {
@@ -142,35 +140,67 @@ class SegmentPipelineTest {
         };
     }
 
-    /** 离线提供者：固定文本 → 由 RuleNlu 决定命中与否（"打开空调" 命中、"我想听歌" unknown）。 */
-    static OfflineCommandService offline(String text) {
-        return new OfflineCommandService((pcm, ctx) ->
-                CompletableFuture.completedFuture(Optional.ofNullable(text)));
+    /** 模拟 NLU 返回优先候选。 */
+    static NluService offline(String text) {
+        return input -> java.util.concurrent.CompletableFuture.completedFuture(
+                java.util.Optional.of(new com.autovoice.server.contracts.NluHit(input,
+                    com.autovoice.server.contracts.Intent.of("1.0", "climate", "power_on", java.util.Map.of(), 1.0, "rexuninlu", null))));
     }
 
-    static OfflineCommandService offlineMiss() {
-        return new OfflineCommandService(new com.autovoice.server.offlinecommand.NoopOfflineCommandProvider());
+    static NluService offlineMiss() {
+        return NluService.NONE;
     }
 
-    SegmentPipeline pipeline(AsrProvider asr, OfflineCommandService offline) {
+    SegmentPipeline pipeline(AsrProvider asr, NluService offline) {
         return new SegmentPipeline(new ClassicOnlineSpeechProvider(asr, llmAction()), arbiter(),
-                offline, ASR_FAIL_WAIT, sink, recorder);
+                offline, sink, recorder);
     }
 
     // ------------------------------------------------------------ 竞速收敛
 
     @Test
+    void singleAsrFinalStartsBothBranchesBeforeEitherCompletes() throws Exception {
+        var count = new java.util.concurrent.atomic.AtomicInteger();
+        var llmText = new CompletableFuture<String>();
+        var nluText = new CompletableFuture<String>();
+        var nluReply = new CompletableFuture<Optional<com.autovoice.server.contracts.NluHit>>();
+        var llmReply = new CompletableFuture<Reply>();
+        var online = new ClassicOnlineSpeechProvider((pcm, ctx) -> {
+            count.incrementAndGet();
+            return "副驾调到24度";
+        }, (text, ctx) -> {
+            llmText.complete(text);
+            return llmReply;
+        });
+        var pipeline = new SegmentPipeline(online, arbiter(), text -> {
+            nluText.complete(text);
+            return nluReply;
+        }, sink, recorder);
+        var result = CompletableFuture.supplyAsync(() -> pipeline.handleSegment(PCM, CTX, "parallel"));
+        assertEquals("副驾调到24度", llmText.get(1, TimeUnit.SECONDS));
+        assertEquals(llmText.join(), nluText.get(1, TimeUnit.SECONDS));
+        assertEquals(1, count.get());
+        assertFalse(result.isDone());
+        var intent = Intent.of("1.0", "climate", "apply", Map.of("actions", SlotValue.stringValue(
+                "[{\"op\":\"temperature\",\"value\":24,\"zone\":\"passenger\"}]")), .9, "rexuninlu", null);
+        nluReply.complete(Optional.of(new com.autovoice.server.contracts.NluHit(nluText.join(), intent)));
+        assertEquals(intent, result.get(1, TimeUnit.SECONDS).intent());
+        llmReply.complete(Reply.ofText("late"));
+        assertEquals(1, log.size());
+    }
+
+    @Test
     void offlineHitWinsOverLlm() {
-        // 离线命中（"打开空调" → RuleNlu climate/power_on）→ offline_won，无 TTS、无音频
+        // 离线命中（"打开空调" → RexUniNLU climate/power_on）→ nlu_won，无 TTS、无音频
         SegmentPipeline p = pipeline(asr("把空调调到二十四度"), offline("打开空调"));
         SegmentPipeline.SegmentResult r = p.handleSegment(PCM, CTX, "u-1");
-        assertEquals("offline_won", log.get(0).reason());
+        assertEquals("nlu_won", log.get(0).reason());
         assertEquals("nlu-traditional", log.get(0).route());
         assertEquals("action", replyKind(r));
         assertNotNull(r.intent());
         assertEquals("climate", r.intent().domain());
         assertEquals("power_on", r.intent().intent());
-        assertEquals("打开空调", r.asrText(), "离线胜出时 asrText = 离线原文");
+        assertEquals("把空调调到二十四度", r.asrText(), "NLU 使用共享 ASR 原文");
         assertEquals("好的，空调已打开", r.speakText());
         assertEquals(1, log.size());
     }
@@ -178,13 +208,13 @@ class SegmentPipelineTest {
     @Test
     void offlineMissLlmActionWins() {
         // 离线未命中 + LLM 车控 → llm_reply；asrText = ASR 文本
-        SegmentPipeline p = pipeline(asr("把空调调到二十四度"), offlineMiss());
+        SegmentPipeline p = pipeline(asr("打开车窗"), offlineMiss());
         SegmentPipeline.SegmentResult r = p.handleSegment(PCM, CTX, "u-1");
         assertEquals("llm_reply", log.get(0).reason());
         assertNotNull(r.intent());
-        assertEquals("set_temperature", r.intent().intent());
-        assertEquals("把空调调到二十四度", r.asrText());
-        assertEquals("好的，空调温度已调到24度", r.speakText());
+        assertEquals("power_on", r.intent().intent());
+        assertEquals("打开车窗", r.asrText());
+        assertEquals("好的，车窗已打开", r.speakText());
         assertEquals(1, log.size());
     }
 
@@ -193,7 +223,7 @@ class SegmentPipelineTest {
         // 离线未命中 + LLM 闲聊 → kind=text 且 text 与 speakText 同带（端侧 parseReply 强读 text）
         SegmentPipeline p = new SegmentPipeline(
                 new ClassicOnlineSpeechProvider(asr("今天天气怎么样"), llmText("今天天气不错")),
-                arbiter(), offlineMiss(), ASR_FAIL_WAIT, sink, recorder);
+                arbiter(), offlineMiss(), sink, recorder);
         SegmentPipeline.SegmentResult r = p.handleSegment(PCM, CTX, "u-1");
         assertEquals("text", replyKind(r));
         assertEquals("今天天气不错", r.text());
@@ -209,8 +239,7 @@ class SegmentPipelineTest {
         OnlineSpeechProvider s2s = online(
                 CompletableFuture.completedFuture(new OnlineSpeechResult(
                         Reply.ofAudio("audio/wav", wav, "好的", null), "")));
-        SegmentPipeline p = new SegmentPipeline(s2s, arbiter(), offlineMiss(),
-                ASR_FAIL_WAIT, sink, recorder);
+        SegmentPipeline p = new SegmentPipeline(s2s, arbiter(), offlineMiss(), sink, recorder);
 
         SegmentPipeline.SegmentResult result = p.handleSegment(PCM, CTX, "u-s2s");
 
@@ -230,10 +259,11 @@ class SegmentPipelineTest {
                 return super.cancel(mayInterruptIfRunning);
             }
         };
-        SegmentPipeline p = new SegmentPipeline(online(pending), arbiter(), offline("打开空调"),
-                ASR_FAIL_WAIT, sink, recorder);
+        SegmentPipeline p = new SegmentPipeline(online(pending), arbiter(), offline("打开空调"), sink, recorder);
 
-        SegmentPipeline.SegmentResult result = p.handleSegment(PCM, CTX, "u-s2s-cancel");
+        SegmentPipeline.SegmentResult result = p.handleSegment(PCM, CTX, "u-s2s-cancel", "seg",
+                OnlineAudioSink.NOOP, com.autovoice.server.contracts.OnlineAsrSink.NOOP, pending,
+                null, CompletableFuture.completedFuture("打开空调"));
 
         assertEquals("power_on", result.intent().intent());
         assertFalse(cancelled.get(), "云端空调离线命中后只拦截 S2S 输出，不取消候选");
@@ -253,7 +283,8 @@ class SegmentPipelineTest {
             @Override public CompletableFuture<OnlineSpeechResult> process(
                     byte[] pcm, SessionContext ctx, String uid) { return pending; }
             @Override public CompletableFuture<OnlineSpeechResult> process(
-                    byte[] pcm, SessionContext ctx, String uid, OnlineAudioSink audio) {
+                    byte[] pcm, SessionContext ctx, String uid, OnlineAudioSink audio, com.autovoice.server.contracts.OnlineAsrSink asr) {
+                asr.onResult("你好", true);
                 audio.onStart(24_000, 1, "pcm_s16le");
                 audio.onChunk(new byte[]{1, 2});
                 return pending;
@@ -264,8 +295,7 @@ class SegmentPipelineTest {
         RaceArbiter quickTimeout = new RaceArbiter(30, GRACE, sched, sink,
                 (uid, event) -> SegmentPipeline.recordArbiterEvent(recorder, uid, event));
         AtomicBoolean streamError = new AtomicBoolean();
-        SegmentPipeline p = new SegmentPipeline(streaming, quickTimeout, offlineMiss(),
-                ASR_FAIL_WAIT, sink, recorder);
+        SegmentPipeline p = new SegmentPipeline(streaming, quickTimeout, offlineMiss(), sink, recorder);
 
         SegmentPipeline.SegmentResult result = p.handleSegment(PCM, CTX, "u-timeout", "seg-timeout",
                 new OnlineAudioSink() {
@@ -282,7 +312,7 @@ class SegmentPipelineTest {
     @Test
     void s2sChunksStayBehindCloudGateUntilOfflineMissIsKnown() throws Exception {
         CompletableFuture<Optional<String>> offlineRaw = new CompletableFuture<>();
-        OfflineCommandService delayedOffline = new OfflineCommandService((pcm, ctx) -> offlineRaw);
+        NluService delayedOffline = input -> offlineRaw.thenApply(raw -> Optional.empty());
         List<String> audioEvents = new java.util.concurrent.CopyOnWriteArrayList<>();
         OnlineSpeechProvider streaming = new OnlineSpeechProvider() {
             @Override public CompletableFuture<OnlineSpeechResult> process(
@@ -295,12 +325,11 @@ class SegmentPipelineTest {
                 sink.onChunk(new byte[]{1, 2});
                 sink.onComplete("ok", null);
                 return CompletableFuture.completedFuture(new OnlineSpeechResult(
-                        Reply.ofAudio("audio/wav", new byte[]{1}, "ok", null), ""));
+                        Reply.ofAudio("audio/wav", new byte[]{1}, "ok", null), "你好"));
             }
             @Override public String id() { return "stream-test"; }
         };
-        SegmentPipeline p = new SegmentPipeline(streaming, arbiter(), delayedOffline,
-                ASR_FAIL_WAIT, sink, recorder);
+        SegmentPipeline p = new SegmentPipeline(streaming, arbiter(), delayedOffline, sink, recorder);
         OnlineAudioSink downstream = new OnlineAudioSink() {
             @Override public void onStart(int rate, int channels, String encoding) { audioEvents.add("start"); }
             @Override public void onChunk(byte[] pcm) { audioEvents.add("chunk"); }
@@ -320,7 +349,7 @@ class SegmentPipelineTest {
     @Test
     void s2sChunksReleaseWhenCloudArbiterGraceExpires() {
         CompletableFuture<Optional<String>> offlineRaw = new CompletableFuture<>();
-        OfflineCommandService delayedOffline = new OfflineCommandService((pcm, ctx) -> offlineRaw);
+        NluService delayedOffline = input -> offlineRaw.thenApply(raw -> Optional.empty());
         List<String> audioEvents = new java.util.concurrent.CopyOnWriteArrayList<>();
         OnlineSpeechProvider streaming = new OnlineSpeechProvider() {
             @Override public CompletableFuture<OnlineSpeechResult> process(
@@ -328,19 +357,19 @@ class SegmentPipelineTest {
                 throw new AssertionError("stream overload expected");
             }
             @Override public CompletableFuture<OnlineSpeechResult> process(
-                    byte[] pcm, SessionContext ctx, String uid, OnlineAudioSink audio) {
+                    byte[] pcm, SessionContext ctx, String uid, OnlineAudioSink audio, com.autovoice.server.contracts.OnlineAsrSink asr) {
+                asr.onResult("你好", true);
                 audio.onStart(24_000, 1, "pcm_s16le");
                 audio.onChunk(new byte[]{3, 4});
                 audio.onComplete("ok", null);
                 return CompletableFuture.completedFuture(new OnlineSpeechResult(
-                        Reply.ofAudio("audio/wav", new byte[]{1}, "ok", null), ""));
+                        Reply.ofAudio("audio/wav", new byte[]{1}, "ok", null), "你好"));
             }
             @Override public String id() { return "stream-test"; }
         };
         RaceArbiter shortGrace = new RaceArbiter(SAFETY, 20, sched, sink,
                 (uid, event) -> SegmentPipeline.recordArbiterEvent(recorder, uid, event));
-        SegmentPipeline p = new SegmentPipeline(streaming, shortGrace, delayedOffline,
-                ASR_FAIL_WAIT, sink, recorder);
+        SegmentPipeline p = new SegmentPipeline(streaming, shortGrace, delayedOffline, sink, recorder);
         OnlineAudioSink downstream = new OnlineAudioSink() {
             @Override public void onStart(int rate, int channels, String encoding) { audioEvents.add("start"); }
             @Override public void onChunk(byte[] pcm) { audioEvents.add("chunk"); }
@@ -359,7 +388,7 @@ class SegmentPipelineTest {
     void llmErrorEndsPendingWaitWithoutSafetyTimeout() {
         // 已失败的异步候选不再等完整 safety 预算。
         SegmentPipeline p = new SegmentPipeline(new ClassicOnlineSpeechProvider(asr("x"), llmError()),
-                arbiter(), offlineMiss(), ASR_FAIL_WAIT, sink, recorder);
+                arbiter(), offlineMiss(), sink, recorder);
         SegmentPipeline.SegmentResult r = p.handleSegment(PCM, CTX, "u-1");
         assertEquals("online_failed", log.get(0).reason());
         assertEquals("网络开小差了，请稍后再试", r.speakText());
@@ -391,8 +420,8 @@ class SegmentPipelineTest {
         };
         RaceArbiter arb = arbiter();
         CompletableFuture<Optional<String>> offlineRaw = new CompletableFuture<>();
-        OfflineCommandService pendingOffline = new OfflineCommandService((pcm, ctx) -> offlineRaw);
-        SegmentPipeline p = new SegmentPipeline(hung, arb, pendingOffline, ASR_FAIL_WAIT, sink, recorder);
+        NluService pendingOffline = input -> offlineRaw.thenApply(raw -> Optional.empty());
+        SegmentPipeline p = new SegmentPipeline(hung, arb, pendingOffline, sink, recorder);
         CompletableFuture<Void> stopWaiting = new CompletableFuture<>();
 
         CompletableFuture<SegmentPipeline.SegmentResult> result = CompletableFuture.supplyAsync(
@@ -412,7 +441,7 @@ class SegmentPipelineTest {
     void stopWaitingNeverReleasesBufferedAudioPastGate() throws Exception {
         // 输出权限撤销后，即使在线候选自行完成，缓冲音频也永不过仲裁门。
         CompletableFuture<Optional<String>> offlineRaw = new CompletableFuture<>();
-        OfflineCommandService delayedOffline = new OfflineCommandService((pcm, ctx) -> offlineRaw);
+        NluService delayedOffline = input -> offlineRaw.thenApply(raw -> Optional.empty());
         List<String> audioEvents = new java.util.concurrent.CopyOnWriteArrayList<>();
         CountDownLatch entered = new CountDownLatch(1);
         OnlineSpeechProvider streaming = new OnlineSpeechProvider() {
@@ -426,12 +455,12 @@ class SegmentPipelineTest {
                 sink.onStart(24_000, 1, "pcm_s16le"); // 离线仍 pending：gate 只缓冲不放行
                 sink.onChunk(new byte[]{1, 2});
                 return CompletableFuture.completedFuture(new OnlineSpeechResult(
-                        Reply.ofAudio("audio/wav", new byte[]{1}, "ok", null), ""));
+                        Reply.ofAudio("audio/wav", new byte[]{1}, "ok", null), "你好"));
             }
             @Override public String id() { return "stream-gate"; }
         };
         SegmentPipeline p = new SegmentPipeline(
-                streaming, arbiter(), delayedOffline, ASR_FAIL_WAIT, sink, recorder);
+                streaming, arbiter(), delayedOffline, sink, recorder);
         OnlineAudioSink downstream = new OnlineAudioSink() {
             @Override public void onStart(int rate, int channels, String encoding) { audioEvents.add("start"); }
             @Override public void onChunk(byte[] pcm) { audioEvents.add("chunk"); }
@@ -459,16 +488,10 @@ class SegmentPipelineTest {
     // ------------------------------------------------------------ ASR 失败路径
 
     @Test
-    void asrFailureOfflineHitWins() {
-        // ASR 抛异常 + 离线窗口内命中 → 离线回复（offline_won 由 pipeline 记日志）
-        SegmentPipeline p = pipeline(asrFails(), offline("打开空调"));
-        SegmentPipeline.SegmentResult r = p.handleSegment(PCM, CTX, "u-1");
-        assertEquals("offline_won", log.get(0).reason());
-        assertEquals("nlu-traditional", log.get(0).route());
-        assertNotNull(r.intent());
-        assertEquals("power_on", r.intent().intent());
-        assertEquals("打开空调", r.asrText());
-        assertEquals("好的，空调已打开", r.speakText());
+    void asrFailureCannotStartNlu() {
+        var p = pipeline(asrFails(), input -> { throw new AssertionError("no ASR final"); });
+        assertNull(p.handleSegment(PCM, CTX, "u-1").intent());
+        assertEquals("asr_failed_fallback", log.get(0).reason());
     }
 
     @Test
@@ -486,12 +509,7 @@ class SegmentPipelineTest {
     @Test
     void asrFailureOfflineSlowTimesOutFallsBack() {
         // ASR 失败 + 离线在 ASR_FAIL_WAIT 之后才到 → 窗口超时，仍走 asr_failed_fallback
-        OfflineCommandService slowOffline = new OfflineCommandService((pcm, ctx) -> {
-            CompletableFuture<Optional<String>> f = new CompletableFuture<>();
-            sched.schedule(() -> f.complete(Optional.of("打开空调")), 500,
-                    java.util.concurrent.TimeUnit.MILLISECONDS);
-            return f;
-        });
+        NluService slowOffline = input -> new CompletableFuture<>();
         SegmentPipeline p = pipeline(asrFails(), slowOffline);
         SegmentPipeline.SegmentResult r = p.handleSegment(PCM, CTX, "u-1");
         assertEquals("asr_failed_fallback", log.get(0).reason());
@@ -545,28 +563,14 @@ class SegmentPipelineTest {
     }
 
     @Test
-    void recordsOfflineWonArbiterEventAndAsrFailure() {
-        // ASR 失败 + 离线命中：cloud_asr warn 事件（error）+ B3 降级路径事件
-        // received(nlu-traditional) + won(nlu-traditional, priority, decision=offline_won)
-        SegmentPipeline p = pipeline(asrFails(), offline("打开空调"));
-        p.handleSegment(PCM, CTX, "utt-10");
-
+    void recordsAsrFailureWithoutInventingNluWinner() {
+        pipeline(asrFails(), offlineMiss()).handleSegment(PCM, CTX, "utt-10");
         TelemetryEvent asrEvent = events.stream()
                 .filter(e -> TelemetryStages.CLOUD_ASR.equals(e.stage()))
                 .findFirst().orElseThrow();
         assertEquals("warn", asrEvent.level());
         assertTrue(asrEvent.payload().containsKey("error"), "ASR 失败事件应带 error");
 
-        TelemetryEvent receivedEvent = events.stream()
-                .filter(e -> TelemetryStages.CLOUD_ARBITER_RECEIVED.equals(e.stage()))
-                .findFirst().orElseThrow();
-        assertEquals("nlu-traditional", receivedEvent.payload().get("route"));
-
-        TelemetryEvent wonEvent = events.stream()
-                .filter(e -> TelemetryStages.CLOUD_ARBITER_WON.equals(e.stage()))
-                .findFirst().orElseThrow();
-        assertEquals("nlu-traditional", wonEvent.payload().get("route"));
-        assertEquals("priority", wonEvent.payload().get("reason"));
-        assertEquals("offline_won", wonEvent.payload().get("decision"));
+        assertTrue(events.stream().noneMatch(e -> "nlu-traditional".equals(e.payload().get("route"))));
     }
 }

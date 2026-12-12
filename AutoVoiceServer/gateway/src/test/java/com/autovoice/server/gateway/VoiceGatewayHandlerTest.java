@@ -20,8 +20,7 @@ import com.autovoice.server.contracts.StreamingAsrSession;
 import com.autovoice.server.contracts.TtsProvider;
 import com.autovoice.server.contracts.testing.TestClock;
 import com.autovoice.server.contracts.telemetry.NoopTelemetryRecorder;
-import com.autovoice.server.offlinecommand.NoopOfflineCommandProvider;
-import com.autovoice.server.offlinecommand.OfflineCommandService;
+import com.autovoice.server.nlu.NluService;
 import com.autovoice.server.navigation.NavigationDialogService;
 import com.autovoice.server.session.SessionRegistry;
 import com.autovoice.server.speechclassic.ClassicOnlineSpeechProvider;
@@ -414,13 +413,14 @@ class VoiceGatewayHandlerTest {
 
     private final SessionRegistry registry = new SessionRegistry();
 
-    private static OfflineCommandService noopOffline() {
-        return new OfflineCommandService(new NoopOfflineCommandProvider());
+    private static NluService noopOffline() {
+        return NluService.NONE;
     }
 
-    private static OfflineCommandService hitOffline(String text) {
-        return new OfflineCommandService((pcm, ctx) ->
-                java.util.concurrent.CompletableFuture.completedFuture(java.util.Optional.of(text)));
+    private static NluService hitOffline(String text) {
+        return input -> java.util.concurrent.CompletableFuture.completedFuture(
+                java.util.Optional.of(new com.autovoice.server.contracts.NluHit(input,
+                    com.autovoice.server.contracts.Intent.of("1.0", "climate", "power_on", java.util.Map.of(), 1.0, "rexuninlu", null))));
     }
 
     // ---------- 接线：hello → ready ----------
@@ -789,8 +789,8 @@ class VoiceGatewayHandlerTest {
 
     @Test
     void offlineHitEmitsOfflineWonActionReply() throws InterruptedException {
-        // 离线识别命中（"打开空调"）→ offline_won：decision 先行，reply=action（intent + speakText）
-        VoiceGatewayHandler h = newHandler(asr("x"), llm("LLM"), ttsOk(), hitOffline("打开空调"));
+        // 离线识别命中（"打开空调"）→ nlu_won：decision 先行，reply=action（intent + speakText）
+        VoiceGatewayHandler h = newHandler(asr("打开空调"), llm("LLM"), ttsOk(), hitOffline("打开空调"));
         StubSession s = open(h);
         String sid = handshake(h, s);
 
@@ -799,7 +799,7 @@ class VoiceGatewayHandlerTest {
         h.handleMessage(s, new TextMessage(audioEnd(sid)));
         awaitSent(s, 3);
         JsonNode decision = parse(s.sent.get(1));
-        assertEquals("offline_won", decision.get("payload").get("reason").asText());
+        assertEquals("nlu_won", decision.get("payload").get("reason").asText());
         assertEquals("nlu-traditional", decision.get("payload").get("route").asText());
 
         JsonNode reply = parse(s.sent.get(2));
@@ -808,7 +808,7 @@ class VoiceGatewayHandlerTest {
         assertEquals("climate", p.get("intent").get("domain").asText());
         assertEquals("power_on", p.get("intent").get("intent").asText());
         assertEquals("好的，空调已打开", p.get("speakText").asText());
-        assertEquals("打开空调", p.get("asrText").asText(), "离线胜出时 asrText = 离线原文");
+        assertEquals("打开空调", p.get("asrText").asText(), "NLU 保留共享 ASR 原文");
     }
 
     @Test
@@ -1459,7 +1459,7 @@ class VoiceGatewayHandlerTest {
         // B5 端到端：离线命中"打开车窗"（非空调 → 按未命中处理）+ LLM 慢 → 仲裁先发 pending 占位帧
         // （带 segmentId，端侧对账用），随后 decision + reply 正常下发——占位不替代最终结果
         VoiceGatewayHandler h = newHandler(asr("x"), slowLlm(300, "已为您打开车窗"), ttsOk(),
-                hitOffline("打开车窗"));
+                NluService.NONE);
         StubSession s = open(h);
         h.handleMessage(s, new TextMessage(hello()));
         String sid = parse(s.sent.get(0)).get("payload").get("sessionId").asText();
@@ -2141,7 +2141,7 @@ class VoiceGatewayHandlerTest {
     }
 
     private VoiceGatewayHandler newHandler(AsrProvider asr, LlmProvider llm, TtsProvider tts,
-                                           OfflineCommandService offline) {
+                                           NluService offline) {
         return new VoiceGatewayHandler(new ClassicOnlineSpeechProvider(asr, llm), tts, offline,
                 registry, SAFETY, ASR_FAIL_WAIT);
     }

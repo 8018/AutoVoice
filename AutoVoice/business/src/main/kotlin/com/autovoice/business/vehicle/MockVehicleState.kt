@@ -15,11 +15,18 @@ class MockVehicleState(
     private val climate = ClimateHandler(acOn, acTemperatureC)
     private val window = WindowHandler(windowsOpen)
 
-    val isAcOn: Boolean get() = climate.isOn
-    val acTemperature: Double get() = climate.temperature
+    val climateState get() = climate.state
+
+    fun controlClimate(actions: String) = climate.apply(actions, "面板")
+
+    val isAcOn: Boolean get() = climate.state.power
+    val acTemperature: Double get() = climate.state.driver
     val isWindowsOpen: Boolean get() = window.isOpen
 
     fun apply(command: BusinessCommand): String? = when (command.operationId) {
+        OperationId.CLIMATE_APPLY -> (command.intent.slots["actions"]?.value as? String)
+            ?.takeIf { command.intent.schemaVersion == "1.0" && command.intent.slots.size == 1 }
+            ?.let { climate.apply(it, "语音") }
         OperationId.CLIMATE_POWER_ON -> climate.power(true)
         OperationId.CLIMATE_POWER_OFF -> climate.power(false)
         OperationId.CLIMATE_SET_TEMPERATURE -> climate.setTarget(command)

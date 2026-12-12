@@ -18,7 +18,7 @@ class DefaultBusinessHandler(
         var onApplied: () -> Unit = {}
         val result = actionGateway.execute(command.turnId) {
             when (command.operationId) {
-                OperationId.CLIMATE_POWER_ON, OperationId.CLIMATE_POWER_OFF,
+                OperationId.CLIMATE_APPLY, OperationId.CLIMATE_POWER_ON, OperationId.CLIMATE_POWER_OFF,
                 OperationId.CLIMATE_SET_TEMPERATURE, OperationId.WINDOW_POWER_ON,
                 OperationId.WINDOW_POWER_OFF -> {
                     navigation?.abortPendingTask()

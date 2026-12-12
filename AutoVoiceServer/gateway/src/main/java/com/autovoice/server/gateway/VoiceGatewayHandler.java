@@ -18,7 +18,7 @@ import com.autovoice.server.contracts.SessionContext;
 import com.autovoice.server.contracts.TtsProvider;
 import com.autovoice.server.contracts.telemetry.NoopTelemetryRecorder;
 import com.autovoice.server.contracts.telemetry.TelemetryRecorder;
-import com.autovoice.server.offlinecommand.OfflineCommandService;
+import com.autovoice.server.nlu.NluService;
 import com.autovoice.server.session.SessionRegistry;
 import com.fasterxml.jackson.core.type.TypeReference;
 import com.fasterxml.jackson.databind.JsonNode;
@@ -87,7 +87,7 @@ public final class VoiceGatewayHandler implements WebSocketHandler, AutoCloseabl
     public static final String DEFAULT_LANGUAGE = "zh-CN";
     static final long DEFAULT_SAFETY_TIMEOUT_MS = 4000;
     static final long DEFAULT_ASR_FAIL_WAIT_MS = 2000;
-    static final long DEFAULT_OFFLINE_GRACE_MS = 1500;
+    static final long DEFAULT_NLU_GRACE_MS = 450;
     static final int DEFAULT_MAX_CONNECTIONS = 32;
     /** 单段最多 60 秒 PCM（16kHz / 16bit / mono），防止连接持续推帧耗尽堆内存。 */
     static final int DEFAULT_MAX_AUDIO_BYTES = 60 * 16_000 * 2;
@@ -109,13 +109,12 @@ public final class VoiceGatewayHandler implements WebSocketHandler, AutoCloseabl
     private final com.autovoice.server.contracts.BusinessDialogue businessDialogue;
     private final GatewayDialogueEndpoint dialogueEndpoint;
     private final GatewayTtsEndpoint ttsEndpoint;
-    private final OfflineCommandService offline;
+    private final NluService nlu;
     private final SessionRegistry registry;
     /** D05a:输出准入后的导航候选提交点(默认 NONE,测试与旧装配不感知)。 */
     private final com.autovoice.server.contracts.NavigationDialog navigationDialog;
     private final long safetyTimeoutMs;
-    private final long asrFailWaitMs;
-    private final long offlineGraceMs;
+    private final long nluGraceMs;
     private final GatewayDownlink downlink;
     private final GatewayRoutePreviewEndpoint routePreviewEndpoint;
 
@@ -164,33 +163,33 @@ public final class VoiceGatewayHandler implements WebSocketHandler, AutoCloseabl
 
     /** 推荐主构造器：通过 {@link GatewayOptions} Builder 注入参数，替代 19 参层叠构造器。 */
     public VoiceGatewayHandler(OnlineSpeechProvider online, TtsProvider tts,
-                               OfflineCommandService offline, SessionRegistry registry,
+                               NluService nlu, SessionRegistry registry,
                                GatewayOptions options) {
-        this(online, tts, offline, registry,
-                options.safetyTimeoutMs(), options.asrFailWaitMs(), options.offlineGraceMs(),
+        this(online, tts, nlu, registry,
+                options.safetyTimeoutMs(), options.asrFailWaitMs(), options.nluGraceMs(),
                 options.authEnabled(), options.authDevices(), options.maxConnections(),
                 options.maxAudioBytes(), options.recorder(), options.navigationDialog(),
                 options.connectionQuota(), options.helloDeadlineMs(), options.drainTimeoutMs(),
                 options.downlinkBudgetBytes(), options.routePreview(), options.businessDialogue());
     }
 
-    /** demo 默认仲裁参数（安全兜底 4s，ASR 失败等离线窗口 2s，离线宽限期 1.5s）；鉴权关、连接上限 32。 */
+    /** demo 默认仲裁参数（安全兜底 4s，NLU 宽限期 450ms）；鉴权关、连接上限 32。 */
     public VoiceGatewayHandler(OnlineSpeechProvider online, TtsProvider tts,
-                               OfflineCommandService offline, SessionRegistry registry) {
-        this(online, tts, offline, registry, DEFAULT_SAFETY_TIMEOUT_MS, DEFAULT_ASR_FAIL_WAIT_MS,
-                DEFAULT_OFFLINE_GRACE_MS);
+                               NluService nlu, SessionRegistry registry) {
+        this(online, tts, nlu, registry, DEFAULT_SAFETY_TIMEOUT_MS, DEFAULT_ASR_FAIL_WAIT_MS,
+                DEFAULT_NLU_GRACE_MS);
     }
 
     public VoiceGatewayHandler(OnlineSpeechProvider online, TtsProvider tts,
-                               OfflineCommandService offline, SessionRegistry registry,
+                               NluService nlu, SessionRegistry registry,
                                long safetyTimeoutMs, long asrFailWaitMs) {
-        this(online, tts, offline, registry, safetyTimeoutMs, asrFailWaitMs, DEFAULT_OFFLINE_GRACE_MS);
+        this(online, tts, nlu, registry, safetyTimeoutMs, asrFailWaitMs, DEFAULT_NLU_GRACE_MS);
     }
 
     public VoiceGatewayHandler(OnlineSpeechProvider online, TtsProvider tts,
-                               OfflineCommandService offline, SessionRegistry registry,
-                               long safetyTimeoutMs, long asrFailWaitMs, long offlineGraceMs) {
-        this(online, tts, offline, registry, safetyTimeoutMs, asrFailWaitMs, offlineGraceMs,
+                               NluService nlu, SessionRegistry registry,
+                               long safetyTimeoutMs, long asrFailWaitMs, long nluGraceMs) {
+        this(online, tts, nlu, registry, safetyTimeoutMs, asrFailWaitMs, nluGraceMs,
                 false, Map.of(), DEFAULT_MAX_CONNECTIONS, DEFAULT_MAX_AUDIO_BYTES,
                 NoopTelemetryRecorder.INSTANCE);
     }
@@ -200,31 +199,31 @@ public final class VoiceGatewayHandler implements WebSocketHandler, AutoCloseabl
      * 注入；recorder 为链路事件记录器（Task 4，AppConfig 注入 TelemetryService/Noop）。
      */
     public VoiceGatewayHandler(OnlineSpeechProvider online, TtsProvider tts,
-                               OfflineCommandService offline, SessionRegistry registry,
-                               long safetyTimeoutMs, long asrFailWaitMs, long offlineGraceMs,
+                               NluService nlu, SessionRegistry registry,
+                               long safetyTimeoutMs, long asrFailWaitMs, long nluGraceMs,
                                boolean authEnabled, Map<String, String> authDevices, int maxConnections,
                                TelemetryRecorder recorder) {
-        this(online, tts, offline, registry, safetyTimeoutMs, asrFailWaitMs, offlineGraceMs,
+        this(online, tts, nlu, registry, safetyTimeoutMs, asrFailWaitMs, nluGraceMs,
                 authEnabled, authDevices, maxConnections, DEFAULT_MAX_AUDIO_BYTES, recorder);
     }
 
     public VoiceGatewayHandler(OnlineSpeechProvider online, TtsProvider tts,
-                               OfflineCommandService offline, SessionRegistry registry,
-                               long safetyTimeoutMs, long asrFailWaitMs, long offlineGraceMs,
+                               NluService nlu, SessionRegistry registry,
+                               long safetyTimeoutMs, long asrFailWaitMs, long nluGraceMs,
                                boolean authEnabled, Map<String, String> authDevices, int maxConnections,
                                int maxAudioBytes, TelemetryRecorder recorder) {
-        this(online, tts, offline, registry, safetyTimeoutMs, asrFailWaitMs, offlineGraceMs,
+        this(online, tts, nlu, registry, safetyTimeoutMs, asrFailWaitMs, nluGraceMs,
                 authEnabled, authDevices, maxConnections, maxAudioBytes, recorder,
                 com.autovoice.server.contracts.NavigationDialog.NONE);
     }
 
     public VoiceGatewayHandler(OnlineSpeechProvider online, TtsProvider tts,
-                               OfflineCommandService offline, SessionRegistry registry,
-                               long safetyTimeoutMs, long asrFailWaitMs, long offlineGraceMs,
+                               NluService nlu, SessionRegistry registry,
+                               long safetyTimeoutMs, long asrFailWaitMs, long nluGraceMs,
                                boolean authEnabled, Map<String, String> authDevices, int maxConnections,
                                int maxAudioBytes, TelemetryRecorder recorder,
                                com.autovoice.server.contracts.NavigationDialog navigationDialog) {
-        this(online, tts, offline, registry, safetyTimeoutMs, asrFailWaitMs, offlineGraceMs,
+        this(online, tts, nlu, registry, safetyTimeoutMs, asrFailWaitMs, nluGraceMs,
                 authEnabled, authDevices, maxConnections, maxAudioBytes, recorder,
                 navigationDialog,
                 new com.autovoice.server.contracts.ConnectionQuota(DEFAULT_PER_DEVICE_CONNECTIONS),
@@ -232,82 +231,82 @@ public final class VoiceGatewayHandler implements WebSocketHandler, AutoCloseabl
     }
 
     public VoiceGatewayHandler(OnlineSpeechProvider online, TtsProvider tts,
-                               OfflineCommandService offline, SessionRegistry registry,
-                               long safetyTimeoutMs, long asrFailWaitMs, long offlineGraceMs,
+                               NluService nlu, SessionRegistry registry,
+                               long safetyTimeoutMs, long asrFailWaitMs, long nluGraceMs,
                                boolean authEnabled, Map<String, String> authDevices, int maxConnections,
                                int maxAudioBytes, TelemetryRecorder recorder,
                                com.autovoice.server.contracts.NavigationDialog navigationDialog,
                                com.autovoice.server.contracts.ConnectionQuota connectionQuota,
                                long helloDeadlineMs, long drainTimeoutMs) {
-        this(online, tts, offline, registry, safetyTimeoutMs, asrFailWaitMs, offlineGraceMs,
+        this(online, tts, nlu, registry, safetyTimeoutMs, asrFailWaitMs, nluGraceMs,
                 authEnabled, authDevices, maxConnections, maxAudioBytes, recorder,
                 navigationDialog, connectionQuota, helloDeadlineMs, drainTimeoutMs,
                 DEFAULT_DOWNLINK_BUDGET_BYTES);
     }
 
     public VoiceGatewayHandler(OnlineSpeechProvider online, TtsProvider tts,
-                               OfflineCommandService offline, SessionRegistry registry,
-                               long safetyTimeoutMs, long asrFailWaitMs, long offlineGraceMs,
+                               NluService nlu, SessionRegistry registry,
+                               long safetyTimeoutMs, long asrFailWaitMs, long nluGraceMs,
                                boolean authEnabled, Map<String, String> authDevices, int maxConnections,
                                int maxAudioBytes, TelemetryRecorder recorder,
                                com.autovoice.server.contracts.NavigationDialog navigationDialog,
                                com.autovoice.server.contracts.ConnectionQuota connectionQuota,
                                long helloDeadlineMs, long drainTimeoutMs,
                                long downlinkBudgetBytes) {
-        this(online, tts, offline, registry, safetyTimeoutMs, asrFailWaitMs, offlineGraceMs,
+        this(online, tts, nlu, registry, safetyTimeoutMs, asrFailWaitMs, nluGraceMs,
                 authEnabled, authDevices, maxConnections, maxAudioBytes, recorder,
                 navigationDialog, connectionQuota, helloDeadlineMs, drainTimeoutMs,
                 downlinkBudgetBytes, NavigationRoutePreview.NONE);
     }
 
     public VoiceGatewayHandler(OnlineSpeechProvider online, TtsProvider tts,
-                               OfflineCommandService offline, SessionRegistry registry,
-                               long safetyTimeoutMs, long asrFailWaitMs, long offlineGraceMs,
+                               NluService nlu, SessionRegistry registry,
+                               long safetyTimeoutMs, long asrFailWaitMs, long nluGraceMs,
                                boolean authEnabled, Map<String, String> authDevices, int maxConnections,
                                int maxAudioBytes, TelemetryRecorder recorder,
                                com.autovoice.server.contracts.NavigationDialog navigationDialog,
                                com.autovoice.server.contracts.ConnectionQuota connectionQuota,
                                long helloDeadlineMs, long drainTimeoutMs,
                                NavigationRoutePreview routePreview) {
-        this(online, tts, offline, registry, safetyTimeoutMs, asrFailWaitMs, offlineGraceMs,
+        this(online, tts, nlu, registry, safetyTimeoutMs, asrFailWaitMs, nluGraceMs,
                 authEnabled, authDevices, maxConnections, maxAudioBytes, recorder,
                 navigationDialog, connectionQuota, helloDeadlineMs, drainTimeoutMs,
                 DEFAULT_DOWNLINK_BUDGET_BYTES, routePreview);
     }
 
     private VoiceGatewayHandler(OnlineSpeechProvider online, TtsProvider tts,
-                               OfflineCommandService offline, SessionRegistry registry,
-                               long safetyTimeoutMs, long asrFailWaitMs, long offlineGraceMs,
+                               NluService nlu, SessionRegistry registry,
+                               long safetyTimeoutMs, long asrFailWaitMs, long nluGraceMs,
                                boolean authEnabled, Map<String, String> authDevices, int maxConnections,
                                int maxAudioBytes, TelemetryRecorder recorder,
                                com.autovoice.server.contracts.NavigationDialog navigationDialog,
                                com.autovoice.server.contracts.ConnectionQuota connectionQuota,
                                long helloDeadlineMs, long drainTimeoutMs,
                                long downlinkBudgetBytes, NavigationRoutePreview routePreview) {
-        this(online, tts, offline, registry, safetyTimeoutMs, asrFailWaitMs, offlineGraceMs,
+        this(online, tts, nlu, registry, safetyTimeoutMs, asrFailWaitMs, nluGraceMs,
                 authEnabled, authDevices, maxConnections, maxAudioBytes, recorder, navigationDialog,
                 connectionQuota, helloDeadlineMs, drainTimeoutMs, downlinkBudgetBytes, routePreview,
                 com.autovoice.server.contracts.BusinessDialogue.NONE);
     }
 
     public VoiceGatewayHandler(OnlineSpeechProvider online, TtsProvider tts,
-                               OfflineCommandService offline, SessionRegistry registry,
-                               long safetyTimeoutMs, long asrFailWaitMs, long offlineGraceMs,
+                               NluService nlu, SessionRegistry registry,
+                               long safetyTimeoutMs, long asrFailWaitMs, long nluGraceMs,
                                boolean authEnabled, Map<String, String> authDevices, int maxConnections,
                                int maxAudioBytes, TelemetryRecorder recorder,
                                com.autovoice.server.contracts.NavigationDialog navigationDialog,
                                com.autovoice.server.contracts.ConnectionQuota connectionQuota,
                                long helloDeadlineMs, long drainTimeoutMs, NavigationRoutePreview routePreview,
                                com.autovoice.server.contracts.BusinessDialogue businessDialogue) {
-        this(online, tts, offline, registry, safetyTimeoutMs, asrFailWaitMs, offlineGraceMs,
+        this(online, tts, nlu, registry, safetyTimeoutMs, asrFailWaitMs, nluGraceMs,
                 authEnabled, authDevices, maxConnections, maxAudioBytes, recorder, navigationDialog,
                 connectionQuota, helloDeadlineMs, drainTimeoutMs, DEFAULT_DOWNLINK_BUDGET_BYTES,
                 routePreview, businessDialogue);
     }
 
     private VoiceGatewayHandler(OnlineSpeechProvider online, TtsProvider tts,
-                               OfflineCommandService offline, SessionRegistry registry,
-                               long safetyTimeoutMs, long asrFailWaitMs, long offlineGraceMs,
+                               NluService nlu, SessionRegistry registry,
+                               long safetyTimeoutMs, long asrFailWaitMs, long nluGraceMs,
                                boolean authEnabled, Map<String, String> authDevices, int maxConnections,
                                int maxAudioBytes, TelemetryRecorder recorder,
                                com.autovoice.server.contracts.NavigationDialog navigationDialog,
@@ -336,11 +335,10 @@ public final class VoiceGatewayHandler implements WebSocketHandler, AutoCloseabl
         this.textEndpoint = new GatewayTextEndpoint(online instanceof OnlineTextProvider provider ? provider : null);
         this.ttsEndpoint = new GatewayTtsEndpoint(tts, downlink);
         this.routePreviewEndpoint = new GatewayRoutePreviewEndpoint(routePreview, downlink);
-        this.offline = offline;
+        this.nlu = nlu;
         this.registry = registry;
         this.safetyTimeoutMs = safetyTimeoutMs;
-        this.asrFailWaitMs = asrFailWaitMs;
-        this.offlineGraceMs = offlineGraceMs;
+        this.nluGraceMs = nluGraceMs;
         this.authEnabled = authEnabled;
         this.authDevices = authDevices;
         this.maxConnections = maxConnections;
@@ -1169,7 +1167,7 @@ public final class VoiceGatewayHandler implements WebSocketHandler, AutoCloseabl
                 if (ownedWork.textRequest() != null) {
                     result = textEndpoint.process(ownedWork.textRequest(), ctx,
                             ownedWork.outputPermit().revoked(),
-                            streamSink(session, st, ctx, segmentId, utteranceId, ownedWork.outputPermit()));
+                            streamSink(session, st, ctx, segmentId, utteranceId, ownedWork.outputPermit()), nlu, st.arbiter);
                 } else {
                     CompletableFuture<OnlineSpeechResult> onlineCandidate = null;
                     if (inputStream != null) {
@@ -1190,7 +1188,7 @@ public final class VoiceGatewayHandler implements WebSocketHandler, AutoCloseabl
                             streamSink(session, st, ctx, segmentId, utteranceId, ownedWork.outputPermit()),
                             asrSink(session, st, ctx, utteranceId, segmentId,
                                     ownedWork.outputPermit(), ownedWork.asrTrace()),
-                            onlineCandidate, ownedWork.outputPermit().revoked());
+                            onlineCandidate, ownedWork.outputPermit().revoked(), ownedWork.asrTrace().transcript);
                 }
             } catch (RuntimeException e) {
                 if (ownedWork.textRequest() != null) {
@@ -1284,7 +1282,7 @@ public final class VoiceGatewayHandler implements WebSocketHandler, AutoCloseabl
 
     private void schedulePermitCleanup(ConnectionState st, TurnOutputPermit permit) {
         if (permit == null || permit.utteranceId() == null) return;
-        long delayMs = Math.max(120_000, safetyTimeoutMs + offlineGraceMs + 1000);
+        long delayMs = Math.max(120_000, safetyTimeoutMs + nluGraceMs + 1000);
         scheduler.schedule(() -> {
             if (st.outputPermits.remove(permit.utteranceId(), permit)) {
                 st.turnOrder.remove(permit.utteranceId());
@@ -1488,7 +1486,7 @@ public final class VoiceGatewayHandler implements WebSocketHandler, AutoCloseabl
             // B5：PENDING 事件 → 额外下发 pending 占位消息（segmentId 用事件携带的快照，
             // 不可读本类可变字段——回调可能已被下一轮 audio_start 覆盖）。
             // 构造器内初始化：lambda 引用 final session，字段初始化器阶段它尚未赋值。
-            arbiter = new RaceArbiter(safetyTimeoutMs, offlineGraceMs, scheduler, sink,
+            arbiter = new RaceArbiter(safetyTimeoutMs, nluGraceMs, scheduler, sink,
                     (uid, event) -> {
                         SegmentPipeline.recordArbiterEvent(recorder, uid, event);
                         TurnOutputPermit permit = outputPermits.get(uid);
@@ -1497,7 +1495,7 @@ public final class VoiceGatewayHandler implements WebSocketHandler, AutoCloseabl
                             downlink.sendPending(session, event.segmentId());
                         }
                     });
-            pipeline = new SegmentPipeline(online, arbiter, offline, asrFailWaitMs, sink, recorder);
+            pipeline = new SegmentPipeline(online, arbiter, nlu, sink, recorder);
         }
 
         /** 本连接串行工作线程（M2 / JDK 21 虚拟线程）：audio_end 后的段处理按连接 FIFO 串行执行，不占 OS 线程与 WS 消息线程。 */

@@ -1,0 +1,20 @@
+[Unit]
+Description=AutoVoice dev RexUniNLU CPU
+After=network.target
+
+[Service]
+WorkingDirectory=/opt/autovoice-dev/nlu/current
+ExecStart=/opt/autovoice-dev/nlu/venv/bin/python -B serve.py
+DynamicUser=yes
+NoNewPrivileges=yes
+ProtectSystem=strict
+ProtectHome=yes
+PrivateTmp=yes
+Environment=OPENBLAS_NUM_THREADS=1 OMP_NUM_THREADS=1 TOKENIZERS_PARALLELISM=false
+MemoryMax=500M
+CPUQuota=100%
+Restart=on-failure
+RestartSec=5
+
+[Install]
+WantedBy=multi-user.target

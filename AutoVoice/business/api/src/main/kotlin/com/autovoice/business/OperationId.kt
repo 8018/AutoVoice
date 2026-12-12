@@ -4,6 +4,7 @@ import com.autovoice.voicecore.Intent
 
 /** Stable business identifiers. The wire ID is independent of enum ordering and turn identity. */
 enum class OperationId(val id: String) {
+    CLIMATE_APPLY("climate.apply"),
     CLIMATE_POWER_ON("climate.power_on"),
     CLIMATE_POWER_OFF("climate.power_off"),
     CLIMATE_SET_TEMPERATURE("climate.set_temperature"),

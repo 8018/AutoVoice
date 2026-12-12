@@ -1,0 +1,278 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://autovoice/shared/climate-actions.schema.json",
+  "title": "climate.apply v1.0 — decoded slots.actions.value",
+  "type": "array",
+  "minItems": 1,
+  "maxItems": 8,
+  "items": {
+    "oneOf": [
+      {
+        "type": "object",
+        "additionalProperties": false,
+        "required": [
+          "op",
+          "value"
+        ],
+        "properties": {
+          "op": {
+            "const": "power"
+          },
+          "value": {
+            "enum": [
+              "on",
+              "off"
+            ]
+          }
+        }
+      },
+      {
+        "type": "object",
+        "additionalProperties": false,
+        "required": [
+          "op",
+          "value"
+        ],
+        "properties": {
+          "op": {
+            "const": "temperature"
+          },
+          "value": {
+            "type": "integer",
+            "minimum": 16,
+            "maximum": 32
+          },
+          "zone": {
+            "enum": [
+              "driver",
+              "passenger",
+              "both"
+            ]
+          }
+        }
+      },
+      {
+        "type": "object",
+        "additionalProperties": false,
+        "required": [
+          "op",
+          "value"
+        ],
+        "properties": {
+          "op": {
+            "const": "adjust_temperature"
+          },
+          "value": {
+            "type": "integer",
+            "minimum": -16,
+            "maximum": 16,
+            "not": {
+              "const": 0
+            }
+          },
+          "zone": {
+            "enum": [
+              "driver",
+              "passenger",
+              "both"
+            ]
+          }
+        }
+      },
+      {
+        "type": "object",
+        "additionalProperties": false,
+        "required": [
+          "op",
+          "value"
+        ],
+        "properties": {
+          "op": {
+            "const": "fan"
+          },
+          "value": {
+            "type": "integer",
+            "minimum": 1,
+            "maximum": 7
+          }
+        }
+      },
+      {
+        "type": "object",
+        "additionalProperties": false,
+        "required": [
+          "op",
+          "value"
+        ],
+        "properties": {
+          "op": {
+            "const": "adjust_fan"
+          },
+          "value": {
+            "type": "integer",
+            "minimum": -6,
+            "maximum": 6,
+            "not": {
+              "const": 0
+            }
+          }
+        }
+      },
+      {
+        "type": "object",
+        "additionalProperties": false,
+        "required": [
+          "op",
+          "value"
+        ],
+        "properties": {
+          "op": {
+            "const": "mode"
+          },
+          "value": {
+            "enum": [
+              "auto",
+              "cool",
+              "heat",
+              "vent"
+            ]
+          }
+        }
+      },
+      {
+        "type": "object",
+        "additionalProperties": false,
+        "required": [
+          "op",
+          "value"
+        ],
+        "properties": {
+          "op": {
+            "const": "circulation"
+          },
+          "value": {
+            "enum": [
+              "inside",
+              "outside"
+            ]
+          }
+        }
+      },
+      {
+        "type": "object",
+        "additionalProperties": false,
+        "required": [
+          "op",
+          "value"
+        ],
+        "properties": {
+          "op": {
+            "const": "airflow"
+          },
+          "value": {
+            "enum": [
+              "face",
+              "feet",
+              "glass",
+              "face_feet",
+              "feet_glass",
+              "face_glass",
+              "face_feet_glass"
+            ]
+          }
+        }
+      },
+      {
+        "type": "object",
+        "additionalProperties": false,
+        "required": [
+          "op",
+          "value"
+        ],
+        "properties": {
+          "op": {
+            "const": "front_defrost"
+          },
+          "value": {
+            "enum": [
+              "on",
+              "off"
+            ]
+          }
+        }
+      },
+      {
+        "type": "object",
+        "additionalProperties": false,
+        "required": [
+          "op",
+          "value"
+        ],
+        "properties": {
+          "op": {
+            "const": "rear_defrost"
+          },
+          "value": {
+            "enum": [
+              "on",
+              "off"
+            ]
+          }
+        }
+      },
+      {
+        "type": "object",
+        "additionalProperties": false,
+        "required": [
+          "op",
+          "value"
+        ],
+        "properties": {
+          "op": {
+            "const": "sync"
+          },
+          "value": {
+            "enum": [
+              "on",
+              "off"
+            ]
+          }
+        }
+      },
+      {
+        "type": "object",
+        "additionalProperties": false,
+        "required": [
+          "op",
+          "value"
+        ],
+        "properties": {
+          "op": {
+            "const": "query"
+          },
+          "value": {
+            "enum": [
+              "status",
+              "temperature",
+              "fan",
+              "mode",
+              "circulation",
+              "airflow",
+              "front_defrost",
+              "rear_defrost",
+              "sync",
+              "power"
+            ]
+          },
+          "zone": {
+            "enum": [
+              "driver",
+              "passenger",
+              "both"
+            ]
+          }
+        }
+      }
+    ]
+  }
+}

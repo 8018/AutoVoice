@@ -60,6 +60,7 @@ data class VehicleUiState(
     val acOn: Boolean = false,
     val acTemperature: Double = 24.0,
     val windowsOpen: Boolean = false,
+    val climate: com.autovoice.business.climate.ClimateState = com.autovoice.business.climate.ClimateState(),
 ) {
     companion object {
         fun from(state: MockVehicleState): VehicleUiState =
@@ -67,6 +68,7 @@ data class VehicleUiState(
                 acOn = state.isAcOn,
                 acTemperature = state.acTemperature,
                 windowsOpen = state.isWindowsOpen,
+                climate = state.climateState,
             )
     }
 }
@@ -155,6 +157,11 @@ class MainViewModel internal constructor(
     @Volatile private var generation = 0L
     private var cleared = false
     val vehicleState = MockVehicleState()
+
+    fun controlClimate(actions: String) {
+        vehicleState.controlClimate(actions) ?: return
+        _uiState.update { it.copy(vehicle = VehicleUiState.from(vehicleState)) }
+    }
 
     private var dismissGuide: (String) -> Unit = {}
     private val _uiState = MutableStateFlow(UiState(assemblyReady = false))
