@@ -4,7 +4,11 @@ on:
   workflow_dispatch:
     inputs:
       deploy_nlu:
-        description: Build and install RexUniNLU CPU service (requires Python 3.13 on ECS)
+        description: Build and install RexUniNLU CPU service with portable Python
+        type: boolean
+        default: false
+      nlu_only:
+        description: Update only the dev NLU service, leaving Java services running
         type: boolean
         default: false
       voice_backend:
@@ -45,7 +49,7 @@ jobs:
       DEPLOY_HOST: ${{ vars.DEV_SSH_HOST }}
       DEPLOY_USER: ${{ vars.DEV_SSH_USER || 'root' }}
       DEPLOY_PORT: ${{ vars.DEV_SSH_PORT || '22' }}
-      DEPLOY_NLU: ${{ inputs.deploy_nlu || vars.DEPLOY_REX_NLU == 'true' }}
+      DEPLOY_NLU: ${{ inputs.nlu_only || inputs.deploy_nlu || vars.DEPLOY_REX_NLU == 'true' }}
       VOICE_BACKEND: ${{ github.event_name == 'workflow_dispatch' && inputs.voice_backend || vars.VOICE_BACKEND || 'omni' }}
 
     steps:
@@ -148,25 +152,29 @@ jobs:
           source AutoVoiceServer/deploy/ssh-retry.sh
 
           source AutoVoiceServer/deploy/upload-release-chunks.sh
-          upload_release_chunks "$TARGET" "$STAGING_DIR" \
-            AutoVoiceServer/app/build/libs/app.jar \
-            AutoVoiceServer/tts-server/build/libs/tts-server.jar \
-            AutoVoiceServer/skill-manager/build/libs/skill-manager.jar
-          retry_ssh_operation 2 30 "Upload dev deployment scripts" \
-            scp "${SCP_ARGS[@]}" \
-              AutoVoiceServer/deploy/deploy-release.sh \
-              AutoVoiceServer/deploy/install-resource-guards.sh \
-              "$TARGET:$STAGING_DIR/"
+          if [[ "${{ inputs.nlu_only }}" != true ]]; then
+            upload_release_chunks "$TARGET" "$STAGING_DIR" \
+              AutoVoiceServer/app/build/libs/app.jar \
+              AutoVoiceServer/tts-server/build/libs/tts-server.jar \
+              AutoVoiceServer/skill-manager/build/libs/skill-manager.jar
+            retry_ssh_operation 2 30 "Upload dev deployment scripts" \
+              scp "${SCP_ARGS[@]}" \
+                AutoVoiceServer/deploy/deploy-release.sh \
+                AutoVoiceServer/deploy/install-resource-guards.sh \
+                "$TARGET:$STAGING_DIR/"
+          fi
 
           if [[ "$DEPLOY_NLU" == true ]]; then
             upload_release_chunks "$TARGET" "$STAGING_DIR" \
-              AutoVoiceServer/nlu-server/rex-runtime.tar.gz \
               AutoVoiceServer/nlu-server/autovoice-dev-nlu.service \
               AutoVoiceServer/nlu-server/install-dev.sh
+            source AutoVoiceServer/nlu-server/upload-runtime.sh
+            upload_runtime AutoVoiceServer/nlu-server/rex-runtime.tar.gz
             ssh "${SSH_ARGS[@]}" "$TARGET" "bash '$STAGING_DIR/install-dev.sh'"
           fi
 
       - name: Activate release
+        if: ${{ !inputs.nlu_only }}
         shell: bash
         run: |
           SSH_ARGS=(
@@ -190,7 +198,7 @@ jobs:
               "VOICE_BACKEND='$VOICE_BACKEND' bash '$STAGING_DIR/deploy-release.sh' 'dev' '$DEPLOY_SHA' '$STAGING_DIR'"
 
       - name: Deployment summary
-        if: success()
+        if: success() && !inputs.nlu_only
         run: |
           {
             echo "## Dev stack deployed"

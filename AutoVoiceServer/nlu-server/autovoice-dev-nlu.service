@@ -4,7 +4,7 @@ After=network.target
 
 [Service]
 WorkingDirectory=/opt/autovoice-dev/nlu/current
-ExecStart=/opt/autovoice-dev/nlu/venv/bin/python -B serve.py
+ExecStart=/opt/autovoice-dev/nlu/current/python/bin/python3.13 -B serve.py
 DynamicUser=yes
 NoNewPrivileges=yes
 ProtectSystem=strict

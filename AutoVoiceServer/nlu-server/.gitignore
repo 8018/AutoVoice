@@ -6,3 +6,5 @@ __pycache__/
 *.ort
 snapshot/
 *.tar.gz
+bundle/
+managed/

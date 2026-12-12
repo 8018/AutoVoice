@@ -22,6 +22,15 @@ jobs:
         working-directory: shared
     steps:
       - uses: actions/checkout@v4
+        with:
+          fetch-depth: 2
+      - name: Detect NLU changes
+        id: nlu
+        if: github.event_name == 'pull_request'
+        run: |
+          if ! git diff --quiet HEAD^ HEAD -- ../AutoVoiceServer/nlu-server; then
+            echo "changed=true" >> "$GITHUB_OUTPUT"
+          fi
       - uses: actions/setup-node@v4
         with:
           node-version: 22
@@ -35,6 +44,16 @@ jobs:
           python3 -m unittest -v
           bash -n build.sh
           bash -n install-dev.sh
+          bash -n upload-runtime.sh
+      - name: Verify model export and portable CPU runtime on NLU changes
+        if: steps.nlu.outputs.changed == 'true'
+        uses: actions/setup-python@v5
+        with:
+          python-version: '3.13'
+      - name: Exercise dev NLU packaging
+        if: steps.nlu.outputs.changed == 'true'
+        working-directory: AutoVoiceServer/nlu-server
+        run: bash build.sh
       - name: Navigation regression cases
         working-directory: .
         run: |

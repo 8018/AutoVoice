@@ -98,6 +98,12 @@ def parse(text):
 
 
 def infer(model, text):
+    # IAT sometimes includes the wake phrase and transcribes 飞飞 as 菲菲.
+    # Strip only a leading wake phrase, never words inside a negated command.
+    text = re.sub(r"^\s*你好(?:飞飞|菲菲)[\s，,。！？!?、]*", "", text)
+    text = text.strip().rstrip("。！？!?").rstrip()
+    if not text:
+        return {}
     scores = model.scores(text)
     confidence = max(scores[:-2])
     if confidence < 0.45 or confidence <= max(scores[-2:]):
