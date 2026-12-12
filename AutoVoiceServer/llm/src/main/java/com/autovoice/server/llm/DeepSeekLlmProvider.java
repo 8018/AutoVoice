@@ -97,7 +97,7 @@ public final class DeepSeekLlmProvider implements LlmProvider, AutoCloseable {
 
     /** 系统提示词：车控指令 → car_control 工具，其余口语回答。 */
     static final String DEFAULT_SYSTEM_PROMPT =
-            "你是车载语音助手。车控必须调用 car_control；导航遵守本轮提供的工具与候选确认规则。"
+            "你是车载语音助手。仅车窗调用 car_control，空调由独立服务处理，不得声称已经执行空调操作；导航遵守本轮提供的工具与候选确认规则。"
                     + "其他回答简短自然，不超过两句。";
 
     /** Platform prompt may change, but the local lifecycle control contract is non-configurable. */
@@ -604,6 +604,7 @@ public final class DeepSeekLlmProvider implements LlmProvider, AutoCloseable {
         if (temperature.isNumber()) {
             slots.put(SLOT_TEMPERATURE, SlotValue.number(temperature.asDouble()));
         }
+        if ("climate".equals(domain)) return Reply.ofText("请再说一次需要的空调设置");
         Intent intent = Intent.of("1.0", domain, action, slots, 1.0, INTENT_SOURCE, arguments);
         return Reply.ofAction(intent, SpeakTexts.speak(intent));
     }

@@ -52,6 +52,7 @@ fun VoiceScreen(
     onSelectDoa: (Int) -> Unit = {},
     onWeakNetworkChange: (Boolean) -> Unit,
     onSubmitText: (String) -> Boolean,
+    onClimate: (String) -> Unit = {},
     onDismissNavigationCandidates: (NavigationSnapshot) -> Unit,
     onSelectNavigationCandidate: (NavigationSnapshot, com.autovoice.voicebusiness.navigation.NavigationExecutor.NavigationCandidate) -> Unit,
     onDismissTravelGuide: (String) -> Unit,
@@ -94,6 +95,7 @@ fun VoiceScreen(
                 color = MaterialTheme.colorScheme.onSurfaceVariant,
             )
             VehiclePanel(state.vehicle, Modifier.fillMaxWidth())
+            ClimatePanel(state.vehicle.climate, onClimate)
             Text("模拟音区", style = MaterialTheme.typography.labelMedium, color = MaterialTheme.colorScheme.onSurfaceVariant)
             Row(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
                 listOf("主驾", "副驾", "左后", "右后").forEachIndexed { index, label ->

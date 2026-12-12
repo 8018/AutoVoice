@@ -1,0 +1,8 @@
+*.onnx*
+tokenizer.json
+__pycache__/
+*.log
+
+*.ort
+snapshot/
+*.tar.gz

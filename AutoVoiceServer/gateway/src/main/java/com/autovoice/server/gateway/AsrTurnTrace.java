@@ -13,6 +13,7 @@ import java.util.concurrent.atomic.AtomicBoolean;
 /** Request-scoped ASR lifecycle observations shared by streaming and batch fallback paths. */
 final class AsrTurnTrace {
 
+    final java.util.concurrent.CompletableFuture<String> transcript = new java.util.concurrent.CompletableFuture<>();
     private final TelemetryRecorder recorder;
     private final String utteranceId;
     private final String backend;
@@ -44,6 +45,7 @@ final class AsrTurnTrace {
 
     void onResult(String text, boolean isFinal) {
         if (text == null || text.isBlank()) return;
+        if (isFinal) transcript.complete(text);
         if (firstRecorded.compareAndSet(false, true)) {
             Map<String, Object> payload = base("first_result");
             payload.put("text", text);

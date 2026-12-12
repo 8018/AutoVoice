@@ -1,15 +1,11 @@
 package com.autovoice.server.app;
 
 import com.autovoice.server.contracts.NavigationDialog;
-import com.autovoice.server.contracts.OfflineCommandProvider;
 import com.autovoice.server.contracts.OnlineSpeechProvider;
 import com.autovoice.server.contracts.TtsProvider;
 import com.autovoice.server.contracts.telemetry.TelemetryRecorder;
 import com.autovoice.server.gateway.VoiceGatewayHandler;
-import com.autovoice.server.offlinecommand.NativeOfflineCommandProvider;
-import com.autovoice.server.offlinecommand.NoopOfflineCommandProvider;
-import com.autovoice.server.offlinecommand.OfflineCommandService;
-import com.autovoice.server.offlinecommand.OfflineEnginePool;
+import com.autovoice.server.nlu.NluService;
 import com.autovoice.server.session.SessionRegistry;
 import com.autovoice.server.skillmcp.McpSkillRegistry;
 import com.autovoice.server.skillmcp.DeepSeekPlaceSearch;
@@ -36,7 +32,7 @@ import org.springframework.web.socket.server.standard.ServletServerContainerFact
 
 /**
  * 云端公共装配：构建参数 {@code -PvoiceBackend=classic|omni} 选择在线语音后端，
- * 本类装配两种后端共用的 offline、TTS、Skill/MCP、Gateway 与遥测组件并注入
+ * 本类装配两种后端共用的 nlu、TTS、Skill/MCP、Gateway 与遥测组件并注入
  * {@link VoiceGatewayHandler}（每连接 pipeline + RaceArbiter 由 handler 内部构建）。
  *
  * <p>Classic 变体读取 {@code autovoice.providers.llm/asr}；Omni 变体是混合后端：默认
@@ -51,7 +47,7 @@ public class AppConfig {
     /** {@code autovoice.*} 配置（constructor binding）。 */
     @ConfigurationProperties(prefix = "autovoice")
     public record AutovoiceProperties(Arbitration arbitration, Providers providers, Secrets secrets,
-                                      Offline offline, Tts tts, Gateway gateway,
+                                      Nlu nlu, Tts tts, Gateway gateway,
                                       SkillManager skillManager) {
 
         /** 配置缺省时（yml 未配 autovoice.gateway.*）：鉴权关、设备表空、连接上限 32；
@@ -62,7 +58,7 @@ public class AppConfig {
             skillManager = skillManager == null ? new SkillManager("", "", 600_000) : skillManager;
         }
 
-        public record Arbitration(long safetyTimeoutMs, long offlineGraceMs) {
+        public record Arbitration(long safetyTimeoutMs, long nluGraceMs) {
         }
 
         public record Providers(String llm, String asr, String tts) {
@@ -75,25 +71,7 @@ public class AppConfig {
                               String dashscopeWorkspaceId) {
         }
 
-        /**
-         * 离线命令词链路（S1 起加入）：默认关闭（Mac 本地跑老链路）；阿里云
-         * 部署时 {@code AUTOVOICE_OFFLINE_ENABLED=true}。sdk 路径非 secret，随
-         * application-demo-full.yml 固定于 /opt/autovoice/iflytek-offline/。
-         *
-         * <p>M3 多设备加固：{@code poolSize} 为离线引擎池大小（默认 2，clamp ≥1）——
-         * 每个 worker 一个独立 NativeOfflineCommandProvider（各自 JNI 桥实例与串行队列），
-         * 会话级 sticky 分配、引擎间并行，池满快速失败降级 ASR/LLM（见 OfflineEnginePool）。</p>
-         */
-        public record Offline(boolean enabled, long asrFailWaitMs, int poolSize, Sdk sdk) {
-
-            public Offline {
-                poolSize = poolSize < 1 ? 2 : poolSize;
-            }
-
-            public record Sdk(String libPath, String resourceDir, String workDir,
-                              String fsaPath, String licenseFile) {
-            }
-        }
+        public record Nlu(String endpoint, long timeoutMs) {}
 
         /**
          * TTS 播报链路（M4 独立服务）：remoteUrl 指向 tts-server 的 /tts 端点，网关纯转发
@@ -270,47 +248,15 @@ public class AppConfig {
         return new RemoteTtsProvider(client, props.tts().remoteUrl());
     }
 
-    /** 仅 Linux x86-64 上可用原生离线识别（JNI 桥 .so）；其余平台一律 Noop。 */
-    private static boolean isLinuxX86_64() {
-        String os = System.getProperty("os.name", "").toLowerCase();
-        String arch = System.getProperty("os.arch", "").toLowerCase();
-        return os.contains("linux") && (arch.equals("amd64") || arch.equals("x86_64"));
-    }
-
-    /**
-     * 离线命令链（可开关，默认关）：{@code offline.enabled=true} 且 Linux x86-64 →
-     * Native SDK 引擎池（M3：{@code poolSize} 个 worker 各一个 NativeOfflineCommandProvider
-     * 实例——JNI 桥能力级 init 进程内一次、识别互斥兜底，见 autovoice_offline_esr.cpp；
-     * 会话级 sticky 路由 + 池满快速失败，见 OfflineEnginePool）；否则 Noop（与改造前行为
-     * 一致）。构造异常降级为 Noop，绝不崩服务。凭据复用 XFYUN_APPID/API_KEY/API_SECRET
-     * 环境变量，值不打印。
-     */
     @Bean
-    public OfflineCommandService offlineCommandService(AutovoiceProperties props,
-                                                       TelemetryRecorder recorder) {
-        if (!props.offline().enabled() || !isLinuxX86_64()) {
-            return new OfflineCommandService(new NoopOfflineCommandProvider());
-        }
-        AutovoiceProperties.Offline.Sdk sdk = props.offline().sdk();
-        int poolSize = props.offline().poolSize();
-        try {
-            List<OfflineCommandProvider> workers = new ArrayList<>(poolSize);
-            for (int i = 0; i < poolSize; i++) {
-                workers.add(new NativeOfflineCommandProvider(
-                        sdk.libPath(), sdk.resourceDir(), sdk.workDir(), sdk.fsaPath(), sdk.licenseFile(),
-                        props.secrets().xfyunAppid(), props.secrets().xfyunApiKey(),
-                        props.secrets().xfyunApiSecret()));
-            }
-            // recorder 注入位置随 bean 创建路径走：构造降级（catch）时 Noop provider 无插桩需求
-            return new OfflineCommandService(new OfflineEnginePool(workers, recorder));
-        } catch (Throwable t) {
-            LOG.error("offline command init failed, degraded to Noop: {}", String.valueOf(t.getMessage()));
-            return new OfflineCommandService(new NoopOfflineCommandProvider());
-        }
+    public NluService nluService(AutovoiceProperties props) {
+        var cfg = props.nlu();
+        if (cfg == null || cfg.endpoint() == null || cfg.endpoint().isBlank()) return NluService.NONE;
+        return NluService.rex(java.net.URI.create(cfg.endpoint()), cfg.timeoutMs());
     }
 
     /**
-     * 网关 WS 处理器：仲裁参数（safety / offline 宽限期）、ASR 失败等离线窗口与接入策略
+     * 网关 WS 处理器：仲裁参数（safety / nlu 宽限期）与接入策略
      * （鉴权/连接上限，M1）均来自配置；每连接的 RaceArbiter 复用 handler 内部 daemon 调度线程池（随 JVM 退出）。
      */
     /** D12a:服务就绪与排空状态(健康探针只读内存状态,不触网)。 */
@@ -326,7 +272,7 @@ public class AppConfig {
      *
      * <p>必需组件(缺失/未就绪即不接流量):`config`(配置装配成功;生产 profile 已由
      * {@link ProductionConfigGuard} fail-closed 校验)、`gateway`(WS 处理器装配完成)。
-     * 可降级组件(`skill-registry`/`tts`/`offline-engine`)只登记不阻断——单个可选依赖
+     * 可降级组件(`skill-registry`/`tts`)只登记不阻断——单个可选依赖
      * 失败不摘除整体业务。</p>
      *
      * <p>该 runner 在装配全部成功后才执行;故应用起不来的情况根本不会标记就绪
@@ -340,14 +286,12 @@ public class AppConfig {
             readiness.registerCritical("gateway");
             readiness.registerDegradable("skill-registry");
             readiness.registerDegradable("tts");
-            readiness.registerDegradable("offline-engine");
             readiness.markReady("config");
             readiness.markReady("gateway");
             // 可降级组件:装配完成即 READY(供排障观察);运行时若探测到故障再 markFailed,
             // 但不阻断整体就绪——PENDING 会让人误读为"未接线"
             readiness.markReady("skill-registry");
             readiness.markReady("tts");
-            readiness.markReady("offline-engine");
         };
     }
 
@@ -358,19 +302,19 @@ public class AppConfig {
     }
 
     public VoiceGatewayHandler voiceGatewayHandler(OnlineSpeechProvider online,
-                                                   TtsProvider tts, OfflineCommandService offline,
+                                                   TtsProvider tts, NluService nlu,
                                                    SessionRegistry registry,
                                                    AutovoiceProperties props,
                                                    TelemetryRecorder recorder,
                                                    NavigationDialog navigationDialog,
                                                    com.autovoice.server.contracts.NavigationRoutePreview routePreview) {
-        return voiceGatewayHandler(online,tts,offline,registry,props,recorder,navigationDialog,routePreview,
+        return voiceGatewayHandler(online,tts,nlu,registry,props,recorder,navigationDialog,routePreview,
                 com.autovoice.server.contracts.BusinessDialogue.NONE);
     }
 
     @Bean
     public VoiceGatewayHandler voiceGatewayHandler(OnlineSpeechProvider online,
-            TtsProvider tts, OfflineCommandService offline, SessionRegistry registry,
+            TtsProvider tts, NluService nlu, SessionRegistry registry,
             AutovoiceProperties props, TelemetryRecorder recorder, NavigationDialog navigationDialog,
             com.autovoice.server.contracts.NavigationRoutePreview routePreview,
             com.autovoice.server.contracts.BusinessDialogue businessDialogue) {
@@ -379,8 +323,7 @@ public class AppConfig {
                 props.arbitration().safetyTimeoutMs(), online.minimumTurnTimeoutMs());
         var options = com.autovoice.server.gateway.GatewayOptions.builder()
                 .safetyTimeoutMs(safetyTimeoutMs)
-                .asrFailWaitMs(props.offline().asrFailWaitMs())
-                .offlineGraceMs(props.arbitration().offlineGraceMs())
+                .nluGraceMs(props.arbitration().nluGraceMs())
                 .authEnabled(g.authEnabled())
                 .authDevices(g.authDevicesMap())
                 .maxConnections(g.maxConnections())
@@ -393,7 +336,7 @@ public class AppConfig {
                 .routePreview(routePreview)
                 .businessDialogue(businessDialogue)
                 .build();
-        return new VoiceGatewayHandler(online, tts, offline, registry, options);
+        return new VoiceGatewayHandler(online, tts, nlu, registry, options);
     }
 
     private static final org.slf4j.Logger LOG = org.slf4j.LoggerFactory.getLogger(AppConfig.class);

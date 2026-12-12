@@ -3,6 +3,10 @@ name: Deploy dev
 on:
   workflow_dispatch:
     inputs:
+      deploy_nlu:
+        description: Build and install RexUniNLU CPU service (requires Python 3.13 on ECS)
+        type: boolean
+        default: false
       voice_backend:
         description: Online speech backend compiled into gateway
         required: true
@@ -41,6 +45,7 @@ jobs:
       DEPLOY_HOST: ${{ vars.DEV_SSH_HOST }}
       DEPLOY_USER: ${{ vars.DEV_SSH_USER || 'root' }}
       DEPLOY_PORT: ${{ vars.DEV_SSH_PORT || '22' }}
+      DEPLOY_NLU: ${{ inputs.deploy_nlu || vars.DEPLOY_REX_NLU == 'true' }}
       VOICE_BACKEND: ${{ github.event_name == 'workflow_dispatch' && inputs.voice_backend || vars.VOICE_BACKEND || 'omni' }}
 
     steps:
@@ -86,6 +91,15 @@ jobs:
       - name: Build deployable jars
         working-directory: AutoVoiceServer
         run: ./gradlew :app:bootJar :tts-server:bootJar :skill-manager:bootJar
+
+      - uses: actions/setup-python@v5
+        if: env.DEPLOY_NLU == 'true'
+        with:
+          python-version: '3.13'
+      - name: Build CPU model outside ECS
+        if: env.DEPLOY_NLU == 'true'
+        working-directory: AutoVoiceServer/nlu-server
+        run: bash build.sh
 
       - name: Configure SSH
         env:
@@ -143,6 +157,14 @@ jobs:
               AutoVoiceServer/deploy/deploy-release.sh \
               AutoVoiceServer/deploy/install-resource-guards.sh \
               "$TARGET:$STAGING_DIR/"
+
+          if [[ "$DEPLOY_NLU" == true ]]; then
+            upload_release_chunks "$TARGET" "$STAGING_DIR" \
+              AutoVoiceServer/nlu-server/rex-runtime.tar.gz \
+              AutoVoiceServer/nlu-server/autovoice-dev-nlu.service \
+              AutoVoiceServer/nlu-server/install-dev.sh
+            ssh "${SSH_ARGS[@]}" "$TARGET" "bash '$STAGING_DIR/install-dev.sh'"
+          fi
 
       - name: Activate release
         shell: bash

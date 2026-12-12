@@ -5,7 +5,7 @@ import com.autovoice.server.businessdialogue.BusinessDialogueService;
 import com.autovoice.server.contracts.*;
 import com.autovoice.server.contracts.telemetry.NoopTelemetryRecorder;
 import com.autovoice.server.navigation.NavigationBusinessPolicy;
-import com.autovoice.server.offlinecommand.*;
+import com.autovoice.server.nlu.*;
 import com.autovoice.server.session.SessionRegistry;
 import com.autovoice.server.skillmcp.*;
 import com.fasterxml.jackson.databind.ObjectMapper;
@@ -50,7 +50,7 @@ class BusinessDialogueAssemblyTest {
         var online=createProvider(dialogue);var messages=new ArrayList<String>();
         var session=mock(WebSocketSession.class);when(session.getId()).thenReturn("assembly-ws");when(session.isOpen()).thenReturn(true);when(session.getAttributes()).thenReturn(new ConcurrentHashMap<>());
         doAnswer(call->{if(call.getArgument(0) instanceof TextMessage text)messages.add(text.getPayload());return null;}).when(session).sendMessage(any());
-        var handler=new AppConfig().voiceGatewayHandler(online,mock(TtsProvider.class),new OfflineCommandService(new NoopOfflineCommandProvider()),new SessionRegistry(),properties(),NoopTelemetryRecorder.INSTANCE,NavigationDialog.NONE,NavigationRoutePreview.NONE,dialogue);
+        var handler=new AppConfig().voiceGatewayHandler(online,mock(TtsProvider.class),NluService.NONE,new SessionRegistry(),properties(),NoopTelemetryRecorder.INSTANCE,NavigationDialog.NONE,NavigationRoutePreview.NONE,dialogue);
         try {
             handler.afterConnectionEstablished(session);
             handler.handleMessage(session,new TextMessage("{\"type\":\"hello\",\"payload\":{\"client\":\"assembly\",\"protocolVersion\":\"1.0\",\"capabilities\":[\"business_dialogue_v1\"]}}"));
@@ -65,5 +65,5 @@ class BusinessDialogueAssemblyTest {
         values.put(AppConfig.AutovoiceProperties.class,properties());values.put(McpSkillRegistry.class,registry);values.put(ChatSystemPromptStore.class,new ChatSystemPromptStore());values.put(NavigationDialog.class,NavigationDialog.NONE);values.put(AgentExecutionRuntime.class,runtime);values.put(TravelGuideProvider.class,TravelGuideProvider.NONE);values.put(LocationContextEnricher.class,LocationContextEnricher.NONE);values.put(BusinessDialogue.class,dialogue);
         Object[] args=Arrays.stream(factory.getParameterTypes()).map(values::get).toArray();return (OnlineSpeechProvider)factory.invoke(type.getConstructor().newInstance(),args);
     }
-    static AppConfig.AutovoiceProperties properties(){return new AppConfig.AutovoiceProperties(new AppConfig.AutovoiceProperties.Arbitration(1000,10),new AppConfig.AutovoiceProperties.Providers("deepseek","iflytek","aliyun"),new AppConfig.AutovoiceProperties.Secrets("","","","","","","","",""),new AppConfig.AutovoiceProperties.Offline(false,100,1,null),null,null,null);}
+    static AppConfig.AutovoiceProperties properties(){return new AppConfig.AutovoiceProperties(new AppConfig.AutovoiceProperties.Arbitration(1000,10),new AppConfig.AutovoiceProperties.Providers("deepseek","iflytek","aliyun"),new AppConfig.AutovoiceProperties.Secrets("","","","","","","","",""),new AppConfig.AutovoiceProperties.Nlu("",100),null,null,null);}
 }

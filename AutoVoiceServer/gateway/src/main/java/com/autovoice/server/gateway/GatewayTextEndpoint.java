@@ -67,10 +67,22 @@ final class GatewayTextEndpoint {
 
     SegmentPipeline.SegmentResult process(TextRequest request, SessionContext context,
                                           CompletableFuture<?> stopWaiting, OnlineAudioSink sink) {
+        return process(request, context, stopWaiting, sink, com.autovoice.server.nlu.NluService.NONE, null);
+    }
+
+    SegmentPipeline.SegmentResult process(TextRequest request, SessionContext context,
+            CompletableFuture<?> stopWaiting, OnlineAudioSink sink,
+            com.autovoice.server.nlu.NluService nlu, com.autovoice.server.arbitration.RaceArbiter arbiter) {
         if (stopWaiting.isDone()) return null;
         SessionContext inputContext = context.withAttr("businessContext", request.businessContext());
+        var candidate = nlu.recognize(request.text());
         CompletableFuture<OnlineSpeechResult> future = provider.processText(
                 request.text(), inputContext, request.utteranceId(), sink);
+        if (arbiter != null) {
+            var decision = arbiter.decide(candidate.thenApply(hit -> hit.orElse(null)),
+                    future.thenApply(OnlineSpeechResult::reply), context, request.utteranceId(), request.segmentId());
+            future = decision.thenApply(d -> new OnlineSpeechResult(d.reply(), ""));
+        }
         Object settled = CompletableFuture.anyOf(
                 future.orTimeout(PROCESS_TIMEOUT_SECONDS, TimeUnit.SECONDS), stopWaiting).join();
         if (stopWaiting.isDone() || !(settled instanceof OnlineSpeechResult result)) return null;

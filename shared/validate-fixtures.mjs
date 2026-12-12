@@ -24,6 +24,11 @@ function validate(schemaFile, dataFile, data = readJson(dataFile)) {
   }
 }
 
+const climate = readJson("fixtures/climate-apply.json");
+validate("contracts/intent.schema.json", "fixtures/climate-apply.json", climate);
+validate("contracts/climate-actions.schema.json", "fixtures/climate-apply.json",
+  JSON.parse(climate.slots.actions.value));
+
 function reject(schemaFile, dataFile) {
   let check = validators.get(schemaFile);
   if (!check) {

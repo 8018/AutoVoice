@@ -21,7 +21,7 @@ class DialogueWireRuntimeTest {
          public CompletableFuture<OnlineSpeechResult> process(byte[] pcm,SessionContext ctx,String uid){return CompletableFuture.completedFuture(new OnlineSpeechResult(Reply.ofDialogue(p),"去博物馆"));}
          public String id(){return "dialogue-test";}
        };
-       var pipeline=new SegmentPipeline(provider,setup.arbiter(),new com.autovoice.server.offlinecommand.OfflineCommandService((pcm,ctx)->CompletableFuture.completedFuture(Optional.empty())),100,setup.sink,setup.recorder);
+       var pipeline=new SegmentPipeline(provider,setup.arbiter(),com.autovoice.server.nlu.NluService.NONE, setup.sink,setup.recorder);
        var spoken=pipeline.handleSegment(new byte[]{1,2},SegmentPipelineTest.CTX,"u-1");
        var textEndpoint=new GatewayTextEndpoint((text,ctx,uid)->CompletableFuture.completedFuture(new OnlineSpeechResult(Reply.ofDialogue(p),"")));
        var typed=textEndpoint.process(new GatewayTextEndpoint.TextRequest("r","u","seg","去博物馆"),SegmentPipelineTest.CTX,new CompletableFuture<>());
@@ -43,7 +43,7 @@ class DialogueWireRuntimeTest {
        public CompletableFuture<OnlineSpeechResult> process(byte[] pcm,SessionContext ctx,String uid){return CompletableFuture.completedFuture(new OnlineSpeechResult(Reply.ofDialogue(p),"去博物馆"));}
        public String id(){return "dialogue-test";}
      };
-     var pipeline=new SegmentPipeline(online,setup.arbiter(),new com.autovoice.server.offlinecommand.OfflineCommandService((pcm,ctx)->CompletableFuture.completedFuture(Optional.empty())),100,setup.sink,setup.recorder);
+     var pipeline=new SegmentPipeline(online,setup.arbiter(),com.autovoice.server.nlu.NluService.NONE, setup.sink,setup.recorder);
      var result=pipeline.handleSegment(new byte[]{1,2},SegmentPipelineTest.CTX,"u-1");
      assertEquals(p,result.dialogue()); assertEquals("去博物馆",result.asrText());assertNull(result.text());assertNull(result.intent());
      assertEquals(p,result.asStreamed().dialogue());assertEquals(p,result.withActionId("old",100).dialogue());assertEquals(p,result.withoutAction().dialogue());

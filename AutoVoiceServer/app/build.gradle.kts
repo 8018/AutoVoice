@@ -14,7 +14,7 @@ dependencies {
     implementation(project(":session"))
     implementation(project(":tts-gateway"))
     implementation(project(":gateway"))
-    implementation(project(":offline-command"))
+    implementation(project(":nlu-gateway"))
     implementation(project(":navigation-domain"))
     implementation(project(":business-dialogue"))
     implementation(project(":telemetry"))

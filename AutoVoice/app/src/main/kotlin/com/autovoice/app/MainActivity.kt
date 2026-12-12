@@ -93,6 +93,7 @@ class MainActivity : ComponentActivity() {
                         onSelectDoa = viewModel::selectSimulatedDoa,
                         onWeakNetworkChange = viewModel::setWeakNetwork,
                         onSubmitText = viewModel::submitText,
+                        onClimate = viewModel::controlClimate,
                         onDismissNavigationCandidates = viewModel::dismissNavigationCandidates,
                         onSelectNavigationCandidate = viewModel::selectNavigationCandidate,
                         onDismissTravelGuide = viewModel::dismissTravelGuide,
