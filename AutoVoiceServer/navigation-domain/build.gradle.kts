@@ -8,6 +8,7 @@ java {
 
 dependencies {
     api(project(":contracts"))
+    implementation(project(":agent-loop"))
     implementation(libs.jackson.databind)
     testImplementation(libs.junit)
 }

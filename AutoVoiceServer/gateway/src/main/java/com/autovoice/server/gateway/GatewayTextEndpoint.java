@@ -1,6 +1,7 @@
 package com.autovoice.server.gateway;
 
 import com.autovoice.server.contracts.OnlineSpeechResult;
+import com.autovoice.server.contracts.BusinessContext;
 import com.autovoice.server.contracts.OnlineTextProvider;
 import com.autovoice.server.contracts.Reply;
 import com.autovoice.server.contracts.SessionContext;
@@ -16,7 +17,8 @@ final class GatewayTextEndpoint {
     static final String CAPABILITY = "text_recognition_v1";
     private static final int MAX_TEXT_LENGTH = 2_000;
     private static final int MAX_ID_LENGTH = 128;
-    private static final long PROCESS_TIMEOUT_SECONDS = 60;
+    // Match the cloud speech outer bound; the device reserves a further 5s for delivery.
+    private static final long PROCESS_TIMEOUT_SECONDS = 45;
 
     private final OnlineTextProvider provider;
 
@@ -50,19 +52,43 @@ final class GatewayTextEndpoint {
         if (!Objects.equals(payload.get("language"), context.language())) {
             throw new InvalidTextRequest("BAD_TEXT_REQUEST", "language does not match this session");
         }
-        return new TextRequest(requestId, utteranceId, segmentId, text.strip());
+        BusinessContext businessContext = null;
+        if (payload.containsKey("businessContext")) {
+            try {
+                businessContext = BusinessContext.parse(payload.get("businessContext"));
+                for (String field : java.util.List.of("navigationSelectionId","navigationTaskId","navigationTaskRevision","navigationInteractionId","taskDialogVersion"))
+                    if(payload.containsKey(field)) throw new IllegalArgumentException("mixed legacy context");
+            } catch (IllegalArgumentException invalid) {
+                throw new InvalidTextRequest("BAD_TEXT_REQUEST", "invalid business context");
+            }
+        }
+        return new TextRequest(requestId, utteranceId, segmentId, text.strip(), businessContext);
     }
 
     SegmentPipeline.SegmentResult process(TextRequest request, SessionContext context,
                                           CompletableFuture<?> stopWaiting, OnlineAudioSink sink) {
+        return process(request, context, stopWaiting, sink, com.autovoice.server.nlu.NluService.NONE, null);
+    }
+
+    SegmentPipeline.SegmentResult process(TextRequest request, SessionContext context,
+            CompletableFuture<?> stopWaiting, OnlineAudioSink sink,
+            com.autovoice.server.nlu.NluService nlu, com.autovoice.server.arbitration.RaceArbiter arbiter) {
+        if (stopWaiting.isDone()) return null;
+        SessionContext inputContext = context.withAttr("businessContext", request.businessContext());
+        var candidate = nlu.recognize(request.text());
         CompletableFuture<OnlineSpeechResult> future = provider.processText(
-                request.text(), context, request.utteranceId(), sink);
+                request.text(), inputContext, request.utteranceId(), sink);
+        if (arbiter != null) {
+            var decision = arbiter.decide(candidate.thenApply(hit -> hit.orElse(null)),
+                    future.thenApply(OnlineSpeechResult::reply), context, request.utteranceId(), request.segmentId());
+            future = decision.thenApply(d -> new OnlineSpeechResult(d.reply(), ""));
+        }
         Object settled = CompletableFuture.anyOf(
                 future.orTimeout(PROCESS_TIMEOUT_SECONDS, TimeUnit.SECONDS), stopWaiting).join();
-        if (!(settled instanceof OnlineSpeechResult result)) return null;
+        if (stopWaiting.isDone() || !(settled instanceof OnlineSpeechResult result)) return null;
         Reply reply = result.reply();
         return new SegmentPipeline.SegmentResult(reply.text(), reply.speakText(), reply.intent(), "",
-                reply.mime(), reply.data(), false, null, 0L);
+                reply.mime(), reply.data(), false, null, 0L, reply.dialogue());
     }
 
     SegmentPipeline.SegmentResult process(TextRequest request, SessionContext context,
@@ -78,7 +104,9 @@ final class GatewayTextEndpoint {
         return id;
     }
 
-    record TextRequest(String requestId, String utteranceId, String segmentId, String text) {}
+    record TextRequest(String requestId, String utteranceId, String segmentId, String text, BusinessContext businessContext) {
+        TextRequest(String requestId,String utteranceId,String segmentId,String text) { this(requestId,utteranceId,segmentId,text,null); }
+    }
 
     static final class InvalidTextRequest extends IllegalArgumentException {
         private final String code;

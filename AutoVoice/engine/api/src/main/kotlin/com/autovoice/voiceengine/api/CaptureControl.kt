@@ -1,0 +1,30 @@
+package com.autovoice.voiceengine.api
+
+import kotlinx.coroutines.flow.StateFlow
+
+/** Capture and input facts for the current engine generation. */
+data class CaptureState(
+    val recording: Boolean = false,
+    val wakeListening: Boolean = false,
+    val permissionRequired: Boolean = false,
+    val vadUnavailable: Boolean = false,
+    val openMicBargeInAvailable: Boolean = false,
+    val wakeError: String? = null,
+    val chatMode: Boolean = false,
+    val frontendUnavailable: Boolean = false,
+    val auxiliaryBridgeAvailable: Boolean = false,
+    val localBridgeAvailable: Boolean = false,
+    val openMicDeviceValidated: Boolean = false,
+)
+
+interface CaptureControl {
+    val captureState: StateFlow<CaptureState>
+    fun startManualInput(doa: Int = MONO_INPUT_ZONE)
+    fun finishManualInput()
+    fun cancelManualInput()
+    fun setRoute(route: MicrophoneRoute)
+    fun setRealtimeInput(enabled: Boolean, doa: Int = MONO_INPUT_ZONE): Boolean
+    fun setInputZone(doa: Int) = Unit
+    fun setPlaybackSpeaking(speaking: Boolean)
+    fun permissionChanged(granted: Boolean)
+}

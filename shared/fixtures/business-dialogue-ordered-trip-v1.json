@@ -1,0 +1,421 @@
+[
+  {
+    "id": "TRIP-WIRE-N01",
+    "kind": "proposal",
+    "valid": true,
+    "value": {
+      "businessTaskId": "task",
+      "baseRevision": 0,
+      "nextRevision": 1,
+      "proposalId": "p",
+      "expectationId": "e",
+      "domain": "navigation",
+      "expiresAtMs": 1800000000000,
+      "directive": {
+        "type": "CONFIRM",
+        "prompt": "请确认完整有序行程",
+        "completion": "RETURN_TO_CLOUD",
+        "objectId": "trip",
+        "command": {
+          "commandId": "cmd",
+          "type": "NAVIGATE_TRIP",
+          "destination": {
+            "label": "北京南站",
+            "latitude": 39.865,
+            "longitude": 116.379,
+            "coordinateSystem": "GCJ02"
+          },
+          "waypoints": [
+            {
+              "label": "北京站",
+              "latitude": 39.902,
+              "longitude": 116.428,
+              "coordinateSystem": "WGS84"
+            },
+            {
+              "label": "天安门",
+              "latitude": 39.908,
+              "longitude": 116.397,
+              "coordinateSystem": "GCJ02"
+            }
+          ]
+        }
+      }
+    }
+  },
+  {
+    "id": "TRIP-WIRE-N02",
+    "kind": "proposal",
+    "valid": true,
+    "value": {
+      "businessTaskId": "task",
+      "baseRevision": 0,
+      "nextRevision": 1,
+      "proposalId": "p",
+      "expectationId": "e",
+      "domain": "navigation",
+      "expiresAtMs": 1800000000000,
+      "directive": {
+        "type": "CONFIRM",
+        "prompt": "请确认完整有序行程",
+        "completion": "RETURN_TO_CLOUD",
+        "objectId": "trip",
+        "command": {
+          "commandId": "cmd",
+          "type": "NAVIGATE_TRIP",
+          "destination": {
+            "label": "北京南站",
+            "latitude": 39.865,
+            "longitude": 116.379,
+            "coordinateSystem": "GCJ02"
+          },
+          "waypoints": [
+            {
+              "label": "北京站",
+              "latitude": 39.902,
+              "longitude": 116.428,
+              "coordinateSystem": "WGS84"
+            },
+            {
+              "label": "天安门",
+              "latitude": 39.908,
+              "longitude": 116.397,
+              "coordinateSystem": "GCJ02"
+            },
+            {
+              "label": "北海公园",
+              "latitude": 39.925,
+              "longitude": 116.389,
+              "coordinateSystem": "GCJ02"
+            },
+            {
+              "label": "景山公园",
+              "latitude": 39.923,
+              "longitude": 116.396,
+              "coordinateSystem": "GCJ02"
+            }
+          ]
+        }
+      }
+    }
+  },
+  {
+    "id": "TRIP-WIRE-F01",
+    "kind": "proposal",
+    "valid": false,
+    "value": {
+      "businessTaskId": "task",
+      "baseRevision": 0,
+      "nextRevision": 1,
+      "proposalId": "p",
+      "expectationId": "e",
+      "domain": "navigation",
+      "expiresAtMs": 1800000000000,
+      "directive": {
+        "type": "CONFIRM",
+        "prompt": "请确认完整有序行程",
+        "completion": "RETURN_TO_CLOUD",
+        "objectId": "trip",
+        "command": {
+          "commandId": "cmd",
+          "type": "NAVIGATE_TRIP",
+          "destination": {
+            "label": "北京南站",
+            "latitude": 39.865,
+            "longitude": 116.379,
+            "coordinateSystem": "GCJ02"
+          },
+          "waypoints": []
+        }
+      }
+    }
+  },
+  {
+    "id": "TRIP-WIRE-F02",
+    "kind": "proposal",
+    "valid": false,
+    "value": {
+      "businessTaskId": "task",
+      "baseRevision": 0,
+      "nextRevision": 1,
+      "proposalId": "p",
+      "expectationId": "e",
+      "domain": "navigation",
+      "expiresAtMs": 1800000000000,
+      "directive": {
+        "type": "CONFIRM",
+        "prompt": "请确认完整有序行程",
+        "completion": "RETURN_TO_CLOUD",
+        "objectId": "trip",
+        "command": {
+          "commandId": "cmd",
+          "type": "NAVIGATE_TRIP",
+          "destination": {
+            "label": "北京南站",
+            "latitude": 39.865,
+            "longitude": 116.379,
+            "coordinateSystem": "GCJ02"
+          },
+          "waypoints": [
+            {
+              "label": "北京站",
+              "latitude": 39.902,
+              "longitude": 116.428,
+              "coordinateSystem": "WGS84"
+            },
+            {
+              "label": "天安门",
+              "latitude": 39.908,
+              "longitude": 116.397,
+              "coordinateSystem": "GCJ02"
+            },
+            {
+              "label": "北京站",
+              "latitude": 39.902,
+              "longitude": 116.428,
+              "coordinateSystem": "WGS84"
+            }
+          ]
+        }
+      }
+    }
+  },
+  {
+    "id": "TRIP-WIRE-F03",
+    "kind": "proposal",
+    "valid": false,
+    "value": {
+      "businessTaskId": "task",
+      "baseRevision": 0,
+      "nextRevision": 1,
+      "proposalId": "p",
+      "expectationId": "e",
+      "domain": "navigation",
+      "expiresAtMs": 1800000000000,
+      "directive": {
+        "type": "CONFIRM",
+        "prompt": "请确认完整有序行程",
+        "completion": "RETURN_TO_CLOUD",
+        "objectId": "trip",
+        "command": {
+          "commandId": "cmd",
+          "type": "NAVIGATE",
+          "destination": {
+            "label": "北京南站",
+            "latitude": 39.865,
+            "longitude": 116.379,
+            "coordinateSystem": "GCJ02"
+          },
+          "waypoints": [
+            {
+              "label": "北京站",
+              "latitude": 39.902,
+              "longitude": 116.428,
+              "coordinateSystem": "WGS84"
+            },
+            {
+              "label": "天安门",
+              "latitude": 39.908,
+              "longitude": 116.397,
+              "coordinateSystem": "GCJ02"
+            }
+          ]
+        }
+      }
+    }
+  },
+  {
+    "id": "TRIP-WIRE-B01",
+    "kind": "proposal",
+    "valid": false,
+    "value": {
+      "businessTaskId": "task",
+      "baseRevision": 0,
+      "nextRevision": 1,
+      "proposalId": "p",
+      "expectationId": "e",
+      "domain": "navigation",
+      "expiresAtMs": 1800000000000,
+      "directive": {
+        "type": "CONFIRM",
+        "prompt": "请确认完整有序行程",
+        "completion": "RETURN_TO_CLOUD",
+        "objectId": "trip",
+        "command": {
+          "commandId": "cmd",
+          "type": "NAVIGATE_TRIP",
+          "destination": {
+            "label": "北京南站",
+            "latitude": 39.865,
+            "longitude": 116.379,
+            "coordinateSystem": "GCJ02"
+          },
+          "waypoints": [
+            {
+              "label": "北京站",
+              "latitude": "39.902",
+              "longitude": 116.428,
+              "coordinateSystem": "WGS84"
+            },
+            {
+              "label": "天安门",
+              "latitude": 39.908,
+              "longitude": 116.397,
+              "coordinateSystem": "GCJ02"
+            }
+          ]
+        }
+      }
+    }
+  },
+  {
+    "id": "TRIP-WIRE-B02",
+    "kind": "proposal",
+    "valid": false,
+    "value": {
+      "businessTaskId": "task",
+      "baseRevision": 0,
+      "nextRevision": 1,
+      "proposalId": "p",
+      "expectationId": "e",
+      "domain": "navigation",
+      "expiresAtMs": 1800000000000,
+      "directive": {
+        "type": "CONFIRM",
+        "prompt": "请确认完整有序行程",
+        "completion": "RETURN_TO_CLOUD",
+        "objectId": "trip",
+        "command": {
+          "commandId": "cmd",
+          "type": "NAVIGATE_TRIP",
+          "destination": {
+            "label": "北京南站",
+            "latitude": 39.865,
+            "longitude": 116.379,
+            "coordinateSystem": "GCJ02"
+          },
+          "waypoints": [
+            {
+              "label": "北京站",
+              "latitude": 39.902,
+              "longitude": 116.428,
+              "coordinateSystem": "BD09"
+            },
+            {
+              "label": "天安门",
+              "latitude": 39.908,
+              "longitude": 116.397,
+              "coordinateSystem": "GCJ02"
+            }
+          ]
+        }
+      }
+    }
+  },
+  {
+    "id": "TRIP-WIRE-B03",
+    "kind": "proposal",
+    "valid": false,
+    "value": {
+      "businessTaskId": "task",
+      "baseRevision": 0,
+      "nextRevision": 1,
+      "proposalId": "p",
+      "expectationId": "e",
+      "domain": "navigation",
+      "expiresAtMs": 1800000000000,
+      "directive": {
+        "type": "CONFIRM",
+        "prompt": "请确认完整有序行程",
+        "completion": "RETURN_TO_CLOUD",
+        "objectId": "trip",
+        "command": {
+          "commandId": "cmd",
+          "type": "NAVIGATE_TRIP",
+          "destination": {
+            "label": "北京南站",
+            "latitude": 39.865,
+            "longitude": 116.379,
+            "coordinateSystem": "GCJ02"
+          },
+          "waypoints": [
+            {
+              "label": "北京站",
+              "latitude": 39.902,
+              "longitude": 116.428,
+              "coordinateSystem": "WGS84"
+            },
+            {
+              "label": "天安门",
+              "latitude": 39.908,
+              "longitude": 116.397,
+              "coordinateSystem": "GCJ02"
+            },
+            {
+              "label": "点0",
+              "latitude": 39.92,
+              "longitude": 116.38,
+              "coordinateSystem": "GCJ02"
+            },
+            {
+              "label": "点1",
+              "latitude": 39.921,
+              "longitude": 116.38,
+              "coordinateSystem": "GCJ02"
+            },
+            {
+              "label": "点2",
+              "latitude": 39.922000000000004,
+              "longitude": 116.38,
+              "coordinateSystem": "GCJ02"
+            }
+          ]
+        }
+      }
+    }
+  },
+  {
+    "id": "TRIP-WIRE-M01",
+    "kind": "proposal",
+    "valid": true,
+    "value": {
+      "businessTaskId": "task",
+      "baseRevision": 0,
+      "nextRevision": 1,
+      "proposalId": "p",
+      "expectationId": "e",
+      "domain": "navigation",
+      "expiresAtMs": 1800000000000,
+      "directive": {
+        "type": "CONFIRM",
+        "prompt": "请确认完整有序行程",
+        "completion": "RETURN_TO_CLOUD",
+        "objectId": "trip",
+        "command": {
+          "commandId": "cmd",
+          "type": "NAVIGATE_TRIP",
+          "destination": {
+            "label": "北京南站",
+            "latitude": 39.865,
+            "longitude": 116.379,
+            "coordinateSystem": "GCJ02"
+          },
+          "waypoints": [
+            {
+              "label": "天安门",
+              "latitude": 39.908,
+              "longitude": 116.397,
+              "coordinateSystem": "GCJ02"
+            },
+            {
+              "label": "北京站",
+              "latitude": 39.902,
+              "longitude": 116.428,
+              "coordinateSystem": "WGS84"
+            }
+          ]
+        }
+      }
+    }
+  }
+]

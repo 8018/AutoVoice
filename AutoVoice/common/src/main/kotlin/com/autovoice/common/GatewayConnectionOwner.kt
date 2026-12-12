@@ -1,0 +1,104 @@
+package com.autovoice.common
+
+import com.autovoice.gatewayclient.GatewayClientFactory
+import com.autovoice.gatewayclient.GatewayConnectionPolicy
+import com.autovoice.voicecore.CloudConfig
+import com.autovoice.voicecore.StreamingAudioReply
+import java.util.concurrent.CopyOnWriteArrayList
+import java.util.concurrent.atomic.AtomicBoolean
+import java.util.logging.Level
+import java.util.logging.Logger
+import kotlinx.coroutines.CoroutineScope
+import kotlinx.coroutines.Job
+import kotlinx.coroutines.SupervisorJob
+import kotlinx.coroutines.cancel
+
+/** Application-owned socket, frame collector and handshake. A consumer closes only its lease. */
+class GatewayConnectionOwner(
+    cfg: CloudConfig,
+    scope: CoroutineScope,
+    val locationProvider: () -> Pair<Double, Double>? = { null },
+    val navigationContextProvider: () -> GatewayNavigationContext? = { null },
+) : AutoCloseable {
+    private val closed = AtomicBoolean(false)
+    private val leases = CopyOnWriteArrayList<Lease>()
+    private val transportScope = CoroutineScope(scope.coroutineContext + SupervisorJob(scope.coroutineContext[Job]))
+    private val client = GatewayClientFactory.create(
+        url = cfg.gatewayUrl, deviceId = cfg.deviceId, authToken = cfg.authToken,
+        policy = GatewayConnectionPolicy(connectTimeoutMs = 3_000, reconnectAttempts = 0),
+    )
+    private val protocol = GatewayProtocolSender(client)
+    private val bridge = GatewayBridge(client, transportScope,
+        { reply -> notifyLeases { onChatReply(reply) } },
+        { notifyLeases { onChatSpeechStarted() } },
+        { notifyLeases { onChatFailure() } },
+    )
+    private val session = GatewaySession(client, transportScope,
+        onDiagnostic = { diagnostic -> notifyLeases { onDiagnostic(diagnostic) } },
+        onConnecting = { notifyLeases { onConnecting() } },
+        onReady = { id, recovery -> notifyLeases { onReady(id, recovery) } },
+        onLost = { notifyLeases { onLost() } },
+    )
+
+    interface Listener {
+        fun onDiagnostic(event: CloudConnectionDiagnostic) {}
+        fun onConnecting() {}
+        fun onReady(sessionId: String, recovery: SessionRecovery) {}
+        fun onLost() {}
+        fun onChatReply(reply: StreamingAudioReply) {}
+        fun onChatSpeechStarted() {}
+        fun onChatFailure() {}
+    }
+
+    inner class Lease internal constructor(listener: Listener) : AutoCloseable {
+        @Volatile internal var listener: Listener = listener
+            private set
+
+        fun observe(listener: Listener) {
+            check(active.get()) { "gateway lease is closed" }
+            this.listener = listener
+        }
+
+        internal val active = AtomicBoolean(true)
+        val client get() = this@GatewayConnectionOwner.client
+        val bridge get() = this@GatewayConnectionOwner.bridge
+        val protocol get() = this@GatewayConnectionOwner.protocol
+        val ready get() = active.get() && session.ready
+        val sessionId get() = session.sessionId
+        val readyAttempt get() = if (active.get()) session.currentReadyAttempt else null
+        suspend fun ensureReady() {
+            check(active.get()) { "gateway lease is closed" }
+            session.ensureReady()
+            check(active.get()) { "gateway lease is closed" }
+        }
+        fun transportFailed(error: Throwable) {
+            if (active.get()) session.transportFailed(error)
+        }
+        override fun close() {
+            if (active.getAndSet(false)) leases.remove(this)
+        }
+    }
+
+    private fun notifyLeases(callback: Listener.() -> Unit) {
+        for (lease in leases) {
+            if (lease.active.get()) runCatching { lease.listener.callback() }.onFailure {
+                Logger.getLogger("GatewayConnectionOwner").log(Level.WARNING, "gateway observer failed", it)
+            }
+        }
+    }
+
+    @Synchronized fun acquire(listener: Listener = object : Listener {}) : Lease {
+        check(!closed.get()) { "gateway owner is closed" }
+        return Lease(listener).also(leases::add)
+    }
+
+    fun clockOffsetMs(): Long = client.clockOffsetMs()
+
+    @Synchronized override fun close() {
+        if (!closed.compareAndSet(false, true)) return
+        leases.forEach { it.close() }
+        session.close()
+        bridge.close()
+        transportScope.cancel()
+    }
+}

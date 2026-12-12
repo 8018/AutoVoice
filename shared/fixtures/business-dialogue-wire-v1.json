@@ -1,0 +1,1137 @@
+[
+  {
+    "id": "proposal-ASK_INFO",
+    "kind": "proposal",
+    "valid": true,
+    "value": {
+      "businessTaskId": "task-1",
+      "baseRevision": 0,
+      "nextRevision": 1,
+      "proposalId": "proposal-1",
+      "domain": "navigation",
+      "expiresAtMs": 1800000060000,
+      "directive": {
+        "type": "ASK_INFO",
+        "prompt": "你想去哪里？",
+        "completion": "RETURN_TO_CLOUD",
+        "slot": "destination",
+        "answerType": "PLACE"
+      },
+      "expectationId": "expect-1"
+    }
+  },
+  {
+    "id": "proposal-SELECT",
+    "kind": "proposal",
+    "valid": true,
+    "value": {
+      "businessTaskId": "task-1",
+      "baseRevision": 0,
+      "nextRevision": 1,
+      "proposalId": "proposal-1",
+      "domain": "navigation",
+      "expiresAtMs": 1800000060000,
+      "directive": {
+        "type": "SELECT",
+        "prompt": "请选择目的地",
+        "completion": "LOCAL_EXECUTE",
+        "candidateSetId": "set-1",
+        "candidates": [
+          {
+            "candidateId": "candidate-1",
+            "label": "北京南站",
+            "command": {
+              "commandId": "command-1",
+              "type": "NAVIGATE",
+              "destination": {
+                "label": "北京南站",
+                "latitude": 39.865195,
+                "longitude": 116.378517,
+                "coordinateSystem": "GCJ02"
+              }
+            }
+          }
+        ]
+      },
+      "expectationId": "expect-1"
+    }
+  },
+  {
+    "id": "proposal-CONFIRM",
+    "kind": "proposal",
+    "valid": true,
+    "value": {
+      "businessTaskId": "task-1",
+      "baseRevision": 0,
+      "nextRevision": 1,
+      "proposalId": "proposal-1",
+      "domain": "navigation",
+      "expiresAtMs": 1800000060000,
+      "directive": {
+        "type": "CONFIRM",
+        "prompt": "确认前往北京南站？",
+        "completion": "LOCAL_EXECUTE",
+        "objectId": "candidate-1",
+        "command": {
+          "commandId": "command-1",
+          "type": "NAVIGATE",
+          "destination": {
+            "label": "北京南站",
+            "latitude": 39.865195,
+            "longitude": 116.378517,
+            "coordinateSystem": "GCJ02"
+          }
+        }
+      },
+      "expectationId": "expect-1"
+    }
+  },
+  {
+    "id": "proposal-EXECUTE",
+    "kind": "proposal",
+    "valid": true,
+    "value": {
+      "businessTaskId": "task-1",
+      "baseRevision": 0,
+      "nextRevision": 1,
+      "proposalId": "proposal-1",
+      "domain": "navigation",
+      "expiresAtMs": 1800000060000,
+      "directive": {
+        "type": "EXECUTE",
+        "prompt": "准备前往北京南站",
+        "completion": "LOCAL_EXECUTE",
+        "command": {
+          "commandId": "command-1",
+          "type": "NAVIGATE",
+          "destination": {
+            "label": "北京南站",
+            "latitude": 39.865195,
+            "longitude": 116.378517,
+            "coordinateSystem": "GCJ02"
+          }
+        }
+      }
+    }
+  },
+  {
+    "id": "proposal-RESULT",
+    "kind": "proposal",
+    "valid": true,
+    "value": {
+      "businessTaskId": "task-1",
+      "baseRevision": 0,
+      "nextRevision": 1,
+      "proposalId": "proposal-1",
+      "domain": "navigation",
+      "expiresAtMs": 1800000060000,
+      "directive": {
+        "type": "RESULT",
+        "prompt": "查询结束",
+        "completion": "NONE"
+      }
+    }
+  },
+  {
+    "id": "proposal-ERROR",
+    "kind": "proposal",
+    "valid": true,
+    "value": {
+      "businessTaskId": "task-1",
+      "baseRevision": 0,
+      "nextRevision": 1,
+      "proposalId": "proposal-1",
+      "domain": "navigation",
+      "expiresAtMs": 1800000060000,
+      "directive": {
+        "type": "ERROR",
+        "prompt": "未找到地点",
+        "completion": "NONE",
+        "code": "NOT_FOUND"
+      }
+    }
+  },
+  {
+    "id": "proposal-remote-select",
+    "kind": "proposal",
+    "valid": true,
+    "value": {
+      "businessTaskId": "task-1",
+      "baseRevision": 0,
+      "nextRevision": 1,
+      "proposalId": "proposal-1",
+      "domain": "navigation",
+      "expiresAtMs": 1800000060000,
+      "directive": {
+        "type": "SELECT",
+        "prompt": "请选择目的地",
+        "completion": "RETURN_TO_CLOUD",
+        "candidateSetId": "set-1",
+        "candidates": [
+          {
+            "candidateId": "candidate-1",
+            "label": "北京南站"
+          }
+        ]
+      },
+      "expectationId": "expect-1"
+    }
+  },
+  {
+    "id": "missing-businessTaskId",
+    "kind": "proposal",
+    "valid": false,
+    "value": {
+      "baseRevision": 0,
+      "nextRevision": 1,
+      "proposalId": "proposal-1",
+      "domain": "navigation",
+      "expiresAtMs": 1800000060000,
+      "directive": {
+        "type": "ASK_INFO",
+        "prompt": "你想去哪里？",
+        "completion": "RETURN_TO_CLOUD",
+        "slot": "destination",
+        "answerType": "PLACE"
+      },
+      "expectationId": "expect-1"
+    }
+  },
+  {
+    "id": "missing-proposalId",
+    "kind": "proposal",
+    "valid": false,
+    "value": {
+      "businessTaskId": "task-1",
+      "baseRevision": 0,
+      "nextRevision": 1,
+      "domain": "navigation",
+      "expiresAtMs": 1800000060000,
+      "directive": {
+        "type": "ASK_INFO",
+        "prompt": "你想去哪里？",
+        "completion": "RETURN_TO_CLOUD",
+        "slot": "destination",
+        "answerType": "PLACE"
+      },
+      "expectationId": "expect-1"
+    }
+  },
+  {
+    "id": "missing-expectationId",
+    "kind": "proposal",
+    "valid": false,
+    "value": {
+      "businessTaskId": "task-1",
+      "baseRevision": 0,
+      "nextRevision": 1,
+      "proposalId": "proposal-1",
+      "domain": "navigation",
+      "expiresAtMs": 1800000060000,
+      "directive": {
+        "type": "ASK_INFO",
+        "prompt": "你想去哪里？",
+        "completion": "RETURN_TO_CLOUD",
+        "slot": "destination",
+        "answerType": "PLACE"
+      }
+    }
+  },
+  {
+    "id": "missing-expiresAtMs",
+    "kind": "proposal",
+    "valid": false,
+    "value": {
+      "businessTaskId": "task-1",
+      "baseRevision": 0,
+      "nextRevision": 1,
+      "proposalId": "proposal-1",
+      "domain": "navigation",
+      "directive": {
+        "type": "ASK_INFO",
+        "prompt": "你想去哪里？",
+        "completion": "RETURN_TO_CLOUD",
+        "slot": "destination",
+        "answerType": "PLACE"
+      },
+      "expectationId": "expect-1"
+    }
+  },
+  {
+    "id": "missing-directive",
+    "kind": "proposal",
+    "valid": false,
+    "value": {
+      "businessTaskId": "task-1",
+      "baseRevision": 0,
+      "nextRevision": 1,
+      "proposalId": "proposal-1",
+      "domain": "navigation",
+      "expiresAtMs": 1800000060000,
+      "expectationId": "expect-1"
+    }
+  },
+  {
+    "id": "invalid-baseRevision--1",
+    "kind": "proposal",
+    "valid": false,
+    "value": {
+      "businessTaskId": "task-1",
+      "baseRevision": -1,
+      "nextRevision": 1,
+      "proposalId": "proposal-1",
+      "domain": "navigation",
+      "expiresAtMs": 1800000060000,
+      "directive": {
+        "type": "ASK_INFO",
+        "prompt": "你想去哪里？",
+        "completion": "RETURN_TO_CLOUD",
+        "slot": "destination",
+        "answerType": "PLACE"
+      },
+      "expectationId": "expect-1"
+    }
+  },
+  {
+    "id": "invalid-baseRevision-0.5",
+    "kind": "proposal",
+    "valid": false,
+    "value": {
+      "businessTaskId": "task-1",
+      "baseRevision": 0.5,
+      "nextRevision": 1,
+      "proposalId": "proposal-1",
+      "domain": "navigation",
+      "expiresAtMs": 1800000060000,
+      "directive": {
+        "type": "ASK_INFO",
+        "prompt": "你想去哪里？",
+        "completion": "RETURN_TO_CLOUD",
+        "slot": "destination",
+        "answerType": "PLACE"
+      },
+      "expectationId": "expect-1"
+    }
+  },
+  {
+    "id": "invalid-nextRevision-2",
+    "kind": "proposal",
+    "valid": false,
+    "value": {
+      "businessTaskId": "task-1",
+      "baseRevision": 0,
+      "nextRevision": 2,
+      "proposalId": "proposal-1",
+      "domain": "navigation",
+      "expiresAtMs": 1800000060000,
+      "directive": {
+        "type": "ASK_INFO",
+        "prompt": "你想去哪里？",
+        "completion": "RETURN_TO_CLOUD",
+        "slot": "destination",
+        "answerType": "PLACE"
+      },
+      "expectationId": "expect-1"
+    }
+  },
+  {
+    "id": "invalid-nextRevision-1",
+    "kind": "proposal",
+    "valid": false,
+    "value": {
+      "businessTaskId": "task-1",
+      "baseRevision": 0,
+      "nextRevision": "1",
+      "proposalId": "proposal-1",
+      "domain": "navigation",
+      "expiresAtMs": 1800000060000,
+      "directive": {
+        "type": "ASK_INFO",
+        "prompt": "你想去哪里？",
+        "completion": "RETURN_TO_CLOUD",
+        "slot": "destination",
+        "answerType": "PLACE"
+      },
+      "expectationId": "expect-1"
+    }
+  },
+  {
+    "id": "invalid-expiresAtMs-0",
+    "kind": "proposal",
+    "valid": false,
+    "value": {
+      "businessTaskId": "task-1",
+      "baseRevision": 0,
+      "nextRevision": 1,
+      "proposalId": "proposal-1",
+      "domain": "navigation",
+      "expiresAtMs": 0,
+      "directive": {
+        "type": "ASK_INFO",
+        "prompt": "你想去哪里？",
+        "completion": "RETURN_TO_CLOUD",
+        "slot": "destination",
+        "answerType": "PLACE"
+      },
+      "expectationId": "expect-1"
+    }
+  },
+  {
+    "id": "invalid-baseRevision-9007199254740992",
+    "kind": "proposal",
+    "valid": false,
+    "value": {
+      "businessTaskId": "task-1",
+      "baseRevision": 9007199254740992,
+      "nextRevision": 1,
+      "proposalId": "proposal-1",
+      "domain": "navigation",
+      "expiresAtMs": 1800000060000,
+      "directive": {
+        "type": "ASK_INFO",
+        "prompt": "你想去哪里？",
+        "completion": "RETURN_TO_CLOUD",
+        "slot": "destination",
+        "answerType": "PLACE"
+      },
+      "expectationId": "expect-1"
+    }
+  },
+  {
+    "id": "invalid-businessTaskId-contains space",
+    "kind": "proposal",
+    "valid": false,
+    "value": {
+      "businessTaskId": "contains space",
+      "baseRevision": 0,
+      "nextRevision": 1,
+      "proposalId": "proposal-1",
+      "domain": "navigation",
+      "expiresAtMs": 1800000060000,
+      "directive": {
+        "type": "ASK_INFO",
+        "prompt": "你想去哪里？",
+        "completion": "RETURN_TO_CLOUD",
+        "slot": "destination",
+        "answerType": "PLACE"
+      },
+      "expectationId": "expect-1"
+    }
+  },
+  {
+    "id": "invalid-domain-",
+    "kind": "proposal",
+    "valid": false,
+    "value": {
+      "businessTaskId": "task-1",
+      "baseRevision": 0,
+      "nextRevision": 1,
+      "proposalId": "proposal-1",
+      "domain": "",
+      "expiresAtMs": 1800000060000,
+      "directive": {
+        "type": "ASK_INFO",
+        "prompt": "你想去哪里？",
+        "completion": "RETURN_TO_CLOUD",
+        "slot": "destination",
+        "answerType": "PLACE"
+      },
+      "expectationId": "expect-1"
+    }
+  },
+  {
+    "id": "empty-candidates",
+    "kind": "proposal",
+    "valid": false,
+    "value": {
+      "businessTaskId": "task-1",
+      "baseRevision": 0,
+      "nextRevision": 1,
+      "proposalId": "proposal-1",
+      "domain": "navigation",
+      "expiresAtMs": 1800000060000,
+      "directive": {
+        "type": "SELECT",
+        "prompt": "请选择目的地",
+        "completion": "LOCAL_EXECUTE",
+        "candidateSetId": "set-1",
+        "candidates": []
+      },
+      "expectationId": "expect-1"
+    }
+  },
+  {
+    "id": "duplicate-candidates",
+    "kind": "proposal",
+    "valid": false,
+    "value": {
+      "businessTaskId": "task-1",
+      "baseRevision": 0,
+      "nextRevision": 1,
+      "proposalId": "proposal-1",
+      "domain": "navigation",
+      "expiresAtMs": 1800000060000,
+      "directive": {
+        "type": "SELECT",
+        "prompt": "请选择目的地",
+        "completion": "LOCAL_EXECUTE",
+        "candidateSetId": "set-1",
+        "candidates": [
+          {
+            "candidateId": "candidate-1",
+            "label": "北京南站",
+            "command": {
+              "commandId": "command-1",
+              "type": "NAVIGATE",
+              "destination": {
+                "label": "北京南站",
+                "latitude": 39.865195,
+                "longitude": 116.378517,
+                "coordinateSystem": "GCJ02"
+              }
+            }
+          },
+          {
+            "candidateId": "candidate-1",
+            "label": "北京南站",
+            "command": {
+              "commandId": "command-1",
+              "type": "NAVIGATE",
+              "destination": {
+                "label": "北京南站",
+                "latitude": 39.865195,
+                "longitude": 116.378517,
+                "coordinateSystem": "GCJ02"
+              }
+            }
+          }
+        ]
+      },
+      "expectationId": "expect-1"
+    }
+  },
+  {
+    "id": "local-missing-command",
+    "kind": "proposal",
+    "valid": false,
+    "value": {
+      "businessTaskId": "task-1",
+      "baseRevision": 0,
+      "nextRevision": 1,
+      "proposalId": "proposal-1",
+      "domain": "navigation",
+      "expiresAtMs": 1800000060000,
+      "directive": {
+        "type": "SELECT",
+        "prompt": "请选择目的地",
+        "completion": "LOCAL_EXECUTE",
+        "candidateSetId": "set-1",
+        "candidates": [
+          {
+            "candidateId": "candidate-1",
+            "label": "北京南站"
+          }
+        ]
+      },
+      "expectationId": "expect-1"
+    }
+  },
+  {
+    "id": "latitude-range",
+    "kind": "proposal",
+    "valid": false,
+    "value": {
+      "businessTaskId": "task-1",
+      "baseRevision": 0,
+      "nextRevision": 1,
+      "proposalId": "proposal-1",
+      "domain": "navigation",
+      "expiresAtMs": 1800000060000,
+      "directive": {
+        "type": "SELECT",
+        "prompt": "请选择目的地",
+        "completion": "LOCAL_EXECUTE",
+        "candidateSetId": "set-1",
+        "candidates": [
+          {
+            "candidateId": "candidate-1",
+            "label": "北京南站",
+            "command": {
+              "commandId": "command-1",
+              "type": "NAVIGATE",
+              "destination": {
+                "label": "北京南站",
+                "latitude": 91,
+                "longitude": 116.378517,
+                "coordinateSystem": "GCJ02"
+              }
+            }
+          }
+        ]
+      },
+      "expectationId": "expect-1"
+    }
+  },
+  {
+    "id": "unknown-coordinate-system",
+    "kind": "proposal",
+    "valid": false,
+    "value": {
+      "businessTaskId": "task-1",
+      "baseRevision": 0,
+      "nextRevision": 1,
+      "proposalId": "proposal-1",
+      "domain": "navigation",
+      "expiresAtMs": 1800000060000,
+      "directive": {
+        "type": "SELECT",
+        "prompt": "请选择目的地",
+        "completion": "LOCAL_EXECUTE",
+        "candidateSetId": "set-1",
+        "candidates": [
+          {
+            "candidateId": "candidate-1",
+            "label": "北京南站",
+            "command": {
+              "commandId": "command-1",
+              "type": "NAVIGATE",
+              "destination": {
+                "label": "北京南站",
+                "latitude": 39.865195,
+                "longitude": 116.378517,
+                "coordinateSystem": "BD09"
+              }
+            }
+          }
+        ]
+      },
+      "expectationId": "expect-1"
+    }
+  },
+  {
+    "id": "wrong-coordinate-type",
+    "kind": "proposal",
+    "valid": false,
+    "value": {
+      "businessTaskId": "task-1",
+      "baseRevision": 0,
+      "nextRevision": 1,
+      "proposalId": "proposal-1",
+      "domain": "navigation",
+      "expiresAtMs": 1800000060000,
+      "directive": {
+        "type": "SELECT",
+        "prompt": "请选择目的地",
+        "completion": "LOCAL_EXECUTE",
+        "candidateSetId": "set-1",
+        "candidates": [
+          {
+            "candidateId": "candidate-1",
+            "label": "北京南站",
+            "command": {
+              "commandId": "command-1",
+              "type": "NAVIGATE",
+              "destination": {
+                "label": "北京南站",
+                "latitude": "39.9",
+                "longitude": 116.378517,
+                "coordinateSystem": "GCJ02"
+              }
+            }
+          }
+        ]
+      },
+      "expectationId": "expect-1"
+    }
+  },
+  {
+    "id": "command-intent-injection",
+    "kind": "proposal",
+    "valid": false,
+    "value": {
+      "businessTaskId": "task-1",
+      "baseRevision": 0,
+      "nextRevision": 1,
+      "proposalId": "proposal-1",
+      "domain": "navigation",
+      "expiresAtMs": 1800000060000,
+      "directive": {
+        "type": "SELECT",
+        "prompt": "请选择目的地",
+        "completion": "LOCAL_EXECUTE",
+        "candidateSetId": "set-1",
+        "candidates": [
+          {
+            "candidateId": "candidate-1",
+            "label": "北京南站",
+            "command": {
+              "commandId": "command-1",
+              "type": "NAVIGATE",
+              "destination": {
+                "label": "北京南站",
+                "latitude": 39.865195,
+                "longitude": 116.378517,
+                "coordinateSystem": "GCJ02"
+              },
+              "intent": {
+                "domain": "vehicle"
+              }
+            }
+          }
+        ]
+      },
+      "expectationId": "expect-1"
+    }
+  },
+  {
+    "id": "extra-action-field",
+    "kind": "proposal",
+    "valid": false,
+    "value": {
+      "businessTaskId": "task-1",
+      "baseRevision": 0,
+      "nextRevision": 1,
+      "proposalId": "proposal-1",
+      "domain": "navigation",
+      "expiresAtMs": 1800000060000,
+      "directive": {
+        "type": "SELECT",
+        "prompt": "请选择目的地",
+        "completion": "LOCAL_EXECUTE",
+        "candidateSetId": "set-1",
+        "candidates": [
+          {
+            "candidateId": "candidate-1",
+            "label": "北京南站",
+            "command": {
+              "commandId": "command-1",
+              "type": "NAVIGATE",
+              "destination": {
+                "label": "北京南站",
+                "latitude": 39.865195,
+                "longitude": 116.378517,
+                "coordinateSystem": "GCJ02"
+              }
+            }
+          }
+        ],
+        "slot": "destination"
+      },
+      "expectationId": "expect-1"
+    }
+  },
+  {
+    "id": "duplicate-command-ids",
+    "kind": "proposal",
+    "valid": false,
+    "value": {
+      "businessTaskId": "task-1",
+      "baseRevision": 0,
+      "nextRevision": 1,
+      "proposalId": "proposal-1",
+      "domain": "navigation",
+      "expiresAtMs": 1800000060000,
+      "directive": {
+        "type": "SELECT",
+        "prompt": "请选择目的地",
+        "completion": "LOCAL_EXECUTE",
+        "candidateSetId": "set-1",
+        "candidates": [
+          {
+            "candidateId": "candidate-1",
+            "label": "北京南站",
+            "command": {
+              "commandId": "command-1",
+              "type": "NAVIGATE",
+              "destination": {
+                "label": "北京南站",
+                "latitude": 39.865195,
+                "longitude": 116.378517,
+                "coordinateSystem": "GCJ02"
+              }
+            }
+          },
+          {
+            "candidateId": "candidate-2",
+            "label": "北京南站",
+            "command": {
+              "commandId": "command-1",
+              "type": "NAVIGATE",
+              "destination": {
+                "label": "北京南站",
+                "latitude": 39.865195,
+                "longitude": 116.378517,
+                "coordinateSystem": "GCJ02"
+              }
+            }
+          }
+        ]
+      },
+      "expectationId": "expect-1"
+    }
+  },
+  {
+    "id": "ask-cannot-execute",
+    "kind": "proposal",
+    "valid": false,
+    "value": {
+      "businessTaskId": "task-1",
+      "baseRevision": 0,
+      "nextRevision": 1,
+      "proposalId": "proposal-1",
+      "domain": "navigation",
+      "expiresAtMs": 1800000060000,
+      "directive": {
+        "type": "ASK_INFO",
+        "prompt": "你想去哪里？",
+        "completion": "LOCAL_EXECUTE",
+        "slot": "destination",
+        "answerType": "PLACE"
+      },
+      "expectationId": "expect-1"
+    }
+  },
+  {
+    "id": "prompt-too-large",
+    "kind": "proposal",
+    "valid": false,
+    "value": {
+      "businessTaskId": "task-1",
+      "baseRevision": 0,
+      "nextRevision": 1,
+      "proposalId": "proposal-1",
+      "domain": "navigation",
+      "expiresAtMs": 1800000060000,
+      "directive": {
+        "type": "ASK_INFO",
+        "prompt": "xxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx",
+        "completion": "RETURN_TO_CLOUD",
+        "slot": "destination",
+        "answerType": "PLACE"
+      },
+      "expectationId": "expect-1"
+    }
+  },
+  {
+    "id": "ask-command-injection",
+    "kind": "proposal",
+    "valid": false,
+    "value": {
+      "businessTaskId": "task-1",
+      "baseRevision": 0,
+      "nextRevision": 1,
+      "proposalId": "proposal-1",
+      "domain": "navigation",
+      "expiresAtMs": 1800000060000,
+      "directive": {
+        "type": "ASK_INFO",
+        "prompt": "你想去哪里？",
+        "completion": "RETURN_TO_CLOUD",
+        "slot": "destination",
+        "answerType": "PLACE",
+        "command": {
+          "commandId": "command-1",
+          "type": "NAVIGATE",
+          "destination": {
+            "label": "北京南站",
+            "latitude": 39.865195,
+            "longitude": 116.378517,
+            "coordinateSystem": "GCJ02"
+          }
+        }
+      },
+      "expectationId": "expect-1"
+    }
+  },
+  {
+    "id": "event-ADOPT_PROPOSAL",
+    "kind": "event",
+    "valid": true,
+    "value": {
+      "sessionId": "session-1",
+      "eventId": "event-1",
+      "businessTaskId": "task-1",
+      "baseRevision": 0,
+      "event": "ADOPT_PROPOSAL",
+      "proposalId": "proposal-1"
+    }
+  },
+  {
+    "id": "event-missing-ADOPT_PROPOSAL",
+    "kind": "event",
+    "valid": false,
+    "value": {
+      "sessionId": "session-1",
+      "eventId": "event-1",
+      "businessTaskId": "task-1",
+      "baseRevision": 0,
+      "event": "ADOPT_PROPOSAL"
+    }
+  },
+  {
+    "id": "event-SELECT",
+    "kind": "event",
+    "valid": true,
+    "value": {
+      "sessionId": "session-1",
+      "eventId": "event-1",
+      "businessTaskId": "task-1",
+      "baseRevision": 0,
+      "event": "SELECT",
+      "expectationId": "expect-1",
+      "candidateSetId": "set-1",
+      "candidateId": "candidate-1"
+    }
+  },
+  {
+    "id": "event-missing-SELECT",
+    "kind": "event",
+    "valid": false,
+    "value": {
+      "sessionId": "session-1",
+      "eventId": "event-1",
+      "businessTaskId": "task-1",
+      "baseRevision": 0,
+      "event": "SELECT",
+      "candidateSetId": "set-1",
+      "candidateId": "candidate-1"
+    }
+  },
+  {
+    "id": "event-CONFIRM",
+    "kind": "event",
+    "valid": true,
+    "value": {
+      "sessionId": "session-1",
+      "eventId": "event-1",
+      "businessTaskId": "task-1",
+      "baseRevision": 0,
+      "event": "CONFIRM",
+      "expectationId": "expect-1",
+      "objectId": "candidate-1"
+    }
+  },
+  {
+    "id": "event-missing-CONFIRM",
+    "kind": "event",
+    "valid": false,
+    "value": {
+      "sessionId": "session-1",
+      "eventId": "event-1",
+      "businessTaskId": "task-1",
+      "baseRevision": 0,
+      "event": "CONFIRM",
+      "objectId": "candidate-1"
+    }
+  },
+  {
+    "id": "event-REJECT",
+    "kind": "event",
+    "valid": true,
+    "value": {
+      "sessionId": "session-1",
+      "eventId": "event-1",
+      "businessTaskId": "task-1",
+      "baseRevision": 0,
+      "event": "REJECT",
+      "expectationId": "expect-1",
+      "objectId": "candidate-1"
+    }
+  },
+  {
+    "id": "event-missing-REJECT",
+    "kind": "event",
+    "valid": false,
+    "value": {
+      "sessionId": "session-1",
+      "eventId": "event-1",
+      "businessTaskId": "task-1",
+      "baseRevision": 0,
+      "event": "REJECT",
+      "objectId": "candidate-1"
+    }
+  },
+  {
+    "id": "event-CLOSE",
+    "kind": "event",
+    "valid": true,
+    "value": {
+      "sessionId": "session-1",
+      "eventId": "event-1",
+      "businessTaskId": "task-1",
+      "baseRevision": 0,
+      "event": "CLOSE",
+      "reason": "USER_CANCELLED"
+    }
+  },
+  {
+    "id": "event-missing-CLOSE",
+    "kind": "event",
+    "valid": false,
+    "value": {
+      "sessionId": "session-1",
+      "eventId": "event-1",
+      "businessTaskId": "task-1",
+      "baseRevision": 0,
+      "event": "CLOSE"
+    }
+  },
+  {
+    "id": "event-EXECUTION_RESULT",
+    "kind": "event",
+    "valid": true,
+    "value": {
+      "sessionId": "session-1",
+      "eventId": "event-1",
+      "businessTaskId": "task-1",
+      "baseRevision": 0,
+      "event": "EXECUTION_RESULT",
+      "proposalId": "proposal-1",
+      "commandId": "command-1",
+      "result": "STARTED"
+    }
+  },
+  {
+    "id": "event-missing-EXECUTION_RESULT",
+    "kind": "event",
+    "valid": false,
+    "value": {
+      "sessionId": "session-1",
+      "eventId": "event-1",
+      "businessTaskId": "task-1",
+      "baseRevision": 0,
+      "event": "EXECUTION_RESULT",
+      "commandId": "command-1",
+      "result": "STARTED"
+    }
+  },
+  {
+    "id": "event-mixed-fields",
+    "kind": "event",
+    "valid": false,
+    "value": {
+      "sessionId": "session-1",
+      "eventId": "event-1",
+      "businessTaskId": "task-1",
+      "baseRevision": 0,
+      "event": "ADOPT_PROPOSAL",
+      "proposalId": "proposal-1",
+      "candidateId": "candidate-1"
+    }
+  },
+  {
+    "id": "event-fractional-revision",
+    "kind": "event",
+    "valid": false,
+    "value": {
+      "sessionId": "session-1",
+      "eventId": "event-1",
+      "businessTaskId": "task-1",
+      "baseRevision": 1.5,
+      "event": "CLOSE",
+      "reason": "USER_CANCELLED"
+    }
+  },
+  {
+    "id": "close-reason-must-be-identity",
+    "kind": "event",
+    "valid": false,
+    "value": {
+      "sessionId": "session-1",
+      "eventId": "event-1",
+      "businessTaskId": "task-1",
+      "baseRevision": 0,
+      "event": "CLOSE",
+      "reason": "user cancelled"
+    }
+  },
+  {
+    "id": "close-reason-over-limit",
+    "kind": "event",
+    "valid": false,
+    "value": {
+      "sessionId": "session-1",
+      "eventId": "event-1",
+      "businessTaskId": "task-1",
+      "baseRevision": 0,
+      "event": "CLOSE",
+      "reason": "xxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx"
+    }
+  },
+  {
+    "id": "context-valid",
+    "kind": "context",
+    "valid": true,
+    "value": {
+      "businessTaskId": "task-1",
+      "businessRevision": 1,
+      "expectationId": "expect-1"
+    }
+  },
+  {
+    "id": "context-missing-expectation",
+    "kind": "context",
+    "valid": false,
+    "value": {
+      "businessTaskId": "task-1",
+      "businessRevision": 1
+    }
+  },
+  {
+    "id": "context-fractional",
+    "kind": "context",
+    "valid": false,
+    "value": {
+      "businessTaskId": "task-1",
+      "businessRevision": 1.5,
+      "expectationId": "expect-1"
+    }
+  },
+  {
+    "id": "receipt-adopted",
+    "kind": "receipt",
+    "valid": true,
+    "value": {
+      "inReplyToEventId": "event-1",
+      "businessTaskId": "task-1",
+      "status": "ACCEPTED",
+      "proposalId": "proposal-1",
+      "committedRevision": 1
+    }
+  },
+  {
+    "id": "receipt-closed",
+    "kind": "receipt",
+    "valid": true,
+    "value": {
+      "inReplyToEventId": "event-1",
+      "businessTaskId": "task-1",
+      "status": "TASK_CLOSED"
+    }
+  },
+  {
+    "id": "receipt-unknown-status",
+    "kind": "receipt",
+    "valid": false,
+    "value": {
+      "inReplyToEventId": "event-1",
+      "businessTaskId": "task-1",
+      "status": "SUCCESS",
+      "proposalId": "proposal-1",
+      "committedRevision": 1
+    }
+  },
+  {
+    "id": "receipt-must-not-look-like-speech",
+    "kind": "receipt",
+    "valid": false,
+    "value": {
+      "inReplyToEventId": "event-1",
+      "businessTaskId": "task-1",
+      "status": "ACCEPTED",
+      "proposalId": "proposal-1",
+      "committedRevision": 1,
+      "segmentId": "seg-1"
+    }
+  }
+]

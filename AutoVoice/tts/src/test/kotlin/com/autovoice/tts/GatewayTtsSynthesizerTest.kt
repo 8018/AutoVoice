@@ -1,0 +1,51 @@
+package com.autovoice.tts
+
+import com.autovoice.common.GatewayBridge
+import com.autovoice.common.GatewayProtocolSender
+import com.autovoice.gatewayclient.GatewayClientFactory
+import kotlinx.coroutines.CompletableDeferred
+import kotlinx.coroutines.async
+import kotlinx.coroutines.awaitCancellation
+import kotlinx.coroutines.cancelAndJoin
+import kotlinx.coroutines.test.TestScope
+import kotlinx.coroutines.test.runTest
+import org.junit.jupiter.api.Assertions.assertEquals
+import org.junit.jupiter.api.Assertions.assertNull
+import org.junit.jupiter.api.Assertions.assertFalse
+import org.junit.jupiter.api.Test
+
+class GatewayTtsSynthesizerTest {
+    private fun TestScope.synthesizer(ensureReady: suspend () -> Unit): TtsSynthesizer {
+        val client = GatewayClientFactory.create("ws://localhost", null, null)
+        return GatewayTtsSynthesizer(
+            GatewayBridge(client, backgroundScope),
+            GatewayProtocolSender(client),
+            ensureReady,
+        )
+    }
+
+    @Test
+    fun `connection readiness consumes the synthesis time budget`() = runTest {
+        val tts = synthesizer { awaitCancellation() }
+        assertNull(tts.synthesize("hello", "turn-1"))
+        assertEquals(5_000L, testScheduler.currentTime)
+    }
+
+    @Test
+    fun `caller cancellation propagates while waiting for readiness`() = runTest {
+        val waiting = CompletableDeferred<Unit>()
+        val tts = synthesizer {
+            waiting.complete(Unit)
+            awaitCancellation()
+        }
+        var returnedNormally = false
+        val request = async {
+            tts.synthesize("hello", "turn-1")
+            returnedNormally = true
+        }
+        waiting.await()
+        request.cancelAndJoin()
+        assertFalse(returnedNormally)
+        assertEquals(0L, testScheduler.currentTime)
+    }
+}

@@ -13,3 +13,5 @@ autovoice:
     # D03b 管理会话:TTL 12h(默认);HTTPS 部署时置 cookie-secure=true
     admin-session-ttl-ms: ${SKILL_MANAGER_ADMIN_SESSION_TTL_MS:43200000}
     cookie-secure: ${SKILL_MANAGER_COOKIE_SECURE:false}
+    # 首次启动自动注册并启用内置日期时间 MCP skill（/mcp/datetime）
+    seed-builtin-datetime: ${SKILL_MANAGER_SEED_BUILTIN_DATETIME:true}

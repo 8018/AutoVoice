@@ -1,55 +1,49 @@
 #!/usr/bin/env bash
-set -Eeuo pipefail
+set -euo pipefail
 
-if [[ $# -ne 2 && $# -ne 3 ]]; then
-  echo "Usage: $0 <command-word-AIKit.aar> <wake-word-AIKit.aar> [output.aar]" >&2
+if [[ $# -ne 2 || ( $1 != open && $1 != iflytek ) ]]; then
+  echo "Usage: $0 {open|iflytek} <vendor-AIKit.aar>" >&2
   exit 2
 fi
 
-command_aar="$1"
-wake_aar="$2"
-output_aar="${3:-adapter-iflytek/libs/AIKit.aar}"
-if [[ "$output_aar" != /* ]]; then
-  output_aar="$(pwd)/$output_aar"
-fi
+libs_dir="$(cd "$(dirname "$0")/.." && pwd)/engine/adapter-iflytek/libs"
+case "$1" in
+  open) target="$libs_dir/AIKit-wake.aar" ;;
+  iflytek) target="$libs_dir/AIKit.aar" ;;
+esac
 
-for input in "$command_aar" "$wake_aar"; do
-  if [[ ! -f "$input" ]]; then
-    echo "Missing AAR: $input" >&2
+mkdir -p "$libs_dir"
+staged="$(mktemp "$libs_dir/.aikit.XXXXXX")"
+trap 'rm -f -- "$staged"' EXIT
+cp -- "$2" "$staged"
+entries="$(unzip -Z1 "$staged")"
+prefix=jni/arm64-v8a
+wake="$prefix/libef7d69542_v10260_aee.so"
+command="$prefix/libeabb2f029_v10170_aee.so"
+expected=("$wake")
+if [[ $1 == iflytek ]]; then expected+=("$command"); fi
+
+for entry in classes.jar "$prefix/libAIKIT.so" "${expected[@]}"; do
+  count="$(grep -Fxc "$entry" <<< "$entries" || true)"
+  if [[ $count != 1 ]]; then
+    echo "Expected exactly one $entry in $2 (found $count)." >&2
     exit 1
   fi
 done
-
-work_dir="$(mktemp -d)"
-trap 'rm -rf -- "$work_dir"' EXIT
-mkdir -p "$work_dir/merged" "$work_dir/check"
-# The vendor's two standalone AARs contain different libAIKIT.so cores. IVW
-# cannot be registered when the command-word core is used, even if the IVW
-# ability plugin is copied into the package. Use the IVW AAR as the base so
-# wake-up is guaranteed to work, then add the command-word ability plugin.
-unzip -q "$wake_aar" -d "$work_dir/merged"
-unzip -p "$command_aar" classes.jar > "$work_dir/check/command-classes.jar"
-
-if ! cmp -s "$work_dir/merged/classes.jar" "$work_dir/check/command-classes.jar"; then
-  echo "The two SDK packages expose different AIKit Java APIs; refusing an unsafe merge." >&2
+cores="$(grep -Eic '^jni/arm64-v8a/libaikit[^/]*\.so$' <<< "$entries" || true)"
+if [[ $cores != 1 ]]; then
+  echo "Expected a single arm64 AIKit core in $2 (found $cores)." >&2
   exit 1
 fi
-
-while IFS= read -r native_path; do
-  mkdir -p "$work_dir/merged/$(dirname "$native_path")"
-  unzip -p "$command_aar" "$native_path" > "$work_dir/merged/$native_path"
-done < <(unzip -Z1 "$command_aar" | sed -n '/^jni\/.*\/lib.*_aee\.so$/p')
-
-mkdir -p "$(dirname "$output_aar")"
-(
-  cd "$work_dir/merged"
-  jar cf "$output_aar" .
-)
-
-ability_count="$(unzip -Z1 "$output_aar" | sed -n '/^jni\/arm64-v8a\/lib.*_aee\.so$/p' | wc -l | tr -d ' ')"
-if [[ "$ability_count" -lt 2 ]]; then
-  echo "Merged AAR does not contain both arm64 AIKit ability plugins." >&2
+while IFS= read -r plugin; do
+  case "$plugin" in
+    "$wake") continue ;;
+    "$command"|"$prefix/libebd1bade4_v116_aee.so"|"$prefix/libed84113a3_v1028_aee.so")
+      if [[ $1 == iflytek ]]; then continue; fi ;;
+  esac
+  echo "Unexpected arm64 ability plugin for $1: $plugin" >&2
   exit 1
-fi
+done < <(grep -E '^jni/arm64-v8a/[^/]+_aee\.so$' <<< "$entries")
 
-echo "Prepared $output_aar with the wake-word core and both native ability plugins."
+mv -f -- "$staged" "$target"
+echo "Installed $target. Verify the channel capabilities on the device."

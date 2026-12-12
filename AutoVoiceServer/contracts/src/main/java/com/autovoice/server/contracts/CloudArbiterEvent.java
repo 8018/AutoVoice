@@ -24,6 +24,7 @@ public record CloudArbiterEvent(Kind kind, String route, Reason reason, String d
     public enum Reason {
         PRIORITY("priority"),
         LLM_TIMEOUT("llm_timeout"),
+        LLM_FAILED("llm_failed"),
         LLM_ALREADY_WON("llm_already_won"),
         COMMAND_ALREADY_WON("command_already_won"),
         NOT_LATEST_ROUND("not_latest_round"),
@@ -47,7 +48,7 @@ public record CloudArbiterEvent(Kind kind, String route, Reason reason, String d
     }
 
     /**
-     * 仲裁胜出。decisionReason 为现有决策 reason（offline_won / llm_reply /
+     * 仲裁胜出。decisionReason 为现有决策 reason（nlu_won / llm_reply /
      * safety_timeout / asr_failed_fallback / arbitration_failed_fallback），
      * 面板可展示细节。
      */

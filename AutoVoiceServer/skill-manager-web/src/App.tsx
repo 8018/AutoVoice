@@ -5,11 +5,12 @@ import type { Skill, SkillDraft, ToolInfo } from './types';
 interface FormState extends SkillDraft {
   tools: ToolInfo[];
   checked: Record<string, boolean>;
+  readOnly: Record<string, boolean>;
 }
 
 const emptyForm = (): FormState => ({
   id: '', name: '', description: '', scope: 'llm', mcpUrl: '', authHeader: '', authValue: '', toolsJson: '[]',
-  enabled: true, tools: [], checked: {},
+  enabled: true, tools: [], checked: {}, readOnly: {},
 });
 
 export default function App() {
@@ -79,10 +80,35 @@ export default function App() {
   }
 
   function buildDraft(): SkillDraft {
+    // 保留已有工具条目上的 D04 执行特性（readOnly/parallelSafe/cacheSuccess/approvedOperation）
+    const existingByName: Record<string, Record<string, unknown>> = {};
+    try {
+      const parsed = JSON.parse(form.toolsJson);
+      if (Array.isArray(parsed)) {
+        for (const item of parsed) {
+          if (item && typeof item.name === 'string') {
+            existingByName[item.name] = item as Record<string, unknown>;
+          }
+        }
+      }
+    } catch { /* 忽略非法清单 */ }
     // 全量输出勾选状态（含未勾选）：后端 parseToolsJson 对未列出工具默认 true，
     // 必须显式写 enabled:false 禁用才生效
-    const enabledTools = Object.entries(form.checked)
-      .map(([name, v]) => ({ name, enabled: !!v }));
+    const enabledTools = Object.entries(form.checked).map(([name, v]) => {
+      const existing = existingByName[name];
+      const next: Record<string, unknown> = { ...existing, name, enabled: !!v };
+      if (form.readOnly[name]) {
+        next.readOnly = true;
+        if (typeof next.parallelSafe !== 'boolean') {
+          next.parallelSafe = true;
+        }
+      } else if (existing?.readOnly === true) {
+        next.readOnly = false;
+        next.parallelSafe = false;
+        next.cacheSuccess = false;
+      }
+      return next;
+    });
     return {
       id: form.id, name: form.name, description: form.description,
       scope: form.scope,
@@ -198,17 +224,24 @@ export default function App() {
 
   function edit(s: Skill) {
     const checked: Record<string, boolean> = {};
+    const readOnly: Record<string, boolean> = {};
+    const savedTools: ToolInfo[] = [];
     try {
-      const arr = JSON.parse(s.toolsJson) as { name: string; enabled: boolean }[];
+      const arr = JSON.parse(s.toolsJson) as { name: string; enabled?: boolean; readOnly?: boolean }[];
       // 保留已禁用的勾选状态（enabled:false 的条目显示为未勾选，而非重置为全选）
-      arr.forEach((t) => (checked[t.name] = t.enabled !== false));
+      arr.forEach((t) => {
+        if (!t?.name) return;
+        checked[t.name] = t.enabled !== false;
+        if (t.readOnly === true) readOnly[t.name] = true;
+        savedTools.push({ name: t.name, description: '' });
+      });
     } catch { /* 忽略非法清单 */ }
     setEditingId(s.id);
     setForm({
       id: s.id, name: s.name, description: s.description, mcpUrl: s.mcpUrl,
       scope: s.scope || 'llm',
       authHeader: s.authHeader, authValue: '', toolsJson: s.toolsJson,
-      enabled: s.enabled, tools: [], checked,
+      enabled: s.enabled, tools: savedTools, checked, readOnly,
     });
   }
 
@@ -289,11 +322,18 @@ export default function App() {
           {form.tools.length > 0 && (
             <div className="tools">
               {form.tools.map((t) => (
-                <label key={t.name}>
-                  <input type="checkbox" checked={!!form.checked[t.name]}
-                         onChange={(e) => setForm({ ...form, checked: { ...form.checked, [t.name]: e.target.checked } })} />
-                  {t.name} <span className="tool-desc">{t.description}</span>
-                </label>
+                <div key={t.name} className="tool-row">
+                  <label className="tool-main">
+                    <input type="checkbox" checked={!!form.checked[t.name]}
+                           onChange={(e) => setForm({ ...form, checked: { ...form.checked, [t.name]: e.target.checked } })} />
+                    {t.name} <span className="tool-desc">{t.description}</span>
+                  </label>
+                  <label className="tool-readonly" title="声明为只读工具以通过网关 D04 准入（readOnly + parallelSafe）">
+                    <input type="checkbox" aria-label={`${t.name} 只读`} checked={!!form.readOnly[t.name]}
+                           onChange={(e) => setForm({ ...form, readOnly: { ...form.readOnly, [t.name]: e.target.checked } })} />
+                    只读
+                  </label>
+                </div>
               ))}
             </div>
           )}

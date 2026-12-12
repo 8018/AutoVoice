@@ -13,7 +13,7 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
 import com.autovoice.app.VehicleUiState
-import com.autovoice.app.toDigitsString
+import com.autovoice.business.vehicle.toDigitsString
 
 /** 车辆状态只读展示；不提供看似可点击、实际无效的车控按钮。 */
 @Composable

@@ -1,0 +1,26 @@
+plugins {
+    alias(libs.plugins.kotlin.jvm)
+}
+
+kotlin {
+    jvmToolchain(21)
+}
+
+dependencies {
+    api(project(":common:api"))
+    implementation(libs.okhttp)
+    implementation(libs.retrofit)
+    implementation(libs.retrofit.gson)
+    implementation(libs.coroutines.core)
+    implementation(libs.gson)
+    testImplementation(libs.orgjson)
+    testImplementation(libs.mockwebserver)
+    testImplementation(libs.junit)
+    testImplementation(libs.coroutines.test)
+}
+
+sourceSets.test { resources.srcDir("../../shared/fixtures") }
+
+tasks.test {
+    useJUnitPlatform()
+}

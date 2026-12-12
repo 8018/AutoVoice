@@ -60,6 +60,21 @@ class DeepSeekLlmProviderTest {
         server.shutdown();
     }
 
+    @Test void textModelReceivesFrozenHistoryBeforeCurrentUserInput() throws Exception {
+        var history = new com.autovoice.server.contracts.RequestMemory("driver", "current", 1,
+                List.of(new com.autovoice.server.contracts.RequestMemory.Turn("previous", "Museum", "Which city?")));
+        var context = ctx("s1").withAttr("conversationId", "driver").withAttr("requestId", "current")
+                .withAttr("requestMemory", history);
+        server.enqueue(new MockResponse().setBody(fixture("deepseek-llm-reply.json")));
+        provider.chat(USER_TEXT, context).get(5, TimeUnit.SECONDS);
+        var messages = new ObjectMapper().readTree(server.takeRequest().getBody().readUtf8()).path("messages");
+        assertEquals(4, messages.size());
+        assertEquals("Museum", messages.at("/1/content").asText());
+        assertEquals("assistant", messages.at("/2/role").asText());
+        assertEquals("Which city?", messages.at("/2/content").asText());
+        assertEquals(USER_TEXT, messages.at("/3/content").asText());
+    }
+
     @Test
     void chatSendsOpenAiCompatibleBodyAndParsesContent() throws Exception {
         server.enqueue(new MockResponse()
@@ -81,7 +96,8 @@ class DeepSeekLlmProviderTest {
 
         // 请求体：平台 prompt 后追加不可配置的本地会话控制约束。
         JsonNode body = mapper.readTree(req.getBody().readUtf8());
-        assertEquals("deepseek-chat", body.path("model").asText());
+        assertEquals("deepseek-flash", body.path("model").asText());
+        assertEquals("disabled", body.path("thinking").path("type").asText());
         assertTrue(body.path("messages").isArray());
         assertEquals(2, body.path("messages").size());
         assertEquals("system", body.path("messages").get(0).path("role").asText());
@@ -93,8 +109,27 @@ class DeepSeekLlmProviderTest {
         assertTrue(body.path("stream").isBoolean()); // stream=false
     }
 
+    @Test void modelReceivesCachedCityAgeAccuracyAndExplicitCityPrecedence() throws Exception {
+        server.enqueue(new MockResponse().setBody(fixture("deepseek-llm-reply.json")));
+        long now = System.currentTimeMillis();
+        var location = com.autovoice.server.contracts.RequestLocation.parse(Map.of("version", 1,
+                "latitude", 39.9, "longitude", 116.4, "coordinateSystem", "WGS84",
+                "capturedAtEpochMs", now - 3_600_000, "ageMs", 3_600_000,
+                "accuracyMeters", 25, "source", "cached"), now).enriched(39.901, 116.405, "北京市");
+        provider.chat("上海博物馆", com.autovoice.server.contracts.RequestLocation.attach(ctx("location"), location))
+                .get(5, TimeUnit.SECONDS);
+        String prompt = capturedSystemContent();
+        assertTrue(prompt.contains("反向地理编码城市=北京市"));
+        assertTrue(prompt.contains("来源=cached"));
+        assertTrue(prompt.contains("坐标系=WGS84"));
+        assertTrue(prompt.contains("精度米=25.0"));
+        assertTrue(prompt.contains("用户明确指定的城市或目的地优先"));
+        assertTrue(prompt.contains("位置不可用于当前附近搜索"));
+        org.junit.jupiter.api.Assertions.assertFalse(prompt.contains("车辆坐标(lon,lat"));
+    }
+
     @Test
-    void chatParsesToolCallIntoActionReply() throws Exception {
+    void rejectsClimateToolEvenIfModelIgnoresSchema() throws Exception {
         server.enqueue(new MockResponse()
                 .setResponseCode(200)
                 .setHeader("Content-Type", "application/json")
@@ -102,14 +137,8 @@ class DeepSeekLlmProviderTest {
 
         Reply reply = provider.chat("把空调调到二十四度", ctx("s1")).get(5, TimeUnit.SECONDS);
 
-        // tool_calls[0].function.arguments → car_control action 回复（speakText 模板生成）
-        assertEquals("action", reply.kind());
-        assertNotNull(reply.intent());
-        assertEquals("climate", reply.intent().domain());
-        assertEquals("set_temperature", reply.intent().intent());
-        assertEquals(24.0, (double) reply.intent().slots().get("temperature").value(), 0.001);
-        assertEquals("llm.car_control", reply.intent().source());
-        assertEquals("好的，空调温度已调到24度", reply.speakText());
+        assertEquals("text", reply.kind());
+        org.junit.jupiter.api.Assertions.assertNull(reply.intent(), "LLM must not execute climate actions");
 
         // 请求体必须携带 tools（car_control skill 定义）
         RecordedRequest req = server.takeRequest(5, TimeUnit.SECONDS);

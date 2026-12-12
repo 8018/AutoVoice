@@ -103,4 +103,45 @@ describe('skill manager', () => {
     expect(api.setSystemPrompt).toHaveBeenCalledWith('优先返回附近地点');
     expect(await screen.findByText(/系统提示词已保存/)).toBeInTheDocument();
   });
+
+  it('toggles readOnly trait on discovered and saved tools', async () => {
+    const weatherSkill: Skill = {
+      ...mapsSkill,
+      toolsJson: '[{"name":"search","enabled":true,"readOnly":true,"parallelSafe":true,"cacheSuccess":true}]',
+    };
+    vi.mocked(api.listSkills).mockResolvedValue([weatherSkill]);
+    vi.mocked(api.discoverTools).mockResolvedValue([
+      { name: 'search', description: '搜索 POI' },
+      { name: 'maps_weather', description: '查询天气' },
+    ]);
+    localStorage.setItem('skill-authed', '1');
+    const user = userEvent.setup();
+    render(<App />);
+
+    await user.click(await screen.findByText('高德导航'));
+    const formPane = screen.getByRole('heading', { name: '编辑 maps' }).closest('.form-pane') as HTMLElement;
+
+    // 已保存的只读工具在发现前即显示且已勾选只读
+    const initialSearchReadOnly = screen.getByRole('checkbox', { name: 'search 只读' });
+    expect(initialSearchReadOnly).toBeChecked();
+
+    await user.click(screen.getByRole('button', { name: '发现工具' }));
+    const weatherReadOnly = await screen.findByRole('checkbox', { name: 'maps_weather 只读' });
+    expect(weatherReadOnly).not.toBeChecked();
+
+    // 取消 search 只读，勾选 maps_weather 只读
+    await user.click(screen.getByRole('checkbox', { name: 'search 只读' }));
+    await user.click(weatherReadOnly);
+    await user.click(within(formPane).getByRole('button', { name: '保存' }));
+
+    expect(api.updateSkill).toHaveBeenCalledWith(
+      'maps',
+      expect.objectContaining({
+        toolsJson: JSON.stringify([
+          { name: 'search', enabled: true, readOnly: false, parallelSafe: false, cacheSuccess: false },
+          { name: 'maps_weather', enabled: true, readOnly: true, parallelSafe: true },
+        ]),
+      }),
+    );
+  });
 });

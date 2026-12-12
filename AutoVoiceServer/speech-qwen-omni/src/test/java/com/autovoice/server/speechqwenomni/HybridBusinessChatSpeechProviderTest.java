@@ -32,6 +32,151 @@ class HybridBusinessChatSpeechProviderTest {
 
     private static final SessionContext CTX = new SessionContext("s1", "zh-CN", Map.of());
 
+    @Test void fallbackChatReceivesEnrichedLocationAndCancellationStopsPendingEnrichment() throws Exception {
+        var pending = new CompletableFuture<SessionContext>();
+        var observed = new java.util.concurrent.atomic.AtomicReference<SessionContext>();
+        OnlineSpeechProvider chat = new OnlineSpeechProvider() {
+            @Override public String id() { return "chat-location"; }
+            @Override public CompletableFuture<OnlineSpeechResult> process(byte[] pcm, SessionContext context, String uid) {
+                observed.set(context);
+                return CompletableFuture.completedFuture(new OnlineSpeechResult(Reply.ofText("聊天"), ""));
+            }
+        };
+        try (var provider = new HybridBusinessChatSpeechProvider((pcm, context) -> HybridBusinessChatSpeechProvider.ENTER_CHAT_PHRASE,
+                (text, context) -> CompletableFuture.completedFuture(Reply.ofText("业务")), chat,
+                new NavigationDialogService(), null, com.autovoice.server.contracts.TravelGuideProvider.NONE,
+                ignored -> pending)) {
+            provider.processText(HybridBusinessChatSpeechProvider.ENTER_CHAT_PHRASE, CTX, "enter").join();
+            var result = provider.process(new byte[]{1}, CTX, "chat");
+            assertFalse(result.isDone());
+            org.junit.jupiter.api.Assertions.assertNull(observed.get());
+            var enriched = CTX.withAttr("trusted-city", "北京市");
+            pending.complete(enriched);
+            result.get(1, TimeUnit.SECONDS);
+            org.junit.jupiter.api.Assertions.assertSame(enriched, observed.get());
+        }
+        var cancelled = new CompletableFuture<SessionContext>();
+        try (var provider = new HybridBusinessChatSpeechProvider((pcm, context) -> "unused",
+                (text, context) -> CompletableFuture.completedFuture(Reply.ofText("业务")), chat,
+                new NavigationDialogService(), null, com.autovoice.server.contracts.TravelGuideProvider.NONE,
+                ignored -> cancelled)) {
+            provider.processText(HybridBusinessChatSpeechProvider.ENTER_CHAT_PHRASE, CTX, "enter").join();
+            provider.process(new byte[]{1}, CTX, "cancel-chat").cancel(true);
+            assertTrue(cancelled.isCancelled());
+        }
+    }
+
+    @Test void allBusinessEntriesEnrichBeforeContinuationModelAndSecondaryPlanner() throws Exception {
+        long now = System.currentTimeMillis();
+        var location = com.autovoice.server.contracts.RequestLocation.parse(Map.of("version", 1,
+                "latitude", 39.9, "longitude", 116.4, "coordinateSystem", "WGS84",
+                "capturedAtEpochMs", now - 1_000, "ageMs", 1_000,
+                "accuracyMeters", 25, "source", "live"), now);
+        var original = com.autovoice.server.contracts.RequestLocation.attach(CTX, location);
+        var enriched = com.autovoice.server.contracts.RequestLocation.attach(CTX, location.enriched(39.901, 116.405, "北京市"));
+        var contexts = new java.util.concurrent.CopyOnWriteArrayList<SessionContext>();
+        var pending = new java.util.concurrent.CopyOnWriteArrayList<CompletableFuture<SessionContext>>();
+        var dialog = new com.autovoice.server.contracts.NavigationDialog() {
+            @Override public Reply remember(SessionContext context, Reply reply) { return reply; }
+            @Override public boolean hasPending(SessionContext context) { return false; }
+            @Override public java.util.Optional<Reply> resolve(SessionContext context, String text) {
+                contexts.add(context);
+                return java.util.Optional.empty();
+            }
+        };
+        var travel = new com.autovoice.server.contracts.TravelGuideProvider() {
+            @Override public Reply prepare(Reply reply, String text, SessionContext context, String uid, OnlineAudioSink sink) {
+                contexts.add(context);
+                return reply;
+            }
+        };
+        StreamingAsrProvider asr = (context, sink) -> new StreamingAsrSession() {
+            @Override public void append(byte[] pcm) { }
+            @Override public CompletableFuture<String> finish() { return CompletableFuture.completedFuture("找博物馆"); }
+            @Override public void cancel() { }
+        };
+        try (var provider = new HybridBusinessChatSpeechProvider(asr, (text, context) -> {
+            contexts.add(context);
+            return CompletableFuture.completedFuture(Reply.ofText("候选"));
+        }, unusedChat(), dialog, null, travel, context -> {
+            org.junit.jupiter.api.Assertions.assertSame(original, context);
+            var future = new CompletableFuture<SessionContext>();
+            pending.add(future);
+            return future;
+        })) {
+            for (int entry = 0; entry < 3; entry++) {
+                var result = switch (entry) {
+                    case 0 -> provider.processText("找博物馆", original, "text");
+                    case 1 -> provider.process(new byte[]{1}, original, "batch");
+                    default -> provider.openStream(original, "stream", OnlineAudioSink.NOOP, OnlineAsrSink.NOOP).finish();
+                };
+                long deadline = System.nanoTime() + TimeUnit.SECONDS.toNanos(2);
+                while (pending.size() <= entry && System.nanoTime() < deadline) Thread.sleep(5);
+                assertEquals(entry + 1, pending.size());
+                assertFalse(result.isDone());
+                assertEquals(entry * 3, contexts.size());
+                pending.get(entry).complete(enriched);
+                result.get(2, TimeUnit.SECONDS);
+            }
+            assertEquals(9, contexts.size());
+            contexts.forEach(context -> org.junit.jupiter.api.Assertions.assertSame(enriched, context));
+        }
+    }
+
+    @Test
+    void voiceAndTextPreserveNumberedCandidateSpeechAndSelectionIdentity() throws Exception {
+        Reply candidates = com.autovoice.server.navigation.NavigationCandidateReplies.fromResolution("""
+                {"destinations":[{"query":"万达广场","candidates":[
+                  {"poiname":"万达广场东店","lat":30.1,"lon":120.1,"address":"中山路1号"},
+                  {"poiname":"万达广场西店","lat":30.2,"lon":120.2,"address":"人民路8号"}]}]}
+                """).orElseThrow();
+        NavigationDialogService dialog = new NavigationDialogService();
+        HybridBusinessChatSpeechProvider provider = new HybridBusinessChatSpeechProvider(
+                (pcm, ctx) -> "导航去万达广场",
+                (text, ctx) -> CompletableFuture.completedFuture(candidates),
+                unusedChat(), dialog);
+        AtomicInteger audioEvents = new AtomicInteger();
+        OnlineAudioSink sink = new OnlineAudioSink() {
+            @Override public void onStart(int rate, int channels, String encoding) { audioEvents.incrementAndGet(); }
+            @Override public void onChunk(byte[] pcm) { audioEvents.incrementAndGet(); }
+            @Override public void onComplete(String text, com.autovoice.server.contracts.Intent intent) {
+                audioEvents.incrementAndGet();
+            }
+            @Override public void onError(Throwable error) { throw new AssertionError(error); }
+        };
+        try {
+            OnlineSpeechResult voice = provider.process(new byte[]{1}, CTX, "candidate-voice", sink,
+                    OnlineAsrSink.NOOP).get(2, TimeUnit.SECONDS);
+            OnlineSpeechResult text = provider.processText("导航去万达广场", CTX, "candidate-text", sink)
+                    .get(2, TimeUnit.SECONDS);
+            assertEquals("导航去万达广场", voice.asrText());
+            assertEquals("", text.asrText());
+            for (OnlineSpeechResult result : List.of(voice, text)) {
+                Reply reply = result.reply();
+                assertEquals("action", reply.kind());
+                assertEquals("第1个，万达广场东店，中山路1号；第2个，万达广场西店，人民路8号。请说第几个或具体地址名称。",
+                        reply.speakText());
+                assertEquals("choose_destination", reply.intent().intent());
+                assertFalse(((String) reply.intent().slots().get("selectionId").value()).isBlank());
+                var offered = new com.fasterxml.jackson.databind.ObjectMapper().readTree(
+                        (String) reply.intent().slots().get("candidates").value());
+                assertEquals(2, offered.size());
+                assertEquals("万达广场东店", offered.get(0).path("poiname").asText());
+                assertEquals("万达广场西店", offered.get(1).path("poiname").asText());
+                assertEquals(30.1, offered.get(0).path("lat").asDouble());
+                assertEquals(120.2, offered.get(1).path("lon").asDouble());
+                assertFalse(offered.get(0).path("candidateId").asText().isBlank());
+                assertFalse(offered.get(1).path("candidateId").asText().isBlank());
+            }
+            // Business speech is synthesized by the client TTS request from speakText;
+            // this route must not stream a separate generic/model audio response.
+            assertEquals(0, audioEvents.get());
+            assertFalse(dialog.hasPending(CTX), "preparing a choice must not execute or adopt it");
+        } finally {
+            provider.close();
+        }
+    }
+
     @Test
     void explicitTextUsesBusinessModelWithoutAsrOrS2s() throws Exception {
         AtomicInteger asrCalls = new AtomicInteger();

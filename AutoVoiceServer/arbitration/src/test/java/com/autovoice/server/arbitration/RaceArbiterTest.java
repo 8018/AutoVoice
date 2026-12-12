@@ -5,7 +5,7 @@ import com.autovoice.server.contracts.CloudArbiterEvent;
 import com.autovoice.server.contracts.DecisionEntry;
 import com.autovoice.server.contracts.Intent;
 import com.autovoice.server.contracts.LlmProvider;
-import com.autovoice.server.contracts.OfflineCommandHit;
+import com.autovoice.server.contracts.NluHit;
 import com.autovoice.server.contracts.Reply;
 import com.autovoice.server.contracts.SessionContext;
 import com.autovoice.server.contracts.SlotValue;
@@ -27,10 +27,38 @@ import static org.junit.jupiter.api.Assertions.assertNull;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 
 /**
- * 仲裁器测试（双候选竞速）：offline_won / llm_reply（含宽限期）/ safety_timeout
+ * 仲裁器测试（双候选竞速）：nlu_won / llm_reply（含宽限期）/ safety_timeout
  * 三条收敛路径 + 单赢家守卫 + B3 过程事件（received/won/lost）+ 旧单路入口委托。
  */
 class RaceArbiterTest {
+    @Test void terminalOnlineFailureAndOfflineMissConvergeInEitherOrder() throws Exception {
+        for (boolean onlineFirst : List.of(true,false)) {
+            var offline=new CompletableFuture<NluHit>();
+            var online=new CompletableFuture<Reply>();
+            var result=eventArbiter.decide(offline,online,ctx,"failed-"+onlineFirst);
+            if(onlineFirst) online.completeExceptionally(new IllegalStateException("provider failed"));
+            offline.complete(null);
+            if(!onlineFirst) online.completeExceptionally(new IllegalStateException("provider failed"));
+            assertEquals("online_failed",result.get(500,java.util.concurrent.TimeUnit.MILLISECONDS).reason());
+        }
+    }
+
+    @Test void terminalOnlineFailureBoundsOfflineWaitAndRejectsLateWinner() throws Exception {
+        var offline=new CompletableFuture<NluHit>();
+        var result=eventArbiter.decide(offline,CompletableFuture.failedFuture(new IllegalStateException("provider failed")),ctx,"failed-wait");
+        assertEquals("online_failed",result.get(700,java.util.concurrent.TimeUnit.MILLISECONDS).reason());
+        offline.complete(hit("公开测试"));
+        var later=eventArbiter.decide(CompletableFuture.completedFuture(null),CompletableFuture.completedFuture(Reply.ofText("recovered")),ctx,"recovered");
+        assertEquals("llm_reply",later.get(500,java.util.concurrent.TimeUnit.MILLISECONDS).reason());
+        assertEquals(1,log.stream().filter(e->e.utteranceId().equals("failed-wait")).count());
+    }
+
+    @Test void priorityOfflineStillWinsDuringOnlineFailureGrace() throws Exception {
+        var offline=new CompletableFuture<NluHit>();
+        var result=eventArbiter.decide(offline,CompletableFuture.failedFuture(new IllegalStateException("provider failed")),ctx,"offline-rescue");
+        offline.complete(hit("公开测试"));
+        assertEquals("nlu_won",result.get(500,java.util.concurrent.TimeUnit.MILLISECONDS).reason());
+    }
     static final long SAFETY = 1000;
     static final long GRACE = 300;
     final List<DecisionEntry> log = new ArrayList<>();
@@ -58,8 +86,8 @@ class RaceArbiterTest {
         return Intent.of("1.0", "climate", "power_on", Map.of(), 1.0, "test", null);
     }
 
-    static OfflineCommandHit hit(String text) {
-        return new OfflineCommandHit(text, powerOnIntent());
+    static NluHit hit(String text) {
+        return new NluHit(text, powerOnIntent());
     }
 
     static Intent windowPowerIntent() {
@@ -71,8 +99,8 @@ class RaceArbiterTest {
                 Map.of("temperature", SlotValue.number(degrees)), 1.0, "test", null);
     }
 
-    CompletableFuture<OfflineCommandHit> offlineAt(long delayMs, OfflineCommandHit value) {
-        CompletableFuture<OfflineCommandHit> f = new CompletableFuture<>();
+    CompletableFuture<NluHit> offlineAt(long delayMs, NluHit value) {
+        CompletableFuture<NluHit> f = new CompletableFuture<>();
         sched.schedule(() -> f.complete(value), delayMs, java.util.concurrent.TimeUnit.MILLISECONDS);
         return f;
     }
@@ -122,33 +150,33 @@ class RaceArbiterTest {
 
     @Test
     void offlineHitWinsImmediatelyEvenIfLlmAlreadyArrived() {
-        CompletableFuture<OfflineCommandHit> offline = CompletableFuture.completedFuture(hit("打开空调"));
+        CompletableFuture<NluHit> offline = CompletableFuture.completedFuture(hit("打开空调"));
         ArbiterDecision d = arbiter.decide(offline, llm("LLM回答", 10).chat("x", ctx), ctx, "utt-42").join();
-        assertEquals("offline_won", d.reason());
+        assertEquals("nlu_won", d.reason());
         assertEquals("action", d.reply().kind());
         assertEquals("climate", d.reply().intent().domain());
-        assertEquals("打开空调", d.offlineText());
+        assertEquals("打开空调", d.nluText());
         assertEquals(1, log.size());
-        assertEquals("offline_won", log.get(0).reason());
+        assertEquals("nlu_won", log.get(0).reason());
         assertEquals("nlu-traditional", log.get(0).route());
     }
 
     @Test
     void offlineHitBeatsFasterLlm() {
         // LLM 50ms 到达，离线 200ms 命中 → 离线胜出（命中即胜，不看先后）
-        CompletableFuture<OfflineCommandHit> offline = offlineAt(200, hit("关闭空调"));
+        CompletableFuture<NluHit> offline = offlineAt(200, hit("关闭空调"));
         ArbiterDecision d = arbiter.decide(offline, llm("LLM回答", 50).chat("x", ctx), ctx, "utt-42").join();
-        assertEquals("offline_won", d.reason());
-        assertEquals("关闭空调", d.offlineText());
+        assertEquals("nlu_won", d.reason());
+        assertEquals("关闭空调", d.nluText());
         assertEquals(1, log.size());
     }
 
     @Test
     void offlineHitWithinGraceBeatsLlmArrivedFirst() {
         // LLM 10ms 到达（离线未完成 → 起宽限期），离线 100ms 命中（< grace 300ms）→ 离线胜出
-        CompletableFuture<OfflineCommandHit> offline = offlineAt(100, hit("打开空调"));
+        CompletableFuture<NluHit> offline = offlineAt(100, hit("打开空调"));
         ArbiterDecision d = arbiter.decide(offline, llm("LLM回答", 10).chat("x", ctx), ctx, "utt-42").join();
-        assertEquals("offline_won", d.reason());
+        assertEquals("nlu_won", d.reason());
         assertEquals(1, log.size());
     }
 
@@ -156,12 +184,12 @@ class RaceArbiterTest {
 
     @Test
     void airconSetTemperatureOfflineWins() {
-        // 调温（set_temperature）也是空调控制 → 直接胜出（offline_won）
-        CompletableFuture<OfflineCommandHit> offline = CompletableFuture.completedFuture(
-                new OfflineCommandHit("空调调到26度", setTemperatureIntent(26.0)));
+        // 调温（set_temperature）也是空调控制 → 直接胜出（nlu_won）
+        CompletableFuture<NluHit> offline = CompletableFuture.completedFuture(
+                new NluHit("空调调到26度", setTemperatureIntent(26.0)));
         ArbiterDecision d = arbiter.decide(offline, llm("LLM回答", 10).chat("x", ctx), ctx, "utt-42").join();
-        assertEquals("offline_won", d.reason());
-        assertEquals("空调调到26度", d.offlineText());
+        assertEquals("nlu_won", d.reason());
+        assertEquals("空调调到26度", d.nluText());
         assertEquals("climate", d.reply().intent().domain());
         assertEquals("set_temperature", d.reply().intent().intent());
         assertEquals(1, log.size());
@@ -174,8 +202,8 @@ class RaceArbiterTest {
                 "cloud.nlu.dialogue-control", null);
         CompletableFuture<Reply> online = new CompletableFuture<>();
         ArbiterDecision decision = arbiter.decide(CompletableFuture.completedFuture(
-                new OfflineCommandHit("退出", exit)), online, ctx, "exit-turn").join();
-        assertEquals("offline_won", decision.reason());
+                new NluHit("退出", exit)), online, ctx, "exit-turn").join();
+        assertEquals("nlu_won", decision.reason());
         assertEquals("exit_dialogue", decision.reply().intent().intent());
         assertFalse(online.isDone());
         online.complete(Reply.ofText("迟到回复"));
@@ -186,14 +214,14 @@ class RaceArbiterTest {
     void nonAirconOfflineHitDefersToLlm() {
         // 非空调命中（window/misc）按未命中处理：不发 received 事件、不参与胜出，
         // 离线已完成 → LLM 到达即胜出（不花宽限期），reason = llm_reply
-        CompletableFuture<OfflineCommandHit> offline = CompletableFuture.completedFuture(
-                new OfflineCommandHit("打开车窗", windowPowerIntent()));
+        CompletableFuture<NluHit> offline = CompletableFuture.completedFuture(
+                new NluHit("打开车窗", windowPowerIntent()));
         long start = System.currentTimeMillis();
         ArbiterDecision d = eventArbiter.decide(offline, llm("LLM回答", 10).chat("x", ctx), ctx, "utt-42").join();
         long elapsed = System.currentTimeMillis() - start;
         assertEquals("llm_reply", d.reason());
         assertEquals("LLM回答", d.reply().text());
-        assertNull(d.offlineText());
+        assertNull(d.nluText());
         assertTrue(elapsed < GRACE, "离线已完成（非空调命中）时 LLM 应立即胜出（elapsed=" + elapsed + "ms）");
         assertEquals(1, log.size());
         assertEquals("llm_reply", log.get(0).reason());
@@ -205,17 +233,17 @@ class RaceArbiterTest {
     }
 
     @Test
-    void nonAirconOfflineHitLlmErrorFallsBackToSafety() {
-        // 非空调命中 + LLM 失败 → 无候选收敛，safety 兜底
-        CompletableFuture<OfflineCommandHit> offline = CompletableFuture.completedFuture(
-                new OfflineCommandHit("打开车窗", windowPowerIntent()));
+    void nonAirconOfflineHitLlmErrorConvergesAsFailure() {
+        // 非优先离线结果不能执行；在线已失败时立即结束等待。
+        CompletableFuture<NluHit> offline = CompletableFuture.completedFuture(
+                new NluHit("打开车窗", windowPowerIntent()));
         ArbiterDecision d = eventArbiter.decide(offline, llmError(10).chat("x", ctx), ctx, "utt-42").join();
-        assertEquals("safety_timeout", d.reason());
+        assertEquals("online_failed", d.reason());
         assertEquals(1, log.size());
         sleep(50); // 等 pending 事件回调（sched 线程）
         assertEvents(
                 "utt-42|pending(llm)",
-                "utt-42|won(llm,llm_timeout,safety_timeout)");
+                "utt-42|won(llm,llm_failed,online_failed)");
     }
 
     // ------------------------------------------------------------ B5 pending 占位事件
@@ -224,8 +252,8 @@ class RaceArbiterTest {
     void nonAirconOfflineHitEmitsPendingThenLlmWins() {
         // 非空调命中（同步完成）+ LLM 500ms 未完成 → 先发 pending（带 segmentId 快照），
         // LLM 到达后直接胜出（离线已完成 → 不花宽限期）
-        CompletableFuture<OfflineCommandHit> offline = CompletableFuture.completedFuture(
-                new OfflineCommandHit("打开车窗", windowPowerIntent()));
+        CompletableFuture<NluHit> offline = CompletableFuture.completedFuture(
+                new NluHit("打开车窗", windowPowerIntent()));
         ArbiterDecision d = eventArbiter.decide(offline, llm("LLM回答", 500).chat("x", ctx), ctx, "utt-42", "seg-1").join();
         assertEquals("llm_reply", d.reason());
         assertEquals("LLM回答", d.reply().text());
@@ -244,13 +272,13 @@ class RaceArbiterTest {
     void airconOfflineHitNeverEmitsPending() {
         // 空调命中（同步完成）→ 直接胜出，LLM 不取消。
         // 无 pending；迟到 LLM 只记 received/lost，不改变胜者。
-        CompletableFuture<OfflineCommandHit> offline = CompletableFuture.completedFuture(hit("打开空调"));
+        CompletableFuture<NluHit> offline = CompletableFuture.completedFuture(hit("打开空调"));
         ArbiterDecision d = eventArbiter.decide(offline, llm("LLM回答", 100).chat("x", ctx), ctx, "utt-42", "seg-1").join();
-        assertEquals("offline_won", d.reason());
+        assertEquals("nlu_won", d.reason());
         sleep(150); // 等迟到 LLM 的事件回调（sched 线程）
         assertEvents(
                 "utt-42|received(nlu-traditional)",
-                "utt-42|won(nlu-traditional,priority,offline_won)",
+                "utt-42|won(nlu-traditional,priority,nlu_won)",
                 "utt-42|received(llm)",
                 "utt-42|lost(llm,command_already_won)");
     }
@@ -258,7 +286,7 @@ class RaceArbiterTest {
     @Test
     void pendingSkippedWhenLlmAlreadyDone() {
         // 离线 100ms 完成空结果时 LLM（10ms）已完成 → 占位已无意义，跳过 pending
-        CompletableFuture<OfflineCommandHit> offline = offlineAt(100, null);
+        CompletableFuture<NluHit> offline = offlineAt(100, null);
         ArbiterDecision d = eventArbiter.decide(offline, llm("LLM回答", 10).chat("x", ctx), ctx, "utt-42", "seg-1").join();
         assertEquals("llm_reply", d.reason());
         sleep(GRACE + 100); // 等宽限期到点胜出事件（LLM 到达时离线未完成 → 起宽限期）
@@ -285,13 +313,13 @@ class RaceArbiterTest {
     @Test
     void llmWinsImmediatelyWhenOfflineAlreadyDoneEmpty() {
         // 离线已完成（空结果）→ LLM 到达即胜出，不花宽限期
-        CompletableFuture<OfflineCommandHit> offline = CompletableFuture.completedFuture(null);
+        CompletableFuture<NluHit> offline = CompletableFuture.completedFuture(null);
         long start = System.currentTimeMillis();
         ArbiterDecision d = arbiter.decide(offline, llm("LLM回答", 10).chat("x", ctx), ctx, "utt-42").join();
         long elapsed = System.currentTimeMillis() - start;
         assertEquals("llm_reply", d.reason());
         assertEquals("LLM回答", d.reply().text());
-        assertNull(d.offlineText());
+        assertNull(d.nluText());
         assertTrue(elapsed < GRACE, "离线已完成时 LLM 应立即胜出（elapsed=" + elapsed + "ms）");
         assertEquals(1, log.size());
         assertEquals("llm_reply", log.get(0).reason());
@@ -301,7 +329,7 @@ class RaceArbiterTest {
     @Test
     void llmWinsAfterGraceWhenOfflineNeverHits() {
         // LLM 10ms 到达，离线 200ms 空结果（> grace 前未命中）→ 宽限期到点 LLM 胜出
-        CompletableFuture<OfflineCommandHit> offline = offlineAt(200, null);
+        CompletableFuture<NluHit> offline = offlineAt(200, null);
         ArbiterDecision d = arbiter.decide(offline, llm("LLM回答", 10).chat("x", ctx), ctx, "utt-42").join();
         assertEquals("llm_reply", d.reason());
         assertEquals(1, log.size());
@@ -310,24 +338,24 @@ class RaceArbiterTest {
     @Test
     void lateOfflineDoesNotStealFromLlm() {
         // LLM 10ms 到达 + 宽限 300ms 到点胜出；离线命中 600ms 才到 → CAS 拒绝，仍是 llm_reply
-        CompletableFuture<OfflineCommandHit> offline = offlineAt(600, hit("打开空调"));
+        CompletableFuture<NluHit> offline = offlineAt(600, hit("打开空调"));
         ArbiterDecision d = arbiter.decide(offline, llm("LLM回答", 10).chat("x", ctx), ctx, "utt-42").join();
         assertEquals("llm_reply", d.reason());
         assertEquals(1, log.size(), "迟到的离线不得写第二条决策日志");
     }
 
     @Test
-    void llmErrorFallsBackToSafety() {
-        CompletableFuture<OfflineCommandHit> offline = offlineAt(5000, null); // 始终未完成
+    void llmErrorFallsBackAfterFiniteOfflineGrace() {
+        CompletableFuture<NluHit> offline = offlineAt(5000, null); // 始终未完成
         ArbiterDecision d = arbiter.decide(offline, llmError(10).chat("x", ctx), ctx, "utt-42").join();
-        assertEquals("safety_timeout", d.reason());
+        assertEquals("online_failed", d.reason());
         assertTrue(d.reply().text().contains("网络开小差"));
         assertEquals(1, log.size());
     }
 
     @Test
     void bothHangSafetyFallback() {
-        CompletableFuture<OfflineCommandHit> offline = new CompletableFuture<>();
+        CompletableFuture<NluHit> offline = new CompletableFuture<>();
         CompletableFuture<Reply> llmF = new CompletableFuture<>();
         ArbiterDecision d = arbiter.decide(offline, llmF, ctx, "utt-42").join();
         assertEquals("safety_timeout", d.reason());
@@ -367,13 +395,13 @@ class RaceArbiterTest {
     @Test
     void commandHitWinsThenLateLlmLoses() {
         // 命令词同步完成先到；LLM 自然完成后只记迟到失败。
-        CompletableFuture<OfflineCommandHit> offline = CompletableFuture.completedFuture(hit("打开空调"));
+        CompletableFuture<NluHit> offline = CompletableFuture.completedFuture(hit("打开空调"));
         ArbiterDecision d = eventArbiter.decide(offline, llm("LLM回答", 10).chat("x", ctx), ctx, "utt-42").join();
-        assertEquals("offline_won", d.reason());
+        assertEquals("nlu_won", d.reason());
         sleep(50); // 等迟到 LLM 的事件回调（sched 线程）
         assertEvents(
                 "utt-42|received(nlu-traditional)",
-                "utt-42|won(nlu-traditional,priority,offline_won)",
+                "utt-42|won(nlu-traditional,priority,nlu_won)",
                 "utt-42|received(llm)",
                 "utt-42|lost(llm,command_already_won)");
     }
@@ -382,7 +410,7 @@ class RaceArbiterTest {
     void llmWinsAfterGraceThenLateOfflineLoses() {
         // LLM 10ms 到达（离线未完成 → 宽限期），宽限期到点 LLM 胜出；
         // 离线候选不取消，迟到后只记 lost。
-        CompletableFuture<OfflineCommandHit> offline = offlineAt(600, hit("打开空调"));
+        CompletableFuture<NluHit> offline = offlineAt(600, hit("打开空调"));
         ArbiterDecision d = eventArbiter.decide(offline, llm("LLM回答", 10).chat("x", ctx), ctx, "utt-42").join();
         assertEquals("llm_reply", d.reason());
         sleep(650); // 等宽限期胜出 + 迟到离线事件
@@ -397,14 +425,14 @@ class RaceArbiterTest {
     void graceWindowOfflineHitThenGraceTaskLateLlmLoses() {
         // LLM 10ms 到达（宽限期起），离线 100ms 命中（< grace）→ 离线胜出；
         // 宽限期 300ms 到点迟到 LLM → lost(command_already_won)
-        CompletableFuture<OfflineCommandHit> offline = offlineAt(100, hit("打开空调"));
+        CompletableFuture<NluHit> offline = offlineAt(100, hit("打开空调"));
         ArbiterDecision d = eventArbiter.decide(offline, llm("LLM回答", 10).chat("x", ctx), ctx, "utt-42").join();
-        assertEquals("offline_won", d.reason());
+        assertEquals("nlu_won", d.reason());
         sleep(GRACE + 100); // 等宽限期任务触发迟到 lost
         assertEvents(
                 "utt-42|received(llm)",
                 "utt-42|received(nlu-traditional)",
-                "utt-42|won(nlu-traditional,priority,offline_won)",
+                "utt-42|won(nlu-traditional,priority,nlu_won)",
                 "utt-42|lost(llm,command_already_won)");
     }
 
@@ -412,7 +440,7 @@ class RaceArbiterTest {
     void safetyTimeoutEmitsWonOnly() {
         // 双候选都不收敛 → safety 到点胜出（won(llm,llm_timeout,safety_timeout)）；
         // 空结果/错误不是候选 → 无 received 事件
-        CompletableFuture<OfflineCommandHit> offline = new CompletableFuture<>();
+        CompletableFuture<NluHit> offline = new CompletableFuture<>();
         CompletableFuture<Reply> llmF = new CompletableFuture<>();
         ArbiterDecision d = eventArbiter.decide(offline, llmF, ctx, "utt-42").join();
         assertEquals("safety_timeout", d.reason());
@@ -430,18 +458,18 @@ class RaceArbiterTest {
     }
 
     @Test
-    void legacyDecideLlmErrorSafetyFallback() {
+    void legacyDecideLlmErrorEndsWait() {
         Reply r = arbiter.decide("打开空调", llmError(10), ctx, "utt-42").join();
         assertTrue(r.text().contains("网络开小差"));
         assertEquals(1, log.size());
-        assertEquals("safety_timeout", log.get(0).reason());
+        assertEquals("online_failed", log.get(0).reason());
     }
 
     // ------------------------------------------------ 每次调用独立，不持有“当前轮”
 
     @Test
     void concurrentTurnsArbitrateIndependentlyEvenWhenOlderTurnFinishesLast() {
-        CompletableFuture<OfflineCommandHit> oldOffline = new CompletableFuture<>();
+        CompletableFuture<NluHit> oldOffline = new CompletableFuture<>();
         CompletableFuture<Reply> oldLlm = new CompletableFuture<>();
         CompletableFuture<ArbiterDecision> oldDecision = eventArbiter.decide(
                 oldOffline, oldLlm, ctx, "utt-old", "seg-old");
@@ -458,5 +486,24 @@ class RaceArbiterTest {
         assertEquals("old-late", oldDecision.join().reply().text(),
                 "旧轮即使晚到也应独立完成仲裁；是否下行由会话输出层判断");
         assertEquals(2, log.size());
+    }
+
+    @Test
+    void winnerCancelsPendingSafetyAndGraceTimersImmediately() {
+        java.util.concurrent.ScheduledThreadPoolExecutor tracked =
+                new java.util.concurrent.ScheduledThreadPoolExecutor(1);
+        tracked.setRemoveOnCancelPolicy(true);
+        try {
+            RaceArbiter trackedArbiter = new RaceArbiter(60_000, 30_000, tracked, sink);
+            CompletableFuture<NluHit> offline = new CompletableFuture<>();
+            CompletableFuture<Reply> llm = CompletableFuture.completedFuture(Reply.ofText("llm"));
+            CompletableFuture<ArbiterDecision> decision = trackedArbiter.decide(offline, llm, ctx, "utt-timer");
+            sleep(30); // 让 LLM 进入宽限期调度
+            offline.complete(hit("打开空调"));
+            assertEquals("nlu_won", decision.join().reason());
+            assertTrue(tracked.getQueue().isEmpty(), "仲裁胜出后 safety/grace 定时器应立即取消并移出队列");
+        } finally {
+            tracked.shutdownNow();
+        }
     }
 }

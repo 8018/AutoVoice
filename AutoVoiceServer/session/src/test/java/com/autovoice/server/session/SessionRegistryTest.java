@@ -78,4 +78,15 @@ class SessionRegistryTest {
         assertNotNull(registry.get(newest.sessionId())); // 最新的仍在
         assertNull(registry.get(third.sessionId())); // 已 remove 的不会回来
     }
+
+    @Test
+    void resumeUpdatesSlidingExpiryAndRejectsRemovedSession() {
+        SessionContext ctx = registry.create("zh-CN", "dev-1");
+        assertEquals(SessionRegistry.ResumeResult.OK,
+                registry.resume(ctx.sessionId(), "dev-1", ctx.resumeToken()));
+        registry.remove(ctx.sessionId());
+        assertEquals(SessionRegistry.ResumeResult.NOT_FOUND,
+                registry.resume(ctx.sessionId(), "dev-1", ctx.resumeToken()));
+        assertNull(registry.get(ctx.sessionId()));
+    }
 }
