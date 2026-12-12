@@ -51,6 +51,7 @@ class VoiceRuntimeService : Service() {
     internal val monitoring = MutableStateFlow(false)
     internal val message = MutableStateFlow("")
     private var capturing = false
+    private var reading = false
     private var page = false
     private var window: (() -> Unit)? = null
     private var watchdog: Job? = null
@@ -65,6 +66,7 @@ class VoiceRuntimeService : Service() {
         super.onCreate()
         registerReceiver(screen, IntentFilter(Intent.ACTION_SCREEN_OFF))
         model.onKeyword = {
+            if (window != null && monitoring.value) model.dismissVisibleGuide()
             if (monitoring.value && window == null && canListen()) {
                 if (!AssistantService.invokeWindow()) {
                     stopMonitoring("无法打开助手，请重新设置默认助手")
@@ -79,6 +81,10 @@ class VoiceRuntimeService : Service() {
         }
         scope.launch {
             model.uiState.collect {
+                if (reading != it.travelGuide.visible) {
+                    reading = it.travelGuide.visible
+                    if (reading && window != null && !monitoring.value) model.pauseGuideCapture()
+                }
                 if (capturing && (monitoring.value || window != null) &&
                     it.componentHealth.components["capture"]?.health == com.autovoice.voicecore.health.Health.UNAVAILABLE) {
                     suspendAll()
@@ -106,6 +112,7 @@ class VoiceRuntimeService : Service() {
 
     internal fun attachWindow(close: () -> Unit) {
         opening?.cancel()
+        if (reading && !monitoring.value) model.onForeground()
         window = close
         reconcile()
     }
@@ -177,6 +184,7 @@ class VoiceRuntimeService : Service() {
         watchdog?.cancel()
         opening?.cancel()
         monitoring.value = false
+        if (reading && window != null) model.pauseGuideCapture()
         message.value = reason
         reconcile()
         stopForeground(STOP_FOREGROUND_REMOVE)

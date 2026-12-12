@@ -269,6 +269,16 @@ class MainViewModel internal constructor(
         _uiState.update { it.copy(lastRecognizedText = null, lastReplyText = null, cloudPending = false) }
     }
 
+    internal fun dismissVisibleGuide() {
+        val guide = uiState.value.travelGuide
+        if (guide.visible) dismissTravelGuide(guide.turnId)
+    }
+
+    internal fun pauseGuideCapture() {
+        vehicleContext.stopRefresh()
+        session?.pauseGuideCapture()
+    }
+
     fun submitText(text: String): Boolean {
         val current = session ?: return false
         if (_uiState.value.chatMode || _uiState.value.recording) {

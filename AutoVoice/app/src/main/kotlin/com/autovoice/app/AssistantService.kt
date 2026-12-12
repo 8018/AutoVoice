@@ -21,6 +21,7 @@ import androidx.compose.ui.platform.ComposeView
 import androidx.compose.ui.unit.dp
 import androidx.lifecycle.*
 import androidx.savedstate.*
+import com.autovoice.app.ui.GuideReader
 import kotlinx.coroutines.*
 import kotlinx.coroutines.flow.first
 import java.lang.ref.WeakReference
@@ -88,6 +89,10 @@ private class AssistantWindow(private val host: Context) : VoiceInteractionSessi
                 val model = runtime?.model
                 val state = model?.uiState?.collectAsState()?.value ?: UiState()
                 val error = problem
+                if (state.travelGuide.visible && error == null) {
+                    GuideReader(state.travelGuide, close)
+                    return@MaterialTheme
+                }
                 val phase = windowPhase(state, error)
                 LaunchedEffect(phase, state.lastReplyText, state.navigationCandidates) {
                     delay(phase.timeout)
@@ -140,6 +145,7 @@ private class AssistantWindow(private val host: Context) : VoiceInteractionSessi
 
     private fun begin(service: VoiceRuntimeService) {
         input?.cancel()
+        service.model.dismissVisibleGuide()
         service.attachWindow(close)
         if (keyword) {
             if (!service.monitoring.value) close()
@@ -156,6 +162,7 @@ private class AssistantWindow(private val host: Context) : VoiceInteractionSessi
     private fun release() {
         shown = false
         input?.cancel()
+        runtime?.model?.dismissVisibleGuide()
         runtime?.detachWindow(close)
         binding.release(host)
     }
