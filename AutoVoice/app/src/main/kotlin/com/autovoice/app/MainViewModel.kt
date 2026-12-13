@@ -87,10 +87,13 @@ data class VehicleUiState(
 /** Pure presentation projection of [DialogueState]; it never drives dialogue transitions. */
 enum class VoiceUiPhase { IDLE, LISTENING, UNDERSTANDING, EXECUTING, SPEAKING }
 
+enum class FollowUpPhase { NONE, LISTENING, ENDED }
+
 data class UiState(
     val locationHint: String? = null,
     val navigation: NavigationSnapshot = NavigationSnapshot(),
     val sessionState: VoiceUiPhase = VoiceUiPhase.IDLE,
+    val followUp: FollowUpPhase = FollowUpPhase.NONE,
     val vehicle: VehicleUiState = VehicleUiState(),
     val mode: DemoMode = DemoMode.DEMO_OFFLINE,
     val weakNetwork: Boolean = false,
@@ -266,7 +269,8 @@ class MainViewModel internal constructor(
         if (dialogueManager.isChatMode) setChatMode(false)
         dialogueManager.onBackground()
         session?.exitCurrentDialogue()
-        _uiState.update { it.copy(lastRecognizedText = null, lastReplyText = null, cloudPending = false) }
+        _uiState.update { it.copy(lastRecognizedText = null, lastReplyText = null, cloudPending = false,
+            followUp = FollowUpPhase.NONE) }
     }
 
     internal fun dismissVisibleGuide() {
@@ -323,7 +327,15 @@ class MainViewModel internal constructor(
     private fun handleDialogueState(snapshot: DialogueSnapshot) {
         dialogueManager.onInteractionChanged(snapshot.interactionId)
         val state = dialogueToUiPhase(snapshot.state)
-        _uiState.update { it.copy(sessionState = state) }
+        _uiState.update {
+            val followUp = when {
+                snapshot.state == DialogueState.LISTENING && snapshot.followUpOriginTurnId != null ->
+                    FollowUpPhase.LISTENING
+                state == VoiceUiPhase.IDLE && it.followUp != FollowUpPhase.NONE -> FollowUpPhase.ENDED
+                else -> FollowUpPhase.NONE
+            }
+            it.copy(sessionState = state, followUp = followUp)
+        }
     }
 
     private fun dialogueToUiPhase(state: DialogueState): VoiceUiPhase = when (state) {

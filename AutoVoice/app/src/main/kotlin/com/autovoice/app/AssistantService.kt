@@ -121,7 +121,7 @@ private class AssistantWindow(private val host: Context) : VoiceInteractionSessi
                                 }
                             }
                             if (state.recording) TextButton(onClick = { model?.finishManualInput() }) { Text("说完了") }
-                            else if (error == null && state.engineReady && phase in listOf(WindowPhase.DONE, WindowPhase.SPEAK)) {
+                            else if (error == null && state.engineReady && phase in listOf(WindowPhase.DONE, WindowPhase.SPEAK, WindowPhase.FOLLOW_UP)) {
                                 TextButton(onClick = { runtime?.let { keyword = false; begin(it) } }) { Text("继续说") }
                             }
                         }
@@ -187,7 +187,9 @@ private class AssistantWindow(private val host: Context) : VoiceInteractionSessi
 internal enum class WindowPhase(val label: String, val timeout: Long?) {
     INPUT("语音输入", 60_000),
     INIT("正在准备", 16_000), LISTEN("正在听", 8_000), THINK("正在处理", 30_000),
-    CHOOSE("等你选择", 15_000), SPEAK("正在回复", null), DONE("已完成", 3_000), ERROR("暂不可用", 5_000)
+    CHOOSE("等你选择", 15_000), SPEAK("正在回复", null),
+    FOLLOW_UP("可以继续说", null), EXPIRED("已完成", 0L),
+    DONE("已完成", 10_000), ERROR("暂不可用", 5_000)
 }
 
 internal fun windowPhase(state: UiState, error: String?): WindowPhase = when {
@@ -197,6 +199,8 @@ internal fun windowPhase(state: UiState, error: String?): WindowPhase = when {
     state.recording && state.speechDetected -> WindowPhase.INPUT
     state.recording -> WindowPhase.LISTEN
     state.cloudPending || state.sessionState in listOf(VoiceUiPhase.UNDERSTANDING, VoiceUiPhase.EXECUTING) -> WindowPhase.THINK
+    state.followUp == FollowUpPhase.LISTENING -> WindowPhase.FOLLOW_UP
+    state.followUp == FollowUpPhase.ENDED -> WindowPhase.EXPIRED
     state.lastReplyText != null -> WindowPhase.DONE
     else -> WindowPhase.INIT
 }

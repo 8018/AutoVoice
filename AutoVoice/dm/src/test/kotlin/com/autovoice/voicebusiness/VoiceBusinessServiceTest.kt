@@ -226,6 +226,30 @@ class VoiceBusinessServiceTest {
     }
 
     @Test
+    fun `follow up speech just before timeout survives until recognition`() = runTest {
+        val output = RecordingOutput()
+        val service = service(output, scope = backgroundScope)
+        service.onWake(WakeEvent("wake", 1, "fixture"))
+        val first = service.conversation.beginCapture()
+        service.conversation.openCapture(first)
+        service.onAsrTurnEstablished(first, RecognitionSource.LOCAL)
+        service.conversation.onInputFinalized(first)
+        service.onTurnResult(first, EngineResult.Cloud(TextReply("新闻")))
+        service.onPlaybackLifecycle(first, PlaybackStage.STARTED)
+        service.onPlaybackLifecycle(first, PlaybackStage.COMPLETED)
+        advanceTimeBy(9_900)
+        val next = Capture("follow-up", 1)
+        service.onCapture(CaptureEvent.Started(next, true))
+        service.onCapture(CaptureEvent.Opened(next))
+        advanceTimeBy(800)
+        service.onAsrTurnEstablished(next.recordId, RecognitionSource.LOCAL)
+        assertEquals(next.recordId, service.conversation.snapshot.value.turnId)
+        service.onCapture(CaptureEvent.Finalized(next))
+        service.onTurnResult(next.recordId, EngineResult.Cloud(TextReply("第二条")))
+        assertEquals(next.recordId to "第二条", output.spoken.last())
+    }
+
+    @Test
     fun `interruption and failure release a speaking turn`() = runTest {
         for (stage in listOf(PlaybackStage.FAILED, PlaybackStage.INTERRUPTED)) {
             val service = service(RecordingOutput(), scope = backgroundScope)
