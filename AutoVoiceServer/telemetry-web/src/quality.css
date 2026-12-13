@@ -1,0 +1,29 @@
+.quality { --ink:#132f42; --teal:#087970; color:var(--ink); font-variant-numeric:tabular-nums; }
+.quality .topbar { padding:12px 0; }
+.quality .topbar small { font-weight:700; letter-spacing:2px; color:var(--teal); }
+.quality h1 { font-size:24px; margin-top:5px; }
+.quality h2 { font-size:16px; margin:4px 0 8px; }
+.quality small,.quality .qmeta { font-size:13px; color:#53677a; }
+.quality button,.quality input,.quality select { font:inherit; background:white; border:1px solid #ccd8df; color:inherit; border-radius:7px; padding:7px 11px; }
+.quality button { cursor:pointer; }
+.quality button:disabled { cursor:default; opacity:.58; }
+.quality button:enabled:hover,.quality button:focus-visible { background:#ecfbf7; border-color:var(--teal); }
+.quality .qalert,.quality [role=alert] { color:#a63227; }
+.qcontrols { display:flex; flex-wrap:wrap; gap:8px; align-items:center; margin:10px 0; }
+.qcontrols input[type=number] { width:130px; }
+.qcards,.qcolumns,.qmetrics { display:grid; gap:14px; grid-template-columns:repeat(4,minmax(0,1fr)); }
+.quality .qcards button,.quality section { border:1px solid #dce5ea; background:white; padding:20px; text-align:left; border-radius:14px; }
+.qcards strong { display:block; font-size:29px; margin:9px 0; }
+.qcolumns { grid-template-columns:1.35fr 1fr; margin:14px 0; }
+.qstage { margin-top:20px; }
+.qbar { height:5px; background:#e5eff2; border-radius:3px; margin:9px 0; overflow:hidden; }
+.qbar i { display:block; height:100%; background:var(--teal); }
+.quality .qrow { display:flex; justify-content:space-between; width:100%; margin:10px 0; padding:12px; }
+.qrow:last-of-type { margin-bottom:25px; }
+.qmetrics b { display:block; margin-top:6px; }
+.qnotes p { margin:5px 0; }
+.quality pre { white-space:pre-wrap; overflow-wrap:anywhere; padding:12px; background:#eef7f7; }
+.qscroll { overflow:auto; }
+.qscroll table { width:100%; border-collapse:collapse; white-space:nowrap; }
+.qscroll th,.qscroll td { padding:10px; border-bottom:1px solid var(--line); }
+@media(max-width:850px){ .qcards,.qmetrics {grid-template-columns:1fr 1fr} .qcolumns{grid-template-columns:1fr} .quality .qcards button {padding:12px} }
