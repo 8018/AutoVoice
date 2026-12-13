@@ -1,5 +1,7 @@
 package com.autovoice.app
 
+import androidx.compose.ui.draw.drawWithContent
+
 import android.content.Context
 import android.os.Bundle
 import android.service.voice.VoiceInteractionService
@@ -119,8 +121,14 @@ private class AssistantWindow(private val host: Context) : VoiceInteractionSessi
                                 WindowPhase.INPUT -> "正在聆听…"
                                 else -> state.lastReplyText ?: phase.label
                             }, color = Color.White)
+                            val drawn = androidx.compose.runtime.remember(state.navigation.originTurnId, state.navigation.candidateVersion) {
+                                java.util.concurrent.atomic.AtomicBoolean()
+                            }
                             state.navigationCandidates.forEachIndexed { i, item ->
-                                FilledTonalButton(onClick = { model?.selectNavigationCandidate(state.navigation, item) }) {
+                                FilledTonalButton(modifier = androidx.compose.ui.Modifier.drawWithContent {
+                                    drawContent()
+                                    if (i == 0 && drawn.compareAndSet(false, true)) model?.candidatesDrawn(state.navigation)
+                                }, onClick = { model?.selectNavigationCandidate(state.navigation, item) }) {
                                     Text("${i+1}  ${item.poiname}  ${item.address}")
                                 }
                             }

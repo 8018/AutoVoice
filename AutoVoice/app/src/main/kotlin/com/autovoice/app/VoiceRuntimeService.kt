@@ -79,15 +79,7 @@ class VoiceRuntimeService : Service() {
         model.onKeyword = {
             if (window != null && monitoring.value) model.dismissVisibleGuide()
             if (monitoring.value && !paused && window == null && canListen()) {
-                if (!AssistantService.invokeWindow()) {
-                    stopMonitoring("无法打开助手，请重新设置默认助手")
-                } else {
-                    opening?.cancel()
-                    opening = scope.launch {
-                        delay(5000)
-                        if (window == null && monitoring.value) stopMonitoring("系统未显示助手窗口，已停止监听")
-                    }
-                }
+                openWakeWindow()
             }
         }
         scope.launch {
@@ -120,6 +112,23 @@ class VoiceRuntimeService : Service() {
         }
     }
 
+    private fun openWakeWindow() {
+        if (opening?.isActive == true) return
+        opening = scope.launch {
+            val eligible = { monitoring.value && !paused && window == null && canListen() && isAssistant() }
+            val submitted = requestWakeWindow(eligible, { AssistantService.invokeWindow() })
+            if (submitted) delay(5000)
+            if (!eligible()) return@launch
+            // Do not turn a window failure into a user request to stop background wake.
+            // End only this dialogue so that the next keyword gets a fresh attempt.
+            Log.w(TAG, "assistant window unavailable submitted=$submitted")
+            model.endAssistantInput()
+            message.value = if (submitted) "助手窗口未显示，仍在监听，请重试"
+                else "系统助手连接中断，仍在监听。请在默认助手管理中重新选择飞飞"
+            updateNotice()
+        }
+    }
+
     internal fun setPage(visible: Boolean) {
         page = visible
         if (paused) checkMonitoring()
@@ -129,6 +138,11 @@ class VoiceRuntimeService : Service() {
     internal fun attachWindow(close: () -> Unit) {
         if (paused) checkMonitoring()
         opening?.cancel()
+        if (monitoring.value && message.value.isNotBlank()) {
+            message.value = ""
+            updateNotice()
+        }
+        Log.i(TAG, "assistant window attached monitoring=${monitoring.value}")
         if (reading && !monitoring.value) model.onForeground()
         window = close
         reconcile()
@@ -213,6 +227,7 @@ class VoiceRuntimeService : Service() {
             return START_NOT_STICKY
         }
         paused = false
+        message.value = ""
         try {
             startForeground(41, notification())
         } catch (error: RuntimeException) {
@@ -220,7 +235,7 @@ class VoiceRuntimeService : Service() {
             return START_NOT_STICKY
         }
         monitoring.value = true
-        message.value = ""
+        Log.i(TAG, "wake monitoring started")
         reconcile()
         watchStartup()
         return START_NOT_STICKY
@@ -231,7 +246,7 @@ class VoiceRuntimeService : Service() {
         val open = PendingIntent.getActivity(this, 0, Intent(this, MainActivity::class.java), PendingIntent.FLAG_IMMUTABLE)
         return Notification.Builder(this, CHANNEL).setSmallIcon(android.R.drawable.ic_btn_speak_now)
             .setContentTitle("飞飞 · 后台唤醒").setOnlyAlertOnce(true)
-            .setContentText(if (paused) "麦克风已暂停，解锁后可恢复监听" else "正在使用麦克风检测「你好飞飞」")
+            .setContentText(if (paused) "麦克风已暂停，解锁后可恢复监听" else message.value.ifBlank { "正在使用麦克风检测「你好飞飞」" })
             .setOngoing(true).setContentIntent(open)
             .apply {
                 if (paused) {
@@ -261,6 +276,7 @@ class VoiceRuntimeService : Service() {
     }
 
     internal fun stopMonitoring(reason: String = "") {
+        Log.i(TAG, "wake monitoring stopped reason=$reason")
         watchdog?.cancel()
         opening?.cancel()
         monitoring.value = false

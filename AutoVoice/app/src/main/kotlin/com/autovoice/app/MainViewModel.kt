@@ -199,8 +199,14 @@ class MainViewModel internal constructor(
     fun dismissNavigationCandidates(displayed: NavigationSnapshot) =
         dialogueManager.dismissCandidates(displayed)
 
-    fun selectNavigationCandidate(displayed: NavigationSnapshot, candidate: NavigationExecutor.NavigationCandidate) =
+    fun candidatesDrawn(displayed: NavigationSnapshot) {
+        displayed.originTurnId?.let { dialogueManager.navigationExecutor.recordStage(it, "candidates_drawn") }
+    }
+
+    fun selectNavigationCandidate(displayed: NavigationSnapshot, candidate: NavigationExecutor.NavigationCandidate) {
+        displayed.originTurnId?.let { dialogueManager.navigationExecutor.recordStage(it, "candidate_tapped") }
         dialogueManager.selectCandidate(displayed, candidate)
+    }
 
     private val shutdownScope = CoroutineScope(SupervisorJob() + Dispatchers.IO)
 

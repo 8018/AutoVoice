@@ -58,7 +58,7 @@ public class SqliteSkillStore {
         }
     }
 
-    private Connection connect() throws SQLException {
+    Connection connect() throws SQLException {
         Connection c = DriverManager.getConnection("jdbc:sqlite:" + dbPath);
         try (Statement st = c.createStatement()) {
             st.execute("PRAGMA busy_timeout=5000");

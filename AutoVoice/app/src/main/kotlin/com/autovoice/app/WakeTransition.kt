@@ -17,3 +17,17 @@ internal fun wakeTransition(
     !canListen -> WakeTransition.STOP
     else -> WakeTransition.NONE
 }
+
+/** Retry only a rejected request. A submitted request may already be opening a window. */
+internal suspend fun requestWakeWindow(
+    eligible: () -> Boolean,
+    submit: () -> Boolean,
+    wait: suspend (Long) -> Unit = { kotlinx.coroutines.delay(it) },
+): Boolean {
+    repeat(5) { attempt ->
+        if (attempt > 0) wait(250)
+        if (!eligible()) return false
+        if (submit()) return true
+    }
+    return false
+}

@@ -153,6 +153,9 @@ internal object AppVoiceAssembly {
             val initialized = engine.initialize(cfg)
             check(initialized.lifecycle == EngineLifecycle.INITIALIZED) { initialized.availability.issue ?: "Engine initialization failed" }
             bindGuideDismiss(bindings.travelGuide::dismiss)
+            dialogueManager?.navigationExecutor?.recordStage = { id, stage ->
+                telemetry.recordFor(id, stage, "info", emptyMap())
+            }
             dialogueManager?.bindNavigationContextSender(bindings::sendNavigationSelectionStart)
             dialogueManager?.bindUiActions(business, dm::dismissFollowUp)
             return AppVoiceSession(engine, voice.app, dm, output, ::release)
@@ -177,6 +180,8 @@ internal object AppVoiceAssembly {
             // telemetryScope is explicitly cancelled after telemetry.close() in release().
             scope = telemetryScope,
             enabled = cfg.cloud.telemetry?.enabled ?: false,
+            elapsedMs = android.os.SystemClock::elapsedRealtime,
+            deviceModel = android.os.Build.MODEL,
             clock = { System.currentTimeMillis() + owner.clockOffsetMs() },
         )
     private fun telemetryBaseUrl(gatewayUrl: String): String =

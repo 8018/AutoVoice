@@ -31,7 +31,11 @@ public class WebMvcConfig implements WebMvcConfigurer {
     public void addInterceptors(InterceptorRegistry registry) {
         registry.addInterceptor(new AdminAuthInterceptor(adminSessionStore(), props.serviceToken()))
                 .addPathPatterns("/api/skills/**", "/api/admin/**", "/api/config/**")
+                .excludePathPatterns("/api/admin/studio/**")
                 .excludePathPatterns("/api/admin/login", "/api/admin/logout");
+        // Gateway credentials do not authorize draft access or billable evaluations.
+        registry.addInterceptor(new AdminAuthInterceptor(adminSessionStore(), ""))
+                .addPathPatterns("/api/admin/studio", "/api/admin/studio/**");
     }
 
     /** D03b 管理会话存储:TTL 由配置注入,时钟可替换(测试用)。 */

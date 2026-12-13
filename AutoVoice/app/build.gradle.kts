@@ -28,6 +28,9 @@ android {
 
     defaultConfig {
         applicationId = "com.autovoice.app"
+        if (providers.gradleProperty("devNavigationProbe").orNull == "true") {
+            testApplicationId = "com.autovoice.app.navprobe"
+        }
         minSdk = 26
         targetSdk = 34
         versionCode = 1

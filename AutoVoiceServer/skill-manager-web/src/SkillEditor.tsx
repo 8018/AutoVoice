@@ -163,7 +163,7 @@ export default function SkillEditor({ skill, dirtyRef, onClose }: EditorProps) {
     if (!form.id.trim() || !form.name.trim()) {
       setFocused(false);
       setTab('info');
-      setErr(!form.id.trim() ? '请填写 Skill ID' : '请填写 Skill 名称');
+      setErr(!form.id.trim() ? '请填写 连接 ID' : '请填写 连接名称');
       return;
     }
     setSaving(true);
@@ -173,7 +173,7 @@ export default function SkillEditor({ skill, dirtyRef, onClose }: EditorProps) {
       onClose(skill ? '已保存' : '已创建');
     } catch (e) {
       const message = e instanceof Error ? e.message : String(e);
-      setErr(message === 'http 409' ? 'Skill ID 已存在' : message);
+      setErr(message === 'http 409' ? '连接 ID 已存在' : message);
       setSaving(false);
     }
   }
@@ -184,7 +184,7 @@ export default function SkillEditor({ skill, dirtyRef, onClose }: EditorProps) {
         <div className="editor-line">
           <div className="editor-group">
             <span className="brand-icon"><Icon name="voice" /></span><strong>AutoVoice</strong>
-            <span>/</span><button className="plain" onClick={cancel} disabled={saving}>Skill 管理</button>
+            <span>/</span><button className="plain" onClick={cancel} disabled={saving}>服务连接</button>
             <span>/ {skill ? '编辑' : '新建'}</span>
           </div>
           <div className="editor-group">
@@ -209,16 +209,16 @@ export default function SkillEditor({ skill, dirtyRef, onClose }: EditorProps) {
           <div className="editor-line">
             <div className="editor-group">
               <span className="skill-icon"><Icon name="skill" /></span>
-              <h1>{form.name || (skill ? skill.id : '新建 Skill')}</h1>
+              <h1>{form.name || (skill ? skill.id : '新建连接')}</h1>
               <code>{form.id}</code>
             </div>
             <label className="editor-group">
               {form.enabled ? '已启用' : '已停用'}
-              <input type="checkbox" role="switch" aria-label="启用 Skill" checked={form.enabled}
+              <input type="checkbox" role="switch" aria-label="启用连接" checked={form.enabled}
                      onChange={e => setForm({ ...form, enabled: e.target.checked })} />
             </label>
           </div>
-          <nav aria-label="Skill 配置">
+          <nav aria-label="连接配置">
             {(Object.keys(tabs) as Tab[]).map(key => (
               <button key={key} aria-pressed={tab === key} onClick={() => setTab(key)}>
                 <Icon name={key} />{tabs[key]}
@@ -229,9 +229,9 @@ export default function SkillEditor({ skill, dirtyRef, onClose }: EditorProps) {
         </>}
         <section className="editor-sheet" hidden={tab !== 'info'}>
           {!focused && <div className="editor-fields">
-            {!skill && <label>Skill ID<input value={form.id} placeholder="例如 maps"
+            {!skill && <label>连接 ID<input value={form.id} placeholder="例如 maps"
               onChange={e => setForm({ ...form, id: e.target.value })} /></label>}
-            <label>Skill 名称<input value={form.name} onChange={e => setForm({ ...form, name: e.target.value })} /></label>
+            <label>连接名称<input value={form.name} onChange={e => setForm({ ...form, name: e.target.value })} /></label>
             <label>模型域<select value={form.scope}
               onChange={e => setForm({ ...form, scope: e.target.value as Skill['scope'] })}>
               <option value="llm">业务 LLM</option>
@@ -239,7 +239,7 @@ export default function SkillEditor({ skill, dirtyRef, onClose }: EditorProps) {
             </select></label>
           </div>}
           <div className="editor-line">
-            <div><label htmlFor="description">技能描述</label> <small>供模型判断何时调用</small></div>
+            <div><label htmlFor="description">连接描述</label> <small>供模型判断何时调用</small></div>
             <button className="plain" onClick={() => {
               setFocused(!focused);
               description.current?.focus();
@@ -262,7 +262,7 @@ export default function SkillEditor({ skill, dirtyRef, onClose }: EditorProps) {
               <Icon name="refresh" />{discovering ? '发现中…' : '发现工具'}
             </button>
           </div>
-          <p role="status">{!skill ? '创建 Skill 后可发现工具。' : !form.mcpUrl ? '请先在 MCP 连接中填写地址。'
+          <p role="status">{!skill ? '创建连接 后可发现工具。' : !form.mcpUrl ? '请先在 MCP 连接中填写地址。'
             : `已启用 ${enabledCount} 项，共 ${form.tools.length} 项`}</p>
           {form.tools.map(t => (
             <div className="tool-row" key={t.name}>

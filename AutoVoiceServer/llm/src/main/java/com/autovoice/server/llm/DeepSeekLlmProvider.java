@@ -96,7 +96,7 @@ public final class DeepSeekLlmProvider implements LlmProvider, AutoCloseable {
     public static final String MODEL = "deepseek-flash";
 
     /** 系统提示词：车控指令 → car_control 工具，其余口语回答。 */
-    static final String DEFAULT_SYSTEM_PROMPT =
+    public static final String DEFAULT_SYSTEM_PROMPT =
             "你是车载语音助手。仅车窗调用 car_control，空调由独立服务处理，不得声称已经执行空调操作；导航遵守本轮提供的工具与候选确认规则。"
                     + "其他回答简短自然，不超过两句。";
 
@@ -388,7 +388,7 @@ public final class DeepSeekLlmProvider implements LlmProvider, AutoCloseable {
                     String outcome = "error";
                     try {
                         NavigationTrace trace=navigationTrace(call.name(),call.argumentsJson(),utteranceId,text);
-                        String value = runTool(call.name(), NavigationRequestContext.bind(
+                        String value = runTool(call.id(), call.name(), NavigationRequestContext.bind(
                                 call.name(), call.argumentsJson(), ctx, text),trace);
                         outcome = "ok";
                         return value;
@@ -658,14 +658,14 @@ public final class DeepSeekLlmProvider implements LlmProvider, AutoCloseable {
         return trace;
     }
 
-    private String runTool(String name, String argumentsJson,NavigationTrace trace) {
+    private String runTool(String callId, String name, String argumentsJson,NavigationTrace trace) {
         if (Thread.currentThread().isInterrupted()) {
             throw new LlmException("tool call cancelled before execution: " + name);
         }
         if (executor == null) {
             throw new LlmException("工具执行不可用");
         }
-        return executor.execute(name, argumentsJson,trace);
+        return executor.executeCall(callId, name, argumentsJson, trace);
     }
 
     @Override

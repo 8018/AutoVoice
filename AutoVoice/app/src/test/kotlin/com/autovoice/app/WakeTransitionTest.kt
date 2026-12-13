@@ -19,4 +19,24 @@ class WakeTransitionTest {
             }
         }
     }
+
+    @Test fun `temporary disconnect retries until first accepted request`() = kotlinx.coroutines.runBlocking {
+        var attempts = 0
+        assertEquals(true, requestWakeWindow({ true }, { ++attempts == 3 }, {}))
+        assertEquals(3, attempts)
+    }
+
+    @Test fun `permission loss or stop cancels remaining attempts`() = kotlinx.coroutines.runBlocking {
+        var enabled = true
+        var attempts = 0
+        assertEquals(false, requestWakeWindow({ enabled }, { attempts++; false }, { enabled = false }))
+        assertEquals(1, attempts)
+    }
+
+    @Test fun `permanent disconnect is bounded and next keyword can retry`() = kotlinx.coroutines.runBlocking {
+        var attempts = 0
+        assertEquals(false, requestWakeWindow({ true }, { attempts++; false }, {}))
+        assertEquals(5, attempts)
+        assertEquals(true, requestWakeWindow({ true }, { true }, {}))
+    }
 }
