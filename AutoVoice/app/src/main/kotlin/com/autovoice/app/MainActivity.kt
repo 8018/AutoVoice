@@ -174,6 +174,7 @@ class MainActivity : ComponentActivity() {
                         onSubmitText = viewModel::submitText,
                         onClimate = viewModel::controlClimate,
                         onDismissNavigationCandidates = viewModel::dismissNavigationCandidates,
+                        onCandidatesDrawn = viewModel::candidatesDrawn,
                         onSelectNavigationCandidate = viewModel::selectNavigationCandidate,
                         onDismissTravelGuide = viewModel::dismissTravelGuide,
                     )

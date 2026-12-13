@@ -11,4 +11,8 @@ public interface ToolExecutor {
     default String execute(String toolName, String argumentsJson, NavigationTrace trace) {
         return execute(toolName, argumentsJson);
     }
+
+    default String executeCall(String callId, String toolName, String argumentsJson, NavigationTrace trace) {
+        return execute(toolName, argumentsJson, trace);
+    }
 }

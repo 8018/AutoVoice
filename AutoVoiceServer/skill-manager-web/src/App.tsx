@@ -2,6 +2,7 @@ import { useEffect, useRef, useState } from 'react';
 import * as api from './api';
 import type { Skill } from './types';
 import SkillEditor from './SkillEditor';
+import Studio from './Studio';
 
 export default function App() {
   const [authed, setAuthed] = useState<boolean>(() => localStorage.getItem('skill-authed') === '1');
@@ -89,7 +90,7 @@ export default function App() {
   }
 
   async function doDelete(s: Skill) {
-    if (!confirm(`删除 skill ${s.id}？`)) return;
+    if (!confirm(`删除 MCP 连接 ${s.id}？`)) return;
     try {
       await api.deleteSkill(s.id);
       load();
@@ -164,8 +165,8 @@ export default function App() {
   const selected = skills?.find(s => page === '#edit/' + encodeURIComponent(s.id));
 
   function returnToList(message = '') {
-    window.history.replaceState(null, '', window.location.pathname + window.location.search);
-    setPage('');
+    window.history.replaceState(null, '', window.location.pathname + window.location.search+'#tools');
+    setPage('#tools');
     setMsg(message);
     setErr('');
     if (message) load();
@@ -174,7 +175,7 @@ export default function App() {
   if (!authed) {
     return (
       <div className="login">
-        <h1>Skill 管理平台</h1>
+        <h1>技能管理平台</h1>
         <input type="password" placeholder="管理口令" value={password}
                onChange={(e) => setPassword(e.target.value)} />
         <button onClick={doLogin}>登录</button>
@@ -189,19 +190,19 @@ export default function App() {
 
   return (
     <div className="app">
-      <div className="topbar">
-        <h1>Skill 管理平台</h1>
-        <button onClick={() => { setAuthed(false); localStorage.removeItem('skill-authed'); }}>退出</button>
-      </div>
       {msg && <p className="msg" role="status">{msg}</p>}
       {err && <p className="err" role="alert">{err}</p>}
       {editing ? (
         <div className="list-pane">
           <a href="#">← 返回列表</a>
-          <p>{skills ? '未找到该 Skill' : err ? '加载失败' : '加载中…'}</p>
+          <p>{skills ? '未找到该连接' : err ? '加载失败' : '加载中…'}</p>
         </div>
       ) : (
-        <>
+        skills && <Studio skills={skills} dirty={dirty} page={page} onExit={async()=>{
+          if(dirty.current&&!confirm('放弃修改并退出？'))return
+          await fetch('/api/admin/logout',{method:'POST'})
+          setAuthed(false);setPassword('');setSkills(null);localStorage.removeItem('skill-authed')
+        }} settings={<>
           <details className="prompt-pane">
             <summary>业务 LLM 系统提示词（导航、车控与工具调用）</summary>
             <textarea value={prompt} rows={3}
@@ -222,6 +223,7 @@ export default function App() {
               <button onClick={doResetChatPrompt}>恢复默认</button>
             </div>
           </details>
+        </>} connections={
           <div className="list-pane">
             {skills?.map((s) => (
               <div key={s.id} className="row">
@@ -235,9 +237,9 @@ export default function App() {
                 <button onClick={() => doDelete(s)}>删除</button>
               </div>
             ))}
-            <button className="new" onClick={() => { window.location.hash = 'new'; }}>+ 新建 skill</button>
+            <button className="new" onClick={() => { window.location.hash = 'new'; }}>+ 新建连接</button>
           </div>
-        </>
+        }/>
       )}
     </div>
   );

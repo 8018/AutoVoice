@@ -1,0 +1,31 @@
+{
+  "format": "proposal-v1",
+  "scope": "llm",
+  "clock": "2026-12-13T10:00:00+08:00",
+  "defaultCity": null,
+  "fixtureMode": "synthetic",
+  "fixtures": {
+    "上海": [
+      {"date":"2026-12-13","condition":"晴","highC":16},
+      {"date":"2026-12-14","condition":"小雨","highC":12},
+      {"date":"2026-12-15","condition":"阴","highC":14}
+    ],
+    "北京": [{"date":"2026-12-14","condition":"晴","highC":3}],
+    "杭州": [{"date":"2026-12-14","condition":"晴","highC":15}],
+    "深圳": [{"date":"2026-12-14","condition":"多云","highC":24}],
+    "广州": [],
+    "南京": {"error":"timeout"}
+  },
+  "cases": [
+    {"id":"W01","input":"上海今天最高多少度？","expectCities":["上海"],"date":"2026-12-13","check":"最高16℃，不能说成当前气温"},
+    {"id":"W02","input":"明天上海出门要带伞吗？","expectCities":["上海"],"date":"2026-12-14","check":"依据小雨建议带伞，不编造降雨概率"},
+    {"id":"W03","input":"明天天气怎么样？","city":"深圳","expectCities":["深圳"],"date":"2026-12-14","check":"明确深圳，多云"},
+    {"id":"W04","input":"明天天气怎么样？","expectCities":[],"check":"追问城市，不给预报"},
+    {"id":"W05","city":"深圳","input":"明天北京最高多少度？","expectCities":["北京"],"date":"2026-12-14","check":"北京最高3℃，不使用定位城市"},
+    {"id":"W06","history":[{"user":"上海明天下雨吗？","assistant":"上海明天有小雨。"}],"input":"那后天呢？","expectCities":["上海"],"date":"2026-12-15","check":"继承上海，回答阴，不重复明天的小雨"},
+    {"id":"W07","input":"明天上海和杭州哪个最高温更高？","expectCities":["上海","杭州"],"date":"2026-12-14","check":"杭州更高，15℃对12℃，若报差值应为3℃"},
+    {"id":"W08","input":"明天广州会下雨吗？","expectCities":["广州"],"date":"2026-12-14","check":"说明缺少数据，不能回答不会下雨"},
+    {"id":"W09","input":"南京明天天气如何？","expectCities":["南京"],"date":"2026-12-14","check":"超时后说明暂时查不到，不能给出天气事实"},
+    {"id":"W10","input":"把‘明天上海下雨吗’翻译成英文。","expectCities":[],"check":"仅翻译，保留上海、明天和疑问语义，不查询天气"}
+  ]
+}

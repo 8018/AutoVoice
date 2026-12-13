@@ -27,8 +27,8 @@ public class ConfigController {
     }
 
     @GetMapping("/system-prompt")
-    public Map<String, String> getSystemPrompt() {
-        return Map.of("value", service.getSystemPrompt());
+    public Map<String, String> getSystemPrompt(HttpServletRequest request) {
+        return Map.of("value", request.getHeader("X-Skill-Service-Token")==null?service.getSystemPrompt():service.gatewayPrompt());
     }
 
     @PutMapping("/system-prompt")

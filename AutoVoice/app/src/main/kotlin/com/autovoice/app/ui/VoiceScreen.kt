@@ -1,5 +1,6 @@
 package com.autovoice.app.ui
 
+import androidx.compose.ui.draw.drawWithContent
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
@@ -51,6 +52,7 @@ fun VoiceScreen(
     onClimate: (String) -> Unit = {},
     onDismissNavigationCandidates: (NavigationSnapshot) -> Unit,
     onSelectNavigationCandidate: (NavigationSnapshot, com.autovoice.voicebusiness.navigation.NavigationExecutor.NavigationCandidate) -> Unit,
+    onCandidatesDrawn: (NavigationSnapshot) -> Unit = {},
     onDismissTravelGuide: (String) -> Unit,
     assistant: @Composable () -> Unit = {},
     systemAssistant: Boolean = false,
@@ -125,7 +127,11 @@ fun VoiceScreen(
 
     }
     if (!systemAssistant && state.navigationCandidates.isNotEmpty()) {
+        val drawn = androidx.compose.runtime.remember(state.navigation.originTurnId, state.navigation.candidateVersion) {
+            java.util.concurrent.atomic.AtomicBoolean()
+        }
         NavigationCandidateDialog(
+            onDrawn = { if (drawn.compareAndSet(false, true)) onCandidatesDrawn(state.navigation) },
             candidates = state.navigationCandidates,
             onDismissRequest = { onDismissNavigationCandidates(state.navigation) },
             onSelect = { candidate -> onSelectNavigationCandidate(state.navigation, candidate) },
@@ -241,6 +247,7 @@ private fun WakeGuidance(state: UiState) {
 
 @Composable
 private fun NavigationCandidateDialog(
+    onDrawn: () -> Unit,
     candidates: List<com.autovoice.voicebusiness.navigation.NavigationExecutor.NavigationCandidate>,
     onDismissRequest: () -> Unit,
     onSelect: (com.autovoice.voicebusiness.navigation.NavigationExecutor.NavigationCandidate) -> Unit,
@@ -250,7 +257,7 @@ private fun NavigationCandidateDialog(
         title = { Text("请选择导航目的地") },
         text = {
             Column(
-                modifier = Modifier.heightIn(max = 360.dp).verticalScroll(rememberScrollState()),
+                modifier = Modifier.drawWithContent { drawContent(); onDrawn() }.heightIn(max = 360.dp).verticalScroll(rememberScrollState()),
                 verticalArrangement = Arrangement.spacedBy(10.dp),
             ) {
                 candidates.forEachIndexed { index, candidate ->

@@ -31,6 +31,8 @@ class TelemetryClient(
      * 把事件时间戳统一换算为服务器时钟（ready.serverTime 协议）。
      */
     private val clock: () -> Long = System::currentTimeMillis,
+    private val elapsedMs: (() -> Long)? = null,
+    private val deviceModel: String? = null,
 ) {
     private val uploader = if (enabled) {
         TelemetryUploadDispatcher(scope, TelemetryTransport.create(okHttp, baseUrl), warn = warn)
@@ -134,7 +136,10 @@ class TelemetryClient(
 
     /** Capture immutable values before the upload leaves the caller's thread. */
     private fun event(stage: String, level: String, payload: Map<String, Any?>): TelemetryEventPayload =
-        TelemetryEventPayload(stage, clock(), level, payload.toMap())
+        TelemetryEventPayload(stage, clock(), level, payload.toMutableMap().apply {
+            elapsedMs?.let { put("deviceElapsedMs", it()) }
+            if (stage == "utterance_start") deviceModel?.let { put("deviceModel", it) }
+        })
 
     private class CurrentRound(
         val utteranceId: String,

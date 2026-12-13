@@ -34,7 +34,8 @@ const mapsSkill: Skill = {
 
 describe('skill manager', () => {
   beforeEach(() => {
-    window.history.replaceState(null, '', '/');
+    window.history.replaceState(null, '', '/#tools');
+    vi.stubGlobal('fetch',vi.fn(async()=>new Response(JSON.stringify({snapshot:'abc',state:{ready:true,drafts:[],tools:[]}}))));
     localStorage.clear();
     vi.mocked(api.listSkills).mockResolvedValue([mapsSkill]);
     vi.mocked(api.getSystemPrompt).mockResolvedValue('业务提示词');
@@ -93,9 +94,9 @@ describe('skill manager', () => {
 
     expect(await screen.findByDisplayValue('搜索周边并导航')).toBeInTheDocument();
     expect(screen.queryByText(/业务 LLM 系统提示词/)).toBeNull();
-    await user.click(screen.getByText('Skill 管理'));
-    await user.click(await screen.findByText('+ 新建 skill'));
-    expect(await screen.findByLabelText('Skill 名称')).toHaveValue('');
+    await user.click(screen.getByText('服务连接'));
+    await user.click(await screen.findByText('+ 新建连接'));
+    expect(await screen.findByLabelText('连接名称')).toHaveValue('');
     await user.click(screen.getByText('取消'));
     expect(await screen.findByText('高德导航')).toBeInTheDocument();
     expect(api.createSkill).not.toHaveBeenCalled();
@@ -109,7 +110,7 @@ describe('skill manager', () => {
     await user.click(await screen.findByText('高德导航'));
     await user.click(await screen.findByText('专注编辑'));
     expect(screen.queryByText('MCP 连接')).toBeNull();
-    const description = screen.getByLabelText('技能描述');
+    const description = screen.getByLabelText('连接描述');
     expect(description).toHaveFocus();
     await user.clear(description);
     await user.type(description, '新描述{Escape}');
@@ -118,12 +119,12 @@ describe('skill manager', () => {
     await user.click(screen.getByText('取消'));
     await user.click(screen.getByText('继续编辑'));
     await user.click(screen.getByText('基本信息'));
-    expect(screen.getByLabelText('技能描述')).toHaveValue('新描述');
+    expect(screen.getByLabelText('连接描述')).toHaveValue('新描述');
     expect(screen.getByText('3 字符')).toBeVisible();
     const unload = new Event('beforeunload', { cancelable: true });
     window.dispatchEvent(unload);
     expect(unload.defaultPrevented).toBe(true);
-    await user.click(screen.getByText('Skill 管理'));
+    await user.click(screen.getByText('服务连接'));
     await user.click(screen.getByText('放弃修改'));
     expect(await screen.findByText('搜索周边并导航')).toBeVisible();
     expect(api.updateSkill).not.toHaveBeenCalled();
@@ -149,9 +150,9 @@ describe('skill manager', () => {
     localStorage.setItem('skill-authed', '1');
     const user = userEvent.setup();
     render(<App />);
-    await user.click(await screen.findByText('+ 新建 skill'));
-    await user.type(await screen.findByLabelText('Skill ID'), 'maps2');
-    await user.type(screen.getByLabelText('Skill 名称'), '导航');
+    await user.click(await screen.findByText('+ 新建连接'));
+    await user.type(await screen.findByLabelText('连接 ID'), 'maps2');
+    await user.type(screen.getByLabelText('连接名称'), '导航');
     await user.click(screen.getByText('MCP 连接'));
     await user.type(screen.getByLabelText('MCP 地址'), mapsSkill.mcpUrl);
     await user.click(screen.getByText('创建'));
@@ -170,6 +171,7 @@ describe('skill manager', () => {
     await user.click(within(skillRow).getByRole('button', { name: '禁用' }));
     expect(api.setEnabled).toHaveBeenCalledWith('maps', false);
 
+    await user.click(screen.getByText("设置"));
     const pane = screen.getByText(/业务 LLM 系统提示词/).closest('details') as HTMLElement;
     await user.click(within(pane).getByText(/业务 LLM 系统提示词/));
     const input = within(pane).getByRole('textbox');

@@ -25,6 +25,7 @@ class NavigationExecutor(
     val session: NavigationSession = NavigationSession(),
     private val opener: (String) -> Boolean,
 ) {
+    @Volatile var recordStage: (String, String) -> Unit = { _, _ -> }
     private val dialoguePolicy = NavigationDialoguePolicy()
 
     fun abortPendingTask() = session.abortSelection()
@@ -105,7 +106,10 @@ class NavigationExecutor(
             else buildRoutePlanUri(poiname, lat, lon, waypoints)
         val handoffGeneration = session.beginHandoff(trip)
         clearCandidatesBeforeOpen()
+        val origin = if (selectionId != null) pending.originTurnId ?: turnId else turnId
+        recordStage(origin, "map_launch_request")
         val opened = runCatching { opener(uri) }.getOrDefault(false)
+        recordStage(origin, if (opened) "map_launch_accepted" else "map_launch_failed")
         session.finishHandoff(handoffGeneration, opened)
         return opened
     }

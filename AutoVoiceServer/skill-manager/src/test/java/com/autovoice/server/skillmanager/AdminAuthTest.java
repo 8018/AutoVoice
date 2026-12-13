@@ -22,6 +22,23 @@ class AdminAuthTest {
     @Autowired MockMvc mvc;
 
     @Test
+    void studioRequiresAdminSessionAndKeepsGatewayConfigurationSeparate() throws Exception {
+        mvc.perform(get("/api/admin/studio").header("X-Skill-Service-Token", "svc-secret"))
+                .andExpect(status().isUnauthorized());
+        Cookie cookie = login();
+        mvc.perform(post("/api/admin/studio/drafts").cookie(cookie)
+                        .contentType(MediaType.APPLICATION_JSON)
+                        .content("""
+                            {"id":"first","revision":0,"name":"规则","instructions":"仅翻译","bindings":[],"examples":[]}
+                            """))
+                .andExpect(status().isOk()).andExpect(jsonPath("$.revision").value(1));
+        mvc.perform(get("/api/admin/studio").cookie(cookie))
+                .andExpect(status().isOk()).andExpect(jsonPath("$.snapshot").isNotEmpty())
+                .andExpect(jsonPath("$.state.drafts[0].instructions").value("仅翻译"));
+        mvc.perform(get("/api/skills/first").cookie(cookie)).andExpect(status().isNotFound());
+    }
+
+    @Test
     void wrongPasswordRejected() throws Exception {
         mvc.perform(post("/api/admin/login")
                         .contentType(MediaType.APPLICATION_JSON)

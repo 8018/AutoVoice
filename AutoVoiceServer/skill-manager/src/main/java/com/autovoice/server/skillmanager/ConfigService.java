@@ -22,6 +22,15 @@ public final class ConfigService {
     }
 
     /** 保存并触发网关刷新（空串合法 = 恢复默认）。 */
+    String gatewayPrompt() {
+        String base=getSystemPrompt();
+        String rules=store.getSetting("studio_prompt").orElse("");
+        if (rules.isEmpty()) return base;
+        return (base.isBlank()?com.autovoice.server.llm.DeepSeekLlmProvider.DEFAULT_SYSTEM_PROMPT:base)+rules;
+    }
+
+    void refreshRules() { notifier.notifySkillChanged("system-prompt"); }
+
     public void setSystemPrompt(String value) {
         store.setSetting(SYSTEM_PROMPT_KEY, value);
         notifier.notifySkillChanged("system-prompt");
