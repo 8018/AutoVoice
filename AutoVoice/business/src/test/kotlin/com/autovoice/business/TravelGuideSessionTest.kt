@@ -32,6 +32,29 @@ class TravelGuideSessionTest {
         assertEquals(3, snapshots.size)
     }
 
+    @Test fun `next command hides completed guide without cancelling or reopening it`() {
+        guide.confirmTurn("trip")
+        guide.admit("trip", "s")
+        guide.frame("trip", "s", "start", "")
+        guide.frame("trip", "s", "delta", "day one")
+        guide.frame("trip", "s", "complete", "")
+        guide.confirmTurn("trip")
+        assertEquals(true, snapshots.last().visible)
+
+        guide.confirmTurn("climate")
+        assertFalse(snapshots.last().visible)
+        guide.admit("trip", "s")
+        guide.frame("trip", "s", "error", "late")
+        assertFalse(snapshots.last().visible)
+        assertEquals(emptyList<String>(), cancels)
+    }
+
+    @Test fun `next command hides guide error without a replacement guide`() {
+        guide.admit("trip", null)
+        guide.confirmTurn("navigation")
+        assertFalse(snapshots.last().visible)
+    }
+
     @Test fun `replacement cancels only active stream and rejects retired admission and frames`() {
         guide.confirmTurn("old")
         guide.admit("old", "a")

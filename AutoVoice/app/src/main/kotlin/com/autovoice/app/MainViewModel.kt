@@ -352,9 +352,8 @@ class MainViewModel internal constructor(
     private fun dialogueToUiPhase(state: DialogueState): VoiceUiPhase = when (state) {
         DialogueState.DORMANT -> VoiceUiPhase.IDLE
         DialogueState.LISTENING -> VoiceUiPhase.LISTENING
-        DialogueState.PROCESSING,
-        DialogueState.RESPONDING,
-        -> VoiceUiPhase.UNDERSTANDING
+        DialogueState.PROCESSING -> VoiceUiPhase.UNDERSTANDING
+        DialogueState.RESPONDING -> VoiceUiPhase.EXECUTING
         DialogueState.SPEAKING -> VoiceUiPhase.SPEAKING
     }
 
@@ -408,6 +407,8 @@ class MainViewModel internal constructor(
                         sink = { if (current()) addDecision(it) },
                         vehicle = vehicleState, vehicleContext = vehicleContext, dialogueManager = dialogueManager,
                         onVehicleApplied = { updateUi { it.copy(vehicle = VehicleUiState.from(vehicleState)) } },
+                        // A live transcript for the new command can arrive before admission.
+                        onCommandAdmitted = { updateUi { it.copy(lastReplyText = null, lastWinner = null) } },
                         onLocalRecognized = { text -> updateUi { it.copy(lastRecognizedText = text) } },
                         onReplyText = { text -> updateUi { it.copy(lastReplyText = text) } },
                         onCloudPending = { pending -> updateUi { it.copy(cloudPending = pending) } },

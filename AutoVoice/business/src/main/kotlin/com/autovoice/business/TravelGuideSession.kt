@@ -28,7 +28,7 @@ class TravelGuideSession(
     @Synchronized fun confirmTurn(turn: String) {
         if (closed) return
         confirmedTurn = turn
-        if (state.generating && state.turnId != turn) interrupt()
+        if (state.turnId != turn && (state.visible || state.generating)) interrupt()
     }
 
     @Synchronized fun admit(turn: String, segment: String?) {

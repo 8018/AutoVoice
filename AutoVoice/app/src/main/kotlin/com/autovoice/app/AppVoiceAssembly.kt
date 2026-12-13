@@ -46,6 +46,7 @@ internal object AppVoiceAssembly {
         onDialogueExit: () -> Unit = {},
         onTextInputError: (String) -> Unit = {},
         onGuideChanged: (TravelGuideSnapshot) -> Unit = {},
+        onCommandAdmitted: () -> Unit = {},
         bindGuideDismiss: ((String) -> Unit) -> Unit = {},
         vehicleContext: VehicleContextProvider = PhoneVehicleContextProvider(context),
         onCaptureState: (CaptureState) -> Unit = {},
@@ -117,7 +118,10 @@ internal object AppVoiceAssembly {
                 onTravelGuideStarted = bindings::startTravelGuide)
             val dm = VoiceBusinessService(
                 tts = output, business = business, scope = scope, engine = voice.dialogue,
-                onTurnAdmitted = bindings.travelGuide::confirmTurn,
+                onTurnAdmitted = { turn ->
+                    onCommandAdmitted()
+                    bindings.travelGuide.confirmTurn(turn)
+                },
                 onCurrentTextFailure = { onTextInputError("云端处理失败，请重试") },
                 onExecution = { turnId, intent, result ->
                     telemetry.recordFor(
