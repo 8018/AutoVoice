@@ -72,6 +72,7 @@ public class SqliteTelemetryStore {
                     )
                     """);
             st.execute("CREATE INDEX IF NOT EXISTS idx_events_utt ON events(utterance_id)");
+            st.execute("CREATE INDEX IF NOT EXISTS idx_quality_window ON rounds(source,start_ms,utterance_id)");
             st.execute("CREATE INDEX IF NOT EXISTS idx_rounds_created ON rounds(created_ms)");
             st.execute("""
                     CREATE INDEX IF NOT EXISTS idx_navigation_terminal_time ON events(ts_ms)
@@ -328,7 +329,31 @@ public class SqliteTelemetryStore {
                 rs.getString("audio_path"));
     }
 
-    private static Map<String, Object> parsePayload(String json) {
+    // Persist WAL only on opt-in installations with local storage. Long snapshots must not
+    // stall the single writer. Backups must use SQLite backup, not a copy of the main file.
+    void enableQualityReads() {
+        try (var c = connect(); var st = c.createStatement();
+             var rs = st.executeQuery("PRAGMA journal_mode=WAL")) {
+            if (!rs.next() || !"wal".equalsIgnoreCase(rs.getString(1)))
+                throw new IllegalStateException("quality requires SQLite WAL on local storage");
+        } catch (SQLException e) {
+            throw new IllegalStateException("cannot configure quality reads",e);
+        }
+    }
+
+    Connection qualityRead() throws SQLException {
+        Connection c = connect();
+        try (Statement st = c.createStatement()) {
+            st.execute("PRAGMA query_only=ON");
+            c.setAutoCommit(false);
+            return c;
+        } catch (SQLException e) {
+            c.close();
+            throw e;
+        }
+    }
+
+    static Map<String, Object> parsePayload(String json) {
         if (json == null || json.isBlank()) {
             return null;
         }

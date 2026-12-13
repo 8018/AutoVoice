@@ -39,6 +39,7 @@ class TelemetryConfigTest {
 
         @Test
         void recorderIsNoopAndModuleNotAssembled() {
+            assertTrue(ctx.getBeansOfType(QualityController.class).isEmpty());
             assertSame(NoopTelemetryRecorder.INSTANCE, recorder);
             assertTrue(ctx.getBeansOfType(TelemetryService.class).isEmpty(),
                     "enabled=false 时 TelemetryService 不应注册");
@@ -54,6 +55,11 @@ class TelemetryConfigTest {
                     "autovoice.telemetry.db-path=${java.io.tmpdir}/autovoice-fix-${random.uuid}.db",
                     "autovoice.telemetry.audio-dir=${java.io.tmpdir}/autovoice-telemetry-test/audio"})
     class Enabled {
+        @Autowired ApplicationContext context;
+
+        @Test void qualityIsOptIn() {
+            assertTrue(context.getBeansOfType(QualityController.class).isEmpty());
+        }
 
         @Autowired
         TelemetryRecorder recorder;

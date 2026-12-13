@@ -1,0 +1,128 @@
+{
+  "rounds": [
+    {
+      "id": "A",
+      "start": 1000,
+      "end": 1100
+    },
+    {
+      "id": "B",
+      "start": 2000,
+      "end": 2200
+    },
+    {
+      "id": "C",
+      "start": 3000,
+      "end": 3300
+    },
+    {
+      "id": "D",
+      "start": 4000,
+      "end": 4400
+    },
+    {
+      "id": "E",
+      "start": 5000,
+      "end": null
+    },
+    {
+      "id": "F",
+      "start": 6000,
+      "end": 6500
+    }
+  ],
+  "events": [
+    [
+      "A",
+      "device_arbiter",
+      {
+        "reason": "both_failed"
+      }
+    ],
+    [
+      "B",
+      "device_arbiter",
+      {
+        "route": "cloud"
+      }
+    ],
+    [
+      "C",
+      "device_arbiter",
+      {
+        "route": "cloud"
+      }
+    ],
+    [
+      "F",
+      "device_arbiter",
+      {
+        "route": "cloud"
+      }
+    ],
+    [
+      "D",
+      "device_arbiter",
+      {
+        "reason": "cloud_timeout_use_local"
+      }
+    ],
+    [
+      "B",
+      "execute",
+      {
+        "result": "applied"
+      }
+    ],
+    [
+      "C",
+      "execute",
+      {
+        "result": "failed"
+      }
+    ],
+    [
+      "D",
+      "execute",
+      {
+        "result": "applied"
+      }
+    ],
+    [
+      "F",
+      "execute",
+      {
+        "result": "rejected"
+      }
+    ],
+    [
+      "B",
+      "tts_play_request",
+      {}
+    ],
+    [
+      "F",
+      "tts_play_request",
+      {}
+    ],
+    [
+      "C",
+      "tts_play_end",
+      {
+        "event": "completed"
+      }
+    ],
+    [
+      "D",
+      "tts_play_interrupted",
+      {}
+    ],
+    [
+      "B",
+      "tts_play_end",
+      {
+        "event": "failed"
+      }
+    ]
+  ]
+}

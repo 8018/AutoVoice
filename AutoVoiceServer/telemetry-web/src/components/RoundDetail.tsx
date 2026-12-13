@@ -7,9 +7,10 @@ import AudioPlayer from "./AudioPlayer";
 
 interface Props {
   utteranceId: string;
+  denied?: () => void;
 }
 
-export default function RoundDetail({ utteranceId }: Props) {
+export default function RoundDetail({ utteranceId, denied }: Props) {
   const [detail, setDetail] = useState<RoundDetailData | null>(null);
   const [error, setError] = useState<string | null>(null);
   const [loaded, setLoaded] = useState(false);
@@ -26,8 +27,9 @@ export default function RoundDetail({ utteranceId }: Props) {
           setLoaded(true);
         }
       })
-      .catch(() => {
+      .catch((error) => {
         if (alive) {
+          if (error instanceof Error && error.message === "http 401") denied?.();
           setError("明细拉取失败");
           setLoaded(true);
         }
@@ -35,7 +37,7 @@ export default function RoundDetail({ utteranceId }: Props) {
     return () => {
       alive = false;
     };
-  }, [utteranceId]);
+  }, [utteranceId, denied]);
 
   if (error) return <p className="hint err">{error}</p>;
   if (!loaded) return <p className="hint">加载中…</p>;

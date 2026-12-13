@@ -48,11 +48,11 @@ export default function Stats({ rounds }: Props) {
         <div className="value">{s.total}</div>
       </div>
       <div className="stat-card">
-        <div className="label">失败轮</div>
+        <div className="label">仲裁失败</div>
         <div className={s.failed > 0 ? "value err" : "value ok"}>{s.failed}</div>
       </div>
       <div className="stat-card">
-        <div className="label">平均端到端耗时</div>
+        <div className="label">平均轮次跨度</div>
         <div className="value">{s.avgE2E === null ? "—" : fmtMs(s.avgE2E)}</div>
       </div>
       <div className="stat-card">

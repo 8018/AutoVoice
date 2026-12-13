@@ -1,0 +1,16 @@
+{
+  "abnormalIds": [
+    "A",
+    "B",
+    "C"
+  ],
+  "percentilesMs": [
+    300,
+    500,
+    500
+  ],
+  "beforeLateIds": [
+    "A",
+    "C"
+  ]
+}
