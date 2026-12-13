@@ -65,12 +65,12 @@ describe('skill manager', () => {
     render(<App />);
 
     await user.click(await screen.findByText('高德导航'));
-    const formPane = (await screen.findByRole('heading', { name: '编辑 maps' })).closest('.form-pane') as HTMLElement;
+    await user.click(await screen.findByRole('button', { name: /工具 1\/1/ }));
 
     await user.click(screen.getByRole('button', { name: '发现工具' }));
     const route = await screen.findByRole('checkbox', { name: /路线规划/ });
     await user.click(route);
-    await user.click(within(formPane).getByRole('button', { name: '保存' }));
+    await user.click(screen.getByRole('button', { name: '保存更改' }));
 
     expect(api.updateSkill).toHaveBeenCalledWith(
       'maps',
@@ -93,13 +93,72 @@ describe('skill manager', () => {
 
     expect(await screen.findByDisplayValue('搜索周边并导航')).toBeInTheDocument();
     expect(screen.queryByText(/业务 LLM 系统提示词/)).toBeNull();
-    await user.click(screen.getByText(/返回列表/));
+    await user.click(screen.getByText('Skill 管理'));
     await user.click(await screen.findByText('+ 新建 skill'));
-    expect(await screen.findByLabelText('名称')).toHaveValue('');
+    expect(await screen.findByLabelText('Skill 名称')).toHaveValue('');
     await user.click(screen.getByText('取消'));
     expect(await screen.findByText('高德导航')).toBeInTheDocument();
     expect(api.createSkill).not.toHaveBeenCalled();
     expect(api.updateSkill).not.toHaveBeenCalled();
+  });
+
+  it('keeps the draft across tabs and focus mode, and checks before leaving', async () => {
+    localStorage.setItem('skill-authed', '1');
+    const user = userEvent.setup();
+    render(<App />);
+    await user.click(await screen.findByText('高德导航'));
+    await user.click(await screen.findByText('专注编辑'));
+    expect(screen.queryByText('MCP 连接')).toBeNull();
+    const description = screen.getByLabelText('技能描述');
+    expect(description).toHaveFocus();
+    await user.clear(description);
+    await user.type(description, '新描述{Escape}');
+    await user.click(screen.getByText('MCP 连接'));
+    expect(screen.getByLabelText('认证头值')).toHaveValue('');
+    await user.click(screen.getByText('取消'));
+    await user.click(screen.getByText('继续编辑'));
+    await user.click(screen.getByText('基本信息'));
+    expect(screen.getByLabelText('技能描述')).toHaveValue('新描述');
+    expect(screen.getByText('3 字符')).toBeVisible();
+    const unload = new Event('beforeunload', { cancelable: true });
+    window.dispatchEvent(unload);
+    expect(unload.defaultPrevented).toBe(true);
+    await user.click(screen.getByText('Skill 管理'));
+    await user.click(screen.getByText('放弃修改'));
+    expect(await screen.findByText('搜索周边并导航')).toBeVisible();
+    expect(api.updateSkill).not.toHaveBeenCalled();
+  });
+
+  it('keeps disabled tools disabled on discovery and preserves the draft after a failed save', async () => {
+    localStorage.setItem('skill-authed', '1');
+    vi.mocked(api.listSkills).mockResolvedValue([{ ...mapsSkill, toolsJson: '[{"name":"search","enabled":false}]' }]);
+    vi.mocked(api.updateSkill).mockRejectedValueOnce(new Error('http 500'));
+    const user = userEvent.setup();
+    render(<App />);
+    await user.click(await screen.findByText('高德导航'));
+    await user.click(await screen.findByRole('button', { name: /工具 0/ }));
+    await user.click(screen.getByText('发现工具'));
+    expect(await screen.findByRole('checkbox', { name: /搜索 POI/ })).not.toBeChecked();
+    await user.click(screen.getByText('保存更改'));
+    expect(await screen.findByRole('alert')).toHaveTextContent('http 500');
+    expect(screen.getByRole('checkbox', { name: /路线规划/ })).toBeChecked();
+    expect(screen.getByText('保存更改')).toBeEnabled();
+  });
+
+  it('creates a skill with settings from different tabs', async () => {
+    localStorage.setItem('skill-authed', '1');
+    const user = userEvent.setup();
+    render(<App />);
+    await user.click(await screen.findByText('+ 新建 skill'));
+    await user.type(await screen.findByLabelText('Skill ID'), 'maps2');
+    await user.type(screen.getByLabelText('Skill 名称'), '导航');
+    await user.click(screen.getByText('MCP 连接'));
+    await user.type(screen.getByLabelText('MCP 地址'), mapsSkill.mcpUrl);
+    await user.click(screen.getByText('创建'));
+    expect(await screen.findByText('已创建')).toBeVisible();
+    expect(api.createSkill).toHaveBeenCalledWith(expect.objectContaining({
+      id: 'maps2', name: '导航', mcpUrl: mapsSkill.mcpUrl,
+    }));
   });
 
   it('updates the business prompt and toggles a skill', async () => {
@@ -137,7 +196,7 @@ describe('skill manager', () => {
     render(<App />);
 
     await user.click(await screen.findByText('高德导航'));
-    const formPane = (await screen.findByRole('heading', { name: '编辑 maps' })).closest('.form-pane') as HTMLElement;
+    await user.click(await screen.findByRole('button', { name: /工具 1\/1/ }));
 
     // 已保存的只读工具在发现前即显示且已勾选只读
     const initialSearchReadOnly = screen.getByRole('checkbox', { name: 'search 只读' });
@@ -150,7 +209,7 @@ describe('skill manager', () => {
     // 取消 search 只读，勾选 maps_weather 只读
     await user.click(screen.getByRole('checkbox', { name: 'search 只读' }));
     await user.click(weatherReadOnly);
-    await user.click(within(formPane).getByRole('button', { name: '保存' }));
+    await user.click(screen.getByRole('button', { name: '保存更改' }));
 
     expect(api.updateSkill).toHaveBeenCalledWith(
       'maps',

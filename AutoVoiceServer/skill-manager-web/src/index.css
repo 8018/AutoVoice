@@ -115,26 +115,6 @@ a:hover { text-decoration: underline; }
 .badge.on { background: #e5f6ec; color: var(--ok); }
 .badge.off { background: #fdeeee; color: var(--danger); }
 
-/* 独立编辑页 */
-.form-pane {
-  overflow-wrap: anywhere;
-  background: var(--panel);
-  border: 1px solid var(--border);
-  border-radius: 12px;
-  padding: clamp(16px, 3vw, 32px);
-}
-.form-pane h2 { margin: 16px 0 20px; font-size: 22px; }
-.form-pane label, .form-pane button { font-size: 15px; }
-.form-pane input, .form-pane textarea, .form-pane select { font-size: 16px; line-height: 1.6; }
-.form-pane > label { margin-bottom: 16px; }
-.form-pane button { margin-top: 8px; }
-.tools { margin-top: 12px; border-top: 1px solid var(--border); padding-top: 10px; }
-.tool-row { display: flex; align-items: center; justify-content: space-between; gap: 12px; margin-bottom: 8px; }
-.tool-main { display: flex; align-items: baseline; gap: 6px; margin-bottom: 0; min-width: 0; flex: 1; }
-.tool-readonly { display: inline-flex; align-items: center; gap: 4px; margin-bottom: 0; white-space: nowrap; color: var(--primary); }
-.tool-desc { color: var(--text-dim); white-space: pre-wrap; line-height: 1.6; }
-.actions { margin-top: 16px; display: flex; align-items: center; gap: 12px; }
-
 /* 系统提示词面板 */
 .prompt-pane {
   margin: 8px 0;
@@ -156,6 +136,4 @@ a:hover { text-decoration: underline; }
   .app { padding: 8px; }
   .row { flex-wrap: wrap; }
   .skill-link { flex-basis: 100%; }
-  .tool-main { display: block; }
-  .tool-desc { display: block; }
 }
