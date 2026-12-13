@@ -43,6 +43,7 @@ internal object AppVoiceAssembly {
         onCloudPending: (Boolean) -> Unit = {},
         onConversationMode: (Boolean) -> Unit = {},
         onDialogueState: (DialogueSnapshot) -> Unit = {},
+        onDialogueExit: () -> Unit = {},
         onTextInputError: (String) -> Unit = {},
         onGuideChanged: (TravelGuideSnapshot) -> Unit = {},
         bindGuideDismiss: ((String) -> Unit) -> Unit = {},
@@ -109,7 +110,10 @@ internal object AppVoiceAssembly {
             outputRef.set(output)
             val business = DefaultBusinessHandler(vehicle, dialogueManager?.navigationExecutor,
                 onVehicleApplied = onVehicleApplied, onConversationMode = onConversationMode,
-                onExitDialogue = { dmRef.get()?.exitCurrentDialogue() },
+                onExitDialogue = {
+                    dmRef.get()?.exitCurrentDialogue()
+                    onDialogueExit()
+                },
                 onTravelGuideStarted = bindings::startTravelGuide)
             val dm = VoiceBusinessService(
                 tts = output, business = business, scope = scope, engine = voice.dialogue,

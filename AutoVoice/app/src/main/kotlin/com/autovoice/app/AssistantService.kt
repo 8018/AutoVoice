@@ -88,6 +88,10 @@ private class AssistantWindow(private val host: Context) : VoiceInteractionSessi
         setContent {
             if (shown) MaterialTheme(colorScheme = darkColorScheme(primary = Color(0xff80e8cf))) {
                 val model = runtime?.model
+                LaunchedEffect(model) {
+                    model?.dialogueExits?.first() ?: return@LaunchedEffect
+                    if (shown && runtime?.model === model) close()
+                }
                 val state = model?.uiState?.collectAsState()?.value ?: UiState()
                 val error = problem
                 if (state.travelGuide.visible && error == null) {

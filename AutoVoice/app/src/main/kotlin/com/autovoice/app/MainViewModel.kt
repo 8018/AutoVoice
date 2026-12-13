@@ -44,6 +44,8 @@ import kotlinx.coroutines.Job
 import kotlinx.coroutines.SupervisorJob
 import kotlinx.coroutines.cancel
 import kotlinx.coroutines.flow.MutableStateFlow
+import kotlinx.coroutines.flow.MutableSharedFlow
+import kotlinx.coroutines.flow.asSharedFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.flow.update
@@ -170,6 +172,9 @@ class MainViewModel internal constructor(
     private var dismissGuide: (String) -> Unit = {}
     private val _uiState = MutableStateFlow(UiState(assemblyReady = false))
     val uiState: StateFlow<UiState> = _uiState.asStateFlow()
+    // An explicit dismissal is for the visible session only. Never replay it on the next wake.
+    private val exits = MutableSharedFlow<Unit>(replay = 0, extraBufferCapacity = 1)
+    internal val dialogueExits = exits.asSharedFlow()
     private val vehicleContext = PhoneVehicleContextProvider(getApplication()) { hint ->
         _uiState.update { it.copy(locationHint = hint) }
     }
@@ -402,6 +407,7 @@ class MainViewModel internal constructor(
                         onCloudPending = { pending -> updateUi { it.copy(cloudPending = pending) } },
                         onConversationMode = { if (current()) setChatMode(it) },
                         onDialogueState = { if (current()) handleDialogueState(it) },
+                        onDialogueExit = { if (current()) exits.tryEmit(Unit) },
                         onTextInputError = { error -> updateUi { it.copy(textInputError = error) } },
                         onGuideChanged = { guide -> updateUi { it.copy(travelGuide = guide) } },
                         bindGuideDismiss = { if (current()) dismissGuide = it },
