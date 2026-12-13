@@ -186,8 +186,8 @@ class VoiceBusinessService(
         if (turnId.isBlank() || turnId.startsWith("chat:")) return
         when (stage) {
             PlaybackStage.STARTED -> conversation.onPlaybackStarted(turnId)
-            PlaybackStage.COMPLETED, PlaybackStage.FAILED -> conversation.onPlaybackEnded(turnId)
-            PlaybackStage.INTERRUPTED -> Unit
+            PlaybackStage.COMPLETED, PlaybackStage.FAILED, PlaybackStage.INTERRUPTED ->
+                conversation.onPlaybackEnded(turnId)
         }
     }
 
@@ -245,7 +245,9 @@ class VoiceBusinessService(
         if (snapshot != lastDialogueSnapshot) {
             lastDialogueSnapshot = snapshot
             dialogueIdleJob?.cancel()
-            dialogueIdleJob = if (snapshot.state == DialogueState.DORMANT) null else scope.launch {
+            // Playback duration is owned by the player. Only its terminal event opens follow-up.
+            dialogueIdleJob = if (snapshot.state == DialogueState.DORMANT ||
+                snapshot.state == DialogueState.SPEAKING) null else scope.launch {
                 delay(dialogueIdleTimeoutMs)
                 conversation.expireIfUnchanged(snapshot) { expiredCaptureId ->
                     snapshot.turnId?.let { endRound(it, "dialogue_idle_timeout") }

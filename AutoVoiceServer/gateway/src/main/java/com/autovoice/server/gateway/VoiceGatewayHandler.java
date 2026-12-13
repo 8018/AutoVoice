@@ -666,7 +666,10 @@ public final class VoiceGatewayHandler implements WebSocketHandler, AutoCloseabl
         }
         boolean routePreviewSupported = payload.get("capabilities") instanceof List<?> requested
                 && requested.contains(GatewayRoutePreviewEndpoint.CAPABILITY);
+        boolean markdown = payload.get("capabilities") instanceof List<?> replyFormats
+                && replyFormats.contains(com.autovoice.server.contracts.Reply.MARKDOWN);
         st.ctx = st.ctx.withAttr(TRIP_DRAFT_CAPABILITY, tripDraftSupported)
+                .withAttr(com.autovoice.server.contracts.Reply.MARKDOWN, markdown)
                 .withAttr(com.autovoice.server.contracts.BusinessDialogue.ORDERED_TRIP_CAPABILITY,st.orderedTripNegotiated)
                 .withAttr(GatewayRoutePreviewEndpoint.CAPABILITY, routePreviewSupported);
         Map<String, Object> ready = new LinkedHashMap<>();
@@ -679,6 +682,7 @@ public final class VoiceGatewayHandler implements WebSocketHandler, AutoCloseabl
         ready.put("navigationCandidatesValid", navigationDialog.hasPending(st.ctx));
         ready.put("protocolVersion", tripDraftSupported ? TRIP_DRAFT_PROTOCOL_VERSION : PROTOCOL_VERSION);
         var capabilities = new java.util.ArrayList<String>();
+        if (markdown) capabilities.add(com.autovoice.server.contracts.Reply.MARKDOWN);
         if (st.dialogueNegotiated) capabilities.add(com.autovoice.server.contracts.BusinessDialogue.CAPABILITY);
         if (st.requestMemory) capabilities.add(com.autovoice.server.contracts.RequestMemory.CAPABILITY);
         if (st.operationCommands) capabilities.add(BUSINESS_OPERATION);

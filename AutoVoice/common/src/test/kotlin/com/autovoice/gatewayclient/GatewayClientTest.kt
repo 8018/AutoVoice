@@ -411,6 +411,7 @@ class GatewayClientTest {
             val helloFixture = gson.fromJson(fixture("gateway-hello.json"), JsonObject::class.java)
                 .getAsJsonObject("payload")
             val helloPayload = gateway.frames[0].payload
+            assertTrue(helloPayload["capabilities"].asJsonArray.any { it.asString == "markdown_reply" })
             assertEquals(helloFixture.get("client").asString, helloPayload.get("client").asString)
             assertEquals(helloFixture.get("protocolVersion").asString, helloPayload.get("protocolVersion").asString)
             assertNull(helloPayload.get("sessionId"), "客户端不预生成 sessionId（服务端权威）")
@@ -706,6 +707,9 @@ class GatewayClientTest {
             JsonObject::class.java,
         )
         assertEquals(TextReply("已为您把空调调到24度"), client.parseReply(payload))
+        payload.addProperty("text", "## 本地新闻")
+        payload.addProperty("speakText", "本地新闻")
+        assertEquals(TextReply("## 本地新闻", speakText = "本地新闻"), client.parseReply(payload))
     }
 
     @Test

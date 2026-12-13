@@ -118,7 +118,12 @@ final class GatewayDownlink {
         } else {
             payload.put("kind", "text");
             if (result.text() != null) payload.put("text", result.text());
-            if (result.speakText() != null) payload.put("speakText", result.speakText());
+            String speech = result.speakText();
+            if (com.autovoice.server.contracts.Reply.supportsMarkdown(context) && result.text() != null) {
+                payload.put("mime", "text/markdown");
+                speech = MarkdownSpeech.plain(speech == null ? result.text() : speech);
+            }
+            if (speech != null) payload.put("speakText", speech);
         }
         if (segmentId != null) payload.put("segmentId", segmentId);
         if (requestId != null) payload.put("requestId", requestId);

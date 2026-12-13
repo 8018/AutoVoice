@@ -17,6 +17,7 @@ class AssistantWindowTest {
         val state = UiState(lastReplyText = "导航已开始")
         assertEquals(WindowPhase.THINK, windowPhase(state.copy(cloudPending = true), null))
         assertEquals(WindowPhase.SPEAK, windowPhase(state.copy(sessionState = VoiceUiPhase.SPEAKING), null))
+        org.junit.jupiter.api.Assertions.assertNull(WindowPhase.SPEAK.timeout)
         assertEquals(WindowPhase.DONE, windowPhase(state, null))
         assertEquals(3000L, WindowPhase.DONE.timeout)
     }

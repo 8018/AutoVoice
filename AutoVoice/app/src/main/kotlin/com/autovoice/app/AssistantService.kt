@@ -22,6 +22,7 @@ import androidx.compose.ui.unit.dp
 import androidx.lifecycle.*
 import androidx.savedstate.*
 import com.autovoice.app.ui.GuideReader
+import com.autovoice.app.ui.ReplyMarkdown
 import kotlinx.coroutines.*
 import kotlinx.coroutines.flow.first
 import java.lang.ref.WeakReference
@@ -95,7 +96,7 @@ private class AssistantWindow(private val host: Context) : VoiceInteractionSessi
                 }
                 val phase = windowPhase(state, error)
                 LaunchedEffect(phase, state.lastReplyText, state.navigationCandidates) {
-                    delay(phase.timeout)
+                    delay(phase.timeout ?: return@LaunchedEffect)
                     close()
                 }
                 Box(Modifier.fillMaxSize().systemBarsPadding().padding(16.dp), contentAlignment = Alignment.BottomStart) {
@@ -108,12 +109,12 @@ private class AssistantWindow(private val host: Context) : VoiceInteractionSessi
                         }
                         Column(Modifier.verticalScroll(rememberScrollState()), verticalArrangement = Arrangement.spacedBy(8.dp)) {
                             state.lastRecognizedText?.takeIf { it.isNotBlank() }?.let { Text(it, color = Color.LightGray) }
-                            Text(error ?: when (phase) {
+                            ReplyMarkdown(error ?: when (phase) {
                                 WindowPhase.CHOOSE -> "去哪个？可以直接说序号"
                                 WindowPhase.LISTEN -> "我在听，请说"
                                 WindowPhase.INPUT -> "正在聆听…"
                                 else -> state.lastReplyText ?: phase.label
-                            }, style = MaterialTheme.typography.titleLarge, color = Color.White)
+                            }, color = Color.White)
                             state.navigationCandidates.forEachIndexed { i, item ->
                                 FilledTonalButton(onClick = { model?.selectNavigationCandidate(state.navigation, item) }) {
                                     Text("${i+1}  ${item.poiname}  ${item.address}")
@@ -183,16 +184,16 @@ private class AssistantWindow(private val host: Context) : VoiceInteractionSessi
     }
 }
 
-internal enum class WindowPhase(val label: String, val timeout: Long) {
+internal enum class WindowPhase(val label: String, val timeout: Long?) {
     INPUT("语音输入", 60_000),
     INIT("正在准备", 16_000), LISTEN("正在听", 8_000), THINK("正在处理", 30_000),
-    CHOOSE("等你选择", 15_000), SPEAK("正在回复", 120_000), DONE("已完成", 3_000), ERROR("暂不可用", 5_000)
+    CHOOSE("等你选择", 15_000), SPEAK("正在回复", null), DONE("已完成", 3_000), ERROR("暂不可用", 5_000)
 }
 
 internal fun windowPhase(state: UiState, error: String?): WindowPhase = when {
     error != null -> WindowPhase.ERROR
-    state.navigationCandidates.isNotEmpty() -> WindowPhase.CHOOSE
     state.sessionState == VoiceUiPhase.SPEAKING -> WindowPhase.SPEAK
+    state.navigationCandidates.isNotEmpty() -> WindowPhase.CHOOSE
     state.recording && state.speechDetected -> WindowPhase.INPUT
     state.recording -> WindowPhase.LISTEN
     state.cloudPending || state.sessionState in listOf(VoiceUiPhase.UNDERSTANDING, VoiceUiPhase.EXECUTING) -> WindowPhase.THINK

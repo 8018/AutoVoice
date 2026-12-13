@@ -123,6 +123,7 @@ sealed class Reply {
 data class TextReply(
     val text: String,
     override val asrText: String = "",
+    val speakText: String = text,
 ) : Reply() {
     override val kind: String = "text"
 }
