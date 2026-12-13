@@ -48,6 +48,7 @@ autovoice:
     enabled: ${AUTOVOICE_TELEMETRY_ENABLED:true}
     # 质量总览要求 SQLite 本地盘和 WAL。上线前核对备份方式及同源管理鉴权。
     quality-enabled: ${AUTOVOICE_TELEMETRY_QUALITY_ENABLED:false}
+    quality-restricted: ${AUTOVOICE_TELEMETRY_QUALITY_RESTRICTED:false}
     db-path: ${AUTOVOICE_TELEMETRY_DB:${java.io.tmpdir}/autovoice-telemetry/telemetry.db}
     audio-dir: ${AUTOVOICE_TELEMETRY_AUDIO_DIR:${java.io.tmpdir}/autovoice-telemetry/audio}
     # D14b 原始音频默认不持久化(生产默认 false);临时诊断用 POST /api/telemetry/audio/diagnostic 按设备限时开启

@@ -25,30 +25,13 @@ afterEach(() => {
   vi.useRealTimers();
 });
 
-it("uses the original dashboard when quality is disabled",async()=>{
-  const subscribe = vi.fn();
-  const close = vi.fn();
-  vi.stubGlobal("EventSource", class {
-    addEventListener = subscribe;
-    close = close;
-  });
-  vi.stubGlobal("fetch",vi.fn(async (url:string)=>url.includes("/quality/")?new Response(null,{status:404}):
-    Response.json(url.includes("navigation")?{operations:[]}:[])));
-  const { unmount } = render(<App/>);
-  expect(await screen.findByText("实时轮次")).toBeVisible();
-  await waitFor(() => expect(subscribe).toHaveBeenCalledWith("round", expect.any(Function)));
-  expect(screen.queryByText("语音质量总览")).toBeNull();
-  unmount();
-  expect(close).toHaveBeenCalledOnce();
-});
-
-it("clears the raw view if its read is denied",async()=>{
-  vi.stubGlobal("EventSource",class {addEventListener(){} close(){}});
-  vi.stubGlobal("fetch",vi.fn(async (url:string)=>url.includes("/telemetry/rounds")?new Response(null,{status:401}):respond(url)));
+it.each([401,403,404])("never falls back to anonymous history on %i", async status => {
+  const http = vi.fn(async () => new Response(null,{status}));
+  vi.stubGlobal("fetch",http);
   render(<App/>);
-  fireEvent.click(await screen.findByText(/原始轮次/));
-  expect(await screen.findByText(/需要遥测管理权限/)).toBeVisible();
+  expect(await screen.findByRole("alert")).toHaveTextContent(status===404?"尚未启用":"管理权限");
   expect(screen.queryByText("实时轮次")).toBeNull();
+  expect(http).toHaveBeenCalledTimes(1);
 });
 
 it("rechecks a changed snapshot and handles unavailable audio",async()=>{
