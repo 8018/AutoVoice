@@ -26,7 +26,10 @@ class GatewayPayloadParser {
         val kind = payload["kind"].stringOrNull() ?: return null
         val asrText = payload["asrText"].stringOrNull() ?: ""
         return when (kind) {
-            "text" -> TextReply(payload["text"].stringOrNull() ?: return null, asrText)
+            "text" -> {
+                val text = payload["text"].stringOrNull() ?: return null
+                TextReply(text, asrText, payload["speakText"].stringOrNull()?.takeIf { it.isNotBlank() } ?: text)
+            }
             "audio" -> AudioReply(
                 mime = payload["mime"].stringOrNull() ?: return null,
                 data = decode(payload["dataBase64"].stringOrNull() ?: return null) ?: return null,

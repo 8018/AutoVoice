@@ -1,6 +1,5 @@
 package com.autovoice.app.ui
 
-import android.graphics.Color as AndroidColor
 import android.text.method.LinkMovementMethod
 import android.text.SpannableStringBuilder
 import android.text.Spanned
@@ -18,6 +17,7 @@ import androidx.compose.runtime.*
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.toArgb
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
@@ -143,22 +143,41 @@ private fun GuideTitle(title: String) {
 
 @Composable
 private fun GuideBody(renderer: Markwon, markdown: String) {
+    MarkdownBody(renderer, markdown, ink, pine, 16f, true)
+}
+
+@Composable
+internal fun ReplyMarkdown(markdown: String, color: Color = MaterialTheme.colorScheme.onSurface) {
+    val context = LocalContext.current
+    val renderer = remember(context) { Markwon.create(context) }
+    MarkdownBody(renderer, markdown, color, MaterialTheme.colorScheme.primary, 19f, false)
+}
+
+@Composable
+private fun MarkdownBody(
+    renderer: Markwon, markdown: String, color: Color, linkColor: Color, size: Float, guide: Boolean,
+) {
     AndroidView(
         modifier = Modifier.fillMaxWidth(),
         factory = { context ->
             TextView(context).apply {
-                textSize = 16f
-                setTextColor(AndroidColor.rgb(38, 58, 63))
-                setLinkTextColor(AndroidColor.rgb(0, 105, 97))
+                textSize = size
                 setLineSpacing(0f, 1.24f)
                 includeFontPadding = false
-                setTextIsSelectable(true)
-                movementMethod = LinkMovementMethod.getInstance()
+                if (guide) {
+                    setTextIsSelectable(true)
+                    movementMethod = LinkMovementMethod.getInstance()
+                }
             }
         },
         update = { view ->
+            view.setTextColor(color.toArgb())
+            view.setLinkTextColor(linkColor.toArgb())
             if (view.tag != markdown) {
                 val formatted = SpannableStringBuilder(renderer.toMarkdown(markdown))
+                // Ordinary replies can contain arbitrary web links. Keep labels, disable actions.
+                if (!guide) formatted.getSpans(0, formatted.length, android.text.style.ClickableSpan::class.java)
+                    .forEach { formatted.removeSpan(it) }
                 // Only compact blank paragraph separators. Keep headings, links and list spans intact.
                 val gap = (8 * view.resources.displayMetrics.density).toInt()
                 for (i in 1 until formatted.length) {

@@ -11,6 +11,16 @@ class LocalCommandRulesTest {
         }
         for (exit in LocalCommandRules.EXIT_COMMANDS) assertEquals("exit_dialogue",LocalCommandRules.strict(exit).intent)
     }
+    @Test fun `only a standalone dismissal ends the dialogue`() {
+        for (rule in listOf(LocalCommandRules::strict, LocalCommandRules::legacy)) {
+            assertTrue(rule("退下").isDialogueExit())
+            assertTrue(rule("退下。").isDialogueExit())
+            for (text in listOf("不要退下", "退下后的生活", "他说退下", "退下吗")) {
+                assertTrue(!rule(text).isDialogueExit(), text)
+            }
+        }
+    }
+
     @Test fun `free transcripts never substring trigger negated multiple incidental or ambiguous control`() {
         for (text in listOf("不要打开车窗","别关闭车窗","不退出对话","打开车窗然后关闭车窗","打开车窗和退出对话", "关闭车窗打开车窗",
             "他说打开车窗","说明书里有打开车窗这句话","“打开车窗”","\"退出对话\"","打开车窗吗","打开车窗？","打开车窗;", "打开，车窗",

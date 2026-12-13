@@ -44,6 +44,8 @@ import kotlinx.coroutines.Job
 import kotlinx.coroutines.SupervisorJob
 import kotlinx.coroutines.cancel
 import kotlinx.coroutines.flow.MutableStateFlow
+import kotlinx.coroutines.flow.MutableSharedFlow
+import kotlinx.coroutines.flow.asSharedFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.flow.update
@@ -87,10 +89,13 @@ data class VehicleUiState(
 /** Pure presentation projection of [DialogueState]; it never drives dialogue transitions. */
 enum class VoiceUiPhase { IDLE, LISTENING, UNDERSTANDING, EXECUTING, SPEAKING }
 
+enum class FollowUpPhase { NONE, LISTENING, ENDED }
+
 data class UiState(
     val locationHint: String? = null,
     val navigation: NavigationSnapshot = NavigationSnapshot(),
     val sessionState: VoiceUiPhase = VoiceUiPhase.IDLE,
+    val followUp: FollowUpPhase = FollowUpPhase.NONE,
     val vehicle: VehicleUiState = VehicleUiState(),
     val mode: DemoMode = DemoMode.DEMO_OFFLINE,
     val weakNetwork: Boolean = false,
@@ -167,6 +172,9 @@ class MainViewModel internal constructor(
     private var dismissGuide: (String) -> Unit = {}
     private val _uiState = MutableStateFlow(UiState(assemblyReady = false))
     val uiState: StateFlow<UiState> = _uiState.asStateFlow()
+    // An explicit dismissal is for the visible session only. Never replay it on the next wake.
+    private val exits = MutableSharedFlow<Unit>(replay = 0, extraBufferCapacity = 1)
+    internal val dialogueExits = exits.asSharedFlow()
     private val vehicleContext = PhoneVehicleContextProvider(getApplication()) { hint ->
         _uiState.update { it.copy(locationHint = hint) }
     }
@@ -266,7 +274,8 @@ class MainViewModel internal constructor(
         if (dialogueManager.isChatMode) setChatMode(false)
         dialogueManager.onBackground()
         session?.exitCurrentDialogue()
-        _uiState.update { it.copy(lastRecognizedText = null, lastReplyText = null, cloudPending = false) }
+        _uiState.update { it.copy(lastRecognizedText = null, lastReplyText = null, cloudPending = false,
+            followUp = FollowUpPhase.NONE) }
     }
 
     internal fun dismissVisibleGuide() {
@@ -323,7 +332,15 @@ class MainViewModel internal constructor(
     private fun handleDialogueState(snapshot: DialogueSnapshot) {
         dialogueManager.onInteractionChanged(snapshot.interactionId)
         val state = dialogueToUiPhase(snapshot.state)
-        _uiState.update { it.copy(sessionState = state) }
+        _uiState.update {
+            val followUp = when {
+                snapshot.state == DialogueState.LISTENING && snapshot.followUpOriginTurnId != null ->
+                    FollowUpPhase.LISTENING
+                state == VoiceUiPhase.IDLE && it.followUp != FollowUpPhase.NONE -> FollowUpPhase.ENDED
+                else -> FollowUpPhase.NONE
+            }
+            it.copy(sessionState = state, followUp = followUp)
+        }
     }
 
     private fun dialogueToUiPhase(state: DialogueState): VoiceUiPhase = when (state) {
@@ -390,6 +407,7 @@ class MainViewModel internal constructor(
                         onCloudPending = { pending -> updateUi { it.copy(cloudPending = pending) } },
                         onConversationMode = { if (current()) setChatMode(it) },
                         onDialogueState = { if (current()) handleDialogueState(it) },
+                        onDialogueExit = { if (current()) exits.tryEmit(Unit) },
                         onTextInputError = { error -> updateUi { it.copy(textInputError = error) } },
                         onGuideChanged = { guide -> updateUi { it.copy(travelGuide = guide) } },
                         bindGuideDismiss = { if (current()) dismissGuide = it },

@@ -11,6 +11,13 @@ data class RealtimePlaybackToken(val generation: Long, val responseId: String) {
     val playbackOwner: String get() = "chat:$generation:$responseId"
 }
 
+/** The gateway returns the whole audio file. Allow transfer, then driver startup, then DM recovery. */
+object PlaybackTimeouts {
+    const val SYNTHESIS_AND_DOWNLOAD_MS = 15_000L
+    const val PREPARE_MS = SYNTHESIS_AND_DOWNLOAD_MS + 5_000L
+    const val RESPONSE_MS = PREPARE_MS + 5_000L
+}
+
 enum class PlaybackStage(val wire: String) {
     STARTED("start"), COMPLETED("completed"), FAILED("failed"), INTERRUPTED("interrupted")
 }

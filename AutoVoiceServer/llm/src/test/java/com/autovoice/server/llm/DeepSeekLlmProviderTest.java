@@ -60,6 +60,15 @@ class DeepSeekLlmProviderTest {
         server.shutdown();
     }
 
+    @Test void onlyMarkdownClientsReceiveFormattingInstructions() throws Exception {
+        for (boolean enabled : List.of(false, true)) {
+            server.enqueue(new MockResponse().setBody(fixture("deepseek-llm-reply.json")));
+            provider.chat(USER_TEXT, ctx("s1").withAttr("markdown_reply", enabled)).get(5, TimeUnit.SECONDS);
+            var prompt = mapper.readTree(server.takeRequest().getBody().readUtf8()).at("/messages/0/content").asText();
+            assertEquals(enabled, prompt.contains("最终文本回复用 Markdown"));
+        }
+    }
+
     @Test void textModelReceivesFrozenHistoryBeforeCurrentUserInput() throws Exception {
         var history = new com.autovoice.server.contracts.RequestMemory("driver", "current", 1,
                 List.of(new com.autovoice.server.contracts.RequestMemory.Turn("previous", "Museum", "Which city?")));

@@ -24,7 +24,7 @@ import java.util.concurrent.TimeUnit;
  * <p>失败/超时 → {@link RuntimeException}（TTS 失败由调用方降级为文本回复，语义与
  * 本地合成一致，设备协议不变——仍走接入网关）。超时 15s 与 AliyunTtsProvider 对齐。</p>
  */
-public final class RemoteTtsProvider implements TtsProvider {
+public final class RemoteTtsProvider implements TtsProvider.Streaming {
 
     private static final long CALL_TIMEOUT_MS = 15_000;
     private static final MediaType JSON = MediaType.get("application/json");
@@ -53,17 +53,48 @@ public final class RemoteTtsProvider implements TtsProvider {
     /** 3 参版：utteranceId 随请求 body 透传 tts-server（非空才带，兼容旧协议）。 */
     @Override
     public Reply synthesize(String text, SessionContext ctx, String utteranceId) {
+        var call = request(url, text, ctx, utteranceId);
+        return fetch(call);
+    }
+
+    @Override
+    public void streamPcm(String text, SessionContext ctx, String utteranceId, java.util.function.Consumer<byte[]> sink) {
+        var call = request(url.newBuilder().addPathSegment("stream").build(), text, ctx, utteranceId);
+        try (Response response = call.execute()) {
+            if (!response.isSuccessful() || response.body() == null)
+                throw new IOException("tts stream http " + response.code());
+            var input = new java.io.DataInputStream(response.body().byteStream());
+            int total = 0;
+            while (true) {
+                int size = input.readInt();
+                if (size == 0 && total > 0) return;
+                if (size <= 0 || size > MAX_FRAME_BYTES || (size & 1) != 0 || (total += size) > 8_388_608)
+                    throw new IOException("invalid PCM frame");
+                byte[] frame = new byte[size];
+                input.readFully(frame);
+                sink.accept(frame);
+            }
+        } catch (IOException e) {
+            throw new java.io.UncheckedIOException(e);
+        }
+    }
+
+    private okhttp3.Call request(okhttp3.HttpUrl endpoint, String text, SessionContext ctx, String utteranceId) {
         ObjectNode body = MAPPER.createObjectNode();
         body.put("text", text);
         body.put("sessionId", ctx == null ? null : ctx.sessionId());
         if (utteranceId != null && !utteranceId.isBlank()) {
             body.put("utteranceId", utteranceId);
         }
-        Request request = new Request.Builder().url(url)
+        Request request = new Request.Builder().url(endpoint)
                 .post(RequestBody.create(body.toString(), JSON))
                 .build();
         okhttp3.Call call = client.newCall(request);
         call.timeout().timeout(timeoutMs, TimeUnit.MILLISECONDS); // per-call 超时（共享 client 不改全局）
+        return call;
+    }
+
+    private Reply fetch(okhttp3.Call call) {
         try (Response response = call.execute()) {
             if (!response.isSuccessful() || response.body() == null) {
                 throw new RuntimeException("tts remote http " + response.code());
