@@ -61,7 +61,11 @@ jobs:
           node --test tools/qa/tests/*.test.mjs
       - name: Check dev telemetry maintenance
         working-directory: AutoVoiceServer/deploy
-        run: python3 -B -m unittest test_dev_quality
+        run: |
+          python3 -B -m unittest test_dev_quality
+          bash -n install-quality-https.sh
+          bash -n quality-https.sh
+          bash verify-deploy-workflows.sh
 
   server-gradle:
     name: Server (${{ matrix.backend }}) tests and coverage

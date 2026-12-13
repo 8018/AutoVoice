@@ -1,4 +1,5 @@
 import sqlite3
+import sys
 import tempfile
 import unittest
 from pathlib import Path
@@ -24,6 +25,21 @@ class TestDevQuality(unittest.TestCase):
             out.writestr("stale", b"")
         with self.assertRaises(RuntimeError):
             qa.check_artifact(jar)
+
+    @unittest.skipUnless(sys.platform.startswith("linux"), "Dev Linux SQLite library")
+    def test_python36_online_backup(self):
+        source = self.root / "source.db"
+        db = sqlite3.connect(source)
+        self.addCleanup(db.close)
+        db.execute("pragma journal_mode=wal")
+        db.execute("create table rounds(id)")
+        db.execute("insert into rounds values(123)")
+        db.commit()
+        target = self.root / "target.db"
+        qa.legacy_backup(source,target)
+        check = sqlite3.connect(target)
+        self.addCleanup(check.close)
+        self.assertEqual(check.execute("select * from rounds").fetchall(),[(123,)])
 
     def test_online_backup_includes_wal(self):
         path = self.root / "test.db"
