@@ -7,7 +7,7 @@ on:
         description: Dev voice quality only (no release upload, no TTS or skill restart)
         type: choice
         default: deploy
-        options: [deploy, enable, verify, disable]
+        options: [deploy, preflight, enable, verify, disable]
       deploy_nlu:
         description: Build and install RexUniNLU CPU service with portable Python
         type: boolean
@@ -41,7 +41,7 @@ jobs:
     name: Manage restricted dev voice quality
     if: >-
       github.event_name == 'workflow_dispatch' && github.ref == 'refs/heads/dev' &&
-      contains(fromJSON('["enable","verify","disable"]'), inputs.quality_action)
+      contains(fromJSON('["preflight","enable","verify","disable"]'), inputs.quality_action)
     runs-on: ubuntu-latest
     timeout-minutes: 12
     environment: dev
@@ -63,18 +63,42 @@ jobs:
         run: |
           set -euo pipefail
           [[ "$HOST" == "8.153.153.77" && "$PORT" =~ ^[0-9]+$ ]]
-          [[ "$ACTION" =~ ^(enable|disable|verify)$ ]]
+          [[ "$ACTION" =~ ^(preflight|enable|disable|verify)$ ]]
           umask 077
           dir="$(mktemp -d)"
           trap 'rm -f "$dir/key" "$dir/hosts"; rmdir "$dir"' EXIT
           printf '%s\n' "$KEY" > "$dir/key"
           printf '%s\n' "$KNOWN_HOSTS" > "$dir/hosts"
           unset KEY KNOWN_HOSTS
-          ssh -T -o BatchMode=yes -o IdentitiesOnly=yes -o StrictHostKeyChecking=yes \
+          remote=(ssh -T -o BatchMode=yes -o IdentitiesOnly=yes -o StrictHostKeyChecking=yes \
               -o "UserKnownHostsFile=$dir/hosts" -o ConnectTimeout=20 -o ServerAliveInterval=20 \
-              -i "$dir/key" -p "$PORT" "$LOGIN@$HOST" \
-              "python3 - $ACTION" < AutoVoiceServer/deploy/dev_quality.py
+              -i "$dir/key" -p "$PORT" "$LOGIN@$HOST")
+          if [[ "$ACTION" == preflight ]]; then
+            nonce="$(openssl rand -hex 16)"
+            "${remote[@]}" "python3 - $nonce" < AutoVoiceServer/deploy/dev_quality_preflight.py &
+            listener=$!
+            probe() {
+              local protocol="$1"
+              for attempt in {1..10}; do
+                sleep 2
+                # Only a random marker, never credentials or telemetry, goes through this temporary listener.
+                if [[ "$(curl -kfs --max-time 3 "$protocol://$HOST/.well-known/acme-challenge/$nonce" || true)" == "$nonce" ]]; then
+                  echo "$protocol probe OK"
+                  return 0
+                fi
+              done
+              return 1
+            }
+            probe http & http=$!
+            probe https & https=$!
+            wait "$listener"
+            wait "$http"
+            wait "$https"
+          else
+            "${remote[@]}" "python3 - $ACTION" < AutoVoiceServer/deploy/dev_quality.py
+          fi
       - name: Confirm management requires private transport
+        if: inputs.quality_action != 'preflight'
         env:
           HOST: ${{ vars.DEV_SSH_HOST }}
         run: |
