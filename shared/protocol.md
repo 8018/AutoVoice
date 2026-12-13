@@ -249,6 +249,8 @@ start_new/缺失回执能力，不应宣称混合版本已具备完整任务闭�
 
 ### 3.4 tts_request
 
+客户端在 hello 中声明 `tts_pcm_v1` 且 ready 确认后，可带 `stream=true` 和独立的 `segmentId` 请求流式合成。网关逐帧返回 `tts_response`，使用相同的 `segmentId`。每帧含 `mime=audio/pcm`、从 0 连续递增的 `seq`、布尔值 `last` 和 `dataBase64`。音频为 16 kHz 单声道有符号 16 位小端 PCM，每帧最多 16384 字节，最后单独发送空数据的 `last=true` 帧。错误、超时或缺帧时丢弃残缺缓存，禁止从头重播。以播放器实际播完为延时聆听起点。未协商时沿用下方整段响应。
+
 **TTS 解耦（v1.1）**：播报音频由客户端按文本**另行请求**，与话语的识别/仲裁完全解耦——
 设备收到 `reply` 后执行 `intent`（若为 action），再按回复文本发 `tts_request` 获取音频播放。
 服务端合成失败走 `error`（code `TTS_FAILED`），**不关闭连接**。

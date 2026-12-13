@@ -683,6 +683,10 @@ public final class VoiceGatewayHandler implements WebSocketHandler, AutoCloseabl
         ready.put("protocolVersion", tripDraftSupported ? TRIP_DRAFT_PROTOCOL_VERSION : PROTOCOL_VERSION);
         var capabilities = new java.util.ArrayList<String>();
         if (markdown) capabilities.add(com.autovoice.server.contracts.Reply.MARKDOWN);
+        if (ttsEndpoint.supportsStreaming() && payload.get("capabilities") instanceof List<?> ttsFormats
+                && ttsFormats.contains(TtsProvider.Streaming.CAPABILITY)) {
+            capabilities.add(TtsProvider.Streaming.CAPABILITY);
+        }
         if (st.dialogueNegotiated) capabilities.add(com.autovoice.server.contracts.BusinessDialogue.CAPABILITY);
         if (st.requestMemory) capabilities.add(com.autovoice.server.contracts.RequestMemory.CAPABILITY);
         if (st.operationCommands) capabilities.add(BUSINESS_OPERATION);

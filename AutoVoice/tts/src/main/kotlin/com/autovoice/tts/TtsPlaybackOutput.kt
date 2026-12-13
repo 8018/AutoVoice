@@ -77,7 +77,13 @@ private class DefaultTtsOutput(
         scope.launch {
             if (!isCurrentTurn(turnId)) return@launch playback.abandon(identity)
             try {
-                val audio = service.audioFor(text, turnId)
+                var streamed = false
+                val audio = service.forPlayback(text, turnId) { stream ->
+                    streamed = true
+                    if (isCurrentTurn(turnId)) playback.playStream(identity, stream)
+                    else playback.abandon(identity)
+                }
+                if (streamed) return@launch // complete PCM is for cache only
                 if (!isCurrentTurn(turnId)) playback.abandon(identity)
                 else if (audio != null) playback.play(identity, audio)
                 else playback.failed(identity, IllegalStateException("TTS synthesis failed"))

@@ -2,6 +2,12 @@ package com.autovoice.server.contracts;
 
 /** TTS Provider SPI：文本 → 音频回复。 */
 public interface TtsProvider {
+    interface Streaming extends TtsProvider {
+        String CAPABILITY = "tts_pcm_v1";
+        int MAX_FRAME_BYTES = 16_384;
+        /** Signed little-endian 16 kHz mono PCM. Return only after successful completion. */
+        void streamPcm(String text, SessionContext ctx, String utteranceId, java.util.function.Consumer<byte[]> sink);
+    }
 
     Reply synthesize(String text, SessionContext ctx);
 

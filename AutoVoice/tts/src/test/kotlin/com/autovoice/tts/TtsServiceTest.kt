@@ -17,6 +17,48 @@ import org.junit.jupiter.api.Test
 @OptIn(ExperimentalCoroutinesApi::class)
 class TtsServiceTest {
     @Test
+    fun `completed stream is cached without playing the file a second time`() = runTest {
+        var streams = 0
+        var files = 0
+        lateinit var output: TtsPlaybackOutput
+        val pcm = byteArrayOf(1, 2)
+        val source = object : TtsSynthesizer {
+            override suspend fun synthesize(text: String, turnId: String): AudioReply = error("unexpected fallback")
+            override suspend fun synthesizeForPlayback(
+                text: String, turnId: String, play: suspend (StreamingAudioReply) -> Unit,
+            ): AudioReply {
+                val parts = Channel<ByteArray>(1)
+                parts.send(pcm)
+                parts.close()
+                play(StreamingAudioReply("audio/pcm", 16000, 1, "pcm_s16le", parts,
+                    CompletableDeferred(AudioStreamEnd())))
+                return AudioReply("audio/pcm", pcm, text)
+            }
+        }
+        val driver = object : TtsPlaybackDriver {
+            override fun play(reply: AudioReply, identity: PlaybackIdentity) {
+                files++
+                output.acceptPlaybackEvent("completed", "info", identity.payload())
+            }
+            override suspend fun playStream(reply: StreamingAudioReply, identity: PlaybackIdentity) {
+                streams++
+                output.acceptPlaybackEvent("start", "info", identity.payload())
+                assertTrue(pcm.contentEquals(reply.chunks.receive()))
+                output.acceptPlaybackEvent("completed", "info", identity.payload())
+            }
+        }
+        output = createTtsOutput(source, null, driver, backgroundScope, { true })
+        output.speak("first", "新闻")
+        runCurrent()
+        assertEquals(1, streams)
+        assertEquals(0, files)
+        output.speak("repeat", "新闻")
+        runCurrent()
+        assertEquals(1, streams)
+        assertEquals(1, files)
+    }
+
+    @Test
     fun `long news can finish preparing after fifteen seconds without being discarded`() = runTest {
         val stages = mutableListOf<PlaybackStage>()
         lateinit var output: TtsPlaybackOutput
