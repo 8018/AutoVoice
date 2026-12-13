@@ -1,4 +1,5 @@
 """Dev-only quality maintenance. Run via the protected dev deployment job."""
+import ctypes as ct
 import io
 import json
 import os
@@ -58,16 +59,59 @@ def database():
     return path
 
 
+def legacy_backup(path, target):
+    """Python 3.6 does not expose SQLite's online backup API. Use the same native library."""
+    import _sqlite3
+    lib = ct.CDLL(_sqlite3.__file__)
+    handle = ct.c_void_p
+    string = ct.c_char_p
+    integer = ct.c_int
+
+    def bind(name, result, *types):
+        fn = getattr(lib,"sqlite3_"+name)
+        fn.argtypes, fn.restype = types, result
+        return fn
+
+    open_db = bind("open_v2", integer, string, ct.POINTER(handle), integer, string)
+    close = bind("close", integer, handle)
+    begin = bind("backup_init", handle, handle, string, handle, string)
+    step = bind("backup_step", integer, handle, integer)
+    finish = bind("backup_finish", integer, handle)
+    src, dst = handle(), handle()
+    try:
+        require(open_db(os.fsencode(path),ct.byref(src),1,None) == 0, "Cannot open backup source")
+        require(open_db(os.fsencode(target),ct.byref(dst),6,None) == 0, "Cannot create backup")
+        snapshot = begin(dst,b"main",src,b"main")
+        require(snapshot, "Cannot start online backup")
+        try:
+            deadline = time.monotonic()+120
+            while True:
+                code = step(snapshot,512)
+                if code == 101:  # SQLITE_DONE
+                    break
+                require(code in (0,5,6) and time.monotonic()<deadline, "Online backup failed or busy")
+                if code:
+                    time.sleep(.1)
+        finally:
+            require(finish(snapshot) == 0, "SQLite backup did not finish")
+    finally:
+        close(src)
+        close(dst)
+
+
 def backup(path):
     folder = ROOT / "quality-backup"
     folder.mkdir(mode=0o700, exist_ok=True)
     require(shutil.disk_usage(folder).free > path.stat().st_size * 2 + 512 * 1024**2,
             "Insufficient space for SQLite backup")
-    with tempfile.TemporaryDirectory(dir=folder) as tmp:
+    with tempfile.TemporaryDirectory(dir=str(folder)) as tmp:
         target = Path(tmp) / "snapshot.db"
-        with closing(sqlite3.connect(path.as_uri()+"?mode=ro", uri=True)) as src, closing(sqlite3.connect(target)) as dst:
-            require(hasattr(src,"backup"), "SQLite backup API unavailable")
-            src.backup(dst, pages=512)
+        if hasattr(sqlite3.Connection,"backup"):
+            with closing(sqlite3.connect(path.as_uri()+"?mode=ro", uri=True)) as src, closing(sqlite3.connect(str(target))) as dst:
+                src.backup(dst, pages=512)
+        else:
+            legacy_backup(path, target)
+        with closing(sqlite3.connect(str(target))) as dst:
             require(dst.execute("pragma quick_check").fetchone() == ("ok",), "Backup failed quick_check")
             dst.execute("SELECT utterance_id FROM rounds LIMIT 1")
             dst.execute("SELECT stage FROM events LIMIT 1")
@@ -131,7 +175,7 @@ def write_conf(content):
         CONF.unlink()
         return
     CONF.parent.mkdir(parents=True, exist_ok=True)
-    with tempfile.NamedTemporaryFile(dir=CONF.parent, delete=False) as target:
+    with tempfile.NamedTemporaryFile(dir=str(CONF.parent), delete=False) as target:
         target.write(content)
     os.replace(target.name, CONF)
 

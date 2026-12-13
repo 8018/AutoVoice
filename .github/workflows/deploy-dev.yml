@@ -7,7 +7,7 @@ on:
         description: Dev voice quality only (no release upload, no TTS or skill restart)
         type: choice
         default: deploy
-        options: [deploy, preflight, enable, verify, disable]
+        options: [deploy, preflight, https, enable, verify, disable]
       deploy_nlu:
         description: Build and install RexUniNLU CPU service with portable Python
         type: boolean
@@ -41,9 +41,9 @@ jobs:
     name: Manage restricted dev voice quality
     if: >-
       github.event_name == 'workflow_dispatch' && github.ref == 'refs/heads/dev' &&
-      contains(fromJSON('["preflight","enable","verify","disable"]'), inputs.quality_action)
+      contains(fromJSON('["preflight","https","enable","verify","disable"]'), inputs.quality_action)
     runs-on: ubuntu-latest
-    timeout-minutes: 12
+    timeout-minutes: 45
     environment: dev
     permissions:
       contents: read
@@ -59,11 +59,13 @@ jobs:
           KEY: ${{ secrets.DEV_SSH_PRIVATE_KEY }}
           KNOWN_HOSTS: ${{ secrets.DEV_SSH_KNOWN_HOSTS }}
           ACTION: ${{ inputs.quality_action }}
+          CLIENT_IP: ${{ inputs.quality_action == 'https' && secrets.DEV_QUALITY_CLIENT_IPV4 || '' }}
+          NEO_HASH: ${{ inputs.quality_action == 'https' && secrets.DEV_QUALITY_NEO_HASH || '' }}
         shell: bash
         run: |
           set -euo pipefail
           [[ "$HOST" == "8.153.153.77" && "$PORT" =~ ^[0-9]+$ ]]
-          [[ "$ACTION" =~ ^(preflight|enable|disable|verify)$ ]]
+          [[ "$ACTION" =~ ^(preflight|https|enable|disable|verify)$ ]]
           umask 077
           dir="$(mktemp -d)"
           trap 'rm -f "$dir/key" "$dir/hosts"; rmdir "$dir"' EXIT
@@ -73,7 +75,9 @@ jobs:
           remote=(ssh -T -o BatchMode=yes -o IdentitiesOnly=yes -o StrictHostKeyChecking=yes \
               -o "UserKnownHostsFile=$dir/hosts" -o ConnectTimeout=20 -o ServerAliveInterval=20 \
               -i "$dir/key" -p "$PORT" "$LOGIN@$HOST")
-          if [[ "$ACTION" == preflight ]]; then
+          if [[ "$ACTION" == https ]]; then
+            source AutoVoiceServer/deploy/quality-https.sh
+          elif [[ "$ACTION" == preflight ]]; then
             nonce="$(openssl rand -hex 16)"
             "${remote[@]}" "python3 - $nonce" < AutoVoiceServer/deploy/dev_quality_preflight.py &
             listener=$!
@@ -98,7 +102,7 @@ jobs:
             "${remote[@]}" "python3 - $ACTION" < AutoVoiceServer/deploy/dev_quality.py
           fi
       - name: Confirm management requires private transport
-        if: inputs.quality_action != 'preflight'
+        if: inputs.quality_action != 'preflight' && inputs.quality_action != 'https'
         env:
           HOST: ${{ vars.DEV_SSH_HOST }}
         run: |
