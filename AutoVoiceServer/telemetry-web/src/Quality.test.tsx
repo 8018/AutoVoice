@@ -1,4 +1,4 @@
-import {fireEvent,render,screen,waitFor,act} from "@testing-library/react";
+import {fireEvent,render,screen,waitFor,act,cleanup} from "@testing-library/react";
 import {afterEach,it,expect,vi} from "vitest";
 import App from "./App";
 
@@ -18,15 +18,28 @@ const respond = (url:string) => {
   if (url.includes("/rounds?")) return Response.json({items:[fact],total:1,page:1});
   return Response.json(summary);
 };
-afterEach(()=>{vi.unstubAllGlobals();vi.useRealTimers()});
+afterEach(() => {
+  // Unmount while pending React effects can still use the browser stubs.
+  cleanup();
+  vi.unstubAllGlobals();
+  vi.useRealTimers();
+});
 
 it("uses the original dashboard when quality is disabled",async()=>{
-  vi.stubGlobal("EventSource",class {addEventListener(){} close(){}});
+  const subscribe = vi.fn();
+  const close = vi.fn();
+  vi.stubGlobal("EventSource", class {
+    addEventListener = subscribe;
+    close = close;
+  });
   vi.stubGlobal("fetch",vi.fn(async (url:string)=>url.includes("/quality/")?new Response(null,{status:404}):
     Response.json(url.includes("navigation")?{operations:[]}:[])));
-  render(<App/>);
+  const { unmount } = render(<App/>);
   expect(await screen.findByText("实时轮次")).toBeVisible();
+  await waitFor(() => expect(subscribe).toHaveBeenCalledWith("round", expect.any(Function)));
   expect(screen.queryByText("语音质量总览")).toBeNull();
+  unmount();
+  expect(close).toHaveBeenCalledOnce();
 });
 
 it("clears the raw view if its read is denied",async()=>{
