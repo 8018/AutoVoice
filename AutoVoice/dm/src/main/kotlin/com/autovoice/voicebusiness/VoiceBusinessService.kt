@@ -55,6 +55,7 @@ class VoiceBusinessService(
     private val output = tts
     private var dialogueIdleJob: Job? = null
     private var lastDialogueSnapshot = DialogueSnapshot()
+    private var lastFollowUpCapture: String? = null
     val conversation = ConversationController(
         onState = ::onConversationState,
         onTurnAdmitted = { admitted ->
@@ -186,8 +187,8 @@ class VoiceBusinessService(
         if (turnId.isBlank() || turnId.startsWith("chat:")) return
         when (stage) {
             PlaybackStage.STARTED -> conversation.onPlaybackStarted(turnId)
-            PlaybackStage.COMPLETED, PlaybackStage.FAILED -> conversation.onPlaybackEnded(turnId)
-            PlaybackStage.INTERRUPTED -> Unit
+            PlaybackStage.COMPLETED, PlaybackStage.FAILED, PlaybackStage.INTERRUPTED ->
+                conversation.onPlaybackEnded(turnId)
         }
     }
 
@@ -242,12 +243,19 @@ class VoiceBusinessService(
         turnId.isBlank() || conversation.isCurrentTurn(turnId)
 
     private fun onConversationState(snapshot: DialogueSnapshot) {
-        if (snapshot != lastDialogueSnapshot) {
+        val followUpCapture = snapshot.followUpOriginTurnId?.let { conversation.captureId }
+        if (snapshot != lastDialogueSnapshot || followUpCapture != lastFollowUpCapture) {
+            lastFollowUpCapture = followUpCapture
             lastDialogueSnapshot = snapshot
             dialogueIdleJob?.cancel()
-            dialogueIdleJob = if (snapshot.state == DialogueState.DORMANT) null else scope.launch {
-                delay(dialogueIdleTimeoutMs)
-                conversation.expireIfUnchanged(snapshot) { expiredCaptureId ->
+            // Playback duration is owned by the player. Only its terminal event opens follow-up.
+            dialogueIdleJob = if (snapshot.state == DialogueState.DORMANT ||
+                snapshot.state == DialogueState.SPEAKING) null else scope.launch {
+                val timeout = if (snapshot.state == DialogueState.RESPONDING) {
+                    com.autovoice.tts.PlaybackTimeouts.RESPONSE_MS
+                } else dialogueIdleTimeoutMs
+                delay(timeout)
+                conversation.expireIfUnchanged(snapshot, followUpCapture) { expiredCaptureId ->
                     snapshot.turnId?.let { endRound(it, "dialogue_idle_timeout") }
                     if (expiredCaptureId.isNotBlank() && expiredCaptureId != snapshot.turnId) {
                         endRound(expiredCaptureId, "dialogue_idle_timeout")

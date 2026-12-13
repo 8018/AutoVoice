@@ -48,6 +48,7 @@ object LocalCommandRules {
     /** Closed offline grammar: exact phrases only, avoiding substring exits in normal requests. */
     val EXIT_COMMANDS: Set<String> = linkedSetOf(
         "退出",
+        "退下",
         "退出对话",
         "结束对话",
         "退出当前对话",

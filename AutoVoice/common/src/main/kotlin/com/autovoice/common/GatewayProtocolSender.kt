@@ -138,8 +138,11 @@ class GatewayProtocolSender(
         channel.send("travel_start", mapOf("segmentId" to segmentId, "utteranceId" to utteranceId))
     }
 
-    fun tts(text: String, segmentId: String? = null, utteranceId: String? = null) {
+    val supportsPcmTts: Boolean get() = channel.supportsCapability("tts_pcm_v1")
+
+    fun tts(text: String, segmentId: String? = null, utteranceId: String? = null, stream: Boolean = false) {
         val payload = linkedMapOf<String, Any?>("text" to text)
+        if (stream) payload["stream"] = true
         segmentId?.let { payload["segmentId"] = it }
         utteranceId?.let { payload["utteranceId"] = it }
         channel.send("tts_request", payload)

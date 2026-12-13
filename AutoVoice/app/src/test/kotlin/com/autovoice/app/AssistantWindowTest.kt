@@ -17,7 +17,19 @@ class AssistantWindowTest {
         val state = UiState(lastReplyText = "导航已开始")
         assertEquals(WindowPhase.THINK, windowPhase(state.copy(cloudPending = true), null))
         assertEquals(WindowPhase.SPEAK, windowPhase(state.copy(sessionState = VoiceUiPhase.SPEAKING), null))
+        org.junit.jupiter.api.Assertions.assertNull(WindowPhase.SPEAK.timeout)
         assertEquals(WindowPhase.DONE, windowPhase(state, null))
-        assertEquals(3000L, WindowPhase.DONE.timeout)
+        assertEquals(10_000L, WindowPhase.DONE.timeout)
+    }
+
+    @Test fun `follow up keeps the reply visible until dialogue expires or input starts`() {
+        val state = UiState(lastReplyText = "本地新闻", sessionState = VoiceUiPhase.LISTENING,
+            followUp = FollowUpPhase.LISTENING)
+        assertEquals(WindowPhase.FOLLOW_UP, windowPhase(state, null))
+        org.junit.jupiter.api.Assertions.assertNull(WindowPhase.FOLLOW_UP.timeout)
+        assertEquals(WindowPhase.INPUT, windowPhase(state.copy(recording = true, speechDetected = true), null))
+        assertEquals(WindowPhase.EXPIRED, windowPhase(state.copy(sessionState = VoiceUiPhase.IDLE,
+            followUp = FollowUpPhase.ENDED), null))
+        assertEquals(0L, WindowPhase.EXPIRED.timeout)
     }
 }

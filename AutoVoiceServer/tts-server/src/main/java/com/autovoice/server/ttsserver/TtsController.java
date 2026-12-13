@@ -41,6 +41,33 @@ public class TtsController {
         this.recorder = recorder;
     }
 
+    // Length-prefixed PCM. A zero length is the success marker, EOF alone is a failure.
+    @PostMapping("/tts/stream")
+    public void stream(@RequestBody TtsRequest request, jakarta.servlet.http.HttpServletResponse response)
+            throws java.io.IOException {
+        if (request.text() == null || request.text().isBlank() || request.text().length() > 500)
+            throw new ResponseStatusException(HttpStatus.BAD_REQUEST);
+        if (!(tts instanceof TtsProvider.Streaming streaming))
+            throw new ResponseStatusException(HttpStatus.NOT_IMPLEMENTED);
+        response.setContentType("application/octet-stream");
+        var out = new java.io.DataOutputStream(response.getOutputStream());
+        streaming.streamPcm(request.text(), new SessionContext(request.sessionId() == null ? "" : request.sessionId(), null, null),
+                request.utteranceId() == null ? "" : request.utteranceId(), bytes -> {
+                    try {
+                        for (int start = 0; start < bytes.length; start += TtsProvider.Streaming.MAX_FRAME_BYTES) {
+                            int size = Math.min(bytes.length - start, TtsProvider.Streaming.MAX_FRAME_BYTES);
+                            out.writeInt(size);
+                            out.write(bytes, start, size);
+                        }
+                        out.flush();
+                    } catch (java.io.IOException e) {
+                        throw new java.io.UncheckedIOException(e);
+                    }
+                });
+        out.writeInt(0);
+        out.flush();
+    }
+
     @PostMapping("/tts")
     public TtsResponse synthesize(@RequestBody TtsRequest request) {
         if (request == null || request.text() == null || request.text().isBlank()) {

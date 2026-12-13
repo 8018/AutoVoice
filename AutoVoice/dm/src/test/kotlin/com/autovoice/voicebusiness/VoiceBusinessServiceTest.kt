@@ -189,9 +189,10 @@ class VoiceBusinessServiceTest {
     }
 
     @Test
-    fun `each dialogue transition renews ten seconds and repeated playback state does not`() = runTest {
+    fun `long playback is not idle and follow up expires only after completion`() = runTest {
         val output = RecordingOutput()
-        val service = service(output, scope = backgroundScope)
+        val replies = mutableListOf<String>()
+        val service = service(output, onReply = replies::add, scope = backgroundScope)
         service.onWake(WakeEvent("wake", 1, "fixture"))
         val turn = service.conversation.beginCapture()
         service.conversation.openCapture(turn)
@@ -201,18 +202,67 @@ class VoiceBusinessServiceTest {
         service.conversation.onInputFinalized(turn)
         advanceTimeBy(9_000)
         assertEquals(DialogueState.PROCESSING, service.conversation.snapshot.value.state)
-        service.onTurnResult(turn, EngineResult.Cloud(TextReply("好的")))
-        advanceTimeBy(9_000)
+        service.onTurnResult(turn, EngineResult.Cloud(TextReply("## 本地新闻", speakText = "本地新闻")))
+        assertEquals("## 本地新闻", replies.last())
+        assertEquals(turn to "本地新闻", output.spoken.last())
+        advanceTimeBy(14_900)
         assertEquals(DialogueState.RESPONDING, service.conversation.snapshot.value.state)
         service.onPlaybackLifecycle(turn, PlaybackStage.STARTED)
         advanceTimeBy(9_999)
         assertEquals(DialogueState.SPEAKING, service.conversation.snapshot.value.state)
         service.onPlaybackLifecycle(turn, PlaybackStage.STARTED)
 
+        advanceTimeBy(180_000)
+        runCurrent()
+        assertEquals(DialogueState.SPEAKING, service.conversation.snapshot.value.state)
+        assertTrue(PlaybackInterruptionReason.INTERACTION_CLOSED !in output.stops)
+        service.onPlaybackLifecycle(turn, PlaybackStage.COMPLETED)
+        advanceTimeBy(9_999)
+        assertEquals(DialogueState.LISTENING, service.conversation.snapshot.value.state)
         advanceTimeBy(1)
         runCurrent()
         assertEquals(DialogueState.DORMANT, service.conversation.snapshot.value.state)
         assertEquals(PlaybackInterruptionReason.INTERACTION_CLOSED, output.stops.last())
+    }
+
+    @Test
+    fun `follow up speech just before timeout survives until recognition`() = runTest {
+        val output = RecordingOutput()
+        val service = service(output, scope = backgroundScope)
+        service.onWake(WakeEvent("wake", 1, "fixture"))
+        val first = service.conversation.beginCapture()
+        service.conversation.openCapture(first)
+        service.onAsrTurnEstablished(first, RecognitionSource.LOCAL)
+        service.conversation.onInputFinalized(first)
+        service.onTurnResult(first, EngineResult.Cloud(TextReply("新闻")))
+        service.onPlaybackLifecycle(first, PlaybackStage.STARTED)
+        service.onPlaybackLifecycle(first, PlaybackStage.COMPLETED)
+        advanceTimeBy(9_900)
+        val next = Capture("follow-up", 1)
+        service.onCapture(CaptureEvent.Started(next, true))
+        service.onCapture(CaptureEvent.Opened(next))
+        advanceTimeBy(800)
+        service.onAsrTurnEstablished(next.recordId, RecognitionSource.LOCAL)
+        assertEquals(next.recordId, service.conversation.snapshot.value.turnId)
+        service.onCapture(CaptureEvent.Finalized(next))
+        service.onTurnResult(next.recordId, EngineResult.Cloud(TextReply("第二条")))
+        assertEquals(next.recordId to "第二条", output.spoken.last())
+    }
+
+    @Test
+    fun `interruption and failure release a speaking turn`() = runTest {
+        for (stage in listOf(PlaybackStage.FAILED, PlaybackStage.INTERRUPTED)) {
+            val service = service(RecordingOutput(), scope = backgroundScope)
+            service.onWake(WakeEvent("wake", 1, "fixture"))
+            val turn = service.conversation.beginCapture()
+            service.conversation.openCapture(turn)
+            service.onAsrTurnEstablished(turn, RecognitionSource.LOCAL)
+            service.conversation.onInputFinalized(turn)
+            service.onTurnResult(turn, EngineResult.Cloud(TextReply("新闻")))
+            service.onPlaybackLifecycle(turn, PlaybackStage.STARTED)
+            service.onPlaybackLifecycle(turn, stage)
+            assertEquals(DialogueState.LISTENING, service.conversation.snapshot.value.state)
+        }
     }
 
     @Test

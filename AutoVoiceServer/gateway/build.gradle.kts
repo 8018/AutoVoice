@@ -14,6 +14,7 @@ dependencyManagement {
 }
 
 dependencies {
+    implementation("com.atlassian.commonmark:commonmark:0.13.0")
     api(project(":contracts"))
     implementation(project(":arbitration"))
     implementation(project(":session"))
