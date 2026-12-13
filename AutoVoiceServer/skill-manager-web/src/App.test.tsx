@@ -34,6 +34,7 @@ const mapsSkill: Skill = {
 
 describe('skill manager', () => {
   beforeEach(() => {
+    window.history.replaceState(null, '', '/');
     localStorage.clear();
     vi.mocked(api.listSkills).mockResolvedValue([mapsSkill]);
     vi.mocked(api.getSystemPrompt).mockResolvedValue('业务提示词');
@@ -64,7 +65,7 @@ describe('skill manager', () => {
     render(<App />);
 
     await user.click(await screen.findByText('高德导航'));
-    const formPane = screen.getByRole('heading', { name: '编辑 maps' }).closest('.form-pane') as HTMLElement;
+    const formPane = (await screen.findByRole('heading', { name: '编辑 maps' })).closest('.form-pane') as HTMLElement;
 
     await user.click(screen.getByRole('button', { name: '发现工具' }));
     const route = await screen.findByRole('checkbox', { name: /路线规划/ });
@@ -82,6 +83,23 @@ describe('skill manager', () => {
       }),
     );
     expect(await screen.findByText('已保存')).toBeInTheDocument();
+  });
+
+  it('opens a standalone editor from its URL and discards changes on return', async () => {
+    localStorage.setItem('skill-authed', '1');
+    window.history.replaceState(null, '', '/skill-manager/#edit/maps');
+    const user = userEvent.setup();
+    render(<App />);
+
+    expect(await screen.findByDisplayValue('搜索周边并导航')).toBeInTheDocument();
+    expect(screen.queryByText(/业务 LLM 系统提示词/)).toBeNull();
+    await user.click(screen.getByText(/返回列表/));
+    await user.click(await screen.findByText('+ 新建 skill'));
+    expect(await screen.findByLabelText('名称')).toHaveValue('');
+    await user.click(screen.getByText('取消'));
+    expect(await screen.findByText('高德导航')).toBeInTheDocument();
+    expect(api.createSkill).not.toHaveBeenCalled();
+    expect(api.updateSkill).not.toHaveBeenCalled();
   });
 
   it('updates the business prompt and toggles a skill', async () => {
@@ -119,7 +137,7 @@ describe('skill manager', () => {
     render(<App />);
 
     await user.click(await screen.findByText('高德导航'));
-    const formPane = screen.getByRole('heading', { name: '编辑 maps' }).closest('.form-pane') as HTMLElement;
+    const formPane = (await screen.findByRole('heading', { name: '编辑 maps' })).closest('.form-pane') as HTMLElement;
 
     // 已保存的只读工具在发现前即显示且已勾选只读
     const initialSearchReadOnly = screen.getByRole('checkbox', { name: 'search 只读' });

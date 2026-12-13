@@ -38,7 +38,7 @@ button.save { background: var(--primary); border-color: var(--primary); color: #
 button.save:hover { background: var(--primary-hover); color: #fff; }
 button.new { margin-top: 12px; width: 100%; }
 
-input, textarea {
+input, textarea, select {
   width: 100%;
   padding: 7px 10px;
   border: 1px solid var(--border);
@@ -51,7 +51,7 @@ textarea { min-height: 56px; resize: vertical; }
 input[type="checkbox"] { width: auto; }
 
 label { display: block; margin-bottom: 10px; font-size: 13px; color: var(--text-dim); }
-label > input, label > textarea { margin-top: 4px; color: var(--text); }
+label > input, label > textarea, label > select { margin-top: 4px; color: var(--text); }
 
 .err { color: var(--danger); margin: 8px 0; }
 .msg { color: var(--ok); margin: 8px 0; }
@@ -69,7 +69,7 @@ label > input, label > textarea { margin-top: 4px; color: var(--text); }
 .login h1 { margin-bottom: 20px; }
 .login button { width: 100%; margin-top: 10px; }
 
-/* 主布局：顶部栏 + 左右两栏 */
+/* 主布局：顶部栏 + 独立页面 */
 .app { max-width: 1100px; margin: 0 auto; padding: 16px; }
 
 .topbar {
@@ -83,11 +83,10 @@ label > input, label > textarea { margin-top: 4px; color: var(--text); }
   margin-bottom: 16px;
 }
 
-.main { display: flex; gap: 16px; align-items: flex-start; }
+a { color: var(--primary); text-decoration: none; }
+a:hover { text-decoration: underline; }
 
-/* 左侧 skill 列表 */
 .list-pane {
-  flex: 0 0 420px;
   background: var(--panel);
   border: 1px solid var(--border);
   border-radius: 12px;
@@ -99,11 +98,13 @@ label > input, label > textarea { margin-top: 4px; color: var(--text); }
   gap: 8px;
   padding: 10px 8px;
   border-radius: var(--radius);
-  cursor: pointer;
+  position: relative;
 }
 .row:hover { background: var(--bg); }
-.row.sel { background: #eaf1fe; }
-.row .name { font-weight: 600; min-width: 90px; }
+.skill-link { display: flex; gap: 12px; min-width: 0; flex: 1; align-items: center; }
+.skill-link::after { content: ""; position: absolute; inset: 0; }
+.row button { position: relative; white-space: nowrap; }
+.row .name { font-weight: 600; min-width: 90px; overflow-wrap: anywhere; }
 .row .desc { flex: 1; color: var(--text-dim); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .badge {
   padding: 2px 8px;
@@ -114,25 +115,29 @@ label > input, label > textarea { margin-top: 4px; color: var(--text); }
 .badge.on { background: #e5f6ec; color: var(--ok); }
 .badge.off { background: #fdeeee; color: var(--danger); }
 
-/* 右侧编辑表单 */
+/* 独立编辑页 */
 .form-pane {
-  flex: 1;
+  overflow-wrap: anywhere;
   background: var(--panel);
   border: 1px solid var(--border);
   border-radius: 12px;
-  padding: 16px;
+  padding: clamp(16px, 3vw, 32px);
 }
+.form-pane h2 { margin: 16px 0 20px; font-size: 22px; }
+.form-pane label, .form-pane button { font-size: 15px; }
+.form-pane input, .form-pane textarea, .form-pane select { font-size: 16px; line-height: 1.6; }
+.form-pane > label { margin-bottom: 16px; }
 .form-pane button { margin-top: 8px; }
 .tools { margin-top: 12px; border-top: 1px solid var(--border); padding-top: 10px; }
 .tool-row { display: flex; align-items: center; justify-content: space-between; gap: 12px; margin-bottom: 8px; }
 .tool-main { display: flex; align-items: baseline; gap: 6px; margin-bottom: 0; min-width: 0; flex: 1; }
 .tool-readonly { display: inline-flex; align-items: center; gap: 4px; margin-bottom: 0; white-space: nowrap; color: var(--primary); }
-.tool-desc { color: var(--text-dim); font-size: 12px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.tool-desc { color: var(--text-dim); white-space: pre-wrap; line-height: 1.6; }
 .actions { margin-top: 16px; display: flex; align-items: center; gap: 12px; }
 
 /* 系统提示词面板 */
 .prompt-pane {
-  margin: 8px 12px;
+  margin: 8px 0;
   padding: 8px 12px;
   border: 1px solid #ddd;
   border-radius: 6px;
@@ -145,4 +150,12 @@ label > input, label > textarea { margin-top: 4px; color: var(--text); }
 }
 .prompt-actions button {
   margin-right: 8px;
+}
+
+@media (max-width: 640px) {
+  .app { padding: 8px; }
+  .row { flex-wrap: wrap; }
+  .skill-link { flex-basis: 100%; }
+  .tool-main { display: block; }
+  .tool-desc { display: block; }
 }
