@@ -1,6 +1,6 @@
 # 语音统计平台首版实施计划
 
-> 执行指引：逐任务使用 superpowers:executing-plans 或 superpowers:subagent-driven-development。复选框记录完成情况。本文为评审稿，尚未执行。
+> 2026-12-13 已完成本地开发和合成验收，详见[实测记录](../../qa/voice-quality-acceptance.md)。以下保留原始任务清单供复核。T9 的实际部署、发布回滚和真实设备验证尚未执行。
 
 **目标**　交付可独立复算的质量总览，使工程师能在两次点击内从异常计数定位到原始事件。
 

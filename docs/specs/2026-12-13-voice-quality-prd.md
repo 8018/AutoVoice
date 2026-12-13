@@ -1,6 +1,7 @@
 # 语音统计平台产品需求文档
 
-2026-12-13 · 评审稿 v1.0 · 基线 c895eec5  
+2026-12-13 · 评审稿 v1.0 · 基线 c895eec5
+
 [架构设计](../superpowers/specs/2026-12-13-voice-quality-design.md) · [实施计划](../superpowers/plans/2026-12-13-voice-quality.md)
 
 ## 1. 这次要解决的决策

@@ -3,6 +3,18 @@
 业务对话与旅行攻略使用 `deepseek-flash`，显式关闭 thinking，保持语音工具调用链的非思考模式。
 模型名称在服务端代码中固定，修改 `.env` 不会切换该模型；需构建并发布新的服务端程序。
 
+## 语音质量总览（默认关闭）
+
+先构建 telemetry-web，再构建 app 的 bootJar。确认管理入口仅向已认证管理员开放，同源代理仅为授权的遥测 GET 请求注入 X-Telemetry-Token，剥离客户端自带凭据。设备上传继续走独立的写入凭据。禁止把管理令牌放入网页或 URL。部署前检查实际生效的数据库路径、磁盘空间及备份可恢复性。
+
+在隔离实例设置 `AUTOVOICE_TELEMETRY_ENABLED=true` 和 `AUTOVOICE_TELEMETRY_QUALITY_ENABLED=true` 后重启服务。也可用 Spring 参数 `--autovoice.telemetry.quality-enabled=true`。打开 `/telemetry/`，核对设备、时间、异常详情和导航统计。没有合法管理凭据时 API 应返回 401。开关控制整个实例，设备筛选只改变查询范围。禁止通过开放上传令牌读权限来绕开登录。
+
+该开关会让 SQLite 切换到持久的 WAL 模式，只能在支持共享内存和文件锁的本地存储上启用。备份用 SQLite backup API，禁止只复制主库或删除 -wal、-shm 文件。观察写入延迟、忙错误、日志文件增长和剩余空间。
+
+出现对账差异、权限异常或读写退化时，将质量开关改为 false 并重启。验证已授权的 quality/summary 返回 404，刷新页面回到原始轮次。必要时恢复上一版完整制品。索引和 WAL 会保留。确需恢复原日志模式时，先停止所有读写并完成可恢复备份，再在独占维护连接中执行 `PRAGMA wal_checkpoint(TRUNCATE)`，确认没有忙连接后执行 `PRAGMA journal_mode=DELETE` 并检查返回值。不要在服务运行时切换。
+
+[验收记录](../../docs/qa/voice-quality-acceptance.md) · [合成压测及对账](../../tools/voice_quality/README.md)
+
 ## Dev 部署栈（独立主机，2026-09-19 起）
 
 dev 分支工作流见 `docs/development-workflow.md`。dev 栈与生产分别部署在独立主机：
