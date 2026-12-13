@@ -191,7 +191,7 @@ private class AssistantWindow(private val host: Context) : VoiceInteractionSessi
 internal enum class WindowPhase(val label: String, val timeout: Long?) {
     INPUT("语音输入", 60_000),
     INIT("正在准备", 16_000), LISTEN("正在听", 8_000), THINK("正在处理", 30_000),
-    CHOOSE("等你选择", 15_000), SPEAK("正在回复", null),
+    EXECUTE("执行中", 30_000), CHOOSE("等你选择", 15_000), SPEAK("正在回复", null),
     FOLLOW_UP("可以继续说", null), EXPIRED("已完成", 0L),
     DONE("已完成", 10_000), ERROR("暂不可用", 5_000)
 }
@@ -202,7 +202,8 @@ internal fun windowPhase(state: UiState, error: String?): WindowPhase = when {
     state.navigationCandidates.isNotEmpty() -> WindowPhase.CHOOSE
     state.recording && state.speechDetected -> WindowPhase.INPUT
     state.recording -> WindowPhase.LISTEN
-    state.cloudPending || state.sessionState in listOf(VoiceUiPhase.UNDERSTANDING, VoiceUiPhase.EXECUTING) -> WindowPhase.THINK
+    state.sessionState == VoiceUiPhase.EXECUTING -> WindowPhase.EXECUTE
+    state.cloudPending || state.sessionState == VoiceUiPhase.UNDERSTANDING -> WindowPhase.THINK
     state.followUp == FollowUpPhase.LISTENING -> WindowPhase.FOLLOW_UP
     state.followUp == FollowUpPhase.ENDED -> WindowPhase.EXPIRED
     state.lastReplyText != null -> WindowPhase.DONE

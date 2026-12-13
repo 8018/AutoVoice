@@ -13,6 +13,15 @@ class AssistantWindowTest {
         assertEquals(WindowPhase.ERROR, windowPhase(state.copy(recording = true), "denied"))
     }
 
+    @Test fun `new command progresses from processing to execution before the reply`() {
+        val state = UiState(lastRecognizedText = "打开空调", sessionState = VoiceUiPhase.UNDERSTANDING)
+        assertEquals(WindowPhase.THINK, windowPhase(state, null))
+        val executing = state.copy(sessionState = VoiceUiPhase.EXECUTING)
+        assertEquals(WindowPhase.EXECUTE, windowPhase(executing, null))
+        assertEquals(WindowPhase.DONE, windowPhase(executing.copy(
+            sessionState = VoiceUiPhase.IDLE, lastReplyText = "空调已打开"), null))
+    }
+
     @Test fun `completion waits for pending work and playback`() {
         val state = UiState(lastReplyText = "导航已开始")
         assertEquals(WindowPhase.THINK, windowPhase(state.copy(cloudPending = true), null))
