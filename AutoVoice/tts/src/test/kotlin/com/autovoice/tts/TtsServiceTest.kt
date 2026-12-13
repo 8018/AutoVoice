@@ -4,6 +4,7 @@ import com.autovoice.voicecore.AudioReply
 import com.autovoice.voicecore.AudioStreamEnd
 import com.autovoice.voicecore.StreamingAudioReply
 import kotlinx.coroutines.CompletableDeferred
+import kotlinx.coroutines.launch
 import kotlinx.coroutines.ExperimentalCoroutinesApi
 import kotlinx.coroutines.channels.Channel
 import kotlinx.coroutines.test.runCurrent
@@ -15,6 +16,32 @@ import org.junit.jupiter.api.Test
 
 @OptIn(ExperimentalCoroutinesApi::class)
 class TtsServiceTest {
+    @Test
+    fun `long news can finish preparing after fifteen seconds without being discarded`() = runTest {
+        val stages = mutableListOf<PlaybackStage>()
+        lateinit var output: TtsPlaybackOutput
+        output = createTtsOutput(
+            synthesizer = TtsSynthesizer { _, _ ->
+                kotlinx.coroutines.delay(14_900)
+                AudioReply("audio/wav", ByteArray(1_581_934), "深圳新闻")
+            },
+            cacheDir = null,
+            driver = TtsPlaybackDriver { _, id ->
+                backgroundScope.launch {
+                    kotlinx.coroutines.delay(500)
+                    output.acceptPlaybackEvent("start", "info", id.payload())
+                }
+            },
+            scope = backgroundScope,
+            isCurrentTurn = { true },
+            onPlaybackStage = { _, stage -> stages += stage },
+        )
+        output.speak("news", "深圳新闻")
+        advanceTimeBy(15_500)
+        assertEquals(listOf(PlaybackStage.STARTED), stages)
+        output.stop()
+    }
+
     @Test
     fun `only current playback can change speaking state`() = runTest {
         val played = mutableListOf<PlaybackIdentity>()

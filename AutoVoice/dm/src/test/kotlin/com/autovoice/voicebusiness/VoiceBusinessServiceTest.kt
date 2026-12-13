@@ -205,7 +205,7 @@ class VoiceBusinessServiceTest {
         service.onTurnResult(turn, EngineResult.Cloud(TextReply("## 本地新闻", speakText = "本地新闻")))
         assertEquals("## 本地新闻", replies.last())
         assertEquals(turn to "本地新闻", output.spoken.last())
-        advanceTimeBy(9_000)
+        advanceTimeBy(14_900)
         assertEquals(DialogueState.RESPONDING, service.conversation.snapshot.value.state)
         service.onPlaybackLifecycle(turn, PlaybackStage.STARTED)
         advanceTimeBy(9_999)

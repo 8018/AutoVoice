@@ -17,8 +17,7 @@ class GatewayTtsSynthesizer(
         val ttsId = UUID.randomUUID().toString()
         val slot = bridge.newTtsSlot(ttsId, turnId)
         return try {
-            withTimeoutOrNull(TTS_TIMEOUT_MS) {
-                ensureReady()
+            awaitGatewayAudio(ensureReady) {
                 protocol.tts(text, ttsId, turnId.takeIf(String::isNotBlank))
                 slot.await()
             }
@@ -29,7 +28,13 @@ class GatewayTtsSynthesizer(
         }
     }
 
-    private companion object {
-        const val TTS_TIMEOUT_MS = 5_000L
-    }
+}
+
+internal suspend fun awaitGatewayAudio(
+    ensureReady: suspend () -> Unit,
+    request: suspend () -> AudioReply,
+): AudioReply? = withTimeoutOrNull(PlaybackTimeouts.SYNTHESIS_AND_DOWNLOAD_MS) {
+    // A disconnected socket should still fail quickly. Connection time counts towards the total.
+    val ready = withTimeoutOrNull(5_000L) { ensureReady() }
+    if (ready == null) null else request()
 }

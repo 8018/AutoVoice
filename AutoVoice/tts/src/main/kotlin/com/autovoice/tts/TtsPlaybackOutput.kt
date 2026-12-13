@@ -49,7 +49,7 @@ fun createTtsOutput(
     events: TtsEventSink = TtsEventSink { _, _, _ -> },
     onPlaybackStage: (PlaybackIdentity, PlaybackStage) -> Unit = { _, _ -> },
     onEmptyOutput: (String) -> Unit = {},
-    prepareTimeoutMs: Long = 15_000,
+    prepareTimeoutMs: Long = PlaybackTimeouts.PREPARE_MS,
 ): TtsPlaybackOutput {
     val service = createTtsService(synthesizer, cacheDir, events)
     return DefaultTtsOutput(

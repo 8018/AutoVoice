@@ -251,7 +251,10 @@ class VoiceBusinessService(
             // Playback duration is owned by the player. Only its terminal event opens follow-up.
             dialogueIdleJob = if (snapshot.state == DialogueState.DORMANT ||
                 snapshot.state == DialogueState.SPEAKING) null else scope.launch {
-                delay(dialogueIdleTimeoutMs)
+                val timeout = if (snapshot.state == DialogueState.RESPONDING) {
+                    com.autovoice.tts.PlaybackTimeouts.RESPONSE_MS
+                } else dialogueIdleTimeoutMs
+                delay(timeout)
                 conversation.expireIfUnchanged(snapshot, followUpCapture) { expiredCaptureId ->
                     snapshot.turnId?.let { endRound(it, "dialogue_idle_timeout") }
                     if (expiredCaptureId.isNotBlank() && expiredCaptureId != snapshot.turnId) {
