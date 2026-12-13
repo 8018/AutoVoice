@@ -7,6 +7,7 @@ import android.content.pm.PackageManager
 import android.media.AudioManager
 import android.os.*
 import android.service.voice.VoiceInteractionService
+import android.util.Log
 import androidx.lifecycle.ViewModelProvider
 import androidx.lifecycle.ViewModelStore
 import kotlinx.coroutines.*
@@ -16,10 +17,12 @@ internal fun Context.isAssistant() = VoiceInteractionService.isActiveService(
     this, ComponentName(this, AssistantService::class.java)
 )
 
+private fun Context.unlocked() =
+    getSystemService(PowerManager::class.java)!!.isInteractive &&
+        !getSystemService(KeyguardManager::class.java)!!.isKeyguardLocked
+
 internal fun Context.canListen() =
-    checkSelfPermission(Manifest.permission.RECORD_AUDIO) == PackageManager.PERMISSION_GRANTED &&
-        !getSystemService(KeyguardManager::class.java)!!.isKeyguardLocked &&
-        getSystemService(PowerManager::class.java)!!.isInteractive &&
+    checkSelfPermission(Manifest.permission.RECORD_AUDIO) == PackageManager.PERMISSION_GRANTED && unlocked() &&
         getSystemService(AudioManager::class.java)!!.let {
             !it.isMicrophoneMute && it.mode != AudioManager.MODE_IN_CALL && it.mode != AudioManager.MODE_IN_COMMUNICATION
         }
@@ -56,18 +59,26 @@ class VoiceRuntimeService : Service() {
     private var window: (() -> Unit)? = null
     private var watchdog: Job? = null
     private var opening: Job? = null
+    private var paused = false
+    private var pausedAt = 0L
     private val screen = object : BroadcastReceiver() {
-        override fun onReceive(context: Context, intent: Intent) = suspendAll()
+        override fun onReceive(context: Context, intent: Intent) {
+            if (monitoring.value) Log.i(TAG, "screen event=${intent.action} unlocked=${unlocked()} paused=$paused")
+            checkMonitoring(screenOff = intent.action == Intent.ACTION_SCREEN_OFF)
+        }
     }
 
     override fun onBind(intent: Intent) = LocalBinder()
 
     override fun onCreate() {
         super.onCreate()
-        registerReceiver(screen, IntentFilter(Intent.ACTION_SCREEN_OFF))
+        registerReceiver(screen, IntentFilter(Intent.ACTION_SCREEN_OFF).apply {
+            addAction(Intent.ACTION_SCREEN_ON)
+            addAction(Intent.ACTION_USER_PRESENT)
+        })
         model.onKeyword = {
             if (window != null && monitoring.value) model.dismissVisibleGuide()
-            if (monitoring.value && window == null && canListen()) {
+            if (monitoring.value && !paused && window == null && canListen()) {
                 if (!AssistantService.invokeWindow()) {
                     stopMonitoring("无法打开助手，请重新设置默认助手")
                 } else {
@@ -85,6 +96,11 @@ class VoiceRuntimeService : Service() {
                     reading = it.travelGuide.visible
                     if (reading && window != null && !monitoring.value) model.pauseGuideCapture()
                 }
+                if (paused) return@collect
+                if (capturing && !unlocked()) {
+                    checkMonitoring()
+                    return@collect
+                }
                 if (capturing && (monitoring.value || window != null) &&
                     it.componentHealth.components["capture"]?.health == com.autovoice.voicecore.health.Health.UNAVAILABLE) {
                     suspendAll()
@@ -98,19 +114,20 @@ class VoiceRuntimeService : Service() {
         scope.launch {
             while (isActive) {
                 delay(1000)
-                if (capturing && (!canListen() || ((monitoring.value || window != null) && !isAssistant()))) {
-                    suspendAll()
-                } else if (monitoring.value && !notificationsEnabled()) stopMonitoring("请允许唤醒通知")
+                // Some ROMs deliver USER_PRESENT before keyguard state settles.
+                checkMonitoring()
             }
         }
     }
 
     internal fun setPage(visible: Boolean) {
         page = visible
+        if (paused) checkMonitoring()
         reconcile()
     }
 
     internal fun attachWindow(close: () -> Unit) {
+        if (paused) checkMonitoring()
         opening?.cancel()
         if (reading && !monitoring.value) model.onForeground()
         window = close
@@ -125,17 +142,51 @@ class VoiceRuntimeService : Service() {
     }
 
     private fun reconcile() {
-        val wanted = (page || monitoring.value || window != null) && canListen()
+        val wanted = !paused && (page || monitoring.value || window != null) && canListen()
         if (capturing == wanted) return
         capturing = wanted
         if (wanted) model.onForeground() else model.onBackground()
     }
 
-    private fun suspendAll() {
+    private fun checkMonitoring(screenOff: Boolean = false) {
+        if (!monitoring.value) {
+            if (capturing && (screenOff || !canListen() || (window != null && !isAssistant()))) suspendAll()
+            return
+        }
+        val permitted = isAssistant() && notificationsEnabled() &&
+            checkSelfPermission(Manifest.permission.RECORD_AUDIO) == PackageManager.PERMISSION_GRANTED
+        when (wakeTransition(paused, permitted, !screenOff && unlocked(), canListen())) {
+            WakeTransition.STOP -> suspendAll()
+            WakeTransition.PAUSE -> {
+                paused = true
+                pausedAt = SystemClock.elapsedRealtime()
+                Log.i(TAG, "wake paused for screen lock")
+                opening?.cancel()
+                watchdog?.cancel()
+                clearInteraction()
+                reconcile()
+                updateNotice()
+            }
+            WakeTransition.RESUME -> {
+                paused = false
+                Log.i(TAG, "wake resume requested after ${SystemClock.elapsedRealtime() - pausedAt} ms")
+                reconcile()
+                updateNotice()
+                watchStartup()
+            }
+            WakeTransition.NONE -> Unit
+        }
+    }
+
+    private fun clearInteraction() {
         page = false
         window?.invoke()
         window = null
         if (capturing) model.endAssistantInput()
+    }
+
+    private fun suspendAll() {
+        clearInteraction()
         stopMonitoring("监听已暂停")
     }
 
@@ -146,6 +197,11 @@ class VoiceRuntimeService : Service() {
     }
 
     override fun onStartCommand(intent: Intent?, flags: Int, startId: Int): Int {
+        if (intent?.action == RESUME) {
+            // A stale notification action must never opt the user back into monitoring.
+            if (!monitoring.value) stopSelf(startId) else checkMonitoring()
+            return START_NOT_STICKY
+        }
         if (intent?.action != START) {
             suspendAll()
             return START_NOT_STICKY
@@ -156,14 +212,9 @@ class VoiceRuntimeService : Service() {
             stopMonitoring("请确认默认助手、录音和通知权限，并在解锁后重试")
             return START_NOT_STICKY
         }
-        val stop = PendingIntent.getService(this, 0, Intent(this, javaClass).setAction(STOP), PendingIntent.FLAG_IMMUTABLE)
-        val open = PendingIntent.getActivity(this, 0, Intent(this, MainActivity::class.java), PendingIntent.FLAG_IMMUTABLE)
-        val notice = Notification.Builder(this, CHANNEL).setSmallIcon(android.R.drawable.ic_btn_speak_now)
-            .setContentTitle("飞飞 · 后台唤醒").setContentText("正在使用麦克风检测「你好飞飞」")
-            .setOngoing(true).setContentIntent(open)
-            .addAction(Notification.Action.Builder(null, "停止监听", stop).build()).build()
+        paused = false
         try {
-            startForeground(41, notice)
+            startForeground(41, notification())
         } catch (error: RuntimeException) {
             stopMonitoring("系统拒绝开启后台录音，请回到应用重试")
             return START_NOT_STICKY
@@ -171,19 +222,49 @@ class VoiceRuntimeService : Service() {
         monitoring.value = true
         message.value = ""
         reconcile()
+        watchStartup()
+        return START_NOT_STICKY
+    }
+
+    private fun notification(): Notification {
+        val stop = PendingIntent.getService(this, 0, Intent(this, javaClass).setAction(STOP), PendingIntent.FLAG_IMMUTABLE)
+        val open = PendingIntent.getActivity(this, 0, Intent(this, MainActivity::class.java), PendingIntent.FLAG_IMMUTABLE)
+        return Notification.Builder(this, CHANNEL).setSmallIcon(android.R.drawable.ic_btn_speak_now)
+            .setContentTitle("飞飞 · 后台唤醒").setOnlyAlertOnce(true)
+            .setContentText(if (paused) "麦克风已暂停，解锁后可恢复监听" else "正在使用麦克风检测「你好飞飞」")
+            .setOngoing(true).setContentIntent(open)
+            .apply {
+                if (paused) {
+                    val resume = PendingIntent.getService(this@VoiceRuntimeService, 0,
+                        Intent(this@VoiceRuntimeService, VoiceRuntimeService::class.java).setAction(RESUME),
+                        PendingIntent.FLAG_IMMUTABLE)
+                    addAction(Notification.Action.Builder(null, "恢复监听", resume).build())
+                }
+            }
+            .addAction(Notification.Action.Builder(null, "停止监听", stop).build()).build()
+    }
+
+    private fun updateNotice() {
+        if (Build.VERSION.SDK_INT >= 33 &&
+            checkSelfPermission(Manifest.permission.POST_NOTIFICATIONS) != PackageManager.PERMISSION_GRANTED) return
+        getSystemService(NotificationManager::class.java)!!.notify(41, notification())
+    }
+
+    private fun watchStartup() {
         watchdog?.cancel()
         watchdog = scope.launch {
             delay(30_000)
+            if (!monitoring.value || paused || !unlocked()) return@launch
             val state = model.uiState.value
             if (!state.wakeListening && !state.recording && window == null) stopMonitoring("唤醒未就绪，请检查语音引擎")
         }
-        return START_NOT_STICKY
     }
 
     internal fun stopMonitoring(reason: String = "") {
         watchdog?.cancel()
         opening?.cancel()
         monitoring.value = false
+        paused = false
         if (reading && window != null) model.pauseGuideCapture()
         message.value = reason
         reconcile()
@@ -201,6 +282,8 @@ class VoiceRuntimeService : Service() {
     }
 
     companion object {
+        private const val TAG = "AutoVoiceWake"
+        private const val RESUME = "com.autovoice.RESUME_LISTENING"
         const val START = "com.autovoice.START_LISTENING"
         const val STOP = "com.autovoice.STOP_LISTENING"
         private const val CHANNEL = "voice_wake"
