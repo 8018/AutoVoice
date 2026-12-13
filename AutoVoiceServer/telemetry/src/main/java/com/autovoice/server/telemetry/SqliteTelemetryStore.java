@@ -329,6 +329,18 @@ public class SqliteTelemetryStore {
                 rs.getString("audio_path"));
     }
 
+    // Persist WAL only on opt-in installations with local storage. Long snapshots must not
+    // stall the single writer. Backups must use SQLite backup, not a copy of the main file.
+    void enableQualityReads() {
+        try (var c = connect(); var st = c.createStatement();
+             var rs = st.executeQuery("PRAGMA journal_mode=WAL")) {
+            if (!rs.next() || !"wal".equalsIgnoreCase(rs.getString(1)))
+                throw new IllegalStateException("quality requires SQLite WAL on local storage");
+        } catch (SQLException e) {
+            throw new IllegalStateException("cannot configure quality reads",e);
+        }
+    }
+
     Connection qualityRead() throws SQLException {
         Connection c = connect();
         try (Statement st = c.createStatement()) {

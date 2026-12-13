@@ -43,9 +43,11 @@ public class QualityController {
         return ResponseEntity.ok().cacheControl(CacheControl.noStore()).body(body);
     }
 
-    @ExceptionHandler({IllegalArgumentException.class, QualityQueryService.Changed.class,
+    @ExceptionHandler({org.springframework.web.bind.MissingServletRequestParameterException.class,
+            org.springframework.web.method.annotation.MethodArgumentTypeMismatchException.class,
+            IllegalArgumentException.class, QualityQueryService.Changed.class,
             QualityQueryService.Missing.class, QualityQueryService.Busy.class})
-    ResponseEntity<?> handle(RuntimeException e) {
+    ResponseEntity<?> handle(Exception e) {
         HttpStatus status = e instanceof QualityQueryService.Changed ? HttpStatus.CONFLICT :
                 e instanceof QualityQueryService.Missing ? HttpStatus.NOT_FOUND :
                 e instanceof QualityQueryService.Busy ? HttpStatus.SERVICE_UNAVAILABLE : HttpStatus.BAD_REQUEST;

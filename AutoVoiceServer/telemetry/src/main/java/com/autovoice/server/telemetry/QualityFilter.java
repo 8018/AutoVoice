@@ -7,6 +7,9 @@ record QualityFilter(Map<String,String> params) {
         params = Map.copyOf(params);
         for (var key : params.keySet()) {
             switch (key) {
+                case "abnormal" -> {
+                    if (!"true".equals(params.get(key))) throw new IllegalArgumentException();
+                }
                 case "primary","execution","arbiter","playback","spanState" -> {
                     if (!QualityReducer.STATES.get(key).contains(params.get(key))) throw new IllegalArgumentException();
                 }
@@ -25,6 +28,7 @@ record QualityFilter(Map<String,String> params) {
         for (var entry : params.entrySet()) {
             String value = entry.getValue();
             boolean match = switch (entry.getKey()) {
+                case "abnormal" -> !"none".equals(f.primary());
                 case "primary" -> value.equals(f.primary());
                 case "execution" -> value.equals(f.execution());
                 case "arbiter" -> value.equals(f.arbiter());

@@ -20,6 +20,12 @@ class QualityControllerTest {
 
     @Test void authAndWindow() throws Exception {
         String url = BASE+"summary?from=1&to=2";
+        mvc.perform(get(BASE+"summary?from=1").header(TOKEN,"reader"))
+                .andExpect(status().isBadRequest()).andExpect(header().string("Cache-Control","no-store"))
+                .andExpect(jsonPath("$.error").value("BAD_REQUEST"));
+        mvc.perform(get(BASE+"summary?from=no&to=2").header(TOKEN,"reader"))
+                .andExpect(status().isBadRequest()).andExpect(header().string("Cache-Control","no-store"))
+                .andExpect(jsonPath("$.error").value("BAD_REQUEST"));
         mvc.perform(get(url)).andExpect(status().isUnauthorized());
         mvc.perform(get(url).header(TOKEN,"writer")).andExpect(status().isUnauthorized());
         mvc.perform(get(url).header(TOKEN,"reader")).andExpect(status().isOk())

@@ -62,6 +62,7 @@ public class TelemetryService implements TelemetryRecorder, AutoCloseable {
     private final SqliteTelemetryStore store;
 
     QualityQueryService qualityQueries() {
+        store.enableQualityReads();
         return new QualityQueryService(store);
     }
     private final ExecutorService writer = new ThreadPoolExecutor(
