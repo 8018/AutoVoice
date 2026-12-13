@@ -5,11 +5,12 @@ import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.boot.test.autoconfigure.web.servlet.AutoConfigureMockMvc;
 import org.springframework.boot.test.context.SpringBootTest;
 import org.springframework.test.web.servlet.MockMvc;
-import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.get;
+import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.*;
 import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.*;
 
 @SpringBootTest(classes=TelemetryConfigTest.ConfigTestApp.class,properties={
         "autovoice.telemetry.db-path=${java.io.tmpdir}/voice-quality-${random.uuid}.db",
+        "autovoice.telemetry.quality-restricted=true",
         "autovoice.telemetry.quality-enabled=true",
         "autovoice.telemetry.access-token=writer","autovoice.telemetry.admin-token=reader"})
 @AutoConfigureMockMvc
@@ -17,6 +18,23 @@ class QualityControllerTest {
     @Autowired MockMvc mvc;
     static final String BASE = "/api/telemetry/quality/";
     static final String TOKEN = "X-Telemetry-Token";
+
+    @Test void allManagementRoutesRequireLocalTransportButDevicesCanUpload() throws Exception {
+        for (String path : new String[]{BASE+"summary?from=1&to=2",BASE+"rounds",BASE+"rounds/test",
+                "/telemetry/","/telemetry/index.html","/api/telemetry/stream","/api/telemetry/audio/a.wav",
+                "/api/telemetry/navigation/stats","/api/telemetry/rounds","/api/telemetry/rounds/A"}) {
+            mvc.perform(get(path).with(r->{r.setRemoteAddr("192.0.2.21");return r;})
+                    .header("X-Forwarded-For","127.0.0.1").header(TOKEN,"reader"))
+                    .andExpect(status().isNotFound()).andExpect(header().string("Cache-Control","no-store"));
+        }
+        mvc.perform(post("/api/telemetry/audio/diagnostic?deviceId=test")
+                .with(r->{r.setRemoteAddr("192.0.2.21");return r;}).header(TOKEN,"writer"))
+                .andExpect(status().isNotFound());
+        mvc.perform(post("/api/telemetry/round").contentType("application/json")
+                .content("{\"utteranceId\":\"A\",\"source\":\"button\",\"events\":[]}")
+                .with(r->{r.setRemoteAddr("192.0.2.21");return r;}).header(TOKEN,"writer"))
+                .andExpect(status().isOk());
+    }
 
     @Test void authAndWindow() throws Exception {
         String url = BASE+"summary?from=1&to=2";

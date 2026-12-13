@@ -1,5 +1,4 @@
 import { useState } from "react";
-import RawRounds from "./RawRounds";
 import NavigationStats from "./components/NavigationStats";
 import QualityOverview from "./components/QualityOverview";
 import QualityDrilldown from "./components/QualityDrilldown";
@@ -19,9 +18,8 @@ export default function App() {
   const [editing,setEditing] = useState(false);
   const [notice,setNotice] = useState("");
   const [reload,setReload] = useState(false);
-  if (q.state === "disabled") return <RawRounds denied={q.denied}/>;
+  if (q.state === "disabled") return <main className="app" role="alert">语音质量总览尚未启用。</main>;
   if (q.state === "unauthorized") return <main className="app" role="alert">需要遥测管理权限，请重新登录。</main>;
-  if (q.raw) return <><div className="app quality"><button onClick={()=>q.setRaw(false)}>← 质量总览</button></div><RawRounds denied={q.denied}/></>;
   function drill(next:Filters) {
     setNotice("");
     setFilter(next);
@@ -36,7 +34,6 @@ export default function App() {
     <header className="topbar">
       <div><small>AUTOVOICE / 遥测</small><h1>语音质量总览</h1></div>
       <div className="qcontrols">
-        <button onClick={()=>{live();q.setRaw(true)}}>原始轮次 ↗</button>
         <select aria-label="设备" value={q.device} onChange={e=>{setReload(false);setNotice("");q.change(e.target.value,q.hours,q.fixed)}}>
           <option value="">全部设备</option>
           {[...new Set([...(s?.devices??[]),q.device])].filter(Boolean).map(d=><option key={d}>{d}</option>)}

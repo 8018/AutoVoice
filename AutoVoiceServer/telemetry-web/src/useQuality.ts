@@ -9,10 +9,9 @@ export function useQuality() {
   const [state, setState] = useState<"loading"|"ready"|"stale"|"disabled"|"unauthorized">("loading");
   const [revision, setRevision] = useState(0);
   const [generation, setGeneration] = useState(0);
-  const [raw, setRaw] = useState(false);
   const [frozen, setFrozen] = useState(false);
   const denied = useCallback(() => { setData(undefined); setState("unauthorized"); }, []);
-  const stopped = raw || frozen || state === "unauthorized" || state === "disabled";
+  const stopped = frozen || state === "unauthorized" || state === "disabled";
   const refresh = () => setRevision(v=>v+1);
 
   useEffect(() => {
@@ -30,7 +29,7 @@ export function useQuality() {
         if (!abort.signal.aborted) { setData(next); setState("ready"); setGeneration(n=>n+1); }
       } catch (status) {
         if (abort.signal.aborted) return;
-        if (status === 401) denied();
+        if (status === 401 || status === 403) denied();
         else if (status === 404) { setData(undefined); setState("disabled"); }
         else setState("stale");
       } finally { busy = false; }
@@ -56,5 +55,5 @@ export function useQuality() {
     setState("loading");
     refresh();
   }
-  return {data,state,device,hours,fixed,raw,setRaw,frozen,setFrozen,denied,refresh,change,generation};
+  return {data,state,device,hours,fixed,frozen,setFrozen,denied,refresh,change,generation};
 }
