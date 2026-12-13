@@ -15,6 +15,16 @@ https://8.153.153.77 {
 		}
 	}
 
+	# Only reflect this connection's peer. Never accept a forwarded address
+	# or change the allowlist from a request.
+	@peer {
+		method GET
+		path /dev-client-ip
+	}
+	handle @peer {
+		header Cache-Control "no-store"
+		respond "{http.request.remote.host}" 200
+	}
 	@dashboard {
 		remote_ip {$QUALITY_CLIENT} 127.0.0.1 ::1
 		method GET HEAD

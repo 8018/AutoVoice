@@ -27,4 +27,6 @@ printf '%s\n%s\n' "$client" "$hash" | "${remote[@]}" "bash '$stage/install-quali
 # The hosted runner is deliberately outside the operator's IP allowlist.
 status="$(curl -sS --max-time 20 -o /dev/null -w '%{http_code}' "https://$HOST/telemetry/")"
 test "$status" = 404
+peer="$(curl -fsS --max-time 15 -H 'X-Forwarded-For: 192.0.2.1' "https://$HOST/dev-client-ip")"
+python3 -c 'import ipaddress,sys; ip=ipaddress.IPv4Address(sys.stdin.read().strip()); sys.exit(0 if ip.is_global else 1)' <<< "$peer"
 echo "Public IP TLS certificate trusted, non-operator access denied."
