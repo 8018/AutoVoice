@@ -199,11 +199,7 @@ private fun ConversationCard(state: UiState) {
     ) {
         Column(Modifier.padding(20.dp), verticalArrangement = Arrangement.spacedBy(12.dp)) {
             Text("最近一次对话", style = MaterialTheme.typography.labelMedium, color = MaterialTheme.colorScheme.onSurfaceVariant)
-            Text(
-                state.lastReplyText?.takeIf { it.isNotBlank() } ?: "唤醒后，我会在这里回复你。",
-                style = MaterialTheme.typography.titleLarge,
-                fontWeight = FontWeight.Medium,
-            )
+            ReplyMarkdown(state.lastReplyText?.takeIf { it.isNotBlank() } ?: "唤醒后，我会在这里回复你。")
             state.lastRecognizedText?.takeIf { it.isNotBlank() }?.let { recognized ->
                 Text(
                     "你说：$recognized",

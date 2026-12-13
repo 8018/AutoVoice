@@ -52,7 +52,7 @@ class ResponseDispatcher(
             is TextReply -> {
                 if (reply.text.isNotBlank()) onReplyText(reply.text)
                 if (reply.text.isBlank()) Outcome.NO_OUTPUT else {
-                    output.speak(turnId, reply.text)
+                    output.speak(turnId, reply.speakText)
                     Outcome.OUTPUT_REQUESTED
                 }
             }

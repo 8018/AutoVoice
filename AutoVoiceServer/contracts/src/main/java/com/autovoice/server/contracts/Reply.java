@@ -13,6 +13,11 @@ package com.autovoice.server.contracts;
  * <p>所有"不属于本 kind"的访问器均返回 null 而非抛异常，便于网关按 kind 分支后安全读取。</p>
  */
 public final class Reply {
+    public static final String MARKDOWN = "markdown_reply";
+
+    public static boolean supportsMarkdown(SessionContext context) {
+        return context != null && Boolean.TRUE.equals(context.attrs().get(MARKDOWN));
+    }
 
     private final String kind;
     private final String text;

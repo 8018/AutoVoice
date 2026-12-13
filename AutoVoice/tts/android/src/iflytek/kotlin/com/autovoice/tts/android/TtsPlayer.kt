@@ -173,6 +173,18 @@ class TtsPlayer(
             }
             if (token == playToken) {
                 reply.completion.await()
+                // The last write only queues samples. Don't open follow-up or release early.
+                var head = track.playbackHeadPosition
+                var progressAt = android.os.SystemClock.elapsedRealtime()
+                while (token == playToken && head.toLong() < bytes / 2) {
+                    kotlinx.coroutines.delay(10)
+                    val next = track.playbackHeadPosition
+                    val now = android.os.SystemClock.elapsedRealtime()
+                    if (next != head) progressAt = now
+                    check(now - progressAt < 3_000) { "AudioTrack drain stalled" }
+                    head = next
+                }
+                if (token != playToken) return
                 emit("completed", "info", mapOf("bytes" to bytes, "streaming" to true))
                 onCompleted?.invoke()
             }

@@ -54,6 +54,7 @@ class IflytekOfflineCommandAsrStageTest {
         assertTrue(content.contains("\r\n<esr>:"), "命令词行前缀")
         assertTrue(content.contains("打开空调|关闭空调"), "命令词按 | 分隔")
         assertTrue(content.contains("退出对话"), "退出对话必须进入离线 FSA")
+        assertTrue(content.contains("退下"), "退下必须进入离线 FSA")
         assertTrue(content.endsWith(";\r\n"), "文件以分号结尾")
         // 引擎侧 FSA 为 GBK 编码（与 SDK 归档 resource/CNENESR/fsa/cn_fsa.txt 一致），保证编码可逆
         val gbk = Charset.forName("GBK")

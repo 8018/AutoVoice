@@ -730,6 +730,12 @@ public final class DeepSeekLlmProvider implements LlmProvider, AutoCloseable {
             prompt += "\n本会话语言为中文。澄清、拒绝、错误提示和普通回复均使用简体中文，"
                     + "包括没有定位或需要询问城市时；不要切换成英文。";
         }
+        if (Reply.supportsMarkdown(ctx)) {
+            prompt += "\n最终文本回复用 Markdown，短答直接写自然段。长答用二级标题、短段落和加粗重点，"
+                    + "不用表格、HTML、图片、代码围栏或裸网址。新闻以二级标题点明范围，"
+                    + "每条用加粗小标题、简短正文和独立一行的来源及日期，条目之间空一行。"
+                    + "保持口语简短，不改变工具调用和操作参数格式。";
+        }
         ObjectNode m = MAPPER.createObjectNode();
         m.put("role", "system");
         m.put("content", prompt);

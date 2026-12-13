@@ -4,6 +4,7 @@ import com.autovoice.voicecore.AudioReply
 import com.autovoice.voicecore.AudioStreamEnd
 import com.autovoice.voicecore.StreamingAudioReply
 import kotlinx.coroutines.CompletableDeferred
+import kotlinx.coroutines.launch
 import kotlinx.coroutines.ExperimentalCoroutinesApi
 import kotlinx.coroutines.channels.Channel
 import kotlinx.coroutines.test.runCurrent
@@ -15,6 +16,74 @@ import org.junit.jupiter.api.Test
 
 @OptIn(ExperimentalCoroutinesApi::class)
 class TtsServiceTest {
+    @Test
+    fun `completed stream is cached without playing the file a second time`() = runTest {
+        var streams = 0
+        var files = 0
+        lateinit var output: TtsPlaybackOutput
+        val pcm = byteArrayOf(1, 2)
+        val source = object : TtsSynthesizer {
+            override suspend fun synthesize(text: String, turnId: String): AudioReply = error("unexpected fallback")
+            override suspend fun synthesizeForPlayback(
+                text: String, turnId: String, play: suspend (StreamingAudioReply) -> Unit,
+            ): AudioReply {
+                val parts = Channel<ByteArray>(1)
+                parts.send(pcm)
+                parts.close()
+                play(StreamingAudioReply("audio/pcm", 16000, 1, "pcm_s16le", parts,
+                    CompletableDeferred(AudioStreamEnd())))
+                return AudioReply("audio/pcm", pcm, text)
+            }
+        }
+        val driver = object : TtsPlaybackDriver {
+            override fun play(reply: AudioReply, identity: PlaybackIdentity) {
+                files++
+                output.acceptPlaybackEvent("completed", "info", identity.payload())
+            }
+            override suspend fun playStream(reply: StreamingAudioReply, identity: PlaybackIdentity) {
+                streams++
+                output.acceptPlaybackEvent("start", "info", identity.payload())
+                assertTrue(pcm.contentEquals(reply.chunks.receive()))
+                output.acceptPlaybackEvent("completed", "info", identity.payload())
+            }
+        }
+        output = createTtsOutput(source, null, driver, backgroundScope, { true })
+        output.speak("first", "新闻")
+        runCurrent()
+        assertEquals(1, streams)
+        assertEquals(0, files)
+        output.speak("repeat", "新闻")
+        runCurrent()
+        assertEquals(1, streams)
+        assertEquals(1, files)
+    }
+
+    @Test
+    fun `long news can finish preparing after fifteen seconds without being discarded`() = runTest {
+        val stages = mutableListOf<PlaybackStage>()
+        lateinit var output: TtsPlaybackOutput
+        output = createTtsOutput(
+            synthesizer = TtsSynthesizer { _, _ ->
+                kotlinx.coroutines.delay(14_900)
+                AudioReply("audio/wav", ByteArray(1_581_934), "深圳新闻")
+            },
+            cacheDir = null,
+            driver = TtsPlaybackDriver { _, id ->
+                backgroundScope.launch {
+                    kotlinx.coroutines.delay(500)
+                    output.acceptPlaybackEvent("start", "info", id.payload())
+                }
+            },
+            scope = backgroundScope,
+            isCurrentTurn = { true },
+            onPlaybackStage = { _, stage -> stages += stage },
+        )
+        output.speak("news", "深圳新闻")
+        advanceTimeBy(15_500)
+        assertEquals(listOf(PlaybackStage.STARTED), stages)
+        output.stop()
+    }
+
     @Test
     fun `only current playback can change speaking state`() = runTest {
         val played = mutableListOf<PlaybackIdentity>()
