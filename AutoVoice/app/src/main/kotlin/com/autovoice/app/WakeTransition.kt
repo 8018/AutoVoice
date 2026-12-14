@@ -8,6 +8,7 @@ internal fun wakeTransition(
     permitted: Boolean,
     unlocked: Boolean,
     canListen: Boolean,
+    capturing: Boolean = true,
 ): WakeTransition = when {
     !permitted -> WakeTransition.STOP
     !unlocked && !paused -> WakeTransition.PAUSE
@@ -15,7 +16,34 @@ internal fun wakeTransition(
     paused && canListen -> WakeTransition.RESUME
     paused -> WakeTransition.NONE
     !canListen -> WakeTransition.STOP
+    !capturing -> WakeTransition.RESUME
     else -> WakeTransition.NONE
+}
+
+internal enum class Recovery { WAIT, RETRY, STOP }
+
+/** Called only for an idle, eligible monitor. The engine reports turns and keyword listening separately. */
+internal class WakeHealth {
+    private var since: Long? = null
+    private var retries = 0
+
+    fun reset() {
+        since = null
+        retries = 0
+    }
+
+    fun check(now: Long, healthy: Boolean): Recovery {
+        if (healthy) {
+            reset()
+            return Recovery.WAIT
+        }
+        val start = since ?: now.also { since = it }
+        if (now - start < 2000) return Recovery.WAIT
+        if (retries >= 2) return Recovery.STOP
+        since = now
+        retries++
+        return Recovery.RETRY
+    }
 }
 
 /** Retry only a rejected request. A submitted request may already be opening a window. */
