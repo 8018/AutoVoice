@@ -8,7 +8,9 @@ import com.autovoice.server.gateway.VoiceGatewayHandler;
 import com.autovoice.server.nlu.NluService;
 import com.autovoice.server.session.SessionRegistry;
 import com.autovoice.server.skillmcp.McpSkillRegistry;
-import com.autovoice.server.skillmcp.DeepSeekPlaceSearch;
+import com.autovoice.server.navigationcap.DeepSeekPlaceSearch;
+import com.autovoice.server.navigationcap.NavigationCapability;
+import com.autovoice.server.navigationcap.NavigationSearchPolicy;
 import com.autovoice.server.skillmcp.ChatSystemPromptStore;
 import com.autovoice.server.skillmcp.McpToolSession;
 import com.autovoice.server.skillmcp.SkillPlatformClient;
@@ -43,6 +45,23 @@ import org.springframework.web.socket.server.standard.ServletServerContainerFact
 @Configuration
 @EnableConfigurationProperties(AppConfig.AutovoiceProperties.class)
 public class AppConfig {
+    private final NavigationSearchPolicy navigationPolicy;
+
+    AppConfig() { this.navigationPolicy = NavigationSearchPolicy.DEFAULT; }
+
+    @org.springframework.beans.factory.annotation.Autowired
+    public AppConfig(org.springframework.core.env.Environment env) {
+        var defaults = NavigationSearchPolicy.DEFAULT;
+        String prefix = "autovoice.navigation.policy.";
+        navigationPolicy = new NavigationSearchPolicy(
+                env.getProperty(prefix + "recall-limit", Integer.class, defaults.recallLimit()),
+                env.getProperty(prefix + "detail-limit", Integer.class, defaults.detailLimit()),
+                env.getProperty(prefix + "rail-limit", Integer.class, defaults.railLimit()),
+                env.getProperty(prefix + "reference-radius-meters", Integer.class, defaults.referenceRadiusMeters()),
+                env.getProperty(prefix + "vehicle-radius-meters", Integer.class, defaults.vehicleRadiusMeters()),
+                env.getProperty(prefix + "minimum-interval-ms", Integer.class, defaults.minimumIntervalMs()),
+                env.getProperty(prefix + "backoff-ms", Integer.class, defaults.backoffMs()));
+    }
 
     /** {@code autovoice.*} 配置（constructor binding）。 */
     @ConfigurationProperties(prefix = "autovoice")
@@ -196,7 +215,7 @@ public class AppConfig {
                                              ChatSystemPromptStore chatPromptStore,
                                              AutovoiceProperties props, OkHttpClient client,
                                              @org.springframework.beans.factory.annotation.Value("${autovoice.navigation.search-provider:${AUTOVOICE_NAVIGATION_SEARCH_PROVIDER:amap}}") String searchProvider) {
-        McpSkillRegistry.PlaceSearch placeSearch = switch (searchProvider) {
+        NavigationCapability.PlaceSearch placeSearch = switch (searchProvider) {
             case "amap" -> null;
             case "deepseek" -> {
                 if (props.secrets() == null || props.secrets().deepseekApiKey() == null
@@ -217,7 +236,7 @@ public class AppConfig {
                     } catch (java.io.IOException e) {
                         throw new RuntimeException(e);
                     }
-                }, placeSearch);
+                }, List.of(new NavigationCapability(placeSearch, navigationPolicy)));
         registry.start();
         return registry;
     }

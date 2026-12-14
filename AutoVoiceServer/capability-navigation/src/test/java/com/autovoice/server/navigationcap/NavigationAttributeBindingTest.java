@@ -1,4 +1,4 @@
-package com.autovoice.server.skillmcp;
+package com.autovoice.server.navigationcap;
 
 import com.autovoice.server.navigation.NavigationAttributeVerifier.*;
 import com.autovoice.server.navigation.NavigationCandidateReplies;

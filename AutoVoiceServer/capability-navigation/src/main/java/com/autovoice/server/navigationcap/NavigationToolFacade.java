@@ -1,10 +1,12 @@
-package com.autovoice.server.skillmcp;
+package com.autovoice.server.navigationcap;
+
+import com.autovoice.server.contracts.ToolFailure;
 
 import com.autovoice.server.contracts.FunctionTool;
 import com.autovoice.server.contracts.NavigationCity;
 import com.autovoice.server.contracts.NavigationTrace;
 import com.autovoice.server.contracts.NavigationRoutePreview.Preference;
-import com.autovoice.server.skillmcp.NavigationPlaceConstraintService.Constraints;
+import com.autovoice.server.navigationcap.NavigationPlaceConstraintService.Constraints;
 import com.fasterxml.jackson.databind.JsonNode;
 import com.fasterxml.jackson.databind.ObjectMapper;
 import com.fasterxml.jackson.databind.node.ArrayNode;
@@ -31,7 +33,7 @@ final class NavigationToolFacade {
     static final String NAME = "resolve_navigation";
     private static final Logger LOG = LoggerFactory.getLogger(NavigationToolFacade.class);
     private static final ObjectMapper JSON = new ObjectMapper();
-    private static final Set<String> SOURCE_TOOLS = Set.of(
+    static final Set<String> SOURCE_TOOLS = Set.of(
             "maps_text_search", "maps_around_search", "maps_regeocode", "maps_geo", "maps_search_detail");
     private static final Pattern BROAD_AIRPORT_QUERY = Pattern.compile(
             "^(?:附近的?|周边的?|最近的?)?(?:国际)?(?:机场|飞机场)$");
@@ -55,18 +57,11 @@ final class NavigationToolFacade {
             "(?:t[1-9]\\d*|[一二三四五六七八九\\d]+号?(?:航站楼|出入口|出口|入口|门)|[东西南北](?:侧)?(?:出入口|出口|入口|门)|航站楼|出入口|出口|入口)");
     private static final Pattern STREET_ADDRESS = Pattern.compile(
             ".*(?:路|街|道|巷|弄).*[0-9零一二三四五六七八九十百]+号(?:楼)?$");
-    private static final int SEARCH_RECALL_LIMIT = 20;
-    private static final int DETAIL_RECALL_LIMIT = 5;
-    private static final int RAIL_RECALL_LIMIT = 25;
     private static final double MAX_GENERIC_RAIL_DISTANCE_KM = 50;
-    private static final int REFERENCE_RADIUS_METERS = 5_000;
-    private static final int VEHICLE_RADIUS_METERS = 50_000;
     private static final Pattern LOCATION = Pattern.compile(
             "(?<![0-9.])((?:7[3-9]|[89]\\d|1[0-3]\\d|140)(?:\\.\\d+)?)\\s*,\\s*"
                     + "((?:[0-5]?\\d)(?:\\.\\d+)?)(?![0-9.])");
     /** 个人开发者基础额度通常只有 3 QPS；留出少量调度余量，避免边界抖动。 */
-    private static final long POI_MIN_INTERVAL_NANOS = TimeUnit.MILLISECONDS.toNanos(400);
-    private static final long POI_QPS_BACKOFF_NANOS = TimeUnit.SECONDS.toNanos(1);
 
     static final FunctionTool TOOL = new FunctionTool(NAME,
             "解析地点和明确的搜索范围；每站展示最多三个候选。多地点必须按原顺序完整传入，家和公司分别使用“家”和“公司”。保留所有明确条件。不要把未知营业或空闲状态说成已验证。",
@@ -101,6 +96,7 @@ final class NavigationToolFacade {
 
     private final Map<String, FunctionTool> tools;
     private final BiFunction<String, String, String> caller;
+    private final NavigationSearchPolicy policy;
     private final boolean coordinateSearchFallbacks;
     private final LongSupplier nanoTime;
     private final Sleeper sleeper;
@@ -115,10 +111,6 @@ final class NavigationToolFacade {
     private ChargingInputProvider chargingInputs = ChargingInputProvider.UNAVAILABLE;
     private AttributeInputProvider attributeInputs = AttributeInputProvider.UNAVAILABLE;
     private int stopIndex = -1; // Only invocation-local forks mutate this index.
-
-    NavigationToolFacade(McpToolSession session) {
-        this(session.tools(), session::callTool);
-    }
 
     NavigationToolFacade(Map<String, FunctionTool> tools, BiFunction<String, String, String> caller) {
         this(tools, caller, System::nanoTime, Thread::sleep);
@@ -138,18 +130,24 @@ final class NavigationToolFacade {
 
     NavigationToolFacade(Map<String, FunctionTool> tools, BiFunction<String, String, String> caller,
                          boolean coordinateSearchFallbacks) {
+        this(tools, caller, coordinateSearchFallbacks, NavigationSearchPolicy.DEFAULT);
+    }
+
+    NavigationToolFacade(Map<String, FunctionTool> tools, BiFunction<String, String, String> caller,
+                         boolean coordinateSearchFallbacks, NavigationSearchPolicy policy) {
         this(tools, caller, System::nanoTime, Thread::sleep, new PoiRateGate(), NavigationTrace.NONE,
-                coordinateSearchFallbacks);
+                coordinateSearchFallbacks, policy);
     }
 
     NavigationToolFacade(Map<String, FunctionTool> tools, BiFunction<String, String, String> caller,
                          LongSupplier nanoTime, Sleeper sleeper) {
-        this(tools,caller,nanoTime,sleeper,new PoiRateGate(),NavigationTrace.NONE,true);
+        this(tools,caller,nanoTime,sleeper,new PoiRateGate(),NavigationTrace.NONE,true, NavigationSearchPolicy.DEFAULT);
     }
 
     private NavigationToolFacade(Map<String,FunctionTool> tools, BiFunction<String,String,String> caller,
             LongSupplier nanoTime, Sleeper sleeper, PoiRateGate gate, NavigationTrace trace,
-            boolean coordinateSearchFallbacks) {
+            boolean coordinateSearchFallbacks, NavigationSearchPolicy policy) {
+        this.policy = policy;
         this.tools = tools;
         this.caller = caller;
         this.coordinateSearchFallbacks = coordinateSearchFallbacks;
@@ -159,21 +157,11 @@ final class NavigationToolFacade {
         this.trace = trace;
     }
 
-    static boolean supports(McpToolSession session) {
-        return session != null && (session.tools().containsKey("maps_around_search")
-                || session.tools().containsKey("maps_text_search"))
-                && session.tools().containsKey("maps_geo");
-    }
-
-    static boolean isSourceTool(String name) {
-        return SOURCE_TOOLS.contains(name);
-    }
-
     String resolve(String argumentsJson) { return resolve(argumentsJson, NavigationTrace.NONE); }
 
     String resolve(String argumentsJson, NavigationTrace trace) {
         var invocation = new NavigationToolFacade(tools,caller,nanoTime,sleeper,poiRateGate,trace,
-                coordinateSearchFallbacks);
+                coordinateSearchFallbacks, policy);
         invocation.chargingInputs = chargingInputs;
         invocation.attributeInputs = attributeInputs;
         long started = System.nanoTime();
@@ -186,7 +174,7 @@ final class NavigationToolFacade {
                     (NavigationPlaceConstraintService.UNVERIFIED.equals(data.path("message").asText()) ? "conditions_unverified" : "capability_unverified")
                     : data.has("message") ? "clarification" : "resolved";
             return result;
-        } catch (java.io.IOException error) { throw new McpToolException("invalid resolution result",error); }
+        } catch (java.io.IOException error) { throw new ToolFailure("invalid resolution result",error); }
         finally { trace.finish(outcome,TimeUnit.NANOSECONDS.toMillis(System.nanoTime()-started)); }
     }
 
@@ -324,10 +312,10 @@ final class NavigationToolFacade {
                         ? "保留每站候选及原有顺序，生成行程草稿并等待用户确认"
                         : "向用户展示候选，等待下一轮确认");
             return JSON.writeValueAsString(out);
-        } catch (McpToolException e) {
+        } catch (ToolFailure e) {
             throw e;
         } catch (Exception e) {
-            throw new McpToolException("resolve_navigation failed: " + e.getMessage(), e);
+            throw new ToolFailure("resolve_navigation failed: " + e.getMessage(), e);
         }
     }
 
@@ -357,7 +345,7 @@ final class NavigationToolFacade {
         if (genericRailStation && !cityScoped && !referenced && !constraints.active()) {
             return resolveRailStation(location, city, limit, excluded);
         }
-        int recallLimit = SEARCH_RECALL_LIMIT;
+        int recallLimit = policy.recallLimit();
         boolean nearby = referenced || !cityScoped && shouldSearchAround(query);
         String searchName = nearby && !location.isBlank() && tools.containsKey("maps_around_search")
                 ? "maps_around_search" : "maps_text_search";
@@ -366,7 +354,7 @@ final class NavigationToolFacade {
         }
         FunctionTool search = tools.get(searchName);
         if (search == null) search = tools.get("maps_text_search");
-        if (search == null) throw new McpToolException("AMap search tool is unavailable");
+        if (search == null) throw new ToolFailure("AMap search tool is unavailable");
 
         Map<String, Object> values = new LinkedHashMap<>();
         String keywords = constraints.keywords(criteria.keywords());
@@ -378,7 +366,7 @@ final class NavigationToolFacade {
         values.put("city", city);
         values.put("citylimit", !city.isBlank());
         values.put("offset", recallLimit);
-        int radius = referenced ? REFERENCE_RADIUS_METERS : VEHICLE_RADIUS_METERS;
+        int radius = referenced ? policy.referenceRadiusMeters() : policy.vehicleRadiusMeters();
         double[] center = nearby ? parseLocation(location) : null;
         values.put("radius", radius);
         values.put("sortrule", "distance");
@@ -388,7 +376,7 @@ final class NavigationToolFacade {
         String raw;
         try {
             raw = queryCall(search.name(), arguments(search, values));
-        } catch (McpToolException primaryError) {
+        } catch (ToolFailure primaryError) {
             if (!coordinateSearchFallbacks || referenced || !"maps_around_search".equals(search.name())
                     || !tools.containsKey("maps_text_search")) {
                 throw primaryError;
@@ -416,7 +404,7 @@ final class NavigationToolFacade {
                 List<Candidate> textCandidates = scopedCandidates(textRaw, recallLimit, textSearch, city);
                 direct = textCandidates;
                 places = mergePlaces(places(textRaw, recallLimit), places, recallLimit);
-            } catch (McpToolException error) {
+            } catch (ToolFailure error) {
                 LOG.warn("AMap coordinate enrichment through text search failed; keeping around results: {}",
                         error.getMessage());
             }
@@ -437,7 +425,7 @@ final class NavigationToolFacade {
                     // 高德当前 POI 搜索可能只返回名称/地址、不返回 location。城市级结果必须
                     // 一并进入后续 geocode，否则周边结果占满 limit 时会稳定漏掉较远机场。
                     places = mergePlaces(places(textRaw, recallLimit), places, recallLimit);
-                } catch (McpToolException error) {
+                } catch (ToolFailure error) {
                     // Citywide enrichment is best-effort; keep nearby candidates on MCP failure.
                     LOG.warn("AMap citywide airport enrichment failed; keeping nearby results: {}",
                             error.getMessage());
@@ -504,7 +492,7 @@ final class NavigationToolFacade {
                 .sorted(java.util.Comparator.comparingInt(place -> isRootAirport(place.name()) ? 0 : 1)).toList();
         List<Candidate> geocoded = new ArrayList<>();
         FunctionTool geo = tools.get("maps_geo");
-        McpToolException firstGeoError = null;
+        ToolFailure firstGeoError = null;
         if (geo == null) return toJson(direct, limit, excluded, constraints);
         for (Place place : places) {
             if (broadAirportQuery && airportAccessory(place.name())) continue;
@@ -528,7 +516,7 @@ final class NavigationToolFacade {
                     trace.candidate(stopIndex,"geocode",place.name(),reason.isEmpty()?"passed_filter":reason);
                     if (reason.isEmpty()) geocoded.add(candidate);
                 } else trace.candidate(stopIndex,"geocode",place.name(),"missing_coordinates");
-            } catch (McpToolException error) {
+            } catch (ToolFailure error) {
                 trace.candidate(stopIndex,"geocode",place.name(),"geocode_error");
                 if (firstGeoError == null) firstGeoError = error;
                 LOG.warn("AMap geocode failed for one candidate; continuing with remaining candidates: {}",
@@ -551,7 +539,7 @@ final class NavigationToolFacade {
         List<Candidate> matches = new ArrayList<>();
         Set<String> queriedIds = new LinkedHashSet<>();
         for (Place place : places) {
-            if (queriedIds.size() == DETAIL_RECALL_LIMIT || matches.size() == limit) break;
+            if (queriedIds.size() == policy.detailLimit() || matches.size() == limit) break;
             String skip=place.id().isBlank()?"missing_poi_id":!constraints.matchesBrand(place.name())?"brand_mismatch":
                     !search.canEnrich(place)?"place_identity_mismatch":!queriedIds.add(place.id())?"duplicate":"";
             if (!skip.isEmpty()) { trace.candidate(stopIndex,"detail",place.name(),skip);continue; }
@@ -566,7 +554,7 @@ final class NavigationToolFacade {
                 if (reason.isEmpty() && !seen.add(CandidateKey.from(candidate))) reason="excluded_or_duplicate";
                 trace.candidate(stopIndex,"detail",place.name(),reason.isEmpty()?"passed_filter":reason);
                 if (reason.isEmpty()) matches.add(candidate);
-            } catch (McpToolException error) {
+            } catch (ToolFailure error) {
                 trace.candidate(stopIndex,"detail",place.name(),"detail_error");
                 if (Thread.currentThread().isInterrupted()) throw error;
                 LOG.warn("AMap place detail could not be verified: {}", error.getClass().getSimpleName());
@@ -641,10 +629,10 @@ final class NavigationToolFacade {
         values.put("radius", 50_000);
         values.put("sortrule", "distance");
         values.put("special", false);
-        values.put("offset", RAIL_RECALL_LIMIT);
-        values.put("limit", RAIL_RECALL_LIMIT);
-        values.put("page_size", RAIL_RECALL_LIMIT);
-        values.put("pageSize", RAIL_RECALL_LIMIT);
+        values.put("offset", policy.railLimit());
+        values.put("limit", policy.railLimit());
+        values.put("page_size", policy.railLimit());
+        values.put("pageSize", policy.railLimit());
 
         List<Candidate> direct = new ArrayList<>();
         List<Place> unresolved = new ArrayList<>();
@@ -652,9 +640,9 @@ final class NavigationToolFacade {
         if (around != null) {
             try {
                 String raw = queryCall(around.name(), arguments(around, values));
-                direct.addAll(scopedCandidates(raw, RAIL_RECALL_LIMIT, around, city));
-                unresolved.addAll(places(raw, RAIL_RECALL_LIMIT));
-            } catch (McpToolException error) {
+                direct.addAll(scopedCandidates(raw, policy.railLimit(), around, city));
+                unresolved.addAll(places(raw, policy.railLimit()));
+            } catch (ToolFailure error) {
                 LOG.warn("Rail nearby search failed; trying current-city search: {}", error.getMessage());
             }
         }
@@ -665,9 +653,9 @@ final class NavigationToolFacade {
             FunctionTool search = tools.get("maps_text_search");
             try {
                 String raw = queryCall(search.name(), arguments(search, values));
-                direct.addAll(scopedCandidates(raw, RAIL_RECALL_LIMIT, search, city));
-                unresolved = mergePlaces(places(raw, RAIL_RECALL_LIMIT), unresolved, RAIL_RECALL_LIMIT);
-            } catch (McpToolException error) {
+                direct.addAll(scopedCandidates(raw, policy.railLimit(), search, city));
+                unresolved = mergePlaces(places(raw, policy.railLimit()), unresolved, policy.railLimit());
+            } catch (ToolFailure error) {
                 LOG.warn("Rail current-city search failed: {}", error.getMessage());
             }
         }
@@ -695,7 +683,7 @@ final class NavigationToolFacade {
                         direct.add(fromGeocode(place, point));
                         trace.candidate(stopIndex,"rail_geocode",place.name(),"coordinates_enriched");
                     } else trace.candidate(stopIndex,"rail_geocode",place.name(),"missing_coordinates");
-                } catch (McpToolException error) {
+                } catch (ToolFailure error) {
                     trace.candidate(stopIndex,"rail_geocode",place.name(),"geocode_error");
                     LOG.warn("Rail coordinate enrichment failed: {}", error.getMessage());
                 }
@@ -717,11 +705,11 @@ final class NavigationToolFacade {
         long started=System.nanoTime();String outcome="error";int count=-1;
         try {
             String result=caller.apply(tool,args);outcome="ok";
-            try { count=tool.equals("maps_geo")?candidates(result,RAIL_RECALL_LIMIT).size():
-                    tool.equals("maps_regeocode")?-1:places(result,RAIL_RECALL_LIMIT).size(); }
+            try { count=tool.equals("maps_geo")?candidates(result,policy.railLimit()).size():
+                    tool.equals("maps_regeocode")?-1:places(result,policy.railLimit()).size(); }
             catch (RuntimeException ignored) { }
             return result;
-        } catch (McpToolException error) {
+        } catch (ToolFailure error) {
             if (isQpsExceeded(error)) outcome="qps_error";
             else if (Thread.currentThread().isInterrupted()) outcome="cancelled";
             throw error;
@@ -735,9 +723,9 @@ final class NavigationToolFacade {
             finally { trace.waitTime(stopIndex,TimeUnit.NANOSECONDS.toMillis(System.nanoTime()-waitStarted)); }
             try {
                 return queryCall(tool.name(), argumentsJson);
-            } catch (McpToolException error) {
+            } catch (ToolFailure error) {
                 if (attempt > 0 || !isQpsExceeded(error)) throw error;
-                deferPoiCalls(POI_QPS_BACKOFF_NANOS);
+                deferPoiCalls(TimeUnit.MILLISECONDS.toNanos(policy.backoffMs()));
                 LOG.warn("AMap POI tool QPS exceeded; retrying once after backoff");
             }
         }
@@ -749,7 +737,7 @@ final class NavigationToolFacade {
         synchronized (poiRateGate) {
             long now = nanoTime.getAsLong();
             waitNanos = Math.max(0, poiRateGate.next - now);
-            poiRateGate.next = Math.max(now, poiRateGate.next) + POI_MIN_INTERVAL_NANOS;
+            poiRateGate.next = Math.max(now, poiRateGate.next) + TimeUnit.MILLISECONDS.toNanos(policy.minimumIntervalMs());
         }
         sleepNanos(waitNanos);
     }
@@ -766,11 +754,11 @@ final class NavigationToolFacade {
             sleeper.sleep(Math.max(1, TimeUnit.NANOSECONDS.toMillis(nanos)));
         } catch (InterruptedException error) {
             Thread.currentThread().interrupt();
-            throw new McpToolException("AMap POI tool rate-limit wait interrupted", error);
+            throw new ToolFailure("AMap POI tool rate-limit wait interrupted", error);
         }
     }
 
-    private static boolean isQpsExceeded(McpToolException error) {
+    private static boolean isQpsExceeded(ToolFailure error) {
         String message = error.getMessage();
         return message != null && (message.contains("CUQPS_HAS_EXCEEDED_THE_LIMIT")
                 || message.contains("QPS_HAS_EXCEEDED_THE_LIMIT"));
@@ -789,7 +777,7 @@ final class NavigationToolFacade {
             // AMap returns city:[] for municipalities; province then names the city.
             String province = firstTextDeep(parsed, "province");
             return Set.of("北京市", "上海市", "天津市", "重庆市").contains(province) ? province : "";
-        } catch (McpToolException ignored) {
+        } catch (ToolFailure ignored) {
             return "";
         }
     }
@@ -907,7 +895,7 @@ final class NavigationToolFacade {
             }
             return JSON.writeValueAsString(args);
         } catch (Exception e) {
-            throw new McpToolException("cannot adapt arguments for " + tool.name(), e);
+            throw new ToolFailure("cannot adapt arguments for " + tool.name(), e);
         }
     }
 
@@ -1064,15 +1052,15 @@ final class NavigationToolFacade {
         String keywords = (criteria.district() + " " + criteria.reference()).strip();
         Map<String, Object> values = Map.of("keywords", keywords, "keyword", keywords,
                 "query", keywords, "city", city, "citylimit", !city.isBlank(),
-                "limit", SEARCH_RECALL_LIMIT, "offset", SEARCH_RECALL_LIMIT);
+                "limit", policy.recallLimit(), "offset", policy.recallLimit());
         String raw = queryCall(search.name(), arguments(search, values));
-        var exact = scopedCandidates(raw, SEARCH_RECALL_LIMIT, search, city).stream()
+        var exact = scopedCandidates(raw, policy.recallLimit(), search, city).stream()
                 .filter(NavigationToolFacade::validCoordinates)
                 .filter(candidate -> criteria.matchesReference(candidate.name(), candidate.address()))
                 .filter(candidate -> criteria.matchesArea(candidate.name(), candidate.address(),
                         candidate.city(), candidate.district()))
                 .map(candidate -> candidate.lon() + "," + candidate.lat()).distinct().toList();
-        var landmarks = places(raw, SEARCH_RECALL_LIMIT).stream()
+        var landmarks = places(raw, policy.recallLimit()).stream()
                 .filter(place -> criteria.matchesReference(place.name(), place.address()))
                 .filter(place -> criteria.matchesArea(place.name(), place.address(), place.city(), place.district()))
                 .toList();
@@ -1088,7 +1076,7 @@ final class NavigationToolFacade {
                         && criteria.matchesArea(detail.name(), detail.address(), detail.city(), detail.district())) {
                     return detail.lon() + "," + detail.lat();
                 }
-            } catch (McpToolException error) {
+            } catch (ToolFailure error) {
                 if (Thread.currentThread().isInterrupted()) throw error;
                 LOG.warn("AMap reference detail could not be verified: {}", error.getClass().getSimpleName());
             }

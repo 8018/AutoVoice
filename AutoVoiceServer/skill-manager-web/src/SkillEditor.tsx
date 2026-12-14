@@ -31,7 +31,7 @@ function initialForm(s?: Skill): FormState {
   } catch { /* 忽略非法清单 */ }
   return {
     id: s.id, name: s.name, description: s.description, mcpUrl: s.mcpUrl,
-    scope: s.scope || 'llm',
+    scope: s.scope || 'llm', capabilities: s.capabilities,
     authHeader: s.authHeader, authValue: '', toolsJson: s.toolsJson,
     enabled: s.enabled, tools: savedTools, checked, readOnly,
   };
@@ -118,7 +118,7 @@ export default function SkillEditor({ skill, dirtyRef, onClose }: EditorProps) {
   const draft: SkillDraft = {
     id: form.id, name: form.name, description: form.description, scope: form.scope,
     mcpUrl: form.mcpUrl, authHeader: form.authHeader, authValue: form.authValue,
-    enabled: form.enabled, toolsJson: draftTools,
+    enabled: form.enabled, toolsJson: draftTools, capabilities: form.capabilities,
   };
   const dirty = (Object.keys(draft) as (keyof SkillDraft)[]).some(key => draft[key] !== initial[key]);
 
@@ -233,10 +233,17 @@ export default function SkillEditor({ skill, dirtyRef, onClose }: EditorProps) {
               onChange={e => setForm({ ...form, id: e.target.value })} /></label>}
             <label>连接名称<input value={form.name} onChange={e => setForm({ ...form, name: e.target.value })} /></label>
             <label>模型域<select value={form.scope}
-              onChange={e => setForm({ ...form, scope: e.target.value as Skill['scope'] })}>
+              onChange={e => setForm({ ...form, scope: e.target.value as Skill['scope'],
+                capabilities: e.target.value === 'chat' && form.capabilities?.length ? [] : form.capabilities })}>
               <option value="llm">业务 LLM</option>
               <option value="chat">S2S 闲聊</option>
             </select></label>
+            {form.scope === 'llm' && <label>工具模式<select
+              value={(form.capabilities?.includes('navigation') ?? (form.id === 'amap-maps')) ? 'navigation' : 'direct'}
+              onChange={e => setForm({ ...form, capabilities: e.target.value === 'navigation' ? ['navigation'] : [] })}>
+              <option value="direct">普通工具</option>
+              <option value="navigation">导航解析（隐藏地图原始工具）</option>
+            </select></label>}
           </div>}
           <div className="editor-line">
             <div><label htmlFor="description">连接描述</label> <small>供模型判断何时调用</small></div>

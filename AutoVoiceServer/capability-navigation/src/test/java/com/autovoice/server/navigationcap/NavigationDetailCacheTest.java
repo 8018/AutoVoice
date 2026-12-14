@@ -1,4 +1,6 @@
-package com.autovoice.server.skillmcp;
+package com.autovoice.server.navigationcap;
+
+import com.autovoice.server.contracts.ToolFailure;
 
 import com.autovoice.server.contracts.FunctionTool;
 import com.fasterxml.jackson.databind.ObjectMapper;
@@ -24,7 +26,7 @@ class NavigationDetailCacheTest {
             if(tool.equals("maps_text_search")) return "{\"pois\":[{\"id\":\""+id+"\",\"name\":\"公共博物馆\",\"address\":\""+address+"\",\"city\":\""+city+"\"}]}";
             assertEquals("maps_search_detail",tool);
             detailCalls.incrementAndGet();
-            if(fail) throw new McpToolException("unavailable");
+            if(fail) throw new ToolFailure("unavailable");
             return detail.isEmpty()?"{\"pois\":[{\"id\":\""+id+"\",\"name\":\"公共博物馆\",\"city\":\""+city+"\",\"type\":\"科教文化服务;博物馆\",\"location\":\"116.4,39.9\"}]}":detail;
         },clock::get,ms->clock.addAndGet(TimeUnit.MILLISECONDS.toNanos(ms)));
         String resolve(){return facade.resolve(QUERY);}

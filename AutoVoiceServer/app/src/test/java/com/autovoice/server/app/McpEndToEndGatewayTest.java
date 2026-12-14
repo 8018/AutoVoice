@@ -13,7 +13,6 @@ import com.autovoice.server.contracts.telemetry.NoopTelemetryRecorder;
 import com.autovoice.server.gateway.GatewayCodec;
 import com.autovoice.server.llm.DeepSeekLlmProvider;
 import com.autovoice.server.skillmcp.McpSkillRegistry;
-import com.autovoice.server.skillmcp.McpToolExecutor;
 import com.autovoice.server.skillmcp.SkillConfig;
 import com.autovoice.server.skillmcp.SkillPlatformClient;
 import com.fasterxml.jackson.databind.JsonNode;
@@ -185,8 +184,7 @@ class McpEndToEndGatewayTest {
         // 真 provider：容器外手工构造（真多轮工具循环 + 真工具路由），@MockBean llm 委托给它
         DeepSeekLlmProvider realProvider = new DeepSeekLlmProvider(new OkHttpClient(), "k",
                 llmServer.url("/").toString(), NoopTelemetryRecorder.INSTANCE,
-                () -> registry.enabledToolSpecs(), 5_000,
-                new McpToolExecutor(registry::callTool), null);
+                registry.requestTools("llm", List.of(), ""), 5_000, null, null);
         when(llm.chat(any(), any(), any())).thenAnswer(inv -> realProvider.chat(
                 (String) inv.getArgument(0), (SessionContext) inv.getArgument(1), (String) inv.getArgument(2)));
     }

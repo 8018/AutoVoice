@@ -370,13 +370,21 @@ public final class DeepSeekLlmProvider implements LlmProvider, AutoCloseable {
      */
     private Reply callAndParse(String text, SessionContext ctx, AtomicReference<Call> activeCall,
                               String utteranceId, long submittedAt, long requestBudgetMs) throws IOException {
-        List<FunctionTool> compactTools = ToolSchemaCompactor.compact(this.tools.enabledTools());
+        try (var request = tools.open(executor, systemPrompt)) {
+            return callAndParse(text, ctx, activeCall, utteranceId, submittedAt, requestBudgetMs, request);
+        }
+    }
+
+    private Reply callAndParse(String text, SessionContext ctx, AtomicReference<Call> activeCall,
+                              String utteranceId, long submittedAt, long requestBudgetMs, ToolProvider.Request request)
+            throws IOException {
+        List<FunctionTool> compactTools = ToolSchemaCompactor.compact(request.tools());
         boolean hasResolver = compactTools.stream().anyMatch(t -> NavigationCandidateReplies.RESOLVE_TOOL.equals(t.name()));
         List<FunctionTool> requestToolSnapshot = hasResolver
                 ? compactTools.stream().filter(t -> !NAVIGATE_TOOL_NAME.equals(t.name())).toList() : compactTools;
         AtomicInteger currentRound = new AtomicInteger();
         List<ObjectNode> messages = new ArrayList<>();
-        messages.add(systemMessage(ctx, requestToolSnapshot));
+        messages.add(systemMessage(ctx, requestToolSnapshot, request.prompt()));
         com.autovoice.server.contracts.RequestMemory.appendMessages(ctx, (role, content) ->
                 messages.add(MAPPER.createObjectNode().put("role", role).put("content", content)));
         messages.add(userMessage(text));
@@ -389,7 +397,7 @@ public final class DeepSeekLlmProvider implements LlmProvider, AutoCloseable {
                     String outcome = "error";
                     try {
                         NavigationTrace trace=navigationTrace(call.name(),call.argumentsJson(),utteranceId,text);
-                        String value = runTool(call.id(), call.name(), NavigationRequestContext.bind(
+                        String value = runTool(request.executor(), call.id(), call.name(), NavigationRequestContext.bind(
                                 call.name(), call.argumentsJson(), ctx, text),trace);
                         outcome = "ok";
                         return value;
@@ -661,7 +669,7 @@ public final class DeepSeekLlmProvider implements LlmProvider, AutoCloseable {
         return trace;
     }
 
-    private String runTool(String callId, String name, String argumentsJson,NavigationTrace trace) {
+    private String runTool(ToolExecutor executor, String callId, String name, String argumentsJson,NavigationTrace trace) {
         if (Thread.currentThread().isInterrupted()) {
             throw new LlmException("tool call cancelled before execution: " + name);
         }
@@ -686,8 +694,7 @@ public final class DeepSeekLlmProvider implements LlmProvider, AutoCloseable {
     }
 
     /** system 消息（OpenAI 兼容）；prompt 未配置（null/空白）回退内置默认。 */
-    private ObjectNode systemMessage(SessionContext ctx, List<FunctionTool> enabledTools) {
-        String prompt = systemPrompt == null ? null : systemPrompt.get();
+    private ObjectNode systemMessage(SessionContext ctx, List<FunctionTool> enabledTools, String prompt) {
         if (prompt == null || prompt.isBlank()) {
             prompt = DEFAULT_SYSTEM_PROMPT;
         }

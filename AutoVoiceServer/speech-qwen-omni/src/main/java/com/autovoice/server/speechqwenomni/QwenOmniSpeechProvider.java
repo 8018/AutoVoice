@@ -233,15 +233,23 @@ public final class QwenOmniSpeechProvider implements OnlineSpeechProvider, AutoC
                                                AtomicReference<Call> activeCall,
                                                OnlineAudioSink audioSink)
             throws IOException {
+        try (var request = tools.open(toolExecutor, systemPrompt)) {
+            return runConversation(pcm16k, context, activeCall, audioSink, request);
+        }
+    }
+
+    private OnlineSpeechResult runConversation(byte[] pcm16k, SessionContext context,
+                                               AtomicReference<Call> activeCall, OnlineAudioSink audioSink,
+                                               ToolProvider.Request request) throws IOException {
         ArrayNode messages = MAPPER.createArrayNode();
         ObjectNode system = messages.addObject();
         system.put("role", "system");
-        String configuredPrompt = systemPrompt == null ? "" : systemPrompt.get();
+        String configuredPrompt = request.prompt();
         String basePrompt = configuredPrompt == null || configuredPrompt.isBlank()
                 ? "You are an in-car voice assistant. Keep responses brief and natural. "
                     + "Vehicle control and navigation must use tools."
                 : configuredPrompt;
-        List<FunctionTool> requestToolSnapshot = ToolSchemaCompactor.compact(tools.enabledTools());
+        List<FunctionTool> requestToolSnapshot = ToolSchemaCompactor.compact(request.tools());
         system.put("content", LANGUAGE_POLICY + "\n" + TOOL_OUTPUT_POLICY + "\nRules: " + basePrompt
                 + navigationDialogPolicy(requestToolSnapshot)
                 + locationPolicy(context, requestToolSnapshot));
@@ -271,7 +279,7 @@ public final class QwenOmniSpeechProvider implements OnlineSpeechProvider, AutoC
                 return "Action validated. Reply briefly in the user's spoken language.";
             }
             long started = System.currentTimeMillis();
-            String result = executeTool(qwenCall);
+            String result = executeTool(request.executor(), qwenCall);
             LOG.info("qwen omni tool {} completed in {}ms", call.name(),
                     Math.max(1, System.currentTimeMillis() - started));
             return result;
@@ -633,7 +641,7 @@ public final class QwenOmniSpeechProvider implements OnlineSpeechProvider, AutoC
         if (ownsAgentRuntime) agentRuntime.close();
     }
 
-    private String executeTool(ToolCall call) {
+    private String executeTool(ToolExecutor toolExecutor, ToolCall call) {
         if (toolExecutor == null) throw new IllegalStateException("工具执行不可用");
         return toolExecutor.execute(call.name, call.arguments);
     }

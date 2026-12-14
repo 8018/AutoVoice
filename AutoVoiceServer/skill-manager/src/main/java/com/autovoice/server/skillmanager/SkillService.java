@@ -40,7 +40,7 @@ public final class SkillService {
         SkillRecord r = new SkillRecord(req.id(), str(req.name()), str(req.description()), scope(req.scope()),
                 str(req.mcpUrl()), str(req.authHeader()), str(req.authValue()),
                 req.toolsJson() == null ? "[]" : req.toolsJson(),
-                req.enabled() != null && req.enabled(), clock.getAsLong());
+                req.enabled() != null && req.enabled(), clock.getAsLong(), req.capabilities());
         store.upsert(r);
         notifier.notifySkillChanged(r.id());
         return toResponse(r, false);
@@ -58,7 +58,7 @@ public final class SkillService {
                         : req.authValue(),
                 req.toolsJson() == null ? "[]" : req.toolsJson(),
                 req.enabled() != null ? req.enabled() : (old != null && old.enabled()),
-                clock.getAsLong());
+                clock.getAsLong(), req.capabilities() == null && old != null ? old.capabilities() : req.capabilities());
         store.upsert(r);
         notifier.notifySkillChanged(id);
         return toResponse(r, false);
@@ -76,7 +76,7 @@ public final class SkillService {
             throw new IllegalStateException("skill not found: " + id);
         }
         SkillRecord r = new SkillRecord(id, old.name(), old.description(), old.scope(), old.mcpUrl(),
-                old.authHeader(), old.authValue(), old.toolsJson(), enabled, clock.getAsLong());
+                old.authHeader(), old.authValue(), old.toolsJson(), enabled, clock.getAsLong(), old.capabilities());
         store.upsert(r);
         notifier.notifySkillChanged(id);
         return toResponse(r, false);
@@ -87,7 +87,7 @@ public final class SkillService {
         String authValue = gatewayView ? r.authValue()
                 : (r.authValue() == null || r.authValue().isBlank() ? "" : MASKED);
         return new SkillResponse(r.id(), r.name(), r.description(), r.scope(), r.mcpUrl(),
-                r.authHeader(), authValue, r.toolsJson(), r.enabled(), r.updatedAt());
+                r.authHeader(), authValue, r.toolsJson(), r.enabled(), r.updatedAt(), r.capabilities());
     }
 
     private static String scope(String value) {

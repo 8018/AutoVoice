@@ -1,4 +1,6 @@
-package com.autovoice.server.skillmcp;
+package com.autovoice.server.navigationcap;
+
+import com.autovoice.server.contracts.ToolFailure;
 
 import com.fasterxml.jackson.databind.JsonNode;
 import com.fasterxml.jackson.databind.ObjectMapper;
@@ -156,7 +158,7 @@ public final class DeepSeekPlaceSearch {
             }
             String result=JSON.writeValueAsString(Map.of("provider","deepseek_search","pois",places));
             put(cacheKey,result); count=places.size(); status="ok"; return result;
-        } catch (McpToolException error) {
+        } catch (ToolFailure error) {
             // Only our fixed-vocabulary errors may leave this boundary; map errors may include locations.
             status=error.getMessage()!=null && error.getMessage().matches("DeepSeek place search: [a-z_0-9]+")
                     ? error.getMessage().substring("DeepSeek place search: ".length()):"map_failed";
@@ -261,5 +263,5 @@ public final class DeepSeekPlaceSearch {
     private static String truncate(String value,int count) {
         return value.codePointCount(0,value.length())<=count?value:value.substring(0,value.offsetByCodePoints(0,count));
     }
-    private static McpToolException failure(String code) {return new McpToolException("DeepSeek place search: "+code);}
+    private static ToolFailure failure(String code) {return new ToolFailure("DeepSeek place search: "+code);}
 }
