@@ -22,6 +22,38 @@ fun gatewayAuthToken(): String = System.getenv("AUTOVOICE_GATEWAY_AUTH_TOKEN")
 fun debugOnlineConfigAsset(): String =
     if (System.getenv("AUTOVOICE_APP_ENV") == "prod") "demo-full.json" else "demo-dev.json"
 
+// The navigation SDK is opt-in so the external-map build stays small and builds offline.
+val amapAndroidKey = System.getenv("AUTOVOICE_AMAP_ANDROID_KEY")
+    ?: localProps.getProperty("amap.androidKey", "")
+val amapLocalJar = providers.gradleProperty("amapNavigationSdkJar").orNull
+val amapEnabled = amapAndroidKey.isNotBlank() ||
+    providers.gradleProperty("includeAmapNavigationSdk").orNull == "true" || amapLocalJar != null
+val amapSdkArchive = configurations.create("amapNavigationSdkArchive") {
+    isCanBeConsumed = false
+    isTransitive = false
+}
+val amapBuildDir = layout.buildDirectory.dir("generated/amapNavigationSdk")
+if (amapEnabled) {
+    dependencies.add(
+        amapSdkArchive.name,
+        amapLocalJar?.let { files(it) }
+            ?: "com.amap.api:navi-3dmap-location-search:11.3.100_3dmap11.3.100_loc11.3.101_sea9.8.1",
+    )
+}
+val extractAmapSdk by tasks.registering(Sync::class) {
+    from({ zipTree(amapSdkArchive.singleFile) }) { include("assets/**", "lib/arm64-v8a/**") }
+    into(amapBuildDir)
+}
+if (amapEnabled) tasks.named("preBuild").configure { dependsOn(extractAmapSdk) }
+
+val amapSdkClasses by tasks.registering(Jar::class) {
+    from({ zipTree(amapSdkArchive.singleFile) }) {
+        exclude("assets/**", "lib/**", "META-INF/**", ".DS_Store")
+    }
+    archiveFileName.set("amap-navigation-classes.jar")
+    destinationDirectory.set(layout.buildDirectory.dir("intermediates/amapNavigationSdk"))
+}
+
 android {
     namespace = "com.autovoice.app"
     compileSdk = 34
@@ -41,6 +73,8 @@ android {
         testInstrumentationRunner = "androidx.test.runner.AndroidJUnitRunner"
 
         // 接入令牌不进入配置资产；本地从 local.properties 注入，CI/发行从环境变量注入。
+        buildConfigField("String", "AMAP_ANDROID_KEY", quoted(amapAndroidKey))
+        manifestPlaceholders["amapLocationServiceEnabled"] = amapAndroidKey.isNotBlank().toString()
         buildConfigField("String", "GATEWAY_AUTH_TOKEN", quoted(gatewayAuthToken()))
 
     }
@@ -84,6 +118,18 @@ android {
 
     if (providers.gradleProperty("engineDeviceTestFixtures").orNull == "true") {
         sourceSets.getByName("debug").assets.srcDir("src/engineDeviceTestFixtures/assets")
+    }
+    if (amapEnabled) {
+        productFlavors.forEach { flavor ->
+            sourceSets.getByName(flavor.name).manifest.srcFile("src/amap/AndroidManifest.xml")
+        }
+    }
+    sourceSets.getByName("main").apply {
+        java.srcDir(if (amapEnabled) "src/amap/kotlin" else "src/uriOnly/kotlin")
+        if (amapEnabled) {
+            assets.srcDir(extractAmapSdk.map { amapBuildDir.get().dir("assets") })
+            jniLibs.srcDir(extractAmapSdk.map { amapBuildDir.get().dir("lib") })
+        }
     }
     sourceSets.getByName("test").resources.srcDir("../../shared/fixtures")
 
@@ -169,6 +215,7 @@ for ((channel, sdk) in mapOf("Iflytek" to "AIKit", "Open" to "AIKit-wake")) {
 }
 
 dependencies {
+    if (amapEnabled) implementation(files(amapSdkClasses.flatMap { it.archiveFile }))
     implementation(project(":voice-core"))
     implementation(project(":engine:android"))
     testImplementation(project(":engine"))

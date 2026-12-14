@@ -54,12 +54,14 @@ fun VoiceScreen(
     onSelectNavigationCandidate: (NavigationSnapshot, com.autovoice.voicebusiness.navigation.NavigationExecutor.NavigationCandidate) -> Unit,
     onCandidatesDrawn: (NavigationSnapshot) -> Unit = {},
     onDismissTravelGuide: (String) -> Unit,
+    navigationPanel: @Composable () -> Unit = {},
     assistant: @Composable () -> Unit = {},
     systemAssistant: Boolean = false,
 ) {
     if (!state.assemblyReady) {
         Column(Modifier.fillMaxSize().systemBarsPadding().verticalScroll(rememberScrollState()).padding(20.dp), verticalArrangement = Arrangement.spacedBy(12.dp)) {
             assistant()
+            navigationPanel()
             Text("语音暂未就绪", style = MaterialTheme.typography.titleLarge)
             Text(state.capabilities.summary)
             ComponentHealthPanel(state.componentHealth, alwaysExpanded = true)
@@ -82,6 +84,7 @@ fun VoiceScreen(
             onToggleSettings = { settingsOpen = !settingsOpen },
         )
         assistant()
+        navigationPanel()
         if (settingsOpen) {
             SettingsSection(
                 mode = state.mode,
@@ -118,7 +121,7 @@ fun VoiceScreen(
                 error = state.textInputError,
                 onSubmit = onSubmitText,
             )
-            NavigationStatus(state)
+            if (!state.embedded.embeddedEnabled) NavigationStatus(state)
             WakeGuidance(state)
         }
         if (state.capabilities.summary.isNotBlank()) {

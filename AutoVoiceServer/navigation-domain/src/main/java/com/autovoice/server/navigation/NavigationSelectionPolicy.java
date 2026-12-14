@@ -59,6 +59,16 @@ final class NavigationSelectionPolicy {
         List<NavigationCandidate> matches = selection.candidates().stream()
                 .filter(candidate -> matches(candidate, choice)).toList();
         if (matches.size() == 1) return Decision.select(matches.getFirst());
+        if (matches.size() > 1 && matches.stream().allMatch(c -> c.poiname().contains("航站楼"))) {
+            String options = matches.stream().map(c -> "第" + (selection.candidates().indexOf(c)+1)
+                    + "个，" + c.poiname().replaceFirst("^.*机场",""))
+                    .collect(java.util.stream.Collectors.joining("；"));
+            return new Decision(Type.AMBIGUOUS,null,null,"请指定航站楼和国内或国际方向。" + options);
+        }
+        if (matches.isEmpty() && choice.matches("(?:t[0-9]+|[0-9]+号航站楼)(?:航站楼)?(?:国内|国际|国际港澳台)?(?:接人|接机|送人|送机|到达|出发)?")
+                && selection.candidates().stream().anyMatch(c -> c.poiname().contains("航站楼"))) {
+            return new Decision(Type.AMBIGUOUS,null,null,"当前机场候选中没有该进出点，请核对航站楼或说候选序号。");
+        }
         if (NEW_NAVIGATION_REQUEST.matcher(compact).matches()
                 || compact.matches("^(?:去|找|改去).{2,}")) return Decision.freshSearch();
         if (matches.size() > 1) return Decision.ambiguous();
@@ -74,8 +84,24 @@ final class NavigationSelectionPolicy {
 
     private static boolean matches(NavigationCandidate candidate, String choice) {
         String name = candidateText(candidate.poiname());
+        if (name.contains("机场")) {
+            String airportChoice = choice.replace("接人", "到达").replace("接机", "到达")
+                    .replace("送人", "出发").replace("送机", "出发");
+            String point = airportText(name);
+            airportChoice = airportText(airportChoice);
+            if (airportChoice.matches("t[0-9]+(?:到达|出发)")) {
+                String terminal = airportChoice.substring(0, airportChoice.length()-2);
+                return point.matches(".*机场" + terminal + "(?:国内|国际)?" + airportChoice.substring(airportChoice.length()-2));
+            }
+            if (!airportChoice.isBlank() && point.contains(airportChoice)) return true;
+        }
         String address = candidateText(candidate.address());
         return name.contains(choice) || (!address.isBlank() && address.contains(choice));
+    }
+
+    private static String airportText(String text) {
+        return text.replaceAll("([0-9]+)号航站楼", "t$1").replace("航站楼", "")
+                .replace("国际/港澳台","国际").replace("国际港澳台","国际");
     }
 
     private static Integer ordinal(String text) {

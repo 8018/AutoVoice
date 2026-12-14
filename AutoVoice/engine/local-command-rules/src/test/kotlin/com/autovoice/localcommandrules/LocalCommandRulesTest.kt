@@ -2,7 +2,21 @@ package com.autovoice.localcommandrules
 import org.junit.jupiter.api.Assertions.*
 import org.junit.jupiter.api.Test
 class LocalCommandRulesTest {
-    @Test fun `strict grammar supports only existing whole window and exit commands`() {
+    @Test fun navigationStopIsDistinctFromExitAndRequiresTheWholePhrase() {
+        for (rule in listOf(LocalCommandRules::strict, LocalCommandRules::legacy)) {
+            for (text in listOf("退出导航", "停止导航", "关闭导航", "结束导航", "停止 导航。")) {
+                val intent = rule(text)
+                assertTrue(intent.isNavigationStop() && intent.isImmediateLocalCommand(), text)
+                assertFalse(intent.isDialogueExit())
+            }
+            assertTrue(rule("退出").isDialogueExit())
+            for (text in listOf("停止", "不要退出导航", "关闭导航播报", "停止导航吗", "退出导航后回家")) {
+                assertTrue(rule(text).isUnknown(), text)
+            }
+        }
+    }
+
+    @Test fun `strict grammar supports whole window and exit commands`() {
         for ((text,domain,intent) in listOf(Triple("打开车窗","window","power_on"),Triple("关闭车窗。","window","power_off"),
             Triple(" 打 开 车 窗！ ","window","power_on"),Triple("退出当前对话","conversation","exit_dialogue"))) {
             val result = LocalCommandRules.strict(text)

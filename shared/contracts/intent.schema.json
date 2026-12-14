@@ -2,7 +2,7 @@
   "$schema": "https://json-schema.org/draft/2020-12/schema",
   "$id": "https://autovoice/shared/intent.schema.json",
   "title": "CanonicalIntent",
-  "$comment": "导航二轮协议：首次解析地点返回 domain=navigation、intent=choose_destination，slots.query 为原查询，slots.candidates 为 [{poiname,lat,lon,address?}] JSON 字符串；端侧只展示候选，不拉起地图。下一轮用户明确说序号或地点/地址名称后，服务端返回 intent=navigate，slots 携带 poiname/lat/lon，端侧才执行。带 routePreviewPreference 的选点返回 preview_routes，端侧执行只读查询。多目的地 navigate 可加 waypoints string 槽，内容为 [{poiname,lat,lon}]。",
+  "$comment": "导航协议：普通单一地点经服务端验证后可直接 navigate，枢纽先解析进出点。多个候选返回 domain=navigation、intent=choose_destination，slots.query 为原查询，slots.candidates 为 [{poiname,lat,lon,address?}] JSON 字符串；端侧只展示候选，不拉起地图。下一轮用户明确说序号或地点/地址名称后，服务端返回 intent=navigate，slots 携带 poiname/lat/lon，端侧才执行。带 routePreviewPreference 的选点返回 preview_routes，端侧执行只读查询。多目的地 navigate 可加 waypoints string 槽，内容为 [{poiname,lat,lon}]。",
   "type": "object",
   "required": ["schemaVersion", "domain", "intent", "slots", "confidence"],
   "$defs": {
@@ -36,6 +36,10 @@
     }
   },
   "allOf": [
+    {
+      "if": { "properties": { "domain": { "const": "navigation" }, "intent": { "const": "stop_navigation" } } },
+      "then": { "properties": { "slots": { "maxProperties": 0 } } }
+    },
     {
       "if": { "properties": { "domain": { "const": "climate" }, "intent": { "const": "apply" } } },
       "then": {

@@ -43,6 +43,7 @@ public final class SpeakTexts {
             case "set_temperature" -> temperature != null && temperature.value() instanceof Number n
                     ? "好的，" + device + "温度已调到" + formatNumber(n) + "度"
                     : "好的，已为您调整" + device;
+            case "stop_navigation" -> "正在请求结束导航";
             case "navigate" -> {
                 SlotValue poiname = intent.slots() == null ? null : intent.slots().get(SLOT_POINAME);
                 if (poiname == null || !(poiname.value() instanceof String s) || s.isBlank()) {

@@ -14,6 +14,7 @@ enum class OperationId(val id: String) {
     NAVIGATION_PLAN_ROUTE("navigation.plan_route"),
     NAVIGATION_SELECT("navigation.select"),
     NAVIGATION_CHOOSE_DESTINATION("navigation.choose_destination"),
+    NAVIGATION_STOP("navigation.stop_navigation"),
     NAVIGATION_CANCEL("navigation.cancel_navigation"),
     CONVERSATION_ENTER_CHAT("conversation.enter_chat"),
     CONVERSATION_EXIT_CHAT("conversation.exit_chat"),
