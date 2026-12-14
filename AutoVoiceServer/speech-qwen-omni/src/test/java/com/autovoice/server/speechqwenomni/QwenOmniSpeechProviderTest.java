@@ -459,11 +459,21 @@ class QwenOmniSpeechProviderTest {
     }
 
     @Test
+    void unsupportedClimateToolCannotBecomeAnAction() throws Exception {
+        server.enqueue(sse(toolCall("car_control", "{\"domain\":\"climate\",\"action\":\"power_on\"}")));
+        server.enqueue(sse(delta("content", "请再说一次")));
+        var result = provider((name, args) -> "unused").process(new byte[]{1, 2}, context(), "invalid-ac")
+                .get(2, TimeUnit.SECONDS);
+        org.junit.jupiter.api.Assertions.assertNull(result.reply().intent());
+        assertEquals("invalid-ac", result.reply().candidate().turnId());
+    }
+
+    @Test
     void toolLoopExhaustionWithValidatedCommandReturnsAction() throws Exception {
         // 循环耗尽但车控命令已通过工具校验 → 回 action（意图 + 模板话术），命令照常执行
         for (int i = 0; i < 12; i++) {
             String event = i == 3
-                    ? toolCall("car_control", "{\"domain\":\"climate\",\"action\":\"power_on\"}")
+                    ? toolCall("car_control", "{\"domain\":\"window\",\"action\":\"power_on\"}")
                     : toolCall("weather", "{\"city\":\"杭州\"}");
             server.enqueue(sse(event));
         }
@@ -472,9 +482,9 @@ class QwenOmniSpeechProviderTest {
                 .get(2, TimeUnit.SECONDS);
 
         assertEquals("action", result.reply().kind());
-        assertEquals("climate", result.reply().intent().domain());
+        assertEquals("window", result.reply().intent().domain());
         assertEquals("power_on", result.reply().intent().intent());
-        assertEquals("好的，空调已打开", result.reply().speakText());
+        assertEquals("好的，车窗已打开", result.reply().speakText());
         assertEquals(12, server.getRequestCount());
     }
 

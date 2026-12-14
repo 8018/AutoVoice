@@ -13,6 +13,7 @@ import com.autovoice.server.contracts.NavigationTrace;
 import com.autovoice.server.contracts.Intent;
 import com.autovoice.server.contracts.LlmProvider;
 import com.autovoice.server.contracts.Reply;
+import com.autovoice.server.contracts.SemanticCandidate;
 import com.autovoice.server.contracts.SessionContext;
 import com.autovoice.server.contracts.SlotValue;
 import com.autovoice.server.contracts.SpeakTexts;
@@ -434,11 +435,15 @@ public final class DeepSeekLlmProvider implements LlmProvider, AutoCloseable {
                     public java.util.Optional<Reply> terminal(JsonNode message, List<AgentToolCall> calls)
                             throws Exception {
                         JsonNode raw = message.path("tool_calls");
+                        if (isTerminalTool(raw) && raw.size() != 1)
+                            throw new LlmException("ambiguous: terminal tool must be the only call");
                         if (calls.stream().anyMatch(call -> NavigationRequestContext.requiresResolution(
                                 call.name(), requestToolSnapshot))) return java.util.Optional.empty();
-                        return isTerminalTool(raw)
-                                ? java.util.Optional.of(terminalReply(raw))
-                                : java.util.Optional.empty();
+                        if (!isTerminalTool(raw)) return java.util.Optional.empty();
+                        String name = raw.get(0).path("function").path("name").asText();
+                        if (requestToolSnapshot.stream().noneMatch(t -> t.name().equals(name)))
+                            throw new LlmException("unsupported: disabled terminal tool");
+                        return java.util.Optional.of(terminalReply(raw, utteranceId));
                     }
 
                     @Override
@@ -466,7 +471,7 @@ public final class DeepSeekLlmProvider implements LlmProvider, AutoCloseable {
                     }
                 }, agentRuntime);
         try {
-            return loop.run();
+            return loop.run().bindLlm(utteranceId);
         } catch (LlmException | IOException e) {
             throw e;
         } catch (InterruptedException e) {
@@ -555,21 +560,24 @@ public final class DeepSeekLlmProvider implements LlmProvider, AutoCloseable {
         return false;
     }
 
-    /**
-     * 终局工具分发：car_control / navigate 均解析第一个对应工具调用 → action 回复
-     * （多工具混合时按调用顺序优先终局，忽略其他工具调用）。
-     */
-    private static Reply terminalReply(JsonNode toolCalls) throws IOException {
+    private static Reply semanticText(String turnId, String kind, String text) {
+        if (turnId == null || turnId.isBlank()) return Reply.ofText(text);
+        return SemanticCandidate.llm(turnId, new SemanticCandidate.Text(kind, text)).reply(turnId, text);
+    }
+
+    private static Reply terminalReply(JsonNode toolCalls, String turnId) throws IOException {
         for (JsonNode tc : toolCalls) {
             String name = tc.path("function").path("name").asText("");
             String arguments = tc.path("function").path("arguments").asText("");
             if (TOOL_NAME.equals(name)) {
-                return carControlReply(arguments);
+                return carControlReply(arguments, turnId);
             }
             if (NAVIGATE_TOOL_NAME.equals(name)) {
                 return navigateReply(arguments);
             }
             if (EXIT_DIALOGUE_TOOL_NAME.equals(name)) {
+                JsonNode args = VehicleAgentTools.arguments(arguments);
+                if (!args.isObject() || !args.isEmpty()) throw new LlmException("invalid exit_dialogue arguments");
                 Intent intent = Intent.of("1.0", "conversation", "exit_dialogue", Map.of(), 1.0,
                         "llm.exit-dialogue", arguments);
                 return Reply.ofAction(intent, "好的，已退出当前对话");
@@ -591,21 +599,16 @@ public final class DeepSeekLlmProvider implements LlmProvider, AutoCloseable {
                 + toolCalls.path(0).path("function").path("name").asText(""));
     }
 
-    /** 解析 car_control arguments（domain/action/temperature）→ action 回复。 */
-    private static Reply carControlReply(String arguments) throws IOException {
-        JsonNode args = MAPPER.readTree(arguments);
+    private static Reply carControlReply(String arguments, String turnId) throws IOException {
+        JsonNode args = VehicleAgentTools.arguments(arguments);
         String domain = args.path("domain").asText("");
         String action = args.path("action").asText("");
         if (domain.isBlank() || action.isBlank()) {
             throw new LlmException("deepseek llm car_control missing domain/action: " + arguments);
         }
-        Map<String, SlotValue> slots = new LinkedHashMap<>();
-        JsonNode temperature = args.path("temperature");
-        if (temperature.isNumber()) {
-            slots.put(SLOT_TEMPERATURE, SlotValue.number(temperature.asDouble()));
-        }
-        if ("climate".equals(domain)) return Reply.ofText("请再说一次需要的空调设置");
-        Intent intent = Intent.of("1.0", domain, action, slots, 1.0, INTENT_SOURCE, arguments);
+        if ("climate".equals(domain)) return semanticText(turnId, "clarify", "请再说一次需要的空调设置");
+        if (!VehicleAgentTools.validWindowCommand(args)) throw new LlmException("unsupported car_control arguments");
+        Intent intent = Intent.of("1.0", domain, action, Map.of(), 1.0, INTENT_SOURCE, arguments);
         return Reply.ofAction(intent, SpeakTexts.speak(intent));
     }
 

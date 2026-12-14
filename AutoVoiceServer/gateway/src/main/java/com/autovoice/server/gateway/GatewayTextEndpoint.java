@@ -75,7 +75,7 @@ final class GatewayTextEndpoint {
             com.autovoice.server.nlu.NluService nlu, com.autovoice.server.arbitration.RaceArbiter arbiter) {
         if (stopWaiting.isDone()) return null;
         SessionContext inputContext = context.withAttr("businessContext", request.businessContext());
-        var candidate = nlu.recognize(request.text());
+        var candidate = nlu.validated(request.utteranceId(), request.text());
         CompletableFuture<OnlineSpeechResult> future = provider.processText(
                 request.text(), inputContext, request.utteranceId(), sink);
         if (arbiter != null) {

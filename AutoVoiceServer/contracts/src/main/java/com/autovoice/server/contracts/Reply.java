@@ -26,12 +26,19 @@ public final class Reply {
     private final byte[] data;
     private final Intent intent;
     private final DialogueProposal dialogue;
+    private final SemanticCandidate candidate;
 
     private Reply(String kind, String text, String speakText, String mime, byte[] data, Intent intent) {
         this(kind, text, speakText, mime, data, intent, null);
     }
 
     private Reply(String kind, String text, String speakText, String mime, byte[] data, Intent intent, DialogueProposal dialogue) {
+        this(kind, text, speakText, mime, data, intent, dialogue, null);
+    }
+
+    private Reply(String kind, String text, String speakText, String mime, byte[] data, Intent intent,
+                  DialogueProposal dialogue, SemanticCandidate candidate) {
+        this.candidate = candidate;
         this.dialogue = dialogue;
         this.kind = kind;
         this.text = text;
@@ -46,6 +53,33 @@ public final class Reply {
     }
 
     public DialogueProposal dialogue() { return dialogue; }
+
+    public SemanticCandidate candidate() { return candidate; }
+
+    /** Preserve transport-only audio/ASR metadata while binding the final semantics. */
+    public Reply bindLlm(String turnId) {
+        if (turnId == null || turnId.isBlank() || dialogue != null) return this;
+        if (candidate != null) {
+            if (!turnId.equals(candidate.turnId())) throw new IllegalArgumentException("stale candidate");
+            return this;
+        }
+        if (intent == null && (speakText == null || speakText.isBlank())) return this;
+        SemanticCandidate.Result result = intent == null
+                ? new SemanticCandidate.Text("answer", speakText)
+                : new SemanticCandidate.Action("action", intent);
+        var bound = SemanticCandidate.llm(turnId, result);
+        if (!"audio".equals(kind)) return bound.reply(turnId, speakText);
+        return new Reply(kind, text, speakText, mime, data,
+                result instanceof SemanticCandidate.Action a ? a.intent() : null, null, bound);
+    }
+
+    static Reply fromCandidate(SemanticCandidate candidate, String speakText) {
+        if (candidate.result() instanceof SemanticCandidate.Action a)
+            return new Reply("action", null, speakText, null, null, a.intent(), null, candidate);
+        if (candidate.result() instanceof SemanticCandidate.Text t)
+            return new Reply("text", t.text(), t.text(), null, null, null, null, candidate);
+        throw new IllegalArgumentException("non-selectable semantic result");
+    }
 
     public static Reply ofText(String text) {
         // speakText 与 text 一致，匹配 fixture 中 text 形态含 speakText 的惯例

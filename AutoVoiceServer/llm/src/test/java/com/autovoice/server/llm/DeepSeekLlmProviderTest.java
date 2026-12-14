@@ -144,7 +144,8 @@ class DeepSeekLlmProviderTest {
                 .setHeader("Content-Type", "application/json")
                 .setBody(fixture("deepseek-llm-tool-call.json")));
 
-        Reply reply = provider.chat("把空调调到二十四度", ctx("s1")).get(5, TimeUnit.SECONDS);
+        Reply reply = provider.chat("把空调调到二十四度", ctx("s1"), "turn-ac").get(5, TimeUnit.SECONDS);
+        assertEquals("clarify", mapper.valueToTree(reply.candidate()).at("/result/kind").asText());
 
         assertEquals("text", reply.kind());
         org.junit.jupiter.api.Assertions.assertNull(reply.intent(), "LLM must not execute climate actions");
@@ -213,7 +214,11 @@ class DeepSeekLlmProviderTest {
                         + "\"tool_calls\":[{\"id\":\"call-exit\",\"type\":\"function\","
                         + "\"function\":{\"name\":\"exit_dialogue\",\"arguments\":\"{}\"}}]}}]}"));
 
-        Reply reply = provider.chat("结束当前对话", ctx("s-exit")).get(5, TimeUnit.SECONDS);
+        Reply reply = provider.chat("结束当前对话", ctx("s-exit"), "turn-exit").get(5, TimeUnit.SECONDS);
+        JsonNode candidate = mapper.valueToTree(reply.candidate());
+        assertEquals("cloud_llm", candidate.path("origin").asText());
+        assertEquals("turn-exit", candidate.path("turnId").asText());
+        assertEquals("exit_dialogue", candidate.at("/result/intent/intent").asText());
 
         assertEquals("action", reply.kind());
         assertEquals("conversation", reply.intent().domain());
@@ -221,6 +226,24 @@ class DeepSeekLlmProviderTest {
         assertEquals("llm.exit-dialogue", reply.intent().source());
         JsonNode request = mapper.readTree(server.takeRequest(5, TimeUnit.SECONDS).getBody().readUtf8());
         assertTrue(request.path("messages").get(0).path("content").asText().contains("exit_dialogue"));
+    }
+
+    @Test
+    void rejectsConcurrentTerminalsAndForgedVehicleOperations() throws Exception {
+        for (String arguments : List.of("{}", "{\"domain\":\"conversation\",\"action\":\"exit_dialogue\"}",
+                "{\"domain\":\"window\",\"action\":\"power_on\",\"zone\":\"driver\"}")) {
+            var response = mapper.createObjectNode();
+            var calls = response.putArray("choices").addObject().putObject("message").putArray("tool_calls");
+            boolean pair = "{}".equals(arguments);
+            for (int i = 0; i < (pair ? 2 : 1); i++) {
+                calls.addObject().put("id", "id-" + i).put("type", "function").putObject("function")
+                        .put("name", pair ? "exit_dialogue" : "car_control").put("arguments", arguments);
+            }
+            server.enqueue(new MockResponse().setBody(response.toString()));
+            var failure = assertThrows(CompletionException.class,
+                    () -> provider.chat("测试", ctx("invalid"), "turn-invalid").join());
+            assertTrue(failure.getCause().getMessage().contains(pair ? "ambiguous" : "unsupported"));
+        }
     }
 
     @Test

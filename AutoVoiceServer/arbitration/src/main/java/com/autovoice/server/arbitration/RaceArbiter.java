@@ -98,7 +98,8 @@ public final class RaceArbiter {
 
     private void onNlu(Turn turn, NluHit hit, Throwable error) {
         turn.nluResolved = true;
-        if (error != null || hit == null || !isPriorityNluCommand(hit.intent())) {
+        if (error != null || hit == null || (hit.candidate() != null
+                && !hit.candidate().turnId().equals(turn.utteranceId)) || !isPriorityNluCommand(hit.intent())) {
             if (!turn.llmFuture.isDone()) {
                 onEvent(turn.utteranceId, CloudArbiterEvent.pending(ROUTE_LLM, turn.segmentId));
             }
@@ -114,7 +115,8 @@ public final class RaceArbiter {
     }
 
     private void onLlm(Turn turn, Reply reply, Throwable error) {
-        if (error != null || reply == null) {
+        if (error != null || reply == null || (reply.candidate() != null
+                && !reply.candidate().turnId().equals(turn.utteranceId))) {
             turn.onlineFailed = true;
             if (turn.winner != null) return;
             if (turn.nluResolved) dispatchOnlineFailure(turn);
@@ -154,7 +156,9 @@ public final class RaceArbiter {
         }
         turn.winner = Winner.NLU;
         turn.cancelTimers();
-        Reply reply = Reply.ofAction(hit.intent(), "apply".equals(hit.intent().intent()) ? "收到空调指令" : SpeakTexts.speak(hit.intent()));
+        String speech = "apply".equals(hit.intent().intent()) ? "收到空调指令" : SpeakTexts.speak(hit.intent());
+        Reply reply = hit.candidate() == null ? Reply.ofAction(hit.intent(), speech)
+                : hit.candidate().reply(turn.utteranceId, speech);
         log(entry(turn.utteranceId, ROUTE_NLU_TRADITIONAL, "nlu_won"));
         onEvent(turn.utteranceId, CloudArbiterEvent.won(
                 ROUTE_NLU_TRADITIONAL, CloudArbiterEvent.Reason.PRIORITY, "nlu_won"));

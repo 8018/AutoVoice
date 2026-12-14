@@ -28,9 +28,17 @@ class NluServiceTest {
             assertEquals("{\"text\":\"空调23度\"}", body.get());
             assertEquals("rexuninlu", hit.intent().source());
             assertEquals("apply", hit.intent().intent());
+            var candidate = service.candidate("turn-1", "空调23度").join();
+            assertEquals(hit.intent().intent(), candidate.hit("turn-1", "空调23度").orElseThrow().intent().intent());
+            assertTrue(candidate.hit("turn-2", "空调23度").isEmpty());
         } finally {
             server.stop(0);
         }
         assertTrue(service.recognize("空调23度").get(3, TimeUnit.SECONDS).isEmpty());
+        assertEquals(new com.autovoice.server.contracts.SemanticCandidate.Error(
+                com.autovoice.server.contracts.SemanticCandidate.Code.unavailable),
+                service.candidate("turn-2", "空调23度").join().result());
+        assertInstanceOf(com.autovoice.server.contracts.SemanticCandidate.Miss.class,
+                NluService.NONE.candidate("turn-2", "天气").join().result());
     }
 }

@@ -4,6 +4,8 @@
 >
 > 权威性约定：消息的**结构与字段**以 `shared/contracts/gateway-messages.schema.json` 为准；字段的**语义、编解码与时序**以本文件为准。示例 JSON 与 `shared/fixtures/` 下的 fixture 文件保持一致（测试直接引用同一批文件）。
 
+三路语义归一见 [NLU 结果协议](nlu-result.md)。候选对象用于内部适配，当前 WebSocket 帧保持不变。
+
 ## 1. 传输层
 
 - 传输协议：**WebSocket**（生产建议 wss://，本地 demo 可用 ws://）。

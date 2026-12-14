@@ -31,6 +31,22 @@ import static org.junit.jupiter.api.Assertions.assertTrue;
  * 三条收敛路径 + 单赢家守卫 + B3 过程事件（received/won/lost）+ 旧单路入口委托。
  */
 class RaceArbiterTest {
+    @Test void staleNluCannotPreemptCurrentAnswer() throws Exception {
+        var old = com.autovoice.server.contracts.DialogueControlNlu.reply("退出当前对话", "old")
+                .orElseThrow().candidate().hit("old", "退出当前对话").orElseThrow();
+        var result = eventArbiter.decide(CompletableFuture.completedFuture(old),
+                CompletableFuture.completedFuture(Reply.ofText("当前回答").bindLlm("current")), ctx, "current")
+                .get(1, java.util.concurrent.TimeUnit.SECONDS);
+        assertEquals("当前回答", result.reply().text());
+        assertEquals("current", result.reply().candidate().turnId());
+    }
+    @Test void staleBoundActionCannotWinANewTurn() throws Exception {
+        var stale = Reply.ofAction(windowPowerIntent(), "打开车窗").bindLlm("previous");
+        var result = eventArbiter.decide(CompletableFuture.completedFuture(null),
+                CompletableFuture.completedFuture(stale), ctx, "current").get(1, java.util.concurrent.TimeUnit.SECONDS);
+        assertEquals("online_failed", result.reason());
+        assertNull(result.reply().intent());
+    }
     @Test void terminalOnlineFailureAndOfflineMissConvergeInEitherOrder() throws Exception {
         for (boolean onlineFirst : List.of(true,false)) {
             var offline=new CompletableFuture<NluHit>();

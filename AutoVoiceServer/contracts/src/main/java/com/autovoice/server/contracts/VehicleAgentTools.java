@@ -25,6 +25,23 @@ public final class VehicleAgentTools {
     private VehicleAgentTools() {
     }
 
+    private static final com.fasterxml.jackson.databind.ObjectMapper ARGUMENTS =
+            new com.fasterxml.jackson.databind.ObjectMapper()
+                    .enable(com.fasterxml.jackson.core.JsonParser.Feature.STRICT_DUPLICATE_DETECTION)
+                    .enable(com.fasterxml.jackson.databind.DeserializationFeature.FAIL_ON_TRAILING_TOKENS);
+
+    public static com.fasterxml.jackson.databind.JsonNode arguments(String raw) throws java.io.IOException {
+        var args = ARGUMENTS.readTree(raw);
+        if (!args.isObject()) throw new java.io.IOException("invalid tool arguments");
+        return args;
+    }
+
+    public static boolean validWindowCommand(com.fasterxml.jackson.databind.JsonNode args) {
+        String action = args.path("action").asText("");
+        return args.size() == 2 && "window".equals(args.path("domain").asText(""))
+                && ("power_on".equals(action) || "power_off".equals(action));
+    }
+
     public static List<FunctionTool> definitions() {
         // D04:内置终局工具是"已审核提交操作"——模型只产出待执行计划,实际执行在
         // 输出准入层之后的客户端;D07 将其改造为计划生成端口并撤销此批准

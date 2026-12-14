@@ -4,7 +4,10 @@ import com.autovoice.business.BusinessCommand
 import com.autovoice.business.vehicle.toDigitsString
 import com.autovoice.voicecore.SlotValue
 import com.google.gson.JsonObject
-import com.google.gson.JsonParser
+import com.google.gson.GsonBuilder
+import com.google.gson.JsonPrimitive
+import com.google.gson.Strictness
+import com.google.gson.reflect.TypeToken
 
 data class ClimateState(
     val power: Boolean = false,
@@ -51,6 +54,8 @@ data class ClimateState(
 }
 
 internal class ClimateHandler(initialPower: Boolean, initialTemperature: Double) {
+    private val parser = GsonBuilder().setStrictness(Strictness.STRICT).create()
+    private val stepsType = object : TypeToken<List<Map<String, JsonPrimitive>>>() {}
     @Volatile var state = ClimateState(initialPower, initialTemperature)
         private set
 
@@ -61,8 +66,21 @@ internal class ClimateHandler(initialPower: Boolean, initialTemperature: Double)
     }
 
     @Synchronized fun setTarget(command: BusinessCommand): String? {
+        if (command.intent.schemaVersion != "1.0") return null
         val target = command.intent.slots["temperature"] as? SlotValue.Number ?: return null
-        if (target.v !in 16.0..32.0) return null
+        if (target.v !in 16.0..32.0 || (target.unit != null && target.unit != "celsius")) return null
+        if ("zone" in command.intent.slots) {
+            val zone = command.intent.slots["zone"] as? SlotValue.EnumValue ?: return null
+            if (command.intent.slots.size != 2 || zone.unit != null || target.unit != "celsius" ||
+                target.v % 1.0 != 0.0 || zone.v !in setOf("driver", "passenger", "both")) return null
+            val step = JsonObject().apply {
+                addProperty("op", "temperature")
+                addProperty("value", target.v.toInt())
+                addProperty("zone", zone.v)
+            }
+            return apply("[$step]", "语音")
+        }
+        if (command.intent.slots.size != 1) return null
         val text = "已为您把空调调到${target.v.toDigitsString()}度"
         state = state.copy(driver = target.v, passenger = if (state.sync) target.v else state.passenger,
             lastCommand = "设置温度", feedback = text)
@@ -73,13 +91,14 @@ internal class ClimateHandler(initialPower: Boolean, initialTemperature: Double)
     @Synchronized fun apply(actions: String, source: String): String? {
         if (actions.length > 2048) return null
         return try {
-            val steps = JsonParser.parseString(actions).asJsonArray
-            require(steps.size() in 1..8)
+            // Map decoding rejects duplicate names, including two conflicting zone fields.
+            val steps = parser.fromJson(actions, stepsType)
+            require(steps.size in 1..8)
             var next = state
             val commands = mutableListOf<String>()
             val replies = mutableListOf<String>()
             for (step in steps) {
-                val action = step.asJsonObject
+                val action = JsonObject().also { obj -> step.forEach { (key, value) -> obj.add(key, value) } }
                 val op = action.getAsJsonPrimitive("op").asString
                 val zone = action.get("zone")?.asString
                 require(action.size() == if (zone == null) 2 else 3)

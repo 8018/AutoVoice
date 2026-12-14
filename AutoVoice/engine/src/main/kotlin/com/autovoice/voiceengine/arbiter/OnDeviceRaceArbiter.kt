@@ -5,6 +5,7 @@ import com.autovoice.voiceengine.api.EngineResult
 import com.autovoice.voicecore.DecisionEntry
 import com.autovoice.voicecore.Intent
 import com.autovoice.voicecore.NluResult
+import com.autovoice.voicecore.DeviceCandidate
 import com.autovoice.voicecore.Reply
 import java.util.LinkedHashMap
 import kotlinx.coroutines.CoroutineScope
@@ -133,7 +134,17 @@ class OnDeviceRaceArbiter(
         admission: LocalAdmission,
         immediateReason: String,
     ) {
-        enqueue(Message.Local(turnId, nlu, admission, immediateReason))
+        if (turnId.isBlank()) return
+        // Only the command grammar has migrated. Other local engines retain their waiting policy.
+        val intent = nlu.intent
+        val normalized = if (intent.isUnknown() || intent.domain == "window" || intent.domain == "conversation") {
+            when (val result = DeviceCandidate.from(turnId, intent).result) {
+                is DeviceCandidate.Action -> nlu.copy(intent = result.intent)
+                is DeviceCandidate.Error -> nlu.copy(intent = Intent.unknown(intent.domain))
+                DeviceCandidate.Miss -> nlu
+            }
+        } else nlu
+        enqueue(Message.Local(turnId, normalized, admission, immediateReason))
     }
 
     override fun submitPending(turnId: String) {

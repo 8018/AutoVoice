@@ -1,0 +1,21 @@
+{
+  "version": "1.0",
+  "turnId": "turn-24",
+  "origin": "cloud_nlu",
+  "result": {
+    "kind": "action",
+    "intent": {
+      "schemaVersion": "1.0",
+      "domain": "climate",
+      "intent": "apply",
+      "slots": {
+        "actions": {
+          "type": "string",
+          "value": "[{\"op\":\"temperature\",\"value\":24,\"zone\":\"driver\"}]"
+        }
+      },
+      "confidence": 0.95,
+      "source": "nlu.iflytek.api"
+    }
+  }
+}

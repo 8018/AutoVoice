@@ -1,0 +1,53 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://autovoice/shared/nlu-result.schema.json",
+  "title": "AutoVoice final semantic candidate",
+  "type": "object",
+  "additionalProperties": false,
+  "required": ["version", "turnId", "origin", "result"],
+  "properties": {
+    "version": { "const": "1.0" },
+    "turnId": { "$ref": "#/$defs/nonBlank" },
+    "origin": { "enum": ["device_command", "cloud_nlu", "cloud_llm"] },
+    "result": {
+      "oneOf": [
+        {
+          "type": "object",
+          "additionalProperties": false,
+          "required": ["kind", "intent"],
+          "properties": {
+            "kind": { "const": "action" },
+            "intent": { "$ref": "intent.schema.json" }
+          }
+        },
+        {
+          "type": "object",
+          "additionalProperties": false,
+          "required": ["kind", "text"],
+          "properties": {
+            "kind": { "enum": ["answer", "clarify"] },
+            "text": { "$ref": "#/$defs/nonBlank" }
+          }
+        },
+        {
+          "type": "object",
+          "additionalProperties": false,
+          "required": ["kind"],
+          "properties": { "kind": { "const": "miss" } }
+        },
+        {
+          "type": "object",
+          "additionalProperties": false,
+          "required": ["kind", "code"],
+          "properties": {
+            "kind": { "const": "error" },
+            "code": { "enum": ["timeout", "unavailable", "invalid_result", "unsupported", "ambiguous"] }
+          }
+        }
+      ]
+    }
+  },
+  "$defs": {
+    "nonBlank": { "type": "string", "pattern": "\\S" }
+  }
+}
