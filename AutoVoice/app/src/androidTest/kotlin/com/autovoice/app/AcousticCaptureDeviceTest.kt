@@ -42,7 +42,7 @@ import org.junit.runner.RunWith
 
 /**
  * Uses the real microphone and loudspeaker on the offline route. Stage two operator-supplied WAVs
- * at target filesDir/acoustic/{wake,command}.wav ("你好飞飞" and "打开车窗"). Set audible media volume,
+ * at target filesDir/acoustic/{wake,command}.wav ("小麦小麦" and "打开车窗"). Set audible media volume,
  * grant the app permissions, and provision the channel's real models and IVW license before running.
  * External speakers can instead respond to PLAY prompts in logcat with -e acousticSource external.
  */
@@ -79,8 +79,8 @@ class AcousticCaptureDeviceTest {
             p.capture.captureState.value.wakeListening
         }
         play(wake)
-        await("recognized acoustic wake 你好飞飞; ${p.status()}") {
-            p.events.filterIsInstance<RecognitionEvent.Wake>().any { it.event.keyword == "你好飞飞" }
+        await("recognized acoustic wake 小麦小麦; ${p.status()}") {
+            p.events.filterIsInstance<RecognitionEvent.Wake>().any { it.event.keyword == "小麦小麦" }
         }
         await("wake input recording") { p.capture.captureState.value.recording }
     }

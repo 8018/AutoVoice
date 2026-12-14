@@ -1,6 +1,6 @@
 <!doctype html>
 <html lang="zh-CN"><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
-<title>飞飞 · 后台助手交互原型</title>
+<title>小麦 · 后台助手交互原型</title>
 <style>
 *{box-sizing:border-box}body{margin:0;background:#10161b;color:#f3f7f8;font:16px/1.5 system-ui,"Microsoft YaHei",sans-serif}main{max-width:1160px;margin:auto;padding:4vw 3vw;display:grid;grid-template-columns:260px 1fr;gap:4vw;align-items:center;min-height:100vh}
 small{color:#65e6c8;letter-spacing:2px}h1{font-size:34px;margin:12px 0}p{color:#abbcc5;font-size:14px}button{font:inherit;cursor:pointer;border:none;background:#2a363f;color:inherit;border-radius:14px;padding:11px 15px}button:hover{filter:brightness(1.22)}button:disabled{opacity:.45;cursor:default}aside button{width:100%;margin-top:9px;text-align:left}button.primary{background:#7de9cc;color:#0d3430;font-weight:650}
@@ -8,10 +8,10 @@ section{position:relative;overflow:hidden;border:6px solid #313e46;border-radius
 article{bottom:4%;left:4%;width:min(92%,450px);border:1px solid #50616a}article[hidden]{display:none}article b{color:#81ebd3}article h2{margin:7px 0 15px;font-size:22px}article button{margin:3px 5px 2px 0}#close{float:right;border-radius:50%;padding:0;width:36px;height:36px;font-size:22px}#info{margin-top:13px}#state{color:#85ddcb}section:has(article:not([hidden])) footer{display:none}
 @media(max-width:780px){main{display:flex;flex-direction:column-reverse;gap:16px}section,aside{width:100%}aside button{width:auto}h1{font-size:24px;margin:4px 0}p{margin:6px 0}article{padding:14px}}
 </style>
-<main><aside><small>AUTOVOICE　/　交互原型</small><h1>飞飞语音助手</h1>
+<main><aside><small>AUTOVOICE　/　交互原型</small><h1>小麦语音助手</h1>
 <p>模拟在地图上唤起助手。点击下方入口，在弹窗里完成一次导航对话。</p>
 <button id="key" class="primary">模拟按下语音键</button>
-<button id="wake">说「你好飞飞」</button>
+<button id="wake">说「小麦小麦」或「你好麦麦」</button>
 <button id="toggle"></button>
 <button id="role"></button>
 <button id="local">应用内试用</button>
@@ -32,7 +32,7 @@ let active=true,listening=true,timer,local=false
 function draw(phase,info,reply,buttons){
  clearTimeout(timer)
  panel.hidden=false
- el('phase').textContent='▂▆▃▇▂　飞飞 · '+phase
+ el('phase').textContent='▂▆▃▇▂　小麦 · '+phase
  el('info').textContent=info
  el('reply').textContent=reply
  actions.replaceChildren()
@@ -54,5 +54,5 @@ el('local').onclick=()=>{local=true;start()}
 el('role').onclick=()=>{active=!active;listening=false;end()}
 el('toggle').onclick=()=>{listening=!listening;end()}
 document.onkeydown=e=>{if(e.key==='Escape')end()}
-refresh();draw('待命','模拟系统助手窗口','按语音键，或说“你好飞飞”',[['开始体验',start],['查看地图',end]])
+refresh();draw('待命','模拟系统助手窗口','按语音键，或说“小麦小麦”或“你好麦麦”',[['开始体验',start],['查看地图',end]])
 </script></html>

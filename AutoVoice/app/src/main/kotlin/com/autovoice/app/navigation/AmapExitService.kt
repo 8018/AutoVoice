@@ -192,7 +192,7 @@ class AmapExitService : AccessibilityService() {
         internal val enabled = connected.asStateFlow()
 
         internal fun requestStop(): String {
-            val service = current ?: return "请在无障碍设置中开启飞飞的高德导航退出服务"
+            val service = current ?: return "请在无障碍设置中开启小麦的高德导航退出服务"
             val deadline = SystemClock.uptimeMillis() + 5000L
             service.handler.post { service.begin(deadline) }
             return "正在请求高德结束导航"
