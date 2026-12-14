@@ -20,16 +20,31 @@ data class NavigationRuntimeUi(
 )
 
 internal class NavigationRuntime(
-    private val context: Context,
+    private val main: NavigationDispatcher,
+    private val hasLocation: () -> Boolean,
+    private val createMap: ((NavigationMapEvent) -> Unit) -> AndroidNavigationMap?,
     private val key: String,
     private val position: () -> NavigationTarget?,
     private val refreshPosition: () -> Unit,
     private val publish: (NavigationRuntimeUi) -> Unit,
     captureOperationRecorder: () -> ((NavigationOperationSample) -> Unit)?,
 ) : AutoCloseable {
-    private val main = Handler(Looper.getMainLooper())
-    private val session = NavigationRouteSession(SystemClock::elapsedRealtime)
-    private val operations = NavigationOperationTracker(SystemClock::elapsedRealtime, captureOperationRecorder)
+    constructor(
+        context: Context,
+        key: String,
+        position: () -> NavigationTarget?,
+        refreshPosition: () -> Unit,
+        publish: (NavigationRuntimeUi) -> Unit,
+        captureOperationRecorder: () -> ((NavigationOperationSample) -> Unit)?,
+    ) : this(
+        AndroidNavigationDispatcher(),
+        { context.checkSelfPermission(android.Manifest.permission.ACCESS_FINE_LOCATION) == PackageManager.PERMISSION_GRANTED },
+        { listener -> createAmapNavigation(context, key, listener) },
+        key, position, refreshPosition, publish, captureOperationRecorder,
+    )
+
+    private val session = NavigationRouteSession(main::elapsedMs)
+    private val operations = NavigationOperationTracker(main::elapsedMs, captureOperationRecorder)
     private var sdk: AndroidNavigationMap? = null
     @Volatile private var sdkEnabled = false
     @Volatile private var closed = false
@@ -39,7 +54,7 @@ internal class NavigationRuntime(
 
     fun enableEmbedded() {
         if (closed || sdkEnabled || key.isBlank()) return
-        val adapter = createAmapNavigation(context, key, ::onMapEvent)
+        val adapter = createMap(::onMapEvent)
         sdk = adapter
         sdkEnabled = adapter != null
         guidanceVolumePercent = 100
@@ -109,7 +124,7 @@ internal class NavigationRuntime(
     fun start(planId: String, routeId: String) {
         val id = operations.begin(START)
         val adapter = sdk ?: return operations.finish(id, UNSUPPORTED)
-        if (context.checkSelfPermission(android.Manifest.permission.ACCESS_FINE_LOCATION) != PackageManager.PERMISSION_GRANTED) {
+        if (!hasLocation()) {
             operations.finish(id, MISSING_LOCATION)
             update("开始导航需要精确定位权限")
             return
@@ -280,7 +295,7 @@ internal class NavigationRuntime(
             dismissPlan(planId)
             return "已取消路线规划"
         }
-        if (Looper.myLooper() == Looper.getMainLooper()) return stopCurrent()
+        if (main.isMainThread()) return stopCurrent()
         onMain { update(stopCurrent()) }
         return "正在请求结束导航"
     }
@@ -371,14 +386,14 @@ internal class NavigationRuntime(
 
     private fun onMain(onClosed: () -> Unit = {}, action: () -> Unit) {
         val run = Runnable { if (closed) onClosed() else action() }
-        if (Looper.myLooper() == Looper.getMainLooper()) run.run()
+        if (main.isMainThread()) run.run()
         else main.post(run)
     }
 
     override fun close() {
         closed = true
         operations.finishPending(UNKNOWN)
-        main.removeCallbacksAndMessages(null)
+        main.clear()
         session.close()
         runCatching { sdk?.close() }
         sdk = null
@@ -391,4 +406,23 @@ internal class NavigationRuntime(
             "${String.format(java.util.Locale.ROOT, "%.1f", meters / 1000.0)}公里"
         fun duration(seconds: Int) = if (seconds < 60) "${seconds}秒" else "约${(seconds + 59) / 60}分钟"
     }
+}
+
+internal interface NavigationDispatcher {
+    fun elapsedMs(): Long
+    fun isMainThread(): Boolean
+    fun post(task: Runnable)
+    fun postDelayed(task: Runnable, delayMs: Long)
+    fun removeCallbacks(task: Runnable)
+    fun clear()
+}
+
+private class AndroidNavigationDispatcher : NavigationDispatcher {
+    private val handler = Handler(Looper.getMainLooper())
+    override fun elapsedMs() = SystemClock.elapsedRealtime()
+    override fun isMainThread() = Looper.myLooper() == handler.looper
+    override fun post(task: Runnable) { handler.post(task) }
+    override fun postDelayed(task: Runnable, delayMs: Long) { handler.postDelayed(task, delayMs) }
+    override fun removeCallbacks(task: Runnable) { handler.removeCallbacks(task) }
+    override fun clear() { handler.removeCallbacksAndMessages(null) }
 }
