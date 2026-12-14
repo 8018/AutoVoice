@@ -35,6 +35,7 @@ class AssistantService : VoiceInteractionService() {
     override fun onReady() {
         super.onReady()
         current = WeakReference(this)
+        readyGeneration.value++
         setDisabledShowContext(VoiceInteractionSession.SHOW_WITH_ASSIST or VoiceInteractionSession.SHOW_WITH_SCREENSHOT)
     }
     override fun onShutdown() {
@@ -42,6 +43,7 @@ class AssistantService : VoiceInteractionService() {
         super.onShutdown()
     }
     companion object {
+        internal val readyGeneration = kotlinx.coroutines.flow.MutableStateFlow(0L)
         private var current: WeakReference<AssistantService>? = null
         internal fun tryWindow() = invokeWindow(false)
         internal fun invokeWindow(keyword: Boolean = true): Boolean {
