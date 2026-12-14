@@ -53,7 +53,7 @@ class RecordingCoordinatorTest {
         runCurrent()
         assertTrue(wake.armed)
 
-        coordinator.deliverWake("你好飞飞")
+        coordinator.deliverWake("小麦小麦")
         assertEquals(listOf(false), capture.startPreRoll)
         assertEquals(listOf("wake", "listening:true"), pipeline.events.take(2))
 
@@ -378,7 +378,7 @@ class RecordingCoordinatorTest {
     }
 
     private class FakeWakeWord : WakeWordPort {
-        override val keyword = "你好飞飞"
+        override val keyword = "小麦小麦"
         var initialized = false
         var armed = false
         var armCalls = 0

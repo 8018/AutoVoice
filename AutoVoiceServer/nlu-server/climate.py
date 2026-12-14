@@ -98,9 +98,9 @@ def parse(text):
 
 
 def infer(model, text):
-    # IAT sometimes includes the wake phrase and transcribes 飞飞 as 菲菲.
+    # Accept the current wake phrase and prefixes from older clients.
     # Strip only a leading wake phrase, never words inside a negated command.
-    text = re.sub(r"^\s*你好(?:飞飞|菲菲)[\s，,。！？!?、]*", "", text)
+    text = re.sub(r"^\s*(?:小麦[\s，,、]*小麦|你好[\s，,、]*(?:麦麦|飞飞|菲菲))[\s，,。！？!?、]*", "", text)
     text = text.strip().rstrip("。！？!?").rstrip()
     if not text:
         return {}

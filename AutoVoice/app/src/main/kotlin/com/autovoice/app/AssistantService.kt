@@ -110,7 +110,7 @@ private class AssistantWindow(private val host: Context) : VoiceInteractionSessi
                     Column(Modifier.widthIn(max = 440.dp).fillMaxWidth()
                         .background(Color(0xfa14222b), RoundedCornerShape(26.dp)).padding(18.dp)) {
                         Row(verticalAlignment = Alignment.CenterVertically) {
-                            Text("飞飞  ·  " + phase.label, Modifier.weight(1f), color = MaterialTheme.colorScheme.primary)
+                            Text("小麦  ·  " + phase.label, Modifier.weight(1f), color = MaterialTheme.colorScheme.primary)
                             TextButton(onClick = close) { Text("关闭") }
                         }
                         Column(Modifier.verticalScroll(rememberScrollState()), verticalArrangement = Arrangement.spacedBy(8.dp)) {

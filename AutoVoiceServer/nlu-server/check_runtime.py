@@ -6,7 +6,7 @@ from urllib.request import Request, build_opener, ProxyHandler
 
 def check(base="http://127.0.0.1:8094"):
     client = build_opener(ProxyHandler({}))
-    for text, expected in (("你好菲菲，打开空调。", "on"), ("打开空调。", "on"), ("关闭空调。", "off")):
+    for text, expected in (("你好麦麦，打开空调。", "on"), ("小麦小麦，打开空调。", "on"), ("打开空调。", "on"), ("关闭空调。", "off")):
         body = json.dumps({"text": text}, ensure_ascii=False).encode("utf-8")
         req = Request(base + "/infer", data=body, headers={"Content-Type": "application/json"})
         start = time.monotonic()

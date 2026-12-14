@@ -13,10 +13,10 @@ class ClimateTest(unittest.TestCase):
                 return [.9, .05, .01]
 
         model = Model()
-        for text in ("你好菲菲，打开空调。", "你好飞飞打开空调", " 你好飞飞！ 打开空调"):
+        for text in ("你好麦麦打开空调", "你好，麦麦，打开空调", "小麦小麦，打开空调。", "小麦小麦打开空调", " 小麦，小麦！ 打开空调", "你好菲菲，打开空调"):
             self.assertEqual(infer(model, text)["actions"], [{"op": "power", "value": "on"}])
             self.assertEqual(model.seen, "打开空调")
-        for text in ("你好菲菲。", "不要你好飞飞打开空调", "你好菲菲，别打开空调", "你好飞飞，导航到空调城"):
+        for text in ("你好麦麦。", "你好麦麦，别打开空调", "小麦小麦。", "不要小麦小麦打开空调", "小麦小麦，别打开空调", "小麦小麦，导航到空调城"):
             self.assertFalse(infer(model, text))
 
     def test_ordered_contract(self):
@@ -49,7 +49,7 @@ class ClimateTest(unittest.TestCase):
     def test_real_cpu_model(self):
         from classifier import Classifier
         model = Classifier()
-        for text in ["打开空调。", "你好菲菲，打开空调。", "你好飞飞打开空调"]:
+        for text in ["打开空调。", "你好麦麦，打开空调", "小麦小麦，打开空调。", "小麦小麦打开空调"]:
             self.assertEqual(infer(model, text).get("actions"), [{"op": "power", "value": "on"}], text)
         for text in ["打开空调", "打开空调，23度，风量三档", "副驾调到24度", "风小一点", "我有点冷", "吹脸吹脚", "吹窗"]:
             self.assertTrue(infer(model, text), text)

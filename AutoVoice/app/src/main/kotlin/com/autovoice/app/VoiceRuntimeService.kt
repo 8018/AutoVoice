@@ -124,7 +124,7 @@ class VoiceRuntimeService : Service() {
             Log.w(TAG, "assistant window unavailable submitted=$submitted")
             model.endAssistantInput()
             message.value = if (submitted) "助手窗口未显示，仍在监听，请重试"
-                else "系统助手连接中断，仍在监听。请在默认助手管理中重新选择飞飞"
+                else "系统助手连接中断，仍在监听。请在默认助手管理中重新选择小麦"
             updateNotice()
         }
     }
@@ -245,8 +245,8 @@ class VoiceRuntimeService : Service() {
         val stop = PendingIntent.getService(this, 0, Intent(this, javaClass).setAction(STOP), PendingIntent.FLAG_IMMUTABLE)
         val open = PendingIntent.getActivity(this, 0, Intent(this, MainActivity::class.java), PendingIntent.FLAG_IMMUTABLE)
         return Notification.Builder(this, CHANNEL).setSmallIcon(android.R.drawable.ic_btn_speak_now)
-            .setContentTitle("飞飞 · 后台唤醒").setOnlyAlertOnce(true)
-            .setContentText(if (paused) "麦克风已暂停，解锁后可恢复监听" else message.value.ifBlank { "正在使用麦克风检测「你好飞飞」" })
+            .setContentTitle("小麦 · 后台唤醒").setOnlyAlertOnce(true)
+            .setContentText(if (paused) "麦克风已暂停，解锁后可恢复监听" else message.value.ifBlank { "正在使用麦克风检测「小麦小麦」或「你好麦麦」" })
             .setOngoing(true).setContentIntent(open)
             .apply {
                 if (paused) {

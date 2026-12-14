@@ -173,7 +173,7 @@ private fun InteractionHeadline(state: UiState) {
     Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
         Text(
             text = if (state.chatMode) "陪你聊会天" else when (state.sessionState) {
-                VoiceUiPhase.IDLE -> "你好，飞飞在这里"
+                VoiceUiPhase.IDLE -> "你好，小麦在这里"
                 VoiceUiPhase.LISTENING -> "我在听，请说"
                 VoiceUiPhase.UNDERSTANDING -> "正在理解你的意思"
                 VoiceUiPhase.EXECUTING -> "正在为你处理"
@@ -186,8 +186,8 @@ private fun InteractionHeadline(state: UiState) {
             text = when {
                 state.chatMode -> "闲聊模式持续聆听；说“退出闲聊”返回普通指令。"
                 state.recording -> "正在接收语音。"
-                state.wakeListening && state.openMicBargeInAvailable -> "说“你好飞飞”唤醒；播报时也可直接说话打断。"
-                state.wakeListening -> "说“你好飞飞”开始。"
+                state.wakeListening && state.openMicBargeInAvailable -> "说“小麦小麦”或“你好麦麦”唤醒，播报时可直接打断。"
+                state.wakeListening -> "说“小麦小麦”或“你好麦麦”开始。"
                 else -> "语音能力正在准备。"
             },
             style = MaterialTheme.typography.bodyMedium,
@@ -240,7 +240,7 @@ private fun NavigationStatus(state: UiState) {
 private fun WakeGuidance(state: UiState) {
     Box(modifier = Modifier.fillMaxWidth().padding(vertical = 8.dp), contentAlignment = Alignment.Center) {
         Text(
-            if (state.chatMode) "持续聆听中" else if (state.wakeListening) "你好飞飞 · 随时可以说" else "等待语音就绪",
+            if (state.chatMode) "持续聆听中" else if (state.wakeListening) "小麦小麦 / 你好麦麦" else "等待语音就绪",
             style = MaterialTheme.typography.labelMedium,
             color = MaterialTheme.colorScheme.primary,
         )
