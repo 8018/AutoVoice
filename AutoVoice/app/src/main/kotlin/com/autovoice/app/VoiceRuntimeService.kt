@@ -5,6 +5,8 @@ import android.app.*
 import android.content.*
 import android.content.pm.PackageManager
 import android.media.AudioManager
+import android.hardware.display.DisplayManager
+import android.view.Display
 import android.os.*
 import android.service.voice.VoiceInteractionService
 import android.util.Log
@@ -12,20 +14,31 @@ import androidx.lifecycle.ViewModelProvider
 import androidx.lifecycle.ViewModelStore
 import kotlinx.coroutines.*
 import kotlinx.coroutines.flow.MutableStateFlow
+import java.util.concurrent.atomic.AtomicBoolean
 
 internal fun Context.isAssistant() = VoiceInteractionService.isActiveService(
     this, ComponentName(this, AssistantService::class.java)
 )
 
-private fun Context.unlocked() =
-    getSystemService(PowerManager::class.java)!!.isInteractive &&
-        !getSystemService(KeyguardManager::class.java)!!.isKeyguardLocked
+private fun Context.screenBlock(): String? = when {
+    !getSystemService(PowerManager::class.java)!!.isInteractive -> "屏幕未唤醒"
+    getSystemService(KeyguardManager::class.java)!!.isKeyguardLocked -> "系统仍处于锁屏状态"
+    else -> null
+}
+
+private fun Context.unlocked() = screenBlock() == null
+
+private fun Context.audioBlock(): String? = getSystemService(AudioManager::class.java)!!.let {
+    when {
+        it.isMicrophoneMute -> "系统麦克风已静音"
+        it.mode == AudioManager.MODE_IN_CALL || it.mode == AudioManager.MODE_IN_COMMUNICATION -> "系统处于通话模式"
+        else -> null
+    }
+}
 
 internal fun Context.canListen() =
     checkSelfPermission(Manifest.permission.RECORD_AUDIO) == PackageManager.PERMISSION_GRANTED && unlocked() &&
-        getSystemService(AudioManager::class.java)!!.let {
-            !it.isMicrophoneMute && it.mode != AudioManager.MODE_IN_CALL && it.mode != AudioManager.MODE_IN_COMMUNICATION
-        }
+        audioBlock() == null
 
 internal class RuntimeBinding(private val connected: (VoiceRuntimeService?) -> Unit) : ServiceConnection {
     private var bound = false
@@ -61,9 +74,39 @@ class VoiceRuntimeService : Service() {
     private var opening: Job? = null
     private var paused = false
     private var pausedAt = 0L
+    private var awaitingWakeSince: Long? = null
+    private var unlockChecks: Job? = null
+    internal val pauseReason = MutableStateFlow<String?>(null)
+    private val journal by lazy { WakeJournal(this) }
+    private val health = WakeHealth()
+    private val displays by lazy { getSystemService(DisplayManager::class.java)!! }
+    private val displayListener = object : DisplayManager.DisplayListener {
+        private var last = Display.STATE_UNKNOWN
+        override fun onDisplayAdded(id: Int) = Unit
+        override fun onDisplayRemoved(id: Int) = Unit
+        override fun onDisplayChanged(id: Int) {
+            if (id != Display.DEFAULT_DISPLAY) return
+            val state = displays.getDisplay(id)?.state ?: return
+            if (last == state) return
+            last = state
+            if (monitoring.value) {
+                journal.record("display=$state")
+                checkMonitoring()
+                unlockChecks?.cancel()
+                // Display ON can precede both interactive state and keyguard dismissal.
+                if (state == Display.STATE_ON && paused) unlockChecks = scope.launch {
+                    repeat(8) {
+                        delay(250)
+                        if (!monitoring.value || !paused) return@launch
+                        checkMonitoring()
+                    }
+                }
+            }
+        }
+    }
     private val screen = object : BroadcastReceiver() {
         override fun onReceive(context: Context, intent: Intent) {
-            if (monitoring.value) Log.i(TAG, "screen event=${intent.action} unlocked=${unlocked()} paused=$paused")
+            if (monitoring.value) journal.record("event=${intent.action} unlocked=${unlocked()} paused=$paused")
             checkMonitoring(screenOff = intent.action == Intent.ACTION_SCREEN_OFF)
         }
     }
@@ -75,7 +118,18 @@ class VoiceRuntimeService : Service() {
         registerReceiver(screen, IntentFilter(Intent.ACTION_SCREEN_OFF).apply {
             addAction(Intent.ACTION_SCREEN_ON)
             addAction(Intent.ACTION_USER_PRESENT)
+            addAction(Intent.ACTION_POWER_CONNECTED)
+            addAction(Intent.ACTION_POWER_DISCONNECTED)
         })
+        displays.registerDisplayListener(displayListener, Handler(Looper.getMainLooper()))
+        scope.launch {
+            AssistantService.readyGeneration.collect {
+                if (monitoring.value) {
+                    journal.record("assistant ready")
+                    checkMonitoring()
+                }
+            }
+        }
         model.onKeyword = {
             if (window != null && monitoring.value) model.dismissVisibleGuide()
             if (monitoring.value && !paused && window == null && canListen()) {
@@ -89,6 +143,12 @@ class VoiceRuntimeService : Service() {
                     if (reading && window != null && !monitoring.value) model.pauseGuideCapture()
                 }
                 if (paused) return@collect
+                if (monitoring.value && it.wakeListening) {
+                    awaitingWakeSince?.let { start ->
+                        journal.record("keyword ready afterMs=${SystemClock.elapsedRealtime() - start}")
+                        awaitingWakeSince = null
+                    }
+                }
                 if (capturing && !unlocked()) {
                     checkMonitoring()
                     return@collect
@@ -103,11 +163,32 @@ class VoiceRuntimeService : Service() {
                 }
             }
         }
-        scope.launch {
+        // Sample on a worker even when the UI is busy. Keep at most one main-thread
+        // reconciliation pending, and always re-read permissions and lock state there.
+        scope.launch(Dispatchers.Default) {
+            val pending = AtomicBoolean()
+            var last = SystemClock.elapsedRealtime()
+            var previous: String? = null
             while (isActive) {
                 delay(1000)
-                // Some ROMs deliver USER_PRESENT before keyguard state settles.
-                checkMonitoring()
+                val now = SystemClock.elapsedRealtime()
+                if (monitoring.value) {
+                    val block = screenBlock() ?: audioBlock()
+                    if (block != previous || now - last > 3000) {
+                        journal.record("probe gapMs=${now - last} block=${block ?: "none"} charging=${getSystemService(BatteryManager::class.java)!!.isCharging}")
+                    }
+                    previous = block
+                }
+                last = now
+                if (pending.compareAndSet(false, true)) scope.launch {
+                    try {
+                        val lag = SystemClock.elapsedRealtime() - now
+                        if (monitoring.value && lag > 1000) journal.record("main delayMs=$lag")
+                        checkMonitoring()
+                    } finally {
+                        pending.set(false)
+                    }
+                }
             }
         }
     }
@@ -169,12 +250,20 @@ class VoiceRuntimeService : Service() {
         }
         val permitted = isAssistant() && notificationsEnabled() &&
             checkSelfPermission(Manifest.permission.RECORD_AUDIO) == PackageManager.PERMISSION_GRANTED
-        when (wakeTransition(paused, permitted, !screenOff && unlocked(), canListen())) {
-            WakeTransition.STOP -> suspendAll()
+        val screenReason = if (screenOff) "屏幕已关闭" else screenBlock()
+        val reason = screenReason ?: audioBlock()
+        when (wakeTransition(paused, permitted, screenReason == null, reason == null, capturing)) {
+            WakeTransition.STOP -> {
+                journal.record("stop permitted=$permitted block=$reason")
+                suspendAll()
+            }
             WakeTransition.PAUSE -> {
                 paused = true
+                health.reset()
+                pauseReason.value = reason
                 pausedAt = SystemClock.elapsedRealtime()
-                Log.i(TAG, "wake paused for screen lock")
+                awaitingWakeSince = null
+                journal.record("wake paused reason=$reason")
                 opening?.cancel()
                 watchdog?.cancel()
                 clearInteraction()
@@ -182,13 +271,43 @@ class VoiceRuntimeService : Service() {
                 updateNotice()
             }
             WakeTransition.RESUME -> {
+                val now = SystemClock.elapsedRealtime()
+                val elapsed = if (paused) now - pausedAt else 0L
                 paused = false
-                Log.i(TAG, "wake resume requested after ${SystemClock.elapsedRealtime() - pausedAt} ms")
+                pauseReason.value = null
+                health.reset()
+                awaitingWakeSince = now
+                journal.record("wake resume requested after $elapsed ms")
                 reconcile()
                 updateNotice()
                 watchStartup()
             }
-            WakeTransition.NONE -> Unit
+            WakeTransition.NONE -> if (paused) {
+                if (pauseReason.value != reason) {
+                    pauseReason.value = reason
+                    journal.record("waiting reason=$reason")
+                    updateNotice()
+                }
+            } else checkWakeHealth()
+        }
+    }
+
+    private fun checkWakeHealth() {
+        val state = model.uiState.value
+        if (window != null || opening?.isActive == true || reading || state.chatMode ||
+            !state.engineReady || state.sessionState != VoiceUiPhase.IDLE) {
+            health.reset()
+            return
+        }
+        when (health.check(SystemClock.elapsedRealtime(), state.wakeListening || state.recording)) {
+            Recovery.WAIT -> Unit
+            Recovery.RETRY -> {
+                journal.record("idle wake missing, retry capture")
+                capturing = false
+                model.onBackground()
+                if (monitoring.value && !paused && isAssistant() && notificationsEnabled()) reconcile()
+            }
+            Recovery.STOP -> stopMonitoring("唤醒未恢复，请检查语音引擎并重新开启")
         }
     }
 
@@ -227,6 +346,8 @@ class VoiceRuntimeService : Service() {
             return START_NOT_STICKY
         }
         paused = false
+        pauseReason.value = null
+        health.reset()
         message.value = ""
         try {
             startForeground(41, notification())
@@ -235,7 +356,8 @@ class VoiceRuntimeService : Service() {
             return START_NOT_STICKY
         }
         monitoring.value = true
-        Log.i(TAG, "wake monitoring started")
+        awaitingWakeSince = SystemClock.elapsedRealtime()
+        journal.record("wake monitoring started")
         reconcile()
         watchStartup()
         return START_NOT_STICKY
@@ -246,7 +368,7 @@ class VoiceRuntimeService : Service() {
         val open = PendingIntent.getActivity(this, 0, Intent(this, MainActivity::class.java), PendingIntent.FLAG_IMMUTABLE)
         return Notification.Builder(this, CHANNEL).setSmallIcon(android.R.drawable.ic_btn_speak_now)
             .setContentTitle("小麦 · 后台唤醒").setOnlyAlertOnce(true)
-            .setContentText(if (paused) "麦克风已暂停，解锁后可恢复监听" else message.value.ifBlank { "正在使用麦克风检测「小麦小麦」或「你好麦麦」" })
+            .setContentText(if (paused) "麦克风已暂停，${pauseReason.value}" else message.value.ifBlank { "正在使用麦克风检测「小麦小麦」或「你好麦麦」" })
             .setOngoing(true).setContentIntent(open)
             .apply {
                 if (paused) {
@@ -276,11 +398,15 @@ class VoiceRuntimeService : Service() {
     }
 
     internal fun stopMonitoring(reason: String = "") {
-        Log.i(TAG, "wake monitoring stopped reason=$reason")
+        journal.record("wake monitoring stopped reason=$reason")
         watchdog?.cancel()
         opening?.cancel()
         monitoring.value = false
+        unlockChecks?.cancel()
+        awaitingWakeSince = null
         paused = false
+        pauseReason.value = null
+        health.reset()
         if (reading && window != null) model.pauseGuideCapture()
         message.value = reason
         reconcile()
@@ -289,6 +415,7 @@ class VoiceRuntimeService : Service() {
     }
 
     override fun onDestroy() {
+        displays.unregisterDisplayListener(displayListener)
         unregisterReceiver(screen)
         scope.cancel()
         model.onKeyword = null

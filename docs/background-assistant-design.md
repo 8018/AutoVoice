@@ -2,6 +2,22 @@
 
 设计提案 · 2026-12-12 · [打开可交互原型](assistant-preview.html)
 
+## 解锁自动恢复与排查
+
+后台唤醒只在用户主动开启的前台服务中恢复。显示屏状态变化、供电变化、助手重新就绪和系统广播都会触发检查。亮屏后短暂加密检查，仍需确认设备可交互且锁屏已消失。每秒一次的工作线程采样可在广播被跳过时触发检查。录音操作在主线程串行执行。整个进程被系统冻结时，应用只能在重新获得调度后响应。
+
+在 USB 供电、充电器供电和电池供电下分别测试。充电器测试可用已配对的无线调试，或复现后再连电脑读取历史。先确认锁屏时录音已停止，再解锁到桌面，期间不打开飞飞或点击通知。记录从锁屏消失到录音恢复的时间，目标不超过 2 秒，并试说「你好飞飞」确认弹窗。最后主动停止监听，再锁屏解锁，确认不会自行启动。
+
+讯飞调试版可用以下命令交叉核对。私有记录循环保留 96 条，按第一列时间戳排序，第二列为开机后的毫秒数。仅记录状态与时间，不采集对话内容。
+
+```sh
+adb shell run-as com.autovoice.app cat shared_prefs/wake_events.xml
+adb shell cmd appops get com.autovoice.app RECORD_AUDIO
+adb logcat -d -v time -s AutoVoiceWake
+```
+
+关注 `probe gapMs`（包含深度睡眠时间）、`main delayMs`、`waiting reason`、`wake resume requested` 和 `keyword ready`。调度间隔长本身不足以证明系统冻结。对照系统解锁时间、录音记录和实际唤醒结果再判断。
+
 ## 首版实现与验证范围
 
 发布标签 `v2026.12.12` 在 main 的 `0f50dd53`，仅包含本次开发前的基线。助手开发分支 `codex/background-assistant` 从 dev 的 `86da96b4` 起步。下文“一手依据”记录的是改造前状态。
