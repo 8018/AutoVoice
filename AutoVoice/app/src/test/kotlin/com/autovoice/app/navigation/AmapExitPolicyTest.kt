@@ -3,6 +3,9 @@ package com.autovoice.app.navigation
 import org.junit.jupiter.api.Assertions.assertFalse
 import org.junit.jupiter.api.Assertions.assertTrue
 import org.junit.jupiter.api.Test
+import org.junit.jupiter.api.Assertions.assertEquals
+import com.autovoice.app.navigation.AmapExitPolicy.Stage
+import com.autovoice.app.navigation.AmapExitPolicy.Step
 
 class AmapExitPolicyTest {
     private val amap = AmapExitPolicy.PACKAGE
@@ -13,6 +16,35 @@ class AmapExitPolicyTest {
         assertFalse(AmapExitPolicy.exit("another.app", AmapExitPolicy.EXIT_ID, "退出导航按钮"))
         assertFalse(AmapExitPolicy.exit(amap, null, "退出"))
         assertFalse(AmapExitPolicy.exit(amap, null, "退出导航设置"))
+    }
+
+    @Test fun waitsForForegroundAndNeverRepeatsExitOrConfirmation() {
+        fun step(stage: Stage, foreground: Boolean = true, exit: Boolean = true,
+                 confirm: Boolean = false, expired: Boolean = false, outside: Boolean = false, misses: Int = 0) =
+            AmapExitPolicy.next(stage, expired, foreground, exit, confirm, outside, misses)
+        assertEquals(Step.WAIT, step(Stage.FIND, foreground = false))
+        assertEquals(Step.WAIT, step(Stage.FIND, exit = false, confirm = true))
+        assertEquals(Step.EXIT, step(Stage.FIND))
+        assertEquals(Step.WAIT, step(Stage.VERIFY))
+        assertEquals(Step.CONFIRM, step(Stage.VERIFY, confirm = true))
+        assertEquals(Step.WAIT, step(Stage.CONFIRMED, confirm = true))
+        assertEquals(Step.WAIT, step(Stage.VERIFY, exit = false))
+        assertEquals(Step.WAIT, step(Stage.VERIFY, exit = false, misses = 4))
+        assertEquals(Step.WAIT, step(Stage.CONFIRMED, exit = false, outside = true, misses = 1))
+        assertEquals(Step.GONE, step(Stage.CONFIRMED, exit = false, outside = true, misses = 2))
+        assertEquals(Step.WAIT, step(Stage.CONFIRMED, foreground = false, exit = false, outside = true, misses = 3))
+        assertEquals(Step.WAIT, step(Stage.CONFIRMED, exit = true, outside = true, misses = 3))
+        assertEquals(Step.FAILED, step(Stage.FIND, expired = true))
+    }
+
+    @Test fun recognizesOnlyThePositiveSideOfTheObservedBar() {
+        val id = "com.autonavi.minimap:id/hc_navi_exit_navi_bar_positive"
+        assertTrue(AmapExitPolicy.positiveBar(amap, id, "退出导航"))
+        assertFalse(AmapExitPolicy.positiveBar(amap, id, "取消"))
+        assertFalse(AmapExitPolicy.positiveBar(amap, "com.autonavi.minimap:id/car_projection_exit_navi_cancel", "退出导航"))
+        assertFalse(AmapExitPolicy.positiveBar("another.app", id, "退出导航"))
+        assertTrue(AmapExitPolicy.closeLabel(amap, "关闭导航", null))
+        assertFalse(AmapExitPolicy.closeLabel(amap, "关闭导航语音", null))
     }
 
     @Test fun confirmsOnlyNavigationExit() {

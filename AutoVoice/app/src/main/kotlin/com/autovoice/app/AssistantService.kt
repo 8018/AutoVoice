@@ -43,6 +43,8 @@ class AssistantService : VoiceInteractionService() {
     }
     companion object {
         private var current: WeakReference<AssistantService>? = null
+        // Main-thread only. Suppressing the UI must not detach the active voice session.
+        internal var suspendOverlay: (() -> (() -> Unit))? = null
         internal fun tryWindow() = invokeWindow(false)
         internal fun invokeWindow(keyword: Boolean = true): Boolean {
             val service = current?.get() ?: return false
@@ -67,6 +69,21 @@ private class AssistantWindow(private val host: Context) : VoiceInteractionSessi
     private var keyword = false
     private var input: Job? = null
     private val close: () -> Unit = { hide() }
+    private var presentation = 0L
+    private val suspendOverlay: () -> (() -> Unit) = {
+        val owner = presentation
+        setUiEnabled(false)
+        val restore: () -> Unit = {
+            if (shown && presentation == owner) setUiEnabled(true)
+        }
+        restore
+    }
+
+    override fun onPrepareShow(args: Bundle?, showFlags: Int) {
+        super.onPrepareShow(args, showFlags)
+        presentation++
+        setUiEnabled(true)
+    }
     private val binding = RuntimeBinding {
         runtime = it
         if (shown && it != null) begin(it)
@@ -147,6 +164,7 @@ private class AssistantWindow(private val host: Context) : VoiceInteractionSessi
         super.onShow(args, showFlags)
         lifecycle.currentState = Lifecycle.State.RESUMED
         shown = true
+        AssistantService.suspendOverlay = suspendOverlay
         problem = null
         keyword = args?.getBoolean(KEYWORD) == true
         if (!host.canListen() || !host.isAssistant()) {
@@ -174,6 +192,7 @@ private class AssistantWindow(private val host: Context) : VoiceInteractionSessi
 
     private fun release() {
         shown = false
+        if (AssistantService.suspendOverlay === suspendOverlay) AssistantService.suspendOverlay = null
         input?.cancel()
         runtime?.model?.dismissVisibleGuide()
         runtime?.detachWindow(close)
