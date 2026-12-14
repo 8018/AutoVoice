@@ -119,6 +119,11 @@ android {
     if (providers.gradleProperty("engineDeviceTestFixtures").orNull == "true") {
         sourceSets.getByName("debug").assets.srcDir("src/engineDeviceTestFixtures/assets")
     }
+    if (amapEnabled) {
+        productFlavors.forEach { flavor ->
+            sourceSets.getByName(flavor.name).manifest.srcFile("src/amap/AndroidManifest.xml")
+        }
+    }
     sourceSets.getByName("main").apply {
         java.srcDir(if (amapEnabled) "src/amap/kotlin" else "src/uriOnly/kotlin")
         if (amapEnabled) {
