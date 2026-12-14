@@ -61,7 +61,7 @@ class ResponseDispatcher(
                 when (result.status) {
                     BusinessResult.Status.APPLIED -> {
                         // Only the device knows the actual post-operation state.
-                        val spoken = if (reply.intent.domain == "climate" && reply.intent.intent == "apply")
+                        val spoken = if (reply.intent.isNavigationStop() || (reply.intent.domain == "climate" && reply.intent.intent == "apply"))
                             result.speakText ?: reply.speakText else reply.speakText
                         if (spoken.isNotBlank()) onReplyText(spoken)
                         if (spoken.isBlank()) Outcome.NO_OUTPUT else {
@@ -84,6 +84,7 @@ class ResponseDispatcher(
         val result = execute(turnId, nlu.intent)
         val applied = result.speakText?.takeIf { result.status == BusinessResult.Status.APPLIED && it.isNotBlank() }
             ?: return Outcome.NO_OUTPUT
+        if (nlu.intent.isNavigationStop()) onReplyText(applied)
         output.speak(turnId, applied)
         return Outcome.OUTPUT_REQUESTED
     }

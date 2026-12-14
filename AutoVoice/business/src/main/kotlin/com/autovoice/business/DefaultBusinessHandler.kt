@@ -26,6 +26,12 @@ class DefaultBusinessHandler(
                     onApplied = onVehicleApplied
                     appliedText != null
                 }
+                OperationId.NAVIGATION_STOP -> {
+                    if (command.intent.slots.isNotEmpty()) false else {
+                        appliedText = navigation?.stopGuidance()
+                        appliedText != null
+                    }
+                }
                 OperationId.NAVIGATION_NAVIGATE, OperationId.NAVIGATION_PLAN_ROUTE,
                 OperationId.NAVIGATION_SELECT, OperationId.NAVIGATION_CHOOSE_DESTINATION,
                 OperationId.NAVIGATION_CANCEL -> navigation?.execute(command.intent, command.turnId) == true

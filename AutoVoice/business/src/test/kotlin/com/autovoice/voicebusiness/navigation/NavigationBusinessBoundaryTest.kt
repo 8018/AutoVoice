@@ -10,6 +10,27 @@ import org.junit.jupiter.api.Test
 /** Domain behavior runs without Android, a gateway, or an App ViewModel. */
 class NavigationBusinessBoundaryTest {
     @Test
+    fun embeddedGuidanceStartsAndStopsOnceWithoutExitingDialogue() {
+        var stops = 0
+        var exits = 0
+        val executor = NavigationExecutor(
+            embeddedStart = { it.destination.name == "机场" },
+            embeddedStop = { stops++; "已发送结束导航请求" },
+            opener = { error("unexpected URI") },
+        )
+        assertTrue(executor.execute(navigate("机场", 30.31, 104.44), "start"))
+        val handler = com.autovoice.business.DefaultBusinessHandler(
+            com.autovoice.business.vehicle.MockVehicleState(), executor, onExitDialogue = { exits++ },
+        )
+        val stop = Intent("1.0", "navigation", "stop_navigation", emptyMap(), 1.0, "rule.nlu")
+        val command = com.autovoice.business.BusinessCommand("stop", stop)
+        assertEquals("已发送结束导航请求", handler.handle(command).speakText)
+        handler.handle(command)
+        assertEquals(1, stops)
+        assertEquals(0, exits)
+    }
+
+    @Test
     fun `single destination is opened and handoff is recorded`() {
         val opened = mutableListOf<String>()
         val executor = NavigationExecutor(opener = { uri -> opened += uri; true })

@@ -127,7 +127,12 @@ class MainActivity : ComponentActivity() {
 
             MaterialTheme {
                 Surface(Modifier.fillMaxSize()) {
-                    VoiceScreen(
+                    if (state.embedded.showMap) {
+                        com.autovoice.app.ui.EmbeddedNavigationMap(state.embedded, viewModel.navigationRuntime)
+                    } else VoiceScreen(
+                        navigationPanel = {
+                            com.autovoice.app.ui.NavigationRuntimePanel(state.embedded, viewModel.navigationRuntime)
+                        },
                         systemAssistant = active,
                         assistant = {
                             if (!micGranted) {
