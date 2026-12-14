@@ -175,7 +175,7 @@ class MainActivity : ComponentActivity() {
                             }) {
                                 Text(if (canExitAmap) "高德导航退出已启用 · 管理" else "开启外部高德导航退出")
                             }
-                            if (!canExitAmap) Text("在无障碍设置中选择「飞飞 · 高德导航退出」。仅在收到结束导航指令时操作高德退出按钮，不保存界面内容。")
+                            if (!canExitAmap) Text("在无障碍设置中选择「小麦 · 高德导航退出」。仅在收到结束导航指令时操作高德退出按钮，不保存界面内容。")
                             TextButton(onClick = { setup = !setup }) { Text("导航定位与离线资源权限") }
                             if (setup) {
                                 TextButton(onClick = {
