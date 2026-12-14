@@ -25,6 +25,43 @@ class NavigationDialogServiceTest {
              {"poiname":"万达广场（西店）","lat":30.2,"lon":120.2,"address":"人民路8号"}]
             """;
 
+    @Test void uniqueVerifiedDestinationStartsWithOriginalCandidateIdentityButPreviewDoesNot() {
+        var reply = NavigationCandidateReplies.fromResolution("""
+                {"destinations":[{"query":"市民中心","candidates":[{"poiname":"市民中心","lat":22.5,"lon":114.0}]}]}
+                """).orElseThrow().bindLlm("turn-A");
+        var service = dialog();
+        var ctx = new SessionContext("session", "zh-CN", Map.of("taskDialogVersion",1));
+        var result = service.prepareModel(ctx,reply);
+        assertEquals("navigate", result.intent().intent());
+        assertEquals("start_new",result.intent().slots().get("navigationOperation").value());
+        assertFalse(result.intent().slots().containsKey("selectionId"));
+        assertEquals("turn-A",result.candidate().turnId());
+        assertEquals(reply.candidate().origin(),result.candidate().origin());
+        assertThrows(IllegalArgumentException.class, () -> result.candidate().reply("other",""));
+        assertFalse(service.hasPending(ctx));
+        var preview = service.complete(ctx, "只查去市民中心的路线", () ->
+                java.util.concurrent.CompletableFuture.completedFuture(reply)).join();
+        assertEquals("choose_destination",preview.intent().intent());
+        assertTrue(preview.intent().slots().containsKey("routePreviewPreference"));
+    }
+
+    @Test void fourthAccessPointCanBeSelectedByRoleOrOrdinal() {
+        var reply = NavigationCandidateReplies.fromResolution("""
+            {"destinations":[{"query":"机场","hubAccess":true,"candidates":[
+              {"poiname":"机场T2航站楼国内到达","lat":40.1,"lon":116.1},
+              {"poiname":"机场T2航站楼国内出发","lat":40.2,"lon":116.1},
+              {"poiname":"机场T3航站楼国内到达","lat":40.3,"lon":116.1},
+              {"poiname":"机场T3航站楼国内出发","lat":40.4,"lon":116.1}]}]}
+            """).orElseThrow().bindLlm("hub");
+        for (String choice : java.util.List.of("第四个","T3送人")) {
+            var service = dialog();
+            var prepared = service.remember(CTX,reply);
+            assertEquals("hub",prepared.candidate().turnId());
+            var selected = service.resolve(CTX, choice).orElseThrow();
+            assertEquals(40.4,selected.intent().slots().get("lat").value());
+        }
+    }
+
     @Test
     void exactSavedPlaceCommandsSkipModelAndKeepCurrentSelectionIntact() {
         var dialog = dialog();

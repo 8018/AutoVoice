@@ -13,7 +13,13 @@ class DialogueControlNluTest {
             var intent = DialogueControlNlu.understand(text).orElseThrow();
             assertEquals("navigation", intent.domain());
             assertEquals("stop_navigation", intent.intent());
-            assertTrue(DialogueControlNlu.reply(text, "turn").isPresent());
+            var reply = DialogueControlNlu.reply(text, "turn").orElseThrow();
+            assertEquals(SemanticCandidate.Origin.cloud_nlu, reply.candidate().origin());
+            assertEquals("turn", reply.candidate().turnId());
+            assertEquals(intent, ((SemanticCandidate.Action)reply.candidate().result()).intent());
+            org.junit.jupiter.api.Assertions.assertThrows(IllegalArgumentException.class, () ->
+                    new SemanticCandidate.Action("action", Intent.of("1.0","navigation","stop_navigation",
+                            java.util.Map.of("target",SlotValue.stringValue("other")),1.0,"test",null)));
         }
         assertTrue(DialogueControlNlu.understand("关闭导航播报").isEmpty());
         assertTrue(DialogueControlNlu.understand("不要停止导航").isEmpty());

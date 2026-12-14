@@ -54,6 +54,7 @@ public final class NavigationCapability implements ToolCapability {
             }
             return maps.apply(name, args);
         }, search == null, policy);
+        if (map != null) facade.setHubAccessPoints(map.hubAccessPoints());
         return new Bound(facade, map);
     }
 

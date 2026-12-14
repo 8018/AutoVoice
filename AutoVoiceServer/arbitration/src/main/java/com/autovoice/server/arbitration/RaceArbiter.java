@@ -275,6 +275,8 @@ public final class RaceArbiter {
 
     private static boolean isPriorityNluCommand(Intent intent) {
         if ("conversation".equals(intent.domain()) && "exit_dialogue".equals(intent.intent())) return true;
+        if ("navigation".equals(intent.domain()) && "stop_navigation".equals(intent.intent()))
+            return intent.slots() != null && intent.slots().isEmpty();
         if (!"climate".equals(intent.domain())) return false;
         return "apply".equals(intent.intent()) || "power_on".equals(intent.intent())
                 || "power_off".equals(intent.intent())

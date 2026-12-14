@@ -110,6 +110,8 @@ final class NavigationToolFacade {
     private final NavigationTrace trace;
     private ChargingInputProvider chargingInputs = ChargingInputProvider.UNAVAILABLE;
     private AttributeInputProvider attributeInputs = AttributeInputProvider.UNAVAILABLE;
+    private HubAccessPoints accessPoints;
+    void setHubAccessPoints(HubAccessPoints value) { accessPoints = value; }
     private int stopIndex = -1; // Only invocation-local forks mutate this index.
 
     NavigationToolFacade(Map<String, FunctionTool> tools, BiFunction<String, String, String> caller) {
@@ -162,6 +164,7 @@ final class NavigationToolFacade {
     String resolve(String argumentsJson, NavigationTrace trace) {
         var invocation = new NavigationToolFacade(tools,caller,nanoTime,sleeper,poiRateGate,trace,
                 coordinateSearchFallbacks, policy);
+        invocation.accessPoints = accessPoints;
         invocation.chargingInputs = chargingInputs;
         invocation.attributeInputs = attributeInputs;
         long started = System.nanoTime();
@@ -280,6 +283,19 @@ final class NavigationToolFacade {
                 } else {
                     matches = resolveOne(search, location, limit, excluded, conditions);
                 }
+                if (!multiStop && !conditions.active() && search.entrance().isBlank()
+                        && search.reference().isBlank() && matches.size() == 1 && accessPoints != null) {
+                    JsonNode root = matches.get(0);
+                    String name = root.path("poiname").asText();
+                    boolean rail = railStationName(name) && !name.matches(".*(?:加油|加气|服务|充电|换电|维修|快递|驿|派出所|救助|检测|汽车|客运|公交|地铁)站$");
+                    if (isRootAirport(name) || rail) {
+                        matches = accessPoints.find(search.city(), root);
+                        item.put("hubAccess", true);
+                        if (matches.isEmpty()) {
+                            out.put("message", "未查到" + name + "的可靠进出点，请说具体的航站楼、广场或停车场。");
+                        }
+                    }
+                }
                 item.set("candidates", matches);
                 trace.stop(stopIndex,matches.isEmpty() ? conditions.active() ? "conditions_unverified" : "no_candidates" : "resolved",matches.size());
                 for (JsonNode match : matches) trace.candidate(stopIndex,"selected",match.path("poiname").asText(""),"selected");
@@ -310,7 +326,10 @@ final class NavigationToolFacade {
                     ? (multiStop ? "不得打开路线。" : "") + out.path("message").asText()
                     : multiStop
                         ? "保留每站候选及原有顺序，生成行程草稿并等待用户确认"
-                        : "向用户展示候选，等待下一轮确认");
+                        : resolved.path(0).path("candidates").size() == 1 && previewPreference == null
+                            && !resolved.at("/0/candidates/0/poiname").asText().matches(".*(?:机场|[东南西北]站|高铁站|铁路站|火车站)$")
+                            && !out.has("availabilityNotice") && !out.path("search").has("constraints")
+                            ? "使用已核实的唯一目的地导航" : "向用户展示候选，等待下一轮确认");
             return JSON.writeValueAsString(out);
         } catch (ToolFailure e) {
             throw e;

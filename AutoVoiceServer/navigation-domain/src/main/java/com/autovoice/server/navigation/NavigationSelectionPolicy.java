@@ -74,6 +74,15 @@ final class NavigationSelectionPolicy {
 
     private static boolean matches(NavigationCandidate candidate, String choice) {
         String name = candidateText(candidate.poiname());
+        if (name.contains("机场")) {
+            String airportChoice = choice.replace("接人", "到达").replace("接机", "到达")
+                    .replace("送人", "出发").replace("送机", "出发");
+            if (airportChoice.matches("t[0-9]+(?:到达|出发)")) {
+                return name.contains(airportChoice.substring(0, airportChoice.length()-2) + "航站楼")
+                        && name.endsWith(airportChoice.substring(airportChoice.length()-2));
+            }
+            if (name.contains(airportChoice)) return true;
+        }
         String address = candidateText(candidate.address());
         return name.contains(choice) || (!address.isBlank() && address.contains(choice));
     }
