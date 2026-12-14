@@ -266,9 +266,8 @@ internal class NavigationRuntime(
 
     fun stopFromVoice(): String {
         val state = latest
-        if (!state.embeddedEnabled) return "没有应用内导航，外部行程请在高德地图中结束"
         val target = state.snapshot
-        if (target.active == null && target.plan == null) return "当前没有正在进行的导航"
+        if (target.active == null && target.plan == null) return AmapExitService.requestStop()
         if (target.stopping != null) return "已发送结束导航请求"
         fun stopCurrent(): String {
             val current = session.snapshot

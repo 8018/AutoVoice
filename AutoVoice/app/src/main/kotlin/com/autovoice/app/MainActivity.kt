@@ -110,6 +110,7 @@ class MainActivity : ComponentActivity() {
             val viewModel = service.model
             val enabled by service.monitoring.collectAsState()
             val message by service.message.collectAsState()
+            val canExitAmap by com.autovoice.app.navigation.AmapExitService.enabled.collectAsState()
             val state by viewModel.uiState.collectAsState()
 
             val permissionLauncher = rememberLauncherForActivityResult(
@@ -162,6 +163,13 @@ class MainActivity : ComponentActivity() {
                                     else if (!viewModel.startAssistantInput()) hint("请检查麦克风和语音引擎")
                                 }) { Text(if (state.recording) "说完了" else "应用内试说") }
                             }
+                            TextButton(onClick = {
+                                runCatching { startActivity(Intent(Settings.ACTION_ACCESSIBILITY_SETTINGS)) }
+                                    .onFailure { hint("请打开系统无障碍设置") }
+                            }) {
+                                Text(if (canExitAmap) "高德导航退出已启用 · 管理" else "开启外部高德导航退出")
+                            }
+                            if (!canExitAmap) Text("在无障碍设置中选择「飞飞 · 高德导航退出」。仅在收到结束导航指令时操作高德退出按钮，不保存界面内容。")
                             TextButton(onClick = { setup = !setup }) { Text("导航定位与离线资源权限") }
                             if (setup) {
                                 TextButton(onClick = {
