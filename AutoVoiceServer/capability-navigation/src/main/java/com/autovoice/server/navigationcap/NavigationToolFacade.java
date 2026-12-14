@@ -284,16 +284,15 @@ final class NavigationToolFacade {
                     matches = resolveOne(search, location, limit, excluded, conditions);
                 }
                 if (!multiStop && !conditions.active() && search.entrance().isBlank()
-                        && search.reference().isBlank() && matches.size() == 1 && accessPoints != null) {
-                    JsonNode root = matches.get(0);
-                    String name = root.path("poiname").asText();
-                    boolean rail = railStationName(name) && !name.matches(".*(?:加油|加气|服务|充电|换电|维修|快递|驿|派出所|救助|检测|汽车|客运|公交|地铁)站$");
-                    if (isRootAirport(name) || rail) {
-                        matches = accessPoints.find(search.city(), root);
-                        item.put("hubAccess", true);
-                        if (matches.isEmpty()) {
-                            out.put("message", "未查到" + name + "的可靠进出点，请说具体的航站楼、广场或停车场。");
-                        }
+                        && search.reference().isBlank() && !matches.isEmpty() && accessPoints != null
+                        && java.util.stream.StreamSupport.stream(matches.spliterator(),false)
+                                .allMatch(point -> transportHub(point.path("poiname").asText()))) {
+                    int hubs = matches.size();
+                    matches = accessPoints.expand(search.city(), matches);
+                    item.put("hubAccess", true);
+                    if (matches.isEmpty() || hubs > 1 && matches.size() == 1) {
+                        matches.removeAll();
+                        out.put("message", "未查到足够的可靠进出点，请说具体的站名、航站楼、广场或停车场。");
                     }
                 }
                 item.set("candidates", matches);
@@ -709,6 +708,11 @@ final class NavigationToolFacade {
             }
         }
         return toJson(nearbyRailCandidates(direct, origin), limit, excluded, Constraints.NONE);
+    }
+
+    private static boolean transportHub(String name) {
+        return isRootAirport(name) || railStationName(name)
+                && !name.matches(".*(?:加油|加气|服务|充电|换电|维修|快递|驿|派出所|救助|检测|汽车|客运|公交|地铁)站$");
     }
 
     private static boolean railStationName(String name) {

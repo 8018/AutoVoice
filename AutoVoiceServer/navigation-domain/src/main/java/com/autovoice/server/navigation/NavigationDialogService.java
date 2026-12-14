@@ -274,7 +274,7 @@ public final class NavigationDialogService implements NavigationDialog {
             case NEXT_BATCH -> Optional.of(Reply.ofText("没有更多候选，请说更具体的地点名称"));
             case REFINE -> Optional.of(Reply.ofText("请提供更具体的地点名称"));
             case AMBIGUOUS -> Optional.of(
-                    Reply.ofText("有多个相似地点，请说第几个或更完整的地址"));
+                    Reply.ofText(decision.qualifier() == null ? "有多个相似地点，请说第几个或更完整的地址" : decision.qualifier()));
             case FRESH_SEARCH -> {
                 // Modern task-dialog clients close the exact old context only after the new reply
                 // is adopted. Legacy clients retain their historical consume-on-proposal policy.

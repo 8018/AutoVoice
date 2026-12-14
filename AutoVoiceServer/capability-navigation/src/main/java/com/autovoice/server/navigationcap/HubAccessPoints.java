@@ -15,12 +15,29 @@ final class HubAccessPoints {
 
     HubAccessPoints(AmapRoutePreview.WebQuery maps) { this.maps = maps; }
 
-    ArrayNode find(String city, JsonNode root) {
+    ArrayNode expand(String city, ArrayNode roots) {
+        long deadline = System.nanoTime() + 2_500_000_000L;
+        List<ArrayNode> groups = new ArrayList<>();
+        for (JsonNode root : roots) groups.add(find(city, root, deadline));
+        ArrayNode result = JsonNodeFactory.instance.arrayNode();
+        // Share the visible slots across stations before filling the remaining places.
+        int[] counts = new int[groups.size()];
+        int total = 0;
+        for (int index = 0; index < 9; index++) {
+            for (int i = 0; i < groups.size() && total < 9; i++) {
+                if (groups.get(i).size() > index) { counts[i]++; total++; }
+            }
+        }
+        for (int i = 0; i < groups.size(); i++)
+            for (int j = 0; j < counts[i]; j++) result.add(groups.get(i).get(j));
+        return result;
+    }
+
+    private ArrayNode find(String city, JsonNode root, long deadline) {
         String hub = root.path("poiname").asText();
         boolean airport = hub.endsWith("机场");
         Map<String,JsonNode> points = new LinkedHashMap<>();
         Set<String> closed = new HashSet<>();
-        long deadline = System.nanoTime() + 2_500_000_000L;
         for (String suffix : airport ? List.of("", "到达", "出发") : List.of("")) {
             long remaining = (deadline - System.nanoTime()) / 1_000_000;
             if (remaining < 100 || Thread.currentThread().isInterrupted()) break;

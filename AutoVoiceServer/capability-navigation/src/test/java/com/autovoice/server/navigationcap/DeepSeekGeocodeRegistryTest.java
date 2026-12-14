@@ -49,12 +49,31 @@ class DeepSeekGeocodeRegistryTest {
               {"name":"首都机场T3航站楼(国内出发)","location":"116.611,40.08"},
               {"name":"其他机场T2航站楼","location":"116.62,40.08"}]}
             """));
-        var points = access.find("北京",hub);
+        var roots = JSON.createArrayNode().add(hub);
+        var points = access.expand("北京",roots);
         assertEquals(4,points.size());
         assertTrue(points.toString().contains("T2航站楼国内到达"));
         assertTrue(points.toString().contains("T3航站楼国内出发"));
-        assertTrue(new HubAccessPoints((path,args) -> {throw new java.io.IOException();}).find("北京",hub).isEmpty());
+        assertTrue(new HubAccessPoints((path,args) -> {throw new java.io.IOException();}).expand("北京",roots).isEmpty());
     }
+    @Test void multipleStationsIncludeAccessPointsForEachStation() throws Exception {
+        var roots = JSON.createArrayNode();
+        for (String name : java.util.List.of("福田站","深圳站","深圳北站")) {
+            roots.addObject().put("poiname",name).put("lat",22.5).put("lon",114.1);
+        }
+        var access = new HubAccessPoints((path,args) -> {
+            var data = JSON.createObjectNode().put("status","1");
+            var points = data.putArray("pois");
+            for (String suffix : java.util.List.of("东广场","西广场","地下停车场","P1停车场")) {
+                points.addObject().put("name",args.get("keywords")+suffix).put("location","114.101,22.51");
+            }
+            return data;
+        });
+        var points = access.expand("深圳",roots);
+        assertEquals(9,points.size());
+        for (var root : roots) assertTrue(points.toString().contains(root.path("poiname").asText()+"地下停车场"));
+    }
+
     @Test void restFailureDoesNotFallBackToIdentityStrippingMcp() {
         var planner = new AmapRoutePreview(Clock.systemUTC(), (path,args) -> {throw new java.io.IOException("private detail");});
         var error = assertThrows(ToolFailure.class, () -> planner.geocode("{\"address\":\"北京西站\"}"));

@@ -53,10 +53,11 @@ class NavigationDialogServiceTest {
               {"poiname":"机场T3航站楼国内到达","lat":40.3,"lon":116.1},
               {"poiname":"机场T3航站楼国内出发","lat":40.4,"lon":116.1}]}]}
             """).orElseThrow().bindLlm("hub");
-        for (String choice : java.util.List.of("第四个","T3送人")) {
+        for (String choice : java.util.List.of("第四个","T3送人","T3国内出发","三号航站楼国内送人")) {
             var service = dialog();
             var prepared = service.remember(CTX,reply);
             assertEquals("hub",prepared.candidate().turnId());
+            assertTrue(service.resolve(CTX, "T5国内送人").orElseThrow().text().contains("当前机场"));
             var selected = service.resolve(CTX, choice).orElseThrow();
             assertEquals(40.4,selected.intent().slots().get("lat").value());
         }
