@@ -14,6 +14,8 @@ class AppDialogueManager(
     private val onNavigation: (NavigationSnapshot) -> Unit,
     launchNavigation: (String) -> Boolean,
     private val onReplyText: (String) -> Unit = {},
+    embeddedStart: (NavigationTrip) -> Boolean = { false },
+    embeddedStop: () -> String = { "没有应用内导航" },
     private val applyChatMode: (Boolean) -> Boolean = { true },
 ) {
     private var sendContext: (NavigationTaskContextRef) -> Unit = {}
@@ -43,7 +45,8 @@ class AppDialogueManager(
             publishedContext = null
         }
     }
-    val navigationExecutor = NavigationExecutor(session = navigationSession, opener = launchNavigation)
+    val navigationExecutor = NavigationExecutor(session = navigationSession, opener = launchNavigation,
+        embeddedStart = embeddedStart, embeddedStop = embeddedStop)
 
     fun bindNavigationContextSender(sender: (NavigationTaskContextRef) -> Unit) {
         sendContext = sender

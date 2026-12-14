@@ -23,10 +23,14 @@ import java.net.URLEncoder
 class NavigationExecutor(
     private val onCandidates: (List<NavigationCandidate>) -> Unit = {},
     val session: NavigationSession = NavigationSession(),
+    private val embeddedStart: (NavigationTrip) -> Boolean = { false },
+    private val embeddedStop: () -> String = { "没有应用内导航" },
     private val opener: (String) -> Boolean,
 ) {
     @Volatile var recordStage: (String, String) -> Unit = { _, _ -> }
     private val dialoguePolicy = NavigationDialoguePolicy()
+
+    @Synchronized fun stopGuidance(): String = embeddedStop()
 
     fun abortPendingTask() = session.abortSelection()
 
@@ -108,7 +112,7 @@ class NavigationExecutor(
         clearCandidatesBeforeOpen()
         val origin = if (selectionId != null) pending.originTurnId ?: turnId else turnId
         recordStage(origin, "map_launch_request")
-        val opened = runCatching { opener(uri) }.getOrDefault(false)
+        val opened = runCatching { embeddedStart(trip) || opener(uri) }.getOrDefault(false)
         recordStage(origin, if (opened) "map_launch_accepted" else "map_launch_failed")
         session.finishHandoff(handoffGeneration, opened)
         return opened

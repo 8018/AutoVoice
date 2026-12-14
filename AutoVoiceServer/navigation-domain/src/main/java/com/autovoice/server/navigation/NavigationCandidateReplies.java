@@ -92,12 +92,13 @@ public final class NavigationCandidateReplies {
             var displayed = JSON.createArrayNode();
             List<String> descriptions = new ArrayList<>();
             for (JsonNode candidate : candidates) {
-                if (displayed.size() == 3) break;
+                if (displayed.size() == (destination.path("hubAccess").asBoolean() ? 9 : 3)) break;
                 displayed.add(candidate);
                 String name = candidate.path("poiname").asText();
                 String address = candidate.path("address").asText();
                 String match = candidate.path("matchSummary").asText("");
-                descriptions.add("第" + displayed.size() + "个，" + name
+                String purpose = name.endsWith("到达") ? "（接人）" : name.endsWith("出发") ? "（送人）" : "";
+                descriptions.add("第" + displayed.size() + "个，" + name + purpose
                         + (address.isBlank() ? "" : "，" + address)
                         + (match.isBlank() ? "" : "，" + match));
             }
@@ -163,6 +164,24 @@ public final class NavigationCandidateReplies {
         Intent intent = Intent.of("1.0", DOMAIN, "draft_trip", slots, 1.0,
                 "navigation.resolve.multi_stop", null);
         return Optional.of(Reply.ofAction(intent, notice + "请查看行程草稿"));
+    }
+
+    static boolean direct(Intent intent, int size) {
+        if (size != 1 || !"navigation.resolve".equals(intent.source()) || intent.slots().containsKey(SLOT_PREVIEW_PREFERENCE))
+            return false;
+        try {
+            JsonNode raw = JSON.readTree(intent.rawSemantic());
+            if (raw == null || raw.path("destinations").size() != 1 || readonlyEvidence(raw)) return false;
+            var destination = raw.path("destinations").get(0);
+            var points = destination.path("candidates");
+            if (!points.isArray() || points.size() != 1 || readonlyEvidence(destination)
+                    || readonlyEvidence(points.get(0))) return false;
+            String name = points.get(0).path("poiname").asText("");
+            if (name.endsWith("机场") || name.matches(".*(?:[东南西北]|高铁|铁路|火车)站$")) return false;
+            return points.equals(JSON.readTree((String) intent.slots().get(SLOT_CANDIDATES).value()))
+                    && !raw.has("availabilityNotice") && !raw.path("search").has("constraints")
+                    && !raw.path("blocked").asBoolean();
+        } catch (Exception invalid) { return false; }
     }
 
     private static boolean readonlyEvidence(JsonNode node) {

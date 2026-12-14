@@ -79,6 +79,13 @@ public final class NavigationBusinessPolicy implements BusinessDomainPolicy {
                     var target=new DialogueProposal.Destination(node.get("poiname").textValue(),node.get("lat").doubleValue(),node.get("lon").doubleValue(),DialogueProposal.CoordinateSystem.valueOf(system));
                     candidates.add(new DialogueProposal.Candidate(UUID.randomUUID().toString(),target.label(),new DialogueProposal.Command(UUID.randomUUID().toString(),"NAVIGATE",target)));
                 }
+                if (NavigationCandidateReplies.direct(intent, candidates.size())) {
+                    var only = candidates.getFirst();
+                    output.complete(Optional.of(new Decision(Map.of("destination",destination),
+                            new DialogueProposal.Execute("正在为你导航到" + only.label(), only.command(),
+                                    DialogueProposal.Completion.LOCAL_EXECUTE))));
+                    return;
+                }
                 String prompt="请选择目的地：";for(int i=0;i<candidates.size();i++)prompt+="第"+(i+1)+"个，"+candidates.get(i).label()+"；";
                 output.complete(Optional.of(new Decision(Map.of("destination",destination),new DialogueProposal.Select(prompt,UUID.randomUUID().toString(),candidates,DialogueProposal.Completion.LOCAL_EXECUTE))));
             } catch(RuntimeException|java.io.IOException invalid) {output.complete(Optional.of(error(destination,"INVALID_RESULTS","地点结果无效，请重新搜索")));}

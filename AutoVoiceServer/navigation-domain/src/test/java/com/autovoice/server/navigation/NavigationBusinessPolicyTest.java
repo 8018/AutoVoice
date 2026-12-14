@@ -10,6 +10,14 @@ import static org.junit.jupiter.api.Assertions.*;
 class NavigationBusinessPolicyTest {
     final SessionContext context=new SessionContext("s","zh-CN",Map.of());
     BusinessDomainPolicy.Input input(String text,Map<String,String> slots,DialogueProposal.Directive previous){return new BusinessDomainPolicy.Input(context,text,slots,previous);}
+    @Test void oneVerifiedOrdinaryPlaceExecutesWithoutSelection() {
+        var policy = new NavigationBusinessPolicy(json -> CompletableFuture.completedFuture(
+                NavigationCandidateReplies.fromResolution("""
+                    {"destinations":[{"query":"市民中心","candidates":[{"poiname":"市民中心","lat":22.5,"lon":114}]}]}
+                    """).orElseThrow()));
+        var decision = policy.prepare(input("导航到市民中心",Map.of(),null),(c,t)->fail()).join().orElseThrow();
+        assertInstanceOf(DialogueProposal.Execute.class,decision.directive());
+    }
     @Test void missingDestinationAsksThenVerifiedSearchProducesCandidatesWithoutExecute() {
         var calls=new AtomicInteger();var policy=new NavigationBusinessPolicy(json->{calls.incrementAndGet();return CompletableFuture.completedFuture(candidates());});
         assertTrue(policy.accepts("帮我导航"));

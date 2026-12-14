@@ -49,6 +49,8 @@ final class AmapRoutePreview {
         this.query = query;
     }
 
+    HubAccessPoints hubAccessPoints() { return new HubAccessPoints(query); }
+
     String geocode(String argumentsJson) {
         try {
             if (argumentsJson == null || argumentsJson.length() > 4096) throw new IOException();

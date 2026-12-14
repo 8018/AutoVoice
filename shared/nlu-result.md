@@ -6,7 +6,7 @@
 
 | 接入点 | 内部表示及兼容投影 |
 | --- | --- |
-| OnDeviceRaceArbiter.submitLocal | DeviceCandidate 覆盖车窗、会话和未命中。错误按旧 unknown 策略等待云端，其他本地引擎仍走旧路径 |
+| OnDeviceRaceArbiter.submitLocal | DeviceCandidate 覆盖车窗、停止导航、会话和未命中。错误按旧 unknown 策略等待云端，其他本地引擎仍走旧路径 |
 | SegmentPipeline、GatewayTextEndpoint | NluService.candidate 绑定请求轮次，validated 只把合法动作投影为 NluHit，空结果和失败均让位给在线回答 |
 | Classic、Hybrid 会话控制 | DialogueControlNlu.reply 在短路 LLM 时保留 cloud_nlu 来源 |
 | DeepSeek、Qwen Omni | 有轮次的终局回复附带 SemanticCandidate，纯音频无语义时和独立业务对话仍用原通道。无轮次的旧接口不构造候选 |
@@ -68,9 +68,10 @@ partial、pending、流式片段、非终局工具调用、音频和执行回执
 | --- | --- | --- |
 | conversation.exit_dialogue | 三路 | 空槽。LLM 必须是已注册的终局工具 |
 | window.power_on / power_off | 三路 | 空槽，LLM 只允许 domain 和 action 两个参数。云端传统 NLU 的车窗命中仍不享有空调命令优先权 |
+| navigation.stop_navigation | device_command、cloud_nlu | 空槽。退出导航、停止导航、关闭导航、结束导航整句匹配。保留语音对话，执行结果由设备报告 |
 | climate.apply | 云 NLU | actions 唯一字符串槽，解码后按 [动作表](contracts/climate-actions.schema.json) 整批验证 |
 
-该表限定参考测试范围。其他已上线动作保留原通道，逐项验证后接入。例如导航 choose_destination 只能展示候选，navigate 仍需原有任务与选择校验。坐标合法不足以证明用户选中了地点。
+该表限定参考测试范围。其他已上线动作保留原通道，逐项验证后接入。例如导航 choose_destination 只能展示候选，navigate 仍需原有任务与选择校验。服务端核验普通单目的地唯一结果后可直接生成 navigate，现代客户端沿用 start_new 校验。机场和铁路站先核实子地点，多个进出点仍走 choose_destination。路线预览、多站草稿和只读条件不自动启动。
 
 ### 主驾调温的无损条件
 

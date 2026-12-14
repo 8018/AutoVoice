@@ -43,6 +43,7 @@ class IflytekOfflineCommandAsrStageTest {
         assertTrue(words.contains("打开车窗"))
         assertTrue(words.contains("关闭车窗"))
         assertTrue(words.containsAll(RuleNluProvider.EXIT_COMMANDS))
+        assertTrue(words.containsAll(listOf("退出导航", "停止导航", "关闭导航", "结束导航")))
         // 温度枚举范围包含 16..30 度
         assertTrue(words.contains("空调调到24度"))
     }

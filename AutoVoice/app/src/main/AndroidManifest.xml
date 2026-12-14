@@ -43,6 +43,14 @@
         android:theme="@android:style/Theme.Material.Light.NoActionBar">
         <service android:name=".VoiceRuntimeService" android:exported="false"
             android:foregroundServiceType="microphone" />
+        <service android:name=".navigation.AmapExitService"
+            android:exported="true" android:permission="android.permission.BIND_ACCESSIBILITY_SERVICE"
+            android:label="@string/amap_exit_label">
+            <intent-filter>
+                <action android:name="android.accessibilityservice.AccessibilityService" />
+            </intent-filter>
+            <meta-data android:name="android.accessibilityservice" android:resource="@xml/amap_exit" />
+        </service>
         <service android:name=".AssistantService" android:exported="true"
             android:permission="android.permission.BIND_VOICE_INTERACTION">
             <intent-filter><action android:name="android.service.voice.VoiceInteractionService" /></intent-filter>
@@ -61,5 +69,7 @@
                 <category android:name="android.intent.category.LAUNCHER" />
             </intent-filter>
         </activity>
+        <service android:name="com.amap.api.location.APSService"
+            android:enabled="${amapLocationServiceEnabled}" android:exported="false" />
     </application>
 </manifest>

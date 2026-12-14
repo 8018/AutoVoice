@@ -44,7 +44,7 @@ public final class NavigationDialogService implements NavigationDialog {
             + "|(?:几点|什么时候|何时)(?:到达|能到|到目的地|到终点)");
     private static final Pattern PREVIEW_QUERY = Pattern.compile(
             "(?:去|前往|开到|到).{1,48}(?:多久|多远|多少(?:时间|分钟|公里|米))"
-            + "|(?:预览|比较|对比|看看|看下|算一下|算下|查一下|查下|规划).{0,40}(?:路线|路程|耗时)"
+            + "|(?:预览|比较|对比|看看|看下|算一下|算下|查一下|查下|只查|只看|只算|规划).{0,40}(?:路线|路程|耗时)"
             + "|(?:路线|路程).{0,8}(?:预览|比较|对比|怎么走)"
             + "|(?:只|先)(?:算|查|看).{0,45}(?:不|别|不用|先别|不要)(?:开始)?导航");
 
@@ -118,6 +118,17 @@ public final class NavigationDialogService implements NavigationDialog {
         try {
             List<NavigationCandidate> parsed = parseCandidates(json, true);
             if (parsed.isEmpty()) return Reply.ofText("地点结果无效，请重新搜索");
+            if (NavigationCandidateReplies.direct(intent, parsed.size())) {
+                var point = parsed.getFirst();
+                var target = new LinkedHashMap<String,SlotValue>();
+                target.put("poiname", SlotValue.stringValue(point.poiname()));
+                target.put("lat", SlotValue.number(point.lat()));
+                target.put("lon", SlotValue.number(point.lon()));
+                if (isTaskDialog(context)) bindTask(context, target, "start_new");
+                var action = Intent.of("1.0", DOMAIN, NAVIGATE_INTENT, target, 1.0,
+                        "navigation.dialog", point.rawJson());
+                return projected(reply, action, "正在为你导航到" + point.poiname());
+            }
             String selectionId = UUID.randomUUID().toString();
             String enrichedJson = candidatesJson(parsed);
             String searchState = searchState(intent);
@@ -132,10 +143,18 @@ public final class NavigationDialogService implements NavigationDialog {
             Intent enrichedIntent = Intent.of("1.0", DOMAIN, CHOOSE_INTENT, slots, 1.0,
                     "navigation.dialog", searchState);
             // D05a:仅丰富,不写共享状态——落库由输出准入层的 commit 完成
-            return Reply.ofAction(enrichedIntent, reply.speakText());
+            return projected(reply, enrichedIntent, reply.speakText());
         } catch (Exception ignored) {
             return Reply.ofText("地点结果无效，请重新搜索");
         }
+    }
+
+    private static Reply projected(Reply original, Intent intent, String speech) {
+        var bound = original.candidate();
+        if (bound == null) return Reply.ofAction(intent, speech);
+        var result = new com.autovoice.server.contracts.SemanticCandidate.Action("action", intent);
+        return new com.autovoice.server.contracts.SemanticCandidate(bound.version(), bound.turnId(),
+                bound.origin(), result).reply(bound.turnId(), speech);
     }
 
     @Override
@@ -148,7 +167,7 @@ public final class NavigationDialogService implements NavigationDialog {
             slots.remove("selectionId");
             slots.remove("candidateId");
             bindTask(context, slots, "start_new");
-            return Reply.ofAction(Intent.of("1.0", DOMAIN, NAVIGATE_INTENT, slots,
+            return projected(reply, Intent.of("1.0", DOMAIN, NAVIGATE_INTENT, slots,
                     intent.confidence(), intent.source(), intent.rawSemantic()), reply.speakText());
         }
         return prepare(context, reply);
@@ -255,7 +274,7 @@ public final class NavigationDialogService implements NavigationDialog {
             case NEXT_BATCH -> Optional.of(Reply.ofText("没有更多候选，请说更具体的地点名称"));
             case REFINE -> Optional.of(Reply.ofText("请提供更具体的地点名称"));
             case AMBIGUOUS -> Optional.of(
-                    Reply.ofText("有多个相似地点，请说第几个或更完整的地址"));
+                    Reply.ofText(decision.qualifier() == null ? "有多个相似地点，请说第几个或更完整的地址" : decision.qualifier()));
             case FRESH_SEARCH -> {
                 // Modern task-dialog clients close the exact old context only after the new reply
                 // is adopted. Legacy clients retain their historical consume-on-proposal policy.
@@ -279,7 +298,8 @@ public final class NavigationDialogService implements NavigationDialog {
         }
         Preference requestedPreference = routeQueryPreference(normalized);
         if (requestedPreference != null) {
-            return preservePreview(NavigationDialog.super.complete(context, transcript, modelCall),
+            return preservePreview(NavigationDialog.super.complete(context, transcript,
+                    () -> preservePreview(modelCall.get(), requestedPreference)),
                     requestedPreference);
         }
         String sessionId = logicalSessionId(context);
@@ -330,7 +350,7 @@ public final class NavigationDialogService implements NavigationDialog {
         }
         Map<String, SlotValue> slots = new LinkedHashMap<>(intent.slots());
         slots.put(PREVIEW_PREFERENCE, SlotValue.stringValue(preference.name()));
-        return Reply.ofAction(Intent.of(intent.schemaVersion(), intent.domain(), intent.intent(),
+        return projected(reply, Intent.of(intent.schemaVersion(), intent.domain(), intent.intent(),
                 slots, intent.confidence(), intent.source(), intent.rawSemantic()), reply.speakText());
     }
 
@@ -584,7 +604,7 @@ public final class NavigationDialogService implements NavigationDialog {
             result.add(new NavigationCandidate(candidateId, name,
                     item.path("address").asText(""), lat.asDouble(), lon.asDouble(),
                     stored.toString()));
-            if (result.size() == 3) break;
+            if (result.size() == 9) break;
         }
         return List.copyOf(result);
     }

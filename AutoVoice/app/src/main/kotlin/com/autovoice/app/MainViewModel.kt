@@ -93,6 +93,7 @@ enum class FollowUpPhase { NONE, LISTENING, ENDED }
 
 data class UiState(
     val locationHint: String? = null,
+    val embedded: com.autovoice.app.navigation.NavigationRuntimeUi = com.autovoice.app.navigation.NavigationRuntimeUi(sdkConfigured = BuildConfig.AMAP_ANDROID_KEY.isNotBlank()),
     val navigation: NavigationSnapshot = NavigationSnapshot(),
     val sessionState: VoiceUiPhase = VoiceUiPhase.IDLE,
     val followUp: FollowUpPhase = FollowUpPhase.NONE,
@@ -178,7 +179,18 @@ class MainViewModel internal constructor(
     private val vehicleContext = PhoneVehicleContextProvider(getApplication()) { hint ->
         _uiState.update { it.copy(locationHint = hint) }
     }
+    internal val navigationRuntime = com.autovoice.app.navigation.NavigationRuntime(
+        getApplication(), BuildConfig.AMAP_ANDROID_KEY,
+        position = { vehicleContext.snapshot().position?.let {
+            com.autovoice.voicebusiness.navigation.NavigationTarget("当前位置", it.latitude, it.longitude)
+        } },
+        refreshPosition = { vehicleContext.refresh() },
+        publish = { state -> _uiState.update { it.copy(embedded = state) } },
+        captureOperationRecorder = { null },
+    )
     private val dialogueManager = AppDialogueManager(
+        embeddedStart = navigationRuntime::handleTrip,
+        embeddedStop = navigationRuntime::stopFromVoice,
         interactionIdProvider = { turnId ->
             session?.snapshot?.value?.takeIf { it.turnId == turnId }?.interactionId
         },
@@ -560,6 +572,7 @@ class MainViewModel internal constructor(
     }
 
     override fun onCleared() {
+        navigationRuntime.close()
         cleared = true
         ++generation
         foreground = false

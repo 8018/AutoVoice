@@ -137,7 +137,7 @@ class OnDeviceRaceArbiter(
         if (turnId.isBlank()) return
         // Only the command grammar has migrated. Other local engines retain their waiting policy.
         val intent = nlu.intent
-        val normalized = if (intent.isUnknown() || intent.domain == "window" || intent.domain == "conversation") {
+        val normalized = if (intent.isUnknown() || intent.isNavigationStop() || intent.domain == "window" || intent.domain == "conversation") {
             when (val result = DeviceCandidate.from(turnId, intent).result) {
                 is DeviceCandidate.Action -> nlu.copy(intent = result.intent)
                 is DeviceCandidate.Error -> nlu.copy(intent = Intent.unknown(intent.domain))
@@ -200,7 +200,10 @@ class OnDeviceRaceArbiter(
         val now = monotonicMs()
         val state = stateFor(message.turnId, now)
         val immediateReason = state.immediateLocalReason
-        val immediateLocal = message.nlu.intent.isImmediateLocalCommand()
+        // A closed vocabulary recognizer can truncate “退出导航” to “退出”.
+        // Give the full cloud transcript the normal preference window in that case.
+        val ambiguousExit = message.nlu.intent.isDialogueExit() && message.nlu.recognizedText?.trim() == "退出"
+        val immediateLocal = message.nlu.intent.isImmediateLocalCommand() && !ambiguousExit
         when {
             message.admission == LocalAdmission.IMMEDIATE || immediateReason != null -> dispatch(
                 ReadyCandidate.LocalCandidate(

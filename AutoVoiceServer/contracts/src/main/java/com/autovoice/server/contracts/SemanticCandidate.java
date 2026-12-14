@@ -19,7 +19,8 @@ public record SemanticCandidate(String version, String turnId, Origin origin, Re
                     || intent.slots() == null || intent.slots().entrySet().stream()
                     .anyMatch(e -> e.getKey() == null || e.getValue() == null))
                 throw new IllegalArgumentException("invalid intent");
-            if (("window".equals(intent.domain()) || "conversation".equals(intent.domain()))
+            if (("window".equals(intent.domain()) || "conversation".equals(intent.domain())
+                    || ("navigation".equals(intent.domain()) && "stop_navigation".equals(intent.intent())))
                     && !intent.slots().isEmpty()) throw new IllegalArgumentException("unexpected slots");
             intent = Intent.of(intent.schemaVersion(), intent.domain(), intent.intent(), Map.copyOf(intent.slots()),
                     intent.confidence(), intent.source(), intent.rawSemantic());
@@ -44,6 +45,9 @@ public record SemanticCandidate(String version, String turnId, Origin origin, Re
             throw new IllegalArgumentException("missing turn or unsupported semantic version");
         Objects.requireNonNull(origin);
         Objects.requireNonNull(result);
+        if (result instanceof Action a && "navigation".equals(a.intent().domain())
+                && "stop_navigation".equals(a.intent().intent()) && origin == Origin.cloud_llm)
+            throw new IllegalArgumentException("unregistered stop tool");
         if (result instanceof Action a && "climate".equals(a.intent().domain()) && origin != Origin.cloud_nlu)
             throw new IllegalArgumentException("unsupported climate provider");
     }

@@ -400,6 +400,7 @@ class IflytekOfflineCommandAsrStage(
             for (t in 16..30) add("空调调到${t}度")
             add("打开车窗")
             add("关闭车窗")
+            addAll(com.autovoice.localcommandrules.LocalCommandRules.STOP_NAVIGATION_COMMANDS)
             addAll(RuleNluProvider.EXIT_COMMANDS)
         }
 

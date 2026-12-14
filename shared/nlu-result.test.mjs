@@ -18,6 +18,8 @@ function accepts(candidate) {
   if (!shape(candidate)) return false;
   if (candidate.result.kind !== "action") return true;
   const { domain, intent, slots } = candidate.result.intent;
+  if (domain === "navigation" && intent === "stop_navigation")
+    return candidate.origin !== "cloud_llm" && !Object.keys(slots).length;
   if (domain === "conversation" && intent === "exit_dialogue") return !Object.keys(slots).length;
   if (domain === "window" && ["power_on", "power_off"].includes(intent))
     return !Object.keys(slots).length;
@@ -25,6 +27,15 @@ function accepts(candidate) {
   try { return climate(JSON.parse(slots.actions.value)); }
   catch { return false; }
 }
+
+test("navigation stop uses empty slots and registered producers", () => {
+  const stop = {schemaVersion:"1.0",domain:"navigation",intent:"stop_navigation",slots:{},confidence:1};
+  for (const origin of ["device_command","cloud_nlu"]) {
+    assert.ok(accepts(wrap(origin,action(stop))));
+    assert.ok(!shape(wrap(origin,action({...stop,slots:{id:{type:"string",value:"other"}}}))));
+  }
+  assert.ok(!accepts(wrap("cloud_llm",action(stop))));
+});
 
 test("three constructed final intents have the same exit semantics", () => {
   const expected = { domain: "conversation", intent: "exit_dialogue", slots: {} };
