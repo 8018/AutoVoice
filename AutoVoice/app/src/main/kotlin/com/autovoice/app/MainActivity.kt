@@ -109,6 +109,7 @@ class MainActivity : ComponentActivity() {
             val service = runtime ?: return@setContent
             val viewModel = service.model
             val enabled by service.monitoring.collectAsState()
+            val pauseReason by service.pauseReason.collectAsState()
             val message by service.message.collectAsState()
             val state by viewModel.uiState.collectAsState()
 
@@ -139,7 +140,12 @@ class MainActivity : ComponentActivity() {
                                 Text(if (active) "已设为默认助手 · 管理" else "设为默认语音助手")
                             }
                             if (active) {
-                                Text(if (enabled && state.wakeListening) "正在监听「你好飞飞」" else if (enabled) "正在启动唤醒" else "后台唤醒关闭，仍可使用系统助手入口")
+                                Text(when {
+                                    !enabled -> "后台唤醒关闭，仍可使用系统助手入口"
+                                    pauseReason != null -> "监听已暂停，$pauseReason"
+                                    state.wakeListening -> "正在监听「你好飞飞」"
+                                    else -> "正在启动唤醒"
+                                })
                                 Text("锁屏时暂停使用麦克风，解锁后自动恢复。可从通知停止。")
                                 Button(onClick = { if (enabled) service.stopMonitoring() else enableWake() }) {
                                     Text(if (enabled) "停止后台唤醒" else "开启后台唤醒")
