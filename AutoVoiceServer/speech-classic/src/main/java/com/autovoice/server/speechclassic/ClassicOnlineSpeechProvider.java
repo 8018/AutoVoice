@@ -149,9 +149,8 @@ public final class ClassicOnlineSpeechProvider implements OnlineSpeechProvider, 
     private CompletableFuture<OnlineSpeechResult> completeEnriched(
             String text, SessionContext context, String utteranceId, String asrText, OnlineAudioSink sink) {
         CompletableFuture<com.autovoice.server.contracts.Reply> source = DialogueControlNlu
-                .understand(text)
-                .map(intent -> CompletableFuture.completedFuture(
-                        Reply.ofAction(intent, "好的，已退出当前对话")))
+                .reply(text, utteranceId)
+                .map(CompletableFuture::completedFuture)
                 .orElseGet(() -> businessDialogue.complete(context, text, (fixed, input) ->
                         navigationDialog.complete(fixed, input, () -> llm.chat(input, fixed, utteranceId))));
         CompletableFuture<OnlineSpeechResult> out = new CompletableFuture<>() {

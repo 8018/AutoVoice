@@ -24,7 +24,8 @@ class MockVehicleState(
     val isWindowsOpen: Boolean get() = window.isOpen
 
     fun apply(command: BusinessCommand): String? = when (command.operationId) {
-        OperationId.CLIMATE_APPLY -> (command.intent.slots["actions"]?.value as? String)
+        OperationId.CLIMATE_APPLY -> (command.intent.slots["actions"] as? com.autovoice.voicecore.SlotValue.StringValue)
+            ?.takeIf { it.unit == null }?.v
             ?.takeIf { command.intent.schemaVersion == "1.0" && command.intent.slots.size == 1 }
             ?.let { climate.apply(it, "语音") }
         OperationId.CLIMATE_POWER_ON -> climate.power(true)

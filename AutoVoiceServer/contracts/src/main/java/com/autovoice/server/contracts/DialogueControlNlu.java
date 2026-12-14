@@ -18,6 +18,15 @@ public final class DialogueControlNlu {
     private DialogueControlNlu() {
     }
 
+    public static Optional<Reply> reply(String text, String turnId) {
+        return understand(text).map(intent -> {
+            String speech = "好的，已退出当前对话";
+            if (turnId == null || turnId.isBlank()) return Reply.ofAction(intent, speech);
+            return SemanticCandidate.nlu(turnId, new SemanticCandidate.Action("action", intent))
+                    .reply(turnId, speech);
+        });
+    }
+
     /** Exact-after-normalization matching avoids treating requests such as “退出导航后回家” as exit. */
     public static Optional<Intent> understand(String text) {
         if (!EXIT_PHRASES.contains(normalize(text))) return Optional.empty();

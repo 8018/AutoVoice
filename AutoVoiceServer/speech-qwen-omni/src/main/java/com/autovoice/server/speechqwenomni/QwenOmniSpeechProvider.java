@@ -196,7 +196,8 @@ public final class QwenOmniSpeechProvider implements OnlineSpeechProvider, AutoC
         try {
             task.set(workers.submit(() -> {
                 try {
-                    out.complete(runConversation(pcm16k, context, activeCall, sink));
+                    var completed = runConversation(pcm16k, context, activeCall, sink);
+                    out.complete(new OnlineSpeechResult(completed.reply().bindLlm(utteranceId), completed.asrText()));
                 } catch (Throwable error) {
                     if (!out.isCancelled()) sink.onError(error);
                     if (!out.isCancelled()) out.completeExceptionally(error);
@@ -265,10 +266,7 @@ public final class QwenOmniSpeechProvider implements OnlineSpeechProvider, AutoC
             ToolCall qwenCall = new ToolCall(call.id(), call.name(),
                     NavigationRequestContext.bind(
                             call.name(), call.argumentsJson(), context));
-            if (VehicleAgentTools.CAR_CONTROL.equals(call.name())
-                    || VehicleAgentTools.NAVIGATE.equals(call.name())
-                    || VehicleAgentTools.EXIT_DIALOGUE.equals(call.name())
-                    || EXIT_CHAT_TOOL.equals(call.name())) {
+            if (isTerminal(call.name())) {
                 terminalIntent.set(parseTerminal(qwenCall));
                 return "Action validated. Reply briefly in the user's spoken language.";
             }
@@ -312,7 +310,12 @@ public final class QwenOmniSpeechProvider implements OnlineSpeechProvider, AutoC
                     @Override
                     public Optional<OnlineSpeechResult> terminal(
                             StreamResult message, List<AgentToolCall> calls) {
-                        // Validate terminal tools before deciding how the client receives the action.
+                        if (calls.stream().anyMatch(call -> isTerminal(call.name()))) {
+                            if (calls.size() != 1 || terminalIntent.get() != null)
+                                throw new IllegalArgumentException("ambiguous terminal actions");
+                            if (requestToolSnapshot.stream().noneMatch(t -> t.name().equals(calls.get(0).name())))
+                                throw new IllegalArgumentException("unsupported terminal tool");
+                        }
                         return Optional.empty();
                     }
 
@@ -635,8 +638,15 @@ public final class QwenOmniSpeechProvider implements OnlineSpeechProvider, AutoC
         return toolExecutor.execute(call.name, call.arguments);
     }
 
+    private static boolean isTerminal(String name) {
+        return VehicleAgentTools.CAR_CONTROL.equals(name) || VehicleAgentTools.NAVIGATE.equals(name)
+                || VehicleAgentTools.EXIT_DIALOGUE.equals(name) || EXIT_CHAT_TOOL.equals(name);
+    }
+
     private static Intent parseTerminal(ToolCall call) throws IOException {
-        JsonNode args = MAPPER.readTree(call.arguments);
+        JsonNode args = VehicleAgentTools.arguments(call.arguments);
+        if ((VehicleAgentTools.EXIT_DIALOGUE.equals(call.name) || EXIT_CHAT_TOOL.equals(call.name))
+                && !args.isEmpty()) throw new IOException("invalid exit arguments");
         if (VehicleAgentTools.EXIT_DIALOGUE.equals(call.name)) {
             return Intent.of("1.0", "conversation", "exit_dialogue", Map.of(), 1.0,
                     "qwen-omni.exit-dialogue", call.arguments);
@@ -648,12 +658,8 @@ public final class QwenOmniSpeechProvider implements OnlineSpeechProvider, AutoC
         if ("car_control".equals(call.name)) {
             String domain = args.path("domain").asText("");
             String action = args.path("action").asText("");
-            if (domain.isBlank() || action.isBlank()) throw new IOException("invalid car_control arguments");
-            Map<String, SlotValue> slots = new LinkedHashMap<>();
-            if (args.path("temperature").isNumber()) {
-                slots.put(SpeakTexts.SLOT_TEMPERATURE, SlotValue.number(args.path("temperature").asDouble()));
-            }
-            return Intent.of("1.0", domain, action, slots, 1.0, "qwen-omni.car_control", call.arguments);
+            if (!VehicleAgentTools.validWindowCommand(args)) throw new IOException("invalid car_control arguments");
+            return Intent.of("1.0", domain, action, Map.of(), 1.0, "qwen-omni.car_control", call.arguments);
         }
         String poiname = args.path("poiname").asText("");
         if (poiname.isBlank() || !args.path("lat").isNumber() || !args.path("lon").isNumber()) {

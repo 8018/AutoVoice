@@ -64,6 +64,15 @@ class OnDeviceRaceArbiterTest {
 
     private suspend fun Harness.next(): ArbitrationOutput = withTimeout(1_000) { outputs.receive() }
 
+    @Test fun malformedHardCommandCannotWinBeforeCloud() = runBlocking {
+        harness(cloudWaitMs = 1000).use { h ->
+            val invalid = windowIntent().copy(slots = mapOf("zone" to com.autovoice.voicecore.SlotValue.EnumValue("driver")))
+            h.arbiter.submitLocal("turn-1", nlu(invalid))
+            h.arbiter.submitCloud("turn-1", TextReply("请重说"))
+            assertTrue((h.next() as ArbitrationOutput.Winner).value is EngineResult.Cloud)
+        }
+    }
+
     @Test
     fun `cloud semantic enters FIFO immediately and wins`() = runBlocking {
         harness().use { h ->

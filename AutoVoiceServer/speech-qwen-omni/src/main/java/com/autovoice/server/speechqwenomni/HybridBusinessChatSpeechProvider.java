@@ -263,10 +263,10 @@ public final class HybridBusinessChatSpeechProvider
                                                          String asrText, OnlineAudioSink sink) {
         String key = context == null || context.sessionId() == null ? "" : context.sessionId();
         String normalized = normalize(transcript);
-        var dialogueControl = DialogueControlNlu.understand(transcript);
+        var dialogueControl = DialogueControlNlu.reply(transcript, utteranceId);
         if (dialogueControl.isPresent()) {
             return CompletableFuture.completedFuture(new OnlineSpeechResult(
-                    Reply.ofAction(dialogueControl.get(), "好的，已退出当前对话"), asrText));
+                    dialogueControl.get(), asrText));
         }
         if (isExit(normalized) && chatSessions.remove(key) != null) {
             return CompletableFuture.completedFuture(
