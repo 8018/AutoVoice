@@ -1,4 +1,6 @@
-package com.autovoice.server.skillmcp;
+package com.autovoice.server.navigationcap;
+
+import com.autovoice.server.contracts.ToolFailure;
 
 import com.fasterxml.jackson.databind.JsonNode;
 import com.fasterxml.jackson.databind.ObjectMapper;
@@ -118,7 +120,7 @@ class DeepSeekPlaceSearchTest {
     @Test void overlongRailQueryCannotSilentlyLoseIdentityOrOfficialScope() throws Exception {
         server.enqueue(new MockResponse().setBody("{\"results\":[]}"));
         String args=json.writeValueAsString(Map.of("keywords","很长的铁路站点名称".repeat(20)+"站","city","北京市"));
-        McpToolException error=assertThrows(McpToolException.class,()->adapter.search("maps_text_search",args,noMap));
+        ToolFailure error=assertThrows(ToolFailure.class,()->adapter.search("maps_text_search",args,noMap));
         assertEquals("DeepSeek place search: query_too_long",error.getMessage());
         assertEquals(0,server.getRequestCount());
     }
@@ -218,7 +220,7 @@ class DeepSeekPlaceSearchTest {
     @Test void httpFailuresAreSanitizedAndNotCached() throws Exception {
         for(int status: new int[]{401,402,429,500}) {
             server.enqueue(new MockResponse().setResponseCode(status).setBody("test-secret private query"));
-            var error=assertThrows(McpToolException.class,()->adapter.search("maps_text_search",ARGS,noMap));
+            var error=assertThrows(ToolFailure.class,()->adapter.search("maps_text_search",ARGS,noMap));
             assertFalse(error.toString().contains("test-secret")); assertFalse(error.toString().contains("private query"));
             assertNull(error.getCause());
         }
@@ -226,24 +228,24 @@ class DeepSeekPlaceSearchTest {
     }
     @Test void malformedSearchFailsAndCanRetry() throws Exception {
         server.enqueue(new MockResponse().setBody("not-json test-secret"));
-        assertThrows(McpToolException.class,()->adapter.search("maps_text_search",ARGS,noMap));
+        assertThrows(ToolFailure.class,()->adapter.search("maps_text_search",ARGS,noMap));
         good(); assertEquals(2,search().path("pois").size());
     }
     @Test void malformedExtractionFailsAndCanRetry() throws Exception {
         source(SOURCE,"https://example.org/stations"); server.enqueue(new MockResponse().setBody("{}"));
-        assertThrows(McpToolException.class,()->adapter.search("maps_text_search",ARGS,noMap));
+        assertThrows(ToolFailure.class,()->adapter.search("maps_text_search",ARGS,noMap));
         good(); assertEquals(2,search().path("pois").size());
     }
     @Test void rejectsOversizedResponse() {
         server.enqueue(new MockResponse().setBody("x".repeat(1_048_577)));
-        assertThrows(McpToolException.class,()->adapter.search("maps_text_search",ARGS,noMap));
+        assertThrows(ToolFailure.class,()->adapter.search("maps_text_search",ARGS,noMap));
     }
     @Test void respectsShorterClientTimeout() {
         var fast = new DeepSeekPlaceSearch(new OkHttpClient.Builder().callTimeout(80,TimeUnit.MILLISECONDS).build(),
                 "test-secret",server.url("/v1/").toString(),clock);
         server.enqueue(new MockResponse().setBody("{}").setBodyDelay(1,TimeUnit.SECONDS));
         long start=System.nanoTime();
-        assertThrows(McpToolException.class,()->fast.search("maps_text_search",ARGS,noMap));
+        assertThrows(ToolFailure.class,()->fast.search("maps_text_search",ARGS,noMap));
         assertTrue(TimeUnit.NANOSECONDS.toMillis(System.nanoTime()-start)<1000);
     }
     @Test void cachesNormalizedQueryButSeparatesCityAndExpires() throws Exception {
@@ -267,12 +269,12 @@ class DeepSeekPlaceSearchTest {
         }
     }
     @Test void aroundWithoutCityFailsClosedAndDoesNotSearchWholeCountry() {
-        assertThrows(McpToolException.class,()->adapter.search("maps_around_search","{\"keywords\":\"火车站\",\"location\":\"116.397499,39.908722\"}",(t,a)->"{}"));
+        assertThrows(ToolFailure.class,()->adapter.search("maps_around_search","{\"keywords\":\"火车站\",\"location\":\"116.397499,39.908722\"}",(t,a)->"{}"));
         assertEquals(0,server.getRequestCount());
     }
     @Test void unsupportedToolAndEmptyQueryFailBeforeNetwork() {
-        assertThrows(McpToolException.class,()->adapter.search("maps_driving",ARGS,noMap));
-        assertThrows(McpToolException.class,()->adapter.search("maps_text_search","{}",noMap));
+        assertThrows(ToolFailure.class,()->adapter.search("maps_driving",ARGS,noMap));
+        assertThrows(ToolFailure.class,()->adapter.search("maps_text_search","{}",noMap));
         assertEquals(0,server.getRequestCount());
     }
     @Test void queryIsBoundedByUnicodeCodepoints() throws Exception {
@@ -327,7 +329,7 @@ class DeepSeekPlaceSearchTest {
     @Test void redirectDoesNotForwardCredentialToAnotherHost() throws Exception {
         try(var other=new MockWebServer()) {
             server.enqueue(new MockResponse().setResponseCode(307).setHeader("Location",other.url("/capture")));
-            McpToolException failure=assertThrows(McpToolException.class,()->adapter.search("maps_text_search",ARGS,noMap));
+            ToolFailure failure=assertThrows(ToolFailure.class,()->adapter.search("maps_text_search",ARGS,noMap));
             assertEquals("DeepSeek place search: http_307",failure.getMessage());
             assertEquals(0,other.getRequestCount());
         }
@@ -339,7 +341,7 @@ class DeepSeekPlaceSearchTest {
     }
     @Test void extractionHttpFailureIsNotCached() throws Exception {
         source(SOURCE,"https://example.org/stations"); server.enqueue(new MockResponse().setResponseCode(429).setBody("test-secret"));
-        McpToolException failure=assertThrows(McpToolException.class,()->adapter.search("maps_text_search",ARGS,noMap));
+        ToolFailure failure=assertThrows(ToolFailure.class,()->adapter.search("maps_text_search",ARGS,noMap));
         assertEquals("DeepSeek place search: http_429",failure.getMessage());
         good(); assertEquals(2,search().path("pois").size());
     }

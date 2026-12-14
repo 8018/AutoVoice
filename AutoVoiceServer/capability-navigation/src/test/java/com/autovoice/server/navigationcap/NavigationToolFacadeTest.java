@@ -1,4 +1,6 @@
-package com.autovoice.server.skillmcp;
+package com.autovoice.server.navigationcap;
+
+import com.autovoice.server.contracts.ToolFailure;
 
 import com.autovoice.server.contracts.FunctionTool;
 import com.fasterxml.jackson.databind.JsonNode;
@@ -229,8 +231,8 @@ class NavigationToolFacadeTest {
 
     @Test void traceSinkFailureDoesNotChangeMapFailureOrSuccessfulResult() throws Exception {
         var trace = com.autovoice.server.contracts.NavigationTrace.create((id,event)->{throw new IllegalStateException("sink");},"public","");
-        var facade = new NavigationToolFacade(tools(), (name,args)->{throw new McpToolException("provider unavailable");});
-        assertThrows(McpToolException.class,()->facade.resolve("{\"destinations\":[\"北京南站\"],\"city\":\"北京\"}",trace));
+        var facade = new NavigationToolFacade(tools(), (name,args)->{throw new ToolFailure("provider unavailable");});
+        assertThrows(ToolFailure.class,()->facade.resolve("{\"destinations\":[\"北京南站\"],\"city\":\"北京\"}",trace));
         var success=new NavigationToolFacade(tools(),(name,args)->"{\"pois\":[{\"name\":\"北京南站\",\"location\":\"116.38,39.87\"}]}");
         String args="{\"destinations\":[\"北京南站\"],\"city\":\"北京\"}";
         assertEquals(JSON.readTree(success.resolve(args)),JSON.readTree(success.resolve(args,trace)));
@@ -239,8 +241,8 @@ class NavigationToolFacadeTest {
     @Test void failedProviderStillRecordsQueryAndFinalFailure() {
         var events=new ArrayList<com.autovoice.server.contracts.telemetry.TelemetryEvent>();
         var trace=com.autovoice.server.contracts.NavigationTrace.create((id,e)->events.add(e),"public","");
-        var facade=new NavigationToolFacade(tools(),(name,args)->{throw new McpToolException("private provider message");});
-        assertThrows(McpToolException.class,()->facade.resolve("{\"destinations\":[\"北京南站\"],\"city\":\"北京\"}",trace));
+        var facade=new NavigationToolFacade(tools(),(name,args)->{throw new ToolFailure("private provider message");});
+        assertThrows(ToolFailure.class,()->facade.resolve("{\"destinations\":[\"北京南站\"],\"city\":\"北京\"}",trace));
         assertTrue(events.stream().anyMatch(e->e.stage().equals("navigation_query")&&"error".equals(e.payload().get("outcome"))));
         assertEquals("map_error",events.getLast().payload().get("outcome"));
         assertFalse(events.toString().contains("private provider message"));
@@ -729,7 +731,7 @@ class NavigationToolFacadeTest {
         var facade = new NavigationToolFacade(tools(), (name, args) -> {
             throw new AssertionError("invalid route must be rejected before searching");
         });
-        org.junit.jupiter.api.Assertions.assertThrows(McpToolException.class, () -> facade.resolve("""
+        org.junit.jupiter.api.Assertions.assertThrows(ToolFailure.class, () -> facade.resolve("""
                 {"destinations":["机场"," ","火车站"],"location":"116.30,39.90"}
                 """));
     }
@@ -1125,7 +1127,7 @@ class NavigationToolFacadeTest {
         NavigationToolFacade facade = new NavigationToolFacade(tools, (name, args) -> {
             calls.add(name);
             return switch (name) {
-                case "maps_around_search" -> throw new McpToolException("around temporarily unavailable");
+                case "maps_around_search" -> throw new ToolFailure("around temporarily unavailable");
                 case "maps_text_search" ->
                         "{\"pois\":[{\"name\":\"附近咖啡店\",\"address\":\"人民路\"}]}";
                 case "maps_geo" -> "{\"results\":[{\"city\":\"成都市\",\"location\":\"104.441,30.319\"}]}";
@@ -1150,7 +1152,7 @@ class NavigationToolFacadeTest {
                 return "{\"pois\":[{\"name\":\"坏候选\",\"address\":\"未知\"},"
                         + "{\"name\":\"好候选\",\"address\":\"人民路\"}]}";
             }
-            if (geoCalls.incrementAndGet() == 1) throw new McpToolException("one POI cannot geocode");
+            if (geoCalls.incrementAndGet() == 1) throw new ToolFailure("one POI cannot geocode");
             return "{\"results\":[{\"city\":\"成都市\",\"location\":\"104.07,30.67\"}]}";
         });
 
@@ -1194,7 +1196,7 @@ class NavigationToolFacadeTest {
                 return "{\"pois\":[{\"name\":\"爱情广场\",\"address\":\"竞秀区\"}]}";
             }
             if (geoCalls.getAndIncrement() == 0) {
-                throw new McpToolException("API 调用失败：CUQPS_HAS_EXCEEDED_THE_LIMIT");
+                throw new ToolFailure("API 调用失败：CUQPS_HAS_EXCEEDED_THE_LIMIT");
             }
             return "{\"geocodes\":[{\"city\":\"保定市\",\"location\":\"115.4696,38.8654\"}]}";
         }, now::get, millis -> {
@@ -1458,7 +1460,7 @@ class NavigationToolFacadeTest {
         NavigationToolFacade facade = new NavigationToolFacade(available, (name, args) -> {
             calls.add(name);
             if (name.equals("maps_regeocode")) return "{\"city\":\"成都市\"}";
-            if (name.equals("maps_around_search")) throw new McpToolException("unavailable");
+            if (name.equals("maps_around_search")) throw new ToolFailure("unavailable");
             assertEquals("maps_text_search", name);
             assertTrue(args.contains("\"city\":\"成都市\""));
             assertTrue(args.contains("\"citylimit\":\"true\""));

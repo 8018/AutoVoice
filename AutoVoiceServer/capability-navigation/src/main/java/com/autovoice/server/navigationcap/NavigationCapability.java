@@ -1,0 +1,89 @@
+package com.autovoice.server.navigationcap;
+
+import com.autovoice.server.contracts.*;
+import java.util.List;
+import java.util.Map;
+import java.util.Optional;
+import java.util.Set;
+import java.util.function.BiFunction;
+import java.util.function.Function;
+
+/** Provider-specific routing lives here. No registry or transport implementation is required. */
+public final class NavigationCapability implements ToolCapability {
+    @FunctionalInterface
+    public interface PlaceSearch {
+        String search(String name, String arguments, BiFunction<String,String,String> maps);
+    }
+
+    private final PlaceSearch search;
+    private final NavigationSearchPolicy policy;
+    private final Function<String,AmapRoutePreview> planner;
+
+    public NavigationCapability(PlaceSearch search, NavigationSearchPolicy policy) {
+        this(search, policy, AmapRoutePreview::from);
+    }
+
+    NavigationCapability(PlaceSearch search, NavigationSearchPolicy policy, Function<String,AmapRoutePreview> planner) {
+        this.search = search;
+        this.policy = policy;
+        this.planner = planner;
+    }
+
+    @Override public String name() { return "navigation"; }
+    @Override public String toolName() { return NavigationToolFacade.NAME; }
+
+    @Override public boolean accepts(String id, String scope, List<String> declarations) {
+        return "llm".equals(scope) && (declarations == null ? "amap-maps".equals(id) : declarations.contains(name()));
+    }
+
+    @Override public Bound bind(String endpoint, Map<String,FunctionTool> tools, BiFunction<String,String,String> source) {
+        AmapRoutePreview map = planner.apply(endpoint);
+        boolean supported = tools.containsKey("maps_geo")
+                && (tools.containsKey("maps_around_search") || tools.containsKey("maps_text_search"));
+        if (!supported) return new Bound(null, map);
+        BiFunction<String,String,String> maps = (name, args) -> {
+            if (!NavigationToolFacade.SOURCE_TOOLS.contains(name) || !tools.containsKey(name))
+                throw new ToolFailure("Navigation source unavailable");
+            return source.apply(name, args);
+        };
+        var facade = new NavigationToolFacade(tools, (name, args) -> {
+            if (search != null) {
+                if ("maps_geo".equals(name) && map != null) return map.geocode(args);
+                if ("maps_text_search".equals(name) || "maps_around_search".equals(name))
+                    return search.search(name, args, maps);
+            }
+            return maps.apply(name, args);
+        }, search == null, policy);
+        return new Bound(facade, map);
+    }
+
+    public static final class Bound implements Binding {
+        private final NavigationToolFacade facade;
+        private final AmapRoutePreview planner;
+        private Bound(NavigationToolFacade facade, AmapRoutePreview planner) {
+            this.facade = facade;
+            this.planner = planner;
+        }
+        @Override public Optional<FunctionTool> tool() {
+            return facade == null ? Optional.empty() : Optional.of(NavigationToolFacade.TOOL);
+        }
+        @Override public Set<String> internalTools() { return NavigationToolFacade.SOURCE_TOOLS; }
+        @Override public String execute(String arguments, NavigationTrace trace) {
+            if (facade == null) throw new ToolFailure("Navigation unavailable");
+            return facade.resolve(arguments, trace);
+        }
+        public boolean available() { return planner != null; }
+        public NavigationRoutePreview.Result preview(NavigationRoutePreview.Request request) {
+            return planner == null
+                    ? NavigationRoutePreview.Result.failure(request.operationId(), NavigationRoutePreview.Status.UNAVAILABLE)
+                    : planner.preview(request);
+        }
+        public SessionContext enrichLocation(SessionContext context, long deadlineNanos) {
+            var location = RequestLocation.from(context);
+            if (location == null || planner == null) return context;
+            String requestId = context.attrs().get("requestId") instanceof String id && id.matches("[A-Za-z0-9_-]{1,96}")
+                    ? id : "unavailable";
+            return RequestLocation.attach(context, planner.enrichLocation(location, deadlineNanos, requestId));
+        }
+    }
+}

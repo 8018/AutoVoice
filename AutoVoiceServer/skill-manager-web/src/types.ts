@@ -7,6 +7,7 @@ export interface Skill {
   authHeader: string;
   authValue: string; // 管理端视图为 "****"
   toolsJson: string;
+  capabilities?: string[] | null;
   enabled: boolean;
   updatedAt: number;
 }
@@ -25,5 +26,6 @@ export interface SkillDraft {
   authHeader: string;
   authValue: string;
   toolsJson: string;
+  capabilities?: string[] | null;
   enabled: boolean;
 }

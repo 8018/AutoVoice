@@ -42,6 +42,12 @@ public class SkillController {
         return r == null ? ResponseEntity.notFound().build() : ResponseEntity.ok(r);
     }
 
+    private static boolean validCapabilities(SkillRequest req) {
+        var declared = req.capabilities();
+        return declared == null || declared.isEmpty()
+                || (!"chat".equals(req.scope()) && declared.equals(List.of("navigation")));
+    }
+
     @PostMapping
     public ResponseEntity<SkillResponse> create(@RequestBody SkillRequest req) {
         if (req.id() == null || req.id().isBlank() || !req.id().matches("[a-zA-Z0-9._-]+")) {
@@ -50,7 +56,7 @@ public class SkillController {
         if (service.exists(req.id())) {
             return ResponseEntity.status(HttpStatus.CONFLICT).build();
         }
-        if (!validScope(req.scope())) return ResponseEntity.badRequest().build();
+        if (!validScope(req.scope()) || !validCapabilities(req)) return ResponseEntity.badRequest().build();
         return ResponseEntity.ok(service.create(req));
     }
 
@@ -59,7 +65,7 @@ public class SkillController {
         if (!service.exists(id)) {
             return ResponseEntity.notFound().build();
         }
-        if (!validScope(req.scope())) return ResponseEntity.badRequest().build();
+        if (!validScope(req.scope()) || !validCapabilities(req)) return ResponseEntity.badRequest().build();
         return ResponseEntity.ok(service.update(id, req));
     }
 

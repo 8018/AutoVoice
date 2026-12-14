@@ -1,4 +1,4 @@
-package com.autovoice.server.skillmcp;
+package com.autovoice.server.navigationcap;
 
 import com.fasterxml.jackson.databind.JsonNode;
 import com.fasterxml.jackson.databind.ObjectMapper;

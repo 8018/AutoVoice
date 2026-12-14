@@ -1,0 +1,4596 @@
+{
+  "tool": {
+    "name": "resolve_navigation",
+    "description": "解析地点和明确的搜索范围；每站展示最多三个候选。多地点必须按原顺序完整传入，家和公司分别使用“家”和“公司”。保留所有明确条件。不要把未知营业或空闲状态说成已验证。",
+    "parametersJson": "{\"type\":\"object\",\"properties\":{\n \"destinations\":{\"type\":\"array\",\"description\":\"保留完整地点专名和分馆，如北京南站、上海博物馆(东馆)、上海虹桥机场；不能因 city 已填写而删去名称内的城市。去某明确地点买咖啡、吃饭、接人等只保留该地点，不新增门店或活动为一站。上海的博物馆才是类别检索。\",\"items\":{\"type\":\"string\"},\"minItems\":1,\"maxItems\":5},\n \"location\":{\"type\":\"string\",\"description\":\"车辆坐标 lon,lat；有定位时必填\"},\n \"city\":{\"type\":\"string\",\"description\":\"只填写用户明确说出的城市，包括连在机场等地点名称前的城市。不要把车辆定位或最后已知参考城市填为明确城市；参考城市由服务端独立绑定。\"},\n \"district\":{\"type\":\"string\",\"description\":\"用户明确指定的区县\"},\n \"reference\":{\"type\":\"string\",\"description\":\"用户要求在其周边检索的参考地点，destinations 只放要找的类别\"},\n \"entrance\":{\"type\":\"string\",\"description\":\"用户明确要求的入口或航站楼，例如 T2 或东门\"},\n \"constraints\":{\"type\":\"array\",\"minItems\":1,\"maxItems\":5,\n   \"description\":\"逐站对应 destinations，没有条件的站用空对象。这里只放明确的地点筛选条件，不能放到访目的：去广场买咖啡、去车站接人不产生任何条件。具体别名用 alias，地标特征用 feature。\",\n   \"items\":{\"type\":\"object\",\"additionalProperties\":false,\"properties\":{\n     \"brand\":{\"type\":\"string\",\"maxLength\":80,\"description\":\"用户明确指定的品牌名\"},\n     \"category\":{\"type\":\"string\",\"maxLength\":80,\"description\":\"用户明确要找的地图分类，如找咖啡店用咖啡厅；不能因去某广场喝咖啡而把广场限定为咖啡厅\"},\n     \"alias\":{\"type\":\"string\",\"maxLength\":80,\"description\":\"用户说出的具体别名，须与地图登记的别名相符\"},\n     \"feature\":{\"type\":\"string\",\"maxLength\":80,\"description\":\"用户明确要求地点具备的待查证特征，如有摩天轮、适合带孩子、快充、桩空闲；买咖啡、接人、送人等到访目的不属于特征\"},\n     \"openNow\":{\"type\":\"boolean\",\"description\":\"用户明确要求当前营业时填 true\"}}}},\n \"chargingPlan\":{\"type\":\"object\",\"additionalProperties\":false,\n   \"description\":\"要求顺路且适配、到达保留电量或组合充电与休息时必填。单纯查附近充电站不用填。\",\n   \"properties\":{\"mode\":{\"type\":\"string\",\"enum\":[\"along_route_compatible\",\"arrival_soc\",\"charge_and_rest\"]},\n     \"minimumArrivalSoc\":{\"type\":\"number\",\"minimum\":0,\"maximum\":100,\"description\":\"用户明确说的到达时最低剩余电量百分数\"},\n     \"minimumRestMinutes\":{\"type\":\"integer\",\"minimum\":1,\"description\":\"用户明确要求的最少休息分钟数，不能自行补值\"},\n     \"stopOrder\":{\"type\":\"string\",\"enum\":[\"charge_then_rest\",\"rest_then_charge\",\"combined\"],\"description\":\"组合补能时用户明确要求的充电和休息顺序；combined表示同站同时安排，不得自行推断\"}},\n   \"required\":[\"mode\"]},\n \"routePreviewPreference\":{\"type\":\"string\",\"enum\":[\"DEFAULT\",\"AVOID_CONGESTION\",\"PREFER_HIGHWAYS\",\"AVOID_HIGHWAYS\",\"LESS_TOLLS\",\"FASTEST\"],\n   \"description\":\"仅在单目的地只读查路线、时间、距离、比较或明确路线偏好时必填，无明确偏好填 DEFAULT；地点选择后显示路线预览\"},\n \"limit\":{\"type\":\"integer\",\"minimum\":1,\"maximum\":3}},\n \"required\":[\"destinations\"]}\n",
+    "executionTraits": {
+      "readOnly": true,
+      "parallelSafe": true,
+      "cacheSuccess": true,
+      "approvedOperation": false
+    }
+  },
+  "schemas": [
+    {
+      "maps_text_search": {
+        "name": "maps_text_search",
+        "description": "",
+        "parametersJson": "{\"type\":\"object\",\"properties\":{\"keywords\":{\"type\":\"string\"},\"city\":{\"type\":\"string\"}}}",
+        "executionTraits": {
+          "readOnly": false,
+          "parallelSafe": false,
+          "cacheSuccess": false,
+          "approvedOperation": false
+        }
+      },
+      "maps_around_search": {
+        "name": "maps_around_search",
+        "description": "",
+        "parametersJson": "{\"type\":\"object\",\"properties\":{\"keywords\":{\"type\":\"string\"},\"location\":{\"type\":\"string\"},\"radius\":{\"type\":\"string\"}}}",
+        "executionTraits": {
+          "readOnly": false,
+          "parallelSafe": false,
+          "cacheSuccess": false,
+          "approvedOperation": false
+        }
+      },
+      "maps_regeocode": {
+        "name": "maps_regeocode",
+        "description": "",
+        "parametersJson": "{\"type\":\"object\",\"properties\":{\"location\":{\"type\":\"string\"}}}",
+        "executionTraits": {
+          "readOnly": false,
+          "parallelSafe": false,
+          "cacheSuccess": false,
+          "approvedOperation": false
+        }
+      },
+      "maps_geo": {
+        "name": "maps_geo",
+        "description": "",
+        "parametersJson": "{\"type\":\"object\",\"properties\":{\"address\":{\"type\":\"string\"},\"city\":{\"type\":\"string\"}}}",
+        "executionTraits": {
+          "readOnly": false,
+          "parallelSafe": false,
+          "cacheSuccess": false,
+          "approvedOperation": false
+        }
+      },
+      "maps_search_detail": {
+        "name": "maps_search_detail",
+        "description": "",
+        "parametersJson": "{\"type\":\"object\",\"properties\":{\"id\":{\"type\":\"string\"}}}",
+        "executionTraits": {
+          "readOnly": false,
+          "parallelSafe": false,
+          "cacheSuccess": false,
+          "approvedOperation": false
+        }
+      }
+    },
+    {
+      "maps_text_search": {
+        "name": "maps_text_search",
+        "description": "",
+        "parametersJson": "{\"type\":\"object\",\"properties\":{\"keywords\":{\"type\":\"string\"},\"city\":{\"type\":\"string\"}}}",
+        "executionTraits": {
+          "readOnly": false,
+          "parallelSafe": false,
+          "cacheSuccess": false,
+          "approvedOperation": false
+        }
+      },
+      "maps_around_search": {
+        "name": "maps_around_search",
+        "description": "",
+        "parametersJson": "{\"type\":\"object\",\"properties\":{\"keywords\":{\"type\":\"string\"},\"location\":{\"type\":\"string\"},\"radius\":{\"type\":\"string\"}}}",
+        "executionTraits": {
+          "readOnly": false,
+          "parallelSafe": false,
+          "cacheSuccess": false,
+          "approvedOperation": false
+        }
+      },
+      "maps_regeocode": {
+        "name": "maps_regeocode",
+        "description": "",
+        "parametersJson": "{\"type\":\"object\",\"properties\":{\"location\":{\"type\":\"string\"}}}",
+        "executionTraits": {
+          "readOnly": false,
+          "parallelSafe": false,
+          "cacheSuccess": false,
+          "approvedOperation": false
+        }
+      },
+      "maps_geo": {
+        "name": "maps_geo",
+        "description": "",
+        "parametersJson": "{\"type\":\"object\",\"properties\":{\"address\":{\"type\":\"string\"},\"city\":{\"type\":\"string\"}}}",
+        "executionTraits": {
+          "readOnly": false,
+          "parallelSafe": false,
+          "cacheSuccess": false,
+          "approvedOperation": false
+        }
+      }
+    },
+    {
+      "maps_text_search": {
+        "name": "maps_text_search",
+        "description": "",
+        "parametersJson": "{\"type\":\"object\",\"properties\":{\"keywords\":{\"type\":\"string\"},\"city\":{\"type\":\"string\"}}}",
+        "executionTraits": {
+          "readOnly": false,
+          "parallelSafe": false,
+          "cacheSuccess": false,
+          "approvedOperation": false
+        }
+      },
+      "maps_around_search": {
+        "name": "maps_around_search",
+        "description": "",
+        "parametersJson": "{\"type\":\"object\",\"properties\":{\"keywords\":{\"type\":\"string\"},\"location\":{\"type\":\"string\"},\"radius\":{\"type\":\"string\"}}}",
+        "executionTraits": {
+          "readOnly": false,
+          "parallelSafe": false,
+          "cacheSuccess": false,
+          "approvedOperation": false
+        }
+      },
+      "maps_regeocode": {
+        "name": "maps_regeocode",
+        "description": "",
+        "parametersJson": "{\"type\":\"object\",\"properties\":{\"location\":{\"type\":\"string\"}}}",
+        "executionTraits": {
+          "readOnly": false,
+          "parallelSafe": false,
+          "cacheSuccess": false,
+          "approvedOperation": false
+        }
+      },
+      "maps_geo": {
+        "name": "maps_geo",
+        "description": "",
+        "parametersJson": "{\"type\":\"object\",\"properties\":{\"address\":{\"type\":\"string\"},\"city\":{\"type\":\"string\"}}}",
+        "executionTraits": {
+          "readOnly": false,
+          "parallelSafe": false,
+          "cacheSuccess": false,
+          "approvedOperation": false
+        }
+      },
+      "maps_search_detail": {
+        "name": "maps_search_detail",
+        "description": "",
+        "parametersJson": "{\"type\":\"object\",\"properties\":{\"id\":{\"type\":\"string\"}},\"required\":[\"id\"]}\n",
+        "executionTraits": {
+          "readOnly": false,
+          "parallelSafe": false,
+          "cacheSuccess": false,
+          "approvedOperation": false
+        }
+      }
+    },
+    {
+      "maps_text_search": {
+        "name": "maps_text_search",
+        "description": "",
+        "parametersJson": "{\"type\":\"object\",\"properties\":{\"keywords\":{\"type\":\"string\"},\"city\":{\"type\":\"string\"},\"citylimit\":{\"type\":\"string\"},\"sortrule\":{\"type\":\"string\"},\"offset\":{\"type\":\"string\"},\"types\":{\"type\":\"string\"}}}",
+        "executionTraits": {
+          "readOnly": false,
+          "parallelSafe": false,
+          "cacheSuccess": false,
+          "approvedOperation": false
+        }
+      },
+      "maps_around_search": {
+        "name": "maps_around_search",
+        "description": "",
+        "parametersJson": "{\"type\":\"object\",\"properties\":{\"keywords\":{\"type\":\"string\"},\"location\":{\"type\":\"string\"},\"radius\":{\"type\":\"string\"}}}",
+        "executionTraits": {
+          "readOnly": false,
+          "parallelSafe": false,
+          "cacheSuccess": false,
+          "approvedOperation": false
+        }
+      },
+      "maps_regeocode": {
+        "name": "maps_regeocode",
+        "description": "",
+        "parametersJson": "{\"type\":\"object\",\"properties\":{\"location\":{\"type\":\"string\"}}}",
+        "executionTraits": {
+          "readOnly": false,
+          "parallelSafe": false,
+          "cacheSuccess": false,
+          "approvedOperation": false
+        }
+      },
+      "maps_geo": {
+        "name": "maps_geo",
+        "description": "",
+        "parametersJson": "{\"type\":\"object\",\"properties\":{\"address\":{\"type\":\"string\"},\"city\":{\"type\":\"string\"}}}",
+        "executionTraits": {
+          "readOnly": false,
+          "parallelSafe": false,
+          "cacheSuccess": false,
+          "approvedOperation": false
+        }
+      }
+    },
+    {
+      "maps_text_search": {
+        "name": "maps_text_search",
+        "description": "",
+        "parametersJson": "{\"type\":\"object\",\"properties\":{\"keywords\":{\"type\":\"string\"},\"city\":{\"type\":\"string\"},\"citylimit\":{\"type\":\"string\"}}}",
+        "executionTraits": {
+          "readOnly": false,
+          "parallelSafe": false,
+          "cacheSuccess": false,
+          "approvedOperation": false
+        }
+      },
+      "maps_around_search": {
+        "name": "maps_around_search",
+        "description": "",
+        "parametersJson": "{\"type\":\"object\",\"properties\":{\"keywords\":{\"type\":\"string\"},\"location\":{\"type\":\"string\"},\"radius\":{\"type\":\"string\"}}}",
+        "executionTraits": {
+          "readOnly": false,
+          "parallelSafe": false,
+          "cacheSuccess": false,
+          "approvedOperation": false
+        }
+      },
+      "maps_regeocode": {
+        "name": "maps_regeocode",
+        "description": "",
+        "parametersJson": "{\"type\":\"object\",\"properties\":{\"location\":{\"type\":\"string\"}}}",
+        "executionTraits": {
+          "readOnly": false,
+          "parallelSafe": false,
+          "cacheSuccess": false,
+          "approvedOperation": false
+        }
+      },
+      "maps_geo": {
+        "name": "maps_geo",
+        "description": "",
+        "parametersJson": "{\"type\":\"object\",\"properties\":{\"address\":{\"type\":\"string\"},\"city\":{\"type\":\"string\"}}}",
+        "executionTraits": {
+          "readOnly": false,
+          "parallelSafe": false,
+          "cacheSuccess": false,
+          "approvedOperation": false
+        }
+      }
+    },
+    {
+      "maps_text_search": {
+        "name": "maps_text_search",
+        "description": "",
+        "parametersJson": "{\"type\":\"object\",\"properties\":{\"keywords\":{\"type\":\"string\"},\"city\":{\"type\":\"string\"}}}",
+        "executionTraits": {
+          "readOnly": false,
+          "parallelSafe": false,
+          "cacheSuccess": false,
+          "approvedOperation": false
+        }
+      },
+      "maps_regeocode": {
+        "name": "maps_regeocode",
+        "description": "",
+        "parametersJson": "{\"type\":\"object\",\"properties\":{\"location\":{\"type\":\"string\"}}}",
+        "executionTraits": {
+          "readOnly": false,
+          "parallelSafe": false,
+          "cacheSuccess": false,
+          "approvedOperation": false
+        }
+      },
+      "maps_geo": {
+        "name": "maps_geo",
+        "description": "",
+        "parametersJson": "{\"type\":\"object\",\"properties\":{\"address\":{\"type\":\"string\"},\"city\":{\"type\":\"string\"}}}",
+        "executionTraits": {
+          "readOnly": false,
+          "parallelSafe": false,
+          "cacheSuccess": false,
+          "approvedOperation": false
+        }
+      }
+    }
+  ],
+  "cases": [
+    {
+      "id": "airportCitySuffixNormalizationAlsoAllowsSameIdDetailEnrichment-363",
+      "schema": 0,
+      "args": {
+        "destinations": [
+          "三亚市凤凰国际机场"
+        ],
+        "city": "三亚市"
+      },
+      "calls": [
+        {
+          "tool": "maps_text_search",
+          "args": {
+            "keywords": "三亚市凤凰国际机场",
+            "city": "三亚市"
+          },
+          "value": "{\"pois\":[{\"id\":\"airport\",\"name\":\"三亚凤凰国际机场\"}]}"
+        },
+        {
+          "tool": "maps_search_detail",
+          "args": {
+            "id": "airport"
+          },
+          "value": "{\"id\":\"airport\",\"name\":\"三亚凤凰国际机场\",\"city\":\"三亚市\",\"location\":\"109.414,18.303\"}\n"
+        }
+      ],
+      "result": {
+        "destinations": [
+          {
+            "query": "三亚市凤凰国际机场",
+            "candidates": [
+              {
+                "poiname": "三亚凤凰国际机场",
+                "lat": 18.303,
+                "lon": 109.414
+              }
+            ]
+          }
+        ],
+        "search": {
+          "query": "三亚市凤凰国际机场",
+          "city": "三亚市",
+          "district": "",
+          "reference": "",
+          "entrance": ""
+        },
+        "instruction": "向用户展示候选，等待下一轮确认"
+      }
+    },
+    {
+      "id": "airportCitySuffixNormalizationDoesNotRemoveInteriorCharactersOrWrongCity-377",
+      "schema": 1,
+      "args": {
+        "city": "三亚市",
+        "destinations": [
+          "海口市凤凰机场"
+        ]
+      },
+      "calls": [
+        {
+          "tool": "maps_text_search",
+          "args": {
+            "keywords": "海口市凤凰机场",
+            "city": "三亚市"
+          },
+          "value": "{\"pois\":[{\"name\":\"三亚凤凰市机场\",\"city\":\"三亚市\",\"location\":\"109.414,18.303\"}]}\n"
+        }
+      ],
+      "result": {
+        "destinations": [
+          {
+            "query": "海口市凤凰机场",
+            "candidates": []
+          }
+        ],
+        "search": {
+          "query": "海口市凤凰机场",
+          "city": "三亚市",
+          "district": "",
+          "reference": "",
+          "entrance": ""
+        },
+        "message": "未找到可靠地点，请说更具体的地点名称。",
+        "instruction": "未找到可靠地点，请说更具体的地点名称。"
+      }
+    },
+    {
+      "id": "airportRecallDoesNotLoseFartherAirportBehindManyTerminals-988",
+      "schema": 1,
+      "args": {
+        "destinations": [
+          "机场"
+        ],
+        "location": "104.06,30.65"
+      },
+      "calls": [
+        {
+          "tool": "maps_regeocode",
+          "args": {
+            "location": "104.06,30.65"
+          },
+          "value": "{\"city\":\"成都\"}"
+        },
+        {
+          "tool": "maps_around_search",
+          "args": {
+            "keywords": "机场",
+            "location": "104.06,30.65",
+            "radius": "50000"
+          },
+          "value": "{\"pois\":[\n{\"name\":\"成都双流国际机场T1航站楼\",\"location\":\"103.95,30.57\"},\n{\"name\":\"成都双流国际机场T2航站楼\",\"location\":\"103.95,30.57\"},\n{\"name\":\"成都双流国际机场停车场\",\"location\":\"103.95,30.57\"},\n{\"name\":\"机场酒店\",\"location\":\"103.95,30.57\"},\n{\"name\":\"成都双流国际机场\",\"location\":\"103.95,30.57\"},\n{\"name\":\"成都天府国际机场\",\"location\":\"104.44,30.31\"}]}\n"
+        },
+        {
+          "tool": "maps_regeocode",
+          "args": {
+            "location": "103.95,30.57"
+          },
+          "value": "{\"city\":\"成都\"}"
+        },
+        {
+          "tool": "maps_regeocode",
+          "args": {
+            "location": "103.95,30.57"
+          },
+          "value": "{\"city\":\"成都\"}"
+        },
+        {
+          "tool": "maps_regeocode",
+          "args": {
+            "location": "103.95,30.57"
+          },
+          "value": "{\"city\":\"成都\"}"
+        },
+        {
+          "tool": "maps_regeocode",
+          "args": {
+            "location": "103.95,30.57"
+          },
+          "value": "{\"city\":\"成都\"}"
+        },
+        {
+          "tool": "maps_regeocode",
+          "args": {
+            "location": "103.95,30.57"
+          },
+          "value": "{\"city\":\"成都\"}"
+        },
+        {
+          "tool": "maps_regeocode",
+          "args": {
+            "location": "104.44,30.31"
+          },
+          "value": "{\"city\":\"成都\"}"
+        },
+        {
+          "tool": "maps_text_search",
+          "args": {
+            "keywords": "机场",
+            "city": "成都"
+          },
+          "value": "{\"pois\":[\n{\"name\":\"成都双流国际机场T1航站楼\",\"location\":\"103.95,30.57\"},\n{\"name\":\"成都双流国际机场T2航站楼\",\"location\":\"103.95,30.57\"},\n{\"name\":\"成都双流国际机场停车场\",\"location\":\"103.95,30.57\"},\n{\"name\":\"机场酒店\",\"location\":\"103.95,30.57\"},\n{\"name\":\"成都双流国际机场\",\"location\":\"103.95,30.57\"},\n{\"name\":\"成都天府国际机场\",\"location\":\"104.44,30.31\"}]}\n"
+        },
+        {
+          "tool": "maps_regeocode",
+          "args": {
+            "location": "103.95,30.57"
+          },
+          "value": "{\"city\":\"成都\"}"
+        },
+        {
+          "tool": "maps_regeocode",
+          "args": {
+            "location": "103.95,30.57"
+          },
+          "value": "{\"city\":\"成都\"}"
+        },
+        {
+          "tool": "maps_regeocode",
+          "args": {
+            "location": "103.95,30.57"
+          },
+          "value": "{\"city\":\"成都\"}"
+        },
+        {
+          "tool": "maps_regeocode",
+          "args": {
+            "location": "103.95,30.57"
+          },
+          "value": "{\"city\":\"成都\"}"
+        },
+        {
+          "tool": "maps_regeocode",
+          "args": {
+            "location": "103.95,30.57"
+          },
+          "value": "{\"city\":\"成都\"}"
+        },
+        {
+          "tool": "maps_regeocode",
+          "args": {
+            "location": "104.44,30.31"
+          },
+          "value": "{\"city\":\"成都\"}"
+        }
+      ],
+      "result": {
+        "destinations": [
+          {
+            "query": "机场",
+            "candidates": [
+              {
+                "poiname": "成都双流国际机场",
+                "lat": 30.57,
+                "lon": 103.95
+              },
+              {
+                "poiname": "成都天府国际机场",
+                "lat": 30.31,
+                "lon": 104.44
+              }
+            ]
+          }
+        ],
+        "search": {
+          "query": "机场",
+          "city": "",
+          "district": "",
+          "reference": "",
+          "entrance": ""
+        },
+        "instruction": "向用户展示候选，等待下一轮确认"
+      }
+    },
+    {
+      "id": "airportShortNameRejectsUnverifiedPrefixAndMismatchedDetailId-539",
+      "schema": 0,
+      "args": {
+        "destinations": [
+          "虹桥机场"
+        ],
+        "location": "121.4,31.2"
+      },
+      "calls": [
+        {
+          "tool": "maps_regeocode",
+          "args": {
+            "location": "121.4,31.2"
+          },
+          "value": "{}"
+        }
+      ],
+      "result": {
+        "destinations": [
+          {
+            "query": "虹桥机场",
+            "candidates": []
+          }
+        ],
+        "message": "请说要查找的城市。",
+        "search": {
+          "query": "虹桥机场",
+          "city": "",
+          "district": "",
+          "reference": "",
+          "entrance": ""
+        },
+        "instruction": "请说要查找的城市。"
+      }
+    },
+    {
+      "id": "airportShortNameUsesSameIdCityEvidenceBeforeRejectingIdentity-524",
+      "schema": 0,
+      "args": {
+        "locationReferenceCity": "上海市",
+        "destinations": [
+          "虹桥机场"
+        ],
+        "location": "121.4,31.2"
+      },
+      "calls": [
+        {
+          "tool": "maps_text_search",
+          "args": {
+            "keywords": "虹桥机场",
+            "city": "上海市"
+          },
+          "value": "{\"pois\":[{\"id\":\"root\",\"name\":\"上海虹桥国际机场\"},\n         {\"id\":\"terminal\",\"name\":\"上海虹桥国际机场T2航站楼\"},\n         {\"id\":\"parking\",\"name\":\"上海虹桥国际机场停车场\"}]}\n"
+        },
+        {
+          "tool": "maps_search_detail",
+          "args": {
+            "id": "root"
+          },
+          "value": "{\"id\":\"root\",\"name\":\"上海虹桥国际机场\",\"city\":\"上海市\",\"location\":\"121.33,31.20\"}\n"
+        }
+      ],
+      "result": {
+        "destinations": [
+          {
+            "query": "虹桥机场",
+            "candidates": [
+              {
+                "poiname": "上海虹桥国际机场",
+                "lat": 31.2,
+                "lon": 121.33
+              }
+            ]
+          }
+        ],
+        "search": {
+          "query": "虹桥机场",
+          "city": "",
+          "district": "",
+          "reference": "",
+          "entrance": ""
+        },
+        "instruction": "向用户展示候选，等待下一轮确认"
+      }
+    },
+    {
+      "id": "airportTextResultsWithoutCoordinatesAreGeocodedBeforeNearbyTerminals-1236",
+      "schema": 1,
+      "args": {
+        "destinations": [
+          "机场"
+        ],
+        "location": "104.0665,30.5728",
+        "limit": 3
+      },
+      "calls": [
+        {
+          "tool": "maps_regeocode",
+          "args": {
+            "location": "104.0665,30.5728"
+          },
+          "value": "{\"regeocode\":{\"addressComponent\":{\"city\":\"成都市\"}}}"
+        },
+        {
+          "tool": "maps_around_search",
+          "args": {
+            "keywords": "机场",
+            "location": "104.0665,30.5728",
+            "radius": "50000"
+          },
+          "value": "{\"pois\":[\n {\"name\":\"成都双流国际机场T1航站楼\",\"address\":\"机场迎宾大道\"},\n {\"name\":\"成都双流国际机场T2航站楼\",\"address\":\"机场北二路\"},\n {\"name\":\"新津机场\",\"address\":\"桥津上街\"}]}\n"
+        },
+        {
+          "tool": "maps_text_search",
+          "args": {
+            "keywords": "机场",
+            "city": "成都市"
+          },
+          "value": "{\"pois\":[\n {\"name\":\"成都双流国际机场\",\"address\":\"机场北二路\"},\n {\"name\":\"成都天府国际机场\",\"address\":\"空港大道\"}]}\n"
+        },
+        {
+          "tool": "maps_text_search",
+          "args": {
+            "keywords": "机场",
+            "city": "成都市"
+          },
+          "value": "{\"pois\":[\n {\"name\":\"成都双流国际机场\",\"address\":\"机场北二路\"},\n {\"name\":\"成都天府国际机场\",\"address\":\"空港大道\"}]}\n"
+        },
+        {
+          "tool": "maps_geo",
+          "args": {
+            "address": "成都市 机场北二路 成都双流国际机场",
+            "city": "成都市"
+          },
+          "value": "{\"results\":[{\"location\":\"103.956,30.570\"}]}"
+        },
+        {
+          "tool": "maps_regeocode",
+          "args": {
+            "location": "103.956,30.57"
+          },
+          "value": "{\"regeocode\":{\"addressComponent\":{\"city\":\"成都市\"}}}"
+        },
+        {
+          "tool": "maps_geo",
+          "args": {
+            "address": "成都市 空港大道 成都天府国际机场",
+            "city": "成都市"
+          },
+          "value": "{\"results\":[{\"location\":\"104.441,30.319\"}]}"
+        },
+        {
+          "tool": "maps_regeocode",
+          "args": {
+            "location": "104.441,30.319"
+          },
+          "value": "{\"regeocode\":{\"addressComponent\":{\"city\":\"成都市\"}}}"
+        },
+        {
+          "tool": "maps_geo",
+          "args": {
+            "address": "成都市 桥津上街 新津机场",
+            "city": "成都市"
+          },
+          "value": "{\"results\":[{\"location\":\"103.956,30.570\"}]}"
+        },
+        {
+          "tool": "maps_regeocode",
+          "args": {
+            "location": "103.956,30.57"
+          },
+          "value": "{\"regeocode\":{\"addressComponent\":{\"city\":\"成都市\"}}}"
+        }
+      ],
+      "result": {
+        "destinations": [
+          {
+            "query": "机场",
+            "candidates": [
+              {
+                "poiname": "成都双流国际机场",
+                "lat": 30.57,
+                "lon": 103.956,
+                "address": "机场北二路"
+              },
+              {
+                "poiname": "成都天府国际机场",
+                "lat": 30.319,
+                "lon": 104.441,
+                "address": "空港大道"
+              },
+              {
+                "poiname": "新津机场",
+                "lat": 30.57,
+                "lon": 103.956,
+                "address": "桥津上街"
+              }
+            ]
+          }
+        ],
+        "search": {
+          "query": "机场",
+          "city": "",
+          "district": "",
+          "reference": "",
+          "entrance": ""
+        },
+        "instruction": "向用户展示候选，等待下一轮确认"
+      }
+    },
+    {
+      "id": "ambiguousReferenceRequestsAnAddressAndDoesNotUseVehicle-720",
+      "schema": 1,
+      "args": {
+        "destinations": [
+          "咖啡店"
+        ],
+        "city": "上海",
+        "reference": "人民广场",
+        "location": "116.30,39.90"
+      },
+      "calls": [
+        {
+          "tool": "maps_text_search",
+          "args": {
+            "keywords": "人民广场",
+            "city": "上海"
+          },
+          "value": "{\"pois\":[{\"name\":\"人民广场\",\"city\":\"上海市\",\"location\":\"121.47,31.23\"},\n         {\"name\":\"人民广场\",\"city\":\"上海市\",\"location\":\"121.57,31.20\"}]}\n"
+        }
+      ],
+      "result": {
+        "destinations": [
+          {
+            "query": "咖啡店",
+            "candidates": []
+          }
+        ],
+        "message": "请说更具体的参考地点名称或地址。",
+        "search": {
+          "query": "咖啡店",
+          "city": "上海",
+          "district": "",
+          "reference": "人民广场",
+          "entrance": ""
+        },
+        "instruction": "请说更具体的参考地点名称或地址。"
+      }
+    },
+    {
+      "id": "aroundSearchFailureFallsBackToTextSearch-1136",
+      "schema": 1,
+      "args": {
+        "locationReferenceCity": "成都市",
+        "destinations": [
+          "咖啡店"
+        ],
+        "location": "104.0665,30.5728"
+      },
+      "calls": [
+        {
+          "tool": "maps_around_search",
+          "args": {
+            "keywords": "咖啡店",
+            "location": "104.0665,30.5728",
+            "radius": "50000"
+          },
+          "error": "around temporarily unavailable"
+        },
+        {
+          "tool": "maps_text_search",
+          "args": {
+            "keywords": "咖啡店",
+            "city": "成都市"
+          },
+          "value": "{\"pois\":[{\"name\":\"附近咖啡店\",\"address\":\"人民路\"}]}"
+        },
+        {
+          "tool": "maps_geo",
+          "args": {
+            "address": "成都市 人民路 附近咖啡店",
+            "city": "成都市"
+          },
+          "value": "{\"results\":[{\"city\":\"成都市\",\"location\":\"104.441,30.319\"}]}"
+        }
+      ],
+      "result": {
+        "destinations": [
+          {
+            "query": "咖啡店",
+            "candidates": [
+              {
+                "poiname": "附近咖啡店",
+                "lat": 30.319,
+                "lon": 104.441,
+                "address": "人民路"
+              }
+            ]
+          }
+        ],
+        "search": {
+          "query": "咖啡店",
+          "city": "",
+          "district": "",
+          "reference": "",
+          "entrance": ""
+        },
+        "instruction": "向用户展示候选，等待下一轮确认"
+      }
+    },
+    {
+      "id": "aroundSearchReturnsNavigationReadyCoordinatesWithoutGeo-1015",
+      "schema": 1,
+      "args": {
+        "locationReferenceCity": "北京市",
+        "destinations": [
+          "咖啡店"
+        ],
+        "location": "116.30,39.90"
+      },
+      "calls": [
+        {
+          "tool": "maps_around_search",
+          "args": {
+            "keywords": "咖啡店",
+            "location": "116.30,39.90",
+            "radius": "50000"
+          },
+          "value": "{\"pois\":[{\"name\":\"最近咖啡店\",\"address\":\"中关村\",\"city\":\"北京市\",\"location\":\"116.31,39.91\"}]}"
+        }
+      ],
+      "result": {
+        "destinations": [
+          {
+            "query": "咖啡店",
+            "candidates": [
+              {
+                "poiname": "最近咖啡店",
+                "lat": 39.91,
+                "lon": 116.31,
+                "address": "中关村"
+              }
+            ]
+          }
+        ],
+        "search": {
+          "query": "咖啡店",
+          "city": "",
+          "district": "",
+          "reference": "",
+          "entrance": ""
+        },
+        "instruction": "向用户展示候选，等待下一轮确认"
+      }
+    },
+    {
+      "id": "brandUsesDetailEvidenceWhenTextSearchHasNoCoordinates-608",
+      "schema": 0,
+      "args": {
+        "destinations": [
+          "星巴克"
+        ],
+        "city": "北京",
+        "constraints": [
+          {
+            "brand": "星巴克"
+          }
+        ]
+      },
+      "calls": [
+        {
+          "tool": "maps_text_search",
+          "args": {
+            "keywords": "星巴克",
+            "city": "北京"
+          },
+          "value": "{\"pois\":[{\"id\":\"cafe\",\"name\":\"星巴克(北京太古里臻选旗舰店)\",\"address\":\"三里屯路19号\"}]}\n"
+        },
+        {
+          "tool": "maps_search_detail",
+          "args": {
+            "id": "cafe"
+          },
+          "value": "{\"id\":\"cafe\",\"name\":\"星巴克(北京太古里臻选旗舰店)\",\"city\":\"北京市\",\n \"location\":\"116.454755,39.934478\",\"type\":\"餐饮服务;咖啡厅;星巴克咖啡\"}\n"
+        }
+      ],
+      "result": {
+        "destinations": [
+          {
+            "query": "星巴克",
+            "candidates": [
+              {
+                "poiname": "星巴克(北京太古里臻选旗舰店)",
+                "lat": 39.934478,
+                "lon": 116.454755,
+                "address": "三里屯路19号",
+                "conditionEvidence": [
+                  {
+                    "condition": "brand",
+                    "field": "name",
+                    "source": "amap_poi",
+                    "value": "星巴克(北京太古里臻选旗舰店)",
+                    "retrievedAt": "2026-12-14T06:36:28.183444200Z"
+                  }
+                ],
+                "matchSummary": "高德名称含“星巴克”"
+              }
+            ]
+          }
+        ],
+        "search": {
+          "query": "星巴克",
+          "city": "北京",
+          "district": "",
+          "reference": "",
+          "entrance": "",
+          "constraints": [
+            {
+              "brand": "星巴克"
+            }
+          ]
+        },
+        "instruction": "向用户展示候选，等待下一轮确认"
+      }
+    },
+    {
+      "id": "broadAirportSearchMergesNearbyAndCitywideResultsAndDeduplicatesTerminals-1109",
+      "schema": 1,
+      "args": {
+        "destinations": [
+          "机场"
+        ],
+        "location": "104.0665,30.5728",
+        "limit": 3
+      },
+      "calls": [
+        {
+          "tool": "maps_regeocode",
+          "args": {
+            "location": "104.0665,30.5728"
+          },
+          "value": "{\"regeocode\":{\"addressComponent\":{\"city\":\"成都市\"}}}"
+        },
+        {
+          "tool": "maps_around_search",
+          "args": {
+            "keywords": "机场",
+            "location": "104.0665,30.5728",
+            "radius": "50000"
+          },
+          "value": "{\"pois\":[\n {\"name\":\"成都双流国际机场-T1航站楼\",\"location\":\"103.9500,30.5700\"},\n {\"name\":\"成都双流国际机场-T2航站楼\",\"location\":\"103.9600,30.5800\"}]}\n"
+        },
+        {
+          "tool": "maps_regeocode",
+          "args": {
+            "location": "103.95,30.57"
+          },
+          "value": "{\"regeocode\":{\"addressComponent\":{\"city\":\"成都市\"}}}"
+        },
+        {
+          "tool": "maps_regeocode",
+          "args": {
+            "location": "103.96,30.58"
+          },
+          "value": "{\"regeocode\":{\"addressComponent\":{\"city\":\"成都市\"}}}"
+        },
+        {
+          "tool": "maps_text_search",
+          "args": {
+            "keywords": "机场",
+            "city": "成都市"
+          },
+          "value": "{\"pois\":[\n {\"name\":\"成都双流国际机场\",\"location\":\"103.9500,30.5700\"},\n {\"name\":\"成都天府国际机场\",\"location\":\"104.4410,30.3190\"}]}\n"
+        },
+        {
+          "tool": "maps_regeocode",
+          "args": {
+            "location": "103.95,30.57"
+          },
+          "value": "{\"regeocode\":{\"addressComponent\":{\"city\":\"成都市\"}}}"
+        },
+        {
+          "tool": "maps_regeocode",
+          "args": {
+            "location": "104.441,30.319"
+          },
+          "value": "{\"regeocode\":{\"addressComponent\":{\"city\":\"成都市\"}}}"
+        }
+      ],
+      "result": {
+        "destinations": [
+          {
+            "query": "机场",
+            "candidates": [
+              {
+                "poiname": "成都双流国际机场",
+                "lat": 30.57,
+                "lon": 103.95
+              },
+              {
+                "poiname": "成都天府国际机场",
+                "lat": 30.319,
+                "lon": 104.441
+              }
+            ]
+          }
+        ],
+        "search": {
+          "query": "机场",
+          "city": "",
+          "district": "",
+          "reference": "",
+          "entrance": ""
+        },
+        "instruction": "向用户展示候选，等待下一轮确认"
+      }
+    },
+    {
+      "id": "cachedReferenceCityFillsOnlyMissingCityAfterExplicitDestinationParsing-262",
+      "schema": 1,
+      "args": {
+        "destinations": [
+          "博物馆"
+        ],
+        "city": "北京",
+        "locationReferenceCity": "上海市"
+      },
+      "calls": [
+        {
+          "tool": "maps_text_search",
+          "args": {
+            "keywords": "博物馆",
+            "city": "北京"
+          },
+          "value": "{\"pois\":[{\"name\":\"中国国家博物馆\",\"city\":\"北京市\",\"location\":\"116.401,39.905\"}]}"
+        }
+      ],
+      "result": {
+        "destinations": [
+          {
+            "query": "博物馆",
+            "candidates": [
+              {
+                "poiname": "中国国家博物馆",
+                "lat": 39.905,
+                "lon": 116.401
+              }
+            ]
+          }
+        ],
+        "search": {
+          "query": "博物馆",
+          "city": "北京",
+          "district": "",
+          "reference": "",
+          "entrance": ""
+        },
+        "instruction": "向用户展示候选，等待下一轮确认"
+      }
+    },
+    {
+      "id": "chargingSearchReturnsStationWithoutClaimingAvailability-965",
+      "schema": 1,
+      "args": {
+        "locationReferenceCity": "杭州市",
+        "destinations": [
+          "附近的充电站"
+        ],
+        "location": "120.1,30.1"
+      },
+      "calls": [
+        {
+          "tool": "maps_around_search",
+          "args": {
+            "keywords": "附近的充电站",
+            "location": "120.1,30.1",
+            "radius": "50000"
+          },
+          "value": "{\"pois\":[{\"name\":\"新能源充电站\",\"city\":\"杭州市\",\"location\":\"120.1,30.1\"}]}\n"
+        }
+      ],
+      "result": {
+        "destinations": [
+          {
+            "query": "附近的充电站",
+            "candidates": [
+              {
+                "poiname": "新能源充电站",
+                "lat": 30.1,
+                "lon": 120.1
+              }
+            ]
+          }
+        ],
+        "search": {
+          "query": "附近的充电站",
+          "city": "",
+          "district": "",
+          "reference": "",
+          "entrance": ""
+        },
+        "availabilityNotice": "充电桩空闲状态未知。",
+        "instruction": "向用户展示候选，等待下一轮确认"
+      }
+    },
+    {
+      "id": "citylessUnscopedPoiNeedsLocationEvidenceEvenWhenNameMatches-94",
+      "schema": 1,
+      "args": {
+        "destinations": [
+          "东湖"
+        ],
+        "locationReferenceCity": "成都市"
+      },
+      "calls": [
+        {
+          "tool": "maps_text_search",
+          "args": {
+            "keywords": "东湖",
+            "city": "成都市"
+          },
+          "value": "{\"pois\":[{\"name\":\"东湖\",\"location\":\"114.39,30.56\"},\n         {\"name\":\"东湖\",\"location\":\"104.08,30.61\"}]}\n"
+        },
+        {
+          "tool": "maps_regeocode",
+          "args": {
+            "location": "114.39,30.56"
+          },
+          "value": "{\"city\":\"武汉市\"}"
+        },
+        {
+          "tool": "maps_regeocode",
+          "args": {
+            "location": "104.08,30.61"
+          },
+          "value": "{\"city\":\"成都市\"}"
+        }
+      ],
+      "result": {
+        "destinations": [
+          {
+            "query": "东湖",
+            "candidates": [
+              {
+                "poiname": "东湖",
+                "lat": 30.61,
+                "lon": 104.08
+              }
+            ]
+          }
+        ],
+        "search": {
+          "query": "东湖",
+          "city": "",
+          "district": "",
+          "reference": "",
+          "entrance": ""
+        },
+        "instruction": "向用户展示候选，等待下一轮确认"
+      }
+    },
+    {
+      "id": "cityQualifiedBrandKeepsBranchesAndBrandEvidence-388",
+      "schema": 1,
+      "args": {
+        "destinations": [
+          "北京星巴克"
+        ],
+        "constraints": [
+          {
+            "brand": "星巴克"
+          }
+        ]
+      },
+      "calls": [
+        {
+          "tool": "maps_text_search",
+          "args": {
+            "keywords": "星巴克",
+            "city": "北京"
+          },
+          "value": "{\"pois\":[{\"name\":\"星巴克(北京三里屯店)\",\"city\":\"北京市\",\"location\":\"116.45,39.93\"},\n         {\"name\":\"其他咖啡店\",\"city\":\"北京市\",\"location\":\"116.4,39.9\"}]}\n"
+        }
+      ],
+      "result": {
+        "destinations": [
+          {
+            "query": "星巴克",
+            "candidates": [
+              {
+                "poiname": "星巴克(北京三里屯店)",
+                "lat": 39.93,
+                "lon": 116.45,
+                "conditionEvidence": [
+                  {
+                    "condition": "brand",
+                    "field": "name",
+                    "source": "amap_poi",
+                    "value": "星巴克(北京三里屯店)",
+                    "retrievedAt": "2026-12-14T06:36:29.970682900Z"
+                  }
+                ],
+                "matchSummary": "高德名称含“星巴克”"
+              }
+            ]
+          }
+        ],
+        "search": {
+          "query": "星巴克",
+          "city": "北京",
+          "district": "",
+          "reference": "",
+          "entrance": "",
+          "constraints": [
+            {
+              "brand": "星巴克"
+            }
+          ]
+        },
+        "instruction": "向用户展示候选，等待下一轮确认"
+      }
+    },
+    {
+      "id": "constrainedSearchMatchesNamesAndProviderCategoriesBeforeApplyingDisplayLimit-848",
+      "schema": 1,
+      "args": {
+        "destinations": [
+          "咖啡厅"
+        ],
+        "city": "杭州",
+        "limit": 1,
+        "constraints": [
+          {
+            "brand": "目标品牌",
+            "category": "咖啡厅"
+          }
+        ]
+      },
+      "calls": [
+        {
+          "tool": "maps_text_search",
+          "args": {
+            "keywords": "目标品牌 咖啡厅",
+            "city": "杭州"
+          },
+          "value": "{\"pois\":[{\"name\":\"其他品牌\",\"type\":\"餐饮服务;咖啡厅\",\"city\":\"杭州市\",\"location\":\"120.1,30.1\"},\n         {\"name\":\"目标品牌\",\"type\":\"餐饮服务;咖啡厅\",\"city\":\"杭州市\",\"location\":\"120.2,30.2\"}]}\n"
+        }
+      ],
+      "result": {
+        "destinations": [
+          {
+            "query": "咖啡厅",
+            "candidates": [
+              {
+                "poiname": "目标品牌",
+                "lat": 30.2,
+                "lon": 120.2,
+                "conditionEvidence": [
+                  {
+                    "condition": "brand",
+                    "field": "name",
+                    "source": "amap_poi",
+                    "value": "目标品牌",
+                    "retrievedAt": "2026-12-14T06:36:29.950293400Z"
+                  },
+                  {
+                    "condition": "category",
+                    "field": "type",
+                    "source": "amap_poi",
+                    "value": "餐饮服务;咖啡厅",
+                    "retrievedAt": "2026-12-14T06:36:29.950293400Z"
+                  }
+                ],
+                "matchSummary": "高德名称含“目标品牌”，地图分类为“咖啡厅”"
+              }
+            ]
+          }
+        ],
+        "search": {
+          "query": "咖啡厅",
+          "city": "杭州",
+          "district": "",
+          "reference": "",
+          "entrance": "",
+          "constraints": [
+            {
+              "brand": "目标品牌",
+              "category": "咖啡厅"
+            }
+          ]
+        },
+        "instruction": "向用户展示候选，等待下一轮确认"
+      }
+    },
+    {
+      "id": "constrainedSearchVerifiesCategoryAndCoordinatesFromMatchingPoiDetail-879",
+      "schema": 2,
+      "args": {
+        "destinations": [
+          "咖啡厅"
+        ],
+        "city": "杭州",
+        "constraints": [
+          {
+            "brand": "目标品牌",
+            "category": "咖啡厅"
+          }
+        ]
+      },
+      "calls": [
+        {
+          "tool": "maps_text_search",
+          "args": {
+            "keywords": "目标品牌 咖啡厅",
+            "city": "杭州"
+          },
+          "value": "{\"pois\":[{\"name\":\"目标品牌咖啡\",\"id\":\"coffee-id\",\"typecode\":\"050500\"},\n         {\"name\":\"另一目标品牌\",\"id\":\"other-id\",\"typecode\":\"050500\"}]}\n"
+        },
+        {
+          "tool": "maps_search_detail",
+          "args": {
+            "id": "coffee-id"
+          },
+          "value": "{\"id\":\"coffee-id\",\"type\":\"餐饮服务;咖啡厅\",\"city\":\"杭州市\",\"location\":\"120.1,30.1\"}\n"
+        },
+        {
+          "tool": "maps_search_detail",
+          "args": {
+            "id": "other-id"
+          },
+          "value": "{\"id\":\"wrong-id\",\"type\":\"餐饮服务;咖啡厅\",\"city\":\"杭州市\",\"location\":\"120.2,30.2\"}\n"
+        }
+      ],
+      "result": {
+        "destinations": [
+          {
+            "query": "咖啡厅",
+            "candidates": [
+              {
+                "poiname": "目标品牌咖啡",
+                "lat": 30.1,
+                "lon": 120.1,
+                "conditionEvidence": [
+                  {
+                    "condition": "brand",
+                    "field": "name",
+                    "source": "amap_poi",
+                    "value": "目标品牌咖啡",
+                    "retrievedAt": "2026-12-14T06:36:29.541578100Z"
+                  },
+                  {
+                    "condition": "category",
+                    "field": "type",
+                    "source": "amap_poi",
+                    "value": "餐饮服务;咖啡厅",
+                    "retrievedAt": "2026-12-14T06:36:29.541578100Z"
+                  }
+                ],
+                "matchSummary": "高德名称含“目标品牌”，地图分类为“咖啡厅”"
+              }
+            ]
+          }
+        ],
+        "search": {
+          "query": "咖啡厅",
+          "city": "杭州",
+          "district": "",
+          "reference": "",
+          "entrance": "",
+          "constraints": [
+            {
+              "brand": "目标品牌",
+              "category": "咖啡厅"
+            }
+          ]
+        },
+        "instruction": "向用户展示候选，等待下一轮确认"
+      }
+    },
+    {
+      "id": "coordinateLessAroundSearchFallsBackToTextSearchBeforeGeo-1061",
+      "schema": 1,
+      "args": {
+        "locationReferenceCity": "成都市",
+        "destinations": [
+          "咖啡店"
+        ],
+        "location": "104.06,30.65"
+      },
+      "calls": [
+        {
+          "tool": "maps_around_search",
+          "args": {
+            "keywords": "咖啡店",
+            "location": "104.06,30.65",
+            "radius": "50000"
+          },
+          "value": "{\"pois\":[{\"name\":\"附近咖啡店\",\"address\":\"人民路\"}]}"
+        },
+        {
+          "tool": "maps_text_search",
+          "args": {
+            "keywords": "咖啡店",
+            "city": "成都市"
+          },
+          "value": "{\"pois\":[{\"name\":\"附近咖啡店\",\"address\":\"人民路\",\"city\":\"成都市\",\"location\":\"104.07,30.67\"}]}"
+        }
+      ],
+      "result": {
+        "destinations": [
+          {
+            "query": "咖啡店",
+            "candidates": [
+              {
+                "poiname": "附近咖啡店",
+                "lat": 30.67,
+                "lon": 104.07,
+                "address": "人民路"
+              }
+            ]
+          }
+        ],
+        "search": {
+          "query": "咖啡店",
+          "city": "",
+          "district": "",
+          "reference": "",
+          "entrance": ""
+        },
+        "instruction": "向用户展示候选，等待下一轮确认"
+      }
+    },
+    {
+      "id": "coordinateLessReferenceUsesVerifiedLandmarkBeforeAroundSearch-704",
+      "schema": 1,
+      "args": {
+        "destinations": [
+          "咖啡店"
+        ],
+        "city": "上海",
+        "reference": "人民广场"
+      },
+      "calls": [
+        {
+          "tool": "maps_text_search",
+          "args": {
+            "keywords": "人民广场",
+            "city": "上海"
+          },
+          "value": "{\"pois\":[{\"name\":\"人民广场\",\"cityname\":\"上海市\",\"address\":\"人民大道\"}]}\n"
+        },
+        {
+          "tool": "maps_geo",
+          "args": {
+            "city": "上海",
+            "address": "上海 人民大道 人民广场"
+          },
+          "value": "{\"geocodes\":[{\"formatted_address\":\"上海市人民大道人民广场\",\"city\":\"上海市\",\"location\":\"121.47,31.23\"}]}\n"
+        },
+        {
+          "tool": "maps_around_search",
+          "args": {
+            "keywords": "咖啡店",
+            "location": "121.47,31.23",
+            "radius": "5000"
+          },
+          "value": "{\"pois\":[{\"name\":\"咖啡店\",\"city\":\"上海市\",\"location\":\"121.48,31.23\"}]}\n"
+        }
+      ],
+      "result": {
+        "destinations": [
+          {
+            "query": "咖啡店",
+            "candidates": [
+              {
+                "poiname": "咖啡店",
+                "lat": 31.23,
+                "lon": 121.48
+              }
+            ]
+          }
+        ],
+        "search": {
+          "query": "咖啡店",
+          "city": "上海",
+          "district": "",
+          "reference": "人民广场",
+          "entrance": ""
+        },
+        "instruction": "向用户展示候选，等待下一轮确认"
+      }
+    },
+    {
+      "id": "diagnosticTraceShowsPerStopQueriesAndCategoryRejectionWithoutChangingResult-220",
+      "schema": 1,
+      "args": {
+        "destinations": [
+          "北京南站",
+          "北京西站"
+        ],
+        "city": "北京市",
+        "constraints": [
+          {},
+          {
+            "category": "咖啡厅"
+          }
+        ]
+      },
+      "calls": [
+        {
+          "tool": "maps_text_search",
+          "args": {
+            "keywords": "北京南站",
+            "city": "北京市"
+          },
+          "value": "{\"pois\":[{\"name\":\"北京南站\",\"city\":\"北京市\",\"type\":\"交通设施服务;火车站\",\"location\":\"116.38,39.87\",\"address\":\"私人路123号\"}]}"
+        },
+        {
+          "tool": "maps_text_search",
+          "args": {
+            "keywords": "北京西站",
+            "city": "北京市"
+          },
+          "value": "{\"pois\":[{\"name\":\"北京西站\",\"city\":\"北京市\",\"type\":\"交通设施服务;火车站\",\"location\":\"116.38,39.87\",\"address\":\"私人路123号\"}]}"
+        }
+      ],
+      "result": {
+        "destinations": [
+          {
+            "query": "北京南站",
+            "candidates": [
+              {
+                "poiname": "北京南站",
+                "lat": 39.87,
+                "lon": 116.38,
+                "address": "私人路123号"
+              }
+            ]
+          },
+          {
+            "query": "北京西站",
+            "candidates": []
+          }
+        ],
+        "blocked": true,
+        "message": "地图未能核验全部地点条件。请补充地点名称，或说明可以放宽哪些条件。",
+        "instruction": "不得打开路线。地图未能核验全部地点条件。请补充地点名称，或说明可以放宽哪些条件。"
+      }
+    },
+    {
+      "id": "diagnosticTraceShowsPerStopQueriesAndCategoryRejectionWithoutChangingResult-221",
+      "schema": 1,
+      "args": {
+        "destinations": [
+          "北京南站",
+          "北京西站"
+        ],
+        "city": "北京市",
+        "constraints": [
+          {},
+          {
+            "category": "咖啡厅"
+          }
+        ]
+      },
+      "calls": [
+        {
+          "tool": "maps_text_search",
+          "args": {
+            "keywords": "北京南站",
+            "city": "北京市"
+          },
+          "value": "{\"pois\":[{\"name\":\"北京南站\",\"city\":\"北京市\",\"type\":\"交通设施服务;火车站\",\"location\":\"116.38,39.87\",\"address\":\"私人路123号\"}]}"
+        },
+        {
+          "tool": "maps_text_search",
+          "args": {
+            "keywords": "北京西站",
+            "city": "北京市"
+          },
+          "value": "{\"pois\":[{\"name\":\"北京西站\",\"city\":\"北京市\",\"type\":\"交通设施服务;火车站\",\"location\":\"116.38,39.87\",\"address\":\"私人路123号\"}]}"
+        }
+      ],
+      "result": {
+        "destinations": [
+          {
+            "query": "北京南站",
+            "candidates": [
+              {
+                "poiname": "北京南站",
+                "lat": 39.87,
+                "lon": 116.38,
+                "address": "私人路123号"
+              }
+            ]
+          },
+          {
+            "query": "北京西站",
+            "candidates": []
+          }
+        ],
+        "blocked": true,
+        "message": "地图未能核验全部地点条件。请补充地点名称，或说明可以放宽哪些条件。",
+        "instruction": "不得打开路线。地图未能核验全部地点条件。请补充地点名称，或说明可以放宽哪些条件。"
+      }
+    },
+    {
+      "id": "doesNotSubstituteAirportCenterForRequestedTerminal-803",
+      "schema": 1,
+      "args": {
+        "destinations": [
+          "虹桥机场 T2"
+        ],
+        "city": "上海"
+      },
+      "calls": [
+        {
+          "tool": "maps_text_search",
+          "args": {
+            "keywords": "虹桥机场 T2",
+            "city": "上海"
+          },
+          "value": "{\"pois\":[{\"name\":\"上海虹桥国际机场\",\"city\":\"上海市\",\"location\":\"121.33,31.20\"}]}\n"
+        }
+      ],
+      "result": {
+        "destinations": [
+          {
+            "query": "虹桥机场 T2",
+            "candidates": []
+          }
+        ],
+        "search": {
+          "query": "虹桥机场 T2",
+          "city": "上海",
+          "district": "",
+          "reference": "",
+          "entrance": "t2"
+        },
+        "message": "未找到指定入口，请说完整的入口名称。",
+        "instruction": "未找到指定入口，请说完整的入口名称。"
+      }
+    },
+    {
+      "id": "exactMuseumAndAirportEntranceNeverInheritUnrelatedReferenceCity-312",
+      "schema": 1,
+      "args": {
+        "locationReferenceCity": "上海市",
+        "destinations": [
+          "三亚凤凰国际机场T2航站楼"
+        ]
+      },
+      "calls": [
+        {
+          "tool": "maps_text_search",
+          "args": {
+            "keywords": "三亚凤凰国际机场T2航站楼",
+            "city": "三亚"
+          },
+          "value": "{}"
+        }
+      ],
+      "result": {
+        "destinations": [
+          {
+            "query": "三亚凤凰国际机场T2航站楼",
+            "candidates": []
+          }
+        ],
+        "search": {
+          "query": "三亚凤凰国际机场T2航站楼",
+          "city": "三亚",
+          "district": "",
+          "reference": "",
+          "entrance": "t2"
+        },
+        "message": "未找到指定入口，请说完整的入口名称。",
+        "instruction": "未找到指定入口，请说完整的入口名称。"
+      }
+    },
+    {
+      "id": "exactStationKeepsFullIdentityAndExhaustedReplayDoesNotFuzzyFill-430",
+      "schema": 1,
+      "args": {
+        "destinations": [
+          "导航到北京南站"
+        ],
+        "location": "116.4,39.9"
+      },
+      "calls": [
+        {
+          "tool": "maps_text_search",
+          "args": {
+            "keywords": "北京南站",
+            "city": "北京"
+          },
+          "value": "{\"pois\":[{\"name\":\"北京南站地铁站\",\"location\":\"116.38,39.86\"},\n         {\"name\":\"北海南站公交站\",\"location\":\"116.39,39.86\"},\n         {\"name\":\"北京南站东门\",\"location\":\"116.37,39.86\"},\n         {\"name\":\"北京南站\",\"city\":\"北京市\",\"location\":\"116.378517,39.865246\"}]}\n"
+        },
+        {
+          "tool": "maps_regeocode",
+          "args": {
+            "location": "116.38,39.86"
+          },
+          "value": "{}"
+        },
+        {
+          "tool": "maps_regeocode",
+          "args": {
+            "location": "116.39,39.86"
+          },
+          "value": "{}"
+        },
+        {
+          "tool": "maps_regeocode",
+          "args": {
+            "location": "116.37,39.86"
+          },
+          "value": "{}"
+        }
+      ],
+      "result": {
+        "destinations": [
+          {
+            "query": "北京南站",
+            "candidates": [
+              {
+                "poiname": "北京南站",
+                "lat": 39.865246,
+                "lon": 116.378517
+              }
+            ]
+          }
+        ],
+        "search": {
+          "query": "北京南站",
+          "city": "北京",
+          "district": "",
+          "reference": "",
+          "entrance": ""
+        },
+        "instruction": "向用户展示候选，等待下一轮确认"
+      }
+    },
+    {
+      "id": "exactStationKeepsFullIdentityAndExhaustedReplayDoesNotFuzzyFill-440",
+      "schema": 1,
+      "args": {
+        "city": "北京",
+        "district": "",
+        "reference": "",
+        "entrance": "",
+        "destinations": [
+          "北京南站"
+        ],
+        "excluded": [
+          {
+            "poiname": "北京南站",
+            "lat": 39.865246,
+            "lon": 116.378517
+          }
+        ]
+      },
+      "calls": [
+        {
+          "tool": "maps_text_search",
+          "args": {
+            "keywords": "北京南站",
+            "city": "北京"
+          },
+          "value": "{\"pois\":[{\"name\":\"北京南站地铁站\",\"location\":\"116.38,39.86\"},\n         {\"name\":\"北海南站公交站\",\"location\":\"116.39,39.86\"},\n         {\"name\":\"北京南站东门\",\"location\":\"116.37,39.86\"},\n         {\"name\":\"北京南站\",\"city\":\"北京市\",\"location\":\"116.378517,39.865246\"}]}\n"
+        },
+        {
+          "tool": "maps_regeocode",
+          "args": {
+            "location": "116.38,39.86"
+          },
+          "value": "{}"
+        },
+        {
+          "tool": "maps_regeocode",
+          "args": {
+            "location": "116.39,39.86"
+          },
+          "value": "{}"
+        },
+        {
+          "tool": "maps_regeocode",
+          "args": {
+            "location": "116.37,39.86"
+          },
+          "value": "{}"
+        }
+      ],
+      "result": {
+        "destinations": [
+          {
+            "query": "北京南站",
+            "candidates": []
+          }
+        ],
+        "search": {
+          "query": "北京南站",
+          "city": "北京",
+          "district": "",
+          "reference": "",
+          "entrance": ""
+        },
+        "message": "没有找到更多候选。",
+        "instruction": "没有找到更多候选。"
+      }
+    },
+    {
+      "id": "exactStationKeepsFullIdentityAndExhaustedReplayDoesNotFuzzyFill-444",
+      "schema": 1,
+      "args": {
+        "city": "天津",
+        "district": "",
+        "reference": "",
+        "entrance": "",
+        "destinations": [
+          "北京南站"
+        ]
+      },
+      "calls": [
+        {
+          "tool": "maps_text_search",
+          "args": {
+            "keywords": "北京南站",
+            "city": "天津"
+          },
+          "value": "{\"pois\":[{\"name\":\"北京南站地铁站\",\"location\":\"116.38,39.86\"},\n         {\"name\":\"北海南站公交站\",\"location\":\"116.39,39.86\"},\n         {\"name\":\"北京南站东门\",\"location\":\"116.37,39.86\"},\n         {\"name\":\"北京南站\",\"city\":\"北京市\",\"location\":\"116.378517,39.865246\"}]}\n"
+        },
+        {
+          "tool": "maps_regeocode",
+          "args": {
+            "location": "116.38,39.86"
+          },
+          "value": "{}"
+        },
+        {
+          "tool": "maps_regeocode",
+          "args": {
+            "location": "116.39,39.86"
+          },
+          "value": "{}"
+        },
+        {
+          "tool": "maps_regeocode",
+          "args": {
+            "location": "116.37,39.86"
+          },
+          "value": "{}"
+        }
+      ],
+      "result": {
+        "destinations": [
+          {
+            "query": "北京南站",
+            "candidates": []
+          }
+        ],
+        "search": {
+          "query": "北京南站",
+          "city": "天津",
+          "district": "",
+          "reference": "",
+          "entrance": ""
+        },
+        "message": "未找到可靠地点，请说更具体的地点名称。",
+        "instruction": "未找到可靠地点，请说更具体的地点名称。"
+      }
+    },
+    {
+      "id": "explicitlyRequestedAirportParkingIsPreserved-999",
+      "schema": 1,
+      "args": {
+        "locationReferenceCity": "成都市",
+        "destinations": [
+          "天府机场停车场"
+        ],
+        "location": "104.06,30.65"
+      },
+      "calls": [
+        {
+          "tool": "maps_text_search",
+          "args": {
+            "keywords": "天府机场停车场",
+            "city": "成都市"
+          },
+          "value": "{\"pois\":[{\"name\":\"天府机场停车场\",\"city\":\"成都市\",\"location\":\"104.44,30.31\"}]}"
+        }
+      ],
+      "result": {
+        "destinations": [
+          {
+            "query": "天府机场停车场",
+            "candidates": [
+              {
+                "poiname": "天府机场停车场",
+                "lat": 30.31,
+                "lon": 104.44
+              }
+            ]
+          }
+        ],
+        "search": {
+          "query": "天府机场停车场",
+          "city": "",
+          "district": "",
+          "reference": "",
+          "entrance": ""
+        },
+        "instruction": "向用户展示候选，等待下一轮确认"
+      }
+    },
+    {
+      "id": "failedAroundSearchUsesLocatedCityAndSchemaCompatibleStrictParameters-1470",
+      "schema": 3,
+      "args": {
+        "destinations": [
+          "火车站"
+        ],
+        "location": "104.06,30.65"
+      },
+      "calls": [
+        {
+          "tool": "maps_regeocode",
+          "args": {
+            "location": "104.06,30.65"
+          },
+          "value": "{\"city\":\"成都市\"}"
+        },
+        {
+          "tool": "maps_around_search",
+          "args": {
+            "keywords": "火车站",
+            "location": "104.06,30.65",
+            "radius": "50000"
+          },
+          "error": "unavailable"
+        },
+        {
+          "tool": "maps_text_search",
+          "args": {
+            "keywords": "火车站",
+            "types": "150200",
+            "city": "成都市",
+            "citylimit": "true",
+            "sortrule": "distance",
+            "offset": "25"
+          },
+          "value": "{\"pois\":[{\"name\":\"成都站\",\"location\":\"104.08,30.69\"}]}"
+        }
+      ],
+      "result": {
+        "destinations": [
+          {
+            "query": "火车站",
+            "candidates": [
+              {
+                "poiname": "成都站",
+                "lat": 30.69,
+                "lon": 104.08
+              }
+            ]
+          }
+        ],
+        "search": {
+          "query": "火车站",
+          "city": "",
+          "district": "",
+          "reference": "",
+          "entrance": ""
+        },
+        "instruction": "向用户展示候选，等待下一轮确认"
+      }
+    },
+    {
+      "id": "featureAndOpeningWithoutTrustedEvidenceBlockSelection-921",
+      "schema": 1,
+      "args": {
+        "destinations": [
+          "餐厅"
+        ],
+        "city": "杭州",
+        "constraints": [
+          {
+            "openNow": true,
+            "feature": "适合带孩子"
+          }
+        ]
+      },
+      "calls": [],
+      "result": {
+        "blocked": true,
+        "message": "地图无法核验“当前营业、适合带孩子”。请补充地点名称，或说明可以放宽哪些条件。",
+        "unknownConditions": [
+          "当前营业",
+          "适合带孩子"
+        ]
+      }
+    },
+    {
+      "id": "fixedCityDropsOutOfCityProviderResults-677",
+      "schema": 1,
+      "args": {
+        "destinations": [
+          "万象城"
+        ],
+        "city": "杭州",
+        "location": "116.30,39.90"
+      },
+      "calls": [
+        {
+          "tool": "maps_text_search",
+          "args": {
+            "keywords": "万象城",
+            "city": "杭州"
+          },
+          "value": "{\"pois\":[{\"name\":\"万象城\",\"cityname\":\"宁波市\",\"location\":\"121.55,29.87\"}]}\n"
+        },
+        {
+          "tool": "maps_geo",
+          "args": {
+            "address": "杭州 万象城 万象城",
+            "city": "杭州"
+          },
+          "value": "{}"
+        }
+      ],
+      "result": {
+        "destinations": [
+          {
+            "query": "万象城",
+            "candidates": []
+          }
+        ],
+        "search": {
+          "query": "万象城",
+          "city": "杭州",
+          "district": "",
+          "reference": "",
+          "entrance": ""
+        },
+        "message": "未找到可靠地点，请说更具体的地点名称。",
+        "instruction": "未找到可靠地点，请说更具体的地点名称。"
+      }
+    },
+    {
+      "id": "freshNearbyFallbackScopesTextToTrustedCityAndRetainsDistanceFiltering-283",
+      "schema": 1,
+      "args": {
+        "destinations": [
+          "博物馆"
+        ],
+        "location": "121.475,31.228",
+        "locationReferenceCity": "上海市"
+      },
+      "calls": [
+        {
+          "tool": "maps_around_search",
+          "args": {
+            "keywords": "博物馆",
+            "location": "121.475,31.228",
+            "radius": "50000"
+          },
+          "value": "{\"pois\":[]}"
+        },
+        {
+          "tool": "maps_text_search",
+          "args": {
+            "keywords": "博物馆",
+            "city": "上海市"
+          },
+          "value": "{\"pois\":[{\"name\":\"上海博物馆\",\"city\":\"上海市\",\"location\":\"121.475,31.228\"},{\"name\":\"中国国家博物馆\",\"city\":\"北京市\",\"location\":\"116.401,39.905\"}]}"
+        }
+      ],
+      "result": {
+        "destinations": [
+          {
+            "query": "博物馆",
+            "candidates": [
+              {
+                "poiname": "上海博物馆",
+                "lat": 31.228,
+                "lon": 121.475
+              }
+            ]
+          }
+        ],
+        "search": {
+          "query": "博物馆",
+          "city": "",
+          "district": "",
+          "reference": "",
+          "entrance": ""
+        },
+        "instruction": "向用户展示候选，等待下一轮确认"
+      }
+    },
+    {
+      "id": "genericTrainStationFallbackRanksLocalTextResultAndUsesCurrentCity-1338",
+      "schema": 1,
+      "args": {
+        "destinations": [
+          "火车站",
+          "成都天府国际机场"
+        ],
+        "location": "104.06,30.65"
+      },
+      "calls": [
+        {
+          "tool": "maps_regeocode",
+          "args": {
+            "location": "104.06,30.65"
+          },
+          "value": "{\"city\":\"成都市\"}"
+        },
+        {
+          "tool": "maps_around_search",
+          "args": {
+            "keywords": "火车站",
+            "location": "104.06,30.65",
+            "radius": "50000"
+          },
+          "value": "{\"pois\":[{\"name\":\"外地火车站\",\"city\":\"北京市\",\"location\":\"116.40,39.90\"}]}"
+        },
+        {
+          "tool": "maps_text_search",
+          "args": {
+            "keywords": "火车站",
+            "city": "成都市"
+          },
+          "value": "{\"pois\":[\n {\"name\":\"外地火车站\",\"city\":\"北京市\",\"location\":\"116.40,39.90\"},\n {\"name\":\"成都站\",\"city\":\"成都市\",\"location\":\"104.08,30.69\"}]}\n"
+        },
+        {
+          "tool": "maps_text_search",
+          "args": {
+            "keywords": "成都天府国际机场",
+            "city": "成都"
+          },
+          "value": "{\"pois\":[{\"name\":\"成都天府国际机场\",\"city\":\"成都市\",\"location\":\"104.44,30.31\"}]}"
+        }
+      ],
+      "result": {
+        "destinations": [
+          {
+            "query": "火车站",
+            "candidates": [
+              {
+                "poiname": "成都站",
+                "lat": 30.69,
+                "lon": 104.08
+              }
+            ]
+          },
+          {
+            "query": "成都天府国际机场",
+            "candidates": [
+              {
+                "poiname": "成都天府国际机场",
+                "lat": 30.31,
+                "lon": 104.44
+              }
+            ]
+          }
+        ],
+        "instruction": "保留每站候选及原有顺序，生成行程草稿并等待用户确认"
+      }
+    },
+    {
+      "id": "genericTrainStationWaypointRanksNearbyPointFirst-1304",
+      "schema": 1,
+      "args": {
+        "destinations": [
+          "火车站",
+          "成都天府国际机场"
+        ],
+        "location": "104.06,30.65"
+      },
+      "calls": [
+        {
+          "tool": "maps_regeocode",
+          "args": {
+            "location": "104.06,30.65"
+          },
+          "value": "{\"city\":\"成都市\"}"
+        },
+        {
+          "tool": "maps_around_search",
+          "args": {
+            "keywords": "火车站",
+            "location": "104.06,30.65",
+            "radius": "50000"
+          },
+          "value": "{\"pois\":[\n {\"name\":\"外地火车站\",\"city\":\"北京市\",\"location\":\"116.40,39.90\"},\n {\"name\":\"成都东站\",\"city\":\"成都市\",\"location\":\"104.14,30.63\"}]}\n"
+        },
+        {
+          "tool": "maps_text_search",
+          "args": {
+            "keywords": "成都天府国际机场",
+            "city": "成都"
+          },
+          "value": "{\"pois\":[{\"name\":\"成都天府国际机场\",\"city\":\"成都市\",\"location\":\"104.44,30.31\"}]}\n"
+        }
+      ],
+      "result": {
+        "destinations": [
+          {
+            "query": "火车站",
+            "candidates": [
+              {
+                "poiname": "成都东站",
+                "lat": 30.63,
+                "lon": 104.14
+              }
+            ]
+          },
+          {
+            "query": "成都天府国际机场",
+            "candidates": [
+              {
+                "poiname": "成都天府国际机场",
+                "lat": 30.31,
+                "lon": 104.44
+              }
+            ]
+          }
+        ],
+        "instruction": "保留每站候选及原有顺序，生成行程草稿并等待用户确认"
+      }
+    },
+    {
+      "id": "genericTrainStationWithoutLocationOrNearbyResultDoesNotOpenMultiStopRoute-1350",
+      "schema": 1,
+      "args": {
+        "destinations": [
+          "火车站",
+          "成都天府国际机场"
+        ]
+      },
+      "calls": [
+        {
+          "tool": "maps_text_search",
+          "args": {
+            "keywords": "成都天府国际机场",
+            "city": "成都"
+          },
+          "value": "{\"pois\":[{\"name\":\"外地火车站\",\"location\":\"116.40,39.90\"}]}"
+        },
+        {
+          "tool": "maps_regeocode",
+          "args": {
+            "location": "116.4,39.9"
+          },
+          "value": "{\"pois\":[{\"name\":\"外地火车站\",\"location\":\"116.40,39.90\"}]}"
+        }
+      ],
+      "result": {
+        "destinations": [
+          {
+            "query": "火车站",
+            "candidates": []
+          },
+          {
+            "query": "成都天府国际机场",
+            "candidates": []
+          }
+        ],
+        "message": "请说要查找的城市。",
+        "instruction": "不得打开路线。请说要查找的城市。"
+      }
+    },
+    {
+      "id": "genericTrainStationWithoutLocationOrNearbyResultDoesNotOpenMultiStopRoute-1356",
+      "schema": 1,
+      "args": {
+        "destinations": [
+          "火车站",
+          "成都天府国际机场"
+        ],
+        "location": "104.06,30.65"
+      },
+      "calls": [
+        {
+          "tool": "maps_regeocode",
+          "args": {
+            "location": "104.06,30.65"
+          },
+          "value": "{\"pois\":[{\"name\":\"外地火车站\",\"location\":\"116.40,39.90\"}]}"
+        },
+        {
+          "tool": "maps_text_search",
+          "args": {
+            "keywords": "成都天府国际机场",
+            "city": "成都"
+          },
+          "value": "{\"pois\":[{\"name\":\"外地火车站\",\"location\":\"116.40,39.90\"}]}"
+        },
+        {
+          "tool": "maps_regeocode",
+          "args": {
+            "location": "116.4,39.9"
+          },
+          "value": "{\"pois\":[{\"name\":\"外地火车站\",\"location\":\"116.40,39.90\"}]}"
+        }
+      ],
+      "result": {
+        "destinations": [
+          {
+            "query": "火车站",
+            "candidates": []
+          },
+          {
+            "query": "成都天府国际机场",
+            "candidates": []
+          }
+        ],
+        "message": "请说要查找的城市。",
+        "instruction": "不得打开路线。请说要查找的城市。"
+      }
+    },
+    {
+      "id": "geocodeCountsPointsAndFinalSelectionExplainsExclusions-174",
+      "schema": 1,
+      "args": {
+        "destinations": [
+          "模糊地点"
+        ],
+        "city": "保定",
+        "limit": 1
+      },
+      "calls": [
+        {
+          "tool": "maps_text_search",
+          "args": {
+            "keywords": "模糊地点",
+            "city": "保定"
+          },
+          "value": "{\"pois\":[{\"name\":\"候选一\"}]}"
+        },
+        {
+          "tool": "maps_geo",
+          "args": {
+            "address": "保定  候选一",
+            "city": "保定"
+          },
+          "value": "{\"geocodes\":[{\"city\":\"保定市\",\"location\":\"115.4696,38.8654\"}]}"
+        }
+      ],
+      "result": {
+        "destinations": [
+          {
+            "query": "模糊地点",
+            "candidates": [
+              {
+                "poiname": "候选一",
+                "lat": 38.8654,
+                "lon": 115.4696
+              }
+            ]
+          }
+        ],
+        "search": {
+          "query": "模糊地点",
+          "city": "保定",
+          "district": "",
+          "reference": "",
+          "entrance": ""
+        },
+        "instruction": "向用户展示候选，等待下一轮确认"
+      }
+    },
+    {
+      "id": "geocodesSearchResultsMissingCoordinates-1080",
+      "schema": 1,
+      "args": {
+        "destinations": [
+          "爱情广场"
+        ],
+        "city": "保定"
+      },
+      "calls": [
+        {
+          "tool": "maps_text_search",
+          "args": {
+            "keywords": "爱情广场",
+            "city": "保定"
+          },
+          "value": "{\"pois\":[{\"name\":\"爱情广场\",\"address\":\"竞秀区\"}]}"
+        },
+        {
+          "tool": "maps_geo",
+          "args": {
+            "address": "保定 竞秀区 爱情广场",
+            "city": "保定"
+          },
+          "value": "{\"geocodes\":[{\"city\":\"保定市\",\"location\":\"115.4696,38.8654\"}]}"
+        }
+      ],
+      "result": {
+        "destinations": [
+          {
+            "query": "爱情广场",
+            "candidates": [
+              {
+                "poiname": "爱情广场",
+                "lat": 38.8654,
+                "lon": 115.4696,
+                "address": "竞秀区"
+              }
+            ]
+          }
+        ],
+        "search": {
+          "query": "爱情广场",
+          "city": "保定",
+          "district": "",
+          "reference": "",
+          "entrance": ""
+        },
+        "instruction": "向用户展示候选，等待下一轮确认"
+      }
+    },
+    {
+      "id": "keepsOnlyThreeDistinctUnseenCandidatesInNextBatch-820",
+      "schema": 1,
+      "args": {
+        "destinations": [
+          "门店"
+        ],
+        "city": "杭州",
+        "limit": 5,
+        "excluded": [
+          {
+            "poiname": "门店A",
+            "lat": 30.1,
+            "lon": 120.1
+          }
+        ]
+      },
+      "calls": [
+        {
+          "tool": "maps_text_search",
+          "args": {
+            "keywords": "门店",
+            "city": "杭州"
+          },
+          "value": "{\"pois\":[\n  {\"name\":\"门店A\",\"city\":\"杭州市\",\"location\":\"120.1,30.1\"},\n  {\"name\":\"门店B\",\"city\":\"杭州市\",\"location\":\"120.2,30.1\"},\n  {\"name\":\"门店B\",\"city\":\"杭州市\",\"location\":\"120.2,30.1\"},\n  {\"name\":\"门店C\",\"city\":\"杭州市\",\"location\":\"120.3,30.1\"},\n  {\"name\":\"门店D\",\"city\":\"杭州市\",\"location\":\"120.4,30.1\"},\n  {\"name\":\"门店E\",\"city\":\"杭州市\",\"location\":\"120.5,30.1\"}]}\n"
+        }
+      ],
+      "result": {
+        "destinations": [
+          {
+            "query": "门店",
+            "candidates": [
+              {
+                "poiname": "门店B",
+                "lat": 30.1,
+                "lon": 120.2
+              },
+              {
+                "poiname": "门店C",
+                "lat": 30.1,
+                "lon": 120.3
+              },
+              {
+                "poiname": "门店D",
+                "lat": 30.1,
+                "lon": 120.4
+              }
+            ]
+          }
+        ],
+        "search": {
+          "query": "门店",
+          "city": "杭州",
+          "district": "",
+          "reference": "",
+          "entrance": ""
+        },
+        "instruction": "向用户展示候选，等待下一轮确认"
+      }
+    },
+    {
+      "id": "laterGenericStationStillSearchesFromCurrentVehiclePosition-1377",
+      "schema": 1,
+      "args": {
+        "destinations": [
+          "北京天安门",
+          "火车站"
+        ],
+        "location": "104.06,30.65"
+      },
+      "calls": [
+        {
+          "tool": "maps_text_search",
+          "args": {
+            "keywords": "北京天安门",
+            "city": "北京"
+          },
+          "value": "{\"pois\":[{\"name\":\"北京天安门\",\"city\":\"北京市\",\"location\":\"116.40,39.91\"}]}\n"
+        },
+        {
+          "tool": "maps_regeocode",
+          "args": {
+            "location": "104.06,30.65"
+          },
+          "value": "{\"city\":\"成都市\"}"
+        },
+        {
+          "tool": "maps_around_search",
+          "args": {
+            "keywords": "火车站",
+            "location": "104.06,30.65",
+            "radius": "50000"
+          },
+          "value": "{\"pois\":[{\"name\":\"成都东站\",\"city\":\"成都市\",\"location\":\"104.14,30.63\"}]}"
+        }
+      ],
+      "result": {
+        "destinations": [
+          {
+            "query": "北京天安门",
+            "candidates": [
+              {
+                "poiname": "北京天安门",
+                "lat": 39.91,
+                "lon": 116.4
+              }
+            ]
+          },
+          {
+            "query": "火车站",
+            "candidates": [
+              {
+                "poiname": "成都东站",
+                "lat": 30.63,
+                "lon": 104.14
+              }
+            ]
+          }
+        ],
+        "instruction": "保留每站候选及原有顺序，生成行程草稿并等待用户确认"
+      }
+    },
+    {
+      "id": "missingPositionRequestsCityInsteadOfUnboundedNearbySearch-835",
+      "schema": 1,
+      "args": {
+        "destinations": [
+          "附近的充电站"
+        ]
+      },
+      "calls": [],
+      "result": {
+        "destinations": [
+          {
+            "query": "附近的充电站",
+            "candidates": []
+          }
+        ],
+        "message": "请说要查找的城市。",
+        "search": {
+          "query": "附近的充电站",
+          "city": "",
+          "district": "",
+          "reference": "",
+          "entrance": ""
+        },
+        "instruction": "请说要查找的城市。"
+      }
+    },
+    {
+      "id": "mixedRailResultsResolveMissingCoordinatesBeforeChoosingNearest-1446",
+      "schema": 1,
+      "args": {
+        "destinations": [
+          "火车站"
+        ],
+        "location": "104.06,30.65"
+      },
+      "calls": [
+        {
+          "tool": "maps_regeocode",
+          "args": {
+            "location": "104.06,30.65"
+          },
+          "value": "{\"city\":\"成都市\"}"
+        },
+        {
+          "tool": "maps_around_search",
+          "args": {
+            "keywords": "火车站",
+            "location": "104.06,30.65",
+            "radius": "50000"
+          },
+          "value": "{\"pois\":[{\"name\":\"成都东站\",\"location\":\"104.14,30.63\"},{\"name\":\"成都站\"}]}\n"
+        },
+        {
+          "tool": "maps_regeocode",
+          "args": {
+            "location": "104.14,30.63"
+          },
+          "value": "{\"city\":\"成都市\"}"
+        },
+        {
+          "tool": "maps_geo",
+          "args": {
+            "city": "成都市",
+            "address": "成都市  成都站"
+          },
+          "value": "{\"geocodes\":[{\"location\":\"104.08,30.69\"}]}"
+        },
+        {
+          "tool": "maps_regeocode",
+          "args": {
+            "location": "104.08,30.69"
+          },
+          "value": "{\"city\":\"成都市\"}"
+        }
+      ],
+      "result": {
+        "destinations": [
+          {
+            "query": "火车站",
+            "candidates": [
+              {
+                "poiname": "成都站",
+                "lat": 30.69,
+                "lon": 104.08
+              },
+              {
+                "poiname": "成都东站",
+                "lat": 30.63,
+                "lon": 104.14
+              }
+            ]
+          }
+        ],
+        "search": {
+          "query": "火车站",
+          "city": "",
+          "district": "",
+          "reference": "",
+          "entrance": ""
+        },
+        "instruction": "向用户展示候选，等待下一轮确认"
+      }
+    },
+    {
+      "id": "multiStopKeepsAlternativesEvenWithALimitOfOne-1262",
+      "schema": 1,
+      "args": {
+        "destinations": [
+          "春熙路",
+          "机场"
+        ],
+        "location": "104.0665,30.5728",
+        "limit": 1
+      },
+      "calls": [
+        {
+          "tool": "maps_regeocode",
+          "args": {
+            "location": "104.0665,30.5728"
+          },
+          "value": "{\"city\":\"成都\"}"
+        },
+        {
+          "tool": "maps_text_search",
+          "args": {
+            "keywords": "春熙路",
+            "city": "成都"
+          },
+          "value": "{\"pois\":[\n {\"name\":\"春熙路\",\"location\":\"104.0810,30.6570\"},\n {\"name\":\"春熙路地铁站\",\"location\":\"104.0820,30.6580\"}]}\n"
+        },
+        {
+          "tool": "maps_regeocode",
+          "args": {
+            "location": "104.081,30.657"
+          },
+          "value": "{\"city\":\"成都\"}"
+        },
+        {
+          "tool": "maps_regeocode",
+          "args": {
+            "location": "104.082,30.658"
+          },
+          "value": "{\"city\":\"成都\"}"
+        },
+        {
+          "tool": "maps_around_search",
+          "args": {
+            "keywords": "机场",
+            "location": "104.0665,30.5728",
+            "radius": "50000"
+          },
+          "value": "{\"pois\":[\n {\"name\":\"成都双流国际机场\",\"location\":\"103.9500,30.5700\"},\n {\"name\":\"成都天府国际机场\",\"location\":\"104.4410,30.3190\"}]}\n"
+        },
+        {
+          "tool": "maps_regeocode",
+          "args": {
+            "location": "103.95,30.57"
+          },
+          "value": "{\"city\":\"成都\"}"
+        },
+        {
+          "tool": "maps_regeocode",
+          "args": {
+            "location": "104.441,30.319"
+          },
+          "value": "{\"city\":\"成都\"}"
+        },
+        {
+          "tool": "maps_text_search",
+          "args": {
+            "keywords": "机场",
+            "city": "成都"
+          },
+          "value": "{\"pois\":[\n {\"name\":\"成都双流国际机场\",\"location\":\"103.9500,30.5700\"},\n {\"name\":\"成都天府国际机场\",\"location\":\"104.4410,30.3190\"}]}\n"
+        },
+        {
+          "tool": "maps_regeocode",
+          "args": {
+            "location": "103.95,30.57"
+          },
+          "value": "{\"city\":\"成都\"}"
+        },
+        {
+          "tool": "maps_regeocode",
+          "args": {
+            "location": "104.441,30.319"
+          },
+          "value": "{\"city\":\"成都\"}"
+        }
+      ],
+      "result": {
+        "destinations": [
+          {
+            "query": "春熙路",
+            "candidates": [
+              {
+                "poiname": "春熙路",
+                "lat": 30.657,
+                "lon": 104.081
+              },
+              {
+                "poiname": "春熙路地铁站",
+                "lat": 30.658,
+                "lon": 104.082
+              }
+            ]
+          },
+          {
+            "query": "机场",
+            "candidates": [
+              {
+                "poiname": "成都双流国际机场",
+                "lat": 30.57,
+                "lon": 103.95
+              },
+              {
+                "poiname": "成都天府国际机场",
+                "lat": 30.319,
+                "lon": 104.441
+              }
+            ]
+          }
+        ],
+        "instruction": "保留每站候选及原有顺序，生成行程草稿并等待用户确认"
+      }
+    },
+    {
+      "id": "municipalityCategoryWithoutSeparatorRemainsCategorySearch-402",
+      "schema": 1,
+      "args": {
+        "destinations": [
+          "北京咖啡店"
+        ]
+      },
+      "calls": [
+        {
+          "tool": "maps_text_search",
+          "args": {
+            "keywords": "咖啡店",
+            "city": "北京"
+          },
+          "value": "{\"pois\":[{\"name\":\"星巴克咖啡\",\"city\":\"北京市\",\"location\":\"116.4,39.9\"}]}\n"
+        }
+      ],
+      "result": {
+        "destinations": [
+          {
+            "query": "咖啡店",
+            "candidates": [
+              {
+                "poiname": "星巴克咖啡",
+                "lat": 39.9,
+                "lon": 116.4
+              }
+            ]
+          }
+        ],
+        "search": {
+          "query": "咖啡店",
+          "city": "北京",
+          "district": "",
+          "reference": "",
+          "entrance": ""
+        },
+        "instruction": "向用户展示候选，等待下一轮确认"
+      }
+    },
+    {
+      "id": "museumNestedExhibitionIsNotAnotherBranchIncludingAfterCandidateExhaustion-484",
+      "schema": 1,
+      "args": {
+        "destinations": [
+          "上海博物馆"
+        ],
+        "city": "上海"
+      },
+      "calls": [
+        {
+          "tool": "maps_text_search",
+          "args": {
+            "keywords": "上海博物馆",
+            "city": "上海"
+          },
+          "value": "{\"pois\":[{\"name\":\"上海博物馆东馆青铜馆\",\"city\":\"上海市\",\"location\":\"121.54,31.22\"},\n         {\"name\":\"上海博物馆(东馆)陶瓷馆\",\"city\":\"上海市\",\"location\":\"121.54,31.22\"},\n         {\"name\":\"上海博物馆(人民广场馆)\",\"city\":\"上海市\",\"location\":\"121.47,31.23\"},\n         {\"name\":\"上海博物馆(东馆)\",\"city\":\"上海市\",\"location\":\"121.54,31.22\"}]}\n"
+        }
+      ],
+      "result": {
+        "destinations": [
+          {
+            "query": "上海博物馆",
+            "candidates": [
+              {
+                "poiname": "上海博物馆(人民广场馆)",
+                "lat": 31.23,
+                "lon": 121.47
+              },
+              {
+                "poiname": "上海博物馆(东馆)",
+                "lat": 31.22,
+                "lon": 121.54
+              }
+            ]
+          }
+        ],
+        "search": {
+          "query": "上海博物馆",
+          "city": "上海",
+          "district": "",
+          "reference": "",
+          "entrance": ""
+        },
+        "instruction": "向用户展示候选，等待下一轮确认"
+      }
+    },
+    {
+      "id": "museumNestedExhibitionIsNotAnotherBranchIncludingAfterCandidateExhaustion-494",
+      "schema": 1,
+      "args": {
+        "city": "上海",
+        "district": "",
+        "reference": "",
+        "entrance": "",
+        "destinations": [
+          "上海博物馆"
+        ],
+        "excluded": [
+          {
+            "poiname": "上海博物馆(人民广场馆)",
+            "lat": 31.23,
+            "lon": 121.47
+          },
+          {
+            "poiname": "上海博物馆(东馆)",
+            "lat": 31.22,
+            "lon": 121.54
+          }
+        ]
+      },
+      "calls": [
+        {
+          "tool": "maps_text_search",
+          "args": {
+            "keywords": "上海博物馆",
+            "city": "上海"
+          },
+          "value": "{\"pois\":[{\"name\":\"上海博物馆东馆青铜馆\",\"city\":\"上海市\",\"location\":\"121.54,31.22\"},\n         {\"name\":\"上海博物馆(东馆)陶瓷馆\",\"city\":\"上海市\",\"location\":\"121.54,31.22\"},\n         {\"name\":\"上海博物馆(人民广场馆)\",\"city\":\"上海市\",\"location\":\"121.47,31.23\"},\n         {\"name\":\"上海博物馆(东馆)\",\"city\":\"上海市\",\"location\":\"121.54,31.22\"}]}\n"
+        }
+      ],
+      "result": {
+        "destinations": [
+          {
+            "query": "上海博物馆",
+            "candidates": []
+          }
+        ],
+        "search": {
+          "query": "上海博物馆",
+          "city": "上海",
+          "district": "",
+          "reference": "",
+          "entrance": ""
+        },
+        "message": "没有找到更多候选。",
+        "instruction": "没有找到更多候选。"
+      }
+    },
+    {
+      "id": "museumProperNameAllowsBranchesButNotOtherMuseumsOrAccessories-458",
+      "schema": 1,
+      "args": {
+        "destinations": [
+          "带我去上海博物馆"
+        ],
+        "city": "上海"
+      },
+      "calls": [
+        {
+          "tool": "maps_text_search",
+          "args": {
+            "keywords": "上海博物馆",
+            "city": "上海"
+          },
+          "value": "{\"pois\":[{\"name\":\"上海历史博物馆\",\"city\":\"上海市\",\"location\":\"121.47,31.23\"},\n         {\"name\":\"上海自然博物馆\",\"city\":\"上海市\",\"location\":\"121.47,31.23\"},\n         {\"name\":\"上海博物馆停车场\",\"city\":\"上海市\",\"location\":\"121.47,31.23\"},\n         {\"name\":\"上海博物馆(人民广场馆)\",\"city\":\"上海市\",\"location\":\"121.47,31.23\"},\n         {\"name\":\"上海博物馆(东馆)\",\"city\":\"上海市\",\"location\":\"121.54,31.22\"}]}\n"
+        }
+      ],
+      "result": {
+        "destinations": [
+          {
+            "query": "上海博物馆",
+            "candidates": [
+              {
+                "poiname": "上海博物馆(人民广场馆)",
+                "lat": 31.23,
+                "lon": 121.47
+              },
+              {
+                "poiname": "上海博物馆(东馆)",
+                "lat": 31.22,
+                "lon": 121.54
+              }
+            ]
+          }
+        ],
+        "search": {
+          "query": "上海博物馆",
+          "city": "上海",
+          "district": "",
+          "reference": "",
+          "entrance": ""
+        },
+        "instruction": "向用户展示候选，等待下一轮确认"
+      }
+    },
+    {
+      "id": "museumProperNameAllowsBranchesButNotOtherMuseumsOrAccessories-464",
+      "schema": 1,
+      "args": {
+        "destinations": [
+          "上海博物馆(东馆)"
+        ],
+        "city": "上海"
+      },
+      "calls": [
+        {
+          "tool": "maps_text_search",
+          "args": {
+            "keywords": "上海博物馆(东馆)",
+            "city": "上海"
+          },
+          "value": "{\"pois\":[{\"name\":\"上海历史博物馆\",\"city\":\"上海市\",\"location\":\"121.47,31.23\"},\n         {\"name\":\"上海自然博物馆\",\"city\":\"上海市\",\"location\":\"121.47,31.23\"},\n         {\"name\":\"上海博物馆停车场\",\"city\":\"上海市\",\"location\":\"121.47,31.23\"},\n         {\"name\":\"上海博物馆(人民广场馆)\",\"city\":\"上海市\",\"location\":\"121.47,31.23\"},\n         {\"name\":\"上海博物馆(东馆)\",\"city\":\"上海市\",\"location\":\"121.54,31.22\"}]}\n"
+        }
+      ],
+      "result": {
+        "destinations": [
+          {
+            "query": "上海博物馆(东馆)",
+            "candidates": [
+              {
+                "poiname": "上海博物馆(东馆)",
+                "lat": 31.22,
+                "lon": 121.54
+              }
+            ]
+          }
+        ],
+        "search": {
+          "query": "上海博物馆(东馆)",
+          "city": "上海",
+          "district": "",
+          "reference": "",
+          "entrance": ""
+        },
+        "instruction": "向用户展示候选，等待下一轮确认"
+      }
+    },
+    {
+      "id": "museumProperNameAllowsBranchesButNotOtherMuseumsOrAccessories-469",
+      "schema": 1,
+      "args": {
+        "destinations": [
+          "上海的博物馆"
+        ]
+      },
+      "calls": [
+        {
+          "tool": "maps_text_search",
+          "args": {
+            "keywords": "博物馆",
+            "city": "上海"
+          },
+          "value": "{\"pois\":[{\"name\":\"上海历史博物馆\",\"city\":\"上海市\",\"location\":\"121.47,31.23\"},\n         {\"name\":\"上海自然博物馆\",\"city\":\"上海市\",\"location\":\"121.47,31.23\"},\n         {\"name\":\"上海博物馆停车场\",\"city\":\"上海市\",\"location\":\"121.47,31.23\"},\n         {\"name\":\"上海博物馆(人民广场馆)\",\"city\":\"上海市\",\"location\":\"121.47,31.23\"},\n         {\"name\":\"上海博物馆(东馆)\",\"city\":\"上海市\",\"location\":\"121.54,31.22\"}]}\n"
+        }
+      ],
+      "result": {
+        "destinations": [
+          {
+            "query": "博物馆",
+            "candidates": [
+              {
+                "poiname": "上海历史博物馆",
+                "lat": 31.23,
+                "lon": 121.47
+              },
+              {
+                "poiname": "上海自然博物馆",
+                "lat": 31.23,
+                "lon": 121.47
+              },
+              {
+                "poiname": "上海博物馆停车场",
+                "lat": 31.23,
+                "lon": 121.47
+              }
+            ]
+          }
+        ],
+        "search": {
+          "query": "博物馆",
+          "city": "上海",
+          "district": "",
+          "reference": "",
+          "entrance": ""
+        },
+        "instruction": "向用户展示候选，等待下一轮确认"
+      }
+    },
+    {
+      "id": "namedAirportAcceptsAdministrativeCitySuffixInFullDestination-346",
+      "schema": 1,
+      "args": {
+        "city": "三亚市",
+        "destinations": [
+          "三亚市凤凰国际机场"
+        ]
+      },
+      "calls": [
+        {
+          "tool": "maps_text_search",
+          "args": {
+            "keywords": "三亚市凤凰国际机场",
+            "city": "三亚市"
+          },
+          "value": "{\"pois\":[{\"name\":\"三亚凤凰国际机场\",\"city\":\"三亚市\",\"location\":\"109.414,18.303\"},\n         {\"name\":\"三亚凤凰国际机场T1航站楼\",\"city\":\"三亚市\",\"location\":\"109.415,18.303\"},\n         {\"name\":\"三亚凤凰国际机场停车场\",\"city\":\"三亚市\",\"location\":\"109.416,18.303\"}]}\n"
+        }
+      ],
+      "result": {
+        "destinations": [
+          {
+            "query": "三亚市凤凰国际机场",
+            "candidates": [
+              {
+                "poiname": "三亚凤凰国际机场",
+                "lat": 18.303,
+                "lon": 109.414
+              }
+            ]
+          }
+        ],
+        "search": {
+          "query": "三亚市凤凰国际机场",
+          "city": "三亚市",
+          "district": "",
+          "reference": "",
+          "entrance": ""
+        },
+        "instruction": "向用户展示候选，等待下一轮确认"
+      }
+    },
+    {
+      "id": "namedAirportOutsideReferenceCityKeepsItsExplicitPlaceIdentity-297",
+      "schema": 1,
+      "args": {
+        "destinations": [
+          "三亚凤凰国际机场"
+        ],
+        "locationReferenceCity": "上海市"
+      },
+      "calls": [
+        {
+          "tool": "maps_text_search",
+          "args": {
+            "keywords": "三亚凤凰国际机场",
+            "city": "三亚"
+          },
+          "value": "{\"pois\":[{\"name\":\"三亚凤凰国际机场\",\"city\":\"三亚市\",\"location\":\"109.414,18.303\"}]}"
+        }
+      ],
+      "result": {
+        "destinations": [
+          {
+            "query": "三亚凤凰国际机场",
+            "candidates": [
+              {
+                "poiname": "三亚凤凰国际机场",
+                "lat": 18.303,
+                "lon": 109.414
+              }
+            ]
+          }
+        ],
+        "search": {
+          "query": "三亚凤凰国际机场",
+          "city": "三亚",
+          "district": "",
+          "reference": "",
+          "entrance": ""
+        },
+        "instruction": "向用户展示候选，等待下一轮确认"
+      }
+    },
+    {
+      "id": "namedAirportWithoutCityUsesExactIdentityWithoutChoosingUnrelatedResults-588",
+      "schema": 0,
+      "args": {
+        "destinations": [
+          "三亚凤凰国际机场"
+        ]
+      },
+      "calls": [
+        {
+          "tool": "maps_text_search",
+          "args": {
+            "keywords": "三亚凤凰国际机场",
+            "city": "三亚"
+          },
+          "value": "{\"pois\":[{\"id\":\"airport\",\"name\":\"三亚凤凰国际机场\",\"address\":\"机场路\"},\n         {\"id\":\"terminal\",\"name\":\"三亚凤凰国际机场T1航站楼\"},\n         {\"id\":\"different\",\"name\":\"其他机场\",\"city\":\"三亚市\",\"location\":\"109.51,18.25\"}]}\n"
+        },
+        {
+          "tool": "maps_search_detail",
+          "args": {
+            "id": "airport"
+          },
+          "value": "{\"id\":\"airport\",\"name\":\"三亚凤凰国际机场\",\"city\":\"三亚市\",\n \"location\":\"109.414038,18.303410\"}\n"
+        }
+      ],
+      "result": {
+        "destinations": [
+          {
+            "query": "三亚凤凰国际机场",
+            "candidates": [
+              {
+                "poiname": "三亚凤凰国际机场",
+                "lat": 18.30341,
+                "lon": 109.414038,
+                "address": "机场路"
+              }
+            ]
+          }
+        ],
+        "search": {
+          "query": "三亚凤凰国际机场",
+          "city": "三亚",
+          "district": "",
+          "reference": "",
+          "entrance": ""
+        },
+        "instruction": "向用户展示候选，等待下一轮确认"
+      }
+    },
+    {
+      "id": "namedLakeFacilitiesRemainSelectableWhenExplicitlyRequested-80",
+      "schema": 1,
+      "args": {
+        "locationReferenceCity": "绍兴市",
+        "destinations": [
+          "镜湖公交站"
+        ]
+      },
+      "calls": [
+        {
+          "tool": "maps_text_search",
+          "args": {
+            "keywords": "镜湖公交站",
+            "city": "绍兴市"
+          },
+          "value": "{\"pois\":[{\"name\":\"镜湖\",\"city\":\"绍兴市\",\"location\":\"120.57,30.04\"},\n         {\"name\":\"镜湖绿道\",\"city\":\"绍兴市\",\"location\":\"120.58,30.04\"},\n         {\"name\":\"镜湖(公交站)\",\"city\":\"绍兴市\",\"location\":\"120.57,30.05\"}]}\n"
+        }
+      ],
+      "result": {
+        "destinations": [
+          {
+            "query": "镜湖公交站",
+            "candidates": [
+              {
+                "poiname": "镜湖(公交站)",
+                "lat": 30.05,
+                "lon": 120.57
+              }
+            ]
+          }
+        ],
+        "search": {
+          "query": "镜湖公交站",
+          "city": "",
+          "district": "",
+          "reference": "",
+          "entrance": ""
+        },
+        "instruction": "向用户展示候选，等待下一轮确认"
+      }
+    },
+    {
+      "id": "namedLakeShowsOnlyTheLakeIncludingItsOfficialScenicName-64",
+      "schema": 1,
+      "args": {
+        "locationReferenceCity": "武汉",
+        "destinations": [
+          "武汉东湖"
+        ]
+      },
+      "calls": [
+        {
+          "tool": "maps_text_search",
+          "args": {
+            "keywords": "武汉东湖",
+            "city": "武汉"
+          },
+          "value": "{\"pois\":[{\"name\":\"东湖·香榭水岸\",\"city\":\"武汉市\",\"location\":\"114.38,30.55\"},\n         {\"name\":\"东湖绿道\",\"city\":\"武汉市\",\"location\":\"114.37,30.56\"},\n         {\"name\":\"东湖生态旅游风景区\",\"city\":\"武汉市\",\"location\":\"114.38,30.56\"},\n         {\"name\":\"东湖别墅\",\"city\":\"北京市\",\"location\":\"116.46,40.01\"},\n         {\"name\":\"东湖(公交站)\",\"city\":\"北京市\",\"location\":\"116.47,40.01\"},\n         {\"name\":\"东湖\",\"city\":\"北京市\",\"location\":\"116.46,40.02\"}]}\n"
+        }
+      ],
+      "result": {
+        "destinations": [
+          {
+            "query": "武汉东湖",
+            "candidates": [
+              {
+                "poiname": "东湖生态旅游风景区",
+                "lat": 30.56,
+                "lon": 114.38
+              }
+            ]
+          }
+        ],
+        "search": {
+          "query": "武汉东湖",
+          "city": "武汉",
+          "district": "",
+          "reference": "",
+          "entrance": ""
+        },
+        "instruction": "向用户展示候选，等待下一轮确认"
+      }
+    },
+    {
+      "id": "namedLakeUsesOnlyCurrentCityUnlessUserNamesAnotherCity-129",
+      "schema": 4,
+      "args": {
+        "destinations": [
+          "东湖"
+        ],
+        "location": "104.06,30.65"
+      },
+      "calls": [
+        {
+          "tool": "maps_regeocode",
+          "args": {
+            "location": "104.06,30.65"
+          },
+          "value": "{\"city\":\"成都市\"}"
+        },
+        {
+          "tool": "maps_text_search",
+          "args": {
+            "keywords": "东湖",
+            "city": "成都市",
+            "citylimit": "true"
+          },
+          "value": "{\"pois\":[{\"name\":\"东湖\",\"city\":\"成都市\",\"location\":\"104.08,30.61\"},\n         {\"name\":\"武汉东湖\",\"city\":\"武汉市\",\"location\":\"114.39,30.56\"}]}\n"
+        }
+      ],
+      "result": {
+        "destinations": [
+          {
+            "query": "东湖",
+            "candidates": [
+              {
+                "poiname": "东湖",
+                "lat": 30.61,
+                "lon": 104.08
+              }
+            ]
+          }
+        ],
+        "search": {
+          "query": "东湖",
+          "city": "",
+          "district": "",
+          "reference": "",
+          "entrance": ""
+        },
+        "instruction": "向用户展示候选，等待下一轮确认"
+      }
+    },
+    {
+      "id": "namedLakeUsesOnlyCurrentCityUnlessUserNamesAnotherCity-132",
+      "schema": 4,
+      "args": {
+        "destinations": [
+          "武汉东湖"
+        ],
+        "location": "104.06,30.65"
+      },
+      "calls": [
+        {
+          "tool": "maps_text_search",
+          "args": {
+            "keywords": "武汉东湖",
+            "city": "武汉",
+            "citylimit": "true"
+          },
+          "value": "{\"pois\":[{\"name\":\"东湖\",\"city\":\"成都市\",\"location\":\"104.08,30.61\"},\n         {\"name\":\"武汉东湖\",\"city\":\"武汉市\",\"location\":\"114.39,30.56\"}]}\n"
+        }
+      ],
+      "result": {
+        "destinations": [
+          {
+            "query": "武汉东湖",
+            "candidates": [
+              {
+                "poiname": "武汉东湖",
+                "lat": 30.56,
+                "lon": 114.39
+              }
+            ]
+          }
+        ],
+        "search": {
+          "query": "武汉东湖",
+          "city": "武汉",
+          "district": "",
+          "reference": "",
+          "entrance": ""
+        },
+        "instruction": "向用户展示候选，等待下一轮确认"
+      }
+    },
+    {
+      "id": "namedOrRemoteFuzzyPlaceUsesTextSearchInsteadOfVehicleCenteredSearch-1037",
+      "schema": 1,
+      "args": {
+        "destinations": [
+          "保定有大旗杆的地方"
+        ],
+        "location": "104.06,30.65"
+      },
+      "calls": [
+        {
+          "tool": "maps_text_search",
+          "args": {
+            "keywords": "保定有大旗杆的地方",
+            "city": "保定"
+          },
+          "value": "{\"pois\":[{\"name\":\"保定爱情广场\",\"address\":\"竞秀区\",\"city\":\"保定市\",\"location\":\"115.4696,38.8654\"}]}"
+        }
+      ],
+      "result": {
+        "destinations": [
+          {
+            "query": "保定有大旗杆的地方",
+            "candidates": [
+              {
+                "poiname": "保定爱情广场",
+                "lat": 38.8654,
+                "lon": 115.4696,
+                "address": "竞秀区"
+              }
+            ]
+          }
+        ],
+        "search": {
+          "query": "保定有大旗杆的地方",
+          "city": "保定",
+          "district": "",
+          "reference": "",
+          "entrance": ""
+        },
+        "instruction": "向用户展示候选，等待下一轮确认"
+      }
+    },
+    {
+      "id": "nearestRailCandidateAcrossBoundaryCannotDisplaceSameCityStation-109",
+      "schema": 1,
+      "args": {
+        "destinations": [
+          "火车站"
+        ],
+        "locationReferenceCity": "北京市",
+        "location": "116.79,39.94",
+        "limit": 1
+      },
+      "calls": [
+        {
+          "tool": "maps_around_search",
+          "args": {
+            "keywords": "火车站",
+            "location": "116.79,39.94",
+            "radius": "50000"
+          },
+          "value": "{\"pois\":[{\"name\":\"燕郊站\",\"city\":\"廊坊市\",\"location\":\"116.80,39.94\"},\n         {\"name\":\"通州站\",\"city\":\"北京市\",\"location\":\"116.66,39.90\"}]}\n"
+        }
+      ],
+      "result": {
+        "destinations": [
+          {
+            "query": "火车站",
+            "candidates": [
+              {
+                "poiname": "通州站",
+                "lat": 39.9,
+                "lon": 116.66
+              }
+            ]
+          }
+        ],
+        "search": {
+          "query": "火车站",
+          "city": "",
+          "district": "",
+          "reference": "",
+          "entrance": ""
+        },
+        "instruction": "向用户展示候选，等待下一轮确认"
+      }
+    },
+    {
+      "id": "oneGeocodeFailureKeepsSuccessfulCandidates-1157",
+      "schema": 1,
+      "args": {
+        "destinations": [
+          "目的地"
+        ],
+        "city": "成都"
+      },
+      "calls": [
+        {
+          "tool": "maps_text_search",
+          "args": {
+            "keywords": "目的地",
+            "city": "成都"
+          },
+          "value": "{\"pois\":[{\"name\":\"坏候选\",\"address\":\"未知\"},{\"name\":\"好候选\",\"address\":\"人民路\"}]}"
+        },
+        {
+          "tool": "maps_geo",
+          "args": {
+            "address": "成都 未知 坏候选",
+            "city": "成都"
+          },
+          "error": "one POI cannot geocode"
+        },
+        {
+          "tool": "maps_geo",
+          "args": {
+            "address": "成都 人民路 好候选",
+            "city": "成都"
+          },
+          "value": "{\"results\":[{\"city\":\"成都市\",\"location\":\"104.07,30.67\"}]}"
+        }
+      ],
+      "result": {
+        "destinations": [
+          {
+            "query": "目的地",
+            "candidates": [
+              {
+                "poiname": "好候选",
+                "lat": 30.67,
+                "lon": 104.07,
+                "address": "人民路"
+              }
+            ]
+          }
+        ],
+        "search": {
+          "query": "目的地",
+          "city": "成都",
+          "district": "",
+          "reference": "",
+          "entrance": ""
+        },
+        "instruction": "向用户展示候选，等待下一轮确认"
+      }
+    },
+    {
+      "id": "onlyNestedMuseumResultsCannotSubstituteForRequestedRootOrNamedBranch-505",
+      "schema": 1,
+      "args": {
+        "city": "上海",
+        "destinations": [
+          "上海博物馆(东馆)"
+        ]
+      },
+      "calls": [
+        {
+          "tool": "maps_text_search",
+          "args": {
+            "keywords": "上海博物馆(东馆)",
+            "city": "上海"
+          },
+          "value": "{\"pois\":[{\"name\":\"上海博物馆东馆青铜馆\",\"location\":\"121.54,31.22\"}]}\n"
+        },
+        {
+          "tool": "maps_regeocode",
+          "args": {
+            "location": "121.54,31.22"
+          },
+          "value": "{\"pois\":[{\"name\":\"上海博物馆东馆青铜馆\",\"location\":\"121.54,31.22\"}]}\n"
+        }
+      ],
+      "result": {
+        "destinations": [
+          {
+            "query": "上海博物馆(东馆)",
+            "candidates": []
+          }
+        ],
+        "search": {
+          "query": "上海博物馆(东馆)",
+          "city": "上海",
+          "district": "",
+          "reference": "",
+          "entrance": ""
+        },
+        "message": "未找到可靠地点，请说更具体的地点名称。",
+        "instruction": "未找到可靠地点，请说更具体的地点名称。"
+      }
+    },
+    {
+      "id": "qualifiedReferenceUsesStationDetailAndChecksChargingPoiRadius-646",
+      "schema": 0,
+      "args": {
+        "destinations": [
+          "北京南站附近的充电站"
+        ],
+        "city": "北京",
+        "reference": "南站"
+      },
+      "calls": [
+        {
+          "tool": "maps_text_search",
+          "args": {
+            "keywords": "南站",
+            "city": "北京"
+          },
+          "value": "{\"pois\":[{\"id\":\"station\",\"name\":\"北京南站\",\"address\":\"永外大街车站路12号\"},\n         {\"id\":\"metro\",\"name\":\"北京南站(地铁站)\"},\n         {\"id\":\"bus\",\"name\":\"北海南站(公交站)\"}]}\n"
+        },
+        {
+          "tool": "maps_search_detail",
+          "args": {
+            "id": "station"
+          },
+          "value": "{\"id\":\"station\",\"name\":\"北京南站\",\"city\":\"北京市\",\"location\":\"116.378517,39.865246\"}\n"
+        },
+        {
+          "tool": "maps_around_search",
+          "args": {
+            "keywords": "充电站",
+            "location": "116.378517,39.865246",
+            "radius": "5000"
+          },
+          "value": "{\"pois\":[{\"id\":\"near\",\"name\":\"北京静交超级充电站\"},\n         {\"id\":\"far\",\"name\":\"异地充电站\"}]}\n"
+        },
+        {
+          "tool": "maps_search_detail",
+          "args": {
+            "id": "near"
+          },
+          "value": "{\"id\":\"near\",\"name\":\"北京静交超级充电站\",\"city\":\"北京市\",\"location\":\"116.378,39.866\"}\n"
+        },
+        {
+          "tool": "maps_search_detail",
+          "args": {
+            "id": "far"
+          },
+          "value": "{\"id\":\"far\",\"name\":\"异地充电站\",\"city\":\"北京市\",\"location\":\"116.478,39.866\"}\n"
+        }
+      ],
+      "result": {
+        "destinations": [
+          {
+            "query": "充电站",
+            "candidates": [
+              {
+                "poiname": "北京静交超级充电站",
+                "lat": 39.866,
+                "lon": 116.378
+              }
+            ]
+          }
+        ],
+        "search": {
+          "query": "充电站",
+          "city": "北京",
+          "district": "",
+          "reference": "南站",
+          "entrance": ""
+        },
+        "availabilityNotice": "充电桩空闲状态未知。",
+        "instruction": "向用户展示候选，等待下一轮确认"
+      }
+    },
+    {
+      "id": "railFallbackGeocodesWithResolvedCityIncludingMunicipality-1418",
+      "schema": 5,
+      "args": {
+        "destinations": [
+          "火车站"
+        ],
+        "location": "116.4,39.9"
+      },
+      "calls": [
+        {
+          "tool": "maps_regeocode",
+          "args": {
+            "location": "116.4,39.9"
+          },
+          "value": "{\"city\":[],\"province\":\"北京市\"}"
+        },
+        {
+          "tool": "maps_text_search",
+          "args": {
+            "keywords": "火车站",
+            "city": "北京市"
+          },
+          "value": "{\"pois\":[{\"name\":\"北京南站\",\"address\":\"永外大街\"}]}"
+        },
+        {
+          "tool": "maps_geo",
+          "args": {
+            "city": "北京市",
+            "address": "北京市 永外大街 北京南站"
+          },
+          "value": "{\"geocodes\":[{\"location\":\"116.38,39.87\"}]}"
+        },
+        {
+          "tool": "maps_regeocode",
+          "args": {
+            "location": "116.38,39.87"
+          },
+          "value": "{\"city\":[],\"province\":\"北京市\"}"
+        }
+      ],
+      "result": {
+        "destinations": [
+          {
+            "query": "火车站",
+            "candidates": [
+              {
+                "poiname": "北京南站",
+                "lat": 39.87,
+                "lon": 116.38,
+                "address": "永外大街"
+              }
+            ]
+          }
+        ],
+        "search": {
+          "query": "火车站",
+          "city": "",
+          "district": "",
+          "reference": "",
+          "entrance": ""
+        },
+        "instruction": "向用户展示候选，等待下一轮确认"
+      }
+    },
+    {
+      "id": "railFallbackWithoutCurrentCityNeverPerformsNationalSearchOrGeocode-1430",
+      "schema": 1,
+      "args": {
+        "destinations": [
+          "火车站"
+        ],
+        "location": "104.06,30.65"
+      },
+      "calls": [
+        {
+          "tool": "maps_regeocode",
+          "args": {
+            "location": "104.06,30.65"
+          },
+          "value": "{}"
+        }
+      ],
+      "result": {
+        "destinations": [
+          {
+            "query": "火车站",
+            "candidates": []
+          }
+        ],
+        "message": "请说要查找的城市。",
+        "search": {
+          "query": "火车站",
+          "city": "",
+          "district": "",
+          "reference": "",
+          "entrance": ""
+        },
+        "instruction": "请说要查找的城市。"
+      }
+    },
+    {
+      "id": "railSearchLocatesFirstFiltersAccessoriesAndRanksDistance-1400",
+      "schema": 1,
+      "args": {
+        "destinations": [
+          "导航到最近的火车站"
+        ],
+        "location": "104.06,30.65"
+      },
+      "calls": [
+        {
+          "tool": "maps_regeocode",
+          "args": {
+            "location": "104.06,30.65"
+          },
+          "value": "{\"city\":\"成都市\"}"
+        },
+        {
+          "tool": "maps_around_search",
+          "args": {
+            "keywords": "火车站",
+            "location": "104.06,30.65",
+            "radius": "50000"
+          },
+          "value": "{\"pois\":[\n  {\"name\":\"远处火车站\",\"city\":\"成都市\",\"location\":\"104.8,30.65\"},\n  {\"name\":\"成都东站\",\"city\":\"成都市\",\"location\":\"104.14,30.63\"},\n  {\"name\":\"成都站地铁站\",\"city\":\"成都市\",\"location\":\"104.0601,30.6501\"},\n  {\"name\":\"火车站酒店\",\"city\":\"成都市\",\"location\":\"104.0601,30.6501\"},\n  {\"name\":\"成都站\",\"city\":\"成都市\",\"location\":\"104.08,30.69\"}]}\n"
+        }
+      ],
+      "result": {
+        "destinations": [
+          {
+            "query": "最近的火车站",
+            "candidates": [
+              {
+                "poiname": "成都站",
+                "lat": 30.69,
+                "lon": 104.08
+              },
+              {
+                "poiname": "成都东站",
+                "lat": 30.63,
+                "lon": 104.14
+              }
+            ]
+          }
+        ],
+        "search": {
+          "query": "最近的火车站",
+          "city": "",
+          "district": "",
+          "reference": "",
+          "entrance": ""
+        },
+        "instruction": "向用户展示候选，等待下一轮确认"
+      }
+    },
+    {
+      "id": "readOnlyRoutePreferenceSurvivesDestinationResolution-953",
+      "schema": 1,
+      "args": {
+        "destinations": [
+          "科技馆"
+        ],
+        "city": "杭州",
+        "routePreviewPreference": "LESS_TOLLS"
+      },
+      "calls": [
+        {
+          "tool": "maps_text_search",
+          "args": {
+            "keywords": "科技馆",
+            "city": "杭州"
+          },
+          "value": "{\"pois\":[{\"name\":\"科技馆\",\"location\":\"120.1,30.1\"}]}\n"
+        },
+        {
+          "tool": "maps_regeocode",
+          "args": {
+            "location": "120.1,30.1"
+          },
+          "value": "{\"pois\":[{\"name\":\"科技馆\",\"location\":\"120.1,30.1\"}]}\n"
+        },
+        {
+          "tool": "maps_geo",
+          "args": {
+            "address": "杭州  科技馆",
+            "city": "杭州"
+          },
+          "value": "{\"pois\":[{\"name\":\"科技馆\",\"location\":\"120.1,30.1\"}]}\n"
+        },
+        {
+          "tool": "maps_regeocode",
+          "args": {
+            "location": "120.1,30.1"
+          },
+          "value": "{\"pois\":[{\"name\":\"科技馆\",\"location\":\"120.1,30.1\"}]}\n"
+        }
+      ],
+      "result": {
+        "routePreviewPreference": "LESS_TOLLS",
+        "destinations": [
+          {
+            "query": "科技馆",
+            "candidates": []
+          }
+        ],
+        "search": {
+          "query": "科技馆",
+          "city": "杭州",
+          "district": "",
+          "reference": "",
+          "entrance": "",
+          "routePreviewPreference": "LESS_TOLLS"
+        },
+        "message": "未找到可靠地点，请说更具体的地点名称。",
+        "instruction": "未找到可靠地点，请说更具体的地点名称。"
+      }
+    },
+    {
+      "id": "recognizesSpokenHangzhouScopeWithoutModelField-746",
+      "schema": 1,
+      "args": {
+        "destinations": [
+          "杭州的万象城"
+        ]
+      },
+      "calls": [
+        {
+          "tool": "maps_text_search",
+          "args": {
+            "keywords": "万象城",
+            "city": "杭州"
+          },
+          "value": "{\"pois\":[{\"name\":\"万象城\",\"city\":\"杭州市\",\"location\":\"120.22,30.25\"}]}\n"
+        }
+      ],
+      "result": {
+        "destinations": [
+          {
+            "query": "万象城",
+            "candidates": [
+              {
+                "poiname": "万象城",
+                "lat": 30.25,
+                "lon": 120.22
+              }
+            ]
+          }
+        ],
+        "search": {
+          "query": "万象城",
+          "city": "杭州",
+          "district": "",
+          "reference": "",
+          "entrance": ""
+        },
+        "instruction": "向用户展示候选，等待下一轮确认"
+      }
+    },
+    {
+      "id": "referenceCityAdministrativeSuffixKeepsSameStationAnchor-328",
+      "schema": 0,
+      "args": {
+        "city": "北京市",
+        "reference": "北京市北京南站",
+        "destinations": [
+          "北京市北京南站周边的充电站"
+        ]
+      },
+      "calls": [
+        {
+          "tool": "maps_text_search",
+          "args": {
+            "keywords": "北京市北京南站",
+            "city": "北京市"
+          },
+          "value": "{\"pois\":[{\"id\":\"station\",\"name\":\"北京南站\",\"city\":\"北京市\"}]}"
+        },
+        {
+          "tool": "maps_search_detail",
+          "args": {
+            "id": "station"
+          },
+          "value": "{\"id\":\"station\",\"name\":\"北京南站\",\"city\":\"北京市\",\"location\":\"116.378,39.865\"}"
+        },
+        {
+          "tool": "maps_around_search",
+          "args": {
+            "keywords": "充电站",
+            "location": "116.378,39.865",
+            "radius": "5000"
+          },
+          "value": "{\"pois\":[{\"name\":\"附近充电站\",\"city\":\"北京市\",\"location\":\"116.379,39.866\"}]}"
+        }
+      ],
+      "result": {
+        "destinations": [
+          {
+            "query": "充电站",
+            "candidates": [
+              {
+                "poiname": "附近充电站",
+                "lat": 39.866,
+                "lon": 116.379
+              }
+            ]
+          }
+        ],
+        "search": {
+          "query": "充电站",
+          "city": "北京市",
+          "district": "",
+          "reference": "北京市北京南站",
+          "entrance": ""
+        },
+        "availabilityNotice": "充电桩空闲状态未知。",
+        "instruction": "向用户展示候选，等待下一轮确认"
+      }
+    },
+    {
+      "id": "referenceSearchCentersOnResolvedLandmark-788",
+      "schema": 1,
+      "args": {
+        "destinations": [
+          "人民广场附近的咖啡店"
+        ],
+        "city": "上海",
+        "location": "116.30,39.90"
+      },
+      "calls": [
+        {
+          "tool": "maps_text_search",
+          "args": {
+            "keywords": "人民广场",
+            "city": "上海"
+          },
+          "value": "{\"pois\":[{\"name\":\"人民广场\",\"address\":\"黄浦区\",\"city\":\"上海市\",\"location\":\"121.47,31.23\"}]}\n"
+        },
+        {
+          "tool": "maps_around_search",
+          "args": {
+            "keywords": "咖啡店",
+            "location": "121.47,31.23",
+            "radius": "5000"
+          },
+          "value": "{\"pois\":[{\"name\":\"咖啡店\",\"address\":\"黄浦区\",\"city\":\"上海市\",\"location\":\"121.48,31.23\"}]}\n"
+        }
+      ],
+      "result": {
+        "destinations": [
+          {
+            "query": "咖啡店",
+            "candidates": [
+              {
+                "poiname": "咖啡店",
+                "lat": 31.23,
+                "lon": 121.48,
+                "address": "黄浦区"
+              }
+            ]
+          }
+        ],
+        "search": {
+          "query": "咖啡店",
+          "city": "上海",
+          "district": "",
+          "reference": "人民广场",
+          "entrance": ""
+        },
+        "instruction": "向用户展示候选，等待下一轮确认"
+      }
+    },
+    {
+      "id": "registeredAirportAliasMustBeReverifiedInSameIdDetail-416",
+      "schema": 0,
+      "args": {
+        "locationReferenceCity": "上海市",
+        "destinations": [
+          "虹桥机场"
+        ],
+        "location": "121.4,31.2"
+      },
+      "calls": [
+        {
+          "tool": "maps_text_search",
+          "args": {
+            "keywords": "虹桥机场",
+            "city": "上海市"
+          },
+          "value": "{\"pois\":[{\"id\":\"root\",\"name\":\"上海国际机场\",\"alias\":\"虹桥机场\"}]}"
+        },
+        {
+          "tool": "maps_search_detail",
+          "args": {
+            "id": "root"
+          },
+          "value": "{\"id\":\"root\",\"name\":\"上海国际机场\",\"alias\":\"其他别名\",\"city\":\"上海市\",\"location\":\"121.33,31.20\"}"
+        }
+      ],
+      "result": {
+        "destinations": [
+          {
+            "query": "虹桥机场",
+            "candidates": []
+          }
+        ],
+        "search": {
+          "query": "虹桥机场",
+          "city": "",
+          "district": "",
+          "reference": "",
+          "entrance": ""
+        },
+        "message": "未找到可靠地点，请说更具体的地点名称。",
+        "instruction": "未找到可靠地点，请说更具体的地点名称。"
+      }
+    },
+    {
+      "id": "relativeLocationWordsAllowKnownCityFallbackWithoutInventingNearbyCoordinates-160",
+      "schema": 1,
+      "args": {
+        "destinations": [
+          "博物馆"
+        ],
+        "reference": "附近",
+        "locationReferenceCity": "上海市"
+      },
+      "calls": [
+        {
+          "tool": "maps_text_search",
+          "args": {
+            "keywords": "博物馆",
+            "city": "上海市"
+          },
+          "value": "{\"pois\":[]}"
+        }
+      ],
+      "result": {
+        "destinations": [
+          {
+            "query": "博物馆",
+            "candidates": []
+          }
+        ],
+        "search": {
+          "query": "博物馆",
+          "city": "",
+          "district": "",
+          "reference": "",
+          "entrance": ""
+        },
+        "message": "未找到可靠地点，请说更具体的地点名称。",
+        "instruction": "未找到可靠地点，请说更具体的地点名称。"
+      }
+    },
+    {
+      "id": "relativeLocationWordsWithoutAFixAskForCityWithoutGeocodingAnInventedAnchor-147",
+      "schema": 1,
+      "args": {
+        "destinations": [
+          "博物馆"
+        ],
+        "reference": "这儿",
+        "location": "116,91"
+      },
+      "calls": [],
+      "result": {
+        "destinations": [
+          {
+            "query": "博物馆",
+            "candidates": []
+          }
+        ],
+        "message": "请说要查找的城市。",
+        "search": {
+          "query": "博物馆",
+          "city": "",
+          "district": "",
+          "reference": "",
+          "entrance": ""
+        },
+        "instruction": "请说要查找的城市。"
+      }
+    },
+    {
+      "id": "resolvesCoordinateLessTerminalByItsProviderId-562",
+      "schema": 0,
+      "args": {
+        "destinations": [
+          "上海虹桥机场T2航站楼"
+        ],
+        "city": "上海",
+        "entrance": "T2航站楼"
+      },
+      "calls": [
+        {
+          "tool": "maps_text_search",
+          "args": {
+            "keywords": "上海虹桥机场T2航站楼",
+            "city": "上海"
+          },
+          "value": "{\"pois\":[{\"id\":\"root\",\"name\":\"上海虹桥国际机场\",\"address\":\"虹桥路2550号\"},\n         {\"id\":\"terminal\",\"name\":\"上海虹桥国际机场2号航站楼\",\"address\":\"申达一路1号\"},\n         {\"id\":\"departure\",\"name\":\"上海虹桥国际机场2号航站楼(南出发)\"}]}\n"
+        },
+        {
+          "tool": "maps_search_detail",
+          "args": {
+            "id": "terminal"
+          },
+          "value": "{\"id\":\"terminal\",\"name\":\"上海虹桥国际机场2号航站楼\",\n \"city\":\"上海市\",\"location\":\"121.328711,31.194180\"}\n"
+        }
+      ],
+      "result": {
+        "destinations": [
+          {
+            "query": "上海虹桥机场T2航站楼",
+            "candidates": [
+              {
+                "poiname": "上海虹桥国际机场2号航站楼",
+                "lat": 31.19418,
+                "lon": 121.328711,
+                "address": "申达一路1号"
+              }
+            ]
+          }
+        ],
+        "search": {
+          "query": "上海虹桥机场T2航站楼",
+          "city": "上海",
+          "district": "",
+          "reference": "",
+          "entrance": "T2航站楼"
+        },
+        "instruction": "向用户展示候选，等待下一轮确认"
+      }
+    },
+    {
+      "id": "retriesOnlyExplicitQpsFailureAfterBackoff-1205",
+      "schema": 1,
+      "args": {
+        "destinations": [
+          "爱情广场"
+        ],
+        "city": "保定"
+      },
+      "calls": [
+        {
+          "tool": "maps_text_search",
+          "args": {
+            "keywords": "爱情广场",
+            "city": "保定"
+          },
+          "value": "{\"pois\":[{\"name\":\"爱情广场\",\"address\":\"竞秀区\"}]}"
+        },
+        {
+          "tool": "maps_geo",
+          "args": {
+            "address": "保定 竞秀区 爱情广场",
+            "city": "保定"
+          },
+          "error": "API 调用失败：CUQPS_HAS_EXCEEDED_THE_LIMIT"
+        },
+        {
+          "tool": "maps_geo",
+          "args": {
+            "address": "保定 竞秀区 爱情广场",
+            "city": "保定"
+          },
+          "value": "{\"geocodes\":[{\"city\":\"保定市\",\"location\":\"115.4696,38.8654\"}]}"
+        }
+      ],
+      "result": {
+        "destinations": [
+          {
+            "query": "爱情广场",
+            "candidates": [
+              {
+                "poiname": "爱情广场",
+                "lat": 38.8654,
+                "lon": 115.4696,
+                "address": "竞秀区"
+              }
+            ]
+          }
+        ],
+        "search": {
+          "query": "爱情广场",
+          "city": "保定",
+          "district": "",
+          "reference": "",
+          "entrance": ""
+        },
+        "instruction": "向用户展示候选，等待下一轮确认"
+      }
+    },
+    {
+      "id": "savedAddressIsASymbolicStopAndNeverSearchedAsAPoi-1279",
+      "schema": 1,
+      "args": {
+        "destinations": [
+          "机场",
+          "回家"
+        ],
+        "location": "104.06,30.65"
+      },
+      "calls": [
+        {
+          "tool": "maps_regeocode",
+          "args": {
+            "location": "104.06,30.65"
+          },
+          "value": "{\"pois\":[{\"name\":\"机场\",\"location\":\"104.44,30.31\"}]}"
+        }
+      ],
+      "result": {
+        "destinations": [
+          {
+            "query": "机场",
+            "candidates": []
+          },
+          {
+            "query": "回家",
+            "savedPlace": "home"
+          }
+        ],
+        "message": "请说要查找的城市。",
+        "instruction": "不得打开路线。请说要查找的城市。"
+      }
+    },
+    {
+      "id": "searchesProviderAliasWithoutInferringUnregisteredFeatures-905",
+      "schema": 2,
+      "args": {
+        "destinations": [
+          "附近人常用名"
+        ],
+        "city": "杭州",
+        "constraints": [
+          {
+            "alias": "附近人常用名"
+          }
+        ]
+      },
+      "calls": [
+        {
+          "tool": "maps_text_search",
+          "args": {
+            "keywords": "附近人常用名",
+            "city": "杭州"
+          },
+          "value": "{\"pois\":[{\"name\":\"正式名称\",\"id\":\"poi-id\"}]}\n"
+        },
+        {
+          "tool": "maps_search_detail",
+          "args": {
+            "id": "poi-id"
+          },
+          "value": "{\"id\":\"poi-id\",\"alias\":\"附近人常用名\",\"city\":\"杭州市\",\"location\":\"120.1,30.1\"}\n"
+        }
+      ],
+      "result": {
+        "destinations": [
+          {
+            "query": "附近人常用名",
+            "candidates": [
+              {
+                "poiname": "正式名称",
+                "lat": 30.1,
+                "lon": 120.1,
+                "conditionEvidence": [
+                  {
+                    "condition": "alias",
+                    "field": "alias",
+                    "source": "amap_poi",
+                    "value": "附近人常用名",
+                    "retrievedAt": "2026-12-14T06:36:29.521588Z"
+                  }
+                ],
+                "matchSummary": "高德登记别名为“附近人常用名”"
+              }
+            ]
+          }
+        ],
+        "search": {
+          "query": "附近人常用名",
+          "city": "杭州",
+          "district": "",
+          "reference": "",
+          "entrance": "",
+          "constraints": [
+            {
+              "alias": "附近人常用名"
+            }
+          ]
+        },
+        "instruction": "向用户展示候选，等待下一轮确认"
+      }
+    },
+    {
+      "id": "spacesFallbackGeocodesAcrossOneSharedFacade-1179",
+      "schema": 1,
+      "args": {
+        "destinations": [
+          "模糊地点"
+        ],
+        "city": "保定",
+        "limit": 2
+      },
+      "calls": [
+        {
+          "tool": "maps_text_search",
+          "args": {
+            "keywords": "模糊地点",
+            "city": "保定"
+          },
+          "value": "{\"pois\":[{\"name\":\"候选一\"},{\"name\":\"候选二\"}]}"
+        },
+        {
+          "tool": "maps_geo",
+          "args": {
+            "address": "保定  候选一",
+            "city": "保定"
+          },
+          "value": "{\"geocodes\":[{\"city\":\"保定市\",\"location\":\"115.4696,38.8654\"}]}"
+        },
+        {
+          "tool": "maps_geo",
+          "args": {
+            "address": "保定  候选二",
+            "city": "保定"
+          },
+          "value": "{\"geocodes\":[{\"city\":\"保定市\",\"location\":\"115.4696,38.8654\"}]}"
+        }
+      ],
+      "result": {
+        "destinations": [
+          {
+            "query": "模糊地点",
+            "candidates": [
+              {
+                "poiname": "候选一",
+                "lat": 38.8654,
+                "lon": 115.4696
+              },
+              {
+                "poiname": "候选二",
+                "lat": 38.8654,
+                "lon": 115.4696
+              }
+            ]
+          }
+        ],
+        "search": {
+          "query": "模糊地点",
+          "city": "保定",
+          "district": "",
+          "reference": "",
+          "entrance": ""
+        },
+        "instruction": "向用户展示候选，等待下一轮确认"
+      }
+    },
+    {
+      "id": "specifiedCityAndDistrictTakePrecedenceOverVehicleCoordinates-763",
+      "schema": 1,
+      "args": {
+        "destinations": [
+          "万象城"
+        ],
+        "city": "杭州",
+        "district": "上城区",
+        "location": "116.30,39.90"
+      },
+      "calls": [
+        {
+          "tool": "maps_text_search",
+          "args": {
+            "keywords": "上城区 万象城",
+            "city": "杭州"
+          },
+          "value": "{\"pois\":[{\"name\":\"万象城\",\"address\":\"上城区富春路\",\"city\":\"杭州市\",\"location\":\"120.22,30.25\"}]}\n"
+        }
+      ],
+      "result": {
+        "destinations": [
+          {
+            "query": "万象城",
+            "candidates": [
+              {
+                "poiname": "万象城",
+                "lat": 30.25,
+                "lon": 120.22,
+                "address": "上城区富春路"
+              }
+            ]
+          }
+        ],
+        "search": {
+          "query": "万象城",
+          "city": "杭州",
+          "district": "上城区",
+          "reference": "",
+          "entrance": ""
+        },
+        "instruction": "向用户展示候选，等待下一轮确认"
+      }
+    },
+    {
+      "id": "terminalSearchAcceptsEquivalentTerminalNameAndRejectsAirportShops-661",
+      "schema": 1,
+      "args": {
+        "destinations": [
+          "虹桥机场 T2"
+        ],
+        "city": "上海"
+      },
+      "calls": [
+        {
+          "tool": "maps_text_search",
+          "args": {
+            "keywords": "虹桥机场 T2",
+            "city": "上海"
+          },
+          "value": "{\"pois\":[{\"name\":\"虹桥国际机场T2便利店\",\"city\":\"上海市\",\"location\":\"121.32,31.20\"},\n         {\"name\":\"虹桥国际机场2号航站楼\",\"city\":\"上海市\",\"location\":\"121.33,31.20\"}]}\n"
+        }
+      ],
+      "result": {
+        "destinations": [
+          {
+            "query": "虹桥机场 T2",
+            "candidates": [
+              {
+                "poiname": "虹桥国际机场2号航站楼",
+                "lat": 31.2,
+                "lon": 121.33
+              }
+            ]
+          }
+        ],
+        "search": {
+          "query": "虹桥机场 T2",
+          "city": "上海",
+          "district": "",
+          "reference": "",
+          "entrance": "t2"
+        },
+        "instruction": "向用户展示候选，等待下一轮确认"
+      }
+    },
+    {
+      "id": "traceSinkFailureDoesNotChangeMapFailureOrSuccessfulResult-236",
+      "schema": 1,
+      "args": {
+        "destinations": [
+          "北京南站"
+        ],
+        "city": "北京"
+      },
+      "calls": [
+        {
+          "tool": "maps_text_search",
+          "args": {
+            "keywords": "北京南站",
+            "city": "北京"
+          },
+          "value": "{\"pois\":[{\"name\":\"北京南站\",\"location\":\"116.38,39.87\"}]}"
+        },
+        {
+          "tool": "maps_regeocode",
+          "args": {
+            "location": "116.38,39.87"
+          },
+          "value": "{\"pois\":[{\"name\":\"北京南站\",\"location\":\"116.38,39.87\"}]}"
+        },
+        {
+          "tool": "maps_geo",
+          "args": {
+            "address": "北京  北京南站",
+            "city": "北京"
+          },
+          "value": "{\"pois\":[{\"name\":\"北京南站\",\"location\":\"116.38,39.87\"}]}"
+        },
+        {
+          "tool": "maps_regeocode",
+          "args": {
+            "location": "116.38,39.87"
+          },
+          "value": "{\"pois\":[{\"name\":\"北京南站\",\"location\":\"116.38,39.87\"}]}"
+        }
+      ],
+      "result": {
+        "destinations": [
+          {
+            "query": "北京南站",
+            "candidates": []
+          }
+        ],
+        "search": {
+          "query": "北京南站",
+          "city": "北京",
+          "district": "",
+          "reference": "",
+          "entrance": ""
+        },
+        "message": "未找到可靠地点，请说更具体的地点名称。",
+        "instruction": "未找到可靠地点，请说更具体的地点名称。"
+      }
+    },
+    {
+      "id": "chargingPlanUsesMissingTrustedInputsInsteadOfModelSuppliedTelemetry-935",
+      "schema": 1,
+      "args": {
+        "destinations": [
+          "充电站",
+          "休息区"
+        ],
+        "city": "杭州",
+        "chargingPlan": {
+          "mode": "charge_and_rest",
+          "minimumArrivalSoc": 20,
+          "soc": 85,
+          "socSampledAt": "2026-11-13T12:00:00Z",
+          "energyPerKm": 0.15
+        }
+      },
+      "calls": [],
+      "result": {
+        "blocked": true,
+        "message": "暂时缺少可核验的行驶路线、带采样时间的车辆荷电状态、车辆与充电桩兼容数据以及经验证的能耗，无法规划这次补能。车辆状态只能由已授权的数据来源提供，不能从模型参数取得。"
+      }
+    }
+  ]
+}

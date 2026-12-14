@@ -6,7 +6,17 @@ package com.autovoice.server.skillmcp;
  */
 public record SkillConfig(String id, String name, String description, String scope, String mcpUrl,
                           String authHeader, String authValue, String toolsJson,
+                          boolean enabled, long updatedAt, java.util.List<String> capabilities) {
+
+    public SkillConfig(String id, String name, String description, String scope, String mcpUrl,
+                          String authHeader, String authValue, String toolsJson,
                           boolean enabled, long updatedAt) {
+        this(id, name, description, scope, mcpUrl, authHeader, authValue, toolsJson, enabled, updatedAt, null);
+    }
+
+    public SkillConfig {
+        if (capabilities != null) capabilities = java.util.List.copyOf(capabilities);
+    }
 
     public SkillConfig(String id, String name, String description, String mcpUrl,
                        String authHeader, String authValue, String toolsJson,

@@ -36,6 +36,13 @@ val verifyServerModuleBoundaries by tasks.registering {
                 .toSet()
         }
 
+        require(projectDeps(":skill-mcp").all { it in setOf(":contracts", ":agent-loop") })
+        require(projectDeps(":capability-navigation").all { it in setOf(":contracts", ":navigation-domain") })
+        val vendor = Regex("amap|maps_geo|maps_text_search|resolve_navigation|navigationcap", RegexOption.IGNORE_CASE)
+        fileTree("skill-mcp/src/main/java").matching { include("**/*.java") }.forEach {
+            require(!vendor.containsMatchIn(it.readText())) { "Vendor routing in generic MCP module: $it" }
+        }
+
         val contractsDeps = projectDeps(":contracts")
         require(contractsDeps.isEmpty()) { ":contracts must not depend on other server modules, found: $contractsDeps" }
 

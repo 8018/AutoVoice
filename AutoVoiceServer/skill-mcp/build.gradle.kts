@@ -16,7 +16,7 @@ dependencyManagement {
 dependencies {
     api(project(":contracts"))
     implementation(project(":agent-loop"))
-    implementation(project(":navigation-domain"))
+    testImplementation(project(":capability-navigation"))
     implementation(libs.okhttp)
     implementation(libs.mcp.core)
     implementation(libs.mcp.json.jackson2)

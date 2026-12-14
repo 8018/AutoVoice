@@ -1,10 +1,10 @@
 package com.autovoice.server.skillmcp;
 
 import java.util.Map;
-import java.util.concurrent.atomic.AtomicInteger;
+import com.autovoice.server.contracts.ToolCapability;
 
 /**
- * D11a 不可变运行时配置快照:工具连接、工具归属、导航门面与两个 system prompt
+ * D11a 不可变运行时配置快照:工具连接、工具归属、能力绑定与两个 system prompt
  * 属于同一版本,一次性原子发布——请求不会看到"旧 schema 配新连接"的混合版本。
  *
  * <p>D11b 版本租约:{@link #acquire()} 持有期内,本版本的连接不得被退役
@@ -15,28 +15,20 @@ public final class RegistrySnapshot {
     private final long version;
     private final Map<String, McpToolSession> sessions;
     private final Map<String, McpToolSession> toolOwners;
-    private final NavigationToolFacade navigationFacade;
-    private final AmapRoutePreview routePreview;
+    private final Map<String, ToolCapability.Binding> bindings;
     private final String systemPrompt;
     private final String chatSystemPrompt;
     private final long createdAtMs;
-    private final AtomicInteger activeLeases = new AtomicInteger();
+    private int activeLeases;
+    private Runnable retirement;
 
-    public RegistrySnapshot(long version, Map<String, McpToolSession> sessions,
-                            Map<String, McpToolSession> toolOwners,
-                            NavigationToolFacade navigationFacade,
-                            String systemPrompt, String chatSystemPrompt, long createdAtMs) {
-        this(version, sessions, toolOwners, navigationFacade, null, systemPrompt, chatSystemPrompt, createdAtMs);
-    }
-
-    RegistrySnapshot(long version, Map<String, McpToolSession> sessions,
-                     Map<String, McpToolSession> toolOwners, NavigationToolFacade navigationFacade,
-                     AmapRoutePreview routePreview, String systemPrompt, String chatSystemPrompt, long createdAtMs) {
-        this.routePreview = routePreview;
+    RegistrySnapshot(long version, Map<String,McpToolSession> sessions, Map<String,McpToolSession> toolOwners,
+                     Map<String,ToolCapability.Binding> bindings, String systemPrompt, String chatSystemPrompt,
+                     long createdAtMs) {
+        this.bindings = immutable(bindings);
+        this.sessions = immutable(sessions);
+        this.toolOwners = immutable(toolOwners);
         this.version = version;
-        this.sessions = sessions == null ? Map.of() : Map.copyOf(sessions);
-        this.toolOwners = toolOwners == null ? Map.of() : Map.copyOf(toolOwners);
-        this.navigationFacade = navigationFacade;
         this.systemPrompt = systemPrompt == null ? "" : systemPrompt;
         this.chatSystemPrompt = chatSystemPrompt == null ? "" : chatSystemPrompt;
         this.createdAtMs = createdAtMs;
@@ -59,12 +51,14 @@ public final class RegistrySnapshot {
         return toolOwners;
     }
 
-    public NavigationToolFacade navigationFacade() {
-        return navigationFacade;
+    private static <T> Map<String,T> immutable(Map<String,T> source) {
+        return source == null ? Map.of() : java.util.Collections.unmodifiableMap(new java.util.LinkedHashMap<>(source));
     }
 
-    AmapRoutePreview routePreview() {
-        return routePreview;
+    Map<String,ToolCapability.Binding> bindings() { return bindings; }
+
+    public <T extends ToolCapability.Binding> java.util.Optional<T> capability(Class<T> type) {
+        return bindings.values().stream().filter(type::isInstance).map(type::cast).findFirst();
     }
 
     public String systemPrompt() {
@@ -89,17 +83,41 @@ public final class RegistrySnapshot {
     /**
      * 取一个版本租约:持有期内本快照不得被退役(旧连接延迟关闭);关闭幂等。
      */
-    public AutoCloseable acquire() {
-        activeLeases.incrementAndGet();
-        return () -> activeLeases.updateAndGet(current -> Math.max(0, current - 1));
+    public synchronized Lease acquire() {
+        if (retirement != null) throw new IllegalStateException("snapshot retired");
+        return new Lease();
     }
 
-    public int activeLeases() {
-        return activeLeases.get();
+    public final class Lease implements AutoCloseable {
+        private boolean closed;
+        private Lease() { activeLeases++; }
+        /** A tool worker may outlive the model loop after cancellation. */
+        Lease retain() {
+            synchronized (RegistrySnapshot.this) {
+                if (closed) throw new IllegalStateException("request closed");
+                return new Lease();
+            }
+        }
+        @Override public void close() {
+            Runnable action;
+            synchronized (RegistrySnapshot.this) {
+                if (closed) return;
+                closed = true;
+                action = --activeLeases == 0 ? retirement : null;
+            }
+            if (action != null) action.run();
+        }
     }
 
-    /** 是否已无租约(可安全退役)。 */
-    public boolean isIdle() {
-        return activeLeases.get() == 0;
+    void retire(Runnable action) {
+        synchronized (this) {
+            if (retirement != null) return;
+            retirement = action;
+            if (activeLeases != 0) return;
+        }
+        action.run();
     }
+
+    public synchronized int activeLeases() { return activeLeases; }
+    public boolean isIdle() { return activeLeases() == 0; }
 }

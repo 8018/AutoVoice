@@ -243,7 +243,8 @@ class McpSkillRegistryTest {
         McpToolSession session = new McpToolSession(amap, null, amapTools);
         FakePlatformClient client = new FakePlatformClient(List.of(amap));
         try (McpSkillRegistry reg = new McpSkillRegistry(client, new DirectToolInjector(),
-                new SystemPromptStore(), 60_000, 5_000, (c, timeout) -> session)) {
+                new SystemPromptStore(), new ChatSystemPromptStore(), 60_000, 5_000, (c, timeout) -> session, List.of(new com.autovoice.server.navigationcap.NavigationCapability(null,
+                        com.autovoice.server.navigationcap.NavigationSearchPolicy.DEFAULT)))) {
             reg.refresh();
             assertEquals(List.of("resolve_navigation"),
                     reg.enabledToolSpecs().stream().map(FunctionTool::name).toList());
@@ -265,7 +266,8 @@ class McpSkillRegistryTest {
 
         try (McpSkillRegistry reg = new McpSkillRegistry(client, new DirectToolInjector(),
                 new SystemPromptStore(), new ChatSystemPromptStore(), 60_000, 5_000,
-                (c, timeout) -> session)) {
+                (c, timeout) -> session, List.of(new com.autovoice.server.navigationcap.NavigationCapability(null,
+                        com.autovoice.server.navigationcap.NavigationSearchPolicy.DEFAULT)))) {
             reg.refresh();
             assertTrue(reg.enabledToolSpecs().isEmpty());
             assertEquals(List.of("maps_text_search", "maps_around_search", "maps_regeocode", "maps_geo"),

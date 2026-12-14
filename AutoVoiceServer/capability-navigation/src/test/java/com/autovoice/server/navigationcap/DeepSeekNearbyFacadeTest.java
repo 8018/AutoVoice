@@ -1,4 +1,6 @@
-package com.autovoice.server.skillmcp;
+package com.autovoice.server.navigationcap;
+
+import com.autovoice.server.contracts.ToolFailure;
 
 import com.autovoice.server.contracts.FunctionTool;
 import com.fasterxml.jackson.databind.ObjectMapper;
@@ -37,7 +39,7 @@ class DeepSeekNearbyFacadeTest {
 
     @Test void failedNearbySearchDoesNotRetryWithUnscopedTextSearch() throws Exception {
         try (Fixture f = new Fixture(true)) {
-            assertThrows(McpToolException.class, () -> f.facade.resolve(REQUEST));
+            assertThrows(ToolFailure.class, () -> f.facade.resolve(REQUEST));
             assertEquals(List.of("maps_around_search"), f.searchCalls);
             assertEquals(List.of("上海市 博物馆 地点 地址"), f.queries);
             assertEquals(List.of("maps_regeocode"), f.mapCalls);

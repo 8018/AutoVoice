@@ -43,7 +43,7 @@ public final class McpToolSession implements AutoCloseable {
     McpToolSession(SkillConfig config, McpSyncClient client, Map<String, FunctionTool> tools) {
         this.config = config;
         this.client = client;
-        this.tools = tools;
+        this.tools = java.util.Collections.unmodifiableMap(new LinkedHashMap<>(tools));
     }
 
     /** 连接 + initialize + list_tools + 勾选过滤；连接/初始化失败抛 IOException（registry 跳过该 skill）。 */

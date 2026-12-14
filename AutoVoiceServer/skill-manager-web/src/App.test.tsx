@@ -48,6 +48,18 @@ describe('skill manager', () => {
     vi.mocked(api.setEnabled).mockResolvedValue({ ...mapsSkill, enabled: false });
   });
 
+  it('saves the navigation capability separately from tool selections', async () => {
+    localStorage.setItem('skill-authed', '1');
+    const user = userEvent.setup();
+    render(<App />);
+    await user.click(await screen.findByText('高德导航'));
+    await user.selectOptions(screen.getByLabelText('工具模式'), 'navigation');
+    await user.click(screen.getByRole('button', { name: '保存更改' }));
+    expect(api.updateSkill).toHaveBeenCalledWith('maps', expect.objectContaining({
+      capabilities: ['navigation'], toolsJson: mapsSkill.toolsJson,
+    }));
+  });
+
   it('shows a failed login without entering the console', async () => {
     vi.mocked(api.login).mockRejectedValue(new Error('unauthorized'));
     const user = userEvent.setup();

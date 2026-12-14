@@ -11,6 +11,24 @@ import java.util.Optional;
 
 class SqliteSkillStoreTest {
 
+    @Test void capabilitySurvivesRestartLegacyUpdateAndToggleUntilExplicitOptOut() throws Exception {
+        var db = tmpDb();
+        var store = new SqliteSkillStore(db);
+        store.init();
+        var service = new SkillService(store, ignored -> {}, System::currentTimeMillis);
+        var enabled = new SkillRequest("custom","map","","llm","https://example.com","","","[]",true,List.of("navigation"));
+        service.create(enabled);
+        var restarted = new SqliteSkillStore(db);
+        restarted.init();
+        service = new SkillService(restarted, ignored -> {}, System::currentTimeMillis);
+        service.update("custom", new SkillRequest("custom","new","","https://example.com","","","[]",true));
+        service.setEnabled("custom", false);
+        service.setEnabled("custom", true);
+        assertEquals(List.of("navigation"), service.list(true).getFirst().capabilities());
+        service.update("custom", new SkillRequest("custom","new","","llm","https://example.com","","","[]",true,List.of()));
+        assertEquals(List.of(), service.get("custom", true).capabilities());
+    }
+
     private String tmpDb() throws Exception {
         return Files.createTempDirectory("skill-store-test").resolve("skills.db").toString();
     }

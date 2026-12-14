@@ -1,4 +1,6 @@
-package com.autovoice.server.skillmcp;
+package com.autovoice.server.navigationcap;
+
+import com.autovoice.server.contracts.ToolFailure;
 
 import com.autovoice.server.contracts.NavigationRoutePreview.*;
 import com.fasterxml.jackson.databind.JsonNode;
@@ -79,15 +81,12 @@ final class AmapRoutePreview {
             return result.toString();
         } catch (Exception error) {
             // Map exceptions can contain credential-bearing URLs or the source address.
-            throw new McpToolException("AMap geocode unavailable");
+            throw new ToolFailure("AMap geocode unavailable");
         }
     }
 
-    static AmapRoutePreview from(SkillConfig config) {
-        if (!config.enabled() || !"amap-maps".equals(config.id()) || !"llm".equals(config.normalizedScope())) {
-            return null;
-        }
-        HttpUrl mcp = HttpUrl.parse(config.mcpUrl() == null ? "" : config.mcpUrl());
+    static AmapRoutePreview from(String endpoint) {
+        HttpUrl mcp = HttpUrl.parse(endpoint == null ? "" : endpoint);
         if (mcp == null || !mcp.isHttps() || !"mcp.amap.com".equals(mcp.host()) || mcp.port() != 443
                 || !mcp.username().isEmpty() || !mcp.password().isEmpty()) return null;
         List<String> keys = mcp.queryParameterValues("key");

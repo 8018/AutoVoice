@@ -1,4 +1,6 @@
-package com.autovoice.server.skillmcp;
+package com.autovoice.server.navigationcap;
+
+import com.autovoice.server.contracts.ToolFailure;
 
 import com.fasterxml.jackson.databind.ObjectMapper;
 import org.junit.jupiter.api.Test;
@@ -26,7 +28,7 @@ class AmapGeocodeRelayTest {
     @Test void providerErrorsAreSanitizedWithoutFallback() {
         var planner = new AmapRoutePreview(Clock.systemUTC(), (path, params) ->
                 JSON.readTree("{\"status\":\"0\",\"info\":\"secret-address-and-key\",\"geocodes\":[]}"));
-        var error = assertThrows(McpToolException.class, () -> planner.geocode("{\"address\":\"北京南站\"}"));
+        var error = assertThrows(ToolFailure.class, () -> planner.geocode("{\"address\":\"北京南站\"}"));
         assertFalse(error.toString().contains("secret-address"));
         assertNull(error.getCause());
     }
@@ -34,7 +36,7 @@ class AmapGeocodeRelayTest {
         var calls = new AtomicInteger();
         var planner = new AmapRoutePreview(Clock.systemUTC(), (path, params) -> {calls.incrementAndGet();return JSON.createObjectNode();});
         for (String args : new String[]{"{}", "[]", "null", "{\"address\":17}", "{\"address\":\" \"}", "{\"address\":\"x\",\"city\":17}"})
-            assertThrows(McpToolException.class, () -> planner.geocode(args));
+            assertThrows(ToolFailure.class, () -> planner.geocode(args));
         assertEquals(0, calls.get());
     }
     @Test void preservesEmptyResultsAndNeverAddsGuessedIdentity() throws Exception {
@@ -47,7 +49,7 @@ class AmapGeocodeRelayTest {
                 if (transport) throw new java.io.IOException("credential-bearing-url");
                 return JSON.createObjectNode().put("status","1");
             });
-            var error = assertThrows(McpToolException.class, () -> planner.geocode("{\"address\":\"北京南站\"}"));
+            var error = assertThrows(ToolFailure.class, () -> planner.geocode("{\"address\":\"北京南站\"}"));
             assertFalse(error.toString().contains("credential-bearing"));
             assertNull(error.getCause());
         }

@@ -3,13 +3,14 @@ package com.autovoice.server.app;
 import com.autovoice.server.contracts.LocationContextEnricher;
 import com.autovoice.server.contracts.RequestLocation;
 import com.autovoice.server.contracts.SessionContext;
-import com.autovoice.server.skillmcp.McpSkillRegistry;
+
 import java.util.concurrent.*;
 import java.util.concurrent.atomic.AtomicReference;
 
 /** Separate capacity and an end-to-end deadline for optional position enrichment. */
 final class LocationContextService implements LocationContextEnricher, AutoCloseable {
-    private final McpSkillRegistry registry;
+    interface Source { SessionContext enrichLocation(SessionContext context, long deadlineNanos); }
+    private final Source registry;
     private final long budgetMs;
     private final ThreadPoolExecutor workers;
     private final ScheduledExecutorService deadlines = Executors.newSingleThreadScheduledExecutor(r -> {
@@ -19,8 +20,8 @@ final class LocationContextService implements LocationContextEnricher, AutoClose
     });
     private final java.util.Set<CompletableFuture<SessionContext>> pending = ConcurrentHashMap.newKeySet();
 
-    LocationContextService(McpSkillRegistry registry) { this(registry, 4, 16, 2500); }
-    LocationContextService(McpSkillRegistry registry, int threads, int queue, long budgetMs) {
+    LocationContextService(Source registry) { this(registry, 4, 16, 2500); }
+    LocationContextService(Source registry, int threads, int queue, long budgetMs) {
         this.registry = registry;
         this.budgetMs = budgetMs;
         this.workers = new ThreadPoolExecutor(threads, threads, 0, TimeUnit.MILLISECONDS,

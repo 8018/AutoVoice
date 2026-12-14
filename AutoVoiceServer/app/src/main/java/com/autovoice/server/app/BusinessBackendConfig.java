@@ -6,7 +6,6 @@ import com.autovoice.server.asrgateway.AliyunAsrProvider;
 import com.autovoice.server.asrgateway.AliyunTokenClient;
 import com.autovoice.server.asrgateway.IflytekIatAsrProvider;
 import com.autovoice.server.contracts.AsrProvider;
-import com.autovoice.server.contracts.FunctionTool;
 import com.autovoice.server.contracts.LlmProvider;
 import com.autovoice.server.contracts.NavigationDialog;
 import com.autovoice.server.contracts.NavigationRoutePreview;
@@ -16,7 +15,7 @@ import com.autovoice.server.contracts.telemetry.TelemetryRecorder;
 import com.autovoice.server.llm.DeepSeekLlmProvider;
 import com.autovoice.server.navigation.NavigationDialogService;
 import com.autovoice.server.skillmcp.McpSkillRegistry;
-import com.autovoice.server.skillmcp.McpToolExecutor;
+import com.autovoice.server.navigationcap.NavigationCapability;
 import com.autovoice.server.skillmcp.SystemPromptStore;
 import okhttp3.OkHttpClient;
 import org.springframework.context.annotation.Bean;
@@ -24,7 +23,6 @@ import org.springframework.context.annotation.Configuration;
 import org.springframework.beans.factory.annotation.Value;
 
 import java.time.Clock;
-import java.util.ArrayList;
 import java.util.List;
 
 /** Shared ASR, business LLM and navigation assembly for both speech build variants. */
@@ -83,21 +81,19 @@ public class BusinessBackendConfig {
             throw new IllegalArgumentException(
                     "unknown providers.llm: " + props.providers().llm() + " (deepseek)");
         }
-        ToolProvider businessTools = () -> {
-            List<FunctionTool> tools = new ArrayList<>(DeepSeekLlmProvider.defaultTools());
-            tools.addAll(registry.enabledToolSpecs());
-            return tools;
-        };
+        ToolProvider businessTools = registry.requestTools("llm", DeepSeekLlmProvider.defaultTools(), "");
         return new DeepSeekLlmProvider(client, props.secrets().deepseekApiKey(),
                 DeepSeekLlmProvider.DEFAULT_ENDPOINT, recorder, businessTools,
                 DeepSeekLlmProvider.DEFAULT_TOOL_LOOP_BUDGET_MS,
-                McpToolExecutor.traced(registry::callToolWithTrace), promptStore::get, agentRuntime);
+                null, null, agentRuntime);
     }
 
     @Bean(destroyMethod = "close")
     public com.autovoice.server.contracts.LocationContextEnricher locationContextEnricher(
             McpSkillRegistry registry) {
-        return new LocationContextService(registry);
+        return new LocationContextService((context, deadline) -> registry.currentSnapshot()
+                .capability(NavigationCapability.Bound.class)
+                .map(bound -> bound.enrichLocation(context, deadline)).orElse(context));
     }
 
     public com.autovoice.server.contracts.BusinessDialogue businessDialogue(
@@ -149,11 +145,14 @@ public class BusinessBackendConfig {
     public NavigationRoutePreview navigationRoutePreview(McpSkillRegistry registry, AgentExecutionRuntime runtime) {
         return new NavigationRoutePreview() {
             @Override public boolean available() {
-                return registry.routePreviewAvailable();
+                return registry.currentSnapshot().capability(NavigationCapability.Bound.class)
+                        .map(NavigationCapability.Bound::available).orElse(false);
             }
 
             @Override public java.util.concurrent.CompletableFuture<Result> plan(Request request) {
-                return runtime.submitToolRead(() -> registry.previewRoutes(request));
+                return runtime.submitToolRead(() -> registry.currentSnapshot().capability(NavigationCapability.Bound.class)
+                        .map(bound -> bound.preview(request))
+                        .orElseGet(() -> Result.failure(request.operationId(), Status.UNAVAILABLE)));
             }
         };
     }
