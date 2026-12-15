@@ -6,7 +6,6 @@ import java.util.concurrent.CompletableFuture;
 
 /** Negotiated gateway port. Only the application can install a turn and a tool invocation. */
 public interface NavigationTurns {
-    String REQUESTED = "navigationProposalRequested";
     String CONNECTION = "navigationConnection";
     String READ_ONLY = "readOnlyNavigationService";
     String INPUT = "navigationInput";

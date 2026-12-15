@@ -6,6 +6,7 @@ import com.autovoice.server.contracts.OnlineSpeechResult;
 import com.autovoice.server.contracts.OnlineSpeechProvider;
 import com.autovoice.server.contracts.OnlineAudioSink;
 import com.autovoice.server.contracts.Intent;
+import com.autovoice.server.contracts.NavigationTurns;
 import com.autovoice.server.contracts.SessionContext;
 import com.autovoice.server.contracts.Reply;
 import okhttp3.OkHttpClient;
@@ -226,12 +227,23 @@ class QwenOmniSpeechProviderTest {
     }
 
     @Test
+    void declinedProposalOfferStillAllowsOrdinarySpeech() throws Exception {
+        server.enqueue(sse(delta("content", "杭州晴天"), audio(new byte[]{7,8})));
+        var result = provider((name,args) -> { throw new AssertionError(name); })
+                .process(new byte[]{1,2},context().withAttr("navigationProposalRequested",true),
+                        "u-ordinary").get(2,TimeUnit.SECONDS);
+        assertEquals("杭州晴天", result.reply().speakText());
+        assertEquals(1,server.getRequestCount());
+    }
+
+    @Test
     void proposalConnectionCannotCommitAudioBeforeLateNavigationTool() throws Exception {
         server.enqueue(sse(delta("content","已为你启动导航"),audio(new byte[24_000]),
                 toolCall("resolve_navigation","{}")));
         ByteArrayOutputStream streamed = new ByteArrayOutputStream();
         var result = provider((name,args) -> { throw new AssertionError(name); })
-                .process(new byte[]{1,2},context().withAttr("navigationProposalRequested",true),
+                .process(new byte[]{1,2},context().withAttr(NavigationTurns.CONNECTION,
+                                new NavigationTurns.Connection("session","epoch",null)),
                         "u-late-navigation",new OnlineAudioSink() {
                             @Override public void onChunk(byte[] pcm) { streamed.writeBytes(pcm); }
                         }).get(2,TimeUnit.SECONDS);

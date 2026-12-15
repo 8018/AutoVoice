@@ -682,15 +682,14 @@ public final class VoiceGatewayHandler implements WebSocketHandler, AutoCloseabl
             st.navigation = GatewayNavigationGuards.negotiate(st.ctx,payload,navigationTurns,
                     online.defersBusinessSpeech(),textEndpoint.supported(),routePreviewEndpoint);
             st.ctx = st.ctx.withAttr(NavigationTurns.CONNECTION,st.navigation.connection())
-                    .withAttr(NavigationTurns.READ_ONLY,st.navigation.proposals() ? null : navigationTurns)
-                    .withAttr(NavigationTurns.REQUESTED,st.navigation.requested());
+                    .withAttr(NavigationTurns.READ_ONLY,st.navigation.proposals() ? null : navigationTurns);
         }
         boolean tripDraftSupported = TRIP_DRAFT_PROTOCOL_VERSION.equals(payload.get("protocolVersion"));
         if (!st.dialogueHandshakeDone) {
             st.dialogueHandshakeDone = true;
             st.conversationScoped = payload.get("capabilities") instanceof List<?> requestedScopes
                     && requestedScopes.contains(CONVERSATION_SCOPE);
-            st.dialogueNegotiated = !st.navigation.requested() && businessDialogue.available()
+            st.dialogueNegotiated = !st.navigation.proposals() && businessDialogue.available()
                     && payload.get("capabilities") instanceof List<?> requested
                     && requested.contains(com.autovoice.server.contracts.BusinessDialogue.CAPABILITY);
             st.requestMemory = st.conversationScoped && payload.get("capabilities") instanceof List<?> memoryCaps
