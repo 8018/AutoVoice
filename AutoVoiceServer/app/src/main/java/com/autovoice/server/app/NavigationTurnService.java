@@ -39,10 +39,11 @@ public final class NavigationTurnService implements NavigationTurns {
     private final boolean enabled;
     private final Predicate<String> needsVerification;
     private final Verifier verifier;
+    private final NavigationEvidenceService evidenceService;
     private final LinkedHashMap<String,Snapshot> snapshots = new LinkedHashMap<>();
 
     public enum Review { VALID, CHANGED, EXPIRED, UNAVAILABLE }
-    /** T10 can inspect only server-owned evidence for a matched and ordered candidate set. */
+    /** Called after the session, source lease, expiry and complete ordered candidate set have matched. */
     @FunctionalInterface
     public interface Verifier {
         Review verify(Connection connection, String digest, long version, Resolution resolution,
@@ -55,6 +56,13 @@ public final class NavigationTurnService implements NavigationTurns {
 
     public NavigationTurnService(boolean enabled, McpSkillRegistry registry, AgentExecutionRuntime runtime,
                                  Clock clock, Predicate<String> needsVerification, Verifier verifier) {
+        this(enabled, registry, runtime, clock, needsVerification, verifier, null);
+    }
+
+    NavigationTurnService(boolean enabled, McpSkillRegistry registry, AgentExecutionRuntime runtime,
+                          Clock clock, Predicate<String> needsVerification, Verifier verifier,
+                          NavigationEvidenceService evidenceService) {
+        this.evidenceService = evidenceService;
         this.enabled = enabled;
         this.registry = registry;
         this.runtime = runtime;
@@ -69,7 +77,12 @@ public final class NavigationTurnService implements NavigationTurns {
     }
 
     private record AdoptableTurn(Connection connection, Input input) {}
-    private record TrustedResolution(Resolution resolution, String arguments, long version, String digest) {}
+    private record TrustedResolution(Resolution resolution, String arguments, long version, String digest,
+                                     NavigationEvidenceService.Review review) {
+        TrustedResolution(Resolution resolution, String arguments, long version, String digest) {
+            this(resolution, arguments, version, digest, null);
+        }
+    }
     private record Snapshot(String session, String epoch, TrustedResolution read, Instant expires) {}
 
     @Override public CompletableFuture<Reply> complete(SessionContext context, String text, String utteranceId,
@@ -88,7 +101,21 @@ public final class NavigationTurnService implements NavigationTurns {
                                               String utteranceId, LlmProvider model) {
         if (turn != null && turn.input().base() != null && DEVICE_INPUT.matcher(text.strip()).matches())
             return CompletableFuture.completedFuture(Reply.ofText(CHECK));
-        if (restricted(text)) return CompletableFuture.completedFuture(Reply.ofText(LIMITED));
+        if (restricted(text)) {
+            if (turn == null || evidenceService == null) return CompletableFuture.completedFuture(Reply.ofText(LIMITED));
+            var source = registry.currentSnapshot();
+            try {
+                return evidenceService.prepare(context, text).orTimeout(3, java.util.concurrent.TimeUnit.SECONDS)
+                        .thenApply(offer -> {
+                            if (offer == null || registry.currentSnapshot() != source) return Reply.ofText(LIMITED);
+                            var read = new TrustedResolution(offer.resolution(), "", source.version(),
+                                    RuntimeManifest.sha256(text), offer.review());
+                            return Reply.ofNavigation(finish(turn,read));
+                        }).exceptionally(error -> Reply.ofText(LIMITED));
+            } catch (RuntimeException failure) {
+                return CompletableFuture.completedFuture(Reply.ofText(LIMITED));
+            }
+        }
 
         var invocation = new Invocation(context,text);
         var source = model.chat(text,context.withAttr(ToolCapability.Invocation.ATTR,invocation),utteranceId);
@@ -219,7 +246,7 @@ public final class NavigationTurnService implements NavigationTurns {
         Map<String,Object> result;
         try (var lease = source.acquire()) {
             if ("REFINE".equals(request.get("action"))) {
-                if (stops.size() != 1) return response(request,Review.UNAVAILABLE);
+                if (stops.size() != 1 || read.review() != null) return response(request,Review.UNAVAILABLE);
                 var bound = source.capability(NavigationCapability.Bound.class).orElseThrow();
                 result = refine(turn,snapshot,request,bound,stops.getFirst());
             } else {
@@ -234,7 +261,9 @@ public final class NavigationTurnService implements NavigationTurns {
                             || stops.get(i).result().places().stream().noneMatch(p -> p.evidenceRef().equals(ref)))
                         return response(request,Review.CHANGED);
                 }
-                var review = verifier.verify(turn.connection(),read.digest(),read.version(),read.resolution(),ids,evidence);
+                var review = read.review() == null
+                        ? verifier.verify(turn.connection(),read.digest(),read.version(),read.resolution(),ids,evidence)
+                        : Review.valueOf(read.review().check(evidence).name());
                 result = response(request,review);
                 if (review == Review.VALID) result.put("evidenceRefs",evidence);
             }
