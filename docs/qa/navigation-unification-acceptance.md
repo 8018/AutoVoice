@@ -1,6 +1,6 @@
 # 导航统一验收手册
 
-本手册对应[设计](../superpowers/specs/2026-12-15-navigation-unification-design.md)与[实施任务 T01–T13](../superpowers/plans/2026-12-15-navigation-unification-implementation.md)。2026-12-15。**本次只合并旧能力并设计验证方法。下方目标用例全部待执行。** 任何“通过”必须能追溯到用例、版本、执行阶段和结果。
+本手册对应[设计](../superpowers/specs/2026-12-15-navigation-unification-design.md)与[实施任务 T01–T13](../superpowers/plans/2026-12-15-navigation-unification-implementation.md)。2026-12-15。2026-12-16 更新。第 1 节保留开发前的对照，第 3 节是自动化复现步骤。第 4 节的实机和上线签收独立进行。 任何“通过”必须能追溯到用例、版本、执行阶段和结果。
 
 ## 1. 基线与目标分开签收
 
@@ -67,9 +67,9 @@ G01、G05、G06、G08 必须各跑语音和文字，适用时增加点击。可�
 | `AutoVoiceServer/skill-manager-web` | `npm ci`、`npm run lint`、`npm run coverage`、`npm run build`。确认生成物差异，勿带入无关换行修改。 |
 | `AutoVoice` | `.\gradlew.bat --rerun-tasks :business:test :common:test :app:testOpenDebugUnitTest --continue`。远端继续执行两种构建、Lint、覆盖率与模块检查，命令以 `.github/workflows/ci.yml` 为准。 |
 
-### T11 实现后新增的整链检查
+### T11 全量离线跨端回放
 
-当前基线尚无以下两类测试和比较脚本。命令按 T11 定义，不能把未实现记为通过。每次使用新的空目录。CI 分机运行时先上传帧清单，再下载到同一相对路径供 Android 消费。禁止根据 Android 测试结果重写期望文件。
+冻结清单含 Classic 81 项与 Omni 1 项降级对照。真实网关编解码与 JVM 状态机在同一提交下运行，外部地图使用记录器。CI 归档 7 天。每次使用新的空目录。CI 分机运行时先上传帧清单，再下载到同一相对路径供 Android 消费。禁止根据 Android 测试结果重写期望文件。
 
 ```powershell
 $previousBackend = $env:AUTOVOICE_SPEECH_BACKEND
@@ -88,11 +88,14 @@ try {
 }
 Push-Location AutoVoice
 try {
-    .\gradlew.bat --rerun-tasks :navigation-domain:test :app:testOpenDebugUnitTest --tests "*NavigationWireReplayTest"
+    .\gradlew.bat :app:testIflytekDebugUnitTest --tests "*NavigationWireReplayTest" --rerun -PuseIflytekStub=true -PnavigationProposalTest=true
     if ($LASTEXITCODE) { throw "Device replay failed" }
 } finally { Pop-Location }
 node shared/verify-navigation-replay.mjs "$env:NAV_REPLAY_DIR"
 if ($LASTEXITCODE) { throw "Navigation replay evidence rejected" }
+Remove-Item Env:NAV_REPLAY_DIR
+node --test shared/verify-navigation-replay.test.mjs tools/qa/tests/navigation-retirement.test.mjs
+if ($LASTEXITCODE) { throw "Evidence gate tests failed" }
 ```
 
 - 清单含提交 SHA、后端、协议及策略版本、用例与变体的完整预期集合、帧摘要和期望摘要。比较器用仓库里冻结的案例索引核对集合，不能只信被检目录自报的数量。真实时间、临时 ID 可作稳定映射，站点、选择、版本的引用关系和帧顺序不可删除。
@@ -112,3 +115,14 @@ if ($LASTEXITCODE) { throw "Navigation replay evidence rejected" }
 **记录模板**　每次执行新增一条记录，禁止复用上次结果。填写提交和构建摘要、协议/配置、设备类型、案例与变体、前置状态、预期与实测、首次差异、证据相对路径、通过或失败或未执行、执行人与日期。使用合成地点，不上传家和公司的真实地址、音频、坐标、令牌或设备唯一标识。
 
 **阻断原则**　发现执行类错误立即关闭新协商并保留证据。定位时按第一个出现差异的阶段分派给查询、网关、任务协调或地图适配器。修复后重跑失败场景、同组反例、完整整链检查和受影响的真机用例，禁止用手工修改报告替代重测。
+
+## 5. 旧客户端退役检查
+
+上线前用生产支持矩阵确定最后一个旧版本的支持截止时间。按独立的发布日历取完整周期 `[from,to)`，时间使用毫秒。逐段导出管理员接口 `GET /api/telemetry/navigation/stats?from=...&to=...`，单段不超过七天。接口两端包含在内，下一段起点为上一段终点加 1。不要带设备筛选，协商记录不保留设备、会话、位置和话语。
+
+- `handshakes` 的三个计数分别为未声明能力的 `legacy`、声明未接受的 `declined` 和已接受的 `navigation_proposal_v1`。同一连接重发 hello 只记一次。无样本、采集中断、有旧端或协商失败均不能据此放行。
+- `operations` 分别以 `trip_request`、`trip_authorization`、`sdk_submit`、`uri_submit` 为分母。前三项的成功分别表示完成复核并进入启动、授权已提交到地图、SDK 确认启动。URI 的 `handed_off` 仅表示交接。缺失回执不得折算为成功。
+- 导出的报告包含 `release`、`from`、`to`、`supported`、`windows`、`rollback`。支持矩阵的每项包含 `version` 和 `protocol`。`windows` 保存未经改写的统计响应。回滚记录使用合成 ID，字段和否定样例见 [门禁测试](../../tools/qa/tests/navigation-retirement.test.mjs)。
+- 执行 `node tools/qa/navigation-retirement.mjs REPORT RELEASE_SHA CYCLE_START_MS CYCLE_END_MS`。检查器只做一致性核验。必须另外核实原始支持清单、采集连续性和回滚回执的来源。测试数据不能代替真实观测，检查器无权直接删除兼容代码。
+
+当前保留 `:navigation-compat`，纯领域模块生产依赖仅 JDK。旧模块的消息映射、会话与选择存储在兼容层。模型和注册表通过注入的策略与通用调用跟踪工作。清单 v2 使用能力特性集合，滚动升级时须等管理端与网关均升级再发布。v1 按旧格式核对摘要后只读展示。提示词、模型及策略哈希可跨版本比对，目录与内容哈希只在同一版本内比较。
