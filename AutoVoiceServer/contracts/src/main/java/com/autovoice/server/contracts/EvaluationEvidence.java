@@ -12,7 +12,7 @@ public final class EvaluationEvidence {
     private static final ObjectMapper JSON = new ObjectMapper();
     private static final Pattern SECRET = Pattern.compile(
             "(?i)^(?:authorization|cookie|password|api[-_]?key|(?:access[-_]?)?token|key|secret|authValue|reasoning_content"
-                    + "|latitude|longitude|lat|lng|lon|coordinates|locations?|locationContext|address|formatted_address|origin|destination|rawSemantic)$");
+                    + "|latitude|longitude|lat|lng|lon|coordinates|locations?|locationContext|address|formatted_address|origin|destination|rawSemantic|queryRef|evidenceRefs?)$");
     private static final Pattern QUERY = Pattern.compile("(?i)(https?://[^\\s?\"<>]+)\\?[^\\s\"<>]*");
     private static final Pattern COORDINATES = Pattern.compile("[-+]?\\d{1,3}\\.\\d+\\s*[,，]\\s*[-+]?\\d{1,3}\\.\\d+");
     private static final Pattern INLINE = Pattern.compile(

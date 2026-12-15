@@ -12,6 +12,17 @@ public interface ToolCapability {
     boolean accepts(String id, String scope, java.util.List<String> declarations);
     Binding bind(String endpoint, Map<String, FunctionTool> tools, BiFunction<String,String,String> source);
 
+    /** Invoked only after normal tool lookup, scope checks and acquisition of a snapshot lease. */
+    interface Invocation {
+        String ATTR = "toolInvocation";
+        static Invocation from(SessionContext context) {
+            return context != null && context.attrs().get(ATTR) instanceof Invocation i ? i : null;
+        }
+        String arguments(String name, String raw);
+        String execute(Binding binding, long sourceVersion, String arguments, NavigationTrace trace);
+        java.util.Optional<Reply> terminal();
+    }
+
     interface Binding {
         /** A service may remain available when its model tool cannot be assembled. */
         java.util.Optional<FunctionTool> tool();

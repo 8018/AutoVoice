@@ -26,6 +26,13 @@ final class EvaluationTrace {
     private final Set<String> failures = new CopyOnWriteArraySet<>();
     private final CountDownLatch requestClosed = new CountDownLatch(1);
     private volatile Map<String,ToolExecutionTraits> permissions = Map.of();
+    private JsonNode finalFrame;
+
+    void downlink(String encoded) throws IOException {
+        finalFrame = JSON.readTree(encoded);
+        if (finalFrame.path("payload").has("navigationProposal"))
+            timings.put("candidateMs",millis(started));
+    }
 
     EvaluationTrace(Run run) { this.run = run; }
 
@@ -51,7 +58,10 @@ final class EvaluationTrace {
         return new ToolProvider() {
             public List<FunctionTool> enabledTools() { return provider.enabledTools(); }
             public Request open(ToolExecutor executor, Supplier<String> prompt) {
-                var current = provider.open(executor,prompt);
+                return open(executor,prompt,null);
+            }
+            public Request open(ToolExecutor executor, Supplier<String> prompt, ToolCapability.Invocation invocation) {
+                var current = provider.open(executor,prompt,invocation);
                 try {
                     permissions = current.tools().stream().collect(Collectors.toUnmodifiableMap(
                             FunctionTool::name,FunctionTool::executionTraits));
@@ -190,6 +200,6 @@ final class EvaluationTrace {
         String status = failures.isEmpty() ? "ok" : failures.contains("timeout") ? "timeout" :
                 failures.contains("cancelled") ? "cancelled" : "failed";
         return new Result(run.manifest()==null ? "" : run.manifest().contentHash(),List.copyOf(hashes),List.copyOf(events),
-                EvaluationEvidence.copy(output),Map.copyOf(timings),status,List.copyOf(failures));
+                EvaluationEvidence.copy(finalFrame == null ? output : finalFrame),Map.copyOf(timings),status,List.copyOf(failures));
     }
 }

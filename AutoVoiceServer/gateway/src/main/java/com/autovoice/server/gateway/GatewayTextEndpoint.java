@@ -88,7 +88,7 @@ final class GatewayTextEndpoint {
         if (stopWaiting.isDone() || !(settled instanceof OnlineSpeechResult result)) return null;
         Reply reply = result.reply();
         return new SegmentPipeline.SegmentResult(reply.text(), reply.speakText(), reply.intent(), "",
-                reply.mime(), reply.data(), false, null, 0L, reply.dialogue());
+                reply.mime(), reply.data(), false, null, 0L, reply.dialogue(), reply.navigation());
     }
 
     SegmentPipeline.SegmentResult process(TextRequest request, SessionContext context,

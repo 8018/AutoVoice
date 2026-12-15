@@ -17,6 +17,7 @@ final class AsrTurnTrace {
     private final TelemetryRecorder recorder;
     private final String utteranceId;
     private final String backend;
+    private final boolean redact;
     private final long startedAtNanos = System.nanoTime();
     private final AtomicBoolean firstRecorded = new AtomicBoolean();
     private final AtomicBoolean finalRecorded = new AtomicBoolean();
@@ -25,6 +26,11 @@ final class AsrTurnTrace {
     private volatile String mode = "streaming";
 
     AsrTurnTrace(TelemetryRecorder recorder, String utteranceId, String backend) {
+        this(recorder, utteranceId, backend, false);
+    }
+
+    AsrTurnTrace(TelemetryRecorder recorder, String utteranceId, String backend, boolean redact) {
+        this.redact = redact;
         this.recorder = recorder;
         this.utteranceId = utteranceId;
         this.backend = backend;
@@ -34,7 +40,7 @@ final class AsrTurnTrace {
         mode = "batch_fallback";
         Map<String, Object> payload = base("fallback");
         payload.put("reason", reason);
-        if (error != null && error.getMessage() != null) payload.put("error", error.getMessage());
+        if (!redact && error != null && error.getMessage() != null) payload.put("error", error.getMessage());
         String level = "streaming_unsupported".equals(reason) ? "info" : "warn";
         recorder.record(utteranceId, TelemetryStages.CLOUD_ASR, level, payload);
     }
@@ -48,13 +54,13 @@ final class AsrTurnTrace {
         if (isFinal) transcript.complete(text);
         if (firstRecorded.compareAndSet(false, true)) {
             Map<String, Object> payload = base("first_result");
-            payload.put("text", text);
+            if (!redact) payload.put("text", text);
             payload.put("latencyMs", elapsedMs(startedAtNanos));
             recorder.record(utteranceId, TelemetryStages.CLOUD_ASR, "info", payload);
         }
         if (isFinal && finalRecorded.compareAndSet(false, true)) {
             Map<String, Object> payload = base("final_result");
-            payload.put("text", text);
+            if (!redact) payload.put("text", text);
             payload.put("latencyMs", elapsedMs(startedAtNanos));
             if (finishStartedAtNanos != 0) {
                 payload.put("finishLatencyMs", elapsedMs(finishStartedAtNanos));
@@ -70,7 +76,7 @@ final class AsrTurnTrace {
         Map<String, Object> payload = base(timeout ? "timeout" : "failed");
         payload.put("reason", timeout ? "final_result_timeout" : "provider_error");
         payload.put("errorType", cause.getClass().getSimpleName());
-        if (cause.getMessage() != null) payload.put("error", cause.getMessage());
+        if (!redact && cause.getMessage() != null) payload.put("error", cause.getMessage());
         if (finishStartedAtNanos != 0) payload.put("finishLatencyMs", elapsedMs(finishStartedAtNanos));
         recorder.record(utteranceId, TelemetryStages.CLOUD_ASR, "warn", payload);
     }

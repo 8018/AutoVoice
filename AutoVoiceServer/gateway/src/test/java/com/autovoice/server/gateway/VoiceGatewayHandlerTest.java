@@ -4,6 +4,7 @@ import com.autovoice.server.contracts.AsrException;
 import com.autovoice.server.contracts.AsrProvider;
 import com.autovoice.server.contracts.Intent;
 import com.autovoice.server.contracts.NavigationRoutePreview;
+import com.autovoice.server.contracts.NavigationTurns;
 import com.autovoice.server.contracts.LlmProvider;
 import com.autovoice.server.contracts.OnlineSpeechProvider;
 import com.autovoice.server.contracts.OnlineSpeechResult;
@@ -1327,6 +1328,119 @@ class VoiceGatewayHandlerTest {
             assertFalse(dialog.hasPending(registry.get(sid)));
         } finally {
             handler.close();
+        }
+    }
+
+    @Test
+    void proposalNegotiationFreezesContextAndPublishesExactlyOneFinalFrame() throws Exception {
+        for (boolean streamed : List.of(false,true)) {
+            var available = new AtomicBoolean(true);
+            List<String> telemetry = new java.util.concurrent.CopyOnWriteArrayList<>();
+            List<NavigationTurns.Input> observed = new java.util.concurrent.CopyOnWriteArrayList<>();
+            NavigationTurns turns = new NavigationTurns() {
+                public boolean available() { return available.get(); }
+                public CompletableFuture<Reply> complete(SessionContext context,String text,String id,LlmProvider model) {
+                    var input = (Input)context.attrs().get(INPUT);
+                    observed.add(input);
+                    return CompletableFuture.completedFuture(Reply.ofNavigation(new Proposal(input.turnId(),input.base(),
+                            "RESOLVED","NAVIGATE",List.of(),List.of(),"q",
+                            List.of(Map.of("stopId","s","missing","展馆")))));
+                }
+                public CompletableFuture<Map<String,Object>> query(Connection connection,Map<String,Object> request) {
+                    var result = new java.util.LinkedHashMap<String,Object>(request);
+                    result.remove("stopIds");
+                    result.remove("refinement");
+                    result.put("status","EXPIRED");
+                    return CompletableFuture.completedFuture(result);
+                }
+            };
+            AsrProvider recognizer = streamed ? (StreamingAsrProvider)(ctx,sink) -> new StreamingAsrSession() {
+                public void append(byte[] pcm) {}
+                public void cancel() {}
+                public CompletableFuture<String> finish() {
+                    sink.onResult("导航到展馆",true);
+                    return CompletableFuture.completedFuture("导航到展馆");
+                }
+            } : asr("导航到展馆");
+            var dialog = new NavigationDialogService();
+            var online = new ClassicOnlineSpeechProvider(recognizer,(text,ctx)->{
+                throw new AssertionError("unexpected legacy model");
+            },dialog);
+            var preview = new NavigationRoutePreview() {
+                public boolean available() { return true; }
+                public CompletableFuture<Result> plan(Request request) {
+                    return CompletableFuture.completedFuture(Result.failure(request.operationId(),Status.NO_ROUTE));
+                }
+            };
+            try (var handler = new VoiceGatewayHandler(online,ttsOk(),noopOffline(),registry,GatewayOptions.builder()
+                    .navigationTurns(turns).navigationDialog(dialog).routePreview(preview)
+                    .recorder((id,event) -> telemetry.add(event.payload().toString())).build())) {
+                var socket = open(handler);
+                var hello = new TextMessage(GatewayCodec.encode("hello",Map.of("protocolVersion","1.2",
+                        "client","test","capabilities",List.of("navigation_proposal_v1","navigation_route_preview","text_recognition_v1"))));
+                handler.handleMessage(socket,hello);
+                var ready = awaitType(socket,"ready").path("payload");
+                String sid = ready.path("sessionId").asText();
+                assertTrue(ready.path("capabilities").toString().contains("navigation_proposal_v1"));
+                available.set(false);
+                synchronized (socket.sent) { socket.sent.clear(); }
+                handler.handleMessage(socket,new TextMessage(hello()));
+                assertEquals(ready.path("capabilities"),awaitType(socket,"ready").at("/payload/capabilities"));
+                var other = open(handler);
+                handler.handleMessage(other,hello);
+                assertFalse(awaitType(other,"ready").at("/payload/capabilities").toString().contains("navigation_proposal_v1"));
+                var start = MAPPER.readTree(audioStart(sid,"seg-audio"));
+                var ctx = ((com.fasterxml.jackson.databind.node.ObjectNode)start.path("payload"))
+                        .putObject("navigationContext").put("turnId","audio").put("expectationId","expected");
+                ctx.putObject("base").put("taskId","n").put("revision",2).put("interactionId","choice");
+                handler.handleMessage(socket,new TextMessage(start.toString()));
+                handler.handleMessage(socket,new BinaryMessage(new byte[]{1,2}));
+                handler.handleMessage(socket,new TextMessage(audioEnd(sid)));
+                var result = awaitType(socket,streamed ? "audio_reply_end" : "reply").path("payload");
+                assertEquals("audio",result.at("/navigationProposal/turnId").asText());
+                assertEquals("choice",result.at("/navigationProposal/base/interactionId").asText());
+                assertFalse(telemetry.toString().contains("导航到展馆"));
+                assertFalse(result.has("intent") || result.has("speakText") || result.has("actionId"));
+                assertNull(findTextFrame(socket,streamed ? "reply" : "audio_reply_end"));
+                assertFalse(dialog.hasPending(registry.get(sid)));
+                var text = MAPPER.readTree(textRequest(sid,"text-id","seg-text","导航到展馆"));
+                handler.handleMessage(socket,new TextMessage(text.toString()));
+                assertEquals("CONTEXT_MISSING",awaitType(socket,"error").at("/payload/code").asText());
+                ((com.fasterxml.jackson.databind.node.ObjectNode)text.path("payload"))
+                        .putObject("navigationContext").put("turnId","text").putNull("base");
+                handler.handleMessage(socket,new TextMessage(text.toString()));
+                assertTrue(awaitReplyFor(socket,"seg-text").at("/payload/navigationProposal/base").isNull());
+                assertEquals(2,observed.size());
+                assertNull(observed.getLast().base());
+                handler.handleMessage(socket,new TextMessage(TestFixtures.read("gateway-navigation-proposal-refine.json")
+                        .replace("session-1",sid)));
+                assertEquals("EXPIRED",awaitType(socket,"navigation_query_result").at("/payload/status").asText());
+                handler.handleMessage(socket,new TextMessage(TestFixtures.read("gateway-navigation-proposal-preview.json")
+                        .replace("demo-1",sid)));
+                assertEquals("t2",awaitType(socket,"navigation_route_preview_result").at("/payload/navigationContext/turnId").asText());
+            }
+        }
+    }
+
+    @Test
+    void previewWithoutNegotiationCannotReachProvider() throws Exception {
+        var requests = new AtomicInteger();
+        var preview = new NavigationRoutePreview() {
+            @Override public boolean available() { return true; }
+            @Override public CompletableFuture<Result> plan(Request value) {
+                requests.incrementAndGet();
+                return CompletableFuture.completedFuture(Result.failure(value.operationId(),Status.NO_ROUTE));
+            }
+        };
+        var online = new ClassicOnlineSpeechProvider(asr(""),(text,ctx)->CompletableFuture.completedFuture(Reply.ofText("")));
+        try (var handler = new VoiceGatewayHandler(online,ttsOk(),noopOffline(),registry,
+                GatewayOptions.builder().routePreview(preview).build())) {
+            var socket = open(handler);
+            String sid = handshake(handler,socket);
+            handler.handleMessage(socket,new TextMessage(TestFixtures.read("gateway-navigation-route-preview.json")
+                    .replace("demo-1",sid)));
+            assertEquals(0,requests.get());
+            assertEquals("UNSUPPORTED_CAPABILITY",awaitType(socket,"error").at("/payload/code").asText());
         }
     }
 

@@ -226,6 +226,22 @@ class QwenOmniSpeechProviderTest {
     }
 
     @Test
+    void proposalConnectionCannotCommitAudioBeforeLateNavigationTool() throws Exception {
+        server.enqueue(sse(delta("content","已为你启动导航"),audio(new byte[24_000]),
+                toolCall("resolve_navigation","{}")));
+        ByteArrayOutputStream streamed = new ByteArrayOutputStream();
+        var result = provider((name,args) -> { throw new AssertionError(name); })
+                .process(new byte[]{1,2},context().withAttr("navigationProposalRequested",true),
+                        "u-late-navigation",new OnlineAudioSink() {
+                            @Override public void onChunk(byte[] pcm) { streamed.writeBytes(pcm); }
+                        }).get(2,TimeUnit.SECONDS);
+        assertEquals(0,streamed.size());
+        assertEquals("text",result.reply().kind());
+        assertFalse(result.reply().speakText().contains("已为你启动"));
+        assertEquals(0,server.getRequestCount());
+    }
+
+    @Test
     void audioCommitIgnoresLateToolCallWithoutExecutingIt() throws Exception {
         byte[] committedAudio = new byte[24_000];
         for (int i = 0; i < committedAudio.length; i++) committedAudio[i] = (byte) (i % 97);

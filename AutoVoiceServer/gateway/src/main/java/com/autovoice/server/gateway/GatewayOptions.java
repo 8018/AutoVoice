@@ -4,6 +4,7 @@ import com.autovoice.server.contracts.BusinessDialogue;
 import com.autovoice.server.contracts.ConnectionQuota;
 import com.autovoice.server.contracts.NavigationDialog;
 import com.autovoice.server.contracts.NavigationRoutePreview;
+import com.autovoice.server.contracts.NavigationTurns;
 import com.autovoice.server.contracts.telemetry.NoopTelemetryRecorder;
 import com.autovoice.server.contracts.telemetry.TelemetryRecorder;
 
@@ -28,7 +29,8 @@ public record GatewayOptions(
         long downlinkBudgetBytes,
         NavigationRoutePreview routePreview,
         BusinessDialogue businessDialogue,
-        boolean newsEnabled
+        boolean newsEnabled,
+        NavigationTurns navigationTurns
 ) {
     public static Builder builder() {
         return new Builder();
@@ -44,6 +46,7 @@ public record GatewayOptions(
         private int maxAudioBytes = VoiceGatewayHandler.DEFAULT_MAX_AUDIO_BYTES;
         private TelemetryRecorder recorder = NoopTelemetryRecorder.INSTANCE;
         private NavigationDialog navigationDialog = NavigationDialog.NONE;
+        private NavigationTurns navigationTurns;
         private ConnectionQuota connectionQuota = new ConnectionQuota(VoiceGatewayHandler.DEFAULT_PER_DEVICE_CONNECTIONS);
         private long helloDeadlineMs = VoiceGatewayHandler.DEFAULT_HELLO_DEADLINE_MS;
         private long drainTimeoutMs = VoiceGatewayHandler.DEFAULT_DRAIN_TIMEOUT_MS;
@@ -67,6 +70,7 @@ public record GatewayOptions(
         public Builder drainTimeoutMs(long v) { this.drainTimeoutMs = v; return this; }
         public Builder downlinkBudgetBytes(long v) { this.downlinkBudgetBytes = v; return this; }
         public Builder routePreview(NavigationRoutePreview v) { this.routePreview = v; return this; }
+        public Builder navigationTurns(NavigationTurns v) { this.navigationTurns = v; return this; }
         public Builder businessDialogue(BusinessDialogue v) { this.businessDialogue = v == null ? BusinessDialogue.NONE : v; return this; }
 
         public GatewayOptions build() {
@@ -75,7 +79,7 @@ public record GatewayOptions(
                     authEnabled, authDevices, maxConnections, maxAudioBytes,
                     recorder, navigationDialog, connectionQuota,
                     helloDeadlineMs, drainTimeoutMs, downlinkBudgetBytes,
-                    routePreview, businessDialogue, newsEnabled);
+                    routePreview, businessDialogue, newsEnabled, navigationTurns);
         }
     }
 }

@@ -27,6 +27,7 @@ public final class Reply {
     private final Intent intent;
     private final DialogueProposal dialogue;
     private final SemanticCandidate candidate;
+    private final NavigationTurns.Proposal navigation;
 
     private Reply(String kind, String text, String speakText, String mime, byte[] data, Intent intent) {
         this(kind, text, speakText, mime, data, intent, null);
@@ -38,6 +39,12 @@ public final class Reply {
 
     private Reply(String kind, String text, String speakText, String mime, byte[] data, Intent intent,
                   DialogueProposal dialogue, SemanticCandidate candidate) {
+        this(kind, text, speakText, mime, data, intent, dialogue, candidate, null);
+    }
+
+    private Reply(String kind, String text, String speakText, String mime, byte[] data, Intent intent,
+                  DialogueProposal dialogue, SemanticCandidate candidate, NavigationTurns.Proposal navigation) {
+        this.navigation = navigation;
         this.candidate = candidate;
         this.dialogue = dialogue;
         this.kind = kind;
@@ -53,6 +60,13 @@ public final class Reply {
     }
 
     public DialogueProposal dialogue() { return dialogue; }
+
+    public static Reply ofNavigation(NavigationTurns.Proposal proposal) {
+        return new Reply("navigation", null, null, null, null, null, null, null,
+                java.util.Objects.requireNonNull(proposal));
+    }
+
+    public NavigationTurns.Proposal navigation() { return navigation; }
 
     public SemanticCandidate candidate() { return candidate; }
 
