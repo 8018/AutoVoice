@@ -15,6 +15,10 @@ public interface ToolCapability {
         /** A service may remain available when its model tool cannot be assembled. */
         java.util.Optional<FunctionTool> tool();
         Set<String> internalTools();
+        /** Keep this binding in the top-level request even when discovery uses a selector. */
+        default boolean alwaysDirect() { return false; }
+        /** Trusted application policy, including when a declared binding is unavailable. */
+        default Set<String> suppressedBuiltins() { return Set.of(); }
         String execute(String arguments, NavigationTrace trace);
     }
 }

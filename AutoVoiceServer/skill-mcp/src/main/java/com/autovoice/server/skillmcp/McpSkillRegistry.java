@@ -200,7 +200,14 @@ public final class McpSkillRegistry implements AutoCloseable {
     public List<FunctionTool> enabledChatToolSpecs() { return specs(snapshot, "chat"); }
 
     private List<FunctionTool> specs(RegistrySnapshot current, String scope) {
-        return ToolSchemaCompactor.compact(injector.inject(rawToolSpecs(current, scope)));
+        List<FunctionTool> visible = new ArrayList<>(injector.inject(rawToolSpecs(current, scope)));
+        current.bindings().forEach((key, binding) -> {
+            if (key.startsWith(ownerKey(scope, "")) && binding.alwaysDirect()) {
+                binding.tool().filter(tool -> visible.stream().noneMatch(t -> t.name().equals(tool.name())))
+                        .ifPresent(visible::add);
+            }
+        });
+        return ToolSchemaCompactor.compact(visible);
     }
 
     public ToolProvider requestTools(String scope, List<FunctionTool> builtins, String defaultPrompt) {
@@ -209,6 +216,12 @@ public final class McpSkillRegistry implements AutoCloseable {
         return new ToolProvider() {
             private List<FunctionTool> combine(RegistrySnapshot current) {
                 List<FunctionTool> result = new ArrayList<>(fixed);
+                current.bindings().forEach((key, binding) -> {
+                    if (key.startsWith(ownerKey(scope, ""))) {
+                        var suppressed = binding.suppressedBuiltins();
+                        result.removeIf(tool -> suppressed.contains(tool.name()));
+                    }
+                });
                 result.addAll(specs(current, scope));
                 return result;
             }

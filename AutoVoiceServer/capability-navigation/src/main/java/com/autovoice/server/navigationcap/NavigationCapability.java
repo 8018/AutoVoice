@@ -69,6 +69,8 @@ public final class NavigationCapability implements ToolCapability {
             return facade == null ? Optional.empty() : Optional.of(NavigationToolFacade.TOOL);
         }
         @Override public Set<String> internalTools() { return NavigationToolFacade.SOURCE_TOOLS; }
+        @Override public boolean alwaysDirect() { return true; }
+        @Override public Set<String> suppressedBuiltins() { return Set.of(VehicleAgentTools.NAVIGATE); }
         @Override public String execute(String arguments, NavigationTrace trace) {
             if (facade == null) throw new ToolFailure("Navigation unavailable");
             return facade.resolve(arguments, trace);

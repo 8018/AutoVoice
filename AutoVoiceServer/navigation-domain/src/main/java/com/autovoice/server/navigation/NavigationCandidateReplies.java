@@ -2,6 +2,7 @@ package com.autovoice.server.navigation;
 
 import com.autovoice.server.agentloop.AgentToolResult;
 
+import com.autovoice.server.contracts.FunctionTool;
 import com.autovoice.server.contracts.Intent;
 import com.autovoice.server.contracts.NavigationRoutePreview;
 import com.autovoice.server.contracts.Reply;
@@ -33,12 +34,33 @@ public final class NavigationCandidateReplies {
      * in order so the device can resolve ambiguity and ask for confirmation before opening the map.
      */
     public static Optional<Reply> from(List<AgentToolResult> results) {
+        return from(results, List.of());
+    }
+
+    /** Interpret selector results only after dispatch passed the registry's scope and read-only checks. */
+    public static Optional<Reply> from(List<AgentToolResult> results, List<FunctionTool> visible) {
         for (AgentToolResult result : results) {
-            if (!RESOLVE_TOOL.equals(result.call().name()) || result.error()) continue;
+            if (result.error()) continue;
+            if (!RESOLVE_TOOL.equals(result.call().name()) && !wrappedResolution(result, visible)) continue;
             Optional<Reply> reply = fromResolution(result.content());
             if (reply.isPresent()) return reply;
         }
         return Optional.empty();
+    }
+
+    private static boolean wrappedResolution(AgentToolResult result, List<FunctionTool> visible) {
+        String selector = "mcp_tools_execute";
+        if (!selector.equals(result.call().name())
+                || visible.stream().noneMatch(t -> selector.equals(t.name()))
+                || visible.stream().noneMatch(t -> RESOLVE_TOOL.equals(t.name()) && t.executionTraits().readOnly()))
+            return false;
+        try {
+            var request = JSON.readTree(result.call().argumentsJson());
+            return request != null && RESOLVE_TOOL.equals(request.path("name").asText())
+                    && request.path("arguments").isObject();
+        } catch (java.io.IOException malformed) {
+            return false;
+        }
     }
 
     /** Shared adapter for initial tool results and deterministic follow-up searches. */

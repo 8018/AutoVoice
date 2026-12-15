@@ -11,6 +11,24 @@ import java.util.List;
 import static org.junit.jupiter.api.Assertions.*;
 
 class NavigationCandidateRepliesTest {
+    @Test void invalidOrForeignCallsDoNotResolve() {
+        var visible = List.of(
+                new com.autovoice.server.contracts.FunctionTool("mcp_tools_execute","","{}"),
+                new com.autovoice.server.contracts.FunctionTool("resolve_navigation","","{}",
+                        com.autovoice.server.contracts.ToolExecutionTraits.INDEPENDENT_QUERY));
+        String content = "{\"destinations\":[{\"query\":\"车站\",\"candidates\":[]}],\"message\":\"查无结果\"}";
+        String good = "{\"name\":\"resolve_navigation\",\"arguments\":{}}";
+        var call = new AgentToolCall("x", "mcp_tools_execute",good);
+        var result = new AgentToolResult(call,content,false,false);
+        assertTrue(NavigationCandidateReplies.from(List.of(result),visible).isPresent());
+        assertTrue(NavigationCandidateReplies.from(List.of(result),visible.subList(0,1)).isEmpty());
+        assertTrue(NavigationCandidateReplies.from(List.of(result),visible.subList(1,2)).isEmpty());
+        assertTrue(NavigationCandidateReplies.from(List.of(new AgentToolResult(call,content,false,true)),visible).isEmpty());
+        for (String args : List.of("{","{}","{\"name\":\"resolve_navigation\"}",good.replace("resolve_navigation","other"))) {
+            var other = new AgentToolCall("y","mcp_tools_execute",args);
+            assertTrue(NavigationCandidateReplies.from(List.of(new AgentToolResult(other,content,false,false)),visible).isEmpty());
+        }
+    }
     @Test
     void forwardsSearchClarificationAndUnknownChargerAvailability() {
         Reply clarification = NavigationCandidateReplies.fromResolution("""
