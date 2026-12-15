@@ -23,6 +23,7 @@ class ResponseDispatcher(
     private val onRecognized: (String?) -> Unit,
     private val localNavigation: (String, String) -> String? = { _, _ -> null },
     private val onReplyText: (String) -> Unit,
+    private val beginNews: (String) -> Boolean = { false },
     private val onDocumentReply: (String, String, Boolean) -> Unit = { _, text, _ -> onReplyText(text) },
 ) {
     enum class Outcome { OUTPUT_REQUESTED, NO_OUTPUT, STALE }
@@ -72,6 +73,9 @@ class ResponseDispatcher(
                 val result = execute(turnId, reply.intent)
                 when (result.status) {
                     BusinessResult.Status.APPLIED -> {
+                        if (reply.intent.domain == "news" && reply.intent.intent == "read_briefing") {
+                            return if (beginNews(turnId)) Outcome.OUTPUT_REQUESTED else Outcome.NO_OUTPUT
+                        }
                         // Only the device knows the actual post-operation state.
                         val spoken = if (reply.intent.domain == "navigation" || (reply.intent.domain == "climate" && reply.intent.intent == "apply"))
                             result.speakText ?: reply.speakText else reply.speakText

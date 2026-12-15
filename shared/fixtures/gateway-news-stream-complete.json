@@ -1,0 +1,11 @@
+{
+  "type": "news_stream",
+  "payload": {
+    "segmentId": "s",
+    "utteranceId": "u",
+    "seq": 2,
+    "operation": "complete",
+    "text": "新闻",
+    "speakText": "新闻"
+  }
+}

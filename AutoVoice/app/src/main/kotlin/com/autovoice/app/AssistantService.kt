@@ -198,6 +198,7 @@ private class AssistantWindow(private val host: Context) : VoiceInteractionSessi
         if (AssistantService.suspendOverlay === suspendOverlay) AssistantService.suspendOverlay = null
         input?.cancel()
         runtime?.model?.dismissVisibleGuide()
+        runtime?.model?.dismissNews()
         runtime?.detachWindow(close)
         binding.release(host)
     }

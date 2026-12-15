@@ -65,7 +65,7 @@ internal object AppVoiceAssembly {
         }
         cleanup.addLast { scope.cancel() }
         try {
-            val owner = GatewayConnectionOwner(cfg.cloud, scope,
+            val owner = GatewayConnectionOwner(cfg.cloud, scope, newsEnabled = BuildConfig.NEWS_STREAM,
                 locationProvider = { vehicleContext.snapshot().position?.let { it.latitude to it.longitude } },
                 navigationContextProvider = { dialogueManager?.navigationContext()?.toGatewayContext() },
             )
@@ -119,6 +119,7 @@ internal object AppVoiceAssembly {
                 },
                 onTravelGuideStarted = bindings::startTravelGuide)
             val dm = VoiceBusinessService(
+                news = bindings.news,
                 tts = output, business = business, scope = scope, engine = voice.dialogue,
                 onTurnAdmitted = { turn ->
                     onCommandAdmitted(turn)

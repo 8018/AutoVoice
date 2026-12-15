@@ -332,6 +332,35 @@ class VoiceBusinessServiceTest {
         assertEquals(committed.single(), service.conversation.snapshot.value.turnId)
     }
 
+    @Test
+    fun admittedNewsHasIndependentPlaybackBudget() = runTest {
+        val output = RecordingOutput()
+        lateinit var emit: (String,String?) -> Unit
+        val stream = object : com.autovoice.business.NewsOutput {
+            override fun begin(turn: String, publish: (String,String?) -> Unit) { emit = publish }
+            override fun cancel(turn: String) {}
+        }
+        val service = service(output, scope = backgroundScope, news = stream)
+        service.onWake(WakeEvent("wake", 1, "fixture"))
+        val turn = service.conversation.beginCapture()
+        service.conversation.openCapture(turn)
+        service.onAsrTurnEstablished(turn, RecognitionSource.LOCAL)
+        service.conversation.onInputFinalized(turn)
+        val intent = com.autovoice.voicecore.Intent("1.0","news","read_briefing",emptyMap(),1.0,"llm.news")
+        service.onTurnResult(turn,EngineResult.Cloud(com.autovoice.voicecore.ActionReply(intent,"正在整理新闻")))
+        emit("今日", null)
+        advanceTimeBy(17_900)
+        assertEquals(0, output.spoken.size)
+        repeat(2) { emit("今日新闻", "新闻口播") }
+        advanceTimeBy(12_000)
+        assertEquals(listOf(turn to "新闻口播"),output.spoken)
+        assertEquals(DialogueState.RESPONDING, service.conversation.snapshot.value.state)
+        service.onPlaybackLifecycle(turn, com.autovoice.tts.PlaybackStage.STARTED)
+        advanceTimeBy(16_000)
+        assertEquals(DialogueState.SPEAKING, service.conversation.snapshot.value.state)
+        service.close()
+    }
+
     private fun service(
         output: RecordingOutput,
         onRecognized: (String?) -> Unit = {},
@@ -340,7 +369,9 @@ class VoiceBusinessServiceTest {
         engine: FakeEngine = FakeEngine(),
         onTurnAdmitted: (String) -> Unit = {},
         scope: CoroutineScope = CoroutineScope(kotlinx.coroutines.test.StandardTestDispatcher()),
+        news: com.autovoice.business.NewsOutput? = null,
     ): VoiceBusinessService = VoiceBusinessService(
+        news = news,
         tts = output,
         engine = engine,
         onTurnAdmitted = onTurnAdmitted,

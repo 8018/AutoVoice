@@ -1,0 +1,10 @@
+{
+  "type": "news_stream",
+  "payload": {
+    "segmentId": "s",
+    "utteranceId": "u",
+    "seq": 0,
+    "operation": "start",
+    "text": ""
+  }
+}

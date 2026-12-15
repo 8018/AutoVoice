@@ -18,12 +18,14 @@ class GatewayConnectionOwner(
     cfg: CloudConfig,
     scope: CoroutineScope,
     val locationProvider: () -> Pair<Double, Double>? = { null },
+    newsEnabled: Boolean = false,
     val navigationContextProvider: () -> GatewayNavigationContext? = { null },
 ) : AutoCloseable {
     private val closed = AtomicBoolean(false)
     private val leases = CopyOnWriteArrayList<Lease>()
     private val transportScope = CoroutineScope(scope.coroutineContext + SupervisorJob(scope.coroutineContext[Job]))
     private val client = GatewayClientFactory.create(
+        newsEnabled = newsEnabled,
         url = cfg.gatewayUrl, deviceId = cfg.deviceId, authToken = cfg.authToken,
         policy = GatewayConnectionPolicy(connectTimeoutMs = 3_000, reconnectAttempts = 0),
     )

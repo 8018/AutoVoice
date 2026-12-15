@@ -65,6 +65,8 @@ android {
         }
         minSdk = 26
         targetSdk = 34
+        buildConfigField("boolean", "NEWS_STREAM",
+            (providers.gradleProperty("enableNewsStream").orNull?.toBoolean() ?: false).toString())
         buildConfigField("boolean", "LONG_TEXT_REVEAL",
             (providers.gradleProperty("enableLongTextReveal").orNull?.toBoolean() ?: true).toString())
         versionCode = 1

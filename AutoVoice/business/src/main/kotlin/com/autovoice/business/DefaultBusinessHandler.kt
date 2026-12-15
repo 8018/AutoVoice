@@ -49,6 +49,7 @@ class DefaultBusinessHandler(
                     }
                     true
                 }
+                OperationId.NEWS_READ_BRIEFING -> command.intent.slots.isEmpty()
                 OperationId.TRAVEL_PLAN_GUIDE -> {
                     onApplied = { onTravelGuideStarted(command.turnId) }
                     true

@@ -17,6 +17,7 @@ internal class ApplicationGatewayBindings(
     private val business = BusinessGatewayBindings(owner, onGuideChanged, onNavigationContextMissing, onSessionRecovery, onLost)
     private val synthesisLease = owner.acquire()
     val ttsSynthesizer = GatewayTtsSynthesizer(synthesisLease.bridge, synthesisLease.protocol, synthesisLease::ensureReady)
+    val news get() = business.news
     val travelGuide get() = business.travelGuide
     fun startTravelGuide(turnId: String) = business.startTravelGuide(turnId)
     fun sendNavigationSelectionStart(context: NavigationTaskContextRef) = business.sendNavigationSelectionStart(context)

@@ -53,6 +53,7 @@ class GatewayClient(
     /** 网关鉴权凭据（M5）：非空时注入 hello 帧（服务器 auth-enabled 时必填）。 */
     private val deviceId: String? = null,
     private val authToken: String? = null,
+    private val newsEnabled: Boolean = false,
 ) {
     companion object {
         /** protocol.md §3.1 hello 的客户端标识。 */
@@ -238,7 +239,8 @@ class GatewayClient(
                 "payload" to buildMap {
                     put("client", CLIENT_NAME)
                     put("protocolVersion", PROTOCOL_VERSION)
-                    put("capabilities", listOf("markdown_reply", "tts_pcm_v1", NAVIGATION_ROUTE_PREVIEW_CAPABILITY))
+                    put("capabilities", listOf("markdown_reply", "tts_pcm_v1", NAVIGATION_ROUTE_PREVIEW_CAPABILITY) +
+                        if (newsEnabled) listOf("news_stream_v1") else emptyList())
                     // 仅回带服务端此前签发的 ID；首次连接仍不由客户端预生成。
                     serverSessionId?.let { put("sessionId", it) }
                     // D02b：会话恢复凭据随 sessionId 一同回带（凭据绝不进日志/遥测）

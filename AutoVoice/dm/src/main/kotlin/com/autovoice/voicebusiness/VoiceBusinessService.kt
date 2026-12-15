@@ -46,6 +46,7 @@ class VoiceBusinessService(
     localNavigation: (String, String) -> String? = { _, _ -> null },
     private val onRecognizedText: (String?) -> Unit = {},
     private val onReplyText: (String) -> Unit = {},
+    private val news: com.autovoice.business.NewsOutput? = null,
     private val onDocumentReply: (String, String, Boolean) -> Unit = { _, text, _ -> onReplyText(text) },
     private val onCloudPending: (Boolean) -> Unit = {},
     private val onDialogueState: (DialogueSnapshot) -> Unit = {},
@@ -78,6 +79,7 @@ class VoiceBusinessService(
         localNavigation = localNavigation,
         onReplyText = onReplyText,
         onDocumentReply = onDocumentReply,
+        beginNews = ::beginNews,
     )
 
     @Synchronized
@@ -196,7 +198,35 @@ class VoiceBusinessService(
         }
     }
 
+    private fun beginNews(turn: String): Boolean {
+        val stream = news ?: return false
+        if (!conversation.newsWaiting(turn, true)) return false
+        onReplyText("正在整理新闻…")
+        stream.begin(turn) { text, speech ->
+            if (!conversation.isCurrentTurn(turn) || !conversation.snapshot.value.awaitingNews) return@begin
+            if (speech == null) {
+                onDocumentReply(turn, text, false)
+            } else if (conversation.newsWaiting(turn, false)) {
+                onDocumentReply(turn, text, true)
+                if (speech.isEmpty()) conversation.onOutputSkipped(turn)
+                else if (conversation.isCurrentTurn(turn)) output.speak(turn, speech)
+            }
+        }
+        if (!conversation.isCurrentTurn(turn)) stream.cancel(turn)
+        return true
+    }
+
+    fun dismissNews() {
+        val snapshot = conversation.snapshot.value
+        val turn = snapshot.turnId ?: return
+        if (snapshot.awaitingNews && conversation.newsWaiting(turn, false)) {
+            news?.cancel(turn)
+            conversation.onOutputSkipped(turn)
+        }
+    }
+
     fun stopPlayback() {
+        dismissNews()
         val turnId = conversation.snapshot.value.turnId
         output.stop(PlaybackInterruptionReason.STOP_ONLY)
         if (turnId != null) conversation.onPlaybackEnded(turnId)
@@ -250,15 +280,25 @@ class VoiceBusinessService(
         val followUpCapture = snapshot.followUpOriginTurnId?.let { conversation.captureId }
         if (snapshot != lastDialogueSnapshot || followUpCapture != lastFollowUpCapture) {
             lastFollowUpCapture = followUpCapture
+            val old = lastDialogueSnapshot
+            if (old.awaitingNews && old.turnId != snapshot.turnId) old.turnId?.let { news?.cancel(it) }
             lastDialogueSnapshot = snapshot
             dialogueIdleJob?.cancel()
             // Playback duration is owned by the player. Only its terminal event opens follow-up.
             dialogueIdleJob = if (snapshot.state == DialogueState.DORMANT ||
                 snapshot.state == DialogueState.SPEAKING) null else scope.launch {
-                val timeout = if (snapshot.state == DialogueState.RESPONDING) {
+                val timeout = if (snapshot.awaitingNews) 20_000L else if (snapshot.state == DialogueState.RESPONDING) {
                     com.autovoice.tts.PlaybackTimeouts.RESPONSE_MS
                 } else dialogueIdleTimeoutMs
                 delay(timeout)
+                if (snapshot.awaitingNews && snapshot.turnId != null) {
+                    if (conversation.newsWaiting(snapshot.turnId, false)) {
+                        news?.cancel(snapshot.turnId)
+                        onDocumentReply(snapshot.turnId, "新闻生成超时，请重试", true)
+                        conversation.onOutputSkipped(snapshot.turnId)
+                    }
+                    return@launch
+                }
                 conversation.expireIfUnchanged(snapshot, followUpCapture) { expiredCaptureId ->
                     snapshot.turnId?.let { endRound(it, "dialogue_idle_timeout") }
                     if (expiredCaptureId.isNotBlank() && expiredCaptureId != snapshot.turnId) {

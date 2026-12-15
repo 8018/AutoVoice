@@ -132,6 +132,53 @@ class VoiceGatewayHandlerTest {
     }
 
     @Test
+    void newsNeedsNegotiationAndCurrentTurnStart() throws Exception {
+        OnlineSpeechProvider provider = new OnlineSpeechProvider() {
+            @Override public String id() { return "news-test"; }
+            @Override public CompletableFuture<OnlineSpeechResult> process(byte[] pcm, SessionContext ctx, String uid) {
+                var slot = (com.autovoice.server.contracts.NewsSlot)ctx.attrs().get("news_stream_v1");
+                if (slot == null) return CompletableFuture.completedFuture(new OnlineSpeechResult(Reply.ofText("旧版"),"新闻"));
+                slot.prepare(out -> out.accept("**杭州**新闻"), () -> {});
+                var intent = Intent.of("1.0","news","read_briefing",Map.of(),1,"llm.news",null);
+                return CompletableFuture.completedFuture(new OnlineSpeechResult(Reply.ofAction(intent,"正在整理新闻"),"新闻"));
+            }
+        };
+        try (var h = new VoiceGatewayHandler(provider,ttsOk(),noopOffline(),registry,
+                GatewayOptions.builder().newsEnabled(true).build())) {
+            var s = open(h);
+            h.handleMessage(s,new TextMessage("""
+                    {"type":"hello","payload":{"client":"autovoice-android","protocolVersion":"1.1",
+                    "capabilities":["markdown_reply","news_stream_v1"]}}
+                    """));
+            var ready = parse(s.sent.get(0)).path("payload");
+            assertTrue(ready.path("capabilities").toString().contains("news_stream_v1"));
+            String sid = ready.path("sessionId").asText();
+            h.handleMessage(s,new TextMessage(audioStart(sid,"seg-news")));
+            h.handleMessage(s,new BinaryMessage(new byte[]{1}));
+            h.handleMessage(s,new TextMessage(audioEnd(sid)));
+            assertEquals("news", awaitReplyFor(s,"seg-news").at("/payload/intent/domain").asText());
+            assertNull(findTextFrame(s,"news_stream"));
+            h.handleMessage(s,new TextMessage("""
+                    {"type":"news_start","payload":{"segmentId":"seg-news","utteranceId":"u-1"}}
+                    """));
+            long end = System.nanoTime() + TimeUnit.SECONDS.toNanos(4);
+            while (System.nanoTime() < end) {
+                synchronized (s.sent) {
+                    var frames = s.sent.stream().filter(TextMessage.class::isInstance)
+                            .map(VoiceGatewayHandlerTest::parse)
+                            .filter(m -> "news_stream".equals(m.path("type").asText())).toList();
+                    if (frames.size() == 3) {
+                        assertEquals("杭州新闻",frames.get(2).at("/payload/speakText").asText());
+                        return;
+                    }
+                }
+                Thread.sleep(10);
+            }
+            org.junit.jupiter.api.Assertions.fail("missing news complete");
+        }
+    }
+
+    @Test
     void travelMarkerPrecedesMarkdownAndRequiresClientBusinessAdmission() throws Exception {
         AtomicReference<OnlineAudioSink> documentSink = new AtomicReference<>();
         AtomicInteger admitted = new AtomicInteger();

@@ -536,6 +536,8 @@ class MainViewModel internal constructor(
             followUp = FollowUpPhase.NONE) }
     }
 
+    internal fun dismissNews() = session?.dismissNews()
+
     internal fun dismissVisibleGuide() {
         val guide = uiState.value.travelGuide
         if (guide.visible) dismissTravelGuide(guide.turnId)
