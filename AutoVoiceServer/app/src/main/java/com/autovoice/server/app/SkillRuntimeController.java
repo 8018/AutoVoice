@@ -4,7 +4,6 @@ import com.autovoice.server.contracts.RuntimeManifest;
 import com.autovoice.server.contracts.ToolCapability;
 import com.autovoice.server.contracts.FunctionTool;
 import com.autovoice.server.llm.DeepSeekLlmProvider;
-import com.autovoice.server.navigationcap.NavigationCapability;
 import com.autovoice.server.navigationcap.NavigationSearchPolicy;
 import com.autovoice.server.skillmcp.McpSkillRegistry;
 import com.autovoice.server.skillmcp.SkillPlatformClient;
@@ -77,11 +76,11 @@ public class SkillRuntimeController {
         var sources = new ArrayList<RuntimeManifest.Source>();
         var bindings = new ArrayList<RuntimeManifest.Binding>();
         for (var source : state.sources()) {
-            boolean rest = false;
+            var features = new java.util.TreeSet<String>();
             for (var capability : state.capabilities()) {
                 if (!capability.accepts(source.id(),source.scope(),source.declarations())) continue;
                 var binding = state.bound().get(capability.name());
-                if (binding instanceof NavigationCapability.Bound navigation) rest = navigation.available();
+                if (binding != null) features.addAll(binding.features());
                 var missing = capability.descriptor().missingTools(source.tools().stream().map(FunctionTool::name).toList());
                 boolean ready = binding != null && binding.tool().isPresent();
                 bindings.add(new RuntimeManifest.Binding(source.id(),source.scope(),capability.name(),
@@ -89,7 +88,7 @@ public class SkillRuntimeController {
                         binding == null ? java.util.List.of() : java.util.List.copyOf(binding.internalTools())));
             }
             sources.add(new RuntimeManifest.Source(source.id(),source.revision(),source.scope(),source.declarations(),
-                    source.tools(),source.connected(),rest));
+                    source.tools(),source.connected(),java.util.List.copyOf(features)));
         }
         return ResponseEntity.ok().cacheControl(org.springframework.http.CacheControl.noStore())
                 .body(RuntimeManifest.create(instance,build,state.version(),state.createdAtMs(),state.status(),
