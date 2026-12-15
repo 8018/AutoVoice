@@ -12,6 +12,59 @@ import java.util.concurrent.atomic.AtomicInteger;
 import static org.junit.jupiter.api.Assertions.*;
 
 class RequestSnapshotTest {
+    @Test void declaredButUnavailableFailsClosed() {
+        for (String only : List.of("maps_geo", "maps_text_search", "offline")) {
+            var cfg = config("custom", List.of("navigation"));
+            var platform = new SkillPlatformClient(new OkHttpClient(), "", "") {
+                @Override public List<SkillConfig> fetchEnabled() { return List.of(cfg); }
+            };
+            try (var reg = new McpSkillRegistry(platform, new DirectToolInjector(), new SystemPromptStore(),
+                    new ChatSystemPromptStore(), 60000, 5000, (c,t) -> {
+                        if (only.equals("offline")) throw new IllegalStateException("offline");
+                        return new McpToolSession(c, null, Map.of(only, new FunctionTool(only,"","{}")));
+                    }, List.of(new NavigationCapability(null, NavigationSearchPolicy.DEFAULT)))) {
+                reg.refresh();
+                var builtins = List.of(new FunctionTool("navigate","","{}"));
+                assertTrue(reg.requestTools("llm",builtins,"").enabledTools().isEmpty());
+                assertEquals(builtins,reg.requestTools("chat",builtins,"").enabledTools());
+                assertThrows(McpToolException.class, () -> reg.callTool(only,"{}"));
+            }
+        }
+    }
+
+    @Test void refreshKeepsRequestPolicy() {
+        int[] count = {8};
+        var platform = new SkillPlatformClient(new OkHttpClient(), "", "") {
+            @Override public List<SkillConfig> fetchEnabled() { return List.of(config("custom",List.of("navigation"))); }
+        };
+        try (var reg = new McpSkillRegistry(platform, all->ToolInjectors.forCount(all.size()).inject(all),
+                new SystemPromptStore(), new ChatSystemPromptStore(), 60000, 5000, (cfg,t) -> {
+                    var tools = new java.util.LinkedHashMap<String,FunctionTool>();
+                    for (var name : List.of("maps_geo","maps_text_search"))
+                        tools.put(name,new FunctionTool(name,"","{}"));
+                    for (int i=1; i<count[0]; i++) tools.put("t"+i, new FunctionTool("t"+i,"","{}"));
+                    return new McpToolSession(cfg,null,tools);
+                }, List.of(new NavigationCapability(null,NavigationSearchPolicy.DEFAULT)))) {
+            reg.refresh();
+            var provider = reg.requestTools("llm",List.of(new FunctionTool("navigate","","{}")),"");
+            for (int next : List.of(9,8)) {
+                var old = reg.currentSnapshot();
+                try (var request=provider.open(null,null)) {
+                    count[0]=next;
+                    reg.refresh();
+                    assertEquals(next==8,request.tools().stream().anyMatch(t -> t.name().equals("mcp_tools_get")));
+                    assertEquals(next==9,provider.enabledTools().stream().anyMatch(t -> t.name().equals("mcp_tools_get")));
+                    for (var tools : List.of(request.tools(),provider.enabledTools())) {
+                        assertTrue(tools.stream().anyMatch(t -> t.name().equals("resolve_navigation")));
+                        assertFalse(tools.stream().anyMatch(t -> t.name().equals("navigate")));
+                    }
+                    assertFalse(old.sessions().get("custom").isClosed());
+                }
+                assertTrue(old.isIdle());
+                assertTrue(old.sessions().get("custom").isClosed());
+            }
+        }
+    }
     private static final String ARGS = "{\"destinations\":[\"北京南站\"],\"city\":\"北京\"}";
     private static final String SCHEMA = "{\"type\":\"object\",\"properties\":{\"keywords\":{\"type\":\"string\"}}}";
 

@@ -156,7 +156,7 @@ public class SqliteSkillStore {
         }
     }
 
-    private static SkillRecord map(ResultSet rs) throws SQLException {
+    static SkillRecord map(ResultSet rs) throws SQLException {
         return new SkillRecord(rs.getString("id"), rs.getString("name"), rs.getString("description"),
                 normalizeScope(rs.getString("scope")),
                 rs.getString("mcp_url"), rs.getString("auth_header"), rs.getString("auth_value"),

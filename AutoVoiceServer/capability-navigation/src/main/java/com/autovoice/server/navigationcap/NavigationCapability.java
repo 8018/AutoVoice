@@ -29,18 +29,22 @@ public final class NavigationCapability implements ToolCapability {
         this.planner = planner;
     }
 
-    @Override public String name() { return "navigation"; }
-    @Override public String toolName() { return NavigationToolFacade.NAME; }
+    private static final CapabilityDescriptor DESCRIPTOR = new CapabilityDescriptor(
+            "navigation", "导航解析", "1", "llm", NavigationToolFacade.NAME, List.of("maps_geo"),
+            List.of("maps_text_search","maps_around_search"), List.of("maps_search_detail","maps_regeocode"),
+            true, List.of("amap-maps"));
+
+    @Override public CapabilityDescriptor descriptor() { return DESCRIPTOR; }
+    @Override public String name() { return DESCRIPTOR.name(); }
+    @Override public String toolName() { return DESCRIPTOR.toolName(); }
 
     @Override public boolean accepts(String id, String scope, List<String> declarations) {
-        return "llm".equals(scope) && (declarations == null ? "amap-maps".equals(id) : declarations.contains(name()));
+        return DESCRIPTOR.accepts(id,scope,declarations);
     }
 
     @Override public Bound bind(String endpoint, Map<String,FunctionTool> tools, BiFunction<String,String,String> source) {
         AmapRoutePreview map = planner.apply(endpoint);
-        boolean supported = tools.containsKey("maps_geo")
-                && (tools.containsKey("maps_around_search") || tools.containsKey("maps_text_search"));
-        if (!supported) return new Bound(null, map);
+        if (!DESCRIPTOR.missingTools(tools.keySet()).isEmpty()) return new Bound(null, map);
         BiFunction<String,String,String> maps = (name, args) -> {
             if (!NavigationToolFacade.SOURCE_TOOLS.contains(name) || !tools.containsKey(name))
                 throw new ToolFailure("Navigation source unavailable");
@@ -69,6 +73,8 @@ public final class NavigationCapability implements ToolCapability {
             return facade == null ? Optional.empty() : Optional.of(NavigationToolFacade.TOOL);
         }
         @Override public Set<String> internalTools() { return NavigationToolFacade.SOURCE_TOOLS; }
+        @Override public boolean alwaysDirect() { return DESCRIPTOR.alwaysDirect(); }
+        @Override public Set<String> suppressedBuiltins() { return Set.of(VehicleAgentTools.NAVIGATE); }
         @Override public String execute(String arguments, NavigationTrace trace) {
             if (facade == null) throw new ToolFailure("Navigation unavailable");
             return facade.resolve(arguments, trace);

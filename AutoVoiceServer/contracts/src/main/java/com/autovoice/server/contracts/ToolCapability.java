@@ -6,6 +6,7 @@ import java.util.function.BiFunction;
 
 /** Trusted application extension, bound once per source and snapshot. */
 public interface ToolCapability {
+    CapabilityDescriptor descriptor();
     String name();
     String toolName();
     boolean accepts(String id, String scope, java.util.List<String> declarations);
@@ -15,6 +16,10 @@ public interface ToolCapability {
         /** A service may remain available when its model tool cannot be assembled. */
         java.util.Optional<FunctionTool> tool();
         Set<String> internalTools();
+        /** Keep this binding in the top-level request even when discovery uses a selector. */
+        default boolean alwaysDirect() { return false; }
+        /** Trusted application policy, including when a declared binding is unavailable. */
+        default Set<String> suppressedBuiltins() { return Set.of(); }
         String execute(String arguments, NavigationTrace trace);
     }
 }

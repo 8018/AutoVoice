@@ -41,7 +41,8 @@ public final class NavigationRequestContext {
             String location = com.autovoice.server.contracts.RequestLocation.nearbyLocation(context);
             if (location != null) args.put("location", location);
             var reference = com.autovoice.server.contracts.RequestLocation.from(context);
-            String city = reference == null ? null : reference.referenceCity(System.currentTimeMillis());
+            String city = reference == null ? null : reference.referenceCity(
+                    com.autovoice.server.contracts.RequestLocation.now(context));
             // Keep reference separate from explicit city: the facade parses destination city first.
             if (city != null && !city.isBlank()) args.put("locationReferenceCity", city);
             return JSON.writeValueAsString(root);

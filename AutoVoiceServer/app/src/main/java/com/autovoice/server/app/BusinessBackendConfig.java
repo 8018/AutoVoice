@@ -81,7 +81,7 @@ public class BusinessBackendConfig {
             throw new IllegalArgumentException(
                     "unknown providers.llm: " + props.providers().llm() + " (deepseek)");
         }
-        ToolProvider businessTools = registry.requestTools("llm", DeepSeekLlmProvider.defaultTools(), "");
+        ToolProvider businessTools = BusinessToolAssembly.businessTools(registry);
         return new DeepSeekLlmProvider(client, props.secrets().deepseekApiKey(),
                 DeepSeekLlmProvider.DEFAULT_ENDPOINT, recorder, businessTools,
                 DeepSeekLlmProvider.DEFAULT_TOOL_LOOP_BUDGET_MS,

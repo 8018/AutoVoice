@@ -11,6 +11,12 @@ public record RequestLocation(double latitude, double longitude, String coordina
     private static final long MAX_DEVICE_CLOCK_LEAD_MS = 1_000;
     public static final String ATTR = "locationContext";
 
+    /** A server-supplied Clock makes location age and expiry consistent across a replay. */
+    public static long now(SessionContext context) {
+        return context != null && context.attrs().get("requestClock") instanceof java.time.Clock clock
+                ? clock.millis() : System.currentTimeMillis();
+    }
+
     public static RequestLocation from(SessionContext context) {
         return context != null && context.attrs().get(ATTR) instanceof RequestLocation location ? location : null;
     }
@@ -73,7 +79,7 @@ public record RequestLocation(double latitude, double longitude, String coordina
     public String referenceCity(long now) { return ageAt(now) <= MAX_AGE_MS ? city : null; }
     public static String nearbyLocation(SessionContext context) {
         RequestLocation location = from(context);
-        if (location != null) return location.nearbyLocation(System.currentTimeMillis());
+        if (location != null) return location.nearbyLocation(now(context));
         // Compatibility for internal callers predating the gateway's per-request parser.
         if (context == null || context.attrs().containsKey(ATTR)) return null;
         Object lat = context.attrs().get("latitude"), lon = context.attrs().get("longitude");
@@ -89,7 +95,7 @@ public record RequestLocation(double latitude, double longitude, String coordina
     public static String planningPolicy(SessionContext context) {
         RequestLocation location = from(context);
         if (location == null) return "\n本次请求没有有效位置上下文，城市未知。不得沿用前次设备位置或猜测当前城市。用户明确城市优先。";
-        long now = System.currentTimeMillis();
+        long now = now(context);
         String city = location.referenceCity(now);
         return "\n本次位置上下文：来源=" + location.source + "，坐标系=" + location.coordinateSystem
                 + "，位置年龄毫秒=" + location.ageAt(now) + "，精度米="
