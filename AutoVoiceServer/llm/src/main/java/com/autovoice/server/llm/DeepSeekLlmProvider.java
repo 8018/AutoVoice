@@ -19,6 +19,7 @@ import com.autovoice.server.contracts.SlotValue;
 import com.autovoice.server.contracts.SpeakTexts;
 import com.autovoice.server.contracts.ToolExecutor;
 import com.autovoice.server.contracts.ToolProvider;
+import com.autovoice.server.contracts.ToolCapability;
 import com.autovoice.server.contracts.VehicleAgentTools;
 import com.autovoice.server.contracts.telemetry.TelemetryRecorder;
 import com.autovoice.server.contracts.telemetry.TelemetryStages;
@@ -296,14 +297,16 @@ public final class DeepSeekLlmProvider implements LlmProvider, AutoCloseable {
             try {
                 Reply reply = callAndParse(text, ctx, activeCall, utteranceId, submittedAt, requestBudgetMs);
                 if (result.isDone() || deadlineExpired.get()) return;
+                boolean privateTurn = ToolCapability.Invocation.from(ctx) != null;
                 recorder.record(utteranceId, TelemetryStages.LLM, "info",
-                        Map.of("text", text, "reply", replySummary(reply),
+                        Map.of("text", privateTurn ? "[redacted]" : text, "reply", privateTurn ? reply.kind() : replySummary(reply),
                                 "durationMs", elapsedMs(start), "totalMs", elapsedMs(submittedAt)));
                 result.complete(reply);
             } catch (IOException | RuntimeException e) {
                 if (result.isDone() || deadlineExpired.get()) return;
+                boolean privateTurn = ToolCapability.Invocation.from(ctx) != null;
                 recorder.record(utteranceId, TelemetryStages.LLM, "error",
-                        Map.of("text", text, "error", String.valueOf(e.getMessage()),
+                        Map.of("text", privateTurn ? "[redacted]" : text, "error", privateTurn ? e.getClass().getSimpleName() : String.valueOf(e.getMessage()),
                                 "durationMs", elapsedMs(start), "totalMs", elapsedMs(submittedAt)));
                 result.completeExceptionally(e instanceof IOException
                         ? new RuntimeException("deepseek llm request failed", e) : e);
@@ -370,7 +373,7 @@ public final class DeepSeekLlmProvider implements LlmProvider, AutoCloseable {
      */
     private Reply callAndParse(String text, SessionContext ctx, AtomicReference<Call> activeCall,
                               String utteranceId, long submittedAt, long requestBudgetMs) throws IOException {
-        try (var request = tools.open(executor, systemPrompt)) {
+        try (var request = tools.open(executor, systemPrompt, ToolCapability.Invocation.from(ctx))) {
             return callAndParse(text, ctx, activeCall, utteranceId, submittedAt, requestBudgetMs, request);
         }
     }
@@ -380,7 +383,8 @@ public final class DeepSeekLlmProvider implements LlmProvider, AutoCloseable {
             throws IOException {
         List<FunctionTool> compactTools = ToolSchemaCompactor.compact(request.tools());
         boolean hasResolver = compactTools.stream().anyMatch(t -> NavigationCandidateReplies.RESOLVE_TOOL.equals(t.name()));
-        List<FunctionTool> requestToolSnapshot = hasResolver
+        var invocation = ToolCapability.Invocation.from(ctx);
+        List<FunctionTool> requestToolSnapshot = hasResolver || invocation != null
                 ? compactTools.stream().filter(t -> !NAVIGATE_TOOL_NAME.equals(t.name())).toList() : compactTools;
         AtomicInteger currentRound = new AtomicInteger();
         List<ObjectNode> messages = new ArrayList<>();
@@ -397,8 +401,10 @@ public final class DeepSeekLlmProvider implements LlmProvider, AutoCloseable {
                     String outcome = "error";
                     try {
                         NavigationTrace trace=navigationTrace(call.name(),call.argumentsJson(),utteranceId,text);
-                        String value = runTool(request.executor(), call.id(), call.name(), NavigationRequestContext.bind(
-                                call.name(), call.argumentsJson(), ctx, text),trace);
+                        String arguments = invocation == null
+                                ? NavigationRequestContext.bind(call.name(), call.argumentsJson(), ctx, text)
+                                : invocation.arguments(call.name(), call.argumentsJson());
+                        String value = runTool(request.executor(), call.id(), call.name(), arguments, trace);
                         outcome = "ok";
                         return value;
                     } finally {
@@ -443,6 +449,8 @@ public final class DeepSeekLlmProvider implements LlmProvider, AutoCloseable {
                     public java.util.Optional<Reply> terminal(JsonNode message, List<AgentToolCall> calls)
                             throws Exception {
                         JsonNode raw = message.path("tool_calls");
+                        if (invocation != null && calls.stream().anyMatch(c -> NAVIGATE_TOOL_NAME.equals(c.name())))
+                            return java.util.Optional.of(Reply.ofText("请在设备上确认目的地。"));
                         if (isTerminalTool(raw) && raw.size() != 1)
                             throw new LlmException("ambiguous: terminal tool must be the only call");
                         if (calls.stream().anyMatch(call -> NavigationRequestContext.requiresResolution(
@@ -465,7 +473,8 @@ public final class DeepSeekLlmProvider implements LlmProvider, AutoCloseable {
 
                     private java.util.Optional<Reply> directToolReply(
                             JsonNode message, List<AgentToolResult> results) {
-                        return NavigationCandidateReplies.from(results, requestToolSnapshot);
+                        return invocation == null ? NavigationCandidateReplies.from(results, requestToolSnapshot)
+                                : invocation.terminal();
                     }
 
                     @Override

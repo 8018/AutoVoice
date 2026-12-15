@@ -337,12 +337,20 @@ public class AppConfig {
                 com.autovoice.server.contracts.BusinessDialogue.NONE);
     }
 
-    @Bean
     public VoiceGatewayHandler voiceGatewayHandler(OnlineSpeechProvider online,
             TtsProvider tts, NluService nlu, SessionRegistry registry,
             AutovoiceProperties props, TelemetryRecorder recorder, NavigationDialog navigationDialog,
             com.autovoice.server.contracts.NavigationRoutePreview routePreview,
             com.autovoice.server.contracts.BusinessDialogue businessDialogue) {
+        return voiceGatewayHandler(online,tts,nlu,registry,props,recorder,navigationDialog,routePreview,businessDialogue,null);
+    }
+
+    @Bean
+    public VoiceGatewayHandler voiceGatewayHandler(OnlineSpeechProvider online,
+            TtsProvider tts, NluService nlu, SessionRegistry registry,
+            AutovoiceProperties props, TelemetryRecorder recorder, NavigationDialog navigationDialog,
+            com.autovoice.server.contracts.NavigationRoutePreview routePreview,
+            com.autovoice.server.contracts.BusinessDialogue businessDialogue, NavigationTurnService turns) {
         AutovoiceProperties.Gateway g = props.gateway();
         long safetyTimeoutMs = Math.max(
                 props.arbitration().safetyTimeoutMs(), online.minimumTurnTimeoutMs());
@@ -355,6 +363,7 @@ public class AppConfig {
                 .maxAudioBytes(g.maxAudioBytes())
                 .recorder(recorder)
                 .navigationDialog(navigationDialog)
+                .navigationTurns(turns)
                 .connectionQuota(new com.autovoice.server.contracts.ConnectionQuota(g.maxConnectionsPerDevice()))
                 .helloDeadlineMs(g.helloDeadlineMs())
                 .drainTimeoutMs(g.drainTimeoutMs())

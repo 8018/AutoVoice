@@ -135,6 +135,21 @@ public class BusinessBackendConfig {
     }
 
     @Bean
+    @org.springframework.boot.autoconfigure.condition.ConditionalOnMissingBean(NavigationTurnService.Verifier.class)
+    public NavigationTurnService.Verifier navigationVerifier() {
+        return (connection,digest,version,resolution,stops,evidence) -> NavigationTurnService.Review.UNAVAILABLE;
+    }
+
+    @Bean
+    public NavigationTurnService navigationTurns(@Value("${autovoice.navigation.proposal-enabled:false}") boolean enabled,
+            McpSkillRegistry registry, AgentExecutionRuntime runtime, Clock clock,
+            com.autovoice.server.navigation.NavigationAttributeSource attributes,
+            com.autovoice.server.navigation.NavigationChargingSource charging, NavigationTurnService.Verifier verifier) {
+        return new NavigationTurnService(enabled,registry,runtime,clock,
+                text -> attributes.supports(text) || charging.supports(text),verifier);
+    }
+
+    @Bean
     public NavigationDialog navigationDialog(McpSkillRegistry registry, AgentExecutionRuntime agentRuntime) {
         return new NavigationDialogService(arguments -> agentRuntime.submitToolRead(() ->
                 NavigationCandidateReplies.fromResolution(registry.callTool(

@@ -5,6 +5,7 @@ import com.autovoice.server.contracts.AsrProvider;
 import com.autovoice.server.contracts.DialogueControlNlu;
 import com.autovoice.server.contracts.LlmProvider;
 import com.autovoice.server.contracts.NavigationDialog;
+import com.autovoice.server.contracts.NavigationTurns;
 import com.autovoice.server.contracts.OnlineSpeechProvider;
 import com.autovoice.server.contracts.OnlineSpeechResult;
 import com.autovoice.server.contracts.OnlineSpeechStream;
@@ -148,11 +149,16 @@ public final class ClassicOnlineSpeechProvider implements OnlineSpeechProvider, 
 
     private CompletableFuture<OnlineSpeechResult> completeEnriched(
             String text, SessionContext context, String utteranceId, String asrText, OnlineAudioSink sink) {
+        var connection = NavigationTurns.connection(context);
         CompletableFuture<com.autovoice.server.contracts.Reply> source = DialogueControlNlu
                 .reply(text, utteranceId)
                 .map(CompletableFuture::completedFuture)
-                .orElseGet(() -> businessDialogue.complete(context, text, (fixed, input) ->
-                        navigationDialog.complete(fixed, input, () -> llm.chat(input, fixed, utteranceId))));
+                .orElseGet(() -> connection != null
+                        ? connection.service().complete(context, text, utteranceId, llm)
+                        : businessDialogue.complete(context, text, (fixed, input) ->
+                            fixed != null && fixed.attrs().get(NavigationTurns.READ_ONLY) instanceof NavigationTurns readOnly
+                                ? readOnly.complete(fixed,input,utteranceId,llm)
+                                : navigationDialog.complete(fixed, input, () -> llm.chat(input, fixed, utteranceId))));
         CompletableFuture<OnlineSpeechResult> out = new CompletableFuture<>() {
             @Override
             public boolean cancel(boolean mayInterruptIfRunning) {
@@ -163,10 +169,13 @@ public final class ClassicOnlineSpeechProvider implements OnlineSpeechProvider, 
         source.whenComplete((reply, error) -> {
             if (error != null) out.completeExceptionally(error);
             else out.complete(new OnlineSpeechResult(
-                    travelGuide.prepare(reply, text, context, utteranceId, sink), asrText));
+                    reply.navigation() != null ? reply : travelGuide.prepare(reply, text, context, utteranceId, sink), asrText));
         });
         return out;
     }
+
+    @Override
+    public boolean defersBusinessSpeech() { return true; }
 
     @Override
     public String id() {

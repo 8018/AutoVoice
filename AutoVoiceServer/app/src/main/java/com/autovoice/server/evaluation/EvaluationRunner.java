@@ -1,6 +1,10 @@
 package com.autovoice.server.evaluation;
 
 import com.autovoice.server.app.BusinessToolAssembly;
+import com.autovoice.server.agentloop.AgentExecutionRuntime;
+import com.autovoice.server.app.NavigationTurnService;
+import com.autovoice.server.gateway.GatewayCodec;
+import com.autovoice.protocol.navigation.NavigationWire;
 import com.autovoice.server.contracts.*;
 import com.autovoice.server.contracts.EvaluationContract.*;
 import com.autovoice.server.llm.DeepSeekLlmProvider;
@@ -58,13 +62,28 @@ final class EvaluationRunner {
                 var http = client.newBuilder();
                 // Even a preconfigured client cannot bypass the offline interceptor.
                 http.interceptors().addFirst(trace::model);
-                try (var model = new DeepSeekLlmProvider(http.build(),replay?"isolated":key,
+                try (var runtime = new AgentExecutionRuntime();
+                     var model = new DeepSeekLlmProvider(http.build(),replay?"isolated":key,
                         replay?"https://model.invalid/":endpoint,(id,event)->{},
                         trace.trace(BusinessToolAssembly.businessTools(registry)),
-                        DeepSeekLlmProvider.DEFAULT_TOOL_LOOP_BUDGET_MS,null,null)) {
-                    var future = model.chat(run.input(),ctx);
+                        DeepSeekLlmProvider.DEFAULT_TOOL_LOOP_BUDGET_MS,null,null,runtime)) {
+                    var payload = JSON.convertValue(run.context(),new TypeReference<Map<String,Object>>(){});
+                    boolean requested = payload.get("capabilities") instanceof List<?> caps && caps.contains(NavigationWire.CAPABILITY);
+                    if (requested != payload.containsKey("navigationContext"))
+                        throw new IllegalArgumentException("inconsistent navigation negotiation");
+                    var turns = new NavigationTurnService(requested,registry,runtime,clock);
+                    if (requested) {
+                        if (!turns.available()) throw new IllegalArgumentException("navigation unavailable");
+                        ctx = ctx.withAttr(NavigationTurns.CONNECTION,new NavigationTurns.Connection(run.runId(),"evaluation",turns))
+                                .withAttr(NavigationTurns.INPUT,GatewayCodec.navigationInput("text_request",payload));
+                    }
+                    var future = requested ? turns.complete(ctx,run.input(),"current",model) : model.chat(run.input(),ctx);
                     try {
                         reply = future.get(25,TimeUnit.SECONDS);
+                        if (requested) {
+                            trace.downlink(GatewayCodec.finalFrame(ctx,reply,"evaluation","current",
+                                    Boolean.TRUE.equals(payload.get("streamed"))));
+                        }
                     } finally {
                         if (!future.isDone()) future.cancel(true);
                     }
@@ -85,7 +104,7 @@ final class EvaluationRunner {
             while (cause.getCause()!=null && cause.getCause()!=cause) cause = cause.getCause();
             trace.fail(cause instanceof TimeoutException || cause instanceof InterruptedIOException ? "timeout" :
                     cause instanceof CancellationException || cause instanceof InterruptedException ? "cancelled" : "model_error");
-        } catch (RuntimeException invalid) {
+        } catch (RuntimeException | java.io.IOException invalid) {
             trace.fail("invalid_run");
         }
         return trace.finish(reply);
