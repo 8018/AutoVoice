@@ -1,0 +1,292 @@
+package com.autovoice.app.navigation
+
+import com.autovoice.business.AdoptedInputHandler
+import com.autovoice.business.AdoptedTurn
+import com.autovoice.navigation.*
+import com.autovoice.protocol.navigation.NavigationWire
+import com.autovoice.voicebusiness.dialog.DialogueTask
+import com.autovoice.voicebusiness.dialog.TaskIdentity
+import com.autovoice.voicebusiness.navigation.*
+import com.autovoice.voicebusiness.navigation.NavigationOperation as TripOperation
+import java.util.UUID
+
+/** The UI only receives labels, opaque target IDs and the identity of this exact question. */
+class NavigationPanel internal constructor(
+    val identity: TaskIdentity,
+    val expectationId: String,
+    val prompt: String,
+    val options: List<Pair<String, String>>,
+    val confirm: String?,
+    internal val step: Step,
+    internal val target: String?,
+    internal val startOffered: Boolean,
+) {
+    internal fun choices() = if (options.isEmpty() || target == null) null
+        else PresentedChoices(identity, expectationId, target, options.map { it.first }, startOffered)
+}
+
+private fun DialogueTask<TripState>.panel(): NavigationPanel {
+    val state = context
+    val trip = state.trip
+    val stop = trip.stops.firstOrNull { it.id == state.expectedStopId }
+    val plan = state.plan
+    val offerStart = state.step == Step.CHOOSE_STOP && trip.purpose == Purpose.NAVIGATE &&
+        trip.stops.size == 1 && state.replacing == null
+    fun label(value: Routing, hard: Boolean) = when (value) {
+        Routing.AVOID_HIGHWAYS -> if (hard) "避开高速" else "少走高速"
+        Routing.PREFER_HIGHWAYS -> "高速优先"
+        Routing.AVOID_CONGESTION -> "避开拥堵"
+        Routing.FASTEST -> "时间最短"
+        Routing.LESS_TOLLS -> "少收费"
+    }
+    val constraints = trip.requirements.map { "必须" + label(it, true) } +
+        trip.preferences.map { "偏好" + label(it, false) }
+    val summary = (listOf(trip.stops.joinToString("，再到") { it.selected?.name ?: it.query }) +
+        constraints).joinToString("，")
+    val options = when (state.step) {
+        Step.CHOOSE_STOP -> stop!!.choices.map { it.id to it.name }
+        Step.ROUTES -> plan!!.paths.take(3).mapIndexed { i, path ->
+            path to ("路线 ${i + 1}" + if (state.pathId == path) "（已选）" else "")
+        }
+        else -> emptyList()
+    }
+    val question = when (state.step) {
+        Step.CHOOSE_STOP -> when {
+            offerStart && options.size == 1 -> "$summary，去这里开始导航吗？"
+            offerStart -> (if (constraints.isEmpty()) "" else constraints.joinToString("，") + "，") + "选哪家开始导航？"
+            trip.purpose == Purpose.SEARCH -> "查看哪个地点？"
+            else -> "请选择第${trip.stops.indexOf(stop) + 1}站的地点"
+        }
+        Step.CONFIRM_TRIP -> if (state.replacing == null) "$summary，确认开始导航吗？"
+            else "$summary，确认替换当前行程吗？"
+        Step.CONFIRM_PREVIEW -> "$summary，确认预览路线吗？"
+        Step.NEED_STOP -> if (stop == null) "请补充目的地" else "请补充第${trip.stops.indexOf(stop) + 1}站的地点"
+        Step.DETAILS -> "已选择$summary"
+        Step.ROUTES -> if (plan!!.executable) "请选择本机地图路线" else "仅供预览，开始前需重新规划"
+        Step.BLOCKED -> "暂时无法验证行程或路线条件，请修改后重新确认"
+        Step.PREPARING -> "正在核对行程"
+        Step.PLANNING -> "正在查询路线"
+        Step.RESOLVING -> "正在查询地点"
+        Step.STARTING -> "正在确认地图状态"
+        else -> ""
+    }
+    val prompt = if (options.isEmpty()) question else question + options.mapIndexed { i, item ->
+        "第${i + 1}个，${item.second}"
+    }.joinToString("。")
+    val confirm = when (state.step) {
+        Step.CONFIRM_TRIP -> "确认导航"
+        Step.CONFIRM_PREVIEW -> "确认预览"
+        Step.DETAILS -> "导航去这里"
+        Step.ROUTES -> if (state.pathId == null) null else "开始导航"
+        else -> null
+    }
+    val prefix = if (state.step == Step.NEED_STOP && stop != null) NavigationWire.REFINE_EXPECTATION_PREFIX else "expect-"
+    return NavigationPanel(identity, prefix + identity.revision, prompt, options, confirm,
+        state.step, stop?.id ?: plan?.id, offerStart)
+}
+
+/** Freezes input evidence before any suspension. Only adopt() or an actual rendered button submits. */
+internal class NavigationInputController(
+    private val publish: (NavigationPanel?) -> Unit,
+    private val dispatch: (TripOperation) -> Unit,
+    private val savedPlace: (String) -> Place? = { null },
+    private val activeTrip: () -> String? = { null },
+    private val stopNavigation: (String) -> String = { "请在地图中结束导航" },
+    private val exitDialogue: () -> Unit = {},
+    private val editSaved: (String, SavedPlaceCommand) -> String? = { _, _ -> null },
+    private val now: () -> Long = System::currentTimeMillis,
+) : AdoptedInputHandler {
+    private class Turn(
+        val input: InputSnapshot, val shown: NavigationPanel?, val active: String?, val text: String?,
+        var finalText: String? = null,
+    )
+    private val turns = linkedMapOf<String, Turn>()
+    private val adapter = NavigationWireAdapter(savedPlace)
+    @Volatile private var epoch = 1L
+    @Volatile private var rendered: NavigationPanel? = null
+    @Volatile private var projection: NavigationPanel? = null
+    @Volatile private var expiresAt = 0L
+    @Volatile private var tasks = newOwner(epoch)
+    val current get() = tasks.current
+
+    private fun newOwner(generation: Long) = NavigationTaskUseCase(generation, onChanged = { task, _ ->
+        if (generation == epoch) {
+            rendered = null
+            projection = task?.panel()
+            publish(projection)
+        }
+    }, dispatch = { if (generation == epoch) dispatch(it) })
+
+    /** An online reconnection never reactivates a pending offer or authorization. */
+    @Synchronized fun connectionLost() {
+        turns.clear()
+        val trip = current?.context?.trip
+        if (trip != null && trip.queryRef == null && trip.stops.isNotEmpty() &&
+            trip.stops.all { it.choices.singleOrNull()?.savedVersion != null }) return
+        reset()
+    }
+
+    @Synchronized fun reset() {
+        turns.clear()
+        tasks = newOwner(++epoch)
+        rendered = null
+        projection = null
+        publish(null)
+    }
+
+    @Synchronized fun presented(panel: NavigationPanel) {
+        val task = current ?: return
+        if (projection === panel && panel !== rendered && panel.identity == task.identity) {
+            expiresAt = now() + (task.expectation?.listenWindowMs ?: 30_000L)
+            rendered = panel
+        }
+    }
+
+    @Synchronized override fun capture(turnId: String, text: String?) {
+        if (turnId in turns || turnId.isBlank()) return
+        val panel = rendered?.takeIf { now() < expiresAt }
+        val input = tasks.capture(turnId, epoch, panel?.choices())
+        turns[turnId] = Turn(input, panel?.takeIf { it.identity == input.stamp.identity }, activeTrip(), text)
+        if (turns.size > 64) turns.remove(turns.keys.first())
+    }
+
+    @Synchronized override fun transcript(turnId: String, text: String) {
+        turns[turnId]?.finalText = text
+    }
+
+    @Synchronized fun wireContext(turnId: String): NavigationWire.Reference {
+        capture(turnId)
+        val turn = turns.getValue(turnId)
+        val base = turn.input.stamp.identity?.base()
+        return NavigationWire.Reference(turnId, base, base?.let { turn.shown?.expectationId ?: "pending-${it.revision()}" })
+    }
+
+    fun contextFor(operation: TripOperation): NavigationWire.Reference? {
+        val task = current ?: return null
+        if (task.identity != operation.identity || task.context.pendingOperation != operation.effect.operationId) return null
+        return NavigationWire.Reference(operation.effect.operationId, task.identity.base(), "expect-${task.identity.revision}")
+    }
+
+    fun complete(operation: TripOperation, event: TripEvent): Admission = tasks.complete(operation, event)
+    fun dispatched(operation: TripOperation) = tasks.dispatched(operation)
+
+    fun click(panel: NavigationPanel, id: String?): String {
+        if (panel !== rendered || panel.identity != current?.identity) return ""
+        if (id != null && now() >= expiresAt) return "选择已过期，请重新查询"
+        val turnId = UUID.randomUUID().toString()
+        val input = tasks.capture(turnId, epoch, panel.choices())
+        if (input.stamp.identity != panel.identity || panel !== rendered) return ""
+        val event = if (id == null) TripEvent.Cancel else if (id == panel.confirm) {
+            confirmation(panel, turnId)
+        } else select(panel, id, turnId)
+        return submit(input, event)
+    }
+
+    override fun adopt(turn: AdoptedTurn): String? {
+        val captured = synchronized(this) { turns.remove(turn.turnId) }
+        val proposal = turn.proposal
+        val intent = turn.intent
+        val navigation = proposal != null || intent?.domain == "navigation"
+        if (captured == null) return if (navigation) "" else null
+        val input = captured.input
+        val shown = captured.shown
+        val text = (captured.text ?: (if (turn.cloud) captured.finalText else null) ?: turn.text)
+            .filterNot(Char::isWhitespace).trimEnd('。', '！', '!', '.')
+        if (input.sessionEpoch != epoch) return if (navigation || shown != null) "" else null
+        // Stopping the active map and exiting speech are independent of the editable draft.
+        if (text == "结束这次语音对话" || text == "退出对话") {
+            exitDialogue()
+            return ""
+        }
+        if (text == "结束导航" || text == "停止导航") {
+            return captured.active?.takeIf { it == activeTrip() }?.let(stopNavigation)
+                ?: "没有可确认的在途导航，请在地图中查看"
+        }
+        if (input.stamp.identity != current?.identity) {
+            return if (navigation || shown != null) "" else null
+        }
+        if (shown != null && (shown !== rendered || now() >= expiresAt)) return "选择已过期，请重新查询"
+        val decoded = if (proposal == null) null else {
+            if (!turn.cloud || intent != null) return ""
+            adapter.decode(proposal, input) ?: return "导航回复已失效，请重新查询"
+        }
+        // Compatibility commands that refer to a server-owned list cannot claim our rendered list.
+        if (turn.cloud && intent?.domain == "navigation" &&
+            (intent.slots["navigationOperation"]?.value in setOf("select", "cancel") ||
+                intent.slots.keys.any { it in setOf("taskId", "taskRevision", "interactionId", "candidateId") })) {
+            return "上次的选择已失效，请重新选择"
+        }
+        if (text in setOf("不用导航了", "取消导航", "取消", "放弃行程")) {
+            if (input.stamp.identity == null && !navigation && text == "取消") return null
+            return submit(input, TripEvent.Cancel)
+        }
+        when (val command = SavedPlaceCommand.parse(text)) {
+            null -> Unit
+            is SavedPlaceCommand.Navigate -> {
+                val ref = command.kind.name.lowercase()
+                val place = savedPlace(ref) ?: return "请先设置${command.kind.label}的常用地址"
+                val trip = Trip(Purpose.NAVIGATE, listOf(Stop(ref, place.name, listOf(place))))
+                return submit(input, TripEvent.SavedShortcut(trip, turn.turnId, captured.active))
+            }
+            else -> return editSaved(turn.turnId, command)
+        }
+        if (text.isNotEmpty() && Regex("不要去|别去|翻译|怎么说|[“”「」\"《》]|他说|她说|我说的是").containsMatchIn(text)) {
+            return if (navigation) "请直接说明要选择的地点" else null
+        }
+        val ordinal = Regex("^(?:选|选择|去)?第?([一二三123])(?:个|家|条)?$").matchEntire(text)
+        if (ordinal != null) {
+            val i = "一二三123".indexOf(ordinal.groupValues[1]) % 3
+            val id = shown?.options?.getOrNull(i)?.first ?: return if (navigation) "" else null
+            return submit(input, select(shown, id, turn.turnId))
+        }
+        if (text in setOf("好", "好的", "确认", "确认导航", "确认预览", "去这里", "导航去这里", "开始导航")) {
+            if (shown == null) return if (navigation) "" else null
+            if (shown.startOffered && shown.options.size == 1 && text != "确认预览") {
+                return submit(input, select(shown, shown.options.single().first, turn.turnId))
+            }
+            val allowed = when (shown.step) {
+                Step.CONFIRM_TRIP -> text != "确认预览"
+                Step.CONFIRM_PREVIEW -> text in setOf("好", "好的", "确认", "确认预览")
+                Step.DETAILS, Step.ROUTES -> text == "导航去这里" || text == "开始导航"
+                else -> false
+            }
+            return if (allowed) submit(input, confirmation(shown, turn.turnId)) else ""
+        }
+        if (shown?.step == Step.NEED_STOP && shown.target != null && (intent == null || intent.domain == "navigation")) {
+            if (text.isBlank()) return "请补充当前站点"
+            return submit(input, TripEvent.Refine(shown.target, text, turn.turnId))
+        }
+        if (!navigation) return null
+        val offer = when {
+            !turn.cloud -> null
+            decoded != null -> decoded
+            intent != null && proposal == null -> adapter.legacy(intent, input, text)
+            else -> null
+        } ?: return "暂时无法验证该导航请求，请重新查询"
+        // A resolution may narrow a request. It cannot silently promote it or relax a hard condition.
+        val trip = offer.trip
+        if (trip.purpose == Purpose.NAVIGATE && (text.contains("看看") || text.contains("预览") ||
+                Regex("^(请)?(找|查|搜)").containsMatchIn(text))) return "请重新说明是查找、预览还是导航"
+        if (Regex("(别走|不走|不要走|避开)高速").containsMatchIn(text) &&
+            Routing.AVOID_HIGHWAYS !in trip.requirements) return "无法确认避开高速，请重新查询"
+        return submit(input, offer.copy(replacing = captured.active))
+    }
+
+    private fun select(panel: NavigationPanel, id: String, turnId: String): TripEvent? {
+        if (panel.options.none { it.first == id }) return null
+        val target = panel.target ?: return null
+        return if (panel.step == Step.ROUTES) TripEvent.ChooseRoute(target, id, now())
+            else TripEvent.Choose(target, id, turnId)
+    }
+
+    private fun confirmation(panel: NavigationPanel, turnId: String): TripEvent? = when (panel.step) {
+        Step.CONFIRM_PREVIEW, Step.CONFIRM_TRIP -> TripEvent.Confirm(turnId)
+        Step.DETAILS, Step.ROUTES -> TripEvent.Navigate(turnId, now())
+        else -> null
+    }
+
+    private fun submit(input: InputSnapshot, event: TripEvent?): String {
+        if (event == null || tasks.submit(input, event) != Admission.ACCEPTED) return ""
+        return if (event == TripEvent.Cancel) "已取消行程草稿" else projection?.prompt.orEmpty()
+    }
+}

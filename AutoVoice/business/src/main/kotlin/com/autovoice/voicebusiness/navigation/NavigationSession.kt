@@ -84,6 +84,7 @@ class NavigationSession(
         require(candidates.isNotEmpty() && originTurnId.isNotBlank())
         handoffGeneration++
         tasks.offer(
+            legacyVersion = true,
             interactionId = interactionIdProvider(originTurnId),
             domain = DOMAIN,
             originTurnId = originTurnId,
@@ -152,6 +153,7 @@ class NavigationSession(
         handoffGeneration++
         val choices = draft.nextStopIndex?.let { draft.stops[it].choices }.orEmpty()
         tasks.offer(
+            legacyVersion = true,
             interactionId = interactionId,
             domain = DOMAIN,
             originTurnId = turnId,

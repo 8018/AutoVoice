@@ -10,6 +10,19 @@
 
 **依据**　先读[架构设计](../specs/2026-12-15-navigation-unification-design.md)，同时使用[独立验收手册](../../qa/navigation-unification-acceptance.md)。[PR #209](https://github.com/8018/AutoVoice/pull/209) 已合入 `dev@8e90a4dc`，与集成基线 `f61f5728` 的文件树相同，包含 `e2b6a888` 与 `f9f3caaa`。以下复选框均为待实施工作。合并原有代码不代表新行为已经实现。
 
+## DEV 集成进度 · 2026-12-16
+
+以下记录已落地的行为和实际测试入口。原计划中的复合验收项保留原文，尚无完整证据的复选框保持未勾选。
+
+- [x] T01–T05 已合入 [PR #210](https://github.com/8018/AutoVoice/pull/210)。T06 接入协商、只读降级与查询。用 `NavigationTurnAssemblyTest`、`EvaluationParityTest`、`VoiceGatewayHandlerTest` 和 `QwenOmniSpeechProviderTest` 验证。只有实际协商成功才切换协议。
+- [x] T07 接入采纳后的语音、文字和按钮。用 `NavigationInputParityTest` 验证旧按钮与新草稿并发、在途停止和补站保持。缺站时只有设备采纳后才能发起单站 REFINE。
+- [x] T08–T09 落地地址版本、坐标授权、计划绑定和启动核对。用 `TripPreparationTest`、`NavigationDispatchTest`、`NavigationRuntimeTest`、`NavigationMapPortContractTest` 验证。无法证明避开高速时禁止启动。
+- [x] T10 接入 `EvidenceVerifier` 和设备提交前复核。用 `EvidenceVerifierTest`、`NavigationEvidenceAssemblyTest` 和 `TripEvidenceTest` 验证。缺少可信属性或补能来源时只给建议。
+- [x] T11 已串联两个服务端后端的合成下行和 Android 回放。运行 `node shared/verify-navigation-replay.mjs <目录> --smoke gateway-inputs` 仅检查 19/82 个变体。目录必须新建，且只交给一个 Android 测试任务写入。全量命令省略 `--smoke gateway-inputs`，缺少证据必须失败。
+- [x] T12 已接入 `verifyServerModuleBoundaries` 和 `verifyNavigationLaunchBoundary`。DEV 测试包用 `-PnavigationProposalTest=true`，服务端通过 `autovoice.navigation.proposal-enabled` 选择是否允许协商，默认关闭。禁用后新连接退回只读。切换时不强制清空已启动的本机地图。
+- [ ] T11–T12 补齐其他 63 个变体、Studio 分层结果、完整试点观测和回滚记录。静默真机测试 `NavigationInputDeviceTest` 限定 DEV，模拟转写、输入文字或点击后核对启动记录器，并通过真实 WebSocket 请求候选。覆盖范围不含麦克风、扬声器和实际驾车导航。
+- [ ] T13 保留旧端兼容层，等待使用量、版本支持与回退条件全部满足后单独验收。
+
 ## Global Constraints
 
 - 一次任务由设备提交。1–5 个有序站点，零站仅能补充目的地。单站也用行程，展示候选最多三项。

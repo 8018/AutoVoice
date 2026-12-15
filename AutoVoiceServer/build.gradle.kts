@@ -1,4 +1,8 @@
 import org.gradle.api.tasks.testing.Test
+import org.gradle.api.artifacts.FileCollectionDependency
+import org.gradle.api.artifacts.component.ModuleComponentIdentifier
+import org.gradle.api.artifacts.component.ProjectComponentIdentifier
+import org.gradle.api.artifacts.result.UnresolvedDependencyResult
 import org.gradle.testing.jacoco.tasks.JacocoReport
 
 plugins {
@@ -37,6 +41,30 @@ val verifyServerModuleBoundaries by tasks.registering {
         }
 
         require(projectDeps(":skill-mcp").all { it in setOf(":contracts", ":agent-loop") })
+        // Inspect the resolved production closure. Test fixtures may use the navigation adapter.
+        val genericProjects = setOf(":skill-mcp", ":contracts", ":agent-loop")
+        val genericGroups = setOf(
+            "com.fasterxml.jackson", "com.fasterxml.jackson.core", "com.fasterxml.jackson.dataformat",
+            "com.squareup.okhttp3", "com.squareup.okio", "io.modelcontextprotocol.sdk", "org.slf4j",
+            "org.jetbrains.kotlin", "org.jetbrains", "io.projectreactor", "org.reactivestreams",
+            "com.networknt", "com.ethlo.time", "org.yaml",
+        )
+        for (name in listOf("compileClasspath", "runtimeClasspath")) {
+            val graph = project(":skill-mcp").configurations.getByName(name).incoming.resolutionResult
+            require(graph.allDependencies.none { it is UnresolvedDependencyResult }) { "Unresolved :skill-mcp $name" }
+            val unexpected = graph.allComponents.map { it.id }.filterNot { id ->
+                when (id) {
+                    is ProjectComponentIdentifier -> id.projectPath in genericProjects
+                    is ModuleComponentIdentifier -> id.group in genericGroups
+                    else -> false
+                }
+            }
+            require(unexpected.isEmpty()) { "Unexpected :skill-mcp $name dependencies: $unexpected" }
+            for (module in genericProjects) {
+                val dependencies = project(module).configurations.getByName(name).allDependencies
+                require(dependencies.none { it is FileCollectionDependency }) { "Local library in $module $name" }
+            }
+        }
         require(projectDeps(":capability-navigation").all { it in setOf(":contracts", ":navigation-domain") })
         val vendor = Regex("amap|maps_geo|maps_text_search|resolve_navigation|navigationcap", RegexOption.IGNORE_CASE)
         fileTree("skill-mcp/src/main/java").matching { include("**/*.java") }.forEach {

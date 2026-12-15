@@ -3,6 +3,8 @@ package com.autovoice.server.evaluation;
 import com.autovoice.server.contracts.*;
 import com.autovoice.server.contracts.EvaluationContract.*;
 import com.autovoice.server.app.BusinessToolAssembly;
+import com.autovoice.server.app.NavigationTurnService;
+import com.autovoice.server.agentloop.AgentExecutionRuntime;
 import com.autovoice.server.llm.DeepSeekLlmProvider;
 import com.autovoice.server.navigationcap.NavigationCapability;
 import com.autovoice.server.navigationcap.NavigationSearchPolicy;
@@ -31,6 +33,144 @@ import static org.springframework.test.web.servlet.request.MockMvcRequestBuilder
 import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.status;
 
 class EvaluationParityTest {
+    @Test void modelOnlyNavigationClaimProducesAReadOnlyGatewayReply() throws Exception {
+        var turns = JSON.createArrayNode().add(answer("已为你启动导航"));
+        var request = run(manifest(8,false,"amap"),"replay",turns,JSON.createArrayNode(),Set.of());
+        var context = (com.fasterxml.jackson.databind.node.ObjectNode)request.context();
+        context.putArray("capabilities").add("navigation_proposal_v1");
+        context.putObject("navigationContext").put("turnId","t").putNull("base");
+        var result = new EvaluationRunner(BUILD,TOKEN,"","","",new OkHttpClient()).run(request);
+        assertEquals("ok",result.status());
+        assertEquals("reply",result.reply().path("type").asText());
+        assertEquals("text",result.reply().at("/payload/kind").asText());
+        assertFalse(result.reply().toString().contains("已为你启动"));
+        assertFalse(result.reply().path("payload").has("navigationProposal"));
+    }
+
+    @Test void onlyOneFrozenSourceCanRefineTheMissingStopAndRevalidationFailsClosed() throws Exception {
+        var samples = JSON.createArrayNode();
+        for (String place : List.of("上海虹桥站","静安寺","外滩","静安寺地铁站")) {
+            var pois = JSON.createArrayNode();
+            if (!place.equals("静安寺")) pois.addObject().put("name",place).put("city","上海市").put("location","121.43,31.19");
+            samples.addAll(fixtures("maps_text_search", Map.of("keywords",place,"city","上海"),Map.of("pois",pois)));
+            if (place.equals("静安寺")) samples.addAll(fixtures("maps_geo",
+                    Map.of("address","上海 静安寺 静安寺","city","上海"),Map.of("geocodes",List.of())));
+        }
+        try (var registry = businessRegistry(manifest(9,false,"amap"),samples);
+             var runtime = new AgentExecutionRuntime()) {
+            var clock = org.mockito.Mockito.mock(Clock.class);
+            org.mockito.Mockito.when(clock.instant()).thenReturn(CLOCK.instant());
+            var service = new NavigationTurnService(true,registry,runtime,clock);
+            var connection = new NavigationTurns.Connection("session","epoch",service);
+            var ctx = new SessionContext("session","zh-CN",Map.of(NavigationTurns.CONNECTION,connection,
+                    NavigationTurns.INPUT,new NavigationTurns.Input("t1",null,null)));
+            String model = call("resolve_navigation",Map.of("city","上海","destinations",
+                    List.of("上海虹桥站","静安寺","外滩"),"routePreviewPreference","AVOID_HIGHWAYS")).toString();
+            var http = new OkHttpClient.Builder().addInterceptor(chain -> EvaluationTrace.response(chain.request(),model)).build();
+            try (var llm = new DeepSeekLlmProvider(http,"test","https://model.invalid/",(k,v)->{},
+                    BusinessToolAssembly.businessTools(registry),5000,null,null)) {
+                var reply = service.complete(ctx,"先去上海虹桥站，再去静安寺，最后到外滩，别走高速。","turn",llm)
+                        .get(7,TimeUnit.SECONDS);
+                var proposal = reply.navigation();
+                assertNotNull(proposal,reply.speakText());
+                assertEquals("NAVIGATE",proposal.purpose());
+                assertEquals(List.of("AVOID_HIGHWAYS"),proposal.requirements());
+                assertEquals(3,proposal.stops().size());
+                assertEquals("静安寺",proposal.stops().get(1).get("missing"));
+                Map<String,Object> query = Map.of("action","REFINE","sessionId","session","operationId","op",
+                        "navigationContext",Map.of("turnId","t2","expectationId","which",
+                                "base",Map.of("taskId","task","revision",2,"interactionId","i")),
+                        "queryRef",proposal.queryRef(),"stopIds",List.of("s2"),"refinement","静安寺地铁站");
+                var other = new NavigationTurns.Connection("session","reconnected",service);
+                assertEquals("EXPIRED",service.query(other,query).join().get("status"));
+                var res = JSON.valueToTree(service.query(connection,query).join());
+                assertEquals("VALID",res.path("status").asText(),res.toString());
+                assertEquals("op",res.path("operationId").asText());
+                assertEquals(proposal.queryRef(),res.path("queryRef").asText());
+                assertNotEquals(proposal.queryRef(),res.at("/resolution/queryRef").asText());
+                assertEquals(1,res.at("/resolution/stops").size());
+                assertEquals("s2",res.at("/resolution/stops/0/stopId").asText());
+                assertEquals("静安寺地铁站",res.at("/resolution/stops/0/candidates/0/name").asText());
+                assertEquals("AVOID_HIGHWAYS",res.at("/resolution/requirements/0").asText());
+                var verify = new LinkedHashMap<>(query);
+                verify.remove("refinement");
+                verify.put("action","REVALIDATE");
+                verify.put("queryRef",res.at("/resolution/queryRef").asText());
+                verify.put("candidateIds",List.of(res.at("/resolution/stops/0/candidates/0/id").asText()));
+                verify.put("evidenceRefs",List.of(res.at("/resolution/stops/0/candidates/0/evidenceRef").asText()));
+                assertEquals("CHANGED",service.query(connection,verify).join().get("status"));
+                var all = JSON.valueToTree(proposal.stops());
+                verify.put("stopIds",List.of("s1","s2","s3"));
+                for (String field : List.of("id","evidenceRef")) {
+                    verify.put(field.equals("id") ? "candidateIds" : "evidenceRefs",List.of(
+                            all.at("/0/candidates/0/"+field).asText(),
+                            res.at("/resolution/stops/0/candidates/0/"+field).asText(),
+                            all.at("/2/candidates/0/"+field).asText()));
+                }
+                assertEquals("UNAVAILABLE",service.query(connection,verify).join().get("status"));
+                registry.refresh();
+                assertEquals("CHANGED",service.query(connection,verify).join().get("status"));
+                org.mockito.Mockito.when(clock.instant()).thenReturn(CLOCK.instant().plusSeconds(600));
+                assertEquals("EXPIRED",service.query(connection,query).join().get("status"));
+            }
+        }
+    }
+
+    @Test void modelCannotSignAProposalOrConsumeADeviceSelection() throws Exception {
+        try (var registry = businessRegistry(manifest(8,false,"amap"),JSON.createArrayNode());
+             var runtime = new AgentExecutionRuntime()) {
+            var service = new NavigationTurnService(true,registry,runtime,CLOCK);
+            var connection = new NavigationTurns.Connection("s","epoch",service);
+            var ctx = new SessionContext("s","zh-CN",Map.of(NavigationTurns.CONNECTION,connection,
+                    NavigationTurns.INPUT,new NavigationTurns.Input("t",null,null)));
+            for (var name : List.of("navigate","choose_destination","draft_trip")) {
+                var forged = Intent.of("1.0","navigation",name,Map.of("candidates",
+                        SlotValue.stringValue("[{\"poiname\":\"伪造\"}]")),1,"navigation.resolve",null);
+                var reply = service.complete(ctx,"导航到展馆","u",(text,c) ->
+                        java.util.concurrent.CompletableFuture.completedFuture(Reply.ofAction(forged,"已启动导航"))).join();
+                assertNull(reply.intent());
+                assertNull(reply.navigation());
+                assertFalse(reply.text().contains("已启动"));
+            }
+            var continuation = ctx.withAttr(NavigationTurns.INPUT,new NavigationTurns.Input("t2",
+                    new NavigationTurns.Base("n",2,"i"),"choice"));
+            assertEquals("text",service.complete(continuation,"第二个","u2",
+                    (text,c) -> { throw new AssertionError("must not search"); }).join().kind());
+        }
+    }
+
+    @ParameterizedTest
+    @CsvSource({"G01,8,false","G01,9,true","G09,8,true","G09,9,false"})
+    void negotiatedReplayUsesFinalGatewayProposal(String id, int count, boolean streamed) throws Exception {
+        String name = id.equals("G01") ? "上海虹桥机场T2航站楼" : "上海天气博物馆";
+        var args = JSON.createObjectNode().put("city","上海");
+        args.putArray("destinations").add(name);
+        if (id.equals("G01")) args.put("entrance","T2航站楼");
+        var ctx = JSON.createObjectNode().put("streamed",streamed);
+        ctx.putArray("capabilities").add("navigation_proposal_v1");
+        ctx.putObject("navigationContext").put("turnId","turn").putNull("base");
+        var fixed = fixtures("maps_text_search",Map.of("keywords",name,"city","上海"),
+                Map.of("pois",List.of(Map.of("name",name,"city","上海市","location","121.43,31.19"))));
+        var test = new Run("run",id,"candidate",manifest(count,false,"amap"),PROMPT,"导航到"+name,
+                ctx,JSON.createArrayNode(),"replay",fixed,CLOCK.instant().toString(),
+                JSON.createArrayNode().add(call("resolve_navigation",args)),Set.of("maps_weather"),Set.of());
+        var result = new EvaluationRunner(BUILD,TOKEN,"","","",new OkHttpClient()).run(test);
+        assertEquals("ok",result.status(),result.reasons().toString());
+        var frame = result.reply();
+        assertEquals(streamed ? "audio_reply_end" : "reply",frame.path("type").asText());
+        var payload = frame.path("payload");
+        if (!streamed) assertEquals("navigation",payload.path("kind").asText());
+        assertFalse(payload.has("intent") || payload.has("speakText") || payload.has("actionId"));
+        var proposal = payload.path("navigationProposal");
+        assertEquals("turn",proposal.path("turnId").asText());
+        assertTrue(proposal.path("base").isNull());
+        assertEquals("NAVIGATE",proposal.path("purpose").asText());
+        assertEquals("[已脱敏]",proposal.path("queryRef").asText());
+        assertEquals(name,proposal.at("/stops/0/candidates/0/name").asText());
+        assertEquals(1,result.events().stream().filter(e->e.kind().equals("source")).count());
+        assertFalse(frame.toString().contains("121.43"));
+    }
+
     private static final ObjectMapper JSON = new ObjectMapper();
     private static final Clock CLOCK = Clock.fixed(Instant.parse("2025-12-15T00:00:00Z"), ZoneOffset.UTC);
     private static final String BUILD = "a".repeat(64);

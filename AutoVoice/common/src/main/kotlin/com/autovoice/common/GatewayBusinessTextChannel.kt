@@ -21,6 +21,7 @@ class GatewayBusinessTextChannel(
     suspend fun run(requestId: String, text: String, language: String = "zh-CN"): Reply {
         require(requestId.isNotBlank() && text.isNotBlank())
         val segmentId = "text-${UUID.randomUUID()}"
+        val proposal = protocol.capture(requestId)
         val slot = bridge.newReplySlot(segmentId, requestId)
         var sent = false
         try {
@@ -28,7 +29,7 @@ class GatewayBusinessTextChannel(
             if (!client.supportsCapability(GatewayProtocolSender.TEXT_RECOGNITION_CAPABILITY)) {
                 throw CloudRequestFailedException("UNSUPPORTED_CAPABILITY: server does not accept text")
             }
-            protocol.textRequest(sessionId(), requestId, requestId, segmentId, text, language)
+            protocol.textRequest(sessionId(), requestId, requestId, segmentId, text, language, proposal)
             sent = true
             return slot.await()
         } catch (cancelled: CancellationException) {

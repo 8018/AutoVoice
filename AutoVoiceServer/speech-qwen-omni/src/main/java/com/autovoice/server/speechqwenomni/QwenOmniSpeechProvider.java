@@ -19,6 +19,7 @@ import com.autovoice.server.contracts.SlotValue;
 import com.autovoice.server.contracts.SpeakTexts;
 import com.autovoice.server.contracts.ToolExecutor;
 import com.autovoice.server.contracts.ToolProvider;
+import com.autovoice.server.contracts.NavigationTurns;
 import com.autovoice.server.contracts.VehicleAgentTools;
 import com.fasterxml.jackson.databind.JsonNode;
 import com.fasterxml.jackson.databind.ObjectMapper;
@@ -174,6 +175,11 @@ public final class QwenOmniSpeechProvider implements OnlineSpeechProvider, AutoC
     @Override
     public CompletableFuture<OnlineSpeechResult> process(
             byte[] pcm16k, SessionContext context, String utteranceId, OnlineAudioSink audioSink) {
+        // Direct audio can win before a later tool delta. Reject before opening the SSE call.
+        if (NavigationTurns.connection(context) != null) {
+            return CompletableFuture.completedFuture(new OnlineSpeechResult(
+                    Reply.ofText("当前语音模式不支持在线导航，请使用设备端导航。"), ""));
+        }
         if (closed.get()) {
             return CompletableFuture.failedFuture(new IllegalStateException("qwen omni provider is closed"));
         }

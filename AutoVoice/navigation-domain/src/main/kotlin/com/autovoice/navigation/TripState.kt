@@ -92,7 +92,8 @@ sealed interface TripEvent {
         val startOffered: Boolean = false,
     ) : TripEvent
     data class Refine(val stopId: String, val query: String, val operationId: String) : TripEvent
-    data class ResolvedStop(val operationId: String, val stop: Stop) : TripEvent
+    data class ResolvedStop(val operationId: String, val stop: Stop, val queryRef: String? = null) : TripEvent
+    data class OperationFailed(val operationId: String) : TripEvent
     data class Reorder(val stopIds: List<String>) : TripEvent
     data class Confirm(val userTurn: String) : TripEvent
     data class Planned(val operationId: String, val plan: RoutePlan) : TripEvent
@@ -103,6 +104,7 @@ sealed interface TripEvent {
         val valid: Boolean,
         val verifiedRequirements: Set<Routing> = emptySet(),
         val nowMs: Long? = null,
+        val initialPlan: RoutePlan? = null,
     ) : TripEvent
     data object Cancel : TripEvent
 }

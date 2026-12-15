@@ -135,6 +135,35 @@ public class BusinessBackendConfig {
     }
 
     @Bean
+    @org.springframework.boot.autoconfigure.condition.ConditionalOnMissingBean(NavigationTurnService.Verifier.class)
+    public NavigationTurnService.Verifier navigationVerifier() {
+        // Static POIs have no live attributes. Their evidence is the matched, unexpired source snapshot.
+        // Live charging and opening conditions use the observation service and never enter this branch.
+        return (connection,digest,version,resolution,stops,evidence) -> {
+            for (int i = 0; i < stops.size(); i++) {
+                var id = stops.get(i);
+                var ref = evidence.get(i);
+                var stop = resolution.stops().stream().filter(s -> s.id().equals(id)).findFirst().orElseThrow();
+                var candidate = stop.result().places().stream().filter(p -> p.evidenceRef().equals(ref)).findFirst();
+                if (candidate.isEmpty()) return NavigationTurnService.Review.CHANGED;
+                if (!stop.query().filterKey().isEmpty() && candidate.get().evidence().isEmpty())
+                    return NavigationTurnService.Review.UNAVAILABLE;
+            }
+            return NavigationTurnService.Review.VALID;
+        };
+    }
+
+    @Bean
+    public NavigationTurnService navigationTurns(@Value("${autovoice.navigation.proposal-enabled:false}") boolean enabled,
+            McpSkillRegistry registry, AgentExecutionRuntime runtime, Clock clock,
+            com.autovoice.server.navigation.NavigationAttributeSource attributes,
+            com.autovoice.server.navigation.NavigationChargingSource charging, NavigationTurnService.Verifier verifier) {
+        return new NavigationTurnService(enabled,registry,runtime,clock,
+                text -> attributes.supports(text) || charging.supports(text),verifier,
+                new NavigationEvidenceService(attributes, charging, clock));
+    }
+
+    @Bean
     public NavigationDialog navigationDialog(McpSkillRegistry registry, AgentExecutionRuntime agentRuntime) {
         return new NavigationDialogService(arguments -> agentRuntime.submitToolRead(() ->
                 NavigationCandidateReplies.fromResolution(registry.callTool(

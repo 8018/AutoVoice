@@ -63,11 +63,21 @@ final class GatewayDownlink {
                 || "dialogue_event_result".equals(type)) && !dialogueAllowed.test(session)) {
             throw new IllegalStateException("business dialogue output is not authorized for this connection");
         }
+        sendEncoded(session, type, GatewayCodec.encode(type, payload, operationCommands.test(session)));
+    }
+
+    void sendNavigation(WebSocketSession session, SessionContext context,
+                        com.autovoice.server.contracts.NavigationTurns.Proposal proposal,
+                        String segmentId, String requestId, boolean streamed) {
+        sendEncoded(session, "navigation", GatewayCodec.navigationFrame(context, proposal, segmentId, requestId, streamed));
+    }
+
+    private void sendEncoded(WebSocketSession session, String type, String frame) {
         try {
             // Spring's raw WebSocketSession does not guarantee concurrent send safety.
             WebSocketSession writable = writable(session);
             if (writable.isOpen()) {
-                writable.sendMessage(new TextMessage(GatewayCodec.encode(type, payload, operationCommands.test(session))));
+                writable.sendMessage(new TextMessage(frame));
             }
         } catch (IOException error) {
             throw new IllegalStateException("failed to send " + type + " message", error);
@@ -95,6 +105,11 @@ final class GatewayDownlink {
 
     void sendReply(WebSocketSession session, SegmentPipeline.SegmentResult result,
                    String segmentId, String requestId, SessionContext context) {
+        send(session, "reply", replyPayload(result, segmentId, requestId, context));
+    }
+
+    static Map<String,Object> replyPayload(SegmentPipeline.SegmentResult result, String segmentId,
+                                            String requestId, SessionContext context) {
         Map<String, Object> payload = new LinkedHashMap<>();
         putConversation(payload, context);
         if (result.asrText() != null && !result.asrText().isBlank()) {
@@ -134,7 +149,7 @@ final class GatewayDownlink {
                 payload.put("actionExpiresAtMs", result.actionExpiresAtMs());
             }
         }
-        send(session, "reply", payload);
+        return payload;
     }
 
     void sendPending(WebSocketSession session, String segmentId) {

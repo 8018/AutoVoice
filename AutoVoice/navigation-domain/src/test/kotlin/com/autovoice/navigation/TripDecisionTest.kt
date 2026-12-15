@@ -78,6 +78,22 @@ class TripDecisionTest {
         assertTrue(decide(chosen.next, TripEvent.Navigate("stale", 1500)).effects.isEmpty())
     }
 
+    @Test fun onlyOneProvenSdkPathCanInheritAnUnqualifiedGrant() {
+        val step = decide(offer(Purpose.NAVIGATE).next, TripEvent.Choose("a", "a", user, true)).next
+        val plan = RoutePlan("sdk", listOf("r"), true, 20)
+        fun ready(first: RoutePlan) = decide(step, TripEvent.Prepared(user, true, nowMs = 10, initialPlan = first))
+        val start = ready(plan)
+        assertEquals(listOf(TripEffect.Start(user)), start.effects)
+        assertEquals("r", start.next.pathId)
+        assertEquals(plan, start.next.plan)
+        val multiple = ready(plan.copy(paths = listOf("r", "r2")))
+        assertEquals(Step.ROUTES, multiple.next.step)
+        assertTrue(multiple.effects.isEmpty())
+        assertNull(multiple.next.pendingOperation)
+        assertEquals(Step.BLOCKED, ready(plan.copy(executable = false)).next.step)
+        assertEquals(Step.BLOCKED, ready(plan.copy(expiresAtMs = 10)).next.step)
+    }
+
     @Test fun editsAndCancellationInvalidateAnyAuthorization() {
         val trip = offer(Purpose.NAVIGATE, listOf(stop("a"), stop("b")), "active").next
         val prepared = decide(trip, TripEvent.Confirm("yes")).next

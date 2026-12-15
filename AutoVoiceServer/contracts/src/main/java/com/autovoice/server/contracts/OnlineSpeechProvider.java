@@ -44,6 +44,9 @@ public interface OnlineSpeechProvider {
     /** 用于 ready、日志和遥测的稳定后端标识。 */
     String id();
 
+    /** Only providers that withhold business speech until the final decision may opt in. */
+    default boolean defersBusinessSpeech() { return false; }
+
     /** 后端要求的最小整轮超时；公共仲裁配置低于该值时装配层自动抬高。 */
     default long minimumTurnTimeoutMs() {
         return 0;

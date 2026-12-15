@@ -13,6 +13,8 @@ spring:
       max-request-size: 3MB
 
 autovoice:
+  navigation:
+    proposal-enabled: ${AUTOVOICE_NAVIGATION_PROPOSAL_ENABLED:false}
   gateway:
     auth-enabled: ${AUTOVOICE_GATEWAY_AUTH_ENABLED:false}   # 多设备加固 M1；阿里云部署置 true
     # 设备表 {deviceId: token}（JSON 字符串，如 AUTOVOICE_GATEWAY_AUTH_DEVICES={"demo-1":"..."}）：

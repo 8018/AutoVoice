@@ -71,6 +71,8 @@ class TaskDialogueCoordinatorTest {
         val second = coordinator.offer("i", "navigation", "turn-2", expectation, "new")
 
         assertEquals(TaskEndReason.REPLACED, ended.single().reason)
+        assertEquals(1L, second.identity.revision)
+        assertFalse(first.identity.taskId == second.identity.taskId)
         assertNull(coordinator.claim(first.identity))
         assertFalse(coordinator.finishWaiting(first.identity, TaskEndReason.EXPIRED))
         assertEquals(second.identity, coordinator.active!!.identity)

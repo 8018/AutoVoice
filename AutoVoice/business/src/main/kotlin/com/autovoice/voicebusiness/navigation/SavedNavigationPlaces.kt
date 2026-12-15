@@ -1,5 +1,9 @@
 package com.autovoice.voicebusiness.navigation
 
+import com.autovoice.navigation.Crs
+import com.autovoice.navigation.Place
+import com.autovoice.navigation.Point
+
 class SavedPlaceEdit internal constructor(
     val kind: SavedPlaceKind,
     internal val previous: SavedNavigationPlace?,
@@ -40,6 +44,24 @@ class SavedNavigationPlaces(
         val userId = currentUserId()
         clearIfUserChanged(userId)
         return store.read(userId, kind)
+    }
+
+    /** Only the local map receives coordinates. The user-defined label stays in the address book. */
+    @Synchronized
+    fun snapshot(ref: String): Place? {
+        val kind = when (ref) {
+            "home" -> SavedPlaceKind.HOME
+            "work" -> SavedPlaceKind.WORK
+            else -> return null
+        }
+        val user = currentUserId()
+        clearIfUserChanged(user)
+        val (saved, version) = try {
+            store.versioned(user, kind) ?: return null
+        } catch (_: SavedNavigationPlaceStore.StorageUnavailable) { return null }
+        if (currentUserId() != user) return null
+        val crs = if (saved.isGpsCoordinate) Crs.WGS84 else Crs.GCJ02
+        return Place(ref, kind.label, Point(saved.target.latitude, saved.target.longitude, crs), savedVersion = version)
     }
 
     fun navigate(kind: SavedPlaceKind, turnId: String, navigation: AppDialogueManager): String {

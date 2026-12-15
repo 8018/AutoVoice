@@ -33,7 +33,13 @@ fun decide(state: TripState, event: TripEvent): Transition {
         is TripEvent.ResolvedStop -> {
             if (state.step != Step.RESOLVING || event.operationId != state.pendingOperation ||
                 event.stop.id != state.expectedStopId) return unchanged
-            Transition(state.replace(event.stop.offered(trip.stops.size > 1)))
+            if (trip.queryRef != null && event.queryRef.isNullOrBlank()) return unchanged
+            val revised = state.copy(trip = trip.copy(queryRef = event.queryRef ?: trip.queryRef))
+            Transition(revised.replace(event.stop.offered(trip.stops.size > 1)))
+        }
+        is TripEvent.OperationFailed -> {
+            if (event.operationId != state.pendingOperation) return unchanged
+            Transition(state.copy(step = Step.BLOCKED, plan = null, pendingOperation = null, pathId = null))
         }
         is TripEvent.Reorder -> {
             val index = trip.stops.associateBy { it.id }
@@ -70,12 +76,18 @@ fun decide(state: TripState, event: TripEvent): Transition {
         }
         is TripEvent.Prepared -> {
             if (state.step != Step.PREPARING || state.pendingOperation != event.operationId) return unchanged
-            val planValid = state.plan?.let { plan ->
-                plan.executable && state.pathId in plan.paths && event.nowMs != null && event.nowMs < plan.expiresAtMs
-            } ?: true
-            if (!event.valid || !planValid || !event.verifiedRequirements.containsAll(trip.requirements)) {
-                Transition(state.copy(step = Step.BLOCKED, pendingOperation = null, plan = null, pathId = null))
-            } else state.pending(Step.STARTING, TripEffect.Start(event.operationId))
+            val blocked = Transition(state.copy(step = Step.BLOCKED, pendingOperation = null, plan = null, pathId = null))
+            if (!event.valid || (event.initialPlan != null && state.plan != null)) return blocked
+            val first = event.initialPlan?.let { it.copy(paths = it.paths.toList()) }
+            val plan = state.plan ?: first
+            if (plan != null && (!plan.executable || event.nowMs == null || event.nowMs >= plan.expiresAtMs)) return blocked
+            if (first != null && first.paths.size > 1) {
+                return Transition(state.copy(step = Step.ROUTES, plan = first, pathId = null, pendingOperation = null))
+            }
+            val pathId = first?.paths?.single() ?: state.pathId
+            if (plan != null && pathId !in plan.paths) return blocked
+            if (!event.verifiedRequirements.containsAll(trip.requirements)) return blocked
+            state.copy(plan = plan, pathId = pathId).pending(Step.STARTING, TripEffect.Start(event.operationId))
         }
         TripEvent.Cancel -> Transition(TripState(step = Step.CLOSED))
     }

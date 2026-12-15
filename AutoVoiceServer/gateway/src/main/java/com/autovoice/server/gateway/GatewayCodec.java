@@ -6,6 +6,9 @@ import com.autovoice.server.contracts.DialogueProposal;
 import com.autovoice.server.contracts.DialogueEvent;
 import com.autovoice.server.contracts.DialogueEventResult;
 import com.autovoice.server.contracts.BusinessContext;
+import com.autovoice.server.contracts.NavigationTurns;
+import com.autovoice.server.contracts.Reply;
+import com.autovoice.server.contracts.SessionContext;
 
 import com.fasterxml.jackson.core.JsonProcessingException;
 import com.fasterxml.jackson.core.type.TypeReference;
@@ -34,6 +37,41 @@ import java.util.Set;
  * 转换为 error 消息下发。</p>
  */
 public final class GatewayCodec {
+
+    public static NavigationTurns.Input navigationInput(String type, Map<?,?> payload) {
+        var reference = NavigationWire.parse(type, payload);
+        if (reference == null) throw new IllegalArgumentException("navigationContext is required");
+        var base = reference.base();
+        return new NavigationTurns.Input(reference.turnId(), base == null ? null
+                : new NavigationTurns.Base(base.taskId(), base.revision(), base.interactionId()),
+                reference.expectationId());
+    }
+
+    /** Text input has no ASR metadata. Read-only fallbacks use the ordinary reply even during a stream. */
+    public static String finalFrame(SessionContext context, Reply reply, String segmentId,
+                                    String requestId, boolean streamed) {
+        if (reply.navigation() != null)
+            return navigationFrame(context,reply.navigation(),segmentId,requestId,streamed);
+        var result = new SegmentPipeline.SegmentResult(reply.text(),reply.speakText(),reply.intent(),"",
+                reply.mime(),reply.data(),false,null,0L,reply.dialogue());
+        return encode("reply",GatewayDownlink.replyPayload(result,segmentId,requestId,context));
+    }
+
+    /** The same exclusive final frame is used by live admission and offline replay. */
+    static String navigationFrame(SessionContext context, NavigationTurns.Proposal proposal,
+                                         String segmentId, String requestId, boolean streamed) {
+        if (NavigationTurns.connection(context) == null
+                || !(context.attrs().get(NavigationTurns.INPUT) instanceof NavigationTurns.Input input)
+                || !input.turnId().equals(proposal.turnId()) || !java.util.Objects.equals(input.base(), proposal.base()))
+            throw new IllegalArgumentException("unbound navigation proposal");
+        var payload = new LinkedHashMap<String,Object>();
+        if (!streamed) payload.put("kind", "navigation");
+        payload.put("segmentId", segmentId);
+        payload.put("navigationProposal", proposal);
+        GatewayDownlink.putConversation(payload, context);
+        if (requestId != null) payload.put("requestId", requestId);
+        return encode(streamed ? "audio_reply_end" : "reply", payload);
+    }
 
     /** 全部合法消息类型（protocol.md §2 消息总览）。 */
     private static final Set<String> TYPES = Set.of(

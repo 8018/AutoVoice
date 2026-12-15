@@ -11,6 +11,11 @@ public interface ToolProvider {
         return new Request(enabledTools(), executor, prompt == null ? null : prompt.get(), () -> {});
     }
 
+    default Request open(ToolExecutor executor, java.util.function.Supplier<String> prompt,
+                         ToolCapability.Invocation invocation) {
+        return open(executor, prompt);
+    }
+
     record Request(List<FunctionTool> tools, ToolExecutor executor, String prompt,
                    Runnable release) implements AutoCloseable {
         public Request { tools = List.copyOf(tools); }

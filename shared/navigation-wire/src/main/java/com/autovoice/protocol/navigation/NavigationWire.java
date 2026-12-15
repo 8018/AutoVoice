@@ -10,6 +10,8 @@ import java.util.regex.Pattern;
 /** Wire invariants only. Neither decoding nor validation grants permission to execute. */
 public final class NavigationWire {
     public static final String CAPABILITY = "navigation_proposal_v1";
+    /** A rendered missing stop is answered with a targeted REFINE query after adoption. */
+    public static final String REFINE_EXPECTATION_PREFIX = "refine-";
     private static final Pattern ID = Pattern.compile("[A-Za-z0-9_-]{1,128}");
     private static final Set<String> LEGACY = keys("businessContext", "taskDialogVersion",
             "navigationSelectionId", "navigationTaskId", "navigationTaskRevision", "navigationInteractionId",

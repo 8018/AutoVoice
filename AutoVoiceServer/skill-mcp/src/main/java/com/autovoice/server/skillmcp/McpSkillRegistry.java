@@ -261,6 +261,10 @@ public final class McpSkillRegistry implements AutoCloseable {
             }
             @Override public List<FunctionTool> enabledTools() { return combine(snapshot); }
             @Override public Request open(ToolExecutor ignored, java.util.function.Supplier<String> unused) {
+                return open(ignored, unused, null);
+            }
+            @Override public Request open(ToolExecutor ignored, java.util.function.Supplier<String> unused,
+                                          ToolCapability.Invocation invocation) {
                 RegistrySnapshot current;
                 RegistrySnapshot.Lease lease;
                 synchronized (publication) {
@@ -271,7 +275,7 @@ public final class McpSkillRegistry implements AutoCloseable {
                     String prompt = "chat".equals(scope) ? current.chatSystemPrompt() : current.systemPrompt();
                     var executor = McpToolExecutor.traced((name, args, trace) -> {
                         try (var worker = lease.retain()) {
-                            return dispatch(current, scope, name, args, trace);
+                            return dispatch(current, scope, name, args, trace, invocation);
                         }
                     });
                     return new Request(combine(current), executor, prompt.isBlank() ? defaultPrompt : prompt, lease::close);
@@ -300,10 +304,11 @@ public final class McpSkillRegistry implements AutoCloseable {
             current = snapshot;
             lease = current.acquire();
         }
-        try (lease) { return dispatch(current, scope, name, args, trace); }
+        try (lease) { return dispatch(current, scope, name, args, trace, null); }
     }
 
-    private String dispatch(RegistrySnapshot current, String scope, String name, String args, NavigationTrace trace) {
+    private String dispatch(RegistrySnapshot current, String scope, String name, String args, NavigationTrace trace,
+                            ToolCapability.Invocation invocation) {
         if (SelectorToolInjector.GET.equals(name)) return searchTools(current, scope, args);
         boolean selected = SelectorToolInjector.EXECUTE.equals(name);
         if (selected) {
@@ -324,7 +329,9 @@ public final class McpSkillRegistry implements AutoCloseable {
         if (selected && !tool.executionTraits().readOnly())
             throw new McpToolException("selected tool is not approved read-only: " + name);
         try {
-            return bound != null ? bound.execute(args, trace) : owner.callTool(name, args);
+            if (bound == null) return owner.callTool(name, args);
+            return invocation == null ? bound.execute(args, trace)
+                    : invocation.execute(bound, current.version(), args, trace);
         } catch (McpToolException error) {
             throw error;
         } catch (ToolFailure error) {

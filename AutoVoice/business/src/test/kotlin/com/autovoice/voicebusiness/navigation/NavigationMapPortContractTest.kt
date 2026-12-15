@@ -1,5 +1,7 @@
 package com.autovoice.voicebusiness.navigation
 
+import com.autovoice.navigation.*
+import com.autovoice.voicebusiness.dialog.TaskIdentity
 import org.junit.jupiter.api.Assertions.*
 import org.junit.jupiter.api.Test
 
@@ -9,6 +11,53 @@ class NavigationMapPortContractTest {
     private val option = MapRoute("42", 1200, 90, null)
     private var now = 1_000L
     private val state = NavigationRouteSession { now }
+
+    private val place = Place("A", "目的地", Point(31.2, 121.5, Crs.GCJ02), evidenceRef = "synthetic")
+    private val committed = NavigationOperation(
+        TaskIdentity("i", "task", 3),
+        Trip(Purpose.NAVIGATE, listOf(Stop("s", "目的地", listOf(place), "A"))),
+        TripEffect.Start("go"), RoutePlan("p1", listOf("42"), true, 2_000), "42", null,
+    )
+
+    @Test fun onlyCommittedStartCanConsumeOneAuthorizationEvenAfterAnException() {
+        var starts = 0
+        val effects = NavigationEffects({ _, _, _, _, _ ->
+            starts++
+            error("unconfirmed")
+        }, { now })
+        assertFalse(effects.dispatch("go", TripEffect.Start("go")).accepted)
+        assertFalse(effects.dispatch(committed.copy(effect = TripEffect.Prepare("go")), trip) { true }.accepted)
+        assertEquals(0, starts)
+        assertEquals(NavigationActionStatus.UNKNOWN, effects.dispatch(committed, trip) { true }.status)
+        assertFalse(effects.dispatch(committed, trip) { true }.accepted)
+        assertEquals(1, starts)
+    }
+
+    @Test fun mismatchedPathsWebPlansMissingAuthorizationAndExpiredPlansCannotLaunch() {
+        val starts = mutableListOf<String>()
+        val rejected = listOf(
+            committed.copy(pathId = "43"),
+            committed.copy(plan = committed.plan!!.copy(executable = false)),
+            committed.copy(plan = committed.plan.copy(expiresAtMs = now)),
+            committed.copy(trip = committed.trip.copy(purpose = Purpose.PREVIEW)),
+            committed.copy(replacing = "already-driving"),
+            committed.copy(plan = null, pathId = null, trip = committed.trip.copy(requirements = setOf(Routing.AVOID_HIGHWAYS))),
+        )
+        val effects = NavigationEffects({ id, _, plan, path, valid ->
+            assertTrue(valid())
+            starts += "$id-$plan-$path"
+            NavigationActionResult(id, NavigationActionStatus.PENDING, "")
+        }, { now })
+        rejected.forEachIndexed { index, op ->
+            assertFalse(effects.dispatch(op.copy(effect = TripEffect.Start("bad-$index")), trip) { true }.accepted)
+        }
+        assertFalse(effects.dispatch(committed.copy(effect = TripEffect.Start("stale")), trip) { false }.accepted)
+        assertFalse(effects.dispatch(committed.copy(effect = TripEffect.Start("edited")),
+            trip.copy(destination = trip.destination.copy(latitude = 33.0))) { true }.accepted)
+        assertTrue(starts.isEmpty())
+        assertEquals(NavigationActionStatus.PENDING, effects.dispatch(committed, trip) { true }.status)
+        assertEquals(listOf("go-p1-42"), starts)
+    }
 
     @Test
     fun `a replacement plan rejects earlier results and old route selection`() {
