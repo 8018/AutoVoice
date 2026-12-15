@@ -123,6 +123,7 @@ if ($LASTEXITCODE) { throw "Evidence gate tests failed" }
 - `handshakes` 的三个计数分别为未声明能力的 `legacy`、声明未接受的 `declined` 和已接受的 `navigation_proposal_v1`。同一连接重发 hello 只记一次。无样本、采集中断、有旧端或协商失败均不能据此放行。
 - `operations` 分别以 `trip_request`、`trip_authorization`、`sdk_submit`、`uri_submit` 为分母。前三项的成功分别表示完成复核并进入启动、授权已提交到地图、SDK 确认启动。URI 的 `handed_off` 仅表示交接。缺失回执不得折算为成功。
 - 导出的报告包含 `release`、`from`、`to`、`supported`、`windows`、`rollback`。支持矩阵的每项包含 `version` 和 `protocol`。`windows` 保存未经改写的统计响应。回滚记录使用合成 ID，字段和否定样例见 [门禁测试](../../tools/qa/tests/navigation-retirement.test.mjs)。
+- 回滚演练使用同一个具备协商能力的测试客户端。关闭开关前应记录 `beforeSwitch=navigation_proposal_v1`，重连时仍须声明该能力，并记录 `afterReconnect=declined`。`legacy` 只能表明客户端未作声明，无法证明开关生效。受控演练与完整周期观测分开进行，不得事后从同一窗口剔除失败样本。
 - 执行 `node tools/qa/navigation-retirement.mjs REPORT RELEASE_SHA CYCLE_START_MS CYCLE_END_MS`。检查器只做一致性核验。必须另外核实原始支持清单、采集连续性和回滚回执的来源。测试数据不能代替真实观测，检查器无权直接删除兼容代码。
 
 当前保留 `:navigation-compat`，纯领域模块生产依赖仅 JDK。旧模块的消息映射、会话与选择存储在兼容层。模型和注册表通过注入的策略与通用调用跟踪工作。清单 v2 使用能力特性集合，滚动升级时须等管理端与网关均升级再发布。v1 按旧格式核对摘要后只读展示。提示词、模型及策略哈希可跨版本比对，目录与内容哈希只在同一版本内比较。

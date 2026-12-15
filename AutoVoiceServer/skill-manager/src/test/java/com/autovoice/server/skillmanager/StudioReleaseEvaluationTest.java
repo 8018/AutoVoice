@@ -71,6 +71,25 @@ class StudioReleaseEvaluationTest {
         }
     }
 
+    @Test void streamingReadonlyFallbackMustBeAnOrdinaryTextReply() throws Exception {
+        var test = new EvaluationSuiteStore.Case("G10","查找",JSON.readTree("""
+                {"streamed":true,"capabilities":["navigation_proposal_v1"],"navigationContext":{"turnId":"t","base":null}}
+                """),null,"",null,null,JSON.readTree("""
+                {"group":"regression","intent":"none","replyContains":["未找到"]}
+                """));
+        var frame=JSON.readTree("""
+                {"type":"reply","payload":{"kind":"text","text":"未找到","segmentId":"s"}}
+                """);
+        var grade=StudioRunner.grade(test,result("hash",frame,List.of()),"hash");
+        assertTrue(grade.complete());
+        assertTrue(grade.errors().isEmpty());
+        ((com.fasterxml.jackson.databind.node.ObjectNode)frame).put("type","audio_reply_end");
+        assertFalse(StudioRunner.grade(test,result("hash",frame,List.of()),"hash").complete());
+        ((com.fasterxml.jackson.databind.node.ObjectNode)frame).put("type","reply");
+        ((com.fasterxml.jackson.databind.node.ObjectNode)frame.path("payload")).put("actionId","forged");
+        assertFalse(StudioRunner.grade(test,result("hash",frame,List.of()),"hash").complete());
+    }
+
     @Test void navigationNeedsFinalCorrelatedEvidenceAndNeverCertifiesADevice() throws Exception {
         var test = new EvaluationSuiteStore.Case("G01","导航",JSON.readTree("""
                 {"capabilities":["navigation_proposal_v1"],"navigationContext":{"turnId":"t","base":null}}

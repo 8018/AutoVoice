@@ -12,7 +12,8 @@ function sample() {
     })),
     rollback: {
       release, draftBefore: 'draft-1', activeBefore: 'map-3', activeAfter: 'map-3',
-      afterReconnect: 'legacy', draftStarts: 0, stopCalls: 0, staleReceipts: 1, staleEffects: 0,
+      beforeSwitch: 'navigation_proposal_v1', afterReconnect: 'declined',
+      draftStarts: 0, stopCalls: 0, staleReceipts: 1, staleEffects: 0,
       unprotectedActions: 0
     }
   }
@@ -28,6 +29,7 @@ test('a supported matrix, continuous release window and safe rollback are indepe
     x=>x.windows[1].handshakes.navigation_proposal_v1=0, x=>delete x.windows[0].handshakes,
     x=>delete x.windows[1].handshakes.legacy, x=>x.windows[0].handshakes.legacy='0',
     x=>delete x.rollback, x=>x.rollback.release='b'.repeat(40), x=>x.rollback.activeAfter='other',
+    x=>x.rollback.beforeSwitch='legacy', x=>x.rollback.afterReconnect='legacy',
     x=>x.rollback.afterReconnect='navigation_proposal_v1', x=>x.rollback.draftStarts++,
     x=>x.rollback.staleReceipts=0, x=>x.rollback.staleEffects++, x=>x.rollback.stopCalls++,
     x=>x.rollback.unprotectedActions++

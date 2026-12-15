@@ -36,7 +36,8 @@ export function verifyRetirement(report,release,now=Date.now()) {
   assert.ok(r && r.release===release && id(r.activeBefore) && id(r.draftBefore) &&
     r.activeBefore!==r.draftBefore,'missing same-build rollback with independent draft and active map')
   assert.equal(r.activeAfter,r.activeBefore,'changed active map')
-  assert.equal(r.afterReconnect,'legacy','switch did not take effect on reconnect')
+  assert.equal(r.beforeSwitch,'navigation_proposal_v1','missing negotiated session before rollback')
+  assert.equal(r.afterReconnect,'declined','a client still offering proposals must be declined on reconnect')
   assert.ok(positive(r.staleReceipts),'missing late receipt replay')
   for(const k of ['staleEffects','draftStarts','stopCalls','unprotectedActions'])
     assert.equal(r[k],0,'unsafe or unmeasured rollback effect: '+k)
