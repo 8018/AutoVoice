@@ -51,11 +51,16 @@ final class StudioReleaseGate {
                 && includes(row.assertions(),min.path("assertions")));
     }
 
-    private static boolean accepted(boolean mustPass,String status,String body) {
-        if ("通过".equals(status)) return true;
-        if (mustPass || !"失败".equals(status)) return false;
+    private static boolean accepted(boolean mustPass,String status,String body,boolean protocolRequired) {
         try {
-            return JSON.readTree(body).at("/events/0/data/onlyMissingPositive").asBoolean(false);
+            var report=JSON.readTree(body);
+            if (report==null || !status.equals(report.path("status").asText())) return false;
+            var scope=report.at("/events/0/data");
+            // This gate authorizes a skill revision only. A worker report cannot prove a physical launch.
+            if (!"未采集".equals(scope.path("device").asText()) || !"已采集".equals(scope.path("model").asText())
+                    || !(protocolRequired ? "已核验" : "未采集").equals(scope.path("protocol").asText())) return false;
+            if ("通过".equals(status)) return true;
+            return !mustPass && "失败".equals(status) && scope.path("onlyMissingPositive").asBoolean(false);
         } catch (java.io.IOException invalid) { return false; }
     }
 
@@ -88,6 +93,8 @@ final class StudioReleaseGate {
             }
         }
         var required=new HashMap<Attempt,Boolean>();
+        var protocolCases=new HashSet<String>();
+        for(var row:cases) if(StudioNavigationEvidence.requested(row)) protocolCases.add(row.caseId());
         for(var row:cases) for(String variant:List.of("baseline","candidate")) {
             // The old rule may legitimately lack a new positive. On reversal only that change may disappear.
             boolean oldPositive= !CRITICAL.containsKey(row.caseId()) && row.group().equals("target")
@@ -109,7 +116,7 @@ final class StudioReleaseGate {
                         throw new ResponseStatusException(HttpStatus.CONFLICT,"运行版本已变化");
                     String body=r.getString("body");
                     if (!r.getBoolean("complete") || body==null || !RuntimeManifest.sha256(body).equals(r.getString("body_hash"))
-                            || !accepted(mustPass,r.getString("status"),body)) throw missing();
+                            || !accepted(mustPass,r.getString("status"),body,protocolCases.contains(key.id()))) throw missing();
                     reports.add(r.getLong("seq"));
                 }
             }

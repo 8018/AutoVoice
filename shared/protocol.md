@@ -184,11 +184,11 @@ start_new 是新检索结果，携带原任务引用用于条件替换，但不�
 升级顺序为服务端再客户端；新客户端连接旧服务器仍按旧 offer 协议工作，但不能获得新的
 start_new/缺失回执能力，不应宣称混合版本已具备完整任务闭环。
 
-### 3.1d navigation_proposal_v1（预留，默认关闭）
+### 3.1d navigation_proposal_v1（按连接协商，默认关闭）
 
-只有 hello 和 ready 同时声明该能力时才能进入新导航模式。当前仅实现协议编解码，客户端不请求，服务端不通告。文字和预览仍各自需要其原有能力。新闻流、普通对话和旧导航消息维持原约定。
+只有 hello 和 ready 同时声明该能力时才能进入新导航模式。服务端在第一次握手时检查 `autovoice.navigation.proposal-enabled`、已绑定的查询能力和后端能否延迟业务播报。开关变化只影响新连接。测试客户端需显式开启 `-PnavigationProposalTest=true`，正式客户端默认关闭。未协商的在线目的地查询只返回文字，不能升级为旧端直达。文字和预览仍各自需要其原有能力。
 
-- audio_start、text_request 中的 navigationContext 含 turnId 和显式 base。首轮 base 为 null，继续轮必须带 taskId、正整数 revision、interactionId 组成的 base，以及本次期待输入的 expectationId。禁止混入 taskDialogVersion、旧选择字段或 businessContext。发话时冻结引用，旧轮结果不得覆盖新列表。
+- audio_start、text_request 中的 navigationContext 含 turnId 和显式 base。首轮 base 为 null，继续轮必须带 taskId、正整数 revision、interactionId 组成的 base，以及本次期待输入的 expectationId。禁止混入 taskDialogVersion、旧选择字段或 businessContext。发话时冻结引用，旧轮结果不得覆盖新列表。`refine-<revision>` 标识正在补充缺站，此轮不触发整程查点。设备采纳输入后仅对相应站点调用 REFINE。
 - reply 的 kind 为 navigation，或使用 audio_reply_end。两者携带相同的 navigationProposal，不得同时携带 intent、动作标识、模型播报或业务指令。仅允许 RESOLVED 结果，回显 turnId 和 base。设备采用后生成提示。purpose 与 preferences、requirements 独立，均不构成执行授权。
 - stops 为 1–5 个有序站点，stopId 在本次行程内唯一。每站只给出 candidates、savedRef 或 missing 其中之一。候选 1–3 个，id 在本站内唯一，point 明示 crs、lat、lon。savedRef 只表示 home 或 work，不含本机地址。
 - navigation_query 和 navigation_query_result 携带 sessionId、operationId、navigationContext、queryRef 和 action。REFINE 带受影响站点与补充描述，REVALIDATE 带站点、候选和证据引用。VALID 需要返回对应的 resolution 或 evidenceRefs。CHANGED、EXPIRED、UNAVAILABLE 均不得启动。查询引用的会话、版本、期限由用例层复核。

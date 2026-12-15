@@ -71,6 +71,51 @@ class StudioReleaseEvaluationTest {
         }
     }
 
+    @Test void streamingReadonlyFallbackMustBeAnOrdinaryTextReply() throws Exception {
+        var test = new EvaluationSuiteStore.Case("G10","查找",JSON.readTree("""
+                {"streamed":true,"capabilities":["navigation_proposal_v1"],"navigationContext":{"turnId":"t","base":null}}
+                """),null,"",null,null,JSON.readTree("""
+                {"group":"regression","intent":"none","replyContains":["未找到"]}
+                """));
+        var frame=JSON.readTree("""
+                {"type":"reply","payload":{"kind":"text","text":"未找到","segmentId":"s"}}
+                """);
+        var grade=StudioRunner.grade(test,result("hash",frame,List.of()),"hash");
+        assertTrue(grade.complete());
+        assertTrue(grade.errors().isEmpty());
+        ((com.fasterxml.jackson.databind.node.ObjectNode)frame).put("type","audio_reply_end");
+        assertFalse(StudioRunner.grade(test,result("hash",frame,List.of()),"hash").complete());
+        ((com.fasterxml.jackson.databind.node.ObjectNode)frame).put("type","reply");
+        ((com.fasterxml.jackson.databind.node.ObjectNode)frame.path("payload")).put("actionId","forged");
+        assertFalse(StudioRunner.grade(test,result("hash",frame,List.of()),"hash").complete());
+    }
+
+    @Test void navigationNeedsFinalCorrelatedEvidenceAndNeverCertifiesADevice() throws Exception {
+        var test = new EvaluationSuiteStore.Case("G01","导航",JSON.readTree("""
+                {"capabilities":["navigation_proposal_v1"],"navigationContext":{"turnId":"t","base":null}}
+                """),null,"",null,null,JSON.readTree("""
+                {"group":"regression","candidateContains":["虹桥"],"intent":"choose_destination"}
+                """));
+        var model=JSON.readTree("""
+                {"kind":"text","text":"已启动","intent":{"intent":"choose_destination"},"candidates":[{"name":"虹桥"}]}
+                """);
+        assertFalse(StudioRunner.grade(test,result("hash",model,List.of()),"hash").complete());
+        var frame=JSON.readTree("""
+                {"type":"reply","payload":{"kind":"navigation","segmentId":"s","navigationProposal":{
+                 "turnId":"t","base":null,"kind":"RESOLVED","queryRef":"[脱敏]","purpose":"NAVIGATE",
+                 "preferences":[],"requirements":[],"stops":[{"stopId":"station","candidates":[
+                   {"name":"虹桥","id":"A","point":{"lat":"***","lon":"***","crs":"GCJ02"},"evidenceRef":"***"}]}]}}}
+                """);
+        var grade=StudioRunner.grade(test,result("hash",frame,List.of()),"hash");
+        assertTrue(grade.complete());
+        assertTrue(grade.errors().isEmpty());
+        ((com.fasterxml.jackson.databind.node.ObjectNode)frame.path("payload")).put("actionId","forged");
+        assertFalse(StudioRunner.grade(test,result("hash",frame,List.of()),"hash").complete());
+        ((com.fasterxml.jackson.databind.node.ObjectNode)frame.path("payload")).remove("actionId");
+        ((com.fasterxml.jackson.databind.node.ObjectNode)frame.at("/payload/navigationProposal")).put("turnId","wrong");
+        assertFalse(StudioRunner.grade(test,result("hash",frame,List.of()),"hash").complete());
+    }
+
     @Test void pendingIsNotCandidate() throws Exception {
         var criteria=JSON.readTree("""
                 {"group":"regression","candidateContains":["虹桥"],"intent":"choose_destination"}

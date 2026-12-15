@@ -4,6 +4,7 @@ import java.util.UUID
 
 internal enum class NavigationOperation {
     PLAN, START, STOP, SEARCH, CANCEL_SEARCH, MAP_VISIBILITY, MAP_CONTROL, AUDIO_MUTE, AUDIO_VOLUME,
+    TRIP_REQUEST, TRIP_AUTHORIZATION, SDK_SUBMIT, URI_SUBMIT,
 }
 
 internal enum class NavigationOutcome {
@@ -37,7 +38,7 @@ internal class NavigationOperationTracker(
     @Synchronized
     fun begin(operation: NavigationOperation): String {
         val id = "navigation-${UUID.randomUUID()}"
-        pending[id] = Pending(operation, elapsedMs(), captureRecorder())
+        pending[id] = Pending(operation, elapsedMs(), runCatching { captureRecorder() }.getOrNull())
         return id
     }
 
@@ -45,7 +46,17 @@ internal class NavigationOperationTracker(
     fun finish(id: String?, outcome: NavigationOutcome) {
         val attempt = pending.remove(id) ?: return
         val durationMs = (elapsedMs() - attempt.startMs).coerceAtLeast(0)
-        attempt.recorder?.invoke(NavigationOperationSample(requireNotNull(id), attempt.operation, outcome, durationMs))
+        // A reporting failure cannot change a map decision or cause a retry.
+        runCatching {
+            attempt.recorder?.invoke(NavigationOperationSample(requireNotNull(id), attempt.operation, outcome, durationMs))
+        }
+    }
+
+    /** An SDK trip needs its ID before reservation. Only an actual call enters the submission cohort. */
+    @Synchronized
+    fun submitted(id: String) {
+        val current = pending[id] ?: return
+        pending[id] = current.copy(operation = NavigationOperation.SDK_SUBMIT, startMs = elapsedMs())
     }
 
     @Synchronized

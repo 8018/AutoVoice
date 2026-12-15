@@ -13,6 +13,7 @@ import org.junit.jupiter.api.Test
 /** Exercise the actual adopted-input boundary, verification, planning, commit and physical dispatch adapter. */
 class NavigationDispatchTest {
     private val operations = ArrayDeque<TripOperation>()
+    private val samples = mutableListOf<NavigationOperationSample>()
     private val launches = mutableListOf<String>()
     private val queries = mutableListOf<Map<String, Any?>>()
     private var feedback = ""
@@ -22,11 +23,12 @@ class NavigationDispatchTest {
     private var duringRead: () -> Unit = {}
     private var sdk = true
     private var paths = listOf("r1")
+    private var proven = emptyMap<String, Set<Routing>>()
     private val controller = NavigationInputController(
         { panel = it }, operations::addLast, activeTrip = { active }, now = { 100L },
     )
     private val handler = NavigationDispatch(controller, { null }, { active }, { sdk }, { null },
-        plan = { paths.map { MapRoute(it, 100, 20, 0.0) } },
+        plan = { paths.map { MapRoute(it, 100, 20, 0.0, proven[it].orEmpty()) } },
         query = { args ->
             queries.add(args)
             duringRead()
@@ -36,6 +38,7 @@ class NavigationDispatchTest {
             launches.add(listOf(route.destination.name, plan, path).joinToString("/"))
             NavigationActionResult(id, NavigationActionStatus.STARTED, "started")
         }, { 100L }), feedback = { feedback = it }, now = { 100L },
+        audit = NavigationOperationTracker({ 100L }, { { samples.add(it) } }),
     )
 
     private fun offer(hard: Boolean = false, purpose: String = "NAVIGATE") {
@@ -60,6 +63,16 @@ class NavigationDispatchTest {
     private fun runEffects() = runBlocking {
         while (operations.isNotEmpty()) handler.dispatch(operations.removeFirst())
         panel?.let(controller::presented)
+    }
+
+    @Test fun evidenceFailureCountsOneRequestWithNoAuthorization() {
+        review = "EXPIRED"
+        offer()
+        answer("第二个")
+        runEffects()
+        assertEquals("TRIP_REQUEST", samples.single().operation.name)
+        assertEquals(NavigationOutcome.REJECTED, samples.single().outcome)
+        assertTrue(launches.isEmpty())
     }
 
     @Test fun voiceTextAndTapRevalidateTheSameBAndDispatchOneVerifiedSdkPath() {
@@ -123,6 +136,51 @@ class NavigationDispatchTest {
         runEffects()
         assertTrue(launches.isEmpty())
         assertTrue(feedback.contains("高速"))
+    }
+
+    @Test fun matchingIdsCannotPromotePreparationToAnUnverifiedUriLaunch() {
+        sdk = false
+        offer()
+        answer("第二个")
+        val pending = operations.first()
+        assertTrue(pending.effect is TripEffect.Prepare)
+        val forged = pending.copy(effect = TripEffect.Start(pending.effect.operationId))
+        runBlocking { handler.dispatch(forged) }
+        assertTrue(launches.isEmpty())
+        assertNull(controller.contextFor(forged))
+        runEffects()
+        assertEquals("REVALIDATE", queries.single()["action"])
+        assertEquals(1, launches.size)
+    }
+
+    @Test fun reconnectDropsInFlightReviewAndAlreadyQueuedAuthorization() {
+        offer()
+        answer("第二个")
+        duringRead = controller::connectionLost
+        runEffects()
+        assertNull(controller.current)
+        assertTrue(launches.isEmpty())
+
+        duringRead = {}
+        offer()
+        answer("第二个")
+        runBlocking { handler.dispatch(operations.removeFirst()) }
+        val queued = operations.first()
+        assertTrue(queued.effect is TripEffect.Start)
+        controller.connectionLost()
+        assertNull(controller.contextFor(queued))
+        runEffects()
+        assertTrue(launches.isEmpty())
+        assertNull(controller.current)
+    }
+
+    @Test fun onlyLocalProofBoundToTheSelectedPathCanSatisfyAHardRequirement() {
+        paths = listOf("r1", "r2")
+        proven = mapOf("r2" to setOf(Routing.AVOID_HIGHWAYS))
+        offer(hard = true)
+        answer("第二个")
+        runEffects()
+        assertTrue(launches.single().endsWith("/r2"))
     }
 
     @Test fun previewAndRouteChoiceAreReadOnlyUntilAnExplicitCommand() {

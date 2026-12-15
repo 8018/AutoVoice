@@ -1,12 +1,13 @@
-package com.autovoice.server.contracts;
+package com.autovoice.server.navigationcap;
 
+import com.autovoice.server.contracts.ToolCallTrace;
 import com.autovoice.server.contracts.telemetry.TelemetryRecorder;
 import com.fasterxml.jackson.databind.JsonNode;
 import com.fasterxml.jackson.databind.ObjectMapper;
 import java.util.*;
 
 /** Bounded, request-owned diagnostic projection; never an archive of raw arguments or speech. */
-public final class NavigationTrace {
+public final class NavigationTrace implements ToolCallTrace {
     private static final ObjectMapper JSON = new ObjectMapper();
     public static final NavigationTrace NONE = new NavigationTrace(null, "", "");
     private static final Set<String> TERMS = Set.of("星巴克","瑞幸","肯德基","麦当劳","咖啡厅","咖啡店",
@@ -36,7 +37,10 @@ public final class NavigationTrace {
     public static NavigationTrace create(TelemetryRecorder recorder, String id, String input) {
         return id == null || id.isBlank() ? NONE : new NavigationTrace(recorder,id,input);
     }
-    public String callId() { return callId; }
+    static NavigationTrace from(ToolCallTrace trace) {
+        return trace instanceof NavigationTrace navigation ? navigation : NONE;
+    }
+    @Override public String callId() { return callId; }
 
     private synchronized Map<String,Object> value(String field, String raw) {
         if (raw == null || raw.isBlank()) return Map.of("present",false);

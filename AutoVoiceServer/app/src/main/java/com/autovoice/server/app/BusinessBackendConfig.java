@@ -1,5 +1,6 @@
 package com.autovoice.server.app;
 
+import com.autovoice.server.navigation.NavigationModelPolicy;
 import com.autovoice.server.agentloop.AgentExecutionRuntime;
 import com.autovoice.server.navigation.NavigationCandidateReplies;
 import com.autovoice.server.asrgateway.AliyunAsrProvider;
@@ -82,7 +83,7 @@ public class BusinessBackendConfig {
                     "unknown providers.llm: " + props.providers().llm() + " (deepseek)");
         }
         ToolProvider businessTools = BusinessToolAssembly.businessTools(registry);
-        return new DeepSeekLlmProvider(client, props.secrets().deepseekApiKey(),
+        return new DeepSeekLlmProvider(NavigationModelPolicy.INSTANCE, client, props.secrets().deepseekApiKey(),
                 DeepSeekLlmProvider.DEFAULT_ENDPOINT, recorder, businessTools,
                 DeepSeekLlmProvider.DEFAULT_TOOL_LOOP_BUDGET_MS,
                 null, null, agentRuntime);
@@ -121,7 +122,7 @@ public class BusinessBackendConfig {
         if (!enabled) return com.autovoice.server.contracts.BusinessDialogue.NONE;
         return new com.autovoice.server.businessdialogue.BusinessDialogueService(List.of(
                 new com.autovoice.server.navigation.NavigationBusinessPolicy((context, arguments) -> {
-                    var trace = com.autovoice.server.contracts.NavigationTrace.create(navigationRecorder,
+                    var trace = com.autovoice.server.navigationcap.NavigationTrace.create(navigationRecorder,
                             (String) context.attrs().get("requestId"), "");
                     return runtime.submitToolRead(() -> NavigationCandidateReplies.fromResolution(
                             registry.callToolWithTrace(NavigationCandidateReplies.RESOLVE_TOOL, arguments, trace)).orElseThrow());
@@ -154,11 +155,13 @@ public class BusinessBackendConfig {
     }
 
     @Bean
-    public NavigationTurnService navigationTurns(@Value("${autovoice.navigation.proposal-enabled:false}") boolean enabled,
+    public NavigationTurnService navigationTurns(org.springframework.core.env.Environment environment,
             McpSkillRegistry registry, AgentExecutionRuntime runtime, Clock clock,
             com.autovoice.server.navigation.NavigationAttributeSource attributes,
             com.autovoice.server.navigation.NavigationChargingSource charging, NavigationTurnService.Verifier verifier) {
-        return new NavigationTurnService(enabled,registry,runtime,clock,
+        return new NavigationTurnService(
+                () -> environment.getProperty("autovoice.navigation.proposal-enabled",Boolean.class,false),
+                registry,runtime,clock,
                 text -> attributes.supports(text) || charging.supports(text),verifier,
                 new NavigationEvidenceService(attributes, charging, clock));
     }

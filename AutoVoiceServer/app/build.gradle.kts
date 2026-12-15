@@ -16,6 +16,7 @@ dependencies {
     implementation(project(":gateway"))
     implementation(project(":nlu-gateway"))
     implementation(project(":navigation-domain"))
+    implementation(project(":navigation-compat"))
     implementation(project(":business-dialogue"))
     implementation(project(":telemetry"))
     implementation(project(":skill-mcp"))

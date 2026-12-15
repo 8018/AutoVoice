@@ -6,16 +6,17 @@ import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
 
-/** Admin aggregate. All terminal outcomes share the denominator and duration distribution. */
-public record NavigationStatistics(long from, long to, List<Operation> operations) {
+/** Each operation has its own denominator. Anonymous handshake counts cannot be filtered by device. */
+public record NavigationStatistics(long from, long to, List<Operation> operations, Map<String, Long> handshakes) {
+    static final String HANDSHAKE = "navigation_handshake";
     static final long MAX_WINDOW_MS = Duration.ofDays(7).toMillis();
     static final long MAX_DURATION_MS = Duration.ofHours(24).toMillis();
     static final List<String> OPERATIONS = List.of(
             "plan", "start", "stop", "search", "cancel_search", "map_visibility", "map_control",
-            "audio_mute", "audio_volume");
+            "audio_mute", "audio_volume", "trip_request", "trip_authorization", "sdk_submit", "uri_submit");
     static final List<String> OUTCOMES = List.of(
             "succeeded", "accepted", "unknown", "unsupported", "missing_location", "failed",
-            "timeout", "cancelled", "no_results", "rejected");
+            "timeout", "cancelled", "no_results", "rejected", "handed_off");
 
     public record Operation(String operation, long total, double successRate,
                             Map<String, Long> outcomes, long p50Ms, long p95Ms) {

@@ -117,6 +117,9 @@ final class StudioRelease {
                 .put("candidateHash",p.candidate().contentHash()).put("contentHash",actual.contentHash())
                 .put("buildSha",manifest.buildSha()).put("snapshotVersion",manifest.snapshotVersion())
                 .put("status",actual.status()).put("device","未采集");
+        metadata.put("model",actual.requestHashes()!=null && !actual.requestHashes().isEmpty() ? "已采集" : "未采集");
+        metadata.put("protocol",!StudioNavigationEvidence.requested(test) ? "未采集"
+                : grade.complete() ? "已核验" : "证据不足");
         metadata.put("onlyMissingPositive",grade.onlyMissingPositive());
         metadata.set("expected",test.assertions());
         metadata.set("requestHashes",JSON.valueToTree(actual.requestHashes()));

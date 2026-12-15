@@ -1,5 +1,6 @@
 package com.autovoice.server.evaluation;
 
+import com.autovoice.server.navigation.NavigationModelPolicy;
 import com.autovoice.server.contracts.*;
 import com.autovoice.server.contracts.EvaluationContract.*;
 import com.autovoice.server.app.BusinessToolAssembly;
@@ -67,7 +68,7 @@ class EvaluationParityTest {
             String model = call("resolve_navigation",Map.of("city","上海","destinations",
                     List.of("上海虹桥站","静安寺","外滩"),"routePreviewPreference","AVOID_HIGHWAYS")).toString();
             var http = new OkHttpClient.Builder().addInterceptor(chain -> EvaluationTrace.response(chain.request(),model)).build();
-            try (var llm = new DeepSeekLlmProvider(http,"test","https://model.invalid/",(k,v)->{},
+            try (var llm = new DeepSeekLlmProvider(NavigationModelPolicy.INSTANCE, http,"test","https://model.invalid/",(k,v)->{},
                     BusinessToolAssembly.businessTools(registry),5000,null,null)) {
                 var reply = service.complete(ctx,"先去上海虹桥站，再去静安寺，最后到外滩，别走高速。","turn",llm)
                         .get(7,TimeUnit.SECONDS);
@@ -199,7 +200,8 @@ class EvaluationParityTest {
         schema.forEach(t -> tools.add(new FunctionTool(t.path("name").asText(),"",t.path("parametersJson").asText(),READ)));
         tools.add(new FunctionTool("maps_weather","天气","{}", READ));
         for (int i=2; i<count; i++) tools.add(new FunctionTool("noop_"+i,"","{}",READ));
-        var source = new RuntimeManifest.Source(SOURCE, 1, "llm", List.of("navigation"), tools, true, rest);
+        var source = new RuntimeManifest.Source(SOURCE, 1, "llm", List.of("navigation"), tools, true,
+                rest ? List.of(NavigationCapability.ROUTE_PREVIEW) : List.of());
         var policy = NavigationSearchPolicy.DEFAULT;
         return RuntimeManifest.create("dev",BUILD,1,1,"ok",PROMPT,List.of(source),
                 List.of(new NavigationCapability(null,policy).descriptor()),
@@ -276,7 +278,7 @@ class EvaluationParityTest {
                     RequestMemory.FIELD,new RequestMemory("session","req",1,history))),
                     JSON.convertValue(ctx,new com.fasterxml.jackson.core.type.TypeReference<>(){}), CLOCK.millis());
             Reply business;
-            try (var llm = new DeepSeekLlmProvider(new OkHttpClient(),"test",server.url("/model").toString(),
+            try (var llm = new DeepSeekLlmProvider(NavigationModelPolicy.INSTANCE, new OkHttpClient(),"test",server.url("/model").toString(),
                     (k,v)->{},provider,5000,null,null)) {
                 business = llm.chat(input,context).get(6,TimeUnit.SECONDS);
             }

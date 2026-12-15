@@ -8,7 +8,6 @@ import com.autovoice.server.contracts.ToolFailure;
 
 import com.autovoice.server.contracts.FunctionTool;
 import com.autovoice.server.contracts.NavigationCity;
-import com.autovoice.server.contracts.NavigationTrace;
 import com.autovoice.server.contracts.NavigationRoutePreview.Preference;
 import com.autovoice.server.navigationcap.NavigationPlaceConstraintService.Constraints;
 import com.fasterxml.jackson.databind.JsonNode;

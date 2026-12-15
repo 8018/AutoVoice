@@ -87,14 +87,27 @@ function Stats({label,results}:{label:string;results:Result[]}){
 }
 
 function Trace({label,result}:{label:string;result:Result}) {
-  return <article><h3>{label} · {result.status}</h3>
+  const run=result.events.find(e=>e.kind==='发布评测')
+  const evidence=run?.data as {model?:string;protocol?:string}|undefined
+  const gateway=result.events.some(e=>e.kind==='网关文本 · utteranceId')
+  const observed=gateway && result.events.some(e=>e.kind==='候选返回'||e.kind==='最终回复')
+  const protocol=observed?'已收到下行':evidence?.protocol==='已核验'?'已核验':
+    evidence?.protocol==='证据不足'?'证据不足':'未采集'
+  return <article><h3>{label} · {run?'服务端评测 · ':''}{result.status}</h3>
+    {(run || gateway) && <section aria-label="证据范围">
+      <div className="st-stats">
+        <span>模型 · {evidence?.model==='已采集'?'已采集':'未采集'}</span>
+        <span>协议 · {protocol}</span><span>设备 · 未采集</span>
+      </div>
+      <small>缺少设备回执，无法确认地图启动。</small>
+    </section>}
     <div className="st-stats"><b>总耗时 {result.totalMs} ms</b><span>服务端评测 {result.elapsedMs} ms</span></div>
     {result.timings?.map((t,i)=><div className="st-phase" key={i}>
       <span>{t.round>0?'第 '+t.round+' 轮 · ':''}{phases[t.phase]||t.phase} {t.tool} {!['ok','通过'].includes(t.outcome)&&t.outcome}</span>
       <meter min={0} max={Math.max(1,result.elapsedMs,t.durationMs)} value={t.durationMs} aria-label={phases[t.phase]||t.phase}/>
       <span>{t.durationMs} ms</span>
     </div>)}
-    <p>{result.reply || '未返回文本'}</p>
+    <p>{(run||gateway) && result.reply && <b>回复原文 · </b>}{result.reply || '未返回文本'}</p>
     {result.reasons.map((reason,i)=><p key={i} className="err">{reason}</p>)}
     {result.events.map((event,i)=><details key={i}>
       <summary>{event.round ? '第 '+event.round+' 轮':'来源'} {event.kind}</summary>

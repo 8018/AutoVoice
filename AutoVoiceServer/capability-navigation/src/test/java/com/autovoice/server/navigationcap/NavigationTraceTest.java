@@ -1,4 +1,4 @@
-package com.autovoice.server.contracts;
+package com.autovoice.server.navigationcap;
 
 import com.autovoice.server.contracts.telemetry.TelemetryEvent;
 import java.util.*;

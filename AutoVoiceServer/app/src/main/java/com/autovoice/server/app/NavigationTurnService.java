@@ -37,7 +37,7 @@ public final class NavigationTurnService implements NavigationTurns {
     private final McpSkillRegistry registry;
     private final AgentExecutionRuntime runtime;
     private final Clock clock;
-    private final boolean enabled;
+    private final java.util.function.BooleanSupplier enabled;
     private final Predicate<String> needsVerification;
     private final Verifier verifier;
     private final NavigationEvidenceService evidenceService;
@@ -63,6 +63,12 @@ public final class NavigationTurnService implements NavigationTurns {
     NavigationTurnService(boolean enabled, McpSkillRegistry registry, AgentExecutionRuntime runtime,
                           Clock clock, Predicate<String> needsVerification, Verifier verifier,
                           NavigationEvidenceService evidenceService) {
+        this(() -> enabled,registry,runtime,clock,needsVerification,verifier,evidenceService);
+    }
+
+    NavigationTurnService(java.util.function.BooleanSupplier enabled, McpSkillRegistry registry,
+                          AgentExecutionRuntime runtime, Clock clock, Predicate<String> needsVerification,
+                          Verifier verifier, NavigationEvidenceService evidenceService) {
         this.evidenceService = evidenceService;
         this.enabled = enabled;
         this.registry = registry;
@@ -73,7 +79,7 @@ public final class NavigationTurnService implements NavigationTurns {
     }
 
     @Override public boolean available() {
-        return enabled && registry.currentSnapshot().capability(NavigationCapability.Bound.class)
+        return enabled.getAsBoolean() && registry.currentSnapshot().capability(NavigationCapability.Bound.class)
                 .flatMap(NavigationCapability.Bound::tool).isPresent();
     }
 
@@ -165,7 +171,7 @@ public final class NavigationTurnService implements NavigationTurns {
             return NavigationRequestContext.bind(name,raw,context,text);
         }
 
-        @Override public String execute(ToolCapability.Binding binding, long version, String arguments, NavigationTrace trace) {
+        @Override public String execute(ToolCapability.Binding binding, long version, String arguments, ToolCallTrace trace) {
             if (!(binding instanceof NavigationCapability.Bound bound)) return binding.execute(arguments,trace);
             if (!attempted.compareAndSet(false,true)) {
                 ambiguous = true;
@@ -286,7 +292,7 @@ public final class NavigationTurnService implements NavigationTurns {
         var partial = args.deepCopy();
         partial.putArray("destinations").add(replacement);
         if (args.has("constraints")) partial.putArray("constraints").add(args.path("constraints").get(index));
-        var searched = bound.query(replacement,partial.toString(),NavigationTrace.NONE).stops().getFirst();
+        var searched = bound.query(replacement,partial.toString(),ToolCallTrace.NONE).stops().getFirst();
         var revised = new NavigationQueries(q -> searched.result()).refine(original,stop.id(),replacement);
         args.withArray("destinations").set(index,JSON.getNodeFactory().textNode(replacement));
         var read = new TrustedResolution(revised,args.toString(),previous.version(),

@@ -82,7 +82,7 @@ class SkillRuntimeControllerTest {
             RuntimeManifest first=controller.get(request).getBody();
             assertTrue(first.validHashes("private-prompt"));
             assertEquals("active",first.bindings().getFirst().status());
-            assertTrue(first.sources().getFirst().amapRest());
+            assertEquals(java.util.List.of("navigation.route-preview"),first.sources().getFirst().features());
             String raw=new ObjectMapper().writeValueAsString(first);
             assertTrue(new ObjectMapper().readTree(raw).at("/bindings/0/internalTools").toString().contains("maps_geo"));
             for (String secret : List.of("test-secret","private-value","private-prompt","mcp.amap.com"))

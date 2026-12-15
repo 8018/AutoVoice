@@ -1,5 +1,6 @@
 package com.autovoice.server.app;
 
+import com.autovoice.server.navigation.NavigationModelPolicy;
 import com.autovoice.server.agentloop.AgentExecutionRuntime;
 import com.autovoice.server.contracts.AsrProvider;
 import com.autovoice.server.contracts.BusinessDialogue;
@@ -38,7 +39,7 @@ public class OmniBackendConfig {
                                                             BusinessDialogue businessDialogue) {
         ToolProvider chatTools = registry.requestTools("chat", List.of(QwenOmniSpeechProvider.exitChatTool()),
                 QwenOmniSpeechProvider.DEFAULT_CHAT_SYSTEM_PROMPT);
-        OnlineSpeechProvider qwen = new QwenOmniSpeechProvider(client,
+        OnlineSpeechProvider qwen = new QwenOmniSpeechProvider(NavigationModelPolicy.INSTANCE, client,
                 props.secrets().dashscopeApiKey(), QwenOmniSpeechProvider.DEFAULT_ENDPOINT,
                 QwenOmniSpeechProvider.DEFAULT_MODEL, QwenOmniSpeechProvider.DEFAULT_VOICE,
                 chatTools,

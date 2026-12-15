@@ -1,5 +1,6 @@
 package com.autovoice.server.llm;
 
+import com.autovoice.server.navigation.NavigationModelPolicy;
 import com.autovoice.server.contracts.Reply;
 import com.autovoice.server.contracts.SessionContext;
 import com.autovoice.server.contracts.telemetry.TelemetryEvent;
@@ -50,7 +51,7 @@ class DeepSeekLlmProviderTest {
             recordKeys.add(utt);
             events.add(e);
         };
-        provider = new DeepSeekLlmProvider(new OkHttpClient(), API_KEY,
+        provider = new DeepSeekLlmProvider(NavigationModelPolicy.INSTANCE, new OkHttpClient(), API_KEY,
                 server.url("/chat/completions").toString(), recorder);
     }
 
@@ -355,7 +356,7 @@ class DeepSeekLlmProviderTest {
                 .setHeader("Content-Type", "application/json")
                 .setBody(fixture("deepseek-llm-reply.json")));
         String custom = "你是高冷助手。";
-        DeepSeekLlmProvider p = new DeepSeekLlmProvider(new OkHttpClient(), API_KEY,
+        DeepSeekLlmProvider p = new DeepSeekLlmProvider(NavigationModelPolicy.INSTANCE, new OkHttpClient(), API_KEY,
                 server.url("/chat/completions").toString(), (utt, e) -> {}, null, 0, null, () -> custom);
         p.chat(USER_TEXT, ctx("s1")).get(5, TimeUnit.SECONDS);
         String prompt = capturedSystemContent();
@@ -370,7 +371,7 @@ class DeepSeekLlmProviderTest {
                 .setResponseCode(200)
                 .setHeader("Content-Type", "application/json")
                 .setBody(fixture("deepseek-llm-reply.json")));
-        DeepSeekLlmProvider p = new DeepSeekLlmProvider(new OkHttpClient(), API_KEY,
+        DeepSeekLlmProvider p = new DeepSeekLlmProvider(NavigationModelPolicy.INSTANCE, new OkHttpClient(), API_KEY,
                 server.url("/chat/completions").toString(), (utt, e) -> {}, null, 0, null, () -> "  ");
         p.chat(USER_TEXT, ctx("s1")).get(5, TimeUnit.SECONDS);
         assertTrue(capturedSystemContent().startsWith(DeepSeekLlmProvider.DEFAULT_SYSTEM_PROMPT
@@ -383,7 +384,7 @@ class DeepSeekLlmProviderTest {
                 .setResponseCode(200)
                 .setHeader("Content-Type", "application/json")
                 .setBody(fixture("deepseek-llm-reply.json")));
-        DeepSeekLlmProvider p = new DeepSeekLlmProvider(new OkHttpClient(), API_KEY,
+        DeepSeekLlmProvider p = new DeepSeekLlmProvider(NavigationModelPolicy.INSTANCE, new OkHttpClient(), API_KEY,
                 server.url("/chat/completions").toString(), (utt, e) -> {}, null, 0, null, null);
         p.chat(USER_TEXT, ctx("s1")).get(5, TimeUnit.SECONDS);
         assertTrue(capturedSystemContent().startsWith(DeepSeekLlmProvider.DEFAULT_SYSTEM_PROMPT

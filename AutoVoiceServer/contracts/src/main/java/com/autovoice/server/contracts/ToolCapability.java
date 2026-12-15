@@ -19,7 +19,7 @@ public interface ToolCapability {
             return context != null && context.attrs().get(ATTR) instanceof Invocation i ? i : null;
         }
         String arguments(String name, String raw);
-        String execute(Binding binding, long sourceVersion, String arguments, NavigationTrace trace);
+        String execute(Binding binding, long sourceVersion, String arguments, ToolCallTrace trace);
         java.util.Optional<Reply> terminal();
     }
 
@@ -27,10 +27,12 @@ public interface ToolCapability {
         /** A service may remain available when its model tool cannot be assembled. */
         java.util.Optional<FunctionTool> tool();
         Set<String> internalTools();
+        /** Stable identifiers for optional services provided by this source, never secrets or endpoints. */
+        default Set<String> features() { return Set.of(); }
         /** Keep this binding in the top-level request even when discovery uses a selector. */
         default boolean alwaysDirect() { return false; }
         /** Trusted application policy, including when a declared binding is unavailable. */
         default Set<String> suppressedBuiltins() { return Set.of(); }
-        String execute(String arguments, NavigationTrace trace);
+        String execute(String arguments, ToolCallTrace trace);
     }
 }

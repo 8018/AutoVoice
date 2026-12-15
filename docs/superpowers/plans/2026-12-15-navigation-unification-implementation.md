@@ -8,7 +8,7 @@
 
 **技术栈**　JDK 21、Gradle、Kotlin/JVM、Java、JUnit、JSON Schema、Node 22、GitHub Actions。
 
-**依据**　先读[架构设计](../specs/2026-12-15-navigation-unification-design.md)，同时使用[独立验收手册](../../qa/navigation-unification-acceptance.md)。[PR #209](https://github.com/8018/AutoVoice/pull/209) 已合入 `dev@8e90a4dc`，与集成基线 `f61f5728` 的文件树相同，包含 `e2b6a888` 与 `f9f3caaa`。以下复选框均为待实施工作。合并原有代码不代表新行为已经实现。
+**依据**　先读[架构设计](../specs/2026-12-15-navigation-unification-design.md)，同时使用[独立验收手册](../../qa/navigation-unification-acceptance.md)。[PR #209](https://github.com/8018/AutoVoice/pull/209) 已合入 `dev@8e90a4dc`，与集成基线 `f61f5728` 的文件树相同，包含 `e2b6a888` 与 `f9f3caaa`。各阶段按下方的实测范围分别签收。
 
 ## DEV 集成进度 · 2026-12-16
 
@@ -18,10 +18,11 @@
 - [x] T07 接入采纳后的语音、文字和按钮。用 `NavigationInputParityTest` 验证旧按钮与新草稿并发、在途停止和补站保持。缺站时只有设备采纳后才能发起单站 REFINE。
 - [x] T08–T09 落地地址版本、坐标授权、计划绑定和启动核对。用 `TripPreparationTest`、`NavigationDispatchTest`、`NavigationRuntimeTest`、`NavigationMapPortContractTest` 验证。无法证明避开高速时禁止启动。
 - [x] T10 接入 `EvidenceVerifier` 和设备提交前复核。用 `EvidenceVerifierTest`、`NavigationEvidenceAssemblyTest` 和 `TripEvidenceTest` 验证。缺少可信属性或补能来源时只给建议。
-- [x] T11 已串联两个服务端后端的合成下行和 Android 回放。运行 `node shared/verify-navigation-replay.mjs <目录> --smoke gateway-inputs` 仅检查 19/82 个变体。目录必须新建，且只交给一个 Android 测试任务写入。全量命令省略 `--smoke gateway-inputs`，缺少证据必须失败。
-- [x] T12 已接入 `verifyServerModuleBoundaries` 和 `verifyNavigationLaunchBoundary`。DEV 测试包用 `-PnavigationProposalTest=true`，服务端通过 `autovoice.navigation.proposal-enabled` 选择是否允许协商，默认关闭。禁用后新连接退回只读。切换时不强制清空已启动的本机地图。
-- [ ] T11–T12 补齐其他 63 个变体、Studio 分层结果、完整试点观测和回滚记录。静默真机测试 `NavigationInputDeviceTest` 限定 DEV，模拟转写、输入文字或点击后核对启动记录器，并通过真实 WebSocket 请求候选。覆盖范围不含麦克风、扬声器和实际驾车导航。
-- [ ] T13 保留旧端兼容层，等待使用量、版本支持与回退条件全部满足后单独验收。
+- [x] T11 以 [PR #211](https://github.com/8018/AutoVoice/pull/211) 为基线，把网关和 JVM 记录器从 19 个变体扩展到冻结的全部 82 个。CI 校验同一提交的原始合成下行、运行清单、冻结索引与执行效果，并归档脱敏证据。G05-M 使用真实单站细化，A05 使用真实复核。其他成功分支使用可控适配器。Studio 分开呈现服务端和设备证据，服务端评测不能证明地图启动。
+- [x] T12 的开关、匿名协商统计、分母和离线回滚已实现。验证入口包括 `NavigationRolloutTest`、`VoiceGatewayHandlerTest`、`NavigationStatisticsTest`、`NavigationWireReplayTest` 及两端模块边界检查。
+- [ ] T12 的实机试点和真实回退回执暂停。不能把 JVM 记录器的结果填到真实地图栏。默认助手手机禁止执行会中止目标进程的 instrumentation。详见[设备联测说明](../../qa/skill-platform-v2/android-probe.md)。
+- [x] T13 领域、兼容适配和通用模型解耦。运行时清单 v2 采用能力特性集合，保留 v1 旧摘要核对。用 `verifyServerModuleBoundaries` 阻断供应商、模型及领域传递依赖回流。
+- [ ] T13 物理删除仍受支持的旧端路径须等完整周期没有旧协商、支持矩阵退出和回退演练。正式客户端默认仍未请求新协议，不能注销旧路径。见[退役检查](../../qa/navigation-unification-acceptance.md#5-旧客户端退役检查)。
 
 ## Global Constraints
 
@@ -181,10 +182,10 @@
 
 **接口**　服务端测试将真实编码器生成的合成数据帧写入 `NAV_REPLAY_DIR/<backend>/<caseId>/<variant>/`。目录含 `frames.jsonl`、`expected.json` 及 `manifest.json`，后者记录提交、契约版本、后端、用例索引和文件 SHA-256。Kotlin 测试只读帧，经生产解码与任务路径生成 `effects.jsonl`。预期取自验收手册冻结的用例，不从实测结果生成。
 
-- [ ] 把 G01–G10、X01–X02 和验收手册的边界组参数化。用“额外调用一次天气”“候选被升级为 navigate”“缺一帧”“旧 SHA 配新报告”四个变异证明门禁能拦截。
-- [ ] 执行手册第 3 节命令。现有模型回放即使通过，缺最终下行或端侧效果仍须报证据不足。
-- [ ] 两个服务端后端分别产出夹具，Android CI 下载并校验清单，用 SDK 和 URI 两种记录器跑同一帧。客户端原有 CI 检查保留。Studio 展示单独的模型、协议与设备验证范围，缺少下游证据不能显示为已启动或整链通过。
-- [ ] 重跑门禁与 Studio 测试。用例必须有对应结果，重复、缺失、跳过、摘要不符均失败。不能协商的后端必须跑明确的降级用例。提交 `test(navigation): replay final gateway frames through Android`。
+- [x] 把 G01–G10、X01–X02 和验收手册的边界组参数化。用“额外调用一次天气”“候选被升级为 navigate”“缺一帧”“旧 SHA 配新报告”四个变异证明门禁能拦截。
+- [x] 执行手册第 3 节命令。现有模型回放即使通过，缺最终下行或端侧效果仍须报证据不足。
+- [x] 两个服务端后端分别产出夹具，Android CI 下载并校验清单，用 SDK 和 URI 两种记录器跑同一帧。客户端原有 CI 检查保留。Studio 展示单独的模型、协议与设备验证范围，缺少下游证据不能显示为已启动或整链通过。
+- [x] 重跑门禁与 Studio 测试。用例必须有对应结果，重复、缺失、跳过、摘要不符均失败。不能协商的后端必须跑明确的降级用例。提交 `test(navigation): replay final gateway frames through Android`。
 
 ### T12 · 架构门禁、试点和回滚
 
@@ -192,8 +193,8 @@
 
 **接口**　新增服务端配置 `autovoice.navigation.proposal-enabled`，默认 false。开关仅参与下次握手，协商结果绑定连接。记录匿名用例、版本、效果与回执类别。成功率分母分别是请求、有效授权、实际启动提交，不能混用。
 
-- [ ] 增加开关中途变化、回滚时有未提交草稿和已启动地图的场景。人为增加领域对 SDK 的引用、在 UI 直接启动、在 skill-mcp 引入导航域，分别验证门禁能失败。
-- [ ] 执行 `A> verifyBusinessBoundary verifyCommunicationBoundary :business:test` 及 `S> verifyServerModuleBoundaries :telemetry:test :app:test --tests "*NavigationRolloutTest"`，记录依赖泄漏或回滚断言失败。
+- [x] 增加开关中途变化、回滚时有未提交草稿和已启动地图的场景。人为增加领域对 SDK 的引用、在 UI 直接启动、在 skill-mcp 引入导航域，分别验证门禁能失败。
+- [x] 执行 `A> verifyBusinessBoundary verifyCommunicationBoundary :business:test` 及 `S> verifyServerModuleBoundaries :telemetry:test :app:test --tests "*NavigationRolloutTest"`，记录依赖泄漏或回滚断言失败。
 - [ ] 加入传递依赖图和物理启动调用点检查。先发布带兼容保护的服务端，再接测试设备。按验收手册核对脚本、真机、停用与重连。真实灰度仅在发布任务中操作。
 - [ ] 重跑并保存脱敏证据。一次未授权启动、错站、强约束丢失或重复调用均立即停止扩量。回滚必须能保留原在途状态。提交 `feat(navigation): gate proposal rollout and rollback`。
 
@@ -203,8 +204,8 @@
 
 **接口**　新模式旧状态写入从 T06 起为 0。最后一个受支持旧端退出、连续一个完整发布周期旧导航协商为 0 且回滚演练成功，才删除旧适配器。非导航 `BusinessTaskStore` 和地图物理会话继续存在。
 
-- [ ] 测试可替换第二个来源、按键和地图实现，禁止修改 T03 的转移规则。断言 K 只依赖 Kotlin 标准库，D 主代码只依赖 JDK，模型和工具注册表不依赖 D。
-- [ ] 在旧实现上运行两端边界任务，记录 D 到 agent-loop、contracts、Jackson 等剩余依赖，逐一找出消费者。
+- [x] 测试可替换第二个来源、按键和地图实现，禁止修改 T03 的转移规则。断言 K 只依赖 Kotlin 标准库，D 主代码只依赖 JDK，模型和工具注册表不依赖 D。
+- [x] 在旧实现上运行两端边界任务，记录 D 到 agent-loop、contracts、Jackson 等剩余依赖，逐一找出消费者。
 - [ ] 迁出旧 Reply/JSON 映射，清理远端单点消费、端侧第二份草稿、按名称直达和模型厂商对导航类的导入。通用调用追踪和能力描述替换导航专用字段，清单单独升级版本并验证哈希可比性。保留有价值的历史测试输入，转到新端口。
 - [ ] 在无旧适配器的构建跑完整验收。门禁红灯注入可重复，所有受支持组合通过。旧版本仍有使用量时保留兼容层并注明数据，不能把本项记为完成。提交 `refactor(navigation): retire legacy ownership and domain leaks`。
 

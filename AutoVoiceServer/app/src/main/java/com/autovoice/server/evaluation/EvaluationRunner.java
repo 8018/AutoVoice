@@ -1,5 +1,6 @@
 package com.autovoice.server.evaluation;
 
+import com.autovoice.server.navigation.NavigationModelPolicy;
 import com.autovoice.server.app.BusinessToolAssembly;
 import com.autovoice.server.agentloop.AgentExecutionRuntime;
 import com.autovoice.server.app.NavigationTurnService;
@@ -63,7 +64,7 @@ final class EvaluationRunner {
                 // Even a preconfigured client cannot bypass the offline interceptor.
                 http.interceptors().addFirst(trace::model);
                 try (var runtime = new AgentExecutionRuntime();
-                     var model = new DeepSeekLlmProvider(http.build(),replay?"isolated":key,
+                     var model = new DeepSeekLlmProvider(NavigationModelPolicy.INSTANCE, http.build(),replay?"isolated":key,
                         replay?"https://model.invalid/":endpoint,(id,event)->{},
                         trace.trace(BusinessToolAssembly.businessTools(registry)),
                         DeepSeekLlmProvider.DEFAULT_TOOL_LOOP_BUDGET_MS,null,null,runtime)) {
@@ -132,14 +133,16 @@ final class EvaluationRunner {
                 .equals(manifest.capabilities()) || state.sources().size()!=manifest.sources().size()) return false;
         var bindings = new ArrayList<RuntimeManifest.Binding>();
         for (var source : manifest.sources()) {
+            var features = new java.util.TreeSet<String>();
             for (var capability : state.capabilities()) {
                 if (!capability.accepts(source.id(),source.scope(),source.declarations())) continue;
                 var bound = state.bound().get(capability.name());
                 if (bound == null || bound.tool().isEmpty()) return false;
-                if (bound instanceof NavigationCapability.Bound nav && nav.available()!=source.amapRest()) return false;
+                features.addAll(bound.features());
                 bindings.add(new RuntimeManifest.Binding(source.id(),source.scope(),capability.name(),capability.toolName(),
                         "active",List.of(),List.copyOf(bound.internalTools())));
             }
+            if (!source.features().equals(List.copyOf(features))) return false;
         }
         return bindings.equals(manifest.bindings());
     }
@@ -153,7 +156,7 @@ final class EvaluationRunner {
         var platform = new SkillPlatformClient(client,"","") {
             public List<SkillConfig> fetchEnabled() {
                 return catalog.values().stream().map(s->new SkillConfig(s.id(),s.id(),"",s.scope(),
-                        s.amapRest()?"amap-rest":"","","","",true,s.revision(),s.declarations())).toList();
+                        s.features().contains(NavigationCapability.ROUTE_PREVIEW)?"amap-rest":"","","","",true,s.revision(),s.declarations())).toList();
             }
             public String fetchSystemPrompt() { return run.prompt(); }
             public String fetchChatSystemPrompt() { return ""; }

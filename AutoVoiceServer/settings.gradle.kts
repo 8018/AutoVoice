@@ -5,7 +5,7 @@ include(":contracts", ":arbitration", ":session", ":llm", ":asr-gateway", ":tts-
 include(":skill-mcp", ":capability-navigation")
 include(":skill-manager")
 include(":agent-loop")
-include(":navigation-domain")
+include(":navigation-domain", ":navigation-compat")
 include(":business-dialogue")
 include(":speech-classic")
 include(":speech-qwen-omni")

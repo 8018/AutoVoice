@@ -30,8 +30,12 @@ final class EvaluationTrace {
 
     void downlink(String encoded) throws IOException {
         finalFrame = JSON.readTree(encoded);
-        if (finalFrame.path("payload").has("navigationProposal"))
+        if (finalFrame.path("payload").has("navigationProposal")) {
+            // Validate the raw contract before masking query references and coordinates for Studio.
+            com.autovoice.protocol.navigation.NavigationWire.parse(finalFrame.path("type").asText(),
+                    JSON.convertValue(finalFrame.path("payload"),Map.class));
             timings.put("candidateMs",millis(started));
+        }
     }
 
     EvaluationTrace(Run run) { this.run = run; }
@@ -68,8 +72,8 @@ final class EvaluationTrace {
                     event("context","","",Map.of("hash",RuntimeManifest.sha256(List.of(run.context(),run.history(),
                             run.clock()).toString()),"permissions",permissions,"version",run.manifest().snapshotVersion()));
                     ToolExecutor monitored = new ToolExecutor() {
-                        public String execute(String name,String args) { return executeCall("",name,args,NavigationTrace.NONE); }
-                        public String executeCall(String id,String name,String args,NavigationTrace trace) {
+                        public String execute(String name,String args) { return executeCall("",name,args,ToolCallTrace.NONE); }
+                        public String executeCall(String id,String name,String args,ToolCallTrace trace) {
                             long start = System.nanoTime();
                             String result = "";
                             String status = "error";

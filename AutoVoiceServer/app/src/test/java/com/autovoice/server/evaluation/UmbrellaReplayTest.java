@@ -44,7 +44,7 @@ class UmbrellaReplayTest {
                 {"type":"object","properties":{"timezone":{"type":"string"},"offsetDays":{"type":"integer"}}}
                 """,READ);
         var sources = List.of(
-                new RuntimeManifest.Source("amap-maps",1,"llm",null,maps,true,true),
+                new RuntimeManifest.Source("amap-maps",1,"llm",null,maps,true,List.of(NavigationCapability.ROUTE_PREVIEW)),
                 new RuntimeManifest.Source("builtin-datetime",2,"llm",null,List.of(time),true),
                 new RuntimeManifest.Source("builtin-web-search",3,"llm",null,List.of(news),true));
         var policy = NavigationSearchPolicy.DEFAULT;
