@@ -21,10 +21,20 @@ public class StudioController {
     private final McpDiscoveryClient discovery;
     private final ConfigService config;
     private final StudioRunner runner;
+    private final EvaluationSuiteStore suites;
+    private final StudioRelease releases;
     private final Semaphore slots = new Semaphore(2);
 
+    StudioController(StudioStore studio, SqliteSkillStore store, McpDiscoveryClient discovery, ConfigService config, String key) {
+        this(studio,store,discovery,config,key,null,null);
+    }
+
+    @org.springframework.beans.factory.annotation.Autowired
     public StudioController(StudioStore studio, SqliteSkillStore store, McpDiscoveryClient discovery,
-                            ConfigService config, @Value("${SKILL_EVAL_DEEPSEEK_API_KEY:}") String key) {
+                            ConfigService config, @Value("${SKILL_EVAL_DEEPSEEK_API_KEY:}") String key,
+                            RuntimeManifestClient runtime, StudioEvaluationClient evaluations) {
+        this.suites=new EvaluationSuiteStore(store);
+        this.releases=new StudioRelease(store,config,suites,runtime,evaluations);
         this.studio=studio;
         this.store=store;
         this.discovery=discovery;
@@ -36,7 +46,9 @@ public class StudioController {
 
     private final GatewayProbe gateway=new GatewayProbe("ws://127.0.0.1:8090/ws");
 
-    record Report(long seq,long created,String snapshot,String candidate,String owner,int index,String mode,String input,String status,long elapsedMs) {}
+    record Report(long seq,long created,String snapshot,String candidate,String owner,int index,String mode,
+                  String input,String status,long elapsedMs,String suiteHash,String caseId,String executionMode,
+                  int trial,long rollback) {}
     void record(Request r,String input,StudioRunner.Result result) throws SQLException,IOException {
         try(var c=store.connect();var q=c.prepareStatement("INSERT INTO studio_runs VALUES(NULL,?,?,?,?,?,?,?,?,?,?)")){
             q.setLong(1,System.currentTimeMillis());
@@ -49,11 +61,17 @@ public class StudioController {
     @GetMapping("/reports")
     public List<Report> reports(@RequestParam(defaultValue="9223372036854775807") long before) throws SQLException {
         var reports=new ArrayList<Report>();
-        try(var c=store.connect();var q=c.prepareStatement("SELECT seq,created,snapshot,candidate,owner,idx,mode,input,status,elapsed FROM studio_runs WHERE seq<? ORDER BY seq DESC LIMIT 100")){
+        try(var c=store.connect();var q=c.prepareStatement("""
+                SELECT seq,created,snapshot,candidate,owner,idx,mode,input,status,elapsed,
+                       suite_hash,case_id,execution_mode,trial,rollback_id
+                FROM studio_runs LEFT JOIN studio_evaluations ON run_seq=seq
+                WHERE seq<? ORDER BY seq DESC LIMIT 100
+                """)){
             q.setLong(1,before);
             try(var r=q.executeQuery()){
                 while(r.next()) reports.add(new Report(r.getLong(1),r.getLong(2),r.getString(3),r.getString(4),
-                        r.getString(5),r.getInt(6),r.getString(7),r.getString(8),r.getString(9),r.getLong(10)));
+                        r.getString(5),r.getInt(6),r.getString(7),r.getString(8),r.getString(9),r.getLong(10),
+                        r.getString(11),r.getString(12),r.getString(13),r.getInt(14),r.getLong(15)));
             }
         }
         return reports;
@@ -67,79 +85,47 @@ public class StudioController {
         throw invalid();
     }
 
-    record Review(long seq,long created,String snapshot,String label,long applied,List<Draft> rules){}
-    record Change(String snapshot,String candidate,long rollback,long approve){}
+    record Review(long seq,long created,String snapshot,String label,long applied,List<Draft> rules,
+                  String suiteHash,String baselineHash,String candidateHash,String status,
+                  List<RuntimeManifestClient.Receipt> instances,List<Long> reportIds) {}
+    record Change(String snapshot,String candidate,long rollback,long approve,String suiteHash) {
+        Change(String snapshot,String candidate,long rollback,long approve) { this(snapshot,candidate,rollback,approve,null); }
+    }
+
+    @PostMapping("/suites")
+    public EvaluationSuiteStore.Suite freeze(@RequestBody com.fasterxml.jackson.databind.JsonNode suite)
+            throws SQLException,IOException {
+        return suites.save(suite);
+    }
+
+    @GetMapping("/suites/{hash}")
+    public EvaluationSuiteStore.Suite suite(@PathVariable String hash) throws SQLException,IOException {
+        return new EvaluationSuiteStore.Suite(hash,suites.read(hash).stream().map(EvaluationSuiteStore.Case::caseId).toList());
+    }
+
+    @ExceptionHandler(EvaluationSuiteStore.InvalidRow.class)
+    @ResponseStatus(HttpStatus.BAD_REQUEST)
+    Map<String,Object> invalidRow(EvaluationSuiteStore.InvalidRow error) {
+        return Map.of("row",error.row,"message",error.getMessage());
+    }
+
     @GetMapping("/reviews")
-    public List<Review> reviews() throws SQLException,IOException {
-        var list=new ArrayList<Review>();
-        try(var c=store.connect();var q=c.createStatement();var r=q.executeQuery("SELECT * FROM studio_reviews ORDER BY seq DESC LIMIT 100")){
-            while(r.next()) list.add(new Review(r.getLong("seq"),r.getLong("created"),r.getString("snapshot"),
-                    r.getString("label"),r.getLong("applied"),List.of(JSON.readValue(r.getString("rules"),Draft[].class))));
-        }
-        return list;
-    }
-    List<Draft> published() throws IOException {
-        return List.of(JSON.readValue(store.getSetting("studio_active").orElse("[]"),Draft[].class));
-    }
-    private static List<Draft> replace(List<Draft> rules,Draft draft){
-        var next=new ArrayList<>(rules);
-        next.removeIf(d->d.id().equals(draft.id()));
-        next.add(draft);
-        return next;
-    }
+    public List<Review> reviews() throws SQLException,IOException { return releases.reviews(); }
+
     @PostMapping("/reviews")
     public synchronized Workspace review(@RequestBody Change change) throws SQLException,IOException {
-        try(var c=store.connect(); var st=c.createStatement()){
+        try(var c=store.connect();var st=c.createStatement()) {
             c.setAutoCommit(false);
             st.executeUpdate("UPDATE studio_reviews SET applied=applied WHERE 0");
             var w=state();
-            if(!w.snapshot().equals(change.snapshot()))throw new ResponseStatusException(HttpStatus.CONFLICT);
-            List<Draft> rules;
-            String label;
-            if(change.approve()>0){
-                var review=reviews().stream().filter(v->v.seq()==change.approve() && v.applied()==0
-                        && v.snapshot().equals(w.snapshot())).findFirst().orElseThrow(StudioStore::invalid);
-                rules=review.rules();label=review.label();
-            }else if(change.rollback()!=0){
-                rules=change.rollback()==-1?List.of():reviews().stream().filter(v->v.seq()==change.rollback() && v.applied()>0)
-                        .findFirst().orElseThrow(StudioStore::invalid).rules();
-                label=change.rollback()==-1?"撤回全部平台规则":"回滚至 #"+change.rollback();
-            }else{
-                Draft target=w.state().drafts().stream().filter(d->d.id().equals(change.candidate())).findFirst().orElseThrow(StudioStore::invalid);
-                if(target.examples().isEmpty())throw invalid();
-                try(var q=c.prepareStatement("SELECT status FROM studio_runs WHERE snapshot=? AND owner=? AND idx=? AND mode='single' ORDER BY seq DESC LIMIT 1")){
-                    q.setString(1,w.snapshot());q.setString(2,target.id());
-                    for(int i=0;i<target.examples().size();i++){
-                        q.setInt(3,i);
-                        try(var r=q.executeQuery()){if(!r.next()||!"通过".equals(r.getString(1)))throw new ResponseStatusException(HttpStatus.PRECONDITION_FAILED);}
-                    }
-                }
-                rules=replace(published(),new Draft(target.id(),target.revision(),target.name(),target.instructions(),target.bindings(),List.of()));
-                label=target.name()+" v"+target.revision();
-            }
-            for(var t:resolve(rules,w.state().tools())) if(!store.findById(t.source()).enabled()) throw invalid();
-            String blocks=rules.stream().map(StudioRunner::block).collect(java.util.stream.Collectors.joining());
-            if(blocks.length()+config.getSystemPrompt().length()>60000)throw invalid();
-            if(change.approve()>0){
-                try(var q=c.prepareStatement("INSERT OR REPLACE INTO settings(key,value) VALUES(?,?)")){
-                    for(var entry:Map.of("studio_active",JSON.writeValueAsString(rules),"studio_prompt",blocks,
-                            "studio_release",Long.toString(change.approve())).entrySet()){
-                        q.setString(1,entry.getKey());q.setString(2,entry.getValue());q.executeUpdate();
-                    }
-                }
-                try(var q=c.prepareStatement("UPDATE studio_reviews SET applied=? WHERE seq=? AND applied IS NULL")){
-                    q.setLong(1,System.currentTimeMillis());q.setLong(2,change.approve());
-                    if(q.executeUpdate()!=1)throw invalid();
-                }
-            }else{
-                try(var q=c.prepareStatement("INSERT INTO studio_reviews VALUES(NULL,?,?,?,?,NULL)")){
-                    q.setLong(1,System.currentTimeMillis());q.setString(2,w.snapshot());q.setString(3,label);
-                    q.setString(4,JSON.writeValueAsString(rules));q.executeUpdate();
-                }
-            }
+            if (!w.snapshot().equals(change.snapshot())) throw new ResponseStatusException(HttpStatus.CONFLICT);
+            releases.review(c,w,change);
             c.commit();
         }
-        if(change.approve()>0) config.refreshRules();
+        if (change.approve()>0) {
+            config.refreshRules();
+            releases.refreshReceipts(change.approve());
+        }
         return state();
     }
 
@@ -180,7 +166,12 @@ public class StudioController {
     @PostMapping("/drafts")
     public Draft save(@RequestBody Draft draft) throws SQLException,IOException { return studio.save(draft); }
 
-    public record Request(String snapshot,String candidate,String owner,int index,String mode) {}
+    public record Request(String snapshot,String candidate,String owner,int index,String mode,String suiteHash,
+                          String caseId,String executionMode,int trial,long rollback) {
+        Request(String snapshot,String candidate,String owner,int index,String mode) {
+            this(snapshot,candidate,owner,index,mode,null,null,null,0,0);
+        }
+    }
     private record Snapshot(State state,String system,String release,List<String> services) {}
 
     private String fingerprint(Snapshot snapshot) throws IOException {
@@ -193,6 +184,14 @@ public class StudioController {
     public StudioRunner.Result evaluate(@RequestBody Request req) throws IOException,SQLException {
         var snap=state();
         if (!snap.snapshot().equals(req.snapshot())) throw new ResponseStatusException(HttpStatus.CONFLICT);
+        if ("baseline".equals(req.mode()) || "candidate".equals(req.mode())) {
+            if (!slots.tryAcquire()) throw new ResponseStatusException(HttpStatus.TOO_MANY_REQUESTS);
+            try {
+                var result=releases.evaluate(snap,req);
+                if (!state().snapshot().equals(req.snapshot())) throw new ResponseStatusException(HttpStatus.CONFLICT);
+                return result;
+            } finally { slots.release(); }
+        }
         if ("navigation".equals(req.mode())) {
             if(req.index()<0 || req.index()>=GatewayProbe.INPUTS.size() || !"G".equals(req.owner()) || !"G".equals(req.candidate()))throw invalid();
             if (!slots.tryAcquire()) throw new ResponseStatusException(HttpStatus.TOO_MANY_REQUESTS);
@@ -215,8 +214,6 @@ public class StudioController {
             }
             case "before" -> drafts.stream().filter(d->!d.id().equals(target.id())).toList();
             case "after" -> drafts;
-            case "baseline" -> published();
-            case "candidate" -> replace(published(),target);
             case "gateway" -> List.of();
             default -> throw invalid();
         };

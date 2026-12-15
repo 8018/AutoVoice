@@ -38,19 +38,8 @@ public final class McpDiscoveryClient {
 
     record ReadResult(String content,boolean error) {}
     ReadResult read(SkillRecord source,String name,com.fasterxml.jackson.databind.JsonNode args) throws IOException {
-        URI uri=URI.create(source.mcpUrl());
-        boolean search=name.equals("web_search") && source.id().equals("builtin-web-search")
-                && source.mcpUrl().equals("http://127.0.0.1:8093/mcp/web-search");
-        boolean date=name.equals("get_current_datetime") && source.id().equals("builtin-datetime")
-                && source.mcpUrl().equals("http://127.0.0.1:8093/mcp/datetime");
-        boolean weather=name.equals("maps_weather") && source.id().equals("amap-maps")
-                && "https".equals(uri.getScheme()) && "mcp.amap.com".equals(uri.getRawAuthority()) && "/mcp".equals(uri.getRawPath());
-        boolean permitted=false;
-        for(var tool:StudioStore.JSON.readTree(source.toolsJson())){
-            if(name.equals(tool.path("name").asText()) && tool.path("enabled").asBoolean()
-                    && tool.path("readOnly").asBoolean()) permitted=true;
-        }
-        if(!source.enabled() || !"llm".equals(source.scope()) || !permitted || !(date||weather||search) || !args.isObject())
+        boolean search=name.equals("web_search");
+        if(!ReadOnlyToolPolicy.approved(source,name) || !args.isObject())
             throw new IOException("not approved");
         return withClient(source.mcpUrl(),search?WebSearchMcpController.HEADER:"",
                 search?System.getenv("SKILL_SERVICE_TOKEN"):"",client->{

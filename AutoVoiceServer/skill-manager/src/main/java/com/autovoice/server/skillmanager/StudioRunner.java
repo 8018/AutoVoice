@@ -28,6 +28,65 @@ final class StudioRunner {
     record Result(List<Event> events, String reply, String status, List<String> reasons, long elapsedMs,
                   List<Timing> timings) {}
 
+    record Grade(boolean complete, List<String> errors) {}
+
+    private static boolean validTimings(Map<String,Long> times) {
+        if (times==null || times.get("elapsedMs")==null || times.get("firstSignalMs")==null) return false;
+        long elapsed=times.get("elapsedMs"), first=times.get("firstSignalMs");
+        Long candidate=times.get("candidateMs");
+        return first>=0 && first<=elapsed && (candidate==null || (candidate>=first && candidate<=elapsed));
+    }
+
+    /** Grade the received trace, independently of the worker's own policy checks. */
+    static Grade grade(EvaluationSuiteStore.Case test,EvaluationContract.Result r,String expectedHash) {
+        if (!expectedHash.equals(r.contentHash()) || !"ok".equals(r.status()) || r.reasons()==null || !r.reasons().isEmpty()
+                || r.requestHashes()==null || r.requestHashes().isEmpty() || r.events()==null || !validTimings(r.timings())
+                || r.requestHashes().stream().anyMatch(h->h==null || !h.matches("[a-f0-9]{64}"))
+                || r.reply()==null || r.reply().path("kind").asText().isBlank()
+                || r.events().stream().anyMatch(e->e==null || e.data()==null || e.name()==null || e.kind()==null)
+                || r.events().stream().noneMatch(e->e.kind().equals("context"))
+                || !r.requestHashes().equals(r.events().stream().filter(e->e.kind().equals("model"))
+                        .map(e->e.data().path("requestHash").asText()).toList()))
+            return new Grade(false,List.of("运行失败或证据不完整"));
+        var errors=new ArrayList<String>();
+        var a=test.assertions();
+        String text=r.reply().path("text").asText("");
+        String intent=r.reply().at("/intent/intent").asText("none");
+        var choices=r.reply().path("candidates");
+        if ("pending".equalsIgnoreCase(text.strip()) || "pending".equals(intent)
+                || "pending".equalsIgnoreCase(r.reply().path("kind").asText())
+                || (text.isBlank() && intent.equals("none"))
+                || ("choose_destination".equals(intent) && (!choices.isArray() || choices.isEmpty()
+                        || r.timings().get("candidateMs")==null)))
+            return new Grade(false,List.of("未采集到最终回复或候选"));
+        if (a.has("intent") && !a.get("intent").asText().equals(intent)) errors.add("意图不符");
+        for (var expected:a.path("replyContains")) if (!text.contains(expected.asText())) errors.add("回复缺少预期内容");
+        for (var excluded:a.path("replyExcludes")) if (text.contains(excluded.asText())) errors.add("回复含禁止内容");
+        for (var expected:a.path("candidateContains")) if (!"choose_destination".equals(intent)
+                || !choices.toString().contains(expected.asText())) errors.add("最终候选不符");
+        Map<String,List<JsonNode>> sources=new HashMap<>();
+        var prohibited=test.forbidden();
+        for (var e:r.events()) {
+            if (!e.kind().equals("call") && !e.kind().equals("source")) continue;
+            if (prohibited.contains(e.name()) || prohibited.contains(e.source()+"/"+e.name())
+                    || a.path("noTools").asBoolean()) errors.add("误调用 "+e.name());
+            if (e.kind().equals("source"))
+                sources.computeIfAbsent(e.name(),k->new ArrayList<>()).add(e.data().path("arguments"));
+        }
+        a.path("calls").fields().forEachRemaining(expected -> {
+            if (sources.getOrDefault(expected.getKey(),List.of()).size()!=expected.getValue().asInt())
+                errors.add("调用次数不符 "+expected.getKey());
+        });
+        a.path("arguments").fields().forEachRemaining(expected -> {
+            var calls=sources.getOrDefault(expected.getKey(),List.of());
+            if (calls.isEmpty()) errors.add("缺少工具调用 "+expected.getKey());
+            for (var args:calls) expected.getValue().fields().forEachRemaining(field -> {
+                if (!field.getValue().equals(args.get(field.getKey()))) errors.add("实参不符 "+expected.getKey());
+            });
+        });
+        return new Grade(true,List.copyOf(errors));
+    }
+
     static String block(Draft d) {
         return "\n\n[" + d.name() + "]\n" + d.instructions() + "\n关联工具 "
                 + d.bindings().stream().map(Binding::name).toList();

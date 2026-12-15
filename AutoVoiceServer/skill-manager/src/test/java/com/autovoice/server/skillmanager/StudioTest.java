@@ -109,30 +109,20 @@ class StudioTest {
         assertTrue(raw.get("arguments").contains("sensitive"));
     }
 
-    @Test void reviewsAreVersionBoundAndReversible() throws Exception {
+    @Test void legacyRunsStayReadableButCannotAuthorizePublication() throws Exception {
         var fired=new ArrayList<String>();
         var config=new ConfigService(live,fired::add);
         var ctl=new StudioController(studio,live,null,config,"");
-        var d=studio.save(new Draft("test",0,"业务","规则",List.of(),
-                List.of(new Example("问题","答案","","",List.of()))));
+        studio.save(new Draft("test",0,"业务","规则",List.of(),List.of(new Example("问题","答案","","",List.of()))));
         var snapshot=ctl.state().snapshot();
         var change=new StudioController.Change(snapshot,"test",0,0);
         assertEquals(412,assertThrows(ResponseStatusException.class,()->ctl.review(change)).getStatusCode().value());
         ctl.record(new StudioController.Request(snapshot,"test","test",0,"single"),"问题",
                 new StudioRunner.Result(List.of(),"答案","通过",List.of(),24,List.of()));
         assertEquals("答案",ctl.detail(ctl.reports(Long.MAX_VALUE).getFirst().seq()).get("reply").asText());
-        ctl.review(change);
+        assertEquals(412,assertThrows(ResponseStatusException.class,()->ctl.review(change)).getStatusCode().value());
         assertEquals("",config.gatewayPrompt());
-        var approve=new StudioController.Change(snapshot,null,0,ctl.reviews().getFirst().seq());
-        ctl.review(approve);
-        assertEquals("",config.getSystemPrompt());
-        assertTrue(config.gatewayPrompt().endsWith(StudioRunner.block(d)));
-        assertThrows(ResponseStatusException.class,()->ctl.review(approve));
-        var next=ctl.state().snapshot();
-        ctl.review(new StudioController.Change(next,null,-1,0));
-        ctl.review(new StudioController.Change(next,null,0,ctl.reviews().getFirst().seq()));
-        assertEquals("",config.gatewayPrompt());
-        assertEquals(List.of("system-prompt","system-prompt"),fired);
+        assertTrue(fired.isEmpty());
     }
 
     @Test void deviceSpansDoNotMixWallTimeAndMonotonicTime() throws Exception {
