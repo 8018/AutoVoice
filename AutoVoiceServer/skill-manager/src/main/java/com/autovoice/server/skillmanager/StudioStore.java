@@ -29,6 +29,25 @@ public class StudioStore {
         try (var c = store.connect(); var st = c.createStatement()) {
             st.execute("CREATE TABLE IF NOT EXISTS studio_runs (seq INTEGER PRIMARY KEY, created INTEGER, snapshot TEXT, candidate TEXT, owner TEXT, idx INTEGER, mode TEXT, input TEXT, status TEXT, elapsed INTEGER, body TEXT)");
             st.execute("CREATE TABLE IF NOT EXISTS studio_reviews (seq INTEGER PRIMARY KEY, created INTEGER, snapshot TEXT, label TEXT, rules TEXT, applied INTEGER)");
+            st.execute("CREATE TABLE IF NOT EXISTS studio_suites (suite_hash TEXT PRIMARY KEY,body TEXT NOT NULL)");
+            st.execute("""
+                    CREATE TABLE IF NOT EXISTS studio_evaluations (
+                        run_seq INTEGER PRIMARY KEY, suite_hash TEXT NOT NULL, case_id TEXT NOT NULL,
+                        execution_mode TEXT NOT NULL, trial INTEGER NOT NULL, rollback_id INTEGER NOT NULL,
+                        baseline_hash TEXT NOT NULL, candidate_hash TEXT NOT NULL, complete INTEGER NOT NULL,
+                        body_hash TEXT NOT NULL)
+                    """);
+            st.execute("""
+                    CREATE TABLE IF NOT EXISTS studio_review_evidence (
+                        review_seq INTEGER NOT NULL, run_seq INTEGER NOT NULL, baseline_hash TEXT NOT NULL,
+                        candidate_hash TEXT NOT NULL, suite_hash TEXT NOT NULL, PRIMARY KEY(review_seq,run_seq))
+                    """);
+            st.execute("""
+                    CREATE TABLE IF NOT EXISTS studio_release_targets (
+                        review_seq INTEGER PRIMARY KEY, candidate TEXT, rollback_id INTEGER NOT NULL,
+                        baseline_hash TEXT NOT NULL, candidate_hash TEXT NOT NULL, suite_hash TEXT NOT NULL,
+                        target_ids TEXT NOT NULL, status TEXT NOT NULL DEFAULT 'pending', instances TEXT NOT NULL DEFAULT '[]')
+                    """);
             st.execute("CREATE TABLE IF NOT EXISTS studio_drafts (id TEXT, revision INTEGER, body TEXT NOT NULL,"
                     + " PRIMARY KEY(id,revision))");
             st.execute("CREATE TABLE IF NOT EXISTS studio_catalog (source TEXT PRIMARY KEY, revision INTEGER,"

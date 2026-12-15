@@ -1,4 +1,4 @@
-import type { Skill, SkillDraft, ToolInfo } from './types';
+import type { CapabilityCatalog, Skill, SkillDraft, ToolInfo } from './types';
 
 async function req(path: string, init?: RequestInit): Promise<any> {
   const resp = await fetch(path, {
@@ -9,6 +9,10 @@ async function req(path: string, init?: RequestInit): Promise<any> {
     throw new Error('unauthorized');
   }
   if (!resp.ok) {
+    if (path.startsWith('/api/skills') && (resp.status === 400 || resp.status === 409)) {
+      const body = await resp.json().catch(() => null);
+      if (typeof body?.error === 'string') throw new Error(body.error);
+    }
     throw new Error(`http ${resp.status}`);
   }
   const text = await resp.text();
@@ -21,6 +25,10 @@ export async function login(password: string): Promise<void> {
 
 export async function listSkills(): Promise<Skill[]> {
   return req('/api/skills');
+}
+
+export async function getCapabilityCatalog(): Promise<CapabilityCatalog> {
+  return req('/api/admin/capabilities');
 }
 
 export async function createSkill(s: SkillDraft): Promise<Skill> {

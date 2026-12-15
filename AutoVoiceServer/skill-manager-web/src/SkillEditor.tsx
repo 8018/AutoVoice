@@ -1,6 +1,6 @@
 import { useEffect, useMemo, useRef, useState, type MutableRefObject } from 'react';
 import * as api from './api';
-import type { Skill, SkillDraft, ToolInfo } from './types';
+import type { CapabilityBinding, CapabilityCatalog, CapabilityDescriptor, Skill, SkillDraft, ToolInfo } from './types';
 import './editor.css';
 
 interface FormState extends SkillDraft {
@@ -24,7 +24,7 @@ function initialForm(s?: Skill): FormState {
     // 保留已禁用的勾选状态（enabled:false 的条目显示为未勾选，而非重置为全选）
     arr.forEach((t) => {
       if (!t?.name) return;
-      checked[t.name] = t.enabled !== false;
+      checked[t.name] = t.enabled === true;
       if (t.readOnly === true) readOnly[t.name] = true;
       savedTools.push({ name: t.name, description: '' });
     });
@@ -50,8 +50,7 @@ function buildToolsJson(form: Pick<FormState, 'toolsJson' | 'checked' | 'readOnl
       }
     }
   } catch { /* 忽略非法清单 */ }
-  // 全量输出勾选状态（含未勾选）：后端 parseToolsJson 对未列出工具默认 true，
-  // 必须显式写 enabled:false 禁用才生效
+  // 保留未勾选项。空清单表示自动发现并启用全部工具。
   const enabledTools = Object.entries(form.checked).map(([name, v]) => {
     const existing = existingByName[name];
     const next: Record<string, unknown> = { ...existing, name, enabled: !!v };
@@ -98,6 +97,31 @@ interface EditorProps {
   onClose: (message?: string) => void;
 }
 
+function bindingStatus(binding: CapabilityBinding) {
+  switch (binding.status) {
+    case 'active': return '已生效';
+    case 'missing_tools': return '缺少工具 ' + binding.missingTools.join('、');
+    case 'conflict': return '绑定冲突';
+    case 'disabled': return '已停用';
+  }
+}
+
+function toolHints(descriptor: CapabilityDescriptor, checked: FormState['checked']) {
+  const missing = descriptor.requiredAll.filter(name => !checked[name]);
+  const alternatives = descriptor.requiredAny;
+  return <>
+    {!Object.keys(checked).length
+      ? <p>工具清单为空，保存时将核实网关实际发现的工具。新连接请先以普通工具模式创建，再发现工具。</p>
+      : <>
+        {missing.length > 0 && <p>缺少必需工具 {missing.join('、')}</p>}
+        {alternatives.length > 0 && !alternatives.some(name => checked[name]) &&
+          <p>请启用以下工具中的至少一项 {alternatives.join(' 或 ')}</p>}
+        {checked[descriptor.toolName] && <p>上游工具与能力重名 {descriptor.toolName}</p>}
+      </>}
+    {descriptor.optional.length > 0 && <p>可选工具 {descriptor.optional.join('、')}</p>}
+  </>;
+}
+
 export default function SkillEditor({ skill, dirtyRef, onClose }: EditorProps) {
   const [initial] = useState(() => initialForm(skill));
   const [form, setForm] = useState(initial);
@@ -107,6 +131,24 @@ export default function SkillEditor({ skill, dirtyRef, onClose }: EditorProps) {
   const [saving, setSaving] = useState(false);
   const [discovering, setDiscovering] = useState(false);
   const [err, setErr] = useState('');
+  const [catalog, setCatalog] = useState<CapabilityCatalog | null>();
+  useEffect(() => {
+    let current = true;
+    api.getCapabilityCatalog().then(result => {
+      if (current) setCatalog(result);
+    }).catch(() => { if (current) setCatalog(null); });
+    return () => { current = false; };
+  }, []);
+  const options = catalog?.capabilities.filter(c => c.scope === form.scope) ?? [];
+  const mode = form.capabilities == null
+    ? options.find(c => c.legacySourceIds.includes(form.id))?.name ?? ''
+    : form.capabilities.join(',');
+  const selected = options.find(c => c.name === mode);
+  const retired = !!mode && !selected;
+  const showModes = form.scope === 'llm' || options.length > 0 || retired;
+  const binding = catalog?.bindings.find(b => b.sourceId === skill?.id && b.scope === skill?.scope);
+  const revision = skill && catalog?.revisions[skill.id];
+  const stale = skill?.scope === 'llm' && catalog && (skill.enabled ? revision !== skill.updatedAt : revision != null);
   const description = useRef<HTMLTextAreaElement>(null);
   const enabledCount = form.tools.filter(t => form.checked[t.name]).length;
   const { toolsJson, checked, readOnly } = form;
@@ -232,18 +274,35 @@ export default function SkillEditor({ skill, dirtyRef, onClose }: EditorProps) {
             {!skill && <label>连接 ID<input value={form.id} placeholder="例如 maps"
               onChange={e => setForm({ ...form, id: e.target.value })} /></label>}
             <label>连接名称<input value={form.name} onChange={e => setForm({ ...form, name: e.target.value })} /></label>
-            <label>模型域<select value={form.scope}
-              onChange={e => setForm({ ...form, scope: e.target.value as Skill['scope'],
-                capabilities: e.target.value === 'chat' && form.capabilities?.length ? [] : form.capabilities })}>
+            <label>模型域<select value={form.scope} disabled={!!mode || (!!skill && !catalog && form.capabilities == null)}
+              onChange={e => setForm({ ...form, scope: e.target.value as Skill['scope'] })}>
               <option value="llm">业务 LLM</option>
               <option value="chat">S2S 闲聊</option>
             </select></label>
-            {form.scope === 'llm' && <label>工具模式<select
-              value={(form.capabilities?.includes('navigation') ?? (form.id === 'amap-maps')) ? 'navigation' : 'direct'}
-              onChange={e => setForm({ ...form, capabilities: e.target.value === 'navigation' ? ['navigation'] : [] })}>
-              <option value="direct">普通工具</option>
-              <option value="navigation">导航解析（隐藏地图原始工具）</option>
+            {showModes && <label>工具模式<select value={mode} disabled={!catalog || retired || !options.length}
+              onChange={e => setForm({ ...form, capabilities: e.target.value ? [e.target.value] : [] })}>
+              <option value="">{!catalog && form.capabilities == null ? '沿用默认配置' : '普通工具'}</option>
+              {retired && <option value={mode}>{mode}（保留原声明）</option>}
+              {options.map(c => <option key={c.name} value={c.name}>{c.displayName} v{c.version}</option>)}
             </select></label>}
+          </div>}
+          {!focused && showModes && <div>
+            <div className="editor-line">
+              <p>期望配置 · {selected ? selected.displayName + ' / ' + selected.toolName : mode ||
+                (!catalog && form.capabilities == null ? '沿用默认配置' : '普通工具')}
+                {selected && form.capabilities == null && '（兼容旧连接）'}
+                {!form.enabled && '（已停用）'}</p>
+              <p>网关生效 · {!catalog ? '未核实' : binding ? binding.toolName + ' · ' +
+                (stale && binding.status === 'active' ? '旧版本' : bindingStatus(binding))
+                : skill && !skill.enabled ? '已停用' : '未绑定'}{stale && ' · 当前配置未生效'}</p>
+            </div>
+            {catalog === undefined && <p>正在核实网关能力目录…</p>}
+            {catalog === null && <p>能力目录不可用或网关版本不一致。已保留原声明，可继续编辑普通工具。</p>}
+            {catalog && retired && <p>目录中没有此能力，已锁定原声明。</p>}
+            {selected && <>
+              {toolHints(selected, checked)}
+              <p>搜索策略由网关启动配置决定，保存连接不会更新策略。切换模型域前请先选择普通工具。</p>
+            </>}
           </div>}
           <div className="editor-line">
             <div><label htmlFor="description">连接描述</label> <small>供模型判断何时调用</small></div>

@@ -465,7 +465,7 @@ public final class DeepSeekLlmProvider implements LlmProvider, AutoCloseable {
 
                     private java.util.Optional<Reply> directToolReply(
                             JsonNode message, List<AgentToolResult> results) {
-                        return NavigationCandidateReplies.from(results);
+                        return NavigationCandidateReplies.from(results, requestToolSnapshot);
                     }
 
                     @Override

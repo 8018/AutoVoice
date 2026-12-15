@@ -16,7 +16,6 @@ import com.autovoice.server.skillmcp.McpToolSession;
 import com.autovoice.server.skillmcp.SkillPlatformClient;
 import com.autovoice.server.skillmcp.SystemPromptStore;
 import com.autovoice.server.skillmcp.ToolInjector;
-import com.autovoice.server.skillmcp.ToolInjectors;
 import com.autovoice.server.ttsgateway.RemoteTtsProvider;
 import com.fasterxml.jackson.core.type.TypeReference;
 import com.fasterxml.jackson.databind.ObjectMapper;
@@ -226,8 +225,7 @@ public class AppConfig {
             }
             default -> throw new IllegalStateException("autovoice.navigation.search-provider must be amap or deepseek");
         };
-        // 注入策略按"当前启用工具总数"动态选择（≤8 direct / >8 direct+warn，selector 预留）
-        ToolInjector dynamic = all -> ToolInjectors.forCount(all.size()).inject(all);
+        ToolInjector dynamic = BusinessToolAssembly.dynamicInjector();
         McpSkillRegistry registry = new McpSkillRegistry(platformClient, dynamic, promptStore, chatPromptStore,
                 props.skillManager().pollMs(), 5_000,
                 (cfg, timeout) -> {
@@ -236,7 +234,7 @@ public class AppConfig {
                     } catch (java.io.IOException e) {
                         throw new RuntimeException(e);
                     }
-                }, List.of(new NavigationCapability(placeSearch, navigationPolicy)));
+                }, BusinessToolAssembly.capabilities(placeSearch, navigationPolicy));
         registry.start();
         return registry;
     }
@@ -255,6 +253,14 @@ public class AppConfig {
                     "autovoice.skill-manager.service-token 不能为空（SKILL_SERVICE_TOKEN）：已配置 skill-manager.url");
         }
         return new SkillRefreshController(registry, sm.serviceToken());
+    }
+
+    @Bean
+    public SkillRuntimeController skillRuntimeController(McpSkillRegistry registry, AutovoiceProperties props,
+            @org.springframework.beans.factory.annotation.Value("${AUTOVOICE_INSTANCE_ID:default}") String instanceId,
+            @org.springframework.beans.factory.annotation.Value("${autovoice.navigation.search-provider:${AUTOVOICE_NAVIGATION_SEARCH_PROVIDER:amap}}") String provider) {
+        return new SkillRuntimeController(registry,props.skillManager().serviceToken(),instanceId,
+                SkillRuntimeController.installedBuild(),provider,navigationPolicy);
     }
 
     /** TTS 转发（M4 独立服务）：网关不本地合成，HTTP 转发 tts-server /tts（RemoteTtsProvider）。 */

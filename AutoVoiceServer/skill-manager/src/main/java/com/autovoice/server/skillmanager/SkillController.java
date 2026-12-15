@@ -6,8 +6,10 @@ import org.slf4j.LoggerFactory;
 import org.springframework.http.HttpStatus;
 import org.springframework.http.ResponseEntity;
 import org.springframework.web.bind.annotation.*;
+import org.springframework.web.server.ResponseStatusException;
 
 import java.util.List;
+import java.util.Map;
 
 /**
  * skill 管理 + 网关拉取 API。鉴权由 AdminAuthInterceptor 统一做；
@@ -42,10 +44,9 @@ public class SkillController {
         return r == null ? ResponseEntity.notFound().build() : ResponseEntity.ok(r);
     }
 
-    private static boolean validCapabilities(SkillRequest req) {
-        var declared = req.capabilities();
-        return declared == null || declared.isEmpty()
-                || (!"chat".equals(req.scope()) && declared.equals(List.of("navigation")));
+    @ExceptionHandler(ResponseStatusException.class)
+    public ResponseEntity<Map<String, String>> invalidBinding(ResponseStatusException failure) {
+        return ResponseEntity.status(failure.getStatusCode()).body(Map.of("error", failure.getReason()));
     }
 
     @PostMapping
@@ -56,7 +57,7 @@ public class SkillController {
         if (service.exists(req.id())) {
             return ResponseEntity.status(HttpStatus.CONFLICT).build();
         }
-        if (!validScope(req.scope()) || !validCapabilities(req)) return ResponseEntity.badRequest().build();
+        if (!validScope(req.scope())) return ResponseEntity.badRequest().build();
         return ResponseEntity.ok(service.create(req));
     }
 
@@ -65,7 +66,7 @@ public class SkillController {
         if (!service.exists(id)) {
             return ResponseEntity.notFound().build();
         }
-        if (!validScope(req.scope()) || !validCapabilities(req)) return ResponseEntity.badRequest().build();
+        if (!validScope(req.scope())) return ResponseEntity.badRequest().build();
         return ResponseEntity.ok(service.update(id, req));
     }
 

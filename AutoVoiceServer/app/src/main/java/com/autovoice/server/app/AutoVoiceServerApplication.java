@@ -21,6 +21,12 @@ import org.springframework.boot.autoconfigure.SpringBootApplication;
 public class AutoVoiceServerApplication {
 
     public static void main(String[] args) {
-        SpringApplication.run(AutoVoiceServerApplication.class, args);
+        String mode = System.getenv().getOrDefault("AUTOVOICE_RUN_MODE", "gateway");
+        Class<?> application = switch (mode) {
+            case "gateway", "" -> AutoVoiceServerApplication.class;
+            case "evaluation" -> com.autovoice.server.evaluation.EvaluationApplication.class;
+            default -> throw new IllegalArgumentException("Unknown AUTOVOICE_RUN_MODE");
+        };
+        SpringApplication.run(application, args);
     }
 }

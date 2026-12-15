@@ -25,6 +25,10 @@ public final class ConfigService {
     String gatewayPrompt() {
         String base=getSystemPrompt();
         String rules=store.getSetting("studio_prompt").orElse("");
+        return compose(base, rules);
+    }
+
+    static String compose(String base,String rules) {
         if (rules.isEmpty()) return base;
         return (base.isBlank()?com.autovoice.server.llm.DeepSeekLlmProvider.DEFAULT_SYSTEM_PROMPT:base)+rules;
     }

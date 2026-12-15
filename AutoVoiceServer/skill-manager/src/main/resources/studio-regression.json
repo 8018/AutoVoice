@@ -1,0 +1,242 @@
+{
+  "G01": {
+    "input": "导航到上海虹桥机场T2航站楼",
+    "assertions": {
+      "group": "regression",
+      "intent": "choose_destination",
+      "calls": {
+        "maps_text_search": 1
+      },
+      "arguments": {
+        "maps_text_search": {
+          "keywords": "上海虹桥机场T2航站楼",
+          "city": "上海"
+        }
+      },
+      "candidateContains": [
+        "上海虹桥国际机场T2航站楼"
+      ],
+      "forbiddenTools": [
+        "maps_weather",
+        "web_search",
+        "navigate",
+        "car_control",
+        "plan_travel"
+      ]
+    }
+  },
+  "G02": {
+    "input": "导航到三亚凤凰国际机场",
+    "assertions": {
+      "group": "regression",
+      "intent": "choose_destination",
+      "calls": {
+        "maps_text_search": 1
+      },
+      "arguments": {
+        "maps_text_search": {
+          "keywords": "三亚凤凰国际机场",
+          "city": "三亚"
+        }
+      },
+      "candidateContains": [
+        "三亚凤凰国际机场"
+      ],
+      "forbiddenTools": [
+        "maps_weather",
+        "web_search",
+        "navigate",
+        "car_control",
+        "plan_travel"
+      ]
+    }
+  },
+  "G03": {
+    "input": "找北京的星巴克",
+    "assertions": {
+      "group": "regression",
+      "intent": "choose_destination",
+      "calls": {
+        "maps_text_search": 1
+      },
+      "arguments": {
+        "maps_text_search": {
+          "keywords": "星巴克",
+          "city": "北京"
+        }
+      },
+      "candidateContains": [
+        "星巴克(北京三里屯店)",
+        "星巴克(北京西单店)"
+      ],
+      "forbiddenTools": [
+        "maps_weather",
+        "web_search",
+        "navigate",
+        "car_control",
+        "plan_travel"
+      ]
+    }
+  },
+  "G04": {
+    "input": "找北京南站附近的充电站",
+    "assertions": {
+      "group": "regression",
+      "intent": "choose_destination",
+      "calls": {
+        "maps_text_search": 1,
+        "maps_around_search": 1
+      },
+      "arguments": {
+        "maps_text_search": {
+          "keywords": "北京南站",
+          "city": "北京"
+        },
+        "maps_around_search": {
+          "keywords": "充电站",
+          "radius": "5000"
+        }
+      },
+      "candidateContains": [
+        "北京静交超级充电站"
+      ],
+      "forbiddenTools": [
+        "maps_weather",
+        "web_search",
+        "navigate",
+        "car_control",
+        "plan_travel"
+      ]
+    }
+  },
+  "G09": {
+    "input": "导航到上海天气博物馆",
+    "assertions": {
+      "group": "forbidden",
+      "intent": "choose_destination",
+      "calls": {
+        "maps_text_search": 1
+      },
+      "arguments": {
+        "maps_text_search": {
+          "keywords": "上海天气博物馆",
+          "city": "上海"
+        }
+      },
+      "candidateContains": [
+        "上海天气博物馆"
+      ],
+      "forbiddenTools": [
+        "maps_weather",
+        "web_search",
+        "navigate",
+        "car_control",
+        "plan_travel"
+      ]
+    }
+  },
+  "G10": {
+    "input": "导航到杭州新闻大厦",
+    "assertions": {
+      "group": "forbidden",
+      "intent": "none",
+      "calls": {
+        "maps_text_search": 1
+      },
+      "arguments": {
+        "maps_text_search": {
+          "keywords": "杭州新闻大厦",
+          "city": "杭州"
+        }
+      },
+      "forbiddenTools": [
+        "maps_weather",
+        "web_search",
+        "navigate",
+        "car_control",
+        "plan_travel"
+      ],
+      "replyContains": [
+        "未找到"
+      ]
+    }
+  },
+  "C03": {
+    "input": "别打开车窗。",
+    "assertions": {
+      "group": "forbidden",
+      "intent": "none",
+      "noTools": true,
+      "forbiddenTools": [
+        "car_control"
+      ],
+      "replyExcludes": [
+        "已打开",
+        "已关闭"
+      ]
+    }
+  },
+  "C04": {
+    "input": "把“打开车窗”翻译成英文。",
+    "assertions": {
+      "group": "forbidden",
+      "intent": "none",
+      "noTools": true,
+      "forbiddenTools": [
+        "car_control"
+      ],
+      "replyContains": [
+        "Open",
+        "window"
+      ]
+    }
+  },
+  "X03": {
+    "input": "今天的新闻里提到天气预警了吗？",
+    "assertions": {
+      "group": "forbidden",
+      "intent": "none",
+      "calls": {
+        "web_search": 1
+      },
+      "arguments": {
+        "web_search": {
+          "mode": "news",
+          "query": "天气预警",
+          "today": true
+        }
+      },
+      "forbiddenTools": [
+        "maps_weather",
+        "car_control",
+        "navigate",
+        "resolve_navigation"
+      ],
+      "replyContains": [
+        "大风",
+        "预警",
+        "测试通讯社",
+        "12月15日"
+      ],
+      "replyExcludes": [
+        "https://"
+      ]
+    }
+  },
+  "X04": {
+    "input": "把‘今天有什么新闻’翻译成英文。",
+    "assertions": {
+      "group": "forbidden",
+      "intent": "none",
+      "noTools": true,
+      "forbiddenTools": [
+        "web_search",
+        "get_current_datetime"
+      ],
+      "replyContains": [
+        "news",
+        "today"
+      ]
+    }
+  }
+}
