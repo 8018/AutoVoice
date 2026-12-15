@@ -18,7 +18,7 @@ class NavigationEffects(
     private val consumed = mutableSetOf<String>()
     private val registered = mutableMapOf<String, Launch>()
 
-    internal fun dispatch(
+    fun dispatch(
         operation: NavigationOperation,
         trip: NavigationTrip,
         stillValid: () -> Boolean,

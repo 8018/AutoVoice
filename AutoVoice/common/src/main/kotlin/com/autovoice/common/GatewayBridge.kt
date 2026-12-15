@@ -5,6 +5,10 @@ import java.util.logging.Logger
 import com.autovoice.gatewayclient.GatewayClient
 import com.autovoice.gatewayclient.GatewayException
 import com.autovoice.gatewayclient.GatewayPayloadParser
+import com.autovoice.gatewayclient.NavigationProposalWire
+import com.autovoice.protocol.navigation.NavigationWire
+import com.autovoice.voicecore.ActionReply
+import com.autovoice.voicecore.ProposalReply
 import com.autovoice.messaging.ListenerRegistration
 import com.autovoice.messaging.MessageDispatcher
 import com.autovoice.messaging.MessageListener
@@ -91,6 +95,7 @@ class GatewayBridge(
         val utteranceId: String,
         val chunks: Channel<ByteArray>,
         val completion: CompletableDeferred<AudioStreamEnd>,
+        val held: StreamingAudioReply? = null,
     )
 
     private val pendingReplies = ConcurrentHashMap<String, PendingSlot<Reply>>()
@@ -128,7 +133,9 @@ class GatewayBridge(
         dispatcher.register(setOf("reply", "error")) { message ->
             if (message.type == "error") handleSpeechError(message)
             else replySlot(message.payload)?.let { slot ->
-                parser.reply(message.payload)?.let { slot.deferred.complete(it) }
+                if (!handleProposal(message, slot)) {
+                    parser.reply(message.payload)?.let { slot.deferred.complete(it) }
+                }
             }
         }
         val ttsListener = CloudTtsListener()
@@ -139,6 +146,8 @@ class GatewayBridge(
         dispatcher.register(audioListener.messageTypes, audioListener)
         scope.launch {
             client.messages.collect { message ->
+                if (client.navigationProposals && message.type == "reply_partial" &&
+                    message.payload["chat"]?.asBoolean != true) return@collect
                 if (!isStaleChatMessage(message)) dispatcher.dispatch(message)
             }
         }
@@ -160,6 +169,40 @@ class GatewayBridge(
     /** Additional observers may subscribe without becoming part of the gateway transport. */
     fun register(types: Set<String>, listener: MessageListener): ListenerRegistration =
         dispatcher.register(types, listener)
+
+    /** Read-only, scoped to this socket. Never reconnect or replay a query. */
+    suspend fun navigationQuery(payload: Map<String, Any?>): NavigationProposalWire.Message? {
+        if (!client.supportsCapability(NavigationWire.CAPABILITY)) return null
+        val ready = client.readyFrame ?: return null
+        val sessionId = client.currentSessionId() ?: return null
+        if ("sessionId" in payload && payload["sessionId"] != sessionId) return null
+        val encoded = try {
+            NavigationProposalWire.encode("navigation_query", payload + ("sessionId" to sessionId))
+        } catch (_: IllegalArgumentException) { return null }
+        val sent = com.google.gson.JsonParser.parseString(encoded).asJsonObject["payload"].asJsonObject
+        val result = CompletableDeferred<NavigationProposalWire.Message>()
+        val registration = register(setOf("navigation_query_result")) { response ->
+            if (ready !== client.readyFrame) return@register
+            val body = response.payload
+            if (listOf("sessionId", "operationId", "queryRef", "action", "navigationContext").any {
+                    sent[it] != body[it]
+                }) return@register
+            val message = NavigationProposalWire.decode(response.type, body) ?: return@register
+            if (body["action"].asString == "REVALIDATE" && body["status"].asString == "VALID" &&
+                body["evidenceRefs"] != sent["evidenceRefs"]) return@register
+            result.complete(message)
+        }
+        return try {
+            if (ready !== client.readyFrame) return null
+            client.sendEncoded(encoded)
+            withTimeoutOrNull(8_000L) { result.await() }?.takeIf { ready === client.readyFrame }
+        } catch (_: GatewayException) {
+            null
+        } finally {
+            registration.unregister()
+            result.cancel()
+        }
+    }
 
     /** Protocol-level request correlation; semantic interpretation belongs to cloud speech engines. */
     internal fun replySlot(payload: JsonObject): PendingSlot<Reply>? =
@@ -238,6 +281,27 @@ class GatewayBridge(
         }
     }
 
+    /** A malformed or unnegotiated proposal is terminal. Never retry a legacy decoder. */
+    private fun handleProposal(msg: GatewayMessage, slot: PendingSlot<Reply>): Boolean {
+        val body = msg.payload
+        val extension = body.has("navigationProposal") || body.has("navigationContext") ||
+            body["kind"]?.takeIf { it.isJsonPrimitive }?.asString == "navigation"
+        val negotiated = client.supportsCapability(NavigationWire.CAPABILITY)
+        if (!extension) {
+            val domain = body["intent"]?.takeIf { it.isJsonObject }?.asJsonObject?.get("domain")
+            if (!negotiated || domain?.takeIf { it.isJsonPrimitive }?.asString != "navigation") return false
+        }
+        val proposal = if (negotiated) NavigationProposalWire.decode(msg.type, body) else null
+        if (proposal == null || proposal.reference.turnId() != slot.utteranceId ||
+            body["segmentId"]?.takeIf { it.isJsonPrimitive }?.asString != slot.segmentId) {
+            slot.deferred.completeExceptionally(GatewayRemoteException("INVALID_PROPOSAL", "Rejected navigation frame"))
+        } else {
+            slot.deferred.complete(ProposalReply(GatewayMessage(msg.type, proposal.payload)))
+        }
+        cancelStream(slot.segmentId)
+        return true
+    }
+
     private fun handleAudioReply(msg: GatewayMessage) {
         when (msg.type) {
             "audio_reply_start" -> {
@@ -260,14 +324,16 @@ class GatewayBridge(
                 val chunks = Channel<ByteArray>(AUDIO_REPLY_QUEUE_CAPACITY)
                 val completion = CompletableDeferred<AudioStreamEnd>()
                 val reply = parser.streamStart(msg.payload, chunks, completion) ?: return
-                val stream = ActiveStream(slot.segmentId, slot.utteranceId, chunks, completion)
+                val stream = ActiveStream(slot.segmentId, slot.utteranceId, chunks, completion,
+                    held = reply.takeIf { client.navigationProposals })
                 activeStream.getAndSet(stream)?.let { previous ->
+                    if (previous.held != null) pendingReplies[previous.segmentId]?.deferred?.cancel()
                     previous.chunks.close(CancellationException("replaced by a newer stream"))
                     previous.completion.completeExceptionally(
                         CancellationException("replaced by a newer stream"),
                     )
                 }
-                slot.deferred.complete(reply)
+                if (stream.held == null) slot.deferred.complete(reply)
             }
             "audio_reply_chunk" -> {
                 val stream = activeStream.get() ?: return
@@ -275,19 +341,29 @@ class GatewayBridge(
                     val result = stream.chunks.trySend(bytes)
                     if (result.isFailure && !result.isClosed && activeStream.compareAndSet(stream, null)) {
                         val overflow = GatewayException("audio reply queue overflow: ${stream.segmentId}")
+                        if (stream.held != null) pendingReplies[stream.segmentId]?.deferred?.completeExceptionally(overflow)
                         stream.chunks.close(overflow)
                         stream.completion.completeExceptionally(overflow)
                     }
                 }
             }
             "audio_reply_end" -> {
+                val slot = replySlot(msg.payload)
+                if (slot != null && handleProposal(msg, slot)) return
                 val stream = activeStream.get() ?: return
                 val msgSegmentId = msg.payload.get("segmentId")?.takeIf { it.isJsonPrimitive }?.asString
                     ?: return
                 if (msgSegmentId != stream.segmentId) return
                 if (activeStream.compareAndSet(stream, null)) {
-                    stream.completion.complete(parser.streamEnd(msg.payload))
+                    val end = parser.streamEnd(msg.payload)
+                    stream.completion.complete(end)
                     stream.chunks.close()
+                    stream.held?.let { held ->
+                        val navigation = end.intent?.takeIf { it.domain == "navigation" }
+                        val result = if (navigation == null) held.copy(asrText = end.asrText)
+                            else ActionReply(navigation, "", end.asrText)
+                        slot?.deferred?.complete(result)
+                    }
                 }
             }
             else -> Unit

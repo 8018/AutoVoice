@@ -14,6 +14,23 @@ class NavigationTaskUseCaseTest {
         Stop(it, it, listOf(Place(it, it, Point(31.1, 121.1, Crs.GCJ02), evidenceRef = "ev-$it")))
     })
 
+    @Test fun eachNewTaskStartsAtOneAndOldOperationCannotCompleteOnAnEqualRevision() {
+        fun begin(): NavigationOperation {
+            tasks.submit(tasks.capture("first", 3), TripEvent.Offer(trip))
+            assertEquals(1L, tasks.current!!.identity.revision)
+            tasks.submit(tasks.capture("confirm", 3), TripEvent.Confirm("confirm"))
+            return operations.last()
+        }
+        val old = begin()
+        val next = begin()
+        assertNotEquals(old.identity.taskId, next.identity.taskId)
+        assertEquals(2L, next.identity.revision)
+        val prepared = TripEvent.Prepared("confirm", true)
+        assertEquals(Admission.STALE, tasks.complete(old, prepared))
+        assertEquals(Admission.ACCEPTED, tasks.complete(next, prepared))
+        assertEquals(1, operations.count { it.effect is TripEffect.Start })
+    }
+
     @Test fun lateFirstTurnAndOldConnectionNeverReplaceANewerTask() {
         val old = tasks.capture("older", 3)
         val first = tasks.capture("first", 3)

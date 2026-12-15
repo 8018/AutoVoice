@@ -3,6 +3,7 @@ package com.autovoice.app
 import android.content.Context
 import com.autovoice.audiofrontend.RenderReferenceFrame
 import com.autovoice.audiofrontend.RenderReferenceSink
+import com.autovoice.app.navigation.NavigationInputController
 import com.autovoice.business.*
 import com.autovoice.business.vehicle.MockVehicleState
 import com.autovoice.business.vehicle.VehicleContextProvider
@@ -42,6 +43,7 @@ internal object AppVoiceAssembly {
         onReplyText: (String) -> Unit = {},
         onDocumentReply: (String, String, Boolean) -> Unit = { _, text, _ -> onReplyText(text) },
         dialogueManager: AppDialogueManager? = null,
+        navigationInput: NavigationInputController? = null,
         onCloudPending: (Boolean) -> Unit = {},
         onConversationMode: (Boolean) -> Unit = {},
         onDialogueState: (DialogueSnapshot) -> Unit = {},
@@ -68,6 +70,7 @@ internal object AppVoiceAssembly {
             val owner = GatewayConnectionOwner(cfg.cloud, scope, newsEnabled = BuildConfig.NEWS_STREAM,
                 locationProvider = { vehicleContext.snapshot().position?.let { it.latitude to it.longitude } },
                 navigationContextProvider = { dialogueManager?.navigationContext()?.toGatewayContext() },
+                captureNavigation = navigationInput?.let { it::wireContext },
             )
             cleanup.addLast { owner.close() }
             val telemetryScope = CoroutineScope(SupervisorJob() + Dispatchers.IO)
@@ -80,7 +83,10 @@ internal object AppVoiceAssembly {
             val bindings = ApplicationGatewayBindings(owner, onGuideChanged,
                 onNavigationContextMissing = { dialogueManager?.onContextMissing(it) },
                 onSessionRecovery = { _, _ -> dialogueManager?.onTransportReady() },
-                onLost = { dialogueManager?.onTransportDisconnected() },
+                onLost = {
+                    navigationInput?.connectionLost()
+                    dialogueManager?.onTransportDisconnected()
+                },
             )
             cleanup.addLast { bindings.close() }
             val render = AtomicReference<RenderReferenceSink?>()
@@ -144,6 +150,7 @@ internal object AppVoiceAssembly {
                 },
                 onRecognizedText = onLocalRecognized,
                 localNavigation = localNavigation,
+                adoptedInput = navigationInput,
                 onReplyText = onReplyText,
                 onDocumentReply = onDocumentReply,
                 onCloudPending = onCloudPending,

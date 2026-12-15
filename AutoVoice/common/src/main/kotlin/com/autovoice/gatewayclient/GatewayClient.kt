@@ -1,6 +1,7 @@
 package com.autovoice.gatewayclient
 
 import com.autovoice.voicecore.GatewayMessage
+import com.autovoice.protocol.navigation.NavigationWire
 import com.google.gson.Gson
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.CompletableDeferred
@@ -54,6 +55,7 @@ class GatewayClient(
     private val deviceId: String? = null,
     private val authToken: String? = null,
     private val newsEnabled: Boolean = false,
+    val navigationProposals: Boolean = false,
 ) {
     companion object {
         /** protocol.md §3.1 hello 的客户端标识。 */
@@ -107,7 +109,8 @@ class GatewayClient(
     private var serverCapabilities: Set<String> = emptySet()
 
     fun supportsCapability(capability: String): Boolean =
-        mutableConnectionState.value == GatewayConnectionState.READY && capability in serverCapabilities
+        mutableConnectionState.value == GatewayConnectionState.READY && capability in serverCapabilities &&
+            (capability != NavigationWire.CAPABILITY || navigationProposals)
 
     /** 当前存储的会话 ID（服务端签发）；null = 尚未握手或会话已被清除。 */
     fun currentSessionId(): String? = serverSessionId
@@ -239,8 +242,11 @@ class GatewayClient(
                 "payload" to buildMap {
                     put("client", CLIENT_NAME)
                     put("protocolVersion", PROTOCOL_VERSION)
-                    put("capabilities", listOf("markdown_reply", "tts_pcm_v1", NAVIGATION_ROUTE_PREVIEW_CAPABILITY) +
-                        if (newsEnabled) listOf("news_stream_v1") else emptyList())
+                    put("capabilities", buildList {
+                        addAll(listOf("markdown_reply", "tts_pcm_v1", NAVIGATION_ROUTE_PREVIEW_CAPABILITY))
+                        if (newsEnabled) add("news_stream_v1")
+                        if (navigationProposals) addAll(listOf(NavigationWire.CAPABILITY, "text_recognition_v1"))
+                    })
                     // 仅回带服务端此前签发的 ID；首次连接仍不由客户端预生成。
                     serverSessionId?.let { put("sessionId", it) }
                     // D02b：会话恢复凭据随 sessionId 一同回带（凭据绝不进日志/遥测）
@@ -252,9 +258,11 @@ class GatewayClient(
             ),
         )
 
-    private fun sendFrame(frame: Map<String, Any>) {
+    private fun sendFrame(frame: Map<String, Any>) = sendEncoded(gson.toJson(frame))
+
+    internal fun sendEncoded(frame: String) {
         val ws = webSocket ?: throw GatewayException("not connected")
-        if (!ws.send(gson.toJson(frame))) {
+        if (!ws.send(frame)) {
             throw GatewayException("send failed: websocket not open")
         }
     }

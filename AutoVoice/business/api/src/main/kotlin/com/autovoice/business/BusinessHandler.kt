@@ -1,6 +1,22 @@
 package com.autovoice.business
 
 import com.autovoice.voicecore.Intent
+import com.autovoice.voicecore.GatewayMessage
+
+/** Input identity is frozen before recognition, while only a semantic winner may be adopted. */
+interface AdoptedInputHandler {
+    fun capture(turnId: String, text: String? = null)
+    fun transcript(turnId: String, text: String)
+    fun adopt(turn: AdoptedTurn): String?
+}
+
+data class AdoptedTurn(
+    val turnId: String,
+    val text: String,
+    val intent: Intent? = null,
+    val proposal: GatewayMessage? = null,
+    val cloud: Boolean = true,
+)
 
 /**
  * Boundary between the voice pipeline and product business capabilities.

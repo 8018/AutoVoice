@@ -121,6 +121,11 @@ sealed class Reply {
     abstract val asrText: String
 }
 
+/** Opaque, final wire response. Interpretation waits for arbitration. */
+class ProposalReply(val frame: GatewayMessage, override val asrText: String = "") : Reply() {
+    override val kind: String = "navigation"
+}
+
 /** 纯文本回复。 */
 data class TextReply(
     val text: String,

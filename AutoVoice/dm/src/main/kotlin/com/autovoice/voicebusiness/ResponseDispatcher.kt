@@ -1,6 +1,8 @@
 package com.autovoice.voicebusiness
 
 import com.autovoice.business.BusinessCommand
+import com.autovoice.business.AdoptedInputHandler
+import com.autovoice.business.AdoptedTurn
 import com.autovoice.business.BusinessHandler
 import com.autovoice.business.BusinessResult
 import com.autovoice.tts.TtsOutput
@@ -10,6 +12,7 @@ import com.autovoice.voicecore.AudioReply
 import com.autovoice.voicecore.Intent
 import com.autovoice.voicecore.NluResult
 import com.autovoice.voicecore.Reply
+import com.autovoice.voicecore.ProposalReply
 import com.autovoice.voicecore.StreamingAudioReply
 import com.autovoice.voicecore.TextReply
 
@@ -25,12 +28,15 @@ class ResponseDispatcher(
     private val onReplyText: (String) -> Unit,
     private val beginNews: (String) -> Boolean = { false },
     private val onDocumentReply: (String, String, Boolean) -> Unit = { _, text, _ -> onReplyText(text) },
+    private val adoptedInput: AdoptedInputHandler? = null,
 ) {
     enum class Outcome { OUTPUT_REQUESTED, NO_OUTPUT, STALE }
 
-    private fun dispatchNavigation(turnId: String, text: String): Outcome? {
-        if (turnId.isBlank() || text.isBlank() || !isCurrentTurn(turnId)) return null
-        val response = localNavigation(turnId, text) ?: return null
+    private fun dispatchNavigation(turn: AdoptedTurn): Outcome? {
+        val turnId = turn.turnId
+        if (turnId.isBlank() || !isCurrentTurn(turnId)) return Outcome.STALE
+        val response = if (adoptedInput != null) adoptedInput.adopt(turn) ?: return null
+            else if (turn.text.isNotBlank()) localNavigation(turnId, turn.text) ?: return null else return null
         if (response.isBlank()) return Outcome.NO_OUTPUT
         onReplyText(response)
         output.speak(turnId, response)
@@ -40,8 +46,14 @@ class ResponseDispatcher(
     fun dispatchCloud(turnId: String, reply: Reply): Outcome {
         if (!isCurrentTurn(turnId)) return Outcome.STALE
         if (reply.asrText.isNotBlank()) onRecognized(reply.asrText)
-        dispatchNavigation(turnId, reply.asrText)?.let { return it }
+        val intent = (reply as? ActionReply)?.intent ?: (reply as? AudioReply)?.intent
+        // The negotiated flow already holds the submitted text or the final ASR event.
+        // A model's echoed asrText is not permission to select, confirm or stop.
+        val commandText = if (adoptedInput == null) reply.asrText else ""
+        dispatchNavigation(AdoptedTurn(turnId, commandText, intent, (reply as? ProposalReply)?.frame))
+            ?.let { return it }
         return when (reply) {
+            is ProposalReply -> Outcome.NO_OUTPUT
             is AudioReply -> {
                 val result = reply.intent?.let { execute(turnId, it) }
                     ?: BusinessResult.applied()
@@ -97,7 +109,8 @@ class ResponseDispatcher(
 
     fun dispatchLocal(turnId: String, nlu: NluResult): Outcome {
         nlu.recognizedText?.takeIf(String::isNotBlank)?.let(onRecognized)
-        dispatchNavigation(turnId, nlu.recognizedText.orEmpty())?.let { return it }
+        dispatchNavigation(AdoptedTurn(turnId, nlu.recognizedText.orEmpty(), nlu.intent, cloud = false))
+            ?.let { return it }
         val result = execute(turnId, nlu.intent)
         val applied = result.speakText?.takeIf { result.status == BusinessResult.Status.APPLIED && it.isNotBlank() }
             ?: return Outcome.NO_OUTPUT
@@ -124,7 +137,7 @@ class ResponseDispatcher(
         turnId: String,
         intent: Intent,
     ): BusinessResult {
-        if (turnId.isBlank() || !isCurrentTurn(turnId)) {
+        if (turnId.isBlank() || !isCurrentTurn(turnId) || (adoptedInput != null && intent.domain == "navigation")) {
             return BusinessResult.rejected()
         }
         val result = business.handle(BusinessCommand(turnId, intent))
