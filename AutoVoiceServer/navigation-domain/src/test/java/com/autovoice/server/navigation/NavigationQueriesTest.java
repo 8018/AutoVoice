@@ -18,11 +18,22 @@ class NavigationQueriesTest {
         assertEquals(Purpose.NAVIGATE, request.purpose());
         assertEquals(Set.of(Routing.AVOID_HIGHWAYS), request.requirements());
         assertTrue(request.preferences().isEmpty());
-        assertEquals(Purpose.PREVIEW, normalize("先去公司再回家，只看看不走高速的路线", names, null).purpose());
-        assertEquals(Set.of(Routing.AVOID_HIGHWAYS), normalize("导航回家，少走高速", names, null).preferences());
-        assertEquals(Purpose.SEARCH, normalize("找星巴克", names, null).purpose());
-        assertEquals(Purpose.SEARCH, normalize("不要导航去第二个", names, null).purpose());
-        assertThrows(IllegalArgumentException.class, () -> normalize("去杭州，优先走高速，不走高速", names, null));
+        assertEquals(Purpose.PREVIEW, normalize("先去公司再回家，只看看不走高速的路线", List.of("公司", "家"), null).purpose());
+        assertEquals(Set.of(Routing.AVOID_HIGHWAYS), normalize("导航回家，少走高速", List.of("家"), null).preferences());
+        assertEquals(Purpose.SEARCH, normalize("找星巴克", List.of("星巴克"), null).purpose());
+        assertEquals(Purpose.SEARCH, normalize("不要导航去第二个", List.of("第二个"), null).purpose());
+        assertThrows(IllegalArgumentException.class, () -> normalize("去杭州，优先走高速，不走高速", List.of("杭州"), null));
+    }
+
+    @Test void explicitOrderAndHardRequirementsMustSurviveModelOmissions() {
+        var text = "先去上海虹桥站，再去静安寺，最后到外滩，不要走高速。";
+        var names = List.of("上海虹桥站", "静安寺", "外滩");
+        for (var pref : new String[]{null, "AVOID_HIGHWAYS"}) {
+            assertEquals(Set.of(Routing.AVOID_HIGHWAYS), normalize(text, names, pref).requirements());
+        }
+        assertThrows(IllegalArgumentException.class, () -> normalize(text, List.of("上海虹桥站", "外滩", "静安寺"), null));
+        assertThrows(IllegalArgumentException.class, () -> normalize(text, List.of("上海虹桥站", "外滩"), null));
+        assertEquals(Purpose.NAVIGATE, normalize("请".repeat(10000) + "去外滩", List.of("外滩"), null).purpose());
     }
 
     @Test void twoSourcesKeepOrderAndOnlyResolveEachIdenticalQueryOnce() {

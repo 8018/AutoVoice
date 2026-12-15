@@ -184,33 +184,62 @@ final class NavigationToolFacade {
                 stops.add(new NavigationQuery.StopQuery(name.textValue(), filter.isEmpty() ? "" : filter.toString()));
             }
             var query = NavigationQuery.interpret(utterance, stops, args.path("routePreviewPreference").asText(null));
-            return new NavigationQueries(stop -> resolvePlace(source, stop, trace)).resolve(query);
+            var results = queryPlaces(source, query, trace);
+            return new NavigationQueries(results::get).resolve(query);
         } catch (java.io.IOException error) {
             throw new IllegalArgumentException("invalid navigation arguments", error);
         }
     }
 
-    private PlaceResolver.Result resolvePlace(ObjectNode source, NavigationQuery.StopQuery stop, NavigationTrace trace) {
-        try {
-            ObjectNode one = source.deepCopy();
-            one.remove(List.of("routePreviewPreference", "constraints"));
-            one.putArray("destinations").add(stop.name());
-            if (!stop.filterKey().isBlank()) one.putArray("constraints").add(JSON.readTree(stop.filterKey()));
-            var output = JSON.readTree(resolve(one.toString(), trace));
-            if (output.path("blocked").asBoolean()) throw new IllegalArgumentException(output.path("message").asText());
-            var places = new ArrayList<PlaceResolver.Place>();
-            for (var poi : output.path("destinations").path(0).path("candidates")) {
-                if (!poi.path("lat").isNumber() || !poi.path("lon").isNumber()) continue;
-                places.add(new PlaceResolver.Place(poi.path("poiname").textValue(), poi.get("lat").doubleValue(),
-                        poi.get("lon").doubleValue(), "GCJ02", java.util.UUID.randomUUID().toString()));
-            }
-            return new PlaceResolver.Result(places, null);
-        } catch (java.io.IOException error) {
-            throw new ToolFailure("invalid place response", error);
+    /** Keep one city lookup and one source trace even when a trip contains repeated stops. */
+    private Map<NavigationQuery.StopQuery, PlaceResolver.Result> queryPlaces(
+            ObjectNode source, NavigationQuery query, NavigationTrace trace) throws java.io.IOException {
+        var batch = source.deepCopy();
+        batch.remove(List.of("routePreviewPreference", "constraints"));
+        var names = batch.putArray("destinations");
+        var filters = JSON.createArrayNode();
+        var keys = query.stops().stream().distinct().filter(stop -> {
+            if (NavigationQueries.savedRef(stop.name()) == null) return true;
+            if (!stop.filterKey().isEmpty()) throw new IllegalArgumentException("无法核验常用地址附加条件。");
+            return false;
+        }).toList();
+        if (keys.isEmpty()) return Map.of();
+        for (var stop : keys) {
+            names.add(stop.name());
+            filters.add(stop.filterKey().isEmpty() ? JSON.createObjectNode() : JSON.readTree(stop.filterKey()));
         }
+        if (keys.stream().anyMatch(stop -> !stop.filterKey().isEmpty())) batch.set("constraints", filters);
+        var output = JSON.readTree(resolve(batch.toString(), trace, query.stops().size() > 1));
+        if (output.path("blocked").asBoolean()) throw new IllegalArgumentException(output.path("message").asText());
+        var resolved = output.path("destinations");
+        if (!resolved.isArray() || resolved.size() != keys.size())
+            throw new IllegalArgumentException("请确认完整的有序地点。");
+        var results = new LinkedHashMap<NavigationQuery.StopQuery, PlaceResolver.Result>();
+        for (int i = 0; i < keys.size(); i++) {
+            var places = new ArrayList<PlaceResolver.Place>();
+            for (var poi : resolved.get(i).path("candidates")) {
+                if (!poi.path("lat").isNumber() || !poi.path("lon").isNumber()) continue;
+                var evidence = new ArrayList<PlaceResolver.Evidence>();
+                for (var item : poi.path("conditionEvidence")) {
+                    var details = new LinkedHashMap<String, String>();
+                    item.fields().forEachRemaining(entry -> details.put(entry.getKey(), entry.getValue().asText()));
+                    evidence.add(new PlaceResolver.Evidence(item.path("source").asText(), item.path("field").asText(),
+                            item.path("value").asText(), Instant.parse(item.path("retrievedAt").asText()), details));
+                }
+                places.add(new PlaceResolver.Place(poi.path("poiname").textValue(), poi.get("lat").doubleValue(),
+                        poi.get("lon").doubleValue(), "GCJ02", java.util.UUID.randomUUID().toString(), evidence));
+                if (places.size() == 3) break;
+            }
+            results.put(keys.get(i), new PlaceResolver.Result(places, null));
+        }
+        return results;
     }
 
     String resolve(String argumentsJson, NavigationTrace trace) {
+        return resolve(argumentsJson, trace, false);
+    }
+
+    private String resolve(String argumentsJson, NavigationTrace trace, boolean multiStopRequest) {
         var invocation = new NavigationToolFacade(tools,caller,nanoTime,sleeper,poiRateGate,trace,
                 coordinateSearchFallbacks, policy);
         invocation.accessPoints = accessPoints;
@@ -220,7 +249,7 @@ final class NavigationToolFacade {
         trace.arguments("bound",argumentsJson);
         String outcome="map_error";
         try {
-            String result=invocation.resolveInternal(argumentsJson);
+            String result=invocation.resolveInternal(argumentsJson, multiStopRequest);
             JsonNode data=JSON.readTree(result);
             outcome=data.path("blocked").asBoolean() ?
                     (NavigationPlaceConstraintService.UNVERIFIED.equals(data.path("message").asText()) ? "conditions_unverified" : "capability_unverified")
@@ -230,7 +259,7 @@ final class NavigationToolFacade {
         finally { trace.finish(outcome,TimeUnit.NANOSECONDS.toMillis(System.nanoTime()-started)); }
     }
 
-    private String resolveInternal(String argumentsJson) {
+    private String resolveInternal(String argumentsJson, boolean multiStopRequest) {
         try {
             JsonNode args = JSON.readTree(argumentsJson);
             if (args.has("chargingPlan")) return ChargingTripPlanner.resolve(args, chargingInputs);
@@ -284,7 +313,7 @@ final class NavigationToolFacade {
             String location = args.path("location").asText("");
             if (parseLocation(location) == null) location = "";
             int limit = Math.max(1, Math.min(3, args.path("limit").asInt(3)));
-            boolean multiStop = destinations.size() > 1;
+            boolean multiStop = multiStopRequest || destinations.size() > 1;
             if (multiStop) limit = 3;
             Set<CandidateKey> excluded = candidateKeys(args.path("excluded"));
             ObjectNode out = JSON.createObjectNode();

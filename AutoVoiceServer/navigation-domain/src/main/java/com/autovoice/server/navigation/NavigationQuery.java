@@ -12,7 +12,8 @@ public record NavigationQuery(Purpose purpose, List<StopQuery> stops, Set<Routin
     public enum Purpose { SEARCH, PREVIEW, NAVIGATE }
     public enum Routing { AVOID_HIGHWAYS, PREFER_HIGHWAYS, AVOID_CONGESTION, LESS_TOLLS, FASTEST }
     private static final Pattern PREVIEW = Pattern.compile("只看|看看|预览|比较路线|怎么走|多远|多久|路线有几");
-    private static final Pattern MOTION = Pattern.compile("^(?:请|帮我|麻烦|我要|我想|带我|开车|先|现在|直接|开始)*(?:导航|去|回家|回公司|带我去)");
+    private static final Pattern MOTION = Pattern.compile("^(?:请|帮我|麻烦|我要|我想|带我|开车|先|现在|直接|开始)*+(?:导航|去|回家|回公司|带我去)");
+    private static final Pattern NEXT_STOP = Pattern.compile("(?:再|然后|接着|最后)(?:去|到|回|前往)");
     private static final Pattern NEGATION = Pattern.compile("不要(?:去|导航)|别(?:去|导航)|不用导航|翻译|是什么意思");
 
     /** Distinct filters on the same name must never share results. */
@@ -47,7 +48,8 @@ public record NavigationQuery(Purpose purpose, List<StopQuery> stops, Set<Routin
                 : MOTION.matcher(text).find() ? Purpose.NAVIGATE : Purpose.SEARCH;
         var soft = EnumSet.noneOf(Routing.class);
         var hard = EnumSet.noneOf(Routing.class);
-        if (text.contains("别走高速") || text.contains("不走高速") || text.contains("避开高速")) {
+        verifyOrder(text, stops);
+        if (text.contains("别走高速") || text.contains("不走高速") || text.contains("不要走高速") || text.contains("避开高速")) {
             hard.add(Routing.AVOID_HIGHWAYS);
         } else if (text.contains("少走高速")) soft.add(Routing.AVOID_HIGHWAYS);
         if (text.contains("高速优先") || text.contains("优先走高速")) soft.add(Routing.PREFER_HIGHWAYS);
@@ -58,6 +60,21 @@ public record NavigationQuery(Purpose purpose, List<StopQuery> stops, Set<Routin
             soft.add(Routing.valueOf(modelPreference));
         }
         return new NavigationQuery(purpose, stops, soft, hard);
+    }
+
+    private static void verifyOrder(String text, List<StopQuery> stops) {
+        long links = NEXT_STOP.matcher(text).results().count();
+        if (links == 0 && stops.size() <= 1) return;
+        if (links >= stops.size()) throw new IllegalArgumentException("请确认是否遗漏了途经点。");
+        int cursor = 0;
+        for (var stop : stops) {
+            String name = stop.name().replaceAll("\\s+", "");
+            String saved = NavigationQueries.savedRef(name);
+            if (saved != null) name = saved.equals("home") ? "家" : "公司";
+            int at = text.indexOf(name, cursor);
+            if (at < 0) throw new IllegalArgumentException("请确认途经点和目的地的顺序。");
+            cursor = at + name.length();
+        }
     }
 
     public NavigationQuery replace(int index, String name) {
