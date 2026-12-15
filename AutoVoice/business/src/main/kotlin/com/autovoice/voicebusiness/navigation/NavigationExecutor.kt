@@ -58,10 +58,7 @@ class NavigationExecutor(
 
     /** Compatibility entry point for callers that only need to know whether the command was adopted. */
     fun execute(intent: Intent, turnId: String = "legacy-navigation-turn"): Boolean =
-        when (executeWithResult(intent, turnId).status) {
-            NavigationActionStatus.PENDING, NavigationActionStatus.ACCEPTED, NavigationActionStatus.SUCCEEDED -> true
-            NavigationActionStatus.UNSUPPORTED, NavigationActionStatus.FAILED -> false
-        }
+        executeWithResult(intent, turnId).accepted
 
     @Synchronized
     fun executeWithResult(
@@ -330,16 +327,13 @@ class NavigationExecutor(
         operationId: String,
         isGpsCoordinate: Boolean = false,
     ): NavigationActionResult {
-        val target = trip.destination
-        val waypoints = trip.waypoints.map { Waypoint(it.name, it.latitude, it.longitude) }
-        val uri = if (waypoints.isEmpty()) buildNaviUri(target.name, target.latitude, target.longitude, isGpsCoordinate)
-            else buildRoutePlanUri(target.name, target.latitude, target.longitude, waypoints)
+        val uri = handoffUri(trip, isGpsCoordinate)
         val handoffGeneration = session.beginHandoff(trip, isGpsCoordinate)
         clearCandidatesBeforeOpen()
         val opened = runCatching { (!isGpsCoordinate && embeddedStart(trip)) || opener(uri) }.getOrDefault(false)
         session.finishHandoff(handoffGeneration, opened)
         return if (opened) {
-            val message = if (waypoints.isEmpty()) "已打开高德地图，请查看导航" else "已打开高德地图，请查看路线规划"
+            val message = if (trip.waypoints.isEmpty()) "已打开高德地图，请查看导航" else "已打开高德地图，请查看路线规划"
             NavigationActionResult(operationId, NavigationActionStatus.ACCEPTED, message)
         } else {
             NavigationActionResult(
@@ -383,30 +377,6 @@ class NavigationExecutor(
     private fun parseWaypoints(json: String): List<Waypoint>? =
         parseCandidates(json)?.map { Waypoint(it.poiname, it.lat, it.lon) }
 
-    /** 单目的地高德导航 URI（spec §4.2）；poiname 经 URL 编码（中文/空格合法化）。 */
-    private fun buildNaviUri(poiname: String, lat: Double, lon: Double, isGpsCoordinate: Boolean): String {
-        val encoded = URLEncoder.encode(poiname, Charsets.UTF_8.name())
-        val coordinateType = if (isGpsCoordinate) "&dev=1" else ""
-        return "androidamap://navi?sourceApplication=$SOURCE_APPLICATION&poiname=$encoded&lat=$lat&lon=$lon$coordinateType"
-    }
-
-    /** 多目的地高德路线规划 URI（amapuri://route/plan，官方途经点协议）：
-     *  终点 = 最终目的地（dlat/dlon/dname），途经 = waypoints（vian 数量 + vialons/vialats/vianames，
-     *  `|` 分隔且数量一致），驾车 t=0，GCJ-02 无偏移 dev=0。 */
-    private fun buildRoutePlanUri(poiname: String, lat: Double, lon: Double, waypoints: List<Waypoint>): String {
-        val dname = URLEncoder.encode(poiname, Charsets.UTF_8.name())
-        // 先对单个值编码、再以原始 | 连接（分隔符不编码，中文/空格经 encode 合法化）
-        val vialons = waypoints.joinToString("|") { it.lon.toString() }
-        val vialats = waypoints.joinToString("|") { it.lat.toString() }
-        val vianames = waypoints.joinToString("|") {
-            URLEncoder.encode(it.poiname, Charsets.UTF_8.name())
-        }
-        return "amapuri://route/plan?sourceApplication=$SOURCE_APPLICATION" +
-                "&dlat=$lat&dlon=$lon&dname=$dname" +
-                "&vian=${waypoints.size}&vialons=$vialons&vialats=$vialats&vianames=$vianames" +
-                "&t=0&dev=0"
-    }
-
     /** 途经点（多目的地中间站）：名称 + GCJ-02 坐标。 */
     data class Waypoint(val poiname: String, val lat: Double, val lon: Double)
 
@@ -421,6 +391,37 @@ class NavigationExecutor(
     )
 
     companion object {
+        fun handoffUri(trip: NavigationTrip, gps: Boolean = false): String {
+            val target = trip.destination
+            val waypoints = trip.waypoints.map { Waypoint(it.name, it.latitude, it.longitude) }
+            return if (waypoints.isEmpty()) buildNaviUri(target.name, target.latitude, target.longitude, gps)
+            else buildRoutePlanUri(target.name, target.latitude, target.longitude, waypoints)
+        }
+
+        /** 单目的地高德导航 URI（spec §4.2）；poiname 经 URL 编码（中文/空格合法化）。 */
+        private fun buildNaviUri(poiname: String, lat: Double, lon: Double, isGpsCoordinate: Boolean): String {
+            val encoded = URLEncoder.encode(poiname, Charsets.UTF_8.name())
+            val coordinateType = if (isGpsCoordinate) "&dev=1" else ""
+            return "androidamap://navi?sourceApplication=$SOURCE_APPLICATION&poiname=$encoded&lat=$lat&lon=$lon$coordinateType"
+        }
+
+        /** 多目的地高德路线规划 URI（amapuri://route/plan，官方途经点协议）：
+         *  终点 = 最终目的地（dlat/dlon/dname），途经 = waypoints（vian 数量 + vialons/vialats/vianames，
+         *  `|` 分隔且数量一致），驾车 t=0，GCJ-02 无偏移 dev=0。 */
+        private fun buildRoutePlanUri(poiname: String, lat: Double, lon: Double, waypoints: List<Waypoint>): String {
+            val dname = URLEncoder.encode(poiname, Charsets.UTF_8.name())
+            // 先对单个值编码、再以原始 | 连接（分隔符不编码，中文/空格经 encode 合法化）
+            val vialons = waypoints.joinToString("|") { it.lon.toString() }
+            val vialats = waypoints.joinToString("|") { it.lat.toString() }
+            val vianames = waypoints.joinToString("|") {
+                URLEncoder.encode(it.poiname, Charsets.UTF_8.name())
+            }
+            return "amapuri://route/plan?sourceApplication=$SOURCE_APPLICATION" +
+                    "&dlat=$lat&dlon=$lon&dname=$dname" +
+                    "&vian=${waypoints.size}&vialons=$vialons&vialats=$vialats&vianames=$vianames" +
+                    "&t=0&dev=0"
+        }
+
         const val DOMAIN_NAVIGATION = "navigation"
         const val INTENT_NAVIGATE = "navigate"
         const val INTENT_PREVIEW_ROUTES = "preview_routes"

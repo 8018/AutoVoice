@@ -99,7 +99,7 @@ internal fun NavigationRuntimePanel(state: NavigationRuntimeUi, runtime: Navigat
         }
         val active = snapshot.active
         if (active != null) {
-            Text("前往${active.trip.destination.name}", style = MaterialTheme.typography.titleMedium)
+            Text(active.trip?.let { "前往${it.destination.name}" } ?: "导航进行中", style = MaterialTheme.typography.titleMedium)
             NavigationProgress(state)
             FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                 OutlinedButton(onClick = { runtime.setMapVisible(true) }) { Text("查看地图") }

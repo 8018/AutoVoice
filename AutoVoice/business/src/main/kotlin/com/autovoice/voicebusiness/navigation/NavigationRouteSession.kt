@@ -5,7 +5,8 @@ data class MapPlan(
     val routes: List<MapRoute>? = null,
     val selectable: Boolean = true,
 )
-data class MapActiveTrip(val identity: MapTripIdentity, val trip: NavigationTrip)
+/** The itinerary is unavailable after process recovery, but the map identity can be verified. */
+data class MapActiveTrip(val identity: MapTripIdentity, val trip: NavigationTrip?)
 data class MapSearch(
     val operationId: String,
     val identity: MapTripIdentity,
@@ -68,10 +69,18 @@ class NavigationRouteSession(private val elapsedMs: () -> Long) {
         return MapStart(tripId, planId, pathId).also { snapshot = snapshot.copy(starting = it) }
     }
 
-    fun started(request: MapStart): Boolean {
-        if (snapshot.starting != request) return false
-        val trip = snapshot.plan?.request?.trip ?: return false
-        val identity = MapTripIdentity(request.tripId, 1, request.pathId)
+    fun restoreStart(request: MapStart) {
+        check(!closed && snapshot == NavigationRouteSnapshot())
+        snapshot = NavigationRouteSnapshot(starting = request)
+    }
+
+    fun started(
+        request: MapStart,
+        identity: MapTripIdentity = MapTripIdentity(request.tripId, 1, request.pathId),
+    ): Boolean {
+        if (snapshot.starting != request || identity.tripId != request.tripId ||
+            identity.revision < 1 || identity.pathId != request.pathId) return false
+        val trip = snapshot.plan?.request?.trip
         snapshot = snapshot.copy(plan = null, starting = null, active = MapActiveTrip(identity, trip), lastTrip = trip)
         return true
     }

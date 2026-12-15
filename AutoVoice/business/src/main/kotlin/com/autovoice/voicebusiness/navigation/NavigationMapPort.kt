@@ -16,6 +16,21 @@ data class MapPlanRequest(
 data class MapRoute(val id: String, val meters: Int?, val seconds: Int?, val tollYuan: Double?)
 data class MapStart(val tripId: String, val planId: String, val pathId: String)
 data class MapTripIdentity(val tripId: String, val revision: Long, val pathId: String)
+
+sealed interface MapObservation {
+    /** Definitive only when this start cannot still complete. */
+    data object NotStarted : MapObservation
+    data class Active(val identity: MapTripIdentity) : MapObservation
+    data object Unknown : MapObservation
+}
+
+/** Recovery contains opaque IDs only. No places, route geometry, or permission to start. */
+data class PendingMapStart(
+    val operationId: String,
+    val start: MapStart,
+    val stopId: String? = null,
+    val stopTarget: MapTripIdentity? = null,
+)
 data class MapProgress(val identity: MapTripIdentity, val observedAtMs: Long, val meters: Int?, val seconds: Int?)
 data class MapAlongStop(val target: NavigationTarget, val extraMeters: Int? = null, val extraSeconds: Int? = null)
 enum class MapAlongCategory(val label: String) {
@@ -52,6 +67,7 @@ sealed interface NavigationMapEvent {
 interface NavigationMapPort : AutoCloseable {
     fun plan(request: MapPlanRequest): Boolean
     fun start(request: MapStart): Boolean
+    fun reconcile(start: MapStart): MapObservation = MapObservation.Unknown
     fun stop(operationId: String, identity: MapTripIdentity): Boolean
     fun search(operationId: String, identity: MapTripIdentity, category: MapAlongCategory): Boolean
     fun setGuidanceMuted(muted: Boolean): Boolean
