@@ -21,13 +21,24 @@ class ResponseDispatcher(
     private val onFailure: (String) -> Unit = {},
     private val isCurrentTurn: (String) -> Boolean,
     private val onRecognized: (String?) -> Unit,
+    private val localNavigation: (String, String) -> String? = { _, _ -> null },
     private val onReplyText: (String) -> Unit,
 ) {
     enum class Outcome { OUTPUT_REQUESTED, NO_OUTPUT, STALE }
 
+    private fun dispatchNavigation(turnId: String, text: String): Outcome? {
+        if (turnId.isBlank() || text.isBlank() || !isCurrentTurn(turnId)) return null
+        val response = localNavigation(turnId, text) ?: return null
+        if (response.isBlank()) return Outcome.NO_OUTPUT
+        onReplyText(response)
+        output.speak(turnId, response)
+        return Outcome.OUTPUT_REQUESTED
+    }
+
     fun dispatchCloud(turnId: String, reply: Reply): Outcome {
         if (!isCurrentTurn(turnId)) return Outcome.STALE
         if (reply.asrText.isNotBlank()) onRecognized(reply.asrText)
+        dispatchNavigation(turnId, reply.asrText)?.let { return it }
         return when (reply) {
             is AudioReply -> {
                 val result = reply.intent?.let { execute(turnId, it) }
@@ -61,7 +72,7 @@ class ResponseDispatcher(
                 when (result.status) {
                     BusinessResult.Status.APPLIED -> {
                         // Only the device knows the actual post-operation state.
-                        val spoken = if (reply.intent.isNavigationStop() || (reply.intent.domain == "climate" && reply.intent.intent == "apply"))
+                        val spoken = if (reply.intent.domain == "navigation" || (reply.intent.domain == "climate" && reply.intent.intent == "apply"))
                             result.speakText ?: reply.speakText else reply.speakText
                         if (spoken.isNotBlank()) onReplyText(spoken)
                         if (spoken.isBlank()) Outcome.NO_OUTPUT else {
@@ -81,6 +92,7 @@ class ResponseDispatcher(
 
     fun dispatchLocal(turnId: String, nlu: NluResult): Outcome {
         nlu.recognizedText?.takeIf(String::isNotBlank)?.let(onRecognized)
+        dispatchNavigation(turnId, nlu.recognizedText.orEmpty())?.let { return it }
         val result = execute(turnId, nlu.intent)
         val applied = result.speakText?.takeIf { result.status == BusinessResult.Status.APPLIED && it.isNotBlank() }
             ?: return Outcome.NO_OUTPUT

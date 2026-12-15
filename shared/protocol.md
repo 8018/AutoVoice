@@ -109,12 +109,13 @@
 }
 ```
 
-（与 `shared/fixtures/gateway-hello.json` 一致；示例中的 `sessionId` 仅为展示，客户端可不携带。）
+上例沿用 `shared/fixtures/gateway-hello.json` 的 1.1 格式。支持行程草稿的 Android 客户端发送 1.2。
 
 | 字段 | 类型 | 说明 |
 | --- | --- | --- |
 | `client` | string | 客户端标识，如 `autovoice-android` |
-| `protocolVersion` | string | 协议版本，当前 `"1.1"`（v1.1：TTS 解耦——reply 不再携带音频，新增 `tts_request`/`tts_response`） |
+| `protocolVersion` | string | 1.1 支持独立 TTS，1.2 增加多站行程草稿。客户端收到 `draft_trip` 或带途经点的 `navigate` 后先逐站消歧，再等待用户确认 |
+| `capabilities` | string[]（可选） | 路线预览需声明 `navigation_route_preview`。客户端仅在当次 `ready` 也包含该能力时发送预览请求 |
 | `sessionId` | string（可选） | 会话 ID，本会话内所有消息复用。**服务端权威**：客户端不预生成（首次连接可不携带，由服务端创建并在 `ready` 中回传采纳值）；重连时回带最近一次 `ready` 的值以恢复 Skills/MCP 上下文；携带时服务端优先采纳，未登记的会话自动创建 |
 | `resumeToken` | string（可选，D02a） | 会话恢复凭据，由 `ready` 签发、独立于可展示的 `sessionId`。网关 `auth-enabled` 时恢复既有会话必须同时携带 `sessionId` + `resumeToken`：跨设备/凭据错误 → `error(SESSION_RECOVER_DENIED)` + 关闭；会话过期 → `error(SESSION_EXPIRED)` + 关闭（客户端清除本地会话上下文后不带 `sessionId` 重连即可新建）。凭据不写入任何日志/遥测。鉴权未启用时忽略本字段（裸连兼容路径） |
 | `deviceId` | string（可选） | 设备标识（多设备加固 M1/M5）。网关 `auth-enabled` 时**必填**（与 `authToken` 一同校验），未启用鉴权时携带亦无副作用 |

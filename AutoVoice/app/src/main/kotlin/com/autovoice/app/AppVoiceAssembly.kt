@@ -37,6 +37,7 @@ internal object AppVoiceAssembly {
         vehicle: MockVehicleState,
         scope: CoroutineScope = CoroutineScope(SupervisorJob() + Dispatchers.IO),
         onVehicleApplied: () -> Unit = {},
+        localNavigation: (String, String) -> String? = { _, _ -> null },
         onLocalRecognized: (String?) -> Unit = {},
         onReplyText: (String) -> Unit = {},
         dialogueManager: AppDialogueManager? = null,
@@ -140,6 +141,7 @@ internal object AppVoiceAssembly {
                     telemetry.recordFor(turnId, TelemetryStages.EXECUTE, "warn", mapOf("result" to "failed"))
                 },
                 onRecognizedText = onLocalRecognized,
+                localNavigation = localNavigation,
                 onReplyText = onReplyText,
                 onCloudPending = onCloudPending,
                 onDialogueState = onDialogueState,
@@ -158,7 +160,7 @@ internal object AppVoiceAssembly {
             }
             dialogueManager?.bindNavigationContextSender(bindings::sendNavigationSelectionStart)
             dialogueManager?.bindUiActions(business, dm::dismissFollowUp)
-            return AppVoiceSession(engine, voice.app, dm, output, ::release)
+            return AppVoiceSession(engine, voice.app, dm, output, telemetry, owner, ::release)
         } catch (error: Throwable) {
             release()
             throw error

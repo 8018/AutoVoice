@@ -9,6 +9,23 @@ import org.junit.jupiter.api.Assertions.assertTrue
 import org.junit.jupiter.api.Test
 
 class AppDialogueManagerTest {
+    @Test fun previewSelectionKeepsPreferenceAndCannotStartGuidance() {
+        val requests = mutableListOf<RoutePreference?>()
+        val manager = AppDialogueManager({ "interaction" }, {}, { error("unexpected URI") },
+            mapRequest = { _, id, _, preference ->
+                requests.add(preference)
+                NavigationActionResult(id, NavigationActionStatus.PENDING, "查询中")
+            })
+        manager.bindUiActions(DefaultBusinessHandler(MockVehicleState(), manager.navigationExecutor)) { _, _ -> }
+        val candidate = NavigationExecutor.NavigationCandidate("机场", 30.0, 104.0, candidateId = "a")
+        manager.navigationSession.offer(listOf(candidate), "choices", "turn", true, RoutePreference.LESS_TOLLS)
+        val shown = manager.navigationSession.snapshot
+        manager.selectCandidate(shown, candidate)
+        manager.selectCandidate(shown, candidate)
+        assertEquals(listOf(RoutePreference.LESS_TOLLS), requests)
+        assertEquals(NavigationHandoff.NONE, manager.navigationSession.snapshot.handoff)
+    }
+
     @Test
     fun `only a dismissal of the displayed list closes its owning follow up once`() {
         val closed = mutableListOf<Pair<String, String>>()

@@ -1,5 +1,8 @@
 package com.autovoice.app.navigation
 
+import kotlinx.coroutines.*
+import com.autovoice.gatewayclient.NavigationRoutePreviewTimeout
+import java.util.Date
 import android.content.Context
 import android.content.pm.PackageManager
 import android.os.Handler
@@ -43,6 +46,9 @@ internal class NavigationRuntime(
         key, position, refreshPosition, publish, captureOperationRecorder,
     )
 
+    private val scope = CoroutineScope(SupervisorJob() + Dispatchers.Main.immediate)
+    private var previewJob: Job? = null
+    @Volatile var previewRoutes: (suspend (MapPlanRequest) -> List<MapRoute>)? = null
     private val session = NavigationRouteSession(main::elapsedMs)
     private val operations = NavigationOperationTracker(main::elapsedMs, captureOperationRecorder)
     private var sdk: AndroidNavigationMap? = null
@@ -61,15 +67,31 @@ internal class NavigationRuntime(
         update(if (sdkEnabled) "已启用高德内嵌导航" else "高德内嵌导航初始化失败，仍可使用高德地图")
     }
 
-    fun handleTrip(trip: NavigationTrip): Boolean {
-        if (!sdkEnabled || closed) return false
-        onMain {
-            submitPlan(MapPlanRequest(operations.begin(PLAN), trip, null, RoutePreference.DEFAULT), true)
+    fun handleTrip(trip: NavigationTrip): Boolean =
+        handleTrip(trip, "", false, null) != null
+
+    /** Returning null leaves normal navigation on the established URI handoff path. */
+    fun handleTrip(
+        trip: NavigationTrip,
+        operationId: String,
+        gps: Boolean,
+        preview: RoutePreference?,
+    ): NavigationActionResult? {
+        if (closed || (preview == null && !sdkEnabled)) return null
+        val request = MapPlanRequest(operations.begin(PLAN), trip, null, preview ?: RoutePreference.DEFAULT, gps)
+        onMain(onClosed = { operations.finish(request.id, UNKNOWN) }) {
+            submitPlan(request, allowStart = preview == null, autoStart = preview == null && trip.waypoints.isEmpty())
         }
-        return true
+        return NavigationActionResult(operationId, NavigationActionStatus.PENDING, "正在查询路线")
     }
 
-    private fun submitPlan(request: MapPlanRequest, allowStart: Boolean) {
+    fun previewTrip(trip: NavigationTrip, gps: Boolean = false) {
+        handleTrip(trip, "", gps, RoutePreference.DEFAULT)
+    }
+
+    private var autoStartPlanId: String? = null
+
+    private fun submitPlan(request: MapPlanRequest, allowStart: Boolean, autoStart: Boolean = false) {
         val adapter = sdk
         if (session.snapshot.active != null || session.snapshot.starting != null) {
             operations.finish(request.id, REJECTED)
@@ -89,6 +111,8 @@ internal class NavigationRuntime(
             operations.finish(plan.id, REJECTED)
             return
         }
+        previewJob?.cancel()
+        autoStartPlanId = plan.id.takeIf { autoStart }
         operations.finish(previousPlan, CANCELLED)
         update("正在查询路线")
         if (adapter != null) {
@@ -97,7 +121,24 @@ internal class NavigationRuntime(
             else main.postDelayed({ failPlan(plan.id, TIMEOUT) }, PLAN_TIMEOUT_MS)
             return
         }
-        failPlan(plan.id, UNSUPPORTED)
+        val remote = previewRoutes
+        if (remote == null) {
+            operations.finish(plan.id, UNSUPPORTED)
+            if (session.planFailed(plan.id)) update("路线预览需要连接在线服务")
+            return
+        }
+        previewJob = scope.launch {
+            try {
+                onMapEvent(NavigationMapEvent.Routes(plan.id, remote(plan)))
+            } catch (_: NavigationRoutePreviewTimeout) {
+                onMain { failPlan(plan.id, TIMEOUT) }
+            } catch (e: CancellationException) {
+                operations.finish(plan.id, CANCELLED)
+                throw e
+            } catch (_: Exception) {
+                onMapEvent(NavigationMapEvent.PlanFailed(plan.id))
+            }
+        }
     }
 
     fun prepareStart(planId: String) {
@@ -117,6 +158,7 @@ internal class NavigationRuntime(
 
     fun dismissPlan(planId: String) {
         if (!session.dismissPlan(planId)) return
+        previewJob?.cancel()
         operations.finish(planId, CANCELLED)
         update()
     }
@@ -286,18 +328,155 @@ internal class NavigationRuntime(
         if (target.stopping != null) return "已发送结束导航请求"
         fun stopCurrent(): String {
             val current = session.snapshot
-            val adapter = sdk ?: return "当前没有正在进行的导航"
+            val adapter = sdk
             if (target.active != null && current.active?.identity == target.active?.identity) return requestStop()
             if (target.starting != null && current.active?.identity?.tripId == target.starting?.tripId) return requestStop()
             val planId = target.plan?.request?.id ?: return "导航行程已变更"
             if (current.plan?.request?.id != planId) return "导航行程已变更"
-            if (current.starting != null) return retireGuidance(adapter)
+            if (current.starting != null) return retireGuidance(adapter ?: return "当前没有正在进行的导航")
             dismissPlan(planId)
             return "已取消路线规划"
         }
         if (main.isMainThread()) return stopCurrent()
         onMain { update(stopCurrent()) }
         return "正在请求结束导航"
+    }
+
+    private fun recordUnavailable(operation: NavigationOperation, outcome: NavigationOutcome, message: String): String =
+        finish(operations.begin(operation), outcome, message)
+
+    /** Voice input can arrive off-main. Read-only answers use a coherent immutable snapshot. */
+    fun resolveVoiceCommand(text: String): (() -> String)? {
+        val normalized = text.filterNot(Char::isWhitespace).trim { it in "。！？!?.，," }
+        if (normalized in setOf("停止导航", "结束导航")) return null
+        val routeIndex = ROUTE_ORDINAL.matchEntire(normalized)?.groupValues?.get(1)?.let { ordinal ->
+            listOf("一", "二", "三", "四", "五").indexOf(ordinal).takeIf { it >= 0 }
+                ?: ordinal.toIntOrNull()?.minus(1)
+        }
+        if (routeIndex != null) {
+            val plan = latest.snapshot.plan ?: return { recordUnavailable(START, REJECTED, "当前没有可选择的路线列表") }
+            if (!plan.selectable) return { recordUnavailable(START, UNSUPPORTED, "这是路线预览，高德地图会在出发时重新规划") }
+            val route = plan.routes?.getOrNull(routeIndex)
+                ?: return { recordUnavailable(START, REJECTED, "路线列表中没有这条路线") }
+            return { onMain { start(plan.request.id, route.id) }; "" }
+        }
+        val current = latest
+        val currentPlan = current.snapshot.plan
+        when (val command = parseRouteVoiceCommand(normalized)) {
+            is RouteVoiceCommand.Preference -> if (currentPlan != null) {
+                val planId = currentPlan.request.id
+                return {
+                    onMain { changePreference(planId, command.value) }
+                    "正在按${command.value.label}查询路线"
+                }
+            }
+            RouteVoiceCommand.PrepareStart -> {
+                val plan = currentPlan
+                    ?: return { recordUnavailable(START, REJECTED, "当前没有路线预览，请先查询路线") }
+                if (!current.embeddedEnabled) {
+                    return { recordUnavailable(START, UNSUPPORTED, "当前只有高德路线预览，无法按预览路线启动。请重新发起目的地导航。") }
+                }
+                if (plan.selectable) return { recordUnavailable(START, REJECTED, "请选择一条路线后开始导航") }
+                if (plan.routes == null) return { recordUnavailable(START, REJECTED, "路线还在查询，请稍后确认") }
+                return {
+                    onMain { prepareStart(plan.request.id) }
+                    "已请求重新规划，请选择路线后开始导航"
+                }
+            }
+            null -> Unit
+        }
+        val presentation = parsePresentationVoiceCommand(normalized)
+        if (presentation != null) return { applyPresentationCommand(current, presentation) }
+        if (normalized !in COMMANDS &&
+            MapAlongCategory.entries.none { normalized in it.commands() }) return null
+        return { voiceCommand(normalized, current).orEmpty() }
+    }
+
+    private fun voiceCommand(normalized: String, state: NavigationRuntimeUi): String? {
+        return when (normalized) {
+            "剩余里程", "还剩多少公里", "还要走多远", "导航还剩多远", "还剩多远" ->
+                state.liveProgress()?.meters?.let { "剩余${distance(it)}" } ?: "当前无法确认导航剩余里程"
+            "剩余时间", "还要多久", "还有多久", "还要多久到", "导航还剩多久" ->
+                state.liveProgress()?.seconds?.let { "预计还要${duration(it)}" } ?: "当前无法确认导航剩余时间"
+            "几点到", "预计几点到", "预计到达时间", "什么时候到" -> {
+                val observed = state.liveProgress()
+                val seconds = observed?.seconds
+                if (seconds != null) {
+                    val arrival = System.currentTimeMillis() - (main.elapsedMs() - observed.observedAtMs) + seconds * 1_000L
+                    "预计${java.text.DateFormat.getTimeInstance(java.text.DateFormat.SHORT).format(Date(arrival))}到达"
+                } else "当前无法确认预计到达时间"
+            }
+            "结束导航", "停止导航" -> control(state, STOP, "请在高德地图内结束导航", ::requestStop)
+            "确认结束导航" -> control(state, STOP, "当前没有可结束的应用内导航", ::requestStop)
+            "继续导航", "恢复导航", "继续刚才的导航" -> when {
+                state.snapshot.active != null -> "当前行程状态尚未结束"
+                state.snapshot.lastTrip != null -> "可以按原目的地重新规划，请说按原目的地重新规划"
+                else -> "当前无法恢复行程，请重新指定目的地"
+            }
+            "按原目的地重新规划" -> {
+                val trip = state.snapshot.lastTrip
+                    ?: return recordUnavailable(PLAN, REJECTED, "没有可重新规划的行程")
+                enqueue(PLAN, { session.snapshot.lastTrip === trip }, ::recover)
+            }
+            "取消沿途搜索", "放弃沿途搜索" -> {
+                val search = state.snapshot.search
+                    ?: return recordUnavailable(CANCEL_SEARCH, REJECTED, "当前没有沿途搜索")
+                enqueue(CANCEL_SEARCH, {
+                    session.snapshot.active?.identity == search.identity &&
+                        session.snapshot.search?.operationId == search.operationId
+                }, ::cancelSearch)
+            }
+            else -> {
+                val category = MapAlongCategory.entries.firstOrNull {
+                    normalized in it.commands()
+                }
+                if (category != null) control(state, SEARCH, "当前无法搜索高德路线沿途地点") { search(category) }
+                else null
+            }
+        }
+    }
+
+    private fun applyPresentationCommand(state: NavigationRuntimeUi, command: PresentationVoiceCommand): String {
+        return when (command) {
+            is PresentationVoiceCommand.Mute -> control(state, AUDIO_MUTE, "当前无法调整导航播报") { mute(command.muted) }
+            is PresentationVoiceCommand.Volume -> control(state, AUDIO_VOLUME, "当前无法调整导航播报音量") { volume(command.percent) }
+            is PresentationVoiceCommand.AdjustVolume -> control(state, AUDIO_VOLUME, "当前无法调整导航播报音量") {
+                volume((guidanceVolumePercent + command.delta).coerceIn(0, 100))
+            }
+            is PresentationVoiceCommand.View -> control(state, MAP_CONTROL, "当前无法调整地图") { mapAction(command.action) }
+            PresentationVoiceCommand.ClearHistory ->
+                "AutoVoice没有保存导航搜索历史。如需清除高德地图的记录，请在高德地图内操作。"
+        }
+    }
+
+    private fun MapAlongCategory.commands() =
+        (listOf(label) + if (this == MapAlongCategory.TOILET) listOf("厕所", "卫生间") else emptyList())
+            .flatMap { name -> listOf("沿途找$name", "沿途找个$name", "找个沿途$name", "找沿途$name", "搜沿途$name") }
+
+    private fun control(
+        state: NavigationRuntimeUi,
+        operation: NavigationOperation,
+        unavailable: String,
+        action: () -> String,
+    ): String {
+        val identity = state.snapshot.active?.identity
+        if (!state.embeddedEnabled) return recordUnavailable(operation, UNSUPPORTED, unavailable)
+        if (identity == null || !acceptsNavigationControl(state.snapshot, identity)) {
+            return recordUnavailable(operation, REJECTED, unavailable)
+        }
+        return enqueue(operation, { acceptsNavigationControl(session.snapshot, identity) }, action)
+    }
+
+    private fun enqueue(operation: NavigationOperation, isCurrent: () -> Boolean, action: () -> String): String {
+        fun execute(): String {
+            if (!isCurrent()) return recordUnavailable(operation, REJECTED, "")
+            return action().also { update(it) }
+        }
+        if (main.isMainThread()) {
+            return if (closed) recordUnavailable(operation, UNKNOWN, "") else execute()
+        }
+        onMain(onClosed = { recordUnavailable(operation, UNKNOWN, "") }) { execute() }
+        return "正在处理导航操作，请查看结果"
     }
 
     private fun failPlan(id: String, outcome: NavigationOutcome) {
@@ -314,6 +493,9 @@ internal class NavigationRuntime(
         update("暂未取得沿途地点")
     }
 
+    private fun NavigationRuntimeUi.liveProgress(): MapProgress? =
+        freshProgress?.takeIf { main.elapsedMs() - it.observedAtMs in 0..30_000 }
+
     private fun onMapEvent(event: NavigationMapEvent) = onMain {
         when (event) {
             is NavigationMapEvent.Routes -> {
@@ -323,8 +505,8 @@ internal class NavigationRuntime(
                     operations.finish(event.operationId, SUCCEEDED)
                     update()
                     val plan = session.snapshot.plan
-                    // Preserve explicit route choice for trips with waypoints.
-                    if (plan?.selectable == true && plan.request.trip.waypoints.isEmpty()) {
+                    // Only a direct, single-stop request may start without an explicit route choice.
+                    if (plan?.selectable == true && autoStartPlanId == event.operationId) {
                         start(event.operationId, event.values.first().id)
                     }
                 }
@@ -392,6 +574,7 @@ internal class NavigationRuntime(
 
     override fun close() {
         closed = true
+        scope.cancel()
         operations.finishPending(UNKNOWN)
         main.clear()
         session.close()
@@ -402,6 +585,14 @@ internal class NavigationRuntime(
 
     companion object {
         private const val PLAN_TIMEOUT_MS = 12_000L
+        private val COMMANDS = setOf(
+            "剩余里程", "还剩多少公里", "还要走多远", "导航还剩多远", "还剩多远",
+            "剩余时间", "还要多久", "还有多久", "还要多久到", "导航还剩多久",
+            "几点到", "预计几点到", "预计到达时间", "什么时候到",
+            "结束导航", "停止导航", "确认结束导航", "继续导航", "恢复导航", "继续刚才的导航", "按原目的地重新规划",
+            "取消沿途搜索", "放弃沿途搜索",
+        )
+        private val ROUTE_ORDINAL = Regex("(?:走|选|选择)第([一二三四五1-5])条(?:路线)?")
         fun distance(meters: Int) = if (meters < 1_000) "${meters}米" else
             "${String.format(java.util.Locale.ROOT, "%.1f", meters / 1000.0)}公里"
         fun duration(seconds: Int) = if (seconds < 60) "${seconds}秒" else "约${(seconds + 59) / 60}分钟"
@@ -426,3 +617,52 @@ private class AndroidNavigationDispatcher : NavigationDispatcher {
     override fun removeCallbacks(task: Runnable) { handler.removeCallbacks(task) }
     override fun clear() { handler.removeCallbacksAndMessages(null) }
 }
+
+internal sealed interface RouteVoiceCommand {
+    data class Preference(val value: RoutePreference) : RouteVoiceCommand
+    data object PrepareStart : RouteVoiceCommand
+}
+
+/** Match complete commands so polite negatives do not trigger route changes or departure. */
+internal fun parseRouteVoiceCommand(text: String): RouteVoiceCommand? = when (text) {
+    "按此目的地开始", "按这个目的地开始" -> RouteVoiceCommand.PrepareStart
+    "时间优先", "最快路线", "走最快的路线" -> RouteVoiceCommand.Preference(RoutePreference.FASTEST)
+    "少收费" -> RouteVoiceCommand.Preference(RoutePreference.LESS_TOLLS)
+    "少走高速", "不走高速" -> RouteVoiceCommand.Preference(RoutePreference.AVOID_HIGHWAYS)
+    "高速优先" -> RouteVoiceCommand.Preference(RoutePreference.PREFER_HIGHWAYS)
+    "躲避拥堵", "避开拥堵" -> RouteVoiceCommand.Preference(RoutePreference.AVOID_CONGESTION)
+    else -> null
+}
+
+internal sealed interface PresentationVoiceCommand {
+    data class Mute(val muted: Boolean) : PresentationVoiceCommand
+    data class Volume(val percent: Int) : PresentationVoiceCommand
+    data class AdjustVolume(val delta: Int) : PresentationVoiceCommand
+    data class View(val action: MapViewAction) : PresentationVoiceCommand
+    data object ClearHistory : PresentationVoiceCommand
+}
+
+private val navigationVolumePattern = Regex("导航音量(?:调到|设为|调成|到)?(?:百分之)?([0-9]{1,3})%?")
+
+internal fun parsePresentationVoiceCommand(text: String): PresentationVoiceCommand? = when (text) {
+    "导航静音", "关闭导航播报", "导航别说话" -> PresentationVoiceCommand.Mute(true)
+    "恢复导航播报", "打开导航播报", "恢复导航语音", "导航取消静音" -> PresentationVoiceCommand.Mute(false)
+    "导航声音小一点", "导航音量小一点" -> PresentationVoiceCommand.AdjustVolume(-10)
+    "导航声音大一点", "导航音量大一点" -> PresentationVoiceCommand.AdjustVolume(10)
+    "放大地图" -> PresentationVoiceCommand.View(MapViewAction.ZOOM_IN)
+    "缩小地图" -> PresentationVoiceCommand.View(MapViewAction.ZOOM_OUT)
+    "查看全程", "全程总览", "看看全程" -> PresentationVoiceCommand.View(MapViewAction.OVERVIEW)
+    "切换路况图" -> PresentationVoiceCommand.View(MapViewAction.TRAFFIC)
+    "显示路况", "显示路况图", "打开路况" -> PresentationVoiceCommand.View(MapViewAction.TRAFFIC_ON)
+    "关闭路况", "关闭路况图", "关掉路况" -> PresentationVoiceCommand.View(MapViewAction.TRAFFIC_OFF)
+    "切换卫星图" -> PresentationVoiceCommand.View(MapViewAction.SATELLITE)
+    "显示卫星图", "打开卫星图" -> PresentationVoiceCommand.View(MapViewAction.SATELLITE_ON)
+    "关闭卫星图", "关掉卫星图", "显示普通地图" -> PresentationVoiceCommand.View(MapViewAction.SATELLITE_OFF)
+    "清除导航记录", "清除搜索记录", "清除导航搜索记录", "删除导航搜索记录" ->
+        PresentationVoiceCommand.ClearHistory
+    else -> navigationVolumePattern.matchEntire(text)?.groupValues?.get(1)?.toIntOrNull()
+        ?.let { PresentationVoiceCommand.Volume(it) }
+}
+
+internal fun acceptsNavigationControl(snapshot: NavigationRouteSnapshot, identity: MapTripIdentity): Boolean =
+    snapshot.active?.identity == identity && snapshot.stopping == null
