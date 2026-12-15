@@ -7,7 +7,7 @@ internal enum class NavigationOperation {
 }
 
 internal enum class NavigationOutcome {
-    SUCCEEDED, ACCEPTED, UNKNOWN, UNSUPPORTED, MISSING_LOCATION, FAILED, TIMEOUT, CANCELLED, NO_RESULTS, REJECTED,
+    SUCCEEDED, ACCEPTED, HANDED_OFF, UNKNOWN, UNSUPPORTED, MISSING_LOCATION, FAILED, TIMEOUT, CANCELLED, NO_RESULTS, REJECTED,
 }
 
 internal data class NavigationOperationSample(
@@ -28,6 +28,11 @@ internal class NavigationOperationTracker(
         val recorder: ((NavigationOperationSample) -> Unit)?,
     )
     private val pending = mutableMapOf<String, Pending>()
+    private val launches = mutableSetOf<String>()
+
+    /** Calls posted by the business dispatcher may race or re-enter during a map callback. */
+    @Synchronized
+    fun claimLaunch(operationId: String): Boolean = operationId.isNotBlank() && launches.add(operationId)
 
     @Synchronized
     fun begin(operation: NavigationOperation): String {
