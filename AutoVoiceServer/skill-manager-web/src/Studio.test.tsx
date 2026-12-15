@@ -122,6 +122,24 @@ it('preserves invalid fixture edits and prevents running or saving incomplete da
   expect(screen.getByText('＋ 添加用例')).toBeDisabled()
 })
 
+it('distinguishes model reports and protocol observations from device execution',async()=>{
+  const user=userEvent.setup()
+  const report={seq:9,mode:'candidate',status:'通过',caseId:'G01',input:'虹桥候选',snapshot:'abc',created:1000,elapsedMs:7}
+  vi.stubGlobal('fetch',vi.fn((url:string)=>response(url.endsWith('/reports')?[report]:url.endsWith('/reports/9')?{
+    reply:'模型原文',status:'通过',reasons:[],elapsedMs:7,events:[
+      {kind:'发布评测',round:0,data:{model:'已采集',protocol:'未采集',device:'已启动'}}
+    ]
+  }:workspace)))
+  render(<Studio dirty={{current:false}} skills={[]}/>)
+  await user.click(await screen.findByText('报告'))
+  await user.click(await screen.findByText('读取历史报告'))
+  await user.click(await screen.findByText(/虹桥候选/))
+  expect(await screen.findByText('模型 · 已采集')).toBeVisible()
+  expect(screen.getByText('协议 · 未采集')).toBeVisible()
+  expect(screen.getByText('设备 · 未采集')).toBeVisible()
+  expect(screen.getByText('缺少设备回执，无法确认地图启动。')).toBeVisible()
+})
+
 it('keeps missing device spans separate from measured zero and shows user wait',async()=>{
   const user=userEvent.setup()
   vi.stubGlobal('fetch',vi.fn((url:string)=>response(url.includes('/devices')?[{

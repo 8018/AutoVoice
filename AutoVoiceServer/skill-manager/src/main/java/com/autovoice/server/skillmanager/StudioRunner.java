@@ -39,10 +39,11 @@ final class StudioRunner {
 
     /** Grade the received trace, independently of the worker's own policy checks. */
     static Grade grade(EvaluationSuiteStore.Case test,EvaluationContract.Result r,String expectedHash) {
+        var observation=StudioNavigationEvidence.observed(test,r.reply());
         if (!expectedHash.equals(r.contentHash()) || !"ok".equals(r.status()) || r.reasons()==null || !r.reasons().isEmpty()
                 || r.requestHashes()==null || r.requestHashes().isEmpty() || r.events()==null || !validTimings(r.timings())
                 || r.requestHashes().stream().anyMatch(h->h==null || !h.matches("[a-f0-9]{64}"))
-                || r.reply()==null || r.reply().path("kind").asText().isBlank()
+                || observation==null || observation.path("kind").asText().isBlank()
                 || r.events().stream().anyMatch(e->e==null || e.data()==null || e.name()==null || e.kind()==null)
                 || r.events().stream().noneMatch(e->e.kind().equals("context"))
                 || !r.requestHashes().equals(r.events().stream().filter(e->e.kind().equals("model"))
@@ -50,11 +51,11 @@ final class StudioRunner {
             return new Grade(false,List.of("运行失败或证据不完整"),false);
         var errors=new ArrayList<String>();
         var a=test.assertions();
-        String text=r.reply().path("text").asText("");
-        String intent=r.reply().at("/intent/intent").asText("none");
-        var choices=r.reply().path("candidates");
+        String text=observation.path("text").asText("");
+        String intent=observation.at("/intent/intent").asText("none");
+        var choices=observation.path("candidates");
         if ("pending".equalsIgnoreCase(text.strip()) || "pending".equals(intent)
-                || "pending".equalsIgnoreCase(r.reply().path("kind").asText())
+                || "pending".equalsIgnoreCase(observation.path("kind").asText())
                 || (text.isBlank() && intent.equals("none"))
                 || ("choose_destination".equals(intent) && (!choices.isArray() || choices.isEmpty()
                         || r.timings().get("candidateMs")==null)))

@@ -30,8 +30,12 @@ final class EvaluationTrace {
 
     void downlink(String encoded) throws IOException {
         finalFrame = JSON.readTree(encoded);
-        if (finalFrame.path("payload").has("navigationProposal"))
+        if (finalFrame.path("payload").has("navigationProposal")) {
+            // Validate the raw contract before masking query references and coordinates for Studio.
+            com.autovoice.protocol.navigation.NavigationWire.parse(finalFrame.path("type").asText(),
+                    JSON.convertValue(finalFrame.path("payload"),Map.class));
             timings.put("candidateMs",millis(started));
+        }
     }
 
     EvaluationTrace(Run run) { this.run = run; }
