@@ -12,6 +12,7 @@ import java.util.function.Function;
 
 /** Provider-specific routing lives here. No registry or transport implementation is required. */
 public final class NavigationCapability implements ToolCapability {
+    public static final String ROUTE_PREVIEW = "navigation.route-preview";
     @FunctionalInterface
     public interface PlaceSearch {
         String search(String name, String arguments, BiFunction<String,String,String> maps);
@@ -81,6 +82,7 @@ public final class NavigationCapability implements ToolCapability {
             if (facade == null) throw new ToolFailure("Navigation unavailable");
             return facade.resolve(arguments, NavigationTrace.from(trace));
         }
+        @Override public Set<String> features() { return available() ? Set.of(ROUTE_PREVIEW) : Set.of(); }
         public boolean available() { return planner != null; }
         public NavigationQueries.Resolution query(String utterance, String arguments, ToolCallTrace trace) {
             if (facade == null) throw new ToolFailure("Navigation unavailable");

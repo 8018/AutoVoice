@@ -200,7 +200,8 @@ class EvaluationParityTest {
         schema.forEach(t -> tools.add(new FunctionTool(t.path("name").asText(),"",t.path("parametersJson").asText(),READ)));
         tools.add(new FunctionTool("maps_weather","天气","{}", READ));
         for (int i=2; i<count; i++) tools.add(new FunctionTool("noop_"+i,"","{}",READ));
-        var source = new RuntimeManifest.Source(SOURCE, 1, "llm", List.of("navigation"), tools, true, rest);
+        var source = new RuntimeManifest.Source(SOURCE, 1, "llm", List.of("navigation"), tools, true,
+                rest ? List.of(NavigationCapability.ROUTE_PREVIEW) : List.of());
         var policy = NavigationSearchPolicy.DEFAULT;
         return RuntimeManifest.create("dev",BUILD,1,1,"ok",PROMPT,List.of(source),
                 List.of(new NavigationCapability(null,policy).descriptor()),

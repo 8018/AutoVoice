@@ -1,0 +1,30 @@
+{
+  "instanceId": "one",
+  "buildSha": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+  "snapshotVersion": 1,
+  "publishedAt": 123,
+  "lastRefreshStatus": "ok",
+  "promptHash": "559aead08264d5795d3909718cdd05abd49572e84fe55590eef31a88a08fdffd",
+  "modelHash": "7d963f65d1ede1bd9416a5f55575efe0d202e0a00519ef04e47dae20c3180445",
+  "policyHash": "10b102e7f2b6c91eab7138068af599ddfec15322be8e49bedd238453dc63c6bf",
+  "catalogHash": "a2007e9d1338ba372f72d6490b63bcb2c660119227aab56445c96ff9001c1769",
+  "contentHash": "6677053399515dd309ee4f42c7889056524e690b8dba21fea1a6225180c33a33",
+  "sources": [
+    {
+      "id": "test",
+      "revision": 42,
+      "scope": "llm",
+      "declarations": null,
+      "tools": [],
+      "connected": true,
+      "amapRest": true
+    }
+  ],
+  "capabilities": [],
+  "bindings": [],
+  "searchProvider": "amap",
+  "policy": {
+    "detailLimit": 5
+  },
+  "model": "deepseek-flash"
+}

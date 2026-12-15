@@ -20,7 +20,8 @@ import java.util.concurrent.TimeUnit;
 /** Compare every gateway's installed tool catalog to a single SQLite read. */
 @Component
 public class RuntimeManifestClient {
-    private static final ObjectMapper JSON = new ObjectMapper();
+    private static final ObjectMapper JSON = new ObjectMapper()
+            .enable(com.fasterxml.jackson.databind.DeserializationFeature.FAIL_ON_READING_DUP_TREE_KEY);
     private final OkHttpClient http = new OkHttpClient.Builder().followRedirects(false)
             .followSslRedirects(false).callTimeout(3, TimeUnit.SECONDS).build();
     private final SqliteSkillStore store;
@@ -65,7 +66,16 @@ public class RuntimeManifestClient {
                     .header(AdminAuthInterceptor.SERVICE_TOKEN_HEADER, token).build();
             try (var response = http.newCall(request).execute()) {
                 if (!response.isSuccessful() || response.body() == null) throw unavailable();
-                var manifest = JSON.readValue(response.body().byteStream(),RuntimeManifest.class);
+                var payload = JSON.readTree(response.body().byteStream());
+                RuntimeManifest manifest;
+                if (payload.has("schemaVersion")) {
+                    var version = payload.get("schemaVersion");
+                    if (!version.isInt() || version.intValue() != RuntimeManifest.SCHEMA_VERSION) throw unavailable();
+                    manifest = JSON.treeToValue(payload,RuntimeManifest.class);
+                    if (!manifest.intact()) throw unavailable();
+                } else {
+                    manifest = JSON.treeToValue(payload,LegacyRuntimeManifest.class).project();
+                }
                 if (!instanceId.equals(manifest.instanceId())) throw unavailable();
                 return manifest;
             }
@@ -91,6 +101,7 @@ public class RuntimeManifestClient {
     }
 
     private static String difference(RuntimeManifest actual, Expected desired) {
+        if (actual.schemaVersion() != RuntimeManifest.SCHEMA_VERSION) return "legacy_manifest";
         if (actual.snapshotVersion() < 1 || actual.buildSha() == null || !actual.buildSha().matches("[0-9a-fA-F]{40}|[0-9a-fA-F]{64}"))
             return "unknown_build_or_version";
         if (!"ok".equals(actual.lastRefreshStatus())) return "refresh_incomplete";
@@ -118,10 +129,13 @@ public class RuntimeManifestClient {
                 var actual = fetch(id);
                 String reason = difference(actual,desired);
                 boolean active = reason.isEmpty();
-                String state = active ? "active" : reason.equals("unknown_build_or_version") ? "unverified" : "pending";
+                String state = active ? "active" : switch (reason) {
+                    case "unknown_build_or_version", "legacy_manifest" -> "unverified";
+                    default -> "pending";
+                };
                 receipts.add(new Receipt(id,state,actual.buildSha(),actual.snapshotVersion(),actual.contentHash(),reason));
                 if (active) matched++;
-                hashes.add(actual.contentHash());
+                hashes.add(actual.schemaVersion() + "/" + actual.contentHash());
                 if (first == null) first = actual;
             } catch (RuntimeException ignored) {
                 receipts.add(new Receipt(id,"unverified","",0,"","unreachable"));
@@ -149,7 +163,8 @@ public class RuntimeManifestClient {
         RuntimeManifest first = null;
         for (String id : instances.keySet()) {
             var manifest = fetch(id);
-            if (manifest.snapshotVersion() < 1 || manifest.buildSha() == null
+            if (manifest.schemaVersion() != RuntimeManifest.SCHEMA_VERSION
+                    || manifest.snapshotVersion() < 1 || manifest.buildSha() == null
                     || !manifest.buildSha().matches("[0-9a-fA-F]{40}|[0-9a-fA-F]{64}")) throw unavailable();
             if (first != null && (!Objects.equals(first.buildSha(),manifest.buildSha())
                     || !Objects.equals(first.capabilities(),manifest.capabilities())
