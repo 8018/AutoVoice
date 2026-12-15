@@ -154,11 +154,13 @@ public class BusinessBackendConfig {
     }
 
     @Bean
-    public NavigationTurnService navigationTurns(@Value("${autovoice.navigation.proposal-enabled:false}") boolean enabled,
+    public NavigationTurnService navigationTurns(org.springframework.core.env.Environment environment,
             McpSkillRegistry registry, AgentExecutionRuntime runtime, Clock clock,
             com.autovoice.server.navigation.NavigationAttributeSource attributes,
             com.autovoice.server.navigation.NavigationChargingSource charging, NavigationTurnService.Verifier verifier) {
-        return new NavigationTurnService(enabled,registry,runtime,clock,
+        return new NavigationTurnService(
+                () -> environment.getProperty("autovoice.navigation.proposal-enabled",Boolean.class,false),
+                registry,runtime,clock,
                 text -> attributes.supports(text) || charging.supports(text),verifier,
                 new NavigationEvidenceService(attributes, charging, clock));
     }

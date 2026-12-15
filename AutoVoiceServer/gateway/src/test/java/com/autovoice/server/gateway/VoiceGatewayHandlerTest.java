@@ -1389,6 +1389,9 @@ class VoiceGatewayHandlerTest {
                 var other = open(handler);
                 handler.handleMessage(other,hello);
                 assertFalse(awaitType(other,"ready").at("/payload/capabilities").toString().contains("navigation_proposal_v1"));
+                assertEquals(1,telemetry.stream().filter(t -> t.contains("protocol=navigation_proposal_v1")).count());
+                assertEquals(1,telemetry.stream().filter(t -> t.contains("protocol=declined")).count());
+                assertFalse(telemetry.toString().contains(sid));
                 var start = MAPPER.readTree(audioStart(sid,"seg-audio"));
                 var ctx = ((com.fasterxml.jackson.databind.node.ObjectNode)start.path("payload"))
                         .putObject("navigationContext").put("turnId","audio").put("expectationId","expected");

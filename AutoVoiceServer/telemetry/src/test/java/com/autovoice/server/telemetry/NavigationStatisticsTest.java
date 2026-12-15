@@ -93,6 +93,41 @@ class NavigationStatisticsTest {
     }
 
     @Test
+    void keepsNegotiationAndThreeLaunchDenominatorsSeparate() throws Exception {
+        try (var service = service()) {
+            for (String protocol: List.of("legacy","navigation_proposal_v1","declined","invalid")) {
+                var hello = new TelemetryEvent("navigation_handshake", 10, "info", Map.of("protocol",protocol));
+                service.record(protocol, hello);
+                service.record(protocol, hello);
+                service.recordDeviceRound(new TelemetryService.DeviceRoundPayload("forged"+protocol,"s","car",
+                        "navigation",9L,11L,List.of(hello)));
+            }
+            record(service,"r1","car",10,terminal("trip_request","succeeded",2));
+            record(service,"r2","car",11,terminal("trip_request","rejected",1));
+            record(service,"a1","car",11,terminal("trip_authorization","succeeded",1));
+            record(service,"s1","car",12,terminal("uri_submit","handed_off",1));
+            record(service,"s2","car",12,terminal("sdk_submit","unknown",1));
+            record(service,"s3","car",12,terminal("sdk_submit","succeeded",1));
+            var result=service.queryNavigationStatistics(null,10,12);
+            var counts=result.operations().stream().collect(java.util.stream.Collectors.toMap(
+                    NavigationStatistics.Operation::operation, op -> op));
+            org.junit.jupiter.api.Assertions.assertEquals(2,counts.get("trip_request").total());
+            org.junit.jupiter.api.Assertions.assertEquals(1,counts.get("trip_authorization").total());
+            org.junit.jupiter.api.Assertions.assertEquals(0.5,counts.get("sdk_submit").successRate());
+            org.junit.jupiter.api.Assertions.assertEquals(0.0,counts.get("uri_submit").successRate());
+            org.junit.jupiter.api.Assertions.assertEquals(1L,counts.get("uri_submit").outcomes().get("handed_off"));
+            var tree = new com.fasterxml.jackson.databind.ObjectMapper().valueToTree(result);
+            for (var name : List.of("legacy","declined","navigation_proposal_v1"))
+                org.junit.jupiter.api.Assertions.assertEquals(1,tree.path("handshakes").path(name).asInt());
+            org.junit.jupiter.api.Assertions.assertEquals(3,tree.path("handshakes").size());
+            var filtered=new com.fasterxml.jackson.databind.ObjectMapper().valueToTree(
+                    service.queryNavigationStatistics("car",10,12));
+            org.junit.jupiter.api.Assertions.assertTrue(filtered.path("handshakes").isMissingNode()
+                    || filtered.path("handshakes").isNull());
+        }
+    }
+
+    @Test
     void requiresAdminAccessAndAnExplicitBoundedWindow() throws Exception {
         try (var service = service(); var controller = new TelemetryController(service)) {
             var mvc = mvc(controller);

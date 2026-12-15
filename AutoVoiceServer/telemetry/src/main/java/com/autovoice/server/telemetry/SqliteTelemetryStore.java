@@ -72,6 +72,7 @@ public class SqliteTelemetryStore {
                     )
                     """);
             st.execute("CREATE INDEX IF NOT EXISTS idx_events_utt ON events(utterance_id)");
+            st.execute("CREATE INDEX IF NOT EXISTS idx_navigation_hello ON events(ts_ms) WHERE stage='navigation_handshake'");
             st.execute("CREATE INDEX IF NOT EXISTS idx_quality_window ON rounds(source,start_ms,utterance_id)");
             st.execute("CREATE INDEX IF NOT EXISTS idx_rounds_created ON rounds(created_ms)");
             st.execute("""
@@ -262,7 +263,27 @@ public class SqliteTelemetryStore {
             throw new IllegalStateException("queryNavigationStatistics failed", e);
         }
         return new NavigationStatistics(fromMs, toMs, operations.values().stream()
-                .map(NavigationStatistics.Counts::summarize).toList());
+                .map(NavigationStatistics.Counts::summarize).toList(),
+                deviceFilter.isEmpty() ? handshakes(fromMs,toMs) : null);
+    }
+
+    private Map<String,Long> handshakes(long fromMs, long toMs) {
+        var counts = new LinkedHashMap<String,Long>();
+        for (String key : List.of("navigation_proposal_v1","legacy","declined")) counts.put(key,0L);
+        try (var c = connect(); var q = c.prepareStatement("""
+                SELECT json_extract(payload_json,'$.protocol') AS protocol, count(distinct utterance_id) AS n
+                FROM events WHERE stage='navigation_handshake' AND ts_ms BETWEEN ? AND ?
+                AND json_valid(payload_json) GROUP BY protocol
+                """)) {
+            q.setLong(1,fromMs);
+            q.setLong(2,toMs);
+            try (var rows = q.executeQuery()) {
+                while (rows.next()) counts.replace(rows.getString("protocol"),rows.getLong("n"));
+            }
+            return Map.copyOf(counts);
+        } catch (SQLException e) {
+            throw new IllegalStateException("query navigation handshakes failed", e);
+        }
     }
 
     private static String validNavigationTerminal(String alias) {

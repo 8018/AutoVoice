@@ -37,7 +37,7 @@ public final class NavigationTurnService implements NavigationTurns {
     private final McpSkillRegistry registry;
     private final AgentExecutionRuntime runtime;
     private final Clock clock;
-    private final boolean enabled;
+    private final java.util.function.BooleanSupplier enabled;
     private final Predicate<String> needsVerification;
     private final Verifier verifier;
     private final NavigationEvidenceService evidenceService;
@@ -63,6 +63,12 @@ public final class NavigationTurnService implements NavigationTurns {
     NavigationTurnService(boolean enabled, McpSkillRegistry registry, AgentExecutionRuntime runtime,
                           Clock clock, Predicate<String> needsVerification, Verifier verifier,
                           NavigationEvidenceService evidenceService) {
+        this(() -> enabled,registry,runtime,clock,needsVerification,verifier,evidenceService);
+    }
+
+    NavigationTurnService(java.util.function.BooleanSupplier enabled, McpSkillRegistry registry,
+                          AgentExecutionRuntime runtime, Clock clock, Predicate<String> needsVerification,
+                          Verifier verifier, NavigationEvidenceService evidenceService) {
         this.evidenceService = evidenceService;
         this.enabled = enabled;
         this.registry = registry;
@@ -73,7 +79,7 @@ public final class NavigationTurnService implements NavigationTurns {
     }
 
     @Override public boolean available() {
-        return enabled && registry.currentSnapshot().capability(NavigationCapability.Bound.class)
+        return enabled.getAsBoolean() && registry.currentSnapshot().capability(NavigationCapability.Bound.class)
                 .flatMap(NavigationCapability.Bound::tool).isPresent();
     }
 

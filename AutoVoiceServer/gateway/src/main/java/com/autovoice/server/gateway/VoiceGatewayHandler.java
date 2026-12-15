@@ -683,6 +683,17 @@ public final class VoiceGatewayHandler implements WebSocketHandler, AutoCloseabl
                     online.defersBusinessSpeech(),textEndpoint.supported(),routePreviewEndpoint);
             st.ctx = st.ctx.withAttr(NavigationTurns.CONNECTION,st.navigation.connection())
                     .withAttr(NavigationTurns.READ_ONLY,st.navigation.proposals() ? null : navigationTurns);
+            // One anonymous observation per connection. A repeated hello cannot alter the decision.
+            if (navigationTurns != null) {
+                String protocol = st.navigation.proposals() ? NavigationWire.CAPABILITY
+                        : st.navigation.requested() ? "declined" : "legacy";
+                try {
+                    recorder.record(UUID.randomUUID().toString(), "navigation_handshake", "info",
+                            Map.of("protocol",protocol));
+                } catch (RuntimeException ignored) {
+                    LOG.warn("Navigation handshake telemetry unavailable");
+                }
+            }
         }
         boolean tripDraftSupported = TRIP_DRAFT_PROTOCOL_VERSION.equals(payload.get("protocolVersion"));
         if (!st.dialogueHandshakeDone) {

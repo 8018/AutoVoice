@@ -18,7 +18,9 @@ class NavigationEvidenceAssemblyTest {
         try {
             org.mockito.Mockito.when(f.registry.currentSnapshot()).thenReturn(RegistrySnapshot.empty());
             var config = new BusinessBackendConfig();
-            var service = config.navigationTurns(true, f.registry, f.runtime, Clock.systemUTC(), f.source,
+            var service = config.navigationTurns(new org.springframework.mock.env.MockEnvironment()
+                            .withProperty("autovoice.navigation.proposal-enabled","true"),
+                    f.registry, f.runtime, Clock.systemUTC(), f.source,
                     NavigationChargingSource.UNAVAILABLE, config.navigationVerifier());
             var session = f.context.sessionId();
             var connection = new NavigationTurns.Connection(session, "link", service);

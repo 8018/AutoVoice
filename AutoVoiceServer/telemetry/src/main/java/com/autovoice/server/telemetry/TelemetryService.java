@@ -139,6 +139,7 @@ public class TelemetryService implements TelemetryRecorder, AutoCloseable {
             store.upsertRound(p.utteranceId(), fields);
             if (p.events() != null) {
                 for (TelemetryEvent e : p.events()) {
+                    if (e == null || NavigationStatistics.HANDSHAKE.equals(e.stage())) continue;
                     store.insertEvent(p.utteranceId(), e);
                 }
             }
