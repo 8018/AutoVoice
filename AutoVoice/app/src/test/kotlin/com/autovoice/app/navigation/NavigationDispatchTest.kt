@@ -126,6 +126,42 @@ class NavigationDispatchTest {
         assertTrue(feedback.contains("高速"))
     }
 
+    @Test fun matchingIdsCannotPromotePreparationToAnUnverifiedUriLaunch() {
+        sdk = false
+        offer()
+        answer("第二个")
+        val pending = operations.first()
+        assertTrue(pending.effect is TripEffect.Prepare)
+        val forged = pending.copy(effect = TripEffect.Start(pending.effect.operationId))
+        runBlocking { handler.dispatch(forged) }
+        assertTrue(launches.isEmpty())
+        assertNull(controller.contextFor(forged))
+        runEffects()
+        assertEquals("REVALIDATE", queries.single()["action"])
+        assertEquals(1, launches.size)
+    }
+
+    @Test fun reconnectDropsInFlightReviewAndAlreadyQueuedAuthorization() {
+        offer()
+        answer("第二个")
+        duringRead = controller::connectionLost
+        runEffects()
+        assertNull(controller.current)
+        assertTrue(launches.isEmpty())
+
+        duringRead = {}
+        offer()
+        answer("第二个")
+        runBlocking { handler.dispatch(operations.removeFirst()) }
+        val queued = operations.first()
+        assertTrue(queued.effect is TripEffect.Start)
+        controller.connectionLost()
+        assertNull(controller.contextFor(queued))
+        runEffects()
+        assertTrue(launches.isEmpty())
+        assertNull(controller.current)
+    }
+
     @Test fun onlyLocalProofBoundToTheSelectedPathCanSatisfyAHardRequirement() {
         paths = listOf("r1", "r2")
         proven = mapOf("r2" to setOf(Routing.AVOID_HIGHWAYS))

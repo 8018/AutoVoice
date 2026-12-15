@@ -266,6 +266,7 @@ class NavigationWireReplayTest {
         private var receipt: NavigationActionResult? = null
         private var review: String? = null
         private var feedback = ""
+        private var rejectedSnapshot = false
         private val operations = ArrayDeque<TripOperation>()
         private val reads = mutableListOf<Map<String, Any?>>()
         private var state = NavigationRuntimeUi()
@@ -344,6 +345,10 @@ class NavigationWireReplayTest {
                     launch = op
                 }
                 val attempt = if (case == "A03" && op.effect is TripEffect.Start) invalidate(op) else op
+                if (attempt != op) {
+                    assertNull(input.contextFor(attempt))
+                    rejectedSnapshot = true
+                }
                 handler.dispatch(attempt)
                 // Redelivery to the same coordinator must never authorize a second external call.
                 if (attempt.effect is TripEffect.Start) handler.dispatch(attempt)
@@ -540,7 +545,10 @@ class NavigationWireReplayTest {
                 }
                 "G05-M" -> refine()
                 "G06" -> when (variant) {
-                    "stream" -> answer("第二个")
+                    "stream" -> {
+                        forged(raw)
+                        answer("第二个")
+                    }
                     "click" -> input.click(display!!, display!!.options[1].first)
                     "search" -> {
                         answer("第二个")
@@ -702,7 +710,7 @@ class NavigationWireReplayTest {
                     record("DEGRADED", "UNSUPPORTED", null, null, null, 0, 0, 0)
                 }
                 case == "A06" || case == "G07" || case == "G08" || variant == "forged-navigate" ||
-                    display == null || display?.step == Step.BLOCKED || feedback.isNotEmpty() -> {
+                    display == null || display?.step == Step.BLOCKED || feedback.isNotEmpty() || rejectedSnapshot -> {
                     if (case == "A06") {
                         assertNull(input.current)
                         assertTrue(reply is TextReply && reply.text.isNotBlank())

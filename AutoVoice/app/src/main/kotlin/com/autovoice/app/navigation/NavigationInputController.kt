@@ -162,9 +162,9 @@ internal class NavigationInputController(
     }
 
     fun contextFor(operation: TripOperation): NavigationWire.Reference? {
-        val task = current ?: return null
-        if (task.identity != operation.identity || task.context.pendingOperation != operation.effect.operationId) return null
-        return NavigationWire.Reference(operation.effect.operationId, task.identity.base(), "expect-${task.identity.revision}")
+        if (!tasks.owns(operation)) return null
+        return NavigationWire.Reference(operation.effect.operationId, operation.identity.base(),
+            "expect-${operation.identity.revision}")
     }
 
     fun complete(operation: TripOperation, event: TripEvent): Admission = tasks.complete(operation, event)
