@@ -13,6 +13,24 @@ import java.util.concurrent.atomic.AtomicInteger;
 import static org.junit.jupiter.api.Assertions.*;
 
 class AmapRoutePreviewTest {
+    @Test void webPlansExposeTheConfiguredLifetimeButNeverAnExecutablePath() {
+        var service = new AmapRoutePreview(Clock.fixed(Instant.ofEpochMilli(4000), ZoneOffset.UTC),
+                (path, params) -> json.readTree("""
+                        {"status":"1","route":{"paths":[{"distance":"120","cost":{"duration":"60"}}]}}
+                        """));
+        var bound = new NavigationCapability(null, NavigationSearchPolicy.DEFAULT, endpoint -> service)
+                .bind("https://offline.invalid", java.util.Map.of(), (tool, args) -> { throw new AssertionError(tool); });
+        var request = new com.autovoice.server.navigation.RoutePlanner.PlanQuery("op1",
+                new com.autovoice.server.navigation.RoutePlanner.Point(39.9, 116.3, "GCJ02"),
+                List.of(new com.autovoice.server.navigation.RoutePlanner.Point(39.91, 116.4, "GCJ02")), null);
+        var plan = bound.routePlanner(java.time.Duration.ofSeconds(25)).preview(request);
+        assertFalse(plan.executable());
+        assertEquals("AMAP_WEB", plan.source());
+        assertEquals(29_000L, plan.expiresAtMs());
+        assertEquals(120L, plan.paths().getFirst().distanceMeters());
+        assertThrows(IllegalArgumentException.class, () -> bound.routePlanner(java.time.Duration.ZERO));
+    }
+
     private final ObjectMapper json = new ObjectMapper();
     private final Coordinate gps = new Coordinate(39.907291, 116.391317, CoordinateSystem.WGS84);
     private final Coordinate goal = new Coordinate(39.902753, 116.410886, CoordinateSystem.GCJ02);

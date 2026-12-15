@@ -21,6 +21,34 @@ import static org.junit.jupiter.api.Assertions.assertFalse;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 
 class NavigationToolFacadeTest {
+    @Test void typedQueryKeepsHardConstraintOnAllStopsWithOrWithoutModelPreference() throws Exception {
+        var calls = new ArrayList<String>();
+        var facade = new NavigationToolFacade(tools(), (tool, arguments) -> {
+            assertEquals("maps_text_search", tool);
+            var word = text(arguments, "keywords");
+            calls.add(word);
+            return "{\"pois\":[{\"name\":\"" + word + "\",\"city\":\"上海市\",\"location\":\"121.43,31.19\"}]}";
+        });
+        var request = JSON.createObjectNode().put("city", "上海");
+        request.putArray("destinations").add("上海虹桥站").add("静安寺").add("外滩");
+        for (boolean explicit : new boolean[]{false, true}) {
+            calls.clear();
+            if (explicit) request.put("routePreviewPreference", "AVOID_HIGHWAYS");
+            var result = facade.query("先去上海虹桥站，再去静安寺，最后到外滩，别走高速。", request.toString(),
+                    com.autovoice.server.contracts.NavigationTrace.NONE);
+            assertEquals(List.of("上海虹桥站", "静安寺", "外滩"), calls);
+            assertEquals(3, result.stops().size());
+            assertEquals("NAVIGATE", result.query().purpose().name());
+            assertTrue(result.query().preferences().isEmpty());
+            assertEquals("AVOID_HIGHWAYS", result.query().requirements().iterator().next().name());
+        }
+    }
+
+    private static String text(String json, String field) {
+        try { return JSON.readTree(json).required(field).textValue(); }
+        catch (java.io.IOException ex) { throw new AssertionError(ex); }
+    }
+
     @Test void coffeeShopCategoryRequiresVerifiedCafeTypeNearTheRequestedStation() throws Exception {
         var facade = new NavigationToolFacade(toolsWithDetail(), (tool, args) -> switch (tool) {
             case "maps_text_search" -> """

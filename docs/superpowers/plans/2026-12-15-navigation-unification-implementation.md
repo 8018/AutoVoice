@@ -102,10 +102,10 @@
 
 **接口**　`NavigationQueries.resolve(NavigationQuery): Resolution` 消费已核对原话的目的和约束。`PlaceResolver.search(StopQuery): PlaceResult` 返回候选或缺失，`RoutePlanner.preview(PlanQuery): PlanResult` 明示来源、有效期与是否可执行。两者不得返回启动命令。旧工具仍使用已安装的 `ToolCapability.Binding`。
 
-- [ ] 用两个假查询源跑同一 G05。显式传偏好与省略时必须都得到三站、NAVIGATE 和硬约束。另测“只看看”“少走高速”“别走高速”、相同站去重以及补第二站。
-- [ ] 执行 `S> :capability-navigation:test --tests "*NavigationToolFacadeTest"`。复现带偏好多站被拒。保留原始对照。
-- [ ] 把标准化和排序约束放入查询用例，原话与工具字段只合并一次，冲突无法判断就澄清。来源层负责参数、限额、证据映射和超时。旧接口按模式转换。对用户说的“别走”不能只保存软偏好。
-- [ ] 运行 `S> :navigation-domain:test :capability-navigation:test :app:test --tests "*NavigationInjectionBoundaryTest"`。原有检索金标准保留，8/9 工具可见性稳定，不引入第二次地点查询。提交 `refactor(navigation): separate trusted queries from source adapters`。
+- [x] 用两个假查询源跑同一 G05。显式传偏好与省略时必须都得到三站、NAVIGATE 和硬约束。另测“只看看”“少走高速”“别走高速”、相同站去重以及补第二站。
+- [x] 执行 `S> :capability-navigation:test --tests "*NavigationToolFacadeTest"`。复现带偏好多站被拒。保留原始对照。
+- [x] 把标准化和排序约束放入查询用例，原话与工具字段只合并一次，冲突无法判断就澄清。来源层负责参数、限额、证据映射和超时。旧接口按模式转换。对用户说的“别走”不能只保存软偏好。
+- [x] 运行 `S> :navigation-domain:test :capability-navigation:test :app:test --tests "*NavigationInjectionBoundaryTest"`。原有检索金标准保留，8/9 工具可见性稳定，不引入第二次地点查询。提交 `refactor(navigation): separate trusted queries from source adapters`。
 
 ### T06 · 网关、模型与评测共用提议生成
 

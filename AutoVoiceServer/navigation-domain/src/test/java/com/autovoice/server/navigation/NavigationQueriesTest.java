@@ -1,0 +1,55 @@
+package com.autovoice.server.navigation;
+
+import org.junit.jupiter.api.Test;
+
+import java.util.ArrayList;
+import java.util.List;
+import java.util.Set;
+
+import static com.autovoice.server.navigation.NavigationQuery.*;
+import static org.junit.jupiter.api.Assertions.*;
+
+class NavigationQueriesTest {
+    @Test void purposeAndRouteConstraintsAreIndependentOfHowTheModelEncodedThem() {
+        var names = List.of("上海虹桥站", "静安寺", "外滩");
+        var text = "先去上海虹桥站，再去静安寺，最后到外滩，别走高速。";
+        var request = normalize(text, names, null);
+        assertEquals(request, normalize(text, names, "AVOID_HIGHWAYS"));
+        assertEquals(Purpose.NAVIGATE, request.purpose());
+        assertEquals(Set.of(Routing.AVOID_HIGHWAYS), request.requirements());
+        assertTrue(request.preferences().isEmpty());
+        assertEquals(Purpose.PREVIEW, normalize("先去公司再回家，只看看不走高速的路线", names, null).purpose());
+        assertEquals(Set.of(Routing.AVOID_HIGHWAYS), normalize("导航回家，少走高速", names, null).preferences());
+        assertEquals(Purpose.SEARCH, normalize("找星巴克", names, null).purpose());
+        assertEquals(Purpose.SEARCH, normalize("不要导航去第二个", names, null).purpose());
+        assertThrows(IllegalArgumentException.class, () -> normalize("去杭州，优先走高速，不走高速", names, null));
+    }
+
+    @Test void twoSourcesKeepOrderAndOnlyResolveEachIdenticalQueryOnce() {
+        for (var source : List.of("one", "two")) {
+            var calls = new ArrayList<String>();
+            var queries = new NavigationQueries(stop -> {
+                calls.add(stop.name());
+                return new PlaceResolver.Result(List.of(new PlaceResolver.Place(
+                        stop.name(), 31, 121, "GCJ02", source)), null);
+            });
+            var query = normalize("先去甲再去乙最后回甲", List.of("甲", "乙", "甲"), null);
+            var plan = queries.resolve(query);
+            assertEquals(List.of("甲", "乙"), calls);
+            assertEquals(List.of("s1", "s2", "s3"), plan.stops().stream().map(NavigationQueries.Stop::id).toList());
+            assertEquals(source, plan.stops().getFirst().result().places().getFirst().evidenceRef());
+            calls.clear();
+            var updated = queries.refine(plan, "s2", "丙");
+            assertEquals(List.of("丙"), calls);
+            assertEquals("丙", updated.stops().get(1).query().name());
+            assertEquals(plan.stops().getFirst(), updated.stops().getFirst());
+            assertThrows(IllegalArgumentException.class, () -> queries.refine(plan, "expired", "丁"));
+            assertEquals(1, calls.size());
+        }
+    }
+
+    @Test void savedReferencesNeverGoToThePlaceProvider() {
+        var queries = new NavigationQueries(stop -> { throw new AssertionError("saved ref queried"); });
+        assertEquals("home", queries.resolve(normalize("回家", List.of("家"), null)).stops().getFirst().result().savedRef());
+    }
+}

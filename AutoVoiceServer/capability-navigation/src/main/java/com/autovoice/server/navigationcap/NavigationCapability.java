@@ -1,6 +1,8 @@
 package com.autovoice.server.navigationcap;
 
 import com.autovoice.server.contracts.*;
+import com.autovoice.server.navigation.NavigationQueries;
+import com.autovoice.server.navigation.RoutePlanner;
 import java.util.List;
 import java.util.Map;
 import java.util.Optional;
@@ -80,6 +82,32 @@ public final class NavigationCapability implements ToolCapability {
             return facade.resolve(arguments, trace);
         }
         public boolean available() { return planner != null; }
+        public NavigationQueries.Resolution query(String utterance, String arguments, NavigationTrace trace) {
+            if (facade == null) throw new ToolFailure("Navigation unavailable");
+            return facade.query(utterance, arguments, trace);
+        }
+
+        public RoutePlanner routePlanner(java.time.Duration validity) {
+            long ttlMs = validity.toMillis();
+            if (ttlMs < 1) throw new IllegalArgumentException("expected positive route validity");
+            return request -> {
+                var stops = request.orderedStops().stream().map(Bound::coordinate).toList();
+                var preference = request.preference() == null ? NavigationRoutePreview.Preference.DEFAULT
+                        : NavigationRoutePreview.Preference.valueOf(request.preference().name());
+                var result = preview(new NavigationRoutePreview.Request(request.operationId(),
+                        coordinate(request.origin()), stops.getLast(), stops.subList(0, stops.size() - 1), preference));
+                var paths = result.routes().stream().map(path -> new RoutePlanner.Path(
+                        path.id(), path.distanceMeters(), path.durationSeconds(), path.tollYuan())).toList();
+                return new RoutePlanner.PlanResult(result.status().name(), result.source(), result.routeSetId(),
+                        result.plannedAtMs() == null ? null : Math.addExact(result.plannedAtMs(), ttlMs), false, paths);
+            };
+        }
+
+        private static NavigationRoutePreview.Coordinate coordinate(RoutePlanner.Point point) {
+            return point == null ? null : new NavigationRoutePreview.Coordinate(point.lat(), point.lon(),
+                    NavigationRoutePreview.CoordinateSystem.valueOf(point.crs()));
+        }
+
         public NavigationRoutePreview.Result preview(NavigationRoutePreview.Request request) {
             return planner == null
                     ? NavigationRoutePreview.Result.failure(request.operationId(), NavigationRoutePreview.Status.UNAVAILABLE)

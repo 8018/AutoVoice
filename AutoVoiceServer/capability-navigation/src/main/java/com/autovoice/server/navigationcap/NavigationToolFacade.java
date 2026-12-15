@@ -1,5 +1,9 @@
 package com.autovoice.server.navigationcap;
 
+import com.autovoice.server.navigation.NavigationQueries;
+import com.autovoice.server.navigation.NavigationQuery;
+import com.autovoice.server.navigation.PlaceResolver;
+
 import com.autovoice.server.contracts.ToolFailure;
 
 import com.autovoice.server.contracts.FunctionTool;
@@ -160,6 +164,51 @@ final class NavigationToolFacade {
     }
 
     String resolve(String argumentsJson) { return resolve(argumentsJson, NavigationTrace.NONE); }
+
+    /** Proposal mode never asks a POI supplier to interpret route constraints or user consent. */
+    NavigationQueries.Resolution query(String utterance, String arguments, NavigationTrace trace) {
+        try {
+            var args = JSON.readTree(arguments);
+            var destinations = args.path("destinations");
+            var filters = args.path("constraints");
+            if (!(args instanceof ObjectNode source) || !destinations.isArray() || args.has("chargingPlan") ||
+                    (!filters.isMissingNode() && (!filters.isArray() || filters.size() != destinations.size()))) {
+                throw new IllegalArgumentException("请确认有序地点和对应条件。");
+            }
+            var stops = new ArrayList<NavigationQuery.StopQuery>();
+            for (int i = 0; i < destinations.size(); i++) {
+                var name = destinations.get(i);
+                if (!name.isTextual()) throw new IllegalArgumentException("请提供有效地点。");
+                var filter = filters.path(i);
+                if (!filter.isMissingNode() && !filter.isObject()) throw new IllegalArgumentException("无效地点条件。");
+                stops.add(new NavigationQuery.StopQuery(name.textValue(), filter.isEmpty() ? "" : filter.toString()));
+            }
+            var query = NavigationQuery.interpret(utterance, stops, args.path("routePreviewPreference").asText(null));
+            return new NavigationQueries(stop -> resolvePlace(source, stop, trace)).resolve(query);
+        } catch (java.io.IOException error) {
+            throw new IllegalArgumentException("invalid navigation arguments", error);
+        }
+    }
+
+    private PlaceResolver.Result resolvePlace(ObjectNode source, NavigationQuery.StopQuery stop, NavigationTrace trace) {
+        try {
+            ObjectNode one = source.deepCopy();
+            one.remove(List.of("routePreviewPreference", "constraints"));
+            one.putArray("destinations").add(stop.name());
+            if (!stop.filterKey().isBlank()) one.putArray("constraints").add(JSON.readTree(stop.filterKey()));
+            var output = JSON.readTree(resolve(one.toString(), trace));
+            if (output.path("blocked").asBoolean()) throw new IllegalArgumentException(output.path("message").asText());
+            var places = new ArrayList<PlaceResolver.Place>();
+            for (var poi : output.path("destinations").path(0).path("candidates")) {
+                if (!poi.path("lat").isNumber() || !poi.path("lon").isNumber()) continue;
+                places.add(new PlaceResolver.Place(poi.path("poiname").textValue(), poi.get("lat").doubleValue(),
+                        poi.get("lon").doubleValue(), "GCJ02", java.util.UUID.randomUUID().toString()));
+            }
+            return new PlaceResolver.Result(places, null);
+        } catch (java.io.IOException error) {
+            throw new ToolFailure("invalid place response", error);
+        }
+    }
 
     String resolve(String argumentsJson, NavigationTrace trace) {
         var invocation = new NavigationToolFacade(tools,caller,nanoTime,sleeper,poiRateGate,trace,
@@ -342,11 +391,7 @@ final class NavigationToolFacade {
     }
 
     private static String savedPlace(String query) {
-        return switch (query.strip()) {
-            case "家", "我家", "回家", "家庭地址" -> "home";
-            case "公司", "我的公司", "去公司", "上班" -> "work";
-            default -> "";
-        };
+        return java.util.Objects.toString(NavigationQueries.savedRef(query), "");
     }
 
     private ArrayNode resolveOne(Search criteria, String location, int limit,
