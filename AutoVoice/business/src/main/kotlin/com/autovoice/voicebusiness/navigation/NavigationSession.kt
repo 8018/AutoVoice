@@ -8,8 +8,14 @@ import com.autovoice.voicebusiness.dialog.TaskEndReason
 import com.autovoice.voicebusiness.dialog.TaskIdentity
 import com.autovoice.voicebusiness.dialog.TaskStatus
 
-/** A handoff records an accepted launch, not active guidance in the other application. */
-data class NavigationTarget(val name: String, val latitude: Double, val longitude: Double) {
+enum class NavigationCoordinateSystem { GCJ02, WGS84 }
+
+data class NavigationTarget(
+    val name: String,
+    val latitude: Double,
+    val longitude: Double,
+    val coordinateSystem: NavigationCoordinateSystem = NavigationCoordinateSystem.GCJ02,
+) {
     init {
         require(name.isNotBlank())
         require(latitude.isFinite() && latitude in -90.0..90.0)
@@ -29,6 +35,8 @@ data class NavigationSelectionContext(
     val candidates: List<NavigationExecutor.NavigationCandidate>,
     val selectedCandidateId: String? = null,
     val requiresTaskIdentity: Boolean = false,
+    val draft: NavigationTripDraft? = null,
+    val routePreviewPreference: RoutePreference? = null,
 )
 
 data class NavigationSnapshot(
@@ -40,10 +48,14 @@ data class NavigationSnapshot(
     val candidates: List<NavigationExecutor.NavigationCandidate> = emptyList(),
     val expectation: InputExpectation? = null,
     val trip: NavigationTrip? = null,
+    val destinationIsGps: Boolean = false,
     val handoff: NavigationHandoff = NavigationHandoff.NONE,
     val lastTaskEnd: TaskEnd? = null,
     val requiresTaskIdentity: Boolean = false,
+    val draft: NavigationTripDraft? = null,
     val originTurnId: String? = null,
+    val normalizingDraft: Boolean = false,
+    val routePreviewPreference: RoutePreference? = null,
 )
 
 /** Navigation adapter for the generic multi-turn task coordinator. */
@@ -52,6 +64,7 @@ class NavigationSession(
     private val publish: (NavigationSnapshot) -> Unit = {},
 ) {
     private var trip: NavigationTrip? = null
+    private var destinationIsGps = false
     private var handoff = NavigationHandoff.NONE
     private var handoffGeneration = 0L
     private var handoffTask: TaskIdentity? = null
@@ -66,6 +79,7 @@ class NavigationSession(
         selectionId: String? = null,
         originTurnId: String,
         requiresTaskIdentity: Boolean = false,
+        routePreviewPreference: RoutePreference? = null,
     ) {
         require(candidates.isNotEmpty() && originTurnId.isNotBlank())
         handoffGeneration++
@@ -74,7 +88,75 @@ class NavigationSession(
             domain = DOMAIN,
             originTurnId = originTurnId,
             expectation = NAVIGATION_EXPECTATION,
-            context = NavigationSelectionContext(selectionId, candidates.toList(), requiresTaskIdentity = requiresTaskIdentity),
+            context = NavigationSelectionContext(selectionId, candidates.toList(), requiresTaskIdentity = requiresTaskIdentity, routePreviewPreference = routePreviewPreference),
+        )
+    }
+
+    @Synchronized
+    internal fun offerDraft(
+        stops: List<NavigationDraftStop>, turnId: String, preference: RoutePreference? = null,
+    ): NavigationTripDraft? {
+        offerDraft(NavigationTripDraft(stops.toList(), 0, preference), interactionIdProvider(turnId), turnId)
+        return snapshot.draft
+    }
+
+    @Synchronized
+    internal fun selectDraftStop(revision: Long, candidateId: String): NavigationTripDraft? {
+        val task = tasks.waiting(DOMAIN) ?: return null
+        val draft = task.context.draft ?: return null
+        if (task.identity.revision != revision) return null
+        val next = draft.select(candidateId) ?: return null
+        if (tasks.claim(task.identity) == null) return null
+        offerDraft(next, task.identity.interactionId, task.originTurnId)
+        return snapshot.draft
+    }
+
+    @Synchronized
+    internal fun claimDraft(revision: Long, normalizing: Boolean = false): NavigationTripDraft? {
+        val task = tasks.waiting(DOMAIN) ?: return null
+        val draft = task.context.draft?.takeIf { it.isReady } ?: return null
+        if (task.identity.revision != revision || tasks.claim(
+                task.identity,
+                update = { if (normalizing) it else it.copy(draft = null) },
+            ) == null) return null
+        return draft.copy(revision = revision)
+    }
+
+    @Synchronized
+    internal fun dismissDraft(revision: Long): Boolean {
+        val task = tasks.active ?: return false
+        if (task.identity.revision != revision || task.context.draft == null) return false
+        return tasks.finish(task.identity, TaskEndReason.CANCELLED)
+    }
+
+    /** Validate the claimed draft and serialize the handoff with cancellation and replacement. */
+    @Synchronized
+    internal fun completeNormalization(
+        revision: Long,
+        complete: (NavigationTripDraft) -> NavigationActionResult,
+    ): NavigationActionResult? {
+        val task = tasks.active?.takeIf {
+            it.status == TaskStatus.EXECUTING && it.identity.revision == revision
+        } ?: return null
+        val draft = task.context.draft ?: return null
+        return complete(draft).also {
+            // URI handoff finishes the claimed task itself. A failed conversion has no handoff.
+            if (tasks.active?.identity == task.identity) finishClaimed(false)
+        }
+    }
+
+    private fun cancellableTask(): DialogueTask<NavigationSelectionContext>? =
+        tasks.active?.takeIf { it.status == TaskStatus.WAITING_INPUT || it.context.draft != null }
+
+    private fun offerDraft(draft: NavigationTripDraft, interactionId: String, turnId: String) {
+        handoffGeneration++
+        val choices = draft.nextStopIndex?.let { draft.stops[it].choices }.orEmpty()
+        tasks.offer(
+            interactionId = interactionId,
+            domain = DOMAIN,
+            originTurnId = turnId,
+            expectation = NAVIGATION_EXPECTATION,
+            context = NavigationSelectionContext(selectionId = null, candidates = choices, draft = draft, routePreviewPreference = draft.previewPreference),
         )
     }
 
@@ -86,10 +168,10 @@ class NavigationSession(
     }
 
     @Synchronized fun cancelSelection(selectionId: String? = null, expected: TaskIdentity? = null): Boolean {
-        val task = tasks.waiting(DOMAIN) ?: return false
+        val task = cancellableTask() ?: return false
         if (expected != null && expected != task.identity) return false
         if (selectionId != null && selectionId != task.context.selectionId) return false
-        return tasks.finishWaiting(task.identity, TaskEndReason.CANCELLED)
+        return tasks.finish(task.identity, TaskEndReason.CANCELLED)
     }
 
     /** Atomically reserves a displayed candidate for either a voice or UI selection. */
@@ -100,6 +182,7 @@ class NavigationSession(
     ): NavigationExecutor.NavigationCandidate? {
         val task = tasks.waiting(DOMAIN) ?: return null
         if (expected != null && expected != task.identity) return null
+        if (task.context.draft != null) return null
         var selected: NavigationExecutor.NavigationCandidate? = null
         val claimed = tasks.claim(
             identity = task.identity,
@@ -114,8 +197,8 @@ class NavigationSession(
 
     @Synchronized fun abortSelection(
         reason: TaskEndReason = TaskEndReason.REPLACED, expected: TaskIdentity? = null,
-    ): Boolean = tasks.waiting(DOMAIN)?.takeIf { expected == null || expected == it.identity }
-        ?.let { tasks.finishWaiting(it.identity, reason) } ?: false
+    ): Boolean = cancellableTask()?.takeIf { expected == null || expected == it.identity }
+        ?.let { tasks.finish(it.identity, reason) } ?: false
 
     /** Only the exact failed context is closed; late protocol errors cannot close a new list. */
     @Synchronized fun contextMissing(ref: NavigationTaskContextRef): Boolean {
@@ -127,15 +210,21 @@ class NavigationSession(
 
     /** Interaction validity belongs to DM, never to arbitration or navigation execution. */
     @Synchronized fun onInteractionChanged(activeInteractionId: String?) {
-        val task = tasks.waiting(DOMAIN) ?: return
+        val task = cancellableTask() ?: return
         if (task.identity.interactionId != activeInteractionId) {
-            tasks.finishWaiting(task.identity, TaskEndReason.ABORTED)
+            tasks.finish(task.identity, TaskEndReason.ABORTED)
         }
     }
 
-    @Synchronized fun beginHandoff(value: NavigationTrip): Long {
+    @Synchronized internal fun finishClaimed(accepted: Boolean) {
+        val task = tasks.active?.takeIf { it.status == TaskStatus.EXECUTING } ?: return
+        tasks.finish(task.identity, if (accepted) TaskEndReason.COMPLETED else TaskEndReason.FAILED)
+    }
+
+    @Synchronized fun beginHandoff(value: NavigationTrip, gps: Boolean = false): Long {
         handoffTask = tasks.active?.takeIf { it.status == TaskStatus.EXECUTING }?.identity
         val generation = ++handoffGeneration
+        destinationIsGps = gps
         trip = value.copy(waypoints = value.waypoints.toList())
         handoff = NavigationHandoff.OPENING
         publishSnapshot(tasks.active, null)
@@ -171,16 +260,20 @@ class NavigationSession(
             candidateVersion = task?.identity?.revision ?: end?.identity?.revision
                 ?: snapshot.candidateVersion,
             taskId = task?.identity?.taskId,
-            originTurnId = task?.originTurnId,
             interactionId = task?.identity?.interactionId,
             taskStatus = task?.status,
+            originTurnId = task?.originTurnId,
             selectionId = task?.context?.selectionId,
             candidates = waiting?.context?.candidates ?: emptyList(),
             expectation = waiting?.expectation,
             trip = trip,
+            destinationIsGps = destinationIsGps,
             handoff = handoff,
             lastTaskEnd = lastTaskEnd,
             requiresTaskIdentity = task?.context?.requiresTaskIdentity ?: false,
+            draft = task?.context?.draft?.copy(revision = task.identity.revision),
+            normalizingDraft = task?.status == TaskStatus.EXECUTING && task.context.draft != null,
+            routePreviewPreference = waiting?.context?.routePreviewPreference,
         )
         publish(snapshot)
     }

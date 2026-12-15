@@ -40,6 +40,21 @@ class TelemetryClientTest {
             clock = clock,
         ).also(clients::add)
 
+    @Test fun navigationOutcomeUsesSessionAtPlanTime() {
+        server.enqueue(MockResponse().setResponseCode(200))
+        val client = client()
+        client.onSessionId("first")
+        val record = requireNotNull(client.navigationOperationRecorder())
+        client.onSessionId("next")
+        record("navigation-one", "plan", "succeeded", 125)
+        val body = JSONObject(requireNotNull(server.takeRequest(5, TimeUnit.SECONDS)).body.readUtf8())
+        assertEquals("first", body.getString("sessionId"))
+        assertEquals("navigation", body.getString("source"))
+        val event = body.getJSONArray("events").getJSONObject(0)
+        assertEquals("navigation_operation", event.getString("stage"))
+        assertEquals(125, event.getJSONObject("payload").getInt("durationMs"))
+    }
+
     @BeforeEach
     fun setUp() {
         server = MockWebServer()

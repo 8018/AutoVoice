@@ -11,6 +11,8 @@ enum class OperationId(val id: String) {
     WINDOW_POWER_ON("window.power_on"),
     WINDOW_POWER_OFF("window.power_off"),
     NAVIGATION_NAVIGATE("navigation.navigate"),
+    NAVIGATION_DRAFT("navigation.draft_trip"),
+    NAVIGATION_PREVIEW("navigation.preview_routes"),
     NAVIGATION_PLAN_ROUTE("navigation.plan_route"),
     NAVIGATION_SELECT("navigation.select"),
     NAVIGATION_CHOOSE_DESTINATION("navigation.choose_destination"),

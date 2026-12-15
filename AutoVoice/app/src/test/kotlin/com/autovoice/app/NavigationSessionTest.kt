@@ -199,6 +199,8 @@ class NavigationSessionTest {
         }
         executor.execute(choose())
         assertTrue(executor.execute(navigate("""[{"poiname":"A","lat":30.5,"lon":104.0},{"poiname":"B","lat":30.4,"lon":104.1}]""")))
+        val revision = requireNotNull(session.snapshot.draft).revision
+        assertTrue(executor.confirmDraft(revision)?.accepted == true)
         assertEquals(listOf("A", "B"), session.snapshot.trip!!.waypoints.map { it.name })
         assertEquals("机场", session.snapshot.trip!!.destination.name)
         assertEquals(NavigationHandoff.ACCEPTED, session.snapshot.handoff)

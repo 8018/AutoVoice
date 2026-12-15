@@ -25,7 +25,12 @@ class PhoneLocationSource(
 ) {
     private val handler = Handler(Looper.getMainLooper())
     private var listener: LocationListener? = null
-    private val timeout = Runnable { stopRefresh(); onStatus(if (snapshot() == null) LocationStatus.TIMED_OUT else LocationStatus.READY) }
+    private var preciseRefresh = false
+    private val timeout = Runnable {
+        val fix = snapshot(preciseRefresh)
+        stopRefresh()
+        onStatus(if (fix == null) LocationStatus.TIMED_OUT else LocationStatus.READY)
+    }
 
     fun stopRefresh() {
         handler.removeCallbacks(timeout)
@@ -37,24 +42,28 @@ class PhoneLocationSource(
 
     /** Bounded foreground refresh; never delays speech or fabricates a default location. */
     @Suppress("DEPRECATION")
-    fun refresh() {
+    fun refresh(precise: Boolean = false) {
         if (Looper.myLooper() != Looper.getMainLooper()) {
-            handler.post { refresh() }
+            handler.post { refresh(precise) }
             return
         }
         // Repeated VAD segments must not keep restarting the bounded location request.
-        if (listener != null) return
+        if (listener != null) {
+            if (!precise || preciseRefresh) return
+            stopRefresh()
+        }
+        preciseRefresh = precise
         if (!hasPermission()) {
             onStatus(LocationStatus.PERMISSION_DENIED)
             return
         }
-        if (snapshot() != null) { onStatus(LocationStatus.READY); return }
+        if (snapshot(precise) != null) { onStatus(LocationStatus.READY); return }
         val manager = context.getSystemService(Context.LOCATION_SERVICE) as? LocationManager ?: return
         onStatus(LocationStatus.REFRESHING)
         val current = object : LocationListener {
             override fun onLocationChanged(location: Location) {
                 if (listener !== this) return
-                if (usable(location)) { stopRefresh(); onStatus(LocationStatus.READY) }
+                if (usable(location, precise)) { stopRefresh(); onStatus(LocationStatus.READY) }
             }
             override fun onProviderEnabled(provider: String) = Unit
             override fun onProviderDisabled(provider: String) = Unit
@@ -75,17 +84,20 @@ class PhoneLocationSource(
         else { stopRefresh(); onStatus(LocationStatus.UNAVAILABLE) }
     }
 
-    private fun usable(location: Location) = location.hasAccuracy() && LocationQuality.usable(
+    private fun usable(location: Location, precise: Boolean) = location.hasAccuracy() &&
+        (!precise || (location.accuracy <= 50f &&
+            SystemClock.elapsedRealtimeNanos() - location.elapsedRealtimeNanos in 0L..30_000_000_000L)) &&
+        LocationQuality.usable(
         (SystemClock.elapsedRealtimeNanos() - location.elapsedRealtimeNanos) / 1_000_000,
         location.accuracy,
     )
-    fun snapshot(): Location? {
+    fun snapshot(precise: Boolean = false): Location? {
         if (!hasPermission()) return null
         return runCatching {
             val manager = context.getSystemService(Context.LOCATION_SERVICE) as? LocationManager
             manager?.allProviders?.mapNotNull { provider ->
                 runCatching { manager.getLastKnownLocation(provider) }.getOrNull()
-            }?.filter { usable(it) }?.maxByOrNull { it.elapsedRealtimeNanos }
+            }?.filter { usable(it, precise) }?.maxByOrNull { it.elapsedRealtimeNanos }
                 ?.takeIf { it.latitude in -90.0..90.0 && it.longitude in -180.0..180.0 }
         }.getOrNull()
     }

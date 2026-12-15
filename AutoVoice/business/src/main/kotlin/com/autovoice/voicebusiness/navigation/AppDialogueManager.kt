@@ -4,6 +4,7 @@ import com.autovoice.business.BusinessCommand
 import com.autovoice.business.BusinessHandler
 import com.autovoice.business.BusinessResult
 import java.util.UUID
+import com.autovoice.voicebusiness.navigation.NavigationExecutor.Companion.PREPARING_MULTISTOP
 import com.autovoice.voicecore.Intent
 import com.autovoice.voicecore.SlotValue
 import com.autovoice.voicebusiness.dialog.TaskEndReason
@@ -14,6 +15,9 @@ class AppDialogueManager(
     private val onNavigation: (NavigationSnapshot) -> Unit,
     launchNavigation: (String) -> Boolean,
     private val onReplyText: (String) -> Unit = {},
+    savedPlace: (SavedPlaceKind) -> SavedNavigationPlace? = { null },
+    mapRequest: ((NavigationTrip, String, Boolean, RoutePreference?) -> NavigationActionResult?)? = null,
+    normalizeTrip: ((NavigationNormalizationRequest) -> Unit)? = null,
     embeddedStart: (NavigationTrip) -> Boolean = { false },
     embeddedStop: () -> String = { "没有应用内导航" },
     private val applyChatMode: (Boolean) -> Boolean = { true },
@@ -46,6 +50,7 @@ class AppDialogueManager(
         }
     }
     val navigationExecutor = NavigationExecutor(session = navigationSession, opener = launchNavigation,
+        savedPlace = savedPlace, mapRequest = mapRequest, normalizeTrip = normalizeTrip,
         embeddedStart = embeddedStart, embeddedStop = embeddedStop)
 
     fun bindNavigationContextSender(sender: (NavigationTaskContextRef) -> Unit) {
@@ -105,7 +110,9 @@ class AppDialogueManager(
 
     internal fun selectionCommand(snapshot: NavigationSnapshot, candidate: NavigationExecutor.NavigationCandidate): BusinessCommand? {
         if (snapshot.selectionId == null || candidate !in snapshot.candidates) return null
-        return candidateCommand(snapshot, NavigationExecutor.INTENT_NAVIGATE, "select", mapOf(
+        val preference = snapshot.routePreviewPreference
+        val action = if (preference == null) NavigationExecutor.INTENT_NAVIGATE else NavigationExecutor.INTENT_PREVIEW_ROUTES
+        return candidateCommand(snapshot, action, "select", mapOf(
             "candidateId" to SlotValue.StringValue(candidate.candidateId),
             NavigationExecutor.SLOT_POINAME to SlotValue.StringValue(candidate.poiname),
             NavigationExecutor.SLOT_LAT to SlotValue.Number(candidate.lat),
@@ -131,6 +138,9 @@ class AppDialogueManager(
             "interactionId" to SlotValue.StringValue(snapshot.interactionId ?: return null),
         )
         snapshot.selectionId?.let { slots["selectionId"] = SlotValue.StringValue(it) }
+        if (operation == "select") snapshot.routePreviewPreference?.let {
+            slots["routePreviewPreference"] = SlotValue.StringValue(it.name)
+        }
         slots.putAll(candidateSlots)
         return BusinessCommand(
             turnId = UUID.randomUUID().toString(),
@@ -142,6 +152,103 @@ class AppDialogueManager(
                 confidence = 1.0,
                 source = "ui.navigation_candidate",
             ),
+        )
+    }
+    fun dismissSelection() = navigationSession.cancelSelection()
+
+    fun selectDraftStop(revision: Long, candidateId: String): String? =
+        navigationSession.selectDraftStop(revision, candidateId)?.prompt()
+
+    fun confirmDraft(revision: Long): String? = navigationExecutor.confirmDraft(revision)?.userFeedback
+
+    fun dismissDraft(revision: Long): String? =
+        "已放弃行程草稿".takeIf { navigationSession.dismissDraft(revision) }
+
+    /** Resolves a local follow-up against the version visible when the input was adopted. */
+    fun draftCommand(text: String): (() -> String?)? {
+        val snapshot = navigationSession.snapshot
+        val draft = snapshot.draft ?: return null
+        val normalized = text.filterNot(Char::isWhitespace).trim { it in "。！？!?.，," }
+        if (normalized.isBlank()) return null
+        val revision = draft.revision
+        return when (normalized) {
+            "确认", "确认行程", "确认路线", "就走这条路线" -> {
+                {
+                    val current = navigationSession.snapshot
+                    if (current.draft?.revision == revision && current.normalizingDraft) PREPARING_MULTISTOP
+                    else confirmDraft(revision)
+                }
+            }
+            "取消", "取消行程", "放弃行程", "放弃草稿" -> { { dismissDraft(revision) } }
+            "查看行程", "查看草稿", "准备去哪几个地方", "看看准备去哪几个地方" -> {
+                {
+                    val current = navigationSession.snapshot
+                    current.draft?.takeIf { it.revision == revision }?.let {
+                        if (current.normalizingDraft) PREPARING_MULTISTOP else it.prompt()
+                    }
+                }
+            }
+            else -> {
+                val ordinal = when (normalized.removePrefix("选").removePrefix("第").removeSuffix("个")) {
+                    "一", "1" -> 0
+                    "二", "2" -> 1
+                    "三", "3" -> 2
+                    else -> null
+                }
+                val candidate = if (ordinal != null) snapshot.candidates.getOrNull(ordinal)
+                    else snapshot.candidates.singleOrNull { it.poiname == normalized || it.address == normalized }
+                candidate?.let { choice -> { selectDraftStop(revision, choice.candidateId) } }
+            }
+        }
+    }
+
+    /** A local saved place replaces the pending search and never needs to pass through the server. */
+    fun navigateToSavedPlace(
+        target: NavigationTarget,
+        turnId: String,
+        isGpsCoordinate: Boolean = false,
+    ): NavigationActionResult = navigate(
+        target = target,
+        turnId = turnId,
+        operation = "start_new",
+        slots = identitySlots(navigationSession.snapshot),
+        source = "local.saved_navigation",
+        isGpsCoordinate = isGpsCoordinate,
+    )
+
+    private fun navigate(
+        target: NavigationTarget,
+        turnId: String,
+        operation: String,
+        slots: Map<String, SlotValue>,
+        source: String,
+        isGpsCoordinate: Boolean = false,
+        preference: RoutePreference? = null,
+    ): NavigationActionResult = navigationExecutor.executeWithResult(
+        Intent(
+            schemaVersion = "1.0",
+            domain = NavigationExecutor.DOMAIN_NAVIGATION,
+            intent = if (preference == null) NavigationExecutor.INTENT_NAVIGATE else NavigationExecutor.INTENT_PREVIEW_ROUTES,
+            slots = slots + mapOf(
+                "navigationOperation" to SlotValue.StringValue(operation),
+                NavigationExecutor.SLOT_POINAME to SlotValue.StringValue(target.name),
+                NavigationExecutor.SLOT_LAT to SlotValue.Number(target.latitude),
+                NavigationExecutor.SLOT_LON to SlotValue.Number(target.longitude),
+            ) + if (preference == null) emptyMap() else mapOf("routePreviewPreference" to SlotValue.StringValue(preference.name)),
+            confidence = 1.0,
+            source = source,
+        ),
+        turnId,
+        isGpsCoordinate,
+    )
+
+    private fun identitySlots(snapshot: NavigationSnapshot): Map<String, SlotValue> {
+        val taskId = snapshot.taskId ?: return emptyMap()
+        val interactionId = snapshot.interactionId ?: return emptyMap()
+        return mapOf(
+            "taskId" to SlotValue.StringValue(taskId),
+            "taskRevision" to SlotValue.Number(snapshot.candidateVersion.toDouble()),
+            "interactionId" to SlotValue.StringValue(interactionId),
         )
     }
 }

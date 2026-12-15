@@ -1,5 +1,11 @@
 package com.autovoice.app.ui
 
+import com.autovoice.voicebusiness.navigation.NavigationExecutor.NavigationCandidate
+import com.autovoice.voicebusiness.navigation.NavigationTripDraft
+import com.autovoice.voicebusiness.navigation.NavigationExecutor.Companion.PREPARING_MULTISTOP
+import com.autovoice.voicebusiness.navigation.SavedPlaceKind
+import com.autovoice.voicebusiness.navigation.SavedPlaceEdit
+
 import androidx.compose.ui.draw.drawWithContent
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
@@ -52,6 +58,16 @@ fun VoiceScreen(
     onClimate: (String) -> Unit = {},
     onDismissNavigationCandidates: (NavigationSnapshot) -> Unit,
     onSelectNavigationCandidate: (NavigationSnapshot, com.autovoice.voicebusiness.navigation.NavigationExecutor.NavigationCandidate) -> Unit,
+    onSelectDraftStop: (Long, String) -> Unit,
+    onConfirmDraft: (Long) -> Unit,
+    onDismissDraft: (Long) -> Unit,
+    onSaveNavigationCandidate: (NavigationSnapshot, NavigationCandidate, SavedPlaceKind) -> Unit,
+    onSaveCurrentNavigationPlace: (SavedPlaceKind) -> Unit,
+    onDeleteSavedNavigationPlace: (SavedPlaceKind) -> Unit,
+    onConfirmSavedNavigationPlace: (SavedPlaceEdit) -> Unit,
+    onCancelSavedNavigationPlace: (SavedPlaceEdit) -> Unit,
+    onRefreshSavedPlaces: () -> Unit,
+    onPreviewRoute: () -> Unit,
     onCandidatesDrawn: (NavigationSnapshot) -> Unit = {},
     onDismissTravelGuide: (String) -> Unit,
     navigationPanel: @Composable () -> Unit = {},
@@ -81,11 +97,12 @@ fun VoiceScreen(
             sessionState = state.sessionState,
             cloudPending = state.cloudPending,
             settingsOpen = settingsOpen,
-            onToggleSettings = { settingsOpen = !settingsOpen },
+            onToggleSettings = { settingsOpen = !settingsOpen; if (settingsOpen) onRefreshSavedPlaces() },
         )
         assistant()
         navigationPanel()
         if (settingsOpen) {
+            SavedNavigationPlacesSection(state.savedPlaces, onSaveCurrentNavigationPlace, onDeleteSavedNavigationPlace)
             SettingsSection(
                 mode = state.mode,
                 weakNetwork = state.weakNetwork,
@@ -122,6 +139,8 @@ fun VoiceScreen(
                 onSubmit = onSubmitText,
             )
             if (!state.embedded.embeddedEnabled) NavigationStatus(state)
+            if (state.navigation.trip != null) TextButton(onClick = onPreviewRoute) { Text("预览路线") }
+            state.savedPlaces.message?.let { Text(it) }
             WakeGuidance(state)
         }
         if (state.capabilities.summary.isNotBlank()) {
@@ -129,11 +148,27 @@ fun VoiceScreen(
         }
 
     }
-    if (!systemAssistant && state.navigationCandidates.isNotEmpty()) {
+    state.savedPlaces.edit?.let { edit ->
+        SavedNavigationPlaceConfirmation(edit, onConfirmSavedNavigationPlace, onCancelSavedNavigationPlace)
+    }
+    val draft = state.navigation.draft
+    if (draft != null && state.savedPlaces.edit == null) {
+        NavigationDraftDialog(
+            draft = draft,
+            normalizing = state.navigation.normalizingDraft,
+            embeddedEnabled = state.embedded.embeddedEnabled,
+            candidates = state.navigationCandidates,
+            onSelect = { onSelectDraftStop(draft.revision, it.candidateId) },
+            onConfirm = { onConfirmDraft(draft.revision) },
+            onDismiss = { onDismissDraft(draft.revision) },
+        )
+    } else if (!systemAssistant && state.navigationCandidates.isNotEmpty() && state.savedPlaces.edit == null) {
+
         val drawn = androidx.compose.runtime.remember(state.navigation.originTurnId, state.navigation.candidateVersion) {
             java.util.concurrent.atomic.AtomicBoolean()
         }
         NavigationCandidateDialog(
+            onSave = { candidate, kind -> onSaveNavigationCandidate(state.navigation, candidate, kind) },
             onDrawn = { if (drawn.compareAndSet(false, true)) onCandidatesDrawn(state.navigation) },
             candidates = state.navigationCandidates,
             onDismissRequest = { onDismissNavigationCandidates(state.navigation) },
@@ -251,7 +286,53 @@ private fun WakeGuidance(state: UiState) {
 }
 
 @Composable
+private fun NavigationDraftDialog(
+    draft: NavigationTripDraft,
+    normalizing: Boolean,
+    embeddedEnabled: Boolean,
+    candidates: List<NavigationCandidate>,
+    onSelect: (NavigationCandidate) -> Unit,
+    onConfirm: () -> Unit,
+    onDismiss: () -> Unit,
+) {
+    AlertDialog(
+        onDismissRequest = onDismiss,
+        title = { Text("行程草稿") },
+        text = {
+            Column(
+                modifier = Modifier.heightIn(max = 360.dp).verticalScroll(rememberScrollState()),
+                verticalArrangement = Arrangement.spacedBy(8.dp),
+            ) {
+                draft.stops.forEachIndexed { index, stop ->
+                    val role = if (index == draft.stops.lastIndex) "终点" else "途经点 ${index + 1}"
+                    val place = stop.target?.name ?: "${stop.query}（待确认）"
+                    Text("$role · $place")
+                }
+                if (normalizing) Text(PREPARING_MULTISTOP)
+                draft.nextStopIndex?.let { index ->
+                    Text("请选择第${index + 1}站", fontWeight = FontWeight.SemiBold)
+                    candidates.forEachIndexed { i, candidate ->
+                        TextButton(onClick = { onSelect(candidate) }) {
+                            val address = candidate.address.takeIf(String::isNotBlank)?.let { " · $it" }.orEmpty()
+                            val evidence = candidate.matchSummary.takeIf(String::isNotBlank)?.let { " · $it" }.orEmpty()
+                            Text("${i + 1}. ${candidate.poiname}$address$evidence")
+                        }
+                    }
+                }
+            }
+        },
+        confirmButton = {
+            if (draft.isReady && !normalizing) Button(onClick = onConfirm) {
+                Text(if (draft.previewPreference != null || embeddedEnabled) "确认并查询路线" else "确认并打开高德")
+            }
+        },
+        dismissButton = { TextButton(onClick = onDismiss) { Text("放弃行程") } },
+    )
+}
+
+@Composable
 private fun NavigationCandidateDialog(
+    onSave: (NavigationCandidate, SavedPlaceKind) -> Unit,
     onDrawn: () -> Unit,
     candidates: List<com.autovoice.voicebusiness.navigation.NavigationExecutor.NavigationCandidate>,
     onDismissRequest: () -> Unit,
@@ -277,6 +358,10 @@ private fun NavigationCandidateDialog(
                                 style = MaterialTheme.typography.titleSmall,
                                 fontWeight = FontWeight.SemiBold,
                             )
+                            Row {
+                                TextButton(onClick = { onSave(candidate, SavedPlaceKind.HOME) }) { Text("设为家") }
+                                TextButton(onClick = { onSave(candidate, SavedPlaceKind.WORK) }) { Text("设为公司") }
+                            }
                             if (candidate.address.isNotBlank()) {
                                 Text(
                                     text = candidate.address,
