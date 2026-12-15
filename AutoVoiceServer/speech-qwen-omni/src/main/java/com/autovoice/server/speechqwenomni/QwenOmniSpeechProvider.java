@@ -4,9 +4,8 @@ import com.autovoice.server.agentloop.AgentLoop;
 import com.autovoice.server.agentloop.AgentExecutionRuntime;
 import com.autovoice.server.agentloop.AgentToolCall;
 import com.autovoice.server.agentloop.AgentToolResult;
-import com.autovoice.server.navigation.NavigationCandidateReplies;
+import com.autovoice.server.agentloop.ModelToolPolicy;
 import com.autovoice.server.agentloop.RequestToolExecutor;
-import com.autovoice.server.navigation.NavigationRequestContext;
 import com.autovoice.server.agentloop.ToolSchemaCompactor;
 import com.autovoice.server.contracts.FunctionTool;
 import com.autovoice.server.contracts.Intent;
@@ -15,11 +14,9 @@ import com.autovoice.server.contracts.OnlineSpeechResult;
 import com.autovoice.server.contracts.OnlineAudioSink;
 import com.autovoice.server.contracts.Reply;
 import com.autovoice.server.contracts.SessionContext;
-import com.autovoice.server.contracts.SlotValue;
 import com.autovoice.server.contracts.SpeakTexts;
 import com.autovoice.server.contracts.ToolExecutor;
 import com.autovoice.server.contracts.ToolProvider;
-import com.autovoice.server.contracts.NavigationTurns;
 import com.autovoice.server.contracts.VehicleAgentTools;
 import com.fasterxml.jackson.databind.JsonNode;
 import com.fasterxml.jackson.databind.ObjectMapper;
@@ -85,7 +82,7 @@ public final class QwenOmniSpeechProvider implements OnlineSpeechProvider, AutoC
             com.autovoice.server.contracts.ToolExecutionTraits.APPROVED_COMMIT);
     private static final MediaType JSON = MediaType.get("application/json; charset=utf-8");
     private static final ObjectMapper MAPPER = new ObjectMapper();
-    /** 工具循环上限：正常导航为 resolve_navigation → navigate → 语音确认；
+    /** 工具循环上限：
      * selector 和失败恢复可能增加轮次，耗尽时优雅降级。 */
     private static final int MAX_ROUNDS = 12;
 
@@ -107,6 +104,7 @@ public final class QwenOmniSpeechProvider implements OnlineSpeechProvider, AutoC
     private final String model;
     private final String voice;
     private final ToolProvider tools;
+    private final ModelToolPolicy policy;
     private final ToolExecutor toolExecutor;
     private final Supplier<String> systemPrompt;
     private final AgentExecutionRuntime agentRuntime;
@@ -124,7 +122,14 @@ public final class QwenOmniSpeechProvider implements OnlineSpeechProvider, AutoC
     public QwenOmniSpeechProvider(OkHttpClient client, String apiKey, String endpoint,
                                   String model, String voice, ToolProvider tools,
                                   ToolExecutor toolExecutor, Supplier<String> systemPrompt) {
-        this(client, apiKey, endpoint, model, voice, tools, toolExecutor, systemPrompt,
+        this(ModelToolPolicy.NONE, client, apiKey, endpoint, model, voice, tools, toolExecutor, systemPrompt,
+                new AgentExecutionRuntime(), true);
+    }
+
+    public QwenOmniSpeechProvider(ModelToolPolicy policy, OkHttpClient client, String apiKey, String endpoint,
+                                  String model, String voice, ToolProvider tools,
+                                  ToolExecutor toolExecutor, Supplier<String> systemPrompt) {
+        this(policy, client, apiKey, endpoint, model, voice, tools, toolExecutor, systemPrompt,
                 new AgentExecutionRuntime(), true);
     }
 
@@ -133,11 +138,19 @@ public final class QwenOmniSpeechProvider implements OnlineSpeechProvider, AutoC
                                   String model, String voice, ToolProvider tools,
                                   ToolExecutor toolExecutor, Supplier<String> systemPrompt,
                                   AgentExecutionRuntime agentRuntime) {
-        this(client, apiKey, endpoint, model, voice, tools, toolExecutor, systemPrompt,
+        this(ModelToolPolicy.NONE, client, apiKey, endpoint, model, voice, tools, toolExecutor, systemPrompt,
                 agentRuntime, false);
     }
 
-    private QwenOmniSpeechProvider(OkHttpClient client, String apiKey, String endpoint,
+    public QwenOmniSpeechProvider(ModelToolPolicy policy, OkHttpClient client, String apiKey, String endpoint,
+                                  String model, String voice, ToolProvider tools,
+                                  ToolExecutor toolExecutor, Supplier<String> systemPrompt,
+                                  AgentExecutionRuntime agentRuntime) {
+        this(policy, client, apiKey, endpoint, model, voice, tools, toolExecutor, systemPrompt,
+                agentRuntime, false);
+    }
+
+    private QwenOmniSpeechProvider(ModelToolPolicy policy, OkHttpClient client, String apiKey, String endpoint,
                                    String model, String voice, ToolProvider tools,
                                    ToolExecutor toolExecutor, Supplier<String> systemPrompt,
                                    AgentExecutionRuntime agentRuntime, boolean ownsAgentRuntime) {
@@ -151,6 +164,7 @@ public final class QwenOmniSpeechProvider implements OnlineSpeechProvider, AutoC
         this.endpoint = endpoint == null || endpoint.isBlank() ? DEFAULT_ENDPOINT : endpoint;
         this.model = model == null || model.isBlank() ? DEFAULT_MODEL : model;
         this.voice = voice == null || voice.isBlank() ? DEFAULT_VOICE : voice;
+        this.policy = java.util.Objects.requireNonNull(policy);
         this.tools = tools == null ? QwenOmniSpeechProvider::defaultTools : tools;
         this.toolExecutor = toolExecutor;
         this.systemPrompt = systemPrompt;
@@ -176,10 +190,9 @@ public final class QwenOmniSpeechProvider implements OnlineSpeechProvider, AutoC
     public CompletableFuture<OnlineSpeechResult> process(
             byte[] pcm16k, SessionContext context, String utteranceId, OnlineAudioSink audioSink) {
         // Direct audio can win before a later tool delta. Reject before opening the SSE call.
-        if (NavigationTurns.connection(context) != null) {
-            return CompletableFuture.completedFuture(new OnlineSpeechResult(
-                    Reply.ofText("当前语音模式不支持在线导航，请使用设备端导航。"), ""));
-        }
+        var refused = policy.beforeAudio(context);
+        if (refused.isPresent())
+            return CompletableFuture.completedFuture(new OnlineSpeechResult(refused.get(), ""));
         if (closed.get()) {
             return CompletableFuture.failedFuture(new IllegalStateException("qwen omni provider is closed"));
         }
@@ -257,8 +270,7 @@ public final class QwenOmniSpeechProvider implements OnlineSpeechProvider, AutoC
                 : configuredPrompt;
         List<FunctionTool> requestToolSnapshot = ToolSchemaCompactor.compact(request.tools());
         system.put("content", LANGUAGE_POLICY + "\n" + TOOL_OUTPUT_POLICY + "\nRules: " + basePrompt
-                + navigationDialogPolicy(requestToolSnapshot)
-                + locationPolicy(context, requestToolSnapshot));
+                + policy.prompt(ModelToolPolicy.Channel.AUDIO,context,requestToolSnapshot));
 
         com.autovoice.server.contracts.RequestMemory.appendMessages(context, (role, text) ->
                 messages.addObject().put("role", role).put("content", text));
@@ -272,16 +284,21 @@ public final class QwenOmniSpeechProvider implements OnlineSpeechProvider, AutoC
                 .put("format", "wav");
 
         AtomicReference<Intent> terminalIntent = new AtomicReference<>();
+        AtomicReference<Reply> directReply = new AtomicReference<>();
         AtomicReference<String> lastAssistantText = new AtomicReference<>("");
         RequestToolExecutor requestTools = new RequestToolExecutor(call -> {
-            if (NavigationRequestContext.requiresResolution(call.name(), requestToolSnapshot)) {
-                throw new IllegalArgumentException("请先调用 resolve_navigation，根据本轮定位解析目的地");
-            }
-            ToolCall qwenCall = new ToolCall(call.id(), call.name(),
-                    NavigationRequestContext.bind(
-                            call.name(), call.argumentsJson(), context));
+            policy.rejection(call.name(),requestToolSnapshot).ifPresent(reason -> {
+                throw new IllegalArgumentException(reason);
+            });
+            ToolCall qwenCall = new ToolCall(call.id(), call.name(), policy.bind(call,context,null));
             if (isTerminal(call.name())) {
-                terminalIntent.set(parseTerminal(qwenCall));
+                if (policy.ownsTerminal(call.name())) {
+                    var action = policy.terminal(call.name(),qwenCall.arguments,"qwen-omni");
+                    directReply.set(action);
+                    terminalIntent.set(action.intent());
+                } else {
+                    terminalIntent.set(parseTerminal(qwenCall));
+                }
                 return "Action validated. Reply briefly in the user's spoken language.";
             }
             long started = System.currentTimeMillis();
@@ -336,15 +353,9 @@ public final class QwenOmniSpeechProvider implements OnlineSpeechProvider, AutoC
                     @Override
                     public Optional<OnlineSpeechResult> terminalAfterTools(
                             StreamResult message, List<AgentToolResult> results) {
-                        Optional<OnlineSpeechResult> navigationReply = NavigationCandidateReplies.from(results)
+                        return policy.afterTools(results,requestToolSnapshot)
+                                .or(() -> Optional.ofNullable(directReply.get()))
                                 .map(reply -> new OnlineSpeechResult(reply, ""));
-                        if (navigationReply.isPresent()) return navigationReply;
-                        Intent intent = terminalIntent.get();
-                        if (intent != null && "navigation".equals(intent.domain())) {
-                            // The device speaks only once it knows whether the map accepted the handoff.
-                            return Optional.of(new OnlineSpeechResult(Reply.ofAction(intent, "请查看地图"), ""));
-                        }
-                        return Optional.empty();
                     }
 
                     @Override
@@ -404,32 +415,6 @@ public final class QwenOmniSpeechProvider implements OnlineSpeechProvider, AutoC
         } catch (Exception e) {
             throw new IOException("qwen omni agent loop failed", e);
         }
-    }
-
-    private static String locationPolicy(SessionContext context, List<FunctionTool> enabledTools) {
-        String policy = com.autovoice.server.contracts.RequestLocation.planningPolicy(context);
-        String point = com.autovoice.server.contracts.RequestLocation.nearbyLocation(context);
-        if (point == null) return policy;
-        String location = policy + "\n车辆坐标(lon,lat,GCJ02)=" + point + ". ";
-        return enabledTools.stream().anyMatch(t -> "resolve_navigation".equals(t.name()))
-                ? location + "Pass it as resolve_navigation.location; prefer nearby candidates. Preserve stop order."
-                : location + "Prefer nearby candidates and preserve stop order.";
-    }
-
-    private static String navigationDialogPolicy(List<FunctionTool> enabledTools) {
-        return enabledTools.stream().anyMatch(t -> "resolve_navigation".equals(t.name()))
-                ? "\nFor a single destination, call resolve_navigation first to show candidates. "
-                    + "Wait for the user's next-turn ordinal or place-name selection before handing off. "
-                    + "For multiple destinations, send every stop in spoken order in one resolve_navigation call. "
-                    + "Use 家 or 公司 for the user's saved home or workplace. Never omit a stop or choose "
-                    + "one of several matches. The device shows a draft and waits for confirmation before opening the map."
-                    + "Put explicit brand, category, feature or alias, and open-now requirements in per-stop constraints. "
-                    + "Use chargingPlan for compatible charging along a route, minimum arrival battery, or charging with a rest stop. "
-                    + "Report unknown conditions and missing planning inputs as returned by the tool."
-                    + "For route preview, route comparison, travel time, distance, or a stated routing preference, "
-                    + "call resolve_navigation with routePreviewPreference, using DEFAULT for an unspecified preference. "
-                    + "Wait for the user to choose the destination and never call navigate for these requests."
-                : "";
     }
 
     private StreamResult call(ArrayNode messages, boolean allowTools, List<FunctionTool> enabledTools,
@@ -652,8 +637,8 @@ public final class QwenOmniSpeechProvider implements OnlineSpeechProvider, AutoC
         return toolExecutor.execute(call.name, call.arguments);
     }
 
-    private static boolean isTerminal(String name) {
-        return VehicleAgentTools.CAR_CONTROL.equals(name) || VehicleAgentTools.NAVIGATE.equals(name)
+    private boolean isTerminal(String name) {
+        return VehicleAgentTools.CAR_CONTROL.equals(name) || policy.ownsTerminal(name)
                 || VehicleAgentTools.EXIT_DIALOGUE.equals(name) || EXIT_CHAT_TOOL.equals(name);
     }
 
@@ -675,20 +660,7 @@ public final class QwenOmniSpeechProvider implements OnlineSpeechProvider, AutoC
             if (!VehicleAgentTools.validWindowCommand(args)) throw new IOException("invalid car_control arguments");
             return Intent.of("1.0", domain, action, Map.of(), 1.0, "qwen-omni.car_control", call.arguments);
         }
-        String poiname = args.path("poiname").asText("");
-        if (poiname.isBlank() || !args.path("lat").isNumber() || !args.path("lon").isNumber()) {
-            throw new IOException("invalid navigate arguments");
-        }
-        Map<String, SlotValue> slots = new LinkedHashMap<>();
-        slots.put(SpeakTexts.SLOT_POINAME, SlotValue.stringValue(poiname));
-        slots.put("lat", SlotValue.number(args.path("lat").asDouble()));
-        slots.put("lon", SlotValue.number(args.path("lon").asDouble()));
-        JsonNode waypoints = args.path(SpeakTexts.SLOT_WAYPOINTS);
-        if (waypoints.isArray() && !waypoints.isEmpty()) {
-            slots.put(SpeakTexts.SLOT_WAYPOINTS, SlotValue.stringValue(MAPPER.writeValueAsString(waypoints)));
-        }
-        return Intent.of("1.0", "navigation", "navigate", slots, 1.0,
-                "qwen-omni.navigate", call.arguments);
+        throw new IOException("unsupported terminal tool");
     }
 
     private static byte[] normalizeOutput(byte[] bytes) {

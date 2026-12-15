@@ -163,9 +163,9 @@ final class StudioRunner {
         }).build();
         ToolExecutor executor = new ToolExecutor() {
           public String execute(String name, String args) {
-              return executeCall("",name,args,NavigationTrace.NONE);
+              return executeCall("",name,args,ToolCallTrace.NONE);
           }
-          public String executeCall(String id,String name,String args,NavigationTrace trace) {
+          public String executeCall(String id,String name,String args,ToolCallTrace trace) {
             actual.add(name);
             JsonNode parsed;
             try { parsed=JSON.readTree(args); }

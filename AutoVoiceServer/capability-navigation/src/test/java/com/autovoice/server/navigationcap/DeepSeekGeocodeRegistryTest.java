@@ -28,7 +28,7 @@ class DeepSeekGeocodeRegistryTest {
         });
         var bound = binding(planner);
         var result = JSON.readTree(bound.execute("{\"destinations\":[\"北京西站\"],\"city\":\"北京\"}",
-                com.autovoice.server.contracts.NavigationTrace.NONE));
+                com.autovoice.server.navigationcap.NavigationTrace.NONE));
         var points = result.path("destinations").get(0).path("candidates");
         assertEquals(3,points.size());
         assertTrue(points.toString().contains("南广场地下停车场"));

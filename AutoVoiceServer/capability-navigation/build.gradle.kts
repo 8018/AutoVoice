@@ -20,6 +20,7 @@ dependencies {
     implementation(libs.jackson.databind)
     implementation(libs.slf4j.api)
 
+    testImplementation(project(":navigation-compat"))
     testImplementation(libs.junit)
     testImplementation(libs.mockwebserver)
 }

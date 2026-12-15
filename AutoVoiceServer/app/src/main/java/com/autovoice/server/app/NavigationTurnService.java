@@ -165,7 +165,7 @@ public final class NavigationTurnService implements NavigationTurns {
             return NavigationRequestContext.bind(name,raw,context,text);
         }
 
-        @Override public String execute(ToolCapability.Binding binding, long version, String arguments, NavigationTrace trace) {
+        @Override public String execute(ToolCapability.Binding binding, long version, String arguments, ToolCallTrace trace) {
             if (!(binding instanceof NavigationCapability.Bound bound)) return binding.execute(arguments,trace);
             if (!attempted.compareAndSet(false,true)) {
                 ambiguous = true;
@@ -286,7 +286,7 @@ public final class NavigationTurnService implements NavigationTurns {
         var partial = args.deepCopy();
         partial.putArray("destinations").add(replacement);
         if (args.has("constraints")) partial.putArray("constraints").add(args.path("constraints").get(index));
-        var searched = bound.query(replacement,partial.toString(),NavigationTrace.NONE).stops().getFirst();
+        var searched = bound.query(replacement,partial.toString(),ToolCallTrace.NONE).stops().getFirst();
         var revised = new NavigationQueries(q -> searched.result()).refine(original,stop.id(),replacement);
         args.withArray("destinations").set(index,JSON.getNodeFactory().textNode(replacement));
         var read = new TrustedResolution(revised,args.toString(),previous.version(),

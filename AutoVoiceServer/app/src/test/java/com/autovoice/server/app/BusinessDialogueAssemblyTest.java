@@ -27,7 +27,7 @@ class BusinessDialogueAssemblyTest {
         var dialogue = config.businessDialogue(true,registry,runtime);
         var ctx = dialogue.connect(new SessionContext("trace","zh-CN",Map.of("requestId","trace-request")),"connection");
         dialogue.complete(ctx,"导航去东湖",(c,t)->{throw new AssertionError("unexpected fallback");}).join();
-        verify(registry).callToolWithTrace(eq("resolve_navigation"),contains("东湖"),any(NavigationTrace.class));
+        verify(registry).callToolWithTrace(eq("resolve_navigation"),contains("东湖"),any(com.autovoice.server.navigationcap.NavigationTrace.class));
     }
     @Test void serviceIsDisabledByDefaultAndEnabledAssemblyUsesActualRuntime() {
         assertSame(BusinessDialogue.NONE,config.businessDialogue(false,registry,runtime));

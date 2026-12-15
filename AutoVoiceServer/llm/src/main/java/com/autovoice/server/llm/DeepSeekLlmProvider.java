@@ -4,12 +4,11 @@ import com.autovoice.server.agentloop.AgentLoop;
 import com.autovoice.server.agentloop.AgentExecutionRuntime;
 import com.autovoice.server.agentloop.AgentToolCall;
 import com.autovoice.server.agentloop.AgentToolResult;
-import com.autovoice.server.navigation.NavigationCandidateReplies;
+import com.autovoice.server.agentloop.ModelToolPolicy;
 import com.autovoice.server.agentloop.RequestToolExecutor;
-import com.autovoice.server.navigation.NavigationRequestContext;
 import com.autovoice.server.agentloop.ToolSchemaCompactor;
 import com.autovoice.server.contracts.FunctionTool;
-import com.autovoice.server.contracts.NavigationTrace;
+import com.autovoice.server.contracts.ToolCallTrace;
 import com.autovoice.server.contracts.Intent;
 import com.autovoice.server.contracts.LlmProvider;
 import com.autovoice.server.contracts.Reply;
@@ -36,7 +35,6 @@ import okhttp3.Response;
 
 import java.io.IOException;
 import java.util.ArrayList;
-import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
 import java.util.concurrent.CompletableFuture;
@@ -87,11 +85,11 @@ public final class DeepSeekLlmProvider implements LlmProvider, AutoCloseable {
     public static final String DEFAULT_ENDPOINT = "https://api.deepseek.com/chat/completions";
 
     /** 模型/工具循环预算（毫秒）：超时停止追加调用并取消当前模型请求。
-     * resolve_navigation 已把多地点搜索/补坐标合并为一轮；预算仍为慢 MCP 和降级链路留余量。 */
+     * 预算为慢 MCP 和降级链路留余量。 */
     public static final long DEFAULT_TOOL_LOOP_BUDGET_MS = 20_000;
 
     /** 单次 chat 的最大 LLM 调用轮数（最后 1 轮不带 tools 强制直答）。
-     * 正常导航一轮 resolve_navigation 后直接返回候选；7 轮兼容其他工具与失败恢复。 */
+     * 7 轮兼容多工具与失败恢复。 */
     static final int MAX_LLM_ROUNDS = 7;
 
     /** OpenAI 兼容 model 名。 */
@@ -110,9 +108,6 @@ public final class DeepSeekLlmProvider implements LlmProvider, AutoCloseable {
     /** 车控 skill：结构化语义由模型以工具调用产出（skill 定义见 {@link #defaultTools()}）。 */
     static final String TOOL_NAME = VehicleAgentTools.CAR_CONTROL;
 
-    /** 导航 skill：目的地由模型以工具调用产出（spec §4.2）。 */
-    static final String NAVIGATE_TOOL_NAME = VehicleAgentTools.NAVIGATE;
-
     /** 退出当前普通语音对话；由客户端会话状态机执行，不关闭应用。 */
     static final String EXIT_DIALOGUE_TOOL_NAME = VehicleAgentTools.EXIT_DIALOGUE;
     static final String PLAN_TRAVEL_TOOL_NAME = VehicleAgentTools.PLAN_TRAVEL;
@@ -120,18 +115,8 @@ public final class DeepSeekLlmProvider implements LlmProvider, AutoCloseable {
     /** intent.source 值：LLM 工具调用产出的意图。 */
     static final String INTENT_SOURCE = "llm.car_control";
 
-    /** navigate intent 的 source 值。 */
-    static final String NAVIGATE_INTENT_SOURCE = "llm.navigate";
-
     /** 槽位名（与端侧 RuleNluProvider / shared contracts 对齐）。 */
     static final String SLOT_TEMPERATURE = SpeakTexts.SLOT_TEMPERATURE;
-
-    /** 导航槽位名（与 intent.schema.json 的 navigate action 对齐）。 */
-    static final String SLOT_POINAME = SpeakTexts.SLOT_POINAME;
-    static final String SLOT_LAT = "lat";
-    static final String SLOT_LON = "lon";
-    /** 导航途经点槽位名（多目的地"先去A再去B"：string 槽承载 [{poiname,lat,lon}] JSON 文本）。 */
-    static final String SLOT_WAYPOINTS = SpeakTexts.SLOT_WAYPOINTS;
 
     static final String HEADER_AUTHORIZATION = "Authorization";
 
@@ -150,6 +135,7 @@ public final class DeepSeekLlmProvider implements LlmProvider, AutoCloseable {
     private final TelemetryRecorder recorder;
     /** 注入 LLM 的启用工具（car_control + MCP 工具合并；Task 9 起）。 */
     private final ToolProvider tools;
+    private final ModelToolPolicy policy;
     /** MCP 工具执行器；null（4 参构造器）时工具结果回固定"不可用"文本。 */
     private final ToolExecutor executor;
     /** 工具循环预算（毫秒）；0 表示不进行任何工具轮（首轮即直答）。 */
@@ -193,7 +179,13 @@ public final class DeepSeekLlmProvider implements LlmProvider, AutoCloseable {
      */
     public DeepSeekLlmProvider(OkHttpClient client, String apiKey, String endpoint,
                                TelemetryRecorder recorder) {
-        this(client, apiKey, endpoint, recorder, DeepSeekLlmProvider::defaultTools,
+        this(ModelToolPolicy.NONE, client, apiKey, endpoint, recorder, DeepSeekLlmProvider::defaultTools,
+                DEFAULT_TOOL_LOOP_BUDGET_MS, null, null, new AgentExecutionRuntime(), true);
+    }
+
+    public DeepSeekLlmProvider(ModelToolPolicy policy, OkHttpClient client, String apiKey, String endpoint,
+                               TelemetryRecorder recorder) {
+        this(policy, client, apiKey, endpoint, recorder, DeepSeekLlmProvider::defaultTools,
                 DEFAULT_TOOL_LOOP_BUDGET_MS, null, null, new AgentExecutionRuntime(), true);
     }
 
@@ -210,7 +202,14 @@ public final class DeepSeekLlmProvider implements LlmProvider, AutoCloseable {
     public DeepSeekLlmProvider(OkHttpClient client, String apiKey, String endpoint, TelemetryRecorder recorder,
                                ToolProvider tools, long toolLoopBudgetMs, ToolExecutor executor,
                                Supplier<String> systemPrompt) {
-        this(client, apiKey, endpoint, recorder, tools, toolLoopBudgetMs, executor, systemPrompt,
+        this(ModelToolPolicy.NONE, client, apiKey, endpoint, recorder, tools, toolLoopBudgetMs, executor, systemPrompt,
+                new AgentExecutionRuntime(), true);
+    }
+
+    public DeepSeekLlmProvider(ModelToolPolicy policy, OkHttpClient client, String apiKey, String endpoint, TelemetryRecorder recorder,
+                               ToolProvider tools, long toolLoopBudgetMs, ToolExecutor executor,
+                               Supplier<String> systemPrompt) {
+        this(policy, client, apiKey, endpoint, recorder, tools, toolLoopBudgetMs, executor, systemPrompt,
                 new AgentExecutionRuntime(), true);
     }
 
@@ -218,11 +217,18 @@ public final class DeepSeekLlmProvider implements LlmProvider, AutoCloseable {
     public DeepSeekLlmProvider(OkHttpClient client, String apiKey, String endpoint, TelemetryRecorder recorder,
                                ToolProvider tools, long toolLoopBudgetMs, ToolExecutor executor,
                                Supplier<String> systemPrompt, AgentExecutionRuntime agentRuntime) {
-        this(client, apiKey, endpoint, recorder, tools, toolLoopBudgetMs, executor, systemPrompt,
+        this(ModelToolPolicy.NONE, client, apiKey, endpoint, recorder, tools, toolLoopBudgetMs, executor, systemPrompt,
                 agentRuntime, false);
     }
 
-    private DeepSeekLlmProvider(OkHttpClient client, String apiKey, String endpoint,
+    public DeepSeekLlmProvider(ModelToolPolicy policy, OkHttpClient client, String apiKey, String endpoint, TelemetryRecorder recorder,
+                               ToolProvider tools, long toolLoopBudgetMs, ToolExecutor executor,
+                               Supplier<String> systemPrompt, AgentExecutionRuntime agentRuntime) {
+        this(policy, client, apiKey, endpoint, recorder, tools, toolLoopBudgetMs, executor, systemPrompt,
+                agentRuntime, false);
+    }
+
+    private DeepSeekLlmProvider(ModelToolPolicy policy, OkHttpClient client, String apiKey, String endpoint,
                                 TelemetryRecorder recorder, ToolProvider tools,
                                 long toolLoopBudgetMs, ToolExecutor executor,
                                 Supplier<String> systemPrompt, AgentExecutionRuntime agentRuntime,
@@ -232,6 +238,7 @@ public final class DeepSeekLlmProvider implements LlmProvider, AutoCloseable {
         this.apiKey = apiKey;
         this.endpoint = endpoint;
         this.recorder = recorder;
+        this.policy = java.util.Objects.requireNonNull(policy);
         this.tools = tools == null ? DeepSeekLlmProvider::defaultTools : tools;
         this.toolLoopBudgetMs = Math.max(0, toolLoopBudgetMs);
         this.executor = executor;
@@ -382,10 +389,8 @@ public final class DeepSeekLlmProvider implements LlmProvider, AutoCloseable {
                               String utteranceId, long submittedAt, long requestBudgetMs, ToolProvider.Request request)
             throws IOException {
         List<FunctionTool> compactTools = ToolSchemaCompactor.compact(request.tools());
-        boolean hasResolver = compactTools.stream().anyMatch(t -> NavigationCandidateReplies.RESOLVE_TOOL.equals(t.name()));
         var invocation = ToolCapability.Invocation.from(ctx);
-        List<FunctionTool> requestToolSnapshot = hasResolver || invocation != null
-                ? compactTools.stream().filter(t -> !NAVIGATE_TOOL_NAME.equals(t.name())).toList() : compactTools;
+        List<FunctionTool> requestToolSnapshot = policy.visible(compactTools, ctx);
         AtomicInteger currentRound = new AtomicInteger();
         List<ObjectNode> messages = new ArrayList<>();
         messages.add(systemMessage(ctx, requestToolSnapshot, request.prompt()));
@@ -394,15 +399,15 @@ public final class DeepSeekLlmProvider implements LlmProvider, AutoCloseable {
         messages.add(userMessage(text));
         RequestToolExecutor requestTools = new RequestToolExecutor(
                 call -> {
-                    if (NavigationRequestContext.requiresResolution(call.name(), requestToolSnapshot)) {
-                        throw new LlmException("请先调用 resolve_navigation，根据本轮定位解析目的地");
-                    }
+                    policy.rejection(call.name(), requestToolSnapshot).ifPresent(reason -> {
+                        throw new LlmException(reason);
+                    });
                     long started = System.nanoTime();
                     String outcome = "error";
                     try {
-                        NavigationTrace trace=navigationTrace(call.name(),call.argumentsJson(),utteranceId,text);
+                        var trace = policy.trace(call,recorder,utteranceId,text);
                         String arguments = invocation == null
-                                ? NavigationRequestContext.bind(call.name(), call.argumentsJson(), ctx, text)
+                                ? policy.bind(call,ctx,text)
                                 : invocation.arguments(call.name(), call.argumentsJson());
                         String value = runTool(request.executor(), call.id(), call.name(), arguments, trace);
                         outcome = "ok";
@@ -449,12 +454,12 @@ public final class DeepSeekLlmProvider implements LlmProvider, AutoCloseable {
                     public java.util.Optional<Reply> terminal(JsonNode message, List<AgentToolCall> calls)
                             throws Exception {
                         JsonNode raw = message.path("tool_calls");
-                        if (invocation != null && calls.stream().anyMatch(c -> NAVIGATE_TOOL_NAME.equals(c.name())))
+                        if (invocation != null && calls.stream().anyMatch(c -> policy.ownsTerminal(c.name())))
                             return java.util.Optional.of(Reply.ofText("请在设备上确认目的地。"));
                         if (isTerminalTool(raw) && raw.size() != 1)
                             throw new LlmException("ambiguous: terminal tool must be the only call");
-                        if (calls.stream().anyMatch(call -> NavigationRequestContext.requiresResolution(
-                                call.name(), requestToolSnapshot))) return java.util.Optional.empty();
+                        if (calls.stream().anyMatch(call -> policy.rejection(call.name(), requestToolSnapshot)
+                                .isPresent())) return java.util.Optional.empty();
                         if (!isTerminalTool(raw)) return java.util.Optional.empty();
                         String name = raw.get(0).path("function").path("name").asText();
                         if (requestToolSnapshot.stream().noneMatch(t -> t.name().equals(name)))
@@ -473,7 +478,7 @@ public final class DeepSeekLlmProvider implements LlmProvider, AutoCloseable {
 
                     private java.util.Optional<Reply> directToolReply(
                             JsonNode message, List<AgentToolResult> results) {
-                        return invocation == null ? NavigationCandidateReplies.from(results, requestToolSnapshot)
+                        return invocation == null ? policy.afterTools(results,requestToolSnapshot)
                                 : invocation.terminal();
                     }
 
@@ -613,10 +618,10 @@ public final class DeepSeekLlmProvider implements LlmProvider, AutoCloseable {
     }
 
     /** tool_calls 中任一 function.name 是终局工具（car_control / navigate / exit_dialogue）。 */
-    private static boolean isTerminalTool(JsonNode toolCalls) {
+    private boolean isTerminalTool(JsonNode toolCalls) {
         for (JsonNode tc : toolCalls) {
             String name = tc.path("function").path("name").asText("");
-            if (TOOL_NAME.equals(name) || NAVIGATE_TOOL_NAME.equals(name)
+            if (TOOL_NAME.equals(name) || policy.ownsTerminal(name)
                     || EXIT_DIALOGUE_TOOL_NAME.equals(name) || PLAN_TRAVEL_TOOL_NAME.equals(name)) {
                 return true;
             }
@@ -629,15 +634,15 @@ public final class DeepSeekLlmProvider implements LlmProvider, AutoCloseable {
         return SemanticCandidate.llm(turnId, new SemanticCandidate.Text(kind, text)).reply(turnId, text);
     }
 
-    private static Reply terminalReply(JsonNode toolCalls, String turnId) throws IOException {
+    private Reply terminalReply(JsonNode toolCalls, String turnId) throws IOException {
         for (JsonNode tc : toolCalls) {
             String name = tc.path("function").path("name").asText("");
             String arguments = tc.path("function").path("arguments").asText("");
             if (TOOL_NAME.equals(name)) {
                 return carControlReply(arguments, turnId);
             }
-            if (NAVIGATE_TOOL_NAME.equals(name)) {
-                return navigateReply(arguments);
+            if (policy.ownsTerminal(name)) {
+                return policy.terminal(name,arguments,"llm");
             }
             if (EXIT_DIALOGUE_TOOL_NAME.equals(name)) {
                 JsonNode args = VehicleAgentTools.arguments(arguments);
@@ -676,56 +681,7 @@ public final class DeepSeekLlmProvider implements LlmProvider, AutoCloseable {
         return Reply.ofAction(intent, SpeakTexts.speak(intent));
     }
 
-    /** 解析 navigate arguments（poiname/lat/lon + 可选 waypoints）→ navigation/navigate action 回复（spec §4.2）。 */
-    private static Reply navigateReply(String arguments) throws IOException {
-        JsonNode args = MAPPER.readTree(arguments);
-        String poiname = args.path("poiname").asText("");
-        JsonNode lat = args.path("lat");
-        JsonNode lon = args.path("lon");
-        if (poiname.isBlank() || !lat.isNumber() || !lon.isNumber()) {
-            throw new LlmException("deepseek llm navigate missing poiname/lat/lon: " + arguments);
-        }
-        Map<String, SlotValue> slots = new LinkedHashMap<>();
-        slots.put(SLOT_POINAME, SlotValue.stringValue(poiname));
-        slots.put(SLOT_LAT, SlotValue.number(lat.asDouble()));
-        slots.put(SLOT_LON, SlotValue.number(lon.asDouble()));
-        JsonNode waypoints = args.path(SLOT_WAYPOINTS);
-        if (waypoints.isArray() && !waypoints.isEmpty()) {
-            // 多目的地（先去A再去B）：逐项校验途经点 poiname/lat/lon 齐备后，整体序列化为
-            // JSON 文本走 string 槽——SlotValue 无数组类型，端侧 parseSlots 对数组 value
-            // 直接丢弃整个 reply（硬约束），string 槽全链路无损，端侧自行解析。
-            for (JsonNode wp : waypoints) {
-                if (wp.path("poiname").asText("").isBlank()
-                        || !wp.path("lat").isNumber() || !wp.path("lon").isNumber()) {
-                    throw new LlmException("deepseek llm navigate waypoint missing poiname/lat/lon: " + wp);
-                }
-            }
-            slots.put(SLOT_WAYPOINTS, SlotValue.stringValue(MAPPER.writeValueAsString(waypoints)));
-        }
-        Intent intent = Intent.of("1.0", "navigation", "navigate", slots, 1.0,
-                NAVIGATE_INTENT_SOURCE, arguments);
-        return Reply.ofAction(intent, SpeakTexts.speak(intent));
-    }
-
-    /**
-     * 保留失败类型，由 RequestToolExecutor 转成错误 tool_result；失败不可伪装为成功缓存。
-     */
-    private NavigationTrace navigationTrace(String name,String arguments,String utteranceId,String input) {
-        String actual=arguments;
-        if (!NavigationCandidateReplies.RESOLVE_TOOL.equals(name)) {
-            if (!"mcp_tools_execute".equals(name)) return NavigationTrace.NONE;
-            try {
-                JsonNode wrapper=MAPPER.readTree(arguments);
-                if (!NavigationCandidateReplies.RESOLVE_TOOL.equals(wrapper.path("name").asText())) return NavigationTrace.NONE;
-                actual=wrapper.path("arguments").toString();
-            } catch (java.io.IOException ignored) { return NavigationTrace.NONE; }
-        }
-        NavigationTrace trace=NavigationTrace.create(recorder,utteranceId,input);
-        trace.arguments("model",actual);
-        return trace;
-    }
-
-    private String runTool(ToolExecutor executor, String callId, String name, String argumentsJson,NavigationTrace trace) {
+    private String runTool(ToolExecutor executor, String callId, String name, String argumentsJson,ToolCallTrace trace) {
         if (Thread.currentThread().isInterrupted()) {
             throw new LlmException("tool call cancelled before execution: " + name);
         }
@@ -761,41 +717,7 @@ public final class DeepSeekLlmProvider implements LlmProvider, AutoCloseable {
             prompt += "\n用户询问城市有什么好玩的、景点推荐、一日游或多日游攻略时，必须调用 plan_travel 识别城市和天数。"
                     + "泛问有什么好玩的按一天处理。不要把行程攻略请求识别成导航；不要在这一步写攻略。";
         }
-        boolean hasResolver = enabledTools.stream()
-                .anyMatch(t -> "resolve_navigation".equals(t.name()));
-        if (hasResolver) {
-            prompt += "\n单目的地导航必须先调用 resolve_navigation 展示候选；本轮不要自行选择候选，"
-                    + "也不要直接调用 navigate。用户下一轮明确说序号或名称后才开始导航。"
-                    + "多地点导航把所有地点按口述顺序放进一次 resolve_navigation；系统会为每站"
-                    + "保留候选并创建草稿，等待用户确认。"
-                    + "多条件找地点时，把明确的品牌、类别、具体别名、描述性特征和当前营业要求写进逐站 constraints。"
-                    + "先区分目的地、到访目的和地点筛选条件：去明确地点买杯咖啡、喝咖啡、吃饭、接人、送人、逛逛或购物，"
-                    + "后半句是到访目的，不能据此给该地点添加 category、feature、brand 或 alias，也不能额外增加一站。"
-                    + "例如‘去人民广场买杯咖啡’只查人民广场，constraints 留空，不承诺那里有咖啡；"
-                    + "‘先去人民广场喝咖啡，再去火车站接人’只保留这两个明确地点及顺序。"
-                    + "只有明确要求找某地附近的咖啡店，才以该地为 reference、咖啡店为搜索目标。"
-                    + "明确提出的品牌、当前营业、有摩天轮等真正筛选条件仍须保留，不能当作到访目的忽略。"
-                    + "沿途兼容快充、到达保留电量、充电并休息用 chargingPlan。单纯找附近充电站用普通地点查询。"
-                    + "工具提示条件未知或缺少规划数据时，按工具结果说明。"
-                    + "用户要求预览路线、比较路线、问去某地要多久或多远、或给出路线偏好时，"
-                    + "调用 resolve_navigation 并填写 routePreviewPreference，无明确偏好填 DEFAULT，等待用户选择目的地。"
-                    + "这些请求禁止调用 navigate。";
-        }
-        prompt += com.autovoice.server.contracts.RequestLocation.planningPolicy(ctx);
-        String nearbyLocation = com.autovoice.server.contracts.RequestLocation.nearbyLocation(ctx);
-        if (nearbyLocation != null) {
-            prompt += "\n车辆坐标(lon,lat,GCJ02)=" + nearbyLocation + "。";
-            if (hasResolver) {
-                prompt += "调用 resolve_navigation 时传 location；候选取附近优先。多站保持口述顺序。";
-            } else {
-                prompt += "地点候选取附近优先；多站保持口述顺序。";
-            }
-        }
-        if (hasResolver && ctx != null && ctx.language() != null &&
-                (ctx.language().equalsIgnoreCase("zh") || ctx.language().toLowerCase(java.util.Locale.ROOT).startsWith("zh-"))) {
-            prompt += "\n本会话语言为中文。澄清、拒绝、错误提示和普通回复均使用简体中文，"
-                    + "包括没有定位或需要询问城市时；不要切换成英文。";
-        }
+        prompt += policy.prompt(ModelToolPolicy.Channel.TEXT,ctx,enabledTools);
         if (Reply.supportsMarkdown(ctx)) {
             prompt += "\n最终文本回复用 Markdown，短答直接写自然段。长答用二级标题、短段落和加粗重点，"
                     + "不用表格、HTML、图片、代码围栏或裸网址。新闻以二级标题点明范围，"

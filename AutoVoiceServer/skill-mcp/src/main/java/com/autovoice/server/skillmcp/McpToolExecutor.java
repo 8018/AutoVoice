@@ -1,7 +1,7 @@
 package com.autovoice.server.skillmcp;
 
 import com.autovoice.server.contracts.ToolExecutor;
-import com.autovoice.server.contracts.NavigationTrace;
+import com.autovoice.server.contracts.ToolCallTrace;
 
 import java.util.function.BiFunction;
 
@@ -11,7 +11,7 @@ import java.util.function.BiFunction;
  */
 public final class McpToolExecutor implements ToolExecutor {
 
-    @FunctionalInterface public interface TracedCall { String call(String name,String args,NavigationTrace trace); }
+    @FunctionalInterface public interface TracedCall { String call(String name,String args,ToolCallTrace trace); }
     private final BiFunction<String, String, String> callFn;
     private final TracedCall tracedCall;
 
@@ -25,9 +25,9 @@ public final class McpToolExecutor implements ToolExecutor {
 
     @Override
     public String execute(String toolName, String argumentsJson) {
-        return execute(toolName,argumentsJson,NavigationTrace.NONE);
+        return execute(toolName,argumentsJson,ToolCallTrace.NONE);
     }
-    @Override public String execute(String toolName,String argumentsJson,NavigationTrace trace) {
+    @Override public String execute(String toolName,String argumentsJson,ToolCallTrace trace) {
         return tracedCall==null ? callFn.apply(toolName,argumentsJson) : tracedCall.call(toolName,argumentsJson,trace);
     }
 }

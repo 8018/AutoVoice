@@ -1,7 +1,7 @@
 package com.autovoice.server.app;
 
 import com.autovoice.server.contracts.FunctionTool;
-import com.autovoice.server.contracts.NavigationTrace;
+import com.autovoice.server.navigationcap.NavigationTrace;
 import com.autovoice.server.contracts.Reply;
 import com.autovoice.server.contracts.SessionContext;
 import com.autovoice.server.navigation.NavigationCandidateReplies;

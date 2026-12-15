@@ -9,7 +9,7 @@ import static org.junit.jupiter.api.Assertions.*;
 
 class EvidenceVerifierTest {
     @Test void attributeRecheckNeedsTheSamePlaceSourceAndCurrentOpeningConditions() {
-        var data = new NavigationAttributeDialogueTest();
+        var data = new AttributeEvidence();
         var now = data.clock.instant();
         var ref = new Attribute(data.initial, "public-poi-1");
         assertEquals(VALID, revalidate(ref, data.initial, now));
@@ -22,7 +22,7 @@ class EvidenceVerifierTest {
     }
 
     @Test void aChangedRemainingRouteOrBatteryPlanCannotInheritConfirmation() {
-        var data = new NavigationChargingDialogueTest();
+        var data = new ChargingEvidence();
         var now = data.clock.instant();
         var snapshot = data.snapshot();
         var ref = new Charge(data.request, snapshot, "option1");

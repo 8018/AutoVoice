@@ -1,5 +1,6 @@
 package com.autovoice.server.speechqwenomni;
 
+import com.autovoice.server.navigation.NavigationModelPolicy;
 import com.fasterxml.jackson.databind.JsonNode;
 import com.fasterxml.jackson.databind.ObjectMapper;
 import com.autovoice.server.contracts.OnlineSpeechResult;
@@ -137,7 +138,7 @@ class QwenOmniSpeechProviderTest {
     @Test
     void omitsToolFieldsWhenChatDomainHasNoSkills() throws Exception {
         server.enqueue(sse(delta("content", "Hello")));
-        QwenOmniSpeechProvider provider = new QwenOmniSpeechProvider(
+        QwenOmniSpeechProvider provider = new QwenOmniSpeechProvider(NavigationModelPolicy.INSTANCE,
                 new OkHttpClient(), "test-key", server.url("/chat").toString(),
                 null, null, java.util.List::of,
                 (name, args) -> "unused", () -> "You are a casual chat companion.");
@@ -158,7 +159,7 @@ class QwenOmniSpeechProviderTest {
         server.enqueue(sse(toolCall(QwenOmniSpeechProvider.EXIT_CHAT_TOOL, "{}")));
         server.enqueue(sse(delta("content", "再见"), audio(new byte[]{1, 2})));
         AtomicInteger externalCalls = new AtomicInteger();
-        QwenOmniSpeechProvider provider = new QwenOmniSpeechProvider(
+        QwenOmniSpeechProvider provider = new QwenOmniSpeechProvider(NavigationModelPolicy.INSTANCE,
                 new OkHttpClient(), "test-key", server.url("/chat").toString(),
                 null, null, () -> java.util.List.of(QwenOmniSpeechProvider.exitChatTool()),
                 (name, args) -> {
@@ -180,7 +181,7 @@ class QwenOmniSpeechProviderTest {
         server.enqueue(sse(toolCall("exit_dialogue", "{}")));
         server.enqueue(sse(delta("content", "再见")));
         AtomicInteger externalCalls = new AtomicInteger();
-        QwenOmniSpeechProvider provider = new QwenOmniSpeechProvider(
+        QwenOmniSpeechProvider provider = new QwenOmniSpeechProvider(NavigationModelPolicy.INSTANCE,
                 new OkHttpClient(), "test-key", server.url("/chat").toString(),
                 null, null, QwenOmniSpeechProvider::defaultTools,
                 (name, args) -> { externalCalls.incrementAndGet(); return "unused"; },
@@ -289,7 +290,7 @@ class QwenOmniSpeechProviderTest {
         OkHttpClient shortLivedBase = new OkHttpClient.Builder()
                 .readTimeout(100, TimeUnit.MILLISECONDS)
                 .build();
-        QwenOmniSpeechProvider provider = new QwenOmniSpeechProvider(
+        QwenOmniSpeechProvider provider = new QwenOmniSpeechProvider(NavigationModelPolicy.INSTANCE,
                 shortLivedBase, "test-key", server.url("/chat").toString(),
                 null, null, QwenOmniSpeechProvider::defaultTools,
                 (name, args) -> "unused", () -> "test");
@@ -308,7 +309,7 @@ class QwenOmniSpeechProviderTest {
                 "{\"choices\":[{\"delta\":{\"tool_calls\":[{\"index\":0,\"function\":{\"arguments\":\"\\\"杭州\\\"}\"}}]}}]}"));
         server.enqueue(sse(delta("content", "杭州晴天"), audio(new byte[]{5, 6})));
         AtomicReference<String> invocation = new AtomicReference<>();
-        QwenOmniSpeechProvider provider = new QwenOmniSpeechProvider(
+        QwenOmniSpeechProvider provider = new QwenOmniSpeechProvider(NavigationModelPolicy.INSTANCE,
                 new OkHttpClient(), "test-key", server.url("/chat").toString(),
                 null, null,
                 () -> java.util.List.of(new com.autovoice.server.contracts.FunctionTool(
@@ -336,7 +337,7 @@ class QwenOmniSpeechProviderTest {
                 + "\"arguments\":\"{\\\"query\\\":\\\"AI创新中心\\\"}\"}}]}}]}"));
         server.enqueue(sse(delta("content", "已开始导航")));
         CopyOnWriteArrayList<String> calls = new CopyOnWriteArrayList<>();
-        QwenOmniSpeechProvider provider = new QwenOmniSpeechProvider(
+        QwenOmniSpeechProvider provider = new QwenOmniSpeechProvider(NavigationModelPolicy.INSTANCE,
                 new OkHttpClient(), "test-key", server.url("/chat").toString(),
                 null, null,
                 () -> java.util.List.of(new com.autovoice.server.contracts.FunctionTool(
@@ -368,7 +369,7 @@ class QwenOmniSpeechProviderTest {
         server.enqueue(sse(sameCall.formatted("call-2")));
         server.enqueue(sse(delta("content", "已找到")));
         AtomicInteger executions = new AtomicInteger();
-        QwenOmniSpeechProvider provider = new QwenOmniSpeechProvider(
+        QwenOmniSpeechProvider provider = new QwenOmniSpeechProvider(NavigationModelPolicy.INSTANCE,
                 new OkHttpClient(), "test-key", server.url("/chat").toString(),
                 null, null,
                 () -> java.util.List.of(new com.autovoice.server.contracts.FunctionTool(
@@ -410,7 +411,7 @@ class QwenOmniSpeechProviderTest {
 
     private QwenOmniSpeechProvider provider(com.autovoice.server.contracts.ToolExecutor executor) {
         // D04:内置工具(已审核提交)+ exit_chat + weather(已审核只读)的完整测试清单
-        return new QwenOmniSpeechProvider(new OkHttpClient(), "test-key", server.url("/chat").toString(),
+        return new QwenOmniSpeechProvider(NavigationModelPolicy.INSTANCE, new OkHttpClient(), "test-key", server.url("/chat").toString(),
                 null, null,
                 () -> {
                     var tools = new java.util.ArrayList<>(
@@ -544,7 +545,7 @@ class QwenOmniSpeechProviderTest {
         server.enqueue(sse(toolCall("navigate", "{\"poiname\":\"北京站\",\"lat\":39.9,\"lon\":116.4}")));
         server.enqueue(sse(toolCall("resolve_navigation", "{\"destinations\":[\"火车站\"]}")));
         var executed = new java.util.ArrayList<String>();
-        try (var provider = new QwenOmniSpeechProvider(new OkHttpClient(), "test-key",
+        try (var provider = new QwenOmniSpeechProvider(NavigationModelPolicy.INSTANCE, new OkHttpClient(), "test-key",
                 server.url("/chat").toString(), null, null,
                 () -> java.util.List.of(new com.autovoice.server.contracts.FunctionTool(
                         "resolve_navigation", "导航", "{\"type\":\"object\"}",
