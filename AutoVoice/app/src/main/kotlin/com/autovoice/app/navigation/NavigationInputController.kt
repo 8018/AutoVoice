@@ -80,7 +80,8 @@ private fun DialogueTask<TripState>.panel(): NavigationPanel {
         Step.ROUTES -> if (state.pathId == null) null else "开始导航"
         else -> null
     }
-    return NavigationPanel(identity, "expect-${identity.revision}", prompt, options, confirm,
+    val prefix = if (state.step == Step.NEED_STOP && stop != null) NavigationWire.REFINE_EXPECTATION_PREFIX else "expect-"
+    return NavigationPanel(identity, prefix + identity.revision, prompt, options, confirm,
         state.step, stop?.id ?: plan?.id, offerStart)
 }
 
@@ -174,6 +175,7 @@ internal class NavigationInputController(
         if (id != null && now() >= expiresAt) return "选择已过期，请重新查询"
         val turnId = UUID.randomUUID().toString()
         val input = tasks.capture(turnId, epoch, panel.choices())
+        if (input.stamp.identity != panel.identity || panel !== rendered) return ""
         val event = if (id == null) TripEvent.Cancel else if (id == panel.confirm) {
             confirmation(panel, turnId)
         } else select(panel, id, turnId)
@@ -190,7 +192,17 @@ internal class NavigationInputController(
         val shown = captured.shown
         val text = (captured.text ?: (if (turn.cloud) captured.finalText else null) ?: turn.text)
             .filterNot(Char::isWhitespace).trimEnd('。', '！', '!', '.')
-        if (input.sessionEpoch != epoch || input.stamp.identity != current?.identity) {
+        if (input.sessionEpoch != epoch) return if (navigation || shown != null) "" else null
+        // Stopping the active map and exiting speech are independent of the editable draft.
+        if (text == "结束这次语音对话" || text == "退出对话") {
+            exitDialogue()
+            return ""
+        }
+        if (text == "结束导航" || text == "停止导航") {
+            return captured.active?.takeIf { it == activeTrip() }?.let(stopNavigation)
+                ?: "没有可确认的在途导航，请在地图中查看"
+        }
+        if (input.stamp.identity != current?.identity) {
             return if (navigation || shown != null) "" else null
         }
         if (shown != null && (shown !== rendered || now() >= expiresAt)) return "选择已过期，请重新查询"
@@ -203,13 +215,6 @@ internal class NavigationInputController(
             (intent.slots["navigationOperation"]?.value in setOf("select", "cancel") ||
                 intent.slots.keys.any { it in setOf("taskId", "taskRevision", "interactionId", "candidateId") })) {
             return "上次的选择已失效，请重新选择"
-        }
-        if (text == "结束这次语音对话" || text == "退出对话") {
-            exitDialogue()
-            return ""
-        }
-        if (text == "结束导航" || text == "停止导航") {
-            return captured.active?.let(stopNavigation) ?: "没有可确认的在途导航，请在地图中查看"
         }
         if (text in setOf("不用导航了", "取消导航", "取消", "放弃行程")) {
             if (input.stamp.identity == null && !navigation && text == "取消") return null
@@ -247,8 +252,8 @@ internal class NavigationInputController(
             }
             return if (allowed) submit(input, confirmation(shown, turn.turnId)) else ""
         }
-        if (shown?.step == Step.NEED_STOP && shown.target != null && text.isNotBlank() &&
-            proposal == null && (intent == null || intent.domain == "navigation")) {
+        if (shown?.step == Step.NEED_STOP && shown.target != null && (intent == null || intent.domain == "navigation")) {
+            if (text.isBlank()) return "请补充当前站点"
             return submit(input, TripEvent.Refine(shown.target, text, turn.turnId))
         }
         if (!navigation) return null

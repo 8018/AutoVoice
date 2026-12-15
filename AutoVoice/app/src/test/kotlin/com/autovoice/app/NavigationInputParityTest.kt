@@ -208,6 +208,76 @@ class NavigationInputParityTest {
         }
     }
 
+    private fun multi(turn: String, missing: Boolean = false): GatewayMessage {
+        val frame = proposal(turn)
+        val body = frame.payload.getAsJsonObject("navigationProposal")
+        val stops = body.getAsJsonArray("stops")
+        val candidates = stops[0].asJsonObject.getAsJsonArray("candidates")
+        stops.remove(0)
+        for (i in 0..2) stops.add(JsonObject().apply {
+            addProperty("stopId", "s$i")
+            if (missing && i == 1) addProperty("missing", "中间站")
+            else add("candidates", com.google.gson.JsonArray().apply { add(candidates[i]) })
+        })
+        body.getAsJsonArray("requirements").add("AVOID_HIGHWAYS")
+        return frame
+    }
+
+    @Test fun aReplyToAMissingStopNeverReplacesTheRestOfTheItinerary() = with(Fixture()) {
+        inputs.capture("offer")
+        inputs.adopt(AdoptedTurn("offer", "先去甲再去乙最后去丙", proposal = multi("offer", true)))
+        inputs.presented(requireNotNull(panel))
+        val reference = inputs.wireContext("fill")
+        val extra = proposal("fill")
+        extra.payload.getAsJsonObject("navigationProposal").add("base", com.google.gson.Gson().toJsonTree(reference.base()))
+        inputs.adopt(AdoptedTurn("fill", "静安寺", proposal = extra))
+        val op = effects.single()
+        assertEquals(TripEffect.ResolveStop("fill","s1","静安寺"), op.effect)
+        assertEquals(listOf("s0","s1","s2"), op.trip.stops.map { it.id })
+        assertEquals(setOf(Routing.AVOID_HIGHWAYS), op.trip.requirements)
+        assertTrue(reference.expectationId().startsWith("refine-"))
+    }
+
+    @Test fun stopTargetsTheCapturedActiveTripEvenAfterDraftChanges() = with(Fixture()) {
+        active = "old"
+        val shown = offer()
+        inputs.capture("stop")
+        inputs.click(shown, null)
+        inputs.adopt(AdoptedTurn("stop", "结束导航"))
+        assertEquals(listOf("old"), stopped)
+        inputs.capture("again")
+        active = "different"
+        inputs.adopt(AdoptedTurn("again", "结束导航"))
+        assertEquals(listOf("old"), stopped)
+    }
+
+    @Test fun staleConfirmCannotAuthorizeAnotherTripDuringCapture() {
+        var panel: NavigationPanel? = null
+        var interrupt: (() -> Unit)? = null
+        val operations = mutableListOf<NavigationOperation>()
+        val inputs = NavigationInputController({ panel = it }, operations::add, now = {
+            val event = interrupt
+            interrupt = null
+            event?.invoke()
+            100L
+        })
+        fun show(id: String) {
+            inputs.capture(id)
+            inputs.adopt(AdoptedTurn(id, "先甲再乙再丙", proposal = multi(id)))
+            inputs.presented(requireNotNull(panel))
+        }
+        show("first")
+        val old = requireNotNull(panel)
+        interrupt = {
+            inputs.click(old, null)
+            show("replacement")
+        }
+        inputs.click(old, requireNotNull(old.confirm))
+        assertNotEquals(old.identity, inputs.current!!.identity)
+        assertEquals(Step.CONFIRM_TRIP, inputs.current!!.context.step)
+        assertTrue(operations.isEmpty())
+    }
+
     @Test fun adoptedSpeechTextAndTapUseOnlyTheDrawnOrderAndChooseBOnce() {
         for (source in listOf("voice", "text", "tap")) with(Fixture()) {
             val displayed = offer()

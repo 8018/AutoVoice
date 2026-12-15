@@ -3,6 +3,7 @@ package com.autovoice.server.app;
 import com.autovoice.server.agentloop.AgentExecutionRuntime;
 import com.autovoice.server.contracts.*;
 import com.autovoice.server.gateway.GatewayCodec;
+import com.autovoice.protocol.navigation.NavigationWire;
 import com.autovoice.server.navigation.NavigationQueries;
 import com.autovoice.server.navigation.NavigationQueries.Resolution;
 import com.autovoice.server.navigation.NavigationRequestContext;
@@ -99,7 +100,9 @@ public final class NavigationTurnService implements NavigationTurns {
 
     private CompletableFuture<Reply> resolve(AdoptableTurn turn, SessionContext context, String text,
                                               String utteranceId, LlmProvider model) {
-        if (turn != null && turn.input().base() != null && DEVICE_INPUT.matcher(text.strip()).matches())
+        if (turn != null && turn.input().base() != null && (DEVICE_INPUT.matcher(text.strip()).matches()
+                || (NavigationWire.REFINE_EXPECTATION_PREFIX + turn.input().base().revision())
+                        .equals(turn.input().expectationId())))
             return CompletableFuture.completedFuture(Reply.ofText(CHECK));
         if (restricted(text)) {
             if (turn == null || evidenceService == null) return CompletableFuture.completedFuture(Reply.ofText(LIMITED));

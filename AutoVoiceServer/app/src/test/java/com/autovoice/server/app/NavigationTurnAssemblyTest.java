@@ -29,6 +29,20 @@ class NavigationTurnAssemblyTest {
     private static final ObjectMapper JSON = new ObjectMapper();
     private static final String CAPABILITY = "navigation_proposal_v1";
 
+    @org.junit.jupiter.api.Test
+    void missingStopAnswerWaitsForTargetedRefineWithoutCallingTheModel() {
+        var service = new NavigationTurnService(true,null,null,java.time.Clock.systemUTC());
+        var context = new SessionContext("session","zh-CN",Map.of(
+                NavigationTurns.CONNECTION, new NavigationTurns.Connection("session","epoch",service),
+                NavigationTurns.INPUT, new NavigationTurns.Input("fill",
+                        new NavigationTurns.Base("trip",1,"selection"),"refine-1")));
+        var result = service.complete(context,"静安寺","fill",(text,ctx) -> {
+            throw new AssertionError("unexpected second search");
+        }).join();
+        assertNull(result.navigation());
+        assertEquals("text",result.kind());
+    }
+
     @ParameterizedTest
     @CsvSource({"classic,true,true,true","classic,true,false,false","classic,default,true,false","omni,true,true,false"})
     void handshakeAndReadOnlyFallbackUseTheInstalledSource(String backend,String flag,boolean offered,boolean active) {
