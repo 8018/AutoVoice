@@ -63,7 +63,8 @@ class NavigationTaskUseCase(
         if (input.sessionEpoch != sessionEpoch) return Admission.STALE
         if (input.turnId.isBlank()) return Admission.REJECTED
         val turnId = when (event) {
-            is TripEvent.Planned, is TripEvent.ResolvedStop, is TripEvent.Prepared -> return Admission.REJECTED
+            is TripEvent.Planned, is TripEvent.ResolvedStop, is TripEvent.Prepared,
+            is TripEvent.OperationFailed -> return Admission.REJECTED
             is TripEvent.Choose -> event.userTurn
             is TripEvent.Confirm -> event.userTurn
             is TripEvent.SavedShortcut -> event.userTurn
@@ -101,6 +102,7 @@ class NavigationTaskUseCase(
         return tasks.commit(stamp, "navigation", id) { task ->
             val state = task?.context ?: return@commit null
             if (!state.matches(operation)) return@commit null
+            if (result is TripEvent.OperationFailed && operation.effect !is TripEffect.Start) return@commit update(state, result)
             when (operation.effect) {
                 is TripEffect.ResolveStop -> if (result !is TripEvent.ResolvedStop) return@commit null
                 is TripEffect.Preview, is TripEffect.Replan -> if (result !is TripEvent.Planned) return@commit null

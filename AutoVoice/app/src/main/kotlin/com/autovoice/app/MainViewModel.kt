@@ -36,8 +36,6 @@ import com.autovoice.voicebusiness.navigation.AppDialogueManager
 import com.autovoice.voicebusiness.navigation.NavigationExecutor
 import com.autovoice.voicebusiness.navigation.NavigationSnapshot
 import com.autovoice.voicebusiness.navigation.NavigationOperation as TripOperation
-import com.autovoice.navigation.TripEffect
-import com.autovoice.navigation.TripEvent
 import com.autovoice.voicecore.DemoConfig
 import com.autovoice.voicecore.DecisionEntry
 import com.autovoice.voicecore.health.*
@@ -242,14 +240,25 @@ class MainViewModel internal constructor(
             editSaved = ::handleSavedNavigationCommand,
         )
 
+    private val navigationDispatch by lazy {
+        NavigationDispatch(
+            checkNotNull(navigationInput), savedPlaces::snapshot, navigationRuntime::activeTrip,
+            { navigationRuntime.embeddedAvailable }, navigationRuntime::convertGps,
+            plan = { request ->
+                kotlinx.coroutines.suspendCancellableCoroutine { pending ->
+                    navigationRuntime.planTrip(request) { routes ->
+                        if (pending.isActive) pending.resumeWith(Result.success(routes))
+                    }
+                }
+            },
+            query = { payload -> session?.navigationGateway?.navigationQuery(payload)?.payload },
+            effects = NavigationEffects(navigationRuntime::dispatchStart),
+            feedback = ::showDraftFeedback,
+        )
+    }
+
     private fun dispatchNavigation(operation: TripOperation) {
-        val input = navigationInput ?: return
-        // Until a preparation adapter proves every precondition, no physical effect is eligible.
-        if (operation.effect is TripEffect.Prepare) {
-            input.complete(operation, TripEvent.Prepared(operation.effect.operationId, false))
-        } else {
-            showDraftFeedback("当前无法完成该路线操作，请重新查询")
-        }
+        viewModelScope.launch(Dispatchers.Main) { navigationDispatch.dispatch(operation) }
     }
 
     internal fun navigationDrawn(panel: NavigationPanel) {

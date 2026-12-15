@@ -33,7 +33,13 @@ fun decide(state: TripState, event: TripEvent): Transition {
         is TripEvent.ResolvedStop -> {
             if (state.step != Step.RESOLVING || event.operationId != state.pendingOperation ||
                 event.stop.id != state.expectedStopId) return unchanged
-            Transition(state.replace(event.stop.offered(trip.stops.size > 1)))
+            if (trip.queryRef != null && event.queryRef.isNullOrBlank()) return unchanged
+            val revised = state.copy(trip = trip.copy(queryRef = event.queryRef ?: trip.queryRef))
+            Transition(revised.replace(event.stop.offered(trip.stops.size > 1)))
+        }
+        is TripEvent.OperationFailed -> {
+            if (event.operationId != state.pendingOperation) return unchanged
+            Transition(state.copy(step = Step.BLOCKED, plan = null, pendingOperation = null, pathId = null))
         }
         is TripEvent.Reorder -> {
             val index = trip.stops.associateBy { it.id }
