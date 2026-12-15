@@ -17,7 +17,8 @@ data class Place(
 ) {
     init {
         require(id.isNotBlank() && name.isNotBlank())
-        require(!evidenceRef.isNullOrBlank() xor !savedVersion.isNullOrBlank())
+        require((evidenceRef == null) xor (savedVersion == null))
+        require(!(evidenceRef ?: savedVersion).isNullOrBlank())
     }
 }
 

@@ -1,5 +1,6 @@
 package com.autovoice.voicebusiness.navigation
 
+import com.autovoice.navigation.RoutePlan
 import com.autovoice.navigation.Step
 import com.autovoice.navigation.Trip
 import com.autovoice.navigation.TripEffect
@@ -18,12 +19,32 @@ import com.autovoice.voicebusiness.dialog.TaskUpdate
 
 internal typealias Admission = CommitResult
 
-internal data class InputSnapshot(val turnId: String, val sessionEpoch: Long, val stamp: TaskStamp)
+/** Supplied by the local presenter after rendering or speaking the actual options. */
+internal data class PresentedChoices(
+    val identity: TaskIdentity,
+    val expectationId: String,
+    val targetId: String,
+    val orderedIds: List<String>,
+    val startOffered: Boolean = false,
+) {
+    init {
+        require(expectationId.isNotBlank() && targetId.isNotBlank())
+        require(orderedIds.size in 1..3 && orderedIds.none(String::isBlank))
+        require(orderedIds.distinct().size == orderedIds.size)
+    }
+}
+
+internal data class InputSnapshot(
+    val turnId: String, val sessionEpoch: Long, val stamp: TaskStamp, val presented: PresentedChoices?,
+)
 
 internal data class NavigationOperation(
     val identity: TaskIdentity,
     val trip: Trip,
     val effect: TripEffect,
+    val plan: RoutePlan?,
+    val pathId: String?,
+    val replacing: String?,
 )
 
 /** One owner per connection generation. A callback is never admitted as user input. */
@@ -35,8 +56,8 @@ internal class NavigationTaskUseCase(
     private val tasks = TaskDialogueCoordinator(onChanged = onChanged)
     val current: DialogueTask<TripState>? get() = tasks.active
 
-    fun capture(turnId: String, sessionEpoch: Long): InputSnapshot =
-        InputSnapshot(turnId, sessionEpoch, tasks.stamp())
+    fun capture(turnId: String, sessionEpoch: Long, presented: PresentedChoices? = null): InputSnapshot =
+        InputSnapshot(turnId, sessionEpoch, tasks.stamp(), presented?.copy(orderedIds = presented.orderedIds.toList()))
 
     fun submit(input: InputSnapshot, event: TripEvent): Admission {
         if (input.sessionEpoch != sessionEpoch) return Admission.STALE
@@ -50,10 +71,25 @@ internal class NavigationTaskUseCase(
             else -> input.turnId
         }
         if (turnId != input.turnId) return Admission.REJECTED
+        val shown = input.presented
+        if (shown != null && shown.identity != input.stamp.identity) return Admission.STALE
         return tasks.commit(input.stamp, "navigation", turnId) { active ->
             val replace = event is TripEvent.Offer || event is TripEvent.SavedShortcut
             if (active == null && !replace && event != TripEvent.Cancel) return@commit null
-            update(active?.context ?: TripState.empty(), event, replace)
+            val admitted = when (event) {
+                is TripEvent.Choose -> {
+                    if (shown == null || shown.targetId != event.stopId || event.candidateId !in shown.orderedIds)
+                        return@commit null
+                    event.copy(startOffered = shown.startOffered)
+                }
+                is TripEvent.ChooseRoute -> {
+                    if (shown == null || shown.targetId != event.planId || event.pathId !in shown.orderedIds)
+                        return@commit null
+                    event
+                }
+                else -> event
+            }
+            update(active?.context ?: TripState.empty(), admitted, replace)
         }
     }
 
@@ -62,7 +98,8 @@ internal class NavigationTaskUseCase(
         val id = operation.effect.operationId
         return tasks.commit(TaskStamp(identity, identity.revision), "navigation", id) { task ->
             val state = task?.context ?: return@commit null
-            if (state.pendingOperation != id || state.trip != operation.trip) return@commit null
+            if (state.pendingOperation != id || state.trip != operation.trip || state.plan != operation.plan ||
+                state.pathId != operation.pathId || state.replacing != operation.replacing) return@commit null
             when (operation.effect) {
                 is TripEffect.ResolveStop -> if (result !is TripEvent.ResolvedStop) return@commit null
                 is TripEffect.Preview, is TripEffect.Replan -> if (result !is TripEvent.Planned) return@commit null
@@ -84,7 +121,7 @@ internal class NavigationTaskUseCase(
         return TaskUpdate(next, expectation, replace, end) { task ->
             for (effect in transition.effects) {
                 if (current?.identity == task.identity) {
-                    dispatch(NavigationOperation(task.identity, next.trip, effect))
+                    dispatch(NavigationOperation(task.identity, next.trip, effect, next.plan, next.pathId, next.replacing))
                 }
             }
         }

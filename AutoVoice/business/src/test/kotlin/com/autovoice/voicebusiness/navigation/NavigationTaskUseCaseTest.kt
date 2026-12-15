@@ -79,11 +79,52 @@ class NavigationTaskUseCaseTest {
         assertEquals(current, tasks.current)
     }
 
+    @Test fun aChoiceCannotGrantItselfStartOrSelectAnUnpresentedRoute() {
+        tasks.submit(tasks.capture("first", 3), TripEvent.Offer(trip.copy(stops = trip.stops.take(1))))
+        val shown = PresentedChoices(tasks.current!!.identity, "e1", "a", listOf("a"), startOffered = false)
+        val answer = tasks.capture("answer", 3, shown)
+        assertEquals(Admission.ACCEPTED, tasks.submit(answer, TripEvent.Choose("a", "a", "answer", true)))
+        assertEquals(Step.CONFIRM_TRIP, tasks.current!!.context.step)
+        assertTrue(operations.isEmpty())
+    }
+
+    @Test fun planCommittedBeforeDisplayDoesNotAcceptAnOldOrdinalAndEffectsKeepThePath() {
+        val query = trip.copy(purpose = Purpose.PREVIEW, stops = trip.stops.take(1))
+        tasks.submit(tasks.capture("first", 3), TripEvent.Offer(query, replacing = "active"))
+        val places = PresentedChoices(tasks.current!!.identity, "e1", "a", listOf("a"))
+        tasks.submit(tasks.capture("tap", 3, places), TripEvent.Choose("a", "a", "tap"))
+        tasks.submit(tasks.capture("preview", 3), TripEvent.Confirm("preview"))
+        val plan = RoutePlan("p", listOf("r1", "r2"), true, 1000)
+        tasks.complete(operations.single(), TripEvent.Planned("preview", plan))
+        val pick = TripEvent.ChooseRoute("p", "r2", 100)
+        assertEquals(Admission.STALE, tasks.submit(tasks.capture("lag", 3, places), pick))
+        val routes = PresentedChoices(tasks.current!!.identity, "e2", "p", listOf("r1"))
+        assertEquals(Admission.REJECTED, tasks.submit(tasks.capture("hidden", 3, routes), pick))
+        val ids = mutableListOf("r1", "r2")
+        val input = tasks.capture("pick", 3, routes.copy(orderedIds = ids))
+        ids.clear()
+        assertEquals(Admission.ACCEPTED, tasks.submit(input, pick))
+        tasks.submit(tasks.capture("go", 3), TripEvent.Navigate("go", 120))
+        tasks.submit(tasks.capture("yes", 3), TripEvent.Confirm("yes"))
+        val op = operations.last()
+        val ready = TripEvent.Prepared("yes", true, nowMs = 150)
+        assertEquals(Admission.REJECTED, tasks.complete(op.copy(pathId = "r1"), ready))
+        assertEquals(Admission.REJECTED, tasks.complete(op.copy(replacing = null), ready))
+        assertEquals(Admission.ACCEPTED, tasks.complete(op, ready))
+        for (action in operations.takeLast(2)) {
+            assertEquals(plan, action.plan)
+            assertEquals("r2", action.pathId)
+            assertEquals("active", action.replacing)
+        }
+        assertTrue(operations.last().effect is TripEffect.Start)
+    }
+
     @Test fun oldPlaceChoiceCannotSelectARouteAndDuplicateEventsHaveNoEffect() {
         val query = trip.copy(purpose = Purpose.PREVIEW, stops = trip.stops.take(1))
         tasks.submit(tasks.capture("first", 3), TripEvent.Offer(query))
-        val voice = tasks.capture("ordinal", 3)
-        tasks.submit(tasks.capture("tap", 3), TripEvent.Choose("a", "a", "tap"))
+        val shown = PresentedChoices(tasks.current!!.identity, "e1", "a", listOf("a"))
+        val voice = tasks.capture("ordinal", 3, shown)
+        tasks.submit(tasks.capture("tap", 3, shown), TripEvent.Choose("a", "a", "tap"))
         tasks.submit(tasks.capture("preview", 3), TripEvent.Confirm("preview"))
         val plan = RoutePlan("p", listOf("road1", "road2"), true, 900)
         tasks.complete(operations.single(), TripEvent.Planned("preview", plan))

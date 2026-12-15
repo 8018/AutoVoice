@@ -26,6 +26,15 @@ class TripDecisionTest {
         }
     }
 
+    @Test fun aCloudCandidateCanNeverCarryALocalAddressVersion() {
+        for (version in listOf("", " ", "v1")) {
+            assertThrows(IllegalArgumentException::class.java) { place("remote").copy(savedVersion = version) }
+        }
+        assertThrows(IllegalArgumentException::class.java) {
+            place("remote").copy(evidenceRef = " ", savedVersion = "v1")
+        }
+    }
+
     @Test fun onlyAnExplicitLocalShortcutCanSkipThePrompt() {
         val home = place("home").copy(evidenceRef = null, savedVersion = "home-v1")
         val trip = Trip(Purpose.NAVIGATE, listOf(Stop("home", "家", listOf(home))))
