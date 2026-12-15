@@ -103,6 +103,7 @@ sealed interface TripEvent {
         val valid: Boolean,
         val verifiedRequirements: Set<Routing> = emptySet(),
         val nowMs: Long? = null,
+        val initialPlan: RoutePlan? = null,
     ) : TripEvent
     data object Cancel : TripEvent
 }

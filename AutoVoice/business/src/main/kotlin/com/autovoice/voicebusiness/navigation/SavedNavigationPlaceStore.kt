@@ -26,14 +26,23 @@ class SavedNavigationPlaceStore(private val storage: Storage) {
     class StorageUnavailable : RuntimeException("Saved navigation place storage unavailable")
 
     @Synchronized
-    fun read(userId: String, kind: SavedPlaceKind): SavedNavigationPlace? = accessStorage {
-        storage.read(key(userId, kind))?.let { raw ->
+    fun read(userId: String, kind: SavedPlaceKind): SavedNavigationPlace? = versioned(userId, kind)?.first
+
+    @Synchronized
+    internal fun versioned(userId: String, kind: SavedPlaceKind): Pair<SavedNavigationPlace, String>? = accessStorage {
+        val storageKey = key(userId, kind)
+        storage.read(storageKey)?.let { raw ->
             val value = JsonParser.parseString(raw).asJsonObject
             require(value["version"].asInt == 1)
+            // Old records have no revision. Scope their initial version to this local profile.
+            val revision = value["revision"]?.asString ?: java.util.UUID.nameUUIDFromBytes(
+                (storageKey + raw).toByteArray(Charsets.UTF_8),
+            ).toString()
+            require(revision.isNotBlank())
             SavedNavigationPlace(
                 NavigationTarget(value["name"].asString, value["latitude"].asDouble, value["longitude"].asDouble),
                 value["gps"].asBoolean,
-            )
+            ) to revision
         }
     }
 
@@ -41,6 +50,7 @@ class SavedNavigationPlaceStore(private val storage: Storage) {
     fun save(userId: String, kind: SavedPlaceKind, place: SavedNavigationPlace) = accessStorage {
         val value = JsonObject().apply {
             addProperty("version", 1)
+            addProperty("revision", java.util.UUID.randomUUID().toString())
             addProperty("name", place.target.name)
             addProperty("latitude", place.target.latitude)
             addProperty("longitude", place.target.longitude)
