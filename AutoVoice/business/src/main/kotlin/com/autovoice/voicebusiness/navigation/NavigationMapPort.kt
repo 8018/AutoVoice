@@ -1,5 +1,7 @@
 package com.autovoice.voicebusiness.navigation
 
+import com.autovoice.navigation.Routing
+
 enum class RoutePreference(val label: String) {
     DEFAULT("推荐"), FASTEST("时间优先"), LESS_TOLLS("少收费"),
     AVOID_HIGHWAYS("少走高速"), PREFER_HIGHWAYS("高速优先"), AVOID_CONGESTION("躲避拥堵"),
@@ -11,9 +13,14 @@ data class MapPlanRequest(
     val origin: NavigationTarget?,
     val preference: RoutePreference,
     val destinationIsGps: Boolean = false,
+    val requirements: Set<Routing> = emptySet(),
 )
 
-data class MapRoute(val id: String, val meters: Int?, val seconds: Int?, val tollYuan: Double?)
+data class MapRoute(
+    val id: String, val meters: Int?, val seconds: Int?, val tollYuan: Double?,
+    /** Only a local provider that verified the actual returned path may supply this evidence. */
+    val provenRequirements: Set<Routing> = emptySet(),
+)
 data class MapStart(val tripId: String, val planId: String, val pathId: String)
 data class MapTripIdentity(val tripId: String, val revision: Long, val pathId: String)
 

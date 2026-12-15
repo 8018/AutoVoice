@@ -16,6 +16,12 @@ class SavedNavigationPlaceStoreTest {
     private val home = SavedNavigationPlace(NavigationTarget("私密家庭地址", 31.2, 121.5), isGpsCoordinate = true)
     private val work = SavedNavigationPlace(NavigationTarget("私密公司地址", 31.3, 121.6))
 
+    @Test fun unknownCoordinateMarkerCannotSilentlyBecomeAMapCoordinate() {
+        store.save(profile, SavedPlaceKind.HOME, home)
+        disk.values.replaceAll { _, json -> json.replace("true", "\"unknown\"") }
+        assertNull(places.snapshot("home"))
+    }
+
     @Test fun unsetDoesNotResolveToAnyDestination() {
         assertNull(places.read(SavedPlaceKind.HOME))
     }

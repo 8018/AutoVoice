@@ -22,11 +22,12 @@ class NavigationDispatchTest {
     private var duringRead: () -> Unit = {}
     private var sdk = true
     private var paths = listOf("r1")
+    private var proven = emptyMap<String, Set<Routing>>()
     private val controller = NavigationInputController(
         { panel = it }, operations::addLast, activeTrip = { active }, now = { 100L },
     )
     private val handler = NavigationDispatch(controller, { null }, { active }, { sdk }, { null },
-        plan = { paths.map { MapRoute(it, 100, 20, 0.0) } },
+        plan = { paths.map { MapRoute(it, 100, 20, 0.0, proven[it].orEmpty()) } },
         query = { args ->
             queries.add(args)
             duringRead()
@@ -123,6 +124,15 @@ class NavigationDispatchTest {
         runEffects()
         assertTrue(launches.isEmpty())
         assertTrue(feedback.contains("高速"))
+    }
+
+    @Test fun onlyLocalProofBoundToTheSelectedPathCanSatisfyAHardRequirement() {
+        paths = listOf("r1", "r2")
+        proven = mapOf("r2" to setOf(Routing.AVOID_HIGHWAYS))
+        offer(hard = true)
+        answer("第二个")
+        runEffects()
+        assertTrue(launches.single().endsWith("/r2"))
     }
 
     @Test fun previewAndRouteChoiceAreReadOnlyUntilAnExplicitCommand() {
