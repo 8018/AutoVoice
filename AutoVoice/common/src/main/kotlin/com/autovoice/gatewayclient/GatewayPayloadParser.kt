@@ -23,6 +23,7 @@ class GatewayPayloadParser {
     }
 
     fun reply(payload: JsonObject): Reply? {
+        if (payload.hasNavigationExtension()) return null
         val kind = payload["kind"].stringOrNull() ?: return null
         val asrText = payload["asrText"].stringOrNull() ?: ""
         return when (kind) {
@@ -68,11 +69,17 @@ class GatewayPayloadParser {
         )
     }
 
-    fun streamEnd(payload: JsonObject) = AudioStreamEnd(
-        speakText = payload["speakText"].stringOrNull() ?: "",
-        intent = intent(payload["intent"]),
-        asrText = payload["asrText"].stringOrNull() ?: "",
-    )
+    private fun JsonObject.hasNavigationExtension() = has("navigationProposal") || has("navigationContext")
+
+    fun streamEnd(payload: JsonObject): AudioStreamEnd {
+        // A stream must still terminate, but the legacy decoder cannot adopt a proposal or a mixed action.
+        if (payload.hasNavigationExtension()) return AudioStreamEnd(speakText = "", intent = null, asrText = "")
+        return AudioStreamEnd(
+            speakText = payload["speakText"].stringOrNull() ?: "",
+            intent = intent(payload["intent"]),
+            asrText = payload["asrText"].stringOrNull() ?: "",
+        )
+    }
 
     private fun intent(element: JsonElement?): Intent? {
         if (element == null || !element.isJsonObject) return null

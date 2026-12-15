@@ -43,6 +43,7 @@ tasks.named<org.springframework.boot.gradle.tasks.bundling.BootJar>("bootJar") {
 
 // Compare the actual HTTP payload against the resolver schema captured before extraction.
 tasks.processTestResources {
+    from(rootProject.file("../shared/fixtures/navigation/baseline.json")) { into("navigation") }
     from(project(":capability-navigation").file("src/test/resources/navigation-facade-golden.json"))
     from(rootProject.file("../docs/qa/skill-platform-v2/umbrella-cases.json"))
 }

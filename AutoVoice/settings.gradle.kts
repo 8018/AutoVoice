@@ -24,6 +24,7 @@ include(
     ":business:api",
     ":dm",
     ":business",
+    ":navigation-domain",
     ":tts",
     ":tts:api",
     ":tts:android",

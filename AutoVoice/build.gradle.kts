@@ -120,6 +120,7 @@ subprojects {
 }
 
 tasks.register("androidUnitTestCoverage") {
+    dependsOn(":navigation-domain:jacocoTestReport")
     group = "verification"
     description = "Runs Android JVM unit tests and generates coverage reports for every Android module."
     dependsOn(subprojects.mapNotNull { it.tasks.findByName("jacocoDebugUnitTestReport") })
@@ -157,6 +158,14 @@ tasks.register("verifyBusinessBoundary") {
         val dmBusiness = dependenciesOf(":dm").filter { it == ":business" || it.startsWith(":business:") }
         check(dmBusiness.toSet() == setOf(":business:api")) { "DM business dependencies: $dmBusiness" }
         check(":dm" !in dependenciesOf(":business")) { "Business cannot depend on DM implementation" }
+        val domain = ":navigation-domain"
+        val dependencies = project(domain).configurations.getByName("compileClasspath")
+            .incoming.resolutionResult.allComponents
+        check(dependencies.all { dependency ->
+            val id = dependency.id
+            (id is ProjectComponentIdentifier && id.projectPath == domain) ||
+                dependency.moduleVersion?.group in setOf("org.jetbrains.kotlin", "org.jetbrains")
+        }) { "Navigation decisions must have no application, SDK or framework dependencies" }
     }
 }
 

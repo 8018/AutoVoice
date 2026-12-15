@@ -16,6 +16,12 @@ import org.junit.jupiter.api.Test
  * 确保客户端 GatewayPayloadParser 与共享协议夹具持续同步，不发生静默漂移。
  */
 class GatewaySharedContractTest {
+    @Test fun initialNavigationContextKeepsAnExplicitNullBase() {
+        val data = mapOf("navigationContext" to mapOf("turnId" to "t1", "base" to null))
+        val encoded = JsonParser.parseString(NavigationProposalWire.encode("audio_start", data)).asJsonObject
+        assertTrue(encoded.getAsJsonObject("payload").getAsJsonObject("navigationContext")["base"].isJsonNull)
+    }
+
     private val parser = GatewayPayloadParser()
 
     private fun sharedFixturesDir(): File {
@@ -26,6 +32,37 @@ class GatewaySharedContractTest {
         )
         return candidates.firstOrNull { it.isDirectory }
             ?: error("Cannot locate shared/fixtures from ${File(".").absolutePath}")
+    }
+
+    @Test
+    fun `a mixed navigation frame cannot leak an old action to the legacy parser`() {
+        val bad = File(sharedFixturesDir(), "invalid/gateway-navigation-proposal-with-action.json")
+        val frame = JsonParser.parseString(bad.readText()).asJsonObject["payload"].asJsonObject
+        assertNull(parser.streamEnd(frame).intent)
+        frame.addProperty("kind", "action")
+        frame.addProperty("speakText", "已开始")
+        assertNull(parser.reply(frame))
+    }
+
+    @Test
+    fun `navigation proposals are checked before normal reply or streaming handlers`() {
+        for (valid in listOf(true, false)) {
+            val dir = if (valid) sharedFixturesDir() else File(sharedFixturesDir(), "invalid")
+            val rows = requireNotNull(dir.listFiles { _, name ->
+                name.startsWith("gateway-navigation-proposal-") && name.endsWith(".json")
+            })
+            assertTrue(rows.size >= 9)
+            for (file in rows) {
+                val frame = JsonParser.parseString(file.readText()).asJsonObject
+                val result = NavigationProposalWire.decode(frame["type"].asString, frame["payload"].asJsonObject)
+                assertEquals(valid, result != null, file.name)
+                if (valid) {
+                    val message = requireNotNull(result)
+                    assertTrue(message.reference.turnId in setOf("t1", "t2"), file.name)
+                    assertEquals(frame, JsonParser.parseString(NavigationProposalWire.encode(message)), file.name)
+                }
+            }
+        }
     }
 
     @Test

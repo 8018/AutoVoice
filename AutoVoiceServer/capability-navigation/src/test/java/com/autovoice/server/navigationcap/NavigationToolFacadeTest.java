@@ -21,6 +21,79 @@ import static org.junit.jupiter.api.Assertions.assertFalse;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 
 class NavigationToolFacadeTest {
+    @Test void boundQueryKeepsHubAndOneCityLookupForTheEntireTrip() {
+        var city = new AtomicInteger();
+        var points = new AtomicInteger();
+        var map = new AmapRoutePreview(java.time.Clock.systemUTC(), (path, params) -> {
+            points.incrementAndGet();
+            return JSON.createObjectNode().put("status", "1").set("pois", JSON.createArrayNode());
+        });
+        var calls = new ArrayList<String>();
+        var bound = new NavigationCapability(null, NavigationSearchPolicy.DEFAULT, ignored -> map)
+                .bind("https://offline.invalid", tools(), (tool, args) -> {
+                    if (tool.equals("maps_regeocode")) {
+                        city.incrementAndGet();
+                        return JSON.createObjectNode().put("city", "上海市").toString();
+                    }
+                    assertEquals("maps_text_search", tool);
+                    var word = text(args, "keywords");
+                    calls.add(word);
+                    var output = JSON.createObjectNode();
+                    output.putArray("pois").addObject().put("name", word).put("city", "上海市").put("location", "121.43,31.19");
+                    return output.toString();
+                });
+        var result = bound.query("先去上海虹桥站，再去静安寺，最后到上海虹桥站，别走高速", """
+                {"destinations":["上海虹桥站","静安寺","上海虹桥站"],"location":"121.43,31.19"}
+                """, com.autovoice.server.contracts.NavigationTrace.NONE);
+        assertEquals(0, points.get());
+        assertEquals(1, city.get());
+        assertEquals(List.of("上海虹桥站", "静安寺"), calls);
+        assertEquals("上海虹桥站", result.stops().getFirst().result().places().getFirst().name());
+        assertEquals(result.stops().getFirst().result(), result.stops().getLast().result());
+    }
+
+    @Test void typedBrandEvidenceKeepsSourceAndObservationTime() {
+        var facade = new NavigationToolFacade(tools(), (tool, args) -> """
+            {"pois":[{"name":"星巴克甲店","city":"上海市","location":"121.43,31.19"}]}
+            """);
+        var place = facade.query("找星巴克", """
+                {"destinations":["星巴克"],"city":"上海","constraints":[{"brand":"星巴克"}]}
+                """, com.autovoice.server.contracts.NavigationTrace.NONE).stops().getFirst().result().places().getFirst();
+        var proof = place.evidence().getFirst();
+        assertEquals("amap_poi", proof.source());
+        assertEquals("name", proof.field());
+        assertEquals("星巴克甲店", proof.value());
+        assertTrue(proof.retrievedAt().toEpochMilli() > 0);
+    }
+
+    @Test void typedQueryKeepsHardConstraintOnAllStopsWithOrWithoutModelPreference() throws Exception {
+        var calls = new ArrayList<String>();
+        var facade = new NavigationToolFacade(tools(), (tool, arguments) -> {
+            assertEquals("maps_text_search", tool);
+            var word = text(arguments, "keywords");
+            calls.add(word);
+            return "{\"pois\":[{\"name\":\"" + word + "\",\"city\":\"上海市\",\"location\":\"121.43,31.19\"}]}";
+        });
+        var request = JSON.createObjectNode().put("city", "上海");
+        request.putArray("destinations").add("上海虹桥站").add("静安寺").add("外滩");
+        for (boolean explicit : new boolean[]{false, true}) {
+            calls.clear();
+            if (explicit) request.put("routePreviewPreference", "AVOID_HIGHWAYS");
+            var result = facade.query("先去上海虹桥站，再去静安寺，最后到外滩，别走高速。", request.toString(),
+                    com.autovoice.server.contracts.NavigationTrace.NONE);
+            assertEquals(List.of("上海虹桥站", "静安寺", "外滩"), calls);
+            assertEquals(3, result.stops().size());
+            assertEquals("NAVIGATE", result.query().purpose().name());
+            assertTrue(result.query().preferences().isEmpty());
+            assertEquals("AVOID_HIGHWAYS", result.query().requirements().iterator().next().name());
+        }
+    }
+
+    private static String text(String json, String field) {
+        try { return JSON.readTree(json).required(field).textValue(); }
+        catch (java.io.IOException ex) { throw new AssertionError(ex); }
+    }
+
     @Test void coffeeShopCategoryRequiresVerifiedCafeTypeNearTheRequestedStation() throws Exception {
         var facade = new NavigationToolFacade(toolsWithDetail(), (tool, args) -> switch (tool) {
             case "maps_text_search" -> """

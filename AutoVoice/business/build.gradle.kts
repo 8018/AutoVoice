@@ -5,6 +5,7 @@ plugins {
 kotlin { jvmToolchain(21) }
 
 dependencies {
+    implementation(project(":navigation-domain"))
     implementation(project(":voice-core"))
     implementation(project(":common"))
     api(project(":business:api"))
