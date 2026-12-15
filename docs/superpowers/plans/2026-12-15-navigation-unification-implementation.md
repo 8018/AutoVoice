@@ -69,10 +69,10 @@
 
 **契约**　设计第 5 节为 JSON 依据。首轮 `base=null`，继续轮为 `{taskId,revision,interactionId}` 并关联期待对象。普通回复与 `audio_reply_end` 使用同一个 `navigationProposal`。细化、复核和预览回显 `turnId, base, operationId`。初次解析的临时站点 ID 仅在采用时进入本地任务。
 
-- [ ] 编写音频、文字、普通与流式回复、REFINE、REVALIDATE、预览正例。反例覆盖漏 base、混入旧任务字段、既有提议又有动作、重复站点 ID、空候选未标 missing、越界坐标和第六站。
-- [ ] 在 `shared` 运行 `npm ci`、`npm test`。新增有效类型尚未注册时应失败，记录具体夹具名。
-- [ ] 扩展 schema、协议索引和两端 DTO。跨字段唯一性、会话与能力校验由解码器及 T06 负责。确保校验脚本实际枚举新增正反例。只实现读写，保持协商默认关闭。
-- [ ] 重跑 `npm test`、`S> :gateway:test --tests "*GatewayCodecTest"`、`A> :common:test --tests "*GatewaySharedContractTest"`。两端拒绝同一批非法输入。提交 `feat(protocol): specify navigation proposals and read-only queries`。
+- [x] 编写音频、文字、普通与流式回复、REFINE、REVALIDATE、预览正例。反例覆盖漏 base、混入旧任务字段、既有提议又有动作、重复站点 ID、空候选未标 missing、越界坐标和第六站。
+- [x] 在 `shared` 运行 `npm ci`、`npm test`。新增有效类型尚未注册时应失败，记录具体夹具名。
+- [x] 扩展 schema、协议索引和两端 DTO。跨字段唯一性、会话与能力校验由解码器及 T06 负责。确保校验脚本实际枚举新增正反例。只实现读写，保持协商默认关闭。
+- [x] 重跑 `npm test`、`S> :gateway:test --tests "*GatewayCodecTest"`、`A> :common:test --tests "*GatewaySharedContractTest"`。两端拒绝同一批非法输入。提交 `feat(protocol): specify navigation proposals and read-only queries`。
 
 ### T03 · 提取端侧纯行程决策
 

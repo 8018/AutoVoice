@@ -56,6 +56,8 @@
 | `navigation_context_result` | 服务端 → 客户端 | 导航任务上下文发布/关闭或缺失的确认回执 |
 | `navigation_route_preview` | 客户端 → 服务端 | 导航路径预览请求（按任务/候选或行程草稿请求路线预览） |
 | `navigation_route_preview_result` | 服务端 → 客户端 | 导航路径预览结果或错误回执 |
+| `navigation_query` | 客户端 → 服务端 | 细化查询或复核行程证据，要求 navigation_proposal_v1 |
+| `navigation_query_result` | 服务端 → 客户端 | 只读查询结果，回显请求身份 |
 | `dialogue_event` | 客户端 → 服务端 | 通用业务多轮对话状态事件（`business_dialogue_v1`） |
 | `dialogue_event_result` | 服务端 → 客户端 | 业务多轮对话事件受理/拒绝回执 |
 | `error` | 服务端 → 客户端 | 错误通知 |
@@ -181,6 +183,18 @@ start_new 是新检索结果，携带原任务引用用于条件替换，但不�
 客户端对现代列表拒绝缺少 operation/任务引用的选择；旧 offer 保留 selectionId 兼容路径。
 升级顺序为服务端再客户端；新客户端连接旧服务器仍按旧 offer 协议工作，但不能获得新的
 start_new/缺失回执能力，不应宣称混合版本已具备完整任务闭环。
+
+### 3.1d navigation_proposal_v1（预留，默认关闭）
+
+只有 hello 和 ready 同时声明该能力时才能进入新导航模式。当前仅实现协议编解码，客户端不请求，服务端不通告。文字和预览仍各自需要其原有能力。新闻流、普通对话和旧导航消息维持原约定。
+
+- audio_start、text_request 中的 navigationContext 含 turnId 和显式 base。首轮 base 为 null，继续轮必须带 taskId、正整数 revision、interactionId 组成的 base，以及本次期待输入的 expectationId。禁止混入 taskDialogVersion、旧选择字段或 businessContext。发话时冻结引用，旧轮结果不得覆盖新列表。
+- reply 的 kind 为 navigation，或使用 audio_reply_end。两者携带相同的 navigationProposal，不得同时携带 intent、动作标识、模型播报或业务指令。仅允许 RESOLVED 结果，回显 turnId 和 base。设备采用后生成提示。purpose 与 preferences、requirements 独立，均不构成执行授权。
+- stops 为 1–5 个有序站点，stopId 在本次行程内唯一。每站只给出 candidates、savedRef 或 missing 其中之一。候选 1–3 个，id 在本站内唯一，point 明示 crs、lat、lon。savedRef 只表示 home 或 work，不含本机地址。
+- navigation_query 和 navigation_query_result 携带 sessionId、operationId、navigationContext、queryRef 和 action。REFINE 带受影响站点与补充描述，REVALIDATE 带站点、候选和证据引用。VALID 需要返回对应的 resolution 或 evidenceRefs。CHANGED、EXPIRED、UNAVAILABLE 均不得启动。查询引用的会话、版本、期限由用例层复核。
+- navigation_route_preview 及返回帧在新模式下也带同一份继续轮 navigationContext。任何回执都必须先比对任务版本与待处理操作。协议适配器本身既不采用提议，也不修改任务。
+
+结构与反例分别见 `shared/contracts/gateway-messages.schema.json` 和 `shared/fixtures/{,invalid/}gateway-navigation-proposal-*.json`。
 
 ### 3.2 audio_start
 

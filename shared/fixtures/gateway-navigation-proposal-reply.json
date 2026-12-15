@@ -1,0 +1,43 @@
+{
+  "type": "reply",
+  "payload": {
+    "kind": "navigation",
+    "segmentId": "seg-1",
+    "navigationProposal": {
+      "turnId": "t1",
+      "base": null,
+      "kind": "RESOLVED",
+      "purpose": "NAVIGATE",
+      "preferences": [],
+      "requirements": [
+        "AVOID_HIGHWAYS"
+      ],
+      "queryRef": "q1",
+      "stops": [
+        {
+          "stopId": "s1",
+          "candidates": [
+            {
+              "id": "c1",
+              "name": "上海虹桥站",
+              "point": {
+                "crs": "GCJ02",
+                "lat": 31.19,
+                "lon": 121.32
+              },
+              "evidenceRef": "e1"
+            }
+          ]
+        },
+        {
+          "stopId": "s2",
+          "missing": "静安寺"
+        },
+        {
+          "stopId": "s3",
+          "savedRef": "home"
+        }
+      ]
+    }
+  }
+}

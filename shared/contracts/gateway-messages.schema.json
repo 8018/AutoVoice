@@ -7,10 +7,124 @@
   "required": ["type", "payload"],
   "properties": {
     "type": {
-      "enum": ["hello", "audio_start", "audio_end", "text_request", "cancel_turn", "turn_commit", "news_start", "news_stream", "travel_start", "navigation_selection_start", "navigation_context_result", "navigation_route_preview", "navigation_route_preview_result", "dialogue_event", "dialogue_event_result", "chat_start", "chat_ready", "chat_finish", "chat_speech_started", "ready", "decision", "asr_turn_started", "asr_partial", "reply_partial", "document_stream", "pending", "reply", "audio_reply_start", "audio_reply_end", "tts_request", "tts_response", "error", "bye"]
+      "enum": ["hello", "audio_start", "audio_end", "text_request", "cancel_turn", "turn_commit", "news_start", "news_stream", "travel_start", "navigation_selection_start", "navigation_context_result", "navigation_query", "navigation_query_result", "navigation_route_preview", "navigation_route_preview_result", "dialogue_event", "dialogue_event_result", "chat_start", "chat_ready", "chat_finish", "chat_speech_started", "ready", "decision", "asr_turn_started", "asr_partial", "reply_partial", "document_stream", "pending", "reply", "audio_reply_start", "audio_reply_end", "tts_request", "tts_response", "error", "bye"]
     }
   },
   "$defs": {
+    "navId": {"type":"string","pattern":"^[A-Za-z0-9_-]{1,128}$"},
+    "navBase": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["taskId","revision","interactionId"],
+      "properties": {
+        "taskId": {"$ref":"#/$defs/navId"},
+        "revision": {"type":"integer","minimum":1,"maximum":9007199254740991},
+        "interactionId": {"$ref":"#/$defs/navId"}
+      }
+    },
+    "navContext": {
+      "oneOf": [
+        {
+          "type": "object",
+          "additionalProperties": false,
+          "required": ["turnId","base"],
+          "properties": {"turnId":{"$ref":"#/$defs/navId"},"base":{"type":"null"}}
+        },
+        {
+          "type": "object",
+          "additionalProperties": false,
+          "required": ["turnId","base","expectationId"],
+          "properties": {
+            "turnId": {"$ref":"#/$defs/navId"},
+            "base": {"$ref":"#/$defs/navBase"},
+            "expectationId": {"$ref":"#/$defs/navId"}
+          }
+        }
+      ]
+    },
+    "navActiveContext": {"allOf":[{"$ref":"#/$defs/navContext"},{"properties":{"base":{"$ref":"#/$defs/navBase"}}}]},
+    "navPoint": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["crs","lat","lon"],
+      "properties": {
+        "crs": {"enum":["GCJ02","WGS84"]},
+        "lat": {"type":"number","minimum":-90,"maximum":90},
+        "lon": {"type":"number","minimum":-180,"maximum":180}
+      }
+    },
+    "navCandidate": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["id","name","point","evidenceRef"],
+      "properties": {
+        "id": {"$ref":"#/$defs/navId"},
+        "name": {"type":"string","minLength":1,"maxLength":256,"pattern":"\\S"},
+        "point": {"$ref":"#/$defs/navPoint"},
+        "evidenceRef": {"$ref":"#/$defs/navId"}
+      }
+    },
+    "navStop": {
+      "oneOf": [
+        {
+          "type": "object",
+          "additionalProperties": false,
+          "required": ["stopId","candidates"],
+          "properties": {
+            "stopId": {"$ref":"#/$defs/navId"},
+            "candidates": {
+              "type": "array",
+              "minItems": 1,
+              "maxItems": 3,
+              "uniqueItems": true,
+              "items": {"$ref":"#/$defs/navCandidate"}
+            }
+          }
+        },
+        {
+          "type": "object",
+          "additionalProperties": false,
+          "required": ["stopId","missing"],
+          "properties": {
+            "stopId": {"$ref":"#/$defs/navId"},
+            "missing": {"type":"string","minLength":1,"maxLength":256,"pattern":"\\S"}
+          }
+        },
+        {
+          "type": "object",
+          "additionalProperties": false,
+          "required": ["stopId","savedRef"],
+          "properties": {"stopId":{"$ref":"#/$defs/navId"},"savedRef":{"enum":["home","work"]}}
+        }
+      ]
+    },
+    "navProposal": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["turnId","base","kind","purpose","queryRef","preferences","requirements","stops"],
+      "properties": {
+        "turnId": {"$ref":"#/$defs/navId"},
+        "base": {"oneOf":[{"type":"null"},{"$ref":"#/$defs/navBase"}]},
+        "kind": {"const":"RESOLVED"},
+        "purpose": {"enum":["NAVIGATE","SEARCH","PREVIEW"]},
+        "queryRef": {"$ref":"#/$defs/navId"},
+        "preferences": {
+          "type": "array",
+          "minItems": 0,
+          "maxItems": 5,
+          "uniqueItems": true,
+          "items": {"$ref":"#/$defs/navigationRoutePreference"}
+        },
+        "requirements": {
+          "type": "array",
+          "minItems": 0,
+          "maxItems": 5,
+          "uniqueItems": true,
+          "items": {"$ref":"#/$defs/navigationRoutePreference"}
+        },
+        "stops": {"type":"array","minItems":1,"maxItems":5,"uniqueItems":true,"items":{"$ref":"#/$defs/navStop"}}
+      }
+    },
     "locationContext": {
       "type": "object",
       "required": ["version", "latitude", "longitude", "coordinateSystem", "capturedAtEpochMs", "ageMs", "accuracyMeters", "source"],
@@ -39,7 +153,175 @@
       "enum": ["DEFAULT", "AVOID_CONGESTION", "PREFER_HIGHWAYS", "AVOID_HIGHWAYS", "LESS_TOLLS", "FASTEST"]
     }
   },
+  "allOf": [
+    {
+      "if": {"properties":{"payload":{"required":["navigationContext"]}}},
+      "then": {
+        "properties": {
+          "type": {
+            "enum": [
+              "audio_start",
+              "text_request",
+              "navigation_route_preview",
+              "navigation_route_preview_result",
+              "navigation_query",
+              "navigation_query_result"
+            ]
+          },
+          "payload": {
+            "properties": {"navigationContext":{"$ref":"#/$defs/navContext"}},
+            "not": {
+              "anyOf": [
+                {"required":["businessContext"]},
+                {"required":["taskDialogVersion"]},
+                {"required":["navigationSelectionId"]},
+                {"required":["navigationTaskId"]},
+                {"required":["navigationTaskRevision"]},
+                {"required":["navigationInteractionId"]},
+                {"required":["intent"]},
+                {"required":["actionId"]},
+                {"required":["actionExpiresAtMs"]},
+                {"required":["dialogue"]}
+              ]
+            }
+          }
+        }
+      }
+    },
+    {
+      "if": {"properties":{"payload":{"required":["navigationProposal"]}}},
+      "then": {
+        "properties": {
+          "type": {"enum":["reply","audio_reply_end"]},
+          "payload": {
+            "properties": {"navigationProposal":{"$ref":"#/$defs/navProposal"},"kind":{"const":"navigation"}},
+            "not": {
+              "anyOf": [
+                {"required":["businessContext"]},
+                {"required":["taskDialogVersion"]},
+                {"required":["navigationSelectionId"]},
+                {"required":["navigationTaskId"]},
+                {"required":["navigationTaskRevision"]},
+                {"required":["navigationInteractionId"]},
+                {"required":["intent"]},
+                {"required":["actionId"]},
+                {"required":["actionExpiresAtMs"]},
+                {"required":["dialogue"]},
+                {"required":["speakText"]},
+                {"required":["text"]},
+                {"required":["dataBase64"]},
+                {"required":["inReplyToEventId"]}
+              ]
+            }
+          }
+        }
+      }
+    },
+    {
+      "if": {"properties":{"type":{"enum":["navigation_route_preview","navigation_route_preview_result"]}}},
+      "then": {"properties":{"payload":{"properties":{"navigationContext":{"$ref":"#/$defs/navActiveContext"}}}}}
+    }
+  ],
   "oneOf": [
+    {
+      "title": "navigation_query",
+      "properties": {
+        "type": {"const":"navigation_query"},
+        "payload": {
+          "oneOf": [
+            {
+              "type": "object",
+              "additionalProperties": false,
+              "required": ["sessionId","operationId","navigationContext","queryRef","action","stopIds","refinement"],
+              "properties": {
+                "sessionId": {"$ref":"#/$defs/navId"},
+                "operationId": {"$ref":"#/$defs/navId"},
+                "navigationContext": {"$ref":"#/$defs/navActiveContext"},
+                "queryRef": {"$ref":"#/$defs/navId"},
+                "action": {"const":"REFINE"},
+                "stopIds": {"type":"array","minItems":1,"maxItems":5,"uniqueItems":true,"items":{"$ref":"#/$defs/navId"}},
+                "refinement": {"type":"string","minLength":1,"maxLength":256,"pattern":"\\S"}
+              }
+            },
+            {
+              "type": "object",
+              "additionalProperties": false,
+              "required": [
+                "sessionId",
+                "operationId",
+                "navigationContext",
+                "queryRef",
+                "action",
+                "stopIds",
+                "candidateIds",
+                "evidenceRefs"
+              ],
+              "properties": {
+                "sessionId": {"$ref":"#/$defs/navId"},
+                "operationId": {"$ref":"#/$defs/navId"},
+                "navigationContext": {"$ref":"#/$defs/navActiveContext"},
+                "queryRef": {"$ref":"#/$defs/navId"},
+                "action": {"const":"REVALIDATE"},
+                "stopIds": {"type":"array","minItems":1,"maxItems":5,"uniqueItems":true,"items":{"$ref":"#/$defs/navId"}},
+                "candidateIds": {"type":"array","minItems":1,"maxItems":5,"uniqueItems":true,"items":{"$ref":"#/$defs/navId"}},
+                "evidenceRefs": {"type":"array","minItems":1,"maxItems":5,"uniqueItems":true,"items":{"$ref":"#/$defs/navId"}}
+              }
+            }
+          ]
+        }
+      }
+    },
+    {
+      "title": "navigation_query_result",
+      "properties": {
+        "type": {"const":"navigation_query_result"},
+        "payload": {
+          "oneOf": [
+            {
+              "type": "object",
+              "additionalProperties": false,
+              "required": ["sessionId","operationId","navigationContext","queryRef","action","status","evidenceRefs"],
+              "properties": {
+                "sessionId": {"$ref":"#/$defs/navId"},
+                "operationId": {"$ref":"#/$defs/navId"},
+                "navigationContext": {"$ref":"#/$defs/navActiveContext"},
+                "queryRef": {"$ref":"#/$defs/navId"},
+                "action": {"const":"REVALIDATE"},
+                "status": {"const":"VALID"},
+                "evidenceRefs": {"type":"array","minItems":1,"maxItems":5,"uniqueItems":true,"items":{"$ref":"#/$defs/navId"}}
+              }
+            },
+            {
+              "type": "object",
+              "additionalProperties": false,
+              "required": ["sessionId","operationId","navigationContext","queryRef","action","status","resolution"],
+              "properties": {
+                "sessionId": {"$ref":"#/$defs/navId"},
+                "operationId": {"$ref":"#/$defs/navId"},
+                "navigationContext": {"$ref":"#/$defs/navActiveContext"},
+                "queryRef": {"$ref":"#/$defs/navId"},
+                "action": {"const":"REFINE"},
+                "status": {"const":"VALID"},
+                "resolution": {"$ref":"#/$defs/navProposal"}
+              }
+            },
+            {
+              "type": "object",
+              "additionalProperties": false,
+              "required": ["sessionId","operationId","navigationContext","queryRef","action","status"],
+              "properties": {
+                "sessionId": {"$ref":"#/$defs/navId"},
+                "operationId": {"$ref":"#/$defs/navId"},
+                "navigationContext": {"$ref":"#/$defs/navActiveContext"},
+                "queryRef": {"$ref":"#/$defs/navId"},
+                "action": {"enum":["REFINE","REVALIDATE"]},
+                "status": {"enum":["EXPIRED","CHANGED","UNAVAILABLE"]}
+              }
+            }
+          ]
+        }
+      }
+    },
     {
       "title": "dialogue_event",
       "properties": {
@@ -471,7 +753,7 @@
           "required": ["kind"],
           "properties": {
             "actionId": { "type": "string", "description": "动作身份(D07a):输出准入后由服务端签发;客户端执行入口凭此做幂等与最终准入" },
-            "kind": { "enum": ["text", "audio", "action", "dialogue"] },
+            "kind": { "enum": ["text", "audio", "action", "dialogue", "navigation"] },
             "speakText": { "type": "string" },
             "text": { "type": "string" },
             "segmentId": { "type": "string" },
@@ -479,6 +761,11 @@
             "asrText": { "type": "string" }
           },
           "oneOf": [
+            {
+              "title": "reply/navigation",
+              "properties": { "kind": { "const": "navigation" } },
+              "required": ["navigationProposal"]
+            },
             {
               "title": "reply/dialogue",
               "properties": {

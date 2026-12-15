@@ -1,0 +1,22 @@
+{
+  "type": "navigation_query",
+  "payload": {
+    "sessionId": "session-1",
+    "operationId": "op1",
+    "navigationContext": {
+      "turnId": "t2",
+      "base": {
+        "taskId": "n1",
+        "revision": 2,
+        "interactionId": "i1"
+      },
+      "expectationId": "choice-1"
+    },
+    "queryRef": "q1",
+    "action": "REFINE",
+    "stopIds": [
+      "s2"
+    ],
+    "refinement": "静安寺地铁站"
+  }
+}

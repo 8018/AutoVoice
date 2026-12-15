@@ -54,6 +54,28 @@ class GatewayCodecTest {
     }
 
     @Test
+    void proposalWireRoundTripsWithoutDroppingTaskIdentity() throws Exception {
+        var json = new ObjectMapper();
+        var rows = TestFixtures.gatewayFixtureNames().stream()
+                .filter(name -> name.startsWith("gateway-navigation-proposal-")).toList();
+        assertTrue(rows.size() >= 9);
+        for (var row : rows) {
+            var input = TestFixtures.read(row);
+            var envelope = GatewayCodec.decode(input);
+            var encoded = GatewayCodec.encode((String) envelope.get("type"), envelope.get("payload"));
+            assertEquals(json.readTree(input), json.readTree(encoded), row);
+        }
+    }
+
+    @Test
+    void rejectsInvalidProposalFrames() {
+        for (String suffix : java.util.List.of("no-base", "mixed", "with-action", "duplicate", "empty", "coordinate", "overflow", "executable", "identity")) {
+            String bad = TestFixtures.read("invalid/gateway-navigation-proposal-" + suffix + ".json");
+            assertThrows(IllegalArgumentException.class, () -> GatewayCodec.decode(bad), suffix);
+        }
+    }
+
+    @Test
     void decodesEverySharedGatewayFixture() {
         for (String name : TestFixtures.gatewayFixtureNames()) {
             GatewayCodec.decode(TestFixtures.read(name));

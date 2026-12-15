@@ -352,6 +352,23 @@ class VoiceGatewayHandlerTest {
     }
 
     @Test
+    void navigationContextCannotFallThroughToLegacyHandlersBeforeNegotiation() throws Exception {
+        var handler = new VoiceGatewayHandler(online(Reply.ofText("legacy")), ttsOk(),
+                noopOffline(), registry, SAFETY, ASR_FAIL_WAIT);
+        try {
+            var session = open(handler);
+            String sid = handshake(handler, session);
+            var frame = MAPPER.readTree(TestFixtures.read("gateway-navigation-proposal-audio.json"));
+            ((com.fasterxml.jackson.databind.node.ObjectNode) frame.get("payload")).put("sessionId", sid);
+            handler.handleMessage(session, new TextMessage(frame.toString()));
+            assertEquals("UNSUPPORTED_CAPABILITY", awaitType(session, "error").path("payload").path("code").asText());
+            assertNull(findTextFrame(session, "reply"));
+        } finally {
+            handler.close();
+        }
+    }
+
+    @Test
     void unsupportedTextRequestIsExplicitlyRejectedAndNotAdvertised() throws Exception {
         VoiceGatewayHandler h = new VoiceGatewayHandler(online(Reply.ofText("audio only")), ttsOk(),
                 noopOffline(), registry, SAFETY, ASR_FAIL_WAIT);

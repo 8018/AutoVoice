@@ -479,6 +479,12 @@ public final class VoiceGatewayHandler implements WebSocketHandler, AutoCloseabl
                     "invalid message: " + e.getMessage(), st.segmentId);
             return;
         }
+        // The proposal codec ships before negotiation. Do not reinterpret its input as a legacy turn.
+        if (castPayload(msg).containsKey("navigationContext") || castPayload(msg).containsKey("navigationProposal")) {
+            downlink.sendError(session, st.ctx, "UNSUPPORTED_CAPABILITY",
+                    "navigation_proposal_v1 not negotiated", stringValue(castPayload(msg).get("segmentId")));
+            return;
+        }
         switch ((String) msg.get("type")) {
             case "hello" -> onHello(session, st, castPayload(msg));
             case "dialogue_event" -> onDialogueEvent(st, castPayload(msg));

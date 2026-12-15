@@ -28,6 +28,7 @@ dependencies {
     testImplementation(project(":speech-classic"))
 }
 
+sourceSets.main { java.srcDir("../../shared/navigation-wire/src/main/java") }
 sourceSets.test {
     resources.srcDir("../../shared/fixtures")
     resources.srcDir("../../shared/contracts")
