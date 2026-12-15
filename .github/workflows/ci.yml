@@ -220,7 +220,7 @@ jobs:
             AutoVoice/**/build/reports/jacoco/**
 
   android-navigation-replay:
-    name: Android navigation replay smoke (19 variants)
+    name: Android navigation replay (82 variants)
     needs: server-gradle
     runs-on: ubuntu-latest
     env:
@@ -252,8 +252,15 @@ jobs:
         run: |
           ./gradlew :app:testIflytekDebugUnitTest --tests '*NavigationWireReplayTest' --rerun \
             -PnavigationProposalTest=true -PuseIflytekStub=true
-      - name: Verify the gateway-input subset only
-        run: node shared/verify-navigation-replay.mjs "$NAV_REPLAY_DIR" --smoke gateway-inputs
+      - name: Verify every frozen variant against its gateway and device evidence
+        run: node shared/verify-navigation-replay.mjs "$NAV_REPLAY_DIR"
+      - name: Archive verified synthetic replay records
+        uses: actions/upload-artifact@v4
+        with:
+          name: navigation-evidence-${{ github.sha }}
+          if-no-files-found: error
+          retention-days: 7
+          path: ${{ env.NAV_REPLAY_DIR }}/
 
   web:
     name: ${{ matrix.name }} lint, test, coverage and build
