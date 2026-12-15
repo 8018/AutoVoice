@@ -6,6 +6,7 @@ import java.util.function.BiFunction;
 
 /** Trusted application extension, bound once per source and snapshot. */
 public interface ToolCapability {
+    CapabilityDescriptor descriptor();
     String name();
     String toolName();
     boolean accepts(String id, String scope, java.util.List<String> declarations);

@@ -52,6 +52,27 @@ public final class McpSkillRegistry implements AutoCloseable {
     });
 
     private volatile RegistrySnapshot snapshot = RegistrySnapshot.empty();
+    private List<InstalledSource> installed = List.of();
+    private String lastRefreshStatus = "starting";
+
+    /** No endpoint, authentication, transport or mutable sessions leave the registry. */
+    public record InstalledSource(String id, long revision, String scope, List<String> declarations,
+                                  List<FunctionTool> tools, boolean connected) {}
+    public record RuntimeState(long version, long createdAtMs, String status, String systemPrompt,
+                               List<InstalledSource> sources, List<ToolCapability> capabilities,
+                               Map<String,ToolCapability.Binding> bound) {}
+
+    public RuntimeState runtimeState() {
+        synchronized (publication) {
+            var bound = new LinkedHashMap<String,ToolCapability.Binding>();
+            for (var capability : capabilities) {
+                var binding = snapshot.bindings().get(ownerKey("llm",capability.toolName()));
+                if (binding != null) bound.put(capability.name(),binding);
+            }
+            return new RuntimeState(snapshot.version(),snapshot.createdAtMs(),lastRefreshStatus,
+                    snapshot.systemPrompt(),installed,capabilities,Map.copyOf(bound));
+        }
+    }
     private static final Set<String> RESERVED_TOOL_NAMES = Set.of("car_control", "navigate", "exit_dialogue",
             "exit_chat", SelectorToolInjector.GET, SelectorToolInjector.EXECUTE);
 
@@ -106,6 +127,7 @@ public final class McpSkillRegistry implements AutoCloseable {
             // 顶层守卫：任何未预期异常都不能穿透到 scheduleWithFixedDelay（ScheduledExecutor
             // 会静默取消后续轮询）；保留旧快照继续服务
             LOG.warn("skill registry refresh failed, keep {} sessions", snapshot.sessions().size(), e);
+            synchronized (publication) { lastRefreshStatus = "rejected"; }
         }
     }
 
@@ -115,6 +137,7 @@ public final class McpSkillRegistry implements AutoCloseable {
             configs = client.fetchEnabled();
         } catch (IOException e) {
             LOG.warn("skill platform pull failed, keep {} sessions", snapshot.sessions().size(), e);
+            synchronized (publication) { lastRefreshStatus = "unreachable"; }
             return; // 平台不可达：保留旧快照
         }
         Map<String, McpToolSession> next = new LinkedHashMap<>();
@@ -167,7 +190,18 @@ public final class McpSkillRegistry implements AutoCloseable {
             var candidate = new RegistrySnapshot(previous.version() + 1, next, nextOwners, bindings,
                     prompt != null ? prompt : previous.systemPrompt(),
                     chatPrompt != null ? chatPrompt : previous.chatSystemPrompt(), System.currentTimeMillis());
-            synchronized (publication) { snapshot = candidate; }
+            var projection = configs.stream().filter(SkillConfig::enabled)
+                    .filter(c -> "llm".equals(c.normalizedScope())).map(c -> {
+                        var session = next.get(c.id());
+                        return new InstalledSource(c.id(), c.updatedAt(), c.normalizedScope(), c.capabilities(),
+                                session == null ? List.of() : List.copyOf(session.tools().values()), session != null);
+                    }).toList();
+            synchronized (publication) {
+                snapshot = candidate;
+                installed = projection;
+                lastRefreshStatus = prompt == null || projection.stream().anyMatch(s -> !s.connected())
+                        ? "degraded" : "ok";
+            }
         } catch (RuntimeException failure) {
             next.values().stream().filter(session -> !previous.sessions().containsValue(session)).forEach(McpToolSession::close);
             throw failure;
@@ -366,7 +400,11 @@ public final class McpSkillRegistry implements AutoCloseable {
         closed = true;
         scheduler.shutdownNow();
         RegistrySnapshot previous = snapshot;
-        synchronized (publication) { snapshot = RegistrySnapshot.empty(); }
+        synchronized (publication) {
+            snapshot = RegistrySnapshot.empty();
+            installed = List.of();
+            lastRefreshStatus = "closed";
+        }
         retire(previous, Map.of());
     }
 }
