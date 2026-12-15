@@ -96,36 +96,43 @@ internal class NavigationDispatch(
         val snapshot = op.snapshot()
         val id = op.effect.operationId
         if (op.replacing != null || active() != null) return fail(op, "当前地图不支持直接替换，请先确认在途导航")
-        if (op.trip.requirements.isNotEmpty()) {
+        fun unsupported() {
             val message = if (Routing.AVOID_HIGHWAYS in op.trip.requirements)
                 "地图只能尽量少走高速，不能保证避开高速。如需修改，请重新说明行程。"
             else "地图无法验证全部路线要求，请修改后重新确认"
-            return fail(op, message)
+            fail(op, message)
         }
+        if (op.trip.requirements.isNotEmpty() && !embedded()) return unsupported()
         val ready = preparation.prepareTrip(snapshot) as? Preparation.Ready
             ?: return fail(op, "地址或路线已变化，或本机无法转换坐标，请重新确认")
         val preview = op.effect !is TripEffect.Prepare
         var firstPlan: RoutePlan? = null
+        var verified = ready.verified
         if (op.plan == null && embedded()) {
             if (op.trip.preferences.size > 1) return fail(op, "当前地图一次只支持一种路线偏好")
             val preference = op.trip.preferences.singleOrNull()?.let { RoutePreference.valueOf(it.name) }
                 ?: RoutePreference.DEFAULT
-            val request = MapPlanRequest(java.util.UUID.randomUUID().toString(), ready.trip, null, preference)
-            val paths = plan(request)?.map { it.id }.orEmpty()
-            if (paths.isEmpty() || paths.size > 3 || paths.distinct().size != paths.size)
+            val request = MapPlanRequest(java.util.UUID.randomUUID().toString(), ready.trip, null, preference,
+                requirements = op.trip.requirements.toSet())
+            val routes = plan(request).orEmpty()
+            if (routes.isEmpty() || routes.size > 3 || routes.distinctBy { it.id }.size != routes.size)
                 return fail(op, "没有取得可供选择的本机路线，请重新查询")
-            val sdk = RoutePlan(request.id, paths, true, now() + 60_000L)
-            if (!preparation.bindSdkPlan(snapshot, ready, sdk)) return fail(op, "行程已变化，请重新确认")
+            val proof = routes.associate { it.id to it.provenRequirements.toSet() }
+                .filterValues { it.containsAll(op.trip.requirements) }
+            if (proof.isEmpty()) return unsupported()
+            val sdk = RoutePlan(request.id, proof.keys.toList(), true, now() + 60_000L)
+            if (!preparation.bindSdkPlan(snapshot, ready, sdk, proof)) return fail(op, "行程已变化，请重新确认")
             if (preview) {
                 input.complete(op, TripEvent.Planned(id, sdk))
                 return
             }
             firstPlan = sdk
-        } else if (preview || (op.plan == null && op.trip.preferences.isNotEmpty())) {
+            verified = proof.values.singleOrNull().orEmpty()
+        } else if (preview || (op.plan == null && (op.trip.preferences.isNotEmpty() || op.trip.requirements.isNotEmpty()))) {
             return fail(op, "当前地图无法提供这项路线能力")
         }
         if (!verify(op, snapshot)) return fail(op, "行程或地点条件已失效，请重新查询")
-        input.complete(op, TripEvent.Prepared(id, true, ready.verified, now(), firstPlan))
+        input.complete(op, TripEvent.Prepared(id, true, verified, now(), firstPlan))
     }
 
     private fun start(op: TripOperation) {

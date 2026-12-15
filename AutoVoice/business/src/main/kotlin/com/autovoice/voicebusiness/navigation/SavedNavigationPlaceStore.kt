@@ -34,6 +34,7 @@ class SavedNavigationPlaceStore(private val storage: Storage) {
         storage.read(storageKey)?.let { raw ->
             val value = JsonParser.parseString(raw).asJsonObject
             require(value["version"].asInt == 1)
+            require(value["gps"]?.asJsonPrimitive?.isBoolean == true)
             // Old records have no revision. Scope their initial version to this local profile.
             val revision = value["revision"]?.asString ?: java.util.UUID.nameUUIDFromBytes(
                 (storageKey + raw).toByteArray(Charsets.UTF_8),

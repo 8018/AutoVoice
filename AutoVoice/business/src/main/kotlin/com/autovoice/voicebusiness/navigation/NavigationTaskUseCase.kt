@@ -113,9 +113,21 @@ class NavigationTaskUseCase(
         }
     }
 
+    /** A retained id alone cannot change the effect type or its trip snapshot. */
+    fun owns(operation: NavigationOperation): Boolean {
+        val task = current ?: return false
+        return task.identity == operation.identity && task.context.matches(operation)
+    }
+
     private fun TripState.matches(operation: NavigationOperation) =
         pendingOperation == operation.effect.operationId && trip == operation.trip && plan == operation.plan &&
-            pathId == operation.pathId && replacing == operation.replacing
+            pathId == operation.pathId && replacing == operation.replacing && when (val effect = operation.effect) {
+                is TripEffect.Start -> step == Step.STARTING
+                is TripEffect.Prepare -> step == Step.PREPARING
+                is TripEffect.Preview, is TripEffect.Replan -> step == Step.PLANNING
+                is TripEffect.ResolveStop -> step == Step.RESOLVING && expectedStopId == effect.stopId &&
+                    trip.stops.any { it.id == effect.stopId && it.query == effect.query }
+            }
 
     /** After dispatch the physical map session owns late facts, never this input slot. */
     fun dispatched(operation: NavigationOperation): Boolean {
