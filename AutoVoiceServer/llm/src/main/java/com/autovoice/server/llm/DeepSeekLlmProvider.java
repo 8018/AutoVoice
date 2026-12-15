@@ -455,13 +455,17 @@ public final class DeepSeekLlmProvider implements LlmProvider, AutoCloseable {
                     }
 
                     @Override
-                    public java.util.Optional<Reply> terminalAfterTools(
-                            JsonNode message, List<AgentToolResult> results) {
-                        var navigation = NavigationCandidateReplies.from(results);
-                        if (navigation.isPresent() || currentRound.get() > 1 || messages.get(messages.size()-1).path("role").asText().equals("tool")
-                                || ctx == null || !(ctx.attrs().get(com.autovoice.server.contracts.NewsSlot.KEY)
-                                instanceof com.autovoice.server.contracts.NewsSlot slot)) return navigation;
+                    public java.util.Optional<Reply> terminalAfterTools(JsonNode message, List<AgentToolResult> results) {
+                        var direct = directToolReply(message, results);
+                        if (direct.isPresent() || currentRound.get() != 1 || ctx == null
+                                || !(ctx.attrs().get(com.autovoice.server.contracts.NewsSlot.KEY)
+                                instanceof com.autovoice.server.contracts.NewsSlot slot)) return direct;
                         return prepareNews(slot, results, message, messages);
+                    }
+
+                    private java.util.Optional<Reply> directToolReply(
+                            JsonNode message, List<AgentToolResult> results) {
+                        return NavigationCandidateReplies.from(results);
                     }
 
                     @Override
