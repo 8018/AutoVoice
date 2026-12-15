@@ -13,6 +13,7 @@ import org.junit.jupiter.api.Test
 /** Exercise the actual adopted-input boundary, verification, planning, commit and physical dispatch adapter. */
 class NavigationDispatchTest {
     private val operations = ArrayDeque<TripOperation>()
+    private val samples = mutableListOf<NavigationOperationSample>()
     private val launches = mutableListOf<String>()
     private val queries = mutableListOf<Map<String, Any?>>()
     private var feedback = ""
@@ -36,6 +37,7 @@ class NavigationDispatchTest {
             launches.add(listOf(route.destination.name, plan, path).joinToString("/"))
             NavigationActionResult(id, NavigationActionStatus.STARTED, "started")
         }, { 100L }), feedback = { feedback = it }, now = { 100L },
+        audit = NavigationOperationTracker({ 100L }, { { samples.add(it) } }),
     )
 
     private fun offer(hard: Boolean = false, purpose: String = "NAVIGATE") {
@@ -60,6 +62,16 @@ class NavigationDispatchTest {
     private fun runEffects() = runBlocking {
         while (operations.isNotEmpty()) handler.dispatch(operations.removeFirst())
         panel?.let(controller::presented)
+    }
+
+    @Test fun evidenceFailureCountsOneRequestWithNoAuthorization() {
+        review = "EXPIRED"
+        offer()
+        answer("第二个")
+        runEffects()
+        assertEquals("TRIP_REQUEST", samples.single().operation.name)
+        assertEquals(NavigationOutcome.REJECTED, samples.single().outcome)
+        assertTrue(launches.isEmpty())
     }
 
     @Test fun voiceTextAndTapRevalidateTheSameBAndDispatchOneVerifiedSdkPath() {

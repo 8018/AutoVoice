@@ -92,6 +92,16 @@ class NavigationRuntimeTest {
             { location }, { refreshes++ }, { state = it }, { { samples.add(it) } }, journal,
         ).apply { enableUnifiedNavigation { uris.add(it) }; enableEmbedded() }
 
+    @Test fun lateAndRepeatedReceiptsDoNotInflateLaunchMetrics() {
+        val current = newRuntime()
+        val start = launch(current)
+        repeat(2) { map.emit(NavigationMapEvent.Started(start)) }
+        assertFalse(current.dispatchStart("one", trip, "plan-one", "path") { true }.accepted)
+        assertEquals(listOf("trip_authorization","sdk_submit"), samples.map { it.operation.name.lowercase() }
+            .filter { it == "trip_authorization" || it.endsWith("_submit") })
+        assertEquals(NavigationOutcome.SUCCEEDED, samples.single { it.operation.name == "SDK_SUBMIT" }.outcome)
+    }
+
     private fun launch(current: NavigationRuntime, id: String = "one"): MapStart {
         var delivered = 0
         current.planTrip(MapPlanRequest("plan-$id", trip, null, RoutePreference.DEFAULT)) {
@@ -180,6 +190,7 @@ class NavigationRuntimeTest {
     @Test fun uriIsAHandoffOnlyAndFailureCannotRetryTheSameOperation() {
         runtime.enableUnifiedNavigation { uris.add(it); uris.size == 1 }
         assertEquals(NavigationActionStatus.HANDED_OFF, runtime.dispatchStart("a", trip, null, null) { true }.status)
+        assertEquals(NavigationOutcome.HANDED_OFF, samples.single { it.operation.name == "URI_SUBMIT" }.outcome)
         assertNull(runtime.activeTrip())
         assertNull(state.snapshot.active)
         assertFalse(runtime.dispatchStart("a", trip, null, null) { true }.accepted)

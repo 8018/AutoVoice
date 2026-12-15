@@ -254,6 +254,7 @@ class MainViewModel internal constructor(
             query = { payload -> session?.navigationGateway?.navigationQuery(payload)?.payload },
             effects = NavigationEffects(navigationRuntime::dispatchStart),
             feedback = ::showDraftFeedback,
+            audit = navigationRuntime.operations,
         )
     }
 

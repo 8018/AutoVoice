@@ -52,7 +52,7 @@ internal class NavigationRuntime(
     private var previewJob: Job? = null
     @Volatile var previewRoutes: (suspend (MapPlanRequest) -> List<MapRoute>)? = null
     private val session = NavigationRouteSession(main::elapsedMs)
-    private val operations = NavigationOperationTracker(main::elapsedMs, captureOperationRecorder)
+    internal val operations = NavigationOperationTracker(main::elapsedMs, captureOperationRecorder)
     private var sdk: AndroidNavigationMap? = null
     @Volatile private var sdkEnabled = false
     @Volatile private var closed = false
@@ -276,13 +276,13 @@ internal class NavigationRuntime(
     ): NavigationActionResult {
         if (closed || !unified || !operations.claimLaunch(operationId)) return rejected(operationId)
         val waiting = NavigationActionResult(operationId, NavigationActionStatus.PENDING, "正在确认启动请求")
-        fun execute(): NavigationActionResult {
+        fun executeAuthorized(authorization: String): NavigationActionResult {
             if (pending != null || recoveryBlocked || session.snapshot.starting != null ||
                 session.snapshot.active != null) return rejected(operationId, "请先确认当前导航状态")
             if (!runCatching(stillValid).getOrDefault(false)) return rejected(operationId)
             val adapter = sdk
             if (planId == null && pathId == null && adapter == null) {
-                return handoff(operationId, trip)
+                return handoff(operationId, trip, authorization)
             }
             if (adapter == null || planId == null || pathId == null || !hasLocation() ||
                 session.snapshot.plan?.request?.trip != trip) return rejected(operationId)
@@ -294,8 +294,19 @@ internal class NavigationRuntime(
                 return rejected(operationId)
             }
             lastStart = waiting
+            operations.finish(authorization, SUCCEEDED)
+            operations.submitted(id)
             launchSdk(adapter, request)
             return lastStart ?: waiting
+        }
+        fun execute(): NavigationActionResult {
+            val authorization = operations.begin(TRIP_AUTHORIZATION)
+            try {
+                return executeAuthorized(authorization)
+            } finally {
+                // A submission consumes this observation first. A refused launch never enters the SDK/URI cohort.
+                operations.finish(authorization, REJECTED)
+            }
         }
         if (main.isMainThread()) return execute()
         onMain {
@@ -308,11 +319,13 @@ internal class NavigationRuntime(
     private fun rejected(id: String, reason: String = "行程已变更，请重新确认") =
         NavigationActionResult(id, NavigationActionStatus.FAILED, reason, NavigationActionError.INVALID_REQUEST)
 
-    private fun handoff(operationId: String, trip: NavigationTrip): NavigationActionResult {
+    private fun handoff(operationId: String, trip: NavigationTrip, authorization: String): NavigationActionResult {
         val open = unifiedOpener ?: return rejected(operationId)
-        val id = operations.begin(START)
+        val uri = NavigationExecutor.handoffUri(trip)
+        operations.finish(authorization, SUCCEEDED)
+        val id = operations.begin(URI_SUBMIT)
         val result = try {
-            if (open(NavigationExecutor.handoffUri(trip))) {
+            if (open(uri)) {
                 operations.finish(id, HANDED_OFF)
                 NavigationActionResult(operationId, NavigationActionStatus.HANDED_OFF, "已交给外部地图，请在地图中确认")
             } else {

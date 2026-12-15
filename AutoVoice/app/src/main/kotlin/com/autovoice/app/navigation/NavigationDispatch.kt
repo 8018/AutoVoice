@@ -18,22 +18,33 @@ internal class NavigationDispatch(
     private val effects: NavigationEffects,
     private val feedback: (String) -> Unit,
     private val now: () -> Long = System::currentTimeMillis,
+    private val audit: NavigationOperationTracker? = null,
 ) {
     private val adapter = NavigationWireAdapter(saved)
     private val preparation = TripPreparation(saved, { input.current?.identity == it }, convertGps, now = now)
 
     suspend fun dispatch(operation: TripOperation) {
         if (!current(operation)) return
+        val request = if (operation.effect is TripEffect.Prepare) audit?.begin(NavigationOperation.TRIP_REQUEST) else null
+        var outcome = NavigationOutcome.REJECTED
         try {
             when (val effect = operation.effect) {
                 is TripEffect.ResolveStop -> refine(operation, effect)
                 is TripEffect.Start -> start(operation)
                 else -> prepare(operation)
             }
+            val state = input.current?.context
+            if (state?.step == Step.STARTING && state.pendingOperation == operation.effect.operationId) {
+                outcome = NavigationOutcome.SUCCEEDED
+            }
         } catch (cancelled: CancellationException) {
+            outcome = NavigationOutcome.CANCELLED
             throw cancelled
         } catch (_: Exception) {
+            outcome = NavigationOutcome.FAILED
             fail(operation, "暂时无法核对导航信息，请重新查询")
+        } finally {
+            if (request != null) audit?.finish(request, outcome)
         }
     }
 
