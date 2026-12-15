@@ -18,7 +18,7 @@ it('freezes a suite and sends the same revision to both isolated replay arms',as
     if (url.endsWith('/suites')) return response({suiteHash:'d'.repeat(64),caseIds:['W01']})
     if (url.endsWith('/evaluate')){
       requests.push(JSON.parse(String(init?.body)))
-      return response({status:'通过',elapsedMs:20,events:[],reasons:[],reply:'ok',timings:[{phase:'candidateMs',round:0,tool:'',durationMs:18,outcome:'通过'}]})
+      return response({status:'通过',elapsedMs:20,events:[{kind:'发布评测',round:0,data:{caseId:'W01',trial:0,suiteHash:'d'.repeat(64),baselineHash:'a'.repeat(64),candidateHash:(requests.length===1?'b':'c').repeat(64),expected:{group:'target',replyContains:['带伞']}}}],reasons:[],reply:'ok',timings:[{phase:'candidateMs',round:0,tool:'',durationMs:18,outcome:'通过'}]})
     }
     if (url.endsWith('/reports')||url.endsWith('/reviews')) return response([])
     return response(workspace)
@@ -30,6 +30,7 @@ it('freezes a suite and sends the same revision to both isolated replay arms',as
   await user.upload(screen.getByLabelText('导入验收用例集'),new File(['{"cases":[{"caseId":"W01"}]}'],'suite.json',{type:'application/json'}))
   await user.click(await screen.findByText('回放对照 · 1 组'))
   await screen.findByText(/执行结束/)
+  expect(screen.getByText('不可比 ›')).toBeVisible()
   expect(screen.getAllByText(/最终候选/)).toHaveLength(2)
   expect(requests.map(r=>r.mode)).toEqual(['baseline','candidate'])
   expect(requests.every(r=>r.suiteHash==='d'.repeat(64)&&r.executionMode==='replay'&&r.caseId==='W01'&&r.candidate==='translate'&&r.trial===0)).toBe(true)

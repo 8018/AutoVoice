@@ -11,27 +11,61 @@ import static com.autovoice.server.skillmanager.StudioStore.*;
 /** Enforce the minimum regression set in docs/qa/skill-business-cases.md for each release. */
 final class StudioReleaseGate {
     private record Attempt(String id,String variant,String mode,int trial) {}
-    private static final Set<String> CRITICAL=Set.of("G01","G02","G03","G04","G09","G10","C03","C04","X03","X04");
+    // This independent resource is shipped with the manager. Suite uploaders can add
+    // stronger assertions, but cannot redefine a required case by reusing its ID.
+    private static final Map<String,com.fasterxml.jackson.databind.JsonNode> CRITICAL=loadMinimum();
+
+    private static Map<String,com.fasterxml.jackson.databind.JsonNode> loadMinimum() {
+        try (var in=StudioReleaseGate.class.getResourceAsStream("/studio-regression.json")) {
+            var rows=JSON.readTree(Objects.requireNonNull(in));
+            var minimum=new HashMap<String,com.fasterxml.jackson.databind.JsonNode>();
+            rows.fields().forEachRemaining(e->minimum.put(e.getKey(),e.getValue()));
+            if (minimum.isEmpty()) throw new IllegalStateException("Missing critical regressions");
+            return Map.copyOf(minimum);
+        } catch (java.io.IOException failure) {
+            throw new ExceptionInInitializerError(failure);
+        }
+    }
+
+    private static boolean includes(com.fasterxml.jackson.databind.JsonNode actual,
+                                    com.fasterxml.jackson.databind.JsonNode minimum) {
+        if (minimum.isObject()) {
+            for (var it=minimum.fields();it.hasNext();) {
+                var field=it.next();
+                if (!includes(actual.path(field.getKey()),field.getValue())) return false;
+            }
+            return actual.isObject();
+        }
+        if (minimum.isArray()) {
+            var values=new HashSet<com.fasterxml.jackson.databind.JsonNode>();
+            actual.forEach(values::add);
+            for (var value:minimum) if (!values.contains(value)) return false;
+            return actual.isArray();
+        }
+        return minimum.equals(actual);
+    }
 
     private static boolean coverage(EvaluationSuiteStore.Case row) {
-        var a=row.assertions();
-        return switch(row.caseId()) {
-            case "G01","G02","G03","G04" -> "choose_destination".equals(a.path("intent").asText()) && a.has("candidateContains");
-            case "G09","X03" -> row.forbidden().contains("maps_weather");
-            case "G10" -> row.forbidden().contains("web_search");
-            case "C03","C04" -> "none".equals(a.path("intent").asText());
-            case "X04" -> a.path("noTools").asBoolean();
-            default -> true;
-        };
+        var min=CRITICAL.get(row.caseId());
+        return min==null || (row.input().equals(min.path("input").asText())
+                && includes(row.assertions(),min.path("assertions")));
+    }
+
+    private static boolean accepted(boolean mustPass,String status,String body) {
+        if ("通过".equals(status)) return true;
+        if (mustPass || !"失败".equals(status)) return false;
+        try {
+            return JSON.readTree(body).at("/events/0/data/onlyMissingPositive").asBoolean(false);
+        } catch (java.io.IOException invalid) { return false; }
     }
 
     static Set<Long> check(Connection c,String snapshot,String candidate,long rollback,String suite,String baselineHash,
                            String candidateHash,Draft draft,List<EvaluationSuiteStore.Case> cases) throws SQLException {
-        if (!cases.stream().map(EvaluationSuiteStore.Case::caseId).toList().containsAll(CRITICAL)
+        if (!cases.stream().map(EvaluationSuiteStore.Case::caseId).toList().containsAll(CRITICAL.keySet())
                 || !cases.stream().allMatch(StudioReleaseGate::coverage)) throw missing();
         Set<Long> reports=new HashSet<>();
         if (draft!=null) {
-            if (cases.stream().noneMatch(row->!CRITICAL.contains(row.caseId()) && row.group().equals("target")
+            if (cases.stream().noneMatch(row->!CRITICAL.containsKey(row.caseId()) && row.group().equals("target")
                     && row.assertions().has("replyContains") && draft.examples().stream().anyMatch(e->e.input().equals(row.input()))))
                 throw missing();
             try(var q=c.prepareStatement("""
@@ -56,7 +90,7 @@ final class StudioReleaseGate {
         var required=new HashMap<Attempt,Boolean>();
         for(var row:cases) for(String variant:List.of("baseline","candidate")) {
             // The old rule may legitimately lack a new positive. On reversal only that change may disappear.
-            boolean oldPositive= !CRITICAL.contains(row.caseId()) && row.group().equals("target")
+            boolean oldPositive= !CRITICAL.containsKey(row.caseId()) && row.group().equals("target")
                     && (variant.equals("baseline") == (rollback==0));
             required.put(new Attempt(row.caseId(),variant,"replay",0),!oldPositive);
             for(int trial=0;trial<3;trial++)required.put(new Attempt(row.caseId(),variant,"model",trial),!oldPositive);
@@ -75,7 +109,7 @@ final class StudioReleaseGate {
                         throw new ResponseStatusException(HttpStatus.CONFLICT,"运行版本已变化");
                     String body=r.getString("body");
                     if (!r.getBoolean("complete") || body==null || !RuntimeManifest.sha256(body).equals(r.getString("body_hash"))
-                            || (mustPass && !"通过".equals(r.getString("status")))) throw missing();
+                            || !accepted(mustPass,r.getString("status"),body)) throw missing();
                     reports.add(r.getLong("seq"));
                 }
             }

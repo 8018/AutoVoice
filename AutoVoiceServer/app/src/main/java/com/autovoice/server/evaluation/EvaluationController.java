@@ -19,10 +19,21 @@ final class EvaluationController {
         this.runner = runner;
     }
 
+    private boolean authorized(String provided) {
+        return provided!=null && MessageDigest.isEqual(authorization,provided.getBytes(StandardCharsets.UTF_8));
+    }
+
+    @GetMapping("/api/internal/evaluations/health")
+    ResponseEntity<java.util.Map<String,String>> health(@RequestHeader(value="Authorization",required=false) String provided) {
+        if (!authorized(provided)) return ResponseEntity.status(401).build();
+        return ResponseEntity.ok().cacheControl(CacheControl.noStore()).body(java.util.Map.of("buildSha",
+                com.autovoice.server.app.SkillRuntimeController.installedBuild()));
+    }
+
     @PostMapping("/api/internal/evaluations/run")
     ResponseEntity<Result> run(@RequestHeader(value = "Authorization", required = false) String provided,
                                @RequestBody Run request) {
-        if (provided == null || !MessageDigest.isEqual(authorization,provided.getBytes(StandardCharsets.UTF_8)))
+        if (!authorized(provided))
             return ResponseEntity.status(401).build();
         return ResponseEntity.ok().cacheControl(CacheControl.noStore()).body(runner.run(request));
     }

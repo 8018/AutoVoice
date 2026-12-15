@@ -80,10 +80,18 @@ final class StudioRelease {
         try { bound=resolve(next,w.state().tools()); }
         catch(ResponseStatusException outdated) { throw conflict(); }
         for(var tool:bound) {
-            boolean available=manifest.sources().stream().filter(s->tool.source().equals(s.id()) && s.connected()
-                    && "llm".equals(s.scope())).flatMap(s->s.tools().stream())
-                    .anyMatch(t->tool.spec().name().equals(t.name()) && t.executionTraits().readOnly());
-            if (!available) throw conflict();
+            var source=manifest.sources().stream().filter(s->tool.source().equals(s.id()) && s.connected()
+                    && "llm".equals(s.scope())).findFirst().orElseThrow(StudioRelease::conflict);
+            // StudioStore.read already joins the import's configured_at with the current source
+            // revision. An import can advance independently when upstream schemas change.
+            var spec=tool.spec();
+            if (manifest.bindings().stream().anyMatch(b->source.id().equals(b.sourceId())
+                    && b.internalTools().contains(spec.name()))) throw conflict();
+            var executable=source.tools().stream().filter(t->spec.name().equals(t.name())
+                    && t.executionTraits().readOnly()).findFirst().orElseThrow(StudioRelease::conflict);
+            if (!Objects.equals(spec.description(),executable.description()) ||
+                    !JSON.valueToTree(spec.inputSchema()).equals(JSON.readTree(executable.parametersJson())))
+                throw conflict();
         }
         return new Projection(target,draft,List.copyOf(next),label,before,after,manifest,manifest.withPrompt(after));
     }
@@ -109,6 +117,7 @@ final class StudioRelease {
                 .put("candidateHash",p.candidate().contentHash()).put("contentHash",actual.contentHash())
                 .put("buildSha",manifest.buildSha()).put("snapshotVersion",manifest.snapshotVersion())
                 .put("status",actual.status()).put("device","未采集");
+        metadata.put("onlyMissingPositive",grade.onlyMissingPositive());
         metadata.set("expected",test.assertions());
         metadata.set("requestHashes",JSON.valueToTree(actual.requestHashes()));
         metadata.set("reply",actual.reply());
@@ -170,6 +179,7 @@ final class StudioRelease {
         var p=project(w,target);
         var reportIds=StudioReleaseGate.check(c,w.snapshot(),target.candidate(),target.rollback(),target.suite(),
                 p.baseline().contentHash(),p.candidate().contentHash(),p.draft(),rows);
+        if (evaluations==null || !evaluations.healthy(p.baseline().buildSha())) throw missing();
         if (id>0) {
             verifyReview(c,id,p,reportIds);
             approve(c,id,p);

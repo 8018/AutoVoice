@@ -132,30 +132,56 @@ class StudioReleaseEvaluationTest {
 
     private final List<com.fasterxml.jackson.databind.JsonNode> requests=new ArrayList<>();
     private String build="a".repeat(40);
+    private String targetAnswer="提醒带伞";
+    private boolean extraCall;
+    private boolean workerOffline;
+    private List<RuntimeManifest.Source> sources=List.of();
+    private List<RuntimeManifest.Binding> bindings=List.of();
     private boolean partial;
     private boolean removed;
     private EvaluationSuiteStore.Suite suite;
 
     RuntimeManifest current() {
-        return RuntimeManifest.create("a",build,1,1,"ok",config.gatewayPrompt(),List.of(),
-                List.of(),List.of(),"mcp",Map.of(),"test");
+        return RuntimeManifest.create("a",build,1,1,"ok",config.gatewayPrompt(),sources,
+                List.of(),bindings,"mcp",Map.of(),"test");
     }
 
     private void startWorker() throws Exception {
         var transport = new OkHttpClient.Builder().addInterceptor(chain -> {
             var request=chain.request();
+            if (request.method().equals("GET")) {
+                assertEquals("/api/internal/evaluations/health",request.url().encodedPath());
+                assertEquals("Bearer isolated",request.header("Authorization"));
+                return new Response.Builder().request(request).protocol(Protocol.HTTP_1_1)
+                        .code(workerOffline?503:200).message("health")
+                        .body(ResponseBody.create(JSON.writeValueAsBytes(Map.of("buildSha",build)),
+                                MediaType.get("application/json"))).build();
+            }
             assertEquals("/api/internal/evaluations/run",request.url().encodedPath());
             assertEquals("Bearer isolated",request.header("Authorization"));
             var bytes=new okio.Buffer();
             Objects.requireNonNull(request.body()).writeTo(bytes);
             var run=JSON.readTree(bytes.readUtf8());
             requests.add(run);
-            var reply=JSON.createObjectNode().put("text","提醒带伞").put("kind","text");
-            if(run.path("caseId").asText().matches("G0[1-4]")) {
+            var id=run.path("caseId").asText();
+            var a=regression().path(id).path("assertions");
+            var text=new StringBuilder(id.equals("W01")?targetAnswer:"回复");
+            a.path("replyContains").forEach(word->text.append(word.asText()));
+            var reply=JSON.createObjectNode().put("text",text.toString()).put("kind","text");
+            if(a.has("candidateContains")) {
                 reply.putObject("intent").put("intent","choose_destination");
-                reply.putArray("candidates").addObject().put("name","虹桥");
+                var candidates=reply.putArray("candidates");
+                a.get("candidateContains").forEach(name->candidates.addObject().put("name",name.asText()));
             }
-            var body=JSON.writeValueAsBytes(result(run.at("/manifest/contentHash").asText(),reply,List.of()));
+            var calls=new ArrayList<Event>();
+            a.path("calls").fields().forEachRemaining(field->{
+                for(int n=0;n<field.getValue().asInt();n++)
+                    calls.add(new Event("source",1,"demo",field.getKey(),
+                            JSON.createObjectNode().set("arguments",a.path("arguments").path(field.getKey()))));
+            });
+            if (extraCall && id.equals("W01"))
+                calls.add(new Event("source",1,"demo","maps_weather",JSON.createObjectNode().putObject("arguments")));
+            var body=JSON.writeValueAsBytes(result(run.at("/manifest/contentHash").asText(),reply,calls));
             return new Response.Builder().request(request).protocol(Protocol.HTTP_1_1).code(200).message("OK")
                     .body(ResponseBody.create(body,MediaType.get("application/json"))).build();
         }).build();
@@ -176,24 +202,26 @@ class StudioReleaseEvaluationTest {
         suite=ctl.freeze(cases());
     }
 
+    private com.fasterxml.jackson.databind.JsonNode regression() {
+        try (var in=getClass().getResourceAsStream("/studio-regression.json")) {
+            return JSON.readTree(in);
+        } catch (java.io.IOException ex) { throw new AssertionError(ex); }
+    }
+
     com.fasterxml.jackson.databind.JsonNode cases() {
         var doc=JSON.createObjectNode();
         var list=doc.putArray("cases");
         for(String id:List.of("W01","C03","C04","X03","X04","G01","G02","G03","G04","G09","G10")) {
-            var row=list.addObject().put("caseId",id).put("input",id.equals("W01")?"杭州":id)
+            var row=list.addObject().put("caseId",id).put("input",id.equals("W01")?"杭州":regression().path(id).path("input").asText())
                     .put("clock","2026-12-15T00:00:00Z");
             row.putObject("context");row.putArray("history");row.putArray("fixtures");
             row.putArray("modelTurns").addObject().putArray("choices").addObject()
                     .putObject("message").put("content","提醒带伞");
-            var a=row.putObject("assertions").put("group","regression");
-            switch(id) {
-                case "W01" -> a.put("group","target").putArray("replyContains").add("带伞");
-                case "G09","X03" -> a.put("group","forbidden").putArray("forbiddenTools").add("maps_weather");
-                case "G10" -> a.put("group","forbidden").putArray("forbiddenTools").add("web_search");
-                case "C03","C04" -> a.put("intent","none");
-                case "X04" -> a.put("noTools",true);
-                default -> a.put("intent","choose_destination").putArray("candidateContains").add("虹桥");
-            }
+            if (id.equals("W01")) {
+                var a=row.putObject("assertions").put("group","target");
+                a.putArray("replyContains").add("带伞");
+                a.putObject("calls").put("maps_weather",0);
+            } else row.set("assertions",regression().path(id).get("assertions"));
         }
         return doc;
     }
@@ -284,6 +312,62 @@ class StudioReleaseEvaluationTest {
 
     StudioController.Change approve() throws Exception {
         return new StudioController.Change(snapshot,null,0,ctl.reviews().getFirst().seq());
+    }
+
+    @Test void sameIdsWithWeakenedRegressionsCannotPass() throws Exception {
+        startWorker();
+        var weak=cases();
+        var g01=(com.fasterxml.jackson.databind.node.ObjectNode)weak.at("/cases/5");
+        g01.put("input","G01");
+        g01.putObject("assertions").put("group","regression").put("intent","choose_destination")
+                .putArray("candidateContains").add("虹桥");
+        suite=ctl.freeze(weak);
+        compare(0);
+        assertEquals(412,assertThrows(ResponseStatusException.class,()->ctl.review(submit(0))).getStatusCode().value());
+    }
+
+    @Test void rollbackCanLoseOnlyThePositiveReply() throws Exception {
+        startWorker();
+        compare(-1);
+        targetAnswer="旧版回复";
+        extraCall=true;
+        assertEquals("失败",ctl.evaluate(request("candidate","W01","model",1,-1)).status());
+        assertEquals(412,assertThrows(ResponseStatusException.class,()->ctl.review(submit(-1))).getStatusCode().value());
+        extraCall=false;
+        assertEquals("失败",ctl.evaluate(request("candidate","W01","model",1,-1)).status());
+        ctl.review(submit(-1));
+    }
+
+    @Test void offlineWorkerPreventsApprovalEvenWithCompleteEvidence() throws Exception {
+        startWorker();
+        compare(0);
+        ctl.review(submit(0));
+        var change=approve();
+        workerOffline=true;
+        assertEquals(412,assertThrows(ResponseStatusException.class,()->ctl.review(change)).getStatusCode().value());
+        assertTrue(fired.isEmpty());
+    }
+
+    @Test void driftedToolSchemaCannotBePublished() throws Exception {
+        var service=new SkillRecord("map","地图","","http://localhost","","","[]",true,7);
+        live.upsert(service);
+        studio.importTools(service,List.of(new ToolInfo("maps_geo","位置")));
+        studio.save(new Draft("one",1,"出行","提醒带伞",List.of(new Binding("map",7,"maps_geo")),List.of()));
+        sources=List.of(new RuntimeManifest.Source("map",7,"llm",List.of(),List.of(
+                new FunctionTool("maps_geo","位置","{}",ToolExecutionTraits.INDEPENDENT_QUERY)),true));
+        startWorker();
+        snapshot=ctl.state().snapshot();
+        var request=request("candidate","W01","replay",0,0);
+        assertEquals(409,assertThrows(ResponseStatusException.class,()->ctl.evaluate(request)).getStatusCode().value());
+        assertTrue(requests.isEmpty());
+        sources=List.of(new RuntimeManifest.Source("map",7,"llm",List.of(),List.of(
+                new FunctionTool("maps_geo","位置","{\"type\":\"object\"}",ToolExecutionTraits.INDEPENDENT_QUERY)),true));
+        bindings=List.of(new RuntimeManifest.Binding("map","llm","navigation","resolve_navigation","active",
+                List.of(),List.of("maps_geo")));
+        assertEquals(409,assertThrows(ResponseStatusException.class,()->ctl.evaluate(request)).getStatusCode().value());
+        assertTrue(requests.isEmpty());
+        bindings=List.of();
+        assertEquals("通过",ctl.evaluate(request).status());
     }
 
     @Test void rollbackRequiresInstanceReceipts() throws Exception {

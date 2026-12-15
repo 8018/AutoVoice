@@ -32,6 +32,20 @@ final class StudioEvaluationClient {
         this.policy=policy;
     }
 
+    boolean healthy(String expectedBuild) {
+        if (url.isBlank() || token.isBlank()) return false;
+        try {
+            var request=new Request.Builder().url(url.replaceAll("/+$","")+"/api/internal/evaluations/health")
+                    .header("Authorization","Bearer "+token).build();
+            var call=http.newCall(request);
+            call.timeout().timeout(3,TimeUnit.SECONDS);
+            try (var response=call.execute()) {
+                return response.isSuccessful() && response.body()!=null &&
+                        expectedBuild.equals(JSON.readTree(response.body().byteStream()).path("buildSha").asText());
+            }
+        } catch (IOException | RuntimeException unavailable) { return false; }
+    }
+
     Result execute(String id,String variant,RuntimeManifest manifest,String prompt,
                    EvaluationSuiteStore.Case test,String mode) {
         try {

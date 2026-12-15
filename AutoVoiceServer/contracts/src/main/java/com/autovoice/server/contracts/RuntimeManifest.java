@@ -29,8 +29,15 @@ public record RuntimeManifest(String instanceId, String buildSha, long snapshotV
         }
     }
     public record Binding(String sourceId,String scope,String capability,String toolName,
-                          String status,List<String> missingTools) {
-        public Binding { missingTools = List.copyOf(missingTools); }
+                          String status,List<String> missingTools,List<String> internalTools) {
+        public Binding {
+            missingTools = List.copyOf(missingTools);
+            internalTools = internalTools.stream().sorted().toList();
+        }
+        public Binding(String sourceId,String scope,String capability,String toolName,
+                       String status,List<String> missingTools) {
+            this(sourceId,scope,capability,toolName,status,missingTools,List.of());
+        }
     }
     public RuntimeManifest {
         sources = List.copyOf(sources);

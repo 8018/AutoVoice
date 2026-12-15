@@ -85,7 +85,8 @@ public class SkillRuntimeController {
                 var missing = capability.descriptor().missingTools(source.tools().stream().map(FunctionTool::name).toList());
                 boolean ready = binding != null && binding.tool().isPresent();
                 bindings.add(new RuntimeManifest.Binding(source.id(),source.scope(),capability.name(),
-                        capability.toolName(),ready ? "active" : "missing_tools",missing));
+                        capability.toolName(),ready ? "active" : "missing_tools",missing,
+                        binding == null ? java.util.List.of() : java.util.List.copyOf(binding.internalTools())));
             }
             sources.add(new RuntimeManifest.Source(source.id(),source.revision(),source.scope(),source.declarations(),
                     source.tools(),source.connected(),rest));

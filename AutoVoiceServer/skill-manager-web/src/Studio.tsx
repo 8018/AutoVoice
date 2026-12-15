@@ -22,7 +22,16 @@ function readJson(file:File){
     reader.readAsText(file)
   }).then(raw=>JSON.parse(raw))
 }
-type Row = { owner: string; example: Example; before?: Result; after: Result; added: boolean }
+type Evidence = {baselineHash:string;candidateHash:string;suiteHash:string;caseId:string;trial:number;expected:{group:string;replyContains?:string[]}}
+function evidence(result:Result){
+  return result.events.find(e=>e.kind==='发布评测')?.data as Evidence|undefined
+}
+function comparable(a?:Evidence,b?:Evidence){
+  return !!a && !!b && [a.baselineHash,a.candidateHash,a.suiteHash].every(h=>/^[a-f0-9]{64}$/.test(h)) &&
+    a.baselineHash===b.baselineHash && a.candidateHash===b.candidateHash && a.suiteHash===b.suiteHash &&
+    !!a.caseId && a.caseId===b.caseId && a.trial===b.trial
+}
+type Row = { isolated?:boolean; owner: string; example: Example; before?: Result; after: Result; added: boolean }
 const newCase = (): Example => ({input:'', expected:'', requiredTool:'', forbiddenTool:'', fixtures:[]})
 const blank = (): Draft => ({id:'', revision:0, name:'', instructions:'', bindings:[], examples:[]})
 const matches = (t: Tool, b: Binding) => t.source === b.source && t.sourceRevision === b.sourceRevision && t.spec.name === b.name
@@ -39,7 +48,8 @@ function toolPath(result:Result){
 const verdict = (r: Row) => {
   if (!r.before) return r.after.status
   if (![r.before,r.after].every(x=>['通过','失败'].includes(x.status))) return '不可比'
-  if (r.added) return '新增 · '+r.after.status
+  if (r.isolated&&!comparable(evidence(r.before),evidence(r.after))) return '不可比'
+  if (r.added && (!r.isolated||r.before.status==='失败'&&r.after.status==='通过')) return '新增 · '+r.after.status
   if (r.before.status==='通过' && r.after.status==='失败') return '退化'
   if (r.before.status==='失败') return r.after.status==='通过'?'恢复':'持续失败'
   return r.after.status
@@ -56,7 +66,7 @@ async function request<T>(path='', data?:unknown):Promise<T> {
       502:'无法发现 MCP 工具，请检查服务连接。',503:'评测服务或模型未就绪。'}
     if(path==='/suites'&&response.status===400){
       const detail=await response.json().catch(()=>null)
-      if(detail?.message)throw Error(detail.message)
+      if(detail?.message)throw Error((detail.row?'第 '+detail.row+' 条 · ':'')+detail.message)
     }
     throw new Error(message[response.status] || '请求失败 · '+response.status)
   }
@@ -324,7 +334,10 @@ export default function Studio({skills,dirty,page,connections,settings,onExit}:{
         const before=executionMode==='readonly'?undefined:await arm('baseline')
         if(stopped.current)break
         const after=await arm('candidate')
-        setRows(prev=>[...prev,{owner:executions[executionMode]+' · 第 '+(trial+1)+' 轮',example:{...newCase(),input:caseId},before,after,added:false}])
+        const expected=evidence(after)?.expected
+        const example={...newCase(),input:caseId,expected:expected?.replyContains?.join('、')||''}
+        setRows(prev=>[...prev,{owner:executions[executionMode]+' · 第 '+(trial+1)+' 轮',example,before,after,
+          isolated:true,added:!rollback&&expected?.group==='target'}])
         if(ids.length*trials===1)select(0)
       }
     }
@@ -504,7 +517,8 @@ export default function Studio({skills,dirty,page,connections,settings,onExit}:{
       </article>
       {current&&<section key={selected}>
         <h2>{current.example.input}</h2>
-        <p>预期文本 {current.example.expected||'未设置'} 必调 {current.example.requiredTool||'—'} 禁调 {current.example.forbiddenTool||'—'}</p>
+        {current.isolated?<details><summary>冻结的业务断言</summary><pre>{pretty(evidence(current.after)?.expected)}</pre></details>:
+          <p>预期文本 {current.example.expected||'未设置'} 必调 {current.example.requiredTool||'—'} 禁调 {current.example.forbiddenTool||'—'}</p>}
         <div className={current.before?'st-pair':''}>
           {current.before&&<Trace label="A · 基线" result={current.before}/>}
           <Trace label={current.before?'B · 候选':'执行结果'} result={current.after}/>

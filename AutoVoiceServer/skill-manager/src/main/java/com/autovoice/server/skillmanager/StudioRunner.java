@@ -28,7 +28,7 @@ final class StudioRunner {
     record Result(List<Event> events, String reply, String status, List<String> reasons, long elapsedMs,
                   List<Timing> timings) {}
 
-    record Grade(boolean complete, List<String> errors) {}
+    record Grade(boolean complete, List<String> errors, boolean onlyMissingPositive) {}
 
     private static boolean validTimings(Map<String,Long> times) {
         if (times==null || times.get("elapsedMs")==null || times.get("firstSignalMs")==null) return false;
@@ -47,7 +47,7 @@ final class StudioRunner {
                 || r.events().stream().noneMatch(e->e.kind().equals("context"))
                 || !r.requestHashes().equals(r.events().stream().filter(e->e.kind().equals("model"))
                         .map(e->e.data().path("requestHash").asText()).toList()))
-            return new Grade(false,List.of("运行失败或证据不完整"));
+            return new Grade(false,List.of("运行失败或证据不完整"),false);
         var errors=new ArrayList<String>();
         var a=test.assertions();
         String text=r.reply().path("text").asText("");
@@ -58,9 +58,13 @@ final class StudioRunner {
                 || (text.isBlank() && intent.equals("none"))
                 || ("choose_destination".equals(intent) && (!choices.isArray() || choices.isEmpty()
                         || r.timings().get("candidateMs")==null)))
-            return new Grade(false,List.of("未采集到最终回复或候选"));
+            return new Grade(false,List.of("未采集到最终回复或候选"),false);
         if (a.has("intent") && !a.get("intent").asText().equals(intent)) errors.add("意图不符");
-        for (var expected:a.path("replyContains")) if (!text.contains(expected.asText())) errors.add("回复缺少预期内容");
+        int missingPositive=0;
+        for (var expected:a.path("replyContains")) if (!text.contains(expected.asText())) {
+            errors.add("回复缺少预期内容");
+            missingPositive++;
+        }
         for (var excluded:a.path("replyExcludes")) if (text.contains(excluded.asText())) errors.add("回复含禁止内容");
         for (var expected:a.path("candidateContains")) if (!"choose_destination".equals(intent)
                 || !choices.toString().contains(expected.asText())) errors.add("最终候选不符");
@@ -84,7 +88,7 @@ final class StudioRunner {
                 if (!field.getValue().equals(args.get(field.getKey()))) errors.add("实参不符 "+expected.getKey());
             });
         });
-        return new Grade(true,List.copyOf(errors));
+        return new Grade(true,List.copyOf(errors),missingPositive>0 && missingPositive==errors.size());
     }
 
     static String block(Draft d) {

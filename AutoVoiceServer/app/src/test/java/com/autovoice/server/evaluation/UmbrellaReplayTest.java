@@ -50,7 +50,8 @@ class UmbrellaReplayTest {
         var policy = NavigationSearchPolicy.DEFAULT;
         return RuntimeManifest.create("offline",BUILD,1,1,"ok",PROMPT,sources,
                 List.of(new NavigationCapability(null,policy).descriptor()),
-                List.of(new RuntimeManifest.Binding("amap-maps","llm","navigation","resolve_navigation","active",List.of())),
+                List.of(new RuntimeManifest.Binding("amap-maps","llm","navigation","resolve_navigation","active",List.of(),
+                        List.of("maps_geo","maps_around_search","maps_text_search","maps_search_detail","maps_regeocode"))),
                 "amap",JSON.convertValue(policy,new TypeReference<>(){}),DeepSeekLlmProvider.MODEL);
     }
 

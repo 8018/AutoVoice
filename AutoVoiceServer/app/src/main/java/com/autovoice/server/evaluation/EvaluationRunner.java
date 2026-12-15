@@ -119,7 +119,7 @@ final class EvaluationRunner {
                 if (bound == null || bound.tool().isEmpty()) return false;
                 if (bound instanceof NavigationCapability.Bound nav && nav.available()!=source.amapRest()) return false;
                 bindings.add(new RuntimeManifest.Binding(source.id(),source.scope(),capability.name(),capability.toolName(),
-                        "active",List.of()));
+                        "active",List.of(),List.copyOf(bound.internalTools())));
             }
         }
         return bindings.equals(manifest.bindings());
