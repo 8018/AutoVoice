@@ -40,6 +40,24 @@ val verifyServerModuleBoundaries by tasks.registering {
                 .toSet()
         }
 
+        // Navigation decisions and evidence are plain JDK values. Reject runtime-only leaks too.
+        for (name in listOf("compileClasspath", "runtimeClasspath")) {
+            val domain = project(":navigation-domain").configurations.getByName(name)
+            val domainGraph = domain.incoming.resolutionResult
+            require(domain.allDependencies.isEmpty() && domainGraph.allDependencies.isEmpty()) {
+                "Only JDK is allowed in :navigation-domain $name. Found ${domain.allDependencies.toList()}"
+            }
+            for (module in listOf(":llm", ":speech-qwen-omni", ":skill-mcp")) {
+                val conf = project(module).configurations.getByName(name)
+                val graph = conf.incoming.resolutionResult
+                require(graph.allDependencies.none { it is UnresolvedDependencyResult }) { "Unresolved $module $name" }
+                val forbidden = setOf(":navigation-domain", ":capability-navigation", ":navigation-compat")
+                val leaked = graph.allComponents.mapNotNull { (it.id as? ProjectComponentIdentifier)?.projectPath }
+                    .filter { it in forbidden }
+                require(leaked.isEmpty()) { "Navigation implementation in $module $name: $leaked" }
+                require(conf.allDependencies.none { it is FileCollectionDependency }) { "Local library in $module $name" }
+            }
+        }
         require(projectDeps(":skill-mcp").all { it in setOf(":contracts", ":agent-loop") })
         // Inspect the resolved production closure. Test fixtures may use the navigation adapter.
         val genericProjects = setOf(":skill-mcp", ":contracts", ":agent-loop")
@@ -69,6 +87,15 @@ val verifyServerModuleBoundaries by tasks.registering {
         val vendor = Regex("amap|maps_geo|maps_text_search|resolve_navigation|navigationcap", RegexOption.IGNORE_CASE)
         fileTree("skill-mcp/src/main/java").matching { include("**/*.java") }.forEach {
             require(!vendor.containsMatchIn(it.readText())) { "Vendor routing in generic MCP module: $it" }
+        }
+
+        for (module in listOf("llm", "speech-qwen-omni", "skill-mcp")) {
+            val implementation = Regex("""com\.autovoice\.server\.navigation(?:cap)?\.|resolve_navigation|NavigationTrace""")
+            fileTree("$module/src/main/java").matching { include("**/*.java") }.forEach {
+                require(!implementation.containsMatchIn(it.readText())) {
+                    "Install capability policies in the composition root, not in $it"
+                }
+            }
         }
 
         val contractsDeps = projectDeps(":contracts")

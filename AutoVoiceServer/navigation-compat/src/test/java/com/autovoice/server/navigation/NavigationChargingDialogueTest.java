@@ -12,12 +12,9 @@ import org.junit.jupiter.api.Test;
 import static org.junit.jupiter.api.Assertions.*;
 
 /** Actual policy/kernel with controlled external observations; no real vehicle/charger acceptance. */
-class NavigationChargingDialogueTest {
-    final AtomicLong now=new AtomicLong(Instant.parse("2026-12-03T00:00:00Z").toEpochMilli());
-    final Clock clock=new Clock(){public ZoneId getZone(){return ZoneOffset.UTC;}public Clock withZone(ZoneId z){return this;}public Instant instant(){return Instant.ofEpochMilli(now.get());}};
+class NavigationChargingDialogueTest extends ChargingEvidence {
     final SessionContext context=new SessionContext("public-energy","zh-CN",Map.of(BusinessDialogue.ORDERED_TRIP_CAPABILITY,true),"device","",1,1,Long.MAX_VALUE);
-    Request request=new Request(Mode.CHARGE_AND_REST,new BigDecimal("20"),15,StopOrder.CHARGE_THEN_REST);
-    boolean synthetic,available=true,supportsFailure,revisionFailure;long duration=30000;int reads,prepares,ordinary,revisions;
+    boolean supportsFailure,revisionFailure;int reads,prepares,ordinary,revisions;
     Prepared prepared;CompletableFuture<Prepared> refreshed;
     final NavigationChargingSource source=new NavigationChargingSource(){
         public boolean supports(String text){if(supportsFailure)throw new IllegalStateException("source unavailable");return text!=null && text.contains("充电");}
@@ -26,18 +23,7 @@ class NavigationChargingDialogueTest {
         public CompletableFuture<Prepared> revise(SessionContext c,Request original,String text){revisions++;assertEquals(request,original);if(revisionFailure)throw new IllegalStateException("outage");return CompletableFuture.completedFuture(prepared);}
     };
     final NavigationBusinessPolicy policy=new NavigationBusinessPolicy(a->{ordinary++;return CompletableFuture.completedFuture(Reply.ofText("ordinary"));},NavigationAttributeSource.UNAVAILABLE,source,clock);
-    <T> Fact<T> fact(T value,String unit){return new Fact<>(value,unit,"controlled-source",clock.instant().minusSeconds(1),clock.instant().plusMillis(duration),"vehicle-v1","route-v1",synthetic);}
-    Fact<BigDecimal> number(String v,String unit){return fact(new BigDecimal(v),unit);}
-    Stop charge(int n){return new Stop(fact(new Place("charge"+n,"公开充电站"+n,39.9+n*.001,116.4,"GCJ02"),"place"),StopType.CHARGE,
-        fact("CCS2","connector"),number("100","kW"),fact(true,"boolean"),fact(available,"boolean"),number("15000","Wh"),null,null);}
-    Stop rest(){return new Stop(fact(new Place("rest","公开休息区",39.88,116.38,"WGS84"),"place"),StopType.REST,null,null,null,null,null,fact(true,"boolean"),fact(15,"minutes"));}
-    Snapshot snapshot(){return new Snapshot("input-v1","vehicle-v1","route-v1",Set.of("controlled-source"),
-        fact(new Place("destination","北京南站",39.865,116.379,"GCJ02"),"place"),fact("remaining-route","route"),
-        new Vehicle(number("50000","Wh"),number("50","percent"),fact("CCS2","connector"),number("100","kW")),
-        List.of(option(1),option(2)));}
-    Option option(int n){return new Option("option"+n,List.of(charge(n),rest()),List.of(number("20000","Wh"),number("5000","Wh"),number("5000","Wh")));}
     Prepared initial(){return prepared==null?new Prepared(request,snapshot()):prepared;}
-    Snapshot options(Snapshot s,List<Option> options){return new Snapshot(s.inputVersion(),s.vehicleVersion(),s.routeVersion(),s.allowedSources(),s.destination(),s.remainingRoute(),s.vehicle(),options);}
     BusinessDomainPolicy.Decision offer(SessionContext c){return policy.prepare(new BusinessDomainPolicy.Input(c,"去北京南站先充电再休息",Map.of(),null),(ctx,t)->{throw new AssertionError("No ordinary fallback");}).join().orElseThrow();}
     BusinessDomainPolicy.Decision offer(){return offer(context);}
     DialogueEvent select(BusinessDomainPolicy.Decision d,int index){var s=(DialogueProposal.Select)d.directive();return new DialogueEvent(context.sessionId(),"select",DialogueEvent.Type.SELECT,"task",1,null,"e",s.candidateSetId(),s.candidates().get(index).candidateId(),null,null,null,null);}

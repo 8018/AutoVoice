@@ -44,7 +44,7 @@ class NavigationToolFacadeTest {
                 });
         var result = bound.query("先去上海虹桥站，再去静安寺，最后到上海虹桥站，别走高速", """
                 {"destinations":["上海虹桥站","静安寺","上海虹桥站"],"location":"121.43,31.19"}
-                """, com.autovoice.server.contracts.NavigationTrace.NONE);
+                """, com.autovoice.server.navigationcap.NavigationTrace.NONE);
         assertEquals(0, points.get());
         assertEquals(1, city.get());
         assertEquals(List.of("上海虹桥站", "静安寺"), calls);
@@ -58,7 +58,7 @@ class NavigationToolFacadeTest {
             """);
         var place = facade.query("找星巴克", """
                 {"destinations":["星巴克"],"city":"上海","constraints":[{"brand":"星巴克"}]}
-                """, com.autovoice.server.contracts.NavigationTrace.NONE).stops().getFirst().result().places().getFirst();
+                """, com.autovoice.server.navigationcap.NavigationTrace.NONE).stops().getFirst().result().places().getFirst();
         var proof = place.evidence().getFirst();
         assertEquals("amap_poi", proof.source());
         assertEquals("name", proof.field());
@@ -80,7 +80,7 @@ class NavigationToolFacadeTest {
             calls.clear();
             if (explicit) request.put("routePreviewPreference", "AVOID_HIGHWAYS");
             var result = facade.query("先去上海虹桥站，再去静安寺，最后到外滩，别走高速。", request.toString(),
-                    com.autovoice.server.contracts.NavigationTrace.NONE);
+                    com.autovoice.server.navigationcap.NavigationTrace.NONE);
             assertEquals(List.of("上海虹桥站", "静安寺", "外滩"), calls);
             assertEquals(3, result.stops().size());
             assertEquals("NAVIGATE", result.query().purpose().name());
@@ -247,7 +247,7 @@ class NavigationToolFacadeTest {
         var facade=new NavigationToolFacade(tools(),(name,args)->name.equals("maps_text_search")?
                 "{\"pois\":[{\"name\":\"候选一\"}]}":"{\"geocodes\":[{\"city\":\"保定市\",\"location\":\"115.4696,38.8654\"}]}");
         facade.resolve("{\"destinations\":[\"模糊地点\"],\"city\":\"保定\",\"limit\":1}",
-                com.autovoice.server.contracts.NavigationTrace.create((id,e)->events.add(e),"public",""));
+                com.autovoice.server.navigationcap.NavigationTrace.create((id,e)->events.add(e),"public",""));
         assertTrue(events.stream().anyMatch(e->"maps_geo".equals(e.payload().get("tool")) && Integer.valueOf(1).equals(e.payload().get("parsedResultCount"))));
         assertTrue(events.stream().anyMatch(e->"geocode".equals(e.payload().get("phase")) && "passed_filter".equals(e.payload().get("reason"))));
         assertTrue(events.stream().anyMatch(e->"final_selection".equals(e.payload().get("phase"))));
@@ -260,8 +260,8 @@ class NavigationToolFacadeTest {
             try { gate.await(2,TimeUnit.SECONDS); } catch(Exception e) {throw new RuntimeException(e);}
             return "{\"pois\":[{\"name\":\"北京南站\",\"city\":\"北京市\",\"location\":\"116.38,39.87\"}]}";
         });
-        var ta=com.autovoice.server.contracts.NavigationTrace.create((id,e)->{assertEquals("a",id);a.add(e);},"a","");
-        var tb=com.autovoice.server.contracts.NavigationTrace.create((id,e)->{assertEquals("b",id);b.add(e);},"b","");
+        var ta=com.autovoice.server.navigationcap.NavigationTrace.create((id,e)->{assertEquals("a",id);a.add(e);},"a","");
+        var tb=com.autovoice.server.navigationcap.NavigationTrace.create((id,e)->{assertEquals("b",id);b.add(e);},"b","");
         String args="{\"destinations\":[\"北京南站\"],\"city\":\"北京\"}";
         try(var pool=java.util.concurrent.Executors.newFixedThreadPool(2)) {
             var fa=pool.submit(()->facade.resolve(args,ta));var fb=pool.submit(()->facade.resolve(args,tb));
@@ -278,8 +278,8 @@ class NavigationToolFacadeTest {
                 "{\"pois\":[{\"name\":\"候选一\"}]}":"{\"geocodes\":[{\"location\":\"115.4696,38.8654\"}]}",
                 now::get,millis->{sleeps.add(millis);now.addAndGet(TimeUnit.MILLISECONDS.toNanos(millis));});
         String args="{\"destinations\":[\"模糊地点\"],\"city\":\"保定\",\"limit\":1}";
-        facade.resolve(args,com.autovoice.server.contracts.NavigationTrace.create((id,e)->{},"a",""));
-        facade.resolve(args,com.autovoice.server.contracts.NavigationTrace.create((id,e)->{},"b",""));
+        facade.resolve(args,com.autovoice.server.navigationcap.NavigationTrace.create((id,e)->{},"a",""));
+        facade.resolve(args,com.autovoice.server.navigationcap.NavigationTrace.create((id,e)->{},"b",""));
         assertEquals(List.of(400L),sleeps);
     }
 
@@ -291,7 +291,7 @@ class NavigationToolFacadeTest {
             return "{\"pois\":[{\"name\":\""+place+"\",\"city\":\"北京市\",\"type\":\"交通设施服务;火车站\",\"location\":\"116.38,39.87\",\"address\":\"私人路123号\"}]}";
         });
         String args = "{\"destinations\":[\"北京南站\",\"北京西站\"],\"city\":\"北京市\",\"constraints\":[{}, {\"category\":\"咖啡厅\"}]}";
-        var trace = com.autovoice.server.contracts.NavigationTrace.create((id,event)->events.add(event),"public","先去北京南站，再去北京西站");
+        var trace = com.autovoice.server.navigationcap.NavigationTrace.create((id,event)->events.add(event),"public","先去北京南站，再去北京西站");
         var traced = JSON.readTree(facade.resolve(args,trace));
         assertEquals(JSON.readTree(facade.resolve(args)),traced);
         assertTrue(traced.path("blocked").asBoolean());
@@ -303,7 +303,7 @@ class NavigationToolFacadeTest {
     }
 
     @Test void traceSinkFailureDoesNotChangeMapFailureOrSuccessfulResult() throws Exception {
-        var trace = com.autovoice.server.contracts.NavigationTrace.create((id,event)->{throw new IllegalStateException("sink");},"public","");
+        var trace = com.autovoice.server.navigationcap.NavigationTrace.create((id,event)->{throw new IllegalStateException("sink");},"public","");
         var facade = new NavigationToolFacade(tools(), (name,args)->{throw new ToolFailure("provider unavailable");});
         assertThrows(ToolFailure.class,()->facade.resolve("{\"destinations\":[\"北京南站\"],\"city\":\"北京\"}",trace));
         var success=new NavigationToolFacade(tools(),(name,args)->"{\"pois\":[{\"name\":\"北京南站\",\"location\":\"116.38,39.87\"}]}");
@@ -313,7 +313,7 @@ class NavigationToolFacadeTest {
 
     @Test void failedProviderStillRecordsQueryAndFinalFailure() {
         var events=new ArrayList<com.autovoice.server.contracts.telemetry.TelemetryEvent>();
-        var trace=com.autovoice.server.contracts.NavigationTrace.create((id,e)->events.add(e),"public","");
+        var trace=com.autovoice.server.navigationcap.NavigationTrace.create((id,e)->events.add(e),"public","");
         var facade=new NavigationToolFacade(tools(),(name,args)->{throw new ToolFailure("private provider message");});
         assertThrows(ToolFailure.class,()->facade.resolve("{\"destinations\":[\"北京南站\"],\"city\":\"北京\"}",trace));
         assertTrue(events.stream().anyMatch(e->e.stage().equals("navigation_query")&&"error".equals(e.payload().get("outcome"))));

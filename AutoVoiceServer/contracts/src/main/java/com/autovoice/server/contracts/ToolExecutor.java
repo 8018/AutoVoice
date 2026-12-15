@@ -8,11 +8,11 @@ public interface ToolExecutor {
     String execute(String toolName, String argumentsJson);
 
     /** Request-owned optional diagnostic context; legacy executors remain functional interfaces. */
-    default String execute(String toolName, String argumentsJson, NavigationTrace trace) {
+    default String execute(String toolName, String argumentsJson, ToolCallTrace trace) {
         return execute(toolName, argumentsJson);
     }
 
-    default String executeCall(String callId, String toolName, String argumentsJson, NavigationTrace trace) {
+    default String executeCall(String callId, String toolName, String argumentsJson, ToolCallTrace trace) {
         return execute(toolName, argumentsJson, trace);
     }
 }

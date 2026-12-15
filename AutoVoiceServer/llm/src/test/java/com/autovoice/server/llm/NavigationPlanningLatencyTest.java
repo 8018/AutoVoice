@@ -1,5 +1,6 @@
 package com.autovoice.server.llm;
 
+import com.autovoice.server.navigation.NavigationModelPolicy;
 import com.autovoice.server.contracts.*;
 import com.autovoice.server.contracts.telemetry.*;
 import com.fasterxml.jackson.databind.ObjectMapper;
@@ -23,7 +24,7 @@ class NavigationPlanningLatencyTest {
             ToolProvider tools = () -> List.of(
                 new FunctionTool("resolve_navigation", "resolve", "{}", ToolExecutionTraits.INDEPENDENT_QUERY),
                 new FunctionTool("navigate", "navigate", "{}"));
-            try (var provider = new DeepSeekLlmProvider(new OkHttpClient(), "test", server.url("/").toString(),
+            try (var provider = new DeepSeekLlmProvider(NavigationModelPolicy.INSTANCE, new OkHttpClient(), "test", server.url("/").toString(),
                     (id, event) -> events.add(event), tools, 3000, (name, args) -> """
                     {"destinations":[
                     {"query":"北京南站","candidates":[{"poiname":"北京南站","lat":39.865,"lon":116.379}]},
@@ -50,7 +51,7 @@ class NavigationPlanningLatencyTest {
     @Test void queuedRequestExpiresBeforeItCanStartHttpWork() throws Exception {
         var entered = new CountDownLatch(4);
         var release = new CountDownLatch(1);
-        try (var server = new MockWebServer(); var provider = new DeepSeekLlmProvider(new OkHttpClient(), "test",
+        try (var server = new MockWebServer(); var provider = new DeepSeekLlmProvider(NavigationModelPolicy.INSTANCE, new OkHttpClient(), "test",
                 server.url("/").toString(), NoopTelemetryRecorder.INSTANCE, List::of, 300, null, () -> {
                     entered.countDown();
                     // Deliberately uncooperative dependency: deadline must settle the caller anyway.

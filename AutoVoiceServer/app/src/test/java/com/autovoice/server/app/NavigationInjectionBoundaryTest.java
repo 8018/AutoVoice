@@ -1,5 +1,6 @@
 package com.autovoice.server.app;
 
+import com.autovoice.server.navigation.NavigationModelPolicy;
 import com.autovoice.server.contracts.*;
 import com.autovoice.server.llm.DeepSeekLlmProvider;
 import com.autovoice.server.navigationcap.NavigationCapability;
@@ -75,7 +76,7 @@ class NavigationInjectionBoundaryTest {
             for (String name : calls) server.enqueue(response(name));
             server.enqueue(response(null));
             var provider = reg.requestTools("llm",DeepSeekLlmProvider.defaultTools(),"");
-            try (var model = new DeepSeekLlmProvider(client,"test",server.url("/").toString(),
+            try (var model = new DeepSeekLlmProvider(NavigationModelPolicy.INSTANCE, client,"test",server.url("/").toString(),
                     (id,event)->{},provider,5000,null,()->"")) {
                 var reply = model.chat("导航到北京南站",new SessionContext("test","zh",Map.of())).get(10,TimeUnit.SECONDS);
                 JsonNode first = JSON.readTree(Objects.requireNonNull(server.takeRequest(2,TimeUnit.SECONDS)).getBody().readUtf8());

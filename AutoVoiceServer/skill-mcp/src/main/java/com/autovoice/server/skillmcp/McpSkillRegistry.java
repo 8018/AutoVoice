@@ -7,7 +7,7 @@ import com.autovoice.server.contracts.ToolCapability;
 import com.autovoice.server.contracts.ToolProvider;
 import com.autovoice.server.contracts.ToolExecutor;
 import com.autovoice.server.contracts.ToolFailure;
-import com.autovoice.server.contracts.NavigationTrace;
+import com.autovoice.server.contracts.ToolCallTrace;
 import com.fasterxml.jackson.databind.ObjectMapper;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
@@ -289,15 +289,15 @@ public final class McpSkillRegistry implements AutoCloseable {
 
     public String callTool(String name, String args) { return callTool("llm", name, args); }
 
-    public String callToolWithTrace(String name, String args, NavigationTrace trace) {
+    public String callToolWithTrace(String name, String args, ToolCallTrace trace) {
         return invoke("llm", name, args, trace);
     }
 
     public String callTool(String scope, String name, String args) {
-        return invoke(scope, name, args, NavigationTrace.NONE);
+        return invoke(scope, name, args, ToolCallTrace.NONE);
     }
 
-    private String invoke(String scope, String name, String args, NavigationTrace trace) {
+    private String invoke(String scope, String name, String args, ToolCallTrace trace) {
         RegistrySnapshot current;
         RegistrySnapshot.Lease lease;
         synchronized (publication) {
@@ -307,7 +307,7 @@ public final class McpSkillRegistry implements AutoCloseable {
         try (lease) { return dispatch(current, scope, name, args, trace, null); }
     }
 
-    private String dispatch(RegistrySnapshot current, String scope, String name, String args, NavigationTrace trace,
+    private String dispatch(RegistrySnapshot current, String scope, String name, String args, ToolCallTrace trace,
                             ToolCapability.Invocation invocation) {
         if (SelectorToolInjector.GET.equals(name)) return searchTools(current, scope, args);
         boolean selected = SelectorToolInjector.EXECUTE.equals(name);

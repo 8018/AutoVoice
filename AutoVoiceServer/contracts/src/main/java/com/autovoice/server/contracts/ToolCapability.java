@@ -19,7 +19,7 @@ public interface ToolCapability {
             return context != null && context.attrs().get(ATTR) instanceof Invocation i ? i : null;
         }
         String arguments(String name, String raw);
-        String execute(Binding binding, long sourceVersion, String arguments, NavigationTrace trace);
+        String execute(Binding binding, long sourceVersion, String arguments, ToolCallTrace trace);
         java.util.Optional<Reply> terminal();
     }
 
@@ -31,6 +31,6 @@ public interface ToolCapability {
         default boolean alwaysDirect() { return false; }
         /** Trusted application policy, including when a declared binding is unavailable. */
         default Set<String> suppressedBuiltins() { return Set.of(); }
-        String execute(String arguments, NavigationTrace trace);
+        String execute(String arguments, ToolCallTrace trace);
     }
 }
