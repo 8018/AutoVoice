@@ -841,6 +841,7 @@ public final class VoiceGatewayHandler implements WebSocketHandler, AutoCloseabl
         if (!st.newsEnabled) return ctx;
         var endpoint = new NewsStreamEndpoint(permit, frame -> {
             if (st.closed) return;
+            if (ctx.attrs().get("newsRequestId") instanceof String requestId) frame.put("requestId", requestId);
             GatewayDownlink.putConversation(frame, ctx);
             downlink.send(st.session, "news_stream", frame);
         });
@@ -1000,7 +1001,7 @@ public final class VoiceGatewayHandler implements WebSocketHandler, AutoCloseabl
         st.turnOrder.putIfAbsent(request.utteranceId(), st.nextTurnOrder.incrementAndGet());
         context = com.autovoice.server.contracts.RequestLocation.replace(context, payload, now);
         if (!st.conversationScoped) st.ctx = context;
-        context = attachNews(st, context, permit);
+        if (st.newsEnabled) context = attachNews(st, context.withAttr("newsRequestId", request.requestId()), permit);
         SegmentWork work = new SegmentWork(new byte[0], context, request.utteranceId(),
                 request.segmentId(), null, permit, null, request);
         ConnectionTurnCoordinator.Offer offer = st.turns.offer(work);

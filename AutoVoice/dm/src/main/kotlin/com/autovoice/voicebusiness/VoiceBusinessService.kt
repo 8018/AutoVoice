@@ -220,7 +220,8 @@ class VoiceBusinessService(
         val snapshot = conversation.snapshot.value
         val turn = snapshot.turnId ?: return
         if (snapshot.awaitingNews && conversation.newsWaiting(turn, false)) {
-            news?.cancel(turn)
+            val received = news?.cancel(turn).orEmpty()
+            if (conversation.isCurrentTurn(turn)) onDocumentReply(turn, received.ifBlank { "已停止" }, true)
             conversation.onOutputSkipped(turn)
         }
     }
@@ -293,8 +294,9 @@ class VoiceBusinessService(
                 delay(timeout)
                 if (snapshot.awaitingNews && snapshot.turnId != null) {
                     if (conversation.newsWaiting(snapshot.turnId, false)) {
-                        news?.cancel(snapshot.turnId)
-                        onDocumentReply(snapshot.turnId, "新闻生成超时，请重试", true)
+                        val received = news?.cancel(snapshot.turnId).orEmpty()
+                        onDocumentReply(snapshot.turnId, if (received.isBlank()) "新闻生成超时，请重试"
+                            else "$received\n\n内容未完整生成", true)
                         conversation.onOutputSkipped(snapshot.turnId)
                     }
                     return@launch

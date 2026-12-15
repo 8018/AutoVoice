@@ -25,6 +25,14 @@ class NewsBriefingSessionTest {
         assertEquals("",events.single().second)
     }
 
+    @Test fun cancelRetainsReceivedText() {
+        begin()
+        session.frame("t","s",1,"delta","已收到",null)
+        assertEquals("已收到",session.cancel("t"))
+        session.frame("t","s",2,"complete","已收到","迟到")
+        assertEquals(1,events.size)
+    }
+
     @Test fun cancelRejectsLateText() {
         begin()
         session.cancel("t")

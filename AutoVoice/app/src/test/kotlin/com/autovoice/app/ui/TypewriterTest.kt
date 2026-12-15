@@ -22,6 +22,14 @@ class TypewriterTest {
         assertEquals("正文",safeTail("正文*"))
     }
 
+    @Test fun noPartialValueOrHiddenUrlInLength() {
+        assertFalse(longAnswer("[西湖](https://example.org/" + "a".repeat(100) + ")"))
+        assertEquals("气温", safeTail("气温24°"))
+        assertEquals("出门", safeTail("出门👨‍"))
+        assertEquals("", safeTail("## 半个标"))
+        assertEquals("## 标题完整\n正文", safeTail("## 标题完整\n正文"))
+    }
+
     @Test fun longTextOnly() {
         assertFalse(longAnswer("好".repeat(59)))
         assertTrue(longAnswer("好".repeat(60)))

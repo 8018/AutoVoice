@@ -2,7 +2,30 @@
 
 2026-12-15 · [设计稿](../superpowers/specs/2026-12-15-long-text-typewriter-design.md) · [一期任务](../superpowers/plans/2026-12-15-long-text-typewriter.md) · [二期任务](../superpowers/plans/2026-12-15-news-streaming.md)
 
-**当前结论**　G0 既有行为基线通过。A1～B5 及真机、端到端、发布验证均待功能实现后执行。下列阈值为拟定的首轮验收标准，不能当作已测性能。
+**当前结论**　两期开发已在独立分支 `codex/long-text-reveal` 落地。自动化回归通过，真机及发布验收待做。下列阈值是验收目标，不能当作实测性能。
+
+## 2026-12-15 开发验证
+
+| 范围 | 通过次数 | 证据和边界 |
+|---|---:|---|
+| Android | 505 | business 89、common 55、dm 42、Open 160、Iflytek 159。两变体有重复用例。四项模块边界检查和两种 Debug 打包通过，讯飞使用编译桩 |
+| 服务端 | 136 | app 6、llm 24、gateway 106。覆盖模拟模型、语音网关握手和授权、攻略和 MCP 回归。模块边界检查和 bootJar 通过 |
+| shared | 7 | npm.cmd test 和协议样例校验通过 |
+
+以上三个范围共 648 次，报告中失败、错误、跳过均为 0。Gradle 结果在各模块 build/test-results 下，未提交构建产物。G0 另列，不重复计入。复现时在对应目录分别执行以下命令。
+
+```powershell
+# AutoVoice
+.\gradlew.bat --offline -PuseIflytekStub=true -PenableLongTextReveal=true -PenableNewsStream=true :business:test :dm:test :common:test :app:testOpenDebugUnitTest :app:testIflytekDebugUnitTest verifyBusinessBoundary verifyEngineBoundary verifyTtsBoundary verifyCommunicationBoundary :app:assembleOpenDebug :app:assembleIflytekDebug --continue
+# AutoVoiceServer
+.\gradlew.bat --offline :gateway:test --tests "*NewsStreamEndpointTest" --tests "*VoiceGatewayHandlerTest" --tests "*GatewayCodecTest" :llm:test --tests "*DeepSeekLlmProviderTest" --tests "*DeepSeekLlmLoopTest" verifyServerModuleBoundaries :app:test --tests "*TravelGuideServiceTest" --tests "*McpEndToEndGatewayTest" :app:bootJar
+# shared
+npm.cmd test
+```
+
+**并行开发**　基线为 origin/dev f9f3caaa。已将导航结果处理与新闻收尾拆开，消除 DeepSeekLlmProvider.java 的冲突。中间版本与技能运行时的试合并树 65976f59 通过上述服务端定向测试和打包。最新快照另做 Git 试合并，未改动其他工作区。主工作区未提交的 DefaultBusinessHandler.kt、DeepSeekLlmProvider.java、protocol.md 与本功能逐文件试合并通过。主工作区与开发基线另有 OnDeviceRaceArbiter.kt、DialogueControlNlu.java、NluService.java 文本冲突风险，三者均不含本功能改动。其他任务提交后需重新试合并和联测。
+
+**未验证范围**　ADB 无设备，尚未验证 D1、V1～V10 和真实模型及播报联调。当前会在章节正文变化时重新解析该章节，动画帧复用解析结果。稳定块增量解析、长文帧耗时、自动跟随和车速限制策略尚未完成验收。已接入系统动画和触摸探索判断。测试包显式启用两个客户端开关，默认构建关闭。服务端默认关闭，启用新闻增量需配置 NEWS_STREAM_ENABLED=true 并重启，旧端仍可对完整长答做本地动效。
 
 ## G0
 
@@ -42,16 +65,16 @@ Pop-Location
 | 节点 | 如何验证 | 必须通过的结果 | 证据 | 状态 |
 |---|---|---|---|---|
 | G0 原有链路 | 上述命令 | 180 次执行通过，协议样例有效 | 上表 | 通过 |
-| A1 事件与轮次 | 两轮同文案，旧轮消息晚到，导航本地覆盖 | 展示键跨轮变化，旧轮更新 0，导航直显，TTS 输入和次数不变 | 单测报告 | 待实施 |
-| A2 字速 | 虚拟时钟，余量 40/41/100/101，停流后突发 | 速率依次 30/50/50/90，普通单帧新增 ≤4，等待不积攒时间，原子单元完整 | 逐帧断言 | 待实施 |
-| A3 排版 | 对样例每个位置切分并重放，含 24,000 单元极限 | 终态与原静态渲染逐项一致，稳定块只解析一次，无裸链接和标记闪烁 | 单测、D1 和截图 | 待实施 |
-| A4 攻略 | V1、V3、V4 | 末包不跳全文，按天跳转有效，无滚动抢占或旧轮重现 | 录屏及帧时间 | 待实施 |
-| A5 普通长答 | V2、V5、V6 | 两个入口一致，受限显示无动效，短答不延迟，关窗和播报正常 | 录屏、播放事件 | 待实施 |
-| B1 协议 | 新旧握手及消息正反样例 | 合法样例全通过，非法样例全部被拒绝，协议索引一致 | npm 测试输出 | 待实施 |
-| B2 搜索与生成 | MockWebServer 记录调用顺序与次数 | 搜索 1 次，未获准前最终生成 0 次，获准后最终生成 1 次，无工具执行 | 模型请求计数 | 待实施 |
-| B3 网关 | V7、V8，覆盖语音和文字 | 未授权显示 0 字，首帧早于最终生成结束，正常只发一个终态，任务全部释放 | 网关帧序列 | 待实施 |
-| B4 接收 | V8、V9 | 不串轮、不重复拼接，缺帧或终稿不一致时 TTS 次数 0 | 会话测试报告 | 待实施 |
-| B5 播放 | V9、V10 | 仅完整正文播一次，生成计时独立，播放结束才开始延时聆听 | DM 与播放时间线 | 待实施 |
+| A1 事件与轮次 | 两轮同文案，旧轮消息晚到，导航本地覆盖 | 展示键跨轮变化，旧轮更新 0，导航直显，TTS 输入和次数不变 | 单测报告 | 已接入，待跨轮联调 |
+| A2 字速 | 虚拟时钟，余量 40/41/100/101，停流后突发 | 速率依次 30/50/50/90，普通单帧新增 ≤4，等待不积攒时间，原子单元完整 | 逐帧断言 | 时钟单测通过，待设备验证 |
+| A3 排版 | 对样例每个位置切分并重放，含 24,000 单元极限 | 终态与原静态渲染逐项一致，稳定块只解析一次，无裸链接和标记闪烁 | 单测、D1 和截图 | 部分切分单测通过，待 D1 |
+| A4 攻略 | V1、V3、V4 | 末包不跳全文，按天跳转有效，无滚动抢占或旧轮重现 | 录屏及帧时间 | 已接入，待录屏 |
+| A5 普通长答 | V2、V5、V6 | 两个入口一致，受限显示无动效，短答不延迟，关窗和播报正常 | 录屏、播放事件 | 已接入，待双入口实测 |
+| B1 协议 | 新旧握手及消息正反样例 | 合法样例全通过，非法样例全部被拒绝，协议索引一致 | npm 测试输出 | 样例通过，待新旧端联调 |
+| B2 搜索与生成 | MockWebServer 记录调用顺序与次数 | 搜索 1 次，未获准前最终生成 0 次，获准后最终生成 1 次，无工具执行 | 模型请求计数 | 模拟测试通过 |
+| B3 网关 | V7、V8，覆盖语音和文字 | 未授权显示 0 字，首帧早于最终生成结束，正常只发一个终态，任务全部释放 | 网关帧序列 | 语音模拟通过，待文字联调 |
+| B4 接收 | V8、V9 | 不串轮、不重复拼接，缺帧或终稿不一致时 TTS 次数 0 | 会话测试报告 | 会话单测通过，待断网实测 |
+| B5 播放 | V9、V10 | 仅完整正文播一次，生成计时独立，播放结束才开始延时聆听 | DM 与播放时间线 | 播放预算单测通过，待实机 |
 
 ## D1
 

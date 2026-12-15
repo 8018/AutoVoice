@@ -338,7 +338,7 @@ class VoiceBusinessServiceTest {
         lateinit var emit: (String,String?) -> Unit
         val stream = object : com.autovoice.business.NewsOutput {
             override fun begin(turn: String, publish: (String,String?) -> Unit) { emit = publish }
-            override fun cancel(turn: String) {}
+            override fun cancel(turn: String): String? = null
         }
         val service = service(output, scope = backgroundScope, news = stream)
         service.onWake(WakeEvent("wake", 1, "fixture"))

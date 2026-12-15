@@ -18,6 +18,10 @@ class BusinessGatewayBindings(
     }
     private val newsRegistration = lease.bridge.register(setOf("news_stream")) { message ->
         fun field(key: String) = message.payload.get(key)?.takeIf { it.isJsonPrimitive }?.asString
+        // The current Android channel does not negotiate conversation-scoped transport.
+        if (field("conversationId") != null) return@register
+        if (field("segmentId")?.startsWith("text-") == true &&
+            field("requestId") != field("utteranceId")) return@register
         news.frame(field("utteranceId") ?: return@register, field("segmentId") ?: return@register,
             field("seq")?.toIntOrNull() ?: -1, field("operation").orEmpty(),
             field("text").orEmpty(), field("speakText"))

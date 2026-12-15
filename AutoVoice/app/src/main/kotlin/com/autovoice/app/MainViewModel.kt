@@ -134,6 +134,7 @@ data class UiState(
     val admittedTurn: String? = null,
     val documentTurn: String? = null,
     val documentComplete: Boolean = true,
+    val revealClaim: java.util.concurrent.atomic.AtomicBoolean? = null,
     /**
      * 最近一次竞速胜出方（Task 61：UI 标志「端侧胜出 / 云端胜出」；端侧仲裁决策
      * arbiter=on-device 时按 route 更新，null = 尚无结果）。
@@ -231,7 +232,7 @@ class MainViewModel internal constructor(
             session?.snapshot?.value?.takeIf { it.turnId == turnId }?.interactionId
         },
         onNavigation = { snapshot -> _uiState.update { it.copy(navigation = snapshot) } },
-        onReplyText = { text -> _uiState.update { it.copy(documentTurn = null, lastReplyText = text) } },
+        onReplyText = { text -> _uiState.update { it.copy(documentTurn = null, documentComplete = true, lastReplyText = text) } },
         launchNavigation = { uri ->
             runCatching {
                 getApplication<Application>().startActivity(
@@ -298,7 +299,7 @@ class MainViewModel internal constructor(
     }
 
     private fun showDraftFeedback(message: String?) {
-        message?.let { _uiState.update { state -> state.copy(documentTurn = null, lastReplyText = it) } }
+        message?.let { _uiState.update { state -> state.copy(documentTurn = null, documentComplete = true, lastReplyText = it) } }
     }
 
     private fun handleDraftCommand(turnId: String, text: String): String? {
@@ -532,7 +533,7 @@ class MainViewModel internal constructor(
         if (dialogueManager.isChatMode) setChatMode(false)
         dialogueManager.onBackground()
         session?.exitCurrentDialogue()
-        _uiState.update { it.copy(lastRecognizedText = null, documentTurn = null, lastReplyText = null, cloudPending = false,
+        _uiState.update { it.copy(lastRecognizedText = null, documentTurn = null, documentComplete = true, lastReplyText = null, cloudPending = false,
             followUp = FollowUpPhase.NONE) }
     }
 
@@ -555,7 +556,9 @@ class MainViewModel internal constructor(
             return false
         }
         localNavigation(UUID.randomUUID().toString(), text)?.let { response ->
-            _uiState.update { it.copy(lastRecognizedText = text, documentTurn = null, lastReplyText = response, textInputError = null) }
+            current.dismissNews()
+            dismissVisibleGuide()
+            _uiState.update { it.copy(admittedTurn = null, lastRecognizedText = text, documentTurn = null, documentComplete = true, lastReplyText = response, textInputError = null) }
             return true
         }
         val outcome = current.submitText(text)
@@ -666,14 +669,16 @@ class MainViewModel internal constructor(
                         vehicle = vehicleState, vehicleContext = vehicleContext, dialogueManager = dialogueManager,
                         onVehicleApplied = { updateUi { it.copy(vehicle = VehicleUiState.from(vehicleState)) } },
                         // A live transcript for the new command can arrive before admission.
-                        onCommandAdmitted = { turn -> updateUi { it.copy(admittedTurn = turn, documentTurn = null, lastReplyText = null, lastWinner = null) } },
+                        onCommandAdmitted = { turn -> updateUi { it.copy(admittedTurn = turn, documentTurn = null, documentComplete = true, lastReplyText = null, lastWinner = null) } },
                         localNavigation = { id, text -> if (current()) localNavigation(id, text) else null },
                         onLocalRecognized = { text -> updateUi { it.copy(lastRecognizedText = text) } },
                         onDocumentReply = { turn, text, done -> updateUi {
-                            if (turn != it.admittedTurn) it else it.copy(documentTurn = turn,
+                            if (turn != it.admittedTurn || (it.documentTurn == turn && it.documentComplete && !done)) it
+                            else it.copy(documentTurn = turn,
+                                revealClaim = if (it.documentTurn == turn) it.revealClaim else java.util.concurrent.atomic.AtomicBoolean(),
                                 lastReplyText = text, documentComplete = done)
                         } },
-                        onReplyText = { text -> updateUi { it.copy(documentTurn = null, lastReplyText = text) } },
+                        onReplyText = { text -> updateUi { it.copy(documentTurn = null, documentComplete = true, lastReplyText = text) } },
                         onCloudPending = { pending -> updateUi { it.copy(cloudPending = pending) } },
                         onConversationMode = { if (current()) setChatMode(it) },
                         onDialogueState = { if (current()) handleDialogueState(it) },
@@ -707,7 +712,7 @@ class MainViewModel internal constructor(
                         val wake = event.value as? RecognitionEvent.Wake
                         if (wake != null) viewModelScope.launch {
                             if (current() && foreground) {
-                                _uiState.update { it.copy(lastRecognizedText = null, documentTurn = null, lastReplyText = null) }
+                                _uiState.update { it.copy(lastRecognizedText = null, documentTurn = null, documentComplete = true, lastReplyText = null) }
                                 if (wake.event.keyword.isNotBlank()) onKeyword?.invoke()
                             }
                         }

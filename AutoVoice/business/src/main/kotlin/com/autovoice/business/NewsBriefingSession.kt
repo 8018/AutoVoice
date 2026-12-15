@@ -20,10 +20,11 @@ class NewsBriefingSession(
         try { start(segment,turn) } catch (_: Exception) { lost() }
     }
 
-    @Synchronized override fun cancel(turn: String) {
-        val task = active?.takeIf { it.id == turn } ?: return
+    @Synchronized override fun cancel(turn: String): String? {
+        val task = active?.takeIf { it.id == turn } ?: return null
         active = null
         runCatching { stop(task.segment) }
+        return task.body.toString()
     }
 
     @Synchronized fun lost() {

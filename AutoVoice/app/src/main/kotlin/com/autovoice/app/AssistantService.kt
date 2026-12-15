@@ -140,7 +140,7 @@ private class AssistantWindow(private val host: Context) : VoiceInteractionSessi
                                 WindowPhase.INPUT -> "正在聆听…"
                                 else -> state.lastReplyText ?: phase.label
                             }, state.documentTurn.takeIf { error == null && phase !in listOf(WindowPhase.CHOOSE,
-                                WindowPhase.LISTEN, WindowPhase.INPUT) }, state.documentComplete, Color.White)
+                                WindowPhase.LISTEN, WindowPhase.INPUT) }, state.documentComplete, state.revealClaim, Color.White)
                             val drawn = androidx.compose.runtime.remember(state.navigation.originTurnId, state.navigation.candidateVersion) {
                                 java.util.concurrent.atomic.AtomicBoolean()
                             }

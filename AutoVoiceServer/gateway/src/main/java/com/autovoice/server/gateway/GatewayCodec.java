@@ -66,7 +66,7 @@ public final class GatewayCodec {
             Map.entry("reply_partial", Set.of("conversationId", "requestId", "segmentId", "text", "isFinal", "chat", "chatId")),
             Map.entry("document_stream", Set.of("conversationId", "requestId", "segmentId", "utteranceId", "format", "operation", "text")),
             Map.entry("news_start", Set.of("segmentId", "utteranceId")),
-            Map.entry("news_stream", Set.of("conversationId","segmentId","utteranceId","operation","seq","text","speakText")),
+            Map.entry("news_stream", Set.of("conversationId","requestId","segmentId","utteranceId","operation","seq","text","speakText")),
             Map.entry("travel_start", Set.of("segmentId", "utteranceId")),
             Map.entry("pending", Set.of("segmentId", "text")),
             Map.entry("reply", Set.of("conversationId", "kind", "text", "speakText", "mime", "dataBase64", "intent", "segmentId", "requestId", "asrText", "actionId", "actionExpiresAtMs", "dialogue", "inReplyToEventId")),

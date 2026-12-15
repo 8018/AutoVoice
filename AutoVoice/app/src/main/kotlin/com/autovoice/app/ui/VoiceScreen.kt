@@ -245,7 +245,7 @@ private fun ConversationCard(state: UiState) {
             Text("最近一次对话", style = MaterialTheme.typography.labelMedium, color = MaterialTheme.colorScheme.onSurfaceVariant)
             ReplyBody(state.lastReplyText?.takeIf { it.isNotBlank() }
                 ?: if (state.sessionState == VoiceUiPhase.IDLE) "唤醒后，我会在这里回复你。"
-                else state.sessionState.displayName(), state.documentTurn, state.documentComplete)
+                else state.sessionState.displayName(), state.documentTurn, state.documentComplete, state.revealClaim)
             state.lastRecognizedText?.takeIf { it.isNotBlank() }?.let { recognized ->
                 Text(
                     "你说：$recognized",
