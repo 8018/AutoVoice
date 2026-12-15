@@ -36,6 +36,16 @@ enum class TaskEndReason { COMPLETED, FAILED, CANCELLED, EXPIRED, REPLACED, ABOR
 
 data class TaskEnd(val identity: TaskIdentity, val reason: TaskEndReason)
 
+internal data class TaskStamp(val identity: TaskIdentity?, val generation: Long)
+internal enum class CommitResult { ACCEPTED, STALE, REJECTED }
+internal data class TaskUpdate<T : Any>(
+    val context: T,
+    val expectation: InputExpectation?,
+    val replace: Boolean = false,
+    val end: TaskEndReason? = null,
+    val afterCommit: (DialogueTask<T>) -> Unit = {},
+)
+
 /**
  * Owns one active multi-turn task. All mutations compare task identity/revision, so stale timers,
  * UI actions and semantic results cannot change a replacement task.
@@ -56,6 +66,52 @@ class TaskDialogueCoordinator<T : Any>(
     @Volatile
     var active: DialogueTask<T>? = null
         private set
+
+    internal fun stamp(): TaskStamp = synchronized(lock) { TaskStamp(active?.identity, revision) }
+
+    /** Compare even an empty task slot by generation, then enqueue effects in commit order. */
+    internal fun commit(
+        expected: TaskStamp,
+        domain: String,
+        turnId: String,
+        decide: (DialogueTask<T>?) -> TaskUpdate<T>?,
+    ): CommitResult = mutate {
+        require(domain.isNotBlank() && turnId.isNotBlank())
+        val previous = active
+        if (previous?.identity != expected.identity || revision != expected.generation) {
+            return@mutate CommitResult.STALE
+        }
+        val update = decide(previous) ?: return@mutate CommitResult.REJECTED
+        if (update.end != null) {
+            ++revision
+            active = null
+            previous?.let { effects.add { onChanged(null, TaskEnd(it.identity, update.end)) } }
+            return@mutate CommitResult.ACCEPTED
+        }
+        val keep = previous?.takeUnless { update.replace }
+        if (keep != null && keep.domain != domain) return@mutate CommitResult.REJECTED
+        val nextRevision = revision + 1
+        val identity = keep?.identity?.copy(revision = nextRevision) ?: TaskIdentity(turnId, newTaskId(), nextRevision)
+        val status = if (update.expectation == null) TaskStatus.EXECUTING else TaskStatus.WAITING_INPUT
+        val next = DialogueTask(identity, domain, status, update.expectation, keep?.originTurnId ?: turnId, update.context)
+        revision = nextRevision
+        active = next
+        if (previous != null && keep == null) {
+            effects.add { onChanged(null, TaskEnd(previous.identity, TaskEndReason.REPLACED)) }
+        }
+        effects.add { onChanged(next, null) }
+        effects.add { update.afterCommit(next) }
+        CommitResult.ACCEPTED
+    }
+
+    fun advance(expected: TaskIdentity, update: (T) -> T): DialogueTask<T>? = mutate {
+        val current = active?.takeIf { it.identity == expected } ?: return@mutate null
+        val next = current.copy(identity = expected.copy(revision = revision + 1), context = update(current.context))
+        revision = next.identity.revision
+        active = next
+        effects.add { onChanged(next, null) }
+        next
+    }
 
     fun offer(
         interactionId: String,

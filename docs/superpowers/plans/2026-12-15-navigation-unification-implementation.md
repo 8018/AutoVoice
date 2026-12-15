@@ -91,10 +91,10 @@
 
 **接口**　`capture(turnId: String, sessionEpoch: Long): InputSnapshot` 在输入开始时冻结版本、期待对象和空任务代次。`submit(input: InputSnapshot, event: TripEvent): Admission` 在获胜轮执行。`advance(expected: TaskIdentity, update: (T) -> T): DialogueTask<T>?` 只在预期版本匹配时保留任务 ID 并推进版本。
 
-- [ ] 用可控队列模拟语音“第二个”到达前列表变为路线、同一轮云端和本地都返回、两次确认同一版本、取消后迟到首轮、跨连接重放。
-- [ ] 运行 `A> :business:test --tests "*TaskDialogueCoordinatorTest" --tests "*NavigationTaskUseCaseTest"`，旧 offer 会重建任务或无法拒绝旧快照。
-- [ ] 在协调器同一个 FIFO 边界完成比较、纯转移和操作登记，锁外分发效果。只在首轮条件创建或明确替换时用 offer。异步回执比对操作和行程摘要，不重用当前界面快照。失配不清新状态。
-- [ ] 重跑测试，断言同版本双提交恰有一次成功，迟到事件不改版本且不产生效果。保留非导航 DM 测试。提交 `feat(navigation): serialize adopted turns and effects`。
+- [x] 用可控队列模拟语音“第二个”到达前列表变为路线、同一轮云端和本地都返回、两次确认同一版本、取消后迟到首轮、跨连接重放。
+- [x] 运行 `A> :business:test --tests "*TaskDialogueCoordinatorTest" --tests "*NavigationTaskUseCaseTest"`，旧 offer 会重建任务或无法拒绝旧快照。
+- [x] 在协调器同一个 FIFO 边界完成比较、纯转移和操作登记，锁外分发效果。只在首轮条件创建或明确替换时用 offer。异步回执比对操作和行程摘要，不重用当前界面快照。失配不清新状态。
+- [x] 重跑测试，断言同版本双提交恰有一次成功，迟到事件不改版本且不产生效果。保留非导航 DM 测试。提交 `feat(navigation): serialize adopted turns and effects`。
 
 ### T05 · 拆分服务端解析和来源适配
 
