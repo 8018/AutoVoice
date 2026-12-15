@@ -80,10 +80,10 @@
 
 **接口**　`decide(state: TripState, event: TripEvent): Transition` 返回不可变 `next` 和 `effects`。事件传入时间与身份。状态保留 purpose、orderedStops、preferences、requirements、expectation、evidence、plan、pendingOperation。所有效果均为值对象。
 
-- [ ] 先注册空 JVM 测试模块。用同一候选构造 SEARCH、PREVIEW、NAVIGATE 三组序列，断言前两者无 Start，第三组明确选择前无 Start。再覆盖 0/1/5/6 站、缺中间站、修改顺序、唯一常用地址和替换在途。
-- [ ] 运行 `A> :navigation-domain:test --tests "*TripDecisionTest"`，应缺少决策入口或授权断言失败。
-- [ ] 实现选择、补站、整程确认、重新规划和取消转移。编辑只重查受影响的站，立即清除旧计划和授权。给纯模块增加零项目依赖检查及覆盖率收集。把行程判定测试加入 `androidUnitTestCoverage` 的报告范围。
-- [ ] 重跑该测试，增加“按名字后缀自动启动”的反例。SDK、Intent、Gson、网络依赖均不得进入领域模块。提交 `feat(navigation): decide ordered trips in pure Kotlin`。
+- [x] 先注册空 JVM 测试模块。用同一候选构造 SEARCH、PREVIEW、NAVIGATE 三组序列，断言前两者无 Start，第三组明确选择前无 Start。再覆盖 0/1/5/6 站、缺中间站、修改顺序、唯一常用地址和替换在途。
+- [x] 运行 `A> :navigation-domain:test --tests "*TripDecisionTest"`，应缺少决策入口或授权断言失败。
+- [x] 实现选择、补站、整程确认、重新规划和取消转移。编辑只重查受影响的站，立即清除旧计划和授权。给纯模块增加零项目依赖检查及覆盖率收集。把行程判定测试加入 `androidUnitTestCoverage` 的报告范围。
+- [x] 重跑该测试，增加“按名字后缀自动启动”的反例。SDK、Intent、Gson、网络依赖均不得进入领域模块。提交 `feat(navigation): decide ordered trips in pure Kotlin`。
 
 ### T04 · 每轮采用和状态提交只做一次
 
