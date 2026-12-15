@@ -86,6 +86,7 @@ internal class AppVoiceSession(
     fun setWeakNetwork(enabled: Boolean) = app.setWeakNetwork(enabled)
 
     fun submitText(text: String) = dm.submitText(text)
+    fun dismissNews() = dm.dismissNews()
     fun stopPlayback() = dm.stopPlayback()
     fun exitCurrentDialogue() = dm.exitCurrentDialogue()
     fun resetDialogue() = dm.resetDialogue()

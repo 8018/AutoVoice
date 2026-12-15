@@ -43,6 +43,8 @@
 | `asr_turn_started` | 服务端 → 客户端 | ASR/AEC 确认输入为有效新话语；状态机据此建立新轮 |
 | `reply_partial` | 服务端 → 客户端 | 模型回答文本累计快照，音频播放期间增量上屏 |
 | `document_stream` | 服务端 → 客户端 | 已采用的行程攻略任务的 Markdown 增量 |
+| `news_start` | 客户端 → 服务端 | 协商 news_stream_v1 和 markdown_reply 后，仅已采用 news/read_briefing 的当前轮发送 segmentId、utteranceId |
+| `news_stream` | 服务端 → 客户端 | 同一双 ID，seq 从 0 连续递增，start 后追加 delta.text，complete.text 全文对账并播一次 speakText，error 终止且不播残文。最多 4096 UTF-16 单元。不支持时沿用完整回复 |
 | `travel_start` | 客户端 → 服务端 | 端侧仲裁及业务 DM 采用 `travel/plan_guide` 后启动检索生成 |
 | `pending` | 服务端 → 客户端 | LLM 处理中占位：最终 `reply` 前的中间通知（可选，0..1 次） |
 | `reply` | 服务端 → 客户端 | 最终回复（文本 / 动作意图；**TTS 解耦后不再携带音频**） |

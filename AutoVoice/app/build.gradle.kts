@@ -65,6 +65,10 @@ android {
         }
         minSdk = 26
         targetSdk = 34
+        buildConfigField("boolean", "NEWS_STREAM",
+            (providers.gradleProperty("enableNewsStream").orNull?.toBoolean() ?: false).toString())
+        buildConfigField("boolean", "LONG_TEXT_REVEAL",
+            (providers.gradleProperty("enableLongTextReveal").orNull?.toBoolean() ?: false).toString())
         versionCode = 1
         versionName = "0.1.0"
         ndk { abiFilters += "arm64-v8a" }

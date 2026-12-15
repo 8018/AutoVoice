@@ -455,7 +455,15 @@ public final class DeepSeekLlmProvider implements LlmProvider, AutoCloseable {
                     }
 
                     @Override
-                    public java.util.Optional<Reply> terminalAfterTools(
+                    public java.util.Optional<Reply> terminalAfterTools(JsonNode message, List<AgentToolResult> results) {
+                        var direct = directToolReply(message, results);
+                        if (direct.isPresent() || currentRound.get() != 1 || ctx == null
+                                || !(ctx.attrs().get(com.autovoice.server.contracts.NewsSlot.KEY)
+                                instanceof com.autovoice.server.contracts.NewsSlot slot)) return direct;
+                        return prepareNews(slot, results, message, messages);
+                    }
+
+                    private java.util.Optional<Reply> directToolReply(
                             JsonNode message, List<AgentToolResult> results) {
                         return NavigationCandidateReplies.from(results, requestToolSnapshot);
                     }
@@ -487,6 +495,45 @@ public final class DeepSeekLlmProvider implements LlmProvider, AutoCloseable {
             throw new IOException("deepseek llm request cancelled", e);
         } catch (Exception e) {
             throw new IOException("deepseek agent loop failed", e);
+        }
+    }
+
+    private java.util.Optional<Reply> prepareNews(com.autovoice.server.contracts.NewsSlot slot,
+            List<AgentToolResult> results, JsonNode message, List<ObjectNode> history) {
+        if (results.size() != 1) return java.util.Optional.empty();
+        var result = results.get(0);
+        if (result.error() || !"web_search".equals(result.call().name())) return java.util.Optional.empty();
+        try {
+            var data = MAPPER.readTree(result.content());
+            var mode = data.path("mode").asText();
+            if (!List.of("news","city","local","international").contains(mode)
+                    || !mode.equals(MAPPER.readTree(result.call().argumentsJson()).path("mode").asText())
+                    || (List.of("city","local").contains(mode) && data.path("city").asText().isBlank())
+                    || !data.path("results").isArray() || data.path("results").isEmpty()) return java.util.Optional.empty();
+            for (var item : data.path("results")) {
+                for (String field : List.of("title","source","date","url"))
+                    if (item.path(field).asText().isBlank()) return java.util.Optional.empty();
+                java.time.OffsetDateTime.parse(item.path("date").asText());
+                var uri = java.net.URI.create(item.path("url").asText());
+                if (uri.getHost() == null || !List.of("https","http").contains(uri.getScheme()))
+                    return java.util.Optional.empty();
+            }
+            var body = MAPPER.createObjectNode().put("model", MODEL).put("stream", true);
+            body.putObject("thinking").put("type","disabled");
+            var messages = body.putArray("messages");
+            history.forEach(messages::add);
+            messages.add(assistantToolCallsMessage(message));
+            messages.add(toolResultMessage(result.call().id(), result.content()));
+            Call call = client.newCall(new Request.Builder().url(endpoint)
+                    .post(RequestBody.create(MAPPER.writeValueAsString(body), JSON_MEDIA_TYPE))
+                    .header(HEADER_AUTHORIZATION, BEARER_PREFIX + apiKey).build());
+            call.timeout().timeout(18, java.util.concurrent.TimeUnit.SECONDS);
+            if (!slot.prepare(out -> NewsStreamGenerator.generate(call, out), call::cancel))
+                return java.util.Optional.empty();
+            return java.util.Optional.of(Reply.ofAction(Intent.of("1.0","news","read_briefing",
+                    Map.of(),1.0,"llm.news","{}"), "正在整理新闻"));
+        } catch (IOException | RuntimeException invalid) {
+            return java.util.Optional.empty();
         }
     }
 

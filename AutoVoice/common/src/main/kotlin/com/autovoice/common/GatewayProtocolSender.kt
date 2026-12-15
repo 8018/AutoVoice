@@ -133,6 +133,11 @@ class GatewayProtocolSender(
         channel.send("turn_commit", mapOf("segmentId" to segmentId, "utteranceId" to utteranceId))
     }
 
+    fun newsStart(segmentId: String, utteranceId: String) {
+        check(channel.supportsCapability("news_stream_v1") && channel.supportsCapability("markdown_reply"))
+        channel.send("news_start", mapOf("segmentId" to segmentId, "utteranceId" to utteranceId))
+    }
+
     fun travelStart(segmentId: String, utteranceId: String) {
         require(segmentId.isNotBlank() && utteranceId.isNotBlank())
         channel.send("travel_start", mapOf("segmentId" to segmentId, "utteranceId" to utteranceId))

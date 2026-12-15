@@ -13,6 +13,19 @@ class BusinessGatewayBindings(
     private val onLost: () -> Unit = {},
 ) : AutoCloseable {
     private val lease = owner.acquire()
+    val news = NewsBriefingSession(lease.bridge::segmentForTurn, lease.protocol::newsStart) {
+        lease.protocol.cancelTurn(it, "news_cancelled")
+    }
+    private val newsRegistration = lease.bridge.register(setOf("news_stream")) { message ->
+        fun field(key: String) = message.payload.get(key)?.takeIf { it.isJsonPrimitive }?.asString
+        // The current Android channel does not negotiate conversation-scoped transport.
+        if (field("conversationId") != null) return@register
+        if (field("segmentId")?.startsWith("text-") == true &&
+            field("requestId") != field("utteranceId")) return@register
+        news.frame(field("utteranceId") ?: return@register, field("segmentId") ?: return@register,
+            field("seq")?.toIntOrNull() ?: -1, field("operation").orEmpty(),
+            field("text").orEmpty(), field("speakText"))
+    }
     val travelGuide = TravelGuideSession(
         startStream = lease.protocol::travelStart,
         cancelStream = { lease.protocol.cancelTurn(it, "new_admitted_turn") },
@@ -34,6 +47,7 @@ class BusinessGatewayBindings(
     init {
         lease.observe(object : GatewayConnectionOwner.Listener {
             override fun onLost() {
+                news.lost()
                 travelGuide.transportLost()
                 this@BusinessGatewayBindings.onLost()
             }
@@ -48,6 +62,8 @@ class BusinessGatewayBindings(
 
     override fun close() {
         lease.close()
+        newsRegistration.unregister()
+        news.lost()
         documentRegistration.unregister()
         navigation.close()
         travelGuide.close()

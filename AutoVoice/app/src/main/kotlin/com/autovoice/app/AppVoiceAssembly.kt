@@ -40,6 +40,7 @@ internal object AppVoiceAssembly {
         localNavigation: (String, String) -> String? = { _, _ -> null },
         onLocalRecognized: (String?) -> Unit = {},
         onReplyText: (String) -> Unit = {},
+        onDocumentReply: (String, String, Boolean) -> Unit = { _, text, _ -> onReplyText(text) },
         dialogueManager: AppDialogueManager? = null,
         onCloudPending: (Boolean) -> Unit = {},
         onConversationMode: (Boolean) -> Unit = {},
@@ -47,7 +48,7 @@ internal object AppVoiceAssembly {
         onDialogueExit: () -> Unit = {},
         onTextInputError: (String) -> Unit = {},
         onGuideChanged: (TravelGuideSnapshot) -> Unit = {},
-        onCommandAdmitted: () -> Unit = {},
+        onCommandAdmitted: (String) -> Unit = {},
         bindGuideDismiss: ((String) -> Unit) -> Unit = {},
         vehicleContext: VehicleContextProvider = PhoneVehicleContextProvider(context),
         onCaptureState: (CaptureState) -> Unit = {},
@@ -64,7 +65,7 @@ internal object AppVoiceAssembly {
         }
         cleanup.addLast { scope.cancel() }
         try {
-            val owner = GatewayConnectionOwner(cfg.cloud, scope,
+            val owner = GatewayConnectionOwner(cfg.cloud, scope, newsEnabled = BuildConfig.NEWS_STREAM,
                 locationProvider = { vehicleContext.snapshot().position?.let { it.latitude to it.longitude } },
                 navigationContextProvider = { dialogueManager?.navigationContext()?.toGatewayContext() },
             )
@@ -118,9 +119,10 @@ internal object AppVoiceAssembly {
                 },
                 onTravelGuideStarted = bindings::startTravelGuide)
             val dm = VoiceBusinessService(
+                news = bindings.news,
                 tts = output, business = business, scope = scope, engine = voice.dialogue,
                 onTurnAdmitted = { turn ->
-                    onCommandAdmitted()
+                    onCommandAdmitted(turn)
                     bindings.travelGuide.confirmTurn(turn)
                 },
                 onCurrentTextFailure = { onTextInputError("云端处理失败，请重试") },
@@ -143,6 +145,7 @@ internal object AppVoiceAssembly {
                 onRecognizedText = onLocalRecognized,
                 localNavigation = localNavigation,
                 onReplyText = onReplyText,
+                onDocumentReply = onDocumentReply,
                 onCloudPending = onCloudPending,
                 onDialogueState = onDialogueState,
                 finishOpenRounds = telemetry::finishOpenRounds,

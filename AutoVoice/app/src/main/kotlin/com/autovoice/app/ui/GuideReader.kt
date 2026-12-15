@@ -4,7 +4,7 @@ import android.text.method.LinkMovementMethod
 import android.text.SpannableStringBuilder
 import android.text.Spanned
 import android.text.style.LineHeightSpan
-import android.widget.TextView
+import com.autovoice.app.BuildConfig
 import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.lazy.LazyColumn
@@ -39,12 +39,22 @@ internal fun GuideReader(guide: TravelGuideSnapshot, onDismiss: () -> Unit) = ke
     var sampled by remember { mutableStateOf(guide.markdown) }
     LaunchedEffect(guide.generating) {
         while (latest.generating) {
-            delay(160)
+            delay(if (BuildConfig.LONG_TEXT_REVEAL) 48 else 160)
             sampled = latest.markdown
         }
     }
-    val text = if (guide.generating) sampled else guide.markdown
+    var skip by remember { mutableStateOf(false) }
+    val animate = !skip && BuildConfig.LONG_TEXT_REVEAL && LocalContext.current.motionAllowed() && guide.error == null
+    val source = if (guide.generating && !skip) sampled else guide.markdown
+    val text = remember(source, guide.generating) {
+        if (guide.generating && BuildConfig.LONG_TEXT_REVEAL) safeTail(source) else source
+    }
+    var frontier by remember { mutableIntStateOf(0) }
     val document = remember(text) { parseGuide(text) }
+    LaunchedEffect(document, animate, frontier) {
+        if (animate && frontier < document.chapters.lastIndex &&
+            document.chapters[frontier].markdown.isBlank()) frontier++
+    }
     val context = LocalContext.current
     val renderer = remember(context) { Markwon.create(context) }
     val list = rememberLazyListState()
@@ -69,6 +79,13 @@ internal fun GuideReader(guide: TravelGuideSnapshot, onDismiss: () -> Unit) = ke
                     verticalAlignment = Alignment.CenterVertically) {
                     Text(if (guide.generating) "正在编排行程…" else "行程攻略", Modifier.weight(1f),
                         color = Color(0xFF9BE7D6), fontWeight = FontWeight.SemiBold, fontSize = 15.sp)
+                    if (list.canScrollForward) TextButton(onClick = {
+                        skip = true
+                        scope.launch { list.animateScrollToItem(document.chapters.lastIndex.coerceAtLeast(0)) }
+                    }) { Text("回到最新", color = Color.White) }
+                    if (animate && text.isNotBlank()) TextButton(onClick = { skip = true }) {
+                        Text("立即显示", color = Color.White)
+                    }
                     TextButton(onClick = onDismiss) { Text("关闭", color = Color.White) }
                 }
                 if (guide.generating) LinearProgressIndicator(Modifier.fillMaxWidth(), color = pine)
@@ -86,6 +103,7 @@ internal fun GuideReader(guide: TravelGuideSnapshot, onDismiss: () -> Unit) = ke
                         itemsIndexed(document.chapters) { index, chapter ->
                             val active = index == current
                             FilterChip(selected = active, onClick = {
+                                skip = true
                                 scope.launch { list.animateScrollToItem(index) }
                             }, label = { Text(chapter.day.ifEmpty { "概览" }) },
                                 shape = RoundedCornerShape(18.dp),
@@ -100,7 +118,7 @@ internal fun GuideReader(guide: TravelGuideSnapshot, onDismiss: () -> Unit) = ke
                 LazyColumn(Modifier.fillMaxSize(), state = list,
                     contentPadding = PaddingValues(start = 12.dp, end = 12.dp, top = if (hasDays) 6.dp else 12.dp, bottom = 26.dp),
                     verticalArrangement = Arrangement.spacedBy(14.dp)) {
-                    itemsIndexed(document.chapters) { index, chapter ->
+                    itemsIndexed(if (animate) document.chapters.take(frontier + 1) else document.chapters) { index, chapter ->
                         Column {
                             if (index == 0 && document.title.isNotBlank()) GuideTitle(document.title)
                             Surface(shape = RoundedCornerShape(18.dp), color = Color.White, contentColor = ink) {
@@ -115,7 +133,15 @@ internal fun GuideReader(guide: TravelGuideSnapshot, onDismiss: () -> Unit) = ke
                                         HorizontalDivider(color = Color(0xFFE0ECE8))
                                         Spacer(Modifier.height(10.dp))
                                     }
-                                    if (chapter.markdown.isNotBlank()) GuideBody(renderer, chapter.markdown)
+                                    if (chapter.markdown.isNotBlank()) MarkdownBody(
+                                        renderer, chapter.markdown, ink, pine, 16f, true,
+                                        animate && index == frontier, guide.generating && index == document.chapters.lastIndex
+                                    ) {
+                                        if (frontier == index) {
+                                            if (index < document.chapters.lastIndex) frontier++
+                                            else if (!latest.generating) skip = true
+                                        }
+                                    }
                                 }
                             }
                         }
@@ -142,8 +168,18 @@ private fun GuideTitle(title: String) {
 }
 
 @Composable
-private fun GuideBody(renderer: Markwon, markdown: String) {
-    MarkdownBody(renderer, markdown, ink, pine, 16f, true)
+internal fun ReplyBody(text: String, turn: String?, complete: Boolean, claim: java.util.concurrent.atomic.AtomicBoolean?, color: Color = MaterialTheme.colorScheme.onSurface) = key(turn) {
+    val context = LocalContext.current
+    var skip by remember { mutableStateOf(false) }
+    val firstAppearance = remember(claim) { turn != null && claim?.compareAndSet(false, true) == true }
+    val animate = turn != null && firstAppearance && BuildConfig.LONG_TEXT_REVEAL && !skip &&
+        context.motionAllowed() && (!complete || longAnswer(text))
+    if (animate) {
+        TextButton(onClick = { skip = true }) { Text("立即显示") }
+        val renderer = remember(context) { Markwon.create(context) }
+        MarkdownBody(renderer, if (complete) text else safeTail(text), color,
+            MaterialTheme.colorScheme.primary, 19f, false, true, !complete) { skip = true }
+    } else ReplyMarkdown(if (turn == null || complete) text else safeTail(text), color)
 }
 
 @Composable
@@ -156,11 +192,13 @@ internal fun ReplyMarkdown(markdown: String, color: Color = MaterialTheme.colorS
 @Composable
 private fun MarkdownBody(
     renderer: Markwon, markdown: String, color: Color, linkColor: Color, size: Float, guide: Boolean,
+    animate: Boolean = false, loading: Boolean = false, done: () -> Unit = {},
 ) {
+    val onDone by rememberUpdatedState(done)
     AndroidView(
         modifier = Modifier.fillMaxWidth(),
         factory = { context ->
-            TextView(context).apply {
+            RevealTextView(context).apply {
                 textSize = size
                 setLineSpacing(0f, 1.24f)
                 includeFontPadding = false
@@ -173,7 +211,8 @@ private fun MarkdownBody(
         update = { view ->
             view.setTextColor(color.toArgb())
             view.setLinkTextColor(linkColor.toArgb())
-            if (view.tag != markdown) {
+            val version = Triple(markdown, animate, loading)
+            if (view.tag != version) {
                 val formatted = SpannableStringBuilder(renderer.toMarkdown(markdown))
                 // Ordinary replies can contain arbitrary web links. Keep labels, disable actions.
                 if (!guide) formatted.getSpans(0, formatted.length, android.text.style.ClickableSpan::class.java)
@@ -190,8 +229,8 @@ private fun MarkdownBody(
                         }, i, i + 1, Spanned.SPAN_EXCLUSIVE_EXCLUSIVE)
                     }
                 }
-                renderer.setParsedMarkdown(view, formatted)
-                view.tag = markdown
+                view.offer(renderer, formatted, animate, loading) { onDone() }
+                view.tag = version
             }
         },
     )

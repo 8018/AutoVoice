@@ -21,6 +21,7 @@ enum class OperationId(val id: String) {
     CONVERSATION_ENTER_CHAT("conversation.enter_chat"),
     CONVERSATION_EXIT_CHAT("conversation.exit_chat"),
     CONVERSATION_EXIT_DIALOGUE("conversation.exit_dialogue"),
+    NEWS_READ_BRIEFING("news.read_briefing"),
     TRAVEL_PLAN_GUIDE("travel.plan_guide");
 
     companion object {

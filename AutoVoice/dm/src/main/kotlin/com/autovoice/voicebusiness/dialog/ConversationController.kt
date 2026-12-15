@@ -211,6 +211,14 @@ class ConversationController(
         true
     }
 
+    fun newsWaiting(turnId: String, waiting: Boolean): Boolean = mutate { queue ->
+        val before = dialogue.snapshot.value
+        val next = dialogue.newsWaiting(turnId, waiting)
+        if (before == next) return@mutate false
+        queue.add { onState(next) }
+        true
+    }
+
     fun onPlaybackStarted(turnId: String): DialogueSnapshot = mutate { queue ->
         dialogue.onPlaybackStarted(turnId).also { next -> queue.add { onState(next) } }
     }

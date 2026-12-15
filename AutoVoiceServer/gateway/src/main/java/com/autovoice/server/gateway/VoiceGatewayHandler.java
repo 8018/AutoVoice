@@ -141,6 +141,11 @@ public final class VoiceGatewayHandler implements WebSocketHandler, AutoCloseabl
     private final AtomicInteger activeConnections = new AtomicInteger();
 
     /** 各连接共用的仲裁计时线程池（daemon，demo 规模足够）。 */
+    private boolean allowNews;
+    private static final String NEWS = com.autovoice.server.contracts.NewsSlot.KEY;
+    private final ExecutorService newsWorkers = new java.util.concurrent.ThreadPoolExecutor(
+            0, 8, 30, TimeUnit.SECONDS, new java.util.concurrent.SynchronousQueue<>());
+
     private final ScheduledExecutorService scheduler = Executors.newScheduledThreadPool(2, r -> {
         Thread t = new Thread(r, "gateway-arbiter");
         t.setDaemon(true);
@@ -171,6 +176,7 @@ public final class VoiceGatewayHandler implements WebSocketHandler, AutoCloseabl
                 options.maxAudioBytes(), options.recorder(), options.navigationDialog(),
                 options.connectionQuota(), options.helloDeadlineMs(), options.drainTimeoutMs(),
                 options.downlinkBudgetBytes(), options.routePreview(), options.businessDialogue());
+        this.allowNews = options.newsEnabled();
     }
 
     /** demo 默认仲裁参数（安全兜底 4s，NLU 宽限期 450ms）；鉴权关、连接上限 32。 */
@@ -480,6 +486,15 @@ public final class VoiceGatewayHandler implements WebSocketHandler, AutoCloseabl
             case "audio_end" -> onAudioEnd(session, st);
             case "text_request" -> onTextRequest(session, st, castPayload(msg));
             case "turn_commit" -> onTurnCommit(st, castPayload(msg));
+            case "news_start" -> {
+                var body = castPayload(msg);
+                String id = stringValue(body.get("utteranceId"));
+                if (id != null) {
+                    var news = st.news.get(id);
+                    if (news != null && news.start(id, stringValue(body.get("segmentId")), newsWorkers))
+                        st.news.remove(id, news);
+                }
+            }
             case "travel_start" -> onTravelStart(st, castPayload(msg));
             case "tts_request" -> ttsEndpoint.request(session, st.ctx, st.downlinkBudget, castPayload(msg));
             case "navigation_route_preview" -> routePreviewEndpoint.request(
@@ -537,6 +552,8 @@ public final class VoiceGatewayHandler implements WebSocketHandler, AutoCloseabl
                     permit.revoke(TurnOutputPermit.RevocationReason.CONNECTION_CLOSED);
                     online.cancel(st.ctx, permit.utteranceId());
                 });
+        st.news.values().forEach(NewsStreamEndpoint::stop);
+        st.news.clear();
         st.travelReady.clear();
         OnlineSpeechStream stream = st.onlineStream;
         st.onlineStream = null;
@@ -682,6 +699,9 @@ public final class VoiceGatewayHandler implements WebSocketHandler, AutoCloseabl
         ready.put("navigationCandidatesValid", navigationDialog.hasPending(st.ctx));
         ready.put("protocolVersion", tripDraftSupported ? TRIP_DRAFT_PROTOCOL_VERSION : PROTOCOL_VERSION);
         var capabilities = new java.util.ArrayList<String>();
+        st.newsEnabled = markdown && allowNews
+                && payload.get("capabilities") instanceof List<?> offered && offered.contains(NEWS);
+        if (st.newsEnabled) capabilities.add(NEWS);
         if (markdown) capabilities.add(com.autovoice.server.contracts.Reply.MARKDOWN);
         if (ttsEndpoint.supportsStreaming() && payload.get("capabilities") instanceof List<?> ttsFormats
                 && ttsFormats.contains(TtsProvider.Streaming.CAPABILITY)) {
@@ -817,6 +837,17 @@ public final class VoiceGatewayHandler implements WebSocketHandler, AutoCloseabl
     }
 
     /** audio_start：未握手不处理；开始累积，记录 utteranceId（优先采纳端侧值，缺失回退自增）与可选 segmentId（reply/error 原样回显）。 */
+    private SessionContext attachNews(ConnectionState st, SessionContext ctx, TurnOutputPermit permit) {
+        if (!st.newsEnabled) return ctx;
+        var endpoint = new NewsStreamEndpoint(permit, frame -> {
+            if (st.closed) return;
+            if (ctx.attrs().get("newsRequestId") instanceof String requestId) frame.put("requestId", requestId);
+            GatewayDownlink.putConversation(frame, ctx);
+            downlink.send(st.session, "news_stream", frame);
+        });
+        return ctx.withAttr(NEWS, endpoint);
+    }
+
     private void onAudioStart(ConnectionState st, Map<String, Object> payload) {
         if (st.ctx == null) {
             return; // 未收到合法 hello 前不处理后续音频
@@ -874,6 +905,7 @@ public final class VoiceGatewayHandler implements WebSocketHandler, AutoCloseabl
         }
         context = com.autovoice.server.contracts.RequestLocation.replace(context, payload, System.currentTimeMillis());
         if (!st.conversationScoped) st.ctx = context;
+        context = attachNews(st, context, st.activePermit);
         st.audioContext = context;
         LOG.info("audio_start_received recordId={} hasLocationContext={} hasCoordinates={} usableFix={}",
                 st.utteranceId, payload.containsKey("locationContext"),
@@ -969,6 +1001,7 @@ public final class VoiceGatewayHandler implements WebSocketHandler, AutoCloseabl
         st.turnOrder.putIfAbsent(request.utteranceId(), st.nextTurnOrder.incrementAndGet());
         context = com.autovoice.server.contracts.RequestLocation.replace(context, payload, now);
         if (!st.conversationScoped) st.ctx = context;
+        if (st.newsEnabled) context = attachNews(st, context.withAttr("newsRequestId", request.requestId()), permit);
         SegmentWork work = new SegmentWork(new byte[0], context, request.utteranceId(),
                 request.segmentId(), null, permit, null, request);
         ConnectionTurnCoordinator.Offer offer = st.turns.offer(work);
@@ -1253,6 +1286,21 @@ public final class VoiceGatewayHandler implements WebSocketHandler, AutoCloseabl
                 }
                 if(!commitNavigationOnAdmit(ctx, result) || !ownedWork.outputPermit().allowsOutput()
                         || connections.get(session)!=st || st.closed)return;
+                if (result.intent() != null && "news".equals(result.intent().domain())
+                        && "read_briefing".equals(result.intent().intent())) {
+                    if (!(ctx.attrs().get(NEWS) instanceof NewsStreamEndpoint news) || !news.arm()) {
+                        result = new SegmentPipeline.SegmentResult("新闻暂不可用","新闻暂不可用",null,result.asrText());
+                    } else {
+                        st.news.put(utteranceId,news);
+                        ownedWork.outputPermit().revoked().thenRun(() -> {
+                            st.news.remove(utteranceId, news);
+                            news.stop();
+                        });
+                        scheduler.schedule(() -> {
+                            if (st.news.remove(utteranceId, news)) news.stop();
+                        }, 5, TimeUnit.SECONDS);
+                    }
+                }
                 if (result.intent() != null && "travel".equals(result.intent().domain())
                         && "plan_guide".equals(result.intent().intent())) {
                     st.travelReady.put(utteranceId, segmentId);
@@ -1514,6 +1562,8 @@ public final class VoiceGatewayHandler implements WebSocketHandler, AutoCloseabl
         final ConcurrentMap<String, TurnOutputPermit> outputPermits = new ConcurrentHashMap<>();
         final java.util.concurrent.atomic.AtomicLong nextTurnOrder = new java.util.concurrent.atomic.AtomicLong();
         final ConcurrentMap<String, Long> turnOrder = new ConcurrentHashMap<>();
+        boolean newsEnabled;
+        final ConcurrentMap<String, NewsStreamEndpoint> news = new ConcurrentHashMap<>();
         final ConcurrentMap<String, String> travelReady = new ConcurrentHashMap<>();
         final DecisionSink sink = entry -> {
             TurnOutputPermit permit = outputPermits.get(entry.utteranceId());
@@ -1543,6 +1593,7 @@ public final class VoiceGatewayHandler implements WebSocketHandler, AutoCloseabl
     /** Spring 销毁 bean 时停止共享线程池；连接级 executor 逐一关闭。 */
     @Override
     public void close() {
+        newsWorkers.shutdownNow();
         draining = true;
         connections.keySet().forEach(this::removeConnection);
         completedTurns.clear();
