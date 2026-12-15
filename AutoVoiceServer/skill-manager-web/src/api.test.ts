@@ -1,10 +1,21 @@
 import { afterEach, describe, expect, it, vi } from "vitest";
-import { discoverTools, listSkills, login } from "./api";
+import { discoverTools, getCapabilityCatalog, listSkills, login, setEnabled } from "./api";
 import type { SkillDraft } from "./types";
 
 afterEach(() => vi.unstubAllGlobals());
 
 describe("skill manager api", () => {
+  it("gets the sanitized admin catalog and preserves binding diagnostics on writes", async () => {
+    const catalog = { capabilities: [], bindings: [], revisions: {} };
+    const fetchMock = vi.fn()
+      .mockResolvedValueOnce(new Response(JSON.stringify(catalog)))
+      .mockResolvedValueOnce(new Response(JSON.stringify({ error: '已绑定到 maps' }), { status: 409 }));
+    vi.stubGlobal("fetch", fetchMock);
+    await expect(getCapabilityCatalog()).resolves.toEqual(catalog);
+    expect(fetchMock).toHaveBeenCalledWith("/api/admin/capabilities", expect.anything());
+    await expect(setEnabled("other", true)).rejects.toThrow("已绑定到 maps");
+  });
+
   it("sends login JSON and reports unauthorized", async () => {
     const fetchMock = vi.fn().mockResolvedValue({ ok: false, status: 401, text: async () => "" });
     vi.stubGlobal("fetch", fetchMock);

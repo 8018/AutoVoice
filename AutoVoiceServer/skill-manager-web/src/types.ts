@@ -17,6 +17,34 @@ export interface ToolInfo {
   description: string;
 }
 
+export interface CapabilityDescriptor {
+  name: string;
+  displayName: string;
+  version: string;
+  scope: Skill['scope'];
+  toolName: string;
+  requiredAll: string[];
+  requiredAny: string[];
+  optional: string[];
+  alwaysDirect: boolean;
+  legacySourceIds: string[];
+}
+
+export interface CapabilityBinding {
+  sourceId: string;
+  scope: Skill['scope'];
+  capability: string;
+  toolName: string;
+  status: 'active' | 'missing_tools' | 'conflict' | 'disabled';
+  missingTools: string[];
+}
+
+export interface CapabilityCatalog {
+  capabilities: CapabilityDescriptor[];
+  bindings: CapabilityBinding[];
+  revisions: Record<string, number>;
+}
+
 export interface SkillDraft {
   id: string;
   name: string;

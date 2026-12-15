@@ -8,6 +8,7 @@ import type { Skill } from './types';
 vi.mock('./api', () => ({
   login: vi.fn(),
   listSkills: vi.fn(),
+  getCapabilityCatalog: vi.fn(),
   createSkill: vi.fn(),
   updateSkill: vi.fn(),
   setEnabled: vi.fn(),
@@ -32,12 +33,27 @@ const mapsSkill: Skill = {
   updatedAt: 1,
 };
 
+const navigation = {
+  name: 'navigation', displayName: '导航解析', version: '1', scope: 'llm' as const,
+  toolName: 'resolve_navigation', requiredAll: ['maps_geo'], requiredAny: ['maps_text_search', 'maps_around_search'],
+  optional: ['maps_search_detail', 'maps_regeocode'], alwaysDirect: true, legacySourceIds: ['amap-maps'],
+};
+
+const lookup = {
+  name: 'lookup', displayName: '只读检索', version: '2', scope: 'llm' as const,
+  toolName: 'lookup_read_only', requiredAll: ['search'], requiredAny: [],
+  optional: [], alwaysDirect: false, legacySourceIds: [],
+};
+
+const catalog = { capabilities: [navigation, lookup], bindings: [], revisions: {} };
+
 describe('skill manager', () => {
   beforeEach(() => {
     window.history.replaceState(null, '', '/#tools');
     vi.stubGlobal('fetch',vi.fn(async()=>new Response(JSON.stringify({snapshot:'abc',state:{ready:true,drafts:[],tools:[]}}))));
     localStorage.clear();
     vi.mocked(api.listSkills).mockResolvedValue([mapsSkill]);
+    vi.mocked(api.getCapabilityCatalog).mockResolvedValue(catalog);
     vi.mocked(api.getSystemPrompt).mockResolvedValue('业务提示词');
     vi.mocked(api.getChatSystemPrompt).mockResolvedValue('闲聊提示词');
     vi.mocked(api.discoverTools).mockResolvedValue([
@@ -50,14 +66,103 @@ describe('skill manager', () => {
 
   it('saves the navigation capability separately from tool selections', async () => {
     localStorage.setItem('skill-authed', '1');
+    const toolsJson = '[{"name":"maps_geo","enabled":true},{"name":"maps_text_search","enabled":true}]';
+    vi.mocked(api.listSkills).mockResolvedValue([{ ...mapsSkill, toolsJson }]);
     const user = userEvent.setup();
     render(<App />);
     await user.click(await screen.findByText('高德导航'));
-    await user.selectOptions(screen.getByLabelText('工具模式'), 'navigation');
+    await user.selectOptions(screen.getByLabelText('工具模式'), await screen.findByRole('option', { name: /导航解析/ }));
     await user.click(screen.getByRole('button', { name: '保存更改' }));
     expect(api.updateSkill).toHaveBeenCalledWith('maps', expect.objectContaining({
-      capabilities: ['navigation'], toolsJson: mapsSkill.toolsJson,
+      capabilities: ['navigation'], toolsJson,
     }));
+  });
+
+  it('catalogDrivesEditor selects a second installed capability and shows the actual gateway binding', async () => {
+    localStorage.setItem('skill-authed', '1');
+    const user = userEvent.setup();
+    render(<App />);
+    await user.click(await screen.findByText('高德导航'));
+    await user.selectOptions(screen.getByLabelText('工具模式'), await screen.findByRole('option', { name: /只读检索/ }));
+    expect(screen.getByText(/期望配置/)).toHaveTextContent('lookup_read_only');
+    expect(screen.getByText(/网关生效/)).toHaveTextContent('未绑定');
+    vi.mocked(api.listSkills).mockResolvedValue([{ ...mapsSkill, capabilities: ['lookup'] }]);
+    vi.mocked(api.getCapabilityCatalog).mockResolvedValue({
+      ...catalog, revisions: { maps: 1 },
+      bindings: [{ sourceId: 'maps', scope: 'llm', capability: 'lookup', toolName: 'lookup_read_only',
+        status: 'active', missingTools: [] }],
+    });
+    await user.click(screen.getByText('保存更改'));
+    expect(api.updateSkill).toHaveBeenCalledWith('maps', expect.objectContaining({ capabilities: ['lookup'] }));
+    await user.click(await screen.findByText('高德导航'));
+    await screen.findByRole('option', { name: /只读检索/ });
+    expect(screen.getByLabelText('工具模式')).toHaveValue('lookup');
+    expect(screen.getByText(/网关生效/)).toHaveTextContent('已生效');
+    expect(screen.getByLabelText('模型域')).toBeDisabled();
+  });
+
+  it('explains missing alternatives separately from the gateway status', async () => {
+    localStorage.setItem('skill-authed', '1');
+    vi.mocked(api.listSkills).mockResolvedValue([{ ...mapsSkill, capabilities: ['navigation'],
+      toolsJson: '[{"name":"maps_geo","enabled":true},{"name":"maps_around_search","enabled":false}]' }]);
+    vi.mocked(api.getCapabilityCatalog).mockResolvedValue({
+      ...catalog, revisions: { maps: 0 },
+      bindings: [{ sourceId: 'maps', scope: 'llm', capability: 'navigation', toolName: 'resolve_navigation',
+        status: 'missing_tools', missingTools: ['maps_geo'] }],
+    });
+    render(<App />);
+    await userEvent.click(await screen.findByText('高德导航'));
+    expect(await screen.findByText(/至少一项/)).toHaveTextContent('maps_text_search 或 maps_around_search');
+    expect(screen.getByText(/网关生效/)).toHaveTextContent('缺少工具 maps_geo');
+    expect(screen.getByText(/网关生效/)).toHaveTextContent('当前配置未生效');
+    expect(screen.getByText(/搜索策略/)).toHaveTextContent('启动');
+  });
+
+  it.each(['removed', 'unverified'])('preserves declarations when the catalog is %s', async state => {
+    localStorage.setItem('skill-authed', '1');
+    vi.mocked(api.listSkills).mockResolvedValue([{ ...mapsSkill, capabilities: ['lookup'] }]);
+    if (state === 'removed') vi.mocked(api.getCapabilityCatalog).mockResolvedValue({ ...catalog, capabilities: [navigation] });
+    else vi.mocked(api.getCapabilityCatalog).mockRejectedValue(new Error('http 409'));
+    const user = userEvent.setup();
+    render(<App />);
+    await user.click(await screen.findByText('高德导航'));
+    await screen.findByText(state === 'removed' ? /目录中没有此能力/ : /能力目录不可用/);
+    expect(screen.getByLabelText('工具模式')).toBeDisabled();
+    expect(screen.getByLabelText('工具模式')).toHaveValue('lookup');
+    expect(screen.getByLabelText('模型域')).toBeDisabled();
+    expect(screen.getByText(/网关生效/)).toHaveTextContent(state === 'removed' ? '未绑定' : '未核实');
+    await user.type(screen.getByLabelText('连接名称'), '2');
+    await user.click(screen.getByText('保存更改'));
+    expect(api.updateSkill).toHaveBeenCalledWith('maps', expect.objectContaining({ capabilities: ['lookup'] }));
+  });
+
+  it('uses catalog legacy IDs only when declarations are omitted, and preserves an explicit opt-out', async () => {
+    localStorage.setItem('skill-authed', '1');
+    vi.mocked(api.listSkills).mockResolvedValue([{ ...mapsSkill, id: 'amap-maps' }]);
+    const user = userEvent.setup();
+    render(<App />);
+    await user.click(await screen.findByText('高德导航'));
+    await screen.findByRole('option', { name: /导航解析/ });
+    expect(screen.getByLabelText('工具模式')).toHaveValue('navigation');
+    await user.selectOptions(screen.getByLabelText('工具模式'), '普通工具');
+    await user.selectOptions(screen.getByLabelText('模型域'), 'chat');
+    expect(screen.queryByRole('option', { name: /导航解析/ })).toBeNull();
+    await user.click(screen.getByText('保存更改'));
+    expect(api.updateSkill).toHaveBeenCalledWith('amap-maps', expect.objectContaining({ capabilities: [], scope: 'chat' }));
+  });
+
+  it('does not infer an inactive chat source from a business-only catalog', async () => {
+    localStorage.setItem('skill-authed', '1');
+    vi.mocked(api.listSkills).mockResolvedValue([{ ...mapsSkill, id: 'amap-maps', scope: 'chat' }]);
+    const user = userEvent.setup();
+    render(<App />);
+    await user.click(await screen.findByText('高德导航'));
+    expect(await screen.findByLabelText('模型域')).toHaveValue('chat');
+    await user.type(screen.getByLabelText('连接名称'), '2');
+    expect(screen.queryByText(/当前配置未生效/)).toBeNull();
+    expect(screen.queryByRole('option', { name: /导航解析/ })).toBeNull();
+    await user.click(screen.getByText('保存更改'));
+    expect(api.updateSkill).toHaveBeenCalledWith('amap-maps', expect.objectContaining({ capabilities: undefined }));
   });
 
   it('shows a failed login without entering the console', async () => {
