@@ -90,6 +90,28 @@ class TelemetryClient(
         uploader?.postEvents(TelemetryEventBatch(utteranceId, listOf(event(stage, level, payload))))
     }
 
+    /** Capture the original session even if the socket reconnects before the map callback. */
+    @Synchronized
+    fun navigationOperationRecorder(): ((String, String, String, Long) -> Unit)? {
+        if (!enabled || closed) return null
+        val session = sessionId
+        val start = clock()
+        return { id, operation, outcome, elapsed ->
+            synchronized(this) {
+                if (!closed) {
+                    val level = if (outcome == "succeeded" || outcome == "accepted") "info" else "warn"
+                    val terminal = event("navigation_operation", level, mapOf(
+                        "operation" to operation, "result" to outcome, "durationMs" to elapsed,
+                    ))
+                    uploader?.postRound(TelemetryRoundPayload(
+                        utteranceId = id, sessionId = session, deviceId = deviceId.orEmpty(),
+                        source = "navigation", startMs = start, endMs = terminal.tsMs, events = listOf(terminal),
+                    ))
+                }
+            }
+        }
+    }
+
     /** 收包并 POST /api/telemetry/round（异步；utteranceId 与 begin 不一致时不收）。 */
     @Synchronized
     fun end(utteranceId: String, reason: String? = null) {

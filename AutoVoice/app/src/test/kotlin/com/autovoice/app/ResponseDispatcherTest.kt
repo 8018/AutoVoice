@@ -18,7 +18,15 @@ import org.junit.jupiter.api.Test
 /** 回复文本必须由分发器上报到回复窗口(不再依赖播放器适配器的副作用)。 */
 class ResponseDispatcherTest {
 
-    private fun dispatcher(onReplyText: (String) -> Unit): ResponseDispatcher {
+    @Test
+    fun localDraftReplyReplacesCloudGuess() {
+        val texts = mutableListOf<String>()
+        dispatcher(localNavigation = { _, text -> if (text == "第二个") "终点是机场，请确认行程" else null }) { texts += it }
+            .dispatchCloud("t2", TextReply("没有找到地点", asrText = "第二个"))
+        assertEquals(listOf("终点是机场，请确认行程"), texts)
+    }
+
+    private fun dispatcher(localNavigation: (String, String) -> String? = { _, _ -> null }, onReplyText: (String) -> Unit): ResponseDispatcher {
         val output = createTtsOutput(
             synthesizer = TtsSynthesizer { _, _ -> null },
             cacheDir = null,
@@ -33,6 +41,7 @@ class ResponseDispatcherTest {
             isCurrentTurn = { true },
             onRecognized = {},
             onReplyText = onReplyText,
+            localNavigation = localNavigation,
         )
     }
 

@@ -1577,9 +1577,10 @@ class SpeechIntegrationTest {
     }
 
     @Test
-    fun `cloud navigate with waypoints opens amap route plan uri`() {
+    fun `cloud navigate with waypoints waits for confirmation before opening amap route plan uri`() {
         val opened = mutableListOf<String>()
         val requested = mutableListOf<String>()
+        val navigation = NavigationExecutor { uri -> opened.add(uri); true }
         lateinit var engine: SpeechIntegrationFixture
         runBlocking {
             val pair = engine(
@@ -1598,11 +1599,14 @@ class SpeechIntegrationTest {
                     )
                 },
                 tts = TtsSynthesizer { text, _ -> requested.add(text); null },
-                navigation = NavigationExecutor { uri -> opened.add(uri); true },
+                navigation = navigation,
             )
             engine = pair.first
             utter(engine)
         }
+        assertTrue(opened.isEmpty())
+        val revision = requireNotNull(navigation.session.snapshot.draft).revision
+        assertTrue(navigation.confirmDraft(revision)?.accepted == true)
         // 多目的地 URI 形状：amapuri://route/plan?…&dlat/dlon/dname=<终点>&vian=N&vialons/vialats/vianames=<途经|分隔>&t=0&dev=0
         assertEquals(1, opened.size, "应拉起一次高德路线规划")
         assertEquals(
@@ -1612,7 +1616,7 @@ class SpeechIntegrationTest {
                 "&t=0&dev=0",
             opened[0],
         )
-        assertEquals(listOf("好的，已为您规划先去爱情广场再去大旗杆的导航"), requested, "speakText 走网络 TTS")
+        assertEquals(listOf("途经爱情广场，终点是大旗杆。请确认或放弃行程。"), requested, "speakText 走网络 TTS")
     }
 
     @Test

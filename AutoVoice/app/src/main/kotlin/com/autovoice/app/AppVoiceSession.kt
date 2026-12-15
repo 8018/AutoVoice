@@ -25,9 +25,17 @@ internal class AppVoiceSession(
     private val app: EngineAppControl,
     private val dm: VoiceBusinessService,
     output: TtsPlaybackOutput,
+    private val telemetry: com.autovoice.common.telemetry.TelemetryClient,
+    val navigationGateway: com.autovoice.common.GatewayConnectionOwner,
     private val release: suspend () -> Unit,
 ) {
     private val closeMutex = Mutex()
+    fun navigationRecorder(): ((com.autovoice.app.navigation.NavigationOperationSample) -> Unit)? {
+        val record = telemetry.navigationOperationRecorder() ?: return null
+        return { sample -> record(sample.id, sample.operation.name.lowercase(), sample.outcome.name.lowercase(), sample.durationMs) }
+    }
+
+    fun dismissNavigation(interactionId: String, turnId: String) = dm.dismissFollowUp(interactionId, turnId)
     val conversation get() = dm.conversation
     val snapshot get() = dm.conversation.snapshot
     val captureState: StateFlow<CaptureState> get() = app.captureState

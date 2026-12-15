@@ -57,6 +57,24 @@ class NavigationRuntimeTest {
         { location }, { refreshes++ }, { state = it }, { { samples.add(it) } },
     )
 
+    @Test fun previewDoesNotLaunchGuidanceOrAcceptStaleRouteChoice() {
+        runtime.enableEmbedded()
+        runtime.previewTrip(trip)
+        map.routes()
+        assertFalse(requireNotNull(state.snapshot.plan).selectable)
+        assertNull(state.snapshot.starting)
+        runtime.resolveVoiceCommand("少收费")!!.invoke()
+        assertEquals(RoutePreference.LESS_TOLLS, map.plan.preference)
+        map.routes()
+        runtime.prepareStart(map.plan.id)
+        map.routes()
+        assertNull(state.snapshot.starting)
+        val choose = requireNotNull(runtime.resolveVoiceCommand("选择第一条路线"))
+        runtime.dismissPlan(map.plan.id)
+        choose()
+        assertNull(state.snapshot.starting)
+    }
+
     @Test fun voiceStopRetiresActiveMapAndIgnoresLateCallbacks() {
         runtime.enableEmbedded()
         assertTrue(runtime.handleTrip(trip))

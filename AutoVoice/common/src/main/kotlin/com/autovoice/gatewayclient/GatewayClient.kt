@@ -58,8 +58,8 @@ class GatewayClient(
         /** protocol.md §3.1 hello 的客户端标识。 */
         const val CLIENT_NAME = "autovoice-android"
 
-        /** protocol.md §3.1 hello 的协议版本（v1.1：TTS 解耦）。 */
-        const val PROTOCOL_VERSION = "1.1"
+        /** protocol.md §3.1 hello 的协议版本（v1.2：行程草稿）。 */
+        const val PROTOCOL_VERSION = "1.2"
     }
 
     private val events = MutableSharedFlow<GatewayMessage>(
@@ -238,7 +238,7 @@ class GatewayClient(
                 "payload" to buildMap {
                     put("client", CLIENT_NAME)
                     put("protocolVersion", PROTOCOL_VERSION)
-                    put("capabilities", listOf("markdown_reply", "tts_pcm_v1"))
+                    put("capabilities", listOf("markdown_reply", "tts_pcm_v1", NAVIGATION_ROUTE_PREVIEW_CAPABILITY))
                     // 仅回带服务端此前签发的 ID；首次连接仍不由客户端预生成。
                     serverSessionId?.let { put("sessionId", it) }
                     // D02b：会话恢复凭据随 sessionId 一同回带（凭据绝不进日志/遥测）

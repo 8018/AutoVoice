@@ -1,6 +1,6 @@
 package com.autovoice.common
 
-import com.autovoice.gatewayclient.GatewayClientFactory
+import com.autovoice.gatewayclient.*
 import com.autovoice.gatewayclient.GatewayConnectionPolicy
 import com.autovoice.voicecore.CloudConfig
 import com.autovoice.voicecore.StreamingAudioReply
@@ -27,6 +27,11 @@ class GatewayConnectionOwner(
         url = cfg.gatewayUrl, deviceId = cfg.deviceId, authToken = cfg.authToken,
         policy = GatewayConnectionPolicy(connectTimeoutMs = 3_000, reconnectAttempts = 0),
     )
+    suspend fun previewRoutes(
+        id: String, origin: NavigationRouteCoordinate?, destination: NavigationRouteCoordinate,
+        waypoints: List<NavigationRouteCoordinate>, preference: String,
+    ) = client.previewNavigationRoutes(id, origin, destination, waypoints, preference)
+
     private val protocol = GatewayProtocolSender(client)
     private val bridge = GatewayBridge(client, transportScope,
         { reply -> notifyLeases { onChatReply(reply) } },

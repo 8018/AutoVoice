@@ -43,6 +43,7 @@ class VoiceBusinessService(
     private val onTurnAdmitted: (String) -> Unit = {},
     private val onExecution: (String, Intent, BusinessResult) -> Unit = { _, _, _ -> },
     private val onExecutionFailure: (String) -> Unit = {},
+    localNavigation: (String, String) -> String? = { _, _ -> null },
     private val onRecognizedText: (String?) -> Unit = {},
     private val onReplyText: (String) -> Unit = {},
     private val onCloudPending: (Boolean) -> Unit = {},
@@ -73,6 +74,7 @@ class VoiceBusinessService(
         onFailure = onExecutionFailure,
         isCurrentTurn = ::isCurrentTurn,
         onRecognized = onRecognizedText,
+        localNavigation = localNavigation,
         onReplyText = onReplyText,
     )
 

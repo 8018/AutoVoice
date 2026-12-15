@@ -32,9 +32,14 @@ class DefaultBusinessHandler(
                         appliedText != null
                     }
                 }
+                OperationId.NAVIGATION_DRAFT, OperationId.NAVIGATION_PREVIEW,
                 OperationId.NAVIGATION_NAVIGATE, OperationId.NAVIGATION_PLAN_ROUTE,
                 OperationId.NAVIGATION_SELECT, OperationId.NAVIGATION_CHOOSE_DESTINATION,
-                OperationId.NAVIGATION_CANCEL -> navigation?.execute(command.intent, command.turnId) == true
+                OperationId.NAVIGATION_CANCEL -> {
+                    val action = navigation?.executeWithResult(command.intent, command.turnId)
+                    if (action?.accepted == true && action.status == com.autovoice.voicebusiness.navigation.NavigationActionStatus.PENDING) appliedText = action.userFeedback
+                    action?.accepted == true
+                }
                 OperationId.CONVERSATION_ENTER_CHAT, OperationId.CONVERSATION_EXIT_CHAT,
                 OperationId.CONVERSATION_EXIT_DIALOGUE -> {
                     navigation?.abortPendingTask()

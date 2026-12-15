@@ -1,5 +1,15 @@
 package com.autovoice.app
 
+import com.autovoice.voicebusiness.navigation.*
+import com.autovoice.voicebusiness.dialog.TaskIdentity
+import com.autovoice.app.navigation.*
+import com.autovoice.gatewayclient.NavigationRouteCoordinate
+import com.autovoice.gatewayclient.NavigationRoutePreviewTimeout
+import com.autovoice.business.ActionExecutionGateway
+import java.util.UUID
+import kotlinx.coroutines.withTimeoutOrNull
+import kotlinx.coroutines.CancellationException
+
 import com.autovoice.voicebusiness.dialog.microphoneRoute
 import com.autovoice.voiceengine.android.loadEngineConfiguration
 import com.autovoice.voiceengine.api.CaptureState
@@ -91,7 +101,16 @@ enum class VoiceUiPhase { IDLE, LISTENING, UNDERSTANDING, EXECUTING, SPEAKING }
 
 enum class FollowUpPhase { NONE, LISTENING, ENDED }
 
+data class SavedPlacesUiState(
+    val addresses: Map<SavedPlaceKind, SavedNavigationPlace> = emptyMap(),
+    val edit: SavedPlaceEdit? = null,
+    val message: String? = null,
+    val resolving: Boolean = false,
+    val readFailed: Boolean = false,
+)
+
 data class UiState(
+    val savedPlaces: SavedPlacesUiState = SavedPlacesUiState(),
     val locationHint: String? = null,
     val embedded: com.autovoice.app.navigation.NavigationRuntimeUi = com.autovoice.app.navigation.NavigationRuntimeUi(sdkConfigured = BuildConfig.AMAP_ANDROID_KEY.isNotBlank()),
     val navigation: NavigationSnapshot = NavigationSnapshot(),
@@ -179,17 +198,31 @@ class MainViewModel internal constructor(
     private val vehicleContext = PhoneVehicleContextProvider(getApplication()) { hint ->
         _uiState.update { it.copy(locationHint = hint) }
     }
+    private val savedPlaces = SavedNavigationPlaces(
+        SavedNavigationPlaceStore(LocalSavedNavigationPlaceStorage {
+            application.noBackupFilesDir.resolve("navigation-places")
+        }),
+        currentUserId = { "device-local" },
+    )
+    private val currentNavigationAddress = CurrentNavigationAddress(application)
+    private val draftTurnGate = ActionExecutionGateway()
+    private val savedPlaceCommands = SavedNavigationCommandRouter(::handleSavedNavigationCommand)
+    private var addressResolution: Job? = null
+
+    private val navigationControlTurnGate = ActionExecutionGateway()
     internal val navigationRuntime = com.autovoice.app.navigation.NavigationRuntime(
         getApplication(), BuildConfig.AMAP_ANDROID_KEY,
-        position = { vehicleContext.snapshot().position?.let {
+        position = { vehicleContext.routeOriginPosition()?.let {
             com.autovoice.voicebusiness.navigation.NavigationTarget("当前位置", it.latitude, it.longitude)
         } },
-        refreshPosition = { vehicleContext.refresh() },
+        refreshPosition = { vehicleContext.refresh(forSavedAddress = true) },
         publish = { state -> _uiState.update { it.copy(embedded = state) } },
-        captureOperationRecorder = { null },
+        captureOperationRecorder = { session?.navigationRecorder() },
     )
     private val dialogueManager = AppDialogueManager(
-        embeddedStart = navigationRuntime::handleTrip,
+        savedPlace = savedPlaces::read,
+        mapRequest = navigationRuntime::handleTrip,
+        normalizeTrip = ::normalizeNavigationDraft,
         embeddedStop = navigationRuntime::stopFromVoice,
         interactionIdProvider = { turnId ->
             session?.snapshot?.value?.takeIf { it.turnId == turnId }?.interactionId
@@ -208,6 +241,199 @@ class MainViewModel internal constructor(
         applyChatMode = { enabled -> session?.setRealtimeInput(enabled, _uiState.value.simulatedDoa) == true },
     )
 
+    fun previewCurrentRoute() {
+        val current = dialogueManager.navigationSession.snapshot
+        current.trip?.let { navigationRuntime.previewTrip(it, current.destinationIsGps) }
+    }
+
+    fun selectNavigationDraftStop(revision: Long, candidateId: String) {
+        showDraftFeedback(dialogueManager.selectDraftStop(revision, candidateId))
+    }
+
+    fun confirmNavigationDraft(revision: Long) {
+        showDraftFeedback(dialogueManager.confirmDraft(revision))
+    }
+
+    fun dismissNavigationDraft(revision: Long) {
+        showDraftFeedback(dialogueManager.dismissDraft(revision))
+    }
+
+    private fun normalizeNavigationDraft(request: NavigationNormalizationRequest) {
+        // Always post so synchronous confirmation can finish publishing its pending feedback first.
+        viewModelScope.launch(Dispatchers.Main) {
+            val snapshot = dialogueManager.navigationSession.snapshot
+            if (!snapshot.normalizingDraft || snapshot.draft?.revision != request.revision) return@launch
+
+            val origin = vehicleContext.routeOriginPosition()?.let {
+                NavigationRouteCoordinate(it.latitude, it.longitude, "WGS84")
+            }
+            val gateway = session?.navigationGateway
+            val result = when {
+                origin == null -> {
+                    vehicleContext.refresh(forSavedAddress = true)
+                    NavigationNormalizationResult.Failure.MISSING_LOCATION
+                }
+                gateway == null -> NavigationNormalizationResult.Failure.UNAVAILABLE
+                else -> try {
+                    withTimeoutOrNull(12_000L) {
+                        val id = UUID.randomUUID().toString()
+                        gateway.previewRoutes(id, origin, request.trip.destination.coordinate(),
+                            request.trip.waypoints.map { it.coordinate() }, request.preference.name)
+                            .normalizedTrip(id, request.trip)
+                    }
+                        ?: NavigationNormalizationResult.Failure.TIMEOUT
+                } catch (_: NavigationRoutePreviewTimeout) {
+                    NavigationNormalizationResult.Failure.TIMEOUT
+                } catch (error: CancellationException) {
+                    throw error
+                } catch (_: Exception) {
+                    NavigationNormalizationResult.Failure.UNAVAILABLE
+                }
+            }
+            showDraftFeedback(dialogueManager.navigationExecutor.completeDraftNormalization(request.revision, result)?.userFeedback)
+        }
+    }
+
+    private fun showDraftFeedback(message: String?) {
+        message?.let { _uiState.update { state -> state.copy(lastReplyText = it) } }
+    }
+
+    private fun handleDraftCommand(turnId: String, text: String): String? {
+        if (draftTurnGate.hasClaimed(turnId)) return ""
+        val action = dialogueManager.draftCommand(text) ?: return null
+        var message = ""
+        val status = draftTurnGate.execute(turnId) {
+            message = action().orEmpty()
+            true
+        }
+        return when (status) {
+            ActionExecutionGateway.Result.APPLIED -> message
+            ActionExecutionGateway.Result.DUPLICATE -> ""
+            else -> "行程草稿操作未完成，请重试"
+        }
+    }
+
+    fun refreshSavedPlaces() {
+        try {
+            val addresses = SavedPlaceKind.entries.mapNotNull { kind ->
+                savedPlaces.read(kind)?.let { kind to it }
+            }.toMap()
+            updateSavedPlaces { copy(addresses = addresses, readFailed = false) }
+        } catch (_: SavedNavigationPlaceStore.StorageUnavailable) {
+            updateSavedPlaces { copy(addresses = emptyMap(), readFailed = true) }
+        }
+    }
+
+    fun saveCurrentNavigationPlace(kind: SavedPlaceKind) {
+        clearSavedPlaceRequest()
+        val position = vehicleContext.savedAddressPosition()
+        if (position == null) {
+            vehicleContext.refresh(forSavedAddress = true)
+            showSavedPlaceProposal(kind, savedPlaces.prepareSave(kind, null))
+            return
+        }
+
+        updateSavedPlaces { copy(resolving = true, message = null) }
+        addressResolution = viewModelScope.launch {
+            val place = withContext(Dispatchers.IO) { currentNavigationAddress.resolve(position) }
+            if (place == null) {
+                updateSavedPlaces { copy(resolving = false, message = "未能解析当前位置的地址，请稍后重试或从导航候选中选取") }
+            } else {
+                showSavedPlaceProposal(kind, savedPlaces.prepareSave(kind, place))
+            }
+        }
+    }
+
+    fun saveNavigationCandidate(
+        rendered: NavigationSnapshot,
+        candidate: NavigationExecutor.NavigationCandidate,
+        kind: SavedPlaceKind,
+    ) {
+        if (session == null || candidate !in rendered.candidates) return
+        val identity = TaskIdentity(
+            rendered.interactionId ?: return,
+            rendered.taskId ?: return,
+            rendered.candidateVersion,
+        )
+        val selectionId = rendered.selectionId ?: return
+        if (!dialogueManager.navigationSession.cancelSelection(selectionId, identity)) return
+        rendered.originTurnId?.let { session?.dismissNavigation(identity.interactionId, it) }
+        clearSavedPlaceRequest()
+        val address = listOf(candidate.poiname, candidate.address)
+            .filter(String::isNotBlank).distinct().joinToString(" · ")
+        val target = NavigationTarget(address, candidate.lat, candidate.lon)
+        showSavedPlaceProposal(kind, savedPlaces.prepareSave(kind, SavedNavigationPlace(target)))
+    }
+
+    fun deleteSavedNavigationPlace(kind: SavedPlaceKind) {
+        clearSavedPlaceRequest()
+        showSavedPlaceProposal(kind, savedPlaces.prepareDelete(kind))
+    }
+
+    fun confirmSavedNavigationPlace(edit: SavedPlaceEdit) {
+        val message = when (savedPlaces.confirm(edit)) {
+            SavedPlaceCommit.SAVED -> "已保存${edit.kind.label}"
+            SavedPlaceCommit.DELETED -> "已删除${edit.kind.label}"
+            SavedPlaceCommit.EXPIRED -> "这项确认已失效，请重新操作"
+            SavedPlaceCommit.STORAGE_UNAVAILABLE -> "未能更新${edit.kind.label}，请稍后重试"
+        }
+        updateSavedPlaces { if (this.edit === edit) copy(edit = null, message = message) else this }
+        refreshSavedPlaces()
+    }
+
+    fun cancelSavedNavigationPlace(edit: SavedPlaceEdit) {
+        savedPlaces.cancel(edit)
+        updateSavedPlaces { if (this.edit === edit) copy(edit = null) else this }
+    }
+
+    private fun clearSavedPlaceRequest() {
+        addressResolution?.cancel()
+        addressResolution = null
+        _uiState.value.savedPlaces.edit?.let(savedPlaces::cancel)
+        updateSavedPlaces { copy(edit = null, resolving = false, message = null) }
+    }
+
+    private fun showSavedPlaceProposal(kind: SavedPlaceKind, proposal: SavedPlaceProposal) {
+        val edit = (proposal as? SavedPlaceProposal.Ready)?.edit
+        val message = when (proposal) {
+            is SavedPlaceProposal.Ready -> null
+            SavedPlaceProposal.UNKNOWN_LOCATION -> "未取得近期精确定位，请稍后重试或从导航候选中选取"
+            SavedPlaceProposal.UNSET -> "还没有设置${kind.label}"
+            SavedPlaceProposal.STORAGE_UNAVAILABLE -> "暂时无法读取${kind.label}，请稍后重试"
+        }
+        updateSavedPlaces { copy(edit = edit, message = message, resolving = false) }
+    }
+
+    private fun updateSavedPlaces(update: SavedPlacesUiState.() -> SavedPlacesUiState) {
+        _uiState.update { it.copy(savedPlaces = it.savedPlaces.update()) }
+    }
+
+    private fun handleSavedNavigationCommand(turnId: String, command: SavedPlaceCommand): String = when (command) {
+        is SavedPlaceCommand.Navigate -> savedPlaces.navigate(command.kind, turnId, dialogueManager)
+        is SavedPlaceCommand.UseCurrentLocation -> {
+            dialogueManager.dismissSelection()
+            viewModelScope.launch { saveCurrentNavigationPlace(command.kind) }
+            "请查看屏幕上的当前位置解析结果"
+        }
+        is SavedPlaceCommand.Delete -> {
+            dialogueManager.dismissSelection()
+            viewModelScope.launch { deleteSavedNavigationPlace(command.kind) }
+            "请查看屏幕上的${command.kind.label}删除提示"
+        }
+    }
+
+    private fun handleRuntimeNavigationCommand(turnId: String, text: String): String? {
+        if (navigationControlTurnGate.hasClaimed(turnId)) return ""
+        val action = navigationRuntime.resolveVoiceCommand(text) ?: return null
+        var message = ""
+        navigationControlTurnGate.execute(turnId) { message = action(); true }
+        return message
+    }
+
+    private fun localNavigation(turnId: String, text: String): String? =
+        handleDraftCommand(turnId, text) ?: handleRuntimeNavigationCommand(turnId, text) ?:
+            savedPlaceCommands.handle(turnId, text)
+
     fun dismissNavigationCandidates(displayed: NavigationSnapshot) =
         dialogueManager.dismissCandidates(displayed)
 
@@ -223,6 +449,17 @@ class MainViewModel internal constructor(
     private val shutdownScope = CoroutineScope(SupervisorJob() + Dispatchers.IO)
 
     init {
+        refreshSavedPlaces()
+        navigationRuntime.previewRoutes = { plan ->
+            val gateway = checkNotNull(session?.navigationGateway)
+            val response = gateway.previewRoutes(plan.id, plan.origin?.coordinate(gps = true),
+                plan.trip.destination.coordinate(plan.destinationIsGps),
+                plan.trip.waypoints.map { it.coordinate() }, plan.preference.name)
+            require(response.operationId == plan.id)
+            require(response.status in setOf("OK", "NO_ROUTE"))
+            fun Long?.boundedInt() = this?.takeIf { it in 0L..Int.MAX_VALUE.toLong() }?.toInt()
+            response.routes.map { MapRoute(it.id, it.distanceMeters.boundedInt(), it.durationSeconds.boundedInt(), it.tollYuan) }
+        }
         viewModelScope.launch {
             healthRegistry.snapshot.collect { health ->
                 _uiState.update { projectHealthAndCapture(it, health, capture) }
@@ -311,6 +548,10 @@ class MainViewModel internal constructor(
         if (_uiState.value.chatMode || _uiState.value.recording) {
             _uiState.update { it.copy(textInputError = "当前正在语音输入，请稍后再发送文字") }
             return false
+        }
+        localNavigation(UUID.randomUUID().toString(), text)?.let { response ->
+            _uiState.update { it.copy(lastRecognizedText = text, lastReplyText = response, textInputError = null) }
+            return true
         }
         val outcome = current.submitText(text)
         _uiState.update {
@@ -421,6 +662,7 @@ class MainViewModel internal constructor(
                         onVehicleApplied = { updateUi { it.copy(vehicle = VehicleUiState.from(vehicleState)) } },
                         // A live transcript for the new command can arrive before admission.
                         onCommandAdmitted = { updateUi { it.copy(lastReplyText = null, lastWinner = null) } },
+                        localNavigation = { id, text -> if (current()) localNavigation(id, text) else null },
                         onLocalRecognized = { text -> updateUi { it.copy(lastRecognizedText = text) } },
                         onReplyText = { text -> updateUi { it.copy(lastReplyText = text) } },
                         onCloudPending = { pending -> updateUi { it.copy(cloudPending = pending) } },
@@ -604,3 +846,7 @@ class MainViewModel internal constructor(
 
     }
 }
+
+private fun NavigationTarget.coordinate(gps: Boolean = false) = NavigationRouteCoordinate(
+    latitude, longitude, if (gps) NavigationCoordinateSystem.WGS84.name else coordinateSystem.name,
+)
