@@ -23,6 +23,7 @@ import com.amap.api.services.routepoisearch.RoutePOISearch
 import com.amap.api.services.routepoisearch.RoutePOISearch.RoutePOISearchType
 import com.amap.api.services.routepoisearch.RoutePOISearchQuery
 import com.autovoice.voicebusiness.navigation.*
+import java.lang.ref.WeakReference
 
 @Suppress("DEPRECATION", "OVERRIDE_DEPRECATION")
 internal class AmapNavigationMap(
@@ -37,6 +38,7 @@ internal class AmapNavigationMap(
     private var planId: String? = null
     private var group: AMapNaviPathGroup? = null
     private var starting: MapStart? = null
+    private var confirmed: MapStart? = null
     private var active: MapTripIdentity? = null
     private val retiredPaths = mutableSetOf<String>()
     private var currentObservation: Observation? = null
@@ -103,8 +105,36 @@ internal class AmapNavigationMap(
         return false
     }
 
+    override fun reconcile(start: MapStart): MapObservation {
+        if (closed) return MapObservation.Unknown
+        // Only the very same in-process SDK instance can vouch for the saved request.
+        // A new process with a coincidentally matching path must remain unknown.
+        detached?.takeIf { it.sdk.get() === navi && it.start == start }?.let {
+            active = it.active
+            stopping = it.stopping
+            if (active == null) starting = start else confirmed = start
+            detached = null
+        }
+        val running = AMapNavi.isNaviStarted()
+        if (starting == start && running && navi.naviPath?.pathid?.toString() == start.pathId) {
+            confirmStart(start)
+        }
+        if (confirmed != start) return MapObservation.Unknown
+        val identity = active ?: return MapObservation.Unknown
+        if (!running && stopping) {
+            active = null
+            confirmed = null
+            stopping = false
+            currentObservation = null
+            return MapObservation.NotStarted
+        }
+        return if (running && navi.naviPath?.pathid?.toString() == identity.pathId) MapObservation.Active(identity)
+        else MapObservation.Unknown
+    }
+
     override fun stop(operationId: String, identity: MapTripIdentity): Boolean {
         if (closed || active != identity || stopping) return false
+        if (!AMapNavi.isNaviStarted() || navi.naviPath?.pathid?.toString() != identity.pathId) return false
         navi.stopNavi()
         audio.stop()
         stopping = true
@@ -231,16 +261,32 @@ internal class AmapNavigationMap(
         return true
     }
 
-    override fun close() {
+    override fun detachForRecovery() {
+        if (closed) return
+        (starting ?: confirmed)?.let { detached = Detached(WeakReference(navi), it, active, stopping) }
+        release(destroy = false)
+    }
+
+    override fun close() = release(destroy = true)
+
+    private fun release(destroy: Boolean) {
         if (closed) return
         closed = true
         handler.removeCallbacksAndMessages(null)
         view?.let { runCatching { releaseView(it) } }
         navi.removeAMapNaviListener(this)
-        if (!stopping && (starting != null || active != null)) navi.stopNavi()
+        if (destroy && !stopping && (starting != null || active != null)) navi.stopNavi()
         audio.close()
         group = null
-        AMapNavi.destroy()
+        if (destroy) AMapNavi.destroy()
+    }
+
+    private data class Detached(
+        val sdk: WeakReference<AMapNavi>, val start: MapStart, val active: MapTripIdentity?, val stopping: Boolean,
+    )
+
+    private companion object {
+        var detached: Detached? = null
     }
 
     override fun onInitNaviFailure() = dispatch {
@@ -261,6 +307,7 @@ internal class AmapNavigationMap(
 
     private fun confirmStart(request: MapStart) {
         if (starting != request) return
+        confirmed = request
         active = MapTripIdentity(request.tripId, 1, request.pathId)
         starting = null
         planId = null
@@ -300,6 +347,7 @@ internal class AmapNavigationMap(
         val current = active ?: return@dispatch
         if (navi.naviPath?.pathid?.toString() != current.pathId) return@dispatch
         active = null
+        confirmed = null
         currentObservation = null
         audio.stop()
         stopping = false
@@ -313,11 +361,17 @@ internal class AmapNavigationMap(
     // AMap emits both overloads on some engines. Use only the typed callback.
     override fun onGetNavigationText(text: String?) = Unit
 
+    override fun convertGps(point: NavigationTarget): NavigationTarget? {
+        if (closed || !available || point.coordinateSystem != NavigationCoordinateSystem.WGS84) return null
+        val coordinate = CoordinateConverter(context).from(CoordinateConverter.CoordType.GPS)
+            .coord(LatLng(point.latitude, point.longitude)).convert() ?: return null
+        return NavigationTarget(point.name, coordinate.latitude, coordinate.longitude, NavigationCoordinateSystem.GCJ02)
+    }
+
     private fun poi(target: NavigationTarget, gps: Boolean = false): NaviPoi? {
-        val raw = LatLng(target.latitude, target.longitude)
-        val coordinate = if (gps) CoordinateConverter(context).from(CoordinateConverter.CoordType.GPS)
-            .coord(raw).convert() ?: return null else raw
-        return NaviPoi(target.name, coordinate, null)
+        val point = if (gps) convertGps(target.copy(coordinateSystem = NavigationCoordinateSystem.WGS84)) ?: return null
+            else target
+        return NaviPoi(target.name, LatLng(point.latitude, point.longitude), null)
     }
 
     private fun dispatch(action: () -> Unit) {
