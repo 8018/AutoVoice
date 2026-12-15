@@ -263,8 +263,8 @@
                 "queryRef": {"$ref":"#/$defs/navId"},
                 "action": {"const":"REVALIDATE"},
                 "stopIds": {"type":"array","minItems":1,"maxItems":5,"uniqueItems":true,"items":{"$ref":"#/$defs/navId"}},
-                "candidateIds": {"type":"array","minItems":1,"maxItems":5,"uniqueItems":true,"items":{"$ref":"#/$defs/navId"}},
-                "evidenceRefs": {"type":"array","minItems":1,"maxItems":5,"uniqueItems":true,"items":{"$ref":"#/$defs/navId"}}
+                "candidateIds": {"type":"array","minItems":1,"maxItems":5,"items":{"$ref":"#/$defs/navId"}},
+                "evidenceRefs": {"type":"array","minItems":1,"maxItems":5,"items":{"$ref":"#/$defs/navId"}}
               }
             }
           ]
@@ -288,7 +288,7 @@
                 "queryRef": {"$ref":"#/$defs/navId"},
                 "action": {"const":"REVALIDATE"},
                 "status": {"const":"VALID"},
-                "evidenceRefs": {"type":"array","minItems":1,"maxItems":5,"uniqueItems":true,"items":{"$ref":"#/$defs/navId"}}
+                "evidenceRefs": {"type":"array","minItems":1,"maxItems":5,"items":{"$ref":"#/$defs/navId"}}
               }
             },
             {

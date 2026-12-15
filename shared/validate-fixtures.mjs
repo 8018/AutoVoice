@@ -9,6 +9,10 @@ const readJson = (file) => JSON.parse(fs.readFileSync(path.join(root, file), "ut
 const ajv = new Ajv2020({ allErrors: true, strict: false });
 // JSON Schema uniqueItems compares whole objects. Navigation identity is a field.
 function distinctNavigationIds(frame) {
+  if (frame?.type === "navigation_query" && frame.payload?.action === "REVALIDATE") {
+    const {stopIds, candidateIds, evidenceRefs} = frame.payload;
+    return stopIds?.length === candidateIds?.length && stopIds?.length === evidenceRefs?.length;
+  }
   const proposal = frame?.payload?.navigationProposal ?? frame?.payload?.resolution;
   if (!Array.isArray(proposal?.stops)) return true;
   const unique = (items, key) => new Set(items.map(item => item?.[key])).size === items.length;
@@ -30,7 +34,7 @@ function validate(schemaFile, dataFile, data = readJson(dataFile)) {
   if (!check(data)) {
     throw new Error(`${dataFile} does not match ${schemaFile}:\n${ajv.errorsText(check.errors, { separator: "\n" })}`);
   }
-  if (!distinctNavigationIds(data)) throw new Error(`${dataFile} repeats a navigation identity`);
+  if (!distinctNavigationIds(data)) throw new Error(`${dataFile} has invalid navigation identities`);
 }
 
 const climate = readJson("fixtures/climate-apply.json");

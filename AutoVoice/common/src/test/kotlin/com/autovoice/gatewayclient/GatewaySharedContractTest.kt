@@ -16,6 +16,12 @@ import org.junit.jupiter.api.Test
  * 确保客户端 GatewayPayloadParser 与共享协议夹具持续同步，不发生静默漂移。
  */
 class GatewaySharedContractTest {
+    @Test fun initialNavigationContextKeepsAnExplicitNullBase() {
+        val data = mapOf("navigationContext" to mapOf("turnId" to "t1", "base" to null))
+        val encoded = JsonParser.parseString(NavigationProposalWire.encode("audio_start", data)).asJsonObject
+        assertTrue(encoded.getAsJsonObject("payload").getAsJsonObject("navigationContext")["base"].isJsonNull)
+    }
+
     private val parser = GatewayPayloadParser()
 
     private fun sharedFixturesDir(): File {
@@ -50,7 +56,11 @@ class GatewaySharedContractTest {
                 val frame = JsonParser.parseString(file.readText()).asJsonObject
                 val result = NavigationProposalWire.decode(frame["type"].asString, frame["payload"].asJsonObject)
                 assertEquals(valid, result != null, file.name)
-                if (valid) assertTrue(result!!.turnId in setOf("t1", "t2"), file.name)
+                if (valid) {
+                    val message = requireNotNull(result)
+                    assertTrue(message.reference.turnId in setOf("t1", "t2"), file.name)
+                    assertEquals(frame, JsonParser.parseString(NavigationProposalWire.encode(message)), file.name)
+                }
             }
         }
     }

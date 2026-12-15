@@ -192,6 +192,7 @@ start_new/缺失回执能力，不应宣称混合版本已具备完整任务闭�
 - reply 的 kind 为 navigation，或使用 audio_reply_end。两者携带相同的 navigationProposal，不得同时携带 intent、动作标识、模型播报或业务指令。仅允许 RESOLVED 结果，回显 turnId 和 base。设备采用后生成提示。purpose 与 preferences、requirements 独立，均不构成执行授权。
 - stops 为 1–5 个有序站点，stopId 在本次行程内唯一。每站只给出 candidates、savedRef 或 missing 其中之一。候选 1–3 个，id 在本站内唯一，point 明示 crs、lat、lon。savedRef 只表示 home 或 work，不含本机地址。
 - navigation_query 和 navigation_query_result 携带 sessionId、operationId、navigationContext、queryRef 和 action。REFINE 带受影响站点与补充描述，REVALIDATE 带站点、候选和证据引用。VALID 需要返回对应的 resolution 或 evidenceRefs。CHANGED、EXPIRED、UNAVAILABLE 均不得启动。查询引用的会话、版本、期限由用例层复核。
+- REVALIDATE 的 stopIds、candidateIds、evidenceRefs 等长，按下标一一对应。stopId 在行程中唯一，多个站可以复用同一候选及证据。返回证据顺序与请求一致。
 - navigation_route_preview 及返回帧在新模式下也带同一份继续轮 navigationContext。任何回执都必须先比对任务版本与待处理操作。协议适配器本身既不采用提议，也不修改任务。
 
 结构与反例分别见 `shared/contracts/gateway-messages.schema.json` 和 `shared/fixtures/{,invalid/}gateway-navigation-proposal-*.json`。

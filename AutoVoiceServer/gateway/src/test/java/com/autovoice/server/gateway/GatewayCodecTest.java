@@ -69,7 +69,7 @@ class GatewayCodecTest {
 
     @Test
     void rejectsInvalidProposalFrames() {
-        for (String suffix : java.util.List.of("no-base", "mixed", "with-action", "duplicate", "empty", "coordinate", "overflow", "executable", "identity")) {
+        for (String suffix : java.util.List.of("no-base", "mixed", "with-action", "duplicate", "empty", "coordinate", "overflow", "executable", "identity", "incomplete")) {
             String bad = TestFixtures.read("invalid/gateway-navigation-proposal-" + suffix + ".json");
             assertThrows(IllegalArgumentException.class, () -> GatewayCodec.decode(bad), suffix);
         }

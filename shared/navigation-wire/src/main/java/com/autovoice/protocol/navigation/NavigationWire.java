@@ -69,15 +69,16 @@ public final class NavigationWire {
         Set<String> keys = new HashSet<>(Arrays.asList("navigationContext", "sessionId", "operationId", "queryRef", "action"));
         if (type.equals("navigation_query")) {
             keys.add("stopIds");
-            ids(fields, "stopIds");
+            var stops = ids(fields, "stopIds");
+            require(new HashSet<>(stops).size() == stops.size(), "duplicate stopId");
             if (refine) {
                 keys.add("refinement");
                 text(fields, "refinement");
             } else {
                 keys.add("candidateIds");
                 keys.add("evidenceRefs");
-                ids(fields, "candidateIds");
-                ids(fields, "evidenceRefs");
+                require(ids(fields, "candidateIds").size() == stops.size(), "candidateIds");
+                require(ids(fields, "evidenceRefs").size() == stops.size(), "evidenceRefs");
             }
         } else {
             keys.add("status");
@@ -133,10 +134,10 @@ public final class NavigationWire {
         return new Reference(id(fields, "turnId"), base(fields), null);
     }
 
-    private static void ids(Map<?, ?> fields, String key) {
+    private static List<?> ids(Map<?, ?> fields, String key) {
         var items = array(fields, key, 1, 5);
         for (var id : items) require(id instanceof String && ID.matcher((String) id).matches(), key);
-        require(new HashSet<>(items).size() == items.size(), key);
+        return items;
     }
 
     private static List<?> array(Map<?, ?> fields, String key, int min, int max) {
