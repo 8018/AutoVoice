@@ -24,7 +24,7 @@ import androidx.compose.ui.unit.dp
 import androidx.lifecycle.*
 import androidx.savedstate.*
 import com.autovoice.app.ui.GuideReader
-import com.autovoice.app.ui.ReplyMarkdown
+import com.autovoice.app.ui.ReplyBody
 import kotlinx.coroutines.*
 import kotlinx.coroutines.flow.first
 import java.lang.ref.WeakReference
@@ -120,7 +120,7 @@ private class AssistantWindow(private val host: Context) : VoiceInteractionSessi
                     return@MaterialTheme
                 }
                 val phase = windowPhase(state, error)
-                LaunchedEffect(phase, state.lastReplyText, state.navigationCandidates) {
+                LaunchedEffect(phase, state.admittedTurn, state.documentComplete, state.navigationCandidates) {
                     delay(phase.timeout ?: return@LaunchedEffect)
                     close()
                 }
@@ -134,12 +134,13 @@ private class AssistantWindow(private val host: Context) : VoiceInteractionSessi
                         }
                         Column(Modifier.verticalScroll(rememberScrollState()), verticalArrangement = Arrangement.spacedBy(8.dp)) {
                             state.lastRecognizedText?.takeIf { it.isNotBlank() }?.let { Text(it, color = Color.LightGray) }
-                            ReplyMarkdown(error ?: when (phase) {
+                            ReplyBody(error ?: when (phase) {
                                 WindowPhase.CHOOSE -> "去哪个？可以直接说序号"
                                 WindowPhase.LISTEN -> "我在听，请说"
                                 WindowPhase.INPUT -> "正在聆听…"
                                 else -> state.lastReplyText ?: phase.label
-                            }, color = Color.White)
+                            }, state.documentTurn.takeIf { error == null && phase !in listOf(WindowPhase.CHOOSE,
+                                WindowPhase.LISTEN, WindowPhase.INPUT) }, state.documentComplete, Color.White)
                             val drawn = androidx.compose.runtime.remember(state.navigation.originTurnId, state.navigation.candidateVersion) {
                                 java.util.concurrent.atomic.AtomicBoolean()
                             }

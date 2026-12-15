@@ -4,7 +4,7 @@ import android.text.method.LinkMovementMethod
 import android.text.SpannableStringBuilder
 import android.text.Spanned
 import android.text.style.LineHeightSpan
-import android.widget.TextView
+import com.autovoice.app.BuildConfig
 import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.lazy.LazyColumn
@@ -39,11 +39,13 @@ internal fun GuideReader(guide: TravelGuideSnapshot, onDismiss: () -> Unit) = ke
     var sampled by remember { mutableStateOf(guide.markdown) }
     LaunchedEffect(guide.generating) {
         while (latest.generating) {
-            delay(160)
+            delay(48)
             sampled = latest.markdown
         }
     }
-    val text = if (guide.generating) sampled else guide.markdown
+    var skip by remember { mutableStateOf(false) }
+    val animate = !skip && BuildConfig.LONG_TEXT_REVEAL && LocalContext.current.motionAllowed() && guide.error == null
+    val text = if (guide.generating) safeTail(sampled) else guide.markdown
     val document = remember(text) { parseGuide(text) }
     val context = LocalContext.current
     val renderer = remember(context) { Markwon.create(context) }
@@ -69,6 +71,9 @@ internal fun GuideReader(guide: TravelGuideSnapshot, onDismiss: () -> Unit) = ke
                     verticalAlignment = Alignment.CenterVertically) {
                     Text(if (guide.generating) "正在编排行程…" else "行程攻略", Modifier.weight(1f),
                         color = Color(0xFF9BE7D6), fontWeight = FontWeight.SemiBold, fontSize = 15.sp)
+                    if (animate && text.isNotBlank()) TextButton(onClick = { skip = true }) {
+                        Text("立即显示", color = Color.White)
+                    }
                     TextButton(onClick = onDismiss) { Text("关闭", color = Color.White) }
                 }
                 if (guide.generating) LinearProgressIndicator(Modifier.fillMaxWidth(), color = pine)
@@ -86,6 +91,7 @@ internal fun GuideReader(guide: TravelGuideSnapshot, onDismiss: () -> Unit) = ke
                         itemsIndexed(document.chapters) { index, chapter ->
                             val active = index == current
                             FilterChip(selected = active, onClick = {
+                                skip = true
                                 scope.launch { list.animateScrollToItem(index) }
                             }, label = { Text(chapter.day.ifEmpty { "概览" }) },
                                 shape = RoundedCornerShape(18.dp),
@@ -115,7 +121,10 @@ internal fun GuideReader(guide: TravelGuideSnapshot, onDismiss: () -> Unit) = ke
                                         HorizontalDivider(color = Color(0xFFE0ECE8))
                                         Spacer(Modifier.height(10.dp))
                                     }
-                                    if (chapter.markdown.isNotBlank()) GuideBody(renderer, chapter.markdown)
+                                    if (chapter.markdown.isNotBlank()) MarkdownBody(
+                                        renderer, chapter.markdown, ink, pine, 16f, true,
+                                        animate && index == document.chapters.lastIndex, guide.generating
+                                    )
                                 }
                             }
                         }
@@ -142,8 +151,17 @@ private fun GuideTitle(title: String) {
 }
 
 @Composable
-private fun GuideBody(renderer: Markwon, markdown: String) {
-    MarkdownBody(renderer, markdown, ink, pine, 16f, true)
+internal fun ReplyBody(text: String, turn: String?, complete: Boolean, color: Color = MaterialTheme.colorScheme.onSurface) = key(turn) {
+    val context = LocalContext.current
+    var skip by remember { mutableStateOf(false) }
+    val animate = turn != null && BuildConfig.LONG_TEXT_REVEAL && !skip &&
+        context.motionAllowed() && (!complete || longAnswer(text))
+    if (animate) {
+        TextButton(onClick = { skip = true }) { Text("立即显示") }
+        val renderer = remember(context) { Markwon.create(context) }
+        MarkdownBody(renderer, if (complete) text else safeTail(text), color,
+            MaterialTheme.colorScheme.primary, 19f, false, true, !complete) { skip = true }
+    } else ReplyMarkdown(if (complete) text else safeTail(text), color)
 }
 
 @Composable
@@ -156,11 +174,12 @@ internal fun ReplyMarkdown(markdown: String, color: Color = MaterialTheme.colorS
 @Composable
 private fun MarkdownBody(
     renderer: Markwon, markdown: String, color: Color, linkColor: Color, size: Float, guide: Boolean,
+    animate: Boolean = false, loading: Boolean = false, done: () -> Unit = {},
 ) {
     AndroidView(
         modifier = Modifier.fillMaxWidth(),
         factory = { context ->
-            TextView(context).apply {
+            RevealTextView(context).apply {
                 textSize = size
                 setLineSpacing(0f, 1.24f)
                 includeFontPadding = false
@@ -173,7 +192,8 @@ private fun MarkdownBody(
         update = { view ->
             view.setTextColor(color.toArgb())
             view.setLinkTextColor(linkColor.toArgb())
-            if (view.tag != markdown) {
+            val version = Triple(markdown, animate, loading)
+            if (view.tag != version) {
                 val formatted = SpannableStringBuilder(renderer.toMarkdown(markdown))
                 // Ordinary replies can contain arbitrary web links. Keep labels, disable actions.
                 if (!guide) formatted.getSpans(0, formatted.length, android.text.style.ClickableSpan::class.java)
@@ -190,8 +210,8 @@ private fun MarkdownBody(
                         }, i, i + 1, Spanned.SPAN_EXCLUSIVE_EXCLUSIVE)
                     }
                 }
-                renderer.setParsedMarkdown(view, formatted)
-                view.tag = markdown
+                view.offer(renderer, formatted, animate, loading, done)
+                view.tag = version
             }
         },
     )

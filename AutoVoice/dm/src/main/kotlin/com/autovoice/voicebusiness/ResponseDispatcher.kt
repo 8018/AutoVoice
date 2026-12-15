@@ -23,6 +23,7 @@ class ResponseDispatcher(
     private val onRecognized: (String?) -> Unit,
     private val localNavigation: (String, String) -> String? = { _, _ -> null },
     private val onReplyText: (String) -> Unit,
+    private val onDocumentReply: (String, String, Boolean) -> Unit = { _, text, _ -> onReplyText(text) },
 ) {
     enum class Outcome { OUTPUT_REQUESTED, NO_OUTPUT, STALE }
 
@@ -61,7 +62,7 @@ class ResponseDispatcher(
                 Outcome.OUTPUT_REQUESTED
             }
             is TextReply -> {
-                if (reply.text.isNotBlank()) onReplyText(reply.text)
+                if (reply.text.isNotBlank()) onDocumentReply(turnId, reply.text, true)
                 if (reply.text.isBlank()) Outcome.NO_OUTPUT else {
                     output.speak(turnId, reply.speakText)
                     Outcome.OUTPUT_REQUESTED

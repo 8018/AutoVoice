@@ -46,6 +46,7 @@ class VoiceBusinessService(
     localNavigation: (String, String) -> String? = { _, _ -> null },
     private val onRecognizedText: (String?) -> Unit = {},
     private val onReplyText: (String) -> Unit = {},
+    private val onDocumentReply: (String, String, Boolean) -> Unit = { _, text, _ -> onReplyText(text) },
     private val onCloudPending: (Boolean) -> Unit = {},
     private val onDialogueState: (DialogueSnapshot) -> Unit = {},
     private val finishOpenRounds: (String) -> Unit = {},
@@ -76,6 +77,7 @@ class VoiceBusinessService(
         onRecognized = onRecognizedText,
         localNavigation = localNavigation,
         onReplyText = onReplyText,
+        onDocumentReply = onDocumentReply,
     )
 
     @Synchronized

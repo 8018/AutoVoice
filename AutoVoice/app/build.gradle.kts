@@ -65,6 +65,8 @@ android {
         }
         minSdk = 26
         targetSdk = 34
+        buildConfigField("boolean", "LONG_TEXT_REVEAL",
+            (providers.gradleProperty("enableLongTextReveal").orNull?.toBoolean() ?: true).toString())
         versionCode = 1
         versionName = "0.1.0"
         ndk { abiFilters += "arm64-v8a" }
