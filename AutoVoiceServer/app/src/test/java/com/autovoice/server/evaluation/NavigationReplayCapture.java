@@ -98,10 +98,13 @@ final class NavigationReplayCapture {
         }).build();
         try (var registry = registry();
              var runtime = new AgentExecutionRuntime();
-             var model = new DeepSeekLlmProvider(http,"isolated","https://model.invalid/",(id,event)->{},
+             var model = new DeepSeekLlmProvider(com.autovoice.server.navigation.NavigationModelPolicy.INSTANCE,
+                     http,"isolated","https://model.invalid/",(id,event)->{},
                      BusinessToolAssembly.businessTools(registry),5000,null,null,runtime)) {
             var config = new BusinessBackendConfig();
-            var service = variant.equals("legacy-server") ? null : config.navigationTurns(!variant.equals("disabled"),
+            var flags = new org.springframework.mock.env.MockEnvironment().withProperty(
+                    "autovoice.navigation.proposal-enabled",Boolean.toString(!variant.equals("disabled")));
+            var service = variant.equals("legacy-server") ? null : config.navigationTurns(flags,
                     registry,runtime,evidence.clock,evidence.attributes,evidence.charging,config.navigationVerifier());
             var online = provider(http,registry,runtime,caseId.equals("A06") || caseId.equals("X02")
                     ? safetyModel() : model,dialog);
