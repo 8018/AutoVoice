@@ -58,10 +58,10 @@
 
 **契约**　同一条记录含 `caseId, utterance, toolArgs, sourceFixtures, oldReply, expectedEffect`。两端分别验证最终回复与执行次数，测试启动器仅计数。固定来源顺序和时间，临时 ID 按首次出现稳定替换，不删版本、站序、偏好或候选 ID。
 
-- [ ] Java 断言 G01/G09 在 `NavigationDialogService.complete` 后的意图，Kotlin 将同一回复交给 `NavigationExecutor.executeWithResult`。先用“启动次数等于 0”做对照。
-- [ ] 运行 `S> :app:test --tests "*NavigationBaselineTest"` 与 `A> :app:testOpenDebugUnitTest --tests "*NavigationBaselineTest"`，记录旧链两例各触发一次模拟 URI 的红灯。禁止真实外呼。
-- [ ] 分离 `legacy` 观察值与 `proposal` 目标值。补 G05 显式偏好被拒、漏传偏好丢失、G03/G10 零启动、缺引用的 G06。旧链测试只锁定旧结果。新链零启动断言由 T11 执行。
-- [ ] 重跑两命令，旧链全部通过，反转任一启动次数须失败。提交 `test(navigation): capture legacy turns and effects`。
+- [x] Java 断言 G01/G09 在 `NavigationDialogService.complete` 后的意图，Kotlin 将同一回复交给 `NavigationExecutor.executeWithResult`。先用“启动次数等于 0”做对照。
+- [x] 运行 `S> :app:test --tests "*NavigationBaselineTest"` 与 `A> :app:testOpenDebugUnitTest --tests "*NavigationBaselineTest"`，记录旧链两例各触发一次模拟 URI 的红灯。禁止真实外呼。
+- [x] 分离 `legacy` 观察值与 `proposal` 目标值。补 G05 显式偏好被拒、漏传偏好丢失、G03/G10 零启动、缺引用的 G06。旧链测试只锁定旧结果。新链零启动断言由 T11 执行。
+- [x] 重跑两命令，旧链全部通过，反转任一启动次数须失败。提交 `test(navigation): capture legacy turns and effects`。
 
 ### T02 · 统一两端消息和拒绝条件
 
