@@ -1,6 +1,9 @@
 package com.autovoice.common
 
 import com.autovoice.gatewayclient.GatewayClient
+import com.autovoice.gatewayclient.NavigationProposalWire
+import com.autovoice.protocol.navigation.NavigationWire
+import com.autovoice.voicecore.session.CloudRequestFailedException
 
 data class GatewayNavigationContext(
     val taskId: String,
@@ -21,11 +24,36 @@ class GatewayProtocolSender(
     private val sampleRate: Int = 16_000,
     private val channels: Int = 1,
     private val encoding: String = "pcm_s16le",
+    private val captureNavigation: ((String) -> NavigationWire.Reference)? = null,
 ) {
     companion object {
         const val TEXT_RECOGNITION_CAPABILITY = "text_recognition_v1"
     }
     private var segmentBytes = 0L
+
+    fun capture(turnId: String): NavigationWire.Reference? = captureNavigation?.invoke(turnId)
+
+    private fun sendInput(type: String, payload: MutableMap<String, Any?>, proposal: NavigationWire.Reference?) {
+        if (!channel.supportsCapability(NavigationWire.CAPABILITY)) {
+            channel.send(type, payload)
+            return
+        }
+        if (proposal == null || proposal.turnId() != payload["utteranceId"]) {
+            throw CloudRequestFailedException("Invalid navigation turn")
+        }
+        payload.remove("taskDialogVersion")
+        payload["navigationContext"] = buildMap<String, Any?> {
+            put("turnId", proposal.turnId())
+            put("base", proposal.base())
+            proposal.expectationId()?.let { put("expectationId", it) }
+        }
+        val message = try {
+            NavigationProposalWire.encode(type, payload)
+        } catch (_: IllegalArgumentException) {
+            throw CloudRequestFailedException("Invalid navigation context")
+        }
+        channel.sendEncoded(message)
+    }
 
     fun navigationSelection(sessionId: String, context: GatewayNavigationContext) = channel.send(
         "navigation_selection_start",
@@ -47,6 +75,7 @@ class GatewayProtocolSender(
         longitude: Double? = null,
         attempt: Int = 0,
         navigationContext: GatewayNavigationContext? = null,
+        proposal: NavigationWire.Reference? = utteranceId?.let(::capture),
     ) {
         val payload = linkedMapOf<String, Any?>(
             "sessionId" to sessionId,
@@ -70,7 +99,7 @@ class GatewayProtocolSender(
             payload["navigationTaskRevision"] = it.revision
             payload["navigationInteractionId"] = it.interactionId
         }
-        channel.send("audio_start", payload)
+        sendInput("audio_start", payload, proposal)
         segmentBytes = 0
     }
 
@@ -92,15 +121,16 @@ class GatewayProtocolSender(
         segmentId: String,
         text: String,
         language: String,
+        proposal: NavigationWire.Reference? = capture(requestId),
     ) {
         check(channel.supportsCapability(TEXT_RECOGNITION_CAPABILITY)) {
             "UNSUPPORTED_CAPABILITY: text input is unavailable on this connection"
         }
         require(sessionId.isNotBlank() && requestId.isNotBlank() && utteranceId.isNotBlank() &&
             segmentId.isNotBlank() && text.isNotBlank() && language.isNotBlank())
-        channel.send(
+        sendInput(
             "text_request",
-            mapOf(
+            mutableMapOf(
                 "sessionId" to sessionId,
                 "requestId" to requestId,
                 "utteranceId" to utteranceId,
@@ -111,6 +141,7 @@ class GatewayProtocolSender(
                 "contextVersion" to 1,
                 "context" to emptyMap<String, Any>(),
             ),
+            proposal,
         )
     }
 

@@ -6,7 +6,7 @@ import com.google.gson.JsonObject
 import com.google.gson.ToNumberPolicy
 
 /** Validate only the protocol extension. The task owner separately admits an adopted turn. */
-internal object NavigationProposalWire {
+object NavigationProposalWire {
     private val gson = GsonBuilder().serializeNulls().setObjectToNumberStrategy(ToNumberPolicy.BIG_DECIMAL).create()
 
     class Message internal constructor(

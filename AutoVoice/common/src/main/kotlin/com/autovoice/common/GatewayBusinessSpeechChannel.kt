@@ -42,6 +42,7 @@ class GatewayBusinessSpeechChannel(
         val utteranceId: String,
         val navigationContext: GatewayNavigationContext?,
         val coordinates: Pair<Double, Double>?,
+        val proposal: com.autovoice.protocol.navigation.NavigationWire.Reference?,
         val segmentId: String = UUID.randomUUID().toString(),
         val chunks: Channel<ByteArray> = Channel(LIVE_UPLOAD_QUEUE_CAPACITY),
         val reply: CompletableDeferred<Reply> = CompletableDeferred(),
@@ -62,7 +63,8 @@ class GatewayBusinessSpeechChannel(
         if (!inputAllowed()) return
         if (synchronized(uploads) { utteranceId in uploads }) return
         // Capture position at SpeechStart, before connection setup or coroutine scheduling.
-        val upload = LiveUpload(utteranceId, navigationContext(), location(), inputAllowed = inputAllowed)
+        val upload = LiveUpload(utteranceId, navigationContext(), location(), protocol.capture(utteranceId),
+            inputAllowed = inputAllowed)
         val superseded = synchronized(uploads) {
             if (utteranceId in uploads || !inputAllowed()) return
             val unfinished = liveUpload?.takeUnless { it.inputFinalized.get() }
@@ -142,6 +144,7 @@ class GatewayBusinessSpeechChannel(
                     sessionId(), upload.segmentId, upload.utteranceId,
                     coordinates?.first, coordinates?.second,
                     navigationContext = upload.navigationContext,
+                    proposal = upload.proposal,
                 )
                 upload.audioStarted.set(true)
                 sendCommitIfReady(upload)
@@ -202,6 +205,7 @@ class GatewayBusinessSpeechChannel(
         clearReplyText(utteranceId)
         val segmentId = UUID.randomUUID().toString()
         val context = navigationContext()
+        val proposal = protocol.capture(utteranceId)
         val slot = bridge.newReplySlot(segmentId, utteranceId)
         try {
             // Once audio_start is attempted, a transport failure ends this turn. PCM is never replayed.
@@ -211,6 +215,7 @@ class GatewayBusinessSpeechChannel(
                 protocol.audioStart(
                     sessionId(), segmentId, utteranceId.takeIf { it.isNotBlank() },
                     coordinates?.first, coordinates?.second, 0, navigationContext = context,
+                    proposal = proposal,
                 )
                 var offset = 0
                 while (offset < segment.size) {

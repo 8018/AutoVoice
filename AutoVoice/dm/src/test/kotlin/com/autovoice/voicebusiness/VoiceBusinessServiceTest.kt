@@ -1,6 +1,8 @@
 package com.autovoice.voicebusiness
 
 import com.autovoice.business.BusinessHandler
+import com.autovoice.business.AdoptedInputHandler
+import com.autovoice.business.AdoptedTurn
 import com.autovoice.business.BusinessResult
 import com.autovoice.tts.PlaybackInterruptionReason
 import com.autovoice.tts.PlaybackStage
@@ -37,6 +39,39 @@ import org.junit.jupiter.api.Test
 
 @OptIn(ExperimentalCoroutinesApi::class)
 class VoiceBusinessServiceTest {
+    @Test fun onlyTheWinnerCanSubmitTheOriginalTextAndNoLegacyActionOrSpeechEscapes() = runTest {
+        val events = mutableListOf<String>()
+        val output = RecordingOutput()
+        val capture = Capture("spoken", 1)
+        val service = VoiceBusinessService(
+            tts = output, engine = FakeEngine(), scope = backgroundScope,
+            business = BusinessHandler { error("legacy navigation reached executor") },
+            localNavigation = { _, _ -> error("legacy input claimed a turn") },
+            adoptedInput = object : AdoptedInputHandler {
+                override fun capture(turnId: String, text: String?) { events += "capture-$turnId" }
+                override fun transcript(turnId: String, text: String) { events += "asr-$text" }
+                override fun adopt(turn: AdoptedTurn): String {
+                    events += "winner-${turn.turnId}"
+                    assertEquals("", turn.text)
+                    assertEquals("navigate", turn.intent?.intent)
+                    return "请选择地点"
+                }
+            },
+        )
+        service.onWake(WakeEvent("wake", 1, "wake"))
+        service.onCapture(CaptureEvent.Started(capture, false))
+        service.onCapture(CaptureEvent.Opened(capture))
+        service.onRecognized(AsrEvent("spoken", 1, RecognitionSource.CLOUD, "确认", false))
+        service.onRecognized(AsrEvent("spoken", 1, RecognitionSource.CLOUD, "示例站", true))
+        val result = EngineResult.Cloud(AudioReply("audio/pcm", byteArrayOf(1), "已启动",
+            Intent("1.0", "navigation", "navigate", emptyMap(), 1.0, "navigation.dialog"), "确认"))
+        service.onTurnResult("spoken", result)
+        service.onTurnResult("spoken", result)
+        assertEquals(listOf("capture-spoken", "asr-示例站", "winner-spoken"), events)
+        assertEquals(listOf("spoken" to "请选择地点"), output.spoken)
+        service.close()
+    }
+
     @Test
     fun `accepted semantics retire same-record ASR while a new capture can publish`() {
         val recognized = mutableListOf<String?>()

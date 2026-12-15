@@ -35,6 +35,9 @@ import com.autovoice.voicebusiness.dialog.DialogueState
 import com.autovoice.voicebusiness.navigation.AppDialogueManager
 import com.autovoice.voicebusiness.navigation.NavigationExecutor
 import com.autovoice.voicebusiness.navigation.NavigationSnapshot
+import com.autovoice.voicebusiness.navigation.NavigationOperation as TripOperation
+import com.autovoice.navigation.TripEffect
+import com.autovoice.navigation.TripEvent
 import com.autovoice.voicecore.DemoConfig
 import com.autovoice.voicecore.DecisionEntry
 import com.autovoice.voicecore.health.*
@@ -114,6 +117,7 @@ data class UiState(
     val locationHint: String? = null,
     val embedded: com.autovoice.app.navigation.NavigationRuntimeUi = com.autovoice.app.navigation.NavigationRuntimeUi(sdkConfigured = BuildConfig.AMAP_ANDROID_KEY.isNotBlank()),
     val navigation: NavigationSnapshot = NavigationSnapshot(),
+    val navigationPanel: NavigationPanel? = null,
     val sessionState: VoiceUiPhase = VoiceUiPhase.IDLE,
     val followUp: FollowUpPhase = FollowUpPhase.NONE,
     val vehicle: VehicleUiState = VehicleUiState(),
@@ -223,6 +227,39 @@ class MainViewModel internal constructor(
         publish = { state -> _uiState.update { it.copy(embedded = state) } },
         captureOperationRecorder = { session?.navigationRecorder() },
     )
+    private val navigationInput: NavigationInputController? =
+        if (!BuildConfig.DEBUG || !BuildConfig.NAVIGATION_PROPOSAL_TEST) null
+        else NavigationInputController(
+            publish = { panel -> _uiState.update { it.copy(navigationPanel = panel) } },
+            savedPlace = savedPlaces::snapshot,
+            dispatch = ::dispatchNavigation,
+            activeTrip = navigationRuntime::activeTrip,
+            stopNavigation = navigationRuntime::stopTrip,
+            exitDialogue = {
+                session?.exitCurrentDialogue()
+                exits.tryEmit(Unit)
+            },
+            editSaved = ::handleSavedNavigationCommand,
+        )
+
+    private fun dispatchNavigation(operation: TripOperation) {
+        val input = navigationInput ?: return
+        // Until a preparation adapter proves every precondition, no physical effect is eligible.
+        if (operation.effect is TripEffect.Prepare) {
+            input.complete(operation, TripEvent.Prepared(operation.effect.operationId, false))
+        } else {
+            showDraftFeedback("当前无法完成该路线操作，请重新查询")
+        }
+    }
+
+    internal fun navigationDrawn(panel: NavigationPanel) {
+        navigationInput?.presented(panel)
+    }
+
+    internal fun navigationClick(panel: NavigationPanel, target: String?) {
+        showDraftFeedback(navigationInput?.click(panel, target)?.takeIf { it.isNotEmpty() })
+    }
+
     private val dialogueManager = AppDialogueManager(
         savedPlace = savedPlaces::read,
         mapRequest = navigationRuntime::handleTrip,
@@ -233,17 +270,17 @@ class MainViewModel internal constructor(
         },
         onNavigation = { snapshot -> _uiState.update { it.copy(navigation = snapshot) } },
         onReplyText = { text -> _uiState.update { it.copy(documentTurn = null, documentComplete = true, lastReplyText = text) } },
-        launchNavigation = { uri ->
-            runCatching {
-                getApplication<Application>().startActivity(
-                    AndroidIntent(AndroidIntent.ACTION_VIEW, Uri.parse(uri))
-                        .addFlags(AndroidIntent.FLAG_ACTIVITY_NEW_TASK),
-                )
-                true
-            }.getOrDefault(false)
-        },
+        launchNavigation = ::launchNavigation,
         applyChatMode = { enabled -> session?.setRealtimeInput(enabled, _uiState.value.simulatedDoa) == true },
     )
+
+    private fun launchNavigation(uri: String): Boolean = runCatching {
+        getApplication<Application>().startActivity(
+            AndroidIntent(AndroidIntent.ACTION_VIEW, Uri.parse(uri))
+                .addFlags(AndroidIntent.FLAG_ACTIVITY_NEW_TASK),
+        )
+        true
+    }.getOrDefault(false)
 
     fun previewCurrentRoute() {
         val current = dialogueManager.navigationSession.snapshot
@@ -453,6 +490,7 @@ class MainViewModel internal constructor(
     private val shutdownScope = CoroutineScope(SupervisorJob() + Dispatchers.IO)
 
     init {
+        if (navigationInput != null) navigationRuntime.enableUnifiedNavigation(::launchNavigation)
         refreshSavedPlaces()
         navigationRuntime.previewRoutes = { plan ->
             val gateway = checkNotNull(session?.navigationGateway)
@@ -507,6 +545,7 @@ class MainViewModel internal constructor(
         if (doa !in SUPPORTED_INPUT_ZONES || doa == _uiState.value.simulatedDoa) return
         if (dialogueManager.isChatMode) setChatMode(false)
         dialogueManager.onDialogueReset()
+        navigationInput?.reset()
         session?.selectSimulatedDoa(doa)
         _uiState.update { it.copy(simulatedDoa = doa, cloudPending = false) }
     }
@@ -555,7 +594,7 @@ class MainViewModel internal constructor(
             _uiState.update { it.copy(textInputError = "当前正在语音输入，请稍后再发送文字") }
             return false
         }
-        localNavigation(UUID.randomUUID().toString(), text)?.let { response ->
+        if (navigationInput == null) localNavigation(UUID.randomUUID().toString(), text)?.let { response ->
             current.dismissNews()
             dismissVisibleGuide()
             _uiState.update { it.copy(admittedTurn = null, lastRecognizedText = text, documentTurn = null, documentComplete = true, lastReplyText = response, textInputError = null) }
@@ -666,7 +705,9 @@ class MainViewModel internal constructor(
                     val next = AppVoiceAssembly.create(
                         cfg = config, context = app, reporting = health,
                         sink = { if (current()) addDecision(it) },
-                        vehicle = vehicleState, vehicleContext = vehicleContext, dialogueManager = dialogueManager,
+                        vehicle = vehicleState, vehicleContext = vehicleContext,
+                        dialogueManager = dialogueManager.takeIf { navigationInput == null },
+                        navigationInput = navigationInput,
                         onVehicleApplied = { updateUi { it.copy(vehicle = VehicleUiState.from(vehicleState)) } },
                         // A live transcript for the new command can arrive before admission.
                         onCommandAdmitted = { turn -> updateUi { it.copy(admittedTurn = turn, documentTurn = null, documentComplete = true, lastReplyText = null, lastWinner = null) } },
@@ -689,6 +730,7 @@ class MainViewModel internal constructor(
                         onReset = {
                             if (current()) {
                                 dialogueManager.onDialogueReset()
+                                navigationInput?.reset()
                                 session?.resetDialogue()
                             }
                         },
@@ -808,6 +850,7 @@ class MainViewModel internal constructor(
     }
 
     private suspend fun closeSession(releaseHealth: Boolean = true) = withContext(NonCancellable) {
+        navigationInput?.reset()
         inputListener?.unregister()
         inputListener = null
         initializationListener?.unregister()

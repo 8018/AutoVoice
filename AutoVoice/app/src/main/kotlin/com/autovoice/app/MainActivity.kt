@@ -133,6 +133,7 @@ class MainActivity : ComponentActivity() {
                         com.autovoice.app.ui.EmbeddedNavigationMap(state.embedded, viewModel.navigationRuntime)
                     } else VoiceScreen(
                         navigationPanel = {
+                            state.navigationPanel?.let { com.autovoice.app.ui.NavigationQuestion(it, viewModel) }
                             com.autovoice.app.ui.NavigationRuntimePanel(state.embedded, viewModel.navigationRuntime)
                         },
                         systemAssistant = active,

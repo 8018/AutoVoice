@@ -120,7 +120,7 @@ private class AssistantWindow(private val host: Context) : VoiceInteractionSessi
                     return@MaterialTheme
                 }
                 val phase = windowPhase(state, error)
-                LaunchedEffect(phase, state.admittedTurn, state.documentComplete, state.navigationCandidates) {
+                LaunchedEffect(phase, state.admittedTurn, state.documentComplete, state.navigationCandidates, state.navigationPanel) {
                     delay(phase.timeout ?: return@LaunchedEffect)
                     close()
                 }
@@ -134,7 +134,9 @@ private class AssistantWindow(private val host: Context) : VoiceInteractionSessi
                         }
                         Column(Modifier.verticalScroll(rememberScrollState()), verticalArrangement = Arrangement.spacedBy(8.dp)) {
                             state.lastRecognizedText?.takeIf { it.isNotBlank() }?.let { Text(it, color = Color.LightGray) }
-                            ReplyBody(error ?: when (phase) {
+                            if (state.navigationPanel != null && model != null && error == null) {
+                                com.autovoice.app.ui.NavigationQuestion(state.navigationPanel, model)
+                            } else ReplyBody(error ?: when (phase) {
                                 WindowPhase.CHOOSE -> "去哪个？可以直接说序号"
                                 WindowPhase.LISTEN -> "我在听，请说"
                                 WindowPhase.INPUT -> "正在聆听…"
@@ -230,7 +232,7 @@ internal enum class WindowPhase(val label: String, val timeout: Long?) {
 internal fun windowPhase(state: UiState, error: String?): WindowPhase = when {
     error != null -> WindowPhase.ERROR
     state.sessionState == VoiceUiPhase.SPEAKING -> WindowPhase.SPEAK
-    state.navigationCandidates.isNotEmpty() -> WindowPhase.CHOOSE
+    state.navigationCandidates.isNotEmpty() || state.navigationPanel != null -> WindowPhase.CHOOSE
     state.recording && state.speechDetected -> WindowPhase.INPUT
     state.recording -> WindowPhase.LISTEN
     state.sessionState == VoiceUiPhase.EXECUTING -> WindowPhase.EXECUTE

@@ -1,6 +1,7 @@
 package com.autovoice.voicebusiness
 
 import com.autovoice.business.BusinessHandler
+import com.autovoice.business.AdoptedInputHandler
 import com.autovoice.business.BusinessResult
 import com.autovoice.tts.PlaybackInterruptionReason
 import com.autovoice.tts.PlaybackStage
@@ -54,6 +55,7 @@ class VoiceBusinessService(
     private val endRound: (String, String?) -> Unit = { _, _ -> },
     private val onDialogueIdleTimeout: (DialogueSnapshot) -> Unit = {},
     private val onCurrentTextFailure: () -> Unit = {},
+    private val adoptedInput: AdoptedInputHandler? = null,
 ) : EngineEvents {
     private val output = tts
     private var dialogueIdleJob: Job? = null
@@ -77,6 +79,7 @@ class VoiceBusinessService(
         isCurrentTurn = ::isCurrentTurn,
         onRecognized = onRecognizedText,
         localNavigation = localNavigation,
+        adoptedInput = adoptedInput,
         onReplyText = onReplyText,
         onDocumentReply = onDocumentReply,
         beginNews = ::beginNews,
@@ -94,6 +97,7 @@ class VoiceBusinessService(
         val text = rawText.trim()
         if (text.isEmpty() || text.length > MAX_TEXT_LENGTH) return TextSubmission.BUSY
         val requestId = UUID.randomUUID().toString()
+        adoptedInput?.capture(requestId, text)
         val reservation = engine.reserveText(requestId, text)
         if (reservation != TextSubmission.ACCEPTED) return reservation
         var committed = false
@@ -127,6 +131,7 @@ class VoiceBusinessService(
         val id = event.capture.recordId
         when (event) {
             is CaptureEvent.Started -> {
+                adoptedInput?.capture(id)
                 conversation.beginCapture(id)
                 if (event.interruptPlayback) output.stop(PlaybackInterruptionReason.NEW_TURN)
             }
@@ -142,6 +147,9 @@ class VoiceBusinessService(
 
     override fun onRecognized(event: AsrEvent) {
         if (event.text.isBlank()) return
+        if (event.isFinal && event.source == RecognitionSource.CLOUD && !event.realtime) {
+            adoptedInput?.transcript(event.recordId, event.text)
+        }
         conversation.publishTranscript(event.recordId, event.realtime) { onRecognizedText(event.text) }
     }
 

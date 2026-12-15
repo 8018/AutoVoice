@@ -17,10 +17,10 @@ import com.autovoice.voicebusiness.dialog.TaskIdentity
 import com.autovoice.voicebusiness.dialog.TaskStamp
 import com.autovoice.voicebusiness.dialog.TaskUpdate
 
-internal typealias Admission = CommitResult
+typealias Admission = CommitResult
 
 /** Supplied by the local presenter after rendering or speaking the actual options. */
-internal data class PresentedChoices(
+data class PresentedChoices(
     val identity: TaskIdentity,
     val expectationId: String,
     val targetId: String,
@@ -34,11 +34,11 @@ internal data class PresentedChoices(
     }
 }
 
-internal data class InputSnapshot(
+data class InputSnapshot(
     val turnId: String, val sessionEpoch: Long, val stamp: TaskStamp, val presented: PresentedChoices?,
 )
 
-internal data class NavigationOperation(
+data class NavigationOperation(
     val identity: TaskIdentity,
     val trip: Trip,
     val effect: TripEffect,
@@ -48,7 +48,7 @@ internal data class NavigationOperation(
 )
 
 /** One owner per connection generation. A callback is never admitted as user input. */
-internal class NavigationTaskUseCase(
+class NavigationTaskUseCase(
     private val sessionEpoch: Long,
     onChanged: (DialogueTask<TripState>?, TaskEnd?) -> Unit = { _, _ -> },
     private val dispatch: (NavigationOperation) -> Unit,
@@ -96,10 +96,11 @@ internal class NavigationTaskUseCase(
     fun complete(operation: NavigationOperation, result: TripEvent): Admission {
         val identity = operation.identity
         val id = operation.effect.operationId
-        return tasks.commit(TaskStamp(identity, identity.revision), "navigation", id) { task ->
+        val stamp = tasks.stamp()
+        if (stamp.identity != identity) return Admission.STALE
+        return tasks.commit(stamp, "navigation", id) { task ->
             val state = task?.context ?: return@commit null
-            if (state.pendingOperation != id || state.trip != operation.trip || state.plan != operation.plan ||
-                state.pathId != operation.pathId || state.replacing != operation.replacing) return@commit null
+            if (!state.matches(operation)) return@commit null
             when (operation.effect) {
                 is TripEffect.ResolveStop -> if (result !is TripEvent.ResolvedStop) return@commit null
                 is TripEffect.Preview, is TripEffect.Replan -> if (result !is TripEvent.Planned) return@commit null
@@ -108,6 +109,17 @@ internal class NavigationTaskUseCase(
             }
             update(state, result)
         }
+    }
+
+    private fun TripState.matches(operation: NavigationOperation) =
+        pendingOperation == operation.effect.operationId && trip == operation.trip && plan == operation.plan &&
+            pathId == operation.pathId && replacing == operation.replacing
+
+    /** After dispatch the physical map session owns late facts, never this input slot. */
+    fun dispatched(operation: NavigationOperation): Boolean {
+        val state = current?.context ?: return false
+        if (operation.effect !is TripEffect.Start || state.step != Step.STARTING || !state.matches(operation)) return false
+        return tasks.finish(operation.identity, TaskEndReason.COMPLETED)
     }
 
     private fun update(state: TripState, event: TripEvent, replace: Boolean = false): TaskUpdate<TripState>? {
