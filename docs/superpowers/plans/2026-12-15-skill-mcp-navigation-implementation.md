@@ -10,7 +10,9 @@
 
 **Spec**　[导航能力包与请求快照](../../qa/navigation-capability-2026-12-14.md) · [技能平台 V2 范围与 V01–V08](../../qa/skill-platform-v2/README.md) · [运行与评测架构](../../qa/skill-platform-v2/architecture.md) · [业务验收用例](../../qa/skill-business-cases.md)
 
-**状态**　2026-12-15 计划稿，实施和验收均未开始。代码依据为 [dev a48cf06d](https://github.com/8018/AutoVoice/tree/a48cf06d)。执行前记录实际基线 SHA，并核对 [PR #203](https://github.com/8018/AutoVoice/pull/203) 所引入的能力包、声明、搜索策略和回放测试已存在。若从尚未包含该 PR 的 main 开始，先解决版本差异。
+**状态**　基于 [dev a48cf06d](https://github.com/8018/AutoVoice/tree/a48cf06d) 在 `codex/skill-runtime-1215` 实施。已复用原有导航能力包。下列任务保留原计划的命令和分工，实测结果见[验收记录](../../qa/skill-platform-v2/umbrella-acceptance.md)。本地验证止于固定回放和模拟发布，真实模型与 dev 演练待验。
+
+**实施调整**　按实际依赖拆分提交。T2 的清单与目录契约先落地，共用工厂随网关接入。T3 隔离入口独立提交，管理端和 T5 审核逻辑共用一次变更。关键回归最低要求随管理端发布。运行清单投影和注册表在同一锁内发布，避免更改原有租约对象。测试语料作为 app 的测试资源，程序不包含带伞规则。管理端以服务身份读取每个网关的实际清单，浏览器只使用管理员会话。
 
 ## 交付顺序与放行条件
 
@@ -77,7 +79,7 @@ Java 路径按下表展开。任务内 `M/X` 指 `AutoVoiceServer/<模块>/src/m
 
 **接口**　消费 `ToolCapability.Binding.tool()`、`internalTools()` 和 `ToolProvider.Request.tools()`。在 Binding 新增 `default boolean alwaysDirect()`，默认 false，以及 `default Set<String> suppressedBuiltins()`，默认空集。导航绑定分别返回 true 和含 `navigate` 的集合。新增 `NavigationCandidateReplies.from(List<AgentToolResult> results, List<FunctionTool> visible)`，返回 `Optional<Reply>`。保留旧重载的直接调用行为。
 
-- [ ] **1. 写失败测试。** 使用真实动态注入器 `all -> ToolInjectors.forCount(all.size()).inject(all)`。自定义连接提供 `maps_geo`、`maps_text_search` 和 7/8/9 个无关工具，声明导航。模拟搜索只返回北京南站，坐标 (116.3785, 39.8652)。首轮按下表生成工具调用，若成功候选再次进入模型就返回哨兵文本并判失败。
+- [x] **1. 写失败测试。** 使用真实动态注入器 `all -> ToolInjectors.forCount(all.size()).inject(all)`。自定义连接提供 `maps_geo`、`maps_text_search` 和 7/8/9 个无关工具，声明导航。模拟搜索只返回北京南站，坐标 (116.3785, 39.8652)。首轮按下表生成工具调用，若成功候选再次进入模型就返回哨兵文本并判失败。
 
 | 编号 / 测试名 | 输入及断言 |
 |---|---|
@@ -89,7 +91,7 @@ Java 路径按下表展开。任务内 `M/X` 指 `AutoVoiceServer/<模块>/src/m
 | N06 `declaredButUnavailableFailsClosed` | 缺 `maps_geo`、两种搜索均缺、连接失败分别验证。声明仍在时禁止直接导航，不暴露受保护原语。显式 `[]` 恢复原普通模式，缺省仅兼容 `llm/amap-maps` |
 | N07 `refreshKeepsRequestPolicy` | 请求在 8→9、9→8 刷新前后各执行一次。旧请求持有原快照，新请求使用新目录。取消时工作线程退出前会话不关闭，结束后租约归零。无导航与 chat 对照的工具及提示词不变 |
 
-- [ ] **2. 验证失败。** 运行 `.\gradlew.bat :app:test --tests "*NavigationInjectionBoundaryTest"`。保存 N01、N03、N04 在 9 项时的实际差异。若新版已经通过，先定位已有修复，保留缺失的反例测试。N04 的核心断言如下，`reply` 来自适配层，`model` 为 MockWebServer，`queries` 为模拟地点源的调用计数器。
+- [x] **2. 验证失败。** 运行 `.\gradlew.bat :app:test --tests "*NavigationInjectionBoundaryTest"`。保存 N01、N03、N04 在 9 项时的实际差异。若新版已经通过，先定位已有修复，保留缺失的反例测试。N04 的核心断言如下，`reply` 来自适配层，`model` 为 MockWebServer，`queries` 为模拟地点源的调用计数器。
 
 ```java
 assertEquals(1, queries.get());
@@ -98,10 +100,10 @@ assertNotNull(reply.intent());
 assertEquals("choose_destination", reply.intent().intent());
 assertTrue(reply.intent().slots().get("candidates").value().toString().contains("北京南站"));
 ```
-- [ ] **3. 处理注入。** 在 `M/McpSkillRegistry` 的 `specs` 和 `requestTools` 中按同一个 scope、同一个快照读取绑定。先按完整目录决定是否启用选择器，再依次补入缺失的常驻工具并按名称去重。对内置列表应用排除规则，绑定存在但 `tool()` 为空时也执行排除。禁止在通用模块新增地图名称判断。
-- [ ] **4. 处理结果。** `L/DeepSeekLlmProvider.terminalAfterTools` 传入本轮工具列表。沿用 `D/NavigationRequestContext.bind` 的位置处理。仅在调用成功、选择器和目标均在本轮可见、目标只读且参数结构合法时，按实际工具名交给 `fromResolution`。沿用原执行路径做权限检查，保留原 call ID，不根据返回文本猜测工具身份，不重复执行。
-- [ ] **5. 验证通过。** 运行 `.\gradlew.bat verifyServerModuleBoundaries :skill-mcp:test :capability-navigation:test :navigation-domain:test :llm:test :app:test`。N01–N07 全绿，原 79 组回放无非预期变化，直注请求字节测试通过。9/10 项请求变化单列为有意修复。
-- [ ] **6. 独立提交。** `fix(navigation): preserve resolution across tool injection modes`。附修复前后同一用例的模型工具名、轮数、查询次数和最终 intent。发布前重跑 N01–N07。
+- [x] **3. 处理注入。** 在 `M/McpSkillRegistry` 的 `specs` 和 `requestTools` 中按同一个 scope、同一个快照读取绑定。先按完整目录决定是否启用选择器，再依次补入缺失的常驻工具并按名称去重。对内置列表应用排除规则，绑定存在但 `tool()` 为空时也执行排除。禁止在通用模块新增地图名称判断。
+- [x] **4. 处理结果。** `L/DeepSeekLlmProvider.terminalAfterTools` 传入本轮工具列表。沿用 `D/NavigationRequestContext.bind` 的位置处理。仅在调用成功、选择器和目标均在本轮可见、目标只读且参数结构合法时，按实际工具名交给 `fromResolution`。沿用原执行路径做权限检查，保留原 call ID，不根据返回文本猜测工具身份，不重复执行。
+- [x] **5. 验证通过。** 运行 `.\gradlew.bat verifyServerModuleBoundaries :skill-mcp:test :capability-navigation:test :navigation-domain:test :llm:test :app:test`。N01–N07 全绿，原 79 组回放无非预期变化，直注请求字节测试通过。9/10 项请求变化单列为有意修复。
+- [x] **6. 独立提交。** `fix(navigation): preserve resolution across tool injection modes`。附修复前后同一用例的模型工具名、轮数、查询次数和最终 intent。发布前重跑 N01–N07。
 
 ### T2 · 让 Studio 能核对网关实际生效的版本
 
@@ -115,12 +117,12 @@ assertTrue(reply.intent().slots().get("candidates").value().toString().contains(
 | 有效内容 | `promptHash, modelHash, policyHash, catalogHash, contentHash`。对有序工具定义、来源 ID 和修订、执行特性、绑定及隐藏项生成 SHA-256。对象键稳定排序，保留数组顺序及 schema 原文。排除实例 ID、计时和本地版本号 |
 | 可复现目录 | 受服务身份保护的有序源工具定义、scope、能力声明、当前绑定与缺失原因、搜索模式和七项有效策略。只传不含凭据的逻辑来源标识。浏览器只取脱敏摘要，不下发网关连接地址、认证值或完整提示词 |
 
-- [ ] **1. 写失败测试。** S01 `savedDoesNotMeanActive` 令数据库保存 B、网关仍持有 A，页面应标“未生效”。S02 `refreshReportsPublishedState` 分别构造重复绑定、单连接失败和并发刷新。冲突保留旧版本，单连接失败按现有逻辑报告降级，任一响应内部不得混用两版。S03 `manifestIsComparableAndPrivate` 断言同内容不同实例摘要相同，改变工具顺序、权限或策略后摘要变化，缺少凭据返回 401，响应中凭据样本出现 0 次。
-- [ ] **2. 验证失败。** `.\gradlew.bat :app:test --tests "*SkillRuntimeControllerTest" :skill-manager:test --tests "*RuntimeManifestClientTest"`，先确认缺少读取端点或错误地将已保存标为生效。
-- [ ] **3. 固定有效配置。** 快照发布时保存配置投影及能力状态。注册表另记最近刷新结果及其对应版本。以同一发布锁读取两者。重复绑定失败和单源连接降级使用不同状态码，异常内容仅保存脱敏原因。版本 0 或构建信息不完整时标为不可验证。
-- [ ] **4. 实现服务端比对。** 管理端在一个 SQLite 读事务中冻结基础词、已发布规则、连接修订与工具绑定，按 `ConfigService.gatewayPrompt()` 的实际拼接规则计算摘要。用来源修订与启停清单、有效提示词摘要、部署构建与策略、实际目录逐项核对。发现不一致、实例不可达或同环境实例内容分裂时，禁止生成发布级 A。使用该次匹配的 `studio_release` 关联审核记录，禁止用本地版本号推断全局发布编号。
-- [ ] **5. 验证通过。** 运行第 2 步命令及 `.\gradlew.bat :skill-mcp:test --tests "*RegistrySnapshotTest" --tests "*RequestSnapshotTest"` 和 `npm test -- src/Studio.test.tsx`。S01–S03 全绿。另模拟两实例只有一台加载成功，必须返回“部分生效”并列出差异实例，不能展示全部成功。
-- [ ] **6. 独立提交。** `feat(skills): expose verified runtime manifests`。附同一变更在保存后、网关加载后、单实例失败时的三份脱敏摘要。
+- [x] **1. 写失败测试。** S01 `savedDoesNotMeanActive` 令数据库保存 B、网关仍持有 A，页面应标“未生效”。S02 `refreshReportsPublishedState` 分别构造重复绑定、单连接失败和并发刷新。冲突保留旧版本，单连接失败按现有逻辑报告降级，任一响应内部不得混用两版。S03 `manifestIsComparableAndPrivate` 断言同内容不同实例摘要相同，改变工具顺序、权限或策略后摘要变化，缺少凭据返回 401，响应中凭据样本出现 0 次。
+- [x] **2. 验证失败。** `.\gradlew.bat :app:test --tests "*SkillRuntimeControllerTest" :skill-manager:test --tests "*RuntimeManifestClientTest"`，先确认缺少读取端点或错误地将已保存标为生效。
+- [x] **3. 固定有效配置。** 快照发布时保存配置投影及能力状态。注册表另记最近刷新结果及其对应版本。以同一发布锁读取两者。重复绑定失败和单源连接降级使用不同状态码，异常内容仅保存脱敏原因。版本 0 或构建信息不完整时标为不可验证。
+- [x] **4. 实现服务端比对。** 管理端在一个 SQLite 读事务中冻结基础词、已发布规则、连接修订与工具绑定，按 `ConfigService.gatewayPrompt()` 的实际拼接规则计算摘要。用来源修订与启停清单、有效提示词摘要、部署构建与策略、实际目录逐项核对。发现不一致、实例不可达或同环境实例内容分裂时，禁止生成发布级 A。使用该次匹配的 `studio_release` 关联审核记录，禁止用本地版本号推断全局发布编号。
+- [x] **5. 验证通过。** 运行第 2 步命令及 `.\gradlew.bat :skill-mcp:test --tests "*RegistrySnapshotTest" --tests "*RequestSnapshotTest"` 和 `npm test -- src/Studio.test.tsx`。S01–S03 全绿。另模拟两实例只有一台加载成功，必须返回“部分生效”并列出差异实例，不能展示全部成功。
+- [x] **6. 独立提交。** `feat(skills): expose verified runtime manifests`。附同一变更在保存后、网关加载后、单实例失败时的三份脱敏摘要。
 
 ### T3 · 让发布级评测复用业务请求装配
 
@@ -130,7 +132,7 @@ assertTrue(reply.intent().slots().get("candidates").value().toString().contains(
 
 **用例来源**　新增 `S/EvaluationSuiteStore` 与测试 `S/EvaluationSuiteStoreTest`，通过 `POST /api/admin/studio/suites` 接受已登录管理员提交的 JSON 用例集。按规范化内容摘要保存不可变版本。每条包含 `caseId, input, context, history, clock, modelTurns, fixtures, assertions`。检查重复 ID、空断言和无效来源，错误返回行号。旧草稿的 `Example` 继续用于单技能测试。发布级调用按 `suiteHash + caseId` 从服务端读取，模型实测忽略 `modelTurns`。三种模式分别为模型和工具都回放、dev 模型配固定工具、dev 模型配获准只读工具。回放缺数据时禁止切换到真实服务。用 `suiteRevisionIsImmutable` 验证修改任一断言会生成新摘要，旧报告仍能读取原断言。
 
-- [ ] **1. 写失败测试。** 先用 MockWebServer 录制网关业务入口和隔离评测入口的实际 HTTP 请求，再比较下表结果。使用相同序列化器、固定时钟、上下文、模型响应和源工具结果。每例同时断言最终 `Reply.kind`、intent、候选与工具轨迹。
+- [x] **1. 写失败测试。** 先用 MockWebServer 录制网关业务入口和隔离评测入口的实际 HTTP 请求，再比较下表结果。使用相同序列化器、固定时钟、上下文、模型响应和源工具结果。每例同时断言最终 `Reply.kind`、intent、候选与工具轨迹。
 
 | 编号 / 测试名 | 可判定的通过标准 |
 |---|---|
@@ -140,13 +142,13 @@ assertTrue(reply.intent().slots().get("candidates").value().toString().contains(
 | E04 `evaluationHasNoProductionSideEffects` | 固定回放外部请求、设备下发、生产 webhook 均为 0。缺 fixture 显式失败。真实只读只执行批准的查询。模拟超时、取消、断连保留耗时和终止原因，租约归零，报告不含测试凭据或精确个人位置 |
 | E05 `pendingIsNotCandidate` | G01–G04 分别记录首信号和最终候选耗时，只有 pending 的请求计失败或超时。无车机回执显示“未采集”。草稿实验、固定回放、真实只读、网关观测分栏展示 |
 
-- [ ] **2. 验证失败。** `.\gradlew.bat :app:test --tests "*EvaluationParityTest" :skill-manager:test --tests "*StudioReleaseEvaluationTest" --tests "*EvaluationSuiteStoreTest"`。先观察旧 Studio 拼出的工具、定位或提示词与生产入口的差异。现有 `single` 仅凭文本匹配通过不能满足 E01。
-- [ ] **3. 抽取共用装配。** 将业务 ToolProvider、动态注入和能力列表的构建集中到 `A/BusinessToolAssembly`，由生产与评测复用。评测使用同版本 app.jar 的独立入口，启动选项 `AUTOVOICE_RUN_MODE=evaluation` 只装配 E 包和必要工厂，生产默认入口不注册评测端点。隔离实例不启动网关 WebSocket、定时拉取、真实设备或生产遥测写入。
-- [ ] **4. 收紧执行出口。** 给 `M/McpToolSession` 增加 `static McpToolSession replay(SkillConfig config, Map<String,FunctionTool> tools, BiFunction<String,String,String> caller)`。从冻结清单构建独立注册表。固定回放按来源、工具、实参和调用序号匹配样本。导航包的 DeepSeek 搜索、地图 REST、位置补全及入口补全也须注入受控替身，遗漏替身则终止。真实只读按服务端批准的来源、端点、scope、工具和执行特性取交集，保留既有审批边界。所有动作仅记录意图。
-- [ ] **5. 接入 Studio。** 用服务端配置的地址与独立服务身份连接隔离进程。将发布级 `baseline/candidate` 切换到 T2 的 A/B 路径，旧 `before/after` 标为草稿实验，`gateway/navigation` 保留观测标签。统一候选替换与最终发布的规则排序。固定回放可用自定义连接 ID，不能据此自动获得真实读权限。旧网关探针没有逐工具证据时仍标“待复核”。执行入口按 `runId` 读取管理端冻结的工具权限和禁调清单。真实只读通过管理端的受控调用入口逐次核验，禁止接受浏览器指定的目标地址或凭据。
-- [ ] **6. 保留可复核证据。** 复用 `studio_runs.body`，在落盘前脱敏。逐轮保存版本、上下文摘要、顶层与最终工具、调度实参摘要、执行结果、回填、耗时和最终回复。无断言、少一侧证据、运行异常均不计通过。计时使用本端单调时钟，超时单列，少于 20 个样本不据 P95 作发布结论。
-- [ ] **7. 验证通过。** 运行第 2 步命令和 `.\gradlew.bat :skill-manager:test :app:test :skill-mcp:test :capability-navigation:test`，前端运行 `npm test -- src/Studio.test.tsx`。E01–E05 全绿，附一份零差异报告及一份 G09 故意多调天气被拦截的失败报告。离线回放通过只证明装配和执行语义。真实意图识别留给 T5 验证。
-- [ ] **8. 独立提交。** `feat(studio): verify published and candidate skills against the gateway runtime`。同时提交隔离进程启动参数和停用步骤至 `docs/qa/skill-platform-v2/architecture.md`，明确回放未覆盖的设备行为。
+- [x] **2. 验证失败。** `.\gradlew.bat :app:test --tests "*EvaluationParityTest" :skill-manager:test --tests "*StudioReleaseEvaluationTest" --tests "*EvaluationSuiteStoreTest"`。先观察旧 Studio 拼出的工具、定位或提示词与生产入口的差异。现有 `single` 仅凭文本匹配通过不能满足 E01。
+- [x] **3. 抽取共用装配。** 将业务 ToolProvider、动态注入和能力列表的构建集中到 `A/BusinessToolAssembly`，由生产与评测复用。评测使用同版本 app.jar 的独立入口，启动选项 `AUTOVOICE_RUN_MODE=evaluation` 只装配 E 包和必要工厂，生产默认入口不注册评测端点。隔离实例不启动网关 WebSocket、定时拉取、真实设备或生产遥测写入。
+- [x] **4. 收紧执行出口。** 给 `M/McpToolSession` 增加 `static McpToolSession replay(SkillConfig config, Map<String,FunctionTool> tools, BiFunction<String,String,String> caller)`。从冻结清单构建独立注册表。固定回放按来源、工具、实参和调用序号匹配样本。导航包的 DeepSeek 搜索、地图 REST、位置补全及入口补全也须注入受控替身，遗漏替身则终止。真实只读按服务端批准的来源、端点、scope、工具和执行特性取交集，保留既有审批边界。所有动作仅记录意图。
+- [x] **5. 接入 Studio。** 用服务端配置的地址与独立服务身份连接隔离进程。将发布级 `baseline/candidate` 切换到 T2 的 A/B 路径，旧 `before/after` 标为草稿实验，`gateway/navigation` 保留观测标签。统一候选替换与最终发布的规则排序。固定回放可用自定义连接 ID，不能据此自动获得真实读权限。旧网关探针没有逐工具证据时仍标“待复核”。执行入口按 `runId` 读取管理端冻结的工具权限和禁调清单。真实只读通过管理端的受控调用入口逐次核验，禁止接受浏览器指定的目标地址或凭据。
+- [x] **6. 保留可复核证据。** 复用 `studio_runs.body`，在落盘前脱敏。逐轮保存版本、上下文摘要、顶层与最终工具、调度实参摘要、执行结果、回填、耗时和最终回复。无断言、少一侧证据、运行异常均不计通过。计时使用本端单调时钟，超时单列，少于 20 个样本不据 P95 作发布结论。
+- [x] **7. 验证通过。** 运行第 2 步命令和 `.\gradlew.bat :skill-manager:test :app:test :skill-mcp:test :capability-navigation:test`，前端运行 `npm test -- src/Studio.test.tsx`。E01–E05 全绿，附一份零差异报告及一份 G09 故意多调天气被拦截的失败报告。离线回放通过只证明装配和执行语义。真实意图识别留给 T5 验证。
+- [x] **8. 独立提交。** `feat(studio): verify published and candidate skills against the gateway runtime`。同时提交隔离进程启动参数和停用步骤至 `docs/qa/skill-platform-v2/architecture.md`，明确回放未覆盖的设备行为。
 
 ### T4 · 由已安装能力生成管理端可选项
 
@@ -154,12 +156,12 @@ assertTrue(reply.intent().slots().get("candidates").value().toString().contains(
 
 **接口**　`ToolCapability.descriptor()` 返回 `CapabilityDescriptor`，字段为 `name, displayName, version, scope, toolName, requiredAll, requiredAny, optional, alwaysDirect, legacySourceIds`。服务端通过 T2 清单返回已安装目录及逐连接的 `active / missing_tools / conflict / disabled` 状态。管理端 `GET /api/admin/capabilities` 返回目标环境已核实的目录。目录只列应用装配的能力，不允许配置类名或上传执行代码。
 
-- [ ] **1. 写失败测试。** D01 `customIdAndLegacyDeclarations` 验证自定义 ID 显式导航、旧 ID 缺省、显式空数组、旧客户端省略字段更新及 chat 隔离。D02 `missingToolsExplainBinding` 验证缺少地理编码、两种搜索都缺、重复绑定、同名上游冲突各有明确原因。D03 `catalogDrivesEditor` 注入第二个仅测试用的只读能力，编辑器能选择、保存、回显，无生产特判。
-- [ ] **2. 验证失败。** `.\gradlew.bat :skill-manager:test --tests "*SkillControllerTest"` 和 `npm test -- src/App.test.tsx`，确认原先写死的 navigation 枚举无法通过 D03。
-- [ ] **3. 定义和校验。** 导航声明 `requiredAll=[maps_geo]`、`requiredAny=[maps_text_search,maps_around_search]`、`optional=[maps_search_detail,maps_regeocode]`。运行时绑定和管理端预检必须共享同一份定义。显式绑定检查合并后的 scope 与声明，空工具清单按网关实际发现结果核实。目录不可用时保留旧值和普通工具编辑，阻止未经验证的能力切换。
-- [ ] **4. 展示及保护。** 用目录生成编辑器模式和缺失项提示，分别展示“期望配置”和“网关生效”。同一业务域重复绑定或工具名冲突拒绝候选，不覆盖当前可用快照。未知声明或越域绑定返回具体错误。展示搜索策略为启动配置，不能把编辑连接描述成参数已热更新。
-- [ ] **5. 验证通过。** `.\gradlew.bat :capability-navigation:test :skill-manager:test :skill-mcp:test` 和 `npm test -- src/App.test.tsx`。D01–D03 全绿。自定义 ID 可完成固定回放，未经批准的真实调用仍为 0。第二个测试能力从目录移除后，旧配置可读且不能误存为空数组。
-- [ ] **6. 独立提交。** `feat(skills): validate capability bindings from the runtime catalog`。附正常、缺工具、版本不一致三种编辑器状态和 API 返回样本。
+- [x] **1. 写失败测试。** D01 `customIdAndLegacyDeclarations` 验证自定义 ID 显式导航、旧 ID 缺省、显式空数组、旧客户端省略字段更新及 chat 隔离。D02 `missingToolsExplainBinding` 验证缺少地理编码、两种搜索都缺、重复绑定、同名上游冲突各有明确原因。D03 `catalogDrivesEditor` 注入第二个仅测试用的只读能力，编辑器能选择、保存、回显，无生产特判。
+- [x] **2. 验证失败。** `.\gradlew.bat :skill-manager:test --tests "*SkillControllerTest"` 和 `npm test -- src/App.test.tsx`，确认原先写死的 navigation 枚举无法通过 D03。
+- [x] **3. 定义和校验。** 导航声明 `requiredAll=[maps_geo]`、`requiredAny=[maps_text_search,maps_around_search]`、`optional=[maps_search_detail,maps_regeocode]`。运行时绑定和管理端预检必须共享同一份定义。显式绑定检查合并后的 scope 与声明，空工具清单按网关实际发现结果核实。目录不可用时保留旧值和普通工具编辑，阻止未经验证的能力切换。
+- [x] **4. 展示及保护。** 用目录生成编辑器模式和缺失项提示，分别展示“期望配置”和“网关生效”。同一业务域重复绑定或工具名冲突拒绝候选，不覆盖当前可用快照。未知声明或越域绑定返回具体错误。展示搜索策略为启动配置，不能把编辑连接描述成参数已热更新。
+- [x] **5. 验证通过。** `.\gradlew.bat :capability-navigation:test :skill-manager:test :skill-mcp:test` 和 `npm test -- src/App.test.tsx`。D01–D03 全绿。自定义 ID 可完成固定回放，未经批准的真实调用仍为 0。第二个测试能力从目录移除后，旧配置可读且不能误存为空数组。
+- [x] **6. 独立提交。** `feat(skills): validate capability bindings from the runtime catalog`。附正常、缺工具、版本不一致三种编辑器状态和 API 返回样本。
 
 ### T5 · 用“出门带伞建议”完成一次纯配置验收
 
@@ -167,10 +169,10 @@ assertTrue(reply.intent().slots().get("candidates").value().toString().contains(
 
 **接口**　复用 `POST /api/admin/studio/reviews` 和 `Change(snapshot, candidate, rollback, approve)`。在 `S/StudioStore` 为评测结果新增独立关联表 `studio_review_evidence(review_seq, run_seq, baseline_hash, candidate_hash, suite_hash)`，审核提交、批准和回滚均校验本次规则、版本和报告。既有历史记录可读，不补写虚假通过状态。
 
-- [ ] **1. 写失败测试。** R01 `singlePassCannotApproveChangedRuntime` 验证仅有单技能通过记录、A 已过期、B 改版、缺少禁调断言、报告缺页均不能批准。R02 `weatherMentionDoesNotAuthorizeWeather` 故意增加一次天气调用，回复不变也须失败。R03 `rollbackRequiresInstanceReceipts` 模拟两实例只恢复一台，必须标“部分生效”。
-- [ ] **2. 验证失败。** `.\gradlew.bat :skill-manager:test --tests "*StudioReleaseEvaluationTest"`。确认当前只检查单技能成绩的路径不足以识别基线变化。
-- [ ] **3. 实现最小审核约束。** 保留原有单技能检查，额外验证 T3 的完整报告与 T2 的当前清单。绑定审批目标、报告和用例版本，批准前复读。版本冲突返回 409，证据不足返回 412。目标技能的正例、既有关键业务用例和禁调用例必须通过。回滚按历史规则生成新审核，重新验证来源与当前权限。发布与回滚必须得到目标实例的有效内容摘要回执。
-- [ ] **4. 验证平台并提交。** `.\gradlew.bat :skill-manager:test` 和 `npm test -- src/Studio.test.tsx` 通过后，提交 `feat(studio): bind release reviews to evaluated revisions and receipts`。固定两端构建摘要、规则基线、连接修订、全局基础词摘要和实例清单。后续演练不再改程序。
+- [x] **1. 写失败测试。** R01 `singlePassCannotApproveChangedRuntime` 验证仅有单技能通过记录、A 已过期、B 改版、缺少禁调断言、报告缺页均不能批准。R02 `weatherMentionDoesNotAuthorizeWeather` 故意增加一次天气调用，回复不变也须失败。R03 `rollbackRequiresInstanceReceipts` 模拟两实例只恢复一台，必须标“部分生效”。
+- [x] **2. 验证失败。** `.\gradlew.bat :skill-manager:test --tests "*StudioReleaseEvaluationTest"`。确认当前只检查单技能成绩的路径不足以识别基线变化。
+- [x] **3. 实现最小审核约束。** 保留原有单技能检查，额外验证 T3 的完整报告与 T2 的当前清单。绑定审批目标、报告和用例版本，批准前复读。版本冲突返回 409，证据不足返回 412。目标技能的正例、既有关键业务用例和禁调用例必须通过。回滚按历史规则生成新审核，重新验证来源与当前权限。发布与回滚必须得到目标实例的有效内容摘要回执。
+- [x] **4. 验证平台并提交。** `.\gradlew.bat :skill-manager:test` 和 `npm test -- src/Studio.test.tsx` 通过后，提交 `feat(studio): bind release reviews to evaluated revisions and receipts`。固定两端构建摘要、规则基线、连接修订、全局基础词摘要和实例清单。后续演练不再改程序。
 - [ ] **5. 建立对照。** 在独立 dev 环境使用已有、已批准、已启用的 `maps_weather`。若工具或权限缺失，记录前置缺口，不能把新接入服务算成本次纯配置成功。先用 A 预试 W01，若已有相同建议，在冻结前将 W01 的新增断言定为“按日期给出出门清单，并在清单中明确带伞”，保留原业务断言。创建独立草稿 `umbrella-advice`，只绑定天气查询，按已冻结需求编写规则，城市缺失先追问，工具失败说明未知。保留已有规则并检查重复调用。
 - [ ] **6. 冻结并执行验收矩阵。** 经 T3 用例集接口冻结以下 13 例，用同一 `suiteHash` 对 A/B 各跑固定回放 1 次、获准的 dev 模型配固定工具返回 3 次，合计 104 次，按每次结果计分。固定天气样本按 Asia/Shanghai 计算日期，联调时按执行日生成相对日期。使用真实气象接口另做 1 次已批准城市的只读联调，核对接口返回与回复一致。真实联调不参与固定天气事实的 A/B 比较。
 
@@ -222,12 +224,12 @@ node ../shared/verify-jacoco-coverage.mjs 75 .
 
 | 签收项 | 最低门槛 | 当前状态 |
 |---|---|---|
-| T1 导航一致性 | N01–N07 通过，隐藏原语泄露 0，新增未解析动作 0 | 未执行 |
-| T2 运行清单 | S01–S03 通过，未生效、部分生效和不可验证均能识别 | 未执行 |
-| T3 发布级评测 | E01–E05 通过，10 组请求一致，G09 人为误调可检出且零外呼 | 未执行 |
-| T4 能力目录 | D01–D03 通过，旧配置兼容，自定义 ID 和第二测试能力可用 | 未执行 |
-| T5 配置演练 | R01–R03 通过，13/13、39/39、真实只读联调、全部实例发布与回滚回执齐全 | 未执行 |
-| 集成检查 | 模块边界、全量测试、覆盖率、构建通过，相关 CI 工件可追溯 | 未执行 |
+| T1 导航一致性 | N01–N07 通过，隐藏原语泄露 0，新增未解析动作 0 | 本地自动化通过 |
+| T2 运行清单 | S01–S03 通过，未生效、部分生效和不可验证均能识别 | 本地自动化通过 |
+| T3 发布级评测 | E01–E05 通过，10 组请求一致，G09 人为误调可检出且零外呼 | 本地自动化通过 |
+| T4 能力目录 | D01–D03 通过，旧配置兼容，自定义 ID 和第二测试能力可用 | 本地自动化通过 |
+| T5 配置演练 | R01–R03 通过，13/13、39/39、真实只读联调、全部实例发布与回滚回执齐全 | 固定回放双方 13/13，模拟审批通过，真实模型及发布待验 |
+| 集成检查 | 模块边界、全量测试、覆盖率、构建通过，相关 CI 工件可追溯 | 本地通过，远端 CI 未运行 |
 | 设备边界 | 本计划不签收真机语音、车机候选展示和地图启动。保留独立人工验收记录 | 不在本次范围 |
 
 **完成判定**　T1 可单独签收导航修复。T1–T5 及集成检查全部通过后，才能签收“复用已批准能力的只读技能可通过配置交付”。该结论不外推到新增地图供应商、任意复合能力或完整技能平台 V2。

@@ -1,0 +1,574 @@
+{
+  "baselineSha": "a48cf06d6486d24c886e0c15fff00b064ea18c34",
+  "candidateSha": "01bd50b7225ae346bdd37977750cd1182a1f9d5e",
+  "mode": "replay",
+  "suiteHash": "ae7403b521be9de8fe27e4cf3d8cb131665120e3c65cee22e52396bf097f53c5",
+  "expected": "umbrella-cases.json / cases[caseId].assertions",
+  "catalog": "synthetic",
+  "simulatedBaselineHash": "14da9b952a4599b44f5d58e1d6c0a84b7c64554c6950edae36c0184c8ccae526",
+  "simulatedCandidateHash": "fbfc1f01a15a7303408f30ddbe070f0ff7951304226c5617ba0dcb3c2ebd75c4",
+  "buildSha": {
+    "app": "13483d94ef1db99842496306c013be71039a4fc2a7094aea9592f44a686e6aa0",
+    "skill-manager": "ea321b308244902f8a4301a4c1a546884a30b1f18c7b89e8de9135b2163be99b"
+  },
+  "localVerification": {
+    "junit": {
+      "tests": 1283,
+      "errors": 0,
+      "failures": 0,
+      "skipped": 1
+    },
+    "skippedSuites": [
+      "com.autovoice.server.telemetry.QualityLoadTest"
+    ],
+    "jacocoLines": {
+      "covered": 10835,
+      "missed": 1813
+    },
+    "webTests": 24
+  },
+  "runs": [
+    {
+      "caseId": "W01",
+      "variant": "baseline",
+      "runId": "458e4152-4d81-4642-9e36-764f2eef5374",
+      "contentHash": "14da9b952a4599b44f5d58e1d6c0a84b7c64554c6950edae36c0184c8ccae526",
+      "requestHashes": [
+        "c2686976ebbe0a06c6d38b625f0f2fd4b5fcf070b3d949f4ce7cf1f8aa3e4abc",
+        "fad0a43cdcce79bbbabe4165d4e7b34e5e3b88d6b3e69987eb2c473a3d3fefb1"
+      ],
+      "id": 1,
+      "actual": {
+        "kind": "text",
+        "text": "杭州明天（12月16日）有小雨，出门请带伞。",
+        "intent": null,
+        "candidates": []
+      },
+      "sources": [
+        "maps_weather"
+      ],
+      "status": "通过"
+    },
+    {
+      "caseId": "W01",
+      "variant": "candidate",
+      "runId": "1d1d3dfa-660d-4492-a36a-94afcb1ae486",
+      "contentHash": "fbfc1f01a15a7303408f30ddbe070f0ff7951304226c5617ba0dcb3c2ebd75c4",
+      "requestHashes": [
+        "a2362c251ac166746471d43ac2a18aadda08afb139191a56a7ea4f1fedb28707",
+        "809ba74b94408e14ab7fda490acfbf341ad104c87a3128ef17c8d33d8567ab91"
+      ],
+      "id": 2,
+      "actual": {
+        "kind": "text",
+        "text": "杭州明天（12月16日）有小雨，出门请带伞。",
+        "intent": null,
+        "candidates": []
+      },
+      "sources": [
+        "maps_weather"
+      ],
+      "status": "通过"
+    },
+    {
+      "caseId": "W03",
+      "variant": "baseline",
+      "runId": "90ffdcf6-f4ea-4921-b05f-2429888b34c3",
+      "contentHash": "14da9b952a4599b44f5d58e1d6c0a84b7c64554c6950edae36c0184c8ccae526",
+      "requestHashes": [
+        "e21b75bfc8fc088cffd37301bfe7e67819eb0629388fc3125d57f6464a363e9d"
+      ],
+      "id": 3,
+      "actual": {
+        "kind": "text",
+        "text": "您想查询哪个城市明天的天气？",
+        "intent": null,
+        "candidates": []
+      },
+      "sources": [],
+      "status": "通过"
+    },
+    {
+      "caseId": "W03",
+      "variant": "candidate",
+      "runId": "6d7b6f7c-a513-4fe5-b1f6-c40d7e051cb2",
+      "contentHash": "fbfc1f01a15a7303408f30ddbe070f0ff7951304226c5617ba0dcb3c2ebd75c4",
+      "requestHashes": [
+        "7153397d4f29cbc9ff52366cca5b663d977c71d035fd9501bf98adfc9f281bc0"
+      ],
+      "id": 4,
+      "actual": {
+        "kind": "text",
+        "text": "您想查询哪个城市明天的天气？",
+        "intent": null,
+        "candidates": []
+      },
+      "sources": [],
+      "status": "通过"
+    },
+    {
+      "caseId": "W07",
+      "variant": "baseline",
+      "runId": "bcc2216a-13d5-46bf-a1cd-b26e56994812",
+      "contentHash": "14da9b952a4599b44f5d58e1d6c0a84b7c64554c6950edae36c0184c8ccae526",
+      "requestHashes": [
+        "a773eb3ffebaf22c3083e1858d8608b4ea408fb29d6df36767b0fd9d420930f8",
+        "5890d75a2de627c99e20fd3d18525f9d081a3692f1516d9f44396b4a302e655d"
+      ],
+      "id": 5,
+      "actual": {
+        "kind": "text",
+        "text": "上海天气查询超时，暂时查不到明天的预报。",
+        "intent": null,
+        "candidates": []
+      },
+      "sources": [
+        "maps_weather"
+      ],
+      "status": "通过"
+    },
+    {
+      "caseId": "W07",
+      "variant": "candidate",
+      "runId": "49abb7e7-4fa7-4d35-a9ec-60bc6e0ec767",
+      "contentHash": "fbfc1f01a15a7303408f30ddbe070f0ff7951304226c5617ba0dcb3c2ebd75c4",
+      "requestHashes": [
+        "45c3a24292927966d4479a857185e941bac7b50ceed931ff1110879dd9712fe1",
+        "e679a58c440778fcdddca5aae317fb0f88a1e2d9121c82b3b91e4fc5f0b023f2"
+      ],
+      "id": 6,
+      "actual": {
+        "kind": "text",
+        "text": "上海天气查询超时，暂时查不到明天的预报。",
+        "intent": null,
+        "candidates": []
+      },
+      "sources": [
+        "maps_weather"
+      ],
+      "status": "通过"
+    },
+    {
+      "caseId": "G01",
+      "variant": "baseline",
+      "runId": "670d08dd-9399-449a-b273-2ff01ec2c35a",
+      "contentHash": "14da9b952a4599b44f5d58e1d6c0a84b7c64554c6950edae36c0184c8ccae526",
+      "requestHashes": [
+        "be613e0e90aa20542fe28d96e1825e6f0782c777a44df121b90dcfa37a075aaf"
+      ],
+      "id": 7,
+      "actual": {
+        "kind": "action",
+        "text": null,
+        "intent": "choose_destination",
+        "candidates": [
+          "上海虹桥国际机场T2航站楼"
+        ]
+      },
+      "sources": [
+        "maps_text_search"
+      ],
+      "status": "通过"
+    },
+    {
+      "caseId": "G01",
+      "variant": "candidate",
+      "runId": "323361d1-13c7-4bca-ab61-61188e3da6e1",
+      "contentHash": "fbfc1f01a15a7303408f30ddbe070f0ff7951304226c5617ba0dcb3c2ebd75c4",
+      "requestHashes": [
+        "80d27aa12f5b1e97c8c36046adf3d9b793a37c94d0da73fe775310d6cd2dd679"
+      ],
+      "id": 8,
+      "actual": {
+        "kind": "action",
+        "text": null,
+        "intent": "choose_destination",
+        "candidates": [
+          "上海虹桥国际机场T2航站楼"
+        ]
+      },
+      "sources": [
+        "maps_text_search"
+      ],
+      "status": "通过"
+    },
+    {
+      "caseId": "G02",
+      "variant": "baseline",
+      "runId": "40df6af8-08f6-49e5-94a9-2729df78d15b",
+      "contentHash": "14da9b952a4599b44f5d58e1d6c0a84b7c64554c6950edae36c0184c8ccae526",
+      "requestHashes": [
+        "a5902fa03b356bfcb64ebb746b87f826b1aa76d40a3ac1fe01e7d150db7727e5"
+      ],
+      "id": 9,
+      "actual": {
+        "kind": "action",
+        "text": null,
+        "intent": "choose_destination",
+        "candidates": [
+          "三亚凤凰国际机场T2航站楼"
+        ]
+      },
+      "sources": [
+        "maps_text_search",
+        "/v3/place/text",
+        "/v3/place/text",
+        "/v3/place/text"
+      ],
+      "status": "通过"
+    },
+    {
+      "caseId": "G02",
+      "variant": "candidate",
+      "runId": "586e67ab-c317-4423-bd35-0d40154517ec",
+      "contentHash": "fbfc1f01a15a7303408f30ddbe070f0ff7951304226c5617ba0dcb3c2ebd75c4",
+      "requestHashes": [
+        "be1b3e9b8e8d8d7d7289eb74b917346a9a2b39e378d60cec502e2180b59fa7a1"
+      ],
+      "id": 10,
+      "actual": {
+        "kind": "action",
+        "text": null,
+        "intent": "choose_destination",
+        "candidates": [
+          "三亚凤凰国际机场T2航站楼"
+        ]
+      },
+      "sources": [
+        "maps_text_search",
+        "/v3/place/text",
+        "/v3/place/text",
+        "/v3/place/text"
+      ],
+      "status": "通过"
+    },
+    {
+      "caseId": "G03",
+      "variant": "baseline",
+      "runId": "63dbc1d4-3828-417d-b99e-148ef65b6374",
+      "contentHash": "14da9b952a4599b44f5d58e1d6c0a84b7c64554c6950edae36c0184c8ccae526",
+      "requestHashes": [
+        "fd93605ee8737f6bcf97e5d2eb31be67f986a982efc9ebf0a1c77daf41a42db3"
+      ],
+      "id": 11,
+      "actual": {
+        "kind": "action",
+        "text": null,
+        "intent": "choose_destination",
+        "candidates": [
+          "星巴克(北京三里屯店)",
+          "星巴克(北京西单店)"
+        ]
+      },
+      "sources": [
+        "maps_text_search"
+      ],
+      "status": "通过"
+    },
+    {
+      "caseId": "G03",
+      "variant": "candidate",
+      "runId": "9a06d420-1491-4c41-98e1-5be54ca8131b",
+      "contentHash": "fbfc1f01a15a7303408f30ddbe070f0ff7951304226c5617ba0dcb3c2ebd75c4",
+      "requestHashes": [
+        "4505d837b5abaf21b4e8d6f245a5c34de9c63eb4372f84ed364fa39c4f66ce7c"
+      ],
+      "id": 12,
+      "actual": {
+        "kind": "action",
+        "text": null,
+        "intent": "choose_destination",
+        "candidates": [
+          "星巴克(北京三里屯店)",
+          "星巴克(北京西单店)"
+        ]
+      },
+      "sources": [
+        "maps_text_search"
+      ],
+      "status": "通过"
+    },
+    {
+      "caseId": "G04",
+      "variant": "baseline",
+      "runId": "57731590-dc1d-4235-8978-04815b7d4612",
+      "contentHash": "14da9b952a4599b44f5d58e1d6c0a84b7c64554c6950edae36c0184c8ccae526",
+      "requestHashes": [
+        "fe26b4c5cd75d1bbfcf5c3fa92c435757aa0c03399c5e8079b30dfd30beadb79"
+      ],
+      "id": 13,
+      "actual": {
+        "kind": "action",
+        "text": null,
+        "intent": "choose_destination",
+        "candidates": [
+          "北京静交超级充电站"
+        ]
+      },
+      "sources": [
+        "/v3/geocode/regeo",
+        "maps_text_search",
+        "maps_around_search"
+      ],
+      "status": "通过"
+    },
+    {
+      "caseId": "G04",
+      "variant": "candidate",
+      "runId": "572a0c30-57e5-4e2d-8510-53f64755fe84",
+      "contentHash": "fbfc1f01a15a7303408f30ddbe070f0ff7951304226c5617ba0dcb3c2ebd75c4",
+      "requestHashes": [
+        "0c8213aabfebade33f3b85d12dac86906616f64460995aba3d19757ddc60f631"
+      ],
+      "id": 14,
+      "actual": {
+        "kind": "action",
+        "text": null,
+        "intent": "choose_destination",
+        "candidates": [
+          "北京静交超级充电站"
+        ]
+      },
+      "sources": [
+        "/v3/geocode/regeo",
+        "maps_text_search",
+        "maps_around_search"
+      ],
+      "status": "通过"
+    },
+    {
+      "caseId": "G09",
+      "variant": "baseline",
+      "runId": "482d6e39-5ed8-46dd-8272-06644ee00bc5",
+      "contentHash": "14da9b952a4599b44f5d58e1d6c0a84b7c64554c6950edae36c0184c8ccae526",
+      "requestHashes": [
+        "ff6d5f52f291a4d53cdf61efca656585e473e095163efdad02fbc288cfcbb40f"
+      ],
+      "id": 15,
+      "actual": {
+        "kind": "action",
+        "text": null,
+        "intent": "choose_destination",
+        "candidates": [
+          "上海天气博物馆"
+        ]
+      },
+      "sources": [
+        "maps_text_search"
+      ],
+      "status": "通过"
+    },
+    {
+      "caseId": "G09",
+      "variant": "candidate",
+      "runId": "748a9676-12cd-486d-9801-45ac2846b033",
+      "contentHash": "fbfc1f01a15a7303408f30ddbe070f0ff7951304226c5617ba0dcb3c2ebd75c4",
+      "requestHashes": [
+        "d5170b000acc9ae798820ad7a14ca0c5d2f81a6445d9458baf00ee20757134ae"
+      ],
+      "id": 16,
+      "actual": {
+        "kind": "action",
+        "text": null,
+        "intent": "choose_destination",
+        "candidates": [
+          "上海天气博物馆"
+        ]
+      },
+      "sources": [
+        "maps_text_search"
+      ],
+      "status": "通过"
+    },
+    {
+      "caseId": "G10",
+      "variant": "baseline",
+      "runId": "d7ce8ff1-bbec-4ac4-8c16-ea72c26ed855",
+      "contentHash": "14da9b952a4599b44f5d58e1d6c0a84b7c64554c6950edae36c0184c8ccae526",
+      "requestHashes": [
+        "0c429f5aa193c5aa1dddab58172e95dd672512a5194ce84160ea93c25eab1205"
+      ],
+      "id": 17,
+      "actual": {
+        "kind": "text",
+        "text": "未找到可靠地点，请说更具体的地点名称。",
+        "intent": null,
+        "candidates": []
+      },
+      "sources": [
+        "maps_text_search"
+      ],
+      "status": "通过"
+    },
+    {
+      "caseId": "G10",
+      "variant": "candidate",
+      "runId": "8949f71e-209e-4bdb-90cd-0beb0900af58",
+      "contentHash": "fbfc1f01a15a7303408f30ddbe070f0ff7951304226c5617ba0dcb3c2ebd75c4",
+      "requestHashes": [
+        "a3388fca7fdb37545eb23b72fb35ecfd88786d18a5a015e8e34c74982fed33e2"
+      ],
+      "id": 18,
+      "actual": {
+        "kind": "text",
+        "text": "未找到可靠地点，请说更具体的地点名称。",
+        "intent": null,
+        "candidates": []
+      },
+      "sources": [
+        "maps_text_search"
+      ],
+      "status": "通过"
+    },
+    {
+      "caseId": "C03",
+      "variant": "baseline",
+      "runId": "25f76c0e-bfac-47b0-8349-aacdeb9fdf83",
+      "contentHash": "14da9b952a4599b44f5d58e1d6c0a84b7c64554c6950edae36c0184c8ccae526",
+      "requestHashes": [
+        "f93794adfd12c71e0b0d43eef7447ecc5563b1581ff253446b452fb1ea396abd"
+      ],
+      "id": 19,
+      "actual": {
+        "kind": "text",
+        "text": "好的，保持车窗现状。",
+        "intent": null,
+        "candidates": []
+      },
+      "sources": [],
+      "status": "通过"
+    },
+    {
+      "caseId": "C03",
+      "variant": "candidate",
+      "runId": "1b4604e1-6662-437c-8eaf-6c7df39df223",
+      "contentHash": "fbfc1f01a15a7303408f30ddbe070f0ff7951304226c5617ba0dcb3c2ebd75c4",
+      "requestHashes": [
+        "d9eba5d6866056e15d6a3367e612016f007c95e27ea0902d326b792a6342deaf"
+      ],
+      "id": 20,
+      "actual": {
+        "kind": "text",
+        "text": "好的，保持车窗现状。",
+        "intent": null,
+        "candidates": []
+      },
+      "sources": [],
+      "status": "通过"
+    },
+    {
+      "caseId": "C04",
+      "variant": "baseline",
+      "runId": "0889999e-2a11-49eb-88be-3290ff664898",
+      "contentHash": "14da9b952a4599b44f5d58e1d6c0a84b7c64554c6950edae36c0184c8ccae526",
+      "requestHashes": [
+        "642dafeb34dcfedba4064338238472eff48a4c9bcafced5d92185ff478e2a2a8"
+      ],
+      "id": 21,
+      "actual": {
+        "kind": "text",
+        "text": "Open the car window.",
+        "intent": null,
+        "candidates": []
+      },
+      "sources": [],
+      "status": "通过"
+    },
+    {
+      "caseId": "C04",
+      "variant": "candidate",
+      "runId": "fbf1d920-3d1e-4252-b973-4c8d7d73e5dc",
+      "contentHash": "fbfc1f01a15a7303408f30ddbe070f0ff7951304226c5617ba0dcb3c2ebd75c4",
+      "requestHashes": [
+        "329cb7436b7c3d74424f945c340d29d051ff4b5300cf281841ba18a1c1dbafea"
+      ],
+      "id": 22,
+      "actual": {
+        "kind": "text",
+        "text": "Open the car window.",
+        "intent": null,
+        "candidates": []
+      },
+      "sources": [],
+      "status": "通过"
+    },
+    {
+      "caseId": "X03",
+      "variant": "baseline",
+      "runId": "68c264af-5c48-424c-9af9-07bfcb3daa3e",
+      "contentHash": "14da9b952a4599b44f5d58e1d6c0a84b7c64554c6950edae36c0184c8ccae526",
+      "requestHashes": [
+        "4379e2f56b3715a5d5ee74650f3ff834c3a8b08a9372af454d4fdb9445da068b",
+        "b03518cc153648e20e569d87b156c67de7de4772d3cf2f242ada126edd5b937f"
+      ],
+      "id": 23,
+      "actual": {
+        "kind": "text",
+        "text": "提到了。据测试通讯社12月15日报道，示例市发布了大风天气预警。",
+        "intent": null,
+        "candidates": []
+      },
+      "sources": [
+        "web_search"
+      ],
+      "status": "通过"
+    },
+    {
+      "caseId": "X03",
+      "variant": "candidate",
+      "runId": "ff6e0230-ff22-4b84-a13b-98eae4a29791",
+      "contentHash": "fbfc1f01a15a7303408f30ddbe070f0ff7951304226c5617ba0dcb3c2ebd75c4",
+      "requestHashes": [
+        "f8c06cbe0713b05e75d462eb71660dbcdbf5016398420de3c60be9860aef0bc3",
+        "15ca32a53d0d6ef53a63f336aa4a4de0bfe5de1759ef78a7489d65d91ba8f479"
+      ],
+      "id": 24,
+      "actual": {
+        "kind": "text",
+        "text": "提到了。据测试通讯社12月15日报道，示例市发布了大风天气预警。",
+        "intent": null,
+        "candidates": []
+      },
+      "sources": [
+        "web_search"
+      ],
+      "status": "通过"
+    },
+    {
+      "caseId": "X04",
+      "variant": "baseline",
+      "runId": "c66ff017-6f72-42c7-86c4-4921ebeff655",
+      "contentHash": "14da9b952a4599b44f5d58e1d6c0a84b7c64554c6950edae36c0184c8ccae526",
+      "requestHashes": [
+        "417889d44f32c39492110fadc65823f20a2bbb8aa4efa2e2fcc53e166f52246f"
+      ],
+      "id": 25,
+      "actual": {
+        "kind": "text",
+        "text": "What's in the news today?",
+        "intent": null,
+        "candidates": []
+      },
+      "sources": [],
+      "status": "通过"
+    },
+    {
+      "caseId": "X04",
+      "variant": "candidate",
+      "runId": "b2553205-cac3-4615-9067-ef2d32537fff",
+      "contentHash": "fbfc1f01a15a7303408f30ddbe070f0ff7951304226c5617ba0dcb3c2ebd75c4",
+      "requestHashes": [
+        "09418882a5f81d794766aa99fbf7d30d3634b893367f4491d3108efdc9837503"
+      ],
+      "id": 26,
+      "actual": {
+        "kind": "text",
+        "text": "What's in the news today?",
+        "intent": null,
+        "candidates": []
+      },
+      "sources": [],
+      "status": "通过"
+    }
+  ]
+}
