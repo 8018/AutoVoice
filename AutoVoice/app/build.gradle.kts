@@ -136,6 +136,7 @@ android {
             jniLibs.srcDir(extractAmapSdk.map { amapBuildDir.get().dir("lib") })
         }
     }
+    if (amapEnabled) sourceSets.getByName("test").java.srcDir("src/testAmap/kotlin")
     sourceSets.getByName("test").resources.srcDir("../../shared/fixtures")
 
     testOptions {
@@ -261,6 +262,11 @@ dependencies {
             !rootProject.file("engine/adapter-iflytek/libs/$sdk.aar").isFile) {
             add("test${channel}RuntimeOnly", project(":engine:iflytek-sdk-stub"))
         }
+    }
+    if (amapEnabled) {
+        testImplementation("org.mockito:mockito-core:5.11.0")
+        testImplementation("net.bytebuddy:byte-buddy:1.14.19")
+        testImplementation("net.bytebuddy:byte-buddy-agent:1.14.19")
     }
     testImplementation(libs.junit)
     testDebugImplementation(libs.junit4)

@@ -17,8 +17,14 @@ class NavigationRuntimeTest {
         var now = 0L
         val timers = mutableMapOf<Runnable, Long>()
         override fun elapsedMs() = now
-        override fun isMainThread() = true
-        override fun post(task: Runnable) = task.run()
+        var isMain = true
+        val posted = mutableListOf<Runnable>()
+        override fun isMainThread() = isMain
+        override fun post(task: Runnable) { posted.add(task) }
+        fun drain() {
+            isMain = true
+            while (posted.isNotEmpty()) posted.removeAt(0).run()
+        }
         override fun postDelayed(task: Runnable, delayMs: Long) { timers[task] = now + delayMs }
         override fun removeCallbacks(task: Runnable) { timers.remove(task) }
         override fun clear() = timers.clear()
@@ -704,6 +710,194 @@ class NavigationRuntimeTest {
         main.advance(60_000)
         assertFalse(state.showMap)
         assertNull(state.snapshot.active)
+    }
+
+    private val stations = listOf(MapAlongStop(NavigationTarget("沿途加油站", 31.13, 121.13)))
+
+    private fun MapSearch.receipt(values: List<MapAlongStop>? = stations) =
+        NavigationMapEvent.SearchResults(operationId, identity, values)
+
+    @Test fun searchDeadlineAppliesEvenWhenHandlerSleepsAndOldTimersCannotClearNewResults() {
+        val current = newRuntime()
+        val key = current.driving()
+        assertEquals("正在搜索沿途加油站", current.mapCommand(key, "沿途找个加油站"))
+        val late = requireNotNull(current.currentSearch())
+        main.now += 12_000
+        map.emit(late.receipt())
+        assertNull(state.snapshot.search)
+        assertEquals(NavigationOutcome.TIMEOUT, samples.single { it.id == late.operationId }.outcome)
+        current.search(MapAlongCategory.GAS)
+        val first = requireNotNull(current.currentSearch())
+        map.emit(first.receipt())
+        main.advance(29_999)
+        assertEquals(stations, current.currentSearch()?.results)
+        main.now++
+        assertNull(current.currentSearch())
+        current.search(MapAlongCategory.GAS)
+        val second = requireNotNull(current.currentSearch())
+        map.emit(second.receipt())
+        map.emit(first.receipt(emptyList()))
+        main.advance(1)
+        assertEquals(second.operationId, current.currentSearch()?.operationId)
+        assertEquals(stations, current.currentSearch()?.results)
+        main.advance(29_999)
+        assertNull(state.snapshot.search)
+        assertEquals(key, current.activeTrip())
+    }
+
+    @Test fun interruptionAndFailureNeverRestoreAnEarlierList() {
+        val current = newRuntime()
+        assertTrue(current.search(MapAlongCategory.FOOD).contains("没有可查询"))
+        val key = current.driving()
+        current.search(MapAlongCategory.GAS)
+        val original = requireNotNull(current.currentSearch())
+        current.search(MapAlongCategory.TOILET)
+        val next = requireNotNull(current.currentSearch())
+        map.emit(original.receipt())
+        assertEquals(next, current.currentSearch())
+        map.emit(next.receipt(null))
+        assertEquals("暂未取得沿途地点", state.message)
+        current.search(MapAlongCategory.FOOD)
+        map.emit(requireNotNull(current.currentSearch()).receipt(emptyList()))
+        assertTrue(state.message.orEmpty().contains("没有返回"))
+        assertEquals("已放弃沿途搜索", current.mapCommand(key, "取消沿途搜索"))
+        assertEquals("当前没有沿途搜索", current.mapCommand(key, "取消沿途搜索"))
+        current.search(MapAlongCategory.CHARGING)
+        val pending = requireNotNull(current.currentSearch())
+        current.mapCommand(key, "确认结束导航")
+        map.emit(pending.receipt())
+        assertNull(state.snapshot.search)
+        assertEquals(listOf(pending.identity), map.stops)
+        assertEquals(listOf(NavigationOutcome.REJECTED, NavigationOutcome.CANCELLED, NavigationOutcome.FAILED,
+            NavigationOutcome.NO_RESULTS, NavigationOutcome.CANCELLED),
+            samples.filter { it.operation == NavigationOperation.SEARCH }.map { it.outcome })
+    }
+
+    @Test fun synchronousSearchReceiptWinsEvenWhenPortThenThrows() {
+        val current = newRuntime { sink ->
+            object : MapAdapter(sink) {
+                override fun search(operationId: String, identity: MapTripIdentity, category: MapAlongCategory): Boolean {
+                    if (category == MapAlongCategory.GAS) emit(NavigationMapEvent.SearchResults(operationId, identity, stations))
+                    error("port disconnected")
+                }
+            }
+        }
+        current.driving()
+        assertEquals("已取得沿途地点", current.search(MapAlongCategory.GAS))
+        main.advance(12_000)
+        assertEquals(stations, current.currentSearch()?.results)
+        assertEquals("暂时无法读取剩余路线", current.search(MapAlongCategory.FOOD))
+        assertNull(current.currentSearch())
+    }
+
+    @Test fun queuedVoiceActionsCannotOperateOnANewerSearchOrReroutedTrip() {
+        val current = newRuntime()
+        val key = current.driving()
+        current.search(MapAlongCategory.GAS)
+        val first = requireNotNull(current.currentSearch())
+        main.isMain = false
+        current.mapCommand(key, "取消沿途搜索")
+        main.isMain = true
+        current.search(MapAlongCategory.FOOD)
+        val replacement = requireNotNull(current.currentSearch())
+        main.drain()
+        assertEquals(replacement, current.currentSearch())
+        main.isMain = false
+        current.mapCommand(key, "沿途找个加油站")
+        current.stopTrip(key)
+        main.isMain = true
+        map.emit(NavigationMapEvent.RouteChanged(first.identity, "detour"))
+        main.drain()
+        assertTrue(map.stops.isEmpty())
+        assertNull(current.currentSearch())
+        assertNotEquals(key, current.activeTrip())
+    }
+
+    @Test fun commandsRequireActiveRouteAndArrivalEstimateRequiresFreshProgress() {
+        val current = newRuntime()
+        assertEquals("当前无法调整地图", current.mapCommand(null, "放大地图"))
+        current.setMapVisible(true)
+        assertFalse(state.showMap)
+        val key = current.driving()
+        assertTrue(current.mapCommand(key, "几点到").orEmpty().endsWith("到达"))
+        current.setMapVisible(false)
+        assertFalse(state.showMap)
+        assertEquals("导航播报音量已设为百分之80", current.mapCommand(key, "导航音量设为80%"))
+        assertEquals("导航播报音量已设为百分之70", current.mapCommand(key, "导航音量小一点"))
+        assertTrue(current.mapCommand(key, "导航音量到101").orEmpty().contains("请输入"))
+        for (phrase in listOf("切换路况图", "切换卫星图", "显示普通地图")) {
+            assertEquals("已发送地图操作", current.mapCommand(key, phrase))
+        }
+        assertTrue(current.mapCommand(key, "清除导航记录").orEmpty().contains("没有保存"))
+        main.advance(30_001)
+        assertEquals("当前无法确认预计到达时间", current.mapCommand(key, "预计几点到"))
+        current.previewEdit(key, modified) { assertNull(it) }
+        assertTrue(map.stops.isEmpty())
+    }
+
+    @Test fun refusedPresentationCallsReturnFailuresWithoutChangingTrip() {
+        val current = newRuntime { sink ->
+            object : MapAdapter(sink) {
+                override fun applyView(action: MapViewAction) = false
+                override fun setGuidanceMuted(muted: Boolean) = false
+                override fun setGuidanceVolume(volume: Float) = false
+            }
+        }
+        val key = current.driving()
+        for (phrase in listOf("导航静音", "导航声音小一点", "关闭路况")) {
+            assertTrue(current.mapCommand(key, phrase).orEmpty().contains("无法调整"))
+        }
+        assertEquals(key, current.activeTrip())
+        assertEquals(3, samples.count { it.outcome == NavigationOutcome.FAILED })
+    }
+
+    @Test fun emptyRouteResponseAndRevokedQueuedStartNeverLaunchSdk() {
+        val current = newRuntime()
+        var failures = 0
+        current.planTrip(MapPlanRequest("empty", trip, null, RoutePreference.DEFAULT)) { if (it == null) failures++ }
+        map.emit(NavigationMapEvent.Routes("empty", emptyList()))
+        assertEquals(1, failures)
+        current.planTrip(MapPlanRequest("plan", trip, null, RoutePreference.DEFAULT)) { }
+        map.routes()
+        var valid = true
+        main.isMain = false
+        assertEquals(NavigationActionStatus.PENDING, current.dispatchStart("one", trip, "plan", "path") { valid }.status)
+        valid = false
+        main.drain()
+        assertNull(current.activeTrip())
+        assertEquals(0, map.starts)
+        assertFalse(current.dispatchStart("one", trip, "plan", "path") { true }.accepted)
+    }
+
+    @Test fun explicitStartRejectionAndMissingReceiptHaveDifferentRecoveryRules() {
+        val current = newRuntime { sink ->
+            object : MapAdapter(sink) {
+                override fun start(request: MapStart): Boolean {
+                    super.start(request)
+                    if (starts == 1) return false
+                    error("response lost")
+                }
+            }
+        }
+        fun attempt(id: String): NavigationActionStatus {
+            current.planTrip(MapPlanRequest(id, trip, null, RoutePreference.DEFAULT)) {}
+            map.routes()
+            return current.dispatchStart(id, trip, id, "path") { true }.status
+        }
+        assertEquals(NavigationActionStatus.FAILED, attempt("refused"))
+        assertNull(journal.saved)
+        assertEquals(NavigationActionStatus.UNKNOWN, attempt("unknown"))
+        assertEquals("unknown", journal.saved?.operationId)
+        assertFalse(current.dispatchStart("another", trip, null, null) { true }.accepted)
+        assertEquals(2, map.starts)
+        assertTrue(uris.isEmpty())
+    }
+
+    @Test fun externalHandoffExceptionBlocksAutomaticRetries() {
+        runtime.enableUnifiedNavigation { uris.add(it); error("handoff unknown") }
+        assertEquals(NavigationActionStatus.UNKNOWN, runtime.dispatchStart("one", trip, null, null) { true }.status)
+        assertFalse(runtime.dispatchStart("another", trip, null, null) { true }.accepted)
+        assertEquals(1, uris.size)
     }
 
     @Test fun replacedPlanRejectsDelayedRoutes() {

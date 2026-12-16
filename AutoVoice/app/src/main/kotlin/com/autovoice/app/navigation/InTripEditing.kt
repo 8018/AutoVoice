@@ -27,9 +27,15 @@ internal class InTripEditing(
         private fun insertion(text: String) = insertAfter.matchEntire(text)
             ?.takeUnless { timeAnchor.containsMatchIn(it.groupValues[1]) }
 
-        fun isEditRequest(text: String) = addCommand.containsMatchIn(text) || another.matches(text) ||
-            insertion(text) != null ||
-            Regex("途[径经]点|删|移除|去掉|不去了|不要了|移到|移动到|放到|放在|挪到|排到|排在|换成|改成|改为").containsMatchIn(text)
+        private val otherCommand = Regex(
+            "(?:闹钟|日程|联系人|歌词|播放列表|车窗|空调|音乐|备忘录|消息)" +
+                "(?:调到|调成|改成|改为|换成|设为|设置|删掉|删除|不要了|吧?$)"
+        )
+        private fun otherBusiness(text: String) = !text.contains("途经点") && !text.contains("途径点") &&
+            otherCommand.containsMatchIn(text)
+        fun isEditRequest(text: String) = !otherBusiness(text) && (addCommand.containsMatchIn(text) ||
+            another.matches(text) || insertion(text) != null ||
+            Regex("途[径经]点|删|移除|去掉|不去了|不要了|移到|移动到|放到|放在|挪到|排到|排在|换成|改成|改为").containsMatchIn(text))
         private val askDelete = Regex("(?:再)?(?:删除|删掉|删|移除|去掉)(?:一个|个|哪个)?途经点吧?")
         private val clearAnswer = Regex("(?:全部|全都|都)(?:删掉|删除|删了|移除|不要了|清空)吧?")
         private val lastChoice = Regex("(?:选择|选|就)?最后一[个家站]吧?")
@@ -64,6 +70,7 @@ internal class InTripEditing(
         var replace: String? = null
         var asking = false
         var question: RouteQuestion? = null
+        var listingRoute = false
         var choices = emptyList<Candidate>()
         val alternatives = mutableMapOf<String, List<Candidate>>()
         var remove: String? = null
@@ -80,6 +87,7 @@ internal class InTripEditing(
         }
         fun resetQuestion() {
             question = null
+            listingRoute = false
             asking = false
             choices = emptyList()
             replace = null
@@ -251,13 +259,21 @@ internal class InTripEditing(
         val point = shown.search?.results?.getOrNull(index)?.target ?: return "该地点已失效"
         val route = remaining() ?: return "暂时无法核实剩余行程"
         val d = draft ?: newDraft(input.active, route)
-        draft = d
-        expires = now() + 300_000
-        val indexInDraft = d.choices.indexOfFirst { it.id == "${shown.search?.operationId}:$index" }
-        if (indexInDraft >= 0) return choose(d, indexInDraft)
-        if (d.searching || d.remove != null || d.replace != null || d.after != null)
+        val indexInDraft = d.choices.indexOfFirst {
+            it.search == shown.search && it.id == "${shown.search?.operationId}:$index"
+        }
+        if (indexInDraft >= 0) {
+            if (input.visible?.options?.getOrNull(indexInDraft)?.first != d.choices[indexInDraft].id)
+                return "请先查看最新候选再选择"
+            return choose(d, indexInDraft)
+        }
+        return addMapPoint(d, point)
+    }
+
+    private fun addMapPoint(d: Draft, point: NavigationTarget): String {
+        if (d.searching || d.question != null || d.choices.isNotEmpty() || d.remove != null ||
+            d.replace != null || d.after != null || switchRequest != null)
             return "请从当前修改候选中选择"
-        d.resetQuestion()
         return add(d, point)
     }
 
@@ -268,14 +284,19 @@ internal class InTripEditing(
         val text = when (id) {
             null -> if (switchRequest == null) "取消修改" else "继续修改"
             value.confirm -> if (switchRequest == null) "确认修改" else "放弃修改"
-            else -> "第" + (value.options.indexOfFirst { it.first == id } + 1) + "个"
+            else -> {
+                val index = value.options.indexOfFirst { it.first == id }
+                if (index < 0) return "该选项已失效，请重新选择"
+                "第${index + 1}个"
+            }
         }
         return accept(input, text, null)
     }
 
     private fun show(d: Draft, msg: String, options: List<Pair<String,String>> = emptyList(),
-                     step: Step = Step.DETAILS, switch: (() -> String)? = null): String {
+                     step: Step = Step.DETAILS, switch: (() -> String)? = null, listingRoute: Boolean = false): String {
         switchRequest = switch
+        d.listingRoute = listingRoute
         visible = null
         pausedList = null
         val identity = TaskIdentity(d.id, d.id, ++version)
@@ -315,6 +336,8 @@ internal class InTripEditing(
         if ((d.route().waypoints + d.original.destination).any {
                 it.latitude == point.latitude && it.longitude == point.longitude
             }) return "该地点已在行程中"
+        draft = d
+        expires = now() + 300_000
         val id = UUID.randomUUID().toString()
         val before = d.editor.revision
         val stop = EditStop(id, point.name)
@@ -414,8 +437,10 @@ internal class InTripEditing(
         val ordinal = ordinalChoice.matchEntire(if (draft?.question != null) text.removeSuffix("途经点") else text)
         if (draft != null && !explicit && panel == null && (last || ordinal != null))
             return "请先说继续修改，再选择途经点"
-        if (draft == null && !text.contains("途经点") &&
-            Regex("闹钟|日程|联系人|歌词|播放列表|车窗|空调|音乐|备忘录|消息").containsMatchIn(text)) return null
+        if (otherBusiness(text)) {
+            pause()
+            return null
+        }
         if (input.active == null && !text.contains("途经点") && !adding) return null
         val key = input.active ?: return "当前无法确认应用内导航，请在地图中操作"
         switchRequest?.let { submit ->
@@ -489,16 +514,12 @@ internal class InTripEditing(
             input.visible?.options?.takeIf { shown && it.isNotEmpty() }?.lastIndex ?: return "请明确要修改的途经点"
         } else ordinal?.groupValues?.get(1)?.let { "一二三四五12345".indexOf(it) % 5 }
         if (number != null && adding && d.choices.isEmpty()) {
-            if (d.searching || d.remove != null || d.replace != null || d.after != null)
-                return "请从当前修改候选中选择"
             val search = input.search
             if (search == null || search != along()) return "请先搜索沿途地点"
             val identity = search.identity
             if (key != "${identity.tripId}:${identity.revision}:${identity.pathId}") return "沿途地点已过期"
             val point = search.results?.getOrNull(number)?.target ?: return "没有这个沿途地点"
-            draft = d
-            expires = now() + 300_000
-            return add(d, point)
+            return addMapPoint(d, point)
         }
         if (number != null) {
             val id = input.visible?.options?.getOrNull(number)?.first
@@ -512,7 +533,7 @@ internal class InTripEditing(
         val previous = recent?.takeIf { it.until > now() && it.trip == route && it.key != key &&
             it.key.substringBefore(':') == key.substringBefore(':') }
         val editText = when {
-            d.question == RouteQuestion.Delete && shown && input.visible?.options?.isNotEmpty() == true && clearAnswer.matches(text) ->
+            switchRequest == null && (d.question == RouteQuestion.Delete || d.listingRoute) && shown && clearAnswer.matches(text) ->
                 "清空途经点"
             draft == null && previous != null && text in setOf("刚才那个不要了", "刚才加的那个不要了", "刚加的那个删了", "删除刚才加的途经点") ->
                 "删除第${route.waypoints.indexOf(previous.added) + 1}个"
@@ -534,7 +555,7 @@ internal class InTripEditing(
             if (options.isEmpty()) return show(d, "没有剩余途经点")
             if (deletion) return askRoute(d, RouteQuestion.Delete)
             val names = options.mapIndexed { i, p -> "第"+(i+1)+"个"+p.second }.joinToString("，")
-            return show(d, names + "，终点是"+route.destination.name)
+            return show(d, names + "，终点是" + route.destination.name, listingRoute = true)
         }
         if (retry) {
             d.resetQuestion()

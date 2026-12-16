@@ -5,6 +5,18 @@ import org.junit.jupiter.api.Assertions.*
 import org.junit.jupiter.api.Test
 
 class ContextCoordinatorTest {
+    @Test fun onlyAdoptedExchangesReachTheNextSnapshot() {
+        val context = ContextCoordinator(emptyList())
+        context.capture("a", "第二个")
+        context.reply("a", "未经仲裁的回复")
+        assertEquals(emptyList<Any>(), context.freeze("b")["history"])
+        context.adopt(AdoptedTurn("a", "第一个", cloud = false))
+        context.reply("a", "选择第一站")
+        assertEquals(listOf(mapOf("user" to "第一个", "assistant" to "选择第一站")),
+            context.freeze("c")["history"])
+        assertEquals(emptyList<Any>(), context.freeze("b")["history"])
+    }
+
     @Test fun providersReceiveTheInputTurnEvenWhenTransportReadsLater() {
         val reads = mutableListOf<String>()
         val coordinator = ContextCoordinator(listOf(BusinessContextProvider { turnId ->
@@ -27,6 +39,7 @@ class ContextCoordinatorTest {
         value = "two"
         assertSame(first, context.freeze("a"))
         context.capture("a", "第二个")
+        context.adopt(AdoptedTurn("a", ""))
         context.reply("a", "已选择")
         context.reply("a", "重复")
         val second = context.freeze("b")
