@@ -14,9 +14,10 @@ class InTripEditingTest {
     private var evidence = emptyList<EditEvidence>()
     private val previews = mutableListOf<(String?) -> Unit>()
     private var current = base
+    private var time = 0L
     private val edit = InTripEditing({ active }, { current }, { panel = it },
         { _, _, done -> previews.add(done) },
-        { _, trip, refs, _, valid -> if (valid()) { evidence = refs; sent.add(trip) } })
+        { _, trip, refs, _, valid -> if (valid()) { evidence = refs; sent.add(trip) } }, now = { time })
 
     private fun say(text: String) = edit.accept(edit.capture(), text, null)
     private fun offer(vararg names: String) = Trip(Purpose.SEARCH,
@@ -37,6 +38,67 @@ class InTripEditingTest {
         edit.presented(panel!!)
         say("确认")
         assertEquals(base, sent.last())
+    }
+
+    @Test fun explicitReturnCanSelectPreviouslyShownCandidateButNotConfirm() {
+        edit.accept(edit.capture(), "顺路去万达", offer("万达南店", "万达北店"))
+        edit.presented(panel!!)
+        say("空调22度")
+        assertNull(say("好的"))
+        assertNull(say("取消"))
+        say("刚才那个万达选第二个")
+        previews.single()("预览")
+        assertTrue(sent.isEmpty())
+        edit.presented(panel!!)
+        say("确认")
+        assertEquals("万达北店", sent.single().waypoints.first().name)
+    }
+
+    @Test fun staleOrUnseenReferenceMustShowListAgain() {
+        edit.accept(edit.capture(), "顺路去万达", offer("万达南店", "万达北店"))
+        edit.pause()
+        say("刚才那个万达选第二个")
+        assertEquals(2, panel!!.options.size)
+        edit.presented(panel!!)
+        say("下一首")
+        time = 30_001
+        say("刚才那个万达选第二个")
+        assertEquals(2, panel!!.options.size)
+        assertTrue(previews.isEmpty())
+    }
+
+    @Test fun affirmationDoesNotSelectStoreWithMatchingPrefix() {
+        edit.accept(edit.capture(), "顺路去超市", offer("好又多", "家乐福"))
+        edit.presented(panel!!)
+        say("好")
+        assertTrue(previews.isEmpty())
+        assertTrue(sent.isEmpty())
+    }
+
+    @Test fun partialNameMustMatchOneShownOption() {
+        edit.accept(edit.capture(), "顺路去万达", offer("万达南店", "万达北店"))
+        edit.presented(panel!!)
+        say("选万达")
+        assertTrue(previews.isEmpty())
+        edit.presented(panel!!)
+        say("选北店")
+        previews.single()("预览")
+        edit.presented(panel!!)
+        say("确认")
+        assertEquals("万达北店", sent.single().waypoints.first().name)
+    }
+
+    @Test fun resumeDeleteByNameAfterInterrupt() {
+        say("删除一个途经点")
+        edit.presented(panel!!)
+        say("天气怎么样")
+        say("继续修改")
+        edit.presented(panel!!)
+        say("超市")
+        previews.single()("预览")
+        edit.presented(panel!!)
+        say("确认")
+        assertEquals(listOf("学校","加油站"), sent.single().waypoints.map { it.name })
     }
 
     @Test fun candidatePauseResumeAndSwitch() {

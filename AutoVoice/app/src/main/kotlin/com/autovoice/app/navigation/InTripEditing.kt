@@ -46,6 +46,8 @@ internal class InTripEditing(
     private var visibleUntil = 0L
     private var panel: NavigationPanel? = null
     private var visible: NavigationPanel? = null
+    // A paused question can identify an explicitly named list, never an authorization.
+    private var pausedList: NavigationPanel? = null
 
     @Synchronized fun capture(): Input {
         if (draft != null && (now() >= expires || draft?.key != active())) clear()
@@ -64,6 +66,7 @@ internal class InTripEditing(
 
     @Synchronized fun clear() {
         version++
+        pausedList = null
         recent = null
         draft = null
         visible = null
@@ -72,7 +75,8 @@ internal class InTripEditing(
     }
 
     @Synchronized fun pause() {
-        if (draft == null) return
+        if (draft == null || panel == null) return
+        pausedList = visible?.takeIf { it.options.isNotEmpty() && now() < visibleUntil }
         version++
         visible = null
         panel = null
@@ -119,6 +123,7 @@ internal class InTripEditing(
     private fun show(d: Draft, msg: String, options: List<Pair<String,String>> = emptyList(),
                      step: Step = Step.DETAILS): String {
         visible = null
+        pausedList = null
         val identity = TaskIdentity(d.id, d.id, ++version)
         panel = NavigationPanel(identity, "edit-$version", msg, options,
             if (step == Step.CONFIRM_TRIP) "确认修改" else null, step, null, false)
@@ -172,6 +177,37 @@ internal class InTripEditing(
         return plan(d)
     }
 
+    private fun answerList(d: Draft, text: String, shown: NavigationPanel?): String? {
+        val options = when {
+            d.deleting -> d.editor.stops.map { it.id to it.name }
+            d.choices.isNotEmpty() -> d.choices.map { it.place.id to it.place.name }
+            else -> return null
+        }
+        val resume = Regex("刚才(?:那个|的)?(.+?)[，,]?(?:选|选择)第([一二三四五12345])(?:个|家|站)?").matchEntire(text)
+        if (text in setOf("好", "好的", "确认", "确认修改", "嗯", "就这样", "换一家", "继续修改")) return null
+        val name = text.removePrefix("选择").removePrefix("选")
+        if (name.length < 2 && options.none { it.second == name }) return null
+        val matches = options.indices.filter { name.isNotBlank() && options[it].second.contains(name) }
+        if (resume == null && (shown == null || matches.isEmpty())) return null
+        val index = if (resume == null) matches.singleOrNull() else {
+            val anchor = resume.groupValues[1]
+            val i = "一二三四五12345".indexOf(resume.groupValues[2]) % 5
+            i.takeIf { options.getOrNull(it)?.second?.contains(anchor) == true }
+        }
+        val question = shown ?: pausedList?.takeIf { now() < visibleUntil && panel == null }
+        if (index == null || question?.options != options) {
+            val labels = options.mapIndexed { i, option -> "第${i + 1}个${option.second}" }.joinToString("，")
+            return show(d, "$labels，请重新选择", options)
+        }
+        expires = now() + 300_000
+        if (!d.deleting) return select(d, d.choices[index])
+        val revision = d.editor.revision
+        val result = d.editor.edit("删除第${index + 1}个") ?: return null
+        if (revision == d.editor.revision) return show(d, result, options)
+        d.deleting = false
+        return plan(d)
+    }
+
     @Synchronized fun accept(input: Input, raw: String, offer: Trip?): String? {
         val text = raw.trim().replace("途径点", "途经点").trimEnd('。','！','？')
             .removePrefix("请").removePrefix("帮我")
@@ -197,6 +233,7 @@ internal class InTripEditing(
             Regex("闹钟|日程|联系人|歌词|播放列表|车窗|空调|音乐|备忘录|消息").containsMatchIn(text)) return null
         if (input.active == null && !text.contains("途经点") && !adding) return null
         val key = input.active ?: return "当前无法确认应用内导航，请在地图中操作"
+        if (panel == null && text in setOf("好", "好的", "确认", "嗯", "就这样", "取消", "算了")) return null
         if (draft != null && text in setOf("取消","取消修改","算了","按原来的走","还是按原来的走","不用导航了","取消添加","取消导航")) {
             clear()
             return "已取消修改，继续原路线"
@@ -209,6 +246,9 @@ internal class InTripEditing(
         val route = remaining() ?: return if (explicit || draft != null) "暂时无法核实剩余行程，请在地图中确认" else null
         val d = draft ?: Draft(key, route)
         val shown = input.visible != null && input.visible === panel && now() < visibleUntil
+        if (draft != null && !explicit) {
+            answerList(d, text, if (shown) input.visible else null)?.let { return it }
+        }
         if (d.asking && !explicit && offer != null &&
             (!shown || input.visible?.step != Step.NEED_STOP || text.startsWith("导航"))) {
             pause()
