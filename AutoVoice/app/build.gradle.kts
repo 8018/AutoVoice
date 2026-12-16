@@ -2,6 +2,7 @@ import java.io.FileInputStream
 import java.security.MessageDigest
 import java.util.Properties
 import java.util.zip.ZipFile
+import org.gradle.testing.jacoco.plugins.JacocoTaskExtension
 
 plugins {
     alias(libs.plugins.android.application)
@@ -138,7 +139,8 @@ android {
     sourceSets.getByName("test").resources.srcDir("../../shared/fixtures")
 
     testOptions {
-        // 单测用 JUnit 5（与 voice-core / audio-frontend 保持一致）
+        // Jupiter runs the existing tests. Vintage hosts the Robolectric runner in debug.
+        unitTests.isIncludeAndroidResources = true
         unitTests.all { it.useJUnitPlatform() }
         // android.jar 方法默认抛 "not mocked"；bridge 的 Log.d 弃帧路径在 JVM 单测里必须可用
         unitTests.isReturnDefaultValues = true
@@ -148,6 +150,15 @@ android {
 androidComponents.onVariants(androidComponents.selector().withFlavor("speechChannel" to "iflytek")) { variant ->
     // The combined vendor AAR also ships AiSound and XTTS. This channel registers IVW and ESR.
     variant.packaging.jniLibs.excludes.addAll("**/libebd1bade4_v116_aee.so", "**/libed84113a3_v1028_aee.so")
+}
+
+// Robolectric's sandbox loads app classes without a code source. Keep platform
+// bytecode out of the agent while recording app and cross-module coverage.
+tasks.withType<Test>().configureEach {
+    extensions.configure<JacocoTaskExtension> {
+        isIncludeNoLocationClasses = true
+        includes = listOf("com.autovoice.*")
+    }
 }
 
 kotlin {
@@ -252,6 +263,11 @@ dependencies {
         }
     }
     testImplementation(libs.junit)
+    testDebugImplementation(libs.junit4)
+    testDebugRuntimeOnly(libs.junit.vintage)
+    testDebugImplementation(libs.robolectric)
+    testDebugImplementation(libs.compose.ui.test.junit4)
+    debugImplementation(libs.compose.ui.test.manifest)
     testImplementation(libs.coroutines.test)
     // 桥接对账测试：MockWebServer 假扮网关推送 reply/error（Task 20 fix round）
     testImplementation(libs.mockwebserver)

@@ -197,9 +197,9 @@ jobs:
             business/build/reports/jacoco/test/jacocoTestReport.xml
           node ../shared/verify-jacoco-coverage.mjs 70 \
             engine/build/reports/jacoco/test/jacocoTestReport.xml
-          node ../shared/verify-jacoco-coverage.mjs 25 \
+          node ../shared/verify-jacoco-coverage.mjs 75 \
             app/build/reports/jacoco/jacocoIflytekDebugUnitTestReport/jacocoIflytekDebugUnitTestReport.xml
-          node ../shared/verify-jacoco-coverage.mjs 25 \
+          node ../shared/verify-jacoco-coverage.mjs 75 \
             app/build/reports/jacoco/jacocoOpenDebugUnitTestReport/jacocoOpenDebugUnitTestReport.xml
           node ../shared/verify-jacoco-coverage.mjs 70 \
             engine/audio-frontend/build/reports/jacoco/jacocoDebugUnitTestReport/jacocoDebugUnitTestReport.xml

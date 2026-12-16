@@ -5,10 +5,6 @@ import com.autovoice.app.navigation.*
 
 import com.autovoice.voicebusiness.dialog.microphoneRoute
 import com.autovoice.voiceengine.android.loadEngineConfiguration
-import com.autovoice.voiceengine.api.CaptureState
-import kotlinx.coroutines.NonCancellable
-import kotlinx.coroutines.sync.Mutex
-import kotlinx.coroutines.sync.withLock
 import kotlinx.coroutines.withContext
 import com.autovoice.business.vehicle.MockVehicleState
 import com.autovoice.business.TravelGuideSnapshot
@@ -16,8 +12,6 @@ import android.Manifest
 import android.app.Application
 import android.content.pm.PackageManager
 import android.content.Context
-import android.content.Intent as AndroidIntent
-import android.net.Uri
 import android.util.Log
 import androidx.lifecycle.AndroidViewModel
 import androidx.lifecycle.viewModelScope
@@ -32,18 +26,13 @@ import com.autovoice.voicecore.health.*
 import com.autovoice.voiceengine.api.CaptureEvent
 import com.autovoice.voiceengine.api.MONO_INPUT_ZONE
 import com.autovoice.voiceengine.api.RecognitionEvent
-import com.autovoice.voiceengine.api.EngineLifecycle
-import com.autovoice.voiceengine.api.Registration
 import com.autovoice.voiceengine.api.SUPPORTED_INPUT_ZONES
 import com.autovoice.voiceengine.api.TextSubmission
 import java.time.Instant
 import java.time.ZoneId
 import java.time.format.DateTimeFormatter
-import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
-import kotlinx.coroutines.SupervisorJob
-import kotlinx.coroutines.cancel
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.MutableSharedFlow
 import kotlinx.coroutines.flow.asSharedFlow
@@ -158,23 +147,15 @@ data class UiState(
 /** UI projection of the active application session and its engine generation. */
 class MainViewModel internal constructor(
     application: Application,
-    private val readConfiguration: (Context, String, String, String) -> DemoConfig,
+    sessionFactory: VoiceSessionFactory = AppVoiceAssembly(application),
+    modes: ModeRepository = PreferencesModeRepository(application),
+    navigation: NavigationLauncher = AndroidNavigationLauncher(application),
+    readConfiguration: (Context, String, String, String) -> DemoConfig = ::loadEngineConfiguration,
 ) : AndroidViewModel(application) {
-    constructor(application: Application) : this(application, ::loadEngineConfiguration)
+    constructor(application: Application) : this(application, readConfiguration = ::loadEngineConfiguration)
 
-    private val healthRegistry = ProcessComponentHealth.registry
-    private val modeLock = Mutex()
-    private var reporting: ChannelComponentReporting? = null
-    @Volatile private var session: AppVoiceSession? = null
-    private var observations: Job? = null
-    private var initializationListener: Registration? = null
-    private var inputListener: Registration? = null
-    private var capture = CaptureState()
-    private var cloudRouteEnabled = false
+    private val session: VoiceSession? get() = sessions.session
     private var foreground = false
-    @Volatile private var requestedMode: DemoMode? = null
-    @Volatile private var generation = 0L
-    private var cleared = false
     val vehicleState = MockVehicleState()
 
     fun controlClimate(actions: String) {
@@ -257,14 +238,6 @@ class MainViewModel internal constructor(
     private val chat = com.autovoice.business.ChatModeController(
         applyChatMode = { enabled -> session?.setRealtimeInput(enabled, _uiState.value.simulatedDoa) == true },
     )
-
-    private fun launchNavigation(uri: String): Boolean = runCatching {
-        getApplication<Application>().startActivity(
-            AndroidIntent(AndroidIntent.ACTION_VIEW, Uri.parse(uri))
-                .addFlags(AndroidIntent.FLAG_ACTIVITY_NEW_TASK),
-        )
-        true
-    }.getOrDefault(false)
 
     private fun showDraftFeedback(message: String?) {
         message?.let { _uiState.update { state -> state.copy(documentTurn = null, documentComplete = true, lastReplyText = it) } }
@@ -365,48 +338,34 @@ class MainViewModel internal constructor(
         }
     }
 
-    private val shutdownScope = CoroutineScope(SupervisorJob() + Dispatchers.IO)
+    private val sessions = VoiceSessionManager(
+        scope = viewModelScope,
+        sessionFactory = sessionFactory,
+        healthRegistry = ProcessComponentHealth.registry,
+        modes = modes,
+        _uiState = _uiState,
+        readConfiguration = { mode ->
+            val online = BuildConfig.ONLINE_CONFIG_ASSET
+            val asset = if (mode == DemoMode.DEMO_FULL) online else ASSET_DEMO_OFFLINE
+            readConfiguration(application, asset, online, BuildConfig.GATEWAY_AUTH_TOKEN)
+        },
+        request = { cfg, health -> SessionRequest(cfg, health, vehicleState, vehicleContext, navigationInput) },
+        callbacks = ::sessionCallbacks,
+        beforeSwitch = { if (chat.isChatMode) setChatMode(false) },
+        beforeClose = navigationInput::reset,
+        onConnected = {
+            handleDialogueState(it)
+            if (foreground) onForeground()
+        },
+        onRecognition = ::onRecognition,
+        onClosed = { dismissGuide = {} },
+    )
 
     init {
-        navigationRuntime.enableUnifiedNavigation(::launchNavigation)
+        navigationRuntime.enableUnifiedNavigation(navigation::launch)
         refreshSavedPlaces()
-        viewModelScope.launch {
-            healthRegistry.snapshot.collect { health ->
-                _uiState.update { projectHealthAndCapture(it, health, capture) }
-            }
-        }
-        setMode(restoreMode())
+        setMode(modes.load())
     }
-
-    /** 单一投影入口：统一合并健康快照与采集快照，消除两路异步流互相覆写 vad/frontend/wakeError 的踩踏。 */
-    private fun projectHealthAndCapture(
-        current: UiState,
-        health: ComponentHealthSnapshot,
-        captureState: CaptureState,
-    ): UiState {
-        val wake = health.components["wake"]
-        return current.copy(
-            componentHealth = health,
-            capabilities = capabilities(health, captureState),
-            recording = captureState.recording,
-            wakeListening = captureState.wakeListening,
-            chatMode = captureState.chatMode,
-            openMicBargeInAvailable = captureState.openMicBargeInAvailable,
-            permissionHint = captureState.permissionRequired,
-            vadUnavailable = captureState.vadUnavailable || health.components["vad"]?.lifecycle == Lifecycle.FAILED,
-            speechFrontendUnavailable = captureState.frontendUnavailable || health.components["frontend"]?.lifecycle == Lifecycle.FAILED,
-            wakeError = captureState.wakeError
-                ?: wake?.error?.message
-                ?: wake?.rootCauseId?.let { id -> health.components[id]?.error?.message },
-        )
-    }
-
-    private fun capabilities(
-        health: ComponentHealthSnapshot = healthRegistry.snapshot.value,
-        captureState: CaptureState = capture,
-    ) = CapabilityEvaluator.evaluate(health, _uiState.value.mode == DemoMode.DEMO_FULL,
-        captureState.auxiliaryBridgeAvailable, captureState.localBridgeAvailable, cloudRouteEnabled,
-        captureState.frontendUnavailable, captureState.openMicDeviceValidated)
 
     /** 切换模拟音区（主驾/副驾/左后/右后），重置当前轮并更新输入音区。 */
     fun selectSimulatedDoa(doa: Int) {
@@ -461,14 +420,7 @@ class MainViewModel internal constructor(
             return false
         }
         val outcome = current.submitText(text)
-        _uiState.update {
-            it.copy(textInputError = when (outcome) {
-                TextSubmission.ACCEPTED -> null
-                TextSubmission.NO_ROUTE -> "当前模式不支持云端文字输入"
-                TextSubmission.BUSY -> "文字输入暂不可用，请稍后重试"
-                TextSubmission.DUPLICATE_REQUEST -> "请勿重复发送"
-            })
-        }
+        _uiState.update { VoiceUiReducer.textSubmitted(it, outcome) }
         return outcome == TextSubmission.ACCEPTED
     }
 
@@ -495,24 +447,7 @@ class MainViewModel internal constructor(
     fun clearPermissionHint() = onAudioPermissionGranted()
 
     private fun handleDialogueState(snapshot: DialogueSnapshot) {
-        val state = dialogueToUiPhase(snapshot.state)
-        _uiState.update {
-            val followUp = when {
-                snapshot.state == DialogueState.LISTENING && snapshot.followUpOriginTurnId != null ->
-                    FollowUpPhase.LISTENING
-                state == VoiceUiPhase.IDLE && it.followUp != FollowUpPhase.NONE -> FollowUpPhase.ENDED
-                else -> FollowUpPhase.NONE
-            }
-            it.copy(sessionState = state, followUp = followUp)
-        }
-    }
-
-    private fun dialogueToUiPhase(state: DialogueState): VoiceUiPhase = when (state) {
-        DialogueState.DORMANT -> VoiceUiPhase.IDLE
-        DialogueState.LISTENING -> VoiceUiPhase.LISTENING
-        DialogueState.PROCESSING -> VoiceUiPhase.UNDERSTANDING
-        DialogueState.RESPONDING -> VoiceUiPhase.EXECUTING
-        DialogueState.SPEAKING -> VoiceUiPhase.SPEAKING
+        _uiState.update { VoiceUiReducer.dialogue(it, snapshot) }
     }
 
     private fun setChatMode(enabled: Boolean) {
@@ -521,130 +456,64 @@ class MainViewModel internal constructor(
             it.copy(
                 chatMode = enabled,
                 sessionState = if (enabled) VoiceUiPhase.LISTENING else
-                    dialogueToUiPhase(session?.snapshot?.value?.state ?: DialogueState.DORMANT),
+                    VoiceUiReducer.dialogueToUiPhase(session?.snapshot?.value?.state ?: DialogueState.DORMANT),
             )
         }
     }
 
-    fun setMode(mode: DemoMode) {
-        if (requestedMode == mode && (_uiState.value.assemblyReady || session == null && modeLock.isLocked)) return
-        requestedMode = mode
-        viewModelScope.launch {
-            modeLock.withLock {
-                if (requestedMode != mode || cleared) return@withLock
-                if (session != null && _uiState.value.mode == mode && _uiState.value.assemblyReady) return@withLock
-                if (chat.isChatMode) setChatMode(false)
-                session?.cancelManualInput()
-                ++generation
-                closeSession()
-                capture = CaptureState()
-                _uiState.update { it.copy(mode = mode, assemblyReady = false, engineReady = false, recording = false,
-                    chatMode = false, wakeListening = false, openMicBargeInAvailable = false) }
-                val channelId = BuildConfig.FLAVOR
-                val health = ChannelComponentReporting(healthRegistry, channelId, healthRegistry.beginGeneration(channelId))
-                reporting = health
-                health.registerDefaults()
-                val app = getApplication<Application>()
-                val onlineAsset = BuildConfig.ONLINE_CONFIG_ASSET
-                val asset = if (mode == DemoMode.DEMO_FULL) onlineAsset else ASSET_DEMO_OFFLINE
-                val config = health.readConfig {
-                    readConfiguration(app, asset, onlineAsset, BuildConfig.GATEWAY_AUTH_TOKEN)
-                } ?: return@withLock
-                cloudRouteEnabled = config.cloud.enabled
-                if (!cloudRouteEnabled) health.disabled("cloud")
-                health.preparePlayback()
-                val owner = generation
-                fun current() = generation == owner && requestedMode == mode
-                fun updateUi(change: (UiState) -> UiState) {
-                    _uiState.update { state -> if (current()) change(state) else state }
+    fun setMode(mode: DemoMode) = sessions.setMode(mode)
+
+    private fun sessionCallbacks(current: () -> Boolean): SessionCallbacks {
+        fun updateUi(change: (UiState) -> UiState) {
+            _uiState.update { state -> if (current()) change(state) else state }
+        }
+        return SessionCallbacks(
+            sink = { if (current()) addDecision(it) },
+            onVehicleApplied = { updateUi { it.copy(vehicle = VehicleUiState.from(vehicleState)) } },
+            // A live transcript for the new command can arrive before admission.
+            onCommandAdmitted = { turn -> updateUi { it.copy(admittedTurn = turn, documentTurn = null, documentComplete = true, lastReplyText = null, lastWinner = null) } },
+            onLocalRecognized = { text -> updateUi { it.copy(lastRecognizedText = text) } },
+            onDocumentReply = { turn, text, done -> updateUi {
+                if (turn != it.admittedTurn || (it.documentTurn == turn && it.documentComplete && !done)) it
+                else it.copy(documentTurn = turn,
+                    revealClaim = if (it.documentTurn == turn) it.revealClaim else java.util.concurrent.atomic.AtomicBoolean(),
+                    lastReplyText = text, documentComplete = done)
+            } },
+            onReplyText = { text -> updateUi { it.copy(documentTurn = null, documentComplete = true, lastReplyText = text) } },
+            onCloudPending = { pending -> updateUi { it.copy(cloudPending = pending) } },
+            onConversationMode = { if (current()) setChatMode(it) },
+            onDialogueState = { if (current()) handleDialogueState(it) },
+            onDialogueExit = { if (current()) exits.tryEmit(Unit) },
+            onTextInputError = { error -> updateUi { it.copy(textInputError = error) } },
+            onGuideChanged = { guide -> updateUi { it.copy(travelGuide = guide) } },
+            bindGuideDismiss = { if (current()) dismissGuide = it },
+            onReset = {
+                if (current()) {
+                    navigationInput.reset()
+                    session?.resetDialogue()
                 }
-                try {
-                    val next = AppVoiceAssembly.create(
-                        cfg = config, context = app, reporting = health,
-                        sink = { if (current()) addDecision(it) },
-                        vehicle = vehicleState, vehicleContext = vehicleContext,
-                        navigationInput = navigationInput,
-                        onVehicleApplied = { updateUi { it.copy(vehicle = VehicleUiState.from(vehicleState)) } },
-                        // A live transcript for the new command can arrive before admission.
-                        onCommandAdmitted = { turn -> updateUi { it.copy(admittedTurn = turn, documentTurn = null, documentComplete = true, lastReplyText = null, lastWinner = null) } },
-                        onLocalRecognized = { text -> updateUi { it.copy(lastRecognizedText = text) } },
-                        onDocumentReply = { turn, text, done -> updateUi {
-                            if (turn != it.admittedTurn || (it.documentTurn == turn && it.documentComplete && !done)) it
-                            else it.copy(documentTurn = turn,
-                                revealClaim = if (it.documentTurn == turn) it.revealClaim else java.util.concurrent.atomic.AtomicBoolean(),
-                                lastReplyText = text, documentComplete = done)
-                        } },
-                        onReplyText = { text -> updateUi { it.copy(documentTurn = null, documentComplete = true, lastReplyText = text) } },
-                        onCloudPending = { pending -> updateUi { it.copy(cloudPending = pending) } },
-                        onConversationMode = { if (current()) setChatMode(it) },
-                        onDialogueState = { if (current()) handleDialogueState(it) },
-                        onDialogueExit = { if (current()) exits.tryEmit(Unit) },
-                        onTextInputError = { error -> updateUi { it.copy(textInputError = error) } },
-                        onGuideChanged = { guide -> updateUi { it.copy(travelGuide = guide) } },
-                        bindGuideDismiss = { if (current()) dismissGuide = it },
-                        onReset = {
-                            if (current()) {
-                                navigationInput.reset()
-                                session?.resetDialogue()
-                            }
-                        },
-                        onFollowUpUnavailable = { window ->
-                            if (current() && session?.snapshot?.value?.microphoneRoute() == window) {
-                                session?.onInteractionExpired(window.interactionId)
-                            }
-                        },
-                    )
-                    session = next
-                    if (!current() || cleared || requestedMode != mode) {
-                        closeSession()
-                        return@withLock
-                    }
-                    initializationListener = next.registerInitializationListener { snapshot ->
-                        updateUi { it.copy(assemblyReady = snapshot.lifecycle == EngineLifecycle.INITIALIZED,
-                            engineReady = snapshot.ready) }
-                    }
-                    inputListener = next.registerRecognitionListener { event ->
-                        val wake = event.value as? RecognitionEvent.Wake
-                        if (wake != null) viewModelScope.launch {
-                            if (current() && foreground) {
-                                _uiState.update { it.copy(lastRecognizedText = null, documentTurn = null, documentComplete = true, lastReplyText = null) }
-                                if (wake.event.keyword.isNotBlank()) onKeyword?.invoke()
-                            }
-                        }
-                        val input = event.value as? RecognitionEvent.Audio
-                        if (input != null) viewModelScope.launch {
-                            if (current() && foreground) {
-                                val detected = input.event is CaptureEvent.Opened
-                                _uiState.update { it.copy(speechDetected = detected) }
-                                if (detected) vehicleContext.refresh()
-                            }
-                        }
-                    }
-                    observations = viewModelScope.launch {
-                        launch { next.playbackSpeaking.collect(next::setPlaybackSpeaking) }
-                        next.captureState.collect { state ->
-                            if (current()) {
-                                capture = state
-                                val healthSnapshot = healthRegistry.snapshot.value
-                                _uiState.update { projectHealthAndCapture(it, healthSnapshot, state) }
-                            }
-                        }
-                    }
-                    next.setInputZone(_uiState.value.simulatedDoa)
-                    next.setWeakNetwork(_uiState.value.weakNetwork)
-                    handleDialogueState(next.snapshot.value)
-                    if (foreground) onForeground()
-                    persistMode(mode)
-                    updateUi { it.copy(capabilities = capabilities()) }
-                } catch (failure: Throwable) {
-                    ++generation
-                    closeSession(releaseHealth = false)
-                    _uiState.update { it.copy(assemblyReady = false, engineReady = false) }
-                    failure.rethrowCancellationOrFatal()
-                    val reporter = health.reporter("config")
-                    reporter.report(reporter.start("create"), ComponentUpdate.failed(initializationError(failure, ErrorCode.CONFIG_INVALID)))
+            },
+            onFollowUpUnavailable = { window ->
+                if (current() && session?.snapshot?.value?.microphoneRoute() == window) {
+                    session?.onInteractionExpired(window.interactionId)
                 }
+            },
+        )
+    }
+
+    private fun onRecognition(event: RecognitionEvent) {
+        if (!foreground) return
+        when (event) {
+            is RecognitionEvent.Wake -> {
+                _uiState.update { it.copy(lastRecognizedText = null, documentTurn = null, documentComplete = true, lastReplyText = null) }
+                if (event.event.keyword.isNotBlank()) onKeyword?.invoke()
             }
+            is RecognitionEvent.Audio -> {
+                val detected = event.event is CaptureEvent.Opened
+                _uiState.update { it.copy(speechDetected = detected) }
+                if (detected) vehicleContext.refresh()
+            }
+            else -> Unit
         }
     }
 
@@ -681,60 +550,11 @@ class MainViewModel internal constructor(
         dismissGuide(turn)
     }
 
-    /** 恢复在线/离线选择；旧版本保存的 DEMO_DEV 自动迁移为当前构建的在线环境。 */
-    private fun restoreMode(): DemoMode {
-        val name = runCatching {
-            getApplication<Application>()
-                .getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE)
-                .getString(KEY_MODE, null)
-        }.getOrNull()
-        return runCatching { DemoMode.valueOf(name ?: "") }.getOrDefault(DemoMode.DEMO_FULL)
-    }
-
-    /** 持久化当前模式（Task 58：重启/安装后保持选择，防云端链静默失联）。 */
-    private fun persistMode(mode: DemoMode) {
-        runCatching {
-            getApplication<Application>()
-                .getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE)
-                .edit()
-                .putString(KEY_MODE, mode.name)
-                .apply()
-        }
-    }
-
-    private suspend fun closeSession(releaseHealth: Boolean = true) = withContext(NonCancellable) {
-        navigationInput.reset()
-        inputListener?.unregister()
-        inputListener = null
-        initializationListener?.unregister()
-        initializationListener = null
-        observations?.cancel()
-        observations = null
-        val previous = session
-        session = null
-        dismissGuide = {}
-        try {
-            previous?.close()
-        } finally {
-            if (releaseHealth) {
-                reporting?.let { healthRegistry.releaseGeneration(it.generation) }
-                reporting = null
-            }
-        }
-    }
-
     override fun onCleared() {
         navigationRuntime.close()
-        cleared = true
-        ++generation
-        foreground = false
-        vehicleContext.stopRefresh()
-        shutdownScope.launch {
-            try {
-                modeLock.withLock { closeSession() }
-            } finally {
-                shutdownScope.cancel()
-            }
+        sessions.shutdown {
+            foreground = false
+            vehicleContext.stopRefresh()
         }
         super.onCleared()
     }
@@ -744,10 +564,6 @@ class MainViewModel internal constructor(
 
         /** 双模式配置资产；缺失策略由渠道决定。 */
         const val ASSET_DEMO_OFFLINE = "demo-offline.json"
-
-        /** 模式持久化存储（Task 58：重启保持用户选择，防云端链静默失联）。 */
-        const val PREFS_NAME = "autovoice_settings"
-        const val KEY_MODE = "demo_mode"
 
         /** 竞速胜出方 UI 标志文本（Task 61）。 */
         const val WINNER_LOCAL = "端侧"
