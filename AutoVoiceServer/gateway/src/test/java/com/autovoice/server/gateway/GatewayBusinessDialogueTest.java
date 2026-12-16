@@ -21,6 +21,47 @@ class GatewayBusinessDialogueTest {
         return new DialogueProposal("task1",0,1,"proposal1","expect1","weather",System.currentTimeMillis()+60000,
                 new DialogueProposal.AskInfo("去哪里","destination",DialogueProposal.AnswerType.PLACE,DialogueProposal.Completion.RETURN_TO_CLOUD));
     }
+    @Test void turnContextIsNegotiatedBoundAndFrozenPerRequest() throws Exception {
+        try (var h = new Harness(new Port(), new Provider())) {
+            h.send("hello", Map.of("client", "android", "protocolVersion", "1.2",
+                    "capabilities", List.of("turn_context_v1", "navigation_edit_v1")));
+            var ready = h.frames.getFirst().path("payload");
+            assertTrue(ready.path("capabilities").toString().contains("turn_context_v1"));
+            assertFalse(ready.path("capabilities").toString().contains("navigation_edit_v1"));
+            h.sessionId = ready.path("sessionId").asText();
+            var snapshot = Map.of("turnId", "a1", "domains", Map.of(), "history", List.of());
+            var audio = h.audio("a1");
+            audio.put("turnContext", snapshot);
+            h.send("audio_start", audio);
+            var frozen = h.provider.context;
+            assertNotNull(frozen.attrs().get("turnContext"));
+            var text = h.text("t1");
+            text.put("turnContext", snapshot);
+            h.send("text_request", text);
+            assertEquals(1, h.count("error"));
+            assertEquals(0, h.provider.calls.get());
+            h.send("audio_start", h.audio("a2"));
+            assertNull(h.provider.context.attrs().get("turnContext"));
+            text.put("turnContext", Map.of("turnId", "t1", "domains", Map.of(), "history", List.of()));
+            h.provider.result = CompletableFuture.completedFuture(new OnlineSpeechResult(Reply.ofText("收到"), ""));
+            h.send("text_request", text);
+            h.waitFor(() -> h.count("reply") == 1);
+            assertNotNull(h.provider.context.attrs().get("turnContext"));
+            assertNotEquals(frozen.attrs().get("turnContext"), h.provider.context.attrs().get("turnContext"));
+        }
+    }
+
+    @Test void legacyConnectionRejectsUnnegotiatedContext() throws Exception {
+        try (var h = new Harness(new Port(), new Provider())) {
+            h.hello(false);
+            var audio = h.audio("a1");
+            audio.put("turnContext", Map.of("turnId", "a1", "domains", Map.of(), "history", List.of()));
+            h.send("audio_start", audio);
+            assertEquals(1, h.count("error"));
+            assertEquals(0, h.provider.opened.get());
+        }
+    }
+
     static class Port implements BusinessDialogue {
         final AtomicInteger connects=new AtomicInteger(), disconnects=new AtomicInteger(), stages=new AtomicInteger(), events=new AtomicInteger();
         volatile InputStatus status=InputStatus.ACCEPTED;

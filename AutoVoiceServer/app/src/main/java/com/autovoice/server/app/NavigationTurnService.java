@@ -27,6 +27,9 @@ public final class NavigationTurnService implements NavigationTurns {
     private static final ObjectMapper JSON = new ObjectMapper();
     private static final Pattern DEVICE_INPUT = Pattern.compile(
             "(?:第?[一二三四五12345两](?:个|家|条|站|项)?|确认|好[的啊]?|去这里|选这个|开始导航|不用导航了?|取消|结束导航|不要去第.*)[。！？]?");
+    private static final Pattern EDIT_PLACE = Pattern.compile(
+            "^(?:请|再|中途|沿途|顺路|路上|帮我|给我)*+(?:添加|加一个|加个|加一站|加上|增加|新增|途经|先去一下|去趟)"
+            + "|换成|改成|改为|插入|顺路去|顺便去|中途去");
     private static final Pattern CONDITIONAL = Pattern.compile("营业中|正在营业|还开着|现在开门|24小时|充电规划|沿途充电|剩余电量|续航|补能|可用充电桩");
     private static final Pattern CLAIM = Pattern.compile("(?:已|为您|为你|正在|马上).{0,12}(?:导航|启动地图)|导航.{0,6}(?:已启动|已开始)");
     private static final Duration TTL = Duration.ofMinutes(3);
@@ -111,6 +114,7 @@ public final class NavigationTurnService implements NavigationTurns {
                         .equals(turn.input().expectationId())))
             return CompletableFuture.completedFuture(Reply.ofText(CHECK));
         if (restricted(text)) {
+            if (editingPlace(context, text)) return CompletableFuture.completedFuture(Reply.ofText(LIMITED));
             if (turn == null || evidenceService == null) return CompletableFuture.completedFuture(Reply.ofText(LIMITED));
             var source = registry.currentSnapshot();
             try {
@@ -153,6 +157,14 @@ public final class NavigationTurnService implements NavigationTurns {
         return Reply.ofText("查到" + names + "。如需导航，请在设备上确认。");
     }
 
+    static boolean editingPlace(SessionContext context, String text) {
+        var summary = TurnContext.from(context);
+        if (summary == null || !Boolean.TRUE.equals(context.attrs().get(TurnContext.EDIT))
+                || (!summary.navigationActive() && !"navigation".equals(summary.focus()))) return false;
+        String pending = summary.navigation().get("pendingEdit");
+        return "ADD".equals(pending) || "REPLACE".equals(pending) || EDIT_PLACE.matcher(text).find();
+    }
+
     private boolean restricted(String text) {
         try { return CONDITIONAL.matcher(text).find() || needsVerification.test(text); }
         catch (RuntimeException unavailable) { return true; }
@@ -182,7 +194,21 @@ public final class NavigationTurnService implements NavigationTurns {
                 if (args.has("chargingPlan")) throw new ToolFailure(LIMITED);
                 for (var filter : args.path("constraints"))
                     if (filter.has("openNow") || filter.has("feature")) throw new ToolFailure(LIMITED);
-                var resolution = bound.query(text,arguments,trace);
+                boolean edit = editingPlace(context, text);
+                if (edit) {
+                    var stops = args.path("destinations");
+                    String name = stops.path(0).asText("").replaceAll("\\s+", "");
+                    if (!stops.isArray() || stops.size() != 1 || name.isBlank()
+                            || !text.replaceAll("\\s+", "").contains(name))
+                        throw new ToolFailure("请只提供一个新的地点。");
+                }
+                // Device owns the operation. Keep the original transcript for the client and
+                // bind only a read-only place search here, never an inferred route or preference.
+                if (edit && args instanceof ObjectNode object) {
+                    object.remove("routePreviewPreference");
+                    arguments = object.toString();
+                }
+                var resolution = bound.query(edit ? "" : text, arguments, trace);
                 trusted = new TrustedResolution(resolution,arguments,version,
                         RuntimeManifest.sha256(text + "\0" + arguments));
                 // The loop terminates on this invocation. Never return coordinates to the model.

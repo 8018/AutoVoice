@@ -41,7 +41,11 @@ import com.autovoice.voicebusiness.navigation.MapViewAction
 
 @OptIn(ExperimentalLayoutApi::class)
 @Composable
-internal fun NavigationRuntimePanel(state: NavigationRuntimeUi, runtime: NavigationRuntime) {
+internal fun NavigationRuntimePanel(
+    state: NavigationRuntimeUi,
+    runtime: NavigationRuntime,
+    edit: ((NavigationRuntimeUi, Int?) -> Unit)? = null,
+) {
     var showPrivacy by remember { mutableStateOf(false) }
     var confirmStop by remember(state.snapshot.active?.identity) { mutableStateOf(false) }
     val context = LocalContext.current
@@ -60,6 +64,13 @@ internal fun NavigationRuntimePanel(state: NavigationRuntimeUi, runtime: Navigat
         if (active != null) {
             Text(active.trip?.let { "前往${it.destination.name}" } ?: "导航进行中", style = MaterialTheme.typography.titleMedium)
             NavigationProgress(state)
+            val waypoints = active.trip?.waypoints.orEmpty()
+            if (waypoints.isNotEmpty()) {
+                Text("途经 " + waypoints.joinToString(" → ") { it.name })
+                if (edit != null && snapshot.stopping == null) {
+                    TextButton(onClick = { edit(state, null) }) { Text("删除途经点") }
+                }
+            }
             FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                 OutlinedButton(onClick = { runtime.setMapVisible(true) }) { Text("查看地图") }
                 TextButton(onClick = { confirmStop = true }, enabled = snapshot.stopping == null) { Text("结束导航") }
@@ -74,9 +85,12 @@ internal fun NavigationRuntimePanel(state: NavigationRuntimeUi, runtime: Navigat
                 }
             }
             snapshot.search?.let { search ->
-                search.results?.forEach { stop ->
+                search.results?.forEachIndexed { i, stop ->
                     val extra = stop.extraMeters?.let { "预计绕行${NavigationRuntime.distance(it)}" } ?: "绕行距离未知"
-                    Text("${stop.target.name} · $extra")
+                    Text("${i + 1}. ${stop.target.name} · $extra")
+                    if (edit != null && snapshot.stopping == null) {
+                        TextButton(onClick = { edit(state, i) }) { Text("添加为途经点") }
+                    }
                 }
                 TextButton(onClick = { runtime.cancelSearch() }) { Text("放弃沿途搜索") }
             }

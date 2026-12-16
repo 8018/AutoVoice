@@ -14,6 +14,7 @@ import com.autovoice.server.contracts.OnlineSpeechResult;
 import com.autovoice.server.contracts.OnlineAudioSink;
 import com.autovoice.server.contracts.Reply;
 import com.autovoice.server.contracts.SessionContext;
+import com.autovoice.server.contracts.TurnContext;
 import com.autovoice.server.contracts.SpeakTexts;
 import com.autovoice.server.contracts.ToolExecutor;
 import com.autovoice.server.contracts.ToolProvider;
@@ -270,9 +271,9 @@ public final class QwenOmniSpeechProvider implements OnlineSpeechProvider, AutoC
                 : configuredPrompt;
         List<FunctionTool> requestToolSnapshot = ToolSchemaCompactor.compact(request.tools());
         system.put("content", LANGUAGE_POLICY + "\n" + TOOL_OUTPUT_POLICY + "\nRules: " + basePrompt
-                + policy.prompt(ModelToolPolicy.Channel.AUDIO,context,requestToolSnapshot));
+                + policy.prompt(ModelToolPolicy.Channel.AUDIO,context,requestToolSnapshot) + TurnContext.policy(context));
 
-        com.autovoice.server.contracts.RequestMemory.appendMessages(context, (role, text) ->
+        TurnContext.appendMessages(context, (role, text) ->
                 messages.addObject().put("role", role).put("content", text));
         ObjectNode user = messages.addObject();
         user.put("role", "user");

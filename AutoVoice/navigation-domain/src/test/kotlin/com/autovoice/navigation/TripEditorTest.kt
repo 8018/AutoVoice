@@ -1,0 +1,107 @@
+package com.autovoice.navigation
+
+import org.junit.jupiter.api.Assertions.*
+import org.junit.jupiter.api.Test
+
+class TripEditorTest {
+    private val mall = EditStop("m", "万达广场")
+    private val shop = EditStop("s", "大华超市")
+    private val fuel = EditStop("f", "沿江加油站")
+    private val original = listOf(mall, shop, fuel)
+    private val editor = TripEditor(original)
+
+    @Test fun correctionReplaysPreviousDeletionOnItsOriginalOrder() {
+        editor.edit("把超市删掉")
+        assertEquals(listOf(mall, fuel), editor.stops)
+        editor.edit("不对，是第一个")
+        assertEquals(listOf(shop, fuel), editor.stops)
+        editor.edit("第二个也删掉")
+        assertEquals(listOf(shop), editor.stops)
+        editor.edit("撤销上一步")
+        assertEquals(listOf(shop, fuel), editor.stops)
+        editor.edit("撤销")
+        assertEquals(original, editor.stops)
+        assertEquals(5L, editor.revision)
+    }
+
+    @Test fun correctionCanReferToAnOrdinalNoLongerPresent() {
+        editor.edit("删除第一个途经点")
+        editor.edit("不是，是第三个")
+        assertEquals(listOf(mall, shop), editor.stops)
+        editor.edit("不对，是第五个")
+        assertEquals(2L, editor.revision)
+        editor.edit("把刚才删的加回来")
+        assertEquals(original, editor.stops)
+    }
+
+    @Test fun focusTracksIdentityAcrossMovesAndRemoval() {
+        editor.edit("万达放到超市后面")
+        assertEquals(listOf(shop, mall, fuel), editor.stops)
+        assertEquals(mall, editor.focused)
+        editor.edit("刚才那个不要了")
+        editor.edit("加油站也不要了")
+        assertEquals(listOf(shop), editor.stops)
+        editor.edit("所有途经点都删掉")
+        assertTrue(editor.stops.isEmpty())
+        editor.edit("恢复原来的路线")
+        assertEquals(original, editor.stops)
+    }
+
+    @Test fun ambiguityInvalidReferencesAndUnrelatedCommandsNeverMutate() {
+        editor.add(EditStop("x", "小区超市"))
+        assertTrue(editor.edit("把超市删掉")!!.contains("哪"))
+        assertNull(editor.edit("重新选择第二个"))
+        assertNull(editor.edit("第二个"))
+        editor.edit("移除目的地")
+        editor.edit("删除第六个")
+        editor.edit("把第二个移到第二个前面")
+        assertEquals(1L, editor.revision)
+    }
+
+    @Test fun relativeMovementAndAbsolutePositionUseDistinctOrders() {
+        editor.edit("把第一个移到最后面")
+        assertEquals(listOf(shop, fuel, mall), editor.stops)
+        editor.edit("把第二个放在万达之后")
+        assertEquals(listOf(shop, mall, fuel), editor.stops)
+        assertNull(editor.edit("取消导航"))
+    }
+
+    @Test fun undoIsBoundedAndDoesNotMutateOlderSnapshots() {
+        val snapshot = editor.stops
+        repeat(12) { editor.edit("把第一个移到最后") }
+        repeat(15) { editor.edit("撤销") }
+        assertEquals(22L, editor.revision)
+        assertEquals(original, snapshot)
+    }
+
+    @Test fun insertionDefaultsToNextAndUnqualifiedDeletionCannotClear() {
+        val lake = EditStop("l", "西湖")
+        editor.edit("删除途经点")
+        editor.edit("途经点删掉")
+        editor.add(lake, afterId = "missing")
+        assertEquals(0L, editor.revision)
+        editor.add(lake)
+        assertEquals(listOf(lake) + original, editor.stops)
+        editor.edit("撤销")
+        editor.add(lake, afterId = shop.id)
+        assertEquals(listOf(mall, shop, lake, fuel), editor.stops)
+        editor.edit("清空途经点")
+        assertTrue(editor.stops.isEmpty())
+    }
+
+    @Test fun capacityDuplicateAndStaleReplacementAreCheckedBeforeMutation() {
+        val lake = EditStop("l", "西湖")
+        val park = EditStop("p", "公园")
+        editor.add(mall)
+        editor.add(lake, "missing")
+        editor.add(lake)
+        editor.add(park)
+        editor.add(mall, shop.id)
+        assertEquals(listOf(lake) + original, editor.stops)
+        assertEquals(1L, editor.revision)
+        editor.add(park, shop.id)
+        assertEquals(listOf(lake, mall, park, fuel), editor.stops)
+        editor.edit("撤销")
+        assertEquals(listOf(lake) + original, editor.stops)
+    }
+}

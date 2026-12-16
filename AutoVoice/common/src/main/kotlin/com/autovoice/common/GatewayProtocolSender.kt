@@ -4,6 +4,8 @@ import com.autovoice.gatewayclient.GatewayClient
 import com.autovoice.gatewayclient.NavigationProposalWire
 import com.autovoice.protocol.navigation.NavigationWire
 import com.autovoice.voicecore.session.CloudRequestFailedException
+import com.google.gson.Gson
+import com.google.gson.JsonObject
 
 /**
  * AutoVoice protocol commands over a transport-only [GatewayClient].
@@ -17,19 +19,53 @@ class GatewayProtocolSender(
     private val channels: Int = 1,
     private val encoding: String = "pcm_s16le",
     private val captureNavigation: ((String) -> NavigationWire.Reference)? = null,
+    private val captureContext: ((String) -> Map<String, Any>?)? = null,
 ) {
     companion object {
         const val TEXT_RECOGNITION_CAPABILITY = "text_recognition_v1"
+        private const val MAX_CONTEXT_BYTES = 4096
+        private val gson = Gson()
     }
     private var segmentBytes = 0L
 
-    fun capture(turnId: String): NavigationWire.Reference? = captureNavigation?.invoke(turnId)
+    class TurnSnapshot internal constructor(
+        internal val navigation: NavigationWire.Reference?,
+        internal val context: JsonObject?,
+    )
 
-    private fun sendInput(type: String, payload: MutableMap<String, Any?>, proposal: NavigationWire.Reference?) {
+    /** Detach nested provider data before waiting for the socket or the upload lock. */
+    fun capture(turnId: String) = TurnSnapshot(
+        captureNavigation?.invoke(turnId),
+        captureContext?.invoke(turnId)?.let { freezeContext(turnId, it) },
+    )
+
+    private fun freezeContext(turnId: String, source: Map<String, Any>): JsonObject? {
+        if (turnId.isBlank() || source["turnId"] != turnId ||
+            source.keys.any { it !in setOf("turnId", "focus", "domains", "history") } ||
+            source["focus"]?.let { it !is String } == true) return null
+        val domains = source["domains"] as? Map<*, *> ?: return null
+        if (domains.any { (name, fields) ->
+                name !is String || fields !is Map<*, *> || fields.any { it.key !is String || it.value !is String }
+            }) return null
+        val history = source["history"] as? List<*> ?: return null
+        if (history.any { it !is Map<*, *> || it.size != 2 || it["user"] !is String || it["assistant"] !is String }) {
+            return null
+        }
+        val frozen = gson.toJsonTree(source).asJsonObject
+        return frozen.takeIf { gson.toJson(it).toByteArray(Charsets.UTF_8).size <= MAX_CONTEXT_BYTES }
+    }
+
+    private fun sendInput(type: String, payload: MutableMap<String, Any?>, snapshot: TurnSnapshot?) {
+        if (channel.supportsCapability(GatewayClient.TURN_CONTEXT_CAPABILITY)) {
+            snapshot?.context?.let { context ->
+                if (context["turnId"].asString == payload["utteranceId"]) payload["turnContext"] = context
+            }
+        }
         if (!channel.supportsCapability(NavigationWire.CAPABILITY)) {
             channel.send(type, payload)
             return
         }
+        val proposal = snapshot?.navigation
         if (proposal == null || proposal.turnId() != payload["utteranceId"]) {
             throw CloudRequestFailedException("Invalid navigation turn")
         }
@@ -53,7 +89,7 @@ class GatewayProtocolSender(
         latitude: Double? = null,
         longitude: Double? = null,
         attempt: Int = 0,
-        proposal: NavigationWire.Reference? = utteranceId?.let(::capture),
+        proposal: TurnSnapshot? = utteranceId?.let(::capture),
     ) {
         val payload = linkedMapOf<String, Any?>(
             "sessionId" to sessionId,
@@ -90,7 +126,7 @@ class GatewayProtocolSender(
         segmentId: String,
         text: String,
         language: String,
-        proposal: NavigationWire.Reference? = capture(requestId),
+        proposal: TurnSnapshot? = capture(requestId),
     ) {
         check(channel.supportsCapability(TEXT_RECOGNITION_CAPABILITY)) {
             "UNSUPPORTED_CAPABILITY: text input is unavailable on this connection"

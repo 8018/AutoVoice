@@ -2,7 +2,10 @@ package com.autovoice.gatewayclient
 
 import com.autovoice.common.CloudConnectionOutcome
 import com.autovoice.common.GatewaySession
+import com.autovoice.common.GatewayProtocolSender
+import com.autovoice.protocol.navigation.NavigationWire
 import com.google.gson.JsonObject
+import com.google.gson.JsonParser
 import kotlinx.coroutines.runBlocking
 import org.junit.jupiter.api.Assertions.assertEquals
 import org.junit.jupiter.api.Assertions.assertFalse
@@ -38,6 +41,90 @@ class GatewaySocketTransportTest {
         }
 
         override fun cancel() { cancelled = true }
+
+        fun payload(index: Int = texts.lastIndex) =
+            JsonParser.parseString(texts[index]).asJsonObject["payload"].asJsonObject
+    }
+
+    @Test
+    fun `both inputs send frozen context only on the negotiated connection`() = runBlocking {
+        lateinit var socket: FakeSocket
+        var ready = """{"sessionId":"s","capabilities":["navigation_proposal_v1","turn_context_v1","navigation_edit_v1","text_recognition_v1"]}"""
+        val client = GatewayClient("ws://gateway.test/ws", GatewaySocketTransport { _, listener ->
+            FakeSocket(listener, ready).also { socket = it }
+        }, navigationProposals = true, turnContext = true)
+        val navigation = mutableMapOf("destination" to "西湖")
+        val sender = GatewayProtocolSender(client,
+            captureNavigation = { NavigationWire.Reference(it, null, null) },
+            captureContext = { mapOf("turnId" to it, "focus" to "navigation",
+                "domains" to mapOf("navigation" to navigation), "history" to emptyList<String>()) },
+        )
+        val frozen = sender.capture("turn")
+        navigation["destination"] = "故宫"
+        client.connect()
+        val offered = socket.payload()["capabilities"].asJsonArray.map { it.asString }
+        assertTrue(offered.containsAll(listOf("turn_context_v1", "navigation_edit_v1")))
+        assertTrue(client.supportsCapability("navigation_edit_v1"))
+        sender.audioStart("s", "seg", "turn", proposal = frozen)
+        val audio = socket.payload()
+        assertTrue(audio["navigationContext"].asJsonObject["base"].isJsonNull)
+        val context = audio["turnContext"].asJsonObject
+        assertEquals("西湖", context["domains"].asJsonObject["navigation"].asJsonObject["destination"].asString)
+        sender.textRequest("s", "turn", "turn", "other", "继续", "zh-CN", frozen)
+        assertEquals(context, socket.payload()["turnContext"])
+        client.disconnect()
+        ready = """{"sessionId":"s","capabilities":["navigation_proposal_v1","navigation_edit_v1"]}"""
+        client.connect()
+        assertFalse(client.supportsCapability("navigation_edit_v1"))
+        sender.audioStart("s", "seg", "turn", proposal = frozen)
+        assertFalse(socket.payload().has("turnContext"))
+        assertTrue(socket.payload().has("navigationContext"))
+        client.disconnect()
+    }
+
+    @Test
+    fun `context without navigation rejects cross-turn and oversized UTF8 snapshots`() = runBlocking {
+        lateinit var socket: FakeSocket
+        val client = GatewayClient("ws://gateway.test/ws", GatewaySocketTransport { _, listener ->
+            FakeSocket(listener, """{"sessionId":"s","capabilities":["turn_context_v1","navigation_edit_v1"]}""")
+                .also { socket = it }
+        }, turnContext = true)
+        client.connect()
+        assertFalse(client.supportsCapability("navigation_edit_v1"))
+        assertFalse(socket.payload()["capabilities"].asJsonArray.any { it.asString == "navigation_edit_v1" })
+        var user = "继续"
+        val sender = GatewayProtocolSender(client, captureContext = {
+            mapOf("turnId" to it, "domains" to emptyMap<String, String>(),
+                "history" to listOf(mapOf("user" to user, "assistant" to "好的")))
+        })
+        sender.audioStart("s", "seg", "turn")
+        assertTrue(socket.payload().has("turnContext"))
+        sender.audioStart("s", "seg", "turn", proposal = sender.capture("other"))
+        assertFalse(socket.payload().has("turnContext"))
+        user = "中".repeat(1400)
+        sender.audioStart("s", "seg", "turn")
+        assertFalse(socket.payload().has("turnContext"))
+        val malformed = GatewayProtocolSender(client, captureContext = {
+            mapOf("turnId" to it, "domains" to mapOf("navigation" to mapOf("destination" to 1)),
+                "history" to emptyList<String>())
+        })
+        malformed.audioStart("s", "seg", "turn")
+        assertFalse(socket.payload().has("turnContext"))
+        client.disconnect()
+    }
+
+    @Test
+    fun `unsolicited ready cannot enable context for a legacy client`() = runBlocking {
+        lateinit var socket: FakeSocket
+        val client = GatewayClient("ws://gateway.test/ws", GatewaySocketTransport { _, listener ->
+            FakeSocket(listener, """{"sessionId":"s","capabilities":["turn_context_v1","navigation_edit_v1"]}""")
+                .also { socket = it }
+        })
+        client.connect()
+        assertFalse(socket.payload()["capabilities"].asJsonArray.any { it.asString == "turn_context_v1" })
+        assertFalse(client.supportsCapability("turn_context_v1"))
+        assertFalse(client.supportsCapability("navigation_edit_v1"))
+        client.disconnect()
     }
 
     @Test

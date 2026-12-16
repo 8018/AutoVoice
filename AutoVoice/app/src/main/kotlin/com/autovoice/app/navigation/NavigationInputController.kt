@@ -97,10 +97,13 @@ internal class NavigationInputController(
     private val stopExternal: () -> String = { "请在地图中结束导航" },
     private val exitDialogue: () -> Unit = {},
     private val editSaved: (String, SavedPlaceCommand) -> String? = { _, _ -> null },
+    private val editing: InTripEditing? = null,
+    private val supportsEdit: () -> Boolean = { false },
     private val now: () -> Long = System::currentTimeMillis,
 ) : AdoptedInputHandler {
     private class Turn(
         val input: InputSnapshot, val shown: NavigationPanel?, val active: String?, val text: String?,
+        val edit: InTripEditing.Input?,
         var finalText: String? = null,
     )
     private val turns = linkedMapOf<String, Turn>()
@@ -112,6 +115,18 @@ internal class NavigationInputController(
     @Volatile private var tasks = newOwner(epoch)
     val current get() = tasks.current
 
+    @Synchronized fun summary(): com.autovoice.business.DomainSummary? {
+        val question = rendered?.takeIf { now() < expiresAt }
+        val active = activeTrip() != null
+        if (!active && question == null) return null
+        val edit = if (active) editing?.facts().orEmpty() else emptyMap()
+        return com.autovoice.business.DomainSummary("navigation", buildMap {
+            put("status", if (active) "ACTIVE" else "PLANNING")
+            question?.let { put("expectation", it.step.name) }
+            putAll(edit)
+        }, question != null || "expectation" in edit)
+    }
+
     private fun newOwner(generation: Long) = NavigationTaskUseCase(generation, onChanged = { task, _ ->
         if (generation == epoch) {
             rendered = null
@@ -122,6 +137,7 @@ internal class NavigationInputController(
 
     /** An online reconnection never reactivates a pending offer or authorization. */
     @Synchronized fun connectionLost() {
+        editing?.clear()
         turns.clear()
         val trip = current?.context?.trip
         if (trip != null && trip.queryRef == null && trip.stops.isNotEmpty() &&
@@ -130,6 +146,7 @@ internal class NavigationInputController(
     }
 
     @Synchronized fun reset() {
+        editing?.clear()
         turns.clear()
         tasks = newOwner(++epoch)
         rendered = null
@@ -138,6 +155,7 @@ internal class NavigationInputController(
     }
 
     @Synchronized fun presented(panel: NavigationPanel) {
+        if (editing?.presented(panel) == true) return
         val task = current ?: return
         if (projection === panel && panel !== rendered && panel.identity == task.identity) {
             expiresAt = now() + (task.expectation?.listenWindowMs ?: 30_000L)
@@ -149,7 +167,7 @@ internal class NavigationInputController(
         if (turnId in turns || turnId.isBlank()) return
         val panel = rendered?.takeIf { now() < expiresAt }
         val input = tasks.capture(turnId, epoch, panel?.choices())
-        turns[turnId] = Turn(input, panel?.takeIf { it.identity == input.stamp.identity }, activeTrip(), text)
+        turns[turnId] = Turn(input, panel?.takeIf { it.identity == input.stamp.identity }, activeTrip(), text, editing?.capture())
         if (turns.size > 64) turns.remove(turns.keys.first())
     }
 
@@ -186,6 +204,7 @@ internal class NavigationInputController(
     }
 
     fun click(panel: NavigationPanel, id: String?): String {
+        editing?.click(panel, id)?.let { return it }
         if (panel !== rendered || panel.identity != current?.identity) return ""
         if (id != null && now() >= expiresAt) return "选择已过期，请重新查询"
         val turnId = UUID.randomUUID().toString()
@@ -211,12 +230,14 @@ internal class NavigationInputController(
         if (turn.cloud && intent?.domain == "navigation") return "导航回复已失效，请重新查询"
         // Stopping the active map and exiting speech are independent of the editable draft.
         if (text == "结束这次语音对话" || text == "退出对话") {
+            editing?.clear()
             exitDialogue()
             return ""
         }
         val localStop = !turn.cloud && intent?.isNavigationStop() == true && intent.slots.isEmpty()
         if (text in Intent.STOP_NAVIGATION_COMMANDS || (text.isEmpty() && localStop)) {
             if (captured.active != activeTrip()) return "导航行程已变更"
+            editing?.clear()
             return captured.active?.let(stopNavigation) ?: stopExternal()
         }
         mapCommand(captured.active, text)?.let { return it }
@@ -228,6 +249,17 @@ internal class NavigationInputController(
             if (!turn.cloud || intent != null) return ""
             adapter.decode(proposal, input) ?: return "导航回复已失效，请重新查询"
         }
+        if (intent != null && intent.domain != "navigation") editing?.pause()
+        if (current == null && editing != null && captured.edit != null &&
+            (intent == null || intent.domain == "navigation")) {
+            val enabled = !turn.cloud || supportsEdit()
+            if (!enabled && (text.contains("途经点") || text.contains("途径点") ||
+                (captured.active != null && InTripEditing.isEditRequest(text)))) {
+                return "当前连接不支持途中修改，请在地图中操作"
+            }
+            val offer = decoded?.trip?.takeIf { enabled }
+            if (enabled) editing.accept(captured.edit, text, offer)?.let { return it }
+        }
         if (text in setOf("不用导航了", "取消导航", "取消", "放弃行程")) {
             if (input.stamp.identity == null && !navigation && text == "取消") return null
             return submit(input, TripEvent.Cancel)
@@ -238,6 +270,7 @@ internal class NavigationInputController(
                 val ref = command.kind.name.lowercase()
                 val place = savedPlace(ref) ?: return "请先设置${command.kind.label}的常用地址"
                 val trip = Trip(Purpose.NAVIGATE, listOf(Stop(ref, place.name, listOf(place))))
+                editing?.clear()
                 return submit(input, TripEvent.SavedShortcut(trip, turn.turnId, captured.active))
             }
             else -> return editSaved(turn.turnId, command)
@@ -276,6 +309,7 @@ internal class NavigationInputController(
                 Regex("^(请)?(找|查|搜)").containsMatchIn(text))) return "请重新说明是查找、预览还是导航"
         if (Regex("(别走|不走|不要走|避开)高速").containsMatchIn(text) &&
             Routing.AVOID_HIGHWAYS !in trip.requirements) return "无法确认避开高速，请重新查询"
+        editing?.clear()
         return submit(input, offer.copy(replacing = captured.active))
     }
 

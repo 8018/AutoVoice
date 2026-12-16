@@ -56,8 +56,11 @@ class GatewayClient(
     private val authToken: String? = null,
     private val newsEnabled: Boolean = false,
     val navigationProposals: Boolean = false,
+    private val turnContext: Boolean = false,
 ) {
     companion object {
+        const val TURN_CONTEXT_CAPABILITY = "turn_context_v1"
+        const val NAVIGATION_EDIT_CAPABILITY = "navigation_edit_v1"
         /** protocol.md §3.1 hello 的客户端标识。 */
         const val CLIENT_NAME = "autovoice-android"
 
@@ -108,9 +111,17 @@ class GatewayClient(
     @Volatile
     private var serverCapabilities: Set<String> = emptySet()
 
-    fun supportsCapability(capability: String): Boolean =
-        mutableConnectionState.value == GatewayConnectionState.READY && capability in serverCapabilities &&
-            (capability != NavigationWire.CAPABILITY || navigationProposals)
+    fun supportsCapability(capability: String): Boolean {
+        val ready = serverCapabilities
+        if (mutableConnectionState.value != GatewayConnectionState.READY || capability !in ready) return false
+        return when (capability) {
+            NavigationWire.CAPABILITY -> navigationProposals
+            TURN_CONTEXT_CAPABILITY -> turnContext
+            NAVIGATION_EDIT_CAPABILITY -> navigationProposals && turnContext &&
+                NavigationWire.CAPABILITY in ready && TURN_CONTEXT_CAPABILITY in ready
+            else -> true
+        }
+    }
 
     /** 当前存储的会话 ID（服务端签发）；null = 尚未握手或会话已被清除。 */
     fun currentSessionId(): String? = serverSessionId
@@ -246,6 +257,8 @@ class GatewayClient(
                         addAll(listOf("markdown_reply", "tts_pcm_v1", NAVIGATION_ROUTE_PREVIEW_CAPABILITY))
                         if (newsEnabled) add("news_stream_v1")
                         if (navigationProposals) addAll(listOf(NavigationWire.CAPABILITY, "text_recognition_v1"))
+                        if (turnContext) add(TURN_CONTEXT_CAPABILITY)
+                        if (navigationProposals && turnContext) add(NAVIGATION_EDIT_CAPABILITY)
                     })
                     // 仅回带服务端此前签发的 ID；首次连接仍不由客户端预生成。
                     serverSessionId?.let { put("sessionId", it) }

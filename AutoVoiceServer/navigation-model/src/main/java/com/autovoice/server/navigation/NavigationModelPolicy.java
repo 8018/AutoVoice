@@ -74,6 +74,11 @@ public enum NavigationModelPolicy implements ModelToolPolicy {
         boolean hasResolver = enabledTools.stream()
                 .anyMatch(t -> "resolve_navigation".equals(t.name()));
         if (hasResolver) {
+            if (ctx != null && Boolean.TRUE.equals(ctx.attrs().get(TurnContext.EDIT))) {
+                prompt += "\n编辑已有行程时，添加或替换站点只调用一次 resolve_navigation。destinations 只放本轮新说的一个地点，"
+                        + "例如‘添加途经点万达广场’只查询万达广场。不要补入原站、终点或历史地点。"
+                        + "缺少新地点时询问用户。删除、排序、撤销、确认由设备处理，不能声称已改路。";
+            }
             prompt += "\n单目的地导航必须先调用 resolve_navigation 展示候选；本轮不要自行选择候选，"
                     + "也不要直接调用 navigate。用户下一轮明确说序号或名称后才开始导航。"
                     + "多地点导航把所有地点按口述顺序放进一次 resolve_navigation；系统会为每站"
