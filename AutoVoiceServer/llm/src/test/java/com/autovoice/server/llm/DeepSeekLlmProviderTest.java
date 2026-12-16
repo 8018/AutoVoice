@@ -1,5 +1,6 @@
 package com.autovoice.server.llm;
 
+import com.autovoice.server.navigation.NavigationModelPolicy;
 import com.autovoice.server.contracts.Reply;
 import com.autovoice.server.contracts.SessionContext;
 import com.autovoice.server.contracts.telemetry.TelemetryEvent;
@@ -26,6 +27,7 @@ import java.util.concurrent.CopyOnWriteArrayList;
 import java.util.concurrent.TimeUnit;
 
 import static org.junit.jupiter.api.Assertions.assertEquals;
+import static org.junit.jupiter.api.Assertions.assertNull;
 import static org.junit.jupiter.api.Assertions.assertNotNull;
 import static org.junit.jupiter.api.Assertions.assertThrows;
 import static org.junit.jupiter.api.Assertions.assertTrue;
@@ -50,7 +52,7 @@ class DeepSeekLlmProviderTest {
             recordKeys.add(utt);
             events.add(e);
         };
-        provider = new DeepSeekLlmProvider(new OkHttpClient(), API_KEY,
+        provider = new DeepSeekLlmProvider(NavigationModelPolicy.INSTANCE, new OkHttpClient(), API_KEY,
                 server.url("/chat/completions").toString(), recorder);
     }
 
@@ -58,6 +60,15 @@ class DeepSeekLlmProviderTest {
     void tearDown() throws Exception {
         provider.close();
         server.shutdown();
+    }
+
+    @Test void onlyMarkdownClientsReceiveFormattingInstructions() throws Exception {
+        for (boolean enabled : List.of(false, true)) {
+            server.enqueue(new MockResponse().setBody(fixture("deepseek-llm-reply.json")));
+            provider.chat(USER_TEXT, ctx("s1").withAttr("markdown_reply", enabled)).get(5, TimeUnit.SECONDS);
+            var prompt = mapper.readTree(server.takeRequest().getBody().readUtf8()).at("/messages/0/content").asText();
+            assertEquals(enabled, prompt.contains("最终文本回复用 Markdown"));
+        }
     }
 
     @Test void textModelReceivesFrozenHistoryBeforeCurrentUserInput() throws Exception {
@@ -135,7 +146,8 @@ class DeepSeekLlmProviderTest {
                 .setHeader("Content-Type", "application/json")
                 .setBody(fixture("deepseek-llm-tool-call.json")));
 
-        Reply reply = provider.chat("把空调调到二十四度", ctx("s1")).get(5, TimeUnit.SECONDS);
+        Reply reply = provider.chat("把空调调到二十四度", ctx("s1"), "turn-ac").get(5, TimeUnit.SECONDS);
+        assertEquals("clarify", mapper.valueToTree(reply.candidate()).at("/result/kind").asText());
 
         assertEquals("text", reply.kind());
         org.junit.jupiter.api.Assertions.assertNull(reply.intent(), "LLM must not execute climate actions");
@@ -149,7 +161,7 @@ class DeepSeekLlmProviderTest {
     }
 
     @Test
-    void chatParsesNavigateToolCallIntoActionReply() throws Exception {
+    void directMapActionsAreNeverAdvertisedOrAccepted() throws Exception {
         server.enqueue(new MockResponse()
                 .setResponseCode(200)
                 .setHeader("Content-Type", "application/json")
@@ -157,27 +169,17 @@ class DeepSeekLlmProviderTest {
 
         Reply reply = provider.chat("导航去杭州东站", ctx("s1")).get(5, TimeUnit.SECONDS);
 
-        // tool_calls[0].function.arguments → navigate action 回复（speakText 模板生成）
-        assertEquals("action", reply.kind());
-        assertNotNull(reply.intent());
-        assertEquals("navigation", reply.intent().domain());
-        assertEquals("navigate", reply.intent().intent());
-        assertEquals("杭州东站", reply.intent().slots().get("poiname").value());
-        assertEquals(30.2896, ((Number) reply.intent().slots().get("lat").value()).doubleValue(), 0.0001);
-        assertEquals(120.2108, ((Number) reply.intent().slots().get("lon").value()).doubleValue(), 0.0001);
-        assertEquals("llm.navigate", reply.intent().source());
-        assertEquals("好的，已为您规划去杭州东站的导航", reply.speakText());
+        assertEquals("text", reply.kind());
+        assertNull(reply.intent());
 
-        // 请求体包含行程规划语义工具。
         RecordedRequest req = server.takeRequest(5, TimeUnit.SECONDS);
         JsonNode body = mapper.readTree(req.getBody().readUtf8());
         JsonNode tools = body.path("tools");
         assertTrue(tools.isArray());
-        assertEquals(4, tools.size());
+        assertEquals(3, tools.size());
         assertEquals("car_control", tools.get(0).path("function").path("name").asText());
-        assertEquals("navigate", tools.get(1).path("function").path("name").asText());
-        assertEquals("exit_dialogue", tools.get(2).path("function").path("name").asText());
-        assertEquals("plan_travel", tools.get(3).path("function").path("name").asText());
+        assertEquals("exit_dialogue", tools.get(1).path("function").path("name").asText());
+        assertEquals("plan_travel", tools.get(2).path("function").path("name").asText());
     }
 
     @Test
@@ -204,7 +206,11 @@ class DeepSeekLlmProviderTest {
                         + "\"tool_calls\":[{\"id\":\"call-exit\",\"type\":\"function\","
                         + "\"function\":{\"name\":\"exit_dialogue\",\"arguments\":\"{}\"}}]}}]}"));
 
-        Reply reply = provider.chat("结束当前对话", ctx("s-exit")).get(5, TimeUnit.SECONDS);
+        Reply reply = provider.chat("结束当前对话", ctx("s-exit"), "turn-exit").get(5, TimeUnit.SECONDS);
+        JsonNode candidate = mapper.valueToTree(reply.candidate());
+        assertEquals("cloud_llm", candidate.path("origin").asText());
+        assertEquals("turn-exit", candidate.path("turnId").asText());
+        assertEquals("exit_dialogue", candidate.at("/result/intent/intent").asText());
 
         assertEquals("action", reply.kind());
         assertEquals("conversation", reply.intent().domain());
@@ -215,7 +221,25 @@ class DeepSeekLlmProviderTest {
     }
 
     @Test
-    void chatParsesNavigateWaypointsIntoActionReply() throws Exception {
+    void rejectsConcurrentTerminalsAndForgedVehicleOperations() throws Exception {
+        for (String arguments : List.of("{}", "{\"domain\":\"conversation\",\"action\":\"exit_dialogue\"}",
+                "{\"domain\":\"window\",\"action\":\"power_on\",\"zone\":\"driver\"}")) {
+            var response = mapper.createObjectNode();
+            var calls = response.putArray("choices").addObject().putObject("message").putArray("tool_calls");
+            boolean pair = "{}".equals(arguments);
+            for (int i = 0; i < (pair ? 2 : 1); i++) {
+                calls.addObject().put("id", "id-" + i).put("type", "function").putObject("function")
+                        .put("name", pair ? "exit_dialogue" : "car_control").put("arguments", arguments);
+            }
+            server.enqueue(new MockResponse().setBody(response.toString()));
+            var failure = assertThrows(CompletionException.class,
+                    () -> provider.chat("测试", ctx("invalid"), "turn-invalid").join());
+            assertTrue(failure.getCause().getMessage().contains(pair ? "ambiguous" : "unsupported"));
+        }
+    }
+
+    @Test
+    void directWaypointsAreNotAnAction() throws Exception {
         // 多目的地（先去A再去B）：navigate 工具调用带 waypoints 数组
         String arguments = "{\"poiname\":\"大旗杆\",\"lat\":38.8731,\"lon\":115.4737,"
                 + "\"waypoints\":[{\"poiname\":\"爱情广场\",\"lat\":38.8654,\"lon\":115.4696}]}";
@@ -229,20 +253,8 @@ class DeepSeekLlmProviderTest {
 
         Reply reply = provider.chat("导航去爱情广场再去大旗杆", ctx("s1")).get(5, TimeUnit.SECONDS);
 
-        // 终点槽照常 + waypoints → string 槽（JSON 文本：SlotValue 无数组类型，
-        // 端侧 parseSlots 对数组 value 直接丢弃，string 槽全链路无损）
-        assertEquals("action", reply.kind());
-        assertEquals("navigation", reply.intent().domain());
-        assertEquals("navigate", reply.intent().intent());
-        assertEquals("大旗杆", reply.intent().slots().get("poiname").value());
-        JsonNode waypoints = mapper.readTree((String) reply.intent().slots().get("waypoints").value());
-        assertTrue(waypoints.isArray());
-        assertEquals(1, waypoints.size());
-        assertEquals("爱情广场", waypoints.get(0).path("poiname").asText());
-        assertEquals(38.8654, waypoints.get(0).path("lat").asDouble(), 0.0001);
-        assertEquals(115.4696, waypoints.get(0).path("lon").asDouble(), 0.0001);
-        // 话术：多途经点 → "先去A再去B的导航"
-        assertEquals("好的，已为您规划先去爱情广场再去大旗杆的导航", reply.speakText());
+        assertEquals("text", reply.kind());
+        assertNull(reply.intent());
     }
 
     @Test
@@ -323,7 +335,7 @@ class DeepSeekLlmProviderTest {
                 .setHeader("Content-Type", "application/json")
                 .setBody(fixture("deepseek-llm-reply.json")));
         String custom = "你是高冷助手。";
-        DeepSeekLlmProvider p = new DeepSeekLlmProvider(new OkHttpClient(), API_KEY,
+        DeepSeekLlmProvider p = new DeepSeekLlmProvider(NavigationModelPolicy.INSTANCE, new OkHttpClient(), API_KEY,
                 server.url("/chat/completions").toString(), (utt, e) -> {}, null, 0, null, () -> custom);
         p.chat(USER_TEXT, ctx("s1")).get(5, TimeUnit.SECONDS);
         String prompt = capturedSystemContent();
@@ -338,7 +350,7 @@ class DeepSeekLlmProviderTest {
                 .setResponseCode(200)
                 .setHeader("Content-Type", "application/json")
                 .setBody(fixture("deepseek-llm-reply.json")));
-        DeepSeekLlmProvider p = new DeepSeekLlmProvider(new OkHttpClient(), API_KEY,
+        DeepSeekLlmProvider p = new DeepSeekLlmProvider(NavigationModelPolicy.INSTANCE, new OkHttpClient(), API_KEY,
                 server.url("/chat/completions").toString(), (utt, e) -> {}, null, 0, null, () -> "  ");
         p.chat(USER_TEXT, ctx("s1")).get(5, TimeUnit.SECONDS);
         assertTrue(capturedSystemContent().startsWith(DeepSeekLlmProvider.DEFAULT_SYSTEM_PROMPT
@@ -351,7 +363,7 @@ class DeepSeekLlmProviderTest {
                 .setResponseCode(200)
                 .setHeader("Content-Type", "application/json")
                 .setBody(fixture("deepseek-llm-reply.json")));
-        DeepSeekLlmProvider p = new DeepSeekLlmProvider(new OkHttpClient(), API_KEY,
+        DeepSeekLlmProvider p = new DeepSeekLlmProvider(NavigationModelPolicy.INSTANCE, new OkHttpClient(), API_KEY,
                 server.url("/chat/completions").toString(), (utt, e) -> {}, null, 0, null, null);
         p.chat(USER_TEXT, ctx("s1")).get(5, TimeUnit.SECONDS);
         assertTrue(capturedSystemContent().startsWith(DeepSeekLlmProvider.DEFAULT_SYSTEM_PROMPT

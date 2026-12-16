@@ -3,6 +3,11 @@ name: Deploy dev
 on:
   workflow_dispatch:
     inputs:
+      quality_action:
+        description: Dev voice quality only (no release upload, no TTS or skill restart)
+        type: choice
+        default: deploy
+        options: [deploy, preflight, https, enable, verify, disable]
       deploy_nlu:
         description: Build and install RexUniNLU CPU service with portable Python
         type: boolean
@@ -32,10 +37,84 @@ permissions:
   contents: read
 
 jobs:
+  quality:
+    name: Manage restricted dev voice quality
+    if: >-
+      github.event_name == 'workflow_dispatch' && github.ref == 'refs/heads/dev' &&
+      contains(fromJSON('["preflight","https","enable","verify","disable"]'), inputs.quality_action)
+    runs-on: ubuntu-latest
+    timeout-minutes: 45
+    environment: dev
+    permissions:
+      contents: read
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          persist-credentials: false
+      - name: Verify dev configuration and apply requested state
+        env:
+          HOST: ${{ vars.DEV_SSH_HOST }}
+          PORT: ${{ vars.DEV_SSH_PORT || '22' }}
+          LOGIN: ${{ vars.DEV_SSH_USER || 'root' }}
+          KEY: ${{ secrets.DEV_SSH_PRIVATE_KEY }}
+          KNOWN_HOSTS: ${{ secrets.DEV_SSH_KNOWN_HOSTS }}
+          ACTION: ${{ inputs.quality_action }}
+          CLIENT_IP: ${{ inputs.quality_action == 'https' && secrets.DEV_QUALITY_CLIENT_IPV4 || '' }}
+          NEO_HASH: ${{ inputs.quality_action == 'https' && secrets.DEV_QUALITY_NEO_HASH || '' }}
+        shell: bash
+        run: |
+          set -euo pipefail
+          [[ "$HOST" == "8.153.153.77" && "$PORT" =~ ^[0-9]+$ ]]
+          [[ "$ACTION" =~ ^(preflight|https|enable|disable|verify)$ ]]
+          umask 077
+          dir="$(mktemp -d)"
+          trap 'rm -f "$dir/key" "$dir/hosts"; rmdir "$dir"' EXIT
+          printf '%s\n' "$KEY" > "$dir/key"
+          printf '%s\n' "$KNOWN_HOSTS" > "$dir/hosts"
+          unset KEY KNOWN_HOSTS
+          remote=(ssh -T -o BatchMode=yes -o IdentitiesOnly=yes -o StrictHostKeyChecking=yes \
+              -o "UserKnownHostsFile=$dir/hosts" -o ConnectTimeout=20 -o ServerAliveInterval=20 \
+              -i "$dir/key" -p "$PORT" "$LOGIN@$HOST")
+          if [[ "$ACTION" == https ]]; then
+            source AutoVoiceServer/deploy/quality-https.sh
+          elif [[ "$ACTION" == preflight ]]; then
+            nonce="$(openssl rand -hex 16)"
+            "${remote[@]}" "python3 - $nonce" < AutoVoiceServer/deploy/dev_quality_preflight.py &
+            listener=$!
+            probe() {
+              local protocol="$1"
+              for attempt in {1..10}; do
+                sleep 2
+                # Only a random marker, never credentials or telemetry, goes through this temporary listener.
+                if [[ "$(curl -kfs --max-time 3 "$protocol://$HOST/.well-known/acme-challenge/$nonce" || true)" == "$nonce" ]]; then
+                  echo "$protocol probe OK"
+                  return 0
+                fi
+              done
+              return 1
+            }
+            probe http & http=$!
+            probe https & https=$!
+            wait "$listener"
+            wait "$http"
+            wait "$https"
+          else
+            "${remote[@]}" "python3 - $ACTION" < AutoVoiceServer/deploy/dev_quality.py
+          fi
+      - name: Confirm management requires private transport
+        if: inputs.quality_action != 'preflight' && inputs.quality_action != 'https'
+        env:
+          HOST: ${{ vars.DEV_SSH_HOST }}
+        run: |
+          for route in 'telemetry/index.html' 'api/telemetry/quality/summary?from=1&to=2' 'api/telemetry/rounds?from=1&to=2'; do
+            status="$(curl -sS --max-time 15 -o /dev/null -w '%{http_code}' "http://$HOST:8090/$route")"
+            test "$status" = 404
+          done
+
   deploy:
     name: Build and deploy dev stack
     if: >-
-      github.event_name == 'workflow_dispatch' ||
+      (github.event_name == 'workflow_dispatch' && inputs.quality_action == 'deploy') ||
       (github.event.workflow_run.conclusion == 'success' &&
       github.event.workflow_run.event == 'push' &&
       github.event.workflow_run.head_branch == 'dev' &&

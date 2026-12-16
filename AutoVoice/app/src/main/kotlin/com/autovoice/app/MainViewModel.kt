@@ -1,5 +1,8 @@
 package com.autovoice.app
 
+import com.autovoice.voicebusiness.navigation.*
+import com.autovoice.app.navigation.*
+
 import com.autovoice.voicebusiness.dialog.microphoneRoute
 import com.autovoice.voiceengine.android.loadEngineConfiguration
 import com.autovoice.voiceengine.api.CaptureState
@@ -22,9 +25,7 @@ import com.autovoice.app.BuildConfig
 import com.autovoice.app.health.*
 import com.autovoice.voicebusiness.dialog.DialogueSnapshot
 import com.autovoice.voicebusiness.dialog.DialogueState
-import com.autovoice.voicebusiness.navigation.AppDialogueManager
-import com.autovoice.voicebusiness.navigation.NavigationExecutor
-import com.autovoice.voicebusiness.navigation.NavigationSnapshot
+import com.autovoice.voicebusiness.navigation.NavigationOperation as TripOperation
 import com.autovoice.voicecore.DemoConfig
 import com.autovoice.voicecore.DecisionEntry
 import com.autovoice.voicecore.health.*
@@ -44,6 +45,8 @@ import kotlinx.coroutines.Job
 import kotlinx.coroutines.SupervisorJob
 import kotlinx.coroutines.cancel
 import kotlinx.coroutines.flow.MutableStateFlow
+import kotlinx.coroutines.flow.MutableSharedFlow
+import kotlinx.coroutines.flow.asSharedFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.flow.update
@@ -87,16 +90,30 @@ data class VehicleUiState(
 /** Pure presentation projection of [DialogueState]; it never drives dialogue transitions. */
 enum class VoiceUiPhase { IDLE, LISTENING, UNDERSTANDING, EXECUTING, SPEAKING }
 
+enum class FollowUpPhase { NONE, LISTENING, ENDED }
+
+data class SavedPlacesUiState(
+    val addresses: Map<SavedPlaceKind, SavedNavigationPlace> = emptyMap(),
+    val edit: SavedPlaceEdit? = null,
+    val message: String? = null,
+    val resolving: Boolean = false,
+    val readFailed: Boolean = false,
+)
+
 data class UiState(
+    val savedPlaces: SavedPlacesUiState = SavedPlacesUiState(),
     val locationHint: String? = null,
-    val navigation: NavigationSnapshot = NavigationSnapshot(),
+    val embedded: com.autovoice.app.navigation.NavigationRuntimeUi = com.autovoice.app.navigation.NavigationRuntimeUi(sdkConfigured = BuildConfig.AMAP_ANDROID_KEY.isNotBlank()),
+    val navigationPanel: NavigationPanel? = null,
     val sessionState: VoiceUiPhase = VoiceUiPhase.IDLE,
+    val followUp: FollowUpPhase = FollowUpPhase.NONE,
     val vehicle: VehicleUiState = VehicleUiState(),
     val mode: DemoMode = DemoMode.DEMO_OFFLINE,
     val weakNetwork: Boolean = false,
     val permissionHint: Boolean = false,
     /** 按住录音中（Task 50 按钮模式；按钮视觉状态）。 */
     val recording: Boolean = false,
+    val speechDetected: Boolean = false,
     /** Silero VAD 加载失败（云端路段切分不可用，仅提示不阻断）。 */
     val vadUnavailable: Boolean = false,
     /** Presentation-only indication that the selected audio frontend cannot run yet. */
@@ -105,6 +122,10 @@ data class UiState(
     val lastRecognizedText: String? = null,
     /** 最近一次回复播报文本（Task 53：云端 AudioReply.speakText 或本地文本播报）。 */
     val lastReplyText: String? = null,
+    val admittedTurn: String? = null,
+    val documentTurn: String? = null,
+    val documentComplete: Boolean = true,
+    val revealClaim: java.util.concurrent.atomic.AtomicBoolean? = null,
     /**
      * 最近一次竞速胜出方（Task 61：UI 标志「端侧胜出 / 云端胜出」；端侧仲裁决策
      * arbiter=on-device 时按 route 更新，null = 尚无结果）。
@@ -132,9 +153,7 @@ data class UiState(
     val capabilities: CapabilitySummary = CapabilitySummary(),
     val assemblyReady: Boolean = true,
     val engineReady: Boolean = false,
-) {
-    val navigationCandidates: List<NavigationExecutor.NavigationCandidate> get() = navigation.candidates
-}
+)
 
 /** UI projection of the active application session and its engine generation. */
 class MainViewModel internal constructor(
@@ -166,36 +185,191 @@ class MainViewModel internal constructor(
     private var dismissGuide: (String) -> Unit = {}
     private val _uiState = MutableStateFlow(UiState(assemblyReady = false))
     val uiState: StateFlow<UiState> = _uiState.asStateFlow()
+    // An explicit dismissal is for the visible session only. Never replay it on the next wake.
+    private val exits = MutableSharedFlow<Unit>(replay = 0, extraBufferCapacity = 1)
+    internal val dialogueExits = exits.asSharedFlow()
     private val vehicleContext = PhoneVehicleContextProvider(getApplication()) { hint ->
         _uiState.update { it.copy(locationHint = hint) }
     }
-    private val dialogueManager = AppDialogueManager(
-        interactionIdProvider = { turnId ->
-            session?.snapshot?.value?.takeIf { it.turnId == turnId }?.interactionId
+    private val savedPlaces = SavedNavigationPlaces(
+        SavedNavigationPlaceStore(LocalSavedNavigationPlaceStorage {
+            application.noBackupFilesDir.resolve("navigation-places")
+        }),
+        currentUserId = { "device-local" },
+    )
+    private val currentNavigationAddress = CurrentNavigationAddress(application)
+    private var addressResolution: Job? = null
+
+    internal val navigationRuntime = com.autovoice.app.navigation.NavigationRuntime(
+        getApplication(), BuildConfig.AMAP_ANDROID_KEY,
+        position = { vehicleContext.routeOriginPosition()?.let {
+            com.autovoice.voicebusiness.navigation.NavigationTarget("当前位置", it.latitude, it.longitude)
+        } },
+        refreshPosition = { vehicleContext.refresh(forSavedAddress = true) },
+        publish = { state -> _uiState.update { it.copy(embedded = state) } },
+        captureOperationRecorder = { session?.navigationRecorder() },
+    )
+    private val navigationInput = NavigationInputController(
+        publish = { panel -> _uiState.update { it.copy(navigationPanel = panel) } },
+        savedPlace = savedPlaces::snapshot,
+        dispatch = ::dispatchNavigation,
+        activeTrip = navigationRuntime::activeTrip,
+        stopNavigation = navigationRuntime::stopTrip,
+        stopExternal = navigationRuntime::stopExternalFromVoice,
+        mapCommand = navigationRuntime::mapCommand,
+        exitDialogue = {
+            session?.exitCurrentDialogue()
+            exits.tryEmit(Unit)
         },
-        onNavigation = { snapshot -> _uiState.update { it.copy(navigation = snapshot) } },
-        onReplyText = { text -> _uiState.update { it.copy(lastReplyText = text) } },
-        launchNavigation = { uri ->
-            runCatching {
-                getApplication<Application>().startActivity(
-                    AndroidIntent(AndroidIntent.ACTION_VIEW, Uri.parse(uri))
-                        .addFlags(AndroidIntent.FLAG_ACTIVITY_NEW_TASK),
-                )
-                true
-            }.getOrDefault(false)
-        },
+        editSaved = ::handleSavedNavigationCommand,
+    )
+
+    private val navigationDispatch by lazy {
+        NavigationDispatch(
+            navigationInput, savedPlaces::snapshot, navigationRuntime::activeTrip,
+            { navigationRuntime.embeddedAvailable }, navigationRuntime::convertGps,
+            plan = { request ->
+                kotlinx.coroutines.suspendCancellableCoroutine { pending ->
+                    navigationRuntime.planTrip(request) { routes ->
+                        if (pending.isActive) pending.resumeWith(Result.success(routes))
+                    }
+                }
+            },
+            query = { payload -> session?.navigationGateway?.navigationQuery(payload)?.payload },
+            effects = NavigationEffects(navigationRuntime::dispatchStart),
+            feedback = ::showDraftFeedback,
+            audit = navigationRuntime.operations,
+        )
+    }
+
+    private fun dispatchNavigation(operation: TripOperation) {
+        viewModelScope.launch(Dispatchers.Main) { navigationDispatch.dispatch(operation) }
+    }
+
+    internal fun navigationDrawn(panel: NavigationPanel) {
+        navigationInput.presented(panel)
+    }
+
+    internal fun navigationClick(panel: NavigationPanel, target: String?) {
+        showDraftFeedback(navigationInput.click(panel, target)?.takeIf { it.isNotEmpty() })
+    }
+
+    private val chat = com.autovoice.business.ChatModeController(
         applyChatMode = { enabled -> session?.setRealtimeInput(enabled, _uiState.value.simulatedDoa) == true },
     )
 
-    fun dismissNavigationCandidates(displayed: NavigationSnapshot) =
-        dialogueManager.dismissCandidates(displayed)
+    private fun launchNavigation(uri: String): Boolean = runCatching {
+        getApplication<Application>().startActivity(
+            AndroidIntent(AndroidIntent.ACTION_VIEW, Uri.parse(uri))
+                .addFlags(AndroidIntent.FLAG_ACTIVITY_NEW_TASK),
+        )
+        true
+    }.getOrDefault(false)
 
-    fun selectNavigationCandidate(displayed: NavigationSnapshot, candidate: NavigationExecutor.NavigationCandidate) =
-        dialogueManager.selectCandidate(displayed, candidate)
+    private fun showDraftFeedback(message: String?) {
+        message?.let { _uiState.update { state -> state.copy(documentTurn = null, documentComplete = true, lastReplyText = it) } }
+    }
+
+    fun refreshSavedPlaces() {
+        try {
+            val addresses = SavedPlaceKind.entries.mapNotNull { kind ->
+                savedPlaces.read(kind)?.let { kind to it }
+            }.toMap()
+            updateSavedPlaces { copy(addresses = addresses, readFailed = false) }
+        } catch (_: SavedNavigationPlaceStore.StorageUnavailable) {
+            updateSavedPlaces { copy(addresses = emptyMap(), readFailed = true) }
+        }
+    }
+
+    fun saveCurrentNavigationPlace(kind: SavedPlaceKind) {
+        clearSavedPlaceRequest()
+        val position = vehicleContext.savedAddressPosition()
+        if (position == null) {
+            vehicleContext.refresh(forSavedAddress = true)
+            showSavedPlaceProposal(kind, savedPlaces.prepareSave(kind, null))
+            return
+        }
+
+        updateSavedPlaces { copy(resolving = true, message = null) }
+        addressResolution = viewModelScope.launch {
+            val place = withContext(Dispatchers.IO) { currentNavigationAddress.resolve(position) }
+            if (place == null) {
+                updateSavedPlaces { copy(resolving = false, message = "未能解析当前位置的地址，请稍后重试") }
+            } else {
+                showSavedPlaceProposal(kind, savedPlaces.prepareSave(kind, place))
+            }
+        }
+    }
+
+    internal fun saveNavigationCandidate(panel: NavigationPanel, id: String, kind: SavedPlaceKind) {
+        val place = navigationInput.takeForAddressBook(panel, id) ?: return
+        clearSavedPlaceRequest()
+        val point = place.point
+        val target = NavigationTarget(place.name, point.lat, point.lon, NavigationCoordinateSystem.valueOf(point.crs.name))
+        showSavedPlaceProposal(kind, savedPlaces.prepareSave(kind,
+            SavedNavigationPlace(target, point.crs == com.autovoice.navigation.Crs.WGS84)))
+    }
+
+    fun deleteSavedNavigationPlace(kind: SavedPlaceKind) {
+        clearSavedPlaceRequest()
+        showSavedPlaceProposal(kind, savedPlaces.prepareDelete(kind))
+    }
+
+    fun confirmSavedNavigationPlace(edit: SavedPlaceEdit) {
+        val message = when (savedPlaces.confirm(edit)) {
+            SavedPlaceCommit.SAVED -> "已保存${edit.kind.label}"
+            SavedPlaceCommit.DELETED -> "已删除${edit.kind.label}"
+            SavedPlaceCommit.EXPIRED -> "这项确认已失效，请重新操作"
+            SavedPlaceCommit.STORAGE_UNAVAILABLE -> "未能更新${edit.kind.label}，请稍后重试"
+        }
+        updateSavedPlaces { if (this.edit === edit) copy(edit = null, message = message) else this }
+        refreshSavedPlaces()
+    }
+
+    fun cancelSavedNavigationPlace(edit: SavedPlaceEdit) {
+        savedPlaces.cancel(edit)
+        updateSavedPlaces { if (this.edit === edit) copy(edit = null) else this }
+    }
+
+    private fun clearSavedPlaceRequest() {
+        addressResolution?.cancel()
+        addressResolution = null
+        _uiState.value.savedPlaces.edit?.let(savedPlaces::cancel)
+        updateSavedPlaces { copy(edit = null, resolving = false, message = null) }
+    }
+
+    private fun showSavedPlaceProposal(kind: SavedPlaceKind, proposal: SavedPlaceProposal) {
+        val edit = (proposal as? SavedPlaceProposal.Ready)?.edit
+        val message = when (proposal) {
+            is SavedPlaceProposal.Ready -> null
+            SavedPlaceProposal.UNKNOWN_LOCATION -> "未取得近期精确定位，请稍后重试"
+            SavedPlaceProposal.UNSET -> "还没有设置${kind.label}"
+            SavedPlaceProposal.STORAGE_UNAVAILABLE -> "暂时无法读取${kind.label}，请稍后重试"
+        }
+        updateSavedPlaces { copy(edit = edit, message = message, resolving = false) }
+    }
+
+    private fun updateSavedPlaces(update: SavedPlacesUiState.() -> SavedPlacesUiState) {
+        _uiState.update { it.copy(savedPlaces = it.savedPlaces.update()) }
+    }
+
+    private fun handleSavedNavigationCommand(turnId: String, command: SavedPlaceCommand): String = when (command) {
+        is SavedPlaceCommand.Navigate -> "请重新确认目的地"
+        is SavedPlaceCommand.UseCurrentLocation -> {
+            viewModelScope.launch { saveCurrentNavigationPlace(command.kind) }
+            "请查看屏幕上的当前位置解析结果"
+        }
+        is SavedPlaceCommand.Delete -> {
+            viewModelScope.launch { deleteSavedNavigationPlace(command.kind) }
+            "请查看屏幕上的${command.kind.label}删除提示"
+        }
+    }
 
     private val shutdownScope = CoroutineScope(SupervisorJob() + Dispatchers.IO)
 
     init {
+        navigationRuntime.enableUnifiedNavigation(::launchNavigation)
+        refreshSavedPlaces()
         viewModelScope.launch {
             healthRegistry.snapshot.collect { health ->
                 _uiState.update { projectHealthAndCapture(it, health, capture) }
@@ -237,8 +411,8 @@ class MainViewModel internal constructor(
     /** 切换模拟音区（主驾/副驾/左后/右后），重置当前轮并更新输入音区。 */
     fun selectSimulatedDoa(doa: Int) {
         if (doa !in SUPPORTED_INPUT_ZONES || doa == _uiState.value.simulatedDoa) return
-        if (dialogueManager.isChatMode) setChatMode(false)
-        dialogueManager.onDialogueReset()
+        if (chat.isChatMode) setChatMode(false)
+        navigationInput.reset()
         session?.selectSimulatedDoa(doa)
         _uiState.update { it.copy(simulatedDoa = doa, cloudPending = false) }
     }
@@ -251,6 +425,34 @@ class MainViewModel internal constructor(
     }
 
     fun finishManualInput() { session?.finishManualInput() }
+
+    internal var onKeyword: (() -> Unit)? = null
+
+    internal fun startAssistantInput(): Boolean {
+        if (!foreground || !_uiState.value.engineReady) return false
+        if (session?.captureState?.value?.recording == true) return true
+        return session?.startAssistantInput(_uiState.value.simulatedDoa) == true
+    }
+
+    internal fun endAssistantInput() {
+        session?.cancelManualInput()
+        if (chat.isChatMode) setChatMode(false)
+        session?.exitCurrentDialogue()
+        _uiState.update { it.copy(lastRecognizedText = null, documentTurn = null, documentComplete = true, lastReplyText = null, cloudPending = false,
+            followUp = FollowUpPhase.NONE) }
+    }
+
+    internal fun dismissNews() = session?.dismissNews()
+
+    internal fun dismissVisibleGuide() {
+        val guide = uiState.value.travelGuide
+        if (guide.visible) dismissTravelGuide(guide.turnId)
+    }
+
+    internal fun pauseGuideCapture() {
+        vehicleContext.stopRefresh()
+        session?.pauseGuideCapture()
+    }
 
     fun submitText(text: String): Boolean {
         val current = session ?: return false
@@ -286,7 +488,6 @@ class MainViewModel internal constructor(
     fun onBackground() {
         foreground = false
         vehicleContext.stopRefresh()
-        dialogueManager.onBackground()
         session?.onBackground()
     }
 
@@ -294,22 +495,28 @@ class MainViewModel internal constructor(
     fun clearPermissionHint() = onAudioPermissionGranted()
 
     private fun handleDialogueState(snapshot: DialogueSnapshot) {
-        dialogueManager.onInteractionChanged(snapshot.interactionId)
         val state = dialogueToUiPhase(snapshot.state)
-        _uiState.update { it.copy(sessionState = state) }
+        _uiState.update {
+            val followUp = when {
+                snapshot.state == DialogueState.LISTENING && snapshot.followUpOriginTurnId != null ->
+                    FollowUpPhase.LISTENING
+                state == VoiceUiPhase.IDLE && it.followUp != FollowUpPhase.NONE -> FollowUpPhase.ENDED
+                else -> FollowUpPhase.NONE
+            }
+            it.copy(sessionState = state, followUp = followUp)
+        }
     }
 
     private fun dialogueToUiPhase(state: DialogueState): VoiceUiPhase = when (state) {
         DialogueState.DORMANT -> VoiceUiPhase.IDLE
         DialogueState.LISTENING -> VoiceUiPhase.LISTENING
-        DialogueState.PROCESSING,
-        DialogueState.RESPONDING,
-        -> VoiceUiPhase.UNDERSTANDING
+        DialogueState.PROCESSING -> VoiceUiPhase.UNDERSTANDING
+        DialogueState.RESPONDING -> VoiceUiPhase.EXECUTING
         DialogueState.SPEAKING -> VoiceUiPhase.SPEAKING
     }
 
     private fun setChatMode(enabled: Boolean) {
-        if (!dialogueManager.setChatMode(enabled)) return
+        if (!chat.setChatMode(enabled)) return
         _uiState.update {
             it.copy(
                 chatMode = enabled,
@@ -326,11 +533,10 @@ class MainViewModel internal constructor(
             modeLock.withLock {
                 if (requestedMode != mode || cleared) return@withLock
                 if (session != null && _uiState.value.mode == mode && _uiState.value.assemblyReady) return@withLock
-                if (dialogueManager.isChatMode) setChatMode(false)
+                if (chat.isChatMode) setChatMode(false)
                 session?.cancelManualInput()
                 ++generation
                 closeSession()
-                dialogueManager.onModeChanged()
                 capture = CaptureState()
                 _uiState.update { it.copy(mode = mode, assemblyReady = false, engineReady = false, recording = false,
                     chatMode = false, wakeListening = false, openMicBargeInAvailable = false) }
@@ -356,25 +562,34 @@ class MainViewModel internal constructor(
                     val next = AppVoiceAssembly.create(
                         cfg = config, context = app, reporting = health,
                         sink = { if (current()) addDecision(it) },
-                        vehicle = vehicleState, vehicleContext = vehicleContext, dialogueManager = dialogueManager,
+                        vehicle = vehicleState, vehicleContext = vehicleContext,
+                        navigationInput = navigationInput,
                         onVehicleApplied = { updateUi { it.copy(vehicle = VehicleUiState.from(vehicleState)) } },
+                        // A live transcript for the new command can arrive before admission.
+                        onCommandAdmitted = { turn -> updateUi { it.copy(admittedTurn = turn, documentTurn = null, documentComplete = true, lastReplyText = null, lastWinner = null) } },
                         onLocalRecognized = { text -> updateUi { it.copy(lastRecognizedText = text) } },
-                        onReplyText = { text -> updateUi { it.copy(lastReplyText = text) } },
+                        onDocumentReply = { turn, text, done -> updateUi {
+                            if (turn != it.admittedTurn || (it.documentTurn == turn && it.documentComplete && !done)) it
+                            else it.copy(documentTurn = turn,
+                                revealClaim = if (it.documentTurn == turn) it.revealClaim else java.util.concurrent.atomic.AtomicBoolean(),
+                                lastReplyText = text, documentComplete = done)
+                        } },
+                        onReplyText = { text -> updateUi { it.copy(documentTurn = null, documentComplete = true, lastReplyText = text) } },
                         onCloudPending = { pending -> updateUi { it.copy(cloudPending = pending) } },
                         onConversationMode = { if (current()) setChatMode(it) },
                         onDialogueState = { if (current()) handleDialogueState(it) },
+                        onDialogueExit = { if (current()) exits.tryEmit(Unit) },
                         onTextInputError = { error -> updateUi { it.copy(textInputError = error) } },
                         onGuideChanged = { guide -> updateUi { it.copy(travelGuide = guide) } },
                         bindGuideDismiss = { if (current()) dismissGuide = it },
                         onReset = {
                             if (current()) {
-                                dialogueManager.onDialogueReset()
+                                navigationInput.reset()
                                 session?.resetDialogue()
                             }
                         },
                         onFollowUpUnavailable = { window ->
                             if (current() && session?.snapshot?.value?.microphoneRoute() == window) {
-                                dialogueManager.onInteractionExpired(window.interactionId)
                                 session?.onInteractionExpired(window.interactionId)
                             }
                         },
@@ -389,9 +604,20 @@ class MainViewModel internal constructor(
                             engineReady = snapshot.ready) }
                     }
                     inputListener = next.registerRecognitionListener { event ->
+                        val wake = event.value as? RecognitionEvent.Wake
+                        if (wake != null) viewModelScope.launch {
+                            if (current() && foreground) {
+                                _uiState.update { it.copy(lastRecognizedText = null, documentTurn = null, documentComplete = true, lastReplyText = null) }
+                                if (wake.event.keyword.isNotBlank()) onKeyword?.invoke()
+                            }
+                        }
                         val input = event.value as? RecognitionEvent.Audio
-                        if (input?.event is CaptureEvent.Opened) viewModelScope.launch {
-                            if (current() && foreground) vehicleContext.refresh()
+                        if (input != null) viewModelScope.launch {
+                            if (current() && foreground) {
+                                val detected = input.event is CaptureEvent.Opened
+                                _uiState.update { it.copy(speechDetected = detected) }
+                                if (detected) vehicleContext.refresh()
+                            }
                         }
                     }
                     observations = viewModelScope.launch {
@@ -477,6 +703,7 @@ class MainViewModel internal constructor(
     }
 
     private suspend fun closeSession(releaseHealth: Boolean = true) = withContext(NonCancellable) {
+        navigationInput.reset()
         inputListener?.unregister()
         inputListener = null
         initializationListener?.unregister()
@@ -497,11 +724,11 @@ class MainViewModel internal constructor(
     }
 
     override fun onCleared() {
+        navigationRuntime.close()
         cleared = true
         ++generation
         foreground = false
         vehicleContext.stopRefresh()
-        dialogueManager.close()
         shutdownScope.launch {
             try {
                 modeLock.withLock { closeSession() }

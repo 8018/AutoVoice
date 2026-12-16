@@ -8,6 +8,17 @@ import org.junit.jupiter.api.Test
 class MessagesTest {
     private val gson = Gson()
 
+    @Test fun localCandidateSerializesOnlySemanticFields() {
+        val exit = Intent("1.0", "conversation", "exit_dialogue", emptyMap(), 1.0, "rule.nlu")
+        val candidate = gson.toJsonTree(DeviceCandidate.from("turn-7", exit)).asJsonObject
+        assertEquals("device_command", candidate["origin"].asString)
+        assertEquals("turn-7", candidate["turnId"].asString)
+        assertEquals("1.0", candidate["version"].asString)
+        assertEquals("action", candidate["result"].asJsonObject["kind"].asString)
+        assertEquals(gson.toJsonTree(exit), candidate["result"].asJsonObject["intent"])
+        assertEquals(DeviceCandidate.Miss, DeviceCandidate.from("turn-7", Intent.unknown("test")).result)
+    }
+
     @Test
     fun `intent gson round trip matches shared schema`() {
         val i = Intent(

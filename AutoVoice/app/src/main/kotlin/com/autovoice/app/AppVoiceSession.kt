@@ -25,9 +25,17 @@ internal class AppVoiceSession(
     private val app: EngineAppControl,
     private val dm: VoiceBusinessService,
     output: TtsPlaybackOutput,
+    private val telemetry: com.autovoice.common.telemetry.TelemetryClient,
+    val navigationGateway: com.autovoice.common.GatewayConnectionOwner,
     private val release: suspend () -> Unit,
 ) {
     private val closeMutex = Mutex()
+    fun navigationRecorder(): ((com.autovoice.app.navigation.NavigationOperationSample) -> Unit)? {
+        val record = telemetry.navigationOperationRecorder() ?: return null
+        return { sample -> record(sample.id, sample.operation.name.lowercase(), sample.outcome.name.lowercase(), sample.durationMs) }
+    }
+
+    fun dismissNavigation(interactionId: String, turnId: String) = dm.dismissFollowUp(interactionId, turnId)
     val conversation get() = dm.conversation
     val snapshot get() = dm.conversation.snapshot
     val captureState: StateFlow<CaptureState> get() = app.captureState
@@ -60,6 +68,11 @@ internal class AppVoiceSession(
 
     fun startManualInput(doa: Int = MONO_INPUT_ZONE) = app.startManualInput(doa)
     fun finishManualInput() = app.finishManualInput()
+    fun pauseGuideCapture() { engine.stopRecording() }
+    fun startAssistantInput(doa: Int): Boolean {
+        if (engine.startRecording() is com.autovoice.voiceengine.api.EngineCommandResult.Rejected) return false
+        return app.startAssistantInput(doa)
+    }
     fun cancelManualInput() = app.cancelManualInput()
     fun setRealtimeInput(enabled: Boolean, doa: Int = MONO_INPUT_ZONE): Boolean = app.setRealtimeInput(enabled, doa)
     fun setInputZone(doa: Int) = app.setInputZone(doa)
@@ -73,6 +86,7 @@ internal class AppVoiceSession(
     fun setWeakNetwork(enabled: Boolean) = app.setWeakNetwork(enabled)
 
     fun submitText(text: String) = dm.submitText(text)
+    fun dismissNews() = dm.dismissNews()
     fun stopPlayback() = dm.stopPlayback()
     fun exitCurrentDialogue() = dm.exitCurrentDialogue()
     fun resetDialogue() = dm.resetDialogue()

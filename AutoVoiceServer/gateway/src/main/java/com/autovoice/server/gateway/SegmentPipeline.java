@@ -7,6 +7,7 @@ import com.autovoice.server.contracts.CloudArbiterEvent;
 import com.autovoice.server.contracts.DecisionEntry;
 import com.autovoice.server.contracts.Intent;
 import com.autovoice.server.contracts.OnlineSpeechProvider;
+import com.autovoice.server.contracts.NavigationTurns;
 import com.autovoice.server.contracts.OnlineSpeechResult;
 import com.autovoice.server.contracts.OnlineAudioSink;
 import com.autovoice.server.contracts.OnlineAsrSink;
@@ -69,7 +70,13 @@ public final class SegmentPipeline {
      */
     public record SegmentResult(String text, String speakText, Intent intent, String asrText,
                                 String mime, byte[] audio, boolean streamed, String actionId,
-                                long actionExpiresAtMs, com.autovoice.server.contracts.DialogueProposal dialogue) {
+                                long actionExpiresAtMs, com.autovoice.server.contracts.DialogueProposal dialogue,
+                                com.autovoice.server.contracts.NavigationTurns.Proposal navigation) {
+        public SegmentResult(String text, String speakText, Intent intent, String asrText, String mime, byte[] audio,
+                             boolean streamed, String actionId, long actionExpiresAtMs,
+                             com.autovoice.server.contracts.DialogueProposal dialogue) {
+            this(text,speakText,intent,asrText,mime,audio,streamed,actionId,actionExpiresAtMs,dialogue,null);
+        }
         public SegmentResult(String text, String speakText, Intent intent, String asrText, String mime, byte[] audio, boolean streamed, String actionId, long actionExpiresAtMs) {
             this(text,speakText,intent,asrText,mime,audio,streamed,actionId,actionExpiresAtMs,null);
         }
@@ -146,7 +153,7 @@ public final class SegmentPipeline {
                                 OnlineAsrSink downstreamAsr, CompletableFuture<OnlineSpeechResult> streamingOnline,
                                 CompletableFuture<?> stopWaiting, CompletableFuture<String> transcript) {
         var nluF = transcript.thenCompose(text -> text.isBlank()
-                ? NluService.NONE.recognize(text) : nlu.recognize(text));
+                ? NluService.NONE.recognize(text) : nlu.validated(utteranceId, text));
         OnlineAsrSink fork = new OnlineAsrSink() {
             public void onTurnEstablished() { downstreamAsr.onTurnEstablished(); }
             public void onError(Throwable error) { downstreamAsr.onError(error); }
@@ -165,7 +172,7 @@ public final class SegmentPipeline {
                     : online.process(pcm, ctx, utteranceId, audioGate, fork);
         } catch (RuntimeException e) {
             audioGate.abort(e);
-            recordOnlineStartFailure(e, pcm, utteranceId, onlineStart);
+            recordOnlineStartFailure(e, pcm, utteranceId, onlineStart, NavigationTurns.protects(ctx));
             return fallback(ctx, utteranceId, REASON_ASR_FAILED);
         }
         CompletableFuture<Reply> replyF = onlineF.handle((value, error) -> {
@@ -215,7 +222,7 @@ public final class SegmentPipeline {
             audioGate.release();
             OnlineSpeechResult onlineResult = onlineF.isCompletedExceptionally()
                     ? null : onlineF.getNow(null);
-            recordOnlineSuccess(onlineResult, utteranceId, onlineStart);
+            recordOnlineSuccess(onlineResult, utteranceId, onlineStart, NavigationTurns.protects(ctx));
             // 仲裁过程事件（received/won/lost）由 RaceArbiter 经 eventSink 发出（B3），
             // 此处不再事后补记，避免与竞速时序冲突
             SegmentResult result = toResult(decision,
@@ -265,19 +272,19 @@ public final class SegmentPipeline {
     }
 
     private void recordOnlineStartFailure(RuntimeException error, byte[] pcm,
-                                          String utteranceId, long start) {
+                                          String utteranceId, long start, boolean redact) {
         Throwable cause = error.getCause() == null ? error : error.getCause();
         LOG.error("{} online speech failed before candidate start (pcm={}B utt={})",
-                online.id(), pcm.length, utteranceId, cause);
+                online.id(), pcm.length, utteranceId, redact ? null : cause);
         recorder.record(utteranceId, TelemetryStages.CLOUD_ASR, "warn",
-                Map.of("backend", online.id(), "error", String.valueOf(cause.getMessage()),
+                Map.of("backend", online.id(), "error", redact ? cause.getClass().getSimpleName() : String.valueOf(cause.getMessage()),
                         "durationMs", elapsedMs(start)));
     }
 
-    private void recordOnlineSuccess(OnlineSpeechResult result, String utteranceId, long start) {
+    private void recordOnlineSuccess(OnlineSpeechResult result, String utteranceId, long start, boolean redact) {
         if (result == null || result.asrText().isBlank()) return;
         recorder.record(utteranceId, TelemetryStages.CLOUD_ASR, "info",
-                Map.of("backend", online.id(), "text", result.asrText(), "durationMs", elapsedMs(start)));
+                Map.of("backend", online.id(), "text", redact ? "[redacted]" : result.asrText(), "durationMs", elapsedMs(start)));
     }
 
     /** 耗时（毫秒，最小 1 防止 0 被面板当缺省值）。 */
@@ -292,6 +299,9 @@ public final class SegmentPipeline {
         // 两路都保留同一份 ASR 原文。
         String textForAsr = decision.nluText() != null ? decision.nluText() : asrText;
         switch (reply.kind()) {
+            case "navigation" -> {
+                return new SegmentResult(null,null,null,null,null,null,false,null,0L,null,reply.navigation());
+            }
             case "dialogue" -> {
                 return new SegmentResult(null, null, null, textForAsr, null, null, false, null, 0L, reply.dialogue());
             }

@@ -3,7 +3,6 @@ package com.autovoice.server.speechqwenomni;
 import com.autovoice.server.contracts.AsrProvider;
 import com.autovoice.server.contracts.DialogueControlNlu;
 import com.autovoice.server.contracts.LlmProvider;
-import com.autovoice.server.contracts.NavigationDialog;
 import com.autovoice.server.contracts.OnlineAsrSink;
 import com.autovoice.server.contracts.OnlineAudioSink;
 import com.autovoice.server.contracts.OnlineSpeechProvider;
@@ -71,38 +70,35 @@ public final class HybridBusinessChatSpeechProvider
             new com.autovoice.server.contracts.TurnIndex<>();
 
     public HybridBusinessChatSpeechProvider(AsrProvider asr, LlmProvider businessLlm,
-                                            OnlineSpeechProvider chatSpeech,
-                                            NavigationDialog navigationDialog) {
-        this(asr, businessLlm, chatSpeech, navigationDialog, null);
+                                            OnlineSpeechProvider chatSpeech) {
+        this(asr, businessLlm, chatSpeech, null);
     }
 
     public HybridBusinessChatSpeechProvider(AsrProvider asr, LlmProvider businessLlm,
                                             OnlineSpeechProvider chatSpeech,
-                                            NavigationDialog navigationDialog,
                                             QwenOmniRealtimeChatProvider realtimeChat) {
-        this(asr, businessLlm, chatSpeech, navigationDialog, realtimeChat,
+        this(asr, businessLlm, chatSpeech, realtimeChat,
                 com.autovoice.server.contracts.TravelGuideProvider.NONE);
     }
 
     public HybridBusinessChatSpeechProvider(AsrProvider asr, LlmProvider businessLlm,
                                             OnlineSpeechProvider chatSpeech,
-                                            NavigationDialog navigationDialog,
                                             QwenOmniRealtimeChatProvider realtimeChat,
                                             com.autovoice.server.contracts.TravelGuideProvider travelGuide) {
-        this(asr, businessLlm, chatSpeech, navigationDialog, realtimeChat, travelGuide,
+        this(asr, businessLlm, chatSpeech, realtimeChat, travelGuide,
                 com.autovoice.server.contracts.LocationContextEnricher.NONE);
     }
 
     public HybridBusinessChatSpeechProvider(AsrProvider asr, LlmProvider businessLlm,
-            OnlineSpeechProvider chatSpeech, NavigationDialog navigationDialog,
+            OnlineSpeechProvider chatSpeech,
             QwenOmniRealtimeChatProvider realtimeChat,
             com.autovoice.server.contracts.TravelGuideProvider travelGuide,
             com.autovoice.server.contracts.LocationContextEnricher locationEnricher) {
-        this(asr, businessLlm, chatSpeech, navigationDialog, realtimeChat, travelGuide, locationEnricher, com.autovoice.server.contracts.BusinessDialogue.NONE);
+        this(asr, businessLlm, chatSpeech, realtimeChat, travelGuide, locationEnricher, com.autovoice.server.contracts.BusinessDialogue.NONE);
     }
 
     public HybridBusinessChatSpeechProvider(AsrProvider asr, LlmProvider businessLlm,
-            OnlineSpeechProvider chatSpeech, NavigationDialog navigationDialog,
+            OnlineSpeechProvider chatSpeech,
             QwenOmniRealtimeChatProvider realtimeChat,
             com.autovoice.server.contracts.TravelGuideProvider travelGuide,
             com.autovoice.server.contracts.LocationContextEnricher locationEnricher,
@@ -111,7 +107,6 @@ public final class HybridBusinessChatSpeechProvider
         this.businessDelegate = new ClassicOnlineSpeechProvider(
                 asr,
                 businessLlm,
-                navigationDialog == null ? NavigationDialog.NONE : navigationDialog,
                 travelGuide == null ? com.autovoice.server.contracts.TravelGuideProvider.NONE : travelGuide,
                 locationEnricher == null ? com.autovoice.server.contracts.LocationContextEnricher.NONE : locationEnricher,
                 java.util.Objects.requireNonNull(businessDialogue, "businessDialogue"));
@@ -263,10 +258,10 @@ public final class HybridBusinessChatSpeechProvider
                                                          String asrText, OnlineAudioSink sink) {
         String key = context == null || context.sessionId() == null ? "" : context.sessionId();
         String normalized = normalize(transcript);
-        var dialogueControl = DialogueControlNlu.understand(transcript);
+        var dialogueControl = DialogueControlNlu.reply(transcript, utteranceId);
         if (dialogueControl.isPresent()) {
             return CompletableFuture.completedFuture(new OnlineSpeechResult(
-                    Reply.ofAction(dialogueControl.get(), "好的，已退出当前对话"), asrText));
+                    dialogueControl.get(), asrText));
         }
         if (isExit(normalized) && chatSessions.remove(key) != null) {
             return CompletableFuture.completedFuture(

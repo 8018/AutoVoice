@@ -1,0 +1,27 @@
+{
+  "type": "navigation_query",
+  "payload": {
+    "sessionId": "session-1",
+    "operationId": "op1",
+    "navigationContext": {
+      "turnId": "t2",
+      "base": {
+        "taskId": "n1",
+        "revision": 0,
+        "interactionId": "i1"
+      },
+      "expectationId": "choice-1"
+    },
+    "queryRef": "q1",
+    "action": "REVALIDATE",
+    "stopIds": [
+      "s1"
+    ],
+    "candidateIds": [
+      "c1"
+    ],
+    "evidenceRefs": [
+      "e1"
+    ]
+  }
+}

@@ -1,0 +1,23 @@
+{
+  "type": "text_request",
+  "payload": {
+    "sessionId": "session-1",
+    "requestId": "req-1",
+    "utteranceId": "req-1",
+    "segmentId": "text-seg-1",
+    "text": "第二个",
+    "language": "zh-CN",
+    "inputSource": "text",
+    "contextVersion": 1,
+    "context": {},
+    "navigationContext": {
+      "turnId": "t2",
+      "base": {
+        "taskId": "n1",
+        "revision": 2,
+        "interactionId": "i1"
+      },
+      "expectationId": "choice-1"
+    }
+  }
+}

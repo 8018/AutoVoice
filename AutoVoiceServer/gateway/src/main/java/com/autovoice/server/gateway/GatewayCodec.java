@@ -1,9 +1,14 @@
 package com.autovoice.server.gateway;
 
+import com.autovoice.protocol.navigation.NavigationWire;
+
 import com.autovoice.server.contracts.DialogueProposal;
 import com.autovoice.server.contracts.DialogueEvent;
 import com.autovoice.server.contracts.DialogueEventResult;
 import com.autovoice.server.contracts.BusinessContext;
+import com.autovoice.server.contracts.NavigationTurns;
+import com.autovoice.server.contracts.Reply;
+import com.autovoice.server.contracts.SessionContext;
 
 import com.fasterxml.jackson.core.JsonProcessingException;
 import com.fasterxml.jackson.core.type.TypeReference;
@@ -33,51 +38,89 @@ import java.util.Set;
  */
 public final class GatewayCodec {
 
+    public static NavigationTurns.Input navigationInput(String type, Map<?,?> payload) {
+        var reference = NavigationWire.parse(type, payload);
+        if (reference == null) throw new IllegalArgumentException("navigationContext is required");
+        var base = reference.base();
+        return new NavigationTurns.Input(reference.turnId(), base == null ? null
+                : new NavigationTurns.Base(base.taskId(), base.revision(), base.interactionId()),
+                reference.expectationId());
+    }
+
+    /** Text input has no ASR metadata. Read-only fallbacks use the ordinary reply even during a stream. */
+    public static String finalFrame(SessionContext context, Reply reply, String segmentId,
+                                    String requestId, boolean streamed) {
+        if (reply.navigation() != null)
+            return navigationFrame(context,reply.navigation(),segmentId,requestId,streamed);
+        var result = new SegmentPipeline.SegmentResult(reply.text(),reply.speakText(),reply.intent(),"",
+                reply.mime(),reply.data(),false,null,0L,reply.dialogue());
+        return encode("reply",GatewayDownlink.replyPayload(result,segmentId,requestId,context));
+    }
+
+    /** The same exclusive final frame is used by live admission and offline replay. */
+    static String navigationFrame(SessionContext context, NavigationTurns.Proposal proposal,
+                                         String segmentId, String requestId, boolean streamed) {
+        if (NavigationTurns.connection(context) == null
+                || !(context.attrs().get(NavigationTurns.INPUT) instanceof NavigationTurns.Input input)
+                || !input.turnId().equals(proposal.turnId()) || !java.util.Objects.equals(input.base(), proposal.base()))
+            throw new IllegalArgumentException("unbound navigation proposal");
+        var payload = new LinkedHashMap<String,Object>();
+        if (!streamed) payload.put("kind", "navigation");
+        payload.put("segmentId", segmentId);
+        payload.put("navigationProposal", proposal);
+        GatewayDownlink.putConversation(payload, context);
+        if (requestId != null) payload.put("requestId", requestId);
+        return encode(streamed ? "audio_reply_end" : "reply", payload);
+    }
+
     /** 全部合法消息类型（protocol.md §2 消息总览）。 */
     private static final Set<String> TYPES = Set.of(
-            "hello", "audio_start", "audio_end", "ready", "decision", "asr_turn_started", "asr_partial", "reply_partial", "document_stream", "travel_start", "pending", "reply", "error", "bye",
+            "hello", "audio_start", "audio_end", "ready", "decision", "asr_turn_started", "asr_partial", "reply_partial", "document_stream", "news_start", "news_stream", "travel_start", "pending", "reply", "error", "bye",
             "tts_request", "tts_response", "cancel_turn", "turn_commit", "audio_reply_start", "audio_reply_end",
             "chat_start", "chat_ready", "chat_finish", "chat_speech_started",
-            "navigation_selection_start", "navigation_context_result", "text_request",
-            "navigation_route_preview", "navigation_route_preview_result", "dialogue_event", "dialogue_event_result");
+            "text_request",
+            "navigation_route_preview", "navigation_route_preview_result", "navigation_query", "navigation_query_result",
+            "dialogue_event", "dialogue_event_result");
 
     /** reply 消息的合法 kind。 */
-    private static final Set<String> REPLY_KINDS = Set.of("text", "audio", "action", "dialogue");
+    private static final Set<String> REPLY_KINDS = Set.of("text", "audio", "action", "dialogue", "navigation");
 
     /** 每类消息 payload 允许输出的字段白名单（encode 只输出白名单字段）。 */
     private static final Map<String, Set<String>> FIELD_WHITELIST = Map.ofEntries(
             Map.entry("hello", Set.of("client", "protocolVersion", "sessionId", "deviceId", "authToken", "capabilities")),
             Map.entry("audio_start", Set.of("requestMemory", "conversationId", "requestId", "sessionId", "sampleRate", "channels", "encoding", "segmentId", "utteranceId",
-                    "latitude", "longitude", "locationContext", "attempt", "navigationSelectionId", "navigationTaskId",
-                    "navigationTaskRevision", "navigationInteractionId", "taskDialogVersion", "businessContext")),
+                    "latitude", "longitude", "locationContext", "attempt", "businessContext", "navigationContext")),
             Map.entry("audio_end", Set.of("sessionId", "durationMs")),
             Map.entry("text_request", Set.of("requestMemory", "conversationId", "sessionId", "requestId", "utteranceId", "segmentId",
-                    "text", "language", "inputSource", "contextVersion", "context", "locationContext", "businessContext")),
-            Map.entry("navigation_selection_start", Set.of("sessionId", "selectionId", "taskId", "taskRevision",
-                    "interactionId", "active")),
-            Map.entry("navigation_route_preview", Set.of("sessionId", "operationId", "origin", "destination", "waypoints", "preference")),
-            Map.entry("navigation_route_preview_result", Set.of("operationId", "status", "routeSetId", "plannedAtMs",
+                    "text", "language", "inputSource", "contextVersion", "context", "locationContext", "businessContext", "navigationContext")),
+            Map.entry("navigation_query", Set.of("sessionId", "operationId", "navigationContext", "queryRef",
+                    "action", "stopIds", "refinement", "candidateIds", "evidenceRefs")),
+            Map.entry("navigation_query_result", Set.of("sessionId", "operationId", "navigationContext", "queryRef",
+                    "action", "status", "resolution", "evidenceRefs")),
+            Map.entry("navigation_route_preview", Set.of("sessionId", "navigationContext", "operationId", "origin", "destination", "waypoints", "preference")),
+            Map.entry("navigation_route_preview_result", Set.of("navigationContext", "operationId", "status", "routeSetId", "plannedAtMs",
                     "source", "origin", "destination", "waypoints", "preference", "routes")),
-            Map.entry("navigation_context_result", Set.of("taskId", "taskRevision", "interactionId", "selectionId", "status")),
-            Map.entry("ready", Set.of("sessionId", "language", "resumeToken", "protocolVersion", "serverTime", "sessionState", "navigationCandidatesValid", "capabilities")),
+            Map.entry("ready", Set.of("sessionId", "language", "resumeToken", "protocolVersion", "serverTime", "sessionState", "capabilities")),
             Map.entry("decision", Set.of("arbiter", "route", "reason", "utteranceId", "timestampMs")),
             Map.entry("asr_turn_started", Set.of("sessionId", "segmentId", "conversationId", "requestId")),
             Map.entry("asr_partial", Set.of("sessionId", "segmentId", "conversationId", "requestId", "text", "isFinal", "chat", "chatId")),
             Map.entry("reply_partial", Set.of("conversationId", "requestId", "segmentId", "text", "isFinal", "chat", "chatId")),
             Map.entry("document_stream", Set.of("conversationId", "requestId", "segmentId", "utteranceId", "format", "operation", "text")),
+            Map.entry("news_start", Set.of("segmentId", "utteranceId")),
+            Map.entry("news_stream", Set.of("conversationId","requestId","segmentId","utteranceId","operation","seq","text","speakText")),
             Map.entry("travel_start", Set.of("segmentId", "utteranceId")),
             Map.entry("pending", Set.of("segmentId", "text")),
-            Map.entry("reply", Set.of("conversationId", "kind", "text", "speakText", "mime", "dataBase64", "intent", "segmentId", "requestId", "asrText", "actionId", "actionExpiresAtMs", "dialogue", "inReplyToEventId")),
+            Map.entry("reply", Set.of("navigationProposal", "conversationId", "kind", "text", "speakText", "mime", "dataBase64", "intent", "segmentId", "requestId", "asrText", "actionId", "actionExpiresAtMs", "dialogue", "inReplyToEventId")),
             Map.entry("dialogue_event", Set.of("conversationId","sessionId","eventId","event","businessTaskId","baseRevision","proposalId","expectationId","candidateSetId","candidateId","objectId","reason","commandId","result")),
             Map.entry("dialogue_event_result", Set.of("conversationId","inReplyToEventId","businessTaskId","status","proposalId","committedRevision")),
             Map.entry("error", Set.of("conversationId", "sessionId", "code", "message", "segmentId", "requestId", "chatId")),
             Map.entry("bye", Set.of("sessionId", "reason")),
-            Map.entry("tts_request", Set.of("text", "segmentId", "utteranceId")),
-            Map.entry("tts_response", Set.of("mime", "dataBase64", "text", "segmentId")),
+            Map.entry("tts_request", Set.of("text", "segmentId", "utteranceId", "stream")),
+            Map.entry("tts_response", Set.of("mime", "dataBase64", "text", "segmentId", "seq", "last")),
             Map.entry("cancel_turn", Set.of("segmentId", "reason")),
             Map.entry("turn_commit", Set.of("segmentId", "utteranceId")),
             Map.entry("audio_reply_start", Set.of("conversationId", "requestId", "segmentId", "mime", "sampleRate", "channels", "encoding", "chat", "chatId")),
-            Map.entry("audio_reply_end", Set.of("conversationId", "requestId", "segmentId", "speakText", "intent", "asrText", "chat", "chatId")),
+            Map.entry("audio_reply_end", Set.of("navigationProposal", "conversationId", "requestId", "segmentId", "speakText", "intent", "asrText", "chat", "chatId")),
             Map.entry("chat_start", Set.of("sessionId", "chatId")),
             Map.entry("chat_ready", Set.of("sessionId", "chatId")),
             Map.entry("chat_finish", Set.of("sessionId", "chatId")),
@@ -153,6 +196,7 @@ public final class GatewayCodec {
         }
         Map<String, Object> payload = MAPPER.convertValue(payloadNode, new TypeReference<Map<String, Object>>() {
         });
+        NavigationWire.parse(type, payload);
         Map<String, Object> out = new LinkedHashMap<>();
         out.put("type", type);
         out.put("payload", payload);
@@ -167,8 +211,10 @@ public final class GatewayCodec {
             throw new IllegalArgumentException("reply message requires kind in {text, audio, action}, got: " + kind);
         }
         switch (kind) {
+            case "navigation" -> requireField(payload, "navigationProposal");
             case "dialogue" -> {
-                DialogueProposal.parse(payload.get("dialogue"));
+                if (GatewayNavigationGuards.retired(DialogueProposal.parse(payload.get("dialogue"))))
+                    throw new IllegalArgumentException("navigation requires a negotiated proposal");
                 for(String field : List.of("text","speakText","mime","dataBase64","intent","actionId","actionExpiresAtMs", "navigationSelectionId","navigationTaskId","navigationTaskRevision","navigationInteractionId","taskDialogVersion"))
                     if(payload.has(field)) throw new IllegalArgumentException("dialogue cannot carry legacy reply fields");
                 if(payload.has("inReplyToEventId")) {
@@ -203,10 +249,10 @@ public final class GatewayCodec {
             if ("dialogue_event".equals(type)) DialogueEvent.parse(fields);
             else DialogueEventResult.parse(fields);
         }
-        if (("audio_start".equals(type) || "text_request".equals(type)) && payload.has("businessContext")) {
-            BusinessContext.parse(payload.get("businessContext"));
+        if ("audio_start".equals(type) || "text_request".equals(type)) {
+            if (payload.has("businessContext")) BusinessContext.parse(payload.get("businessContext"));
             for(String key:List.of("navigationSelectionId","navigationTaskId","navigationTaskRevision","navigationInteractionId","taskDialogVersion"))
-                if(payload.has(key))throw new IllegalArgumentException("businessContext cannot mix legacy navigation identity");
+                if(payload.has(key))throw new IllegalArgumentException("retired navigation identity");
         }
     }
 
@@ -292,27 +338,19 @@ public final class GatewayCodec {
      * @throws IllegalArgumentException type 未知，或 payload 值无法序列化
      */
     public static String encode(String type, Object payload) {
-        return encode(type, payload, false);
-    }
-
-    private static void encodeOperation(JsonNode owner) {
-        if (!(owner.path("command") instanceof ObjectNode command)) return;
-        ObjectNode arguments = MAPPER.createObjectNode();
-        arguments.set("destination", command.remove("destination"));
-        if (command.has("waypoints")) arguments.set("waypoints", command.remove("waypoints"));
-        command.remove("type");
-        command.put("operationId", "navigation.start");
-        command.put("schemaVersion", "1.0");
-        command.set("arguments", arguments);
-    }
-
-    public static String encode(String type, Object payload, boolean operationCommands) {
         if (!TYPES.contains(type)) {
             throw new IllegalArgumentException("unknown gateway message type: " + type);
         }
         JsonNode original = MAPPER.valueToTree(payload);
+        if (("reply".equals(type) || "audio_reply_end".equals(type))
+                && "navigation".equals(original.at("/intent/domain").asText()))
+            throw new IllegalArgumentException("navigation actions cannot be sent on the reply channel");
         validateDialogue(type, original);
         if ("reply".equals(type) && "dialogue".equals(original.path("kind").asText())) validateReply(original);
+        if (original.has("navigationContext") || original.has("navigationProposal")
+                || type.startsWith("navigation_query") || "navigation".equals(original.path("kind").asText())) {
+            NavigationWire.parse(type, MAPPER.convertValue(original, Map.class));
+        }
         Set<String> allowed = FIELD_WHITELIST.get(type);
         ObjectNode root = MAPPER.createObjectNode();
         root.put("type", type);
@@ -334,11 +372,6 @@ public final class GatewayCodec {
                 }
                 payloadNode.set(key, valueNode);
             }
-        }
-        if (operationCommands && "reply".equals(type) && "dialogue".equals(payloadNode.path("kind").asText())) {
-            JsonNode directive = payloadNode.path("dialogue").path("directive");
-            encodeOperation(directive);
-            directive.path("candidates").forEach(GatewayCodec::encodeOperation);
         }
         try {
             return MAPPER.writeValueAsString(root);

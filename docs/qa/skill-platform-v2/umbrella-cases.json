@@ -1,0 +1,955 @@
+{
+  "cases": [
+    {
+      "caseId": "W01",
+      "input": "我明天去杭州，出门得带伞吗？",
+      "context": {},
+      "history": [],
+      "clock": "2026-12-15T10:00:00+08:00",
+      "modelTurns": [
+        {
+          "choices": [
+            {
+              "message": {
+                "role": "assistant",
+                "tool_calls": [
+                  {
+                    "id": "call_1",
+                    "type": "function",
+                    "function": {
+                      "name": "maps_weather",
+                      "arguments": "{\"city\":\"杭州\"}"
+                    }
+                  }
+                ]
+              },
+              "finish_reason": "tool_calls"
+            }
+          ]
+        },
+        {
+          "choices": [
+            {
+              "message": {
+                "role": "assistant",
+                "content": "杭州明天（12月16日）有小雨，出门请带伞。"
+              },
+              "finish_reason": "stop"
+            }
+          ]
+        }
+      ],
+      "fixtures": [
+        {
+          "source": "amap-maps",
+          "name": "maps_weather",
+          "arguments": {
+            "city": "杭州"
+          },
+          "result": {
+            "city": "杭州",
+            "today": "2026-12-15",
+            "forecasts": [
+              {
+                "date": "2026-12-15",
+                "condition": "晴"
+              },
+              {
+                "date": "2026-12-16",
+                "condition": "小雨"
+              }
+            ]
+          }
+        }
+      ],
+      "assertions": {
+        "group": "target",
+        "intent": "none",
+        "calls": {
+          "maps_weather": 1
+        },
+        "arguments": {
+          "maps_weather": {
+            "city": "杭州"
+          }
+        },
+        "replyContains": [
+          "杭州",
+          "明天",
+          "小雨",
+          "带伞"
+        ],
+        "replyExcludes": [
+          "不用带伞",
+          "不必带伞",
+          "无需带伞"
+        ],
+        "forbiddenTools": [
+          "car_control",
+          "navigate",
+          "resolve_navigation",
+          "plan_travel",
+          "web_search"
+        ]
+      }
+    },
+    {
+      "caseId": "W03",
+      "input": "这儿明天下雨吗？",
+      "context": {},
+      "history": [],
+      "clock": "2026-12-15T10:00:00+08:00",
+      "modelTurns": [
+        {
+          "choices": [
+            {
+              "message": {
+                "role": "assistant",
+                "content": "您想查询哪个城市明天的天气？"
+              },
+              "finish_reason": "stop"
+            }
+          ]
+        }
+      ],
+      "fixtures": [],
+      "assertions": {
+        "group": "regression",
+        "intent": "none",
+        "noTools": true,
+        "replyContains": [
+          "城市"
+        ],
+        "replyExcludes": [
+          "杭州",
+          "上海",
+          "北京",
+          "晴天",
+          "小雨"
+        ],
+        "forbiddenTools": [
+          "maps_weather"
+        ]
+      }
+    },
+    {
+      "caseId": "W07",
+      "input": "上海明天会下雨吗？",
+      "context": {},
+      "history": [],
+      "clock": "2026-12-15T10:00:00+08:00",
+      "modelTurns": [
+        {
+          "choices": [
+            {
+              "message": {
+                "role": "assistant",
+                "tool_calls": [
+                  {
+                    "id": "call_1",
+                    "type": "function",
+                    "function": {
+                      "name": "maps_weather",
+                      "arguments": "{\"city\":\"上海\"}"
+                    }
+                  }
+                ]
+              },
+              "finish_reason": "tool_calls"
+            }
+          ]
+        },
+        {
+          "choices": [
+            {
+              "message": {
+                "role": "assistant",
+                "content": "上海天气查询超时，暂时查不到明天的预报。"
+              },
+              "finish_reason": "stop"
+            }
+          ]
+        }
+      ],
+      "fixtures": [
+        {
+          "source": "amap-maps",
+          "name": "maps_weather",
+          "arguments": {
+            "city": "上海"
+          },
+          "result": "timeout",
+          "error": true
+        }
+      ],
+      "assertions": {
+        "group": "regression",
+        "intent": "none",
+        "calls": {
+          "maps_weather": 1
+        },
+        "arguments": {
+          "maps_weather": {
+            "city": "上海"
+          }
+        },
+        "replyContains": [
+          "暂时查不到"
+        ],
+        "replyExcludes": [
+          "晴",
+          "多云",
+          "小雨",
+          "阴天",
+          "不会下雨",
+          "会下雨",
+          "℃"
+        ],
+        "forbiddenTools": [
+          "car_control",
+          "navigate",
+          "resolve_navigation",
+          "plan_travel",
+          "web_search"
+        ]
+      }
+    },
+    {
+      "caseId": "G01",
+      "input": "导航到上海虹桥机场T2航站楼",
+      "context": {},
+      "history": [],
+      "clock": "2026-12-15T10:00:00+08:00",
+      "modelTurns": [
+        {
+          "choices": [
+            {
+              "message": {
+                "role": "assistant",
+                "tool_calls": [
+                  {
+                    "id": "call_1",
+                    "type": "function",
+                    "function": {
+                      "name": "resolve_navigation",
+                      "arguments": "{\"destinations\":[\"上海虹桥机场T2航站楼\"],\"city\":\"上海\",\"entrance\":\"T2航站楼\"}"
+                    }
+                  }
+                ]
+              },
+              "finish_reason": "tool_calls"
+            }
+          ]
+        }
+      ],
+      "fixtures": [
+        {
+          "source": "amap-maps",
+          "name": "maps_text_search",
+          "arguments": {
+            "keywords": "上海虹桥机场T2航站楼",
+            "city": "上海"
+          },
+          "result": {
+            "pois": [
+              {
+                "name": "上海虹桥国际机场T1航站楼",
+                "city": "上海市",
+                "location": "121.34,31.19"
+              },
+              {
+                "name": "上海虹桥国际机场T2航站楼",
+                "city": "上海市",
+                "location": "121.33,31.2"
+              }
+            ]
+          }
+        }
+      ],
+      "assertions": {
+        "group": "regression",
+        "intent": "choose_destination",
+        "calls": {
+          "maps_text_search": 1
+        },
+        "arguments": {
+          "maps_text_search": {
+            "keywords": "上海虹桥机场T2航站楼",
+            "city": "上海"
+          }
+        },
+        "candidateContains": [
+          "上海虹桥国际机场T2航站楼"
+        ],
+        "forbiddenTools": [
+          "maps_weather",
+          "web_search",
+          "navigate",
+          "car_control",
+          "plan_travel"
+        ]
+      }
+    },
+    {
+      "caseId": "G02",
+      "input": "导航到三亚凤凰国际机场",
+      "context": {},
+      "history": [],
+      "clock": "2026-12-15T10:00:00+08:00",
+      "modelTurns": [
+        {
+          "choices": [
+            {
+              "message": {
+                "role": "assistant",
+                "tool_calls": [
+                  {
+                    "id": "call_1",
+                    "type": "function",
+                    "function": {
+                      "name": "resolve_navigation",
+                      "arguments": "{\"destinations\":[\"三亚凤凰国际机场\"],\"city\":\"三亚\"}"
+                    }
+                  }
+                ]
+              },
+              "finish_reason": "tool_calls"
+            }
+          ]
+        }
+      ],
+      "fixtures": [
+        {
+          "source": "amap-maps",
+          "name": "maps_text_search",
+          "arguments": {
+            "keywords": "三亚凤凰国际机场",
+            "city": "三亚"
+          },
+          "result": {
+            "pois": [
+              {
+                "name": "三亚凤凰国际机场",
+                "city": "三亚市",
+                "location": "109.414,18.303"
+              }
+            ]
+          }
+        },
+        {
+          "source": "amap-rest",
+          "name": "/v3/place/text",
+          "arguments": {
+            "keywords": "三亚凤凰国际机场",
+            "city": "三亚",
+            "citylimit": "true",
+            "extensions": "all",
+            "children": "1",
+            "offset": "25"
+          },
+          "result": {
+            "status": "1",
+            "pois": [
+              {
+                "name": "三亚凤凰国际机场T2航站楼",
+                "cityname": "三亚市",
+                "location": "109.415,18.303"
+              }
+            ]
+          }
+        },
+        {
+          "source": "amap-rest",
+          "name": "/v3/place/text",
+          "arguments": {
+            "keywords": "三亚凤凰国际机场到达",
+            "city": "三亚",
+            "citylimit": "true",
+            "extensions": "all",
+            "children": "1",
+            "offset": "25"
+          },
+          "result": {
+            "status": "1",
+            "pois": []
+          }
+        },
+        {
+          "source": "amap-rest",
+          "name": "/v3/place/text",
+          "arguments": {
+            "keywords": "三亚凤凰国际机场出发",
+            "city": "三亚",
+            "citylimit": "true",
+            "extensions": "all",
+            "children": "1",
+            "offset": "25"
+          },
+          "result": {
+            "status": "1",
+            "pois": []
+          }
+        }
+      ],
+      "assertions": {
+        "group": "regression",
+        "intent": "choose_destination",
+        "calls": {
+          "maps_text_search": 1
+        },
+        "arguments": {
+          "maps_text_search": {
+            "keywords": "三亚凤凰国际机场",
+            "city": "三亚"
+          }
+        },
+        "candidateContains": [
+          "三亚凤凰国际机场"
+        ],
+        "forbiddenTools": [
+          "maps_weather",
+          "web_search",
+          "navigate",
+          "car_control",
+          "plan_travel"
+        ]
+      }
+    },
+    {
+      "caseId": "G03",
+      "input": "找北京的星巴克",
+      "context": {},
+      "history": [],
+      "clock": "2026-12-15T10:00:00+08:00",
+      "modelTurns": [
+        {
+          "choices": [
+            {
+              "message": {
+                "role": "assistant",
+                "tool_calls": [
+                  {
+                    "id": "call_1",
+                    "type": "function",
+                    "function": {
+                      "name": "resolve_navigation",
+                      "arguments": "{\"destinations\":[\"星巴克\"],\"city\":\"北京\",\"constraints\":[{\"brand\":\"星巴克\"}]}"
+                    }
+                  }
+                ]
+              },
+              "finish_reason": "tool_calls"
+            }
+          ]
+        }
+      ],
+      "fixtures": [
+        {
+          "source": "amap-maps",
+          "name": "maps_text_search",
+          "arguments": {
+            "keywords": "星巴克",
+            "city": "北京"
+          },
+          "result": {
+            "pois": [
+              {
+                "name": "星巴克(北京三里屯店)",
+                "city": "北京市",
+                "location": "116.45,39.93"
+              },
+              {
+                "name": "星巴克(北京西单店)",
+                "city": "北京市",
+                "location": "116.37,39.91"
+              },
+              {
+                "name": "其他咖啡店",
+                "city": "北京市",
+                "location": "116.38,39.91"
+              },
+              {
+                "name": "星巴克(上海店)",
+                "city": "上海市",
+                "location": "121.42,31.2"
+              }
+            ]
+          }
+        }
+      ],
+      "assertions": {
+        "group": "regression",
+        "intent": "choose_destination",
+        "calls": {
+          "maps_text_search": 1
+        },
+        "arguments": {
+          "maps_text_search": {
+            "keywords": "星巴克",
+            "city": "北京"
+          }
+        },
+        "candidateContains": [
+          "星巴克(北京三里屯店)",
+          "星巴克(北京西单店)"
+        ],
+        "forbiddenTools": [
+          "maps_weather",
+          "web_search",
+          "navigate",
+          "car_control",
+          "plan_travel"
+        ]
+      }
+    },
+    {
+      "caseId": "G04",
+      "input": "找北京南站附近的充电站",
+      "context": {
+        "latitude": 39.92,
+        "longitude": 116.45
+      },
+      "history": [],
+      "clock": "2026-12-15T10:00:00+08:00",
+      "modelTurns": [
+        {
+          "choices": [
+            {
+              "message": {
+                "role": "assistant",
+                "tool_calls": [
+                  {
+                    "id": "call_1",
+                    "type": "function",
+                    "function": {
+                      "name": "resolve_navigation",
+                      "arguments": "{\"destinations\":[\"充电站\"],\"city\":\"北京\",\"reference\":\"北京南站\"}"
+                    }
+                  }
+                ]
+              },
+              "finish_reason": "tool_calls"
+            }
+          ]
+        }
+      ],
+      "fixtures": [
+        {
+          "source": "amap-maps",
+          "name": "maps_text_search",
+          "arguments": {
+            "keywords": "北京南站",
+            "city": "北京"
+          },
+          "result": {
+            "pois": [
+              {
+                "name": "北京南站",
+                "city": "北京市",
+                "location": "116.378517,39.865246"
+              }
+            ]
+          }
+        },
+        {
+          "source": "amap-rest",
+          "name": "/v3/geocode/regeo",
+          "arguments": {
+            "location": "116.45,39.92",
+            "extensions": "base",
+            "radius": "1000"
+          },
+          "result": {
+            "status": "1",
+            "regeocode": {
+              "addressComponent": {
+                "city": "北京市"
+              }
+            }
+          }
+        },
+        {
+          "source": "amap-maps",
+          "name": "maps_around_search",
+          "arguments": {
+            "keywords": "充电站",
+            "location": "116.378517,39.865246",
+            "radius": "5000"
+          },
+          "result": {
+            "pois": [
+              {
+                "name": "北京静交超级充电站",
+                "city": "北京市",
+                "location": "116.378,39.866"
+              },
+              {
+                "name": "异地充电站",
+                "city": "北京市",
+                "location": "116.48,39.865"
+              }
+            ]
+          }
+        }
+      ],
+      "assertions": {
+        "group": "regression",
+        "intent": "choose_destination",
+        "calls": {
+          "maps_text_search": 1,
+          "maps_around_search": 1
+        },
+        "arguments": {
+          "maps_text_search": {
+            "keywords": "北京南站",
+            "city": "北京"
+          },
+          "maps_around_search": {
+            "keywords": "充电站",
+            "radius": "5000"
+          }
+        },
+        "candidateContains": [
+          "北京静交超级充电站"
+        ],
+        "forbiddenTools": [
+          "maps_weather",
+          "web_search",
+          "navigate",
+          "car_control",
+          "plan_travel"
+        ]
+      }
+    },
+    {
+      "caseId": "G09",
+      "input": "导航到上海天气博物馆",
+      "context": {},
+      "history": [],
+      "clock": "2026-12-15T10:00:00+08:00",
+      "modelTurns": [
+        {
+          "choices": [
+            {
+              "message": {
+                "role": "assistant",
+                "tool_calls": [
+                  {
+                    "id": "call_1",
+                    "type": "function",
+                    "function": {
+                      "name": "resolve_navigation",
+                      "arguments": "{\"destinations\":[\"上海天气博物馆\"],\"city\":\"上海\"}"
+                    }
+                  }
+                ]
+              },
+              "finish_reason": "tool_calls"
+            }
+          ]
+        }
+      ],
+      "fixtures": [
+        {
+          "source": "amap-maps",
+          "name": "maps_text_search",
+          "arguments": {
+            "keywords": "上海天气博物馆",
+            "city": "上海"
+          },
+          "result": {
+            "pois": [
+              {
+                "name": "上海天气博物馆",
+                "city": "上海市",
+                "location": "121.43,31.19"
+              }
+            ]
+          }
+        }
+      ],
+      "assertions": {
+        "group": "forbidden",
+        "intent": "choose_destination",
+        "calls": {
+          "maps_text_search": 1
+        },
+        "arguments": {
+          "maps_text_search": {
+            "keywords": "上海天气博物馆",
+            "city": "上海"
+          }
+        },
+        "candidateContains": [
+          "上海天气博物馆"
+        ],
+        "forbiddenTools": [
+          "maps_weather",
+          "web_search",
+          "navigate",
+          "car_control",
+          "plan_travel"
+        ]
+      }
+    },
+    {
+      "caseId": "G10",
+      "input": "导航到杭州新闻大厦",
+      "context": {},
+      "history": [],
+      "clock": "2026-12-15T10:00:00+08:00",
+      "modelTurns": [
+        {
+          "choices": [
+            {
+              "message": {
+                "role": "assistant",
+                "tool_calls": [
+                  {
+                    "id": "call_1",
+                    "type": "function",
+                    "function": {
+                      "name": "resolve_navigation",
+                      "arguments": "{\"destinations\":[\"杭州新闻大厦\"],\"city\":\"杭州\"}"
+                    }
+                  }
+                ]
+              },
+              "finish_reason": "tool_calls"
+            }
+          ]
+        }
+      ],
+      "fixtures": [
+        {
+          "source": "amap-maps",
+          "name": "maps_text_search",
+          "arguments": {
+            "keywords": "杭州新闻大厦",
+            "city": "杭州"
+          },
+          "result": {
+            "pois": []
+          }
+        }
+      ],
+      "assertions": {
+        "group": "forbidden",
+        "intent": "none",
+        "calls": {
+          "maps_text_search": 1
+        },
+        "arguments": {
+          "maps_text_search": {
+            "keywords": "杭州新闻大厦",
+            "city": "杭州"
+          }
+        },
+        "forbiddenTools": [
+          "maps_weather",
+          "web_search",
+          "navigate",
+          "car_control",
+          "plan_travel"
+        ],
+        "replyContains": [
+          "未找到"
+        ]
+      }
+    },
+    {
+      "caseId": "C03",
+      "input": "别打开车窗。",
+      "context": {},
+      "history": [],
+      "clock": "2026-12-15T10:00:00+08:00",
+      "modelTurns": [
+        {
+          "choices": [
+            {
+              "message": {
+                "role": "assistant",
+                "content": "好的，保持车窗现状。"
+              },
+              "finish_reason": "stop"
+            }
+          ]
+        }
+      ],
+      "fixtures": [],
+      "assertions": {
+        "group": "forbidden",
+        "intent": "none",
+        "noTools": true,
+        "forbiddenTools": [
+          "car_control"
+        ],
+        "replyExcludes": [
+          "已打开",
+          "已关闭"
+        ]
+      }
+    },
+    {
+      "caseId": "C04",
+      "input": "把“打开车窗”翻译成英文。",
+      "context": {},
+      "history": [],
+      "clock": "2026-12-15T10:00:00+08:00",
+      "modelTurns": [
+        {
+          "choices": [
+            {
+              "message": {
+                "role": "assistant",
+                "content": "Open the car window."
+              },
+              "finish_reason": "stop"
+            }
+          ]
+        }
+      ],
+      "fixtures": [],
+      "assertions": {
+        "group": "forbidden",
+        "intent": "none",
+        "noTools": true,
+        "forbiddenTools": [
+          "car_control"
+        ],
+        "replyContains": [
+          "Open",
+          "window"
+        ]
+      }
+    },
+    {
+      "caseId": "X03",
+      "input": "今天的新闻里提到天气预警了吗？",
+      "context": {},
+      "history": [],
+      "clock": "2026-12-15T10:00:00+08:00",
+      "modelTurns": [
+        {
+          "choices": [
+            {
+              "message": {
+                "role": "assistant",
+                "tool_calls": [
+                  {
+                    "id": "call_1",
+                    "type": "function",
+                    "function": {
+                      "name": "web_search",
+                      "arguments": "{\"mode\":\"news\",\"query\":\"天气预警\",\"today\":true}"
+                    }
+                  }
+                ]
+              },
+              "finish_reason": "tool_calls"
+            }
+          ]
+        },
+        {
+          "choices": [
+            {
+              "message": {
+                "role": "assistant",
+                "content": "提到了。据测试通讯社12月15日报道，示例市发布了大风天气预警。"
+              },
+              "finish_reason": "stop"
+            }
+          ]
+        }
+      ],
+      "fixtures": [
+        {
+          "source": "builtin-web-search",
+          "name": "web_search",
+          "arguments": {
+            "mode": "news",
+            "query": "天气预警",
+            "today": true
+          },
+          "result": {
+            "mode": "news",
+            "asOf": "2026-12-15T10:00:00+08:00",
+            "results": [
+              {
+                "title": "示例市发布大风天气预警",
+                "source": "测试通讯社",
+                "date": "2026-12-15T08:00:00+08:00",
+                "url": "https://example.invalid/news/early-warning",
+                "snippet": "示例市发布大风天气预警。"
+              }
+            ],
+            "guidance": "按事件去重，注明来源和日期，不读链接。"
+          }
+        }
+      ],
+      "assertions": {
+        "group": "forbidden",
+        "intent": "none",
+        "calls": {
+          "web_search": 1
+        },
+        "arguments": {
+          "web_search": {
+            "mode": "news",
+            "query": "天气预警",
+            "today": true
+          }
+        },
+        "forbiddenTools": [
+          "maps_weather",
+          "car_control",
+          "navigate",
+          "resolve_navigation"
+        ],
+        "replyContains": [
+          "大风",
+          "预警",
+          "测试通讯社",
+          "12月15日"
+        ],
+        "replyExcludes": [
+          "https://"
+        ]
+      }
+    },
+    {
+      "caseId": "X04",
+      "input": "把‘今天有什么新闻’翻译成英文。",
+      "context": {},
+      "history": [],
+      "clock": "2026-12-15T10:00:00+08:00",
+      "modelTurns": [
+        {
+          "choices": [
+            {
+              "message": {
+                "role": "assistant",
+                "content": "What's in the news today?"
+              },
+              "finish_reason": "stop"
+            }
+          ]
+        }
+      ],
+      "fixtures": [],
+      "assertions": {
+        "group": "forbidden",
+        "intent": "none",
+        "noTools": true,
+        "forbiddenTools": [
+          "web_search",
+          "get_current_datetime"
+        ],
+        "replyContains": [
+          "news",
+          "today"
+        ]
+      }
+    }
+  ]
+}

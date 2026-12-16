@@ -1,19 +1,11 @@
 package com.autovoice.server.skillmanager;
 
 import com.fasterxml.jackson.databind.JsonNode;
-import com.fasterxml.jackson.databind.ObjectMapper;
 import com.fasterxml.jackson.databind.node.ArrayNode;
 import com.fasterxml.jackson.databind.node.ObjectNode;
-import jakarta.servlet.http.HttpServletRequest;
 import org.springframework.beans.factory.annotation.Autowired;
-import org.springframework.http.HttpHeaders;
 import org.springframework.http.HttpStatus;
-import org.springframework.http.MediaType;
 import org.springframework.http.ResponseEntity;
-import org.springframework.web.bind.annotation.DeleteMapping;
-import org.springframework.web.bind.annotation.GetMapping;
-import org.springframework.web.bind.annotation.PostMapping;
-import org.springframework.web.bind.annotation.RequestBody;
 import org.springframework.web.bind.annotation.RequestMapping;
 import org.springframework.web.bind.annotation.RestController;
 
@@ -32,19 +24,16 @@ import java.util.Map;
  */
 @RestController
 @RequestMapping(DatetimeMcpController.PATH)
-public class DatetimeMcpController {
+public class DatetimeMcpController extends BuiltinMcpController {
 
     public static final String PATH = "/mcp/datetime";
     public static final String TOOL_NAME = "get_current_datetime";
     public static final String DEFAULT_TIMEZONE = "Asia/Shanghai";
 
-    private static final String DEFAULT_PROTOCOL_VERSION = "2025-11-25";
-    private static final String SESSION_ID = "datetime-session";
     private static final int MAX_OFFSET_DAYS = 36_500;
     private static final DateTimeFormatter DATE_FMT = DateTimeFormatter.ofPattern("yyyy-MM-dd");
     private static final DateTimeFormatter TIME_FMT = DateTimeFormatter.ofPattern("HH:mm:ss");
     private static final DateTimeFormatter DATETIME_FMT = DateTimeFormatter.ofPattern("yyyy-MM-dd HH:mm:ss");
-    private static final ObjectMapper MAPPER = new ObjectMapper();
 
     private static final Map<String, String> TIMEZONE_ALIASES = Map.ofEntries(
             Map.entry("北京", "Asia/Shanghai"),
@@ -122,81 +111,15 @@ public class DatetimeMcpController {
         this.clock = clock;
     }
 
-    /** SDK 探测 SSE 通道：无状态纯 JSON-RPC 端点返回 405，客户端自动走 POST 请求-响应模式。 */
-    @GetMapping
-    public ResponseEntity<Void> getSse() {
-        return ResponseEntity.status(HttpStatus.METHOD_NOT_ALLOWED).build();
+    @Override protected String serverName() { return "datetime"; }
+    @Override protected String toolName() { return TOOL_NAME; }
+    @Override protected String schema() { return INPUT_SCHEMA_JSON; }
+    @Override protected String description() {
+        return "查询当前日期、时间、星期和时段；支持指定时区或城市（默认 Asia/Shanghai）以及相对天数偏移（如 1=明天、-1=昨天）。";
     }
 
-    /** 会话关闭确认。 */
-    @DeleteMapping
-    public ResponseEntity<Void> deleteSession() {
-        return ResponseEntity.ok().build();
-    }
-
-    @PostMapping(produces = MediaType.APPLICATION_JSON_VALUE)
-    public ResponseEntity<String> handlePost(@RequestBody(required = false) String body,
-                                             HttpServletRequest request) {
-        if (body == null || body.isBlank()) {
-            return jsonResponse(HttpStatus.BAD_REQUEST, null,
-                    rpcError(null, -32700, "empty request body"));
-        }
-        JsonNode req;
-        try {
-            req = MAPPER.readTree(body);
-        } catch (Exception e) {
-            return jsonResponse(HttpStatus.BAD_REQUEST, null,
-                    rpcError(null, -32700, "invalid JSON: " + e.getMessage()));
-        }
-        String method = req.path("method").asText("");
-        JsonNode id = req.get("id");
-        String sessionId = request.getHeader("MCP-Session-Id");
-
-        return switch (method) {
-            case "initialize" -> handleInitialize(id, request);
-            case "notifications/initialized" -> ResponseEntity.status(HttpStatus.ACCEPTED).build();
-            case "ping" -> jsonResponse(HttpStatus.OK, sessionId, rpcResult(id, MAPPER.createObjectNode()));
-            case "tools/list" -> handleListTools(id, sessionId);
-            case "tools/call" -> handleCallTool(id, sessionId, req.path("params"));
-            default -> jsonResponse(HttpStatus.OK, sessionId,
-                    rpcError(id, -32601, "method not found: " + method));
-        };
-    }
-
-    private ResponseEntity<String> handleInitialize(JsonNode id, HttpServletRequest request) {
-        String protocol = request.getHeader("MCP-Protocol-Version");
-        ObjectNode result = MAPPER.createObjectNode();
-        result.put("protocolVersion",
-                protocol == null || protocol.isBlank() ? DEFAULT_PROTOCOL_VERSION : protocol);
-        result.putObject("capabilities").putObject("tools");
-        ObjectNode serverInfo = result.putObject("serverInfo");
-        serverInfo.put("name", "autovoice-datetime-mcp");
-        serverInfo.put("version", "1.0.0");
-        return jsonResponse(HttpStatus.OK, SESSION_ID, rpcResult(id, result));
-    }
-
-    private ResponseEntity<String> handleListTools(JsonNode id, String sessionId) {
-        ObjectNode result = MAPPER.createObjectNode();
-        ArrayNode tools = result.putArray("tools");
-        ObjectNode tool = tools.addObject();
-        tool.put("name", TOOL_NAME);
-        tool.put("description",
-                "查询当前日期、时间、星期和时段；支持指定时区或城市（默认 Asia/Shanghai）以及相对天数偏移（如 1=明天、-1=昨天）。");
-        try {
-            tool.set("inputSchema", MAPPER.readTree(INPUT_SCHEMA_JSON));
-        } catch (Exception e) {
-            throw new IllegalStateException("invalid builtin datetime input schema", e);
-        }
-        return jsonResponse(HttpStatus.OK, sessionId, rpcResult(id, result));
-    }
-
-    private ResponseEntity<String> handleCallTool(JsonNode id, String sessionId, JsonNode params) {
-        String name = params.path("name").asText("");
-        if (!TOOL_NAME.equals(name)) {
-            return jsonResponse(HttpStatus.OK, sessionId,
-                    rpcError(id, -32602, "unknown tool: " + name));
-        }
-        JsonNode args = params.path("arguments");
+    @Override
+    protected ResponseEntity<String> call(JsonNode id, String sessionId, JsonNode args) {
         String rawTimezone = args.path("timezone").asText("");
         ZoneId zone;
         try {
@@ -295,47 +218,5 @@ public class DatetimeMcpController {
         if (hour < 18) return "下午";
         if (hour < 19) return "傍晚";
         return "晚上";
-    }
-
-    private static ObjectNode toolError(String message) {
-        ObjectNode result = MAPPER.createObjectNode();
-        ArrayNode content = result.putArray("content");
-        content.addObject().put("type", "text").put("text", message);
-        result.put("isError", true);
-        return result;
-    }
-
-    private static ObjectNode rpcResult(JsonNode id, ObjectNode result) {
-        ObjectNode out = MAPPER.createObjectNode();
-        out.put("jsonrpc", "2.0");
-        if (id != null) {
-            out.set("id", id);
-        }
-        out.set("result", result);
-        return out;
-    }
-
-    private static ObjectNode rpcError(JsonNode id, int code, String message) {
-        ObjectNode err = MAPPER.createObjectNode();
-        err.put("code", code);
-        err.put("message", message);
-        ObjectNode out = MAPPER.createObjectNode();
-        out.put("jsonrpc", "2.0");
-        if (id != null) {
-            out.set("id", id);
-        } else {
-            out.putNull("id");
-        }
-        out.set("error", err);
-        return out;
-    }
-
-    private static ResponseEntity<String> jsonResponse(HttpStatus status, String sessionId, ObjectNode body) {
-        HttpHeaders headers = new HttpHeaders();
-        headers.setContentType(MediaType.APPLICATION_JSON);
-        if (sessionId != null && !sessionId.isBlank()) {
-            headers.set("MCP-Session-Id", sessionId);
-        }
-        return new ResponseEntity<>(body.toString(), headers, status);
     }
 }

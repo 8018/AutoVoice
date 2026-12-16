@@ -1,14 +1,9 @@
 package com.autovoice.common
 
 import com.autovoice.gatewayclient.GatewayClient
-
-data class GatewayNavigationContext(
-    val taskId: String,
-    val revision: Long,
-    val interactionId: String,
-    val selectionId: String,
-    val active: Boolean,
-)
+import com.autovoice.gatewayclient.NavigationProposalWire
+import com.autovoice.protocol.navigation.NavigationWire
+import com.autovoice.voicecore.session.CloudRequestFailedException
 
 /**
  * AutoVoice protocol commands over a transport-only [GatewayClient].
@@ -21,23 +16,35 @@ class GatewayProtocolSender(
     private val sampleRate: Int = 16_000,
     private val channels: Int = 1,
     private val encoding: String = "pcm_s16le",
+    private val captureNavigation: ((String) -> NavigationWire.Reference)? = null,
 ) {
     companion object {
         const val TEXT_RECOGNITION_CAPABILITY = "text_recognition_v1"
     }
     private var segmentBytes = 0L
 
-    fun navigationSelection(sessionId: String, context: GatewayNavigationContext) = channel.send(
-        "navigation_selection_start",
-        mapOf(
-            "sessionId" to sessionId,
-            "selectionId" to context.selectionId,
-            "taskId" to context.taskId,
-            "taskRevision" to context.revision,
-            "interactionId" to context.interactionId,
-            "active" to context.active,
-        ),
-    )
+    fun capture(turnId: String): NavigationWire.Reference? = captureNavigation?.invoke(turnId)
+
+    private fun sendInput(type: String, payload: MutableMap<String, Any?>, proposal: NavigationWire.Reference?) {
+        if (!channel.supportsCapability(NavigationWire.CAPABILITY)) {
+            channel.send(type, payload)
+            return
+        }
+        if (proposal == null || proposal.turnId() != payload["utteranceId"]) {
+            throw CloudRequestFailedException("Invalid navigation turn")
+        }
+        payload["navigationContext"] = buildMap<String, Any?> {
+            put("turnId", proposal.turnId())
+            put("base", proposal.base())
+            proposal.expectationId()?.let { put("expectationId", it) }
+        }
+        val message = try {
+            NavigationProposalWire.encode(type, payload)
+        } catch (_: IllegalArgumentException) {
+            throw CloudRequestFailedException("Invalid navigation context")
+        }
+        channel.sendEncoded(message)
+    }
 
     fun audioStart(
         sessionId: String,
@@ -46,7 +53,7 @@ class GatewayProtocolSender(
         latitude: Double? = null,
         longitude: Double? = null,
         attempt: Int = 0,
-        navigationContext: GatewayNavigationContext? = null,
+        proposal: NavigationWire.Reference? = utteranceId?.let(::capture),
     ) {
         val payload = linkedMapOf<String, Any?>(
             "sessionId" to sessionId,
@@ -54,9 +61,6 @@ class GatewayProtocolSender(
             "channels" to channels,
             "encoding" to encoding,
             "attempt" to attempt,
-            // Presence tells a new server not to reuse server-side dialogue state after reconnect.
-            // Old clients omit this field and keep the legacy selectionId-only behaviour.
-            "taskDialogVersion" to 1,
         )
         segmentId?.let { payload["segmentId"] = it }
         utteranceId?.let { payload["utteranceId"] = it }
@@ -64,13 +68,7 @@ class GatewayProtocolSender(
             payload["latitude"] = latitude
             payload["longitude"] = longitude
         }
-        navigationContext?.let {
-            payload["navigationSelectionId"] = it.selectionId
-            payload["navigationTaskId"] = it.taskId
-            payload["navigationTaskRevision"] = it.revision
-            payload["navigationInteractionId"] = it.interactionId
-        }
-        channel.send("audio_start", payload)
+        sendInput("audio_start", payload, proposal)
         segmentBytes = 0
     }
 
@@ -92,15 +90,16 @@ class GatewayProtocolSender(
         segmentId: String,
         text: String,
         language: String,
+        proposal: NavigationWire.Reference? = capture(requestId),
     ) {
         check(channel.supportsCapability(TEXT_RECOGNITION_CAPABILITY)) {
             "UNSUPPORTED_CAPABILITY: text input is unavailable on this connection"
         }
         require(sessionId.isNotBlank() && requestId.isNotBlank() && utteranceId.isNotBlank() &&
             segmentId.isNotBlank() && text.isNotBlank() && language.isNotBlank())
-        channel.send(
+        sendInput(
             "text_request",
-            mapOf(
+            mutableMapOf(
                 "sessionId" to sessionId,
                 "requestId" to requestId,
                 "utteranceId" to utteranceId,
@@ -111,6 +110,7 @@ class GatewayProtocolSender(
                 "contextVersion" to 1,
                 "context" to emptyMap<String, Any>(),
             ),
+            proposal,
         )
     }
 
@@ -133,13 +133,21 @@ class GatewayProtocolSender(
         channel.send("turn_commit", mapOf("segmentId" to segmentId, "utteranceId" to utteranceId))
     }
 
+    fun newsStart(segmentId: String, utteranceId: String) {
+        check(channel.supportsCapability("news_stream_v1") && channel.supportsCapability("markdown_reply"))
+        channel.send("news_start", mapOf("segmentId" to segmentId, "utteranceId" to utteranceId))
+    }
+
     fun travelStart(segmentId: String, utteranceId: String) {
         require(segmentId.isNotBlank() && utteranceId.isNotBlank())
         channel.send("travel_start", mapOf("segmentId" to segmentId, "utteranceId" to utteranceId))
     }
 
-    fun tts(text: String, segmentId: String? = null, utteranceId: String? = null) {
+    val supportsPcmTts: Boolean get() = channel.supportsCapability("tts_pcm_v1")
+
+    fun tts(text: String, segmentId: String? = null, utteranceId: String? = null, stream: Boolean = false) {
         val payload = linkedMapOf<String, Any?>("text" to text)
+        if (stream) payload["stream"] = true
         segmentId?.let { payload["segmentId"] = it }
         utteranceId?.let { payload["utteranceId"] = it }
         channel.send("tts_request", payload)

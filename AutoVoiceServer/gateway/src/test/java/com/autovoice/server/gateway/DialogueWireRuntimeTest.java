@@ -9,7 +9,7 @@ import java.util.concurrent.atomic.AtomicBoolean;
 import static org.junit.jupiter.api.Assertions.*;
 class DialogueWireRuntimeTest {
  static DialogueProposal proposal() throws Exception { return DialogueProposal.parse(DialogueWireCodecTest.JSON.readTree(DialogueWireCodecTest.PROPOSAL)); }
- @Test void everyDirectiveSurvivesBothRealPipelinesAndDownlink() throws Exception {
+ @Test void onlyNonNavigationDirectivesReachTheDownlink() throws Exception {
    var cases=DialogueWireCodecTest.JSON.readTree(TestFixtures.read("business-dialogue-wire-v1.json"));
    var seen=new HashSet<String>();
    for(var entry:cases) {
@@ -28,6 +28,12 @@ class DialogueWireRuntimeTest {
        var messages=new ArrayList<String>();var session=session(messages);var downlink=new GatewayDownlink(s->true);
        for(var result:List.of(spoken,typed)) {
          assertEquals(p,result.dialogue());assertNull(result.intent());assertNull(result.text());
+         if ("navigation".equals(p.domain()) || p.directive().completion()==DialogueProposal.Completion.LOCAL_EXECUTE
+                 || p.directive() instanceof DialogueProposal.Execute) {
+           assertThrows(IllegalArgumentException.class, () -> downlink.sendReply(session,result,"seg"));
+           assertTrue(messages.isEmpty());
+           continue;
+         }
          downlink.sendReply(session,result,"seg");
          var payload=(Map<?,?>)GatewayCodec.decode(messages.getLast()).get("payload");
          assertEquals("dialogue",payload.get("kind"));assertEquals(p,DialogueProposal.parse(payload.get("dialogue")));

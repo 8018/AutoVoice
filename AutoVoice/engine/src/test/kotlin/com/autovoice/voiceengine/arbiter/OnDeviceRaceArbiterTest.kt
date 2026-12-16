@@ -64,6 +64,15 @@ class OnDeviceRaceArbiterTest {
 
     private suspend fun Harness.next(): ArbitrationOutput = withTimeout(1_000) { outputs.receive() }
 
+    @Test fun malformedHardCommandCannotWinBeforeCloud() = runBlocking {
+        harness(cloudWaitMs = 1000).use { h ->
+            val invalid = windowIntent().copy(slots = mapOf("zone" to com.autovoice.voicecore.SlotValue.EnumValue("driver")))
+            h.arbiter.submitLocal("turn-1", nlu(invalid))
+            h.arbiter.submitCloud("turn-1", TextReply("请重说"))
+            assertTrue((h.next() as ArbitrationOutput.Winner).value is EngineResult.Cloud)
+        }
+    }
+
     @Test
     fun `cloud semantic enters FIFO immediately and wins`() = runBlocking {
         harness().use { h ->
@@ -169,7 +178,30 @@ class OnDeviceRaceArbiterTest {
     }
 
     @Test
-    fun `local dialogue exit enters FIFO immediately`() = runBlocking {
+    fun truncatedExitWaitsForCloudAndFullStopWinsImmediately() = runBlocking {
+        harness(cloudWaitMs = 10_000).use { h ->
+            h.arbiter.submitLocal("turn-1", nlu(exitIntent(), "退出"))
+            h.arbiter.submitCloud("turn-1", TextReply("正在结束导航"))
+            assertTrue((h.next() as ArbitrationOutput.Winner).value is EngineResult.Cloud)
+        }
+        harness(cloudWaitMs = 10_000).use { h ->
+            val stop = exitIntent().copy(domain = "navigation", intent = "stop_navigation")
+            h.arbiter.submitLocal("turn-1", nlu(stop, "停止导航"))
+            assertEquals(stop, ((h.next() as ArbitrationOutput.Winner).value as EngineResult.Local).nlu.intent)
+        }
+    }
+
+    @Test
+    fun shortExitStillWorksWhenCloudIsUnavailable() = runBlocking {
+        harness(cloudWaitMs = 10_000).use { h ->
+            h.arbiter.submitLocal("turn-1", nlu(exitIntent(), "退出"))
+            h.arbiter.submitCloudUnavailable("turn-1", "offline")
+            assertEquals(exitIntent(), ((h.next() as ArbitrationOutput.Winner).value as EngineResult.Local).nlu.intent)
+        }
+    }
+
+    @Test
+    fun localDialogueExitEntersFifoImmediately() = runBlocking {
         harness(cloudWaitMs = 10_000).use { h ->
             h.arbiter.submitLocal("turn-1", nlu(exitIntent(), "退出对话"))
             val winner = h.next() as ArbitrationOutput.Winner

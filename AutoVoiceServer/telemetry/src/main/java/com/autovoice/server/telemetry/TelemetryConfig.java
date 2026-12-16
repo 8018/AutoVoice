@@ -2,6 +2,7 @@ package com.autovoice.server.telemetry;
 
 import com.autovoice.server.contracts.telemetry.NoopTelemetryRecorder;
 import com.autovoice.server.contracts.telemetry.TelemetryRecorder;
+import org.springframework.beans.factory.annotation.Value;
 import org.springframework.boot.autoconfigure.condition.ConditionalOnProperty;
 import org.springframework.boot.context.properties.EnableConfigurationProperties;
 import org.springframework.context.annotation.Bean;
@@ -32,12 +33,17 @@ public class TelemetryConfig implements WebMvcConfigurer {
 
     private final TelemetryProperties properties;
 
+    @Value("${autovoice.telemetry.quality-restricted:false}")
+    private boolean restricted;
+
     public TelemetryConfig(TelemetryProperties properties) {
         this.properties = properties;
     }
 
     @Override
     public void addInterceptors(InterceptorRegistry registry) {
+        if (restricted) registry.addInterceptor(new QualityClientGuard())
+                .addPathPatterns("/telemetry", "/telemetry/**", "/api/telemetry/**");
         registry.addInterceptor(
                 new TelemetryAuthInterceptor(properties.accessToken(), properties.adminToken()))
                 .addPathPatterns("/api/telemetry/**");

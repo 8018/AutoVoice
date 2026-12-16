@@ -5,17 +5,14 @@ import java.util.Map;
 import static org.junit.jupiter.api.Assertions.*;
 class DialogueWireCodecTest {
  static final ObjectMapper JSON = new ObjectMapper();
- static final String PROPOSAL = "{\"businessTaskId\":\"task-1\",\"baseRevision\":0,\"nextRevision\":1,\"proposalId\":\"p-1\",\"expectationId\":\"e-1\",\"domain\":\"navigation\",\"expiresAtMs\":1800000000000,\"directive\":{\"type\":\"ASK_INFO\",\"prompt\":\"去哪里\",\"slot\":\"destination\",\"answerType\":\"PLACE\",\"completion\":\"RETURN_TO_CLOUD\"}}";
- @Test void negotiatedOperationKeepsDestinationAndCommandIdentity() throws Exception {
+ static final String PROPOSAL = "{\"businessTaskId\":\"task-1\",\"baseRevision\":0,\"nextRevision\":1,\"proposalId\":\"p-1\",\"expectationId\":\"e-1\",\"domain\":\"weather\",\"expiresAtMs\":1800000000000,\"directive\":{\"type\":\"ASK_INFO\",\"prompt\":\"去哪里\",\"slot\":\"destination\",\"answerType\":\"PLACE\",\"completion\":\"RETURN_TO_CLOUD\"}}";
+ @Test void retiredCommandCannotUseANonNavigationEnvelope() throws Exception {
    var proposal = JSON.readValue(PROPOSAL, Map.class);
    var destination = Map.of("label","Museum","latitude",39.9,"longitude",116.4,"coordinateSystem","GCJ02");
    var command = Map.of("commandId","cmd-1","type","NAVIGATE","destination",destination);
    proposal.put("directive",Map.of("type","CONFIRM","prompt","Go?","completion","LOCAL_EXECUTE","objectId","obj-1","command",command));
    var reply = Map.of("kind","dialogue","dialogue",proposal,"segmentId","seg-1");
-   var path = "/payload/dialogue/directive/command";
-   assertEquals(JSON.valueToTree(command),JSON.readTree(GatewayCodec.encode("reply",reply)).at(path));
-   var modern = JSON.readTree(GatewayCodec.encode("reply",reply,true)).at(path);
-   assertEquals(JSON.valueToTree(Map.of("commandId","cmd-1","operationId","navigation.start","schemaVersion","1.0","arguments",Map.of("destination",destination))),modern);
+   assertThrows(IllegalArgumentException.class, () -> GatewayCodec.encode("reply",reply));
  }
  @Test void typedProposalSurvivesActualCodec() throws Exception {
    var proposal=JSON.readValue(PROPOSAL, Map.class);

@@ -16,9 +16,11 @@ dependencies {
     implementation(project(":gateway"))
     implementation(project(":nlu-gateway"))
     implementation(project(":navigation-domain"))
+    implementation(project(":navigation-model"))
     implementation(project(":business-dialogue"))
     implementation(project(":telemetry"))
     implementation(project(":skill-mcp"))
+    implementation(project(":capability-navigation"))
     implementation(project(":llm"))
     implementation(project(":asr-gateway"))
     implementation(libs.spring.boot.starter.web)
@@ -38,4 +40,11 @@ tasks.test {
 
 tasks.named<org.springframework.boot.gradle.tasks.bundling.BootJar>("bootJar") {
     mainClass.set("com.autovoice.server.app.AutoVoiceServerApplication")
+}
+
+// Compare the actual HTTP payload against the resolver schema captured before extraction.
+tasks.processTestResources {
+    from(rootProject.file("../shared/fixtures/navigation/baseline.json")) { into("navigation") }
+    from(project(":capability-navigation").file("src/test/resources/navigation-facade-golden.json"))
+    from(rootProject.file("../docs/qa/skill-platform-v2/umbrella-cases.json"))
 }

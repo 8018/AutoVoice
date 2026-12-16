@@ -26,7 +26,9 @@ class PhoneVehicleContextProvider(
         })
     }
 
-    fun refresh() = source.refresh()
+    fun refresh(forSavedAddress: Boolean = false) = source.refresh(forSavedAddress)
+    fun savedAddressPosition() = source.snapshot(precise = true)?.let { VehiclePosition(it.latitude, it.longitude) }
+    fun routeOriginPosition() = savedAddressPosition()
     fun stopRefresh() = source.stopRefresh()
     override fun snapshot() = VehicleContext(position = source.snapshot()?.let { VehiclePosition(it.latitude, it.longitude) })
 }

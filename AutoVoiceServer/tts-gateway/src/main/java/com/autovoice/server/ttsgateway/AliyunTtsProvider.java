@@ -46,7 +46,7 @@ import java.util.UUID;
  * <p>失败/超时 → {@link RuntimeException}（TTS 失败由调用方降级为文本回复，
  * 不抛 TTS 专属异常）。</p>
  */
-public final class AliyunTtsProvider implements TtsProvider {
+public final class AliyunTtsProvider implements TtsProvider.Streaming {
 
     /** DashScope 原生 WS 推理端点（sambert 等 TTS 模型共用）。 */
     public static final String DEFAULT_ENDPOINT =
@@ -119,21 +119,30 @@ public final class AliyunTtsProvider implements TtsProvider {
 
     @Override
     public Reply synthesize(String text, SessionContext ctx, String utteranceId) {
+        ByteArrayOutputStream out = new ByteArrayOutputStream();
+        runSynthesis(text, utteranceId, "wav", out::writeBytes);
+        return Reply.ofAudio(OUTPUT_MIME, fixWavHeader(out.toByteArray()));
+    }
+
+    @Override
+    public void streamPcm(String text, SessionContext ctx, String utteranceId, java.util.function.Consumer<byte[]> sink) {
+        runSynthesis(text, utteranceId, "pcm", sink);
+    }
+
+    private void runSynthesis(String text, String utteranceId, String format, java.util.function.Consumer<byte[]> sink) {
         long startedNanos = System.nanoTime();
         // B4 需求 1 事件细分：生成请求（发起合成前）→ tts_synth_request
         recorder.record(utteranceId, TelemetryStages.TTS_SYNTH_REQUEST, "info", Map.of("text", text));
-        CompletableFuture<byte[]> audio = new CompletableFuture<>();
-        ByteArrayOutputStream out = new ByteArrayOutputStream();
+        CompletableFuture<Integer> audio = new CompletableFuture<>();
         Request request = new Request.Builder().url(endpoint)
                 .header(HEADER_AUTHORIZATION, BEARER_PREFIX + apiKey) // WS 握手 Bearer 鉴权
                 .build();
-        WebSocket socket = client.newWebSocket(request, new Listener(audio, out, text));
+        WebSocket socket = client.newWebSocket(request, new Listener(audio, sink, text, format));
         try {
-            byte[] wav = audio.get(timeoutMs, TimeUnit.MILLISECONDS);
-            Reply reply = Reply.ofAudio(OUTPUT_MIME, fixWavHeader(wav));
+            int bytes = audio.get(timeoutMs, TimeUnit.MILLISECONDS);
+            if (bytes == 0) throw new IllegalStateException("empty audio");
             recorder.record(utteranceId, TelemetryStages.TTS_SYNTH_OK, "info", Map.of(
-                    "text", text, "bytes", reply.data().length, "durationMs", elapsedMs(startedNanos)));
-            return reply;
+                    "text", text, "bytes", bytes, "durationMs", elapsedMs(startedNanos)));
         } catch (TimeoutException e) {
             socket.close(1000, "timeout");
             RuntimeException re = new RuntimeException("aliyun tts timeout after " + timeoutMs + "ms", e);
@@ -149,6 +158,7 @@ public final class AliyunTtsProvider implements TtsProvider {
             recordSynthError(utteranceId, text, startedNanos, re);
             throw re;
         } finally {
+            audio.cancel(false);
             socket.close(1000, "done");
         }
     }
@@ -203,13 +213,16 @@ public final class AliyunTtsProvider implements TtsProvider {
 
     /** WS 回调 → CompletableFuture 桥接（回调在 okhttp 线程，synthesize 同步等待）。 */
     private static final class Listener extends WebSocketListener {
-        private final CompletableFuture<byte[]> audio;
-        private final ByteArrayOutputStream out;
+        private final CompletableFuture<Integer> audio;
+        private final java.util.function.Consumer<byte[]> sink;
+        private final String format;
+        private int received;
         private final String text;
 
-        Listener(CompletableFuture<byte[]> audio, ByteArrayOutputStream out, String text) {
+        Listener(CompletableFuture<Integer> audio, java.util.function.Consumer<byte[]> sink, String text, String format) {
             this.audio = audio;
-            this.out = out;
+            this.sink = sink;
+            this.format = format;
             this.text = text;
         }
 
@@ -234,7 +247,7 @@ public final class AliyunTtsProvider implements TtsProvider {
                         // task-finished 本身即成功信号（无 task_status 字段；失败走 task-failed 事件）
                         String status = root.path("header").path("task_status").asText("");
                         if (status.isEmpty() || STATUS_SUCCEEDED.equals(status)) {
-                            audio.complete(out.toByteArray());
+                            audio.complete(received);
                         } else {
                             fail(ws, "task " + status + ": " + payload, null);
                         }
@@ -250,8 +263,10 @@ public final class AliyunTtsProvider implements TtsProvider {
         @Override
         public void onMessage(@NotNull WebSocket ws, @NotNull okio.ByteString bytes) {
             try {
-                bytes.write(out); // 音频分片累积
-            } catch (java.io.IOException e) {
+                if (audio.isDone() || bytes.size() == 0) return;
+                sink.accept(bytes.toByteArray());
+                received += bytes.size();
+            } catch (RuntimeException e) {
                 fail(ws, "write audio failed: " + e.getMessage(), e);
             }
         }
@@ -279,7 +294,7 @@ public final class AliyunTtsProvider implements TtsProvider {
             header.put("streaming", "out");
             ObjectNode parameters = MAPPER.createObjectNode();
             parameters.put("text_type", "PlainText");
-            parameters.put("format", "wav");
+            parameters.put("format", format);
             parameters.put("sample_rate", 16_000);
             ObjectNode input = MAPPER.createObjectNode();
             input.put("text", text);

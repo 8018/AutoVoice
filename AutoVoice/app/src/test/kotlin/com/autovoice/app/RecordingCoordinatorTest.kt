@@ -19,6 +19,25 @@ import org.junit.jupiter.api.Test
 
 @OptIn(ExperimentalCoroutinesApi::class)
 class RecordingCoordinatorTest {
+    @Test fun `assistant requires monitoring and one invocation stops at speech end`() = runTest {
+        val capture = FakeCapture()
+        val pipeline = FakePipeline()
+        val router = coordinator(capture, FakeWakeWord(), pipeline) {}
+        router.startAssistantTurn()
+        assertFalse(router.isRecording)
+        router.onForeground()
+        runCurrent()
+        router.startAssistantTurn()
+        router.startAssistantTurn()
+        assertTrue(router.isRecording)
+        assertEquals(1, pipeline.events.count { it == "wake" })
+        capture.vad.emit(VadEvent.SpeechStart)
+        runCurrent()
+        capture.vad.emit(VadEvent.SpeechEnd)
+        runCurrent()
+        assertFalse(router.isRecording)
+    }
+
     @Test fun `wake turn owns capture then routes vad and completed audio in order`() = runTest {
         val capture = FakeCapture().apply {
             segments = listOf(byteArrayOf(7, 8))
@@ -34,7 +53,7 @@ class RecordingCoordinatorTest {
         runCurrent()
         assertTrue(wake.armed)
 
-        coordinator.deliverWake("你好飞飞")
+        coordinator.deliverWake("小麦小麦")
         assertEquals(listOf(false), capture.startPreRoll)
         assertEquals(listOf("wake", "listening:true"), pipeline.events.take(2))
 
@@ -359,7 +378,7 @@ class RecordingCoordinatorTest {
     }
 
     private class FakeWakeWord : WakeWordPort {
-        override val keyword = "你好飞飞"
+        override val keyword = "小麦小麦"
         var initialized = false
         var armed = false
         var armCalls = 0

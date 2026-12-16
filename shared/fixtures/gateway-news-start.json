@@ -1,0 +1,7 @@
+{
+  "type": "news_start",
+  "payload": {
+    "segmentId": "s",
+    "utteranceId": "u"
+  }
+}

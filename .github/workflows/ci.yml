@@ -59,6 +59,13 @@ jobs:
         run: |
           node tools/qa/navigation-acceptance-catalog.mjs
           node --test tools/qa/tests/*.test.mjs
+      - name: Check dev telemetry maintenance
+        working-directory: AutoVoiceServer/deploy
+        run: |
+          python3 -B -m unittest test_dev_quality
+          bash -n install-quality-https.sh
+          bash -n quality-https.sh
+          bash verify-deploy-workflows.sh
 
   server-gradle:
     name: Server (${{ matrix.backend }}) tests and coverage
@@ -93,6 +100,8 @@ jobs:
           grep -Fqx 'SKILL_MANAGER_URL=http://127.0.0.1:8093' deploy/env.example-dev
           grep -Fq "expected_skill_manager_url='SKILL_MANAGER_URL=http://127.0.0.1:8093'" deploy/deploy-release.sh
       - run: ./gradlew verifyServerModuleBoundaries test :app:bootJar
+        env:
+          NAV_REPLAY_DIR: ${{ runner.temp }}/navigation-replay
       - name: Enforce aggregate server line coverage
         run: node ../shared/verify-jacoco-coverage.mjs 75 .
       - name: Record build artifact digest
@@ -119,6 +128,16 @@ jobs:
             AutoVoiceServer/**/build/reports/tests/test/**
             AutoVoiceServer/**/build/reports/jacoco/test/**
             AutoVoiceServer/app.jar.sha256
+      - name: Upload synthetic gateway frames
+        uses: actions/upload-artifact@v4
+        with:
+          name: navigation-frames-${{ matrix.backend }}-${{ github.sha }}
+          if-no-files-found: error
+          retention-days: 3
+          path: |
+            ${{ runner.temp }}/navigation-replay/*/*/*/frames.jsonl
+            ${{ runner.temp }}/navigation-replay/*/*/*/expected.json
+            ${{ runner.temp }}/navigation-replay/*/*/*/manifest.json
 
   android-gradle:
     name: Android tests, lint and build
@@ -199,6 +218,49 @@ jobs:
             AutoVoice/**/build/reports/tests/**
             AutoVoice/**/build/reports/lint-results-*
             AutoVoice/**/build/reports/jacoco/**
+
+  android-navigation-replay:
+    name: Android navigation replay (82 variants)
+    needs: server-gradle
+    runs-on: ubuntu-latest
+    env:
+      AUTOVOICE_APP_ENV: ${{ (github.ref_name == 'dev' || github.base_ref == 'dev') && 'dev' || 'prod' }}
+      NAV_REPLAY_DIR: ${{ github.workspace }}/navigation-replay
+      NAV_REPLAY_COMMIT: ${{ github.sha }}
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/download-artifact@v4
+        with:
+          pattern: navigation-frames-*-${{ github.sha }}
+          merge-multiple: true
+          path: ${{ env.NAV_REPLAY_DIR }}
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+      - run: node --test shared/verify-navigation-replay.test.mjs
+      - uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: 21
+      - uses: android-actions/setup-android@v4
+        with:
+          packages: platform-tools
+      - uses: gradle/actions/setup-gradle@v4
+      - run: sdkmanager "platforms;android-34" "build-tools;34.0.0"
+      - name: Replay both backends through Android
+        working-directory: AutoVoice
+        run: |
+          ./gradlew :app:testIflytekDebugUnitTest --tests '*NavigationWireReplayTest' --rerun \
+            -PuseIflytekStub=true
+      - name: Verify every frozen variant against its gateway and device evidence
+        run: node shared/verify-navigation-replay.mjs "$NAV_REPLAY_DIR"
+      - name: Archive verified synthetic replay records
+        uses: actions/upload-artifact@v4
+        with:
+          name: navigation-evidence-${{ github.sha }}
+          if-no-files-found: error
+          retention-days: 7
+          path: ${{ env.NAV_REPLAY_DIR }}/
 
   web:
     name: ${{ matrix.name }} lint, test, coverage and build

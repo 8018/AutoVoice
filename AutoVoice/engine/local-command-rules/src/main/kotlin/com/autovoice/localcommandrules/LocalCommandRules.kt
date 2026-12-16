@@ -46,8 +46,17 @@ object LocalCommandRules {
     private val NUMBER_REGEX = Regex("""\d+(\.\d+)?""")
 
     /** Closed offline grammar: exact phrases only, avoiding substring exits in normal requests. */
+    val STOP_NAVIGATION_COMMANDS = Intent.STOP_NAVIGATION_COMMANDS
+
+    private fun navigationStop(command: String, source: String): Intent? {
+        val text = command.filterNot { it.isWhitespace() }.trimEnd('。', '！', '.', '!')
+        if (text !in STOP_NAVIGATION_COMMANDS) return null
+        return Intent("1.0", "navigation", "stop_navigation", emptyMap(), 1.0, source)
+    }
+
     val EXIT_COMMANDS: Set<String> = linkedSetOf(
         "退出",
+        "退下",
         "退出对话",
         "结束对话",
         "退出当前对话",
@@ -63,6 +72,7 @@ object LocalCommandRules {
      * 领域：首个命中的领域别名；意图：首个命中的意图规则；均未命中 → [Intent.unknown]([SOURCE])。
      */
     fun legacy(command: String): Intent {
+        navigationStop(command, SOURCE)?.let { return it }
         if (normalizeControlPhrase(command) in EXIT_COMMANDS) {
             return Intent(
                 schemaVersion = "1.0",
@@ -103,6 +113,7 @@ object LocalCommandRules {
         .replace(Regex("[\\s，。！？、,.!?;；:：]"), "")
     /** Open free transcripts use only this closed whole-utterance command grammar. */
     fun strict(command: String): Intent {
+        navigationStop(command, "rule.text")?.let { return it }
         val text = command.lowercase().filterNot { it.isWhitespace() }.replace(Regex("[。！.!]$"), "")
         if (text in EXIT_COMMANDS) return Intent("1.0","conversation","exit_dialogue",emptyMap(),1.0,"rule.text")
         for ((alias,domain) in DOMAIN_ALIASES) for (rule in INTENT_RULES) {

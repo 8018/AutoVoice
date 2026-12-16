@@ -29,7 +29,12 @@ class IflytekWakeWordObserverTest {
 
     @Test
     fun `default wake word and ability match delivered ivw sdk`() {
-        assertEquals("你好飞飞", IflytekWakeWordObserver.DEFAULT_KEYWORD)
+        assertEquals("小麦小麦", IflytekWakeWordObserver.DEFAULT_KEYWORD)
+        val observer = IflytekWakeWordObserver("", "", "", onWake = {})
+        assertEquals("0 0:800|0 1:800", observer.thresholds)
+        for (word in listOf("小麦小麦", "你好麦麦")) {
+            assertEquals(word, observer.matchedKeyword("""{"rlt":[{"keyword":"$word"}]}"""))
+        }
         assertEquals("e867a88f2", IflytekWakeWordObserver.ABILITY_ID)
     }
 
@@ -40,7 +45,6 @@ class IflytekWakeWordObserverTest {
             appId = "app",
             apiKey = "key",
             apiSecret = "secret",
-            keyword = "你好飞飞",
             workDir = dir.absolutePath,
             onWake = {},
         )
@@ -48,7 +52,7 @@ class IflytekWakeWordObserverTest {
         observer.ensureKeywordFile()
 
         assertEquals(
-            "你好飞飞;\n",
+            "小麦小麦;\n你好麦麦;\n",
             dir.resolve("ivw/keyword.txt").readText(Charsets.UTF_8),
         )
     }
@@ -57,20 +61,19 @@ class IflytekWakeWordObserverTest {
     fun `changing keyword removes generated sdk cache`() {
         val dir = Files.createTempDirectory("autovoice-ivw-cache").toFile()
         val ivwDir = dir.resolve("ivw").apply { mkdirs() }
-        ivwDir.resolve("keyword.txt").writeText("你好小迪;\n")
+        ivwDir.resolve("keyword.txt").writeText("小麦小麦;\n")
         val cache = ivwDir.resolve("keyword.bin").apply { writeBytes(byteArrayOf(1)) }
         val observer = IflytekWakeWordObserver(
             appId = "app",
             apiKey = "key",
             apiSecret = "secret",
-            keyword = "你好飞飞",
             workDir = dir.absolutePath,
             onWake = {},
         )
 
         observer.ensureKeywordFile()
 
-        assertEquals("你好飞飞;\n", ivwDir.resolve("keyword.txt").readText())
+        assertEquals("小麦小麦;\n你好麦麦;\n", ivwDir.resolve("keyword.txt").readText())
         assertTrue(!cache.exists())
     }
 

@@ -1,5 +1,7 @@
 package com.autovoice.server.skillmcp;
 
+import com.autovoice.server.navigationcap.NavigationCapability;
+import com.autovoice.server.navigationcap.NavigationSearchPolicy;
 import com.fasterxml.jackson.databind.JsonNode;
 import com.fasterxml.jackson.databind.ObjectMapper;
 import okhttp3.OkHttpClient;
@@ -39,17 +41,17 @@ class DeepSeekRegistryBindingTest {
         }
     }
 
-    @Test void directAndSelectorSearchShareProviderButOtherMapToolsKeepOriginalCaller() throws Exception {
+    @Test void internalMapToolsCannotBeInvokedDirectlyOrViaSelector() throws Exception {
         List<String> searches = new CopyOnWriteArrayList<>();
         try (Fixture f = new Fixture("amap-maps", "llm", (name, args, maps) -> {
             searches.add(name); return PLACE;
         }, (name, args) -> GEO)) {
-            assertEquals(PLACE, f.registry.callTool("maps_text_search", "{}"));
-            assertEquals(PLACE, f.registry.callTool("mcp_tools_execute",
+            assertThrows(McpToolException.class, () -> f.registry.callTool("maps_text_search", "{}"));
+            assertThrows(McpToolException.class, () -> f.registry.callTool("mcp_tools_execute",
                     "{\"name\":\"maps_around_search\",\"arguments\":{}}"));
-            assertEquals(GEO, f.registry.callTool("maps_geo", "{}"));
-            assertEquals(List.of("maps_text_search", "maps_around_search"), searches);
-            assertEquals(List.of("maps_geo"), f.mapCalls);
+            assertThrows(McpToolException.class, () -> f.registry.callTool("maps_geo", "{}"));
+            assertTrue(searches.isEmpty());
+            assertTrue(f.mapCalls.isEmpty());
         }
     }
 
@@ -136,7 +138,7 @@ class DeepSeekRegistryBindingTest {
         final List<String> mapCalls = new CopyOnWriteArrayList<>();
         final McpSkillRegistry registry;
 
-        Fixture(String skillId, String scope, McpSkillRegistry.PlaceSearch provider,
+        Fixture(String skillId, String scope, NavigationCapability.PlaceSearch provider,
                 BiFunction<String, String, String> mapResponse) throws Exception {
             server.setDispatcher(new Dispatcher() {
                 @Override public MockResponse dispatch(RecordedRequest request) {
@@ -191,7 +193,7 @@ class DeepSeekRegistryBindingTest {
                     new ChatSystemPromptStore(), 60_000, 5_000, (config, timeout) -> {
                         try { return McpToolSession.connect(config, timeout); }
                         catch (Exception error) { throw new RuntimeException(error); }
-                    }, provider);
+                    }, List.of(new NavigationCapability(provider, NavigationSearchPolicy.DEFAULT)));
             registry.refresh();
         }
         @Override public void close() throws Exception { registry.close(); server.close(); }

@@ -6,8 +6,10 @@ import org.slf4j.LoggerFactory;
 import org.springframework.http.HttpStatus;
 import org.springframework.http.ResponseEntity;
 import org.springframework.web.bind.annotation.*;
+import org.springframework.web.server.ResponseStatusException;
 
 import java.util.List;
+import java.util.Map;
 
 /**
  * skill 管理 + 网关拉取 API。鉴权由 AdminAuthInterceptor 统一做；
@@ -40,6 +42,11 @@ public class SkillController {
     public ResponseEntity<SkillResponse> get(@PathVariable String id) {
         SkillResponse r = service.get(id, false);
         return r == null ? ResponseEntity.notFound().build() : ResponseEntity.ok(r);
+    }
+
+    @ExceptionHandler(ResponseStatusException.class)
+    public ResponseEntity<Map<String, String>> invalidBinding(ResponseStatusException failure) {
+        return ResponseEntity.status(failure.getStatusCode()).body(Map.of("error", failure.getReason()));
     }
 
     @PostMapping

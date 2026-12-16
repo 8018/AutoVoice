@@ -19,6 +19,7 @@ dependencies {
     testImplementation(libs.coroutines.test)
 }
 
+sourceSets.main { java.srcDir("../../shared/navigation-wire/src/main/java") }
 sourceSets.test { resources.srcDir("../../shared/fixtures") }
 
 tasks.test {

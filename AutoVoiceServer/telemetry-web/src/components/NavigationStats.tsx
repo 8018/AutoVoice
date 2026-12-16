@@ -29,22 +29,25 @@ type QueryState =
   | { status: "error"; message: string }
   | { status: "ready"; rows: OperationStatistics[] };
 
-export default function NavigationStats({ device }: { device: string }) {
+export default function NavigationStats({ device, from, until, denied }: {
+  device: string; from?: number; until?: number; denied?: () => void
+}) {
   const [hours, setHours] = useState(24);
   const [refresh, setRefresh] = useState(0);
   const [query, setQuery] = useState<QueryState>({ status: "loading" });
 
   useEffect(() => {
     const abort = new AbortController();
-    const to = Date.now();
+    const to = until === undefined ? Date.now() : until - 1;
     const params = new URLSearchParams({
-      from: String(to - hours * 3_600_000),
+      from: String(from ?? (to - hours * 3_600_000)),
       to: String(to),
     });
     if (device) params.set("device", device);
     fetch(`/api/telemetry/navigation/stats?${params}`, { signal: abort.signal })
       .then(async (response) => {
         if (response.status === 401) {
+          if (!abort.signal.aborted) denied?.();
           if (!abort.signal.aborted) setQuery({ status: "error", message: "查询导航统计需要遥测管理权限" });
           return;
         }
@@ -56,13 +59,13 @@ export default function NavigationStats({ device }: { device: string }) {
         if (!abort.signal.aborted) setQuery({ status: "error", message: "无法获取导航统计，请刷新重试" });
       });
     return () => abort.abort();
-  }, [device, hours, refresh]);
+  }, [device, hours, refresh, from, until, denied]);
 
   return (
     <section className="pane navigation-stats" aria-labelledby="navigation-stats-heading">
       <div className="navigation-stats-toolbar">
         <h2 id="navigation-stats-heading">导航质量</h2>
-        <div className="navigation-stats-filters">
+        {until === undefined && <div className="navigation-stats-filters">
           <label>
             时间范围
             <select value={hours} onChange={(event) => {
@@ -78,7 +81,7 @@ export default function NavigationStats({ device }: { device: string }) {
             setQuery({ status: "loading" });
             setRefresh((value) => value + 1);
           }}>刷新</button>
-        </div>
+        </div>}
       </div>
       {query.status === "loading" && <p className="hint" role="status">正在加载导航统计…</p>}
       {query.status === "error" && <p className="hint" role="alert">{query.message}</p>}

@@ -1,0 +1,213 @@
+package com.autovoice.voicebusiness.navigation
+
+import com.autovoice.navigation.*
+import com.autovoice.voicebusiness.dialog.TaskIdentity
+import org.junit.jupiter.api.Assertions.*
+import org.junit.jupiter.api.Test
+
+class NavigationMapPortContractTest {
+    private val trip = NavigationTrip(NavigationTarget("目的地", 31.2, 121.5))
+    private val request = MapPlanRequest("p1", trip, null, RoutePreference.DEFAULT)
+    private val option = MapRoute("42", 1200, 90, null)
+    private var now = 1_000L
+    private val state = NavigationRouteSession { now }
+
+    private val place = Place("A", "目的地", Point(31.2, 121.5, Crs.GCJ02), evidenceRef = "synthetic")
+    private val committed = NavigationOperation(
+        TaskIdentity("i", "task", 3),
+        Trip(Purpose.NAVIGATE, listOf(Stop("s", "目的地", listOf(place), "A"))),
+        TripEffect.Start("go"), RoutePlan("p1", listOf("42"), true, 2_000), "42", null,
+    )
+
+    @Test fun onlyCommittedStartCanConsumeOneAuthorizationEvenAfterAnException() {
+        var starts = 0
+        val effects = NavigationEffects({ _, _, _, _, _ ->
+            starts++
+            error("unconfirmed")
+        }, { now })
+        assertFalse(effects.dispatch("go", TripEffect.Start("go")).accepted)
+        assertFalse(effects.dispatch(committed.copy(effect = TripEffect.Prepare("go")), trip) { true }.accepted)
+        assertEquals(0, starts)
+        assertEquals(NavigationActionStatus.UNKNOWN, effects.dispatch(committed, trip) { true }.status)
+        assertFalse(effects.dispatch(committed, trip) { true }.accepted)
+        assertEquals(1, starts)
+    }
+
+    @Test fun mismatchedPathsWebPlansMissingAuthorizationAndExpiredPlansCannotLaunch() {
+        val starts = mutableListOf<String>()
+        val rejected = listOf(
+            committed.copy(pathId = "43"),
+            committed.copy(plan = committed.plan!!.copy(executable = false)),
+            committed.copy(plan = committed.plan.copy(expiresAtMs = now)),
+            committed.copy(trip = committed.trip.copy(purpose = Purpose.PREVIEW)),
+            committed.copy(replacing = "already-driving"),
+            committed.copy(plan = null, pathId = null, trip = committed.trip.copy(requirements = setOf(Routing.AVOID_HIGHWAYS))),
+        )
+        val effects = NavigationEffects({ id, _, plan, path, valid ->
+            assertTrue(valid())
+            starts += "$id-$plan-$path"
+            NavigationActionResult(id, NavigationActionStatus.PENDING, "")
+        }, { now })
+        rejected.forEachIndexed { index, op ->
+            assertFalse(effects.dispatch(op.copy(effect = TripEffect.Start("bad-$index")), trip) { true }.accepted)
+        }
+        assertFalse(effects.dispatch(committed.copy(effect = TripEffect.Start("stale")), trip) { false }.accepted)
+        assertFalse(effects.dispatch(committed.copy(effect = TripEffect.Start("edited")),
+            trip.copy(destination = trip.destination.copy(latitude = 33.0))) { true }.accepted)
+        assertTrue(starts.isEmpty())
+        assertEquals(NavigationActionStatus.PENDING, effects.dispatch(committed, trip) { true }.status)
+        assertEquals(listOf("go-p1-42"), starts)
+    }
+
+    @Test
+    fun `a replacement plan rejects earlier results and old route selection`() {
+        assertTrue(state.beginPlan(request))
+        assertTrue(state.beginPlan(request.copy(id = "p2")))
+        assertFalse(state.routes("p1", listOf(option)))
+        assertTrue(state.routes("p2", listOf(option)))
+        assertFalse(state.routes("p2", listOf(option.copy(id = "43"))))
+        assertNull(state.reserveStart("s1", "p1", "42"))
+        assertEquals("42", state.reserveStart("s2", "p2", "42")?.pathId)
+        assertNull(state.reserveStart("s3", "p2", "42"))
+    }
+
+    @Test
+    fun `progress requires a matching confirmed start and gets stale`() {
+        start()
+        val identity = state.snapshot.active!!.identity
+        assertFalse(state.progress(MapProgress(identity.copy(pathId = "99"), 1_000, 100, 10)))
+        assertTrue(state.progress(MapProgress(identity, 1_000, 950, 80)))
+        assertFalse(state.progress(MapProgress(identity, 999, 1_000, 89)))
+        assertFalse(state.progress(MapProgress(identity, 1_000, 1_000, 89)))
+        assertEquals(950, state.freshProgress()?.meters)
+        now += 30_001
+        assertNull(state.freshProgress())
+    }
+
+    @Test
+    fun `route change retires old observations and cancels old search`() {
+        start()
+        val original = state.snapshot.active!!.identity
+        assertEquals(original, state.beginSearch("search"))
+        assertTrue(state.changeRoute(original, "99"))
+        assertFalse(state.progress(MapProgress(original, 1_000, 100, 10)))
+        assertFalse(state.searchResults("search", original, emptyList()))
+        val current = state.snapshot.active!!.identity
+        assertEquals("99", current.pathId)
+        assertEquals(original.revision + 1, current.revision)
+        assertTrue(state.progress(MapProgress(current, 1_000, 100, 10)))
+    }
+
+    @Test
+    fun `cancelling search retains the active route and discards late results`() {
+        start()
+        val original = state.snapshot.active!!.identity
+        state.beginSearch("search")
+        assertTrue(state.cancelSearch())
+        assertFalse(state.searchResults("search", original, listOf(MapAlongStop(trip.destination))))
+        assertEquals(original, state.snapshot.active?.identity)
+    }
+
+    @Test
+    fun `stop submission and failures never confirm termination`() {
+        start()
+        val identity = state.snapshot.active!!.identity
+        assertEquals(identity, state.reserveStop("stop1"))
+        assertNull(state.reserveStop("duplicate"))
+        assertTrue(state.stopFailed("stop1", identity))
+        assertEquals(identity, state.snapshot.active?.identity)
+        assertEquals(identity, state.reserveStop("stop2"))
+        assertFalse(state.stopFailed("stop1", identity))
+        assertNull(state.freshProgress())
+        assertTrue(state.arrived(identity))
+        assertFalse(state.arrived(identity))
+        assertNull(state.snapshot.active)
+    }
+
+    @Test
+    fun `failed start retains plan while its late acknowledgement is ignored`() {
+        state.beginPlan(request)
+        state.routes("p1", listOf(option))
+        val first = state.reserveStart("s1", "p1", "42")!!
+        assertTrue(state.startFailed(first))
+        val second = state.reserveStart("s2", "p1", "42")!!
+        assertFalse(state.started(first))
+        assertTrue(state.started(second))
+        assertEquals("s2", state.snapshot.active?.identity?.tripId)
+    }
+
+    @Test
+    fun `confirmed stop and close invalidate callbacks`() {
+        start()
+        val identity = state.snapshot.active!!.identity
+        state.reserveStop("stop")
+        assertFalse(state.stopped("wrong", identity))
+        assertTrue(state.stopped("stop", identity))
+        assertTrue(state.beginPlan(request.copy(id = "p2")))
+        state.close()
+        assertFalse(state.routes("p2", listOf(option)))
+        assertFalse(state.beginPlan(request.copy(id = "p3")))
+        assertFalse(state.arrived(identity))
+    }
+
+    @Test
+    fun `unconfirmed stop retains the active trip until matching acknowledgement`() {
+        start()
+        val identity = state.snapshot.active!!.identity
+        state.beginSearch("search")
+        state.reserveStop("stop")
+        assertTrue(state.cancelSearch())
+        assertFalse(state.beginPlan(request.copy(id = "another-plan")))
+        assertEquals(identity, state.snapshot.active?.identity)
+        assertFalse(state.stopped("wrong", identity))
+        assertTrue(state.stopped("stop", identity))
+        assertNull(state.snapshot.active)
+        assertFalse(state.arrived(identity))
+        assertTrue(state.beginPlan(request.copy(id = "another-plan")))
+    }
+
+    @Test
+    fun `timed out plan ignores late success and leaves room to retry`() {
+        assertTrue(state.beginPlan(request))
+        assertTrue(state.planFailed("p1"))
+        assertFalse(state.routes("p1", listOf(option)))
+        assertNull(state.snapshot.plan)
+        assertTrue(state.beginPlan(request.copy(id = "retry")))
+    }
+
+    @Test
+    fun `invalid provider measurements are exposed as unknown`() {
+        state.beginPlan(request)
+        state.routes("p1", listOf(MapRoute("42", -1, -1, Double.NaN)))
+        assertEquals(MapRoute("42", null, null, null), state.snapshot.plan?.routes?.single())
+        val selection = state.reserveStart("trip", "p1", "42")!!
+        state.started(selection)
+        val identity = state.snapshot.active!!.identity
+        assertTrue(state.progress(MapProgress(identity, now, -1, -1)))
+        assertNull(state.freshProgress()?.meters)
+        assertNull(state.freshProgress()?.seconds)
+    }
+
+    @Test
+    fun `read-only estimates cannot be started even with matching route ID`() {
+        assertTrue(state.beginPlan(request, selectable = false))
+        assertTrue(state.routes("p1", listOf(option)))
+        assertNull(state.reserveStart("trip", "p1", "42"))
+    }
+
+    @Test
+    fun `explicit layer commands keep the requested state when repeated`() {
+        assertTrue(MapViewAction.TRAFFIC_ON.targetLayer(MapViewAction.TRAFFIC_ON.targetLayer(false)))
+        assertFalse(MapViewAction.TRAFFIC_OFF.targetLayer(MapViewAction.TRAFFIC_OFF.targetLayer(true)))
+        assertTrue(MapViewAction.SATELLITE_ON.targetLayer(MapViewAction.SATELLITE_ON.targetLayer(false)))
+        assertFalse(MapViewAction.SATELLITE_OFF.targetLayer(MapViewAction.SATELLITE_OFF.targetLayer(true)))
+        assertFalse(MapViewAction.SATELLITE.targetLayer(MapViewAction.SATELLITE.targetLayer(false)))
+    }
+
+    private fun start() {
+        assertTrue(state.beginPlan(request))
+        assertTrue(state.routes("p1", listOf(option)))
+        val selection = state.reserveStart("trip", "p1", "42")!!
+        assertTrue(state.started(selection))
+    }
+}

@@ -3,6 +3,8 @@ package com.autovoice.server.gateway;
 import com.autovoice.server.arbitration.DecisionSink;
 import com.autovoice.server.arbitration.RaceArbiter;
 import com.autovoice.server.contracts.NavigationRoutePreview;
+import com.autovoice.server.contracts.NavigationTurns;
+import com.autovoice.protocol.navigation.NavigationWire;
 import com.autovoice.server.contracts.CloudArbiterEvent;
 import com.autovoice.server.contracts.DecisionEntry;
 import com.autovoice.server.contracts.Intent;
@@ -80,10 +82,8 @@ import org.slf4j.LoggerFactory;
 public final class VoiceGatewayHandler implements WebSocketHandler, AutoCloseable {
 
     public static final String PROTOCOL_VERSION = "1.1";
-    private static final String TRIP_DRAFT_PROTOCOL_VERSION = "1.2";
-    private static final String BUSINESS_OPERATION = "business_operation_v1";
+    private static final String PROTOCOL_VERSION_1_2 = "1.2";
     private static final String CONVERSATION_SCOPE = "conversation_scope_v1";
-    private static final String TRIP_DRAFT_CAPABILITY = "navigationTripDraft";
     public static final String DEFAULT_LANGUAGE = "zh-CN";
     static final long DEFAULT_SAFETY_TIMEOUT_MS = 4000;
     static final long DEFAULT_ASR_FAIL_WAIT_MS = 2000;
@@ -112,7 +112,7 @@ public final class VoiceGatewayHandler implements WebSocketHandler, AutoCloseabl
     private final NluService nlu;
     private final SessionRegistry registry;
     /** D05a:输出准入后的导航候选提交点(默认 NONE,测试与旧装配不感知)。 */
-    private final com.autovoice.server.contracts.NavigationDialog navigationDialog;
+    private NavigationTurns navigationTurns;
     private final long safetyTimeoutMs;
     private final long nluGraceMs;
     private final GatewayDownlink downlink;
@@ -141,6 +141,11 @@ public final class VoiceGatewayHandler implements WebSocketHandler, AutoCloseabl
     private final AtomicInteger activeConnections = new AtomicInteger();
 
     /** 各连接共用的仲裁计时线程池（daemon，demo 规模足够）。 */
+    private boolean allowNews;
+    private static final String NEWS = com.autovoice.server.contracts.NewsSlot.KEY;
+    private final ExecutorService newsWorkers = new java.util.concurrent.ThreadPoolExecutor(
+            0, 8, 30, TimeUnit.SECONDS, new java.util.concurrent.SynchronousQueue<>());
+
     private final ScheduledExecutorService scheduler = Executors.newScheduledThreadPool(2, r -> {
         Thread t = new Thread(r, "gateway-arbiter");
         t.setDaemon(true);
@@ -168,9 +173,11 @@ public final class VoiceGatewayHandler implements WebSocketHandler, AutoCloseabl
         this(online, tts, nlu, registry,
                 options.safetyTimeoutMs(), options.asrFailWaitMs(), options.nluGraceMs(),
                 options.authEnabled(), options.authDevices(), options.maxConnections(),
-                options.maxAudioBytes(), options.recorder(), options.navigationDialog(),
+                options.maxAudioBytes(), options.recorder(),
                 options.connectionQuota(), options.helloDeadlineMs(), options.drainTimeoutMs(),
                 options.downlinkBudgetBytes(), options.routePreview(), options.businessDialogue());
+        this.allowNews = options.newsEnabled();
+        this.navigationTurns = options.navigationTurns();
     }
 
     /** demo 默认仲裁参数（安全兜底 4s，NLU 宽限期 450ms）；鉴权关、连接上限 32。 */
@@ -214,18 +221,6 @@ public final class VoiceGatewayHandler implements WebSocketHandler, AutoCloseabl
                                int maxAudioBytes, TelemetryRecorder recorder) {
         this(online, tts, nlu, registry, safetyTimeoutMs, asrFailWaitMs, nluGraceMs,
                 authEnabled, authDevices, maxConnections, maxAudioBytes, recorder,
-                com.autovoice.server.contracts.NavigationDialog.NONE);
-    }
-
-    public VoiceGatewayHandler(OnlineSpeechProvider online, TtsProvider tts,
-                               NluService nlu, SessionRegistry registry,
-                               long safetyTimeoutMs, long asrFailWaitMs, long nluGraceMs,
-                               boolean authEnabled, Map<String, String> authDevices, int maxConnections,
-                               int maxAudioBytes, TelemetryRecorder recorder,
-                               com.autovoice.server.contracts.NavigationDialog navigationDialog) {
-        this(online, tts, nlu, registry, safetyTimeoutMs, asrFailWaitMs, nluGraceMs,
-                authEnabled, authDevices, maxConnections, maxAudioBytes, recorder,
-                navigationDialog,
                 new com.autovoice.server.contracts.ConnectionQuota(DEFAULT_PER_DEVICE_CONNECTIONS),
                 DEFAULT_HELLO_DEADLINE_MS, DEFAULT_DRAIN_TIMEOUT_MS);
     }
@@ -235,12 +230,11 @@ public final class VoiceGatewayHandler implements WebSocketHandler, AutoCloseabl
                                long safetyTimeoutMs, long asrFailWaitMs, long nluGraceMs,
                                boolean authEnabled, Map<String, String> authDevices, int maxConnections,
                                int maxAudioBytes, TelemetryRecorder recorder,
-                               com.autovoice.server.contracts.NavigationDialog navigationDialog,
                                com.autovoice.server.contracts.ConnectionQuota connectionQuota,
                                long helloDeadlineMs, long drainTimeoutMs) {
         this(online, tts, nlu, registry, safetyTimeoutMs, asrFailWaitMs, nluGraceMs,
                 authEnabled, authDevices, maxConnections, maxAudioBytes, recorder,
-                navigationDialog, connectionQuota, helloDeadlineMs, drainTimeoutMs,
+                connectionQuota, helloDeadlineMs, drainTimeoutMs,
                 DEFAULT_DOWNLINK_BUDGET_BYTES);
     }
 
@@ -249,13 +243,12 @@ public final class VoiceGatewayHandler implements WebSocketHandler, AutoCloseabl
                                long safetyTimeoutMs, long asrFailWaitMs, long nluGraceMs,
                                boolean authEnabled, Map<String, String> authDevices, int maxConnections,
                                int maxAudioBytes, TelemetryRecorder recorder,
-                               com.autovoice.server.contracts.NavigationDialog navigationDialog,
                                com.autovoice.server.contracts.ConnectionQuota connectionQuota,
                                long helloDeadlineMs, long drainTimeoutMs,
                                long downlinkBudgetBytes) {
         this(online, tts, nlu, registry, safetyTimeoutMs, asrFailWaitMs, nluGraceMs,
                 authEnabled, authDevices, maxConnections, maxAudioBytes, recorder,
-                navigationDialog, connectionQuota, helloDeadlineMs, drainTimeoutMs,
+                connectionQuota, helloDeadlineMs, drainTimeoutMs,
                 downlinkBudgetBytes, NavigationRoutePreview.NONE);
     }
 
@@ -264,13 +257,12 @@ public final class VoiceGatewayHandler implements WebSocketHandler, AutoCloseabl
                                long safetyTimeoutMs, long asrFailWaitMs, long nluGraceMs,
                                boolean authEnabled, Map<String, String> authDevices, int maxConnections,
                                int maxAudioBytes, TelemetryRecorder recorder,
-                               com.autovoice.server.contracts.NavigationDialog navigationDialog,
                                com.autovoice.server.contracts.ConnectionQuota connectionQuota,
                                long helloDeadlineMs, long drainTimeoutMs,
                                NavigationRoutePreview routePreview) {
         this(online, tts, nlu, registry, safetyTimeoutMs, asrFailWaitMs, nluGraceMs,
                 authEnabled, authDevices, maxConnections, maxAudioBytes, recorder,
-                navigationDialog, connectionQuota, helloDeadlineMs, drainTimeoutMs,
+                connectionQuota, helloDeadlineMs, drainTimeoutMs,
                 DEFAULT_DOWNLINK_BUDGET_BYTES, routePreview);
     }
 
@@ -279,13 +271,11 @@ public final class VoiceGatewayHandler implements WebSocketHandler, AutoCloseabl
                                long safetyTimeoutMs, long asrFailWaitMs, long nluGraceMs,
                                boolean authEnabled, Map<String, String> authDevices, int maxConnections,
                                int maxAudioBytes, TelemetryRecorder recorder,
-                               com.autovoice.server.contracts.NavigationDialog navigationDialog,
                                com.autovoice.server.contracts.ConnectionQuota connectionQuota,
                                long helloDeadlineMs, long drainTimeoutMs,
                                long downlinkBudgetBytes, NavigationRoutePreview routePreview) {
         this(online, tts, nlu, registry, safetyTimeoutMs, asrFailWaitMs, nluGraceMs,
-                authEnabled, authDevices, maxConnections, maxAudioBytes, recorder, navigationDialog,
-                connectionQuota, helloDeadlineMs, drainTimeoutMs, downlinkBudgetBytes, routePreview,
+                authEnabled, authDevices, maxConnections, maxAudioBytes, recorder, connectionQuota, helloDeadlineMs, drainTimeoutMs, downlinkBudgetBytes, routePreview,
                 com.autovoice.server.contracts.BusinessDialogue.NONE);
     }
 
@@ -294,13 +284,11 @@ public final class VoiceGatewayHandler implements WebSocketHandler, AutoCloseabl
                                long safetyTimeoutMs, long asrFailWaitMs, long nluGraceMs,
                                boolean authEnabled, Map<String, String> authDevices, int maxConnections,
                                int maxAudioBytes, TelemetryRecorder recorder,
-                               com.autovoice.server.contracts.NavigationDialog navigationDialog,
                                com.autovoice.server.contracts.ConnectionQuota connectionQuota,
                                long helloDeadlineMs, long drainTimeoutMs, NavigationRoutePreview routePreview,
                                com.autovoice.server.contracts.BusinessDialogue businessDialogue) {
         this(online, tts, nlu, registry, safetyTimeoutMs, asrFailWaitMs, nluGraceMs,
-                authEnabled, authDevices, maxConnections, maxAudioBytes, recorder, navigationDialog,
-                connectionQuota, helloDeadlineMs, drainTimeoutMs, DEFAULT_DOWNLINK_BUDGET_BYTES,
+                authEnabled, authDevices, maxConnections, maxAudioBytes, recorder, connectionQuota, helloDeadlineMs, drainTimeoutMs, DEFAULT_DOWNLINK_BUDGET_BYTES,
                 routePreview, businessDialogue);
     }
 
@@ -309,7 +297,6 @@ public final class VoiceGatewayHandler implements WebSocketHandler, AutoCloseabl
                                long safetyTimeoutMs, long asrFailWaitMs, long nluGraceMs,
                                boolean authEnabled, Map<String, String> authDevices, int maxConnections,
                                int maxAudioBytes, TelemetryRecorder recorder,
-                               com.autovoice.server.contracts.NavigationDialog navigationDialog,
                                com.autovoice.server.contracts.ConnectionQuota connectionQuota,
                                long helloDeadlineMs, long drainTimeoutMs, long downlinkBudgetBytes,
                                NavigationRoutePreview routePreview,
@@ -321,9 +308,6 @@ public final class VoiceGatewayHandler implements WebSocketHandler, AutoCloseabl
                 this.downlinkBudgetBytes), session -> {
                     ConnectionState state = connections.get(session);
                     return state != null && !state.closed && state.dialogueNegotiated;
-                }, session -> {
-                    ConnectionState state = connections.get(session);
-                    return state != null && state.operationCommands;
                 });
         this.dialogueEndpoint = new GatewayDialogueEndpoint(this.businessDialogue, downlink, scheduler);
         this.drainTimeoutMs = drainTimeoutMs < 1 ? DEFAULT_DRAIN_TIMEOUT_MS : drainTimeoutMs;
@@ -344,25 +328,6 @@ public final class VoiceGatewayHandler implements WebSocketHandler, AutoCloseabl
         this.maxConnections = maxConnections;
         this.maxAudioBytes = maxAudioBytes < 1 ? DEFAULT_MAX_AUDIO_BYTES : maxAudioBytes;
         this.recorder = recorder;
-        this.navigationDialog = navigationDialog == null
-                ? com.autovoice.server.contracts.NavigationDialog.NONE : navigationDialog;
-    }
-
-    /** D05a:获准输出的候选回复在准入后提交(晚到/落败回复到不了这里)。 */
-    private static boolean requiresTripDraft(Intent intent) {
-        return GatewayNavigationGuards.requiresTripDraft(intent);
-    }
-
-    private static boolean requiresRoutePreview(Intent intent) {
-        return GatewayNavigationGuards.requiresRoutePreview(intent);
-    }
-
-    private static boolean supportsRoutePreview(SessionContext context) {
-        return GatewayNavigationGuards.supportsRoutePreview(context);
-    }
-
-    private boolean commitNavigationOnAdmit(SessionContext ctx, SegmentPipeline.SegmentResult result) {
-        return GatewayNavigationGuards.commitOnAdmit(ctx, result, businessDialogue, navigationDialog);
     }
 
     @Override
@@ -473,18 +438,37 @@ public final class VoiceGatewayHandler implements WebSocketHandler, AutoCloseabl
                     "invalid message: " + e.getMessage(), st.segmentId);
             return;
         }
-        switch ((String) msg.get("type")) {
+        String type = (String)msg.get("type");
+        var bodyFields = castPayload(msg);
+        String rejected = GatewayNavigationGuards.reject(st.navigation,type,bodyFields);
+        if (rejected != null) {
+            String segment = stringValue(bodyFields.get("segmentId"));
+            if ("text_request".equals(type))
+                downlink.sendTextError(session,st.ctx,rejected,"input context rejected",segment,stringValue(bodyFields.get("requestId")));
+            else downlink.sendError(session,st.ctx,rejected,"input context rejected",segment);
+            return;
+        }
+        switch (type) {
+            case "navigation_query" -> onNavigationQuery(st, bodyFields);
             case "hello" -> onHello(session, st, castPayload(msg));
             case "dialogue_event" -> onDialogueEvent(st, castPayload(msg));
             case "audio_start" -> onAudioStart(st, castPayload(msg));
             case "audio_end" -> onAudioEnd(session, st);
             case "text_request" -> onTextRequest(session, st, castPayload(msg));
             case "turn_commit" -> onTurnCommit(st, castPayload(msg));
+            case "news_start" -> {
+                var body = castPayload(msg);
+                String id = stringValue(body.get("utteranceId"));
+                if (id != null) {
+                    var news = st.news.get(id);
+                    if (news != null && news.start(id, stringValue(body.get("segmentId")), newsWorkers))
+                        st.news.remove(id, news);
+                }
+            }
             case "travel_start" -> onTravelStart(st, castPayload(msg));
             case "tts_request" -> ttsEndpoint.request(session, st.ctx, st.downlinkBudget, castPayload(msg));
             case "navigation_route_preview" -> routePreviewEndpoint.request(
                     session, st.ctx, st.routePreviewPending, castPayload(msg));
-            case "navigation_selection_start" -> onNavigationSelectionStart(st, castPayload(msg));
             case "cancel_turn" -> onCancelTurn(st, castPayload(msg));
             case "chat_start" -> st.realtimeChat.start(stringValue(castPayload(msg).get("chatId")));
             case "chat_finish" -> st.realtimeChat.finish(stringValue(castPayload(msg).get("chatId")));
@@ -537,6 +521,8 @@ public final class VoiceGatewayHandler implements WebSocketHandler, AutoCloseabl
                     permit.revoke(TurnOutputPermit.RevocationReason.CONNECTION_CLOSED);
                     online.cancel(st.ctx, permit.utteranceId());
                 });
+        st.news.values().forEach(NewsStreamEndpoint::stop);
+        st.news.clear();
         st.travelReady.clear();
         OnlineSpeechStream stream = st.onlineStream;
         st.onlineStream = null;
@@ -646,52 +632,84 @@ public final class VoiceGatewayHandler implements WebSocketHandler, AutoCloseabl
                 st.ctx = ctx;
             }
         }
-        boolean tripDraftSupported = TRIP_DRAFT_PROTOCOL_VERSION.equals(payload.get("protocolVersion"));
+        if (st.navigation == null) {
+            st.navigation = GatewayNavigationGuards.negotiate(st.ctx,payload,navigationTurns,
+                    online.defersBusinessSpeech(),textEndpoint.supported(),routePreviewEndpoint);
+            st.ctx = st.ctx.withAttr(NavigationTurns.CONNECTION,st.navigation.connection())
+                    .withAttr(NavigationTurns.READ_ONLY,st.navigation.proposals() ? null : navigationTurns);
+            // One anonymous observation per connection. A repeated hello cannot alter the decision.
+            if (navigationTurns != null) {
+                String protocol = st.navigation.proposals() ? NavigationWire.CAPABILITY
+                        : st.navigation.requested() ? "declined" : "legacy";
+                try {
+                    recorder.record(UUID.randomUUID().toString(), "navigation_handshake", "info",
+                            Map.of("protocol",protocol));
+                } catch (RuntimeException ignored) {
+                    LOG.warn("Navigation handshake telemetry unavailable");
+                }
+            }
+        }
+        boolean useVersion12 = PROTOCOL_VERSION_1_2.equals(payload.get("protocolVersion"));
         if (!st.dialogueHandshakeDone) {
             st.dialogueHandshakeDone = true;
             st.conversationScoped = payload.get("capabilities") instanceof List<?> requestedScopes
                     && requestedScopes.contains(CONVERSATION_SCOPE);
-            st.dialogueNegotiated = businessDialogue.available()
+            st.dialogueNegotiated = !st.navigation.proposals() && businessDialogue.available()
                     && payload.get("capabilities") instanceof List<?> requested
                     && requested.contains(com.autovoice.server.contracts.BusinessDialogue.CAPABILITY);
             st.requestMemory = st.conversationScoped && payload.get("capabilities") instanceof List<?> memoryCaps
                     && memoryCaps.contains(com.autovoice.server.contracts.RequestMemory.CAPABILITY);
-            st.operationCommands = st.dialogueNegotiated && payload.get("capabilities") instanceof List<?> operations
-                    && operations.contains(BUSINESS_OPERATION);
-            st.orderedTripNegotiated = st.dialogueNegotiated && payload.get("capabilities") instanceof List<?> ordered
-                    && ordered.contains(com.autovoice.server.contracts.BusinessDialogue.ORDERED_TRIP_CAPABILITY);
             if (st.dialogueNegotiated && !st.conversationScoped) {
                 st.ctx = businessDialogue.connect(st.ctx, UUID.randomUUID().toString());
             }
         }
-        boolean routePreviewSupported = payload.get("capabilities") instanceof List<?> requested
-                && requested.contains(GatewayRoutePreviewEndpoint.CAPABILITY);
-        st.ctx = st.ctx.withAttr(TRIP_DRAFT_CAPABILITY, tripDraftSupported)
-                .withAttr(com.autovoice.server.contracts.BusinessDialogue.ORDERED_TRIP_CAPABILITY,st.orderedTripNegotiated)
+        boolean routePreviewSupported = st.navigation.preview();
+        boolean markdown = payload.get("capabilities") instanceof List<?> replyFormats
+                && replyFormats.contains(com.autovoice.server.contracts.Reply.MARKDOWN);
+        st.ctx = st.ctx.withAttr(com.autovoice.server.contracts.Reply.MARKDOWN, markdown)
                 .withAttr(GatewayRoutePreviewEndpoint.CAPABILITY, routePreviewSupported);
         Map<String, Object> ready = new LinkedHashMap<>();
         ready.put("sessionId", st.ctx.sessionId());
         ready.put("language", st.ctx.language());
         ready.put("resumeToken", st.ctx.resumeToken());
-        // D15a:明确恢复结果(new/resumed/reset)与候选列表有效性——客户端据此决定
-        // 是否清理待选列表;正常恢复且候选有效时应保留列表
         ready.put("sessionState", sessionState);
-        ready.put("navigationCandidatesValid", navigationDialog.hasPending(st.ctx));
-        ready.put("protocolVersion", tripDraftSupported ? TRIP_DRAFT_PROTOCOL_VERSION : PROTOCOL_VERSION);
+        ready.put("protocolVersion", useVersion12 ? PROTOCOL_VERSION_1_2 : PROTOCOL_VERSION);
         var capabilities = new java.util.ArrayList<String>();
+        st.newsEnabled = markdown && allowNews
+                && payload.get("capabilities") instanceof List<?> offered && offered.contains(NEWS);
+        if (st.newsEnabled) capabilities.add(NEWS);
+        if (markdown) capabilities.add(com.autovoice.server.contracts.Reply.MARKDOWN);
+        if (ttsEndpoint.supportsStreaming() && payload.get("capabilities") instanceof List<?> ttsFormats
+                && ttsFormats.contains(TtsProvider.Streaming.CAPABILITY)) {
+            capabilities.add(TtsProvider.Streaming.CAPABILITY);
+        }
         if (st.dialogueNegotiated) capabilities.add(com.autovoice.server.contracts.BusinessDialogue.CAPABILITY);
         if (st.requestMemory) capabilities.add(com.autovoice.server.contracts.RequestMemory.CAPABILITY);
-        if (st.operationCommands) capabilities.add(BUSINESS_OPERATION);
         if (st.conversationScoped) capabilities.add(CONVERSATION_SCOPE);
-        if (st.orderedTripNegotiated) capabilities.add(com.autovoice.server.contracts.BusinessDialogue.ORDERED_TRIP_CAPABILITY);
-        if (textEndpoint.supported()) capabilities.add(GatewayTextEndpoint.CAPABILITY);
-        if (routePreviewSupported && routePreviewEndpoint.supported()) {
+        if (st.navigation.proposals()) capabilities.add(NavigationWire.CAPABILITY);
+        if (st.navigation.text()) capabilities.add(GatewayTextEndpoint.CAPABILITY);
+        if (routePreviewSupported) {
             capabilities.add(GatewayRoutePreviewEndpoint.CAPABILITY);
         }
         if (!capabilities.isEmpty()) ready.put("capabilities", capabilities);
         // 时钟同步：携带服务器墙钟毫秒，客户端据此估算时钟偏移（设备端 telemetry 统一换算服务器时钟）
         ready.put("serverTime", System.currentTimeMillis());
         downlink.send(session, "ready", ready);
+    }
+
+    private void onNavigationQuery(ConnectionState st, Map<String,Object> request) {
+        var connection = st.navigation.connection();
+        connection.service().query(connection, request).orTimeout(7,TimeUnit.SECONDS).whenComplete((reply,error) -> {
+            if (st.closed || !st.session.isOpen() || connections.get(st.session) != st) return;
+            if (error == null) downlink.send(st.session,"navigation_query_result",reply);
+            else {
+                var failure = new LinkedHashMap<String,Object>();
+                for (String key : List.of("sessionId","operationId","navigationContext","action","queryRef"))
+                    failure.put(key,request.get(key));
+                failure.put("status","UNAVAILABLE");
+                downlink.send(st.session,"navigation_query_result",failure);
+            }
+        });
     }
 
     private SessionContext requestContext(ConnectionState st, Map<String,Object> payload, boolean text) {
@@ -748,7 +766,6 @@ public final class VoiceGatewayHandler implements WebSocketHandler, AutoCloseabl
         }
         if (st.dialogueNegotiated) {
             if (!st.ctx.sessionId().equals(payload.get("sessionId"))) error = "BAD_SESSION";
-            if (input != null && List.of("navigationTaskId","navigationTaskRevision","navigationInteractionId","navigationSelectionId","taskDialogVersion").stream().anyMatch(payload::containsKey)) error = "INVALID_REQUEST";
             if (error == null) {
                 var status = businessDialogue.validateInput(context, input);
                 if (status != com.autovoice.server.contracts.BusinessDialogue.InputStatus.ACCEPTED) error = status.name();
@@ -765,7 +782,8 @@ public final class VoiceGatewayHandler implements WebSocketHandler, AutoCloseabl
             return null;
         }
         context=context.withAttr(com.autovoice.server.contracts.BusinessDialogue.ATTR_CONTEXT,input);
-        if(input!=null) for(String key:List.of("navigationTaskId","navigationTaskRevision","navigationInteractionId","navigationSelectionId","taskDialogVersion"))context=context.withAttr(key,null);
+        if (st.navigation.proposals()) context = context.withAttr(NavigationTurns.INPUT,
+                GatewayCodec.navigationInput(text ? "text_request" : "audio_start",payload));
         return context;
     }
 
@@ -809,6 +827,17 @@ public final class VoiceGatewayHandler implements WebSocketHandler, AutoCloseabl
     }
 
     /** audio_start：未握手不处理；开始累积，记录 utteranceId（优先采纳端侧值，缺失回退自增）与可选 segmentId（reply/error 原样回显）。 */
+    private SessionContext attachNews(ConnectionState st, SessionContext ctx, TurnOutputPermit permit) {
+        if (!st.newsEnabled) return ctx;
+        var endpoint = new NewsStreamEndpoint(permit, frame -> {
+            if (st.closed) return;
+            if (ctx.attrs().get("newsRequestId") instanceof String requestId) frame.put("requestId", requestId);
+            GatewayDownlink.putConversation(frame, ctx);
+            downlink.send(st.session, "news_stream", frame);
+        });
+        return ctx.withAttr(NEWS, endpoint);
+    }
+
     private void onAudioStart(ConnectionState st, Map<String, Object> payload) {
         if (st.ctx == null) {
             return; // 未收到合法 hello 前不处理后续音频
@@ -826,46 +855,10 @@ public final class VoiceGatewayHandler implements WebSocketHandler, AutoCloseabl
         st.activePermit = new TurnOutputPermit(st.utteranceId, st.segmentId);
         st.outputPermits.putIfAbsent(st.utteranceId, st.activePermit);
         st.turnOrder.putIfAbsent(st.utteranceId, st.nextTurnOrder.incrementAndGet());
-        st.activeAsrTrace = new AsrTurnTrace(recorder, st.utteranceId, online.id());
-        // Snapshot before opening ASR: a modern client must prove that the displayed selection
-        // belongs to the exact active task. This prevents reconnect from reviving an old server
-        // list. Legacy clients keep the old selectionId-only behaviour until they migrate.
-        int taskDialogVersion = payload.get("taskDialogVersion") instanceof Number value
-                ? value.intValue() : 0;
-        if (taskDialogVersion >= 1) {
-            String selectionId = stringValue(payload.get("navigationSelectionId"));
-            String taskId = stringValue(payload.get("navigationTaskId"));
-            String interactionId = stringValue(payload.get("navigationInteractionId"));
-            long revision = longValue(payload.get("navigationTaskRevision"));
-            boolean exactActiveTask = selectionId != null && !selectionId.isBlank()
-                    && selectionId.equals(st.navigationSelectionId)
-                    && taskId != null && taskId.equals(st.navigationTaskId)
-                    && interactionId != null && interactionId.equals(st.navigationInteractionId)
-                    && revision > 0 && revision == st.navigationTaskRevision
-                    && navigationDialog.hasAdopted(context, selectionId);
-            if (taskId != null && !taskId.isBlank() && !exactActiveTask) {
-                sendNavigationContext(st, taskId, revision, interactionId, selectionId, "CONTEXT_MISSING");
-                downlink.sendError(st.session, context, "CONTEXT_MISSING",
-                        "地点选择已失效，请重新搜索", st.segmentId);
-                st.audioActive = false;
-                st.activePermit.revoke(TurnOutputPermit.RevocationReason.CANCELLED);
-                schedulePermitCleanup(st, st.activePermit);
-                if (st.onlineStream != null) st.onlineStream.cancel();
-                st.onlineStream = null;
-                return;
-            }
-            context = context
-                    .withAttr("taskDialogVersion", 1)
-                    .withAttr("navigationTaskId", exactActiveTask ? taskId : "")
-                    .withAttr("navigationTaskRevision", exactActiveTask ? revision : 0L)
-                    .withAttr("navigationInteractionId", exactActiveTask ? interactionId : "")
-                    .withAttr("navigationSelectionId", exactActiveTask ? selectionId : "");
-        } else {
-            context = context.withAttr("navigationSelectionId",
-                    payload.get("navigationSelectionId") instanceof String id ? id : null);
-        }
+        st.activeAsrTrace = new AsrTurnTrace(recorder, st.utteranceId, online.id(), NavigationTurns.protects(context));
         context = com.autovoice.server.contracts.RequestLocation.replace(context, payload, System.currentTimeMillis());
-        if (!st.conversationScoped) st.ctx = context;
+        if (!st.conversationScoped && !st.navigation.proposals()) st.ctx = context;
+        context = attachNews(st, context, st.activePermit);
         st.audioContext = context;
         LOG.info("audio_start_received recordId={} hasLocationContext={} hasCoordinates={} usableFix={}",
                 st.utteranceId, payload.containsKey("locationContext"),
@@ -960,7 +953,8 @@ public final class VoiceGatewayHandler implements WebSocketHandler, AutoCloseabl
         }
         st.turnOrder.putIfAbsent(request.utteranceId(), st.nextTurnOrder.incrementAndGet());
         context = com.autovoice.server.contracts.RequestLocation.replace(context, payload, now);
-        if (!st.conversationScoped) st.ctx = context;
+        if (!st.conversationScoped && !st.navigation.proposals()) st.ctx = context;
+        if (st.newsEnabled) context = attachNews(st, context.withAttr("newsRequestId", request.requestId()), permit);
         SegmentWork work = new SegmentWork(new byte[0], context, request.utteranceId(),
                 request.segmentId(), null, permit, null, request);
         ConnectionTurnCoordinator.Offer offer = st.turns.offer(work);
@@ -978,62 +972,10 @@ public final class VoiceGatewayHandler implements WebSocketHandler, AutoCloseabl
         if (offer == ConnectionTurnCoordinator.Offer.START_NOW) submitSegment(session, st, work);
     }
 
-    /** Exact task-context adoption. A late close from a replaced task cannot clear the new task. */
-    private void onNavigationSelectionStart(ConnectionState st, Map<String, Object> payload) {
-        if (st.ctx == null) return; // 未握手不处理
-        String selectionId = payload.get("selectionId") instanceof String id ? id : null;
-        String taskId = stringValue(payload.get("taskId"));
-        if (taskId == null) {
-            // Legacy selectionId-only protocol.
-            navigationDialog.adopt(st.ctx, selectionId == null ? "" : selectionId);
-            return;
-        }
-        String interactionId = stringValue(payload.get("interactionId"));
-        long revision = longValue(payload.get("taskRevision"));
-        boolean active = !(payload.get("active") instanceof Boolean value) || value;
-        if (taskId.isBlank() || interactionId == null || interactionId.isBlank() || revision <= 0) return;
-        if (active) {
-            if (selectionId == null || selectionId.isBlank()) return;
-            if (!navigationDialog.adoptExact(st.ctx, selectionId)) {
-                sendNavigationContext(st, taskId, revision, interactionId, selectionId, "CONTEXT_MISSING");
-                return;
-            }
-            st.navigationTaskId = taskId;
-            st.navigationTaskRevision = revision;
-            st.navigationInteractionId = interactionId;
-            st.navigationSelectionId = selectionId;
-            sendNavigationContext(st, taskId, revision, interactionId, selectionId, "ACCEPTED");
-            return;
-        }
-        if (taskId.equals(st.navigationTaskId) && revision == st.navigationTaskRevision
-                && interactionId.equals(st.navigationInteractionId)) {
-            navigationDialog.closeExact(st.ctx, st.navigationSelectionId);
-            sendNavigationContext(st, taskId, revision, interactionId, st.navigationSelectionId, "CLOSED");
-            st.navigationTaskId = null;
-            st.navigationTaskRevision = 0;
-            st.navigationInteractionId = null;
-            st.navigationSelectionId = null;
-        }
-    }
-
-    private void sendNavigationContext(ConnectionState st, String taskId, long revision,
-                                       String interactionId, String selectionId, String status) {
-        Map<String, Object> reply = new LinkedHashMap<>();
-        reply.put("taskId", taskId);
-        reply.put("taskRevision", revision);
-        reply.put("interactionId", interactionId);
-        reply.put("selectionId", selectionId);
-        reply.put("status", status);
-        downlink.send(st.session, "navigation_context_result", reply);
-    }
-
     private static String stringValue(Object value) {
         return value instanceof String text ? text : null;
     }
 
-    private static long longValue(Object value) {
-        return value instanceof Number number ? number.longValue() : 0L;
-    }
 
     /** Client-side ASR/NLU admission for providers whose evidence is established on the device. */
     private void onTurnCommit(ConnectionState st, Map<String, Object> payload) {
@@ -1207,13 +1149,10 @@ public final class VoiceGatewayHandler implements WebSocketHandler, AutoCloseabl
                 drainDecisions(session, st, utteranceId, false);
                 return;
             }
-            if (!supportsRoutePreview(ctx) && requiresRoutePreview(result.intent())) {
-                String message = "请更新应用后查看路线预览。";
-                result = new SegmentPipeline.SegmentResult(message, message, null, result.asrText());
-            }
-            if (!Boolean.TRUE.equals(ctx.attrs().get(TRIP_DRAFT_CAPABILITY)) && requiresTripDraft(result.intent())) {
-                String message = "请更新应用后再确认多地点行程。";
-                result = new SegmentPipeline.SegmentResult(message, message, null, result.asrText());
+            if (GatewayNavigationGuards.navigation(result.intent())
+                    || GatewayNavigationGuards.retired(result.dialogue())
+                    || st.navigation.proposals() && result.dialogue() != null) {
+                result = GatewayNavigationGuards.readOnly(result);
             }
             if (result.intent() != null && result.actionId() == null) {
                 // Compatibility-only correlation ID for older clients. Current clients authorize
@@ -1225,6 +1164,19 @@ public final class VoiceGatewayHandler implements WebSocketHandler, AutoCloseabl
             scheduler.schedule(() -> completedTurns.remove(turnKey, completedUntilMs),
                     TURN_CACHE_TTL_MS, TimeUnit.MILLISECONDS);
             drainDecisions(session, st, utteranceId, true);
+            if (result.navigation() != null) {
+                var proposal = result.navigation();
+                ownedWork.outputPermit().admit(() -> {
+                    if (connections.get(session) != st || st.closed) return;
+                    if (!st.navigation.proposals()) {
+                        downlink.sendError(session,ctx,"UNSUPPORTED_CAPABILITY","proposal not negotiated",segmentId);
+                        return;
+                    }
+                    downlink.sendNavigation(session,ctx,proposal,segmentId,
+                            ownedWork.textRequest() == null ? null : ownedWork.textRequest().requestId(),inputStream != null);
+                });
+                return;
+            }
             if (!result.streamed() && ownedWork.outputPermit().allowsOutput()) {
                 if (result.dialogue() != null) {
                     var admittedResult = result;
@@ -1232,10 +1184,6 @@ public final class VoiceGatewayHandler implements WebSocketHandler, AutoCloseabl
                         ownedWork.outputPermit().admit(() -> {
                             if (connections.get(session) == st && !st.closed && st.dialogueNegotiated
                                     && businessDialogue.stage(ctx, admittedResult.dialogue())) {
-                                if(st.navigationSelectionId!=null && !st.navigationSelectionId.isBlank()) {
-                                    navigationDialog.closeExact(ctx,st.navigationSelectionId);
-                                    st.navigationSelectionId=null;st.navigationTaskId=null;st.navigationInteractionId=null;st.navigationTaskRevision=0;
-                                }
                                 downlink.sendReply(session, admittedResult, segmentId,
                                         ownedWork.textRequest() == null ? null : ownedWork.textRequest().requestId(), ctx);
                             }
@@ -1243,8 +1191,23 @@ public final class VoiceGatewayHandler implements WebSocketHandler, AutoCloseabl
                     }
                     return;
                 }
-                if(!commitNavigationOnAdmit(ctx, result) || !ownedWork.outputPermit().allowsOutput()
+                if(!ownedWork.outputPermit().allowsOutput()
                         || connections.get(session)!=st || st.closed)return;
+                if (result.intent() != null && "news".equals(result.intent().domain())
+                        && "read_briefing".equals(result.intent().intent())) {
+                    if (!(ctx.attrs().get(NEWS) instanceof NewsStreamEndpoint news) || !news.arm()) {
+                        result = new SegmentPipeline.SegmentResult("新闻暂不可用","新闻暂不可用",null,result.asrText());
+                    } else {
+                        st.news.put(utteranceId,news);
+                        ownedWork.outputPermit().revoked().thenRun(() -> {
+                            st.news.remove(utteranceId, news);
+                            news.stop();
+                        });
+                        scheduler.schedule(() -> {
+                            if (st.news.remove(utteranceId, news)) news.stop();
+                        }, 5, TimeUnit.SECONDS);
+                    }
+                }
                 if (result.intent() != null && "travel".equals(result.intent().domain())
                         && "plan_guide".equals(result.intent().intent())) {
                     st.travelReady.put(utteranceId, segmentId);
@@ -1316,9 +1279,13 @@ public final class VoiceGatewayHandler implements WebSocketHandler, AutoCloseabl
                 return outputPermit.allowsOutput();
             }
 
+            private boolean modelSpeechAllowed() {
+                return allowed() && !st.navigation.proposals();
+            }
+
             @Override
             public void onStart(int sampleRate, int channels, String encoding) {
-                if (!allowed()) return;
+                if (!modelSpeechAllowed()) return;
                 Map<String, Object> payload = new LinkedHashMap<>();
                 payload.put("segmentId", segmentId);
                 payload.put("mime", "audio/pcm");
@@ -1331,12 +1298,12 @@ public final class VoiceGatewayHandler implements WebSocketHandler, AutoCloseabl
 
             @Override
             public void onChunk(byte[] pcm) {
-                if (allowed() && pcm.length > 0) downlink.sendBinary(session, pcm);
+                if (modelSpeechAllowed() && pcm.length > 0) downlink.sendBinary(session, pcm);
             }
 
             @Override
             public void onReplyText(String text, boolean isFinal) {
-                if (!allowed() || segmentId == null || text == null || text.isBlank()) return;
+                if (!modelSpeechAllowed() || segmentId == null || text == null || text.isBlank()) return;
                 Map<String, Object> payload = new LinkedHashMap<>();
                 payload.put("segmentId", segmentId);
                 payload.put("text", text);
@@ -1356,11 +1323,15 @@ public final class VoiceGatewayHandler implements WebSocketHandler, AutoCloseabl
 
             @Override
             public void onComplete(String speakText, Intent intent, String asrText) {
-                if (!allowed()) return;
+                if (!modelSpeechAllowed()) return;
+                if (GatewayNavigationGuards.navigation(intent)) {
+                    intent = null;
+                    speakText = "当前连接不支持在线导航。";
+                }
                 Map<String, Object> payload = new LinkedHashMap<>();
                 payload.put("segmentId", segmentId);
                 if (speakText != null && !speakText.isBlank()) payload.put("speakText", speakText);
-                if (intent != null && (!requiresRoutePreview(intent) || supportsRoutePreview(context))) {
+                if (intent != null) {
                     payload.put("intent", intent);
                 }
                 if (asrText != null && !asrText.isBlank()) payload.put("asrText", asrText);
@@ -1459,13 +1430,12 @@ public final class VoiceGatewayHandler implements WebSocketHandler, AutoCloseabl
         final Object dialogueGate = new Object();
         volatile boolean closed;
         volatile boolean dialogueNegotiated;
+        GatewayNavigationGuards.Negotiated navigation;
         boolean dialogueHandshakeDone;
         boolean conversationScoped;
         final Object scopeLock = new Object();
         volatile SessionContext activeConversation;
         boolean requestMemory;
-        volatile boolean operationCommands;
-        boolean orderedTripNegotiated;
         final AtomicInteger dialoguePending = new AtomicInteger();
 
         /** D10a:当前占用配额的主体(未握手为空串,握手认证后迁移到设备标识)。 */
@@ -1506,6 +1476,8 @@ public final class VoiceGatewayHandler implements WebSocketHandler, AutoCloseabl
         final ConcurrentMap<String, TurnOutputPermit> outputPermits = new ConcurrentHashMap<>();
         final java.util.concurrent.atomic.AtomicLong nextTurnOrder = new java.util.concurrent.atomic.AtomicLong();
         final ConcurrentMap<String, Long> turnOrder = new ConcurrentHashMap<>();
+        boolean newsEnabled;
+        final ConcurrentMap<String, NewsStreamEndpoint> news = new ConcurrentHashMap<>();
         final ConcurrentMap<String, String> travelReady = new ConcurrentHashMap<>();
         final DecisionSink sink = entry -> {
             TurnOutputPermit permit = outputPermits.get(entry.utteranceId());
@@ -1519,10 +1491,6 @@ public final class VoiceGatewayHandler implements WebSocketHandler, AutoCloseabl
         String deviceId; // 鉴权通过后记录（日志/审计用；authEnabled=false 时恒 null）
         String utteranceId; // 端侧 utteranceId 或自增回退（u-N），决策事件/链路插桩复用
         String segmentId; // 当前话语的客户端生成 ID（audio_start 可选字段，reply/error 回显）
-        String navigationTaskId;
-        long navigationTaskRevision;
-        String navigationInteractionId;
-        String navigationSelectionId;
         volatile TurnOutputPermit activePermit;
         volatile AsrTurnTrace activeAsrTrace;
         final ConnectionTurnCoordinator<SegmentWork> turns = new ConnectionTurnCoordinator<>();
@@ -1535,6 +1503,7 @@ public final class VoiceGatewayHandler implements WebSocketHandler, AutoCloseabl
     /** Spring 销毁 bean 时停止共享线程池；连接级 executor 逐一关闭。 */
     @Override
     public void close() {
+        newsWorkers.shutdownNow();
         draining = true;
         connections.keySet().forEach(this::removeConnection);
         completedTurns.clear();

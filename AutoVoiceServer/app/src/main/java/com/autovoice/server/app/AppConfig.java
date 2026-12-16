@@ -1,6 +1,5 @@
 package com.autovoice.server.app;
 
-import com.autovoice.server.contracts.NavigationDialog;
 import com.autovoice.server.contracts.OnlineSpeechProvider;
 import com.autovoice.server.contracts.TtsProvider;
 import com.autovoice.server.contracts.telemetry.TelemetryRecorder;
@@ -8,13 +7,14 @@ import com.autovoice.server.gateway.VoiceGatewayHandler;
 import com.autovoice.server.nlu.NluService;
 import com.autovoice.server.session.SessionRegistry;
 import com.autovoice.server.skillmcp.McpSkillRegistry;
-import com.autovoice.server.skillmcp.DeepSeekPlaceSearch;
+import com.autovoice.server.navigationcap.DeepSeekPlaceSearch;
+import com.autovoice.server.navigationcap.NavigationCapability;
+import com.autovoice.server.navigationcap.NavigationSearchPolicy;
 import com.autovoice.server.skillmcp.ChatSystemPromptStore;
 import com.autovoice.server.skillmcp.McpToolSession;
 import com.autovoice.server.skillmcp.SkillPlatformClient;
 import com.autovoice.server.skillmcp.SystemPromptStore;
 import com.autovoice.server.skillmcp.ToolInjector;
-import com.autovoice.server.skillmcp.ToolInjectors;
 import com.autovoice.server.ttsgateway.RemoteTtsProvider;
 import com.fasterxml.jackson.core.type.TypeReference;
 import com.fasterxml.jackson.databind.ObjectMapper;
@@ -43,6 +43,23 @@ import org.springframework.web.socket.server.standard.ServletServerContainerFact
 @Configuration
 @EnableConfigurationProperties(AppConfig.AutovoiceProperties.class)
 public class AppConfig {
+    private final NavigationSearchPolicy navigationPolicy;
+
+    AppConfig() { this.navigationPolicy = NavigationSearchPolicy.DEFAULT; }
+
+    @org.springframework.beans.factory.annotation.Autowired
+    public AppConfig(org.springframework.core.env.Environment env) {
+        var defaults = NavigationSearchPolicy.DEFAULT;
+        String prefix = "autovoice.navigation.policy.";
+        navigationPolicy = new NavigationSearchPolicy(
+                env.getProperty(prefix + "recall-limit", Integer.class, defaults.recallLimit()),
+                env.getProperty(prefix + "detail-limit", Integer.class, defaults.detailLimit()),
+                env.getProperty(prefix + "rail-limit", Integer.class, defaults.railLimit()),
+                env.getProperty(prefix + "reference-radius-meters", Integer.class, defaults.referenceRadiusMeters()),
+                env.getProperty(prefix + "vehicle-radius-meters", Integer.class, defaults.vehicleRadiusMeters()),
+                env.getProperty(prefix + "minimum-interval-ms", Integer.class, defaults.minimumIntervalMs()),
+                env.getProperty(prefix + "backoff-ms", Integer.class, defaults.backoffMs()));
+    }
 
     /** {@code autovoice.*} 配置（constructor binding）。 */
     @ConfigurationProperties(prefix = "autovoice")
@@ -196,7 +213,7 @@ public class AppConfig {
                                              ChatSystemPromptStore chatPromptStore,
                                              AutovoiceProperties props, OkHttpClient client,
                                              @org.springframework.beans.factory.annotation.Value("${autovoice.navigation.search-provider:${AUTOVOICE_NAVIGATION_SEARCH_PROVIDER:amap}}") String searchProvider) {
-        McpSkillRegistry.PlaceSearch placeSearch = switch (searchProvider) {
+        NavigationCapability.PlaceSearch placeSearch = switch (searchProvider) {
             case "amap" -> null;
             case "deepseek" -> {
                 if (props.secrets() == null || props.secrets().deepseekApiKey() == null
@@ -207,8 +224,7 @@ public class AppConfig {
             }
             default -> throw new IllegalStateException("autovoice.navigation.search-provider must be amap or deepseek");
         };
-        // 注入策略按"当前启用工具总数"动态选择（≤8 direct / >8 direct+warn，selector 预留）
-        ToolInjector dynamic = all -> ToolInjectors.forCount(all.size()).inject(all);
+        ToolInjector dynamic = BusinessToolAssembly.dynamicInjector();
         McpSkillRegistry registry = new McpSkillRegistry(platformClient, dynamic, promptStore, chatPromptStore,
                 props.skillManager().pollMs(), 5_000,
                 (cfg, timeout) -> {
@@ -217,7 +233,7 @@ public class AppConfig {
                     } catch (java.io.IOException e) {
                         throw new RuntimeException(e);
                     }
-                }, placeSearch);
+                }, BusinessToolAssembly.capabilities(placeSearch, navigationPolicy));
         registry.start();
         return registry;
     }
@@ -236,6 +252,14 @@ public class AppConfig {
                     "autovoice.skill-manager.service-token 不能为空（SKILL_SERVICE_TOKEN）：已配置 skill-manager.url");
         }
         return new SkillRefreshController(registry, sm.serviceToken());
+    }
+
+    @Bean
+    public SkillRuntimeController skillRuntimeController(McpSkillRegistry registry, AutovoiceProperties props,
+            @org.springframework.beans.factory.annotation.Value("${AUTOVOICE_INSTANCE_ID:default}") String instanceId,
+            @org.springframework.beans.factory.annotation.Value("${autovoice.navigation.search-provider:${AUTOVOICE_NAVIGATION_SEARCH_PROVIDER:amap}}") String provider) {
+        return new SkillRuntimeController(registry,props.skillManager().serviceToken(),instanceId,
+                SkillRuntimeController.installedBuild(),provider,navigationPolicy);
     }
 
     /** TTS 转发（M4 独立服务）：网关不本地合成，HTTP 转发 tts-server /tts（RemoteTtsProvider）。 */
@@ -306,18 +330,25 @@ public class AppConfig {
                                                    SessionRegistry registry,
                                                    AutovoiceProperties props,
                                                    TelemetryRecorder recorder,
-                                                   NavigationDialog navigationDialog,
                                                    com.autovoice.server.contracts.NavigationRoutePreview routePreview) {
-        return voiceGatewayHandler(online,tts,nlu,registry,props,recorder,navigationDialog,routePreview,
+        return voiceGatewayHandler(online,tts,nlu,registry,props,recorder,routePreview,
                 com.autovoice.server.contracts.BusinessDialogue.NONE);
+    }
+
+    public VoiceGatewayHandler voiceGatewayHandler(OnlineSpeechProvider online,
+            TtsProvider tts, NluService nlu, SessionRegistry registry,
+            AutovoiceProperties props, TelemetryRecorder recorder,
+            com.autovoice.server.contracts.NavigationRoutePreview routePreview,
+            com.autovoice.server.contracts.BusinessDialogue businessDialogue) {
+        return voiceGatewayHandler(online,tts,nlu,registry,props,recorder,routePreview,businessDialogue,null);
     }
 
     @Bean
     public VoiceGatewayHandler voiceGatewayHandler(OnlineSpeechProvider online,
             TtsProvider tts, NluService nlu, SessionRegistry registry,
-            AutovoiceProperties props, TelemetryRecorder recorder, NavigationDialog navigationDialog,
+            AutovoiceProperties props, TelemetryRecorder recorder,
             com.autovoice.server.contracts.NavigationRoutePreview routePreview,
-            com.autovoice.server.contracts.BusinessDialogue businessDialogue) {
+            com.autovoice.server.contracts.BusinessDialogue businessDialogue, NavigationTurnService turns) {
         AutovoiceProperties.Gateway g = props.gateway();
         long safetyTimeoutMs = Math.max(
                 props.arbitration().safetyTimeoutMs(), online.minimumTurnTimeoutMs());
@@ -329,7 +360,8 @@ public class AppConfig {
                 .maxConnections(g.maxConnections())
                 .maxAudioBytes(g.maxAudioBytes())
                 .recorder(recorder)
-                .navigationDialog(navigationDialog)
+
+                .navigationTurns(turns)
                 .connectionQuota(new com.autovoice.server.contracts.ConnectionQuota(g.maxConnectionsPerDevice()))
                 .helloDeadlineMs(g.helloDeadlineMs())
                 .drainTimeoutMs(g.drainTimeoutMs())

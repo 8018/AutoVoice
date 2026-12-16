@@ -1,6 +1,7 @@
 package com.autovoice.tts
 
 import com.autovoice.voicecore.AudioReply
+import com.autovoice.voicecore.StreamingAudioReply
 import java.io.File
 import java.security.MessageDigest
 import java.util.concurrent.ConcurrentHashMap
@@ -8,11 +9,15 @@ import java.util.concurrent.ConcurrentHashMap
 /** Remote or on-device synthesis adapter. It is an implementation detail of [TtsService]. */
 fun interface TtsSynthesizer {
     suspend fun synthesize(text: String, turnId: String): AudioReply?
+    suspend fun synthesizeForPlayback(text: String, turnId: String, play: suspend (StreamingAudioReply) -> Unit) =
+        synthesize(text, turnId)
 }
 
 /** The only TTS API exposed to consumers. Cache lookup and generation stay behind this boundary. */
 fun interface TtsService {
     suspend fun audioFor(text: String, turnId: String): AudioReply?
+    suspend fun forPlayback(text: String, turnId: String, play: suspend (StreamingAudioReply) -> Unit) =
+        audioFor(text, turnId)
 }
 
 fun interface TtsEventSink {
@@ -31,7 +36,12 @@ private class CachingTtsService(
     private val cache: AudioCache,
     private val events: TtsEventSink,
 ) : TtsService {
-    override suspend fun audioFor(text: String, turnId: String): AudioReply? {
+    override suspend fun audioFor(text: String, turnId: String) = resolve(text, turnId, null)
+
+    override suspend fun forPlayback(text: String, turnId: String, play: suspend (StreamingAudioReply) -> Unit) =
+        resolve(text, turnId, play)
+
+    private suspend fun resolve(text: String, turnId: String, play: (suspend (StreamingAudioReply) -> Unit)?): AudioReply? {
         if (text.isBlank()) return null
         val context = mapOf("text" to text, "turnId" to turnId)
         events.emit("tts_cache_check", "info", context)
@@ -40,7 +50,9 @@ private class CachingTtsService(
             return it
         }
         events.emit("tts_cache_miss", "info", context)
-        return synthesizer.synthesize(text, turnId)?.also { cache.put(text, it) }
+        val audio = if (play == null) synthesizer.synthesize(text, turnId)
+            else synthesizer.synthesizeForPlayback(text, turnId, play)
+        return audio?.also { cache.put(text, it) }
     }
 }
 

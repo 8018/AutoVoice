@@ -5,7 +5,6 @@ import com.autovoice.server.contracts.AsrProvider;
 import com.autovoice.server.contracts.BusinessDialogue;
 import com.autovoice.server.contracts.LlmProvider;
 import com.autovoice.server.contracts.LocationContextEnricher;
-import com.autovoice.server.contracts.NavigationDialog;
 import com.autovoice.server.contracts.OnlineSpeechProvider;
 import com.autovoice.server.contracts.Reply;
 import com.autovoice.server.contracts.TravelGuideProvider;
@@ -36,7 +35,6 @@ class SpeechBackendSelectionTest {
             .withBean(OkHttpClient.class, OkHttpClient::new)
             .withBean(AsrProvider.class, () -> (pcm, ctx) -> "测试")
             .withBean(LlmProvider.class, () -> (text, ctx) -> CompletableFuture.completedFuture(Reply.ofText("ok")))
-            .withBean(NavigationDialog.class, () -> NavigationDialog.NONE)
             .withBean(TravelGuideProvider.class, () -> TravelGuideProvider.NONE)
             .withBean(LocationContextEnricher.class, () -> LocationContextEnricher.NONE)
             .withBean(BusinessDialogue.class, () -> BusinessDialogue.NONE)

@@ -7,6 +7,16 @@ import org.junit.jupiter.api.Assertions.assertTrue
 import org.junit.jupiter.api.Test
 
 class TaskDialogueCoordinatorTest {
+    @Test fun `advance preserves the same task and rejects a stale revision`() {
+        val coordinator = TaskDialogueCoordinator<String>()
+        val first = coordinator.offer("interaction", "navigation", "turn", expectation, "first")
+        val next = coordinator.advance(first.identity) { "next" }!!
+        assertEquals(first.identity.taskId, next.identity.taskId)
+        assertEquals(first.identity.revision + 1, next.identity.revision)
+        assertNull(coordinator.advance(first.identity) { error("stale turn was evaluated") })
+        assertEquals("next", coordinator.active!!.context)
+    }
+
     @Test fun `expired effect cannot overtake replacement projection`() {
         val entered = java.util.concurrent.CountDownLatch(1)
         val release = java.util.concurrent.CountDownLatch(1)
@@ -61,6 +71,8 @@ class TaskDialogueCoordinatorTest {
         val second = coordinator.offer("i", "navigation", "turn-2", expectation, "new")
 
         assertEquals(TaskEndReason.REPLACED, ended.single().reason)
+        assertEquals(1L, second.identity.revision)
+        assertFalse(first.identity.taskId == second.identity.taskId)
         assertNull(coordinator.claim(first.identity))
         assertFalse(coordinator.finishWaiting(first.identity, TaskEndReason.EXPIRED))
         assertEquals(second.identity, coordinator.active!!.identity)

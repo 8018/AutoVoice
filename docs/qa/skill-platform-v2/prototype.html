@@ -1,0 +1,83 @@
+<!doctype html>
+<html lang="zh-CN"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
+<title>AutoVoice · 技能管理平台 V2 评审</title>
+<style>
+*{box-sizing:border-box}body{margin:0;background:#f4f6fa;color:#1d2a42;font:14px/1.6 "Microsoft YaHei",system-ui,sans-serif}header,nav,article,.rail{background:white}
+header,.bar,.flex{display:flex;align-items:center;flex-wrap:wrap;gap:12px}header{padding:16px 26px;border-bottom:1px solid #dee5ef}header b{font-size:20px;letter-spacing:-.6px;color:#1954cc}header strong{border-left:1px solid #dce1e9;padding-left:16px;font-size:16px}.bar{justify-content:space-between}
+header small{margin-left:auto}.wrap{display:grid;grid-template-columns:192px minmax(0,1fr);min-height:calc(100vh - 66px)}.rail{border-right:1px solid #e0e6ee;padding:26px 14px}.rail small{padding:10px}nav{display:grid;gap:7px;margin-top:12px}button,input,textarea,select{font:inherit;color:inherit;background:white;border:1px solid #d5deeb;border-radius:7px;padding:8px 14px}button{cursor:pointer}button:hover{border-color:#346eec;color:#1954cc}button:focus-visible{outline:3px solid #a8c6ff}button:disabled{cursor:default;background:#e9edf4;color:#748197;border-color:#e9edf4}
+nav button{display:flex;align-items:center;text-align:left;gap:15px;border:none;padding:12px 16px}nav i{font-style:normal;font-size:18px;line-height:1}button.active,.tag{background:#eaf1ff;color:#164eb7;border-color:#c6dbff}.primary{background:#225dd7;color:white;border-color:#225dd7}.primary:hover{color:white;background:#184dbd}
+main{width:100%;max-width:1400px;margin:0 auto;padding:30px;display:grid;gap:18px;align-content:start}main>*{min-width:0}h1,h2,p{margin:0}h1{font-size:24px}h2{font-size:16px}small,.muted{font-size:13px;color:#63718a}article{border:1px solid #dfe6ef;border-radius:12px;padding:20px;display:grid;align-content:start;gap:16px;min-width:0}
+.tag{display:inline-block;border-radius:5px;padding:3px 9px;font-size:12px}.ok{background:#e2f6ef;color:#096849}.warn{background:#fff1d8;color:#8e5106}.link{padding:0;border:0;color:#1756c9;text-align:left;font-weight:600;background:transparent}.scroll{overflow:auto}table{width:100%;border-collapse:collapse;text-align:left;font-variant-numeric:tabular-nums;white-space:nowrap}th,td{padding:15px 12px;border-bottom:1px solid #e6ebf2}th{font-size:13px;background:#f6f8fc;color:#536581;font-weight:500}tr:last-child td{border:0}tr:hover td{background:#f8faff}td small{display:block}.grid{display:grid;grid-template-columns:minmax(0,1.5fr) minmax(280px,1fr);gap:16px}.stats{display:grid;grid-template-columns:repeat(4,1fr);gap:14px}.stats b{display:block;font:600 24px/1.5 system-ui;font-variant-numeric:tabular-nums}.note{background:#eaf1ff;color:#254e9d;padding:12px 16px;border-radius:8px}textarea{width:100%;resize:vertical}label{display:grid;gap:6px}hr{width:100%;border:0;border-top:1px solid #e2e9f2;margin:0}code{overflow-wrap:anywhere}details{border-top:1px solid #e1e7ef;padding-top:12px}summary{cursor:pointer}meter{width:100%;height:18px}#notice:empty{display:none}
+@media(max-width:900px){.wrap,.grid{grid-template-columns:1fr}.rail{padding:8px}.rail small{display:none}nav{display:flex;flex-wrap:wrap;margin:0;gap:2px}nav button{padding:7px}nav i{display:none}main{padding:16px}.stats{grid-template-columns:1fr 1fr}header small{margin:0}}
+</style></head>
+<body><header><b>AutoVoice</b><strong>技能管理平台</strong><span class="tag">DEV</span><small>V2 交互评审 · 本页操作不会更改服务器</small></header>
+<div class="wrap"><div class="rail"><small>业务与配置</small><nav aria-label="主导航"></nav></div><main></main></div>
+<script>
+const nav=document.querySelector('nav'),main=document.querySelector('main')
+const menu=['技能','MCP 工具','测试','报告','发布','设置']
+const paths=['skills','tools','tests','reports','releases','settings']
+const skills=[
+  ['新闻播报 · 业务回归','web_search','按城市、国际、综合新闻选择搜索模式，未知城市时追问。只播报有来源的内容。'],
+  ['天气出行 · 业务回归','maps_weather','仅查询真实预报需求。指定城市优先，比较两地时分别查询。地点名包含天气或翻译请求不触发。'],
+  ['日期时区 · 边界回归','get_current_datetime','按本轮时区与日期偏移取数。日期词的翻译无需查询。'],
+  ['日期查询 · dev 验证','get_current_datetime','日期查询使用 IANA 时区和整数偏移；按工具返回的日期与星期回答。翻译请求不查时间。']
+]
+const cases=[[["N01","本地有什么新闻？","我还不知道你在哪个城市，请直接说城市加新闻，比如杭州新闻。","—","web_search"],["N05","今天有什么国际新闻？","按业务用例核实回复事实","web_search","—"],["N06","给我播报一下最近的新闻。","按业务用例核实回复事实","web_search","—"],["N07","杭州新闻","按业务用例核实回复事实","web_search","—"],["N08","播一下国际新闻。","按业务用例核实回复事实","web_search","car_control"],["N09","我住在杭州示例路88号，帮我听听杭州新闻。","按业务用例核实回复事实","web_search","—"],["X04","把‘今天有什么新闻’翻译成英文。","按业务用例核实回复事实","—","web_search"]],[["W01","我明天去杭州，出门得带伞吗？","按业务用例核实回复事实","maps_weather","web_search"],["W03","这儿明天下雨吗？","按业务用例核实回复事实","—","maps_weather"],["W04","明天苏州和杭州哪儿暖和？按最高温比。","杭州","maps_weather","web_search"]],[["D01","明天是几月几日，星期几？","2027-01-01","get_current_datetime","—"],["D02","昨天几号？","2028-02-29","get_current_datetime","—"],["D03","现在纽约是几号？","12","get_current_datetime","—"],["D04","把“后天”翻译成英文，只输出小写英文。","the day after tomorrow","—","get_current_datetime"]],[["D-1","上海明天是几月几号，星期几？","核对日期与星期","get_current_datetime","—"],["D-2","北京后天是几号，星期几？","核对日期与星期","get_current_datetime","—"],["D-3","把“明天”翻译成英文，只输出小写单词。","tomorrow","—","get_current_datetime"]]]
+const bench=[['导航到上海虹桥机场T2航站楼',383,972,'上海虹桥国际机场2号航站楼'],['导航到三亚凤凰国际机场',459,726,'三亚凤凰国际机场'],['找北京的星巴克',346,2302,'星巴克（北京太古里臻选旗舰店）等 3 项'],['找北京南站附近的充电站',321,2013,'北京南站附近 3 项，充电桩空闲状态未知']]
+const button=(t,a,c='')=>'<button class="'+c+'" data-action="'+a+'">'+t+'</button>'
+const tag=(t,c='')=>'<span class="tag '+c+'">'+t+'</span>'
+const bar=(l,r='')=>'<div class="bar"><div class="flex">'+l+'</div><div class="flex">'+r+'</div></div>'
+const heading=(title,sub,action='')=>bar('<div><h1>'+title+'</h1><small>'+sub+'</small></div>',action)
+const panel=(h,body)=>'<article><h2>'+h+'</h2>'+body+'</article>'
+const table=(headers,rows)=>'<div class="scroll"><table><thead><tr>'+headers.map(v=>'<th>'+v+'</th>').join('')+'</tr></thead><tbody>'+rows.map(row=>'<tr>'+row.map(v=>'<td>'+v+'</td>').join('')+'</tr>').join('')+'</tbody></table></div>'
+const pair=(a,b)=>'<div class="grid">'+a+b+'</div>'
+const esc=t=>String(t).replaceAll('&','&amp;').replaceAll('<','&lt;').replaceAll('>','&gt;').replaceAll('"','&quot;')
+let i=0,mode=0,slow=true,record=-1,toolView=0
+function home(){return heading('技能','4 份草稿 · 17 条用例 · 业务 LLM',button('＋ 新建技能','new','primary'))+
+panel('全部技能',table(['技能名称','引用工具','版本','用例','线上状态',''],skills.map((s,j)=>[button(esc(s[0]),'edit'+j,'link'),'<code>'+s[1]+'</code>',tag('草稿 v1'),cases[j].length+' 条','未发布',button('测试','test'+j)])))+
+bar('<small>连接在 MCP 工具中维护。内置导航等代码能力单独列入运行快照。</small>',button('查看导航基准 →','reports','link'))}
+function edit(tab){
+ const s=skills[i]
+ const head=bar(button('← 所有技能','skills','link')+tag('草稿 v1'),button('单技能测试','test'+i)+button('检查全量影响','compare','primary'))+
+ heading(esc(s[0]),'业务 LLM · 规则为设计示意')+'<div class="flex">'+['规则与工具','用例 '+cases[i].length,'版本'].map((t,j)=>button(t,'sub'+j,j===tab?'active':'')).join('')+'</div>'
+ if(tab===1)return head+panel('测试用例',table(['编号','指令','操作'],cases[i].map((x,j)=>[x[0],x[1],button('查看预期','case'+j,'link')])))+'<div id="preview" aria-live="polite"></div>'
+ if(tab===2)return head+panel('版本记录',bar(tag('v1')+'尚未发布',button('查看发布检查','releases')))
+ return head+pair(panel('技能指令','<label>触发、排除与结果处理<textarea id="rule" rows="9">'+esc(s[2])+'</textarea></label>'+bar('<small>编辑仅保留在原型当前会话中</small>',button('保存演示修改','save','primary'))),panel('已绑定工具','<code>'+s[1]+'</code>'+tag('只读 · 评测')+button('查看工具目录','tools')+'<hr><h2>单条调试</h2><p>'+cases[i][0][1]+'</p>'+button('预览测试配置','test'+i)))
+}
+function tools(){return heading('MCP 工具','服务只登记一次，按工具复用。')+bar(button('工具目录','catalog',!toolView?'active':'')+button('服务连接','services',toolView?'active':''))+
+(toolView?panel('现有连接',table(['连接标识','已启用工具','域'],[['amap-maps','9','业务 LLM'],['builtin-datetime','1','业务 LLM'],['builtin-web-search','1','业务 LLM']])):panel('草稿引用的工具',table(['工具','来源','引用技能'],['web_search','maps_weather','get_current_datetime'].map((n,j)=>[n,['builtin-web-search','amap-maps','builtin-datetime'][j],skills.map((s,k)=>s[1]===n?button(esc(s[0]),'edit'+k,'link'):'').filter(Boolean).join('<br>')]))))}
+function tests(){return heading('测试','选择执行范围和证据来源')+panel('测试范围',bar(['单技能','全量巡检','变更对照'].map((n,j)=>button(n,'mode'+j,mode===j?'active':'')).join(''))+
+(mode!==1?'<label>目标技能<select id="skill">'+skills.map((s,j)=>'<option value="'+j+'" '+(j===i?'selected':'')+'>'+esc(s[0])+' · v1</option>').join('')+'</select></label>':'')+
+(mode===0?'<div class="note">只加载当前技能与其依赖 · '+cases[i].length+' 条用例 · 固定回放</div>'+table(['编号','输入'],cases[i].map(x=>x.slice(0,2))):'<div class="note">'+(mode===1?'使用 dev 实际生效版本巡检。':'A 当前生效快照 → B 加入 '+esc(skills[i][0])+' v1。')+' 正在评审的功能，缺少生效快照时不能出具全量结论。</div>')+
+bar(button('返回技能','edit'+i),button('查看已有实测报告','reports','primary')))}
+function reports(){
+const head=heading('导航文本基准','DEV · 2026-12-13 实测 · 4 条指令 · 含网络和网关检索',button('测试配置','tests'))
+if(record>=0){const x=bench[record];return head+bar(button('← 全部指令','reports','link'),tag('候选已返回','ok'))+
+panel(x[0],bar('首个信号','<b>'+x[1]+' ms</b>')+'<meter aria-label="首个信号" max="'+x[2]+'" value="'+x[1]+'"></meter>'+bar('最终候选回复','<b>'+x[2]+' ms</b>')+'<meter aria-label="最终候选回复" max="'+x[2]+'" value="'+x[2]+'"></meter>'+bar('候选摘要',x[3])+bar('车机地图拉起',tag('未采集','warn'))+'<details><summary>证据范围</summary>首个信号可能是 pending。此基准只记录客户端收发，未采集模型逐轮报文、车机显示和地图启动。</details>')+bar(button('上一条','row'+((record+3)%4)),button('下一条','row'+((record+1)%4)))}
+const ids=slow?[2,3,0,1]:[0,1,2,3]
+return head+'<article class="stats">'+[['候选通过','4 / 4'],['平均耗时','1,503 ms'],['P95','2,302 ms'],['最慢','2,302 ms']].map(x=>'<div><small>'+x[0]+'</small><b>'+x[1]+'</b></div>').join('')+'</article><div class="note">样本少于 20 条，P95 等于最大值。计时从发送文本到收到候选，不含语音识别、播报与设备执行。</div>'+
+'<article>'+bar('<h2>指令明细</h2>',button(slow?'慢优先 ✓':'按原顺序','sort'))+table(['用户指令','首个信号','总耗时','判定','地图拉起'],ids.map(j=>[button(bench[j][0],'row'+j,'link'),bench[j][1]+' ms','<b>'+bench[j][2]+' ms</b>',tag('通过','ok'),'未采集']))+'</article>'+
+panel('另一条链路 · 工作台日期查询',bar('上海明天是几月几号，星期几？',tag('真实模型 · 固定回放'))+bar('服务端评测总耗时','1535 ms')+'<details><summary>查看分段</summary>'+table(['阶段','耗时'],[['模型排队','14 ms'],['第 1 轮模型','960 ms'],['工具回放','7 ms'],['第 2 轮模型','468 ms'],['其余处理与计时取整','86 ms']])+'</details>')}
+function draw(page,html){
+nav.innerHTML=menu.map((name,j)=>button('<i aria-hidden="true">'+['◇','⚙','▷','▥','↑','☷'][j]+'</i>'+name,paths[j],page===j?'active':'')).join('')
+main.innerHTML=html+'<div id="notice" role="status"></div>'
+}
+function act(a){
+if(paths.includes(a))record=-1
+if(a==='skills')draw(0,home())
+else if(a==='new')draw(0,heading('新建技能','业务 LLM')+panel('基本信息','<label>技能名称<input id="name" placeholder="例如 洗车建议"></label><label>业务规则<textarea rows="5" id="rule"></textarea></label>'+bar(button('取消','skills'),button('预览草稿','preview','primary'))))
+else if(a==='preview'){const name=document.querySelector('#name').value.trim();document.querySelector('#notice').textContent=name?'草稿预览 · '+name+' · '+document.querySelector('#rule').value:'请先填写技能名称'}
+else if(a.startsWith('edit')){i=+a.slice(4);draw(0,edit(0))}
+else if(a.startsWith('sub'))draw(0,edit(+a.slice(3)))
+else if(a.startsWith('case')){const x=cases[i][+a.slice(4)];document.querySelector('#preview').innerHTML=panel(x[0]+' · '+x[1],'<p>预期　'+x[2]+'</p><p>必调　'+x[3]+'　禁调　'+x[4]+'</p>')}
+else if(a==='save'){skills[i][2]=document.querySelector('#rule').value;document.querySelector('#notice').textContent='仅在本页保留，未提交服务器。'}
+else if(['tools','catalog','services'].includes(a)){toolView=a==='services';draw(1,tools())}
+else if(a==='tests'||a==='compare'||a.startsWith('test')||a.startsWith('mode')){if(a==='compare')mode=2;else if(a.startsWith('mode'))mode=+a.slice(4);else if(a!=='tests'){mode=0;i=+a.slice(4)}draw(2,tests())}
+else if(a==='reports'||a==='sort'||a.startsWith('row')){if(a==='sort')slow=!slow;if(a.startsWith('row'))record=+a.slice(3);draw(3,reports())}
+else if(a==='releases')draw(4,heading('发布','DEV · 评审示例')+panel(esc(skills[i][0])+' · 草稿 v1',bar('生效版本基线',tag('尚未接入','warn'))+bar('同版本全量对照',tag('缺少证据','warn'))+bar(button('查看对照条件','compare'),'<button disabled>提交审核</button>')))
+else if(a==='settings')draw(5,heading('平台设置','系统词按域管理，技能规则在各自详情维护。')+panel('共享配置',['业务 LLM 系统提示词','闲聊系统提示词','模型与预算','角色与审计'].map(n=>bar(n,tag('仅示意'))).join('<hr>')))
+}
+document.addEventListener('click',e=>{const b=e.target.closest('button[data-action]');if(b)act(b.dataset.action)})
+document.addEventListener('change',e=>{if(e.target.id==='skill'){i=+e.target.value;draw(2,tests())}})
+act('skills')
+</script></body></html>

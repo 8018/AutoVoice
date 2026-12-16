@@ -10,6 +10,37 @@ import org.junit.jupiter.api.Test
 class ClimateTest {
     private val car = MockVehicleState()
 
+    @Test fun legacyZonedTemperaturePreservesScopeAndRejectsLossyConversions() {
+        val vehicle = MockVehicleState(acTemperatureC = 21.0)
+        fun legacy(value: Double, unit: String, zone: String) = Intent("1.0", "climate", "set_temperature",
+            mapOf("temperature" to SlotValue.Number(value, unit), "zone" to SlotValue.EnumValue(zone)),
+            0.95, "nlu.iflytek.api")
+        val before = vehicle.climateState
+        assertNull(vehicle.apply(legacy(24.5, "celsius", "driver")))
+        assertNull(vehicle.apply(legacy(24.0, "fahrenheit", "driver")))
+        assertNull(vehicle.apply(legacy(24.0, "celsius", "rear")))
+        assertNull(vehicle.controlClimate("""[{"op":"temperature","zone":"driver","zone":"both","value":24}]"""))
+        assertEquals(before, vehicle.climateState)
+        assertNotNull(vehicle.apply(legacy(24.0, "celsius", "driver")))
+        assertEquals(24.0, vehicle.climateState.driver)
+        assertEquals(21.0, vehicle.climateState.passenger)
+        assertFalse(vehicle.climateState.sync)
+    }
+
+    @Test fun driverOnlyCandidatePreservesPassengerEvenWhenInitiallySynced() {
+        val vehicle = MockVehicleState(acTemperatureC = 21.0)
+        assertTrue(vehicle.climateState.sync)
+        val candidate = JsonParser.parseReader(javaClass.getResourceAsStream("/nlu-driver.json")!!.reader())
+        val intent = candidate.asJsonObject["result"].asJsonObject["intent"].asJsonObject
+        val actions = intent["slots"].asJsonObject["actions"].asJsonObject["value"].asString
+        assertNotNull(vehicle.apply(Intent(intent["schemaVersion"].asString, intent["domain"].asString,
+            intent["intent"].asString, mapOf("actions" to SlotValue.StringValue(actions)),
+            intent["confidence"].asDouble, intent["source"].asString)))
+        assertEquals(24.0, vehicle.climateState.driver)
+        assertEquals(21.0, vehicle.climateState.passenger)
+        assertFalse(vehicle.climateState.sync)
+    }
+
     @Test fun sharedWireAndAtomicUpdates() {
         val fixture = JsonParser.parseReader(javaClass.getResourceAsStream("/climate-apply.json")!!.reader()).asJsonObject
         val actions = fixture["slots"].asJsonObject["actions"].asJsonObject["value"].asString
