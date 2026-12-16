@@ -71,6 +71,22 @@ class TripEditor @JvmOverloads constructor(
     val stops: List<EditStop> get() = current.stops.toList()
     val focused: EditStop? get() = current.focus
     fun resolve(text: String): EditStop? = current.resolve(text)
+    fun ambiguous(text: String): Boolean =
+        NavigationReferenceResolver.matches(text, current.stops, current.focus, current.added).size > 1
+
+    data class MoveQuestion(val prompt: String, val answers: List<String>)
+
+    /** Resolve the source before the anchor. Both ordinals refer to the same pre-move order. */
+    fun moveQuestion(text: String): MoveQuestion? {
+        val (target, position, side) = move.matchEntire(command(text))?.destructured ?: return null
+        val source = ambiguous(target)
+        if (!source && (resolve(target) == null || side.isEmpty() || !ambiguous(position))) return null
+        val prompt = if (source) "要移动哪个途经点？" else "要移到哪个途经点$side？"
+        return MoveQuestion(prompt, current.stops.indices.map { index ->
+            val ordinal = "第${index + 1}个"
+            if (source) "${ordinal}移到$position$side" else "${target}移到$ordinal$side"
+        })
+    }
     var revision = 0L
         private set
     var lastAction: String? = null
@@ -145,9 +161,13 @@ class TripEditor @JvmOverloads constructor(
         }
     }
 
-    fun edit(text: String, onAmbiguousDelete: () -> Unit = {}): String? {
+    private fun command(text: String): String {
         val input = text.replace(Regex("""[，,。！？!?\s]"""), "").removePrefix("请").removePrefix("帮我")
-        val command = input.removePrefix("还是").removePrefix("再把").removePrefix("把").removeSuffix("吧")
+        return input.removePrefix("还是").removePrefix("再把").removePrefix("把").removeSuffix("吧")
+    }
+
+    fun edit(text: String, onAmbiguousDelete: () -> Unit = {}): String? {
+        val command = command(text)
         when (command) {
             "撤销", "撤销上一步", "撤回上一步", "撤销刚才的操作", "恢复上一步" -> {
                 val previous = history.removeLastOrNull() ?: return "没有可以撤销的操作"
@@ -200,7 +220,7 @@ class TripEditor @JvmOverloads constructor(
     private companion object {
         const val CLARIFY = "请说清楚是哪一个途经点，可以说第几个"
         const val DELETE = "(?:删除|删掉|删了|移除|去掉|删)"
-        val restorePrefix = Regex("(?:恢复|还原)(.+)")
+        val restorePrefix = Regex("(?:算了)?(?:恢复|还原)(.+)")
         val restoreSuffix = Regex("(.+?)(?:再)?加回来")
         val clear = Regex(
             "清空(?:全部|所有)?途经点|途经点清空|$DELETE(?:全部|所有)途经点|" +

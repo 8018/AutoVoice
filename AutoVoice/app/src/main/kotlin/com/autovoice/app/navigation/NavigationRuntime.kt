@@ -290,9 +290,11 @@ internal class NavigationRuntime(
     }
 
     private data class Preview(val edit: MapEdit, val done: (String?) -> Unit)
+    private data class ConfirmedPreview(val edit: MapEdit, val confirmedAtMs: Long)
     private var preview: Preview? = null
-    private var confirmedPreview: MapEdit? = null
-    @Volatile private var submitting: MapEdit? = null
+    private var confirmedPreview: ConfirmedPreview? = null
+    private class Submission(val edit: MapEdit, val onFailure: () -> Unit)
+    @Volatile private var submitting: Submission? = null
 
     fun editableTrip(): NavigationTrip? {
         val state = latest
@@ -328,16 +330,21 @@ internal class NavigationRuntime(
             ))
             val attempt = Preview(edit, done)
             preview = attempt
+            // Handler timers pause during deep sleep. Check elapsed time at both authorization points.
+            val requestedAtMs = main.elapsedMs()
             fun finish(route: MapRoute?) {
                 if (preview !== attempt) return
                 preview = null
-                if (route == null || route.id.isBlank() || !route.provenRequirements.containsAll(active.requirements) ||
+                val now = main.elapsedMs()
+                if (now - requestedAtMs !in 0L until PLAN_TIMEOUT_MS ||
+                    route == null || route.id.isBlank() || !route.provenRequirements.containsAll(active.requirements) ||
                     expected != activeTrip() || editableTrip() != remaining) {
                     done(null)
                     return
                 }
-                confirmedPreview = edit
-                main.postDelayed({ if (confirmedPreview === edit) confirmedPreview = null }, 60_000)
+                val confirmed = ConfirmedPreview(edit, now)
+                confirmedPreview = confirmed
+                main.postDelayed({ if (confirmedPreview === confirmed) confirmedPreview = null }, EDIT_CONFIRMATION_MS)
                 val time = route.seconds?.takeIf { it > 0 }?.let(::duration) ?: "时间未知"
                 val length = route.meters?.takeIf { it > 0 }?.let(::distance) ?: "距离未知"
                 done("$time · $length · ${active.preference.label}")
@@ -349,25 +356,29 @@ internal class NavigationRuntime(
         }
     }
 
-    fun commitEdit(expected: String, trip: NavigationTrip): String {
+    fun commitEdit(expected: String, trip: NavigationTrip, onFailure: () -> Unit = {}): String {
         val expired = "行程或预览已变更，请重新预览"
         if (!main.isMainThread()) return expired
         if (submitting != null) return "正在核对上次改线，请查看地图"
-        val edit = confirmedPreview ?: return expired
+        val confirmed = confirmedPreview ?: return expired
         confirmedPreview = null
+        if (main.elapsedMs() - confirmed.confirmedAtMs !in 0L until EDIT_CONFIRMATION_MS) return expired
+        val edit = confirmed.edit
         val adapter = sdk ?: return expired
         if (expected != activeTrip() || session.snapshot.active?.identity != edit.previous ||
             edit.request.trip != trip || editableTrip() != edit.remaining || !hasLocation()) return expired
-        submitting = edit
+        val attempt = Submission(edit, onFailure)
+        submitting = attempt
         val accepted = runCatching { adapter.commitEdit(edit) }.getOrNull()
         // The provider can deliver a terminal receipt before returning from commitEdit.
-        if (submitting !== edit) return latest.message ?: UNKNOWN_EDIT
+        if (submitting !== attempt) return latest.message ?: UNKNOWN_EDIT
         if (accepted == false) {
             submitting = null
+            onFailure()
             return "地图未受理改线，请重新预览"
         }
         main.postDelayed({
-            if (submitting === edit && session.snapshot.stopping == null) update(UNKNOWN_EDIT)
+            if (submitting === attempt && session.snapshot.stopping == null) update(UNKNOWN_EDIT)
         }, PLAN_TIMEOUT_MS)
         return if (accepted == true) "已提交改线，等待地图确认" else UNKNOWN_EDIT
     }
@@ -638,7 +649,7 @@ internal class NavigationRuntime(
             }
             is NavigationMapEvent.EditApplied -> {
                 val search = session.snapshot.search
-                if (submitting == event.edit && session.snapshot.stopping == null &&
+                if (submitting?.edit == event.edit && session.snapshot.stopping == null &&
                     session.changeRoute(event.edit.previous, event.pathId, event.edit.request.trip)) {
                     submitting = null
                     operations.finish(search?.operationId, CANCELLED)
@@ -646,10 +657,12 @@ internal class NavigationRuntime(
                 }
             }
             is NavigationMapEvent.EditFailed -> {
-                if (submitting == event.edit && session.snapshot.stopping == null &&
+                val attempt = submitting
+                if (attempt != null && attempt.edit == event.edit && session.snapshot.stopping == null &&
                     session.snapshot.active?.identity == event.edit.previous) {
                     submitting = null
                     update("地图改线失败，请重新预览")
+                    attempt.onFailure()
                 }
             }
             is NavigationMapEvent.RouteChanged -> {
@@ -723,6 +736,7 @@ internal class NavigationRuntime(
         private const val UNKNOWN_START = "导航状态未知，请到地图确认，暂不能再次启动"
         private const val UNKNOWN_EDIT = "改线结果未知，请在地图中确认"
         private const val PLAN_TIMEOUT_MS = 12_000L
+        private const val EDIT_CONFIRMATION_MS = 60_000L
         private val COMMANDS = setOf(
             "剩余里程", "还剩多少公里", "还要走多远", "导航还剩多远", "还剩多远",
             "剩余时间", "还要多久", "还有多久", "还要多久到", "导航还剩多久",

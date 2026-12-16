@@ -215,11 +215,17 @@ class MainViewModel internal constructor(
                     "candidateIds" to listOf(item.place.id), "evidenceRefs" to listOf(item.place.evidenceRef),
                 ))
                 if (response?.payload?.get("status")?.asString != "VALID") {
-                    if (valid()) showDraftFeedback("地点已失效，请重新查询。原路线未修改")
+                    if (valid()) {
+                        val message = "未能核实地点，已保留修改。请重新查询，原路线未修改"
+                        tripEditing.submissionFailed(identity, message)
+                        showDraftFeedback(message)
+                    }
                     return@launch
                 }
             }
-            if (valid()) showDraftFeedback(navigationRuntime.commitEdit(expected, route))
+            if (valid()) showDraftFeedback(navigationRuntime.commitEdit(expected, route) {
+                tripEditing.submissionFailed(identity)
+            })
         }
     }
 

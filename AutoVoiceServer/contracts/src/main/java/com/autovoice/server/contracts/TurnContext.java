@@ -9,7 +9,7 @@ import java.util.function.Predicate;
 import static com.autovoice.server.contracts.DialogueJson.*;
 
 /** Input-time evidence only. No client-controlled role, tool call, execution grant or session mutation. */
-public record TurnContext(String turnId, String focus, boolean navigationActive,
+public record TurnContext(String turnId, String focus, boolean navigationActive, Integer waypointCount,
                           Map<String, String> navigation, Climate climate, List<Exchange> history) {
     public static final String FIELD = "turnContext";
     public static final String CAPABILITY = "turn_context_v1";
@@ -29,6 +29,9 @@ public record TurnContext(String turnId, String focus, boolean navigationActive,
             return new Climate(power, degrees);
         }
     }
+
+    private static final java.util.regex.Pattern ROUTE_REFERENCE = java.util.regex.Pattern.compile(
+            "导航|途[经径]点|顺路去|沿途|行程|路线|第[一二三四1-4]站|还有哪几站|加一站|新增一站");
 
     private static final java.util.regex.Pattern CLIMATE_REFERENCE = java.util.regex.Pattern.compile(
             "空调|车内温度|主驾温度|暖风|制冷|制热|调温|风量|风速调"
@@ -68,7 +71,9 @@ public record TurnContext(String turnId, String focus, boolean navigationActive,
             history.add(new Exchange(item.get("user").textValue(), item.get("assistant").textValue()));
         }
         boolean active = "ACTIVE".equalsIgnoreCase(domains.path("navigation").path("status").asText());
-        return new TurnContext(turn, focus, active, nav, Climate.read(domains.path("climate")), history);
+        String count = domains.path("navigation").path("waypointCount").asText();
+        Integer remaining = active && count.matches("[0-4]") ? Integer.valueOf(count) : null;
+        return new TurnContext(turn, focus, active, remaining, nav, Climate.read(domains.path("climate")), history);
     }
 
     public TurnContext filtered(Predicate<String> allowed) {
@@ -76,7 +81,9 @@ public record TurnContext(String turnId, String focus, boolean navigationActive,
         var nav = navigation.values().stream().allMatch(allowed) ? navigation : Map.<String,String>of();
         var ac = climate != null && allowed.test(climate.power) && allowed.test(climate.driverCelsius)
                 ? climate : null;
-        return new TurnContext(turnId, focus, navigationActive, nav, ac, clean);
+        boolean active = navigationActive && allowed.test("ACTIVE");
+        var count = active && waypointCount != null && allowed.test(waypointCount.toString()) ? waypointCount : null;
+        return new TurnContext(turnId, focus, active, count, nav, ac, clean);
     }
 
     public static TurnContext from(SessionContext ctx) {
@@ -101,11 +108,19 @@ public record TurnContext(String turnId, String focus, boolean navigationActive,
             return;
         }
         var data = MAPPER.createObjectNode();
-        boolean climateTurn = "climate".equals(turn.focus)
+        boolean routeMentioned = currentText != null && ROUTE_REFERENCE.matcher(currentText).find();
+        boolean climateTurn = ("climate".equals(turn.focus) && !routeMentioned)
                 || currentText != null && CLIMATE_REFERENCE.matcher(currentText).find();
         if (climateTurn && turn.climate != null) data.set("climate", MAPPER.valueToTree(turn.climate));
         if (!climateTurn && !turn.navigation.isEmpty())
             data.set("navigation", MAPPER.valueToTree(new TreeMap<>(turn.navigation)));
+        // Before ASR, active guidance is useful even without an open navigation question.
+        // Never recover details suppressed by content filtering or infer an edit authorization.
+        if (turn.navigationActive && !"navigation".equals(turn.focus) &&
+                (currentText == null || (routeMentioned && !climateTurn))) {
+            var route = data.putObject("navigation").put("status", "ACTIVE");
+            if (turn.waypointCount != null) route.put("waypointCount", turn.waypointCount.toString());
+        }
         if (!turn.history.isEmpty()) data.set("history", MAPPER.valueToTree(turn.history));
         if (!data.isEmpty()) append.accept("user", "turnContext=" + data);
     }

@@ -50,7 +50,7 @@ internal fun NavigationQuestion(panel: NavigationPanel, model: MainViewModel, al
             panel.confirm?.let { label ->
                 Button(onClick = { model.navigationClick(panel, label) }) { Text(label) }
             }
-            TextButton(onClick = { model.navigationClick(panel, null) }) { Text("取消草稿") }
+            TextButton(onClick = { model.navigationClick(panel, null) }) { Text(panel.cancelLabel) }
         }
     }
 }
