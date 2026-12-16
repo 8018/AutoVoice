@@ -187,7 +187,13 @@ class MainViewModel internal constructor(
             com.autovoice.voicebusiness.navigation.NavigationTarget("当前位置", it.latitude, it.longitude)
         } },
         refreshPosition = { vehicleContext.refresh(forSavedAddress = true) },
-        publish = { state -> _uiState.update { it.copy(embedded = state) } },
+        publish = { state ->
+            val before = _uiState.value.embedded
+            _uiState.update { it.copy(embedded = state) }
+            if (before.snapshot.active != state.snapshot.active || before.snapshot.search != state.snapshot.search ||
+                before.freshProgress?.remainingVerified != state.freshProgress?.remainingVerified)
+                onRouteUpdated(state.snapshot)
+        },
         captureOperationRecorder = { session?.navigationRecorder() },
     )
     private val tripEditing = InTripEditing(
@@ -196,8 +202,21 @@ class MainViewModel internal constructor(
         publish = { panel -> _uiState.update { it.copy(navigationPanel = panel) } },
         preview = navigationRuntime::previewEdit,
         along = { uiState.value.embedded.snapshot.search },
+        searchAlong = { category, valid, complete ->
+            viewModelScope.launch(Dispatchers.Main) {
+                if (!valid()) return@launch
+                val previous = uiState.value.embedded.snapshot.search?.operationId
+                navigationRuntime.search(category)
+                complete(uiState.value.embedded.snapshot.search?.takeIf { it.operationId != previous })
+            }
+        },
+        activeRoute = { uiState.value.embedded.snapshot.active },
         commit = ::commitEdit,
     )
+
+    private fun onRouteUpdated(snapshot: NavigationRouteSnapshot) {
+        tripEditing.routeUpdated(snapshot)
+    }
 
     private fun commitEdit(
         expected: String, route: NavigationTrip, evidence: List<EditEvidence>,
@@ -241,6 +260,7 @@ class MainViewModel internal constructor(
         mapCommand = navigationRuntime::mapCommand,
         exitDialogue = {
             session?.exitCurrentDialogue()
+            _uiState.update { it.withoutDialogue() }
             exits.tryEmit(Unit)
         },
         editSaved = ::handleSavedNavigationCommand,
@@ -425,7 +445,8 @@ class MainViewModel internal constructor(
         if (chat.isChatMode) setChatMode(false)
         navigationInput.reset()
         session?.selectSimulatedDoa(doa)
-        _uiState.update { it.copy(simulatedDoa = doa, cloudPending = false) }
+        clearSavedPlaceRequest()
+        _uiState.update { it.withoutDialogue().copy(simulatedDoa = doa) }
     }
 
     /** The button opens or finalizes an input turn. The foreground lifecycle owns the physical microphone. */
@@ -449,9 +470,14 @@ class MainViewModel internal constructor(
         session?.cancelManualInput()
         if (chat.isChatMode) setChatMode(false)
         session?.exitCurrentDialogue()
-        _uiState.update { it.copy(lastRecognizedText = null, documentTurn = null, documentComplete = true, lastReplyText = null, cloudPending = false,
-            followUp = FollowUpPhase.NONE) }
+        _uiState.update { it.withoutDialogue() }
     }
+
+    private fun UiState.withoutDialogue() = copy(
+        admittedTurn = null, documentTurn = null, documentComplete = true, revealClaim = null,
+        lastRecognizedText = null, lastReplyText = null, lastWinner = null, cloudPending = false,
+        followUp = FollowUpPhase.NONE,
+    )
 
     internal fun dismissNews() = session?.dismissNews()
 
@@ -535,7 +561,12 @@ class MainViewModel internal constructor(
             onCloudPending = { pending -> updateUi { it.copy(cloudPending = pending) } },
             onConversationMode = { if (current()) setChatMode(it) },
             onDialogueState = { if (current()) handleDialogueState(it) },
-            onDialogueExit = { if (current()) exits.tryEmit(Unit) },
+            onDialogueExit = {
+                if (current()) {
+                    updateUi { it.withoutDialogue() }
+                    exits.tryEmit(Unit)
+                }
+            },
             onTextInputError = { error -> updateUi { it.copy(textInputError = error) } },
             onGuideChanged = { guide -> updateUi { it.copy(travelGuide = guide) } },
             bindGuideDismiss = { if (current()) dismissGuide = it },
@@ -557,7 +588,7 @@ class MainViewModel internal constructor(
         if (!foreground) return
         when (event) {
             is RecognitionEvent.Wake -> {
-                _uiState.update { it.copy(lastRecognizedText = null, documentTurn = null, documentComplete = true, lastReplyText = null) }
+                _uiState.update { it.withoutDialogue() }
                 if (event.event.keyword.isNotBlank()) onKeyword?.invoke()
             }
             is RecognitionEvent.Audio -> {

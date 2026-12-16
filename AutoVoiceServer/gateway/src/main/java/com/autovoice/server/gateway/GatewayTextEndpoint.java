@@ -80,7 +80,8 @@ final class GatewayTextEndpoint {
         long start = System.nanoTime();
         var nluEnd = TIMING ? new java.util.concurrent.atomic.AtomicLong() : null;
         var modelEnd = TIMING ? new java.util.concurrent.atomic.AtomicLong() : null;
-        var candidate = nlu.validated(request.utteranceId(), request.text());
+        var candidate = nlu.validated(request.utteranceId(), request.text(),
+                com.autovoice.server.contracts.TurnContext.from(context));
         if (TIMING) candidate = candidate.whenComplete((v,e) -> nluEnd.set(System.nanoTime()));
         long submitted = System.nanoTime();
         SessionContext inputContext = ContentSafety.cleanMemory(context).withAttr("businessContext", request.businessContext());

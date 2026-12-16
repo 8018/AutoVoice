@@ -42,6 +42,7 @@ internal class AmapNavigationMap(
     @Volatile private var active: MapTripIdentity? = null
     private val retiredPaths = mutableSetOf<String>()
     private var currentObservation: Observation? = null
+    private var recalculatingSince: Long? = null
     private var view: AMapNaviView? = null
     private var viewResumed = false
     private var viewLoaded = false
@@ -49,12 +50,15 @@ internal class AmapNavigationMap(
     private var stopping = false
     private var plannedTrip: NavigationTrip? = null
     private var remaining: NavigationTrip? = null
+    private var guidingTrip: NavigationTrip? = null
+    private var recovered: MapActiveTrip? = null
     private var passages: WaypointProgress? = null
     @Volatile private var submission: Submission? = null
 
     private class Submission(val edit: MapEdit, val timestamp: Long) {
         @Volatile var requestId = -1
         var candidatePath: String? = null
+        var rejected = false
     }
 
     init {
@@ -115,10 +119,11 @@ internal class AmapNavigationMap(
     private fun canEdit(edit: MapEdit): Boolean {
         val observation = currentObservation ?: return false
         // This SDK exposes no proof of mandatory routing constraints on the applied path.
-        return !closed && available && !stopping && active == edit.previous && submission == null &&
+        return !closed && available && !stopping && recalculatingSince == null && active == edit.previous && submission == null &&
             remaining == edit.remaining && passages?.verified == true && edit.request.requirements.isEmpty() &&
             observation.pathId == edit.previous.pathId && SystemClock.elapsedRealtime() - observation.timestamp in 0..30_000 &&
-            AMapNavi.isNaviStarted() && navi.naviPath?.pathid?.toString() == edit.previous.pathId
+            AMapNavi.isNaviStarted() && navi.naviPath?.pathid?.toString() == edit.previous.pathId &&
+            guidingTrip?.let { matches(navi.naviPath, it) } == true
     }
 
     override fun previewEdit(edit: MapEdit, done: (MapRoute?) -> Unit): Boolean {
@@ -176,6 +181,12 @@ internal class AmapNavigationMap(
         // A new process with a coincidentally matching path must remain unknown.
         detached?.takeIf { it.sdk.get() === navi && it.start == start }?.let {
             active = it.active
+            recovered = it.trip
+            plannedTrip = it.plannedTrip
+            guidingTrip = it.guidingTrip
+            remaining = it.trip?.trip
+            passages = it.passages
+            submission = it.submission
             retiredPaths.addAll(it.retiredPaths)
             stopping = it.stopping
             if (active == null) starting = start else confirmed = start
@@ -197,7 +208,8 @@ internal class AmapNavigationMap(
             currentObservation = null
             return MapObservation.NotStarted
         }
-        return if (running && navi.naviPath?.pathid?.toString() == identity.pathId) MapObservation.Active(identity)
+        return if (running && navi.naviPath?.pathid?.toString() == identity.pathId)
+            MapObservation.Active(identity, recovered?.takeIf { it.identity == identity }, submission?.edit)
         else MapObservation.Unknown
     }
 
@@ -331,9 +343,15 @@ internal class AmapNavigationMap(
         return true
     }
 
-    override fun detachForRecovery() {
+    override fun detachForRecovery() = detachForRecovery(null)
+
+    override fun detachForRecovery(active: MapActiveTrip?) {
         if (closed) return
-        (starting ?: confirmed)?.let { detached = Detached(WeakReference(navi), it, active, stopping, retiredPaths.toSet()) }
+        (starting ?: confirmed)?.let {
+            val trip = active?.takeIf { value -> value.identity == this.active && value.trip == remaining } ?: recovered
+            detached = Detached(WeakReference(navi), it, this.active, stopping, retiredPaths.toSet(),
+                trip, plannedTrip, guidingTrip, passages, submission?.apply { candidatePath = null })
+        }
         release(destroy = false)
     }
 
@@ -354,6 +372,8 @@ internal class AmapNavigationMap(
     private data class Detached(
         val sdk: WeakReference<AMapNavi>, val start: MapStart, val active: MapTripIdentity?, val stopping: Boolean,
         val retiredPaths: Set<String>,
+        val trip: MapActiveTrip?, val plannedTrip: NavigationTrip?, val guidingTrip: NavigationTrip?,
+        val passages: WaypointProgress?, val submission: Submission?,
     )
 
     private companion object {
@@ -386,8 +406,11 @@ internal class AmapNavigationMap(
         planId = null
         currentObservation = null
         retiredPaths.clear()
+        recalculatingSince = null
         submission = null
         remaining = plannedTrip
+        guidingTrip = remaining
+        recovered = null
         passages = remaining?.takeIf { matches(navi.naviPath, it) }?.let { WaypointProgress(it.waypoints.size) }
         stopping = false
         onEvent(NavigationMapEvent.Started(request))
@@ -409,12 +432,15 @@ internal class AmapNavigationMap(
             starting?.takeIf { it.pathId == actualPath && AMapNavi.isNaviStarted() }?.let(::confirmStart)
             val current = active ?: return@dispatch
             if (observation.timestamp <= (currentObservation?.timestamp ?: Long.MIN_VALUE)) return@dispatch
+            if (observation.timestamp <= (recalculatingSince ?: Long.MIN_VALUE)) return@dispatch
+            recalculatingSince = null
             val pending = submission
             if (pending != null && observation.timestamp < pending.timestamp) return@dispatch
             if (observation.pathId != current.pathId) {
                 if (observation.pathId in retiredPaths) return@dispatch
                 val candidate = pending?.takeIf {
-                    current == it.edit.previous && passages?.verified == true &&
+                    !it.rejected && current.tripId == it.edit.previous.tripId && passages?.verified == true &&
+                        AMapNavi.isNaviStarted() &&
                         matches(navi.naviPath, it.edit.request.trip)
                 }
                 if (candidate != null) {
@@ -436,8 +462,10 @@ internal class AmapNavigationMap(
                 }
                 retiredPaths += current.pathId
                 active = current.copy(revision = current.revision + 1, pathId = observation.pathId)
+                recovered = recovered?.rerouted(checkNotNull(active), remaining)
+                guidingTrip = remaining
                 passages = remaining?.takeIf { matches(navi.naviPath, it) }?.let { WaypointProgress(it.waypoints.size) }
-                if (candidate != null) onEvent(NavigationMapEvent.EditApplied(candidate.edit, observation.pathId))
+                if (candidate != null) onEvent(NavigationMapEvent.EditApplied(candidate.edit, observation.pathId, current))
                 else onEvent(NavigationMapEvent.RouteChanged(current, observation.pathId))
             } else {
                 pending?.candidatePath = null
@@ -445,6 +473,7 @@ internal class AmapNavigationMap(
             val count = passages?.observe(via) ?: 0
             if (count > 0) {
                 val previous = checkNotNull(active)
+                recovered = recovered?.passed(count)
                 remaining = remaining?.let { it.copy(waypoints = it.waypoints.drop(count)) }
                 active = previous.copy(revision = previous.revision + 1)
                 onEvent(NavigationMapEvent.WaypointsPassed(previous, count))
@@ -452,8 +481,9 @@ internal class AmapNavigationMap(
             currentObservation = observation
             onEvent(NavigationMapEvent.Progress(MapProgress(
                 checkNotNull(active), observation.timestamp, observation.meters, observation.seconds,
-                remainingVerified = passages?.verified == true,
+                remainingVerified = passages?.verified == true && guidingTrip?.let { matches(navi.naviPath, it) } == true,
             )))
+            resolveRejection()
         }
     }
 
@@ -529,8 +559,17 @@ internal class AmapNavigationMap(
     override fun onLocationChange(location: AMapNaviLocation?) = Unit
     override fun onEndEmulatorNavi() = Unit
     override fun onCalculateRouteFailure(code: Int) = Unit
-    override fun onReCalculateRouteForYaw() = Unit
-    override fun onReCalculateRouteForTrafficJam() = Unit
+    override fun onReCalculateRouteForYaw() = recalculating()
+    override fun onReCalculateRouteForTrafficJam() = recalculating()
+
+    private fun recalculating() = dispatchForActiveRoute { identity ->
+        if (!stopping) {
+            recalculatingSince = SystemClock.elapsedRealtime()
+            submission?.candidatePath = null
+            onEvent(NavigationMapEvent.RouteUnverified(identity))
+        }
+    }
+
     override fun onArrivedWayPoint(index: Int) = dispatchForActiveRoute { identity ->
         if (stopping) return@dispatchForActiveRoute
         if (navi.naviPath?.pathid?.toString() != identity.pathId) {
@@ -539,6 +578,7 @@ internal class AmapNavigationMap(
         } else {
             passages?.arrived(index)
         }
+        onEvent(NavigationMapEvent.RouteUnverified(identity))
     }
     override fun onGpsOpenStatus(open: Boolean) = Unit
     override fun updateCameraInfo(info: Array<out AMapNaviCameraInfo>?) = Unit
@@ -563,11 +603,22 @@ internal class AmapNavigationMap(
         val pending = submission ?: return
         val requestId = result?.routeRequestId ?: return
         dispatch {
-            if (submission !== pending || requestId <= 0 || requestId != pending.requestId || stopping ||
-                active != pending.edit.previous || navi.naviPath?.pathid?.toString() != pending.edit.previous.pathId) return@dispatch
-            submission = null
-            onEvent(NavigationMapEvent.EditFailed(pending.edit))
+            if (submission !== pending || requestId <= 0 || requestId != pending.requestId || stopping) return@dispatch
+            pending.rejected = true
+            resolveRejection()
         }
+    }
+
+    private fun resolveRejection() {
+        val pending = submission?.takeIf { it.rejected } ?: return
+        val identity = active ?: return
+        val observation = currentObservation ?: return
+        if (stopping || recalculatingSince != null || identity.tripId != pending.edit.previous.tripId || !AMapNavi.isNaviStarted() ||
+            observation.pathId != identity.pathId || SystemClock.elapsedRealtime() - observation.timestamp !in 0..30_000 ||
+            navi.naviPath?.pathid?.toString() != identity.pathId ||
+            passages?.verified != true || guidingTrip?.let { matches(navi.naviPath, it) } != true) return
+        submission = null
+        onEvent(NavigationMapEvent.EditFailed(pending.edit, identity))
     }
     override fun onNaviRouteNotify(data: AMapNaviRouteNotifyData?) = Unit
     override fun onGpsSignalWeak(weak: Boolean) = Unit

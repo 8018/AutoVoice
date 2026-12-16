@@ -41,7 +41,7 @@ class TripEditor @JvmOverloads constructor(
     initial: List<EditStop>,
     private val samePlace: (EditStop, EditStop) -> Boolean = { a, b -> a.id == b.id },
 ) {
-    private val original = initial.toList()
+    private var original = initial.toList()
     init { require(original.size <= 4 && original.distinctBy { it.id }.size == original.size) }
 
     // Keep deleted stops in order so adjacent deletions can be restored in either order.
@@ -63,13 +63,54 @@ class TripEditor @JvmOverloads constructor(
         data object Delete : Operation
         data class Move(val position: String, val side: String) : Operation
         data class Replace(val stop: EditStop) : Operation
+        data class RemoveThenAdd(val stop: EditStop) : Operation
     }
-    private data class Change(val before: Snapshot, val operation: Operation?, val target: EditStop?)
+    enum class EditType { ADD_WAYPOINT, REMOVE_WAYPOINT, MOVE_WAYPOINT, REPLACE_WAYPOINT,
+        REMOVE_THEN_ADD, RESTORE_WAYPOINT, CLEAR_WAYPOINTS, RESTORE_ROUTE }
+    enum class CommitStatus { DRAFT, SUBMITTED, FAILED }
+    data class EditRecord(
+        val operationId: String, val type: EditType, val targetStopId: String?,
+        val before: List<EditStop>, val after: List<EditStop>, val timestampMs: Long, val commitStatus: CommitStatus,
+    )
+    private data class Change(
+        val before: Snapshot, val operation: Operation?, val target: EditStop?, val type: EditType,
+        val id: String = java.util.UUID.randomUUID().toString(), val timestampMs: Long = System.currentTimeMillis(),
+    )
 
     private val history = ArrayDeque<Change>()
     private var current = Snapshot(original)
+    private var status = CommitStatus.DRAFT
+
+    // All edits travel in one submission. A verified success retires the entire draft.
+    fun submitted() { status = CommitStatus.SUBMITTED }
+    fun submissionFailed() { if (status == CommitStatus.SUBMITTED) status = CommitStatus.FAILED }
+
+    /** The next before-image is also the previous after-image, including after correction/undo. */
+    fun records(): List<EditRecord> = history.mapIndexed { index, entry ->
+        val after = history.getOrNull(index + 1)?.before ?: current
+        EditRecord(entry.id, entry.type, entry.target?.id, entry.before.stops.toList(),
+            after.stops.toList(), entry.timestampMs, status)
+    }
+
     val stops: List<EditStop> get() = current.stops.toList()
     val focused: EditStop? get() = current.focus
+    /** Only carry forward history that never touched the verified passed prefix. */
+    fun passPrefix(ids: List<String>): Boolean {
+        if (ids.isEmpty() || original.take(ids.size).map { it.id } != ids) return false
+        val prefix = original.take(ids.size)
+        fun Snapshot.untouched() = stops.take(ids.size) == prefix && order.take(ids.size) == prefix
+        fun Snapshot.remaining() = copy(stops = stops.drop(ids.size), order = order.drop(ids.size),
+            focus = focus?.takeUnless { it in prefix }, added = added?.takeUnless { it in prefix })
+        if (!current.untouched() || history.any { !it.before.untouched() || it.target in prefix }) return false
+        original = original.drop(ids.size)
+        for (index in history.indices) {
+            val entry = history[index]
+            history[index] = entry.copy(before = entry.before.remaining())
+        }
+        update(current.remaining(), "已更新剩余途经点")
+        return true
+    }
+
     fun resolve(text: String): EditStop? = current.resolve(text)
     fun ambiguous(text: String): Boolean =
         NavigationReferenceResolver.matches(text, current.stops, current.focus, current.added).size > 1
@@ -93,6 +134,7 @@ class TripEditor @JvmOverloads constructor(
         private set
 
     private fun update(next: Snapshot, message: String): String {
+        status = CommitStatus.DRAFT
         current = next
         revision++
         lastAction = message
@@ -117,7 +159,7 @@ class TripEditor @JvmOverloads constructor(
     private fun restore(target: EditStop): String {
         if (current.stops.any { samePlace(it, target) }) return "该地点已在行程中"
         val next = current.order.filter { it == target || it in current.stops }
-        return commit(Change(current, null, null), next, target, "已恢复${target.name}", current.order, target)
+        return commit(Change(current, null, target, EditType.RESTORE_WAYPOINT), next, target, "已恢复${target.name}", current.order, target)
     }
 
     fun add(stop: EditStop, replaceId: String? = null, afterId: String? = null): String {
@@ -125,19 +167,36 @@ class TripEditor @JvmOverloads constructor(
             val index = if (afterId == null) 0 else current.stops.indexOfFirst { it.id == afterId } + 1
             if (afterId != null && index == 0) return "参照途经点已变化，请重新选择"
             val next = current.stops.toMutableList().apply { add(index, stop) }
-            return commit(Change(current, null, null), next, stop, "已添加${stop.name}", current.inserting(stop, index), stop)
+            return commit(Change(current, null, stop, EditType.ADD_WAYPOINT), next, stop, "已添加${stop.name}", current.inserting(stop, index), stop)
         }
         val target = current.stops.find { it.id == replaceId } ?: return "原途经点已变化，请重新选择"
         return execute(current, Operation.Replace(stop), target)
     }
 
+    /** Both actions share one revision, before-image and undo entry. */
+    fun removeThenAdd(removeId: String, stop: EditStop): String {
+        val target = current.stops.find { it.id == removeId } ?: return "原途经点已变化，请重新选择"
+        if (stop.id == target.id) return "请选择另一个地点"
+        return execute(current, Operation.RemoveThenAdd(stop), target)
+    }
+
     private fun execute(before: Snapshot, operation: Operation, target: EditStop): String {
-        val change = Change(before, operation, target)
+        val change = Change(before, operation, target, when (operation) {
+            Operation.Delete -> EditType.REMOVE_WAYPOINT
+            is Operation.Move -> EditType.MOVE_WAYPOINT
+            is Operation.Replace -> EditType.REPLACE_WAYPOINT
+            is Operation.RemoveThenAdd -> EditType.REMOVE_THEN_ADD
+        })
         val next = before.stops.toMutableList()
         val index = next.indexOf(target)
         next.removeAt(index)
         return when (operation) {
             Operation.Delete -> commit(change, next, null, "已删除${target.name}", before.order)
+            is Operation.RemoveThenAdd -> {
+                next.add(0, operation.stop)
+                commit(change, next, operation.stop, "已删除${target.name}，下一站去${operation.stop.name}",
+                    before.inserting(operation.stop, 0), operation.stop)
+            }
             is Operation.Replace -> {
                 next.add(index, operation.stop)
                 val order = before.order.filterNot { it.id == operation.stop.id && it != target }
@@ -174,14 +233,16 @@ class TripEditor @JvmOverloads constructor(
                 return update(previous.before, "已撤销上一步")
             }
             "恢复原来的路线", "恢复原路线", "恢复原来的行程", "恢复原来的途经点", "还原路线" ->
-                return commit(Change(current, null, null), original, null, "已恢复原来的途经点")
-            "刚才删的加回来", "恢复刚才删的", "刚才删掉的加回来", "恢复刚才删掉的" -> {
-                val last = history.lastOrNull()
-                if (last?.operation != Operation.Delete || last.target == null) return "上一步没有删除途经点"
-                return restore(last.target)
-            }
+                return commit(Change(current, null, null, EditType.RESTORE_ROUTE), original, null, "已恢复原来的途经点")
         }
-        if (clear.matches(command)) return commit(Change(current, null, null), emptyList(), null, "已清空途经点", current.order)
+        if (restoreLatest.matches(command) && (command.endsWith("加回来") || command.contains("恢复") || command.contains("还原"))) {
+            val target = history.lastOrNull {
+                (it.operation == Operation.Delete || it.operation is Operation.RemoveThenAdd) &&
+                    it.target in current.order && it.target !in current.stops
+            }?.target ?: return "没有可恢复的已删除途经点"
+            return restore(target)
+        }
+        if (clear.matches(command)) return commit(Change(current, null, null, EditType.CLEAR_WAYPOINTS), emptyList(), null, "已清空途经点", current.order)
         val name = restorePrefix.matchEntire(command)?.groupValues?.get(1)
             ?: restoreSuffix.matchEntire(command)?.groupValues?.get(1)
         if (name != null) {
@@ -220,6 +281,7 @@ class TripEditor @JvmOverloads constructor(
     private companion object {
         const val CLARIFY = "请说清楚是哪一个途经点，可以说第几个"
         const val DELETE = "(?:删除|删掉|删了|移除|去掉|删)"
+        val restoreLatest = Regex("(?:算了)?(?:恢复|还原)?刚才?删掉?的(?:那个)?(?:途经点)?(?:再?加回来)?")
         val restorePrefix = Regex("(?:算了)?(?:恢复|还原)(.+)")
         val restoreSuffix = Regex("(.+?)(?:再)?加回来")
         val clear = Regex(

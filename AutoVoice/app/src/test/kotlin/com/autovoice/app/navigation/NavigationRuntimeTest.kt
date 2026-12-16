@@ -160,6 +160,97 @@ class NavigationRuntimeTest {
         assertTrue(map.stops.isEmpty() && uris.isEmpty())
     }
 
+    @Test fun yawInvalidatesConfirmationBeforeNewPathEvenIfOldProgressReturns() {
+        val current = newRuntime(::EditingMap)
+        val key = current.driving()
+        val adapter = map as EditingMap
+        current.previewEdit(key, modified) { assertNotNull(it) }
+        adapter.complete(estimate)
+        val identity = requireNotNull(state.snapshot.active).identity
+        adapter.emit(NavigationMapEvent.RouteUnverified(identity))
+        assertNull(current.editableTrip())
+        main.advance(1)
+        adapter.emit(NavigationMapEvent.Progress(MapProgress(identity, main.now, 999, 99, true)))
+        assertEquals(trip, current.editableTrip())
+        assertTrue(current.commitEdit(key, modified).contains("重新预览"))
+        assertTrue(adapter.commits.isEmpty())
+    }
+
+    @Test fun timedOutEditAfterDetourRequiresProofOnTheCurrentRevision() {
+        val current = newRuntime(::EditingMap)
+        val key = current.driving()
+        val adapter = map as EditingMap
+        current.previewEdit(key, modified) { assertNotNull(it) }
+        adapter.complete(estimate)
+        current.commitEdit(key, modified)
+        val edit = adapter.commits.single()
+        main.advance(12_001)
+        adapter.emit(NavigationMapEvent.RouteChanged(edit.previous, "detour"))
+        val now = requireNotNull(state.snapshot.active).identity
+        adapter.emit(NavigationMapEvent.Progress(MapProgress(now, main.now, 888, 88, true)))
+        adapter.emit(NavigationMapEvent.EditFailed(edit))
+        adapter.emit(NavigationMapEvent.EditApplied(edit, "stale"))
+        assertNull(current.editableTrip())
+        assertEquals(now, state.snapshot.active?.identity)
+        adapter.emit(NavigationMapEvent.EditApplied(edit, "verified", now))
+        val verified = requireNotNull(state.snapshot.active)
+        assertEquals("verified", verified.identity.pathId)
+        assertNull(current.editableTrip())
+        adapter.emit(NavigationMapEvent.Progress(MapProgress(verified.identity, main.now, 777, 77, true)))
+        assertEquals(modified, current.editableTrip())
+        assertEquals(1, adapter.commits.size)
+    }
+
+    @Test fun passageDuringCommitRequiresFreshRejectionAndCannotRestoreObsoleteDraft() {
+        val current = newRuntime(::EditingMap)
+        val key = current.driving()
+        val adapter = map as EditingMap
+        current.previewEdit(key, modified) { assertNotNull(it) }
+        adapter.complete(estimate)
+        current.commitEdit(key, modified)
+        adapter.emit(NavigationMapEvent.EditApplied(adapter.commits.single(), "edited"))
+        val active = requireNotNull(state.snapshot.active)
+        adapter.emit(NavigationMapEvent.Progress(MapProgress(active.identity, main.now, 999, 99, true)))
+        val next = requireNotNull(current.activeTrip())
+        current.previewEdit(next, trip) { assertNotNull(it) }
+        adapter.complete(estimate)
+        current.commitEdit(next, trip) { fail<Unit>("Old draft must not be restored") }
+        val pending = adapter.commits.last()
+        adapter.emit(NavigationMapEvent.WaypointsPassed(active.identity, 1))
+        val passed = requireNotNull(state.snapshot.active)
+        adapter.emit(NavigationMapEvent.Progress(MapProgress(passed.identity, main.now, 500, 50, true)))
+        adapter.emit(NavigationMapEvent.EditFailed(pending))
+        assertNull(current.editableTrip())
+        adapter.emit(NavigationMapEvent.EditFailed(pending, passed.identity))
+        assertEquals(trip, current.editableTrip())
+        assertEquals(active.remainingWaypoints, passed.passedWaypoints)
+        assertTrue(current.commitEdit(requireNotNull(current.activeTrip()), trip).contains("重新预览"))
+        assertEquals(2, adapter.commits.size)
+    }
+
+    @Test fun liveRecoveryRestoresOutstandingReceiptGuardButNeverRestoresAuthorization() {
+        val first = newRuntime(::EditingMap)
+        val key = first.driving()
+        val original = map as EditingMap
+        first.previewEdit(key, modified) { assertNotNull(it) }
+        original.complete(estimate)
+        first.commitEdit(key, modified)
+        val edit = original.commits.single()
+        val active = requireNotNull(state.snapshot.active)
+        first.close()
+        val restored = newRuntime(::EditingMap)
+        val adapter = map as EditingMap
+        adapter.observed = MapObservation.Active(active.identity, active, edit)
+        adapter.emit(NavigationMapEvent.Progress(MapProgress(active.identity, main.now, 900, 90, true)))
+        assertNull(restored.editableTrip())
+        assertEquals(active, state.snapshot.active)
+        adapter.emit(NavigationMapEvent.EditFailed(edit))
+        assertEquals(trip, restored.editableTrip())
+        assertTrue(restored.commitEdit(key, modified).contains("重新预览"))
+        assertTrue(adapter.commits.isEmpty())
+        assertEquals(0, adapter.starts)
+    }
+
     @Test fun previewReceiptAtDeadlineCannotAuthorizeEditBeforeTimeoutCallbackRuns() {
         val current = newRuntime(::EditingMap)
         val key = current.driving()

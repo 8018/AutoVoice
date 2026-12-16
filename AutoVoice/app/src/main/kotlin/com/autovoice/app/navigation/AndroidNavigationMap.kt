@@ -3,6 +3,7 @@ package com.autovoice.app.navigation
 import android.content.Context
 import android.view.View
 import com.autovoice.voicebusiness.navigation.MapStart
+import com.autovoice.voicebusiness.navigation.MapActiveTrip
 import com.autovoice.voicebusiness.navigation.MapTripIdentity
 import com.autovoice.voicebusiness.navigation.NavigationMapPort
 import com.autovoice.voicebusiness.navigation.NavigationTarget
@@ -11,6 +12,7 @@ import com.autovoice.voicebusiness.navigation.PendingMapStart
 internal interface AndroidNavigationMap : NavigationMapPort {
     /** Release the UI and listeners without issuing an unverified stop. */
     fun detachForRecovery()
+    fun detachForRecovery(active: MapActiveTrip?) = detachForRecovery()
     fun convertGps(point: NavigationTarget): NavigationTarget? = null
     fun createView(context: Context): View?
     fun resumeView(view: View)

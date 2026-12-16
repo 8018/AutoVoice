@@ -60,6 +60,9 @@ public record TurnContext(String turnId, String focus, boolean navigationActive,
                 if (!entry.getValue().isTextual()) throw bad("summary value");
                 if ("navigation".equals(name) && name.equals(focus) && NAV_KEYS.contains(key))
                     nav.put(key, entry.getValue().textValue());
+                if ("navigation".equals(name) && name.equals(focus) && "draftRevision".equals(key)
+                        && entry.getValue().textValue().matches("0|[1-9][0-9]{0,17}"))
+                    nav.put(key, entry.getValue().textValue());
             });
         });
         var items = root.path("history");
@@ -84,6 +87,16 @@ public record TurnContext(String turnId, String focus, boolean navigationActive,
         boolean active = navigationActive && allowed.test("ACTIVE");
         var count = active && waypointCount != null && allowed.test(waypointCount.toString()) ? waypointCount : null;
         return new TurnContext(turnId, focus, active, count, nav, ac, clean);
+    }
+
+    private static final java.util.regex.Pattern DEVICE_ANSWER = java.util.regex.Pattern.compile(
+            "(?:确认(?:修改|放弃|导航)?|取消(?:修改)?|继续修改|放弃修改|保留修改|"
+            + "好[的啊]?|就这样|撤销(?:上一步)?|(?:不对[，,]?是?|选|选择)?(?:最后一|上一|第?[一二三四五12345两])(?:个|家|条|站|项)?)[。！？]?");
+
+    /** Routing hint only. The device still validates visibility, task version and actual route. */
+    public boolean deviceNavigationAnswer(String utteranceId, String text) {
+        return turnId.equals(utteranceId) && "navigation".equals(focus)
+                && navigation.containsKey("expectation") && text != null && DEVICE_ANSWER.matcher(text.strip()).matches();
     }
 
     public static TurnContext from(SessionContext ctx) {

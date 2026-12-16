@@ -262,18 +262,23 @@ internal class NavigationRuntime(
                 if (active != null) onMapEvent(NavigationMapEvent.Arrived(active.identity))
                 else onMapEvent(NavigationMapEvent.StartFailed(record.start))
             }
-            is MapObservation.Active -> confirmStart(record.start, result.identity)
+            is MapObservation.Active -> confirmStart(record.start, result.identity, result.recovered, result.outstanding)
         }
     }
 
-    private fun confirmStart(request: MapStart, identity: MapTripIdentity) {
+    private fun confirmStart(
+        request: MapStart, identity: MapTripIdentity, recovered: MapActiveTrip? = null, outstanding: MapEdit? = null,
+    ) {
         val record = pending?.takeIf { it.start == request } ?: return
         if (record.stopTarget != null && record.stopTarget != identity) return
-        if (!session.started(request, identity)) return
+        if (outstanding != null && outstanding.previous.tripId != identity.tripId) return
+        if (!session.started(request, identity, recovered)) return
+        // Restore the receipt guard only. Never restore a preview, action or failure callback.
+        submitting = outstanding?.let { Submission(it) {} }
         operations.finish(request.tripId, SUCCEEDED)
         lastStart = NavigationActionResult(record.operationId, NavigationActionStatus.STARTED, "已确认导航开始")
         mapVisible = true
-        if (record.stopId == null) update(lastStart?.message)
+        if (record.stopId == null) update(if (outstanding != null) UNKNOWN_EDIT else lastStart?.message)
         else if (record.stopTarget == null) sendStop(record)
         else {
             session.reserveStop(requireNotNull(record.stopId))
@@ -634,10 +639,24 @@ internal class NavigationRuntime(
                 lastStart = NavigationActionResult(record.operationId, NavigationActionStatus.FAILED, "未启动导航")
                 update(lastStart?.message)
             }
-            is NavigationMapEvent.Progress -> if (session.progress(event.value)) {
-                update(keepMessage = true)
-                main.removeCallbacks(expireProgress)
-                main.postDelayed(expireProgress, 30_001)
+            is NavigationMapEvent.Progress -> {
+                // A detached provider can first expose its verified path on a live guidance frame.
+                if (session.snapshot.starting?.tripId == event.value.identity.tripId && session.snapshot.plan == null)
+                    reconcile()
+                if (session.progress(event.value)) {
+                    update(keepMessage = !event.value.remainingVerified || latest.message != CHECKING_ROUTE)
+                    if (!event.value.remainingVerified) invalidatePreview()
+                    main.removeCallbacks(expireProgress)
+                    main.postDelayed(expireProgress, 30_001)
+                }
+            }
+            is NavigationMapEvent.RouteUnverified -> {
+                val search = session.snapshot.search
+                if (session.invalidateProgress(event.identity)) {
+                    operations.finish(search?.operationId, CANCELLED)
+                    update(if (submitting != null) UNKNOWN_EDIT else CHECKING_ROUTE)
+                    invalidatePreview()
+                }
             }
             is NavigationMapEvent.WaypointsPassed -> {
                 val search = session.snapshot.search
@@ -650,7 +669,8 @@ internal class NavigationRuntime(
             is NavigationMapEvent.EditApplied -> {
                 val search = session.snapshot.search
                 if (submitting?.edit == event.edit && session.snapshot.stopping == null &&
-                    session.changeRoute(event.edit.previous, event.pathId, event.edit.request.trip)) {
+                    event.observed.tripId == event.edit.previous.tripId &&
+                    session.changeRoute(event.observed, event.pathId, event.edit.request.trip)) {
                     submitting = null
                     operations.finish(search?.operationId, CANCELLED)
                     update("已确认改线")
@@ -659,10 +679,11 @@ internal class NavigationRuntime(
             is NavigationMapEvent.EditFailed -> {
                 val attempt = submitting
                 if (attempt != null && attempt.edit == event.edit && session.snapshot.stopping == null &&
-                    session.snapshot.active?.identity == event.edit.previous) {
+                    event.observed.tripId == event.edit.previous.tripId &&
+                    session.snapshot.active?.identity == event.observed) {
                     submitting = null
                     update("地图改线失败，请重新预览")
-                    attempt.onFailure()
+                    if (event.observed == event.edit.previous) attempt.onFailure()
                 }
             }
             is NavigationMapEvent.RouteChanged -> {
@@ -724,9 +745,10 @@ internal class NavigationRuntime(
         submitting = null
         operations.finishPending(UNKNOWN)
         main.clear()
+        val active = session.snapshot.active
         session.close()
         runCatching {
-            if (pending != null) sdk?.detachForRecovery() else sdk?.close()
+            if (pending != null) sdk?.detachForRecovery(active) else sdk?.close()
         }
         sdk = null
         sdkEnabled = false
@@ -735,6 +757,7 @@ internal class NavigationRuntime(
     companion object {
         private const val UNKNOWN_START = "导航状态未知，请到地图确认，暂不能再次启动"
         private const val UNKNOWN_EDIT = "改线结果未知，请在地图中确认"
+        private const val CHECKING_ROUTE = "正在核对剩余路线"
         private const val PLAN_TIMEOUT_MS = 12_000L
         private const val EDIT_CONFIRMATION_MS = 60_000L
         private val COMMANDS = setOf(

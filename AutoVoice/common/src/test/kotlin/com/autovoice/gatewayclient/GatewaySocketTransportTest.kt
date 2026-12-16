@@ -112,6 +112,19 @@ class GatewaySocketTransportTest {
         val reduced = socket.payload()["turnContext"].asJsonObject
         assertEquals("navigation", reduced["focus"].asString)
         assertEquals("第二个", reduced["history"].asJsonArray.single().asJsonObject["user"].asString)
+        for ((domains, length) in listOf(emptyMap<String, Any>() to 40,
+            mapOf("navigation" to mapOf("status" to "ACTIVE")) to 300)) {
+            val budgeted = GatewayProtocolSender(client, captureContext = {
+                mapOf("turnId" to it, "domains" to domains, "history" to listOf("甲", "乙", "丙").map { key ->
+                    mapOf("user" to key, "assistant" to "中".repeat(length))
+                })
+            })
+            budgeted.audioStart("s", "seg", "turn")
+            val snapshot = socket.payload()["turnContext"].asJsonObject
+            val target = if (domains.isEmpty()) 300 else 2048
+            assertTrue(snapshot.toString().toByteArray().size <= target)
+            assertEquals("丙", snapshot.getAsJsonArray("history").last().asJsonObject["user"].asString)
+        }
         user = "中".repeat(1400)
         sender.audioStart("s", "seg", "turn")
         assertFalse(socket.payload().has("turnContext"))

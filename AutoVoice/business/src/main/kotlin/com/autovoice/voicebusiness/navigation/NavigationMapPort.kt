@@ -28,7 +28,12 @@ sealed interface MapObservation {
     /** Definitive only when this start cannot still complete. */
     data object NotStarted : MapObservation
     /** Provider verified this exact start, including any later route revision in the same trip. */
-    data class Active(val identity: MapTripIdentity) : MapObservation
+    data class Active(
+        val identity: MapTripIdentity,
+        /** Same live provider only. Neither itinerary nor outstanding edit is journaled. */
+        val recovered: MapActiveTrip? = null,
+        val outstanding: MapEdit? = null,
+    ) : MapObservation
     data object Unknown : MapObservation
 }
 
@@ -67,13 +72,17 @@ sealed interface NavigationMapEvent {
     data class Started(val request: MapStart) : NavigationMapEvent
     data class StartFailed(val request: MapStart) : NavigationMapEvent
     data class Progress(val value: MapProgress) : NavigationMapEvent
+    /** Passage or recalculation has begun, but the next verified route is not available yet. */
+    data class RouteUnverified(val identity: MapTripIdentity) : NavigationMapEvent
     data class RouteChanged(val previous: MapTripIdentity, val pathId: String) : NavigationMapEvent
     data class Arrived(val identity: MapTripIdentity) : NavigationMapEvent
     data class WaypointsPassed(val previous: MapTripIdentity, val count: Int) : NavigationMapEvent
     /** The adapter has verified the requested itinerary on consecutive live guidance frames. */
-    data class EditApplied(val edit: MapEdit, val pathId: String) : NavigationMapEvent
-    /** Definitive rejection of this request while still guiding on its original path. */
-    data class EditFailed(val edit: MapEdit) : NavigationMapEvent
+    data class EditApplied(
+        val edit: MapEdit, val pathId: String, val observed: MapTripIdentity = edit.previous,
+    ) : NavigationMapEvent
+    /** Exact request rejected and the remaining itinerary on this revision verified. */
+    data class EditFailed(val edit: MapEdit, val observed: MapTripIdentity = edit.previous) : NavigationMapEvent
     data class SearchResults(
         val operationId: String,
         val identity: MapTripIdentity,

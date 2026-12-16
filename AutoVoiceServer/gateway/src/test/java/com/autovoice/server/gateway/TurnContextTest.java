@@ -56,6 +56,19 @@ class TurnContextTest {
         TurnContext.appendMessages(ctx.withAttr(TurnContext.FIELD, filtered), (role, text) -> fail(text));
     }
 
+    @Test void draftRevisionIsOnlyAnUnsignedFocusedHint() {
+        for (String value : List.of("0", "7", "-1", "hello", "1.5", "012", "1".repeat(80))) {
+            var payload = new HashMap<String,Object>();
+            payload.put("turnId", "t");
+            payload.put("history", List.of());
+            payload.put("domains", Map.of("navigation", Map.of("draftRevision", value)));
+            assertTrue(TurnContext.parse(payload, "t").navigation().isEmpty());
+            payload.put("focus", "navigation");
+            assertEquals(Set.of("0", "7").contains(value),
+                    TurnContext.parse(payload, "t").navigation().containsKey("draftRevision"));
+        }
+    }
+
     @Test void sharedInputsHaveIdenticalFrozenContext() throws Exception {
         var snapshots = new ArrayList<TurnContext>();
         for (String channel : List.of("text", "audio")) {

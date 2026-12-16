@@ -18,9 +18,9 @@ class ContextCoordinator(private val providers: List<BusinessContextProvider>) {
     private fun String.clip(limit: Int): String =
         if (length <= limit) this else take(if (this[limit - 1].isHighSurrogate()) limit - 1 else limit)
 
-    private fun read(provider: BusinessContextProvider): DomainSummary? {
+    private fun read(provider: BusinessContextProvider, turnId: String): DomainSummary? {
         try {
-            val state = provider.snapshot() ?: return null
+            val state = provider.snapshot(turnId) ?: return null
             if (!identifier.matches(state.domain)) return null
             return state.copy(facts = buildMap {
                 for ((key, value) in state.facts) {
@@ -37,7 +37,7 @@ class ContextCoordinator(private val providers: List<BusinessContextProvider>) {
 
     @Synchronized fun freeze(turnId: String): Map<String, Any> {
         turns[turnId]?.let { return it.frozen }
-        val states = providers.mapNotNull(::read).groupBy { it.domain }
+        val states = providers.mapNotNull { read(it, turnId) }.groupBy { it.domain }
             .values.mapNotNull { it.singleOrNull() }
         val questions = states.filter { it.focused }
         val focus = if (questions.isEmpty()) {
@@ -49,7 +49,7 @@ class ContextCoordinator(private val providers: List<BusinessContextProvider>) {
             put("domains", buildMap {
                 states.sortedByDescending { it.domain == focus }.take(6).forEach { put(it.domain, it.facts) }
             })
-            put("history", history.takeLast(3))
+            put("history", buildList { addAll(history.takeLast(3)) })
         }
         turns[turnId] = Turn(snapshot)
         if (turns.size > 64) turns.remove(turns.keys.first())
@@ -109,4 +109,8 @@ class ContextualInput(
     }
     override fun reply(turnId: String, text: String) = context.reply(turnId, text)
     override fun resetMemory() = context.reset()
+    override fun endInteraction() {
+        delegate.endInteraction()
+        context.reset()
+    }
 }

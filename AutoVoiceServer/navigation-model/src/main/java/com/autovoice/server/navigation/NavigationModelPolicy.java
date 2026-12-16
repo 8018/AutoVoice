@@ -77,6 +77,8 @@ public enum NavigationModelPolicy implements ModelToolPolicy {
             if (ctx != null && Boolean.TRUE.equals(ctx.attrs().get(TurnContext.EDIT))) {
                 prompt += "\n编辑已有行程时，添加或替换站点只调用一次 resolve_navigation。destinations 只放本轮新说的一个地点，"
                         + "例如‘添加途经点万达广场’只查询万达广场。不要补入原站、终点或历史地点。"
+                        + "‘万达不要了，再帮我找个加油站’只查加油站，‘把学校换成超市’只查超市。"
+                        + "不要把删除对象或插入位置当成新地点，不承诺查到的地点一定在沿途。"
                         + "缺少新地点时询问用户。删除、排序、撤销、确认由设备处理，不能声称已改路。";
             }
             prompt += "\n单目的地导航必须先调用 resolve_navigation 展示候选；本轮不要自行选择候选，"
