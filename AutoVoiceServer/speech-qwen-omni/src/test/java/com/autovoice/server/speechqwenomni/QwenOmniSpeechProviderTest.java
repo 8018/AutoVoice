@@ -400,13 +400,8 @@ class QwenOmniSpeechProviderTest {
         String prompt = body.path("messages").path(0).path("content").asText();
         assertTrue(prompt.contains("车辆坐标(lon,lat,GCJ02)=120.1551,30.2741"));
         assertTrue(prompt.contains("Prefer nearby candidates"));
-        JsonNode navigate = body.path("tools").findValues("function").stream()
-                .filter(fn -> "navigate".equals(fn.path("name").asText())).findFirst().orElseThrow();
-        assertTrue(navigate.path("description").asText().contains("最终目的地"));
-        assertEquals(java.util.List.of("poiname", "lat", "lon"),
-                new ObjectMapper().convertValue(
-                        navigate.path("parameters").path("properties").path("waypoints")
-                                .path("items").path("required"), java.util.List.class));
+        assertFalse(body.path("tools").findValues("function").stream()
+                .anyMatch(fn -> "navigate".equals(fn.path("name").asText())));
     }
 
     private QwenOmniSpeechProvider provider(com.autovoice.server.contracts.ToolExecutor executor) {
@@ -518,24 +513,12 @@ class QwenOmniSpeechProviderTest {
     }
 
     @Test
-    void terminalNavigationReturnsActionWithoutStreamingUnverifiedConfirmation() throws Exception {
-        server.enqueue(sse(toolCall("navigate", "{\"poiname\":\"北京站\",\"lat\":39.9,\"lon\":116.4}")));
-        server.enqueue(sse(delta("content", "已开始导航"), audio(new byte[]{1, 2})));
-        AtomicInteger starts = new AtomicInteger();
-
-        try (var provider = provider((name, args) -> "unused")) {
-            var result = provider.process(new byte[]{1, 2}, context(), "nav-handoff", new OnlineAudioSink() {
-                @Override public void onStart(int sampleRate, int channels, String encoding) {
-                    starts.incrementAndGet();
-                }
-                @Override public void onChunk(byte[] pcm) {}
-                @Override public void onComplete(String text, com.autovoice.server.contracts.Intent intent) {}
-                @Override public void onError(Throwable error) {}
-            }).get(2, TimeUnit.SECONDS);
-
-            assertEquals("action", result.reply().kind());
-            assertEquals("navigation", result.reply().intent().domain());
-            assertEquals(0, starts.get());
+    void removedTerminalDoesNotStreamUnverifiedConfirmation() throws Exception {
+        server.enqueue(sse(toolCall("navigate", "{}")));
+        try (var provider = provider((name, args) -> { throw new AssertionError("no map execution"); })) {
+            var result = provider.process(new byte[]{1, 2}, context(), "nav-handoff");
+            org.junit.jupiter.api.Assertions.assertThrows(java.util.concurrent.ExecutionException.class,
+                    () -> result.get(2, TimeUnit.SECONDS));
             assertEquals(1, server.getRequestCount());
         }
     }

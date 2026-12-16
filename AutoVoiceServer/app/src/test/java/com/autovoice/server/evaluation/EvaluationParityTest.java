@@ -281,15 +281,18 @@ class EvaluationParityTest {
             Reply business;
             try (var llm = new DeepSeekLlmProvider(NavigationModelPolicy.INSTANCE, new OkHttpClient(),"test",server.url("/model").toString(),
                     (k,v)->{},provider,5000,null,null)) {
-                business = llm.chat(input,context).get(6,TimeUnit.SECONDS);
+                var service = new NavigationTurnService(true,registry,null,CLOCK);
+                var negotiated = context.withAttr(NavigationTurns.CONNECTION, new NavigationTurns.Connection("run","evaluation",service))
+                        .withAttr(NavigationTurns.INPUT,new NavigationTurns.Input("turn",null,null));
+                business = service.complete(negotiated,input,"current",llm).get(6,TimeUnit.SECONDS);
             }
             var bytes = server.takeRequest(2,TimeUnit.SECONDS).getBody().readByteArray();
             assertTrue(registry.currentSnapshot().isIdle());
-            assertEquals("action",business.kind(),business.speakText());
-            assertEquals("choose_destination",business.intent().intent());
-            var wanted = JSON.readTree((String)business.intent().slots().get("candidates").value());
-            assertEquals(1,wanted.size(),wanted.toString());
-            assertEquals(label,wanted.get(0).path("poiname").asText());
+            assertNull(business.intent());
+            assertNotNull(business.navigation(),business.speakText());
+            assertTrue(business.navigation().stops().toString().contains(label));
+            ctx.putArray("capabilities").add("navigation_proposal_v1");
+            ctx.putObject("navigationContext").put("turnId","turn").putNull("base");
             for (var mode : List.of("replay","model")) {
                 var request = new Run("run",id,"baseline",m,PROMPT,input,ctx,JSON.valueToTree(history),
                         mode,samples,CLOCK.instant().toString(),JSON.createArrayNode().add(model),Set.of("maps_weather"),Set.of());
@@ -297,13 +300,9 @@ class EvaluationParityTest {
                 assertEquals("ok",result.status(),result.toString());
                 assertEquals(List.of(RuntimeManifest.sha256(new String(bytes,java.nio.charset.StandardCharsets.UTF_8))),
                         result.requestHashes());
-                assertEquals("action",result.reply().path("kind").asText());
-                assertEquals("choose_destination",result.reply().at("/intent/intent").asText());
-                assertEquals(label,result.reply().at("/candidates/0/poiname").asText());
-                var candidates = result.reply().path("candidates");
-                assertEquals(normalize(EvaluationEvidence.copy(wanted)),normalize(candidates));
+                assertFalse(result.reply().path("payload").has("intent"));
+                assertTrue(result.reply().at("/payload/navigationProposal/stops").toString().contains(label), result.reply().toString());
                 assertEquals(JSON.valueToTree(permissions),result.events().getFirst().data().path("permissions"));
-                assertEquals(business.speakText(),result.reply().path("speakText").asText());
                 assertEquals(samples.size(),result.events().stream().filter(e->e.kind().equals("source")).count());
                 assertEquals("ok",result.events().stream().filter(e->e.kind().equals("source")).findFirst()
                         .orElseThrow().data().path("status").asText());
@@ -312,17 +311,6 @@ class EvaluationParityTest {
             assertArrayEquals(bytes,server.takeRequest(2,TimeUnit.SECONDS).getBody().readByteArray());
             assertEquals(2,server.getRequestCount());
         }
-    }
-
-    private static JsonNode normalize(JsonNode node) {
-        var result = node.deepCopy();
-        for (var candidate : result) for (var evidence : candidate.path("conditionEvidence")) {
-            if (evidence.has("retrievedAt")) {
-                Instant.parse(evidence.get("retrievedAt").asText());
-                ((com.fasterxml.jackson.databind.node.ObjectNode)evidence).remove("retrievedAt");
-            }
-        }
-        return result;
     }
 
     private static McpSkillRegistry businessRegistry(RuntimeManifest m, JsonNode samples) {
@@ -383,15 +371,19 @@ class EvaluationParityTest {
             for (int count : List.of(8,9)) {
                 var manifest = manifest(count,false,"amap");
                 var turns = JSON.createArrayNode().add(call("resolve_navigation",args));
-                var clean = engine.run(run(manifest,"replay",turns,fixed,Set.of("maps_weather")));
+                var input = run(manifest,"replay",turns,fixed,Set.of("maps_weather"));
+                var context = (com.fasterxml.jackson.databind.node.ObjectNode)input.context();
+                context.putArray("capabilities").add("navigation_proposal_v1");
+                context.putObject("navigationContext").put("turnId","turn").putNull("base");
+                var clean = engine.run(input);
                 assertEquals("ok",clean.status());
-                assertEquals("choose_destination",clean.reply().at("/intent/intent").asText());
+                assertTrue(clean.reply().at("/payload/navigationProposal/stops").toString().contains(place));
                 var extra = count==8 ? call("maps_weather",Map.of("city","上海")) :
                         call("mcp_tools_execute",Map.of("name","maps_weather","arguments",Map.of("city","上海")));
                 var weather = (com.fasterxml.jackson.databind.node.ObjectNode)extra.at("/choices/0/message/tool_calls/0");
                 ((ArrayNode)turns.at("/0/choices/0/message/tool_calls")).insert(0,weather.put("id","extra"));
-                var bad = engine.run(run(manifest,"replay",turns,fixed,Set.of("maps_weather")));
-                assertEquals(clean.reply(),bad.reply(),bad.toString());
+                var bad = engine.run(input);
+                assertEquals(clean.reply().at("/payload/navigationProposal/stops/0/candidates/0/name"),bad.reply().at("/payload/navigationProposal/stops/0/candidates/0/name"),bad.toString());
                 assertEquals("failed",bad.status());
                 assertTrue(bad.reasons().contains("forbidden"));
                 assertEquals(1,bad.events().stream().filter(e -> "source".equals(e.kind())
@@ -558,9 +550,12 @@ class EvaluationParityTest {
                     JSON.createObjectNode().put("latitude",39.92).put("longitude",116.45),JSON.createArrayNode(),
                     "replay",samples,CLOCK.instant().toString(),JSON.createArrayNode().add(call("resolve_navigation",args)),
                     Set.of(),Set.of());
+            var context = (com.fasterxml.jackson.databind.node.ObjectNode)test.context();
+            context.putArray("capabilities").add("navigation_proposal_v1");
+            context.putObject("navigationContext").put("turnId","turn").putNull("base");
             var result = runner(server).run(test);
             assertEquals("ok",result.status(),result.toString());
-            assertEquals(hub+"T2航站楼",result.reply().at("/candidates/0/poiname").asText());
+            assertEquals(hub+"T2航站楼",result.reply().at("/payload/navigationProposal/stops/0/candidates/0/name").asText());
             assertEquals(4,result.events().stream().filter(e->"amap-rest".equals(e.source())).count());
             assertFalse(result.toString().contains("116.45"));
             assertEquals(0,server.getRequestCount());

@@ -14,7 +14,7 @@ import static org.junit.jupiter.api.Assertions.*;
 
 class NavigationEvidenceAssemblyTest {
     @Test void negotiatedTurnRevalidatesOnlyTheOriginalSessionWithoutAModelOrLegacyCommand() {
-        var f = new NavigationAttributeAssemblyTest();
+        var f = new NavigationAttributeFixture();
         try {
             org.mockito.Mockito.when(f.registry.currentSnapshot()).thenReturn(RegistrySnapshot.empty());
             var config = new BusinessBackendConfig();
@@ -50,7 +50,7 @@ class NavigationEvidenceAssemblyTest {
     }
 
     @Test void aFreshObservationIsRequiredForTheSelectedCandidate() {
-        var fixture = new NavigationAttributeAssemblyTest();
+        var fixture = new NavigationAttributeFixture();
         try {
             var authority = new NavigationEvidenceService(fixture.source, NavigationChargingSource.UNAVAILABLE, Clock.systemUTC());
             var offer = authority.prepare(fixture.context, "去现在营业的咖啡厅").join();
@@ -67,7 +67,7 @@ class NavigationEvidenceAssemblyTest {
     }
 
     @Test void chargingRecheckMatchesTheWholeItineraryAndRejectsUnverifiedSubstitution() {
-        var fixture = new NavigationChargingAssemblyTest();
+        var fixture = new NavigationChargingFixture();
         try {
             var authority = new NavigationEvidenceService(NavigationAttributeSource.UNAVAILABLE,fixture.source, Clock.systemUTC());
             var offer = authority.prepare(fixture.context, "去北京南站先充电，到达至少20%").join();

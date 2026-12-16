@@ -107,8 +107,6 @@ android {
     buildTypes {
         getByName("debug") {
             enableUnitTestCoverage = true
-            buildConfigField("boolean", "NAVIGATION_PROPOSAL_TEST",
-                (providers.gradleProperty("navigationProposalTest").orNull == "true").toString())
             // 环境由构建类型绑定，手机端不提供服务器切换入口。
             buildConfigField("String", "ONLINE_CONFIG_ASSET", "\"${debugOnlineConfigAsset()}\"")
             // D03c:debug 保留明文 ws:// 例外(局域网/dev 栈联调)
@@ -116,7 +114,6 @@ android {
         }
         getByName("release") {
             isMinifyEnabled = false
-            buildConfigField("boolean", "NAVIGATION_PROPOSAL_TEST", "false")
             buildConfigField("String", "ONLINE_CONFIG_ASSET", "\"demo-full.json\"")
             // D03c:发布构建禁用非必要明文,生产走 wss://
             manifestPlaceholders["usesCleartextTraffic"] = "false"

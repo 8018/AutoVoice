@@ -24,17 +24,17 @@ class NavigationTimingTest {
                     }
                 }
                 withTimeout(60000) { model.uiState.first { it.assemblyReady && it.mode == DemoMode.DEMO_FULL } }
-                check(model.uiState.value.navigationCandidates.isEmpty())
+                check(model.uiState.value.navigationPanel == null)
                 delay(1500)
                 withContext(Dispatchers.Main) {
                     check(model.submitText("导航到上海虹桥机场T2航站楼")) { model.uiState.value.textInputError.orEmpty() }
                 }
-                val ui = withTimeout(40000) { model.uiState.first { it.navigationCandidates.isNotEmpty() } }
-                val id = checkNotNull(ui.navigation.originTurnId)
-                android.util.Log.i("DevNavTiming", "id=$id candidates=${ui.navigationCandidates.size}")
-                check(ui.navigationCandidates.any { it.poiname.contains("T2", true) || it.poiname.contains("2号航站楼") })
+                val ui = withTimeout(40000) { model.uiState.first { it.navigationPanel?.options?.isNotEmpty() == true } }
+                val panel = checkNotNull(ui.navigationPanel)
+                android.util.Log.i("DevNavTiming", "candidates=${panel.options.size}")
+                check(panel.options.any { it.second.contains("T2", true) || it.second.contains("2号航站楼") })
                 delay(6000)
-                withContext(Dispatchers.Main) { model.dismissNavigationCandidates(ui.navigation) }
+                withContext(Dispatchers.Main) { model.navigationClick(panel, null) }
                 delay(1500)
             }
         } finally {

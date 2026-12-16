@@ -251,7 +251,7 @@ jobs:
         working-directory: AutoVoice
         run: |
           ./gradlew :app:testIflytekDebugUnitTest --tests '*NavigationWireReplayTest' --rerun \
-            -PnavigationProposalTest=true -PuseIflytekStub=true
+            -PuseIflytekStub=true
       - name: Verify every frozen variant against its gateway and device evidence
         run: node shared/verify-navigation-replay.mjs "$NAV_REPLAY_DIR"
       - name: Archive verified synthetic replay records

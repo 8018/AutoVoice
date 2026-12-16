@@ -133,7 +133,7 @@ class MainActivity : ComponentActivity() {
                         com.autovoice.app.ui.EmbeddedNavigationMap(state.embedded, viewModel.navigationRuntime)
                     } else VoiceScreen(
                         navigationPanel = {
-                            state.navigationPanel?.let { com.autovoice.app.ui.NavigationQuestion(it, viewModel) }
+                            state.navigationPanel?.let { com.autovoice.app.ui.NavigationQuestion(it, viewModel, allowSave = true) }
                             com.autovoice.app.ui.NavigationRuntimePanel(state.embedded, viewModel.navigationRuntime)
                         },
                         systemAssistant = active,
@@ -193,19 +193,11 @@ class MainActivity : ComponentActivity() {
                         onWeakNetworkChange = viewModel::setWeakNetwork,
                         onSubmitText = viewModel::submitText,
                         onClimate = viewModel::controlClimate,
-                        onSelectDraftStop = viewModel::selectNavigationDraftStop,
-                        onConfirmDraft = viewModel::confirmNavigationDraft,
-                        onDismissDraft = viewModel::dismissNavigationDraft,
-                        onSaveNavigationCandidate = viewModel::saveNavigationCandidate,
                         onSaveCurrentNavigationPlace = viewModel::saveCurrentNavigationPlace,
                         onDeleteSavedNavigationPlace = viewModel::deleteSavedNavigationPlace,
                         onConfirmSavedNavigationPlace = viewModel::confirmSavedNavigationPlace,
                         onCancelSavedNavigationPlace = viewModel::cancelSavedNavigationPlace,
                         onRefreshSavedPlaces = viewModel::refreshSavedPlaces,
-                        onPreviewRoute = viewModel::previewCurrentRoute,
-                        onDismissNavigationCandidates = viewModel::dismissNavigationCandidates,
-                        onCandidatesDrawn = viewModel::candidatesDrawn,
-                        onSelectNavigationCandidate = viewModel::selectNavigationCandidate,
                         onDismissTravelGuide = viewModel::dismissTravelGuide,
                     )
                 }

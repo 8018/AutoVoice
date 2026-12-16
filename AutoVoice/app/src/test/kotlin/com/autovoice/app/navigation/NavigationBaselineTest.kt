@@ -1,6 +1,6 @@
 package com.autovoice.app.navigation
 
-import com.autovoice.voicebusiness.navigation.NavigationExecutor
+import com.autovoice.business.AdoptedTurn
 import com.autovoice.voicecore.Intent
 import com.autovoice.voicecore.SlotValue
 import org.json.JSONArray
@@ -19,13 +19,12 @@ class NavigationBaselineTest {
         return List(rows.length()) { index ->
             val row = rows.getJSONObject(index)
             DynamicTest.dynamicTest(row.getString("caseId")) {
-                val opened = mutableListOf<String>()
-                val executor = NavigationExecutor { uri -> opened.add(uri) }
+                val input = NavigationInputController({}, { error("Legacy action must not dispatch") })
                 val turns = listOfNotNull(row, row.optJSONObject("followUp"))
                 for (turn in turns) {
                     val expected = turn.getJSONObject("legacy")
                     val action = expected.getString("intent")
-                    val before = opened.size
+                    val id = turn.getString("caseId")
                     if (action != "text") {
                         val slots = expected.getJSONObject("slots")
                         val intent = Intent(
@@ -39,11 +38,10 @@ class NavigationBaselineTest {
                                 }
                             },
                         )
-                        val result = executor.executeWithResult(intent, turn.getString("caseId"))
-                        assertEquals(expected.getString("status"), result.status.name)
-                        assertEquals(expected.optString("error", ""), result.error?.name.orEmpty())
+                        input.capture(id)
+                        input.adopt(AdoptedTurn(id, "", intent))
+                        assertEquals(null, input.current)
                     }
-                    assertEquals(expected.getInt("starts"), opened.size - before, turn.getString("caseId"))
                 }
             }
         }

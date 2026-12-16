@@ -2,19 +2,16 @@ package com.autovoice.server.app;
 
 import com.autovoice.server.navigation.NavigationModelPolicy;
 import com.autovoice.server.agentloop.AgentExecutionRuntime;
-import com.autovoice.server.navigation.NavigationCandidateReplies;
 import com.autovoice.server.asrgateway.AliyunAsrProvider;
 import com.autovoice.server.asrgateway.AliyunTokenClient;
 import com.autovoice.server.asrgateway.IflytekIatAsrProvider;
 import com.autovoice.server.contracts.AsrProvider;
 import com.autovoice.server.contracts.LlmProvider;
-import com.autovoice.server.contracts.NavigationDialog;
 import com.autovoice.server.contracts.NavigationRoutePreview;
 import com.autovoice.server.contracts.ToolProvider;
 import com.autovoice.server.contracts.TravelGuideProvider;
 import com.autovoice.server.contracts.telemetry.TelemetryRecorder;
 import com.autovoice.server.llm.DeepSeekLlmProvider;
-import com.autovoice.server.navigation.NavigationDialogService;
 import com.autovoice.server.skillmcp.McpSkillRegistry;
 import com.autovoice.server.navigationcap.NavigationCapability;
 import com.autovoice.server.skillmcp.SystemPromptStore;
@@ -29,17 +26,6 @@ import java.util.List;
 /** Shared ASR, business LLM and navigation assembly for both speech build variants. */
 @Configuration
 public class BusinessBackendConfig {
-    private final TelemetryRecorder navigationRecorder;
-
-    public BusinessBackendConfig() {
-        this(com.autovoice.server.contracts.telemetry.NoopTelemetryRecorder.INSTANCE);
-    }
-
-    @org.springframework.beans.factory.annotation.Autowired
-    public BusinessBackendConfig(TelemetryRecorder navigationRecorder) {
-        this.navigationRecorder = navigationRecorder;
-    }
-
     @Bean
     public AgentExecutionRuntime agentExecutionRuntime() {
         return new AgentExecutionRuntime();
@@ -97,12 +83,6 @@ public class BusinessBackendConfig {
                 .map(bound -> bound.enrichLocation(context, deadline)).orElse(context));
     }
 
-    public com.autovoice.server.contracts.BusinessDialogue businessDialogue(
-            boolean enabled,
-            McpSkillRegistry registry, AgentExecutionRuntime runtime) {
-        return businessDialogue(enabled,registry,runtime,com.autovoice.server.navigation.NavigationAttributeSource.UNAVAILABLE);
-    }
-
     @Bean
     @org.springframework.boot.autoconfigure.condition.ConditionalOnMissingBean(com.autovoice.server.navigation.NavigationAttributeSource.class)
     public com.autovoice.server.navigation.NavigationAttributeSource navigationAttributeSource() {
@@ -116,23 +96,12 @@ public class BusinessBackendConfig {
     }
 
     @Bean
-    public com.autovoice.server.contracts.BusinessDialogue businessDialogue(@Value("${autovoice.business-dialogue.enabled:false}") boolean enabled,McpSkillRegistry registry,
-            AgentExecutionRuntime runtime,com.autovoice.server.navigation.NavigationAttributeSource attributes,
-            com.autovoice.server.navigation.NavigationChargingSource charging) {
-        if (!enabled) return com.autovoice.server.contracts.BusinessDialogue.NONE;
-        return new com.autovoice.server.businessdialogue.BusinessDialogueService(List.of(
-                new com.autovoice.server.navigation.NavigationBusinessPolicy((context, arguments) -> {
-                    var trace = com.autovoice.server.navigationcap.NavigationTrace.create(navigationRecorder,
-                            (String) context.attrs().get("requestId"), "");
-                    return runtime.submitToolRead(() -> NavigationCandidateReplies.fromResolution(
-                            registry.callToolWithTrace(NavigationCandidateReplies.RESOLVE_TOOL, arguments, trace)).orElseThrow());
-                },attributes,charging,Clock.systemUTC())));
-    }
-
     public com.autovoice.server.contracts.BusinessDialogue businessDialogue(
-            boolean enabled,McpSkillRegistry registry,
-            AgentExecutionRuntime runtime,com.autovoice.server.navigation.NavigationAttributeSource source) {
-        return businessDialogue(enabled,registry,runtime,source,com.autovoice.server.navigation.NavigationChargingSource.UNAVAILABLE);
+            @Value("${autovoice.business-dialogue.enabled:false}") boolean enabled,
+            List<com.autovoice.server.contracts.BusinessDomainPolicy> policies) {
+        return enabled && !policies.isEmpty()
+                ? new com.autovoice.server.businessdialogue.BusinessDialogueService(policies)
+                : com.autovoice.server.contracts.BusinessDialogue.NONE;
     }
 
     @Bean
@@ -164,13 +133,6 @@ public class BusinessBackendConfig {
                 registry,runtime,clock,
                 text -> attributes.supports(text) || charging.supports(text),verifier,
                 new NavigationEvidenceService(attributes, charging, clock));
-    }
-
-    @Bean
-    public NavigationDialog navigationDialog(McpSkillRegistry registry, AgentExecutionRuntime agentRuntime) {
-        return new NavigationDialogService(arguments -> agentRuntime.submitToolRead(() ->
-                NavigationCandidateReplies.fromResolution(registry.callTool(
-                        NavigationCandidateReplies.RESOLVE_TOOL, arguments)).orElseThrow()));
     }
 
     @Bean

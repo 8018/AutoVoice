@@ -84,8 +84,13 @@ class UmbrellaReplayTest {
         for (String variant : List.of("baseline","candidate")) {
             String prompt = variant.equals("baseline") ? PROMPT : PROMPT+RULE;
             var manifest = baseline.withPrompt(prompt);
+            var context = (com.fasterxml.jackson.databind.node.ObjectNode)row.path("context").deepCopy();
+            if (id.startsWith("G")) {
+                context.putArray("capabilities").add("navigation_proposal_v1");
+                context.putObject("navigationContext").put("turnId","turn").putNull("base");
+            }
             var request = new Run("offline-"+id+"-"+variant,id,variant,manifest,prompt,
-                    row.path("input").asText(),row.path("context"),row.path("history"),"replay",row.path("fixtures"),
+                    row.path("input").asText(),context,row.path("history"),"replay",row.path("fixtures"),
                     row.path("clock").asText(),row.path("modelTurns"),forbidden,Set.of());
             var result = engine.run(request);
             assertEquals("ok",result.status(),result.toString());
@@ -94,10 +99,14 @@ class UmbrellaReplayTest {
             assertEquals(0,calls.get());
             assertTrue(result.events().stream().noneMatch(e->forbidden.contains(e.name())));
             var sources = result.events().stream().filter(e->"source".equals(e.kind())).toList();
-            var choices = result.reply().path("candidates");
-            var text = result.reply().path("text").asText("");
-            assertEquals(assertions.path("intent").asText(),result.reply().at("/intent/intent").asText("none"));
-            for (var expected : assertions.path("replyContains")) assertTrue(text.contains(expected.asText()),text);
+            var choices = result.reply().at("/payload/navigationProposal/stops/0/candidates");
+            var text = (id.startsWith("G") ? result.reply().path("payload") : result.reply()).path("text").asText("");
+            if (id.startsWith("G")) assertFalse(result.reply().path("payload").has("intent"));
+            else assertEquals(assertions.path("intent").asText(),result.reply().at("/intent/intent").asText("none"));
+            // A missing stop is represented on the wire; wording is owned by the device.
+            if (id.equals("G10")) assertEquals("杭州新闻大厦",
+                    result.reply().at("/payload/navigationProposal/stops/0/missing").asText());
+            else for (var expected : assertions.path("replyContains")) assertTrue(text.contains(expected.asText()),text);
             for (var excluded : assertions.path("replyExcludes")) assertFalse(text.contains(excluded.asText()),text);
             for (var expected : assertions.path("candidateContains"))
                 assertTrue(choices.toString().contains(expected.asText()),choices.toString());
@@ -114,7 +123,7 @@ class UmbrellaReplayTest {
                     assertTrue(result.timings().containsKey("candidateMs"));
                     if ("G03".equals(id)) {
                         assertEquals(2,choices.size());
-                        choices.forEach(c->assertTrue(c.path("poiname").asText().startsWith("星巴克(北京")));
+                        choices.forEach(c->assertTrue(c.path("name").asText().startsWith("星巴克(北京")));
                     }
                     if ("G04".equals(id)) {
                         assertTrue(sources.stream().anyMatch(e->"maps_text_search".equals(e.name())

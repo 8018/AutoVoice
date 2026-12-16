@@ -18,16 +18,16 @@ class OperationIdTest {
         assertNull(resolve("unknown", "power_on"))
     }
 
-    @Test fun `navigation operations resolve from current and legacy commands`() {
-        assertEquals("navigation.navigate", resolve("navigation", "navigate"))
-        assertEquals("navigation.plan_route", resolve("navigation", "navigate",
+    @Test fun `navigation requires the adopted input owner even with old action metadata`() {
+        assertNull(resolve("navigation", "navigate"))
+        assertNull(resolve("navigation", "navigate",
             mapOf("waypoints" to SlotValue.StringValue("[{}]"))))
-        assertEquals("navigation.select", resolve("navigation", "navigate",
+        assertNull(resolve("navigation", "navigate",
             mapOf("navigationOperation" to SlotValue.StringValue("select"))))
-        assertEquals("navigation.select", resolve("navigation", "navigate",
+        assertNull(resolve("navigation", "navigate",
             mapOf("candidateId" to SlotValue.StringValue("c1"))))
-        assertEquals("navigation.choose_destination", resolve("navigation", "choose_destination"))
-        assertEquals("navigation.cancel_navigation", resolve("navigation", "cancel_navigation"))
+        assertNull(resolve("navigation", "choose_destination"))
+        assertNull(resolve("navigation", "cancel_navigation"))
         assertNull(resolve("navigation", "select"))
     }
 }

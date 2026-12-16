@@ -51,7 +51,7 @@ val verifyServerModuleBoundaries by tasks.registering {
                 val conf = project(module).configurations.getByName(name)
                 val graph = conf.incoming.resolutionResult
                 require(graph.allDependencies.none { it is UnresolvedDependencyResult }) { "Unresolved $module $name" }
-                val forbidden = setOf(":navigation-domain", ":capability-navigation", ":navigation-compat")
+                val forbidden = setOf(":navigation-domain", ":capability-navigation", ":navigation-model")
                 val leaked = graph.allComponents.mapNotNull { (it.id as? ProjectComponentIdentifier)?.projectPath }
                     .filter { it in forbidden }
                 require(leaked.isEmpty()) { "Navigation implementation in $module $name: $leaked" }

@@ -5,14 +5,6 @@ import com.autovoice.gatewayclient.NavigationProposalWire
 import com.autovoice.protocol.navigation.NavigationWire
 import com.autovoice.voicecore.session.CloudRequestFailedException
 
-data class GatewayNavigationContext(
-    val taskId: String,
-    val revision: Long,
-    val interactionId: String,
-    val selectionId: String,
-    val active: Boolean,
-)
-
 /**
  * AutoVoice protocol commands over a transport-only [GatewayClient].
  *
@@ -41,7 +33,6 @@ class GatewayProtocolSender(
         if (proposal == null || proposal.turnId() != payload["utteranceId"]) {
             throw CloudRequestFailedException("Invalid navigation turn")
         }
-        payload.remove("taskDialogVersion")
         payload["navigationContext"] = buildMap<String, Any?> {
             put("turnId", proposal.turnId())
             put("base", proposal.base())
@@ -55,18 +46,6 @@ class GatewayProtocolSender(
         channel.sendEncoded(message)
     }
 
-    fun navigationSelection(sessionId: String, context: GatewayNavigationContext) = channel.send(
-        "navigation_selection_start",
-        mapOf(
-            "sessionId" to sessionId,
-            "selectionId" to context.selectionId,
-            "taskId" to context.taskId,
-            "taskRevision" to context.revision,
-            "interactionId" to context.interactionId,
-            "active" to context.active,
-        ),
-    )
-
     fun audioStart(
         sessionId: String,
         segmentId: String? = null,
@@ -74,7 +53,6 @@ class GatewayProtocolSender(
         latitude: Double? = null,
         longitude: Double? = null,
         attempt: Int = 0,
-        navigationContext: GatewayNavigationContext? = null,
         proposal: NavigationWire.Reference? = utteranceId?.let(::capture),
     ) {
         val payload = linkedMapOf<String, Any?>(
@@ -83,21 +61,12 @@ class GatewayProtocolSender(
             "channels" to channels,
             "encoding" to encoding,
             "attempt" to attempt,
-            // Presence tells a new server not to reuse server-side dialogue state after reconnect.
-            // Old clients omit this field and keep the legacy selectionId-only behaviour.
-            "taskDialogVersion" to 1,
         )
         segmentId?.let { payload["segmentId"] = it }
         utteranceId?.let { payload["utteranceId"] = it }
         if (latitude != null && longitude != null) {
             payload["latitude"] = latitude
             payload["longitude"] = longitude
-        }
-        navigationContext?.let {
-            payload["navigationSelectionId"] = it.selectionId
-            payload["navigationTaskId"] = it.taskId
-            payload["navigationTaskRevision"] = it.revision
-            payload["navigationInteractionId"] = it.interactionId
         }
         sendInput("audio_start", payload, proposal)
         segmentBytes = 0

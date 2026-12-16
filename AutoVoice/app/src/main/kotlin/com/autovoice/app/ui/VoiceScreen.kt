@@ -1,8 +1,5 @@
 package com.autovoice.app.ui
 
-import com.autovoice.voicebusiness.navigation.NavigationExecutor.NavigationCandidate
-import com.autovoice.voicebusiness.navigation.NavigationTripDraft
-import com.autovoice.voicebusiness.navigation.NavigationExecutor.Companion.PREPARING_MULTISTOP
 import com.autovoice.voicebusiness.navigation.SavedPlaceKind
 import com.autovoice.voicebusiness.navigation.SavedPlaceEdit
 
@@ -42,7 +39,6 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
 import com.autovoice.app.DemoMode
-import com.autovoice.voicebusiness.navigation.NavigationSnapshot
 import com.autovoice.app.UiState
 import com.autovoice.app.VoiceUiPhase
 import com.autovoice.app.health.ComponentHealthPanel
@@ -56,19 +52,11 @@ fun VoiceScreen(
     onWeakNetworkChange: (Boolean) -> Unit,
     onSubmitText: (String) -> Boolean,
     onClimate: (String) -> Unit = {},
-    onDismissNavigationCandidates: (NavigationSnapshot) -> Unit,
-    onSelectNavigationCandidate: (NavigationSnapshot, com.autovoice.voicebusiness.navigation.NavigationExecutor.NavigationCandidate) -> Unit,
-    onSelectDraftStop: (Long, String) -> Unit,
-    onConfirmDraft: (Long) -> Unit,
-    onDismissDraft: (Long) -> Unit,
-    onSaveNavigationCandidate: (NavigationSnapshot, NavigationCandidate, SavedPlaceKind) -> Unit,
     onSaveCurrentNavigationPlace: (SavedPlaceKind) -> Unit,
     onDeleteSavedNavigationPlace: (SavedPlaceKind) -> Unit,
     onConfirmSavedNavigationPlace: (SavedPlaceEdit) -> Unit,
     onCancelSavedNavigationPlace: (SavedPlaceEdit) -> Unit,
     onRefreshSavedPlaces: () -> Unit,
-    onPreviewRoute: () -> Unit,
-    onCandidatesDrawn: (NavigationSnapshot) -> Unit = {},
     onDismissTravelGuide: (String) -> Unit,
     navigationPanel: @Composable () -> Unit = {},
     assistant: @Composable () -> Unit = {},
@@ -138,8 +126,6 @@ fun VoiceScreen(
                 error = state.textInputError,
                 onSubmit = onSubmitText,
             )
-            if (!state.embedded.embeddedEnabled) NavigationStatus(state)
-            if (state.navigation.trip != null) TextButton(onClick = onPreviewRoute) { Text("预览路线") }
             state.savedPlaces.message?.let { Text(it) }
             WakeGuidance(state)
         }
@@ -150,30 +136,6 @@ fun VoiceScreen(
     }
     state.savedPlaces.edit?.let { edit ->
         SavedNavigationPlaceConfirmation(edit, onConfirmSavedNavigationPlace, onCancelSavedNavigationPlace)
-    }
-    val draft = state.navigation.draft
-    if (draft != null && state.savedPlaces.edit == null) {
-        NavigationDraftDialog(
-            draft = draft,
-            normalizing = state.navigation.normalizingDraft,
-            embeddedEnabled = state.embedded.embeddedEnabled,
-            candidates = state.navigationCandidates,
-            onSelect = { onSelectDraftStop(draft.revision, it.candidateId) },
-            onConfirm = { onConfirmDraft(draft.revision) },
-            onDismiss = { onDismissDraft(draft.revision) },
-        )
-    } else if (!systemAssistant && state.navigationCandidates.isNotEmpty() && state.savedPlaces.edit == null) {
-
-        val drawn = androidx.compose.runtime.remember(state.navigation.originTurnId, state.navigation.candidateVersion) {
-            java.util.concurrent.atomic.AtomicBoolean()
-        }
-        NavigationCandidateDialog(
-            onSave = { candidate, kind -> onSaveNavigationCandidate(state.navigation, candidate, kind) },
-            onDrawn = { if (drawn.compareAndSet(false, true)) onCandidatesDrawn(state.navigation) },
-            candidates = state.navigationCandidates,
-            onDismissRequest = { onDismissNavigationCandidates(state.navigation) },
-            onSelect = { candidate -> onSelectNavigationCandidate(state.navigation, candidate) },
-        )
     }
     if (!systemAssistant && state.travelGuide.visible) {
         val guide = state.travelGuide
@@ -261,20 +223,6 @@ private fun ConversationCard(state: UiState) {
 }
 
 @Composable
-private fun NavigationStatus(state: UiState) {
-    val trip = state.navigation.trip ?: return
-    val status = when (state.navigation.handoff) {
-        com.autovoice.voicebusiness.navigation.NavigationHandoff.OPENING -> "正在打开高德…"
-        com.autovoice.voicebusiness.navigation.NavigationHandoff.ACCEPTED -> "已交给高德：${trip.destination.name}"
-        com.autovoice.voicebusiness.navigation.NavigationHandoff.FAILED -> "未能打开高德，请确认已安装高德地图。"
-        else -> "目的地：${trip.destination.name}"
-    }
-    Surface(modifier = Modifier.fillMaxWidth(), shape = RoundedCornerShape(16.dp), color = MaterialTheme.colorScheme.secondaryContainer) {
-        Text(status, modifier = Modifier.padding(16.dp), style = MaterialTheme.typography.bodyMedium)
-    }
-}
-
-@Composable
 private fun WakeGuidance(state: UiState) {
     Box(modifier = Modifier.fillMaxWidth().padding(vertical = 8.dp), contentAlignment = Alignment.Center) {
         Text(
@@ -283,105 +231,6 @@ private fun WakeGuidance(state: UiState) {
             color = MaterialTheme.colorScheme.primary,
         )
     }
-}
-
-@Composable
-private fun NavigationDraftDialog(
-    draft: NavigationTripDraft,
-    normalizing: Boolean,
-    embeddedEnabled: Boolean,
-    candidates: List<NavigationCandidate>,
-    onSelect: (NavigationCandidate) -> Unit,
-    onConfirm: () -> Unit,
-    onDismiss: () -> Unit,
-) {
-    AlertDialog(
-        onDismissRequest = onDismiss,
-        title = { Text("行程草稿") },
-        text = {
-            Column(
-                modifier = Modifier.heightIn(max = 360.dp).verticalScroll(rememberScrollState()),
-                verticalArrangement = Arrangement.spacedBy(8.dp),
-            ) {
-                draft.stops.forEachIndexed { index, stop ->
-                    val role = if (index == draft.stops.lastIndex) "终点" else "途经点 ${index + 1}"
-                    val place = stop.target?.name ?: "${stop.query}（待确认）"
-                    Text("$role · $place")
-                }
-                if (normalizing) Text(PREPARING_MULTISTOP)
-                draft.nextStopIndex?.let { index ->
-                    Text("请选择第${index + 1}站", fontWeight = FontWeight.SemiBold)
-                    candidates.forEachIndexed { i, candidate ->
-                        TextButton(onClick = { onSelect(candidate) }) {
-                            val address = candidate.address.takeIf(String::isNotBlank)?.let { " · $it" }.orEmpty()
-                            val evidence = candidate.matchSummary.takeIf(String::isNotBlank)?.let { " · $it" }.orEmpty()
-                            Text("${i + 1}. ${candidate.poiname}$address$evidence")
-                        }
-                    }
-                }
-            }
-        },
-        confirmButton = {
-            if (draft.isReady && !normalizing) Button(onClick = onConfirm) {
-                Text(if (draft.previewPreference != null || embeddedEnabled) "确认并查询路线" else "确认并打开高德")
-            }
-        },
-        dismissButton = { TextButton(onClick = onDismiss) { Text("放弃行程") } },
-    )
-}
-
-@Composable
-private fun NavigationCandidateDialog(
-    onSave: (NavigationCandidate, SavedPlaceKind) -> Unit,
-    onDrawn: () -> Unit,
-    candidates: List<com.autovoice.voicebusiness.navigation.NavigationExecutor.NavigationCandidate>,
-    onDismissRequest: () -> Unit,
-    onSelect: (com.autovoice.voicebusiness.navigation.NavigationExecutor.NavigationCandidate) -> Unit,
-) {
-    AlertDialog(
-        onDismissRequest = onDismissRequest,
-        title = { Text("请选择导航目的地") },
-        text = {
-            Column(
-                modifier = Modifier.drawWithContent { drawContent(); onDrawn() }.heightIn(max = 360.dp).verticalScroll(rememberScrollState()),
-                verticalArrangement = Arrangement.spacedBy(10.dp),
-            ) {
-                candidates.forEachIndexed { index, candidate ->
-                    Surface(
-                        modifier = Modifier.fillMaxWidth().clickable { onSelect(candidate) },
-                        shape = MaterialTheme.shapes.small,
-                        color = MaterialTheme.colorScheme.surfaceVariant,
-                    ) {
-                        Column(Modifier.padding(10.dp)) {
-                            Text(
-                                text = "${index + 1}. ${candidate.poiname}",
-                                style = MaterialTheme.typography.titleSmall,
-                                fontWeight = FontWeight.SemiBold,
-                            )
-                            Row {
-                                TextButton(onClick = { onSave(candidate, SavedPlaceKind.HOME) }) { Text("设为家") }
-                                TextButton(onClick = { onSave(candidate, SavedPlaceKind.WORK) }) { Text("设为公司") }
-                            }
-                            if (candidate.address.isNotBlank()) {
-                                Text(
-                                    text = candidate.address,
-                                    style = MaterialTheme.typography.bodySmall,
-                                    color = MaterialTheme.colorScheme.onSurfaceVariant,
-                                )
-                            }
-                        }
-                    }
-                }
-            }
-        },
-        confirmButton = {
-            Text(
-                text = "请说“第几个”或具体地址名称",
-                style = MaterialTheme.typography.labelMedium,
-                color = MaterialTheme.colorScheme.primary,
-            )
-        },
-    )
 }
 
 @Composable

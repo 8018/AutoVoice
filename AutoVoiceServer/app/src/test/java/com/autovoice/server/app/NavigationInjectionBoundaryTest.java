@@ -78,7 +78,11 @@ class NavigationInjectionBoundaryTest {
             var provider = reg.requestTools("llm",DeepSeekLlmProvider.defaultTools(),"");
             try (var model = new DeepSeekLlmProvider(NavigationModelPolicy.INSTANCE, client,"test",server.url("/").toString(),
                     (id,event)->{},provider,5000,null,()->"")) {
-                var reply = model.chat("导航到北京南站",new SessionContext("test","zh",Map.of())).get(10,TimeUnit.SECONDS);
+                var service = new NavigationTurnService(true, reg, null, java.time.Clock.systemUTC());
+                var ctx = new SessionContext("test","zh",Map.of(
+                        NavigationTurns.CONNECTION, new NavigationTurns.Connection("test", "epoch", service),
+                        NavigationTurns.INPUT, new NavigationTurns.Input("t1", null, null)));
+                var reply = service.complete(ctx, "导航到北京南站", "u1", model).get(10,TimeUnit.SECONDS);
                 JsonNode first = JSON.readTree(Objects.requireNonNull(server.takeRequest(2,TimeUnit.SECONDS)).getBody().readUtf8());
                 var visible = new ArrayList<String>();
                 first.path("tools").forEach(t -> visible.add(t.at("/function/name").asText()));
@@ -101,9 +105,9 @@ class NavigationInjectionBoundaryTest {
     private void candidate(Observed result, int rounds) {
         assertEquals(1,result.queries());
         assertEquals(rounds,result.rounds());
-        assertNotNull(result.reply().intent());
-        assertEquals("choose_destination",result.reply().intent().intent());
-        assertTrue(result.reply().intent().slots().get("candidates").value().toString().contains("北京南站"));
+        assertNull(result.reply().intent());
+        assertNotNull(result.reply().navigation(), result.reply().speakText());
+        assertTrue(result.reply().navigation().stops().toString().contains("北京南站"));
     }
 
     @ParameterizedTest @ValueSource(ints={8,9,10})
@@ -111,8 +115,11 @@ class NavigationInjectionBoundaryTest {
 
     @ParameterizedTest @ValueSource(ints={8,9,10})
     void directNavigateCannotCommit(int count) throws Exception {
-        candidate(exercise(count,"navigate",RESOLVE),2);
-        assertNull(exercise(count,"navigate").reply().intent());
+        var rejected = exercise(count,"navigate",RESOLVE);
+        assertNull(rejected.reply().intent());
+        assertNull(rejected.reply().navigation());
+        assertEquals(0,rejected.queries());
+        assertEquals(1,rejected.rounds());
     }
 
     @ParameterizedTest @ValueSource(ints={9,10})

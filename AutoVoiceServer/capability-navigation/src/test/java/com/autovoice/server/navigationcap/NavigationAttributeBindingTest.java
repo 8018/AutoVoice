@@ -1,7 +1,6 @@
 package com.autovoice.server.navigationcap;
 
 import com.autovoice.server.navigation.NavigationAttributeVerifier.*;
-import com.autovoice.server.navigation.NavigationCandidateReplies;
 import com.fasterxml.jackson.databind.*;
 import org.junit.jupiter.api.Test;
 import java.time.*;
@@ -39,8 +38,8 @@ class NavigationAttributeBindingTest {
     @Test void validSamePoiFacilityOpeningAndCategoryProduceExplainedReadonlyCandidate() throws Exception {
         var result=resolve(snapshot());var c=normal(result);assertEquals("poi1",c.path("poiId").asText());assertTrue(c.path("synthetic").asBoolean());
         assertEquals("TRUE",c.path("truth").asText());assertTrue(c.path("evidence").size()>=3);assertEquals(NOW.toString(),c.path("validUntil").asText());
-        var reply=NavigationCandidateReplies.fromResolution(result.toString()).orElseThrow();assertNull(reply.intent());
-        assertTrue(reply.text().contains("公开商场"));assertTrue(reply.text().contains("只读"));
+        assertFalse(result.has("intent"));
+        assertTrue(result.path("message").asText().contains("只读"));
     }
     @Test void falseAndUnknownRemainDistinctAndNoStrictConditionIsDropped() throws Exception {
         var denied=resolve(withFacts(List.of(proof("feature","有摩天轮",Truth.FALSE),proof("openNow","",Truth.TRUE))));unknown(denied);

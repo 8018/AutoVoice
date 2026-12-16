@@ -8,7 +8,6 @@ import com.autovoice.server.gateway.GatewayCodec;
 import com.autovoice.server.gateway.GatewayOptions;
 import com.autovoice.server.gateway.VoiceGatewayHandler;
 import com.autovoice.server.llm.DeepSeekLlmProvider;
-import com.autovoice.server.navigation.NavigationDialogService;
 import com.autovoice.server.navigationcap.NavigationSearchPolicy;
 import com.autovoice.server.nlu.NluService;
 import com.autovoice.server.session.SessionRegistry;
@@ -54,7 +53,6 @@ final class NavigationReplayCapture {
 
     Result capture() throws Exception {
         var sessions = new SessionRegistry();
-        var dialog = new NavigationDialogService(evidence.clock,60_000);
         var replies = new CopyOnWriteArrayList<String>();
         var ready = new CompletableFuture<JsonNode>();
         var review = new CompletableFuture<String>();
@@ -107,8 +105,8 @@ final class NavigationReplayCapture {
             var service = variant.equals("legacy-server") ? null : config.navigationTurns(flags,
                     registry,runtime,evidence.clock,evidence.attributes,evidence.charging,config.navigationVerifier());
             var online = provider(http,registry,runtime,caseId.equals("A06") || caseId.equals("X02")
-                    ? safetyModel() : model,dialog);
-            var options = GatewayOptions.builder().navigationTurns(service).navigationDialog(dialog)
+                    ? safetyModel() : model);
+            var options = GatewayOptions.builder().navigationTurns(service)
                     .authEnabled(true).authDevices(Map.of("fixture","test")).safetyTimeoutMs(6000).build();
             try (var gateway = new VoiceGatewayHandler(online,mock(TtsProvider.class),NluService.NONE,sessions,options)) {
                 gateway.afterConnectionEstablished(session);
@@ -140,7 +138,6 @@ final class NavigationReplayCapture {
                     var proposal = JSON.readTree(replies.getFirst()).at("/payload/navigationProposal");
                     query(gateway,session,sid,proposal,review);
                 }
-                assertFalse(dialog.hasPending(sessions.get(sid)),"unexpected legacy task");
                 assertTrue(registry.currentSnapshot().isIdle(),"source lease is still active");
                 assertEquals(input.arguments() == null ? 0 : 1,requests.get());
                 assertEquals(input.fixtures().size(),reads.get());
@@ -279,7 +276,7 @@ final class NavigationReplayCapture {
     }
 
     private OnlineSpeechProvider provider(OkHttpClient http, McpSkillRegistry registry, AgentExecutionRuntime runtime,
-                                           LlmProvider model, NavigationDialog dialog) {
+                                           LlmProvider model) {
         AsrProvider asr = (pcm,ctx) -> input.text();
         if ("stream".equals(variant)) asr = (StreamingAsrProvider)(ctx,sink) -> new StreamingAsrSession() {
             public void append(byte[] pcm) {}
@@ -290,12 +287,12 @@ final class NavigationReplayCapture {
                 return CompletableFuture.completedFuture(input.text());
             }
         };
-        if ("classic".equals(backend)) return new ClassicBackendConfig().onlineSpeechProvider(asr,model,dialog,
+        if ("classic".equals(backend)) return new ClassicBackendConfig().onlineSpeechProvider(asr,model,
                 TravelGuideProvider.NONE,LocationContextEnricher.NONE,BusinessDialogue.NONE);
         var props = new AppConfig.AutovoiceProperties(null,null,
                 new AppConfig.AutovoiceProperties.Secrets("","","","offline","","","","offline","test"),null,null,null,null);
         return new OmniBackendConfig().onlineSpeechProvider(http,asr,model,props,registry,new ChatSystemPromptStore(),
-                dialog,runtime,TravelGuideProvider.NONE,LocationContextEnricher.NONE,BusinessDialogue.NONE);
+                runtime,TravelGuideProvider.NONE,LocationContextEnricher.NONE,BusinessDialogue.NONE);
     }
 
     private void send(VoiceGatewayHandler gateway,WebSocketSession session,String sid,boolean negotiated) throws Exception {

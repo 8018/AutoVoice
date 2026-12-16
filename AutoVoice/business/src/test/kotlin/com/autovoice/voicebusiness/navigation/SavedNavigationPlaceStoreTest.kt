@@ -65,30 +65,19 @@ class SavedNavigationPlaceStoreTest {
         assertEquals(home, places.read(SavedPlaceKind.HOME))
     }
 
-    @Test fun homeNavigationHandsOffOnlyTheCurrentSavedPointAndStopsAfterDeletion() {
-        val opened = mutableListOf<String>()
-        val manager = AppDialogueManager(
-            interactionIdProvider = { "interaction:$it" },
-            onNavigation = {},
-            launchNavigation = { uri -> opened += uri; true },
-        )
-
-        assertTrue(places.navigate(SavedPlaceKind.HOME, "unset", manager).contains("常用地址"))
-        assertTrue(opened.isEmpty())
-
+    @Test fun homeNavigationOnlyExposesTheCurrentLocalPointAndStopsAfterDeletion() {
+        assertNull(places.snapshot("home"))
         store.save(profile, SavedPlaceKind.HOME, home)
-        places.navigate(SavedPlaceKind.HOME, "saved", manager)
-        val uri = opened.single()
-        assertTrue(uri.startsWith("androidamap://navi?"))
-        assertTrue(uri.contains("lat=31.2&lon=121.5&dev=1"))
-        assertFalse(uri.contains("私密"))
-        assertEquals("家庭地址", manager.navigationSession.snapshot.trip?.destination?.name)
-        assertEquals(NavigationHandoff.ACCEPTED, manager.navigationSession.snapshot.handoff)
+        val point = checkNotNull(places.snapshot("home"))
+        assertEquals("家庭地址", point.name)
+        assertEquals(31.2, point.point.lat)
+        assertEquals(121.5, point.point.lon)
+        assertEquals(com.autovoice.navigation.Crs.WGS84, point.point.crs)
+        assertFalse(point.savedVersion.isNullOrBlank())
 
         val removal = assertInstanceOf(SavedPlaceProposal.Ready::class.java, places.prepareDelete(SavedPlaceKind.HOME)).edit
         assertEquals(SavedPlaceCommit.DELETED, places.confirm(removal))
-        assertTrue(places.navigate(SavedPlaceKind.HOME, "after-delete", manager).contains("常用地址"))
-        assertEquals(1, opened.size)
+        assertNull(places.snapshot("home"))
     }
 
     @Test fun confirmationCannotReplaceAnAddressChangedSinceItWasShown() {

@@ -19,7 +19,6 @@ data class NavigationRouteSnapshot(
     val progress: MapProgress? = null,
     val stopping: String? = null,
     val search: MapSearch? = null,
-    val lastTrip: NavigationTrip? = null,
 )
 
 /** State changes are serialized by the app. Every asynchronous result checks its original scope. */
@@ -56,12 +55,6 @@ class NavigationRouteSession(private val elapsedMs: () -> Long) {
     private fun pendingPlan(operationId: String) =
         snapshot.plan?.takeIf { it.request.id == operationId && it.routes == null }
 
-    fun dismissPlan(planId: String): Boolean {
-        if (snapshot.starting != null || snapshot.plan?.request?.id != planId) return false
-        snapshot = snapshot.copy(plan = null)
-        return true
-    }
-
     fun reserveStart(tripId: String, planId: String, pathId: String): MapStart? {
         if (snapshot.starting != null || snapshot.active != null) return null
         val plan = snapshot.plan?.takeIf { it.selectable && it.request.id == planId } ?: return null
@@ -81,7 +74,7 @@ class NavigationRouteSession(private val elapsedMs: () -> Long) {
         if (snapshot.starting != request || identity.tripId != request.tripId ||
             identity.revision < 1 || identity.pathId != request.pathId) return false
         val trip = snapshot.plan?.request?.trip
-        snapshot = snapshot.copy(plan = null, starting = null, active = MapActiveTrip(identity, trip), lastTrip = trip)
+        snapshot = snapshot.copy(plan = null, starting = null, active = MapActiveTrip(identity, trip))
         return true
     }
 
@@ -155,13 +148,6 @@ class NavigationRouteSession(private val elapsedMs: () -> Long) {
     fun cancelSearch(): Boolean {
         if (snapshot.search == null) return false
         snapshot = snapshot.copy(search = null)
-        return true
-    }
-
-    fun leaveTracking(): Boolean {
-        if (snapshot.stopping == null && snapshot.starting == null) return false
-        val previous = snapshot.active?.trip ?: snapshot.plan?.request?.trip ?: snapshot.lastTrip
-        snapshot = NavigationRouteSnapshot(lastTrip = previous)
         return true
     }
 

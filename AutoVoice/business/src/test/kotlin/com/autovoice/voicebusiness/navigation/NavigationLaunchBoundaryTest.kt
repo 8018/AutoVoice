@@ -9,7 +9,6 @@ import org.junit.jupiter.api.Test
 class NavigationLaunchBoundaryTest {
     private val app = "app/src/main/kotlin/com/autovoice/app"
     private val runtime = "$app/navigation/NavigationRuntime.kt"
-    private val legacyPanel = "$app/ui/NavigationRuntimePanel.kt"
     private val assembly = "$app/MainViewModel.kt"
 
     @Test fun productionLaunchSitesAreConfinedToTheMapAdapterAndTheRegisteredEffect() {
@@ -22,7 +21,7 @@ class NavigationLaunchBoundaryTest {
             }
         }
         val sources = files.associate { it.relativeTo(root).invariantSeparatorsPath to it.readText() }
-        assertTrue(runtime in sources && assembly in sources && legacyPanel in sources, "missing production sources")
+        assertTrue(runtime in sources && assembly in sources, "missing production sources")
         sources.forEach { (path, code) -> verify(path, code) }
     }
 
@@ -32,14 +31,14 @@ class NavigationLaunchBoundaryTest {
             "val vendor: AndroidNavigationMap = sdk; vendor.start(request)",
             "navigationRuntime.dispatchStart(op, trip, plan, path) { true }",
             "val direct = runtime::dispatchStart", "runtime.start(plan, path)",
-            "navi.startNaviWithPath(mode, paths)", "NavigationExecutor.handoffUri(trip)",
+            "navi.startNaviWithPath(mode, paths)", "NavigationHandoff.handoffUri(trip)",
             """open("androidamap://navi?sourceApplication=direct")""",
         )) {
             assertThrows(IllegalStateException::class.java, { verify("$app/ui/BadScreen.kt", code) }, code)
         }
-        val legacy = "runtime.start(plan.request.id, route.id)"
-        verify(legacyPanel, legacy)
-        assertThrows(IllegalStateException::class.java) { verify(legacyPanel, "$legacy\n$legacy") }
+        assertThrows(IllegalStateException::class.java) {
+            verify("$app/ui/NavigationRuntimePanel.kt", "runtime.start(plan.request.id, route.id)")
+        }
         verify(assembly, "NavigationEffects(\n start = navigationRuntime::dispatchStart,\n)")
         assertThrows(IllegalStateException::class.java) { verify(assembly, "val direct = navigationRuntime::dispatchStart") }
         verify("$app/ui/Player.kt", "player.start() // map.start(request)")
@@ -52,19 +51,18 @@ class NavigationLaunchBoundaryTest {
     private val mapType = Regex("""NavigationMapPort|AndroidNavigationMap|AmapNavigationMap|MapStart""")
 
     private fun verify(path: String, source: String) {
-        val executor = "business/src/main/kotlin/com/autovoice/voicebusiness/navigation/NavigationExecutor.kt"
+        val handoff = "business/src/main/kotlin/com/autovoice/voicebusiness/navigation/NavigationHandoff.kt"
         val sdk = "app/src/amap/kotlin/com/autovoice/app/navigation/AmapNavigationMap.kt"
         var code = nonCode.replace(source) { token ->
-            if (token.value.startsWith('"') && path != executor) {
+            if (token.value.startsWith('"') && path != handoff) {
                 check("androidamap:" !in token.value && "amapuri:" !in token.value) { "Direct map URI in $path" }
             }
             ""
         }.replace(Regex("""\s+"""), "")
         // Remove only one known site, so copying a permitted call in the same file still fails.
         code = when (path) {
-            legacyPanel -> code.replaceFirst("runtime.start(plan.request.id,route.id)", "")
             runtime -> code.replaceFirst("adapter.start(request)", "")
-                .replaceFirst("NavigationExecutor.handoffUri(trip)", "")
+                .replaceFirst("NavigationHandoff.handoffUri(trip)", "")
             sdk -> code.replaceFirst("navi.startNaviWithPath(NaviType.GPS,paths)", "")
             assembly -> code.replaceFirst(Regex("""NavigationEffects\((?:start=)?navigationRuntime::dispatchStart(?=[,)])"""), "")
             else -> code

@@ -46,7 +46,6 @@ class VoiceBusinessServiceTest {
         val service = VoiceBusinessService(
             tts = output, engine = FakeEngine(), scope = backgroundScope,
             business = BusinessHandler { error("legacy navigation reached executor") },
-            localNavigation = { _, _ -> error("legacy input claimed a turn") },
             adoptedInput = object : AdoptedInputHandler {
                 override fun capture(turnId: String, text: String?) { events += "capture-$turnId" }
                 override fun transcript(turnId: String, text: String) { events += "asr-$text" }

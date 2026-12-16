@@ -14,7 +14,7 @@ import static org.junit.jupiter.api.Assertions.*;
 class NavigationPlanningLatencyTest {
     private static final SessionContext CONTEXT = new SessionContext("public-test", "zh", Map.of());
 
-    @Test void resolverReturnsOrderedDraftInOneModelCallAndMeasuresPhasesWithoutContent() throws Exception {
+    @Test void resolverWithoutNegotiationIsReadOnlyAndMeasuresPhasesWithoutContent() throws Exception {
         var events = new CopyOnWriteArrayList<TelemetryEvent>();
         try (var server = new MockWebServer()) {
             server.enqueue(new MockResponse().setBody("""
@@ -31,7 +31,7 @@ class NavigationPlanningLatencyTest {
                     {"query":"北京西站","candidates":[{"poiname":"北京西站","lat":39.895,"lon":116.322}]}]}
                     """, null)) {
                 var reply = provider.chat("先去北京南站，再去北京西站", CONTEXT, "trip").get(4, TimeUnit.SECONDS);
-                assertEquals("draft_trip", reply.intent().intent());
+                assertNull(reply.intent());
                 assertEquals(1, server.getRequestCount());
                 assertTrue(events.stream().anyMatch(e -> e.stage().equals("navigation_arguments") && "model".equals(e.payload().get("phase"))));
                 var request = new ObjectMapper().readTree(server.takeRequest().getBody().readUtf8());

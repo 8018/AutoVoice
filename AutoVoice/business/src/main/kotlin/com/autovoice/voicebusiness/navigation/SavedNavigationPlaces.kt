@@ -64,23 +64,6 @@ class SavedNavigationPlaces(
         return Place(ref, kind.label, Point(saved.target.latitude, saved.target.longitude, crs), savedVersion = version)
     }
 
-    fun navigate(kind: SavedPlaceKind, turnId: String, navigation: AppDialogueManager): String {
-        val place = try {
-            read(kind)
-        } catch (_: SavedNavigationPlaceStore.StorageUnavailable) {
-            navigation.dismissSelection()
-            return "暂时无法读取${kind.label}，请稍后重试"
-        }
-        if (place == null) {
-            navigation.dismissSelection()
-            return "还没有设置${kind.label}，请打开设置中的常用地址"
-        }
-        // Only the selected point crosses the map boundary. Keep the private address out of handoff status.
-        return navigation.navigateToSavedPlace(
-            place.target.copy(name = kind.label), turnId, place.isGpsCoordinate,
-        ).userFeedback.orEmpty()
-    }
-
     @Synchronized
     fun prepareSave(kind: SavedPlaceKind, place: SavedNavigationPlace?): SavedPlaceProposal {
         pending = null

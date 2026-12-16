@@ -120,7 +120,7 @@ private class AssistantWindow(private val host: Context) : VoiceInteractionSessi
                     return@MaterialTheme
                 }
                 val phase = windowPhase(state, error)
-                LaunchedEffect(phase, state.admittedTurn, state.documentComplete, state.navigationCandidates, state.navigationPanel) {
+                LaunchedEffect(phase, state.admittedTurn, state.documentComplete, state.navigationPanel) {
                     delay(phase.timeout ?: return@LaunchedEffect)
                     close()
                 }
@@ -143,17 +143,6 @@ private class AssistantWindow(private val host: Context) : VoiceInteractionSessi
                                 else -> state.lastReplyText ?: phase.label
                             }, state.documentTurn.takeIf { error == null && phase !in listOf(WindowPhase.CHOOSE,
                                 WindowPhase.LISTEN, WindowPhase.INPUT) }, state.documentComplete, state.revealClaim, Color.White)
-                            val drawn = androidx.compose.runtime.remember(state.navigation.originTurnId, state.navigation.candidateVersion) {
-                                java.util.concurrent.atomic.AtomicBoolean()
-                            }
-                            state.navigationCandidates.forEachIndexed { i, item ->
-                                FilledTonalButton(modifier = androidx.compose.ui.Modifier.drawWithContent {
-                                    drawContent()
-                                    if (i == 0 && drawn.compareAndSet(false, true)) model?.candidatesDrawn(state.navigation)
-                                }, onClick = { model?.selectNavigationCandidate(state.navigation, item) }) {
-                                    Text("${i+1}  ${item.poiname}  ${item.address}")
-                                }
-                            }
                             if (state.recording) TextButton(onClick = { model?.finishManualInput() }) { Text("说完了") }
                             else if (error == null && state.engineReady && phase in listOf(WindowPhase.DONE, WindowPhase.SPEAK, WindowPhase.FOLLOW_UP)) {
                                 TextButton(onClick = { runtime?.let { keyword = false; begin(it) } }) { Text("继续说") }
@@ -232,7 +221,7 @@ internal enum class WindowPhase(val label: String, val timeout: Long?) {
 internal fun windowPhase(state: UiState, error: String?): WindowPhase = when {
     error != null -> WindowPhase.ERROR
     state.sessionState == VoiceUiPhase.SPEAKING -> WindowPhase.SPEAK
-    state.navigationCandidates.isNotEmpty() || state.navigationPanel != null -> WindowPhase.CHOOSE
+    state.navigationPanel != null -> WindowPhase.CHOOSE
     state.recording && state.speechDetected -> WindowPhase.INPUT
     state.recording -> WindowPhase.LISTEN
     state.sessionState == VoiceUiPhase.EXECUTING -> WindowPhase.EXECUTE

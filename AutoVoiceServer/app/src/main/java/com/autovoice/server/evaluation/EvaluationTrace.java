@@ -2,7 +2,6 @@ package com.autovoice.server.evaluation;
 
 import com.autovoice.server.contracts.*;
 import com.autovoice.server.contracts.EvaluationContract.*;
-import com.autovoice.server.navigation.NavigationCandidateReplies;
 import com.fasterxml.jackson.databind.JsonNode;
 import com.fasterxml.jackson.databind.ObjectMapper;
 import okhttp3.*;
@@ -82,7 +81,7 @@ final class EvaluationTrace {
                                 String tool = "mcp_tools_execute".equals(name) ? input.path("name").asText() : name;
                                 // Source policies are also checked at the innermost transport.
                                 if ((forbidden("",name) && name.startsWith("mcp_tools_"))
-                                        || (forbidden("",tool) && NavigationCandidateReplies.RESOLVE_TOOL.equals(tool))) {
+                                        || (forbidden("",tool) && "resolve_navigation".equals(tool))) {
                                     fail("forbidden");
                                     throw new ToolFailure("forbidden");
                                 }
@@ -187,16 +186,6 @@ final class EvaluationTrace {
             output.put("kind",reply.kind()).put("text",reply.text()).put("speakText",reply.speakText());
             output.set("dialogue",JSON.valueToTree(reply.dialogue()));
             output.set("intent",JSON.valueToTree(reply.intent()));
-            if (reply.intent()!=null && NavigationCandidateReplies.CHOOSE_INTENT.equals(reply.intent().intent())) {
-                try {
-                    var choices = JSON.readTree(output.at("/intent/slots/candidates/value").asText());
-                    if (!choices.isArray() || choices.isEmpty()) fail("no_candidate");
-                    else {
-                        output.set("candidates",choices);
-                        timings.put("candidateMs",millis(started));
-                    }
-                } catch (IOException malformed) { fail("no_candidate"); }
-            }
             if ("pending".equalsIgnoreCase(Objects.toString(reply.text(),"").strip())
                     || reply.intent()!=null && "pending".equals(reply.intent().intent())) fail("pending_only");
         } else if (failures.isEmpty()) fail("no_reply");
