@@ -20,6 +20,43 @@ class InTripEditingTest {
         { _, trip, refs, _, valid -> if (valid()) { evidence = refs; sent.add(trip) } }, now = { time })
 
     private fun say(text: String) = edit.accept(edit.capture(), text, null)
+
+    @Test fun restoreByNameInvalidatesOldPreviewAndPreservesPreviousDeletion() {
+        say("超市不去了")
+        say("加油站也删了")
+        say("还是把加油站加回来")
+        assertEquals(3, previews.size)
+        previews[1]("过期")
+        assertNull(panel!!.confirm)
+        previews.last()("新路线")
+        edit.presented(panel!!)
+        say("确认")
+        assertEquals(listOf("学校", "加油站"), sent.single().waypoints.map { it.name })
+    }
+
+    @Test fun clearAllNeedsWaypointContextAndNeverSelectsJustOne() {
+        say("删掉一个途经点")
+        assertEquals(3, panel!!.options.size)
+        say("全部删掉")
+        assertTrue(previews.isEmpty())
+        say("删除一个途经点")
+        edit.presented(panel!!)
+        say("全部删掉")
+        previews.single()("新路线")
+        edit.presented(panel!!)
+        say("确认")
+        assertTrue(sent.single().waypoints.isEmpty())
+    }
+
+    @Test fun restoringByNameCannotDuplicateAnAddedLocation() {
+        say("删除超市")
+        val place = Place("s", "商场", Point(32.0, 111.0, Crs.GCJ02), evidenceRef = "proof")
+        edit.accept(edit.capture(), "添加商场", Trip(Purpose.SEARCH,
+            listOf(Stop("s", "商场", listOf(place))), queryRef = "q"))
+        say("恢复超市")
+        assertEquals(2, previews.size)
+        assertNull(panel!!.confirm)
+    }
     private fun offer(vararg names: String) = Trip(Purpose.SEARCH,
         listOf(Stop("s", "万达", names.mapIndexed { index, name ->
             Place("p$index", name, Point(32.1 + index, 111.1, Crs.GCJ02), evidenceRef = "proof$index")

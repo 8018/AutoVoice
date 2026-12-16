@@ -20,14 +20,20 @@ internal class InTripEditing(
     companion object {
         private val addCommand = Regex("^(?:再|中途|沿途|顺路|路上|帮我|给我)*(?:添加|加一个|加个|加一站|加上|增加|顺路去|顺便去|中途去|途经(?!点)|先去一下|去趟)|加为途经点|加进去")
         fun isEditRequest(text: String) = addCommand.containsMatchIn(text) ||
-            Regex("途[径经]点|删|移除|不去了|不要了|移到|放到|挪到|换成").containsMatchIn(text)
+            Regex("途[径经]点|删|移除|去掉|不去了|不要了|移到|移动到|放到|放在|挪到|排到|排在|换成").containsMatchIn(text)
+        private val askDelete = Regex("(?:再)?(?:删除|删掉|删|移除|去掉)(?:一个|个|哪个)?途经点吧?")
+        private val clearAnswer = Regex("(?:全部|全都|都)(?:删掉|删除|删了|移除|不要了|清空)吧?")
     }
 
     data class Input(val active: String?, val version: Long, val visible: NavigationPanel?, val search: MapSearch?)
     private class Draft(val key: String, val original: NavigationTrip) {
         val id = UUID.randomUUID().toString()
         val points = original.waypoints.mapIndexed { i, p -> "via$i" to p }.toMap().toMutableMap()
-        val editor = TripEditor(points.map { EditStop(it.key, it.value.name) })
+        val editor = TripEditor(points.map { EditStop(it.key, it.value.name) }) { a, b ->
+            val first = points.getValue(a.id)
+            val second = points.getValue(b.id)
+            first.latitude == second.latitude && first.longitude == second.longitude
+        }
         val evidence = mutableMapOf<String, EditEvidence>()
         var replace: String? = null
         var asking = false
@@ -298,10 +304,12 @@ internal class InTripEditing(
             return select(d, d.choices.getOrNull(number) ?: return "没有这个候选")
         }
         val before = d.editor.revision
-        val deletion = text in setOf("删除途经点","删除一个途经点","删一个途经点","删除哪个途经点")
+        val deletion = askDelete.matches(text)
         val previous = recent?.takeIf { it.until > now() && it.trip == route && it.key != key &&
             it.key.substringBefore(':') == key.substringBefore(':') }
         val editText = when {
+            d.deleting && shown && input.visible?.options?.isNotEmpty() == true && clearAnswer.matches(text) ->
+                "清空途经点"
             number != null && d.deleting -> "删除第${number + 1}个"
             draft == null && previous != null && text in setOf("刚才那个不要了", "刚才加的那个不要了", "刚加的那个删了", "删除刚才加的途经点") ->
                 "删除第${route.waypoints.indexOf(previous.added) + 1}个"
@@ -350,11 +358,11 @@ internal class InTripEditing(
         if (!adding && !change && replacing == null && compound == null && !d.asking) return show(d,"请说明要修改哪个途经点")
         if (adding || change || replacing != null || compound != null) {
             d.after = insertion?.let {
-                NavigationReferenceResolver.resolve(it.groupValues[1], d.editor.stops, d.editor.focused)?.id
+                d.editor.resolve(it.groupValues[1])?.id
                     ?: return show(d, "请说清楚要加在哪一站后面")
             }
             d.replace = when {
-                replacing != null || compound != null -> NavigationReferenceResolver.resolve((replacing ?: requireNotNull(compound)).groupValues[1], d.editor.stops, d.editor.focused)?.id
+                replacing != null || compound != null -> d.editor.resolve((replacing ?: requireNotNull(compound)).groupValues[1])?.id
                     ?: return show(d, "请说清楚要替换哪一站")
                 change -> d.editor.focused?.id ?: return show(d, "请说明要换哪一站")
                 else -> null
