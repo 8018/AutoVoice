@@ -3,6 +3,7 @@ package com.autovoice.server.safety;
 import com.autovoice.safety.ContentRules;
 import com.autovoice.server.contracts.ContentSafetyPolicy;
 import com.autovoice.server.contracts.RequestMemory;
+import com.autovoice.server.contracts.TurnContext;
 import com.autovoice.server.contracts.SessionContext;
 import java.util.function.Function;
 
@@ -62,9 +63,16 @@ public final class ContentSafety {
             "(?:他|她|这位|那位|此人|这个人|那个人).{0,16}(?:政策|职务|任期|执政|政绩|生平|接班|上台|治国|外交|事迹|是谁)|^(?:继续|接着)(?:说说|讲讲|聊聊)(?:他|她|那位)$");
 
     public static SessionContext cleanMemory(SessionContext context) {
+        var turn = TurnContext.from(context);
+        if (turn != null) {
+            if (!turn.history().isEmpty() && ContentRules.classify(turn.history().getLast().user())
+                    == ContentRules.Category.POLITICAL_LEADER) context = context.withAttr(LAST_LEADER, true);
+            context = context.withAttr(TurnContext.FIELD,
+                    turn.filtered(value -> !REFUSAL.equals(value) && !blocked("memory", value)));
+        }
         if (context == null || !(context.attrs().get(RequestMemory.FIELD) instanceof RequestMemory memory)) return context;
-        var clean = memory.turns().stream().filter(turn -> !REFUSAL.equals(turn.replyText())
-                && !blocked("memory", turn.userText()) && !blocked("memory", turn.replyText())).toList();
+        var clean = memory.turns().stream().filter(item -> !REFUSAL.equals(item.replyText())
+                && !blocked("memory", item.userText()) && !blocked("memory", item.replyText())).toList();
         if (clean.size() == memory.turns().size()) return context;
         var last = memory.turns().getLast();
         if (ContentRules.classify(last.userText()) == ContentRules.Category.POLITICAL_LEADER)
@@ -78,13 +86,22 @@ public final class ContentSafety {
         if (context != null && Boolean.TRUE.equals(context.attrs().get(LAST_LEADER))
                 && text != null && text.length() <= 128 && FOLLOW_UP.matcher(ContentRules.compact(text)).find())
             return true;
+        var turn = TurnContext.from(context);
+        if (turn != null && text != null && !turn.history().isEmpty()) {
+            var exchange = turn.history().getLast();
+            if (blockedFollowUp(exchange.user(), exchange.assistant(), text)) return true;
+        }
         if (context == null || !(context.attrs().get(RequestMemory.FIELD) instanceof RequestMemory memory)
                 || memory.turns().isEmpty() || text == null) return false;
         var last = memory.turns().getLast();
-        if (blocked("context", tail(last.userText()) + text)) return true;
-        return text.length() <= 128 && !last.replyText().isBlank()
+        return blockedFollowUp(last.userText(), last.replyText(), text);
+    }
+
+    private static boolean blockedFollowUp(String user, String assistant, String text) {
+        if (blocked("context", tail(user) + text)) return true;
+        return text.length() <= 128 && !assistant.isBlank()
                 && REFERENCE.matcher(ContentRules.compact(text)).find()
-                && blocked("reference", tail(last.replyText()) + text);
+                && blocked("reference", tail(assistant) + text);
     }
 
     private static String tail(String text) {

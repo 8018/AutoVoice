@@ -6,7 +6,11 @@ data class MapPlan(
     val selectable: Boolean = true,
 )
 /** The itinerary is unavailable after process recovery, but the map identity can be verified. */
-data class MapActiveTrip(val identity: MapTripIdentity, val trip: NavigationTrip?)
+data class MapActiveTrip(
+    val identity: MapTripIdentity, val trip: NavigationTrip?,
+    val preference: RoutePreference = RoutePreference.DEFAULT,
+    val requirements: Set<com.autovoice.navigation.Routing> = emptySet(),
+)
 data class MapSearch(
     val operationId: String,
     val identity: MapTripIdentity,
@@ -21,6 +25,37 @@ data class NavigationRouteSnapshot(
     val search: MapSearch? = null,
 )
 
+/**
+ * AMap's passage callbacks use original indices, but each progress frame renumbers remaining points
+ * from zero. Neither signal alone authorizes dropping a stop. One tracker belongs to one path.
+ */
+class WaypointProgress(private val total: Int) {
+    private var baseline = total == 0
+    private var received = 0
+    private var projected = 0
+    private var invalid = false
+    var verified = false
+        private set
+
+    fun arrived(index: Int) {
+        verified = false
+        if (!baseline || index != received || index >= total) invalid = true else received++
+    }
+
+    fun observe(remaining: List<Int>?): Int {
+        verified = false
+        if (invalid) return 0
+        val indices = remaining ?: if (received == total) emptyList() else return 0
+        if (indices != indices.indices.toList() || indices.size != total - received) return 0
+        if (received == 0) baseline = true
+        if (!baseline) return 0
+        verified = true
+        val count = received - projected
+        projected = received
+        return count
+    }
+}
+
 /** State changes are serialized by the app. Every asynchronous result checks its original scope. */
 class NavigationRouteSession(private val elapsedMs: () -> Long) {
     var snapshot = NavigationRouteSnapshot()
@@ -30,7 +65,8 @@ class NavigationRouteSession(private val elapsedMs: () -> Long) {
     fun beginPlan(request: MapPlanRequest, selectable: Boolean = true): Boolean {
         if (closed || snapshot.active != null || snapshot.starting != null || snapshot.plan?.request?.id == request.id) return false
         snapshot = snapshot.copy(plan = MapPlan(
-            request.copy(trip = request.trip.copy(waypoints = request.trip.waypoints.toList())),
+            request.copy(trip = request.trip.copy(waypoints = request.trip.waypoints.toList()),
+                requirements = request.requirements.toSet()),
             selectable = selectable,
         ))
         return true
@@ -73,8 +109,10 @@ class NavigationRouteSession(private val elapsedMs: () -> Long) {
     ): Boolean {
         if (snapshot.starting != request || identity.tripId != request.tripId ||
             identity.revision < 1 || identity.pathId != request.pathId) return false
-        val trip = snapshot.plan?.request?.trip
-        snapshot = snapshot.copy(plan = null, starting = null, active = MapActiveTrip(identity, trip))
+        val plan = snapshot.plan?.request
+        snapshot = snapshot.copy(plan = null, starting = null, active = MapActiveTrip(
+            identity, plan?.trip, plan?.preference ?: RoutePreference.DEFAULT, plan?.requirements.orEmpty(),
+        ))
         return true
     }
 
@@ -96,11 +134,23 @@ class NavigationRouteSession(private val elapsedMs: () -> Long) {
     fun freshProgress(): MapProgress? =
         snapshot.progress?.takeIf { snapshot.stopping == null && elapsedMs() - it.observedAtMs in 0..30_000 }
 
-    fun changeRoute(previous: MapTripIdentity, pathId: String): Boolean {
+    fun passed(previous: MapTripIdentity, count: Int): Boolean {
+        val active = snapshot.active?.takeIf { it.identity == previous } ?: return false
+        val trip = active.trip ?: return false
+        if (snapshot.stopping != null || count !in 1..trip.waypoints.size) return false
+        snapshot = snapshot.copy(
+            active = active.copy(identity = previous.copy(revision = previous.revision + 1),
+                trip = trip.copy(waypoints = trip.waypoints.drop(count))),
+            progress = null, search = null,
+        )
+        return true
+    }
+
+    fun changeRoute(previous: MapTripIdentity, pathId: String, trip: NavigationTrip? = snapshot.active?.trip): Boolean {
         val active = snapshot.active?.takeIf { it.identity == previous } ?: return false
         if (pathId == previous.pathId || pathId.isBlank()) return false
         snapshot = snapshot.copy(
-            active = active.copy(identity = previous.copy(revision = previous.revision + 1, pathId = pathId)),
+            active = active.copy(identity = previous.copy(revision = previous.revision + 1, pathId = pathId), trip = trip),
             progress = null, search = null,
         )
         return true

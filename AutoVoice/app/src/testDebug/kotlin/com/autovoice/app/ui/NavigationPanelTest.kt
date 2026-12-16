@@ -49,7 +49,7 @@ class NavigationPanelTest {
         compose.setContent { NavigationRuntimePanel(state, model.navigationRuntime) }
         compose.onNodeWithText("前往南站").assertExists()
         compose.onNodeWithText("剩余1.5公里 · 还要约2分钟").assertExists()
-        compose.onNodeWithText("南站 · 预计绕行500米").assertExists()
+        compose.onNodeWithText("1. 南站 · 预计绕行500米").assertExists()
         compose.onNodeWithText("结束导航").performClick()
         compose.onNodeWithText("结束导航？").assertExists()
         compose.onNodeWithText("继续导航").performClick()

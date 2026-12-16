@@ -8,6 +8,8 @@ interface AdoptedInputHandler {
     fun capture(turnId: String, text: String? = null)
     fun transcript(turnId: String, text: String)
     fun adopt(turn: AdoptedTurn): String?
+    fun reply(turnId: String, text: String) {}
+    fun resetMemory() {}
 }
 
 data class AdoptedTurn(

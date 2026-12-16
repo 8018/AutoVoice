@@ -40,7 +40,7 @@ class GatewayBusinessSpeechChannel(
     private data class LiveUpload(
         val utteranceId: String,
         val coordinates: Pair<Double, Double>?,
-        val proposal: com.autovoice.protocol.navigation.NavigationWire.Reference?,
+        val proposal: GatewayProtocolSender.TurnSnapshot,
         val segmentId: String = UUID.randomUUID().toString(),
         val chunks: Channel<ByteArray> = Channel(LIVE_UPLOAD_QUEUE_CAPACITY),
         val reply: CompletableDeferred<Reply> = CompletableDeferred(),

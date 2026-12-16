@@ -6,6 +6,7 @@ import com.autovoice.server.arbitration.DecisionSink;
 import com.autovoice.server.arbitration.RaceArbiter;
 import com.autovoice.server.contracts.NavigationRoutePreview;
 import com.autovoice.server.contracts.NavigationTurns;
+import com.autovoice.server.contracts.TurnContext;
 import com.autovoice.protocol.navigation.NavigationWire;
 import com.autovoice.server.contracts.CloudArbiterEvent;
 import com.autovoice.server.contracts.DecisionEntry;
@@ -664,6 +665,9 @@ public final class VoiceGatewayHandler implements WebSocketHandler, AutoCloseabl
             st.dialogueNegotiated = !st.navigation.proposals() && businessDialogue.available()
                     && payload.get("capabilities") instanceof List<?> requested
                     && requested.contains(com.autovoice.server.contracts.BusinessDialogue.CAPABILITY);
+            var offered = payload.get("capabilities") instanceof List<?> list ? list : List.of();
+            st.turnContext = offered.contains(TurnContext.CAPABILITY);
+            st.navigationEdit = st.turnContext && st.navigation.proposals() && offered.contains(TurnContext.EDIT);
             st.requestMemory = st.conversationScoped && payload.get("capabilities") instanceof List<?> memoryCaps
                     && memoryCaps.contains(com.autovoice.server.contracts.RequestMemory.CAPABILITY);
             if (st.dialogueNegotiated && !st.conversationScoped) {
@@ -691,6 +695,8 @@ public final class VoiceGatewayHandler implements WebSocketHandler, AutoCloseabl
             capabilities.add(TtsProvider.Streaming.CAPABILITY);
         }
         if (st.dialogueNegotiated) capabilities.add(com.autovoice.server.contracts.BusinessDialogue.CAPABILITY);
+        if (st.turnContext) capabilities.add(TurnContext.CAPABILITY);
+        if (st.navigationEdit) capabilities.add(TurnContext.EDIT);
         if (st.requestMemory) capabilities.add(com.autovoice.server.contracts.RequestMemory.CAPABILITY);
         if (st.conversationScoped) capabilities.add(CONVERSATION_SCOPE);
         if (st.navigation.proposals()) capabilities.add(NavigationWire.CAPABILITY);
@@ -733,6 +739,15 @@ public final class VoiceGatewayHandler implements WebSocketHandler, AutoCloseabl
             }
         } else if (payload.containsKey("requestMemory")) {
             error = "UNSUPPORTED_CAPABILITY";
+        }
+        TurnContext turn = null;
+        if (payload.containsKey(TurnContext.FIELD)) {
+            if (!st.turnContext) error = "UNSUPPORTED_CAPABILITY";
+            else if (!context.sessionId().equals(payload.get("sessionId"))) error = "BAD_SESSION";
+            else {
+                try { turn = TurnContext.parse(payload.get(TurnContext.FIELD), payload.get("utteranceId")); }
+                catch (IllegalArgumentException invalid) { error = "INVALID_REQUEST"; }
+            }
         }
         if (error == null && st.conversationScoped) {
             if (!context.sessionId().equals(payload.get("sessionId"))) error = "BAD_SESSION";
@@ -791,6 +806,10 @@ public final class VoiceGatewayHandler implements WebSocketHandler, AutoCloseabl
         context=context.withAttr(com.autovoice.server.contracts.BusinessDialogue.ATTR_CONTEXT,input);
         if (st.navigation.proposals()) context = context.withAttr(NavigationTurns.INPUT,
                 GatewayCodec.navigationInput(text ? "text_request" : "audio_start",payload));
+        if (turn != null) {
+            context = context.withAttr(TurnContext.FIELD, turn);
+            if (st.navigationEdit) context = context.withAttr(TurnContext.EDIT, true);
+        }
         return ContentSafety.cleanMemory(context);
     }
 
@@ -864,7 +883,7 @@ public final class VoiceGatewayHandler implements WebSocketHandler, AutoCloseabl
         st.turnOrder.putIfAbsent(st.utteranceId, st.nextTurnOrder.incrementAndGet());
         st.activeAsrTrace = new AsrTurnTrace(recorder, st.utteranceId, online.id(), NavigationTurns.protects(context));
         context = com.autovoice.server.contracts.RequestLocation.replace(context, payload, System.currentTimeMillis());
-        if (!st.conversationScoped && !st.navigation.proposals()) st.ctx = context;
+        if (!st.conversationScoped && !st.navigation.proposals() && !st.turnContext) st.ctx = context;
         context = attachNews(st, context, st.activePermit);
         st.audioContext = context;
         LOG.info("audio_start_received recordId={} hasLocationContext={} hasCoordinates={} usableFix={}",
@@ -960,7 +979,7 @@ public final class VoiceGatewayHandler implements WebSocketHandler, AutoCloseabl
         }
         st.turnOrder.putIfAbsent(request.utteranceId(), st.nextTurnOrder.incrementAndGet());
         context = com.autovoice.server.contracts.RequestLocation.replace(context, payload, now);
-        if (!st.conversationScoped && !st.navigation.proposals()) st.ctx = context;
+        if (!st.conversationScoped && !st.navigation.proposals() && !st.turnContext) st.ctx = context;
         if (st.newsEnabled) context = attachNews(st, context.withAttr("newsRequestId", request.requestId()), permit);
         SegmentWork work = new SegmentWork(new byte[0], context, request.utteranceId(),
                 request.segmentId(), null, permit, null, request);
@@ -1474,6 +1493,8 @@ public final class VoiceGatewayHandler implements WebSocketHandler, AutoCloseabl
         final Object scopeLock = new Object();
         volatile SessionContext activeConversation;
         boolean requestMemory;
+        boolean turnContext;
+        boolean navigationEdit;
         final AtomicInteger dialoguePending = new AtomicInteger();
 
         /** D10a:当前占用配额的主体(未握手为空串,握手认证后迁移到设备标识)。 */

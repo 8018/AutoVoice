@@ -1,0 +1,179 @@
+package com.autovoice.app.navigation
+
+import com.autovoice.voicebusiness.navigation.*
+import com.autovoice.navigation.*
+import org.junit.jupiter.api.Assertions.*
+import org.junit.jupiter.api.Test
+
+class InTripEditingTest {
+    private val base = NavigationTrip(NavigationTarget("家", 30.0, 110.0),
+        listOf("学校","超市","加油站").mapIndexed { i, name -> NavigationTarget(name, 31.0 + i, 111.0) })
+    private var active = "a"
+    private var panel: NavigationPanel? = null
+    private val sent = mutableListOf<NavigationTrip>()
+    private var evidence = emptyList<EditEvidence>()
+    private val previews = mutableListOf<(String?) -> Unit>()
+    private var current = base
+    private val edit = InTripEditing({ active }, { current }, { panel = it },
+        { _, _, done -> previews.add(done) },
+        { _, trip, refs, _, valid -> if (valid()) { evidence = refs; sent.add(trip) } })
+
+    private fun say(text: String) = edit.accept(edit.capture(), text, null)
+    private fun offer(vararg names: String) = Trip(Purpose.SEARCH,
+        listOf(Stop("s", "万达", names.mapIndexed { index, name ->
+            Place("p$index", name, Point(32.1 + index, 111.1, Crs.GCJ02), evidenceRef = "proof$index")
+        })), queryRef = "q")
+
+    @Test fun insertionAndReferenceAfterVerifiedReroute() {
+        edit.accept(edit.capture(), "在超市后面加万达", offer("万达"))
+        previews.single()("路线")
+        edit.presented(panel!!)
+        say("确认")
+        current = sent.single()
+        assertEquals(listOf("学校", "超市", "万达", "加油站"), current.waypoints.map { it.name })
+        active = "a:2:new"
+        say("刚才加的那个不要了")
+        previews.last()("新路线")
+        edit.presented(panel!!)
+        say("确认")
+        assertEquals(base, sent.last())
+    }
+
+    @Test fun candidatePauseResumeAndSwitch() {
+        edit.accept(edit.capture(), "顺路去万达", offer("万达南店","万达北店"))
+        edit.presented(panel!!)
+        say("空调22度")
+        say("第二个")
+        assertTrue(previews.isEmpty())
+        say("继续修改")
+        edit.presented(panel!!)
+        say("第二个")
+        previews.single()("预览")
+        edit.presented(panel!!)
+        say("换一家")
+        previews.last()("新预览")
+        edit.presented(panel!!)
+        say("确认")
+        assertEquals("万达南店", sent.single().waypoints.first().name)
+    }
+
+    @Test fun cloudSelectionAndClickUseSameRouteAndEvidence() {
+        val controller = NavigationInputController({ panel = it }, { error("unexpected new trip") },
+            activeTrip = { active }, editing = edit, supportsEdit = { true })
+        val payload = com.google.gson.JsonParser.parseString("""{
+          "segmentId":"seg","kind":"navigation","navigationProposal":{
+          "turnId":"add","base":null,"purpose":"SEARCH","queryRef":"q","kind":"RESOLVED",
+          "preferences":[],"requirements":[],
+          "stops":[{"stopId":"shop","candidates":[
+            {"id":"p1","name":"万达南店","point":{"crs":"GCJ02","lat":32,"lon":110},"evidenceRef":"e1"},
+            {"id":"p2","name":"万达北店","point":{"crs":"GCJ02","lat":33,"lon":110},"evidenceRef":"e2"}
+          ]}]}}""").asJsonObject
+        controller.capture("add")
+        controller.transcript("add", "帮我加个万达")
+        controller.adopt(com.autovoice.business.AdoptedTurn("add", "",
+            proposal = com.autovoice.voicecore.GatewayMessage("reply",payload)))
+        val choice = requireNotNull(panel)
+        controller.presented(choice)
+        controller.capture("choice","第二个")
+        controller.adopt(com.autovoice.business.AdoptedTurn("choice",""))
+        controller.click(choice, "p1")
+        previews.single()("预览")
+        val confirm = requireNotNull(panel)
+        controller.presented(confirm)
+        controller.capture("confirm","确认")
+        controller.click(confirm, confirm.confirm)
+        controller.adopt(com.autovoice.business.AdoptedTurn("confirm","确认"))
+        assertEquals("万达北店", sent.single().waypoints.first().name)
+        assertEquals("e2", evidence.single().place.evidenceRef)
+    }
+
+    @Test fun mapSelectionRejectsStaleSearchAndRequiresConfirmation() {
+        val id = MapTripIdentity("trip", 1, "path")
+        active = "trip:1:path"
+        val search = MapSearch("op", id, listOf(MapAlongStop(NavigationTarget("水站", 31.0, 112.0))))
+        val snapshot = NavigationRouteSnapshot(active = MapActiveTrip(id, base), search = search)
+        val fromMap = InTripEditing({ active }, { base }, { panel = it }, { _, _, done -> done("预览") },
+            { _, trip, _, _, valid -> if (valid()) sent.add(trip) }, along = { search })
+        fromMap.fromMap(snapshot.copy(search = search.copy(operationId = "old")), 0)
+        assertNull(panel)
+        fromMap.fromMap(snapshot, 0)
+        assertTrue(sent.isEmpty())
+        val shown = requireNotNull(panel)
+        fromMap.presented(shown)
+        fromMap.click(shown, shown.confirm)
+        assertEquals("水站", sent.single().waypoints.first().name)
+    }
+
+    @Test fun noImplicitSelectionOrLostConstraints() {
+        say("删除一个途经点")
+        edit.presented(panel!!)
+        say("删除不存在的站")
+        edit.presented(panel!!)
+        say("第二个")
+        assertTrue(previews.isEmpty())
+        assertTrue(say("顺路去机场，别走高速")!!.contains("无法"))
+        say("途经点都删掉")
+        previews.single()("十公里")
+        edit.presented(panel!!)
+        say("确认")
+        assertTrue(sent.single().waypoints.isEmpty())
+    }
+
+    @Test fun addThenDeleteWithProofAndPause() {
+        val point = com.autovoice.navigation.Point(32.1, 111.1, com.autovoice.navigation.Crs.GCJ02)
+        val place = com.autovoice.navigation.Place("p", "万达", point, evidenceRef = "proof")
+        val offer = com.autovoice.navigation.Trip(com.autovoice.navigation.Purpose.SEARCH,
+            listOf(com.autovoice.navigation.Stop("s", "万达", listOf(place))), queryRef = "q")
+        edit.accept(edit.capture(), "添加途经点万达", offer)
+        previews.single()("路线")
+        edit.presented(panel!!)
+        say("空调22度")
+        say("确认")
+        assertTrue(sent.isEmpty())
+        say("把超市删掉")
+        previews.last()("新路线")
+        edit.presented(panel!!)
+        say("确认")
+        assertEquals(listOf("万达", "学校", "加油站"), sent.single().waypoints.map { it.name })
+    }
+
+    @Test fun correctionAndRace() {
+        say("删除第二个途经点")
+        say("不对，是第一个")
+        previews.first()("过期")
+        assertNull(panel!!.confirm)
+        previews.last()("十公里")
+        edit.presented(panel!!)
+        val frozen = edit.capture()
+        edit.accept(frozen, "确认", null)
+        edit.accept(frozen, "确认", null)
+        assertEquals(listOf("超市", "加油站"), sent.single().waypoints.map { it.name })
+        assertEquals(base.destination, sent.single().destination)
+    }
+
+    @Test fun missingPlaceNeedsPresentedQuestion() {
+        say("添加途经点")
+        edit.accept(edit.capture(), "万达", offer("万达"))
+        assertTrue(previews.isEmpty())
+        say("添加途经点")
+        edit.presented(panel!!)
+        assertNull(edit.accept(edit.capture(), "导航去万达", offer("万达")))
+        assertTrue(previews.isEmpty())
+    }
+
+    @Test fun departureAndCancellation() {
+        say("删除一个途经点")
+        edit.presented(panel!!)
+        say("第二个")
+        previews.single()("预览")
+        edit.presented(panel!!)
+        val frozen = edit.capture()
+        active = "b"
+        edit.accept(frozen, "确认", null)
+        assertTrue(sent.isEmpty())
+        say("把超市删掉")
+        say("取消修改")
+        previews.last()("迟到")
+        assertNull(panel)
+    }
+}

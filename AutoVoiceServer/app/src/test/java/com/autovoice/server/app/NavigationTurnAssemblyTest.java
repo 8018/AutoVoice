@@ -87,11 +87,13 @@ class NavigationTurnAssemblyTest {
                     app.getBean(NavigationRoutePreview.class),app.getBean(BusinessDialogue.class),
                     app.getBean(NavigationTurnService.class))) {
                 handler.afterConnectionEstablished(socket);
-                var caps = offered ? List.of(CAPABILITY,"text_recognition_v1") : List.of("text_recognition_v1");
+                var caps = new java.util.ArrayList<>(List.of("text_recognition_v1", TurnContext.CAPABILITY, TurnContext.EDIT));
+                if (offered) caps.add(CAPABILITY);
                 handler.handleMessage(socket,new TextMessage(GatewayCodec.encode("hello",
                         Map.of("client","test","protocolVersion","1.2","capabilities",caps))));
                 var ready = frames.remove().path("payload");
                 assertEquals(active,ready.path("capabilities").toString().contains(CAPABILITY));
+                assertEquals(active,ready.path("capabilities").toString().contains(TurnContext.EDIT));
                 String session = ready.path("sessionId").asText();
                 var input = JSON.createObjectNode().put("sessionId",session).put("text","导航到上海天气博物馆")
                         .put("requestId","request").put("utteranceId","utterance").put("segmentId","segment")
@@ -108,6 +110,28 @@ class NavigationTurnAssemblyTest {
                 if (active) {
                     assertEquals("navigation",payload.path("kind").asText());
                     assertEquals("上海天气博物馆",payload.at("/navigationProposal/stops/0/candidates/0/name").asText());
+
+                    for (boolean matching : List.of(true, false)) {
+                        String id = matching ? "edit" : "stale";
+                        input.put("requestId", id).put("segmentId", id).put("utteranceId", id)
+                                .put("text", matching ? "添加途经点上海天气博物馆" : "添加途经点万达广场");
+                        input.putObject("navigationContext").put("turnId", id).putNull("base");
+                        var summary = input.putObject("turnContext").put("turnId", id).put("focus", "navigation");
+                        summary.putObject("domains").putObject("navigation").put("status", "ACTIVE");
+                        summary.putArray("history").addObject().put("user", "导航到上海天气博物馆").put("assistant", "好的");
+                        handler.handleMessage(socket, new TextMessage(JSON.writeValueAsString(Map.of("type", "text_request", "payload", input))));
+                        var result = frames.poll(7, TimeUnit.SECONDS);
+                        assertNotNull(result);
+                        assertEquals("reply", result.path("type").asText(), result.toString());
+                        var edit = result.path("payload");
+                        assertFalse(edit.has("intent") || edit.has("actionId") || edit.toString().contains("已启动"));
+                        assertEquals(matching, edit.has("navigationProposal"), edit.toString());
+                        if (matching) {
+                            assertEquals("SEARCH", edit.at("/navigationProposal/purpose").asText());
+                            assertEquals(1, edit.at("/navigationProposal/stops").size());
+                        }
+                        assertEquals(2, reads.get(), "history must not trigger a stale POI lookup");
+                    }
                 } else {
                     assertEquals("text",payload.path("kind").asText());
                     assertTrue(payload.path("text").asText().contains("上海天气博物馆"));
@@ -115,6 +139,17 @@ class NavigationTurnAssemblyTest {
                 }
             }
         });
+    }
+
+    @ParameterizedTest
+    @CsvSource({"再加个万达广场,true", "再加一个万达广场,true", "中途加个万达广场,true", "把第二站换成上海站,true",
+            "给我添加途经点上海站,true", "播报天气,false", "翻译添加途经点,false"})
+    void explicitEditsDuringActiveNavigationDoNotRequireFocus(String text, boolean editing) {
+        var summary = TurnContext.parse(Map.of("turnId", "input", "history", List.of(),
+                "domains", Map.of("navigation", Map.of("status", "ACTIVE"))), "input");
+        var context = new SessionContext("s", "zh-CN", Map.of(TurnContext.FIELD, summary));
+        assertFalse(NavigationTurnService.editingPlace(context, text));
+        assertEquals(editing, NavigationTurnService.editingPlace(context.withAttr(TurnContext.EDIT, true), text));
     }
 
     static McpSkillRegistry source(AtomicInteger reads) {

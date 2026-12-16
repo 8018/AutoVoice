@@ -20,6 +20,7 @@ class GatewayConnectionOwner(
     val locationProvider: () -> Pair<Double, Double>? = { null },
     newsEnabled: Boolean = false,
     captureNavigation: ((String) -> com.autovoice.protocol.navigation.NavigationWire.Reference)? = null,
+    captureContext: ((String) -> Map<String, Any>?)? = null,
 ) : AutoCloseable {
     private val closed = AtomicBoolean(false)
     private val leases = CopyOnWriteArrayList<Lease>()
@@ -27,6 +28,7 @@ class GatewayConnectionOwner(
     private val client = GatewayClientFactory.create(
         newsEnabled = newsEnabled,
         navigationProposals = captureNavigation != null,
+        turnContext = captureContext != null,
         url = cfg.gatewayUrl, deviceId = cfg.deviceId, authToken = cfg.authToken,
         policy = GatewayConnectionPolicy(connectTimeoutMs = 3_000, reconnectAttempts = 0),
     )
@@ -35,7 +37,11 @@ class GatewayConnectionOwner(
         waypoints: List<NavigationRouteCoordinate>, preference: String,
     ) = client.previewNavigationRoutes(id, origin, destination, waypoints, preference)
 
-    private val protocol = GatewayProtocolSender(client, captureNavigation = captureNavigation)
+    val supportsNavigationEdit: Boolean get() = client.supportsCapability(GatewayClient.NAVIGATION_EDIT_CAPABILITY)
+
+    private val protocol = GatewayProtocolSender(
+        client, captureNavigation = captureNavigation, captureContext = captureContext,
+    )
     private val bridge = GatewayBridge(client, transportScope,
         { reply -> notifyLeases { onChatReply(reply) } },
         { notifyLeases { onChatSpeechStarted() } },

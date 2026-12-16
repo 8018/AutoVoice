@@ -19,9 +19,11 @@ object GatewayClientFactory {
         newsEnabled: Boolean = false,
         policy: GatewayConnectionPolicy = GatewayConnectionPolicy(),
         navigationProposals: Boolean = false,
+        turnContext: Boolean = false,
     ): GatewayClient = GatewayClient(
         newsEnabled = newsEnabled,
         navigationProposals = navigationProposals,
+        turnContext = turnContext,
         url = url,
         transport = OkHttpGatewaySocketTransport(
             OkHttpClient.Builder()

@@ -190,7 +190,42 @@ class MainViewModel internal constructor(
         publish = { state -> _uiState.update { it.copy(embedded = state) } },
         captureOperationRecorder = { session?.navigationRecorder() },
     )
+    private val tripEditing = InTripEditing(
+        active = navigationRuntime::activeTrip,
+        remaining = navigationRuntime::editableTrip,
+        publish = { panel -> _uiState.update { it.copy(navigationPanel = panel) } },
+        preview = navigationRuntime::previewEdit,
+        along = { uiState.value.embedded.snapshot.search },
+        commit = ::commitEdit,
+    )
+
+    private fun commitEdit(
+        expected: String, route: NavigationTrip, evidence: List<EditEvidence>,
+        identity: com.autovoice.voicebusiness.dialog.TaskIdentity, valid: () -> Boolean,
+    ) {
+        viewModelScope.launch(Dispatchers.Main) {
+            for (item in evidence) {
+                if (!valid()) return@launch
+                val id = java.util.UUID.randomUUID().toString()
+                val reference = com.autovoice.protocol.navigation.NavigationWire.Reference(
+                    id, identity.base(), "edit-" + identity.revision)
+                val response = session?.navigationGateway?.navigationQuery(mapOf(
+                    "operationId" to id, "navigationContext" to reference, "action" to "REVALIDATE",
+                    "queryRef" to item.query, "stopIds" to listOf(item.stop),
+                    "candidateIds" to listOf(item.place.id), "evidenceRefs" to listOf(item.place.evidenceRef),
+                ))
+                if (response?.payload?.get("status")?.asString != "VALID") {
+                    if (valid()) showDraftFeedback("地点已失效，请重新查询。原路线未修改")
+                    return@launch
+                }
+            }
+            if (valid()) showDraftFeedback(navigationRuntime.commitEdit(expected, route))
+        }
+    }
+
     private val navigationInput = NavigationInputController(
+        editing = tripEditing,
+        supportsEdit = { session?.navigationGateway?.supportsNavigationEdit == true },
         publish = { panel -> _uiState.update { it.copy(navigationPanel = panel) } },
         savedPlace = savedPlaces::snapshot,
         dispatch = ::dispatchNavigation,
@@ -225,6 +260,17 @@ class MainViewModel internal constructor(
 
     private fun dispatchNavigation(operation: TripOperation) {
         viewModelScope.launch(Dispatchers.Main) { navigationDispatch.dispatch(operation) }
+    }
+
+    internal fun editRoute(shown: NavigationRuntimeUi, alongIndex: Int?) {
+        val snapshot = shown.snapshot
+        val current = uiState.value.embedded.snapshot
+        if (navigationInput.current != null || current.active != snapshot.active || current.stopping != null ||
+            (alongIndex != null && current.search != snapshot.search)) {
+            showDraftFeedback("当前任务或行程已变化，请重新选择")
+            return
+        }
+        showDraftFeedback(tripEditing.fromMap(snapshot, alongIndex))
     }
 
     internal fun navigationDrawn(panel: NavigationPanel) {

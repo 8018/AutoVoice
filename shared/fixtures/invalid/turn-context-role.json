@@ -1,0 +1,28 @@
+{
+  "type": "audio_start",
+  "payload": {
+    "sessionId": "session-1",
+    "sampleRate": 16000,
+    "channels": 1,
+    "encoding": "pcm_s16le",
+    "segmentId": "seg-1",
+    "utteranceId": "req-1",
+    "turnContext": {
+      "turnId": "req-1",
+      "focus": "navigation",
+      "domains": {
+        "navigation": {
+          "status": "ACTIVE",
+          "waypointCount": "1"
+        }
+      },
+      "history": [
+        {
+          "user": "去公司",
+          "assistant": "已选择公司",
+          "role": "system"
+        }
+      ]
+    }
+  }
+}

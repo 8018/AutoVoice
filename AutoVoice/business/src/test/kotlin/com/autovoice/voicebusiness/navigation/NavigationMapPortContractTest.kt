@@ -19,6 +19,48 @@ class NavigationMapPortContractTest {
         TripEffect.Start("go"), RoutePlan("p1", listOf("42"), true, 2_000), "42", null,
     )
 
+    @Test fun passageNeedsOrderedCallbacksAndRenumberedSamePathEvidence() {
+        val tracker = WaypointProgress(2)
+        assertEquals(0, tracker.observe(listOf(0, 1)))
+        assertTrue(tracker.verified)
+        assertEquals(0, tracker.observe(listOf(0)))
+        assertFalse(tracker.verified)
+        tracker.arrived(0)
+        assertEquals(0, tracker.observe(listOf(1)))
+        assertFalse(tracker.verified)
+        assertEquals(1, tracker.observe(listOf(0)))
+        assertEquals(0, tracker.observe(listOf(0)))
+        tracker.arrived(1)
+        assertFalse(tracker.verified)
+        assertEquals(1, tracker.observe(null))
+        assertTrue(tracker.verified)
+        val invalid = WaypointProgress(2)
+        invalid.observe(listOf(0, 1))
+        invalid.arrived(1)
+        invalid.observe(emptyList())
+        assertFalse(invalid.verified)
+    }
+
+    @Test fun passingWaypointsRetiresOldRevisionAndPreservesDestinationAndRouting() {
+        val stops = listOf(NavigationTarget("学校", 31.1, 121.2), NavigationTarget("医院", 31.2, 121.3))
+        val planned = request.copy(trip = trip.copy(waypoints = stops), preference = RoutePreference.FASTEST,
+            requirements = setOf(Routing.AVOID_HIGHWAYS))
+        assertTrue(state.beginPlan(planned))
+        assertTrue(state.routes(planned.id, listOf(option)))
+        assertTrue(state.started(requireNotNull(state.reserveStart("s", planned.id, option.id))))
+        val old = requireNotNull(state.snapshot.active).identity
+        state.beginSearch("search")
+        assertFalse(state.passed(old, 3))
+        assertTrue(state.passed(old, 1))
+        assertFalse(state.passed(old, 1))
+        val next = requireNotNull(state.snapshot.active)
+        assertEquals(old.copy(revision = old.revision + 1), next.identity)
+        assertEquals(trip.copy(waypoints = stops.drop(1)), next.trip)
+        assertEquals(planned.preference, next.preference)
+        assertEquals(planned.requirements, next.requirements)
+        assertNull(state.snapshot.search)
+    }
+
     @Test fun onlyCommittedStartCanConsumeOneAuthorizationEvenAfterAnException() {
         var starts = 0
         val effects = NavigationEffects({ _, _, _, _, _ ->

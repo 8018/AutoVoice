@@ -87,6 +87,7 @@ class VoiceBusinessService(
     override fun onWake(event: WakeEvent) {
         finishOpenRounds("new_interaction")
         engine.restartRecognitionForWake(event.doa)
+        adoptedInput?.resetMemory()
         conversation.onWake()
     }
 
@@ -95,6 +96,7 @@ class VoiceBusinessService(
         val text = rawText.trim()
         if (text.isEmpty() || text.length > MAX_TEXT_LENGTH) return TextSubmission.BUSY
         val requestId = UUID.randomUUID().toString()
+        if (conversation.snapshot.value.state == DialogueState.DORMANT) adoptedInput?.resetMemory()
         adoptedInput?.capture(requestId, text)
         val reservation = engine.reserveText(requestId, text)
         if (reservation != TextSubmission.ACCEPTED) return reservation
@@ -247,6 +249,7 @@ class VoiceBusinessService(
     }
 
     fun exitCurrentDialogue() {
+        adoptedInput?.resetMemory()
         finishOpenRounds("dialogue_exited")
         output.stop(PlaybackInterruptionReason.INTERACTION_CLOSED)
         conversation.reset()
@@ -271,6 +274,7 @@ class VoiceBusinessService(
     }
 
     fun resetDialogue() {
+        adoptedInput?.resetMemory()
         finishOpenRounds("dialogue_reset")
         conversation.reset()
     }

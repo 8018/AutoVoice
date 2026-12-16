@@ -14,6 +14,8 @@ import com.autovoice.tts.*
 import com.autovoice.tts.android.PlaybackDriverPorts
 import com.autovoice.tts.android.createPlaybackDriver
 import com.autovoice.voicebusiness.VoiceBusinessService
+import com.autovoice.voicebusiness.ContextCoordinator
+import com.autovoice.voicebusiness.ContextualInput
 import com.autovoice.voicebusiness.bindTo
 import com.autovoice.voicebusiness.dialog.DialogueSnapshot
 import com.autovoice.voicecore.DemoConfig
@@ -35,6 +37,13 @@ internal class AppVoiceAssembly(private val context: Context) : VoiceSessionFact
         val vehicle = request.vehicle
         val vehicleContext = request.vehicleContext
         val navigationInput = request.navigationInput
+        val contexts = ContextCoordinator(listOf(
+            BusinessContextProvider(navigationInput::summary),
+            BusinessContextProvider {
+                if (vehicle.isAcOn) DomainSummary("climate", mapOf("power" to "on",
+                    "driverCelsius" to vehicle.acTemperature.toString())) else null
+            },
+        ))
         val scope = CoroutineScope(SupervisorJob() + Dispatchers.IO)
         val sink = callbacks.sink
         val onVehicleApplied = callbacks.onVehicleApplied
@@ -64,6 +73,7 @@ internal class AppVoiceAssembly(private val context: Context) : VoiceSessionFact
             val owner = GatewayConnectionOwner(cfg.cloud, scope, newsEnabled = BuildConfig.NEWS_STREAM,
                 locationProvider = { vehicleContext.snapshot().position?.let { it.latitude to it.longitude } },
                 captureNavigation = navigationInput::wireContext,
+                captureContext = contexts::freeze,
             )
             cleanup.addLast { owner.close() }
             val telemetryScope = CoroutineScope(SupervisorJob() + Dispatchers.IO)
@@ -75,6 +85,7 @@ internal class AppVoiceAssembly(private val context: Context) : VoiceSessionFact
             }
             val bindings = ApplicationGatewayBindings(owner, onGuideChanged,
                 onLost = {
+                    contexts.reset()
                     navigationInput.connectionLost()
                 },
             )
@@ -140,7 +151,7 @@ internal class AppVoiceAssembly(private val context: Context) : VoiceSessionFact
                     telemetry.recordFor(turnId, TelemetryStages.EXECUTE, "warn", mapOf("result" to "failed"))
                 },
                 onRecognizedText = onLocalRecognized,
-                adoptedInput = navigationInput,
+                adoptedInput = ContextualInput(navigationInput, contexts),
                 onReplyText = onReplyText,
                 onDocumentReply = onDocumentReply,
                 onCloudPending = onCloudPending,
