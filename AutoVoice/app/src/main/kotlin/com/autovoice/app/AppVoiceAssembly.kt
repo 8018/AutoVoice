@@ -28,32 +28,29 @@ import java.util.concurrent.atomic.AtomicReference
 import kotlinx.coroutines.*
 import okhttp3.OkHttpClient
 
-internal object AppVoiceAssembly {
-    suspend fun create(
-        cfg: DemoConfig,
-        context: Context,
-        reporting: ChannelComponentReporting,
-        sink: DecisionSink,
-        vehicle: MockVehicleState,
-        scope: CoroutineScope = CoroutineScope(SupervisorJob() + Dispatchers.IO),
-        onVehicleApplied: () -> Unit = {},
-        onLocalRecognized: (String?) -> Unit = {},
-        onReplyText: (String) -> Unit = {},
-        onDocumentReply: (String, String, Boolean) -> Unit = { _, text, _ -> onReplyText(text) },
-        navigationInput: NavigationInputController,
-        onCloudPending: (Boolean) -> Unit = {},
-        onConversationMode: (Boolean) -> Unit = {},
-        onDialogueState: (DialogueSnapshot) -> Unit = {},
-        onDialogueExit: () -> Unit = {},
-        onTextInputError: (String) -> Unit = {},
-        onGuideChanged: (TravelGuideSnapshot) -> Unit = {},
-        onCommandAdmitted: (String) -> Unit = {},
-        bindGuideDismiss: ((String) -> Unit) -> Unit = {},
-        vehicleContext: VehicleContextProvider = PhoneVehicleContextProvider(context),
-        onCaptureState: (CaptureState) -> Unit = {},
-        onReset: () -> Unit = {},
-        onFollowUpUnavailable: (MicrophoneRoute.FollowUp) -> Unit = {},
-    ): AppVoiceSession {
+internal class AppVoiceAssembly(private val context: Context) : VoiceSessionFactory {
+    override suspend fun create(request: SessionRequest, callbacks: SessionCallbacks): AppVoiceSession {
+        val cfg = request.cfg
+        val reporting = request.reporting
+        val vehicle = request.vehicle
+        val vehicleContext = request.vehicleContext
+        val navigationInput = request.navigationInput
+        val scope = CoroutineScope(SupervisorJob() + Dispatchers.IO)
+        val sink = callbacks.sink
+        val onVehicleApplied = callbacks.onVehicleApplied
+        val onLocalRecognized = callbacks.onLocalRecognized
+        val onDocumentReply = callbacks.onDocumentReply
+        val onCommandAdmitted = callbacks.onCommandAdmitted
+        val onReplyText = callbacks.onReplyText
+        val onCloudPending = callbacks.onCloudPending
+        val onConversationMode = callbacks.onConversationMode
+        val onDialogueState = callbacks.onDialogueState
+        val onDialogueExit = callbacks.onDialogueExit
+        val onTextInputError = callbacks.onTextInputError
+        val onGuideChanged = callbacks.onGuideChanged
+        val bindGuideDismiss = callbacks.bindGuideDismiss
+        val onReset = callbacks.onReset
+        val onFollowUpUnavailable = callbacks.onFollowUpUnavailable
         val cleanup = ArrayDeque<suspend () -> Unit>()
         suspend fun release() {
             withContext(NonCancellable) {
@@ -85,7 +82,7 @@ internal object AppVoiceAssembly {
             val render = AtomicReference<RenderReferenceSink?>()
             val voice = VoiceEngineFactory.create(context, EnginePlatformPorts(
                 owner, telemetry, reporting, sink, BuildConfig.DEBUG, render::set,
-                onCaptureState, onReset, onFollowUpUnavailable,
+                {}, onReset, onFollowUpUnavailable,
             ))
             val engine = voice.engine
             cleanup.addLast { engine.release() }
