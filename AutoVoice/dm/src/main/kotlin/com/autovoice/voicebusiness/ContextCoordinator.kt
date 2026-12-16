@@ -4,19 +4,45 @@ import com.autovoice.business.*
 
 /** Shared by local adoption and transport capture. Neither may rebind a turn to later options. */
 class ContextCoordinator(private val providers: List<BusinessContextProvider>) {
-    private class Turn(val frozen: Map<String, Any>, var user: String = "", var closed: Boolean = false)
+    private class Turn(val frozen: Map<String, Any>, var user: String = "", var closed: Boolean = false, var applied: String? = null)
     private val turns = linkedMapOf<String, Turn>()
     private val history = ArrayDeque<Map<String, String>>()
 
+    private val identifier = Regex("[A-Za-z0-9_-]{1,128}")
+
+    private fun String.clip(limit: Int): String =
+        if (length <= limit) this else take(if (this[limit - 1].isHighSurrogate()) limit - 1 else limit)
+
+    private fun read(provider: BusinessContextProvider): DomainSummary? {
+        try {
+            val state = provider.snapshot() ?: return null
+            if (!identifier.matches(state.domain)) return null
+            return state.copy(facts = buildMap {
+                for ((key, value) in state.facts) {
+                    if (identifier.matches(key)) put(key, value.clip(64))
+                    if (size == 8) break
+                }
+            })
+        } catch (e: RuntimeException) {
+            if (e is java.util.concurrent.CancellationException) throw e
+            // A failed optional summary must not interrupt recognition for other businesses.
+            return null
+        }
+    }
+
     @Synchronized fun freeze(turnId: String): Map<String, Any> {
         turns[turnId]?.let { return it.frozen }
-        val states = providers.mapNotNull { it.snapshot() }.take(6)
-        val focus = states.singleOrNull { it.focused }?.domain
+        val states = providers.mapNotNull(::read).groupBy { it.domain }
+            .values.mapNotNull { it.singleOrNull() }
+        val questions = states.filter { it.focused }
+        val focus = if (questions.isEmpty()) {
+            turns.values.lastOrNull()?.applied?.takeIf { domain -> states.any { it.domain == domain } }
+        } else questions.singleOrNull()?.domain
         val snapshot = buildMap<String, Any> {
             put("turnId", turnId)
             if (focus != null) put("focus", focus)
-            put("domains", states.associate { state ->
-                state.domain to state.facts.entries.take(8).associate { it.key to it.value.take(64) }
+            put("domains", buildMap {
+                states.sortedByDescending { it.domain == focus }.take(6).forEach { put(it.domain, it.facts) }
             })
             put("history", history.takeLast(3))
         }
@@ -25,20 +51,24 @@ class ContextCoordinator(private val providers: List<BusinessContextProvider>) {
         return snapshot
     }
 
+    @Synchronized fun applied(turnId: String, domain: String) {
+        turns[turnId]?.applied = domain
+    }
+
     @Synchronized fun capture(turnId: String, text: String?) {
         freeze(turnId)
         transcript(turnId, text.orEmpty())
     }
 
     @Synchronized fun transcript(turnId: String, text: String) {
-        if (text.isNotBlank()) turns[turnId]?.user = text.take(120)
+        if (text.isNotBlank()) turns[turnId]?.user = text.clip(120)
     }
 
     @Synchronized fun reply(turnId: String, text: String) {
         val turn = turns[turnId] ?: return
         if (turn.closed || turn.user.isBlank() || text.isBlank()) return
         turn.closed = true
-        history.addLast(mapOf("user" to turn.user, "assistant" to text.take(160)))
+        history.addLast(mapOf("user" to turn.user, "assistant" to text.clip(160)))
         if (history.size > 10) history.removeFirst()
     }
 

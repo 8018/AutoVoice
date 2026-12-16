@@ -97,6 +97,7 @@ class NavigationRuntimeTest {
         lateinit var complete: (MapRoute?) -> Unit
         val commits = mutableListOf<MapEdit>()
         var crash = false
+        var inlineFailure = false
         override fun previewEdit(edit: MapEdit, done: (MapRoute?) -> Unit): Boolean {
             preview = edit
             complete = done
@@ -104,6 +105,7 @@ class NavigationRuntimeTest {
         }
         override fun commitEdit(edit: MapEdit): Boolean {
             commits += edit
+            if (inlineFailure) emit(NavigationMapEvent.EditFailed(edit))
             if (crash) error("missing receipt")
             return true
         }
@@ -112,8 +114,8 @@ class NavigationRuntimeTest {
     private val modified = trip.copy(waypoints = listOf(NavigationTarget("学校", 31.11, 121.11)))
     private val estimate = MapRoute("preview", 1500, 120, null)
 
-    private fun NavigationRuntime.driving(): String {
-        map.emit(NavigationMapEvent.Started(launch(this)))
+    private fun NavigationRuntime.driving(id: String = "one"): String {
+        map.emit(NavigationMapEvent.Started(launch(this, id)))
         assertNull(editableTrip())
         val active = requireNotNull(state.snapshot.active)
         map.emit(NavigationMapEvent.Progress(MapProgress(active.identity, main.now, 999, 99, true)))
@@ -190,6 +192,73 @@ class NavigationRuntimeTest {
         assertEquals(trip, state.snapshot.active?.trip)
     }
 
+    @Test fun inlineFailureWinsAndOldReceiptCannotCompleteRetry() {
+        val current = newRuntime(::EditingMap)
+        val key = current.driving()
+        val adapter = map as EditingMap
+        current.previewEdit(key, modified) { assertNotNull(it) }
+        adapter.complete(estimate)
+        adapter.inlineFailure = true
+        assertTrue(current.commitEdit(key, modified).contains("失败"))
+        val old = adapter.commits.single()
+        assertEquals(trip, current.editableTrip())
+        adapter.inlineFailure = false
+        current.previewEdit(key, modified) { assertNotNull(it) }
+        adapter.complete(estimate)
+        current.commitEdit(key, modified)
+        main.advance(12_000)
+        map.emit(NavigationMapEvent.EditApplied(old, "late"))
+        map.emit(NavigationMapEvent.EditFailed(old))
+        assertNull(current.editableTrip())
+        assertEquals(key, current.activeTrip())
+        map.emit(NavigationMapEvent.EditApplied(adapter.commits.last(), "confirmed"))
+        assertEquals(modified, state.snapshot.active?.trip)
+    }
+
+    @Test fun timedOutEditAndLateEventsAreIsolatedFromNextTripOnSamePath() {
+        val current = newRuntime(::EditingMap)
+        val key = current.driving()
+        val adapter = map as EditingMap
+        current.previewEdit(key, modified) { assertNotNull(it) }
+        adapter.complete(estimate)
+        current.commitEdit(key, modified)
+        val old = adapter.commits.single()
+        main.advance(12_000)
+        map.emit(NavigationMapEvent.Arrived(old.previous))
+        val next = current.driving("two")
+        current.previewEdit(next, modified) { assertNotNull(it) }
+        adapter.complete(estimate)
+        current.commitEdit(next, modified)
+        map.emit(NavigationMapEvent.EditApplied(old, "late"))
+        map.emit(NavigationMapEvent.EditFailed(old))
+        map.emit(NavigationMapEvent.Arrived(old.previous))
+        assertEquals(next, current.activeTrip())
+        assertNull(current.editableTrip())
+        assertEquals(2, adapter.commits.size)
+        map.emit(NavigationMapEvent.EditFailed(adapter.commits.last()))
+        assertEquals(trip, current.editableTrip())
+    }
+
+    @Test fun stopKeepsItsOriginalTargetWhenLateRouteEventsArrive() {
+        val current = newRuntime(::EditingMap)
+        val key = current.driving()
+        val adapter = map as EditingMap
+        current.previewEdit(key, modified) { assertNotNull(it) }
+        adapter.complete(estimate)
+        current.commitEdit(key, modified)
+        val edit = adapter.commits.single()
+        current.stopTrip(key)
+        map.emit(NavigationMapEvent.RouteChanged(edit.previous, "detour"))
+        map.emit(NavigationMapEvent.EditApplied(edit, "late"))
+        map.emit(NavigationMapEvent.EditFailed(edit))
+        main.advance(12_000)
+        assertEquals(key, current.activeTrip())
+        assertEquals(listOf(edit.previous), map.stops)
+        map.emit(NavigationMapEvent.Arrived(edit.previous))
+        assertNull(current.activeTrip())
+        assertNull(journal.read())
+    }
+
     @Test fun externalStopCannotReplaceStartingOrClosedTrip() {
         val current = newRuntime()
         launch(current)
@@ -209,6 +278,7 @@ class NavigationRuntimeTest {
     }
 
     private fun launch(current: NavigationRuntime, id: String = "one"): MapStart {
+        val before = map.starts
         var delivered = 0
         current.planTrip(MapPlanRequest("plan-$id", trip, null, RoutePreference.DEFAULT)) {
             assertEquals("path", it?.single()?.id)
@@ -217,9 +287,9 @@ class NavigationRuntimeTest {
         map.routes()
         map.routes()
         assertEquals(1, delivered)
-        assertEquals(0, map.starts)
+        assertEquals(before, map.starts)
         assertEquals(NavigationActionStatus.PENDING, current.dispatchStart(id, trip, "plan-$id", "path") { true }.status)
-        assertEquals(1, map.starts)
+        assertEquals(before + 1, map.starts)
         assertNull(state.snapshot.active)
         return map.start
     }

@@ -10,6 +10,46 @@ class TripEditorTest {
     private val original = listOf(mall, shop, fuel)
     private val editor = TripEditor(original)
 
+    @Test fun restoringEitherDeletionPreservesOrderAndEarlierEdits() {
+        editor.edit("把加油站放到最前面")
+        editor.edit("超市不去了")
+        editor.edit("加油站也删了")
+        assertEquals(listOf(mall), editor.stops)
+        editor.edit("还是把加油站加回来")
+        assertEquals(listOf(fuel, mall), editor.stops)
+        assertEquals(fuel, editor.focused)
+        editor.edit("恢复超市")
+        assertEquals(listOf(fuel, mall, shop), editor.stops)
+        editor.edit("撤销")
+        assertEquals(fuel, editor.focused)
+        editor.edit("刚才那个也删掉")
+        assertEquals(listOf(mall), editor.stops)
+    }
+
+    @Test fun restoringOlderDeletionFirstPreservesAdjacentOrder() {
+        editor.edit("删除超市")
+        editor.edit("删除加油站")
+        editor.edit("恢复超市")
+        editor.edit("恢复加油站")
+        assertEquals(original, editor.stops)
+        editor.edit("恢复超市")
+        assertEquals(4L, editor.revision)
+    }
+
+    @Test fun ambiguousOrOverCapacityRestorationDoesNotChangeHistory() {
+        editor.add(EditStop("x", "小区超市"))
+        editor.edit("删除小区超市")
+        editor.edit("删除大华超市")
+        editor.edit("恢复超市")
+        assertEquals(3L, editor.revision)
+        editor.add(EditStop("a", "机场"))
+        editor.add(EditStop("b", "公园"))
+        assertTrue(editor.edit("恢复小区超市")!!.contains("最多"))
+        editor.edit("撤销")
+        editor.edit("恢复小区超市")
+        assertEquals(listOf("机场", "小区超市", "万达广场", "沿江加油站"), editor.stops.map { it.name })
+    }
+
     @Test fun correctionReplaysPreviousDeletionOnItsOriginalOrder() {
         editor.edit("把超市删掉")
         assertEquals(listOf(mall, fuel), editor.stops)
@@ -22,6 +62,21 @@ class TripEditorTest {
         editor.edit("撤销")
         assertEquals(original, editor.stops)
         assertEquals(5L, editor.revision)
+    }
+
+    @Test fun latestAdditionAndCurrentFocusAreDistinctAfterMovementAndUndo() {
+        val lake = EditStop("l", "西湖")
+        editor.add(lake)
+        editor.edit("把超市移到最后")
+        assertEquals(shop, editor.resolve("刚才那个"))
+        assertEquals(lake, editor.resolve("刚才加的那个"))
+        editor.edit("刚才加的那个删了")
+        assertEquals(listOf(mall, fuel, shop), editor.stops)
+        editor.edit("不对，我是说删第三个")
+        assertEquals(listOf(lake, mall, shop), editor.stops)
+        editor.edit("撤销")
+        assertEquals(shop, editor.focused)
+        assertEquals(lake, editor.resolve("刚加的"))
     }
 
     @Test fun correctionCanReferToAnOrdinalNoLongerPresent() {

@@ -61,6 +61,7 @@ class NavigationRouteSession(private val elapsedMs: () -> Long) {
     var snapshot = NavigationRouteSnapshot()
         private set
     private var closed = false
+    private val retiredPaths = mutableSetOf<String>()
 
     fun beginPlan(request: MapPlanRequest, selectable: Boolean = true): Boolean {
         if (closed || snapshot.active != null || snapshot.starting != null || snapshot.plan?.request?.id == request.id) return false
@@ -107,9 +108,13 @@ class NavigationRouteSession(private val elapsedMs: () -> Long) {
         request: MapStart,
         identity: MapTripIdentity = MapTripIdentity(request.tripId, 1, request.pathId),
     ): Boolean {
-        if (snapshot.starting != request || identity.tripId != request.tripId ||
-            identity.revision < 1 || identity.pathId != request.pathId) return false
         val plan = snapshot.plan?.request
+        // Only a restored start has no plan. Its provider may already be guiding on a later revision.
+        if (snapshot.starting != request || identity.tripId != request.tripId ||
+            identity.revision < 1 || identity.pathId.isBlank() ||
+            (identity.pathId != request.pathId && (plan != null || identity.revision == 1L))) return false
+        retiredPaths.clear()
+        if (identity.pathId != request.pathId) retiredPaths += request.pathId
         snapshot = snapshot.copy(plan = null, starting = null, active = MapActiveTrip(
             identity, plan?.trip, plan?.preference ?: RoutePreference.DEFAULT, plan?.requirements.orEmpty(),
         ))
@@ -148,7 +153,8 @@ class NavigationRouteSession(private val elapsedMs: () -> Long) {
 
     fun changeRoute(previous: MapTripIdentity, pathId: String, trip: NavigationTrip? = snapshot.active?.trip): Boolean {
         val active = snapshot.active?.takeIf { it.identity == previous } ?: return false
-        if (pathId == previous.pathId || pathId.isBlank()) return false
+        if (snapshot.stopping != null || pathId == previous.pathId || pathId.isBlank() || pathId in retiredPaths) return false
+        retiredPaths += previous.pathId
         snapshot = snapshot.copy(
             active = active.copy(identity = previous.copy(revision = previous.revision + 1, pathId = pathId), trip = trip),
             progress = null, search = null,

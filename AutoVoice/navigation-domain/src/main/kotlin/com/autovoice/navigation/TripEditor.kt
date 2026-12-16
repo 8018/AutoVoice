@@ -16,11 +16,17 @@ object NavigationReferenceResolver {
         return if (text.startsWith("倒数")) size - number else number - 1
     }
 
-    fun resolve(text: String, stops: List<EditStop>, focused: EditStop? = null): EditStop? {
+    fun resolve(text: String, stops: List<EditStop>, focused: EditStop? = null): EditStop? =
+        resolve(text, stops, focused, focused)
+
+    internal fun resolve(text: String, stops: List<EditStop>, focused: EditStop?, added: EditStop?): EditStop? {
         val key = text.trim().removePrefix("途经点").removeSuffix("途经点").removeSuffix("的")
         if (key.isBlank() || key in setOf("终点", "目的地", "起点")) return null
         position(key, stops.size)?.let { return stops.getOrNull(it) }
-        if (key in setOf("刚才那个", "刚才的那个", "刚加", "刚才加", "刚加的那个", "刚才加的那个", "这个", "那个", "它")) {
+        if (key in setOf("刚加", "刚才加", "刚加的那个", "刚才加的那个")) {
+            return stops.singleOrNull { it.id == added?.id }
+        }
+        if (key in setOf("刚才那个", "刚才的那个", "这个", "那个", "它")) {
             return stops.singleOrNull { it.id == focused?.id }
         }
         return stops.singleOrNull { it.name.contains(key, ignoreCase = true) }
@@ -28,11 +34,28 @@ object NavigationReferenceResolver {
 }
 
 /** Draft only. The destination is owned by the caller and never enters the editable list. */
-class TripEditor(initial: List<EditStop>) {
+class TripEditor @JvmOverloads constructor(
+    initial: List<EditStop>,
+    private val samePlace: (EditStop, EditStop) -> Boolean = { a, b -> a.id == b.id },
+) {
     private val original = initial.toList()
     init { require(original.size <= 4 && original.distinctBy { it.id }.size == original.size) }
 
-    private data class Snapshot(val stops: List<EditStop>, val focus: EditStop? = null)
+    // Keep deleted stops in order so adjacent deletions can be restored in either order.
+    private data class Snapshot(
+        val stops: List<EditStop>, val focus: EditStop? = null, val order: List<EditStop> = stops,
+        val added: EditStop? = null,
+    ) {
+        fun resolve(text: String) = NavigationReferenceResolver.resolve(text, stops, focus, added)
+
+        fun inserting(stop: EditStop, index: Int): List<EditStop> {
+            val ordered = order.filterNot { it.id == stop.id }.toMutableList()
+            val visible = stops.filterNot { it.id == stop.id }
+            val anchor = visible.getOrNull(index)
+            ordered.add(if (index == 0) 0 else if (anchor == null) ordered.size else ordered.indexOf(anchor), stop)
+            return ordered
+        }
+    }
     private sealed interface Operation {
         data object Delete : Operation
         data class Move(val position: String, val side: String) : Operation
@@ -44,6 +67,7 @@ class TripEditor(initial: List<EditStop>) {
     private var current = Snapshot(original)
     val stops: List<EditStop> get() = current.stops.toList()
     val focused: EditStop? get() = current.focus
+    fun resolve(text: String): EditStop? = current.resolve(text)
     var revision = 0L
         private set
     var lastAction: String? = null
@@ -58,6 +82,8 @@ class TripEditor(initial: List<EditStop>) {
 
     private fun commit(
         change: Change, next: List<EditStop>, focus: EditStop?, message: String,
+        order: List<EditStop> = next,
+        added: EditStop? = change.before.added,
     ): String {
         if (next == current.stops) return "途经点没有变化"
         if (next.size > 4) return "最多支持四个途经点，请先删除一个"
@@ -66,7 +92,13 @@ class TripEditor(initial: List<EditStop>) {
         if (change.before !== current) history.removeLast()
         history.addLast(change)
         if (history.size > 10) history.removeFirst()
-        return update(Snapshot(next, focus), message)
+        return update(Snapshot(next, focus, order, added?.takeIf { it in next }), message)
+    }
+
+    private fun restore(target: EditStop): String {
+        if (current.stops.any { samePlace(it, target) }) return "该地点已在行程中"
+        val next = current.order.filter { it == target || it in current.stops }
+        return commit(Change(current, null, null), next, target, "已恢复${target.name}", current.order, target)
     }
 
     fun add(stop: EditStop, replaceId: String? = null, afterId: String? = null): String {
@@ -74,7 +106,7 @@ class TripEditor(initial: List<EditStop>) {
             val index = if (afterId == null) 0 else current.stops.indexOfFirst { it.id == afterId } + 1
             if (afterId != null && index == 0) return "参照途经点已变化，请重新选择"
             val next = current.stops.toMutableList().apply { add(index, stop) }
-            return commit(Change(current, null, null), next, stop, "已添加${stop.name}")
+            return commit(Change(current, null, null), next, stop, "已添加${stop.name}", current.inserting(stop, index), stop)
         }
         val target = current.stops.find { it.id == replaceId } ?: return "原途经点已变化，请重新选择"
         return execute(current, Operation.Replace(stop), target)
@@ -86,49 +118,64 @@ class TripEditor(initial: List<EditStop>) {
         val index = next.indexOf(target)
         next.removeAt(index)
         return when (operation) {
-            Operation.Delete -> commit(change, next, null, "已删除${target.name}")
+            Operation.Delete -> commit(change, next, null, "已删除${target.name}", before.order)
             is Operation.Replace -> {
                 next.add(index, operation.stop)
-                commit(change, next, operation.stop, "已将${target.name}换成${operation.stop.name}")
+                val order = before.order.filterNot { it.id == operation.stop.id && it != target }
+                    .map { if (it == target) operation.stop else it }
+                commit(change, next, operation.stop, "已将${target.name}换成${operation.stop.name}", order, operation.stop)
             }
             is Operation.Move -> {
                 val to = if (operation.side.isEmpty()) {
                     NavigationReferenceResolver.position(operation.position, before.stops.size)
                         ?: return "请说要移到第几个途经点"
                 } else {
-                    val anchor = NavigationReferenceResolver.resolve(operation.position, before.stops, before.focus)
+                    val anchor = before.resolve(operation.position)
                         ?: return CLARIFY
                     if (anchor == target) return "请选择另一个参照点"
                     next.indexOf(anchor) + if (operation.side.contains("后")) 1 else 0
                 }
                 if (to !in 0..next.size) return "没有这个位置，请重新选择"
                 next.add(to, target)
-                commit(change, next, target, "已把${target.name}移到第${to + 1}个")
+                commit(change, next, target, "已把${target.name}移到第${to + 1}个", before.inserting(target, to))
             }
         }
     }
 
     fun edit(text: String): String? {
         val input = text.replace(Regex("""[，,。！？!?\s]"""), "").removePrefix("请").removePrefix("帮我")
-        when (input) {
+        val command = input.removePrefix("还是").removePrefix("再把").removePrefix("把").removeSuffix("吧")
+        when (command) {
             "撤销", "撤销上一步", "撤回上一步", "撤销刚才的操作", "恢复上一步" -> {
                 val previous = history.removeLastOrNull() ?: return "没有可以撤销的操作"
                 return update(previous.before, "已撤销上一步")
             }
             "恢复原来的路线", "恢复原路线", "恢复原来的行程", "恢复原来的途经点", "还原路线" ->
                 return commit(Change(current, null, null), original, null, "已恢复原来的途经点")
-            "把刚才删的加回来", "刚才删的加回来", "恢复刚才删的", "把刚才删掉的加回来" -> {
+            "刚才删的加回来", "恢复刚才删的", "刚才删掉的加回来", "恢复刚才删掉的" -> {
                 val last = history.lastOrNull()
-                if (last?.operation != Operation.Delete) return "上一步没有删除途经点"
-                return commit(Change(current, null, null), last.before.stops, last.target, "已恢复${last.target?.name}")
+                if (last?.operation != Operation.Delete || last.target == null) return "上一步没有删除途经点"
+                return restore(last.target)
             }
         }
-        val command = input.removePrefix("再把").removePrefix("把")
-        if (clear.matches(command)) return commit(Change(current, null, null), emptyList(), null, "已清空途经点")
+        if (clear.matches(command)) return commit(Change(current, null, null), emptyList(), null, "已清空途经点", current.order)
+        val name = restorePrefix.matchEntire(command)?.groupValues?.get(1)
+            ?: restoreSuffix.matchEntire(command)?.groupValues?.get(1)
+        if (name != null) {
+            val key = name.removePrefix("途经点").removeSuffix("途经点")
+            if (key.isBlank() || NavigationReferenceResolver.position(key, current.order.size) != null) return CLARIFY
+            val target = current.order.singleOrNull { it !in current.stops && it.name.contains(key, ignoreCase = true) }
+                ?: return "请说清楚要恢复哪个已删除的途经点"
+            return restore(target)
+        }
         correction.matchEntire(command)?.let {
             val last = history.lastOrNull()
             val op = last?.operation ?: return "请重新说明要修改哪个途经点"
-            return applyReference(last.before, op, it.groupValues[1])
+            val corrected = it.groupValues[1]
+            val reference = if (op == Operation.Delete) {
+                deletePrefix.matchEntire(corrected)?.groupValues?.get(1) ?: corrected
+            } else corrected
+            return applyReference(last.before, op, reference)
         }
         move.matchEntire(command)?.let {
             val (target, position, side) = it.destructured
@@ -141,13 +188,15 @@ class TripEditor(initial: List<EditStop>) {
     }
 
     private fun applyReference(before: Snapshot, operation: Operation, reference: String): String {
-        val target = NavigationReferenceResolver.resolve(reference, before.stops, before.focus) ?: return CLARIFY
+        val target = before.resolve(reference) ?: return CLARIFY
         return execute(before, operation, target)
     }
 
     private companion object {
         const val CLARIFY = "请说清楚是哪一个途经点，可以说第几个"
-        const val DELETE = "(?:删除|删掉|移除|去掉|删)"
+        const val DELETE = "(?:删除|删掉|删了|移除|去掉|删)"
+        val restorePrefix = Regex("(?:恢复|还原)(.+)")
+        val restoreSuffix = Regex("(.+?)(?:再)?加回来")
         val clear = Regex(
             "清空(?:全部|所有)?途经点|途经点清空|$DELETE(?:全部|所有)途经点|" +
                 "(?:(?:全部|所有)途经点(?:全都|全部|都)?|途经点(?:全都|全部|都))(?:清空|$DELETE|不要了)"

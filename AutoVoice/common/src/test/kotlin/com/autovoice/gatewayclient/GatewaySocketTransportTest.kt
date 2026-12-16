@@ -101,6 +101,17 @@ class GatewaySocketTransportTest {
         assertTrue(socket.payload().has("turnContext"))
         sender.audioStart("s", "seg", "turn", proposal = sender.capture("other"))
         assertFalse(socket.payload().has("turnContext"))
+        val longHistory = GatewayProtocolSender(client, captureContext = {
+            mapOf("turnId" to it, "focus" to "navigation",
+                "domains" to mapOf("navigation" to mapOf("status" to "ACTIVE")),
+                "history" to listOf("中".repeat(1400), "第二个").map { text ->
+                    mapOf("user" to text, "assistant" to "好的")
+                })
+        })
+        longHistory.audioStart("s", "seg", "turn")
+        val reduced = socket.payload()["turnContext"].asJsonObject
+        assertEquals("navigation", reduced["focus"].asString)
+        assertEquals("第二个", reduced["history"].asJsonArray.single().asJsonObject["user"].asString)
         user = "中".repeat(1400)
         sender.audioStart("s", "seg", "turn")
         assertFalse(socket.payload().has("turnContext"))

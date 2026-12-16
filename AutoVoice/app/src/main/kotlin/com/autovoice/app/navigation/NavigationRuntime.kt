@@ -360,6 +360,8 @@ internal class NavigationRuntime(
             edit.request.trip != trip || editableTrip() != edit.remaining || !hasLocation()) return expired
         submitting = edit
         val accepted = runCatching { adapter.commitEdit(edit) }.getOrNull()
+        // The provider can deliver a terminal receipt before returning from commitEdit.
+        if (submitting !== edit) return latest.message ?: UNKNOWN_EDIT
         if (accepted == false) {
             submitting = null
             return "地图未受理改线，请重新预览"
@@ -644,7 +646,8 @@ internal class NavigationRuntime(
                 }
             }
             is NavigationMapEvent.EditFailed -> {
-                if (submitting == event.edit && session.snapshot.active?.identity == event.edit.previous) {
+                if (submitting == event.edit && session.snapshot.stopping == null &&
+                    session.snapshot.active?.identity == event.edit.previous) {
                     submitting = null
                     update("地图改线失败，请重新预览")
                 }
