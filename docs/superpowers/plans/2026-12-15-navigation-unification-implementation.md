@@ -20,9 +20,9 @@
 - [x] T10 接入 `EvidenceVerifier` 和设备提交前复核。用 `EvidenceVerifierTest`、`NavigationEvidenceAssemblyTest` 和 `TripEvidenceTest` 验证。缺少可信属性或补能来源时只给建议。
 - [x] T11 以 [PR #211](https://github.com/8018/AutoVoice/pull/211) 为基线，把网关和 JVM 记录器从 19 个变体扩展到冻结的全部 82 个。CI 校验同一提交的原始合成下行、运行清单、冻结索引与执行效果，并归档脱敏证据。G05-M 使用真实单站细化，A05 使用真实复核。其他成功分支使用可控适配器。Studio 分开呈现服务端和设备证据，服务端评测不能证明地图启动。
 - [x] T12 的开关、匿名协商统计、分母和离线回滚已实现。验证入口包括 `NavigationRolloutTest`、`VoiceGatewayHandlerTest`、`NavigationStatisticsTest`、`NavigationWireReplayTest` 及两端模块边界检查。
-- [ ] T12 的实机试点和真实回退回执暂停。不能把 JVM 记录器的结果填到真实地图栏。默认助手手机禁止执行会中止目标进程的 instrumentation。详见[设备联测说明](../../qa/skill-platform-v2/android-probe.md)。
-- [x] T13 领域、兼容适配和通用模型解耦。运行时清单 v2 采用能力特性集合，保留 v1 旧摘要核对。用 `verifyServerModuleBoundaries` 阻断供应商、模型及领域传递依赖回流。
-- [ ] T13 物理删除仍受支持的旧端路径须等完整周期没有旧协商、支持矩阵退出和回退演练。正式客户端默认仍未请求新协议，不能注销旧路径。见[退役检查](../../qa/navigation-unification-acceptance.md#5-旧客户端退役检查)。
+- T12 设备试点和在途回滚按 2026-12-16 的决定跳过。未签收真机或全量发布。
+- [x] T13 通用模型、导航能力和导航领域已解耦。清单 v2 使用能力特性集合，保留 v1 历史摘要核对。
+- [x] T13 已删除旧协议适配器及其任务状态。按明确变更提前执行，未取得完整周期零旧端使用证明。见[删除后验证](../../qa/navigation-unification-acceptance.md#7-t13-删除后验证)。
 
 ## Global Constraints
 
@@ -196,20 +196,20 @@
 - [x] 增加开关中途变化、回滚时有未提交草稿和已启动地图的场景。人为增加领域对 SDK 的引用、在 UI 直接启动、在 skill-mcp 引入导航域，分别验证门禁能失败。
 - [x] 执行 `A> verifyBusinessBoundary verifyCommunicationBoundary :business:test` 及 `S> verifyServerModuleBoundaries :telemetry:test :app:test --tests "*NavigationRolloutTest"`，记录依赖泄漏或回滚断言失败。
 - [x] 传递依赖图和物理启动调用点检查已启用。兼容服务端在 DEV 完成停用、重连与恢复。两种客户端的 JVM 回放已分别保存，详见[验收记录](../../qa/navigation-unification-acceptance.md#6-收尾记录)。
-- [ ] 静止设备分别验证 SDK 与仅 URI 两种构建，留存真实回滚前后在途状态与未提交草稿回执。一次未授权启动、错站、强约束丢失或重复调用均立即停止扩量。真实灰度仅在发布任务中操作。
+- 已跳过静止设备试点与在途回滚，未验证真实地图效果。上线范围未变。
 
 ### T13 · 删除旧所有权与通用层业务依赖
 
 **文件**　`D/{NavigationDialogService,NavigationCandidateReplies,NavigationSelectionStore,InMemoryNavigationSelectionStore,NavigationBusinessPolicy,NavigationRequestContext}.java`、`X/{ToolCapability,RuntimeManifest,NavigationTrace}.java`、`S/{BusinessBackendConfig,BusinessToolAssembly}.java`、`J(skill-manager,skillmanager)/RuntimeManifestClient.java`、`B/navigation/{NavigationSession,NavigationTripDraft,NavigationExecutor}.kt`、`AutoVoiceServer/{llm,speech-qwen-omni,navigation-domain}/build.gradle.kts`、两端根构建文件与 `shared/protocol.md`。同步迁移依赖这些类型的调用方和对应测试。
 
-**接口**　新模式旧状态写入从 T06 起为 0。最后一个受支持旧端退出、连续一个完整发布周期旧导航协商为 0 且回滚演练成功，才删除旧适配器。非导航 `BusinessTaskStore` 和地图物理会话继续存在。
+**接口**　2026-12-16 决定跳过 T12 试点并提前移除兼容层。端侧统一使用提议协议，未协商的在线连接不能执行导航。保留非导航 BusinessTaskStore 和地图物理会话。旧端尚未全部退出的风险由发布记录单列。
 
 - [x] 测试可替换第二个来源、按键和地图实现，禁止修改 T03 的转移规则。断言 K 只依赖 Kotlin 标准库，D 主代码只依赖 JDK，模型和工具注册表不依赖 D。
 - [x] 在旧实现上运行两端边界任务，记录 D 到 agent-loop、contracts、Jackson 等剩余依赖，逐一找出消费者。
 - [x] 旧 Reply/JSON 映射隔离在兼容模块。通用追踪、能力描述与清单 v2 已迁移。位置提示词移入导航能力模块，通用契约与 agent-loop 纳入源码检查。四组原始提示词摘要与迁移前一致。
-- [ ] 退役条件满足后删除旧协议的远端单点消费、端侧草稿和按名称直达路径。保留有价值的历史测试输入，转到新端口。
-- [ ] 在无旧适配器的构建跑完整验收。门禁红灯注入可重复，所有受支持组合通过。旧版本仍有使用量时保留兼容层并注明数据，不能把本项记为完成。提交 `refactor(navigation): retire legacy ownership and domain leaks`。
+- [x] 已删除旧协议的远端单点消费、端侧第二份草稿和按名称直达路径。保留历史测试输入，验证旧消息被拒绝。
+- [x] 已在无旧适配器的构建运行两端自动化验收。两种客户端各完成 82 个变体的整链回放。构建及回放证据见验收手册第 7 节。
 
 ## 完成定义
 
-每项产生测试输出、对应提交与回退边界。T01–T11 通过只代表可进入设备验收。T12 必须拿到真机和回滚记录才可全量。T13 单独验收。若 T12 已通过而 T13 条件未到，状态应写“新架构已上线，旧兼容层待退役”。
+T13 的代码删除与自动化验证已经完成。T12 设备测试跳过，未验证真实在途行程回滚，未扩大灰度。
