@@ -67,10 +67,13 @@ class ResponseDispatcher(
             }
             is StreamingAudioReply -> {
                 output.playStream(turnId, reply) { end ->
-                    if (isCurrentTurn(turnId)) adoptedInput?.reply(turnId, end.speakText)
+                    if (!isCurrentTurn(turnId)) return@playStream
+                    val result = end.intent?.let { execute(turnId, it) }
+                    if (!isCurrentTurn(turnId)) return@playStream
+                    if (result != null && result.status != BusinessResult.Status.APPLIED) return@playStream
+                    adoptedInput?.reply(turnId, end.speakText)
                     if (end.speakText.isNotBlank()) onReplyText(end.speakText)
                     if (end.asrText.isNotBlank()) onRecognized(end.asrText)
-                    end.intent?.let { execute(turnId, it) }
                 }
                 Outcome.OUTPUT_REQUESTED
             }

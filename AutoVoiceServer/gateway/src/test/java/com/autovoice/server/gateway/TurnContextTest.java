@@ -35,6 +35,27 @@ class TurnContextTest {
         assertNull(TurnContext.parse(raw, "a").climate());
     }
 
+    @Test void activeRouteWithoutQuestionOnlyExposesMinimalFactsForAudioOrNavigation() {
+        var snapshot = TurnContext.parse(Map.of("turnId", "a", "history", List.of(),
+                "domains", Map.of("navigation", Map.of("status", "ACTIVE", "waypointCount", "2",
+                        "focusedStop", "private", "pendingEdit", "ADD", "expectation", "CONFIRM_TRIP"),
+                        "climate", Map.of("power", "on", "driverCelsius", "22"))), "a");
+        var ctx = new SessionContext("s", "zh-CN", Map.of()).withAttr(TurnContext.FIELD, snapshot);
+        var messages = new ArrayList<String>();
+        TurnContext.appendMessages(ctx, (role, text) -> messages.add(text));
+        TurnContext.appendMessages(ctx, "加一个途经点", (role, text) -> messages.add(text));
+        TurnContext.appendMessages(ctx, "今天天气怎么样", (role, text) -> fail(text));
+        assertEquals(2, messages.size());
+        for (String message : messages) {
+            assertTrue(message.contains("ACTIVE") && message.contains("waypointCount"));
+            assertFalse(message.contains("private") || message.contains("pendingEdit")
+                    || message.contains("expectation") || message.contains("climate"));
+        }
+        assertTrue(snapshot.navigation().isEmpty());
+        var filtered = snapshot.filtered(value -> !value.equals("ACTIVE"));
+        TurnContext.appendMessages(ctx.withAttr(TurnContext.FIELD, filtered), (role, text) -> fail(text));
+    }
+
     @Test void sharedInputsHaveIdenticalFrozenContext() throws Exception {
         var snapshots = new ArrayList<TurnContext>();
         for (String channel : List.of("text", "audio")) {

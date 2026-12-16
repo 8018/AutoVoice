@@ -10,6 +10,19 @@ class TripEditorTest {
     private val original = listOf(mall, shop, fuel)
     private val editor = TripEditor(original)
 
+    @Test fun ambiguousMoveKeepsBothReferencesInOriginalRouteOrder() {
+        val other = EditStop("x", "小区超市")
+        editor.add(other)
+        val source = requireNotNull(editor.moveQuestion("把超市放到超市后面"))
+        val anchor = requireNotNull(editor.moveQuestion(source.answers.first()))
+        assertEquals(1L, editor.revision)
+        editor.edit(anchor.answers[2])
+        assertEquals(listOf(mall, shop, other, fuel), editor.stops)
+        editor.edit("撤销")
+        assertEquals(listOf(other) + original, editor.stops)
+        assertNull(editor.moveQuestion("把不存在的地方放到超市后面"))
+    }
+
     @Test fun restoringEitherDeletionPreservesOrderAndEarlierEdits() {
         editor.edit("把加油站放到最前面")
         editor.edit("超市不去了")

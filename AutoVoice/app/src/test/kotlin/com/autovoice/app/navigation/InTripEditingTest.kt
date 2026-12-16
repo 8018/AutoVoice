@@ -21,6 +21,85 @@ class InTripEditingTest {
 
     private fun say(text: String) = edit.accept(edit.capture(), text, null)
 
+    @Test fun approvedSixEditConversationOnlyCommitsTheFinalPreviewOnce() {
+        say("删除第二个")
+        say("不对，是第一个")
+        edit.accept(edit.capture(), "再加个万达", offer("万达"))
+        say("万达放到超市后面")
+        say("加油站也不要了")
+        say("算了，恢复加油站")
+        assertEquals(6, previews.size)
+        previews.dropLast(1).asReversed().forEach { it("旧路线") }
+        assertNull(panel!!.confirm)
+        assertTrue(sent.isEmpty())
+        previews.last()("最新路线")
+        edit.presented(panel!!)
+        val race = edit.capture()
+        say("确认")
+        edit.accept(race, "确认", null)
+        assertEquals(listOf("超市", "万达", "加油站"), sent.single().waypoints.map { it.name })
+        assertEquals(base.destination, sent.single().destination)
+        assertEquals("proof0", evidence.single().place.evidenceRef)
+    }
+
+    private fun twoMalls() {
+        current = base.copy(waypoints = base.waypoints.mapIndexed { i, target ->
+            if (i == 0) target else target.copy(name = if (i == 1) "万达东店" else "万达西店")
+        })
+    }
+
+    @Test fun replaceClarificationSeparatesRouteAndSearchOrdinals() {
+        twoMalls()
+        edit.accept(edit.capture(), "把万达换成机场", offer("机场东门", "机场西门"))
+        val routeList = requireNotNull(panel)
+        say("最后一个")
+        assertSame(routeList, panel)
+        edit.presented(routeList)
+        say("最后一个")
+        assertEquals(listOf("机场东门", "机场西门"), panel!!.options.map { it.second })
+        assertNull(edit.click(routeList, routeList.options.first().first))
+        edit.presented(panel!!)
+        say("选最后一个")
+        previews.single()("预览")
+        edit.presented(panel!!)
+        say("确认")
+        assertEquals(listOf("学校", "万达东店", "机场西门"), sent.single().waypoints.map { it.name })
+        assertEquals("proof1", evidence.single().place.evidenceRef)
+    }
+
+    @Test fun moveClarifiesSourceAndAnchorAndAllowsUndo() {
+        twoMalls()
+        say("把万达移到最前面")
+        edit.presented(panel!!)
+        say("第二个")
+        say("把学校放到万达后面")
+        edit.presented(panel!!)
+        say("下一首")
+        say("最后一个")
+        assertEquals(1, previews.size)
+        say("继续修改")
+        edit.presented(panel!!)
+        say("西店")
+        assertEquals(2, previews.size)
+        assertTrue(panel!!.prompt.contains("万达东店，再到万达西店，再到学校"))
+        say("撤销")
+        previews.last()("预览")
+        edit.presented(panel!!)
+        say("确认")
+        assertEquals(listOf("万达东店", "学校", "万达西店"), sent.single().waypoints.map { it.name })
+    }
+
+    @Test fun cancelAmbiguousInsertionDropsPendingOffer() {
+        twoMalls()
+        edit.accept(edit.capture(), "在万达后面加机场", offer("机场"))
+        assertEquals(3, panel!!.options.size)
+        edit.presented(panel!!)
+        say("取消修改")
+        say("最后一个")
+        assertNull(panel)
+        assertTrue(previews.isEmpty())
+    }
+
     @Test fun ambiguousDeletionAcceptsOrdinalOnlyAfterShowingRouteOrder() {
         current = base.copy(waypoints = base.waypoints.mapIndexed { index, target ->
             if (index == 0) target else target.copy(name = if (index == 1) "万达东店" else "万达西店")
@@ -36,6 +115,23 @@ class InTripEditingTest {
         edit.presented(panel!!)
         say("确认")
         assertEquals(listOf("学校", "万达西店"), sent.single().waypoints.map { it.name })
+    }
+
+    @Test fun previousRequiresTheFocusedStopInTheDisplayedRouteOrder() {
+        say("删除一个途经点")
+        edit.presented(panel!!)
+        say("上一个")
+        assertTrue(previews.isEmpty())
+        say("把学校移到最后")
+        say("删除一个途经点")
+        say("上一个")
+        assertEquals(1, previews.size)
+        edit.presented(panel!!)
+        say("上一个")
+        previews.last()("预览")
+        edit.presented(panel!!)
+        say("确认")
+        assertEquals(listOf("超市", "学校"), sent.single().waypoints.map { it.name })
     }
 
     @Test fun restoreByNameInvalidatesOldPreviewAndPreservesPreviousDeletion() {

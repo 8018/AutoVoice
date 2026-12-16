@@ -21,6 +21,7 @@ class NavigationPanel internal constructor(
     internal val step: Step,
     internal val target: String?,
     internal val startOffered: Boolean,
+    val cancelLabel: String = "取消草稿",
 ) {
     internal fun choices() = if (options.isEmpty() || target == null) null
         else PresentedChoices(identity, expectationId, target, options.map { it.first }, startOffered)
@@ -250,7 +251,8 @@ internal class NavigationInputController(
             adapter.decode(proposal, input) ?: return "导航回复已失效，请重新查询"
         }
         if (intent != null && intent.domain != "navigation") editing?.pause()
-        if (current == null && editing != null && captured.edit != null &&
+        val saved = SavedPlaceCommand.parse(text)
+        if (saved !is SavedPlaceCommand.Navigate && current == null && editing != null && captured.edit != null &&
             (intent == null || intent.domain == "navigation")) {
             val enabled = !turn.cloud || supportsEdit()
             if (!enabled && (text.contains("途经点") || text.contains("途径点") ||
@@ -264,14 +266,13 @@ internal class NavigationInputController(
             if (input.stamp.identity == null && !navigation && text == "取消") return null
             return submit(input, TripEvent.Cancel)
         }
-        when (val command = SavedPlaceCommand.parse(text)) {
+        when (val command = saved) {
             null -> Unit
             is SavedPlaceCommand.Navigate -> {
                 val ref = command.kind.name.lowercase()
                 val place = savedPlace(ref) ?: return "请先设置${command.kind.label}的常用地址"
                 val trip = Trip(Purpose.NAVIGATE, listOf(Stop(ref, place.name, listOf(place))))
-                editing?.clear()
-                return submit(input, TripEvent.SavedShortcut(trip, turn.turnId, captured.active))
+                return propose(captured, place.name, TripEvent.SavedShortcut(trip, turn.turnId, captured.active))
             }
             else -> return editSaved(turn.turnId, command)
         }
@@ -309,8 +310,14 @@ internal class NavigationInputController(
                 Regex("^(请)?(找|查|搜)").containsMatchIn(text))) return "请重新说明是查找、预览还是导航"
         if (Regex("(别走|不走|不要走|避开)高速").containsMatchIn(text) &&
             Routing.AVOID_HIGHWAYS !in trip.requirements) return "无法确认避开高速，请重新查询"
-        editing?.clear()
-        return submit(input, offer.copy(replacing = captured.active))
+        return propose(captured, trip.stops.lastOrNull()?.query.orEmpty(), offer.copy(replacing = captured.active))
+    }
+
+    private fun propose(captured: Turn, destination: String, event: TripEvent): String {
+        val submitProposal = { submit(captured.input, event) }
+        return if (editing != null && captured.edit != null)
+            editing.startProposal(captured.edit, destination, submitProposal)
+        else submitProposal()
     }
 
     private fun select(panel: NavigationPanel, id: String, turnId: String): TripEvent? {

@@ -4,7 +4,12 @@ import com.autovoice.business.*
 
 /** Shared by local adoption and transport capture. Neither may rebind a turn to later options. */
 class ContextCoordinator(private val providers: List<BusinessContextProvider>) {
-    private class Turn(val frozen: Map<String, Any>, var user: String = "", var closed: Boolean = false, var applied: String? = null)
+    private class Turn(val frozen: Map<String, Any>) {
+        var user = ""
+        var adopted = false
+        var closed = false
+        var applied: String? = null
+    }
     private val turns = linkedMapOf<String, Turn>()
     private val history = ArrayDeque<Map<String, String>>()
 
@@ -61,7 +66,15 @@ class ContextCoordinator(private val providers: List<BusinessContextProvider>) {
     }
 
     @Synchronized fun transcript(turnId: String, text: String) {
-        if (text.isNotBlank()) turns[turnId]?.user = text.clip(120)
+        val turn = turns[turnId] ?: return
+        if (!turn.adopted && text.isNotBlank()) turn.user = text.clip(120)
+    }
+
+    // A streaming reply may finish long after semantic adoption. Keep the winning input.
+    @Synchronized fun adopt(input: AdoptedTurn) {
+        val turn = turns[input.turnId] ?: return
+        if (!input.cloud) transcript(input.turnId, input.text)
+        turn.adopted = true
     }
 
     @Synchronized fun reply(turnId: String, text: String) {
@@ -91,7 +104,7 @@ class ContextualInput(
         context.transcript(turnId, text)
     }
     override fun adopt(turn: AdoptedTurn): String? {
-        if (!turn.cloud) context.transcript(turn.turnId, turn.text)
+        context.adopt(turn)
         return delegate.adopt(turn)
     }
     override fun reply(turnId: String, text: String) = context.reply(turnId, text)
