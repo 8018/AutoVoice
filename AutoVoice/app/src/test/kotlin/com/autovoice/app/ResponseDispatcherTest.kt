@@ -18,7 +18,19 @@ import org.junit.jupiter.api.Test
 /** 回复文本必须由分发器上报到回复窗口(不再依赖播放器适配器的副作用)。 */
 class ResponseDispatcherTest {
 
-    private fun dispatcher(onReplyText: (String) -> Unit): ResponseDispatcher {
+    @Test
+    fun adoptedReplyReplacesCloudGuess() {
+        val texts = mutableListOf<String>()
+        dispatcher(adopted = object : com.autovoice.business.AdoptedInputHandler {
+            override fun capture(turnId: String, text: String?) = Unit
+            override fun transcript(turnId: String, text: String) = Unit
+            override fun adopt(turn: com.autovoice.business.AdoptedTurn) = if (turn.turnId == "t2") "终点是机场，请确认行程" else null
+        }) { texts += it }
+            .dispatchCloud("t2", TextReply("没有找到地点", asrText = "第二个"))
+        assertEquals(listOf("终点是机场，请确认行程"), texts)
+    }
+
+    private fun dispatcher(adopted: com.autovoice.business.AdoptedInputHandler? = null, onReplyText: (String) -> Unit): ResponseDispatcher {
         val output = createTtsOutput(
             synthesizer = TtsSynthesizer { _, _ -> null },
             cacheDir = null,
@@ -29,10 +41,11 @@ class ResponseDispatcherTest {
         )
         return ResponseDispatcher(
             output = output,
-            business = DefaultBusinessHandler(MockVehicleState(), null),
+            business = DefaultBusinessHandler(MockVehicleState()),
             isCurrentTurn = { true },
             onRecognized = {},
             onReplyText = onReplyText,
+            adoptedInput = adopted,
         )
     }
 
@@ -72,8 +85,8 @@ class ResponseDispatcherTest {
         dispatcher { texts += it }.dispatchCloud(
             "t1",
             ActionReply(
-                intent = Intent("1.0", "navigation", "navigate", emptyMap(), 0.9, "protocol"),
-                speakText = "开始导航",
+                intent = Intent("1.0", "climate", "set_temperature", emptyMap(), 0.9, "protocol"),
+                speakText = "已设置温度",
             ),
         )
         assertEquals(listOf("这个操作没有执行，请再说一次"), texts)

@@ -1,0 +1,316 @@
+package com.autovoice.server.app;
+
+import com.autovoice.server.agentloop.AgentExecutionRuntime;
+import com.autovoice.server.contracts.*;
+import com.autovoice.server.gateway.GatewayCodec;
+import com.autovoice.protocol.navigation.NavigationWire;
+import com.autovoice.server.navigation.NavigationQueries;
+import com.autovoice.server.navigation.NavigationQueries.Resolution;
+import com.autovoice.server.navigation.NavigationRequestContext;
+import com.autovoice.server.navigationcap.NavigationCapability;
+import com.autovoice.server.skillmcp.McpSkillRegistry;
+import com.fasterxml.jackson.databind.ObjectMapper;
+import com.fasterxml.jackson.databind.node.ObjectNode;
+
+import java.io.IOException;
+import java.time.Clock;
+import java.time.Duration;
+import java.time.Instant;
+import java.util.*;
+import java.util.concurrent.CompletableFuture;
+import java.util.concurrent.atomic.AtomicBoolean;
+import java.util.function.Predicate;
+import java.util.regex.Pattern;
+
+/** Read-only online navigation. No server task, device selection or execution authority is stored here. */
+public final class NavigationTurnService implements NavigationTurns {
+    private static final ObjectMapper JSON = new ObjectMapper();
+    private static final Pattern DEVICE_INPUT = Pattern.compile(
+            "(?:第?[一二三四五12345两](?:个|家|条|站|项)?|确认|好[的啊]?|去这里|选这个|开始导航|不用导航了?|取消|结束导航|不要去第.*)[。！？]?");
+    private static final Pattern CONDITIONAL = Pattern.compile("营业中|正在营业|还开着|现在开门|24小时|充电规划|沿途充电|剩余电量|续航|补能|可用充电桩");
+    private static final Pattern CLAIM = Pattern.compile("(?:已|为您|为你|正在|马上).{0,12}(?:导航|启动地图)|导航.{0,6}(?:已启动|已开始)");
+    private static final Duration TTL = Duration.ofMinutes(3);
+    private static final int MAX_SNAPSHOTS = 2048;
+    private static final String CHECK = "请在设备上确认目的地。";
+    private static final String LIMITED = "当前无法复核这些条件，请重新查询，暂不能据此导航。";
+
+    private final McpSkillRegistry registry;
+    private final AgentExecutionRuntime runtime;
+    private final Clock clock;
+    private final java.util.function.BooleanSupplier enabled;
+    private final Predicate<String> needsVerification;
+    private final Verifier verifier;
+    private final NavigationEvidenceService evidenceService;
+    private final LinkedHashMap<String,Snapshot> snapshots = new LinkedHashMap<>();
+
+    public enum Review { VALID, CHANGED, EXPIRED, UNAVAILABLE }
+    /** Called after the session, source lease, expiry and complete ordered candidate set have matched. */
+    @FunctionalInterface
+    public interface Verifier {
+        Review verify(Connection connection, String digest, long version, Resolution resolution,
+                      List<String> stopIds, List<String> evidenceRefs);
+    }
+
+    public NavigationTurnService(boolean enabled, McpSkillRegistry registry, AgentExecutionRuntime runtime, Clock clock) {
+        this(enabled,registry,runtime,clock,text -> false,(c,d,v,r,s,e) -> Review.UNAVAILABLE);
+    }
+
+    public NavigationTurnService(boolean enabled, McpSkillRegistry registry, AgentExecutionRuntime runtime,
+                                 Clock clock, Predicate<String> needsVerification, Verifier verifier) {
+        this(enabled, registry, runtime, clock, needsVerification, verifier, null);
+    }
+
+    NavigationTurnService(boolean enabled, McpSkillRegistry registry, AgentExecutionRuntime runtime,
+                          Clock clock, Predicate<String> needsVerification, Verifier verifier,
+                          NavigationEvidenceService evidenceService) {
+        this(() -> enabled,registry,runtime,clock,needsVerification,verifier,evidenceService);
+    }
+
+    NavigationTurnService(java.util.function.BooleanSupplier enabled, McpSkillRegistry registry,
+                          AgentExecutionRuntime runtime, Clock clock, Predicate<String> needsVerification,
+                          Verifier verifier, NavigationEvidenceService evidenceService) {
+        this.evidenceService = evidenceService;
+        this.enabled = enabled;
+        this.registry = registry;
+        this.runtime = runtime;
+        this.clock = clock;
+        this.needsVerification = needsVerification;
+        this.verifier = verifier;
+    }
+
+    @Override public boolean available() {
+        return enabled.getAsBoolean() && registry.currentSnapshot().capability(NavigationCapability.Bound.class)
+                .flatMap(NavigationCapability.Bound::tool).isPresent();
+    }
+
+    private record AdoptableTurn(Connection connection, Input input) {}
+    private record TrustedResolution(Resolution resolution, String arguments, long version, String digest,
+                                     NavigationEvidenceService.Review review) {
+        TrustedResolution(Resolution resolution, String arguments, long version, String digest) {
+            this(resolution, arguments, version, digest, null);
+        }
+    }
+    private record Snapshot(String session, String epoch, TrustedResolution read, Instant expires) {}
+
+    @Override public CompletableFuture<Reply> complete(SessionContext context, String text, String utteranceId,
+                                                        LlmProvider model) {
+        var connection = NavigationTurns.connection(context);
+        if (connection == null && context.attrs().get(READ_ONLY) == this)
+            return resolve(null,context,text,utteranceId,model);
+        if (connection == null || connection.service() != this
+                || !(context.attrs().get(INPUT) instanceof Input input)
+                || !connection.sessionId().equals(context.attrs().getOrDefault("transportSessionId",context.sessionId())))
+            return CompletableFuture.failedFuture(new IllegalArgumentException("missing negotiated navigation context"));
+        return resolve(new AdoptableTurn(connection,input),context,text,utteranceId,model);
+    }
+
+    private CompletableFuture<Reply> resolve(AdoptableTurn turn, SessionContext context, String text,
+                                              String utteranceId, LlmProvider model) {
+        if (turn != null && turn.input().base() != null && (DEVICE_INPUT.matcher(text.strip()).matches()
+                || (NavigationWire.REFINE_EXPECTATION_PREFIX + turn.input().base().revision())
+                        .equals(turn.input().expectationId())))
+            return CompletableFuture.completedFuture(Reply.ofText(CHECK));
+        if (restricted(text)) {
+            if (turn == null || evidenceService == null) return CompletableFuture.completedFuture(Reply.ofText(LIMITED));
+            var source = registry.currentSnapshot();
+            try {
+                return evidenceService.prepare(context, text).orTimeout(3, java.util.concurrent.TimeUnit.SECONDS)
+                        .thenApply(offer -> {
+                            if (offer == null || registry.currentSnapshot() != source) return Reply.ofText(LIMITED);
+                            var read = new TrustedResolution(offer.resolution(), "", source.version(),
+                                    RuntimeManifest.sha256(text), offer.review());
+                            return Reply.ofNavigation(finish(turn,read));
+                        }).exceptionally(error -> Reply.ofText(LIMITED));
+            } catch (RuntimeException failure) {
+                return CompletableFuture.completedFuture(Reply.ofText(LIMITED));
+            }
+        }
+
+        var invocation = new Invocation(context,text);
+        var source = model.chat(text,context.withAttr(ToolCapability.Invocation.ATTR,invocation),utteranceId);
+        var output = source.thenApply(reply -> {
+            var read = invocation.trusted;
+            if (read != null && !invocation.ambiguous) {
+                if (registry.currentSnapshot().version() != read.version()) return Reply.ofText(LIMITED);
+                return turn == null ? readOnly(read.resolution()) : Reply.ofNavigation(finish(turn,read));
+            }
+            if (invocation.attempted.get() || reply.navigation() != null || reply.dialogue() != null
+                    || reply.intent() != null && "navigation".equals(reply.intent().domain())
+                    || CLAIM.matcher(Objects.toString(reply.speakText(),"")).find())
+                return Reply.ofText(CHECK);
+            return reply;
+        });
+        output.whenComplete((value,error) -> { if (output.isCancelled()) source.cancel(true); });
+        return output;
+    }
+
+    private static Reply readOnly(Resolution resolution) {
+        if (resolution.stops().size() != 1)
+            return Reply.ofText("当前连接不支持确认多站行程，请在设备上查看。");
+        var places = resolution.stops().getFirst().result().places();
+        if (places.isEmpty()) return Reply.ofText("未找到可展示的地点，请补充目的地。");
+        String names = String.join("、",places.stream().map(p -> p.name()).toList());
+        return Reply.ofText("查到" + names + "。如需导航，请在设备上确认。");
+    }
+
+    private boolean restricted(String text) {
+        try { return CONDITIONAL.matcher(text).find() || needsVerification.test(text); }
+        catch (RuntimeException unavailable) { return true; }
+    }
+
+    private final class Invocation implements ToolCapability.Invocation {
+        private final SessionContext context;
+        private final String text;
+        private final AtomicBoolean attempted = new AtomicBoolean();
+        private volatile boolean ambiguous;
+        private volatile TrustedResolution trusted;
+
+        Invocation(SessionContext context, String text) { this.context = context; this.text = text; }
+
+        @Override public String arguments(String name, String raw) {
+            return NavigationRequestContext.bind(name,raw,context,text);
+        }
+
+        @Override public String execute(ToolCapability.Binding binding, long version, String arguments, ToolCallTrace trace) {
+            if (!(binding instanceof NavigationCapability.Bound bound)) return binding.execute(arguments,trace);
+            if (!attempted.compareAndSet(false,true)) {
+                ambiguous = true;
+                throw new ToolFailure("请一次提供完整行程。");
+            }
+            try {
+                var args = JSON.readTree(arguments);
+                if (args.has("chargingPlan")) throw new ToolFailure(LIMITED);
+                for (var filter : args.path("constraints"))
+                    if (filter.has("openNow") || filter.has("feature")) throw new ToolFailure(LIMITED);
+                var resolution = bound.query(text,arguments,trace);
+                trusted = new TrustedResolution(resolution,arguments,version,
+                        RuntimeManifest.sha256(text + "\0" + arguments));
+                // The loop terminates on this invocation. Never return coordinates to the model.
+                return "{\"status\":\"resolved\"}";
+            } catch (IOException | IllegalArgumentException failure) {
+                throw new ToolFailure("请确认目的地和行程条件。");
+            }
+        }
+
+        @Override public Optional<Reply> terminal() {
+            return attempted.get() ? Optional.of(Reply.ofText(CHECK)) : Optional.empty();
+        }
+    }
+
+    private Proposal finish(AdoptableTurn turn, TrustedResolution read) {
+        return publish(turn,read,read.resolution().stops(),clock.instant().plus(TTL));
+    }
+
+    private Proposal publish(AdoptableTurn turn, TrustedResolution read, List<NavigationQueries.Stop> stops, Instant expires) {
+        String ref = UUID.randomUUID().toString();
+        var query = read.resolution().query();
+        var proposal = new Proposal(turn.input().turnId(),turn.input().base(),"RESOLVED",query.purpose().name(),
+                query.preferences().stream().sorted().map(Enum::name).toList(),
+                query.requirements().stream().sorted().map(Enum::name).toList(),ref,
+                stops.stream().map(NavigationTurnService::wireStop).toList());
+        var snapshot = new Snapshot(turn.connection().sessionId(),turn.connection().epoch(),read,expires);
+        synchronized (snapshots) {
+            snapshots.values().removeIf(s -> !clock.instant().isBefore(s.expires()));
+            if (snapshots.size() >= MAX_SNAPSHOTS) snapshots.pollFirstEntry();
+            snapshots.put(ref,snapshot);
+        }
+        return proposal;
+    }
+
+    private static Map<String,Object> wireStop(NavigationQueries.Stop stop) {
+        var result = stop.result();
+        if (result.savedRef() != null) return Map.of("stopId",stop.id(),"savedRef",result.savedRef());
+        if (result.places().isEmpty()) return Map.of("stopId",stop.id(),"missing",stop.query().name());
+        var candidates = result.places().stream().map(p -> Map.of(
+                "id",candidateId(p.evidenceRef()),"name",p.name(),"evidenceRef",p.evidenceRef(),
+                "point",Map.of("crs",p.crs(),"lat",p.lat(),"lon",p.lon()))).toList();
+        return Map.of("stopId",stop.id(),"candidates",candidates);
+    }
+
+    private static String candidateId(String evidenceRef) {
+        return RuntimeManifest.sha256("candidate/" + evidenceRef);
+    }
+
+    @Override public CompletableFuture<Map<String,Object>> query(Connection connection, Map<String,Object> request) {
+        var input = GatewayCodec.navigationInput("navigation_query",request);
+        if (connection.service() != this || !connection.sessionId().equals(request.get("sessionId")))
+            return CompletableFuture.failedFuture(new IllegalArgumentException("wrong navigation session"));
+        Snapshot snapshot;
+        synchronized (snapshots) { snapshot = snapshots.get(request.get("queryRef")); }
+        if (snapshot == null || !connection.sessionId().equals(snapshot.session())
+                || !connection.epoch().equals(snapshot.epoch()) || !clock.instant().isBefore(snapshot.expires()))
+            return CompletableFuture.completedFuture(response(request,Review.EXPIRED));
+        return runtime.submitToolRead(() -> lookup(new AdoptableTurn(connection,input),snapshot,request))
+                .exceptionally(error -> response(request,Review.UNAVAILABLE));
+    }
+
+    private Map<String,Object> lookup(AdoptableTurn turn, Snapshot snapshot, Map<String,Object> request) throws IOException {
+        var read = snapshot.read();
+        var source = registry.currentSnapshot();
+        if (source.version() != read.version()) return response(request,Review.CHANGED);
+        if (!clock.instant().isBefore(snapshot.expires())) return response(request,Review.EXPIRED);
+        var ids = strings(request,"stopIds");
+        var stops = read.resolution().stops().stream().filter(s -> ids.contains(s.id())).toList();
+        if (!ids.equals(stops.stream().map(NavigationQueries.Stop::id).toList())) return response(request,Review.CHANGED);
+        Map<String,Object> result;
+        try (var lease = source.acquire()) {
+            if ("REFINE".equals(request.get("action"))) {
+                if (stops.size() != 1 || read.review() != null) return response(request,Review.UNAVAILABLE);
+                var bound = source.capability(NavigationCapability.Bound.class).orElseThrow();
+                result = refine(turn,snapshot,request,bound,stops.getFirst());
+            } else {
+                var required = read.resolution().stops().stream().filter(s -> s.result().savedRef() == null)
+                        .map(NavigationQueries.Stop::id).toList();
+                if (!ids.equals(required)) return response(request,Review.CHANGED);
+                var candidates = strings(request,"candidateIds");
+                var evidence = strings(request,"evidenceRefs");
+                for (int i=0; i<stops.size(); i++) {
+                    String ref = evidence.get(i);
+                    if (!candidateId(ref).equals(candidates.get(i))
+                            || stops.get(i).result().places().stream().noneMatch(p -> p.evidenceRef().equals(ref)))
+                        return response(request,Review.CHANGED);
+                }
+                var review = read.review() == null
+                        ? verifier.verify(turn.connection(),read.digest(),read.version(),read.resolution(),ids,evidence)
+                        : Review.valueOf(read.review().check(evidence).name());
+                result = response(request,review);
+                if (review == Review.VALID) result.put("evidenceRefs",evidence);
+            }
+        }
+        if (!clock.instant().isBefore(snapshot.expires())) return response(request,Review.EXPIRED);
+        return source == registry.currentSnapshot() ? result : response(request,Review.CHANGED);
+    }
+
+    private Map<String,Object> refine(AdoptableTurn turn, Snapshot snapshot, Map<String,Object> request,
+                                      NavigationCapability.Bound bound, NavigationQueries.Stop stop) throws IOException {
+        String replacement = (String)request.get("refinement");
+        if (restricted(replacement)) return response(request,Review.UNAVAILABLE);
+        var previous = snapshot.read();
+        var original = previous.resolution();
+        int index = original.stops().indexOf(stop);
+        var args = (ObjectNode)JSON.readTree(previous.arguments());
+        var partial = args.deepCopy();
+        partial.putArray("destinations").add(replacement);
+        if (args.has("constraints")) partial.putArray("constraints").add(args.path("constraints").get(index));
+        var searched = bound.query(replacement,partial.toString(),ToolCallTrace.NONE).stops().getFirst();
+        var revised = new NavigationQueries(q -> searched.result()).refine(original,stop.id(),replacement);
+        args.withArray("destinations").set(index,JSON.getNodeFactory().textNode(replacement));
+        var read = new TrustedResolution(revised,args.toString(),previous.version(),
+                RuntimeManifest.sha256(previous.digest() + "\0" + args));
+        var result = response(request,Review.VALID);
+        result.put("resolution",publish(turn,read,List.of(revised.stops().get(index)),snapshot.expires()));
+        return result;
+    }
+
+    private static List<String> strings(Map<String,Object> request,String field) {
+        return ((List<?>)request.get(field)).stream().map(String.class::cast).toList();
+    }
+
+    private static Map<String,Object> response(Map<String,Object> request, Review status) {
+        var result = new LinkedHashMap<String,Object>();
+        for (String key : List.of("sessionId","navigationContext","queryRef","action","operationId"))
+            result.put(key,request.get(key));
+        result.put("status",status.name());
+        return result;
+    }
+}

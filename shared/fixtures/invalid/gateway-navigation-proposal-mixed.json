@@ -1,0 +1,15 @@
+{
+  "type": "audio_start",
+  "payload": {
+    "sampleRate": 16000,
+    "channels": 1,
+    "encoding": "pcm_s16le",
+    "sessionId": "session-1",
+    "segmentId": "seg-1",
+    "navigationContext": {
+      "turnId": "t1",
+      "base": null
+    },
+    "taskDialogVersion": 1
+  }
+}

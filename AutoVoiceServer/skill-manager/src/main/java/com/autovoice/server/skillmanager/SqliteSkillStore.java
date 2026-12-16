@@ -38,6 +38,9 @@ public class SqliteSkillStore {
                     + "mcp_url TEXT NOT NULL, auth_header TEXT NOT NULL DEFAULT '', auth_value TEXT NOT NULL DEFAULT '',"
                     + "tools_json TEXT NOT NULL DEFAULT '[]', enabled INTEGER NOT NULL DEFAULT 0,"
                     + "updated_at INTEGER NOT NULL)");
+            if (!hasColumn(c, "skills", "capabilities")) {
+                st.execute("ALTER TABLE skills ADD COLUMN capabilities TEXT");
+            }
             if (!hasColumn(c, "skills", "scope")) {
                 st.execute("ALTER TABLE skills ADD COLUMN scope TEXT NOT NULL DEFAULT 'llm'");
             }
@@ -58,7 +61,7 @@ public class SqliteSkillStore {
         }
     }
 
-    private Connection connect() throws SQLException {
+    Connection connect() throws SQLException {
         Connection c = DriverManager.getConnection("jdbc:sqlite:" + dbPath);
         try (Statement st = c.createStatement()) {
             st.execute("PRAGMA busy_timeout=5000");
@@ -122,10 +125,10 @@ public class SqliteSkillStore {
     public void upsert(SkillRecord r) {
         try (Connection c = connect(); PreparedStatement ps = c.prepareStatement(
                 "INSERT INTO skills (id, name, description, scope, mcp_url, auth_header, auth_value,"
-                        + " tools_json, enabled, updated_at) VALUES (?,?,?,?,?,?,?,?,?,?)"
+                        + " tools_json, enabled, updated_at, capabilities) VALUES (?,?,?,?,?,?,?,?,?,?,?)"
                         + " ON CONFLICT(id) DO UPDATE SET name=excluded.name, description=excluded.description,"
                         + " scope=excluded.scope, mcp_url=excluded.mcp_url, auth_header=excluded.auth_header, auth_value=excluded.auth_value,"
-                        + " tools_json=excluded.tools_json, enabled=excluded.enabled, updated_at=excluded.updated_at")) {
+                        + " tools_json=excluded.tools_json, enabled=excluded.enabled, updated_at=excluded.updated_at, capabilities=excluded.capabilities")) {
             ps.setString(1, r.id());
             ps.setString(2, r.name());
             ps.setString(3, r.description());
@@ -136,6 +139,7 @@ public class SqliteSkillStore {
             ps.setString(8, r.toolsJson());
             ps.setInt(9, r.enabled() ? 1 : 0);
             ps.setLong(10, r.updatedAt());
+            ps.setString(11, r.capabilities() == null ? null : String.join(",", r.capabilities()));
             ps.executeUpdate();
         } catch (SQLException e) {
             throw new IllegalStateException("skill upsert failed: " + r.id(), e);
@@ -152,11 +156,17 @@ public class SqliteSkillStore {
         }
     }
 
-    private static SkillRecord map(ResultSet rs) throws SQLException {
+    static SkillRecord map(ResultSet rs) throws SQLException {
         return new SkillRecord(rs.getString("id"), rs.getString("name"), rs.getString("description"),
                 normalizeScope(rs.getString("scope")),
                 rs.getString("mcp_url"), rs.getString("auth_header"), rs.getString("auth_value"),
-                rs.getString("tools_json"), rs.getInt("enabled") == 1, rs.getLong("updated_at"));
+                rs.getString("tools_json"), rs.getInt("enabled") == 1, rs.getLong("updated_at"),
+                capabilities(rs.getString("capabilities")));
+    }
+
+    private static List<String> capabilities(String value) {
+        // NULL preserves legacy inference. Empty explicitly opts out.
+        return value == null ? null : value.isEmpty() ? List.of() : List.of(value.split(","));
     }
 
     private static String normalizeScope(String scope) {

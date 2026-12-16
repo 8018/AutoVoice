@@ -1,0 +1,55 @@
+{
+	admin off
+	auto_https disable_redirects
+	default_sni 8.153.153.77
+	servers {
+		protocols h1 h2
+	}
+}
+
+https://8.153.153.77 {
+	tls {
+		issuer acme https://acme-v02.api.letsencrypt.org/directory {
+			profile shortlived
+			disable_tlsalpn_challenge
+		}
+	}
+
+	# Only reflect this connection's peer. Never accept a forwarded address
+	# or change the allowlist from a request.
+	@peer {
+		method GET
+		path /dev-client-ip
+	}
+	handle @peer {
+		header Cache-Control "no-store"
+		respond "{http.request.remote.host}" 200
+	}
+	@dashboard {
+		remote_ip {$QUALITY_CLIENT} 127.0.0.1 ::1
+		method GET HEAD
+		path /telemetry /telemetry/* /api/telemetry/quality/* /api/telemetry/navigation/stats /api/telemetry/rounds/* /api/telemetry/audio/*
+	}
+	handle @dashboard {
+		basic_auth argon2id {
+			neo {$QUALITY_HASH}
+		}
+		header {
+			Cache-Control "private, no-store"
+			X-Content-Type-Options "nosniff"
+			X-Frame-Options "DENY"
+			Referrer-Policy "no-referrer"
+			Content-Security-Policy "default-src 'self'; style-src 'self' 'unsafe-inline'; media-src 'self' blob:; object-src 'none'; frame-ancestors 'none'; base-uri 'none'"
+		}
+		@home path /telemetry /telemetry/
+		rewrite @home /telemetry/index.html
+		reverse_proxy 127.0.0.1:8090 {
+			header_up -Authorization
+			header_up -Cookie
+			header_up -X-Telemetry-Token
+		}
+	}
+	handle {
+		respond 404
+	}
+}

@@ -21,6 +21,7 @@ data class DialogueSnapshot(
     val turnId: String? = null,
     /** Identity for a listening window; old timeout callbacks must not close a newer window. */
     val listenWindowGeneration: Long = 0,
+    val awaitingNews: Boolean = false,
     val followUpOriginTurnId: String? = null,
 )
 
@@ -56,7 +57,7 @@ class DialogueStateMachine(
         if (current.turnId == turnId) return current
         return update(current.copy(
             state = if (inputFinalized) DialogueState.PROCESSING else DialogueState.LISTENING,
-            turnId = turnId,
+            turnId = turnId, awaitingNews = false,
             followUpOriginTurnId = null,
             listenWindowGeneration = ++nextWindowGeneration,
         ))
@@ -75,6 +76,11 @@ class DialogueStateMachine(
     }
 
     @Synchronized
+    fun newsWaiting(turnId: String, waiting: Boolean): DialogueSnapshot = forTurn(turnId) {
+        if (it.state == DialogueState.RESPONDING) it.copy(awaitingNews = waiting) else it
+    }
+
+    @Synchronized
     fun isCurrentTurn(turnId: String): Boolean = turnId.isNotBlank() && _snapshot.value.turnId == turnId
 
     @Synchronized
@@ -86,7 +92,7 @@ class DialogueStateMachine(
     @Synchronized
     fun onPlaybackEnded(turnId: String): DialogueSnapshot = forTurn(turnId) {
         if (it.state == DialogueState.SPEAKING || it.state == DialogueState.RESPONDING) {
-            it.copy(state = DialogueState.LISTENING, turnId = null, followUpOriginTurnId = turnId,
+            it.copy(state = DialogueState.LISTENING, awaitingNews = false, turnId = null, followUpOriginTurnId = turnId,
                 listenWindowGeneration = ++nextWindowGeneration)
         } else it
     }
@@ -94,7 +100,7 @@ class DialogueStateMachine(
     @Synchronized
     fun onOutputSkipped(turnId: String): DialogueSnapshot = forTurn(turnId) {
         if (it.state == DialogueState.RESPONDING) {
-            it.copy(state = DialogueState.LISTENING, turnId = null, followUpOriginTurnId = turnId,
+            it.copy(state = DialogueState.LISTENING, awaitingNews = false, turnId = null, followUpOriginTurnId = turnId,
                 listenWindowGeneration = ++nextWindowGeneration)
         } else it
     }

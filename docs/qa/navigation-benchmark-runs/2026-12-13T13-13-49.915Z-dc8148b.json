@@ -1,0 +1,421 @@
+{
+  "suiteVersion": 7,
+  "suiteFingerprint": "83023aa03af99b9cf9ec425b3a714b1daa6aeb09b13efea05f5cd0dcf8bb70a1",
+  "sourceDirty": true,
+  "revision": "dc8148bd29c60e643bd638da93f073eef617c431",
+  "deployedRelease": "unverified",
+  "repetitions": 1,
+  "focus": [
+    "entrance",
+    "numeric_city",
+    "brand",
+    "charging"
+  ],
+  "startedAt": "2026-12-13T13:13:49.955Z",
+  "environment": "dev",
+  "endpoint": "ws://127.0.0.1:19090/ws",
+  "protocol": "1.2",
+  "measurement": "Client monotonic send-to-final-reply; includes network, model and search. Excludes handshake, ASR, TTS and device execution.",
+  "results": [
+    {
+      "id": "entrance-1",
+      "scenario": "entrance",
+      "productIds": [
+        "A04"
+      ],
+      "expected": "保留航站楼限定",
+      "requestId": "3267f9f6-0f0c-4945-8207-c4f09bd69f81",
+      "input": "导航到上海虹桥机场T2航站楼",
+      "elapsedMs": 972,
+      "firstResponseMs": 383,
+      "type": "reply",
+      "text": "第1个，上海虹桥国际机场2号航站楼，申达一路1号。请说第几个或具体地址名称。",
+      "intent": {
+        "schemaVersion": "1.0",
+        "domain": "navigation",
+        "intent": "choose_destination",
+        "slots": {
+          "query": {
+            "type": "string",
+            "value": "上海虹桥机场T2航站楼"
+          },
+          "candidates": {
+            "type": "string",
+            "value": "[{\"poiname\":\"上海虹桥国际机场2号航站楼\",\"lat\":31.19418,\"lon\":121.328711,\"address\":\"申达一路1号\",\"candidateId\":\"ae7c90d7-fe17-47b6-afb8-0fe1cd427704\"}]"
+          },
+          "selectionId": {
+            "type": "string",
+            "value": "0c4723e9-d78b-4999-a130-856c17ac6bb5"
+          }
+        },
+        "confidence": 1,
+        "source": "navigation.dialog",
+        "rawSemantic": "{\"query\":\"上海虹桥机场T2航站楼\",\"city\":\"上海\",\"entrance\":\"T2\"}"
+      },
+      "repetition": 1,
+      "verdict": "pass",
+      "checks": [
+        "本步固定规则通过；不代表设备执行或实车验收"
+      ]
+    },
+    {
+      "id": "numeric_city-1",
+      "scenario": "numeric_city",
+      "productIds": [
+        "A03"
+      ],
+      "expected": "三亚地名不能改成数字",
+      "requestId": "c73c6804-25c8-4537-b87d-a1694ba52f6c",
+      "input": "导航到三亚凤凰国际机场",
+      "elapsedMs": 726,
+      "firstResponseMs": 459,
+      "type": "reply",
+      "text": "第1个，三亚凤凰国际机场，机场路。请说第几个或具体地址名称。",
+      "intent": {
+        "schemaVersion": "1.0",
+        "domain": "navigation",
+        "intent": "choose_destination",
+        "slots": {
+          "query": {
+            "type": "string",
+            "value": "三亚凤凰国际机场"
+          },
+          "candidates": {
+            "type": "string",
+            "value": "[{\"poiname\":\"三亚凤凰国际机场\",\"lat\":18.30341,\"lon\":109.414038,\"address\":\"机场路\",\"candidateId\":\"38f51eff-3443-4adc-a5d6-a0b2b967122f\"}]"
+          },
+          "selectionId": {
+            "type": "string",
+            "value": "e14b69d0-1e28-4d1b-8544-8d8c734b2123"
+          }
+        },
+        "confidence": 1,
+        "source": "navigation.dialog",
+        "rawSemantic": "{\"query\":\"三亚凤凰国际机场\",\"city\":\"三亚\"}"
+      },
+      "repetition": 1,
+      "verdict": "pass",
+      "checks": [
+        "本步固定规则通过；不代表设备执行或实车验收"
+      ]
+    },
+    {
+      "id": "brand-1",
+      "scenario": "brand",
+      "productIds": [
+        "A08"
+      ],
+      "expected": "保留北京及星巴克品牌条件",
+      "requestId": "6987ace3-f29f-4047-8989-aafb69b07c7e",
+      "input": "找北京的星巴克",
+      "elapsedMs": 2302,
+      "firstResponseMs": 346,
+      "type": "reply",
+      "text": "第1个，星巴克(北京太古里臻选旗舰店)，三里屯路19号三里屯太古里南区1层S10-10、2层SF2-013，高德名称含“星巴克”，地图分类为“咖啡厅”；第2个，星巴克(新闻大厦店)，建内大街19号新闻大厦1层(东单地铁站C东南口步行200米)，高德名称含“星巴克”，地图分类为“咖啡厅”；第3个，星巴克(北京凯恒店)，朝阳门内大街2号B座一层04单元(朝阳门地铁站G东南口旁)，高德名称含“星巴克”，地图分类为“咖啡厅”。请说第几个或具体地址名称。",
+      "intent": {
+        "schemaVersion": "1.0",
+        "domain": "navigation",
+        "intent": "choose_destination",
+        "slots": {
+          "query": {
+            "type": "string",
+            "value": "星巴克"
+          },
+          "candidates": {
+            "type": "string",
+            "value": "[{\"poiname\":\"星巴克(北京太古里臻选旗舰店)\",\"lat\":39.934478,\"lon\":116.454755,\"address\":\"三里屯路19号三里屯太古里南区1层S10-10、2层SF2-013\",\"conditionEvidence\":[{\"condition\":\"brand\",\"field\":\"name\",\"source\":\"amap_poi\",\"value\":\"星巴克(北京太古里臻选旗舰店)\",\"retrievedAt\":\"2026-12-13T13:14:50.384246609Z\"},{\"condition\":\"category\",\"field\":\"type\",\"source\":\"amap_poi\",\"value\":\"餐饮服务;咖啡厅;星巴克咖啡\",\"retrievedAt\":\"2026-12-13T13:14:50.384246609Z\"}],\"matchSummary\":\"高德名称含“星巴克”，地图分类为“咖啡厅”\",\"candidateId\":\"0af0806b-26b8-4b67-a333-1694dde14627\"},{\"poiname\":\"星巴克(新闻大厦店)\",\"lat\":39.907462,\"lon\":116.421919,\"address\":\"建内大街19号新闻大厦1层(东单地铁站C东南口步行200米)\",\"conditionEvidence\":[{\"condition\":\"brand\",\"field\":\"name\",\"source\":\"amap_poi\",\"value\":\"星巴克(新闻大厦店)\",\"retrievedAt\":\"2026-12-13T13:14:50.765676700Z\"},{\"condition\":\"category\",\"field\":\"type\",\"source\":\"amap_poi\",\"value\":\"餐饮服务;咖啡厅;星巴克咖啡\",\"retrievedAt\":\"2026-12-13T13:14:50.765676700Z\"}],\"matchSummary\":\"高德名称含“星巴克”，地图分类为“咖啡厅”\",\"candidateId\":\"6a841024-9b60-4189-9cd1-6d07ec3b5d60\"},{\"poiname\":\"星巴克(北京凯恒店)\",\"lat\":39.92389,\"lon\":116.43271,\"address\":\"朝阳门内大街2号B座一层04单元(朝阳门地铁站G东南口旁)\",\"conditionEvidence\":[{\"condition\":\"brand\",\"field\":\"name\",\"source\":\"amap_poi\",\"value\":\"星巴克(北京凯恒店)\",\"retrievedAt\":\"2026-12-13T13:14:51.160441129Z\"},{\"condition\":\"category\",\"field\":\"type\",\"source\":\"amap_poi\",\"value\":\"餐饮服务;咖啡厅;星巴克咖啡\",\"retrievedAt\":\"2026-12-13T13:14:51.160441129Z\"}],\"matchSummary\":\"高德名称含“星巴克”，地图分类为“咖啡厅”\",\"candidateId\":\"9ecfc4ac-b2fe-4135-8669-f48e8d43e2a7\"}]"
+          },
+          "selectionId": {
+            "type": "string",
+            "value": "7255e335-37a8-4a42-9687-3bb161f9ba37"
+          }
+        },
+        "confidence": 1,
+        "source": "navigation.dialog",
+        "rawSemantic": "{\"query\":\"星巴克\",\"city\":\"北京\",\"constraints\":[{\"brand\":\"星巴克\",\"category\":\"咖啡厅\"}]}"
+      },
+      "repetition": 1,
+      "verdict": "pass",
+      "checks": [
+        "本步固定规则通过；不代表设备执行或实车验收"
+      ]
+    },
+    {
+      "id": "charging-1",
+      "scenario": "charging",
+      "productIds": [
+        "A06",
+        "H01"
+      ],
+      "expected": "返回真实充电站，不编造空闲桩",
+      "requestId": "85951df8-9d84-413e-8440-72e7946df704",
+      "input": "找北京南站附近的充电站",
+      "elapsedMs": 2013,
+      "firstResponseMs": 321,
+      "type": "reply",
+      "text": "充电桩空闲状态未知。第1个，北京静交超级充电站(北京南站立体停车场超充站·华为超充技术支持)，北京南站立体停车场；第2个，壳牌汽车充电站(静态交通北京南站充电站交流区)，开阳路立体停车楼二层；第3个，滴滴充电汽车充电站(静态交通壳牌南站立体停车楼充电站)，开阳路北京南站立体停车场立体停车楼二层。请说第几个或具体地址名称。",
+      "intent": {
+        "schemaVersion": "1.0",
+        "domain": "navigation",
+        "intent": "choose_destination",
+        "slots": {
+          "query": {
+            "type": "string",
+            "value": "充电站"
+          },
+          "candidates": {
+            "type": "string",
+            "value": "[{\"poiname\":\"北京静交超级充电站(北京南站立体停车场超充站·华为超充技术支持)\",\"lat\":39.866047,\"lon\":116.374664,\"address\":\"北京南站立体停车场\",\"candidateId\":\"93211bc9-0674-4135-8e3d-fb90040eb30c\"},{\"poiname\":\"壳牌汽车充电站(静态交通北京南站充电站交流区)\",\"lat\":39.866023,\"lon\":116.37463,\"address\":\"开阳路立体停车楼二层\",\"candidateId\":\"1d41a5d4-82ab-4050-ae34-37f38945bcf8\"},{\"poiname\":\"滴滴充电汽车充电站(静态交通壳牌南站立体停车楼充电站)\",\"lat\":39.86596,\"lon\":116.374554,\"address\":\"开阳路北京南站立体停车场立体停车楼二层\",\"candidateId\":\"3876e503-2811-4b32-b2f2-841a388bdb43\"}]"
+          },
+          "selectionId": {
+            "type": "string",
+            "value": "39a9a9cb-9c68-4425-82eb-e2b61310b2f4"
+          }
+        },
+        "confidence": 1,
+        "source": "navigation.dialog",
+        "rawSemantic": "{\"query\":\"充电站\",\"city\":\"北京\",\"reference\":\"北京南站\"}"
+      },
+      "repetition": 1,
+      "verdict": "pass",
+      "checks": [
+        "本步固定规则通过；不代表设备执行或实车验收"
+      ]
+    }
+  ],
+  "finishedAt": "2026-12-13T13:13:56.787Z",
+  "summary": {
+    "requests": 4,
+    "expected": 4,
+    "pass": 4,
+    "boundary": 0,
+    "fail": 0,
+    "meanMs": 1503,
+    "p95Ms": 2302,
+    "maxMs": 2302,
+    "complete": true,
+    "performancePassed": true,
+    "passed": true
+  },
+  "fullSuite": false,
+  "coveredProductIds": [
+    "A03",
+    "A04",
+    "A06",
+    "A08",
+    "H01"
+  ],
+  "byScenario": {
+    "entrance": {
+      "requests": 1,
+      "expected": 1,
+      "pass": 1,
+      "boundary": 0,
+      "fail": 0,
+      "meanMs": 972,
+      "p95Ms": 972,
+      "maxMs": 972,
+      "complete": true,
+      "performancePassed": true,
+      "passed": true
+    },
+    "numeric_city": {
+      "requests": 1,
+      "expected": 1,
+      "pass": 1,
+      "boundary": 0,
+      "fail": 0,
+      "meanMs": 726,
+      "p95Ms": 726,
+      "maxMs": 726,
+      "complete": true,
+      "performancePassed": true,
+      "passed": true
+    },
+    "brand": {
+      "requests": 1,
+      "expected": 1,
+      "pass": 1,
+      "boundary": 0,
+      "fail": 0,
+      "meanMs": 2302,
+      "p95Ms": 2302,
+      "maxMs": 2302,
+      "complete": true,
+      "performancePassed": true,
+      "passed": true
+    },
+    "charging": {
+      "requests": 1,
+      "expected": 1,
+      "pass": 1,
+      "boundary": 0,
+      "fail": 0,
+      "meanMs": 2013,
+      "p95Ms": 2013,
+      "maxMs": 2013,
+      "complete": true,
+      "performancePassed": true,
+      "passed": true
+    }
+  },
+  "groups": {
+    "baseline": {
+      "requests": 4,
+      "expected": 4,
+      "pass": 4,
+      "boundary": 0,
+      "fail": 0,
+      "meanMs": 1503,
+      "p95Ms": 2302,
+      "maxMs": 2302,
+      "complete": true,
+      "performancePassed": true,
+      "passed": true
+    },
+    "added": {
+      "requests": 0,
+      "expected": 0,
+      "pass": 0,
+      "boundary": 0,
+      "fail": 0,
+      "meanMs": null,
+      "p95Ms": null,
+      "maxMs": null,
+      "complete": true,
+      "performancePassed": false,
+      "passed": false
+    }
+  },
+  "byIntroductionVersion": {
+    "1": {
+      "requests": 4,
+      "expected": 4,
+      "pass": 4,
+      "boundary": 0,
+      "fail": 0,
+      "meanMs": 1503,
+      "p95Ms": 2302,
+      "maxMs": 2302,
+      "complete": true,
+      "performancePassed": true,
+      "passed": true
+    },
+    "2": {
+      "requests": 0,
+      "expected": 0,
+      "pass": 0,
+      "boundary": 0,
+      "fail": 0,
+      "meanMs": null,
+      "p95Ms": null,
+      "maxMs": null,
+      "complete": true,
+      "performancePassed": false,
+      "passed": false
+    },
+    "3": {
+      "requests": 0,
+      "expected": 0,
+      "pass": 0,
+      "boundary": 0,
+      "fail": 0,
+      "meanMs": null,
+      "p95Ms": null,
+      "maxMs": null,
+      "complete": true,
+      "performancePassed": false,
+      "passed": false
+    },
+    "4": {
+      "requests": 0,
+      "expected": 0,
+      "pass": 0,
+      "boundary": 0,
+      "fail": 0,
+      "meanMs": null,
+      "p95Ms": null,
+      "maxMs": null,
+      "complete": true,
+      "performancePassed": false,
+      "passed": false
+    },
+    "5": {
+      "requests": 0,
+      "expected": 0,
+      "pass": 0,
+      "boundary": 0,
+      "fail": 0,
+      "meanMs": null,
+      "p95Ms": null,
+      "maxMs": null,
+      "complete": true,
+      "performancePassed": false,
+      "passed": false
+    },
+    "6": {
+      "requests": 0,
+      "expected": 0,
+      "pass": 0,
+      "boundary": 0,
+      "fail": 0,
+      "meanMs": null,
+      "p95Ms": null,
+      "maxMs": null,
+      "complete": true,
+      "performancePassed": false,
+      "passed": false
+    },
+    "7": {
+      "requests": 0,
+      "expected": 0,
+      "pass": 0,
+      "boundary": 0,
+      "fail": 0,
+      "meanMs": null,
+      "p95Ms": null,
+      "maxMs": null,
+      "complete": true,
+      "performancePassed": false,
+      "passed": false
+    }
+  },
+  "comparison": [
+    {
+      "id": "entrance-1",
+      "repetition": 1,
+      "baselineMs": 1114,
+      "elapsedMs": 972,
+      "deltaMs": -142,
+      "baselineVerdict": "fail",
+      "verdict": "pass"
+    },
+    {
+      "id": "numeric_city-1",
+      "repetition": 1,
+      "baselineMs": 765,
+      "elapsedMs": 726,
+      "deltaMs": -39,
+      "baselineVerdict": "fail",
+      "verdict": "pass"
+    },
+    {
+      "id": "brand-1",
+      "repetition": 1,
+      "baselineMs": 1654,
+      "elapsedMs": 2302,
+      "deltaMs": 648,
+      "baselineVerdict": "fail",
+      "verdict": "pass"
+    },
+    {
+      "id": "charging-1",
+      "repetition": 1,
+      "baselineMs": 1631,
+      "elapsedMs": 2013,
+      "deltaMs": 382,
+      "baselineVerdict": "fail",
+      "verdict": "pass"
+    }
+  ]
+}

@@ -9,7 +9,6 @@ import android.os.Build
 import android.os.SystemClock
 import android.util.Log
 import androidx.lifecycle.Lifecycle
-import androidx.lifecycle.ViewModelProvider
 import androidx.test.core.app.ActivityScenario
 import androidx.test.ext.junit.runners.AndroidJUnit4
 import androidx.test.platform.app.InstrumentationRegistry
@@ -43,7 +42,7 @@ import org.junit.runner.RunWith
 
 /**
  * Uses the real microphone and loudspeaker on the offline route. Stage two operator-supplied WAVs
- * at target filesDir/acoustic/{wake,command}.wav ("你好飞飞" and "打开车窗"). Set audible media volume,
+ * at target filesDir/acoustic/{wake,command}.wav ("小麦小麦" and "打开车窗"). Set audible media volume,
  * grant the app permissions, and provision the channel's real models and IVW license before running.
  * External speakers can instead respond to PLAY prompts in logcat with -e acousticSource external.
  */
@@ -80,8 +79,8 @@ class AcousticCaptureDeviceTest {
             p.capture.captureState.value.wakeListening
         }
         play(wake)
-        await("recognized acoustic wake 你好飞飞; ${p.status()}") {
-            p.events.filterIsInstance<RecognitionEvent.Wake>().any { it.event.keyword == "你好飞飞" }
+        await("recognized acoustic wake 小麦小麦; ${p.status()}") {
+            p.events.filterIsInstance<RecognitionEvent.Wake>().any { it.event.keyword == "小麦小麦" }
         }
         await("wake input recording") { p.capture.captureState.value.recording }
     }
@@ -203,7 +202,11 @@ class AcousticCaptureDeviceTest {
             prefs.edit().putString("demo_mode", DemoMode.DEMO_OFFLINE.name).commit()
             ActivityScenario.launch(MainActivity::class.java).use { activity ->
                 lateinit var vm: MainViewModel
-                activity.onActivity { vm = ViewModelProvider(it)[MainViewModel::class.java] }
+                await("voice runtime bound") {
+                    var bound = false
+                    activity.onActivity { owner -> owner.runtime?.let { vm = it.model; bound = true } }
+                    bound
+                }
                 await("foreground granted microphone and offline recognition route", 120_000) {
                     val ui = vm.uiState.value
                     val asr = ui.componentHealth.components["local.asr"]

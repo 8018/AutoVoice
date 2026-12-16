@@ -91,7 +91,7 @@ Open 资产不声明 Silero 概率 `vad.threshold`，schema 也禁止该字段�
 解析器只检查通用格式/数值，所选渠道在装配前拒绝未知或串渠道 provider。
 两渠道复用公共 `WakeWordFactory` 和原进程级 AIKit runtime；Open 不构造讯飞命令识别器。
 
-Open 已接通 WebRTC APM/VAD、FireRed final、可替换规则 NLU 和 PCM 播放参考。首版离线规则限于车窗开关与退出。
+Open 已接通 WebRTC APM/VAD、FireRed final、可替换规则 NLU 和 PCM 播放参考。离线规则支持车窗开关、退出对话和结束导航。
 CI 的 Open 包仅用于构建检查。实用 Debug 包需要已暂存的 native 库、真实 AIKit AAR 与单独安装的模型。API33 arm64 的 App 探针使用合成录音识别「打开车窗」并打开模拟车窗，API30/API33 验证了 PCM 播放参考和 100 ms 短流。
 物理 8295、真实麦克风与双讲、唤醒授权、全车混音参考和发行信任仍待验证。
 构建、校验和 App UID 安装步骤见 [Open Android 构建与安装](../docs/webrtc-firered-android-build.md)。
@@ -101,7 +101,7 @@ CI 的 Open 包仅用于构建检查。实用 Debug 包需要已暂存的 native
 
 ### 离线唤醒
 
-前台运行且取得录音权限后，App 默认监听“你好飞飞”。唤醒与语音链共享唯一
+前台运行且取得录音权限后，App 默认监听“小麦小麦”或“你好麦麦”。唤醒与语音链共享唯一
 `AudioRecord`：待机 IVW 直接消费原始 PCM。讯飞渠道唤醒后才启用 Silero VAD/RNNoise 分支，Open 待机也持续运行 APM，
 VAD `SpeechEnd` 自动提交本轮。退到后台会停止麦克风，若要
 后台常驻唤醒需另行改成 Android 前台服务。
@@ -154,3 +154,16 @@ adb push "$DUAL_SDK/resource/CNENESR" /sdcard/iflytek/
 cd AutoVoiceServer && ./gradlew test                       # 云端 64 项测试（含 EndToEndGatewayTest）
 cd AutoVoice && ./gradlew test :app:assembleIflytekDebug :app:assembleOpenDebug -PuseIflytekStub=true
 ```
+
+
+### 高德内嵌导航
+
+构建时在本地 local.properties 配置与包名、签名匹配的 amap.androidKey，或设置 AUTOVOICE_AMAP_ANDROID_KEY。未配置时仍使用外部高德地图。
+
+在助手首页授权精确定位，选择「启用高德内嵌导航」并阅读授权说明。启用后新发起的单目的地行程使用推荐路线，多目的地行程需选择路线。进程重启后需重新启用。外部高德地图行程可以使用下述独立退出服务。
+
+「退出导航」「停止导航」「关闭导航」「结束导航」均请求停止应用内引导，保留语音会话。行程未开始时可取消规划。单说「退出」仍退出对话。「关闭导航播报」「不要停止导航」不属于停止口令。高德 stopNavi 没有完成回执，客户端只报告请求状态。
+
+### 外部高德地图退出
+
+在小麦首页点「开启外部高德导航退出」，由用户在系统无障碍服务中开启「小麦 · 高德导航退出」。打开高德驾车导航并保持屏幕解锁，说“退出导航”。无障碍服务只在停止请求后的短时间内查找高德退出控件，不截图、不保存界面、不强停进程。无法识别退出按钮或确认框时需在高德中手动操作。关闭该服务不影响应用内导航。

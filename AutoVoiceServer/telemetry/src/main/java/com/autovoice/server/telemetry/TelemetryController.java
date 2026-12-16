@@ -97,6 +97,7 @@ public class TelemetryController implements AutoCloseable {
             throw new ResponseStatusException(HttpStatus.PAYLOAD_TOO_LARGE, "too many telemetry events");
         }
         for (TelemetryEvent e : batch.events()) {
+            if (e == null || NavigationStatistics.HANDSHAKE.equals(e.stage())) continue;
             service.record(batch.utteranceId(), e);
         }
     }

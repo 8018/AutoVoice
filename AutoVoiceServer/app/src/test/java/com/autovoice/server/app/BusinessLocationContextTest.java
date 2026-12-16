@@ -2,7 +2,6 @@ package com.autovoice.server.app;
 
 import com.autovoice.server.contracts.RequestLocation;
 import com.autovoice.server.contracts.SessionContext;
-import com.autovoice.server.skillmcp.McpSkillRegistry;
 import org.junit.jupiter.api.Test;
 import java.util.Map;
 import java.util.concurrent.CountDownLatch;
@@ -21,7 +20,7 @@ class BusinessLocationContextTest {
         var release = new CountDownLatch(1);
         var started = new CountDownLatch(1);
         var thread = new AtomicReference<Thread>();
-        var registry = mock(McpSkillRegistry.class);
+        var registry = mock(LocationContextService.Source.class);
         when(registry.enrichLocation(eq(context), anyLong())).thenAnswer(ignored -> {
             thread.set(Thread.currentThread());
             started.countDown();
@@ -49,7 +48,7 @@ class BusinessLocationContextTest {
         var release = new CountDownLatch(1);
         var started = new CountDownLatch(1);
         var stopped = new CountDownLatch(1);
-        var registry = mock(McpSkillRegistry.class);
+        var registry = mock(LocationContextService.Source.class);
         when(registry.enrichLocation(eq(context), anyLong())).thenAnswer(ignored -> {
             started.countDown();
             // Deliberately emulate a misbehaving dependency so queued-work cleanup is exercised.

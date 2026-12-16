@@ -1,0 +1,24 @@
+{
+  "type": "reply",
+  "payload": {
+    "kind": "navigation",
+    "segmentId": "seg-1",
+    "navigationProposal": {
+      "turnId": "t1",
+      "base": null,
+      "kind": "RESOLVED",
+      "purpose": "NAVIGATE",
+      "preferences": [],
+      "requirements": [
+        "AVOID_HIGHWAYS"
+      ],
+      "queryRef": "q1",
+      "stops": [
+        {
+          "stopId": "s1",
+          "candidates": []
+        }
+      ]
+    }
+  }
+}

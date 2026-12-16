@@ -1,6 +1,8 @@
 package com.autovoice.voicebusiness
 
 import com.autovoice.business.BusinessHandler
+import com.autovoice.business.AdoptedInputHandler
+import com.autovoice.business.AdoptedTurn
 import com.autovoice.business.BusinessResult
 import com.autovoice.tts.PlaybackInterruptionReason
 import com.autovoice.tts.PlaybackStage
@@ -37,6 +39,38 @@ import org.junit.jupiter.api.Test
 
 @OptIn(ExperimentalCoroutinesApi::class)
 class VoiceBusinessServiceTest {
+    @Test fun onlyTheWinnerCanSubmitTheOriginalTextAndNoLegacyActionOrSpeechEscapes() = runTest {
+        val events = mutableListOf<String>()
+        val output = RecordingOutput()
+        val capture = Capture("spoken", 1)
+        val service = VoiceBusinessService(
+            tts = output, engine = FakeEngine(), scope = backgroundScope,
+            business = BusinessHandler { error("legacy navigation reached executor") },
+            adoptedInput = object : AdoptedInputHandler {
+                override fun capture(turnId: String, text: String?) { events += "capture-$turnId" }
+                override fun transcript(turnId: String, text: String) { events += "asr-$text" }
+                override fun adopt(turn: AdoptedTurn): String {
+                    events += "winner-${turn.turnId}"
+                    assertEquals("", turn.text)
+                    assertEquals("navigate", turn.intent?.intent)
+                    return "请选择地点"
+                }
+            },
+        )
+        service.onWake(WakeEvent("wake", 1, "wake"))
+        service.onCapture(CaptureEvent.Started(capture, false))
+        service.onCapture(CaptureEvent.Opened(capture))
+        service.onRecognized(AsrEvent("spoken", 1, RecognitionSource.CLOUD, "确认", false))
+        service.onRecognized(AsrEvent("spoken", 1, RecognitionSource.CLOUD, "示例站", true))
+        val result = EngineResult.Cloud(AudioReply("audio/pcm", byteArrayOf(1), "已启动",
+            Intent("1.0", "navigation", "navigate", emptyMap(), 1.0, "navigation.dialog"), "确认"))
+        service.onTurnResult("spoken", result)
+        service.onTurnResult("spoken", result)
+        assertEquals(listOf("capture-spoken", "asr-示例站", "winner-spoken"), events)
+        assertEquals(listOf("spoken" to "请选择地点"), output.spoken)
+        service.close()
+    }
+
     @Test
     fun `accepted semantics retire same-record ASR while a new capture can publish`() {
         val recognized = mutableListOf<String?>()
@@ -189,9 +223,10 @@ class VoiceBusinessServiceTest {
     }
 
     @Test
-    fun `each dialogue transition renews ten seconds and repeated playback state does not`() = runTest {
+    fun `long playback is not idle and follow up expires only after completion`() = runTest {
         val output = RecordingOutput()
-        val service = service(output, scope = backgroundScope)
+        val replies = mutableListOf<String>()
+        val service = service(output, onReply = replies::add, scope = backgroundScope)
         service.onWake(WakeEvent("wake", 1, "fixture"))
         val turn = service.conversation.beginCapture()
         service.conversation.openCapture(turn)
@@ -201,18 +236,67 @@ class VoiceBusinessServiceTest {
         service.conversation.onInputFinalized(turn)
         advanceTimeBy(9_000)
         assertEquals(DialogueState.PROCESSING, service.conversation.snapshot.value.state)
-        service.onTurnResult(turn, EngineResult.Cloud(TextReply("好的")))
-        advanceTimeBy(9_000)
+        service.onTurnResult(turn, EngineResult.Cloud(TextReply("## 本地新闻", speakText = "本地新闻")))
+        assertEquals("## 本地新闻", replies.last())
+        assertEquals(turn to "本地新闻", output.spoken.last())
+        advanceTimeBy(14_900)
         assertEquals(DialogueState.RESPONDING, service.conversation.snapshot.value.state)
         service.onPlaybackLifecycle(turn, PlaybackStage.STARTED)
         advanceTimeBy(9_999)
         assertEquals(DialogueState.SPEAKING, service.conversation.snapshot.value.state)
         service.onPlaybackLifecycle(turn, PlaybackStage.STARTED)
 
+        advanceTimeBy(180_000)
+        runCurrent()
+        assertEquals(DialogueState.SPEAKING, service.conversation.snapshot.value.state)
+        assertTrue(PlaybackInterruptionReason.INTERACTION_CLOSED !in output.stops)
+        service.onPlaybackLifecycle(turn, PlaybackStage.COMPLETED)
+        advanceTimeBy(9_999)
+        assertEquals(DialogueState.LISTENING, service.conversation.snapshot.value.state)
         advanceTimeBy(1)
         runCurrent()
         assertEquals(DialogueState.DORMANT, service.conversation.snapshot.value.state)
         assertEquals(PlaybackInterruptionReason.INTERACTION_CLOSED, output.stops.last())
+    }
+
+    @Test
+    fun `follow up speech just before timeout survives until recognition`() = runTest {
+        val output = RecordingOutput()
+        val service = service(output, scope = backgroundScope)
+        service.onWake(WakeEvent("wake", 1, "fixture"))
+        val first = service.conversation.beginCapture()
+        service.conversation.openCapture(first)
+        service.onAsrTurnEstablished(first, RecognitionSource.LOCAL)
+        service.conversation.onInputFinalized(first)
+        service.onTurnResult(first, EngineResult.Cloud(TextReply("新闻")))
+        service.onPlaybackLifecycle(first, PlaybackStage.STARTED)
+        service.onPlaybackLifecycle(first, PlaybackStage.COMPLETED)
+        advanceTimeBy(9_900)
+        val next = Capture("follow-up", 1)
+        service.onCapture(CaptureEvent.Started(next, true))
+        service.onCapture(CaptureEvent.Opened(next))
+        advanceTimeBy(800)
+        service.onAsrTurnEstablished(next.recordId, RecognitionSource.LOCAL)
+        assertEquals(next.recordId, service.conversation.snapshot.value.turnId)
+        service.onCapture(CaptureEvent.Finalized(next))
+        service.onTurnResult(next.recordId, EngineResult.Cloud(TextReply("第二条")))
+        assertEquals(next.recordId to "第二条", output.spoken.last())
+    }
+
+    @Test
+    fun `interruption and failure release a speaking turn`() = runTest {
+        for (stage in listOf(PlaybackStage.FAILED, PlaybackStage.INTERRUPTED)) {
+            val service = service(RecordingOutput(), scope = backgroundScope)
+            service.onWake(WakeEvent("wake", 1, "fixture"))
+            val turn = service.conversation.beginCapture()
+            service.conversation.openCapture(turn)
+            service.onAsrTurnEstablished(turn, RecognitionSource.LOCAL)
+            service.conversation.onInputFinalized(turn)
+            service.onTurnResult(turn, EngineResult.Cloud(TextReply("新闻")))
+            service.onPlaybackLifecycle(turn, PlaybackStage.STARTED)
+            service.onPlaybackLifecycle(turn, stage)
+            assertEquals(DialogueState.LISTENING, service.conversation.snapshot.value.state)
+        }
     }
 
     @Test
@@ -282,6 +366,35 @@ class VoiceBusinessServiceTest {
         assertEquals(committed.single(), service.conversation.snapshot.value.turnId)
     }
 
+    @Test
+    fun admittedNewsHasIndependentPlaybackBudget() = runTest {
+        val output = RecordingOutput()
+        lateinit var emit: (String,String?) -> Unit
+        val stream = object : com.autovoice.business.NewsOutput {
+            override fun begin(turn: String, publish: (String,String?) -> Unit) { emit = publish }
+            override fun cancel(turn: String): String? = null
+        }
+        val service = service(output, scope = backgroundScope, news = stream)
+        service.onWake(WakeEvent("wake", 1, "fixture"))
+        val turn = service.conversation.beginCapture()
+        service.conversation.openCapture(turn)
+        service.onAsrTurnEstablished(turn, RecognitionSource.LOCAL)
+        service.conversation.onInputFinalized(turn)
+        val intent = com.autovoice.voicecore.Intent("1.0","news","read_briefing",emptyMap(),1.0,"llm.news")
+        service.onTurnResult(turn,EngineResult.Cloud(com.autovoice.voicecore.ActionReply(intent,"正在整理新闻")))
+        emit("今日", null)
+        advanceTimeBy(17_900)
+        assertEquals(0, output.spoken.size)
+        repeat(2) { emit("今日新闻", "新闻口播") }
+        advanceTimeBy(12_000)
+        assertEquals(listOf(turn to "新闻口播"),output.spoken)
+        assertEquals(DialogueState.RESPONDING, service.conversation.snapshot.value.state)
+        service.onPlaybackLifecycle(turn, com.autovoice.tts.PlaybackStage.STARTED)
+        advanceTimeBy(16_000)
+        assertEquals(DialogueState.SPEAKING, service.conversation.snapshot.value.state)
+        service.close()
+    }
+
     private fun service(
         output: RecordingOutput,
         onRecognized: (String?) -> Unit = {},
@@ -290,7 +403,9 @@ class VoiceBusinessServiceTest {
         engine: FakeEngine = FakeEngine(),
         onTurnAdmitted: (String) -> Unit = {},
         scope: CoroutineScope = CoroutineScope(kotlinx.coroutines.test.StandardTestDispatcher()),
+        news: com.autovoice.business.NewsOutput? = null,
     ): VoiceBusinessService = VoiceBusinessService(
+        news = news,
         tts = output,
         engine = engine,
         onTurnAdmitted = onTurnAdmitted,

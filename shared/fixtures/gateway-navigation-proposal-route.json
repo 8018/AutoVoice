@@ -1,0 +1,18 @@
+{
+  "type": "navigation_route_preview_result",
+  "payload": {
+    "operationId": "op1",
+    "status": "UNAVAILABLE",
+    "routes": [],
+    "waypoints": [],
+    "navigationContext": {
+      "turnId": "t2",
+      "base": {
+        "taskId": "n1",
+        "revision": 2,
+        "interactionId": "i1"
+      },
+      "expectationId": "choice-1"
+    }
+  }
+}

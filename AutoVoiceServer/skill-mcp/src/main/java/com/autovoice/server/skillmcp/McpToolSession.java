@@ -39,11 +39,24 @@ public final class McpToolSession implements AutoCloseable {
     private final SkillConfig config;
     private final McpSyncClient client;
     private final Map<String, FunctionTool> tools;
+    private final java.util.function.BiFunction<String,String,String> caller;
 
     McpToolSession(SkillConfig config, McpSyncClient client, Map<String, FunctionTool> tools) {
+        this(config, client, tools, null);
+    }
+
+    /** A frozen catalog and a single controlled transport. Never initializes an MCP client. */
+    public static McpToolSession replay(SkillConfig config, Map<String,FunctionTool> tools,
+                                        java.util.function.BiFunction<String,String,String> caller) {
+        return new McpToolSession(config, null, tools, java.util.Objects.requireNonNull(caller));
+    }
+
+    private McpToolSession(SkillConfig config, McpSyncClient client, Map<String, FunctionTool> tools,
+                           java.util.function.BiFunction<String,String,String> caller) {
+        this.caller = caller;
         this.config = config;
         this.client = client;
-        this.tools = tools;
+        this.tools = java.util.Collections.unmodifiableMap(new LinkedHashMap<>(tools));
     }
 
     /** 连接 + initialize + list_tools + 勾选过滤；连接/初始化失败抛 IOException（registry 跳过该 skill）。 */
@@ -205,6 +218,10 @@ public final class McpToolSession implements AutoCloseable {
             // 给出干净错误文本而非 Jackson 内部消息
             throw new McpToolException("tool call arguments must be a JSON object: " + argumentsJson, e);
         }
+        if (caller != null) {
+            if (isClosed() || !tools.containsKey(name)) throw new McpToolException("unavailable replay tool");
+            return caller.apply(name, argumentsJson);
+        }
         CallToolResult res;
         try {
             res = client.callTool(req);
@@ -236,7 +253,7 @@ public final class McpToolSession implements AutoCloseable {
             return; // 幂等:重复关闭不重复触碰客户端
         }
         try {
-            client.close();
+            if (client != null) client.close();
         } catch (RuntimeException ignored) {
             // 关闭失败不致命
         }

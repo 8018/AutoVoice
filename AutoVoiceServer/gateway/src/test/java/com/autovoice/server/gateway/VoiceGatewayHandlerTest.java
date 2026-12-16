@@ -4,6 +4,7 @@ import com.autovoice.server.contracts.AsrException;
 import com.autovoice.server.contracts.AsrProvider;
 import com.autovoice.server.contracts.Intent;
 import com.autovoice.server.contracts.NavigationRoutePreview;
+import com.autovoice.server.contracts.NavigationTurns;
 import com.autovoice.server.contracts.LlmProvider;
 import com.autovoice.server.contracts.OnlineSpeechProvider;
 import com.autovoice.server.contracts.OnlineSpeechResult;
@@ -21,7 +22,6 @@ import com.autovoice.server.contracts.TtsProvider;
 import com.autovoice.server.contracts.testing.TestClock;
 import com.autovoice.server.contracts.telemetry.NoopTelemetryRecorder;
 import com.autovoice.server.nlu.NluService;
-import com.autovoice.server.navigation.NavigationDialogService;
 import com.autovoice.server.session.SessionRegistry;
 import com.autovoice.server.speechclassic.ClassicOnlineSpeechProvider;
 import com.fasterxml.jackson.databind.JsonNode;
@@ -129,6 +129,53 @@ class VoiceGatewayHandlerTest {
                     .map(frame -> frame.at("/payload/operation").asText()).toList());
             assertEquals("# 北京攻略", docs.get(1).at("/payload/text").asText());
         } finally { h.close(); }
+    }
+
+    @Test
+    void newsNeedsNegotiationAndCurrentTurnStart() throws Exception {
+        OnlineSpeechProvider provider = new OnlineSpeechProvider() {
+            @Override public String id() { return "news-test"; }
+            @Override public CompletableFuture<OnlineSpeechResult> process(byte[] pcm, SessionContext ctx, String uid) {
+                var slot = (com.autovoice.server.contracts.NewsSlot)ctx.attrs().get("news_stream_v1");
+                if (slot == null) return CompletableFuture.completedFuture(new OnlineSpeechResult(Reply.ofText("旧版"),"新闻"));
+                slot.prepare(out -> out.accept("**杭州**新闻"), () -> {});
+                var intent = Intent.of("1.0","news","read_briefing",Map.of(),1,"llm.news",null);
+                return CompletableFuture.completedFuture(new OnlineSpeechResult(Reply.ofAction(intent,"正在整理新闻"),"新闻"));
+            }
+        };
+        try (var h = new VoiceGatewayHandler(provider,ttsOk(),noopOffline(),registry,
+                GatewayOptions.builder().newsEnabled(true).build())) {
+            var s = open(h);
+            h.handleMessage(s,new TextMessage("""
+                    {"type":"hello","payload":{"client":"autovoice-android","protocolVersion":"1.1",
+                    "capabilities":["markdown_reply","news_stream_v1"]}}
+                    """));
+            var ready = parse(s.sent.get(0)).path("payload");
+            assertTrue(ready.path("capabilities").toString().contains("news_stream_v1"));
+            String sid = ready.path("sessionId").asText();
+            h.handleMessage(s,new TextMessage(audioStart(sid,"seg-news")));
+            h.handleMessage(s,new BinaryMessage(new byte[]{1}));
+            h.handleMessage(s,new TextMessage(audioEnd(sid)));
+            assertEquals("news", awaitReplyFor(s,"seg-news").at("/payload/intent/domain").asText());
+            assertNull(findTextFrame(s,"news_stream"));
+            h.handleMessage(s,new TextMessage("""
+                    {"type":"news_start","payload":{"segmentId":"seg-news","utteranceId":"u-1"}}
+                    """));
+            long end = System.nanoTime() + TimeUnit.SECONDS.toNanos(4);
+            while (System.nanoTime() < end) {
+                synchronized (s.sent) {
+                    var frames = s.sent.stream().filter(TextMessage.class::isInstance)
+                            .map(VoiceGatewayHandlerTest::parse)
+                            .filter(m -> "news_stream".equals(m.path("type").asText())).toList();
+                    if (frames.size() == 3) {
+                        assertEquals("杭州新闻",frames.get(2).at("/payload/speakText").asText());
+                        return;
+                    }
+                }
+                Thread.sleep(10);
+            }
+            org.junit.jupiter.api.Assertions.fail("missing news complete");
+        }
     }
 
     @Test
@@ -302,6 +349,23 @@ class VoiceGatewayHandlerTest {
             assertNotNull(com.autovoice.server.contracts.RequestLocation.from(voiceContext.get()));
             assertEquals(39.9, com.autovoice.server.contracts.RequestLocation.from(voiceContext.get()).latitude());
         } finally { handler.close(); }
+    }
+
+    @Test
+    void navigationContextCannotFallThroughToLegacyHandlersBeforeNegotiation() throws Exception {
+        var handler = new VoiceGatewayHandler(online(Reply.ofText("legacy")), ttsOk(),
+                noopOffline(), registry, SAFETY, ASR_FAIL_WAIT);
+        try {
+            var session = open(handler);
+            String sid = handshake(handler, session);
+            var frame = MAPPER.readTree(TestFixtures.read("gateway-navigation-proposal-audio.json"));
+            ((com.fasterxml.jackson.databind.node.ObjectNode) frame.get("payload")).put("sessionId", sid);
+            handler.handleMessage(session, new TextMessage(frame.toString()));
+            assertEquals("UNSUPPORTED_CAPABILITY", awaitType(session, "error").path("payload").path("code").asText());
+            assertNull(findTextFrame(session, "reply"));
+        } finally {
+            handler.close();
+        }
     }
 
     @Test
@@ -672,7 +736,7 @@ class VoiceGatewayHandlerTest {
         byte[][] asrReceived = new byte[1][];
         VoiceGatewayHandler h = newHandler((pcm, ctx) -> {
             asrReceived[0] = pcm;
-            assertEquals("selection-airports", ctx.attrs().get("navigationSelectionId"));
+            assertFalse(ctx.attrs().containsKey("navigationSelectionId"));
             return "把空调调到二十四度";
         }, llmAction(), ttsOk());
         StubSession s = open(h);
@@ -680,7 +744,7 @@ class VoiceGatewayHandlerTest {
         String sid = parse(s.sent.get(0)).get("payload").get("sessionId").asText();
 
         // audio_start 携带客户端生成的 segmentId（每轮话语唯一，reply/error 原样回显）
-        h.handleMessage(s, new TextMessage(audioStart(sid, "seg-1").replace("\"encoding\":", "\"navigationSelectionId\":\"selection-airports\",\"encoding\":")));
+        h.handleMessage(s, new TextMessage(audioStart(sid, "seg-1")));
         h.handleMessage(s, new BinaryMessage(new byte[]{1, 2}));
         h.handleMessage(s, new BinaryMessage(new byte[]{3, 4}));
         h.handleMessage(s, new TextMessage(audioEnd(sid)));
@@ -942,7 +1006,6 @@ class VoiceGatewayHandlerTest {
                 new ClassicOnlineSpeechProvider(asr("x"), llm("LLM")), bigAudio, noopOffline(),
                 registry, SAFETY, ASR_FAIL_WAIT, 1500, false, Map.of(), 32,
                 1_920_000, NoopTelemetryRecorder.INSTANCE,
-                com.autovoice.server.contracts.NavigationDialog.NONE,
                 new com.autovoice.server.contracts.ConnectionQuota(4), 10_000, 30_000,
                 128); // 预算 128 字节 < 音频 1024 字节
         StubSession s = open(h);
@@ -969,8 +1032,7 @@ class VoiceGatewayHandlerTest {
         JsonNode ready = parse(s.sent.get(0));
         assertEquals("new", ready.path("payload").path("sessionState").asText(),
                 "无 sessionId 的首次握手应明确报告 new");
-        assertFalse(ready.path("payload").path("navigationCandidatesValid").asBoolean(true),
-                "新会话没有有效候选");
+        assertFalse(ready.path("payload").has("navigationCandidatesValid"));
         h.close();
     }
 
@@ -1001,7 +1063,6 @@ class VoiceGatewayHandlerTest {
                 new ClassicOnlineSpeechProvider(asr("x"), llm("LLM")), ttsOk(), noopOffline(),
                 clockRegistry, SAFETY, ASR_FAIL_WAIT, 1500, true,
                 Map.of("device-a", "ta"), 32, 1_920_000, NoopTelemetryRecorder.INSTANCE,
-                com.autovoice.server.contracts.NavigationDialog.NONE,
                 new com.autovoice.server.contracts.ConnectionQuota(4), 10_000, 30_000);
         StubSession first = open(h);
         h.handleMessage(first, new TextMessage(helloWithAuth("device-a", "ta")));
@@ -1072,7 +1133,6 @@ class VoiceGatewayHandlerTest {
         return new VoiceGatewayHandler(new ClassicOnlineSpeechProvider(asr("x"), llm("LLM")),
                 ttsOk(), noopOffline(), registry, SAFETY, ASR_FAIL_WAIT, 1500, true,
                 Map.of("device-a", "ta"), 32, 1_920_000, NoopTelemetryRecorder.INSTANCE,
-                com.autovoice.server.contracts.NavigationDialog.NONE,
                 quota, helloDeadlineMs, 30_000);
     }
 
@@ -1128,8 +1188,7 @@ class VoiceGatewayHandlerTest {
         };
         var h = new VoiceGatewayHandler(provider, ttsOk(), noopOffline(), registry,
                 SAFETY, ASR_FAIL_WAIT, 1500, false, Map.of(), 32, 1_920_000,
-                NoopTelemetryRecorder.INSTANCE, com.autovoice.server.contracts.NavigationDialog.NONE,
-                quota, 10_000, 30_000);
+                NoopTelemetryRecorder.INSTANCE, quota, 10_000, 30_000);
         var first = open(h);
         var second = open(h);
         var sid = handshake(h, first);
@@ -1183,14 +1242,8 @@ class VoiceGatewayHandlerTest {
     }
 
     @Test
-    void multiStopDraftIsDeliveredOnlyToCapableClients() throws Exception {
-        JsonNode wireIntent = MAPPER.readTree(TestFixtures.read("gateway-navigation-trip-draft.json"))
-                .path("payload").path("intent");
-        Intent intent = MAPPER.treeToValue(wireIntent, Intent.class);
-        JsonNode stops = MAPPER.readTree((String) intent.slots().get("stops").value());
-        assertEquals(3, stops.size());
-        assertEquals(2, stops.get(1).path("candidates").size());
-        assertEquals("home", stops.get(2).path("savedPlace").asText());
+    void oldDraftIntentCannotExecuteOnEitherProtocolVersion() throws Exception {
+        Intent intent = Intent.of("1.0", "navigation", "draft_trip", Map.of(), 1, "model", null);
         try (var handler = newHandler(asr("先去学校，再去超市，最后回家"),
                 (text, ctx) -> CompletableFuture.completedFuture(Reply.ofAction(intent, "请查看行程草稿")),
                 ttsOk())) {
@@ -1204,41 +1257,14 @@ class VoiceGatewayHandlerTest {
                 handler.handleMessage(socket, new TextMessage(audioEnd(sid)));
 
                 JsonNode reply = awaitType(socket, "reply").path("payload");
-                if ("1.2".equals(version)) {
-                    assertEquals("1.2", ready.path("protocolVersion").asText());
-                    assertEquals("draft_trip", reply.path("intent").path("intent").asText());
-                } else {
-                    assertEquals("text", reply.path("kind").asText());
-                    assertTrue(reply.path("text").asText().contains("更新"));
-                    assertFalse(reply.has("intent"));
-                }
+                assertEquals("text", reply.path("kind").asText());
+                assertFalse(reply.has("intent"));
             }
         }
     }
 
     @Test
-    void admittedNavigationCandidatesAreCommittedAfterReply() throws Exception {
-        com.autovoice.server.navigation.NavigationDialogService dialog =
-                new com.autovoice.server.navigation.NavigationDialogService();
-        LlmProvider chooseLlm = (t, ctx) -> CompletableFuture.completedFuture(chooseCandidatesReply());
-        VoiceGatewayHandler h = new VoiceGatewayHandler(
-                new ClassicOnlineSpeechProvider(asr("x"), chooseLlm, dialog), ttsOk(), noopOffline(),
-                registry, SAFETY, ASR_FAIL_WAIT, 1500, false, Map.of(), 32,
-                1_920_000, NoopTelemetryRecorder.INSTANCE, dialog);
-        StubSession s = open(h);
-        String sid = handshake(h, s);
-        h.handleMessage(s, new TextMessage(audioStart(sid)));
-        h.handleMessage(s, new BinaryMessage(new byte[]{1}));
-        h.handleMessage(s, new TextMessage(audioEnd(sid)));
-
-        JsonNode reply = awaitType(s, "reply");
-        assertEquals("choose_destination", reply.path("payload").path("intent").path("intent").asText());
-        assertTrue(dialog.hasPending(registry.get(sid)), "获准输出的导航候选应已提交");
-    }
-
-    @Test
     void olderClientNeverReceivesRoutePreviewAsOrdinaryDestinationSelection() throws Exception {
-        var dialog = new NavigationDialogService();
         Reply base = chooseCandidatesReply();
         Intent intent = base.intent();
         var slots = new java.util.LinkedHashMap<>(intent.slots());
@@ -1246,9 +1272,9 @@ class VoiceGatewayHandlerTest {
         Reply preview = Reply.ofAction(Intent.of("1.0", "navigation", "choose_destination",
                 slots, 1, "navigation.resolve", intent.rawSemantic()), base.speakText());
         var handler = new VoiceGatewayHandler(new ClassicOnlineSpeechProvider(
-                asr("去机场需要多久"), (text, context) -> CompletableFuture.completedFuture(preview), dialog),
+                asr("去机场需要多久"), (text, context) -> CompletableFuture.completedFuture(preview)),
                 ttsOk(), noopOffline(), registry, SAFETY, ASR_FAIL_WAIT, 1500, false, Map.of(), 32,
-                1_920_000, NoopTelemetryRecorder.INSTANCE, dialog);
+                1_920_000, NoopTelemetryRecorder.INSTANCE);
         try {
             var socket = open(handler);
             String sid = handshake(handler, socket);
@@ -1257,11 +1283,124 @@ class VoiceGatewayHandlerTest {
             handler.handleMessage(socket, new TextMessage(audioEnd(sid)));
             var reply = awaitType(socket, "reply").path("payload");
             assertEquals("text", reply.path("kind").asText());
-            assertEquals("请更新应用后查看路线预览。", reply.path("text").asText());
+            assertTrue(reply.path("text").asText().contains("不支持在线导航"));
             assertTrue(reply.path("intent").isMissingNode());
-            assertFalse(dialog.hasPending(registry.get(sid)));
         } finally {
             handler.close();
+        }
+    }
+
+    @Test
+    void proposalNegotiationFreezesContextAndPublishesExactlyOneFinalFrame() throws Exception {
+        for (boolean streamed : List.of(false,true)) {
+            var available = new AtomicBoolean(true);
+            List<String> telemetry = new java.util.concurrent.CopyOnWriteArrayList<>();
+            List<NavigationTurns.Input> observed = new java.util.concurrent.CopyOnWriteArrayList<>();
+            NavigationTurns turns = new NavigationTurns() {
+                public boolean available() { return available.get(); }
+                public CompletableFuture<Reply> complete(SessionContext context,String text,String id,LlmProvider model) {
+                    var input = (Input)context.attrs().get(INPUT);
+                    observed.add(input);
+                    return CompletableFuture.completedFuture(Reply.ofNavigation(new Proposal(input.turnId(),input.base(),
+                            "RESOLVED","NAVIGATE",List.of(),List.of(),"q",
+                            List.of(Map.of("stopId","s","missing","展馆")))));
+                }
+                public CompletableFuture<Map<String,Object>> query(Connection connection,Map<String,Object> request) {
+                    var result = new java.util.LinkedHashMap<String,Object>(request);
+                    result.remove("stopIds");
+                    result.remove("refinement");
+                    result.put("status","EXPIRED");
+                    return CompletableFuture.completedFuture(result);
+                }
+            };
+            AsrProvider recognizer = streamed ? (StreamingAsrProvider)(ctx,sink) -> new StreamingAsrSession() {
+                public void append(byte[] pcm) {}
+                public void cancel() {}
+                public CompletableFuture<String> finish() {
+                    sink.onResult("导航到展馆",true);
+                    return CompletableFuture.completedFuture("导航到展馆");
+                }
+            } : asr("导航到展馆");
+            var online = new ClassicOnlineSpeechProvider(recognizer,(text,ctx)->{
+                throw new AssertionError("unexpected legacy model");
+            });
+            var preview = new NavigationRoutePreview() {
+                public boolean available() { return true; }
+                public CompletableFuture<Result> plan(Request request) {
+                    return CompletableFuture.completedFuture(Result.failure(request.operationId(),Status.NO_ROUTE));
+                }
+            };
+            try (var handler = new VoiceGatewayHandler(online,ttsOk(),noopOffline(),registry,GatewayOptions.builder()
+                    .navigationTurns(turns).routePreview(preview)
+                    .recorder((id,event) -> telemetry.add(event.payload().toString())).build())) {
+                var socket = open(handler);
+                var hello = new TextMessage(GatewayCodec.encode("hello",Map.of("protocolVersion","1.2",
+                        "client","test","capabilities",List.of("navigation_proposal_v1","navigation_route_preview","text_recognition_v1"))));
+                handler.handleMessage(socket,hello);
+                var ready = awaitType(socket,"ready").path("payload");
+                String sid = ready.path("sessionId").asText();
+                assertTrue(ready.path("capabilities").toString().contains("navigation_proposal_v1"));
+                available.set(false);
+                synchronized (socket.sent) { socket.sent.clear(); }
+                handler.handleMessage(socket,new TextMessage(hello()));
+                assertEquals(ready.path("capabilities"),awaitType(socket,"ready").at("/payload/capabilities"));
+                var other = open(handler);
+                handler.handleMessage(other,hello);
+                assertFalse(awaitType(other,"ready").at("/payload/capabilities").toString().contains("navigation_proposal_v1"));
+                assertEquals(1,telemetry.stream().filter(t -> t.contains("protocol=navigation_proposal_v1")).count());
+                assertEquals(1,telemetry.stream().filter(t -> t.contains("protocol=declined")).count());
+                assertFalse(telemetry.toString().contains(sid));
+                var start = MAPPER.readTree(audioStart(sid,"seg-audio"));
+                var ctx = ((com.fasterxml.jackson.databind.node.ObjectNode)start.path("payload"))
+                        .putObject("navigationContext").put("turnId","audio").put("expectationId","expected");
+                ctx.putObject("base").put("taskId","n").put("revision",2).put("interactionId","choice");
+                handler.handleMessage(socket,new TextMessage(start.toString()));
+                handler.handleMessage(socket,new BinaryMessage(new byte[]{1,2}));
+                handler.handleMessage(socket,new TextMessage(audioEnd(sid)));
+                var result = awaitType(socket,streamed ? "audio_reply_end" : "reply").path("payload");
+                assertEquals("audio",result.at("/navigationProposal/turnId").asText());
+                assertEquals("choice",result.at("/navigationProposal/base/interactionId").asText());
+                assertFalse(telemetry.toString().contains("导航到展馆"));
+                assertFalse(result.has("intent") || result.has("speakText") || result.has("actionId"));
+                assertNull(findTextFrame(socket,streamed ? "reply" : "audio_reply_end"));
+                var text = MAPPER.readTree(textRequest(sid,"text-id","seg-text","导航到展馆"));
+                handler.handleMessage(socket,new TextMessage(text.toString()));
+                assertEquals("CONTEXT_MISSING",awaitType(socket,"error").at("/payload/code").asText());
+                ((com.fasterxml.jackson.databind.node.ObjectNode)text.path("payload"))
+                        .putObject("navigationContext").put("turnId","text").putNull("base");
+                handler.handleMessage(socket,new TextMessage(text.toString()));
+                assertTrue(awaitReplyFor(socket,"seg-text").at("/payload/navigationProposal/base").isNull());
+                assertEquals(2,observed.size());
+                assertNull(observed.getLast().base());
+                handler.handleMessage(socket,new TextMessage(TestFixtures.read("gateway-navigation-proposal-refine.json")
+                        .replace("session-1",sid)));
+                assertEquals("EXPIRED",awaitType(socket,"navigation_query_result").at("/payload/status").asText());
+                handler.handleMessage(socket,new TextMessage(TestFixtures.read("gateway-navigation-proposal-preview.json")
+                        .replace("demo-1",sid)));
+                assertEquals("t2",awaitType(socket,"navigation_route_preview_result").at("/payload/navigationContext/turnId").asText());
+            }
+        }
+    }
+
+    @Test
+    void previewWithoutNegotiationCannotReachProvider() throws Exception {
+        var requests = new AtomicInteger();
+        var preview = new NavigationRoutePreview() {
+            @Override public boolean available() { return true; }
+            @Override public CompletableFuture<Result> plan(Request value) {
+                requests.incrementAndGet();
+                return CompletableFuture.completedFuture(Result.failure(value.operationId(),Status.NO_ROUTE));
+            }
+        };
+        var online = new ClassicOnlineSpeechProvider(asr(""),(text,ctx)->CompletableFuture.completedFuture(Reply.ofText("")));
+        try (var handler = new VoiceGatewayHandler(online,ttsOk(),noopOffline(),registry,
+                GatewayOptions.builder().routePreview(preview).build())) {
+            var socket = open(handler);
+            String sid = handshake(handler,socket);
+            handler.handleMessage(socket,new TextMessage(TestFixtures.read("gateway-navigation-route-preview.json")
+                    .replace("demo-1",sid)));
+            assertEquals(0,requests.get());
+            assertEquals("UNSUPPORTED_CAPABILITY",awaitType(socket,"error").at("/payload/code").asText());
         }
     }
 
@@ -1284,7 +1423,6 @@ class VoiceGatewayHandlerTest {
                         CompletableFuture.completedFuture(Reply.ofText(""))),
                 ttsOk(), noopOffline(), registry, SAFETY, ASR_FAIL_WAIT, 1500,
                 false, Map.of(), 32, 1_920_000, NoopTelemetryRecorder.INSTANCE,
-                com.autovoice.server.contracts.NavigationDialog.NONE,
                 new com.autovoice.server.contracts.ConnectionQuota(2), 5000, 5000, service);
         try {
             var socket = open(handler);
@@ -1318,139 +1456,17 @@ class VoiceGatewayHandlerTest {
     }
 
     @Test
-    void exactClosePreservesPendingListAndMissingAdoptionDoesNotReplaceActiveContext() throws Exception {
-        var dialog = new NavigationDialogService();
-        VoiceGatewayHandler h = new VoiceGatewayHandler(
-                new ClassicOnlineSpeechProvider(asr("第一个"),
-                        (text, context) -> CompletableFuture.completedFuture(Reply.ofText("unused")), dialog), ttsOk(), noopOffline(),
-                registry, SAFETY, ASR_FAIL_WAIT, 1500, false, Map.of(), 32,
-                1_920_000, NoopTelemetryRecorder.INSTANCE, dialog);
-        try {
-            StubSession s = open(h);
-            String sid = handshake(h, s);
-            var ctx = registry.get(sid);
-            Reply a = dialog.prepare(ctx, chooseCandidatesReply());
-            dialog.commit(ctx, a);
-            String aId = (String) a.intent().slots().get("selectionId").value();
-            sendTaskContext(h, s, sid, "a", 1, aId, true);
-            assertEquals("ACCEPTED", awaitType(s, "navigation_context_result").path("payload").path("status").asText());
-            Reply b = dialog.prepare(ctx, chooseCandidatesReply());
-            dialog.commit(ctx, b);
-            String bId = (String) b.intent().slots().get("selectionId").value();
-            sendTaskContext(h, s, sid, "a", 1, aId, false);
-            synchronized (s.sent) { s.sent.clear(); }
-            sendTaskContext(h, s, sid, "b", 2, bId, true);
-            assertEquals("ACCEPTED", awaitType(s, "navigation_context_result").path("payload").path("status").asText());
-            assertTrue(dialog.hasAdopted(ctx, bId));
-            synchronized (s.sent) { s.sent.clear(); }
-            sendTaskContext(h, s, sid, "missing", 3, "missing-list", true);
-            assertEquals("CONTEXT_MISSING", awaitType(s, "navigation_context_result").path("payload").path("status").asText());
-            // Failed adoption never updates the connection's active identity.
-            sendTaskContext(h, s, sid, "b", 2, bId, false);
-            assertFalse(dialog.hasAdopted(ctx, bId));
-        } finally { h.close(); }
-    }
-
-    private static void sendTaskContext(VoiceGatewayHandler h, StubSession s, String sid,
-                                        String taskId, long revision, String selectionId, boolean active) throws Exception {
-        h.handleMessage(s, new TextMessage(new ObjectMapper().writeValueAsString(Map.of(
-                "type", "navigation_selection_start", "payload", Map.of(
-                        "sessionId", sid, "taskId", taskId, "taskRevision", revision,
-                        "interactionId", "interaction", "selectionId", selectionId, "active", active)))));
-    }
-
-    @Test
-    void navigationSelectionStartAdoptsAndRevokesCandidates() throws Exception {
-        com.autovoice.server.navigation.NavigationDialogService dialog =
-                new com.autovoice.server.navigation.NavigationDialogService();
-        var transcript = new java.util.concurrent.atomic.AtomicReference<>("导航去机场");
-        AsrProvider switchAsr = (pcm, ctx) -> transcript.get();
-        LlmProvider chooseLlm = (t, ctx) -> CompletableFuture.completedFuture(chooseCandidatesReply());
-        VoiceGatewayHandler h = new VoiceGatewayHandler(
-                new ClassicOnlineSpeechProvider(switchAsr, chooseLlm, dialog), ttsOk(), noopOffline(),
-                registry, SAFETY, ASR_FAIL_WAIT, 1500, false, Map.of(), 32,
-                1_920_000, NoopTelemetryRecorder.INSTANCE, dialog);
-        StubSession s = open(h);
-        String sid = handshake(h, s);
-        h.handleMessage(s, new TextMessage(audioStart(sid)));
-        h.handleMessage(s, new BinaryMessage(new byte[]{1}));
-        h.handleMessage(s, new TextMessage(audioEnd(sid)));
-        JsonNode offer = awaitType(s, "reply");
-        String selectionId = offer.path("payload").path("intent").path("slots")
-                .path("selectionId").path("value").asText();
-
-        // 客户端实际展示列表后，用精确任务上下文显式采用。
-        h.handleMessage(s, new TextMessage(
-                "{\"type\":\"navigation_selection_start\",\"payload\":{\"sessionId\":\""
-                        + sid + "\",\"selectionId\":\"" + selectionId
-                        + "\",\"taskId\":\"task-new\",\"taskRevision\":2,"
-                        + "\"interactionId\":\"interaction-1\",\"active\":true}}"));
-        // 旧任务的迟到关闭不得撤销新任务。
-        h.handleMessage(s, new TextMessage(
-                "{\"type\":\"navigation_selection_start\",\"payload\":{\"sessionId\":\""
-                        + sid + "\",\"selectionId\":\"\",\"taskId\":\"task-old\",\"taskRevision\":1,"
-                        + "\"interactionId\":\"interaction-1\",\"active\":false}}"));
-        // 采用后，只有完全匹配的任务上下文才能用于二轮选择。
-        synchronized (s.sent) { s.sent.clear(); }
-        transcript.set("第一个");
-        h.handleMessage(s, new TextMessage(audioStart(sid, "select")
-                .replace("\"encoding\":", "\"taskDialogVersion\":1,"
-                        + "\"navigationSelectionId\":\"" + selectionId + "\","
-                        + "\"navigationTaskId\":\"task-new\",\"navigationTaskRevision\":2,"
-                        + "\"navigationInteractionId\":\"interaction-1\",\"encoding\":")));
-        h.handleMessage(s, new BinaryMessage(new byte[]{3, 4}));
-        h.handleMessage(s, new TextMessage(audioEnd(sid)));
-        JsonNode selected = awaitType(s, "reply").path("payload").path("intent");
-        assertEquals("navigate", selected.path("intent").asText());
-        assertEquals("task-new", selected.path("slots").path("taskId").path("value").asText());
-        assertEquals(2, selected.path("slots").path("taskRevision").path("value").asInt());
-        assertEquals("select", selected.path("slots").path("navigationOperation").path("value").asText());
-
-        // task_dialog_v1 without an exact identity must not fall back to the session's recent list.
-        synchronized (s.sent) { s.sent.clear(); }
-        h.handleMessage(s, new TextMessage(audioStart(sid, "missing-context")
-                .replace("\"encoding\":", "\"taskDialogVersion\":1,\"encoding\":")));
-        h.handleMessage(s, new BinaryMessage(new byte[]{5, 6}));
-        h.handleMessage(s, new TextMessage(audioEnd(sid)));
-        JsonNode rejected = awaitType(s, "reply").path("payload");
-        assertEquals("text", rejected.path("kind").asText());
-        assertFalse(rejected.has("intent"));
-    }
-
-    @Test
-    void revokedTurnDoesNotCommitNavigationCandidates() throws InterruptedException {
-        com.autovoice.server.navigation.NavigationDialogService dialog =
-                new com.autovoice.server.navigation.NavigationDialogService();
-        CountDownLatch started = new CountDownLatch(1);
-        CompletableFuture<OnlineSpeechResult> pending = new CompletableFuture<>();
-        OnlineSpeechProvider cancellable = new OnlineSpeechProvider() {
-            @Override public CompletableFuture<OnlineSpeechResult> process(
-                    byte[] pcm, com.autovoice.server.contracts.SessionContext ctx, String uid) {
-                throw new AssertionError("stream overload expected");
-            }
-            @Override public CompletableFuture<OnlineSpeechResult> process(
-                    byte[] pcm, com.autovoice.server.contracts.SessionContext ctx, String uid,
-                    OnlineAudioSink audio) {
-                started.countDown();
-                return pending;
-            }
-            @Override public String id() { return "d05a-cancel"; }
-        };
-        VoiceGatewayHandler h = new VoiceGatewayHandler(cancellable, ttsOk(), noopOffline(), registry,
-                SAFETY, ASR_FAIL_WAIT, 1500, false, Map.of(), 32,
-                1_920_000, NoopTelemetryRecorder.INSTANCE,
-                dialog);
-        StubSession s = open(h);
-        String sid = handshake(h, s);
-        h.handleMessage(s, new TextMessage(audioStart(sid, "seg-1")));
-        h.handleMessage(s, new BinaryMessage(new byte[]{1}));
-        h.handleMessage(s, new TextMessage(audioEnd(sid)));
-        assertTrue(started.await(1, TimeUnit.SECONDS));
-        h.handleMessage(s, new TextMessage(
-                "{\"type\":\"cancel_turn\",\"payload\":{\"segmentId\":\"seg-1\"}}"));
-        pending.complete(new OnlineSpeechResult(chooseCandidatesReply(), ""));
-        Thread.sleep(150); // 等工作线程收尾
-        assertFalse(dialog.hasPending(registry.get(sid)), "被撤销轮次的候选不得提交");
+    void retiredSelectionCannotBeAdopted() throws Exception {
+        try (var handler = newHandler(asr("第二个"), (text, ctx) -> {
+            throw new AssertionError("selection must not reach model");
+        }, ttsOk())) {
+            var socket = open(handler);
+            handshake(handler, socket);
+            handler.handleMessage(socket, new TextMessage("""
+                    {"type":"navigation_selection_start","payload":{"selectionId":"stale"}}
+                    """));
+            assertTrue(awaitType(socket, "error").at("/payload/message").asText().contains("unknown gateway message"));
+        }
     }
 
     @Test
@@ -2083,60 +2099,6 @@ class VoiceGatewayHandlerTest {
 
     private VoiceGatewayHandler newHandler(AsrProvider asr, LlmProvider llm, TtsProvider tts) {
         return newHandler(asr, llm, tts, noopOffline());
-    }
-
-    @Test
-    void twoAudioTurnsSelectDisplayedAirportWithoutCallingLlmAgain() throws Exception {
-        var transcript = new java.util.concurrent.atomic.AtomicReference<>("导航去机场");
-        var llmCalls = new java.util.concurrent.atomic.AtomicInteger();
-        var candidates = """
-                [{"poiname":"成都双流国际机场","lat":30.5785,"lon":103.9471},
-                 {"poiname":"成都天府国际机场","lat":30.312,"lon":104.441}]
-                """;
-        var navigation = new NavigationDialogService();
-        var handler = new VoiceGatewayHandler(new ClassicOnlineSpeechProvider((pcm, ctx) -> {
-            if (transcript.get().equals("第二个")) {
-                assertNull(ctx.attrs().get("latitude"), "no fix in second request must clear prior latitude");
-                assertNull(ctx.attrs().get("longitude"));
-            }
-            return transcript.get();
-        }, (text, ctx) -> {
-            llmCalls.incrementAndGet();
-            assertEquals(30.6, ctx.attrs().get("latitude"));
-            return CompletableFuture.completedFuture(Reply.ofAction(Intent.of("1.0", "navigation",
-                    "choose_destination", Map.of("candidates", com.autovoice.server.contracts.SlotValue.stringValue(candidates)),
-                    1.0, "test", null), "请选择"));
-        }, navigation), ttsOk(), noopOffline(), registry, SAFETY, ASR_FAIL_WAIT, 1500, false,
-        Map.of(), 32, 1_920_000, NoopTelemetryRecorder.INSTANCE, navigation);
-        try {
-            var socket = open(handler);
-            String sid = handshake(handler, socket);
-            handler.handleMessage(socket, new TextMessage(audioStart(sid, "search")
-                    .replace("\"encoding\":", "\"latitude\":30.6,\"longitude\":104.0,\"encoding\":")));
-            handler.handleMessage(socket, new BinaryMessage(new byte[]{1, 2}));
-            handler.handleMessage(socket, new TextMessage(audioEnd(sid)));
-            var offer = awaitType(socket, "reply").path("payload").path("intent");
-            String selectionId = offer.path("slots").path("selectionId").path("value").asText();
-            assertFalse(selectionId.isBlank());
-            var displayed = MAPPER.readTree(offer.path("slots").path("candidates").path("value").asText());
-            handler.handleMessage(socket, new TextMessage(
-                    "{\"type\":\"navigation_selection_start\",\"payload\":{\"sessionId\":\""
-                            + sid + "\",\"selectionId\":\"" + selectionId + "\"}}"));
-            transcript.set("第二个");
-            socket.sent.clear();
-            handler.handleMessage(socket, new TextMessage(audioStart(sid, "select")
-                    .replace("\"encoding\":", "\"navigationSelectionId\":\"" + selectionId + "\",\"encoding\":")));
-            handler.handleMessage(socket, new BinaryMessage(new byte[]{3, 4}));
-            handler.handleMessage(socket, new TextMessage(audioEnd(sid)));
-            var selected = awaitType(socket, "reply").path("payload").path("intent");
-            assertEquals("navigate", selected.path("intent").asText());
-            assertEquals(selectionId, selected.path("slots").path("selectionId").path("value").asText());
-            assertEquals(displayed.get(1).path("candidateId").asText(), selected.path("slots").path("candidateId").path("value").asText());
-            assertEquals("成都天府国际机场", selected.path("slots").path("poiname").path("value").asText());
-            assertEquals(1, llmCalls.get());
-        } finally {
-            handler.close();
-        }
     }
 
     private VoiceGatewayHandler newHandler(AsrProvider asr, LlmProvider llm, TtsProvider tts,

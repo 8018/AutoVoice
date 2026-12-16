@@ -23,11 +23,17 @@ class IflytekWakeWordObserver(
     private val appId: String,
     private val apiKey: String,
     private val apiSecret: String,
-    val keyword: String = DEFAULT_KEYWORD,
+    private val keywords: List<String> = listOf(DEFAULT_KEYWORD, "你好麦麦"),
     private val workDir: String = DEFAULT_WORK_DIR,
     onWake: (String) -> Unit,
     onError: (Throwable) -> Unit = {},
 ) : AutoCloseable {
+    val keyword get() = keywords.first()
+    internal val thresholds = keywords.indices.joinToString("|") { "0 $it:800" }
+
+    internal fun matchedKeyword(payload: String): String =
+        keywords.firstOrNull { payload.contains(it) } ?: keyword
+
     @Volatile private var wakeCallback: ((String) -> Unit)? = onWake
     @Volatile private var errorCallback: ((Throwable) -> Unit)? = onError
     @Volatile private var closed = false
@@ -88,7 +94,7 @@ class IflytekWakeWordObserver(
         if (result != 0) throw ComponentInitializationException("IVW specifyDataSet", result)
 
         val request = AiRequest.builder()
-            .param("wdec_param_nCmThreshold", "0 0:800")
+            .param("wdec_param_nCmThreshold", thresholds)
             .param("gramLoad", true)
             .build()
         val newHandle = AiHelper.getInst().start(ABILITY_ID, request, null)
@@ -160,7 +166,7 @@ class IflytekWakeWordObserver(
     fun ensureKeywordFile() {
         val file = File(keywordPath())
         file.parentFile?.mkdirs()
-        val expected = "$keyword;\n"
+        val expected = keywords.joinToString("") { "$it;\n" }
         if (runCatching { file.readText(Charsets.UTF_8) }.getOrNull() != expected) {
             // SDK 会生成 keyword.bin；文本变化时必须删除旧缓存，否则仍可能匹配旧词。
             File(file.parentFile, KEYWORD_CACHE_FILE).delete()
@@ -191,11 +197,11 @@ class IflytekWakeWordObserver(
 
     private val listener = object : AiListener {
         override fun onResult(handleID: Int, outputData: List<AiResponse>?, usrContext: Any?) {
-            val wake = outputData.orEmpty().any {
+            val wake = outputData.orEmpty().firstOrNull {
                 it.key == WAKE_RESULT_KEY && it.value?.isNotEmpty() == true
             }
-            if (wake && armed.compareAndSet(true, false) && wakeDelivered.compareAndSet(false, true)) {
-                wakeCallback?.invoke(keyword)
+            if (wake != null && armed.compareAndSet(true, false) && wakeDelivered.compareAndSet(false, true)) {
+                wakeCallback?.invoke(matchedKeyword(wake.value!!.toString(Charsets.UTF_8)))
             }
         }
 
@@ -213,7 +219,7 @@ class IflytekWakeWordObserver(
 
     companion object {
         const val ABILITY_ID = "e867a88f2"
-        const val DEFAULT_KEYWORD = "你好飞飞"
+        const val DEFAULT_KEYWORD = "小麦小麦"
         const val DEFAULT_WORK_DIR = "/sdcard/iflytek/"
         const val NOT_CONFIGURED_MSG = "讯飞离线唤醒 SDK 未配置"
 

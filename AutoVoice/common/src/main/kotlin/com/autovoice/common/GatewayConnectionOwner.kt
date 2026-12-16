@@ -1,6 +1,6 @@
 package com.autovoice.common
 
-import com.autovoice.gatewayclient.GatewayClientFactory
+import com.autovoice.gatewayclient.*
 import com.autovoice.gatewayclient.GatewayConnectionPolicy
 import com.autovoice.voicecore.CloudConfig
 import com.autovoice.voicecore.StreamingAudioReply
@@ -18,16 +18,24 @@ class GatewayConnectionOwner(
     cfg: CloudConfig,
     scope: CoroutineScope,
     val locationProvider: () -> Pair<Double, Double>? = { null },
-    val navigationContextProvider: () -> GatewayNavigationContext? = { null },
+    newsEnabled: Boolean = false,
+    captureNavigation: ((String) -> com.autovoice.protocol.navigation.NavigationWire.Reference)? = null,
 ) : AutoCloseable {
     private val closed = AtomicBoolean(false)
     private val leases = CopyOnWriteArrayList<Lease>()
     private val transportScope = CoroutineScope(scope.coroutineContext + SupervisorJob(scope.coroutineContext[Job]))
     private val client = GatewayClientFactory.create(
+        newsEnabled = newsEnabled,
+        navigationProposals = captureNavigation != null,
         url = cfg.gatewayUrl, deviceId = cfg.deviceId, authToken = cfg.authToken,
         policy = GatewayConnectionPolicy(connectTimeoutMs = 3_000, reconnectAttempts = 0),
     )
-    private val protocol = GatewayProtocolSender(client)
+    suspend fun previewRoutes(
+        id: String, origin: NavigationRouteCoordinate?, destination: NavigationRouteCoordinate,
+        waypoints: List<NavigationRouteCoordinate>, preference: String,
+    ) = client.previewNavigationRoutes(id, origin, destination, waypoints, preference)
+
+    private val protocol = GatewayProtocolSender(client, captureNavigation = captureNavigation)
     private val bridge = GatewayBridge(client, transportScope,
         { reply -> notifyLeases { onChatReply(reply) } },
         { notifyLeases { onChatSpeechStarted() } },
@@ -93,6 +101,9 @@ class GatewayConnectionOwner(
     }
 
     fun clockOffsetMs(): Long = client.clockOffsetMs()
+
+    suspend fun navigationQuery(payload: Map<String, Any?>): NavigationProposalWire.Message? =
+        if (closed.get()) null else bridge.navigationQuery(payload)
 
     @Synchronized override fun close() {
         if (!closed.compareAndSet(false, true)) return

@@ -1,5 +1,6 @@
 package com.autovoice.server.llm;
 
+import com.autovoice.server.navigation.NavigationModelPolicy;
 import com.autovoice.server.contracts.*;
 import com.autovoice.server.contracts.telemetry.*;
 import com.fasterxml.jackson.databind.ObjectMapper;
@@ -13,7 +14,7 @@ import static org.junit.jupiter.api.Assertions.*;
 class NavigationPlanningLatencyTest {
     private static final SessionContext CONTEXT = new SessionContext("public-test", "zh", Map.of());
 
-    @Test void resolverReturnsOrderedDraftInOneModelCallAndMeasuresPhasesWithoutContent() throws Exception {
+    @Test void resolverWithoutNegotiationIsReadOnlyAndMeasuresPhasesWithoutContent() throws Exception {
         var events = new CopyOnWriteArrayList<TelemetryEvent>();
         try (var server = new MockWebServer()) {
             server.enqueue(new MockResponse().setBody("""
@@ -23,14 +24,14 @@ class NavigationPlanningLatencyTest {
             ToolProvider tools = () -> List.of(
                 new FunctionTool("resolve_navigation", "resolve", "{}", ToolExecutionTraits.INDEPENDENT_QUERY),
                 new FunctionTool("navigate", "navigate", "{}"));
-            try (var provider = new DeepSeekLlmProvider(new OkHttpClient(), "test", server.url("/").toString(),
+            try (var provider = new DeepSeekLlmProvider(NavigationModelPolicy.INSTANCE, new OkHttpClient(), "test", server.url("/").toString(),
                     (id, event) -> events.add(event), tools, 3000, (name, args) -> """
                     {"destinations":[
                     {"query":"北京南站","candidates":[{"poiname":"北京南站","lat":39.865,"lon":116.379}]},
                     {"query":"北京西站","candidates":[{"poiname":"北京西站","lat":39.895,"lon":116.322}]}]}
                     """, null)) {
                 var reply = provider.chat("先去北京南站，再去北京西站", CONTEXT, "trip").get(4, TimeUnit.SECONDS);
-                assertEquals("draft_trip", reply.intent().intent());
+                assertNull(reply.intent());
                 assertEquals(1, server.getRequestCount());
                 assertTrue(events.stream().anyMatch(e -> e.stage().equals("navigation_arguments") && "model".equals(e.payload().get("phase"))));
                 var request = new ObjectMapper().readTree(server.takeRequest().getBody().readUtf8());
@@ -50,7 +51,7 @@ class NavigationPlanningLatencyTest {
     @Test void queuedRequestExpiresBeforeItCanStartHttpWork() throws Exception {
         var entered = new CountDownLatch(4);
         var release = new CountDownLatch(1);
-        try (var server = new MockWebServer(); var provider = new DeepSeekLlmProvider(new OkHttpClient(), "test",
+        try (var server = new MockWebServer(); var provider = new DeepSeekLlmProvider(NavigationModelPolicy.INSTANCE, new OkHttpClient(), "test",
                 server.url("/").toString(), NoopTelemetryRecorder.INSTANCE, List::of, 300, null, () -> {
                     entered.countDown();
                     // Deliberately uncooperative dependency: deadline must settle the caller anyway.

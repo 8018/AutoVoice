@@ -17,6 +17,11 @@ import static org.junit.jupiter.api.Assertions.*;
 class AppConfigSearchProviderTest {
     private static final OkHttpClient HTTP = new OkHttpClient();
 
+    @Test void invalidNavigationBudgetFailsBeforeStartingRegistry() {
+        assertThrows(IllegalArgumentException.class, () -> new AppConfig(new MockEnvironment()
+                .withProperty("autovoice.navigation.policy.recall-limit", "0")));
+    }
+
     @Test void unknownProviderFailsAtBeanCreation() {
         for (String mode : List.of("unknown", "", "deep-seek")) {
             var error = assertThrows(IllegalStateException.class, () -> registry(mode, null));

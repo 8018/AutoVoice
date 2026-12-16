@@ -10,7 +10,7 @@ dependencies {
     api(project(":contracts"))
     implementation(project(":speech-classic"))
     implementation(project(":agent-loop"))
-    implementation(project(":navigation-domain"))
+    testImplementation(project(":navigation-model"))
     implementation(libs.okhttp)
     implementation(libs.jackson.databind)
     implementation(libs.slf4j.api)

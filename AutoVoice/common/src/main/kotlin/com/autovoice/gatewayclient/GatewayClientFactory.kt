@@ -16,8 +16,12 @@ object GatewayClientFactory {
         url: String,
         deviceId: String?,
         authToken: String?,
+        newsEnabled: Boolean = false,
         policy: GatewayConnectionPolicy = GatewayConnectionPolicy(),
+        navigationProposals: Boolean = false,
     ): GatewayClient = GatewayClient(
+        newsEnabled = newsEnabled,
+        navigationProposals = navigationProposals,
         url = url,
         transport = OkHttpGatewaySocketTransport(
             OkHttpClient.Builder()

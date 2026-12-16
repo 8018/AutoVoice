@@ -657,6 +657,8 @@ class AudioRecorder(
 
     private suspend fun readLoop(audioRecord: AudioRecord, streamEpoch: Long) {
         val block = ByteArray(AudioFormat.BLOCK_BYTES)
+        var nextCheck = 0L
+        var muted = false
         while (currentCoroutineContext().isActive) {
             if (!readFully(audioRecord, block)) {
                 if (record === audioRecord && currentCoroutineContext().isActive) captureToken?.let {
@@ -664,6 +666,18 @@ class AudioRecorder(
                 }
                 break // 停止 / 读错误
             }
+            if (android.os.Build.VERSION.SDK_INT >= 29 && android.os.SystemClock.elapsedRealtime() >= nextCheck) {
+                nextCheck = android.os.SystemClock.elapsedRealtime() + 500L
+                val silenced = audioRecord.activeRecordingConfiguration?.isClientSilenced == true
+                if (muted != silenced && record === audioRecord) {
+                    muted = silenced
+                    captureToken?.let {
+                        captureReporter.report(it, if (muted) ComponentUpdate.health(Health.UNAVAILABLE,
+                            ComponentError(ErrorCode.CAPTURE_OPEN_FAILED, retryable = true)) else ComponentUpdate.ready())
+                    }
+                }
+            }
+            if (muted) continue
             try {
                 handleCapturedBlock(block,streamEpoch)
             } catch (t: Throwable) {

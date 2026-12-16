@@ -2,10 +2,10 @@ pluginManagement { repositories { mavenCentral(); gradlePluginPortal() } }
 dependencyResolutionManagement { repositoriesMode.set(RepositoriesMode.FAIL_ON_PROJECT_REPOS); repositories { mavenCentral() } }
 rootProject.name = "AutoVoiceServer"
 include(":contracts", ":arbitration", ":session", ":llm", ":asr-gateway", ":tts-gateway", ":nlu-gateway", ":climate-domain", ":gateway", ":app", ":tts-server", ":telemetry")
-include(":skill-mcp")
+include(":skill-mcp", ":capability-navigation")
 include(":skill-manager")
 include(":agent-loop")
-include(":navigation-domain")
+include(":navigation-domain", ":navigation-model")
 include(":business-dialogue")
 include(":speech-classic")
 include(":speech-qwen-omni")

@@ -20,6 +20,8 @@ data class CaptureState(
 interface CaptureControl {
     val captureState: StateFlow<CaptureState>
     fun startManualInput(doa: Int = MONO_INPUT_ZONE)
+    /** System invocation has no button-up event. End at the VAD boundary. */
+    fun startAssistantInput(doa: Int): Boolean = false
     fun finishManualInput()
     fun cancelManualInput()
     fun setRoute(route: MicrophoneRoute)

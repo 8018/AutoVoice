@@ -75,7 +75,7 @@ final class GatewayTextEndpoint {
             com.autovoice.server.nlu.NluService nlu, com.autovoice.server.arbitration.RaceArbiter arbiter) {
         if (stopWaiting.isDone()) return null;
         SessionContext inputContext = context.withAttr("businessContext", request.businessContext());
-        var candidate = nlu.recognize(request.text());
+        var candidate = nlu.validated(request.utteranceId(), request.text());
         CompletableFuture<OnlineSpeechResult> future = provider.processText(
                 request.text(), inputContext, request.utteranceId(), sink);
         if (arbiter != null) {
@@ -88,7 +88,7 @@ final class GatewayTextEndpoint {
         if (stopWaiting.isDone() || !(settled instanceof OnlineSpeechResult result)) return null;
         Reply reply = result.reply();
         return new SegmentPipeline.SegmentResult(reply.text(), reply.speakText(), reply.intent(), "",
-                reply.mime(), reply.data(), false, null, 0L, reply.dialogue());
+                reply.mime(), reply.data(), false, null, 0L, reply.dialogue(), reply.navigation());
     }
 
     SegmentPipeline.SegmentResult process(TextRequest request, SessionContext context,

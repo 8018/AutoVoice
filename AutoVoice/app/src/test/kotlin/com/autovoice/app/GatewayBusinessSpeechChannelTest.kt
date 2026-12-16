@@ -47,7 +47,6 @@ class GatewayBusinessSpeechChannelTest {
             },
             sessionId = { "session-1" },
             location = { locationCalls++; null },
-            navigationContext = { null },
             onTransportFailure = { _, _ -> },
             clearReplyText = {},
         )
@@ -123,7 +122,7 @@ class GatewayBusinessSpeechChannelTest {
                 client.connect()
             },
             sessionId = { "session-1" },
-            location = { reads++; position }, navigationContext = { null },
+            location = { reads++; position },
             onTransportFailure = { _, _ -> }, clearReplyText = {},
         )
         try {
@@ -203,7 +202,7 @@ class GatewayBusinessSpeechChannelTest {
         val speech = GatewayBusinessSpeechChannel(
             client, bridge, GatewayProtocolSender(client), scope,
             ensureReady = { client.connect() }, sessionId = { "session-1" },
-            location = { null }, navigationContext = { null },
+            location = { null },
             onTransportFailure = { error, _ -> failures.add(error) },
             clearReplyText = {},
         )

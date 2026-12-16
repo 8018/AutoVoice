@@ -9,7 +9,6 @@ java {
 dependencies {
     api(project(":contracts"))
     testImplementation(libs.junit)
-    testImplementation(project(":navigation-domain"))
 }
 
 tasks.test {

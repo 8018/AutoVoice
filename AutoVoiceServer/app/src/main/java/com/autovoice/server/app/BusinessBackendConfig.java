@@ -1,22 +1,19 @@
 package com.autovoice.server.app;
 
+import com.autovoice.server.navigation.NavigationModelPolicy;
 import com.autovoice.server.agentloop.AgentExecutionRuntime;
-import com.autovoice.server.navigation.NavigationCandidateReplies;
 import com.autovoice.server.asrgateway.AliyunAsrProvider;
 import com.autovoice.server.asrgateway.AliyunTokenClient;
 import com.autovoice.server.asrgateway.IflytekIatAsrProvider;
 import com.autovoice.server.contracts.AsrProvider;
-import com.autovoice.server.contracts.FunctionTool;
 import com.autovoice.server.contracts.LlmProvider;
-import com.autovoice.server.contracts.NavigationDialog;
 import com.autovoice.server.contracts.NavigationRoutePreview;
 import com.autovoice.server.contracts.ToolProvider;
 import com.autovoice.server.contracts.TravelGuideProvider;
 import com.autovoice.server.contracts.telemetry.TelemetryRecorder;
 import com.autovoice.server.llm.DeepSeekLlmProvider;
-import com.autovoice.server.navigation.NavigationDialogService;
 import com.autovoice.server.skillmcp.McpSkillRegistry;
-import com.autovoice.server.skillmcp.McpToolExecutor;
+import com.autovoice.server.navigationcap.NavigationCapability;
 import com.autovoice.server.skillmcp.SystemPromptStore;
 import okhttp3.OkHttpClient;
 import org.springframework.context.annotation.Bean;
@@ -24,23 +21,11 @@ import org.springframework.context.annotation.Configuration;
 import org.springframework.beans.factory.annotation.Value;
 
 import java.time.Clock;
-import java.util.ArrayList;
 import java.util.List;
 
 /** Shared ASR, business LLM and navigation assembly for both speech build variants. */
 @Configuration
 public class BusinessBackendConfig {
-    private final TelemetryRecorder navigationRecorder;
-
-    public BusinessBackendConfig() {
-        this(com.autovoice.server.contracts.telemetry.NoopTelemetryRecorder.INSTANCE);
-    }
-
-    @org.springframework.beans.factory.annotation.Autowired
-    public BusinessBackendConfig(TelemetryRecorder navigationRecorder) {
-        this.navigationRecorder = navigationRecorder;
-    }
-
     @Bean
     public AgentExecutionRuntime agentExecutionRuntime() {
         return new AgentExecutionRuntime();
@@ -83,27 +68,19 @@ public class BusinessBackendConfig {
             throw new IllegalArgumentException(
                     "unknown providers.llm: " + props.providers().llm() + " (deepseek)");
         }
-        ToolProvider businessTools = () -> {
-            List<FunctionTool> tools = new ArrayList<>(DeepSeekLlmProvider.defaultTools());
-            tools.addAll(registry.enabledToolSpecs());
-            return tools;
-        };
-        return new DeepSeekLlmProvider(client, props.secrets().deepseekApiKey(),
+        ToolProvider businessTools = BusinessToolAssembly.businessTools(registry);
+        return new DeepSeekLlmProvider(NavigationModelPolicy.INSTANCE, client, props.secrets().deepseekApiKey(),
                 DeepSeekLlmProvider.DEFAULT_ENDPOINT, recorder, businessTools,
                 DeepSeekLlmProvider.DEFAULT_TOOL_LOOP_BUDGET_MS,
-                McpToolExecutor.traced(registry::callToolWithTrace), promptStore::get, agentRuntime);
+                null, null, agentRuntime);
     }
 
     @Bean(destroyMethod = "close")
     public com.autovoice.server.contracts.LocationContextEnricher locationContextEnricher(
             McpSkillRegistry registry) {
-        return new LocationContextService(registry);
-    }
-
-    public com.autovoice.server.contracts.BusinessDialogue businessDialogue(
-            boolean enabled,
-            McpSkillRegistry registry, AgentExecutionRuntime runtime) {
-        return businessDialogue(enabled,registry,runtime,com.autovoice.server.navigation.NavigationAttributeSource.UNAVAILABLE);
+        return new LocationContextService((context, deadline) -> registry.currentSnapshot()
+                .capability(NavigationCapability.Bound.class)
+                .map(bound -> bound.enrichLocation(context, deadline)).orElse(context));
     }
 
     @Bean
@@ -119,41 +96,57 @@ public class BusinessBackendConfig {
     }
 
     @Bean
-    public com.autovoice.server.contracts.BusinessDialogue businessDialogue(@Value("${autovoice.business-dialogue.enabled:false}") boolean enabled,McpSkillRegistry registry,
-            AgentExecutionRuntime runtime,com.autovoice.server.navigation.NavigationAttributeSource attributes,
-            com.autovoice.server.navigation.NavigationChargingSource charging) {
-        if (!enabled) return com.autovoice.server.contracts.BusinessDialogue.NONE;
-        return new com.autovoice.server.businessdialogue.BusinessDialogueService(List.of(
-                new com.autovoice.server.navigation.NavigationBusinessPolicy((context, arguments) -> {
-                    var trace = com.autovoice.server.contracts.NavigationTrace.create(navigationRecorder,
-                            (String) context.attrs().get("requestId"), "");
-                    return runtime.submitToolRead(() -> NavigationCandidateReplies.fromResolution(
-                            registry.callToolWithTrace(NavigationCandidateReplies.RESOLVE_TOOL, arguments, trace)).orElseThrow());
-                },attributes,charging,Clock.systemUTC())));
-    }
-
     public com.autovoice.server.contracts.BusinessDialogue businessDialogue(
-            boolean enabled,McpSkillRegistry registry,
-            AgentExecutionRuntime runtime,com.autovoice.server.navigation.NavigationAttributeSource source) {
-        return businessDialogue(enabled,registry,runtime,source,com.autovoice.server.navigation.NavigationChargingSource.UNAVAILABLE);
+            @Value("${autovoice.business-dialogue.enabled:false}") boolean enabled,
+            List<com.autovoice.server.contracts.BusinessDomainPolicy> policies) {
+        return enabled && !policies.isEmpty()
+                ? new com.autovoice.server.businessdialogue.BusinessDialogueService(policies)
+                : com.autovoice.server.contracts.BusinessDialogue.NONE;
     }
 
     @Bean
-    public NavigationDialog navigationDialog(McpSkillRegistry registry, AgentExecutionRuntime agentRuntime) {
-        return new NavigationDialogService(arguments -> agentRuntime.submitToolRead(() ->
-                NavigationCandidateReplies.fromResolution(registry.callTool(
-                        NavigationCandidateReplies.RESOLVE_TOOL, arguments)).orElseThrow()));
+    @org.springframework.boot.autoconfigure.condition.ConditionalOnMissingBean(NavigationTurnService.Verifier.class)
+    public NavigationTurnService.Verifier navigationVerifier() {
+        // Static POIs have no live attributes. Their evidence is the matched, unexpired source snapshot.
+        // Live charging and opening conditions use the observation service and never enter this branch.
+        return (connection,digest,version,resolution,stops,evidence) -> {
+            for (int i = 0; i < stops.size(); i++) {
+                var id = stops.get(i);
+                var ref = evidence.get(i);
+                var stop = resolution.stops().stream().filter(s -> s.id().equals(id)).findFirst().orElseThrow();
+                var candidate = stop.result().places().stream().filter(p -> p.evidenceRef().equals(ref)).findFirst();
+                if (candidate.isEmpty()) return NavigationTurnService.Review.CHANGED;
+                if (!stop.query().filterKey().isEmpty() && candidate.get().evidence().isEmpty())
+                    return NavigationTurnService.Review.UNAVAILABLE;
+            }
+            return NavigationTurnService.Review.VALID;
+        };
+    }
+
+    @Bean
+    public NavigationTurnService navigationTurns(org.springframework.core.env.Environment environment,
+            McpSkillRegistry registry, AgentExecutionRuntime runtime, Clock clock,
+            com.autovoice.server.navigation.NavigationAttributeSource attributes,
+            com.autovoice.server.navigation.NavigationChargingSource charging, NavigationTurnService.Verifier verifier) {
+        return new NavigationTurnService(
+                () -> environment.getProperty("autovoice.navigation.proposal-enabled",Boolean.class,false),
+                registry,runtime,clock,
+                text -> attributes.supports(text) || charging.supports(text),verifier,
+                new NavigationEvidenceService(attributes, charging, clock));
     }
 
     @Bean
     public NavigationRoutePreview navigationRoutePreview(McpSkillRegistry registry, AgentExecutionRuntime runtime) {
         return new NavigationRoutePreview() {
             @Override public boolean available() {
-                return registry.routePreviewAvailable();
+                return registry.currentSnapshot().capability(NavigationCapability.Bound.class)
+                        .map(NavigationCapability.Bound::available).orElse(false);
             }
 
             @Override public java.util.concurrent.CompletableFuture<Result> plan(Request request) {
-                return runtime.submitToolRead(() -> registry.previewRoutes(request));
+                return runtime.submitToolRead(() -> registry.currentSnapshot().capability(NavigationCapability.Bound.class)
+                        .map(bound -> bound.preview(request))
+                        .orElseGet(() -> Result.failure(request.operationId(), Status.UNAVAILABLE)));
             }
         };
     }

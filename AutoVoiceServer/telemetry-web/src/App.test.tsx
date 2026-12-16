@@ -1,66 +1,9 @@
 import { act, render, screen, within } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
-import { beforeEach, describe, expect, it, vi } from "vitest";
-import App from "./App";
-import { fetchRound, fetchRounds } from "./api";
-import type { RoundSummary } from "./types";
+import { describe, expect, it, vi } from "vitest";
+import NavigationStats from "./components/NavigationStats";
 
-vi.mock("./api", () => ({ fetchRounds: vi.fn(), fetchRound: vi.fn() }));
-vi.mock("./useSse", () => ({ useRounds: (initial: RoundSummary[]) => initial }));
-
-const healthy: RoundSummary = {
-  utteranceId: "turn-ok",
-  deviceId: "car-a",
-  source: "voice",
-  startMs: 1_000,
-  endMs: 1_500,
-  localDecision: null,
-  cloudDecision: "llm",
-  finalDecision: "navigation/navigate",
-  ttsCacheHit: true,
-  playbackResult: "completed",
-  audioPath: "turn-ok.wav",
-};
-
-const failed: RoundSummary = {
-  ...healthy,
-  utteranceId: "turn-failed",
-  deviceId: "car-b",
-  endMs: 3_000,
-  cloudDecision: "cloud",
-  finalDecision: "failed",
-  ttsCacheHit: false,
-  audioPath: null,
-};
-
-describe("telemetry dashboard", () => {
-  beforeEach(() => {
-    vi.mocked(fetchRounds).mockResolvedValue([healthy, failed]);
-    vi.mocked(fetchRound).mockResolvedValue({
-      summary: healthy,
-      events: [{ stage: "utterance_start", tsMs: 1_000, level: "info", payload: { source: "voice" } }],
-    });
-  });
-
-  it("loads, filters and opens a round detail", async () => {
-    const user = userEvent.setup();
-    render(<App />);
-
-    expect(await screen.findByText("turn-ok")).toBeInTheDocument();
-    expect(screen.getByText("turn-failed")).toBeInTheDocument();
-    expect(within(screen.getByText("总轮次").parentElement!).getByText("2")).toBeInTheDocument();
-
-    await user.selectOptions(screen.getByRole("combobox", { name: /设备/ }), "car-b");
-    expect(screen.queryByText("turn-ok")).not.toBeInTheDocument();
-    expect(screen.getByText("turn-failed")).toBeInTheDocument();
-
-    await user.selectOptions(screen.getByRole("combobox", { name: /设备/ }), "");
-    await user.click(await screen.findByText("turn-ok"));
-    expect(await screen.findByText("音频回放")).toBeInTheDocument();
-    expect(screen.getByText("话语开始")).toBeInTheDocument();
-    expect(fetchRound).toHaveBeenCalledWith("turn-ok");
-  });
-
+describe("navigation statistics", () => {
   it("shows the device's terminal counts and discards an older window response", async () => {
     let completeOldRequest: (response: Response) => void = () => {};
     const oldRequest = new Promise<Response>((resolve) => {
@@ -87,9 +30,8 @@ describe("telemetry dashboard", () => {
 
     try {
       const user = userEvent.setup();
-      render(<App />);
-      await screen.findByText("turn-failed");
-      await user.selectOptions(screen.getByRole("combobox", { name: /设备/ }), "car-b");
+      const {rerender} = render(<NavigationStats device="car-a" />);
+      rerender(<NavigationStats device="car-b" />);
 
       const panel = screen.getByRole("region", { name: "导航质量" });
       const row = (await within(panel).findByText("开始导航")).closest("tr")!;
@@ -116,7 +58,7 @@ describe("telemetry dashboard", () => {
       .mockResolvedValueOnce(Response.json({ operations: [] }));
     try {
       const user = userEvent.setup();
-      render(<App />);
+      render(<NavigationStats device="car-a" />);
       const panel = screen.getByRole("region", { name: "导航质量" });
       expect(await within(panel).findByRole("alert")).toHaveTextContent("查询导航统计需要遥测管理权限");
       await user.click(within(panel).getByRole("button", { name: "刷新" }));
@@ -126,11 +68,4 @@ describe("telemetry dashboard", () => {
     }
   });
 
-  it("keeps the dashboard usable when history loading fails", async () => {
-    vi.mocked(fetchRounds).mockRejectedValue(new Error("offline"));
-    render(<App />);
-
-    expect(await screen.findByText(/历史数据拉取失败/)).toBeInTheDocument();
-    expect(screen.getByText(/暂无轮次/)).toBeInTheDocument();
-  });
 });

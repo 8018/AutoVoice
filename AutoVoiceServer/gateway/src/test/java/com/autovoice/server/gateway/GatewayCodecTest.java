@@ -54,6 +54,28 @@ class GatewayCodecTest {
     }
 
     @Test
+    void proposalWireRoundTripsWithoutDroppingTaskIdentity() throws Exception {
+        var json = new ObjectMapper();
+        var rows = TestFixtures.gatewayFixtureNames().stream()
+                .filter(name -> name.startsWith("gateway-navigation-proposal-")).toList();
+        assertTrue(rows.size() >= 9);
+        for (var row : rows) {
+            var input = TestFixtures.read(row);
+            var envelope = GatewayCodec.decode(input);
+            var encoded = GatewayCodec.encode((String) envelope.get("type"), envelope.get("payload"));
+            assertEquals(json.readTree(input), json.readTree(encoded), row);
+        }
+    }
+
+    @Test
+    void rejectsInvalidProposalFrames() {
+        for (String suffix : java.util.List.of("no-base", "mixed", "with-action", "duplicate", "empty", "coordinate", "overflow", "executable", "identity", "incomplete")) {
+            String bad = TestFixtures.read("invalid/gateway-navigation-proposal-" + suffix + ".json");
+            assertThrows(IllegalArgumentException.class, () -> GatewayCodec.decode(bad), suffix);
+        }
+    }
+
+    @Test
     void decodesEverySharedGatewayFixture() {
         for (String name : TestFixtures.gatewayFixtureNames()) {
             GatewayCodec.decode(TestFixtures.read(name));
@@ -141,6 +163,13 @@ class GatewayCodecTest {
         GatewayCodec.decode("{\"type\":\"reply\",\"payload\":{\"kind\":\"text\",\"text\":\"hi\",\"speakText\":\"hi\"}}");
         GatewayCodec.decode("{\"type\":\"reply\",\"payload\":{\"kind\":\"audio\",\"mime\":\"audio/wav\",\"dataBase64\":\"AAAA\",\"speakText\":\"hi\"}}");
         GatewayCodec.decode("{\"type\":\"reply\",\"payload\":{\"kind\":\"action\",\"intent\":{\"schemaVersion\":\"1.0\",\"domain\":\"climate\",\"intent\":\"set_temperature\",\"slots\":{},\"confidence\":0.9},\"speakText\":\"hi\"}}");
+    }
+
+    @Test
+    void neitherReplyChannelCanSendALegacyNavigationAction() {
+        var command = Map.of("intent",Map.of("domain","navigation","intent","navigate"));
+        for (String type : java.util.List.of("reply", "audio_reply_end"))
+            assertThrows(IllegalArgumentException.class, () -> GatewayCodec.encode(type, command));
     }
 
     @Test
@@ -406,18 +435,10 @@ class GatewayCodecTest {
         audio.put("utteranceId", "utt-1");
         audio.put("latitude", 30.2741);
         audio.put("longitude", 120.1551);
-        audio.put("taskDialogVersion", 1);
-        audio.put("navigationTaskId", "task-1");
-        audio.put("navigationTaskRevision", 2L);
-        audio.put("navigationInteractionId", "interaction-1");
         JsonNode ap = read(GatewayCodec.encode("audio_start", audio)).get("payload");
         assertEquals("utt-1", ap.get("utteranceId").asText());
         assertEquals(30.2741, ap.get("latitude").asDouble(), 0.000001);
         assertEquals(120.1551, ap.get("longitude").asDouble(), 0.000001);
-        assertEquals(1, ap.get("taskDialogVersion").asInt());
-        assertEquals("task-1", ap.get("navigationTaskId").asText());
-        assertEquals(2L, ap.get("navigationTaskRevision").asLong());
-        assertEquals("interaction-1", ap.get("navigationInteractionId").asText());
 
         Map<String, Object> tts = new LinkedHashMap<>();
         tts.put("text", "打开空调");

@@ -9,7 +9,17 @@ package com.autovoice.server.skillmanager;
  */
 public record SkillRecord(String id, String name, String description, String scope, String mcpUrl,
                           String authHeader, String authValue, String toolsJson,
+                          boolean enabled, long updatedAt, java.util.List<String> capabilities) {
+
+    public SkillRecord(String id, String name, String description, String scope, String mcpUrl,
+                          String authHeader, String authValue, String toolsJson,
                           boolean enabled, long updatedAt) {
+        this(id, name, description, scope, mcpUrl, authHeader, authValue, toolsJson, enabled, updatedAt, null);
+    }
+
+    public SkillRecord {
+        if (capabilities != null) capabilities = java.util.List.copyOf(capabilities);
+    }
 
     public SkillRecord(String id, String name, String description, String mcpUrl,
                        String authHeader, String authValue, String toolsJson,

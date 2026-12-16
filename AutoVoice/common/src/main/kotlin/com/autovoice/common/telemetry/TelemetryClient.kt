@@ -31,6 +31,8 @@ class TelemetryClient(
      * 把事件时间戳统一换算为服务器时钟（ready.serverTime 协议）。
      */
     private val clock: () -> Long = System::currentTimeMillis,
+    private val elapsedMs: (() -> Long)? = null,
+    private val deviceModel: String? = null,
 ) {
     private val uploader = if (enabled) {
         TelemetryUploadDispatcher(scope, TelemetryTransport.create(okHttp, baseUrl), warn = warn)
@@ -88,6 +90,28 @@ class TelemetryClient(
         uploader?.postEvents(TelemetryEventBatch(utteranceId, listOf(event(stage, level, payload))))
     }
 
+    /** Capture the original session even if the socket reconnects before the map callback. */
+    @Synchronized
+    fun navigationOperationRecorder(): ((String, String, String, Long) -> Unit)? {
+        if (!enabled || closed) return null
+        val session = sessionId
+        val start = clock()
+        return { id, operation, outcome, elapsed ->
+            synchronized(this) {
+                if (!closed) {
+                    val level = if (outcome == "succeeded" || outcome == "accepted") "info" else "warn"
+                    val terminal = event("navigation_operation", level, mapOf(
+                        "operation" to operation, "result" to outcome, "durationMs" to elapsed,
+                    ))
+                    uploader?.postRound(TelemetryRoundPayload(
+                        utteranceId = id, sessionId = session, deviceId = deviceId.orEmpty(),
+                        source = "navigation", startMs = start, endMs = terminal.tsMs, events = listOf(terminal),
+                    ))
+                }
+            }
+        }
+    }
+
     /** 收包并 POST /api/telemetry/round（异步；utteranceId 与 begin 不一致时不收）。 */
     @Synchronized
     fun end(utteranceId: String, reason: String? = null) {
@@ -134,7 +158,10 @@ class TelemetryClient(
 
     /** Capture immutable values before the upload leaves the caller's thread. */
     private fun event(stage: String, level: String, payload: Map<String, Any?>): TelemetryEventPayload =
-        TelemetryEventPayload(stage, clock(), level, payload.toMap())
+        TelemetryEventPayload(stage, clock(), level, payload.toMutableMap().apply {
+            elapsedMs?.let { put("deviceElapsedMs", it()) }
+            if (stage == "utterance_start") deviceModel?.let { put("deviceModel", it) }
+        })
 
     private class CurrentRound(
         val utteranceId: String,

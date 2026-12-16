@@ -2,8 +2,8 @@ package com.autovoice.server.gateway;
 
 import com.autovoice.server.contracts.BusinessDialogue;
 import com.autovoice.server.contracts.ConnectionQuota;
-import com.autovoice.server.contracts.NavigationDialog;
 import com.autovoice.server.contracts.NavigationRoutePreview;
+import com.autovoice.server.contracts.NavigationTurns;
 import com.autovoice.server.contracts.telemetry.NoopTelemetryRecorder;
 import com.autovoice.server.contracts.telemetry.TelemetryRecorder;
 
@@ -21,13 +21,14 @@ public record GatewayOptions(
         int maxConnections,
         int maxAudioBytes,
         TelemetryRecorder recorder,
-        NavigationDialog navigationDialog,
         ConnectionQuota connectionQuota,
         long helloDeadlineMs,
         long drainTimeoutMs,
         long downlinkBudgetBytes,
         NavigationRoutePreview routePreview,
-        BusinessDialogue businessDialogue
+        BusinessDialogue businessDialogue,
+        boolean newsEnabled,
+        NavigationTurns navigationTurns
 ) {
     public static Builder builder() {
         return new Builder();
@@ -42,12 +43,14 @@ public record GatewayOptions(
         private int maxConnections = VoiceGatewayHandler.DEFAULT_MAX_CONNECTIONS;
         private int maxAudioBytes = VoiceGatewayHandler.DEFAULT_MAX_AUDIO_BYTES;
         private TelemetryRecorder recorder = NoopTelemetryRecorder.INSTANCE;
-        private NavigationDialog navigationDialog = NavigationDialog.NONE;
+        private NavigationTurns navigationTurns;
         private ConnectionQuota connectionQuota = new ConnectionQuota(VoiceGatewayHandler.DEFAULT_PER_DEVICE_CONNECTIONS);
         private long helloDeadlineMs = VoiceGatewayHandler.DEFAULT_HELLO_DEADLINE_MS;
         private long drainTimeoutMs = VoiceGatewayHandler.DEFAULT_DRAIN_TIMEOUT_MS;
         private long downlinkBudgetBytes = VoiceGatewayHandler.DEFAULT_DOWNLINK_BUDGET_BYTES;
         private NavigationRoutePreview routePreview = null;
+        private boolean newsEnabled = Boolean.parseBoolean(System.getenv("NEWS_STREAM_ENABLED"));
+        public Builder newsEnabled(boolean value) { newsEnabled = value; return this; }
         private BusinessDialogue businessDialogue = BusinessDialogue.NONE;
 
         public Builder safetyTimeoutMs(long v) { this.safetyTimeoutMs = v; return this; }
@@ -58,21 +61,21 @@ public record GatewayOptions(
         public Builder maxConnections(int v) { this.maxConnections = v; return this; }
         public Builder maxAudioBytes(int v) { this.maxAudioBytes = v; return this; }
         public Builder recorder(TelemetryRecorder v) { this.recorder = v == null ? NoopTelemetryRecorder.INSTANCE : v; return this; }
-        public Builder navigationDialog(NavigationDialog v) { this.navigationDialog = v == null ? NavigationDialog.NONE : v; return this; }
         public Builder connectionQuota(ConnectionQuota v) { this.connectionQuota = v; return this; }
         public Builder helloDeadlineMs(long v) { this.helloDeadlineMs = v; return this; }
         public Builder drainTimeoutMs(long v) { this.drainTimeoutMs = v; return this; }
         public Builder downlinkBudgetBytes(long v) { this.downlinkBudgetBytes = v; return this; }
         public Builder routePreview(NavigationRoutePreview v) { this.routePreview = v; return this; }
+        public Builder navigationTurns(NavigationTurns v) { this.navigationTurns = v; return this; }
         public Builder businessDialogue(BusinessDialogue v) { this.businessDialogue = v == null ? BusinessDialogue.NONE : v; return this; }
 
         public GatewayOptions build() {
             return new GatewayOptions(
                     safetyTimeoutMs, asrFailWaitMs, nluGraceMs,
                     authEnabled, authDevices, maxConnections, maxAudioBytes,
-                    recorder, navigationDialog, connectionQuota,
+                    recorder, connectionQuota,
                     helloDeadlineMs, drainTimeoutMs, downlinkBudgetBytes,
-                    routePreview, businessDialogue);
+                    routePreview, businessDialogue, newsEnabled, navigationTurns);
         }
     }
 }

@@ -1,0 +1,44 @@
+{
+  "type": "reply",
+  "payload": {
+    "kind": "navigation",
+    "segmentId": "seg-1",
+    "navigationProposal": {
+      "turnId": "t1",
+      "base": null,
+      "kind": "RESOLVED",
+      "purpose": "NAVIGATE",
+      "preferences": [],
+      "requirements": [
+        "AVOID_HIGHWAYS"
+      ],
+      "queryRef": "q1",
+      "stops": [
+        {
+          "stopId": "s0",
+          "missing": "x"
+        },
+        {
+          "stopId": "s1",
+          "missing": "x"
+        },
+        {
+          "stopId": "s2",
+          "missing": "x"
+        },
+        {
+          "stopId": "s3",
+          "missing": "x"
+        },
+        {
+          "stopId": "s4",
+          "missing": "x"
+        },
+        {
+          "stopId": "s5",
+          "missing": "x"
+        }
+      ]
+    }
+  }
+}

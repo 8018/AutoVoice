@@ -82,6 +82,32 @@ class AliyunTtsProviderTest {
     }
 
     @Test
+    void sendsPcmBeforeUpstreamFinishes() throws Exception {
+        var received = new CountDownLatch(1);
+        var early = new java.util.concurrent.atomic.AtomicBoolean();
+        var request = new java.util.concurrent.atomic.AtomicReference<String>();
+        server.enqueue(new MockResponse().withWebSocketUpgrade(new ServerListener() {
+            @Override public void onMessage(@NotNull WebSocket ws, @NotNull String message) {
+                request.set(message);
+                ws.send(ByteString.of(new byte[]{1,2}));
+                try {
+                    early.set(received.await(3, TimeUnit.SECONDS));
+                } catch (InterruptedException e) { Thread.currentThread().interrupt(); }
+                ws.send(ByteString.of(new byte[]{3,4}));
+                ws.send(finishedFrame("SUCCEEDED"));
+            }
+        }));
+        var data = new java.io.ByteArrayOutputStream();
+        provider.streamPcm(TEXT, ctx("s1"), "u1", frame -> {
+            data.writeBytes(frame);
+            received.countDown();
+        });
+        assertTrue(early.get());
+        assertEquals("pcm", mapper.readTree(request.get()).at("/payload/parameters/format").asText());
+        assertArrayEquals(new byte[]{1,2,3,4}, data.toByteArray());
+    }
+
+    @Test
     void synthesizesWavOverWebSocket() throws Exception {
         // run-task 是 WS 文本帧（握手后发送），在 server 端 listener 中捕获校验
         List<String> receivedFrames = new CopyOnWriteArrayList<>();

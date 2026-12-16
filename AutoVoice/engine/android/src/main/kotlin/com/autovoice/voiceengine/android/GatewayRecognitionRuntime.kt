@@ -76,7 +76,7 @@ internal class GatewayRecognitionRuntime(
     }
     private val businessSpeech = GatewayBusinessSpeechChannel(
         lease.client, lease.bridge, lease.protocol, scope, ::ensureReady, { lease.sessionId },
-        owner.locationProvider, owner.navigationContextProvider, ::onSpeechTransportFailure,
+        owner.locationProvider, ::onSpeechTransportFailure,
         { turnId -> onCaptionReset(turnId) },
     )
     private val textChannel = GatewayBusinessTextChannel(

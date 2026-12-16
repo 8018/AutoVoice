@@ -2,7 +2,21 @@ package com.autovoice.localcommandrules
 import org.junit.jupiter.api.Assertions.*
 import org.junit.jupiter.api.Test
 class LocalCommandRulesTest {
-    @Test fun `strict grammar supports only existing whole window and exit commands`() {
+    @Test fun navigationStopIsDistinctFromExitAndRequiresTheWholePhrase() {
+        for (rule in listOf(LocalCommandRules::strict, LocalCommandRules::legacy)) {
+            for (text in listOf("退出导航", "停止导航", "关闭导航", "结束导航", "停止 导航。")) {
+                val intent = rule(text)
+                assertTrue(intent.isNavigationStop() && intent.isImmediateLocalCommand(), text)
+                assertFalse(intent.isDialogueExit())
+            }
+            assertTrue(rule("退出").isDialogueExit())
+            for (text in listOf("停止", "不要退出导航", "关闭导航播报", "停止导航吗", "退出导航后回家")) {
+                assertTrue(rule(text).isUnknown(), text)
+            }
+        }
+    }
+
+    @Test fun `strict grammar supports whole window and exit commands`() {
         for ((text,domain,intent) in listOf(Triple("打开车窗","window","power_on"),Triple("关闭车窗。","window","power_off"),
             Triple(" 打 开 车 窗！ ","window","power_on"),Triple("退出当前对话","conversation","exit_dialogue"))) {
             val result = LocalCommandRules.strict(text)
@@ -11,6 +25,16 @@ class LocalCommandRulesTest {
         }
         for (exit in LocalCommandRules.EXIT_COMMANDS) assertEquals("exit_dialogue",LocalCommandRules.strict(exit).intent)
     }
+    @Test fun `only a standalone dismissal ends the dialogue`() {
+        for (rule in listOf(LocalCommandRules::strict, LocalCommandRules::legacy)) {
+            assertTrue(rule("退下").isDialogueExit())
+            assertTrue(rule("退下。").isDialogueExit())
+            for (text in listOf("不要退下", "退下后的生活", "他说退下", "退下吗")) {
+                assertTrue(!rule(text).isDialogueExit(), text)
+            }
+        }
+    }
+
     @Test fun `free transcripts never substring trigger negated multiple incidental or ambiguous control`() {
         for (text in listOf("不要打开车窗","别关闭车窗","不退出对话","打开车窗然后关闭车窗","打开车窗和退出对话", "关闭车窗打开车窗",
             "他说打开车窗","说明书里有打开车窗这句话","“打开车窗”","\"退出对话\"","打开车窗吗","打开车窗？","打开车窗;", "打开，车窗",

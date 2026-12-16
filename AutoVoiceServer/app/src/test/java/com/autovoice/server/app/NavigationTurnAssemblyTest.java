@@ -1,0 +1,138 @@
+package com.autovoice.server.app;
+
+import com.autovoice.server.contracts.*;
+import com.autovoice.server.contracts.telemetry.NoopTelemetryRecorder;
+import com.autovoice.server.contracts.telemetry.TelemetryRecorder;
+import com.autovoice.server.gateway.GatewayCodec;
+import com.autovoice.server.navigationcap.NavigationSearchPolicy;
+import com.autovoice.server.nlu.NluService;
+import com.autovoice.server.session.SessionRegistry;
+import com.autovoice.server.skillmcp.*;
+import com.fasterxml.jackson.databind.JsonNode;
+import com.fasterxml.jackson.databind.ObjectMapper;
+import okhttp3.*;
+import org.junit.jupiter.params.ParameterizedTest;
+import org.junit.jupiter.params.provider.CsvSource;
+import org.springframework.boot.test.context.runner.ApplicationContextRunner;
+import org.springframework.web.socket.TextMessage;
+import org.springframework.web.socket.WebSocketSession;
+
+import java.util.List;
+import java.util.Map;
+import java.util.concurrent.*;
+import java.util.concurrent.atomic.AtomicInteger;
+
+import static org.junit.jupiter.api.Assertions.*;
+import static org.mockito.Mockito.*;
+
+class NavigationTurnAssemblyTest {
+    private static final ObjectMapper JSON = new ObjectMapper();
+    private static final String CAPABILITY = "navigation_proposal_v1";
+
+    @org.junit.jupiter.api.Test
+    void missingStopAnswerWaitsForTargetedRefineWithoutCallingTheModel() {
+        var service = new NavigationTurnService(true,null,null,java.time.Clock.systemUTC());
+        var context = new SessionContext("session","zh-CN",Map.of(
+                NavigationTurns.CONNECTION, new NavigationTurns.Connection("session","epoch",service),
+                NavigationTurns.INPUT, new NavigationTurns.Input("fill",
+                        new NavigationTurns.Base("trip",1,"selection"),"refine-1")));
+        var result = service.complete(context,"静安寺","fill",(text,ctx) -> {
+            throw new AssertionError("unexpected second search");
+        }).join();
+        assertNull(result.navigation());
+        assertEquals("text",result.kind());
+    }
+
+    @ParameterizedTest
+    @CsvSource({"classic,true,true,true","classic,true,false,false","classic,default,true,false","omni,true,true,false"})
+    void handshakeAndReadOnlyFallbackUseTheInstalledSource(String backend,String flag,boolean offered,boolean active) {
+        var reads = new AtomicInteger();
+        var props = new AppConfig.AutovoiceProperties(new AppConfig.AutovoiceProperties.Arbitration(5000,10),
+                new AppConfig.AutovoiceProperties.Providers("deepseek","aliyun","aliyun"),
+                new AppConfig.AutovoiceProperties.Secrets("","","","offline","","","","offline","test"),
+                new AppConfig.AutovoiceProperties.Nlu("",100),null,null,null);
+        var runner = new ApplicationContextRunner()
+                .withUserConfiguration(BusinessBackendConfig.class,ClassicBackendConfig.class,OmniBackendConfig.class)
+                .withPropertyValues("autovoice.speech.backend="+backend)
+                .withBean(AppConfig.AutovoiceProperties.class,() -> props)
+                .withBean(TelemetryRecorder.class,() -> NoopTelemetryRecorder.INSTANCE)
+                .withBean(SystemPromptStore.class,SystemPromptStore::new)
+                .withBean(ChatSystemPromptStore.class,ChatSystemPromptStore::new)
+                .withBean(McpSkillRegistry.class,() -> source(reads))
+                .withBean(OkHttpClient.class,() -> new OkHttpClient.Builder().addInterceptor(chain -> {
+                    var args = JSON.writeValueAsString(Map.of("city","上海","destinations",List.of("上海天气博物馆")));
+                    var tool = Map.of("id","t","type","function","function",Map.of("name","resolve_navigation","arguments",args));
+                    var message = Map.of("role","assistant","content","已启动导航","tool_calls",List.of(tool));
+                    var body = JSON.writeValueAsString(Map.of("choices",List.of(Map.of("message",message))));
+                    return new Response.Builder().request(chain.request()).protocol(Protocol.HTTP_1_1).code(200).message("ok")
+                            .body(ResponseBody.create(body,MediaType.get("application/json"))).build();
+                }).build());
+        if (!"default".equals(flag)) runner = runner.withPropertyValues("autovoice.navigation.proposal-enabled="+flag);
+        runner.run(app -> {
+            var sessions = new SessionRegistry();
+            var frames = new LinkedBlockingQueue<JsonNode>();
+            var socket = mock(WebSocketSession.class);
+            when(socket.isOpen()).thenReturn(true);
+            when(socket.getId()).thenReturn("test");
+            when(socket.getAttributes()).thenReturn(new ConcurrentHashMap<>());
+            doAnswer(call -> {
+                if (call.getArgument(0) instanceof TextMessage text) {
+                    var frame = JSON.readTree(text.getPayload());
+                    if (List.of("ready","reply","error").contains(frame.path("type").asText())) frames.add(frame);
+                }
+                return null;
+            }).when(socket).sendMessage(any());
+            try (var handler = new AppConfig().voiceGatewayHandler(app.getBean(OnlineSpeechProvider.class),
+                    mock(TtsProvider.class),NluService.NONE,sessions,props,NoopTelemetryRecorder.INSTANCE,
+                    app.getBean(NavigationRoutePreview.class),app.getBean(BusinessDialogue.class),
+                    app.getBean(NavigationTurnService.class))) {
+                handler.afterConnectionEstablished(socket);
+                var caps = offered ? List.of(CAPABILITY,"text_recognition_v1") : List.of("text_recognition_v1");
+                handler.handleMessage(socket,new TextMessage(GatewayCodec.encode("hello",
+                        Map.of("client","test","protocolVersion","1.2","capabilities",caps))));
+                var ready = frames.remove().path("payload");
+                assertEquals(active,ready.path("capabilities").toString().contains(CAPABILITY));
+                String session = ready.path("sessionId").asText();
+                var input = JSON.createObjectNode().put("sessionId",session).put("text","导航到上海天气博物馆")
+                        .put("requestId","request").put("utteranceId","utterance").put("segmentId","segment")
+                        .put("language","zh-CN").put("inputSource","text").put("contextVersion",1);
+                input.putObject("context");
+                if (active) input.putObject("navigationContext").put("turnId","t1").putNull("base");
+                handler.handleMessage(socket,new TextMessage(JSON.writeValueAsString(Map.of("type","text_request","payload",input))));
+                var frame = frames.poll(7,TimeUnit.SECONDS);
+                assertNotNull(frame);
+                var payload = frame.path("payload");
+                assertEquals("reply",frame.path("type").asText(),frame.toString());
+                assertEquals(1,reads.get());
+                assertFalse(payload.has("intent") || payload.has("actionId") || payload.toString().contains("已启动"));
+                if (active) {
+                    assertEquals("navigation",payload.path("kind").asText());
+                    assertEquals("上海天气博物馆",payload.at("/navigationProposal/stops/0/candidates/0/name").asText());
+                } else {
+                    assertEquals("text",payload.path("kind").asText());
+                    assertTrue(payload.path("text").asText().contains("上海天气博物馆"));
+                    assertFalse(payload.has("navigationProposal"));
+                }
+            }
+        });
+    }
+
+    static McpSkillRegistry source(AtomicInteger reads) {
+        var config = new SkillConfig("test","test","","llm","","","","",true,1,List.of("navigation"));
+        var platform = new SkillPlatformClient(new OkHttpClient(),"","") {
+            public List<SkillConfig> fetchEnabled() { return List.of(config); }
+            public String fetchSystemPrompt() { return "offline"; }
+            public String fetchChatSystemPrompt() { return ""; }
+        };
+        var tools = Map.of("maps_text_search",new FunctionTool("maps_text_search","","{}"),
+                "maps_geo",new FunctionTool("maps_geo","","{}"));
+        var registry = new McpSkillRegistry(platform,BusinessToolAssembly.dynamicInjector(),new SystemPromptStore(),
+                new ChatSystemPromptStore(),60000,5000,(cfg,timeout)->McpToolSession.replay(cfg,tools,(name,args) -> {
+                    assertEquals("maps_text_search",name);
+                    reads.incrementAndGet();
+                    return "{\"pois\":[{\"name\":\"上海天气博物馆\",\"city\":\"上海市\",\"location\":\"121.43,31.19\"}]}";
+                }), BusinessToolAssembly.capabilities(null,NavigationSearchPolicy.DEFAULT));
+        registry.refresh();
+        return registry;
+    }
+}

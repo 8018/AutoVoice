@@ -1,4 +1,7 @@
 import org.gradle.api.artifacts.component.ProjectComponentIdentifier
+import org.gradle.api.artifacts.component.ModuleComponentIdentifier
+import org.gradle.api.artifacts.result.UnresolvedDependencyResult
+import org.gradle.api.artifacts.FileCollectionDependency
 import org.gradle.api.Project
 import org.gradle.api.tasks.testing.Test
 import org.gradle.testing.jacoco.plugins.JacocoPluginExtension
@@ -120,6 +123,7 @@ subprojects {
 }
 
 tasks.register("androidUnitTestCoverage") {
+    dependsOn(":navigation-domain:jacocoTestReport")
     group = "verification"
     description = "Runs Android JVM unit tests and generates coverage reports for every Android module."
     dependsOn(subprojects.mapNotNull { it.tasks.findByName("jacocoDebugUnitTestReport") })
@@ -149,14 +153,50 @@ tasks.register("verifyEngineBoundary") {
     }
 }
 
+val verifyNavigationLaunchBoundary by tasks.registering(Test::class) {
+    group = "verification"
+    description = "Check navigation map launch sites in every production source set."
+    val business = project(":business")
+    val tests = business.tasks.named<Test>("test").get()
+    testClassesDirs = tests.testClassesDirs
+    classpath = tests.classpath
+    workingDir(business.projectDir)
+    binaryResultsDirectory.set(layout.buildDirectory.dir("test-results/$name/binary"))
+    reports.junitXml.outputLocation.set(layout.buildDirectory.dir("test-results/$name"))
+    reports.html.outputLocation.set(layout.buildDirectory.dir("reports/tests/$name"))
+    useJUnitPlatform()
+    filter { includeTestsMatching("com.autovoice.voicebusiness.navigation.NavigationLaunchBoundaryTest") }
+    for (module in listOf("app", "business", "dm")) {
+        inputs.files(fileTree("$module/src") { include("**/*.kt", "**/*.java") })
+            .withPathSensitivity(PathSensitivity.RELATIVE)
+    }
+}
+
 tasks.register("verifyBusinessBoundary") {
     group = "verification"
+    dependsOn(verifyNavigationLaunchBoundary)
     doLast {
         fun dependenciesOf(module: String) = project(module).configurations.getByName("compileClasspath")
             .incoming.resolutionResult.allComponents.mapNotNull { (it.id as? ProjectComponentIdentifier)?.projectPath }
         val dmBusiness = dependenciesOf(":dm").filter { it == ":business" || it.startsWith(":business:") }
         check(dmBusiness.toSet() == setOf(":business:api")) { "DM business dependencies: $dmBusiness" }
         check(":dm" !in dependenciesOf(":business")) { "Business cannot depend on DM implementation" }
+        val domain = ":navigation-domain"
+        val allowed = setOf("org.jetbrains.kotlin:kotlin-stdlib", "org.jetbrains:annotations")
+        for (name in listOf("compileClasspath", "runtimeClasspath")) {
+            val config = project(domain).configurations.getByName(name)
+            val graph = config.incoming.resolutionResult
+            check(graph.allDependencies.none { it is UnresolvedDependencyResult }) { "Unresolved $domain $name" }
+            check(config.allDependencies.none { it is FileCollectionDependency }) { "Local library in $domain $name" }
+            val forbidden = graph.allComponents.map { it.id }.filterNot { id ->
+                when (id) {
+                    is ProjectComponentIdentifier -> id.projectPath == domain
+                    is ModuleComponentIdentifier -> "${id.group}:${id.module}" in allowed
+                    else -> false
+                }
+            }
+            check(forbidden.isEmpty()) { "Unexpected dependencies in $domain $name: $forbidden" }
+        }
     }
 }
 

@@ -83,9 +83,13 @@ data class Intent(
     fun isDialogueExit(): Boolean = domain == "conversation" && intent == "exit_dialogue"
 
     /** Local hard-rule candidates enter the arbiter FIFO immediately. */
-    fun isImmediateLocalCommand(): Boolean = isWindowPower() || isDialogueExit()
+    fun isImmediateLocalCommand(): Boolean = isWindowPower() || isDialogueExit() || isNavigationStop()
+
+    fun isNavigationStop(): Boolean = domain == "navigation" && intent == "stop_navigation"
 
     companion object {
+        /** Exact utterances shared by offline recognition and adopted navigation input. */
+        val STOP_NAVIGATION_COMMANDS = setOf("退出导航", "停止导航", "关闭导航", "结束导航")
         const val INTENT_UNKNOWN = "unknown"
         /** 旧协议未携带 source 时的诊断值；不参与路由、仲裁或轮次判断。 */
         const val SOURCE_UNSPECIFIED = "protocol.unspecified"
@@ -119,10 +123,16 @@ sealed class Reply {
     abstract val asrText: String
 }
 
+/** Opaque, final wire response. Interpretation waits for arbitration. */
+class ProposalReply(val frame: GatewayMessage, override val asrText: String = "") : Reply() {
+    override val kind: String = "navigation"
+}
+
 /** 纯文本回复。 */
 data class TextReply(
     val text: String,
     override val asrText: String = "",
+    val speakText: String = text,
 ) : Reply() {
     override val kind: String = "text"
 }

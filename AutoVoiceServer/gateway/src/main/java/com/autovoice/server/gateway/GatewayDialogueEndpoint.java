@@ -41,6 +41,7 @@ final class GatewayDialogueEndpoint implements AutoCloseable {
             synchronized(outputLock) {
                 if(!current.getAsBoolean())return;
                 if(error!=null || value==null || value.receipt()==null
+                        || GatewayNavigationGuards.retired(value.proposal())
                         || !event.eventId().equals(value.receipt().inReplyToEventId())
                         || !event.businessTaskId().equals(value.receipt().businessTaskId())) {
                     sendReceipt(socket,context,failure(event,DialogueEventResult.Status.INVALID_REQUEST));return;

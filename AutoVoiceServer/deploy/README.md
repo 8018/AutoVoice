@@ -3,6 +3,30 @@
 业务对话与旅行攻略使用 `deepseek-flash`，显式关闭 thinking，保持语音工具调用链的非思考模式。
 模型名称在服务端代码中固定，修改 `.env` 不会切换该模型；需构建并发布新的服务端程序。
 
+## 语音质量总览（默认关闭）
+
+先构建 telemetry-web，再构建 app 的 bootJar。确认管理入口仅向已认证管理员开放，同源代理仅为授权的遥测 GET 请求注入 X-Telemetry-Token，剥离客户端自带凭据。设备上传继续走独立的写入凭据。禁止把管理令牌放入网页或 URL。部署前检查实际生效的数据库路径、磁盘空间及备份可恢复性。
+
+dev 只保留新版页面。先部署包含 QualityClientGuard 的版本，再从受保护的 dev 分支手动运行 Deploy dev。quality_action 选 deploy 走原部署，enable、verify、disable 仅做遥测维护。enable 检查本地盘、SQLite 一致性备份和运行版本，通过独立 systemd drop-in 同时启用总览与仅本机管理访问，重启 dev 网关。verify 不写入数据，核对近七天汇总、分页、异常并集、首条详情（有样本时）和导航，同时由外部 runner 验证公网 8090 不可直读。disable 关闭总览并保留管理访问限制。脚本不更改上传、TTS 和技能服务。
+
+### dev 公网 IP 的 HTTPS 入口
+
+使用受保护的 dev 环境密钥 DEV_QUALITY_CLIENT_IPV4（单个 IPv4）和 DEV_QUALITY_NEO_HASH（Caddy hash-password --algorithm argon2id 通过标准输入生成）。不要在命令行参数、仓库、日志或发布包中包含明文密码。先用 quality_action=preflight 核对空闲的 80/443 与外部连通性。此预检只适合首次安装，已运行代理时不应停服再测。
+
+从 dev 运行 quality_action=https，安装独立服务 autovoice-dev-quality-https，校验固定版本制品并配置 ACME shortlived 自动管理公网 IP 证书。仅对指定 IP 和本机开放 HTTPS 下的遥测管理 GET/HEAD，使用个人登录，代理不转发登录凭据。首次部署成功后运行 enable，再运行 verify，检查未登录挑战、授权页面和公网 8090 拒绝管理访问。HTTP 80 保留给 ACME 验证。更换出口 IP 或轮换口令时先更新对应环境密钥，再运行 https。该操作仅重启管理代理。
+
+证书和续期状态由 Caddy 存放在 /var/lib/autovoice-dev-https。检查 systemctl status autovoice-dev-quality-https 和证书有效期，保持 80 入站及 ACME 出站通畅。停止公开入口可单独停用代理，保留网关管理访问限制。不要删除 ACME 状态目录来强制重复申请证书。
+
+受限模式下，管理页面、原始 API、录音、诊断控制和实时流只接受回环连接。服务器上的反向代理必须先验证个人身份并终止 TLS，不能配置匿名透传。端侧只需保持原有的 POST round、events、audio 上报。禁用框架对转发地址的信任。开关未开启时页面提示服务未启用，不再回退到旧版。
+
+在隔离实例设置 `AUTOVOICE_TELEMETRY_ENABLED=true` 和 `AUTOVOICE_TELEMETRY_QUALITY_ENABLED=true` 后重启服务。也可用 Spring 参数 `--autovoice.telemetry.quality-enabled=true`。打开 `/telemetry/`，核对设备、时间、异常详情和导航统计。没有合法管理凭据时 API 应返回 401。开关控制整个实例，设备筛选只改变查询范围。禁止通过开放上传令牌读权限来绕开登录。
+
+该开关会让 SQLite 切换到持久的 WAL 模式，只能在支持共享内存和文件锁的本地存储上启用。备份用 SQLite backup API，禁止只复制主库或删除 -wal、-shm 文件。观察写入延迟、忙错误、日志文件增长和剩余空间。
+
+出现对账差异、权限异常或读写退化时，将质量开关改为 false 并重启。验证已授权的 quality/summary 返回 404，刷新页面显示尚未启用。回退到不支持受限模式的制品前，必须先通过入口访问控制保护全部管理路径。索引和 WAL 会保留。确需恢复原日志模式时，先停止所有读写并完成可恢复备份，再在独占维护连接中执行 `PRAGMA wal_checkpoint(TRUNCATE)`，确认没有忙连接后执行 `PRAGMA journal_mode=DELETE` 并检查返回值。不要在服务运行时切换。
+
+[验收记录](../../docs/qa/voice-quality-acceptance.md) · [合成压测及对账](../../tools/voice_quality/README.md)
+
 ## Dev 部署栈（独立主机，2026-09-19 起）
 
 dev 分支工作流见 `docs/development-workflow.md`。dev 栈与生产分别部署在独立主机：

@@ -25,6 +25,35 @@ public final class McpDiscoveryClient {
     }
 
     public List<ToolInfo> discover(String mcpUrl, String authHeader, String authValue) throws IOException {
+        return withClient(mcpUrl,authHeader,authValue,c->{
+            ListToolsResult listed = c.listTools();
+            List<ToolInfo> out = new ArrayList<>();
+            for (Tool t : listed.tools()) {
+                out.add(new ToolInfo(t.name(), t.description() == null ? "" : t.description(),
+                        t.inputSchema() == null ? java.util.Map.of("type", "object") : t.inputSchema()));
+            }
+            return out;
+        });
+    }
+
+    record ReadResult(String content,boolean error) {}
+    ReadResult read(SkillRecord source,String name,com.fasterxml.jackson.databind.JsonNode args) throws IOException {
+        boolean search=name.equals("web_search");
+        if(!ReadOnlyToolPolicy.approved(source,name) || !args.isObject())
+            throw new IOException("not approved");
+        return withClient(source.mcpUrl(),search?WebSearchMcpController.HEADER:"",
+                search?System.getenv("SKILL_SERVICE_TOKEN"):"",client->{
+            var response=client.callTool(new McpSchema.CallToolRequest(name,StudioStore.JSON.convertValue(args,
+                    new com.fasterxml.jackson.core.type.TypeReference<java.util.Map<String,Object>>(){})));
+            String text=response.content().stream().filter(McpSchema.TextContent.class::isInstance)
+                    .map(v->((McpSchema.TextContent)v).text()).collect(java.util.stream.Collectors.joining("\n"));
+            if(text.length()>64000) throw new IllegalArgumentException("response too large");
+            return new ReadResult(text,Boolean.TRUE.equals(response.isError()));
+        });
+    }
+
+    private <T> T withClient(String mcpUrl,String authHeader,String authValue,
+                             java.util.function.Function<McpSyncClient,T> action) throws IOException {
         // SDK 2.0.0 实测签名（同 skill-mcp 的 McpToolSession）：builder 只收 String（无 URI 重载）；
         // httpRequestCustomizer 是 5 参 lambda（多一个 McpTransportContext）
         HttpClientStreamableHttpTransport.Builder tb = HttpClientStreamableHttpTransport
@@ -54,12 +83,8 @@ public final class McpDiscoveryClient {
                     .clientInfo(McpSchema.Implementation.builder("autovoice-skill-manager", "1.0").build())
                     .build();
             c.initialize();
-            ListToolsResult listed = c.listTools();
-            List<ToolInfo> out = new ArrayList<>();
-            for (Tool t : listed.tools()) {
-                out.add(new ToolInfo(t.name(), t.description() == null ? "" : t.description()));
-            }
-            return out;
+            return action.apply(c);
+
         } catch (RuntimeException e) {
             throw new IOException("mcp discover failed: " + e.getMessage(), e);
         } finally {

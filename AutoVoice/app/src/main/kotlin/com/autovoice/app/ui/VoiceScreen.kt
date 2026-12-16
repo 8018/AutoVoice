@@ -1,5 +1,9 @@
 package com.autovoice.app.ui
 
+import com.autovoice.voicebusiness.navigation.SavedPlaceKind
+import com.autovoice.voicebusiness.navigation.SavedPlaceEdit
+
+import androidx.compose.ui.draw.drawWithContent
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
@@ -24,22 +28,17 @@ import androidx.compose.material3.Switch
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
-import androidx.compose.runtime.remember
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
-import androidx.compose.ui.viewinterop.AndroidView
-import androidx.compose.ui.platform.LocalContext
-import android.widget.TextView
-import android.text.method.LinkMovementMethod
-import io.noties.markwon.Markwon
+import androidx.compose.ui.window.Dialog
+import androidx.compose.ui.window.DialogProperties
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
 import com.autovoice.app.DemoMode
-import com.autovoice.voicebusiness.navigation.NavigationSnapshot
 import com.autovoice.app.UiState
 import com.autovoice.app.VoiceUiPhase
 import com.autovoice.app.health.ComponentHealthPanel
@@ -53,12 +52,20 @@ fun VoiceScreen(
     onWeakNetworkChange: (Boolean) -> Unit,
     onSubmitText: (String) -> Boolean,
     onClimate: (String) -> Unit = {},
-    onDismissNavigationCandidates: (NavigationSnapshot) -> Unit,
-    onSelectNavigationCandidate: (NavigationSnapshot, com.autovoice.voicebusiness.navigation.NavigationExecutor.NavigationCandidate) -> Unit,
+    onSaveCurrentNavigationPlace: (SavedPlaceKind) -> Unit,
+    onDeleteSavedNavigationPlace: (SavedPlaceKind) -> Unit,
+    onConfirmSavedNavigationPlace: (SavedPlaceEdit) -> Unit,
+    onCancelSavedNavigationPlace: (SavedPlaceEdit) -> Unit,
+    onRefreshSavedPlaces: () -> Unit,
     onDismissTravelGuide: (String) -> Unit,
+    navigationPanel: @Composable () -> Unit = {},
+    assistant: @Composable () -> Unit = {},
+    systemAssistant: Boolean = false,
 ) {
     if (!state.assemblyReady) {
         Column(Modifier.fillMaxSize().systemBarsPadding().verticalScroll(rememberScrollState()).padding(20.dp), verticalArrangement = Arrangement.spacedBy(12.dp)) {
+            assistant()
+            navigationPanel()
             Text("语音暂未就绪", style = MaterialTheme.typography.titleLarge)
             Text(state.capabilities.summary)
             ComponentHealthPanel(state.componentHealth, alwaysExpanded = true)
@@ -78,9 +85,12 @@ fun VoiceScreen(
             sessionState = state.sessionState,
             cloudPending = state.cloudPending,
             settingsOpen = settingsOpen,
-            onToggleSettings = { settingsOpen = !settingsOpen },
+            onToggleSettings = { settingsOpen = !settingsOpen; if (settingsOpen) onRefreshSavedPlaces() },
         )
+        assistant()
+        navigationPanel()
         if (settingsOpen) {
+            SavedNavigationPlacesSection(state.savedPlaces, onSaveCurrentNavigationPlace, onDeleteSavedNavigationPlace)
             SettingsSection(
                 mode = state.mode,
                 weakNetwork = state.weakNetwork,
@@ -88,7 +98,7 @@ fun VoiceScreen(
                 onWeakNetworkChange = onWeakNetworkChange,
             )
             ComponentHealthPanel(state.componentHealth)
-        } else {
+        } else if (!systemAssistant) {
             Text(
                 text = "车辆概览",
                 style = MaterialTheme.typography.labelMedium,
@@ -116,7 +126,7 @@ fun VoiceScreen(
                 error = state.textInputError,
                 onSubmit = onSubmitText,
             )
-            NavigationStatus(state)
+            state.savedPlaces.message?.let { Text(it) }
             WakeGuidance(state)
         }
         if (state.capabilities.summary.isNotBlank()) {
@@ -124,47 +134,16 @@ fun VoiceScreen(
         }
 
     }
-    if (state.navigationCandidates.isNotEmpty()) {
-        NavigationCandidateDialog(
-            candidates = state.navigationCandidates,
-            onDismissRequest = { onDismissNavigationCandidates(state.navigation) },
-            onSelect = { candidate -> onSelectNavigationCandidate(state.navigation, candidate) },
-        )
+    state.savedPlaces.edit?.let { edit ->
+        SavedNavigationPlaceConfirmation(edit, onConfirmSavedNavigationPlace, onCancelSavedNavigationPlace)
     }
-    if (state.travelGuide.visible) {
-        TravelGuideDialog(state.travelGuide) { onDismissTravelGuide(state.travelGuide.turnId) }
+    if (!systemAssistant && state.travelGuide.visible) {
+        val guide = state.travelGuide
+        val dismiss = { onDismissTravelGuide(guide.turnId) }
+        Dialog(onDismissRequest = dismiss, properties = DialogProperties(usePlatformDefaultWidth = false, decorFitsSystemWindows = false)) {
+            GuideReader(guide, dismiss)
+        }
     }
-}
-
-@Composable
-private fun TravelGuideDialog(guide: com.autovoice.business.TravelGuideSnapshot, onDismiss: () -> Unit) {
-    val context = LocalContext.current
-    val markdownRenderer = remember(context) { Markwon.create(context) }
-    AlertDialog(
-        onDismissRequest = onDismiss,
-        title = { Text(if (guide.generating) "行程攻略 · 生成中…" else "行程攻略") },
-        text = {
-            Column(Modifier.heightIn(max = 450.dp).verticalScroll(rememberScrollState())) {
-                if (guide.markdown.isNotBlank()) {
-                    AndroidView(
-                        modifier = Modifier.fillMaxWidth(),
-                        factory = { context ->
-                            TextView(context).apply {
-                                movementMethod = LinkMovementMethod.getInstance()
-                                setTextIsSelectable(true)
-                                textSize = 16f
-                            }
-                        },
-                        update = { view -> markdownRenderer.setMarkdown(view, guide.markdown) },
-                    )
-                } else if (guide.generating) {
-                    Text("正在搜索景点并编排行程…")
-                }
-                guide.error?.let { Text(it, color = MaterialTheme.colorScheme.error) }
-            }
-        },
-        confirmButton = { TextButton(onClick = onDismiss) { Text("关闭") } },
-    )
 }
 
 @Composable
@@ -194,7 +173,7 @@ private fun InteractionHeadline(state: UiState) {
     Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
         Text(
             text = if (state.chatMode) "陪你聊会天" else when (state.sessionState) {
-                VoiceUiPhase.IDLE -> "你好，飞飞在这里"
+                VoiceUiPhase.IDLE -> "你好，小麦在这里"
                 VoiceUiPhase.LISTENING -> "我在听，请说"
                 VoiceUiPhase.UNDERSTANDING -> "正在理解你的意思"
                 VoiceUiPhase.EXECUTING -> "正在为你处理"
@@ -207,8 +186,8 @@ private fun InteractionHeadline(state: UiState) {
             text = when {
                 state.chatMode -> "闲聊模式持续聆听；说“退出闲聊”返回普通指令。"
                 state.recording -> "正在接收语音。"
-                state.wakeListening && state.openMicBargeInAvailable -> "说“你好飞飞”唤醒；播报时也可直接说话打断。"
-                state.wakeListening -> "说“你好飞飞”开始。"
+                state.wakeListening && state.openMicBargeInAvailable -> "说“小麦小麦”或“你好麦麦”唤醒，播报时可直接打断。"
+                state.wakeListening -> "说“小麦小麦”或“你好麦麦”开始。"
                 else -> "语音能力正在准备。"
             },
             style = MaterialTheme.typography.bodyMedium,
@@ -226,11 +205,9 @@ private fun ConversationCard(state: UiState) {
     ) {
         Column(Modifier.padding(20.dp), verticalArrangement = Arrangement.spacedBy(12.dp)) {
             Text("最近一次对话", style = MaterialTheme.typography.labelMedium, color = MaterialTheme.colorScheme.onSurfaceVariant)
-            Text(
-                state.lastReplyText?.takeIf { it.isNotBlank() } ?: "唤醒后，我会在这里回复你。",
-                style = MaterialTheme.typography.titleLarge,
-                fontWeight = FontWeight.Medium,
-            )
+            ReplyBody(state.lastReplyText?.takeIf { it.isNotBlank() }
+                ?: if (state.sessionState == VoiceUiPhase.IDLE) "唤醒后，我会在这里回复你。"
+                else state.sessionState.displayName(), state.documentTurn, state.documentComplete, state.revealClaim)
             state.lastRecognizedText?.takeIf { it.isNotBlank() }?.let { recognized ->
                 Text(
                     "你说：$recognized",
@@ -246,76 +223,14 @@ private fun ConversationCard(state: UiState) {
 }
 
 @Composable
-private fun NavigationStatus(state: UiState) {
-    val trip = state.navigation.trip ?: return
-    val status = when (state.navigation.handoff) {
-        com.autovoice.voicebusiness.navigation.NavigationHandoff.OPENING -> "正在打开高德…"
-        com.autovoice.voicebusiness.navigation.NavigationHandoff.ACCEPTED -> "已交给高德：${trip.destination.name}"
-        com.autovoice.voicebusiness.navigation.NavigationHandoff.FAILED -> "未能打开高德，请确认已安装高德地图。"
-        else -> "目的地：${trip.destination.name}"
-    }
-    Surface(modifier = Modifier.fillMaxWidth(), shape = RoundedCornerShape(16.dp), color = MaterialTheme.colorScheme.secondaryContainer) {
-        Text(status, modifier = Modifier.padding(16.dp), style = MaterialTheme.typography.bodyMedium)
-    }
-}
-
-@Composable
 private fun WakeGuidance(state: UiState) {
     Box(modifier = Modifier.fillMaxWidth().padding(vertical = 8.dp), contentAlignment = Alignment.Center) {
         Text(
-            if (state.chatMode) "持续聆听中" else if (state.wakeListening) "你好飞飞 · 随时可以说" else "等待语音就绪",
+            if (state.chatMode) "持续聆听中" else if (state.wakeListening) "小麦小麦 / 你好麦麦" else "等待语音就绪",
             style = MaterialTheme.typography.labelMedium,
             color = MaterialTheme.colorScheme.primary,
         )
     }
-}
-
-@Composable
-private fun NavigationCandidateDialog(
-    candidates: List<com.autovoice.voicebusiness.navigation.NavigationExecutor.NavigationCandidate>,
-    onDismissRequest: () -> Unit,
-    onSelect: (com.autovoice.voicebusiness.navigation.NavigationExecutor.NavigationCandidate) -> Unit,
-) {
-    AlertDialog(
-        onDismissRequest = onDismissRequest,
-        title = { Text("请选择导航目的地") },
-        text = {
-            Column(
-                modifier = Modifier.heightIn(max = 360.dp).verticalScroll(rememberScrollState()),
-                verticalArrangement = Arrangement.spacedBy(10.dp),
-            ) {
-                candidates.forEachIndexed { index, candidate ->
-                    Surface(
-                        modifier = Modifier.fillMaxWidth().clickable { onSelect(candidate) },
-                        shape = MaterialTheme.shapes.small,
-                        color = MaterialTheme.colorScheme.surfaceVariant,
-                    ) {
-                        Column(Modifier.padding(10.dp)) {
-                            Text(
-                                text = "${index + 1}. ${candidate.poiname}",
-                                style = MaterialTheme.typography.titleSmall,
-                                fontWeight = FontWeight.SemiBold,
-                            )
-                            if (candidate.address.isNotBlank()) {
-                                Text(
-                                    text = candidate.address,
-                                    style = MaterialTheme.typography.bodySmall,
-                                    color = MaterialTheme.colorScheme.onSurfaceVariant,
-                                )
-                            }
-                        }
-                    }
-                }
-            }
-        },
-        confirmButton = {
-            Text(
-                text = "请说“第几个”或具体地址名称",
-                style = MaterialTheme.typography.labelMedium,
-                color = MaterialTheme.colorScheme.primary,
-            )
-        },
-    )
 }
 
 @Composable

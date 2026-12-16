@@ -1,0 +1,32 @@
+package com.autovoice.server.llm;
+
+import com.fasterxml.jackson.databind.ObjectMapper;
+import java.io.BufferedReader;
+import java.io.IOException;
+import java.util.function.Consumer;
+import okhttp3.Call;
+
+final class NewsStreamGenerator {
+    private static final ObjectMapper JSON = new ObjectMapper();
+
+    static void generate(Call call, Consumer<String> out) throws IOException {
+        try (var response = call.execute()) {
+            if (!response.isSuccessful() || response.body() == null) throw new IOException("news HTTP failure");
+            var reader = new BufferedReader(response.body().charStream());
+            String line;
+            while ((line = reader.readLine()) != null) {
+                if (!line.startsWith("data:")) continue;
+                String data = line.substring(5).strip();
+                if ("[DONE]".equals(data)) return;
+                var choice = JSON.readTree(data).path("choices").path(0);
+                var delta = choice.path("delta");
+                if (!delta.isObject() || delta.hasNonNull("tool_calls") || delta.hasNonNull("function_call")
+                        || !java.util.Set.of("", "stop").contains(choice.path("finish_reason").asText("")))
+                    throw new IOException("unexpected news frame");
+                String text = delta.path("content").asText("");
+                if (!text.isEmpty()) out.accept(text);
+            }
+            throw new IOException("incomplete news stream");
+        }
+    }
+}

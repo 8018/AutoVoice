@@ -57,8 +57,11 @@ class ConversationController(
     }
 
     /** Starts a capture identity without changing the user-visible dialogue state. */
-    fun beginCapture(id: String = newCaptureId()): String = mutate {
+    fun beginCapture(id: String = newCaptureId()): String = mutate { queue ->
         captureId = id
+        // Follow-up VAD starts capture before ASR can admit the next turn.
+        val current = dialogue.snapshot.value
+        if (current.followUpOriginTurnId != null) queue.add { onState(current) }
         id
     }
 
@@ -83,8 +86,10 @@ class ConversationController(
 
     fun reset(): DialogueSnapshot = mutate(::resetLocked)
 
-    fun expireIfUnchanged(expected: DialogueSnapshot, onExpired: (captureId: String) -> Unit) = mutate { queue ->
+    fun expireIfUnchanged(expected: DialogueSnapshot, expectedFollowUpCapture: String?,
+                          onExpired: (captureId: String) -> Unit) = mutate { queue ->
         if (expected.state == DialogueState.DORMANT || dialogue.snapshot.value != expected) return@mutate
+        if (expectedFollowUpCapture != null && captureId != expectedFollowUpCapture) return@mutate
         val expiredCaptureId = captureId
         queue.add { onExpired(expiredCaptureId) }
         resetLocked(queue)
@@ -203,6 +208,14 @@ class ConversationController(
             queue.add { onPendingVisible(false) }
         }
         queue.add { onState(responding) }
+        true
+    }
+
+    fun newsWaiting(turnId: String, waiting: Boolean): Boolean = mutate { queue ->
+        val before = dialogue.snapshot.value
+        val next = dialogue.newsWaiting(turnId, waiting)
+        if (before == next) return@mutate false
+        queue.add { onState(next) }
         true
     }
 

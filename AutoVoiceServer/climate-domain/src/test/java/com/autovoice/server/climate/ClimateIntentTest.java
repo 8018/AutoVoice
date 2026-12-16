@@ -6,6 +6,19 @@ import org.junit.jupiter.api.Test;
 import static org.junit.jupiter.api.Assertions.*;
 
 class ClimateIntentTest {
+    @Test void legacyGatewayNormalizesToSharedDeviceCandidate() throws Exception {
+        var mapper = new ObjectMapper();
+        var old = mapper.readTree(getClass().getResource("/gateway-reply-action.json")).at("/payload/intent");
+        var target = ClimateIntent.normalizeTarget(mapper.treeToValue(old, Intent.class)).orElseThrow();
+        var expected = mapper.readTree(getClass().getResource("/nlu-driver.json"));
+        var candidate = com.autovoice.server.contracts.SemanticCandidate.nlu("turn-24",
+                new com.autovoice.server.contracts.SemanticCandidate.Action("action", target));
+        assertEquals(expected, mapper.valueToTree(candidate));
+        assertTrue(ClimateIntent.validSlots(target.slots()));
+        var broken = old.deepCopy();
+        ((com.fasterxml.jackson.databind.node.ObjectNode) broken.at("/slots/temperature")).put("unit", "fahrenheit");
+        assertTrue(ClimateIntent.normalizeTarget(mapper.treeToValue(broken, Intent.class)).isEmpty());
+    }
     @Test void matchesAndroidFixtureAndRejectsPartialCommands() throws Exception {
         var mapper = new ObjectMapper();
         var intent = mapper.readValue(getClass().getResource("/climate-apply.json"), Intent.class);

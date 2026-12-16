@@ -1,6 +1,7 @@
 package com.autovoice.server.skillmanager;
 
 import static org.junit.jupiter.api.Assertions.*;
+import static org.mockito.Mockito.*;
 
 import org.junit.jupiter.api.Test;
 
@@ -10,6 +11,38 @@ import java.util.List;
 import java.util.Optional;
 
 class SqliteSkillStoreTest {
+
+    @Test void capabilitySurvivesRestartLegacyUpdateAndToggleUntilExplicitOptOut() throws Exception {
+        var db = tmpDb();
+        var store = new SqliteSkillStore(db);
+        store.init();
+        var runtime = mock(RuntimeManifestClient.class);
+        when(runtime.installation()).thenReturn(SkillControllerTest.installed(List.of(), List.of()));
+        var service = new SkillService(store, ignored -> {}, System::currentTimeMillis, runtime);
+        var enabled = new SkillRequest("custom","map","","llm","https://example.com","","",SkillControllerTest.MAPS,true,List.of("navigation"));
+        service.create(enabled);
+        var restarted = new SqliteSkillStore(db);
+        restarted.init();
+        service = new SkillService(restarted, ignored -> {}, System::currentTimeMillis, runtime);
+        service.update("custom", new SkillRequest("custom","new","","https://example.com","","",null,true));
+        service.setEnabled("custom", false);
+        service.setEnabled("custom", true);
+        assertEquals(List.of("navigation"), service.list(true).getFirst().capabilities());
+        service.update("custom", new SkillRequest("custom","new","","llm","https://example.com","","","[]",true,List.of()));
+        assertEquals(List.of(), service.get("custom", true).capabilities());
+    }
+
+    @Test void restartPreservesLegacyNullAndExplicitOptOut() throws Exception {
+        var db = tmpDb();
+        var store = new SqliteSkillStore(db);
+        store.init();
+        store.upsert(new SkillRecord("amap-maps", "", "", "llm", "", "", "", "[]", true, 1, null));
+        store.upsert(new SkillRecord("other", "", "", "llm", "", "", "", "[]", true, 1, List.of()));
+        var reopened = new SqliteSkillStore(db);
+        reopened.init();
+        assertNull(reopened.findById("amap-maps").capabilities());
+        assertEquals(List.of(), reopened.findById("other").capabilities());
+    }
 
     private String tmpDb() throws Exception {
         return Files.createTempDirectory("skill-store-test").resolve("skills.db").toString();

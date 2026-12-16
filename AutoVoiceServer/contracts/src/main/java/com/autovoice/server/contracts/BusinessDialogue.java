@@ -6,7 +6,6 @@ import java.util.function.BiFunction;
 /** Transport-independent business dialogue. Output permission must precede stage. */
 public interface BusinessDialogue {
     String CAPABILITY="business_dialogue_v1";
-    String ORDERED_TRIP_CAPABILITY="navigation_ordered_trip_v1";
     String ATTR_CONNECTION="businessDialogueConnection";
     String ATTR_CONTEXT="businessContext";
     String ATTR_READ_ONLY="businessDialogueReadOnly";

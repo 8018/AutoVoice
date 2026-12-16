@@ -60,6 +60,11 @@ public class TelemetryService implements TelemetryRecorder, AutoCloseable {
     private volatile com.autovoice.server.contracts.DiagnosticAudioWindow diagnosticAudioWindow;
     private final LongSupplier clock;
     private final SqliteTelemetryStore store;
+
+    QualityQueryService qualityQueries() {
+        store.enableQualityReads();
+        return new QualityQueryService(store);
+    }
     private final ExecutorService writer = new ThreadPoolExecutor(
             1, 1, 0, TimeUnit.MILLISECONDS, new ArrayBlockingQueue<>(4_096), r -> {
                 Thread t = new Thread(r, "telemetry-writer");
@@ -134,6 +139,7 @@ public class TelemetryService implements TelemetryRecorder, AutoCloseable {
             store.upsertRound(p.utteranceId(), fields);
             if (p.events() != null) {
                 for (TelemetryEvent e : p.events()) {
+                    if (e == null || NavigationStatistics.HANDSHAKE.equals(e.stage())) continue;
                     store.insertEvent(p.utteranceId(), e);
                 }
             }
