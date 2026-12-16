@@ -46,7 +46,7 @@ object LocalCommandRules {
     private val NUMBER_REGEX = Regex("""\d+(\.\d+)?""")
 
     /** Closed offline grammar: exact phrases only, avoiding substring exits in normal requests. */
-    val STOP_NAVIGATION_COMMANDS: Set<String> = linkedSetOf("退出导航", "停止导航", "关闭导航", "结束导航")
+    val STOP_NAVIGATION_COMMANDS = Intent.STOP_NAVIGATION_COMMANDS
 
     private fun navigationStop(command: String, source: String): Intent? {
         val text = command.filterNot { it.isWhitespace() }.trimEnd('。', '！', '.', '!')

@@ -233,6 +233,7 @@ class MainViewModel internal constructor(
             dispatch = ::dispatchNavigation,
             activeTrip = navigationRuntime::activeTrip,
             stopNavigation = navigationRuntime::stopTrip,
+            stopExternal = navigationRuntime::stopExternalFromVoice,
             exitDialogue = {
                 session?.exitCurrentDialogue()
                 exits.tryEmit(Unit)

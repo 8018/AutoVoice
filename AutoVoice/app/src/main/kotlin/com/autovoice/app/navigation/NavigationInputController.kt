@@ -4,6 +4,7 @@ import com.autovoice.business.AdoptedInputHandler
 import com.autovoice.business.AdoptedTurn
 import com.autovoice.navigation.*
 import com.autovoice.protocol.navigation.NavigationWire
+import com.autovoice.voicecore.Intent
 import com.autovoice.voicebusiness.dialog.DialogueTask
 import com.autovoice.voicebusiness.dialog.TaskIdentity
 import com.autovoice.voicebusiness.navigation.*
@@ -92,6 +93,7 @@ internal class NavigationInputController(
     private val savedPlace: (String) -> Place? = { null },
     private val activeTrip: () -> String? = { null },
     private val stopNavigation: (String) -> String = { "请在地图中结束导航" },
+    private val stopExternal: () -> String = { "请在地图中结束导航" },
     private val exitDialogue: () -> Unit = {},
     private val editSaved: (String, SavedPlaceCommand) -> String? = { _, _ -> null },
     private val now: () -> Long = System::currentTimeMillis,
@@ -198,9 +200,10 @@ internal class NavigationInputController(
             exitDialogue()
             return ""
         }
-        if (text == "结束导航" || text == "停止导航") {
-            return captured.active?.takeIf { it == activeTrip() }?.let(stopNavigation)
-                ?: "没有可确认的在途导航，请在地图中查看"
+        val localStop = !turn.cloud && intent?.isNavigationStop() == true && intent.slots.isEmpty()
+        if (text in Intent.STOP_NAVIGATION_COMMANDS || (text.isEmpty() && localStop)) {
+            if (captured.active != activeTrip()) return "导航行程已变更"
+            return captured.active?.let(stopNavigation) ?: stopExternal()
         }
         if (input.stamp.identity != current?.identity) {
             return if (navigation || shown != null) "" else null

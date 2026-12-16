@@ -60,9 +60,9 @@ internal class NavigationRuntime(
     private var guidanceVolumePercent = 100
     @Volatile private var latest = NavigationRuntimeUi(sdkConfigured = key.isNotBlank())
     @Volatile private var unifiedOpener: ((String) -> Boolean)? = null
-    private var pending: PendingMapStart? = null
+    @Volatile private var pending: PendingMapStart? = null
     private var lastStart: NavigationActionResult? = null
-    private var recoveryBlocked = false
+    @Volatile private var recoveryBlocked = false
     private var sdkPlan: Pair<String, (List<MapRoute>?) -> Unit>? = null
     private val unified: Boolean get() = unifiedOpener != null
     val embeddedAvailable: Boolean get() = sdkEnabled && !closed
@@ -576,8 +576,13 @@ internal class NavigationRuntime(
         return message
     }
 
+    fun stopExternalFromVoice(): String {
+        if (closed || recoveryBlocked || pending != null || activeTrip() != null) return "请在地图内确认并结束导航"
+        return AmapExitService.requestStop()
+    }
+
     fun stopFromVoice(): String {
-        if (unified) return requestStop()
+        if (unified) return activeTrip()?.let(::stopTrip) ?: stopExternalFromVoice()
         val state = latest
         val target = state.snapshot
         if (target.active == null && target.plan == null) return AmapExitService.requestStop()

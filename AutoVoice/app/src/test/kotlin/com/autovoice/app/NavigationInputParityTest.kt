@@ -189,9 +189,11 @@ class NavigationInputParityTest {
         val effects = mutableListOf<NavigationOperation>()
         val stopped = mutableListOf<String>()
         var exits = 0
+        var externalStops = 0
         var panel: NavigationPanel? = null
         val inputs = NavigationInputController(
             publish = { panel = it }, dispatch = { effects += it }, activeTrip = { active },
+            stopExternal = { externalStops++; "请求高德退出" },
             stopNavigation = { stopped += it; "停止" }, exitDialogue = { exits++ }, now = { 20L },
         )
         fun offer(purpose: String = "NAVIGATE", drawn: Boolean = true): NavigationPanel {
@@ -236,6 +238,41 @@ class NavigationInputParityTest {
         assertEquals(listOf("s0","s1","s2"), op.trip.stops.map { it.id })
         assertEquals(setOf(Routing.AVOID_HIGHWAYS), op.trip.requirements)
         assertTrue(reference.expectationId().startsWith("refine-"))
+    }
+
+    @Test fun winningOfflineStopReachesExternalMapOnce() = with(Fixture()) {
+        val stop = Intent("1.0", "navigation", "stop_navigation", emptyMap(), 1.0, "rule.nlu")
+        for (word in listOf("关闭导航", "退出导航", "停止导航", "结束导航")) {
+            inputs.capture(word)
+            val turn = AdoptedTurn(word, word, stop, cloud = false)
+            assertEquals("请求高德退出", inputs.adopt(turn))
+            inputs.adopt(turn)
+        }
+        assertEquals(4, externalStops)
+        assertTrue(stopped.isEmpty())
+    }
+
+    @Test fun onlyWinningLocalIntentCanStopWithoutATranscript() = with(Fixture()) {
+        val stop = Intent("1.0", "navigation", "stop_navigation", emptyMap(), 1.0, "rule.nlu")
+        inputs.capture("cloud")
+        inputs.adopt(AdoptedTurn("cloud", "", stop, cloud = true))
+        assertEquals(0, externalStops)
+        inputs.capture("local")
+        inputs.adopt(AdoptedTurn("local", "", stop, cloud = false))
+        assertEquals(1, externalStops)
+    }
+
+    @Test fun externalStopRequiresExactUserWordsAndStableTarget() = with(Fixture()) {
+        respond("关闭导航播报")
+        respond("不要关闭导航")
+        inputs.capture("changed")
+        active = "new"
+        inputs.adopt(AdoptedTurn("changed", "关闭导航"))
+        inputs.capture("ended")
+        active = null
+        inputs.adopt(AdoptedTurn("ended", "退出导航"))
+        assertEquals(0, externalStops)
+        assertTrue(stopped.isEmpty())
     }
 
     @Test fun stopTargetsTheCapturedActiveTripEvenAfterDraftChanges() = with(Fixture()) {

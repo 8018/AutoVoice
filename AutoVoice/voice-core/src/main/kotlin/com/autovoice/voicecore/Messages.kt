@@ -88,6 +88,8 @@ data class Intent(
     fun isNavigationStop(): Boolean = domain == "navigation" && intent == "stop_navigation"
 
     companion object {
+        /** Exact utterances shared by offline recognition and adopted navigation input. */
+        val STOP_NAVIGATION_COMMANDS = setOf("退出导航", "停止导航", "关闭导航", "结束导航")
         const val INTENT_UNKNOWN = "unknown"
         /** 旧协议未携带 source 时的诊断值；不参与路由、仲裁或轮次判断。 */
         const val SOURCE_UNSPECIFIED = "protocol.unspecified"

@@ -92,6 +92,14 @@ class NavigationRuntimeTest {
             { location }, { refreshes++ }, { state = it }, { { samples.add(it) } }, journal,
         ).apply { enableUnifiedNavigation { uris.add(it) }; enableEmbedded() }
 
+    @Test fun externalStopCannotReplaceStartingOrClosedTrip() {
+        val current = newRuntime()
+        launch(current)
+        assertEquals("请在地图内确认并结束导航", current.stopExternalFromVoice())
+        current.close()
+        assertEquals("请在地图内确认并结束导航", current.stopExternalFromVoice())
+    }
+
     @Test fun lateAndRepeatedReceiptsDoNotInflateLaunchMetrics() {
         val current = newRuntime()
         val start = launch(current)
