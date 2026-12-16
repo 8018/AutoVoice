@@ -21,6 +21,23 @@ class InTripEditingTest {
 
     private fun say(text: String) = edit.accept(edit.capture(), text, null)
 
+    @Test fun ambiguousDeletionAcceptsOrdinalOnlyAfterShowingRouteOrder() {
+        current = base.copy(waypoints = base.waypoints.mapIndexed { index, target ->
+            if (index == 0) target else target.copy(name = if (index == 1) "万达东店" else "万达西店")
+        })
+        say("删除万达")
+        assertEquals(listOf("学校", "万达东店", "万达西店"), panel!!.options.map { it.second })
+        say("第二个")
+        assertTrue(previews.isEmpty())
+        edit.presented(panel!!)
+        say("第二个")
+        previews.single()("新路线")
+        assertTrue(sent.isEmpty())
+        edit.presented(panel!!)
+        say("确认")
+        assertEquals(listOf("学校", "万达西店"), sent.single().waypoints.map { it.name })
+    }
+
     @Test fun restoreByNameInvalidatesOldPreviewAndPreservesPreviousDeletion() {
         say("超市不去了")
         say("加油站也删了")
@@ -62,8 +79,28 @@ class InTripEditingTest {
             Place("p$index", name, Point(32.1 + index, 111.1, Crs.GCJ02), evidenceRef = "proof$index")
         })), queryRef = "q")
 
-    @Test fun insertionAndReferenceAfterVerifiedReroute() {
-        edit.accept(edit.capture(), "在超市后面加万达", offer("万达"))
+    @org.junit.jupiter.params.ParameterizedTest
+    @org.junit.jupiter.params.provider.ValueSource(strings = ["把超市改成万达", "超市改为万达", "把超市换成万达"])
+    fun replaceOnlyTheNamedWaypoint(utterance: String) {
+        edit.accept(edit.capture(), utterance, offer("万达"))
+        previews.single()("路线")
+        edit.presented(panel!!)
+        say("确认")
+        assertEquals(listOf("学校", "万达", "加油站"), sent.single().waypoints.map { it.name })
+        assertEquals(base.destination, sent.single().destination)
+    }
+
+    @Test fun timeReferenceDoesNotStartWaypointEditing() {
+        assertNull(say("午饭后去开会"))
+        assertNull(say("午饭之后再去开会"))
+        assertNull(panel)
+        assertTrue(previews.isEmpty())
+    }
+
+    @org.junit.jupiter.params.ParameterizedTest
+    @org.junit.jupiter.params.provider.ValueSource(strings = ["在超市后面加万达", "超市之后再去万达", "在第二站后，再加万达"])
+    fun insertionAndReferenceAfterVerifiedReroute(utterance: String) {
+        edit.accept(edit.capture(), utterance, offer("万达"))
         previews.single()("路线")
         edit.presented(panel!!)
         say("确认")
@@ -88,6 +125,7 @@ class InTripEditingTest {
         assertTrue(sent.isEmpty())
         edit.presented(panel!!)
         say("确认")
+        assertEquals(base.destination, sent.single().destination)
         assertEquals("万达北店", sent.single().waypoints.first().name)
     }
 
@@ -156,7 +194,9 @@ class InTripEditingTest {
         assertEquals("万达南店", sent.single().waypoints.first().name)
     }
 
-    @Test fun cloudSelectionAndClickUseSameRouteAndEvidence() {
+    @org.junit.jupiter.params.ParameterizedTest
+    @org.junit.jupiter.params.provider.ValueSource(strings = ["帮我加个万达", "新增一站万达广场", "插入万达广场"])
+    fun cloudSelectionAndClickUseSameRouteAndEvidence(utterance: String) {
         val controller = NavigationInputController({ panel = it }, { error("unexpected new trip") },
             activeTrip = { active }, editing = edit, supportsEdit = { true })
         val payload = com.google.gson.JsonParser.parseString("""{
@@ -168,7 +208,7 @@ class InTripEditingTest {
             {"id":"p2","name":"万达北店","point":{"crs":"GCJ02","lat":33,"lon":110},"evidenceRef":"e2"}
           ]}]}}""").asJsonObject
         controller.capture("add")
-        controller.transcript("add", "帮我加个万达")
+        controller.transcript("add", utterance)
         controller.adopt(com.autovoice.business.AdoptedTurn("add", "",
             proposal = com.autovoice.voicecore.GatewayMessage("reply",payload)))
         val choice = requireNotNull(panel)

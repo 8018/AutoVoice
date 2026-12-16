@@ -19,17 +19,20 @@ object NavigationReferenceResolver {
     fun resolve(text: String, stops: List<EditStop>, focused: EditStop? = null): EditStop? =
         resolve(text, stops, focused, focused)
 
-    internal fun resolve(text: String, stops: List<EditStop>, focused: EditStop?, added: EditStop?): EditStop? {
+    internal fun resolve(text: String, stops: List<EditStop>, focused: EditStop?, added: EditStop?): EditStop? =
+        matches(text, stops, focused, added).singleOrNull()
+
+    internal fun matches(text: String, stops: List<EditStop>, focused: EditStop?, added: EditStop?): List<EditStop> {
         val key = text.trim().removePrefix("途经点").removeSuffix("途经点").removeSuffix("的")
-        if (key.isBlank() || key in setOf("终点", "目的地", "起点")) return null
-        position(key, stops.size)?.let { return stops.getOrNull(it) }
+        if (key.isBlank() || key in setOf("终点", "目的地", "起点")) return emptyList()
+        position(key, stops.size)?.let { return listOfNotNull(stops.getOrNull(it)) }
         if (key in setOf("刚加", "刚才加", "刚加的那个", "刚才加的那个")) {
-            return stops.singleOrNull { it.id == added?.id }
+            return stops.filter { it.id == added?.id }
         }
         if (key in setOf("刚才那个", "刚才的那个", "这个", "那个", "它")) {
-            return stops.singleOrNull { it.id == focused?.id }
+            return stops.filter { it.id == focused?.id }
         }
-        return stops.singleOrNull { it.name.contains(key, ignoreCase = true) }
+        return stops.filter { it.name.contains(key, ignoreCase = true) }
     }
 }
 
@@ -142,7 +145,7 @@ class TripEditor @JvmOverloads constructor(
         }
     }
 
-    fun edit(text: String): String? {
+    fun edit(text: String, onAmbiguousDelete: () -> Unit = {}): String? {
         val input = text.replace(Regex("""[，,。！？!?\s]"""), "").removePrefix("请").removePrefix("帮我")
         val command = input.removePrefix("还是").removePrefix("再把").removePrefix("把").removeSuffix("吧")
         when (command) {
@@ -184,7 +187,9 @@ class TripEditor @JvmOverloads constructor(
         val target = deletePrefix.matchEntire(command)?.groupValues?.get(1)
             ?: deleteSuffix.matchEntire(command)?.groupValues?.get(1)
             ?: return null
-        return applyReference(current, Operation.Delete, target)
+        val candidates = NavigationReferenceResolver.matches(target, current.stops, current.focus, current.added)
+        if (candidates.size > 1) onAmbiguousDelete()
+        return execute(current, Operation.Delete, candidates.singleOrNull() ?: return CLARIFY)
     }
 
     private fun applyReference(before: Snapshot, operation: Operation, reference: String): String {
