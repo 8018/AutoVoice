@@ -58,9 +58,11 @@ class AmapExitService : AccessibilityService() {
     }
 
     // Wait for an actual foreground map. Never click through an overlay or a different app.
+    private fun interactive() = !getSystemService(KeyguardManager::class.java).isKeyguardLocked &&
+        getSystemService(PowerManager::class.java).isInteractive
+
     private fun mapRoot(): AccessibilityNodeInfo? {
-        if (getSystemService(KeyguardManager::class.java).isKeyguardLocked ||
-            !getSystemService(PowerManager::class.java).isInteractive) return null
+        if (!interactive()) return null
         return rootInActiveWindow?.takeIf { it.packageName?.toString() == AmapExitPolicy.PACKAGE }
     }
 
@@ -178,20 +180,35 @@ class AmapExitService : AccessibilityService() {
             Log.i(TAG, "start timeout stage=$startStage")
             return finish(fallback)
         }
+        val previous = startStage
         startStage = "no_foreground_map"
-        val button = runCatching { mapRoot()?.let { startButton(it, policy) } }
-            .onFailure { startStage = "lookup_error" }.getOrNull()
-        if (!policy.claim(SystemClock.elapsedRealtime(), button?.windowId) || button == null) {
-            handler.postDelayed({ pollStart(policy, valid) }, 350L)
-            return
+        val unlocked = interactive()
+        val root = if (unlocked) runCatching { rootInActiveWindow }.getOrNull() else null
+        val foreground = root?.packageName?.toString()
+        if (!policy.observeForeground(unlocked, foreground)) {
+            Log.i(TAG, "start cancelled: foreground changed or locked")
+            return finish()
         }
-        val clicked = runCatching {
+        val button = runCatching {
+            root?.takeIf { foreground == AmapExitPolicy.PACKAGE }?.let { startButton(it, policy) }
+        }.onFailure { startStage = "lookup_error" }.getOrNull()
+        val now = SystemClock.elapsedRealtime()
+        if (previous != startStage) Log.i(TAG, "start stage=$startStage elapsedMs=${policy.elapsed(now)}")
+        fun again() {
+            handler.postDelayed({ pollStart(policy, valid) }, policy.pollDelay(SystemClock.elapsedRealtime()))
+        }
+        if (!policy.observe(now, button?.windowId) || button == null) return again()
+        // AMap can rebuild its route cards while loading. Re-check everything before
+        // consuming permission. A transient missing button never spends the one tap.
+        val ready = runCatching {
             val active = mapRoot() ?: return@runCatching false
-            if (active.windowId != button.windowId || startButton(active, policy) != button ||
-                !button.refresh() || !button.usable() || !valid()) return@runCatching false
-            gestureAt(button)
+            active.windowId == button.windowId && startButton(active, policy) == button &&
+                button.refresh() && button.usable() && valid()
         }.getOrDefault(false)
-        Log.i(TAG, "start gesture accepted=$clicked stage=$startStage")
+        val checkedAt = SystemClock.elapsedRealtime()
+        if (!policy.claim(checkedAt, if (ready) button.windowId else null)) return again()
+        val clicked = runCatching { gestureAt(button) }.getOrDefault(false)
+        Log.i(TAG, "start gesture accepted=$clicked elapsedMs=${policy.elapsed(checkedAt)}")
         finish(if (clicked) null else fallback)
     }
 
@@ -250,7 +267,7 @@ class AmapExitService : AccessibilityService() {
             if (Looper.myLooper() != Looper.getMainLooper() || !valid()) return false
             if (service.starting) service.cancel()
             if (service.pending) return false
-            val policy = AmapStartPolicy(stops.toList(), SystemClock.elapsedRealtime() + 12_000L)
+            val policy = AmapStartPolicy.forHandoff(stops, SystemClock.elapsedRealtime())
             service.pending = true
             service.starting = true
             service.startStage = "waiting"

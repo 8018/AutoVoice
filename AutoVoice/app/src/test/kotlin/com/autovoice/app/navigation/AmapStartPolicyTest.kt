@@ -39,6 +39,36 @@ class AmapStartPolicyTest {
         assertFalse(policy.matches(page))
     }
 
+    @Test fun slowColdStartAndTemporaryMissingRootCanStillStartExactlyOnce() {
+        val slow = AmapStartPolicy.forHandoff(listOf("学校", "车站"), 1000)
+        assertTrue(slow.observeForeground(true, "com.autovoice.app"))
+        assertTrue(slow.observeForeground(true, AmapExitPolicy.PACKAGE))
+        assertTrue(slow.observeForeground(true, null))
+        assertFalse(slow.observe(14_000, null))
+        assertFalse(slow.observe(19_000, 8))
+        assertTrue(slow.observe(19_350, 8))
+        assertFalse(slow.claim(19_400, null))
+        assertFalse(slow.observe(24_000, 9))
+        assertTrue(slow.observe(24_350, 9))
+        assertTrue(slow.claim(24_400, 9))
+        assertFalse(slow.claim(24_500, 9))
+    }
+
+    @Test fun expiryDuringFinalLookupOrLeavingMapInvalidatesTheStart() {
+        val late = AmapStartPolicy.forHandoff(listOf("学校", "车站"), 0)
+        assertFalse(late.observe(34_500, 4))
+        assertEquals(100L, late.pollDelay(34_900))
+        assertTrue(late.observe(34_990, 4))
+        assertFalse(late.claim(35_000, 4))
+        for (unlocked in listOf(true, false)) {
+            val left = AmapStartPolicy.forHandoff(listOf("学校", "车站"), 0)
+            assertTrue(left.observeForeground(true, AmapExitPolicy.PACKAGE))
+            assertFalse(left.observe(500, 1))
+            assertFalse(left.observeForeground(unlocked, if (unlocked) "other.app" else null))
+            assertFalse(left.claim(900, 1))
+        }
+    }
+
     @Test fun onlyTwoConsecutiveMatchesInOneWindowWithinDeadlineCanClickOnce() {
         assertFalse(policy.claim(0, 1))
         assertFalse(policy.claim(1, null))

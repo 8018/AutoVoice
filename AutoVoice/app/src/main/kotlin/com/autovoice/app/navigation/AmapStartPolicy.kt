@@ -2,6 +2,28 @@ package com.autovoice.app.navigation
 
 /** A single, short-lived authorization for one ordered route, never for an arbitrary map page. */
 internal class AmapStartPolicy(private val stops: List<String>, private val deadline: Long) {
+    companion object {
+        const val MAX_WAIT_MS = 35_000L
+        fun forHandoff(stops: List<String>, now: Long) = AmapStartPolicy(stops.toList(), now + MAX_WAIT_MS)
+    }
+
+    private var mapSeen = false
+
+    // Null roots are common during a cold start. A different foreground app after
+    // AMap was visible, or a locked screen, ends this authorization permanently.
+    fun observeForeground(unlocked: Boolean, foreground: String?): Boolean {
+        if (!unlocked || (mapSeen && foreground != null && foreground != AmapExitPolicy.PACKAGE)) consumed = true
+        if (foreground == AmapExitPolicy.PACKAGE) mapSeen = true
+        return !consumed
+    }
+
+    fun elapsed(now: Long) = now - (deadline - MAX_WAIT_MS)
+    fun pollDelay(now: Long): Long = when {
+        observedWindow != null -> 350L
+        elapsed(now) < 5_000L -> 350L
+        else -> 700L
+    }.coerceAtMost((deadline - now).coerceAtLeast(0L))
+
     data class Label(val text: String, val top: Int)
     private val count = Regex("""途经点\s*([0-9]+)\s*个""")
     private var observedWindow: Int? = null
@@ -25,11 +47,15 @@ internal class AmapStartPolicy(private val stops: List<String>, private val dead
     }
 
     // A transient or old window must never qualify on the first observation.
-    fun claim(now: Long, matchingWindow: Int?): Boolean {
+    fun observe(now: Long, matchingWindow: Int?): Boolean {
         if (expired(now)) return false
         val previous = observedWindow
         observedWindow = matchingWindow
-        if (matchingWindow == null || previous != matchingWindow) return false
+        return matchingWindow != null && previous == matchingWindow
+    }
+
+    fun claim(now: Long, matchingWindow: Int?): Boolean {
+        if (!observe(now, matchingWindow)) return false
         consumed = true
         return true
     }
