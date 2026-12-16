@@ -1,3 +1,4 @@
+import SafetySettings from './SafetySettings'
 import { useEffect, useRef, useState } from 'react'
 import type { Skill } from './types'
 import './studio.css'
@@ -189,6 +190,7 @@ export default function Studio({skills,dirty,page,connections,settings,onExit}:{
   const all=mode!=='single'&&mode!=='readonly'
   const [budget,setBudget]=useState(0)
   const [section,setSection]=useState(Math.max(0,paths.indexOf(page||'')))
+  const [policyDirty,setPolicyDirty]=useState(false)
   const tab=section
   useEffect(()=>{
     function sync(){setSection(Math.max(0,paths.indexOf(location.hash)))}
@@ -261,11 +263,11 @@ export default function Studio({skills,dirty,page,connections,settings,onExit}:{
     return ()=>{alive=false;stopped.current=true}
   },[])
   useEffect(()=>{
-    dirty.current=modified||busy
+    dirty.current=modified||busy||policyDirty
     const warn=(e:BeforeUnloadEvent)=>{if(dirty.current)e.preventDefault()}
     window.addEventListener('beforeunload',warn)
     return ()=>{dirty.current=false;window.removeEventListener('beforeunload',warn)}
-  },[modified,busy,dirty])
+  },[modified,busy,dirty,policyDirty])
 
   async function perform(fn:()=>Promise<void>){
     setBusy(true);setError('');setInfo('')
@@ -364,6 +366,7 @@ export default function Studio({skills,dirty,page,connections,settings,onExit}:{
     {error&&<p className="err" role="alert">{error}</p>}
     {info&&<p role="status">{info}</p>}
     {!workspace&&!error&&<p>加载中…</p>}
+    <SafetySettings active={tab===5} onDirty={setPolicyDirty}/>
     {tab===1&&connections}{tab===5&&settings}
     {workspace&&<>
     {[0,2,4].includes(tab)&&<section className="st-toolbar">

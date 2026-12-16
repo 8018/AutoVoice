@@ -107,6 +107,7 @@ internal class AppVoiceAssembly(private val context: Context) : VoiceSessionFact
                 onEmptyOutput = { id -> dmRef.get()?.conversation?.onPlaybackEnded(id) },
             )
             outputRef.set(output)
+            bindings.travelGuide.onNarration = output::narrate
             val business = DefaultBusinessHandler(vehicle,
                 onVehicleApplied = onVehicleApplied, onConversationMode = onConversationMode,
                 onExitDialogue = {

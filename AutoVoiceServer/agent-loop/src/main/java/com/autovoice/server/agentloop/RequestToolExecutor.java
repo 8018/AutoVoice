@@ -1,5 +1,6 @@
 package com.autovoice.server.agentloop;
 
+import com.autovoice.server.contracts.ContentSafetyPolicy;
 import java.util.ArrayList;
 import java.util.List;
 import java.util.concurrent.CompletableFuture;
@@ -154,7 +155,14 @@ public final class RequestToolExecutor {
             if (budget != null) budget.check();
         } catch (Throwable error) {
             if (error instanceof InterruptedException) Thread.currentThread().interrupt();
-            result = failure(call, error);
+            try {
+                result = failure(call, error);
+            } catch (RuntimeException terminal) {
+                // Complete shared reads exceptionally so duplicate callers cannot wait forever.
+                if (key != null) cache.remove(key, mine);
+                mine.completeExceptionally(terminal);
+                throw terminal;
+            }
         }
         if (result.error() && key != null) cache.remove(key, mine);
         mine.complete(result);
@@ -162,6 +170,7 @@ public final class RequestToolExecutor {
     }
 
     private AgentToolResult failure(AgentToolCall call, Throwable error) {
+        if (ContentSafetyPolicy.Blocked.causedBy(error)) throw new ContentSafetyPolicy.Blocked();
         return new AgentToolResult(call, errors.format(call, error), false, true);
     }
 }

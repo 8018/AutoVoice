@@ -44,6 +44,9 @@ public class SqliteSkillStore {
             if (!hasColumn(c, "skills", "scope")) {
                 st.execute("ALTER TABLE skills ADD COLUMN scope TEXT NOT NULL DEFAULT 'llm'");
             }
+            st.execute("CREATE TABLE IF NOT EXISTS content_policies ("
+                    + "version INTEGER PRIMARY KEY, snapshot TEXT NOT NULL, published_at INTEGER NOT NULL,"
+                    + "restored_from INTEGER, word_count INTEGER NOT NULL, semantic_mode TEXT NOT NULL)");
             st.execute("CREATE TABLE IF NOT EXISTS settings ("
                     + "key TEXT PRIMARY KEY, value TEXT NOT NULL)");
         } catch (SQLException e) {

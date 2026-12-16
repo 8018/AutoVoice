@@ -1,5 +1,7 @@
 package com.autovoice.server.gateway;
 
+import com.autovoice.server.safety.ContentSafety;
+
 import com.autovoice.server.contracts.Reply;
 import com.autovoice.server.contracts.SessionContext;
 import com.autovoice.server.contracts.TtsProvider;
@@ -55,7 +57,7 @@ final class GatewayTtsEndpoint implements AutoCloseable {
         try {
             boolean stream = Boolean.TRUE.equals(payload.get("stream")) && segmentId != null;
             executor.execute(() -> synthesizeAndSend(session, context, budget,
-                    text, segmentId, utteranceId, stream));
+                    ContentSafety.blocked("tts", text) ? ContentSafety.REFUSAL : text, segmentId, utteranceId, stream));
         } catch (RejectedExecutionException error) {
             downlink.sendError(session, context, "TTS_BUSY", "tts queue is full", segmentId);
         }

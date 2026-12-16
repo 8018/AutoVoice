@@ -14,6 +14,25 @@ import org.junit.jupiter.api.Assertions.assertThrows
 import org.junit.jupiter.api.Test
 
 class LocalSpeechRouteTest {
+    @Test fun safetyFinalAsrCannotBeLostWhenNluOmitsTranscript() = runBlocking {
+        val events = mutableListOf<String>()
+        val asr = AsrModule().apply {
+            bindLocal(AsrEngine { _, _, _ -> AsrResult("聊聊政 治", true) })
+        }
+        val nlu = NluModule().apply {
+            bindLocal(NluEngine { _, _, _ ->
+                events += "nlu"
+                NluResult(Intent.unknown("vehicle"))
+            })
+        }
+        val result = LocalSpeechRoute(asr, nlu,
+            onRecognized = { _, transcript -> events += transcript.text },
+            onResult = { _, _, _ -> events += "reported" },
+        ).run(byteArrayOf(1), "blocked")
+        assertEquals(listOf("nlu"), events)
+        assertEquals("聊聊政 治", result.recognizedText)
+    }
+
     @Test
     fun `ASR evidence and text arrive before the NLU candidate`() = runBlocking {
         val events = mutableListOf<String>()

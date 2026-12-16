@@ -5,6 +5,7 @@ import com.autovoice.voiceengine.api.EngineResult
 import com.autovoice.voicecore.DecisionEntry
 import com.autovoice.voicecore.Intent
 import com.autovoice.voicecore.NluResult
+import com.autovoice.safety.ContentRules
 import com.autovoice.voicecore.DeviceCandidate
 import com.autovoice.voicecore.Reply
 import java.util.LinkedHashMap
@@ -139,7 +140,8 @@ class OnDeviceRaceArbiter(
         val intent = nlu.intent
         val normalized = if (intent.isUnknown() || intent.isNavigationStop() || intent.domain == "window" || intent.domain == "conversation") {
             when (val result = DeviceCandidate.from(turnId, intent).result) {
-                is DeviceCandidate.Action -> nlu.copy(intent = result.intent)
+                is DeviceCandidate.Action -> nlu.copy(intent = result.intent,
+                    recognizedText = nlu.recognizedText?.takeIf { ContentRules.classify(it) == null })
                 is DeviceCandidate.Error -> nlu.copy(intent = Intent.unknown(intent.domain))
                 DeviceCandidate.Miss -> nlu
             }
