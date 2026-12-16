@@ -89,7 +89,7 @@ val verifyServerModuleBoundaries by tasks.registering {
             require(!vendor.containsMatchIn(it.readText())) { "Vendor routing in generic MCP module: $it" }
         }
 
-        for (module in listOf("llm", "speech-qwen-omni", "skill-mcp")) {
+        for (module in listOf("contracts", "agent-loop", "llm", "speech-qwen-omni", "skill-mcp")) {
             val implementation = Regex("""com\.autovoice\.server\.navigation(?:cap)?\.|resolve_navigation|NavigationTrace""")
             fileTree("$module/src/main/java").matching { include("**/*.java") }.forEach {
                 require(!implementation.containsMatchIn(it.readText())) {

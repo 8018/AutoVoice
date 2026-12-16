@@ -1,5 +1,6 @@
 package com.autovoice.server.evaluation;
 
+import com.autovoice.server.navigationcap.NavigationLocationPolicy;
 import com.autovoice.server.navigation.NavigationModelPolicy;
 import com.autovoice.server.contracts.*;
 import com.autovoice.server.contracts.EvaluationContract.*;
@@ -655,7 +656,7 @@ class EvaluationParityTest {
         var context = RequestLocation.attach(new SessionContext("test", "zh-CN", Map.of("requestClock", CLOCK)),
                 new RequestLocation(39.92, 116.45, "GCJ02", CLOCK.millis()-40, 40L, 12.0, "live",
                         CLOCK.millis(), 39.92, 116.45, "北京市"));
-        assertTrue(RequestLocation.planningPolicy(context).contains("位置年龄毫秒=40，"));
+        assertTrue(NavigationLocationPolicy.planningPolicy(context).contains("位置年龄毫秒=40，"));
         String bound = NavigationRequestContext.bind("resolve_navigation", "{}", context);
         assertEquals("116.45,39.92", JSON.readTree(bound).path("location").asText());
         assertEquals("北京市", JSON.readTree(bound).path("locationReferenceCity").asText());

@@ -1,5 +1,6 @@
 package com.autovoice.server.navigation;
 
+import com.autovoice.server.navigationcap.NavigationLocationPolicy;
 import com.autovoice.server.agentloop.AgentToolCall;
 import com.autovoice.server.agentloop.AgentToolResult;
 import com.autovoice.server.agentloop.ModelToolPolicy;
@@ -122,7 +123,7 @@ public enum NavigationModelPolicy implements ModelToolPolicy {
                     + "调用 resolve_navigation 并填写 routePreviewPreference，无明确偏好填 DEFAULT，等待用户选择目的地。"
                     + "这些请求禁止调用 navigate。";
         }
-        prompt += com.autovoice.server.contracts.RequestLocation.planningPolicy(ctx);
+        prompt += NavigationLocationPolicy.planningPolicy(ctx);
         String nearbyLocation = com.autovoice.server.contracts.RequestLocation.nearbyLocation(ctx);
         if (nearbyLocation != null) {
             prompt += "\n车辆坐标(lon,lat,GCJ02)=" + nearbyLocation + "。";
@@ -141,7 +142,7 @@ public enum NavigationModelPolicy implements ModelToolPolicy {
     }
 
     private static String locationPolicy(SessionContext context, List<FunctionTool> enabledTools) {
-        String policy = com.autovoice.server.contracts.RequestLocation.planningPolicy(context);
+        String policy = NavigationLocationPolicy.planningPolicy(context);
         String point = com.autovoice.server.contracts.RequestLocation.nearbyLocation(context);
         if (point == null) return policy;
         String location = policy + "\n车辆坐标(lon,lat,GCJ02)=" + point + ". ";
