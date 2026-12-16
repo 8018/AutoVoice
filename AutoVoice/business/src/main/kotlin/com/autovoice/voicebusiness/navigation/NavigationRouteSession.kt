@@ -5,12 +5,41 @@ data class MapPlan(
     val routes: List<MapRoute>? = null,
     val selectable: Boolean = true,
 )
-/** The itinerary is unavailable after process recovery, but the map identity can be verified. */
+data class MapWaypoint(val stopId: String, val target: NavigationTarget)
+enum class MapNavigationStatus { NAVIGATING, STOPPING }
+
+/** Identity-only recovery has no itinerary. Passed stops stay local for this trip's lifetime. */
 data class MapActiveTrip(
     val identity: MapTripIdentity, val trip: NavigationTrip?,
     val preference: RoutePreference = RoutePreference.DEFAULT,
     val requirements: Set<com.autovoice.navigation.Routing> = emptySet(),
-)
+    val passedWaypoints: List<MapWaypoint> = emptyList(),
+    val remainingWaypoints: List<MapWaypoint> = trip?.waypoints.orEmpty().mapIndexed { index, target ->
+        MapWaypoint("${identity.tripId}:${identity.revision}:$index", target)
+    },
+    val navigationStatus: MapNavigationStatus = MapNavigationStatus.NAVIGATING,
+) {
+    fun passed(count: Int): MapActiveTrip {
+        require(count in 1..remainingWaypoints.size)
+        val current = requireNotNull(trip)
+        return copy(
+            identity = identity.copy(revision = identity.revision + 1),
+            trip = current.copy(waypoints = current.waypoints.drop(count)),
+            passedWaypoints = passedWaypoints + remainingWaypoints.take(count),
+            remainingWaypoints = remainingWaypoints.drop(count),
+        )
+    }
+
+    fun rerouted(next: MapTripIdentity, route: NavigationTrip?): MapActiveTrip {
+        val previous = remainingWaypoints.toMutableList()
+        val stops = route?.waypoints.orEmpty().mapIndexed { index, target ->
+            val match = previous.firstOrNull { it.target === target } ?: previous.firstOrNull { it.target == target }
+            if (match != null) previous.remove(match)
+            match ?: MapWaypoint("${next.tripId}:${next.revision}:$index", target)
+        }
+        return copy(identity = next, trip = route, remainingWaypoints = stops)
+    }
+}
 data class MapSearch(
     val operationId: String,
     val identity: MapTripIdentity,
@@ -107,15 +136,17 @@ class NavigationRouteSession(private val elapsedMs: () -> Long) {
     fun started(
         request: MapStart,
         identity: MapTripIdentity = MapTripIdentity(request.tripId, 1, request.pathId),
+        recovered: MapActiveTrip? = null,
     ): Boolean {
         val plan = snapshot.plan?.request
         // Only a restored start has no plan. Its provider may already be guiding on a later revision.
         if (snapshot.starting != request || identity.tripId != request.tripId ||
             identity.revision < 1 || identity.pathId.isBlank() ||
             (identity.pathId != request.pathId && (plan != null || identity.revision == 1L))) return false
+        if (recovered != null && (plan != null || recovered.identity != identity)) return false
         retiredPaths.clear()
         if (identity.pathId != request.pathId) retiredPaths += request.pathId
-        snapshot = snapshot.copy(plan = null, starting = null, active = MapActiveTrip(
+        snapshot = snapshot.copy(plan = null, starting = null, active = recovered ?: MapActiveTrip(
             identity, plan?.trip, plan?.preference ?: RoutePreference.DEFAULT, plan?.requirements.orEmpty(),
         ))
         return true
@@ -139,13 +170,18 @@ class NavigationRouteSession(private val elapsedMs: () -> Long) {
     fun freshProgress(): MapProgress? =
         snapshot.progress?.takeIf { snapshot.stopping == null && elapsedMs() - it.observedAtMs in 0..30_000 }
 
+    fun invalidateProgress(identity: MapTripIdentity): Boolean {
+        if (snapshot.active?.identity != identity || snapshot.stopping != null) return false
+        snapshot = snapshot.copy(progress = snapshot.progress?.copy(remainingVerified = false), search = null)
+        return true
+    }
+
     fun passed(previous: MapTripIdentity, count: Int): Boolean {
         val active = snapshot.active?.takeIf { it.identity == previous } ?: return false
         val trip = active.trip ?: return false
         if (snapshot.stopping != null || count !in 1..trip.waypoints.size) return false
         snapshot = snapshot.copy(
-            active = active.copy(identity = previous.copy(revision = previous.revision + 1),
-                trip = trip.copy(waypoints = trip.waypoints.drop(count))),
+            active = active.passed(count),
             progress = null, search = null,
         )
         return true
@@ -156,22 +192,22 @@ class NavigationRouteSession(private val elapsedMs: () -> Long) {
         if (snapshot.stopping != null || pathId == previous.pathId || pathId.isBlank() || pathId in retiredPaths) return false
         retiredPaths += previous.pathId
         snapshot = snapshot.copy(
-            active = active.copy(identity = previous.copy(revision = previous.revision + 1, pathId = pathId), trip = trip),
+            active = active.rerouted(previous.copy(revision = previous.revision + 1, pathId = pathId), trip),
             progress = null, search = null,
         )
         return true
     }
 
     fun reserveStop(operationId: String): MapTripIdentity? {
-        val identity = snapshot.active?.identity ?: return null
+        val active = snapshot.active ?: return null
         if (snapshot.stopping != null) return null
-        snapshot = snapshot.copy(stopping = operationId)
-        return identity
+        snapshot = snapshot.copy(stopping = operationId, active = active.copy(navigationStatus = MapNavigationStatus.STOPPING))
+        return active.identity
     }
 
     fun stopFailed(operationId: String, identity: MapTripIdentity): Boolean {
         if (snapshot.stopping != operationId || snapshot.active?.identity != identity) return false
-        snapshot = snapshot.copy(stopping = null)
+        snapshot = snapshot.copy(stopping = null, active = snapshot.active?.copy(navigationStatus = MapNavigationStatus.NAVIGATING))
         return true
     }
 

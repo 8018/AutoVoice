@@ -42,6 +42,270 @@ class InTripEditingTest {
         assertEquals("proof0", evidence.single().place.evidenceRef)
     }
 
+    @Test fun compoundAddsNextDespiteNonLeadingFocusAndOnlyCommitsTheChosenPlace() {
+        val mall = Place("mall", "万达广场", Point(35.1, 111.1, Crs.GCJ02), evidenceRef = "mall-proof")
+        edit.accept(edit.capture(), "在超市后面加万达", Trip(Purpose.SEARCH,
+            listOf(Stop("m", "万达", listOf(mall))), queryRef = "mall-query"))
+        edit.accept(edit.capture(), "刚才那个不要了，再帮我找个加油站", offer("北加油站", "南加油站"))
+        previews.single()("旧预览")
+        assertNull(panel!!.confirm)
+        assertEquals("万达广场", edit.facts()["focusedStop"])
+        edit.presented(panel!!)
+        say("第二个")
+        assertEquals(2, previews.size)
+        assertTrue(sent.isEmpty())
+        previews.last()("路线")
+        edit.presented(panel!!)
+        say("就这样")
+        assertEquals(listOf("南加油站", "学校", "超市", "加油站"), sent.single().waypoints.map { it.name })
+        assertEquals("proof1", evidence.single().place.evidenceRef)
+    }
+
+    @Test fun failedCompoundLeavesDraftAndUndoRevertsBothOperationsTogether() {
+        say("学校放到第二站")
+        previews.single()("旧路线")
+        edit.presented(panel!!)
+        val old = edit.capture()
+        say("刚才那个不要了，再帮我找个加油站")
+        edit.accept(old, "确认", null)
+        assertEquals("学校", edit.facts()["focusedStop"])
+        assertEquals("ADD", edit.facts()["pendingEdit"])
+        assertEquals(1, previews.size)
+        assertTrue(sent.isEmpty())
+        edit.presented(panel!!)
+        edit.accept(edit.capture(), "北加油站", offer("北加油站"))
+        assertTrue(panel!!.prompt.contains("北加油站，再到超市，再到加油站"))
+        say("撤销刚才的操作")
+        previews.last()("路线")
+        edit.presented(panel!!)
+        say("确认")
+        assertEquals(listOf("超市", "学校", "加油站"), sent.single().waypoints.map { it.name })
+        assertTrue(evidence.isEmpty())
+    }
+
+    @Test fun ambiguousCompoundRetainsNextPositionAfterRouteClarification() {
+        twoMalls()
+        edit.accept(edit.capture(), "万达不去了，再加个加油站", offer("北加油站"))
+        assertTrue(previews.isEmpty())
+        edit.presented(panel!!)
+        say("第二个途经点")
+        previews.single()("路线")
+        edit.presented(panel!!)
+        say("确认")
+        assertEquals(listOf("北加油站","学校","万达西店"), sent.single().waypoints.map { it.name })
+    }
+
+    @Test fun explicitFuelReplacementIgnoresOtherFocusAndExcludesCurrentPlace() {
+        say("学校放到第二站")
+        val old = Place("old", "加油站", Point(33.0, 111.0, Crs.GCJ02), evidenceRef = "old")
+        val fresh = Place("new", "新加油站", Point(33.2, 111.0, Crs.GCJ02), evidenceRef = "new")
+        edit.accept(edit.capture(), "换一家加油站", Trip(Purpose.SEARCH,
+            listOf(Stop("s", "加油站", listOf(old, fresh))), queryRef = "q"))
+        assertEquals(2, previews.size)
+        previews.last()("新路线")
+        edit.presented(panel!!)
+        say("确认")
+        assertEquals(listOf("超市", "学校", "新加油站"), sent.single().waypoints.map { it.name })
+        assertEquals("new", evidence.single().place.evidenceRef)
+    }
+
+    @org.junit.jupiter.params.ParameterizedTest
+    @org.junit.jupiter.params.provider.ValueSource(strings = ["顺路去加油站", "加一个加油站", "新增一站加油站", "添加途经点加油站"])
+    fun genericFuelAddUsesActivePathInsteadOfAnUnscopedCloudResult(text: String) {
+        val calls = mutableListOf<MapAlongCategory>()
+        val editor = InTripEditing({ "trip:1:path" }, { base }, { panel = it },
+            { _, _, _ -> error("未收到沿途结果") }, { _, _, _, _, _ -> error("未确认") },
+            searchAlong = { category, valid, done ->
+                assertTrue(valid())
+                calls.add(category)
+                done(null)
+            })
+        editor.accept(editor.capture(), text, offer("非沿途推荐"))
+        assertEquals(listOf(MapAlongCategory.GAS), calls)
+        assertTrue(panel!!.prompt.contains("原草稿未变"))
+    }
+
+    @Test fun alongSearchOwnsCompoundSelectionAndDoesNotReplayOnProgress() {
+        val id = MapTripIdentity("trip", 1, "path")
+        val route = MapActiveTrip(id, base)
+        var search: MapSearch? = null
+        val calls = mutableListOf<MapAlongCategory>()
+        val editor = InTripEditing({ "trip:1:path" }, { base }, { panel = it },
+            { _, _, done -> previews.add(done) },
+            { _, trip, _, _, valid -> if (valid()) sent.add(trip) },
+            along = { search }, activeRoute = { route }, searchAlong = { category, valid, done ->
+                assertTrue(valid())
+                calls.add(category)
+                search = MapSearch("search", id)
+                done(search)
+            })
+        editor.accept(editor.capture(), "学校放到第二站", null)
+        editor.accept(editor.capture(), "刚才那个不要了，再帮我找个加油站", offer("非沿途地点"))
+        assertEquals(listOf(MapAlongCategory.GAS), calls)
+        assertEquals("1", editor.facts()["draftRevision"])
+        val results = listOf("甲加油站", "乙加油站").mapIndexed { index, name ->
+            MapAlongStop(NavigationTarget(name, 34.0 + index, 111.0))
+        }
+        search = MapSearch("search", id, results)
+        val snapshot = NavigationRouteSnapshot(active = route, search = search)
+        editor.routeUpdated(snapshot)
+        val list = requireNotNull(panel)
+        editor.routeUpdated(snapshot)
+        assertSame(list, panel)
+        assertEquals(listOf("甲加油站", "乙加油站"), list.options.map { it.second })
+        editor.presented(list)
+        editor.fromMap(snapshot, 1)
+        editor.routeUpdated(snapshot)
+        assertEquals(2, previews.size)
+        assertEquals("2", editor.facts()["draftRevision"])
+        assertNull(editor.click(list, list.options.first().first))
+        previews.last()("路线")
+        editor.presented(panel!!)
+        editor.accept(editor.capture(), "确认", null)
+        assertEquals(listOf("乙加油站", "超市", "加油站"), sent.single().waypoints.map { it.name })
+    }
+
+    @Test fun lateSearchStartAndDuplicateCallbackCannotConsumeAnotherEdit() {
+        val id = MapTripIdentity("trip", 1, "path")
+        var search: MapSearch? = null
+        lateinit var valid: () -> Boolean
+        lateinit var complete: (MapSearch?) -> Unit
+        val editor = InTripEditing({ "trip:1:path" }, { base }, { panel = it },
+            { _, _, done -> previews.add(done) }, { _, _, _, _, _ -> error("no authorization") },
+            along = { search }, searchAlong = { _, check, done -> valid = check; complete = done })
+        editor.accept(editor.capture(), "换个加油站", null)
+        assertTrue(valid())
+        val first = complete
+        editor.accept(editor.capture(), "学校放到第二站", null)
+        assertFalse(valid())
+        editor.accept(editor.capture(), "超市不去了，再加个加油站", null)
+        search = MapSearch("s", id, listOf(MapAlongStop(NavigationTarget("东站", 34.0, 111.0))))
+        first(search)
+        assertEquals(1, previews.size)
+        assertTrue(valid())
+        complete(search)
+        assertFalse(valid())
+        complete(search)
+        assertEquals(2, previews.size)
+        assertTrue(panel!!.prompt.contains("东站，再到学校，再到加油站"))
+    }
+
+    @Test fun refreshedMapSearchCannotApplyAnOldOrdinalToAnotherList() {
+        val id = MapTripIdentity("trip", 1, "path")
+        val route = MapActiveTrip(id, base)
+        var search: MapSearch? = null
+        val values = listOf("东站", "西站").mapIndexed { index, name ->
+            MapAlongStop(NavigationTarget(name, 34.0 + index, 111.0))
+        }
+        val editor = InTripEditing({ "trip:1:path" }, { base }, { panel = it },
+            { _, _, done -> previews.add(done) }, { _, _, _, _, _ -> error("no authorization") },
+            along = { search }, searchAlong = { _, _, done ->
+                search = MapSearch("first", id, values)
+                done(search)
+            })
+        editor.accept(editor.capture(), "换一家加油站", null)
+        val old = requireNotNull(panel)
+        editor.presented(old)
+        val frozen = editor.capture()
+        search = MapSearch("second", id, values.reversed())
+        editor.routeUpdated(NavigationRouteSnapshot(active = route, search = search))
+        assertNull(editor.click(old, old.options.last().first))
+        editor.accept(frozen, "第二个", null)
+        assertEquals(Step.NEED_STOP, panel!!.step)
+        assertEquals("0", editor.facts()["draftRevision"])
+        assertTrue(previews.isEmpty())
+    }
+
+    @Test fun searchFailureOrCancellationCannotRemoveTheOriginalStop() {
+        val id = MapTripIdentity("trip", 1, "path")
+        val route = MapActiveTrip(id, base)
+        var search: MapSearch? = null
+        val editor = InTripEditing({ "trip:1:path" }, { base }, { panel = it },
+            { _, _, done -> previews.add(done) },
+            { _, _, _, _, _ -> error("no authorization") },
+            along = { search }, searchAlong = { _, _, done -> search = MapSearch("s", id); done(search) })
+        editor.accept(editor.capture(), "超市不去了，再加个加油站", null)
+        search = null
+        editor.routeUpdated(NavigationRouteSnapshot(active = route))
+        assertEquals("0", editor.facts()["draftRevision"])
+        assertEquals(Step.NEED_STOP, panel!!.step)
+        editor.accept(editor.capture(), "取消修改", null)
+        search = MapSearch("s", id, listOf(MapAlongStop(NavigationTarget("东站", 34.0, 111.0))))
+        editor.routeUpdated(NavigationRouteSnapshot(active = route, search = search))
+        assertNull(panel)
+        assertTrue(previews.isEmpty())
+    }
+
+    @Test fun samePathVerificationLossRevokesBothVoiceAndButtonBeforeRepreview() {
+        val route = MapActiveTrip(MapTripIdentity("trip", 1, "path"), base)
+        val snapshot = NavigationRouteSnapshot(active = route)
+        var verified = true
+        var identity: String? = "trip:1:path"
+        val editor = InTripEditing({ identity }, { base.takeIf { verified } },
+            { panel = it }, { _, _, done -> previews.add(done) },
+            { _, _, _, _, _ -> error("不可复用旧确认") }, activeRoute = { route })
+        editor.accept(editor.capture(), "删除超市", null)
+        previews.single()("旧预览")
+        val old = requireNotNull(panel)
+        editor.presented(old)
+        val voice = editor.capture()
+        verified = false
+        editor.routeUpdated(snapshot)
+        assertNull(panel!!.confirm)
+        verified = true
+        repeat(2) { editor.routeUpdated(snapshot) }
+        assertEquals(2, previews.size)
+        previews.last()("新预览")
+        editor.presented(panel!!)
+        editor.accept(voice, "确认", null)
+        editor.click(old, old.confirm)
+        assertTrue(panel!!.prompt.contains("新预览"))
+        identity = null
+        editor.routeUpdated(NavigationRouteSnapshot())
+        assertNull(panel)
+    }
+
+    @Test fun verifiedPassageDropsOnlyAnUntouchedPrefixAndRequiresFreshConfirmation() {
+        val id = MapTripIdentity("trip", 1, "path")
+        var route = MapActiveTrip(id, base)
+        var verified = true
+        val editor = InTripEditing({ "trip:${route.identity.revision}:path" }, { route.trip.takeIf { verified } },
+            { panel = it }, { _, _, done -> previews.add(done) },
+            { _, trip, _, _, valid -> if (valid()) sent.add(trip) }, activeRoute = { route })
+        editor.accept(editor.capture(), "删除超市", null)
+        previews.single()("旧路线")
+        editor.presented(panel!!)
+        val old = editor.capture()
+        verified = false
+        route = route.copy(identity = id.copy(revision = 2), trip = base.copy(waypoints = base.waypoints.drop(1)),
+            passedWaypoints = route.remainingWaypoints.take(1), remainingWaypoints = route.remainingWaypoints.drop(1))
+        val snapshot = NavigationRouteSnapshot(active = route)
+        editor.routeUpdated(snapshot)
+        editor.accept(old, "确认", null)
+        assertEquals(1, previews.size)
+        verified = true
+        repeat(3) { editor.routeUpdated(snapshot) }
+        assertEquals(2, previews.size)
+        assertTrue(sent.isEmpty())
+        previews.last()("新路线")
+        editor.presented(panel!!)
+        editor.accept(editor.capture(), "确认", null)
+        assertEquals(listOf("加油站"), sent.single().waypoints.map { it.name })
+    }
+
+    @Test fun legacyConnectionCannotTurnInsertionIntoANewDestination() {
+        val controller = NavigationInputController({ panel = it }, { error("不应启动新行程") },
+            activeTrip = { active }, editing = edit, supportsEdit = { false })
+        for ((index, text) in listOf("在超市后面加万达", "超市之后再去万达", "换一家加油站").withIndex()) {
+            val id = "legacy-$index"
+            controller.capture(id, text)
+            assertTrue(controller.adopt(com.autovoice.business.AdoptedTurn(id, text))!!.contains("不支持"))
+            assertNull(controller.current)
+            assertNull(panel)
+        }
+        assertFalse(InTripEditing.isEditRequest("午饭后去开会"))
+    }
+
     private fun twoMalls() {
         current = base.copy(waypoints = base.waypoints.mapIndexed { i, target ->
             if (i == 0) target else target.copy(name = if (i == 1) "万达东店" else "万达西店")

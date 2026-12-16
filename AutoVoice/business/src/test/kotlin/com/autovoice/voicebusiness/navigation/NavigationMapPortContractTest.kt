@@ -37,7 +37,10 @@ class NavigationMapPortContractTest {
         assertTrue(state.changeRoute(original, revised.pathId))
         assertFalse(state.changeRoute(revised, original.pathId))
         assertEquals(revised, state.reserveStop("stop"))
+        assertEquals(MapNavigationStatus.STOPPING, state.snapshot.active?.navigationStatus)
         assertFalse(state.changeRoute(revised, "late"))
+        assertTrue(state.stopFailed("stop", revised))
+        assertEquals(MapNavigationStatus.NAVIGATING, state.snapshot.active?.navigationStatus)
         assertTrue(state.arrived(revised))
     }
 
@@ -81,6 +84,29 @@ class NavigationMapPortContractTest {
         assertEquals(planned.preference, next.preference)
         assertEquals(planned.requirements, next.requirements)
         assertNull(state.snapshot.search)
+    }
+
+    @Test fun sameNamedStopsKeepSeparateIdsAcrossReorderPassageAndReroute() {
+        val a = NavigationTarget("学校", 31.1, 121.2)
+        val b = a.copy(latitude = 31.3)
+        val route = trip.copy(waypoints = listOf(a, b))
+        assertTrue(state.beginPlan(request.copy(trip = route)))
+        assertTrue(state.routes(request.id, listOf(option)))
+        assertTrue(state.started(requireNotNull(state.reserveStart("s", request.id, option.id))))
+        val start = requireNotNull(state.snapshot.active)
+        val (first, second) = start.remainingWaypoints
+        assertNotEquals(first.stopId, second.stopId)
+        assertTrue(state.changeRoute(start.identity, "edited", route.copy(waypoints = listOf(b, a))))
+        val edited = requireNotNull(state.snapshot.active)
+        assertEquals(listOf(second, first), edited.remainingWaypoints)
+        assertTrue(state.passed(edited.identity, 1))
+        assertTrue(state.changeRoute(requireNotNull(state.snapshot.active).identity, "rerouted"))
+        val next = requireNotNull(state.snapshot.active)
+        assertEquals(listOf(second), next.passedWaypoints)
+        assertEquals(listOf(first), next.remainingWaypoints)
+        assertEquals(listOf(a), next.trip?.waypoints)
+        assertTrue(state.arrived(next.identity))
+        assertNull(state.snapshot.active)
     }
 
     @Test fun onlyCommittedStartCanConsumeOneAuthorizationEvenAfterAnException() {

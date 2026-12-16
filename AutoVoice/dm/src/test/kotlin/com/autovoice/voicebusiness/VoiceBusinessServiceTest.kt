@@ -39,6 +39,48 @@ import org.junit.jupiter.api.Test
 
 @OptIn(ExperimentalCoroutinesApi::class)
 class VoiceBusinessServiceTest {
+    @Test fun zoneChangeRevokesTasksBeforeCaptureButManualAndTypedContinuationKeepThem() = runTest {
+        val context = ContextCoordinator(emptyList())
+        val events = mutableListOf<String>()
+        val port = object : FakeEngine() {
+            override fun reserveText(requestId: String, text: String) = TextSubmission.ACCEPTED
+            override fun commitText(requestId: String) = true
+        }
+        val service = VoiceBusinessService(
+            tts = RecordingOutput(), engine = port, scope = backgroundScope,
+            business = BusinessHandler { error("stale execution") },
+            adoptedInput = ContextualInput(object : AdoptedInputHandler {
+                override fun capture(turnId: String, text: String?) { events += text ?: turnId }
+                override fun transcript(turnId: String, text: String) = Unit
+                override fun adopt(turn: AdoptedTurn): String? = null
+                override fun endInteraction() { events += "reset" }
+            }, context),
+        )
+        service.onWake(WakeEvent("", 2, "first"))
+        context.capture("previous", "导航")
+        context.reply("previous", "选哪个")
+        service.onWake(WakeEvent("", 2, "manual"))
+        assertEquals(1, (context.freeze("continuation")["history"] as List<*>).size)
+        service.onFollowUpExpired(requireNotNull(service.conversation.snapshot.value.interactionId))
+        assertEquals(TextSubmission.ACCEPTED, service.submitText("第二个"))
+        assertEquals(2, port.startedZone)
+        assertEquals(2, service.conversation.snapshot.value.doa)
+        assertEquals(listOf("第二个"), events)
+        context.capture("typed", "查询天气")
+        context.reply("typed", "晴天")
+        service.onWake(WakeEvent("唤醒", 3, "change"))
+        service.onCapture(CaptureEvent.Started(Capture("rear", 3), false))
+        service.onCapture(CaptureEvent.Opened(Capture("rear", 3)))
+        assertEquals(emptyList<Any>(), context.freeze("rear")["history"])
+        service.onCapture(CaptureEvent.Started(Capture("back", 2), false))
+        assertEquals(2, service.conversation.snapshot.value.doa)
+        service.onTurnResult("rear", EngineResult.Cloud(TextReply("迟到")))
+        assertEquals(null, service.conversation.snapshot.value.turnId)
+        service.exitCurrentDialogue()
+        assertEquals(listOf("第二个", "reset", "rear", "reset", "back", "reset"), events)
+        service.close()
+    }
+
     @Test fun streamingHistoryRequiresCurrentTurnAndAppliedAction() = runTest {
         val intent = Intent("1.0", "climate", "apply", emptyMap(), 1.0, "climate")
         fun checkStream(result: BusinessResult?, stale: Boolean = false) {

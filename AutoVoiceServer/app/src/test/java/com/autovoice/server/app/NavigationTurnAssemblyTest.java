@@ -30,6 +30,24 @@ class NavigationTurnAssemblyTest {
     private static final String CAPABILITY = "navigation_proposal_v1";
 
     @org.junit.jupiter.api.Test
+    void displayedEditAnswersDoNotTriggerAnotherModelOrPlaceLookup() {
+        var service = new NavigationTurnService(true, null, null, java.time.Clock.systemUTC());
+        var snapshot = TurnContext.parse(Map.of("turnId", "edit", "history", List.of(), "focus", "navigation",
+                "domains", Map.of("navigation", Map.of("status", "ACTIVE", "expectation", "DETAILS"))), "edit");
+        var context = new SessionContext("s", "zh-CN", Map.of(
+                NavigationTurns.CONNECTION, new NavigationTurns.Connection("s", "epoch", service),
+                NavigationTurns.INPUT, new NavigationTurns.Input("edit", null, null),
+                TurnContext.FIELD, snapshot, TurnContext.EDIT, true));
+        for (var answer : List.of("选第二个", "不对，是第一个", "确认修改", "取消修改")) {
+            var result = service.complete(context, answer, "edit", (text, ctx) -> {
+                throw new AssertionError("unexpected model call");
+            }).join();
+            assertNull(result.navigation());
+            assertNull(result.intent());
+        }
+    }
+
+    @org.junit.jupiter.api.Test
     void missingStopAnswerWaitsForTargetedRefineWithoutCallingTheModel() {
         var service = new NavigationTurnService(true,null,null,java.time.Clock.systemUTC());
         var context = new SessionContext("session","zh-CN",Map.of(
@@ -145,6 +163,8 @@ class NavigationTurnAssemblyTest {
     @CsvSource({"再加个万达广场,true", "再加一个万达广场,true", "中途加个万达广场,true", "把第二站换成上海站,true",
             "给我添加途经点上海站,true", "新增一站万达广场,true", "在超市后面加万达,true", "超市之后再去万达,true",
             "在第二站后，再加上海站,true", "午饭后去开会,false", "午饭之后再去开会,false",
+            "换一家加油站,true", "换个加油站,true", "刚才那个不要了，再帮我找个加油站,true",
+            "超市不去了，再加个加油站,true", "翻译换一家加油站,false", "换个音乐,false",
             "播报天气,false", "翻译添加途经点,false"})
     void explicitEditsDuringActiveNavigationDoNotRequireFocus(String text, boolean editing) {
         var summary = TurnContext.parse(Map.of("turnId", "input", "history", List.of(),
@@ -152,6 +172,16 @@ class NavigationTurnAssemblyTest {
         var context = new SessionContext("s", "zh-CN", Map.of(TurnContext.FIELD, summary));
         assertFalse(NavigationTurnService.editingPlace(context, text));
         assertEquals(editing, NavigationTurnService.editingPlace(context.withAttr(TurnContext.EDIT, true), text));
+    }
+
+    @org.junit.jupiter.api.Test void compoundEditMustNotLookUpTheDiscardedStopOrAnAnchor() {
+        assertFalse(NavigationTurnService.matchesNewPlace("万达不要了，再找个加油站", "万达"));
+        assertFalse(NavigationTurnService.matchesNewPlace("把万达换成超市", "万达"));
+        assertFalse(NavigationTurnService.matchesNewPlace("在学校后面加万达", "学校"));
+        assertTrue(NavigationTurnService.matchesNewPlace("刚才那个不要了，再帮我找个加油站", "加油站"));
+        assertTrue(NavigationTurnService.matchesNewPlace("万达不去了，再加个车站", "车站"));
+        assertTrue(NavigationTurnService.matchesNewPlace("换一家加油站", "加油站"));
+        assertTrue(NavigationTurnService.matchesNewPlace("在学校后面加万达", "万达"));
     }
 
     static McpSkillRegistry source(AtomicInteger reads) {

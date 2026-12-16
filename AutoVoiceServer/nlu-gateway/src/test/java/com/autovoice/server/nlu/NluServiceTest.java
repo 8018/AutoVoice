@@ -10,6 +10,22 @@ import org.junit.jupiter.api.Test;
 import static org.junit.jupiter.api.Assertions.*;
 
 class NluServiceTest {
+    @Test void navigationAnswersBypassUnrelatedNluOnlyOnThisFocusedTurn() {
+        var turn = com.autovoice.server.contracts.TurnContext.parse(java.util.Map.of(
+                "turnId", "t", "focus", "navigation", "history", java.util.List.of(),
+                "domains", java.util.Map.of("navigation", java.util.Map.of(
+                        "status", "ACTIVE", "expectation", "DETAILS"))), "t");
+        var calls = new java.util.ArrayList<String>();
+        NluService service = text -> { calls.add(text); return NluService.NONE.recognize(text); };
+        for (var text : java.util.List.of("第二个", "选最后一个", "确认", "继续修改", "不对，是第一个"))
+            assertTrue(service.validated("t", text, turn).join().isEmpty());
+        service.validated("t", "空调调到二十二度", turn).join();
+        service.validated("t", "结束导航", turn).join();
+        service.validated("t", "第二个", null).join();
+        service.validated("other", "确认", turn).join();
+        assertEquals(java.util.List.of("空调调到二十二度", "结束导航", "第二个", "确认"), calls);
+    }
+
     @Test void sendsOnlyTranscriptAndDegradesOnFailure() throws Exception {
         var server = HttpServer.create(new InetSocketAddress("127.0.0.1", 0), 0);
         var body = new AtomicReference<String>();

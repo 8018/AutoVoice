@@ -34,6 +34,12 @@ public final class NavigationTurnService implements NavigationTurns {
     private static final Pattern INSERT_AFTER = Pattern.compile(
             "^(?!翻译|他说|她说)(?!.*(?:早饭|早餐|午饭|午餐|晚饭|晚餐|下班|开会|散会)(?:之后|后))"
             + "[^，,。！？]+?(?:(?:之后|后面|后)[，,]?再?加|(?:之后|后面)[，,]?再去).+");
+    private static final Pattern COMPOUND_EDIT = Pattern.compile(
+            "^(?!翻译|他说|她说|怎么说).+?(?:不要了|不去了|删掉)[，,]?再(?:帮我)?(?:找|加|去)(.+)$");
+    private static final Pattern REPLACEMENT = Pattern.compile(
+            "^(?:请|帮我|再)*换(?:一家|一个|个)(?!音乐|歌|频道)(.+)$");
+    private static final Pattern EDIT_TARGET = Pattern.compile(
+            "^.+?(?:换成|改成|改为|(?:之后|后面|后)[，,]?再?(?:加|去))(.+)$");
     private static final Pattern CONDITIONAL = Pattern.compile("营业中|正在营业|还开着|现在开门|24小时|充电规划|沿途充电|剩余电量|续航|补能|可用充电桩");
     private static final Pattern CLAIM = Pattern.compile("(?:已|为您|为你|正在|马上).{0,12}(?:导航|启动地图)|导航.{0,6}(?:已启动|已开始)");
     private static final Duration TTL = Duration.ofMinutes(3);
@@ -113,6 +119,10 @@ public final class NavigationTurnService implements NavigationTurns {
 
     private CompletableFuture<Reply> resolve(AdoptableTurn turn, SessionContext context, String text,
                                               String utteranceId, LlmProvider model) {
+        var snapshot = TurnContext.from(context);
+        if (turn != null && snapshot != null && Boolean.TRUE.equals(context.attrs().get(TurnContext.EDIT))
+                && snapshot.deviceNavigationAnswer(utteranceId, text))
+            return CompletableFuture.completedFuture(Reply.ofText(CHECK));
         if (turn != null && turn.input().base() != null && (DEVICE_INPUT.matcher(text.strip()).matches()
                 || (NavigationWire.REFINE_EXPECTATION_PREFIX + turn.input().base().revision())
                         .equals(turn.input().expectationId())))
@@ -167,7 +177,19 @@ public final class NavigationTurnService implements NavigationTurns {
                 || (!summary.navigationActive() && !"navigation".equals(summary.focus()))) return false;
         String pending = summary.navigation().get("pendingEdit");
         return "ADD".equals(pending) || "REPLACE".equals(pending) || EDIT_PLACE.matcher(text).find()
-                || INSERT_AFTER.matcher(text).matches();
+                || INSERT_AFTER.matcher(text).matches()
+                || COMPOUND_EDIT.matcher(text).matches() || REPLACEMENT.matcher(text).matches();
+    }
+
+    static boolean matchesNewPlace(String text, String name) {
+        if (name.isBlank()) return false;
+        String utterance = text.replaceAll("\\s+", "");
+        // A named old stop or an insertion anchor is not the place the user wants to add.
+        for (var pattern : List.of(COMPOUND_EDIT, EDIT_TARGET, REPLACEMENT)) {
+            var match = pattern.matcher(utterance);
+            if (match.matches()) return match.group(1).contains(name);
+        }
+        return utterance.contains(name);
     }
 
     private boolean restricted(String text) {
@@ -204,7 +226,7 @@ public final class NavigationTurnService implements NavigationTurns {
                     var stops = args.path("destinations");
                     String name = stops.path(0).asText("").replaceAll("\\s+", "");
                     if (!stops.isArray() || stops.size() != 1 || name.isBlank()
-                            || !text.replaceAll("\\s+", "").contains(name))
+                            || !matchesNewPlace(text, name))
                         throw new ToolFailure("请只提供一个新的地点。");
                 }
                 // Device owns the operation. Keep the original transcript for the client and

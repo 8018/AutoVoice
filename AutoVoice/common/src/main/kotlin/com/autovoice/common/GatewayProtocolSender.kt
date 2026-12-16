@@ -23,6 +23,8 @@ class GatewayProtocolSender(
 ) {
     companion object {
         const val TEXT_RECOGNITION_CAPABILITY = "text_recognition_v1"
+        private const val IDLE_TARGET_BYTES = 300
+        private const val ACTIVE_TARGET_BYTES = 2048
         private const val MAX_CONTEXT_BYTES = 4096
         private val gson = Gson()
     }
@@ -53,7 +55,11 @@ class GatewayProtocolSender(
         }
         val frozen = gson.toJsonTree(source).asJsonObject
         val exchanges = frozen.getAsJsonArray("history")
-        while (gson.toJson(frozen).toByteArray(Charsets.UTF_8).size > MAX_CONTEXT_BYTES) {
+        // Drop complete old exchanges first. Preserve the newest pair within the hard limit.
+        val target = if (domains.isEmpty()) IDLE_TARGET_BYTES else ACTIVE_TARGET_BYTES
+        while (true) {
+            val size = gson.toJson(frozen).toByteArray(Charsets.UTF_8).size
+            if (size <= target || (exchanges.size() <= 1 && size <= MAX_CONTEXT_BYTES)) break
             if (exchanges.size() == 0 || (exchanges.size() == 1 && domains.isEmpty())) return null
             exchanges.remove(0)
         }

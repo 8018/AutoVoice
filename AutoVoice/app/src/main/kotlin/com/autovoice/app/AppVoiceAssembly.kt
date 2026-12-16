@@ -38,7 +38,7 @@ internal class AppVoiceAssembly(private val context: Context) : VoiceSessionFact
         val vehicleContext = request.vehicleContext
         val navigationInput = request.navigationInput
         val contexts = ContextCoordinator(listOf(
-            BusinessContextProvider(navigationInput::summary),
+            BusinessContextProvider(navigationInput::capturedSummary),
             BusinessContextProvider {
                 if (vehicle.isAcOn) DomainSummary("climate", mapOf("power" to "on",
                     "driverCelsius" to vehicle.acTemperature.toString())) else null

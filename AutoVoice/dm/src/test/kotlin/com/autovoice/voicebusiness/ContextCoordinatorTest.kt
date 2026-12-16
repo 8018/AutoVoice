@@ -5,6 +5,19 @@ import org.junit.jupiter.api.Assertions.*
 import org.junit.jupiter.api.Test
 
 class ContextCoordinatorTest {
+    @Test fun providersReceiveTheInputTurnEvenWhenTransportReadsLater() {
+        val reads = mutableListOf<String>()
+        val coordinator = ContextCoordinator(listOf(BusinessContextProvider { turnId ->
+            reads += turnId
+            DomainSummary("navigation", mapOf("turn" to turnId), true)
+        }))
+        coordinator.capture("old", "第一个")
+        coordinator.capture("new", "第二个")
+        val old = coordinator.freeze("old")
+        assertEquals(listOf("old", "new"), reads)
+        assertEquals(mapOf("navigation" to mapOf("turn" to "old")), old["domains"])
+    }
+
     @Test fun freezesOnceAndScopesAcceptedHistory() {
         var value = "one"
         val context = ContextCoordinator(listOf(BusinessContextProvider {

@@ -57,6 +57,8 @@ class VoiceBusinessService(
     private val adoptedInput: AdoptedInputHandler? = null,
 ) : EngineEvents {
     private val output = tts
+    // The listen window can expire while a displayed task is still answerable.
+    @Volatile private var lastInputZone: Int? = null
     private var dialogueIdleJob: Job? = null
     private var lastDialogueSnapshot = DialogueSnapshot()
     private var lastFollowUpCapture: String? = null
@@ -86,9 +88,13 @@ class VoiceBusinessService(
     @Synchronized
     override fun onWake(event: WakeEvent) {
         finishOpenRounds("new_interaction")
+        val previous = lastInputZone
+        if (previous != null && previous != event.doa) adoptedInput?.endInteraction()
+        else if (event.keyword.isNotBlank() || conversation.snapshot.value.state == DialogueState.DORMANT)
+            adoptedInput?.resetMemory()
+        lastInputZone = event.doa
         engine.restartRecognitionForWake(event.doa)
-        adoptedInput?.resetMemory()
-        conversation.onWake()
+        conversation.onWake(event.doa)
     }
 
     /** Business admission owns the turn; the engine port only produces its cloud candidate. */
@@ -102,9 +108,10 @@ class VoiceBusinessService(
         if (reservation != TextSubmission.ACCEPTED) return reservation
         var committed = false
         try {
-            val admitted = conversation.beginExplicitText(requestId) {
+            val zone = lastInputZone
+            val admitted = conversation.beginExplicitText(requestId, zone) {
                 finishOpenRounds("new_explicit_text")
-                engine.startRecognition(MONO_INPUT_ZONE)
+                engine.startRecognition(zone ?: MONO_INPUT_ZONE)
             }
             if (!admitted) return TextSubmission.BUSY
             onAccepted(requestId)
@@ -131,6 +138,16 @@ class VoiceBusinessService(
         val id = event.capture.recordId
         when (event) {
             is CaptureEvent.Started -> {
+                val zone = event.capture.doa
+                val current = conversation.snapshot.value
+                if (current.state != DialogueState.DORMANT && current.doa != zone) {
+                    if (lastInputZone != null && lastInputZone != zone) {
+                        adoptedInput?.endInteraction()
+                        finishOpenRounds("input_zone_changed")
+                    }
+                    lastInputZone = zone
+                    conversation.onWake(zone)
+                }
                 adoptedInput?.capture(id)
                 conversation.beginCapture(id)
                 if (event.interruptPlayback) output.stop(PlaybackInterruptionReason.NEW_TURN)
@@ -249,7 +266,7 @@ class VoiceBusinessService(
     }
 
     fun exitCurrentDialogue() {
-        adoptedInput?.resetMemory()
+        adoptedInput?.endInteraction()
         finishOpenRounds("dialogue_exited")
         output.stop(PlaybackInterruptionReason.INTERACTION_CLOSED)
         conversation.reset()
@@ -274,7 +291,8 @@ class VoiceBusinessService(
     }
 
     fun resetDialogue() {
-        adoptedInput?.resetMemory()
+        lastInputZone = null
+        adoptedInput?.endInteraction()
         finishOpenRounds("dialogue_reset")
         conversation.reset()
     }

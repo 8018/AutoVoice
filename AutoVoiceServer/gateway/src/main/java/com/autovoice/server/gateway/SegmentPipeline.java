@@ -174,7 +174,8 @@ public final class SegmentPipeline {
                                 OnlineAsrSink downstreamAsr, CompletableFuture<OnlineSpeechResult> streamingOnline,
                                 CompletableFuture<?> stopWaiting, CompletableFuture<String> transcript) {
         var nluF = transcript.thenCompose(text -> text.isBlank()
-                ? NluService.NONE.recognize(text) : nlu.validated(utteranceId, text));
+                ? NluService.NONE.recognize(text) : nlu.validated(utteranceId, text,
+                com.autovoice.server.contracts.TurnContext.from(ctx)));
         OnlineAsrSink fork = new OnlineAsrSink() {
             public void onTurnEstablished() { downstreamAsr.onTurnEstablished(); }
             public void onError(Throwable error) { downstreamAsr.onError(error); }

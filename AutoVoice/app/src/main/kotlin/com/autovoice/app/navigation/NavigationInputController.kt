@@ -2,6 +2,7 @@ package com.autovoice.app.navigation
 
 import com.autovoice.business.AdoptedInputHandler
 import com.autovoice.business.AdoptedTurn
+import com.autovoice.business.DomainSummary
 import com.autovoice.navigation.*
 import com.autovoice.protocol.navigation.NavigationWire
 import com.autovoice.voicecore.Intent
@@ -105,23 +106,29 @@ internal class NavigationInputController(
     private class Turn(
         val input: InputSnapshot, val shown: NavigationPanel?, val active: String?, val text: String?,
         val edit: InTripEditing.Input?,
+        val paused: NavigationPanel?,
+        val summary: DomainSummary?,
         var finalText: String? = null,
     )
     private val turns = linkedMapOf<String, Turn>()
     private val adapter = NavigationWireAdapter(savedPlace)
     @Volatile private var epoch = 1L
     @Volatile private var rendered: NavigationPanel? = null
+    @Volatile private var paused: NavigationPanel? = null
     @Volatile private var projection: NavigationPanel? = null
     @Volatile private var expiresAt = 0L
     @Volatile private var tasks = newOwner(epoch)
     val current get() = tasks.current
 
-    @Synchronized fun summary(): com.autovoice.business.DomainSummary? {
-        val question = rendered?.takeIf { now() < expiresAt }
-        val active = activeTrip() != null
+    @Synchronized fun capturedSummary(turnId: String): DomainSummary? = turns[turnId]?.summary
+
+    @Synchronized fun summary(): DomainSummary? =
+        summary(rendered?.takeIf { now() < expiresAt }, activeTrip() != null)
+
+    private fun summary(question: NavigationPanel?, active: Boolean): DomainSummary? {
         if (!active && question == null) return null
         val edit = if (active) editing?.facts().orEmpty() else emptyMap()
-        return com.autovoice.business.DomainSummary("navigation", buildMap {
+        return DomainSummary("navigation", buildMap {
             put("status", if (active) "ACTIVE" else "PLANNING")
             question?.let { put("expectation", it.step.name) }
             putAll(edit)
@@ -131,26 +138,23 @@ internal class NavigationInputController(
     private fun newOwner(generation: Long) = NavigationTaskUseCase(generation, onChanged = { task, _ ->
         if (generation == epoch) {
             rendered = null
+            paused = null
             projection = task?.panel()
             publish(projection)
         }
     }, dispatch = { if (generation == epoch) dispatch(it) })
 
     /** An online reconnection never reactivates a pending offer or authorization. */
-    @Synchronized fun connectionLost() {
-        editing?.clear()
-        turns.clear()
-        val trip = current?.context?.trip
-        if (trip != null && trip.queryRef == null && trip.stops.isNotEmpty() &&
-            trip.stops.all { it.choices.singleOrNull()?.savedVersion != null }) return
-        reset()
-    }
+    fun connectionLost() = reset()
+
+    override fun endInteraction() = reset()
 
     @Synchronized fun reset() {
         editing?.clear()
         turns.clear()
         tasks = newOwner(++epoch)
         rendered = null
+        paused = null
         projection = null
         publish(null)
     }
@@ -159,7 +163,8 @@ internal class NavigationInputController(
         if (editing?.presented(panel) == true) return
         val task = current ?: return
         if (projection === panel && panel !== rendered && panel.identity == task.identity) {
-            expiresAt = now() + (task.expectation?.listenWindowMs ?: 30_000L)
+            if (paused == null) expiresAt = now() + (task.expectation?.listenWindowMs ?: 30_000L)
+            paused = null
             rendered = panel
         }
     }
@@ -167,8 +172,12 @@ internal class NavigationInputController(
     @Synchronized override fun capture(turnId: String, text: String?) {
         if (turnId in turns || turnId.isBlank()) return
         val panel = rendered?.takeIf { now() < expiresAt }
-        val input = tasks.capture(turnId, epoch, panel?.choices())
-        turns[turnId] = Turn(input, panel?.takeIf { it.identity == input.stamp.identity }, activeTrip(), text, editing?.capture())
+        val suspended = paused
+        val input = tasks.capture(turnId, epoch, (panel ?: suspended?.takeIf { now() < expiresAt })?.choices())
+        val shown = panel?.takeIf { it.identity == input.stamp.identity }
+        val active = activeTrip()
+        val edit = editing?.capture()
+        turns[turnId] = Turn(input, shown, active, text, edit, suspended, summary(shown, active != null))
         if (turns.size > 64) turns.remove(turns.keys.first())
     }
 
@@ -217,6 +226,37 @@ internal class NavigationInputController(
         return submit(input, event)
     }
 
+    @Synchronized private fun pauseQuestion(captured: Turn) {
+        val panel = captured.shown ?: return
+        if (panel !== rendered || panel.identity != current?.identity) return
+        paused = panel
+        rendered = null
+        projection = null
+        publish(null)
+    }
+
+    @Synchronized private fun resumeQuestion(captured: Turn, text: String): String? {
+        val panel = captured.paused ?: return null
+        val choice = Regex("刚才(?:那个)?(.+?)选第([一二三123])个").matchEntire(text)
+        if (choice == null && text !in setOf("继续导航", "继续刚才的导航", "返回上一个任务")) return null
+        val task = current ?: return ""
+        if (paused !== panel || task.identity != panel.identity || now() >= expiresAt ||
+            captured.active != activeTrip() || task.context.replacing != captured.active)
+            return "行程或选择已变化，请重新查询"
+        if (choice != null && panel.step == Step.CHOOSE_STOP) {
+            val index = "一二三123".indexOf(choice.groupValues[2]) % 3
+            val option = panel.options.getOrNull(index)
+            if (option != null && option.second.contains(choice.groupValues[1])) {
+                return submit(captured.input, select(panel, option.first, captured.input.turnId))
+            }
+        }
+        // Re-present the original question with a fresh click identity and the original deadline.
+        val refreshed = task.panel()
+        projection = refreshed
+        publish(refreshed)
+        return refreshed.prompt
+    }
+
     override fun adopt(turn: AdoptedTurn): String? {
         val captured = synchronized(this) { turns.remove(turn.turnId) }
         val proposal = turn.proposal
@@ -231,7 +271,7 @@ internal class NavigationInputController(
         if (turn.cloud && intent?.domain == "navigation") return "导航回复已失效，请重新查询"
         // Stopping the active map and exiting speech are independent of the editable draft.
         if (text == "结束这次语音对话" || text == "退出对话") {
-            editing?.clear()
+            reset()
             exitDialogue()
             return ""
         }
@@ -242,6 +282,15 @@ internal class NavigationInputController(
             return captured.active?.let(stopNavigation) ?: stopExternal()
         }
         mapCommand(captured.active, text)?.let { return it }
+        val interruption = shown != null &&
+            Regex("天气(?:怎么样|如何|预报|情况)?[?？]?$|空调|车窗|播放|下一首|音量").containsMatchIn(text)
+        if (!navigation && (intent != null || interruption)) {
+            if (input.stamp.identity == current?.identity) {
+                if (intent != null) editing?.pause()
+                pauseQuestion(captured)
+            }
+            return null
+        }
         if (input.stamp.identity != current?.identity) {
             return if (navigation || shown != null) "" else null
         }
@@ -250,7 +299,7 @@ internal class NavigationInputController(
             if (!turn.cloud || intent != null) return ""
             adapter.decode(proposal, input) ?: return "导航回复已失效，请重新查询"
         }
-        if (intent != null && intent.domain != "navigation") editing?.pause()
+        resumeQuestion(captured, text)?.let { return it }
         val saved = SavedPlaceCommand.parse(text)
         if (saved !is SavedPlaceCommand.Navigate && current == null && editing != null && captured.edit != null &&
             (intent == null || intent.domain == "navigation")) {

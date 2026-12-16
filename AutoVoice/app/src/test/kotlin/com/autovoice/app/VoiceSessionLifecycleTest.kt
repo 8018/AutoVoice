@@ -62,6 +62,27 @@ class VoiceSessionLifecycleTest {
         }
     }
 
+    @Test fun `switching zones and exiting retire the displayed turn even in the same engine session`() {
+        val factory = FakeVoiceSessionFactory()
+        exercise(factory) { model ->
+            val callbacks = factory.created.single().callbacks
+            for (id in listOf("zone", "exit", "close")) {
+                callbacks.onCommandAdmitted(id)
+                callbacks.onLocalRecognized("查询")
+                callbacks.onDocumentReply(id, "之前的回复", false)
+                when (id) {
+                    "zone" -> model.selectSimulatedDoa(2)
+                    "exit" -> callbacks.onDialogueExit()
+                    else -> model.endAssistantInput()
+                }
+                callbacks.onDocumentReply(id, "迟到的回复", true)
+                assertNull(model.uiState.value.lastRecognizedText)
+                assertNull(model.uiState.value.lastReplyText)
+                assertNull(model.uiState.value.admittedTurn)
+            }
+        }
+    }
+
     @Test fun `replacement restores settings and ignores callbacks from the old session`() {
         val factory = FakeVoiceSessionFactory()
         exercise(factory) { model ->

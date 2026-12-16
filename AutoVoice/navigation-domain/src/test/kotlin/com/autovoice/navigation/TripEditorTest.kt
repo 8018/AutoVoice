@@ -10,6 +10,64 @@ class TripEditorTest {
     private val original = listOf(mall, shop, fuel)
     private val editor = TripEditor(original)
 
+    @Test fun compoundIsOneCorrectableChangeAndKeepsTheRemovedStopRestorable() {
+        val next = EditStop("n", "新加油站")
+        editor.add(EditStop("x", "机场"))
+        editor.removeThenAdd("missing", next)
+        editor.removeThenAdd(shop.id, mall)
+        assertEquals(1L, editor.revision)
+        editor.removeThenAdd(shop.id, next)
+        assertEquals(2L, editor.revision)
+        assertEquals(listOf("n","x","m","f"), editor.stops.map { it.id })
+        editor.edit("不对，是第四个")
+        assertEquals(listOf("n","x","m","s"), editor.stops.map { it.id })
+        editor.edit("撤销")
+        assertEquals(listOf("x","m","s","f"), editor.stops.map { it.id })
+        editor.edit("撤销")
+        editor.removeThenAdd(shop.id, next)
+        editor.edit("恢复刚删的那个")
+        assertEquals(listOf(next) + original, editor.stops)
+    }
+
+    @Test fun lastValidDeletionSurvivesInterveningMovesAndUndo() {
+        editor.edit("删除万达")
+        editor.edit("删除超市")
+        editor.edit("撤销")
+        editor.edit("加油站放到最前面")
+        editor.edit("把刚才删的那个加回来")
+        assertEquals(listOf(fuel, mall, shop), editor.stops)
+    }
+
+    @Test fun historyExportsOnlyEffectiveEditsAndTracksSubmissionAsOneGroup() {
+        editor.edit("删除第二个")
+        val first = editor.records().single()
+        editor.edit("不对，是第一个")
+        editor.removeThenAdd(shop.id, EditStop("n", "新站"))
+        editor.submitted()
+        val records = editor.records()
+        assertNotEquals(first.operationId, records.first().operationId)
+        assertEquals(mall.id, records.first().targetStopId)
+        assertEquals(original, records.first().before)
+        assertEquals(records.first().after, records.last().before)
+        assertEquals(editor.stops, records.last().after)
+        assertEquals(TripEditor.EditType.REMOVE_THEN_ADD, records.last().type)
+        assertTrue(records.all { it.commitStatus == TripEditor.CommitStatus.SUBMITTED && it.timestampMs > 0 })
+        editor.submissionFailed()
+        assertTrue(editor.records().all { it.commitStatus == TripEditor.CommitStatus.FAILED })
+        editor.edit("撤销")
+        assertEquals(TripEditor.CommitStatus.DRAFT, editor.records().single().commitStatus)
+    }
+
+    @Test fun passingNeverRestoresAPassedStopOrRebasesAcrossAnEditedPrefix() {
+        editor.edit("删除超市")
+        assertFalse(editor.passPrefix(listOf(mall.id, shop.id)))
+        assertTrue(editor.passPrefix(listOf(mall.id)))
+        editor.edit("撤销")
+        assertEquals(listOf(shop, fuel), editor.stops)
+        editor.edit("恢复原路线")
+        assertEquals(listOf(shop, fuel), editor.stops)
+    }
+
     @Test fun ambiguousMoveKeepsBothReferencesInOriginalRouteOrder() {
         val other = EditStop("x", "小区超市")
         editor.add(other)
