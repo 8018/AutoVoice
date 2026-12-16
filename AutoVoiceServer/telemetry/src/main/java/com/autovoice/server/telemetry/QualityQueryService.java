@@ -121,7 +121,7 @@ final class QualityQueryService {
                 try (var rs = ps.executeQuery()) {
                     while (rs.next()) {
                         String stage = rs.getString("stage");
-                        var payload = SqliteTelemetryStore.parsePayload(rs.getString("payload_json"));
+                        var payload = SqliteTelemetryStore.parsePayload(rs.getString("payload_json"), transcripts);
                         events.add(new Evidence(rs.getLong("id"),stage,rs.getLong("ts_ms"),rs.getString("level"),
                                 payload,matches(fact,stage,payload == null ? Map.of() : payload)));
                     }

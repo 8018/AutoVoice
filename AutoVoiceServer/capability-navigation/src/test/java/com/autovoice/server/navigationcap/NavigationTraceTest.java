@@ -6,6 +6,34 @@ import org.junit.jupiter.api.Test;
 import static org.junit.jupiter.api.Assertions.*;
 
 class NavigationTraceTest {
+    @Test void summarizesRepeatedChecksAndKeepsSearchAndFinalResultsSeparate() {
+        List<TelemetryEvent> events = new ArrayList<>();
+        var trace = NavigationTrace.create((id,event)->events.add(event),"turn","");
+        for (int stop=0;stop<2;stop++) {
+            var names = java.util.stream.IntStream.range(0,20).mapToObj(i -> "测试门店"+i).toList();
+            trace.query(stop,"maps_text_search","{}",10,"ok",20,names);
+            for (String phase: List.of("detail","place"))
+                for (String name:names.subList(2-stop,20))
+                    trace.candidate(stop,phase,name,"place_identity_mismatch");
+            trace.stop(stop,"resolved",names.subList(0,2-stop));
+            assertEquals(Map.of("place_identity_mismatch",18+stop),events.getLast().payload().get("rejected"));
+            assertEquals(2-stop,((List<?>)events.getLast().payload().get("selected")).size());
+        }
+        trace.finish("resolved",123);
+        assertEquals(5,events.size());
+        assertEquals(20,((List<?>)events.getFirst().payload().get("results")).size());
+        assertFalse(events.toString().contains("测试门店"));
+    }
+
+    @Test void selectedNamesakeDoesNotHideAnotherBranchRejection() {
+        List<TelemetryEvent> events = new ArrayList<>();
+        var trace = NavigationTrace.create((id,event)->events.add(event),"turn","");
+        trace.query(0,"maps_text_search","{}",1,"ok",2,List.of("同名店","同名店"));
+        trace.candidate(0,"detail","同名店","category_mismatch");
+        trace.stop(0,"resolved",List.of("同名店"));
+        assertEquals(Map.of("category_mismatch",1),events.getLast().payload().get("rejected"));
+    }
+
     @Test void unknownNamesStayOpaqueEvenWhenTheyLookLikePublicFacilities() {
         List<TelemetryEvent> events = new ArrayList<>();
         var trace = NavigationTrace.create((id,event)->events.add(event),"turn","");

@@ -354,7 +354,7 @@ final class NavigationToolFacade {
                 }
                 if (!savedPlace.isBlank()) {
                     resolved.addObject().put("query", destination.asText().strip()).put("savedPlace", savedPlace);
-                    trace.stop(stopIndex,"saved_place",0);
+                    trace.stop(stopIndex,"saved_place",List.of());
                     continue;
                 }
                 Search search = Search.parse(destination.asText(), args, conditions, multiStop, scopedStop);
@@ -397,8 +397,9 @@ final class NavigationToolFacade {
                     }
                 }
                 item.set("candidates", matches);
-                trace.stop(stopIndex,matches.isEmpty() ? conditions.active() ? "conditions_unverified" : "no_candidates" : "resolved",matches.size());
-                for (JsonNode match : matches) trace.candidate(stopIndex,"selected",match.path("poiname").asText(""),"selected");
+                trace.stop(stopIndex,matches.isEmpty() ? conditions.active() ? "conditions_unverified" : "no_candidates" : "resolved",
+                        java.util.stream.StreamSupport.stream(matches.spliterator(),false)
+                                .map(match -> match.path("poiname").asText("")).toList());
                 if (!multiStop) {
                     ObjectNode searchState = search.toJson();
                     if (conditions.active()) searchState.set("constraints", requestedConstraints);
@@ -838,18 +839,23 @@ final class NavigationToolFacade {
      * 返回 QPS 超限时才在本请求内退避一次，网络错误和业务错误仍立即失败。
      */
     private String queryCall(String tool,String args) {
-        long started=System.nanoTime();String outcome="error";int count=-1;
+        long started=System.nanoTime();String outcome="error";int count=-1; List<String> names=List.of();
         try {
             String result=caller.apply(tool,args);outcome="ok";
-            try { count=tool.equals("maps_geo")?candidates(result,policy.railLimit()).size():
-                    tool.equals("maps_regeocode")?-1:places(result,policy.railLimit()).size(); }
+            try {
+                if (!tool.equals("maps_regeocode")) {
+                    names=tool.equals("maps_geo") ? candidates(result,policy.railLimit()).stream().map(c -> c.name()).toList()
+                            : places(result,policy.railLimit()).stream().map(p -> p.name()).toList();
+                    count=names.size();
+                }
+            }
             catch (RuntimeException ignored) { }
             return result;
         } catch (ToolFailure error) {
             if (isQpsExceeded(error)) outcome="qps_error";
             else if (Thread.currentThread().isInterrupted()) outcome="cancelled";
             throw error;
-        } finally { trace.query(stopIndex,tool,args,TimeUnit.NANOSECONDS.toMillis(System.nanoTime()-started),outcome,count); }
+        } finally { trace.query(stopIndex,tool,args,TimeUnit.NANOSECONDS.toMillis(System.nanoTime()-started),outcome,count,names); }
     }
 
     private String callRateLimitedPoiTool(FunctionTool tool, String argumentsJson) {

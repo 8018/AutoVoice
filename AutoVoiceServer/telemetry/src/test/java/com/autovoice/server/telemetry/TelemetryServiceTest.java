@@ -41,6 +41,9 @@ class TelemetryServiceTest {
                 env.setProperty("server.port", mode.equals("otherPort") ? "8080" : "8090");
                 svc.configureRecognition(env);
                 svc.recordRecognition(mode, event, "导航到示例公园");
+                svc.recordNavigation(mode, new TelemetryEvent("navigation_result",1600L,"info",Map.of("callId","abc")),
+                        Map.of("v1","示例公园"));
+                assertFalse(svc.queryRound(mode).events().toString().contains("示例公园"));
                 svc.recordDeviceRound(new TelemetryService.DeviceRoundPayload(mode,"s","A","button",
                         1000L,2000L,List.of()));
                 assertEquals("[redacted]", svc.queryRound(mode).events().getFirst().payload().get("text"));
@@ -52,6 +55,8 @@ class TelemetryServiceTest {
             for (var fact : list.items()) {
                 assertEquals(fact.utteranceId().equals("dev") ? "导航到示例公园" : "[redacted]", fact.asrCloud());
                 assertEquals(fact, queries.detail(window, snapshot, fact.utteranceId()).fact());
+                assertEquals(fact.utteranceId().equals("dev"), queries.detail(window,snapshot,fact.utteranceId())
+                        .events().stream().anyMatch(e -> e.payload().containsKey("qualityPlaces")));
                 assertNull(fact.asrLocal());
                 assertFalse(fact.toString().contains("示例公园"));
             }

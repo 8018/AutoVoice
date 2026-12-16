@@ -320,8 +320,9 @@ class NavigationToolFacadeTest {
         facade.resolve("{\"destinations\":[\"模糊地点\"],\"city\":\"保定\",\"limit\":1}",
                 com.autovoice.server.navigationcap.NavigationTrace.create((id,e)->events.add(e),"public",""));
         assertTrue(events.stream().anyMatch(e->"maps_geo".equals(e.payload().get("tool")) && Integer.valueOf(1).equals(e.payload().get("parsedResultCount"))));
-        assertTrue(events.stream().anyMatch(e->"geocode".equals(e.payload().get("phase")) && "passed_filter".equals(e.payload().get("reason"))));
-        assertTrue(events.stream().anyMatch(e->"final_selection".equals(e.payload().get("phase"))));
+        assertTrue(events.stream().anyMatch(e->"navigation_stop".equals(e.stage())
+                && e.payload().get("selected") instanceof List<?> selected && selected.size()==1));
+        assertFalse(events.stream().anyMatch(e->"navigation_candidate".equals(e.stage())));
     }
     @Test void simultaneousTracesStayIsolatedWhileSharingTheFacade() throws Exception {
         var a=new java.util.concurrent.CopyOnWriteArrayList<com.autovoice.server.contracts.telemetry.TelemetryEvent>();
@@ -367,7 +368,7 @@ class NavigationToolFacadeTest {
         assertEquals(JSON.readTree(facade.resolve(args)),traced);
         assertTrue(traced.path("blocked").asBoolean());
         assertTrue(events.stream().anyMatch(e -> e.stage().equals("navigation_query") && Integer.valueOf(1).equals(e.payload().get("stopIndex"))));
-        assertTrue(events.stream().anyMatch(e -> "category_mismatch".equals(e.payload().get("reason"))));
+        assertTrue(events.stream().anyMatch(e -> e.payload().get("rejected") instanceof java.util.Map<?,?> reasons && reasons.containsKey("category_mismatch")));
         assertTrue(events.stream().anyMatch(e -> "conditions_unverified".equals(e.payload().get("outcome"))));
         assertFalse(events.toString().contains("私人路"));
         assertFalse(events.toString().contains("116.38"));

@@ -115,6 +115,16 @@ public class TelemetryService implements TelemetryRecorder, AutoCloseable {
     }
 
     @Override
+    public void recordNavigation(String id, TelemetryEvent event, Map<String,String> labels) {
+        if (qualityTranscripts && !labels.isEmpty()) {
+            var payload = new java.util.LinkedHashMap<>(event.payload());
+            payload.put("qualityPlaces", Map.copyOf(labels));
+            event = new TelemetryEvent(event.stage(), event.tsMs(), event.level(), payload);
+        }
+        record(id, event);
+    }
+
+    @Override
     public void recordRecognition(String utteranceId, TelemetryEvent event, String transcript) {
         writeEvent(utteranceId, event, qualityTranscripts ? transcript : null);
     }
