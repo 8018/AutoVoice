@@ -79,7 +79,7 @@ class ContextCoordinator(private val providers: List<BusinessContextProvider>) {
 
     @Synchronized fun reply(turnId: String, text: String) {
         val turn = turns[turnId] ?: return
-        if (turn.closed || turn.user.isBlank() || text.isBlank()) return
+        if (!turn.adopted || turn.closed || turn.user.isBlank() || text.isBlank()) return
         turn.closed = true
         history.addLast(mapOf("user" to turn.user, "assistant" to text.clip(160)))
         if (history.size > 10) history.removeFirst()

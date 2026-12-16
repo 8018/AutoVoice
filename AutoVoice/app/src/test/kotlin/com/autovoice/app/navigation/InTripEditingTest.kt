@@ -660,6 +660,177 @@ class InTripEditingTest {
         assertTrue(previews.isEmpty())
     }
 
+    @Test fun listAndClearOnlyAfterRenderingTheCurrentRoute() {
+        say("现在还有哪几站")
+        val listed = requireNotNull(panel)
+        assertTrue(listed.prompt.contains("第1个学校，第2个超市，第3个加油站，终点是家"))
+        edit.presented(listed)
+        say("都删了")
+        previews.single()("直达")
+        assertTrue(sent.isEmpty())
+        edit.presented(panel!!)
+        say("确认")
+        assertEquals(base.copy(waypoints = emptyList()), sent.single())
+    }
+
+    @Test fun domainKeywordsInsideAPlaceDoNotSuppressAnExplicitRouteEdit() {
+        current = base.copy(waypoints = listOf(base.waypoints.first().copy(name = "音乐广场")))
+        assertFalse(InTripEditing.isEditRequest("请帮我把空调改成22度"))
+        assertFalse(InTripEditing.isEditRequest("删除闹钟"))
+        assertTrue(InTripEditing.isEditRequest("删除音乐广场"))
+        assertTrue(InTripEditing.isEditRequest("删除音乐途经点"))
+        say("删除音乐广场")
+        previews.single()("路线")
+        edit.presented(panel!!)
+        say("确认")
+        assertTrue(sent.single().waypoints.isEmpty())
+    }
+
+    @Test fun nonNavigationEditsSuspendTheQuestionWithoutDiscardingTheDraft() {
+        say("删除学校")
+        for (text in listOf("把空调改成22度", "删除闹钟", "删除明早七点的闹钟", "主驾空调改为23度")) {
+            say("删除一个途经点")
+            edit.presented(panel!!)
+            assertNull(say(text))
+            assertNull(panel)
+            assertNull(say("确认"))
+            say("继续修改")
+            assertEquals(listOf("超市", "加油站"), panel!!.options.map { it.second })
+        }
+        edit.presented(panel!!)
+        say("第二个")
+        previews.last()("路线")
+        edit.presented(panel!!)
+        say("就这样")
+        assertEquals(listOf("超市"), sent.single().waypoints.map { it.name })
+    }
+
+    @Test fun ambiguousInsertionButtonsRejectExpiredAndUnknownOptions() {
+        twoMalls()
+        edit.accept(edit.capture(), "万达后面再加机场", offer("机场"))
+        val question = requireNotNull(panel)
+        edit.presented(question)
+        assertTrue(edit.click(question, "missing")!!.contains("失效"))
+        assertSame(question, panel)
+        time += 30_001
+        assertTrue(edit.click(question, question.options[1].first)!!.contains("过期"))
+        say("继续修改")
+        val fresh = requireNotNull(panel)
+        edit.presented(fresh)
+        edit.click(fresh, fresh.options[1].first)
+        previews.single()("预览")
+        edit.presented(panel!!)
+        say("确认")
+        assertEquals(listOf("学校", "万达东店", "机场", "万达西店"), sent.single().waypoints.map { it.name })
+    }
+
+    @Test fun undoToOriginalRetiresPreviewAndRemovesQuestions() {
+        say("删除第二个")
+        assertTrue(say("撤销刚才的操作")!!.contains("原路线"))
+        previews.single()("迟到")
+        assertNull(panel)
+        assertNull(say("就这样"))
+        assertTrue(sent.isEmpty())
+    }
+
+    @Test fun overflowDoesNotChangeEarlierEditsOrEvidence() {
+        edit.accept(edit.capture(), "添加万达", offer("万达"))
+        val extra = Place("extra", "机场", Point(35.8, 110.1, Crs.GCJ02), evidenceRef = "extra")
+        val offer = Trip(Purpose.SEARCH, listOf(Stop("extra", "机场", listOf(extra))), queryRef = "other")
+        assertTrue(edit.accept(edit.capture(), "添加机场", offer)!!.contains("四个"))
+        previews.single()("旧路线")
+        assertNull(panel!!.confirm)
+        say("重新预览")
+        previews.last()("新路线")
+        edit.presented(panel!!)
+        say("确认")
+        assertEquals("万达", sent.single().waypoints.first().name)
+        assertEquals("proof0", evidence.single().place.evidenceRef)
+    }
+
+    @Test fun expiredInputsCannotSubmitOrSwitchTheDraft() {
+        var submits = 0
+        fun start(input: InTripEditing.Input) = edit.startProposal(input, "机场") { submits++; "已接收" }
+        assertEquals("已接收", start(edit.capture()))
+        say("删除第二个")
+        val frozen = edit.capture()
+        time += 300_001
+        assertTrue(start(frozen).contains("过期"))
+        say("删除学校")
+        val stale = edit.capture()
+        time += 300_001
+        assertTrue(edit.accept(stale, "确认", null)!!.contains("过期"))
+        say("删除学校")
+        start(edit.capture())
+        edit.presented(panel!!)
+        assertNull(say("天气怎么样"))
+        assertNull(say("好的"))
+        assertEquals(1, submits)
+        assertTrue(sent.isEmpty())
+    }
+
+    @Test fun mapAndVoiceAddRequireMatchingSearchAndCannotBypassPendingDeletion() {
+        val id = MapTripIdentity("trip", 1, "path")
+        val search = MapSearch("op", id, listOf(MapAlongStop(base.destination),
+            MapAlongStop(NavigationTarget("水站", 31.0, 112.0))))
+        var latest: MapSearch? = null
+        val snapshot = NavigationRouteSnapshot(active = MapActiveTrip(id, base), search = search)
+        val editor = InTripEditing({ "trip:1:path" }, { base }, { panel = it },
+            { _, _, done -> previews.add(done) },
+            { _, trip, _, _, valid -> if (valid()) sent.add(trip) }, along = { latest })
+        fun add(text: String) = editor.accept(editor.capture(), text, null)
+        assertTrue(add("第一个加进去")!!.contains("先搜索"))
+        latest = search.copy(identity = id.copy(revision = 2))
+        assertTrue(add("第一个加进去")!!.contains("过期"))
+        latest = search
+        assertTrue(add("第三个加进去")!!.contains("没有"))
+        assertTrue(add("第一个加进去")!!.contains("已在行程中"))
+        assertNull(editor.facts()["draftRevision"])
+        add("删除一个途经点")
+        editor.presented(panel!!)
+        assertTrue(editor.fromMap(snapshot, 1)!!.contains("当前修改候选"))
+        assertTrue(add("第二个加进去")!!.contains("当前修改候选"))
+        assertTrue(previews.isEmpty())
+        add("取消修改")
+        add("第二个加进去")
+        previews.single()("路线")
+        editor.presented(panel!!)
+        add("确认")
+        assertEquals("水站", sent.single().waypoints.first().name)
+    }
+
+    @Test fun pausedSearchAndExpiredMapClickCannotReplaceTheFocusedStop() {
+        val id = MapTripIdentity("trip", 1, "path")
+        var latest: MapSearch? = null
+        val calls = mutableListOf<MapAlongCategory>()
+        val editor = InTripEditing({ "trip:1:path" }, { base }, { panel = it },
+            { _, _, done -> previews.add(done) }, { _, _, _, _, _ -> error("未确认") },
+            now = { time }, along = { latest }, searchAlong = { category, _, done ->
+                calls.add(category)
+                latest = MapSearch("op${calls.size}", id)
+                done(latest)
+            })
+        fun accept(text: String) = editor.accept(editor.capture(), text, null)
+        accept("加油站放到第一站")
+        accept("换一家")
+        editor.pause()
+        assertEquals("REPLACE", editor.facts()["pendingEdit"])
+        accept("继续修改")
+        assertEquals(Step.NEED_STOP, panel!!.step)
+        accept("换一家")
+        assertEquals(listOf(MapAlongCategory.GAS, MapAlongCategory.GAS), calls)
+        latest = latest!!.copy(results = listOf("东站","西站").mapIndexed { i, name ->
+            MapAlongStop(NavigationTarget(name, 35.0 + i, 111.0))
+        })
+        val snapshot = NavigationRouteSnapshot(active = MapActiveTrip(id, base), search = latest)
+        editor.routeUpdated(snapshot)
+        editor.presented(panel!!)
+        time += 30_001
+        assertTrue(editor.fromMap(snapshot, 0)!!.contains("最新候选"))
+        assertEquals(1, previews.size)
+        assertEquals("加油站", editor.facts()["focusedStop"])
+    }
+
     @Test fun departureAndCancellation() {
         say("删除一个途经点")
         edit.presented(panel!!)

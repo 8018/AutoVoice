@@ -201,13 +201,13 @@ class MainViewModel internal constructor(
         remaining = navigationRuntime::editableTrip,
         publish = { panel -> _uiState.update { it.copy(navigationPanel = panel) } },
         preview = navigationRuntime::previewEdit,
-        along = { uiState.value.embedded.snapshot.search },
+        along = navigationRuntime::currentSearch,
         searchAlong = { category, valid, complete ->
             viewModelScope.launch(Dispatchers.Main) {
                 if (!valid()) return@launch
                 val previous = uiState.value.embedded.snapshot.search?.operationId
                 navigationRuntime.search(category)
-                complete(uiState.value.embedded.snapshot.search?.takeIf { it.operationId != previous })
+                complete(navigationRuntime.currentSearch()?.takeIf { it.operationId != previous })
             }
         },
         activeRoute = { uiState.value.embedded.snapshot.active },

@@ -34,6 +34,8 @@ internal class AndroidMapStartJournal(context: Context) : MapStartJournal {
         fun id(key: String) = requireNotNull(data.getString(key, null)?.takeIf(String::isNotBlank))
         val start = MapStart(id("trip"), id("plan"), id("path"))
         val stopId = if (data.contains("stop")) id("stop") else null
+        // A torn target must never look like a deferred stop authorized for any path.
+        require(data.contains("revision") == data.contains("stopPath"))
         val target = if (data.contains("revision")) {
             requireNotNull(stopId)
             MapTripIdentity(start.tripId, data.getLong("revision", 0).also { require(it > 0) }, id("stopPath"))
@@ -42,6 +44,10 @@ internal class AndroidMapStartJournal(context: Context) : MapStartJournal {
     }
 
     override fun write(value: PendingMapStart?): Boolean {
+        value?.stopTarget?.let { target ->
+            if (value.stopId.isNullOrBlank() || target.tripId != value.start.tripId ||
+                target.revision <= 0 || target.pathId.isBlank()) return false
+        }
         val editor = data.edit().clear()
         if (value != null) {
             editor.putString("operation", value.operationId)

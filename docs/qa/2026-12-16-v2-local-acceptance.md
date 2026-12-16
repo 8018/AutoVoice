@@ -47,3 +47,34 @@ P1 至 P4 覆盖上下文、协议、领域和多轮交互。P5 使用真实 SDK
 - 不指定高德 SDK 时重新运行两个 Debug 的构建、应用单测和覆盖率，按 ci.yml 验证 8 组门槛均通过。讯飞与 Open 的应用行覆盖率分别为 79.66% 和 79.69%。两个 APK 布局及 Release 清单禁用明文流量检查通过。
 - 服务端 verifyServerModuleBoundaries、test 和 :app:bootJar 通过。常规任务 1,353 项通过，2 项按环境跳过，行覆盖率 85.17%。另启用 VOICE_QUALITY_LOAD 单独运行 QualityLoadTest 通过。外部安全语料未提供。
 - 合成回放需将 NAV_REPLAY_COMMIT 设为待测提交，NAV_REPLAY_DIR 指向空目录。分别设置 AUTOVOICE_SPEECH_BACKEND 为 classic 和 omni 执行服务端 NavigationWireReplayTest，再运行 Android 的 IflytekDebug 同名测试，最后用 shared/verify-navigation-replay.mjs 检查目录。
+
+## 高德 SDK 专项复查
+
+以 #221 的 `16bc5382` 为起点。上文 71.64% 是引入 SDK 专项测试前的应用行覆盖率。此轮保持相同的 JaCoCo 范围，未排除适配器。新增的 `src/testAmap/kotlin` 及 Mockito 依赖仅在编入高德 SDK 时启用。测试运行真实的 AmapNavigationMap，替代 SDK 调用、主线程调度和时钟，避免访问地图服务。
+
+| V2 条目 | 复查场景与预期 | 回归入口 |
+| --- | --- | --- |
+| 2.1、2.6 记忆 | 未采纳的回复不能写入历史。仲裁选中本地识别结果时，以采纳的原话配对，已冻结的快照不变化 | ContextCoordinatorTest |
+| 2.7、3.5 打断和指代 | 删除明早的闹钟、修改主驾空调暂停导航追问。继续修改恢复原问题。删除音乐广场仍按站名处理。列举剩余站点后可说“都删了”，仍需预览确认 | InTripEditingTest |
+| 3.3、3.4、5.1 候选 | 点击与语音均核对候选来源、操作和当前问题。无效按钮、过期候选和未解决的歧义不能创建新操作 | InTripEditingTest、NavigationRuntimeTest |
+| 5.2 超时与恢复 | 搜索请求 12 秒、返回列表 30 秒，到期时即使定时器未运行也禁止采纳。旧定时器不能清理新搜索。结束导航时取消搜索。拒绝缺失路径或版本的停止记录 | NavigationRuntimeTest、AndroidMapStartJournalTest |
+| 6 地图执行 | 校验沿途搜索、独立算路、经过站点、偏航与交通重算、改路提交、迟到失败及同一 SDK 恢复。明确拒绝改路时只用提交之后的新进度核对原路线 | AmapNavigationMapTest |
+
+### 复现
+
+在 AutoVoice 目录用 JDK 21 运行。以下示例使用项目指定的高德 SDK 版本。已有相同版本归档时可用 `-PamapNavigationSdkJar=<本地路径>` 替代 `-PincludeAmapNavigationSdk=true`。执行后应确认两个变体的 XML 均包含 AmapNavigationMapTest，以免误读 URI 版本报告。
+
+```powershell
+.\gradlew.bat -PuseIflytekStub=true -PincludeAmapNavigationSdk=true :app:testIflytekDebugUnitTest :app:testOpenDebugUnitTest :app:jacocoIflytekDebugUnitTestReport :app:jacocoOpenDebugUnitTestReport
+foreach ($flavor in 'Iflytek', 'Open') {
+    $report = "jacoco${flavor}DebugUnitTestReport"
+    node ../shared/verify-jacoco-coverage.mjs 75 "app/build/reports/jacoco/$report/$report.xml"
+    if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+}
+```
+
+### 专项结果
+
+- 讯飞 Debug 与 Open Debug 各覆盖 4,058 / 4,939 行，均为 82.16%。其中 AmapNavigationMap.kt 覆盖 341 / 445 行，NavigationRuntime.kt 覆盖 564 / 581 行，InTripEditing.kt 覆盖 510 / 511 行。
+- Android 四个变体各执行 7 个高德适配器测试。Android 全部模块 XML 合计 2,176 项通过，4 个依赖网关输入的回放入口另行验证。包含跨变体重复用例和 Gradle 复用结果。最终全量任务 67 项执行、1,121 项已是最新，含 lint、双 Debug 构建和模块边界检查。
+- 仍需 P7 实测 GPS、SDK 实际回调和车机性能。模拟回执仅验证应用对各类输入的处理。

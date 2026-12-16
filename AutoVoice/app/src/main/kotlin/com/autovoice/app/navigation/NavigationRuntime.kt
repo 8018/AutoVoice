@@ -411,6 +411,10 @@ internal class NavigationRuntime(
         val stopId = requireNotNull(record.stopId)
         val adapter = sdk ?: return UNKNOWN_START
         val identity = session.reserveStop(stopId) ?: return "正在确认导航状态"
+        session.snapshot.search?.let {
+            session.cancelSearch()
+            operations.finish(it.operationId, CANCELLED)
+        }
         // Persist the claim before crossing the port, even if the process dies during stop().
         if (!save(record.copy(stopTarget = identity))) return UNKNOWN_START
         invalidatePreview()
@@ -434,13 +438,31 @@ internal class NavigationRuntime(
 
     fun report(message: String) { update(message) }
 
+    // Handler deadlines can pause in deep sleep. Also check elapsed time when consuming
+    // a response or resolving a displayed candidate, including off-main voice input.
+    private data class SearchWindow(val operationId: String, val untilMs: Long)
+    @Volatile private var searchWindow: SearchWindow? = null
+
+    fun currentSearch(): MapSearch? {
+        val window = searchWindow ?: return null
+        return latest.snapshot.search?.takeIf {
+            !closed && it.operationId == window.operationId && main.elapsedMs() < window.untilMs
+        }
+    }
+
     fun search(category: MapAlongCategory): String {
         val id = operations.begin(SEARCH)
         val adapter = sdk ?: return finish(id, UNSUPPORTED, "当前无法搜索高德路线沿途地点")
         val previous = session.snapshot.search
         val identity = session.beginSearch(id) ?: return finish(id, REJECTED, "当前没有可查询的活动路线")
         operations.finish(previous?.operationId, CANCELLED)
-        if (!runCatching { adapter.search(id, identity, category) }.getOrDefault(false)) {
+        searchWindow = SearchWindow(id, main.elapsedMs() + PLAN_TIMEOUT_MS)
+        val accepted = runCatching { adapter.search(id, identity, category) }.getOrDefault(false)
+        // A synchronous result (or cancellation) takes precedence over the SDK return value.
+        val search = session.snapshot.search
+        if (search?.operationId != id) return latest.message ?: "沿途搜索已结束"
+        if (search.results != null) return latest.message ?: "已取得沿途地点"
+        if (!accepted) {
             session.cancelSearch()
             update("暂时无法读取剩余路线")
             return finish(id, FAILED, "暂时无法读取剩余路线")
@@ -707,9 +729,17 @@ internal class NavigationRuntime(
             }
             is NavigationMapEvent.SearchResults -> {
                 val values = event.values
-                if (values == null) {
+                val window = searchWindow
+                if (window == null || window.operationId != event.operationId || main.elapsedMs() >= window.untilMs) {
+                    failSearch(event.operationId, event.identity, TIMEOUT)
+                } else if (values == null) {
                     failSearch(event.operationId, event.identity, FAILED)
                 } else if (session.searchResults(event.operationId, event.identity, values)) {
+                    val candidates = SearchWindow(event.operationId, main.elapsedMs() + SEARCH_RESULTS_MS)
+                    searchWindow = candidates
+                    main.postDelayed({
+                        if (searchWindow === candidates && session.cancelSearch()) update(keepMessage = true)
+                    }, SEARCH_RESULTS_MS)
                     operations.finish(event.operationId, if (values.isEmpty()) NO_RESULTS else SUCCEEDED)
                     update(if (values.isEmpty()) "这段剩余路线没有返回符合类别的地点" else null)
                 }
@@ -760,6 +790,7 @@ internal class NavigationRuntime(
         private const val CHECKING_ROUTE = "正在核对剩余路线"
         private const val PLAN_TIMEOUT_MS = 12_000L
         private const val EDIT_CONFIRMATION_MS = 60_000L
+        private const val SEARCH_RESULTS_MS = 30_000L
         private val COMMANDS = setOf(
             "剩余里程", "还剩多少公里", "还要走多远", "导航还剩多远", "还剩多远",
             "剩余时间", "还要多久", "还有多久", "还要多久到", "导航还剩多久",

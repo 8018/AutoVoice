@@ -613,6 +613,8 @@ internal class AmapNavigationMap(
         val pending = submission?.takeIf { it.rejected } ?: return
         val identity = active ?: return
         val observation = currentObservation ?: return
+        // A frame captured before the request cannot establish what is still guiding after rejection.
+        if (observation.timestamp <= pending.timestamp) return
         if (stopping || recalculatingSince != null || identity.tripId != pending.edit.previous.tripId || !AMapNavi.isNaviStarted() ||
             observation.pathId != identity.pathId || SystemClock.elapsedRealtime() - observation.timestamp !in 0..30_000 ||
             navi.naviPath?.pathid?.toString() != identity.pathId ||
