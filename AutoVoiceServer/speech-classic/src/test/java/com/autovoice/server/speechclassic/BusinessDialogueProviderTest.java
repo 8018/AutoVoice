@@ -28,7 +28,7 @@ class BusinessDialogueProviderTest {
     }
     @Test void textAndSpeechUseSameBusinessPortWithFixedContextAndNoModelFallback() throws Exception {
         var port=port(CompletableFuture.completedFuture(Reply.ofDialogue(proposal)),false);
-        var provider=new ClassicOnlineSpeechProvider(asr,llm,NavigationDialog.NONE,TravelGuideProvider.NONE,LocationContextEnricher.NONE,port);
+        var provider=new ClassicOnlineSpeechProvider(asr,llm,TravelGuideProvider.NONE,LocationContextEnricher.NONE,port);
         try {
             assertEquals(proposal,provider.processText("帮我导航",ctx,"text").get(2,TimeUnit.SECONDS).reply().dialogue());
             assertEquals(proposal,provider.process(new byte[]{1},ctx,"speech").get(2,TimeUnit.SECONDS).reply().dialogue());
@@ -36,13 +36,13 @@ class BusinessDialogueProviderTest {
         } finally {  }
     }
     @Test void unhandledBusinessInputFallsThroughOnce() throws Exception {
-        var port=port(null,true); var provider=new ClassicOnlineSpeechProvider(asr,llm,NavigationDialog.NONE,TravelGuideProvider.NONE,LocationContextEnricher.NONE,port);
+        var port=port(null,true); var provider=new ClassicOnlineSpeechProvider(asr,llm,TravelGuideProvider.NONE,LocationContextEnricher.NONE,port);
         try { assertEquals("天气",provider.processText("天气",ctx,"text").get(2,TimeUnit.SECONDS).reply().text());
             assertEquals(1,inputs.size());assertEquals(1,models.get());
         } finally {  }
     }
     @Test void cancellingTextCancelsBusinessPreparation() {
-        var pending=new CompletableFuture<Reply>();var port=port(pending,false);var provider=new ClassicOnlineSpeechProvider(asr,llm,NavigationDialog.NONE,TravelGuideProvider.NONE,LocationContextEnricher.NONE,port);
+        var pending=new CompletableFuture<Reply>();var port=port(pending,false);var provider=new ClassicOnlineSpeechProvider(asr,llm,TravelGuideProvider.NONE,LocationContextEnricher.NONE,port);
         try {var request=provider.processText("帮我导航",ctx,"text");assertFalse(request.isDone());request.cancel(true);assertTrue(pending.isCancelled());}
         finally {  }
     }

@@ -15,13 +15,13 @@ class SessionRecoveryTest {
         for (state in listOf("new", "resumed", "reset")) {
             for (valid in listOf(false, true)) {
                 val ready = payload("""{"sessionState":"$state","navigationCandidatesValid":$valid}""")
-                assertEquals(SessionRecovery(state, valid), SessionRecovery.parse(ready))
+                assertEquals(SessionRecovery(state), SessionRecovery.parse(ready))
             }
         }
     }
 
     @Test
-    fun `legacy server without recovery fields defaults to new and false`() {
-        assertEquals(SessionRecovery("new", false), SessionRecovery.parse(payload("""{"sessionId":"s1"}""")))
+    fun `legacy server without recovery fields defaults to new`() {
+        assertEquals(SessionRecovery("new"), SessionRecovery.parse(payload("""{"sessionId":"s1"}""")))
     }
 }

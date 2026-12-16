@@ -51,7 +51,7 @@ val verifyServerModuleBoundaries by tasks.registering {
                 val conf = project(module).configurations.getByName(name)
                 val graph = conf.incoming.resolutionResult
                 require(graph.allDependencies.none { it is UnresolvedDependencyResult }) { "Unresolved $module $name" }
-                val forbidden = setOf(":navigation-domain", ":capability-navigation", ":navigation-compat")
+                val forbidden = setOf(":navigation-domain", ":capability-navigation", ":navigation-model")
                 val leaked = graph.allComponents.mapNotNull { (it.id as? ProjectComponentIdentifier)?.projectPath }
                     .filter { it in forbidden }
                 require(leaked.isEmpty()) { "Navigation implementation in $module $name: $leaked" }
@@ -89,7 +89,7 @@ val verifyServerModuleBoundaries by tasks.registering {
             require(!vendor.containsMatchIn(it.readText())) { "Vendor routing in generic MCP module: $it" }
         }
 
-        for (module in listOf("llm", "speech-qwen-omni", "skill-mcp")) {
+        for (module in listOf("contracts", "agent-loop", "llm", "speech-qwen-omni", "skill-mcp")) {
             val implementation = Regex("""com\.autovoice\.server\.navigation(?:cap)?\.|resolve_navigation|NavigationTrace""")
             fileTree("$module/src/main/java").matching { include("**/*.java") }.forEach {
                 require(!implementation.containsMatchIn(it.readText())) {

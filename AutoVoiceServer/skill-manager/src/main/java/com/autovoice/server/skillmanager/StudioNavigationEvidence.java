@@ -20,9 +20,13 @@ final class StudioNavigationEvidence {
     static JsonNode observed(EvaluationSuiteStore.Case row, JsonNode frame) {
         if (!requested(row)) return frame;
         var ref=row.context().path("navigationContext");
+        return observed(ref, frame, row.context().path("streamed").asBoolean(false));
+    }
+
+    static JsonNode observed(JsonNode ref, JsonNode frame, boolean streamed) {
         // GatewayCodec sends read-only text in a reply even when the input was streamed.
         String type=frame!=null && frame.path("payload").has("navigationProposal")
-                && row.context().path("streamed").asBoolean(false) ? "audio_reply_end" : "reply";
+                && streamed ? "audio_reply_end" : "reply";
         if (frame==null || !type.equals(frame.path("type").asText()) || ref.path("turnId").asText().isBlank()
                 || !ref.has("base")) return null;
         var p=frame.path("payload");

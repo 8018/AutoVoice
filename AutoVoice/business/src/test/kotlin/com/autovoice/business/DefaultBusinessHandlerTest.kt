@@ -10,7 +10,6 @@ class DefaultBusinessHandlerTest {
         val started = mutableListOf<String>()
         val handler = DefaultBusinessHandler(
             vehicle = MockVehicleState(),
-            navigation = null,
             onTravelGuideStarted = started::add,
         )
         val marker = BusinessCommand("travel-turn", Intent(
@@ -27,7 +26,6 @@ class DefaultBusinessHandlerTest {
         var exits = 0
         val handler = DefaultBusinessHandler(
             vehicle = MockVehicleState(),
-            navigation = null,
             onConversationMode = modes::add,
             onExitDialogue = { exits++ },
         )

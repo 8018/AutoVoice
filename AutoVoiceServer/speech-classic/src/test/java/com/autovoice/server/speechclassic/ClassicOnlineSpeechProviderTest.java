@@ -1,7 +1,6 @@
 package com.autovoice.server.speechclassic;
 
 import com.autovoice.server.contracts.Intent;
-import com.autovoice.server.navigation.NavigationDialogService;
 import com.autovoice.server.contracts.OnlineAsrSink;
 import com.autovoice.server.contracts.OnlineAudioSink;
 import com.autovoice.server.contracts.OnlineSpeechResult;
@@ -36,7 +35,7 @@ class ClassicOnlineSpeechProviderTest {
         var provider = new ClassicOnlineSpeechProvider((pcm, context) -> "找博物馆", (text, context) -> {
             contexts.add(context);
             return CompletableFuture.completedFuture(Reply.ofText("候选"));
-        }, com.autovoice.server.contracts.NavigationDialog.NONE, travel, ignored -> pending);
+        }, travel, ignored -> pending);
         var result = provider.processText("找博物馆", original, "u");
         assertFalse(result.isDone());
         assertTrue(contexts.isEmpty());
@@ -102,34 +101,6 @@ class ClassicOnlineSpeechProviderTest {
                 OnlineAudioSink.NOOP, sink).get(1, TimeUnit.SECONDS);
 
         assertEquals(List.of("established", "transcript:今天天气:true"), events);
-    }
-
-    @Test
-    void explicitSecondTurnSelectionBypassesLlm() throws Exception {
-        SessionContext context = new SessionContext("s1", "zh-CN", Map.of());
-        NavigationDialogService dialog = new NavigationDialogService();
-        Intent choose = Intent.of("1.0", "navigation", "choose_destination", Map.of(
-                "candidates", SlotValue.stringValue("""
-                        [{"poiname":"东店","lat":30.1,"lon":120.1},
-                         {"poiname":"西店","lat":30.2,"lon":120.2}]
-                        """)
-        ), 1.0, "test", null);
-        dialog.remember(context, Reply.ofAction(choose, "请选择"));
-        AtomicBoolean llmCalled = new AtomicBoolean();
-        ClassicOnlineSpeechProvider provider = new ClassicOnlineSpeechProvider(
-                (pcm, ctx) -> "选第二个",
-                (text, ctx) -> {
-                    llmCalled.set(true);
-                    return CompletableFuture.completedFuture(Reply.ofText("不应调用"));
-                }, dialog);
-
-        OnlineSpeechResult result = provider.process(new byte[]{1}, context, "u1")
-                .get(1, TimeUnit.SECONDS);
-
-        assertFalse(llmCalled.get());
-        assertEquals("navigate", result.reply().intent().intent());
-        assertEquals("西店", result.reply().intent().slots().get("poiname").value());
-        assertEquals("选第二个", result.asrText());
     }
 
     @Test

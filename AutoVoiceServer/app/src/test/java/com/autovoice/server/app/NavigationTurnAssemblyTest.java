@@ -70,7 +70,6 @@ class NavigationTurnAssemblyTest {
         if (!"default".equals(flag)) runner = runner.withPropertyValues("autovoice.navigation.proposal-enabled="+flag);
         runner.run(app -> {
             var sessions = new SessionRegistry();
-            var dialog = app.getBean(NavigationDialog.class);
             var frames = new LinkedBlockingQueue<JsonNode>();
             var socket = mock(WebSocketSession.class);
             when(socket.isOpen()).thenReturn(true);
@@ -85,7 +84,7 @@ class NavigationTurnAssemblyTest {
             }).when(socket).sendMessage(any());
             try (var handler = new AppConfig().voiceGatewayHandler(app.getBean(OnlineSpeechProvider.class),
                     mock(TtsProvider.class),NluService.NONE,sessions,props,NoopTelemetryRecorder.INSTANCE,
-                    dialog,app.getBean(NavigationRoutePreview.class),app.getBean(BusinessDialogue.class),
+                    app.getBean(NavigationRoutePreview.class),app.getBean(BusinessDialogue.class),
                     app.getBean(NavigationTurnService.class))) {
                 handler.afterConnectionEstablished(socket);
                 var caps = offered ? List.of(CAPABILITY,"text_recognition_v1") : List.of("text_recognition_v1");
@@ -106,7 +105,6 @@ class NavigationTurnAssemblyTest {
                 assertEquals("reply",frame.path("type").asText(),frame.toString());
                 assertEquals(1,reads.get());
                 assertFalse(payload.has("intent") || payload.has("actionId") || payload.toString().contains("已启动"));
-                assertFalse(dialog.hasPending(sessions.get(session)));
                 if (active) {
                     assertEquals("navigation",payload.path("kind").asText());
                     assertEquals("上海天气博物馆",payload.at("/navigationProposal/stops/0/candidates/0/name").asText());

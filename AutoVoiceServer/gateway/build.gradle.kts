@@ -24,7 +24,6 @@ dependencies {
     testImplementation(libs.junit)
     testImplementation(testFixtures(project(":contracts")))
     testImplementation(libs.mockwebserver)
-    testImplementation(project(":navigation-compat"))
     testImplementation(project(":speech-classic"))
 }
 

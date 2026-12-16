@@ -4,7 +4,6 @@ import com.autovoice.server.contracts.AsrException;
 import com.autovoice.server.contracts.AsrProvider;
 import com.autovoice.server.contracts.DialogueControlNlu;
 import com.autovoice.server.contracts.LlmProvider;
-import com.autovoice.server.contracts.NavigationDialog;
 import com.autovoice.server.contracts.NavigationTurns;
 import com.autovoice.server.contracts.OnlineSpeechProvider;
 import com.autovoice.server.contracts.OnlineSpeechResult;
@@ -28,39 +27,29 @@ public final class ClassicOnlineSpeechProvider implements OnlineSpeechProvider, 
 
     private final AsrProvider asr;
     private final LlmProvider llm;
-    private final NavigationDialog navigationDialog;
     private final com.autovoice.server.contracts.BusinessDialogue businessDialogue;
     private final TravelGuideProvider travelGuide;
     private final com.autovoice.server.contracts.LocationContextEnricher locationEnricher;
 
     public ClassicOnlineSpeechProvider(AsrProvider asr, LlmProvider llm) {
-        this(asr, llm, NavigationDialog.NONE);
+        this(asr, llm, TravelGuideProvider.NONE);
     }
 
-    public ClassicOnlineSpeechProvider(AsrProvider asr, LlmProvider llm,
-                                       NavigationDialog navigationDialog) {
-        this(asr, llm, navigationDialog, TravelGuideProvider.NONE);
+    public ClassicOnlineSpeechProvider(AsrProvider asr, LlmProvider llm, TravelGuideProvider travelGuide) {
+        this(asr, llm, travelGuide, com.autovoice.server.contracts.LocationContextEnricher.NONE);
     }
 
-    public ClassicOnlineSpeechProvider(AsrProvider asr, LlmProvider llm,
-                                       NavigationDialog navigationDialog, TravelGuideProvider travelGuide) {
-        this(asr, llm, navigationDialog, travelGuide, com.autovoice.server.contracts.LocationContextEnricher.NONE);
-    }
-
-    public ClassicOnlineSpeechProvider(AsrProvider asr, LlmProvider llm,
-            NavigationDialog navigationDialog, TravelGuideProvider travelGuide,
+    public ClassicOnlineSpeechProvider(AsrProvider asr, LlmProvider llm, TravelGuideProvider travelGuide,
             com.autovoice.server.contracts.LocationContextEnricher locationEnricher) {
-        this(asr, llm, navigationDialog, travelGuide, locationEnricher, com.autovoice.server.contracts.BusinessDialogue.NONE);
+        this(asr, llm, travelGuide, locationEnricher, com.autovoice.server.contracts.BusinessDialogue.NONE);
     }
 
-    public ClassicOnlineSpeechProvider(AsrProvider asr, LlmProvider llm,
-            NavigationDialog navigationDialog, TravelGuideProvider travelGuide,
+    public ClassicOnlineSpeechProvider(AsrProvider asr, LlmProvider llm, TravelGuideProvider travelGuide,
             com.autovoice.server.contracts.LocationContextEnricher locationEnricher,
             com.autovoice.server.contracts.BusinessDialogue businessDialogue) {
         this.businessDialogue = Objects.requireNonNull(businessDialogue, "businessDialogue");
         this.asr = Objects.requireNonNull(asr, "asr");
         this.llm = Objects.requireNonNull(llm, "llm");
-        this.navigationDialog = Objects.requireNonNull(navigationDialog, "navigationDialog");
         this.travelGuide = Objects.requireNonNull(travelGuide, "travelGuide");
         this.locationEnricher = Objects.requireNonNull(locationEnricher, "locationEnricher");
     }
@@ -158,7 +147,7 @@ public final class ClassicOnlineSpeechProvider implements OnlineSpeechProvider, 
                         : businessDialogue.complete(context, text, (fixed, input) ->
                             fixed != null && fixed.attrs().get(NavigationTurns.READ_ONLY) instanceof NavigationTurns readOnly
                                 ? readOnly.complete(fixed,input,utteranceId,llm)
-                                : navigationDialog.complete(fixed, input, () -> llm.chat(input, fixed, utteranceId))));
+                                : llm.chat(input, fixed, utteranceId)));
         CompletableFuture<OnlineSpeechResult> out = new CompletableFuture<>() {
             @Override
             public boolean cancel(boolean mayInterruptIfRunning) {

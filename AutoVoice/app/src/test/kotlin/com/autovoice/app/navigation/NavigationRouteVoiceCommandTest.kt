@@ -1,6 +1,5 @@
 package com.autovoice.app.navigation
 
-import com.autovoice.voicebusiness.navigation.RoutePreference
 import com.autovoice.voicebusiness.navigation.MapViewAction
 import com.autovoice.voicebusiness.navigation.MapActiveTrip
 import com.autovoice.voicebusiness.navigation.MapTripIdentity
@@ -14,23 +13,6 @@ import org.junit.jupiter.api.Assertions.assertNull
 import org.junit.jupiter.api.Test
 
 class NavigationRouteVoiceCommandTest {
-    @Test
-    fun `spoken route preferences match complete commands`() {
-        assertEquals(RouteVoiceCommand.Preference(RoutePreference.AVOID_HIGHWAYS), parseRouteVoiceCommand("不走高速"))
-        assertEquals(RouteVoiceCommand.Preference(RoutePreference.AVOID_CONGESTION), parseRouteVoiceCommand("避开拥堵"))
-        assertEquals(RouteVoiceCommand.Preference(RoutePreference.FASTEST), parseRouteVoiceCommand("最快路线"))
-        assertEquals(RouteVoiceCommand.Preference(RoutePreference.FASTEST), parseRouteVoiceCommand("走最快的路线"))
-    }
-
-    @Test
-    fun `confirmation prepares a route and negated phrases are ignored`() {
-        assertEquals(RouteVoiceCommand.PrepareStart, parseRouteVoiceCommand("按此目的地开始"))
-        assertNull(parseRouteVoiceCommand("不要按此目的地开始"))
-        assertNull(parseRouteVoiceCommand("先别按这个目的地开始"))
-        assertNull(parseRouteVoiceCommand("不用避开拥堵"))
-        assertNull(parseRouteVoiceCommand("别走最快的路线"))
-    }
-
     @Test
     fun `presentation checklist commands resolve to scoped controls`() {
         assertEquals(PresentationVoiceCommand.Mute(true), parsePresentationVoiceCommand("导航别说话"))

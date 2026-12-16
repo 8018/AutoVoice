@@ -16,7 +16,6 @@ import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Button
-import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.Slider
@@ -39,13 +38,12 @@ import com.autovoice.app.navigation.NavigationRuntime
 import com.autovoice.app.navigation.NavigationRuntimeUi
 import com.autovoice.voicebusiness.navigation.MapAlongCategory
 import com.autovoice.voicebusiness.navigation.MapViewAction
-import com.autovoice.voicebusiness.navigation.RoutePreference
 
 @OptIn(ExperimentalLayoutApi::class)
 @Composable
 internal fun NavigationRuntimePanel(state: NavigationRuntimeUi, runtime: NavigationRuntime) {
     var showPrivacy by remember { mutableStateOf(false) }
-    var confirmStop by remember { mutableStateOf(false) }
+    var confirmStop by remember(state.snapshot.active?.identity) { mutableStateOf(false) }
     val context = LocalContext.current
     val snapshot = state.snapshot
     Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
@@ -55,47 +53,8 @@ internal fun NavigationRuntimePanel(state: NavigationRuntimeUi, runtime: Navigat
             Text("导航由高德地图执行", style = MaterialTheme.typography.bodySmall)
         }
         state.message?.let { Text(it, style = MaterialTheme.typography.bodyMedium) }
-        val plan = snapshot.plan
-        if (plan != null) {
-            Text("到${plan.request.trip.destination.name}的路线", style = MaterialTheme.typography.titleMedium)
-            Text("起点为当前定位 · ${plan.request.preference.label} · 高德预计")
-            if (plan.routes == null) Text("正在查询路线…")
-            else {
-                if (!plan.selectable) {
-                    Text(if (state.embeddedEnabled) "预览方案，开始前需要确认路线。" else "预览方案。高德地图会在出发时重新规划。")
-                    if (state.embeddedEnabled) OutlinedButton(onClick = { runtime.prepareStart(plan.request.id) }) {
-                        Text("按此目的地开始")
-                    }
-                }
-                plan.routes?.forEachIndexed { index, route ->
-                    val duration = route.seconds?.let(NavigationRuntime::duration) ?: "时间未知"
-                    val distance = route.meters?.let(NavigationRuntime::distance) ?: "距离未知"
-                    val toll = route.tollYuan?.let { "收费约${it.toBigDecimal().stripTrailingZeros().toPlainString()}元" } ?: "收费未知"
-                    Text("路线 ${index + 1} · $duration · $distance · $toll")
-                    if (plan.selectable) {
-                        OutlinedButton(
-                            onClick = { runtime.start(plan.request.id, route.id) },
-                            enabled = snapshot.starting == null,
-                        ) { Text("走路线 ${index + 1}") }
-                    }
-                }
-                Text("按偏好重新规划", style = MaterialTheme.typography.labelLarge)
-                FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                    RoutePreference.entries.forEach { preference ->
-                        if (preference != plan.request.preference) TextButton(
-                            onClick = { runtime.changePreference(plan.request.id, preference) },
-                            enabled = snapshot.starting == null,
-                        ) { Text(preference.label) }
-                    }
-                }
-            }
-            TextButton(onClick = { runtime.dismissPlan(plan.request.id) }, enabled = snapshot.starting == null) {
-                Text("关闭路线列表")
-            }
-            if (snapshot.starting != null && state.message?.contains("状态未知") == true) {
-                TextButton(onClick = runtime::leaveTracking) { Text("退出本地跟踪") }
-            }
-            HorizontalDivider()
+        if (snapshot.starting != null) {
+            TextButton(onClick = runtime::reconcile) { Text("刷新导航状态") }
         }
         val active = snapshot.active
         if (active != null) {
@@ -104,7 +63,7 @@ internal fun NavigationRuntimePanel(state: NavigationRuntimeUi, runtime: Navigat
             FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                 OutlinedButton(onClick = { runtime.setMapVisible(true) }) { Text("查看地图") }
                 TextButton(onClick = { confirmStop = true }, enabled = snapshot.stopping == null) { Text("结束导航") }
-                if (snapshot.stopping != null) TextButton(onClick = runtime::leaveTracking) { Text("退出本地跟踪") }
+                if (snapshot.stopping != null) TextButton(onClick = runtime::reconcile) { Text("刷新导航状态") }
             }
             if (snapshot.stopping == null) {
                 Text("沿途搜索", style = MaterialTheme.typography.labelLarge)
@@ -121,8 +80,6 @@ internal fun NavigationRuntimePanel(state: NavigationRuntimeUi, runtime: Navigat
                 }
                 TextButton(onClick = { runtime.cancelSearch() }) { Text("放弃沿途搜索") }
             }
-        } else if (snapshot.lastTrip != null && plan == null) {
-            TextButton(onClick = { runtime.recover() }) { Text("按原目的地重新规划") }
         }
     }
     if (showPrivacy) AlertDialog(
@@ -145,7 +102,7 @@ internal fun NavigationRuntimePanel(state: NavigationRuntimeUi, runtime: Navigat
         onDismissRequest = { confirmStop = false },
         title = { Text("结束导航？") },
         text = { Text("AutoVoice 将向高德发送结束请求。") },
-        confirmButton = { Button(onClick = { confirmStop = false; runtime.report(runtime.requestStop()) }) { Text("结束导航") } },
+        confirmButton = { Button(onClick = { confirmStop = false; runtime.report(runtime.requestStop(state.snapshot)) }) { Text("结束导航") } },
         dismissButton = { TextButton(onClick = { confirmStop = false }) { Text("继续导航") } },
     )
 }
@@ -180,7 +137,7 @@ internal fun EmbeddedNavigationMap(state: NavigationRuntimeUi, runtime: Navigati
     ) {
         FlowRow {
             TextButton(onClick = { runtime.setMapVisible(false) }) { Text("返回语音首页") }
-            TextButton(onClick = { runtime.report(runtime.requestStop()) }) { Text("结束导航") }
+            TextButton(onClick = { runtime.report(runtime.requestStop(state.snapshot)) }) { Text("结束导航") }
         }
         state.snapshot.active?.trip?.destination?.let { Text(it.name, style = MaterialTheme.typography.titleLarge) }
         NavigationProgress(state)

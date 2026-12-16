@@ -14,14 +14,6 @@ public final class VehicleAgentTools {
              "domain":{"type":"string","enum":["window"]},
              "action":{"type":"string","enum":["power_on","power_off"]}},"required":["domain","action"]}
             """;
-    private static final String NAVIGATE_SCHEMA = """
-            {"type":"object","properties":{
-             "poiname":{"type":"string"},"lat":{"type":"number"},"lon":{"type":"number"},
-             "waypoints":{"type":"array","items":{"type":"object","properties":{
-              "poiname":{"type":"string"},"lat":{"type":"number"},"lon":{"type":"number"}},
-              "required":["poiname","lat","lon"]}}},"required":["poiname","lat","lon"]}
-            """;
-
     private VehicleAgentTools() {
     }
 
@@ -47,10 +39,6 @@ public final class VehicleAgentTools {
         // 输出准入层之后的客户端;D07 将其改造为计划生成端口并撤销此批准
         return List.of(
                 new FunctionTool(CAR_CONTROL, "控制车窗", CAR_SCHEMA,
-                        ToolExecutionTraits.APPROVED_COMMIT),
-                new FunctionTool(NAVIGATE,
-                        "打开导航页面；多地点时仅展示路线预览，最终目的地填主字段，之前各站按顺序填 waypoints",
-                        NAVIGATE_SCHEMA,
                         ToolExecutionTraits.APPROVED_COMMIT),
                 new FunctionTool(EXIT_DIALOGUE,
                         "仅当用户明确要求退出或结束当前语音对话时调用；不要用于退出导航或其他业务",

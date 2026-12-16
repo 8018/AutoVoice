@@ -2,7 +2,6 @@ package com.autovoice.server.gateway;
 
 import com.autovoice.server.contracts.BusinessDialogue;
 import com.autovoice.server.contracts.ConnectionQuota;
-import com.autovoice.server.contracts.NavigationDialog;
 import com.autovoice.server.contracts.NavigationRoutePreview;
 import com.autovoice.server.contracts.NavigationTurns;
 import com.autovoice.server.contracts.telemetry.NoopTelemetryRecorder;
@@ -22,7 +21,6 @@ public record GatewayOptions(
         int maxConnections,
         int maxAudioBytes,
         TelemetryRecorder recorder,
-        NavigationDialog navigationDialog,
         ConnectionQuota connectionQuota,
         long helloDeadlineMs,
         long drainTimeoutMs,
@@ -45,7 +43,6 @@ public record GatewayOptions(
         private int maxConnections = VoiceGatewayHandler.DEFAULT_MAX_CONNECTIONS;
         private int maxAudioBytes = VoiceGatewayHandler.DEFAULT_MAX_AUDIO_BYTES;
         private TelemetryRecorder recorder = NoopTelemetryRecorder.INSTANCE;
-        private NavigationDialog navigationDialog = NavigationDialog.NONE;
         private NavigationTurns navigationTurns;
         private ConnectionQuota connectionQuota = new ConnectionQuota(VoiceGatewayHandler.DEFAULT_PER_DEVICE_CONNECTIONS);
         private long helloDeadlineMs = VoiceGatewayHandler.DEFAULT_HELLO_DEADLINE_MS;
@@ -64,7 +61,6 @@ public record GatewayOptions(
         public Builder maxConnections(int v) { this.maxConnections = v; return this; }
         public Builder maxAudioBytes(int v) { this.maxAudioBytes = v; return this; }
         public Builder recorder(TelemetryRecorder v) { this.recorder = v == null ? NoopTelemetryRecorder.INSTANCE : v; return this; }
-        public Builder navigationDialog(NavigationDialog v) { this.navigationDialog = v == null ? NavigationDialog.NONE : v; return this; }
         public Builder connectionQuota(ConnectionQuota v) { this.connectionQuota = v; return this; }
         public Builder helloDeadlineMs(long v) { this.helloDeadlineMs = v; return this; }
         public Builder drainTimeoutMs(long v) { this.drainTimeoutMs = v; return this; }
@@ -77,7 +73,7 @@ public record GatewayOptions(
             return new GatewayOptions(
                     safetyTimeoutMs, asrFailWaitMs, nluGraceMs,
                     authEnabled, authDevices, maxConnections, maxAudioBytes,
-                    recorder, navigationDialog, connectionQuota,
+                    recorder, connectionQuota,
                     helloDeadlineMs, drainTimeoutMs, downlinkBudgetBytes,
                     routePreview, businessDialogue, newsEnabled, navigationTurns);
         }

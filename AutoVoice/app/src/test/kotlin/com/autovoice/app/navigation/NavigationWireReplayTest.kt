@@ -51,7 +51,6 @@ class NavigationWireReplayTest {
             }
         )
         require(directory.isNotBlank()) { "NAV_REPLAY_DIR is blank" }
-        assertTrue(BuildConfig.DEBUG && BuildConfig.NAVIGATION_PROPOSAL_TEST, "Enable the debug proposal test build")
         val root = Path.of(directory)
         val indexFile = Path.of(System.getenv("NAV_REPLAY_CASES") ?: "../../shared/navigation-replay-cases.json")
         val index = JsonParser.parseString(indexFile.toFile().readText()).asJsonObject

@@ -41,7 +41,7 @@ class NavigationInputParityTest {
         client.connect()
         assertFalse(client.supportsCapability("navigation_proposal_v1"))
         GatewayProtocolSender(client).audioStart("demo", "segment", "turn")
-        assertTrue(socket.frames.last()["payload"].asJsonObject.has("taskDialogVersion"))
+        assertFalse(socket.frames.last()["payload"].asJsonObject.has("taskDialogVersion"))
         client.disconnect()
     }
 
@@ -189,9 +189,11 @@ class NavigationInputParityTest {
         val effects = mutableListOf<NavigationOperation>()
         val stopped = mutableListOf<String>()
         var exits = 0
+        var externalStops = 0
         var panel: NavigationPanel? = null
         val inputs = NavigationInputController(
             publish = { panel = it }, dispatch = { effects += it }, activeTrip = { active },
+            stopExternal = { externalStops++; "请求高德退出" },
             stopNavigation = { stopped += it; "停止" }, exitDialogue = { exits++ }, now = { 20L },
         )
         fun offer(purpose: String = "NAVIGATE", drawn: Boolean = true): NavigationPanel {
@@ -238,6 +240,41 @@ class NavigationInputParityTest {
         assertTrue(reference.expectationId().startsWith("refine-"))
     }
 
+    @Test fun winningOfflineStopReachesExternalMapOnce() = with(Fixture()) {
+        val stop = Intent("1.0", "navigation", "stop_navigation", emptyMap(), 1.0, "rule.nlu")
+        for (word in listOf("关闭导航", "退出导航", "停止导航", "结束导航")) {
+            inputs.capture(word)
+            val turn = AdoptedTurn(word, word, stop, cloud = false)
+            assertEquals("请求高德退出", inputs.adopt(turn))
+            inputs.adopt(turn)
+        }
+        assertEquals(4, externalStops)
+        assertTrue(stopped.isEmpty())
+    }
+
+    @Test fun onlyWinningLocalIntentCanStopWithoutATranscript() = with(Fixture()) {
+        val stop = Intent("1.0", "navigation", "stop_navigation", emptyMap(), 1.0, "rule.nlu")
+        inputs.capture("cloud")
+        inputs.adopt(AdoptedTurn("cloud", "", stop, cloud = true))
+        assertEquals(0, externalStops)
+        inputs.capture("local")
+        inputs.adopt(AdoptedTurn("local", "", stop, cloud = false))
+        assertEquals(1, externalStops)
+    }
+
+    @Test fun externalStopRequiresExactUserWordsAndStableTarget() = with(Fixture()) {
+        respond("关闭导航播报")
+        respond("不要关闭导航")
+        inputs.capture("changed")
+        active = "new"
+        inputs.adopt(AdoptedTurn("changed", "关闭导航"))
+        inputs.capture("ended")
+        active = null
+        inputs.adopt(AdoptedTurn("ended", "退出导航"))
+        assertEquals(0, externalStops)
+        assertTrue(stopped.isEmpty())
+    }
+
     @Test fun stopTargetsTheCapturedActiveTripEvenAfterDraftChanges() = with(Fixture()) {
         active = "old"
         val shown = offer()
@@ -276,6 +313,19 @@ class NavigationInputParityTest {
         assertNotEquals(old.identity, inputs.current!!.identity)
         assertEquals(Step.CONFIRM_TRIP, inputs.current!!.context.step)
         assertTrue(operations.isEmpty())
+    }
+
+    @Test fun savingADrawnCandidateNeverStartsNavigationOrConsumesANewerTask() = with(Fixture()) {
+        val unseen = offer(drawn = false)
+        assertNull(inputs.takeForAddressBook(unseen, "B"))
+        inputs.presented(unseen)
+        assertNull(inputs.takeForAddressBook(unseen, "missing"))
+        assertEquals("B", inputs.takeForAddressBook(unseen, "B")?.id)
+        assertNull(inputs.current)
+        val next = offer()
+        assertNull(inputs.takeForAddressBook(unseen, "B"))
+        assertSame(next, panel)
+        assertTrue(effects.isEmpty())
     }
 
     @Test fun adoptedSpeechTextAndTapUseOnlyTheDrawnOrderAndChooseBOnce() {
@@ -342,7 +392,7 @@ class NavigationInputParityTest {
         }
     }
 
-    @Test fun verifiedLegacyWaypointsKeepOrderAndUnverifiableCommandsCannotReplaceTheTask() = with(Fixture()) {
+    @Test fun legacyWaypointsCannotCreateATask() = with(Fixture()) {
         val slots = mapOf(
             "poiname" to SlotValue.StringValue("乙"), "lat" to SlotValue.Number(3.0),
             "lon" to SlotValue.Number(4.0), "navigationOperation" to SlotValue.StringValue("start_new"),
@@ -357,31 +407,26 @@ class NavigationInputParityTest {
         }
         inputs.capture("old")
         inputs.adopt(AdoptedTurn("old", "先去甲，再去乙", intent))
-        assertEquals(listOf("甲", "乙"), inputs.current!!.context.trip.stops.map { it.selected!!.name })
-        assertEquals(Step.CONFIRM_TRIP, inputs.current!!.context.step)
+        assertNull(inputs.current)
         assertTrue(effects.isEmpty())
     }
 
-    @Test fun legacySingleTextResultWaitsForExplicitConfirmationAndNeverUsesAnOldSelection() = with(Fixture()) {
+    @Test fun legacySingleTextAndSelectionCannotStart() = with(Fixture()) {
         val direct = Intent("1.0", "navigation", "navigate", mapOf(
             "poiname" to SlotValue.StringValue("示例站"), "lat" to SlotValue.Number(2.0),
             "lon" to SlotValue.Number(3.0),
         ), 1.0, "navigation.dialog")
         inputs.capture("old-text", "导航到示例站")
         inputs.adopt(AdoptedTurn("old-text", "", direct))
-        val display = checkNotNull(panel)
-        assertTrue(display.prompt.contains("开始导航"))
+        assertNull(panel)
         assertTrue(effects.isEmpty())
-        inputs.presented(display)
         inputs.capture("bad")
         val stale = direct.copy(slots = direct.slots + ("navigationOperation" to SlotValue.StringValue("select")))
         inputs.adopt(AdoptedTurn("bad", "去这里", stale))
         assertTrue(effects.isEmpty())
-        respond("去这里")
-        assertEquals("示例站", effects.single().trip.stops.single().selected!!.name)
     }
 
-    @Test fun legacyChooseAndDraftRetainIdsAndLocalSavedReferences() {
+    @Test fun legacyChooseAndDraftCannotCreateTasks() {
         val point = """{"candidateId":"shop-b","poiname":"乙","lat":1,"lon":2}"""
         with(Fixture()) {
             val choose = Intent("1.0", "navigation", "choose_destination", mapOf(
@@ -390,10 +435,8 @@ class NavigationInputParityTest {
             ), 1.0, "navigation.dialog")
             inputs.capture("search", "找乙")
             inputs.adopt(AdoptedTurn("search", "", choose))
-            val display = checkNotNull(panel)
-            inputs.presented(display)
-            inputs.click(display, "shop-b")
-            assertEquals(Step.DETAILS, inputs.current!!.context.step)
+            assertNull(panel)
+            assertNull(inputs.current)
             assertTrue(effects.isEmpty())
         }
         val draft = Intent("1.0", "navigation", "draft_trip", mapOf(
@@ -404,7 +447,6 @@ class NavigationInputParityTest {
         })
         inputs.capture("draft", "先去乙，再回家")
         inputs.adopt(AdoptedTurn("draft", "", draft))
-        assertEquals(listOf("shop-b", "home"), inputs.current!!.context.trip.stops.map { it.selectedId })
-        assertEquals(Step.CONFIRM_TRIP, inputs.current!!.context.step)
+        assertNull(inputs.current)
     }
 }

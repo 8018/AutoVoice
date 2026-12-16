@@ -17,7 +17,6 @@ import com.autovoice.tts.TtsSynthesizer
 import com.autovoice.tts.createTtsOutput
 import com.autovoice.voicebusiness.dialog.AdmissionEvidence
 import com.autovoice.voicebusiness.dialog.DialogueState
-import com.autovoice.voicebusiness.navigation.NavigationExecutor
 import com.autovoice.voicecore.ActionReply
 import com.autovoice.voicecore.AudioReply
 import com.autovoice.voicecore.AudioStreamEnd
@@ -595,17 +594,17 @@ class SpeechIntegrationTest {
         waypointsJson: String? = null,
     ): Intent {
         val slots = mutableMapOf(
-            NavigationExecutor.SLOT_POINAME to SlotValue.StringValue(poiname),
-            NavigationExecutor.SLOT_LAT to SlotValue.Number(lat),
-            NavigationExecutor.SLOT_LON to SlotValue.Number(lon),
+            "poiname" to SlotValue.StringValue(poiname),
+            "lat" to SlotValue.Number(lat),
+            "lon" to SlotValue.Number(lon),
         )
         if (waypointsJson != null) {
-            slots[NavigationExecutor.SLOT_WAYPOINTS] = SlotValue.StringValue(waypointsJson)
+            slots["waypoints"] = SlotValue.StringValue(waypointsJson)
         }
         return Intent(
             schemaVersion = "1.0",
-            domain = NavigationExecutor.DOMAIN_NAVIGATION,
-            intent = NavigationExecutor.INTENT_NAVIGATE,
+            domain = "navigation",
+            intent = "navigate",
             slots = slots,
             confidence = 0.98,
             source = "test.cloud",
@@ -636,8 +635,6 @@ class SpeechIntegrationTest {
         /** 2026-08-15：统一网络 TTS（不用系统 TTS）。默认 TTS 失败（返回 null）→ 静默记
          *  失败事件；用例可注入 fake 返回音频断言播放。 */
         tts: TtsSynthesizer = TtsSynthesizer { _, _ -> null },
-        /** 导航执行器（spec §4.2）：默认未装配（导航意图记 skipped），用例注入 fake opener。 */
-        navigation: NavigationExecutor? = null,
         debugBuild: Boolean = true,
         /** B5：云端 pending 占位回调（生产 create() 装配 UI 状态；默认 no-op）。 */
         onCloudPending: (Boolean) -> Unit = {},
@@ -713,7 +710,6 @@ class SpeechIntegrationTest {
             tts = output,
             business = DefaultBusinessHandler(
                 vehicle,
-                navigation,
                 onExitDialogue = { engineRef?.exitCurrentDialogue() },
             ),
             scope = scope,
@@ -1502,173 +1498,34 @@ class SpeechIntegrationTest {
     }
 
     @Test
-    fun `cloud navigate action reply opens amap navi uri and speaks speakText`() {
-        val opened = mutableListOf<String>()
-        val requested = mutableListOf<String>()
-        lateinit var engine: SpeechIntegrationFixture
-        runBlocking {
-            val pair = engine(
-                scope = this,
-                local = LocalChainRunner { powerOnIntent() },
-                cloud = CloudRunner {
-                    com.autovoice.voicecore.ActionReply(
-                        intent = navigateIntent("杭州东站", 30.2896, 120.2108),
-                        speakText = "好的，已为您规划去杭州东站的导航",
-                        actionId = "test-action-1",
-                    )
-                },
-                tts = TtsSynthesizer { text, _ -> requested.add(text); null },
-                navigation = NavigationExecutor { uri -> opened.add(uri); true },
-            )
-            engine = pair.first
-            utter(engine)
-        }
-        // spec §4.2 URI 形状：androidamap://navi?sourceApplication=autovoice&poiname=<编码>&lat=<纬度>&lon=<经度>
-        assertEquals(1, opened.size, "应拉起一次高德导航")
-        assertEquals(
-            "androidamap://navi?sourceApplication=autovoice" +
-                "&poiname=%E6%9D%AD%E5%B7%9E%E4%B8%9C%E7%AB%99&lat=30.2896&lon=120.2108",
-            opened[0],
+    fun `retired direct navigation actions cannot announce execution`() {
+        val actions = listOf(
+            navigateIntent("杭州东站", 30.2896, 120.2108),
+            navigateIntent("大旗杆", 38.8731, 115.4737, """[{"poiname":"爱情广场","lat":38.8654,"lon":115.4696}]"""),
+            navigateIntent("大旗杆", 38.8731, 115.4737, "[invalid"),
+            navigateIntent("", 0.0, 0.0),
+            Intent("1.0", "navigation", "choose_destination", mapOf(
+                "candidates" to SlotValue.StringValue("""[{"poiname":"杭州东站","lat":30.2896,"lon":120.2108}]"""),
+            ), 1.0, "navigation.resolve"),
         )
-        assertEquals(listOf("好的，已为您规划去杭州东站的导航"), requested, "speakText 走网络 TTS")
-    }
-
-    @Test
-    fun `navigation candidates stay in app and do not open amap`() {
-        val opened = mutableListOf<String>()
-        val shown = mutableListOf<List<NavigationExecutor.NavigationCandidate>>()
-        val executor = NavigationExecutor(
-            onCandidates = { shown.add(it) },
-        ) { uri -> opened.add(uri); true }
-        val candidates = """
-            [{"poiname":"万达广场东店","lat":30.1,"lon":120.1,"address":"中山路1号"},
-             {"poiname":"万达广场西店","lat":30.2,"lon":120.2,"address":"人民路8号"}]
-        """.trimIndent()
-        val intent = Intent(
-            schemaVersion = "1.0",
-            domain = NavigationExecutor.DOMAIN_NAVIGATION,
-            intent = NavigationExecutor.INTENT_CHOOSE_DESTINATION,
-            slots = mapOf(NavigationExecutor.SLOT_CANDIDATES to SlotValue.StringValue(candidates)),
-            confidence = 1.0,
-            source = "navigation.resolve",
-        )
-
-        assertTrue(executor.execute(intent))
-        assertTrue(opened.isEmpty(), "展示候选时不得拉起高德")
-        assertEquals(2, shown.single().size)
-        assertEquals("人民路8号", shown.single()[1].address)
-    }
-
-    @Test
-    fun `confirmed navigation clears candidates before opening amap`() {
-        val events = mutableListOf<String>()
-        val executor = NavigationExecutor(
-            onCandidates = { candidates ->
-                if (candidates.isEmpty()) events.add("cleared")
-            },
-        ) { uri ->
-            events.add("opened:$uri")
-            true
+        for (action in actions) {
+            val requested = mutableListOf<String>()
+            val winners = mutableListOf<String>()
+            runBlocking {
+                val (engine, _) = engine(
+                    scope = this,
+                    local = LocalChainRunner { powerOnIntent() },
+                    cloud = CloudRunner {
+                        com.autovoice.voicecore.ActionReply(intent = action, speakText = "已为您打开导航")
+                    },
+                    onCloudWon = winners::add,
+                    tts = TtsSynthesizer { text, _ -> requested.add(text); null },
+                )
+                utter(engine)
+            }
+            assertEquals(1, winners.size)
+            assertTrue(requested.isEmpty())
         }
-
-        assertTrue(executor.execute(navigateIntent("成都双流国际机场", 30.5785, 103.9471)))
-        assertEquals("cleared", events.first())
-        assertTrue(events[1].startsWith("opened:androidamap://navi?"))
-    }
-
-    @Test
-    fun `cloud navigate with waypoints waits for confirmation before opening amap route plan uri`() {
-        val opened = mutableListOf<String>()
-        val requested = mutableListOf<String>()
-        val navigation = NavigationExecutor { uri -> opened.add(uri); true }
-        lateinit var engine: SpeechIntegrationFixture
-        runBlocking {
-            val pair = engine(
-                scope = this,
-                local = LocalChainRunner { powerOnIntent() },
-                cloud = CloudRunner {
-                    com.autovoice.voicecore.ActionReply(
-                        intent = navigateIntent(
-                            poiname = "大旗杆",
-                            lat = 38.8731,
-                            lon = 115.4737,
-                            waypointsJson = """[{"poiname":"爱情广场","lat":38.8654,"lon":115.4696}]""",
-                        ),
-                        speakText = "好的，已为您规划先去爱情广场再去大旗杆的导航",
-                        actionId = "test-action-nav",
-                    )
-                },
-                tts = TtsSynthesizer { text, _ -> requested.add(text); null },
-                navigation = navigation,
-            )
-            engine = pair.first
-            utter(engine)
-        }
-        assertTrue(opened.isEmpty())
-        val revision = requireNotNull(navigation.session.snapshot.draft).revision
-        assertTrue(navigation.confirmDraft(revision)?.accepted == true)
-        // 多目的地 URI 形状：amapuri://route/plan?…&dlat/dlon/dname=<终点>&vian=N&vialons/vialats/vianames=<途经|分隔>&t=0&dev=0
-        assertEquals(1, opened.size, "应拉起一次高德路线规划")
-        assertEquals(
-            "amapuri://route/plan?sourceApplication=autovoice" +
-                "&dlat=38.8731&dlon=115.4737&dname=%E5%A4%A7%E6%97%97%E6%9D%86" +
-                "&vian=1&vialons=115.4696&vialats=38.8654&vianames=%E7%88%B1%E6%83%85%E5%B9%BF%E5%9C%BA" +
-                "&t=0&dev=0",
-            opened[0],
-        )
-        assertEquals(listOf("途经爱情广场，终点是大旗杆。请确认或放弃行程。"), requested, "speakText 走网络 TTS")
-    }
-
-    @Test
-    fun `navigate with malformed waypoints json does not open amap`() {
-        val opened = mutableListOf<String>()
-        lateinit var engine: SpeechIntegrationFixture
-        runBlocking {
-            val pair = engine(
-                scope = this,
-                local = LocalChainRunner { powerOnIntent() },
-                cloud = CloudRunner {
-                    com.autovoice.voicecore.ActionReply(
-                        intent = navigateIntent(
-                            poiname = "大旗杆",
-                            lat = 38.8731,
-                            lon = 115.4737,
-                            waypointsJson = "不是JSON",
-                        ),
-                        speakText = "好的，已为您打开导航",
-                        actionId = "test-action-nav",
-                    )
-                },
-                tts = TtsSynthesizer { _, _ -> null },
-                navigation = NavigationExecutor { uri -> opened.add(uri); true },
-            )
-            engine = pair.first
-            utter(engine)
-        }
-        assertEquals(0, opened.size, "waypoints JSON 非法不拉起高德（静默回退会误导用户）")
-    }
-
-    @Test
-    fun `navigate intent with missing slots is skipped and does not open amap`() {
-        val opened = mutableListOf<String>()
-        lateinit var engine: SpeechIntegrationFixture
-        runBlocking {
-            val pair = engine(
-                scope = this,
-                local = LocalChainRunner { powerOnIntent() },
-                cloud = CloudRunner {
-                    com.autovoice.voicecore.ActionReply(
-                        intent = navigateIntent("", 0.0, 0.0), // poiname 空白 = 槽位缺失
-                        speakText = "好的，已为您打开导航",
-                    )
-                },
-                tts = TtsSynthesizer { _, _ -> null },
-                navigation = NavigationExecutor { uri -> opened.add(uri); true },
-            )
-            engine = pair.first
-            utter(engine)
-        }
-        assertEquals(0, opened.size, "缺 poiname 不拉起高德")
     }
 
     @Test
@@ -1938,7 +1795,7 @@ class SpeechIntegrationTest {
                 scope = scope,
                 isCurrentTurn = { true },
             ),
-            business = DefaultBusinessHandler(MockVehicleState(), null),
+            business = DefaultBusinessHandler(MockVehicleState()),
             scope = scope,
         )
         runBlocking {

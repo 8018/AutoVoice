@@ -16,7 +16,6 @@ import com.autovoice.tts.android.createPlaybackDriver
 import com.autovoice.voicebusiness.VoiceBusinessService
 import com.autovoice.voicebusiness.bindTo
 import com.autovoice.voicebusiness.dialog.DialogueSnapshot
-import com.autovoice.voicebusiness.navigation.AppDialogueManager
 import com.autovoice.voicecore.DemoConfig
 import com.autovoice.voicecore.health.ChannelComponentReporting
 import com.autovoice.voiceengine.android.EnginePlatformPorts
@@ -38,12 +37,10 @@ internal object AppVoiceAssembly {
         vehicle: MockVehicleState,
         scope: CoroutineScope = CoroutineScope(SupervisorJob() + Dispatchers.IO),
         onVehicleApplied: () -> Unit = {},
-        localNavigation: (String, String) -> String? = { _, _ -> null },
         onLocalRecognized: (String?) -> Unit = {},
         onReplyText: (String) -> Unit = {},
         onDocumentReply: (String, String, Boolean) -> Unit = { _, text, _ -> onReplyText(text) },
-        dialogueManager: AppDialogueManager? = null,
-        navigationInput: NavigationInputController? = null,
+        navigationInput: NavigationInputController,
         onCloudPending: (Boolean) -> Unit = {},
         onConversationMode: (Boolean) -> Unit = {},
         onDialogueState: (DialogueSnapshot) -> Unit = {},
@@ -69,8 +66,7 @@ internal object AppVoiceAssembly {
         try {
             val owner = GatewayConnectionOwner(cfg.cloud, scope, newsEnabled = BuildConfig.NEWS_STREAM,
                 locationProvider = { vehicleContext.snapshot().position?.let { it.latitude to it.longitude } },
-                navigationContextProvider = { dialogueManager?.navigationContext()?.toGatewayContext() },
-                captureNavigation = navigationInput?.let { it::wireContext },
+                captureNavigation = navigationInput::wireContext,
             )
             cleanup.addLast { owner.close() }
             val telemetryScope = CoroutineScope(SupervisorJob() + Dispatchers.IO)
@@ -81,11 +77,8 @@ internal object AppVoiceAssembly {
                 telemetryScope.cancel()
             }
             val bindings = ApplicationGatewayBindings(owner, onGuideChanged,
-                onNavigationContextMissing = { dialogueManager?.onContextMissing(it) },
-                onSessionRecovery = { _, _ -> dialogueManager?.onTransportReady() },
                 onLost = {
-                    navigationInput?.connectionLost()
-                    dialogueManager?.onTransportDisconnected()
+                    navigationInput.connectionLost()
                 },
             )
             cleanup.addLast { bindings.close() }
@@ -117,7 +110,7 @@ internal object AppVoiceAssembly {
                 onEmptyOutput = { id -> dmRef.get()?.conversation?.onPlaybackEnded(id) },
             )
             outputRef.set(output)
-            val business = DefaultBusinessHandler(vehicle, dialogueManager?.navigationExecutor,
+            val business = DefaultBusinessHandler(vehicle,
                 onVehicleApplied = onVehicleApplied, onConversationMode = onConversationMode,
                 onExitDialogue = {
                     dmRef.get()?.exitCurrentDialogue()
@@ -149,7 +142,6 @@ internal object AppVoiceAssembly {
                     telemetry.recordFor(turnId, TelemetryStages.EXECUTE, "warn", mapOf("result" to "failed"))
                 },
                 onRecognizedText = onLocalRecognized,
-                localNavigation = localNavigation,
                 adoptedInput = navigationInput,
                 onReplyText = onReplyText,
                 onDocumentReply = onDocumentReply,
@@ -165,11 +157,6 @@ internal object AppVoiceAssembly {
             val initialized = engine.initialize(cfg)
             check(initialized.lifecycle == EngineLifecycle.INITIALIZED) { initialized.availability.issue ?: "Engine initialization failed" }
             bindGuideDismiss(bindings.travelGuide::dismiss)
-            dialogueManager?.navigationExecutor?.recordStage = { id, stage ->
-                telemetry.recordFor(id, stage, "info", emptyMap())
-            }
-            dialogueManager?.bindNavigationContextSender(bindings::sendNavigationSelectionStart)
-            dialogueManager?.bindUiActions(business, dm::dismissFollowUp)
             return AppVoiceSession(engine, voice.app, dm, output, telemetry, owner, ::release)
         } catch (error: Throwable) {
             release()

@@ -10,9 +10,7 @@ class RequestLocationTest {
         var empty = new SessionContext("public", "zh", Map.of());
         var fresh = RequestLocation.replace(empty, Map.of("latitude", 39.9, "longitude", 116.4),
                 System.currentTimeMillis());
-        String policy = RequestLocation.planningPolicy(fresh);
-        assertTrue(policy.contains("直接调用resolve_navigation"), policy);
-        assertFalse(policy.contains("城市未知时询问用户"), policy);
+        assertNotNull(RequestLocation.nearbyLocation(fresh));
         assertNull(RequestLocation.nearbyLocation(RequestLocation.replace(fresh, Map.of(), System.currentTimeMillis())));
     }
     private static final long NOW = 1_800_000_000_000L;

@@ -22,7 +22,7 @@ import org.junit.Test
 class NavigationInputDeviceTest {
     @Before fun devOnly() {
         assumeTrue(InstrumentationRegistry.getArguments().getString("devNavigation") == "true")
-        check(BuildConfig.DEBUG && BuildConfig.NAVIGATION_PROPOSAL_TEST &&
+        check(BuildConfig.DEBUG &&
             BuildConfig.ONLINE_CONFIG_ASSET == "demo-dev.json")
     }
 

@@ -19,7 +19,6 @@ class GatewayConnectionOwner(
     scope: CoroutineScope,
     val locationProvider: () -> Pair<Double, Double>? = { null },
     newsEnabled: Boolean = false,
-    val navigationContextProvider: () -> GatewayNavigationContext? = { null },
     captureNavigation: ((String) -> com.autovoice.protocol.navigation.NavigationWire.Reference)? = null,
 ) : AutoCloseable {
     private val closed = AtomicBoolean(false)

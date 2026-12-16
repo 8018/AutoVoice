@@ -34,13 +34,11 @@ class GatewayBusinessSpeechChannel(
     private val ensureReady: suspend () -> Unit,
     private val sessionId: () -> String,
     private val location: () -> Pair<Double, Double>?,
-    private val navigationContext: () -> GatewayNavigationContext?,
     private val onTransportFailure: (Throwable, Boolean) -> Unit,
     private val clearReplyText: (String) -> Unit,
 ) : SpeechUpload {
     private data class LiveUpload(
         val utteranceId: String,
-        val navigationContext: GatewayNavigationContext?,
         val coordinates: Pair<Double, Double>?,
         val proposal: com.autovoice.protocol.navigation.NavigationWire.Reference?,
         val segmentId: String = UUID.randomUUID().toString(),
@@ -63,7 +61,7 @@ class GatewayBusinessSpeechChannel(
         if (!inputAllowed()) return
         if (synchronized(uploads) { utteranceId in uploads }) return
         // Capture position at SpeechStart, before connection setup or coroutine scheduling.
-        val upload = LiveUpload(utteranceId, navigationContext(), location(), protocol.capture(utteranceId),
+        val upload = LiveUpload(utteranceId, location(), protocol.capture(utteranceId),
             inputAllowed = inputAllowed)
         val superseded = synchronized(uploads) {
             if (utteranceId in uploads || !inputAllowed()) return
@@ -143,7 +141,6 @@ class GatewayBusinessSpeechChannel(
                 protocol.audioStart(
                     sessionId(), upload.segmentId, upload.utteranceId,
                     coordinates?.first, coordinates?.second,
-                    navigationContext = upload.navigationContext,
                     proposal = upload.proposal,
                 )
                 upload.audioStarted.set(true)
@@ -204,7 +201,6 @@ class GatewayBusinessSpeechChannel(
         }
         clearReplyText(utteranceId)
         val segmentId = UUID.randomUUID().toString()
-        val context = navigationContext()
         val proposal = protocol.capture(utteranceId)
         val slot = bridge.newReplySlot(segmentId, utteranceId)
         try {
@@ -214,7 +210,7 @@ class GatewayBusinessSpeechChannel(
                 val coordinates = location()
                 protocol.audioStart(
                     sessionId(), segmentId, utteranceId.takeIf { it.isNotBlank() },
-                    coordinates?.first, coordinates?.second, 0, navigationContext = context,
+                    coordinates?.first, coordinates?.second, 0,
                     proposal = proposal,
                 )
                 var offset = 0

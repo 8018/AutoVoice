@@ -17,6 +17,7 @@ final class GatewayProbe {
     Result test(String input,String token){
         String id=UUID.randomUUID().toString();
         var future=new CompletableFuture<JsonNode>();
+        var ref=JSON.createObjectNode().put("turnId",id).putNull("base");
         var sent=new AtomicLong();
         var events=new CopyOnWriteArrayList<Event>();
         events.add(new Event("网关文本 · utteranceId",0,id));
@@ -27,7 +28,7 @@ final class GatewayProbe {
             }
             @Override public void onOpen(WebSocket ws,Response response){
                 send(ws,"hello",Map.of("client","autovoice-android","protocolVersion","1.2","capabilities",
-                        List.of("navigation_route_preview"),"deviceId","demo-1","authToken",token));
+                        List.of("text_recognition_v1","navigation_proposal_v1"),"deviceId","demo-1","authToken",token));
             }
             @Override public void onMessage(WebSocket ws,String data){
                 try{
@@ -35,12 +36,19 @@ final class GatewayProbe {
                     var p=msg.path("payload");
                     var type=msg.path("type").asText();
                     if(type.equals("ready") && sent.compareAndSet(0,System.nanoTime())){
-                        send(ws,"text_request",Map.of("sessionId",p.path("sessionId").asText(),"requestId",id,
+                        boolean negotiated=false;
+                        for (var capability:p.path("capabilities"))
+                            if ("navigation_proposal_v1".equals(capability.asText())) negotiated=true;
+                        if (!negotiated) {
+                            future.complete(msg);
+                            return;
+                        }
+                        send(ws,"text_request",Map.of("navigationContext",ref,"sessionId",p.path("sessionId").asText(),"requestId",id,
                                 "utteranceId",id,"segmentId",id,"text",input,"language",p.path("language").asText("zh-CN"),
                                 "inputSource","text","contextVersion",1,"context",Map.of()));
                     }else if(type.equals("error")) future.completeExceptionally(new IllegalStateException());
                     else if(sent.get()!=0 && List.of("requestId","utteranceId","segmentId").stream().anyMatch(k->id.equals(p.path(k).asText()))){
-                        if(type.equals("reply")) future.complete(p);
+                        if(type.equals("reply")) future.complete(msg);
                         else if(type.equals("pending") && events.size()<5)
                             events.add(new Event("等待通知 · 非候选",0,elapsed(sent.get())));
                     }
@@ -50,13 +58,15 @@ final class GatewayProbe {
             @Override public void onClosed(WebSocket ws,int code,String reason){future.completeExceptionally(new IllegalStateException());}
         });
         try{
-            var p=future.get(60,TimeUnit.SECONDS);
+            var frame=future.get(60,TimeUnit.SECONDS);
+            var p=frame.path("payload");
             long ms=elapsed(sent.get());
-            var intent=p.path("intent");
-            var items=intent.at("/slots/candidates/value");
-            if(items.isTextual()) items=JSON.readTree(items.asText());
-            boolean candidates=items!=null && items.isArray() && !items.isEmpty() && "choose_destination".equals(intent.path("intent").asText());
-            events.add(new Event(candidates?"候选返回":"最终回复",0,StudioEvidence.copy(intent)));
+            if ("ready".equals(frame.path("type").asText()))
+                return new Result(events,"","失败",List.of("网关未协商导航提议"),ms,List.of());
+            var observed=StudioNavigationEvidence.observed(ref,frame,false);
+            boolean candidates=observed!=null && observed.path("candidates").isArray()
+                    && !observed.path("candidates").isEmpty();
+            events.add(new Event(candidates?"候选返回":"最终回复",0,observed == null ? "无效导航回执" : StudioEvidence.copy(observed)));
             String reply=StudioEvidence.mask(p.path("text").asText(p.path("speakText").asText("")));
             boolean nav=INPUTS.contains(input);
             return new Result(events,reply,nav&&!candidates?"失败":"待复核",

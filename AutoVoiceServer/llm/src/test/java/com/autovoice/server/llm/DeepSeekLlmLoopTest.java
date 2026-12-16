@@ -104,8 +104,8 @@ class DeepSeekLlmLoopTest {
                     }, null)) {
                 var context = com.autovoice.server.contracts.RequestLocation.attach(new SessionContext("s", "zh", java.util.Map.of()), location);
                 Reply reply = provider.chat("找博物馆", context).get(5, TimeUnit.SECONDS);
-                assertEquals("choose_destination", reply.intent().intent());
-                assertTrue(reply.speakText().contains("上海博物馆"));
+                assertNull(reply.intent());
+                assertEquals("text",reply.kind());
                 assertEquals(1, server.getRequestCount());
             }
         }

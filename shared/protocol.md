@@ -52,8 +52,6 @@
 | `audio_reply_end` | 服务端 → 客户端 | S2S 流式回复结束，附最终文本/意图（若有） |
 | `tts_request` | 客户端 → 服务端 | 独立 TTS 请求：按文本合成播报音频（§3.4） |
 | `tts_response` | 服务端 → 客户端 | TTS 合成结果：音频数据（§4.6） |
-| `navigation_selection_start` | 客户端 → 服务端 | 发布或精确关闭导航候选选择任务上下文（`task_dialog_v1`） |
-| `navigation_context_result` | 服务端 → 客户端 | 导航任务上下文发布/关闭或缺失的确认回执 |
 | `navigation_route_preview` | 客户端 → 服务端 | 导航路径预览请求（按任务/候选或行程草稿请求路线预览） |
 | `navigation_route_preview_result` | 服务端 → 客户端 | 导航路径预览结果或错误回执 |
 | `navigation_query` | 客户端 → 服务端 | 细化查询或复核行程证据，要求 navigation_proposal_v1 |
@@ -118,7 +116,7 @@
 | 字段 | 类型 | 说明 |
 | --- | --- | --- |
 | `client` | string | 客户端标识，如 `autovoice-android` |
-| `protocolVersion` | string | 1.1 支持独立 TTS，1.2 增加多站行程草稿。客户端收到 `draft_trip` 或带途经点的 `navigate` 后先逐站消歧，再等待用户确认 |
+| `protocolVersion` | string | 1.1 支持独立 TTS，导航由能力协商决定，版本号不授予启动权限 |
 | `capabilities` | string[]（可选） | 路线预览需声明 `navigation_route_preview`。客户端仅在当次 `ready` 也包含该能力时发送预览请求 |
 | `sessionId` | string（可选） | 会话 ID，本会话内所有消息复用。**服务端权威**：客户端不预生成（首次连接可不携带，由服务端创建并在 `ready` 中回传采纳值）；重连时回带最近一次 `ready` 的值以恢复 Skills/MCP 上下文；携带时服务端优先采纳，未登记的会话自动创建 |
 | `resumeToken` | string（可选，D02a） | 会话恢复凭据，由 `ready` 签发、独立于可展示的 `sessionId`。网关 `auth-enabled` 时恢复既有会话必须同时携带 `sessionId` + `resumeToken`：跨设备/凭据错误 → `error(SESSION_RECOVER_DENIED)` + 关闭；会话过期 → `error(SESSION_EXPIRED)` + 关闭（客户端清除本地会话上下文后不带 `sessionId` 重连即可新建）。凭据不写入任何日志/遥测。鉴权未启用时忽略本字段（裸连兼容路径） |
@@ -135,58 +133,9 @@
 - **连接上限**（`max-connections`，默认 32）：超限新连接直接 `close(4001)`（不注册、不发 `error`）。
 - 未开启鉴权时，老 hello（无凭据字段）行为不变。
 
-### 3.1b navigation_selection_start（task_dialog_v1）
+### 3.1b navigation_proposal_v1（按连接协商）
 
-客户端任务 DM 对导航候选列表的精确上下文发布/关闭。新路径以
-`taskId + taskRevision + interactionId` 为身份；关闭只能作用于完全匹配的任务，
-因此旧任务的迟到关闭不会清掉新列表。旧客户端可暂时只携带 `selectionId`。
-
-```json
-{
-  "type": "navigation_selection_start",
-  "payload": {
-    "sessionId": "demo-1", "selectionId": "selection-airports",
-    "taskId": "navigation-task-1", "taskRevision": 1,
-    "interactionId": "interaction-1", "active": true
-  }
-}
-```
-
-| 字段 | 类型 | 说明 |
-| --- | --- | --- |
-| `sessionId` | string | 会话 ID |
-| `selectionId` | string | 候选列表 ID；新客户端关闭时保留原 ID（兼容旧关闭空值） |
-| `taskId` | string | 客户端任务 ID |
-| `taskRevision` | integer | 任务版本，拦截旧列表的迟到事件 |
-| `interactionId` | string | 连续交互 ID |
-| `active` | boolean | `true`=发布；`false`=精确关闭 |
-
-服务端只使用与当前连接上已发布任务完全匹配的列表。理解出“第二个”或取消只产生提议，
-不删除列表；客户端采用并结束任务后发送精确关闭。
-
-服务端领域层按确切 selectionId 删除：close(A) 不得删除已准备但尚未采用的 B。
-只有 `adoptExact` 成功才登记连接上下文；失败不覆盖此前已采用的上下文。
-
-### 3.1c navigation_context_result（task_dialog_v1 下行）
-
-回显 `taskId / taskRevision / interactionId / selectionId`，`status` 为
-`ACCEPTED`、`CLOSED` 或 `CONTEXT_MISSING`。客户端将结构化缺失交给任务监听器，
-仅结束完全匹配的 WAITING_INPUT 任务；旧回执不清新列表，已执行动作不撤销、不重试。
-`audio_start` 带非空任务引用但上下文已失效时也返回该回执及关联 segmentId 的
-`error(code=CONTEXT_MISSING)`，不启动该段业务处理。
-
-现代候选 offer 在 slots 标记 `taskDialogVersion=1`。其后导航提议 slots 增加
-`navigationOperation=select|cancel|start_new`；有原任务时附带原任务的
-`taskId / taskRevision / interactionId`。select 还必须精确匹配 selectionId、candidateId 和坐标；
-start_new 是新检索结果，携带原任务引用用于条件替换，但不携带旧 selectionId/candidateId。
-该分类由服务端模型结果入口与确定性选择入口生成，不相信模型的 source 或任务身份字段。
-客户端对现代列表拒绝缺少 operation/任务引用的选择；旧 offer 保留 selectionId 兼容路径。
-升级顺序为服务端再客户端；新客户端连接旧服务器仍按旧 offer 协议工作，但不能获得新的
-start_new/缺失回执能力，不应宣称混合版本已具备完整任务闭环。
-
-### 3.1d navigation_proposal_v1（按连接协商，默认关闭）
-
-只有 hello 和 ready 同时声明该能力时才能进入新导航模式。服务端在第一次握手时检查 `autovoice.navigation.proposal-enabled`、已绑定的查询能力和后端能否延迟业务播报。开关变化只影响新连接。测试客户端需显式开启 `-PnavigationProposalTest=true`，正式客户端默认关闭。未协商的在线目的地查询只返回文字，不能升级为旧端直达。文字和预览仍各自需要其原有能力。
+只有 hello 和 ready 同时声明该能力时才能进入新导航模式。服务端在第一次握手时检查 `autovoice.navigation.proposal-enabled`、已绑定的查询能力和后端能否延迟业务播报。开关变化只影响新连接。调试包和正式包都声明该能力。未协商的在线目的地查询只返回文字。客户端拒绝云端导航动作，服务端不再保存候选选择会话。设备只通过当前任务的候选展示、用户确认和证据复核发起导航。文字和预览仍各自需要其原有能力。
 
 - audio_start、text_request 中的 navigationContext 含 turnId 和显式 base。首轮 base 为 null，继续轮必须带 taskId、正整数 revision、interactionId 组成的 base，以及本次期待输入的 expectationId。禁止混入 taskDialogVersion、旧选择字段或 businessContext。发话时冻结引用，旧轮结果不得覆盖新列表。`refine-<revision>` 标识正在补充缺站，此轮不触发整程查点。设备采纳输入后仅对相应站点调用 REFINE。
 - reply 的 kind 为 navigation，或使用 audio_reply_end。两者携带相同的 navigationProposal，不得同时携带 intent、动作标识、模型播报或业务指令。仅允许 RESOLVED 结果，回显 turnId 和 base。设备采用后生成提示。purpose 与 preferences、requirements 独立，均不构成执行授权。
@@ -227,11 +176,6 @@ start_new/缺失回执能力，不应宣称混合版本已具备完整任务闭�
 | `segmentId` | string（可选） | 每轮话语的唯一 ID（客户端生成，如 UUID）。demo 单连接多轮往返时，服务端无法凭 `sessionId` 区分话语，客户端需以此关联 `reply` / `error`（服务端原样回显） |
 | `utteranceId` | string（可选） | 链路追踪 ID（端侧每轮 UUID）；服务端决策/插桩事件回带该值；缺省时服务端回退 `u-N` 自增 |
 | `attempt` | integer（可选） | 兼容字段；当前客户端固定为 0，断线后不重发音频 |
-| `taskDialogVersion` | integer（可选） | `1` 表示启用精确任务上下文，缺少/不匹配时禁止回退到“最近列表” |
-| `navigationSelectionId` | string（可选） | 本轮固定的候选列表 ID |
-| `navigationTaskId` | string（可选） | 导航任务 ID |
-| `navigationTaskRevision` | integer（可选） | 导航任务版本 |
-| `navigationInteractionId` | string（可选） | 导航任务所属连续交互 ID |
 | `latitude` | number（可选） | 当前车辆纬度；定位授权且系统已有最近定位时发送，用于周边 POI 检索 |
 | `longitude` | number（可选） | 当前车辆经度；与 `latitude` 成对发送；缺失时服务端退化为普通关键词检索 |
 
@@ -379,7 +323,6 @@ LLM 通过内置 `exit_dialogue` 工具输出相同意图，不直接修改端�
 | `language` | string | 识别与回复语言，如 `"zh-CN"` |
 | `protocolVersion` | string | 服务端采纳的协议版本 |
 | `sessionState` | string（D15a） | 服务端明确的恢复结果：`new`（新建会话）/ `resumed`（既有会话已恢复）/ `reset`（原会话已过期/失效，服务端已重建）。客户端据此决定是否清理本地状态：仅 `reset` 或候选失效时清待选列表，正常恢复保留 |
-| `navigationCandidatesValid` | boolean（D15a） | 该会话当前是否有有效候选列表；客户端在 `resumed` 且此值为 true 时保留列表 |
 | `resumeToken` | string（D02a） | 会话恢复凭据（独立于 sessionId）。客户端重连恢复时在 `hello` 中与 `sessionId` 一同回带；不得写入日志/遥测。旧客户端忽略该字段 |
 | `serverTime` | number（可选） | 服务端墙钟毫秒（`System.currentTimeMillis()`）。客户端可据此估算设备与服务端的时钟偏移（offset ≈ serverTime + RTT/2 − 本地时刻），用于 telemetry 事件统一换算服务器时钟；旧客户端忽略该字段 |
 
@@ -534,8 +477,6 @@ operation:"start"|"delta"|"complete"|"error",text}`。`delta.text` 是新 token�
 | `domain` | string | 领域，如 `climate` |
 | `intent` | string | 意图名，如 `set_temperature` |
 | `slots` | object | 槽位表：`{"<槽名>": {"type": "number|enum|string|boolean", "value": ..., "unit": "可选"}}` |
-| `slots` 特例 | string | 多目的地导航（先去A再去B）：`navigate` 意图加可选 `waypoints` 槽，type=string，value 为 `[{poiname,lat,lon}]` JSON 文本（SlotValue 无数组类型，数组 value 会被端侧 parseSlots 丢弃，故走 string 槽）；端侧据此拼 `amapuri://route/plan` 途经点参数（vian/vialons/vialats/vianames） |
-| `slots` 特例 | string | 导航二轮首轮：`navigation/choose_destination` 的 `query` 为原搜索词，`candidates` 为 `[{poiname,lat,lon,address?}]` JSON 文本。端侧仅显示应用内候选弹窗；第二轮明确说序号或名称后，服务端才下发 `navigation/navigate`。 |
 | `confidence` | number | 置信度，0 ~ 1 |
 | `source` | string（可选） | 诊断来源，如 `nlu.iflytek.api`、`llm.deepseek`；缺失时映射为 `protocol.unspecified`，不参与业务判断 |
 | `rawSemantic` | string | 可选：上游原始语义 JSON 原文，用于排查 |
@@ -817,29 +758,6 @@ LLM 先返回时，最多等待 450 ms（`nlu-grace-ms`）。NLU 先拒识或超
 - `reply` 中 `intent` 的结构：`shared/contracts/intent.schema.json`。
 - 端侧与云端语音链路的配置项：`shared/contracts/config.schema.json`。
 - 端云网关的 JSON 示例可直接复用 `shared/fixtures/gateway-*.json`；端云两侧的契约测试直接把这些 fixture 挂进 classpath（见两个模块的 `sourceSets.test.resources.srcDir("../../shared/fixtures")`）。
-# Navigation selection identity (2026-09)
-
-`choose_destination` carries a string slot `selectionId`. Each entry in its JSON `candidates`
-slot carries a unique `candidateId`. The server creates these identifiers, not the LLM.
-The Android client publishes an exact `taskId + taskRevision + interactionId + selectionId`
-context and snapshots it at the start of each audio request. A transport failure ends both that
-turn and the waiting client task; audio and task context are not retransmitted. New clients send
-`taskDialogVersion=1`, so missing or mismatched identity never falls back to a recent server list.
-
-When resolving an ordinal or a name, the server checks the full task context and produces a
-proposal without consuming selection state. Mismatch or an expired/disconnected ordinal selection
-returns a text prompt to search again. A selected `navigate` action returns both IDs with the original name and
-coordinates; `cancel_navigation` returns the list ID. The client checks them against its visible
-list before execution. An expired, replaced, duplicated or coordinate-modified selection cannot
-launch the map. New unrelated navigation requests retain the existing search path.
-
-Rollout: deploy the server first, then the APK. Legacy clients that omit the audio field keep the
-existing selection behavior. ID-less offers from older servers remain a compatibility path and
-do not provide cross-device identity protection. A modern list cannot accept an ID-less action.
-The protocol does not restore pending selections after reconnect or a new server session; users
-are asked to search again. A late close is scoped to its exact task revision and cannot invalidate
-a replacement list.
-
 ## 空调域（Intent 1.0）
 
 在线 ASR 最终文本并发交给 RexUniNLU 和业务模型。云端空调动作使用

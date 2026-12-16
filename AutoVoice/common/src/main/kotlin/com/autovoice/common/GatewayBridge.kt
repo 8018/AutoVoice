@@ -7,7 +7,6 @@ import com.autovoice.gatewayclient.GatewayException
 import com.autovoice.gatewayclient.GatewayPayloadParser
 import com.autovoice.gatewayclient.NavigationProposalWire
 import com.autovoice.protocol.navigation.NavigationWire
-import com.autovoice.voicecore.ActionReply
 import com.autovoice.voicecore.ProposalReply
 import com.autovoice.messaging.ListenerRegistration
 import com.autovoice.messaging.MessageDispatcher
@@ -281,7 +280,7 @@ class GatewayBridge(
         }
     }
 
-    /** A malformed or unnegotiated proposal is terminal. Never retry a legacy decoder. */
+    /** Only negotiated proposals may carry navigation. Reject direct actions on every connection. */
     private fun handleProposal(msg: GatewayMessage, slot: PendingSlot<Reply>): Boolean {
         val body = msg.payload
         val extension = body.has("navigationProposal") || body.has("navigationContext") ||
@@ -289,7 +288,7 @@ class GatewayBridge(
         val negotiated = client.supportsCapability(NavigationWire.CAPABILITY)
         if (!extension) {
             val domain = body["intent"]?.takeIf { it.isJsonObject }?.asJsonObject?.get("domain")
-            if (!negotiated || domain?.takeIf { it.isJsonPrimitive }?.asString != "navigation") return false
+            if (domain?.takeIf { it.isJsonPrimitive }?.asString != "navigation") return false
         }
         val proposal = if (negotiated) NavigationProposalWire.decode(msg.type, body) else null
         if (proposal == null || proposal.reference.turnId() != slot.utteranceId ||
@@ -359,10 +358,7 @@ class GatewayBridge(
                     stream.completion.complete(end)
                     stream.chunks.close()
                     stream.held?.let { held ->
-                        val navigation = end.intent?.takeIf { it.domain == "navigation" }
-                        val result = if (navigation == null) held.copy(asrText = end.asrText)
-                            else ActionReply(navigation, "", end.asrText)
-                        slot?.deferred?.complete(result)
+                        slot?.deferred?.complete(held.copy(asrText = end.asrText))
                     }
                 }
             }

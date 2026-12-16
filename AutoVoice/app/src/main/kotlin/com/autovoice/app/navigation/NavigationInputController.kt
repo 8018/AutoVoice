@@ -4,6 +4,7 @@ import com.autovoice.business.AdoptedInputHandler
 import com.autovoice.business.AdoptedTurn
 import com.autovoice.navigation.*
 import com.autovoice.protocol.navigation.NavigationWire
+import com.autovoice.voicecore.Intent
 import com.autovoice.voicebusiness.dialog.DialogueTask
 import com.autovoice.voicebusiness.dialog.TaskIdentity
 import com.autovoice.voicebusiness.navigation.*
@@ -92,6 +93,8 @@ internal class NavigationInputController(
     private val savedPlace: (String) -> Place? = { null },
     private val activeTrip: () -> String? = { null },
     private val stopNavigation: (String) -> String = { "请在地图中结束导航" },
+    private val mapCommand: (String?, String) -> String? = { _, _ -> null },
+    private val stopExternal: () -> String = { "请在地图中结束导航" },
     private val exitDialogue: () -> Unit = {},
     private val editSaved: (String, SavedPlaceCommand) -> String? = { _, _ -> null },
     private val now: () -> Long = System::currentTimeMillis,
@@ -170,6 +173,18 @@ internal class NavigationInputController(
     fun complete(operation: TripOperation, event: TripEvent): Admission = tasks.complete(operation, event)
     fun dispatched(operation: TripOperation) = tasks.dispatched(operation)
 
+    /** Saving a place consumes only this displayed question and never selects a destination. */
+    fun takeForAddressBook(panel: NavigationPanel, id: String): Place? {
+        val task = current ?: return null
+        if (panel !== rendered || panel.identity != task.identity || panel.step != Step.CHOOSE_STOP ||
+            now() >= expiresAt || panel.options.none { it.first == id }) return null
+        val stop = task.context.trip.stops.singleOrNull { it.id == panel.target } ?: return null
+        val place = stop.choices.singleOrNull { it.id == id && it.savedVersion == null } ?: return null
+        val input = tasks.capture(UUID.randomUUID().toString(), epoch, panel.choices())
+        if (input.stamp.identity != panel.identity || panel !== rendered) return null
+        return place.takeIf { tasks.submit(input, TripEvent.Cancel) == Admission.ACCEPTED }
+    }
+
     fun click(panel: NavigationPanel, id: String?): String {
         if (panel !== rendered || panel.identity != current?.identity) return ""
         if (id != null && now() >= expiresAt) return "选择已过期，请重新查询"
@@ -193,15 +208,18 @@ internal class NavigationInputController(
         val text = (captured.text ?: (if (turn.cloud) captured.finalText else null) ?: turn.text)
             .filterNot(Char::isWhitespace).trimEnd('。', '！', '!', '.')
         if (input.sessionEpoch != epoch) return if (navigation || shown != null) "" else null
+        if (turn.cloud && intent?.domain == "navigation") return "导航回复已失效，请重新查询"
         // Stopping the active map and exiting speech are independent of the editable draft.
         if (text == "结束这次语音对话" || text == "退出对话") {
             exitDialogue()
             return ""
         }
-        if (text == "结束导航" || text == "停止导航") {
-            return captured.active?.takeIf { it == activeTrip() }?.let(stopNavigation)
-                ?: "没有可确认的在途导航，请在地图中查看"
+        val localStop = !turn.cloud && intent?.isNavigationStop() == true && intent.slots.isEmpty()
+        if (text in Intent.STOP_NAVIGATION_COMMANDS || (text.isEmpty() && localStop)) {
+            if (captured.active != activeTrip()) return "导航行程已变更"
+            return captured.active?.let(stopNavigation) ?: stopExternal()
         }
+        mapCommand(captured.active, text)?.let { return it }
         if (input.stamp.identity != current?.identity) {
             return if (navigation || shown != null) "" else null
         }
@@ -209,12 +227,6 @@ internal class NavigationInputController(
         val decoded = if (proposal == null) null else {
             if (!turn.cloud || intent != null) return ""
             adapter.decode(proposal, input) ?: return "导航回复已失效，请重新查询"
-        }
-        // Compatibility commands that refer to a server-owned list cannot claim our rendered list.
-        if (turn.cloud && intent?.domain == "navigation" &&
-            (intent.slots["navigationOperation"]?.value in setOf("select", "cancel") ||
-                intent.slots.keys.any { it in setOf("taskId", "taskRevision", "interactionId", "candidateId") })) {
-            return "上次的选择已失效，请重新选择"
         }
         if (text in setOf("不用导航了", "取消导航", "取消", "放弃行程")) {
             if (input.stamp.identity == null && !navigation && text == "取消") return null
@@ -257,12 +269,7 @@ internal class NavigationInputController(
             return submit(input, TripEvent.Refine(shown.target, text, turn.turnId))
         }
         if (!navigation) return null
-        val offer = when {
-            !turn.cloud -> null
-            decoded != null -> decoded
-            intent != null && proposal == null -> adapter.legacy(intent, input, text)
-            else -> null
-        } ?: return "暂时无法验证该导航请求，请重新查询"
+        val offer = decoded ?: return "暂时无法验证该导航请求，请重新查询"
         // A resolution may narrow a request. It cannot silently promote it or relax a hard condition.
         val trip = offer.trip
         if (trip.purpose == Purpose.NAVIGATE && (text.contains("看看") || text.contains("预览") ||

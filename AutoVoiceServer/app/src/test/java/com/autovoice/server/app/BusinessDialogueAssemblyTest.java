@@ -1,10 +1,8 @@
 package com.autovoice.server.app;
 
 import com.autovoice.server.agentloop.AgentExecutionRuntime;
-import com.autovoice.server.businessdialogue.BusinessDialogueService;
 import com.autovoice.server.contracts.*;
 import com.autovoice.server.contracts.telemetry.NoopTelemetryRecorder;
-import com.autovoice.server.navigation.NavigationBusinessPolicy;
 import com.autovoice.server.nlu.*;
 import com.autovoice.server.session.SessionRegistry;
 import com.autovoice.server.skillmcp.*;
@@ -23,34 +21,36 @@ class BusinessDialogueAssemblyTest {
     final McpSkillRegistry registry=mock(McpSkillRegistry.class);
     final BusinessBackendConfig config=new BusinessBackendConfig();
     @AfterEach void close(){runtime.close();}
-    @Test void directNavigationSearchUsesRequestTrace() {
-        var dialogue = config.businessDialogue(true,registry,runtime);
-        var ctx = dialogue.connect(new SessionContext("trace","zh-CN",Map.of("requestId","trace-request")),"connection");
-        dialogue.complete(ctx,"导航去东湖",(c,t)->{throw new AssertionError("unexpected fallback");}).join();
-        verify(registry).callToolWithTrace(eq("resolve_navigation"),contains("东湖"),any(com.autovoice.server.navigationcap.NavigationTrace.class));
+    @Test void navigationIsNotInstalledAsABusinessDialogue() {
+        assertSame(BusinessDialogue.NONE, config.businessDialogue(true,List.of()));
+        var policy = mock(BusinessDomainPolicy.class);
+        assertSame(BusinessDialogue.NONE, config.businessDialogue(false,List.of(policy)));
+        when(policy.domain()).thenReturn("weather");
+        assertTrue(config.businessDialogue(true,List.of(policy)).available());
+        verifyNoInteractions(registry);
     }
-    @Test void serviceIsDisabledByDefaultAndEnabledAssemblyUsesActualRuntime() {
-        assertSame(BusinessDialogue.NONE,config.businessDialogue(false,registry,runtime));
-        var enabled=config.businessDialogue(true,registry,runtime);assertTrue(enabled.available());
-        var ctx=enabled.connect(new SessionContext("assembly","zh-CN",Map.of()),"connection");
-        var reply=enabled.complete(ctx,"帮我导航",(c,t)->{throw new AssertionError("missing slot must not call model");}).join();
-        assertInstanceOf(DialogueProposal.AskInfo.class,reply.dialogue().directive());
-    }
+
     @Test void selectedSpeechVariantActuallyUsesInjectedBusinessPort() throws Exception {
-        var dialogue=new BusinessDialogueService(List.of(new NavigationBusinessPolicy(json->{throw new AssertionError("slot missing");})));
-        var provider=createProvider(dialogue);
+        var dialogue = mock(BusinessDialogue.class);
+        when(dialogue.complete(any(),eq("查询天气"),any()))
+                .thenReturn(CompletableFuture.completedFuture(Reply.ofText("天气服务")));
+        var provider = createProvider(dialogue);
         try {
-            var context=dialogue.connect(new SessionContext("provider","zh-CN",Map.of()),"provider-connection");
-            var result=((OnlineTextProvider)provider).processText("帮我导航",context,"u1").join();
-            assertEquals("dialogue",result.reply().kind());assertInstanceOf(DialogueProposal.AskInfo.class,result.reply().dialogue().directive());assertEquals("",result.asrText());
-        } finally {if(provider instanceof AutoCloseable closeable)closeable.close();}
+            var context = new SessionContext("provider","zh-CN",Map.of());
+            var result = ((OnlineTextProvider)provider).processText("查询天气",context,"u1").join();
+            assertEquals("天气服务",result.reply().text());
+            verify(dialogue).complete(any(),eq("查询天气"),any());
+        } finally {
+            if (provider instanceof AutoCloseable closeable) closeable.close();
+        }
     }
+
     @Test void gatewayAssemblyNegotiatesInjectedBusinessService() throws Exception {
-        var dialogue=new BusinessDialogueService(List.of(new NavigationBusinessPolicy(json->{throw new AssertionError("no search during hello");})));
+        var dialogue=mock(BusinessDialogue.class); when(dialogue.available()).thenReturn(true); when(dialogue.connect(any(),any())).thenAnswer(call->call.getArgument(0));
         var online=createProvider(dialogue);var messages=new ArrayList<String>();
         var session=mock(WebSocketSession.class);when(session.getId()).thenReturn("assembly-ws");when(session.isOpen()).thenReturn(true);when(session.getAttributes()).thenReturn(new ConcurrentHashMap<>());
         doAnswer(call->{if(call.getArgument(0) instanceof TextMessage text)messages.add(text.getPayload());return null;}).when(session).sendMessage(any());
-        var handler=new AppConfig().voiceGatewayHandler(online,mock(TtsProvider.class),NluService.NONE,new SessionRegistry(),properties(),NoopTelemetryRecorder.INSTANCE,NavigationDialog.NONE,NavigationRoutePreview.NONE,dialogue);
+        var handler=new AppConfig().voiceGatewayHandler(online,mock(TtsProvider.class),NluService.NONE,new SessionRegistry(),properties(),NoopTelemetryRecorder.INSTANCE,NavigationRoutePreview.NONE,dialogue);
         try {
             handler.afterConnectionEstablished(session);
             handler.handleMessage(session,new TextMessage("{\"type\":\"hello\",\"payload\":{\"client\":\"assembly\",\"protocolVersion\":\"1.0\",\"capabilities\":[\"business_dialogue_v1\"]}}"));
@@ -62,7 +62,7 @@ class BusinessDialogueAssemblyTest {
         var factory=Arrays.stream(type.getMethods()).filter(method->method.isAnnotationPresent(Bean.class)&&method.getName().equals("onlineSpeechProvider")).findFirst().orElseThrow();
         Map<Class<?>,Object> values=new HashMap<>();values.put(OkHttpClient.class,new OkHttpClient());values.put(AsrProvider.class,(AsrProvider)(pcm,ctx)->"帮我导航");
         values.put(LlmProvider.class,(LlmProvider)(text,ctx)->CompletableFuture.completedFuture(Reply.ofText("legacy fallback")));
-        values.put(AppConfig.AutovoiceProperties.class,properties());values.put(McpSkillRegistry.class,registry);values.put(ChatSystemPromptStore.class,new ChatSystemPromptStore());values.put(NavigationDialog.class,NavigationDialog.NONE);values.put(AgentExecutionRuntime.class,runtime);values.put(TravelGuideProvider.class,TravelGuideProvider.NONE);values.put(LocationContextEnricher.class,LocationContextEnricher.NONE);values.put(BusinessDialogue.class,dialogue);
+        values.put(AppConfig.AutovoiceProperties.class,properties());values.put(McpSkillRegistry.class,registry);values.put(ChatSystemPromptStore.class,new ChatSystemPromptStore());values.put(AgentExecutionRuntime.class,runtime);values.put(TravelGuideProvider.class,TravelGuideProvider.NONE);values.put(LocationContextEnricher.class,LocationContextEnricher.NONE);values.put(BusinessDialogue.class,dialogue);
         Object[] args=Arrays.stream(factory.getParameterTypes()).map(values::get).toArray();return (OnlineSpeechProvider)factory.invoke(type.getConstructor().newInstance(),args);
     }
     static AppConfig.AutovoiceProperties properties(){return new AppConfig.AutovoiceProperties(new AppConfig.AutovoiceProperties.Arbitration(1000,10),new AppConfig.AutovoiceProperties.Providers("deepseek","iflytek","aliyun"),new AppConfig.AutovoiceProperties.Secrets("","","","","","","","",""),new AppConfig.AutovoiceProperties.Nlu("",100),null,null,null);}

@@ -88,7 +88,7 @@ try {
 }
 Push-Location AutoVoice
 try {
-    .\gradlew.bat :app:testIflytekDebugUnitTest --tests "*NavigationWireReplayTest" --rerun -PuseIflytekStub=true -PnavigationProposalTest=true
+    .\gradlew.bat :app:testIflytekDebugUnitTest --tests "*NavigationWireReplayTest" --rerun -PuseIflytekStub=true
     if ($LASTEXITCODE) { throw "Device replay failed" }
 } finally { Pop-Location }
 node shared/verify-navigation-replay.mjs "$env:NAV_REPLAY_DIR"
@@ -118,6 +118,8 @@ if ($LASTEXITCODE) { throw "Evidence gate tests failed" }
 
 ## 5. 旧客户端退役检查
 
+2026-12-16 决定提前删除旧路径。本节保留原发布核查方法，尚未取得零旧端使用证据。当前实现及验证见第 7 节。
+
 上线前用生产支持矩阵确定最后一个旧版本的支持截止时间。按独立的发布日历取完整周期 `[from,to)`，时间使用毫秒。逐段导出管理员接口 `GET /api/telemetry/navigation/stats?from=...&to=...`，单段不超过七天。接口两端包含在内，下一段起点为上一段终点加 1。不要带设备筛选，协商记录不保留设备、会话、位置和话语。
 
 - `handshakes` 的三个计数分别为未声明能力的 `legacy`、声明未接受的 `declined` 和已接受的 `navigation_proposal_v1`。同一连接重发 hello 只记一次。无样本、采集中断、有旧端或协商失败均不能据此放行。
@@ -126,4 +128,38 @@ if ($LASTEXITCODE) { throw "Evidence gate tests failed" }
 - 回滚演练使用同一个具备协商能力的测试客户端。关闭开关前应记录 `beforeSwitch=navigation_proposal_v1`，重连时仍须声明该能力，并记录 `afterReconnect=declined`。`legacy` 只能表明客户端未作声明，无法证明开关生效。受控演练与完整周期观测分开进行，不得事后从同一窗口剔除失败样本。
 - 执行 `node tools/qa/navigation-retirement.mjs REPORT RELEASE_SHA CYCLE_START_MS CYCLE_END_MS`。检查器只做一致性核验。必须另外核实原始支持清单、采集连续性和回滚回执的来源。测试数据不能代替真实观测，检查器无权直接删除兼容代码。
 
-当前保留 `:navigation-compat`，纯领域模块生产依赖仅 JDK。旧模块的消息映射、会话与选择存储在兼容层。模型和注册表通过注入的策略与通用调用跟踪工作。清单 v2 使用能力特性集合，滚动升级时须等管理端与网关均升级再发布。v1 按旧格式核对摘要后只读展示。提示词、模型及策略哈希可跨版本比对，目录与内容哈希只在同一版本内比较。
+删除前保留 `:navigation-compat`，纯领域模块生产依赖仅 JDK。旧模块的消息映射、会话与选择存储在兼容层。模型和注册表通过注入的策略与通用调用跟踪工作。清单 v2 使用能力特性集合，滚动升级时须等管理端与网关均升级再发布。v1 按旧格式核对摘要后只读展示。提示词、模型及策略哈希可跨版本比对，目录与内容哈希只在同一版本内比较。
+
+## 6. 收尾记录
+
+以下是删除旧路径前的历史快照。
+
+2026-12-16，执行者 Codex。本地代码 `7a5eebf9a9b1678ebaffa50f05538e6a2ae7c40d`，包含 `ff737c69` 的外部高德退出路由修复。仅复核本地构建，未更改线上开关。
+
+| 范围 | 实测与证据 |
+| --- | --- |
+| T12 自动化 | 服务端执行 `verifyServerModuleBoundaries test :app:bootJar :skill-manager:bootJar`，1,414 项通过，环境变量控制的 `QualityLoadTest` 跳过，0 失败。JaCoCo 行覆盖率 85.52%。开关、重连、匿名统计与回滚分别见 `NavigationRolloutTest`、`VoiceGatewayHandlerTest`、`NavigationStatisticsTest` 和回放用例。 |
+| T12 两种客户端 | 讯飞 285 项、Open 286 项 JVM 测试通过。两版各用独立目录读取该提交的同一批网关帧，完整比较器分别通过 82/82，已包含在上述测试内。业务模块 108 项、导航领域 12 项通过。业务、通信、引擎和物理启动边界检查通过。 |
+| T13 通用层 | 扩展检查后，原实现因 `contracts/RequestLocation.java` 含具体工具名而失败。将位置提示词迁至 `capability-navigation/NavigationLocationPolicy` 后通过。无位置及年龄 40、120001、86400001 毫秒四种输入的 UTF-8 摘要固定于 `NavigationLocationPolicyTest`。领域 JAR 的 `jdeps --print-module-deps` 输出仅 `java.base`。回放变异与退役否定样例均已通过。 |
+| 证据复核 | 本地附件 `navigation-closeout.zip` 的 SHA-256 为 `519057b7ebe0890ce46e27e471cf194f7e17fd6e3e520c33c97209d91d346feb`。含合成帧、期望、效果记录、套件计数及逐文件摘要。检出上述代码提交，分别对解压后的 Iflytek 和 Open 目录执行 `node shared/verify-navigation-replay.mjs <目录>`。 |
+
+**T12 暂不扩大试点。** [PR #212](https://github.com/8018/AutoVoice/pull/212) 对应的 DEV 网关曾完成关闭、重连拒绝和恢复。北京时间 00:57:59 至 01:01:30 的记录含 3 次新协议、2 次未声明、2 次声明后拒绝，含演练流量。该记录只覆盖旧构建的网关。当前提交未做真机试点，仍需第 4 节 SDK 和仅 URI 的实际回执，特别是草稿与在途行程共存时的回滚。外部高德退出只验证了请求路由，未验证真实退出。
+
+**当时的 T13 结论为保留兼容层。** 正式包的 `NAVIGATION_PROPOSAL_TEST` 仍为 false。第 5 节要求的支持矩阵退出、整周期无旧协商且采集连续、同版本安全回滚回执均未齐备。不得据此删除旧协议或将离线测试计入退役观察期。
+
+## 7. T13 删除后验证
+
+2026-12-16，执行者 Codex。代码版本 `2c9c9d1f1c6e7feaea537c3911976584b7d297d0`。本次按项目负责人决定跳过 T12 设备试点与回滚验证，提前删除旧路径。第 5 节的发布周期观测未完成。
+
+- 服务端删除 `:navigation-compat`、候选列表存储和远端选择处理。无状态模型策略位于 `:navigation-model`。网关拒绝已退役的选择消息、动作和混用旧身份字段的输入。
+- 端侧正式包和调试包共用 `NavigationInputController`。只有当前任务可以接收选择与确认。保留常用地址、地图物理会话、在途控制及外部高德退出请求。删除旧执行器、草稿、候选窗口和调试开关。
+- 不支持提议的连接只能获得只读降级。仍发送旧候选字段的客户端可能收到协议错误，须升级。关闭服务端提议开关不能恢复已删除的代码。若需恢复旧协议，需回退到删除前相互匹配的服务端和客户端版本，并重新验证。
+
+| 核查项 | 本地结果 |
+|---|---|
+| 服务端 | Gradle 模块边界、测试、网关与技能管理打包通过。1,278 项通过，可选 QualityLoadTest 跳过。排除已退役模块的旧报告后，JaCoCo 行覆盖率 85.36%。 |
+| Android | JVM 与模块边界任务共 912 项通过，含两种客户端的回放。两款 Debug APK 构建成功。未运行手机测试。 |
+| 跨端 | 使用同一提交生成的网关帧，讯飞、Open 各通过 82/82。网关探测覆盖提议正常、轮次错误及未协商。旧协议样例改为拒绝用例。 |
+| 产物 | 检查 app.jar 内依赖及两款 APK 的 DEX。旧服务端模块与 Android 旧执行器、会话、草稿类均已移除。保留 NavigationInputController、NavigationRuntime、AmapExitService。 |
+
+本地附件 `t13-evidence.zip` 的 SHA-256 为 `642068147e48917c030cf1962cf93219db18d5a13604c96351800546123bf234`。检出上述代码版本后，分别对解压后的 Iflytek 和 Open 目录执行 `node shared/verify-navigation-replay.mjs <目录>`。报告仅覆盖本地构建和模拟执行效果，未验证真实唤醒窗口、高德退出或在途回滚。

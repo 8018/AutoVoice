@@ -18,7 +18,7 @@ import static org.junit.jupiter.api.Assertions.*;
 class GatewayBusinessDialogueTest {
     static final ObjectMapper JSON = new ObjectMapper();
     static DialogueProposal proposal() {
-        return new DialogueProposal("task1",0,1,"proposal1","expect1","navigation",System.currentTimeMillis()+60000,
+        return new DialogueProposal("task1",0,1,"proposal1","expect1","weather",System.currentTimeMillis()+60000,
                 new DialogueProposal.AskInfo("去哪里","destination",DialogueProposal.AnswerType.PLACE,DialogueProposal.Completion.RETURN_TO_CLOUD));
     }
     static class Port implements BusinessDialogue {
@@ -55,7 +55,7 @@ class GatewayBusinessDialogueTest {
             this.port=port;this.provider=provider;
             handler=new VoiceGatewayHandler(provider,(text,ctx)->Reply.ofAudio("audio/wav",new byte[]{1}),
                     NluService.NONE,new SessionRegistry(),1000,50,10,false,Map.of(),32,1920000,
-                    NoopTelemetryRecorder.INSTANCE,NavigationDialog.NONE,new ConnectionQuota(8),10000,30000,NavigationRoutePreview.NONE,port);
+                    NoopTelemetryRecorder.INSTANCE,new ConnectionQuota(8),10000,30000,NavigationRoutePreview.NONE,port);
             socket=(WebSocketSession)Proxy.newProxyInstance(getClass().getClassLoader(),new Class<?>[]{WebSocketSession.class},(proxy,method,a)->switch(method.getName()){
                 case "getId" -> "socket1"; case "isOpen" -> open.get();case "hashCode" -> System.identityHashCode(proxy);case "equals" -> proxy==a[0];
                 case "getAttributes" -> new HashMap<>();case "getTextMessageSizeLimit","getBinaryMessageSizeLimit" -> 1000000;
@@ -193,14 +193,14 @@ class GatewayBusinessDialogueTest {
             try(var h=new Harness(port,new Provider())){h.hello(client);assertEquals(client&&available?1:0,port.connects.get());assertEquals(client&&available,h.frames.getFirst().path("payload").path("capabilities").toString().contains(BusinessDialogue.CAPABILITY));}
         }
     }
-    @Test void orderedTripCapabilityIsExplicitAndFrozenForThisConnection() throws Exception {
+    @Test void orderedTripCapabilityIsNeverNegotiated() throws Exception {
         for(boolean ordered:List.of(false,true))try(var h=new Harness(new Port(),new Provider())) {
             h.send("hello",Map.of("client","android","protocolVersion","1.2","capabilities",ordered?List.of(BusinessDialogue.CAPABILITY,"navigation_ordered_trip_v1"):List.of(BusinessDialogue.CAPABILITY)));
             h.sessionId=h.frames.getFirst().path("payload").path("sessionId").asText();
-            assertEquals(ordered,h.frames.getFirst().path("payload").path("capabilities").toString().contains("navigation_ordered_trip_v1"));
-            h.send("audio_start",h.audio("a1"));assertEquals(ordered,h.provider.context.attrs().get("navigation_ordered_trip_v1"));
+            assertFalse(h.frames.getFirst().path("payload").path("capabilities").toString().contains("navigation_ordered_trip_v1"));
+            h.send("audio_start",h.audio("a1"));assertFalse(h.provider.context.attrs().containsKey("navigation_ordered_trip_v1"));
             h.send("hello",Map.of("client","android","protocolVersion","1.2","capabilities",ordered?List.of(BusinessDialogue.CAPABILITY):List.of(BusinessDialogue.CAPABILITY,"navigation_ordered_trip_v1")));
-            h.send("audio_start",h.audio("a2"));assertEquals(ordered,h.provider.context.attrs().get("navigation_ordered_trip_v1"));
+            h.send("audio_start",h.audio("a2"));assertFalse(h.provider.context.attrs().containsKey("navigation_ordered_trip_v1"));
         }
     }
     @Test void unnegotiatedOrExpiredBusinessContextNeverStartsCaptureOrText() throws Exception {
@@ -248,11 +248,14 @@ class GatewayBusinessDialogueTest {
             h.provider.result.complete(new OnlineSpeechResult(Reply.ofDialogue(proposal()),""));h.waitFor(()->h.count("reply")==1);assertEquals(1,h.port.stages.get());
         }
     }
-    @Test void admittedLegacyNavigationClosesOnlyFrozenBusinessContext() throws Exception {
+    @Test void retiredNavigationCannotCloseBusinessContext() throws Exception {
         try(var h=new Harness(new Port(),new Provider())){
             h.provider.result=CompletableFuture.completedFuture(new OnlineSpeechResult(Reply.ofAction(Intent.of("1.0","navigation","navigate",Map.of(),1,"test",null),"导航"),""));
             h.hello(true);var input=h.text("t1");input.put("businessContext",context());h.send("text_request",input);h.waitFor(()->h.count("reply")==1);
-            assertNotNull(h.port.lastEvent);assertEquals(DialogueEvent.Type.CLOSE,h.port.lastEvent.event());assertEquals("task1",h.port.lastEvent.businessTaskId());assertEquals(1,h.port.lastEvent.baseRevision());assertEquals("LEGACY_REPLACED",h.port.lastEvent.reason());
+            assertNull(h.port.lastEvent);
+            var frame=h.frames.stream().filter(f->f.path("type").asText().equals("reply")).findFirst().orElseThrow();
+            assertEquals("text",frame.at("/payload/kind").asText());
+            assertFalse(frame.path("payload").has("intent"));
         }
     }
     @Test void speechHandlerStagesTypedReplyWithoutLegacyAction() throws Exception {

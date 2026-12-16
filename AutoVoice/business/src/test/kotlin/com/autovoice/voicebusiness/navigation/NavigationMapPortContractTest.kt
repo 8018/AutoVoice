@@ -122,7 +122,6 @@ class NavigationMapPortContractTest {
         assertTrue(state.arrived(identity))
         assertFalse(state.arrived(identity))
         assertNull(state.snapshot.active)
-        assertEquals(trip, state.snapshot.lastTrip)
     }
 
     @Test
@@ -152,15 +151,17 @@ class NavigationMapPortContractTest {
     }
 
     @Test
-    fun `leaving an unconfirmed stop retires the trip and allows a new plan`() {
+    fun `unconfirmed stop retains the active trip until matching acknowledgement`() {
         start()
         val identity = state.snapshot.active!!.identity
         state.beginSearch("search")
         state.reserveStop("stop")
         assertTrue(state.cancelSearch())
-        assertTrue(state.leaveTracking())
+        assertFalse(state.beginPlan(request.copy(id = "another-plan")))
+        assertEquals(identity, state.snapshot.active?.identity)
+        assertFalse(state.stopped("wrong", identity))
+        assertTrue(state.stopped("stop", identity))
         assertNull(state.snapshot.active)
-        assertEquals(trip, state.snapshot.lastTrip)
         assertFalse(state.arrived(identity))
         assertTrue(state.beginPlan(request.copy(id = "another-plan")))
     }

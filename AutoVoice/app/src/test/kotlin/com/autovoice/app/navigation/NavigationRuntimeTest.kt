@@ -92,6 +92,14 @@ class NavigationRuntimeTest {
             { location }, { refreshes++ }, { state = it }, { { samples.add(it) } }, journal,
         ).apply { enableUnifiedNavigation { uris.add(it) }; enableEmbedded() }
 
+    @Test fun externalStopCannotReplaceStartingOrClosedTrip() {
+        val current = newRuntime()
+        launch(current)
+        assertEquals("请在地图内确认并结束导航", current.stopExternalFromVoice())
+        current.close()
+        assertEquals("请在地图内确认并结束导航", current.stopExternalFromVoice())
+    }
+
     @Test fun lateAndRepeatedReceiptsDoNotInflateLaunchMetrics() {
         val current = newRuntime()
         val start = launch(current)
@@ -124,9 +132,9 @@ class NavigationRuntimeTest {
         main.advance(12_000)
         assertEquals(NavigationActionStatus.UNKNOWN, state.lastStart?.status)
         first.stopTrip(requireNotNull(first.activeTrip()))
-        first.stopFromVoice()
+        first.requestStop(state.snapshot)
         assertTrue(map.stops.isEmpty())
-        first.leaveTracking()
+        first.reconcile()
         assertEquals(start, state.snapshot.starting)
         assertFalse(first.dispatchStart("two", trip, null, null) { true }.accepted)
         assertEquals(1, map.starts)
@@ -155,7 +163,7 @@ class NavigationRuntimeTest {
     @Test fun exactStartFailureCancelsDeferredStopAndIgnoresLaterSuccess() {
         val current = newRuntime()
         val start = launch(current)
-        current.stopFromVoice()
+        current.requestStop(state.snapshot)
         map.emit(NavigationMapEvent.StartFailed(start.copy(pathId = "foreign")))
         assertEquals(start, state.snapshot.starting)
         map.emit(NavigationMapEvent.StartFailed(start))
@@ -171,7 +179,7 @@ class NavigationRuntimeTest {
         val start = launch(current)
         map.observed = MapObservation.Active(MapTripIdentity("foreign", 1, "path"))
         main.advance(12_000)
-        current.requestStop()
+        current.requestStop(state.snapshot)
         assertEquals(start, state.snapshot.starting)
         assertTrue(map.stops.isEmpty())
         val actual = MapTripIdentity(start.tripId, 1, start.pathId)
@@ -208,8 +216,7 @@ class NavigationRuntimeTest {
             val request = MapPlanRequest("sdk", trip, null, RoutePreference.DEFAULT)
             current.planTrip(request) { assertEquals("path", it?.single()?.id) }
             map.routes()
-            current.start("sdk", "path")
-            assertFalse(current.handleTrip(trip))
+            assertNull(current.mapCommand(null, "走第一条路线"))
             assertFalse(current.dispatchStart("web", trip, "web", "path") { true }.accepted)
             assertFalse(current.dispatchStart("stale", trip, "sdk", "path") { false }.accepted)
             assertFalse(current.dispatchStart("edited", trip.copy(destination = trip.destination.copy(name = "别处")),
@@ -226,8 +233,8 @@ class NavigationRuntimeTest {
             map.emit(NavigationMapEvent.RouteChanged(identity, "next"))
             current.stopTrip(original)
             assertTrue(map.stops.isEmpty())
-            current.requestStop()
-            current.requestStop()
+            current.requestStop(state.snapshot)
+            current.requestStop(state.snapshot)
             val newIdentity = MapTripIdentity(identity.tripId, 2, "next")
             assertEquals(listOf(newIdentity), map.stops)
             map.emit(NavigationMapEvent.Arrived(newIdentity))
@@ -282,74 +289,88 @@ class NavigationRuntimeTest {
     }
 
     @Test fun previewDoesNotLaunchGuidanceOrAcceptStaleRouteChoice() {
-        runtime.enableEmbedded()
-        runtime.previewTrip(trip)
+        val current = newRuntime()
+        current.planTrip(MapPlanRequest("preview", trip, null, RoutePreference.LESS_TOLLS)) {}
         map.routes()
-        assertFalse(requireNotNull(state.snapshot.plan).selectable)
-        assertNull(state.snapshot.starting)
-        runtime.resolveVoiceCommand("少收费")!!.invoke()
         assertEquals(RoutePreference.LESS_TOLLS, map.plan.preference)
-        map.routes()
-        runtime.prepareStart(map.plan.id)
-        map.routes()
+        assertNull(state.snapshot.plan)
+        assertEquals("约3分钟 · 1.2公里 · 收费未知", current.routeSummary("preview", "path"))
+        assertNull(current.routeSummary("preview", "other"))
+        for (phrase in listOf("选择第一条路线", "按此目的地开始", "不要按此目的地开始", "别走最快的路线", "少收费")) {
+            assertNull(current.mapCommand(null, phrase), phrase)
+        }
+        current.planTrip(MapPlanRequest("replacement", trip, null, RoutePreference.DEFAULT)) {}
+        map.emit(NavigationMapEvent.Routes("replacement", listOf(MapRoute("path", 800, 40, 2.0))))
+        assertNull(current.routeSummary("preview", "path"))
+        assertEquals("40秒 · 800米 · 收费约2元", current.routeSummary("replacement", "path"))
+        assertFalse(current.dispatchStart("stale", trip, "preview", "path") { true }.accepted)
         assertNull(state.snapshot.starting)
-        val choose = requireNotNull(runtime.resolveVoiceCommand("选择第一条路线"))
-        runtime.dismissPlan(map.plan.id)
-        choose()
-        assertNull(state.snapshot.starting)
+        assertEquals(0, map.starts)
     }
 
-    @Test fun voiceStopRetiresActiveMapAndIgnoresLateCallbacks() {
-        runtime.enableEmbedded()
-        assertTrue(runtime.handleTrip(trip))
-        val old = map
-        old.routes()
-        old.emit(NavigationMapEvent.Started(old.start))
-        val active = requireNotNull(state.snapshot.active)
+    @Test fun voiceControlRequiresTheCapturedTripAndStopWaitsForMapReceipt() {
+        val current = newRuntime()
+        val start = launch(current)
+        map.emit(NavigationMapEvent.Started(start))
+        val rendered = state.snapshot
+        val original = requireNotNull(rendered.active).identity
+        val captured = requireNotNull(current.activeTrip())
         assertTrue(state.showMap)
-        assertEquals("已发送结束导航请求", runtime.stopFromVoice())
-        assertEquals(active.identity, old.stopped)
-        assertTrue(old.closed)
-        assertNotSame(old, map)
+        assertNotNull(current.mapCommand(captured, "关闭导航播报"))
+        assertTrue(map.stops.isEmpty())
+        map.emit(NavigationMapEvent.RouteChanged(original, "new"))
+        assertEquals("导航行程已变更", current.mapCommand(captured, "恢复导航语音"))
+        assertEquals("导航行程已变更", current.requestStop(rendered))
+        assertTrue(map.stops.isEmpty())
+        val active = requireNotNull(state.snapshot.active).identity
+        assertEquals("已发送结束请求，请在地图中确认", current.stopTrip(requireNotNull(current.activeTrip())))
+        assertEquals(listOf(active), map.stops)
+        assertEquals(active, state.snapshot.active?.identity)
+        map.emit(NavigationMapEvent.Arrived(active))
+        map.emit(NavigationMapEvent.Started(start))
+        main.advance(60_000)
         assertFalse(state.showMap)
         assertNull(state.snapshot.active)
-        old.emit(NavigationMapEvent.Started(old.start))
-        main.advance(60_000)
-        assertNull(state.snapshot.active)
-        assertEquals(listOf(NavigationOutcome.SUCCEEDED, NavigationOutcome.SUCCEEDED, NavigationOutcome.ACCEPTED),
-            samples.map { it.outcome })
     }
 
-    @Test fun cancelWhilePlanningDoesNotStartOnLateRoutes() {
-        runtime.enableEmbedded()
-        runtime.handleTrip(trip)
-        main.advance(150)
-        assertEquals("已取消路线规划", runtime.stopFromVoice())
+    @Test fun replacedPlanRejectsDelayedRoutes() {
+        val current = newRuntime()
+        val results = mutableListOf<List<MapRoute>?>()
+        current.planTrip(MapPlanRequest("old", trip, null, RoutePreference.DEFAULT)) { results.add(it) }
+        current.planTrip(MapPlanRequest("new", trip, null, RoutePreference.DEFAULT)) { results.add(it) }
+        map.emit(NavigationMapEvent.Routes("old", listOf(MapRoute("old", 20, 10, null))))
+        assertEquals(1, results.size)
+        assertNull(results.first())
         map.routes()
         main.advance(60_000)
-        assertNull(state.snapshot.plan)
-        assertNull(state.snapshot.starting)
-        assertEquals(NavigationOutcome.CANCELLED, samples.single().outcome)
-        assertEquals(150L, samples.single().durationMs)
+        assertEquals(2, results.size)
+        assertEquals("path", results.last()?.single()?.id)
+        assertEquals(0, map.starts)
     }
 
     @Test fun timeoutAndMissingPositionAreDistinctAndCloseClearsTimers() {
-        runtime.enableEmbedded()
+        val current = newRuntime()
         val origin = location
+        val request = MapPlanRequest("plan", trip, null, RoutePreference.DEFAULT)
+        var failures = 0
+        fun plan() = current.planTrip(request) { assertNull(it); failures++ }
         location = null
-        runtime.handleTrip(trip)
+        plan()
         assertEquals(1, refreshes)
-        assertEquals(NavigationOutcome.MISSING_LOCATION, samples.single().outcome)
+        assertEquals(1, failures)
         location = origin
-        runtime.handleTrip(trip)
+        plan()
+        assertEquals(1, failures)
         main.advance(12_000)
-        assertEquals(NavigationOutcome.TIMEOUT, samples.last().outcome)
-        assertNull(state.snapshot.plan)
-        runtime.handleTrip(trip)
-        runtime.close()
+        assertEquals(2, failures)
+        map.routes()
+        assertEquals(0, map.starts)
+        plan()
+        current.close()
         assertTrue(main.timers.isEmpty())
         assertTrue(map.closed)
-        assertEquals(NavigationOutcome.UNKNOWN, samples.last().outcome)
-        assertFalse(runtime.handleTrip(trip))
+        assertEquals(3, failures)
+        plan()
+        assertEquals(4, failures)
     }
 }

@@ -1,6 +1,5 @@
 package com.autovoice.server.app;
 
-import com.autovoice.server.contracts.NavigationDialog;
 import com.autovoice.server.contracts.OnlineSpeechProvider;
 import com.autovoice.server.contracts.TtsProvider;
 import com.autovoice.server.contracts.telemetry.TelemetryRecorder;
@@ -331,24 +330,23 @@ public class AppConfig {
                                                    SessionRegistry registry,
                                                    AutovoiceProperties props,
                                                    TelemetryRecorder recorder,
-                                                   NavigationDialog navigationDialog,
                                                    com.autovoice.server.contracts.NavigationRoutePreview routePreview) {
-        return voiceGatewayHandler(online,tts,nlu,registry,props,recorder,navigationDialog,routePreview,
+        return voiceGatewayHandler(online,tts,nlu,registry,props,recorder,routePreview,
                 com.autovoice.server.contracts.BusinessDialogue.NONE);
     }
 
     public VoiceGatewayHandler voiceGatewayHandler(OnlineSpeechProvider online,
             TtsProvider tts, NluService nlu, SessionRegistry registry,
-            AutovoiceProperties props, TelemetryRecorder recorder, NavigationDialog navigationDialog,
+            AutovoiceProperties props, TelemetryRecorder recorder,
             com.autovoice.server.contracts.NavigationRoutePreview routePreview,
             com.autovoice.server.contracts.BusinessDialogue businessDialogue) {
-        return voiceGatewayHandler(online,tts,nlu,registry,props,recorder,navigationDialog,routePreview,businessDialogue,null);
+        return voiceGatewayHandler(online,tts,nlu,registry,props,recorder,routePreview,businessDialogue,null);
     }
 
     @Bean
     public VoiceGatewayHandler voiceGatewayHandler(OnlineSpeechProvider online,
             TtsProvider tts, NluService nlu, SessionRegistry registry,
-            AutovoiceProperties props, TelemetryRecorder recorder, NavigationDialog navigationDialog,
+            AutovoiceProperties props, TelemetryRecorder recorder,
             com.autovoice.server.contracts.NavigationRoutePreview routePreview,
             com.autovoice.server.contracts.BusinessDialogue businessDialogue, NavigationTurnService turns) {
         AutovoiceProperties.Gateway g = props.gateway();
@@ -362,7 +360,7 @@ public class AppConfig {
                 .maxConnections(g.maxConnections())
                 .maxAudioBytes(g.maxAudioBytes())
                 .recorder(recorder)
-                .navigationDialog(navigationDialog)
+
                 .navigationTurns(turns)
                 .connectionQuota(new com.autovoice.server.contracts.ConnectionQuota(g.maxConnectionsPerDevice()))
                 .helloDeadlineMs(g.helloDeadlineMs())

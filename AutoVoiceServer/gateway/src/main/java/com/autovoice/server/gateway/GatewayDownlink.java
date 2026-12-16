@@ -39,15 +39,7 @@ final class GatewayDownlink {
         this(bufferSizeLimit, session -> false);
     }
 
-    private final java.util.function.Predicate<WebSocketSession> operationCommands;
-
     GatewayDownlink(int bufferSizeLimit, java.util.function.Predicate<WebSocketSession> dialogueAllowed) {
-        this(bufferSizeLimit, dialogueAllowed, session -> false);
-    }
-
-    GatewayDownlink(int bufferSizeLimit, java.util.function.Predicate<WebSocketSession> dialogueAllowed,
-                    java.util.function.Predicate<WebSocketSession> operationCommands) {
-        this.operationCommands = java.util.Objects.requireNonNull(operationCommands);
         this.bufferSizeLimit = Math.max(1, bufferSizeLimit);
         this.dialogueAllowed = java.util.Objects.requireNonNull(dialogueAllowed);
     }
@@ -63,7 +55,7 @@ final class GatewayDownlink {
                 || "dialogue_event_result".equals(type)) && !dialogueAllowed.test(session)) {
             throw new IllegalStateException("business dialogue output is not authorized for this connection");
         }
-        sendEncoded(session, type, GatewayCodec.encode(type, payload, operationCommands.test(session)));
+        sendEncoded(session, type, GatewayCodec.encode(type, payload));
     }
 
     void sendNavigation(WebSocketSession session, SessionContext context,

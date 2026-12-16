@@ -6,7 +6,6 @@ import com.autovoice.server.contracts.AsrProvider;
 import com.autovoice.server.contracts.BusinessDialogue;
 import com.autovoice.server.contracts.LlmProvider;
 import com.autovoice.server.contracts.LocationContextEnricher;
-import com.autovoice.server.contracts.NavigationDialog;
 import com.autovoice.server.contracts.OnlineSpeechProvider;
 import com.autovoice.server.contracts.ToolProvider;
 import com.autovoice.server.contracts.TravelGuideProvider;
@@ -32,7 +31,6 @@ public class OmniBackendConfig {
                                                             AppConfig.AutovoiceProperties props,
                                                             McpSkillRegistry registry,
                                                             ChatSystemPromptStore chatPromptStore,
-                                                            NavigationDialog navigationDialog,
                                                             AgentExecutionRuntime agentRuntime,
                                                             TravelGuideProvider travelGuide,
                                                             LocationContextEnricher locationEnricher,
@@ -54,7 +52,7 @@ public class OmniBackendConfig {
                             ? QwenOmniRealtimeChatProvider.DEFAULT_SYSTEM_PROMPT : configured;
                 });
         return new HybridBusinessChatSpeechProvider(
-                asr, businessLlm, qwen, navigationDialog, realtime, travelGuide, locationEnricher, businessDialogue);
+                asr, businessLlm, qwen, realtime, travelGuide, locationEnricher, businessDialogue);
     }
 
     @Bean(destroyMethod = "close")
@@ -63,13 +61,12 @@ public class OmniBackendConfig {
                                                      AppConfig.AutovoiceProperties props,
                                                      McpSkillRegistry registry,
                                                      ChatSystemPromptStore chatPromptStore,
-                                                     NavigationDialog navigationDialog,
                                                      AgentExecutionRuntime agentRuntime,
                                                      TravelGuideProvider travelGuide,
                                                      LocationContextEnricher locationEnricher,
                                                      BusinessDialogue businessDialogue) {
         return createOnlineSpeechProvider(client, asr, businessLlm, props, registry, chatPromptStore,
-                navigationDialog, agentRuntime, travelGuide, locationEnricher, businessDialogue);
+                agentRuntime, travelGuide, locationEnricher, businessDialogue);
     }
 
     public OnlineSpeechProvider onlineSpeechProvider(OkHttpClient client, AsrProvider asr,
@@ -77,11 +74,10 @@ public class OmniBackendConfig {
                                                      AppConfig.AutovoiceProperties props,
                                                      McpSkillRegistry registry,
                                                      ChatSystemPromptStore chatPromptStore,
-                                                     NavigationDialog navigationDialog,
                                                      AgentExecutionRuntime agentRuntime,
                                                      TravelGuideProvider travelGuide,
                                                      LocationContextEnricher locationEnricher) {
         return createOnlineSpeechProvider(client, asr, businessLlm, props, registry, chatPromptStore,
-                navigationDialog, agentRuntime, travelGuide, locationEnricher, BusinessDialogue.NONE);
+                agentRuntime, travelGuide, locationEnricher, BusinessDialogue.NONE);
     }
 }

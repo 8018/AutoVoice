@@ -24,7 +24,6 @@ class ResponseDispatcher(
     private val onFailure: (String) -> Unit = {},
     private val isCurrentTurn: (String) -> Boolean,
     private val onRecognized: (String?) -> Unit,
-    private val localNavigation: (String, String) -> String? = { _, _ -> null },
     private val onReplyText: (String) -> Unit,
     private val beginNews: (String) -> Boolean = { false },
     private val onDocumentReply: (String, String, Boolean) -> Unit = { _, text, _ -> onReplyText(text) },
@@ -35,8 +34,7 @@ class ResponseDispatcher(
     private fun dispatchNavigation(turn: AdoptedTurn): Outcome? {
         val turnId = turn.turnId
         if (turnId.isBlank() || !isCurrentTurn(turnId)) return Outcome.STALE
-        val response = if (adoptedInput != null) adoptedInput.adopt(turn) ?: return null
-            else if (turn.text.isNotBlank()) localNavigation(turnId, turn.text) ?: return null else return null
+        val response = adoptedInput?.adopt(turn) ?: return null
         if (response.isBlank()) return Outcome.NO_OUTPUT
         onReplyText(response)
         output.speak(turnId, response)
@@ -49,8 +47,7 @@ class ResponseDispatcher(
         val intent = (reply as? ActionReply)?.intent ?: (reply as? AudioReply)?.intent
         // The negotiated flow already holds the submitted text or the final ASR event.
         // A model's echoed asrText is not permission to select, confirm or stop.
-        val commandText = if (adoptedInput == null) reply.asrText else ""
-        dispatchNavigation(AdoptedTurn(turnId, commandText, intent, (reply as? ProposalReply)?.frame))
+        dispatchNavigation(AdoptedTurn(turnId, "", intent, (reply as? ProposalReply)?.frame))
             ?.let { return it }
         return when (reply) {
             is ProposalReply -> Outcome.NO_OUTPUT
@@ -89,7 +86,7 @@ class ResponseDispatcher(
                             return if (beginNews(turnId)) Outcome.OUTPUT_REQUESTED else Outcome.NO_OUTPUT
                         }
                         // Only the device knows the actual post-operation state.
-                        val spoken = if (reply.intent.domain == "navigation" || (reply.intent.domain == "climate" && reply.intent.intent == "apply"))
+                        val spoken = if (reply.intent.domain == "climate" && reply.intent.intent == "apply")
                             result.speakText ?: reply.speakText else reply.speakText
                         if (spoken.isNotBlank()) onReplyText(spoken)
                         if (spoken.isBlank()) Outcome.NO_OUTPUT else {
@@ -114,7 +111,6 @@ class ResponseDispatcher(
         val result = execute(turnId, nlu.intent)
         val applied = result.speakText?.takeIf { result.status == BusinessResult.Status.APPLIED && it.isNotBlank() }
             ?: return Outcome.NO_OUTPUT
-        if (nlu.intent.isNavigationStop()) onReplyText(applied)
         output.speak(turnId, applied)
         return Outcome.OUTPUT_REQUESTED
     }
@@ -137,7 +133,7 @@ class ResponseDispatcher(
         turnId: String,
         intent: Intent,
     ): BusinessResult {
-        if (turnId.isBlank() || !isCurrentTurn(turnId) || (adoptedInput != null && intent.domain == "navigation")) {
+        if (turnId.isBlank() || !isCurrentTurn(turnId) || intent.domain == "navigation") {
             return BusinessResult.rejected()
         }
         val result = business.handle(BusinessCommand(turnId, intent))
