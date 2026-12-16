@@ -184,6 +184,8 @@ class NavigationTurnAssemblyTest {
     @ParameterizedTest
     @CsvSource({"再加个万达广场,true", "再加一个万达广场,true", "中途加个万达广场,true", "把第二站换成上海站,true",
             "给我添加途经点上海站,true", "新增一站万达广场,true", "在超市后面加万达,true", "超市之后再去万达,true",
+            "东湖前先去爱情广场,true", "在第二站之前，先去万达,true", "午饭前先去广场,false",
+            "八点前先去广场,false", "翻译东湖前先去广场,false",
             "在第二站后，再加上海站,true", "午饭后去开会,false", "午饭之后再去开会,false",
             "换一家加油站,true", "换个加油站,true", "刚才那个不要了，再帮我找个加油站,true",
             "超市不去了，再加个加油站,true", "翻译换一家加油站,false", "换个音乐,false",
@@ -194,6 +196,18 @@ class NavigationTurnAssemblyTest {
         var context = new SessionContext("s", "zh-CN", Map.of(TurnContext.FIELD, summary));
         assertFalse(NavigationTurnService.editingPlace(context, text));
         assertEquals(editing, NavigationTurnService.editingPlace(context.withAttr(TurnContext.EDIT, true), text));
+    }
+
+    @org.junit.jupiter.api.Test void beforeAnchorSearchesOnlyTheNewPlace() {
+        var args = JSON.createObjectNode().put("location", "test-fix").put("city", "上海");
+        args.putArray("destinations").add("东湖").add("爱情广场");
+        String text = "东湖前先去爱情广场";
+        NavigationTurnService.bindBeforeTarget(args, text);
+        assertEquals(List.of("爱情广场"), JSON.convertValue(args.path("destinations"), List.class));
+        assertEquals("test-fix", args.path("location").asText());
+        assertFalse(args.has("city"));
+        assertFalse(NavigationTurnService.matchesNewPlace(text, "东湖"));
+        assertTrue(NavigationTurnService.matchesNewPlace(text, "爱情广场"));
     }
 
     @org.junit.jupiter.api.Test void compoundEditMustNotLookUpTheDiscardedStopOrAnAnchor() {

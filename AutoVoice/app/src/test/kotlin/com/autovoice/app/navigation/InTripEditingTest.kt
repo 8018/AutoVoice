@@ -48,6 +48,34 @@ class InTripEditingTest {
         assertEquals("导航行程已变更", inputs.adopt(com.autovoice.business.AdoptedTurn("oldStop", "")))
     }
 
+    @Test fun beforeShortNameKeepsTheAnchorAcrossCandidateSelection() {
+        current = base.copy(waypoints = base.waypoints.take(2).mapIndexed { i, p ->
+            if (i == 1) p.copy(name = "东湖公园") else p
+        })
+        val editor = externalEditor()
+        assertNull(editor.accept(editor.capture(), "午饭前先去广场", null))
+        editor.accept(editor.capture(), "东湖前先去爱情广场", offer("广场北门", "广场南门"))
+        editor.presented(panel!!)
+        editor.accept(editor.capture(), "第二个", null)
+        assertTrue(sent.isEmpty())
+        editor.presented(panel!!)
+        editor.accept(editor.capture(), "确认修改", null)
+        assertEquals(listOf("学校", "广场南门", "东湖公园"), sent.single().waypoints.map { it.name })
+        assertEquals(base.destination, sent.single().destination)
+    }
+
+    @Test fun beforeAmbiguousAnchorAsksWhichExistingStopFirst() {
+        current = base.copy(waypoints = base.waypoints.take(2).mapIndexed { i, p -> p.copy(name = "公园$i") })
+        val editor = externalEditor()
+        editor.accept(editor.capture(), "在公园之前，先去万达", offer("万达"))
+        assertTrue(panel!!.prompt.contains("前面"))
+        editor.presented(panel!!)
+        editor.accept(editor.capture(), "第二个", null)
+        editor.presented(panel!!)
+        editor.accept(editor.capture(), "确认修改", null)
+        assertEquals(listOf("公园0", "万达", "公园1"), sent.single().waypoints.map { it.name })
+    }
+
     @Test fun externalFuelAdditionUsesCloudProofAndRequiresOneVisibleFullRouteConfirmation() {
         val editor = externalEditor()
         editor.accept(editor.capture(), "加一个加油站", offer("北加油站", "南加油站"))

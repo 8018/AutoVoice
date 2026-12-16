@@ -34,6 +34,9 @@ public final class NavigationTurnService implements NavigationTurns {
     private static final Pattern INSERT_AFTER = Pattern.compile(
             "^(?!翻译|他说|她说)(?!.*(?:早饭|早餐|午饭|午餐|晚饭|晚餐|下班|开会|散会)(?:之后|后))"
             + "[^，,。！？]+?(?:(?:之后|后面|后)[，,]?再?加|(?:之后|后面)[，,]?再去).+");
+    private static final Pattern INSERT_BEFORE = Pattern.compile(
+            "^(?!翻译|他说|她说|怎么说)(?!.*(?:早饭|早餐|午饭|午餐|晚饭|晚餐|上班|下班|开会|散会|睡觉|出发|到家|[一二三四五六七八九十0-9]+点)(?:之前|前))"
+            + "[^，,。！？]+?(?:之前|前面|前)[，,]?(?:先去|先?加(?:一个|个)?|插入)([^，,。！？]+?)[。！？]?$");
     private static final Pattern COMPOUND_EDIT = Pattern.compile(
             "^(?!翻译|他说|她说|怎么说).+?(?:不要了|不去了|删掉)[，,]?再(?:帮我)?(?:找|加|去)(.+)$");
     private static final Pattern REPLACEMENT = Pattern.compile(
@@ -180,7 +183,7 @@ public final class NavigationTurnService implements NavigationTurns {
                 || (!summary.navigationActive() && !"navigation".equals(summary.focus()))) return false;
         String pending = summary.navigation().get("pendingEdit");
         return "ADD".equals(pending) || "REPLACE".equals(pending) || EDIT_PLACE.matcher(text).find()
-                || INSERT_AFTER.matcher(text).matches()
+                || INSERT_AFTER.matcher(text).matches() || INSERT_BEFORE.matcher(text).matches()
                 || COMPOUND_EDIT.matcher(text).matches() || REPLACEMENT.matcher(text).matches();
     }
 
@@ -188,11 +191,22 @@ public final class NavigationTurnService implements NavigationTurns {
         if (name.isBlank()) return false;
         String utterance = text.replaceAll("\\s+", "");
         // A named old stop or an insertion anchor is not the place the user wants to add.
-        for (var pattern : List.of(COMPOUND_EDIT, EDIT_TARGET, REPLACEMENT)) {
+        for (var pattern : List.of(INSERT_BEFORE, COMPOUND_EDIT, EDIT_TARGET, REPLACEMENT)) {
             var match = pattern.matcher(utterance);
             if (match.matches()) return match.group(1).contains(name);
         }
         return utterance.contains(name);
+    }
+
+    // A model may return both the route anchor and the new stop. Only the device
+    // can resolve the anchor. Search the spoken new place, preserving the device fix.
+    static void bindBeforeTarget(ObjectNode args, String text) {
+        var match = INSERT_BEFORE.matcher(text);
+        if (!match.matches() || !args.path("destinations").isArray()) return;
+        String target = match.group(1).strip();
+        if (target.isBlank()) return;
+        args.putArray("destinations").add(target);
+        if (!target.contains(args.path("city").asText("").replaceFirst("市$", ""))) args.remove("city");
     }
 
     private boolean restricted(String text) {
@@ -226,6 +240,7 @@ public final class NavigationTurnService implements NavigationTurns {
                     if (filter.has("openNow") || filter.has("feature")) throw new ToolFailure(LIMITED);
                 boolean edit = editingPlace(context, text);
                 if (edit) {
+                    if (args instanceof ObjectNode object) bindBeforeTarget(object, text);
                     var stops = args.path("destinations");
                     String name = stops.path(0).asText("").replaceAll("\\s+", "");
                     if (!stops.isArray() || stops.size() != 1 || name.isBlank()

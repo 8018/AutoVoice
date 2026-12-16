@@ -162,10 +162,13 @@ class TripEditor @JvmOverloads constructor(
         return commit(Change(current, null, target, EditType.RESTORE_WAYPOINT), next, target, "已恢复${target.name}", current.order, target)
     }
 
-    fun add(stop: EditStop, replaceId: String? = null, afterId: String? = null): String {
+    fun add(stop: EditStop, replaceId: String? = null, afterId: String? = null, beforeId: String? = null): String {
+        if (listOfNotNull(replaceId, afterId, beforeId).size > 1) return "请只指定一个插入位置"
         if (replaceId == null) {
-            val index = if (afterId == null) 0 else current.stops.indexOfFirst { it.id == afterId } + 1
-            if (afterId != null && index == 0) return "参照途经点已变化，请重新选择"
+            val anchor = beforeId ?: afterId
+            val position = if (anchor == null) 0 else current.stops.indexOfFirst { it.id == anchor }
+            if (position < 0) return "参照途经点已变化，请重新选择"
+            val index = if (afterId == null) position else position + 1
             val next = current.stops.toMutableList().apply { add(index, stop) }
             return commit(Change(current, null, stop, EditType.ADD_WAYPOINT), next, stop, "已添加${stop.name}", current.inserting(stop, index), stop)
         }

@@ -24,8 +24,9 @@ internal class InTripEditing(
         private val addCommand = Regex("^(?:再|中途|沿途|顺路|路上|帮我|给我)*(?:添加|加一个|加个|加一站|加上|增加|新增|插入|顺路去|顺便去|中途去|途经(?!点)|先去一下|去趟)|加为途经点|加进去")
         private val another = Regex("^(?:请)?(?:帮我)?换(?:一家|一个|个|一座|座)(加油站|充电站|服务区|洗手间|餐饮|厕所|卫生间)吧?$")
         private val insertAfter = Regex("^(?:在)?([^，,。！？]+?)(?:之后|后面|后)[，,]?再?(?:加|去)(.+)$")
-        private val timeAnchor = Regex("(?:早饭|早餐|午饭|午餐|晚饭|晚餐|下班|开会|散会)$")
-        private fun insertion(text: String) = insertAfter.matchEntire(text)
+        private val insertBefore = Regex("^(?:在)?([^，,。！？]+?)(?:之前|前面|前)[，,]?(?:先去|先?加(?:一个|个)?|插入)(.+)$")
+        private val timeAnchor = Regex("(?:早饭|早餐|午饭|午餐|晚饭|晚餐|上班|下班|开会|散会|睡觉|出发|到家|[一二三四五六七八九十0-9]+点)$")
+        private fun insertion(text: String) = (insertBefore.matchEntire(text) ?: insertAfter.matchEntire(text))
             ?.takeUnless { timeAnchor.containsMatchIn(it.groupValues[1]) }
 
         private val otherCommand = Regex(
@@ -49,13 +50,14 @@ internal class InTripEditing(
     private data class Candidate(
         val id: String, val target: NavigationTarget, val proof: EditEvidence? = null, val search: MapSearch? = null,
     )
-    private enum class Placement { REPLACE, AFTER, REMOVE_THEN_ADD }
+    private enum class Placement { REPLACE, BEFORE, AFTER, REMOVE_THEN_ADD }
     private sealed class RouteQuestion(val prompt: String) {
         data object Delete : RouteQuestion("要删除哪个途经点？")
         class Move(val move: TripEditor.MoveQuestion) : RouteQuestion(move.prompt)
         class Place(val placement: Placement, val choices: List<Candidate>, val category: MapAlongCategory?) :
             RouteQuestion(when (placement) {
                 Placement.REPLACE -> "要替换哪个途经点？"
+                Placement.BEFORE -> "要加在哪个途经点前面？"
                 Placement.AFTER -> "要加在哪个途经点后面？"
                 Placement.REMOVE_THEN_ADD -> "要先删除哪个途经点？"
             })
@@ -83,6 +85,7 @@ internal class InTripEditing(
         var searchId: String? = null
         val searching get() = startingSearch || searchId != null
         var awaitingProgress = false
+        var before: String? = null
         var after: String? = null
         fun suspendSearch() {
             if (!searching) return
@@ -99,6 +102,7 @@ internal class InTripEditing(
             remove = null
             startingSearch = false
             searchId = null
+            before = null
             after = null
         }
         fun route() = original.copy(waypoints = editor.stops.map { points.getValue(it.id) })
@@ -279,7 +283,7 @@ internal class InTripEditing(
 
     private fun addMapPoint(d: Draft, point: NavigationTarget): String {
         if (d.searching || d.question != null || d.choices.isNotEmpty() || d.remove != null ||
-            d.replace != null || d.after != null || switchRequest != null)
+            d.replace != null || d.before != null || d.after != null || switchRequest != null)
             return "请从当前修改候选中选择"
         return add(d, point)
     }
@@ -357,7 +361,7 @@ internal class InTripEditing(
         val id = UUID.randomUUID().toString()
         val before = d.editor.revision
         val stop = EditStop(id, point.name)
-        val feedback = d.remove?.let { d.editor.removeThenAdd(it, stop) } ?: d.editor.add(stop, d.replace, d.after)
+        val feedback = d.remove?.let { d.editor.removeThenAdd(it, stop) } ?: d.editor.add(stop, d.replace, d.after, d.before)
         if (before == d.editor.revision) {
             d.resetQuestion()
             return show(d, feedback)
@@ -388,6 +392,7 @@ internal class InTripEditing(
                 d.resetQuestion()
                 when (q.placement) {
                     Placement.REPLACE -> d.replace = id
+                    Placement.BEFORE -> d.before = id
                     Placement.AFTER -> d.after = id
                     Placement.REMOVE_THEN_ADD -> d.remove = id
                 }
@@ -432,7 +437,8 @@ internal class InTripEditing(
             .removePrefix("请").removePrefix("帮我")
         if (text.isBlank() || Regex("翻译|怎么说|他说|她说|[“”「」《》]|不要删|别删|不要加|别加").containsMatchIn(text)) return null
         val insertion = insertion(text)
-        if (insertion == null && insertAfter.matches(text)) return null
+        val beforeAnchor = insertBefore.matches(text)
+        if (insertion == null && (insertAfter.matches(text) || beforeAnchor)) return null
         val compound = Regex("^(?:把)?(.+?)(?:不要了|不去了|删掉)[，,]?再(?:帮我)?(?:找|加|去)(.+)$").matchEntire(text)
         val namedChange = another.matchEntire(text)?.groupValues?.get(1)
         val adding = addCommand.containsMatchIn(text) || insertion != null
@@ -611,6 +617,7 @@ internal class InTripEditing(
         val category = categoryFor(query ?: addedPlace)
         if (reference != null && d.editor.ambiguous(reference)) {
             val placement = when {
+                beforeAnchor -> Placement.BEFORE
                 insertion != null -> Placement.AFTER
                 compound != null -> Placement.REMOVE_THEN_ADD
                 else -> Placement.REPLACE
@@ -621,6 +628,7 @@ internal class InTripEditing(
             val target = if (reference == null) d.editor.focused else d.editor.resolve(reference)
             if (target == null) return show(d, "请说明要修改哪一站")
             when {
+                beforeAnchor -> d.before = target.id
                 insertion != null -> d.after = target.id
                 compound != null -> d.remove = target.id
                 else -> d.replace = target.id
