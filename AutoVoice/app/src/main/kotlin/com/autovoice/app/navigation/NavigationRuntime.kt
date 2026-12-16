@@ -239,7 +239,13 @@ internal class NavigationRuntime(
             if (open(uri)) {
                 if (!closed && !sdkEnabled) rememberExternal(trip, previous)
                 operations.finish(id, HANDED_OFF)
-                NavigationActionResult(operationId, NavigationActionStatus.HANDED_OFF, "已交给外部地图，请在地图中确认")
+                val route = externalRoute()
+                val automatic = route != null && trip.waypoints.isNotEmpty() &&
+                    AmapExitService.requestStart(trip.waypoints.map { it.name } + trip.destination.name) {
+                        externalRoute() === route
+                    }
+                NavigationActionResult(operationId, NavigationActionStatus.HANDED_OFF,
+                    if (automatic) "已交给高德，正在核对途经点并尝试开始导航" else "已交给外部地图，请在地图中确认")
             } else {
                 operations.finish(id, FAILED)
                 NavigationActionResult(operationId, NavigationActionStatus.FAILED,

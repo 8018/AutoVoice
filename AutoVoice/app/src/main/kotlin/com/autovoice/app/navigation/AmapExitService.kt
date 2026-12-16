@@ -18,10 +18,11 @@ import android.widget.Toast
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.asStateFlow
 
-/** No continuous observation. A short, single-use request is created only by a winning stop intent. */
+/** No continuous observation. Only a confirmed multi-stop handoff or an explicit stop can initiate polling. */
 class AmapExitService : AccessibilityService() {
     private val handler = Handler(Looper.getMainLooper())
     private var pending = false
+    private var starting = false
     private var restoreOverlay: (() -> Unit)? = null
 
     override fun onServiceConnected() {
@@ -117,6 +118,10 @@ class AmapExitService : AccessibilityService() {
         val active = mapRoot() ?: return false
         val target = (if (first) exitButton(active) else confirmation(active)) ?: return false
         if (active.windowId != node.windowId || target != node) return false
+        return gestureAt(target)
+    }
+
+    private fun gestureAt(target: AccessibilityNodeInfo): Boolean {
         val bounds = Rect().also(target::getBoundsInScreen)
         if (bounds.isEmpty) return false
         val path = Path().apply { moveTo(bounds.exactCenterX(), bounds.exactCenterY()) }
@@ -127,6 +132,7 @@ class AmapExitService : AccessibilityService() {
 
     private fun finish(message: String? = null) {
         pending = false
+        starting = false
         val restore = restoreOverlay
         restoreOverlay = null
         runCatching { restore?.invoke() }
@@ -139,6 +145,39 @@ class AmapExitService : AccessibilityService() {
         restoreOverlay = runCatching { AssistantService.suspendOverlay?.invoke() }.getOrNull()
         Log.i(TAG, "request overlaySuppressed=" + (restoreOverlay != null))
         handler.postDelayed({ poll(deadline, AmapExitPolicy.Stage.FIND, 0) }, 400L)
+    }
+
+    private fun startButton(root: AccessibilityNodeInfo, policy: AmapStartPolicy): AccessibilityNodeInfo? {
+        if (exitButton(root) != null) return null
+        val button = root.findAccessibilityNodeInfosByText("开始导航").singleOrNull {
+            it.usable() && policy.startControl(it.contentDescription?.toString(), it.isClickable)
+        } ?: return null
+        val labels = listOf("起点，", "终点，", "途经点").flatMap(root::findAccessibilityNodeInfosByText)
+            .distinct().filter { it.usable() }.mapNotNull { node ->
+                val name = node.contentDescription?.toString() ?: node.text?.toString() ?: return@mapNotNull null
+                val bounds = Rect().also(node::getBoundsInScreen)
+                if (bounds.isEmpty) null else AmapStartPolicy.Label(name, bounds.top)
+            }
+        return button.takeIf { policy.matches(labels) }
+    }
+
+    private fun pollStart(policy: AmapStartPolicy, valid: () -> Boolean) {
+        if (!starting || current !== this) return
+        if (!valid()) return finish()
+        val fallback = "请在高德核对路线并手动开始导航"
+        if (policy.expired(SystemClock.elapsedRealtime())) return finish(fallback)
+        val button = runCatching { mapRoot()?.let { startButton(it, policy) } }.getOrNull()
+        if (!policy.claim(SystemClock.elapsedRealtime(), button?.windowId) || button == null) {
+            handler.postDelayed({ pollStart(policy, valid) }, 350L)
+            return
+        }
+        val clicked = runCatching {
+            val active = mapRoot() ?: return@runCatching false
+            if (active.windowId != button.windowId || startButton(active, policy) != button ||
+                !button.refresh() || !button.usable() || !valid()) return@runCatching false
+            gestureAt(button)
+        }.getOrDefault(false)
+        finish(if (clicked) null else fallback)
     }
 
     private fun outsideGuidance(root: AccessibilityNodeInfo): Boolean {
@@ -191,10 +230,26 @@ class AmapExitService : AccessibilityService() {
         private val connected = MutableStateFlow(false)
         internal val enabled = connected.asStateFlow()
 
+        internal fun requestStart(stops: List<String>, valid: () -> Boolean): Boolean {
+            val service = current ?: return false
+            if (Looper.myLooper() != Looper.getMainLooper() || !valid()) return false
+            if (service.starting) service.cancel()
+            if (service.pending) return false
+            val policy = AmapStartPolicy(stops.toList(), SystemClock.elapsedRealtime() + 12_000L)
+            service.pending = true
+            service.starting = true
+            service.restoreOverlay = runCatching { AssistantService.suspendOverlay?.invoke() }.getOrNull()
+            service.handler.postDelayed({ service.pollStart(policy, valid) }, 700L)
+            return true
+        }
+
         internal fun requestStop(): String {
-            val service = current ?: return "请在无障碍设置中开启小麦的高德导航退出服务"
+            val service = current ?: return "请在无障碍设置中开启小麦的高德导航辅助服务"
             val deadline = SystemClock.uptimeMillis() + 5000L
-            service.handler.post { service.begin(deadline) }
+            service.handler.post {
+                if (service.starting) service.cancel()
+                service.begin(deadline)
+            }
             return "正在请求高德结束导航"
         }
     }
