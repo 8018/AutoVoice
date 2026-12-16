@@ -2,7 +2,7 @@
 import json
 from threading import BoundedSemaphore, Lock
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
-from classifier import Classifier
+
 from climate import infer
 
 
@@ -64,6 +64,8 @@ class Handler(BaseHTTPRequestHandler):
 
 
 if __name__ == "__main__":
+    from classifier import Classifier
+
     with NluServer(("127.0.0.1", 8094), Handler) as server:
         server.model = SerialModel(Classifier())
         server.serve_forever()
