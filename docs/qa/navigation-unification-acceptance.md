@@ -127,3 +127,18 @@ if ($LASTEXITCODE) { throw "Evidence gate tests failed" }
 - 执行 `node tools/qa/navigation-retirement.mjs REPORT RELEASE_SHA CYCLE_START_MS CYCLE_END_MS`。检查器只做一致性核验。必须另外核实原始支持清单、采集连续性和回滚回执的来源。测试数据不能代替真实观测，检查器无权直接删除兼容代码。
 
 当前保留 `:navigation-compat`，纯领域模块生产依赖仅 JDK。旧模块的消息映射、会话与选择存储在兼容层。模型和注册表通过注入的策略与通用调用跟踪工作。清单 v2 使用能力特性集合，滚动升级时须等管理端与网关均升级再发布。v1 按旧格式核对摘要后只读展示。提示词、模型及策略哈希可跨版本比对，目录与内容哈希只在同一版本内比较。
+
+## 6. 收尾记录
+
+2026-12-16，执行者 Codex。本地代码 `7a5eebf9a9b1678ebaffa50f05538e6a2ae7c40d`，包含 `ff737c69` 的外部高德退出路由修复。仅复核本地构建，未更改线上开关。
+
+| 范围 | 实测与证据 |
+| --- | --- |
+| T12 自动化 | 服务端执行 `verifyServerModuleBoundaries test :app:bootJar :skill-manager:bootJar`，1,414 项通过，环境变量控制的 `QualityLoadTest` 跳过，0 失败。JaCoCo 行覆盖率 85.52%。开关、重连、匿名统计与回滚分别见 `NavigationRolloutTest`、`VoiceGatewayHandlerTest`、`NavigationStatisticsTest` 和回放用例。 |
+| T12 两种客户端 | 讯飞 285 项、Open 286 项 JVM 测试通过。两版各用独立目录读取该提交的同一批网关帧，完整比较器分别通过 82/82，已包含在上述测试内。业务模块 108 项、导航领域 12 项通过。业务、通信、引擎和物理启动边界检查通过。 |
+| T13 通用层 | 扩展检查后，原实现因 `contracts/RequestLocation.java` 含具体工具名而失败。将位置提示词迁至 `capability-navigation/NavigationLocationPolicy` 后通过。无位置及年龄 40、120001、86400001 毫秒四种输入的 UTF-8 摘要固定于 `NavigationLocationPolicyTest`。领域 JAR 的 `jdeps --print-module-deps` 输出仅 `java.base`。回放变异与退役否定样例均已通过。 |
+| 证据复核 | 本地附件 `navigation-closeout.zip` 的 SHA-256 为 `519057b7ebe0890ce46e27e471cf194f7e17fd6e3e520c33c97209d91d346feb`。含合成帧、期望、效果记录、套件计数及逐文件摘要。检出上述代码提交，分别对解压后的 Iflytek 和 Open 目录执行 `node shared/verify-navigation-replay.mjs <目录>`。 |
+
+**T12 暂不扩大试点。** [PR #212](https://github.com/8018/AutoVoice/pull/212) 对应的 DEV 网关曾完成关闭、重连拒绝和恢复。北京时间 00:57:59 至 01:01:30 的记录含 3 次新协议、2 次未声明、2 次声明后拒绝，含演练流量。该记录只覆盖旧构建的网关。当前提交未做真机试点，仍需第 4 节 SDK 和仅 URI 的实际回执，特别是草稿与在途行程共存时的回滚。外部高德退出只验证了请求路由，未验证真实退出。
+
+**T13 保留兼容层。** 正式包的 `NAVIGATION_PROPOSAL_TEST` 仍为 false。第 5 节要求的支持矩阵退出、整周期无旧协商且采集连续、同版本安全回滚回执均未齐备。不得据此删除旧协议或将离线测试计入退役观察期。
