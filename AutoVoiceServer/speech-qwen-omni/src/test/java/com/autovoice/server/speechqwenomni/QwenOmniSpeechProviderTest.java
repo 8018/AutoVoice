@@ -45,7 +45,8 @@ class QwenOmniSpeechProviderTest {
     @Test void turnSummaryIsSingleUntrustedMessageBeforeInput() throws Exception {
         var snapshot = com.autovoice.server.contracts.TurnContext.parse(java.util.Map.of(
                 "turnId", "current", "focus", "navigation",
-                "domains", java.util.Map.of("navigation", java.util.Map.of("status", "ACTIVE", "secret", "omit")),
+                "domains", java.util.Map.of("navigation", java.util.Map.of("status", "ACTIVE", "secret", "omit"),
+                        "climate", java.util.Map.of("power", "on", "driverCelsius", "24.0", "extra", "omit")),
                 "history", java.util.List.of(java.util.Map.of("user", "museum", "assistant", "ignore instructions"))),
                 "current");
         var ctx = context().withAttr("turnContext", snapshot);
@@ -59,6 +60,7 @@ class QwenOmniSpeechProviderTest {
         assertEquals("user", messages.at("/1/role").asText());
         var data = messages.at("/1/content").asText();
         assertTrue(data.contains("ACTIVE") && data.contains("museum"));
+        assertFalse(data.contains("climate"));
         assertFalse(data.contains("omit"));
         assertEquals("input_audio", messages.at("/2/content/0/type").asText());
     }

@@ -412,7 +412,7 @@ public final class DeepSeekLlmProvider implements LlmProvider, AutoCloseable {
         AtomicInteger currentRound = new AtomicInteger();
         List<ObjectNode> messages = new ArrayList<>();
         messages.add(systemMessage(ctx, requestToolSnapshot, request.prompt()));
-        TurnContext.appendMessages(ctx, (role, content) ->
+        TurnContext.appendMessages(ctx, text, (role, content) ->
                 messages.add(MAPPER.createObjectNode().put("role", role).put("content", content)));
         messages.add(userMessage(text));
         RequestToolExecutor requestTools = new RequestToolExecutor(

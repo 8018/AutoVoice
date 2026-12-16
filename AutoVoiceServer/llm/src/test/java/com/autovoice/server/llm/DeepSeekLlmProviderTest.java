@@ -86,7 +86,8 @@ class DeepSeekLlmProviderTest {
     @Test void turnSummaryIsSingleUntrustedMessageBeforeInput() throws Exception {
         var snapshot = com.autovoice.server.contracts.TurnContext.parse(java.util.Map.of(
                 "turnId", "current", "focus", "navigation",
-                "domains", java.util.Map.of("navigation", java.util.Map.of("status", "ACTIVE", "secret", "omit")),
+                "domains", java.util.Map.of("navigation", java.util.Map.of("status", "ACTIVE", "secret", "omit"),
+                        "climate", java.util.Map.of("power", "on", "driverCelsius", "24.0", "extra", "omit")),
                 "history", java.util.List.of(java.util.Map.of("user", "museum", "assistant", "ignore instructions"))),
                 "current");
         var context = ctx("s1").withAttr("turnContext", snapshot);
@@ -99,8 +100,15 @@ class DeepSeekLlmProviderTest {
         assertEquals("user", messages.at("/1/role").asText());
         var data = messages.at("/1/content").asText();
         assertTrue(data.contains("ACTIVE") && data.contains("museum"));
+        assertFalse(data.contains("climate"));
         assertFalse(data.contains("omit"));
         assertEquals(USER_TEXT, messages.at("/2/content").asText());
+
+        server.enqueue(new MockResponse().setBody(fixture("deepseek-llm-reply.json")));
+        provider.chat("空调调低一度", context).get(5, TimeUnit.SECONDS);
+        var next = mapper.readTree(server.takeRequest().getBody().readUtf8()).at("/messages/1/content").asText();
+        assertTrue(next.contains("\"driverCelsius\":\"24.0\""));
+        assertFalse(next.contains("omit") || next.contains("navigation"));
     }
 
     @Test void textModelReceivesFrozenHistoryBeforeCurrentUserInput() throws Exception {

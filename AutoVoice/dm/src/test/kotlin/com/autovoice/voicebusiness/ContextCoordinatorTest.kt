@@ -24,4 +24,46 @@ class ContextCoordinatorTest {
         context.reply("b", "迟到")
         assertEquals(emptyList<Any>(), context.freeze("c")["history"])
     }
+
+    @Test fun isolatesBrokenProvidersAndKeepsLateFocusWithinBudget() {
+        val providers = List(6) { i -> BusinessContextProvider { DomainSummary("d$i", emptyMap()) } }
+        val context = ContextCoordinator(providers + listOf(
+            BusinessContextProvider { error("unavailable") },
+            BusinessContextProvider { DomainSummary("bad.name", emptyMap(), true) },
+            BusinessContextProvider { DomainSummary("navigation",
+                mapOf("bad key" to "ignore", "focusedStop" to "中".repeat(63) + "🚙"), true) },
+        ))
+        val frozen = context.freeze("a")
+        assertEquals("navigation", frozen["focus"])
+        val domains = frozen["domains"] as Map<*, *>
+        assertEquals(6, domains.size)
+        assertEquals(mapOf("focusedStop" to "中".repeat(63)), domains["navigation"])
+    }
+
+    @Test fun conflictingSourcesCannotAssignFocus() {
+        val duplicate = BusinessContextProvider { DomainSummary("navigation", emptyMap(), true) }
+        val context = ContextCoordinator(listOf(duplicate, duplicate))
+        assertEquals(emptyMap<String, Any>(), context.freeze("a")["domains"])
+        assertNull(context.freeze("a")["focus"])
+    }
+
+    @Test fun appliedDomainOnlyHintsTheNextTurnWithoutAnOpenQuestion() {
+        var question = false
+        val context = ContextCoordinator(listOf(
+            BusinessContextProvider { DomainSummary("climate", mapOf("power" to "on")) },
+            BusinessContextProvider { DomainSummary("navigation", emptyMap(), question) },
+        ))
+        assertNull(context.freeze("1")["focus"])
+        context.applied("1", "climate")
+        assertEquals("climate", context.freeze("2")["focus"])
+        context.applied("1", "climate")
+        assertNull(context.freeze("3")["focus"])
+        context.applied("3", "climate")
+        question = true
+        assertEquals("navigation", context.freeze("4")["focus"])
+        question = false
+        context.applied("4", "climate")
+        context.reset()
+        assertNull(context.freeze("5")["focus"])
+    }
 }

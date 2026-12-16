@@ -10,7 +10,7 @@ import static com.autovoice.server.contracts.DialogueJson.*;
 
 /** Input-time evidence only. No client-controlled role, tool call, execution grant or session mutation. */
 public record TurnContext(String turnId, String focus, boolean navigationActive,
-                          Map<String, String> navigation, List<Exchange> history) {
+                          Map<String, String> navigation, Climate climate, List<Exchange> history) {
     public static final String FIELD = "turnContext";
     public static final String CAPABILITY = "turn_context_v1";
     public static final String EDIT = "navigation_edit_v1";
@@ -18,6 +18,21 @@ public record TurnContext(String turnId, String focus, boolean navigationActive,
             "status", "expectation", "waypointCount", "lastAction", "pendingEdit", "focusedStop");
 
     public record Exchange(String user, String assistant) {}
+
+    /** Never forward arbitrary client strings as climate state. */
+    public record Climate(String power, String driverCelsius) {
+        static Climate read(JsonNode summary) {
+            String power = summary.path("power").asText();
+            String degrees = summary.path("driverCelsius").asText();
+            if (!("on".equals(power) || "off".equals(power)) || !degrees.matches("[0-9]{1,2}(\\.[0-9])?"))
+                return null;
+            return new Climate(power, degrees);
+        }
+    }
+
+    private static final java.util.regex.Pattern CLIMATE_REFERENCE = java.util.regex.Pattern.compile(
+            "空调|车内温度|主驾温度|暖风|制冷|制热|调温|风量|风速调"
+            + "|^(?:请)?(?:帮我|给我)?(?:把)?(?:温度)?(?:再)?(?:调高|调低|升高|降低|升|降)[一二两三四五六七八九十0-9半]+度");
 
     public TurnContext {
         navigation = Map.copyOf(navigation);
@@ -53,13 +68,15 @@ public record TurnContext(String turnId, String focus, boolean navigationActive,
             history.add(new Exchange(item.get("user").textValue(), item.get("assistant").textValue()));
         }
         boolean active = "ACTIVE".equalsIgnoreCase(domains.path("navigation").path("status").asText());
-        return new TurnContext(turn, focus, active, nav, history);
+        return new TurnContext(turn, focus, active, nav, Climate.read(domains.path("climate")), history);
     }
 
     public TurnContext filtered(Predicate<String> allowed) {
         var clean = history.stream().filter(t -> allowed.test(t.user) && allowed.test(t.assistant)).toList();
         var nav = navigation.values().stream().allMatch(allowed) ? navigation : Map.<String,String>of();
-        return new TurnContext(turnId, focus, navigationActive, nav, clean);
+        var ac = climate != null && allowed.test(climate.power) && allowed.test(climate.driverCelsius)
+                ? climate : null;
+        return new TurnContext(turnId, focus, navigationActive, nav, ac, clean);
     }
 
     public static TurnContext from(SessionContext ctx) {
@@ -74,13 +91,21 @@ public record TurnContext(String turnId, String focus, boolean navigationActive,
 
     /** One quoted data message before the current text/audio. Never duplicate legacy request memory. */
     public static void appendMessages(SessionContext ctx, BiConsumer<String, String> append) {
+        appendMessages(ctx, null, append);
+    }
+
+    public static void appendMessages(SessionContext ctx, String currentText, BiConsumer<String, String> append) {
         var turn = from(ctx);
         if (turn == null) {
             RequestMemory.appendMessages(ctx, append);
             return;
         }
         var data = MAPPER.createObjectNode();
-        if (!turn.navigation.isEmpty()) data.set("navigation", MAPPER.valueToTree(new TreeMap<>(turn.navigation)));
+        boolean climateTurn = "climate".equals(turn.focus)
+                || currentText != null && CLIMATE_REFERENCE.matcher(currentText).find();
+        if (climateTurn && turn.climate != null) data.set("climate", MAPPER.valueToTree(turn.climate));
+        if (!climateTurn && !turn.navigation.isEmpty())
+            data.set("navigation", MAPPER.valueToTree(new TreeMap<>(turn.navigation)));
         if (!turn.history.isEmpty()) data.set("history", MAPPER.valueToTree(turn.history));
         if (!data.isEmpty()) append.accept("user", "turnContext=" + data);
     }

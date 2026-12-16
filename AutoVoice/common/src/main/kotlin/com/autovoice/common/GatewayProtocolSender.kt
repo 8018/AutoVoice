@@ -52,7 +52,12 @@ class GatewayProtocolSender(
             return null
         }
         val frozen = gson.toJsonTree(source).asJsonObject
-        return frozen.takeIf { gson.toJson(it).toByteArray(Charsets.UTF_8).size <= MAX_CONTEXT_BYTES }
+        val exchanges = frozen.getAsJsonArray("history")
+        while (gson.toJson(frozen).toByteArray(Charsets.UTF_8).size > MAX_CONTEXT_BYTES) {
+            if (exchanges.size() == 0 || (exchanges.size() == 1 && domains.isEmpty())) return null
+            exchanges.remove(0)
+        }
+        return frozen
     }
 
     private fun sendInput(type: String, payload: MutableMap<String, Any?>, snapshot: TurnSnapshot?) {

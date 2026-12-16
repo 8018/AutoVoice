@@ -135,6 +135,7 @@ internal class AppVoiceAssembly(private val context: Context) : VoiceSessionFact
                 },
                 onCurrentTextFailure = { onTextInputError("云端处理失败，请重试") },
                 onExecution = { turnId, intent, result ->
+                    if (result.status == BusinessResult.Status.APPLIED) contexts.applied(turnId, intent.domain)
                     telemetry.recordFor(
                         turnId,
                         TelemetryStages.EXECUTE,
