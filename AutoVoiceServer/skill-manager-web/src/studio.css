@@ -51,3 +51,8 @@
 .studio .row { flex-wrap:wrap; }
 .studio details summary { cursor:pointer; }
 .studio article > details { border-top:1px solid var(--border); padding:12px 0; }
+.safety fieldset { border:0; padding:0; margin:14px 0 0; }
+.safety small { display:block; margin-bottom:12px; }
+.safety .st-toolbar select { width:auto; max-width:100%; }
+.safety output { color:var(--primary); font-weight:600; }
+.safety fieldset > .st-toolbar { border-top:1px solid var(--border); margin-top:14px; padding-top:14px; }

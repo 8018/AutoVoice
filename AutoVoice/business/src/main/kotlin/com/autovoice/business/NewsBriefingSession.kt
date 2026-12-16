@@ -48,6 +48,11 @@ class NewsBriefingSession(
                 active = null
                 task.emit(text,speech)
             }
+            "error" -> {
+                if (text != com.autovoice.safety.ContentRules.REFUSAL) return lost()
+                active = null
+                task.emit(text, text)
+            }
             else -> lost()
         }
     }

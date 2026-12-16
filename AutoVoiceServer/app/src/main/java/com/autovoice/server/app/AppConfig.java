@@ -1,5 +1,7 @@
 package com.autovoice.server.app;
 
+import org.springframework.beans.factory.annotation.Value;
+import com.autovoice.server.safety.SafetySync;
 import com.autovoice.server.contracts.OnlineSpeechProvider;
 import com.autovoice.server.contracts.TtsProvider;
 import com.autovoice.server.contracts.telemetry.TelemetryRecorder;
@@ -43,6 +45,14 @@ import org.springframework.web.socket.server.standard.ServletServerContainerFact
 @Configuration
 @EnableConfigurationProperties(AppConfig.AutovoiceProperties.class)
 public class AppConfig {
+    @Bean(destroyMethod = "close")
+    public SafetySync safetySync(@Value("${autovoice.content-safety.url:}") String url,
+                                 @Value("${autovoice.content-safety.service-token:}") String token,
+                                 @Value("${autovoice.content-safety.poll-ms:15000}") long pollMs) {
+        return new SafetySync(url, token, pollMs);
+    }
+
+
     private final NavigationSearchPolicy navigationPolicy;
 
     AppConfig() { this.navigationPolicy = NavigationSearchPolicy.DEFAULT; }
@@ -233,7 +243,8 @@ public class AppConfig {
                     } catch (java.io.IOException e) {
                         throw new RuntimeException(e);
                     }
-                }, BusinessToolAssembly.capabilities(placeSearch, navigationPolicy));
+                }, BusinessToolAssembly.capabilities(placeSearch, navigationPolicy),
+                com.autovoice.server.safety.ContentSafety::requireAllowed);
         registry.start();
         return registry;
     }

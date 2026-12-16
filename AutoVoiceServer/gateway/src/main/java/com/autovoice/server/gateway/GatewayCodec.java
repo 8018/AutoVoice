@@ -105,7 +105,7 @@ public final class GatewayCodec {
             Map.entry("asr_turn_started", Set.of("sessionId", "segmentId", "conversationId", "requestId")),
             Map.entry("asr_partial", Set.of("sessionId", "segmentId", "conversationId", "requestId", "text", "isFinal", "chat", "chatId")),
             Map.entry("reply_partial", Set.of("conversationId", "requestId", "segmentId", "text", "isFinal", "chat", "chatId")),
-            Map.entry("document_stream", Set.of("conversationId", "requestId", "segmentId", "utteranceId", "format", "operation", "text")),
+            Map.entry("document_stream", Set.of("conversationId", "requestId", "segmentId", "utteranceId", "format", "operation", "text", "speakText")),
             Map.entry("news_start", Set.of("segmentId", "utteranceId")),
             Map.entry("news_stream", Set.of("conversationId","requestId","segmentId","utteranceId","operation","seq","text","speakText")),
             Map.entry("travel_start", Set.of("segmentId", "utteranceId")),

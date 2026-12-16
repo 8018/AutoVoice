@@ -1,5 +1,6 @@
 package com.autovoice.server.app;
 
+import com.autovoice.server.safety.ContentSafety;
 import com.autovoice.server.navigationcap.NavigationLocationPolicy;
 import com.autovoice.server.contracts.Intent;
 import com.autovoice.server.contracts.OnlineAudioSink;
@@ -126,6 +127,10 @@ final class TravelGuideService implements TravelGuideProvider, AutoCloseable {
                 throw new IOException("travel LLM API key is not configured");
             }
             String sources = fetchSourcesOrFallback(task);
+            if (ContentSafety.blocked("travel-source", sources)) {
+                if (!task.cancelled.get()) task.sink.onDocument("error", ContentSafety.REFUSAL);
+                return;
+            }
             streamGuide(task, sources);
         } catch (Exception error) {
             if (!task.cancelled.get()) {
@@ -247,17 +252,23 @@ final class TravelGuideService implements TravelGuideProvider, AutoCloseable {
                     break;
                 }
                 JsonNode chunk = JSON.readTree(data);
-                String delta = chunk.path("choices").path(0).path("delta").path("content").asText("");
+                JsonNode choice = chunk.path("choices").path(0);
+                if ("content_filter".equals(choice.path("finish_reason").asText())
+                        || !choice.path("delta").path("refusal").asText("").isBlank()) {
+                    if (!task.cancelled.get()) task.sink.onDocument("error", ContentSafety.REFUSAL);
+                    return;
+                }
+                String delta = choice.path("delta").path("content").asText("");
                 if (delta.isEmpty()) continue;
                 int remaining = MAX_MARKDOWN - length;
-                if (remaining <= 0) break;
+                if (remaining <= 0) continue; // A late supplier refusal still vetoes the buffered document.
                 if (delta.length() > remaining) delta = delta.substring(0, remaining);
                 length += delta.length();
                 task.sink.onDocument("delta", delta);
             }
         }
         if (!task.cancelled.get()) {
-            if (!completed && length < MAX_MARKDOWN) throw new IOException("DeepSeek stream ended without DONE");
+            if (!completed) throw new IOException("DeepSeek stream ended without DONE");
             task.sink.onDocument("complete", "");
         }
     }

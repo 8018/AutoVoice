@@ -36,6 +36,7 @@ fun interface TtsPlaybackDriver {
 
 /** Driver events are wired at composition time and kept outside the DM interface. */
 interface TtsPlaybackOutput : TtsOutput {
+    fun narrate(turnId: String, sentence: String?)
     fun acceptPlaybackEvent(stage: String, level: String, payload: Map<String, Any?>)
 }
 
@@ -69,16 +70,29 @@ private class DefaultTtsOutput(
 ) : TtsPlaybackOutput {
     override val speaking = playback.speaking
 
+    override fun narrate(turnId: String, sentence: String?) {
+        if (sentence == null) return playback.revokeGuide(turnId)
+        if (!isCurrentTurn(turnId) || sentence.isBlank()) return
+        if (com.autovoice.safety.ContentRules.classify(sentence) != null) return playback.revokeGuide(turnId)
+        playback.enqueueGuide(turnId) { identity -> synthesize(identity, sentence, guide = true) }
+    }
+
     override fun speak(turnId: String, text: String) {
         if (!isCurrentTurn(turnId)) return
         if (text.isBlank()) return onEmptyOutput(turnId)
-        events.emit("tts_play_request", "info", mapOf("turnId" to turnId, "text" to text))
-        val identity = playback.prepare(turnId)
+        val reviewed = com.autovoice.safety.ContentRules.forSpeech(text)
+        synthesize(playback.prepare(turnId), reviewed)
+    }
+
+    private fun synthesize(identity: PlaybackIdentity, reviewed: String, guide: Boolean = false) {
+        val turnId = identity.turnId
+        events.emit("tts_play_request", "info", mapOf("turnId" to turnId, "text" to reviewed))
         scope.launch {
+            if (guide && !playback.trackGuide(identity, coroutineContext[Job])) return@launch
             if (!isCurrentTurn(turnId)) return@launch playback.abandon(identity)
             try {
                 var streamed = false
-                val audio = service.forPlayback(text, turnId) { stream ->
+                val audio = service.forPlayback(reviewed, turnId) { stream ->
                     streamed = true
                     if (isCurrentTurn(turnId)) playback.playStream(identity, stream)
                     else playback.abandon(identity)
@@ -171,11 +185,49 @@ private class PlaybackCoordinator(
     private var streamCompletionPending = false
     private var bufferedStreamEnd: Pair<PlaybackStage, String>? = null
     private val driverLock = Any()
+    private val narration = ArrayDeque<(PlaybackIdentity) -> Unit>()
+    private var guideTurn: String? = null
+    private var revokedGuide: String? = null
+
+    @Synchronized fun trackGuide(identity: PlaybackIdentity, job: Job?): Boolean {
+        if (current != identity || revokedGuide == identity.turnId) return false
+        streamJob = job
+        return true
+    }
+
+    fun enqueueGuide(turn: String, start: (PlaybackIdentity) -> Unit) {
+        synchronized(driverLock) {
+            val first = synchronized(this) {
+                if (revokedGuide == turn || (current != null && current?.turnId != turn)) return
+                if (guideTurn != turn) narration.clear()
+                guideTurn = turn
+                narration.addLast(start)
+                if (current != null) return
+                narration.removeFirst()
+            }
+            first(prepare(turn))
+        }
+    }
+
+    fun revokeGuide(turn: String) {
+        synchronized(driverLock) {
+            synchronized(this) {
+                revokedGuide = turn
+                if (guideTurn == turn) narration.clear()
+                if (current?.turnId != turn) return
+            }
+            stop(PlaybackInterruptionReason.STOP_ONLY)
+        }
+    }
 
     fun prepare(turnId: String): PlaybackIdentity {
         val next = PlaybackIdentity(turnId)
         synchronized(driverLock) {
             val previous = synchronized(this) {
+                if (guideTurn != turnId) {
+                    narration.clear()
+                    guideTurn = null
+                }
                 val value = Triple(current, started, streamJob)
                 preparationWatchdog?.cancel()
                 current = next
@@ -295,12 +347,32 @@ private class PlaybackCoordinator(
         val normalized = if (event.second == PlaybackStage.INTERRUPTED && "reason" !in payload) {
             payload + ("reason" to PlaybackInterruptionReason.DRIVER_INTERRUPTED.wire)
         } else payload
+        if (event.second == PlaybackStage.COMPLETED) {
+            synchronized(driverLock) {
+                val next = synchronized(this) {
+                    if (guideTurn == event.first.turnId && current == null) narration.removeFirstOrNull() else null
+                }
+                if (next != null) {
+                    next(prepare(event.first.turnId))
+                    return
+                }
+            }
+        } else if (event.second != PlaybackStage.STARTED) {
+            synchronized(this) {
+                if (guideTurn == event.first.turnId) {
+                    revokedGuide = guideTurn
+                    narration.clear()
+                }
+            }
+        }
         emit(event.first, event.second, level, normalized)
     }
 
     fun stop(reason: PlaybackInterruptionReason) {
         synchronized(driverLock) {
             val previous = synchronized(this) {
+                guideTurn?.let { revokedGuide = it }
+                narration.clear()
                 val value = Triple(current, started, streamJob)
                 current = null
                 mutableSpeaking.value = false

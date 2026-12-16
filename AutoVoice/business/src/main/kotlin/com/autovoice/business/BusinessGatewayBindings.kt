@@ -34,7 +34,8 @@ class BusinessGatewayBindings(
         if (payload.get("format")?.asString != "text/markdown") return@register
         val operation = payload.get("operation")?.asString ?: return@register
         val text = payload.get("text")?.takeIf { it.isJsonPrimitive }?.asString.orEmpty()
-        travelGuide.frame(turn, segment, operation, text)
+        val speech = payload.get("speakText")?.takeIf { it.isJsonPrimitive && it.asJsonPrimitive.isString }?.asString
+        travelGuide.frame(turn, segment, operation, text, speech)
     }
 
     init {

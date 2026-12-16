@@ -404,8 +404,9 @@ partial/final 或内容自行推断。TTS 回声和识别稳定性属于 ASR/AEC
 客户端经过端侧仲裁、当前轮校验和业务执行边界后打开生成中弹窗，并发送
 `travel_start {segmentId,utteranceId}`。服务端只接受本连接已下发且输出许可仍有效的业务标志。
 随后逐帧发送 `document_stream {segmentId,utteranceId,format:"text/markdown",
-operation:"start"|"delta"|"complete"|"error",text}`。`delta.text` 是新 token，客户端直接追加并重渲染，
-不等待全文完成。`complete` 和 `error` 仅更新同一任务状态，不再次参与语义仲裁。
+operation:"start"|"delta"|"complete"|"error",text,speakText?}`。`delta.text` 是已审核的 Markdown 增量。
+可选 `delta.speakText` 是同段已审核的朗读稿。客户端只按当前任务顺序播报该字段，不自行朗读原始 Markdown。
+`complete` 允许已入队的内容播完。`error` 立即终止当前任务、清空待播内容并丢弃晚到帧。两个终态都不再次参与语义仲裁。
 新有效轮次准入或 `cancel_turn` 撤销旧轮输出并尽力取消搜索/模型 HTTP 调用。
 
 最终的回复，按 `kind` 分两种形态（**TTS 解耦（v1.1）：下行只携带语义，不再携带音频**——

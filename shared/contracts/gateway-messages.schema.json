@@ -472,6 +472,7 @@
             "utteranceId": { "type": "string", "minLength": 1 },
             "format": { "const": "text/markdown" },
             "operation": { "enum": ["start", "delta", "complete", "error"] },
+            "speakText": { "type": "string", "maxLength": 512 },
             "text": { "type": "string" }
           }
         }

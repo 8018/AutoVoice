@@ -19,6 +19,8 @@ class TravelGuideSession(
     private var segmentId: String? = null
     private var started = false
     private var closed = false
+    /** Only server-reviewed delta speech. Null revokes queued and active playback for this turn. */
+    @Volatile var onNarration: (String, String?) -> Unit = { _, _ -> }
 
     private fun update(next: TravelGuideSnapshot) {
         state = next
@@ -48,12 +50,14 @@ class TravelGuideSession(
         }
     }
 
-    @Synchronized fun frame(turn: String, segment: String, operation: String, text: String) {
+    @Synchronized fun frame(turn: String, segment: String, operation: String, text: String, speech: String? = null) {
         if (segmentId != segment || state.turnId != turn) return
         when (operation) {
             "start" -> started = true
             "delta" -> if (started && text.isNotEmpty() && text.length <= 24_000 - state.markdown.length) {
                 update(state.copy(markdown = state.markdown + text))
+                if (state.visible && !speech.isNullOrBlank() && speech.length <= 512)
+                    onNarration(turn, speech)
             }
             "complete" -> if (started) finish()
             "error" -> finish(text)
@@ -61,7 +65,10 @@ class TravelGuideSession(
     }
 
     @Synchronized fun dismiss(turn: String) {
-        if (state.turnId == turn && state.visible) update(state.copy(visible = false))
+        if (state.turnId == turn && state.visible) {
+            onNarration(turn, null)
+            update(state.copy(visible = false))
+        }
     }
 
     @Synchronized fun transportLost() {
@@ -71,6 +78,7 @@ class TravelGuideSession(
     private fun finish(error: String? = null) {
         segmentId = null
         started = false
+        if (error != null) onNarration(state.turnId, null)
         update(state.copy(generating = false, error = error))
     }
 
@@ -78,6 +86,7 @@ class TravelGuideSession(
         val retired = segmentId
         segmentId = null
         started = false
+        onNarration(state.turnId, null)
         update(state.copy(visible = false, generating = false))
         if (retired != null) runCatching { cancelStream(retired) }
     }

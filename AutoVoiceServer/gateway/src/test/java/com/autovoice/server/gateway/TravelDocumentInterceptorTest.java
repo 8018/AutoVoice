@@ -9,6 +9,17 @@ import java.util.concurrent.atomic.AtomicBoolean;
 import static org.junit.jupiter.api.Assertions.*;
 
 class TravelDocumentInterceptorTest {
+    @Test void partialSensitiveSentenceNeverLeavesServer() {
+        var frames = new ArrayList<String>();
+        var gate = new TravelDocumentInterceptor(() -> true, (op, body) -> frames.add(op + ":" + body));
+        gate.accept("start", "");
+        gate.accept("delta", "普通开头，谈种");
+        gate.accept("delta", "族歧视");
+        assertFalse(gate.accept("complete", ""));
+        assertEquals(List.of("start:", "error:不支持这个问题，换个别的吧。"), frames);
+        assertFalse(gate.accept("delta", "late"));
+    }
+
     @Test void startsOnlyAfterBusinessAdmissionAndStreamsInOrder() {
         AtomicBoolean admitted = new AtomicBoolean();
         List<String> frames = new ArrayList<>();
@@ -21,7 +32,21 @@ class TravelDocumentInterceptorTest {
         assertTrue(interceptor.accept("delta", "# 北"));
         assertTrue(interceptor.accept("delta", "京攻略"));
         assertTrue(interceptor.accept("complete", ""));
-        assertEquals(List.of("start:", "delta:# 北", "delta:京攻略", "complete:"), frames);
+        assertEquals(List.of("start:", "delta:# 北京攻略", "complete:"), frames);
+    }
+
+    @Test void releasesReviewedSpeechBeforeCompletionAndStopsOnSplitRisk() {
+        var frames = new ArrayList<String>();
+        var gate = new TravelDocumentInterceptor(() -> true,
+                (op, raw, speech) -> frames.add(op + ":" + raw + ":" + speech));
+        gate.accept("start", "");
+        gate.accept("delta", "上午去**公园**。下午谈种");
+        assertEquals("delta:上午去**公园**。:上午去公园。", frames.get(1));
+        gate.accept("delta", "族歧视。");
+        assertEquals("error:不支持这个问题，换个别的吧。:", frames.get(2));
+        assertFalse(gate.accept("delta", "不要下发"));
+        assertFalse(gate.accept("complete", ""));
+        assertEquals(3,frames.size());
     }
 
     @Test void revocationAndTerminalStateRejectLateContent() {

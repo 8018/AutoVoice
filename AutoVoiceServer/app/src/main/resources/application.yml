@@ -13,6 +13,10 @@ spring:
       max-request-size: 3MB
 
 autovoice:
+  content-safety:
+    url: ${CONTENT_SAFETY_URL:${SKILL_MANAGER_URL:}}
+    service-token: ${SKILL_SERVICE_TOKEN:}
+    poll-ms: ${CONTENT_SAFETY_POLL_MS:15000}
   navigation:
     proposal-enabled: ${AUTOVOICE_NAVIGATION_PROPOSAL_ENABLED:false}
   gateway:

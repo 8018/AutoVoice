@@ -1,5 +1,6 @@
 package com.autovoice.server.skillmcp;
 
+import com.autovoice.server.contracts.ContentSafetyPolicy;
 import com.autovoice.server.agentloop.ToolSchemaCompactor;
 import com.autovoice.server.contracts.FunctionTool;
 import com.fasterxml.jackson.databind.JsonNode;
@@ -97,6 +98,16 @@ public final class McpSkillRegistry implements AutoCloseable {
                             long pollMs, long connectTimeoutMs,
                             BiFunction<SkillConfig, Long, McpToolSession> sessionFactory,
                             List<ToolCapability> capabilities) {
+        this(client, injector, promptStore, chatPromptStore, pollMs, connectTimeoutMs, sessionFactory, capabilities, (stage, text) -> {});
+    }
+
+    private final ContentSafetyPolicy safety;
+    public McpSkillRegistry(SkillPlatformClient client, ToolInjector injector,
+                            SystemPromptStore promptStore, ChatSystemPromptStore chatPromptStore,
+                            long pollMs, long connectTimeoutMs,
+                            BiFunction<SkillConfig, Long, McpToolSession> sessionFactory,
+                            List<ToolCapability> capabilities, ContentSafetyPolicy safety) {
+        this.safety = java.util.Objects.requireNonNull(safety);
         this.client = client;
         this.injector = injector;
         this.promptStore = promptStore;
@@ -309,6 +320,16 @@ public final class McpSkillRegistry implements AutoCloseable {
 
     private String dispatch(RegistrySnapshot current, String scope, String name, String args, ToolCallTrace trace,
                             ToolCapability.Invocation invocation) {
+        if ("chat".equals(scope)) return execute(current, scope, name, args, trace, invocation);
+        safety.check("mcp-name", name);
+        safety.check("mcp-arguments", args);
+        String value = execute(current, scope, name, args, trace, invocation);
+        safety.check("mcp-result", value);
+        return value;
+    }
+
+    private String execute(RegistrySnapshot current, String scope, String name, String args, ToolCallTrace trace,
+                           ToolCapability.Invocation invocation) {
         if (SelectorToolInjector.GET.equals(name)) return searchTools(current, scope, args);
         boolean selected = SelectorToolInjector.EXECUTE.equals(name);
         if (selected) {

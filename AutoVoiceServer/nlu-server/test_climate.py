@@ -6,6 +6,61 @@ from climate import parse, infer
 
 
 class ClimateTest(unittest.TestCase):
+    def test_non_command_does_not_queue_behind_model(self):
+        import threading
+        from http.client import HTTPConnection
+        from concurrent.futures import ThreadPoolExecutor
+        from serve import Handler, NluServer, SerialModel
+
+        busy, resume = threading.Event(), threading.Event()
+        class Model:
+            def scores(self,text):
+                busy.set()
+                if not resume.wait(5):
+                    raise TimeoutError()
+                return [.9,.05,.01]
+
+        with NluServer(("127.0.0.1",0),Handler) as server:
+            server.model = SerialModel(Model())
+            worker = threading.Thread(target=server.serve_forever,daemon=True)
+            worker.start()
+
+            def call(text):
+                conn = HTTPConnection(*server.server_address,timeout=3)
+                try:
+                    conn.request("POST","/infer",json.dumps({"text":text}))
+                    return json.loads(conn.getresponse().read())
+                finally:
+                    conn.close()
+
+            try:
+                with ThreadPoolExecutor(1) as pool:
+                    command = pool.submit(call,"打开空调")
+                    try:
+                        self.assertTrue(busy.wait(2))
+                        self.assertEqual(call("讲故事"),{})
+                        self.assertFalse(command.done())
+                    finally:
+                        resume.set()
+                    self.assertEqual(command.result()["actions"],[{"op":"power","value":"on"}])
+            finally:
+                server.shutdown()
+                worker.join()
+
+    def test_no_inference_for_non_commands_and_no_action_without_confidence(self):
+        class LowConfidence:
+            calls = 0
+            def scores(self, text):
+                self.calls += 1
+                return [.2,.3,.5]
+
+        model = LowConfidence()
+        for text in ("讲一个关于小猫的故事", "不要打开空调", "空调调到一百度", "导航到机场"):
+            self.assertEqual(infer(model,text), {})
+        self.assertEqual(model.calls,0)
+        self.assertEqual(infer(model,"空调调到二十六度"), {})
+        self.assertEqual(model.calls,1)
+
     def test_wake_prefix_only_at_start(self):
         class Model:
             def scores(self, text):

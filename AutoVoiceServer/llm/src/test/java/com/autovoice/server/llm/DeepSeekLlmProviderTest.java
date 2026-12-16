@@ -62,6 +62,17 @@ class DeepSeekLlmProviderTest {
         server.shutdown();
     }
 
+    @Test void safetyNormalizesProviderRefusalAndProtectsTelemetry() throws Exception {
+        for (String choice : List.of(
+                "{\"finish_reason\":\"content_filter\",\"message\":{\"content\":null}}",
+                "{\"message\":{\"content\":\"关于政治领袖的回答\"}}",
+                "{\"message\":{\"refusal\":\"not supported\",\"content\":\"sorry\"}}")) {
+            server.enqueue(new MockResponse().setBody("{\"choices\":[" + choice + "]}"));
+            assertEquals("不支持这个问题，换个别的吧。", provider.chat(USER_TEXT, ctx("s")).get(5, TimeUnit.SECONDS).text());
+        }
+        org.junit.jupiter.api.Assertions.assertFalse(events.toString().contains("政治领袖"));
+    }
+
     @Test void onlyMarkdownClientsReceiveFormattingInstructions() throws Exception {
         for (boolean enabled : List.of(false, true)) {
             server.enqueue(new MockResponse().setBody(fixture("deepseek-llm-reply.json")));

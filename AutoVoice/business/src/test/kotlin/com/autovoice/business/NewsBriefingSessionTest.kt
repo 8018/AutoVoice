@@ -19,6 +19,14 @@ class NewsBriefingSessionTest {
         assertEquals(listOf("甲" to null, "甲" to "jia"),events)
     }
 
+    @Test fun moderationEndsNewsOnce() {
+        begin()
+        val refusal = "不支持这个问题，换个别的吧。"
+        session.frame("t","s",1,"error",refusal,null)
+        session.frame("t","s",2,"delta","迟到",null)
+        assertEquals(refusal to refusal,events.single())
+    }
+
     @Test fun missingSequenceNeverPlays() {
         begin()
         session.frame("t","s",2,"complete","甲","jia")
