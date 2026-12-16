@@ -44,7 +44,8 @@ public final class NavigationTurnService implements NavigationTurns {
     private static final Pattern CLAIM = Pattern.compile("(?:已|为您|为你|正在|马上).{0,12}(?:导航|启动地图)|导航.{0,6}(?:已启动|已开始)");
     private static final Duration TTL = Duration.ofMinutes(3);
     private static final int MAX_SNAPSHOTS = 2048;
-    private static final String CHECK = "请在设备上确认目的地。";
+    private static final String CHECK = "没有可确认的候选地点，请重新说出目的地。";
+    private static final String RETRY = "暂时没能生成候选地点。请按行驶顺序说，例如先去学校，再去超市。";
     private static final String LIMITED = "当前无法复核这些条件，请重新查询，暂不能据此导航。";
 
     private final McpSkillRegistry registry;
@@ -152,7 +153,9 @@ public final class NavigationTurnService implements NavigationTurns {
                 if (registry.currentSnapshot().version() != read.version()) return Reply.ofText(LIMITED);
                 return turn == null ? readOnly(read.resolution()) : Reply.ofNavigation(finish(turn,read));
             }
-            if (invocation.attempted.get() || reply.navigation() != null || reply.dialogue() != null
+            if (invocation.attempted.get())
+                return Reply.ofText(editingPlace(context, text) ? "请只说这次要添加或替换的新地点。" : RETRY);
+            if (reply.navigation() != null || reply.dialogue() != null
                     || reply.intent() != null && "navigation".equals(reply.intent().domain())
                     || CLAIM.matcher(Objects.toString(reply.speakText(),"")).find())
                 return Reply.ofText(CHECK);
@@ -342,6 +345,18 @@ public final class NavigationTurnService implements NavigationTurns {
         var original = previous.resolution();
         int index = original.stops().indexOf(stop);
         var args = (ObjectNode)JSON.readTree(previous.arguments());
+        // The resolved visit order may differ from the model's destination-first arguments.
+        // Bind the filter to the actual stop and preserve the order for subsequent refinements.
+        var names = args.putArray("destinations");
+        args.remove("constraints");
+        for (var visit : original.stops()) names.add(visit.query().name());
+        if (original.stops().stream().anyMatch(s -> !s.query().filterKey().isEmpty())) {
+            var filters = args.putArray("constraints");
+            for (var visit : original.stops()) {
+                var key = visit.query().filterKey();
+                filters.add(key.isEmpty() ? JSON.createObjectNode() : JSON.readTree(key));
+            }
+        }
         var partial = args.deepCopy();
         partial.putArray("destinations").add(replacement);
         if (args.has("constraints")) partial.putArray("constraints").add(args.path("constraints").get(index));

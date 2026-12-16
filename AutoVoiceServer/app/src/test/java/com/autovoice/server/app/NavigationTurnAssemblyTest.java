@@ -78,7 +78,13 @@ class NavigationTurnAssemblyTest {
                 .withBean(ChatSystemPromptStore.class,ChatSystemPromptStore::new)
                 .withBean(McpSkillRegistry.class,() -> source(reads))
                 .withBean(OkHttpClient.class,() -> new OkHttpClient.Builder().addInterceptor(chain -> {
-                    var args = JSON.writeValueAsString(Map.of("city","上海","destinations",List.of("上海天气博物馆")));
+                    var requestBody = new okio.Buffer();
+                    chain.request().body().writeTo(requestBody);
+                    var messages = JSON.readTree(requestBody.readUtf8()).path("messages");
+                    var utterance = messages.get(messages.size() - 1).path("content").asText();
+                    var args = utterance.equals("导航回家，先去上海天气博物馆")
+                            ? JSON.writeValueAsString(Map.of("city","上海","destinations",List.of("家","上海天气博物馆"),"constraints",List.of()))
+                            : JSON.writeValueAsString(Map.of("city","上海","destinations",List.of("上海天气博物馆")));
                     var tool = Map.of("id","t","type","function","function",Map.of("name","resolve_navigation","arguments",args));
                     var message = Map.of("role","assistant","content","已启动导航","tool_calls",List.of(tool));
                     var body = JSON.writeValueAsString(Map.of("choices",List.of(Map.of("message",message))));
@@ -144,12 +150,28 @@ class NavigationTurnAssemblyTest {
                         var edit = result.path("payload");
                         assertFalse(edit.has("intent") || edit.has("actionId") || edit.toString().contains("已启动"));
                         assertEquals(matching, edit.has("navigationProposal"), edit.toString());
+                        if (!matching) {
+                            assertFalse(edit.path("text").asText().contains("在设备上确认"));
+                            assertTrue(edit.path("text").asText().contains("地点"));
+                        }
                         if (matching) {
                             assertEquals("SEARCH", edit.at("/navigationProposal/purpose").asText());
                             assertEquals(1, edit.at("/navigationProposal/stops").size());
                         }
                         assertEquals(2, reads.get(), "history must not trigger a stale POI lookup");
                     }
+                    input.put("requestId", "via").put("segmentId", "via").put("utteranceId", "via")
+                            .put("text", "导航回家，先去上海天气博物馆");
+                    input.remove("turnContext");
+                    input.putObject("navigationContext").put("turnId", "via").putNull("base");
+                    handler.handleMessage(socket, new TextMessage(JSON.writeValueAsString(Map.of("type", "text_request", "payload", input))));
+                    var via = frames.poll(7,TimeUnit.SECONDS);
+                    assertNotNull(via);
+                    var stops = via.at("/payload/navigationProposal/stops");
+                    assertEquals(2, stops.size(), via.toString());
+                    assertEquals("上海天气博物馆", stops.at("/0/candidates/0/name").asText());
+                    assertEquals("home", stops.at("/1/savedRef").asText());
+                    assertEquals(3, reads.get());
                 } else {
                     assertEquals("text",payload.path("kind").asText());
                     assertTrue(payload.path("text").asText().contains("上海天气博物馆"));

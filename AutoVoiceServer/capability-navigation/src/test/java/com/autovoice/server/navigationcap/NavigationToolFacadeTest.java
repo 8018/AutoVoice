@@ -52,6 +52,20 @@ class NavigationToolFacadeTest {
         assertEquals(result.stops().getFirst().result(), result.stops().getLast().result());
     }
 
+    @Test void emptyOptionalConstraintsStillAllowCandidateLookup() {
+        var facade = new NavigationToolFacade(tools(), (tool, args) -> """
+            {"pois":[{"name":"星巴克","city":"上海市","location":"121.43,31.19"}]}
+            """);
+        var result = facade.query("导航回家，先去星巴克", """
+                {"destinations":["星巴克","家"],"constraints":[],"city":"上海"}
+                """, NavigationTrace.NONE);
+        assertEquals("星巴克", result.stops().getFirst().result().places().getFirst().name());
+        assertEquals("home", result.stops().getLast().result().savedRef());
+        assertThrows(IllegalArgumentException.class, () -> facade.query("先去星巴克再回家", """
+                {"destinations":["星巴克","家"],"constraints":[{"brand":"星巴克"}]}
+                """, NavigationTrace.NONE));
+    }
+
     @Test void typedBrandEvidenceKeepsSourceAndObservationTime() {
         var facade = new NavigationToolFacade(tools(), (tool, args) -> """
             {"pois":[{"name":"星巴克甲店","city":"上海市","location":"121.43,31.19"}]}

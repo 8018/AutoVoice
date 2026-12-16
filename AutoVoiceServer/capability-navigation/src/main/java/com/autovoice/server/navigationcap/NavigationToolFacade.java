@@ -171,7 +171,7 @@ final class NavigationToolFacade {
             var destinations = args.path("destinations");
             var filters = args.path("constraints");
             if (!(args instanceof ObjectNode source) || !destinations.isArray() || args.has("chargingPlan") ||
-                    (!filters.isMissingNode() && (!filters.isArray() || filters.size() != destinations.size()))) {
+                    (!filters.isMissingNode() && (!filters.isArray() || (!filters.isEmpty() && filters.size() != destinations.size())))) {
                 throw new IllegalArgumentException("请确认有序地点和对应条件。");
             }
             var stops = new ArrayList<NavigationQuery.StopQuery>();
