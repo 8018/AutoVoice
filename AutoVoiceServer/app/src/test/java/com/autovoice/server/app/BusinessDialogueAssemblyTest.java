@@ -1,7 +1,6 @@
 package com.autovoice.server.app;
 
 import com.autovoice.server.agentloop.AgentExecutionRuntime;
-import com.autovoice.server.businessdialogue.BusinessDialogueService;
 import com.autovoice.server.contracts.*;
 import com.autovoice.server.contracts.telemetry.NoopTelemetryRecorder;
 import com.autovoice.server.nlu.*;
@@ -29,6 +28,21 @@ class BusinessDialogueAssemblyTest {
         when(policy.domain()).thenReturn("weather");
         assertTrue(config.businessDialogue(true,List.of(policy)).available());
         verifyNoInteractions(registry);
+    }
+
+    @Test void selectedSpeechVariantActuallyUsesInjectedBusinessPort() throws Exception {
+        var dialogue = mock(BusinessDialogue.class);
+        when(dialogue.complete(any(),eq("查询天气"),any()))
+                .thenReturn(CompletableFuture.completedFuture(Reply.ofText("天气服务")));
+        var provider = createProvider(dialogue);
+        try {
+            var context = new SessionContext("provider","zh-CN",Map.of());
+            var result = ((OnlineTextProvider)provider).processText("查询天气",context,"u1").join();
+            assertEquals("天气服务",result.reply().text());
+            verify(dialogue).complete(any(),eq("查询天气"),any());
+        } finally {
+            if (provider instanceof AutoCloseable closeable) closeable.close();
+        }
     }
 
     @Test void gatewayAssemblyNegotiatesInjectedBusinessService() throws Exception {
