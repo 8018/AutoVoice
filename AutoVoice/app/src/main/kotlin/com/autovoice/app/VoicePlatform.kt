@@ -46,6 +46,7 @@ internal class AndroidNavigationLauncher(private val context: Context) : Navigat
         runCatching {
             context.startActivity(
                 AndroidIntent(AndroidIntent.ACTION_VIEW, Uri.parse(uri))
+                    .setPackage(com.autovoice.app.navigation.AmapExitPolicy.PACKAGE)
                     .addFlags(AndroidIntent.FLAG_ACTIVITY_NEW_TASK),
             )
             true

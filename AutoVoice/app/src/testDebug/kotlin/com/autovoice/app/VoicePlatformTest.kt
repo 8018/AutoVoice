@@ -29,6 +29,7 @@ class VoicePlatformTest {
         val intent = shadowOf(app).nextStartedActivity
         assertEquals(Intent.ACTION_VIEW, intent.action)
         assertEquals(uri, intent.dataString)
+        assertEquals("com.autonavi.minimap", intent.`package`)
         assertTrue(intent.flags and Intent.FLAG_ACTIVITY_NEW_TASK != 0)
     }
 }

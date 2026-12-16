@@ -123,13 +123,17 @@ internal class NavigationInputController(
     @Synchronized fun capturedSummary(turnId: String): DomainSummary? = turns[turnId]?.summary
 
     @Synchronized fun summary(): DomainSummary? =
-        summary(rendered?.takeIf { now() < expiresAt }, activeTrip() != null)
+        summary(rendered?.takeIf { now() < expiresAt }, activeTrip() != null, editing?.activeKey() != null)
 
-    private fun summary(question: NavigationPanel?, active: Boolean): DomainSummary? {
+    private fun summary(question: NavigationPanel?, sdkActive: Boolean, editable: Boolean): DomainSummary? {
+        // Only the editor can reference a handoff. It never becomes an observed SDK
+        // route, a stop target, or a replacement token for a new destination.
+        val active = sdkActive || editable
         if (!active && question == null) return null
         val edit = if (active) editing?.facts().orEmpty() else emptyMap()
         return DomainSummary("navigation", buildMap {
             put("status", if (active) "ACTIVE" else "PLANNING")
+            if (editable && !sdkActive) put("source", "EXTERNAL_HANDOFF")
             question?.let { put("expectation", it.step.name) }
             putAll(edit)
         }, question != null || "expectation" in edit)
@@ -177,7 +181,7 @@ internal class NavigationInputController(
         val shown = panel?.takeIf { it.identity == input.stamp.identity }
         val active = activeTrip()
         val edit = editing?.capture()
-        turns[turnId] = Turn(input, shown, active, text, edit, suspended, summary(shown, active != null))
+        turns[turnId] = Turn(input, shown, active, text, edit, suspended, summary(shown, active != null, edit?.active != null))
         if (turns.size > 64) turns.remove(turns.keys.first())
     }
 
@@ -277,7 +281,8 @@ internal class NavigationInputController(
         }
         val localStop = !turn.cloud && intent?.isNavigationStop() == true && intent.slots.isEmpty()
         if (text in Intent.STOP_NAVIGATION_COMMANDS || (text.isEmpty() && localStop)) {
-            if (captured.active != activeTrip()) return "导航行程已变更"
+            if (captured.active != activeTrip() || captured.edit?.active != editing?.activeKey())
+                return "导航行程已变更"
             editing?.clear()
             return captured.active?.let(stopNavigation) ?: stopExternal()
         }
@@ -305,7 +310,7 @@ internal class NavigationInputController(
             (intent == null || intent.domain == "navigation")) {
             val enabled = !turn.cloud || supportsEdit()
             if (!enabled && (text.contains("途经点") || text.contains("途径点") ||
-                (captured.active != null && InTripEditing.isEditRequest(text)))) {
+                (captured.edit.active != null && InTripEditing.isEditRequest(text)))) {
                 return "当前连接不支持途中修改，请在地图中操作"
             }
             val offer = decoded?.trip?.takeIf { enabled }

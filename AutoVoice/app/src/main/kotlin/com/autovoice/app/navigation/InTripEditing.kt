@@ -7,7 +7,7 @@ import java.util.UUID
 
 internal data class EditEvidence(val query: String, val stop: String, val place: Place)
 
-/** One draft bound to one physical route. Only the rendered, unexpired preview can authorize a change. */
+/** One draft bound to one SDK route or versioned external handoff. Only a rendered preview can authorize it. */
 internal class InTripEditing(
     private val active: () -> String?,
     private val remaining: () -> NavigationTrip?,
@@ -18,6 +18,7 @@ internal class InTripEditing(
     private val along: () -> MapSearch? = { null },
     private val searchAlong: ((MapAlongCategory, () -> Boolean, (MapSearch?) -> Unit) -> Unit)? = null,
     private val activeRoute: () -> MapActiveTrip? = { null },
+    private val external: () -> Boolean = { false },
 ) {
     companion object {
         private val addCommand = Regex("^(?:再|中途|沿途|顺路|路上|帮我|给我)*(?:添加|加一个|加个|加一站|加上|增加|新增|插入|顺路去|顺便去|中途去|途经(?!点)|先去一下|去趟)|加为途经点|加进去")
@@ -36,6 +37,8 @@ internal class InTripEditing(
         fun isEditRequest(text: String) = !otherBusiness(text) && (addCommand.containsMatchIn(text) ||
             another.matches(text) || insertion(text) != null ||
             Regex("途[径经]点|删|移除|去掉|不去了|不要了|移到|移动到|放到|放在|挪到|排到|排在|换成|改成|改为").containsMatchIn(text))
+        private val askAdd = Regex("(?:再)?(?:添加|新增|增加|加|插入)(?:一个|个)?途经点吧?")
+        private val passedStation = Regex("(?:跳过|已经过了|已经过|已过)(第[一二三四1-4](?:站|个途经点))")
         private val askDelete = Regex("(?:再)?(?:删除|删掉|删|移除|去掉)(?:一个|个|哪个)?途经点吧?")
         private val clearAnswer = Regex("(?:全部|全都|都)(?:删掉|删除|删了|移除|不要了|清空)吧?")
         private val lastChoice = Regex("(?:选择|选|就)?最后一[个家站]吧?")
@@ -58,7 +61,9 @@ internal class InTripEditing(
             })
     }
 
-    private class Draft(var key: String, var original: NavigationTrip, var base: MapActiveTrip?) {
+    private class Draft(
+        var key: String, var original: NavigationTrip, var base: MapActiveTrip?, val external: Boolean,
+    ) {
         val id = UUID.randomUUID().toString()
         val points = original.waypoints.mapIndexed { i, p -> (base?.remainingWaypoints?.getOrNull(i)?.stopId ?: "via$i") to p }.toMap().toMutableMap()
         val editor = TripEditor(points.map { EditStop(it.key, it.value.name) }) { a, b ->
@@ -101,7 +106,7 @@ internal class InTripEditing(
 
     private fun newDraft(key: String, route: NavigationTrip) = Draft(key, route, activeRoute()?.takeIf {
         it.identity.key() == key && it.trip == route && it.remainingWaypoints.map { p -> p.target } == route.waypoints
-    })
+    }, external())
 
     private fun MapTripIdentity.key() = "$tripId:$revision:$pathId"
 
@@ -183,6 +188,8 @@ internal class InTripEditing(
             }
         }
     }
+
+    fun activeKey(): String? = active()
 
     @Synchronized fun capture(): Input {
         submitted?.let {
@@ -311,16 +318,25 @@ internal class InTripEditing(
         val trip = d.route()
         if (trip == d.original) {
             clear()
-            return "修改已撤销，继续原路线"
+            return if (d.external) "修改已撤销，未重新发起路线" else "修改已撤销，继续原路线"
         }
         val order = (trip.waypoints + trip.destination).joinToString("，再到") { it.name }
-        val pending = show(d, "拟先到$order，正在预览路线", step = Step.PLANNING)
+        val pending = show(d, if (d.external) "正在核对待发送的站点" else "拟先到$order，正在预览路线", step = Step.PLANNING)
         val expected = version
         preview(d.key, trip) { summary ->
             synchronized(this) {
                 if (expected == version && active() == d.key && now() < expires) {
-                    if (summary == null) show(d, "无法核对新路线，原导航保持不变。可说重新预览")
-                    else show(d, "先到$order。$summary，确认修改吗？", step = Step.CONFIRM_TRIP)
+                    when {
+                        summary == null -> show(d, "无法核对新路线，原导航保持不变。可说重新预览")
+                        d.external -> {
+                            // The external map reports neither current progress nor arrival. Never
+                            // infer that the user still intends to visit every previously sent stop.
+                            val via = if (trip.waypoints.isEmpty()) "不经过其他站点" else
+                                "请核对剩余途经点，" + trip.waypoints.joinToString("，再到") { it.name } + "。已过的站点请先删除"
+                            show(d, "$via。终点是${trip.destination.name}。确认重新发起高德路线吗？", step = Step.CONFIRM_TRIP)
+                        }
+                        else -> show(d, "先到$order。$summary，确认修改吗？", step = Step.CONFIRM_TRIP)
+                    }
                 }
             }
         }
@@ -425,7 +441,8 @@ internal class InTripEditing(
             (draft != null || adding || replacing != null || compound != null || text.contains("途经点"))) {
             return "本次修改无法同时验证新路线要求，请单独规划行程"
         }
-        val explicit = isEditRequest(text) || text == "现在还有哪几站" || adding || compound != null
+        val passed = if (external()) passedStation.matchEntire(text)?.groupValues?.get(1) else null
+        val explicit = isEditRequest(text) || text == "现在还有哪几站" || adding || compound != null || passed != null
         if (input.version != version || input.active != active()) return if (explicit || input.visible != null) "行程已变化，请重新确认" else null
         if (draft != null && (now() >= expires || draft?.key != active())) {
             clear()
@@ -461,8 +478,9 @@ internal class InTripEditing(
         }
         if (panel == null && text in setOf("好", "好的", "确认", "嗯", "就这样", "取消", "算了")) return null
         if (draft != null && text in setOf("取消","取消修改","算了","按原来的走","还是按原来的走","不用导航了","取消添加","取消导航")) {
+            val wasExternal = draft?.external == true
             clear()
-            return "已取消修改，继续原路线"
+            return if (wasExternal) "已取消修改，未重新发起路线" else "已取消修改，继续原路线"
         }
         if (draft != null && !explicit && text !in setOf("确认","好","好的","嗯","确认修改","就这样") &&
             Regex("天气|空调|车窗|播放|下一首|音量").containsMatchIn(text)) {
@@ -490,7 +508,8 @@ internal class InTripEditing(
             d.question?.let { return askRoute(d, it) }
             return plan(d)
         }
-        if (draft != null && text in setOf("确认","确认修改","好的","好","就这样","嗯")) {
+        if (draft != null && (text in setOf("确认","确认修改","好的","好","就这样","嗯") ||
+                d.external && text in setOf("确认重新发起", "确认重新规划", "确认重新发起高德路线"))) {
             val question = input.visible
             if (!shown || question?.step != Step.CONFIRM_TRIP) return "请先查看最新路线并确认"
             val trip = d.route()
@@ -504,7 +523,7 @@ internal class InTripEditing(
             commit(key, trip, refs, question.identity) {
                 synchronized(this) { version == ticket && active() == key && now() < visibleUntil }
             }
-            return "正在核对修改后的路线"
+            return if (d.external) "正在核对站点，准备重新发起高德路线" else "正在核对修改后的路线"
         }
         val number = if (previousChoice && draft != null) {
             val index = d.editor.stops.indexOfFirst { it.id == d.editor.focused?.id }
@@ -533,6 +552,8 @@ internal class InTripEditing(
         val previous = recent?.takeIf { it.until > now() && it.trip == route && it.key != key &&
             it.key.substringBefore(':') == key.substringBefore(':') }
         val editText = when {
+            // Only skip the named stop in this draft. An external handoff has no passage callback.
+            passed != null -> "删除$passed"
             switchRequest == null && (d.question == RouteQuestion.Delete || d.listingRoute) && shown && clearAnswer.matches(text) ->
                 "清空途经点"
             draft == null && previous != null && text in setOf("刚才那个不要了", "刚才加的那个不要了", "刚加的那个删了", "删除刚才加的途经点") ->
@@ -552,10 +573,11 @@ internal class InTripEditing(
         if (deletion || list) {
             d.resetQuestion()
             val options = d.editor.stops.map { it.id to it.name }
-            if (options.isEmpty()) return show(d, "没有剩余途经点")
+            if (options.isEmpty()) return show(d, if (d.external) "记录中没有途经点，终点是${route.destination.name}" else "没有剩余途经点")
             if (deletion) return askRoute(d, RouteQuestion.Delete)
             val names = options.mapIndexed { i, p -> "第"+(i+1)+"个"+p.second }.joinToString("，")
-            return show(d, names + "，终点是" + route.destination.name, listingRoute = true)
+            val prefix = if (d.external) "无法读取高德实时进度，当前记录为" else ""
+            return show(d, prefix + names + "，终点是" + route.destination.name, listingRoute = true)
         }
         if (retry) {
             d.resetQuestion()
@@ -570,6 +592,10 @@ internal class InTripEditing(
             return plan(d)
         }
         if (!adding && !change && replacing == null && compound == null && !d.asking) return show(d,"请说明要修改哪个途经点")
+        if (askAdd.matches(text)) {
+            d.resetQuestion()
+            return askPlace(d, emptyList())
+        }
         val stop = offer?.stops?.singleOrNull()
         val ref = offer?.queryRef
         val choices = if (stop == null || ref == null || offer.requirements.isNotEmpty() || offer.preferences.isNotEmpty()) emptyList()
@@ -616,7 +642,7 @@ internal class InTripEditing(
     }
 
     private fun resolvePlace(d: Draft, choices: List<Candidate>, category: MapAlongCategory?): String {
-        if (category == null || searchAlong == null) return askPlace(d, choices)
+        if (d.external || category == null || searchAlong == null) return askPlace(d, choices)
         val previous = along()?.operationId
         val pending = show(d, "正在搜索沿途${category.label}")
         val ticket = version
@@ -665,6 +691,7 @@ internal class InTripEditing(
         if (d.choices.isEmpty()) return show(d,"请说要途经的地点", step = Step.NEED_STOP)
         if (d.choices.size == 1) return select(d, d.choices.single())
         val names = d.choices.mapIndexed { i, choice -> "第"+(i+1)+"个"+choice.target.name }
-        return show(d, names.joinToString("，")+"，请选择", d.choices.map { it.id to it.target.name })
+        val prefix = if (d.external) "以下候选未核实是否沿途。" else ""
+        return show(d, prefix + names.joinToString("，")+"，请选择", d.choices.map { it.id to it.target.name })
     }
 }

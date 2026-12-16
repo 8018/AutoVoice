@@ -6,9 +6,16 @@ import java.net.URLEncoder
 object NavigationHandoff {
     private const val SOURCE_APPLICATION = "autovoice"
 
+    // The route URI has one coordinate-system flag for every stop. A single-target
+    // navi URI can represent GPS directly, but the ordered route uses dev=0.
+    fun canHandoff(trip: NavigationTrip): Boolean = trip.waypoints.isEmpty() ||
+        (trip.waypoints.size <= 4 && trip.destination.coordinateSystem == NavigationCoordinateSystem.GCJ02 &&
+            trip.waypoints.all { it.coordinateSystem == NavigationCoordinateSystem.GCJ02 })
+
     fun handoffUri(trip: NavigationTrip): String {
-        val target = trip.destination
-        val waypoints = trip.waypoints
+        val snapshot = trip.copy(waypoints = trip.waypoints.toList())
+        require(canHandoff(snapshot)) { "Unsupported external route" }
+        val (target, waypoints) = snapshot
         return if (waypoints.isEmpty()) buildNaviUri(target.name, target.latitude, target.longitude,
             target.coordinateSystem == NavigationCoordinateSystem.WGS84)
         else buildRoutePlanUri(target.name, target.latitude, target.longitude, waypoints)

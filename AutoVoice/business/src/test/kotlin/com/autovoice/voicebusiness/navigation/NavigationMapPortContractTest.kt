@@ -109,6 +109,44 @@ class NavigationMapPortContractTest {
         assertNull(state.snapshot.active)
     }
 
+    @Test fun noSdkHandsOffOnlyAfterConfirmingTheCompleteOrderedTripOnce() {
+        val station = Place("B", "学校", Point(31.1, 121.4, Crs.GCJ02), evidenceRef = "station")
+        val offered = decide(TripState.empty(), TripEvent.Offer(Trip(Purpose.NAVIGATE,
+            listOf(Stop("via", "学校", listOf(station)), Stop("end", "目的地", listOf(place))))))
+        assertEquals(Step.CONFIRM_TRIP, offered.next.step)
+        assertTrue(offered.effects.isEmpty())
+        val confirmed = decide(offered.next, TripEvent.Confirm("confirmed"))
+        assertEquals(TripEffect.Prepare("confirmed"), confirmed.effects.single())
+        val prepared = decide(confirmed.next, TripEvent.Prepared("confirmed", valid = true))
+        val launch = committed.copy(trip = prepared.next.trip, effect = prepared.effects.single(),
+            plan = prepared.next.plan, pathId = prepared.next.pathId)
+        val snapshot = TripSnapshot(launch.identity, launch.trip)
+        val ready = TripPreparation({ null }, { it == launch.identity }, { null }).prepareTrip(snapshot)
+            as Preparation.Ready
+        val sent = mutableListOf<NavigationTrip>()
+        val effects = NavigationEffects({ id, route, plan, path, valid ->
+            assertTrue(valid())
+            assertNull(plan)
+            assertNull(path)
+            sent += route
+            NavigationActionResult(id, NavigationActionStatus.HANDED_OFF, "")
+        })
+        fun rejected(operation: NavigationOperation) {
+            assertFalse(effects.dispatch(operation, ready.trip) { true }.accepted)
+        }
+        rejected(launch.copy(effect = confirmed.effects.single()))
+        rejected(launch.copy(effect = TripEffect.Start("sdk-active"), replacing = "sdk-trip"))
+        rejected(launch.copy(effect = TripEffect.Start("preference"),
+            trip = launch.trip.copy(preferences = setOf(Routing.FASTEST))))
+        rejected(launch.copy(effect = TripEffect.Start("wrong-order"),
+            trip = launch.trip.copy(stops = launch.trip.stops.reversed())))
+        assertTrue(sent.isEmpty())
+        assertEquals(NavigationActionStatus.HANDED_OFF, effects.dispatch(launch, ready.trip) { true }.status)
+        rejected(launch)
+        assertEquals(listOf("学校"), sent.single().waypoints.map { it.name })
+        assertEquals("目的地", sent.single().destination.name)
+    }
+
     @Test fun onlyCommittedStartCanConsumeOneAuthorizationEvenAfterAnException() {
         var starts = 0
         val effects = NavigationEffects({ _, _, _, _, _ ->

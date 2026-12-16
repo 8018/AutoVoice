@@ -574,6 +574,111 @@ class NavigationRuntimeTest {
         assertNull(journal.read())
     }
 
+    @Test fun externalReplanIsOneHandoffWithTheSameDestinationAndNoStop() {
+        runtime.enableUnifiedNavigation { uris.add(it) }
+        runtime.dispatchStart("original", trip, null, null) { true }
+        val key = requireNotNull(runtime.externalTripKey())
+        assertEquals(key, state.externalKey)
+        assertEquals(trip, state.externalTrip)
+        val points = modified.waypoints.toMutableList()
+        runtime.previewEdit(key, modified.copy(waypoints = points)) { assertNotNull(it) }
+        points.clear()
+        assertEquals(1, uris.size)
+        assertEquals(trip, runtime.editableTrip())
+        assertTrue(runtime.commitEdit(key, modified).contains("外部地图"))
+        assertTrue(uris.last().startsWith("amapuri://route/plan?"))
+        assertTrue(uris.last().contains("&vian=1&vialons=121.11&vialats=31.11"))
+        assertEquals(modified, runtime.editableTrip())
+        assertNull(state.snapshot.active)
+        assertNull(runtime.activeTrip())
+        val next = requireNotNull(runtime.externalTripKey())
+        assertNotEquals(next, key)
+        assertEquals(key.substringBefore(':'), next.substringBefore(':'))
+        runtime.commitEdit(key, modified)
+        runtime.previewEdit(key, trip) { assertNull(it) }
+        assertEquals(2, uris.size)
+        runtime.previewEdit(next, trip) { assertNotNull(it) }
+        runtime.commitEdit(next, trip)
+        assertEquals(3, uris.size)
+        assertEquals(uris.first(), uris.last())
+        assertEquals(NavigationActionStatus.HANDED_OFF, state.lastStart?.status)
+        assertFalse(samples.any { it.operation == NavigationOperation.STOP })
+    }
+
+    @Test fun externalPreviewRequiresExactTripAndExpiresDuringSleep() {
+        runtime.enableUnifiedNavigation { uris.add(it) }
+        runtime.dispatchStart("original", trip, null, null) { true }
+        val key = requireNotNull(runtime.externalTripKey())
+        val other = modified.copy(destination = location!!)
+        val gps = modified.copy(waypoints = listOf(location!!.copy(coordinateSystem = NavigationCoordinateSystem.WGS84)))
+        for (invalid in listOf(trip, other, gps, modified.copy(waypoints = List(5) { location!! }))) {
+            runtime.previewEdit(key, invalid) { assertNull(it) }
+        }
+        runtime.previewEdit(key, modified) { assertNotNull(it) }
+        runtime.commitEdit(key, other)
+        runtime.commitEdit(key, modified)
+        runtime.previewEdit(key, modified) { assertNotNull(it) }
+        main.now += 60_000
+        runtime.commitEdit(key, modified)
+        runtime.previewEdit(key, modified) { assertNotNull(it) }
+        runtime.dispatchStart("fresh", trip, null, null) { true }
+        runtime.commitEdit(key, modified)
+        runtime.forgetExternal(key)
+        assertEquals(2, uris.size)
+        assertEquals(trip, runtime.editableTrip())
+        val newer = requireNotNull(runtime.externalTripKey())
+        runtime.forgetExternal(newer)
+        assertNull(runtime.externalTripKey())
+        assertNull(state.externalTrip)
+        assertEquals(2, uris.size)
+    }
+
+    @Test fun failedReplanKeepsThePreviousRecordButUnknownOutcomeCannotRetry() {
+        runtime.enableUnifiedNavigation {
+            uris += it
+            when (uris.size) {
+                1 -> true
+                2 -> false
+                else -> error("unknown handoff")
+            }
+        }
+        runtime.dispatchStart("original", trip, null, null) { true }
+        val key = requireNotNull(runtime.externalTripKey())
+        runtime.previewEdit(key, modified) { assertNotNull(it) }
+        var failures = 0
+        runtime.commitEdit(key, modified) { failures++ }
+        runtime.commitEdit(key, modified) { failures++ }
+        assertEquals(1, failures)
+        assertEquals(2, uris.size)
+        assertEquals(key, runtime.externalTripKey())
+        assertEquals(trip, runtime.editableTrip())
+        runtime.previewEdit(key, modified) { assertNotNull(it) }
+        runtime.commitEdit(key, modified) { failures++ }
+        assertEquals(1, failures)
+        assertEquals(NavigationActionStatus.UNKNOWN, state.lastStart?.status)
+        assertNull(runtime.externalTripKey())
+        assertNull(runtime.editableTrip())
+        runtime.commitEdit(key, modified)
+        assertEquals(3, uris.size)
+    }
+
+    @Test fun externalRecordExpiresAndCannotLeakIntoEmbeddedMode() {
+        runtime.enableUnifiedNavigation { uris.add(it) }
+        runtime.dispatchStart("original", trip, null, null) { true }
+        main.advance(4 * 60 * 60 * 1000L)
+        assertNull(runtime.externalTripKey())
+        assertNull(runtime.editableTrip())
+        assertNull(state.externalKey)
+        runtime.dispatchStart("fresh", trip, null, null) { true }
+        val key = requireNotNull(runtime.externalTripKey())
+        runtime.previewEdit(key, modified) { assertNotNull(it) }
+        runtime.enableEmbedded()
+        assertNull(runtime.externalTripKey())
+        assertNull(state.externalTrip)
+        runtime.commitEdit(key, modified)
+        assertEquals(2, uris.size)
+    }
+
     @Test fun uriIsAHandoffOnlyAndFailureCannotRetryTheSameOperation() {
         runtime.enableUnifiedNavigation { uris.add(it); uris.size == 1 }
         assertEquals(NavigationActionStatus.HANDED_OFF, runtime.dispatchStart("a", trip, null, null) { true }.status)
