@@ -18,9 +18,9 @@ internal class InTripEditing(
     private val along: () -> MapSearch? = { null },
 ) {
     companion object {
-        private val addCommand = Regex("^(?:再|中途|沿途|顺路|路上|帮我|给我)*(?:添加|加一个|加个|加一站|加上|增加|顺路去|顺便去|中途去|途经(?!点)|先去一下|去趟)|加为途经点|加进去")
+        private val addCommand = Regex("^(?:再|中途|沿途|顺路|路上|帮我|给我)*(?:添加|加一个|加个|加一站|加上|增加|新增|插入|顺路去|顺便去|中途去|途经(?!点)|先去一下|去趟)|加为途经点|加进去")
         fun isEditRequest(text: String) = addCommand.containsMatchIn(text) ||
-            Regex("途[径经]点|删|移除|去掉|不去了|不要了|移到|移动到|放到|放在|挪到|排到|排在|换成").containsMatchIn(text)
+            Regex("途[径经]点|删|移除|去掉|不去了|不要了|移到|移动到|放到|放在|挪到|排到|排在|换成|改成|改为").containsMatchIn(text)
         private val askDelete = Regex("(?:再)?(?:删除|删掉|删|移除|去掉)(?:一个|个|哪个)?途经点吧?")
         private val clearAnswer = Regex("(?:全部|全都|都)(?:删掉|删除|删了|移除|不要了|清空)吧?")
     }
@@ -218,10 +218,12 @@ internal class InTripEditing(
         val text = raw.trim().replace("途径点", "途经点").trimEnd('。','！','？')
             .removePrefix("请").removePrefix("帮我")
         if (text.isBlank() || Regex("翻译|怎么说|他说|她说|[“”「」《》]|不要删|别删|不要加|别加").containsMatchIn(text)) return null
-        val insertion = Regex("^(?:在)?(.+?)(?:之后|后面|后)[，,]?(?:再)?(?:加|去)(.+)$").matchEntire(text)
+        val insertion = Regex("^(?:在)?([^，,。！？]+?)(?:之后|后面|后)[，,]?再?(?:加|去)(.+)$").matchEntire(text)
+        if (insertion != null && Regex("(?:早饭|早餐|午饭|午餐|晚饭|晚餐|下班|开会|散会)$")
+                .containsMatchIn(insertion.groupValues[1])) return null
         val compound = Regex("^(?:把)?(.+?)(?:不要了|不去了|删掉)[，,]?再(?:帮我)?(?:找|加|去)(.+)$").matchEntire(text)
         val adding = addCommand.containsMatchIn(text) || insertion != null
-        val replacing = Regex("^(?:把)?(.+?)换成(.+)$").matchEntire(text)
+        val replacing = Regex("^(?:把)?(.+?)(?:换成|改成|改为)(.+)$").matchEntire(text)
         if (Regex("别走高速|不走高速|不要走高速|避开高速|高速优先|躲避拥堵|少收费|不要收费").containsMatchIn(text) &&
             (draft != null || adding || replacing != null || text.contains("途经点"))) {
             return "本次修改无法同时验证新路线要求，请单独规划行程"
@@ -304,7 +306,7 @@ internal class InTripEditing(
             return select(d, d.choices.getOrNull(number) ?: return "没有这个候选")
         }
         val before = d.editor.revision
-        val deletion = askDelete.matches(text)
+        var deletion = askDelete.matches(text)
         val previous = recent?.takeIf { it.until > now() && it.trip == route && it.key != key &&
             it.key.substringBefore(':') == key.substringBefore(':') }
         val editText = when {
@@ -315,7 +317,7 @@ internal class InTripEditing(
                 "删除第${route.waypoints.indexOf(previous.added) + 1}个"
             else -> text
         }
-        val edit = if (deletion || adding || replacing != null || compound != null) null else d.editor.edit(editText)
+        val edit = if (deletion || adding || replacing != null || compound != null) null else d.editor.edit(editText) { deletion = true }
         val list = text in setOf("有哪些途经点","现在还有哪些途经点","现在还有哪几站","查看途经点")
         val retry = text == "重新预览" && draft != null
         val change = text == "换一家" && draft != null

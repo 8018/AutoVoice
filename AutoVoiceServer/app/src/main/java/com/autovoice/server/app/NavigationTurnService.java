@@ -30,6 +30,10 @@ public final class NavigationTurnService implements NavigationTurns {
     private static final Pattern EDIT_PLACE = Pattern.compile(
             "^(?:请|再|中途|沿途|顺路|路上|帮我|给我)*+(?:添加|加一个|加个|加一站|加上|增加|新增|途经|先去一下|去趟)"
             + "|换成|改成|改为|插入|顺路去|顺便去|中途去");
+    // The device resolves the anchor against the remaining stops. A bare “后去” can describe time.
+    private static final Pattern INSERT_AFTER = Pattern.compile(
+            "^(?!翻译|他说|她说)(?!.*(?:早饭|早餐|午饭|午餐|晚饭|晚餐|下班|开会|散会)(?:之后|后))"
+            + "[^，,。！？]+?(?:(?:之后|后面|后)[，,]?再?加|(?:之后|后面)[，,]?再去).+");
     private static final Pattern CONDITIONAL = Pattern.compile("营业中|正在营业|还开着|现在开门|24小时|充电规划|沿途充电|剩余电量|续航|补能|可用充电桩");
     private static final Pattern CLAIM = Pattern.compile("(?:已|为您|为你|正在|马上).{0,12}(?:导航|启动地图)|导航.{0,6}(?:已启动|已开始)");
     private static final Duration TTL = Duration.ofMinutes(3);
@@ -162,7 +166,8 @@ public final class NavigationTurnService implements NavigationTurns {
         if (summary == null || !Boolean.TRUE.equals(context.attrs().get(TurnContext.EDIT))
                 || (!summary.navigationActive() && !"navigation".equals(summary.focus()))) return false;
         String pending = summary.navigation().get("pendingEdit");
-        return "ADD".equals(pending) || "REPLACE".equals(pending) || EDIT_PLACE.matcher(text).find();
+        return "ADD".equals(pending) || "REPLACE".equals(pending) || EDIT_PLACE.matcher(text).find()
+                || INSERT_AFTER.matcher(text).matches();
     }
 
     private boolean restricted(String text) {

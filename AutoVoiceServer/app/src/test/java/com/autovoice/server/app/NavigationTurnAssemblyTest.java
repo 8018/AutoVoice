@@ -143,7 +143,9 @@ class NavigationTurnAssemblyTest {
 
     @ParameterizedTest
     @CsvSource({"再加个万达广场,true", "再加一个万达广场,true", "中途加个万达广场,true", "把第二站换成上海站,true",
-            "给我添加途经点上海站,true", "播报天气,false", "翻译添加途经点,false"})
+            "给我添加途经点上海站,true", "新增一站万达广场,true", "在超市后面加万达,true", "超市之后再去万达,true",
+            "在第二站后，再加上海站,true", "午饭后去开会,false", "午饭之后再去开会,false",
+            "播报天气,false", "翻译添加途经点,false"})
     void explicitEditsDuringActiveNavigationDoNotRequireFocus(String text, boolean editing) {
         var summary = TurnContext.parse(Map.of("turnId", "input", "history", List.of(),
                 "domains", Map.of("navigation", Map.of("status", "ACTIVE"))), "input");
