@@ -3,6 +3,7 @@ package com.autovoice.app.navigation
 /** A single, short-lived authorization for one ordered route, never for an arbitrary map page. */
 internal class AmapStartPolicy(private val stops: List<String>, private val deadline: Long) {
     data class Label(val text: String, val top: Int)
+    private val count = Regex("""途经点\s*([0-9]+)\s*个""")
     private var observedWindow: Int? = null
     private var consumed = false
 
@@ -16,7 +17,11 @@ internal class AmapStartPolicy(private val stops: List<String>, private val dead
         val header = labels.filter { it.text.startsWith("起点，") || it.text.startsWith("途经点，") ||
             it.text.startsWith("终点，") }.sortedBy { it.top }
         if (header.map { it.text } != expected || !header.zipWithNext().all { (a, b) -> a.top < b.top }) return false
-        return labels.any { it.text.replace(" ", "").contains("途经点${stops.size - 1}个") }
+        // Multiple route cards omit the summary. The complete ordered header already
+        // proves the count. Reject any contradictory count when a summary is shown.
+        return labels.all { label ->
+            count.findAll(label.text).all { it.groupValues[1].toIntOrNull() == stops.size - 1 }
+        }
     }
 
     // A transient or old window must never qualify on the first observation.

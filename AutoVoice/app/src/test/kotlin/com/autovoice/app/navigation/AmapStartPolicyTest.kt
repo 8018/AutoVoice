@@ -15,10 +15,21 @@ class AmapStartPolicyTest {
         assertFalse(policy.startControl("开始导航，按钮", false))
         assertFalse(policy.startControl("模拟开始导航，按钮", true))
         assertTrue(policy.matches(labels))
-        assertFalse(policy.matches(labels.drop(1)))
+        assertFalse(policy.matches(labels.drop(2)))
         assertFalse(policy.matches(labels + Label("途经点，学校", 250)))
         assertFalse(AmapStartPolicy(listOf("公园", "车站东门"), 100).matches(labels))
         assertFalse(AmapStartPolicy(listOf("车站"), 100).matches(labels))
+    }
+
+    @Test fun alternativeRouteCardsOmitSummaryButStillRequireTheWholeHeader() {
+        val cards = listOf(Label("起点，我的位置", 139), Label("途经点，示例公园", 232),
+            Label("终点，示例北站", 295), Label("切换起终点，按钮", 215), Label("添加途经点，按钮", 215))
+        val request = AmapStartPolicy(listOf("示例公园", "示例北站"), 100)
+        assertTrue(request.matches(cards))
+        assertFalse(request.matches(cards.filterNot { it.top == 232 }))
+        assertFalse(request.matches(cards + Label("途经点 2 个", 1811)))
+        assertFalse(request.matches(cards + Label("途经点1个，途经点2个", 1811)))
+        assertFalse(request.matches(cards + Label("终点，示例北站", 296)))
     }
 
     @Test fun everyWaypointMustBePresentInTheCorrectOrder() {

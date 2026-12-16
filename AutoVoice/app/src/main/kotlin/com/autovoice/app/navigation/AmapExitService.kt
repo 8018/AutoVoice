@@ -23,6 +23,7 @@ class AmapExitService : AccessibilityService() {
     private val handler = Handler(Looper.getMainLooper())
     private var pending = false
     private var starting = false
+    private var startStage = "waiting"
     private var restoreOverlay: (() -> Unit)? = null
 
     override fun onServiceConnected() {
@@ -148,25 +149,38 @@ class AmapExitService : AccessibilityService() {
     }
 
     private fun startButton(root: AccessibilityNodeInfo, policy: AmapStartPolicy): AccessibilityNodeInfo? {
+        startStage = "guidance_visible"
         if (exitButton(root) != null) return null
+        startStage = "button_missing_or_ambiguous"
         val button = root.findAccessibilityNodeInfosByText("开始导航").singleOrNull {
             it.usable() && policy.startControl(it.contentDescription?.toString(), it.isClickable)
         } ?: return null
+        startStage = "route_mismatch"
         val labels = listOf("起点，", "终点，", "途经点").flatMap(root::findAccessibilityNodeInfosByText)
             .distinct().filter { it.usable() }.mapNotNull { node ->
                 val name = node.contentDescription?.toString() ?: node.text?.toString() ?: return@mapNotNull null
                 val bounds = Rect().also(node::getBoundsInScreen)
                 if (bounds.isEmpty) null else AmapStartPolicy.Label(name, bounds.top)
             }
-        return button.takeIf { policy.matches(labels) }
+        if (!policy.matches(labels)) return null
+        startStage = "matched"
+        return button
     }
 
     private fun pollStart(policy: AmapStartPolicy, valid: () -> Boolean) {
         if (!starting || current !== this) return
-        if (!valid()) return finish()
+        if (!valid()) {
+            Log.i(TAG, "start cancelled: stale route")
+            return finish()
+        }
         val fallback = "请在高德核对路线并手动开始导航"
-        if (policy.expired(SystemClock.elapsedRealtime())) return finish(fallback)
-        val button = runCatching { mapRoot()?.let { startButton(it, policy) } }.getOrNull()
+        if (policy.expired(SystemClock.elapsedRealtime())) {
+            Log.i(TAG, "start timeout stage=$startStage")
+            return finish(fallback)
+        }
+        startStage = "no_foreground_map"
+        val button = runCatching { mapRoot()?.let { startButton(it, policy) } }
+            .onFailure { startStage = "lookup_error" }.getOrNull()
         if (!policy.claim(SystemClock.elapsedRealtime(), button?.windowId) || button == null) {
             handler.postDelayed({ pollStart(policy, valid) }, 350L)
             return
@@ -177,6 +191,7 @@ class AmapExitService : AccessibilityService() {
                 !button.refresh() || !button.usable() || !valid()) return@runCatching false
             gestureAt(button)
         }.getOrDefault(false)
+        Log.i(TAG, "start gesture accepted=$clicked stage=$startStage")
         finish(if (clicked) null else fallback)
     }
 
@@ -238,6 +253,8 @@ class AmapExitService : AccessibilityService() {
             val policy = AmapStartPolicy(stops.toList(), SystemClock.elapsedRealtime() + 12_000L)
             service.pending = true
             service.starting = true
+            service.startStage = "waiting"
+            Log.i(TAG, "start requested waypoints=${stops.size - 1}")
             service.restoreOverlay = runCatching { AssistantService.suspendOverlay?.invoke() }.getOrNull()
             service.handler.postDelayed({ service.pollStart(policy, valid) }, 700L)
             return true
