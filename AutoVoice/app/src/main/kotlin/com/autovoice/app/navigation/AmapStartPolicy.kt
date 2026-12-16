@@ -3,7 +3,7 @@ package com.autovoice.app.navigation
 /** A single, short-lived authorization for one ordered route, never for an arbitrary map page. */
 internal class AmapStartPolicy(private val stops: List<String>, private val deadline: Long) {
     companion object {
-        const val MAX_WAIT_MS = 35_000L
+        const val MAX_WAIT_MS = 12_000L
         fun forHandoff(stops: List<String>, now: Long) = AmapStartPolicy(stops.toList(), now + MAX_WAIT_MS)
     }
 
@@ -18,11 +18,23 @@ internal class AmapStartPolicy(private val stops: List<String>, private val dead
     }
 
     fun elapsed(now: Long) = now - (deadline - MAX_WAIT_MS)
-    fun pollDelay(now: Long): Long = when {
-        observedWindow != null -> 350L
-        elapsed(now) < 5_000L -> 350L
-        else -> 700L
-    }.coerceAtMost((deadline - now).coerceAtLeast(0L))
+    fun pollDelay(now: Long) = 350L.coerceAtMost((deadline - now).coerceAtLeast(0L))
+
+    private var firstTap: Long? = null
+    enum class Retry { WAIT, TAP, STOP }
+
+    // A gesture being accepted by Android doesn't prove AMap processed it.
+    // Only the same continuously visible, verified preview may receive one retry.
+    fun retry(now: Long, matchingWindow: Int?): Retry {
+        val first = firstTap ?: return Retry.STOP
+        if (matchingWindow == observedWindow && matchingWindow != null && now < deadline) {
+            if (now - first < 1_500L) return Retry.WAIT
+            firstTap = null
+            return Retry.TAP
+        }
+        firstTap = null
+        return Retry.STOP
+    }
 
     data class Label(val text: String, val top: Int)
     private val count = Regex("""途经点\s*([0-9]+)\s*个""")
@@ -57,6 +69,7 @@ internal class AmapStartPolicy(private val stops: List<String>, private val dead
     fun claim(now: Long, matchingWindow: Int?): Boolean {
         if (!observe(now, matchingWindow)) return false
         consumed = true
+        firstTap = now
         return true
     }
 }

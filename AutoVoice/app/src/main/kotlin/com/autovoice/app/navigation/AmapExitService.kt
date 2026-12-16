@@ -209,7 +209,32 @@ class AmapExitService : AccessibilityService() {
         if (!policy.claim(checkedAt, if (ready) button.windowId else null)) return again()
         val clicked = runCatching { gestureAt(button) }.getOrDefault(false)
         Log.i(TAG, "start gesture accepted=$clicked elapsedMs=${policy.elapsed(checkedAt)}")
-        finish(if (clicked) null else fallback)
+        handler.postDelayed({ verifyStart(policy, valid, button, clicked) }, 500L)
+    }
+
+    private fun verifyStart(policy: AmapStartPolicy, valid: () -> Boolean,
+                            original: AccessibilityNodeInfo, accepted: Boolean) {
+        if (!starting || current !== this) return
+        if (!valid()) return finish()
+        val same = runCatching {
+            val active = mapRoot() ?: return@runCatching false
+            active.windowId == original.windowId && startButton(active, policy) == original &&
+                original.refresh() && original.usable() && valid()
+        }.getOrDefault(false)
+        val now = SystemClock.elapsedRealtime()
+        when (policy.retry(now, if (same) original.windowId else null)) {
+            AmapStartPolicy.Retry.WAIT ->
+                handler.postDelayed({ verifyStart(policy, valid, original, accepted) }, 500L)
+            AmapStartPolicy.Retry.STOP -> {
+                Log.i(TAG, "start retry skipped samePreview=$same stage=$startStage")
+                finish(if (!accepted && same) "请在高德手动开始导航" else null)
+            }
+            AmapStartPolicy.Retry.TAP -> {
+                val retried = runCatching { gestureAt(original) }.getOrDefault(false)
+                Log.i(TAG, "start retry accepted=$retried elapsedMs=${policy.elapsed(now)}")
+                finish(if (retried) null else "请在高德手动开始导航")
+            }
+        }
     }
 
     private fun outsideGuidance(root: AccessibilityNodeInfo): Boolean {

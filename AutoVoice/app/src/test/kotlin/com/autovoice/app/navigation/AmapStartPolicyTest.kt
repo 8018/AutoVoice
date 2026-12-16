@@ -44,22 +44,42 @@ class AmapStartPolicyTest {
         assertTrue(slow.observeForeground(true, "com.autovoice.app"))
         assertTrue(slow.observeForeground(true, AmapExitPolicy.PACKAGE))
         assertTrue(slow.observeForeground(true, null))
-        assertFalse(slow.observe(14_000, null))
-        assertFalse(slow.observe(19_000, 8))
-        assertTrue(slow.observe(19_350, 8))
-        assertFalse(slow.claim(19_400, null))
-        assertFalse(slow.observe(24_000, 9))
-        assertTrue(slow.observe(24_350, 9))
-        assertTrue(slow.claim(24_400, 9))
-        assertFalse(slow.claim(24_500, 9))
+        assertFalse(slow.observe(1_400, null))
+        assertFalse(slow.observe(1_900, 8))
+        assertTrue(slow.observe(2_250, 8))
+        assertFalse(slow.claim(2_400, null))
+        assertFalse(slow.observe(4_000, 9))
+        assertTrue(slow.observe(4_350, 9))
+        assertTrue(slow.claim(4_400, 9))
+        assertFalse(slow.claim(4_500, 9))
+    }
+
+    @Test fun stalledPreviewGetsJustOneRetryAfterBriefGracePeriod() {
+        val route = AmapStartPolicy.forHandoff(listOf("学校", "车站"), 0)
+        assertFalse(route.claim(700, 3))
+        assertTrue(route.claim(1050, 3))
+        assertEquals(AmapStartPolicy.Retry.WAIT, route.retry(1550, 3))
+        assertEquals(AmapStartPolicy.Retry.WAIT, route.retry(2050, 3))
+        assertEquals(AmapStartPolicy.Retry.TAP, route.retry(2550, 3))
+        assertEquals(AmapStartPolicy.Retry.STOP, route.retry(4050, 3))
+    }
+
+    @Test fun navigationOrWindowChangeOrExpiryPreventsAnyRetry() {
+        for (window in listOf(null, 4, 3)) {
+            val route = AmapStartPolicy.forHandoff(listOf("学校", "车站"), 0)
+            assertFalse(route.claim(700, 3))
+            assertTrue(route.claim(1050, 3))
+            assertEquals(AmapStartPolicy.Retry.STOP, route.retry(if (window == 3) 12_000 else 1550, window))
+            assertEquals(AmapStartPolicy.Retry.STOP, route.retry(12_500, 3))
+        }
     }
 
     @Test fun expiryDuringFinalLookupOrLeavingMapInvalidatesTheStart() {
         val late = AmapStartPolicy.forHandoff(listOf("学校", "车站"), 0)
-        assertFalse(late.observe(34_500, 4))
-        assertEquals(100L, late.pollDelay(34_900))
-        assertTrue(late.observe(34_990, 4))
-        assertFalse(late.claim(35_000, 4))
+        assertFalse(late.observe(11_500, 4))
+        assertEquals(100L, late.pollDelay(11_900))
+        assertTrue(late.observe(11_990, 4))
+        assertFalse(late.claim(12_000, 4))
         for (unlocked in listOf(true, false)) {
             val left = AmapStartPolicy.forHandoff(listOf("学校", "车站"), 0)
             assertTrue(left.observeForeground(true, AmapExitPolicy.PACKAGE))
