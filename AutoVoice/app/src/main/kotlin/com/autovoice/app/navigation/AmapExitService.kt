@@ -13,6 +13,7 @@ import android.os.SystemClock
 import android.view.accessibility.AccessibilityEvent
 import android.view.accessibility.AccessibilityNodeInfo
 import com.autovoice.app.AssistantService
+import com.autovoice.app.navigation.AmapStartJournal.Stage
 import android.util.Log
 import android.widget.Toast
 import kotlinx.coroutines.flow.MutableStateFlow
@@ -23,7 +24,7 @@ class AmapExitService : AccessibilityService() {
     private val handler = Handler(Looper.getMainLooper())
     private var pending = false
     private var starting = false
-    private var startStage = "waiting"
+    private val journal by lazy { AmapStartJournal(this) }
     private var restoreOverlay: (() -> Unit)? = null
 
     override fun onServiceConnected() {
@@ -35,6 +36,7 @@ class AmapExitService : AccessibilityService() {
     override fun onInterrupt() = cancel()
 
     private fun cancel() {
+        if (starting) journal.record(Stage.CANCELLED)
         handler.removeCallbacksAndMessages(null)
         finish()
     }
@@ -150,89 +152,152 @@ class AmapExitService : AccessibilityService() {
         handler.postDelayed({ poll(deadline, AmapExitPolicy.Stage.FIND, 0) }, 400L)
     }
 
-    private fun startButton(root: AccessibilityNodeInfo, policy: AmapStartPolicy): AccessibilityNodeInfo? {
-        startStage = "guidance_visible"
-        if (exitButton(root) != null) return null
-        startStage = "button_missing_or_ambiguous"
-        val button = root.findAccessibilityNodeInfosByText("开始导航").singleOrNull {
-            it.usable() && policy.startControl(it.contentDescription?.toString(), it.isClickable)
-        } ?: return null
-        startStage = "route_mismatch"
-        val labels = listOf("起点，", "终点，", "途经点").flatMap(root::findAccessibilityNodeInfosByText)
-            .distinct().filter { it.usable() }.mapNotNull { node ->
-                val name = node.contentDescription?.toString() ?: node.text?.toString() ?: return@mapNotNull null
-                val bounds = Rect().also(node::getBoundsInScreen)
-                if (bounds.isEmpty) null else AmapStartPolicy.Label(name, bounds.top)
+    private data class Preview(val stage: Stage, val button: AccessibilityNodeInfo? = null)
+
+    private fun preview(root: AccessibilityNodeInfo, policy: AmapStartPolicy): Preview {
+        if (exitButton(root) != null) return Preview(Stage.GUIDANCE)
+        // The vendor text index may return only a non-clickable child, or omit
+        // content descriptions entirely. Inspect its wrapper and both labels.
+        val indexed = linkedSetOf<AccessibilityNodeInfo>()
+        for (word in listOf("开始导航", "起点", "终点", "途经", "途径")) {
+            root.findAccessibilityNodeInfosByText(word).forEach { node ->
+                indexed.add(node)
+                node.parent?.let(indexed::add)
             }
-        if (!policy.matches(labels)) return null
-        startStage = "matched"
-        return button
+        }
+        val quick = inspect(indexed, policy)
+        if (quick.button != null || quick.stage == Stage.AMBIGUOUS_BUTTON) return quick
+
+        // During AMap card rendering, wrappers can be absent from the text index.
+        // Never authorize an incomplete/oversized tree or a different app's nodes.
+        val tree = linkedSetOf(root)
+        val queue = ArrayDeque<AccessibilityNodeInfo>()
+        queue.add(root)
+        while (queue.isNotEmpty()) {
+            val node = queue.removeFirst()
+            if (node.childCount > 128 || tree.size > 480) return Preview(Stage.TREE_LIMIT)
+            for (i in 0 until node.childCount) {
+                val child = node.getChild(i) ?: continue
+                if (child.packageName?.toString() == AmapExitPolicy.PACKAGE && tree.add(child)) queue.add(child)
+            }
+        }
+        val result = inspect(tree, policy)
+        return if (result.button == null) result else Preview(Stage.TREE_MATCH, result.button)
+    }
+
+    private fun inspect(nodes: Set<AccessibilityNodeInfo>, policy: AmapStartPolicy): Preview {
+        val buttons = linkedSetOf<AccessibilityNodeInfo>()
+        val labels = mutableListOf<AmapStartPolicy.Label>()
+        for (node in nodes) {
+            if (!node.isVisibleToUser || node.packageName?.toString() != AmapExitPolicy.PACKAGE) continue
+            val description = node.contentDescription?.toString()
+            val text = node.text?.toString()
+            if (description.isNullOrBlank() && text.isNullOrBlank()) continue
+            val bounds = Rect().also(node::getBoundsInScreen)
+            if (bounds.isEmpty) continue
+            // Disabled route text can still describe the visible header during loading.
+            // Only a visible, enabled control may receive a gesture.
+            for (label in setOfNotNull(description, text)) labels += AmapStartPolicy.Label(label, bounds.top)
+            if (!node.isEnabled) continue
+            if (AmapExitPolicy.exit(AmapExitPolicy.PACKAGE, node.viewIdResourceName, description))
+                return Preview(Stage.GUIDANCE)
+            if (!policy.startControl(description?.takeIf { it.isNotBlank() } ?: text, true)) continue
+            if (node.isClickable) {
+                buttons.add(node)
+            } else {
+                val parent = node.parent ?: continue
+                if (!parent.usable() || !parent.isClickable) continue
+                val parentName = parent.contentDescription?.toString()?.takeIf { it.isNotBlank() }
+                    ?: parent.text?.toString()
+                if (policy.startControl(parentName, true)) buttons.add(parent)
+                // Never tap the center of an unnamed parent that may span the bottom bar.
+                else if (parentName.isNullOrBlank()) buttons.add(node)
+            }
+        }
+        if (buttons.isEmpty()) return Preview(Stage.NO_BUTTON)
+        val button = buttons.singleOrNull() ?: return Preview(Stage.AMBIGUOUS_BUTTON)
+        return when (policy.header(labels)) {
+            AmapStartPolicy.Header.MATCH -> Preview(Stage.MATCH, button)
+            AmapStartPolicy.Header.INCOMPLETE -> Preview(Stage.INCOMPLETE)
+            AmapStartPolicy.Header.ORDER_OR_NAME -> Preview(Stage.ORDER_OR_NAME)
+            AmapStartPolicy.Header.COUNT -> Preview(Stage.COUNT)
+            AmapStartPolicy.Header.INVALID -> Preview(Stage.INVALID)
+        }
+    }
+
+    // Redrawing the route cards can replace a node without changing its visual target.
+    // Always dispatch against the fresh node after checking the complete preview again.
+    private fun verifiedButton(original: AccessibilityNodeInfo, policy: AmapStartPolicy): Preview {
+        val root = mapRoot()?.takeIf { it.windowId == original.windowId } ?: return Preview(Stage.NO_MAP)
+        val page = preview(root, policy)
+        val fresh = page.button ?: return page
+        val before = Rect().also(original::getBoundsInScreen)
+        if (!fresh.refresh() || !fresh.usable() || before.isEmpty || Rect().also(fresh::getBoundsInScreen) != before)
+            return Preview(Stage.RECHECK)
+        return page
     }
 
     private fun pollStart(policy: AmapStartPolicy, valid: () -> Boolean) {
         if (!starting || current !== this) return
         if (!valid()) {
-            Log.i(TAG, "start cancelled: stale route")
+            journal.record(Stage.CANCELLED)
             return finish()
         }
-        val fallback = "请在高德核对路线并手动开始导航"
         if (policy.expired(SystemClock.elapsedRealtime())) {
-            Log.i(TAG, "start timeout stage=$startStage")
-            return finish(fallback)
+            journal.record(Stage.TIMEOUT)
+            return finish("请在高德核对路线并手动开始导航")
         }
-        val previous = startStage
-        startStage = "no_foreground_map"
         val unlocked = interactive()
         val root = if (unlocked) runCatching { rootInActiveWindow }.getOrNull() else null
         val foreground = root?.packageName?.toString()
         if (!policy.observeForeground(unlocked, foreground)) {
-            Log.i(TAG, "start cancelled: foreground changed or locked")
+            journal.record(Stage.LOCKED_OR_LEFT)
             return finish()
         }
-        val button = runCatching {
-            root?.takeIf { foreground == AmapExitPolicy.PACKAGE }?.let { startButton(it, policy) }
-        }.onFailure { startStage = "lookup_error" }.getOrNull()
-        val now = SystemClock.elapsedRealtime()
-        if (previous != startStage) Log.i(TAG, "start stage=$startStage elapsedMs=${policy.elapsed(now)}")
+        val page = if (root == null || foreground != AmapExitPolicy.PACKAGE) Preview(Stage.NO_MAP)
+            else runCatching { preview(root, policy) }.getOrDefault(Preview(Stage.LOOKUP_ERROR))
+        journal.record(page.stage)
+        val button = page.button
         fun again() {
             handler.postDelayed({ pollStart(policy, valid) }, policy.pollDelay(SystemClock.elapsedRealtime()))
         }
-        if (!policy.observe(now, button?.windowId) || button == null) return again()
-        // AMap can rebuild its route cards while loading. Re-check everything before
-        // consuming permission. A transient missing button never spends the one tap.
-        val ready = runCatching {
-            val active = mapRoot() ?: return@runCatching false
-            active.windowId == button.windowId && startButton(active, policy) == button &&
-                button.refresh() && button.usable() && valid()
-        }.getOrDefault(false)
-        val checkedAt = SystemClock.elapsedRealtime()
-        if (!policy.claim(checkedAt, if (ready) button.windowId else null)) return again()
-        val clicked = runCatching { gestureAt(button) }.getOrDefault(false)
-        Log.i(TAG, "start gesture accepted=$clicked elapsedMs=${policy.elapsed(checkedAt)}")
-        handler.postDelayed({ verifyStart(policy, valid, button, clicked) }, 500L)
+        if (!policy.observe(SystemClock.elapsedRealtime(), button?.windowId) || button == null) return again()
+        val finalPage = runCatching { verifiedButton(button, policy) }.getOrDefault(Preview(Stage.LOOKUP_ERROR))
+        val ready = finalPage.button?.takeIf { valid() }
+        if (ready == null) journal.record(finalPage.stage)
+        if (!policy.claim(SystemClock.elapsedRealtime(), ready?.windowId) || ready == null) return again()
+        val clicked = runCatching { gestureAt(ready) }.getOrDefault(false)
+        journal.record(if (clicked) Stage.FIRST_SENT else Stage.FIRST_REJECTED)
+        handler.postDelayed({ verifyStart(policy, valid, ready) }, 500L)
     }
 
     private fun verifyStart(policy: AmapStartPolicy, valid: () -> Boolean,
-                            original: AccessibilityNodeInfo, accepted: Boolean) {
+                            original: AccessibilityNodeInfo, afterRetry: Boolean = false) {
         if (!starting || current !== this) return
-        if (!valid()) return finish()
-        val same = runCatching {
-            val active = mapRoot() ?: return@runCatching false
-            active.windowId == original.windowId && startButton(active, policy) == original &&
-                original.refresh() && original.usable() && valid()
-        }.getOrDefault(false)
-        val now = SystemClock.elapsedRealtime()
-        when (policy.retry(now, if (same) original.windowId else null)) {
+        if (!valid()) {
+            journal.record(Stage.CANCELLED)
+            return finish()
+        }
+        val page = runCatching { verifiedButton(original, policy) }.getOrDefault(Preview(Stage.LOOKUP_ERROR))
+        val fresh = page.button?.takeIf { valid() }
+        if (fresh == null) journal.record(page.stage)
+        if (afterRetry) {
+            journal.record(if (fresh == null) Stage.PREVIEW_GONE else Stage.PREVIEW_STILL_VISIBLE)
+            return finish(if (fresh != null) "请在高德手动开始导航" else null)
+        }
+        when (policy.retry(SystemClock.elapsedRealtime(), fresh?.windowId)) {
             AmapStartPolicy.Retry.WAIT ->
-                handler.postDelayed({ verifyStart(policy, valid, original, accepted) }, 500L)
+                handler.postDelayed({ verifyStart(policy, valid, original) }, 500L)
             AmapStartPolicy.Retry.STOP -> {
-                Log.i(TAG, "start retry skipped samePreview=$same stage=$startStage")
-                finish(if (!accepted && same) "请在高德手动开始导航" else null)
+                journal.record(Stage.RETRY_SKIPPED)
+                finish(if (fresh != null) "请在高德手动开始导航" else null)
             }
             AmapStartPolicy.Retry.TAP -> {
-                val retried = runCatching { gestureAt(original) }.getOrDefault(false)
-                Log.i(TAG, "start retry accepted=$retried elapsedMs=${policy.elapsed(now)}")
-                finish(if (retried) null else "请在高德手动开始导航")
+                if (fresh == null) return finish()
+                val retried = runCatching { gestureAt(fresh) }.getOrDefault(false)
+                journal.record(if (retried) Stage.RETRY_SENT else Stage.RETRY_REJECTED)
+                if (!retried) return finish("请在高德手动开始导航")
+                handler.postDelayed({ verifyStart(policy, valid, fresh, afterRetry = true) }, 900L)
             }
         }
     }
@@ -291,12 +356,14 @@ class AmapExitService : AccessibilityService() {
             val service = current ?: return false
             if (Looper.myLooper() != Looper.getMainLooper() || !valid()) return false
             if (service.starting) service.cancel()
-            if (service.pending) return false
+            if (service.pending) {
+                service.journal.record(Stage.BUSY)
+                return false
+            }
             val policy = AmapStartPolicy.forHandoff(stops, SystemClock.elapsedRealtime())
             service.pending = true
             service.starting = true
-            service.startStage = "waiting"
-            Log.i(TAG, "start requested waypoints=${stops.size - 1}")
+            service.journal.record(Stage.REQUEST, stops.size - 1)
             service.restoreOverlay = runCatching { AssistantService.suspendOverlay?.invoke() }.getOrNull()
             service.handler.postDelayed({ service.pollStart(policy, valid) }, 700L)
             return true

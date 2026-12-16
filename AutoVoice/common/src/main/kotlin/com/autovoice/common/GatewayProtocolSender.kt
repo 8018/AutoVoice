@@ -7,6 +7,17 @@ import com.autovoice.voicecore.session.CloudRequestFailedException
 import com.google.gson.Gson
 import com.google.gson.JsonObject
 
+/** Immutable position captured once per utterance, before waiting for the socket. */
+class SpeechPosition(val latitude: Double, val longitude: Double, val gps: GpsFix? = null) {
+    class GpsFix(val capturedAtEpochMs: Long, val ageMs: Long, val accuracyMeters: Float)
+
+    internal fun context() = gps?.let {
+        mapOf("version" to 1, "coordinateSystem" to "WGS84", "source" to "cached",
+            "latitude" to latitude, "longitude" to longitude, "capturedAtEpochMs" to it.capturedAtEpochMs,
+            "ageMs" to it.ageMs, "accuracyMeters" to it.accuracyMeters)
+    }
+}
+
 /**
  * AutoVoice protocol commands over a transport-only [GatewayClient].
  *
@@ -101,6 +112,7 @@ class GatewayProtocolSender(
         longitude: Double? = null,
         attempt: Int = 0,
         proposal: TurnSnapshot? = utteranceId?.let(::capture),
+        position: SpeechPosition? = null,
     ) {
         val payload = linkedMapOf<String, Any?>(
             "sessionId" to sessionId,
@@ -111,7 +123,11 @@ class GatewayProtocolSender(
         )
         segmentId?.let { payload["segmentId"] = it }
         utteranceId?.let { payload["utteranceId"] = it }
-        if (latitude != null && longitude != null) {
+        if (position != null) {
+            payload["latitude"] = position.latitude
+            payload["longitude"] = position.longitude
+            position.context()?.let { payload["locationContext"] = it }
+        } else if (latitude != null && longitude != null) {
             payload["latitude"] = latitude
             payload["longitude"] = longitude
         }

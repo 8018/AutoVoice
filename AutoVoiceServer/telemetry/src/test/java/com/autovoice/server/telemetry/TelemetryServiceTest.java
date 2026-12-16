@@ -26,6 +26,60 @@ class TelemetryServiceTest {
     }
 
     @Test
+    void recognitionOnlyAppearsInRestrictedOptedInDevQualityReads() {
+        try (var svc = newService()) {
+            var env = new org.springframework.mock.env.MockEnvironment()
+                    .withProperty("server.port", "8090")
+                    .withProperty("autovoice.telemetry.quality-enabled", "true")
+                    .withProperty("autovoice.telemetry.quality-restricted", "true");
+            var window = new QualityWindow("A", 1000, 10000);
+            var event = new TelemetryEvent(TelemetryStages.CLOUD_ASR, 1500L, "info", Map.of("text", "[redacted]"));
+            for (String mode : List.of("off", "production", "public", "otherPort", "dev")) {
+                env.setActiveProfiles(mode);
+                env.setProperty("autovoice.telemetry.quality-asr", String.valueOf(!mode.equals("off")));
+                env.setProperty("autovoice.telemetry.quality-restricted", String.valueOf(!mode.equals("public")));
+                env.setProperty("server.port", mode.equals("otherPort") ? "8080" : "8090");
+                svc.configureRecognition(env);
+                svc.recordRecognition(mode, event, "导航到示例公园");
+                svc.recordDeviceRound(new TelemetryService.DeviceRoundPayload(mode,"s","A","button",
+                        1000L,2000L,List.of()));
+                assertEquals("[redacted]", svc.queryRound(mode).events().getFirst().payload().get("text"));
+            }
+            var queries = svc.qualityQueries();
+            String snapshot = queries.summary(window).get("snapshot").toString();
+            var list = queries.rounds(window, snapshot, new QualityFilter(Map.of()), 1);
+            assertEquals(5, list.items().size());
+            for (var fact : list.items()) {
+                assertEquals(fact.utteranceId().equals("dev") ? "导航到示例公园" : "[redacted]", fact.asrCloud());
+                assertEquals(fact, queries.detail(window, snapshot, fact.utteranceId()).fact());
+                assertNull(fact.asrLocal());
+                assertFalse(fact.toString().contains("示例公园"));
+            }
+        }
+    }
+
+    @Test void onlyRestrictedDevCanKeepHistoryPastTheScheduledCutoff() {
+        var now = new AtomicLong(1000);
+        var env = new org.springframework.mock.env.MockEnvironment()
+                .withProperty("server.port", "8090")
+                .withProperty("autovoice.telemetry.quality-enabled", "true")
+                .withProperty("autovoice.telemetry.quality-restricted", "true")
+                .withProperty("autovoice.telemetry.keep-dev-history", "true");
+        try (var svc = new TelemetryService(new TelemetryProperties(true, tmp.resolve("keep.db").toString(),
+                tmp.resolve("audio").toString(), 7), now::get)) {
+            svc.configureRecognition(env);
+            svc.record("old", TelemetryStages.UTTERANCE_START, "info", Map.of());
+            now.addAndGet(TimeUnit.DAYS.toMillis(8));
+            svc.scheduledCleanup();
+            assertNotNull(svc.queryRound("old"));
+            env.setActiveProfiles("production");
+            svc.configureRecognition(env);
+            svc.scheduledCleanup();
+            assertNull(svc.queryRound("old"));
+        }
+    }
+
+    @Test
     void recordsEventsAndQueriesRound() {
         TelemetryService svc = newService();
         svc.record("utt-1", TelemetryStages.UTTERANCE_START, "info",

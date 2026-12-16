@@ -33,13 +33,13 @@ class GatewayBusinessSpeechChannel(
     private val scope: CoroutineScope,
     private val ensureReady: suspend () -> Unit,
     private val sessionId: () -> String,
-    private val location: () -> Pair<Double, Double>?,
+    private val location: () -> SpeechPosition?,
     private val onTransportFailure: (Throwable, Boolean) -> Unit,
     private val clearReplyText: (String) -> Unit,
 ) : SpeechUpload {
     private data class LiveUpload(
         val utteranceId: String,
-        val coordinates: Pair<Double, Double>?,
+        val coordinates: SpeechPosition?,
         val proposal: GatewayProtocolSender.TurnSnapshot,
         val segmentId: String = UUID.randomUUID().toString(),
         val chunks: Channel<ByteArray> = Channel(LIVE_UPLOAD_QUEUE_CAPACITY),
@@ -140,7 +140,7 @@ class GatewayBusinessSpeechChannel(
                 val coordinates = upload.coordinates
                 protocol.audioStart(
                     sessionId(), upload.segmentId, upload.utteranceId,
-                    coordinates?.first, coordinates?.second,
+                    position = coordinates,
                     proposal = upload.proposal,
                 )
                 upload.audioStarted.set(true)
@@ -210,7 +210,7 @@ class GatewayBusinessSpeechChannel(
                 val coordinates = location()
                 protocol.audioStart(
                     sessionId(), segmentId, utteranceId.takeIf { it.isNotBlank() },
-                    coordinates?.first, coordinates?.second, 0,
+                    position = coordinates,
                     proposal = proposal,
                 )
                 var offset = 0

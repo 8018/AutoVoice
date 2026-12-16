@@ -37,25 +37,51 @@ internal class AmapStartPolicy(private val stops: List<String>, private val dead
     }
 
     data class Label(val text: String, val top: Int)
-    private val count = Regex("""途经点\s*([0-9]+)\s*个""")
+    private val count = Regex("""途经点([0-9]+)个""")
+    private val role = Regex("""^(起点|途经点[0-9]*|终点)[,:](.+)$""")
+    private val spaces = Regex("""[\s\u00a0\u200b\u3000]+""")
+    private fun normalize(value: String) = value.replace(spaces, "").replace('，', ',').replace('：', ':')
+        .replace('（', '(').replace('）', ')').replace("途径点", "途经点")
+    private val expected = stops.map(::normalize)
     private var observedWindow: Int? = null
     private var consumed = false
 
-    fun startControl(description: String?, clickable: Boolean) = clickable && description == "开始导航，按钮"
+    fun startControl(description: String?, clickable: Boolean) = clickable && description != null &&
+        normalize(description) in setOf("开始导航", "开始导航,按钮", "开始导航按钮")
 
     fun expired(now: Long) = consumed || now >= deadline
 
-    fun matches(labels: List<Label>): Boolean {
-        if (stops.size !in 2..5 || stops.any { it.isBlank() }) return false
-        val expected = listOf("起点，我的位置") + stops.dropLast(1).map { "途经点，$it" } + "终点，${stops.last()}"
-        val header = labels.filter { it.text.startsWith("起点，") || it.text.startsWith("途经点，") ||
-            it.text.startsWith("终点，") }.sortedBy { it.top }
-        if (header.map { it.text } != expected || !header.zipWithNext().all { (a, b) -> a.top < b.top }) return false
-        // Multiple route cards omit the summary. The complete ordered header already
-        // proves the count. Reject any contradictory count when a summary is shown.
-        return labels.all { label ->
-            count.findAll(label.text).all { it.groupValues[1].toIntOrNull() == stops.size - 1 }
+    enum class Header { MATCH, INCOMPLETE, ORDER_OR_NAME, COUNT, INVALID }
+
+    fun matches(labels: List<Label>) = header(labels) == Header.MATCH
+
+    // Preserve exact names, roles and visual order. Some versions index each via row
+    // or group several names on a single row. A count alone never proves the route.
+    fun header(labels: List<Label>): Header {
+        if (expected.size !in 2..5 || expected.any { it.isBlank() }) return Header.INVALID
+        val rows = mutableListOf<Triple<Int, String, String>>()
+        for (label in labels) {
+            val value = normalize(label.text)
+            if (count.findAll(value).any { it.groupValues[1].toIntOrNull() != expected.size - 1 })
+                return Header.COUNT
+            val match = role.matchEntire(value) ?: continue
+            rows += Triple(label.top, match.groupValues[1], match.groupValues[2])
         }
+        rows.sortBy { it.first }
+        if (rows.size < 3) return Header.INCOMPLETE
+        if (rows.first().second != "起点" || rows.first().third != "我的位置" ||
+            rows.last().second != "终点" || rows.last().third != expected.last() ||
+            rows.zipWithNext().any { (a, b) -> a.first >= b.first }) return Header.ORDER_OR_NAME
+        val via = rows.subList(1, rows.lastIndex)
+        val names = expected.dropLast(1)
+        if (via.size == 1 && names.size > 1 && via[0].second == "途经点" &&
+            listOf("、", ",", "|").any { names.joinToString(it) == via[0].third }) return Header.MATCH
+        if (via.size != names.size) return Header.COUNT
+        for ((index, row) in via.withIndex()) {
+            if ((row.second != "途经点" && row.second != "途经点${index + 1}") ||
+                row.third != names[index]) return Header.ORDER_OR_NAME
+        }
+        return Header.MATCH
     }
 
     // A transient or old window must never qualify on the first observation.

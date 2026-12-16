@@ -12,10 +12,34 @@ import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.
         "autovoice.telemetry.db-path=${java.io.tmpdir}/voice-quality-${random.uuid}.db",
         "autovoice.telemetry.quality-restricted=true",
         "autovoice.telemetry.quality-enabled=true",
+        "server.port=8090", "autovoice.telemetry.quality-asr=true",
         "autovoice.telemetry.access-token=writer","autovoice.telemetry.admin-token=reader"})
 @AutoConfigureMockMvc
 class QualityControllerTest {
     @Autowired MockMvc mvc;
+    @Autowired TelemetryService telemetry;
+
+    @Test void managementListAndDetailShowTheSameTranscriptButRawEventsRemainRedacted() throws Exception {
+        String id = "asr-test";
+        var event = new com.autovoice.server.contracts.telemetry.TelemetryEvent("cloud_asr", 1050, "info",
+                java.util.Map.of("text", "[redacted]"));
+        telemetry.recordRecognition(id, event, "东湖前先去示例广场");
+        telemetry.recordDeviceRound(new TelemetryService.DeviceRoundPayload(id, "session", "ASR",
+                "button", 1000L, 2000L, java.util.List.of()));
+        telemetry.queryRound(id);
+        String window = "?device=ASR&from=999&to=2001";
+        var response = mvc.perform(get(BASE+"summary"+window).header(TOKEN, "reader"))
+                .andExpect(status().isOk()).andReturn().getResponse();
+        String key = new com.fasterxml.jackson.databind.ObjectMapper().readTree(response.getContentAsByteArray())
+                .get("snapshot").asText();
+        String query = window + "&snapshot=" + key;
+        mvc.perform(get(BASE+"rounds"+query).header(TOKEN, "writer")).andExpect(status().isUnauthorized());
+        mvc.perform(get(BASE+"rounds"+query).header(TOKEN, "reader")).andExpect(status().isOk())
+                .andExpect(jsonPath("$.items[0].asrCloud").value("东湖前先去示例广场"));
+        mvc.perform(get(BASE+"rounds/"+id+query).header(TOKEN, "reader")).andExpect(status().isOk())
+                .andExpect(jsonPath("$.fact.asrCloud").value("东湖前先去示例广场"))
+                .andExpect(jsonPath("$.events[0].payload.text").value("[redacted]"));
+    }
     static final String BASE = "/api/telemetry/quality/";
     static final String TOKEN = "X-Telemetry-Token";
 

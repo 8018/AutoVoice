@@ -660,6 +660,68 @@ class InTripEditingTest {
         assertEquals(listOf("学校","加油站"), sent.single().waypoints.map { it.name })
     }
 
+    @Test fun repeatedQuestionAndCompetingCloudLookupKeepTheRenderedCandidatesAndTheirEvidence() {
+        val editor = externalEditor()
+        val controller = NavigationInputController({ panel = it }, { error("unexpected new trip") },
+            editing = editor, supportsEdit = { true })
+        editor.accept(editor.capture(), "途经郑州东站", offer("郑州东站西广场", "郑州东站东出站口"))
+        val displayed = requireNotNull(panel)
+        controller.presented(displayed)
+        assertNull(editor.facts()["pendingEdit"])
+        for ((index, text) in listOf("", "你好", "你好麦麦", "小麦小麦", "候选有哪些？", "再说一遍").withIndex()) {
+            val id = "filler-$index"
+            controller.capture(id, text)
+            val intent = if (index == 1) com.autovoice.voicecore.Intent.unknown("unknown") else null
+            assertNotNull(controller.adopt(com.autovoice.business.AdoptedTurn(id, "", intent)))
+            assertSame(displayed, panel)
+        }
+        for (text in listOf("郑州东站", "刚才说的是哪个")) {
+            assertEquals(displayed.prompt, editor.accept(editor.capture(), text, offer("另一家")))
+            assertSame(displayed, panel)
+        }
+        assertTrue(sent.isEmpty())
+        controller.capture("select", "")
+        controller.transcript("select", "小麦小麦，就选第二个吧")
+        controller.adopt(com.autovoice.business.AdoptedTurn("select", ""))
+        controller.presented(requireNotNull(panel))
+        assertTrue(sent.isEmpty())
+        controller.capture("confirm", "确认修改")
+        controller.adopt(com.autovoice.business.AdoptedTurn("confirm", ""))
+        assertEquals("郑州东站东出站口", sent.single().waypoints.first().name)
+        assertEquals("proof1", evidence.single().place.evidenceRef)
+    }
+
+    @Test fun askingAgainDoesNotRenewTheSelectionDeadline() {
+        edit.accept(edit.capture(), "顺路去万达", offer("万达南店", "万达北店"))
+        val choices = requireNotNull(panel)
+        edit.presented(choices)
+        time = 29_999
+        assertEquals(choices.prompt, say("选万达"))
+        assertEquals(choices.prompt, say("请再说一遍"))
+        edit.presented(requireNotNull(panel))
+        time = 30_001
+        say("第二个")
+        assertTrue(previews.isEmpty())
+        assertTrue(sent.isEmpty())
+    }
+
+    @Test fun delayedCrossBusinessTurnCannotSuspendANewerList() {
+        val controller = NavigationInputController({ panel = it }, { error("unexpected new trip") },
+            editing = edit, supportsEdit = { true })
+        controller.capture("old", "打开空调")
+        edit.accept(edit.capture(), "顺路去万达", offer("万达南店", "万达北店"))
+        val current = requireNotNull(panel)
+        controller.presented(current)
+        val climate = com.autovoice.voicecore.Intent("1.0", "climate", "apply", emptyMap(), 1.0, "local")
+        assertNull(controller.adopt(com.autovoice.business.AdoptedTurn("old", "", climate)))
+        assertSame(current, panel)
+        controller.capture("new", "打开空调")
+        assertNull(controller.adopt(com.autovoice.business.AdoptedTurn("new", "", climate)))
+        assertNull(panel)
+        assertTrue(say("第二个")!!.contains("继续修改"))
+        assertTrue(previews.isEmpty())
+    }
+
     @Test fun candidatePauseResumeAndSwitch() {
         edit.accept(edit.capture(), "顺路去万达", offer("万达南店","万达北店"))
         edit.presented(panel!!)

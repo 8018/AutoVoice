@@ -19,7 +19,39 @@ final class QualityQueryService {
     private final Semaphore permits = new Semaphore(2);
     private final SqliteTelemetryStore store;
 
-    QualityQueryService(SqliteTelemetryStore store) { this.store = store; }
+    private final boolean transcripts;
+    QualityQueryService(SqliteTelemetryStore store) { this(store, false); }
+    QualityQueryService(SqliteTelemetryStore store, boolean transcripts) {
+        this.store = store;
+        this.transcripts = transcripts;
+    }
+
+    private String display(String value) {
+        if (value == null || value.isBlank()) return null;
+        return transcripts ? value : "[redacted]";
+    }
+
+    // Hydrate only the requested page in the original read transaction. Summary
+    // aggregation and the snapshot digest never receive recognition text.
+    private void recognition(Connection c, List<QualityFact> facts) throws SQLException {
+        if (facts.isEmpty()) return;
+        var positions = new HashMap<String,Integer>();
+        var placeholders = String.join(",", Collections.nCopies(facts.size(), "?"));
+        try (var ps = c.prepareStatement("SELECT utterance_id,asr_cloud,asr_local FROM rounds WHERE utterance_id IN ("
+                + placeholders + ")")) {
+            for (int i = 0; i < facts.size(); i++) {
+                String id = facts.get(i).utteranceId();
+                positions.put(id, i);
+                ps.setString(i + 1, id);
+            }
+            try (var rs = ps.executeQuery()) {
+                while (rs.next()) {
+                    int i = positions.get(rs.getString(1));
+                    facts.set(i, facts.get(i).withRecognition(display(rs.getString(2)), display(rs.getString(3))));
+                }
+            }
+        }
+    }
 
     private interface Read<T> { T run(Connection c) throws SQLException; }
 
@@ -68,6 +100,7 @@ final class QualityQueryService {
                 if (filter.matches(f) && total[0]++ / 50 == page - 1L) items.add(f);
             });
             if (!actual.equals(snapshot)) throw new Changed();
+            recognition(c, items);
             return new Page(actual,page,total[0],items);
         });
     }
@@ -80,6 +113,7 @@ final class QualityQueryService {
             });
             if (selected.isEmpty()) throw new Missing();
             if (!actual.equals(snapshot)) throw new Changed();
+            recognition(c, selected);
             var fact = selected.getFirst();
             var events = new ArrayList<Evidence>();
             try (var ps = c.prepareStatement("SELECT * FROM events WHERE utterance_id=? ORDER BY ts_ms,id")) {

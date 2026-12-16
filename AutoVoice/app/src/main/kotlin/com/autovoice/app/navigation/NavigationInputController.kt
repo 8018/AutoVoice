@@ -28,6 +28,33 @@ class NavigationPanel internal constructor(
         else PresentedChoices(identity, expectationId, target, options.map { it.first }, startOffered)
 }
 
+/** Only used for rendered lists. Never strip a wake word from confirmation or cancellation commands. */
+internal object CandidateAnswer {
+    private val wake = Regex("^(?:小麦小麦|你好麦麦|你好小麦|你好飞飞|飞飞)[，,]?")
+    private val ordinal = Regex("(?:我要|我选|就选|就要|选择|选|就)?第?([一二三四五12345两])(?:个|家|条|站|项|号)吧?")
+    private val repeat = Regex(
+        "(?:候选|地点|选项|站点)?(?:还有|有|都)?(?:哪些|哪几个|哪几家)(?:候选|地点|选项|站点)?(?:呢|啊)?" +
+            "|(?:再说|重说|重复|再念|再播报)(?:一遍|一次)|没听清|怎么选|选哪个"
+    )
+
+    fun normalize(text: String): String {
+        val body = text.replaceFirst(wake, "").trimEnd('？', '?')
+        val match = ordinal.matchEntire(body) ?: return text
+        return "第" + match.groupValues[1].replace("两", "二") + "个"
+    }
+
+    fun reminder(panel: NavigationPanel, text: String): String? {
+        val phrase = text.trimEnd('？', '?')
+        return when {
+            phrase.isBlank() -> ""
+            wake.matches(phrase) || phrase in setOf("你好", "在吗", "小麦", "麦麦", "等一下", "稍等") ->
+                "请说列表中的序号或地点名称"
+            repeat.matches(phrase) -> panel.prompt
+            else -> null
+        }
+    }
+}
+
 private fun DialogueTask<TripState>.panel(): NavigationPanel {
     val state = context
     val trip = state.trip
@@ -264,13 +291,15 @@ internal class NavigationInputController(
     override fun adopt(turn: AdoptedTurn): String? {
         val captured = synchronized(this) { turns.remove(turn.turnId) }
         val proposal = turn.proposal
-        val intent = turn.intent
+        val hasList = captured?.shown?.options?.isNotEmpty() == true || captured?.edit?.visible?.options?.isNotEmpty() == true
+        val intent = turn.intent?.takeUnless { hasList && it.isUnknown() }
         val navigation = proposal != null || intent?.domain == "navigation"
         if (captured == null) return if (navigation) "" else null
         val input = captured.input
         val shown = captured.shown
-        val text = (captured.text ?: (if (turn.cloud) captured.finalText else null) ?: turn.text)
+        val raw = (captured.text?.takeIf { it.isNotBlank() } ?: (if (turn.cloud) captured.finalText else null) ?: turn.text)
             .filterNot(Char::isWhitespace).trimEnd('。', '！', '!', '.')
+        val text = if (shown?.options?.isNotEmpty() == true) CandidateAnswer.normalize(raw) else raw
         if (input.sessionEpoch != epoch) return if (navigation || shown != null) "" else null
         if (turn.cloud && intent?.domain == "navigation") return "导航回复已失效，请重新查询"
         // Stopping the active map and exiting speech are independent of the editable draft.
@@ -291,7 +320,7 @@ internal class NavigationInputController(
             Regex("天气(?:怎么样|如何|预报|情况)?[?？]?$|空调|车窗|播放|下一首|音量").containsMatchIn(text)
         if (!navigation && (intent != null || interruption)) {
             if (input.stamp.identity == current?.identity) {
-                if (intent != null) editing?.pause()
+                if (intent != null) editing?.pause(captured.edit)
                 pauseQuestion(captured)
             }
             return null
@@ -300,6 +329,8 @@ internal class NavigationInputController(
             return if (navigation || shown != null) "" else null
         }
         if (shown != null && (shown !== rendered || now() >= expiresAt)) return "选择已过期，请重新查询"
+        if (shown != null && shown.options.isNotEmpty() && intent == null)
+            CandidateAnswer.reminder(shown, text)?.let { return it }
         val decoded = if (proposal == null) null else {
             if (!turn.cloud || intent != null) return ""
             adapter.decode(proposal, input) ?: return "导航回复已失效，请重新查询"

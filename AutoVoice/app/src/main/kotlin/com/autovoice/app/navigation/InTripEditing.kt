@@ -207,7 +207,9 @@ internal class InTripEditing(
         remaining()?.let { put("waypointCount", it.waypoints.size.toString()) }
         draft?.let { d ->
             put("draftRevision", d.editor.revision.toString())
-            if (switchRequest == null && d.asking) put("pendingEdit", if (d.replace == null) "ADD" else "REPLACE")
+            // With candidates on-device, the next turn is a selection, not another POI lookup.
+            if (switchRequest == null && d.asking && d.choices.isEmpty())
+                put("pendingEdit", if (d.replace == null) "ADD" else "REPLACE")
             d.editor.lastAction?.let { put("lastAction", it.take(60)) }
             d.editor.focused?.let { put("focusedStop", it.name.take(60)) }
             if (visible != null && now() < visibleUntil)
@@ -241,7 +243,8 @@ internal class InTripEditing(
         show(failed.draft, message)
     }
 
-    @Synchronized fun pause() {
+    @Synchronized fun pause(input: Input? = null) {
+        if (input != null && (input.version != version || input.active != active())) return
         if (draft == null || panel == null) return
         switchRequest = null
         draft?.suspendSearch()
@@ -425,6 +428,9 @@ internal class InTripEditing(
             i.takeIf { options.getOrNull(it)?.second?.contains(anchor) == true }
         }
         val question = shown ?: pausedList?.takeIf { now() < visibleUntil && panel == null }
+        // A repeated shared name asks for clarification on the existing list.
+        // Keep its original identity, order, evidence and listening deadline.
+        if (index == null && shown != null && shown.options == options) return shown.prompt
         if (index == null || question?.options != options) {
             val labels = options.mapIndexed { i, option -> "第${i + 1}个${option.second}" }.joinToString("，")
             return show(d, "$labels，请重新选择", options)
@@ -433,8 +439,12 @@ internal class InTripEditing(
     }
 
     @Synchronized fun accept(input: Input, raw: String, offer: Trip?): String? {
-        val text = raw.trim().replace("途径点", "途经点").trimEnd('。','！','？')
+        val utterance = raw.trim().replace("途径点", "途经点").trimEnd('。','！','？')
             .removePrefix("请").removePrefix("帮我")
+        val displayed = input.visible?.takeIf { it === panel && it.options.isNotEmpty() &&
+            input.version == version && input.active == active() && now() < visibleUntil && now() < expires }
+        val text = if (displayed != null) CandidateAnswer.normalize(utterance) else utterance
+        if (displayed != null) CandidateAnswer.reminder(displayed, text)?.let { return it }
         if (text.isBlank() || Regex("翻译|怎么说|他说|她说|[“”「」《》]|不要删|别删|不要加|别加").containsMatchIn(text)) return null
         val insertion = insertion(text)
         val beforeAnchor = insertBefore.matches(text)
@@ -503,6 +513,8 @@ internal class InTripEditing(
         if (d.asking && !explicit && !last && ordinal == null && offer != null &&
             (!shown || input.visible?.step != Step.NEED_STOP || text.startsWith("导航"))) {
             if (text.startsWith("导航")) return null
+            // A cloud lookup during a follow-up cannot replace or hide a displayed choice.
+            if (displayed != null && d.choices.isNotEmpty()) return displayed.prompt
             pause()
             return "请重新说明要添加的地点"
         }

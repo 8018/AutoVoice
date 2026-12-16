@@ -39,7 +39,12 @@ class PhoneVehicleContextProviderTest {
         })
         provider.refresh()
         assertNull(hints.last())
-        assertEquals(VehiclePosition(31.23, 121.47), provider.snapshot().position)
+        val position = requireNotNull(provider.snapshot().position)
+        val fix = requireNotNull(position.phoneFix)
+        assertEquals(VehiclePosition(31.23, 121.47, fix), position)
+        assertEquals(120f, fix.accuracyMeters, 0f)
+        assertTrue(fix.ageMs in 0L..120_000L)
+        assertEquals(System.currentTimeMillis() - fix.ageMs, fix.capturedAtEpochMs)
         shadowOf(app).denyPermissions(ACCESS_COARSE_LOCATION)
         assertNull(provider.snapshot().position)
     }

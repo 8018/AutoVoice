@@ -3,6 +3,7 @@ package com.autovoice.app
 import android.Manifest
 import android.content.Context
 import android.content.pm.PackageManager
+import com.autovoice.business.vehicle.PhoneFix
 import com.autovoice.business.vehicle.VehicleContext
 import com.autovoice.business.vehicle.VehicleContextProvider
 import com.autovoice.business.vehicle.VehiclePosition
@@ -30,5 +31,9 @@ class PhoneVehicleContextProvider(
     fun savedAddressPosition() = source.snapshot(precise = true)?.let { VehiclePosition(it.latitude, it.longitude) }
     fun routeOriginPosition() = savedAddressPosition()
     fun stopRefresh() = source.stopRefresh()
-    override fun snapshot() = VehicleContext(position = source.snapshot()?.let { VehiclePosition(it.latitude, it.longitude) })
+    override fun snapshot() = VehicleContext(position = source.snapshot()?.let {
+        val age = (android.os.SystemClock.elapsedRealtimeNanos() - it.elapsedRealtimeNanos) / 1_000_000L
+        if (!com.autovoice.common.location.LocationQuality.usable(age, it.accuracy)) return@let null
+        VehiclePosition(it.latitude, it.longitude, PhoneFix(System.currentTimeMillis() - age, age, it.accuracy))
+    })
 }

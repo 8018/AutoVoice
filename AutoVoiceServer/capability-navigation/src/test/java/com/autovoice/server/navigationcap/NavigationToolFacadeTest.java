@@ -157,6 +157,63 @@ class NavigationToolFacadeTest {
         }
     }
 
+    @Test void aCitySplitFromTheFinalStationDoesNotConstrainTheLocalWaypoint() {
+        for (String station : List.of("深圳北站", "北站")) {
+            var cities = new ArrayList<String>();
+            var facade = new NavigationToolFacade(tools(), (tool, args) -> {
+                assertEquals("maps_text_search", tool);
+                cities.add(text(args, "city"));
+                return """
+                    {"pois":[{"name":"保定东湖公园","city":"保定市","location":"115.5,38.9"},
+                             {"name":"深圳北站","city":"深圳市","location":"114.03,22.61"}]}
+                    """;
+            });
+            var args = JSON.createObjectNode().put("city", "深圳").put("locationReferenceCity", "保定市");
+            args.putArray("destinations").add(station).add("东湖公园");
+            var result = facade.query("导航去深圳北站，途经东湖公园", args.toString(), NavigationTrace.NONE);
+            assertEquals(List.of("保定市", "深圳"), cities);
+            assertEquals("保定东湖公园", result.stops().getFirst().result().places().getFirst().name());
+            assertEquals("深圳北站", result.stops().getLast().result().places().getFirst().name());
+        }
+    }
+
+    @Test void cityScopeBelongsToItsStopAndUnattachedExplicitScopeIsPreserved() throws Exception {
+        var cities = new ArrayList<String>();
+        var facade = new NavigationToolFacade(tools(), (tool, args) -> {
+            assertEquals("maps_text_search", tool);
+            cities.add(text(args, "city"));
+            return "{}";
+        });
+        facade.resolve("""
+            {"destinations":["保定东湖公园","郑州东站","深圳北站"],"city":"深圳","locationReferenceCity":"北京"}
+            """);
+        assertEquals(List.of("保定", "郑州", "深圳"), cities);
+        cities.clear();
+        facade.resolve("""
+            {"destinations":["东湖公园","爱情广场"],"city":"保定","locationReferenceCity":"上海"}
+            """);
+        assertEquals(List.of("保定", "保定"), cities);
+    }
+
+    @Test void localShortNamesDoNotAdmitDifferentFacilitiesOrDifferentCities() throws Exception {
+        var facade = new NavigationToolFacade(tools(), (tool, args) -> """
+                {"pois":[{"name":"保定东湖公园南门","city":"保定市","location":"115.55,38.91"},
+                         {"name":"东湖","city":"保定市","location":"115.55,38.92"},
+                         {"name":"保定东湖景区","city":"保定市","location":"115.55,38.93"},
+                         {"name":"保定市东湖公园","city":"保定市","location":"115.55,38.94"},
+                         {"name":"东湖公园","city":"深圳市","location":"114.03,22.61"},
+                         {"name":"保定东站","city":"保定市","location":"115.59,38.97"},
+                         {"name":"保定东站(公交站)","city":"保定市","location":"115.59,38.98"}]}
+                """);
+        var stops = JSON.readTree(facade.resolve("""
+            {"destinations":["东湖公园","东站"],"locationReferenceCity":"保定市"}
+            """)).path("destinations");
+        assertEquals(1, stops.get(0).path("candidates").size());
+        assertEquals("保定市东湖公园", stops.get(0).path("candidates").get(0).path("poiname").asText());
+        assertEquals(1, stops.get(1).path("candidates").size());
+        assertEquals("保定东站", stops.get(1).path("candidates").get(0).path("poiname").asText());
+    }
+
     @Test void namedLakeFacilitiesRemainSelectableWhenExplicitlyRequested() throws Exception {
         var facade = new NavigationToolFacade(tools(), (tool, args) -> """
                 {"pois":[{"name":"镜湖","city":"绍兴市","location":"120.57,30.04"},

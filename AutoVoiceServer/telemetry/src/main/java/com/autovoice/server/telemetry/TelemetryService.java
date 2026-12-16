@@ -61,9 +61,23 @@ public class TelemetryService implements TelemetryRecorder, AutoCloseable {
     private final LongSupplier clock;
     private final SqliteTelemetryStore store;
 
+    private boolean qualityTranscripts;
+    private boolean keepDevHistory;
+
+    @Autowired
+    void configureRecognition(org.springframework.core.env.Environment env) {
+        boolean restrictedDev = env.getProperty("autovoice.telemetry.quality-enabled", Boolean.class, false)
+                && env.getProperty("autovoice.telemetry.quality-restricted", Boolean.class, false)
+                && "8090".equals(env.getProperty("server.port"))
+                && !env.matchesProfiles("production", "prod");
+        qualityTranscripts = restrictedDev && env.getProperty("autovoice.telemetry.quality-asr", Boolean.class, false);
+        keepDevHistory = restrictedDev && env.getProperty("autovoice.telemetry.keep-dev-history", Boolean.class, false);
+        LOG.info("Quality transcript capture={}, scheduled retention cleanup={}", qualityTranscripts, !keepDevHistory);
+    }
+
     QualityQueryService qualityQueries() {
         store.enableQualityReads();
-        return new QualityQueryService(store);
+        return new QualityQueryService(store, qualityTranscripts);
     }
     private final ExecutorService writer = new ThreadPoolExecutor(
             1, 1, 0, TimeUnit.MILLISECONDS, new ArrayBlockingQueue<>(4_096), r -> {
@@ -97,6 +111,15 @@ public class TelemetryService implements TelemetryRecorder, AutoCloseable {
      */
     @Override
     public void record(String utteranceId, TelemetryEvent event) {
+        writeEvent(utteranceId, event, null);
+    }
+
+    @Override
+    public void recordRecognition(String utteranceId, TelemetryEvent event, String transcript) {
+        writeEvent(utteranceId, event, qualityTranscripts ? transcript : null);
+    }
+
+    private void writeEvent(String utteranceId, TelemetryEvent event, String transcript) {
         if (utteranceId == null || utteranceId.isBlank() || event == null) {
             return;
         }
@@ -111,6 +134,9 @@ public class TelemetryService implements TelemetryRecorder, AutoCloseable {
             // Task 4 服务端插桩走 record() 路径：关键 stage 补聚合列——纯云端轮次（端侧不上报
             // /round）的决策/识别/LLM/TTS 缓存列不落 NULL，面板决策分布统计有数据
             Map<String, Object> agg = aggregateFromEvent(event);
+            // No raw transcript in the timeline, general round API or SSE.
+            if (transcript != null && !transcript.isBlank() && TelemetryStages.CLOUD_ASR.equals(event.stage()))
+                agg.put("asr_cloud", transcript);
             if (!agg.isEmpty()) {
                 store.upsertRound(utteranceId, agg);
             }
@@ -272,7 +298,7 @@ public class TelemetryService implements TelemetryRecorder, AutoCloseable {
      */
     @Scheduled(cron = "0 3 4 * * *")
     public void scheduledCleanup() {
-        cleanupOld();
+        if (!keepDevHistory) cleanupOld();
     }
 
     /** 清理超期轮次（created_ms < now - retentionDays）：rounds+events 行联动音频文件删除。 */

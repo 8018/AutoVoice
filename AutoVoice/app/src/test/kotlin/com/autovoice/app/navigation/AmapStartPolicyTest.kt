@@ -21,6 +21,31 @@ class AmapStartPolicyTest {
         assertFalse(AmapStartPolicy(listOf("车站"), 100).matches(labels))
     }
 
+    @Test fun exactStartVariantsAndPunctuationAreCompatibleWithoutSubstringMatch() {
+        for (label in listOf("开始导航", "开始导航按钮", "开始导航, 按钮", "开始 导航，按钮")) {
+            assertTrue(policy.startControl(label, true))
+            assertFalse(policy.startControl(label, false))
+        }
+        assertFalse(policy.startControl("取消开始导航", true))
+        assertFalse(policy.startControl("开始导航，模拟", true))
+        assertTrue(policy.matches(listOf(Label("起点: 我的位置", 10), Label("途径点1， 公园", 20),
+            Label("终点：车站", 30))))
+        assertEquals(AmapStartPolicy.Header.ORDER_OR_NAME, policy.header(listOf(
+            Label("起点: 我的位置", 10), Label("途经点1，公园南门", 20), Label("终点：车站", 30))))
+        assertEquals(AmapStartPolicy.Header.INCOMPLETE, policy.header(labels.drop(2)))
+    }
+
+    @Test fun multiStopRowsRequireAllOrderedNamesEvenWhenTheMapGroupsThem() {
+        val route = AmapStartPolicy(listOf("公园", "广场", "车站"), 100)
+        val card = listOf(Label("起点，我的位置", 10), Label("终点，车站", 50))
+        assertTrue(route.matches(card + Label("途经点，公园、广场", 20)))
+        assertTrue(route.matches(card + Label("途经点1，公园", 20) + Label("途经点2，广场", 30)))
+        assertFalse(route.matches(card + Label("途经点2，公园", 20) + Label("途经点1，广场", 30)))
+        assertFalse(route.matches(card + Label("途经点，广场、公园", 20)))
+        assertFalse(route.matches(card + Label("途经点，公园等2个地点", 20)))
+        assertFalse(route.matches(card + Label("途经点，公园、广场", 20) + Label("途经点1个", 40)))
+    }
+
     @Test fun alternativeRouteCardsOmitSummaryButStillRequireTheWholeHeader() {
         val cards = listOf(Label("起点，我的位置", 139), Label("途经点，示例公园", 232),
             Label("终点，示例北站", 295), Label("切换起终点，按钮", 215), Label("添加途经点，按钮", 215))

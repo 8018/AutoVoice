@@ -178,12 +178,27 @@ final class NavigationToolFacade {
                 throw new IllegalArgumentException("请确认有序地点和对应条件。");
             }
             var stops = new ArrayList<NavigationQuery.StopQuery>();
+            String spoken = utterance == null ? "" : utterance.replaceAll("\\s+", "");
+            String city = args.path("city").asText("").strip().replaceFirst("市$", "");
             for (int i = 0; i < destinations.size(); i++) {
                 var name = destinations.get(i);
                 if (!name.isTextual()) throw new IllegalArgumentException("请提供有效地点。");
                 var filter = filters.path(i);
                 if (!filter.isMissingNode() && !filter.isObject()) throw new IllegalArgumentException("无效地点条件。");
-                stops.add(new NavigationQuery.StopQuery(name.textValue(), filter.isEmpty() ? "" : filter.toString()));
+                String place = name.textValue().strip();
+                // Restore a city the model split off a spoken proper name before validating
+                // route order (e.g. destination-first “导航去深圳北站，途经东湖公园”).
+                if (destinations.size() > 1 && !city.isBlank() && !place.isBlank()
+                        && spoken.indexOf(place) == spoken.lastIndexOf(place)
+                        && NavigationQueries.savedRef(place) == null) {
+                    for (String prefix : List.of(city, city + "市", city + "的", city + "市的")) {
+                        if (spoken.contains(prefix + place) && NavigationCity.PREFIX.matcher(prefix + place).matches()) {
+                            place = prefix + place;
+                            break;
+                        }
+                    }
+                }
+                stops.add(new NavigationQuery.StopQuery(place, filter.isEmpty() ? "" : filter.toString()));
             }
             var query = NavigationQuery.interpret(utterance, stops, args.path("routePreviewPreference").asText(null));
             var results = queryPlaces(source, query, trace);
@@ -323,6 +338,12 @@ final class NavigationToolFacade {
             ArrayNode resolved = out.putArray("destinations");
             String currentCity = args.path("locationReferenceCity").asText("").strip();
             boolean cityLookupAttempted = false;
+            // When a model repeats a station's city in the global city field, the other
+            // stops can still use the device's city. Preserve the shared scope without a fix.
+            String scope = args.path("city").asText("").strip();
+            boolean scopedStop = multiStop && !scope.isBlank() && (!currentCity.isBlank() || !location.isBlank())
+                    && java.util.stream.StreamSupport.stream(destinations.spliterator(), false)
+                        .anyMatch(stop -> Search.namesCity(stop.asText(), scope));
             for (int i = 0; i < destinations.size(); i++) {
                 stopIndex=i;
                 JsonNode destination = destinations.get(i);
@@ -336,7 +357,7 @@ final class NavigationToolFacade {
                     trace.stop(stopIndex,"saved_place",0);
                     continue;
                 }
-                Search search = Search.parse(destination.asText(), args, conditions);
+                Search search = Search.parse(destination.asText(), args, conditions, multiStop, scopedStop);
                 if (search.city().isBlank()) {
                     if (currentCity.isBlank() && !location.isBlank() && !cityLookupAttempted) {
                         cityLookupAttempted = true;
@@ -1328,7 +1349,13 @@ final class NavigationToolFacade {
 
     private record Search(String query, String city, String district, String reference, String entrance,
                           String locationReferenceCity, boolean inferredCity) {
-        static Search parse(String destination, JsonNode args, Constraints conditions) {
+        static boolean namesCity(String destination, String city) {
+            Matcher prefix = NavigationCity.PREFIX.matcher(DESTINATION_PREFIX.matcher(destination.strip()).replaceFirst(""));
+            return prefix.matches() && sameCity(city, prefix.group(1) != null ? prefix.group(1) : prefix.group(3));
+        }
+
+        static Search parse(String destination, JsonNode args, Constraints conditions, boolean multiStop,
+                            boolean scopedStop) {
             String query = DESTINATION_PREFIX.matcher(destination.strip()).replaceFirst("");
             String city = args.path("city").asText("").strip();
             String district = args.path("district").asText("").strip();
@@ -1336,10 +1363,12 @@ final class NavigationToolFacade {
             String entrance = args.path("entrance").asText("").strip();
             String locationReferenceCity = args.path("locationReferenceCity").asText("").strip();
             Matcher cityPrefix = NavigationCity.PREFIX.matcher(query);
+            if (scopedStop && !cityPrefix.matches()) city = "";
             if (cityPrefix.matches()) {
                 for (int group = 1; group <= cityPrefix.groupCount(); group += 2) {
                     if (cityPrefix.group(group) == null) continue;
-                    if (city.isBlank()) city = cityPrefix.group(group);
+                    if (city.isBlank() || multiStop && !sameCity(city, cityPrefix.group(group)))
+                        city = cityPrefix.group(group);
                     String remainder = cityPrefix.group(group + 1);
                     String prefix = query.substring(0, query.length() - remainder.length());
                     // 博物馆的城市前缀可属于专名；其他明确类别保留原有城市类别检索。
@@ -1524,7 +1553,14 @@ final class NavigationToolFacade {
             String requested = compact(query);
             String actual = compact(name);
             if (actual.equals(requested)) return true;
+            if (!resultCity.isBlank() && requested.matches("[东西南北]站")
+                    && normalizeCityPrefix(actual, resultCity).equals(compact(resultCity).replaceFirst("市$", "") + requested))
+                return true;
             Matcher lake = LAKE_NAME.matcher(requested);
+            // A specifically named park may have a local administrative prefix, but
+            // never collapse it to a scenic area, gate, or the lake itself.
+            if (lake.matches() && !resultCity.isBlank() && LAKE_NAME.matcher(actual).matches()
+                    && lakeIdentity(requested).equals(lakeIdentity(actual))) return true;
             if (lake.matches() && lake.group(1).equals(requested)) {
                 Matcher candidate = LAKE_NAME.matcher(actual);
                 if (!candidate.matches()) return false;
