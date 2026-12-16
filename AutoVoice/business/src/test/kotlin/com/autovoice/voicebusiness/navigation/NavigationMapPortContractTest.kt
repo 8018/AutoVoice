@@ -19,6 +19,28 @@ class NavigationMapPortContractTest {
         TripEffect.Start("go"), RoutePlan("p1", listOf("42"), true, 2_000), "42", null,
     )
 
+    @Test fun recoveryOfEditedPathRequiresSameTripAndLaterRevisionAndDoesNotRestoreTargets() {
+        val start = MapStart("s", request.id, option.id)
+        val revised = MapTripIdentity("s", 2, "edited")
+        state.restoreStart(start)
+        assertFalse(state.started(start, revised.copy(tripId = "another")))
+        assertFalse(state.started(start, revised.copy(revision = 1)))
+        assertTrue(state.started(start, revised))
+        assertNull(state.snapshot.active?.trip)
+        assertTrue(state.arrived(revised))
+        assertTrue(state.beginPlan(request))
+        assertTrue(state.routes(request.id, listOf(option)))
+        assertEquals(start, state.reserveStart("s", request.id, option.id))
+        assertFalse(state.started(start, revised))
+        assertTrue(state.started(start))
+        val original = requireNotNull(state.snapshot.active).identity
+        assertTrue(state.changeRoute(original, revised.pathId))
+        assertFalse(state.changeRoute(revised, original.pathId))
+        assertEquals(revised, state.reserveStop("stop"))
+        assertFalse(state.changeRoute(revised, "late"))
+        assertTrue(state.arrived(revised))
+    }
+
     @Test fun passageNeedsOrderedCallbacksAndRenumberedSamePathEvidence() {
         val tracker = WaypointProgress(2)
         assertEquals(0, tracker.observe(listOf(0, 1)))

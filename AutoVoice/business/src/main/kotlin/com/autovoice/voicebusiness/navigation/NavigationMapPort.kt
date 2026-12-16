@@ -27,6 +27,7 @@ data class MapTripIdentity(val tripId: String, val revision: Long, val pathId: S
 sealed interface MapObservation {
     /** Definitive only when this start cannot still complete. */
     data object NotStarted : MapObservation
+    /** Provider verified this exact start, including any later route revision in the same trip. */
     data class Active(val identity: MapTripIdentity) : MapObservation
     data object Unknown : MapObservation
 }
@@ -71,6 +72,7 @@ sealed interface NavigationMapEvent {
     data class WaypointsPassed(val previous: MapTripIdentity, val count: Int) : NavigationMapEvent
     /** The adapter has verified the requested itinerary on consecutive live guidance frames. */
     data class EditApplied(val edit: MapEdit, val pathId: String) : NavigationMapEvent
+    /** Definitive rejection of this request while still guiding on its original path. */
     data class EditFailed(val edit: MapEdit) : NavigationMapEvent
     data class SearchResults(
         val operationId: String,
