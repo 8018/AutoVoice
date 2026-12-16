@@ -2,7 +2,6 @@
 import json
 from threading import BoundedSemaphore, Lock
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
-
 from climate import infer
 
 

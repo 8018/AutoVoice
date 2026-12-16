@@ -52,7 +52,7 @@ def launch(procs,folder,port):
         cwd = folder
         if role=="nlu-server":
             cmd = [sys.executable,"-B","-u","-c",
-                   "from serve import NluServer,Handler,Classifier,SerialModel\n"
+                   "from classifier import Classifier\nfrom serve import NluServer,Handler,SerialModel\n"
                    "import serve,time,os\n"
                    "original=serve.infer\n"
                    "def timed(model,text):\n"

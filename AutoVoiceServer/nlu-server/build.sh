@@ -55,11 +55,12 @@ python -m pip install --no-compile --only-binary=:all: --target bundle/python/li
   cd bundle
   python/bin/python3.13 -B - <<'PY'
 from threading import Thread
-from serve import Classifier, Handler, HTTPServer
+from classifier import Classifier
+from serve import Handler, NluServer, SerialModel
 from check_runtime import check
 
-with HTTPServer(("127.0.0.1", 0), Handler) as server:
-    server.model = Classifier()
+with NluServer(("127.0.0.1", 0), Handler) as server:
+    server.model = SerialModel(Classifier())
     Thread(target=server.serve_forever, daemon=True).start()
     try:
         check(f"http://127.0.0.1:{server.server_port}")
