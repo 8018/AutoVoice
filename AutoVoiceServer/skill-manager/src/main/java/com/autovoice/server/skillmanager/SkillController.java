@@ -24,11 +24,23 @@ public class SkillController {
     private final SkillService service;
     private final SqliteSkillStore store;
     private final McpDiscoveryClient discovery;
+    private final boolean legacyWritesEnabled;
 
-    public SkillController(SkillService service, SqliteSkillStore store, McpDiscoveryClient discovery) {
+    public SkillController(SkillService service, SqliteSkillStore store, McpDiscoveryClient discovery,
+                           @org.springframework.beans.factory.annotation.Value(
+                                   "${autovoice.skill-manager.legacy-writes-enabled:false}") boolean legacyWritesEnabled) {
         this.service = service;
         this.store = store;
         this.discovery = discovery;
+        this.legacyWritesEnabled = legacyWritesEnabled;
+    }
+
+    private static boolean legacyWritesDisabled(boolean enabled) {
+        return !enabled;
+    }
+
+    private static LegacyWriteClosed legacyClosed() {
+        return new LegacyWriteClosed();
     }
 
     @GetMapping
@@ -51,6 +63,7 @@ public class SkillController {
 
     @PostMapping
     public ResponseEntity<SkillResponse> create(@RequestBody SkillRequest req) {
+        if (legacyWritesDisabled(legacyWritesEnabled)) throw legacyClosed();
         if (req.id() == null || req.id().isBlank() || !req.id().matches("[a-zA-Z0-9._-]+")) {
             return ResponseEntity.badRequest().build();
         }
@@ -63,6 +76,7 @@ public class SkillController {
 
     @PutMapping("/{id}")
     public ResponseEntity<SkillResponse> update(@PathVariable String id, @RequestBody SkillRequest req) {
+        if (legacyWritesDisabled(legacyWritesEnabled)) throw legacyClosed();
         if (!service.exists(id)) {
             return ResponseEntity.notFound().build();
         }
@@ -72,6 +86,7 @@ public class SkillController {
 
     @DeleteMapping("/{id}")
     public ResponseEntity<Void> delete(@PathVariable String id) {
+        if (legacyWritesDisabled(legacyWritesEnabled)) throw legacyClosed();
         if (!service.exists(id)) {
             return ResponseEntity.notFound().build();
         }
@@ -82,6 +97,7 @@ public class SkillController {
     @PatchMapping("/{id}/enabled")
     public ResponseEntity<SkillResponse> setEnabled(@PathVariable String id,
                                                     @RequestBody EnableRequest req) {
+        if (legacyWritesDisabled(legacyWritesEnabled)) throw legacyClosed();
         if (!service.exists(id)) {
             return ResponseEntity.notFound().build();
         }
@@ -106,6 +122,13 @@ public class SkillController {
             return ResponseEntity.badRequest().body(null);
         }
     }
+
+    @org.springframework.web.bind.annotation.ExceptionHandler(LegacyWriteClosed.class)
+    public ResponseEntity<Map<String, String>> legacyClosedError(LegacyWriteClosed closed) {
+        return ResponseEntity.status(HttpStatus.CONFLICT).body(Map.of("error", "旧写入口已关闭，请通过技能平台候选流程提交并确认发布"));
+    }
+
+    static final class LegacyWriteClosed extends RuntimeException {}
 
     public record EnableRequest(boolean enabled) {}
 

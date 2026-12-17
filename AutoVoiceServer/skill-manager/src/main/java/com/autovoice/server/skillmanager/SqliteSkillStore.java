@@ -52,6 +52,7 @@ public class SqliteSkillStore {
         } catch (SQLException e) {
             throw new IllegalStateException("skill schema init failed: " + dbPath, e);
         }
+        SkillPlatformSchema.ensure(this);
     }
 
     private static boolean hasColumn(Connection connection, String table, String column) throws SQLException {

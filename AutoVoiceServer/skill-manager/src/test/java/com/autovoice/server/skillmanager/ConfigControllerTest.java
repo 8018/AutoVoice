@@ -16,7 +16,8 @@ import org.springframework.test.web.servlet.MockMvc;
         "autovoice.skill-manager.db-path=${java.io.tmpdir}/skill-mgr-cfg-test-${random.uuid}.db",
         "autovoice.skill-manager.admin-token=admin-secret",
         "autovoice.skill-manager.service-token=svc-secret",
-        "autovoice.skill-manager.gateway-webhook-url="})
+        "autovoice.skill-manager.gateway-webhook-url=",
+        "autovoice.skill-manager.legacy-writes-enabled=true"})
 @AutoConfigureMockMvc
 class ConfigControllerTest {
 

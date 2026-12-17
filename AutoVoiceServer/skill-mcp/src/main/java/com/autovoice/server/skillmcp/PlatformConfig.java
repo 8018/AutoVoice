@@ -1,0 +1,53 @@
+package com.autovoice.server.skillmcp;
+
+import com.autovoice.server.contracts.RuntimeManifest;
+import java.util.*;
+
+/**
+ * Active release projection consumed by gateway and isolated evaluation workers.
+ * Credentials never appear here; connections arrive through the existing service-token view.
+ */
+public record PlatformConfig(String releaseId, long releaseSeq, String contentHash, String parentReleaseId,
+                             List<String> acceptedFromHashes, String businessPrompt, String chatPrompt,
+                             List<RuntimeManifest.Source> sources, List<RuntimeManifest.Source> chatSources,
+                             List<RuntimeManifest.Skill> skills, List<RuntimeManifest.SkillRoute> routes,
+                             List<RuntimeManifest.SkillGrant> grants,
+                             List<String> revokedConnections, Map<String,Long> toolRevisions,
+                             Map<String,Long> sourceRevisions) {
+    public PlatformConfig {
+        releaseId = releaseId == null ? "" : releaseId;
+        contentHash = contentHash == null ? "" : contentHash;
+        parentReleaseId = parentReleaseId == null ? "" : parentReleaseId;
+        acceptedFromHashes = acceptedFromHashes == null ? List.of() : List.copyOf(acceptedFromHashes);
+        businessPrompt = businessPrompt == null ? "" : businessPrompt;
+        chatPrompt = chatPrompt == null ? "" : chatPrompt;
+        sources = sources == null ? List.of() : List.copyOf(sources);
+        chatSources = chatSources == null ? List.of() : List.copyOf(chatSources);
+        skills = skills == null ? List.of() : List.copyOf(skills);
+        routes = routes == null ? List.of() : List.copyOf(routes);
+        grants = grants == null ? List.of() : List.copyOf(grants);
+        revokedConnections = revokedConnections == null ? List.of() : List.copyOf(revokedConnections);
+        toolRevisions = toolRevisions == null ? Map.of() : Map.copyOf(toolRevisions);
+        sourceRevisions = sourceRevisions == null ? Map.of() : Map.copyOf(sourceRevisions);
+    }
+
+    public static PlatformConfig disabled() {
+        return new PlatformConfig("", 0, "", "", List.of(), "", "", List.of(), List.of(),
+                List.of(), List.of(), List.of(), List.of(), Map.of(), Map.of());
+    }
+
+    public boolean managed() {
+        return releaseSeq > 0 || !skills.isEmpty() || !routes.isEmpty()
+                || (releaseSeq == 0 && !releaseId.isBlank() && contentHash.matches("[a-f0-9]{64}"));
+    }
+
+    public Optional<RuntimeManifest.Skill> skill(String id) {
+        return skills.stream().filter(s -> s.id().equals(id)).findFirst();
+    }
+
+    public Optional<RuntimeManifest.Skill> route(String range) {
+        if (range == null) return Optional.empty();
+        return routes.stream().filter(r -> r.range().equals(range)).findFirst()
+                .flatMap(route -> skill(route.skillId()));
+    }
+}

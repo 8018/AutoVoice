@@ -16,6 +16,13 @@ import java.util.concurrent.TimeUnit;
 
 class SkillPlatformClientTest {
 
+    @Test void unavailableProjectionMustNotSelectLegacyTools() {
+        server.enqueue(new MockResponse().setResponseCode(503));
+        org.junit.jupiter.api.Assertions.assertThrows(IllegalStateException.class, client::fetchPlatformConfig);
+        server.enqueue(new MockResponse().setBody("broken"));
+        org.junit.jupiter.api.Assertions.assertThrows(IllegalStateException.class, client::fetchPlatformConfig);
+    }
+
     private final MockWebServer server = new MockWebServer();
     private final SkillPlatformClient client = new SkillPlatformClient(new OkHttpClient(),
             server.url("/").toString(), "tok-123");

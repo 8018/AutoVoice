@@ -11,10 +11,16 @@ public final class EvaluationContract {
 
     public record Run(String runId, String caseId, String variant, RuntimeManifest manifest, String prompt,
                       String input, JsonNode context, JsonNode history, String mode, JsonNode fixtures, String clock,
-                      JsonNode modelTurns, Set<String> forbiddenTools, Set<String> allowedTools) {
+                      JsonNode modelTurns, Set<String> forbiddenTools, Set<String> allowedTools, int trial) {
         public Run {
             forbiddenTools = Set.copyOf(forbiddenTools);
             allowedTools = Set.copyOf(allowedTools);
+        }
+        public Run(String runId, String caseId, String variant, RuntimeManifest manifest, String prompt,
+                   String input, JsonNode context, JsonNode history, String mode, JsonNode fixtures, String clock,
+                   JsonNode modelTurns, Set<String> forbiddenTools, Set<String> allowedTools) {
+            this(runId, caseId, variant, manifest, prompt, input, context, history, mode, fixtures, clock,
+                    modelTurns, forbiddenTools, allowedTools, 0);
         }
     }
 

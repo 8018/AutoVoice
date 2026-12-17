@@ -398,7 +398,7 @@ public final class DeepSeekLlmProvider implements LlmProvider, AutoCloseable {
      */
     private Reply callAndParse(String text, SessionContext ctx, AtomicReference<Call> activeCall,
                               String utteranceId, long submittedAt, long requestBudgetMs) throws IOException {
-        try (var request = tools.open(executor, systemPrompt, ToolCapability.Invocation.from(ctx))) {
+        try (var request = tools.open(executor, systemPrompt, ToolCapability.Invocation.from(ctx), text, ctx)) {
             return callAndParse(text, ctx, activeCall, utteranceId, submittedAt, requestBudgetMs, request);
         }
     }
