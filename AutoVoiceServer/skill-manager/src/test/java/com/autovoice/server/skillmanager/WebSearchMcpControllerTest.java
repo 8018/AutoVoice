@@ -79,6 +79,46 @@ class WebSearchMcpControllerTest {
         assertTrue(request.getBody().readUtf8().contains("2026-12-13 北京 本地新闻"));
     }
 
+    @Test void yesterdayRequiresExplicitQueryAndTodayTakesPrecedence() throws Exception {
+        String page = """
+                {"results":[
+                 {"title":"深圳昨天","url":"https://example.org/a","date":"2026-12-11T16:00:00Z"},
+                 {"title":"深圳更早","url":"https://example.org/b","date":"2026-12-11T15:59:59Z"},
+                 {"title":"深圳今天","url":"https://example.org/d","date":"2026-12-12T16:00:00Z"},
+                 {"title":"外地快讯","url":"https://example.org/c","date":"2026-12-13T00:00:00Z"}]}
+                """;
+        upstream.enqueue(new MockResponse().setBody(page));
+        var normal = JSON.readTree(call(Map.of("mode","city","city","深圳市")).at("/content/0/text").asText());
+        assertEquals(1, normal.path("results").size());
+        assertEquals("深圳今天", normal.at("/results/0/title").asText());
+        upstream.enqueue(new MockResponse().setBody(page));
+        var row = JSON.readTree(call(Map.of("mode","city","city","深圳市","query","昨天")).at("/content/0/text").asText());
+        assertEquals(1, row.path("results").size());
+        assertEquals("深圳昨天", row.at("/results/0/title").asText());
+        assertTrue(row.path("guidance").asText().contains("昨天"));
+        upstream.enqueue(new MockResponse().setBody(page));
+        var strict = JSON.readTree(call(Map.of("mode","city","city","深圳","today",true,"query","昨天")).at("/content/0/text").asText());
+        assertEquals(1, strict.path("results").size());
+        assertEquals("深圳今天", strict.at("/results/0/title").asText());
+    }
+
+    @Test void filterBlockedItemsBeforeDeduplicationAndKeepFreshItemsOnly() throws Exception {
+        controller = new WebSearchMcpController("key","token",upstream.url("/v1/tools/search").toString(),
+                Clock.fixed(Instant.parse("2026-12-13T01:00:00Z"), ZoneOffset.UTC),
+                () -> new com.autovoice.server.safety.SafetyPolicy(1,
+                        com.autovoice.server.safety.SafetyPolicy.Mode.ENFORCE, java.util.List.of("禁止样例")));
+        upstream.enqueue(new MockResponse().setBody("""
+                {"results":[
+                 {"title":"同题报道","snippet":"禁止样例","url":"https://example.org/a","date":"2026-12-13T00:00:00Z"},
+                 {"title":"同题报道","snippet":"公开内容","url":"https://example.org/b","date":"2026-12-13T00:00:00Z"},
+                 {"title":"其他新闻","url":"https://example.org/c","date":"2026-12-11T16:00:00Z"}]}
+                """));
+        var row = JSON.readTree(call(Map.of("mode","news")).at("/content/0/text").asText());
+        assertEquals(1,row.path("results").size());
+        assertEquals("公开内容",row.at("/results/0/snippet").asText());
+        assertFalse(row.toString().contains("禁止样例"));
+    }
+
     @Test void internationalAndGeneralAndFailure() throws Exception {
         upstream.enqueue(new MockResponse().setBody("{\"results\":[]}"));
         assertTrue(call(Map.of("mode","international")).toString().contains("未找到"));
