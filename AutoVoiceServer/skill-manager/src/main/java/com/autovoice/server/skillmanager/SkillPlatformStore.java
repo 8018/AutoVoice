@@ -658,14 +658,18 @@ final class SkillPlatformStore {
     }
 
     List<TaskView> tasks() {
-        var list = new ArrayList<TaskView>();
+        // Release the index cursor before loading details on another connection.
+        // A pending writer blocks nested readers while waiting for the index reader.
+        var ids = new ArrayList<String>();
         try (var c = store.connect(); var st = c.createStatement();
              var r = st.executeQuery("SELECT task_id FROM platform_tasks ORDER BY created_at DESC LIMIT 100")) {
-            while (r.next()) {
-                var task = task(r.getString(1));
-                if (task != null) list.add(task);
-            }
+            while (r.next()) ids.add(r.getString(1));
         } catch (SQLException e) { throw new IllegalStateException("tasks read failed", e); }
+        var list = new ArrayList<TaskView>();
+        for (var id : ids) {
+            var row = task(id);
+            if (row != null) list.add(row);
+        }
         return list;
     }
 
@@ -857,14 +861,18 @@ final class SkillPlatformStore {
     }
 
     List<ReleaseView> releases() {
-        var list = new ArrayList<ReleaseView>();
+        // Release the index cursor before loading details on another connection.
+        // A pending writer blocks nested readers while waiting for the index reader.
+        var ids = new ArrayList<Long>();
         try (var c = store.connect(); var st = c.createStatement();
              var r = st.executeQuery("SELECT seq FROM platform_releases ORDER BY seq DESC LIMIT 100")) {
-            while (r.next()) {
-                var row = release(r.getLong(1));
-                if (row != null) list.add(row);
-            }
+            while (r.next()) ids.add(r.getLong(1));
         } catch (SQLException e) { throw new IllegalStateException("releases read failed", e); }
+        var list = new ArrayList<ReleaseView>();
+        for (var id : ids) {
+            var row = release(id);
+            if (row != null) list.add(row);
+        }
         return list;
     }
 
