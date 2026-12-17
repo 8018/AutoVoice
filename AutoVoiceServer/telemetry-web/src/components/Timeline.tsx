@@ -1,3 +1,4 @@
+import NavigationCall, { groupNavigation } from "./NavigationCall";
 import { useMemo } from "react";
 import type { TelemetryEvent } from "../types";
 import { stageLabel, stageOrder } from "../stages";
@@ -66,11 +67,16 @@ export default function Timeline({ events }: Props) {
     return <p className="hint">无事件</p>;
   }
 
+  const groups = groupNavigation(sorted);
   const first = Math.min(...events.map((e) => e.tsMs));
 
   return (
     <ol className="timeline">
       {sorted.map((e, i) => {
+        const group = groups.get(e);
+        if (group) return group.length
+          ? <NavigationCall key={i} events={group} offset={e.tsMs-first} />
+          : null;
         const cls = e.level === "error" ? "err" : e.level === "warn" ? "warn" : "";
         return (
           <li key={`${e.stage}-${i}`} className={`tl-row ${cls}`}>

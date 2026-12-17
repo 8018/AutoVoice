@@ -5,6 +5,7 @@ import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.test.*
 import androidx.compose.ui.test.junit4.createComposeRule
+import com.autovoice.app.ExternalRouteAction
 import com.autovoice.app.createRuntime
 import com.autovoice.app.navigation.NavigationPanel
 import com.autovoice.app.navigation.NavigationRuntimeUi
@@ -38,6 +39,30 @@ class NavigationPanelTest {
         compose.onNodeWithText("继续使用高德地图").performClick()
         compose.onNodeWithText("同意并启用").assertDoesNotExist()
         assertFalse(model.navigationRuntime.embeddedAvailable)
+    }
+
+    @Test fun externalControlsUseTheDisplayedHandoffAndDoNotPretendToKnowProgress() {
+        val end = NavigationTarget("南站", 31.1, 121.4)
+        val via = NavigationTarget("学校", 31.2, 121.5)
+        val shown = NavigationRuntimeUi(externalKey = "handoff-1", externalTrip = NavigationTrip(end, listOf(via)))
+        var state by mutableStateOf(shown)
+        val actions = mutableListOf<ExternalRouteAction>()
+        compose.setContent {
+            NavigationRuntimePanel(state, model.navigationRuntime, editExternal = { captured, action ->
+                assertSame(shown, captured)
+                actions += action
+            })
+        }
+        compose.onNodeWithText("学校 → 南站").assertExists()
+        compose.onNodeWithText("结束导航").assertDoesNotExist()
+        compose.onNodeWithText("添加途经点").performClick()
+        compose.onNodeWithText("删除途经点").performClick()
+        compose.onNodeWithText("清除行程记录").performClick()
+        compose.onNodeWithText("确认清除").assertExists()
+        compose.runOnIdle { state = shown.copy(externalKey = "handoff-2", externalTrip = NavigationTrip(end)) }
+        compose.onNodeWithText("确认清除").assertDoesNotExist()
+        compose.onNodeWithText("删除途经点").assertDoesNotExist()
+        compose.runOnIdle { assertEquals(listOf(ExternalRouteAction.ADD, ExternalRouteAction.DELETE), actions) }
     }
 
     @Test fun activeTripShowsFreshProgressAndRequiresStopConfirmation() {

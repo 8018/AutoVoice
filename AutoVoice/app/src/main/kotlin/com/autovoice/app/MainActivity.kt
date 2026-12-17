@@ -133,7 +133,9 @@ class MainActivity : ComponentActivity() {
                     } else VoiceScreen(
                         navigationPanel = {
                             state.navigationPanel?.let { com.autovoice.app.ui.NavigationQuestion(it, viewModel, allowSave = true) }
-                            com.autovoice.app.ui.NavigationRuntimePanel(state.embedded, viewModel.navigationRuntime, viewModel::editRoute)
+                            com.autovoice.app.ui.NavigationRuntimePanel(
+                                state.embedded, viewModel.navigationRuntime, viewModel::editRoute, viewModel::editExternalRoute,
+                            )
                         },
                         systemAssistant = active,
                         assistant = {

@@ -478,7 +478,7 @@ public final class DeepSeekLlmProvider implements LlmProvider, AutoCloseable {
                             throws Exception {
                         JsonNode raw = message.path("tool_calls");
                         if (invocation != null && calls.stream().anyMatch(c -> policy.ownsTerminal(c.name())))
-                            return java.util.Optional.of(Reply.ofText("请在设备上确认目的地。"));
+                            return java.util.Optional.of(Reply.ofText("没有可确认的候选地点，请重新说出目的地。"));
                         if (isTerminalTool(raw) && raw.size() != 1)
                             throw new LlmException("ambiguous: terminal tool must be the only call");
                         if (calls.stream().anyMatch(call -> policy.rejection(call.name(), requestToolSnapshot)

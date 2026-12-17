@@ -34,6 +34,7 @@ import androidx.compose.ui.viewinterop.AndroidView
 import androidx.lifecycle.Lifecycle
 import androidx.lifecycle.LifecycleEventObserver
 import androidx.lifecycle.compose.LocalLifecycleOwner
+import com.autovoice.app.ExternalRouteAction
 import com.autovoice.app.navigation.NavigationRuntime
 import com.autovoice.app.navigation.NavigationRuntimeUi
 import com.autovoice.voicebusiness.navigation.MapAlongCategory
@@ -45,7 +46,9 @@ internal fun NavigationRuntimePanel(
     state: NavigationRuntimeUi,
     runtime: NavigationRuntime,
     edit: ((NavigationRuntimeUi, Int?) -> Unit)? = null,
+    editExternal: ((NavigationRuntimeUi, ExternalRouteAction) -> Unit)? = null,
 ) {
+    var confirmForget by remember(state.externalKey) { mutableStateOf(false) }
     var showPrivacy by remember { mutableStateOf(false) }
     var confirmStop by remember(state.snapshot.active?.identity) { mutableStateOf(false) }
     val context = LocalContext.current
@@ -59,6 +62,19 @@ internal fun NavigationRuntimePanel(
         state.message?.let { Text(it, style = MaterialTheme.typography.bodyMedium) }
         if (snapshot.starting != null) {
             TextButton(onClick = runtime::reconcile) { Text("刷新导航状态") }
+        }
+        val external = state.externalTrip
+        if (external != null && state.externalKey != null && !state.embeddedEnabled) {
+            Text("上次发给高德的路线", style = MaterialTheme.typography.titleMedium)
+            Text((external.waypoints + external.destination).joinToString(" → ") { it.name })
+            Text("高德未回传进度，请核对已过站点。确认修改后会重新发起路线。", style = MaterialTheme.typography.bodySmall)
+            if (editExternal != null) FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                OutlinedButton(onClick = { editExternal(state, ExternalRouteAction.ADD) }) { Text("添加途经点") }
+                if (external.waypoints.isNotEmpty()) {
+                    TextButton(onClick = { editExternal(state, ExternalRouteAction.DELETE) }) { Text("删除途经点") }
+                }
+                TextButton(onClick = { confirmForget = true }) { Text("清除行程记录") }
+            }
         }
         val active = snapshot.active
         if (active != null) {
@@ -96,6 +112,17 @@ internal fun NavigationRuntimePanel(
             }
         }
     }
+    if (confirmForget && editExternal != null) AlertDialog(
+        onDismissRequest = { confirmForget = false },
+        title = { Text("清除行程记录？") },
+        text = { Text("清除后无法继续修改这条路线，高德地图中的导航不受影响。") },
+        confirmButton = {
+            TextButton(onClick = { confirmForget = false; editExternal(state, ExternalRouteAction.FORGET) }) {
+                Text("确认清除")
+            }
+        },
+        dismissButton = { TextButton(onClick = { confirmForget = false }) { Text("取消") } },
+    )
     if (showPrivacy) AlertDialog(
         onDismissRequest = { showPrivacy = false },
         title = { Text("高德内嵌导航") },

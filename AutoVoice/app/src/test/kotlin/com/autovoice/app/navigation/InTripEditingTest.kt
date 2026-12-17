@@ -21,6 +21,130 @@ class InTripEditingTest {
 
     private fun say(text: String) = edit.accept(edit.capture(), text, null)
 
+    private fun externalEditor() = InTripEditing({ active }, { current }, { panel = it },
+        { _, _, done -> done("外部高德路线") },
+        { _, trip, refs, _, valid -> if (valid()) { evidence = refs; sent.add(trip) } },
+        now = { time }, searchAlong = { _, _, _ -> error("外部地图不能调用应用内的沿途查找") },
+        external = { true })
+
+    @Test fun externalVoiceDeletionUsesOneConfirmationWithoutStoppingOrStartingAnSdkTrip() {
+        val inputs = NavigationInputController({ panel = it }, { error("unexpected new trip") },
+            editing = externalEditor(), supportsEdit = { true }, stopExternal = { error("stop") })
+        inputs.capture("delete", "删除第一个途经点")
+        val facts = requireNotNull(inputs.capturedSummary("delete")).facts
+        assertEquals("ACTIVE", facts["status"])
+        assertEquals("EXTERNAL_HANDOFF", facts["source"])
+        assertEquals("3", facts["waypointCount"])
+        inputs.adopt(com.autovoice.business.AdoptedTurn("delete", ""))
+        val shown = requireNotNull(panel)
+        assertTrue(sent.isEmpty())
+        inputs.presented(shown)
+        inputs.capture("confirm", "确认修改")
+        inputs.adopt(com.autovoice.business.AdoptedTurn("confirm", ""))
+        inputs.click(shown, shown.confirm)
+        assertEquals(base.copy(waypoints = base.waypoints.drop(1)), sent.single())
+        inputs.capture("oldStop", "结束导航")
+        active = "new"
+        assertEquals("导航行程已变更", inputs.adopt(com.autovoice.business.AdoptedTurn("oldStop", "")))
+    }
+
+    @Test fun beforeShortNameKeepsTheAnchorAcrossCandidateSelection() {
+        current = base.copy(waypoints = base.waypoints.take(2).mapIndexed { i, p ->
+            if (i == 1) p.copy(name = "东湖公园") else p
+        })
+        val editor = externalEditor()
+        assertNull(editor.accept(editor.capture(), "午饭前先去广场", null))
+        editor.accept(editor.capture(), "东湖前先去爱情广场", offer("广场北门", "广场南门"))
+        editor.presented(panel!!)
+        editor.accept(editor.capture(), "第二个", null)
+        assertTrue(sent.isEmpty())
+        editor.presented(panel!!)
+        editor.accept(editor.capture(), "确认修改", null)
+        assertEquals(listOf("学校", "广场南门", "东湖公园"), sent.single().waypoints.map { it.name })
+        assertEquals(base.destination, sent.single().destination)
+    }
+
+    @Test fun beforeAmbiguousAnchorAsksWhichExistingStopFirst() {
+        current = base.copy(waypoints = base.waypoints.take(2).mapIndexed { i, p -> p.copy(name = "公园$i") })
+        val editor = externalEditor()
+        editor.accept(editor.capture(), "在公园之前，先去万达", offer("万达"))
+        assertTrue(panel!!.prompt.contains("前面"))
+        editor.presented(panel!!)
+        editor.accept(editor.capture(), "第二个", null)
+        editor.presented(panel!!)
+        editor.accept(editor.capture(), "确认修改", null)
+        assertEquals(listOf("公园0", "万达", "公园1"), sent.single().waypoints.map { it.name })
+    }
+
+    @Test fun externalFuelAdditionUsesCloudProofAndRequiresOneVisibleFullRouteConfirmation() {
+        val editor = externalEditor()
+        editor.accept(editor.capture(), "加一个加油站", offer("北加油站", "南加油站"))
+        val choices = requireNotNull(panel)
+        assertEquals(listOf("北加油站", "南加油站"), choices.options.map { it.second })
+        assertTrue(choices.prompt.contains("未核实是否沿途"))
+        editor.presented(choices)
+        editor.accept(editor.capture(), "第二个", null)
+        val preview = requireNotNull(panel)
+        assertTrue(preview.prompt.contains("南加油站，再到学校，再到超市，再到加油站"))
+        assertTrue(preview.prompt.contains("终点是家"))
+        assertTrue(preview.prompt.contains("已过的站点请先删除"))
+        editor.accept(editor.capture(), "确认", null)
+        assertTrue(sent.isEmpty())
+        editor.presented(preview)
+        val old = editor.capture()
+        editor.click(preview, preview.confirm)
+        editor.accept(old, "确认", null)
+        assertEquals("proof1", evidence.single().place.evidenceRef)
+        assertEquals("南加油站", sent.single().waypoints.first().name)
+        assertEquals(base.waypoints, sent.single().waypoints.drop(1))
+        assertEquals(base.destination, sent.single().destination)
+    }
+
+    @Test fun externalUnspecifiedAdditionRejectsGuessedPlacesAndSupportsAFirstWaypoint() {
+        current = base.copy(waypoints = emptyList())
+        val editor = externalEditor()
+        editor.accept(editor.capture(), "添加途经点", offer("猜测的地点"))
+        assertEquals(Step.NEED_STOP, panel!!.step)
+        editor.presented(panel!!)
+        editor.accept(editor.capture(), "万达", offer("万达"))
+        editor.presented(panel!!)
+        editor.accept(editor.capture(), "确认重新发起", null)
+        assertEquals("万达", sent.single().waypoints.single().name)
+        assertEquals(base.destination, sent.single().destination)
+    }
+
+    @Test fun externalMarkedStopIsAnEditableChangeAndOnlyTheLatestOrderIsResubmitted() {
+        val editor = externalEditor()
+        fun input(text: String, trip: Trip? = null) = editor.accept(editor.capture(), text, trip)
+        assertTrue(input("现在还有哪几站")!!.contains("无法读取高德实时进度"))
+        input("已过第一站")
+        input("不对，是第二个")
+        input("撤销")
+        assertNull(panel)
+        input("跳过第一站")
+        input("超市换成万达", offer("万达"))
+        input("万达放到第二站")
+        editor.presented(panel!!)
+        input("确认修改")
+        assertEquals(listOf("加油站","万达"), sent.single().waypoints.map { it.name })
+        assertEquals(base.destination, sent.single().destination)
+    }
+
+    @Test fun externalClearCanBeCancelledAndStaleConfirmationCannotReplaceAnotherHandoff() {
+        val editor = externalEditor()
+        editor.accept(editor.capture(), "清空途经点", null)
+        assertTrue(panel!!.prompt.contains("终点是家"))
+        assertTrue(panel!!.prompt.contains("不经过其他站点"))
+        editor.presented(panel!!)
+        assertTrue(editor.click(panel!!, null)!!.contains("未重新发起"))
+        editor.accept(editor.capture(), "删除第一个途经点", null)
+        editor.presented(panel!!)
+        val authorized = editor.capture()
+        active = "other"
+        editor.accept(authorized, "确认", null)
+        assertTrue(sent.isEmpty())
+    }
+
     @Test fun approvedSixEditConversationOnlyCommitsTheFinalPreviewOnce() {
         say("删除第二个")
         say("不对，是第一个")
@@ -534,6 +658,68 @@ class InTripEditingTest {
         edit.presented(panel!!)
         say("确认")
         assertEquals(listOf("学校","加油站"), sent.single().waypoints.map { it.name })
+    }
+
+    @Test fun repeatedQuestionAndCompetingCloudLookupKeepTheRenderedCandidatesAndTheirEvidence() {
+        val editor = externalEditor()
+        val controller = NavigationInputController({ panel = it }, { error("unexpected new trip") },
+            editing = editor, supportsEdit = { true })
+        editor.accept(editor.capture(), "途经郑州东站", offer("郑州东站西广场", "郑州东站东出站口"))
+        val displayed = requireNotNull(panel)
+        controller.presented(displayed)
+        assertNull(editor.facts()["pendingEdit"])
+        for ((index, text) in listOf("", "你好", "你好麦麦", "小麦小麦", "候选有哪些？", "再说一遍").withIndex()) {
+            val id = "filler-$index"
+            controller.capture(id, text)
+            val intent = if (index == 1) com.autovoice.voicecore.Intent.unknown("unknown") else null
+            assertNotNull(controller.adopt(com.autovoice.business.AdoptedTurn(id, "", intent)))
+            assertSame(displayed, panel)
+        }
+        for (text in listOf("郑州东站", "刚才说的是哪个")) {
+            assertEquals(displayed.prompt, editor.accept(editor.capture(), text, offer("另一家")))
+            assertSame(displayed, panel)
+        }
+        assertTrue(sent.isEmpty())
+        controller.capture("select", "")
+        controller.transcript("select", "小麦小麦，就选第二个吧")
+        controller.adopt(com.autovoice.business.AdoptedTurn("select", ""))
+        controller.presented(requireNotNull(panel))
+        assertTrue(sent.isEmpty())
+        controller.capture("confirm", "确认修改")
+        controller.adopt(com.autovoice.business.AdoptedTurn("confirm", ""))
+        assertEquals("郑州东站东出站口", sent.single().waypoints.first().name)
+        assertEquals("proof1", evidence.single().place.evidenceRef)
+    }
+
+    @Test fun askingAgainDoesNotRenewTheSelectionDeadline() {
+        edit.accept(edit.capture(), "顺路去万达", offer("万达南店", "万达北店"))
+        val choices = requireNotNull(panel)
+        edit.presented(choices)
+        time = 29_999
+        assertEquals(choices.prompt, say("选万达"))
+        assertEquals(choices.prompt, say("请再说一遍"))
+        edit.presented(requireNotNull(panel))
+        time = 30_001
+        say("第二个")
+        assertTrue(previews.isEmpty())
+        assertTrue(sent.isEmpty())
+    }
+
+    @Test fun delayedCrossBusinessTurnCannotSuspendANewerList() {
+        val controller = NavigationInputController({ panel = it }, { error("unexpected new trip") },
+            editing = edit, supportsEdit = { true })
+        controller.capture("old", "打开空调")
+        edit.accept(edit.capture(), "顺路去万达", offer("万达南店", "万达北店"))
+        val current = requireNotNull(panel)
+        controller.presented(current)
+        val climate = com.autovoice.voicecore.Intent("1.0", "climate", "apply", emptyMap(), 1.0, "local")
+        assertNull(controller.adopt(com.autovoice.business.AdoptedTurn("old", "", climate)))
+        assertSame(current, panel)
+        controller.capture("new", "打开空调")
+        assertNull(controller.adopt(com.autovoice.business.AdoptedTurn("new", "", climate)))
+        assertNull(panel)
+        assertTrue(say("第二个")!!.contains("继续修改"))
+        assertTrue(previews.isEmpty())
     }
 
     @Test fun candidatePauseResumeAndSwitch() {

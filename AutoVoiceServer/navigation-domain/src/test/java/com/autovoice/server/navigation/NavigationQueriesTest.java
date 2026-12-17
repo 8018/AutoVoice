@@ -10,6 +10,20 @@ import static com.autovoice.server.navigation.NavigationQuery.*;
 import static org.junit.jupiter.api.Assertions.*;
 
 class NavigationQueriesTest {
+    @Test void destinationBeforeWaypointsIsStillTheLastStop() {
+        var text = "导航回家，先去超市，再去学校，然后去加油站";
+        var route = List.of("超市", "学校", "加油站", "家");
+        for (var names : List.of(route, List.of("家", "超市", "学校", "加油站"))) {
+            assertEquals(route, normalize(text, names, null).stops().stream().map(StopQuery::name).toList());
+        }
+        assertThrows(IllegalArgumentException.class, () -> normalize(text, List.of("学校", "超市", "加油站", "家"), null));
+        assertThrows(IllegalArgumentException.class, () -> normalize(text, List.of("超市", "学校", "加油站"), null));
+        assertThrows(IllegalArgumentException.class, () -> normalize(text, List.of("超市", "加油站", "家"), null));
+        assertEquals("机场", normalize("去机场，途经学校", List.of("机场", "学校"), null).stops().getLast().name());
+        assertEquals("学校", normalize("去机场，先去学校", List.of("学校", "机场"), null).stops().getFirst().name());
+        assertEquals("机场", normalize("先去学校，再去机场", List.of("学校", "机场"), null).stops().getLast().name());
+    }
+
     @Test void purposeAndRouteConstraintsAreIndependentOfHowTheModelEncodedThem() {
         var names = List.of("上海虹桥站", "静安寺", "外滩");
         var text = "先去上海虹桥站，再去静安寺，最后到外滩，别走高速。";

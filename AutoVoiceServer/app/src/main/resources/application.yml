@@ -53,6 +53,8 @@ autovoice:
     # （AUTOVOICE_TELEMETRY_DB=/opt/autovoice/telemetry/telemetry.db 等，见 spec 部署节）。
     enabled: ${AUTOVOICE_TELEMETRY_ENABLED:true}
     # 质量总览要求 SQLite 本地盘和 WAL。上线前核对备份方式及同源管理鉴权。
+    keep-dev-history: ${AUTOVOICE_TELEMETRY_KEEP_DEV_HISTORY:false}
+    quality-asr: ${AUTOVOICE_TELEMETRY_QUALITY_ASR:false}
     quality-enabled: ${AUTOVOICE_TELEMETRY_QUALITY_ENABLED:false}
     quality-restricted: ${AUTOVOICE_TELEMETRY_QUALITY_RESTRICTED:false}
     db-path: ${AUTOVOICE_TELEMETRY_DB:${java.io.tmpdir}/autovoice-telemetry/telemetry.db}

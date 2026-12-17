@@ -17,7 +17,7 @@ import kotlinx.coroutines.cancel
 class GatewayConnectionOwner(
     cfg: CloudConfig,
     scope: CoroutineScope,
-    val locationProvider: () -> Pair<Double, Double>? = { null },
+    val locationProvider: () -> SpeechPosition? = { null },
     newsEnabled: Boolean = false,
     captureNavigation: ((String) -> com.autovoice.protocol.navigation.NavigationWire.Reference)? = null,
     captureContext: ((String) -> Map<String, Any>?)? = null,

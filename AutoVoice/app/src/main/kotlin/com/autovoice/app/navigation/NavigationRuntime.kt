@@ -19,6 +19,9 @@ data class NavigationRuntimeUi(
     val showMap: Boolean = false,
     val freshProgress: MapProgress? = null,
     val lastStart: NavigationActionResult? = null,
+    // Last requested route only. External maps do not report actual guidance or progress.
+    val externalKey: String? = null,
+    val externalTrip: NavigationTrip? = null,
 )
 
 internal class NavigationRuntime(
@@ -57,6 +60,15 @@ internal class NavigationRuntime(
     @Volatile private var uriOpener: ((String) -> Boolean)? = null
     @Volatile private var pending: PendingMapStart? = null
     private var lastStart: NavigationActionResult? = null
+    private data class ExternalRoute(
+        val id: String, val revision: Long, val trip: NavigationTrip, val sentAt: Long,
+    ) {
+        val key = "$id:$revision:handoff"
+    }
+    private data class ExternalPreview(val route: ExternalRoute, val trip: NavigationTrip, val at: Long)
+    @Volatile private var external: ExternalRoute? = null
+    private var externalPreview: ExternalPreview? = null
+    private var handingOff = false
     @Volatile private var recoveryBlocked = false
     private var sdkPlan: Pair<String, (List<MapRoute>?) -> Unit>? = null
     val embeddedAvailable: Boolean get() = sdkEnabled && !closed
@@ -90,6 +102,7 @@ internal class NavigationRuntime(
         val adapter = createMap(::onMapEvent)
         sdk = adapter
         sdkEnabled = adapter != null
+        if (sdkEnabled) clearExternal()
         guidanceVolumePercent = 100
         update(if (sdkEnabled) "已启用高德内嵌导航" else "高德内嵌导航初始化失败，仍可使用高德地图")
         reconcile()
@@ -165,6 +178,7 @@ internal class NavigationRuntime(
         stillValid: () -> Boolean,
     ): NavigationActionResult {
         if (closed || uriOpener == null || !operations.claimLaunch(operationId)) return rejected(operationId)
+        val requested = trip.copy(waypoints = trip.waypoints.toList())
         val waiting = NavigationActionResult(operationId, NavigationActionStatus.PENDING, "正在确认启动请求")
         fun executeAuthorized(authorization: String): NavigationActionResult {
             if (pending != null || recoveryBlocked || session.snapshot.starting != null ||
@@ -172,10 +186,10 @@ internal class NavigationRuntime(
             if (!runCatching(stillValid).getOrDefault(false)) return rejected(operationId)
             val adapter = sdk
             if (planId == null && pathId == null && adapter == null) {
-                return handoff(operationId, trip, authorization)
+                return handoff(operationId, requested, authorization)
             }
             if (adapter == null || planId == null || pathId == null || !hasLocation() ||
-                session.snapshot.plan?.request?.trip != trip) return rejected(operationId)
+                session.snapshot.plan?.request?.trip != requested) return rejected(operationId)
             val id = operations.begin(START)
             val request = session.reserveStart(id, planId, pathId)
             if (request == null || !save(PendingMapStart(operationId, request))) {
@@ -209,15 +223,29 @@ internal class NavigationRuntime(
     private fun rejected(id: String, reason: String = "行程已变更，请重新确认") =
         NavigationActionResult(id, NavigationActionStatus.FAILED, reason, NavigationActionError.INVALID_REQUEST)
 
-    private fun handoff(operationId: String, trip: NavigationTrip, authorization: String): NavigationActionResult {
+    private fun handoff(
+        operationId: String, trip: NavigationTrip, authorization: String, previous: ExternalRoute? = null,
+    ): NavigationActionResult {
         val open = uriOpener ?: return rejected(operationId)
+        if (handingOff || closed || sdkEnabled || recoveryBlocked || pending != null ||
+            (previous != null && previous !== externalRoute())) return rejected(operationId)
+        if (!NavigationHandoff.canHandoff(trip)) return rejected(operationId, "外部地图无法使用这些途经点，请重新选择")
         val uri = NavigationHandoff.handoffUri(trip)
+        handingOff = true
+        externalPreview = null
         operations.finish(authorization, SUCCEEDED)
         val id = operations.begin(URI_SUBMIT)
         val result = try {
             if (open(uri)) {
+                if (!closed && !sdkEnabled) rememberExternal(trip, previous)
                 operations.finish(id, HANDED_OFF)
-                NavigationActionResult(operationId, NavigationActionStatus.HANDED_OFF, "已交给外部地图，请在地图中确认")
+                val route = externalRoute()
+                val automatic = route != null && trip.waypoints.isNotEmpty() &&
+                    AmapExitService.requestStart(trip.waypoints.map { it.name } + trip.destination.name) {
+                        externalRoute() === route
+                    }
+                NavigationActionResult(operationId, NavigationActionStatus.HANDED_OFF,
+                    if (automatic) "已交给高德，正在核对途经点并尝试开始导航" else "已交给外部地图，请在地图中确认")
             } else {
                 operations.finish(id, FAILED)
                 NavigationActionResult(operationId, NavigationActionStatus.FAILED,
@@ -225,12 +253,48 @@ internal class NavigationRuntime(
             }
         } catch (_: Exception) {
             recoveryBlocked = true
+            clearExternal()
             operations.finish(id, UNKNOWN)
             NavigationActionResult(operationId, NavigationActionStatus.UNKNOWN, UNKNOWN_START)
+        } finally {
+            handingOff = false
         }
         lastStart = result
         update(result.message)
         return result
+    }
+
+    private fun rememberExternal(trip: NavigationTrip, previous: ExternalRoute?) {
+        val route = ExternalRoute(
+            previous?.id ?: "external-${java.util.UUID.randomUUID()}",
+            (previous?.revision ?: 0L) + 1, trip, main.elapsedMs(),
+        )
+        external = route
+        val expected = route.key
+        main.postDelayed({
+            if (external?.key == expected) {
+                clearExternal()
+                update(keepMessage = true)
+            }
+        }, EXTERNAL_MEMORY_MS)
+    }
+
+    private fun externalRoute(): ExternalRoute? = external?.takeIf {
+        !closed && !sdkEnabled && !recoveryBlocked && pending == null &&
+            main.elapsedMs() - it.sentAt in 0L until EXTERNAL_MEMORY_MS
+    }
+
+    fun externalTripKey(): String? = externalRoute()?.key
+
+    private fun clearExternal() {
+        external = null
+        externalPreview = null
+    }
+
+    fun forgetExternal(expected: String): String {
+        if (!main.isMainThread() || handingOff || external?.key != expected) return "行程记录已变化"
+        clearExternal()
+        return "已清除行程记录，不影响高德导航".also { update(it) }
     }
 
     private fun save(next: PendingMapStart?): Boolean {
@@ -302,6 +366,7 @@ internal class NavigationRuntime(
     @Volatile private var submitting: Submission? = null
 
     fun editableTrip(): NavigationTrip? {
+        externalRoute()?.trip?.let { return it.copy(waypoints = it.waypoints.toList()) }
         val state = latest
         if (!embeddedAvailable || recoveryBlocked || submitting != null || state.snapshot.stopping != null ||
             state.liveProgress()?.remainingVerified != true) return null
@@ -309,6 +374,7 @@ internal class NavigationRuntime(
     }
 
     private fun invalidatePreview() {
+        externalPreview = null
         confirmedPreview = null
         val old = preview
         preview = null
@@ -319,6 +385,19 @@ internal class NavigationRuntime(
         val frozen = trip.copy(waypoints = trip.waypoints.toList())
         onMain(onClosed = { done(null) }) {
             invalidatePreview()
+            val outside = externalRoute()
+            if (outside != null) {
+                // External AMap can only plan after handoff. Show the exact ordered
+                // stops for approval without claiming a calculated route or ETA.
+                if (handingOff || outside.key != expected || frozen.destination != outside.trip.destination ||
+                    frozen == outside.trip || !NavigationHandoff.canHandoff(frozen)) {
+                    done(null)
+                } else {
+                    externalPreview = ExternalPreview(outside, frozen, main.elapsedMs())
+                    done("外部高德路线")
+                }
+                return@onMain
+            }
             val active = session.snapshot.active
             val remaining = editableTrip()
             val origin = position()
@@ -365,6 +444,22 @@ internal class NavigationRuntime(
         val expired = "行程或预览已变更，请重新预览"
         if (!main.isMainThread()) return expired
         if (submitting != null) return "正在核对上次改线，请查看地图"
+        externalPreview?.let { confirmation ->
+            externalPreview = null
+            if (confirmation.route !== externalRoute() || confirmation.route.key != expected ||
+                confirmation.trip != trip || main.elapsedMs() - confirmation.at !in 0L until EDIT_CONFIRMATION_MS)
+                return expired
+            // Consume the preview before crossing the URI boundary. Never stop first
+            // and never mutate SDK state based on the external activity's acceptance.
+            val authorization = operations.begin(TRIP_AUTHORIZATION)
+            val result = try {
+                handoff(authorization, confirmation.trip, authorization, confirmation.route)
+            } finally {
+                operations.finish(authorization, REJECTED)
+            }
+            if (result.status == NavigationActionStatus.FAILED) onFailure()
+            return result.message
+        }
         val confirmed = confirmedPreview ?: return expired
         confirmedPreview = null
         if (main.elapsedMs() - confirmed.confirmedAtMs !in 0L until EDIT_CONFIRMATION_MS) return expired
@@ -532,7 +627,15 @@ internal class NavigationRuntime(
 
     fun stopExternalFromVoice(): String {
         if (closed || recoveryBlocked || pending != null || activeTrip() != null) return "请在地图内确认并结束导航"
-        return AmapExitService.requestStop()
+        val expected = externalTripKey()
+        val result = AmapExitService.requestStop()
+        if (expected != null && AmapExitService.enabled.value) onMain {
+            if (external?.key == expected) {
+                clearExternal()
+                update(result)
+            }
+        }
+        return result
     }
 
     private fun recordUnavailable(operation: NavigationOperation, outcome: NavigationOutcome, message: String): String =
@@ -751,7 +854,10 @@ internal class NavigationRuntime(
 
     private fun update(message: String? = null, keepMessage: Boolean = false) {
         if (closed) return
+        val outside = externalRoute()
         val state = NavigationRuntimeUi(
+            externalKey = outside?.key,
+            externalTrip = outside?.trip?.let { it.copy(waypoints = it.waypoints.toList()) },
             sdkConfigured = key.isNotBlank(), embeddedEnabled = sdkEnabled,
             snapshot = session.snapshot.copy(plan = null),
             lastStart = lastStart,
@@ -770,6 +876,7 @@ internal class NavigationRuntime(
 
     override fun close() {
         closed = true
+        clearExternal()
         sdkPlan?.first?.let { completeSdkPlan(it, null) }
         invalidatePreview()
         submitting = null
@@ -790,6 +897,7 @@ internal class NavigationRuntime(
         private const val CHECKING_ROUTE = "正在核对剩余路线"
         private const val PLAN_TIMEOUT_MS = 12_000L
         private const val EDIT_CONFIRMATION_MS = 60_000L
+        private const val EXTERNAL_MEMORY_MS = 4 * 60 * 60 * 1000L
         private const val SEARCH_RESULTS_MS = 30_000L
         private val COMMANDS = setOf(
             "剩余里程", "还剩多少公里", "还要走多远", "导航还剩多远", "还剩多远",

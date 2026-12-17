@@ -30,6 +30,17 @@ class NavigationInputParityTest {
         assertNull(coordinator.freeze("unknown")["focus"])
     }
 
+    @Test fun aWakeWordOrRepeatUsesOnlyThePresentedListWithoutRequerying() = with(Fixture()) {
+        val shown = offer()
+        inputs.capture("repeat", "有哪些候选？")
+        assertEquals(shown.prompt, inputs.adopt(AdoptedTurn("repeat", "")))
+        respond("你好麦麦", "wake")
+        assertSame(shown, panel)
+        assertTrue(effects.isEmpty())
+        respond("就选第二个吧", "choice")
+        assertEquals("B", effects.single().trip.stops.single().selectedId)
+    }
+
     @Test fun interruptionSuspendsTheDrawnQuestionUntilExplicitValidatedResume() {
         for (command in listOf("上海天气怎么样", "打开空调")) with(Fixture()) {
             val old = offer()

@@ -1,5 +1,6 @@
 package com.autovoice.app
 
+import com.autovoice.common.SpeechPosition
 import android.content.Context
 import com.autovoice.audiofrontend.RenderReferenceFrame
 import com.autovoice.audiofrontend.RenderReferenceSink
@@ -71,7 +72,13 @@ internal class AppVoiceAssembly(private val context: Context) : VoiceSessionFact
         cleanup.addLast { scope.cancel() }
         try {
             val owner = GatewayConnectionOwner(cfg.cloud, scope, newsEnabled = BuildConfig.NEWS_STREAM,
-                locationProvider = { vehicleContext.snapshot().position?.let { it.latitude to it.longitude } },
+                locationProvider = {
+                    vehicleContext.snapshot().position?.let { point ->
+                        SpeechPosition(point.latitude, point.longitude, point.phoneFix?.let {
+                            SpeechPosition.GpsFix(it.capturedAtEpochMs, it.ageMs, it.accuracyMeters)
+                        })
+                    }
+                },
                 captureNavigation = navigationInput::wireContext,
                 captureContext = contexts::freeze,
             )

@@ -83,7 +83,7 @@ public enum NavigationModelPolicy implements ModelToolPolicy {
             }
             prompt += "\n单目的地导航必须先调用 resolve_navigation 展示候选；本轮不要自行选择候选，"
                     + "也不要直接调用 navigate。用户下一轮明确说序号或名称后才开始导航。"
-                    + "多地点导航把所有地点按口述顺序放进一次 resolve_navigation；系统会为每站"
+                    + "多地点导航把所有地点按实际到访顺序放进一次 resolve_navigation。先说终点再说途经点时，终点放最后。例如导航回家先去超市，依次传超市、家。系统会为每站"
                     + "保留候选并创建草稿，等待用户确认。"
                     + "多条件找地点时，把明确的品牌、类别、具体别名、描述性特征和当前营业要求写进逐站 constraints。"
                     + "先区分目的地、到访目的和地点筛选条件：去明确地点买杯咖啡、喝咖啡、吃饭、接人、送人、逛逛或购物，"

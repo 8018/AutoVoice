@@ -306,8 +306,10 @@ public final class SegmentPipeline {
 
     private void recordOnlineSuccess(OnlineSpeechResult result, String utteranceId, long start, boolean redact) {
         if (result == null || result.asrText().isBlank() || ContentSafety.blocked("asr", result.asrText())) return;
-        recorder.record(utteranceId, TelemetryStages.CLOUD_ASR, "info",
+        var event = new com.autovoice.server.contracts.telemetry.TelemetryEvent(
+                TelemetryStages.CLOUD_ASR, System.currentTimeMillis(), "info",
                 Map.of("backend", online.id(), "text", redact ? "[redacted]" : result.asrText(), "durationMs", elapsedMs(start)));
+        recorder.recordRecognition(utteranceId, event, result.asrText());
     }
 
     /** 耗时（毫秒，最小 1 防止 0 被面板当缺省值）。 */

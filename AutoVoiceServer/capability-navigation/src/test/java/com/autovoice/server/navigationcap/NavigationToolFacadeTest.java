@@ -52,6 +52,20 @@ class NavigationToolFacadeTest {
         assertEquals(result.stops().getFirst().result(), result.stops().getLast().result());
     }
 
+    @Test void emptyOptionalConstraintsStillAllowCandidateLookup() {
+        var facade = new NavigationToolFacade(tools(), (tool, args) -> """
+            {"pois":[{"name":"星巴克","city":"上海市","location":"121.43,31.19"}]}
+            """);
+        var result = facade.query("导航回家，先去星巴克", """
+                {"destinations":["星巴克","家"],"constraints":[],"city":"上海"}
+                """, NavigationTrace.NONE);
+        assertEquals("星巴克", result.stops().getFirst().result().places().getFirst().name());
+        assertEquals("home", result.stops().getLast().result().savedRef());
+        assertThrows(IllegalArgumentException.class, () -> facade.query("先去星巴克再回家", """
+                {"destinations":["星巴克","家"],"constraints":[{"brand":"星巴克"}]}
+                """, NavigationTrace.NONE));
+    }
+
     @Test void typedBrandEvidenceKeepsSourceAndObservationTime() {
         var facade = new NavigationToolFacade(tools(), (tool, args) -> """
             {"pois":[{"name":"星巴克甲店","city":"上海市","location":"121.43,31.19"}]}
@@ -141,6 +155,63 @@ class NavigationToolFacadeTest {
                 assertEquals(entry.getValue(), rows.get(0).path("poiname").asText());
             }
         }
+    }
+
+    @Test void aCitySplitFromTheFinalStationDoesNotConstrainTheLocalWaypoint() {
+        for (String station : List.of("深圳北站", "北站")) {
+            var cities = new ArrayList<String>();
+            var facade = new NavigationToolFacade(tools(), (tool, args) -> {
+                assertEquals("maps_text_search", tool);
+                cities.add(text(args, "city"));
+                return """
+                    {"pois":[{"name":"保定东湖公园","city":"保定市","location":"115.5,38.9"},
+                             {"name":"深圳北站","city":"深圳市","location":"114.03,22.61"}]}
+                    """;
+            });
+            var args = JSON.createObjectNode().put("city", "深圳").put("locationReferenceCity", "保定市");
+            args.putArray("destinations").add(station).add("东湖公园");
+            var result = facade.query("导航去深圳北站，途经东湖公园", args.toString(), NavigationTrace.NONE);
+            assertEquals(List.of("保定市", "深圳"), cities);
+            assertEquals("保定东湖公园", result.stops().getFirst().result().places().getFirst().name());
+            assertEquals("深圳北站", result.stops().getLast().result().places().getFirst().name());
+        }
+    }
+
+    @Test void cityScopeBelongsToItsStopAndUnattachedExplicitScopeIsPreserved() throws Exception {
+        var cities = new ArrayList<String>();
+        var facade = new NavigationToolFacade(tools(), (tool, args) -> {
+            assertEquals("maps_text_search", tool);
+            cities.add(text(args, "city"));
+            return "{}";
+        });
+        facade.resolve("""
+            {"destinations":["保定东湖公园","郑州东站","深圳北站"],"city":"深圳","locationReferenceCity":"北京"}
+            """);
+        assertEquals(List.of("保定", "郑州", "深圳"), cities);
+        cities.clear();
+        facade.resolve("""
+            {"destinations":["东湖公园","爱情广场"],"city":"保定","locationReferenceCity":"上海"}
+            """);
+        assertEquals(List.of("保定", "保定"), cities);
+    }
+
+    @Test void localShortNamesDoNotAdmitDifferentFacilitiesOrDifferentCities() throws Exception {
+        var facade = new NavigationToolFacade(tools(), (tool, args) -> """
+                {"pois":[{"name":"保定东湖公园南门","city":"保定市","location":"115.55,38.91"},
+                         {"name":"东湖","city":"保定市","location":"115.55,38.92"},
+                         {"name":"保定东湖景区","city":"保定市","location":"115.55,38.93"},
+                         {"name":"保定市东湖公园","city":"保定市","location":"115.55,38.94"},
+                         {"name":"东湖公园","city":"深圳市","location":"114.03,22.61"},
+                         {"name":"保定东站","city":"保定市","location":"115.59,38.97"},
+                         {"name":"保定东站(公交站)","city":"保定市","location":"115.59,38.98"}]}
+                """);
+        var stops = JSON.readTree(facade.resolve("""
+            {"destinations":["东湖公园","东站"],"locationReferenceCity":"保定市"}
+            """)).path("destinations");
+        assertEquals(1, stops.get(0).path("candidates").size());
+        assertEquals("保定市东湖公园", stops.get(0).path("candidates").get(0).path("poiname").asText());
+        assertEquals(1, stops.get(1).path("candidates").size());
+        assertEquals("保定东站", stops.get(1).path("candidates").get(0).path("poiname").asText());
     }
 
     @Test void namedLakeFacilitiesRemainSelectableWhenExplicitlyRequested() throws Exception {
@@ -249,8 +320,9 @@ class NavigationToolFacadeTest {
         facade.resolve("{\"destinations\":[\"模糊地点\"],\"city\":\"保定\",\"limit\":1}",
                 com.autovoice.server.navigationcap.NavigationTrace.create((id,e)->events.add(e),"public",""));
         assertTrue(events.stream().anyMatch(e->"maps_geo".equals(e.payload().get("tool")) && Integer.valueOf(1).equals(e.payload().get("parsedResultCount"))));
-        assertTrue(events.stream().anyMatch(e->"geocode".equals(e.payload().get("phase")) && "passed_filter".equals(e.payload().get("reason"))));
-        assertTrue(events.stream().anyMatch(e->"final_selection".equals(e.payload().get("phase"))));
+        assertTrue(events.stream().anyMatch(e->"navigation_stop".equals(e.stage())
+                && e.payload().get("selected") instanceof List<?> selected && selected.size()==1));
+        assertFalse(events.stream().anyMatch(e->"navigation_candidate".equals(e.stage())));
     }
     @Test void simultaneousTracesStayIsolatedWhileSharingTheFacade() throws Exception {
         var a=new java.util.concurrent.CopyOnWriteArrayList<com.autovoice.server.contracts.telemetry.TelemetryEvent>();
@@ -296,7 +368,7 @@ class NavigationToolFacadeTest {
         assertEquals(JSON.readTree(facade.resolve(args)),traced);
         assertTrue(traced.path("blocked").asBoolean());
         assertTrue(events.stream().anyMatch(e -> e.stage().equals("navigation_query") && Integer.valueOf(1).equals(e.payload().get("stopIndex"))));
-        assertTrue(events.stream().anyMatch(e -> "category_mismatch".equals(e.payload().get("reason"))));
+        assertTrue(events.stream().anyMatch(e -> e.payload().get("rejected") instanceof java.util.Map<?,?> reasons && reasons.containsKey("category_mismatch")));
         assertTrue(events.stream().anyMatch(e -> "conditions_unverified".equals(e.payload().get("outcome"))));
         assertFalse(events.toString().contains("私人路"));
         assertFalse(events.toString().contains("116.38"));
@@ -1506,6 +1578,71 @@ class NavigationToolFacadeTest {
                 {"destinations":["火车站"],"location":"104.06,30.65"}
                 """)).path("destinations").get(0).path("candidates");
         assertTrue(result.isEmpty());
+    }
+
+    @Test void shoppingSquareBranchesRemainDistinctWithoutAcceptingAccessoryPois() throws Exception {
+        var facade = new NavigationToolFacade(tools(), (name, args) -> {
+            if (name.equals("maps_regeocode")) return "{\"city\":\"成都市\"}";
+            assertEquals("maps_text_search", name);
+            return """
+                {"pois":[{"name":"万达广场(金牛店)","city":"成都市","location":"104.07,30.65"},
+                         {"name":"万达广场（锦华路店）","city":"成都市","location":"104.08,30.65"},
+                         {"name":"万达广场(金牛店)停车场","city":"成都市","location":"104.09,30.65"},
+                         {"name":"万达广场(南门)","city":"成都市","location":"104.10,30.65"},
+                         {"name":"万达广场(外地店)","city":"北京市","location":"116.4,39.9"}]}
+                """;
+        });
+        var result = JSON.readTree(facade.resolve("""
+                {"destinations":["万达广场"],"location":"104.06,30.65"}
+                """)).at("/destinations/0/candidates");
+        assertEquals(2, result.size());
+        assertEquals("万达广场(金牛店)", result.at("/0/poiname").asText());
+        assertEquals("万达广场（锦华路店）", result.at("/1/poiname").asText());
+    }
+
+    @Test void denseRailSearchStopsEnrichmentAndLeavesTimeForTheNextStop() throws Exception {
+        var now = new AtomicLong();
+        var calls = new AtomicInteger();
+        var raw = JSON.createObjectNode();
+        var pois = raw.putArray("pois");
+        for (int i = 0; i < 22; i++) pois.addObject().put("name", "测试" + i + "站").put("city", "成都市");
+        var facade = new NavigationToolFacade(tools(), (name, args) -> {
+            if (name.equals("maps_regeocode")) return "{\"city\":\"成都市\"}";
+            if (name.equals("maps_text_search") && args.contains("学校")) return """
+                    {"pois":[{"name":"学校","city":"成都市","location":"104.071,30.65"}]}
+                    """;
+            if (!name.equals("maps_geo")) return raw.toString();
+            int index = calls.getAndIncrement();
+            String point = index == 2 ? "104.8,30.65" : "104.0" + (9-index%5) + ",30.65";
+            return "{\"geocodes\":[{\"city\":\"成都市\",\"location\":\"" + point + "\"}]}";
+        }, now::get, ms -> now.addAndGet(TimeUnit.MILLISECONDS.toNanos(ms)));
+        var result = JSON.readTree(facade.resolve("""
+                {"destinations":["火车站","学校"],"location":"104.06,30.65"}
+                """)).path("destinations");
+        assertEquals(3, result.get(0).path("candidates").size());
+        assertEquals("测试3站", result.at("/0/candidates/0/poiname").asText());
+        assertEquals("学校", result.at("/1/candidates/0/poiname").asText());
+        assertEquals(4, calls.get());
+        assertEquals(1200, TimeUnit.NANOSECONDS.toMillis(now.get()));
+    }
+
+    @Test void sparseRailSearchBoundsWaitEvenWithoutUsableCoordinates() {
+        var now = new AtomicLong();
+        var calls = new AtomicInteger();
+        var raw = JSON.createObjectNode();
+        var pois = raw.putArray("pois");
+        for (int i = 0; i < 22; i++) pois.addObject().put("name", "测试" + i + "站");
+        var facade = new NavigationToolFacade(tools(), (name, args) -> {
+            if (name.equals("maps_regeocode")) return "{\"city\":\"成都市\"}";
+            if (!name.equals("maps_geo")) return raw.toString();
+            calls.incrementAndGet();
+            now.addAndGet(TimeUnit.MILLISECONDS.toNanos(900));
+            return "{}";
+        }, now::get, ms -> now.addAndGet(TimeUnit.MILLISECONDS.toNanos(ms)));
+        facade.resolve("""
+                {"destinations":["火车站"],"location":"104.06,30.65"}
+                """);
+        assertTrue(calls.get() > 0 && calls.get() <= 3);
     }
 
     @Test

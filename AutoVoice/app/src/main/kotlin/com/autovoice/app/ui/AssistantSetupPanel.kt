@@ -61,9 +61,9 @@ internal fun AssistantSetupPanel(
         }) { Text(if (state.recording) "说完了" else "应用内试说") }
     }
     TextButton(onClick = { onAction(SetupAction.ACCESSIBILITY) }) {
-        Text(if (state.canExitAmap) "高德导航退出已启用 · 管理" else "开启外部高德导航退出")
+        Text(if (state.canExitAmap) "高德导航辅助已启用 · 管理" else "开启外部高德导航辅助")
     }
-    if (!state.canExitAmap) Text("在无障碍设置中选择「小麦 · 高德导航退出」。仅在收到结束导航指令时操作高德退出按钮，不保存界面内容。")
+    if (!state.canExitAmap) Text("在无障碍设置中选择「小麦 · 高德导航辅助」。确认多站路线后可自动点击开始导航，也可语音退出导航。")
     TextButton(onClick = { onAction(SetupAction.TOGGLE_PERMISSIONS) }) { Text("导航定位与离线资源权限") }
     if (state.permissionsExpanded) {
         TextButton(onClick = {

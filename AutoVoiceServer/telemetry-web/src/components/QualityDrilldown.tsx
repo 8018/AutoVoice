@@ -1,9 +1,41 @@
 import { useEffect, useState } from "react";
-import { query, type Detail, type Page, type Summary, type Filters } from "../qualityApi";
+import { query, type Detail, type Fact, type Page, type Summary, type Filters } from "../qualityApi";
 import { labels, stages } from "../qualityLabels";
 import { fetchRound } from "../api";
 import Timeline from "./Timeline";
 import AudioPlayer from "./AudioPlayer";
+
+function recognition(fact: Fact) {
+  const channels = [
+    { source: "云端", text: fact.asrCloud?.trim() },
+    { source: "本地", text: fact.asrLocal?.trim() },
+  ];
+  return channels.map(({ source, text }) => {
+    const redacted = text?.toLowerCase() === "[redacted]";
+    return { source, recorded: !!text, readable: !!text && !redacted,
+      value: redacted ? "历史已脱敏，不可恢复" : text || "无记录" };
+  });
+}
+
+function RecognitionPreview({ fact }: { fact: Fact }) {
+  const channels = recognition(fact);
+  const best = channels.find(c => c.readable) ?? channels.find(c => c.recorded);
+  if (!best) return <small>无记录</small>;
+  return <>
+    <span className="qasr-source">{best.source}</span>
+    <span className="qasr-preview" dir="auto">{best.value}</span>
+  </>;
+}
+
+function RecognitionDetail({ fact }: { fact: Fact }) {
+  return <div className="qasr-detail" role="group" aria-label="识别结果">
+    <h3>识别结果</h3>
+    <dl>{recognition(fact).map(c => <div key={c.source}>
+      <dt>{c.source}识别</dt>
+      <dd dir="auto">{c.value}</dd>
+    </div>)}</dl>
+  </div>;
+}
 
 function Recording({id,denied}:{id:string;denied:()=>void}) {
   const [src,setSrc]=useState("");
@@ -87,9 +119,10 @@ export default function QualityDrilldown({summary:s,initial,denied,back,changed}
         <input name="maxMs" aria-label="跨度上限" defaultValue={filters.maxMs} type="number" min="1" placeholder="跨度 < ms"/>
         <button>筛选</button>
       </form>
-      <div className="qscroll"><table><thead><tr>{["轮次","设备","开始时间","仲裁","执行","播放","跨度"].map(h=><th key={h}>{h}</th>)}</tr></thead>
+      <div className="qscroll"><table className="qrounds"><thead><tr>{["轮次","识别结果","设备","开始时间","仲裁","执行","播放","跨度"].map(h=><th key={h}>{h}</th>)}</tr></thead>
         <tbody>{rows.items.map(f=><tr key={f.utteranceId}>
-          <td><button aria-label={"查看 "+f.utteranceId} onClick={()=>setId(f.utteranceId)}>{f.utteranceId}</button></td>
+          <td><button className="qround-id" title={f.utteranceId} aria-label={"查看 "+f.utteranceId} onClick={()=>setId(f.utteranceId)}>{f.utteranceId}</button></td>
+          <td className="qasr-cell"><RecognitionPreview fact={f}/></td>
           <td>{f.deviceId||"未标识"}</td><td>{new Date(f.startMs).toLocaleString()}</td>
           {stages.map(k=><td key={k} className={f[k]==="failed"?"qalert":""}>{labels[f[k]]}</td>)}
           <td>{f.spanMs===null?"—":f.spanMs+" ms"}</td>
@@ -101,6 +134,7 @@ export default function QualityDrilldown({summary:s,initial,denied,back,changed}
       </div>
     </>}
     {detail&&<>
+      <RecognitionDetail fact={detail.fact}/>
       <p>开始 {new Date(detail.fact.startMs).toISOString()} · 封包 {detail.fact.endMs ? new Date(detail.fact.endMs).toISOString() : "无记录"}</p>
       <p>{stages.map(k=>labels[k]+" · "+labels[detail.fact[k]]).join(" ")}</p>
       <h3>命中证据</h3>

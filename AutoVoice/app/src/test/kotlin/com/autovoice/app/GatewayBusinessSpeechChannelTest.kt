@@ -1,5 +1,6 @@
 package com.autovoice.app
 
+import com.autovoice.common.SpeechPosition
 import com.autovoice.common.GatewayBusinessSpeechChannel
 import com.autovoice.common.GatewayProtocolSender
 import com.autovoice.gatewayclient.GatewayClient
@@ -112,7 +113,7 @@ class GatewayBusinessSpeechChannelTest {
         val gate = RecognitionGate().apply { startRecognition() }
         val enteredReady = CompletableDeferred<Unit>()
         val releaseReady = CompletableDeferred<Unit>()
-        var position: Pair<Double, Double>? = 30.65 to 104.06
+        var position = SpeechPosition(30.65, 104.06, SpeechPosition.GpsFix(1_800_000_000_000L, 900, 5f))
         var reads = 0
         val speech = GatewayBusinessSpeechChannel(
             client, bridge, GatewayProtocolSender(client), scope,
@@ -127,7 +128,7 @@ class GatewayBusinessSpeechChannelTest {
         )
         try {
             speech.beginStreamingTurn("turn-1", gate.admitInput().let { permit -> { gate.accepts(permit) } })
-            position = 39.9 to 116.4
+            position = SpeechPosition(39.9, 116.4)
             speech.beginStreamingTurn("turn-1", gate.admitInput().let { permit -> { gate.accepts(permit) } }) // another VAD segment must preserve the first fix
             speech.appendStreamingAudio(byteArrayOf(1, 2, 3, 4))
             withTimeout(2_000) { enteredReady.await() }
@@ -151,6 +152,14 @@ class GatewayBusinessSpeechChannelTest {
             val start = payloads.first { it.has("utteranceId") }
             assertEquals(30.65, start.get("latitude").asDouble)
             assertEquals(104.06, start.get("longitude").asDouble)
+            val fix = start.getAsJsonObject("locationContext")
+            assertEquals("WGS84", fix.get("coordinateSystem").asString)
+            assertEquals(30.65, fix.get("latitude").asDouble)
+            assertEquals(104.06, fix.get("longitude").asDouble)
+            assertEquals(900, fix.get("ageMs").asInt)
+            assertEquals(1_800_000_000_000L, fix.get("capturedAtEpochMs").asLong)
+            assertEquals(5f, fix.get("accuracyMeters").asFloat)
+            assertEquals("cached", fix.get("source").asString)
             assertEquals(2, reads)
             assertEquals(1, sentTypes.count { it == "audio_end" })
             assertTrue(audioChunks.single().contentEquals(byteArrayOf(1, 2, 3, 4)))
