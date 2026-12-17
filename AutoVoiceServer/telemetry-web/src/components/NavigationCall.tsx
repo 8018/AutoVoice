@@ -56,7 +56,11 @@ export default function NavigationCall({events,offset}:{events:TelemetryEvent[],
   function name(value:unknown):string {
     const p = fields(value);
     if (p.label) return String(p.label);
-    if (p.ref) return String(labels[String(p.ref)] ?? "已脱敏·"+p.ref);
+    if (p.ref) {
+      const label = labels[String(p.ref)];
+      if (typeof label === "string") return label;
+      return "未保存名称（"+p.ref+"）";
+    }
     return "未记录";
   }
   function parameters(p:Fields):string {

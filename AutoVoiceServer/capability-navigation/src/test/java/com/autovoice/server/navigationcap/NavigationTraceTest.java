@@ -34,6 +34,30 @@ class NavigationTraceTest {
         assertEquals(Map.of("category_mismatch",1),events.getLast().payload().get("rejected"));
     }
 
+    @Test void exactNamesAreSeparateFromPublicTelemetryEvenWithPunctuationAndNumbers() {
+        var labels = new HashMap<String,String>();
+        var events = new ArrayList<TelemetryEvent>();
+        var recorder = new com.autovoice.server.contracts.telemetry.TelemetryRecorder() {
+            public void record(String id, TelemetryEvent event) { events.add(event); }
+            public void recordNavigation(String id, TelemetryEvent event, Map<String,String> places) {
+                labels.putAll(places);
+                record(id,event);
+            }
+        };
+        var trace = NavigationTrace.create(recorder,"turn","");
+        String name = "A&B·广场（1号楼/2F）";
+        trace.arguments("bound","{\"destinations\":[\""+name+"\"],\"location\":\"115.4,38.8\"}");
+        trace.query(0,"maps_text_search","{\"keywords\":\""+name+"\",\"key\":\"private-key\"}",1,"ok",2,
+                List.of(name,"示例店+东门"));
+        trace.query(0,"maps_search_detail","{\"id\":\"private-id\"}",1,"ok",1,List.of(name));
+        trace.stop(0,"resolved",List.of(name));
+        trace.finish("resolved",189);
+        assertEquals(Set.of(name,"示例店+东门"),new HashSet<>(labels.values()));
+        assertEquals(name,labels.get("v1"));
+        assertFalse(events.toString().contains(name));
+        assertFalse(events.toString().contains("private-"));
+    }
+
     @Test void unknownNamesStayOpaqueEvenWhenTheyLookLikePublicFacilities() {
         List<TelemetryEvent> events = new ArrayList<>();
         var trace = NavigationTrace.create((id,event)->events.add(event),"turn","");

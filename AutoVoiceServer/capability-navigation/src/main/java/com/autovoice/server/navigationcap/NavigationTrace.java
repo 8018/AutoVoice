@@ -59,17 +59,16 @@ public final class NavigationTrace implements ToolCallTrace {
     private synchronized Map<String,Object> value(String field, String raw) {
         if (raw == null || raw.isBlank()) return Map.of("present",false);
         // Opaque references, not unsalted hashes of guessable homes/coordinates. Bound retained memory.
-        String ref = raw.length() > 256 || references.size() >= 128 && !references.containsKey(raw)
+        String ref = raw.length() > 256 || references.size() >= 256 && !references.containsKey(raw)
                 ? "overflow" : references.computeIfAbsent(raw, ignored -> "v"+(references.size()+1));
         boolean readable = publicLabel(field,raw);
         var out = new LinkedHashMap<String,Object>();
         out.put("ref",ref); out.put("present",true); out.put("redacted",!readable);
         out.put("matchedInput",!input.isEmpty() && raw.length() <= 80 && input.contains(raw));
         if (readable) out.put("label",raw);
-        else if (!ref.equals("overflow") && !Set.of("address","id").contains(field)
-                && raw.matches("[\\p{IsHan}A-Za-z0-9（）()·号 -]{1,80}")
-                && !raw.matches(".*(?:[0-9]{7}|[0-9]+(?:号楼|单元|室)|(?i:token|secret|password|api.?key)).*"))
-            labels.put(ref,raw);
+        // Preserve the exact navigation text, including punctuation and branch numbers,
+        // only in the separate restricted quality channel. Never project IDs or coordinates.
+        else if (!ref.equals("overflow") && !field.equals("id")) labels.put(ref,raw);
         return out;
     }
 
