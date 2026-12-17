@@ -94,6 +94,10 @@ class SkillPlatformReleaseTest {
             c.putArray("modelTurns").addObject().putArray("choices").addObject().putObject("message").put("content", "固定回复");
             c.set("assertions", regression.path(id).path("assertions"));
         }
+        for (var row : list) if (Set.of("W01","X03").contains(row.path("caseId").asText()))
+            ((ObjectNode) row.path("context")).putArray("unavailableModelTurns").addObject()
+                    .putArray("choices").addObject().putObject("message").put("content",
+                            com.autovoice.server.skillmcp.SkillRequestAssembler.UNAVAILABLE);
         return doc;
     }
 
@@ -147,7 +151,15 @@ class SkillPlatformReleaseTest {
             calls.add(new Event("source", 1, "amap-maps", "maps_weather", JSON.createObjectNode().putObject("arguments")));
         var events = new ArrayList<Event>();
         events.add(new Event("context", 0, "", "", JSON.createObjectNode()));
-        events.add(new Event("model", 1, "", "test", JSON.createObjectNode().put("requestHash", "e".repeat(64))));
+        var model = JSON.createObjectNode().put("requestHash", "e".repeat(64));
+        model.putArray("tools");
+        if ("baseline".equals(variant) && "W01".equals(id) && run.path("fixtures").isEmpty()
+                && !run.path("context").has("unavailableModelTurns")) {
+            calls.clear();
+            reply = JSON.createObjectNode().put("kind", "text").put("text",
+                    com.autovoice.server.skillmcp.SkillRequestAssembler.UNAVAILABLE);
+        }
+        events.add(new Event("model", 1, "", "test", model));
         events.addAll(calls);
         var result = new Result(run.at("/manifest/contentHash").asText(), List.of("e".repeat(64)), events, reply,
                 Map.of("elapsedMs", 6L, "candidateMs", 5L, "firstSignalMs", 1L), "ok", List.of());
@@ -184,6 +196,22 @@ class SkillPlatformReleaseTest {
             service.runTaskNow(single.taskId());
         }
         return onlyRegression(c, suiteHash);
+    }
+
+    @Test void firstRangeMustNotReplayCandidateToolsOnBaseline() throws Exception {
+        setupWeatherSkill();
+        var view = candidate("{\"connections\":[\"amap-maps\"],\"skills\":[\"umbrella\"]}");
+        var manifest = view.candidate().manifest();
+        var weather = new EvaluationSuiteStore(legacy).read(suiteHash()).stream().filter(c -> c.caseId().equals("W01")).findFirst().orElseThrow();
+        assertTrue(SkillPlatformEvaluation.newlyRouted(weather, service.activeManifest(), manifest));
+        assertFalse(SkillPlatformEvaluation.newlyRouted(weather, manifest, manifest));
+        assertFalse(SkillPlatformEvaluation.newlyRouted(new EvaluationSuiteStore(legacy).read(suiteHash()).stream().filter(c -> c.caseId().equals("G09")).findFirst().orElseThrow(),
+                service.activeManifest(), manifest));
+        var limited = SkillPlatformEvaluation.unavailableBaseline(weather);
+        assertTrue(limited.assertions().path("noTools").asBoolean());
+        assertTrue(limited.fixtures().isEmpty());
+        assertEquals(1, limited.modelTurns().size());
+        assertEquals(1, weather.assertions().at("/calls/maps_weather").asInt());
     }
 
     @Test void initialProjectionIsManagedBeforeFirstRelease() {

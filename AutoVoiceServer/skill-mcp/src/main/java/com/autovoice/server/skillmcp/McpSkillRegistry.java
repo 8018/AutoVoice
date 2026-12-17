@@ -308,7 +308,8 @@ public final class McpSkillRegistry implements AutoCloseable {
         if (!next.managed() || !previous.managed()) return;
         if (next.releaseSeq() < previous.releaseSeq())
             throw new IllegalArgumentException("stale release sequence " + next.releaseSeq());
-        if (next.releaseSeq() == previous.releaseSeq() && !next.contentHash().equals(previous.contentHash()))
+        if (next.releaseSeq() == previous.releaseSeq() && !next.contentHash().equals(previous.contentHash())
+                && !previous.sameInitialProjection(next))
             throw new IllegalArgumentException("conflicting content for release sequence " + next.releaseSeq());
         if (next.releaseSeq() > previous.releaseSeq() && !next.acceptedFromHashes().isEmpty()
                 && !next.acceptedFromHashes().contains(previous.contentHash()))

@@ -182,7 +182,6 @@ export default function ReleasePage({ workspace, targetReleaseSeq, onSelectRelea
         {frozenReason && <p className="err" role="note">{frozenReason}</p>}
       </section>
       <section className="p-panel" aria-label="运行状态">
-        <h3>网关实例（兼容运行快照）</h3>
         <RuntimeStatus onVerified={() => {}} />
       </section>
     </div>

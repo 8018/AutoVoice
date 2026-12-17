@@ -306,7 +306,15 @@ final class SkillPlatformEvaluation {
         if (example.expected() != null && !example.expected().isBlank())
             assertions.putArray("replyContains").add(example.expected());
         if (example.requiredTool() != null && !example.requiredTool().isBlank()) {
-            assertions.putObject("calls").put(example.requiredTool(), 1);
+            // Alternate search argument fixtures describe one call. Weather comparisons need one query per city.
+            long expectedCalls = 1;
+            if ("maps_weather".equals(example.requiredTool())) {
+                Set<String> cities = new HashSet<>();
+                for (var f : fixtures) if ("maps_weather".equals(f.path("name").asText()))
+                    cities.add(f.at("/arguments/city").asText());
+                expectedCalls = cities.size();
+            }
+            assertions.putObject("calls").put(example.requiredTool(), Math.max(1, expectedCalls));
         }
         if (example.forbiddenTool() != null && !example.forbiddenTool().isBlank())
             assertions.putArray("forbiddenTools").add(example.forbiddenTool());
@@ -348,6 +356,26 @@ final class SkillPlatformEvaluation {
         finally { executing.remove(taskId); }
     }
 
+    // A first-time range cannot legally replay the candidate's tool calls. The suite
+    // freezes a separate response for that arm. Existing routes retain identical tests.
+    static boolean newlyRouted(EvaluationSuiteStore.Case row, RuntimeManifest baseline, RuntimeManifest candidate) {
+        var decision = SkillRouter.route(row.input(), SkillRouter.Context.EMPTY);
+        return decision.business() && row.history().isEmpty() && !StudioNavigationEvidence.requested(row)
+                && baseline.routes().stream().noneMatch(route -> route.range().equals(decision.range()))
+                && candidate.routes().stream().anyMatch(route -> route.range().equals(decision.range()));
+    }
+
+    static EvaluationSuiteStore.Case unavailableBaseline(EvaluationSuiteStore.Case row) {
+        var assertions = JSON.createObjectNode().put("group", row.group()).put("intent", "none").put("noTools", true);
+        assertions.putArray("replyContains").add(SkillRequestAssembler.UNAVAILABLE);
+        assertions.set("forbiddenTools", row.assertions().path("forbiddenTools").isArray()
+                ? row.assertions().get("forbiddenTools") : JSON.createArrayNode());
+        ObjectNode context = row.context().deepCopy();
+        JsonNode turns = context.remove("unavailableModelTurns");
+        return new EvaluationSuiteStore.Case(row.caseId(), row.input(), context, row.history(), row.clock(),
+                turns == null ? JSON.createArrayNode() : turns, JSON.createArrayNode(), assertions);
+    }
+
     private TaskView executeClaimed(String taskId) {
         TaskView task = store.task(taskId);
         if (task == null) throw new ResponseStatusException(HttpStatus.NOT_FOUND, "任务不存在");
@@ -386,10 +414,18 @@ final class SkillPlatformEvaluation {
             var manifest = armBaseline ? baseline : candidateManifest;
             String prompt = service.promptForManifest(manifest, "business");
             long start = System.nanoTime();
+            boolean unavailable = armBaseline && "regression".equals(task.purpose())
+                    && newlyRouted(test, baseline, candidateManifest);
+            if (unavailable) test = unavailableBaseline(test);
             var actual = evaluations.execute(UUID.randomUUID().toString(), armBaseline ? "baseline" : "candidate",
                     manifest, prompt, test, item.mode(), item.trial());
             long elapsed = TimeUnit.NANOSECONDS.toMillis(System.nanoTime() - start);
             var grade = StudioRunner.grade(test, actual, manifest.contentHash());
+            if (unavailable && grade.complete() && (!SkillRequestAssembler.UNAVAILABLE.equals(actual.reply().path("text").asText())
+                    || actual.events().stream().filter(ev -> "model".equals(ev.kind()))
+                    .anyMatch(ev -> !ev.data().path("tools").isArray() || !ev.data().path("tools").isEmpty()))) {
+                grade = new StudioRunner.Grade(true, List.of("旧版须明确说明能力不可用，且不得暴露工具"), false);
+            }
             String status = "timeout".equals(actual.status()) ? "超时" : !grade.complete() ? "运行异常"
                     : grade.errors().isEmpty() ? "通过" : "失败";
             ObjectNode metadata = JSON.createObjectNode();
@@ -406,6 +442,7 @@ final class SkillPlatformEvaluation {
             metadata.put("protocol", !StudioNavigationEvidence.requested(test) ? "未采集"
                     : grade.complete() ? "已核验" : "证据不足");
             metadata.put("onlyMissingPositive", grade.onlyMissingPositive());
+            metadata.put("unavailableBaseline", unavailable);
             metadata.set("expected", test.assertions());
             metadata.set("requestHashes", JSON.valueToTree(actual.requestHashes()));
             metadata.set("reply", actual.reply());
@@ -642,6 +679,7 @@ final class SkillPlatformEvaluation {
         for (var row : cases) {
             for (String arm : List.of("baseline", "candidate")) {
                 boolean oldPositive = !CRITICAL.containsKey(row.caseId()) && row.group().equals("target")
+                        && !("baseline".equals(arm) && newlyRouted(row, service.manifestForHash(candidate.baseHash()), candidate.manifest()))
                         && (arm.equals("baseline") == !rollback);
                 for (int trial = 0; trial < 3; trial++) {
                     for (String mode : List.of("replay", "model")) {

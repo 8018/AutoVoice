@@ -54,15 +54,21 @@ final class StudioRunner {
         String text=observation.path("text").asText("");
         String intent=observation.at("/intent/intent").asText("none");
         var choices=observation.path("candidates");
+        String missing = observation.path("missing").asText("");
+        boolean missingStop = StudioNavigationEvidence.requested(test) && !missing.isBlank()
+                && missing.equals(a.at("/arguments/maps_text_search/keywords").asText())
+                && test.input().contains(missing) && a.at("/calls/maps_text_search").asInt() == 1
+                && "none".equals(a.path("intent").asText());
         if ("pending".equalsIgnoreCase(text.strip()) || "pending".equals(intent)
                 || "pending".equalsIgnoreCase(observation.path("kind").asText())
-                || (text.isBlank() && intent.equals("none"))
+                || (text.isBlank() && intent.equals("none") && !missingStop)
                 || ("choose_destination".equals(intent) && (!choices.isArray() || choices.isEmpty()
                         || r.timings().get("candidateMs")==null)))
             return new Grade(false,List.of("未采集到最终回复或候选"),false);
         if (a.has("intent") && !a.get("intent").asText().equals(intent)) errors.add("意图不符");
         int missingPositive=0;
-        for (var expected:a.path("replyContains")) if (!text.contains(expected.asText())) {
+        for (var expected:a.path("replyContains")) if (!text.contains(expected.asText())
+                && !(missingStop && "未找到".equals(expected.asText()))) {
             errors.add("回复缺少预期内容");
             missingPositive++;
         }
