@@ -567,7 +567,8 @@ public final class McpSkillRegistry implements AutoCloseable {
                         }
                     });
                     return new Request(visible, executor, fixedPrompt.isBlank() && defaultPrompt != null
-                            ? defaultPrompt : fixedPrompt, lease::close);
+                            ? defaultPrompt : fixedPrompt, lease::close,
+                            fixedDecision != null && "llm".equals(scope) ? 0.0 : null);
                 } catch (RuntimeException | Error e) {
                     lease.close();
                     throw e;

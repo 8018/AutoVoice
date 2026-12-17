@@ -105,6 +105,7 @@ class SkillPlatformAuthorizationTest {
             try (var request = provider.open(null, null, null, "我明天去杭州，出门得带伞吗？", null)) {
                 assertEquals(List.of("maps_weather"), request.tools().stream().map(FunctionTool::name).toList());
                 assertTrue(request.prompt().contains("BASE PROMPT"));
+                assertEquals(Double.valueOf(0.0), request.temperature());
                 assertTrue(request.prompt().contains("天气规则"));
                 assertFalse(request.prompt().contains("新闻规则"));
                 assertFalse(request.prompt().contains("日期规则"));
