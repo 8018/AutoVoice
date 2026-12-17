@@ -25,7 +25,7 @@ class NewsDeviceTest {
                 }
                 withTimeout(60000) { model.uiState.first { it.assemblyReady && it.mode == DemoMode.DEMO_FULL } }
                 delay(1500)
-                for (query in listOf("今天有什么新闻", "北京新闻", "深圳新闻")) {
+                for (query in listOf("北京新闻", "深圳新闻", "今天有什么新闻")) {
                     val old = model.uiState.value.admittedTurn
                     withContext(Dispatchers.Main) { check(model.submitText(query)) }
                     val ui = withTimeout(60000) {
@@ -39,7 +39,8 @@ class NewsDeviceTest {
                     check(reply.length >= 20 && !reply.contains("不支持") && !reply.contains("没搜到"))
                     if (query.startsWith("今天")) check(!reply.startsWith("昨天"))
                     else check(reply.contains(query.take(2)))
-                    delay(26000)
+                    // Let long news playback finish before the next interaction.
+                    delay(70000)
                 }
             }
         } finally {
