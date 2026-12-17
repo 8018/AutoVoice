@@ -1,5 +1,7 @@
 package com.autovoice.server.skillmanager;
 
+import com.autovoice.server.safety.SafetyEngine;
+import com.autovoice.server.safety.SafetyPolicy;
 import com.fasterxml.jackson.databind.JsonNode;
 import com.fasterxml.jackson.databind.node.ObjectNode;
 import jakarta.servlet.http.HttpServletRequest;
@@ -35,13 +37,20 @@ public class WebSearchMcpController extends BuiltinMcpController {
     private final String token;
     private final String endpoint;
     private final Clock clock;
+    private final java.util.function.Supplier<SafetyPolicy> policy;
 
     @Autowired
-    public WebSearchMcpController(@Value("${DEEPSEEK_API_KEY:}") String apiKey, SkillProperties props) {
-        this(apiKey, props.serviceToken(), "https://api.deepseek.com/v1/tools/search", Clock.systemUTC());
+    public WebSearchMcpController(@Value("${DEEPSEEK_API_KEY:}") String apiKey, SkillProperties props, SafetyPolicyStore policyStore) {
+        this(apiKey, props.serviceToken(), "https://api.deepseek.com/v1/tools/search", Clock.systemUTC(), policyStore::current);
     }
 
     WebSearchMcpController(String apiKey, String token, String endpoint, Clock clock) {
+        this(apiKey, token, endpoint, clock, SafetyPolicy::defaults);
+    }
+
+    WebSearchMcpController(String apiKey, String token, String endpoint, Clock clock,
+                           java.util.function.Supplier<SafetyPolicy> policy) {
+        this.policy = policy;
         this.apiKey = apiKey;
         this.token = token;
         this.endpoint = endpoint;
@@ -101,7 +110,15 @@ public class WebSearchMcpController extends BuiltinMcpController {
             case "local", "city" -> city + " 本地新闻";
             default -> "国内国际要闻";
         };
-        String keywords = news ? now.toLocalDate() + " " + topic + " 最新消息 " + query : query;
+        boolean today = args.path("today").asBoolean(false);
+        // A skill can request yesterday explicitly without changing the default window.
+        boolean yesterday = news && !today && (query.equals("昨天") || query.startsWith("昨天 "));
+        var day = yesterday ? now.toLocalDate().minusDays(1) : now.toLocalDate();
+        if (yesterday) query = query.substring(2).strip();
+        String keywords = news ? day + " " + topic + " 最新消息 " + query : query;
+        if (regional && yesterday && query.isEmpty()) {
+            keywords = city.replaceFirst("市$", "") + "市 最新新闻 民生 交通 " + day;
+        }
         String body = MAPPER.writeValueAsString(Map.of("query", keywords.strip(), "count", 10, "need_content", false));
         Request request = new Request.Builder().url(endpoint).header("Authorization", "Bearer " + apiKey)
                 .post(RequestBody.create(body, MediaType.get("application/json"))).build();
@@ -111,16 +128,20 @@ public class WebSearchMcpController extends BuiltinMcpController {
             if (!rows.isArray()) throw new IOException();
             ObjectNode payload = MAPPER.createObjectNode().put("mode", mode).put("asOf", now.toOffsetDateTime().toString());
             if (regional) payload.put("city", city);
-            Instant since = args.path("today").asBoolean(false)
-                    ? now.toLocalDate().atStartOfDay(ZONE).toInstant() : now.minusHours(24).toInstant();
-            appendResults(payload, rows, news, since, now.toInstant());
+            Instant since = today || yesterday ? day.atStartOfDay(ZONE).toInstant() : now.minusHours(24).toInstant();
+            Instant until = yesterday ? now.toLocalDate().atStartOfDay(ZONE).toInstant().minusNanos(1) : now.toInstant();
+            appendResults(payload, rows, news ? new SafetyEngine(policy.get()) : null, since, until);
+            if (yesterday && !payload.path("results").isEmpty()) {
+                payload.put("guidance", "这些是昨天发布的新闻，须明确说是昨天的消息。" + payload.path("guidance").asText());
+            }
             ObjectNode result = MAPPER.createObjectNode().put("isError", false);
             result.putArray("content").addObject().put("type", "text").put("text", payload.toString());
             return result;
         }
     }
 
-    private static void appendResults(ObjectNode payload, JsonNode rows, boolean news, Instant since, Instant now) {
+    private static void appendResults(ObjectNode payload, JsonNode rows, SafetyEngine review, Instant since, Instant now) {
+        boolean news = review != null;
         var items = payload.putArray("results");
         Set<String> urls = new HashSet<>();
         List<String> titles = new ArrayList<>();
@@ -138,13 +159,23 @@ public class WebSearchMcpController extends BuiltinMcpController {
                     date = published.atZone(ZONE).toOffsetDateTime().toString();
                 }
                 String key = title.replaceAll("[\\p{P}\\s]", "").toLowerCase(Locale.ROOT);
-                if (key.isEmpty() || !urls.add(url) || titles.stream().anyMatch(t -> similar(t, key))) continue;
-                titles.add(key);
+                if (key.isEmpty() || urls.contains(url) || titles.stream().anyMatch(t -> similar(t, key))) continue;
                 String site = field(row, "site_name", 40);
                 String snippet = field(row, "snippet", 180);
-                items.addObject().put("title", title).put("url", url).put("date", date)
+                if (news && payload.has("city")) {
+                    String city = payload.path("city").asText().replaceFirst("市$", "");
+                    if (city.isBlank() || !(title.contains(city) || snippet.contains(city)
+                            || field(row, "summary", 180).contains(city))) continue;
+                }
+                var item = MAPPER.createObjectNode().put("title", title).put("url", url).put("date", date)
                         .put("source", site.isBlank() ? link.getHost() : site)
                         .put("snippet", snippet.isBlank() ? field(row, "summary", 180) : snippet);
+                // Filter unsafe items before they can crowd out valid results.
+                // The gateway still reviews the entire MCP response independently.
+                if (news && review.review(item.toString()).blocked()) continue;
+                urls.add(url);
+                titles.add(key);
+                items.add(item);
                 if (items.size() == 5) break;
             } catch (IllegalArgumentException | DateTimeException ignored) {
                 // Skip malformed links and unverifiable publication dates.

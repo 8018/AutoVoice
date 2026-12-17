@@ -306,8 +306,15 @@ final class SkillPlatformEvaluation {
         if (example.expected() != null && !example.expected().isBlank())
             assertions.putArray("replyContains").add(example.expected());
         if (example.requiredTool() != null && !example.requiredTool().isBlank()) {
-            // Alternate search argument fixtures describe one call. Weather comparisons need one query per city.
+            // Count a follow-up search only when an empty first page precedes a new query.
             long expectedCalls = 1;
+            if ("web_search".equals(example.requiredTool()) && fixtures.size() == 2
+                    && "web_search".equals(fixtures.get(0).path("name").asText())
+                    && "web_search".equals(fixtures.get(1).path("name").asText())
+                    && fixtures.at("/0/result/results").isArray() && fixtures.at("/0/result/results").isEmpty()
+                    && !fixtures.at("/0/arguments/query").equals(fixtures.at("/1/arguments/query"))) {
+                expectedCalls = 2;
+            }
             if ("maps_weather".equals(example.requiredTool())) {
                 Set<String> cities = new HashSet<>();
                 for (var f : fixtures) if ("maps_weather".equals(f.path("name").asText()))
