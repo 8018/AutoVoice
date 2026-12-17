@@ -1,6 +1,7 @@
 package com.autovoice.server.skillmcp;
 
 import java.util.Map;
+import java.util.Set;
 import com.autovoice.server.contracts.ToolCapability;
 
 /**
@@ -19,19 +20,40 @@ public final class RegistrySnapshot {
     private final String systemPrompt;
     private final String chatSystemPrompt;
     private final long createdAtMs;
+    private final PlatformConfig platform;
+    private final Set<String> driftedTools;
+    private final Map<String,String> bindingSources;
     private int activeLeases;
     private Runnable retirement;
 
     RegistrySnapshot(long version, Map<String,McpToolSession> sessions, Map<String,McpToolSession> toolOwners,
                      Map<String,ToolCapability.Binding> bindings, String systemPrompt, String chatSystemPrompt,
                      long createdAtMs) {
+        this(version, sessions, toolOwners, bindings, systemPrompt, chatSystemPrompt, createdAtMs,
+                PlatformConfig.disabled(), Set.of());
+    }
+
+    RegistrySnapshot(long version, Map<String,McpToolSession> sessions, Map<String,McpToolSession> toolOwners,
+                     Map<String,ToolCapability.Binding> bindings, String systemPrompt, String chatSystemPrompt,
+                     long createdAtMs, PlatformConfig platform, Set<String> driftedTools) {
+        this(version, sessions, toolOwners, bindings, systemPrompt, chatSystemPrompt, createdAtMs, platform,
+                driftedTools, Map.of());
+    }
+
+    RegistrySnapshot(long version, Map<String,McpToolSession> sessions, Map<String,McpToolSession> toolOwners,
+                     Map<String,ToolCapability.Binding> bindings, String systemPrompt, String chatSystemPrompt,
+                     long createdAtMs, PlatformConfig platform, Set<String> driftedTools,
+                     Map<String,String> bindingSources) {
         this.bindings = immutable(bindings);
+        this.bindingSources = immutable(bindingSources);
         this.sessions = immutable(sessions);
         this.toolOwners = immutable(toolOwners);
         this.version = version;
         this.systemPrompt = systemPrompt == null ? "" : systemPrompt;
         this.chatSystemPrompt = chatSystemPrompt == null ? "" : chatSystemPrompt;
         this.createdAtMs = createdAtMs;
+        this.platform = platform == null ? PlatformConfig.disabled() : platform;
+        this.driftedTools = driftedTools == null ? Set.of() : Set.copyOf(driftedTools);
     }
 
     /** 空快照(启动态/平台不可达时的初值)。 */
@@ -67,6 +89,22 @@ public final class RegistrySnapshot {
 
     public String chatSystemPrompt() {
         return chatSystemPrompt;
+    }
+
+    public PlatformConfig platform() {
+        return platform;
+    }
+
+    public boolean managed() {
+        return platform.managed();
+    }
+
+    public Set<String> driftedTools() {
+        return driftedTools;
+    }
+
+    public String bindingSource(String key) {
+        return bindingSources.get(key);
     }
 
     public long createdAtMs() {

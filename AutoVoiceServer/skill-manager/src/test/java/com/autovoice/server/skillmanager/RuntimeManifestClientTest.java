@@ -95,7 +95,7 @@ class RuntimeManifestClientTest {
         assertThrows(IllegalArgumentException.class,
                 () -> new RuntimeManifest.Source("test",42,"llm",null,List.of(),true,List.of("a","a")));
         var current = manifest("one","A",List.of());
-        assertEquals(2,current.schemaVersion());
+        assertEquals(RuntimeManifest.SCHEMA_VERSION,current.schemaVersion());
         assertTrue(current.intact());
         var wire = json.valueToTree(current);
         assertFalse(wire.toString().contains("amapRest"));

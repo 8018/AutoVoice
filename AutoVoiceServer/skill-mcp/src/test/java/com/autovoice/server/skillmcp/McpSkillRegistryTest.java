@@ -421,7 +421,8 @@ class McpSkillRegistryTest {
         private final List<SkillConfig> configs;
 
         FakePlatformClient(List<SkillConfig> configs) {
-            super(new okhttp3.OkHttpClient(), "http://127.0.0.1:1", "t");
+            // Legacy test fixture supplies the entire tool list locally. No remote platform.
+            super(new okhttp3.OkHttpClient(), "", "");
             this.configs = configs;
         }
 

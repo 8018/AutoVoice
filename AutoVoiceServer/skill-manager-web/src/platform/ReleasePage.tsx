@@ -1,0 +1,300 @@
+import { useEffect, useMemo, useState } from 'react'
+import {
+  confirmCandidate, getRelease, listReleases, recoverRelease, refreshRelease, retryRelease, rollbackCandidate,
+  validateChat, type CandidateView, type ReleaseView, type WorkspaceView,
+} from '../platformApi'
+import RuntimeStatus from '../RuntimeStatus'
+import { Blockers, DataTable, JsonBlock, Notice, Pill, errorText, releaseStatusLabel, short, time } from './ui'
+
+interface Props {
+  workspace: WorkspaceView
+  targetReleaseSeq?: number
+  onSelectRelease: (seq: number | undefined) => void
+  onReload: () => Promise<void>
+  onNavigate: (page: string, hash?: string) => void
+}
+
+const CHANGE_LABELS: Record<string, string> = {
+  skills: '技能', prompts: '提示词', connections: '连接', tools: '工具', rollbackTo: '回滚目标',
+}
+
+function changeSummary(candidate: CandidateView): string {
+  const changes = candidate.candidate.changes as Record<string, unknown>
+  const parts: string[] = []
+  for (const key of Object.keys(changes || {})) {
+    const value = changes[key]
+    if (Array.isArray(value) && value.length) {
+      const labels = value.map(item => typeof item === 'string' ? item : String((item as any).id || (item as any).name || JSON.stringify(item)))
+      parts.push((CHANGE_LABELS[key] || key) + '：' + labels.join('、'))
+    } else if (value != null && value !== false && !Array.isArray(value)) {
+      parts.push((CHANGE_LABELS[key] || key) + '：' + String(value))
+    }
+  }
+  return parts.join('；') || '无显式变更'
+}
+
+export default function ReleasePage({ workspace, targetReleaseSeq, onSelectRelease, onReload, onNavigate }: Props) {
+  const [releases, setReleases] = useState<ReleaseView[]>([])
+  const [selectedSeq, setSelectedSeq] = useState<number | undefined>(targetReleaseSeq)
+  const [loading, setLoading] = useState(true)
+  const [loadError, setLoadError] = useState('')
+  const [error, setError] = useState('')
+  const [info, setInfo] = useState('')
+  const [busy, setBusy] = useState(false)
+  const [checks, setChecks] = useState<Record<string, boolean>>({})
+  const [reasons, setReasons] = useState<Record<string, string>>({})
+  const [chatChecks, setChatChecks] = useState<Record<string, { passed: boolean; blockers: string[] }>>({})
+  const [recoverChecks, setRecoverChecks] = useState<Record<number, boolean>>({})
+  const [recoverReasons, setRecoverReasons] = useState<Record<number, string>>({})
+  const [rollbackInfo, setRollbackInfo] = useState<{ seq: number; hash: string; blockers: string[] } | null>(null)
+
+  async function loadReleases() {
+    setLoadError('')
+    try {
+      const loaded = await listReleases()
+      const rows = Array.isArray(loaded) ? loaded : []
+      setReleases(rows)
+      return rows
+    } catch (e) {
+      setLoadError(errorText(e, '发布记录读取失败'))
+      return []
+    } finally { setLoading(false) }
+  }
+  useEffect(() => { void loadReleases() }, [workspace.snapshot])
+  useEffect(() => {
+    setSelectedSeq(targetReleaseSeq)
+    if (targetReleaseSeq != null && !releases.some(r => r.seq === targetReleaseSeq)) {
+      getRelease(targetReleaseSeq).then(row => setReleases(prev => prev.some(r => r.seq === row.seq) ? prev : [row, ...prev]))
+        .catch(e => setLoadError(errorText(e, '发布记录不存在或读取失败')))
+    }
+  }, [targetReleaseSeq])
+
+  const candidates = workspace.candidates || []
+  const latestRelease = releases[0] || null
+  const selectedRelease = releases.find(r => r.seq === selectedSeq) || latestRelease || null
+  const activeSeq = workspace.activeReleaseSeq ?? 0
+  const frozen = !!latestRelease && latestRelease.status !== 'active' && latestRelease.seq > activeSeq
+  const frozenReason = frozen
+    ? `当前发布 #${latestRelease?.seq} 状态为${releaseStatusLabel[latestRelease?.status || ''] || latestRelease?.status}，普通发布与正常回滚已冻结。请先刷新/重试回执或执行失败恢复。`
+    : ''
+
+  function updateRelease(row: ReleaseView) {
+    setReleases(prev => {
+      const exists = prev.some(r => r.seq === row.seq)
+      return exists ? prev.map(r => r.seq === row.seq ? row : r) : [row, ...prev]
+    })
+    setSelectedSeq(row.seq)
+    onSelectRelease(row.seq)
+  }
+
+  async function doConfirm(candidate: CandidateView) {
+    const hash = candidate.candidate.candidateHash
+    if (!checks[hash]) return
+    setBusy(true); setError(''); setInfo('')
+    try {
+      const release = await confirmCandidate(hash, {
+        confirmed: true, reason: reasons[hash] || '', idempotencyKey: 'ui-' + candidate.candidate.baseReleaseSeq + '-' + hash,
+      })
+      updateRelease(release)
+      setChecks(prev => ({ ...prev, [hash]: false }))
+      setInfo(`已确认发布 #${release.seq}（${release.releaseId}）。在收到目标实例全部回执前不会宣布全量生效。`)
+      await onReload()
+      await loadReleases()
+    } catch (e) { setError(errorText(e, '确认发布失败')) }
+    finally { setBusy(false) }
+  }
+
+  async function doValidateChat(hash: string) {
+    setBusy(true); setError(''); setInfo('')
+    try {
+      const result = await validateChat(hash)
+      setChatChecks(prev => ({ ...prev, [hash]: { passed: result.passed, blockers: result.blockers } }))
+      setInfo(result.passed ? '聊天装配验证通过：普通回答、退出工具与跨域隔离符合要求。' : '聊天装配验证未通过：' + result.blockers.join('；'))
+      await onReload()
+    } catch (e) { setError(errorText(e, '聊天验证失败')) }
+    finally { setBusy(false) }
+  }
+
+  async function doRefresh(seq: number) {
+    setBusy(true); setError(''); setInfo('')
+    try {
+      const row = await refreshRelease(seq)
+      updateRelease(row)
+      setInfo(`已刷新发布 #${seq} 回执：${releaseStatusLabel[row.status] || row.status}`)
+      await onReload()
+    } catch (e) { setError(errorText(e, '刷新回执失败')) } finally { setBusy(false) }
+  }
+
+  async function doRetry(seq: number) {
+    setBusy(true); setError(''); setInfo('')
+    try {
+      const row = await retryRelease(seq)
+      updateRelease(row)
+      setInfo(`已重试同一发布 #${seq}，不会重复创建发布记录。`)
+      await onReload()
+    } catch (e) { setError(errorText(e, '重试发布失败')) } finally { setBusy(false) }
+  }
+
+  async function doRecover(seq: number) {
+    if (!recoverChecks[seq] || !recoverReasons[seq]?.trim()) return
+    setBusy(true); setError(''); setInfo('')
+    try {
+      const row = await recoverRelease(seq, { confirmed: true, reason: recoverReasons[seq].trim() })
+      updateRelease(row)
+      setRecoverChecks(prev => ({ ...prev, [seq]: false }))
+      setInfo(`已创建失败恢复记录 #${row.seq}，恢复到直接前序内容摘要；需等待全部目标新回执。`)
+      await onReload(); await loadReleases()
+    } catch (e) { setError(errorText(e, '失败恢复被拒绝')) } finally { setBusy(false) }
+  }
+
+  async function doRollback(seq: number) {
+    setBusy(true); setError(''); setInfo(''); setRollbackInfo(null)
+    try {
+      const candidate = await rollbackCandidate(seq)
+      setRollbackInfo({ seq, hash: candidate.candidate.candidateHash, blockers: candidate.readiness.blockers })
+      setInfo(`已从历史清单 #${seq} 创建正常回滚候选 ${candidate.candidate.candidateHash.slice(0, 12)}…；回滚仍需完整回归、主动确认与实例回执。`)
+      await onReload()
+    } catch (e) { setError(errorText(e, '创建回滚候选失败')) } finally { setBusy(false) }
+  }
+
+  const history = useMemo(() => [...releases].sort((a, b) => b.seq - a.seq), [releases])
+
+  return <div className="p-page">
+    <div className="p-toolbar">
+      <h2>发布与实例回执</h2>
+      <Pill tone="ok">当前一致生效 #{workspace.activeReleaseSeq ?? 0} · {workspace.activeReleaseId || 'initial'}</Pill>
+      <span>内容摘要 {short(workspace.activeContentHash)}</span>
+      <button onClick={async () => { setLoading(true); await loadReleases(); await onReload() }}>刷新发布记录</button>
+    </div>
+    <Notice error={error} info={info} />
+    {loadError && <div className="p-panel"><p className="err p-alert" role="alert">{loadError}</p>
+      <button onClick={() => { setLoading(true); void loadReleases() }}>重试</button></div>}
+    {loading && <p className="p-panel">正在加载发布记录…</p>}
+    <div className="p-grid2">
+      <section className="p-panel" aria-label="当前生效清单">
+        <h3>当前生效清单</h3>
+        <p>发布序号 <b>#{workspace.activeReleaseSeq ?? 0}</b> · {workspace.activeReleaseId || 'initial'}</p>
+        <p>内容摘要 <code>{workspace.activeContentHash || '未提供'}</code></p>
+        {workspace.desiredReleaseSeq != null && workspace.desiredReleaseSeq > (workspace.activeReleaseSeq ?? 0) &&
+          <p className="p-warn">期望发布 #{workspace.desiredReleaseSeq} 尚未在全部目标实例生效（期望摘要 {short(workspace.desiredContentHash)}）。</p>}
+        <p>最新发布状态：<Pill tone={workspace.latestReleaseStatus === 'active' ? 'ok' : workspace.latestReleaseStatus === 'none' ? 'neutral' : 'warn'}>
+          {releaseStatusLabel[workspace.latestReleaseStatus] || workspace.latestReleaseStatus}</Pill></p>
+        {frozenReason && <p className="err" role="note">{frozenReason}</p>}
+      </section>
+      <section className="p-panel" aria-label="运行状态">
+        <h3>网关实例（兼容运行快照）</h3>
+        <RuntimeStatus onVerified={() => {}} />
+      </section>
+    </div>
+
+    <section className="p-panel" aria-label="候选发布">
+      <div className="p-toolbar"><h2>发布候选 · {candidates.length}</h2>
+        <button onClick={() => onNavigate('settings', '#settings')}>前往设置维护全局提示词</button></div>
+      {!candidates.length && <p className="p-empty">暂无候选。请先在技能工作台或设置页建立候选。</p>}
+      {candidates.map(candidate => {
+        const hash = candidate.candidate.candidateHash
+        const blocked = !candidate.readiness.ready || (candidate.candidate.blockers?.length ?? 0) > 0
+        const chatMissing = candidate.readiness.blockers.some(b => b.includes('chat'))
+        const check = chatChecks[hash]
+        const confirmDisabled = blocked || frozen || busy || !checks[hash]
+        return <article className="p-card p-candidate" key={hash} aria-label={'候选 ' + hash.slice(0, 12)}>
+          <div className="p-toolbar">
+            <b>候选 {hash.slice(0, 16)}…</b>
+            <Pill tone={blocked ? 'bad' : 'ok'}>{blocked ? '已阻塞' : '待确认'}</Pill>
+            <small>基线 #{candidate.candidate.baseReleaseSeq} · 内容摘要 {short(candidate.candidate.manifest?.contentHash)}</small>
+          </div>
+          <p>变更：{changeSummary(candidate)}</p>
+          <p>路由：{Object.entries(candidate.routeSummary || {}).map(([range, v]: [string, any]) => `${range}→${v.skillId} v${v.revision}`).join('，') || '无'}</p>
+          <p>证据摘要：{candidate.readiness.summary || '尚无'} · 任务 {candidate.readiness.taskId || '未创建'}</p>
+          <Blockers blockers={candidate.readiness.blockers} />
+          {chatMissing && !check && <div className="p-actions">
+            <button disabled={busy} onClick={() => void doValidateChat(hash)}>验证聊天装配</button>
+            <small>仅校验聊天装配。真实回复与退出行为尚未验证，当前不可发布。</small>
+          </div>}
+          {check && <p className={check.passed ? 'p-info' : 'err'}>聊天装配验证：{check.passed ? '通过' : check.blockers.join('；')}</p>}
+          <div className="p-confirm-box">
+            <label className="p-check">
+              <input type="checkbox" checked={!!checks[hash]} disabled={blocked || frozen}
+                onChange={e => setChecks(prev => ({ ...prev, [hash]: e.target.checked }))} />
+              我已核对候选摘要、证据、影响与目标实例（默认不勾选）
+            </label>
+            <label>确认原因<input value={reasons[hash] || ''} placeholder="填写确认原因（非敏感）"
+              onChange={e => setReasons(prev => ({ ...prev, [hash]: e.target.value }))} /></label>
+            {frozen && <p className="err">普通发布已冻结：请先处理当前部分生效/待核实发布。</p>}
+            <button className="save" disabled={confirmDisabled} onClick={() => void doConfirm(candidate)}>确认发布</button>
+          </div>
+          {candidate.readiness.evidence?.length ? <JsonBlock label={'证据报告 · ' + candidate.readiness.evidence.length + ' 条'} value={candidate.readiness.evidence} /> : null}
+        </article>
+      })}
+    </section>
+
+    {selectedRelease && <section className="p-panel" aria-label="发布详情">
+      <div className="p-toolbar">
+        <h2>发布 #{selectedRelease.seq} · {selectedRelease.releaseId}</h2>
+        <Pill tone={selectedRelease.status === 'active' ? 'ok' : selectedRelease.status === 'partial' ? 'warn' : 'info'}>
+          {releaseStatusLabel[selectedRelease.status] || selectedRelease.status}</Pill>
+        {selectedRelease.status !== 'active' && <small>未收到全部回执前不显示全量生效</small>}
+      </div>
+      <p>基线摘要 {short(selectedRelease.baseHash)} → 内容摘要 {short(selectedRelease.contentHash)} · 父发布 {selectedRelease.parentSeq ?? '—'}
+        {selectedRelease.rollbackTargetSeq != null ? ` · 回滚目标 #${selectedRelease.rollbackTargetSeq}` : ''}</p>
+      <p><small>确认人 {selectedRelease.actor || '—'} · 会话事件 {selectedRelease.sessionId || '—'} · 时间 {time(selectedRelease.confirmedAt || selectedRelease.createdAt)} · 原因 {selectedRelease.reason || '—'}</small></p>
+      <h3>实例回执 · 期望版本与实际版本</h3>
+      {!selectedRelease.targets?.length && <p className="p-empty">尚无目标实例回执。</p>}
+      {selectedRelease.targets?.length > 0 && <DataTable headers={['实例', '期望版本', '实际版本', '状态', '构建', '最后观测', '原因']}>
+        {selectedRelease.targets.map(target => <tr key={target.instanceId}>
+          <td><b>{target.instanceId}</b></td>
+          <td>#{target.desiredSeq} · {short(target.desiredHash)}</td>
+          <td>{target.observedSeq ? '#' + target.observedSeq + ' · ' + short(target.observedHash) : '未观测'}
+            {target.ackSeq ? <small> · 已确认 #{target.ackSeq}</small> : null}</td>
+          <td><Pill tone={target.state === 'active' ? 'ok' : target.state === 'pending' ? 'warn' : 'bad'}>{target.state}</Pill></td>
+          <td>{short(target.buildSha)}</td>
+          <td>{target.lastObservedAt ? time(target.lastObservedAt) : '—'}</td>
+          <td>{target.reason || '—'}</td>
+        </tr>)}
+      </DataTable>}
+      <div className="p-actions">
+        <button disabled={busy} onClick={() => void doRefresh(selectedRelease.seq)}>刷新回执</button>
+        {!['active'].includes(selectedRelease.status) && <button disabled={busy} onClick={() => void doRetry(selectedRelease.seq)}>重试同一发布</button>}
+      </div>
+      {selectedRelease.status !== 'active' && latestRelease?.seq === selectedRelease.seq && <div className="p-confirm-box" aria-label="失败恢复">
+        <h3>失败恢复（仅直接前序）</h3>
+        <p>从已验证的直接前序清单恢复到更高发布序号；不会指定任意历史版本，也不使用旧 verified() 全量活跃前提。第三版本、成员漂移、丢失前序或凭据撤销会拒绝。</p>
+        <label className="p-check"><input type="checkbox" checked={!!recoverChecks[selectedRelease.seq]}
+          onChange={e => setRecoverChecks(prev => ({ ...prev, [selectedRelease.seq]: e.target.checked }))} />
+          确认目标身份、直接前序清单与凭据核对结果</label>
+        <label>恢复原因（必填）<input value={recoverReasons[selectedRelease.seq] || ''} placeholder="说明分裂/失败原因"
+          onChange={e => setRecoverReasons(prev => ({ ...prev, [selectedRelease.seq]: e.target.value }))} /></label>
+        <button className="save" disabled={busy || !recoverChecks[selectedRelease.seq] || !recoverReasons[selectedRelease.seq]?.trim()}
+          onClick={() => void doRecover(selectedRelease.seq)}>执行失败恢复</button>
+      </div>}
+      {selectedRelease.events?.length > 0 && <details className="p-panel">
+        <summary>发布审计事件 · {selectedRelease.events.length}</summary>
+        {selectedRelease.events.map(event => <div key={event.seq} className="p-line">
+          <b>{event.type}</b> · {time(event.createdAt)} · 操作者 {event.actor || '—'} · 会话 {event.sessionId || '—'}
+          {event.reason ? ' · 原因 ' + event.reason : ''}
+          <JsonBlock label="事件数据（非敏感）" value={event.data} />
+        </div>)}
+      </details>}
+    </section>}
+
+    <section className="p-panel" aria-label="发布历史">
+      <h2>发布历史 · {history.length}</h2>
+      {!history.length && <p className="p-empty">暂无发布记录。确认候选后将在此展示期望版本、回执与历史。</p>}
+      {history.map(row => <div key={row.seq} className="p-line p-release-row">
+        <button className="p-link" aria-pressed={selectedRelease?.seq === row.seq} onClick={() => { setSelectedSeq(row.seq); onSelectRelease(row.seq) }}>
+          #{row.seq} · {row.releaseId}
+        </button>
+        <Pill tone={row.status === 'active' ? 'ok' : 'warn'}>{releaseStatusLabel[row.status] || row.status}</Pill>
+        <small>{row.reason || '无原因'} · 确认人 {row.actor || '—'} · {time(row.createdAt)} · 回执 {row.targets?.map(t => t.instanceId + ':' + t.state).join('、') || '无'}</small>
+        {row.status === 'active' && row.seq !== activeSeq && <button disabled={busy || frozen} onClick={() => void doRollback(row.seq)}>发起正常回滚候选</button>}
+      </div>)}
+      {frozen && <p className="p-note">部分生效/未核实期间冻结正常回滚；请先完成失败恢复或重试当前发布。</p>}
+      {rollbackInfo && <div className="p-confirm-box">
+        <b>正常回滚候选 · 目标历史 #{rollbackInfo.seq}</b>
+        <p>候选摘要 <code>{rollbackInfo.hash}</code>。回滚不会直接生效：需重新评测、主动确认、产生新发布序号并逐实例核对回执。</p>
+        <Blockers blockers={rollbackInfo.blockers} />
+        <button onClick={() => onNavigate('release', '#release')}>返回发布页</button>
+      </div>}
+    </section>
+  </div>
+}

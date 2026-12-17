@@ -128,4 +128,53 @@ class AdminAuthTest {
                         .content("{\"password\":\"nope\"}"))
                 .andExpect(status().isUnauthorized());
     }
+
+    @Test
+    void platformAdminEndpointsRejectServiceTokenAndAcceptAdminSession() throws Exception {
+        mvc.perform(get("/api/admin/platform/workspace").header("X-Skill-Service-Token", "svc-secret"))
+                .andExpect(status().isUnauthorized());
+        mvc.perform(post("/api/admin/platform/skills").header("X-Skill-Service-Token", "svc-secret")
+                        .contentType(MediaType.APPLICATION_JSON).content("{}"))
+                .andExpect(status().isUnauthorized());
+        mvc.perform(post("/api/admin/platform/candidates/abc/confirm").header("X-Skill-Service-Token", "svc-secret")
+                        .contentType(MediaType.APPLICATION_JSON).content("{\"confirmed\":true}"))
+                .andExpect(status().isUnauthorized());
+        mvc.perform(get("/api/skills/platform-config"))
+                .andExpect(status().isUnauthorized());
+        Cookie cookie = login();
+        mvc.perform(get("/api/admin/platform/workspace").cookie(cookie))
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$.workspaceMode").value("single-admin"))
+                .andExpect(jsonPath("$.supportedRanges[0]").value("weather"));
+        mvc.perform(get("/api/skills/platform-config").header("X-Skill-Service-Token", "svc-secret"))
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$.releaseId").value("initial"))
+                .andExpect(jsonPath("$.releaseSeq").value(0));
+    }
+
+    @Test
+    void legacyWriteEndpointsAreClosedByDefaultAndKeepLiveSettings() throws Exception {
+        Cookie cookie = login();
+        mvc.perform(post("/api/skills").cookie(cookie).contentType(MediaType.APPLICATION_JSON)
+                        .content("{\"id\":\"legacy-write\",\"name\":\"x\",\"mcpUrl\":\"https://x\",\"enabled\":true}"))
+                .andExpect(status().isConflict())
+                .andExpect(jsonPath("$.error").exists());
+        mvc.perform(put("/api/skills/amap-maps").cookie(cookie).contentType(MediaType.APPLICATION_JSON)
+                        .content("{\"name\":\"x\"}"))
+                .andExpect(status().isConflict());
+        mvc.perform(patch("/api/skills/amap-maps/enabled").cookie(cookie).contentType(MediaType.APPLICATION_JSON)
+                        .content("{\"enabled\":false}"))
+                .andExpect(status().isConflict());
+        mvc.perform(delete("/api/skills/amap-maps").cookie(cookie))
+                .andExpect(status().isConflict());
+        mvc.perform(put("/api/config/system-prompt").cookie(cookie).contentType(MediaType.APPLICATION_JSON)
+                        .content("{\"value\":\"direct-write\"}"))
+                .andExpect(status().isConflict())
+                .andExpect(jsonPath("$.error").exists());
+        mvc.perform(put("/api/config/chat-system-prompt").cookie(cookie).contentType(MediaType.APPLICATION_JSON)
+                        .content("{\"value\":\"direct-chat\"}"))
+                .andExpect(status().isConflict());
+        mvc.perform(get("/api/config/system-prompt").cookie(cookie))
+                .andExpect(status().isOk()).andExpect(jsonPath("$.value").value(""));
+    }
 }
