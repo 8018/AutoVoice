@@ -460,7 +460,7 @@ public final class DeepSeekLlmProvider implements LlmProvider, AutoCloseable {
                         long started = System.nanoTime();
                         String outcome = "error";
                         try {
-                            JsonNode message = callChat(messages, enabled, activeCall);
+                            JsonNode message = callChat(messages, enabled, activeCall, request.temperature());
                             outcome = "ok";
                             return message;
                         } finally {
@@ -587,9 +587,10 @@ public final class DeepSeekLlmProvider implements LlmProvider, AutoCloseable {
 
     /** 一次 LLM 调用：组装 messages + tools（空则不设 tools 字段），返回 choices[0].message。 */
     private JsonNode callChat(List<ObjectNode> messages, List<FunctionTool> tools,
-                              AtomicReference<Call> activeCall) throws IOException {
+                              AtomicReference<Call> activeCall, Double temperature) throws IOException {
         ObjectNode root = MAPPER.createObjectNode();
         root.put("model", model);
+        if (temperature != null) root.put("temperature", temperature);
         // Flash defaults to thinking; this voice tool loop uses ordinary assistant messages.
         if (MODEL.equals(model)) root.putObject("thinking").put("type", "disabled");
         ArrayNode messagesArr = root.putArray("messages");

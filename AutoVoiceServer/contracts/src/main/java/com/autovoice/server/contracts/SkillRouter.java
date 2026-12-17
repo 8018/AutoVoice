@@ -75,9 +75,9 @@ public final class SkillRouter {
 
     private static final Pattern NEWS = Pattern.compile("新闻|简报|资讯|头条|播报");
     private static final Pattern WEATHER = Pattern.compile(
-            "带伞|下雨|天气|气温|温度|多少度|多少摄氏度|预报|晴天|阴天|冷吗|热吗|穿什么|刮风");
+            "带伞|下雨|天气|气温|温度|最高温|最低温|(?:哪儿|哪里|哪个城市|哪边)(?:更|比较)?(?:暖和|冷|热)|多少度|多少摄氏度|预报|晴天|阴天|冷吗|热吗|穿什么|刮风");
     private static final Pattern WEATHER_QUESTION = Pattern.compile(
-            "带伞|下雨|天气怎么样|天气如何|气温|温度|多少度|多少摄氏度|预报|晴天|阴天|冷吗|热吗|穿什么|刮风");
+            "带伞|下雨|天气怎么样|天气如何|气温|温度|最高温|最低温|(?:哪儿|哪里|哪个城市|哪边)(?:更|比较)?(?:暖和|冷|热)|多少度|多少摄氏度|预报|晴天|阴天|冷吗|热吗|穿什么|刮风");
     private static final Pattern DATETIME = Pattern.compile(
             "几月几[号日]|几号|几号了|星期几|周几|礼拜几|什么日期|日期|现在几点|几点了|什么时间|几点钟");
     private static final Pattern FOLLOW_UP = Pattern.compile(

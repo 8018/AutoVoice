@@ -109,7 +109,7 @@ final class EvaluationTrace {
                     return new Request(current.tools(),monitored,current.prompt(),() -> {
                         try { current.close(); }
                         finally { requestClosed.countDown(); }
-                    });
+                    }, current.temperature());
                 } catch (RuntimeException invalid) {
                     current.close();
                     requestClosed.countDown();

@@ -205,13 +205,34 @@ public final class SkillPlatformService implements AutoCloseable {
      * The initial baseline must carry the build and runtime parameters reported by the verified
      * gateway so that candidate manifests are comparable with instance receipts.
      */
+    static boolean canRefreshInitialBuild(RuntimeManifest active, RuntimeManifest installed) {
+        return active.releaseSeq() == 0 && installed.releaseSeq() == 0
+                && "initial".equals(installed.releaseId()) && "ok".equals(installed.lastRefreshStatus())
+                && installed.intact() && !Objects.equals(active.buildSha(), installed.buildSha())
+                && Objects.equals(active.promptHash(), installed.promptHash())
+                && Objects.equals(active.chatPromptHash(), installed.chatPromptHash())
+                && Objects.equals(active.catalogHash(), installed.catalogHash())
+                && Objects.equals(active.modelHash(), installed.modelHash())
+                && Objects.equals(active.policyHash(), installed.policyHash());
+    }
+
     private synchronized void alignInitialBaselineBuild() {
         var active = activeManifest();
         if (active == null || active.releaseSeq() > 0 || runtime == null) return;
-        if (active.buildSha() != null && !active.buildSha().isBlank() && active.snapshotVersion() > 0) return;
+        if (store.latestReleaseSeq() != 0) return;
         try {
             var installed = runtime.installation();
             if (installed == null || installed.buildSha() == null || installed.buildSha().isBlank()) return;
+            if (active.buildSha() != null && !active.buildSha().isBlank() && active.snapshotVersion() > 0) {
+                if (!canRefreshInitialBuild(active, installed)) return;
+                // Reuse the attested projection. Never compile newer drafts during a binary upgrade.
+                String prompts = store.setting("platform_prompts_by_manifest_" + active.contentHash(), "");
+                if (prompts.isBlank()) return;
+                store.setSetting("platform_manifest_by_hash_" + installed.contentHash(), canonical(installed));
+                store.setSetting("platform_prompts_by_manifest_" + installed.contentHash(), prompts);
+                store.setSetting("platform_active_manifest", canonical(installed));
+                return;
+            }
             ObjectNode changes = JSON.createObjectNode();
             changes.put("initial", true);
             var connections = changes.putArray("connections");

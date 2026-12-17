@@ -36,6 +36,14 @@ public record PlatformConfig(String releaseId, long releaseSeq, String contentHa
                 List.of(), List.of(), List.of(), List.of(), Map.of(), Map.of());
     }
 
+    boolean sameInitialProjection(PlatformConfig next) {
+        return releaseSeq == 0 && next.releaseSeq == 0 && "initial".equals(releaseId)
+                && next.acceptedFromHashes.equals(List.of(next.contentHash))
+                && next.equals(new PlatformConfig(releaseId, 0, next.contentHash, parentReleaseId,
+                    next.acceptedFromHashes, businessPrompt, chatPrompt, sources, chatSources, skills,
+                    routes, grants, revokedConnections, toolRevisions, sourceRevisions));
+    }
+
     public boolean managed() {
         return releaseSeq > 0 || !skills.isEmpty() || !routes.isEmpty()
                 || (releaseSeq == 0 && !releaseId.isBlank() && contentHash.matches("[a-f0-9]{64}"));

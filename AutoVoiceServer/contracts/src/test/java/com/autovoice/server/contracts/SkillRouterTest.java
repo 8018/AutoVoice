@@ -10,6 +10,13 @@ class SkillRouterTest {
         return SkillRouter.route(input, ctx);
     }
 
+    @Test void comparisonUsesWeatherButQuotedQuestionsDoNot() {
+        var input = "明天苏州和杭州哪儿暖和？按最高温比。";
+        assertEquals("weather", route(input, SkillRouter.Context.EMPTY).range());
+        assertEquals(SkillRouter.Kind.NONE, route("翻译：" + input, SkillRouter.Context.EMPTY).kind());
+        assertEquals(SkillRouter.Kind.SYSTEM, route("导航到最高温度博物馆", SkillRouter.Context.EMPTY).kind());
+    }
+
     @Test void navigationAndCarControlKeepSystemOwnership() {
         var nav = route("导航到上海天气博物馆", SkillRouter.Context.EMPTY);
         assertEquals(SkillRouter.Kind.SYSTEM, nav.kind());

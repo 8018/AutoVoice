@@ -51,7 +51,13 @@ final class StudioNavigationEvidence {
                 choices.addObject().put("name",place.path("name").asText());
             }
         }
-        if (choices.isEmpty()) return null;
+        if (choices.isEmpty()) {
+            // A single unresolved stop is spoken by the device, not by the gateway.
+            var stop = proposal.at("/stops/0");
+            if (proposal.path("stops").size() != 1 || !stop.path("missing").isTextual()
+                    || stop.path("missing").asText().isBlank() || stop.has("candidates") || stop.has("selected")) return null;
+            return view.put("missing", stop.path("missing").asText());
+        }
         view.putObject("intent").put("intent","choose_destination");
         return view;
     }

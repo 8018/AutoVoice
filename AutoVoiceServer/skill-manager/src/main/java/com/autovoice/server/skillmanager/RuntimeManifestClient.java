@@ -93,7 +93,7 @@ public class RuntimeManifestClient {
         try (var c = store.connect(); var query = c.createStatement()) {
             c.setAutoCommit(false);
             Map<String,String> settings = new HashMap<>();
-            try (var rows=query.executeQuery("SELECT key,value FROM settings WHERE key IN ('system_prompt','studio_prompt','platform_desired_manifest')")) {
+            try (var rows=query.executeQuery("SELECT key,value FROM settings WHERE key IN ('system_prompt','studio_prompt','platform_desired_manifest','platform_active_manifest')")) {
                 while (rows.next()) settings.put(rows.getString(1),rows.getString(2));
             }
             var sources = new ArrayList<SkillRecord>();
@@ -102,6 +102,7 @@ public class RuntimeManifestClient {
             }
             RuntimeManifest platform = null;
             String stored = settings.get("platform_desired_manifest");
+            if (stored == null || stored.isBlank()) stored = settings.get("platform_active_manifest");
             if (stored != null && !stored.isBlank()) {
                 try {
                     platform = JSON.readValue(stored, RuntimeManifest.class);

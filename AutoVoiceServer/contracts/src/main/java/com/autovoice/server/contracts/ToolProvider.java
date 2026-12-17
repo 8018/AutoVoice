@@ -23,7 +23,10 @@ public interface ToolProvider {
     }
 
     record Request(List<FunctionTool> tools, ToolExecutor executor, String prompt,
-                   Runnable release) implements AutoCloseable {
+                   Runnable release, Double temperature) implements AutoCloseable {
+        public Request(List<FunctionTool> tools, ToolExecutor executor, String prompt, Runnable release) {
+            this(tools, executor, prompt, release, null);
+        }
         public Request { tools = List.copyOf(tools); }
         @Override public void close() { release.run(); }
     }
