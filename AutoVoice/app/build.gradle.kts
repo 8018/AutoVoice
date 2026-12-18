@@ -108,6 +108,9 @@ android {
     buildTypes {
         getByName("debug") {
             enableUnitTestCoverage = true
+            buildConfigField("boolean", "LONG_TEXT_REVEAL",
+                (providers.gradleProperty("enableLongTextReveal").orNull?.toBoolean()
+                    ?: (debugOnlineConfigAsset() == "demo-dev.json")).toString())
             // 环境由构建类型绑定，手机端不提供服务器切换入口。
             buildConfigField("String", "ONLINE_CONFIG_ASSET", "\"${debugOnlineConfigAsset()}\"")
             // D03c:debug 保留明文 ws:// 例外(局域网/dev 栈联调)

@@ -10,8 +10,6 @@ import android.view.accessibility.AccessibilityManager
 import android.widget.TextView
 import io.noties.markwon.Markwon
 
-private val atomic = Regex("""(?m)^(?:来源|发布于|第.{1,4}天).*$|[¥￥]?\d+(?:[:.]\d+)*(?:°C|℃|元|%)?""")
-
 internal fun Context.motionAllowed() = android.animation.ValueAnimator.areAnimatorsEnabled() &&
     getSystemService(AccessibilityManager::class.java)?.isTouchExplorationEnabled != true
 
@@ -44,21 +42,12 @@ internal class RevealTextView(context: Context) : TextView(context), Runnable {
         val plain = body.toString()
         val breaks = BreakIterator.getCharacterInstance()
         breaks.setText(plain)
-        val groups = atomic.findAll(plain).associate { it.range.first to it.range.last + 1 }.toMutableMap()
-        // Keep headings and bold news titles together.
-        body.getSpans(0, body.length, Any::class.java).forEach {
-            val start = body.getSpanStart(it)
-            val end = body.getSpanEnd(it)
-            if (start >= 0 && end > start && (start == 0 || plain[start-1] == '\n') &&
-                (end == plain.length || plain[end] == '\n') &&
-                (it is io.noties.markwon.core.spans.HeadingSpan || it is io.noties.markwon.core.spans.StrongEmphasisSpan))
-                groups[start] = end
-        }
+        // Even a whole paragraph wrapped in bold must appear one grapheme at a time.
         val offsets = ArrayList<Int>()
-        var i = 0
-        while (i < plain.length) {
-            i = groups[i] ?: breaks.following(i)
-            offsets.add(i)
+        var end = breaks.next()
+        while (end != BreakIterator.DONE) {
+            offsets.add(end)
+            end = breaks.next()
         }
         ends = offsets.toIntArray()
         visible = -1

@@ -52,7 +52,7 @@ internal fun AssistantScreen(
                     WindowPhase.INPUT -> "正在聆听…"
                     else -> state.lastReplyText ?: phase.label
                 }, state.documentTurn.takeIf { error == null && phase !in listOf(WindowPhase.CHOOSE,
-                    WindowPhase.LISTEN, WindowPhase.INPUT) }, state.documentComplete, state.revealClaim, Color.White)
+                    WindowPhase.LISTEN, WindowPhase.INPUT) }, state.documentComplete, state.overlayRevealClaim, Color.White)
                 if (state.recording) TextButton(onClick = onFinish) { Text("说完了") }
                 else if (error == null && state.engineReady && phase in listOf(WindowPhase.DONE, WindowPhase.SPEAK, WindowPhase.FOLLOW_UP)) {
                     TextButton(onClick = onContinue) { Text("继续说") }
