@@ -83,6 +83,53 @@ class TravelGuideServiceTest {
         }
     }
 
+    @Test void safetyFilteredGuideDoesNotPublishBufferedTextAsSuccess() throws Exception {
+        try (var llm = new MockWebServer()) {
+            llm.enqueue(new MockResponse().setBody(
+                    "data: {\"choices\":[{\"delta\":{\"content\":\"部分内容\"}}]}\n\n"
+                    + "data: {\"choices\":[{\"finish_reason\":\"content_filter\",\"delta\":{}}]}\n\n"
+                    + "data: [DONE]\n\n"));
+            var terminal = new java.util.concurrent.CompletableFuture<String>();
+            var sink = new OnlineAudioSink() {
+                public void onDocument(String op, String text) {
+                    if ("complete".equals(op) || "error".equals(op)) terminal.complete(op + ":" + text);
+                }
+            };
+            try (var service = new TravelGuideService(new OkHttpClient(), "", "llm",
+                    llm.url("/unused").toString(), llm.url("/").toString())) {
+                service.prepare(travelReply(), "北京一日游", CONTEXT, "ut", sink);
+                service.admit(CONTEXT, "ut");
+                assertEquals("error:不支持这个问题，换个别的吧。", terminal.get(5, TimeUnit.SECONDS));
+            }
+        }
+    }
+
+    @Test void safetyBlockedSourcesNeverReachGeneration() throws Exception {
+        try (var search = new MockWebServer(); var llm = new MockWebServer()) {
+            var page = Map.of("title", "test", "url", "https://example.org", "passage", "政治新闻");
+            search.enqueue(new MockResponse().setBody(JSON.writeValueAsString(
+                    Map.of("Response", Map.of("Pages", List.of(page))))));
+            llm.enqueue(new MockResponse().setBody("data: [DONE]\n\n"));
+            var events = new CopyOnWriteArrayList<String>();
+            var done = new CountDownLatch(1);
+            var sink = new OnlineAudioSink() {
+                public void onDocument(String op, String text) {
+                    events.add(op + ":" + text);
+                    if ("complete".equals(op) || "error".equals(op)) done.countDown();
+                }
+            };
+            try (var service = new TravelGuideService(new OkHttpClient(), "key", "llm",
+                    search.url("/").toString(), llm.url("/").toString())) {
+                service.prepare(travelReply(), "北京一日游", CONTEXT, "ut", sink);
+                service.admit(CONTEXT, "ut");
+                assertTrue(done.await(5, TimeUnit.SECONDS));
+                assertEquals(List.of("start:", "error:不支持这个问题，换个别的吧。"), events);
+                assertEquals(1, search.getRequestCount());
+                assertEquals(0, llm.getRequestCount());
+            }
+        }
+    }
+
     @Test void cancelledMarkerNeverStartsProviderCalls() throws Exception {
         try (MockWebServer search = new MockWebServer(); MockWebServer llm = new MockWebServer()) {
             search.start();

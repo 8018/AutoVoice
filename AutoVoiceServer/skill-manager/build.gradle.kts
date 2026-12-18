@@ -7,6 +7,10 @@ plugins {
 java { toolchain { languageVersion = JavaLanguageVersion.of(21) } }
 
 dependencies {
+    implementation(project(":content-safety"))
+    implementation(project(":contracts"))
+    implementation(project(":skill-mcp"))
+    implementation(project(":capability-navigation"))
     implementation(project(":llm"))
     implementation("org.springframework.boot:spring-boot-starter-web")
     implementation("com.squareup.okhttp3:okhttp")

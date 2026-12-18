@@ -64,6 +64,18 @@ class OnDeviceRaceArbiterTest {
 
     private suspend fun Harness.next(): ArbitrationOutput = withTimeout(1_000) { outputs.receive() }
 
+    @Test fun validatedCommandWinsWithoutEchoingMixedTranscript() = runBlocking {
+        harness().use { h ->
+            h.arbiter.submitLocal("turn-1", nlu(windowIntent(), "打开车窗再说说种族歧视"), LocalAdmission.IMMEDIATE)
+            val accepted = (h.next() as ArbitrationOutput.Winner).value
+            val command = (accepted as EngineResult.Local).nlu
+            assertEquals(windowIntent(), command.intent)
+            assertEquals(null, command.recognizedText)
+            h.arbiter.submitCloud("turn-1", TextReply("late"))
+            assertEquals(ArbitrationOutput.AlreadyOutput, h.next())
+        }
+    }
+
     @Test fun malformedHardCommandCannotWinBeforeCloud() = runBlocking {
         harness(cloudWaitMs = 1000).use { h ->
             val invalid = windowIntent().copy(slots = mapOf("zone" to com.autovoice.voicecore.SlotValue.EnumValue("driver")))

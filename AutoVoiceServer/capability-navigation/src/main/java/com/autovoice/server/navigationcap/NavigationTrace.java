@@ -28,6 +28,20 @@ public final class NavigationTrace implements ToolCallTrace {
     private final String input;
     private final String callId = UUID.randomUUID().toString();
     private final Map<String,String> references = new LinkedHashMap<>();
+    private final Map<String,String> labels = new LinkedHashMap<>();
+    private static final class Checks {
+        int returned;
+        int selected;
+        String reason;
+        final Map<String,Integer> phases = new HashMap<>();
+    }
+    private final Map<Integer,Map<String,Checks>> checks = new HashMap<>();
+
+    private Checks checksFor(int stop, Map<String,Object> point) {
+        String ref = (String)point.getOrDefault("ref","unknown");
+        return checks.computeIfAbsent(stop,k -> new LinkedHashMap<>()).computeIfAbsent(ref,k -> new Checks());
+    }
+    private int observations;
     private int events;
 
     private NavigationTrace(TelemetryRecorder recorder, String id, String input) {
@@ -45,13 +59,16 @@ public final class NavigationTrace implements ToolCallTrace {
     private synchronized Map<String,Object> value(String field, String raw) {
         if (raw == null || raw.isBlank()) return Map.of("present",false);
         // Opaque references, not unsalted hashes of guessable homes/coordinates. Bound retained memory.
-        String ref = raw.length() > 256 || references.size() >= 128 && !references.containsKey(raw)
+        String ref = raw.length() > 256 || references.size() >= 256 && !references.containsKey(raw)
                 ? "overflow" : references.computeIfAbsent(raw, ignored -> "v"+(references.size()+1));
         boolean readable = publicLabel(field,raw);
         var out = new LinkedHashMap<String,Object>();
         out.put("ref",ref); out.put("present",true); out.put("redacted",!readable);
         out.put("matchedInput",!input.isEmpty() && raw.length() <= 80 && input.contains(raw));
         if (readable) out.put("label",raw);
+        // Preserve the exact navigation text, including punctuation and branch numbers,
+        // only in the separate restricted quality channel. Never project IDs or coordinates.
+        else if (!ref.equals("overflow") && !field.equals("id")) labels.put(ref,raw);
         return out;
     }
 
@@ -103,24 +120,52 @@ public final class NavigationTrace implements ToolCallTrace {
         catch (Exception ignored) { emit("navigation_arguments",Map.of("status","invalid_or_oversize")); }
     }
     public void query(int stop, String tool, String args, long elapsedMs, String outcome, int count) {
+        query(stop,tool,args,elapsedMs,outcome,count,List.of());
+    }
+    public synchronized void query(int stop,String tool,String args,long elapsedMs,String outcome,int count,List<String> names) {
         if (recorder == null) return;
         try {
-            var out=projection(parse(args),false);out.put("stopIndex",stop);
+            var out=projection(parse(args),false);
+            var results = names.stream().limit(25).map(n -> value("candidate",n)).toList();
+            if ("maps_text_search".equals(tool) || "maps_around_search".equals(tool))
+                results.forEach(point -> checksFor(stop,point).returned++);
+            out.put("results",results);
+            out.put("stopIndex",stop);
             out.put("tool",TOOLS.contains(tool)?tool:"other");out.put("durationMs",Math.max(0,elapsedMs));
             out.put("outcome",Set.of("ok","error","qps_error","cancelled").contains(outcome)?outcome:"error");
             out.put("parsedResultCount",count);out.put("resultCountLimit",25);emit("navigation_query",out);
         } catch (Exception ignored) { emit("navigation_query",Map.of("stopIndex",stop,"status","invalid_or_oversize")); }
     }
-    public void candidate(int stop,String phase,String name,String reason) {
-        if (recorder == null) return;
-        emit("navigation_candidate",Map.of("stopIndex",stop,"phase",code(phase),
-                "candidate",value("candidate",name),"reason",code(reason)));
+    // A single POI may fail the same check in both detail and place filtering.
+    // Preserve multiplicity within a phase, without emitting one event per check.
+    public synchronized void candidate(int stop,String phase,String name,String reason) {
+        if (recorder == null || Set.of("selected","passed_filter","hit","coordinates_enriched").contains(reason)) return;
+        if (++observations > 400) {
+            if (observations == 401) emit("navigation_trace_truncated",Map.of("limit",400));
+            return;
+        }
+        Checks point = checksFor(stop,value("candidate",name));
+        point.phases.merge(code(phase),1,Integer::sum);
+        point.reason = code(reason);
     }
     public void waitTime(int stop,long elapsedMs) {
         if (elapsedMs>0) emit("navigation_wait",Map.of("stopIndex",stop,"reason","poi_rate_limit","durationMs",elapsedMs));
     }
-    public void stop(int stop,String outcome,int count) {
-        emit("navigation_stop",Map.of("stopIndex",stop,"outcome",code(outcome),"candidateCount",count));
+    public synchronized void stop(int stop,String outcome,List<String> names) {
+        if (recorder == null) return;
+        var selected = names.stream().map(n -> value("candidate",n)).toList();
+        var rejected = new LinkedHashMap<String,Integer>();
+        selected.forEach(point -> checksFor(stop,point).selected++);
+        var points = checks.remove(stop);
+        if (points != null) for (Checks point : points.values()) {
+            if (point.phases.isEmpty()) continue;
+            int copies = Collections.max(point.phases.values());
+            // A retry may recover a failed POI. Keep rejected namesakes from the same search.
+            if (point.selected > 0) copies = Math.min(copies, point.returned - point.selected);
+            if (copies > 0) rejected.merge(point.reason,copies,Integer::sum);
+        }
+        emit("navigation_stop",Map.of("stopIndex",stop,"outcome",code(outcome),
+                "candidateCount",names.size(),"selected",selected,"rejected",rejected));
     }
     public void finish(String outcome,long elapsedMs) {
         emit("navigation_result",Map.of("outcome",code(outcome),"durationMs",Math.max(0,elapsedMs)));
@@ -134,6 +179,11 @@ public final class NavigationTrace implements ToolCallTrace {
         out.put("sequence",++events);
         if (events==201) { stage="navigation_trace_truncated";out.put("limit",200); }
         else out.putAll(payload);
-        try { recorder.record(utteranceId,stage,"info",out); } catch (RuntimeException ignored) { }
+        try {
+            if ("navigation_result".equals(stage)) {
+                recorder.recordNavigation(utteranceId, new com.autovoice.server.contracts.telemetry.TelemetryEvent(
+                        stage,System.currentTimeMillis(),"info",out),Map.copyOf(labels));
+            } else recorder.record(utteranceId,stage,"info",out);
+        } catch (RuntimeException ignored) { }
     }
 }

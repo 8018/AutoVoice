@@ -30,7 +30,8 @@ import java.util.Map;
         "autovoice.skill-manager.admin-token=admin-secret",
         "autovoice.skill-manager.service-token=svc-secret",
         "autovoice.skill-manager.gateway-webhook-url=",
-        "autovoice.skill-manager.seed-builtin-datetime=false"})
+        "autovoice.skill-manager.seed-builtin-datetime=false",
+        "autovoice.skill-manager.legacy-writes-enabled=true"})
 @AutoConfigureMockMvc
 class SkillControllerTest {
 

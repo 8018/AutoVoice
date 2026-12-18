@@ -1,10 +1,12 @@
 import {useEffect, useState} from 'react'
 
 type State = 'active'|'pending'|'partial'|'unverified'
-type Receipt = {instanceId:string;state:State;buildSha:string;snapshotVersion:number;contentHash:string;reason:string}
+type Receipt = {releaseId?:string;releaseSeq?:number;instanceId:string;state:State;buildSha:string;snapshotVersion:number;contentHash:string;reason:string}
 type Runtime = {state:State;instances:Receipt[]}
 const label:Record<State,string> = {active:'已生效',partial:'部分生效',pending:'未生效',unverified:'无法核实'}
-const reasons:Record<string,string> = {unknown_build_or_version:'缺少构建或版本信息',refresh_incomplete:'拉取或绑定未完成',
+const reasons:Record<string,string> = {unknown_build_or_version:'缺少构建或版本信息',refresh_incomplete:'刷新未完成，请检查网关加载状态',
+  release_sequence_changed:'网关仍在使用其他发布版本',candidate_digest_changed:'内容摘要与期望版本不一致',
+  skill_authorization_changed:'技能或工具授权不一致',legacy_manifest:'网关快照协议需要升级',
   prompt_or_digest_changed:'提示词或摘要不一致',sources_changed:'启用的连接已变化',source_revision_changed:'连接版本不一致',
   binding_unavailable:'能力绑定不可用',unreachable:'无法读取实例'}
 
@@ -33,7 +35,7 @@ export default function RuntimeStatus({onVerified}:{onVerified:(ok:boolean)=>voi
     {runtime&&!runtime.instances.length&&<p>暂无可信运行快照，请检查实例配置和连接。</p>}
     {runtime?.instances.map(r=><div key={r.instanceId} className="st-line">
       <b>{r.instanceId} · {label[r.state]}</b>
-      <small>快照 v{r.snapshotVersion} · 构建 {r.buildSha?.slice(0,12)||'未知'} · 内容 {r.contentHash?.slice(0,12)||'未知'}</small>
+      <small>{r.releaseId==='initial'?'初始版本 · ':r.releaseSeq!=null?'发布 #'+r.releaseSeq+' · ':''}快照 v{r.snapshotVersion} · 构建 {r.buildSha?.slice(0,12)||'未知'} · 内容 {r.contentHash?.slice(0,12)||'未知'}</small>
       {r.reason&&<span>{reasons[r.reason]||'请核对配置'}</span>}
     </div>)}
   </section>

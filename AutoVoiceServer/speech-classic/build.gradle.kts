@@ -7,6 +7,7 @@ java {
 }
 
 dependencies {
+    implementation(project(":content-safety"))
     api(project(":contracts"))
     testImplementation(libs.junit)
 }

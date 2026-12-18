@@ -13,6 +13,37 @@ import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertThrows;
 
 class GatewayTextEndpointTest {
+    @Test void safetyHoldsTextProviderPartialsEvenIfProviderIgnoresItsInstructions() {
+        var leaked = new java.util.ArrayList<String>();
+        var sink = new com.autovoice.server.contracts.OnlineAudioSink() {
+            public void onReplyText(String text, boolean last) { leaked.add(text); }
+            public void onChunk(byte[] pcm) { leaked.add("pcm"); }
+        };
+        var provider = new com.autovoice.server.contracts.OnlineTextProvider() {
+            public CompletableFuture<OnlineSpeechResult> processText(String text, SessionContext ctx, String uid) {
+                throw new AssertionError("streaming entry expected");
+            }
+            public CompletableFuture<OnlineSpeechResult> processText(String text, SessionContext ctx, String uid,
+                    com.autovoice.server.contracts.OnlineAudioSink outlet) {
+                outlet.onReplyText("政治", false);
+                outlet.onChunk(new byte[]{1});
+                return CompletableFuture.completedFuture(new OnlineSpeechResult(Reply.ofText("正常的最终回答"), ""));
+            }
+        };
+        var endpoint = new GatewayTextEndpoint(provider);
+        var answer = endpoint.process(endpoint.validate(payload(), session), session, new CompletableFuture<>(), sink);
+        assertEquals("正常的最终回答", answer.text());
+        assertEquals(java.util.List.of(), leaked);
+    }
+
+    @Test void safetyRejectsEmbeddedAudioFromTextModelBeforeDelivery() {
+        var provider = new GatewayTextEndpoint((text, ctx, uid) -> CompletableFuture.completedFuture(
+                new OnlineSpeechResult(Reply.ofAudio("audio/wav", new byte[]{1,2}, "政治", null), "")));
+        var answer = provider.process(provider.validate(payload(), session), session, new CompletableFuture<>());
+        assertEquals("不支持这个问题，换个别的吧。", answer.text());
+        org.junit.jupiter.api.Assertions.assertNull(answer.audio());
+    }
+
     private final SessionContext session = new SessionContext("session-1", "zh-CN", Map.of());
     private final GatewayTextEndpoint endpoint = new GatewayTextEndpoint((text, context, utteranceId) ->
             CompletableFuture.completedFuture(new OnlineSpeechResult(Reply.ofText(text), "")));

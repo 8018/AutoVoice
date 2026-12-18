@@ -16,6 +16,109 @@ import org.junit.jupiter.api.Assertions.*
 import org.junit.jupiter.api.Test
 
 class NavigationInputParityTest {
+    @Test fun delayedContextReadUsesThePanelAtInputEvenAfterSelection() = with(Fixture()) {
+        val shown = offer()
+        inputs.capture("frozen")
+        inputs.click(shown, "B")
+        assertNull(inputs.summary())
+        val coordinator = com.autovoice.voicebusiness.ContextCoordinator(listOf(
+            com.autovoice.business.BusinessContextProvider(inputs::capturedSummary)))
+        val snapshot = coordinator.freeze("frozen")
+        assertEquals("navigation", snapshot["focus"])
+        val domains = snapshot["domains"] as Map<*, *>
+        assertEquals(mapOf("status" to "PLANNING", "expectation" to "CHOOSE_STOP"), domains["navigation"])
+        assertNull(coordinator.freeze("unknown")["focus"])
+    }
+
+    @Test fun aWakeWordOrRepeatUsesOnlyThePresentedListWithoutRequerying() = with(Fixture()) {
+        val shown = offer()
+        inputs.capture("repeat", "有哪些候选？")
+        assertEquals(shown.prompt, inputs.adopt(AdoptedTurn("repeat", "")))
+        respond("你好麦麦", "wake")
+        assertSame(shown, panel)
+        assertTrue(effects.isEmpty())
+        respond("就选第二个吧", "choice")
+        assertEquals("B", effects.single().trip.stops.single().selectedId)
+    }
+
+    @Test fun interruptionSuspendsTheDrawnQuestionUntilExplicitValidatedResume() {
+        for (command in listOf("上海天气怎么样", "打开空调")) with(Fixture()) {
+            val old = offer()
+            inputs.capture("late")
+            inputs.capture("interrupt", command)
+            val intent = if (command.contains("空调"))
+                Intent("1.0", "climate", "apply", emptyMap(), 1.0, "local") else null
+            assertNull(inputs.adopt(AdoptedTurn("interrupt", command, intent)))
+            assertNull(panel)
+            assertNull(inputs.summary())
+            assertNotNull(inputs.current)
+            inputs.click(old, "B")
+            inputs.adopt(AdoptedTurn("late", "第二个"))
+            respond("第二个")
+            assertTrue(effects.isEmpty())
+            respond("刚才那个示例选第二个", "resume")
+            assertEquals("B", effects.single().trip.stops.single().selectedId)
+        }
+    }
+
+    @Test fun resumingDoesNotExtendTheCandidateDeadlineOrApplyToAnotherTrip() {
+        for (expired in listOf(false, true)) with(Fixture()) {
+            offer()
+            respond("查天气")
+            time += 29_000
+            respond("返回上一个任务", "resume")
+            inputs.presented(requireNotNull(panel))
+            respond("打开空调", "interrupt")
+            inputs.capture("choose", "刚才那个示例选第二个")
+            if (expired) time += 1_000 else active = "another-trip"
+            val reply = inputs.adopt(AdoptedTurn("choose", ""))
+            assertTrue(reply.orEmpty().contains("重新查询"))
+            assertTrue(effects.isEmpty())
+        }
+    }
+
+    @Test fun resumeNeedsFreshDisplayAndExitRevokesItWithoutStoppingTheTrip() = with(Fixture("active")) {
+        val old = offer()
+        respond("查天气")
+        respond("返回上一个任务", "resume")
+        val refreshed = requireNotNull(panel)
+        assertNotSame(old, refreshed)
+        inputs.presented(refreshed)
+        inputs.click(old, "B")
+        assertEquals(1L, inputs.current!!.identity.revision)
+        inputs.capture("late")
+        respond("退出对话", "exit")
+        inputs.adopt(AdoptedTurn("late", "第二个"))
+        inputs.click(refreshed, "B")
+        assertNull(inputs.current)
+        assertNull(panel)
+        assertEquals(mapOf("status" to "ACTIVE"), inputs.summary()?.facts)
+        assertTrue(stopped.isEmpty())
+        assertTrue(effects.isEmpty())
+    }
+
+    @Test fun reconnectInvalidatesLocalReplacementAuthorizationAndAllowsANewRequest() {
+        var panel: NavigationPanel? = null
+        val controller = NavigationInputController({ panel = it }, { error("stale replacement") },
+            savedPlace = { Place(it, "家庭地址", Point(2.0, 3.0, Crs.WGS84), savedVersion = "version") },
+            activeTrip = { "active" })
+        fun request(id: String) {
+            controller.capture(id, "导航回家")
+            controller.adopt(AdoptedTurn(id, "", cloud = false))
+        }
+        request("request")
+        val old = requireNotNull(panel)
+        controller.presented(old)
+        controller.capture("confirm", "确认")
+        controller.connectionLost()
+        controller.adopt(AdoptedTurn("confirm", ""))
+        controller.click(old, old.confirm)
+        assertNull(controller.current)
+        request("new")
+        assertEquals(Step.CONFIRM_TRIP, controller.current!!.context.step)
+        assertNotEquals(old.identity, panel?.identity)
+    }
+
     private class RecordingSocket : GatewaySocket, GatewaySocketTransport {
         lateinit var listener: GatewaySocketListener
         val frames = mutableListOf<JsonObject>()
@@ -186,6 +289,7 @@ class NavigationInputParityTest {
     }
 
     private inner class Fixture(var active: String? = null) {
+        var time = 20L
         val effects = mutableListOf<NavigationOperation>()
         val stopped = mutableListOf<String>()
         var exits = 0
@@ -194,7 +298,7 @@ class NavigationInputParityTest {
         val inputs = NavigationInputController(
             publish = { panel = it }, dispatch = { effects += it }, activeTrip = { active },
             stopExternal = { externalStops++; "请求高德退出" },
-            stopNavigation = { stopped += it; "停止" }, exitDialogue = { exits++ }, now = { 20L },
+            stopNavigation = { stopped += it; "停止" }, exitDialogue = { exits++ }, now = { time },
         )
         fun offer(purpose: String = "NAVIGATE", drawn: Boolean = true): NavigationPanel {
             inputs.capture("offer")

@@ -8,6 +8,10 @@ spring:
     banner-mode: off
 
 autovoice:
+  content-safety:
+    url: ${CONTENT_SAFETY_URL:${SKILL_MANAGER_URL:}}
+    service-token: ${SKILL_SERVICE_TOKEN:}
+    poll-ms: ${CONTENT_SAFETY_POLL_MS:15000}
   telemetry:
     url: ${AUTOVOICE_TELEMETRY_URL:}         # 空 → 不转发（Noop）；如 http://127.0.0.1:8080 或带 /api/telemetry 前缀
   secrets:

@@ -29,9 +29,14 @@ public class RuntimeManifestClient {
     private final Map<String,String> instances;
 
     public record Receipt(String instanceId,String state,String buildSha,long snapshotVersion,
-                          String contentHash,String reason) {}
+                          String contentHash,String reason,long releaseSeq,String releaseId) {
+        public Receipt(String instanceId,String state,String buildSha,long snapshotVersion,
+                       String contentHash,String reason) {
+            this(instanceId,state,buildSha,snapshotVersion,contentHash,reason,0,"");
+        }
+    }
     public record Status(String state,List<Receipt> instances) {}
-    private record Expected(String prompt,List<SkillRecord> sources) {}
+    private record Expected(String prompt,List<SkillRecord> sources, RuntimeManifest platform) {}
     private record Check(Status status, RuntimeManifest manifest) {}
 
     @Autowired
@@ -88,15 +93,24 @@ public class RuntimeManifestClient {
         try (var c = store.connect(); var query = c.createStatement()) {
             c.setAutoCommit(false);
             Map<String,String> settings = new HashMap<>();
-            try (var rows=query.executeQuery("SELECT key,value FROM settings WHERE key IN ('system_prompt','studio_prompt')")) {
+            try (var rows=query.executeQuery("SELECT key,value FROM settings WHERE key IN ('system_prompt','studio_prompt','platform_desired_manifest','platform_active_manifest')")) {
                 while (rows.next()) settings.put(rows.getString(1),rows.getString(2));
             }
             var sources = new ArrayList<SkillRecord>();
             try (var rows=query.executeQuery("SELECT * FROM skills WHERE enabled=1 AND scope='llm' ORDER BY id")) {
                 while (rows.next()) sources.add(SqliteSkillStore.map(rows));
             }
+            RuntimeManifest platform = null;
+            String stored = settings.get("platform_desired_manifest");
+            if (stored == null || stored.isBlank()) stored = settings.get("platform_active_manifest");
+            if (stored != null && !stored.isBlank()) {
+                try {
+                    platform = JSON.readValue(stored, RuntimeManifest.class);
+                    if (!platform.intact()) platform = null;
+                } catch (IOException ignored) { platform = null; }
+            }
             return new Expected(ConfigService.compose(settings.getOrDefault("system_prompt",""),
-                    settings.getOrDefault("studio_prompt","")),sources);
+                    settings.getOrDefault("studio_prompt","")),sources,platform);
         } catch (SQLException ignored) { throw unavailable(); }
     }
 
@@ -105,6 +119,17 @@ public class RuntimeManifestClient {
         if (actual.snapshotVersion() < 1 || actual.buildSha() == null || !actual.buildSha().matches("[0-9a-fA-F]{40}|[0-9a-fA-F]{64}"))
             return "unknown_build_or_version";
         if (!"ok".equals(actual.lastRefreshStatus())) return "refresh_incomplete";
+        if (desired.platform != null && desired.platform.managedForRuntime()) {
+            if (actual.releaseSeq() != desired.platform.releaseSeq()
+                    || !Objects.equals(actual.releaseId(), desired.platform.releaseId()))
+                return "release_sequence_changed";
+            if (!actual.contentHash().equals(desired.platform.contentHash())) return "candidate_digest_changed";
+            if (!actual.skills().equals(desired.platform.skills())
+                    || !actual.routes().equals(desired.platform.routes())
+                    || !actual.grants().equals(desired.platform.grants()))
+                return "skill_authorization_changed";
+            return "";
+        }
         if (!actual.validHashes(desired.prompt())) return "prompt_or_digest_changed";
         if (actual.sources().size() != desired.sources().size()) return "sources_changed";
         for (int i=0; i<actual.sources().size(); i++) {
@@ -133,7 +158,8 @@ public class RuntimeManifestClient {
                     case "unknown_build_or_version", "legacy_manifest" -> "unverified";
                     default -> "pending";
                 };
-                receipts.add(new Receipt(id,state,actual.buildSha(),actual.snapshotVersion(),actual.contentHash(),reason));
+                receipts.add(new Receipt(id,state,actual.buildSha(),actual.snapshotVersion(),actual.contentHash(),reason,
+                        actual.releaseSeq(),actual.releaseId()));
                 if (active) matched++;
                 hashes.add(actual.schemaVersion() + "/" + actual.contentHash());
                 if (first == null) first = actual;
@@ -151,6 +177,19 @@ public class RuntimeManifestClient {
     }
 
     public Status status() { return check().status(); }
+
+    public List<String> instanceIds() { return List.copyOf(instances.keySet()); }
+
+    /** Raw receipt for one configured target; callers handle unreachable explicitly. */
+    public Receipt receipt(String instanceId) {
+        try {
+            var actual = fetch(instanceId);
+            return new Receipt(instanceId, "observed", actual.buildSha(), actual.snapshotVersion(),
+                    actual.contentHash(), "", actual.releaseSeq(), actual.releaseId());
+        } catch (RuntimeException unreachable) {
+            return new Receipt(instanceId, "unverified", "", 0, "", "unreachable");
+        }
+    }
 
     public RuntimeManifest verified() {
         Check result = check();

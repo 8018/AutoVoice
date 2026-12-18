@@ -2,15 +2,43 @@ package com.autovoice.app.ui
 
 import org.junit.jupiter.api.Assertions.*
 import org.junit.jupiter.api.Test
+import com.autovoice.app.UiState
+import com.autovoice.app.withDocument
+import com.autovoice.app.withReply
 
 class TypewriterTest {
-    @Test fun burstAndStall() {
+    @Test fun captionAndOverlayCanBothRevealTheSameAnswerOnce() {
+        val body = "今日要闻".repeat(30)
+        val initial = UiState(admittedTurn = "a")
+        val caption = initial.withReply(body)
+        assertEquals("a", caption.documentTurn)
+        assertTrue(caption.revealClaim!!.compareAndSet(false, true))
+        assertTrue(caption.overlayRevealClaim!!.compareAndSet(false, true))
+        assertSame(caption, caption.withReply(body))
+        assertSame(caption.revealClaim, caption.withDocument("a", body, true).revealClaim)
+        assertSame(caption, caption.withDocument("old", body, true))
+        assertNull(initial.withReply("已关闭").documentTurn)
+    }
+
+    @Test fun firstFrameAndEveryTickShowOnlyOneCharacter() {
         val clock = TypewriterController()
-        assertEquals(8,clock.advance(0,20))
-        assertEquals(11,(10..100 step 10).map { clock.advance(it.toLong(),20) }.last())
-        assertEquals(11,clock.advance(3000,11))
-        assertTrue(clock.advance(5200,211) in 11..15)
-        assertEquals(listOf(30,50,50,90), listOf(40,41,100,101).map(::rate))
+        assertEquals(1, clock.advance(0, 500))
+        assertEquals(1, clock.advance(39, 500))
+        assertEquals(2, clock.advance(40, 500))
+        assertEquals(3, clock.advance(3000, 500))
+        assertEquals(3, clock.advance(3000, 500))
+        assertEquals(4, clock.advance(3040, 500))
+    }
+
+    @Test fun streamDoesNotAccumulateCreditAndPunctuationPauses() {
+        val clock = TypewriterController()
+        assertEquals(0, clock.advance(0, 0))
+        assertEquals(1, clock.advance(1, 1))
+        assertEquals(1, clock.advance(300, 1))
+        assertEquals(2, clock.advance(2000, 300) { 120 })
+        assertEquals(2, clock.advance(2159, 300))
+        assertEquals(3, clock.advance(2160, 300))
+        for (n in 4..300) assertEquals(n, clock.advance(2160L + 40L * (n - 3), 300))
     }
 
     @Test fun incompleteMarkup() {

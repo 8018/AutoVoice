@@ -2,6 +2,7 @@ package com.autovoice.server.nlu;
 
 import com.autovoice.server.climate.ClimateIntent;
 import com.autovoice.server.contracts.NluHit;
+import com.autovoice.server.contracts.TurnContext;
 import com.autovoice.server.contracts.SemanticCandidate;
 import com.autovoice.server.contracts.SemanticCandidate.Code;
 import com.fasterxml.jackson.databind.ObjectMapper;
@@ -21,6 +22,13 @@ public interface NluService {
 
     default CompletableFuture<SemanticCandidate> candidate(String turnId, String text) {
         return adapt(turnId, text, recognize(text));
+    }
+
+    /** Resolve device-owned answers locally. Do not forward private context to the text-only NLU. */
+    default CompletableFuture<Optional<NluHit>> validated(String turnId, String text, TurnContext turn) {
+        if (turn != null && turn.deviceNavigationAnswer(turnId, text))
+            return CompletableFuture.completedFuture(Optional.empty());
+        return validated(turnId, text);
     }
 
     default CompletableFuture<Optional<NluHit>> validated(String turnId, String text) {

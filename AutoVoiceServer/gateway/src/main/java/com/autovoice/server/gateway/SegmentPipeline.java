@@ -1,5 +1,7 @@
 package com.autovoice.server.gateway;
 
+import com.autovoice.server.safety.ContentSafety;
+
 import com.autovoice.server.arbitration.DecisionSink;
 import com.autovoice.server.arbitration.RaceArbiter;
 import com.autovoice.server.contracts.ArbiterDecision;
@@ -71,7 +73,22 @@ public final class SegmentPipeline {
     public record SegmentResult(String text, String speakText, Intent intent, String asrText,
                                 String mime, byte[] audio, boolean streamed, String actionId,
                                 long actionExpiresAtMs, com.autovoice.server.contracts.DialogueProposal dialogue,
-                                com.autovoice.server.contracts.NavigationTurns.Proposal navigation) {
+                                com.autovoice.server.contracts.NavigationTurns.Proposal navigation, boolean traditionalNlu) {
+        public SegmentResult(String text, String speakText, Intent intent, String asrText, String mime, byte[] audio,
+                             boolean streamed, String actionId, long actionExpiresAtMs,
+                             com.autovoice.server.contracts.DialogueProposal dialogue,
+                             com.autovoice.server.contracts.NavigationTurns.Proposal navigation) {
+            this(text,speakText,intent,asrText,mime,audio,streamed,actionId,actionExpiresAtMs,dialogue,navigation,false);
+        }
+        // Only a winning, validated NLU candidate may take this path. Never trust intent.source.
+        static SegmentResult command(ArbiterDecision decision, String echo) {
+            var reply = decision.reply();
+            if (!"nlu_won".equals(decision.reason()) || !"action".equals(reply.kind())
+                    || reply.intent()==null || reply.dialogue()!=null || reply.data()!=null)
+                throw new IllegalArgumentException("Invalid traditional command");
+            return new SegmentResult(null,reply.speakText(),reply.intent(),echo,null,null,false,null,0L,null,null,true);
+        }
+
         public SegmentResult(String text, String speakText, Intent intent, String asrText, String mime, byte[] audio,
                              boolean streamed, String actionId, long actionExpiresAtMs,
                              com.autovoice.server.contracts.DialogueProposal dialogue) {
@@ -86,13 +103,13 @@ public final class SegmentPipeline {
 
         SegmentResult asStreamed() {
             return new SegmentResult(text, speakText, intent, asrText, mime, audio, true, actionId,
-                    actionExpiresAtMs, dialogue);
+                    actionExpiresAtMs, dialogue, navigation, traditionalNlu);
         }
 
         /** D07a:输出准入后签发动作身份,随下行携带;缓存重放复用同一 actionId。 */
         SegmentResult withActionId(String actionId, long actionExpiresAtMs) {
             return new SegmentResult(text, speakText, intent, asrText, mime, audio, streamed,
-                    actionId, actionExpiresAtMs, dialogue);
+                    actionId, actionExpiresAtMs, dialogue, navigation, traditionalNlu);
         }
 
         /** D14c:签发失败(如审计写失败)时降级——不携带 actionId,客户端不会执行该动作。 */
@@ -100,6 +117,10 @@ public final class SegmentPipeline {
             return new SegmentResult(text, speakText, intent, asrText, mime, audio, streamed,
                     null, 0L, dialogue);
         }
+    }
+
+    static SegmentResult refusal() {
+        return new SegmentResult(ContentSafety.REFUSAL, ContentSafety.REFUSAL, null, "");
     }
 
     public SegmentResult handleSegment(byte[] pcm, SessionContext ctx, String utteranceId) {
@@ -153,7 +174,8 @@ public final class SegmentPipeline {
                                 OnlineAsrSink downstreamAsr, CompletableFuture<OnlineSpeechResult> streamingOnline,
                                 CompletableFuture<?> stopWaiting, CompletableFuture<String> transcript) {
         var nluF = transcript.thenCompose(text -> text.isBlank()
-                ? NluService.NONE.recognize(text) : nlu.validated(utteranceId, text));
+                ? NluService.NONE.recognize(text) : nlu.validated(utteranceId, text,
+                com.autovoice.server.contracts.TurnContext.from(ctx)));
         OnlineAsrSink fork = new OnlineAsrSink() {
             public void onTurnEstablished() { downstreamAsr.onTurnEstablished(); }
             public void onError(Throwable error) { downstreamAsr.onError(error); }
@@ -207,7 +229,8 @@ public final class SegmentPipeline {
             }
             if ("nlu_won".equals(reason)) {
                 audioGate.reject();
-                return toResult(decision, "", ctx, utteranceId);
+                String echo = decision.nluText();
+                return SegmentResult.command(decision, ContentSafety.blockedInput(echo, ctx) ? "" : echo);
             }
             if ("safety_timeout".equals(reason) || "online_failed".equals(reason)) {
                 audioGate.abort("online_failed".equals(reason)
@@ -282,9 +305,11 @@ public final class SegmentPipeline {
     }
 
     private void recordOnlineSuccess(OnlineSpeechResult result, String utteranceId, long start, boolean redact) {
-        if (result == null || result.asrText().isBlank()) return;
-        recorder.record(utteranceId, TelemetryStages.CLOUD_ASR, "info",
+        if (result == null || result.asrText().isBlank() || ContentSafety.blocked("asr", result.asrText())) return;
+        var event = new com.autovoice.server.contracts.telemetry.TelemetryEvent(
+                TelemetryStages.CLOUD_ASR, System.currentTimeMillis(), "info",
                 Map.of("backend", online.id(), "text", redact ? "[redacted]" : result.asrText(), "durationMs", elapsedMs(start)));
+        recorder.recordRecognition(utteranceId, event, result.asrText());
     }
 
     /** 耗时（毫秒，最小 1 防止 0 被面板当缺省值）。 */

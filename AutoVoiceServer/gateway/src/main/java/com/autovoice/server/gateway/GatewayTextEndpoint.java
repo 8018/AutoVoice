@@ -1,5 +1,7 @@
 package com.autovoice.server.gateway;
 
+import com.autovoice.server.safety.ContentSafety;
+
 import com.autovoice.server.contracts.OnlineSpeechResult;
 import com.autovoice.server.contracts.BusinessContext;
 import com.autovoice.server.contracts.OnlineTextProvider;
@@ -17,6 +19,7 @@ final class GatewayTextEndpoint {
     static final String CAPABILITY = "text_recognition_v1";
     private static final int MAX_TEXT_LENGTH = 2_000;
     private static final int MAX_ID_LENGTH = 128;
+    private static final boolean TIMING = Boolean.getBoolean("autovoice.gateway.measureText");
     // Match the cloud speech outer bound; the device reserves a further 5s for delivery.
     private static final long PROCESS_TIMEOUT_SECONDS = 45;
 
@@ -74,19 +77,49 @@ final class GatewayTextEndpoint {
             CompletableFuture<?> stopWaiting, OnlineAudioSink sink,
             com.autovoice.server.nlu.NluService nlu, com.autovoice.server.arbitration.RaceArbiter arbiter) {
         if (stopWaiting.isDone()) return null;
-        SessionContext inputContext = context.withAttr("businessContext", request.businessContext());
-        var candidate = nlu.validated(request.utteranceId(), request.text());
-        CompletableFuture<OnlineSpeechResult> future = provider.processText(
-                request.text(), inputContext, request.utteranceId(), sink);
+        long start = System.nanoTime();
+        var nluEnd = TIMING ? new java.util.concurrent.atomic.AtomicLong() : null;
+        var modelEnd = TIMING ? new java.util.concurrent.atomic.AtomicLong() : null;
+        var candidate = nlu.validated(request.utteranceId(), request.text(),
+                com.autovoice.server.contracts.TurnContext.from(context));
+        if (TIMING) candidate = candidate.whenComplete((v,e) -> nluEnd.set(System.nanoTime()));
+        long submitted = System.nanoTime();
+        SessionContext inputContext = ContentSafety.cleanMemory(context).withAttr("businessContext", request.businessContext());
+        boolean denied = ContentSafety.blockedInput(request.text(), inputContext);
+        long reviewed = System.nanoTime();
+        CompletableFuture<OnlineSpeechResult> future = denied
+                ? CompletableFuture.completedFuture(new OnlineSpeechResult(Reply.ofText(ContentSafety.REFUSAL), ""))
+                : provider.processText(
+                request.text(), inputContext, request.utteranceId(), new OnlineAudioSink() {
+                    @Override public void onDocument(String operation, String text) {
+                        sink.onDocument(operation, text);
+                    }
+                });
+        if (TIMING) future = future.whenComplete((v,e) -> modelEnd.set(System.nanoTime()));
+        CompletableFuture<?> selected = future;
         if (arbiter != null) {
             var decision = arbiter.decide(candidate.thenApply(hit -> hit.orElse(null)),
                     future.thenApply(OnlineSpeechResult::reply), context, request.utteranceId(), request.segmentId());
-            future = decision.thenApply(d -> new OnlineSpeechResult(d.reply(), ""));
+            selected = decision.thenApply(d -> "nlu_won".equals(d.reason())
+                    ? SegmentPipeline.SegmentResult.command(d, "") : new OnlineSpeechResult(d.reply(), ""));
         }
         Object settled = CompletableFuture.anyOf(
-                future.orTimeout(PROCESS_TIMEOUT_SECONDS, TimeUnit.SECONDS), stopWaiting).join();
-        if (stopWaiting.isDone() || !(settled instanceof OnlineSpeechResult result)) return null;
+                selected.orTimeout(PROCESS_TIMEOUT_SECONDS, TimeUnit.SECONDS), stopWaiting).join();
+        if (stopWaiting.isDone()) return null;
+        if (TIMING) {
+            long end = System.nanoTime();
+            long n = nluEnd.get(), m = modelEnd.get();
+            // Overlapping branches. Report only durations, never the request or identifiers.
+            System.out.printf("TEXT_US %d %d %d %d %d %d %d%n",
+                    (submitted-start)/1000, (reviewed-submitted)/1000, n==0 ? -1 : (n-start)/1000,
+                    denied || m==0 ? -1 : (m-reviewed)/1000, (end-Math.max(n,m))/1000,
+                    (end-start)/1000, denied ? 1 : 0);
+        }
+        if (settled instanceof SegmentPipeline.SegmentResult command) return command;
+        if (!(settled instanceof OnlineSpeechResult result)) return null;
         Reply reply = result.reply();
+        // A text provider cannot opt into native supplier moderation by returning an audio payload.
+        if ("audio".equals(reply.kind())) return SegmentPipeline.refusal();
         return new SegmentPipeline.SegmentResult(reply.text(), reply.speakText(), reply.intent(), "",
                 reply.mime(), reply.data(), false, null, 0L, reply.dialogue(), reply.navigation());
     }

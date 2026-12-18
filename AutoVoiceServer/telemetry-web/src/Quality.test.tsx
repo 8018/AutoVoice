@@ -1,4 +1,4 @@
-import {fireEvent,render,screen,waitFor,act,cleanup} from "@testing-library/react";
+import {fireEvent,render,screen,waitFor,act,cleanup,within} from "@testing-library/react";
 import {afterEach,it,expect,vi} from "vitest";
 import App from "./App";
 
@@ -118,4 +118,55 @@ it("clears protected data on 401 and retries stale summaries",async()=>{
   await act(async()=>{await vi.advanceTimersByTimeAsync(5000)});
   expect(screen.queryByText("小样本")).toBeNull();
   expect(screen.getByText(/管理权限/)).toBeVisible();
+});
+
+it("shows cloud recognition first and both complete transcripts as text in detail",async()=>{
+  const asrCloud = "<img src=x onerror=alert(1)>" + "测试地点".repeat(80);
+  const asrLocal = "途经示例公园";
+  const sample = {...fact,asrCloud,asrLocal};
+  vi.stubGlobal("fetch",vi.fn(async (url:string)=>{
+    if(url.includes("/quality/rounds?")) return Response.json({items:[sample],total:1,page:1});
+    if(url.includes("/quality/rounds/B?")) return Response.json({fact:sample,events:[]});
+    return respond(url);
+  }));
+  render(<App/>);
+  fireEvent.click(await screen.findByRole("button",{name:/应用轮次/}));
+  const table = within(await screen.findByRole("table"));
+  expect(table.getByRole("columnheader",{name:"识别结果"})).toBeVisible();
+  expect(table.getByText("云端")).toBeVisible();
+  expect(table.getByText(asrCloud)).toBeVisible();
+  expect(table.queryByText(asrLocal)).toBeNull();
+  expect(table.queryByRole("img")).toBeNull();
+  fireEvent.click(table.getByRole("button",{name:"查看 B"}));
+  const detail = within(await screen.findByRole("group",{name:"识别结果"}));
+  expect(detail.getByText("云端识别").nextElementSibling?.textContent).toBe(asrCloud);
+  expect(detail.getByText("本地识别").nextElementSibling?.textContent).toBe(asrLocal);
+  expect(detail.queryByRole("img")).toBeNull();
+});
+
+it("distinguishes a missing field, local fallback and unrecoverable redaction",async()=>{
+  const items = [
+    {...fact,asrCloud:"[redacted]",asrLocal:null},
+    {...fact,utteranceId:"C",asrCloud:"  ",asrLocal:"本地地点"},
+    {...fact,utteranceId:"D",asrCloud:"[redacted]",asrLocal:"可见本地结果"},
+    {...fact,utteranceId:"E"}
+  ];
+  vi.stubGlobal("fetch",vi.fn(async (url:string)=>{
+    if(url.includes("/quality/rounds?")) return Response.json({items,total:items.length,page:1});
+    if(url.includes("/quality/rounds/B?")) return Response.json({fact:items[0],events:[]});
+    return respond(url);
+  }));
+  render(<App/>);
+  fireEvent.click(await screen.findByRole("button",{name:/应用轮次/}));
+  const table = within(await screen.findByRole("table"));
+  const rows = table.getAllByRole("row");
+  expect(rows[1]).toHaveTextContent("云端历史已脱敏，不可恢复");
+  expect(rows[2]).toHaveTextContent("本地本地地点");
+  expect(rows[3]).toHaveTextContent("本地可见本地结果");
+  expect(rows[4]).toHaveTextContent("无记录");
+  expect(table.queryByText("[redacted]")).toBeNull();
+  fireEvent.click(table.getByRole("button",{name:"查看 B"}));
+  const detail = within(await screen.findByRole("group",{name:"识别结果"}));
+  expect(detail.getByText("云端识别").nextElementSibling).toHaveTextContent("历史已脱敏，不可恢复");
+  expect(detail.getByText("本地识别").nextElementSibling).toHaveTextContent("无记录");
 });

@@ -28,19 +28,19 @@ class ConversationController(
     @Volatile
     private var pendingTurnId: String? = null
 
-    fun onWake(): DialogueSnapshot = mutate { queue ->
+    fun onWake(doa: Int? = null): DialogueSnapshot = mutate { queue ->
         admission.reset()
         captureId = ""
         clearPending(queue)
-        dialogue.onWake().also { next -> queue.add { onState(next) } }
+        dialogue.onWake(doa).also { next -> queue.add { onState(next) } }
     }
 
     /** A typed utterance is a complete input, not a VAD/ASR observation. Publish only PROCESSING. */
-    fun beginExplicitText(turnId: String, beforeAdmission: () -> Unit = {}): Boolean = mutate { queue ->
+    fun beginExplicitText(turnId: String, doa: Int? = null, beforeAdmission: () -> Unit = {}): Boolean = mutate { queue ->
         // A synchronous submission must finish its adoption callbacks before cloud commit.
         // Reject contention instead of waiting for a reentrant listener while holding a lock.
         if (turnId.isBlank() || drainingEffects) return@mutate false
-        if (dialogue.snapshot.value.state == DialogueState.DORMANT) dialogue.onWake()
+        if (dialogue.snapshot.value.state == DialogueState.DORMANT) dialogue.onWake(doa)
         admission.open(turnId)
         admission.finalizeInput(turnId)
         val admitted = admission.confirmExplicitText(turnId) ?: return@mutate false

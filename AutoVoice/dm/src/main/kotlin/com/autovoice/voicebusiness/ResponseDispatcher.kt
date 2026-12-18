@@ -36,6 +36,7 @@ class ResponseDispatcher(
         if (turnId.isBlank() || !isCurrentTurn(turnId)) return Outcome.STALE
         val response = adoptedInput?.adopt(turn) ?: return null
         if (response.isBlank()) return Outcome.NO_OUTPUT
+        adoptedInput?.reply(turnId, response)
         onReplyText(response)
         output.speak(turnId, response)
         return Outcome.OUTPUT_REQUESTED
@@ -56,6 +57,7 @@ class ResponseDispatcher(
                     ?: BusinessResult.applied()
                 if (result.status == BusinessResult.Status.APPLIED) {
                     if (reply.speakText.isNotBlank()) onReplyText(reply.speakText)
+                    adoptedInput?.reply(turnId, reply.speakText)
                     output.play(turnId, reply)
                     Outcome.OUTPUT_REQUESTED
                 } else if (result.status == BusinessResult.Status.FAILED) {
@@ -65,15 +67,20 @@ class ResponseDispatcher(
             }
             is StreamingAudioReply -> {
                 output.playStream(turnId, reply) { end ->
+                    if (!isCurrentTurn(turnId)) return@playStream
+                    val result = end.intent?.let { execute(turnId, it) }
+                    if (!isCurrentTurn(turnId)) return@playStream
+                    if (result != null && result.status != BusinessResult.Status.APPLIED) return@playStream
+                    adoptedInput?.reply(turnId, end.speakText)
                     if (end.speakText.isNotBlank()) onReplyText(end.speakText)
                     if (end.asrText.isNotBlank()) onRecognized(end.asrText)
-                    end.intent?.let { execute(turnId, it) }
                 }
                 Outcome.OUTPUT_REQUESTED
             }
             is TextReply -> {
                 if (reply.text.isNotBlank()) onDocumentReply(turnId, reply.text, true)
                 if (reply.text.isBlank()) Outcome.NO_OUTPUT else {
+                    adoptedInput?.reply(turnId, reply.speakText)
                     output.speak(turnId, reply.speakText)
                     Outcome.OUTPUT_REQUESTED
                 }
@@ -90,6 +97,7 @@ class ResponseDispatcher(
                             result.speakText ?: reply.speakText else reply.speakText
                         if (spoken.isNotBlank()) onReplyText(spoken)
                         if (spoken.isBlank()) Outcome.NO_OUTPUT else {
+                            adoptedInput?.reply(turnId, spoken)
                             output.speak(turnId, spoken)
                             Outcome.OUTPUT_REQUESTED
                         }
@@ -111,6 +119,7 @@ class ResponseDispatcher(
         val result = execute(turnId, nlu.intent)
         val applied = result.speakText?.takeIf { result.status == BusinessResult.Status.APPLIED && it.isNotBlank() }
             ?: return Outcome.NO_OUTPUT
+        adoptedInput?.reply(turnId, applied)
         output.speak(turnId, applied)
         return Outcome.OUTPUT_REQUESTED
     }

@@ -64,7 +64,11 @@ final class EvaluationTrace {
                 return open(executor,prompt,null);
             }
             public Request open(ToolExecutor executor, Supplier<String> prompt, ToolCapability.Invocation invocation) {
-                var current = provider.open(executor,prompt,invocation);
+                return open(executor, prompt, invocation, null, null);
+            }
+            @Override public Request open(ToolExecutor executor, Supplier<String> prompt,
+                                          ToolCapability.Invocation invocation, String input, SessionContext context) {
+                var current = provider.open(executor,prompt,invocation,input,context);
                 try {
                     permissions = current.tools().stream().collect(Collectors.toUnmodifiableMap(
                             FunctionTool::name,FunctionTool::executionTraits));
@@ -105,7 +109,7 @@ final class EvaluationTrace {
                     return new Request(current.tools(),monitored,current.prompt(),() -> {
                         try { current.close(); }
                         finally { requestClosed.countDown(); }
-                    });
+                    }, current.temperature());
                 } catch (RuntimeException invalid) {
                     current.close();
                     requestClosed.countDown();

@@ -637,8 +637,16 @@ class NavigationWireReplayTest {
             }
             if (case == "G08") assertSame(prior ?: initial, input.current)
             if (case == "X01" || case == "X02") {
-                if (case == "X01" && variant == "voice") assertNull(input.current)
-                else assertSame(prior, input.current)
+                when {
+                    case == "X02" -> {
+                        assertNotNull(prior)
+                        assertNull(input.current, "Dialogue exit must retire the pending selection")
+                        assertEquals(existing.tripId, state.snapshot.active?.identity?.tripId)
+                        assertTrue(map.stops.isEmpty())
+                    }
+                    variant == "voice" -> assertNull(input.current)
+                    else -> assertSame(prior, input.current)
+                }
                 assertEquals(if (case == "X02") 1 else 0, exits)
             }
             if (variant == "soft-only") assertTrue(feedback.contains("高速"))

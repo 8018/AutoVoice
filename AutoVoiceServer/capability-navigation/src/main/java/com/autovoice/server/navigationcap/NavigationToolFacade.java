@@ -61,6 +61,9 @@ final class NavigationToolFacade {
     private static final Pattern STREET_ADDRESS = Pattern.compile(
             ".*(?:路|街|道|巷|弄).*[0-9零一二三四五六七八九十百]+号(?:楼)?$");
     private static final double MAX_GENERIC_RAIL_DISTANCE_KM = 50;
+    // Leave time for the other stops and the gateway response. This bounds scheduling
+    // of optional geocodes, not the duration of an upstream call already in flight.
+    private static final long RAIL_ENRICHMENT_NANOS = TimeUnit.MILLISECONDS.toNanos(2400);
     private static final Pattern LOCATION = Pattern.compile(
             "(?<![0-9.])((?:7[3-9]|[89]\\d|1[0-3]\\d|140)(?:\\.\\d+)?)\\s*,\\s*"
                     + "((?:[0-5]?\\d)(?:\\.\\d+)?)(?![0-9.])");
@@ -171,16 +174,31 @@ final class NavigationToolFacade {
             var destinations = args.path("destinations");
             var filters = args.path("constraints");
             if (!(args instanceof ObjectNode source) || !destinations.isArray() || args.has("chargingPlan") ||
-                    (!filters.isMissingNode() && (!filters.isArray() || filters.size() != destinations.size()))) {
+                    (!filters.isMissingNode() && (!filters.isArray() || (!filters.isEmpty() && filters.size() != destinations.size())))) {
                 throw new IllegalArgumentException("请确认有序地点和对应条件。");
             }
             var stops = new ArrayList<NavigationQuery.StopQuery>();
+            String spoken = utterance == null ? "" : utterance.replaceAll("\\s+", "");
+            String city = args.path("city").asText("").strip().replaceFirst("市$", "");
             for (int i = 0; i < destinations.size(); i++) {
                 var name = destinations.get(i);
                 if (!name.isTextual()) throw new IllegalArgumentException("请提供有效地点。");
                 var filter = filters.path(i);
                 if (!filter.isMissingNode() && !filter.isObject()) throw new IllegalArgumentException("无效地点条件。");
-                stops.add(new NavigationQuery.StopQuery(name.textValue(), filter.isEmpty() ? "" : filter.toString()));
+                String place = name.textValue().strip();
+                // Restore a city the model split off a spoken proper name before validating
+                // route order (e.g. destination-first “导航去深圳北站，途经东湖公园”).
+                if (destinations.size() > 1 && !city.isBlank() && !place.isBlank()
+                        && spoken.indexOf(place) == spoken.lastIndexOf(place)
+                        && NavigationQueries.savedRef(place) == null) {
+                    for (String prefix : List.of(city, city + "市", city + "的", city + "市的")) {
+                        if (spoken.contains(prefix + place) && NavigationCity.PREFIX.matcher(prefix + place).matches()) {
+                            place = prefix + place;
+                            break;
+                        }
+                    }
+                }
+                stops.add(new NavigationQuery.StopQuery(place, filter.isEmpty() ? "" : filter.toString()));
             }
             var query = NavigationQuery.interpret(utterance, stops, args.path("routePreviewPreference").asText(null));
             var results = queryPlaces(source, query, trace);
@@ -320,6 +338,12 @@ final class NavigationToolFacade {
             ArrayNode resolved = out.putArray("destinations");
             String currentCity = args.path("locationReferenceCity").asText("").strip();
             boolean cityLookupAttempted = false;
+            // When a model repeats a station's city in the global city field, the other
+            // stops can still use the device's city. Preserve the shared scope without a fix.
+            String scope = args.path("city").asText("").strip();
+            boolean scopedStop = multiStop && !scope.isBlank() && (!currentCity.isBlank() || !location.isBlank())
+                    && java.util.stream.StreamSupport.stream(destinations.spliterator(), false)
+                        .anyMatch(stop -> Search.namesCity(stop.asText(), scope));
             for (int i = 0; i < destinations.size(); i++) {
                 stopIndex=i;
                 JsonNode destination = destinations.get(i);
@@ -330,10 +354,10 @@ final class NavigationToolFacade {
                 }
                 if (!savedPlace.isBlank()) {
                     resolved.addObject().put("query", destination.asText().strip()).put("savedPlace", savedPlace);
-                    trace.stop(stopIndex,"saved_place",0);
+                    trace.stop(stopIndex,"saved_place",List.of());
                     continue;
                 }
-                Search search = Search.parse(destination.asText(), args, conditions);
+                Search search = Search.parse(destination.asText(), args, conditions, multiStop, scopedStop);
                 if (search.city().isBlank()) {
                     if (currentCity.isBlank() && !location.isBlank() && !cityLookupAttempted) {
                         cityLookupAttempted = true;
@@ -373,8 +397,9 @@ final class NavigationToolFacade {
                     }
                 }
                 item.set("candidates", matches);
-                trace.stop(stopIndex,matches.isEmpty() ? conditions.active() ? "conditions_unverified" : "no_candidates" : "resolved",matches.size());
-                for (JsonNode match : matches) trace.candidate(stopIndex,"selected",match.path("poiname").asText(""),"selected");
+                trace.stop(stopIndex,matches.isEmpty() ? conditions.active() ? "conditions_unverified" : "no_candidates" : "resolved",
+                        java.util.stream.StreamSupport.stream(matches.spliterator(),false)
+                                .map(match -> match.path("poiname").asText("")).toList());
                 if (!multiStop) {
                     ObjectNode searchState = search.toJson();
                     if (conditions.active()) searchState.set("constraints", requestedConstraints);
@@ -745,16 +770,26 @@ final class NavigationToolFacade {
             try {
                 String raw = queryCall(search.name(), arguments(search, values));
                 direct.addAll(scopedCandidates(raw, policy.railLimit(), search, city));
-                unresolved = mergePlaces(places(raw, policy.railLimit()), unresolved, policy.railLimit());
+                // Prefer the device-centred search before the wider city fallback.
+                unresolved = mergePlaces(unresolved, places(raw, policy.railLimit()), policy.railLimit());
             } catch (ToolFailure error) {
                 LOG.warn("Rail current-city search failed: {}", error.getMessage());
             }
         }
-        // Fill missing station coordinates before sorting, even if another station already
-        // has coordinates. Otherwise a nearer station can be silently lost.
+        // Enrich a small pool even for a single-result request, then rank verified
+        // stations by distance. Never drain the whole city list under the shared QPS gate.
         if (!city.isBlank() && tools.containsKey("maps_geo")) {
             Set<String> known = direct.stream().map(Candidate::name).collect(java.util.stream.Collectors.toSet());
+            long deadline = nanoTime.getAsLong() + RAIL_ENRICHMENT_NANOS;
+            var usable = new LinkedHashSet<CandidateKey>();
+            for (Candidate point : direct) {
+                if (usableRail(point, origin)) usable.add(CandidateKey.from(point));
+            }
+            usable.removeAll(excluded);
+            int attempts = 0;
             for (Place place : unresolved) {
+                if (usable.size() >= 3 || attempts >= policy.detailLimit()
+                        || nanoTime.getAsLong() - deadline >= 0 || Thread.currentThread().isInterrupted()) break;
                 if (!place.city().isBlank() && !sameCity(city, place.city())) continue;
                 if (!railStationName(place.name()) || known.contains(place.name())) {
                     trace.candidate(stopIndex,"rail_geocode",place.name(),
@@ -763,15 +798,21 @@ final class NavigationToolFacade {
                 Map<String, Object> geoValues = Map.of("city", city,
                         "address", String.join(" ", city, place.address(), place.name()).trim());
                 try {
-                    List<Candidate> points = candidates(callRateLimitedPoiTool(tools.get("maps_geo"),
-                            arguments(tools.get("maps_geo"), geoValues)), 1);
+                    attempts++;
+                    String response = callRateLimitedPoiTool(tools.get("maps_geo"),
+                            arguments(tools.get("maps_geo"), geoValues), deadline);
+                    if (response == null) break;
+                    List<Candidate> points = candidates(response, 1);
                     if (!points.isEmpty()) {
                         Candidate point = points.getFirst();
                         if (!cityVerified(point, city, false) || !acceptsSourceGeocode(place, point)) {
                             trace.candidate(stopIndex,"rail_geocode",place.name(),"geocode_identity_mismatch");
                             continue;
                         }
-                        direct.add(fromGeocode(place, point));
+                        Candidate station = fromGeocode(place, point);
+                        direct.add(station);
+                        var key = CandidateKey.from(station);
+                        if (usableRail(station, origin) && !excluded.contains(key)) usable.add(key);
                         trace.candidate(stopIndex,"rail_geocode",place.name(),"coordinates_enriched");
                     } else trace.candidate(stopIndex,"rail_geocode",place.name(),"missing_coordinates");
                 } catch (ToolFailure error) {
@@ -798,24 +839,33 @@ final class NavigationToolFacade {
      * 返回 QPS 超限时才在本请求内退避一次，网络错误和业务错误仍立即失败。
      */
     private String queryCall(String tool,String args) {
-        long started=System.nanoTime();String outcome="error";int count=-1;
+        long started=System.nanoTime();String outcome="error";int count=-1; List<String> names=List.of();
         try {
             String result=caller.apply(tool,args);outcome="ok";
-            try { count=tool.equals("maps_geo")?candidates(result,policy.railLimit()).size():
-                    tool.equals("maps_regeocode")?-1:places(result,policy.railLimit()).size(); }
+            try {
+                if (!tool.equals("maps_regeocode")) {
+                    names=tool.equals("maps_geo") ? candidates(result,policy.railLimit()).stream().map(c -> c.name()).toList()
+                            : places(result,policy.railLimit()).stream().map(p -> p.name()).toList();
+                    count=names.size();
+                }
+            }
             catch (RuntimeException ignored) { }
             return result;
         } catch (ToolFailure error) {
             if (isQpsExceeded(error)) outcome="qps_error";
             else if (Thread.currentThread().isInterrupted()) outcome="cancelled";
             throw error;
-        } finally { trace.query(stopIndex,tool,args,TimeUnit.NANOSECONDS.toMillis(System.nanoTime()-started),outcome,count); }
+        } finally { trace.query(stopIndex,tool,args,TimeUnit.NANOSECONDS.toMillis(System.nanoTime()-started),outcome,count,names); }
     }
 
     private String callRateLimitedPoiTool(FunctionTool tool, String argumentsJson) {
+        return callRateLimitedPoiTool(tool, argumentsJson, null);
+    }
+
+    private String callRateLimitedPoiTool(FunctionTool tool, String argumentsJson, Long deadline) {
         for (int attempt = 0; attempt < 2; attempt++) {
             long waitStarted=System.nanoTime();
-            try { awaitPoiSlot(); }
+            try { if (!awaitPoiSlot(deadline)) return null; }
             finally { trace.waitTime(stopIndex,TimeUnit.NANOSECONDS.toMillis(System.nanoTime()-waitStarted)); }
             try {
                 return queryCall(tool.name(), argumentsJson);
@@ -828,14 +878,17 @@ final class NavigationToolFacade {
         throw new IllegalStateException("unreachable");
     }
 
-    private void awaitPoiSlot() {
+    private boolean awaitPoiSlot(Long deadline) {
         long waitNanos;
         synchronized (poiRateGate) {
             long now = nanoTime.getAsLong();
             waitNanos = Math.max(0, poiRateGate.next - now);
+            // A skipped optional read must not reserve a slot ahead of the next turn.
+            if (deadline != null && now + waitNanos - deadline >= 0) return false;
             poiRateGate.next = Math.max(now, poiRateGate.next) + TimeUnit.MILLISECONDS.toNanos(policy.minimumIntervalMs());
         }
         sleepNanos(waitNanos);
+        return deadline == null || nanoTime.getAsLong() - deadline < 0;
     }
 
     private void deferPoiCalls(long delayNanos) {
@@ -925,6 +978,11 @@ final class NavigationToolFacade {
             }
         } catch (NumberFormatException ignored) { }
         return null;
+    }
+
+    private static boolean usableRail(Candidate point, double[] origin) {
+        return railStationName(point.name()) && validCoordinates(point)
+                && withinRadius(origin, point, (int) (MAX_GENERIC_RAIL_DISTANCE_KM * 1000));
     }
 
     private List<Candidate> nearbyRailCandidates(List<Candidate> candidates, double[] origin) {
@@ -1297,7 +1355,13 @@ final class NavigationToolFacade {
 
     private record Search(String query, String city, String district, String reference, String entrance,
                           String locationReferenceCity, boolean inferredCity) {
-        static Search parse(String destination, JsonNode args, Constraints conditions) {
+        static boolean namesCity(String destination, String city) {
+            Matcher prefix = NavigationCity.PREFIX.matcher(DESTINATION_PREFIX.matcher(destination.strip()).replaceFirst(""));
+            return prefix.matches() && sameCity(city, prefix.group(1) != null ? prefix.group(1) : prefix.group(3));
+        }
+
+        static Search parse(String destination, JsonNode args, Constraints conditions, boolean multiStop,
+                            boolean scopedStop) {
             String query = DESTINATION_PREFIX.matcher(destination.strip()).replaceFirst("");
             String city = args.path("city").asText("").strip();
             String district = args.path("district").asText("").strip();
@@ -1305,10 +1369,12 @@ final class NavigationToolFacade {
             String entrance = args.path("entrance").asText("").strip();
             String locationReferenceCity = args.path("locationReferenceCity").asText("").strip();
             Matcher cityPrefix = NavigationCity.PREFIX.matcher(query);
+            if (scopedStop && !cityPrefix.matches()) city = "";
             if (cityPrefix.matches()) {
                 for (int group = 1; group <= cityPrefix.groupCount(); group += 2) {
                     if (cityPrefix.group(group) == null) continue;
-                    if (city.isBlank()) city = cityPrefix.group(group);
+                    if (city.isBlank() || multiStop && !sameCity(city, cityPrefix.group(group)))
+                        city = cityPrefix.group(group);
                     String remainder = cityPrefix.group(group + 1);
                     String prefix = query.substring(0, query.length() - remainder.length());
                     // 博物馆的城市前缀可属于专名；其他明确类别保留原有城市类别检索。
@@ -1442,7 +1508,7 @@ final class NavigationToolFacade {
             // 搜索摘要可省略城市和坐标。此处只决定是否按同一 POI ID 补查详情；
             // 最终候选仍由 matches 用详情里的城市、名称和坐标严格核验。
             if (isNamedSquare() && place.city().isBlank() && !city.isBlank()
-                    && squareIdentity(query, city).equals(squareIdentity(place.name(), city))) {
+                    && matchesSquare(place.name(), city)) {
                 return matchesArea(place.name(), place.address(), place.city(), place.district());
             }
             return matches(place.name(), place.address(), place.city(), place.district());
@@ -1476,19 +1542,38 @@ final class NavigationToolFacade {
             return value;
         }
 
+        private static final Pattern SQUARE_BRANCH =
+                Pattern.compile("^(.+广场)[(（]([\\p{IsHan}a-zA-Z0-9]{1,20}店)[)）]$");
+
+        private boolean matchesSquare(String name, String verifiedCity) {
+            String requested = squareIdentity(query, verifiedCity);
+            if (requested.equals(squareIdentity(name, verifiedCity))) return true;
+            // Only an explicit branch label on the exact square name. A suffix after
+            // the parentheses (entrance, parking, shop) is a different POI.
+            var branch = SQUARE_BRANCH.matcher(name.strip());
+            return branch.matches() && requested.equals(squareIdentity(branch.group(1), verifiedCity))
+                    && !branch.group(2).matches(".*(?:停车|酒店|便利店|餐厅|药店|超市|地铁|公交|出入口).*");
+        }
+
         boolean matchesExactPlace(String name, String resultCity) {
             String requested = compact(query);
             String actual = compact(name);
             if (actual.equals(requested)) return true;
+            if (!resultCity.isBlank() && requested.matches("[东西南北]站")
+                    && normalizeCityPrefix(actual, resultCity).equals(compact(resultCity).replaceFirst("市$", "") + requested))
+                return true;
             Matcher lake = LAKE_NAME.matcher(requested);
+            // A specifically named park may have a local administrative prefix, but
+            // never collapse it to a scenic area, gate, or the lake itself.
+            if (lake.matches() && !resultCity.isBlank() && LAKE_NAME.matcher(actual).matches()
+                    && lakeIdentity(requested).equals(lakeIdentity(actual))) return true;
             if (lake.matches() && lake.group(1).equals(requested)) {
                 Matcher candidate = LAKE_NAME.matcher(actual);
                 if (!candidate.matches()) return false;
                 return lakeIdentity(requested).equals(lakeIdentity(candidate.group(1)));
             }
             // 仅用供应方已核验的城市消除行政前缀，不泛化删除车站/大学/博物馆专名内的城市。
-            if (isNamedSquare() && !resultCity.isBlank()
-                    && squareIdentity(query, resultCity).equals(squareIdentity(name, resultCity))) return true;
+            if (isNamedSquare() && !resultCity.isBlank() && matchesSquare(name, resultCity)) return true;
             // 指定博物馆可列出其馆区，明确馆区则必须完全一致；附属停车/商店不是馆区。
             if (!requested.endsWith("博物馆") || !actual.startsWith(requested)) return false;
             String branch = actual.substring(requested.length());

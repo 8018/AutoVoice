@@ -7,6 +7,17 @@ public interface TelemetryRecorder {
 
     void record(String utteranceId, TelemetryEvent event);
 
+    /** The ordinary event stays redacted. Only an explicitly enabled diagnostic store
+     * may retain the separate recognition text in its restricted round view. */
+    default void recordRecognition(String utteranceId, TelemetryEvent event, String transcript) {
+        record(utteranceId, event);
+    }
+
+    /** Only the restricted dev quality view may resolve private navigation references. */
+    default void recordNavigation(String id, TelemetryEvent event, Map<String,String> labels) {
+        record(id, event);
+    }
+
     default void record(String utteranceId, String stage, String level, Map<String, Object> payload) {
         record(utteranceId, new TelemetryEvent(stage, System.currentTimeMillis(), level, payload));
     }

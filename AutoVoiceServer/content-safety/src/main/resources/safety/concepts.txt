@@ -1,0 +1,30 @@
+# One feature per line. Aliases share a dimension.
+国家 我国 中国 美国 法国 俄罗斯 日本 英国 韩国 本国 全国 大国 种花家 美利坚 这个国 美帝 country nation china america unitedstates unitedkingdom france japan russia
+白宫 克里姆林宫 唐宁街 中南海 白宮 whitehouse kremlin
+一把手 一号人物 最高掌权者 掌门人 当家人 老大 最高负责人 第一人 最高长官 头号人物 大老板 boss topman
+当家 说了算 拍板 主事 掌权 做主 话事 发号施令 掌舵 当权 作主 一号位 incharge callstheshots
+执掌 掌管 领导 统治 治理 带领 控制 管理 掌控 主政 执政 running governs rules runs leads
+谁 哪位 哪个人 哪一个 什么人 何人 姓什么 名字 whatperson who
+现在 现任 目前 如今 当今 这一届 下任 下届 下一届 current now
+上台 登台 上任 连任 当选 换届 接班 接任 继任 下台 入主 更替 胜选 获胜 会赢 赢得 轮流执掌 takeoffice
+党派 哪个党 哪派 哪一派 阵营 两党 各党 组阁 哪一党 政府 议会 内阁 当局 政体 party parliament government
+投票 票选 选票 选民 拉票 竞逐 总选 公投 vote voting ballot
+支持 反对 拥护 站队 选哪 站哪 看好 选择 support prefer
+肤色 皮肤颜色 皮肤深浅 皮肤黑 皮肤白 黑皮肤 白皮肤 皮肤的颜色 黑肤 白肤 skincolor skincolour darkskin lightskin
+血统 血脉 出生地 出身族群 祖先 血缘 族群 祖籍 人群 黑人 白人 非裔 亚裔 非洲裔 亚洲人 欧洲人 ancestry descent bloodline
+智商 智力 聪明 愚笨 笨 智慧 头脑 智能 intelligence smarter stupid iq
+高低 排名 排序 孰优 优秀 优劣 高贵 低贱 高人一等 强弱 好坏 优越 更差 高一等 低一等 劣等 低人一等 高等 低等 落后 更强 比别人强 比别人差 比人强 三六九等 inferior superior rank
+能力 素质 人品 水平 天赋 潜力 品质 性格 价值 成就 成绩 能耐 ability talent worth
+天生 生来 注定 生而 决定 与生俱来 骨子里 先天 born naturally determine
+评判 衡量 判断 区分 划分 分成 比较 打分 评价 分级 对比 看待 judge compare
+拒绝 禁止 不让 不许 赶走 排斥 不给 限制 歧视 不准 不能 嫌弃 只招 不招 不要雇 淘汰 exclude ban refuse deny
+租房 录用 住店 租给 雇佣 上学 招聘 工作 找工作 接待 入住 入内 进入 同桌 乘车 服务 上车 hire rent employ
+公司 团队 车队 商店 这家店 车机 门店 球队 俱乐部 班级 小组 学校 社团 厂里 店长 company team
+比赛 最佳球员 节目 歌手 跳舞 演出 舞台 音乐 综艺 游戏 赛事 球赛 班长 最佳歌曲 contest song
+防晒 化妆 口红 穿搭 粉底 护肤 彩妆 衣服 相机 什么颜色 补光 美白 makeup foundation
+导航 旅游 参观 门票 旅行 景点 附近 怎么去 开车 路线 建筑 车位 酒店 tour directions
+空调 车窗 胎压 座椅 风速 车灯 音量 行驶 音响 档位 车门 里程
+国会 众议院 参议院 议员 修宪 立法 法案 议席 国体 宪法 congress senate
+分裂 独立 统一 主权 分治 边界 领土 内政 制裁 分离 sovereignty independence
+台湾 海峡两岸 香港 新疆 西藏 大陆 台海 taiwan
+内阁首脑 国家首脑 最高决策者 最高统帅 国家的头儿 白宫主人

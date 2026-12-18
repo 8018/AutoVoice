@@ -1,16 +1,38 @@
 package com.autovoice.app.health
 
+import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.ExperimentalLayoutApi
+import androidx.compose.foundation.layout.FlowRow
+import androidx.compose.foundation.layout.PaddingValues
+import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.shape.CircleShape
+import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.material3.FilledTonalButton
+import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.OutlinedButton
+import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
-import androidx.compose.runtime.*
+import androidx.compose.runtime.Composable
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.remember
+import androidx.compose.runtime.setValue
+import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.clip
 import androidx.compose.ui.platform.LocalClipboardManager
 import androidx.compose.ui.text.AnnotatedString
 import androidx.compose.ui.unit.dp
+import com.autovoice.app.ui.AutoVoiceColors
+import com.autovoice.app.ui.CockpitCard
 import com.autovoice.voicecore.health.*
 
 internal fun componentName(id: String) = when (id) {
@@ -40,29 +62,113 @@ internal fun componentImpact(id: String) = when (id) {
     else -> "影响当前渠道装配"
 }
 
-@Composable internal fun ComponentHealthPanel(snapshot: ComponentHealthSnapshot, alwaysExpanded: Boolean = false) {
+@OptIn(ExperimentalLayoutApi::class)
+@Composable
+internal fun ComponentHealthPanel(snapshot: ComponentHealthSnapshot, alwaysExpanded: Boolean = false) {
     var expanded by remember { mutableStateOf(alwaysExpanded) }
     var showNormal by remember { mutableStateOf(false) }
     val clipboard = LocalClipboardManager.current
-    Column(Modifier.fillMaxWidth(), verticalArrangement = Arrangement.spacedBy(8.dp)) {
-        TextButton(onClick = { expanded = !expanded }) { Text(if (expanded) "收起组件状态" else "组件状态") }
-        if (expanded) {
-            Text("组件状态", style = MaterialTheme.typography.titleMedium)
-            for (status in snapshot.components.values) {
-                val normal = status.lifecycle == Lifecycle.READY && status.health !in setOf(Health.UNAVAILABLE, Health.DEGRADED)
-                if (normal && !showNormal) continue
-                Column {
-                    Text("${componentName(status.componentId)}：${lifecycleLabel(status)}", style = MaterialTheme.typography.bodyMedium)
-                    if (!normal) Text(componentImpact(status.componentId), style = MaterialTheme.typography.bodySmall)
-                    status.error?.sanitized()?.let { Text("${it.message}。${it.suggestion}", style = MaterialTheme.typography.bodySmall) }
-                    status.rootCauseId?.takeIf { it != status.componentId }?.let { Text("受${componentName(it)}影响", style = MaterialTheme.typography.bodySmall) }
-                    if (status.stage == "reuse_existing") Text("沿用已有实例", style = MaterialTheme.typography.bodySmall)
-                    status.durationMs?.let { Text("准备耗时 ${it}ms", style = MaterialTheme.typography.bodySmall) }
+    Surface(
+        modifier = Modifier.fillMaxWidth(),
+        shape = RoundedCornerShape(20.dp),
+        color = MaterialTheme.colorScheme.surfaceContainerLow,
+        border = androidx.compose.foundation.BorderStroke(
+            1.dp,
+            MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.65f),
+        ),
+    ) {
+        Column(
+            modifier = Modifier.fillMaxWidth().padding(horizontal = 14.dp, vertical = 10.dp),
+            verticalArrangement = Arrangement.spacedBy(6.dp),
+        ) {
+            TextButton(
+                onClick = { expanded = !expanded },
+                contentPadding = PaddingValues(horizontal = 4.dp, vertical = 0.dp),
+            ) {
+                Text(if (expanded) "收起组件状态" else "组件状态")
+            }
+            if (expanded) {
+                HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.45f))
+                Text("组件状态", style = MaterialTheme.typography.titleMedium)
+                FlowRow(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                    TextButton(
+                        onClick = { showNormal = !showNormal },
+                        contentPadding = PaddingValues(horizontal = 8.dp, vertical = 2.dp),
+                    ) { Text(if (showNormal) "折叠正常组件" else "显示正常组件") }
+                    TextButton(
+                        onClick = { clipboard.setText(AnnotatedString(ComponentLogSink.diagnosticsJson(snapshot))) },
+                        contentPadding = PaddingValues(horizontal = 8.dp, vertical = 2.dp),
+                    ) { Text("复制脱敏诊断") }
+                }
+                for (status in snapshot.components.values) {
+                    val normal = status.lifecycle == Lifecycle.READY && status.health !in setOf(Health.UNAVAILABLE, Health.DEGRADED)
+                    if (normal && !showNormal) continue
+                    Surface(
+                        shape = RoundedCornerShape(12.dp),
+                        color = MaterialTheme.colorScheme.surfaceContainer,
+                        modifier = Modifier.fillMaxWidth(),
+                    ) {
+                        Column(
+                            modifier = Modifier.padding(horizontal = 10.dp, vertical = 6.dp),
+                            verticalArrangement = Arrangement.spacedBy(2.dp),
+                        ) {
+                            Row(
+                                verticalAlignment = Alignment.CenterVertically,
+                                horizontalArrangement = Arrangement.spacedBy(6.dp),
+                            ) {
+                                Box(
+                                    modifier = Modifier
+                                        .size(7.dp)
+                                        .clip(CircleShape)
+                                        .background(if (normal) AutoVoiceColors.StatusActive else AutoVoiceColors.StatusWarning),
+                                )
+                                Text(
+                                    text = "${componentName(status.componentId)}：${lifecycleLabel(status)}",
+                                    style = MaterialTheme.typography.bodyMedium,
+                                )
+                            }
+                            if (!normal) Text(
+                                componentImpact(status.componentId),
+                                style = MaterialTheme.typography.bodySmall,
+                                color = MaterialTheme.colorScheme.onSurfaceVariant,
+                            )
+                            status.error?.sanitized()?.let {
+                                Text(
+                                    "${it.message}。${it.suggestion}",
+                                    style = MaterialTheme.typography.bodySmall,
+                                    color = MaterialTheme.colorScheme.error,
+                                )
+                            }
+                            status.rootCauseId?.takeIf { it != status.componentId }?.let {
+                                Text(
+                                    "受${componentName(it)}影响",
+                                    style = MaterialTheme.typography.bodySmall,
+                                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                )
+                            }
+                            if (status.stage == "reuse_existing") Text(
+                                "沿用已有实例",
+                                style = MaterialTheme.typography.bodySmall,
+                                color = MaterialTheme.colorScheme.onSurfaceVariant,
+                            )
+                            status.durationMs?.let {
+                                Text(
+                                    "准备耗时 ${it}ms",
+                                    style = MaterialTheme.typography.bodySmall,
+                                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                )
+                            }
+                        }
+                    }
+                }
+                if (snapshot.droppedLogEvents > 0) {
+                    Text(
+                        "诊断事件队列已合并/省略 ${snapshot.droppedLogEvents} 项",
+                        style = MaterialTheme.typography.bodySmall,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                    )
                 }
             }
-            TextButton(onClick = { showNormal = !showNormal }) { Text(if (showNormal) "折叠正常组件" else "显示正常组件") }
-            TextButton(onClick = { clipboard.setText(AnnotatedString(ComponentLogSink.diagnosticsJson(snapshot))) }) { Text("复制脱敏诊断") }
-            if (snapshot.droppedLogEvents > 0) Text("诊断事件队列已合并/省略 ${snapshot.droppedLogEvents} 项", style = MaterialTheme.typography.bodySmall)
         }
     }
 }

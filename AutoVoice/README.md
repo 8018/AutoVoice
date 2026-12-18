@@ -79,8 +79,16 @@ Open 单独选择，applicationId 为 `com.autovoice.app.open`，最低 API 27�
 ./gradlew :app:assembleIflytekDebug # app/build/outputs/apk/iflytek/debug/app-iflytek-debug.apk
 ./gradlew :app:assembleOpenDebug   # app/build/outputs/apk/open/debug/app-open-debug.apk
 ./gradlew :app:testIflytekDebugUnitTest :app:testOpenDebugUnitTest
+./gradlew :app:jacocoDebugUnitTestReport -PuseIflytekStub=true
 ./gradlew :app:lintIflytekDebug :app:lintOpenDebug
 ```
+
+`app/src/test` 的 JUnit 5 单测和 `app/src/testDebug` 的 Robolectric、Compose UI 测试共用 Debug 单测任务，
+无需连接手机。首次运行需要联网下载 Robolectric 的 Android 运行时。可用
+`./gradlew :app:testOpenDebugUnitTest --tests '*VoiceScreenTest' -PuseIflytekStub=true` 单跑首页交互。
+运行完整的 `:app:jacocoDebugUnitTestReport` 后，在
+`app/build/reports/jacoco/jacoco{Iflytek,Open}DebugUnitTestReport/html/index.html` 查看报告。
+CI 分别检查两个渠道的行覆盖率，每个渠道至少 75%。真实麦克风、厂商 SDK 和模型仍需设备测试。
 
 旧配置缺省 `frontend=legacy`、`vad.provider=silero`、`ecnr=rnnoise`，使用
 `local.asr=iflytek.offline`（或显式 Demo `iflytek.fake-cmd`）和 `local.nlu=rule.nlu`。

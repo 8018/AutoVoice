@@ -24,6 +24,35 @@ import java.util.concurrent.TimeUnit;
 import java.util.concurrent.atomic.AtomicInteger;
 
 class DeepSeekLlmLoopTest {
+    @org.junit.jupiter.params.ParameterizedTest
+    @org.junit.jupiter.params.provider.ValueSource(booleans = {true, false})
+    void safetyStopsBeforeDispatchOrBeforeNextModelRound(boolean badArgument) throws Exception {
+        try (MockWebServer server = new MockWebServer()) {
+            var body = MAPPER.createObjectNode();
+            var calls = body.putArray("choices").addObject().putObject("message").putArray("tool_calls");
+            for (String query : badArgument ? List.of("北京", "\\u653f\\u6cbb") : List.of("北京")) {
+                calls.addObject().put("id", "c" + calls.size()).put("type", "function").putObject("function")
+                        .put("name", "poi_search").put("arguments", "{\"query\":\"" + query + "\"}");
+            }
+            server.enqueue(new MockResponse().setBody(body.toString()));
+            server.enqueue(new MockResponse().setBody("{\"choices\":[{\"message\":{\"content\":\"不应重试\"}}]}"));
+            var executed = new AtomicInteger();
+            ToolProvider tools = () -> List.of(new FunctionTool("poi_search", "查找", "{\"type\":\"object\"}",
+                    com.autovoice.server.contracts.ToolExecutionTraits.INDEPENDENT_QUERY));
+            try (var provider = new DeepSeekLlmProvider(new OkHttpClient(), "test", server.url("/").toString(),
+                    NoopTelemetryRecorder.INSTANCE, tools, 5000, (name, args) -> {
+                        executed.incrementAndGet();
+                        return "种族歧视";
+                    }, null)) {
+                var answer = provider.chat("查找北京", new SessionContext("s", "zh", java.util.Map.of())).get(5, TimeUnit.SECONDS);
+                assertEquals("不支持这个问题，换个别的吧。", answer.text());
+                assertEquals(badArgument ? 0 : 1, executed.get());
+                assertEquals(1, server.getRequestCount());
+            }
+        }
+    }
+
+
     @Test void searchedNewsWaitsForAdmissionAndStreamsOnlyVisibleWords() throws Exception {
         try (var server = new MockWebServer()) {
             server.enqueue(new MockResponse().setBody("""

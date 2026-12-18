@@ -1,5 +1,7 @@
 package com.autovoice.server.ttsserver;
 
+import com.autovoice.server.safety.ContentSafety;
+
 import com.autovoice.server.contracts.Reply;
 import com.autovoice.server.contracts.SessionContext;
 import com.autovoice.server.contracts.TtsProvider;
@@ -51,7 +53,7 @@ public class TtsController {
             throw new ResponseStatusException(HttpStatus.NOT_IMPLEMENTED);
         response.setContentType("application/octet-stream");
         var out = new java.io.DataOutputStream(response.getOutputStream());
-        streaming.streamPcm(request.text(), new SessionContext(request.sessionId() == null ? "" : request.sessionId(), null, null),
+        streaming.streamPcm(reviewed(request.text()), new SessionContext(request.sessionId() == null ? "" : request.sessionId(), null, null),
                 request.utteranceId() == null ? "" : request.utteranceId(), bytes -> {
                     try {
                         for (int start = 0; start < bytes.length; start += TtsProvider.Streaming.MAX_FRAME_BYTES) {
@@ -68,6 +70,10 @@ public class TtsController {
         out.flush();
     }
 
+    private static String reviewed(String text) {
+        return ContentSafety.blocked("tts", text) ? ContentSafety.REFUSAL : text;
+    }
+
     @PostMapping("/tts")
     public TtsResponse synthesize(@RequestBody TtsRequest request) {
         if (request == null || request.text() == null || request.text().isBlank()) {
@@ -77,13 +83,14 @@ public class TtsController {
         // 架构变更（缓存移回端侧）：tts_play_request / tts_cache_check/hit/miss 由端侧记录，
         // 服务器只发合成事件——合成成败由 AliyunTtsProvider 记 tts_synth_request/ok/failed。
         try {
-            Reply reply = tts.synthesize(request.text(),
+            String text = reviewed(request.text());
+            Reply reply = tts.synthesize(text,
                     new SessionContext(request.sessionId() == null ? "" : request.sessionId(), null, null),
                     utteranceId);
             if (reply == null || reply.data() == null || reply.data().length == 0) {
-                LOG.warn("TTS synthesize produced no audio: \"{}\"", request.text());
+                LOG.warn("TTS synthesize produced no audio");
                 recorder.record(utteranceId, TelemetryStages.TTS_SYNTH_FAILED, "error",
-                        Map.of("text", request.text(), "error", "synthesize produced no audio"));
+                        Map.of("text", text, "error", "synthesize produced no audio"));
                 throw new ResponseStatusException(HttpStatus.INTERNAL_SERVER_ERROR,
                         "synthesize produced no audio");
             }

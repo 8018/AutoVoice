@@ -279,8 +279,29 @@ describe('skill manager', () => {
     }));
   });
 
-  it('updates the business prompt and toggles a skill', async () => {
+  it('updates the business prompt through a candidate and toggles a skill', async () => {
     localStorage.setItem('skill-authed', '1');
+    vi.stubGlobal('fetch', vi.fn(async (url: string, init?: RequestInit) => {
+      if (url === '/api/admin/platform/workspace') return new Response(JSON.stringify({
+        snapshot: 'ws', migration: { switchAllowed: true, issues: [] }, activeReleaseSeq: 2, activeReleaseId: 'rel-2',
+        activeContentHash: 'a'.repeat(64), latestReleaseStatus: 'active', skills: [], connections: [], tools: [],
+        candidates: [], releases: [], tasks: [],
+        prompts: {
+          business: { scope: 'business', activeRevision: 12, activeValue: '业务提示词', activeEffectiveValue: '业务提示词', activeHash: 'a'.repeat(64), latestRevision: 12, candidate: null, revisions: [] },
+          chat: { scope: 'chat', activeRevision: 5, activeValue: '闲聊提示词', activeEffectiveValue: '闲聊提示词', activeHash: 'b'.repeat(64), latestRevision: 5, candidate: null, revisions: [] },
+        },
+      }), { status: 200 });
+      if (url === '/api/admin/platform/prompts/business' && init?.method === 'POST') {
+        const body = JSON.parse(String(init.body));
+        return new Response(JSON.stringify({
+          scope: 'business', activeRevision: 12, activeValue: '业务提示词', activeEffectiveValue: '业务提示词',
+          activeHash: 'a'.repeat(64), latestRevision: 13,
+          candidate: { scope: 'business', baseRevision: 12, value: body.value, createdAt: 1, updatedAt: 1 }, revisions: [],
+        }), { status: 200 });
+      }
+      if (url === '/api/admin/studio/content-safety') return new Response(JSON.stringify({ policy: { version: 1, words: [], semanticMode: 'ENFORCE' }, history: [] }), { status: 200 });
+      return new Response('{}', { status: 200 });
+    }));
     const user = userEvent.setup();
     render(<App />);
 
@@ -288,16 +309,14 @@ describe('skill manager', () => {
     await user.click(within(skillRow).getByRole('button', { name: '禁用' }));
     expect(api.setEnabled).toHaveBeenCalledWith('maps', false);
 
-    await user.click(screen.getByText("设置"));
-    const pane = screen.getByText(/业务 LLM 系统提示词/).closest('details') as HTMLElement;
-    await user.click(within(pane).getByText(/业务 LLM 系统提示词/));
-    const input = within(pane).getByRole('textbox');
+    await user.click(screen.getByRole('button', { name: '设置' }));
+    const input = await screen.findByLabelText('业务系统提示词');
     await user.clear(input);
     await user.type(input, '优先返回附近地点');
-    await user.click(within(pane).getByRole('button', { name: '保存' }));
+    await user.click(within(screen.getByRole('region', { name: '业务提示词面板' })).getByRole('button', { name: '保存为候选' }));
 
-    expect(api.setSystemPrompt).toHaveBeenCalledWith('优先返回附近地点');
-    expect(await screen.findByText(/系统提示词已保存/)).toBeInTheDocument();
+    expect(api.setSystemPrompt).not.toHaveBeenCalled();
+    expect(await screen.findByText(/提示词候选，尚未生效/)).toBeInTheDocument();
   });
 
   it('toggles readOnly trait on discovered and saved tools', async () => {

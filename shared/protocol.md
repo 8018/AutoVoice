@@ -133,6 +133,23 @@
 - **连接上限**（`max-connections`，默认 32）：超限新连接直接 `close(4001)`（不注册、不发 `error`）。
 - 未开启鉴权时，老 hello（无凭据字段）行为不变。
 
+### 3.1a.1 turn_context_v1 与 navigation_edit_v1
+
+双方在 hello/ready 协商 `turn_context_v1` 后，`audio_start` 和 `text_request` 可附带同级的 `turnContext`。设备在输入开始时按 turnId 固定摘要，同轮重用，音频分片不再附加。语音、文字的共享样例见 [audio](fixtures/gateway-turn-context-audio.json) 和 [text](fixtures/gateway-turn-context-text.json)。
+
+| 字段 | 含义 |
+| --- | --- |
+| turnId | 必须与本请求 utteranceId 一致 |
+| focus | 可选，当前期待用户回答的业务名 |
+| domains | 按业务名组织的字符串键值摘要。空对象有效。导航状态 ACTIVE 表示存在行程引用。应用内改路需核实进度。source 为 EXTERNAL_HANDOFF 时仅表示最近交给外部高德的路线，须由用户核对剩余站序并确认后重新发起，不能据此推断导航状态或执行停止操作 |
+| history | 最多五组 user 和 assistant 文本。当前 Android 保留十轮，选择最近三轮，禁止附带模型角色或工具调用 |
+
+对象上限 4096 UTF-8 字节。Android 对无活动业务和常规活动业务分别以 300 和 2048 字节为目标，优先裁掉最早的完整对话。最后一轮仍可在硬上限内保留，避免截断后改变指代。客户端省略不合法或超长的可选摘要，服务端拒绝越权或非法输入。网关将本轮摘要绑定到独立 SessionContext，经过内容过滤再把允许的数据放到本轮输入之前。存在新摘要时不再重复注入 requestMemory。服务端不根据摘要推定已确认、候选选中或执行成功。连接重建重新协商，不回放输入。导航原有 navigationContext 的 turnId、base、expectationId 仍独立验证。
+
+导航拥有焦点时，允许摘要携带字符串 `draftRevision`（零或最多 18 位无前导零的正整数）。它只能提示草稿变化。服务端按本轮标识、导航焦点和待答问题识别序号、纠正和确认等端侧回答，避免重复地点查询。云端 NLU 的外部接口仍只接收当前话语。真实行程、操作记录、音区、地图候选和授权留在设备上。音区切换或显式退出撤销旧交互，不停止实际导航。
+
+`navigation_edit_v1` 同时依赖 `turn_context_v1` 和 `navigation_proposal_v1`。只有能延迟播报且支持可信查询的连接才宣告。新增、替换站点时复用单站查询提议，设备按照原始话语、当时展示的问题和当前路线版本解析编辑对象。提交前仍复核新增地点对应的 queryRef 和 evidenceRefs。删除、纠正、撤销及确认不由云端直接执行。仅 URI 地图没有实际行程证明，不能执行行中修改。
+
 ### 3.1b navigation_proposal_v1（按连接协商）
 
 只有 hello 和 ready 同时声明该能力时才能进入新导航模式。服务端在第一次握手时检查 `autovoice.navigation.proposal-enabled`、已绑定的查询能力和后端能否延迟业务播报。开关变化只影响新连接。调试包和正式包都声明该能力。未协商的在线目的地查询只返回文字。客户端拒绝云端导航动作，服务端不再保存候选选择会话。设备只通过当前任务的候选展示、用户确认和证据复核发起导航。文字和预览仍各自需要其原有能力。
@@ -404,8 +421,9 @@ partial/final 或内容自行推断。TTS 回声和识别稳定性属于 ASR/AEC
 客户端经过端侧仲裁、当前轮校验和业务执行边界后打开生成中弹窗，并发送
 `travel_start {segmentId,utteranceId}`。服务端只接受本连接已下发且输出许可仍有效的业务标志。
 随后逐帧发送 `document_stream {segmentId,utteranceId,format:"text/markdown",
-operation:"start"|"delta"|"complete"|"error",text}`。`delta.text` 是新 token，客户端直接追加并重渲染，
-不等待全文完成。`complete` 和 `error` 仅更新同一任务状态，不再次参与语义仲裁。
+operation:"start"|"delta"|"complete"|"error",text,speakText?}`。`delta.text` 是已审核的 Markdown 增量。
+可选 `delta.speakText` 是同段已审核的朗读稿。客户端只按当前任务顺序播报该字段，不自行朗读原始 Markdown。
+`complete` 允许已入队的内容播完。`error` 立即终止当前任务、清空待播内容并丢弃晚到帧。两个终态都不再次参与语义仲裁。
 新有效轮次准入或 `cancel_turn` 撤销旧轮输出并尽力取消搜索/模型 HTTP 调用。
 
 最终的回复，按 `kind` 分两种形态（**TTS 解耦（v1.1）：下行只携带语义，不再携带音频**——

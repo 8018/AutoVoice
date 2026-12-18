@@ -1,6 +1,7 @@
 package com.autovoice.tts
 
 import com.autovoice.voicecore.AudioReply
+import com.autovoice.safety.ContentRules
 import com.autovoice.voicecore.StreamingAudioReply
 import java.io.File
 import java.security.MessageDigest
@@ -41,7 +42,8 @@ private class CachingTtsService(
     override suspend fun forPlayback(text: String, turnId: String, play: suspend (StreamingAudioReply) -> Unit) =
         resolve(text, turnId, play)
 
-    private suspend fun resolve(text: String, turnId: String, play: (suspend (StreamingAudioReply) -> Unit)?): AudioReply? {
+    private suspend fun resolve(input: String, turnId: String, play: (suspend (StreamingAudioReply) -> Unit)?): AudioReply? {
+        val text = ContentRules.forSpeech(input)
         if (text.isBlank()) return null
         val context = mapOf("text" to text, "turnId" to turnId)
         events.emit("tts_cache_check", "info", context)

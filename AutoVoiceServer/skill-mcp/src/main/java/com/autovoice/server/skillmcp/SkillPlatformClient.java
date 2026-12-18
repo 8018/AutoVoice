@@ -64,6 +64,28 @@ public class SkillPlatformClient {
         return fetchPrompt("/api/config/chat-system-prompt");
     }
 
+    /**
+     * Fetch the active platform release projection (skills, ranges, grants, declared tools).
+     * A configured platform must supply a valid managed projection, including on cold start.
+     */
+    public PlatformConfig fetchPlatformConfig() {
+        if (!isEnabled()) return null;
+        try {
+            Request req = new Request.Builder()
+                    .url(baseUrl + "/api/skills/platform-config")
+                    .header(SERVICE_TOKEN_HEADER, serviceToken)
+                    .build();
+            try (Response resp = client.newCall(req).execute()) {
+                if (!resp.isSuccessful() || resp.body() == null) throw new IOException("platform HTTP " + resp.code());
+                PlatformConfig config = MAPPER.readValue(resp.body().byteStream(), PlatformConfig.class);
+                if (!config.managed()) throw new IOException("unmanaged projection");
+                return config;
+            }
+        } catch (IOException e) {
+            throw new IllegalStateException("runtime projection unavailable", e);
+        }
+    }
+
     private String fetchPrompt(String path) {
         if (!isEnabled()) {
             return null;

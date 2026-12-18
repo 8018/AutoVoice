@@ -131,6 +131,13 @@ final class EvaluationRunner {
         var state = registry.runtimeState();
         if (!"ok".equals(state.status()) || !state.capabilities().stream().map(ToolCapability::descriptor).toList()
                 .equals(manifest.capabilities()) || state.sources().size()!=manifest.sources().size()) return false;
+        if ((!manifest.skills().isEmpty() || !manifest.routes().isEmpty()) && registry.platformConfig().managed()) {
+            var platform = registry.platformConfig();
+            if (!platform.skills().equals(manifest.skills()) || !platform.routes().equals(manifest.routes())
+                    || !platform.grants().equals(manifest.grants())
+                    || platform.releaseSeq() != manifest.releaseSeq()
+                    || !platform.releaseId().equals(manifest.releaseId())) return false;
+        }
         var bindings = new ArrayList<RuntimeManifest.Binding>();
         for (var source : manifest.sources()) {
             var features = new java.util.TreeSet<String>();
@@ -160,6 +167,12 @@ final class EvaluationRunner {
             }
             public String fetchSystemPrompt() { return run.prompt(); }
             public String fetchChatSystemPrompt() { return ""; }
+            public PlatformConfig fetchPlatformConfig() {
+                if (!m.managedForRuntime()) return null;
+                return new PlatformConfig(m.releaseId(), m.releaseSeq(), m.contentHash(), "",
+                        List.of(m.contentHash()), run.prompt(), "", m.sources(), m.chatSources(),
+                        m.skills(), m.routes(), m.grants(), List.of(), Map.of(), Map.of());
+            }
         };
         var search = new OkHttpClient.Builder().addInterceptor(sources::search).build();
         var navigation = IsolatedNavigation.create(m.searchProvider(),policy,clock,search,sources::map);

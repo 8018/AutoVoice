@@ -16,8 +16,17 @@ public interface ToolProvider {
         return open(executor, prompt);
     }
 
+    /** Request-scoped authorization sees the current utterance and immutable session context. */
+    default Request open(ToolExecutor executor, java.util.function.Supplier<String> prompt,
+                         ToolCapability.Invocation invocation, String input, SessionContext context) {
+        return open(executor, prompt, invocation);
+    }
+
     record Request(List<FunctionTool> tools, ToolExecutor executor, String prompt,
-                   Runnable release) implements AutoCloseable {
+                   Runnable release, Double temperature) implements AutoCloseable {
+        public Request(List<FunctionTool> tools, ToolExecutor executor, String prompt, Runnable release) {
+            this(tools, executor, prompt, release, null);
+        }
         public Request { tools = List.copyOf(tools); }
         @Override public void close() { release.run(); }
     }

@@ -16,6 +16,25 @@ import com.autovoice.server.contracts.FunctionTool;
 
 class McpSkillRegistryTest {
 
+    @Test void safetyChecksDirectAndSnapshotRoutesWithoutTouchingChat() {
+        var client = new FakePlatformClient(List.of(cfg("s")));
+        try (var reg = new McpSkillRegistry(client, new DirectToolInjector(), new SystemPromptStore(),
+                new ChatSystemPromptStore(), 60_000, 5_000, (c, timeout) -> session(c), List.of(),
+                (stage, value) -> {
+                    if (value.contains("禁止") || value.contains("西湖"))
+                        throw new com.autovoice.server.contracts.ContentSafetyPolicy.Blocked();
+                })) {
+            reg.refresh();
+            var blocked = com.autovoice.server.contracts.ContentSafetyPolicy.Blocked.class;
+            assertThrows(blocked, () -> reg.callTool("no_such_tool", "{\"query\":\"禁止\"}"));
+            assertThrows(blocked, () -> reg.callTool("poi_search", "{}"));
+            try (var snapshot = reg.requestTools("llm", List.of(), "").open(null, null)) {
+                assertThrows(blocked, () -> snapshot.executor().execute("poi_search", "{}"));
+            }
+            assertThrows(McpToolException.class, () -> reg.callTool("chat", "no_such_tool", "禁止"));
+        }
+    }
+
     private static FakeMcpServer fake;
     private static String mcpUrl;
 
@@ -402,7 +421,8 @@ class McpSkillRegistryTest {
         private final List<SkillConfig> configs;
 
         FakePlatformClient(List<SkillConfig> configs) {
-            super(new okhttp3.OkHttpClient(), "http://127.0.0.1:1", "t");
+            // Legacy test fixture supplies the entire tool list locally. No remote platform.
+            super(new okhttp3.OkHttpClient(), "", "");
             this.configs = configs;
         }
 

@@ -71,6 +71,32 @@ class StudioReleaseEvaluationTest {
         }
     }
 
+    @Test void missingStopMustMatchQueryAndSourceEvidence() throws Exception {
+        var test = new EvaluationSuiteStore.Case("G10","导航到杭州新闻大厦",JSON.readTree("""
+                {"capabilities":["navigation_proposal_v1"],"navigationContext":{"turnId":"t","base":null}}
+                """),null,"",null,null,JSON.readTree("""
+                {"group":"forbidden","intent":"none","replyContains":["未找到"],"calls":{"maps_text_search":1},
+                "arguments":{"maps_text_search":{"keywords":"杭州新闻大厦","city":"杭州"}}}
+                """));
+        var frame = JSON.readTree("""
+                {"type":"reply","payload":{"kind":"navigation","navigationProposal":{"kind":"RESOLVED",
+                "turnId":"t","base":null,"purpose":"NAVIGATE","stops":[{"stopId":"s1","missing":"杭州新闻大厦"}]}}}
+                """);
+        var call = new Event("source",1,"amap-maps","maps_text_search",
+                JSON.readTree("""
+                {"arguments":{"keywords":"杭州新闻大厦","city":"杭州","citylimit":true}}
+                """));
+        var grade = StudioRunner.grade(test,result("hash",frame,List.of(call)),"hash");
+        assertTrue(grade.complete());
+        assertTrue(grade.errors().isEmpty());
+        assertFalse(StudioRunner.grade(test,result("hash",frame,List.of()),"hash").errors().isEmpty());
+        var stop = (com.fasterxml.jackson.databind.node.ObjectNode)frame.at("/payload/navigationProposal/stops/0");
+        stop.put("missing","其他地点");
+        assertFalse(StudioRunner.grade(test,result("hash",frame,List.of(call)),"hash").complete());
+        stop.put("missing","杭州新闻大厦").putArray("candidates");
+        assertFalse(StudioRunner.grade(test,result("hash",frame,List.of(call)),"hash").complete());
+    }
+
     @Test void streamingReadonlyFallbackMustBeAnOrdinaryTextReply() throws Exception {
         var test = new EvaluationSuiteStore.Case("G10","查找",JSON.readTree("""
                 {"streamed":true,"capabilities":["navigation_proposal_v1"],"navigationContext":{"turnId":"t","base":null}}

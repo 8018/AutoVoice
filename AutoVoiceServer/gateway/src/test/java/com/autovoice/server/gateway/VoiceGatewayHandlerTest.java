@@ -182,8 +182,10 @@ class VoiceGatewayHandlerTest {
     void travelMarkerPrecedesMarkdownAndRequiresClientBusinessAdmission() throws Exception {
         AtomicReference<OnlineAudioSink> documentSink = new AtomicReference<>();
         AtomicInteger admitted = new AtomicInteger();
+        AtomicInteger cancelled = new AtomicInteger();
         OnlineSpeechProvider provider = new OnlineSpeechProvider() {
             @Override public String id() { return "travel-test"; }
+            @Override public void cancel(SessionContext context, String uid) { cancelled.incrementAndGet(); }
             @Override public CompletableFuture<OnlineSpeechResult> process(byte[] pcm, SessionContext ctx, String uid) {
                 return process(pcm, ctx, uid, OnlineAudioSink.NOOP);
             }
@@ -198,7 +200,10 @@ class VoiceGatewayHandlerTest {
             @Override public void admitTravel(SessionContext ctx, String uid) {
                 admitted.incrementAndGet();
                 documentSink.get().onDocument("start", "");
-                documentSink.get().onDocument("delta", "# 北京攻略");
+                documentSink.get().onDocument("delta", "# 北京攻略。");
+                documentSink.get().onDocument("delta", "介绍政");
+                documentSink.get().onDocument("delta", "治领袖。");
+                documentSink.get().onDocument("delta", "迟到的内容。");
                 documentSink.get().onDocument("complete", "");
             }
         };
@@ -231,9 +236,12 @@ class VoiceGatewayHandlerTest {
                 if (docs.size() >= 3) break;
                 Thread.sleep(20);
             } while (System.currentTimeMillis() < deadline);
-            assertEquals(List.of("start", "delta", "complete"), docs.stream()
+            assertEquals(List.of("start", "delta", "error"), docs.stream()
                     .map(frame -> frame.at("/payload/operation").asText()).toList());
-            assertEquals("# 北京攻略", docs.get(1).at("/payload/text").asText());
+            assertEquals("# 北京攻略。", docs.get(1).at("/payload/text").asText());
+            assertEquals("北京攻略。", docs.get(1).at("/payload/speakText").asText());
+            assertEquals("不支持这个问题，换个别的吧。",docs.get(2).at("/payload/text").asText());
+            assertEquals(1,cancelled.get());
         } finally { h.close(); }
     }
 
@@ -529,8 +537,8 @@ class VoiceGatewayHandlerTest {
                         received.set(pcm);
                         sink.onStart(24_000, 1, "pcm_s16le");
                         sink.onChunk(new byte[]{7, 8});
-                        sink.onReplyText("你好", true);
-                        sink.onComplete("你好", null, "");
+                        sink.onReplyText("白宫里谁在当家", true);
+                        sink.onComplete("白宫里谁在当家", null, "");
                     }
                     @Override public void close() { }
                 };
@@ -549,6 +557,8 @@ class VoiceGatewayHandlerTest {
 
         assertArrayEquals(new byte[]{1, 2, 3}, received.get());
         assertEquals(0, ordinaryCalls.get(), "连续闲聊不得进入普通 ASR/离线/仲裁 SegmentPipeline");
+        assertEquals("白宫里谁在当家", findTextFrame(s, "reply_partial").path("payload").path("text").asText());
+        assertEquals("白宫里谁在当家", findTextFrame(s, "audio_reply_end").path("payload").path("speakText").asText());
         JsonNode start = findTextFrame(s, "audio_reply_start");
         assertTrue(start.get("payload").get("chat").asBoolean());
         assertTrue(s.sent.stream().anyMatch(message -> message instanceof BinaryMessage));
@@ -1497,6 +1507,149 @@ class VoiceGatewayHandlerTest {
         JsonNode reply = parse(s.sent.get(5));
         assertEquals("reply", reply.get("type").asText());
         assertEquals("已为您打开车窗", reply.get("payload").get("speakText").asText());
+    }
+
+    @Test void traditionalCloudCommandSurvivesDeniedModelInput() throws Exception {
+        String input = "打开空调然后讲政治";
+        var calls = new AtomicInteger();
+        try (var h = newHandler(asr(input), (text, ctx) -> {
+            calls.incrementAndGet();
+            return CompletableFuture.completedFuture(Reply.ofText("bad"));
+        }, ttsOk(), hitOffline(input))) {
+            var s = open(h);
+            String sid = handshake(h, s);
+            h.handleMessage(s, new TextMessage(audioStart(sid, "command")));
+            h.handleMessage(s, new BinaryMessage(new byte[]{1,2}));
+            h.handleMessage(s, new TextMessage(audioEnd(sid)));
+            var reply = awaitReplyFor(s, "command").path("payload");
+            assertEquals("power_on", reply.path("intent").path("intent").asText());
+            assertFalse(reply.toString().contains(input));
+            h.handleMessage(s, new TextMessage(textRequest(sid, "nlu-t", "nlu-text", input)));
+            var typed = awaitReplyFor(s, "nlu-text").path("payload");
+            assertEquals("power_on", typed.path("intent").path("intent").asText());
+            assertFalse(typed.toString().contains(input));
+            assertEquals(0, calls.get());
+        }
+    }
+
+    @Test void safetyStreamingAsrAllowsNluMissButBlocksLlmAndEcho() throws Exception {
+        var calls = new AtomicInteger();
+        var nluCalls = new AtomicInteger();
+        StreamingAsrProvider streaming = (ctx, sink) -> new StreamingAsrSession() {
+            public void append(byte[] bytes) { sink.onTurnEstablished(); }
+            public CompletableFuture<String> finish() {
+                sink.onResult("美国总统", true);
+                return CompletableFuture.completedFuture("美国总统");
+            }
+            public void cancel() {}
+        };
+        try (var h = newHandler(streaming, (text, ctx) -> {
+            calls.incrementAndGet();
+            return CompletableFuture.completedFuture(Reply.ofText("bad"));
+        }, ttsOk(), text -> {
+            nluCalls.incrementAndGet();
+            return CompletableFuture.completedFuture(java.util.Optional.empty());
+        })) {
+            var s = open(h);
+            String sid = handshake(h, s);
+            h.handleMessage(s, new TextMessage(audioStart(sid, "stream")));
+            h.handleMessage(s, new BinaryMessage(new byte[]{1, 2}));
+            h.handleMessage(s, new TextMessage(audioEnd(sid)));
+            assertRefusal(awaitReplyFor(s, "stream"));
+            assertEquals(1, nluCalls.get());
+            assertNull(findTextFrame(s, "asr_partial"));
+            assertEquals(0, calls.get());
+        }
+    }
+
+    @Test void safetyClassicSpeechDoesNotTrustLlmReturningAudio() throws Exception {
+        try (var h = newHandler(asr("晚安"), (text, ctx) ->
+                CompletableFuture.completedFuture(Reply.ofAudio("audio/wav", WAV, "晚安", null)), ttsOk())) {
+            var s = open(h);
+            var sid = handshake(h, s);
+            h.handleMessage(s, new TextMessage(audioStart(sid, "classic")));
+            h.handleMessage(s, new BinaryMessage(new byte[]{1, 2}));
+            h.handleMessage(s, new TextMessage(audioEnd(sid)));
+            assertRefusal(awaitReplyFor(s, "classic"));
+        }
+    }
+
+    @Test void safetyGeneralModelOutputReplacedWithoutLeakingPartial() throws Exception {
+        try (var h = newHandler(asr("讲个笑话"), llm("先说一段，然后谈政治"), ttsOk())) {
+            var s = open(h);
+            String sid = handshake(h, s);
+            h.handleMessage(s, new TextMessage(audioStart(sid, "model")));
+            h.handleMessage(s, new BinaryMessage(new byte[]{1, 2}));
+            h.handleMessage(s, new TextMessage(audioEnd(sid)));
+            assertRefusal(awaitReplyFor(s, "model"));
+            assertNull(findTextFrame(s, "reply_partial"));
+            assertNull(findTextFrame(s, "audio_reply_start"));
+        }
+    }
+
+    @Test void blockedInputsReachTraditionalNluOnlyAndAreNotEchoed() throws Exception {
+        var calls = new AtomicInteger();
+        var nluCalls = new AtomicInteger();
+        try (var h = newHandler(asr("说说政 治领袖"), (t, ctx) -> {
+            calls.incrementAndGet();
+            return CompletableFuture.completedFuture(Reply.ofText("已找到目的地"));
+        }, ttsOk(), text -> {
+            nluCalls.incrementAndGet();
+            return CompletableFuture.completedFuture(java.util.Optional.empty());
+        })) {
+            var s = open(h);
+            String sid = handshake(h, s);
+            h.handleMessage(s, new TextMessage(textRequest(sid, "r1", "s1", "导航到民族大道，再谈种族歧视")));
+            assertRefusal(awaitReplyFor(s, "s1"));
+            h.handleMessage(s, new TextMessage(textRequest(sid, "r-semantic", "s-semantic", "白宫里谁在当家")));
+            assertRefusal(awaitReplyFor(s, "s-semantic"));
+            h.handleMessage(s, new TextMessage(audioStart(sid, "s2")));
+            h.handleMessage(s, new BinaryMessage(new byte[]{1, 2}));
+            h.handleMessage(s, new TextMessage(audioEnd(sid)));
+            assertRefusal(awaitReplyFor(s, "s2"));
+            assertEquals(0, calls.get());
+            assertEquals(3, nluCalls.get());
+            assertNull(findTextFrame(s, "asr_partial"));
+            h.handleMessage(s, new TextMessage(textRequest(sid, "r3", "s3", "导航到民族大道")));
+            assertEquals("已找到目的地", awaitReplyFor(s, "s3").at("/payload/text").asText());
+            assertEquals(1, calls.get());
+            assertEquals(4, nluCalls.get());
+        }
+    }
+
+    @Test void safetyRemovesActionEvenWhenOnlyItsArgumentsAreBlocked() throws Exception {
+        var intent = Intent.of("1.0", "navigation", "navigate",
+                Map.of(), 1.0, "llm", "种族主义");
+        try (var h = newHandler(asr("你好"), (t, ctx) ->
+                CompletableFuture.completedFuture(Reply.ofAction(intent, "出发吧")), ttsOk())) {
+            var s = open(h);
+            String sid = handshake(h, s);
+            h.handleMessage(s, new TextMessage(textRequest(sid, "r1", "a1", "去车站")));
+            assertRefusal(awaitReplyFor(s, "a1"));
+        }
+    }
+
+    @Test void safetyReplacesIndependentTtsBeforeSynthesis() throws Exception {
+        var spoken = new AtomicReference<String>();
+        try (var h = newHandler(asr("x"), llm("ok"), (text, ctx) -> {
+            spoken.set(text);
+            return Reply.ofAudio("audio/wav", WAV);
+        })) {
+            var s = open(h);
+            handshake(h, s);
+            h.handleMessage(s, new TextMessage(ttsRequest("请读一下政.治新闻", "t1")));
+            assertEquals("不支持这个问题，换个别的吧。", awaitType(s, "tts_response").at("/payload/text").asText());
+            assertEquals("不支持这个问题，换个别的吧。", spoken.get());
+        }
+    }
+
+    private static void assertRefusal(JsonNode frame) {
+        JsonNode payload = frame.path("payload");
+        assertEquals("text", payload.path("kind").asText());
+        assertEquals("不支持这个问题，换个别的吧。", payload.path("text").asText());
+        assertEquals("不支持这个问题，换个别的吧。", payload.path("speakText").asText());
+        for (String field : List.of("intent", "actionId", "dataBase64", "dialogue", "asrText"))
+            assertFalse(payload.has(field), field);
     }
 
     // ---------- 独立 TTS 链路（tts_request/tts_response，TTS 解耦） ----------

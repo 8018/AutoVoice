@@ -8,6 +8,10 @@ interface AdoptedInputHandler {
     fun capture(turnId: String, text: String? = null)
     fun transcript(turnId: String, text: String)
     fun adopt(turn: AdoptedTurn): String?
+    fun reply(turnId: String, text: String) {}
+    fun resetMemory() {}
+    /** Revoke outstanding questions and authorizations without stopping active business operations. */
+    fun endInteraction() = resetMemory()
 }
 
 data class AdoptedTurn(

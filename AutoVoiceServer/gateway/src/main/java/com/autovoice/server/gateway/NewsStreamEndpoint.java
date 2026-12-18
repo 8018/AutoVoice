@@ -54,19 +54,26 @@ final class NewsStreamEndpoint implements NewsSlot {
     private void run() {
         if (!armed || !permit.allowsOutput()) return;
         var full = new StringBuilder();
+        var gate = new TravelDocumentInterceptor(() -> armed && permit.allowsOutput(), (operation, text) -> {
+            if ("delta".equals(operation)) emit(operation, text);
+            if ("error".equals(operation)) {
+                try { emit(operation, text); } finally { stop(); }
+            }
+        });
+        gate.accept("start", "");
         try {
             task.run(text -> {
                 if (!armed || !permit.allowsOutput() || text.length() > 4096 - full.length())
                     throw new IllegalStateException("invalid news stream");
                 full.append(text);
-                emit("delta",text);
+                if (!gate.accept("delta",text) || !armed) throw new IllegalStateException("news stopped");
             });
             if (full.toString().isBlank()) throw new IllegalStateException("empty news");
         } catch (Exception e) {
             emit("error","新闻未完整生成");
             return;
         }
-        emit("complete",full.toString());
+        if (gate.accept("complete","") && armed) emit("complete",full.toString());
     }
 
     private void emit(String operation,String text) {

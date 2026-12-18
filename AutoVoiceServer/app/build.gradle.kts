@@ -9,6 +9,7 @@ java {
 }
 
 dependencies {
+    implementation(project(":content-safety"))
     implementation(project(":contracts"))
     implementation(project(":agent-loop"))
     implementation(project(":session"))

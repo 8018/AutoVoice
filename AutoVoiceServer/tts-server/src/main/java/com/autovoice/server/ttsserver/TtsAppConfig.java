@@ -9,6 +9,8 @@ import okhttp3.OkHttpClient;
 import org.springframework.boot.context.properties.ConfigurationProperties;
 import org.springframework.boot.context.properties.EnableConfigurationProperties;
 import org.springframework.context.annotation.Bean;
+import org.springframework.beans.factory.annotation.Value;
+import com.autovoice.server.safety.SafetySync;
 import org.springframework.context.annotation.Configuration;
 
 /**
@@ -19,6 +21,13 @@ import org.springframework.context.annotation.Configuration;
 @Configuration
 @EnableConfigurationProperties(TtsAppConfig.TtsProperties.class)
 public class TtsAppConfig {
+
+    @Bean(destroyMethod = "close")
+    public SafetySync safetySync(@Value("${autovoice.content-safety.url:}") String url,
+                                 @Value("${autovoice.content-safety.service-token:}") String token,
+                                 @Value("${autovoice.content-safety.poll-ms:15000}") long pollMs) {
+        return new SafetySync(url, token, pollMs);
+    }
 
     /** {@code autovoice.*} 配置（constructor binding）。telemetryUrl 为网关 telemetry 基址
      *  （{@code autovoice.telemetry.url}，空 → 不转发，Noop）。 */
