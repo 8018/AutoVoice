@@ -1,47 +1,50 @@
 package com.autovoice.app.ui
 
-import com.autovoice.voicebusiness.navigation.SavedPlaceKind
-import com.autovoice.voicebusiness.navigation.SavedPlaceEdit
-
-import androidx.compose.ui.draw.drawWithContent
-import androidx.compose.foundation.clickable
+import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.systemBarsPadding
 import androidx.compose.foundation.rememberScrollState
-import androidx.compose.foundation.verticalScroll
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.foundation.verticalScroll
+import androidx.compose.material3.Button
+import androidx.compose.material3.FilledTonalButton
 import androidx.compose.material3.FilterChip
-import androidx.compose.material3.AlertDialog
+import androidx.compose.material3.FilterChipDefaults
+import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedTextField
-import androidx.compose.material3.Button
+import androidx.compose.material3.OutlinedTextFieldDefaults
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Switch
 import androidx.compose.material3.Text
-import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
-import androidx.compose.ui.window.Dialog
-import androidx.compose.ui.window.DialogProperties
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
+import androidx.compose.ui.window.Dialog
+import androidx.compose.ui.window.DialogProperties
 import com.autovoice.app.DemoMode
 import com.autovoice.app.UiState
 import com.autovoice.app.VoiceUiPhase
 import com.autovoice.app.health.ComponentHealthPanel
+import com.autovoice.voicebusiness.navigation.SavedPlaceEdit
+import com.autovoice.voicebusiness.navigation.SavedPlaceKind
 
 /** 语音交互首页。设置是二级页面，首页只展示真实状态与已有操作。 */
 @Composable
@@ -63,12 +66,27 @@ fun VoiceScreen(
     systemAssistant: Boolean = false,
 ) {
     if (!state.assemblyReady) {
-        Column(Modifier.fillMaxSize().systemBarsPadding().verticalScroll(rememberScrollState()).padding(20.dp), verticalArrangement = Arrangement.spacedBy(12.dp)) {
+        Column(
+            modifier = Modifier
+                .fillMaxSize()
+                .systemBarsPadding()
+                .verticalScroll(rememberScrollState())
+                .padding(horizontal = 18.dp, vertical = 16.dp),
+            verticalArrangement = Arrangement.spacedBy(14.dp),
+        ) {
             assistant()
             navigationPanel()
-            Text("语音暂未就绪", style = MaterialTheme.typography.titleLarge)
-            Text(state.capabilities.summary)
-            ComponentHealthPanel(state.componentHealth, alwaysExpanded = true)
+            CockpitCard {
+                Text("语音暂未就绪", style = MaterialTheme.typography.titleLarge)
+                if (state.capabilities.summary.isNotBlank()) {
+                    Text(
+                        state.capabilities.summary,
+                        style = MaterialTheme.typography.bodyMedium,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                    )
+                }
+                ComponentHealthPanel(state.componentHealth, alwaysExpanded = true)
+            }
         }
         return
     }
@@ -78,12 +96,13 @@ fun VoiceScreen(
             .fillMaxSize()
             .systemBarsPadding()
             .verticalScroll(rememberScrollState())
-            .padding(horizontal = 20.dp, vertical = 16.dp),
+            .padding(horizontal = 18.dp, vertical = 14.dp),
         verticalArrangement = Arrangement.spacedBy(16.dp),
     ) {
         Header(
             sessionState = state.sessionState,
             cloudPending = state.cloudPending,
+            recording = state.recording,
             settingsOpen = settingsOpen,
             onToggleSettings = { settingsOpen = !settingsOpen; if (settingsOpen) onRefreshSavedPlaces() },
         )
@@ -99,40 +118,70 @@ fun VoiceScreen(
             )
             ComponentHealthPanel(state.componentHealth)
         } else if (!systemAssistant) {
-            Text(
-                text = "车辆概览",
-                style = MaterialTheme.typography.labelMedium,
-                color = MaterialTheme.colorScheme.onSurfaceVariant,
+            // Voice Conversation & Command Stage
+            VoiceStageCard(
+                state = state,
+                onSubmitText = onSubmitText,
             )
-            VehiclePanel(state.vehicle, Modifier.fillMaxWidth())
-            ClimatePanel(state.vehicle.climate, onClimate)
-            Text("模拟音区", style = MaterialTheme.typography.labelMedium, color = MaterialTheme.colorScheme.onSurfaceVariant)
-            Row(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
-                listOf("主驾", "副驾", "左后", "右后").forEachIndexed { index, label ->
-                    FilterChip(
-                        selected = state.simulatedDoa == index + 1,
-                        onClick = { onSelectDoa(index + 1) },
-                        label = { Text(label) },
+
+            // Cockpit Vehicle Control Deck
+            Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
+                Row(
+                    modifier = Modifier.fillMaxWidth().padding(horizontal = 4.dp),
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.SpaceBetween,
+                ) {
+                    Text(
+                        text = "车辆概览",
+                        style = MaterialTheme.typography.titleSmall,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                    )
+                    state.locationHint?.let {
+                        Text(
+                            text = it,
+                            style = MaterialTheme.typography.bodySmall,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant,
+                        )
+                    }
+                }
+                VehiclePanel(state.vehicle, Modifier.fillMaxWidth())
+                ClimatePanel(state.vehicle.climate, onClimate)
+                DoaZoneCard(
+                    selectedDoa = state.simulatedDoa,
+                    onSelectDoa = onSelectDoa,
+                )
+            }
+
+            state.savedPlaces.message?.let { message ->
+                Surface(
+                    shape = RoundedCornerShape(14.dp),
+                    color = MaterialTheme.colorScheme.primaryContainer.copy(alpha = 0.55f),
+                    modifier = Modifier.fillMaxWidth(),
+                ) {
+                    Text(
+                        text = message,
+                        style = MaterialTheme.typography.bodySmall,
+                        color = MaterialTheme.colorScheme.onPrimaryContainer,
+                        modifier = Modifier.padding(horizontal = 14.dp, vertical = 10.dp),
                     )
                 }
             }
-            state.locationHint?.let {
-                Text(it, style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
-            }
-            InteractionHeadline(state)
-            ConversationCard(state)
-            TextInputCard(
-                enabled = state.capabilities.canSubmitText && !state.chatMode && !state.recording,
-                error = state.textInputError,
-                onSubmit = onSubmitText,
-            )
-            state.savedPlaces.message?.let { Text(it) }
             WakeGuidance(state)
         }
         if (state.capabilities.summary.isNotBlank()) {
-            Text(state.capabilities.summary, style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.error)
+            Surface(
+                shape = RoundedCornerShape(14.dp),
+                color = MaterialTheme.colorScheme.errorContainer,
+                modifier = Modifier.fillMaxWidth(),
+            ) {
+                Text(
+                    text = state.capabilities.summary,
+                    style = MaterialTheme.typography.bodySmall,
+                    color = MaterialTheme.colorScheme.onErrorContainer,
+                    modifier = Modifier.padding(horizontal = 14.dp, vertical = 10.dp),
+                )
+            }
         }
-
     }
     state.savedPlaces.edit?.let { edit ->
         SavedNavigationPlaceConfirmation(edit, onConfirmSavedNavigationPlace, onCancelSavedNavigationPlace)
@@ -140,8 +189,87 @@ fun VoiceScreen(
     if (!systemAssistant && state.travelGuide.visible) {
         val guide = state.travelGuide
         val dismiss = { onDismissTravelGuide(guide.turnId) }
-        Dialog(onDismissRequest = dismiss, properties = DialogProperties(usePlatformDefaultWidth = false, decorFitsSystemWindows = false)) {
+        Dialog(
+            onDismissRequest = dismiss,
+            properties = DialogProperties(usePlatformDefaultWidth = false, decorFitsSystemWindows = false),
+        ) {
             GuideReader(guide, dismiss)
+        }
+    }
+}
+
+@Composable
+private fun VoiceStageCard(
+    state: UiState,
+    onSubmitText: (String) -> Boolean,
+) {
+    val isLive = state.recording || state.sessionState in listOf(VoiceUiPhase.LISTENING, VoiceUiPhase.SPEAKING)
+    val isThinking = state.cloudPending || state.sessionState in listOf(VoiceUiPhase.UNDERSTANDING, VoiceUiPhase.EXECUTING)
+
+    CockpitCard(
+        borderColor = if (isLive) {
+            MaterialTheme.colorScheme.primary.copy(alpha = 0.45f)
+        } else {
+            MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.65f)
+        },
+    ) {
+        Row(
+            modifier = Modifier.fillMaxWidth(),
+            verticalAlignment = Alignment.CenterVertically,
+            horizontalArrangement = Arrangement.spacedBy(12.dp),
+        ) {
+            InteractionHeadline(state, Modifier.weight(1f))
+            if (isLive || isThinking) {
+                VoiceWaveIndicator(
+                    active = isLive,
+                    thinking = isThinking,
+                    color = if (isThinking) AutoVoiceColors.StatusThinking else MaterialTheme.colorScheme.primary,
+                    modifier = Modifier.size(width = 28.dp, height = 18.dp),
+                )
+            }
+        }
+
+        HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.45f))
+
+        ConversationCard(state)
+
+        TextInputCard(
+            enabled = state.capabilities.canSubmitText && !state.chatMode && !state.recording,
+            error = state.textInputError,
+            onSubmit = onSubmitText,
+        )
+    }
+}
+
+@Composable
+private fun DoaZoneCard(
+    selectedDoa: Int,
+    onSelectDoa: (Int) -> Unit,
+) {
+    CockpitCard {
+        Text(
+            text = "模拟音区",
+            style = MaterialTheme.typography.titleSmall,
+            color = MaterialTheme.colorScheme.onSurface,
+        )
+        Row(
+            modifier = Modifier.fillMaxWidth(),
+            horizontalArrangement = Arrangement.spacedBy(8.dp),
+        ) {
+            listOf("主驾", "副驾", "左后", "右后").forEachIndexed { index, label ->
+                val selected = selectedDoa == index + 1
+                FilterChip(
+                    selected = selected,
+                    onClick = { onSelectDoa(index + 1) },
+                    label = { Text(label) },
+                    shape = CircleShape,
+                    colors = FilterChipDefaults.filterChipColors(
+                        selectedContainerColor = MaterialTheme.colorScheme.primaryContainer,
+                        selectedLabelColor = MaterialTheme.colorScheme.onPrimaryContainer,
+                    ),
+                    modifier = Modifier.weight(1f),
+                )
+            }
         }
     }
 }
@@ -149,28 +277,42 @@ fun VoiceScreen(
 @Composable
 private fun TextInputCard(enabled: Boolean, error: String?, onSubmit: (String) -> Boolean) {
     var text by rememberSaveable { mutableStateOf("") }
-    Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
-        Row(horizontalArrangement = Arrangement.spacedBy(8.dp), verticalAlignment = Alignment.CenterVertically) {
+    Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
+        Row(
+            horizontalArrangement = Arrangement.spacedBy(8.dp),
+            verticalAlignment = Alignment.CenterVertically,
+        ) {
             OutlinedTextField(
                 value = text,
                 onValueChange = { text = it },
                 label = { Text("输入文字指令") },
                 singleLine = true,
                 enabled = enabled,
+                shape = RoundedCornerShape(16.dp),
+                colors = OutlinedTextFieldDefaults.colors(
+                    focusedBorderColor = MaterialTheme.colorScheme.primary,
+                    unfocusedBorderColor = MaterialTheme.colorScheme.outlineVariant,
+                ),
                 modifier = Modifier.weight(1f),
             )
             Button(
                 onClick = { if (onSubmit(text)) text = "" },
                 enabled = enabled && text.isNotBlank(),
-            ) { Text("发送") }
+                shape = RoundedCornerShape(16.dp),
+                contentPadding = PaddingValues(horizontal = 18.dp, vertical = 14.dp),
+            ) {
+                Text("发送", fontWeight = FontWeight.SemiBold)
+            }
         }
-        if (error != null) Text(error, color = MaterialTheme.colorScheme.error, style = MaterialTheme.typography.bodySmall)
+        if (error != null) {
+            Text(error, color = MaterialTheme.colorScheme.error, style = MaterialTheme.typography.bodySmall)
+        }
     }
 }
 
 @Composable
-private fun InteractionHeadline(state: UiState) {
-    Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
+private fun InteractionHeadline(state: UiState, modifier: Modifier = Modifier) {
+    Column(modifier = modifier, verticalArrangement = Arrangement.spacedBy(4.dp)) {
         Text(
             text = if (state.chatMode) "陪你聊会天" else when (state.sessionState) {
                 VoiceUiPhase.IDLE -> "你好，小麦在这里"
@@ -180,7 +322,7 @@ private fun InteractionHeadline(state: UiState) {
                 VoiceUiPhase.SPEAKING -> "正在回复你"
             },
             style = MaterialTheme.typography.headlineMedium,
-            fontWeight = FontWeight.SemiBold,
+            color = MaterialTheme.colorScheme.onSurface,
         )
         Text(
             text = when {
@@ -199,37 +341,83 @@ private fun InteractionHeadline(state: UiState) {
 @Composable
 private fun ConversationCard(state: UiState) {
     Surface(
-        modifier = Modifier.fillMaxWidth().heightIn(min = 180.dp),
-        shape = RoundedCornerShape(22.dp),
-        color = MaterialTheme.colorScheme.surfaceContainerLow,
+        modifier = Modifier.fillMaxWidth().heightIn(min = 132.dp),
+        shape = RoundedCornerShape(18.dp),
+        color = MaterialTheme.colorScheme.surfaceContainer,
     ) {
-        Column(Modifier.padding(20.dp), verticalArrangement = Arrangement.spacedBy(12.dp)) {
-            Text("最近一次对话", style = MaterialTheme.typography.labelMedium, color = MaterialTheme.colorScheme.onSurfaceVariant)
-            ReplyBody(state.lastReplyText?.takeIf { it.isNotBlank() }
-                ?: if (state.sessionState == VoiceUiPhase.IDLE) "唤醒后，我会在这里回复你。"
-                else state.sessionState.displayName(), state.documentTurn, state.documentComplete, state.revealClaim)
-            state.lastRecognizedText?.takeIf { it.isNotBlank() }?.let { recognized ->
+        Column(
+            modifier = Modifier.padding(16.dp),
+            verticalArrangement = Arrangement.spacedBy(10.dp),
+        ) {
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.SpaceBetween,
+            ) {
                 Text(
-                    "你说：$recognized",
-                    style = MaterialTheme.typography.bodyMedium,
+                    text = "最近一次对话",
+                    style = MaterialTheme.typography.labelMedium,
                     color = MaterialTheme.colorScheme.onSurfaceVariant,
                 )
+                state.lastWinner?.let { winner ->
+                    Surface(
+                        shape = CircleShape,
+                        color = MaterialTheme.colorScheme.primaryContainer,
+                    ) {
+                        Text(
+                            text = "${winner}胜出",
+                            style = MaterialTheme.typography.labelSmall,
+                            color = MaterialTheme.colorScheme.onPrimaryContainer,
+                            modifier = Modifier.padding(horizontal = 9.dp, vertical = 3.dp),
+                        )
+                    }
+                }
             }
-            state.lastWinner?.let { winner ->
-                Text("${winner}胜出", style = MaterialTheme.typography.labelSmall, color = MaterialTheme.colorScheme.primary)
+            state.lastRecognizedText?.takeIf { it.isNotBlank() }?.let { recognized ->
+                Surface(
+                    shape = RoundedCornerShape(12.dp),
+                    color = MaterialTheme.colorScheme.surfaceContainerLow,
+                    border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.5f)),
+                    modifier = Modifier.fillMaxWidth(),
+                ) {
+                    Text(
+                        text = "你说：$recognized",
+                        style = MaterialTheme.typography.bodyMedium,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                        modifier = Modifier.padding(horizontal = 12.dp, vertical = 8.dp),
+                    )
+                }
             }
+            ReplyBody(
+                text = state.lastReplyText?.takeIf { it.isNotBlank() }
+                    ?: if (state.sessionState == VoiceUiPhase.IDLE) "唤醒后，我会在这里回复你。"
+                    else state.sessionState.displayName(),
+                turn = state.documentTurn,
+                complete = state.documentComplete,
+                claim = state.revealClaim,
+            )
         }
     }
 }
 
 @Composable
 private fun WakeGuidance(state: UiState) {
-    Box(modifier = Modifier.fillMaxWidth().padding(vertical = 8.dp), contentAlignment = Alignment.Center) {
-        Text(
-            if (state.chatMode) "持续聆听中" else if (state.wakeListening) "小麦小麦 / 你好麦麦" else "等待语音就绪",
-            style = MaterialTheme.typography.labelMedium,
-            color = MaterialTheme.colorScheme.primary,
-        )
+    Box(
+        modifier = Modifier.fillMaxWidth().padding(vertical = 4.dp),
+        contentAlignment = Alignment.Center,
+    ) {
+        Surface(
+            shape = CircleShape,
+            color = MaterialTheme.colorScheme.primaryContainer.copy(alpha = 0.45f),
+            border = BorderStroke(1.dp, MaterialTheme.colorScheme.primary.copy(alpha = 0.2f)),
+        ) {
+            Text(
+                text = if (state.chatMode) "持续聆听中" else if (state.wakeListening) "小麦小麦 / 你好麦麦" else "等待语音就绪",
+                style = MaterialTheme.typography.labelMedium,
+                color = MaterialTheme.colorScheme.primary,
+                modifier = Modifier.padding(horizontal = 14.dp, vertical = 6.dp),
+            )
+        }
     }
 }
 
@@ -237,39 +425,59 @@ private fun WakeGuidance(state: UiState) {
 private fun Header(
     sessionState: VoiceUiPhase,
     cloudPending: Boolean,
+    recording: Boolean,
     settingsOpen: Boolean,
     onToggleSettings: () -> Unit,
 ) {
     Row(
         modifier = Modifier.fillMaxWidth(),
         verticalAlignment = Alignment.CenterVertically,
+        horizontalArrangement = Arrangement.spacedBy(10.dp),
     ) {
-        Text(
-            text = if (settingsOpen) "设置" else "AutoVoice",
-            style = MaterialTheme.typography.titleLarge,
-            fontWeight = FontWeight.SemiBold,
-            color = MaterialTheme.colorScheme.onSurface,
-            modifier = Modifier.weight(1f),
-        )
         if (!settingsOpen) {
-            Surface(
-                shape = CircleShape,
-                color = if (sessionState == VoiceUiPhase.IDLE) {
-                    MaterialTheme.colorScheme.surfaceVariant
+            XiaomaiAvatar(
+                size = 38.dp,
+                active = recording || sessionState != VoiceUiPhase.IDLE,
+                accentColor = sessionState.dotColor(),
+            )
+        }
+        Column(modifier = Modifier.weight(1f)) {
+            Text(
+                text = if (settingsOpen) "设置" else "AutoVoice",
+                style = MaterialTheme.typography.titleLarge,
+                color = MaterialTheme.colorScheme.onSurface,
+            )
+            Text(
+                text = if (settingsOpen) "模式与设备配置" else "小麦车载语音助手",
+                style = MaterialTheme.typography.bodySmall,
+                color = MaterialTheme.colorScheme.onSurfaceVariant,
+            )
+        }
+        if (!settingsOpen) {
+            val isIdle = sessionState == VoiceUiPhase.IDLE
+            StatusPill(
+                label = if (cloudPending && sessionState == VoiceUiPhase.UNDERSTANDING) "处理中…"
+                else sessionState.displayName(),
+                dotColor = sessionState.dotColor(),
+                containerColor = if (isIdle) {
+                    MaterialTheme.colorScheme.surfaceContainer
                 } else {
                     MaterialTheme.colorScheme.primaryContainer
                 },
-            ) {
-                Text(
-                    text = if (cloudPending && sessionState == VoiceUiPhase.UNDERSTANDING) "处理中…"
-                    else sessionState.displayName(),
-                    style = MaterialTheme.typography.labelMedium,
-                    color = MaterialTheme.colorScheme.onSurfaceVariant,
-                    modifier = Modifier.padding(horizontal = 12.dp, vertical = 6.dp),
-                )
-            }
+                contentColor = if (isIdle) {
+                    MaterialTheme.colorScheme.onSurfaceVariant
+                } else {
+                    MaterialTheme.colorScheme.onPrimaryContainer
+                },
+            )
         }
-        TextButton(onClick = onToggleSettings) { Text(if (settingsOpen) "返回" else "设置") }
+        FilledTonalButton(
+            onClick = onToggleSettings,
+            shape = CircleShape,
+            contentPadding = PaddingValues(horizontal = 16.dp, vertical = 8.dp),
+        ) {
+            Text(if (settingsOpen) "返回" else "设置", fontWeight = FontWeight.Medium)
+        }
     }
 }
 
@@ -280,44 +488,46 @@ private fun SettingsSection(
     onModeChange: (DemoMode) -> Unit,
     onWeakNetworkChange: (Boolean) -> Unit,
 ) {
-    Surface(modifier = Modifier.fillMaxWidth(), shape = RoundedCornerShape(22.dp), color = MaterialTheme.colorScheme.surfaceContainerLow) {
-        Column(Modifier.fillMaxWidth().padding(20.dp), verticalArrangement = Arrangement.spacedBy(12.dp)) {
-            Text(
-                text = "识别模式",
-                style = MaterialTheme.typography.titleMedium,
-                color = MaterialTheme.colorScheme.onSurface,
+    CockpitCard {
+        Text(
+            text = "识别模式",
+            style = MaterialTheme.typography.titleMedium,
+            color = MaterialTheme.colorScheme.onSurface,
+        )
+        Text(
+            text = "在线模式可使用云端语音服务；离线模式仅使用本地能力。切换模式会重建语音连接。",
+            style = MaterialTheme.typography.bodySmall,
+            color = MaterialTheme.colorScheme.onSurfaceVariant,
+        )
+        Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+            FilterChip(
+                selected = mode == DemoMode.DEMO_FULL,
+                onClick = { onModeChange(DemoMode.DEMO_FULL) },
+                label = { Text(DemoMode.DEMO_FULL.label) },
+                shape = CircleShape,
             )
-            Text(
-                "在线模式可使用云端语音服务；离线模式仅使用本地能力。切换模式会重建语音连接。",
-                style = MaterialTheme.typography.bodySmall,
-                color = MaterialTheme.colorScheme.onSurfaceVariant,
+            FilterChip(
+                selected = mode == DemoMode.DEMO_OFFLINE,
+                onClick = { onModeChange(DemoMode.DEMO_OFFLINE) },
+                label = { Text(DemoMode.DEMO_OFFLINE.label) },
+                shape = CircleShape,
             )
-            Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                FilterChip(
-                    selected = mode == DemoMode.DEMO_FULL,
-                    onClick = { onModeChange(DemoMode.DEMO_FULL) },
-                    label = { Text(DemoMode.DEMO_FULL.label) },
-                )
-                FilterChip(
-                    selected = mode == DemoMode.DEMO_OFFLINE,
-                    onClick = { onModeChange(DemoMode.DEMO_OFFLINE) },
-                    label = { Text(DemoMode.DEMO_OFFLINE.label) },
-                )
-            }
-            Row(verticalAlignment = Alignment.CenterVertically) {
+        }
+        HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.5f))
+        Row(verticalAlignment = Alignment.CenterVertically) {
+            Column(modifier = Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(2.dp)) {
                 Text(
                     text = "模拟弱网（云端延迟 3s）",
                     style = MaterialTheme.typography.bodyMedium,
                     color = MaterialTheme.colorScheme.onSurface,
-                    modifier = Modifier.weight(1f),
                 )
-                Switch(checked = weakNetwork, onCheckedChange = onWeakNetworkChange)
+                Text(
+                    text = "弱网模拟仅供调试，正常使用请保持关闭。",
+                    style = MaterialTheme.typography.bodySmall,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                )
             }
-            Text(
-                "弱网模拟仅供调试，正常使用请保持关闭。",
-                style = MaterialTheme.typography.bodySmall,
-                color = MaterialTheme.colorScheme.onSurfaceVariant,
-            )
+            Switch(checked = weakNetwork, onCheckedChange = onWeakNetworkChange)
         }
     }
 }
@@ -329,4 +539,11 @@ private fun VoiceUiPhase.displayName(): String = when (this) {
     VoiceUiPhase.UNDERSTANDING -> "理解中…"
     VoiceUiPhase.EXECUTING -> "执行中…"
     VoiceUiPhase.SPEAKING -> "播报中…"
+}
+
+private fun VoiceUiPhase.dotColor(): Color = when (this) {
+    VoiceUiPhase.IDLE -> AutoVoiceColors.StatusIdleLight
+    VoiceUiPhase.LISTENING -> AutoVoiceColors.StatusListening
+    VoiceUiPhase.UNDERSTANDING, VoiceUiPhase.EXECUTING -> AutoVoiceColors.StatusThinking
+    VoiceUiPhase.SPEAKING -> AutoVoiceColors.StatusActive
 }

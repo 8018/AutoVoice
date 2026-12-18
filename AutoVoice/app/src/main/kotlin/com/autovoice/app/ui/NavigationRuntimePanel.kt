@@ -7,18 +7,24 @@ import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.ExperimentalLayoutApi
 import androidx.compose.foundation.layout.FlowRow
+import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.systemBarsPadding
 import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.shape.CircleShape
+import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Button
+import androidx.compose.material3.FilledTonalButton
+import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.Slider
+import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
@@ -28,7 +34,9 @@ import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.clip
 import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.viewinterop.AndroidView
 import androidx.lifecycle.Lifecycle
@@ -53,62 +61,146 @@ internal fun NavigationRuntimePanel(
     var confirmStop by remember(state.snapshot.active?.identity) { mutableStateOf(false) }
     val context = LocalContext.current
     val snapshot = state.snapshot
-    Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
-        if (state.sdkConfigured && !state.embeddedEnabled) {
-            OutlinedButton(onClick = { showPrivacy = true }) { Text("启用高德内嵌导航") }
-        } else if (!state.sdkConfigured) {
-            Text("导航由高德地图执行", style = MaterialTheme.typography.bodySmall)
-        }
-        state.message?.let { Text(it, style = MaterialTheme.typography.bodyMedium) }
-        if (snapshot.starting != null) {
-            TextButton(onClick = runtime::reconcile) { Text("刷新导航状态") }
-        }
-        val external = state.externalTrip
-        if (external != null && state.externalKey != null && !state.embeddedEnabled) {
-            Text("上次发给高德的路线", style = MaterialTheme.typography.titleMedium)
-            Text((external.waypoints + external.destination).joinToString(" → ") { it.name })
-            Text("高德未回传进度，请核对已过站点。确认修改后会重新发起路线。", style = MaterialTheme.typography.bodySmall)
-            if (editExternal != null) FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                OutlinedButton(onClick = { editExternal(state, ExternalRouteAction.ADD) }) { Text("添加途经点") }
-                if (external.waypoints.isNotEmpty()) {
-                    TextButton(onClick = { editExternal(state, ExternalRouteAction.DELETE) }) { Text("删除途经点") }
+    val external = state.externalTrip
+    val active = snapshot.active
+
+    val hasContent = (state.sdkConfigured && !state.embeddedEnabled) ||
+        !state.sdkConfigured ||
+        state.message != null ||
+        snapshot.starting != null ||
+        (external != null && state.externalKey != null && !state.embeddedEnabled) ||
+        active != null
+
+    if (hasContent) {
+        CockpitCard {
+            if (state.sdkConfigured && !state.embeddedEnabled) {
+                OutlinedButton(onClick = { showPrivacy = true }, shape = CircleShape) {
+                    Text("启用高德内嵌导航")
                 }
-                TextButton(onClick = { confirmForget = true }) { Text("清除行程记录") }
+            } else if (!state.sdkConfigured) {
+                Text(
+                    "导航由高德地图执行",
+                    style = MaterialTheme.typography.bodySmall,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                )
             }
-        }
-        val active = snapshot.active
-        if (active != null) {
-            Text(active.trip?.let { "前往${it.destination.name}" } ?: "导航进行中", style = MaterialTheme.typography.titleMedium)
-            NavigationProgress(state)
-            val waypoints = active.trip?.waypoints.orEmpty()
-            if (waypoints.isNotEmpty()) {
-                Text("途经 " + waypoints.joinToString(" → ") { it.name })
-                if (edit != null && snapshot.stopping == null) {
-                    TextButton(onClick = { edit(state, null) }) { Text("删除途经点") }
+            state.message?.let {
+                Text(it, style = MaterialTheme.typography.bodyMedium, color = MaterialTheme.colorScheme.primary)
+            }
+            if (snapshot.starting != null) {
+                TextButton(onClick = runtime::reconcile) { Text("刷新导航状态") }
+            }
+            if (external != null && state.externalKey != null && !state.embeddedEnabled) {
+                Text("上次发给高德的路线", style = MaterialTheme.typography.titleMedium)
+                Surface(
+                    shape = RoundedCornerShape(14.dp),
+                    color = MaterialTheme.colorScheme.surfaceContainer,
+                    modifier = Modifier.fillMaxWidth(),
+                ) {
+                    Text(
+                        text = (external.waypoints + external.destination).joinToString(" → ") { it.name },
+                        style = MaterialTheme.typography.bodyMedium,
+                        fontWeight = FontWeight.Medium,
+                        modifier = Modifier.padding(horizontal = 12.dp, vertical = 10.dp),
+                    )
                 }
-            }
-            FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                OutlinedButton(onClick = { runtime.setMapVisible(true) }) { Text("查看地图") }
-                TextButton(onClick = { confirmStop = true }, enabled = snapshot.stopping == null) { Text("结束导航") }
-                if (snapshot.stopping != null) TextButton(onClick = runtime::reconcile) { Text("刷新导航状态") }
-            }
-            if (snapshot.stopping == null) {
-                Text("沿途搜索", style = MaterialTheme.typography.labelLarge)
-                FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                    MapAlongCategory.entries.forEach { category ->
-                        TextButton(onClick = { runtime.search(category) }) { Text(category.label) }
+                Text(
+                    "高德未回传进度，请核对已过站点。确认修改后会重新发起路线。",
+                    style = MaterialTheme.typography.bodySmall,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                )
+                if (editExternal != null) FlowRow(
+                    horizontalArrangement = Arrangement.spacedBy(8.dp),
+                    verticalArrangement = Arrangement.spacedBy(4.dp),
+                ) {
+                    OutlinedButton(onClick = { editExternal(state, ExternalRouteAction.ADD) }, shape = CircleShape) {
+                        Text("添加途经点")
                     }
+                    if (external.waypoints.isNotEmpty()) {
+                        TextButton(onClick = { editExternal(state, ExternalRouteAction.DELETE) }) {
+                            Text("删除途经点")
+                        }
+                    }
+                    TextButton(onClick = { confirmForget = true }) { Text("清除行程记录") }
                 }
             }
-            snapshot.search?.let { search ->
-                search.results?.forEachIndexed { i, stop ->
-                    val extra = stop.extraMeters?.let { "预计绕行${NavigationRuntime.distance(it)}" } ?: "绕行距离未知"
-                    Text("${i + 1}. ${stop.target.name} · $extra")
+            if (active != null) {
+                Text(
+                    text = active.trip?.let { "前往${it.destination.name}" } ?: "导航进行中",
+                    style = MaterialTheme.typography.titleMedium,
+                    fontWeight = FontWeight.SemiBold,
+                )
+                Surface(
+                    shape = RoundedCornerShape(12.dp),
+                    color = MaterialTheme.colorScheme.primaryContainer.copy(alpha = 0.55f),
+                    modifier = Modifier.fillMaxWidth(),
+                ) {
+                    NavigationProgress(state, Modifier.padding(horizontal = 12.dp, vertical = 8.dp))
+                }
+                val waypoints = active.trip?.waypoints.orEmpty()
+                if (waypoints.isNotEmpty()) {
+                    Text(
+                        "途经 " + waypoints.joinToString(" → ") { it.name },
+                        style = MaterialTheme.typography.bodyMedium,
+                    )
                     if (edit != null && snapshot.stopping == null) {
-                        TextButton(onClick = { edit(state, i) }) { Text("添加为途经点") }
+                        TextButton(onClick = { edit(state, null) }) { Text("删除途经点") }
                     }
                 }
-                TextButton(onClick = { runtime.cancelSearch() }) { Text("放弃沿途搜索") }
+                FlowRow(
+                    horizontalArrangement = Arrangement.spacedBy(8.dp),
+                    verticalArrangement = Arrangement.spacedBy(4.dp),
+                ) {
+                    FilledTonalButton(onClick = { runtime.setMapVisible(true) }, shape = CircleShape) {
+                        Text("查看地图")
+                    }
+                    OutlinedButton(
+                        onClick = { confirmStop = true },
+                        enabled = snapshot.stopping == null,
+                        shape = CircleShape,
+                    ) { Text("结束导航") }
+                    if (snapshot.stopping != null) TextButton(onClick = runtime::reconcile) { Text("刷新导航状态") }
+                }
+                if (snapshot.stopping == null) {
+                    HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.5f))
+                    Text("沿途搜索", style = MaterialTheme.typography.labelLarge)
+                    FlowRow(
+                        horizontalArrangement = Arrangement.spacedBy(8.dp),
+                        verticalArrangement = Arrangement.spacedBy(4.dp),
+                    ) {
+                        MapAlongCategory.entries.forEach { category ->
+                            FilledTonalButton(
+                                onClick = { runtime.search(category) },
+                                shape = CircleShape,
+                                contentPadding = PaddingValues(horizontal = 14.dp, vertical = 6.dp),
+                            ) { Text(category.label) }
+                        }
+                    }
+                }
+                snapshot.search?.let { search ->
+                    search.results?.forEachIndexed { i, stop ->
+                        val extra = stop.extraMeters?.let { "预计绕行${NavigationRuntime.distance(it)}" } ?: "绕行距离未知"
+                        Surface(
+                            shape = RoundedCornerShape(14.dp),
+                            color = MaterialTheme.colorScheme.surfaceContainer,
+                            modifier = Modifier.fillMaxWidth(),
+                        ) {
+                            Column(
+                                modifier = Modifier.padding(horizontal = 12.dp, vertical = 8.dp),
+                                verticalArrangement = Arrangement.spacedBy(4.dp),
+                            ) {
+                                Text("${i + 1}. ${stop.target.name} · $extra", style = MaterialTheme.typography.bodyMedium)
+                                if (edit != null && snapshot.stopping == null) {
+                                    TextButton(
+                                        onClick = { edit(state, i) },
+                                        contentPadding = PaddingValues(horizontal = 6.dp, vertical = 2.dp),
+                                    ) { Text("添加为途经点") }
+                                }
+                            }
+                        }
+                    }
+                    TextButton(onClick = { runtime.cancelSearch() }) { Text("放弃沿途搜索") }
+                }
             }
         }
     }
@@ -173,45 +265,65 @@ internal fun EmbeddedNavigationMap(state: NavigationRuntimeUi, runtime: Navigati
     }
     var gain by remember { mutableStateOf(100f) }
     Column(
-        Modifier.fillMaxSize().systemBarsPadding().verticalScroll(rememberScrollState()).padding(12.dp),
-        verticalArrangement = Arrangement.spacedBy(8.dp),
+        Modifier.fillMaxSize().systemBarsPadding().verticalScroll(rememberScrollState()).padding(16.dp),
+        verticalArrangement = Arrangement.spacedBy(12.dp),
     ) {
-        FlowRow {
-            TextButton(onClick = { runtime.setMapVisible(false) }) { Text("返回语音首页") }
-            TextButton(onClick = { runtime.report(runtime.requestStop(state.snapshot)) }) { Text("结束导航") }
+        FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+            FilledTonalButton(onClick = { runtime.setMapVisible(false) }, shape = CircleShape) { Text("返回语音首页") }
+            OutlinedButton(onClick = { runtime.report(runtime.requestStop(state.snapshot)) }, shape = CircleShape) { Text("结束导航") }
         }
-        state.snapshot.active?.trip?.destination?.let { Text(it.name, style = MaterialTheme.typography.titleLarge) }
-        NavigationProgress(state)
-        state.message?.let { Text(it) }
+        CockpitCard {
+            state.snapshot.active?.trip?.destination?.let { Text(it.name, style = MaterialTheme.typography.titleLarge) }
+            NavigationProgress(state)
+            state.message?.let { Text(it, style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.primary) }
+        }
         if (current != null) {
-            AndroidView(factory = { current }, modifier = Modifier.fillMaxWidth().height(320.dp))
-        } else Text("地图暂时无法显示，请返回后重试")
-        if (state.snapshot.stopping == null) {
-            FlowRow(horizontalArrangement = Arrangement.spacedBy(4.dp)) {
-                mapOf(
-                    "放大" to MapViewAction.ZOOM_IN, "缩小" to MapViewAction.ZOOM_OUT,
-                    "全程" to MapViewAction.OVERVIEW, "路况" to MapViewAction.TRAFFIC, "卫星" to MapViewAction.SATELLITE,
-                ).forEach { (label, action) ->
-                    TextButton(onClick = { runtime.report(runtime.mapAction(action)) }) { Text(label) }
-                }
-                TextButton(onClick = { runtime.report(runtime.mute(true)) }) { Text("静音导航") }
-                TextButton(onClick = { runtime.report(runtime.mute(false)) }) { Text("恢复播报") }
-            }
-            Text("导航播报音量")
-            Slider(
-                value = gain, valueRange = 0f..100f,
-                onValueChange = { gain = it },
-                onValueChangeFinished = { runtime.report(runtime.volume(gain.toInt())) },
+            AndroidView(
+                factory = { current },
+                modifier = Modifier.fillMaxWidth().height(320.dp).clip(RoundedCornerShape(22.dp)),
             )
+        } else {
+            CockpitCard {
+                Text("地图暂时无法显示，请返回后重试", style = MaterialTheme.typography.bodyMedium)
+            }
+        }
+        if (state.snapshot.stopping == null) {
+            CockpitCard {
+                FlowRow(horizontalArrangement = Arrangement.spacedBy(6.dp), verticalArrangement = Arrangement.spacedBy(4.dp)) {
+                    mapOf(
+                        "放大" to MapViewAction.ZOOM_IN, "缩小" to MapViewAction.ZOOM_OUT,
+                        "全程" to MapViewAction.OVERVIEW, "路况" to MapViewAction.TRAFFIC, "卫星" to MapViewAction.SATELLITE,
+                    ).forEach { (label, action) ->
+                        FilledTonalButton(
+                            onClick = { runtime.report(runtime.mapAction(action)) },
+                            shape = CircleShape,
+                            contentPadding = PaddingValues(horizontal = 12.dp, vertical = 6.dp),
+                        ) { Text(label) }
+                    }
+                    OutlinedButton(onClick = { runtime.report(runtime.mute(true)) }, shape = CircleShape) { Text("静音导航") }
+                    OutlinedButton(onClick = { runtime.report(runtime.mute(false)) }, shape = CircleShape) { Text("恢复播报") }
+                }
+                Text("导航播报音量", style = MaterialTheme.typography.labelLarge)
+                Slider(
+                    value = gain, valueRange = 0f..100f,
+                    onValueChange = { gain = it },
+                    onValueChangeFinished = { runtime.report(runtime.volume(gain.toInt())) },
+                )
+            }
         }
     }
 }
 
 @Composable
-private fun NavigationProgress(state: NavigationRuntimeUi) {
+private fun NavigationProgress(state: NavigationRuntimeUi, modifier: Modifier = Modifier) {
     val progress = state.freshProgress
     val distance = progress?.meters?.let(NavigationRuntime::distance)
     val duration = progress?.seconds?.let(NavigationRuntime::duration)
-    Text(listOfNotNull(distance?.let { "剩余$it" }, duration?.let { "还要$it" })
-        .joinToString(" · ").ifBlank { "剩余时间和里程暂时未知" })
+    Text(
+        text = listOfNotNull(distance?.let { "剩余$it" }, duration?.let { "还要$it" })
+            .joinToString(" · ").ifBlank { "剩余时间和里程暂时未知" },
+        style = MaterialTheme.typography.bodyMedium,
+        color = MaterialTheme.colorScheme.onPrimaryContainer,
+        modifier = modifier,
+    )
 }

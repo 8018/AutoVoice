@@ -97,7 +97,7 @@ private class AssistantWindow(private val host: Context) : VoiceInteractionSessi
         setViewTreeLifecycleOwner(this@AssistantWindow)
         setViewTreeSavedStateRegistryOwner(this@AssistantWindow)
         setContent {
-            if (shown) MaterialTheme(colorScheme = darkColorScheme(primary = Color(0xff80e8cf))) {
+            if (shown) com.autovoice.app.ui.AutoVoiceTheme(darkTheme = true) {
                 val model = runtime?.model
                 LaunchedEffect(model) {
                     model?.dialogueExits?.first() ?: return@LaunchedEffect

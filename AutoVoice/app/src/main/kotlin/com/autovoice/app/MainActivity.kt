@@ -128,8 +128,8 @@ class MainActivity : ComponentActivity() {
             }
 
             var setup by rememberSaveable { mutableStateOf(false) }
-            MaterialTheme {
-                Surface(Modifier.fillMaxSize()) {
+            com.autovoice.app.ui.AutoVoiceTheme {
+                Surface(Modifier.fillMaxSize(), color = MaterialTheme.colorScheme.background) {
                     if (state.embedded.showMap) {
                         com.autovoice.app.ui.EmbeddedNavigationMap(state.embedded, viewModel.navigationRuntime)
                     } else VoiceScreen(
