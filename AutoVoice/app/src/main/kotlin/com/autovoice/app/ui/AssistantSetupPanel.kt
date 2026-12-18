@@ -17,6 +17,7 @@ internal data class AssistantSetupState(
     val showFileAccess: Boolean,
     val canExitAmap: Boolean = false,
     val pauseReason: String? = null,
+    val amapConfigured: Boolean = false,
 )
 
 internal enum class SetupAction {
@@ -61,9 +62,15 @@ internal fun AssistantSetupPanel(
         }) { Text(if (state.recording) "说完了" else "应用内试说") }
     }
     TextButton(onClick = { onAction(SetupAction.ACCESSIBILITY) }) {
-        Text(if (state.canExitAmap) "高德导航辅助已启用 · 管理" else "开启外部高德导航辅助")
+        Text(when {
+            state.canExitAmap -> "高德导航辅助已连接 · 管理"
+            state.amapConfigured -> "高德导航辅助已断开 · 重新连接"
+            else -> "开启外部高德导航辅助"
+        })
     }
-    if (!state.canExitAmap) Text("在无障碍设置中选择「小麦 · 高德导航辅助」。确认多站路线后可自动点击开始导航，也可语音退出导航。")
+    if (!state.canExitAmap && state.amapConfigured)
+        Text("系统开关已打开，但服务未连接。请在无障碍设置里关闭再开启「小麦 · 高德导航辅助」。")
+    else if (!state.canExitAmap) Text("在无障碍设置中选择「小麦 · 高德导航辅助」。确认多站路线后可自动点击开始导航，也可语音退出导航。")
     TextButton(onClick = { onAction(SetupAction.TOGGLE_PERMISSIONS) }) { Text("导航定位与离线资源权限") }
     if (state.permissionsExpanded) {
         TextButton(onClick = {

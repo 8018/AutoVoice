@@ -35,6 +35,7 @@ class MainActivity : ComponentActivity() {
     internal var runtime by mutableStateOf<VoiceRuntimeService?>(null)
         private set
     private var active by mutableStateOf(false)
+    private var amapConfigured by mutableStateOf(false)
     private var micGranted by mutableStateOf(false)
     private var visible = false
     private val binding = RuntimeBinding {
@@ -82,6 +83,7 @@ class MainActivity : ComponentActivity() {
 
     override fun onResume() {
         super.onResume()
+        amapConfigured = com.autovoice.app.navigation.AmapExitService.configured(this)
         visible = true
         micGranted = checkSelfPermission(Manifest.permission.RECORD_AUDIO) == PackageManager.PERMISSION_GRANTED
         active = isAssistant()
@@ -144,7 +146,7 @@ class MainActivity : ComponentActivity() {
                                     micGranted = micGranted, active = active, enabled = enabled,
                                     wakeListening = state.wakeListening, message = message,
                                     engineReady = state.engineReady, recording = state.recording,
-                                    canExitAmap = canExitAmap, pauseReason = pauseReason,
+                                    canExitAmap = canExitAmap, amapConfigured = amapConfigured, pauseReason = pauseReason,
                                     permissionsExpanded = setup,
                                     showFileAccess = setup && Build.VERSION.SDK_INT >= 30 &&
                                         !Environment.isExternalStorageManager(),

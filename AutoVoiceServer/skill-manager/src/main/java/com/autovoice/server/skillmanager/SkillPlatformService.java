@@ -1241,6 +1241,51 @@ public final class SkillPlatformService implements AutoCloseable {
         return "sess-" + RuntimeManifest.sha256(value).substring(0, 16);
     }
 
+    // A binary update changes the attested digest even if all published inputs are identical.
+    // Keep the old release immutable and require the normal per-instance receipt for the new one.
+    synchronized ReleaseView confirmBuild(long seq, String expectedBuild, String actor, String session) {
+        var active = activeManifest();
+        var prior = store.release(seq);
+        if (!migrationAllowed() || runtime == null || seq <= 0 || prior == null || !"active".equals(prior.status())
+                || store.latestReleaseSeq() != seq || activeReleaseSeq() != seq || active == null
+                || !active.contentHash().equals(prior.contentHash())
+                || !active.contentHash().equals(desiredManifest().contentHash()))
+            throw conflict("必须先核对当前生效版本");
+        var installed = runtime.installation();
+        var targets = prior.targets().stream().map(TargetView::instanceId).toList();
+        if (targets.size() != 1 || !targets.equals(runtime.instanceIds()) || installed == null
+                || !targets.contains(installed.instanceId()) || !Objects.equals(expectedBuild, installed.buildSha())
+                || !sameReleaseNewBuild(active, installed))
+            throw conflict("仅允许同一实例、同一发布内容的网关构建更新");
+        var next = seq + 1;
+        var id = "build-" + next + "-" + expectedBuild.substring(0, 8);
+        var manifest = installed.withRelease(next, id);
+        var business = promptForManifest(active, "business");
+        var chat = promptForManifest(active, "chat");
+        storeManifestArtifacts(manifest, business, chat);
+        String reason = "更新网关构建，保留已发布技能及工具";
+        var release = store.createRelease(id, seq, active.contentHash(), manifest.contentHash(),
+                manifest.contentHash(), canonical(manifest), "confirmed", null, reason, actor, safeSession(session),
+                null, null, targets);
+        if (release.seq() != next) throw conflict("发布序号变化，请重新核对");
+        store.setReleaseConfirmed(next, clock.getAsLong());
+        store.setSetting("platform_desired_manifest", canonical(manifest));
+        store.setSetting("platform_desired_release_seq", Long.toString(next));
+        store.addReleaseEvent(next, "build_confirmed", actor, safeSession(session), reason,
+                Map.of("oldBuild", active.buildSha(), "newBuild", expectedBuild, "targets", targets));
+        notifier.notifySkillChanged("platform");
+        return refreshReceipts(next);
+    }
+
+    static boolean sameReleaseNewBuild(RuntimeManifest active, RuntimeManifest installed) {
+        return active.intact() && installed.intact() && active.releaseSeq() > 0
+                && installed.releaseSeq() == active.releaseSeq() && active.releaseId().equals(installed.releaseId())
+                && "ok".equals(installed.lastRefreshStatus()) && !active.buildSha().equals(installed.buildSha())
+                && active.promptHash().equals(installed.promptHash()) && active.chatPromptHash().equals(installed.chatPromptHash())
+                && active.modelHash().equals(installed.modelHash()) && active.policyHash().equals(installed.policyHash())
+                && active.catalogHash().equals(installed.catalogHash());
+    }
+
     public synchronized ReleaseView confirmCandidate(String candidateHash, ConfirmRequest request) {
         if (request == null || !Boolean.TRUE.equals(request.confirmed()))
             throw bad("请先主动勾选并确认候选摘要、证据、影响与目标实例");

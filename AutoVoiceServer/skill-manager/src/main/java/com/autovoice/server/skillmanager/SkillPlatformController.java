@@ -265,6 +265,11 @@ public class SkillPlatformController {
     @GetMapping("/releases/{seq}")
     public ReleaseView release(@PathVariable long seq) { return service.release(seq); }
 
+    @PostMapping("/releases/{seq}/confirm-build/{build:[a-f0-9]{64}}")
+    public ReleaseView confirmBuild(@PathVariable long seq, @PathVariable String build, HttpServletRequest request) {
+        return service.confirmBuild(seq, build, actor(request), session(request));
+    }
+
     @PostMapping("/releases/{seq}/refresh")
     public ReleaseView refreshReceipts(@PathVariable long seq) { return service.refreshReceipts(seq); }
 

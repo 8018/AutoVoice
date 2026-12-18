@@ -25,7 +25,9 @@ object NavigationReferenceResolver {
     internal fun matches(text: String, stops: List<EditStop>, focused: EditStop?, added: EditStop?): List<EditStop> {
         val key = text.trim().removePrefix("途经点").removeSuffix("途经点").removeSuffix("的")
         if (key.isBlank() || key in setOf("终点", "目的地", "起点")) return emptyList()
-        position(key, stops.size)?.let { return listOfNotNull(stops.getOrNull(it)) }
+        // A bare number is an ordinal only with an explicit waypoint label.
+        val reference = if (text.trim().startsWith("途经点") && key.matches(Regex("[一二两三四五六七八九十]|[0-9]+"))) "第$key" else key
+        position(reference, stops.size)?.let { return listOfNotNull(stops.getOrNull(it)) }
         if (key in setOf("刚加", "刚才加", "刚加的那个", "刚才加的那个")) {
             return stops.filter { it.id == added?.id }
         }

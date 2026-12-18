@@ -18,6 +18,8 @@ public interface ToolCapability {
         static Invocation from(SessionContext context) {
             return context != null && context.attrs().get(ATTR) instanceof Invocation i ? i : null;
         }
+        /** Server-side routing hint for a negotiated, read-only place lookup. */
+        default boolean navigationRequested() { return false; }
         String arguments(String name, String raw);
         String execute(Binding binding, long sourceVersion, String arguments, ToolCallTrace trace);
         java.util.Optional<Reply> terminal();

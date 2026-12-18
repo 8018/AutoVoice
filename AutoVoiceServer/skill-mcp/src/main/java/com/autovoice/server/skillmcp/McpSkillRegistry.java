@@ -549,6 +549,11 @@ public final class McpSkillRegistry implements AutoCloseable {
                             prompt = assembled.prompt().isBlank() ? defaultPrompt : assembled.prompt();
                             visible = combineSystem(current);
                             allowed = systemAllowed(current);
+                            if (invocation != null && invocation.navigationRequested()) {
+                                visible = visible.stream().filter(t -> "resolve_navigation".equals(t.name())).toList();
+                                allowed = allowed.stream().filter(key -> key.endsWith("/resolve_navigation"))
+                                        .collect(java.util.stream.Collectors.toUnmodifiableSet());
+                            }
                         } else {
                             prompt = assembled.prompt().isBlank() ? defaultPrompt : assembled.prompt();
                             visible = applyInjector(current, assembled.tools());
@@ -645,9 +650,11 @@ public final class McpSkillRegistry implements AutoCloseable {
             if (attr != null && SkillRouter.isSupportedRange(String.valueOf(attr)))
                 explicitRange = SkillRouter.normalizeRange(String.valueOf(attr));
         }
+        var invocation = ToolCapability.Invocation.from(context);
         boolean chatEvent = context != null && Boolean.TRUE.equals(context.attrs().get("chatEvent"));
         return new SkillRouter.Context(conversation, previousConversation, previousRange, contextValid,
-                previousInput, false, chatEvent, explicitRange, skillId, List.of());
+                previousInput, invocation != null && invocation.navigationRequested(),
+                chatEvent, explicitRange, skillId, List.of());
     }
 
     private static Map<String, FunctionTool> availableTools(RegistrySnapshot current, String scope) {

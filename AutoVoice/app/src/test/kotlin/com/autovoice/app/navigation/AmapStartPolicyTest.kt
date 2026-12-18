@@ -39,11 +39,27 @@ class AmapStartPolicyTest {
         val route = AmapStartPolicy(listOf("公园", "广场", "车站"), 100)
         val card = listOf(Label("起点，我的位置", 10), Label("终点，车站", 50))
         assertTrue(route.matches(card + Label("途经点，公园、广场", 20)))
+        assertTrue(route.matches(card + Label("途经点，经2地：公园、广场", 20)))
+        assertFalse(route.matches(card + Label("途经点，经3地：公园、广场", 20)))
+        assertFalse(route.matches(card + Label("途经点，经2地：广场、公园", 20)))
+        assertFalse(route.matches(card + Label("途经点，经2地：公园、广…", 20)))
         assertTrue(route.matches(card + Label("途经点1，公园", 20) + Label("途经点2，广场", 30)))
         assertFalse(route.matches(card + Label("途经点2，公园", 20) + Label("途经点1，广场", 30)))
         assertFalse(route.matches(card + Label("途经点，广场、公园", 20)))
         assertFalse(route.matches(card + Label("途经点，公园等2个地点", 20)))
         assertFalse(route.matches(card + Label("途经点，公园、广场", 20) + Label("途经点1个", 40)))
+    }
+
+    @Test fun aParkingSubstitutionNeverAuthorizesATapAndCanOnlyReopenOnce() {
+        val parking = labels.map { if (it.text.startsWith("终点")) Label("终点，车站东广场停车场", it.top) else it }
+        assertEquals(AmapStartPolicy.Header.PARKING_REDIRECT, policy.header(parking))
+        assertFalse(policy.matches(parking))
+        assertFalse(policy.restoreOnce(1, 1))
+        assertFalse(policy.restoreOnce(2, 2))
+        assertTrue(policy.restoreOnce(3, 2))
+        assertFalse(policy.restoreOnce(4, 2))
+        assertFalse(policy.observe(5, 2))
+        assertTrue(policy.observe(6, 2))
     }
 
     @Test fun alternativeRouteCardsOmitSummaryButStillRequireTheWholeHeader() {
