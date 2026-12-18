@@ -27,9 +27,9 @@ class GuideReaderTest {
         compose.onNodeWithText("正在整理景点", substring = true).assertIsDisplayed()
         compose.mainClock.autoAdvance = false
         try {
-            compose.runOnIdle { guide = guide.copy(markdown = "# 上海") }
+            compose.runOnIdle { guide = guide.copy(markdown = "# 上海\n") }
             compose.mainClock.advanceTimeBy(64)
-            compose.runOnIdle { guide = guide.copy(markdown = "# 上海两日游") }
+            compose.runOnIdle { guide = guide.copy(markdown = "# 上海两日游\n") }
             compose.mainClock.advanceTimeBy(160)
             compose.onNodeWithText("上海两日游").assertExists()
         } finally {

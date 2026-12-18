@@ -1,39 +1,15 @@
 package com.autovoice.app.ui
 
-internal fun rate(pending: Int) = when {
-    pending > 100 -> 90
-    pending > 40 -> 50
-    else -> 30
-}
-
+/** A late frame never catches up by displaying a batch. */
 internal class TypewriterController {
-    private var last: Long? = null
-    private var credit = 0L
+    private var nextAt = 0L
     private var count = 0
 
     fun advance(now: Long, total: Int, pause: (Int) -> Int = { 0 }): Int {
-        val previous = last
-        if (previous != null && now < previous) return count
-        last = now
-        if (count >= total) {
-            credit = 0
-            count = total
-        } else if (count == 0) {
-            count = minOf(8, total)
-        } else {
-            val remaining = total - count
-            credit += (now - (previous ?: now)).coerceIn(0, 50) * rate(remaining)
-            repeat(minOf(remaining, 4)) {
-                if (credit < 1000) return count
-                credit -= 1000
-                count++
-                val hold = pause(count)
-                if (remaining <= 40 && hold > 0) {
-                    last = now + hold
-                    credit = 0
-                    return count
-                }
-            }
+        count = minOf(count, total)
+        if (count < total && now >= nextAt) {
+            count++
+            nextAt = now + 40L + pause(count)
         }
         return count
     }

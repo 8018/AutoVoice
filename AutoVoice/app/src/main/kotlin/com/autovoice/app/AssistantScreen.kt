@@ -250,7 +250,7 @@ internal fun AssistantScreen(
                                 text = error,
                                 turn = null,
                                 complete = true,
-                                claim = state.revealClaim,
+                                claim = state.overlayRevealClaim,
                                 color = Color(0xFFFEE2E2),
                             )
                         }
@@ -268,7 +268,7 @@ internal fun AssistantScreen(
                                 phase !in listOf(WindowPhase.CHOOSE, WindowPhase.LISTEN, WindowPhase.INPUT)
                             },
                             complete = state.documentComplete,
-                            claim = state.revealClaim,
+                            claim = state.overlayRevealClaim,
                             color = Color(0xFFF4FAF8),
                         )
                     }

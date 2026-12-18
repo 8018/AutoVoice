@@ -115,6 +115,7 @@ data class UiState(
     val documentTurn: String? = null,
     val documentComplete: Boolean = true,
     val revealClaim: java.util.concurrent.atomic.AtomicBoolean? = null,
+    val overlayRevealClaim: java.util.concurrent.atomic.AtomicBoolean? = null,
     /**
      * 最近一次竞速胜出方（Task 61：UI 标志「端侧胜出 / 云端胜出」；端侧仲裁决策
      * arbiter=on-device 时按 route 更新，null = 尚无结果）。
@@ -498,6 +499,7 @@ class MainViewModel internal constructor(
 
     private fun UiState.withoutDialogue() = copy(
         admittedTurn = null, documentTurn = null, documentComplete = true, revealClaim = null,
+        overlayRevealClaim = null,
         lastRecognizedText = null, lastReplyText = null, lastWinner = null, cloudPending = false,
         followUp = FollowUpPhase.NONE,
     )
@@ -574,13 +576,8 @@ class MainViewModel internal constructor(
             // A live transcript for the new command can arrive before admission.
             onCommandAdmitted = { turn -> updateUi { it.copy(admittedTurn = turn, documentTurn = null, documentComplete = true, lastReplyText = null, lastWinner = null) } },
             onLocalRecognized = { text -> updateUi { it.copy(lastRecognizedText = text) } },
-            onDocumentReply = { turn, text, done -> updateUi {
-                if (turn != it.admittedTurn || (it.documentTurn == turn && it.documentComplete && !done)) it
-                else it.copy(documentTurn = turn,
-                    revealClaim = if (it.documentTurn == turn) it.revealClaim else java.util.concurrent.atomic.AtomicBoolean(),
-                    lastReplyText = text, documentComplete = done)
-            } },
-            onReplyText = { text -> updateUi { it.copy(documentTurn = null, documentComplete = true, lastReplyText = text) } },
+            onDocumentReply = { turn, text, done -> updateUi { it.withDocument(turn, text, done) } },
+            onReplyText = { text -> updateUi { it.withReply(text) } },
             onCloudPending = { pending -> updateUi { it.copy(cloudPending = pending) } },
             onConversationMode = { if (current()) setChatMode(it) },
             onDialogueState = { if (current()) handleDialogueState(it) },
@@ -676,4 +673,23 @@ class MainViewModel internal constructor(
         const val WINNER_CLOUD = "云端"
 
     }
+}
+
+// The activity and the floating assistant can be composed at the same time.
+internal fun UiState.withDocument(turn: String, text: String, done: Boolean): UiState {
+    if (turn != admittedTurn || (documentTurn == turn && documentComplete && !done)) return this
+    return copy(
+        documentTurn = turn, documentComplete = done, lastReplyText = text,
+        revealClaim = if (documentTurn == turn) revealClaim else java.util.concurrent.atomic.AtomicBoolean(),
+        overlayRevealClaim = if (documentTurn == turn) overlayRevealClaim else java.util.concurrent.atomic.AtomicBoolean(),
+    )
+}
+
+internal fun UiState.withReply(text: String): UiState {
+    if (documentTurn != null && lastReplyText == text) return this
+    // Audio replies can deliver the entire caption in one callback.
+    if (admittedTurn != null && com.autovoice.app.ui.longAnswer(text)) {
+        return withDocument(admittedTurn, text, true)
+    }
+    return copy(documentTurn = null, documentComplete = true, lastReplyText = text)
 }
