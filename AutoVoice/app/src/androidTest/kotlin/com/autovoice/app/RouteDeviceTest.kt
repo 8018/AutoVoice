@@ -114,7 +114,7 @@ class RouteDeviceTest {
                     confirm(listOf("东湖","郑州东站","深圳北站"))
                 }
                 send("退出导航")
-                delay(6500)
+                delay(9500)
                 check(!model.uiState.value.lastReplyText.orEmpty().contains("未连接"))
             }
         } finally {

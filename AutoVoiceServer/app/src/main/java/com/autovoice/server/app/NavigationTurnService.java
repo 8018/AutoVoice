@@ -224,8 +224,8 @@ public final class NavigationTurnService implements NavigationTurns {
 
         Invocation(SessionContext context, String text) { this.context = context; this.text = text; }
 
-        @Override public boolean navigationRequested() {
-            return editingPlace(context, text);
+        @Override public Optional<String> requestedSystemTool() {
+            return editingPlace(context, text) ? Optional.of(NavigationRequestContext.RESOLVE_TOOL) : Optional.empty();
         }
 
         @Override public String arguments(String name, String raw) {

@@ -19,7 +19,7 @@ public interface ToolCapability {
             return context != null && context.attrs().get(ATTR) instanceof Invocation i ? i : null;
         }
         /** Server-side routing hint for a negotiated, read-only place lookup. */
-        default boolean navigationRequested() { return false; }
+        default java.util.Optional<String> requestedSystemTool() { return java.util.Optional.empty(); }
         String arguments(String name, String raw);
         String execute(Binding binding, long sourceVersion, String arguments, ToolCallTrace trace);
         java.util.Optional<Reply> terminal();

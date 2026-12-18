@@ -319,9 +319,29 @@ class AmapExitService : AccessibilityService() {
             .any { it.usable() && it.text?.toString() == "首页" } ||
             (has("导航") && has("路线")) ||
             // Exiting a route/plan handoff returns to the preview, not necessarily the home tab.
-            (has("开始导航") && root.findAccessibilityNodeInfosByText("终点").any {
-                it.usable() && it.contentDescription?.toString()?.startsWith("终点，") == true
-            })
+            onRoutePreview(root)
+    }
+
+    // The vendor text index can omit the route header and the button wrapper.
+    private fun onRoutePreview(root: AccessibilityNodeInfo): Boolean {
+        val queue = ArrayDeque<AccessibilityNodeInfo>()
+        queue.add(root)
+        var start = false
+        var destination = false
+        var visited = 0
+        while (queue.isNotEmpty() && ++visited <= 480) {
+            val node = queue.removeFirst()
+            if (node.packageName?.toString() != AmapExitPolicy.PACKAGE) continue
+            if (node.isVisibleToUser) {
+                val label = node.contentDescription?.toString().orEmpty()
+                if (label.startsWith("终点，")) destination = true
+                if (node.isEnabled && (label == "开始导航，按钮" || node.text?.toString() == "开始导航")) start = true
+                if (start && destination) return true
+            }
+            for (index in 0 until node.childCount.coerceAtMost(128))
+                node.getChild(index)?.let { queue.add(it) }
+        }
+        return false
     }
 
     private fun poll(deadline: Long, stage: AmapExitPolicy.Stage, observations: Int) {
@@ -392,7 +412,7 @@ class AmapExitService : AccessibilityService() {
 
         internal fun requestStop(): String {
             val service = current ?: return "高德导航辅助未连接，请在无障碍设置中开启或重新开启小麦的高德导航辅助服务"
-            val deadline = SystemClock.uptimeMillis() + 5000L
+            val deadline = SystemClock.uptimeMillis() + 8500L
             service.handler.post {
                 if (service.starting) service.cancel()
                 service.begin(deadline)
