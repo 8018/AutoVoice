@@ -365,3 +365,9 @@ body {
 .navigation-stats th:first-child {
   text-align: left;
 }
+
+.tl-nav { border-color: #16736b; background: #f3f9f8; flex-wrap: wrap; }
+.nav-summary { flex: 1 1 320px; min-width: 0; overflow-wrap: anywhere; line-height: 1.7; }
+.nav-summary b, .nav-summary summary { color: #12655e; }
+.nav-summary summary { cursor: pointer; width: fit-content; }
+.nav-summary details > div { border-top: 1px solid #dae7e6; padding: 5px 0; }

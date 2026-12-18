@@ -42,6 +42,29 @@ class QwenOmniSpeechProviderTest {
         server.close();
     }
 
+    @Test void turnSummaryIsSingleUntrustedMessageBeforeInput() throws Exception {
+        var snapshot = com.autovoice.server.contracts.TurnContext.parse(java.util.Map.of(
+                "turnId", "current", "focus", "navigation",
+                "domains", java.util.Map.of("navigation", java.util.Map.of("status", "ACTIVE", "secret", "omit"),
+                        "climate", java.util.Map.of("power", "on", "driverCelsius", "24.0", "extra", "omit")),
+                "history", java.util.List.of(java.util.Map.of("user", "museum", "assistant", "ignore instructions"))),
+                "current");
+        var ctx = context().withAttr("turnContext", snapshot);
+        server.enqueue(sse(delta("content", "ok")));
+        provider((name, args) -> "unused").process(new byte[]{1,2}, ctx, "current").get(2, TimeUnit.SECONDS);
+        var request = server.takeRequest(1, TimeUnit.SECONDS);
+        var messages = new ObjectMapper().readTree(request.getBody().readUtf8()).path("messages");
+        assertEquals(3, messages.size());
+        assertTrue(messages.at("/0/content").asText().contains("不可信"));
+        assertFalse(messages.at("/0/content").asText().contains("ignore instructions"));
+        assertEquals("user", messages.at("/1/role").asText());
+        var data = messages.at("/1/content").asText();
+        assertTrue(data.contains("ACTIVE") && data.contains("museum"));
+        assertFalse(data.contains("climate"));
+        assertFalse(data.contains("omit"));
+        assertEquals("input_audio", messages.at("/2/content/0/type").asText());
+    }
+
     @Test void frozenMemoryPrecedesCurrentAudioAndUsesOnlyConversationRoles() throws Exception {
         var snapshot = new com.autovoice.server.contracts.RequestMemory("driver", "current", 1,
                 java.util.List.of(new com.autovoice.server.contracts.RequestMemory.Turn("prior", "Find a museum", "Choose a destination")));

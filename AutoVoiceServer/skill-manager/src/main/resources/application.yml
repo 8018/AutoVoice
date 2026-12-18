@@ -15,3 +15,5 @@ autovoice:
     cookie-secure: ${SKILL_MANAGER_COOKIE_SECURE:false}
     # 首次启动自动注册并启用内置日期时间 MCP skill（/mcp/datetime）
     seed-builtin-datetime: ${SKILL_MANAGER_SEED_BUILTIN_DATETIME:true}
+    # 旧 /api/skills 与 /api/config 写入口默认关闭，只能走技能平台候选发布
+    legacy-writes-enabled: ${SKILL_MANAGER_LEGACY_WRITES_ENABLED:false}

@@ -88,10 +88,10 @@ public final class GatewayCodec {
     /** 每类消息 payload 允许输出的字段白名单（encode 只输出白名单字段）。 */
     private static final Map<String, Set<String>> FIELD_WHITELIST = Map.ofEntries(
             Map.entry("hello", Set.of("client", "protocolVersion", "sessionId", "deviceId", "authToken", "capabilities")),
-            Map.entry("audio_start", Set.of("requestMemory", "conversationId", "requestId", "sessionId", "sampleRate", "channels", "encoding", "segmentId", "utteranceId",
+            Map.entry("audio_start", Set.of("turnContext", "requestMemory", "conversationId", "requestId", "sessionId", "sampleRate", "channels", "encoding", "segmentId", "utteranceId",
                     "latitude", "longitude", "locationContext", "attempt", "businessContext", "navigationContext")),
             Map.entry("audio_end", Set.of("sessionId", "durationMs")),
-            Map.entry("text_request", Set.of("requestMemory", "conversationId", "sessionId", "requestId", "utteranceId", "segmentId",
+            Map.entry("text_request", Set.of("turnContext", "requestMemory", "conversationId", "sessionId", "requestId", "utteranceId", "segmentId",
                     "text", "language", "inputSource", "contextVersion", "context", "locationContext", "businessContext", "navigationContext")),
             Map.entry("navigation_query", Set.of("sessionId", "operationId", "navigationContext", "queryRef",
                     "action", "stopIds", "refinement", "candidateIds", "evidenceRefs")),
@@ -105,7 +105,7 @@ public final class GatewayCodec {
             Map.entry("asr_turn_started", Set.of("sessionId", "segmentId", "conversationId", "requestId")),
             Map.entry("asr_partial", Set.of("sessionId", "segmentId", "conversationId", "requestId", "text", "isFinal", "chat", "chatId")),
             Map.entry("reply_partial", Set.of("conversationId", "requestId", "segmentId", "text", "isFinal", "chat", "chatId")),
-            Map.entry("document_stream", Set.of("conversationId", "requestId", "segmentId", "utteranceId", "format", "operation", "text")),
+            Map.entry("document_stream", Set.of("conversationId", "requestId", "segmentId", "utteranceId", "format", "operation", "text", "speakText")),
             Map.entry("news_start", Set.of("segmentId", "utteranceId")),
             Map.entry("news_stream", Set.of("conversationId","requestId","segmentId","utteranceId","operation","seq","text","speakText")),
             Map.entry("travel_start", Set.of("segmentId", "utteranceId")),
@@ -190,6 +190,8 @@ public final class GatewayCodec {
                 throw new IllegalArgumentException("message '" + type + "' missing required field '" + field + "'");
             }
         }
+        if (payloadNode.has("turnContext") && !"audio_start".equals(type) && !"text_request".equals(type))
+            throw new IllegalArgumentException("turnContext outside input");
         validateDialogue(type, payloadNode);
         if ("reply".equals(type)) {
             validateReply(payloadNode);

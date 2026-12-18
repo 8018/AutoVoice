@@ -48,6 +48,11 @@ final class StudioEvaluationClient {
 
     Result execute(String id,String variant,RuntimeManifest manifest,String prompt,
                    EvaluationSuiteStore.Case test,String mode) {
+        return execute(id, variant, manifest, prompt, test, mode, 0);
+    }
+
+    Result execute(String id,String variant,RuntimeManifest manifest,String prompt,
+                   EvaluationSuiteStore.Case test,String mode,int trial) {
         try {
             if (url.isBlank() || token.isBlank()) return failed("failed","未配置隔离评测实例");
             boolean live = mode.equals("readonly");
@@ -60,7 +65,7 @@ final class StudioEvaluationClient {
             var run = new Run(id,test.caseId(),variant,manifest,prompt,test.input(),test.context(),test.history(),
                     mode,live ? JSON.createArrayNode() : test.fixtures(),test.clock(),
                     mode.equals("replay") ? test.modelTurns() : JSON.createArrayNode(),forbidden,
-                    live ? policy.open(id,manifest,forbidden) : Set.of());
+                    live ? policy.open(id,manifest,forbidden) : Set.of(), trial);
             var request=new Request.Builder().url(url.replaceAll("/+$","")+"/api/internal/evaluations/run")
                     .header("Authorization","Bearer "+token)
                     .post(RequestBody.create(JSON.writeValueAsBytes(run),MediaType.get("application/json"))).build();

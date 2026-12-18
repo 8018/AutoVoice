@@ -19,6 +19,134 @@ class NavigationMapPortContractTest {
         TripEffect.Start("go"), RoutePlan("p1", listOf("42"), true, 2_000), "42", null,
     )
 
+    @Test fun recoveryOfEditedPathRequiresSameTripAndLaterRevisionAndDoesNotRestoreTargets() {
+        val start = MapStart("s", request.id, option.id)
+        val revised = MapTripIdentity("s", 2, "edited")
+        state.restoreStart(start)
+        assertFalse(state.started(start, revised.copy(tripId = "another")))
+        assertFalse(state.started(start, revised.copy(revision = 1)))
+        assertTrue(state.started(start, revised))
+        assertNull(state.snapshot.active?.trip)
+        assertTrue(state.arrived(revised))
+        assertTrue(state.beginPlan(request))
+        assertTrue(state.routes(request.id, listOf(option)))
+        assertEquals(start, state.reserveStart("s", request.id, option.id))
+        assertFalse(state.started(start, revised))
+        assertTrue(state.started(start))
+        val original = requireNotNull(state.snapshot.active).identity
+        assertTrue(state.changeRoute(original, revised.pathId))
+        assertFalse(state.changeRoute(revised, original.pathId))
+        assertEquals(revised, state.reserveStop("stop"))
+        assertEquals(MapNavigationStatus.STOPPING, state.snapshot.active?.navigationStatus)
+        assertFalse(state.changeRoute(revised, "late"))
+        assertTrue(state.stopFailed("stop", revised))
+        assertEquals(MapNavigationStatus.NAVIGATING, state.snapshot.active?.navigationStatus)
+        assertTrue(state.arrived(revised))
+    }
+
+    @Test fun passageNeedsOrderedCallbacksAndRenumberedSamePathEvidence() {
+        val tracker = WaypointProgress(2)
+        assertEquals(0, tracker.observe(listOf(0, 1)))
+        assertTrue(tracker.verified)
+        assertEquals(0, tracker.observe(listOf(0)))
+        assertFalse(tracker.verified)
+        tracker.arrived(0)
+        assertEquals(0, tracker.observe(listOf(1)))
+        assertFalse(tracker.verified)
+        assertEquals(1, tracker.observe(listOf(0)))
+        assertEquals(0, tracker.observe(listOf(0)))
+        tracker.arrived(1)
+        assertFalse(tracker.verified)
+        assertEquals(1, tracker.observe(null))
+        assertTrue(tracker.verified)
+        val invalid = WaypointProgress(2)
+        invalid.observe(listOf(0, 1))
+        invalid.arrived(1)
+        invalid.observe(emptyList())
+        assertFalse(invalid.verified)
+    }
+
+    @Test fun passingWaypointsRetiresOldRevisionAndPreservesDestinationAndRouting() {
+        val stops = listOf(NavigationTarget("学校", 31.1, 121.2), NavigationTarget("医院", 31.2, 121.3))
+        val planned = request.copy(trip = trip.copy(waypoints = stops), preference = RoutePreference.FASTEST,
+            requirements = setOf(Routing.AVOID_HIGHWAYS))
+        assertTrue(state.beginPlan(planned))
+        assertTrue(state.routes(planned.id, listOf(option)))
+        assertTrue(state.started(requireNotNull(state.reserveStart("s", planned.id, option.id))))
+        val old = requireNotNull(state.snapshot.active).identity
+        state.beginSearch("search")
+        assertFalse(state.passed(old, 3))
+        assertTrue(state.passed(old, 1))
+        assertFalse(state.passed(old, 1))
+        val next = requireNotNull(state.snapshot.active)
+        assertEquals(old.copy(revision = old.revision + 1), next.identity)
+        assertEquals(trip.copy(waypoints = stops.drop(1)), next.trip)
+        assertEquals(planned.preference, next.preference)
+        assertEquals(planned.requirements, next.requirements)
+        assertNull(state.snapshot.search)
+    }
+
+    @Test fun sameNamedStopsKeepSeparateIdsAcrossReorderPassageAndReroute() {
+        val a = NavigationTarget("学校", 31.1, 121.2)
+        val b = a.copy(latitude = 31.3)
+        val route = trip.copy(waypoints = listOf(a, b))
+        assertTrue(state.beginPlan(request.copy(trip = route)))
+        assertTrue(state.routes(request.id, listOf(option)))
+        assertTrue(state.started(requireNotNull(state.reserveStart("s", request.id, option.id))))
+        val start = requireNotNull(state.snapshot.active)
+        val (first, second) = start.remainingWaypoints
+        assertNotEquals(first.stopId, second.stopId)
+        assertTrue(state.changeRoute(start.identity, "edited", route.copy(waypoints = listOf(b, a))))
+        val edited = requireNotNull(state.snapshot.active)
+        assertEquals(listOf(second, first), edited.remainingWaypoints)
+        assertTrue(state.passed(edited.identity, 1))
+        assertTrue(state.changeRoute(requireNotNull(state.snapshot.active).identity, "rerouted"))
+        val next = requireNotNull(state.snapshot.active)
+        assertEquals(listOf(second), next.passedWaypoints)
+        assertEquals(listOf(first), next.remainingWaypoints)
+        assertEquals(listOf(a), next.trip?.waypoints)
+        assertTrue(state.arrived(next.identity))
+        assertNull(state.snapshot.active)
+    }
+
+    @Test fun noSdkHandsOffOnlyAfterConfirmingTheCompleteOrderedTripOnce() {
+        val station = Place("B", "学校", Point(31.1, 121.4, Crs.GCJ02), evidenceRef = "station")
+        val offered = decide(TripState.empty(), TripEvent.Offer(Trip(Purpose.NAVIGATE,
+            listOf(Stop("via", "学校", listOf(station)), Stop("end", "目的地", listOf(place))))))
+        assertEquals(Step.CONFIRM_TRIP, offered.next.step)
+        assertTrue(offered.effects.isEmpty())
+        val confirmed = decide(offered.next, TripEvent.Confirm("confirmed"))
+        assertEquals(TripEffect.Prepare("confirmed"), confirmed.effects.single())
+        val prepared = decide(confirmed.next, TripEvent.Prepared("confirmed", valid = true))
+        val launch = committed.copy(trip = prepared.next.trip, effect = prepared.effects.single(),
+            plan = prepared.next.plan, pathId = prepared.next.pathId)
+        val snapshot = TripSnapshot(launch.identity, launch.trip)
+        val ready = TripPreparation({ null }, { it == launch.identity }, { null }).prepareTrip(snapshot)
+            as Preparation.Ready
+        val sent = mutableListOf<NavigationTrip>()
+        val effects = NavigationEffects({ id, route, plan, path, valid ->
+            assertTrue(valid())
+            assertNull(plan)
+            assertNull(path)
+            sent += route
+            NavigationActionResult(id, NavigationActionStatus.HANDED_OFF, "")
+        })
+        fun rejected(operation: NavigationOperation) {
+            assertFalse(effects.dispatch(operation, ready.trip) { true }.accepted)
+        }
+        rejected(launch.copy(effect = confirmed.effects.single()))
+        rejected(launch.copy(effect = TripEffect.Start("sdk-active"), replacing = "sdk-trip"))
+        rejected(launch.copy(effect = TripEffect.Start("preference"),
+            trip = launch.trip.copy(preferences = setOf(Routing.FASTEST))))
+        rejected(launch.copy(effect = TripEffect.Start("wrong-order"),
+            trip = launch.trip.copy(stops = launch.trip.stops.reversed())))
+        assertTrue(sent.isEmpty())
+        assertEquals(NavigationActionStatus.HANDED_OFF, effects.dispatch(launch, ready.trip) { true }.status)
+        rejected(launch)
+        assertEquals(listOf("学校"), sent.single().waypoints.map { it.name })
+        assertEquals("目的地", sent.single().destination.name)
+    }
+
     @Test fun onlyCommittedStartCanConsumeOneAuthorizationEvenAfterAnException() {
         var starts = 0
         val effects = NavigationEffects({ _, _, _, _, _ ->

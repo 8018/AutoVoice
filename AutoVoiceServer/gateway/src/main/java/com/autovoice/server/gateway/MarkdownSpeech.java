@@ -8,6 +8,11 @@ final class MarkdownSpeech {
     private static final Parser PARSER = Parser.builder().build();
 
     static String plain(String markdown) {
+        String speech = plainFragment(markdown);
+        return speech.isBlank() ? "请查看屏幕上的内容。" : speech;
+    }
+
+    static String plainFragment(String markdown) {
         StringBuilder words = new StringBuilder();
         Node root = PARSER.parse(markdown);
         for (Node node = root.getFirstChild(); node != null;) {
@@ -29,6 +34,6 @@ final class MarkdownSpeech {
         }
         String speech = words.toString().replaceAll("(?i)https?://[^\\s，。！？、）]+", "")
                 .replaceAll("\\n+", "\n").strip();
-        return speech.isBlank() ? "请查看屏幕上的内容。" : speech;
+        return speech;
     }
 }

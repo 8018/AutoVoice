@@ -1,5 +1,7 @@
 package com.autovoice.server.llm;
 
+import com.autovoice.server.safety.ContentSafety;
+
 import com.autovoice.server.agentloop.AgentLoop;
 import com.autovoice.server.agentloop.AgentExecutionRuntime;
 import com.autovoice.server.agentloop.AgentToolCall;
@@ -14,6 +16,7 @@ import com.autovoice.server.contracts.LlmProvider;
 import com.autovoice.server.contracts.Reply;
 import com.autovoice.server.contracts.SemanticCandidate;
 import com.autovoice.server.contracts.SessionContext;
+import com.autovoice.server.contracts.TurnContext;
 import com.autovoice.server.contracts.SlotValue;
 import com.autovoice.server.contracts.SpeakTexts;
 import com.autovoice.server.contracts.ToolExecutor;
@@ -131,6 +134,7 @@ public final class DeepSeekLlmProvider implements LlmProvider, AutoCloseable {
     private final OkHttpClient client;
     private final String apiKey;
     private final String endpoint;
+    private final String model;
     /** 链路事件记录器（Task 4 插桩：llm；telemetry 禁用时是 Noop）。 */
     private final TelemetryRecorder recorder;
     /** 注入 LLM 的启用工具（car_control + MCP 工具合并；Task 9 起）。 */
@@ -180,13 +184,13 @@ public final class DeepSeekLlmProvider implements LlmProvider, AutoCloseable {
     public DeepSeekLlmProvider(OkHttpClient client, String apiKey, String endpoint,
                                TelemetryRecorder recorder) {
         this(ModelToolPolicy.NONE, client, apiKey, endpoint, recorder, DeepSeekLlmProvider::defaultTools,
-                DEFAULT_TOOL_LOOP_BUDGET_MS, null, null, new AgentExecutionRuntime(), true);
+                DEFAULT_TOOL_LOOP_BUDGET_MS, null, null, new AgentExecutionRuntime(), true, MODEL);
     }
 
     public DeepSeekLlmProvider(ModelToolPolicy policy, OkHttpClient client, String apiKey, String endpoint,
                                TelemetryRecorder recorder) {
         this(policy, client, apiKey, endpoint, recorder, DeepSeekLlmProvider::defaultTools,
-                DEFAULT_TOOL_LOOP_BUDGET_MS, null, null, new AgentExecutionRuntime(), true);
+                DEFAULT_TOOL_LOOP_BUDGET_MS, null, null, new AgentExecutionRuntime(), true, MODEL);
     }
 
     /**
@@ -203,14 +207,14 @@ public final class DeepSeekLlmProvider implements LlmProvider, AutoCloseable {
                                ToolProvider tools, long toolLoopBudgetMs, ToolExecutor executor,
                                Supplier<String> systemPrompt) {
         this(ModelToolPolicy.NONE, client, apiKey, endpoint, recorder, tools, toolLoopBudgetMs, executor, systemPrompt,
-                new AgentExecutionRuntime(), true);
+                new AgentExecutionRuntime(), true, MODEL);
     }
 
     public DeepSeekLlmProvider(ModelToolPolicy policy, OkHttpClient client, String apiKey, String endpoint, TelemetryRecorder recorder,
                                ToolProvider tools, long toolLoopBudgetMs, ToolExecutor executor,
                                Supplier<String> systemPrompt) {
         this(policy, client, apiKey, endpoint, recorder, tools, toolLoopBudgetMs, executor, systemPrompt,
-                new AgentExecutionRuntime(), true);
+                new AgentExecutionRuntime(), true, MODEL);
     }
 
     /** Application assembly path: the injected runtime is process-owned and shared across providers. */
@@ -218,21 +222,28 @@ public final class DeepSeekLlmProvider implements LlmProvider, AutoCloseable {
                                ToolProvider tools, long toolLoopBudgetMs, ToolExecutor executor,
                                Supplier<String> systemPrompt, AgentExecutionRuntime agentRuntime) {
         this(ModelToolPolicy.NONE, client, apiKey, endpoint, recorder, tools, toolLoopBudgetMs, executor, systemPrompt,
-                agentRuntime, false);
+                agentRuntime, false, MODEL);
     }
 
     public DeepSeekLlmProvider(ModelToolPolicy policy, OkHttpClient client, String apiKey, String endpoint, TelemetryRecorder recorder,
                                ToolProvider tools, long toolLoopBudgetMs, ToolExecutor executor,
                                Supplier<String> systemPrompt, AgentExecutionRuntime agentRuntime) {
         this(policy, client, apiKey, endpoint, recorder, tools, toolLoopBudgetMs, executor, systemPrompt,
-                agentRuntime, false);
+                agentRuntime, false, MODEL);
+    }
+
+    DeepSeekLlmProvider(OkHttpClient client, String apiKey, String endpoint,
+                        TelemetryRecorder recorder, ToolProvider tools, long toolLoopBudgetMs, ToolExecutor executor,
+                        Supplier<String> systemPrompt, AgentExecutionRuntime agentRuntime, boolean ownsAgentRuntime, String model) {
+        this(ModelToolPolicy.NONE, client, apiKey, endpoint, recorder, tools, toolLoopBudgetMs, executor, systemPrompt, agentRuntime, ownsAgentRuntime, model);
     }
 
     private DeepSeekLlmProvider(ModelToolPolicy policy, OkHttpClient client, String apiKey, String endpoint,
                                 TelemetryRecorder recorder, ToolProvider tools,
                                 long toolLoopBudgetMs, ToolExecutor executor,
                                 Supplier<String> systemPrompt, AgentExecutionRuntime agentRuntime,
-                                boolean ownsAgentRuntime) {
+                                boolean ownsAgentRuntime, String model) {
+        this.model = model;
         // 派生 callTimeout 10s，不改动调用方传入的 client
         this.client = client.newBuilder().callTimeout(CALL_TIMEOUT_MS, TimeUnit.MILLISECONDS).build();
         this.apiKey = apiKey;
@@ -263,6 +274,9 @@ public final class DeepSeekLlmProvider implements LlmProvider, AutoCloseable {
 
     @Override
     public CompletableFuture<Reply> chat(String text, SessionContext ctx, String utteranceId) {
+        SessionContext safeContext = ContentSafety.cleanMemory(ctx);
+        if (ContentSafety.blockedInput(text, safeContext))
+            return CompletableFuture.completedFuture(Reply.ofText(ContentSafety.REFUSAL));
         if (closed.get()) {
             return CompletableFuture.failedFuture(
                     new IllegalStateException("deepseek llm provider closed"));
@@ -302,7 +316,7 @@ public final class DeepSeekLlmProvider implements LlmProvider, AutoCloseable {
             long start = System.nanoTime();
             phase(utteranceId, "queue", submittedAt, 0, "ok", "");
             try {
-                Reply reply = callAndParse(text, ctx, activeCall, utteranceId, submittedAt, requestBudgetMs);
+                Reply reply = callAndParse(text, safeContext, activeCall, utteranceId, submittedAt, requestBudgetMs);
                 if (result.isDone() || deadlineExpired.get()) return;
                 boolean privateTurn = ToolCapability.Invocation.from(ctx) != null;
                 recorder.record(utteranceId, TelemetryStages.LLM, "info",
@@ -312,8 +326,12 @@ public final class DeepSeekLlmProvider implements LlmProvider, AutoCloseable {
             } catch (IOException | RuntimeException e) {
                 if (result.isDone() || deadlineExpired.get()) return;
                 boolean privateTurn = ToolCapability.Invocation.from(ctx) != null;
+                if (com.autovoice.server.contracts.ContentSafetyPolicy.Blocked.causedBy(e)) {
+                    result.complete(Reply.ofText(ContentSafety.REFUSAL));
+                    return;
+                }
                 recorder.record(utteranceId, TelemetryStages.LLM, "error",
-                        Map.of("text", privateTurn ? "[redacted]" : text, "error", privateTurn ? e.getClass().getSimpleName() : String.valueOf(e.getMessage()),
+                        Map.of("text", privateTurn ? "[redacted]" : text, "error", e.getClass().getSimpleName(),
                                 "durationMs", elapsedMs(start), "totalMs", elapsedMs(submittedAt)));
                 result.completeExceptionally(e instanceof IOException
                         ? new RuntimeException("deepseek llm request failed", e) : e);
@@ -380,7 +398,7 @@ public final class DeepSeekLlmProvider implements LlmProvider, AutoCloseable {
      */
     private Reply callAndParse(String text, SessionContext ctx, AtomicReference<Call> activeCall,
                               String utteranceId, long submittedAt, long requestBudgetMs) throws IOException {
-        try (var request = tools.open(executor, systemPrompt, ToolCapability.Invocation.from(ctx))) {
+        try (var request = tools.open(executor, systemPrompt, ToolCapability.Invocation.from(ctx), text, ctx)) {
             return callAndParse(text, ctx, activeCall, utteranceId, submittedAt, requestBudgetMs, request);
         }
     }
@@ -394,7 +412,7 @@ public final class DeepSeekLlmProvider implements LlmProvider, AutoCloseable {
         AtomicInteger currentRound = new AtomicInteger();
         List<ObjectNode> messages = new ArrayList<>();
         messages.add(systemMessage(ctx, requestToolSnapshot, request.prompt()));
-        com.autovoice.server.contracts.RequestMemory.appendMessages(ctx, (role, content) ->
+        TurnContext.appendMessages(ctx, text, (role, content) ->
                 messages.add(MAPPER.createObjectNode().put("role", role).put("content", content)));
         messages.add(userMessage(text));
         RequestToolExecutor requestTools = new RequestToolExecutor(
@@ -409,7 +427,9 @@ public final class DeepSeekLlmProvider implements LlmProvider, AutoCloseable {
                         String arguments = invocation == null
                                 ? policy.bind(call,ctx,text)
                                 : invocation.arguments(call.name(), call.argumentsJson());
+                        ContentSafety.requireAllowed("bound-arguments", arguments);
                         String value = runTool(request.executor(), call.id(), call.name(), arguments, trace);
+                        ContentSafety.requireAllowed("tool-result", value);
                         outcome = "ok";
                         return value;
                     } finally {
@@ -418,7 +438,10 @@ public final class DeepSeekLlmProvider implements LlmProvider, AutoCloseable {
                         phase(utteranceId, "tool", started, currentRound.get(), outcome, name);
                     }
                 },
-                (call, error) -> "工具执行失败：" + error.getMessage(),
+                (call, error) -> {
+                    ContentSafety.requireAllowed("tool-error", error.getMessage());
+                    return "工具执行失败：" + error.getMessage();
+                },
                 com.autovoice.server.agentloop.ToolExecutionPolicy.declared(requestToolSnapshot),
                 agentRuntime);
         long remainingMs = requestBudgetMs - elapsedMs(submittedAt);
@@ -437,7 +460,7 @@ public final class DeepSeekLlmProvider implements LlmProvider, AutoCloseable {
                         long started = System.nanoTime();
                         String outcome = "error";
                         try {
-                            JsonNode message = callChat(messages, enabled, activeCall);
+                            JsonNode message = callChat(messages, enabled, activeCall, request.temperature());
                             outcome = "ok";
                             return message;
                         } finally {
@@ -455,7 +478,7 @@ public final class DeepSeekLlmProvider implements LlmProvider, AutoCloseable {
                             throws Exception {
                         JsonNode raw = message.path("tool_calls");
                         if (invocation != null && calls.stream().anyMatch(c -> policy.ownsTerminal(c.name())))
-                            return java.util.Optional.of(Reply.ofText("请在设备上确认目的地。"));
+                            return java.util.Optional.of(Reply.ofText("没有可确认的候选地点，请重新说出目的地。"));
                         if (isTerminalTool(raw) && raw.size() != 1)
                             throw new LlmException("ambiguous: terminal tool must be the only call");
                         if (calls.stream().anyMatch(call -> policy.rejection(call.name(), requestToolSnapshot)
@@ -564,11 +587,12 @@ public final class DeepSeekLlmProvider implements LlmProvider, AutoCloseable {
 
     /** 一次 LLM 调用：组装 messages + tools（空则不设 tools 字段），返回 choices[0].message。 */
     private JsonNode callChat(List<ObjectNode> messages, List<FunctionTool> tools,
-                              AtomicReference<Call> activeCall) throws IOException {
+                              AtomicReference<Call> activeCall, Double temperature) throws IOException {
         ObjectNode root = MAPPER.createObjectNode();
-        root.put("model", MODEL);
+        root.put("model", model);
+        if (temperature != null) root.put("temperature", temperature);
         // Flash defaults to thinking; this voice tool loop uses ordinary assistant messages.
-        root.putObject("thinking").put("type", "disabled");
+        if (MODEL.equals(model)) root.putObject("thinking").put("type", "disabled");
         ArrayNode messagesArr = root.putArray("messages");
         messages.forEach(messagesArr::add);
         if (!tools.isEmpty()) {
@@ -602,7 +626,20 @@ public final class DeepSeekLlmProvider implements LlmProvider, AutoCloseable {
             if (!choices.isArray() || choices.isEmpty()) {
                 throw new LlmException("deepseek llm response has no choices: " + body);
             }
-            return choices.get(0).path("message");
+            JsonNode choice = choices.get(0);
+            JsonNode message = choice.path("message");
+            if ("content_filter".equals(choice.path("finish_reason").asText())
+                    || !message.path("refusal").asText("").isBlank()) {
+                throw new com.autovoice.server.contracts.ContentSafetyPolicy.Blocked();
+            }
+            ContentSafety.requireAllowed("model", message.path("content").asText(""));
+            // Review the whole batch before even a terminal or parallel tool can start.
+            for (JsonNode tool : message.path("tool_calls")) {
+                var function = tool.path("function");
+                ContentSafety.requireAllowed("tool-name", function.path("name").asText(""));
+                ContentSafety.requireAllowed("tool-arguments", function.path("arguments").asText(""));
+            }
+            return message;
         } finally {
             activeCall.compareAndSet(call, null);
         }
@@ -717,7 +754,7 @@ public final class DeepSeekLlmProvider implements LlmProvider, AutoCloseable {
             prompt += "\n用户询问城市有什么好玩的、景点推荐、一日游或多日游攻略时，必须调用 plan_travel 识别城市和天数。"
                     + "泛问有什么好玩的按一天处理。不要把行程攻略请求识别成导航；不要在这一步写攻略。";
         }
-        prompt += policy.prompt(ModelToolPolicy.Channel.TEXT,ctx,enabledTools);
+        prompt += policy.prompt(ModelToolPolicy.Channel.TEXT,ctx,enabledTools) + TurnContext.policy(ctx);
         if (Reply.supportsMarkdown(ctx)) {
             prompt += "\n最终文本回复用 Markdown，短答直接写自然段。长答用二级标题、短段落和加粗重点，"
                     + "不用表格、HTML、图片、代码围栏或裸网址。新闻以二级标题点明范围，"

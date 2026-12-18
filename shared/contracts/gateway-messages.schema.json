@@ -11,6 +11,30 @@
     }
   },
   "$defs": {
+    "turnContext": {
+      "description": "turn_context_v1 协商后可选。紧凑 JSON 最多 4096 UTF-8 字节，turnId 必须等于当前 utteranceId。只用于理解本轮输入。",
+      "type": "object", "additionalProperties": false,
+      "required": ["turnId", "domains", "history"],
+      "properties": {
+        "turnId": {"type": "string", "pattern": "^[A-Za-z0-9_.:-]{1,128}$"},
+        "focus": {"$ref": "#/$defs/navId"},
+        "domains": {
+          "type": "object",
+          "propertyNames": {"$ref": "#/$defs/navId"},
+          "additionalProperties": {
+            "type": "object", "propertyNames": {"$ref": "#/$defs/navId"},
+            "additionalProperties": {"type": "string"}
+          }
+        },
+        "history": {
+          "type": "array", "maxItems": 5,
+          "items": {
+            "type": "object", "additionalProperties": false, "required": ["user", "assistant"],
+            "properties": {"user": {"type": "string"}, "assistant": {"type": "string"}}
+          }
+        }
+      }
+    },
     "navId": {"type":"string","pattern":"^[A-Za-z0-9_-]{1,128}$"},
     "navBase": {
       "type": "object",
@@ -154,6 +178,13 @@
     }
   },
   "allOf": [
+    {
+      "if": {"properties":{"payload":{"required":["turnContext"]}}},
+      "then": {"properties":{
+        "type": {"enum":["audio_start","text_request"]},
+        "payload": {"required":["utteranceId"],"properties":{"turnContext":{"$ref":"#/$defs/turnContext"}}}
+      }}
+    },
     {
       "if": {"properties":{"payload":{"required":["navigationContext"]}}},
       "then": {
@@ -472,6 +503,7 @@
             "utteranceId": { "type": "string", "minLength": 1 },
             "format": { "const": "text/markdown" },
             "operation": { "enum": ["start", "delta", "complete", "error"] },
+            "speakText": { "type": "string", "maxLength": 512 },
             "text": { "type": "string" }
           }
         }

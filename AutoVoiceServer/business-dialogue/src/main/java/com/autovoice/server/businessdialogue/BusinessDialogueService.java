@@ -1,6 +1,7 @@
 package com.autovoice.server.businessdialogue;
 
 import com.autovoice.server.contracts.*;
+import com.autovoice.server.safety.ContentSafety;
 import java.time.*;
 import java.util.*;
 import java.util.concurrent.CompletableFuture;
@@ -103,6 +104,11 @@ public final class BusinessDialogueService implements BusinessDialogue {
         source.whenComplete((decision,error)->{
             synchronized(this) { runtime.inFlight--; }
             if(output.isDone())return;
+            if (ContentSafetyPolicy.Blocked.causedBy(error)
+                    || (decision != null && decision.filter(ContentSafety::blockedPayload).isPresent())) {
+                output.complete(Reply.ofText(ContentSafety.REFUSAL));
+                return;
+            }
             if(error!=null){output.complete(Reply.ofText("业务查询暂时失败，请稍后重试"));return;}
             if(decision==null||decision.isEmpty()) {
                 CompletableFuture<Reply> legacy;
@@ -184,8 +190,15 @@ public final class BusinessDialogueService implements BusinessDialogue {
         try {pending=policy.event(new BusinessDomainPolicy.Input(context.withAttr(ATTR_READ_ONLY,true),"",current.decision().slots(),current.wire().directive()),event);}
         catch(RuntimeException failure){pending=CompletableFuture.failedFuture(failure);}
         pending.whenComplete((decision,error)->{
+            boolean denied = ContentSafetyPolicy.Blocked.causedBy(error)
+                    || (decision != null && decision.filter(ContentSafety::blockedPayload).isPresent());
             synchronized(this) {
-                if(error!=null||decision==null||decision.isEmpty())complete(capturedMemo,event,DialogueEventResult.Status.INVALID_REQUEST,null,null);
+                if (denied) {
+                    // Event responses need a revision-bound directive. Never stage the original command.
+                    var refusal = new DialogueProposal.Error(ContentSafety.REFUSAL, "UNSUPPORTED", DialogueProposal.Completion.NONE);
+                    eventDecision(runtime, context, capturedMemo, capturedCurrent,
+                            new BusinessDomainPolicy.Decision(Map.of(), refusal), false);
+                } else if(error!=null||decision==null||decision.isEmpty())complete(capturedMemo,event,DialogueEventResult.Status.INVALID_REQUEST,null,null);
                 else eventDecision(runtime,context,capturedMemo,capturedCurrent,decision.get(),
                     revalidatedChoice(capturedCurrent.wire().directive(),event,decision.get()));
             }

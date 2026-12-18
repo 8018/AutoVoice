@@ -1,4 +1,4 @@
 <resources>
-    <string name="amap_exit_label">小麦 · 高德导航退出</string>
-    <string name="amap_exit_description">仅在收到结束导航指令时查找并点击高德地图的退出导航按钮和对应确认按钮。无需截图，不保存或上传界面内容。可随时在此关闭。</string>
+    <string name="amap_exit_label">小麦 · 高德导航辅助</string>
+    <string name="amap_exit_description">确认多站路线并交给高德后，短时核对站点并点击开始导航。收到结束导航指令时点击高德的退出导航按钮和对应确认按钮。无需截图，不保存或上传界面内容。可随时在此关闭。</string>
 </resources>

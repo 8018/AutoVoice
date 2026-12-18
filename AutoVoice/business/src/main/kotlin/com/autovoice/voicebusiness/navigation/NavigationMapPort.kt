@@ -27,7 +27,13 @@ data class MapTripIdentity(val tripId: String, val revision: Long, val pathId: S
 sealed interface MapObservation {
     /** Definitive only when this start cannot still complete. */
     data object NotStarted : MapObservation
-    data class Active(val identity: MapTripIdentity) : MapObservation
+    /** Provider verified this exact start, including any later route revision in the same trip. */
+    data class Active(
+        val identity: MapTripIdentity,
+        /** Same live provider only. Neither itinerary nor outstanding edit is journaled. */
+        val recovered: MapActiveTrip? = null,
+        val outstanding: MapEdit? = null,
+    ) : MapObservation
     data object Unknown : MapObservation
 }
 
@@ -38,7 +44,12 @@ data class PendingMapStart(
     val stopId: String? = null,
     val stopTarget: MapTripIdentity? = null,
 )
-data class MapProgress(val identity: MapTripIdentity, val observedAtMs: Long, val meters: Int?, val seconds: Int?)
+data class MapProgress(
+    val identity: MapTripIdentity, val observedAtMs: Long, val meters: Int?, val seconds: Int?,
+    val remainingVerified: Boolean = false,
+)
+
+data class MapEdit(val previous: MapTripIdentity, val remaining: NavigationTrip, val request: MapPlanRequest)
 data class MapAlongStop(val target: NavigationTarget, val extraMeters: Int? = null, val extraSeconds: Int? = null)
 enum class MapAlongCategory(val label: String) {
     TOILET("洗手间"), SERVICE_AREA("服务区"), CHARGING("充电站"), GAS("加油站"), FOOD("餐饮"),
@@ -61,8 +72,17 @@ sealed interface NavigationMapEvent {
     data class Started(val request: MapStart) : NavigationMapEvent
     data class StartFailed(val request: MapStart) : NavigationMapEvent
     data class Progress(val value: MapProgress) : NavigationMapEvent
+    /** Passage or recalculation has begun, but the next verified route is not available yet. */
+    data class RouteUnverified(val identity: MapTripIdentity) : NavigationMapEvent
     data class RouteChanged(val previous: MapTripIdentity, val pathId: String) : NavigationMapEvent
     data class Arrived(val identity: MapTripIdentity) : NavigationMapEvent
+    data class WaypointsPassed(val previous: MapTripIdentity, val count: Int) : NavigationMapEvent
+    /** The adapter has verified the requested itinerary on consecutive live guidance frames. */
+    data class EditApplied(
+        val edit: MapEdit, val pathId: String, val observed: MapTripIdentity = edit.previous,
+    ) : NavigationMapEvent
+    /** Exact request rejected and the remaining itinerary on this revision verified. */
+    data class EditFailed(val edit: MapEdit, val observed: MapTripIdentity = edit.previous) : NavigationMapEvent
     data class SearchResults(
         val operationId: String,
         val identity: MapTripIdentity,
@@ -73,6 +93,8 @@ sealed interface NavigationMapEvent {
 /** Calls must be serialized on the provider's owner thread. Boolean returns describe request acceptance. */
 interface NavigationMapPort : AutoCloseable {
     fun plan(request: MapPlanRequest): Boolean
+    fun previewEdit(edit: MapEdit, done: (MapRoute?) -> Unit): Boolean = false
+    fun commitEdit(edit: MapEdit): Boolean = false
     fun start(request: MapStart): Boolean
     fun reconcile(start: MapStart): MapObservation = MapObservation.Unknown
     fun stop(operationId: String, identity: MapTripIdentity): Boolean

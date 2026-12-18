@@ -1,5 +1,6 @@
 package com.autovoice.app
 
+import com.autovoice.common.SpeechPosition
 import android.content.Context
 import com.autovoice.audiofrontend.RenderReferenceFrame
 import com.autovoice.audiofrontend.RenderReferenceSink
@@ -14,6 +15,8 @@ import com.autovoice.tts.*
 import com.autovoice.tts.android.PlaybackDriverPorts
 import com.autovoice.tts.android.createPlaybackDriver
 import com.autovoice.voicebusiness.VoiceBusinessService
+import com.autovoice.voicebusiness.ContextCoordinator
+import com.autovoice.voicebusiness.ContextualInput
 import com.autovoice.voicebusiness.bindTo
 import com.autovoice.voicebusiness.dialog.DialogueSnapshot
 import com.autovoice.voicecore.DemoConfig
@@ -28,32 +31,36 @@ import java.util.concurrent.atomic.AtomicReference
 import kotlinx.coroutines.*
 import okhttp3.OkHttpClient
 
-internal object AppVoiceAssembly {
-    suspend fun create(
-        cfg: DemoConfig,
-        context: Context,
-        reporting: ChannelComponentReporting,
-        sink: DecisionSink,
-        vehicle: MockVehicleState,
-        scope: CoroutineScope = CoroutineScope(SupervisorJob() + Dispatchers.IO),
-        onVehicleApplied: () -> Unit = {},
-        onLocalRecognized: (String?) -> Unit = {},
-        onReplyText: (String) -> Unit = {},
-        onDocumentReply: (String, String, Boolean) -> Unit = { _, text, _ -> onReplyText(text) },
-        navigationInput: NavigationInputController,
-        onCloudPending: (Boolean) -> Unit = {},
-        onConversationMode: (Boolean) -> Unit = {},
-        onDialogueState: (DialogueSnapshot) -> Unit = {},
-        onDialogueExit: () -> Unit = {},
-        onTextInputError: (String) -> Unit = {},
-        onGuideChanged: (TravelGuideSnapshot) -> Unit = {},
-        onCommandAdmitted: (String) -> Unit = {},
-        bindGuideDismiss: ((String) -> Unit) -> Unit = {},
-        vehicleContext: VehicleContextProvider = PhoneVehicleContextProvider(context),
-        onCaptureState: (CaptureState) -> Unit = {},
-        onReset: () -> Unit = {},
-        onFollowUpUnavailable: (MicrophoneRoute.FollowUp) -> Unit = {},
-    ): AppVoiceSession {
+internal class AppVoiceAssembly(private val context: Context) : VoiceSessionFactory {
+    override suspend fun create(request: SessionRequest, callbacks: SessionCallbacks): AppVoiceSession {
+        val cfg = request.cfg
+        val reporting = request.reporting
+        val vehicle = request.vehicle
+        val vehicleContext = request.vehicleContext
+        val navigationInput = request.navigationInput
+        val contexts = ContextCoordinator(listOf(
+            BusinessContextProvider(navigationInput::capturedSummary),
+            BusinessContextProvider {
+                if (vehicle.isAcOn) DomainSummary("climate", mapOf("power" to "on",
+                    "driverCelsius" to vehicle.acTemperature.toString())) else null
+            },
+        ))
+        val scope = CoroutineScope(SupervisorJob() + Dispatchers.IO)
+        val sink = callbacks.sink
+        val onVehicleApplied = callbacks.onVehicleApplied
+        val onLocalRecognized = callbacks.onLocalRecognized
+        val onDocumentReply = callbacks.onDocumentReply
+        val onCommandAdmitted = callbacks.onCommandAdmitted
+        val onReplyText = callbacks.onReplyText
+        val onCloudPending = callbacks.onCloudPending
+        val onConversationMode = callbacks.onConversationMode
+        val onDialogueState = callbacks.onDialogueState
+        val onDialogueExit = callbacks.onDialogueExit
+        val onTextInputError = callbacks.onTextInputError
+        val onGuideChanged = callbacks.onGuideChanged
+        val bindGuideDismiss = callbacks.bindGuideDismiss
+        val onReset = callbacks.onReset
+        val onFollowUpUnavailable = callbacks.onFollowUpUnavailable
         val cleanup = ArrayDeque<suspend () -> Unit>()
         suspend fun release() {
             withContext(NonCancellable) {
@@ -65,8 +72,15 @@ internal object AppVoiceAssembly {
         cleanup.addLast { scope.cancel() }
         try {
             val owner = GatewayConnectionOwner(cfg.cloud, scope, newsEnabled = BuildConfig.NEWS_STREAM,
-                locationProvider = { vehicleContext.snapshot().position?.let { it.latitude to it.longitude } },
+                locationProvider = {
+                    vehicleContext.snapshot().position?.let { point ->
+                        SpeechPosition(point.latitude, point.longitude, point.phoneFix?.let {
+                            SpeechPosition.GpsFix(it.capturedAtEpochMs, it.ageMs, it.accuracyMeters)
+                        })
+                    }
+                },
                 captureNavigation = navigationInput::wireContext,
+                captureContext = contexts::freeze,
             )
             cleanup.addLast { owner.close() }
             val telemetryScope = CoroutineScope(SupervisorJob() + Dispatchers.IO)
@@ -78,6 +92,7 @@ internal object AppVoiceAssembly {
             }
             val bindings = ApplicationGatewayBindings(owner, onGuideChanged,
                 onLost = {
+                    contexts.reset()
                     navigationInput.connectionLost()
                 },
             )
@@ -85,7 +100,7 @@ internal object AppVoiceAssembly {
             val render = AtomicReference<RenderReferenceSink?>()
             val voice = VoiceEngineFactory.create(context, EnginePlatformPorts(
                 owner, telemetry, reporting, sink, BuildConfig.DEBUG, render::set,
-                onCaptureState, onReset, onFollowUpUnavailable,
+                {}, onReset, onFollowUpUnavailable,
             ))
             val engine = voice.engine
             cleanup.addLast { engine.release() }
@@ -110,6 +125,7 @@ internal object AppVoiceAssembly {
                 onEmptyOutput = { id -> dmRef.get()?.conversation?.onPlaybackEnded(id) },
             )
             outputRef.set(output)
+            bindings.travelGuide.onNarration = output::narrate
             val business = DefaultBusinessHandler(vehicle,
                 onVehicleApplied = onVehicleApplied, onConversationMode = onConversationMode,
                 onExitDialogue = {
@@ -126,6 +142,7 @@ internal object AppVoiceAssembly {
                 },
                 onCurrentTextFailure = { onTextInputError("云端处理失败，请重试") },
                 onExecution = { turnId, intent, result ->
+                    if (result.status == BusinessResult.Status.APPLIED) contexts.applied(turnId, intent.domain)
                     telemetry.recordFor(
                         turnId,
                         TelemetryStages.EXECUTE,
@@ -142,7 +159,7 @@ internal object AppVoiceAssembly {
                     telemetry.recordFor(turnId, TelemetryStages.EXECUTE, "warn", mapOf("result" to "failed"))
                 },
                 onRecognizedText = onLocalRecognized,
-                adoptedInput = navigationInput,
+                adoptedInput = ContextualInput(navigationInput, contexts),
                 onReplyText = onReplyText,
                 onDocumentReply = onDocumentReply,
                 onCloudPending = onCloudPending,

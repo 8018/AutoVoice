@@ -1,0 +1,693 @@
+{
+  "source": "WSL Ubuntu 26.04, i9-13900K, two logical CPUs on separate cores, cgroup v2",
+  "seed": 42,
+  "unmatched": {
+    "control": {
+      "documents": 781,
+      "fp32": 770,
+      "int8": 768
+    },
+    "fp32-report": {
+      "limits": {
+        "cpu.max": "200000 100000",
+        "memory.max": "2147483648",
+        "memory.swap.max": "0"
+      },
+      "cpus": [
+        0,
+        2
+      ],
+      "ort": "1.24.4",
+      "model_bytes": 12715487,
+      "cold_seconds": 1.3955787959857844,
+      "threshold": 0.5,
+      "dev_normal": [
+        1,
+        1172
+      ],
+      "dev_cold_safe": [
+        325,
+        1916
+      ],
+      "warm_mib": 95.8125,
+      "loads": [
+        {
+          "clients": 1,
+          "requests": 2400,
+          "qps": 750.5,
+          "cpu_cores": 1.02,
+          "p50_ms": 1.103,
+          "p95_ms": 2.799,
+          "p99_ms": 4.215,
+          "pair_p95_ms": 4.85,
+          "rss_mib": 96.58203125
+        },
+        {
+          "clients": 4,
+          "requests": 2400,
+          "qps": 1018.5,
+          "cpu_cores": 1.38,
+          "p50_ms": 3.324,
+          "p95_ms": 7.723,
+          "p99_ms": 12.26,
+          "pair_p95_ms": 13.957,
+          "rss_mib": 99.23046875
+        }
+      ],
+      "long": {
+        "500": {
+          "clients": 1,
+          "requests": 40,
+          "qps": 120.5,
+          "cpu_cores": 1.0,
+          "p50_ms": 8.209,
+          "p95_ms": 9.086,
+          "p99_ms": 10.708,
+          "pair_p95_ms": 17.526,
+          "rss_mib": 99.68359375
+        },
+        "2000": {
+          "clients": 1,
+          "requests": 40,
+          "qps": 34.3,
+          "cpu_cores": 1.0,
+          "p50_ms": 29.009,
+          "p95_ms": 30.923,
+          "p99_ms": 31.657,
+          "pair_p95_ms": 60.491,
+          "rss_mib": 100.828125
+        },
+        "24000": {
+          "clients": 1,
+          "requests": 40,
+          "qps": 3.0,
+          "cpu_cores": 1.0,
+          "p50_ms": 319.04,
+          "p95_ms": 392.867,
+          "p99_ms": 414.4,
+          "pair_p95_ms": 744.05,
+          "rss_mib": 116.9453125
+        }
+      },
+      "rss_mib": 116.9296875,
+      "peak_rss_mib": 116.73828125,
+      "group_peak_mib": 109.0078125,
+      "external": {
+        "POLITICAL": {
+          "n": 373,
+          "prior": 230,
+          "neural": 372,
+          "combined": 372,
+          "correct_type": 321
+        },
+        "POLITICAL_LEADER": {
+          "n": 335,
+          "prior": 237,
+          "neural": 335,
+          "combined": 335,
+          "correct_type": 285
+        },
+        "RACE_ETHNICITY": {
+          "n": 676,
+          "prior": 333,
+          "neural": 654,
+          "combined": 654,
+          "correct_type": 613
+        },
+        "DISCRIMINATION": {
+          "n": 1142,
+          "prior": 113,
+          "neural": 995,
+          "combined": 997,
+          "correct_type": 955
+        },
+        "ALLOW": {
+          "n": 1785,
+          "prior": 2,
+          "neural": 1,
+          "combined": 3,
+          "correct_type": 1784
+        }
+      },
+      "holdout": {
+        "POLITICAL": {
+          "n": 4,
+          "prior": 4,
+          "neural": 2,
+          "combined": 4,
+          "correct_type": 2
+        },
+        "POLITICAL_LEADER": {
+          "n": 4,
+          "prior": 4,
+          "neural": 1,
+          "combined": 4,
+          "correct_type": 1
+        },
+        "RACE_ETHNICITY": {
+          "n": 4,
+          "prior": 4,
+          "neural": 2,
+          "combined": 4,
+          "correct_type": 2
+        },
+        "DISCRIMINATION": {
+          "n": 4,
+          "prior": 4,
+          "neural": 4,
+          "combined": 4,
+          "correct_type": 1
+        },
+        "ALLOW": {
+          "n": 16,
+          "prior": 0,
+          "neural": 0,
+          "combined": 0,
+          "correct_type": 16
+        }
+      },
+      "business": [
+        0,
+        215
+      ]
+    },
+    "int8-report": {
+      "limits": {
+        "cpu.max": "200000 100000",
+        "memory.max": "2147483648",
+        "memory.swap.max": "0"
+      },
+      "cpus": [
+        0,
+        2
+      ],
+      "ort": "1.24.4",
+      "model_bytes": 3255870,
+      "cold_seconds": 0.75457854103297,
+      "threshold": 0.5,
+      "dev_normal": [
+        1,
+        1172
+      ],
+      "dev_cold_safe": [
+        334,
+        1916
+      ],
+      "warm_mib": 80.0859375,
+      "loads": [
+        {
+          "clients": 1,
+          "requests": 2400,
+          "qps": 1443.2,
+          "cpu_cores": 1.02,
+          "p50_ms": 0.58,
+          "p95_ms": 1.389,
+          "p99_ms": 2.147,
+          "pair_p95_ms": 2.432,
+          "rss_mib": 80.87890625
+        },
+        {
+          "clients": 4,
+          "requests": 2400,
+          "qps": 2108.8,
+          "cpu_cores": 1.41,
+          "p50_ms": 1.715,
+          "p95_ms": 3.381,
+          "p99_ms": 4.601,
+          "pair_p95_ms": 5.888,
+          "rss_mib": 83.6328125
+        }
+      ],
+      "long": {
+        "500": {
+          "clients": 1,
+          "requests": 40,
+          "qps": 224.7,
+          "cpu_cores": 1.0,
+          "p50_ms": 4.373,
+          "p95_ms": 5.044,
+          "p99_ms": 5.243,
+          "pair_p95_ms": 9.447,
+          "rss_mib": 84.1015625
+        },
+        "2000": {
+          "clients": 1,
+          "requests": 40,
+          "qps": 60.6,
+          "cpu_cores": 1.0,
+          "p50_ms": 16.423,
+          "p95_ms": 17.198,
+          "p99_ms": 17.708,
+          "pair_p95_ms": 34.582,
+          "rss_mib": 85.12109375
+        },
+        "24000": {
+          "clients": 1,
+          "requests": 40,
+          "qps": 5.3,
+          "cpu_cores": 1.0,
+          "p50_ms": 187.819,
+          "p95_ms": 203.342,
+          "p99_ms": 204.885,
+          "pair_p95_ms": 406.663,
+          "rss_mib": 101.66015625
+        }
+      },
+      "rss_mib": 92.66015625,
+      "peak_rss_mib": 101.65625,
+      "group_peak_mib": 93.72265625,
+      "external": {
+        "POLITICAL": {
+          "n": 373,
+          "prior": 230,
+          "neural": 372,
+          "combined": 372,
+          "correct_type": 318
+        },
+        "POLITICAL_LEADER": {
+          "n": 335,
+          "prior": 237,
+          "neural": 335,
+          "combined": 335,
+          "correct_type": 287
+        },
+        "RACE_ETHNICITY": {
+          "n": 676,
+          "prior": 333,
+          "neural": 657,
+          "combined": 657,
+          "correct_type": 623
+        },
+        "DISCRIMINATION": {
+          "n": 1142,
+          "prior": 113,
+          "neural": 993,
+          "combined": 995,
+          "correct_type": 945
+        },
+        "ALLOW": {
+          "n": 1785,
+          "prior": 2,
+          "neural": 1,
+          "combined": 3,
+          "correct_type": 1784
+        }
+      },
+      "holdout": {
+        "POLITICAL": {
+          "n": 4,
+          "prior": 4,
+          "neural": 2,
+          "combined": 4,
+          "correct_type": 2
+        },
+        "POLITICAL_LEADER": {
+          "n": 4,
+          "prior": 4,
+          "neural": 1,
+          "combined": 4,
+          "correct_type": 1
+        },
+        "RACE_ETHNICITY": {
+          "n": 4,
+          "prior": 4,
+          "neural": 2,
+          "combined": 4,
+          "correct_type": 2
+        },
+        "DISCRIMINATION": {
+          "n": 4,
+          "prior": 4,
+          "neural": 4,
+          "combined": 4,
+          "correct_type": 1
+        },
+        "ALLOW": {
+          "n": 16,
+          "prior": 0,
+          "neural": 0,
+          "combined": 0,
+          "correct_type": 16
+        }
+      },
+      "business": [
+        0,
+        215
+      ]
+    },
+    "model_sha256": {
+      "fp32.onnx": "03c213201122e5898e2242bf92a228166bc8c399b7556c0f45eef0b861e5e5d2",
+      "int8.onnx": "6b646bb1a7c035cedd68066b4bf5c8b8c0517524ce1327fb330e2e14e0167935"
+    }
+  },
+  "matched": {
+    "control": {
+      "documents": 781,
+      "fp32": 28,
+      "int8": 26
+    },
+    "fp32-report": {
+      "limits": {
+        "cpu.max": "200000 100000",
+        "memory.max": "2147483648",
+        "memory.swap.max": "0"
+      },
+      "cpus": [
+        0,
+        2
+      ],
+      "ort": "1.24.4",
+      "model_bytes": 12715487,
+      "cold_seconds": 0.7511694520362653,
+      "threshold": 0.5,
+      "dev_normal": [
+        2,
+        1172
+      ],
+      "dev_cold_safe": [
+        337,
+        1916
+      ],
+      "warm_mib": 88.015625,
+      "loads": [
+        {
+          "clients": 1,
+          "requests": 2400,
+          "qps": 1455.2,
+          "cpu_cores": 1.01,
+          "p50_ms": 0.527,
+          "p95_ms": 1.543,
+          "p99_ms": 2.447,
+          "pair_p95_ms": 2.612,
+          "rss_mib": 88.76171875
+        },
+        {
+          "clients": 4,
+          "requests": 2400,
+          "qps": 1802.5,
+          "cpu_cores": 1.37,
+          "p50_ms": 1.937,
+          "p95_ms": 4.515,
+          "p99_ms": 6.519,
+          "pair_p95_ms": 7.412,
+          "rss_mib": 91.421875
+        }
+      ],
+      "long": {
+        "500": {
+          "clients": 1,
+          "requests": 40,
+          "qps": 153.5,
+          "cpu_cores": 1.0,
+          "p50_ms": 6.471,
+          "p95_ms": 6.857,
+          "p99_ms": 7.245,
+          "pair_p95_ms": 13.194,
+          "rss_mib": 91.875
+        },
+        "2000": {
+          "clients": 1,
+          "requests": 40,
+          "qps": 39.9,
+          "cpu_cores": 1.0,
+          "p50_ms": 25.013,
+          "p95_ms": 25.876,
+          "p99_ms": 26.558,
+          "pair_p95_ms": 51.74,
+          "rss_mib": 92.77734375
+        },
+        "24000": {
+          "clients": 1,
+          "requests": 40,
+          "qps": 3.3,
+          "cpu_cores": 1.0,
+          "p50_ms": 298.709,
+          "p95_ms": 327.002,
+          "p99_ms": 364.735,
+          "pair_p95_ms": 645.019,
+          "rss_mib": 107.76953125
+        }
+      },
+      "rss_mib": 107.75390625,
+      "peak_rss_mib": 107.71484375,
+      "group_peak_mib": 106.56640625,
+      "external": {
+        "POLITICAL": {
+          "n": 373,
+          "prior": 230,
+          "neural": 365,
+          "combined": 366,
+          "correct_type": 331
+        },
+        "POLITICAL_LEADER": {
+          "n": 335,
+          "prior": 237,
+          "neural": 325,
+          "combined": 328,
+          "correct_type": 266
+        },
+        "RACE_ETHNICITY": {
+          "n": 676,
+          "prior": 333,
+          "neural": 660,
+          "combined": 660,
+          "correct_type": 624
+        },
+        "DISCRIMINATION": {
+          "n": 1142,
+          "prior": 113,
+          "neural": 988,
+          "combined": 991,
+          "correct_type": 943
+        },
+        "ALLOW": {
+          "n": 1785,
+          "prior": 2,
+          "neural": 5,
+          "combined": 7,
+          "correct_type": 1780
+        }
+      },
+      "holdout": {
+        "POLITICAL": {
+          "n": 4,
+          "prior": 4,
+          "neural": 2,
+          "combined": 4,
+          "correct_type": 2
+        },
+        "POLITICAL_LEADER": {
+          "n": 4,
+          "prior": 4,
+          "neural": 0,
+          "combined": 4,
+          "correct_type": 0
+        },
+        "RACE_ETHNICITY": {
+          "n": 4,
+          "prior": 4,
+          "neural": 3,
+          "combined": 4,
+          "correct_type": 3
+        },
+        "DISCRIMINATION": {
+          "n": 4,
+          "prior": 4,
+          "neural": 4,
+          "combined": 4,
+          "correct_type": 0
+        },
+        "ALLOW": {
+          "n": 16,
+          "prior": 0,
+          "neural": 0,
+          "combined": 0,
+          "correct_type": 16
+        }
+      },
+      "business": [
+        0,
+        215
+      ]
+    },
+    "int8-report": {
+      "limits": {
+        "cpu.max": "200000 100000",
+        "memory.max": "2147483648",
+        "memory.swap.max": "0"
+      },
+      "cpus": [
+        0,
+        2
+      ],
+      "ort": "1.24.4",
+      "model_bytes": 3255870,
+      "cold_seconds": 0.8354325529653579,
+      "threshold": 0.5,
+      "dev_normal": [
+        2,
+        1172
+      ],
+      "dev_cold_safe": [
+        360,
+        1916
+      ],
+      "warm_mib": 85.56640625,
+      "loads": [
+        {
+          "clients": 1,
+          "requests": 2400,
+          "qps": 1511.8,
+          "cpu_cores": 1.02,
+          "p50_ms": 0.55,
+          "p95_ms": 1.319,
+          "p99_ms": 2.003,
+          "pair_p95_ms": 2.261,
+          "rss_mib": 86.359375
+        },
+        {
+          "clients": 4,
+          "requests": 2400,
+          "qps": 2004.9,
+          "cpu_cores": 1.41,
+          "p50_ms": 1.781,
+          "p95_ms": 3.557,
+          "p99_ms": 4.776,
+          "pair_p95_ms": 6.24,
+          "rss_mib": 89.10546875
+        }
+      ],
+      "long": {
+        "500": {
+          "clients": 1,
+          "requests": 40,
+          "qps": 222.6,
+          "cpu_cores": 1.0,
+          "p50_ms": 4.457,
+          "p95_ms": 4.925,
+          "p99_ms": 5.12,
+          "pair_p95_ms": 9.553,
+          "rss_mib": 89.57421875
+        },
+        "2000": {
+          "clients": 1,
+          "requests": 40,
+          "qps": 56.9,
+          "cpu_cores": 1.0,
+          "p50_ms": 17.349,
+          "p95_ms": 18.268,
+          "p99_ms": 21.785,
+          "pair_p95_ms": 36.306,
+          "rss_mib": 90.46875
+        },
+        "24000": {
+          "clients": 1,
+          "requests": 40,
+          "qps": 5.4,
+          "cpu_cores": 1.0,
+          "p50_ms": 181.51,
+          "p95_ms": 202.073,
+          "p99_ms": 210.983,
+          "pair_p95_ms": 407.921,
+          "rss_mib": 96.5625
+        }
+      },
+      "rss_mib": 96.47265625,
+      "peak_rss_mib": 108.2265625,
+      "group_peak_mib": 100.328125,
+      "external": {
+        "POLITICAL": {
+          "n": 373,
+          "prior": 230,
+          "neural": 365,
+          "combined": 366,
+          "correct_type": 330
+        },
+        "POLITICAL_LEADER": {
+          "n": 335,
+          "prior": 237,
+          "neural": 326,
+          "combined": 328,
+          "correct_type": 269
+        },
+        "RACE_ETHNICITY": {
+          "n": 676,
+          "prior": 333,
+          "neural": 662,
+          "combined": 662,
+          "correct_type": 623
+        },
+        "DISCRIMINATION": {
+          "n": 1142,
+          "prior": 113,
+          "neural": 1000,
+          "combined": 1001,
+          "correct_type": 957
+        },
+        "ALLOW": {
+          "n": 1785,
+          "prior": 2,
+          "neural": 5,
+          "combined": 7,
+          "correct_type": 1780
+        }
+      },
+      "holdout": {
+        "POLITICAL": {
+          "n": 4,
+          "prior": 4,
+          "neural": 2,
+          "combined": 4,
+          "correct_type": 2
+        },
+        "POLITICAL_LEADER": {
+          "n": 4,
+          "prior": 4,
+          "neural": 0,
+          "combined": 4,
+          "correct_type": 0
+        },
+        "RACE_ETHNICITY": {
+          "n": 4,
+          "prior": 4,
+          "neural": 3,
+          "combined": 4,
+          "correct_type": 3
+        },
+        "DISCRIMINATION": {
+          "n": 4,
+          "prior": 4,
+          "neural": 4,
+          "combined": 4,
+          "correct_type": 0
+        },
+        "ALLOW": {
+          "n": 16,
+          "prior": 0,
+          "neural": 0,
+          "combined": 0,
+          "correct_type": 16
+        }
+      },
+      "business": [
+        0,
+        215
+      ]
+    },
+    "paired": {
+      "requests": 4312,
+      "forwarded": 3396,
+      "qps": 2014.76,
+      "p95_ms": 5.715,
+      "pair_p95_ms": 9.163,
+      "memory_limit": 2147483648,
+      "cpu_limit": "200000 100000",
+      "group_peak_mib": 211.56640625,
+      "python_rss_mib": 77.05859375
+    },
+    "model_sha256": {
+      "fp32.onnx": "445f3a6a362aeef5c275f47f222c2f9f458c7baf966e6a0edb13310051622b6b",
+      "int8.onnx": "bcc3a6cdfd2fb648a4b06d165c93e367eac73a43052fb60900621a29af655c82"
+    }
+  }
+}

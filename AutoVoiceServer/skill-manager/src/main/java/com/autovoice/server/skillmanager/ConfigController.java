@@ -20,11 +20,15 @@ public class ConfigController {
 
     private final ConfigService service;
     private final AdminSessionStore sessions;
+    private final boolean legacyWritesEnabled;
 
     public ConfigController(ConfigService service, SkillProperties props, AdminSessionStore sessions) {
         this.service = service;
         this.sessions = sessions;
+        this.legacyWritesEnabled = props != null && props.legacyWritesEnabled();
     }
+
+    private static boolean closed(boolean enabled) { return !enabled; }
 
     @GetMapping("/system-prompt")
     public Map<String, String> getSystemPrompt(HttpServletRequest request) {
@@ -39,6 +43,7 @@ public class ConfigController {
             return ResponseEntity.status(401).body(Map.of("error", "unauthorized"));
         }
         // 契约是 {"value":"..."}（空串合法=显式恢复默认）；缺失/null 视为笔误或恶意请求，拒绝而非静默清空
+        if (closed(legacyWritesEnabled)) return ResponseEntity.status(409).body(Map.of("error", "旧写入口已关闭，请通过技能平台提示词候选流程提交并确认发布"));
         if (body.value() == null) return ResponseEntity.status(400).body(Map.of("error", "missing value field"));
         String value = body.value();
         service.setSystemPrompt(value);
@@ -56,6 +61,7 @@ public class ConfigController {
         if (!hasAdminCookie(request)) {
             return ResponseEntity.status(401).body(Map.of("error", "unauthorized"));
         }
+        if (closed(legacyWritesEnabled)) return ResponseEntity.status(409).body(Map.of("error", "旧写入口已关闭，请通过技能平台提示词候选流程提交并确认发布"));
         if (body.value() == null) {
             return ResponseEntity.status(400).body(Map.of("error", "missing value field"));
         }

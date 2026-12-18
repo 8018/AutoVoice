@@ -23,6 +23,7 @@ data class DialogueSnapshot(
     val listenWindowGeneration: Long = 0,
     val awaitingNews: Boolean = false,
     val followUpOriginTurnId: String? = null,
+    val doa: Int? = null,
 )
 
 /**
@@ -38,10 +39,11 @@ class DialogueStateMachine(
     private var nextWindowGeneration = 0L
 
     @Synchronized
-    fun onWake(): DialogueSnapshot = update(
+    fun onWake(doa: Int? = null): DialogueSnapshot = update(
         DialogueSnapshot(
             state = DialogueState.LISTENING,
             interactionId = newId(),
+            doa = doa,
             listenWindowGeneration = ++nextWindowGeneration,
         ),
     )

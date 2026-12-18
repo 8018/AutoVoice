@@ -14,6 +14,19 @@ class TravelGuideSessionTest {
         snapshots::add,
     )
 
+    @Test fun reviewedSpeechStopsOnErrorAndCannotResume() {
+        val events = mutableListOf<String>()
+        guide.onNarration = { id, text -> events += "$id:$text" }
+        guide.admit("u", "s")
+        guide.frame("u","s","start","")
+        guide.frame("u","bad","delta","wrong","wrong")
+        guide.frame("u","s","delta","**公园**","公园")
+        guide.frame("u","s","error","拒答")
+        guide.frame("u","s","delta","late","late")
+        assertEquals(listOf("u:公园","u:null"),events)
+        assertEquals("拒答",snapshots.last().error)
+    }
+
     @Test fun `stream identity and order guard the bounded document`() {
         guide.frame("u", "s", "start", "")
         guide.admit("u", "s")

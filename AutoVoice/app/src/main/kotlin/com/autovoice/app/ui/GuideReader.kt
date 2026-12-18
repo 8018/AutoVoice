@@ -175,10 +175,18 @@ internal fun ReplyBody(text: String, turn: String?, complete: Boolean, claim: ja
     val animate = turn != null && firstAppearance && BuildConfig.LONG_TEXT_REVEAL && !skip &&
         context.motionAllowed() && (!complete || longAnswer(text))
     if (animate) {
-        TextButton(onClick = { skip = true }) { Text("立即显示") }
-        val renderer = remember(context) { Markwon.create(context) }
-        MarkdownBody(renderer, if (complete) text else safeTail(text), color,
-            MaterialTheme.colorScheme.primary, 19f, false, true, !complete) { skip = true }
+        Column(
+            modifier = Modifier.fillMaxWidth(),
+            verticalArrangement = Arrangement.spacedBy(4.dp),
+        ) {
+            TextButton(
+                onClick = { skip = true },
+                contentPadding = PaddingValues(horizontal = 8.dp, vertical = 2.dp),
+            ) { Text("立即显示") }
+            val renderer = remember(context) { Markwon.create(context) }
+            MarkdownBody(renderer, if (complete) text else safeTail(text), color,
+                MaterialTheme.colorScheme.primary, 19f, false, true, !complete) { skip = true }
+        }
     } else ReplyMarkdown(if (turn == null || complete) text else safeTail(text), color)
 }
 

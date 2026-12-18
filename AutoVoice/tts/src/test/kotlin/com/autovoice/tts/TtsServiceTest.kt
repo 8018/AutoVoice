@@ -16,6 +16,77 @@ import org.junit.jupiter.api.Test
 
 @OptIn(ExperimentalCoroutinesApi::class)
 class TtsServiceTest {
+    @Test fun guideRevocationCancelsInFlightSynthesis() = runTest {
+        var cancelled = false
+        val output = createTtsOutput(TtsSynthesizer { _, _ ->
+            try { kotlinx.coroutines.awaitCancellation() } finally { cancelled = true }
+        }, null, TtsPlaybackDriver { _, _ -> error("late playback") }, backgroundScope, { true })
+        output.narrate("guide","第一句。")
+        runCurrent()
+        output.narrate("guide",null)
+        runCurrent()
+        assertTrue(cancelled)
+    }
+
+    @Test fun guideSpeechAdvancesInOrderAndRevocationDropsPendingAudio() = runTest {
+        val played = mutableListOf<PlaybackIdentity>()
+        val requests = mutableListOf<String>()
+        var stops = 0
+        val output = createTtsOutput(TtsSynthesizer { text, _ ->
+            requests += text
+            AudioReply("audio/wav", byteArrayOf(1), text)
+        }, null, object : TtsPlaybackDriver {
+            override fun play(reply: AudioReply, identity: PlaybackIdentity) { played += identity }
+            override fun stop() { stops++ }
+        }, backgroundScope, { true })
+        output.narrate("t","第一句。")
+        output.narrate("t","第二句。")
+        output.narrate("t","第三句。")
+        runCurrent()
+        assertEquals(listOf("第一句。"),requests)
+        output.acceptPlaybackEvent("completed","info",played.single().payload())
+        runCurrent()
+        assertEquals(2,played.size)
+        output.narrate("t",null)
+        output.acceptPlaybackEvent("completed","info",played.last().payload())
+        output.narrate("t","迟到。")
+        runCurrent()
+        assertEquals(listOf("第一句。","第二句。"),requests)
+        assertEquals(1,stops)
+        output.narrate("new","新一轮。")
+        runCurrent()
+        output.narrate("t",null)
+        assertEquals(1,stops)
+        assertEquals("new",played.last().turnId)
+    }
+
+    @Test fun safetyNeverEmitsBlockedPlayRequest() = runTest {
+        val events = mutableListOf<String>()
+        val output = createTtsOutput(
+            synthesizer = TtsSynthesizer { _, _ -> null },
+            cacheDir = null, driver = TtsPlaybackDriver { _, _ -> }, scope = this,
+            isCurrentTurn = { true },
+            events = TtsEventSink { _, _, payload -> events += payload.toString() },
+        )
+        output.speak("turn", "政治领袖")
+        testScheduler.advanceUntilIdle()
+        assertTrue(events.none { it.contains("政治领袖") })
+        assertTrue(events.any { it.contains("不支持这个问题，换个别的吧。") })
+    }
+
+    @Test fun safetyChecksBeforeCacheAndTelemetry() = runTest {
+        val seen = mutableListOf<String>()
+        val events = mutableListOf<String>()
+        val service = createTtsService({ text, _ ->
+            seen.add(text)
+            AudioReply("audio/wav", byteArrayOf(1), text)
+        }, null) { _, _, payload -> events.add(payload.toString()) }
+        service.audioFor("介绍政治领袖", "t1")
+        service.audioFor("不支持这个问题，换个别的吧。", "t2")
+        assertEquals(listOf("不支持这个问题，换个别的吧。"), seen)
+        assertTrue(events.none { it.contains("政治领袖") })
+    }
+
     @Test
     fun `completed stream is cached without playing the file a second time`() = runTest {
         var streams = 0

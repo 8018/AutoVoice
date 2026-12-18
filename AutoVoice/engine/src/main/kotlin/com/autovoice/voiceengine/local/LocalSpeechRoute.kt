@@ -1,6 +1,7 @@
 package com.autovoice.voiceengine.local
 
 import com.autovoice.voicecore.AsrResult
+import com.autovoice.safety.ContentRules
 import com.autovoice.voicecore.AsrSink
 import com.autovoice.voicecore.Intent
 import com.autovoice.voicecore.NluResult
@@ -24,6 +25,7 @@ class LocalSpeechRoute(
     override suspend fun run(segment: ByteArray, utteranceId: String): NluResult {
         val startedAtMs = clockMs()
         return try {
+            var deniedText: String? = null
             val sink = object : AsrSink {
                 private var last: AsrResult? = null
                 override fun onTurnEstablished() = onTurnEstablished(utteranceId)
@@ -32,13 +34,21 @@ class LocalSpeechRoute(
                 override fun onTranscript(result: AsrResult) {
                     if (result.text.isBlank() || last?.isFinal == true || last == result) return
                     last = result
+                    if (ContentRules.classify(result.text) != null) {
+                        if (result.isFinal) deniedText = result.text
+                        return
+                    }
                     onRecognized(utteranceId, result)
                 }
             }
             val asrResult = asr.recognizeLocal(utteranceId, segment, sink)
             asrResult?.let(sink::onTranscript)
-            nlu.understandLocal(utteranceId, segment, asrResult).also { result ->
-                onResult(utteranceId, result, clockMs() - startedAtMs)
+            val candidate = nlu.understandLocal(utteranceId, segment, asrResult)
+            // A denied transcript may still resolve to a fixed command. Keep it off callbacks.
+            deniedText?.let { return candidate.copy(recognizedText = it) }
+            candidate.also { result ->
+                if (ContentRules.classify(result.recognizedText) == null)
+                    onResult(utteranceId, result, clockMs() - startedAtMs)
             }
         } catch (cancelled: CancellationException) {
             throw cancelled

@@ -13,6 +13,7 @@ dependencies {
     testImplementation(libs.coroutines.test)
 }
 
+sourceSets.main { java.srcDir("../../shared/content-safety") }
 sourceSets.test { resources.srcDir("../../shared/fixtures") }
 
 tasks.test {

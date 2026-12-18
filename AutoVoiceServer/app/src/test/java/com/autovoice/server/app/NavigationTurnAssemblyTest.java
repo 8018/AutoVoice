@@ -30,6 +30,24 @@ class NavigationTurnAssemblyTest {
     private static final String CAPABILITY = "navigation_proposal_v1";
 
     @org.junit.jupiter.api.Test
+    void displayedEditAnswersDoNotTriggerAnotherModelOrPlaceLookup() {
+        var service = new NavigationTurnService(true, null, null, java.time.Clock.systemUTC());
+        var snapshot = TurnContext.parse(Map.of("turnId", "edit", "history", List.of(), "focus", "navigation",
+                "domains", Map.of("navigation", Map.of("status", "ACTIVE", "expectation", "DETAILS"))), "edit");
+        var context = new SessionContext("s", "zh-CN", Map.of(
+                NavigationTurns.CONNECTION, new NavigationTurns.Connection("s", "epoch", service),
+                NavigationTurns.INPUT, new NavigationTurns.Input("edit", null, null),
+                TurnContext.FIELD, snapshot, TurnContext.EDIT, true));
+        for (var answer : List.of("选第二个", "不对，是第一个", "确认修改", "取消修改")) {
+            var result = service.complete(context, answer, "edit", (text, ctx) -> {
+                throw new AssertionError("unexpected model call");
+            }).join();
+            assertNull(result.navigation());
+            assertNull(result.intent());
+        }
+    }
+
+    @org.junit.jupiter.api.Test
     void missingStopAnswerWaitsForTargetedRefineWithoutCallingTheModel() {
         var service = new NavigationTurnService(true,null,null,java.time.Clock.systemUTC());
         var context = new SessionContext("session","zh-CN",Map.of(
@@ -60,7 +78,13 @@ class NavigationTurnAssemblyTest {
                 .withBean(ChatSystemPromptStore.class,ChatSystemPromptStore::new)
                 .withBean(McpSkillRegistry.class,() -> source(reads))
                 .withBean(OkHttpClient.class,() -> new OkHttpClient.Builder().addInterceptor(chain -> {
-                    var args = JSON.writeValueAsString(Map.of("city","上海","destinations",List.of("上海天气博物馆")));
+                    var requestBody = new okio.Buffer();
+                    chain.request().body().writeTo(requestBody);
+                    var messages = JSON.readTree(requestBody.readUtf8()).path("messages");
+                    var utterance = messages.get(messages.size() - 1).path("content").asText();
+                    var args = utterance.equals("导航回家，先去上海天气博物馆")
+                            ? JSON.writeValueAsString(Map.of("city","上海","destinations",List.of("家","上海天气博物馆"),"constraints",List.of()))
+                            : JSON.writeValueAsString(Map.of("city","上海","destinations",List.of("上海天气博物馆")));
                     var tool = Map.of("id","t","type","function","function",Map.of("name","resolve_navigation","arguments",args));
                     var message = Map.of("role","assistant","content","已启动导航","tool_calls",List.of(tool));
                     var body = JSON.writeValueAsString(Map.of("choices",List.of(Map.of("message",message))));
@@ -87,11 +111,13 @@ class NavigationTurnAssemblyTest {
                     app.getBean(NavigationRoutePreview.class),app.getBean(BusinessDialogue.class),
                     app.getBean(NavigationTurnService.class))) {
                 handler.afterConnectionEstablished(socket);
-                var caps = offered ? List.of(CAPABILITY,"text_recognition_v1") : List.of("text_recognition_v1");
+                var caps = new java.util.ArrayList<>(List.of("text_recognition_v1", TurnContext.CAPABILITY, TurnContext.EDIT));
+                if (offered) caps.add(CAPABILITY);
                 handler.handleMessage(socket,new TextMessage(GatewayCodec.encode("hello",
                         Map.of("client","test","protocolVersion","1.2","capabilities",caps))));
                 var ready = frames.remove().path("payload");
                 assertEquals(active,ready.path("capabilities").toString().contains(CAPABILITY));
+                assertEquals(active,ready.path("capabilities").toString().contains(TurnContext.EDIT));
                 String session = ready.path("sessionId").asText();
                 var input = JSON.createObjectNode().put("sessionId",session).put("text","导航到上海天气博物馆")
                         .put("requestId","request").put("utteranceId","utterance").put("segmentId","segment")
@@ -108,6 +134,44 @@ class NavigationTurnAssemblyTest {
                 if (active) {
                     assertEquals("navigation",payload.path("kind").asText());
                     assertEquals("上海天气博物馆",payload.at("/navigationProposal/stops/0/candidates/0/name").asText());
+
+                    for (boolean matching : List.of(true, false)) {
+                        String id = matching ? "edit" : "stale";
+                        input.put("requestId", id).put("segmentId", id).put("utteranceId", id)
+                                .put("text", matching ? "添加途经点上海天气博物馆" : "添加途经点万达广场");
+                        input.putObject("navigationContext").put("turnId", id).putNull("base");
+                        var summary = input.putObject("turnContext").put("turnId", id).put("focus", "navigation");
+                        summary.putObject("domains").putObject("navigation").put("status", "ACTIVE");
+                        summary.putArray("history").addObject().put("user", "导航到上海天气博物馆").put("assistant", "好的");
+                        handler.handleMessage(socket, new TextMessage(JSON.writeValueAsString(Map.of("type", "text_request", "payload", input))));
+                        var result = frames.poll(7, TimeUnit.SECONDS);
+                        assertNotNull(result);
+                        assertEquals("reply", result.path("type").asText(), result.toString());
+                        var edit = result.path("payload");
+                        assertFalse(edit.has("intent") || edit.has("actionId") || edit.toString().contains("已启动"));
+                        assertEquals(matching, edit.has("navigationProposal"), edit.toString());
+                        if (!matching) {
+                            assertFalse(edit.path("text").asText().contains("在设备上确认"));
+                            assertTrue(edit.path("text").asText().contains("地点"));
+                        }
+                        if (matching) {
+                            assertEquals("SEARCH", edit.at("/navigationProposal/purpose").asText());
+                            assertEquals(1, edit.at("/navigationProposal/stops").size());
+                        }
+                        assertEquals(2, reads.get(), "history must not trigger a stale POI lookup");
+                    }
+                    input.put("requestId", "via").put("segmentId", "via").put("utteranceId", "via")
+                            .put("text", "导航回家，先去上海天气博物馆");
+                    input.remove("turnContext");
+                    input.putObject("navigationContext").put("turnId", "via").putNull("base");
+                    handler.handleMessage(socket, new TextMessage(JSON.writeValueAsString(Map.of("type", "text_request", "payload", input))));
+                    var via = frames.poll(7,TimeUnit.SECONDS);
+                    assertNotNull(via);
+                    var stops = via.at("/payload/navigationProposal/stops");
+                    assertEquals(2, stops.size(), via.toString());
+                    assertEquals("上海天气博物馆", stops.at("/0/candidates/0/name").asText());
+                    assertEquals("home", stops.at("/1/savedRef").asText());
+                    assertEquals(3, reads.get());
                 } else {
                     assertEquals("text",payload.path("kind").asText());
                     assertTrue(payload.path("text").asText().contains("上海天气博物馆"));
@@ -115,6 +179,55 @@ class NavigationTurnAssemblyTest {
                 }
             }
         });
+    }
+
+    @ParameterizedTest
+    @CsvSource({"再加个万达广场,true", "再加一个万达广场,true", "中途加个万达广场,true", "把第二站换成上海站,true",
+            "给我添加途经点上海站,true", "新增一站万达广场,true", "在超市后面加万达,true", "超市之后再去万达,true",
+            "东湖前先去爱情广场,true", "在第二站之前，先去万达,true", "午饭前先去广场,false",
+            "八点前先去广场,false", "翻译东湖前先去广场,false",
+            "在第二站后，再加上海站,true", "午饭后去开会,false", "午饭之后再去开会,false",
+            "换一家加油站,true", "换个加油站,true", "刚才那个不要了，再帮我找个加油站,true",
+            "超市不去了，再加个加油站,true", "翻译换一家加油站,false", "换个音乐,false",
+            "播报天气,false", "翻译添加途经点,false"})
+    void explicitEditsDuringActiveNavigationDoNotRequireFocus(String text, boolean editing) {
+        var summary = TurnContext.parse(Map.of("turnId", "input", "history", List.of(),
+                "domains", Map.of("navigation", Map.of("status", "ACTIVE"))), "input");
+        var context = new SessionContext("s", "zh-CN", Map.of(TurnContext.FIELD, summary));
+        assertFalse(NavigationTurnService.editingPlace(context, text));
+        assertEquals(editing, NavigationTurnService.editingPlace(context.withAttr(TurnContext.EDIT, true), text));
+    }
+
+    @org.junit.jupiter.api.Test void afterAnchorSearchesOnlyTheNewPlace() {
+        for (String text : List.of("爱情广场后添加途经点东湖。", "在爱情广场之后插入东湖", "爱情广场后加东湖")) {
+            var args = JSON.createObjectNode();
+            args.putArray("destinations").add("爱情广场").add("东湖");
+            NavigationTurnService.bindBeforeTarget(args, text);
+            assertEquals(List.of("东湖"), JSON.convertValue(args.path("destinations"), List.class));
+            assertFalse(NavigationTurnService.matchesNewPlace(text, "爱情广场"));
+        }
+    }
+
+    @org.junit.jupiter.api.Test void beforeAnchorSearchesOnlyTheNewPlace() {
+        var args = JSON.createObjectNode().put("location", "test-fix").put("city", "上海");
+        args.putArray("destinations").add("东湖").add("爱情广场");
+        String text = "东湖前先去爱情广场";
+        NavigationTurnService.bindBeforeTarget(args, text);
+        assertEquals(List.of("爱情广场"), JSON.convertValue(args.path("destinations"), List.class));
+        assertEquals("test-fix", args.path("location").asText());
+        assertFalse(args.has("city"));
+        assertFalse(NavigationTurnService.matchesNewPlace(text, "东湖"));
+        assertTrue(NavigationTurnService.matchesNewPlace(text, "爱情广场"));
+    }
+
+    @org.junit.jupiter.api.Test void compoundEditMustNotLookUpTheDiscardedStopOrAnAnchor() {
+        assertFalse(NavigationTurnService.matchesNewPlace("万达不要了，再找个加油站", "万达"));
+        assertFalse(NavigationTurnService.matchesNewPlace("把万达换成超市", "万达"));
+        assertFalse(NavigationTurnService.matchesNewPlace("在学校后面加万达", "学校"));
+        assertTrue(NavigationTurnService.matchesNewPlace("刚才那个不要了，再帮我找个加油站", "加油站"));
+        assertTrue(NavigationTurnService.matchesNewPlace("万达不去了，再加个车站", "车站"));
+        assertTrue(NavigationTurnService.matchesNewPlace("换一家加油站", "加油站"));
+        assertTrue(NavigationTurnService.matchesNewPlace("在学校后面加万达", "万达"));
     }
 
     static McpSkillRegistry source(AtomicInteger reads) {

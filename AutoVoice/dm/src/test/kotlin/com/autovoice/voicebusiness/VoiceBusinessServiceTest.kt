@@ -39,6 +39,96 @@ import org.junit.jupiter.api.Test
 
 @OptIn(ExperimentalCoroutinesApi::class)
 class VoiceBusinessServiceTest {
+    @Test fun zoneChangeRevokesTasksBeforeCaptureButManualAndTypedContinuationKeepThem() = runTest {
+        val context = ContextCoordinator(emptyList())
+        val events = mutableListOf<String>()
+        val port = object : FakeEngine() {
+            override fun reserveText(requestId: String, text: String) = TextSubmission.ACCEPTED
+            override fun commitText(requestId: String) = true
+        }
+        val service = VoiceBusinessService(
+            tts = RecordingOutput(), engine = port, scope = backgroundScope,
+            business = BusinessHandler { error("stale execution") },
+            adoptedInput = ContextualInput(object : AdoptedInputHandler {
+                override fun capture(turnId: String, text: String?) { events += text ?: turnId }
+                override fun transcript(turnId: String, text: String) = Unit
+                override fun adopt(turn: AdoptedTurn): String? = null
+                override fun endInteraction() { events += "reset" }
+            }, context),
+        )
+        service.onWake(WakeEvent("", 2, "first"))
+        context.capture("previous", "导航")
+        context.adopt(AdoptedTurn("previous", ""))
+        context.reply("previous", "选哪个")
+        service.onWake(WakeEvent("", 2, "manual"))
+        assertEquals(1, (context.freeze("continuation")["history"] as List<*>).size)
+        service.onFollowUpExpired(requireNotNull(service.conversation.snapshot.value.interactionId))
+        assertEquals(TextSubmission.ACCEPTED, service.submitText("第二个"))
+        assertEquals(2, port.startedZone)
+        assertEquals(2, service.conversation.snapshot.value.doa)
+        assertEquals(listOf("第二个"), events)
+        context.capture("typed", "查询天气")
+        context.adopt(AdoptedTurn("typed", ""))
+        context.reply("typed", "晴天")
+        service.onWake(WakeEvent("唤醒", 3, "change"))
+        service.onCapture(CaptureEvent.Started(Capture("rear", 3), false))
+        service.onCapture(CaptureEvent.Opened(Capture("rear", 3)))
+        assertEquals(emptyList<Any>(), context.freeze("rear")["history"])
+        service.onCapture(CaptureEvent.Started(Capture("back", 2), false))
+        assertEquals(2, service.conversation.snapshot.value.doa)
+        service.onTurnResult("rear", EngineResult.Cloud(TextReply("迟到")))
+        assertEquals(null, service.conversation.snapshot.value.turnId)
+        service.exitCurrentDialogue()
+        assertEquals(listOf("第二个", "reset", "rear", "reset", "back", "reset"), events)
+        service.close()
+    }
+
+    @Test fun streamingHistoryRequiresCurrentTurnAndAppliedAction() = runTest {
+        val intent = Intent("1.0", "climate", "apply", emptyMap(), 1.0, "climate")
+        fun checkStream(result: BusinessResult?, stale: Boolean = false) {
+            val context = ContextCoordinator(emptyList())
+            val output = RecordingOutput()
+            val captions = mutableListOf<String>()
+            val recognized = mutableListOf<String?>()
+            var executions = 0
+            val service = VoiceBusinessService(
+                tts = output, engine = FakeEngine(), scope = backgroundScope,
+                business = BusinessHandler { executions++; requireNotNull(result) },
+                onReplyText = captions::add, onRecognizedText = recognized::add,
+                adoptedInput = ContextualInput(object : AdoptedInputHandler {
+                    override fun capture(turnId: String, text: String?) = Unit
+                    override fun transcript(turnId: String, text: String) = Unit
+                    override fun adopt(turn: AdoptedTurn): String? = null
+                }, context),
+            )
+            service.onWake(WakeEvent("wake", 1, "start"))
+            val capture = Capture("voice", 1)
+            service.onCapture(CaptureEvent.Started(capture, false))
+            service.onCapture(CaptureEvent.Opened(capture))
+            val asr = AsrEvent("voice", 1, RecognitionSource.CLOUD, "打开空调", true)
+            service.onRecognized(asr)
+            val reply = StreamingAudioReply("audio/pcm", 16000, 1, "pcm16",
+                kotlinx.coroutines.channels.Channel(), kotlinx.coroutines.CompletableDeferred())
+            service.onTurnResult("voice", EngineResult.Cloud(reply))
+            service.onRecognized(asr.copy(text = "迟到的识别"))
+            if (stale) service.onWake(WakeEvent("wake", 1, "next"))
+            output.completeStream(AudioStreamEnd("已打开", result?.let { intent }, if (stale) "旧字幕" else ""))
+            val accepted = !stale && (result == null || result.status == BusinessResult.Status.APPLIED)
+            assertEquals(if (accepted) listOf(mapOf("user" to "打开空调", "assistant" to "已打开")) else emptyList(),
+                context.freeze("next")["history"])
+            assertEquals(if (accepted) listOf("已打开") else emptyList(), captions)
+            assertEquals(listOf("打开空调"), recognized)
+            assertEquals(if (stale || result == null) 0 else 1, executions)
+            service.close()
+        }
+        checkStream(null)
+        checkStream(BusinessResult.applied())
+        checkStream(BusinessResult.failed())
+        checkStream(BusinessResult.rejected())
+        checkStream(BusinessResult(BusinessResult.Status.DUPLICATE))
+        checkStream(BusinessResult.applied(), stale = true)
+    }
+
     @Test fun onlyTheWinnerCanSubmitTheOriginalTextAndNoLegacyActionOrSpeechEscapes() = runTest {
         val events = mutableListOf<String>()
         val output = RecordingOutput()
@@ -448,7 +538,10 @@ class VoiceBusinessServiceTest {
 
         override fun speak(turnId: String, text: String) { spoken += turnId to text }
         override fun play(turnId: String, reply: AudioReply) = Unit
-        override fun playStream(turnId: String, reply: StreamingAudioReply, onComplete: (AudioStreamEnd) -> Unit) = Unit
+        lateinit var completeStream: (AudioStreamEnd) -> Unit
+        override fun playStream(turnId: String, reply: StreamingAudioReply, onComplete: (AudioStreamEnd) -> Unit) {
+            completeStream = onComplete
+        }
         override fun playRealtimeStream(
             token: RealtimePlaybackToken,
             reply: StreamingAudioReply,

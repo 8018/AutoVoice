@@ -27,3 +27,20 @@
 .qscroll table { width:100%; border-collapse:collapse; white-space:nowrap; }
 .qscroll th,.qscroll td { padding:10px; border-bottom:1px solid var(--line); }
 @media(max-width:850px){ .qcards,.qmetrics {grid-template-columns:1fr 1fr} .qcolumns{grid-template-columns:1fr} .quality .qcards button {padding:12px} }
+
+.qcontrols h2 { overflow-wrap:anywhere; }
+.quality .qround-id { max-width:11rem; white-space:nowrap; overflow:hidden; text-overflow:ellipsis; }
+.qrounds td:nth-child(3) { max-width:10rem; white-space:normal; overflow-wrap:anywhere; }
+.qrounds .qasr-cell { width:32%; min-width:15rem; max-width:26rem; white-space:normal; }
+.qasr-source { display:inline-block; color:var(--teal); background:#ecf8f5; font-size:12px; font-weight:600; padding:1px 6px; border-radius:4px; margin-bottom:4px; }
+.qasr-preview { display:-webkit-box; -webkit-box-orient:vertical; -webkit-line-clamp:3; overflow:hidden; overflow-wrap:anywhere; line-height:1.5; }
+.qasr-detail { border:1px solid var(--line); border-radius:10px; padding:14px 16px; background:#f7fbfc; }
+.qasr-detail h3,.qasr-detail dl,.qasr-detail dd { margin:0; }
+.qasr-detail dl > div { display:grid; grid-template-columns:max-content minmax(0,1fr); gap:14px; margin-top:10px; line-height:1.6; }
+.qasr-detail dt { color:var(--teal); font-weight:600; }
+.qasr-detail dd { white-space:pre-wrap; overflow-wrap:anywhere; }
+@media(max-width:500px) {
+  .quality .qround-id { max-width:6rem; }
+  .qrounds .qasr-cell { min-width:12rem; }
+  .qasr-detail dl > div { grid-template-columns:1fr; gap:3px; }
+}

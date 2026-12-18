@@ -87,12 +87,19 @@ public class SkillRuntimeController {
                         capability.toolName(),ready ? "active" : "missing_tools",missing,
                         binding == null ? java.util.List.of() : java.util.List.copyOf(binding.internalTools())));
             }
+            var sortedTools = source.tools().stream().sorted(java.util.Comparator.comparing(FunctionTool::name)).toList();
             sources.add(new RuntimeManifest.Source(source.id(),source.revision(),source.scope(),source.declarations(),
-                    source.tools(),source.connected(),java.util.List.copyOf(features)));
+                    sortedTools,source.connected(),java.util.List.copyOf(features)));
         }
+        sources.sort(java.util.Comparator.comparing(RuntimeManifest.Source::id));
+        var platform = registry.platformConfig();
+        String prompt = platform.managed() ? platform.businessPrompt() : state.systemPrompt();
         return ResponseEntity.ok().cacheControl(org.springframework.http.CacheControl.noStore())
                 .body(RuntimeManifest.create(instance,build,state.version(),state.createdAtMs(),state.status(),
-                        state.systemPrompt(),sources,state.capabilities().stream().map(ToolCapability::descriptor).toList(),
-                        bindings,provider,policy,DeepSeekLlmProvider.MODEL));
+                        prompt, platform.managed() ? platform.chatPrompt() : "",
+                        sources, platform.chatSources(), platform.skills(), platform.routes(), platform.grants(),
+                        state.capabilities().stream().map(ToolCapability::descriptor).toList(),
+                        bindings,provider,policy,DeepSeekLlmProvider.MODEL,
+                        platform.releaseSeq(), platform.releaseId()));
     }
 }

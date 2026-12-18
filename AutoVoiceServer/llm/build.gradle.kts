@@ -7,6 +7,7 @@ java {
 }
 
 dependencies {
+    implementation(project(":content-safety"))
     // LlmProvider/Reply/SessionContext 是公开 API 的一部分（implements LlmProvider、返回 CompletableFuture<Reply>）
     api(project(":contracts"))
     implementation(project(":agent-loop"))
@@ -21,4 +22,9 @@ sourceSets.test { resources.srcDir("../../shared/fixtures") }
 
 tasks.test {
     useJUnitPlatform()
+    val live = providers.environmentVariable("SAFETY_LOCAL_MODELS").orElse("0")
+    inputs.property("liveModels", live)
+    val deepSeek = providers.environmentVariable("SAFETY_DEEPSEEK_LIVE").orElse("0")
+    inputs.property("liveDeepSeek", deepSeek)
+    outputs.upToDateWhen { live.get() != "1" && deepSeek.get() != "1" }
 }

@@ -70,6 +70,6 @@ final class QualityReducer {
         String state = end == null || end <= 0 ? "missing" :
                 end <= start || end - start > 86_400_000 ? "invalid" : "valid";
         return new QualityFact(id, device, start, end, state.equals("valid") ? end - start : null,
-                state, arbiter, execution, playback, primary, cache, routing, conflict, bad);
+                state, arbiter, execution, playback, primary, cache, routing, conflict, bad, null, null);
     }
 }

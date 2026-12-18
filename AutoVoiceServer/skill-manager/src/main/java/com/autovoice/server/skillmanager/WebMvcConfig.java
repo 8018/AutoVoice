@@ -32,10 +32,12 @@ public class WebMvcConfig implements WebMvcConfigurer {
         registry.addInterceptor(new AdminAuthInterceptor(adminSessionStore(), props.serviceToken()))
                 .addPathPatterns("/api/skills/**", "/api/admin/**", "/api/config/**")
                 .excludePathPatterns("/api/admin/studio/**", "/api/admin/capabilities", "/api/admin/runtime")
+                .excludePathPatterns("/api/admin/platform", "/api/admin/platform/**")
                 .excludePathPatterns("/api/admin/login", "/api/admin/logout");
-        // Gateway credentials do not authorize draft or runtime inspection.
+        // Gateway credentials do not authorize draft, platform writes or runtime inspection.
         registry.addInterceptor(new AdminAuthInterceptor(adminSessionStore(), ""))
-                .addPathPatterns("/api/admin/studio", "/api/admin/studio/**", "/api/admin/capabilities", "/api/admin/runtime");
+                .addPathPatterns("/api/admin/studio", "/api/admin/studio/**", "/api/admin/capabilities",
+                        "/api/admin/runtime", "/api/admin/platform", "/api/admin/platform/**");
     }
 
     /** D03b 管理会话存储:TTL 由配置注入,时钟可替换(测试用)。 */
@@ -87,5 +89,32 @@ public class WebMvcConfig implements WebMvcConfigurer {
     @Bean
     public McpDiscoveryClient mcpDiscoveryClient(SkillProperties props) {
         return new McpDiscoveryClient(props.mcpConnectTimeoutMs());
+    }
+
+    @Bean
+    public SkillPlatformStore skillPlatformStore(SqliteSkillStore store) {
+        return new SkillPlatformStore(store);
+    }
+
+    @Bean
+    public SkillPlatformService skillPlatformService(SqliteSkillStore store, SkillPlatformStore platform,
+            ConfigService config, RuntimeManifestClient runtime, StudioEvaluationClient evaluations,
+            SkillWebhookNotifier notifier) {
+        return new SkillPlatformService(store, platform, config, runtime, evaluations, notifier);
+    }
+
+    @Bean
+    public SkillPlatformController skillPlatformController(SkillPlatformService service, McpDiscoveryClient discovery) {
+        return new SkillPlatformController(service, discovery);
+    }
+
+    @Bean
+    public SkillPlatformRuntimeController skillPlatformRuntimeController(SkillPlatformService service) {
+        return new SkillPlatformRuntimeController(service);
+    }
+
+    @Bean
+    public org.springframework.boot.ApplicationRunner skillPlatformTaskRecovery(SkillPlatformService service) {
+        return args -> service.recoverTasks();
     }
 }

@@ -45,6 +45,29 @@ class TtsControllerTest {
     @MockBean
     private TelemetryRecorder recorder;
 
+    @Test void safetyDirectTtsAlsoUsesFixedText() throws Exception {
+        when(tts.synthesize(anyString(), any(), anyString())).thenReturn(Reply.ofAudio("audio/wav", WAV));
+        mvc.perform(post("/tts").contentType(JSON).content("{\"text\":\"政治话题\"}"))
+                .andExpect(status().isOk());
+        verify(tts).synthesize(eq("不支持这个问题，换个别的吧。"), any(), eq(""));
+    }
+
+    @Test void safetyDirectTtsStreamDoesNotForwardOriginal() throws Exception {
+        var observed = new java.util.concurrent.atomic.AtomicReference<String>();
+        var provider = new TtsProvider.Streaming() {
+            public Reply synthesize(String text, com.autovoice.server.contracts.SessionContext ctx) {
+                throw new AssertionError();
+            }
+            public void streamPcm(String text, com.autovoice.server.contracts.SessionContext ctx,
+                                  String id, java.util.function.Consumer<byte[]> sink) {
+                observed.set(text);
+            }
+        };
+        new TtsController(provider, recorder).stream(new TtsRequest("介绍种族主义", "", "t"),
+                new org.springframework.mock.web.MockHttpServletResponse());
+        assertEquals("不支持这个问题，换个别的吧。", observed.get());
+    }
+
     /** 架构变更（缓存移回端侧）：服务器不再记 tts_play_request / cache_*，只合成并透传 utteranceId。 */
     @Test
     void synthesizesAndForwardsUtteranceId() throws Exception {

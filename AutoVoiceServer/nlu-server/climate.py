@@ -104,9 +104,13 @@ def infer(model, text):
     text = text.strip().rstrip("。！？!?").rstrip()
     if not text:
         return {}
+    # Both the closed grammar and model confidence are mandatory. Avoid occupying
+    # the single inference worker when no supported action can be constructed.
+    actions = parse(text)
+    if not actions:
+        return {}
     scores = model.scores(text)
     confidence = max(scores[:-2])
     if confidence < 0.45 or confidence <= max(scores[-2:]):
         return {}
-    actions = parse(text)
-    return {"confidence": confidence, "actions": actions} if actions else {}
+    return {"confidence": confidence, "actions": actions}

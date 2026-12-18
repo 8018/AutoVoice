@@ -9,6 +9,7 @@ java {
 }
 
 dependencies {
+    implementation(project(":content-safety"))
     implementation(project(":contracts"))
     implementation(project(":tts-gateway"))
     implementation(libs.spring.boot.starter.web)

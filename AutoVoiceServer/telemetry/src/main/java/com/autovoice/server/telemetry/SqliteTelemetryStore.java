@@ -375,13 +375,19 @@ public class SqliteTelemetryStore {
     }
 
     static Map<String, Object> parsePayload(String json) {
+        return parsePayload(json, false);
+    }
+
+    static Map<String, Object> parsePayload(String json, boolean quality) {
         if (json == null || json.isBlank()) {
             return null;
         }
         try {
-            return MAPPER.readValue(json, MAP_TYPE);
+            Map<String,Object> payload = MAPPER.readValue(json, MAP_TYPE);
+            if (!quality && payload != null) payload.remove("qualityPlaces");
+            return payload;
         } catch (IOException e) {
-            return Map.of("_parse_error", json);
+            return Map.of("_parse_error", "invalid payload");
         }
     }
 }

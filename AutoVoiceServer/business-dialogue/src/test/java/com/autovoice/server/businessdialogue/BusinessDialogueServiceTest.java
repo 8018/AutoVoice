@@ -9,6 +9,51 @@ import java.util.function.BiFunction;
 import static org.junit.jupiter.api.Assertions.*;
 
 class BusinessDialogueServiceTest {
+    @Test void safetySelectionOnlyStagesFixedErrorWithoutReturningUnsafeDecision() {
+        BusinessDomainPolicy policy = new BusinessDomainPolicy() {
+            public String domain() { return "navigation"; }
+            public boolean accepts(String text) { return true; }
+            public CompletableFuture<Optional<Decision>> prepare(Input input,
+                    BiFunction<SessionContext,String,CompletableFuture<Reply>> fallback) {
+                var select = new DialogueProposal.Select("请选择", "set1", List.of(
+                        new DialogueProposal.Candidate("c1", "图书馆", null)), DialogueProposal.Completion.RETURN_TO_CLOUD);
+                return CompletableFuture.completedFuture(Optional.of(new Decision(Map.of(), select)));
+            }
+            public CompletableFuture<Optional<Decision>> event(Input input, DialogueEvent event) {
+                return CompletableFuture.completedFuture(Optional.of(new Decision(Map.of(),
+                        new DialogueProposal.Result("政治话题", DialogueProposal.Completion.NONE))));
+            }
+        };
+        var runtime = new BusinessDialogueService(List.of(policy));
+        var connected = runtime.connect(new SessionContext("s1", "zh-CN", Map.of()), "conn");
+        var first = runtime.complete(connected, "去图书馆", fallback).join().dialogue();
+        assertTrue(runtime.stage(connected, first));
+        runtime.event(connected, adopt(first, "adopt")).join();
+        var choice = select(first, "click", "c1");
+        var reply = runtime.event(connected, choice).join();
+        var error = assertInstanceOf(DialogueProposal.Error.class, reply.proposal().directive());
+        assertEquals("不支持这个问题，换个别的吧。", error.prompt());
+        assertTrue(runtime.stage(connected, reply.proposal()));
+        assertEquals(reply, runtime.event(connected, choice).join());
+    }
+
+    @Test void safetyRejectsBlockedBusinessPayloadBeforeCreatingProposal() {
+        BusinessDomainPolicy policy = new BusinessDomainPolicy() {
+            public String domain() { return "navigation"; }
+            public boolean accepts(String text) { return true; }
+            public CompletableFuture<Optional<Decision>> prepare(Input input,
+                    BiFunction<SessionContext,String,CompletableFuture<Reply>> fallback) {
+                return CompletableFuture.completedFuture(Optional.of(new Decision(Map.of("place","种族歧视"),
+                        new DialogueProposal.Result("已找到", DialogueProposal.Completion.NONE))));
+            }
+        };
+        var runtime = new BusinessDialogueService(List.of(policy));
+        var connected = runtime.connect(new SessionContext("s1", "zh-CN", Map.of()), "conn");
+        var result = runtime.complete(connected, "附近有哪些景点", fallback).join();
+        assertNull(result.dialogue());
+        assertEquals("不支持这个问题，换个别的吧。", result.text());
+    }
+
     final Clock clock=Clock.systemUTC();
     final BusinessTaskStore store=new BusinessTaskStore(clock,Duration.ofMinutes(2),Duration.ofSeconds(30),4,8,16,32);
     final BusinessDialogueService service=new BusinessDialogueService(store,List.of(new TestPolicy()),clock,Duration.ofSeconds(30),16,16);

@@ -9,6 +9,7 @@ export type Summary = WindowSpec & {
     p50Ms: number|null; p95Ms: number|null; p99Ms: number|null };
 };
 export type Fact = {
+  asrCloud?: string | null; asrLocal?: string | null;
   utteranceId: string; deviceId: string; startMs: number; endMs:number|null; spanMs: number|null;
   arbiter: string; execution: string; playback: string; primary: string;
 };

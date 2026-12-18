@@ -1,5 +1,7 @@
 package com.autovoice.server.speechclassic;
 
+import com.autovoice.server.safety.ContentSafety;
+
 import com.autovoice.server.contracts.AsrException;
 import com.autovoice.server.contracts.AsrProvider;
 import com.autovoice.server.contracts.DialogueControlNlu;
@@ -132,7 +134,11 @@ public final class ClassicOnlineSpeechProvider implements OnlineSpeechProvider, 
 
     private CompletableFuture<OnlineSpeechResult> completeFromText(
             String text, SessionContext context, String utteranceId, String asrText, OnlineAudioSink sink) {
-        return locationEnricher.then(context,
+        var safe = ContentSafety.cleanMemory(context);
+        if (ContentSafety.blockedInput(text, safe)) {
+            return CompletableFuture.completedFuture(new OnlineSpeechResult(Reply.ofText(ContentSafety.REFUSAL), ""));
+        }
+        return locationEnricher.then(safe,
                 enriched -> completeEnriched(text, enriched, utteranceId, asrText, sink));
     }
 
@@ -156,7 +162,10 @@ public final class ClassicOnlineSpeechProvider implements OnlineSpeechProvider, 
             }
         };
         source.whenComplete((reply, error) -> {
-            if (error != null) out.completeExceptionally(error);
+            if (com.autovoice.server.contracts.ContentSafetyPolicy.Blocked.causedBy(error)
+                    || (reply != null && "audio".equals(reply.kind()))) {
+                out.complete(new OnlineSpeechResult(Reply.ofText(ContentSafety.REFUSAL), ""));
+            } else if (error != null) out.completeExceptionally(error);
             else out.complete(new OnlineSpeechResult(
                     reply.navigation() != null ? reply : travelGuide.prepare(reply, text, context, utteranceId, sink), asrText));
         });
