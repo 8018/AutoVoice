@@ -32,11 +32,11 @@ public final class NavigationTurnService implements NavigationTurns {
             + "|换成|改成|改为|插入|顺路去|顺便去|中途去");
     // The device resolves the anchor against the remaining stops. A bare “后去” can describe time.
     private static final Pattern INSERT_AFTER = Pattern.compile(
-            "^(?!翻译|他说|她说)(?!.*(?:早饭|早餐|午饭|午餐|晚饭|晚餐|下班|开会|散会)(?:之后|后))"
-            + "[^，,。！？]+?(?:(?:之后|后面|后)[，,]?再?加|(?:之后|后面)[，,]?再去).+");
+            "^(?!翻译|他说|她说)(?!.*(?:早饭|早餐|午饭|午餐|晚饭|晚餐|上班|下班|开会|散会|睡觉|出发|到家|[一二三四五六七八九十0-9]+点)(?:之后|后))"
+            + "[^，,。！？]+?(?:之后|后面|后)[，,]?再?(?:添加|新增|增加|插入|加|去)(?:一个|个)?(?:途[经径]点)?([^，,。！？]+?)[。！？]?$");
     private static final Pattern INSERT_BEFORE = Pattern.compile(
             "^(?!翻译|他说|她说|怎么说)(?!.*(?:早饭|早餐|午饭|午餐|晚饭|晚餐|上班|下班|开会|散会|睡觉|出发|到家|[一二三四五六七八九十0-9]+点)(?:之前|前))"
-            + "[^，,。！？]+?(?:之前|前面|前)[，,]?(?:先去|先?加(?:一个|个)?|插入)([^，,。！？]+?)[。！？]?$");
+            + "[^，,。！？]+?(?:之前|前面|前)[，,]?(?:先去|先?(?:添加|新增|增加|插入|加))(?:一个|个)?(?:途[经径]点)?([^，,。！？]+?)[。！？]?$");
     private static final Pattern COMPOUND_EDIT = Pattern.compile(
             "^(?!翻译|他说|她说|怎么说).+?(?:不要了|不去了|删掉)[，,]?再(?:帮我)?(?:找|加|去)(.+)$");
     private static final Pattern REPLACEMENT = Pattern.compile(
@@ -191,7 +191,7 @@ public final class NavigationTurnService implements NavigationTurns {
         if (name.isBlank()) return false;
         String utterance = text.replaceAll("\\s+", "");
         // A named old stop or an insertion anchor is not the place the user wants to add.
-        for (var pattern : List.of(INSERT_BEFORE, COMPOUND_EDIT, EDIT_TARGET, REPLACEMENT)) {
+        for (var pattern : List.of(INSERT_BEFORE, INSERT_AFTER, COMPOUND_EDIT, EDIT_TARGET, REPLACEMENT)) {
             var match = pattern.matcher(utterance);
             if (match.matches()) return match.group(1).contains(name);
         }
@@ -202,6 +202,7 @@ public final class NavigationTurnService implements NavigationTurns {
     // can resolve the anchor. Search the spoken new place, preserving the device fix.
     static void bindBeforeTarget(ObjectNode args, String text) {
         var match = INSERT_BEFORE.matcher(text);
+        if (!match.matches()) match = INSERT_AFTER.matcher(text);
         if (!match.matches() || !args.path("destinations").isArray()) return;
         String target = match.group(1).strip();
         if (target.isBlank()) return;
@@ -222,6 +223,10 @@ public final class NavigationTurnService implements NavigationTurns {
         private volatile TrustedResolution trusted;
 
         Invocation(SessionContext context, String text) { this.context = context; this.text = text; }
+
+        @Override public Optional<String> requestedSystemTool() {
+            return editingPlace(context, text) ? Optional.of(NavigationRequestContext.RESOLVE_TOOL) : Optional.empty();
+        }
 
         @Override public String arguments(String name, String raw) {
             return NavigationRequestContext.bind(name,raw,context,text);

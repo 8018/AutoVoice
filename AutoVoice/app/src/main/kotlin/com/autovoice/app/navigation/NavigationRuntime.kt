@@ -241,11 +241,17 @@ internal class NavigationRuntime(
                 operations.finish(id, HANDED_OFF)
                 val route = externalRoute()
                 val automatic = route != null && trip.waypoints.isNotEmpty() &&
-                    AmapExitService.requestStart(trip.waypoints.map { it.name } + trip.destination.name) {
+                    AmapExitService.requestStart(trip.waypoints.map { it.name } + trip.destination.name,
+                        restore = if (previous == null) null else ({ check(open(uri)) })) {
                         externalRoute() === route
                     }
                 NavigationActionResult(operationId, NavigationActionStatus.HANDED_OFF,
-                    if (automatic) "已交给高德，正在核对途经点并尝试开始导航" else "已交给外部地图，请在地图中确认")
+                    when {
+                        automatic -> "已交给高德，正在核对途经点并尝试开始导航"
+                        trip.waypoints.isNotEmpty() && !AmapExitService.enabled.value ->
+                            "已交给外部地图，高德导航辅助未连接，请手动开始导航"
+                        else -> "已交给外部地图，请在地图中确认"
+                    })
             } else {
                 operations.finish(id, FAILED)
                 NavigationActionResult(operationId, NavigationActionStatus.FAILED,

@@ -27,6 +27,44 @@ class InTripEditingTest {
         now = { time }, searchAlong = { _, _, _ -> error("外部地图不能调用应用内的沿途查找") },
         external = { true })
 
+    @org.junit.jupiter.params.ParameterizedTest
+    @org.junit.jupiter.params.provider.ValueSource(strings = [
+        "爱情广场后添加途经点东湖。", "在爱情广场之后插入东湖", "在郑州东站前添加途径点东湖"
+    ])
+    fun insertBetweenExternalWaypoints(text: String) {
+        current = base.copy(waypoints = base.waypoints.take(2).mapIndexed { i, p ->
+            p.copy(name = listOf("保定爱情广场", "郑州东站")[i])
+        })
+        val editor = externalEditor()
+        editor.accept(editor.capture(), text, offer("东湖公园", "东湖"))
+        editor.presented(panel!!)
+        editor.accept(editor.capture(), "第一个", null)
+        assertTrue(sent.isEmpty())
+        editor.presented(panel!!)
+        editor.accept(editor.capture(), "确认", null)
+        assertEquals(listOf("保定爱情广场", "东湖公园", "郑州东站"), sent.single().waypoints.map { it.name })
+        assertEquals(base.destination, sent.single().destination)
+    }
+
+    @Test fun cityClarificationRetainsInsertionAnchor() {
+        val editor = externalEditor()
+        editor.accept(editor.capture(), "学校后添加途经点东湖", null)
+        assertTrue(panel!!.prompt.contains("城市"))
+        editor.presented(panel!!)
+        editor.accept(editor.capture(), "保定东湖公园", offer("东湖公园"))
+        editor.presented(panel!!)
+        editor.accept(editor.capture(), "确认", null)
+        assertEquals(listOf("学校", "东湖公园", "超市", "加油站"), sent.single().waypoints.map { it.name })
+    }
+
+    @Test fun deleteNumberAfterWaypointLabel() {
+        val editor = externalEditor()
+        editor.accept(editor.capture(), "删除途经点一。", null)
+        editor.presented(panel!!)
+        editor.accept(editor.capture(), "确认", null)
+        assertEquals(listOf("超市", "加油站"), sent.single().waypoints.map { it.name })
+    }
+
     @Test fun externalVoiceDeletionUsesOneConfirmationWithoutStoppingOrStartingAnSdkTrip() {
         val inputs = NavigationInputController({ panel = it }, { error("unexpected new trip") },
             editing = externalEditor(), supportsEdit = { true }, stopExternal = { error("stop") })

@@ -51,7 +51,7 @@ internal class AmapStartPolicy(private val stops: List<String>, private val dead
 
     fun expired(now: Long) = consumed || now >= deadline
 
-    enum class Header { MATCH, INCOMPLETE, ORDER_OR_NAME, COUNT, INVALID }
+    enum class Header { MATCH, PARKING_REDIRECT, INCOMPLETE, ORDER_OR_NAME, COUNT, INVALID }
 
     fun matches(labels: List<Label>) = header(labels) == Header.MATCH
 
@@ -70,18 +70,40 @@ internal class AmapStartPolicy(private val stops: List<String>, private val dead
         rows.sortBy { it.first }
         if (rows.size < 3) return Header.INCOMPLETE
         if (rows.first().second != "起点" || rows.first().third != "我的位置" ||
-            rows.last().second != "终点" || rows.last().third != expected.last() ||
+            rows.last().second != "终点" ||
             rows.zipWithNext().any { (a, b) -> a.first >= b.first }) return Header.ORDER_OR_NAME
+        val destination = rows.last().third
+        val result = when {
+            destination == expected.last() -> Header.MATCH
+            destination.startsWith(expected.last()) && destination.endsWith("停车场") -> Header.PARKING_REDIRECT
+            else -> return Header.ORDER_OR_NAME
+        }
         val via = rows.subList(1, rows.lastIndex)
         val names = expected.dropLast(1)
         if (via.size == 1 && names.size > 1 && via[0].second == "途经点" &&
-            listOf("、", ",", "|").any { names.joinToString(it) == via[0].third }) return Header.MATCH
+            listOf("、", ",", "|").any {
+                val joined = names.joinToString(it)
+                // AMap 17.06 groups named waypoints under 经N地：. Require both count and full order.
+                via[0].third == joined || via[0].third == "经${names.size}地:$joined"
+            }) return result
         if (via.size != names.size) return Header.COUNT
         for ((index, row) in via.withIndex()) {
             if ((row.second != "途经点" && row.second != "途经点${index + 1}") ||
                 row.third != names[index]) return Header.ORDER_OR_NAME
         }
-        return Header.MATCH
+        return result
+    }
+
+    private var redirectedWindow: Int? = null
+    private var restored = false
+
+    fun restoreOnce(now: Long, window: Int?): Boolean {
+        val stable = window != null && redirectedWindow == window
+        redirectedWindow = window
+        if (!stable || restored || expired(now) || firstTap != null) return false
+        restored = true
+        observedWindow = null
+        return true
     }
 
     // A transient or old window must never qualify on the first observation.

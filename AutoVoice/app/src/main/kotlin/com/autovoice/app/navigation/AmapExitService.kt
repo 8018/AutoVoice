@@ -217,6 +217,7 @@ class AmapExitService : AccessibilityService() {
         if (buttons.isEmpty()) return Preview(Stage.NO_BUTTON)
         val button = buttons.singleOrNull() ?: return Preview(Stage.AMBIGUOUS_BUTTON)
         return when (policy.header(labels)) {
+            AmapStartPolicy.Header.PARKING_REDIRECT -> Preview(Stage.PARKING_REDIRECT)
             AmapStartPolicy.Header.MATCH -> Preview(Stage.MATCH, button)
             AmapStartPolicy.Header.INCOMPLETE -> Preview(Stage.INCOMPLETE)
             AmapStartPolicy.Header.ORDER_OR_NAME -> Preview(Stage.ORDER_OR_NAME)
@@ -237,7 +238,7 @@ class AmapExitService : AccessibilityService() {
         return page
     }
 
-    private fun pollStart(policy: AmapStartPolicy, valid: () -> Boolean) {
+    private fun pollStart(policy: AmapStartPolicy, valid: () -> Boolean, restore: (() -> Unit)?) {
         if (!starting || current !== this) return
         if (!valid()) {
             journal.record(Stage.CANCELLED)
@@ -257,9 +258,18 @@ class AmapExitService : AccessibilityService() {
         val page = if (root == null || foreground != AmapExitPolicy.PACKAGE) Preview(Stage.NO_MAP)
             else runCatching { preview(root, policy) }.getOrDefault(Preview(Stage.LOOKUP_ERROR))
         journal.record(page.stage)
+        if (page.stage == Stage.GUIDANCE) return finish()
         val button = page.button
         fun again() {
-            handler.postDelayed({ pollStart(policy, valid) }, policy.pollDelay(SystemClock.elapsedRealtime()))
+            handler.postDelayed({ pollStart(policy, valid, restore) }, policy.pollDelay(SystemClock.elapsedRealtime()))
+        }
+        // AMap may substitute a nearby parking lot during a replan. Reopen the
+        // confirmed URI once, never tap on a substituted destination.
+        val redirect = if (page.stage == Stage.PARKING_REDIRECT) root?.windowId else null
+        if (restore != null && policy.restoreOnce(SystemClock.elapsedRealtime(), redirect) && valid()) {
+            journal.record(Stage.RESTORE_ROUTE)
+            runCatching { restore() }.onFailure { return finish("高德已更改终点，请手动核对路线") }
+            return again()
         }
         if (!policy.observe(SystemClock.elapsedRealtime(), button?.windowId) || button == null) return again()
         val finalPage = runCatching { verifiedButton(button, policy) }.getOrDefault(Preview(Stage.LOOKUP_ERROR))
@@ -307,7 +317,31 @@ class AmapExitService : AccessibilityService() {
             .any { it.usable() && it.text?.toString() == label }
         return root.findAccessibilityNodeInfosByViewId("${AmapExitPolicy.PACKAGE}:id/tab_name_v2")
             .any { it.usable() && it.text?.toString() == "首页" } ||
-            (has("导航") && has("路线"))
+            (has("导航") && has("路线")) ||
+            // Exiting a route/plan handoff returns to the preview, not necessarily the home tab.
+            onRoutePreview(root)
+    }
+
+    // The vendor text index can omit the route header and the button wrapper.
+    private fun onRoutePreview(root: AccessibilityNodeInfo): Boolean {
+        val queue = ArrayDeque<AccessibilityNodeInfo>()
+        queue.add(root)
+        var start = false
+        var destination = false
+        var visited = 0
+        while (queue.isNotEmpty() && ++visited <= 480) {
+            val node = queue.removeFirst()
+            if (node.packageName?.toString() != AmapExitPolicy.PACKAGE) continue
+            if (node.isVisibleToUser) {
+                val label = node.contentDescription?.toString().orEmpty()
+                if (label.startsWith("终点，")) destination = true
+                if (node.isEnabled && (label == "开始导航，按钮" || node.text?.toString() == "开始导航")) start = true
+                if (start && destination) return true
+            }
+            for (index in 0 until node.childCount.coerceAtMost(128))
+                node.getChild(index)?.let { queue.add(it) }
+        }
+        return false
     }
 
     private fun poll(deadline: Long, stage: AmapExitPolicy.Stage, observations: Int) {
@@ -352,7 +386,14 @@ class AmapExitService : AccessibilityService() {
         private val connected = MutableStateFlow(false)
         internal val enabled = connected.asStateFlow()
 
-        internal fun requestStart(stops: List<String>, valid: () -> Boolean): Boolean {
+        internal fun configured(context: android.content.Context): Boolean {
+            val service = android.content.ComponentName(context, AmapExitService::class.java)
+            return android.provider.Settings.Secure.getString(context.contentResolver,
+                android.provider.Settings.Secure.ENABLED_ACCESSIBILITY_SERVICES)
+                ?.split(':')?.any { android.content.ComponentName.unflattenFromString(it) == service } == true
+        }
+
+        internal fun requestStart(stops: List<String>, restore: (() -> Unit)? = null, valid: () -> Boolean): Boolean {
             val service = current ?: return false
             if (Looper.myLooper() != Looper.getMainLooper() || !valid()) return false
             if (service.starting) service.cancel()
@@ -365,13 +406,13 @@ class AmapExitService : AccessibilityService() {
             service.starting = true
             service.journal.record(Stage.REQUEST, stops.size - 1)
             service.restoreOverlay = runCatching { AssistantService.suspendOverlay?.invoke() }.getOrNull()
-            service.handler.postDelayed({ service.pollStart(policy, valid) }, 700L)
+            service.handler.postDelayed({ service.pollStart(policy, valid, restore) }, 700L)
             return true
         }
 
         internal fun requestStop(): String {
-            val service = current ?: return "请在无障碍设置中开启小麦的高德导航辅助服务"
-            val deadline = SystemClock.uptimeMillis() + 5000L
+            val service = current ?: return "高德导航辅助未连接，请在无障碍设置中开启或重新开启小麦的高德导航辅助服务"
+            val deadline = SystemClock.uptimeMillis() + 8500L
             service.handler.post {
                 if (service.starting) service.cancel()
                 service.begin(deadline)

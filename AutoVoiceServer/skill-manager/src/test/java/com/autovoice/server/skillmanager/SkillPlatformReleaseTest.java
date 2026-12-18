@@ -35,6 +35,17 @@ class SkillPlatformReleaseTest {
     final java.util.concurrent.atomic.AtomicInteger runCalls = new java.util.concurrent.atomic.AtomicInteger();
     static final String BUILD = "b".repeat(64);
 
+    @Test void binaryUpgradeOnlyAcceptsTheIdenticalInstalledRelease() {
+        var active = RuntimeManifest.create("default", BUILD, 1, 1, "ok", "prompt",
+                List.of(), List.of(), List.of(), "amap", Map.of(), DeepSeekLlmProvider.MODEL).withRelease(2, "rel2");
+        var installed = RuntimeManifest.create("default", "d".repeat(64), 2, 2, "ok", "prompt",
+                List.of(), List.of(), List.of(), "amap", Map.of(), DeepSeekLlmProvider.MODEL).withRelease(2, "rel2");
+        assertTrue(SkillPlatformService.sameReleaseNewBuild(active, installed));
+        assertFalse(SkillPlatformService.sameReleaseNewBuild(active, active));
+        assertFalse(SkillPlatformService.sameReleaseNewBuild(active, installed.withChatPrompt("changed")));
+        assertFalse(SkillPlatformService.sameReleaseNewBuild(active, installed.withRelease(3, "rel3")));
+    }
+
     static class FakeRuntime extends RuntimeManifestClient {
         volatile RuntimeManifest installation;
         volatile Status status;

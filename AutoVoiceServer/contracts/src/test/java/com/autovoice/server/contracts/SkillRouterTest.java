@@ -17,6 +17,14 @@ class SkillRouterTest {
         assertEquals(SkillRouter.Kind.SYSTEM, route("导航到最高温度博物馆", SkillRouter.Context.EMPTY).kind());
     }
 
+    @Test void negotiatedRouteEditsStayInNavigationWithoutRequiringTheWordNavigate() {
+        var edit = new SkillRouter.Context("c", "c", "", false, "", true, false, null, null, List.of());
+        assertEquals("navigation", route("爱情广场后添加途经点东湖。", edit).reason());
+        assertEquals("navigation", route("添加途经点上海天气博物馆", edit).reason());
+        assertEquals(SkillRouter.Kind.NONE, route("翻译添加途经点东湖", edit).kind());
+        assertEquals(SkillRouter.Kind.NONE, route("爱情广场", SkillRouter.Context.EMPTY).kind());
+    }
+
     @Test void navigationAndCarControlKeepSystemOwnership() {
         var nav = route("导航到上海天气博物馆", SkillRouter.Context.EMPTY);
         assertEquals(SkillRouter.Kind.SYSTEM, nav.kind());

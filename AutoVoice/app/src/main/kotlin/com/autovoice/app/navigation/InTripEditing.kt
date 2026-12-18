@@ -23,8 +23,8 @@ internal class InTripEditing(
     companion object {
         private val addCommand = Regex("^(?:再|中途|沿途|顺路|路上|帮我|给我)*(?:添加|加一个|加个|加一站|加上|增加|新增|插入|顺路去|顺便去|中途去|途经(?!点)|先去一下|去趟)|加为途经点|加进去")
         private val another = Regex("^(?:请)?(?:帮我)?换(?:一家|一个|个|一座|座)(加油站|充电站|服务区|洗手间|餐饮|厕所|卫生间)吧?$")
-        private val insertAfter = Regex("^(?:在)?([^，,。！？]+?)(?:之后|后面|后)[，,]?再?(?:加|去)(.+)$")
-        private val insertBefore = Regex("^(?:在)?([^，,。！？]+?)(?:之前|前面|前)[，,]?(?:先去|先?加(?:一个|个)?|插入)(.+)$")
+        private val insertAfter = Regex("^(?:在)?([^，,。！？]+?)(?:之后|后面|后)[，,]?再?(?:添加|新增|增加|插入|加|去)(?:一个|个)?(?:途[经径]点)?(.+)$")
+        private val insertBefore = Regex("^(?:在)?([^，,。！？]+?)(?:之前|前面|前)[，,]?(?:先去|先?(?:添加|新增|增加|插入|加))(?:一个|个)?(?:途[经径]点)?(.+)$")
         private val timeAnchor = Regex("(?:早饭|早餐|午饭|午餐|晚饭|晚餐|上班|下班|开会|散会|睡觉|出发|到家|[一二三四五六七八九十0-9]+点)$")
         private fun insertion(text: String) = (insertBefore.matchEntire(text) ?: insertAfter.matchEntire(text))
             ?.takeUnless { timeAnchor.containsMatchIn(it.groupValues[1]) }
@@ -651,6 +651,11 @@ internal class InTripEditing(
                 val inferred = MapAlongCategory.entries.singleOrNull { target.name.contains(it.label) }
                 return resolvePlace(d, choices, inferred)
             }
+        }
+        if (d.external && choices.isEmpty() && (!query.isNullOrBlank() || !addedPlace.isNullOrBlank())) {
+            d.asking = true
+            d.choices = emptyList()
+            return show(d, "没有查到可确认的地点，请补充城市和地点全名，原路线保持不变", step = Step.NEED_STOP)
         }
         return resolvePlace(d, choices, category)
     }

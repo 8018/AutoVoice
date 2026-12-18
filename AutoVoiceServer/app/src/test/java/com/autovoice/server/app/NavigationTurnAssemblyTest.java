@@ -198,6 +198,16 @@ class NavigationTurnAssemblyTest {
         assertEquals(editing, NavigationTurnService.editingPlace(context.withAttr(TurnContext.EDIT, true), text));
     }
 
+    @org.junit.jupiter.api.Test void afterAnchorSearchesOnlyTheNewPlace() {
+        for (String text : List.of("爱情广场后添加途经点东湖。", "在爱情广场之后插入东湖", "爱情广场后加东湖")) {
+            var args = JSON.createObjectNode();
+            args.putArray("destinations").add("爱情广场").add("东湖");
+            NavigationTurnService.bindBeforeTarget(args, text);
+            assertEquals(List.of("东湖"), JSON.convertValue(args.path("destinations"), List.class));
+            assertFalse(NavigationTurnService.matchesNewPlace(text, "爱情广场"));
+        }
+    }
+
     @org.junit.jupiter.api.Test void beforeAnchorSearchesOnlyTheNewPlace() {
         var args = JSON.createObjectNode().put("location", "test-fix").put("city", "上海");
         args.putArray("destinations").add("东湖").add("爱情广场");

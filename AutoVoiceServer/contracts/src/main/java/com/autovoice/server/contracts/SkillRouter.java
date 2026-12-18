@@ -102,7 +102,7 @@ public final class SkillRouter {
             return Decision.none("non_execution");
         }
         if (EXIT.matcher(input).find()) return Decision.system("exit_dialogue");
-        if (NAVIGATION.matcher(input).find()) return Decision.system("navigation");
+        if (ctx.navigationRequested() || NAVIGATION.matcher(input).find()) return Decision.system("navigation");
         if (CAR_CONTROL.matcher(input).find()) return Decision.system("car_control");
         if (CHAT.matcher(input).find()) return Decision.chat("chat_request");
 
