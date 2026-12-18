@@ -256,7 +256,7 @@ internal fun AssistantScreen(
                         }
                     }
                 } else {
-                    Box(Modifier.fillMaxWidth().padding(horizontal = 2.dp, vertical = 2.dp)) {
+                    Column(Modifier.fillMaxWidth().padding(horizontal = 2.dp, vertical = 2.dp)) {
                         ReplyBody(
                             text = when (phase) {
                                 WindowPhase.CHOOSE -> "去哪个？可以直接说序号"
