@@ -16,6 +16,17 @@ subprojects {
 
         tasks.withType<Test>().configureEach {
             finalizedBy(tasks.named("jacocoTestReport"))
+            if (project.path == ":app") {
+                // NavigationWireReplayTest and app backend wiring depend on AUTOVOICE_SPEECH_BACKEND
+                // and write frames outside the build directory when NAV_REPLAY_DIR is set.
+                inputs.property(
+                    "autovoiceSpeechBackend",
+                    providers.environmentVariable("AUTOVOICE_SPEECH_BACKEND").orElse(""),
+                )
+                outputs.doNotCacheIf("Navigation replay frames are written outside the build directory") {
+                    providers.environmentVariable("NAV_REPLAY_DIR").isPresent
+                }
+            }
         }
         tasks.named<JacocoReport>("jacocoTestReport") {
             dependsOn(tasks.withType<Test>())

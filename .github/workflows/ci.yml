@@ -14,34 +14,85 @@ permissions:
   contents: read
 
 jobs:
+  changes:
+    name: Detect changed paths
+    runs-on: ubuntu-latest
+    permissions:
+      contents: read
+      pull-requests: read
+    outputs:
+      shared_or_ci: ${{ steps.filter.outputs.shared_or_ci || steps.full.outputs.shared_or_ci }}
+      android: ${{ steps.filter.outputs.android || steps.full.outputs.android }}
+      server: ${{ steps.filter.outputs.server || steps.full.outputs.server }}
+      telemetry_web: ${{ steps.filter.outputs.telemetry_web || steps.full.outputs.telemetry_web }}
+      skill_manager_web: ${{ steps.filter.outputs.skill_manager_web || steps.full.outputs.skill_manager_web }}
+    steps:
+      - name: Detect changed paths for pull requests
+        id: filter
+        if: github.event_name == 'pull_request'
+        uses: dorny/paths-filter@v3
+        with:
+          # "every" makes negated patterns exclude files; shared_or_ci is a single brace pattern
+          # so the same quantifier still behaves as a union for it.
+          predicate-quantifier: 'every'
+          filters: |
+            shared_or_ci:
+              - '{shared,tools,.github/workflows}/**'
+            android:
+              - 'AutoVoice/**'
+            server:
+              - 'AutoVoiceServer/**'
+              - '!AutoVoiceServer/telemetry-web/**'
+              - '!AutoVoiceServer/skill-manager-web/**'
+            telemetry_web:
+              - 'AutoVoiceServer/telemetry-web/**'
+            skill_manager_web:
+              - 'AutoVoiceServer/skill-manager-web/**'
+      - name: Run every job for pushes and manual dispatches
+        id: full
+        if: github.event_name != 'pull_request'
+        run: |
+          for group in shared_or_ci android server telemetry_web skill_manager_web; do
+            echo "$group=true" >> "$GITHUB_OUTPUT"
+          done
+
   schema-fixtures:
     name: Schema fixtures
+    needs: changes
     runs-on: ubuntu-latest
+    env:
+      RUN_SCHEMA: ${{ needs.changes.outputs.shared_or_ci == 'true' || needs.changes.outputs.android == 'true' || needs.changes.outputs.server == 'true' }}
     defaults:
       run:
         working-directory: shared
     steps:
       - uses: actions/checkout@v4
+        if: env.RUN_SCHEMA == 'true'
         with:
           fetch-depth: 2
       - name: Detect NLU changes
         id: nlu
-        if: github.event_name == 'pull_request'
+        if: env.RUN_SCHEMA == 'true' && github.event_name == 'pull_request'
         run: |
           if ! git diff --quiet HEAD^ HEAD -- ../AutoVoiceServer/nlu-server; then
             echo "changed=true" >> "$GITHUB_OUTPUT"
           fi
       - uses: actions/setup-node@v4
+        if: env.RUN_SCHEMA == 'true'
         with:
           node-version: 22
           cache: npm
           cache-dependency-path: shared/package-lock.json
-      - run: npm ci
+      - if: env.RUN_SCHEMA == 'true'
+        run: npm ci
       - name: Verify operation catalog consistency (AC-ARCH-5)
+        if: env.RUN_SCHEMA == 'true'
         working-directory: .
         run: node shared/verify-operations-consistency.mjs
-      - run: npm test
+      - if: env.RUN_SCHEMA == 'true'
+        run: npm test
       - name: Check RexUniNLU slot parsing and deployment scripts
+        if: env.RUN_SCHEMA == 'true'
         working-directory: AutoVoiceServer/nlu-server
         run: |
           python3 -m unittest -v
@@ -49,29 +100,36 @@ jobs:
           bash -n install-dev.sh
           bash -n upload-runtime.sh
       - name: Verify model export and portable CPU runtime on NLU changes
-        if: steps.nlu.outputs.changed == 'true'
+        if: env.RUN_SCHEMA == 'true' && steps.nlu.outputs.changed == 'true'
         uses: actions/setup-python@v5
         with:
           python-version: '3.13'
       - name: Exercise dev NLU packaging
-        if: steps.nlu.outputs.changed == 'true'
+        if: env.RUN_SCHEMA == 'true' && steps.nlu.outputs.changed == 'true'
         working-directory: AutoVoiceServer/nlu-server
         run: bash build.sh
       - name: Navigation regression cases
+        if: env.RUN_SCHEMA == 'true'
         working-directory: .
         run: |
           node tools/qa/navigation-acceptance-catalog.mjs
           node --test tools/qa/tests/*.test.mjs
       - name: Check dev telemetry maintenance
+        if: env.RUN_SCHEMA == 'true'
         working-directory: AutoVoiceServer/deploy
         run: |
           python3 -B -m unittest test_dev_quality
           bash -n install-quality-https.sh
           bash -n quality-https.sh
           bash verify-deploy-workflows.sh
+      - name: Skip schema checks when no relevant files changed
+        if: env.RUN_SCHEMA != 'true'
+        working-directory: .
+        run: 'echo "Skipped: no relevant files changed"'
 
   server-gradle:
     name: Server (${{ matrix.backend }}) tests and coverage
+    needs: changes
     runs-on: ubuntu-latest
     strategy:
       fail-fast: false
@@ -81,20 +139,27 @@ jobs:
           - backend: omni
     env:
       AUTOVOICE_SPEECH_BACKEND: ${{ matrix.backend }}
+      RUN_SERVER: ${{ needs.changes.outputs.shared_or_ci == 'true' || needs.changes.outputs.server == 'true' }}
+      GRADLE_OPTS: "-Dorg.gradle.jvmargs=-Xmx4096m -XX:MaxMetaspaceSize=1024m -Dfile.encoding=UTF-8"
     defaults:
       run:
         working-directory: AutoVoiceServer
     steps:
       - uses: actions/checkout@v4
+        if: env.RUN_SERVER == 'true'
       - uses: actions/setup-java@v4
+        if: env.RUN_SERVER == 'true'
         with:
           distribution: temurin
           java-version: 21
       - uses: actions/setup-node@v4
+        if: env.RUN_SERVER == 'true'
         with:
           node-version: 22
       - uses: gradle/actions/setup-gradle@v4
+        if: env.RUN_SERVER == 'true'
       - name: Verify dev deployment isolation
+        if: env.RUN_SERVER == 'true'
         run: |
           bash -n deploy/init-dev.sh deploy/deploy-release.sh deploy/install-resource-guards.sh deploy/ssh-retry.sh deploy/upload-release-chunks.sh deploy/upload-release-chunks-test.sh deploy/verify-deploy-workflows.sh
           bash deploy/upload-release-chunks-test.sh
@@ -102,18 +167,28 @@ jobs:
           test "$(grep -c '^SKILL_MANAGER_URL=' deploy/env.example-dev)" -eq 1
           grep -Fqx 'SKILL_MANAGER_URL=http://127.0.0.1:8093' deploy/env.example-dev
           grep -Fq "expected_skill_manager_url='SKILL_MANAGER_URL=http://127.0.0.1:8093'" deploy/deploy-release.sh
-      - run: ./gradlew verifyServerModuleBoundaries test :app:bootJar
+      - name: Run server tests and build
+        if: env.RUN_SERVER == 'true'
         env:
           NAV_REPLAY_DIR: ${{ runner.temp }}/navigation-replay
+        run: |
+          if [ "${{ matrix.backend }}" = "classic" ]; then
+            ./gradlew :speech-classic:test :gateway:test :app:test
+          else
+            ./gradlew verifyServerModuleBoundaries test :app:bootJar
+          fi
       - name: Enforce aggregate server line coverage
+        if: env.RUN_SERVER == 'true'
         run: node ../shared/verify-jacoco-coverage.mjs 75 .
       - name: Record build artifact digest
         # D13:记录 CI 产物摘要(部署提升同一产物时可比对),不改变既有门禁
+        if: env.RUN_SERVER == 'true' && matrix.backend == 'omni'
         run: |
           sha256sum app/build/libs/app.jar > app.jar.sha256
           echo "=== app.jar digest ==="
           cat app.jar.sha256
       - name: Verify unified app.jar contains both speech backends for runtime switching
+        if: env.RUN_SERVER == 'true' && matrix.backend == 'omni'
         shell: bash
         run: |
           JAR=app/build/libs/app.jar
@@ -122,7 +197,7 @@ jobs:
           jar tf "$JAR" | grep -q 'BOOT-INF/lib/llm.jar'
           jar tf "$JAR" | grep -q 'BOOT-INF/lib/asr-gateway.jar'
       - name: Upload server reports and digest
-        if: always()
+        if: always() && env.RUN_SERVER == 'true'
         uses: actions/upload-artifact@v4
         with:
           name: server-${{ matrix.backend }}-test-and-coverage-reports
@@ -132,6 +207,7 @@ jobs:
             AutoVoiceServer/**/build/reports/jacoco/test/**
             AutoVoiceServer/app.jar.sha256
       - name: Upload synthetic gateway frames
+        if: env.RUN_SERVER == 'true'
         uses: actions/upload-artifact@v4
         with:
           name: navigation-frames-${{ matrix.backend }}-${{ github.sha }}
@@ -141,9 +217,15 @@ jobs:
             ${{ runner.temp }}/navigation-replay/*/*/*/frames.jsonl
             ${{ runner.temp }}/navigation-replay/*/*/*/expected.json
             ${{ runner.temp }}/navigation-replay/*/*/*/manifest.json
+      - name: Skip server checks when no relevant files changed
+        if: env.RUN_SERVER != 'true'
+        working-directory: .
+        run: 'echo "Skipped: no relevant files changed"'
 
-  android-gradle:
-    name: Android tests, lint and build
+  android-test-and-apk:
+    name: Android unit tests, coverage and APKs
+    needs: changes
+    if: needs.changes.outputs.shared_or_ci == 'true' || needs.changes.outputs.android == 'true'
     runs-on: ubuntu-latest
     defaults:
       run:
@@ -151,6 +233,7 @@ jobs:
     env:
       # dev 分支及以 dev 为目标的 PR 固定连接 dev；main/生产验收构建固定连接生产。
       AUTOVOICE_APP_ENV: ${{ (github.ref_name == 'dev' || github.base_ref == 'dev') && 'dev' || 'prod' }}
+      GRADLE_OPTS: "-Dorg.gradle.jvmargs=-Xmx4096m -XX:MaxMetaspaceSize=1024m -Dfile.encoding=UTF-8"
     steps:
       - uses: actions/checkout@v4
       - uses: actions/setup-java@v4
@@ -166,25 +249,22 @@ jobs:
           # Install only the supported base package; pinned platform/build tools follow below.
           packages: platform-tools
       - uses: gradle/actions/setup-gradle@v4
-      - run: sdkmanager "platforms;android-34" "build-tools;34.0.0"
+      - name: Ensure Android SDK 34 platform and build tools
+        run: |
+          if [ ! -d "$ANDROID_HOME/platforms/android-34" ] || [ ! -d "$ANDROID_HOME/build-tools/34.0.0" ]; then
+            sdkmanager "platforms;android-34" "build-tools;34.0.0"
+          fi
       - name: Test both Android flavors and build compile-only CI APKs
         run: |
-          ./gradlew test lint :app:testIflytekDebugUnitTest :app:testOpenDebugUnitTest \
-            :app:lintIflytekDebug :app:lintOpenDebug :app:assembleIflytekDebug :app:assembleOpenDebug \
-            androidUnitTestCoverage verifyEngineBoundary verifyBusinessBoundary verifyCommunicationBoundary verifyTtsBoundary -PuseIflytekStub=true
+          ./gradlew jvmUnitTest androidUnitTestCoverage \
+            :app:assembleIflytekDebug :app:assembleOpenDebug \
+            verifyEngineBoundary verifyBusinessBoundary verifyCommunicationBoundary verifyTtsBoundary \
+            -PuseIflytekStub=true
       - name: Verify native tooling and CI APK contents
         run: |
           python3 -m unittest discover -s tools/native/tests
           python3 tools/native/verify_apk.py iflytek-ci app/build/outputs/apk/iflytek/debug/app-iflytek-debug.apk
           python3 tools/native/verify_apk.py open-ci app/build/outputs/apk/open/debug/app-open-debug.apk
-      - name: Verify release build disables cleartext traffic
-        run: |
-          ./gradlew :app:processIflytekReleaseMainManifest :app:processOpenReleaseMainManifest -PuseIflytekStub=true
-          for manifest in \
-            app/build/intermediates/merged_manifest/iflytekRelease/processIflytekReleaseMainManifest/AndroidManifest.xml \
-            app/build/intermediates/merged_manifest/openRelease/processOpenReleaseMainManifest/AndroidManifest.xml; do
-            grep -q 'usesCleartextTraffic="false"' "$manifest" || { echo "::error::$manifest must disable cleartext traffic"; exit 1; }
-          done
       - name: Enforce Android line coverage baselines
         run: |
           node ../shared/verify-jacoco-coverage.mjs 70 \
@@ -211,25 +291,100 @@ jobs:
           node ../shared/verify-jacoco-coverage.mjs 20 \
             engine/adapter-iflytek/build/reports/jacoco/jacocoIflytekDebugUnitTestReport/jacocoIflytekDebugUnitTestReport.xml \
             engine/adapter-iflytek/build/reports/jacoco/jacocoOpenDebugUnitTestReport/jacocoOpenDebugUnitTestReport.xml
-      - name: Upload Android reports
+      - name: Upload Android test and coverage reports
         if: always()
         uses: actions/upload-artifact@v4
         with:
-          name: android-test-lint-and-coverage-reports
+          name: android-test-and-coverage-reports
           path: |
             AutoVoice/**/build/test-results/**/*.xml
             AutoVoice/**/build/reports/tests/**
-            AutoVoice/**/build/reports/lint-results-*
             AutoVoice/**/build/reports/jacoco/**
+
+  android-lint-and-manifest:
+    name: Android lint and release manifest checks
+    needs: changes
+    if: needs.changes.outputs.shared_or_ci == 'true' || needs.changes.outputs.android == 'true'
+    runs-on: ubuntu-latest
+    defaults:
+      run:
+        working-directory: AutoVoice
+    env:
+      AUTOVOICE_APP_ENV: ${{ (github.ref_name == 'dev' || github.base_ref == 'dev') && 'dev' || 'prod' }}
+      GRADLE_OPTS: "-Dorg.gradle.jvmargs=-Xmx4096m -XX:MaxMetaspaceSize=1024m -Dfile.encoding=UTF-8"
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: 21
+      - uses: android-actions/setup-android@v4
+        with:
+          packages: platform-tools
+      - uses: gradle/actions/setup-gradle@v4
+      - name: Ensure Android SDK 34 platform and build tools
+        run: |
+          if [ ! -d "$ANDROID_HOME/platforms/android-34" ] || [ ! -d "$ANDROID_HOME/build-tools/34.0.0" ]; then
+            sdkmanager "platforms;android-34" "build-tools;34.0.0"
+          fi
+      - name: Lint Debug variants and check release manifests
+        run: |
+          ./gradlew androidDebugLint \
+            :app:processIflytekReleaseMainManifest :app:processOpenReleaseMainManifest \
+            -PuseIflytekStub=true
+      - name: Verify release build disables cleartext traffic
+        run: |
+          for manifest in \
+            app/build/intermediates/merged_manifest/iflytekRelease/processIflytekReleaseMainManifest/AndroidManifest.xml \
+            app/build/intermediates/merged_manifest/openRelease/processOpenReleaseMainManifest/AndroidManifest.xml; do
+            grep -q 'usesCleartextTraffic="false"' "$manifest" || { echo "::error::$manifest must disable cleartext traffic"; exit 1; }
+          done
+      - name: Upload Android lint reports
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: android-lint-reports
+          path: AutoVoice/**/build/reports/lint-results-*
+
+  android-gradle:
+    name: Android tests, lint and build
+    needs: [changes, android-test-and-apk, android-lint-and-manifest]
+    if: always()
+    runs-on: ubuntu-latest
+    steps:
+      - name: Require both Android jobs to pass or be skipped together
+        env:
+          CHANGES_RESULT: ${{ needs.changes.result }}
+          TEST_RESULT: ${{ needs.android-test-and-apk.result }}
+          LINT_RESULT: ${{ needs.android-lint-and-manifest.result }}
+        run: |
+          echo "changes: $CHANGES_RESULT"
+          echo "android-test-and-apk: $TEST_RESULT"
+          echo "android-lint-and-manifest: $LINT_RESULT"
+          if [ "$CHANGES_RESULT" != "success" ]; then
+            echo "::error::Changed-path detection did not succeed"
+            exit 1
+          fi
+          if [ "$TEST_RESULT" = "success" ] && [ "$LINT_RESULT" = "success" ]; then
+            exit 0
+          fi
+          if [ "$TEST_RESULT" = "skipped" ] && [ "$LINT_RESULT" = "skipped" ]; then
+            echo "Skipped: no relevant files changed"
+            exit 0
+          fi
+          echo "::error::Android tests, lint and build failed or were only partially run"
+          exit 1
 
   android-navigation-replay:
     name: Android navigation replay (82 variants)
-    needs: server-gradle
+    needs: [changes, server-gradle]
+    if: needs.changes.outputs.shared_or_ci == 'true' || needs.changes.outputs.server == 'true'
     runs-on: ubuntu-latest
     env:
       AUTOVOICE_APP_ENV: ${{ (github.ref_name == 'dev' || github.base_ref == 'dev') && 'dev' || 'prod' }}
       NAV_REPLAY_DIR: ${{ github.workspace }}/navigation-replay
       NAV_REPLAY_COMMIT: ${{ github.sha }}
+      GRADLE_OPTS: "-Dorg.gradle.jvmargs=-Xmx4096m -XX:MaxMetaspaceSize=1024m -Dfile.encoding=UTF-8"
     steps:
       - uses: actions/checkout@v4
       - uses: actions/download-artifact@v4
@@ -249,7 +404,11 @@ jobs:
         with:
           packages: platform-tools
       - uses: gradle/actions/setup-gradle@v4
-      - run: sdkmanager "platforms;android-34" "build-tools;34.0.0"
+      - name: Ensure Android SDK 34 platform and build tools
+        run: |
+          if [ ! -d "$ANDROID_HOME/platforms/android-34" ] || [ ! -d "$ANDROID_HOME/build-tools/34.0.0" ]; then
+            sdkmanager "platforms;android-34" "build-tools;34.0.0"
+          fi
       - name: Replay both backends through Android
         working-directory: AutoVoice
         run: |
@@ -267,6 +426,7 @@ jobs:
 
   web:
     name: ${{ matrix.name }} lint, test, coverage and build
+    needs: changes
     runs-on: ubuntu-latest
     strategy:
       fail-fast: false
@@ -275,34 +435,53 @@ jobs:
           - name: Telemetry Web
             directory: AutoVoiceServer/telemetry-web
             artifact: telemetry-web-coverage
+            group: telemetry_web
           - name: Skill Manager Web
             directory: AutoVoiceServer/skill-manager-web
             artifact: skill-manager-web-coverage
+            group: skill_manager_web
+    env:
+      RUN_WEB: ${{ needs.changes.outputs.shared_or_ci == 'true' || needs.changes.outputs[matrix.group] == 'true' }}
     defaults:
       run:
         working-directory: ${{ matrix.directory }}
     steps:
       - uses: actions/checkout@v4
+        if: env.RUN_WEB == 'true'
       - uses: actions/setup-node@v4
+        if: env.RUN_WEB == 'true'
         with:
           node-version: 22
           cache: npm
           cache-dependency-path: ${{ matrix.directory }}/package-lock.json
-      - run: npm ci
-      - run: npm run lint
-      - run: npm test
-      - run: npm run coverage
-      - run: npm run build
+      - if: env.RUN_WEB == 'true'
+        run: npm ci
+      - if: env.RUN_WEB == 'true'
+        run: npm run lint
+      - if: env.RUN_WEB == 'true'
+        run: npm test
+      - if: env.RUN_WEB == 'true'
+        run: npm run coverage
+      - if: env.RUN_WEB == 'true'
+        run: npm run build
       - name: Upload Web coverage
-        if: always()
+        if: always() && env.RUN_WEB == 'true'
         uses: actions/upload-artifact@v4
         with:
           name: ${{ matrix.artifact }}
           path: ${{ matrix.directory }}/coverage
+      - name: Skip Web checks when no relevant files changed
+        if: env.RUN_WEB != 'true'
+        working-directory: .
+        run: 'echo "Skipped: no relevant files changed"'
 
   gateway-protocol-conformance:
     name: Gateway protocol conformance (real handler harness)
+    needs: changes
+    if: needs.changes.outputs.shared_or_ci == 'true' || needs.changes.outputs.server == 'true'
     runs-on: ubuntu-latest
+    env:
+      GRADLE_OPTS: "-Dorg.gradle.jvmargs=-Xmx4096m -XX:MaxMetaspaceSize=1024m -Dfile.encoding=UTF-8"
     steps:
       - uses: actions/checkout@v4
       - uses: actions/setup-java@v4
