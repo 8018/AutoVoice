@@ -1,6 +1,6 @@
 # 通用业务DM运行时批次
 
-2026-11-25 执行状态：本批代码、878 服务端/594 Android/58 QA/23 模拟器测试已完成；dev `4a4359b336ec0f5b1e7df1a0c96e26e6dffeddcb` 已实际部署。最终完整门禁因高德 `USER_DAILY_QUERY_OVER_LIMIT` 失败，**本批不打完成勾，下一功能批生产代码尚未开始**。之前同一部署版本的原四门禁和新增9条业务协议通过材料保留，不能覆盖最新失败。详见 [证据](../../qa/navigation-completion-runs/20261125-dialogue-runtime/README.md)。
+2026-11-25 执行状态：本批代码、878 服务端/594 Android/58 QA/23 模拟器测试已完成；dev `4a4359b336ec0f5b1e7df1a0c96e26e6dffeddcb` 已实际部署。最终完整门禁因高德 `USER_DAILY_QUERY_OVER_LIMIT` 失败，**本批不打完成勾，下一功能批生产代码尚未开始**。之前同一部署版本的原四门禁和新增9条业务协议通过材料保留，不能覆盖最新失败。详见 [证据](../../99-archive/qa/navigation-completion-runs/20261125-dialogue-runtime/README.md)。
 
 恢复外部额度后先跑 `SDK/run-dialogue-runtime-dev-gate.ps1 -EvidenceDirectory docs/qa/navigation-completion-runs/20261125-dialogue-runtime`（会保留上一轮日志并核对实际部署SHA）；通过后更新 `summarize-dialogue-runtime-gate.py` / `finalize-dialogue-runtime-evidence.py` 的材料，再连续执行剩余功能，不以本批通过为整个任务结束。
 

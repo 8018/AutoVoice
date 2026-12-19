@@ -2,7 +2,7 @@
 
 **目标**　在一个 Engine 实例上提供十项公共操作，让 App、DM 和识别管线各自只依赖其实际使用的能力。
 
-**基线**　`dev@e7f684dd`。本计划落实本次讨论的详细设计。此前的 [Engine 门面设计](../specs/2026-12-07-engine-facade-design.md) 和 [PHB110 验收记录](../../qa/engine-facade-device-20261207.md) 是行为基线。
+**基线**　`dev@e7f684dd`。本计划落实本次讨论的详细设计。此前的 [Engine 门面设计](../specs/2026-12-07-engine-facade-design.md) 和 [PHB110 验收记录](../../99-archive/qa/engine-facade-device-20261207.md) 是行为基线。
 
 **执行方式**　建议用 `superpowers:executing-plans` 在同一功能分支按任务顺序执行。技术栈沿用 Kotlin、协程、Gradle Android product flavors、JUnit 和 AndroidJUnitRunner。下列 Gradle 命令在 `AutoVoice/` 下执行。
 
@@ -69,7 +69,7 @@ Open 和讯飞整链继续在编译时二选一。Android 当前支持 `MONO_INP
 
 ### 6. 双渠道真机验收，通过 PR 合入
 
-- [ ] 使用各自真实渠道的 SDK 和已有模型，以 `-PengineDeviceTestFixtures=true` 构建目标 APK 与 AndroidTest APK。按 [设备验收记录](../../qa/engine-facade-device-20261207.md) 准备 PHB110 回放样本，运行 AndroidJUnitRunner 时传 `-e requireOfflineSemanticFixture true`。记录目标提交、设备、用例数、失败或跳过项。
+- [ ] 使用各自真实渠道的 SDK 和已有模型，以 `-PengineDeviceTestFixtures=true` 构建目标 APK 与 AndroidTest APK。按 [设备验收记录](../../99-archive/qa/engine-facade-device-20261207.md) 准备 PHB110 回放样本，运行 AndroidJUnitRunner 时传 `-e requireOfflineSemanticFixture true`。记录目标提交、设备、用例数、失败或跳过项。
 - [ ] Open 既有 13 项、讯飞既有 12 项须全部通过；新增测试另计。逐项确认首轮唤醒、手动录音、自动续听的独立录音 ID、播报打断、前后台、同进程释放重建。讯飞再覆盖重新安装后冷启动。用真实渠道打包检查确认每个 APK 仅带所选链路。
 - [ ] 更新 QA 记录，在功能分支提交并推送，向远程 `dev` 发 PR。执行现有 CI、双渠道 lint、覆盖率及包内容检查。GitHub 合并成功后，本地 `dev` 执行 `git pull --ff-only origin dev`，核对本地与远程哈希。
 

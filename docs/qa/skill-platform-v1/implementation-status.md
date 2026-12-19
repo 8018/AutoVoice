@@ -1,4 +1,6 @@
-> 这是早期阶段记录。现行范围只验收单网关，下文涉及多个网关的计划已取消。后续变更与验证范围见 [收尾记录](closeout-2026-12-17.md)。
+> 这是早期阶段记录。现行范围只验收单网关，下文涉及多个网关的计划已取消。后续变更与验证范围见 [收尾记录](../../99-archive/qa/skill-platform-v1/closeout-2026-12-17.md)。
+
+> 核对验收标准与收尾记录的基准。原型验证、工作树测试与 dev 试点分别保留证据。 参见 [Skill 平台 V1 验收标准](../skill-platform-ui-v1/acceptance.md)、[Skill 平台 V1 收尾验收记录](../../99-archive/qa/skill-platform-v1/closeout-2026-12-17.md)。
 
 # Skill 平台 V1 实现状态与验收追踪
 

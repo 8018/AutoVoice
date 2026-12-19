@@ -10,7 +10,7 @@
 
 日常搜索已按用户最新选择恢复高德。既有候选展示、明确选择、路线预览/选路与启动、导航状态及本地常用地址/目的地历史、行中增删重排草稿继续保留。截至12月3日，各协议/行中提交/途经点/属性/授权/有序行程/补能/属性修订批分别完成离线与完整dev门禁；原始208表达与两份冻结云端基线未变。真人和驾驶测试仍暂停。
 
-最终软件证据：服务端1081、Android643、QA59；模拟器Runtime62+2独立进程、真实SDK混合坐标1项通过。当前dev完整text53/route3/voice8/dialogue9/statistics3通过，版本5a94c3849b442ad03abbcccfc4dcc5c8b0f32a82。各层不互相替代，来源端口用受控观察的正常用例不代表真实供应方可用。见[交接](handoff/2026-12-03-navigation-software-progress.md)。
+最终软件证据：服务端1081、Android643、QA59；模拟器Runtime62+2独立进程、真实SDK混合坐标1项通过。当前dev完整text53/route3/voice8/dialogue9/statistics3通过，版本5a94c3849b442ad03abbcccfc4dcc5c8b0f32a82。各层不互相替代，来源端口用受控观察的正常用例不代表真实供应方可用。见[交接](99-archive/sources/handoff/2026-12-03-navigation-software-progress.md)。
 
 ## 仍未完成
 
@@ -26,3 +26,9 @@
 I04/I05已取消，不属于未完成清单。历史绑定事实：MainViewModel的`currentUserId`仍返回DEVICE_PROFILE_ID；服务器SessionContext.owner定义的是认证设备，不是账号或声纹。既有SavedNavigationPlaces的确认/导航守卫及BusinessTaskStore的owner/session/generation测试证明现有边界，不证明真实账号或多说话人功能。
 
 后续接入必须先给出实际供应方/认证来源的契约与可运行输入，再按既有REM1用例绑定正常、失败、边界、多轮行为。不能仅新增参考假实现后宣称完成。当前剩余是上述真实供应方/来源及外部验收，不能用已完成的软件策略或安全拒绝替代。来源重读跨过原提案期限时，实际业务服务仍拒绝迟到结果，不能为保留草稿延长旧授权。
+
+## 关联设计与适用范围
+
+交接范围包括行中修改、停止、绕行、补能和动态属性确认。I04 账号与 I05 多说话人已取消。模拟器可验证状态转换，真实车辆、桩和能耗数据仍需独立证据。继续开发前逐条对照统一验收手册。
+
+来源：[导航续作交接（2026-12-03）](99-archive/sources/handoff/2026-12-03-navigation-software-progress.md)

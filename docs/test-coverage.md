@@ -1,5 +1,7 @@
 # 测试覆盖率基线
 
+> 历史基线用于比较。当前门槛核对 [CI 工作流](../.github/workflows/ci.yml) 及 [覆盖率校验](../shared/verify-jacoco-coverage.mjs)。Web、JVM 与 Android 分开报告。 参见 [AutoVoice GitHub CI 性能优化方案（2026-12-19）](superpowers/plans/2026-12-19-ci-optimization.md)。
+
 更新日期：2026-09-10
 
 ## 统计口径

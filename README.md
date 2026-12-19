@@ -2,7 +2,7 @@
 
 小麦是面向车载场景的 Android 语音助手。你可以用一句话调节模拟空调、发起导航，或生成一份能在对话弹窗里阅读的旅行攻略。
 
-[快速开始](#快速开始) · [系统架构](docs/current-architecture.md) · [端云协议](shared/protocol.md) · [真机验收](docs/runbook.md)
+[文档中心](docs/README.md) · [快速开始](#快速开始) · [系统架构](docs/current-architecture.md) · [端云协议](shared/protocol.md) · [真机验收](docs/runbook.md)
 
 ## 可以试着这样说
 

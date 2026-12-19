@@ -1,5 +1,7 @@
 # AutoVoice 技能管理平台 V2 · 产品需求与实施计划
 
+> 本目录为 V2 评审材料。已交付范围另查 V1 跟踪记录。交互、架构和回放结果各自有独立版本。 参见 [Skill 平台 V1 实现状态与验收追踪](../skill-platform-v1/implementation-status.md)。
+
 2026-12-13 评审稿。配套 [交互原型](prototype.html) · [UI/UE 说明](experience.md) · [架构评估](architecture.md) · [业务验收用例](../skill-business-cases.md)。新入口、数据模型与里程碑以本文为准。原有逐轮证据、业务断言、回归和发布要求继续有效。
 
 ## 1. 产品决策

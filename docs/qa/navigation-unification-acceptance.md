@@ -163,3 +163,9 @@ if ($LASTEXITCODE) { throw "Evidence gate tests failed" }
 | 产物 | 检查 app.jar 内依赖及两款 APK 的 DEX。旧服务端模块与 Android 旧执行器、会话、草稿类均已移除。保留 NavigationInputController、NavigationRuntime、AmapExitService。 |
 
 本地附件 `t13-evidence.zip` 的 SHA-256 为 `642068147e48917c030cf1962cf93219db18d5a13604c96351800546123bf234`。检出上述代码版本后，分别对解压后的 Iflytek 和 Open 目录执行 `node shared/verify-navigation-replay.mjs <目录>`。报告仅覆盖本地构建和模拟执行效果，未验证真实唤醒窗口、高德退出或在途回滚。
+
+## 关联设计与适用范围
+
+按原用例 ID 保留输入、候选与失败条件。地点歧义时测试明确选择和取消，不能沿用自动选择最近地点的旧断言。将 T01–T13 分别映射到自动化结果、设备结果与发布基准。下列两份材料仍由用例工具按原路径读取或生成。
+
+来源：[导航验收测试用例 v2](../navigation-test-cases.md) · [导航先测试后开发：需求与架构验收用例](../navigation-test-first-plan.md)

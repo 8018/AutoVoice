@@ -1,5 +1,7 @@
 # TTS、语音引擎与语音业务三模块详细设计
 
+> 本文为分期方案。核对当前模块归属时，区分已执行的拆分与后续目标。 参见 [当前架构入口](current-architecture.md)、[客户端通信、TTS 与业务边界](client-architecture-boundaries.md)。
+
 日期：2026-09-29。状态：分期实施中。本文件描述目标方案；当前落地范围以第 17 节为准，不能把过渡装配当作最终模块边界。修订：NLU 不重复判断当前对话轮；下电通过重置 DM、停止录音/网络/播放完成，不新增逐请求或批量取消公共接口。
 
 ## 1. 设计结论与已确认需求
@@ -901,12 +903,12 @@ DM 准入边界补强：`DialogueStateMachine.onSpeechCommitted` 不再从 `DORM
 - [现有 RecordingCoordinator](../AutoVoice/app/src/main/kotlin/com/autovoice/app/RecordingCoordinator.kt)
 - [现有语音引擎契约](../AutoVoice/voice-core/src/main/kotlin/com/autovoice/voicecore/SpeechPipeline.kt)
 - [本地语音引擎](../AutoVoice/app/src/main/kotlin/com/autovoice/app/LocalSpeechEngines.kt)
-- [云端语音引擎](../AutoVoice/app/src/main/kotlin/com/autovoice/app/CloudSpeechEngines.kt)
+- [云端语音引擎](../AutoVoice/engine/src/main/kotlin/com/autovoice/voiceengine/cloud/CloudSpeechEngines.kt)
 - [当前仲裁器](../AutoVoice/engine/src/main/kotlin/com/autovoice/voiceengine/arbiter/OnDeviceRaceArbiter.kt)
 - [五阶段对话设计](dialogue-state-review-2026-09-29.md)
 - [事件顺序与采集归属](conversation-event-order.md)
-- [TTS 统一输出](../AutoVoice/tts/src/main/kotlin/com/autovoice/tts/TtsOutput.kt)
+- [TTS 统一输出](../AutoVoice/tts/api/src/main/kotlin/com/autovoice/tts/TtsOutput.kt)
 - [现有端云协议](../shared/protocol.md)
-- [客户端协议发送](../AutoVoice/app/src/main/kotlin/com/autovoice/app/GatewayProtocolSender.kt)
+- [客户端协议发送](../AutoVoice/common/src/main/kotlin/com/autovoice/common/GatewayProtocolSender.kt)
 - [服务端网关](../AutoVoiceServer/gateway/src/main/java/com/autovoice/server/gateway/VoiceGatewayHandler.java)
 - [现有服务端音频流水线](../AutoVoiceServer/gateway/src/main/java/com/autovoice/server/gateway/SegmentPipeline.java)

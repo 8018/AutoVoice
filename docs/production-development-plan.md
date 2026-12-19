@@ -1,7 +1,9 @@
 # AutoVoice 生产化开发计划
 
-制定日期：2026-09-11。依据：[生产架构评估](production-architecture-review-2026-09-11.md)。
-初始代码基线：`a6951ec`。本页的工作包状态是历史推进记录，未逐项追踪后续 PR；当前架构和未验收边界以 [当前架构入口](current-architecture.md) 与 [2026-09-27 复评](architecture-review-2026-09-27.md) 为准，不应把下表的旧“开发中”状态当成当前发布结论。
+> 工作包编号沿用原计划。发布前单独核实 D13 数据恢复、D14/D15 决策和 D16 环境证据。 参见 [D14 / D15 决策请求(2026-09-12)](d14-d15-decision-request.md)、[D16 执行清单(可操作版,2026-09-12)](d16-execution-runbook.md)。
+
+制定日期：2026-09-11。依据：[生产架构评估](99-archive/production-architecture-review-2026-09-11.md)。
+初始代码基线：`a6951ec`。本页的工作包状态是历史推进记录，未逐项追踪后续 PR；当前架构和未验收边界以 [当前架构入口](current-architecture.md) 与 [2026-09-27 复评](99-archive/architecture-review-2026-09-27.md) 为准，不应把下表的旧“开发中”状态当成当前发布结论。
 
 ## 1. 目标、范围与原则
 

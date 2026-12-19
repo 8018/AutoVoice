@@ -1,5 +1,7 @@
 # 飞飞长文本上屏设计
 
+> 一期负责逐字显示和界面认领，二期负责新闻流。后续补丁与设备验证分别记录。 参见 [飞飞长文本上屏 · 节点验证与放行表](../../qa/long-text-typewriter-2026-12-15.md)。
+
 2026-12-15 · 方案待评审 · 适用 Android 主界面和系统助手窗
 
 [一期实施](../plans/2026-12-15-long-text-typewriter.md) · [二期实施](../plans/2026-12-15-news-streaming.md) · [节点验证和基线](../../qa/long-text-typewriter-2026-12-15.md)

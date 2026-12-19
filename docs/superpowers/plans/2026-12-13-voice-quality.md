@@ -1,6 +1,6 @@
 # 语音统计平台首版实施计划
 
-> 2026-12-13 已完成本地开发和合成验收，详见[实测记录](../../qa/voice-quality-acceptance.md)。以下保留原始任务清单供复核。T9 的实际部署、发布回滚和真实设备验证尚未执行。
+> 2026-12-13 已完成本地开发和合成验收，详见[实测记录](../../99-archive/qa/voice-quality-acceptance.md)。以下保留原始任务清单供复核。T9 的实际部署、发布回滚和真实设备验证尚未执行。
 
 **目标**　交付可独立复算的质量总览，使工程师能在两次点击内从异常计数定位到原始事件。
 
@@ -156,7 +156,7 @@ it("renders G1", async () => {
 
 ### T8　独立对账和受控压测 · Q1–Q6
 
-新增 P/audit.py、P/load.py、P/test_audit.py、P/README.md，报告模板 docs/qa/voice-quality-acceptance.md。脚本仅用标准库，输入脱敏备份或隔离的合成库。
+新增 P/audit.py、P/load.py、P/test_audit.py、P/README.md，报告模板 docs/99-archive/qa/voice-quality-acceptance.md。脚本仅用标准库，输入脱敏备份或隔离的合成库。
 
 - [ ] 先写 test_detects_missing_b，故意把导出结果的播放失败数改成 0，断言审计退出码为 1 且报告 playback.failed。运行 P 确认失败。
 - [ ] 实现 audit.py --db <backup> --export <directory>。用 Python 原始 JSON 与集合重算，禁止调用 Java reducer 或读取聚合结果列。导出目录包括 summary.json、筛选条件和各页 ID 文件。比较计数、分位数、均值、全部筛选集合。退出码 0 一致、1 有差异、2 输入不完整。
@@ -165,7 +165,7 @@ it("renders G1", async () => {
 
 ### T9　构建、试用和回滚演练 · Q5/Q6
 
-修改 AutoVoiceServer/deploy/README.md，核验 AutoVoiceServer/telemetry/src/main/resources/static/telemetry 和 docs/qa/voice-quality-acceptance.md。
+修改 AutoVoiceServer/deploy/README.md，核验 AutoVoiceServer/telemetry/src/main/resources/static/telemetry 和 docs/99-archive/qa/voice-quality-acceptance.md。
 
 - [ ] 在隔离部署先验证旧页面可用，记录当前制品版本。核对同源管理代理认证与路径范围，禁止浏览器打包令牌。
 - [ ] 执行 npm.cmd run build。Vite 会清空目标静态目录，先确认没有待保留的手工文件。检查入口引用的 JS/CSS 存在，重新执行 .\gradlew.bat :telemetry:test。确认打包后的 /telemetry/ 使用新资源。

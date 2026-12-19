@@ -20,7 +20,7 @@ QualityLoadTest 在 127.0.0.1 随机端口创建临时 Spring 服务、独立令
 
 audit.py 以只读模式打开一致性备份。输入目录包含 summary.json（原始接口响应）和 ids.json（筛选键到所有页轮次 ID 数组的映射）。至少提供 all、abnormal=true。还支持 primary、arbiter、execution、playback、spanState 的单条件集合。采集期间冻结写入，使用同一 snapshot，发生 409 就重新导出。比对重复 ID、遗漏、分位数和状态计数，均值允许误差 0.01 毫秒。退出码 0 表示一致，1 表示存在差异，2 表示输入不完整或不可读。不要提交真实数据、令牌、录音或数据库。
 
-压测库只对账汇总和写入 ID 清单。G1 另对账 26 个列表集合。详见[验收记录](../../docs/qa/voice-quality-acceptance.md)。
+压测库只对账汇总和写入 ID 清单。G1 另对账 26 个列表集合。详见[验收记录](../../docs/99-archive/qa/voice-quality-acceptance.md)。
 
 ## Telemetry 2.0（独立审计 / G2 黄金样本 / 并发压测）
 

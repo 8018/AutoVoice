@@ -36,7 +36,7 @@
 | P6 回归 | 双变体单测、模块边界、Classic 和 Omni 合成网关回放分别执行。回放集覆盖已有协议场景，新增对话由上列测试覆盖 | NavigationWireReplayTest、shared/verify-navigation-replay.mjs |
 | P7 实机 | 待连接具备高德 SDK 和定位能力的设备验证 | 见下方清单 |
 
-[V2 逐项核对与本地性能样本](../../qa/2026-12-16-v2-local-acceptance.md)
+[V2 逐项核对与本地性能样本](../../99-archive/qa/2026-12-16-v2-local-acceptance.md)
 
 ### 待实机核验
 

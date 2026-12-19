@@ -1,5 +1,7 @@
 # AutoVoice 端云对话管理设计与落地规划
 
+> 对照实际模块和协议字段，区分目标方案与当前已接入的业务能力。 参见 [当前架构入口](current-architecture.md)、[AutoVoice 统一 DM 架构优化方案、实施蓝图与验收标准](superpowers/plans/2026-12-18-unified-dm-optimization.md)、[AutoVoice 端云网关协议（Gateway Protocol）](../shared/protocol.md)。
+
 日期：2026-09-30。状态：端云业务 DM 方案待实施；客户端基础模块拆分已分期落地。本文面向客户端、服务端和测试开发，定义端云 DM 的职责、协议、状态归属及逐步改造计划。本 PR 只增加设计文档，不修改运行时代码。
 
 原始方案核对基线为分支 `codex/voice-engine-business-ui-2026-09-29`、提交 `049e9a2`；本 PR 从 `dev` 的 `840bd56` 整理。其间 `voice-business`、`voice-engine` 和部分 UI 已进入 `dev`，详见[语音引擎与业务拆分设计](voice-engine-business-split-design.md)第 17 节。下文“目标模块”与“当前实现”描述保留原方案语境；实施前须再核对最新源码，不能将已落地的基础拆分或仍未落地的端云业务 DM 混为一谈。
@@ -512,23 +514,23 @@ npm test
 - [VoiceEngine](../AutoVoice/app/src/main/kotlin/com/autovoice/app/VoiceEngine.kt)
 - [AppDialogueManager](../AutoVoice/app/src/main/kotlin/com/autovoice/app/AppDialogueManager.kt)
 - [TaskDialogueCoordinator](../AutoVoice/voice-core/src/main/kotlin/com/autovoice/voicecore/dialog/TaskDialogueCoordinator.kt)
-- [ConversationController](../AutoVoice/voice-core/src/main/kotlin/com/autovoice/voicecore/dialog/ConversationController.kt)
-- [DialogueStateMachine](../AutoVoice/voice-core/src/main/kotlin/com/autovoice/voicecore/dialog/DialogueStateMachine.kt)
+- [ConversationController](../AutoVoice/dm/src/main/kotlin/com/autovoice/voicebusiness/dialog/ConversationController.kt)
+- [DialogueStateMachine](../AutoVoice/dm/src/main/kotlin/com/autovoice/voicebusiness/dialog/DialogueStateMachine.kt)
 - [NavigationSession](../AutoVoice/app/src/main/kotlin/com/autovoice/app/NavigationSession.kt)
 - [NavigationDialoguePolicy](../AutoVoice/app/src/main/kotlin/com/autovoice/app/NavigationDialoguePolicy.kt)
 - [NavigationExecutor](../AutoVoice/app/src/main/kotlin/com/autovoice/app/NavigationExecutor.kt)
-- [ResponseDispatcher](../AutoVoice/app/src/main/kotlin/com/autovoice/app/ResponseDispatcher.kt)
-- [ActionExecutionGateway](../AutoVoice/app/src/main/kotlin/com/autovoice/app/action/ActionExecutionGateway.kt)
+- [ResponseDispatcher](../AutoVoice/dm/src/main/kotlin/com/autovoice/voicebusiness/ResponseDispatcher.kt)
+- [ActionExecutionGateway](../AutoVoice/business/src/main/kotlin/com/autovoice/business/ActionExecutionGateway.kt)
 - [AppBusinessHandler](../AutoVoice/app/src/main/kotlin/com/autovoice/app/business/AppBusinessHandler.kt)
 - [GatewayNavigationContextChannel](../AutoVoice/app/src/main/kotlin/com/autovoice/app/GatewayNavigationContextChannel.kt)
-- [GatewayPayloadParser](../AutoVoice/gateway-client/src/main/kotlin/com/autovoice/gatewayclient/GatewayPayloadParser.kt)
+- [GatewayPayloadParser](../AutoVoice/common/src/main/kotlin/com/autovoice/gatewayclient/GatewayPayloadParser.kt)
 - [VehicleContextProvider](../AutoVoice/app/src/main/kotlin/com/autovoice/app/VehicleContextProvider.kt)
 
 ### 服务端
 
 - [NavigationDialog 契约](../AutoVoiceServer/contracts/src/main/java/com/autovoice/server/contracts/NavigationDialog.java)
 - [NavigationDialogService](../AutoVoiceServer/navigation-domain/src/main/java/com/autovoice/server/navigation/NavigationDialogService.java)
-- [NavigationToolFacade](../AutoVoiceServer/skill-mcp/src/main/java/com/autovoice/server/skillmcp/NavigationToolFacade.java)
+- [NavigationToolFacade](../AutoVoiceServer/capability-navigation/src/main/java/com/autovoice/server/navigationcap/NavigationToolFacade.java)
 - [NavigationCandidateReplies](../AutoVoiceServer/agent-loop/src/main/java/com/autovoice/server/agentloop/NavigationCandidateReplies.java)
 - [ClassicOnlineSpeechProvider](../AutoVoiceServer/speech-classic/src/main/java/com/autovoice/server/speechclassic/ClassicOnlineSpeechProvider.java)
 - [HybridBusinessChatSpeechProvider](../AutoVoiceServer/speech-qwen-omni/src/main/java/com/autovoice/server/speechqwenomni/HybridBusinessChatSpeechProvider.java)
@@ -545,6 +547,6 @@ npm test
 - [当前客户端架构](current-architecture.md)
 - [语音引擎与业务拆分设计](voice-engine-business-split-design.md)
 - [已有任务 DM 设计](dialogue-manager-task-architecture.md)
-- [定位与检索质量](location-search-quality.md)
+- [定位与检索质量](99-archive/location-search-quality.md)
 - [工具执行策略](tool-execution-policy.md)
 - [开发与发布流程](development-workflow.md)

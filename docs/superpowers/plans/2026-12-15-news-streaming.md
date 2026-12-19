@@ -1,5 +1,7 @@
 # 飞飞新闻真流式二期 Implementation Plan
 
+> 本期覆盖新闻流分片、结束与旧轮取消。界面逐字动画独立验证。 参见 [飞飞长文本打字机一期 Implementation Plan](2026-12-15-long-text-typewriter.md)、[飞飞长文本上屏 · 节点验证与放行表](../../qa/long-text-typewriter-2026-12-15.md)。
+
 > **For agentic workers:** REQUIRED SUB-SKILL: Use superpowers:subagent-driven-development or superpowers:executing-plans to implement this plan task-by-task. Steps use checkbox (`- [ ]`) syntax for tracking.
 
 **Goal:** 在新闻检索完成且回答获准后立即生成可见正文，缩短第一条新闻的等待时间，保持一次搜索、一次最终生成、一次播报。

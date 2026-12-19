@@ -1,5 +1,7 @@
 # 导航统一实施计划 · Navigation Unification Implementation Plan
 
+> 按 T01–T13 核对提交、设备验证和跳过原因，不能仅凭任务勾选放行。 参见 [导航统一验收手册](../../qa/navigation-unification-acceptance.md)。
+
 > **For agentic workers:** REQUIRED SUB-SKILL: Use superpowers:subagent-driven-development or superpowers:executing-plans to implement this plan task-by-task. Steps use checkbox (`- [ ]`) syntax for tracking.
 
 **目标**　让设备上同一次行程只有一个状态提交点和一个启动入口，用可重复的跨端回放证明用户确认的是最终执行的行程。

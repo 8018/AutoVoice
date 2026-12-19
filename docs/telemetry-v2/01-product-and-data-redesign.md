@@ -1,7 +1,7 @@
 # AUTOVOICE / 遥测 2.0 重设计方案
 
 > **视角**：数据工程师（Data Engineer） × 产品经理（Product Manager）  
-> **状态**：设计评审稿（**仅设计，未实施**）  
+> **原稿状态**：设计评审稿。后续已有[本地验收记录](../qa/telemetry-v2-acceptance.md)，实际交付按模块核对。
 > **基线依据**：基于当前仓库 `AutoVoice` 客户端、`AutoVoiceServer/telemetry` 服务端、`telemetry-web` 控制台及既有规格文档（[2026-08-12 平台设计](../../docs/superpowers/specs/2026-08-12-telemetry-platform-design.md)、[2026-12-13 质量 PRD](../../docs/specs/2026-12-13-voice-quality-prd.md)）实测审计。
 
 ---
@@ -359,7 +359,7 @@ flowchart LR
 ```
 
 **为什么这个设计对 AutoVoice 具有决定性价值？**
-- 直观回答 [需求.md](../../需求.md) 中反复困扰研发的“时间线混乱”问题：端云本来就是**并行竞速**的，强行压成一维列表永远会让人困惑“为什么云端仲裁和端云仲裁穿插、为什么本地早就出结果却还在等”；泳道瀑布流把并行结构还原出来，**1 秒看懂竞速逻辑**。
+- 直观回答 [需求.md](../99-archive/sources/需求.md) 中反复困扰研发的“时间线混乱”问题：端云本来就是**并行竞速**的，强行压成一维列表永远会让人困惑“为什么云端仲裁和端云仲裁穿插、为什么本地早就出结果却还在等”；泳道瀑布流把并行结构还原出来，**1 秒看懂竞速逻辑**。
 
 ### 4.4 工作台 3：实时联调台（Live Tail）
 
@@ -403,3 +403,19 @@ flowchart LR
    - *建议*：单机 10 万轮以内时，**直接查 `turn_facts` 算精确分位**（简单可对账），仅对趋势图按桶做预聚合；待规模超过 50 万轮再引入直方图桶。
 3. **原始转写与诊断录音的访问边界**：目前 `qualityTranscripts` 强绑定 `server.port == 8090`（[TelemetryService.java](../../AutoVoiceServer/telemetry/src/main/java/com/autovoice/server/telemetry/TelemetryService.java#L69-L73)）硬编码，2.0 是否改为显式的环境配置项 + `adminToken` RBAC 鉴权 + 访问审计，解除端口耦合？
 4. **Live Tail 鉴权方式**：浏览器原生 `EventSource` 不支持自定义 `X-Telemetry-Token` 请求头。若线上通过同源管理代理注入 Header 则无缝支持；若需无代理直连，建议用 `fetch()` 流式读取 SSE（支持自定义 Header），避免把令牌放进 URL。
+
+## 关联设计与适用范围
+
+原始需求分为五组。事件名称和兼容口径以实施契约及机器定义为准，以下各项仍需核对。
+
+| 事项 | 对账要点 |
+|---|---|
+| TTS | 区分播报请求、缓存检查与命中或未命中、生成结果、开始播放及中断或结束。 |
+| VAD | 关联开始与结束标识，核对端云仲裁的轮次归属，区分采集标识和业务准入。 |
+| 云端仲裁 | 分别记录命令词与模型候选到达、胜出或丢弃原因，包括超时及旧轮。 |
+| 端云仲裁 | 保留本地与云端候选、先后顺序、最终采用结果及原因。 |
+| 时间线 | 用同一轮的事件和时钟基准排查重复请求、乱序及重复执行，区分真实重试和重复上报。 |
+
+交叉检查 [实施契约](04-implementation-contract.md)、[黄金样本](05-g2-fixtures.md) 与 [本地验收记录](../qa/telemetry-v2-acceptance.md)。
+
+来源：[AutoVoice](../99-archive/sources/需求.md)

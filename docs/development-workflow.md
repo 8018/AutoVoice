@@ -1,17 +1,17 @@
 # 分支与发布流程(dev 工作流)
 
-更新日期:2026-09-11
+原流程基线为 2026-09-11。当前说明不代表远端配置已切换。
 
 ## 流程总览
 
 ```
 codex/feature-* ──PR──▶ dev ──(发布 train PR)──▶ main ──自动部署──▶ 生产(8080)
                           │
-                          └── 合并后自动部署 dev 栈(8090/8092/8093,需 AUTO_DEPLOY_DEV=true)
+                          └── 验收后本机发布 dev 栈（8090/8092/8093）
 ```
 
 1. **日常开发**:feature 分支(`codex/*`)→ PR 目标 `dev` → CI 全绿 → 合并。
-   合并后 dev 栈自动部署；安装 debug APK 即连接 dev，无需在手机上切换服务器。
+   服务端从验收过的 dev 提交构建。纯客户端变更验证 debug APK，无需重启服务。
 2. **发布**:一批功能在 dev 验证稳定后,从 `dev` 提一个 PR 到 `main`(发布 train)。
    合并后走既有生产自动部署,流程不变。
 3. **hotfix**:紧急修复直接 `codex/fix-*` → PR 到 `main`;合并后立即以
@@ -45,7 +45,7 @@ dev 网关的 `SKILL_MANAGER_URL` 必须是 `http://127.0.0.1:8093`。初始化 
 
 - CI 在 `push: main/dev` 和所有 PR 上运行,检查内容相同。
 - 生产:CI(main)成功 + `AUTO_DEPLOY_PRODUCTION=true` → 自动部署。
-- dev:CI(dev)成功 + `AUTO_DEPLOY_DEV=true` → 自动部署。
+- dev 默认采用本机直发。首次切换前将仓库级 AUTO_DEPLOY_DEV 设为 false 并回读，确认没有在途发布。设置为 true 时旧工作流仍会在 CI 成功后发布，不能并行执行两条路径。
 - 两者都可手动触发(Deploy production / Deploy dev),互不影响。
 
 ## Android 连 dev
@@ -67,3 +67,9 @@ dev 与生产使用不同令牌时，由各自构建环境提供，手机端不�
 - 服务端生产 TLS 两种方式:反向代理终结(推荐)或网关直连(application-production.yml
   的 `server.ssl.*` 占位),见 `AutoVoiceServer/deploy/README.md`。
 - CI 校验 release 合并 manifest 必须 `usesCleartextTraffic="false"`。
+
+## 关联设计与适用范围
+
+开发分支从 dev 切出，PR 目标为 dev。总控按批次核对每项提交和验收证据，确认制品版本后再发布。生产沿用 dev 到 main 的发布流程。紧急修复同步回 dev。分支合并、服务部署、设备安装分别留证。
+
+来源：[Dev 分支工作流与 dev 云环境设计(2026-09-11)](99-archive/sources/superpowers/specs/2026-09-11-dev-branch-workflow-design.md)

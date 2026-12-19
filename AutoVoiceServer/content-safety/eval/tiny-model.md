@@ -7,7 +7,7 @@
 从仓库根目录执行。开发机使用 Windows Python 3.13、CPU PyTorch 2.9.1、Transformers 4.57.6、ONNX 1.19.1、ONNX Runtime 1.31.1、JDK 21。压测使用 x86-64 WSL Ubuntu 26.04、Python 3.14、ONNX Runtime 1.24.4、NumPy 2.4.3、tokenizers 0.22.2 和 Java 21。需支持 systemd 用户级 cgroup v2。按需使用虚拟环境。临时依赖、模型和数据都放在 SDK，不写入源代码。
 
 - [UER 中文 RoBERTa Tiny](https://huggingface.co/uer/roberta-tiny-wwm-chinese-cluecorpussmall/tree/6a4e70f3f8bcc2a64ce655e92ceeebb10ad1cafa) 的 config.json、pytorch_model.bin、tokenizer_config.json、special_tokens_map.json 和 vocab.txt 放在 SDK/safety5-bert。训练脚本用 SHA-256 校验初始权重，并使用 weights_only 模式读取。
-- 按[上线前验收](../../../docs/qa/content-safety-preflight-2026-12-16.md)准备固定 4,311 条外部样本及源文件。训练脚本对比留出集与评估集的归一化文本，移除重复项。切分中未用评估标签训练模型。
+- 按[上线前验收](../../../docs/99-archive/qa/content-safety-preflight-2026-12-16.md)准备固定 4,311 条外部样本及源文件。训练脚本对比留出集与评估集的归一化文本，移除重复项。切分中未用评估标签训练模型。
 - [COLD 训练集](https://raw.githubusercontent.com/thu-coai/COLDataset/main/COLDataset/train.csv)和[验证集](https://raw.githubusercontent.com/thu-coai/COLDataset/main/COLDataset/dev.csv)分别存为 SDK/safety5-train.csv 和 SDK/safety5-dev.csv。训练分区的攻击性标签比测试分区的群体攻击标签更宽泛。地域与性别非攻击性评论作困难反例。
 - [DocRED 远程监督集](https://huggingface.co/datasets/thunlp/docred/resolve/main/data/train_distant.json.gz)存为 SDK/safety5-distant.gz。排除有人工标注的文档标题。按标题散列划分训练与验证，抽取 P6、P35、P102 以及文艺、体育对照关系的实体共现句或两实体各自出现的句子。弱标签会引入噪声。
 - MASSIVE 的中文和英文助手指令只取训练和验证分区。另加入原有 154 条业务样本，训练时共出现 11 次。外部集、32 条手写保留样本和已有业务样本均作复测，不能充当全新盲测。

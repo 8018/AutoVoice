@@ -10,7 +10,7 @@
 
 - [x] Java/Kotlin类型、Codec、真实回复/候选/分发端口；55共享样例。新增拒绝回执关联与Unicode边界测试，先RED后修复。
 - [x] 独立审查CLOSE.reason不一致2项RED→GREEN；完整回归hello清理竞态另2项确定性RED→GREEN，锁外效果不变，复审通过。
-- [x] server802/Android JVM542/QA57，模拟器Runtime20+SDK启动2通过；实际dev b67bd953f2626ebef67030d3372b83bb88fa3e50四门禁53/3/8/3通过。证据 `docs/qa/navigation-completion-runs/20261125-dialogue-wire/README.md`。
+- [x] server802/Android JVM542/QA57，模拟器Runtime20+SDK启动2通过；实际dev b67bd953f2626ebef67030d3372b83bb88fa3e50四门禁53/3/8/3通过。证据 `docs/99-archive/qa/navigation-completion-runs/20261125-dialogue-wire/README.md`。
 - 本批只完成传输及接入口，立即进入后续业务服务/应用采用链路；不结束整个开发任务。
 
 ## 固定v1格式

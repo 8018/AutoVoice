@@ -1,5 +1,7 @@
 # 导航业务状态与手机车辆上下文
 
+> 区分模拟车辆状态与设备提供的数据。路线编辑、候选确认和实机准入分别校验。 参见 [有序导航命令扩展 v1](navigation-ordered-trip-protocol.md)、[导航统一验收手册](qa/navigation-unification-acceptance.md)。
+
 ## 范围
 
 模拟车辆实验保存在 `codex/navigation-vehicle-simulator`，提交 `e05ab07`。

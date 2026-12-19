@@ -1,13 +1,15 @@
 # AutoVoice（Android 端）
 
+> 先按构建变体确认通道与资源，再查客户端职责及助手交互。 参见 [当前架构入口](../docs/current-architecture.md)、[小麦后台助手与对话弹窗](../docs/background-assistant-design.md)。
+
 周末 Demo 里程碑 ① 的端侧语音车控客户端：本地链路（VAD → RNNoise 降噪 → 离线/命令词
 ASR → 规则 NLU）与云端链路（WS 网关 → 云端传统 NLU/LLM）**并发竞速**，由端侧仲裁
 （`cloudWaitMs=2000ms` 兜底本地）收敛，再经 mock 车控执行 + TTS 播报。
 
-- 设计：`docs/specs/2026-08-08-autovoice-demo-design.md`
+- 设计：`docs/99-archive/specs/2026-08-08-autovoice-demo-design.md`
 - **验收手册（真机四剧本 + 前置条件 + 常见问题）：`docs/runbook.md`**
 - Android 配置字段与实际能力：[配置能力清单](../docs/android-config-capabilities.md)
-- Headless 自动化验收记录：仓库根 `ACCEPTANCE.md`
+- Headless 自动化验收记录：[历史验收记录](../docs/99-archive/ACCEPTANCE.md)
 
 ## 项目结构
 
@@ -132,7 +134,7 @@ adb push "$DUAL_SDK/resource/CNENESR" /sdcard/iflytek/
 
 仅持有两个单能力交付包时，可在本地忽略目录中暂存一个核心和两个插件的实验 AAR。插件文件检查只验证包结构。需在设备上先唤醒，再实际识别命令词，才能确认该核心支持两项能力。
 
-讯飞 Release 打包会按 SHA-256 拒绝两种已在真机失败的组合：2.2.17_rc6 的 IVW 或 ESR 独立核心，配上原始两款插件、Java 包和供应商配置。Debug 仍可用这些组合复现问题。原厂组合包（AIKit 2.2.17_rc6、IVW 1.0.44、ESR 1.0.36）已在 PHB110 上验证唤醒和离线命令词。该包附带的两款合成插件在讯飞渠道打包时排除。连续两轮的声学验收结果见 [真机验收记录](../docs/qa/engine-facade-device-20261207.md)。
+讯飞 Release 打包会按 SHA-256 拒绝两种已在真机失败的组合：2.2.17_rc6 的 IVW 或 ESR 独立核心，配上原始两款插件、Java 包和供应商配置。Debug 仍可用这些组合复现问题。原厂组合包（AIKit 2.2.17_rc6、IVW 1.0.44、ESR 1.0.36）已在 PHB110 上验证唤醒和离线命令词。该包附带的两款合成插件在讯飞渠道打包时排除。连续两轮的声学验收结果见 [真机验收记录](../docs/99-archive/qa/engine-facade-device-20261207.md)。
 
 凭据由根目录 `local.properties` 的 `xfyun.appid`、`xfyun.apiKey`、`xfyun.apiSecret` 注入。
 
@@ -154,7 +156,7 @@ adb push "$DUAL_SDK/resource/CNENESR" /sdcard/iflytek/
 > **诚实标注**：四个剧本的 headless 覆盖以 JVM 单测 + mock/fake provider 为限——
 > 真实麦克风收音 → RNNoise 降噪 → 真实讯飞/阿里云 API → 真实授权流程 → 真实 TTS
 > 播报均**未验证**，故四剧本状态全部为**待真机验收**，headless 全绿不构成真机通过证明。
-> 完整 headless 运行记录（命令、退出码、测试总数）见仓库根 `ACCEPTANCE.md`。
+> 完整 headless 运行记录（命令、退出码、测试总数）见[历史验收记录](../docs/99-archive/ACCEPTANCE.md)。
 
 ## 本地快速自检（headless）
 

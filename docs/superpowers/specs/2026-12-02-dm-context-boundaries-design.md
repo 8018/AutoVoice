@@ -1,5 +1,7 @@
 # DM 状态机审查、上下文管理与模块边界设计
 
+> 区分实际模块归属与统一 DM 的目标方案，保留历史评估基线。 参见 [当前架构入口](../../current-architecture.md)、[AutoVoice 统一 DM 架构优化方案、实施蓝图与验收标准](../plans/2026-12-18-unified-dm-optimization.md)。
+
 日期：2026-12-02。状态：设计草案与代码审查；未实施功能修复、未部署。延续用户“先不要实施”，配合 [统一 Engine / DOA 设计](2026-11-23-simulated-doa-design.md)。
 
 ## 1. 已确认方向与本轮范围

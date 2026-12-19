@@ -1,5 +1,7 @@
 # 飞飞长文本打字机一期 Implementation Plan
 
+> 本期覆盖逐字显示与界面生命周期。后续补丁及实际构建开关见验证记录。新闻流属于二期。 参见 [飞飞长文本上屏 · 节点验证与放行表](../../qa/long-text-typewriter-2026-12-15.md)、[飞飞新闻真流式二期 Implementation Plan](2026-12-15-news-streaming.md)。
+
 > **For agentic workers:** REQUIRED SUB-SKILL: Use superpowers:subagent-driven-development or superpowers:executing-plans to implement this plan task-by-task. Steps use checkbox (`- [ ]`) syntax for tracking.
 
 **Goal:** Android 的攻略、新闻和普通长回答平滑出字，可跳过、可打断，语音与动作维持现状。

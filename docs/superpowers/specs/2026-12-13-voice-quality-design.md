@@ -4,7 +4,7 @@
 
 ## 1. 决策和边界
 
-实施更新见[验收记录](../../qa/voice-quality-acceptance.md)。首版增加 abnormal=true 用于明确异常并集下钻。并发压测发现长读阻塞写入，启用开关时改用持久 WAL。部署前核对本地存储和备份方案，关闭开关后 WAL 仍保留。
+实施更新见[验收记录](../../99-archive/qa/voice-quality-acceptance.md)。首版增加 abnormal=true 用于明确异常并集下钻。并发压测发现长读阻塞写入，启用开关时改用持久 WAL。部署前核对本地存储和备份方案，关闭开关后 WAL 仍保留。
 
 采用现有 Spring Telemetry 模块内的只读查询服务。SQLite 筛选窗口和提取字段，Java 按轮归并，React 只渲染统计结果。首版无 Android 协议变更，无历史回填，无新增外部服务。
 

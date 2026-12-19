@@ -1,5 +1,7 @@
 # AutoVoice 语音架构执行计划
 
+> 模块归属按当前代码核对。端口签名、录音路由和业务执行边界应分别验收。 参见 [当前架构入口](../../current-architecture.md)。
+
 > 执行时使用 superpowers:executing-plans 或 superpowers:subagent-driven-development，按复选框跟踪实际结果。
 
 **目标**：让语音输入、对话和业务执行通过独立模块协作，支持音区抢麦、端云识别修订及按域执行。
