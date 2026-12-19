@@ -1207,15 +1207,19 @@ class VoiceGatewayHandlerTest {
     }
 
     @Test
-    void helloDeadlineEnforcementClosesAndRestoresQuotaDeterministically() throws Exception {
-        // 不依赖调度计时(CI 负载下调度延迟不可控):截止设为 1ms,过期后由测试显式触发。
-        // 生产路径的调度触发属实现细节,此处断言的是"截止检查"这一行为契约本身。
+    void helloDeadlineEnforcementClosesAndRestoresQuotaDeterministically() {
+        // 不依赖调度计时(CI 负载下调度延迟不可控):将调度截止设为足够长避免后台定时器抢跑,
+        // 再通过包私有状态显式置为已过期并触发截止检查,确定性验证"未过期不关闭 / 过期关闭并归还配额 / 幂等"。
         var quota = new com.autovoice.server.contracts.ConnectionQuota(4);
-        VoiceGatewayHandler h = quotaHandler(quota, 1);
+        VoiceGatewayHandler h = quotaHandler(quota, 60_000);
         StubSession silent = open(h);
         assertEquals(1, quota.activeFor(""), "建连即占用匿名配额");
-        Thread.sleep(10); // 确保截止已过期(确定性:检查基于墙钟比较)
 
+        h.handshake().enforceHelloDeadline(silent);
+        assertNull(silent.closeStatus, "未到截止时刻不得提前关闭");
+        assertEquals(1, quota.activeFor(""), "未到截止时刻配额保持占用");
+
+        h.handshake().connection(silent).helloDeadlineAtMs = System.currentTimeMillis() - 1;
         h.handshake().enforceHelloDeadline(silent);
 
         assertNotNull(silent.closeStatus, "静默连接在截止检查时被关闭");
