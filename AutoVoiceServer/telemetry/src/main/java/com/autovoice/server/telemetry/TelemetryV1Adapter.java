@@ -132,8 +132,9 @@ final class TelemetryV1Adapter {
         Long seq = event.seq();
         if (seq == null) seq = number(payload, "seq");
         // Match the deterministic v2 client eventUid ("{turnId}:client:{seq}") when a v2-capable
-        // client dual-posts to both /api/v2/telemetry/ingest and legacy /api/telemetry/round.
-        if ("client".equals(emitter) && roundId != null && !roundId.isBlank() && seq != null) {
+        // client dual-posts to both /api/v2/telemetry/ingest and legacy /round or /events.
+        // Server-originated events never carry a client seq.
+        if (roundId != null && !roundId.isBlank() && seq != null) {
             return roundId + ":client:" + seq;
         }
         String position = seq != null ? Long.toString(seq) : "ts" + event.tsMs() + "-i" + index;

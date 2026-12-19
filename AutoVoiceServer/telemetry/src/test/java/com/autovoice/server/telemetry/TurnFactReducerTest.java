@@ -423,5 +423,14 @@ class TurnFactReducerTest {
         assertEquals("iflytek", envelope.appFlavor());
         assertEquals(1, envelope.events().size());
         assertEquals(TURN + ":client:0", envelope.events().get(0).eventUid());
+
+        // Late client events forwarded via POST /api/telemetry/events carry client seq too.
+        var lateClientEvent = new com.autovoice.server.contracts.telemetry.TelemetryEvent(
+                "execute", 1250L, "info",
+                java.util.Map.of("result", "applied", "seq", 9),
+                "", "", "", "", "", "", "", "sess-1", TURN, 9L);
+        var lateEnvelope = TelemetryV1Adapter.fromServerEvent(TURN, lateClientEvent, "sess-1", "demo-1");
+        assertEquals(1, lateEnvelope.events().size());
+        assertEquals(TURN + ":client:9", lateEnvelope.events().get(0).eventUid());
     }
 }
