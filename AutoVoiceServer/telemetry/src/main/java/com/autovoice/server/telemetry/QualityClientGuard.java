@@ -9,12 +9,15 @@ import org.springframework.web.servlet.HandlerInterceptor;
 final class QualityClientGuard implements HandlerInterceptor {
     @Override
     public boolean preHandle(HttpServletRequest request, HttpServletResponse response, Object handler) {
-        if (handler instanceof HandlerMethod method && "POST".equals(request.getMethod())
-                && TelemetryController.class.isAssignableFrom(method.getBeanType())
-                && switch (method.getMethod().getName()) {
-                    case "recordRound", "recordEvents", "uploadAudio" -> true;
-                    default -> false;
-                }) return true;
+        if (handler instanceof HandlerMethod method && "POST".equals(request.getMethod())) {
+            if (TelemetryController.class.isAssignableFrom(method.getBeanType())
+                    && switch (method.getMethod().getName()) {
+                        case "recordRound", "recordEvents", "uploadAudio" -> true;
+                        default -> false;
+                    }) return true;
+            if ("TelemetryV2IngestController".equals(method.getBeanType().getSimpleName())
+                    && "ingest".equals(method.getMethod().getName())) return true;
+        }
         response.setHeader("Cache-Control", "no-store");
         // Only the local management transport is trusted. Forwarded headers must be disabled.
         String peer = request.getRemoteAddr();

@@ -404,7 +404,19 @@ private class PlaybackCoordinator(
             PlaybackStage.INTERRUPTED -> "tts_play_interrupted"
             PlaybackStage.COMPLETED, PlaybackStage.FAILED -> "tts_play_end"
         }
-        events.emit(event, level, payload + mapOf("source" to "network", "event" to stage.wire))
+        val base = payload + mapOf("source" to "network", "event" to stage.wire)
+        val enriched = if (stage == PlaybackStage.INTERRUPTED) {
+            // A new user turn interrupts playback (barge-in); every other stop is system-preempted.
+            val bargeInType = if (payload["reason"] == PlaybackInterruptionReason.NEW_TURN.wire) {
+                "user_barge_in"
+            } else {
+                "system_preempted"
+            }
+            base + ("bargeInType" to bargeInType)
+        } else {
+            base
+        }
+        events.emit(event, level, enriched)
         stageListener(identity, stage)
     }
 }

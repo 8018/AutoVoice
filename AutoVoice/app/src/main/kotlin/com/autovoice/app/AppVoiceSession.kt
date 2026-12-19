@@ -30,7 +30,12 @@ internal class AppVoiceSession(
 ) : VoiceSession {
     private val closeMutex = Mutex()
     override fun navigationRecorder(): ((com.autovoice.app.navigation.NavigationOperationSample) -> Unit)? {
-        val record = telemetry.navigationOperationRecorder() ?: return null
+        // Snapshot the turn that triggered the operation when the operation starts (this method is
+        // called from NavigationOperationTracker.begin), so late map callbacks still link to it.
+        val record = telemetry.navigationOperationRecorder {
+            val snapshot = dm.conversation.snapshot.value
+            snapshot.recordId ?: dm.conversation.captureRecordId.takeIf { it.isNotBlank() }
+        } ?: return null
         return { sample -> record(sample.id, sample.operation.name.lowercase(), sample.outcome.name.lowercase(), sample.durationMs) }
     }
 

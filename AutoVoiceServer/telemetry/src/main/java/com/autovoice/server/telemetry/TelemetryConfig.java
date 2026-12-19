@@ -2,8 +2,10 @@ package com.autovoice.server.telemetry;
 
 import com.autovoice.server.contracts.telemetry.NoopTelemetryRecorder;
 import com.autovoice.server.contracts.telemetry.TelemetryRecorder;
+import org.springframework.beans.factory.ObjectProvider;
 import org.springframework.beans.factory.annotation.Value;
 import org.springframework.boot.autoconfigure.condition.ConditionalOnProperty;
+import org.springframework.boot.autoconfigure.condition.ConditionalOnExpression;
 import org.springframework.boot.context.properties.EnableConfigurationProperties;
 import org.springframework.context.annotation.Bean;
 import org.springframework.context.annotation.Configuration;
@@ -43,10 +45,28 @@ public class TelemetryConfig implements WebMvcConfigurer {
     @Override
     public void addInterceptors(InterceptorRegistry registry) {
         if (restricted) registry.addInterceptor(new QualityClientGuard())
-                .addPathPatterns("/telemetry", "/telemetry/**", "/api/telemetry/**");
+                .addPathPatterns("/telemetry", "/telemetry/**", "/api/telemetry/**", "/api/v2/telemetry/**");
         registry.addInterceptor(
-                new TelemetryAuthInterceptor(properties.accessToken(), properties.adminToken()))
-                .addPathPatterns("/api/telemetry/**");
+                new TelemetryAuthInterceptor(properties.accessToken(), properties.adminToken(),
+                        properties.viewerToken()))
+                .addPathPatterns("/api/telemetry/**", "/api/v2/telemetry/**");
+    }
+
+    /**
+     * The single v2 writer pipeline is owned by TelemetryService (so manually constructed
+     * services and Spring share the same lifecycle). Expose that instance to HTTP controllers.
+     */
+    @Bean
+    @ConditionalOnExpression("${autovoice.telemetry.enabled:true} and ${autovoice.telemetry.v2-enabled:false}")
+    public BatchIngestPipeline batchIngestPipeline(ObjectProvider<TelemetryService> services,
+                                                   ObjectProvider<TelemetryV2LivePublisher> publishers) {
+        TelemetryService service = services.getIfAvailable();
+        if (service == null) {
+            throw new IllegalStateException("v2-enabled requires autovoice.telemetry.enabled=true");
+        }
+        BatchIngestPipeline pipeline = service.v2Pipeline();
+        pipeline.setLivePublisher(publishers.getIfAvailable());
+        return pipeline;
     }
 
     @Bean

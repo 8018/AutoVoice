@@ -27,8 +27,8 @@ https://8.153.153.77 {
 	}
 	@dashboard {
 		remote_ip {$QUALITY_CLIENT} 127.0.0.1 ::1
-		method GET HEAD
-		path /telemetry /telemetry/* /api/telemetry/quality/* /api/telemetry/navigation/stats /api/telemetry/rounds/* /api/telemetry/audio/*
+		method GET HEAD POST DELETE
+		path /telemetry /telemetry/* /api/telemetry/quality/* /api/telemetry/navigation/stats /api/telemetry/rounds/* /api/telemetry/audio/* /api/telemetry/audio/diagnostic /api/v2/telemetry/*
 	}
 	handle @dashboard {
 		basic_auth argon2id {

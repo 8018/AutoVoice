@@ -89,6 +89,12 @@ jobs:
         if: env.RUN_SCHEMA == 'true'
         working-directory: .
         run: node shared/verify-operations-consistency.mjs
+      - name: Verify telemetry v2 schema bindings
+        if: env.RUN_SCHEMA == 'true'
+        working-directory: .
+        run: |
+          python3 -B tools/telemetry_schema/check_or_gen.py --check
+          python3 -B -m unittest discover -s tools/telemetry_schema -p "test_*.py"
       - if: env.RUN_SCHEMA == 'true'
         run: npm test
       - name: Check RexUniNLU slot parsing and deployment scripts

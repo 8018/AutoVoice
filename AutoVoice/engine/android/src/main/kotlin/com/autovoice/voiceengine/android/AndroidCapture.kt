@@ -86,6 +86,8 @@ internal class AndroidCapture(
                 override val microphoneRoute get() = router.currentRoute
                 override fun onWake(keyword: String) = pipeline.onWake(keyword, doa)
                 override fun onListeningStart(interruptPlayback: Boolean) = pipeline.onListeningStart(interruptPlayback, doa)
+                override fun onListeningStart(interruptPlayback: Boolean, entryType: String) =
+                    pipeline.onListeningStart(interruptPlayback, doa, entryType)
                 override fun onListeningStop() = pipeline.onListeningStop()
                 override fun onVadStart() = pipeline.onVadStart()
                 override fun onVadEnd() = pipeline.onVadEnd()

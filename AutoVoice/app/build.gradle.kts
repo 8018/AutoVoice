@@ -17,6 +17,9 @@ val localProps = Properties().apply {
 fun quoted(value: String): String = "\"" + value.replace("\\", "\\\\").replace("\"", "\\\"") + "\""
 fun gatewayAuthToken(): String = System.getenv("AUTOVOICE_GATEWAY_AUTH_TOKEN")
     ?: localProps.getProperty("gateway.authToken", "")
+// Telemetry 2.0 ingest token: local.properties `telemetry.accessToken` or env. Never logged.
+fun telemetryAccessToken(): String = System.getenv("AUTOVOICE_TELEMETRY_TOKEN")
+    ?: localProps.getProperty("telemetry.accessToken", "")
 
 // 本地 debug 默认属于开发环境；CI 可为 main 明确生成连接生产的验收 APK。
 // release 无条件绑定生产，不能被环境变量切到 dev。
@@ -81,6 +84,7 @@ android {
         buildConfigField("String", "AMAP_ANDROID_KEY", quoted(amapAndroidKey))
         manifestPlaceholders["amapLocationServiceEnabled"] = amapAndroidKey.isNotBlank().toString()
         buildConfigField("String", "GATEWAY_AUTH_TOKEN", quoted(gatewayAuthToken()))
+        buildConfigField("String", "TELEMETRY_ACCESS_TOKEN", quoted(telemetryAccessToken()))
 
     }
 

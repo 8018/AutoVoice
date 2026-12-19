@@ -7,6 +7,7 @@ public final class TelemetryStages {
     public static final String LOCAL_ASR = "local_asr";
     public static final String CLOUD_ASR = "cloud_asr";
     public static final String LLM = "llm";
+    public static final String LLM_PHASE = "llm_phase";
     public static final String OFFLINE_POOL = "offline_pool";
     public static final String CLOUD_ARBITER = "cloud_arbiter";
     /** 云端仲裁收到候选（B3 需求 3：route=nlu-traditional 收到 asr 命令词 / llm 收到 llm 语义）。 */
@@ -18,7 +19,20 @@ public final class TelemetryStages {
     /** 云端仲裁 LLM 处理中占位（B5：离线未命中空调且 LLM 未完成 → 下发 pending，非收敛事件）。 */
     public static final String CLOUD_ARBITER_PENDING = "cloud_arbiter_pending";
     public static final String DEVICE_ARBITER = "device_arbiter";
+    public static final String LOCAL_NLU = "local_nlu";
+    public static final String LOCAL_ADMISSION_PRESSURE = "local_admission_pressure";
     public static final String EXECUTE = "execute";
+    public static final String FIRST_FEEDBACK = "first_feedback";
+    public static final String SKILL_CALL = "skill_call";
+    public static final String SAFETY_BLOCK = "safety_block";
+    public static final String NAVIGATION_HANDSHAKE = "navigation_handshake";
+    public static final String NAVIGATION_OPERATION = "navigation_operation";
+    public static final String NAVIGATION_RESULT = "navigation_result";
+    public static final String TRAVEL_GUIDE_CHUNK = "travel_guide_chunk";
+    public static final String NEWS_CHUNK = "news_chunk";
+    public static final String REALTIME_CONNECT = "realtime_connect";
+    public static final String REALTIME_RECONNECT = "realtime_reconnect";
+    public static final String REALTIME_STALE_GENERATION = "realtime_stale_generation";
     /** TTS 播报请求（B4 需求 1：端侧 speakViaTts 发出播报请求 / 服务器 tts-server 收到）。 */
     public static final String TTS_PLAY_REQUEST = "tts_play_request";
     /** TTS 缓存检查（B4：合成前查缓存）。 */
@@ -44,6 +58,7 @@ public final class TelemetryStages {
     public static final String WS_RECONNECT_START = "ws_reconnect_start";
     public static final String WS_RECONNECT_OK = "ws_reconnect_ok";
     public static final String WS_RECONNECT_FAILED = "ws_reconnect_failed";
+    public static final String TURN_FINISHED = "turn_finished";
 
     private TelemetryStages() {
     }

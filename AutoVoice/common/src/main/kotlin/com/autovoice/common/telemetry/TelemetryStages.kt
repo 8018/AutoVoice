@@ -78,4 +78,47 @@ object TelemetryStages {
     const val WS_RECONNECT_START = "ws_reconnect_start"
     const val WS_RECONNECT_OK = "ws_reconnect_ok"
     const val WS_RECONNECT_FAILED = "ws_reconnect_failed"
+
+    // ---- Telemetry 2.0 stages (generated shared schema; existing constants stay unchanged) ----
+
+    /** Local input admission pressure (kept as a constant for the existing literal call site). */
+    const val LOCAL_ADMISSION_PRESSURE = "local_admission_pressure"
+
+    /** First visible/audible feedback anchor (TTFR). Only the first one per turn is recorded. */
+    const val FIRST_FEEDBACK = "first_feedback"
+
+    /** Skill / MCP tool call (server or client instrumentation). */
+    const val SKILL_CALL = "skill_call"
+
+    /** Content-safety block (server or client instrumentation). */
+    const val SAFETY_BLOCK = "safety_block"
+
+    const val NAVIGATION_HANDSHAKE = "navigation_handshake"
+    const val NAVIGATION_OPERATION = "navigation_operation"
+    const val NAVIGATION_RESULT = "navigation_result"
+
+    /** Travel guide streaming chunk (first visible chunk anchors TTFR). */
+    const val TRAVEL_GUIDE_CHUNK = "travel_guide_chunk"
+
+    /** News streaming chunk (first visible chunk anchors TTFR). */
+    const val NEWS_CHUNK = "news_chunk"
+
+    const val REALTIME_CONNECT = "realtime_connect"
+    const val REALTIME_RECONNECT = "realtime_reconnect"
+    const val REALTIME_STALE_GENERATION = "realtime_stale_generation"
+
+    const val TTS_REQUEST = "tts_request"
+    const val TTS_SYNTH_REQUEST = "tts_synth_request"
+    const val TTS_SYNTH_OK = "tts_synth_ok"
+    const val TTS_SYNTH_FAILED = "tts_synth_failed"
+    const val TTS_PLAY = "tts_play"
+    const val TURN_FINISHED = "turn_finished"
+    const val CLOUD_ASR = "cloud_asr"
+    const val OFFLINE_POOL = "offline_pool"
+    const val LLM = "llm"
+    const val LLM_PHASE = "llm_phase"
+    const val CLOUD_ARBITER_RECEIVED = "cloud_arbiter_received"
+    const val CLOUD_ARBITER_WON = "cloud_arbiter_won"
+    const val CLOUD_ARBITER_LOST = "cloud_arbiter_lost"
+    const val CLOUD_ARBITER_PENDING = "cloud_arbiter_pending"
 }

@@ -17,4 +17,9 @@ dependencies {
 
 tasks.test {
     useJUnitPlatform()
+    // The gated G4 run materializes 100k turns / 1.5M raw events in-process; the
+    // default 512m test worker heap spends the run in GC instead of exercising SQLite.
+    if (System.getenv("VOICE_QUALITY_LOAD") == "1") {
+        maxHeapSize = "2g"
+    }
 }

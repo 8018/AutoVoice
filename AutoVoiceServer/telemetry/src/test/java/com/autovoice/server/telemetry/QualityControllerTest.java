@@ -13,6 +13,7 @@ import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.
         "autovoice.telemetry.quality-restricted=true",
         "autovoice.telemetry.quality-enabled=true",
         "server.port=8090", "autovoice.telemetry.quality-asr=true",
+        "autovoice.telemetry.transcript-capture-enabled=true",
         "autovoice.telemetry.access-token=writer","autovoice.telemetry.admin-token=reader"})
 @AutoConfigureMockMvc
 class QualityControllerTest {

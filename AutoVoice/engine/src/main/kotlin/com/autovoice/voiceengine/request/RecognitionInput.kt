@@ -27,6 +27,10 @@ class RecognitionInput(
     private val onAudio: (String, ByteArray, Int, Long) -> Unit,
     private val onRejected: (String) -> Unit,
     private val onFailure: (String, Throwable) -> Unit,
+    /** Telemetry 2.0: called with the realtime record id when a realtime chat capture starts. */
+    private val onRealtimeStarted: (String) -> Unit = {},
+    /** Telemetry 2.0: called when the realtime chat capture ends (after its record id is cleared). */
+    private val onRealtimeFinished: (String) -> Unit = {},
 ) {
     /** Correlation used by gateway requests and capture callbacks for the current input. */
     @Volatile var currentUtteranceId: String = ""
@@ -176,17 +180,20 @@ class RecognitionInput(
     }
 
     fun startRealtimeChat(doa: Int = MONO_INPUT_ZONE) {
+        var startedRecordId: String? = null
         synchronized(realtimeInputLock) {
             val permit = recognitionGate.admitInput(doa) ?: return
             if (realtimePermit != null && realtimePermit !== permit) finishRealtimeChat()
             realtimePermit = permit
             realtimeRecordId = UUID.randomUUID().toString()
+            startedRecordId = realtimeRecordId
             // Install the chat before a concurrent stop can supersede its connection attempt.
             realtimeStart = scope.launch(start = CoroutineStart.UNDISPATCHED) {
                 runCatching { realtimeChat?.startRealtimeChat() }
                     .onFailure { if (it !is kotlinx.coroutines.CancellationException) onFailure("start realtime chat failed", it) }
             }
         }
+        startedRecordId?.let(onRealtimeStarted)
     }
 
     fun appendRealtimeChatAudio(pcm: ByteArray) {
@@ -199,12 +206,16 @@ class RecognitionInput(
     }
 
     fun finishRealtimeChat() {
+        var finishedRecordId: String? = null
         synchronized(realtimeInputLock) {
+            finishedRecordId = realtimeRecordId.takeIf { it.isNotBlank() && realtimePermit != null }
+            realtimeRecordId = ""
             realtimePermit = null
             realtimeStart?.cancel()
             realtimeStart = null
             realtimeChat?.finishRealtimeChat()
         }
+        finishedRecordId?.let(onRealtimeFinished)
     }
 
     private fun durationMs(bytes: Int): Long = bytes * 1000L / 32_000

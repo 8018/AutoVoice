@@ -6,6 +6,11 @@ interface MicrophoneEvents {
     val microphoneRoute: MicrophoneRoute
     fun onWake(keyword: String = "")
     fun onListeningStart(interruptPlayback: Boolean)
+    /**
+     * Telemetry 2.0 entry type (wake / button / followup / text / realtime / unknown) for the
+     * capture that is about to start. Older implementers keep using the one-arg callback.
+     */
+    fun onListeningStart(interruptPlayback: Boolean, entryType: String) = onListeningStart(interruptPlayback)
     fun onListeningStop()
     fun onVadStart()
     fun onVadEnd()

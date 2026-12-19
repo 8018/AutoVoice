@@ -66,6 +66,12 @@ autovoice:
     retention-days: ${AUTOVOICE_TELEMETRY_RETENTION_DAYS:7}
     # 空值保持本地/demo 兼容；公网生产必须配置，客户端携带 X-Telemetry-Token。
     access-token: ${AUTOVOICE_TELEMETRY_ACCESS_TOKEN:}
+    # 只读令牌（看板/查询）；未配置回落到 admin-token。生产可单独发给分析/测试人员。
+    viewer-token: ${AUTOVOICE_TELEMETRY_VIEWER_TOKEN:}
+    # Telemetry 2.0 开关：false 时完全回到 v1 读写路径。
+    v2-enabled: ${AUTOVOICE_TELEMETRY_V2_ENABLED:true}
+    # 明确开启后才持久化/回显云端与本地转写原文（默认关闭；viewer 始终脱敏）。
+    transcript-capture-enabled: ${AUTOVOICE_TELEMETRY_TRANSCRIPT_CAPTURE_ENABLED:false}
 
   providers:
     llm: deepseek        # 语义由 LLM function calling 承担（原 NLU 链路已退役）

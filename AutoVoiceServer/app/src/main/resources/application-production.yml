@@ -18,3 +18,6 @@ autovoice:
     # 遥测采集/查询边界令牌,生产必须非空(D03a:access=设备上传,admin=管理员查询)
     access-token: ${AUTOVOICE_TELEMETRY_ACCESS_TOKEN:}
     admin-token: ${AUTOVOICE_TELEMETRY_ADMIN_TOKEN:}
+    viewer-token: ${AUTOVOICE_TELEMETRY_VIEWER_TOKEN:}
+    v2-enabled: ${AUTOVOICE_TELEMETRY_V2_ENABLED:true}
+    transcript-capture-enabled: ${AUTOVOICE_TELEMETRY_TRANSCRIPT_CAPTURE_ENABLED:false}
