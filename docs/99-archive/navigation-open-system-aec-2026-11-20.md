@@ -1,8 +1,10 @@
 # Open 系统 AEC／RNNoise／WebRTC VAD 开发验证（2026-11-20）
 
+> 本页的测试附件链接指向[本地证据索引](references/local-evidence.md)，可查原始路径和校验信息。附件未随 Git 分发。
+
 **2026-11-21 后续：** 用户更新完整讯飞授权后，真实授权与唤醒引擎初始化已通过；同时接入高德 Android Key 并通过公开路线规划。当前安装身份见 [11 月 21 日记录](navigation-wake-amap-2026-11-21.md)。以下保留为 11 月 20 日历史证据。
 
-**同日用户启动应用后的补充：唤醒目前不可用。** 实际 `iflytek.runtime` 在授权阶段返回 `SDK_AUTH_FAILED / 18005`，使 wake BLOCKED。官方定义为能力授权过期；麦克风权限、共享目录访问和四个唤醒模型存在，手机自动时间正常，APK 的三项讯飞凭据与用户提供的唤醒 SDK 配置一致。未清数据或修改授权。此前文件型 ASR/前端回归没有验证唤醒启动，不能据其通过声称完整语音可用。当前阻塞需要有效唤醒授权，或另行替换唤醒实现。详见 [诊断证据](qa/navigation-asr-runs/20261120-system-aec/wake-auth-diagnosis.json)及[官方错误码](https://www.xfyun.cn/doc/asr/AIkit_awaken/Android-SDK.html)。
+**同日用户启动应用后的补充：唤醒目前不可用。** 实际 `iflytek.runtime` 在授权阶段返回 `SDK_AUTH_FAILED / 18005`，使 wake BLOCKED。官方定义为能力授权过期；麦克风权限、共享目录访问和四个唤醒模型存在，手机自动时间正常，APK 的三项讯飞凭据与用户提供的唤醒 SDK 配置一致。未清数据或修改授权。此前文件型 ASR/前端回归没有验证唤醒启动，不能据其通过声称完整语音可用。当前阻塞需要有效唤醒授权，或另行替换唤醒实现。详见 [诊断证据](references/local-evidence.md#ev-010)及[官方错误码](https://www.xfyun.cn/doc/asr/AIkit_awaken/Android-SDK.html)。
 
 已按用户要求将 Open 的采集与降噪改为旧讯飞渠道同一实现，前端 VAD 保留 WebRTC，识别保留 SenseVoice。原签名修复包已在 PHB110 上覆盖安装，未卸载、清数据或部署服务器。用户暂停的真人测试没有恢复；**不能据此宣称扬声器回声、真人插话或驾驶验收通过**。`openMicDeviceValidated` 仍为 `false`。
 
@@ -30,7 +32,7 @@
 | 签名证书 | `c0f417a4265333594f8cf1a2c14d524ce7b4f091007461025376ff818d6dc2b1` |
 | WebRTC frontend native | `d4c632fb6c30a046ee929fbee0780db664a4444d2ed20e40749471191f3b9a26` |
 
-真实 AIKit SDK 构建，未使用 stub。严格 `open-real` APK 布局通过，包含 RNNoise、没有 `libonnxruntime4j.so`；native receipt 与源码及 APK 内二进制匹配。此 native 是有凭据的增量开发构建，**不是生产供应链发布验收**。源码 HEAD 为 `339a1599b250ac73728891c73ea31a1de9e6b4d2`，含未提交修改；文件摘要见 [build-identity.json](qa/navigation-asr-runs/20261120-system-aec/build-identity.json)。
+真实 AIKit SDK 构建，未使用 stub。严格 `open-real` APK 布局通过，包含 RNNoise、没有 `libonnxruntime4j.so`；native receipt 与源码及 APK 内二进制匹配。此 native 是有凭据的增量开发构建，**不是生产供应链发布验收**。源码 HEAD 为 `339a1599b250ac73728891c73ea31a1de9e6b4d2`，含未提交修改；文件摘要见 [build-identity.json](references/local-evidence.md#ev-011)。
 
 ## 自动验证
 
@@ -47,7 +49,7 @@
 | 真机前端文件回归 | 通过；实际 RNNoise 和 WebRTC VAD 加载，公开语音触发分段，样本守恒；identity denoiser 对照逐字节确认 VAD-only 不做 APM DSP |
 | 真机实际应用 ASR 入口 | 固定 29/29 精确匹配、29/29 回调有效；过期与撤销请求检查通过，执行 APK 摘要匹配 |
 
-全量单测的最终日志为 [final-full-regression.txt](qa/navigation-asr-runs/20261120-system-aec/final-full-regression.txt)；聚合为 [unit-summary.json](qa/navigation-asr-runs/20261120-system-aec/unit-summary.json)。中间红灯、增量编译旧接口导致的失败和完整重编译后的结果均保留，没有删除失败证据。独立只读复核确认两项生命周期问题和后续锁序问题已解决；最终相关回归通过。
+全量单测的最终日志为 [final-full-regression.txt](references/local-evidence.md#ev-012)；聚合为 [unit-summary.json](references/local-evidence.md#ev-013)。中间红灯、增量编译旧接口导致的失败和完整重编译后的结果均保留，没有删除失败证据。独立只读复核确认两项生命周期问题和后续锁序问题已解决；最终相关回归通过。
 
 ## 固定双模型比较
 
@@ -58,11 +60,11 @@
 | SenseVoice + 既有文件准入 | 29/29 | 57.54 / 81.74 ms |
 | Zipformer + 既有文件准入 | 25/29 | 67.85 / 112.97 ms |
 
-Zipformer 仍在 next-page、previous-page、none、stop-nav 失败，和前次同类失败一致。**完整双模型门禁仍为失败**，不是全模型通过；未把未选用模型的旧失败隐藏到总分中。分组质量及延迟详见 [严格评分](qa/navigation-asr-runs/2026-11-20T14-31-23.553Z-score.json) 和 [原始输出](qa/navigation-asr-runs/2026-11-20T14-31-23.553Z-raw.json)。这些耗时不含实际采集、播放、端点等待或云端。
+Zipformer 仍在 next-page、previous-page、none、stop-nav 失败，和前次同类失败一致。**完整双模型门禁仍为失败**，不是全模型通过；未把未选用模型的旧失败隐藏到总分中。分组质量及延迟详见 [严格评分](references/local-evidence.md#ev-014) 和 [原始输出](references/local-evidence.md#ev-015)。这些耗时不含实际采集、播放、端点等待或云端。
 
 ## 云端门禁与未完成验收
 
-只读核对 dev 当前 JAR 与发布目录 JAR 的 SHA-256 一致，实际部署 revision 为 `b8a9f275b7792a4e0ff68b20741ea313654e7c47`；没有部署修改，也没有访问生产。文本、路线、公开合成语音、只读统计均执行完整门禁；结果索引为 [dev-identity.json](qa/navigation-asr-runs/20261120-system-aec/dev-identity.json)。
+只读核对 dev 当前 JAR 与发布目录 JAR 的 SHA-256 一致，实际部署 revision 为 `b8a9f275b7792a4e0ff68b20741ea313654e7c47`；没有部署修改，也没有访问生产。文本、路线、公开合成语音、只读统计均执行完整门禁；结果索引为 [dev-identity.json](references/local-evidence.md#ev-016)。
 
 首次完整云端文本 33/33（含 4 个边界案例），均值 1200 ms、P95 2408 ms；路线 3/3、语音 3/3、统计 3/3。最终复核过程中出现 SSH 转发失效／重连未就绪，失败文件按时间戳保留。连接恢复后完整重跑：文本 33/33、均值 1232 ms、P95 2391 ms；路线 3/3、语音 3/3、统计 3/3，均通过。语音两条分别 2907/693 ms，TTS 1607 ms，独立于文本统计。完整重跑结果另列于索引，不覆盖初始不可变基线。
 

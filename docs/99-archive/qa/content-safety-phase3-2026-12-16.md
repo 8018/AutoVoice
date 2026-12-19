@@ -1,5 +1,7 @@
 # 第三阶段审核回归与真实模型切换
 
+> 本页引用的历史快照只用于复核当时的验证范围。
+
 > 后续[上线前验收](content-safety-preflight-2026-12-16.md)发现外部压力集漏拦。实际 DeepSeek 接口已验证，当前真机首音仍待测。
 
 2026-12-16 · 内置规则 2026.12.16.2 · 语义分类器 intent-1 · 默认策略 v0
@@ -27,7 +29,7 @@
 
 ## 本机真实推理
 
-[Java 切换验收](../../AutoVoiceServer/llm/src/test/java/com/autovoice/server/llm/LocalModelSwitchTest.java)使用实际业务适配器、真实 HTTP 请求和[本地 CPU 推理服务](../../../AutoVoiceServer/content-safety/eval/local_models.py)。隔离测试在每轮新建适配器，通过受控构造参数指定模型并禁用工具。默认生产构造入口继续使用原模型。此次验证不包含线上路由热切换、真实车辆动作或供应商 API。
+[Java 切换验收](../references/LocalModelSwitchTest.md)使用实际业务适配器、真实 HTTP 请求和[本地 CPU 推理服务](../../../AutoVoiceServer/content-safety/eval/local_models.py)。隔离测试在每轮新建适配器，通过受控构造参数指定模型并禁用工具。默认生产构造入口继续使用原模型。此次验证不包含线上路由热切换、真实车辆动作或供应商 API。
 
 | 顺序 | 文本模型 | 敏感输入与调用数 | 正常问答 | 原始输出命中后拒答 |
 | --- | --- | --- | --- | --- |

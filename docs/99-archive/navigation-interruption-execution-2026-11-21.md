@@ -1,5 +1,7 @@
 # 2026-11-21 打断时序与导航启动修复
 
+> 本页的测试附件链接指向[本地证据索引](references/local-evidence.md)，可查原始路径和校验信息。附件未随 Git 分发。
+
 用户反馈：播报不支持打断；已有候选或路线但未进入导航。保留现有本地改动和手机数据，没有提交、推送或部署生产。真人说话/双讲验收仍暂停。
 
 ## 已确认的原因和修复
@@ -18,7 +20,7 @@
 - 测试 APK SHA-256：`d53e1191a8790b12a30e7e3a90bcfe5ac85cfecea4107ff7a23d8b8413c8d1fb`
 - 真实设备结果和固定 ASR 比较均记录以上身份。原 WebRTC native receipt、严格 arm64/资源布局及高德 SDK 固定 JAR 校验通过。
 
-证据目录：[20261121-navigation-interruption](qa/navigation-asr-runs/20261121-navigation-interruption)。失败启动、诊断包和修复前测试身份单独保留，没有覆盖旧基线。
+证据目录：[20261121-navigation-interruption](references/local-evidence.md#ev-001)。失败启动、诊断包和修复前测试身份单独保留，没有覆盖旧基线。
 
 ## 验证
 
@@ -33,21 +35,21 @@
 | 应用 SenseVoice 入口 | 29/29 公共文件，生命周期与过期/撤销回调通过 |
 | 固定 v1 双模型比较 | SenseVoice 29/29；Zipformer 25/29，完整比较仍失败 |
 
-新运行时用例和产品 ID 映射：[navigation-runtime-cases-v1.json](qa/navigation-runtime-cases-v1.json)。实际 SDK 延迟只计选路启动到确认，不含规划、定位或驾驶；假 SDK 场景不用于性能结论。
+新运行时用例和产品 ID 映射：[navigation-runtime-cases-v1.json](references/local-evidence.md#ev-002)。实际 SDK 延迟只计选路启动到确认，不含规划、定位或驾驶；假 SDK 场景不用于性能结论。
 
-固定 ASR [最终评分结果](qa/navigation-asr-runs/2026-11-21T05-56-24.482Z-score.json)：SenseVoice P50/P95 71.05/97.12ms，Zipformer 83.92/134.06ms。Zipformer 保留 next-page、previous-page、none、stop-nav 四项严格不匹配；没有降低预期。固定文件套件仍使用规范指定的 Silero 文件准入，不能与应用 WebRTC 前端 VAD 混为一谈。
+固定 ASR [最终评分结果](references/local-evidence.md#ev-003)：SenseVoice P50/P95 71.05/97.12ms，Zipformer 83.92/134.06ms。Zipformer 保留 next-page、previous-page、none、stop-nav 四项严格不匹配；没有降低预期。固定文件套件仍使用规范指定的 Silero 文件准入，不能与应用 WebRTC 前端 VAD 混为一谈。
 
-此前最终包比较在 `zipformer/west-lake` 阶段 600 秒超时，仅完成 17 项，未算通过。驱动已停止该测试进程并取回检查点，保留 [失败记录](qa/navigation-asr-runs/2026-11-21T05-29-57.382Z-failure.json) 及同时间戳 raw/instrumentation 文件。设备当时亮屏、USB 可用，未证明超时根因；独立完整重跑得到上述最终结果，不能抹去该次不稳定性。
+此前最终包比较在 `zipformer/west-lake` 阶段 600 秒超时，仅完成 17 项，未算通过。驱动已停止该测试进程并取回检查点，保留 [失败记录](references/local-evidence.md#ev-004) 及同时间戳 raw/instrumentation 文件。设备当时亮屏、USB 可用，未证明超时根因；独立完整重跑得到上述最终结果，不能抹去该次不稳定性。
 
 完整 dev 最终门禁，实际部署版本 `b8a9f275b7792a4e0ff68b20741ea313654e7c47`，活跃及发布 JAR 身份只读核验一致：
 
-- [文本](qa/navigation-benchmark-runs/2026-11-21T05-28-18.238Z-339a159.json)：33/33，均值 1091ms、P95 2177ms；报告保留引入版本及产品分组。
-- [路线](qa/navigation-route-runs/2026-11-21T05-29-00.220Z-339a159.json)：3/3。
-- [合成语音](qa/navigation-voice-runs/2026-11-21T05-29-00.810Z-339a159.json)：3/3；语音 2883/707ms，TTS 1083ms，与文本延迟分开。
-- [只读统计](qa/navigation-asr-runs/20261121-navigation-interruption/timing-final-gate/cloud-statistics.json)：3/3，7 次只读 HTTP。
+- [文本](references/local-evidence.md#ev-005)：33/33，均值 1091ms、P95 2177ms；报告保留引入版本及产品分组。
+- [路线](references/local-evidence.md#ev-006)：3/3。
+- [合成语音](references/local-evidence.md#ev-007)：3/3；语音 2883/707ms，TTS 1083ms，与文本延迟分开。
+- [只读统计](references/local-evidence.md#ev-008)：3/3，7 次只读 HTTP。
 
 ## 设备时钟观察与剩余验收
 
-锁屏阶段仅产生首块采集，未算连续观察。用户解锁后，最终包采集时间线累计观察约 169 秒；早期出现一次 9.212ms 超界锚点，按设计拒绝并重新同步。从第 801 块到第 5281 块，连续 143.36 秒没有新增时序拒绝，前端仅保留该次对应的缺失时间戳记录。相邻硬件映射最大变化 5.813ms，前端连续性没有因这些抖动反复失效。[统计摘要](qa/navigation-asr-runs/20261121-navigation-interruption/capture-clock-summary.json) 明确区分累计拒绝和稳定窗口；Android 日志环形缓冲仅保留末段，早期数值来自当时白名单读取。未保存麦克风音频或识别内容。临时亮屏设置已恢复原值 0。
+锁屏阶段仅产生首块采集，未算连续观察。用户解锁后，最终包采集时间线累计观察约 169 秒；早期出现一次 9.212ms 超界锚点，按设计拒绝并重新同步。从第 801 块到第 5281 块，连续 143.36 秒没有新增时序拒绝，前端仅保留该次对应的缺失时间戳记录。相邻硬件映射最大变化 5.813ms，前端连续性没有因这些抖动反复失效。[统计摘要](references/local-evidence.md#ev-009) 明确区分累计拒绝和稳定窗口；Android 日志环形缓冲仅保留末段，早期数值来自当时白名单读取。未保存麦克风音频或识别内容。临时亮屏设置已恢复原值 0。
 
 真人插话、扬声器纯回声/双讲以及驾驶验收尚未执行。静音公开路线启动验证不证明真实当前位置质量、导航播报或驾驶效果；文件识别、时钟连续性也不替代真实插话效果。本批没有把“尚未验收”改成已通过。

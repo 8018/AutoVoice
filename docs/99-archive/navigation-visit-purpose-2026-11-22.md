@@ -1,5 +1,7 @@
 # 到访目的与明确广场身份修复
 
+> 本页的测试附件链接指向[本地证据索引](references/local-evidence.md)，可查原始路径和校验信息。附件未随 Git 分发。
+
 用户反馈的到访目的被误当成地图条件，源于模型曾添加咖啡类别、特征或额外一站。公共复现还暴露了广场身份匹配和真实地图摘要缺字段两个问题。此批已分别修复并通过最终完整 dev 门禁；不代表全部导航能力或真人打断已经验收。
 
 ## 先测试后实现
@@ -45,10 +47,10 @@ dev 工作区快照：`fb7d1bcaf91c08efb7596e516b81a54e5cbc7660`；网关 SHA-25
 | 6 | 7 | 5 | 2 | 0 | 1139 | 2196 |
 
 原始结果：
-- [文本](qa/navigation-benchmark-runs/2026-11-22T05-20-47.977Z-339a159.json)
-- [路线](qa/navigation-route-runs/2026-11-22T05-22-04.001Z-339a159.json)
-- [语音](qa/navigation-voice-runs/2026-11-22T05-22-04.668Z-339a159.json)
-- [完整摘要](qa/navigation-purpose-runs/20261122-visit-purpose/cache-final-gate/verification-summary.json)
-- [参数与地图记录](qa/navigation-purpose-runs/20261122-visit-purpose/trace-gate.json)
+- [文本](references/local-evidence.md#ev-017)
+- [路线](references/local-evidence.md#ev-018)
+- [语音](references/local-evidence.md#ev-019)
+- [完整摘要](references/local-evidence.md#ev-020)
+- [参数与地图记录](references/local-evidence.md#ev-021)
 
 本批未改 Android 业务包或本地识别/采集链路，无需重装手机。没有新增真人麦克风、播报打断或驾驶验收，也没有用公共例子冒充用户原地点的真机复测。完整目标云端业务 DM、行中修改、自动补能和多人冲突等仍按交付状态标记未完成。

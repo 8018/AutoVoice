@@ -1,5 +1,7 @@
 # DialogueState 评估与演进方案
 
+> 固定到 GitHub 提交的源码链接用于还原原文编写时的实现。当前模块边界见[架构入口](current-architecture.md)。
+
 > 检查旧枚举时以当前实现 [DialogueStateMachine](../AutoVoice/dm/src/main/kotlin/com/autovoice/voicebusiness/dialog/DialogueStateMachine.kt) 为起点。下文保留当时的评估范围。 参见 [当前架构入口](current-architecture.md)。
 
 日期：2026-09-29。状态：设计定稿；P0/P1 与首期 P2 已在 `codex/dialogue-five-state-2026-09-29` 实施，P3 按需求延后。修订版：统一聆听状态。
@@ -27,7 +29,7 @@
 - **任务与交互分离**：`TaskDialogueCoordinator` 负责 WAITING_INPUT/EXECUTING；导航选地点不应变成 `NAVIGATION_WAITING` 之类的顶层交互状态。
 - **串行变更、锁外效果**：控制器已有锁内更新、FIFO 回调机制，可继续承载本提案。
 
-上述规则分别见 [状态机](../AutoVoice/dm/src/main/kotlin/com/autovoice/voicebusiness/dialog/DialogueStateMachine.kt)、[控制器](../AutoVoice/dm/src/main/kotlin/com/autovoice/voicebusiness/dialog/ConversationController.kt)、[任务协调器](../AutoVoice/voice-core/src/main/kotlin/com/autovoice/voicecore/dialog/TaskDialogueCoordinator.kt)和 [TTS 输出](../AutoVoice/tts/api/src/main/kotlin/com/autovoice/tts/TtsOutput.kt)。
+上述规则分别见 [状态机](../AutoVoice/dm/src/main/kotlin/com/autovoice/voicebusiness/dialog/DialogueStateMachine.kt)、[控制器](../AutoVoice/dm/src/main/kotlin/com/autovoice/voicebusiness/dialog/ConversationController.kt)、[任务协调器](https://github.com/8018/AutoVoice/blob/3cef322343ad4bcd830a7af7ba21b52203b78af1/AutoVoice/voice-core/src/main/kotlin/com/autovoice/voicecore/dialog/TaskDialogueCoordinator.kt)和 [TTS 输出](../AutoVoice/tts/api/src/main/kotlin/com/autovoice/tts/TtsOutput.kt)。
 
 ## 3. 主流产品公开资料能说明什么
 

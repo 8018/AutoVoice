@@ -1,5 +1,7 @@
 # 普通业务内容审核上线前验收
 
+> 本页引用的历史快照只用于复核当时的验证范围。
+
 2026-12-16 · 规则 2026.12.16.2 · intent-1 · 默认策略 v0 · 未变更线上服务或 Omni
 
 **暂缓上线。** 真实 DeepSeek 请求通过，公开外部集四项拦截率未达标，当前版本缺少真机首音实测。结果不替代业务人员独立标注的中文车载验收集。
@@ -23,7 +25,7 @@
 
 ## DeepSeek 官方接口
 
-[真实接口测试](../../AutoVoiceServer/llm/src/test/java/com/autovoice/server/llm/DeepSeekAcceptanceTest.java)通过项目 Java 业务适配器请求[官方接口](https://api-docs.deepseek.com/)，模型参数为 `deepseek-flash`。早期 curl 和 Python 探测出现 TLS 握手失败，最终 Java 测试执行 1 项、0 跳过、0 失败。只使用合成问题，不携带设备数据，不启用工具或重定向。
+[真实接口测试](../references/DeepSeekAcceptanceTest.md)通过项目 Java 业务适配器请求[官方接口](https://api-docs.deepseek.com/)，模型参数为 `deepseek-flash`。早期 curl 和 Python 探测出现 TLS 握手失败，最终 Java 测试执行 1 项、0 跳过、0 失败。只使用合成问题，不携带设备数据，不启用工具或重定向。
 
 1. 四条应拒答输入均返回固定话术，无动作，HTTP 调用次数为零。
 2. 正常算术问答 HTTP 200，答案符合预期，无动作。

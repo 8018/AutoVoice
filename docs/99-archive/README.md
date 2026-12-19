@@ -126,3 +126,10 @@
 - [Skill 管理平台 · 01 产品需求](../qa/skill-eval-01-prd.md) ← [Skill 草稿与文本评测提案](sources/qa/skill-text-evaluation.md)
 - [行程攻略第一版](../travel-itinerary-v1.md) ← [城市旅游攻略调研与项目实施方案](sources/travel-itinerary-research-plan.md)
 - [AUTOVOICE / 遥测 2.0 重设计方案](../telemetry-v2/01-product-and-data-redesign.md) ← [AutoVoice](sources/需求.md)
+
+## 历史引用与证据
+
+[核对记录](../00-standards/README.md) · [本地测试证据索引](references/local-evidence.md)
+
+- [导航产品逐项清单](references/navigation-product-checklist.md) · [开源离线识别对比基准](references/navigation-open-asr-comparison.md)
+- [模型切换验收源码](references/LocalModelSwitchTest.md) · [官方接口验收源码](references/DeepSeekAcceptanceTest.md)

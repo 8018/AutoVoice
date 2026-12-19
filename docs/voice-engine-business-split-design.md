@@ -1,5 +1,7 @@
 # TTS、语音引擎与语音业务三模块详细设计
 
+> 固定到 GitHub 提交的源码链接用于还原原文编写时的实现。当前模块边界见[架构入口](current-architecture.md)。
+
 > 本文为分期方案。核对当前模块归属时，区分已执行的拆分与后续目标。 参见 [当前架构入口](current-architecture.md)、[客户端通信、TTS 与业务边界](client-architecture-boundaries.md)。
 
 日期：2026-09-29。状态：分期实施中。本文件描述目标方案；当前落地范围以第 17 节为准，不能把过渡装配当作最终模块边界。修订：NLU 不重复判断当前对话轮；下电通过重置 DM、停止录音/网络/播放完成，不新增逐请求或批量取消公共接口。
@@ -899,10 +901,10 @@ DM 准入边界补强：`DialogueStateMachine.onSpeechCommitted` 不再从 `DORM
 
 - [当前架构入口](current-architecture.md)
 - [现有客户端边界](client-architecture-boundaries.md)
-- [现有 VoiceEngine](../AutoVoice/app/src/main/kotlin/com/autovoice/app/VoiceEngine.kt)
-- [现有 RecordingCoordinator](../AutoVoice/app/src/main/kotlin/com/autovoice/app/RecordingCoordinator.kt)
+- [现有 VoiceEngine](https://github.com/8018/AutoVoice/blob/799f886a4ea95c8a008a7603eb1ea87aa0cd83f3/AutoVoice/app/src/main/kotlin/com/autovoice/app/VoiceEngine.kt)
+- [现有 RecordingCoordinator](https://github.com/8018/AutoVoice/blob/799f886a4ea95c8a008a7603eb1ea87aa0cd83f3/AutoVoice/app/src/main/kotlin/com/autovoice/app/RecordingCoordinator.kt)
 - [现有语音引擎契约](../AutoVoice/voice-core/src/main/kotlin/com/autovoice/voicecore/SpeechPipeline.kt)
-- [本地语音引擎](../AutoVoice/app/src/main/kotlin/com/autovoice/app/LocalSpeechEngines.kt)
+- [本地语音引擎](https://github.com/8018/AutoVoice/blob/799f886a4ea95c8a008a7603eb1ea87aa0cd83f3/AutoVoice/app/src/main/kotlin/com/autovoice/app/LocalSpeechEngines.kt)
 - [云端语音引擎](../AutoVoice/engine/src/main/kotlin/com/autovoice/voiceengine/cloud/CloudSpeechEngines.kt)
 - [当前仲裁器](../AutoVoice/engine/src/main/kotlin/com/autovoice/voiceengine/arbiter/OnDeviceRaceArbiter.kt)
 - [五阶段对话设计](dialogue-state-review-2026-09-29.md)

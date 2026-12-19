@@ -1,5 +1,7 @@
 # 导航剩余能力测试规格与绑定计划
 
+> 本页引用的历史快照只用于复核当时的验证范围。
+
 2026-12-02 范围决定：用户取消 I04 账号功能及 I05 多说话人功能。本文对应历史用例保留，不再作为交付阻塞或后续实现任务；设备认证、会话 owner/generation、取消与幂等安全测试不取消。E/H/A 两组继续，见 `../../../superpowers/plans/2026-12-02-navigation-execution-completion.md`。
 
 2026-12-01执行进展：REM1-E02/E03/E04十二项已绑定真实Runtime并完成本地/模拟器及完整dev回归，另补15项Runtime总数中的3项及联网所有权7项；见`2026-12-01-navigation-voice-edit.md`及对应证据。下文其余规格仍为未绑定/未执行，SDK实际行中提交没有完成。
@@ -12,7 +14,7 @@
 
 **Tech Stack:** Kotlin/JUnit、Android instrumentation、Java/JUnit、Node QA；受控时钟、显式异步完成信号和公开地点夹具。
 
-**Spec:** [先测试后开发规则](../../../navigation-test-first-plan.md)、[58 项产品清单](../../navigation-product-checklist.md)、[当前架构](../../../current-architecture.md)、[任务 DM 架构](../../../dialogue-manager-task-architecture.md)、[版本化产品用例](../../../../tools/qa/navigation-acceptance-cases.mjs)、[架构用例](../../../../tools/qa/navigation-architecture-cases.mjs)。9 月默认就近执行规则已被 11 月规则替代。
+**Spec:** [先测试后开发规则](../../../navigation-test-first-plan.md)、[58 项产品清单](../../references/navigation-product-checklist.md)、[当前架构](../../../current-architecture.md)、[任务 DM 架构](../../../dialogue-manager-task-architecture.md)、[版本化产品用例](../../../../tools/qa/navigation-acceptance-cases.mjs)、[架构用例](../../../../tools/qa/navigation-architecture-cases.mjs)。9 月默认就近执行规则已被 11 月规则替代。
 
 ## 0. 状态、范围与门禁
 

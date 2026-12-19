@@ -1,5 +1,7 @@
 # AutoVoice 端云对话管理设计与落地规划
 
+> 固定到 GitHub 提交的源码链接用于还原原文编写时的实现。当前模块边界见[架构入口](current-architecture.md)。
+
 > 对照实际模块和协议字段，区分目标方案与当前已接入的业务能力。 参见 [当前架构入口](current-architecture.md)、[AutoVoice 统一 DM 架构优化方案、实施蓝图与验收标准](superpowers/plans/2026-12-18-unified-dm-optimization.md)、[AutoVoice 端云网关协议（Gateway Protocol）](../shared/protocol.md)。
 
 日期：2026-09-30。状态：端云业务 DM 方案待实施；客户端基础模块拆分已分期落地。本文面向客户端、服务端和测试开发，定义端云 DM 的职责、协议、状态归属及逐步改造计划。本 PR 只增加设计文档，不修改运行时代码。
@@ -511,27 +513,27 @@ npm test
 
 ### 客户端
 
-- [VoiceEngine](../AutoVoice/app/src/main/kotlin/com/autovoice/app/VoiceEngine.kt)
-- [AppDialogueManager](../AutoVoice/app/src/main/kotlin/com/autovoice/app/AppDialogueManager.kt)
-- [TaskDialogueCoordinator](../AutoVoice/voice-core/src/main/kotlin/com/autovoice/voicecore/dialog/TaskDialogueCoordinator.kt)
+- [VoiceEngine](https://github.com/8018/AutoVoice/blob/342e2816ea2f2b54ceaa8f81b0e24fe170c935de/AutoVoice/app/src/main/kotlin/com/autovoice/app/VoiceEngine.kt)
+- [AppDialogueManager](https://github.com/8018/AutoVoice/blob/342e2816ea2f2b54ceaa8f81b0e24fe170c935de/AutoVoice/voice-business/src/main/kotlin/com/autovoice/voicebusiness/navigation/AppDialogueManager.kt)
+- [TaskDialogueCoordinator](https://github.com/8018/AutoVoice/blob/342e2816ea2f2b54ceaa8f81b0e24fe170c935de/AutoVoice/voice-business/src/main/kotlin/com/autovoice/voicebusiness/dialog/TaskDialogueCoordinator.kt)
 - [ConversationController](../AutoVoice/dm/src/main/kotlin/com/autovoice/voicebusiness/dialog/ConversationController.kt)
 - [DialogueStateMachine](../AutoVoice/dm/src/main/kotlin/com/autovoice/voicebusiness/dialog/DialogueStateMachine.kt)
-- [NavigationSession](../AutoVoice/app/src/main/kotlin/com/autovoice/app/NavigationSession.kt)
-- [NavigationDialoguePolicy](../AutoVoice/app/src/main/kotlin/com/autovoice/app/NavigationDialoguePolicy.kt)
-- [NavigationExecutor](../AutoVoice/app/src/main/kotlin/com/autovoice/app/NavigationExecutor.kt)
+- [NavigationSession](https://github.com/8018/AutoVoice/blob/342e2816ea2f2b54ceaa8f81b0e24fe170c935de/AutoVoice/voice-business/src/main/kotlin/com/autovoice/voicebusiness/navigation/NavigationSession.kt)
+- [NavigationDialoguePolicy](https://github.com/8018/AutoVoice/blob/342e2816ea2f2b54ceaa8f81b0e24fe170c935de/AutoVoice/voice-business/src/main/kotlin/com/autovoice/voicebusiness/navigation/NavigationDialoguePolicy.kt)
+- [NavigationExecutor](https://github.com/8018/AutoVoice/blob/342e2816ea2f2b54ceaa8f81b0e24fe170c935de/AutoVoice/voice-business/src/main/kotlin/com/autovoice/voicebusiness/navigation/NavigationExecutor.kt)
 - [ResponseDispatcher](../AutoVoice/dm/src/main/kotlin/com/autovoice/voicebusiness/ResponseDispatcher.kt)
 - [ActionExecutionGateway](../AutoVoice/business/src/main/kotlin/com/autovoice/business/ActionExecutionGateway.kt)
-- [AppBusinessHandler](../AutoVoice/app/src/main/kotlin/com/autovoice/app/business/AppBusinessHandler.kt)
-- [GatewayNavigationContextChannel](../AutoVoice/app/src/main/kotlin/com/autovoice/app/GatewayNavigationContextChannel.kt)
+- [AppBusinessHandler](https://github.com/8018/AutoVoice/blob/342e2816ea2f2b54ceaa8f81b0e24fe170c935de/AutoVoice/app/src/main/kotlin/com/autovoice/app/business/AppBusinessHandler.kt)
+- [GatewayNavigationContextChannel](https://github.com/8018/AutoVoice/blob/342e2816ea2f2b54ceaa8f81b0e24fe170c935de/AutoVoice/app/src/main/kotlin/com/autovoice/app/GatewayNavigationContextChannel.kt)
 - [GatewayPayloadParser](../AutoVoice/common/src/main/kotlin/com/autovoice/gatewayclient/GatewayPayloadParser.kt)
 - [VehicleContextProvider](../AutoVoice/app/src/main/kotlin/com/autovoice/app/VehicleContextProvider.kt)
 
 ### 服务端
 
-- [NavigationDialog 契约](../AutoVoiceServer/contracts/src/main/java/com/autovoice/server/contracts/NavigationDialog.java)
-- [NavigationDialogService](../AutoVoiceServer/navigation-domain/src/main/java/com/autovoice/server/navigation/NavigationDialogService.java)
+- [NavigationDialog 契约](https://github.com/8018/AutoVoice/blob/342e2816ea2f2b54ceaa8f81b0e24fe170c935de/AutoVoiceServer/contracts/src/main/java/com/autovoice/server/contracts/NavigationDialog.java)
+- [NavigationDialogService](https://github.com/8018/AutoVoice/blob/342e2816ea2f2b54ceaa8f81b0e24fe170c935de/AutoVoiceServer/navigation-domain/src/main/java/com/autovoice/server/navigation/NavigationDialogService.java)
 - [NavigationToolFacade](../AutoVoiceServer/capability-navigation/src/main/java/com/autovoice/server/navigationcap/NavigationToolFacade.java)
-- [NavigationCandidateReplies](../AutoVoiceServer/agent-loop/src/main/java/com/autovoice/server/agentloop/NavigationCandidateReplies.java)
+- [NavigationCandidateReplies](https://github.com/8018/AutoVoice/blob/342e2816ea2f2b54ceaa8f81b0e24fe170c935de/AutoVoiceServer/agent-loop/src/main/java/com/autovoice/server/agentloop/NavigationCandidateReplies.java)
 - [ClassicOnlineSpeechProvider](../AutoVoiceServer/speech-classic/src/main/java/com/autovoice/server/speechclassic/ClassicOnlineSpeechProvider.java)
 - [HybridBusinessChatSpeechProvider](../AutoVoiceServer/speech-qwen-omni/src/main/java/com/autovoice/server/speechqwenomni/HybridBusinessChatSpeechProvider.java)
 - [BusinessBackendConfig](../AutoVoiceServer/app/src/main/java/com/autovoice/server/app/BusinessBackendConfig.java)

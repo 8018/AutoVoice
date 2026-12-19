@@ -1,5 +1,7 @@
 # Windows SenseVoice 真机验收（2026-11-14）
 
+> 本页的测试附件链接指向[本地证据索引](references/local-evidence.md)，可查原始路径和校验信息。附件未随 Git 分发。
+
 当前结论：采集/播放时序、参考失效边界、纯标点误建轮次的开发修复已实现，真实 SDK 同签名开发包已覆盖安装并完成自动回归。应用工厂和 SenseVoice 固定文件均为 29/29。**真人正确打断尚未通过；用户已要求暂停真人测试、先完成开发工作。不得标记回声/双讲问题全部修复。**
 
 ## 最新开发包与修复范围
@@ -11,7 +13,7 @@
 - 原始采集后使用 AEC/NS，再启用 WebRTC AGC2 自适应数字增益。该增益在一次整段探针中恢复了“第二个”的精确识别，但后续实际切段试验仍失败，**属于待声学验收的开发配置**。没有改 VAD 阈值、静音播放或硬编码拒绝播报文字来制造通过。
 - 新增 `OpenAcousticInterruptionTest`：实际 AudioRecorder + RecordingCoordinator + 本地 SenseVoice + 播放驱动，统计候选、完成解码、建立轮次及真实停播；它不覆盖云端识别、业务仲裁或候选地点执行。后续无播报对照已增加手机短提示音，用户暂停后没有运行。
 
-最终主包 SHA-256：`54aacdcaa235cfd5cc0c0a10761e8b0937f2b1bdec6e7c6668a2ca6ebdbe634e`；测试包：`c7c6c1814ef0bcf96cf0921eea20fed1039022c131d739c96e429e8d9ab1da98`。原签名覆盖安装，未卸载、清数据或改服务器。APK 中 native 哈希与当前源码构建收据一致；native 使用固定版本的增量开发构建，未宣称生产发布验证。[构建身份](qa/navigation-asr-runs/20261114-windows-device/development-final-build-identity.json)、[native 收据](qa/navigation-asr-runs/20261114-windows-device/development-final-native-receipt.json)。
+最终主包 SHA-256：`54aacdcaa235cfd5cc0c0a10761e8b0937f2b1bdec6e7c6668a2ca6ebdbe634e`；测试包：`c7c6c1814ef0bcf96cf0921eea20fed1039022c131d739c96e429e8d9ab1da98`。原签名覆盖安装，未卸载、清数据或改服务器。APK 中 native 哈希与当前源码构建收据一致；native 使用固定版本的增量开发构建，未宣称生产发布验证。[构建身份](references/local-evidence.md#ev-033)、[native 收据](references/local-evidence.md#ev-034)。
 
 ## 最新自动回归
 
@@ -27,7 +29,7 @@
 | dev 完整文本 | 首轮 31/33（含 4 边界），换批两步失败；完整复测 33/33（29 正常 + 4 边界），P95 2560 ms，套件预算通过。保留首轮失败，不宣称无波动 |
 | dev 路线/语音/统计 | 3/3、3/3、3/3；统计只读共 7 个 HTTP 请求 |
 
-本轮云端实际版本仍为 `b8a9f275b7792a4e0ff68b20741ea313654e7c47`，JAR SHA-256 `a7a8b39b32bb448800ace094fc9bc7c84ba6a890ffa05d1fb8ebaa0c79e5eeda`，未部署。最新证据：[应用工厂](qa/navigation-asr-runs/20261114-windows-device/development-final-app-results.json)、[模型评分](qa/navigation-asr-runs/2026-11-14T10-30-04.481Z-score.json)、[Windows 单测汇总](qa/navigation-asr-runs/20261114-windows-device/development-final-unit-summary.json)、[WSL 模型测试](qa/navigation-asr-runs/20261114-windows-device/development-final-wsl-model-tests.txt)、[native 测试](qa/navigation-asr-runs/20261114-windows-device/development-final-native-tool-tests.txt)、[文本首轮](qa/navigation-benchmark-runs/2026-11-14T10-28-20.308Z-339a159.json)、[文本复测](qa/navigation-benchmark-runs/2026-11-14T10-30-36.702Z-339a159.json)、[路线](qa/navigation-route-runs/2026-11-14T10-29-03.391Z-339a159.json)、[语音](qa/navigation-voice-runs/2026-11-14T10-29-03.997Z-339a159.json)、[统计](qa/navigation-asr-runs/20261114-windows-device/development-final-cloud-statistics.json)。
+本轮云端实际版本仍为 `b8a9f275b7792a4e0ff68b20741ea313654e7c47`，JAR SHA-256 `a7a8b39b32bb448800ace094fc9bc7c84ba6a890ffa05d1fb8ebaa0c79e5eeda`，未部署。最新证据：[应用工厂](references/local-evidence.md#ev-035)、[模型评分](references/local-evidence.md#ev-036)、[Windows 单测汇总](references/local-evidence.md#ev-037)、[WSL 模型测试](references/local-evidence.md#ev-038)、[native 测试](references/local-evidence.md#ev-039)、[文本首轮](references/local-evidence.md#ev-040)、[文本复测](references/local-evidence.md#ev-041)、[路线](references/local-evidence.md#ev-042)、[语音](references/local-evidence.md#ev-043)、[统计](references/local-evidence.md#ev-044)。
 
 ## 真人暂停前的声学证据
 
@@ -40,7 +42,7 @@
 | 无播报人声对照 | 未识别人声；用户确认可能开口早/晚，时间对齐不可信，不能判定麦克风基础能力失败 |
 | 严格纯播报零 VAD 候选探针 | AGC2 版仍出现 4 个候选；原断言及失败记录保留，没有改成通过 |
 
-证据：[整段匹配](qa/navigation-asr-runs/20261114-windows-device/post-aec-gain-double-talk.txt)、[纯播报协调链路](qa/navigation-asr-runs/20261114-windows-device/coordinator-speaker-only.txt)、[真人停播失败](qa/navigation-asr-runs/20261114-windows-device/coordinator-double-talk.txt)、[同次采集对照](qa/navigation-asr-runs/20261114-windows-device/coordinator-window-double-talk.txt)、[未对齐基线](qa/navigation-asr-runs/20261114-windows-device/coordinator-standalone-human.txt)。文件 `echo-metrics-double-talk.txt` 名称有误：用户明确说第二轮没有说话，应按纯播报复测处理。
+证据：[整段匹配](references/local-evidence.md#ev-045)、[纯播报协调链路](references/local-evidence.md#ev-046)、[真人停播失败](references/local-evidence.md#ev-047)、[同次采集对照](references/local-evidence.md#ev-048)、[未对齐基线](references/local-evidence.md#ev-049)。文件 `echo-metrics-double-talk.txt` 名称有误：用户明确说第二轮没有说话，应按纯播报复测处理。
 
 后续恢复真人测试时，先运行带手机短提示音的无播报对照，确认原始/处理后人声基线，再核验正常音量下实际协调链路精确识别与停播，以及在线业务中“第二个”选择正确地点。验证启动、收尾回声和参考中断恢复。当前保持 `openMicDeviceValidated=false`，不得跳过失败或用固定文件/云端语音成绩代替。
 
@@ -68,9 +70,9 @@
 | 用户真实试用 | 用户反馈播报仍被自己识别，真实打断验收失败 |
 | 用户保持安静时的纯播报探针 | 见下表；执行完成，但声学验收失败 |
 
-完整对比：[原始结果](qa/navigation-asr-runs/2026-11-14T08-54-55.612Z-raw.json)、[严格评分](qa/navigation-asr-runs/2026-11-14T08-54-55.612Z-score.json)、[instrumentation 输出](qa/navigation-asr-runs/2026-11-14T08-54-55.612Z-instrumentation.txt)。
+完整对比：[原始结果](references/local-evidence.md#ev-050)、[严格评分](references/local-evidence.md#ev-051)、[instrumentation 输出](references/local-evidence.md#ev-052)。
 
-其余本轮证据位于 [20261114-windows-device](qa/navigation-asr-runs/20261114-windows-device/)。没有保存用户原始麦克风音频或识别文字到本轮证据；纯播报探针只输出统计和本地识别字符数。
+其余本轮证据位于 [20261114-windows-device](references/local-evidence.md#ev-053)。没有保存用户原始麦克风音频或识别文字到本轮证据；纯播报探针只输出统计和本地识别字符数。
 
 ## 纯播报回声测量
 

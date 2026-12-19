@@ -1,5 +1,7 @@
 # 讯飞授权与高德 Android Key 验证（2026-11-21）
 
+> 本页的测试附件链接指向[本地证据索引](references/local-evidence.md)，可查原始路径和校验信息。附件未随 Git 分发。
+
 已同步用户更新的讯飞 APPID/APIKey/APISecret，以及 `SDK/高德/license.md` 中“离线”标记的 Android Key。原调试签名覆盖安装 `com.autovoice.app.open`，未卸载或清除数据。密钥和配置备份只保存在忽略的本地文件中，未写入报告。
 
 当前结果：**讯飞授权和唤醒引擎初始化通过；高德 Android Key 通过真实 SDK 路线规划验证。** 真人唤醒、扬声器回声和插话测试仍按用户要求暂停，不以初始化成功替代声学验收。
@@ -17,7 +19,7 @@
 | 测试 APK | `87e97e498ac700d2ca3eb3218ba987b1ce053a6cddf76671f931a993b36e18c7` |
 | 高德 SDK JAR | `0217bd91d5c7b077e56b647ab1f8e4407bb4af7c9e7db35ed618f19543b2b071` |
 
-证书 SHA-1：`59:84:66:89:02:FD:F4:D9:40:BA:1D:FE:47:60:67:94:35:9F:6B:3C`。目标与测试的执行摘要与构建产物匹配。验证严格检查原 Open 库集合加固定高德 SDK 的完整 arm64 库／资源集合，无重复或额外项；高德资源逐字节匹配 JAR，native 分别校验提取及 Gradle 剥离后的实际产物，原 WebRTC native receipt 仍匹配。[打包身份](qa/navigation-asr-runs/20261121-wake-amap/apk-identity.json)
+证书 SHA-1：`59:84:66:89:02:FD:F4:D9:40:BA:1D:FE:47:60:67:94:35:9F:6B:3C`。目标与测试的执行摘要与构建产物匹配。验证严格检查原 Open 库集合加固定高德 SDK 的完整 arm64 库／资源集合，无重复或额外项；高德资源逐字节匹配 JAR，native 分别校验提取及 Gradle 剥离后的实际产物，原 WebRTC native receipt 仍匹配。[打包身份](references/local-evidence.md#ev-022)
 
 ## 设备结果
 
@@ -32,17 +34,17 @@
 
 这轮不打开麦克风、不播放用户语音、不请求当前位置、不启动实时导航。高德只做固定公开坐标的路线规划；地图显示、真实定位、实时引导及驾驶接受度不在此次验证范围内。应用内导航的 UI 仍保留“同意并启用”入口，没有绕过用户界面流程。
 
-证据：[唤醒](qa/navigation-asr-runs/20261121-wake-amap/device-wake.json)、[高德](qa/navigation-asr-runs/20261121-wake-amap/device-amap.json)、[应用入口](qa/navigation-asr-runs/20261121-wake-amap/device-app-stable.json)、[双模型原始输出](qa/navigation-asr-runs/2026-11-21T04-08-09.325Z-raw.json)、[严格评分](qa/navigation-asr-runs/2026-11-21T04-08-09.325Z-score.json)。SenseVoice 文件处理 P50/P95 为 53.46/73.75 ms，Zipformer 为 66.52/107.09 ms；不含实际采集、端点等待或网络。
+证据：[唤醒](references/local-evidence.md#ev-023)、[高德](references/local-evidence.md#ev-024)、[应用入口](references/local-evidence.md#ev-025)、[双模型原始输出](references/local-evidence.md#ev-026)、[严格评分](references/local-evidence.md#ev-027)。SenseVoice 文件处理 P50/P95 为 53.46/73.75 ms，Zipformer 为 66.52/107.09 ms；不含实际采集、端点等待或网络。
 
 ## 离线和完整 dev 门禁
 
-- Open 应用测试 268/268、讯飞适配器 29/29、业务模块 94/94，Open lint 通过。[聚合](qa/navigation-asr-runs/20261121-wake-amap/offline-summary.json)
+- Open 应用测试 268/268、讯飞适配器 29/29、业务模块 94/94，Open lint 通过。[聚合](references/local-evidence.md#ev-028)
 - 导航判分契约 38/38。
 - 只读核对 dev 活跃 JAR 和发布 JAR 同为 `a7a8b39b32bb448800ace094fc9bc7c84ba6a890ffa05d1fb8ebaa0c79e5eeda`，实际部署版本仍是 `b8a9f275b7792a4e0ff68b20741ea313654e7c47`。
-- 完整文本 33/33（含 4 个边界项），均值 1248 ms、P95 2544 ms；[结果](qa/navigation-benchmark-runs/2026-11-21T03-20-54.533Z-339a159.json)。
-- 路线 3/3；[结果](qa/navigation-route-runs/2026-11-21T03-21-41.783Z-339a159.json)。
-- 公开合成语音 3/3；两条语音 3227/833 ms，TTS 1039 ms，与文本延迟分开；[结果](qa/navigation-voice-runs/2026-11-21T03-21-42.465Z-339a159.json)。
-- 只读统计 3/3；[结果](qa/navigation-asr-runs/20261121-wake-amap/cloud-statistics.json)。
+- 完整文本 33/33（含 4 个边界项），均值 1248 ms、P95 2544 ms；[结果](references/local-evidence.md#ev-029)。
+- 路线 3/3；[结果](references/local-evidence.md#ev-030)。
+- 公开合成语音 3/3；两条语音 3227/833 ms，TTS 1039 ms，与文本延迟分开；[结果](references/local-evidence.md#ev-031)。
+- 只读统计 3/3；[结果](references/local-evidence.md#ev-032)。
 
 ## 保留的失败与边界
 
