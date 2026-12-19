@@ -387,7 +387,12 @@ class TelemetryClient(
             put("recordId", recordId)
             put("seq", seq)
             if (mono != null) put("deviceElapsedMs", mono)
-            if (stage == TelemetryStages.UTTERANCE_START) deviceModel?.let { put("deviceModel", it) }
+            if (stage == TelemetryStages.UTTERANCE_START) {
+                deviceModel?.let { put("deviceModel", it) }
+                TelemetrySchemaV2.normalizeFlavor(appFlavor).takeIf { it != "unknown" }?.let { put("appFlavor", it) }
+                appVersion?.takeIf { it.isNotBlank() }?.let { put("appVersion", it) }
+                configVersion?.takeIf { it.isNotBlank() }?.let { put("configVersion", it) }
+            }
             if (stage == TelemetryStages.UTTERANCE_START || stage == TelemetryStages.TURN_FINISHED) {
                 put("entryType", entryType)
                 put("entry_type", entryType)

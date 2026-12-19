@@ -155,7 +155,8 @@ public final class TurnFactReducer {
             if (notBlank(r.appVersion())) appVersion = r.appVersion();
             if (notBlank(r.configVersion())) configVersion = r.configVersion();
             if (notBlank(r.operationId())) operationId = r.operationId();
-            if (notBlank(r.appFlavor())) appFlavor = normalizeFlavor(r.appFlavor());
+            String candidateFlavor = normalizeFlavor(r.appFlavor());
+            if (!"unknown".equals(candidateFlavor)) appFlavor = candidateFlavor;
         }
 
         String entryType = resolveEntryType(views);

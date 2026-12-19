@@ -79,7 +79,7 @@ final class TelemetryV1Adapter {
             String stage = event.stage();
             TelemetrySchemaV2.StageDef def = TelemetrySchemaV2.STAGE_BY_ID.get(stage);
             String phase = phaseOf(stage, def);
-            String uid = eventUid(roundId, event, stage, payload, index);
+            String uid = eventUid(roundId, event, stage, payload, index, emitter);
             boolean system = navigationOnly || isSystemOrNavigation(stage);
             String turnId = system || roundId == null || roundId.isBlank() ? null : roundId;
             String explicitEntry = text(payload, "entryType", "entry_type");
@@ -126,9 +126,16 @@ final class TelemetryV1Adapter {
     }
 
     private static String eventUid(String roundId, TelemetryEvent event, String stage,
-                                   Map<String, Object> payload, int index) {
+                                   Map<String, Object> payload, int index, String emitter) {
+        String explicit = text(payload, "eventUid", "event_uid");
+        if (!explicit.isBlank()) return explicit;
         Long seq = event.seq();
         if (seq == null) seq = number(payload, "seq");
+        // Match the deterministic v2 client eventUid ("{turnId}:client:{seq}") when a v2-capable
+        // client dual-posts to both /api/v2/telemetry/ingest and legacy /api/telemetry/round.
+        if ("client".equals(emitter) && roundId != null && !roundId.isBlank() && seq != null) {
+            return roundId + ":client:" + seq;
+        }
         String position = seq != null ? Long.toString(seq) : "ts" + event.tsMs() + "-i" + index;
         String digest = digest(stage + "|" + canonical(payload));
         return "v1:" + safe(roundId) + ":" + position + ":" + digest;

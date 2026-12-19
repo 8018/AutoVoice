@@ -400,4 +400,28 @@ class TurnFactReducerTest {
         assertEquals("absent", f.arbiterState());
         assertEquals("absent", f.finalRoute());
     }
+
+    @Test
+    void knownAppFlavorIsNotOverwrittenByLaterUnknownServerEvent() {
+        TurnFact f = reduce(List.of(
+                raw(1, "f1", TURN, "utterance_start", 100, 100L).flavor("iflytek").build(),
+                raw(2, "f2", TURN, "cloud_asr", 120, null).emitter("server").flavor("unknown")
+                        .payload("{\"text\":\"打开空调\"}").build(),
+                raw(3, "f3", TURN, "turn_finished", 150, 150L).flavor("unknown").build()));
+        assertEquals("iflytek", f.appFlavor());
+    }
+
+    @Test
+    void v1DeviceRoundAdapterReusesDeterministicClientEventUidForDedup() {
+        var event = new com.autovoice.server.contracts.telemetry.TelemetryEvent(
+                "utterance_start", 1000L, "info",
+                java.util.Map.of("appFlavor", "iflytek", "seq", 0, "deviceModel", "PHB110"),
+                "", "", "", "", "", "", "", "sess-1", TURN, 0L);
+        var round = new TelemetryService.DeviceRoundPayload(
+                TURN, "sess-1", "demo-1", "button", 1000L, 1200L, List.of(event), TURN);
+        var envelope = TelemetryV1Adapter.fromDeviceRound(round, List.of(event));
+        assertEquals("iflytek", envelope.appFlavor());
+        assertEquals(1, envelope.events().size());
+        assertEquals(TURN + ":client:0", envelope.events().get(0).eventUid());
+    }
 }
