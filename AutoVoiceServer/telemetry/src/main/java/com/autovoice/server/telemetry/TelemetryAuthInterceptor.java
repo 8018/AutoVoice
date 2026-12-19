@@ -8,42 +8,54 @@ import java.nio.charset.StandardCharsets;
 import java.security.MessageDigest;
 
 /**
- * telemetry 边界鉴权(D03a 读写分权):
+ * Telemetry 2.0 path + role authentication.
+ *
  * <ul>
- *   <li>上传(POST:round/events/audio)要求设备接入令牌(access-token);</li>
- *   <li>查询(GET:rounds/detail/stream/audio)要求管理令牌(admin-token);
- *       admin-token 未配置时回落到 access-token(本地/demo 兼容);</li>
- *   <li>两者都未配置 → 放行(本地裸连,生产由 ProductionConfigGuard fail-closed 约束)。</li>
+ *   <li>{@code INGEST} (access token): v1/v2 upload endpoints;</li>
+ *   <li>{@code VIEWER} (viewer token, falling back to admin): read endpoints, transcripts redacted;</li>
+ *   <li>{@code ADMIN} (admin token, falling back to access for local demo): viewer reads plus
+ *       diagnostic audio window / WAV download.</li>
  * </ul>
- * 上传凭据不能查询记录;管理令牌不能用于设备上传。
+ *
+ * <p>An empty token configuration keeps local/demo compatibility. Production fail-closed
+ * configuration is enforced separately by {@code ProductionConfigGuard}.</p>
  */
 final class TelemetryAuthInterceptor implements HandlerInterceptor {
 
     static final String TOKEN_HEADER = "X-Telemetry-Token";
+    /** Request attribute consumed by v2 query controllers to decide raw transcript access. */
+    static final String ROLE_ATTRIBUTE = "autovoice.telemetry.role";
+    static final String ROLE_INGEST = "ingest";
+    static final String ROLE_VIEWER = "viewer";
+    static final String ROLE_ADMIN = "admin";
 
     private final String accessToken;
     private final String adminToken;
+    private final String viewerToken;
 
-    /** 兼容构造:单一令牌(历史上传/查询共用),行为等同 admin 回落 access。 */
+    /** Legacy single-token constructor. */
     TelemetryAuthInterceptor(String accessToken) {
-        this(accessToken, "");
+        this(accessToken, "", "");
     }
 
+    /** Legacy two-token constructor (viewer falls back to admin). */
     TelemetryAuthInterceptor(String accessToken, String adminToken) {
-        this.accessToken = accessToken == null ? "" : accessToken;
-        this.adminToken = adminToken == null ? "" : adminToken;
+        this(accessToken, adminToken, "");
+    }
+
+    TelemetryAuthInterceptor(String accessToken, String adminToken, String viewerToken) {
+        this.accessToken = normalize(accessToken);
+        this.adminToken = normalize(adminToken);
+        this.viewerToken = normalize(viewerToken);
     }
 
     @Override
     public boolean preHandle(HttpServletRequest request, HttpServletResponse response, Object handler)
             throws Exception {
-        String expected = expectedToken(request);
-        if (expected.isBlank()) {
-            return true; // 本地/demo 兼容;生产由 ProductionConfigGuard 约束
-        }
-        String given = request.getHeader(TOKEN_HEADER);
-        if (given != null && !given.isBlank() && MessageDigest.isEqual(
-                given.getBytes(StandardCharsets.UTF_8), expected.getBytes(StandardCharsets.UTF_8))) {
+        EndpointRule rule = ruleFor(request.getMethod(), pathOf(request));
+        String role = authorize(rule, request.getHeader(TOKEN_HEADER));
+        if (role != null) {
+            request.setAttribute(ROLE_ATTRIBUTE, role);
             return true;
         }
         response.setStatus(HttpServletResponse.SC_UNAUTHORIZED);
@@ -52,10 +64,87 @@ final class TelemetryAuthInterceptor implements HandlerInterceptor {
         return false;
     }
 
-    private String expectedToken(HttpServletRequest request) {
-        if ("POST".equalsIgnoreCase(request.getMethod())) {
-            return accessToken;
+    private String authorize(EndpointRule rule, String given) {
+        boolean allBlank = accessToken.isBlank() && adminToken.isBlank() && viewerToken.isBlank();
+        if (allBlank) {
+            // Demo compatibility: keep the strongest role so local read views still work.
+            return rule == EndpointRule.INGEST ? ROLE_INGEST : ROLE_ADMIN;
         }
-        return adminToken.isBlank() ? accessToken : adminToken;
+        if (given == null || given.isBlank()) {
+            return null;
+        }
+        String effectiveAdmin = adminToken.isBlank() ? accessToken : adminToken;
+        String effectiveViewer = viewerToken.isBlank() ? effectiveAdmin : viewerToken;
+        if (rule == EndpointRule.INGEST) {
+            return matches(given, accessToken) ? ROLE_INGEST : null;
+        }
+        if (rule == EndpointRule.ADMIN) {
+            return matches(given, effectiveAdmin) ? ROLE_ADMIN : null;
+        }
+        // VIEWER endpoints also accept the stronger ADMIN credential.
+        if (matches(given, effectiveAdmin)) {
+            return ROLE_ADMIN;
+        }
+        if (!effectiveViewer.isBlank() && matches(given, effectiveViewer)) {
+            return ROLE_VIEWER;
+        }
+        return null;
+    }
+
+    private static boolean matches(String given, String expected) {
+        return expected != null && !expected.isBlank() && MessageDigest.isEqual(
+                given.getBytes(StandardCharsets.UTF_8), expected.getBytes(StandardCharsets.UTF_8));
+    }
+
+    private enum EndpointRule { INGEST, VIEWER, ADMIN }
+
+    private static EndpointRule ruleFor(String method, String path) {
+        String upper = method == null ? "" : method.toUpperCase();
+        if (path.equals("/api/v2/telemetry/ingest") && upper.equals("POST")) {
+            return EndpointRule.INGEST;
+        }
+        if (path.equals("/api/v2/telemetry/audio") && upper.equals("POST")) {
+            return EndpointRule.INGEST;
+        }
+        if (path.equals("/api/telemetry/audio/diagnostic")) {
+            return EndpointRule.ADMIN;
+        }
+        if (path.startsWith("/api/telemetry/audio/") && upper.equals("GET")) {
+            return EndpointRule.ADMIN;
+        }
+        if (path.startsWith("/api/v2/telemetry/")) {
+            return upper.equals("GET") ? EndpointRule.VIEWER : EndpointRule.ADMIN;
+        }
+        // Legacy quality views can expose raw transcripts when capture is enabled; keep
+        // them admin-only instead of widening them to the new read-only viewer role.
+        if (path.startsWith("/api/telemetry/quality")) {
+            return EndpointRule.ADMIN;
+        }
+        if (path.startsWith("/api/telemetry/")) {
+            if (upper.equals("GET")) {
+                return EndpointRule.VIEWER;
+            }
+            if (upper.equals("POST")) {
+                return EndpointRule.INGEST;
+            }
+        }
+        // Backward-compatible default for legacy tests/callers with no servlet path.
+        return upper.equals("POST") ? EndpointRule.INGEST : EndpointRule.VIEWER;
+    }
+
+    private static String pathOf(HttpServletRequest request) {
+        String uri = request.getRequestURI();
+        if (uri == null) {
+            return "";
+        }
+        String context = request.getContextPath();
+        if (context != null && !context.isEmpty() && uri.startsWith(context)) {
+            uri = uri.substring(context.length());
+        }
+        return uri.length() > 1 && uri.endsWith("/") ? uri.substring(0, uri.length() - 1) : uri;
+    }
+
+    private static String normalize(String value) {
+        return value == null ? "" : value;
     }
 }

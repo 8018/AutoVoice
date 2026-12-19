@@ -9,6 +9,7 @@ import com.autovoice.business.*
 import com.autovoice.business.vehicle.MockVehicleState
 import com.autovoice.business.vehicle.VehicleContextProvider
 import com.autovoice.common.GatewayConnectionOwner
+import com.autovoice.common.telemetry.RingDiskBuffer
 import com.autovoice.common.telemetry.TelemetryClient
 import com.autovoice.common.telemetry.TelemetryStages
 import com.autovoice.tts.*
@@ -127,7 +128,15 @@ internal class AppVoiceAssembly(private val context: Context) : VoiceSessionFact
                 isCurrentTurn = { dmRef.get()?.conversation?.isCurrentRecord(it) == true },
                 isCurrentRealtime = { voice.app.isCurrentRealtimeOutput(it.generation) },
                 events = TtsEventSink { stage, level, payload ->
-                    telemetry.recordFor(payload["turnId"] as? String ?: "", stage, level, payload - "turnId")
+                    val eventTurnId = payload["turnId"] as? String ?: ""
+                    telemetry.recordFor(eventTurnId, stage, level, payload - "turnId")
+                    // First audible output is a first-feedback anchor (first per turn is kept by TelemetryClient).
+                    if (stage == TelemetryStages.TTS_PLAY_START && eventTurnId.isNotBlank()) {
+                        telemetry.recordFor(
+                            eventTurnId, TelemetryStages.FIRST_FEEDBACK, "info",
+                            mapOf("anchor" to "tts_play_start", "turnId" to eventTurnId),
+                        )
+                    }
                 },
                 onPlaybackStage = { identity, stage -> dmRef.get()?.onPlaybackLifecycle(identity.turnId, stage) },
                 onEmptyOutput = { id -> dmRef.get()?.conversation?.onPlaybackEnded(id) },
@@ -169,18 +178,30 @@ internal class AppVoiceAssembly(private val context: Context) : VoiceSessionFact
                 },
                 onCurrentTextFailure = { onTextInputError("云端处理失败，请重试") },
                 onExecution = { turnId, intent, result ->
-                    if (result.status == BusinessResult.Status.APPLIED) contexts.applied(turnId, intent.domain)
+                    val applied = result.status == BusinessResult.Status.APPLIED
+                    if (applied) contexts.applied(turnId, intent.domain)
+                    val operation = OperationId.from(intent)?.id ?: intent.intent
                     telemetry.recordFor(
                         turnId,
                         TelemetryStages.EXECUTE,
                         "info",
                         mapOf(
                             "intent" to "${intent.domain}/${intent.intent}",
-                            "operationId" to OperationId.from(intent)?.id,
+                            "domain" to intent.domain,
+                            "operationId" to operation,
                             "result" to result.status.name.lowercase(),
                             "speakText" to (result.speakText ?: ""),
                         ),
                     )
+                    if (applied) {
+                        telemetry.recordFor(
+                            turnId, TelemetryStages.FIRST_FEEDBACK, "info",
+                            mapOf(
+                                "anchor" to "execute_applied", "turnId" to turnId,
+                                "domain" to intent.domain, "operationId" to operation,
+                            ),
+                        )
+                    }
                 },
                 onExecutionFailure = { turnId ->
                     telemetry.recordFor(turnId, TelemetryStages.EXECUTE, "warn", mapOf("result" to "failed"))
@@ -189,7 +210,16 @@ internal class AppVoiceAssembly(private val context: Context) : VoiceSessionFact
                 adoptedInput = adoptedInput,
                 onInputZoneChanged = adoptedInput::endInteraction,
                 onReplyText = onReplyText,
-                onDocumentReply = onDocumentReply,
+                onDocumentReply = { documentTurnId, text, done ->
+                    // First visible travel-guide / news streaming chunk is a first-feedback anchor.
+                    if (documentTurnId.isNotBlank() && text.isNotBlank()) {
+                        telemetry.recordFor(
+                            documentTurnId, TelemetryStages.FIRST_FEEDBACK, "info",
+                            mapOf("anchor" to "stream_chunk"),
+                        )
+                    }
+                    onDocumentReply(documentTurnId, text, done)
+                },
                 onCloudPending = onCloudPending,
                 onDialogueState = onDialogueState,
                 finishOpenRounds = telemetry::finishOpenRounds,
@@ -213,16 +243,21 @@ internal class AppVoiceAssembly(private val context: Context) : VoiceSessionFact
         }
     }
 
-    private fun createTelemetry(cfg: DemoConfig, owner: GatewayConnectionOwner, telemetryScope: CoroutineScope) =
-        TelemetryClient(
+    private fun createTelemetry(cfg: DemoConfig, owner: GatewayConnectionOwner, telemetryScope: CoroutineScope): TelemetryClient {
+        val warn: (String, Throwable?) -> Unit = { message, cause -> android.util.Log.w("TelemetryClient", message, cause) }
+        val token = cfg.cloud.telemetry?.accessToken?.takeIf { it.isNotBlank() }
+            ?: BuildConfig.TELEMETRY_ACCESS_TOKEN.takeIf { it.isNotBlank() }
+        return TelemetryClient(
             source = "button",
-            warn = { message, cause -> android.util.Log.w("TelemetryClient", message, cause) },
+            warn = warn,
             okHttp = OkHttpClient.Builder()
                 .connectTimeout(5, TimeUnit.SECONDS)
                 .callTimeout(20, TimeUnit.SECONDS)
                 .retryOnConnectionFailure(false)
+                .apply { telemetryTokenInterceptor(token)?.let(::addInterceptor) }
                 .build(),
-            baseUrl = cfg.cloud.telemetry?.url ?: telemetryBaseUrl(cfg.cloud.gatewayUrl),
+            // An explicit telemetry.url always wins over derivation from the gateway URL.
+            baseUrl = cfg.cloud.telemetry?.url?.takeIf { it.isNotBlank() } ?: telemetryBaseUrl(cfg.cloud.gatewayUrl),
             deviceId = cfg.cloud.deviceId,
             // Diagnostic close-out must survive VoiceEngine.close() cancelling its own scope;
             // telemetryScope is explicitly cancelled after telemetry.close() in release().
@@ -231,12 +266,66 @@ internal class AppVoiceAssembly(private val context: Context) : VoiceSessionFact
             elapsedMs = android.os.SystemClock::elapsedRealtime,
             deviceModel = android.os.Build.MODEL,
             clock = { System.currentTimeMillis() + owner.clockOffsetMs() },
+            appFlavor = BuildConfig.FLAVOR,
+            appVersion = BuildConfig.VERSION_NAME,
+            configVersion = telemetryConfigVersion(cfg),
+            networkType = { telemetryNetworkType(context) },
+            diskBuffer = RingDiskBuffer(File(context.filesDir, "telemetry-v2"), warn = warn),
         )
-    private fun telemetryBaseUrl(gatewayUrl: String): String =
-        when {
-            gatewayUrl.startsWith("ws://") ->
-                "http://" + gatewayUrl.removePrefix("ws://").removeSuffix("/ws")
-            else -> gatewayUrl.removeSuffix("/ws")
-        }
-
+    }
 }
+
+/**
+ * OkHttp interceptor that attaches the Telemetry 2.0 ingest token. Header only: the token is
+ * never logged, and a blank token simply returns null (no interceptor is installed).
+ */
+internal fun telemetryTokenInterceptor(token: String?): okhttp3.Interceptor? =
+    token?.takeIf { it.isNotBlank() }?.let { value ->
+        okhttp3.Interceptor { chain ->
+            chain.proceed(
+                chain.request().newBuilder()
+                    .header("X-Telemetry-Token", value)
+                    .build(),
+            )
+        }
+    }
+
+/**
+ * HTTP(S) base for telemetry derived from the gateway WebSocket URL. `ws://` → `http://`,
+ * `wss://` → `https://`, a trailing `/ws` is removed, and any path prefix is preserved.
+ */
+internal fun telemetryBaseUrl(gatewayUrl: String): String {
+    val trimmed = gatewayUrl.trim()
+    val mapped = when {
+        trimmed.startsWith("wss://", ignoreCase = true) -> "https://" + trimmed.substring("wss://".length)
+        trimmed.startsWith("ws://", ignoreCase = true) -> "http://" + trimmed.substring("ws://".length)
+        else -> trimmed
+    }
+    var base = mapped.trimEnd('/')
+    if (base.endsWith("/ws", ignoreCase = true)) base = base.dropLast(3).trimEnd('/')
+    return base
+}
+
+/** Stable config fingerprint for the v2 `configVersion` dimension (gateway + config shape). */
+private fun telemetryConfigVersion(cfg: DemoConfig): String {
+    val seed = listOf(
+        cfg.cloud.gatewayUrl, cfg.mode, cfg.frontend, cfg.local.asr, cfg.local.nlu,
+        BuildConfig.FLAVOR, BuildConfig.ONLINE_CONFIG_ASSET,
+    ).joinToString("|")
+    val digest = java.security.MessageDigest.getInstance("SHA-256").digest(seed.toByteArray(Charsets.UTF_8))
+    return "cfg-" + digest.take(6).joinToString("") { "%02x".format(it.toInt() and 0xff) }
+}
+
+/** Best-effort current network dimension; never throws into the telemetry path. */
+private fun telemetryNetworkType(context: Context): String = runCatching {
+    val manager = context.getSystemService(Context.CONNECTIVITY_SERVICE) as? android.net.ConnectivityManager
+        ?: return@runCatching "unknown"
+    val network = manager.activeNetwork ?: return@runCatching "offline"
+    val capabilities = manager.getNetworkCapabilities(network) ?: return@runCatching "unknown"
+    when {
+        capabilities.hasTransport(android.net.NetworkCapabilities.TRANSPORT_WIFI) -> "wifi"
+        capabilities.hasTransport(android.net.NetworkCapabilities.TRANSPORT_CELLULAR) -> "cellular"
+        capabilities.hasTransport(android.net.NetworkCapabilities.TRANSPORT_ETHERNET) -> "wifi"
+        else -> "unknown"
+    }
+}.getOrDefault("unknown")

@@ -1,0 +1,4895 @@
+{
+  "schemaVersion": 2,
+  "fixtureVersion": 1,
+  "name": "telemetry-v2-g2",
+  "description": "Synthetic Telemetry 2.0 golden dataset G2-01..G2-10. No real users, devices, audio or tokens. Replay batches are HTTP ingest envelopes; each batch carries a deterministic deliveryAtMs (simulated received_ms) and the fixture-only payloadJson override on one G2-10 event.",
+  "week": "2026-12-14/2026-12-20 (UTC)",
+  "window": {
+    "from": 1797206400000,
+    "to": 1797811200000
+  },
+  "compare": {
+    "leftSpec": "flavor:open",
+    "rightSpec": "flavor:iflytek"
+  },
+  "granularity": "5m",
+  "turns": [
+    {
+      "id": "G2-01",
+      "title": "Open/wake vehicle — cloud timeout, local fallback success, TTS cache hit (420/590 ms)",
+      "batchIds": [
+        "g2-01"
+      ],
+      "expected": {
+        "entryType": "wake",
+        "domain": "vehicle",
+        "appFlavor": "open",
+        "operationId": "window.open",
+        "arbiterState": "fallback",
+        "executionState": "applied",
+        "playbackState": "completed",
+        "primaryFailure": "none",
+        "finalRoute": "local_fallback_timeout",
+        "cloudRoute": "absent",
+        "ttsCacheState": "hit",
+        "bargeInType": "none",
+        "ttfrMs": 420,
+        "ttfaMs": 590,
+        "localNluMs": 110,
+        "cloudAsrMs": 340,
+        "llmTotalMs": 780,
+        "llmTtftMs": 180,
+        "arbiterWaitMs": 410,
+        "ttsSynthMs": null,
+        "ttsStartupMs": 170,
+        "latencyState": "valid",
+        "hasLateEvent": false,
+        "hasBadPayload": false,
+        "hasConflict": false,
+        "clockSkewMs": 4950,
+        "startEpochMs": 1797210000000,
+        "endEpochMs": 1797210003050,
+        "bucket5m": 1797210000000,
+        "eventCount": 15
+      }
+    },
+    {
+      "id": "G2-02",
+      "title": "iFlytek/wake navigation — QPS-limited search, handed-off trip request, plan succeeded with turn_id",
+      "batchIds": [
+        "g2-02"
+      ],
+      "expected": {
+        "entryType": "wake",
+        "domain": "navigation",
+        "appFlavor": "iflytek",
+        "operationId": "plan",
+        "arbiterState": "routed",
+        "executionState": "applied",
+        "playbackState": "completed",
+        "primaryFailure": "none",
+        "finalRoute": "cloud_won",
+        "cloudRoute": "llm",
+        "ttsCacheState": "miss",
+        "bargeInType": "none",
+        "ttfrMs": 1290,
+        "ttfaMs": 1620,
+        "localNluMs": 120,
+        "cloudAsrMs": 360,
+        "llmTotalMs": 900,
+        "llmTtftMs": 240,
+        "arbiterWaitMs": 320,
+        "ttsSynthMs": 140,
+        "ttsStartupMs": 170,
+        "latencyState": "valid",
+        "hasLateEvent": false,
+        "hasBadPayload": false,
+        "hasConflict": false,
+        "clockSkewMs": 3500,
+        "startEpochMs": 1797210120000,
+        "endEpochMs": 1797210124500,
+        "bucket5m": 1797210000000,
+        "eventCount": 19
+      }
+    },
+    {
+      "id": "G2-03",
+      "title": "Open/button navigation search — tts_play_end(failed) arrives 1200 ms late (1180/null, final playback failure)",
+      "batchIds": [
+        "g2-03",
+        "g2-03-late"
+      ],
+      "expected": {
+        "entryType": "button",
+        "domain": "navigation",
+        "appFlavor": "open",
+        "operationId": "search",
+        "arbiterState": "routed",
+        "executionState": "applied",
+        "playbackState": "failed",
+        "primaryFailure": "playback",
+        "finalRoute": "cloud_won",
+        "cloudRoute": "llm",
+        "ttsCacheState": "miss",
+        "bargeInType": "none",
+        "ttfrMs": 1180,
+        "ttfaMs": null,
+        "localNluMs": 100,
+        "cloudAsrMs": 300,
+        "llmTotalMs": 620,
+        "llmTtftMs": 150,
+        "arbiterWaitMs": 260,
+        "ttsSynthMs": 120,
+        "ttsStartupMs": null,
+        "latencyState": "valid",
+        "hasLateEvent": true,
+        "hasBadPayload": false,
+        "hasConflict": false,
+        "clockSkewMs": 5100,
+        "startEpochMs": 1797213600000,
+        "endEpochMs": 1797213602900,
+        "bucket5m": 1797213600000,
+        "eventCount": 17
+      }
+    },
+    {
+      "id": "G2-04",
+      "title": "Open/wake vehicle — local priority direct output, duplicate batch replayed (185/310 ms)",
+      "batchIds": [
+        "g2-04",
+        "g2-04-replay"
+      ],
+      "expected": {
+        "entryType": "wake",
+        "domain": "vehicle",
+        "appFlavor": "open",
+        "operationId": "climate.set",
+        "arbiterState": "routed",
+        "executionState": "applied",
+        "playbackState": "completed",
+        "primaryFailure": "none",
+        "finalRoute": "local_priority",
+        "cloudRoute": "llm",
+        "ttsCacheState": "hit",
+        "bargeInType": "none",
+        "ttfrMs": 185,
+        "ttfaMs": 310,
+        "localNluMs": 90,
+        "cloudAsrMs": 260,
+        "llmTotalMs": 500,
+        "llmTtftMs": 120,
+        "arbiterWaitMs": 160,
+        "ttsSynthMs": null,
+        "ttsStartupMs": 120,
+        "latencyState": "valid",
+        "hasLateEvent": false,
+        "hasBadPayload": false,
+        "hasConflict": false,
+        "clockSkewMs": 5600,
+        "startEpochMs": 1797217200000,
+        "endEpochMs": 1797217202400,
+        "bucket5m": 1797217200000,
+        "eventCount": 15
+      }
+    },
+    {
+      "id": "G2-05",
+      "title": "iFlytek/button vehicle — execute failed but fallback-error playback completed (execution primary)",
+      "batchIds": [
+        "g2-05"
+      ],
+      "expected": {
+        "entryType": "button",
+        "domain": "vehicle",
+        "appFlavor": "iflytek",
+        "operationId": "window.close",
+        "arbiterState": "routed",
+        "executionState": "failed",
+        "playbackState": "completed",
+        "primaryFailure": "execution",
+        "finalRoute": "cloud_won",
+        "cloudRoute": "llm",
+        "ttsCacheState": "miss",
+        "bargeInType": "none",
+        "ttfrMs": 520,
+        "ttfaMs": 690,
+        "localNluMs": 80,
+        "cloudAsrMs": 290,
+        "llmTotalMs": 610,
+        "llmTtftMs": 160,
+        "arbiterWaitMs": 240,
+        "ttsSynthMs": 110,
+        "ttsStartupMs": 130,
+        "latencyState": "valid",
+        "hasLateEvent": false,
+        "hasBadPayload": false,
+        "hasConflict": false,
+        "clockSkewMs": 4950,
+        "startEpochMs": 1797220800000,
+        "endEpochMs": 1797220803050,
+        "bucket5m": 1797220800000,
+        "eventCount": 17
+      }
+    },
+    {
+      "id": "G2-06",
+      "title": "Open/wake travel guide stream — first_feedback 890 ms before TTS start 1180 ms",
+      "batchIds": [
+        "g2-06"
+      ],
+      "expected": {
+        "entryType": "wake",
+        "domain": "travel_guide",
+        "appFlavor": "open",
+        "operationId": "travel_guide.generate",
+        "arbiterState": "routed",
+        "executionState": "applied",
+        "playbackState": "completed",
+        "primaryFailure": "none",
+        "finalRoute": "cloud_won",
+        "cloudRoute": "llm",
+        "ttsCacheState": "miss",
+        "bargeInType": "none",
+        "ttfrMs": 890,
+        "ttfaMs": 1180,
+        "localNluMs": 105,
+        "cloudAsrMs": 310,
+        "llmTotalMs": 720,
+        "llmTtftMs": 210,
+        "arbiterWaitMs": 300,
+        "ttsSynthMs": 130,
+        "ttsStartupMs": 160,
+        "latencyState": "valid",
+        "hasLateEvent": false,
+        "hasBadPayload": false,
+        "hasConflict": false,
+        "clockSkewMs": 4350,
+        "startEpochMs": 1797224400000,
+        "endEpochMs": 1797224403650,
+        "bucket5m": 1797224400000,
+        "eventCount": 19
+      }
+    },
+    {
+      "id": "G2-07",
+      "title": "Open/wake news stream — user barge-in, not abnormal (740/1050 ms)",
+      "batchIds": [
+        "g2-07"
+      ],
+      "expected": {
+        "entryType": "wake",
+        "domain": "news",
+        "appFlavor": "open",
+        "operationId": "news.brief",
+        "arbiterState": "routed",
+        "executionState": "applied",
+        "playbackState": "interrupted",
+        "primaryFailure": "none",
+        "finalRoute": "cloud_won",
+        "cloudRoute": "llm",
+        "ttsCacheState": "hit",
+        "bargeInType": "user_barge_in",
+        "ttfrMs": 740,
+        "ttfaMs": 1050,
+        "localNluMs": 95,
+        "cloudAsrMs": 280,
+        "llmTotalMs": 560,
+        "llmTtftMs": 150,
+        "arbiterWaitMs": 270,
+        "ttsSynthMs": null,
+        "ttsStartupMs": 140,
+        "latencyState": "valid",
+        "hasLateEvent": false,
+        "hasBadPayload": false,
+        "hasConflict": false,
+        "clockSkewMs": 4820,
+        "startEpochMs": 1797228000000,
+        "endEpochMs": 1797228003180,
+        "bucket5m": 1797228000000,
+        "eventCount": 18
+      }
+    },
+    {
+      "id": "G2-08",
+      "title": "iFlytek/wake weak network — device_arbiter both_failed, all latency samples null",
+      "batchIds": [
+        "g2-08"
+      ],
+      "expected": {
+        "entryType": "wake",
+        "domain": "unknown",
+        "appFlavor": "iflytek",
+        "operationId": "",
+        "arbiterState": "failed",
+        "executionState": "absent",
+        "playbackState": "absent",
+        "primaryFailure": "arbiter",
+        "finalRoute": "both_failed",
+        "cloudRoute": "absent",
+        "ttsCacheState": "absent",
+        "bargeInType": "none",
+        "ttfrMs": null,
+        "ttfaMs": null,
+        "localNluMs": null,
+        "cloudAsrMs": null,
+        "llmTotalMs": null,
+        "llmTtftMs": null,
+        "arbiterWaitMs": null,
+        "ttsSynthMs": null,
+        "ttsStartupMs": null,
+        "latencyState": "missing",
+        "hasLateEvent": false,
+        "hasBadPayload": false,
+        "hasConflict": false,
+        "clockSkewMs": 6140,
+        "startEpochMs": 1797231600000,
+        "endEpochMs": 1797231601860,
+        "bucket5m": 1797231600000,
+        "eventCount": 6
+      }
+    },
+    {
+      "id": "G2-09",
+      "title": "Open/text Skill weather — anchor utterance_start, TTFR 610 / TTFA 840 ms",
+      "batchIds": [
+        "g2-09"
+      ],
+      "expected": {
+        "entryType": "text",
+        "domain": "skill",
+        "appFlavor": "open",
+        "operationId": "weather.get",
+        "arbiterState": "routed",
+        "executionState": "applied",
+        "playbackState": "completed",
+        "primaryFailure": "none",
+        "finalRoute": "cloud_won",
+        "cloudRoute": "skill",
+        "ttsCacheState": "miss",
+        "bargeInType": "none",
+        "ttfrMs": 610,
+        "ttfaMs": 840,
+        "localNluMs": null,
+        "cloudAsrMs": null,
+        "llmTotalMs": 260,
+        "llmTtftMs": 140,
+        "arbiterWaitMs": 120,
+        "ttsSynthMs": 90,
+        "ttsStartupMs": 150,
+        "latencyState": "valid",
+        "hasLateEvent": false,
+        "hasBadPayload": false,
+        "hasConflict": false,
+        "clockSkewMs": 6200,
+        "startEpochMs": 1797235200000,
+        "endEpochMs": 1797235201800,
+        "bucket5m": 1797235200000,
+        "eventCount": 13
+      }
+    },
+    {
+      "id": "G2-10",
+      "title": "iFlytek/followup candidate navigation — -50 ms regression and bad JSON payload => invalid",
+      "batchIds": [
+        "g2-10",
+        "g2-10-bad"
+      ],
+      "expected": {
+        "entryType": "followup",
+        "domain": "navigation",
+        "appFlavor": "iflytek",
+        "operationId": "plan",
+        "arbiterState": "routed",
+        "executionState": "applied",
+        "playbackState": "absent",
+        "primaryFailure": "none",
+        "finalRoute": "cloud_won",
+        "cloudRoute": "llm",
+        "ttsCacheState": "absent",
+        "bargeInType": "none",
+        "ttfrMs": null,
+        "ttfaMs": null,
+        "localNluMs": 100,
+        "cloudAsrMs": 270,
+        "llmTotalMs": 500,
+        "llmTtftMs": 130,
+        "arbiterWaitMs": 210,
+        "ttsSynthMs": null,
+        "ttsStartupMs": null,
+        "latencyState": "invalid",
+        "hasLateEvent": false,
+        "hasBadPayload": true,
+        "hasConflict": false,
+        "clockSkewMs": 5780,
+        "startEpochMs": 1797238800000,
+        "endEpochMs": 1797238802220,
+        "bucket5m": 1797238800000,
+        "eventCount": 13
+      }
+    }
+  ],
+  "batches": [
+    {
+      "id": "g2-01",
+      "role": "initial",
+      "turnIds": [
+        "G2-01"
+      ],
+      "deliveryAtMs": 1797210008000,
+      "envelope": {
+        "schemaVersion": 2,
+        "deviceId": "g2-open-01",
+        "deviceModel": "Xiaomi 14",
+        "appFlavor": "open",
+        "appVersion": "1.5.0-g2",
+        "configVersion": "cfg-g2-20261214",
+        "networkType": "wifi",
+        "clientHealth": {
+          "seqStart": 1,
+          "seqEnd": 1,
+          "droppedJson": 0,
+          "droppedAudio": 0,
+          "bufferedRounds": 0
+        },
+        "events": [
+          {
+            "eventUid": "G2-01:client:0001",
+            "turnId": "G2-01",
+            "sessionId": "sess-G2-01",
+            "spanId": "sp-G2-01-utterance",
+            "parentSpanId": null,
+            "emitter": "client",
+            "stage": "utterance_start",
+            "phase": "point",
+            "eventEpochMs": 1797210000000,
+            "deviceMonoMs": 4998500,
+            "durationMs": null,
+            "level": "info",
+            "result": "ok",
+            "reason": null,
+            "domain": "vehicle",
+            "operationId": "window.open",
+            "payload": {
+              "entryType": "wake",
+              "text": "打开车窗"
+            }
+          },
+          {
+            "eventUid": "G2-01:client:0002",
+            "turnId": "G2-01",
+            "sessionId": "sess-G2-01",
+            "spanId": "sp-G2-01-vad",
+            "parentSpanId": "sp-G2-01-utterance",
+            "emitter": "client",
+            "stage": "vad_start",
+            "phase": "start",
+            "eventEpochMs": 1797210000100,
+            "deviceMonoMs": 4998600,
+            "durationMs": null,
+            "level": "info",
+            "result": "ok",
+            "reason": null,
+            "domain": "vehicle",
+            "operationId": "window.open",
+            "payload": {
+              "segment": 1
+            }
+          },
+          {
+            "eventUid": "G2-01:client:0003",
+            "turnId": "G2-01",
+            "sessionId": "sess-G2-01",
+            "spanId": "sp-G2-01-local-asr",
+            "parentSpanId": "sp-G2-01-vad",
+            "emitter": "client",
+            "stage": "local_asr",
+            "phase": "point",
+            "eventEpochMs": 1797210001200,
+            "deviceMonoMs": 4999700,
+            "durationMs": 300,
+            "level": "info",
+            "result": "ok",
+            "reason": null,
+            "domain": "vehicle",
+            "operationId": "window.open",
+            "payload": {
+              "text": "打开车窗",
+              "confidence": 0.96
+            }
+          },
+          {
+            "eventUid": "G2-01:client:0004",
+            "turnId": "G2-01",
+            "sessionId": "sess-G2-01",
+            "spanId": "sp-G2-01-vad",
+            "parentSpanId": "sp-G2-01-utterance",
+            "emitter": "client",
+            "stage": "vad_end",
+            "phase": "end",
+            "eventEpochMs": 1797210001500,
+            "deviceMonoMs": 5000000,
+            "durationMs": 1400,
+            "level": "info",
+            "result": "ok",
+            "reason": null,
+            "domain": "vehicle",
+            "operationId": "window.open",
+            "payload": {
+              "segmentCount": 1,
+              "bytes": 46080,
+              "maxProb": 0.96
+            }
+          },
+          {
+            "eventUid": "G2-01:client:0005",
+            "turnId": "G2-01",
+            "sessionId": "sess-G2-01",
+            "spanId": "sp-G2-01-local-nlu",
+            "parentSpanId": "sp-G2-01-vad",
+            "emitter": "client",
+            "stage": "local_nlu",
+            "phase": "point",
+            "eventEpochMs": 1797210001610,
+            "deviceMonoMs": 5000110,
+            "durationMs": 40,
+            "level": "info",
+            "result": "ok",
+            "reason": null,
+            "domain": "vehicle",
+            "operationId": "window.open",
+            "payload": {
+              "intent": "vehicle/window.open",
+              "candidate": true,
+              "confidence": 0.92
+            }
+          },
+          {
+            "eventUid": "G2-01:server:0006",
+            "turnId": "G2-01",
+            "sessionId": "sess-G2-01",
+            "spanId": "sp-G2-01-cloud-asr",
+            "parentSpanId": null,
+            "emitter": "server",
+            "stage": "cloud_asr",
+            "phase": "point",
+            "eventEpochMs": 1797210001900,
+            "deviceMonoMs": null,
+            "durationMs": 340,
+            "level": "info",
+            "result": "ok",
+            "reason": null,
+            "domain": "vehicle",
+            "operationId": "window.open",
+            "payload": {
+              "text": "打开车窗",
+              "provider": "cloud"
+            }
+          },
+          {
+            "eventUid": "G2-01:client:0007",
+            "turnId": "G2-01",
+            "sessionId": "sess-G2-01",
+            "spanId": "sp-G2-01-arbiter",
+            "parentSpanId": "sp-G2-01-vad",
+            "emitter": "client",
+            "stage": "device_arbiter",
+            "phase": "point",
+            "eventEpochMs": 1797210001910,
+            "deviceMonoMs": 5000410,
+            "durationMs": null,
+            "level": "info",
+            "result": "ok",
+            "reason": "cloud_timeout_use_local",
+            "domain": "vehicle",
+            "operationId": "window.open",
+            "payload": {
+              "reason": "cloud_timeout_use_local",
+              "route": "local",
+              "winner": "local",
+              "cloudReason": "cloud_timeout"
+            }
+          },
+          {
+            "eventUid": "G2-01:client:0008",
+            "turnId": "G2-01",
+            "sessionId": "sess-G2-01",
+            "spanId": "sp-G2-01-execute",
+            "parentSpanId": "sp-G2-01-arbiter",
+            "emitter": "client",
+            "stage": "execute",
+            "phase": "point",
+            "eventEpochMs": 1797210001920,
+            "deviceMonoMs": 5000420,
+            "durationMs": null,
+            "level": "info",
+            "result": "applied",
+            "reason": null,
+            "domain": "vehicle",
+            "operationId": "window.open",
+            "payload": {
+              "result": "applied",
+              "intent": "vehicle/window.open",
+              "text": "车窗已打开"
+            }
+          },
+          {
+            "eventUid": "G2-01:client:0009",
+            "turnId": "G2-01",
+            "sessionId": "sess-G2-01",
+            "spanId": "sp-G2-01-tts-request",
+            "parentSpanId": "sp-G2-01-execute",
+            "emitter": "client",
+            "stage": "tts_play_request",
+            "phase": "point",
+            "eventEpochMs": 1797210001920,
+            "deviceMonoMs": 5000420,
+            "durationMs": null,
+            "level": "info",
+            "result": "ok",
+            "reason": null,
+            "domain": "vehicle",
+            "operationId": "window.open",
+            "payload": {
+              "text": "好的，已为您打开车窗",
+              "cacheExpected": true
+            }
+          },
+          {
+            "eventUid": "G2-01:client:0010",
+            "turnId": "G2-01",
+            "sessionId": "sess-G2-01",
+            "spanId": "sp-G2-01-tts-cache",
+            "parentSpanId": "sp-G2-01-tts-request",
+            "emitter": "client",
+            "stage": "tts_cache_check",
+            "phase": "point",
+            "eventEpochMs": 1797210001921,
+            "deviceMonoMs": 5000421,
+            "durationMs": null,
+            "level": "info",
+            "result": "ok",
+            "reason": null,
+            "domain": "vehicle",
+            "operationId": "window.open",
+            "payload": {
+              "cacheKey": "tts:g2-01:window.open",
+              "hit": true
+            }
+          },
+          {
+            "eventUid": "G2-01:client:0011",
+            "turnId": "G2-01",
+            "sessionId": "sess-G2-01",
+            "spanId": "sp-G2-01-tts-cache",
+            "parentSpanId": "sp-G2-01-tts-request",
+            "emitter": "client",
+            "stage": "tts_cache_hit",
+            "phase": "point",
+            "eventEpochMs": 1797210001922,
+            "deviceMonoMs": 5000422,
+            "durationMs": null,
+            "level": "info",
+            "result": "ok",
+            "reason": null,
+            "domain": "vehicle",
+            "operationId": "window.open",
+            "payload": {
+              "cacheKey": "tts:g2-01:window.open",
+              "hit": true
+            }
+          },
+          {
+            "eventUid": "G2-01:client:0012",
+            "turnId": "G2-01",
+            "sessionId": "sess-G2-01",
+            "spanId": "sp-G2-01-tts-play",
+            "parentSpanId": "sp-G2-01-tts-request",
+            "emitter": "client",
+            "stage": "tts_play_start",
+            "phase": "start",
+            "eventEpochMs": 1797210002090,
+            "deviceMonoMs": 5000590,
+            "durationMs": null,
+            "level": "info",
+            "result": "ok",
+            "reason": null,
+            "domain": "vehicle",
+            "operationId": "window.open",
+            "payload": {
+              "text": "好的，已为您打开车窗",
+              "cached": true
+            }
+          },
+          {
+            "eventUid": "G2-01:server:0013",
+            "turnId": "G2-01",
+            "sessionId": "sess-G2-01",
+            "spanId": "sp-G2-01-llm",
+            "parentSpanId": "sp-G2-01-cloud-asr",
+            "emitter": "server",
+            "stage": "llm",
+            "phase": "point",
+            "eventEpochMs": 1797210002400,
+            "deviceMonoMs": null,
+            "durationMs": 780,
+            "level": "info",
+            "result": "ok",
+            "reason": null,
+            "domain": "vehicle",
+            "operationId": "window.open",
+            "payload": {
+              "ttftMs": 180,
+              "text": "打开车窗",
+              "model": "deepseek-v2-g2"
+            }
+          },
+          {
+            "eventUid": "G2-01:client:0014",
+            "turnId": "G2-01",
+            "sessionId": "sess-G2-01",
+            "spanId": "sp-G2-01-tts-play",
+            "parentSpanId": "sp-G2-01-tts-request",
+            "emitter": "client",
+            "stage": "tts_play_end",
+            "phase": "end",
+            "eventEpochMs": 1797210002990,
+            "deviceMonoMs": 5001490,
+            "durationMs": 900,
+            "level": "info",
+            "result": "completed",
+            "reason": null,
+            "domain": "vehicle",
+            "operationId": "window.open",
+            "payload": {
+              "event": "completed",
+              "playedMs": 900
+            }
+          },
+          {
+            "eventUid": "G2-01:client:0015",
+            "turnId": "G2-01",
+            "sessionId": "sess-G2-01",
+            "spanId": "sp-G2-01-turn-finished",
+            "parentSpanId": "sp-G2-01-utterance",
+            "emitter": "client",
+            "stage": "turn_finished",
+            "phase": "point",
+            "eventEpochMs": 1797210003050,
+            "deviceMonoMs": 5001550,
+            "durationMs": null,
+            "level": "info",
+            "result": "ok",
+            "reason": null,
+            "domain": "vehicle",
+            "operationId": "window.open",
+            "payload": {
+              "entryType": "wake",
+              "status": "completed"
+            }
+          }
+        ]
+      }
+    },
+    {
+      "id": "g2-02",
+      "role": "initial",
+      "turnIds": [
+        "G2-02"
+      ],
+      "deliveryAtMs": 1797210128000,
+      "envelope": {
+        "schemaVersion": 2,
+        "deviceId": "g2-iflytek-01",
+        "deviceModel": "vivo X100",
+        "appFlavor": "iflytek",
+        "appVersion": "1.5.0-g2",
+        "configVersion": "cfg-g2-20261214",
+        "networkType": "wifi",
+        "clientHealth": {
+          "seqStart": 1,
+          "seqEnd": 1,
+          "droppedJson": 0,
+          "droppedAudio": 0,
+          "bufferedRounds": 0
+        },
+        "events": [
+          {
+            "eventUid": "G2-02:client:0001",
+            "turnId": "G2-02",
+            "sessionId": "sess-G2-02",
+            "spanId": "sp-G2-02-utterance",
+            "parentSpanId": null,
+            "emitter": "client",
+            "stage": "utterance_start",
+            "phase": "point",
+            "eventEpochMs": 1797210120000,
+            "deviceMonoMs": 5998500,
+            "durationMs": null,
+            "level": "info",
+            "result": "ok",
+            "reason": null,
+            "domain": "navigation",
+            "operationId": "plan",
+            "payload": {
+              "entryType": "wake",
+              "text": "导航去深圳北站，顺路找充电站"
+            }
+          },
+          {
+            "eventUid": "G2-02:client:0002",
+            "turnId": "G2-02",
+            "sessionId": "sess-G2-02",
+            "spanId": "sp-G2-02-vad",
+            "parentSpanId": "sp-G2-02-utterance",
+            "emitter": "client",
+            "stage": "vad_start",
+            "phase": "start",
+            "eventEpochMs": 1797210120100,
+            "deviceMonoMs": 5998600,
+            "durationMs": null,
+            "level": "info",
+            "result": "ok",
+            "reason": null,
+            "domain": "navigation",
+            "operationId": "plan",
+            "payload": {
+              "segment": 1
+            }
+          },
+          {
+            "eventUid": "G2-02:client:0003",
+            "turnId": "G2-02",
+            "sessionId": "sess-G2-02",
+            "spanId": "sp-G2-02-local-asr",
+            "parentSpanId": "sp-G2-02-vad",
+            "emitter": "client",
+            "stage": "local_asr",
+            "phase": "point",
+            "eventEpochMs": 1797210121250,
+            "deviceMonoMs": 5999750,
+            "durationMs": 250,
+            "level": "info",
+            "result": "ok",
+            "reason": null,
+            "domain": "navigation",
+            "operationId": "plan",
+            "payload": {
+              "text": "导航去深圳北站顺路找充电站",
+              "confidence": 0.95
+            }
+          },
+          {
+            "eventUid": "G2-02:client:0004",
+            "turnId": "G2-02",
+            "sessionId": "sess-G2-02",
+            "spanId": "sp-G2-02-vad",
+            "parentSpanId": "sp-G2-02-utterance",
+            "emitter": "client",
+            "stage": "vad_end",
+            "phase": "end",
+            "eventEpochMs": 1797210121500,
+            "deviceMonoMs": 6000000,
+            "durationMs": 1400,
+            "level": "info",
+            "result": "ok",
+            "reason": null,
+            "domain": "navigation",
+            "operationId": "plan",
+            "payload": {
+              "segmentCount": 1,
+              "bytes": 61440,
+              "maxProb": 0.97
+            }
+          },
+          {
+            "eventUid": "G2-02:client:0005",
+            "turnId": "G2-02",
+            "sessionId": "sess-G2-02",
+            "spanId": "sp-G2-02-local-nlu",
+            "parentSpanId": "sp-G2-02-vad",
+            "emitter": "client",
+            "stage": "local_nlu",
+            "phase": "point",
+            "eventEpochMs": 1797210121620,
+            "deviceMonoMs": 6000120,
+            "durationMs": 45,
+            "level": "info",
+            "result": "ok",
+            "reason": null,
+            "domain": "navigation",
+            "operationId": "plan",
+            "payload": {
+              "intent": "navigation/multi_waypoint_plan",
+              "candidate": true
+            }
+          },
+          {
+            "eventUid": "G2-02:server:0006",
+            "turnId": "G2-02",
+            "sessionId": "sess-G2-02",
+            "spanId": "sp-G2-02-cloud-asr",
+            "parentSpanId": null,
+            "emitter": "server",
+            "stage": "cloud_asr",
+            "phase": "point",
+            "eventEpochMs": 1797210121800,
+            "deviceMonoMs": null,
+            "durationMs": 360,
+            "level": "info",
+            "result": "ok",
+            "reason": null,
+            "domain": "navigation",
+            "operationId": "plan",
+            "payload": {
+              "text": "导航去深圳北站顺路找充电站",
+              "provider": "cloud"
+            }
+          },
+          {
+            "eventUid": "G2-02:client:0007",
+            "turnId": "G2-02",
+            "sessionId": "sess-G2-02",
+            "spanId": "sp-G2-02-arbiter",
+            "parentSpanId": "sp-G2-02-vad",
+            "emitter": "client",
+            "stage": "device_arbiter",
+            "phase": "point",
+            "eventEpochMs": 1797210121820,
+            "deviceMonoMs": 6000320,
+            "durationMs": null,
+            "level": "info",
+            "result": "ok",
+            "reason": "cloud_won",
+            "domain": "navigation",
+            "operationId": "plan",
+            "payload": {
+              "reason": "cloud_won",
+              "route": "cloud",
+              "winner": "cloud"
+            }
+          },
+          {
+            "eventUid": "G2-02:server:0008",
+            "turnId": "G2-02",
+            "sessionId": "sess-G2-02",
+            "spanId": "sp-G2-02-llm",
+            "parentSpanId": "sp-G2-02-cloud-asr",
+            "emitter": "server",
+            "stage": "llm",
+            "phase": "point",
+            "eventEpochMs": 1797210122300,
+            "deviceMonoMs": null,
+            "durationMs": 900,
+            "level": "info",
+            "result": "ok",
+            "reason": null,
+            "domain": "navigation",
+            "operationId": "plan",
+            "payload": {
+              "ttftMs": 240,
+              "text": "规划途经充电站的路线",
+              "model": "deepseek-v2-g2"
+            }
+          },
+          {
+            "eventUid": "G2-02:client:0009",
+            "turnId": "G2-02",
+            "sessionId": "sess-G2-02",
+            "spanId": "sp-G2-02-nav-search",
+            "parentSpanId": "sp-G2-02-execute",
+            "emitter": "client",
+            "stage": "navigation_operation",
+            "phase": "point",
+            "eventEpochMs": 1797210122600,
+            "deviceMonoMs": 6001100,
+            "durationMs": 95,
+            "level": "warn",
+            "result": "rate_limited",
+            "reason": "qps_rate_limit",
+            "domain": "navigation",
+            "operationId": "search",
+            "payload": {
+              "operationUid": "nav-g2-02-search-01",
+              "operationName": "search",
+              "outcome": "failed",
+              "rateLimited": true,
+              "reason": "qps_rate_limit",
+              "durationMs": 95,
+              "finishedEpochMs": 1797210122600,
+              "turnId": "G2-02",
+              "query": "深圳北站附近充电站",
+              "qpsWaitMs": 1200
+            }
+          },
+          {
+            "eventUid": "G2-02:client:0010",
+            "turnId": "G2-02",
+            "sessionId": "sess-G2-02",
+            "spanId": "sp-G2-02-nav-trip_request",
+            "parentSpanId": "sp-G2-02-execute",
+            "emitter": "client",
+            "stage": "navigation_operation",
+            "phase": "point",
+            "eventEpochMs": 1797210122700,
+            "deviceMonoMs": 6001200,
+            "durationMs": 40,
+            "level": "info",
+            "result": "handed_off",
+            "reason": null,
+            "domain": "navigation",
+            "operationId": "trip_request",
+            "payload": {
+              "operationUid": "nav-g2-02-trip-01",
+              "operationName": "trip_request",
+              "outcome": "handed_off",
+              "durationMs": 40,
+              "finishedEpochMs": 1797210122700,
+              "turnId": "G2-02",
+              "waypoints": 2,
+              "destination": "深圳北站"
+            }
+          },
+          {
+            "eventUid": "G2-02:client:0011",
+            "turnId": "G2-02",
+            "sessionId": "sess-G2-02",
+            "spanId": "sp-G2-02-execute",
+            "parentSpanId": "sp-G2-02-arbiter",
+            "emitter": "client",
+            "stage": "execute",
+            "phase": "point",
+            "eventEpochMs": 1797210122790,
+            "deviceMonoMs": 6001290,
+            "durationMs": null,
+            "level": "info",
+            "result": "applied",
+            "reason": null,
+            "domain": "navigation",
+            "operationId": "plan",
+            "payload": {
+              "result": "applied",
+              "intent": "navigation/trip_request",
+              "navLaunched": true,
+              "operationId": "plan"
+            }
+          },
+          {
+            "eventUid": "G2-02:client:0012",
+            "turnId": "G2-02",
+            "sessionId": "sess-G2-02",
+            "spanId": "sp-G2-02-nav-plan",
+            "parentSpanId": "sp-G2-02-execute",
+            "emitter": "client",
+            "stage": "navigation_operation",
+            "phase": "point",
+            "eventEpochMs": 1797210122795,
+            "deviceMonoMs": 6001295,
+            "durationMs": 210,
+            "level": "info",
+            "result": "succeeded",
+            "reason": null,
+            "domain": "navigation",
+            "operationId": "plan",
+            "payload": {
+              "operationUid": "nav-g2-02-plan-01",
+              "operationName": "plan",
+              "outcome": "succeeded",
+              "durationMs": 210,
+              "finishedEpochMs": 1797210122795,
+              "turnId": "G2-02",
+              "destination": "深圳北站",
+              "waypoints": 2,
+              "provider": "amap"
+            }
+          },
+          {
+            "eventUid": "G2-02:server:0013",
+            "turnId": "G2-02",
+            "sessionId": "sess-G2-02",
+            "spanId": "sp-G2-02-cloud-arbiter",
+            "parentSpanId": "sp-G2-02-llm",
+            "emitter": "server",
+            "stage": "cloud_arbiter",
+            "phase": "point",
+            "eventEpochMs": 1797210122800,
+            "deviceMonoMs": null,
+            "durationMs": 5,
+            "level": "info",
+            "result": "ok",
+            "reason": null,
+            "domain": "navigation",
+            "operationId": "plan",
+            "payload": {
+              "route": "llm",
+              "result": "won"
+            }
+          },
+          {
+            "eventUid": "G2-02:client:0014",
+            "turnId": "G2-02",
+            "sessionId": "sess-G2-02",
+            "spanId": "sp-G2-02-tts-request",
+            "parentSpanId": "sp-G2-02-execute",
+            "emitter": "client",
+            "stage": "tts_play_request",
+            "phase": "point",
+            "eventEpochMs": 1797210122950,
+            "deviceMonoMs": 6001450,
+            "durationMs": null,
+            "level": "info",
+            "result": "ok",
+            "reason": null,
+            "domain": "navigation",
+            "operationId": "plan",
+            "payload": {
+              "text": "已为您规划途经充电站的路线"
+            }
+          },
+          {
+            "eventUid": "G2-02:client:0015",
+            "turnId": "G2-02",
+            "sessionId": "sess-G2-02",
+            "spanId": "sp-G2-02-tts-cache",
+            "parentSpanId": "sp-G2-02-tts-request",
+            "emitter": "client",
+            "stage": "tts_cache_miss",
+            "phase": "point",
+            "eventEpochMs": 1797210122951,
+            "deviceMonoMs": 6001451,
+            "durationMs": null,
+            "level": "info",
+            "result": "ok",
+            "reason": null,
+            "domain": "navigation",
+            "operationId": "plan",
+            "payload": {
+              "reason": "not_found",
+              "cacheKey": "tts:g2-02:plan"
+            }
+          },
+          {
+            "eventUid": "G2-02:server:0016",
+            "turnId": "G2-02",
+            "sessionId": "sess-G2-02",
+            "spanId": "sp-G2-02-tts-synth",
+            "parentSpanId": "sp-G2-02-tts-request",
+            "emitter": "server",
+            "stage": "tts_synth_ok",
+            "phase": "end",
+            "eventEpochMs": 1797210123060,
+            "deviceMonoMs": null,
+            "durationMs": 140,
+            "level": "info",
+            "result": "ok",
+            "reason": null,
+            "domain": "navigation",
+            "operationId": "plan",
+            "payload": {
+              "text": "已为您规划途经充电站的路线"
+            }
+          },
+          {
+            "eventUid": "G2-02:client:0017",
+            "turnId": "G2-02",
+            "sessionId": "sess-G2-02",
+            "spanId": "sp-G2-02-tts-play",
+            "parentSpanId": "sp-G2-02-tts-request",
+            "emitter": "client",
+            "stage": "tts_play_start",
+            "phase": "start",
+            "eventEpochMs": 1797210123120,
+            "deviceMonoMs": 6001620,
+            "durationMs": null,
+            "level": "info",
+            "result": "ok",
+            "reason": null,
+            "domain": "navigation",
+            "operationId": "plan",
+            "payload": {
+              "text": "已为您规划途经充电站的路线",
+              "cached": false
+            }
+          },
+          {
+            "eventUid": "G2-02:client:0018",
+            "turnId": "G2-02",
+            "sessionId": "sess-G2-02",
+            "spanId": "sp-G2-02-tts-play",
+            "parentSpanId": "sp-G2-02-tts-request",
+            "emitter": "client",
+            "stage": "tts_play_end",
+            "phase": "end",
+            "eventEpochMs": 1797210124420,
+            "deviceMonoMs": 6002920,
+            "durationMs": 1300,
+            "level": "info",
+            "result": "completed",
+            "reason": null,
+            "domain": "navigation",
+            "operationId": "plan",
+            "payload": {
+              "event": "completed"
+            }
+          },
+          {
+            "eventUid": "G2-02:client:0019",
+            "turnId": "G2-02",
+            "sessionId": "sess-G2-02",
+            "spanId": "sp-G2-02-turn-finished",
+            "parentSpanId": "sp-G2-02-utterance",
+            "emitter": "client",
+            "stage": "turn_finished",
+            "phase": "point",
+            "eventEpochMs": 1797210124500,
+            "deviceMonoMs": 6003000,
+            "durationMs": null,
+            "level": "info",
+            "result": "ok",
+            "reason": null,
+            "domain": "navigation",
+            "operationId": "plan",
+            "payload": {
+              "entryType": "wake",
+              "status": "completed"
+            }
+          }
+        ]
+      }
+    },
+    {
+      "id": "g2-03",
+      "role": "initial",
+      "turnIds": [
+        "G2-03"
+      ],
+      "deliveryAtMs": 1797213608000,
+      "envelope": {
+        "schemaVersion": 2,
+        "deviceId": "g2-open-01",
+        "deviceModel": "Xiaomi 14",
+        "appFlavor": "open",
+        "appVersion": "1.5.0-g2",
+        "configVersion": "cfg-g2-20261214",
+        "networkType": "wifi",
+        "clientHealth": {
+          "seqStart": 2,
+          "seqEnd": 2,
+          "droppedJson": 0,
+          "droppedAudio": 0,
+          "bufferedRounds": 0
+        },
+        "events": [
+          {
+            "eventUid": "G2-03:client:0001",
+            "turnId": "G2-03",
+            "sessionId": "sess-G2-03",
+            "spanId": "sp-G2-03-utterance",
+            "parentSpanId": null,
+            "emitter": "client",
+            "stage": "utterance_start",
+            "phase": "point",
+            "eventEpochMs": 1797213600000,
+            "deviceMonoMs": 6998500,
+            "durationMs": null,
+            "level": "info",
+            "result": "ok",
+            "reason": null,
+            "domain": "navigation",
+            "operationId": "search",
+            "payload": {
+              "entryType": "button",
+              "text": "附近充电站"
+            }
+          },
+          {
+            "eventUid": "G2-03:client:0002",
+            "turnId": "G2-03",
+            "sessionId": "sess-G2-03",
+            "spanId": "sp-G2-03-vad",
+            "parentSpanId": "sp-G2-03-utterance",
+            "emitter": "client",
+            "stage": "vad_start",
+            "phase": "start",
+            "eventEpochMs": 1797213600100,
+            "deviceMonoMs": 6998600,
+            "durationMs": null,
+            "level": "info",
+            "result": "ok",
+            "reason": null,
+            "domain": "navigation",
+            "operationId": "search",
+            "payload": {
+              "segment": 1
+            }
+          },
+          {
+            "eventUid": "G2-03:client:0003",
+            "turnId": "G2-03",
+            "sessionId": "sess-G2-03",
+            "spanId": "sp-G2-03-local-asr",
+            "parentSpanId": "sp-G2-03-vad",
+            "emitter": "client",
+            "stage": "local_asr",
+            "phase": "point",
+            "eventEpochMs": 1797213601100,
+            "deviceMonoMs": 6999600,
+            "durationMs": 400,
+            "level": "info",
+            "result": "ok",
+            "reason": null,
+            "domain": "navigation",
+            "operationId": "search",
+            "payload": {
+              "text": "附近充电站",
+              "confidence": 0.94
+            }
+          },
+          {
+            "eventUid": "G2-03:client:0004",
+            "turnId": "G2-03",
+            "sessionId": "sess-G2-03",
+            "spanId": "sp-G2-03-vad",
+            "parentSpanId": "sp-G2-03-utterance",
+            "emitter": "client",
+            "stage": "vad_end",
+            "phase": "end",
+            "eventEpochMs": 1797213601500,
+            "deviceMonoMs": 7000000,
+            "durationMs": 1400,
+            "level": "info",
+            "result": "ok",
+            "reason": null,
+            "domain": "navigation",
+            "operationId": "search",
+            "payload": {
+              "segmentCount": 1,
+              "bytes": 39600,
+              "maxProb": 0.95
+            }
+          },
+          {
+            "eventUid": "G2-03:client:0005",
+            "turnId": "G2-03",
+            "sessionId": "sess-G2-03",
+            "spanId": "sp-G2-03-local-nlu",
+            "parentSpanId": "sp-G2-03-vad",
+            "emitter": "client",
+            "stage": "local_nlu",
+            "phase": "point",
+            "eventEpochMs": 1797213601600,
+            "deviceMonoMs": 7000100,
+            "durationMs": 35,
+            "level": "info",
+            "result": "ok",
+            "reason": null,
+            "domain": "navigation",
+            "operationId": "search",
+            "payload": {
+              "intent": "navigation/search",
+              "candidate": true
+            }
+          },
+          {
+            "eventUid": "G2-03:server:0006",
+            "turnId": "G2-03",
+            "sessionId": "sess-G2-03",
+            "spanId": "sp-G2-03-cloud-asr",
+            "parentSpanId": null,
+            "emitter": "server",
+            "stage": "cloud_asr",
+            "phase": "point",
+            "eventEpochMs": 1797213601700,
+            "deviceMonoMs": null,
+            "durationMs": 300,
+            "level": "info",
+            "result": "ok",
+            "reason": null,
+            "domain": "navigation",
+            "operationId": "search",
+            "payload": {
+              "text": "附近充电站",
+              "provider": "cloud"
+            }
+          },
+          {
+            "eventUid": "G2-03:client:0007",
+            "turnId": "G2-03",
+            "sessionId": "sess-G2-03",
+            "spanId": "sp-G2-03-arbiter",
+            "parentSpanId": "sp-G2-03-vad",
+            "emitter": "client",
+            "stage": "device_arbiter",
+            "phase": "point",
+            "eventEpochMs": 1797213601760,
+            "deviceMonoMs": 7000260,
+            "durationMs": null,
+            "level": "info",
+            "result": "ok",
+            "reason": "cloud_won",
+            "domain": "navigation",
+            "operationId": "search",
+            "payload": {
+              "reason": "cloud_won",
+              "route": "cloud",
+              "winner": "cloud"
+            }
+          },
+          {
+            "eventUid": "G2-03:server:0008",
+            "turnId": "G2-03",
+            "sessionId": "sess-G2-03",
+            "spanId": "sp-G2-03-llm",
+            "parentSpanId": "sp-G2-03-cloud-asr",
+            "emitter": "server",
+            "stage": "llm",
+            "phase": "point",
+            "eventEpochMs": 1797213602100,
+            "deviceMonoMs": null,
+            "durationMs": 620,
+            "level": "info",
+            "result": "ok",
+            "reason": null,
+            "domain": "navigation",
+            "operationId": "search",
+            "payload": {
+              "ttftMs": 150,
+              "text": "搜索附近充电站",
+              "model": "deepseek-v2-g2"
+            }
+          },
+          {
+            "eventUid": "G2-03:server:0009",
+            "turnId": "G2-03",
+            "sessionId": "sess-G2-03",
+            "spanId": "sp-G2-03-cloud-arbiter",
+            "parentSpanId": "sp-G2-03-llm",
+            "emitter": "server",
+            "stage": "cloud_arbiter",
+            "phase": "point",
+            "eventEpochMs": 1797213602300,
+            "deviceMonoMs": null,
+            "durationMs": null,
+            "level": "info",
+            "result": "ok",
+            "reason": null,
+            "domain": "navigation",
+            "operationId": "search",
+            "payload": {
+              "route": "llm"
+            }
+          },
+          {
+            "eventUid": "G2-03:client:0010",
+            "turnId": "G2-03",
+            "sessionId": "sess-G2-03",
+            "spanId": "sp-G2-03-nav-search",
+            "parentSpanId": "sp-G2-03-execute",
+            "emitter": "client",
+            "stage": "navigation_operation",
+            "phase": "point",
+            "eventEpochMs": 1797213602400,
+            "deviceMonoMs": 7000900,
+            "durationMs": 160,
+            "level": "info",
+            "result": "succeeded",
+            "reason": null,
+            "domain": "navigation",
+            "operationId": "search",
+            "payload": {
+              "operationUid": "nav-g2-03-search-01",
+              "operationName": "search",
+              "outcome": "succeeded",
+              "durationMs": 160,
+              "finishedEpochMs": 1797213602400,
+              "turnId": "G2-03",
+              "resultCount": 3
+            }
+          },
+          {
+            "eventUid": "G2-03:client:0011",
+            "turnId": "G2-03",
+            "sessionId": "sess-G2-03",
+            "spanId": "sp-G2-03-first-feedback",
+            "parentSpanId": "sp-G2-03-execute",
+            "emitter": "client",
+            "stage": "first_feedback",
+            "phase": "point",
+            "eventEpochMs": 1797213602680,
+            "deviceMonoMs": 7001180,
+            "durationMs": null,
+            "level": "info",
+            "result": "ok",
+            "reason": null,
+            "domain": "navigation",
+            "operationId": "search",
+            "payload": {
+              "type": "map_pins_visible",
+              "summary": "找到3个充电站",
+              "intent": "navigation/search"
+            }
+          },
+          {
+            "eventUid": "G2-03:client:0012",
+            "turnId": "G2-03",
+            "sessionId": "sess-G2-03",
+            "spanId": "sp-G2-03-execute",
+            "parentSpanId": "sp-G2-03-arbiter",
+            "emitter": "client",
+            "stage": "execute",
+            "phase": "point",
+            "eventEpochMs": 1797213602700,
+            "deviceMonoMs": 7001200,
+            "durationMs": null,
+            "level": "info",
+            "result": "applied",
+            "reason": null,
+            "domain": "navigation",
+            "operationId": "search",
+            "payload": {
+              "result": "applied",
+              "intent": "navigation/search",
+              "count": 3
+            }
+          },
+          {
+            "eventUid": "G2-03:client:0013",
+            "turnId": "G2-03",
+            "sessionId": "sess-G2-03",
+            "spanId": "sp-G2-03-tts-request",
+            "parentSpanId": "sp-G2-03-execute",
+            "emitter": "client",
+            "stage": "tts_play_request",
+            "phase": "point",
+            "eventEpochMs": 1797213602750,
+            "deviceMonoMs": 7001250,
+            "durationMs": null,
+            "level": "info",
+            "result": "ok",
+            "reason": null,
+            "domain": "navigation",
+            "operationId": "search",
+            "payload": {
+              "text": "为您找到3个充电站"
+            }
+          },
+          {
+            "eventUid": "G2-03:client:0014",
+            "turnId": "G2-03",
+            "sessionId": "sess-G2-03",
+            "spanId": "sp-G2-03-tts-cache",
+            "parentSpanId": "sp-G2-03-tts-request",
+            "emitter": "client",
+            "stage": "tts_cache_miss",
+            "phase": "point",
+            "eventEpochMs": 1797213602751,
+            "deviceMonoMs": 7001251,
+            "durationMs": null,
+            "level": "info",
+            "result": "ok",
+            "reason": null,
+            "domain": "navigation",
+            "operationId": "search",
+            "payload": {
+              "reason": "not_found",
+              "cacheKey": "tts:g2-03:search"
+            }
+          },
+          {
+            "eventUid": "G2-03:server:0015",
+            "turnId": "G2-03",
+            "sessionId": "sess-G2-03",
+            "spanId": "sp-G2-03-tts-synth",
+            "parentSpanId": "sp-G2-03-tts-request",
+            "emitter": "server",
+            "stage": "tts_synth_ok",
+            "phase": "end",
+            "eventEpochMs": 1797213602870,
+            "deviceMonoMs": null,
+            "durationMs": 120,
+            "level": "info",
+            "result": "ok",
+            "reason": null,
+            "domain": "navigation",
+            "operationId": "search",
+            "payload": {
+              "text": "为您找到3个充电站"
+            }
+          },
+          {
+            "eventUid": "G2-03:client:0017",
+            "turnId": "G2-03",
+            "sessionId": "sess-G2-03",
+            "spanId": "sp-G2-03-turn-finished",
+            "parentSpanId": "sp-G2-03-utterance",
+            "emitter": "client",
+            "stage": "turn_finished",
+            "phase": "point",
+            "eventEpochMs": 1797213602900,
+            "deviceMonoMs": 7001400,
+            "durationMs": null,
+            "level": "info",
+            "result": "ok",
+            "reason": null,
+            "domain": "navigation",
+            "operationId": "search",
+            "payload": {
+              "entryType": "button",
+              "status": "ok"
+            }
+          }
+        ]
+      }
+    },
+    {
+      "id": "g2-04",
+      "role": "initial",
+      "turnIds": [
+        "G2-04"
+      ],
+      "deliveryAtMs": 1797217208000,
+      "envelope": {
+        "schemaVersion": 2,
+        "deviceId": "g2-open-01",
+        "deviceModel": "Xiaomi 14",
+        "appFlavor": "open",
+        "appVersion": "1.5.0-g2",
+        "configVersion": "cfg-g2-20261214",
+        "networkType": "wifi",
+        "clientHealth": {
+          "seqStart": 3,
+          "seqEnd": 3,
+          "droppedJson": 0,
+          "droppedAudio": 0,
+          "bufferedRounds": 0
+        },
+        "events": [
+          {
+            "eventUid": "G2-04:client:0001",
+            "turnId": "G2-04",
+            "sessionId": "sess-G2-04",
+            "spanId": "sp-G2-04-utterance",
+            "parentSpanId": null,
+            "emitter": "client",
+            "stage": "utterance_start",
+            "phase": "point",
+            "eventEpochMs": 1797217200000,
+            "deviceMonoMs": 7998500,
+            "durationMs": null,
+            "level": "info",
+            "result": "ok",
+            "reason": null,
+            "domain": "vehicle",
+            "operationId": "climate.set",
+            "payload": {
+              "entryType": "wake",
+              "text": "空调调到22度"
+            }
+          },
+          {
+            "eventUid": "G2-04:client:0002",
+            "turnId": "G2-04",
+            "sessionId": "sess-G2-04",
+            "spanId": "sp-G2-04-vad",
+            "parentSpanId": "sp-G2-04-utterance",
+            "emitter": "client",
+            "stage": "vad_start",
+            "phase": "start",
+            "eventEpochMs": 1797217200100,
+            "deviceMonoMs": 7998600,
+            "durationMs": null,
+            "level": "info",
+            "result": "ok",
+            "reason": null,
+            "domain": "vehicle",
+            "operationId": "climate.set",
+            "payload": {
+              "segment": 1
+            }
+          },
+          {
+            "eventUid": "G2-04:client:0003",
+            "turnId": "G2-04",
+            "sessionId": "sess-G2-04",
+            "spanId": "sp-G2-04-local-asr",
+            "parentSpanId": "sp-G2-04-vad",
+            "emitter": "client",
+            "stage": "local_asr",
+            "phase": "point",
+            "eventEpochMs": 1797217201000,
+            "deviceMonoMs": 7999500,
+            "durationMs": 500,
+            "level": "info",
+            "result": "ok",
+            "reason": null,
+            "domain": "vehicle",
+            "operationId": "climate.set",
+            "payload": {
+              "text": "空调调到22度",
+              "confidence": 0.97
+            }
+          },
+          {
+            "eventUid": "G2-04:client:0004",
+            "turnId": "G2-04",
+            "sessionId": "sess-G2-04",
+            "spanId": "sp-G2-04-vad",
+            "parentSpanId": "sp-G2-04-utterance",
+            "emitter": "client",
+            "stage": "vad_end",
+            "phase": "end",
+            "eventEpochMs": 1797217201500,
+            "deviceMonoMs": 8000000,
+            "durationMs": 1400,
+            "level": "info",
+            "result": "ok",
+            "reason": null,
+            "domain": "vehicle",
+            "operationId": "climate.set",
+            "payload": {
+              "segmentCount": 1,
+              "bytes": 44400,
+              "maxProb": 0.97
+            }
+          },
+          {
+            "eventUid": "G2-04:client:0005",
+            "turnId": "G2-04",
+            "sessionId": "sess-G2-04",
+            "spanId": "sp-G2-04-local-nlu",
+            "parentSpanId": "sp-G2-04-vad",
+            "emitter": "client",
+            "stage": "local_nlu",
+            "phase": "point",
+            "eventEpochMs": 1797217201590,
+            "deviceMonoMs": 8000090,
+            "durationMs": 35,
+            "level": "info",
+            "result": "ok",
+            "reason": null,
+            "domain": "vehicle",
+            "operationId": "climate.set",
+            "payload": {
+              "intent": "vehicle/climate.set",
+              "candidate": true
+            }
+          },
+          {
+            "eventUid": "G2-04:client:0006",
+            "turnId": "G2-04",
+            "sessionId": "sess-G2-04",
+            "spanId": "sp-G2-04-arbiter",
+            "parentSpanId": "sp-G2-04-vad",
+            "emitter": "client",
+            "stage": "device_arbiter",
+            "phase": "point",
+            "eventEpochMs": 1797217201660,
+            "deviceMonoMs": 8000160,
+            "durationMs": null,
+            "level": "info",
+            "result": "ok",
+            "reason": "local_priority",
+            "domain": "vehicle",
+            "operationId": "climate.set",
+            "payload": {
+              "reason": "local_priority",
+              "route": "local",
+              "winner": "local"
+            }
+          },
+          {
+            "eventUid": "G2-04:client:0007",
+            "turnId": "G2-04",
+            "sessionId": "sess-G2-04",
+            "spanId": "sp-G2-04-execute",
+            "parentSpanId": "sp-G2-04-arbiter",
+            "emitter": "client",
+            "stage": "execute",
+            "phase": "point",
+            "eventEpochMs": 1797217201685,
+            "deviceMonoMs": 8000185,
+            "durationMs": null,
+            "level": "info",
+            "result": "applied",
+            "reason": null,
+            "domain": "vehicle",
+            "operationId": "climate.set",
+            "payload": {
+              "result": "applied",
+              "intent": "vehicle/climate.set",
+              "text": "空调已调到22度"
+            }
+          },
+          {
+            "eventUid": "G2-04:client:0008",
+            "turnId": "G2-04",
+            "sessionId": "sess-G2-04",
+            "spanId": "sp-G2-04-tts-request",
+            "parentSpanId": "sp-G2-04-execute",
+            "emitter": "client",
+            "stage": "tts_play_request",
+            "phase": "point",
+            "eventEpochMs": 1797217201690,
+            "deviceMonoMs": 8000190,
+            "durationMs": null,
+            "level": "info",
+            "result": "ok",
+            "reason": null,
+            "domain": "vehicle",
+            "operationId": "climate.set",
+            "payload": {
+              "text": "好的，空调已调到22度"
+            }
+          },
+          {
+            "eventUid": "G2-04:client:0009",
+            "turnId": "G2-04",
+            "sessionId": "sess-G2-04",
+            "spanId": "sp-G2-04-tts-cache",
+            "parentSpanId": "sp-G2-04-tts-request",
+            "emitter": "client",
+            "stage": "tts_cache_hit",
+            "phase": "point",
+            "eventEpochMs": 1797217201691,
+            "deviceMonoMs": 8000191,
+            "durationMs": null,
+            "level": "info",
+            "result": "ok",
+            "reason": null,
+            "domain": "vehicle",
+            "operationId": "climate.set",
+            "payload": {
+              "hit": true,
+              "cacheKey": "tts:g2-04:climate.set"
+            }
+          },
+          {
+            "eventUid": "G2-04:server:0010",
+            "turnId": "G2-04",
+            "sessionId": "sess-G2-04",
+            "spanId": "sp-G2-04-cloud-asr",
+            "parentSpanId": null,
+            "emitter": "server",
+            "stage": "cloud_asr",
+            "phase": "point",
+            "eventEpochMs": 1797217201720,
+            "deviceMonoMs": null,
+            "durationMs": 260,
+            "level": "info",
+            "result": "ok",
+            "reason": null,
+            "domain": "vehicle",
+            "operationId": "climate.set",
+            "payload": {
+              "text": "空调调到22度",
+              "provider": "cloud"
+            }
+          },
+          {
+            "eventUid": "G2-04:client:0011",
+            "turnId": "G2-04",
+            "sessionId": "sess-G2-04",
+            "spanId": "sp-G2-04-tts-play",
+            "parentSpanId": "sp-G2-04-tts-request",
+            "emitter": "client",
+            "stage": "tts_play_start",
+            "phase": "start",
+            "eventEpochMs": 1797217201810,
+            "deviceMonoMs": 8000310,
+            "durationMs": null,
+            "level": "info",
+            "result": "ok",
+            "reason": null,
+            "domain": "vehicle",
+            "operationId": "climate.set",
+            "payload": {
+              "text": "好的，空调已调到22度",
+              "cached": true
+            }
+          },
+          {
+            "eventUid": "G2-04:server:0012",
+            "turnId": "G2-04",
+            "sessionId": "sess-G2-04",
+            "spanId": "sp-G2-04-llm",
+            "parentSpanId": "sp-G2-04-cloud-asr",
+            "emitter": "server",
+            "stage": "llm",
+            "phase": "point",
+            "eventEpochMs": 1797217201900,
+            "deviceMonoMs": null,
+            "durationMs": 500,
+            "level": "info",
+            "result": "ok",
+            "reason": null,
+            "domain": "vehicle",
+            "operationId": "climate.set",
+            "payload": {
+              "ttftMs": 120,
+              "text": "空调调到22度",
+              "model": "deepseek-v2-g2"
+            }
+          },
+          {
+            "eventUid": "G2-04:server:0013",
+            "turnId": "G2-04",
+            "sessionId": "sess-G2-04",
+            "spanId": "sp-G2-04-cloud-arbiter",
+            "parentSpanId": "sp-G2-04-llm",
+            "emitter": "server",
+            "stage": "cloud_arbiter",
+            "phase": "point",
+            "eventEpochMs": 1797217202180,
+            "deviceMonoMs": null,
+            "durationMs": null,
+            "level": "info",
+            "result": "ok",
+            "reason": null,
+            "domain": "vehicle",
+            "operationId": "climate.set",
+            "payload": {
+              "route": "llm",
+              "result": "lost"
+            }
+          },
+          {
+            "eventUid": "G2-04:client:0014",
+            "turnId": "G2-04",
+            "sessionId": "sess-G2-04",
+            "spanId": "sp-G2-04-tts-play",
+            "parentSpanId": "sp-G2-04-tts-request",
+            "emitter": "client",
+            "stage": "tts_play_end",
+            "phase": "end",
+            "eventEpochMs": 1797217202300,
+            "deviceMonoMs": 8000800,
+            "durationMs": 490,
+            "level": "info",
+            "result": "completed",
+            "reason": null,
+            "domain": "vehicle",
+            "operationId": "climate.set",
+            "payload": {
+              "event": "completed"
+            }
+          },
+          {
+            "eventUid": "G2-04:client:0015",
+            "turnId": "G2-04",
+            "sessionId": "sess-G2-04",
+            "spanId": "sp-G2-04-turn-finished",
+            "parentSpanId": "sp-G2-04-utterance",
+            "emitter": "client",
+            "stage": "turn_finished",
+            "phase": "point",
+            "eventEpochMs": 1797217202400,
+            "deviceMonoMs": 8000900,
+            "durationMs": null,
+            "level": "info",
+            "result": "ok",
+            "reason": null,
+            "domain": "vehicle",
+            "operationId": "climate.set",
+            "payload": {
+              "entryType": "wake",
+              "status": "completed"
+            }
+          }
+        ]
+      }
+    },
+    {
+      "id": "g2-05",
+      "role": "initial",
+      "turnIds": [
+        "G2-05"
+      ],
+      "deliveryAtMs": 1797220808000,
+      "envelope": {
+        "schemaVersion": 2,
+        "deviceId": "g2-iflytek-01",
+        "deviceModel": "vivo X100",
+        "appFlavor": "iflytek",
+        "appVersion": "1.5.0-g2",
+        "configVersion": "cfg-g2-20261214",
+        "networkType": "wifi",
+        "clientHealth": {
+          "seqStart": 2,
+          "seqEnd": 2,
+          "droppedJson": 0,
+          "droppedAudio": 0,
+          "bufferedRounds": 0
+        },
+        "events": [
+          {
+            "eventUid": "G2-05:client:0001",
+            "turnId": "G2-05",
+            "sessionId": "sess-G2-05",
+            "spanId": "sp-G2-05-utterance",
+            "parentSpanId": null,
+            "emitter": "client",
+            "stage": "utterance_start",
+            "phase": "point",
+            "eventEpochMs": 1797220800000,
+            "deviceMonoMs": 8998500,
+            "durationMs": null,
+            "level": "info",
+            "result": "ok",
+            "reason": null,
+            "domain": "vehicle",
+            "operationId": "window.close",
+            "payload": {
+              "entryType": "button",
+              "text": "关闭车窗"
+            }
+          },
+          {
+            "eventUid": "G2-05:client:0002",
+            "turnId": "G2-05",
+            "sessionId": "sess-G2-05",
+            "spanId": "sp-G2-05-vad",
+            "parentSpanId": "sp-G2-05-utterance",
+            "emitter": "client",
+            "stage": "vad_start",
+            "phase": "start",
+            "eventEpochMs": 1797220800100,
+            "deviceMonoMs": 8998600,
+            "durationMs": null,
+            "level": "info",
+            "result": "ok",
+            "reason": null,
+            "domain": "vehicle",
+            "operationId": "window.close",
+            "payload": {
+              "segment": 1
+            }
+          },
+          {
+            "eventUid": "G2-05:client:0003",
+            "turnId": "G2-05",
+            "sessionId": "sess-G2-05",
+            "spanId": "sp-G2-05-local-asr",
+            "parentSpanId": "sp-G2-05-vad",
+            "emitter": "client",
+            "stage": "local_asr",
+            "phase": "point",
+            "eventEpochMs": 1797220801040,
+            "deviceMonoMs": 8999540,
+            "durationMs": 460,
+            "level": "info",
+            "result": "ok",
+            "reason": null,
+            "domain": "vehicle",
+            "operationId": "window.close",
+            "payload": {
+              "text": "关闭车窗",
+              "confidence": 0.95
+            }
+          },
+          {
+            "eventUid": "G2-05:client:0004",
+            "turnId": "G2-05",
+            "sessionId": "sess-G2-05",
+            "spanId": "sp-G2-05-vad",
+            "parentSpanId": "sp-G2-05-utterance",
+            "emitter": "client",
+            "stage": "vad_end",
+            "phase": "end",
+            "eventEpochMs": 1797220801500,
+            "deviceMonoMs": 9000000,
+            "durationMs": 1400,
+            "level": "info",
+            "result": "ok",
+            "reason": null,
+            "domain": "vehicle",
+            "operationId": "window.close",
+            "payload": {
+              "segmentCount": 1,
+              "bytes": 37200,
+              "maxProb": 0.96
+            }
+          },
+          {
+            "eventUid": "G2-05:client:0005",
+            "turnId": "G2-05",
+            "sessionId": "sess-G2-05",
+            "spanId": "sp-G2-05-local-nlu",
+            "parentSpanId": "sp-G2-05-vad",
+            "emitter": "client",
+            "stage": "local_nlu",
+            "phase": "point",
+            "eventEpochMs": 1797220801580,
+            "deviceMonoMs": 9000080,
+            "durationMs": 30,
+            "level": "info",
+            "result": "ok",
+            "reason": null,
+            "domain": "vehicle",
+            "operationId": "window.close",
+            "payload": {
+              "intent": "vehicle/window.close",
+              "candidate": true
+            }
+          },
+          {
+            "eventUid": "G2-05:client:0006",
+            "turnId": "G2-05",
+            "sessionId": "sess-G2-05",
+            "spanId": "sp-G2-05-arbiter",
+            "parentSpanId": "sp-G2-05-vad",
+            "emitter": "client",
+            "stage": "device_arbiter",
+            "phase": "point",
+            "eventEpochMs": 1797220801740,
+            "deviceMonoMs": 9000240,
+            "durationMs": null,
+            "level": "info",
+            "result": "ok",
+            "reason": "cloud_won",
+            "domain": "vehicle",
+            "operationId": "window.close",
+            "payload": {
+              "reason": "cloud_won",
+              "route": "cloud",
+              "winner": "cloud"
+            }
+          },
+          {
+            "eventUid": "G2-05:server:0007",
+            "turnId": "G2-05",
+            "sessionId": "sess-G2-05",
+            "spanId": "sp-G2-05-cloud-asr",
+            "parentSpanId": null,
+            "emitter": "server",
+            "stage": "cloud_asr",
+            "phase": "point",
+            "eventEpochMs": 1797220801750,
+            "deviceMonoMs": null,
+            "durationMs": 290,
+            "level": "info",
+            "result": "ok",
+            "reason": null,
+            "domain": "vehicle",
+            "operationId": "window.close",
+            "payload": {
+              "text": "关闭车窗",
+              "provider": "cloud"
+            }
+          },
+          {
+            "eventUid": "G2-05:client:0008",
+            "turnId": "G2-05",
+            "sessionId": "sess-G2-05",
+            "spanId": "sp-G2-05-execute",
+            "parentSpanId": "sp-G2-05-arbiter",
+            "emitter": "client",
+            "stage": "execute",
+            "phase": "point",
+            "eventEpochMs": 1797220802020,
+            "deviceMonoMs": 9000520,
+            "durationMs": null,
+            "level": "error",
+            "result": "failed",
+            "reason": "vehicle_busy",
+            "domain": "vehicle",
+            "operationId": "window.close",
+            "payload": {
+              "result": "failed",
+              "intent": "vehicle/window.close",
+              "error": "vehicle_busy",
+              "reason": "controller_rejected"
+            }
+          },
+          {
+            "eventUid": "G2-05:client:0009",
+            "turnId": "G2-05",
+            "sessionId": "sess-G2-05",
+            "spanId": "sp-G2-05-first-feedback",
+            "parentSpanId": "sp-G2-05-execute",
+            "emitter": "client",
+            "stage": "first_feedback",
+            "phase": "point",
+            "eventEpochMs": 1797220802020,
+            "deviceMonoMs": 9000520,
+            "durationMs": null,
+            "level": "warn",
+            "result": "ok",
+            "reason": null,
+            "domain": "vehicle",
+            "operationId": "window.close",
+            "payload": {
+              "type": "error_banner",
+              "text": "车窗控制失败",
+              "fallback": "spoken_error"
+            }
+          },
+          {
+            "eventUid": "G2-05:client:0010",
+            "turnId": "G2-05",
+            "sessionId": "sess-G2-05",
+            "spanId": "sp-G2-05-tts-request",
+            "parentSpanId": "sp-G2-05-execute",
+            "emitter": "client",
+            "stage": "tts_play_request",
+            "phase": "point",
+            "eventEpochMs": 1797220802060,
+            "deviceMonoMs": 9000560,
+            "durationMs": null,
+            "level": "info",
+            "result": "ok",
+            "reason": null,
+            "domain": "vehicle",
+            "operationId": "window.close",
+            "payload": {
+              "text": "抱歉，车窗控制失败，请稍后再试"
+            }
+          },
+          {
+            "eventUid": "G2-05:client:0011",
+            "turnId": "G2-05",
+            "sessionId": "sess-G2-05",
+            "spanId": "sp-G2-05-tts-cache",
+            "parentSpanId": "sp-G2-05-tts-request",
+            "emitter": "client",
+            "stage": "tts_cache_miss",
+            "phase": "point",
+            "eventEpochMs": 1797220802061,
+            "deviceMonoMs": 9000561,
+            "durationMs": null,
+            "level": "info",
+            "result": "ok",
+            "reason": null,
+            "domain": "vehicle",
+            "operationId": "window.close",
+            "payload": {
+              "reason": "not_found",
+              "cacheKey": "tts:g2-05:window.close"
+            }
+          },
+          {
+            "eventUid": "G2-05:server:0012",
+            "turnId": "G2-05",
+            "sessionId": "sess-G2-05",
+            "spanId": "sp-G2-05-llm",
+            "parentSpanId": "sp-G2-05-cloud-asr",
+            "emitter": "server",
+            "stage": "llm",
+            "phase": "point",
+            "eventEpochMs": 1797220802100,
+            "deviceMonoMs": null,
+            "durationMs": 610,
+            "level": "info",
+            "result": "ok",
+            "reason": null,
+            "domain": "vehicle",
+            "operationId": "window.close",
+            "payload": {
+              "ttftMs": 160,
+              "text": "关闭车窗",
+              "model": "deepseek-v2-g2"
+            }
+          },
+          {
+            "eventUid": "G2-05:server:0013",
+            "turnId": "G2-05",
+            "sessionId": "sess-G2-05",
+            "spanId": "sp-G2-05-tts-synth",
+            "parentSpanId": "sp-G2-05-tts-request",
+            "emitter": "server",
+            "stage": "tts_synth_ok",
+            "phase": "end",
+            "eventEpochMs": 1797220802140,
+            "deviceMonoMs": null,
+            "durationMs": 110,
+            "level": "info",
+            "result": "ok",
+            "reason": null,
+            "domain": "vehicle",
+            "operationId": "window.close",
+            "payload": {
+              "text": "抱歉，车窗控制失败，请稍后再试"
+            }
+          },
+          {
+            "eventUid": "G2-05:client:0014",
+            "turnId": "G2-05",
+            "sessionId": "sess-G2-05",
+            "spanId": "sp-G2-05-tts-play",
+            "parentSpanId": "sp-G2-05-tts-request",
+            "emitter": "client",
+            "stage": "tts_play_start",
+            "phase": "start",
+            "eventEpochMs": 1797220802190,
+            "deviceMonoMs": 9000690,
+            "durationMs": null,
+            "level": "info",
+            "result": "ok",
+            "reason": null,
+            "domain": "vehicle",
+            "operationId": "window.close",
+            "payload": {
+              "text": "抱歉，车窗控制失败，请稍后再试",
+              "cached": false
+            }
+          },
+          {
+            "eventUid": "G2-05:server:0015",
+            "turnId": "G2-05",
+            "sessionId": "sess-G2-05",
+            "spanId": "sp-G2-05-cloud-arbiter",
+            "parentSpanId": "sp-G2-05-llm",
+            "emitter": "server",
+            "stage": "cloud_arbiter",
+            "phase": "point",
+            "eventEpochMs": 1797220802300,
+            "deviceMonoMs": null,
+            "durationMs": null,
+            "level": "info",
+            "result": "ok",
+            "reason": null,
+            "domain": "vehicle",
+            "operationId": "window.close",
+            "payload": {
+              "route": "llm"
+            }
+          },
+          {
+            "eventUid": "G2-05:client:0016",
+            "turnId": "G2-05",
+            "sessionId": "sess-G2-05",
+            "spanId": "sp-G2-05-tts-play",
+            "parentSpanId": "sp-G2-05-tts-request",
+            "emitter": "client",
+            "stage": "tts_play_end",
+            "phase": "end",
+            "eventEpochMs": 1797220802990,
+            "deviceMonoMs": 9001490,
+            "durationMs": 800,
+            "level": "info",
+            "result": "completed",
+            "reason": null,
+            "domain": "vehicle",
+            "operationId": "window.close",
+            "payload": {
+              "event": "completed"
+            }
+          },
+          {
+            "eventUid": "G2-05:client:0017",
+            "turnId": "G2-05",
+            "sessionId": "sess-G2-05",
+            "spanId": "sp-G2-05-turn-finished",
+            "parentSpanId": "sp-G2-05-utterance",
+            "emitter": "client",
+            "stage": "turn_finished",
+            "phase": "point",
+            "eventEpochMs": 1797220803050,
+            "deviceMonoMs": 9001550,
+            "durationMs": null,
+            "level": "info",
+            "result": "failed",
+            "reason": null,
+            "domain": "vehicle",
+            "operationId": "window.close",
+            "payload": {
+              "entryType": "button",
+              "status": "failed"
+            }
+          }
+        ]
+      }
+    },
+    {
+      "id": "g2-06",
+      "role": "initial",
+      "turnIds": [
+        "G2-06"
+      ],
+      "deliveryAtMs": 1797224408000,
+      "envelope": {
+        "schemaVersion": 2,
+        "deviceId": "g2-open-01",
+        "deviceModel": "Xiaomi 14",
+        "appFlavor": "open",
+        "appVersion": "1.5.0-g2",
+        "configVersion": "cfg-g2-20261214",
+        "networkType": "wifi",
+        "clientHealth": {
+          "seqStart": 4,
+          "seqEnd": 4,
+          "droppedJson": 0,
+          "droppedAudio": 0,
+          "bufferedRounds": 0
+        },
+        "events": [
+          {
+            "eventUid": "G2-06:client:0001",
+            "turnId": "G2-06",
+            "sessionId": "sess-G2-06",
+            "spanId": "sp-G2-06-utterance",
+            "parentSpanId": null,
+            "emitter": "client",
+            "stage": "utterance_start",
+            "phase": "point",
+            "eventEpochMs": 1797224400000,
+            "deviceMonoMs": 9998500,
+            "durationMs": null,
+            "level": "info",
+            "result": "ok",
+            "reason": null,
+            "domain": "travel_guide",
+            "operationId": "travel_guide.generate",
+            "payload": {
+              "entryType": "wake",
+              "text": "帮我规划周末深圳两日游攻略"
+            }
+          },
+          {
+            "eventUid": "G2-06:client:0002",
+            "turnId": "G2-06",
+            "sessionId": "sess-G2-06",
+            "spanId": "sp-G2-06-vad",
+            "parentSpanId": "sp-G2-06-utterance",
+            "emitter": "client",
+            "stage": "vad_start",
+            "phase": "start",
+            "eventEpochMs": 1797224400100,
+            "deviceMonoMs": 9998600,
+            "durationMs": null,
+            "level": "info",
+            "result": "ok",
+            "reason": null,
+            "domain": "travel_guide",
+            "operationId": "travel_guide.generate",
+            "payload": {
+              "segment": 1
+            }
+          },
+          {
+            "eventUid": "G2-06:client:0003",
+            "turnId": "G2-06",
+            "sessionId": "sess-G2-06",
+            "spanId": "sp-G2-06-local-asr",
+            "parentSpanId": "sp-G2-06-vad",
+            "emitter": "client",
+            "stage": "local_asr",
+            "phase": "point",
+            "eventEpochMs": 1797224401150,
+            "deviceMonoMs": 9999650,
+            "durationMs": 350,
+            "level": "info",
+            "result": "ok",
+            "reason": null,
+            "domain": "travel_guide",
+            "operationId": "travel_guide.generate",
+            "payload": {
+              "text": "帮我规划周末深圳两日游攻略",
+              "confidence": 0.95
+            }
+          },
+          {
+            "eventUid": "G2-06:client:0004",
+            "turnId": "G2-06",
+            "sessionId": "sess-G2-06",
+            "spanId": "sp-G2-06-vad",
+            "parentSpanId": "sp-G2-06-utterance",
+            "emitter": "client",
+            "stage": "vad_end",
+            "phase": "end",
+            "eventEpochMs": 1797224401500,
+            "deviceMonoMs": 10000000,
+            "durationMs": 1400,
+            "level": "info",
+            "result": "ok",
+            "reason": null,
+            "domain": "travel_guide",
+            "operationId": "travel_guide.generate",
+            "payload": {
+              "segmentCount": 1,
+              "bytes": 72000,
+              "maxProb": 0.96
+            }
+          },
+          {
+            "eventUid": "G2-06:client:0005",
+            "turnId": "G2-06",
+            "sessionId": "sess-G2-06",
+            "spanId": "sp-G2-06-local-nlu",
+            "parentSpanId": "sp-G2-06-vad",
+            "emitter": "client",
+            "stage": "local_nlu",
+            "phase": "point",
+            "eventEpochMs": 1797224401605,
+            "deviceMonoMs": 10000105,
+            "durationMs": 40,
+            "level": "info",
+            "result": "ok",
+            "reason": null,
+            "domain": "travel_guide",
+            "operationId": "travel_guide.generate",
+            "payload": {
+              "intent": "travel_guide/generate",
+              "candidate": true
+            }
+          },
+          {
+            "eventUid": "G2-06:server:0006",
+            "turnId": "G2-06",
+            "sessionId": "sess-G2-06",
+            "spanId": "sp-G2-06-cloud-asr",
+            "parentSpanId": null,
+            "emitter": "server",
+            "stage": "cloud_asr",
+            "phase": "point",
+            "eventEpochMs": 1797224401700,
+            "deviceMonoMs": null,
+            "durationMs": 310,
+            "level": "info",
+            "result": "ok",
+            "reason": null,
+            "domain": "travel_guide",
+            "operationId": "travel_guide.generate",
+            "payload": {
+              "text": "帮我规划周末深圳两日游攻略",
+              "provider": "cloud"
+            }
+          },
+          {
+            "eventUid": "G2-06:client:0007",
+            "turnId": "G2-06",
+            "sessionId": "sess-G2-06",
+            "spanId": "sp-G2-06-arbiter",
+            "parentSpanId": "sp-G2-06-vad",
+            "emitter": "client",
+            "stage": "device_arbiter",
+            "phase": "point",
+            "eventEpochMs": 1797224401800,
+            "deviceMonoMs": 10000300,
+            "durationMs": null,
+            "level": "info",
+            "result": "ok",
+            "reason": "cloud_won",
+            "domain": "travel_guide",
+            "operationId": "travel_guide.generate",
+            "payload": {
+              "reason": "cloud_won",
+              "route": "cloud",
+              "winner": "cloud"
+            }
+          },
+          {
+            "eventUid": "G2-06:server:0008",
+            "turnId": "G2-06",
+            "sessionId": "sess-G2-06",
+            "spanId": "sp-G2-06-llm",
+            "parentSpanId": "sp-G2-06-cloud-asr",
+            "emitter": "server",
+            "stage": "llm",
+            "phase": "point",
+            "eventEpochMs": 1797224402100,
+            "deviceMonoMs": null,
+            "durationMs": 720,
+            "level": "info",
+            "result": "ok",
+            "reason": null,
+            "domain": "travel_guide",
+            "operationId": "travel_guide.generate",
+            "payload": {
+              "ttftMs": 210,
+              "text": "深圳周末两日游攻略",
+              "model": "deepseek-v2-g2"
+            }
+          },
+          {
+            "eventUid": "G2-06:server:0009",
+            "turnId": "G2-06",
+            "sessionId": "sess-G2-06",
+            "spanId": "sp-G2-06-cloud-arbiter",
+            "parentSpanId": "sp-G2-06-llm",
+            "emitter": "server",
+            "stage": "cloud_arbiter",
+            "phase": "point",
+            "eventEpochMs": 1797224402300,
+            "deviceMonoMs": null,
+            "durationMs": null,
+            "level": "info",
+            "result": "ok",
+            "reason": null,
+            "domain": "travel_guide",
+            "operationId": "travel_guide.generate",
+            "payload": {
+              "route": "llm"
+            }
+          },
+          {
+            "eventUid": "G2-06:client:0010",
+            "turnId": "G2-06",
+            "sessionId": "sess-G2-06",
+            "spanId": "sp-G2-06-first-feedback",
+            "parentSpanId": "sp-G2-06-execute",
+            "emitter": "client",
+            "stage": "first_feedback",
+            "phase": "point",
+            "eventEpochMs": 1797224402390,
+            "deviceMonoMs": 10000890,
+            "durationMs": null,
+            "level": "info",
+            "result": "ok",
+            "reason": null,
+            "domain": "travel_guide",
+            "operationId": "travel_guide.generate",
+            "payload": {
+              "type": "stream_chunk",
+              "chunkIndex": 1,
+              "chunkChars": 42,
+              "preview": "深圳周末两日游：第一天..."
+            }
+          },
+          {
+            "eventUid": "G2-06:client:0011",
+            "turnId": "G2-06",
+            "sessionId": "sess-G2-06",
+            "spanId": "sp-G2-06-execute",
+            "parentSpanId": "sp-G2-06-arbiter",
+            "emitter": "client",
+            "stage": "execute",
+            "phase": "point",
+            "eventEpochMs": 1797224402450,
+            "deviceMonoMs": 10000950,
+            "durationMs": null,
+            "level": "info",
+            "result": "applied",
+            "reason": null,
+            "domain": "travel_guide",
+            "operationId": "travel_guide.generate",
+            "payload": {
+              "result": "applied",
+              "intent": "travel_guide/generate",
+              "started": true
+            }
+          },
+          {
+            "eventUid": "G2-06:client:0012",
+            "turnId": "G2-06",
+            "sessionId": "sess-G2-06",
+            "spanId": "sp-G2-06-tts-request",
+            "parentSpanId": "sp-G2-06-execute",
+            "emitter": "client",
+            "stage": "tts_play_request",
+            "phase": "point",
+            "eventEpochMs": 1797224402520,
+            "deviceMonoMs": 10001020,
+            "durationMs": null,
+            "level": "info",
+            "result": "ok",
+            "reason": null,
+            "domain": "travel_guide",
+            "operationId": "travel_guide.generate",
+            "payload": {
+              "text": "深圳周末两日游攻略"
+            }
+          },
+          {
+            "eventUid": "G2-06:client:0013",
+            "turnId": "G2-06",
+            "sessionId": "sess-G2-06",
+            "spanId": "sp-G2-06-tts-cache",
+            "parentSpanId": "sp-G2-06-tts-request",
+            "emitter": "client",
+            "stage": "tts_cache_miss",
+            "phase": "point",
+            "eventEpochMs": 1797224402521,
+            "deviceMonoMs": 10001021,
+            "durationMs": null,
+            "level": "info",
+            "result": "ok",
+            "reason": null,
+            "domain": "travel_guide",
+            "operationId": "travel_guide.generate",
+            "payload": {
+              "reason": "not_found",
+              "cacheKey": "tts:g2-06:guide"
+            }
+          },
+          {
+            "eventUid": "G2-06:server:0014",
+            "turnId": "G2-06",
+            "sessionId": "sess-G2-06",
+            "spanId": "sp-G2-06-guide-stream",
+            "parentSpanId": "sp-G2-06-execute",
+            "emitter": "server",
+            "stage": "travel_guide_chunk",
+            "phase": "point",
+            "eventEpochMs": 1797224402550,
+            "deviceMonoMs": null,
+            "durationMs": null,
+            "level": "info",
+            "result": "ok",
+            "reason": null,
+            "domain": "travel_guide",
+            "operationId": "travel_guide.generate",
+            "payload": {
+              "chunkIndex": 2,
+              "chars": 120
+            }
+          },
+          {
+            "eventUid": "G2-06:server:0015",
+            "turnId": "G2-06",
+            "sessionId": "sess-G2-06",
+            "spanId": "sp-G2-06-guide-stream",
+            "parentSpanId": "sp-G2-06-execute",
+            "emitter": "server",
+            "stage": "travel_guide_chunk",
+            "phase": "point",
+            "eventEpochMs": 1797224402600,
+            "deviceMonoMs": null,
+            "durationMs": null,
+            "level": "info",
+            "result": "ok",
+            "reason": null,
+            "domain": "travel_guide",
+            "operationId": "travel_guide.generate",
+            "payload": {
+              "chunkIndex": 3,
+              "chars": 150
+            }
+          },
+          {
+            "eventUid": "G2-06:server:0016",
+            "turnId": "G2-06",
+            "sessionId": "sess-G2-06",
+            "spanId": "sp-G2-06-tts-synth",
+            "parentSpanId": "sp-G2-06-tts-request",
+            "emitter": "server",
+            "stage": "tts_synth_ok",
+            "phase": "end",
+            "eventEpochMs": 1797224402660,
+            "deviceMonoMs": null,
+            "durationMs": 130,
+            "level": "info",
+            "result": "ok",
+            "reason": null,
+            "domain": "travel_guide",
+            "operationId": "travel_guide.generate",
+            "payload": {
+              "text": "深圳周末两日游攻略"
+            }
+          },
+          {
+            "eventUid": "G2-06:client:0017",
+            "turnId": "G2-06",
+            "sessionId": "sess-G2-06",
+            "spanId": "sp-G2-06-tts-play",
+            "parentSpanId": "sp-G2-06-tts-request",
+            "emitter": "client",
+            "stage": "tts_play_start",
+            "phase": "start",
+            "eventEpochMs": 1797224402680,
+            "deviceMonoMs": 10001180,
+            "durationMs": null,
+            "level": "info",
+            "result": "ok",
+            "reason": null,
+            "domain": "travel_guide",
+            "operationId": "travel_guide.generate",
+            "payload": {
+              "text": "深圳周末两日游攻略",
+              "cached": false
+            }
+          },
+          {
+            "eventUid": "G2-06:client:0018",
+            "turnId": "G2-06",
+            "sessionId": "sess-G2-06",
+            "spanId": "sp-G2-06-tts-play",
+            "parentSpanId": "sp-G2-06-tts-request",
+            "emitter": "client",
+            "stage": "tts_play_end",
+            "phase": "end",
+            "eventEpochMs": 1797224403580,
+            "deviceMonoMs": 10002080,
+            "durationMs": 900,
+            "level": "info",
+            "result": "completed",
+            "reason": null,
+            "domain": "travel_guide",
+            "operationId": "travel_guide.generate",
+            "payload": {
+              "event": "completed"
+            }
+          },
+          {
+            "eventUid": "G2-06:client:0019",
+            "turnId": "G2-06",
+            "sessionId": "sess-G2-06",
+            "spanId": "sp-G2-06-turn-finished",
+            "parentSpanId": "sp-G2-06-utterance",
+            "emitter": "client",
+            "stage": "turn_finished",
+            "phase": "point",
+            "eventEpochMs": 1797224403650,
+            "deviceMonoMs": 10002150,
+            "durationMs": null,
+            "level": "info",
+            "result": "ok",
+            "reason": null,
+            "domain": "travel_guide",
+            "operationId": "travel_guide.generate",
+            "payload": {
+              "entryType": "wake",
+              "status": "completed"
+            }
+          }
+        ]
+      }
+    },
+    {
+      "id": "g2-07",
+      "role": "initial",
+      "turnIds": [
+        "G2-07"
+      ],
+      "deliveryAtMs": 1797228008000,
+      "envelope": {
+        "schemaVersion": 2,
+        "deviceId": "g2-open-01",
+        "deviceModel": "Xiaomi 14",
+        "appFlavor": "open",
+        "appVersion": "1.5.0-g2",
+        "configVersion": "cfg-g2-20261214",
+        "networkType": "wifi",
+        "clientHealth": {
+          "seqStart": 5,
+          "seqEnd": 5,
+          "droppedJson": 0,
+          "droppedAudio": 0,
+          "bufferedRounds": 0
+        },
+        "events": [
+          {
+            "eventUid": "G2-07:client:0001",
+            "turnId": "G2-07",
+            "sessionId": "sess-G2-07",
+            "spanId": "sp-G2-07-utterance",
+            "parentSpanId": null,
+            "emitter": "client",
+            "stage": "utterance_start",
+            "phase": "point",
+            "eventEpochMs": 1797228000000,
+            "deviceMonoMs": 10998500,
+            "durationMs": null,
+            "level": "info",
+            "result": "ok",
+            "reason": null,
+            "domain": "news",
+            "operationId": "news.brief",
+            "payload": {
+              "entryType": "wake",
+              "text": "播报今天的科技新闻"
+            }
+          },
+          {
+            "eventUid": "G2-07:client:0002",
+            "turnId": "G2-07",
+            "sessionId": "sess-G2-07",
+            "spanId": "sp-G2-07-vad",
+            "parentSpanId": "sp-G2-07-utterance",
+            "emitter": "client",
+            "stage": "vad_start",
+            "phase": "start",
+            "eventEpochMs": 1797228000100,
+            "deviceMonoMs": 10998600,
+            "durationMs": null,
+            "level": "info",
+            "result": "ok",
+            "reason": null,
+            "domain": "news",
+            "operationId": "news.brief",
+            "payload": {
+              "segment": 1
+            }
+          },
+          {
+            "eventUid": "G2-07:client:0003",
+            "turnId": "G2-07",
+            "sessionId": "sess-G2-07",
+            "spanId": "sp-G2-07-local-asr",
+            "parentSpanId": "sp-G2-07-vad",
+            "emitter": "client",
+            "stage": "local_asr",
+            "phase": "point",
+            "eventEpochMs": 1797228001100,
+            "deviceMonoMs": 10999600,
+            "durationMs": 400,
+            "level": "info",
+            "result": "ok",
+            "reason": null,
+            "domain": "news",
+            "operationId": "news.brief",
+            "payload": {
+              "text": "播报今天的科技新闻",
+              "confidence": 0.96
+            }
+          },
+          {
+            "eventUid": "G2-07:client:0004",
+            "turnId": "G2-07",
+            "sessionId": "sess-G2-07",
+            "spanId": "sp-G2-07-vad",
+            "parentSpanId": "sp-G2-07-utterance",
+            "emitter": "client",
+            "stage": "vad_end",
+            "phase": "end",
+            "eventEpochMs": 1797228001500,
+            "deviceMonoMs": 11000000,
+            "durationMs": 1400,
+            "level": "info",
+            "result": "ok",
+            "reason": null,
+            "domain": "news",
+            "operationId": "news.brief",
+            "payload": {
+              "segmentCount": 1,
+              "bytes": 48000,
+              "maxProb": 0.96
+            }
+          },
+          {
+            "eventUid": "G2-07:client:0005",
+            "turnId": "G2-07",
+            "sessionId": "sess-G2-07",
+            "spanId": "sp-G2-07-local-nlu",
+            "parentSpanId": "sp-G2-07-vad",
+            "emitter": "client",
+            "stage": "local_nlu",
+            "phase": "point",
+            "eventEpochMs": 1797228001595,
+            "deviceMonoMs": 11000095,
+            "durationMs": 35,
+            "level": "info",
+            "result": "ok",
+            "reason": null,
+            "domain": "news",
+            "operationId": "news.brief",
+            "payload": {
+              "intent": "news/brief",
+              "candidate": true
+            }
+          },
+          {
+            "eventUid": "G2-07:server:0006",
+            "turnId": "G2-07",
+            "sessionId": "sess-G2-07",
+            "spanId": "sp-G2-07-cloud-asr",
+            "parentSpanId": null,
+            "emitter": "server",
+            "stage": "cloud_asr",
+            "phase": "point",
+            "eventEpochMs": 1797228001700,
+            "deviceMonoMs": null,
+            "durationMs": 280,
+            "level": "info",
+            "result": "ok",
+            "reason": null,
+            "domain": "news",
+            "operationId": "news.brief",
+            "payload": {
+              "text": "播报今天的科技新闻",
+              "provider": "cloud"
+            }
+          },
+          {
+            "eventUid": "G2-07:client:0007",
+            "turnId": "G2-07",
+            "sessionId": "sess-G2-07",
+            "spanId": "sp-G2-07-arbiter",
+            "parentSpanId": "sp-G2-07-vad",
+            "emitter": "client",
+            "stage": "device_arbiter",
+            "phase": "point",
+            "eventEpochMs": 1797228001770,
+            "deviceMonoMs": 11000270,
+            "durationMs": null,
+            "level": "info",
+            "result": "ok",
+            "reason": "cloud_won",
+            "domain": "news",
+            "operationId": "news.brief",
+            "payload": {
+              "reason": "cloud_won",
+              "route": "cloud",
+              "winner": "cloud"
+            }
+          },
+          {
+            "eventUid": "G2-07:server:0008",
+            "turnId": "G2-07",
+            "sessionId": "sess-G2-07",
+            "spanId": "sp-G2-07-llm",
+            "parentSpanId": "sp-G2-07-cloud-asr",
+            "emitter": "server",
+            "stage": "llm",
+            "phase": "point",
+            "eventEpochMs": 1797228002100,
+            "deviceMonoMs": null,
+            "durationMs": 560,
+            "level": "info",
+            "result": "ok",
+            "reason": null,
+            "domain": "news",
+            "operationId": "news.brief",
+            "payload": {
+              "ttftMs": 150,
+              "text": "今日科技新闻",
+              "model": "deepseek-v2-g2"
+            }
+          },
+          {
+            "eventUid": "G2-07:client:0009",
+            "turnId": "G2-07",
+            "sessionId": "sess-G2-07",
+            "spanId": "sp-G2-07-execute",
+            "parentSpanId": "sp-G2-07-arbiter",
+            "emitter": "client",
+            "stage": "execute",
+            "phase": "point",
+            "eventEpochMs": 1797228002240,
+            "deviceMonoMs": 11000740,
+            "durationMs": null,
+            "level": "info",
+            "result": "applied",
+            "reason": null,
+            "domain": "news",
+            "operationId": "news.brief",
+            "payload": {
+              "result": "applied",
+              "intent": "news/brief",
+              "stream": true
+            }
+          },
+          {
+            "eventUid": "G2-07:client:0010",
+            "turnId": "G2-07",
+            "sessionId": "sess-G2-07",
+            "spanId": "sp-G2-07-first-feedback",
+            "parentSpanId": "sp-G2-07-execute",
+            "emitter": "client",
+            "stage": "first_feedback",
+            "phase": "point",
+            "eventEpochMs": 1797228002240,
+            "deviceMonoMs": 11000740,
+            "durationMs": null,
+            "level": "info",
+            "result": "ok",
+            "reason": null,
+            "domain": "news",
+            "operationId": "news.brief",
+            "payload": {
+              "type": "stream_chunk",
+              "chunkIndex": 1,
+              "chunkChars": 36
+            }
+          },
+          {
+            "eventUid": "G2-07:server:0011",
+            "turnId": "G2-07",
+            "sessionId": "sess-G2-07",
+            "spanId": "sp-G2-07-cloud-arbiter",
+            "parentSpanId": "sp-G2-07-llm",
+            "emitter": "server",
+            "stage": "cloud_arbiter",
+            "phase": "point",
+            "eventEpochMs": 1797228002300,
+            "deviceMonoMs": null,
+            "durationMs": null,
+            "level": "info",
+            "result": "ok",
+            "reason": null,
+            "domain": "news",
+            "operationId": "news.brief",
+            "payload": {
+              "route": "llm"
+            }
+          },
+          {
+            "eventUid": "G2-07:server:0012",
+            "turnId": "G2-07",
+            "sessionId": "sess-G2-07",
+            "spanId": "sp-G2-07-news-stream",
+            "parentSpanId": "sp-G2-07-execute",
+            "emitter": "server",
+            "stage": "news_chunk",
+            "phase": "point",
+            "eventEpochMs": 1797228002400,
+            "deviceMonoMs": null,
+            "durationMs": null,
+            "level": "info",
+            "result": "ok",
+            "reason": null,
+            "domain": "news",
+            "operationId": "news.brief",
+            "payload": {
+              "chunkIndex": 2,
+              "chars": 80
+            }
+          },
+          {
+            "eventUid": "G2-07:client:0013",
+            "turnId": "G2-07",
+            "sessionId": "sess-G2-07",
+            "spanId": "sp-G2-07-tts-request",
+            "parentSpanId": "sp-G2-07-execute",
+            "emitter": "client",
+            "stage": "tts_play_request",
+            "phase": "point",
+            "eventEpochMs": 1797228002410,
+            "deviceMonoMs": 11000910,
+            "durationMs": null,
+            "level": "info",
+            "result": "ok",
+            "reason": null,
+            "domain": "news",
+            "operationId": "news.brief",
+            "payload": {
+              "text": "今日科技新闻：..."
+            }
+          },
+          {
+            "eventUid": "G2-07:client:0014",
+            "turnId": "G2-07",
+            "sessionId": "sess-G2-07",
+            "spanId": "sp-G2-07-tts-cache",
+            "parentSpanId": "sp-G2-07-tts-request",
+            "emitter": "client",
+            "stage": "tts_cache_hit",
+            "phase": "point",
+            "eventEpochMs": 1797228002411,
+            "deviceMonoMs": 11000911,
+            "durationMs": null,
+            "level": "info",
+            "result": "ok",
+            "reason": null,
+            "domain": "news",
+            "operationId": "news.brief",
+            "payload": {
+              "hit": true,
+              "cacheKey": "tts:g2-07:news"
+            }
+          },
+          {
+            "eventUid": "G2-07:client:0015",
+            "turnId": "G2-07",
+            "sessionId": "sess-G2-07",
+            "spanId": "sp-G2-07-tts-play",
+            "parentSpanId": "sp-G2-07-tts-request",
+            "emitter": "client",
+            "stage": "tts_play_start",
+            "phase": "start",
+            "eventEpochMs": 1797228002550,
+            "deviceMonoMs": 11001050,
+            "durationMs": null,
+            "level": "info",
+            "result": "ok",
+            "reason": null,
+            "domain": "news",
+            "operationId": "news.brief",
+            "payload": {
+              "text": "今日科技新闻：...",
+              "cached": true
+            }
+          },
+          {
+            "eventUid": "G2-07:server:0016",
+            "turnId": "G2-07",
+            "sessionId": "sess-G2-07",
+            "spanId": "sp-G2-07-news-stream",
+            "parentSpanId": "sp-G2-07-execute",
+            "emitter": "server",
+            "stage": "news_chunk",
+            "phase": "point",
+            "eventEpochMs": 1797228002600,
+            "deviceMonoMs": null,
+            "durationMs": null,
+            "level": "info",
+            "result": "ok",
+            "reason": null,
+            "domain": "news",
+            "operationId": "news.brief",
+            "payload": {
+              "chunkIndex": 3,
+              "chars": 90
+            }
+          },
+          {
+            "eventUid": "G2-07:client:0017",
+            "turnId": "G2-07",
+            "sessionId": "sess-G2-07",
+            "spanId": "sp-G2-07-tts-play",
+            "parentSpanId": "sp-G2-07-tts-request",
+            "emitter": "client",
+            "stage": "tts_play_interrupted",
+            "phase": "end",
+            "eventEpochMs": 1797228003120,
+            "deviceMonoMs": 11001620,
+            "durationMs": 570,
+            "level": "warn",
+            "result": "interrupted",
+            "reason": "user_barge_in",
+            "domain": "news",
+            "operationId": "news.brief",
+            "payload": {
+              "event": "interrupted",
+              "bargeInType": "user_barge_in",
+              "playedMs": 570
+            }
+          },
+          {
+            "eventUid": "G2-07:client:0018",
+            "turnId": "G2-07",
+            "sessionId": "sess-G2-07",
+            "spanId": "sp-G2-07-turn-finished",
+            "parentSpanId": "sp-G2-07-utterance",
+            "emitter": "client",
+            "stage": "turn_finished",
+            "phase": "point",
+            "eventEpochMs": 1797228003180,
+            "deviceMonoMs": 11001680,
+            "durationMs": null,
+            "level": "info",
+            "result": "ok",
+            "reason": null,
+            "domain": "news",
+            "operationId": "news.brief",
+            "payload": {
+              "entryType": "wake",
+              "status": "interrupted"
+            }
+          }
+        ]
+      }
+    },
+    {
+      "id": "g2-08",
+      "role": "initial",
+      "turnIds": [
+        "G2-08"
+      ],
+      "deliveryAtMs": 1797231608000,
+      "envelope": {
+        "schemaVersion": 2,
+        "deviceId": "g2-iflytek-01",
+        "deviceModel": "vivo X100",
+        "appFlavor": "iflytek",
+        "appVersion": "1.5.0-g2",
+        "configVersion": "cfg-g2-20261214",
+        "networkType": "cellular",
+        "clientHealth": {
+          "seqStart": 3,
+          "seqEnd": 3,
+          "droppedJson": 0,
+          "droppedAudio": 0,
+          "bufferedRounds": 0
+        },
+        "events": [
+          {
+            "eventUid": "G2-08:client:0001",
+            "turnId": "G2-08",
+            "sessionId": "sess-G2-08",
+            "spanId": "sp-G2-08-utterance",
+            "parentSpanId": null,
+            "emitter": "client",
+            "stage": "utterance_start",
+            "phase": "point",
+            "eventEpochMs": 1797231600000,
+            "deviceMonoMs": 11998500,
+            "durationMs": null,
+            "level": "info",
+            "result": "ok",
+            "reason": null,
+            "domain": "unknown",
+            "operationId": "",
+            "payload": {
+              "entryType": "wake",
+              "text": "打开车窗"
+            }
+          },
+          {
+            "eventUid": "G2-08:client:0002",
+            "turnId": "G2-08",
+            "sessionId": "sess-G2-08",
+            "spanId": "sp-G2-08-vad",
+            "parentSpanId": "sp-G2-08-utterance",
+            "emitter": "client",
+            "stage": "vad_start",
+            "phase": "start",
+            "eventEpochMs": 1797231600100,
+            "deviceMonoMs": 11998600,
+            "durationMs": null,
+            "level": "info",
+            "result": "ok",
+            "reason": null,
+            "domain": "unknown",
+            "operationId": "",
+            "payload": {
+              "segment": 1
+            }
+          },
+          {
+            "eventUid": "G2-08:client:0003",
+            "turnId": "G2-08",
+            "sessionId": "sess-G2-08",
+            "spanId": "sp-G2-08-vad",
+            "parentSpanId": "sp-G2-08-utterance",
+            "emitter": "client",
+            "stage": "vad_end",
+            "phase": "end",
+            "eventEpochMs": 1797231601500,
+            "deviceMonoMs": 12000000,
+            "durationMs": 1400,
+            "level": "info",
+            "result": "ok",
+            "reason": null,
+            "domain": "unknown",
+            "operationId": "",
+            "payload": {
+              "segmentCount": 1,
+              "bytes": 24000
+            }
+          },
+          {
+            "eventUid": "G2-08:client:0004",
+            "turnId": "G2-08",
+            "sessionId": "sess-G2-08",
+            "spanId": "sp-G2-08-ws-reconnect",
+            "parentSpanId": null,
+            "emitter": "client",
+            "stage": "ws_reconnect_failed",
+            "phase": "point",
+            "eventEpochMs": 1797231601700,
+            "deviceMonoMs": 12000200,
+            "durationMs": null,
+            "level": "error",
+            "result": "failed",
+            "reason": "disconnected",
+            "domain": "unknown",
+            "operationId": "",
+            "payload": {
+              "attempt": 2,
+              "network": "cellular",
+              "error": "disconnected"
+            }
+          },
+          {
+            "eventUid": "G2-08:client:0005",
+            "turnId": "G2-08",
+            "sessionId": "sess-G2-08",
+            "spanId": "sp-G2-08-arbiter",
+            "parentSpanId": "sp-G2-08-vad",
+            "emitter": "client",
+            "stage": "device_arbiter",
+            "phase": "point",
+            "eventEpochMs": 1797231601780,
+            "deviceMonoMs": null,
+            "durationMs": null,
+            "level": "error",
+            "result": "failed",
+            "reason": "both_failed",
+            "domain": "unknown",
+            "operationId": "",
+            "payload": {
+              "reason": "both_failed",
+              "route": "none",
+              "local": "failed",
+              "cloud": "disconnected"
+            }
+          },
+          {
+            "eventUid": "G2-08:client:0006",
+            "turnId": "G2-08",
+            "sessionId": "sess-G2-08",
+            "spanId": "sp-G2-08-turn-finished",
+            "parentSpanId": "sp-G2-08-utterance",
+            "emitter": "client",
+            "stage": "turn_finished",
+            "phase": "point",
+            "eventEpochMs": 1797231601860,
+            "deviceMonoMs": 12000360,
+            "durationMs": null,
+            "level": "info",
+            "result": "failed",
+            "reason": null,
+            "domain": "unknown",
+            "operationId": "",
+            "payload": {
+              "entryType": "wake",
+              "status": "both_failed"
+            }
+          }
+        ]
+      }
+    },
+    {
+      "id": "g2-09",
+      "role": "initial",
+      "turnIds": [
+        "G2-09"
+      ],
+      "deliveryAtMs": 1797235208000,
+      "envelope": {
+        "schemaVersion": 2,
+        "deviceId": "g2-open-01",
+        "deviceModel": "Xiaomi 14",
+        "appFlavor": "open",
+        "appVersion": "1.5.0-g2",
+        "configVersion": "cfg-g2-20261214",
+        "networkType": "wifi",
+        "clientHealth": {
+          "seqStart": 6,
+          "seqEnd": 6,
+          "droppedJson": 0,
+          "droppedAudio": 0,
+          "bufferedRounds": 0
+        },
+        "events": [
+          {
+            "eventUid": "G2-09:client:0001",
+            "turnId": "G2-09",
+            "sessionId": "sess-G2-09",
+            "spanId": "sp-G2-09-utterance",
+            "parentSpanId": null,
+            "emitter": "client",
+            "stage": "utterance_start",
+            "phase": "point",
+            "eventEpochMs": 1797235200000,
+            "deviceMonoMs": 13000000,
+            "durationMs": null,
+            "level": "info",
+            "result": "ok",
+            "reason": null,
+            "domain": "skill",
+            "operationId": "weather.get",
+            "payload": {
+              "entryType": "text",
+              "text": "深圳今天天气怎么样"
+            }
+          },
+          {
+            "eventUid": "G2-09:client:0002",
+            "turnId": "G2-09",
+            "sessionId": "sess-G2-09",
+            "spanId": "sp-G2-09-arbiter",
+            "parentSpanId": "sp-G2-09-vad",
+            "emitter": "client",
+            "stage": "device_arbiter",
+            "phase": "point",
+            "eventEpochMs": 1797235200120,
+            "deviceMonoMs": 13000120,
+            "durationMs": null,
+            "level": "info",
+            "result": "ok",
+            "reason": "cloud_won",
+            "domain": "skill",
+            "operationId": "weather.get",
+            "payload": {
+              "reason": "cloud_won",
+              "route": "cloud",
+              "winner": "cloud"
+            }
+          },
+          {
+            "eventUid": "G2-09:server:0003",
+            "turnId": "G2-09",
+            "sessionId": "sess-G2-09",
+            "spanId": "sp-G2-09-cloud-arbiter",
+            "parentSpanId": "sp-G2-09-llm",
+            "emitter": "server",
+            "stage": "cloud_arbiter",
+            "phase": "point",
+            "eventEpochMs": 1797235200160,
+            "deviceMonoMs": null,
+            "durationMs": null,
+            "level": "info",
+            "result": "ok",
+            "reason": null,
+            "domain": "skill",
+            "operationId": "weather.get",
+            "payload": {
+              "route": "skill"
+            }
+          },
+          {
+            "eventUid": "G2-09:server:0004",
+            "turnId": "G2-09",
+            "sessionId": "sess-G2-09",
+            "spanId": "sp-G2-09-llm",
+            "parentSpanId": "sp-G2-09-cloud-asr",
+            "emitter": "server",
+            "stage": "llm",
+            "phase": "point",
+            "eventEpochMs": 1797235200300,
+            "deviceMonoMs": null,
+            "durationMs": 260,
+            "level": "info",
+            "result": "ok",
+            "reason": null,
+            "domain": "skill",
+            "operationId": "weather.get",
+            "payload": {
+              "ttftMs": 140,
+              "text": "调用天气工具",
+              "model": "deepseek-v2-g2"
+            }
+          },
+          {
+            "eventUid": "G2-09:server:0005",
+            "turnId": "G2-09",
+            "sessionId": "sess-G2-09",
+            "spanId": "sp-G2-09-skill",
+            "parentSpanId": "sp-G2-09-execute",
+            "emitter": "server",
+            "stage": "skill_call",
+            "phase": "point",
+            "eventEpochMs": 1797235200560,
+            "deviceMonoMs": null,
+            "durationMs": 260,
+            "level": "info",
+            "result": "ok",
+            "reason": null,
+            "domain": "skill",
+            "operationId": "weather.get",
+            "payload": {
+              "tool": "weather.forecast",
+              "arguments": {
+                "city": "深圳",
+                "days": 1
+              },
+              "outcome": "succeeded",
+              "provider": "mcp-weather"
+            }
+          },
+          {
+            "eventUid": "G2-09:client:0006",
+            "turnId": "G2-09",
+            "sessionId": "sess-G2-09",
+            "spanId": "sp-G2-09-first-feedback",
+            "parentSpanId": "sp-G2-09-execute",
+            "emitter": "client",
+            "stage": "first_feedback",
+            "phase": "point",
+            "eventEpochMs": 1797235200610,
+            "deviceMonoMs": 13000610,
+            "durationMs": null,
+            "level": "info",
+            "result": "ok",
+            "reason": null,
+            "domain": "skill",
+            "operationId": "weather.get",
+            "payload": {
+              "type": "skill_card",
+              "tool": "weather.forecast",
+              "summary": "深圳今天晴，18~25℃"
+            }
+          },
+          {
+            "eventUid": "G2-09:client:0007",
+            "turnId": "G2-09",
+            "sessionId": "sess-G2-09",
+            "spanId": "sp-G2-09-execute",
+            "parentSpanId": "sp-G2-09-arbiter",
+            "emitter": "client",
+            "stage": "execute",
+            "phase": "point",
+            "eventEpochMs": 1797235200640,
+            "deviceMonoMs": 13000640,
+            "durationMs": null,
+            "level": "info",
+            "result": "applied",
+            "reason": null,
+            "domain": "skill",
+            "operationId": "weather.get",
+            "payload": {
+              "result": "applied",
+              "intent": "skill/weather.forecast",
+              "tool": "weather.forecast"
+            }
+          },
+          {
+            "eventUid": "G2-09:client:0008",
+            "turnId": "G2-09",
+            "sessionId": "sess-G2-09",
+            "spanId": "sp-G2-09-tts-request",
+            "parentSpanId": "sp-G2-09-execute",
+            "emitter": "client",
+            "stage": "tts_play_request",
+            "phase": "point",
+            "eventEpochMs": 1797235200690,
+            "deviceMonoMs": 13000690,
+            "durationMs": null,
+            "level": "info",
+            "result": "ok",
+            "reason": null,
+            "domain": "skill",
+            "operationId": "weather.get",
+            "payload": {
+              "text": "深圳今天晴，18到25度。"
+            }
+          },
+          {
+            "eventUid": "G2-09:client:0009",
+            "turnId": "G2-09",
+            "sessionId": "sess-G2-09",
+            "spanId": "sp-G2-09-tts-cache",
+            "parentSpanId": "sp-G2-09-tts-request",
+            "emitter": "client",
+            "stage": "tts_cache_miss",
+            "phase": "point",
+            "eventEpochMs": 1797235200691,
+            "deviceMonoMs": 13000691,
+            "durationMs": null,
+            "level": "info",
+            "result": "ok",
+            "reason": null,
+            "domain": "skill",
+            "operationId": "weather.get",
+            "payload": {
+              "reason": "not_found",
+              "cacheKey": "tts:g2-09:weather"
+            }
+          },
+          {
+            "eventUid": "G2-09:server:0010",
+            "turnId": "G2-09",
+            "sessionId": "sess-G2-09",
+            "spanId": "sp-G2-09-tts-synth",
+            "parentSpanId": "sp-G2-09-tts-request",
+            "emitter": "server",
+            "stage": "tts_synth_ok",
+            "phase": "end",
+            "eventEpochMs": 1797235200800,
+            "deviceMonoMs": null,
+            "durationMs": 90,
+            "level": "info",
+            "result": "ok",
+            "reason": null,
+            "domain": "skill",
+            "operationId": "weather.get",
+            "payload": {
+              "text": "深圳今天晴，18到25度。"
+            }
+          },
+          {
+            "eventUid": "G2-09:client:0011",
+            "turnId": "G2-09",
+            "sessionId": "sess-G2-09",
+            "spanId": "sp-G2-09-tts-play",
+            "parentSpanId": "sp-G2-09-tts-request",
+            "emitter": "client",
+            "stage": "tts_play_start",
+            "phase": "start",
+            "eventEpochMs": 1797235200840,
+            "deviceMonoMs": 13000840,
+            "durationMs": null,
+            "level": "info",
+            "result": "ok",
+            "reason": null,
+            "domain": "skill",
+            "operationId": "weather.get",
+            "payload": {
+              "text": "深圳今天晴，18到25度。",
+              "cached": false
+            }
+          },
+          {
+            "eventUid": "G2-09:client:0012",
+            "turnId": "G2-09",
+            "sessionId": "sess-G2-09",
+            "spanId": "sp-G2-09-tts-play",
+            "parentSpanId": "sp-G2-09-tts-request",
+            "emitter": "client",
+            "stage": "tts_play_end",
+            "phase": "end",
+            "eventEpochMs": 1797235201740,
+            "deviceMonoMs": 13001740,
+            "durationMs": 900,
+            "level": "info",
+            "result": "completed",
+            "reason": null,
+            "domain": "skill",
+            "operationId": "weather.get",
+            "payload": {
+              "event": "completed"
+            }
+          },
+          {
+            "eventUid": "G2-09:client:0013",
+            "turnId": "G2-09",
+            "sessionId": "sess-G2-09",
+            "spanId": "sp-G2-09-turn-finished",
+            "parentSpanId": "sp-G2-09-utterance",
+            "emitter": "client",
+            "stage": "turn_finished",
+            "phase": "point",
+            "eventEpochMs": 1797235201800,
+            "deviceMonoMs": 13001800,
+            "durationMs": null,
+            "level": "info",
+            "result": "ok",
+            "reason": null,
+            "domain": "skill",
+            "operationId": "weather.get",
+            "payload": {
+              "entryType": "text",
+              "status": "completed"
+            }
+          }
+        ]
+      }
+    },
+    {
+      "id": "g2-10",
+      "role": "initial",
+      "turnIds": [
+        "G2-10"
+      ],
+      "deliveryAtMs": 1797238808000,
+      "envelope": {
+        "schemaVersion": 2,
+        "deviceId": "g2-iflytek-01",
+        "deviceModel": "vivo X100",
+        "appFlavor": "iflytek",
+        "appVersion": "1.5.0-g2",
+        "configVersion": "cfg-g2-20261214",
+        "networkType": "wifi",
+        "clientHealth": {
+          "seqStart": 4,
+          "seqEnd": 4,
+          "droppedJson": 0,
+          "droppedAudio": 0,
+          "bufferedRounds": 0
+        },
+        "events": [
+          {
+            "eventUid": "G2-10:client:0001",
+            "turnId": "G2-10",
+            "sessionId": "sess-G2-10",
+            "spanId": "sp-G2-10-utterance",
+            "parentSpanId": null,
+            "emitter": "client",
+            "stage": "utterance_start",
+            "phase": "point",
+            "eventEpochMs": 1797238800000,
+            "deviceMonoMs": 13998500,
+            "durationMs": null,
+            "level": "info",
+            "result": "ok",
+            "reason": null,
+            "domain": "navigation",
+            "operationId": "plan",
+            "payload": {
+              "entryType": "followup",
+              "text": "选第一个，深圳北站"
+            }
+          },
+          {
+            "eventUid": "G2-10:client:0002",
+            "turnId": "G2-10",
+            "sessionId": "sess-G2-10",
+            "spanId": "sp-G2-10-vad",
+            "parentSpanId": "sp-G2-10-utterance",
+            "emitter": "client",
+            "stage": "vad_start",
+            "phase": "start",
+            "eventEpochMs": 1797238800100,
+            "deviceMonoMs": 13998600,
+            "durationMs": null,
+            "level": "info",
+            "result": "ok",
+            "reason": null,
+            "domain": "navigation",
+            "operationId": "plan",
+            "payload": {
+              "segment": 1
+            }
+          },
+          {
+            "eventUid": "G2-10:client:0003",
+            "turnId": "G2-10",
+            "sessionId": "sess-G2-10",
+            "spanId": "sp-G2-10-local-asr",
+            "parentSpanId": "sp-G2-10-vad",
+            "emitter": "client",
+            "stage": "local_asr",
+            "phase": "point",
+            "eventEpochMs": 1797238801250,
+            "deviceMonoMs": 13999750,
+            "durationMs": 250,
+            "level": "info",
+            "result": "ok",
+            "reason": null,
+            "domain": "navigation",
+            "operationId": "plan",
+            "payload": {
+              "text": "选第一个，深圳北站",
+              "confidence": 0.94
+            }
+          },
+          {
+            "eventUid": "G2-10:client:0005",
+            "turnId": "G2-10",
+            "sessionId": "sess-G2-10",
+            "spanId": "sp-G2-10-vad",
+            "parentSpanId": "sp-G2-10-utterance",
+            "emitter": "client",
+            "stage": "vad_end",
+            "phase": "end",
+            "eventEpochMs": 1797238801500,
+            "deviceMonoMs": 14000000,
+            "durationMs": 1400,
+            "level": "info",
+            "result": "ok",
+            "reason": null,
+            "domain": "navigation",
+            "operationId": "plan",
+            "payload": {
+              "segmentCount": 1,
+              "bytes": 42000,
+              "maxProb": 0.95
+            }
+          },
+          {
+            "eventUid": "G2-10:client:0006",
+            "turnId": "G2-10",
+            "sessionId": "sess-G2-10",
+            "spanId": "sp-G2-10-local-nlu",
+            "parentSpanId": "sp-G2-10-vad",
+            "emitter": "client",
+            "stage": "local_nlu",
+            "phase": "point",
+            "eventEpochMs": 1797238801600,
+            "deviceMonoMs": 14000100,
+            "durationMs": 35,
+            "level": "info",
+            "result": "ok",
+            "reason": null,
+            "domain": "navigation",
+            "operationId": "plan",
+            "payload": {
+              "intent": "navigation/select_candidate",
+              "candidateIndex": 1
+            }
+          },
+          {
+            "eventUid": "G2-10:server:0007",
+            "turnId": "G2-10",
+            "sessionId": "sess-G2-10",
+            "spanId": "sp-G2-10-cloud-asr",
+            "parentSpanId": null,
+            "emitter": "server",
+            "stage": "cloud_asr",
+            "phase": "point",
+            "eventEpochMs": 1797238801700,
+            "deviceMonoMs": null,
+            "durationMs": 270,
+            "level": "info",
+            "result": "ok",
+            "reason": null,
+            "domain": "navigation",
+            "operationId": "plan",
+            "payload": {
+              "text": "选第一个，深圳北站",
+              "provider": "cloud"
+            }
+          },
+          {
+            "eventUid": "G2-10:client:0008",
+            "turnId": "G2-10",
+            "sessionId": "sess-G2-10",
+            "spanId": "sp-G2-10-arbiter",
+            "parentSpanId": "sp-G2-10-vad",
+            "emitter": "client",
+            "stage": "device_arbiter",
+            "phase": "point",
+            "eventEpochMs": 1797238801710,
+            "deviceMonoMs": 14000210,
+            "durationMs": null,
+            "level": "info",
+            "result": "ok",
+            "reason": "cloud_won",
+            "domain": "navigation",
+            "operationId": "plan",
+            "payload": {
+              "reason": "cloud_won",
+              "route": "cloud",
+              "winner": "cloud"
+            }
+          },
+          {
+            "eventUid": "G2-10:server:0009",
+            "turnId": "G2-10",
+            "sessionId": "sess-G2-10",
+            "spanId": "sp-G2-10-llm",
+            "parentSpanId": "sp-G2-10-cloud-asr",
+            "emitter": "server",
+            "stage": "llm",
+            "phase": "point",
+            "eventEpochMs": 1797238802050,
+            "deviceMonoMs": null,
+            "durationMs": 500,
+            "level": "info",
+            "result": "ok",
+            "reason": null,
+            "domain": "navigation",
+            "operationId": "plan",
+            "payload": {
+              "ttftMs": 130,
+              "text": "选择第一项候选路线",
+              "model": "deepseek-v2-g2"
+            }
+          },
+          {
+            "eventUid": "G2-10:client:0010",
+            "turnId": "G2-10",
+            "sessionId": "sess-G2-10",
+            "spanId": "sp-G2-10-execute",
+            "parentSpanId": "sp-G2-10-arbiter",
+            "emitter": "client",
+            "stage": "execute",
+            "phase": "point",
+            "eventEpochMs": 1797238802110,
+            "deviceMonoMs": 14000610,
+            "durationMs": null,
+            "level": "info",
+            "result": "applied",
+            "reason": null,
+            "domain": "navigation",
+            "operationId": "plan",
+            "payload": {
+              "result": "applied",
+              "intent": "navigation/select_candidate",
+              "candidateIndex": 1
+            }
+          },
+          {
+            "eventUid": "G2-10:client:0011",
+            "turnId": "G2-10",
+            "sessionId": "sess-G2-10",
+            "spanId": "sp-G2-10-nav-plan",
+            "parentSpanId": "sp-G2-10-execute",
+            "emitter": "client",
+            "stage": "navigation_operation",
+            "phase": "point",
+            "eventEpochMs": 1797238802140,
+            "deviceMonoMs": 14000640,
+            "durationMs": 180,
+            "level": "info",
+            "result": "succeeded",
+            "reason": null,
+            "domain": "navigation",
+            "operationId": "plan",
+            "payload": {
+              "operationUid": "nav-g2-10-plan-01",
+              "operationName": "plan",
+              "outcome": "succeeded",
+              "durationMs": 180,
+              "finishedEpochMs": 1797238802140,
+              "turnId": "G2-10",
+              "destination": "深圳北站",
+              "candidateIndex": 1,
+              "source": "followup"
+            }
+          },
+          {
+            "eventUid": "G2-10:server:0012",
+            "turnId": "G2-10",
+            "sessionId": "sess-G2-10",
+            "spanId": "sp-G2-10-cloud-arbiter",
+            "parentSpanId": "sp-G2-10-llm",
+            "emitter": "server",
+            "stage": "cloud_arbiter",
+            "phase": "point",
+            "eventEpochMs": 1797238802150,
+            "deviceMonoMs": null,
+            "durationMs": null,
+            "level": "info",
+            "result": "ok",
+            "reason": null,
+            "domain": "navigation",
+            "operationId": "plan",
+            "payload": {
+              "route": "llm"
+            }
+          },
+          {
+            "eventUid": "G2-10:client:0013",
+            "turnId": "G2-10",
+            "sessionId": "sess-G2-10",
+            "spanId": "sp-G2-10-turn-finished",
+            "parentSpanId": "sp-G2-10-utterance",
+            "emitter": "client",
+            "stage": "turn_finished",
+            "phase": "point",
+            "eventEpochMs": 1797238802220,
+            "deviceMonoMs": 14000720,
+            "durationMs": null,
+            "level": "info",
+            "result": "ok",
+            "reason": null,
+            "domain": "navigation",
+            "operationId": "plan",
+            "payload": {
+              "entryType": "followup",
+              "status": "completed"
+            }
+          }
+        ]
+      }
+    },
+    {
+      "id": "g2-03-late",
+      "role": "late",
+      "turnIds": [
+        "G2-03"
+      ],
+      "deliveryAtMs": 1797213609200,
+      "envelope": {
+        "schemaVersion": 2,
+        "deviceId": "g2-open-01",
+        "deviceModel": "Xiaomi 14",
+        "appFlavor": "open",
+        "appVersion": "1.5.0-g2",
+        "configVersion": "cfg-g2-20261214",
+        "networkType": "wifi",
+        "clientHealth": null,
+        "events": [
+          {
+            "eventUid": "G2-03:client:0016",
+            "turnId": "G2-03",
+            "sessionId": "sess-G2-03",
+            "spanId": "sp-G2-03-tts-play",
+            "parentSpanId": "sp-G2-03-tts-request",
+            "emitter": "client",
+            "stage": "tts_play_end",
+            "phase": "end",
+            "eventEpochMs": 1797213602890,
+            "deviceMonoMs": 7001390,
+            "durationMs": 0,
+            "level": "error",
+            "result": "failed",
+            "reason": "tts_playback_failed",
+            "domain": "navigation",
+            "operationId": "search",
+            "payload": {
+              "event": "failed",
+              "error": "player_error",
+              "stage": "tts_play"
+            }
+          }
+        ]
+      },
+      "arrivalDelayMs": 1200,
+      "note": "tts_play_end(failed) arrives 1200 ms after its turn packet"
+    },
+    {
+      "id": "g2-04-replay",
+      "role": "duplicate",
+      "turnIds": [
+        "G2-04"
+      ],
+      "deliveryAtMs": 1797217208000,
+      "envelope": {
+        "schemaVersion": 2,
+        "deviceId": "g2-open-01",
+        "deviceModel": "Xiaomi 14",
+        "appFlavor": "open",
+        "appVersion": "1.5.0-g2",
+        "configVersion": "cfg-g2-20261214",
+        "networkType": "wifi",
+        "clientHealth": null,
+        "events": [
+          {
+            "eventUid": "G2-04:client:0001",
+            "turnId": "G2-04",
+            "sessionId": "sess-G2-04",
+            "spanId": "sp-G2-04-utterance",
+            "parentSpanId": null,
+            "emitter": "client",
+            "stage": "utterance_start",
+            "phase": "point",
+            "eventEpochMs": 1797217200000,
+            "deviceMonoMs": 7998500,
+            "durationMs": null,
+            "level": "info",
+            "result": "ok",
+            "reason": null,
+            "domain": "vehicle",
+            "operationId": "climate.set",
+            "payload": {
+              "entryType": "wake",
+              "text": "空调调到22度"
+            }
+          },
+          {
+            "eventUid": "G2-04:client:0002",
+            "turnId": "G2-04",
+            "sessionId": "sess-G2-04",
+            "spanId": "sp-G2-04-vad",
+            "parentSpanId": "sp-G2-04-utterance",
+            "emitter": "client",
+            "stage": "vad_start",
+            "phase": "start",
+            "eventEpochMs": 1797217200100,
+            "deviceMonoMs": 7998600,
+            "durationMs": null,
+            "level": "info",
+            "result": "ok",
+            "reason": null,
+            "domain": "vehicle",
+            "operationId": "climate.set",
+            "payload": {
+              "segment": 1
+            }
+          },
+          {
+            "eventUid": "G2-04:client:0003",
+            "turnId": "G2-04",
+            "sessionId": "sess-G2-04",
+            "spanId": "sp-G2-04-local-asr",
+            "parentSpanId": "sp-G2-04-vad",
+            "emitter": "client",
+            "stage": "local_asr",
+            "phase": "point",
+            "eventEpochMs": 1797217201000,
+            "deviceMonoMs": 7999500,
+            "durationMs": 500,
+            "level": "info",
+            "result": "ok",
+            "reason": null,
+            "domain": "vehicle",
+            "operationId": "climate.set",
+            "payload": {
+              "text": "空调调到22度",
+              "confidence": 0.97
+            }
+          },
+          {
+            "eventUid": "G2-04:client:0004",
+            "turnId": "G2-04",
+            "sessionId": "sess-G2-04",
+            "spanId": "sp-G2-04-vad",
+            "parentSpanId": "sp-G2-04-utterance",
+            "emitter": "client",
+            "stage": "vad_end",
+            "phase": "end",
+            "eventEpochMs": 1797217201500,
+            "deviceMonoMs": 8000000,
+            "durationMs": 1400,
+            "level": "info",
+            "result": "ok",
+            "reason": null,
+            "domain": "vehicle",
+            "operationId": "climate.set",
+            "payload": {
+              "segmentCount": 1,
+              "bytes": 44400,
+              "maxProb": 0.97
+            }
+          },
+          {
+            "eventUid": "G2-04:client:0005",
+            "turnId": "G2-04",
+            "sessionId": "sess-G2-04",
+            "spanId": "sp-G2-04-local-nlu",
+            "parentSpanId": "sp-G2-04-vad",
+            "emitter": "client",
+            "stage": "local_nlu",
+            "phase": "point",
+            "eventEpochMs": 1797217201590,
+            "deviceMonoMs": 8000090,
+            "durationMs": 35,
+            "level": "info",
+            "result": "ok",
+            "reason": null,
+            "domain": "vehicle",
+            "operationId": "climate.set",
+            "payload": {
+              "intent": "vehicle/climate.set",
+              "candidate": true
+            }
+          },
+          {
+            "eventUid": "G2-04:client:0006",
+            "turnId": "G2-04",
+            "sessionId": "sess-G2-04",
+            "spanId": "sp-G2-04-arbiter",
+            "parentSpanId": "sp-G2-04-vad",
+            "emitter": "client",
+            "stage": "device_arbiter",
+            "phase": "point",
+            "eventEpochMs": 1797217201660,
+            "deviceMonoMs": 8000160,
+            "durationMs": null,
+            "level": "info",
+            "result": "ok",
+            "reason": "local_priority",
+            "domain": "vehicle",
+            "operationId": "climate.set",
+            "payload": {
+              "reason": "local_priority",
+              "route": "local",
+              "winner": "local"
+            }
+          },
+          {
+            "eventUid": "G2-04:client:0007",
+            "turnId": "G2-04",
+            "sessionId": "sess-G2-04",
+            "spanId": "sp-G2-04-execute",
+            "parentSpanId": "sp-G2-04-arbiter",
+            "emitter": "client",
+            "stage": "execute",
+            "phase": "point",
+            "eventEpochMs": 1797217201685,
+            "deviceMonoMs": 8000185,
+            "durationMs": null,
+            "level": "info",
+            "result": "applied",
+            "reason": null,
+            "domain": "vehicle",
+            "operationId": "climate.set",
+            "payload": {
+              "result": "applied",
+              "intent": "vehicle/climate.set",
+              "text": "空调已调到22度"
+            }
+          },
+          {
+            "eventUid": "G2-04:client:0008",
+            "turnId": "G2-04",
+            "sessionId": "sess-G2-04",
+            "spanId": "sp-G2-04-tts-request",
+            "parentSpanId": "sp-G2-04-execute",
+            "emitter": "client",
+            "stage": "tts_play_request",
+            "phase": "point",
+            "eventEpochMs": 1797217201690,
+            "deviceMonoMs": 8000190,
+            "durationMs": null,
+            "level": "info",
+            "result": "ok",
+            "reason": null,
+            "domain": "vehicle",
+            "operationId": "climate.set",
+            "payload": {
+              "text": "好的，空调已调到22度"
+            }
+          },
+          {
+            "eventUid": "G2-04:client:0009",
+            "turnId": "G2-04",
+            "sessionId": "sess-G2-04",
+            "spanId": "sp-G2-04-tts-cache",
+            "parentSpanId": "sp-G2-04-tts-request",
+            "emitter": "client",
+            "stage": "tts_cache_hit",
+            "phase": "point",
+            "eventEpochMs": 1797217201691,
+            "deviceMonoMs": 8000191,
+            "durationMs": null,
+            "level": "info",
+            "result": "ok",
+            "reason": null,
+            "domain": "vehicle",
+            "operationId": "climate.set",
+            "payload": {
+              "hit": true,
+              "cacheKey": "tts:g2-04:climate.set"
+            }
+          },
+          {
+            "eventUid": "G2-04:server:0010",
+            "turnId": "G2-04",
+            "sessionId": "sess-G2-04",
+            "spanId": "sp-G2-04-cloud-asr",
+            "parentSpanId": null,
+            "emitter": "server",
+            "stage": "cloud_asr",
+            "phase": "point",
+            "eventEpochMs": 1797217201720,
+            "deviceMonoMs": null,
+            "durationMs": 260,
+            "level": "info",
+            "result": "ok",
+            "reason": null,
+            "domain": "vehicle",
+            "operationId": "climate.set",
+            "payload": {
+              "text": "空调调到22度",
+              "provider": "cloud"
+            }
+          },
+          {
+            "eventUid": "G2-04:client:0011",
+            "turnId": "G2-04",
+            "sessionId": "sess-G2-04",
+            "spanId": "sp-G2-04-tts-play",
+            "parentSpanId": "sp-G2-04-tts-request",
+            "emitter": "client",
+            "stage": "tts_play_start",
+            "phase": "start",
+            "eventEpochMs": 1797217201810,
+            "deviceMonoMs": 8000310,
+            "durationMs": null,
+            "level": "info",
+            "result": "ok",
+            "reason": null,
+            "domain": "vehicle",
+            "operationId": "climate.set",
+            "payload": {
+              "text": "好的，空调已调到22度",
+              "cached": true
+            }
+          },
+          {
+            "eventUid": "G2-04:server:0012",
+            "turnId": "G2-04",
+            "sessionId": "sess-G2-04",
+            "spanId": "sp-G2-04-llm",
+            "parentSpanId": "sp-G2-04-cloud-asr",
+            "emitter": "server",
+            "stage": "llm",
+            "phase": "point",
+            "eventEpochMs": 1797217201900,
+            "deviceMonoMs": null,
+            "durationMs": 500,
+            "level": "info",
+            "result": "ok",
+            "reason": null,
+            "domain": "vehicle",
+            "operationId": "climate.set",
+            "payload": {
+              "ttftMs": 120,
+              "text": "空调调到22度",
+              "model": "deepseek-v2-g2"
+            }
+          },
+          {
+            "eventUid": "G2-04:server:0013",
+            "turnId": "G2-04",
+            "sessionId": "sess-G2-04",
+            "spanId": "sp-G2-04-cloud-arbiter",
+            "parentSpanId": "sp-G2-04-llm",
+            "emitter": "server",
+            "stage": "cloud_arbiter",
+            "phase": "point",
+            "eventEpochMs": 1797217202180,
+            "deviceMonoMs": null,
+            "durationMs": null,
+            "level": "info",
+            "result": "ok",
+            "reason": null,
+            "domain": "vehicle",
+            "operationId": "climate.set",
+            "payload": {
+              "route": "llm",
+              "result": "lost"
+            }
+          },
+          {
+            "eventUid": "G2-04:client:0014",
+            "turnId": "G2-04",
+            "sessionId": "sess-G2-04",
+            "spanId": "sp-G2-04-tts-play",
+            "parentSpanId": "sp-G2-04-tts-request",
+            "emitter": "client",
+            "stage": "tts_play_end",
+            "phase": "end",
+            "eventEpochMs": 1797217202300,
+            "deviceMonoMs": 8000800,
+            "durationMs": 490,
+            "level": "info",
+            "result": "completed",
+            "reason": null,
+            "domain": "vehicle",
+            "operationId": "climate.set",
+            "payload": {
+              "event": "completed"
+            }
+          },
+          {
+            "eventUid": "G2-04:client:0015",
+            "turnId": "G2-04",
+            "sessionId": "sess-G2-04",
+            "spanId": "sp-G2-04-turn-finished",
+            "parentSpanId": "sp-G2-04-utterance",
+            "emitter": "client",
+            "stage": "turn_finished",
+            "phase": "point",
+            "eventEpochMs": 1797217202400,
+            "deviceMonoMs": 8000900,
+            "durationMs": null,
+            "level": "info",
+            "result": "ok",
+            "reason": null,
+            "domain": "vehicle",
+            "operationId": "climate.set",
+            "payload": {
+              "entryType": "wake",
+              "status": "completed"
+            }
+          }
+        ]
+      },
+      "replayOf": "g2-04",
+      "note": "Exact replay of all g2-04 events; eventUid dedupe must keep rows and facts unchanged"
+    },
+    {
+      "id": "g2-10-bad",
+      "role": "bad_payload",
+      "turnIds": [
+        "G2-10"
+      ],
+      "deliveryAtMs": 1797238808100,
+      "envelope": {
+        "schemaVersion": 2,
+        "deviceId": "g2-iflytek-01",
+        "deviceModel": "vivo X100",
+        "appFlavor": "iflytek",
+        "appVersion": "1.5.0-g2",
+        "configVersion": "cfg-g2-20261214",
+        "networkType": "wifi",
+        "clientHealth": null,
+        "events": [
+          {
+            "eventUid": "G2-10:client:0004",
+            "turnId": "G2-10",
+            "sessionId": "sess-G2-10",
+            "spanId": "sp-G2-10-first-feedback",
+            "parentSpanId": "sp-G2-10-execute",
+            "emitter": "client",
+            "stage": "first_feedback",
+            "phase": "point",
+            "eventEpochMs": 1797238801450,
+            "deviceMonoMs": 13999950,
+            "durationMs": null,
+            "level": "warn",
+            "result": "ok",
+            "reason": "clock_regression",
+            "domain": "navigation",
+            "operationId": "plan",
+            "payload": {
+              "type": "candidate_highlight",
+              "bad_payload": true,
+              "note": "synthetic malformed raw payload_json; HTTP boundary uses bad_payload marker"
+            },
+            "payloadJson": "{not-json"
+          }
+        ]
+      },
+      "arrivalDelayMs": 100,
+      "note": "Adds first_feedback at anchor-50ms and a malformed payload_json row"
+    }
+  ],
+  "delivery": [
+    {
+      "phase": "baseline",
+      "batchIds": [
+        "g2-01",
+        "g2-02",
+        "g2-03",
+        "g2-04",
+        "g2-05",
+        "g2-06",
+        "g2-07",
+        "g2-08",
+        "g2-09",
+        "g2-10"
+      ],
+      "note": "Ten independent initial turn batches; G2-03 pending playback and G2-10 before bad-payload event"
+    },
+    {
+      "phase": "late",
+      "batchIds": [
+        "g2-03-late"
+      ],
+      "note": "G2-03 late tts_play_end(failed), 1200 ms after first packet"
+    },
+    {
+      "phase": "duplicate",
+      "batchIds": [
+        "g2-04-replay"
+      ],
+      "note": "G2-04 same 15 eventUids POSTed again; no row/counter change"
+    },
+    {
+      "phase": "bad_payload",
+      "batchIds": [
+        "g2-10-bad"
+      ],
+      "note": "G2-10 -50ms first_feedback and bad payload marker/malformed raw JSON"
+    }
+  ],
+  "replay": {
+    "late": {
+      "turnId": "G2-03",
+      "batchId": "g2-03-late",
+      "arrivalDelayMs": 1200,
+      "eventUids": [
+        "G2-03:client:0016"
+      ],
+      "expectedEffect": "playbackState pending->failed; primaryFailure none->playback; abnormalTurns +1; failPlayback +1; lateEventTurns +1; raw rows +1"
+    },
+    "duplicate": {
+      "turnId": "G2-04",
+      "batchId": "g2-04-replay",
+      "replayOf": "g2-04",
+      "eventUids": [
+        "G2-04:client:0001",
+        "G2-04:client:0002",
+        "G2-04:client:0003",
+        "G2-04:client:0004",
+        "G2-04:client:0005",
+        "G2-04:client:0006",
+        "G2-04:client:0007",
+        "G2-04:client:0008",
+        "G2-04:client:0009",
+        "G2-04:server:0010",
+        "G2-04:client:0011",
+        "G2-04:server:0012",
+        "G2-04:server:0013",
+        "G2-04:client:0014",
+        "G2-04:client:0015"
+      ],
+      "expectedEffect": "zero raw row, fact, revision and rollup deltas"
+    },
+    "badPayload": {
+      "turnId": "G2-10",
+      "batchId": "g2-10-bad",
+      "eventUids": [
+        "G2-10:client:0004"
+      ],
+      "malformedPayloadJsonEventUid": "G2-10:client:0004",
+      "rawPayloadJson": "{not-json",
+      "expectedEffect": "latency_state valid->invalid; ttfrMs 610->null; hasBadPayload false->true; primaryFailure stays none; abnormal unchanged"
+    }
+  },
+  "expected": {
+    "turnCount": 10,
+    "aggregate": {
+      "totalTurns": 10,
+      "abnormalTurns": 3,
+      "abnormalRate": 0.3,
+      "missingTerminalTurns": 0,
+      "failureBreakdown": {
+        "arbiter": 1,
+        "execution": 1,
+        "playback": 1,
+        "timeout": 0
+      },
+      "latency": {
+        "ttfr": {
+          "count": 8,
+          "p50Ms": 610,
+          "p95Ms": 1290,
+          "p99Ms": 1290,
+          "invalidCount": 1
+        },
+        "ttfa": {
+          "count": 7,
+          "p50Ms": 840,
+          "p95Ms": 1620,
+          "p99Ms": 1620,
+          "invalidCount": 1
+        },
+        "localNluMs": {
+          "count": 7,
+          "p50Ms": 100,
+          "p95Ms": 120,
+          "p99Ms": 120
+        },
+        "cloudAsrMs": {
+          "count": 7,
+          "p50Ms": 300,
+          "p95Ms": 360,
+          "p99Ms": 360
+        },
+        "llmTotalMs": {
+          "count": 8,
+          "p50Ms": 610,
+          "p95Ms": 900,
+          "p99Ms": 900
+        },
+        "llmTtftMs": {
+          "count": 8,
+          "p50Ms": 150,
+          "p95Ms": 240,
+          "p99Ms": 240
+        },
+        "arbiterWaitMs": {
+          "count": 8,
+          "p50Ms": 260,
+          "p95Ms": 410,
+          "p99Ms": 410
+        },
+        "ttsSynthMs": {
+          "count": 5,
+          "p50Ms": 120,
+          "p95Ms": 140,
+          "p99Ms": 140
+        },
+        "ttsStartupMs": {
+          "count": 7,
+          "p50Ms": 150,
+          "p95Ms": 170,
+          "p99Ms": 170
+        }
+      },
+      "routes": {
+        "cloud_won": 7,
+        "local_priority": 1,
+        "local_fallback_timeout": 1,
+        "local_fallback_offline": 0,
+        "both_failed": 1,
+        "absent": 0
+      },
+      "cloudRoutes": {
+        "llm": 7,
+        "nlu-traditional": 0,
+        "skill": 1,
+        "safety": 0,
+        "multiple": 0,
+        "other": 0,
+        "absent": 2
+      },
+      "cache": {
+        "hit": 3,
+        "miss": 5,
+        "mixed": 0,
+        "absent": 2,
+        "hitRate": 0.375
+      },
+      "bargeIn": {
+        "none": 9,
+        "user_barge_in": 1,
+        "system_preempted": 0
+      },
+      "entryTypes": {
+        "wake": 6,
+        "button": 2,
+        "followup": 1,
+        "text": 1,
+        "realtime": 0,
+        "unknown": 0
+      },
+      "flavors": {
+        "open": 6,
+        "iflytek": 4,
+        "unknown": 0
+      },
+      "domains": {
+        "vehicle": {
+          "total": 3,
+          "abnormal": 1,
+          "successRate": 0.6666666666666666,
+          "ttfrP95Ms": 520,
+          "ttfaP95Ms": 690
+        },
+        "navigation": {
+          "total": 3,
+          "abnormal": 1,
+          "successRate": 0.6666666666666666,
+          "ttfrP95Ms": 1290,
+          "ttfaP95Ms": 1620
+        },
+        "travel_guide": {
+          "total": 1,
+          "abnormal": 0,
+          "successRate": 1.0,
+          "ttfrP95Ms": 890,
+          "ttfaP95Ms": 1180
+        },
+        "news": {
+          "total": 1,
+          "abnormal": 0,
+          "successRate": 1.0,
+          "ttfrP95Ms": 740,
+          "ttfaP95Ms": 1050
+        },
+        "skill": {
+          "total": 1,
+          "abnormal": 0,
+          "successRate": 1.0,
+          "ttfrP95Ms": 610,
+          "ttfaP95Ms": 840
+        },
+        "unknown": {
+          "total": 1,
+          "abnormal": 1,
+          "successRate": 0.0,
+          "ttfrP95Ms": null,
+          "ttfaP95Ms": null
+        }
+      },
+      "dataQuality": {
+        "missingEndTurns": 0,
+        "badPayloadTurns": 1,
+        "lateEventTurns": 1,
+        "clockSkewP50Ms": 4950,
+        "clockSkewP95Ms": 6200
+      }
+    },
+    "phaseOverrides": {
+      "baseline": {
+        "G2-03": {
+          "primaryFailure": "none",
+          "playbackState": "pending",
+          "hasLateEvent": false,
+          "eventCount": 16
+        },
+        "G2-10": {
+          "ttfrMs": 610,
+          "ttfaMs": null,
+          "latencyState": "valid",
+          "hasBadPayload": false,
+          "eventCount": 12
+        }
+      },
+      "late": {
+        "G2-10": {
+          "ttfrMs": 610,
+          "ttfaMs": null,
+          "latencyState": "valid",
+          "hasBadPayload": false,
+          "eventCount": 12
+        }
+      },
+      "duplicate": {
+        "G2-10": {
+          "ttfrMs": 610,
+          "ttfaMs": null,
+          "latencyState": "valid",
+          "hasBadPayload": false,
+          "eventCount": 12
+        }
+      },
+      "bad_payload": {}
+    },
+    "snapshot": {
+      "rawEventRows": 152,
+      "distinctEventUids": 152,
+      "turnFactRows": 10,
+      "rollupTotalTurns": 10,
+      "turnIds": [
+        "G2-01",
+        "G2-02",
+        "G2-03",
+        "G2-04",
+        "G2-05",
+        "G2-06",
+        "G2-07",
+        "G2-08",
+        "G2-09",
+        "G2-10"
+      ],
+      "turnEventCounts": {
+        "G2-01": 15,
+        "G2-02": 19,
+        "G2-03": 17,
+        "G2-04": 15,
+        "G2-05": 17,
+        "G2-06": 19,
+        "G2-07": 18,
+        "G2-08": 6,
+        "G2-09": 13,
+        "G2-10": 13
+      },
+      "replayedEventUids": [
+        "G2-04:client:0001",
+        "G2-04:client:0002",
+        "G2-04:client:0003",
+        "G2-04:client:0004",
+        "G2-04:client:0005",
+        "G2-04:client:0006",
+        "G2-04:client:0007",
+        "G2-04:client:0008",
+        "G2-04:client:0009",
+        "G2-04:server:0010",
+        "G2-04:client:0011",
+        "G2-04:server:0012",
+        "G2-04:server:0013",
+        "G2-04:client:0014",
+        "G2-04:client:0015"
+      ],
+      "replayedTurnIds": [
+        "G2-04"
+      ],
+      "replay": [
+        {
+          "name": "G2-03 late batch adds one raw row and changes fact/rollup deltas, not row counts",
+          "turnIds": [
+            "G2-03"
+          ],
+          "eventUids": [
+            "G2-03:client:0016"
+          ],
+          "before": {
+            "rawEventRows": 150,
+            "turnFactRows": 10,
+            "rollupTotalTurns": 10
+          },
+          "after": {
+            "rawEventRows": 151,
+            "turnFactRows": 10,
+            "rollupTotalTurns": 10
+          },
+          "deltas": {
+            "rawEventRows": 1,
+            "turnFactRows": 0,
+            "rollupTotalTurns": 0
+          }
+        },
+        {
+          "name": "G2-04 duplicate replay is idempotent: rows, facts and rollup totals unchanged",
+          "turnIds": [
+            "G2-04"
+          ],
+          "eventUids": [
+            "G2-04:client:0001",
+            "G2-04:client:0002",
+            "G2-04:client:0003",
+            "G2-04:client:0004",
+            "G2-04:client:0005",
+            "G2-04:client:0006",
+            "G2-04:client:0007",
+            "G2-04:client:0008",
+            "G2-04:client:0009",
+            "G2-04:server:0010",
+            "G2-04:client:0011",
+            "G2-04:server:0012",
+            "G2-04:server:0013",
+            "G2-04:client:0014",
+            "G2-04:client:0015"
+          ],
+          "before": {
+            "rawEventRows": 151,
+            "turnFactRows": 10,
+            "rollupTotalTurns": 10
+          },
+          "after": {
+            "rawEventRows": 151,
+            "turnFactRows": 10,
+            "rollupTotalTurns": 10
+          },
+          "deltas": {
+            "rawEventRows": 0,
+            "turnFactRows": 0,
+            "rollupTotalTurns": 0
+          }
+        },
+        {
+          "name": "G2-10 bad-payload batch adds one raw row, no new turn",
+          "turnIds": [
+            "G2-10"
+          ],
+          "eventUids": [
+            "G2-10:client:0004"
+          ],
+          "before": {
+            "rawEventRows": 151,
+            "turnFactRows": 10,
+            "rollupTotalTurns": 10
+          },
+          "after": {
+            "rawEventRows": 152,
+            "turnFactRows": 10,
+            "rollupTotalTurns": 10
+          },
+          "deltas": {
+            "rawEventRows": 1,
+            "turnFactRows": 0,
+            "rollupTotalTurns": 0
+          }
+        }
+      ]
+    }
+  }
+}

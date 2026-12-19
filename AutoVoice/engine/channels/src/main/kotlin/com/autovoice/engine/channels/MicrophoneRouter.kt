@@ -102,7 +102,10 @@ class MicrophoneRouter(
             pipeline.onWake(keyword.orEmpty())
             synchronized(captureBatchLock) {
                 if (epoch == captureGeneration && !chatLocked && (!requirePhysicalCapture || foreground)) {
-                    startTurn(fromWake = stopOnSilence)
+                    startTurn(
+                        fromWake = stopOnSilence, includeBargeInPreRoll = false,
+                        interruptPlayback = true, entryType = if (keyword != null) "wake" else "button",
+                    )
                 }
             }
         } finally {
@@ -112,10 +115,15 @@ class MicrophoneRouter(
         }
     }
 
+    /** Signature kept for existing reflective/test callers; manual starts use the button entry type. */
+    private fun startTurn(fromWake: Boolean, includeBargeInPreRoll: Boolean, interruptPlayback: Boolean) =
+        startTurn(fromWake, includeBargeInPreRoll, interruptPlayback, "button")
+
     private fun startTurn(
         fromWake: Boolean,
-        includeBargeInPreRoll: Boolean = false,
-        interruptPlayback: Boolean = true,
+        includeBargeInPreRoll: Boolean,
+        interruptPlayback: Boolean,
+        entryType: String,
     ) {
         if (recording) return
         // Capture is not ASR admission: keep the DM listening deadline running.
@@ -128,7 +136,7 @@ class MicrophoneRouter(
         resetCloudStreamGate()
         wakeTurn = fromWake
         synchronized(denoisedBlocks) { denoisedBlocks.clear() }
-        pipeline.onListeningStart(interruptPlayback)
+        pipeline.onListeningStart(interruptPlayback, entryType)
         if (!capture.start(includeBargeInPreRoll)) {
             recording = false
             wakeTurn = false
@@ -491,7 +499,7 @@ class MicrophoneRouter(
     private fun onOpenMicBargeInDetected() {
         if (startingTurn || !foreground || recording || chatLocked || !isPlaybackSpeaking()) return
         onLog("播报期 VAD 命中，仅建立候选 capture；等待 ASR/NLU 确认为新会话")
-        startTurn(fromWake = true, includeBargeInPreRoll = true, interruptPlayback = false)
+        startTurn(fromWake = true, includeBargeInPreRoll = true, interruptPlayback = false, entryType = "wake")
     }
 
     private fun onFollowUpSpeechDetected(window: MicrophoneRoute.FollowUp) {
@@ -500,7 +508,7 @@ class MicrophoneRouter(
         // exited before this callback runs; a stale VAD signal must not reopen capture.
         if (route != window || pipeline.microphoneRoute != window) return
         onLog("延时聆听检测到人声，建立临时 capture")
-        startTurn(fromWake = true, includeBargeInPreRoll = true)
+        startTurn(fromWake = true, includeBargeInPreRoll = true, interruptPlayback = true, entryType = "followup")
     }
 
     private fun armFollowUpListening(window: MicrophoneRoute.FollowUp) {

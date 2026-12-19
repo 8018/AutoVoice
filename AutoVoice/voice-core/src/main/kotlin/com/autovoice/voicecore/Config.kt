@@ -63,6 +63,9 @@ data class DemoConfig(
                                 enabled = t.optBoolean("enabled") ?: true,
                                 // url 空白 → null：装配处回落 gatewayUrl 推导
                                 url = t.optString("url")?.takeIf { it.isNotBlank() },
+                                // Telemetry 2.0 可选 ingest 令牌（只在 HTTP 请求头使用，不落日志）
+                                accessToken = t.optString("accessToken")?.takeIf { it.isNotBlank() }
+                                    ?: t.optString("token")?.takeIf { it.isNotBlank() },
                             )
                         },
                 ),
@@ -132,10 +135,14 @@ data class CloudConfig(
     val telemetry: TelemetryConfig? = null,
 )
 
-/** 链路数据平台配置（T6）：enabled 控制端侧上报；url 为 HTTP 基址，空白 → 由 gatewayUrl 推导。 */
+/**
+ * 链路数据平台配置（T6）：enabled 控制端侧上报；url 为 HTTP 基址，空白 → 由 gatewayUrl 推导。
+ * Telemetry 2.0 可选 [accessToken] 通过 `X-Telemetry-Token` 请求头注入（不写入日志）。
+ */
 data class TelemetryConfig(
     val enabled: Boolean = true,
     val url: String? = null,
+    val accessToken: String? = null,
 )
 
 data class MockConfig(

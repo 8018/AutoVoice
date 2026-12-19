@@ -1,6 +1,7 @@
 package com.autovoice.server.telemetry;
 
 import com.autovoice.server.contracts.telemetry.TelemetryEvent;
+import com.autovoice.server.contracts.telemetry.TelemetryEnvelopeV2;
 import com.autovoice.server.contracts.telemetry.TelemetryFields;
 import com.autovoice.server.contracts.telemetry.TelemetryRecorder;
 import com.autovoice.server.contracts.telemetry.TelemetryStages;
@@ -69,17 +70,19 @@ public class TelemetryService implements TelemetryRecorder, AutoCloseable {
     private volatile com.autovoice.server.contracts.DiagnosticAudioWindow diagnosticAudioWindow;
     private final LongSupplier clock;
     private final SqliteTelemetryStore store;
+    /** v2 writer pipeline; null when the v2 feature switch is off. */
+    private final BatchIngestPipeline v2Pipeline;
 
     private boolean qualityTranscripts;
     private boolean keepDevHistory;
 
     @Autowired
     void configureRecognition(org.springframework.core.env.Environment env) {
+        // 2.0: explicit flag instead of coupling capture rights to a port number.
+        qualityTranscripts = props.transcriptCaptureEnabled();
         boolean restrictedDev = env.getProperty("autovoice.telemetry.quality-enabled", Boolean.class, false)
                 && env.getProperty("autovoice.telemetry.quality-restricted", Boolean.class, false)
-                && "8090".equals(env.getProperty("server.port"))
                 && !env.matchesProfiles("production", "prod");
-        qualityTranscripts = restrictedDev && env.getProperty("autovoice.telemetry.quality-asr", Boolean.class, false);
         keepDevHistory = restrictedDev && env.getProperty("autovoice.telemetry.keep-dev-history", Boolean.class, false);
         LOG.info("Quality transcript capture={}, scheduled retention cleanup={}", qualityTranscripts, !keepDevHistory);
     }
@@ -98,6 +101,8 @@ public class TelemetryService implements TelemetryRecorder, AutoCloseable {
     private final Set<String> knownRounds = ConcurrentHashMap.newKeySet();
     /** Round key → sessionId learned from device round batches, for server-side event enrichment. */
     private final ConcurrentMap<String, String> roundSessions = new ConcurrentHashMap<>();
+    /** Round key → deviceId learned from device round batches for v1→v2 adaptation. */
+    private final ConcurrentMap<String, String> roundDevices = new ConcurrentHashMap<>();
     private final List<Consumer<RoundSummary>> listeners = new CopyOnWriteArrayList<>();
     private final AtomicBoolean closed = new AtomicBoolean();
 
@@ -112,6 +117,15 @@ public class TelemetryService implements TelemetryRecorder, AutoCloseable {
         this.clock = clock;
         this.store = new SqliteTelemetryStore(props.dbPath());
         this.store.init();
+        this.v2Pipeline = props.v2Enabled() ? new BatchIngestPipeline(props) : null;
+        // D14b diagnostic capture is now part of the normal telemetry assembly instead of
+        // depending on a test-only setter; RBAC limits its control to admins.
+        this.diagnosticAudioWindow = new com.autovoice.server.contracts.DiagnosticAudioWindow(clock);
+    }
+
+    /** The unique v2 pipeline owned by this service; exposed for the HTTP ingest controller bean. */
+    BatchIngestPipeline v2Pipeline() {
+        return v2Pipeline;
     }
 
     // ---------- 写入（TelemetryRecorder） ----------
@@ -151,6 +165,11 @@ public class TelemetryService implements TelemetryRecorder, AutoCloseable {
         // created_ms 表示服务接收事件的时间，不能在异步 writer 真正执行时再读取时钟；
         // 队列拥塞或测试推进时钟都会让保留期起点漂移。
         long receivedAtMs = clock.getAsLong();
+        submitV2(transcript == null || transcript.isBlank()
+                ? TelemetryV1Adapter.fromServerEvent(utteranceId, normalized,
+                    roundSessions.get(utteranceId), roundDevices.get(utteranceId))
+                : TelemetryV1Adapter.fromRecognition(utteranceId, normalized, transcript,
+                    roundSessions.get(utteranceId), roundDevices.get(utteranceId)));
         submit(() -> {
             if (knownRounds.add(utteranceId)) {
                 store.upsertRound(utteranceId,
@@ -192,7 +211,11 @@ public class TelemetryService implements TelemetryRecorder, AutoCloseable {
         if (p.sessionId() != null && !p.sessionId().isBlank()) {
             roundSessions.put(roundId, p.sessionId());
         }
+        if (p.deviceId() != null && !p.deviceId().isBlank()) {
+            roundDevices.put(roundId, p.deviceId());
+        }
         long receivedAtMs = clock.getAsLong();
+        submitV2(TelemetryV1Adapter.fromDeviceRound(p, events));
         final String key = roundId;
         final String deviceRoundRecordId = roundId;
         submit(() -> {
@@ -241,6 +264,16 @@ public class TelemetryService implements TelemetryRecorder, AutoCloseable {
         var window = diagnosticAudioWindow;
         if (window != null) {
             window.close(deviceId);
+        }
+    }
+
+    /** Persist a governance audit entry when v2 storage is enabled; harmless no-op otherwise. */
+    void auditAudio(String action, String deviceId, String turnId, String actorRole, String remoteAddr) {
+        if (v2Pipeline == null) return;
+        try {
+            v2Pipeline.auditAudio(action, deviceId, turnId, actorRole, remoteAddr);
+        } catch (RuntimeException e) {
+            LOG.warn("telemetry audio audit failed: {}", String.valueOf(e.getMessage()));
         }
     }
 
@@ -309,6 +342,13 @@ public class TelemetryService implements TelemetryRecorder, AutoCloseable {
             throw new IllegalStateException("saveAudio failed: " + utteranceId, e);
         }
         submit(() -> store.upsertRound(utteranceId, Map.of("audio_path", safe + ".wav")));
+        if (v2Pipeline != null) {
+            try {
+                v2Pipeline.setAudioPath(utteranceId, safe + ".wav");
+            } catch (RuntimeException e) {
+                LOG.warn("telemetry v2 audio path update failed: {}", String.valueOf(e.getMessage()));
+            }
+        }
     }
 
     /**
@@ -348,9 +388,17 @@ public class TelemetryService implements TelemetryRecorder, AutoCloseable {
         // 清理边界取调用时刻快照，避免 writer 排队期间边界继续向前漂移。
         long cutoff = clock.getAsLong() - (long) props.retentionDays() * 86400000L;
         submit(() -> {
+            if (v2Pipeline != null) {
+                try {
+                    v2Pipeline.cleanupOlderThan(cutoff);
+                } catch (RuntimeException e) {
+                    LOG.warn("telemetry v2 cleanup failed: {}", String.valueOf(e.getMessage()));
+                }
+            }
             for (String id : store.deleteOlderThan(cutoff)) {
                 knownRounds.remove(id);
                 roundSessions.remove(id);
+                roundDevices.remove(id);
                 try {
                     Files.deleteIfExists(Path.of(props.audioDir()).resolve(safeFileName(id) + ".wav"));
                 } catch (IOException | IllegalArgumentException ignored) {
@@ -402,6 +450,17 @@ public class TelemetryService implements TelemetryRecorder, AutoCloseable {
             });
         } catch (RejectedExecutionException ignored) {
             LOG.warn("telemetry queue full or closing; dropped one best-effort event");
+        }
+    }
+
+    /** Best-effort v2 dual write: telemetry must never break voice traffic. */
+    private void submitV2(TelemetryEnvelopeV2 envelope) {
+        if (v2Pipeline == null || envelope == null || envelope.events() == null
+                || envelope.events().isEmpty()) return;
+        try {
+            v2Pipeline.submit(envelope);
+        } catch (RuntimeException e) {
+            LOG.warn("telemetry v2 dual-write failed: {}", String.valueOf(e.getMessage()));
         }
     }
 
@@ -601,10 +660,17 @@ public class TelemetryService implements TelemetryRecorder, AutoCloseable {
         listeners.clear();
         writer.shutdown();
         try {
-            if (!writer.awaitTermination(5, TimeUnit.SECONDS)) writer.shutdownNow();
+        if (!writer.awaitTermination(5, TimeUnit.SECONDS)) writer.shutdownNow();
         } catch (InterruptedException error) {
             writer.shutdownNow();
             Thread.currentThread().interrupt();
+        }
+        if (v2Pipeline != null) {
+            try {
+                v2Pipeline.close();
+            } catch (RuntimeException e) {
+                LOG.warn("telemetry v2 pipeline close failed: {}", String.valueOf(e.getMessage()));
+            }
         }
     }
 }

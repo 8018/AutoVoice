@@ -80,4 +80,73 @@ class TelemetryAuthInterceptorTest {
         assertTrue(interceptor.preHandle(query, new MockHttpServletResponse(), new Object()),
                 "本地/demo 兼容:未配置管理令牌时查询沿用接入令牌");
     }
+
+    private static MockHttpServletRequest request(String method, String path) {
+        var request = new MockHttpServletRequest(method, path);
+        return request;
+    }
+
+    @Test
+    void diagnosticWindowRequiresAdminAndRejectsIngestAndViewerTokens() throws Exception {
+        var interceptor = new TelemetryAuthInterceptor("access-secret", "admin-secret", "viewer-secret");
+        for (String token : new String[]{"access-secret", "viewer-secret"}) {
+            var denied = request("POST", "/api/telemetry/audio/diagnostic");
+            denied.addHeader(TelemetryAuthInterceptor.TOKEN_HEADER, token);
+            var response = new MockHttpServletResponse();
+            interceptor.preHandle(denied, response, new Object());
+            assertEquals(401, response.getStatus(), token + " 不得开启诊断录音");
+        }
+        var allowed = request("POST", "/api/telemetry/audio/diagnostic");
+        allowed.addHeader(TelemetryAuthInterceptor.TOKEN_HEADER, "admin-secret");
+        assertTrue(interceptor.preHandle(allowed, new MockHttpServletResponse(), new Object()));
+        assertEquals("admin", allowed.getAttribute(TelemetryAuthInterceptor.ROLE_ATTRIBUTE));
+    }
+
+    @Test
+    void v2PathsHaveExplicitRoleRules() throws Exception {
+        var interceptor = new TelemetryAuthInterceptor("access-secret", "admin-secret", "viewer-secret");
+        var ingest = request("POST", "/api/v2/telemetry/ingest");
+        ingest.addHeader(TelemetryAuthInterceptor.TOKEN_HEADER, "access-secret");
+        assertTrue(interceptor.preHandle(ingest, new MockHttpServletResponse(), new Object()));
+        assertEquals("ingest", ingest.getAttribute(TelemetryAuthInterceptor.ROLE_ATTRIBUTE));
+
+        var viewer = request("GET", "/api/v2/telemetry/overview");
+        viewer.addHeader(TelemetryAuthInterceptor.TOKEN_HEADER, "viewer-secret");
+        assertTrue(interceptor.preHandle(viewer, new MockHttpServletResponse(), new Object()));
+        assertEquals("viewer", viewer.getAttribute(TelemetryAuthInterceptor.ROLE_ATTRIBUTE));
+
+        var admin = request("GET", "/api/v2/telemetry/turns/t1");
+        admin.addHeader(TelemetryAuthInterceptor.TOKEN_HEADER, "admin-secret");
+        assertTrue(interceptor.preHandle(admin, new MockHttpServletResponse(), new Object()));
+        assertEquals("admin", admin.getAttribute(TelemetryAuthInterceptor.ROLE_ATTRIBUTE));
+
+        var uploadWithViewer = request("POST", "/api/v2/telemetry/ingest");
+        uploadWithViewer.addHeader(TelemetryAuthInterceptor.TOKEN_HEADER, "viewer-secret");
+        var response = new MockHttpServletResponse();
+        interceptor.preHandle(uploadWithViewer, response, new Object());
+        assertEquals(401, response.getStatus());
+
+        var audio = request("GET", "/api/telemetry/audio/a.wav");
+        audio.addHeader(TelemetryAuthInterceptor.TOKEN_HEADER, "viewer-secret");
+        var audioResponse = new MockHttpServletResponse();
+        interceptor.preHandle(audio, audioResponse, new Object());
+        assertEquals(401, audioResponse.getStatus());
+    }
+
+    @Test
+    void viewerTokenIsNeverAcceptedForUploadsOrAdminResources() throws Exception {
+        var interceptor = new TelemetryAuthInterceptor("access-secret", "admin-secret", "viewer-secret");
+        for (String path : new String[]{"/api/telemetry/round", "/api/telemetry/events",
+                "/api/telemetry/audio"}) {
+            var upload = request("POST", path);
+            upload.addHeader(TelemetryAuthInterceptor.TOKEN_HEADER, "viewer-secret");
+            var response = new MockHttpServletResponse();
+            interceptor.preHandle(upload, response, new Object());
+            assertEquals(401, response.getStatus(), path);
+        }
+        var viewerRead = request("GET", "/api/telemetry/rounds");
+        viewerRead.addHeader(TelemetryAuthInterceptor.TOKEN_HEADER, "viewer-secret");
+        assertTrue(interceptor.preHandle(viewerRead, new MockHttpServletResponse(), new Object()),
+                "只读令牌应可访问查询端点");
+    }
 }

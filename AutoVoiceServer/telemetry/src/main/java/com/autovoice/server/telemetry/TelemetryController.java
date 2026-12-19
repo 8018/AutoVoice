@@ -1,6 +1,7 @@
 package com.autovoice.server.telemetry;
 
 import com.autovoice.server.contracts.telemetry.TelemetryEvent;
+import jakarta.servlet.http.HttpServletRequest;
 import org.springframework.boot.autoconfigure.condition.ConditionalOnProperty;
 import org.springframework.http.HttpStatus;
 import org.springframework.http.MediaType;
@@ -25,6 +26,7 @@ import org.springframework.http.converter.HttpMessageNotReadableException;
 import java.io.IOException;
 import java.util.List;
 import java.util.Map;
+import java.util.Optional;
 import java.util.concurrent.ArrayBlockingQueue;
 import java.util.concurrent.ExecutorService;
 import java.util.concurrent.RejectedExecutionException;
@@ -140,19 +142,23 @@ public class TelemetryController implements AutoCloseable {
     @PostMapping("/audio/diagnostic")
     public Map<String, Object> openDiagnosticWindow(@RequestParam String deviceId,
                                                     @RequestParam(defaultValue = "300000")
-                                                    long durationMs) {
+                                                    long durationMs,
+                                                    HttpServletRequest request) {
         if (deviceId.isBlank()) {
             throw new ResponseStatusException(HttpStatus.BAD_REQUEST, "deviceId is required");
         }
         service.openDiagnosticAudio(deviceId, durationMs);
+        audit(request, "OPEN_WINDOW", deviceId, null);
         return Map.of("deviceId", deviceId, "durationMs", durationMs,
                 "activeDevices", service.diagnosticAudioDevices());
     }
 
     /** D14b:关闭指定设备的诊断采集。 */
     @DeleteMapping("/audio/diagnostic")
-    public Map<String, Object> closeDiagnosticWindow(@RequestParam String deviceId) {
+    public Map<String, Object> closeDiagnosticWindow(@RequestParam String deviceId,
+                                                     HttpServletRequest request) {
         service.closeDiagnosticAudio(deviceId);
+        audit(request, "CLOSE_WINDOW", deviceId, null);
         return Map.of("deviceId", deviceId, "activeDevices", service.diagnosticAudioDevices());
     }
 
@@ -206,13 +212,20 @@ public class TelemetryController implements AutoCloseable {
     }
 
     @GetMapping("/audio/{file}")
-    public ResponseEntity<byte[]> audio(@PathVariable String file) {
-        return service.readAudio(file)
-                .map(data -> ResponseEntity.ok()
-                        .contentType(MediaType.parseMediaType("audio/wav"))
-                        .body(data))
-                .orElseThrow(() -> new ResponseStatusException(HttpStatus.NOT_FOUND,
-                        "audio not found: " + file));
+    public ResponseEntity<byte[]> audio(@PathVariable String file, HttpServletRequest request) {
+        Optional<byte[]> audio = service.readAudio(file);
+        if (audio.isEmpty()) {
+            throw new ResponseStatusException(HttpStatus.NOT_FOUND, "audio not found: " + file);
+        }
+        String turnId = file.endsWith(".wav") ? file.substring(0, file.length() - 4) : file;
+        audit(request, "READ_AUDIO", null, turnId);
+        return ResponseEntity.ok().contentType(MediaType.parseMediaType("audio/wav")).body(audio.get());
+    }
+
+    private void audit(HttpServletRequest request, String action, String deviceId, String turnId) {
+        Object role = request == null ? null : request.getAttribute(TelemetryAuthInterceptor.ROLE_ATTRIBUTE);
+        service.auditAudio(action, deviceId, turnId, role == null ? "admin" : String.valueOf(role),
+                request == null ? null : request.getRemoteAddr());
     }
 
     /**

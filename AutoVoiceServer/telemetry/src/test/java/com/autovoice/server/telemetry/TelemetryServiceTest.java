@@ -27,39 +27,50 @@ class TelemetryServiceTest {
 
     @Test
     void recognitionOnlyAppearsInRestrictedOptedInDevQualityReads() {
-        try (var svc = newService()) {
-            var env = new org.springframework.mock.env.MockEnvironment()
-                    .withProperty("server.port", "8090")
-                    .withProperty("autovoice.telemetry.quality-enabled", "true")
-                    .withProperty("autovoice.telemetry.quality-restricted", "true");
+        var transcriptProps = new TelemetryProperties(true, tmp.resolve("transcript.db").toString(),
+                tmp.resolve("audio-transcript").toString(), 7, "", "", false, 1024L * 1024L,
+                "", false, true);
+        try (var svc = new TelemetryService(transcriptProps)) {
+            // Explicit opt-in replaces the old dev-port heuristic.
+            var env = new org.springframework.mock.env.MockEnvironment();
+            env.setActiveProfiles("production");
+            svc.configureRecognition(env);
             var window = new QualityWindow("A", 1000, 10000);
             var event = new TelemetryEvent(TelemetryStages.CLOUD_ASR, 1500L, "info", Map.of("text", "[redacted]"));
-            for (String mode : List.of("off", "production", "public", "otherPort", "dev")) {
-                env.setActiveProfiles(mode);
-                env.setProperty("autovoice.telemetry.quality-asr", String.valueOf(!mode.equals("off")));
-                env.setProperty("autovoice.telemetry.quality-restricted", String.valueOf(!mode.equals("public")));
-                env.setProperty("server.port", mode.equals("otherPort") ? "8080" : "8090");
-                svc.configureRecognition(env);
-                svc.recordRecognition(mode, event, "导航到示例公园");
-                svc.recordNavigation(mode, new TelemetryEvent("navigation_result",1600L,"info",Map.of("callId","abc")),
-                        Map.of("v1","示例公园"));
-                assertFalse(svc.queryRound(mode).events().toString().contains("示例公园"));
-                svc.recordDeviceRound(new TelemetryService.DeviceRoundPayload(mode,"s","A","button",
-                        1000L,2000L,List.of()));
-                assertEquals("[redacted]", svc.queryRound(mode).events().getFirst().payload().get("text"));
-            }
+            svc.recordRecognition("dev", event, "导航到示例公园");
+            svc.recordNavigation("dev", new TelemetryEvent("navigation_result",1600L,"info",Map.of("callId","abc")),
+                    Map.of("v1","示例公园"));
+            assertFalse(svc.queryRound("dev").events().toString().contains("示例公园"));
+            svc.recordDeviceRound(new TelemetryService.DeviceRoundPayload("dev","s","A","button",
+                    1000L,2000L,List.of()));
+            assertEquals("[redacted]", svc.queryRound("dev").events().getFirst().payload().get("text"));
             var queries = svc.qualityQueries();
             String snapshot = queries.summary(window).get("snapshot").toString();
             var list = queries.rounds(window, snapshot, new QualityFilter(Map.of()), 1);
-            assertEquals(5, list.items().size());
+            assertEquals(1, list.items().size());
             for (var fact : list.items()) {
-                assertEquals(fact.utteranceId().equals("dev") ? "导航到示例公园" : "[redacted]", fact.asrCloud());
+                assertEquals("导航到示例公园", fact.asrCloud());
                 assertEquals(fact, queries.detail(window, snapshot, fact.utteranceId()).fact());
-                assertEquals(fact.utteranceId().equals("dev"), queries.detail(window,snapshot,fact.utteranceId())
+                assertTrue(queries.detail(window,snapshot,fact.utteranceId())
                         .events().stream().anyMatch(e -> e.payload().containsKey("qualityPlaces")));
                 assertNull(fact.asrLocal());
                 assertFalse(fact.toString().contains("示例公园"));
             }
+        }
+        try (var svc = newService()) {
+            svc.configureRecognition(new org.springframework.mock.env.MockEnvironment());
+            var event = new TelemetryEvent(TelemetryStages.CLOUD_ASR, 1500L, "info",
+                    Map.of("text", "[redacted]"));
+            svc.recordRecognition("off", event, "导航到示例公园");
+            assertFalse(svc.queryRound("off").events().toString().contains("示例公园"));
+            svc.recordDeviceRound(new TelemetryService.DeviceRoundPayload("off", "s", "A", "button",
+                    1000L, 2000L, List.of()));
+            svc.queryRound("off"); // drain the legacy writer before opening a separate read connection
+            var queries = svc.qualityQueries();
+            var window = new QualityWindow("A", 1000, 10000);
+            String snapshot = queries.summary(window).get("snapshot").toString();
+            var list = queries.rounds(window, snapshot, new QualityFilter(Map.of()), 1);
+            assertEquals("[redacted]", list.items().getFirst().asrCloud());
         }
     }
 

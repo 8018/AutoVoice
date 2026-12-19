@@ -97,6 +97,26 @@ class ConfigTest {
     }
 
     @Test
+    fun `telemetry accessToken is optional and additive`() {
+        val cfg = DemoConfig.fromJson(
+            """{"mode":"full","vad":{"threshold":0.5},"ecnr":"rnnoise",
+               "local":{"asr":"iflytek.fake-cmd","nlu":"rule.nlu"},
+               "cloud":{"enabled":true,"gatewayUrl":"ws://h:8080/ws","waitMs":2000,
+                        "telemetry":{"enabled":true,"url":"http://telemetry:9090","accessToken":"ingest-token"}},
+               "mock":{"executor":false}}""",
+        )
+        assertEquals("ingest-token", cfg.cloud.telemetry!!.accessToken)
+        val legacy = DemoConfig.fromJson(
+            """{"mode":"full","vad":{"threshold":0.5},"ecnr":"rnnoise",
+               "local":{"asr":"iflytek.fake-cmd","nlu":"rule.nlu"},
+               "cloud":{"enabled":true,"gatewayUrl":"ws://h:8080/ws","waitMs":2000,
+                        "telemetry":{"enabled":true,"url":"http://telemetry:9090"}},
+               "mock":{"executor":false}}""",
+        )
+        assertNull(legacy.cloud.telemetry!!.accessToken, "旧配置无 accessToken 仍可解析")
+    }
+
+    @Test
     fun `missing ecnr keeps historical rnnoise behavior`() {
         val cfg = DemoConfig.fromJson(
             """{"mode":"offline","local":{"asr":"iflytek.fake-cmd","nlu":"rule.nlu"},

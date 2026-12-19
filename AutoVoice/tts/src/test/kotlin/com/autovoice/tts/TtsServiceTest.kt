@@ -208,6 +208,37 @@ class TtsServiceTest {
     }
 
     @Test
+    fun `interruption payload distinguishes user barge in from system preemption`() = runTest {
+        val events = mutableListOf<Pair<String, Map<String, Any?>>>()
+        lateinit var output: TtsPlaybackOutput
+        output = createTtsOutput(
+            synthesizer = TtsSynthesizer { _, _ -> null },
+            cacheDir = null,
+            driver = object : TtsPlaybackDriver {
+                override fun play(reply: AudioReply, identity: PlaybackIdentity) {
+                    output.acceptPlaybackEvent("start", "info", identity.payload())
+                }
+            },
+            scope = this,
+            isCurrentTurn = { true },
+            events = TtsEventSink { event, _, payload -> events += event to payload },
+        )
+        val audio = AudioReply("audio/pcm", byteArrayOf(1), "hello")
+        output.play("turn", audio)
+        output.stop(PlaybackInterruptionReason.NEW_TURN)
+        assertEquals(
+            "user_barge_in",
+            events.last { it.first == "tts_play_interrupted" }.second["bargeInType"],
+        )
+        output.play("turn", audio)
+        output.stop(PlaybackInterruptionReason.INTERACTION_CLOSED)
+        assertEquals(
+            "system_preempted",
+            events.last { it.first == "tts_play_interrupted" }.second["bargeInType"],
+        )
+    }
+
+    @Test
     fun `output that never starts fails within preparation deadline`() = runTest {
         val stages = mutableListOf<PlaybackStage>()
         val output = createTtsOutput(

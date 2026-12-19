@@ -1,6 +1,10 @@
 package com.autovoice.server.contracts.telemetry;
 
 import java.util.Locale;
+import java.util.ArrayList;
+import java.util.LinkedHashMap;
+import java.util.List;
+import java.util.Map;
 import java.util.Set;
 
 /**
@@ -30,7 +34,7 @@ public final class TelemetryFields {
     public static final String SEQ = "seq";
 
     private static final Set<String> SENSITIVE_FRAGMENTS =
-        Set.of("token", "secret", "password", "credential", "apikey", "api_key", "privatekey");
+        Set.copyOf(TelemetrySchemaV2.SENSITIVE_KEY_FRAGMENTS);
 
     private TelemetryFields() {
     }
@@ -47,5 +51,41 @@ public final class TelemetryFields {
             }
         }
         return false;
+    }
+
+    /**
+     * Recursively replaces values stored under sensitive keys with {@code "[blocked]"}.
+     * The shape of the payload is kept so diagnostics can still inspect which field was sent.
+     */
+    public static Map<String, Object> redactSensitive(Map<String, Object> payload) {
+        if (payload == null || payload.isEmpty()) {
+            return Map.of();
+        }
+        Map<String, Object> copy = new LinkedHashMap<>();
+        for (Map.Entry<String, Object> entry : payload.entrySet()) {
+            if (isSensitiveKey(entry.getKey())) {
+                copy.put(entry.getKey(), "[blocked]");
+            } else {
+                copy.put(entry.getKey(), redactValue(entry.getValue()));
+            }
+        }
+        return copy;
+    }
+
+    private static Object redactValue(Object value) {
+        if (value instanceof Map<?, ?> map) {
+            Map<String, Object> sanitized = new LinkedHashMap<>();
+            for (Map.Entry<?, ?> entry : map.entrySet()) {
+                String key = String.valueOf(entry.getKey());
+                sanitized.put(key, isSensitiveKey(key) ? "[blocked]" : redactValue(entry.getValue()));
+            }
+            return sanitized;
+        }
+        if (value instanceof List<?> list) {
+            List<Object> sanitized = new ArrayList<>(list.size());
+            for (Object item : list) sanitized.add(redactValue(item));
+            return sanitized;
+        }
+        return value;
     }
 }

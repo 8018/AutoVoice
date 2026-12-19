@@ -10,6 +10,8 @@
    完整工程落地方案：统一契约（`shared/telemetry/telemetry-schema.yaml`）、双时钟与 Span 模型、SQLite WAL 分层 DDL、微批与增量物化引擎、API v2 与路径级 RBAC 鉴权、**M0–M4 分阶段实施方案**、以及 **G1–G5 验收门禁**（含 G2 黄金样本独立对账、安全红线、10 万轮并发压测 SLO 与双真机 E2E 清单）。
 3. **[03-interactive-prototype.html](./03-interactive-prototype.html)**  
    可交互高保真前端原型（可直接在任意浏览器打开预览），完整演示总览驾驶舱、轮次检索与 6 泳道端云并行瀑布流、Live Tail 实时联调台、高德导航回源下钻及 Open/讯飞/版本对比视图。
+4. **[04-implementation-contract.md](./04-implementation-contract.md)**
+   实施期间落定的 v2 JSON API、RBAC 角色、SQLite 元数据列与 `TurnFactReducer` 精确规则，供服务端、前端与独立对账工具共同使用。
 
 ## 给后续开发 Agent 的实施约定
 

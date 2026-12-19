@@ -2,6 +2,7 @@ package com.autovoice.voiceengine.android
 
 import android.util.Log
 import com.autovoice.common.telemetry.TelemetryClient
+import com.autovoice.common.telemetry.TelemetrySchemaV2
 import com.autovoice.common.telemetry.TelemetryStages
 import com.autovoice.voicecore.DemoConfig
 import com.autovoice.voicecore.Reply
@@ -37,6 +38,8 @@ internal class SpeechPipeline(
     private val realtimeChat = cloud as? RealtimeChatRunner
     @Volatile var weakNetwork = false
     val currentUtteranceId: String get() = input.currentUtteranceId
+    /** Entry type for the capture that onStarted is about to open (button/wake/followup/...). */
+    @Volatile private var pendingEntryType: String = "button"
     private val candidates: CandidateCoordinator
     private val input: RecognitionInput
 
@@ -84,7 +87,7 @@ internal class SpeechPipeline(
             candidates, recognitionGate, streamingCloud, realtimeChat, scope, { engineEvents },
             onStarted = { id ->
                 onTurnStarted(id)
-                telemetry.begin(id)
+                telemetry.begin(id, pendingEntryType)
                 telemetry.record(TelemetryStages.UTTERANCE_START, "info", mapOf("source" to "recording_start"))
                 if (!networkAvailable()) Log.w(TAG, "activeNetwork unavailable; probing gateway directly")
             },
@@ -100,6 +103,11 @@ internal class SpeechPipeline(
             },
             onRejected = { telemetry.end(it, "capture_rejected") },
             onFailure = { message, error -> Log.w(TAG, message, error) },
+            onRealtimeStarted = { id ->
+                telemetry.begin(id, "realtime")
+                telemetry.record(TelemetryStages.UTTERANCE_START, "info", mapOf("source" to "realtime_chat"))
+            },
+            onRealtimeFinished = { id -> telemetry.end(id, "realtime_finished") },
         )
     }
 
@@ -112,12 +120,18 @@ internal class SpeechPipeline(
         engineEvents.onWake(WakeEvent(keyword, doa, UUID.randomUUID().toString()))
     }
 
-    fun onReplyCaption(turnId: String, text: String) = engineEvents.onReplyCaption(turnId, text)
+    fun onReplyCaption(turnId: String, text: String) {
+        // First visible streaming caption is a first-feedback anchor (deduplicated per turn).
+        if (turnId.isNotBlank() && text.isNotBlank()) {
+            telemetry.recordFor(turnId, TelemetryStages.FIRST_FEEDBACK, "info", mapOf("anchor" to "stream_caption"))
+        }
+        engineEvents.onReplyCaption(turnId, text)
+    }
 
     private fun onTextAccepted(requestId: String) {
         input.onTextAccepted(requestId)
         onTurnStarted(requestId)
-        telemetry.begin(requestId)
+        telemetry.begin(requestId, "text")
         telemetry.record(TelemetryStages.UTTERANCE_START, "info", mapOf("source" to "explicit_text"))
         telemetry.record(TelemetryStages.VAD_START, "info", mapOf("source" to "explicit_text", "synthetic" to true))
         telemetry.record(TelemetryStages.VAD_END, "info", mapOf("source" to "explicit_text", "synthetic" to true))
@@ -138,8 +152,14 @@ internal class SpeechPipeline(
     fun resetReplyText(id: String) = candidates.captions.resetText(id)
     fun onCloudUnavailable() = candidates.onCloudUnavailable()
 
-    fun onListeningStart(interruptPlayback: Boolean = true, doa: Int = MONO_INPUT_ZONE) =
+    fun onListeningStart(
+        interruptPlayback: Boolean = true,
+        doa: Int = MONO_INPUT_ZONE,
+        entryType: String = "button",
+    ) {
+        pendingEntryType = TelemetrySchemaV2.normalizeEntryType(entryType)
         input.onListeningStart(interruptPlayback, doa)
+    }
 
     fun setCloudPending(turnId: String, v: Boolean) = engineEvents.setCloudPending(turnId, v)
     fun onVadStart() = input.onVadStart()

@@ -29,7 +29,17 @@ class TelemetryClientTest {
     private val clients = mutableListOf<TelemetryClient>()
     private val scope = CoroutineScope(SupervisorJob() + Dispatchers.Default)
 
-    private fun client(enabled: Boolean = true, clock: () -> Long = System::currentTimeMillis): TelemetryClient =
+    private fun client(
+        enabled: Boolean = true,
+        clock: () -> Long = System::currentTimeMillis,
+        v2Enabled: Boolean = false,
+        elapsedMs: (() -> Long)? = null,
+        appFlavor: String? = null,
+        appVersion: String? = null,
+        configVersion: String? = null,
+        networkType: (() -> String?)? = null,
+        diskBuffer: RingDiskBuffer? = null,
+    ): TelemetryClient =
         TelemetryClient(
             okHttp = okHttp,
             baseUrl = "http://localhost:${server.port}",
@@ -38,7 +48,21 @@ class TelemetryClientTest {
             source = "button",
             enabled = enabled,
             clock = clock,
+            elapsedMs = elapsedMs,
+            deviceModel = "Xiaomi 14",
+            appFlavor = appFlavor,
+            appVersion = appVersion,
+            configVersion = configVersion,
+            networkType = networkType,
+            v2Enabled = v2Enabled,
+            diskBuffer = diskBuffer,
         ).also(clients::add)
+
+    private fun gunzip(bytes: ByteArray): String {
+        val output = java.io.ByteArrayOutputStream()
+        java.util.zip.GZIPInputStream(bytes.inputStream()).use { input -> input.copyTo(output) }
+        return output.toString(Charsets.UTF_8.name())
+    }
 
     @Test fun navigationOutcomeUsesSessionAtPlanTime() {
         server.enqueue(MockResponse().setResponseCode(200))
@@ -356,6 +380,246 @@ class TelemetryClientTest {
         client.end("utt-1")
         client.uploadAudio("utt-1", ByteArray(4))
 
-        assertNull(server.takeRequest(500, TimeUnit.MILLISECONDS), "enabled=false 时不得发出任何请求")
+        assertNull(server.takeRequest(300, TimeUnit.MILLISECONDS), "enabled=false 时不得发出任何请求")
+    }
+
+    // ---- Telemetry 2.0 -------------------------------------------------------------------
+
+    private val leftoverRequests = mutableListOf<okhttp3.mockwebserver.RecordedRequest>()
+
+    private fun takeRequest(path: String): okhttp3.mockwebserver.RecordedRequest {
+        val buffered = leftoverRequests.indexOfFirst { it.path == path }
+        if (buffered >= 0) return leftoverRequests.removeAt(buffered)
+        repeat(8) {
+            val request = server.takeRequest(5, TimeUnit.SECONDS) ?: throw AssertionError("missing $path")
+            if (request.path == path) return request
+            leftoverRequests.add(request)
+        }
+        throw AssertionError("no request to $path")
+    }
+
+    private fun v2Envelope(request: okhttp3.mockwebserver.RecordedRequest): JSONObject {
+        assertEquals("gzip", request.getHeader("Content-Encoding"), "v2 ingest 必须 gzip 上报")
+        return JSONObject(gunzip(request.body.readByteArray()))
+    }
+
+    @Test
+    fun `v2 envelope carries metadata dual clocks phase span and entry type`() {
+        server.enqueue(MockResponse().setResponseCode(200)) // v1 round
+        server.enqueue(MockResponse().setResponseCode(202)) // v2 ingest
+        var now = 1_000_000L
+        var mono = 500L
+        val client = client(
+            v2Enabled = true,
+            clock = { now },
+            elapsedMs = { mono },
+            appFlavor = "open",
+            appVersion = "1.5.0",
+            configVersion = "cfg-abc",
+            networkType = { "wifi" },
+        )
+        client.onSessionId("session-v2")
+        client.begin("turn-v2", "wake")
+        now = 1_000_100L; mono = 600L
+        client.record("utterance_start", "info", mapOf("source" to "recording_start"))
+        client.record("vad_start", "info", emptyMap())
+        now = 1_000_200L; mono = 700L
+        client.record("vad", "info", mapOf("bytes" to 10, "durationMs" to 50))
+        now = 1_000_300L; mono = 800L
+        client.record("execute", "info", mapOf(
+            "domain" to "vehicle", "operationId" to "climate.set", "result" to "applied",
+            "intent" to "vehicle/climate",
+        ))
+        now = 1_000_500L; mono = 1_000L
+        client.recordFor("turn-v2", "tts_play_start", "info", emptyMap())
+        now = 1_000_900L; mono = 1_400L
+        client.recordFor("turn-v2", "tts_play_end", "info", mapOf("event" to "completed"))
+        now = 1_001_000L; mono = 1_500L
+        client.end("turn-v2", "completed")
+
+        val legacy = takeRequest("/api/telemetry/round")
+        val legacyBody = JSONObject(legacy.body.readUtf8())
+        assertEquals("wake", legacyBody.getString("source"), "v1 source 也必须使用真实 entryType")
+        val legacyEvents = legacyBody.getJSONArray("events")
+        assertEquals("wake", legacyEvents.getJSONObject(0).getJSONObject("payload").getString("entryType"))
+
+        val request = takeRequest("/api/v2/telemetry/ingest")
+        val body = v2Envelope(request)
+        assertEquals(2, body.getInt("schemaVersion"))
+        assertEquals("demo-1", body.getString("deviceId"))
+        assertEquals("Xiaomi 14", body.getString("deviceModel"))
+        assertEquals("open", body.getString("appFlavor"))
+        assertEquals("1.5.0", body.getString("appVersion"))
+        assertEquals("cfg-abc", body.getString("configVersion"))
+        assertEquals("wifi", body.getString("networkType"))
+        val health = body.getJSONObject("clientHealth")
+        assertTrue(health.has("seqStart") && health.has("seqEnd"), "clientHealth 必须带 seq 区间")
+        assertEquals(1L, health.getLong("seqStart"), "首轮 device_seq 从 1 开始")
+        assertEquals(1L, health.getLong("seqEnd"), "turn envelope seqStart == seqEnd == new device_seq")
+        assertEquals(health.getLong("seqStart"), health.getLong("seqEnd"))
+        assertEquals(0, health.getInt("droppedJson"))
+        assertEquals(0, health.getInt("droppedAudio"))
+        assertTrue(health.has("bufferedRounds"))
+
+        val events = body.getJSONArray("events")
+        assertEquals(7, events.length())
+        fun find(stage: String, occurrence: Int = 0): JSONObject {
+            var seen = 0
+            for (i in 0 until events.length()) {
+                val event = events.getJSONObject(i)
+                if (event.getString("stage") == stage) {
+                    if (seen == occurrence) return event
+                    seen++
+                }
+            }
+            throw AssertionError("missing $stage")
+        }
+        for (i in 0 until events.length()) {
+            val event = events.getJSONObject(i)
+            assertEquals("turn-v2", event.getString("turnId"))
+            assertEquals("session-v2", event.getString("sessionId"))
+            assertEquals("client", event.getString("emitter"))
+            assertEquals("turn-v2:client:$i", event.getString("eventUid"), "eventUid 必须确定性 turnId:emitter:seq")
+            assertTrue(event.has("eventEpochMs"))
+            assertTrue(event.has("payload"))
+        }
+        val start = find("utterance_start")
+        assertEquals("point", start.getString("phase"))
+        assertEquals(1_000_100L, start.getLong("eventEpochMs"))
+        assertEquals(600L, start.getLong("deviceMonoMs"))
+        assertEquals("wake", start.getJSONObject("payload").getString("entryType"))
+        assertEquals("wake", start.getJSONObject("payload").getString("entry_type"))
+        assertEquals("start", find("vad_start").getString("phase"))
+        assertEquals("start", find("tts_play_start").getString("phase"))
+        val vad = find("vad")
+        assertEquals("end", vad.getString("phase"), "legacy vad 是 phase=end 的尾点锚")
+        assertEquals(50, vad.getInt("durationMs"))
+        assertEquals(700L, vad.getLong("deviceMonoMs"))
+        val execute = find("execute")
+        assertEquals("applied", execute.getString("result"))
+        assertEquals("vehicle", execute.getString("domain"))
+        assertEquals("climate.set", execute.getString("operationId"))
+        val playStart = find("tts_play_start")
+        val playEnd = find("tts_play_end")
+        assertEquals(playStart.getString("spanId"), playEnd.getString("spanId"), "start/end 共享 spanId")
+        assertEquals(400, playEnd.getInt("durationMs"), "无 payload duration 时用 span 差值")
+        val finished = find("turn_finished")
+        assertEquals("wake", finished.getJSONObject("payload").getString("entryType"))
+        assertEquals("completed", finished.getJSONObject("payload").getString("reason"))
+    }
+
+    @Test
+    fun `late recordFor events also go to v2 with the same turn identity and next seq`() {
+        server.enqueue(MockResponse().setResponseCode(200))
+        server.enqueue(MockResponse().setResponseCode(202))
+        val client = client(v2Enabled = true, elapsedMs = { 42L })
+        client.onSessionId("session-late")
+        client.begin("turn-late", "text")
+        client.record("utterance_start", "info", emptyMap())
+        client.end("turn-late", "done")
+        val round = v2Envelope(takeRequest("/api/v2/telemetry/ingest"))
+        assertEquals(2, round.getJSONArray("events").length(), "utterance_start + turn_finished")
+
+        server.enqueue(MockResponse().setResponseCode(200))
+        server.enqueue(MockResponse().setResponseCode(202))
+        client.recordFor("turn-late", "tts_play_end", "error", mapOf("event" to "failed", "result" to "failed"))
+        val late = JSONObject(takeRequest("/api/telemetry/events").body.readUtf8())
+        val lateEvent = late.getJSONArray("events").getJSONObject(0)
+        assertEquals(2, lateEvent.getInt("seq"))
+
+        val envelope = v2Envelope(takeRequest("/api/v2/telemetry/ingest"))
+        val event = envelope.getJSONArray("events").getJSONObject(0)
+        assertEquals("turn-late", event.getString("turnId"))
+        assertEquals("session-late", event.getString("sessionId"))
+        assertEquals("turn-late:client:2", event.getString("eventUid"))
+        assertEquals("failed", event.getString("result"))
+        assertEquals(42L, event.getLong("deviceMonoMs"))
+        val health = envelope.getJSONObject("clientHealth")
+        assertEquals(0L, health.getLong("seqStart"), "非轮次/迟到事件 seq 发送 0,0")
+        assertEquals(0L, health.getLong("seqEnd"), "迟到事件不新增轮次 seq")
+    }
+
+    @Test
+    fun `navigation recorder propagates trigger turnId and links v2 domain operation`() {
+        server.enqueue(MockResponse().setResponseCode(202))
+        val client = client(v2Enabled = true, elapsedMs = { 999L })
+        client.onSessionId("nav-session")
+        val record = requireNotNull(client.navigationOperationRecorder { "turn-nav" })
+        record("navigation-sample-1", "plan", "succeeded", 125)
+
+        val request = takeRequest("/api/v2/telemetry/ingest")
+        assertNull(server.takeRequest(300, TimeUnit.MILLISECONDS), "v2 开启时不再用假 round id 发 v1 导航 round")
+        val envelope = v2Envelope(request)
+        val events = envelope.getJSONArray("events")
+        val nav = events.getJSONObject(0)
+        assertEquals("navigation_operation", nav.getString("stage"))
+        assertEquals("turn-nav", nav.getString("turnId"))
+        assertEquals("nav-session", nav.getString("sessionId"))
+        assertEquals("navigation", nav.getString("domain"))
+        assertEquals("plan", nav.getString("operationId"))
+        assertEquals("succeeded", nav.getString("result"))
+        assertEquals(125, nav.getInt("durationMs"))
+        assertEquals(999L, nav.getLong("deviceMonoMs"))
+        assertEquals("navigation-sample-1:client:0", nav.getString("eventUid"))
+        assertEquals("plan", nav.getJSONObject("payload").getString("operation"))
+        val feedback = events.getJSONObject(1)
+        assertEquals("first_feedback", feedback.getString("stage"))
+        assertEquals("turn-nav", feedback.getString("turnId"))
+        assertEquals("navigation_start", feedback.getJSONObject("payload").getString("anchor"))
+    }
+
+    @Test
+    fun `navigation without trigger turnId is a system level v2 event`() {
+        server.enqueue(MockResponse().setResponseCode(202))
+        val client = client(v2Enabled = true)
+        client.onSessionId("nav-session")
+        val record = requireNotNull(client.navigationOperationRecorder())
+        record("navigation-sample-2", "plan", "failed", 50)
+
+        val envelope = v2Envelope(takeRequest("/api/v2/telemetry/ingest"))
+        val nav = envelope.getJSONArray("events").getJSONObject(0)
+        assertTrue(!nav.has("turnId") || nav.isNull("turnId"), "未知 turnId 不得使用假 round id")
+        assertEquals("navigation", nav.getString("domain"))
+        assertEquals("plan", nav.getString("operationId"))
+        assertEquals("failed", nav.getString("result"))
+        assertEquals(1, envelope.getJSONArray("events").length(), "系统级导航失败不产生 first_feedback")
+    }
+
+    @Test
+    fun `first feedback is recorded at most once per turn`() {
+        server.enqueue(MockResponse().setResponseCode(200))
+        server.enqueue(MockResponse().setResponseCode(202))
+        val client = client(v2Enabled = true, elapsedMs = { 10L })
+        client.begin("turn-fb", "followup")
+        client.record("utterance_start", "info", emptyMap())
+        client.recordFor("turn-fb", "first_feedback", "info", mapOf("anchor" to "stream_caption"))
+        client.recordFor("turn-fb", "first_feedback", "info", mapOf("anchor" to "execute_applied"))
+        client.record("first_feedback", "info", mapOf("anchor" to "tts_play_start"))
+        client.end("turn-fb")
+        val legacy = JSONObject(takeRequest("/api/telemetry/round").body.readUtf8())
+        val legacyEvents = legacy.getJSONArray("events")
+        val firstFeedbackCount = (0 until legacyEvents.length()).count {
+            legacyEvents.getJSONObject(it).getString("stage") == "first_feedback"
+        }
+        assertEquals(1, firstFeedbackCount)
+        val envelope = v2Envelope(takeRequest("/api/v2/telemetry/ingest"))
+        val events = envelope.getJSONArray("events")
+        val v2Count = (0 until events.length()).count { events.getJSONObject(it).getString("stage") == "first_feedback" }
+        assertEquals(1, v2Count)
+    }
+
+    @Test
+    fun `tts play interrupted gets explicit barge in type`() {
+        server.enqueue(MockResponse().setResponseCode(200))
+        server.enqueue(MockResponse().setResponseCode(202))
+        val client = client(v2Enabled = true)
+        client.begin("turn-barge", "wake")
+        client.recordFor("turn-barge", "tts_play_interrupted", "warn", mapOf("reason" to "new_turn"))
+        client.recordFor("turn-barge", "tts_play_interrupted", "warn", mapOf("reason" to "interaction_closed"))
+        client.end("turn-barge")
+        val envelope = v2Envelope(takeRequest("/api/v2/telemetry/ingest"))
+        val events = envelope.getJSONArray("events")
+        assertEquals("user_barge_in", events.getJSONObject(0).getJSONObject("payload").getString("bargeInType"))
+        assertEquals("system_preempted", events.getJSONObject(1).getJSONObject("payload").getString("bargeInType"))
     }
 }
