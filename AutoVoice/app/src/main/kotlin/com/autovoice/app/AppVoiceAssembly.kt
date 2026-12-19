@@ -19,6 +19,7 @@ import com.autovoice.voicebusiness.ContextCoordinator
 import com.autovoice.voicebusiness.ContextualInput
 import com.autovoice.voicebusiness.bindTo
 import com.autovoice.voicebusiness.dialog.DialogueSnapshot
+import com.autovoice.voicebusiness.effect.EffectDispatcher
 import com.autovoice.voicecore.DemoConfig
 import com.autovoice.voicecore.health.ChannelComponentReporting
 import com.autovoice.voiceengine.android.EnginePlatformPorts
@@ -81,6 +82,7 @@ internal class AppVoiceAssembly(private val context: Context) : VoiceSessionFact
                 },
                 captureNavigation = navigationInput::wireContext,
                 captureContext = contexts::freeze,
+                taskContext = true,
             )
             cleanup.addLast { owner.close() }
             val telemetryScope = CoroutineScope(SupervisorJob() + Dispatchers.IO)
@@ -90,10 +92,17 @@ internal class AppVoiceAssembly(private val context: Context) : VoiceSessionFact
                 telemetry.close()
                 telemetryScope.cancel()
             }
-            val bindings = ApplicationGatewayBindings(owner, onGuideChanged,
+            val dmRef = AtomicReference<VoiceBusinessService?>()
+            val bindings = ApplicationGatewayBindings(owner, { guide ->
+                onGuideChanged(guide)
+                if (!guide.generating && guide.turnId.isNotBlank()) {
+                    dmRef.get()?.completeExternalStream(guide.turnId, failed = guide.error != null)
+                }
+            },
                 onLost = {
                     contexts.reset()
                     navigationInput.connectionLost()
+                    dmRef.get()?.resetDialogue()
                 },
             )
             cleanup.addLast { bindings.close() }
@@ -112,11 +121,10 @@ internal class AppVoiceAssembly(private val context: Context) : VoiceSessionFact
                 }, { stage, level, data -> outputRef.get()?.acceptPlaybackEvent(stage, level, data) },
                     reporting.reporter("playback"), reporting.reporter("render_reference")))
             cleanup.addLast { driver.close() }
-            val dmRef = AtomicReference<VoiceBusinessService?>()
             val output = createTtsOutput(
                 synthesizer = bindings.ttsSynthesizer, cacheDir = File(context.filesDir, "tts_cache"),
                 driver = driver, scope = scope,
-                isCurrentTurn = { dmRef.get()?.conversation?.isCurrentTurn(it) == true },
+                isCurrentTurn = { dmRef.get()?.conversation?.isCurrentRecord(it) == true },
                 isCurrentRealtime = { voice.app.isCurrentRealtimeOutput(it.generation) },
                 events = TtsEventSink { stage, level, payload ->
                     telemetry.recordFor(payload["turnId"] as? String ?: "", stage, level, payload - "turnId")
@@ -127,14 +135,33 @@ internal class AppVoiceAssembly(private val context: Context) : VoiceSessionFact
             outputRef.set(output)
             bindings.travelGuide.onNarration = output::narrate
             val business = DefaultBusinessHandler(vehicle,
-                onVehicleApplied = onVehicleApplied, onConversationMode = onConversationMode,
+                onVehicleApplied = onVehicleApplied,
+                onConversationMode = { enabled ->
+                    if (enabled) dmRef.get()?.resetDialogue()
+                    onConversationMode(enabled)
+                },
                 onExitDialogue = {
                     dmRef.get()?.exitCurrentDialogue()
                     onDialogueExit()
                 },
                 onTravelGuideStarted = bindings::startTravelGuide)
+            val adoptedInput = ContextualInput(navigationInput, contexts)
+            val effectDispatcher = EffectDispatcher(output, voice.dialogue, business)
+            val contextEffects = effectDispatcher.observeContext { effect ->
+                when (effect) {
+                    is com.autovoice.business.DmEffect.PublishContext -> {
+                        val domain = effect.contextPayload["domain"] as? String ?: "task"
+                        owner.publishTaskContext(effect.key.originRecordId, effect.key.ver, domain, effect.contextPayload)
+                    }
+                    is com.autovoice.business.DmEffect.CloseContext -> {
+                        owner.closeTaskContext(effect.key.originRecordId, effect.key.ver)
+                    }
+                    else -> Unit
+                }
+            }
+            cleanup.addLast { contextEffects.close() }
             val dm = VoiceBusinessService(
-                news = bindings.news,
+                documents = bindings.news,
                 tts = output, business = business, scope = scope, engine = voice.dialogue,
                 onTurnAdmitted = { turn ->
                     onCommandAdmitted(turn)
@@ -159,15 +186,20 @@ internal class AppVoiceAssembly(private val context: Context) : VoiceSessionFact
                     telemetry.recordFor(turnId, TelemetryStages.EXECUTE, "warn", mapOf("result" to "failed"))
                 },
                 onRecognizedText = onLocalRecognized,
-                adoptedInput = ContextualInput(navigationInput, contexts),
+                adoptedInput = adoptedInput,
+                onInputZoneChanged = adoptedInput::endInteraction,
                 onReplyText = onReplyText,
                 onDocumentReply = onDocumentReply,
                 onCloudPending = onCloudPending,
                 onDialogueState = onDialogueState,
                 finishOpenRounds = telemetry::finishOpenRounds,
                 endRound = telemetry::end,
+                effectDispatcher = effectDispatcher,
             )
             dmRef.set(dm)
+            navigationInput.bindTaskCoordinator(dm.tasks) {
+                dm.conversation.snapshot.value.sessionId
+            }
             cleanup.addLast { dm.close() }
             val registration = dm.bindTo(voice.dialogue)
             cleanup.addLast { registration.unregister() }

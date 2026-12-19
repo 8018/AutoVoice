@@ -11,6 +11,7 @@ dependencies {
     implementation(project(":common:api"))
     implementation(libs.coroutines.core)
     testImplementation(libs.junit)
+    testImplementation(libs.coroutines.test)
 }
 
 tasks.test { useJUnitPlatform() }

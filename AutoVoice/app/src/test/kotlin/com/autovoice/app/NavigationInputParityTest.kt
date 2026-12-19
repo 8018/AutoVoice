@@ -12,6 +12,9 @@ import com.autovoice.voicecore.*
 import com.google.gson.JsonObject
 import com.google.gson.JsonParser
 import kotlinx.coroutines.*
+import kotlinx.coroutines.test.advanceTimeBy
+import kotlinx.coroutines.test.runCurrent
+import kotlinx.coroutines.test.runTest
 import org.junit.jupiter.api.Assertions.*
 import org.junit.jupiter.api.Test
 
@@ -85,7 +88,7 @@ class NavigationInputParityTest {
         assertNotSame(old, refreshed)
         inputs.presented(refreshed)
         inputs.click(old, "B")
-        assertEquals(1L, inputs.current!!.identity.revision)
+        assertEquals(1, inputs.current!!.key.ver)
         inputs.capture("late")
         respond("退出对话", "exit")
         inputs.adopt(AdoptedTurn("late", "第二个"))
@@ -274,7 +277,7 @@ class NavigationInputParityTest {
         assertNull(inputs.current)
         offer()
         assertFalse(inputs.dispatched(start))
-        assertEquals(1L, inputs.current!!.identity.revision)
+        assertEquals(1, inputs.current!!.key.ver)
     }
 
     private fun proposal(turn: String = "offer", purpose: String = "NAVIGATE", stream: Boolean = false): GatewayMessage {
@@ -288,7 +291,7 @@ class NavigationInputParityTest {
         return GatewayMessage(if (stream) "audio_reply_end" else "reply", payload)
     }
 
-    private inner class Fixture(var active: String? = null) {
+    private inner class Fixture(var active: String? = null, timerScope: CoroutineScope? = null) {
         var time = 20L
         val effects = mutableListOf<NavigationOperation>()
         val stopped = mutableListOf<String>()
@@ -299,6 +302,7 @@ class NavigationInputParityTest {
             publish = { panel = it }, dispatch = { effects += it }, activeTrip = { active },
             stopExternal = { externalStops++; "请求高德退出" },
             stopNavigation = { stopped += it; "停止" }, exitDialogue = { exits++ }, now = { time },
+            timerScope = timerScope,
         )
         fun offer(purpose: String = "NAVIGATE", drawn: Boolean = true): NavigationPanel {
             inputs.capture("offer")
@@ -414,7 +418,7 @@ class NavigationInputParityTest {
             show("replacement")
         }
         inputs.click(old, requireNotNull(old.confirm))
-        assertNotEquals(old.identity, inputs.current!!.identity)
+        assertNotEquals(old.identity, inputs.current!!.key)
         assertEquals(Step.CONFIRM_TRIP, inputs.current!!.context.step)
         assertTrue(operations.isEmpty())
     }
@@ -448,7 +452,7 @@ class NavigationInputParityTest {
             inputs.adopt(AdoptedTurn("late", "第三个"))
             inputs.click(displayed, "A")
             val prepare = effects.single()
-            assertEquals(2L, prepare.identity.revision)
+            assertEquals(2, prepare.identity.ver)
             assertEquals("B", prepare.trip.stops.single().selectedId)
             assertTrue(prepare.effect is TripEffect.Prepare)
             inputs.complete(prepare, TripEvent.Prepared(prepare.effect.operationId, true))
@@ -465,7 +469,7 @@ class NavigationInputParityTest {
         for ((index, text) in listOf("不要去第二个", "他说“第二个”", "翻译第二个", "第二个用英语怎么说", "好").withIndex()) {
             respond(text, "turn$index")
         }
-        assertEquals(1L, inputs.current!!.identity.revision)
+        assertEquals(1, inputs.current!!.key.ver)
         inputs.capture("pending")
         inputs.connectionLost()
         inputs.adopt(AdoptedTurn("pending", "第二个"))
@@ -552,5 +556,47 @@ class NavigationInputParityTest {
         inputs.capture("draft", "先去乙，再回家")
         inputs.adopt(AdoptedTurn("draft", "", draft))
         assertNull(inputs.current)
+    }
+
+    @Test fun `AC-RACE-8 out of range ordinal clarifies keeps candidates and advances ver`() = with(Fixture()) {
+        val shown = offer()
+        assertEquals(3, shown.options.size)
+        val before = requireNotNull(inputs.current).key
+
+        inputs.capture("voice", "第五个")
+        val clarification = inputs.adopt(AdoptedTurn("voice", "第五个"))
+
+        assertTrue(clarification!!.contains("3"))
+        val refreshedTask = requireNotNull(inputs.current)
+        assertEquals(before.sessionId, refreshedTask.key.sessionId)
+        assertEquals(before.originRecordId, refreshedTask.key.originRecordId)
+        assertEquals(before.ver + 1, refreshedTask.key.ver)
+        assertEquals(Step.CHOOSE_STOP, refreshedTask.context.step)
+        val refreshed = requireNotNull(panel)
+        assertEquals(refreshedTask.key, refreshed.identity)
+        assertEquals(shown.options.map { it.first }, refreshed.options.map { it.first })
+
+        inputs.presented(refreshed)
+        inputs.capture("pick", "第二个")
+        inputs.adopt(AdoptedTurn("pick", "第二个"))
+        assertTrue(requireNotNull(inputs.current).key.ver > refreshedTask.key.ver)
+    }
+
+    @Test
+    fun `navigation waiting question survives the listen window then expires at its own deadline`() = runTest {
+        val fixture = Fixture(timerScope = backgroundScope)
+        val shown = fixture.offer()
+        fixture.time = 10_000
+        advanceTimeBy(10_000)
+        runCurrent()
+        assertEquals(shown.identity, fixture.panel?.identity)
+        assertNotNull(fixture.inputs.current)
+
+        fixture.time = 30_020
+        advanceTimeBy(20_000)
+        runCurrent()
+        assertNull(fixture.panel)
+        assertNull(fixture.inputs.current)
+        assertTrue(fixture.effects.isEmpty())
     }
 }

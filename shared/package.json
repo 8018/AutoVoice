@@ -3,7 +3,10 @@
   "private": true,
   "type": "module",
   "scripts": {
-    "test": "node validate-fixtures.mjs && node --test nlu-result.test.mjs"
+    "test": "node validate-fixtures.mjs && node nlu-result.test.mjs && node verify-operations-consistency.test.mjs && node validate-protocol-conformance.mjs",
+    "test:protocol": "node validate-protocol-conformance.mjs",
+    "test:operations": "node verify-operations-consistency.test.mjs",
+    "verify:operations": "node verify-operations-consistency.mjs"
   },
   "devDependencies": {
     "ajv": "^8.17.1",

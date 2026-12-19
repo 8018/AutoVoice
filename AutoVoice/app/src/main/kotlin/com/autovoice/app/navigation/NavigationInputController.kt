@@ -3,18 +3,25 @@ package com.autovoice.app.navigation
 import com.autovoice.business.AdoptedInputHandler
 import com.autovoice.business.AdoptedTurn
 import com.autovoice.business.DomainSummary
+import com.autovoice.business.TaskCoordinator
+import com.autovoice.business.TaskEndReason
+import com.autovoice.business.dialog.DialogActResolver
 import com.autovoice.navigation.*
 import com.autovoice.protocol.navigation.NavigationWire
 import com.autovoice.voicecore.Intent
-import com.autovoice.voicebusiness.dialog.DialogueTask
-import com.autovoice.voicebusiness.dialog.TaskIdentity
+import com.autovoice.business.DialogueTask
+import com.autovoice.business.TaskKey
 import com.autovoice.voicebusiness.navigation.*
 import com.autovoice.voicebusiness.navigation.NavigationOperation as TripOperation
 import java.util.UUID
+import kotlinx.coroutines.CoroutineScope
+import kotlinx.coroutines.Job
+import kotlinx.coroutines.delay
+import kotlinx.coroutines.launch
 
 /** The UI only receives labels, opaque target IDs and the identity of this exact question. */
 class NavigationPanel internal constructor(
-    val identity: TaskIdentity,
+    val identity: TaskKey,
     val expectationId: String,
     val prompt: String,
     val options: List<Pair<String, String>>,
@@ -26,33 +33,6 @@ class NavigationPanel internal constructor(
 ) {
     internal fun choices() = if (options.isEmpty() || target == null) null
         else PresentedChoices(identity, expectationId, target, options.map { it.first }, startOffered)
-}
-
-/** Only used for rendered lists. Never strip a wake word from confirmation or cancellation commands. */
-internal object CandidateAnswer {
-    private val wake = Regex("^(?:小麦小麦|你好麦麦|你好小麦|你好飞飞|飞飞)[，,]?")
-    private val ordinal = Regex("(?:我要|我选|就选|就要|选择|选|就)?第?([一二三四五12345两])(?:个|家|条|站|项|号)吧?")
-    private val repeat = Regex(
-        "(?:候选|地点|选项|站点)?(?:还有|有|都)?(?:哪些|哪几个|哪几家)(?:候选|地点|选项|站点)?(?:呢|啊)?" +
-            "|(?:再说|重说|重复|再念|再播报)(?:一遍|一次)|没听清|怎么选|选哪个"
-    )
-
-    fun normalize(text: String): String {
-        val body = text.replaceFirst(wake, "").trimEnd('？', '?')
-        val match = ordinal.matchEntire(body) ?: return text
-        return "第" + match.groupValues[1].replace("两", "二") + "个"
-    }
-
-    fun reminder(panel: NavigationPanel, text: String): String? {
-        val phrase = text.trimEnd('？', '?')
-        return when {
-            phrase.isBlank() -> ""
-            wake.matches(phrase) || phrase in setOf("你好", "在吗", "小麦", "麦麦", "等一下", "稍等") ->
-                "请说列表中的序号或地点名称"
-            repeat.matches(phrase) -> panel.prompt
-            else -> null
-        }
-    }
 }
 
 private fun DialogueTask<TripState>.panel(): NavigationPanel {
@@ -111,7 +91,7 @@ private fun DialogueTask<TripState>.panel(): NavigationPanel {
         else -> null
     }
     val prefix = if (state.step == Step.NEED_STOP && stop != null) NavigationWire.REFINE_EXPECTATION_PREFIX else "expect-"
-    return NavigationPanel(identity, prefix + identity.revision, prompt, options, confirm,
+    return NavigationPanel(key, prefix + key.ver, prompt, options, confirm,
         state.step, stop?.id ?: plan?.id, offerStart)
 }
 
@@ -129,6 +109,7 @@ internal class NavigationInputController(
     private val editing: InTripEditing? = null,
     private val supportsEdit: () -> Boolean = { false },
     private val now: () -> Long = System::currentTimeMillis,
+    private val timerScope: CoroutineScope? = null,
 ) : AdoptedInputHandler {
     private class Turn(
         val input: InputSnapshot, val shown: NavigationPanel?, val active: String?, val text: String?,
@@ -139,7 +120,10 @@ internal class NavigationInputController(
     )
     private val turns = linkedMapOf<String, Turn>()
     private val adapter = NavigationWireAdapter(savedPlace)
+    private var sharedTaskCoordinator: TaskCoordinator<Any>? = null
+    private var sessionIdProvider: () -> String? = { null }
     @Volatile private var epoch = 1L
+    private var expiryJob: Job? = null
     @Volatile private var rendered: NavigationPanel? = null
     @Volatile private var paused: NavigationPanel? = null
     @Volatile private var projection: NavigationPanel? = null
@@ -166,14 +150,44 @@ internal class NavigationInputController(
         }, question != null || "expectation" in edit)
     }
 
-    private fun newOwner(generation: Long) = NavigationTaskUseCase(generation, onChanged = { task, _ ->
-        if (generation == epoch) {
-            rendered = null
-            paused = null
-            projection = task?.panel()
-            publish(projection)
-        }
-    }, dispatch = { if (generation == epoch) dispatch(it) })
+    private fun newOwner(generation: Long) = NavigationTaskUseCase(
+        generation,
+        sharedTasks = sharedTaskCoordinator,
+        currentSessionId = { sessionIdProvider() ?: "navigation-session-$generation" },
+        onChanged = { task, _ ->
+            if (generation == epoch) {
+                cancelExpiry()
+                rendered = null
+                paused = null
+                projection = task?.panel()
+                publish(projection)
+            }
+        },
+        dispatch = { if (generation == epoch) dispatch(it) },
+    )
+
+    /**
+     * Attaches this UI boundary to the single TaskCoordinator owned by the active DM instance.
+     * Called by the composition root before the engine starts accepting input.
+     */
+    @Synchronized fun bindTaskCoordinator(
+        coordinator: TaskCoordinator<Any>,
+        sessionId: () -> String? = { null },
+    ) {
+        if (sharedTaskCoordinator === coordinator) return
+        cancelExpiry()
+        tasks.close()
+        sharedTaskCoordinator = coordinator
+        sessionIdProvider = sessionId
+        ++epoch
+        editing?.clear()
+        turns.clear()
+        rendered = null
+        paused = null
+        projection = null
+        tasks = newOwner(epoch)
+        publish(null)
+    }
 
     /** An online reconnection never reactivates a pending offer or authorization. */
     fun connectionLost() = reset()
@@ -181,9 +195,13 @@ internal class NavigationInputController(
     override fun endInteraction() = reset()
 
     @Synchronized fun reset() {
+        cancelExpiry()
+        tasks.close()
+        ++epoch
+        sharedTaskCoordinator?.abortActive(TaskEndReason.CANCELLED)
         editing?.clear()
         turns.clear()
-        tasks = newOwner(++epoch)
+        tasks = newOwner(epoch)
         rendered = null
         paused = null
         projection = null
@@ -193,10 +211,29 @@ internal class NavigationInputController(
     @Synchronized fun presented(panel: NavigationPanel) {
         if (editing?.presented(panel) == true) return
         val task = current ?: return
-        if (projection === panel && panel !== rendered && panel.identity == task.identity) {
+        if (projection === panel && panel !== rendered && panel.identity == task.key) {
             if (paused == null) expiresAt = now() + (task.expectation?.listenWindowMs ?: 30_000L)
             paused = null
             rendered = panel
+            armExpiry(epoch, task.key, expiresAt)
+        }
+    }
+
+    private fun cancelExpiry() {
+        expiryJob?.cancel()
+        expiryJob = null
+    }
+
+    private fun armExpiry(generation: Long, key: TaskKey, deadline: Long) {
+        cancelExpiry()
+        val scope = timerScope ?: return
+        expiryJob = scope.launch {
+            delay((deadline - now()).coerceAtLeast(0))
+            synchronized(this@NavigationInputController) {
+                if (generation == epoch && now() >= deadline && current?.key == key) {
+                    tasks.expireWaiting(key)
+                }
+            }
         }
     }
 
@@ -205,7 +242,7 @@ internal class NavigationInputController(
         val panel = rendered?.takeIf { now() < expiresAt }
         val suspended = paused
         val input = tasks.capture(turnId, epoch, (panel ?: suspended?.takeIf { now() < expiresAt })?.choices())
-        val shown = panel?.takeIf { it.identity == input.stamp.identity }
+        val shown = panel?.takeIf { it.identity == input.stamp.key }
         val active = activeTrip()
         val edit = editing?.capture()
         turns[turnId] = Turn(input, shown, active, text, edit, suspended, summary(shown, active != null, edit?.active != null))
@@ -219,14 +256,14 @@ internal class NavigationInputController(
     @Synchronized fun wireContext(turnId: String): NavigationWire.Reference {
         capture(turnId)
         val turn = turns.getValue(turnId)
-        val base = turn.input.stamp.identity?.base()
+        val base = turn.input.stamp.key?.base()
         return NavigationWire.Reference(turnId, base, base?.let { turn.shown?.expectationId ?: "pending-${it.revision()}" })
     }
 
     fun contextFor(operation: TripOperation): NavigationWire.Reference? {
         if (!tasks.owns(operation)) return null
         return NavigationWire.Reference(operation.effect.operationId, operation.identity.base(),
-            "expect-${operation.identity.revision}")
+            "expect-${operation.identity.ver}")
     }
 
     fun complete(operation: TripOperation, event: TripEvent): Admission = tasks.complete(operation, event)
@@ -235,22 +272,22 @@ internal class NavigationInputController(
     /** Saving a place consumes only this displayed question and never selects a destination. */
     fun takeForAddressBook(panel: NavigationPanel, id: String): Place? {
         val task = current ?: return null
-        if (panel !== rendered || panel.identity != task.identity || panel.step != Step.CHOOSE_STOP ||
+        if (panel !== rendered || panel.identity != task.key || panel.step != Step.CHOOSE_STOP ||
             now() >= expiresAt || panel.options.none { it.first == id }) return null
         val stop = task.context.trip.stops.singleOrNull { it.id == panel.target } ?: return null
         val place = stop.choices.singleOrNull { it.id == id && it.savedVersion == null } ?: return null
         val input = tasks.capture(UUID.randomUUID().toString(), epoch, panel.choices())
-        if (input.stamp.identity != panel.identity || panel !== rendered) return null
+        if (input.stamp.key != panel.identity || panel !== rendered) return null
         return place.takeIf { tasks.submit(input, TripEvent.Cancel) == Admission.ACCEPTED }
     }
 
     fun click(panel: NavigationPanel, id: String?): String {
         editing?.click(panel, id)?.let { return it }
-        if (panel !== rendered || panel.identity != current?.identity) return ""
+        if (panel !== rendered || panel.identity != current?.key) return ""
         if (id != null && now() >= expiresAt) return "选择已过期，请重新查询"
         val turnId = UUID.randomUUID().toString()
         val input = tasks.capture(turnId, epoch, panel.choices())
-        if (input.stamp.identity != panel.identity || panel !== rendered) return ""
+        if (input.stamp.key != panel.identity || panel !== rendered) return ""
         val event = if (id == null) TripEvent.Cancel else if (id == panel.confirm) {
             confirmation(panel, turnId)
         } else select(panel, id, turnId)
@@ -259,7 +296,7 @@ internal class NavigationInputController(
 
     @Synchronized private fun pauseQuestion(captured: Turn) {
         val panel = captured.shown ?: return
-        if (panel !== rendered || panel.identity != current?.identity) return
+        if (panel !== rendered || panel.identity != current?.key) return
         paused = panel
         rendered = null
         projection = null
@@ -271,7 +308,7 @@ internal class NavigationInputController(
         val choice = Regex("刚才(?:那个)?(.+?)选第([一二三123])个").matchEntire(text)
         if (choice == null && text !in setOf("继续导航", "继续刚才的导航", "返回上一个任务")) return null
         val task = current ?: return ""
-        if (paused !== panel || task.identity != panel.identity || now() >= expiresAt ||
+        if (paused !== panel || task.key != panel.identity || now() >= expiresAt ||
             captured.active != activeTrip() || task.context.replacing != captured.active)
             return "行程或选择已变化，请重新查询"
         if (choice != null && panel.step == Step.CHOOSE_STOP) {
@@ -299,7 +336,7 @@ internal class NavigationInputController(
         val shown = captured.shown
         val raw = (captured.text?.takeIf { it.isNotBlank() } ?: (if (turn.cloud) captured.finalText else null) ?: turn.text)
             .filterNot(Char::isWhitespace).trimEnd('。', '！', '!', '.')
-        val text = if (shown?.options?.isNotEmpty() == true) CandidateAnswer.normalize(raw) else raw
+        val text = if (shown?.options?.isNotEmpty() == true) DialogActResolver.normalizeCandidateAnswer(raw) else raw
         if (input.sessionEpoch != epoch) return if (navigation || shown != null) "" else null
         if (turn.cloud && intent?.domain == "navigation") return "导航回复已失效，请重新查询"
         // Stopping the active map and exiting speech are independent of the editable draft.
@@ -319,18 +356,18 @@ internal class NavigationInputController(
         val interruption = shown != null &&
             Regex("天气(?:怎么样|如何|预报|情况)?[?？]?$|空调|车窗|播放|下一首|音量").containsMatchIn(text)
         if (!navigation && (intent != null || interruption)) {
-            if (input.stamp.identity == current?.identity) {
+            if (input.stamp.key == current?.key) {
                 if (intent != null) editing?.pause(captured.edit)
                 pauseQuestion(captured)
             }
             return null
         }
-        if (input.stamp.identity != current?.identity) {
+        if (input.stamp.key != current?.key) {
             return if (navigation || shown != null) "" else null
         }
         if (shown != null && (shown !== rendered || now() >= expiresAt)) return "选择已过期，请重新查询"
         if (shown != null && shown.options.isNotEmpty() && intent == null)
-            CandidateAnswer.reminder(shown, text)?.let { return it }
+            DialogActResolver.reminder(shown.prompt, text)?.let { return it }
         val decoded = if (proposal == null) null else {
             if (!turn.cloud || intent != null) return ""
             adapter.decode(proposal, input) ?: return "导航回复已失效，请重新查询"
@@ -348,7 +385,7 @@ internal class NavigationInputController(
             if (enabled) editing.accept(captured.edit, text, offer)?.let { return it }
         }
         if (text in setOf("不用导航了", "取消导航", "取消", "放弃行程")) {
-            if (input.stamp.identity == null && !navigation && text == "取消") return null
+            if (input.stamp.key == null && !navigation && text == "取消") return null
             return submit(input, TripEvent.Cancel)
         }
         when (val command = saved) {
@@ -364,10 +401,14 @@ internal class NavigationInputController(
         if (text.isNotEmpty() && Regex("不要去|别去|翻译|怎么说|[“”「」\"《》]|他说|她说|我说的是").containsMatchIn(text)) {
             return if (navigation) "请直接说明要选择的地点" else null
         }
-        val ordinal = Regex("^(?:选|选择|去)?第?([一二三123])(?:个|家|条)?$").matchEntire(text)
-        if (ordinal != null) {
-            val i = "一二三123".indexOf(ordinal.groupValues[1]) % 3
-            val id = shown?.options?.getOrNull(i)?.first ?: return if (navigation) "" else null
+        val selectedIndex = DialogActResolver.resolve(text).selectedIndex
+        if (selectedIndex != null) {
+            val id = shown?.options?.getOrNull(selectedIndex)?.first
+            if (id == null) {
+                if (shown == null) return if (navigation) "" else null
+                if (tasks.refresh(input) != Admission.ACCEPTED) return ""
+                return "只有${shown.options.size}个选项，请说列表中的序号或地点名称"
+            }
             return submit(input, select(shown, id, turn.turnId))
         }
         if (text in setOf("好", "好的", "确认", "确认导航", "确认预览", "去这里", "导航去这里", "开始导航")) {

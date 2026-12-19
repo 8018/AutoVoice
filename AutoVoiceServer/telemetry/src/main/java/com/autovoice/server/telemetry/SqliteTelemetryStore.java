@@ -68,10 +68,16 @@ public class SqliteTelemetryStore {
                       id INTEGER PRIMARY KEY AUTOINCREMENT,
                       utterance_id TEXT NOT NULL,
                       stage TEXT NOT NULL, ts_ms INTEGER NOT NULL,
-                      level TEXT NOT NULL, payload_json TEXT
+                      level TEXT NOT NULL, payload_json TEXT,
+                      session_id TEXT, record_id TEXT, seq INTEGER
                     )
                     """);
+            // Additive migration for databases created before telemetry identity existed.
+            ensureColumn(c, "events", "session_id", "TEXT");
+            ensureColumn(c, "events", "record_id", "TEXT");
+            ensureColumn(c, "events", "seq", "INTEGER");
             st.execute("CREATE INDEX IF NOT EXISTS idx_events_utt ON events(utterance_id)");
+            st.execute("CREATE INDEX IF NOT EXISTS idx_events_round_seq ON events(utterance_id, seq)");
             st.execute("CREATE INDEX IF NOT EXISTS idx_navigation_hello ON events(ts_ms) WHERE stage='navigation_handshake'");
             st.execute("CREATE INDEX IF NOT EXISTS idx_quality_window ON rounds(source,start_ms,utterance_id)");
             st.execute("CREATE INDEX IF NOT EXISTS idx_rounds_created ON rounds(created_ms)");
@@ -90,6 +96,25 @@ public class SqliteTelemetryStore {
             st.execute("PRAGMA busy_timeout=5000");
         }
         return c;
+    }
+
+    private static void ensureColumn(Connection c, String table, String column, String type)
+            throws SQLException {
+        boolean found = false;
+        try (Statement st = c.createStatement();
+             ResultSet rs = st.executeQuery("PRAGMA table_info(" + table + ")")) {
+            while (rs.next()) {
+                if (column.equalsIgnoreCase(rs.getString("name"))) {
+                    found = true;
+                    break;
+                }
+            }
+        }
+        if (!found) {
+            try (Statement st = c.createStatement()) {
+                st.execute("ALTER TABLE " + table + " ADD COLUMN " + column + " " + type);
+            }
+        }
     }
 
     /**
@@ -137,12 +162,17 @@ public class SqliteTelemetryStore {
         }
         try (Connection c = connect();
              PreparedStatement ps = c.prepareStatement(
-                     "INSERT INTO events (utterance_id, stage, ts_ms, level, payload_json) VALUES (?,?,?,?,?)")) {
+                     "INSERT INTO events (utterance_id, stage, ts_ms, level, payload_json,"
+                             + " session_id, record_id, seq) VALUES (?,?,?,?,?,?,?,?)")) {
             ps.setString(1, utteranceId);
             ps.setString(2, e.stage());
             ps.setLong(3, e.tsMs());
             ps.setString(4, e.level());
             ps.setString(5, payloadJson);
+            ps.setString(6, blankToNull(e.sessionId()));
+            ps.setString(7, blankToNull(e.recordId()));
+            if (e.seq() == null) ps.setNull(8, java.sql.Types.INTEGER);
+            else ps.setLong(8, e.seq());
             ps.executeUpdate();
         } catch (SQLException ex) {
             throw new IllegalStateException("insertEvent failed: " + utteranceId, ex);
@@ -152,12 +182,14 @@ public class SqliteTelemetryStore {
     /** 单轮明细：round 行不存在 → null；events 按 ts_ms 升序。 */
     public RoundDetail queryRound(String utteranceId) {
         RoundSummary summary = null;
+        String roundSessionId = null;
         try (Connection c = connect()) {
             try (PreparedStatement ps = c.prepareStatement("SELECT * FROM rounds WHERE utterance_id = ?")) {
                 ps.setString(1, utteranceId);
                 try (ResultSet rs = ps.executeQuery()) {
                     if (rs.next()) {
                         summary = mapRound(rs);
+                        roundSessionId = rs.getString("session_id");
                     }
                 }
             }
@@ -165,14 +197,25 @@ public class SqliteTelemetryStore {
                 return null;
             }
             List<TelemetryEvent> events = new ArrayList<>();
+            // Events with a source-local seq are ordered by seq (clock-offset independent).
+            // Legacy rows and server-side events without a seq follow in timestamp/insertion order.
             try (PreparedStatement ps = c.prepareStatement(
-                    "SELECT stage, ts_ms, level, payload_json FROM events WHERE utterance_id = ?"
-                            + " ORDER BY ts_ms, id")) {
+                    "SELECT stage, ts_ms, level, payload_json, session_id, record_id, seq"
+                            + " FROM events WHERE utterance_id = ?"
+                            + " ORDER BY CASE WHEN seq IS NULL THEN 1 ELSE 0 END, seq ASC, ts_ms ASC, id ASC")) {
                 ps.setString(1, utteranceId);
                 try (ResultSet rs = ps.executeQuery()) {
                     while (rs.next()) {
+                        String sessionId = rs.getString("session_id");
+                        if (sessionId == null || sessionId.isBlank()) sessionId = roundSessionId;
+                        String recordId = rs.getString("record_id");
+                        if (recordId == null || recordId.isBlank()) recordId = utteranceId;
+                        long seqValue = rs.getLong("seq");
+                        Long seq = rs.wasNull() ? null : seqValue;
                         events.add(new TelemetryEvent(rs.getString("stage"), rs.getLong("ts_ms"),
-                                rs.getString("level"), parsePayload(rs.getString("payload_json"))));
+                                rs.getString("level"), parsePayload(rs.getString("payload_json")),
+                                "", sessionId == null ? "" : sessionId, "", "", "", "", "",
+                                sessionId == null ? "" : sessionId, recordId, seq));
                     }
                 }
             }
@@ -389,5 +432,9 @@ public class SqliteTelemetryStore {
         } catch (IOException e) {
             return Map.of("_parse_error", "invalid payload");
         }
+    }
+
+    private static String blankToNull(String value) {
+        return value == null || value.isBlank() ? null : value;
     }
 }

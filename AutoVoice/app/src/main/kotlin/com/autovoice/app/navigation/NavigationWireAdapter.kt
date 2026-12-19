@@ -3,19 +3,19 @@ package com.autovoice.app.navigation
 import com.autovoice.gatewayclient.NavigationProposalWire
 import com.autovoice.navigation.*
 import com.autovoice.protocol.navigation.NavigationWire
-import com.autovoice.voicebusiness.dialog.TaskIdentity
+import com.autovoice.business.TaskKey
 import com.autovoice.voicebusiness.navigation.InputSnapshot
 import com.autovoice.voicecore.GatewayMessage
 import com.google.gson.JsonObject
 
-internal fun TaskIdentity.base() = NavigationWire.Base(taskId, revision, interactionId)
+internal fun TaskKey.base() = NavigationWire.Base(originRecordId, ver.toLong(), sessionId)
 
 /** Only the application knows both the T02 wire contract and the device domain. */
 internal class NavigationWireAdapter(private val savedPlace: (String) -> Place? = { null }) {
     fun decode(frame: GatewayMessage, input: InputSnapshot): TripEvent.Offer? {
         if (frame.type !in setOf("reply", "audio_reply_end")) return null
         val message = NavigationProposalWire.decode(frame.type, frame.payload) ?: return null
-        if (message.reference.turnId() != input.turnId || message.reference.base() != input.stamp.identity?.base()) {
+        if (message.reference.turnId() != input.turnId || message.reference.base() != input.stamp.key?.base()) {
             return null
         }
         return decodeResolution(message.payload["navigationProposal"].asJsonObject)?.let { TripEvent.Offer(it) }

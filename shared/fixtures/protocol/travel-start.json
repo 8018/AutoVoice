@@ -1,0 +1,70 @@
+{
+  "scenario" : "travel-start",
+  "handler" : "com.autovoice.server.gateway.VoiceGatewayHandler",
+  "harness" : "AutoVoiceServer/gateway GatewayProtocolConformanceTest (in-process handler; not Spring Boot)",
+  "frames" : [ {
+    "payload" : {
+      "language" : "zh-CN",
+      "protocolVersion" : "1.1",
+      "resumeToken" : "0000000000000000000000000000000000000000000000000000000000000000",
+      "serverTime" : 1700000000000,
+      "sessionId" : "session-1",
+      "sessionState" : "new"
+    },
+    "type" : "ready"
+  }, {
+    "payload" : {
+      "arbiter" : "cloud",
+      "reason" : "llm_reply",
+      "route" : "llm",
+      "timestampMs" : 1700000000000,
+      "utteranceId" : "utt-travel-1"
+    },
+    "type" : "decision"
+  }, {
+    "payload" : {
+      "actionId" : "action-1",
+      "asrText" : "plan a trip",
+      "intent" : {
+        "confidence" : 1.0,
+        "domain" : "travel",
+        "intent" : "plan_guide",
+        "schemaVersion" : "1.0",
+        "slots" : { },
+        "source" : "llm.plan_travel"
+      },
+      "kind" : "action",
+      "segmentId" : "seg-travel-1",
+      "speakText" : "Generating your travel guide"
+    },
+    "type" : "reply"
+  }, {
+    "payload" : {
+      "format" : "text/markdown",
+      "operation" : "start",
+      "segmentId" : "seg-travel-1",
+      "text" : "",
+      "utteranceId" : "utt-travel-1"
+    },
+    "type" : "document_stream"
+  }, {
+    "payload" : {
+      "format" : "text/markdown",
+      "operation" : "delta",
+      "segmentId" : "seg-travel-1",
+      "speakText" : "Hangzhou guide",
+      "text" : "# Hangzhou guide",
+      "utteranceId" : "utt-travel-1"
+    },
+    "type" : "document_stream"
+  }, {
+    "payload" : {
+      "format" : "text/markdown",
+      "operation" : "complete",
+      "segmentId" : "seg-travel-1",
+      "text" : "",
+      "utteranceId" : "utt-travel-1"
+    },
+    "type" : "document_stream"
+  } ]
+}

@@ -34,7 +34,7 @@ fun interface BusinessHandler {
 }
 
 data class BusinessCommand(
-    val turnId: String,
+    val recordId: String,
     val intent: Intent,
 ) {
     val operationId: OperationId? = OperationId.from(intent)
@@ -43,11 +43,19 @@ data class BusinessCommand(
 data class BusinessResult(
     val status: Status,
     val speakText: String? = null,
+    val continuation: Continuation = Continuation.SPEAK,
+    /** The applied operation deliberately reset its own dialogue/session while executing. */
+    val sessionBoundary: Boolean = false,
 ) {
     enum class Status { APPLIED, FAILED, DUPLICATE, REJECTED }
+    enum class Continuation { SPEAK, STREAM_DOCUMENT, EXTERNAL_STREAM }
 
     companion object {
-        fun applied(speakText: String? = null) = BusinessResult(Status.APPLIED, speakText)
+        fun applied(
+            speakText: String? = null,
+            continuation: Continuation = Continuation.SPEAK,
+            sessionBoundary: Boolean = false,
+        ) = BusinessResult(Status.APPLIED, speakText, continuation, sessionBoundary)
         fun failed() = BusinessResult(Status.FAILED)
         fun rejected() = BusinessResult(Status.REJECTED)
     }

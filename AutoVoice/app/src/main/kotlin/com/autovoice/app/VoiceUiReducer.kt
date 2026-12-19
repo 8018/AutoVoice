@@ -45,7 +45,7 @@ internal object VoiceUiReducer {
     fun dialogue(current: UiState, snapshot: DialogueSnapshot): UiState {
         val state = dialogueToUiPhase(snapshot.state)
         val followUp = when {
-            snapshot.state == DialogueState.LISTENING && snapshot.followUpOriginTurnId != null ->
+            snapshot.state == DialogueState.LISTENING && snapshot.followUpOriginRecordId != null ->
                 FollowUpPhase.LISTENING
             state == VoiceUiPhase.IDLE && current.followUp != FollowUpPhase.NONE -> FollowUpPhase.ENDED
             else -> FollowUpPhase.NONE

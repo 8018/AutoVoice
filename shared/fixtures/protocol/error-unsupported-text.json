@@ -1,0 +1,25 @@
+{
+  "scenario" : "error-unsupported-text",
+  "handler" : "com.autovoice.server.gateway.VoiceGatewayHandler",
+  "harness" : "AutoVoiceServer/gateway GatewayProtocolConformanceTest (in-process handler; not Spring Boot)",
+  "frames" : [ {
+    "payload" : {
+      "language" : "zh-CN",
+      "protocolVersion" : "1.1",
+      "resumeToken" : "0000000000000000000000000000000000000000000000000000000000000000",
+      "serverTime" : 1700000000000,
+      "sessionId" : "session-1",
+      "sessionState" : "new"
+    },
+    "type" : "ready"
+  }, {
+    "payload" : {
+      "code" : "UNSUPPORTED_CAPABILITY",
+      "message" : "input context rejected",
+      "requestId" : "req-error-text-1",
+      "segmentId" : "seg-error-text-1",
+      "sessionId" : "session-1"
+    },
+    "type" : "error"
+  } ]
+}

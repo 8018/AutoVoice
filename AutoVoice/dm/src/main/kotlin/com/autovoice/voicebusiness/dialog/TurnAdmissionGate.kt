@@ -9,7 +9,7 @@ enum class AdmissionEvidence {
     EXPLICIT_TEXT,
 }
 
-data class AdmittedTurn(val turnId: String, val evidence: AdmissionEvidence)
+data class AdmittedTurn(val recordId: String, val evidence: AdmissionEvidence)
 
 /**
  * VAD 误报隔离层。每次只保留一个待确认 capture，确认操作幂等。
@@ -17,68 +17,68 @@ data class AdmittedTurn(val turnId: String, val evidence: AdmissionEvidence)
  * 有效最终语义兜底。
  */
 class TurnAdmissionGate {
-    private var pendingCaptureId: String? = null
+    private var pendingRecordId: String? = null
     private var admitted: AdmittedTurn? = null
-    private var finalizedCaptureId: String? = null
+    private var finalizedRecordId: String? = null
     private val retired = ArrayDeque<String>()
 
     @Synchronized
-    fun open(captureId: String) {
-        if (captureId in retired) return
-        if (pendingCaptureId == captureId) return
-        pendingCaptureId = captureId
+    fun open(recordId: String) {
+        if (recordId in retired) return
+        if (pendingRecordId == recordId) return
+        pendingRecordId = recordId
         admitted = null
-        finalizedCaptureId = null
+        finalizedRecordId = null
     }
 
     @Synchronized
-    fun confirmAsr(captureId: String, source: AdmissionEvidence): AdmittedTurn? {
+    fun confirmAsr(recordId: String, source: AdmissionEvidence): AdmittedTurn? {
         require(source == AdmissionEvidence.LOCAL_ASR || source == AdmissionEvidence.CLOUD_ASR)
-        return confirm(captureId, source)
+        return confirm(recordId, source)
     }
 
     @Synchronized
-    fun confirmSemantic(captureId: String, source: AdmissionEvidence): AdmittedTurn? {
+    fun confirmSemantic(recordId: String, source: AdmissionEvidence): AdmittedTurn? {
         require(source == AdmissionEvidence.LOCAL_SEMANTIC || source == AdmissionEvidence.CLOUD_FINAL_SEMANTIC)
-        return confirm(captureId, source)
+        return confirm(recordId, source)
     }
 
     @Synchronized
-    fun confirmExplicitText(captureId: String): AdmittedTurn? =
-        confirm(captureId, AdmissionEvidence.EXPLICIT_TEXT)
+    fun confirmExplicitText(recordId: String): AdmittedTurn? =
+        confirm(recordId, AdmissionEvidence.EXPLICIT_TEXT)
 
     @Synchronized
-    fun reject(captureId: String): Boolean {
-        if (pendingCaptureId != captureId || admitted != null) return false
-        pendingCaptureId = null
-        finalizedCaptureId = null
+    fun reject(recordId: String): Boolean {
+        if (pendingRecordId != recordId || admitted != null) return false
+        pendingRecordId = null
+        finalizedRecordId = null
         return true
     }
 
     /** The endpoint can precede ASR admission. Retain it until the candidate is admitted. */
     @Synchronized
-    fun finalizeInput(captureId: String): Boolean {
-        if (pendingCaptureId != captureId) return false
-        if (finalizedCaptureId == captureId) return false
-        finalizedCaptureId = captureId
+    fun finalizeInput(recordId: String): Boolean {
+        if (pendingRecordId != recordId) return false
+        if (finalizedRecordId == recordId) return false
+        finalizedRecordId = recordId
         return true
     }
 
     @Synchronized
-    fun isInputFinalized(captureId: String): Boolean = finalizedCaptureId == captureId
+    fun isInputFinalized(recordId: String): Boolean = finalizedRecordId == recordId
 
     /** A settled response cannot be re-admitted by a delayed ASR or semantic callback. */
     @Synchronized
-    fun retire(captureId: String) {
-        if (captureId.isBlank()) return
-        if (captureId !in retired) {
-            retired.addLast(captureId)
+    fun retire(recordId: String) {
+        if (recordId.isBlank()) return
+        if (recordId !in retired) {
+            retired.addLast(recordId)
             if (retired.size > 64) retired.removeFirst()
         }
-        if (pendingCaptureId == captureId) {
-            pendingCaptureId = null
+        if (pendingRecordId == recordId) {
+            pendingRecordId = null
             admitted = null
-            finalizedCaptureId = null
+            finalizedRecordId = null
         }
     }
 
@@ -86,18 +86,18 @@ class TurnAdmissionGate {
     fun current(): AdmittedTurn? = admitted
 
     @Synchronized
-    fun owns(captureId: String): Boolean = pendingCaptureId == captureId
+    fun owns(recordId: String): Boolean = pendingRecordId == recordId
 
     @Synchronized
     fun reset() {
-        pendingCaptureId = null
+        pendingRecordId = null
         admitted = null
-        finalizedCaptureId = null
+        finalizedRecordId = null
     }
 
-    private fun confirm(captureId: String, source: AdmissionEvidence): AdmittedTurn? {
-        if (pendingCaptureId != captureId) return null
+    private fun confirm(recordId: String, source: AdmissionEvidence): AdmittedTurn? {
+        if (pendingRecordId != recordId) return null
         admitted?.let { return it }
-        return AdmittedTurn(captureId, source).also { admitted = it }
+        return AdmittedTurn(recordId, source).also { admitted = it }
     }
 }

@@ -277,6 +277,42 @@ class TelemetryClientTest {
     }
 
     @Test
+    fun `events keep session record and monotonic seq including late recordFor events`() {
+        server.enqueue(MockResponse().setResponseCode(200))
+        server.enqueue(MockResponse().setResponseCode(200))
+        val client = client(clock = { 100L })
+        client.onSessionId("session-identity")
+        client.begin("record-identity")
+        client.record("first", "info", mapOf("n" to 1))
+        client.record("second", "info", mapOf("n" to 2))
+        client.end("record-identity")
+        client.recordFor("record-identity", "late", "info", mapOf("n" to 3))
+
+        val requests = listOf(
+            requireNotNull(server.takeRequest(5, TimeUnit.SECONDS)),
+            requireNotNull(server.takeRequest(5, TimeUnit.SECONDS)),
+        )
+        val round = requests.first { it.path == "/api/telemetry/round" }
+        val late = requests.first { it.path == "/api/telemetry/events" }
+        val roundBody = JSONObject(round.body.readUtf8())
+        assertEquals("record-identity", roundBody.getString("recordId"))
+        assertEquals("session-identity", roundBody.getString("sessionId"))
+        val roundEvents = roundBody.getJSONArray("events")
+        assertEquals(2, roundEvents.length())
+        assertEquals(0L, roundEvents.getJSONObject(0).getLong("seq"))
+        assertEquals(1L, roundEvents.getJSONObject(1).getLong("seq"))
+        assertEquals("session-identity", roundEvents.getJSONObject(0).getString("sessionId"))
+        assertEquals("record-identity", roundEvents.getJSONObject(0).getString("recordId"))
+
+        val lateBody = JSONObject(late.body.readUtf8())
+        assertEquals("record-identity", lateBody.getString("recordId"))
+        assertEquals("session-identity", lateBody.getString("sessionId"))
+        val lateEvent = lateBody.getJSONArray("events").getJSONObject(0)
+        assertEquals(2L, lateEvent.getLong("seq"))
+        assertEquals("late", lateEvent.getString("stage"))
+    }
+
+    @Test
     fun `failed round upload is silent`() {
         server.enqueue(MockResponse().setResponseCode(500))
         val client = client()

@@ -8,6 +8,11 @@ data class TelemetryEventPayload(
     @SerializedName("tsMs") val tsMs: Long,
     @SerializedName("level") val level: String,
     @SerializedName("payload") val payload: Map<String, Any?>,
+    /** Unified round identity. Optional for decoding old payloads; new producers always set it. */
+    @SerializedName("sessionId") val sessionId: String? = null,
+    @SerializedName("recordId") val recordId: String? = null,
+    /** Per-round, source-local monotonic sequence (0-based). */
+    @SerializedName("seq") val seq: Long? = null,
 )
 
 data class TelemetryRoundPayload(
@@ -18,9 +23,13 @@ data class TelemetryRoundPayload(
     @SerializedName("startMs") val startMs: Long,
     @SerializedName("endMs") val endMs: Long,
     @SerializedName("events") val events: List<TelemetryEventPayload>,
+    /** New canonical round identity; equals utteranceId. Optional for legacy senders. */
+    @SerializedName("recordId") val recordId: String = utteranceId,
 )
 
 data class TelemetryEventBatch(
     @SerializedName("utteranceId") val utteranceId: String,
     @SerializedName("events") val events: List<TelemetryEventPayload>,
+    @SerializedName("sessionId") val sessionId: String = "",
+    @SerializedName("recordId") val recordId: String = utteranceId,
 )

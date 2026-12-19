@@ -21,6 +21,9 @@ class TelemetryEventFieldsTest {
         assertEquals("", event.configVersion());
         assertEquals("", event.result());
         assertEquals("", event.reason());
+        assertEquals("", event.sessionId());
+        assertEquals("", event.recordId());
+        assertEquals(null, event.seq());
     }
 
     @Test
@@ -43,6 +46,32 @@ class TelemetryEventFieldsTest {
         assertEquals(Map.of(), event.payload());
         assertEquals("", event.subject());
         assertEquals("", event.reason());
+        assertEquals("", event.sessionId());
+        assertEquals("", event.recordId());
+        assertEquals(null, event.seq());
+    }
+
+    @Test
+    void wireIdentityIsOptionalForLegacyEventsAndPreservedWhenPresent() throws Exception {
+        var mapper = new com.fasterxml.jackson.databind.ObjectMapper();
+        TelemetryEvent legacy = mapper.readValue(
+            "{\"stage\":\"vad\",\"tsMs\":1,\"level\":\"info\",\"payload\":{\"bytes\":2}}",
+            TelemetryEvent.class);
+        assertEquals("", legacy.sessionId());
+        assertEquals("", legacy.recordId());
+        assertEquals(null, legacy.seq());
+
+        TelemetryEvent modern = mapper.readValue(
+            "{\"stage\":\"vad\",\"tsMs\":1,\"level\":\"info\",\"payload\":{},"
+                + "\"sessionId\":\"session-1\",\"recordId\":\"record-1\",\"seq\":7}",
+            TelemetryEvent.class);
+        assertEquals("session-1", modern.sessionId());
+        assertEquals("record-1", modern.recordId());
+        assertEquals(7L, modern.seq());
+        TelemetryEvent rebound = modern.withIdentity("session-2", "record-2", 8L);
+        assertEquals("session-2", rebound.sessionId());
+        assertEquals("record-2", rebound.recordId());
+        assertEquals(8L, rebound.seq());
     }
 
     @Test

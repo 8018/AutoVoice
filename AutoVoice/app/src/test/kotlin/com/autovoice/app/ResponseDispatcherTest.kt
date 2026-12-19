@@ -42,7 +42,7 @@ class ResponseDispatcherTest {
         return ResponseDispatcher(
             output = output,
             business = DefaultBusinessHandler(MockVehicleState()),
-            isCurrentTurn = { true },
+            isCurrentRecord = { true },
             onRecognized = {},
             onReplyText = onReplyText,
             adoptedInput = adopted,

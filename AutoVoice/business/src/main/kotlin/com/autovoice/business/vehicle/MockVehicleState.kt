@@ -36,5 +36,5 @@ class MockVehicleState(
         else -> null
     }
 
-    fun apply(intent: Intent): String? = apply(BusinessCommand(turnId = "", intent = intent))
+    fun apply(intent: Intent): String? = apply(BusinessCommand(recordId = "", intent = intent))
 }

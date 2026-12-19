@@ -1,52 +1,43 @@
 package com.autovoice.business
 
+import com.autovoice.business.adapters.ConversationDomainAdapter
+import com.autovoice.business.adapters.NewsDomainAdapter
+import com.autovoice.business.adapters.TravelDomainAdapter
+import com.autovoice.business.adapters.VehicleDomainAdapter
 import com.autovoice.business.vehicle.MockVehicleState
 
-/** Application business boundary. VoiceEngine only sees [BusinessHandler]. */
+/**
+ * Backwards-compatible composition root for the built-in business plugins. The selection logic
+ * lives in [DomainAdapterRegistry], not in a growing `when (OperationId)` in this class.
+ */
 class DefaultBusinessHandler(
-    private val vehicle: MockVehicleState,
-    private val actionGateway: ActionExecutionGateway = ActionExecutionGateway(),
-    private val onVehicleApplied: () -> Unit = {},
-    private val onConversationMode: (Boolean) -> Unit = {},
-    private val onExitDialogue: () -> Unit = {},
-    private val onTravelGuideStarted: (String) -> Unit = {},
+    vehicle: MockVehicleState,
+    actionGateway: ActionExecutionGateway = ActionExecutionGateway(),
+    onVehicleApplied: () -> Unit = {},
+    onConversationMode: (Boolean) -> Unit = {},
+    onExitDialogue: () -> Unit = {},
+    onTravelGuideStarted: (String) -> Unit = {},
 ) : BusinessHandler {
-    override fun handle(command: BusinessCommand): BusinessResult {
-        val operation = command.operationId ?: return BusinessResult.rejected()
-        var appliedText: String? = null
-        var onApplied: () -> Unit = {}
-        val result = actionGateway.execute(command.turnId) {
-            when (operation) {
-                OperationId.CLIMATE_APPLY, OperationId.CLIMATE_POWER_ON, OperationId.CLIMATE_POWER_OFF,
-                OperationId.CLIMATE_SET_TEMPERATURE, OperationId.WINDOW_POWER_ON,
-                OperationId.WINDOW_POWER_OFF -> {
-                    appliedText = vehicle.apply(command)
-                    onApplied = onVehicleApplied
-                    appliedText != null
-                }
-                OperationId.CONVERSATION_ENTER_CHAT, OperationId.CONVERSATION_EXIT_CHAT,
-                OperationId.CONVERSATION_EXIT_DIALOGUE -> {
-                    onApplied = {
-                        onConversationMode(operation == OperationId.CONVERSATION_ENTER_CHAT)
-                        if (operation == OperationId.CONVERSATION_EXIT_DIALOGUE) onExitDialogue()
-                    }
-                    true
-                }
-                OperationId.NEWS_READ_BRIEFING -> command.intent.slots.isEmpty()
-                OperationId.TRAVEL_PLAN_GUIDE -> {
-                    onApplied = { onTravelGuideStarted(command.turnId) }
-                    true
-                }
-            }
-        }
-        return when (result) {
-            ActionExecutionGateway.Result.APPLIED -> {
-                onApplied()
-                BusinessResult.applied(appliedText)
-            }
-            ActionExecutionGateway.Result.FAILED -> BusinessResult.failed()
-            ActionExecutionGateway.Result.DUPLICATE -> BusinessResult(BusinessResult.Status.DUPLICATE)
-            ActionExecutionGateway.Result.INVALID_TURN -> BusinessResult.rejected()
-        }
-    }
+    private val registry = DomainAdapterRegistry(listOf(
+        VehicleDomainAdapter(
+            "climate",
+            setOf(
+                OperationId.CLIMATE_APPLY,
+                OperationId.CLIMATE_POWER_ON,
+                OperationId.CLIMATE_POWER_OFF,
+                OperationId.CLIMATE_SET_TEMPERATURE,
+            ),
+            vehicle, actionGateway, onVehicleApplied,
+        ),
+        VehicleDomainAdapter(
+            "window",
+            setOf(OperationId.WINDOW_POWER_ON, OperationId.WINDOW_POWER_OFF),
+            vehicle, actionGateway, onVehicleApplied,
+        ),
+        ConversationDomainAdapter(actionGateway, onConversationMode, onExitDialogue),
+        NewsDomainAdapter(actionGateway),
+        TravelDomainAdapter(actionGateway, onTravelGuideStarted),
+    ))
+
+    override fun handle(command: BusinessCommand): BusinessResult = registry.handle(command)
 }

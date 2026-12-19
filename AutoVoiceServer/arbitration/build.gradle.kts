@@ -9,6 +9,7 @@ java {
 dependencies {
     implementation(project(":contracts"))
     testImplementation(libs.junit)
+    testImplementation(testFixtures(project(":contracts")))
 }
 
 tasks.test {

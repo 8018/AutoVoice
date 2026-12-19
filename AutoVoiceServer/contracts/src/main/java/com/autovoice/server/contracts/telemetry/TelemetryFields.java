@@ -23,6 +23,11 @@ public final class TelemetryFields {
     public static final String CONFIG_VERSION = "configVersion";
     public static final String RESULT = "result";
     public static final String REASON = "reason";
+    /** Unified telemetry identity: same round = same {@code sessionId + recordId}. */
+    public static final String SESSION_ID = "sessionId";
+    public static final String RECORD_ID = "recordId";
+    /** Per-round, source-local monotonically increasing sequence (0-based). */
+    public static final String SEQ = "seq";
 
     private static final Set<String> SENSITIVE_FRAGMENTS =
         Set.of("token", "secret", "password", "credential", "apikey", "api_key", "privatekey");

@@ -54,8 +54,12 @@ public class TelemetryController implements AutoCloseable {
     static final long MAX_AUDIO_UPLOAD_BYTES = 1_920_000L;
     static final int MAX_EVENTS_PER_REQUEST = 512;
 
-    /** /events 转发 body（Task 5）：{utteranceId, events[]}。 */
-    public record EventBatch(String utteranceId, List<TelemetryEvent> events) {
+    /** /events 转发 body（Task 5）：{utteranceId, events[]}；新发送方可附 sessionId/recordId。 */
+    public record EventBatch(String utteranceId, List<TelemetryEvent> events,
+                             String sessionId, String recordId) {
+        public EventBatch(String utteranceId, List<TelemetryEvent> events) {
+            this(utteranceId, events, null, null);
+        }
     }
 
     /**
@@ -96,9 +100,22 @@ public class TelemetryController implements AutoCloseable {
         if (batch.events().size() > MAX_EVENTS_PER_REQUEST) {
             throw new ResponseStatusException(HttpStatus.PAYLOAD_TOO_LARGE, "too many telemetry events");
         }
+        String batchRecord = batch.recordId() == null || batch.recordId().isBlank()
+                ? batch.utteranceId() : batch.recordId();
+        if (!batch.utteranceId().equals(batchRecord)) {
+            throw new ResponseStatusException(HttpStatus.BAD_REQUEST, "recordId must match utteranceId");
+        }
         for (TelemetryEvent e : batch.events()) {
             if (e == null || NavigationStatistics.HANDSHAKE.equals(e.stage())) continue;
-            service.record(batch.utteranceId(), e);
+            TelemetryEvent bound = e;
+            if (e.sessionId().isBlank() && batch.sessionId() != null && !batch.sessionId().isBlank()
+                    || e.recordId().isBlank()) {
+                String session = e.sessionId().isBlank()
+                        ? (batch.sessionId() == null ? "" : batch.sessionId()) : e.sessionId();
+                String record = e.recordId().isBlank() ? batchRecord : e.recordId();
+                bound = e.withIdentity(session, record, e.seq());
+            }
+            service.record(batch.utteranceId(), bound);
         }
     }
 

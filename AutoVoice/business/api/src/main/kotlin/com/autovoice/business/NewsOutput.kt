@@ -1,7 +1,4 @@
 package com.autovoice.business
 
-interface NewsOutput {
-    /** Null speech denotes progress, empty speech a terminal failure. */
-    fun begin(turn: String, publish: (markdown: String, speech: String?) -> Unit)
-    fun cancel(turn: String): String?
-}
+/** Compatibility name for the current document transport; DM depends only on the generic sink. */
+interface NewsOutput : StreamingDocumentOutput

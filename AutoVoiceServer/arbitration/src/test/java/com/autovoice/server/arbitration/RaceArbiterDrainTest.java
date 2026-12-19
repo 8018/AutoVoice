@@ -1,38 +1,55 @@
 package com.autovoice.server.arbitration;
 
+import com.autovoice.server.contracts.testing.TestClock;
 import org.junit.jupiter.api.Test;
 
 import java.lang.reflect.Field;
 import java.lang.reflect.Method;
 import java.util.concurrent.ArrayBlockingQueue;
-import java.util.concurrent.CountDownLatch;
-import java.util.concurrent.Executors;
-import java.util.concurrent.TimeUnit;
 import java.util.concurrent.atomic.AtomicBoolean;
-import java.util.concurrent.atomic.AtomicInteger;
 
 import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertFalse;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 
-/** Reproduces the handoff between two drains without relying on a sleep-based race. */
+/**
+ * Reproduces the handoff between a released drain and a new drain deterministically on one thread
+ * with virtual time: no threads, latches or sleeps.
+ */
 class RaceArbiterDrainTest {
     @Test
     void releasedConsumerCannotClearTheNewConsumerOwnership() throws Exception {
-        var scheduler = Executors.newScheduledThreadPool(2);
+        var scheduler = new VirtualClockArbiterScheduler(new TestClock(0));
+        scheduler.setAutoRunReady(false);
         var arbiter = new RaceArbiter(60_000, scheduler, entry -> {});
-        var afterRelease = new CountDownLatch(1);
-        var resumeFirst = new CountDownLatch(1);
-        var secondRunning = new CountDownLatch(1);
-        var resumeSecond = new CountDownLatch(1);
-        var secondDone = new CountDownLatch(1);
-        var firstCheck = new AtomicBoolean();
-        var messages = new ArrayBlockingQueue<Runnable>(1024) {
+
+        Field flagField = RaceArbiter.class.getDeclaredField("draining");
+        flagField.setAccessible(true);
+        AtomicBoolean draining = (AtomicBoolean) flagField.get(arbiter);
+
+        Method drainMethod = RaceArbiter.class.getDeclaredMethod("drainMessages");
+        drainMethod.setAccessible(true);
+        Runnable drain = () -> {
+            try { drainMethod.invoke(arbiter); }
+            catch (Exception failure) { throw new AssertionError(failure); }
+        };
+
+        AtomicBoolean handoffTriggered = new AtomicBoolean();
+        AtomicBoolean secondConsumerVerified = new AtomicBoolean();
+        AtomicBoolean thirdRan = new AtomicBoolean();
+        ArrayBlockingQueue<Runnable> messages = new ArrayBlockingQueue<>(1024) {
             @Override public boolean isEmpty() {
-                if (Thread.currentThread().getName().equals("first-drain") &&
-                        firstCheck.compareAndSet(false, true)) {
-                    afterRelease.countDown();
-                    await(resumeFirst);
+                if (handoffTriggered.compareAndSet(false, true)) {
+                    // The first drain has just released ownership. A producer posts, claims the flag
+                    // and schedules a new drain before the released consumer checks the flag again.
+                    offer(() -> {
+                        assertTrue(draining.get(), "the second consumer must own the drain");
+                        assertFalse(draining.compareAndSet(false, true), "a third consumer must not start");
+                        assertTrue(offer(() -> thirdRan.set(true)), "a message posted while draining stays queued");
+                        secondConsumerVerified.set(true);
+                    });
+                    assertTrue(draining.compareAndSet(false, true), "the producer's new drain claims ownership");
+                    scheduler.execute(drain);
                 }
                 return super.isEmpty();
             }
@@ -40,49 +57,18 @@ class RaceArbiterDrainTest {
         Field queueField = RaceArbiter.class.getDeclaredField("messages");
         queueField.setAccessible(true);
         queueField.set(arbiter, messages);
-        Field flagField = RaceArbiter.class.getDeclaredField("draining");
-        flagField.setAccessible(true);
-        AtomicBoolean draining = (AtomicBoolean) flagField.get(arbiter);
-        Method drain = RaceArbiter.class.getDeclaredMethod("drainMessages");
-        drain.setAccessible(true);
-        Runnable runDrain = () -> {
-            try { drain.invoke(arbiter); }
-            catch (Exception failure) { throw new AssertionError(failure); }
-        };
-        try {
-            draining.set(true);
-            var first = new Thread(runDrain, "first-drain");
-            first.start();
-            await(afterRelease);
-            messages.offer(() -> {
-                secondRunning.countDown();
-                await(resumeSecond);
-                secondDone.countDown();
-            });
-            assertTrue(draining.compareAndSet(false, true));
-            scheduler.execute(runDrain);
-            await(secondRunning);
-            resumeFirst.countDown();
-            first.join(3_000);
-            assertFalse(first.isAlive());
-            assertTrue(draining.get(), "the second consumer still owns the drain flag");
-            var thirdRan = new AtomicBoolean();
-            messages.offer(() -> thirdRan.set(true));
-            assertFalse(draining.compareAndSet(false, true), "a third consumer must not start");
-            resumeSecond.countDown();
-            await(secondDone);
-            scheduler.shutdown();
-            assertTrue(scheduler.awaitTermination(3, TimeUnit.SECONDS));
-            assertTrue(thirdRan.get());
-        } finally {
-            resumeFirst.countDown();
-            resumeSecond.countDown();
-            scheduler.shutdownNow();
-        }
-    }
 
-    private static void await(CountDownLatch latch) {
-        try { assertTrue(latch.await(3, TimeUnit.SECONDS)); }
-        catch (InterruptedException failure) { Thread.currentThread().interrupt(); throw new AssertionError(failure); }
+        draining.set(true);
+        drain.run(); // the "first drain" is released while another consumer is already queued
+
+        assertTrue(handoffTriggered.get());
+        assertTrue(draining.get(), "the released consumer must not clear the new consumer's ownership");
+        assertFalse(secondConsumerVerified.get(), "the new drain is scheduled but has not started yet");
+
+        scheduler.runReady();
+        assertTrue(secondConsumerVerified.get(), "the second consumer runs its message and still owns the drain");
+        assertTrue(thirdRan.get(), "the message posted during the second drain is drained by that same consumer");
+        assertFalse(draining.get(), "ownership is released once the queue is empty");
+        assertEquals(0, scheduler.pendingTimers());
     }
 }

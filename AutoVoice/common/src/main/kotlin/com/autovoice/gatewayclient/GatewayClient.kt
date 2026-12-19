@@ -57,10 +57,12 @@ class GatewayClient(
     private val newsEnabled: Boolean = false,
     val navigationProposals: Boolean = false,
     private val turnContext: Boolean = false,
+    private val taskContext: Boolean = false,
 ) {
     companion object {
         const val TURN_CONTEXT_CAPABILITY = "turn_context_v1"
         const val NAVIGATION_EDIT_CAPABILITY = "navigation_edit_v1"
+        const val TASK_CONTEXT_CAPABILITY = "task_context_v1"
         /** protocol.md §3.1 hello 的客户端标识。 */
         const val CLIENT_NAME = "autovoice-android"
 
@@ -117,6 +119,7 @@ class GatewayClient(
         return when (capability) {
             NavigationWire.CAPABILITY -> navigationProposals
             TURN_CONTEXT_CAPABILITY -> turnContext
+            TASK_CONTEXT_CAPABILITY -> taskContext
             NAVIGATION_EDIT_CAPABILITY -> navigationProposals && turnContext &&
                 NavigationWire.CAPABILITY in ready && TURN_CONTEXT_CAPABILITY in ready
             else -> true
@@ -258,6 +261,7 @@ class GatewayClient(
                         if (newsEnabled) add("news_stream_v1")
                         if (navigationProposals) addAll(listOf(NavigationWire.CAPABILITY, "text_recognition_v1"))
                         if (turnContext) add(TURN_CONTEXT_CAPABILITY)
+                        if (taskContext) add(TASK_CONTEXT_CAPABILITY)
                         if (navigationProposals && turnContext) add(NAVIGATION_EDIT_CAPABILITY)
                     })
                     // 仅回带服务端此前签发的 ID；首次连接仍不由客户端预生成。

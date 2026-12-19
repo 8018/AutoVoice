@@ -9,6 +9,7 @@ import com.autovoice.safety.ContentRules
 import com.autovoice.voicecore.DeviceCandidate
 import com.autovoice.voicecore.Reply
 import java.util.LinkedHashMap
+import kotlinx.coroutines.CoroutineDispatcher
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
@@ -53,6 +54,9 @@ enum class LocalAdmission {
  * The ready queue contains only eligible semantics: cloud and local hard-rule commands enter
  * immediately; ordinary local semantics are held before the queue until the cloud window opens;
  * pending moves that release time without changing already queued messages.
+ *
+ * The actor dispatcher and monotonic clock are injectable; their defaults preserve the production
+ * behavior while tests can run the arbitration timeline on a virtual scheduler.
  */
 class OnDeviceRaceArbiter(
     private val cloudWaitMs: Long = 2_000,
@@ -64,8 +68,11 @@ class OnDeviceRaceArbiter(
     private val emissionLedger: SemanticEmissionLedger = SemanticEmissionLedger(),
     retainedTurns: Int = 64,
     private val onPipelineFailure: (Throwable) -> Unit = {},
+    // Defaults preserve the production actor thread and deadline clock; tests inject virtual time.
+    private val dispatcher: CoroutineDispatcher = Dispatchers.Default,
+    private val monotonicMs: () -> Long = { System.nanoTime() / 1_000_000L },
 ) : SemanticArbitration {
-    private val scope = CoroutineScope(SupervisorJob() + Dispatchers.Default)
+    private val scope = CoroutineScope(SupervisorJob() + dispatcher)
     private val inbox = Channel<Message>(INBOX_CAPACITY)
     private val states = LinkedHashMap<String, TurnState>()
     private val retainedTurns = retainedTurns.also { require(it > 0) }
@@ -385,8 +392,6 @@ class OnDeviceRaceArbiter(
     private fun trimStates() {
         while (states.size > retainedTurns) states.remove(states.keys.first())
     }
-
-    private fun monotonicMs(): Long = System.nanoTime() / 1_000_000L
 
     private fun emitEvent(turnId: String, event: OnDeviceArbiterEvent) {
         isolate { onTurnEvent(turnId, event) }

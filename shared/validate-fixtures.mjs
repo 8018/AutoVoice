@@ -3,6 +3,11 @@ import path from "node:path";
 import { fileURLToPath } from "node:url";
 import Ajv2020 from "ajv/dist/2020.js";
 import addFormats from "ajv-formats";
+import {
+  readTranscripts,
+  runTamperSelfTests,
+  validateTranscriptSet,
+} from "./protocol-conformance.mjs";
 
 const root = path.dirname(fileURLToPath(import.meta.url));
 const readJson = (file) => JSON.parse(fs.readFileSync(path.join(root, file), "utf8"));
@@ -125,4 +130,16 @@ if (missingInDoc.length > 0 || extraInDoc.length > 0) {
   );
 }
 
-console.log("Schema validation passed for gateway fixtures, business-dialogue fixtures, protocol.md index, demo configs, and canonical intent.");
+// AC-TEST-2: real VoiceGatewayHandler recordings must obey both the gateway schema and the
+// per-scenario semantic expectations. These checks run without Gradle; the dedicated CI job
+// additionally regenerates the recordings through the handler and compares them with these files.
+const protocolTranscripts = readTranscripts(path.join(root, "fixtures/protocol"));
+const protocolErrors = validateTranscriptSet(protocolTranscripts, "fixtures/protocol");
+if (protocolErrors.length > 0) throw new Error(protocolErrors.join("\n"));
+for (const result of runTamperSelfTests(protocolTranscripts)) {
+  if (!result.rejected || result.schemaRejected === result.schemaMustAccept) {
+    throw new Error(`Protocol conformance tamper self-test unexpectedly passed: ${result.label}`);
+  }
+}
+
+console.log("Schema validation passed for gateway fixtures, business-dialogue fixtures, protocol.md index, protocol conformance transcripts, demo configs, and canonical intent.");

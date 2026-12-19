@@ -46,7 +46,7 @@ public final class VehicleAgentTools {
                         ToolExecutionTraits.APPROVED_COMMIT),
                 new FunctionTool(PLAN_TRAVEL,
                         "用户询问城市好玩景点、旅游攻略或一日/两日游行程时调用；只识别业务，不生成攻略。不要用于导航到某地点",
-                        "{\"type\":\"object\",\"properties\":{\"city\":{\"type\":\"string\"},\"days\":{\"type\":\"integer\",\"minimum\":1,\"maximum\":3}},\"required\":[\"city\",\"days\"]}",
+                        "{\"type\":\"object\",\"properties\":{\"city\":{\"type\":\"string\",\"minLength\":1,\"maxLength\":30},\"days\":{\"type\":\"integer\",\"minimum\":1,\"maximum\":3}},\"required\":[\"city\",\"days\"]}",
                         ToolExecutionTraits.APPROVED_COMMIT));
     }
 }

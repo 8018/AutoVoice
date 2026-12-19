@@ -15,17 +15,17 @@ class NavigationTaskUseCaseTest {
     })
 
     @Test fun eachNewTaskStartsAtOneAndOldOperationCannotCompleteOnAnEqualRevision() {
-        fun begin(): NavigationOperation {
-            tasks.submit(tasks.capture("first", 3), TripEvent.Offer(trip))
-            assertEquals(1L, tasks.current!!.identity.revision)
-            tasks.submit(tasks.capture("confirm", 3), TripEvent.Confirm("confirm"))
+        fun begin(prefix: String): NavigationOperation {
+            tasks.submit(tasks.capture("$prefix-offer", 3), TripEvent.Offer(trip))
+            assertEquals(1, tasks.current!!.key.ver)
+            tasks.submit(tasks.capture("$prefix-confirm", 3), TripEvent.Confirm("$prefix-confirm"))
             return operations.last()
         }
-        val old = begin()
-        val next = begin()
-        assertNotEquals(old.identity.taskId, next.identity.taskId)
-        assertEquals(2L, next.identity.revision)
-        val prepared = TripEvent.Prepared("confirm", true)
+        val old = begin("old")
+        val next = begin("new")
+        assertNotEquals(old.identity.originRecordId, next.identity.originRecordId)
+        assertEquals(2, next.identity.ver)
+        val prepared = TripEvent.Prepared("new-confirm", true)
         assertEquals(Admission.STALE, tasks.complete(old, prepared))
         assertEquals(Admission.ACCEPTED, tasks.complete(next, prepared))
         assertEquals(1, operations.count { it.effect is TripEffect.Start })
@@ -70,7 +70,7 @@ class NavigationTaskUseCaseTest {
     @Test fun noEffectIsDispatchedBeforeTheStateIsVisibleAndAnOperationIsOneShot() {
         lateinit var owner: NavigationTaskUseCase
         owner = NavigationTaskUseCase(7, dispatch = { op ->
-            assertEquals(op.identity, owner.current!!.identity)
+            assertEquals(op.identity, owner.current!!.key)
             operations.add(op)
             if (op.effect is TripEffect.Prepare) {
                 val result = TripEvent.Prepared(op.effect.operationId, true)
@@ -98,7 +98,7 @@ class NavigationTaskUseCaseTest {
 
     @Test fun aChoiceCannotGrantItselfStartOrSelectAnUnpresentedRoute() {
         tasks.submit(tasks.capture("first", 3), TripEvent.Offer(trip.copy(stops = trip.stops.take(1))))
-        val shown = PresentedChoices(tasks.current!!.identity, "e1", "a", listOf("a"), startOffered = false)
+        val shown = PresentedChoices(tasks.current!!.key, "e1", "a", listOf("a"), startOffered = false)
         val answer = tasks.capture("answer", 3, shown)
         assertEquals(Admission.ACCEPTED, tasks.submit(answer, TripEvent.Choose("a", "a", "answer", true)))
         assertEquals(Step.CONFIRM_TRIP, tasks.current!!.context.step)
@@ -108,14 +108,14 @@ class NavigationTaskUseCaseTest {
     @Test fun planCommittedBeforeDisplayDoesNotAcceptAnOldOrdinalAndEffectsKeepThePath() {
         val query = trip.copy(purpose = Purpose.PREVIEW, stops = trip.stops.take(1))
         tasks.submit(tasks.capture("first", 3), TripEvent.Offer(query, replacing = "active"))
-        val places = PresentedChoices(tasks.current!!.identity, "e1", "a", listOf("a"))
+        val places = PresentedChoices(tasks.current!!.key, "e1", "a", listOf("a"))
         tasks.submit(tasks.capture("tap", 3, places), TripEvent.Choose("a", "a", "tap"))
         tasks.submit(tasks.capture("preview", 3), TripEvent.Confirm("preview"))
         val plan = RoutePlan("p", listOf("r1", "r2"), true, 1000)
         tasks.complete(operations.single(), TripEvent.Planned("preview", plan))
         val pick = TripEvent.ChooseRoute("p", "r2", 100)
         assertEquals(Admission.STALE, tasks.submit(tasks.capture("lag", 3, places), pick))
-        val routes = PresentedChoices(tasks.current!!.identity, "e2", "p", listOf("r1"))
+        val routes = PresentedChoices(tasks.current!!.key, "e2", "p", listOf("r1"))
         assertEquals(Admission.REJECTED, tasks.submit(tasks.capture("hidden", 3, routes), pick))
         val ids = mutableListOf("r1", "r2")
         val input = tasks.capture("pick", 3, routes.copy(orderedIds = ids))
@@ -139,7 +139,7 @@ class NavigationTaskUseCaseTest {
     @Test fun oldPlaceChoiceCannotSelectARouteAndDuplicateEventsHaveNoEffect() {
         val query = trip.copy(purpose = Purpose.PREVIEW, stops = trip.stops.take(1))
         tasks.submit(tasks.capture("first", 3), TripEvent.Offer(query))
-        val shown = PresentedChoices(tasks.current!!.identity, "e1", "a", listOf("a"))
+        val shown = PresentedChoices(tasks.current!!.key, "e1", "a", listOf("a"))
         val voice = tasks.capture("ordinal", 3, shown)
         tasks.submit(tasks.capture("tap", 3, shown), TripEvent.Choose("a", "a", "tap"))
         tasks.submit(tasks.capture("preview", 3), TripEvent.Confirm("preview"))

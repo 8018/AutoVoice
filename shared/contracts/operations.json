@@ -1,0 +1,346 @@
+{
+  "schemaVersion": "1.0",
+  "description": "Authoritative operation catalog for AC-ARCH-5. priorityClass: standard (neither side), device_priority (OnDeviceRaceArbiter immediate local whitelist), cloud_priority (cloud RaceArbiter NLU priority whitelist), device_and_cloud_priority (both). businessOperation marks the ids owned by the device OperationId enum; localRule marks pairs emitted by LocalCommandRules; cloudTool is the VehicleAgentTools FunctionTool name; speakTemplateKey is the branch key consumed by server SpeakTexts. slotsSchema validates the canonical Intent.slots map (SlotValue objects as defined by shared/contracts/intent.schema.json).",
+  "operations": [
+    {
+      "operationId": "climate.apply",
+      "domain": "climate",
+      "intent": "apply",
+      "priorityClass": "cloud_priority",
+      "businessOperation": true,
+      "localRule": false,
+      "cloudTool": null,
+      "slotsSchema": {
+        "type": "object",
+        "additionalProperties": false,
+        "required": ["actions"],
+        "properties": {
+          "actions": {
+            "type": "object",
+            "additionalProperties": false,
+            "required": ["type", "value"],
+            "properties": {
+              "type": { "const": "string" },
+              "value": {
+                "type": "string",
+                "minLength": 1,
+                "maxLength": 2048,
+                "contentMediaType": "application/json",
+                "contentSchema": { "$ref": "climate-actions.schema.json" }
+              }
+            }
+          }
+        }
+      },
+      "speakTemplateKey": "climate.apply"
+    },
+    {
+      "operationId": "climate.power_on",
+      "domain": "climate",
+      "intent": "power_on",
+      "priorityClass": "cloud_priority",
+      "businessOperation": true,
+      "localRule": false,
+      "cloudTool": null,
+      "slotsSchema": {
+        "type": "object",
+        "additionalProperties": false,
+        "maxProperties": 0,
+        "properties": {}
+      },
+      "speakTemplateKey": "climate.power_on"
+    },
+    {
+      "operationId": "climate.power_off",
+      "domain": "climate",
+      "intent": "power_off",
+      "priorityClass": "cloud_priority",
+      "businessOperation": true,
+      "localRule": false,
+      "cloudTool": null,
+      "slotsSchema": {
+        "type": "object",
+        "additionalProperties": false,
+        "maxProperties": 0,
+        "properties": {}
+      },
+      "speakTemplateKey": "climate.power_off"
+    },
+    {
+      "operationId": "climate.set_temperature",
+      "domain": "climate",
+      "intent": "set_temperature",
+      "priorityClass": "cloud_priority",
+      "businessOperation": true,
+      "localRule": false,
+      "cloudTool": null,
+      "slotsSchema": {
+        "type": "object",
+        "oneOf": [
+          {
+            "type": "object",
+            "additionalProperties": false,
+            "required": ["temperature"],
+            "properties": {
+              "temperature": {
+                "type": "object",
+                "additionalProperties": false,
+                "required": ["type", "value"],
+                "properties": {
+                  "type": { "const": "number" },
+                  "value": { "type": "number", "minimum": 16, "maximum": 32 },
+                  "unit": { "enum": ["celsius"] }
+                }
+              }
+            }
+          },
+          {
+            "type": "object",
+            "additionalProperties": false,
+            "required": ["temperature", "zone"],
+            "properties": {
+              "temperature": {
+                "type": "object",
+                "additionalProperties": false,
+                "required": ["type", "value", "unit"],
+                "properties": {
+                  "type": { "const": "number" },
+                  "value": { "type": "number", "minimum": 16, "maximum": 32, "multipleOf": 1 },
+                  "unit": { "const": "celsius" }
+                }
+              },
+              "zone": {
+                "type": "object",
+                "additionalProperties": false,
+                "required": ["type", "value"],
+                "properties": {
+                  "type": { "const": "enum" },
+                  "value": { "enum": ["driver", "passenger", "both"] }
+                }
+              }
+            }
+          }
+        ]
+      },
+      "speakTemplateKey": "climate.set_temperature"
+    },
+    {
+      "operationId": "window.power_on",
+      "domain": "window",
+      "intent": "power_on",
+      "priorityClass": "device_priority",
+      "businessOperation": true,
+      "localRule": true,
+      "cloudTool": "car_control",
+      "slotsSchema": {
+        "type": "object",
+        "additionalProperties": false,
+        "maxProperties": 0,
+        "properties": {}
+      },
+      "speakTemplateKey": "window.power_on"
+    },
+    {
+      "operationId": "window.power_off",
+      "domain": "window",
+      "intent": "power_off",
+      "priorityClass": "device_priority",
+      "businessOperation": true,
+      "localRule": true,
+      "cloudTool": "car_control",
+      "slotsSchema": {
+        "type": "object",
+        "additionalProperties": false,
+        "maxProperties": 0,
+        "properties": {}
+      },
+      "speakTemplateKey": "window.power_off"
+    },
+    {
+      "operationId": "conversation.enter_chat",
+      "domain": "conversation",
+      "intent": "enter_chat",
+      "priorityClass": "standard",
+      "businessOperation": true,
+      "localRule": false,
+      "cloudTool": null,
+      "slotsSchema": {
+        "type": "object",
+        "additionalProperties": false,
+        "maxProperties": 0,
+        "properties": {}
+      },
+      "speakTemplateKey": "conversation.enter_chat"
+    },
+    {
+      "operationId": "conversation.exit_chat",
+      "domain": "conversation",
+      "intent": "exit_chat",
+      "priorityClass": "standard",
+      "businessOperation": true,
+      "localRule": false,
+      "cloudTool": null,
+      "slotsSchema": {
+        "type": "object",
+        "additionalProperties": false,
+        "maxProperties": 0,
+        "properties": {}
+      },
+      "speakTemplateKey": "conversation.exit_chat"
+    },
+    {
+      "operationId": "conversation.exit_dialogue",
+      "domain": "conversation",
+      "intent": "exit_dialogue",
+      "priorityClass": "device_and_cloud_priority",
+      "businessOperation": true,
+      "localRule": true,
+      "cloudTool": "exit_dialogue",
+      "slotsSchema": {
+        "type": "object",
+        "additionalProperties": false,
+        "maxProperties": 0,
+        "properties": {}
+      },
+      "speakTemplateKey": "conversation.exit_dialogue"
+    },
+    {
+      "operationId": "news.read_briefing",
+      "domain": "news",
+      "intent": "read_briefing",
+      "priorityClass": "standard",
+      "businessOperation": true,
+      "localRule": false,
+      "cloudTool": null,
+      "slotsSchema": {
+        "type": "object",
+        "additionalProperties": false,
+        "maxProperties": 0,
+        "properties": {}
+      },
+      "speakTemplateKey": "news.read_briefing"
+    },
+    {
+      "operationId": "travel.plan_guide",
+      "domain": "travel",
+      "intent": "plan_guide",
+      "priorityClass": "standard",
+      "businessOperation": true,
+      "localRule": false,
+      "cloudTool": "plan_travel",
+      "slotsSchema": {
+        "type": "object",
+        "additionalProperties": false,
+        "required": ["city", "days"],
+        "properties": {
+          "city": {
+            "type": "object",
+            "additionalProperties": false,
+            "required": ["type", "value"],
+            "properties": {
+              "type": { "const": "string" },
+              "value": { "type": "string", "minLength": 1, "maxLength": 30, "pattern": "\\S" }
+            }
+          },
+          "days": {
+            "type": "object",
+            "additionalProperties": false,
+            "required": ["type", "value"],
+            "properties": {
+              "type": { "const": "number" },
+              "value": { "type": "number", "minimum": 1, "maximum": 3 }
+            }
+          }
+        }
+      },
+      "speakTemplateKey": "travel.plan_guide"
+    },
+    {
+      "operationId": "navigation.stop_navigation",
+      "domain": "navigation",
+      "intent": "stop_navigation",
+      "priorityClass": "device_and_cloud_priority",
+      "businessOperation": false,
+      "localRule": true,
+      "cloudTool": null,
+      "slotsSchema": {
+        "type": "object",
+        "additionalProperties": false,
+        "maxProperties": 0,
+        "properties": {}
+      },
+      "speakTemplateKey": "navigation.stop_navigation"
+    },
+    {
+      "operationId": "navigation.navigate",
+      "domain": "navigation",
+      "intent": "navigate",
+      "priorityClass": "standard",
+      "businessOperation": false,
+      "localRule": false,
+      "cloudTool": null,
+      "slotsSchema": {
+        "type": "object",
+        "additionalProperties": true,
+        "required": ["poiname", "lat", "lon"],
+        "properties": {
+          "poiname": {
+            "type": "object",
+            "additionalProperties": false,
+            "required": ["type", "value"],
+            "properties": {
+              "type": { "const": "string" },
+              "value": { "type": "string", "minLength": 1 }
+            }
+          },
+          "lat": {
+            "type": "object",
+            "additionalProperties": false,
+            "required": ["type", "value"],
+            "properties": {
+              "type": { "const": "number" },
+              "value": { "type": "number", "minimum": -90, "maximum": 90 }
+            }
+          },
+          "lon": {
+            "type": "object",
+            "additionalProperties": false,
+            "required": ["type", "value"],
+            "properties": {
+              "type": { "const": "number" },
+              "value": { "type": "number", "minimum": -180, "maximum": 180 }
+            }
+          },
+          "waypoints": {
+            "type": "object",
+            "additionalProperties": false,
+            "required": ["type", "value"],
+            "properties": {
+              "type": { "const": "string" },
+              "value": {
+                "type": "string",
+                "minLength": 2,
+                "contentMediaType": "application/json",
+                "contentSchema": {
+                  "type": "array",
+                  "minItems": 1,
+                  "maxItems": 4,
+                  "items": {
+                    "type": "object",
+                    "required": ["poiname", "lat", "lon"],
+                    "properties": {
+                      "poiname": { "type": "string", "minLength": 1 },
+                      "lat": { "type": "number", "minimum": -90, "maximum": 90 },
+                      "lon": { "type": "number", "minimum": -180, "maximum": 180 }
+                    }
+                  }
+                }
+              }
+            }
+          }
+        }
+      },
+      "speakTemplateKey": "navigation.navigate"
+    }
+  ]
+}

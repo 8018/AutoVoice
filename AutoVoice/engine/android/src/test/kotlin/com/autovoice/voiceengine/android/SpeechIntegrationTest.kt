@@ -139,7 +139,7 @@ class SpeechIntegrationTest {
         engine.onVadStart()
         engine.onTurnSegment(segment)
         engine.onAsrTurnEstablished(requireNotNull(callbackId), RecognitionSource.LOCAL)
-        assertNull(engine.conversation.snapshot.value.turnId)
+        assertNull(engine.conversation.snapshot.value.recordId)
     }
 
     @Test
@@ -167,14 +167,14 @@ class SpeechIntegrationTest {
         engine.onVadStart()
         engine.onTurnSegment(segment)
         engine.onAsrTurnEstablished(oldId, RecognitionSource.LOCAL)
-        assertNull(engine.conversation.snapshot.value.turnId)
+        assertNull(engine.conversation.snapshot.value.recordId)
 
         engine.onListeningStart(interruptPlayback = false)
         val newId = engine.currentUtteranceId
         assertTrue(newId.isNotBlank() && newId != oldId)
         engine.onVadStart()
         engine.onAsrTurnEstablished(newId, RecognitionSource.LOCAL)
-        assertEquals(newId, engine.conversation.snapshot.value.turnId)
+        assertEquals(newId, engine.conversation.snapshot.value.recordId)
     }
 
     private val segment = ByteArray(960) { 7 }
@@ -376,7 +376,7 @@ class SpeechIntegrationTest {
         engine.onWake()
         engine.onListeningStart()
         engine.onVadStart()
-        val turnId = engine.conversation.captureId
+        val turnId = engine.conversation.captureRecordId
 
         engine.exitCurrentDialogue()
 
@@ -472,9 +472,9 @@ class SpeechIntegrationTest {
         engine.onListeningStart()
 
         assertEquals(1, stops)
-        assertTrue(engine.conversation.captureId.isNotBlank())
-        assertEquals(engine.conversation.captureId, engine.currentUtteranceId)
-        assertNull(engine.conversation.snapshot.value.turnId)
+        assertTrue(engine.conversation.captureRecordId.isNotBlank())
+        assertEquals(engine.conversation.captureRecordId, engine.currentUtteranceId)
+        assertNull(engine.conversation.snapshot.value.recordId)
     }
 
     @Test
@@ -486,14 +486,14 @@ class SpeechIntegrationTest {
         ).first
         engine.onWake()
         engine.onListeningStart()
-        val turnId = engine.conversation.captureId
+        val turnId = engine.conversation.captureRecordId
         engine.conversation.openCapture(turnId)
         engine.conversation.confirmTurn(turnId, AdmissionEvidence.LOCAL_SEMANTIC)
         engine.conversation.onFinalSemantic(turnId)
         engine.conversation.onPlaybackStarted(turnId)
         engine.stopPlayback()
         assertEquals(DialogueState.LISTENING, engine.conversation.snapshot.value.state)
-        assertNull(engine.conversation.snapshot.value.turnId)
+        assertNull(engine.conversation.snapshot.value.recordId)
     }
 
     @Test
@@ -514,7 +514,7 @@ class SpeechIntegrationTest {
         engine.onWake()
         engine.onListeningStart()
         engine.onVadStart()
-        val oldTurn = engine.conversation.captureId
+        val oldTurn = engine.conversation.captureRecordId
         engine.conversation.confirmTurn(oldTurn, AdmissionEvidence.CLOUD_ASR)
         engine.conversation.onFinalSemantic(oldTurn)
         engine.conversation.onPlaybackStarted(oldTurn)
@@ -543,7 +543,7 @@ class SpeechIntegrationTest {
         engine.onTurnSegment(segment)
         delay(300)
         assertEquals(1, stops)
-        assertTrue(engine.conversation.snapshot.value.turnId != oldTurn)
+        assertTrue(engine.conversation.snapshot.value.recordId != oldTurn)
     }
 
     private fun cfg(cloudWaitMs: Long = 100): DemoConfig =
@@ -662,7 +662,7 @@ class SpeechIntegrationTest {
                 override fun stop() = player.stop()
             },
             scope = scope,
-            isCurrentTurn = { turnId -> engineRef?.conversation?.isCurrentTurn(turnId) ?: true },
+            isCurrentTurn = { turnId -> engineRef?.conversation?.isCurrentRecord(turnId) ?: true },
             events = com.autovoice.tts.TtsEventSink { stage, level, payload ->
                 val turnId = payload["turnId"] as? String ?: ""
                 telemetry.recordFor(turnId, stage, level, payload - "turnId")
@@ -724,7 +724,7 @@ class SpeechIntegrationTest {
         pending?.let { signals ->
             scope.launch {
                 signals.receive()
-                onDeviceArbiter.submitPending(engine.conversation.captureId)
+                onDeviceArbiter.submitPending(engine.conversation.captureRecordId)
             }
         }
         return engine to vehicle
@@ -1394,7 +1394,7 @@ class SpeechIntegrationTest {
         engine.onCloudSegment(segment)
         engine.onTurnSegment(segment)
         withTimeout(2_000) {
-            engine.conversation.snapshot.first { it.state == DialogueState.LISTENING && it.turnId == null }
+            engine.conversation.snapshot.first { it.state == DialogueState.LISTENING && it.recordId == null }
         }
     }
 
@@ -1694,13 +1694,13 @@ class SpeechIntegrationTest {
             engine.conversation.snapshot.first { it.state == DialogueState.SPEAKING }
         }
         assertFalse(vehicle.isAcOn)
-        val turnId = engine.conversation.snapshot.value.turnId
+        val turnId = engine.conversation.snapshot.value.recordId
         completion.complete(AudioStreamEnd("Air conditioner on", powerOnIntent(), "Turn on AC"))
         withTimeout(2_000) {
-            engine.conversation.snapshot.first { it.state == DialogueState.LISTENING && it.turnId == null }
+            engine.conversation.snapshot.first { it.state == DialogueState.LISTENING && it.recordId == null }
         }
         assertTrue(vehicle.isAcOn)
-        assertFalse(engine.conversation.isCurrentTurn(turnId!!))
+        assertFalse(engine.conversation.isCurrentRecord(turnId!!))
     }
 
     @Test
@@ -1734,7 +1734,7 @@ class SpeechIntegrationTest {
             vehicle = pair.second
             utter(engine)
             withTimeout(2_000) {
-                engine.conversation.snapshot.first { it.state == DialogueState.LISTENING && it.turnId == null }
+                engine.conversation.snapshot.first { it.state == DialogueState.LISTENING && it.recordId == null }
             }
             assertFalse(vehicle.isAcOn, "流式错误不得执行未收口的 intent")
             engine.exitCurrentDialogue()
@@ -1746,8 +1746,8 @@ class SpeechIntegrationTest {
         var admitted = false
         while (true) {
             val snapshot = engine.conversation.snapshot.value
-            admitted = admitted || snapshot.turnId != null ||
-                (snapshot.state == DialogueState.LISTENING && engine.conversation.captureId.isBlank())
+            admitted = admitted || snapshot.recordId != null ||
+                (snapshot.state == DialogueState.LISTENING && engine.conversation.captureRecordId.isBlank())
             if (admitted && snapshot.state in setOf(
                     DialogueState.RESPONDING,
                     DialogueState.SPEAKING,

@@ -13,7 +13,7 @@ class VoiceUiReducerTest {
         val ordinary = VoiceUiReducer.dialogue(UiState(), DialogueSnapshot(DialogueState.LISTENING))
         assertEquals(FollowUpPhase.NONE, VoiceUiReducer.dialogue(ordinary, DialogueSnapshot()).followUp)
         val followUp = VoiceUiReducer.dialogue(ordinary,
-            DialogueSnapshot(DialogueState.LISTENING, followUpOriginTurnId = "turn"))
+            DialogueSnapshot(DialogueState.LISTENING, followUpOriginRecordId = "turn"))
         assertEquals(FollowUpPhase.LISTENING, followUp.followUp)
         assertEquals(FollowUpPhase.ENDED, VoiceUiReducer.dialogue(followUp, DialogueSnapshot()).followUp)
         assertEquals(VoiceUiPhase.EXECUTING, VoiceUiReducer.dialogueToUiPhase(DialogueState.RESPONDING))

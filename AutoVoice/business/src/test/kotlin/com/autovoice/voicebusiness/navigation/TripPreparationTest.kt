@@ -1,7 +1,7 @@
 package com.autovoice.voicebusiness.navigation
 
 import com.autovoice.navigation.*
-import com.autovoice.voicebusiness.dialog.TaskIdentity
+import com.autovoice.business.TaskKey
 import org.junit.jupiter.api.Assertions.*
 import org.junit.jupiter.api.Test
 
@@ -16,7 +16,7 @@ class TripPreparationTest {
     private var profile = "first"
     private val saved = SavedNavigationPlaces(store) { profile }
     private val gps = SavedNavigationPlace(NavigationTarget("本机标签", 30.0, 119.0), true)
-    private val identity = TaskIdentity("turn", "task", 1)
+    private val identity = TaskKey("turn", "task", 1)
     private val poi = Place("other", "乙站", Point(31.0, 120.0, Crs.GCJ02), "e2")
     private var current = identity
     private var localCalls = 0
@@ -69,7 +69,7 @@ class TripPreparationTest {
         })
         assertEquals(Preparation.Changed, service.prepareTrip(snapshot))
         store.save(profile, SavedPlaceKind.HOME, gps)
-        val cancelled = converter(local = { current = current.copy(revision = 2); convert(it) })
+        val cancelled = converter(local = { current = current.copy(ver = 2); convert(it) })
         assertEquals(Preparation.Changed, cancelled.prepareTrip(snapshot()))
     }
 
@@ -85,7 +85,7 @@ class TripPreparationTest {
         val grant = CoordinateConsent(identity, CoordinatePurpose.CONVERT) { allowed }
         assertEquals(Preparation.ConsentRequired, service.prepareTrip(snapshot))
         assertEquals(Preparation.ConsentRequired, service.prepareTrip(snapshot, grant.copy(purpose = CoordinatePurpose.PREVIEW)))
-        assertEquals(Preparation.ConsentRequired, service.prepareTrip(snapshot, grant.copy(identity = identity.copy(revision = 9))))
+        assertEquals(Preparation.ConsentRequired, service.prepareTrip(snapshot, grant.copy(identity = identity.copy(ver = 9))))
         allowed = false
         assertEquals(Preparation.ConsentRequired, service.prepareTrip(snapshot, grant))
         assertEquals(0, remoteCalls)

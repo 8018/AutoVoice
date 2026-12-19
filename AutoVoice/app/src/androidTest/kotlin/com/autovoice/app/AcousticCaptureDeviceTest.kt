@@ -187,7 +187,7 @@ class AcousticCaptureDeviceTest {
     private suspend fun followUp(p: Probe, command: File, first: String) {
         await("first input fully finalized") { !p.capture.captureState.value.recording }
         val wakeCount = p.events.filterIsInstance<RecognitionEvent.Wake>().size
-        p.capture.setRoute(MicrophoneRoute.FollowUp("device-follow-up", 1))
+        p.capture.setRoute(MicrophoneRoute.FollowUp("device-follow-up", "origin"))
         play(command)
         val second = p.awaitWindowCommand(1)
         assertNotEquals("follow-up reused original input", first, second)

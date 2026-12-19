@@ -9,6 +9,7 @@ import com.autovoice.server.contracts.BusinessContext;
 import com.autovoice.server.contracts.NavigationTurns;
 import com.autovoice.server.contracts.Reply;
 import com.autovoice.server.contracts.SessionContext;
+import com.autovoice.server.contracts.TaskContext;
 
 import com.fasterxml.jackson.core.JsonProcessingException;
 import com.fasterxml.jackson.core.type.TypeReference;
@@ -80,7 +81,7 @@ public final class GatewayCodec {
             "chat_start", "chat_ready", "chat_finish", "chat_speech_started",
             "text_request",
             "navigation_route_preview", "navigation_route_preview_result", "navigation_query", "navigation_query_result",
-            "dialogue_event", "dialogue_event_result");
+            "dialogue_event", "dialogue_event_result", "context_publish", "context_close");
 
     /** reply 消息的合法 kind。 */
     private static final Set<String> REPLY_KINDS = Set.of("text", "audio", "action", "dialogue", "navigation");
@@ -124,7 +125,9 @@ public final class GatewayCodec {
             Map.entry("chat_start", Set.of("sessionId", "chatId")),
             Map.entry("chat_ready", Set.of("sessionId", "chatId")),
             Map.entry("chat_finish", Set.of("sessionId", "chatId")),
-            Map.entry("chat_speech_started", Set.of("sessionId", "chatId")));
+            Map.entry("chat_speech_started", Set.of("sessionId", "chatId")),
+            Map.entry("context_publish", Set.of("sessionId", "originRecordId", "ver", "domain", "context")),
+            Map.entry("context_close", Set.of("sessionId", "originRecordId", "ver", "reason")));
 
     /** 按 protocol.md §3 校验的消息必需字段（hello 不含 sessionId：客户端不预生成，服务端采纳）。
      *  tts_response 虽是 S→C 消息，与 reply 一样按下行 schema 校验必需字段。 */
@@ -143,7 +146,9 @@ public final class GatewayCodec {
             Map.entry("audio_reply_start", List.of("segmentId", "mime", "sampleRate", "channels", "encoding")),
             Map.entry("audio_reply_end", List.of("segmentId")),
             Map.entry("tts_request", List.of("text")),
-            Map.entry("tts_response", List.of("mime", "dataBase64")));
+            Map.entry("tts_response", List.of("mime", "dataBase64")),
+            Map.entry("context_publish", List.of("sessionId", "originRecordId", "ver", "domain", "context")),
+            Map.entry("context_close", List.of("sessionId", "originRecordId", "ver")));
 
     private static final ObjectMapper MAPPER = new ObjectMapper();
 
@@ -193,6 +198,7 @@ public final class GatewayCodec {
         if (payloadNode.has("turnContext") && !"audio_start".equals(type) && !"text_request".equals(type))
             throw new IllegalArgumentException("turnContext outside input");
         validateDialogue(type, payloadNode);
+        validateTaskContext(type, payloadNode);
         if ("reply".equals(type)) {
             validateReply(payloadNode);
         }
@@ -256,6 +262,12 @@ public final class GatewayCodec {
             for(String key:List.of("navigationSelectionId","navigationTaskId","navigationTaskRevision","navigationInteractionId","taskDialogVersion"))
                 if(payload.has(key))throw new IllegalArgumentException("retired navigation identity");
         }
+    }
+
+    /** Generic task context stays domain-neutral but has a strict shape and bounded body. */
+    private static void validateTaskContext(String type, JsonNode payload) {
+        if (TaskContext.PUBLISH.equals(type)) TaskContext.parsePublish(payload);
+        else if (TaskContext.CLOSE.equals(type)) TaskContext.parseClose(payload);
     }
 
     private static void validateIntent(JsonNode intent) {
@@ -348,6 +360,7 @@ public final class GatewayCodec {
                 && "navigation".equals(original.at("/intent/domain").asText()))
             throw new IllegalArgumentException("navigation actions cannot be sent on the reply channel");
         validateDialogue(type, original);
+        validateTaskContext(type, original);
         if ("reply".equals(type) && "dialogue".equals(original.path("kind").asText())) validateReply(original);
         if (original.has("navigationContext") || original.has("navigationProposal")
                 || type.startsWith("navigation_query") || "navigation".equals(original.path("kind").asText())) {

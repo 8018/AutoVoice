@@ -92,4 +92,23 @@ class ContextCoordinatorTest {
         context.reset()
         assertNull(context.freeze("5")["focus"])
     }
+
+    @Test fun thousandCompletedTurnsKeepTheSharedContextBounded() {
+        val context = ContextCoordinator(emptyList())
+        repeat(1000) { index ->
+            val turn = "record-$index"
+            context.capture(turn, "user-$index")
+            context.adopt(AdoptedTurn(turn, "user-$index"))
+            context.reply(turn, "assistant-$index")
+        }
+        val latest = context.freeze("probe-latest")
+        val history = latest["history"] as List<*>
+        assertEquals(3, history.size)
+        assertEquals(mapOf("user" to "user-998", "assistant" to "assistant-998"), history[1])
+        assertEquals(mapOf("user" to "user-999", "assistant" to "assistant-999"), history[2])
+        // An old turn is no longer retained; freezing it again cannot resurrect its old body.
+        context.capture("record-0", "rewritten")
+        val refreshed = context.freeze("record-0")
+        assertTrue((refreshed["history"] as List<*>).size <= 3)
+    }
 }

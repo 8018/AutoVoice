@@ -17,7 +17,6 @@ import java.util.concurrent.ArrayBlockingQueue;
 import java.util.concurrent.BlockingQueue;
 import java.util.concurrent.RejectedExecutionException;
 import java.util.concurrent.ScheduledExecutorService;
-import java.util.concurrent.TimeUnit;
 import java.util.concurrent.atomic.AtomicBoolean;
 import java.util.function.BiConsumer;
 
@@ -43,11 +42,11 @@ public final class RaceArbiter {
     private static final String ARBITER_CLOUD = "cloud";
     private static final String ROUTE_LLM = "llm";
     private static final String ROUTE_NLU_TRADITIONAL = "nlu-traditional";
-    private static final int MESSAGE_QUEUE_CAPACITY = 1024;
+    static final int MESSAGE_QUEUE_CAPACITY = 1024;
 
     private final long safetyTimeoutMs;
     private final long nluGraceMs;
-    private final ScheduledExecutorService scheduler;
+    private final ArbiterScheduler scheduler;
     private final DecisionSink sink;
     private final BiConsumer<String, CloudArbiterEvent> eventSink;
 
@@ -56,16 +55,32 @@ public final class RaceArbiter {
     private final AtomicBoolean draining = new AtomicBoolean(false);
 
     public RaceArbiter(long safetyTimeoutMs, ScheduledExecutorService scheduler, DecisionSink sink) {
-        this(safetyTimeoutMs, DEFAULT_NLU_GRACE_MS, scheduler, sink, (uid, event) -> {});
+        this(safetyTimeoutMs, DEFAULT_NLU_GRACE_MS, new ExecutorArbiterScheduler(scheduler), sink,
+                (uid, event) -> {});
     }
 
     public RaceArbiter(long safetyTimeoutMs, long nluGraceMs,
                        ScheduledExecutorService scheduler, DecisionSink sink) {
-        this(safetyTimeoutMs, nluGraceMs, scheduler, sink, (uid, event) -> {});
+        this(safetyTimeoutMs, nluGraceMs, new ExecutorArbiterScheduler(scheduler), sink, (uid, event) -> {});
     }
 
     public RaceArbiter(long safetyTimeoutMs, long nluGraceMs,
                        ScheduledExecutorService scheduler, DecisionSink sink,
+                       BiConsumer<String, CloudArbiterEvent> eventSink) {
+        this(safetyTimeoutMs, nluGraceMs, new ExecutorArbiterScheduler(scheduler), sink, eventSink);
+    }
+
+    public RaceArbiter(long safetyTimeoutMs, ArbiterScheduler scheduler, DecisionSink sink) {
+        this(safetyTimeoutMs, DEFAULT_NLU_GRACE_MS, scheduler, sink, (uid, event) -> {});
+    }
+
+    public RaceArbiter(long safetyTimeoutMs, long nluGraceMs,
+                       ArbiterScheduler scheduler, DecisionSink sink) {
+        this(safetyTimeoutMs, nluGraceMs, scheduler, sink, (uid, event) -> {});
+    }
+
+    public RaceArbiter(long safetyTimeoutMs, long nluGraceMs,
+                       ArbiterScheduler scheduler, DecisionSink sink,
                        BiConsumer<String, CloudArbiterEvent> eventSink) {
         this.safetyTimeoutMs = safetyTimeoutMs;
         this.nluGraceMs = nluGraceMs;
@@ -87,7 +102,7 @@ public final class RaceArbiter {
         Turn turn = new Turn(utteranceId, segmentId, nlu, llm);
 
         turn.safetyFuture = scheduler.schedule(
-                () -> post(turn, () -> onSafety(turn)), safetyTimeoutMs, TimeUnit.MILLISECONDS);
+                safetyTimeoutMs, () -> post(turn, () -> onSafety(turn)));
 
         // Registration order is explicit. Already-completed futures therefore enter FIFO in this
         // order; otherwise actual callback submission order decides, exactly like a Handler queue.
@@ -121,8 +136,7 @@ public final class RaceArbiter {
             if (turn.winner != null) return;
             if (turn.nluResolved) dispatchOnlineFailure(turn);
             else turn.replaceGraceFuture(scheduler.schedule(
-                    () -> post(turn, () -> dispatchOnlineFailure(turn)),
-                    nluGraceMs, TimeUnit.MILLISECONDS));
+                    nluGraceMs, () -> post(turn, () -> dispatchOnlineFailure(turn))));
             return;
         }
         onEvent(turn.utteranceId, CloudArbiterEvent.received(ROUTE_LLM));
@@ -133,9 +147,8 @@ public final class RaceArbiter {
         turn.heldLlm = reply;
         long generation = ++turn.graceGeneration;
         turn.replaceGraceFuture(scheduler.schedule(
-                () -> post(turn, () -> onGraceExpired(turn, generation)),
                 nluGraceMs,
-                TimeUnit.MILLISECONDS));
+                () -> post(turn, () -> onGraceExpired(turn, generation))));
     }
 
     private void onGraceExpired(Turn turn, long generation) {
@@ -154,6 +167,7 @@ public final class RaceArbiter {
             }
             return;
         }
+        if (turn.output.isDone()) return;
         turn.winner = Winner.NLU;
         turn.cancelTimers();
         String speech = "apply".equals(hit.intent().intent()) ? "收到空调指令" : SpeakTexts.speak(hit.intent());
@@ -178,6 +192,7 @@ public final class RaceArbiter {
             }
             return;
         }
+        if (turn.output.isDone()) return;
         turn.winner = Winner.LLM;
         turn.cancelTimers();
         log(entry(turn.utteranceId, ROUTE_LLM, "llm_reply"));
@@ -187,7 +202,9 @@ public final class RaceArbiter {
     }
 
     private void onSafety(Turn turn) {
-        if (turn.winner != null) return;
+        // output.isDone() also covers a turn failed by message-queue overflow: it is terminal and
+        // must not publish a late safety winner or decision-log entry.
+        if (turn.winner != null || turn.output.isDone()) return;
         turn.winner = Winner.SAFETY;
         turn.heldLlm = null;
         turn.cancelTimers();
@@ -200,7 +217,7 @@ public final class RaceArbiter {
 
     /** Terminal failure is not pending work. Preserve only the finite nlu rescue window. */
     private void dispatchOnlineFailure(Turn turn) {
-        if (!turn.onlineFailed || turn.winner != null) return;
+        if (!turn.onlineFailed || turn.winner != null || turn.output.isDone()) return;
         turn.winner = Winner.FAILURE;
         turn.heldLlm = null;
         turn.cancelTimers();
@@ -283,9 +300,9 @@ public final class RaceArbiter {
                 || "set_temperature".equals(intent.intent());
     }
 
-    private static DecisionEntry entry(String utteranceId, String route, String reason) {
+    private DecisionEntry entry(String utteranceId, String route, String reason) {
         return new DecisionEntry(ARBITER_CLOUD, route, reason,
-                utteranceId, System.currentTimeMillis());
+                utteranceId, scheduler.nowMs());
     }
 
     private enum Winner { NLU, LLM, SAFETY, FAILURE }
@@ -301,23 +318,23 @@ public final class RaceArbiter {
         Reply heldLlm;
         long graceGeneration;
         Winner winner;
-        java.util.concurrent.ScheduledFuture<?> safetyFuture;
-        java.util.concurrent.ScheduledFuture<?> graceFuture;
+        ArbiterScheduler.ScheduledHandle safetyFuture;
+        ArbiterScheduler.ScheduledHandle graceFuture;
 
-        void replaceGraceFuture(java.util.concurrent.ScheduledFuture<?> next) {
+        void replaceGraceFuture(ArbiterScheduler.ScheduledHandle next) {
             if (graceFuture != null) {
-                graceFuture.cancel(false);
+                graceFuture.cancel();
             }
             graceFuture = next;
         }
 
         void cancelTimers() {
             if (safetyFuture != null) {
-                safetyFuture.cancel(false);
+                safetyFuture.cancel();
                 safetyFuture = null;
             }
             if (graceFuture != null) {
-                graceFuture.cancel(false);
+                graceFuture.cancel();
                 graceFuture = null;
             }
         }
