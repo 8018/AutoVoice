@@ -1,5 +1,7 @@
 # Android Demo 配置能力清单
 
+> 以目标变体的 ONLINE_CONFIG_ASSET、构建参数和实际打包资源为准。Demo 能力不自动适用于生产。 参见 [AutoVoice（Android 端）](../AutoVoice/README.md)。
+
 本文记录 `demo-full.json` / `demo-offline.json` 中每个字段的默认值、装配点和最终消费者。
 JSON Schema 与运行时校验必须同时更新；不能只让配置“解析成功”却不改变实际链路。
 

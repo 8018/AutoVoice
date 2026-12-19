@@ -1,5 +1,7 @@
 # 飞飞长文本上屏 · 节点验证与放行表
 
+> 在 dev 基准 7e1401c2 中，提交 e631f6e5 已引入逐字播放和独立的浮窗认领。原分支的 df221a2c 并非该基准的祖先。debug 默认值取决于 demo-dev.json，enableLongTextReveal 可显式覆盖。验收仍需记录实际 APK、构建开关及主界面与浮窗同时显示的设备结果。此处仅核对代码，不补记真机通过。 参见 [飞飞长文本上屏设计](../superpowers/specs/2026-12-15-long-text-typewriter-design.md)。
+
 2026-12-15 · [设计稿](../superpowers/specs/2026-12-15-long-text-typewriter-design.md) · [一期任务](../superpowers/plans/2026-12-15-long-text-typewriter.md) · [二期任务](../superpowers/plans/2026-12-15-news-streaming.md)
 
 **当前结论**　两期开发已在独立分支 `codex/long-text-reveal` 落地。自动化回归通过，真机及发布验收待做。下列阈值是验收目标，不能当作实测性能。

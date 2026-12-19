@@ -1,5 +1,7 @@
 # AUTOVOICE / 遥测 2.0 设计与实施文档
 
+> 对账时依次核对 G2 黄金样本、机器契约和本地验收记录。原设计门槛、合成数据验证和实际环境验收分别记录。 参见 [G2 黄金样本与导出对账格式（工具实现备忘）](05-g2-fixtures.md)、[telemetry-schema.yaml](../../shared/telemetry/telemetry-schema.yaml)、[Telemetry 2.0 本地验收记录](../qa/telemetry-v2-acceptance.md)。
+
 本目录存放 `AUTOVOICE / 遥测 2.0` 的产品重设计、数据架构、交互原型、分阶段实施方案与验收方案，供后续研发 Agent 与工程师直接承接实施。
 
 ## 文档索引（建议阅读顺序）

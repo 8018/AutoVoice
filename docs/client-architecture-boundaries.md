@@ -74,3 +74,9 @@ VoiceEngine 中的语音候选链
 `GatewayClient` 中旧的 audio/chat/TTS/turn 业务发送与 payload 解析方法已经物理删除。协议测试
 通过测试侧协议 helper 驱动通用帧接口。旧 app `TtsCache` 与 `SpeechOutputService` 已删除，
 生产装配、缓存和播放全链路均由 `:tts` 提供。
+
+## 关联设计与适用范围
+
+客户端的采集和回放由各自的协调器管理。排查生命周期时分别检查录音释放、播放结束、会话代次和引擎装配，旧包名以当前代码为准。
+
+来源：[播放生命周期提取（第二阶段）](99-archive/sources/playback-coordinator.md) · [录音生命周期提取（第三阶段）](99-archive/sources/recording-coordinator.md) · [生产装配提取（第五阶段）](99-archive/sources/voice-engine-factory.md) · [对话控制器提取（第四阶段）](99-archive/sources/conversation-controller.md)

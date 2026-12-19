@@ -1,5 +1,9 @@
 # DM 状态机审查、上下文管理与模块边界设计
 
+> 本页的测试附件链接指向[本地证据索引](../../99-archive/references/local-evidence.md)，可查原始路径和校验信息。附件未随 Git 分发。
+
+> 区分实际模块归属与统一 DM 的目标方案，保留历史评估基线。 参见 [当前架构入口](../../current-architecture.md)、[AutoVoice 统一 DM 架构优化方案、实施蓝图与验收标准](../plans/2026-12-18-unified-dm-optimization.md)。
+
 日期：2026-12-02。状态：设计草案与代码审查；未实施功能修复、未部署。延续用户“先不要实施”，配合 [统一 Engine / DOA 设计](2026-11-23-simulated-doa-design.md)。
 
 ## 1. 已确认方向与本轮范围
@@ -24,9 +28,9 @@
 
 ### 2.2 已复现的两个模块级缺陷
 
-使用当前四个生产源文件重新编译，没有使用旧 build/classes，也没有参考实现替身。诊断入口：[run-probe.ps1](../../qa/navigation-dm-review-runs/20261202/run-probe.ps1)。
+使用当前四个生产源文件重新编译，没有使用旧 build/classes，也没有参考实现替身。诊断入口：[run-probe.ps1](../../99-archive/references/local-evidence.md#ev-057)。
 
-本轮证据：[输出](../../qa/navigation-dm-review-runs/20261202/20261202-095445-494-output.txt)、[源码 SHA256](../../qa/navigation-dm-review-runs/20261202/20261202-095445-494-source-hashes.json)。
+本轮证据：[输出](../../99-archive/references/local-evidence.md#ev-054)、[源码 SHA256](../../99-archive/references/local-evidence.md#ev-055)。
 
 | 编号 | 位置与触发 | 观察结果 | 修复设计方向 |
 | --- | --- | --- | --- |

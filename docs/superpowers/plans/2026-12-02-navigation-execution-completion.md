@@ -41,7 +41,7 @@
 - 停止回执、可比较绕行供应方数据仍缺；真实车辆/属性来源与相应业务接线未完成。确认协议通过不能标为补能/动态条件导航完整交付。
 - I04/I05：按用户指令取消，不再是交付阻塞；历史测试规格保留。
 
-行中提交批最终：API 35 新镜像两项实际适配器测试通过，API 30 翻译层崩溃日志不删除。正常/失败/有序行程/连续进度与受控到达后的下一程分别验证；48+2 Runtime 和全部云端门禁通过。证据 `docs/qa/navigation-completion-runs/20261202-active-commit/README.md`，套件版本 26。已通过途经点后的投影和相同行程只改偏好仍未实现；开始下一批前保留此限制。
+行中提交批最终：API 35 新镜像两项实际适配器测试通过，API 30 翻译层崩溃日志不删除。正常/失败/有序行程/连续进度与受控到达后的下一程分别验证；48+2 Runtime 和全部云端门禁通过。证据 `docs/99-archive/qa/navigation-completion-runs/20261202-active-commit/README.md`，套件版本 26。已通过途经点后的投影和相同行程只改偏好仍未实现；开始下一批前保留此限制。
 
 ### 剩余途经点批：先验证供应方，再绑定真实状态
 
@@ -55,7 +55,7 @@
 
 证据更正：最初 Runtime 四项在新 API35 镜像缺少定位权限，未进入目标断言，不能算行为 RED。仅给隔离模拟器补齐权限后，暂时移除事件处理重跑，四项均在目标行为断言失败（`review-runtime-red.txt`）；再恢复实现。审查发现的“缺失通过回调仍提交”与“未投影的通过回调被新路径成功覆盖”也通过实际适配器受控回调测试复现 RED 并修复；这些异常时序测试不声称供应方真实发生了对应丢失/乱序。
 
-剩余途经点批完成：Android618、QA59、Runtime52+两个独立进程恢复、最终实际适配器5项及完整dev五通道通过；版本27，证据 `docs/qa/navigation-completion-runs/20261202-remaining-waypoints/README.md`。下一批为动态条件业务策略接线，真实供应方来源依旧缺失。
+剩余途经点批完成：Android618、QA59、Runtime52+两个独立进程恢复、最终实际适配器5项及完整dev五通道通过；版本27，证据 `docs/99-archive/qa/navigation-completion-runs/20261202-remaining-waypoints/README.md`。下一批为动态条件业务策略接线，真实供应方来源依旧缺失。
 
 ### 动态属性业务接线：先绑定策略及装配
 
@@ -67,7 +67,7 @@
 - 多轮：重新指定条件生成新候选；回云等待期间取消和重连使迟到结果失效；取消不读来源。
 - 绑定实际 NavigationBusinessPolicy + NavigationAttributeVerifier，及 BusinessBackendConfig 装配后的 BusinessDialogueService。来源受控测试只证明软件接线，不代表实际属性来源已接入。先观察行为 RED，再实现；完整 dev 门禁后再进入补能多站协议。
 
-属性策略批完成：19 策略 +9 实际装配用例，服务器1035、QA59和完整dev五通道通过，实际部署7a5d49a8add88f2021c2e43515d3f2677571ea80。来源默认不可用；按用户既有“没有接口”答复继续保留真实来源待集成，不重复索要。检查手机路径发现提案期限还未传到异步算路后的 SDK 启动，下一批先补此执行边界再做补能多站。证据 `docs/qa/navigation-completion-runs/20261202-attribute-execution/README.md`。
+属性策略批完成：19 策略 +9 实际装配用例，服务器1035、QA59和完整dev五通道通过，实际部署7a5d49a8add88f2021c2e43515d3f2677571ea80。来源默认不可用；按用户既有“没有接口”答复继续保留真实来源待集成，不重复索要。检查手机路径发现提案期限还未传到异步算路后的 SDK 启动，下一批先补此执行边界再做补能多站。证据 `docs/99-archive/qa/navigation-completion-runs/20261202-attribute-execution/README.md`。
 
 ### 异步导航启动授权批
 

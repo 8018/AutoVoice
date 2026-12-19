@@ -1,5 +1,7 @@
 # AutoVoice 统一 DM 架构优化方案、实施蓝图与验收标准
 
+> 本方案描述目标和验收条件。核对差距时沿用评估基准，当前职责以代码为准。 参见 [基于《车载语音统一 DM 设计方案》与 origin/dev（d91974a6）的架构再评估](2026-12-18-unified-dm-gap-assessment.md)、[当前架构入口](../../current-architecture.md)。
+
 - **评估与实施基线**：`origin/dev` @ `d91974a6`（2026-12-18，PR #228）
 - **范围裁定**：聚焦**单通道、单意图**的统一 DM 内核收口与全链路工程治理；**本期明确不做多意图计划执行与多音区并发对话**，但为二者保留两条零成本扩展缝（DM 会话无全局单例 + 不可变 `DmEffect` 外置分发）。
 - **模块门禁约束**：全量满足现有 Gradle 解析期边界检查（`verifyEngineBoundary`、`verifyBusinessBoundary`、`verifyCommunicationBoundary`、`verifyTtsBoundary`、`verifyServerModuleBoundaries`）。

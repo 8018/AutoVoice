@@ -1,8 +1,10 @@
 # AutoVoice 周末 Demo 验收手册（Runbook）
 
+> 先核对应用变体、服务端提交与设备环境，再记录实验结果。分支发布和服务恢复分别留证。 参见 [分支与发布流程(dev 工作流)](development-workflow.md)、[恢复目标与故障场景(2026-09-12)](recovery-objectives.md)。
+
 本文档是里程碑 ①（周末 demo）的完整真机验收手册。四个剧本的定义见
-`docs/specs/2026-08-08-autovoice-demo-design.md` §9.3；端云竞速规则见同文档 §5。
-Headless 侧的自动化验证记录见仓库根 `ACCEPTANCE.md`。
+`docs/99-archive/specs/2026-08-08-autovoice-demo-design.md` §9.3；端云竞速规则见同文档 §5。
+Headless 侧的自动化验证记录见仓库根 `docs/99-archive/ACCEPTANCE.md`。
 
 ---
 

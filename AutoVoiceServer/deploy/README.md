@@ -1,5 +1,7 @@
 # AutoVoice 云端服务部署（生产: 47.94.4.204；dev: 8.153.153.77）
 
+> 本机直发 dev 前，先核实仓库变量 AUTO_DEPLOY_DEV 为 false 且没有在途发布，再核对待发提交、备份和健康检查。下文 GitHub 配置用于维护或恢复旧路径。 参见 [分支与发布流程(dev 工作流)](../../docs/development-workflow.md)。
+
 业务对话与旅行攻略使用 `deepseek-flash`，显式关闭 thinking，保持语音工具调用链的非思考模式。
 模型名称在服务端代码中固定，修改 `.env` 不会切换该模型；需构建并发布新的服务端程序。
 
@@ -25,7 +27,7 @@ dev 只保留新版页面。先部署包含 QualityClientGuard 的版本，再�
 
 出现对账差异、权限异常或读写退化时，将质量开关改为 false 并重启。验证已授权的 quality/summary 返回 404，刷新页面显示尚未启用。回退到不支持受限模式的制品前，必须先通过入口访问控制保护全部管理路径。索引和 WAL 会保留。确需恢复原日志模式时，先停止所有读写并完成可恢复备份，再在独占维护连接中执行 `PRAGMA wal_checkpoint(TRUNCATE)`，确认没有忙连接后执行 `PRAGMA journal_mode=DELETE` 并检查返回值。不要在服务运行时切换。
 
-[验收记录](../../docs/qa/voice-quality-acceptance.md) · [合成压测及对账](../../tools/voice_quality/README.md)
+[验收记录](../../docs/99-archive/qa/voice-quality-acceptance.md) · [合成压测及对账](../../tools/voice_quality/README.md)
 
 ## Dev 部署栈（独立主机，2026-09-19 起）
 
@@ -61,8 +63,7 @@ systemctl status autovoice-dev-gateway
 - 必填 Variable `DEV_SSH_HOST`（dev 专用主机）、可选 `DEV_SSH_USER`（默认 `root`）、
   `DEV_SSH_PORT`（默认 `22`）
 
-首次在 Actions 手动运行 **Deploy dev**（须从 dev 分支）验证三服务就绪后，将仓库
-Variable `AUTO_DEPLOY_DEV` 设为 `true`，之后 dev 分支 CI 成功时自动发布。发布脚本
+仅恢复自动发布时，先停用本机发布并确认并发任务已结束，再开启仓库变量 AUTO_DEPLOY_DEV。发布脚本
 `deploy-release.sh dev` 与生产共用备份/回滚逻辑，失败只回滚 dev 栈。
 只有 `dev` 分支 push 产生的 CI 会触发部署，PR 自身的 CI 不会重复发布。dev 与生产
 使用各自的主机和并发组，部署互不阻塞。

@@ -1,5 +1,7 @@
 # skill 管理平台（MCP host）部署与验证
 
+> 部署前核对网关连接的技能服务地址、启用版本和回退配置。V2 评审原型不能证明部署成功。 参见 [Skill 平台 V1 DEV 试点与失败恢复运行手册（P6 / A20）](qa/skill-platform-v1/dev-pilot-runbook.md)。
+
 可选组件：网关按需从平台拉取启用 skill，把外部 MCP 工具注入 LLM 多轮调用
 （POI 搜索等）。不部署时功能完全关闭，网关仅注入 car_control 默认 skill。
 
