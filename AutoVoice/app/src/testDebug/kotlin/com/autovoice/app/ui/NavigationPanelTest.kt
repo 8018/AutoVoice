@@ -10,7 +10,7 @@ import com.autovoice.app.createRuntime
 import com.autovoice.app.navigation.NavigationPanel
 import com.autovoice.app.navigation.NavigationRuntimeUi
 import com.autovoice.navigation.Step
-import com.autovoice.voicebusiness.dialog.TaskIdentity
+import com.autovoice.business.TaskKey
 import com.autovoice.voicebusiness.navigation.*
 import org.junit.After
 import org.junit.Assert.*
@@ -87,7 +87,7 @@ class NavigationPanelTest {
     }
 
     @Test fun staleChoicesCannotChangeTheCurrentTripOrAddressBook() {
-        val stale = NavigationPanel(TaskIdentity("i", "t", 1), "e", "选择目的地",
+        val stale = NavigationPanel(TaskKey("i", "t", 1), "e", "选择目的地",
             listOf("south" to "南站"), null, Step.CHOOSE_STOP, "destination", false)
         val before = model.uiState.value.savedPlaces
         compose.setContent { NavigationQuestion(stale, model, allowSave = true) }

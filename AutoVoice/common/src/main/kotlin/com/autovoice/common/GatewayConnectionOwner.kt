@@ -21,6 +21,7 @@ class GatewayConnectionOwner(
     newsEnabled: Boolean = false,
     captureNavigation: ((String) -> com.autovoice.protocol.navigation.NavigationWire.Reference)? = null,
     captureContext: ((String) -> Map<String, Any>?)? = null,
+    taskContext: Boolean = false,
 ) : AutoCloseable {
     private val closed = AtomicBoolean(false)
     private val leases = CopyOnWriteArrayList<Lease>()
@@ -29,6 +30,7 @@ class GatewayConnectionOwner(
         newsEnabled = newsEnabled,
         navigationProposals = captureNavigation != null,
         turnContext = captureContext != null,
+        taskContext = taskContext,
         url = cfg.gatewayUrl, deviceId = cfg.deviceId, authToken = cfg.authToken,
         policy = GatewayConnectionPolicy(connectTimeoutMs = 3_000, reconnectAttempts = 0),
     )
@@ -38,6 +40,7 @@ class GatewayConnectionOwner(
     ) = client.previewNavigationRoutes(id, origin, destination, waypoints, preference)
 
     val supportsNavigationEdit: Boolean get() = client.supportsCapability(GatewayClient.NAVIGATION_EDIT_CAPABILITY)
+    val supportsTaskContext: Boolean get() = client.supportsCapability(GatewayClient.TASK_CONTEXT_CAPABILITY)
 
     private val protocol = GatewayProtocolSender(
         client, captureNavigation = captureNavigation, captureContext = captureContext,
@@ -107,6 +110,19 @@ class GatewayConnectionOwner(
     }
 
     fun clockOffsetMs(): Long = client.clockOffsetMs()
+
+    /** The connection owns the protocol sessionId; DM-local ids are mapped at this boundary. */
+    fun publishTaskContext(originRecordId: String, ver: Int, domain: String, context: Map<String, Any?>): Boolean {
+        val sessionId = session.sessionId
+        return sessionId.isNotBlank() && supportsTaskContext &&
+            protocol.publishTaskContext(sessionId, originRecordId, ver, domain, context)
+    }
+
+    fun closeTaskContext(originRecordId: String, ver: Int, reason: String? = null): Boolean {
+        val sessionId = session.sessionId
+        return sessionId.isNotBlank() && supportsTaskContext &&
+            protocol.closeTaskContext(sessionId, originRecordId, ver, reason)
+    }
 
     suspend fun navigationQuery(payload: Map<String, Any?>): NavigationProposalWire.Message? =
         if (closed.get()) null else bridge.navigationQuery(payload)

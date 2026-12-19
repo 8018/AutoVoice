@@ -184,7 +184,8 @@ function checkEffects(actual, spec, proposal, commit, framesSha256, file, review
 function verify() {
   check(root && !extra.length && (flag == null || (flag === "--smoke" && scope)), "usage",
     "node shared/verify-navigation-replay.mjs DIR [--smoke gateway|gateway-inputs|backend/case/variant,...]");
-  const commit = execFileSync("git", ["rev-parse", "HEAD"], {encoding: "utf8"}).trim();
+const commit = (process.env.NAV_REPLAY_COMMIT ||
+  execFileSync("git", ["rev-parse", "HEAD"], {encoding: "utf8"})).trim();
   const frozen = new Map(index.cases.map(c => [keyOf(c), c]));
   check(frozen.size === 82 && frozen.size === index.cases.length, "index", "missing or duplicate frozen case");
   const keys = !scope ? [...frozen.keys()] : scope === "gateway-inputs" ? index.gatewayInputs :

@@ -17,6 +17,7 @@ import com.autovoice.server.contracts.Reply;
 import com.autovoice.server.contracts.SemanticCandidate;
 import com.autovoice.server.contracts.SessionContext;
 import com.autovoice.server.contracts.TurnContext;
+import com.autovoice.server.contracts.TaskContext;
 import com.autovoice.server.contracts.SlotValue;
 import com.autovoice.server.contracts.SpeakTexts;
 import com.autovoice.server.contracts.ToolExecutor;
@@ -414,6 +415,8 @@ public final class DeepSeekLlmProvider implements LlmProvider, AutoCloseable {
         messages.add(systemMessage(ctx, requestToolSnapshot, request.prompt()));
         TurnContext.appendMessages(ctx, text, (role, content) ->
                 messages.add(MAPPER.createObjectNode().put("role", role).put("content", content)));
+        TaskContext.appendMessages(ctx, (role, content) ->
+                messages.add(MAPPER.createObjectNode().put("role", role).put("content", content)));
         messages.add(userMessage(text));
         RequestToolExecutor requestTools = new RequestToolExecutor(
                 call -> {
@@ -754,7 +757,8 @@ public final class DeepSeekLlmProvider implements LlmProvider, AutoCloseable {
             prompt += "\n用户询问城市有什么好玩的、景点推荐、一日游或多日游攻略时，必须调用 plan_travel 识别城市和天数。"
                     + "泛问有什么好玩的按一天处理。不要把行程攻略请求识别成导航；不要在这一步写攻略。";
         }
-        prompt += policy.prompt(ModelToolPolicy.Channel.TEXT,ctx,enabledTools) + TurnContext.policy(ctx);
+        prompt += policy.prompt(ModelToolPolicy.Channel.TEXT,ctx,enabledTools) + TurnContext.policy(ctx)
+                + TaskContext.policy(ctx);
         if (Reply.supportsMarkdown(ctx)) {
             prompt += "\n最终文本回复用 Markdown，短答直接写自然段。长答用二级标题、短段落和加粗重点，"
                     + "不用表格、HTML、图片、代码围栏或裸网址。新闻以二级标题点明范围，"

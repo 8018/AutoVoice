@@ -4,7 +4,7 @@ import androidx.compose.runtime.*
 import androidx.compose.ui.test.*
 import androidx.compose.ui.test.junit4.createComposeRule
 import com.autovoice.app.navigation.NavigationPanel
-import com.autovoice.voicebusiness.dialog.TaskIdentity
+import com.autovoice.business.TaskKey
 import com.autovoice.navigation.Step
 import org.junit.Assert.assertEquals
 import org.junit.Rule
@@ -33,7 +33,7 @@ class AssistantScreenTest {
 
     @Test fun candidateClickIncludesTheDisplayedSelectionVersion() {
         fun panel(version: Long) = NavigationPanel(
-            TaskIdentity("interaction", "task", version), "choice", "目的地",
+            TaskKey("interaction", "task", version.toInt()), "choice", "目的地",
             listOf("id" to "南站"), null, Step.CHOOSE_STOP, "target", false,
         )
         var displayed by mutableStateOf(panel(1))

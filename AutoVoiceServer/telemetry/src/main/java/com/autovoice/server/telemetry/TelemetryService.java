@@ -1,6 +1,7 @@
 package com.autovoice.server.telemetry;
 
 import com.autovoice.server.contracts.telemetry.TelemetryEvent;
+import com.autovoice.server.contracts.telemetry.TelemetryFields;
 import com.autovoice.server.contracts.telemetry.TelemetryRecorder;
 import com.autovoice.server.contracts.telemetry.TelemetryStages;
 import org.slf4j.Logger;
@@ -16,6 +17,7 @@ import java.nio.ByteOrder;
 import java.nio.charset.StandardCharsets;
 import java.nio.file.Files;
 import java.nio.file.Path;
+import java.util.ArrayList;
 import java.util.HashMap;
 import java.util.List;
 import java.util.Map;
@@ -23,6 +25,7 @@ import java.util.Optional;
 import java.util.Set;
 import java.util.concurrent.Callable;
 import java.util.concurrent.ConcurrentHashMap;
+import java.util.concurrent.ConcurrentMap;
 import java.util.concurrent.CopyOnWriteArrayList;
 import java.util.concurrent.ExecutionException;
 import java.util.concurrent.ExecutorService;
@@ -50,7 +53,13 @@ public class TelemetryService implements TelemetryRecorder, AutoCloseable {
     /** 端侧轮次事件包（POST /api/telemetry/round body；聚合列由 service 从 events 推导）。 */
     public record DeviceRoundPayload(String utteranceId, String sessionId, String deviceId,
                                      String source, Long startMs, Long endMs,
-                                     List<TelemetryEvent> events) {
+                                     List<TelemetryEvent> events, String recordId) {
+        /** Legacy seven-field body: recordId falls back to utteranceId. */
+        public DeviceRoundPayload(String utteranceId, String sessionId, String deviceId,
+                                  String source, Long startMs, Long endMs,
+                                  List<TelemetryEvent> events) {
+            this(utteranceId, sessionId, deviceId, source, startMs, endMs, events, null);
+        }
     }
 
     private static final Logger LOG = LoggerFactory.getLogger(TelemetryService.class);
@@ -87,6 +96,8 @@ public class TelemetryService implements TelemetryRecorder, AutoCloseable {
             }, new ThreadPoolExecutor.AbortPolicy());
     /** 已见 utteranceId（防并发下 record 重复建 round 骨架）。 */
     private final Set<String> knownRounds = ConcurrentHashMap.newKeySet();
+    /** Round key → sessionId learned from device round batches, for server-side event enrichment. */
+    private final ConcurrentMap<String, String> roundSessions = new ConcurrentHashMap<>();
     private final List<Consumer<RoundSummary>> listeners = new CopyOnWriteArrayList<>();
     private final AtomicBoolean closed = new AtomicBoolean();
 
@@ -119,7 +130,7 @@ public class TelemetryService implements TelemetryRecorder, AutoCloseable {
         if (qualityTranscripts && !labels.isEmpty()) {
             var payload = new java.util.LinkedHashMap<>(event.payload());
             payload.put("qualityPlaces", Map.copyOf(labels));
-            event = new TelemetryEvent(event.stage(), event.tsMs(), event.level(), payload);
+            event = event.withPayload(payload);
         }
         record(id, event);
     }
@@ -133,37 +144,60 @@ public class TelemetryService implements TelemetryRecorder, AutoCloseable {
         if (utteranceId == null || utteranceId.isBlank() || event == null) {
             return;
         }
+        // Server-side and forwarded events may lack identity fields; bind them to the round key
+        // and to the session learned from the matching device batch. seq stays null unless the
+        // producer supplied one (no fabricated causal order for legacy events).
+        TelemetryEvent normalized = normalizeEvent(event, roundSessions.get(utteranceId), utteranceId);
         // created_ms 表示服务接收事件的时间，不能在异步 writer 真正执行时再读取时钟；
         // 队列拥塞或测试推进时钟都会让保留期起点漂移。
         long receivedAtMs = clock.getAsLong();
         submit(() -> {
             if (knownRounds.add(utteranceId)) {
                 store.upsertRound(utteranceId,
-                        Map.of("created_ms", receivedAtMs, "start_ms", event.tsMs()));
+                        Map.of("created_ms", receivedAtMs, "start_ms", normalized.tsMs()));
             }
             // Task 4 服务端插桩走 record() 路径：关键 stage 补聚合列——纯云端轮次（端侧不上报
             // /round）的决策/识别/LLM/TTS 缓存列不落 NULL，面板决策分布统计有数据
-            Map<String, Object> agg = aggregateFromEvent(event);
+            Map<String, Object> agg = aggregateFromEvent(normalized);
             // No raw transcript in the timeline, general round API or SSE.
-            if (transcript != null && !transcript.isBlank() && TelemetryStages.CLOUD_ASR.equals(event.stage()))
+            if (transcript != null && !transcript.isBlank() && TelemetryStages.CLOUD_ASR.equals(normalized.stage()))
                 agg.put("asr_cloud", transcript);
             if (!agg.isEmpty()) {
                 store.upsertRound(utteranceId, agg);
             }
-            store.insertEvent(utteranceId, event);
+            store.insertEvent(utteranceId, normalized);
         });
     }
 
     /** 端侧事件包：upsert 聚合行 + 逐条插事件 + SSE 推摘要。 */
     public void recordDeviceRound(DeviceRoundPayload p) {
         ensureOpen();
-        if (p == null || p.utteranceId() == null || p.utteranceId().isBlank()) {
-            throw new IllegalArgumentException("utteranceId is required");
+        if (p == null) throw new IllegalArgumentException("round payload is required");
+        String utteranceId = nonBlank(p.utteranceId());
+        String recordId = nonBlank(p.recordId());
+        if (utteranceId == null && recordId == null) {
+            throw new IllegalArgumentException("recordId is required");
+        }
+        if (utteranceId != null && recordId != null && !utteranceId.equals(recordId)) {
+            throw new IllegalArgumentException("recordId must match legacy utteranceId");
+        }
+        String roundId = recordId != null ? recordId : utteranceId;
+        // Normalize and validate synchronously so identity conflicts surface as HTTP 400.
+        List<TelemetryEvent> events = new ArrayList<>();
+        if (p.events() != null) {
+            for (TelemetryEvent e : p.events()) {
+                if (e != null) events.add(normalizeEvent(e, p.sessionId(), roundId));
+            }
+        }
+        if (p.sessionId() != null && !p.sessionId().isBlank()) {
+            roundSessions.put(roundId, p.sessionId());
         }
         long receivedAtMs = clock.getAsLong();
+        final String key = roundId;
+        final String deviceRoundRecordId = roundId;
         submit(() -> {
             Map<String, Object> fields = new HashMap<>();
-            if (knownRounds.add(p.utteranceId())) {
+            if (knownRounds.add(key)) {
                 fields.put("created_ms", receivedAtMs);
             }
             putIfNotNull(fields, "session_id", p.sessionId());
@@ -171,15 +205,13 @@ public class TelemetryService implements TelemetryRecorder, AutoCloseable {
             putIfNotNull(fields, "source", p.source());
             putIfNotNull(fields, "start_ms", p.startMs());
             putIfNotNull(fields, "end_ms", p.endMs());
-            fields.putAll(deriveAggregates(p.events()));
-            store.upsertRound(p.utteranceId(), fields);
-            if (p.events() != null) {
-                for (TelemetryEvent e : p.events()) {
-                    if (e == null || NavigationStatistics.HANDSHAKE.equals(e.stage())) continue;
-                    store.insertEvent(p.utteranceId(), e);
-                }
+            fields.putAll(deriveAggregates(events));
+            store.upsertRound(deviceRoundRecordId, fields);
+            for (TelemetryEvent e : events) {
+                if (NavigationStatistics.HANDSHAKE.equals(e.stage())) continue;
+                store.insertEvent(deviceRoundRecordId, e);
             }
-            RoundDetail detail = store.queryRound(p.utteranceId());
+            RoundDetail detail = store.queryRound(deviceRoundRecordId);
             if (detail != null) {
                 for (Consumer<RoundSummary> l : listeners) {
                     l.accept(detail.summary());
@@ -318,6 +350,7 @@ public class TelemetryService implements TelemetryRecorder, AutoCloseable {
         submit(() -> {
             for (String id : store.deleteOlderThan(cutoff)) {
                 knownRounds.remove(id);
+                roundSessions.remove(id);
                 try {
                     Files.deleteIfExists(Path.of(props.audioDir()).resolve(safeFileName(id) + ".wav"));
                 } catch (IOException | IllegalArgumentException ignored) {
@@ -398,6 +431,62 @@ public class TelemetryService implements TelemetryRecorder, AutoCloseable {
         if (value != null) {
             f.put(key, value);
         }
+    }
+
+    private static String nonBlank(String value) {
+        return value == null || value.isBlank() ? null : value;
+    }
+
+    private static String payloadText(Map<String, Object> payload, String key) {
+        Object value = payload.get(key);
+        return value instanceof String text && !text.isBlank() ? text : null;
+    }
+
+    private static Long payloadSeq(Object value) {
+        if (value instanceof Number number) {
+            long seq = number.longValue();
+            if (seq >= 0 && number.doubleValue() == (double) seq) return seq;
+        }
+        // The payload map is free-form; an unrelated/non-integer "seq" key is not authoritative.
+        return null;
+    }
+
+    private static void consistent(String left, String right, String field) {
+        if (left != null && right != null && !left.equals(right)) {
+            throw new IllegalArgumentException("telemetry " + field + " conflicts with round identity");
+        }
+    }
+
+    /**
+     * Bind an event to its round identity. Top-level event fields win over the mirrored values
+     * in {@code payload}; missing values fall back to the round envelope (recordId <- old
+     * utteranceId, sessionId <- round sessionId). Non-blank conflicting identities are rejected.
+     * seq is only kept when supplied (top-level or payload mirror), never synthesized.
+     */
+    private static TelemetryEvent normalizeEvent(TelemetryEvent event, String roundSessionId,
+                                                 String roundRecordId) {
+        Map<String, Object> payload = event.payload();
+        String topSession = nonBlank(event.sessionId());
+        String topRecord = nonBlank(event.recordId());
+        String payloadSession = payloadText(payload, TelemetryFields.SESSION_ID);
+        String payloadRecord = payloadText(payload, TelemetryFields.RECORD_ID);
+        Long payloadSequence = payloadSeq(payload.get(TelemetryFields.SEQ));
+        consistent(topSession, payloadSession, TelemetryFields.SESSION_ID);
+        consistent(topRecord, payloadRecord, TelemetryFields.RECORD_ID);
+        String roundSession = nonBlank(roundSessionId);
+        String session = topSession != null ? topSession : payloadSession != null ? payloadSession : roundSession;
+        String record = topRecord != null ? topRecord : payloadRecord != null ? payloadRecord : roundRecordId;
+        consistent(session, roundSession, TelemetryFields.SESSION_ID);
+        consistent(record, roundRecordId, TelemetryFields.RECORD_ID);
+        Long seq = event.seq() != null ? event.seq() : payloadSequence;
+        if (seq != null && seq < 0) {
+            throw new IllegalArgumentException("telemetry seq must be non-negative");
+        }
+        if (event.seq() != null && payloadSequence != null && !event.seq().equals(payloadSequence)) {
+            throw new IllegalArgumentException("telemetry seq conflicts with payload mirror");
+        }
+        return event.withIdentity(session == null ? "" : session,
+                record == null ? "" : record, seq);
     }
 
     /**

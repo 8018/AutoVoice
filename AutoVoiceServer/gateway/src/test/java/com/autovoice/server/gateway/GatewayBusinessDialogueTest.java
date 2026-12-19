@@ -95,8 +95,12 @@ class GatewayBusinessDialogueTest {
         Harness(Port port,Provider provider) throws Exception {
             this.port=port;this.provider=provider;
             handler=new VoiceGatewayHandler(provider,(text,ctx)->Reply.ofAudio("audio/wav",new byte[]{1}),
-                    NluService.NONE,new SessionRegistry(),1000,50,10,false,Map.of(),32,1920000,
-                    NoopTelemetryRecorder.INSTANCE,new ConnectionQuota(8),10000,30000,NavigationRoutePreview.NONE,port);
+                    NluService.NONE,new SessionRegistry(),GatewayOptions.builder()
+                            .safetyTimeoutMs(1000).asrFailWaitMs(50).nluGraceMs(10)
+                            .maxAudioBytes(1920000).recorder(NoopTelemetryRecorder.INSTANCE)
+                            .connectionQuota(new ConnectionQuota(8)).helloDeadlineMs(10000).drainTimeoutMs(30000)
+                            .routePreview(NavigationRoutePreview.NONE).businessDialogue(port)
+                            .newsEnabled(false).build());
             socket=(WebSocketSession)Proxy.newProxyInstance(getClass().getClassLoader(),new Class<?>[]{WebSocketSession.class},(proxy,method,a)->switch(method.getName()){
                 case "getId" -> "socket1"; case "isOpen" -> open.get();case "hashCode" -> System.identityHashCode(proxy);case "equals" -> proxy==a[0];
                 case "getAttributes" -> new HashMap<>();case "getTextMessageSizeLimit","getBinaryMessageSizeLimit" -> 1000000;

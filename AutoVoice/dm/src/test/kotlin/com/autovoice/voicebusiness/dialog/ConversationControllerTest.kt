@@ -17,18 +17,18 @@ class ConversationControllerTest {
 
         assertTrue(controller.beginExplicitText("text-1"))
         assertEquals(DialogueState.PROCESSING, controller.snapshot.value.state)
-        assertEquals("text-1", controller.snapshot.value.turnId)
+        assertEquals("text-1", controller.snapshot.value.recordId)
         assertEquals(listOf(DialogueState.PROCESSING), states.map { it.state })
         assertEquals(listOf(AdmittedTurn("text-1", AdmissionEvidence.EXPLICIT_TEXT)), admitted)
         assertTrue(controller.beginExplicitText("text-2"))
         assertFalse(controller.onFinalSemantic("text-1"))
-        assertEquals("text-2", controller.snapshot.value.turnId)
+        assertEquals("text-2", controller.snapshot.value.recordId)
     }
 
     @Test fun `late evidence from an open capture cannot wake a dormant dialogue`() {
         val admitted = mutableListOf<AdmittedTurn>()
         val controller = ConversationController(
-            newCaptureId = { "late" },
+            newRecordId = { "late" },
             onTurnAdmitted = admitted::add,
         )
         controller.beginCapture()
@@ -52,13 +52,13 @@ class ConversationControllerTest {
         controller.openCapture(next)
         assertTrue(controller.confirmTurn(next, AdmissionEvidence.LOCAL_ASR))
         val thinking = controller.snapshot.value
-        controller.onFollowUpExpired(listening.interactionId!!, listening)
+        controller.onFollowUpExpired(listening.sessionId!!, listening)
         assertEquals(thinking, controller.snapshot.value)
     }
 
     @Test fun `dismissal closes only the window opened by the owning reply`() {
         val controller = controller()
-        val interactionId = controller.onWake().interactionId!!
+        val interactionId = controller.onWake().sessionId!!
         controller.beginExplicitText("first")
         controller.onFinalSemantic("first")
         controller.onOutputSkipped("first")
@@ -74,8 +74,8 @@ class ConversationControllerTest {
         assertEquals(DialogueSnapshot(), controller.snapshot.value)
     }
 
-    @Test fun `old window expiry cannot close identical looking follow up window`() {
-        val controller = ConversationController(newCaptureId = { "capture" })
+    @Test fun `old window expiry cannot close a newer follow up window`() {
+        val controller = ConversationController(newRecordId = { "capture" })
         val firstWindow = controller.onWake()
         val turnId = controller.beginCapture()
         controller.openCapture(turnId)
@@ -83,17 +83,17 @@ class ConversationControllerTest {
         controller.onFinalSemantic(turnId)
         val secondWindow = controller.onOutputSkipped(turnId)
         assertEquals(firstWindow.state, secondWindow.state)
-        assertEquals(firstWindow.interactionId, secondWindow.interactionId)
-        assertEquals(firstWindow.turnId, secondWindow.turnId)
-        assertTrue(firstWindow.listenWindowGeneration != secondWindow.listenWindowGeneration)
-        controller.onFollowUpExpired(firstWindow.interactionId!!, firstWindow)
+        assertEquals(firstWindow.sessionId, secondWindow.sessionId)
+        assertEquals(firstWindow.recordId, secondWindow.recordId)
+        assertTrue(firstWindow.followUpOriginRecordId != secondWindow.followUpOriginRecordId)
+        controller.onFollowUpExpired(firstWindow.sessionId!!, firstWindow)
         assertEquals(secondWindow, controller.snapshot.value)
     }
 
     @Test fun `hard interaction expiry closes processing responding and speaking`() {
         for (phase in listOf(DialogueState.PROCESSING, DialogueState.RESPONDING, DialogueState.SPEAKING)) {
-            val controller = ConversationController(newCaptureId = { "turn" })
-            val interactionId = controller.onWake().interactionId!!
+            val controller = ConversationController(newRecordId = { "turn" })
+            val interactionId = controller.onWake().sessionId!!
             controller.beginCapture()
             controller.openCapture("turn")
             controller.confirmTurn("turn", AdmissionEvidence.CLOUD_ASR)
@@ -101,9 +101,9 @@ class ConversationControllerTest {
             if (phase != DialogueState.PROCESSING) controller.onFinalSemantic("turn")
             if (phase == DialogueState.SPEAKING) controller.onPlaybackStarted("turn")
             assertEquals(phase, controller.snapshot.value.state)
-            controller.onInteractionExpired(interactionId)
+            controller.onSessionExpired(interactionId)
             assertEquals(DialogueSnapshot(), controller.snapshot.value)
-            assertFalse(controller.isCurrentTurn("turn"))
+            assertFalse(controller.isCurrentRecord("turn"))
             assertFalse(controller.onFinalSemantic("turn"))
         }
     }
@@ -130,7 +130,7 @@ class ConversationControllerTest {
         val states = mutableListOf<DialogueSnapshot>()
         val admitted = mutableListOf<AdmittedTurn>()
         val controller = ConversationController(
-            newCaptureId = { "capture" },
+            newRecordId = { "capture" },
             onState = states::add,
             onTurnAdmitted = admitted::add,
             onPendingVisible = visible::add,
@@ -146,7 +146,7 @@ class ConversationControllerTest {
         assertTrue(controller.confirmTurn("capture", AdmissionEvidence.CLOUD_ASR))
         assertEquals(DialogueState.LISTENING, controller.snapshot.value.state)
         assertEquals(listOf(AdmittedTurn("capture", AdmissionEvidence.CLOUD_ASR)), admitted)
-        assertTrue(states.any { it.state == DialogueState.LISTENING && it.turnId == "capture" })
+        assertTrue(states.any { it.state == DialogueState.LISTENING && it.recordId == "capture" })
         assertTrue(controller.onInputFinalized("capture"))
         assertEquals(DialogueState.PROCESSING, controller.snapshot.value.state)
     }
@@ -166,7 +166,7 @@ class ConversationControllerTest {
     }
 
     @Test fun `input endpoint before admission is retained and settled capture cannot reenter`() {
-        val controller = ConversationController(newCaptureId = { "capture" })
+        val controller = ConversationController(newRecordId = { "capture" })
         controller.onWake()
         val turnId = controller.beginCapture()
         controller.openCapture(turnId)
@@ -177,7 +177,7 @@ class ConversationControllerTest {
         assertTrue(controller.onFinalSemantic(turnId))
         controller.onOutputSkipped(turnId)
         assertEquals(DialogueState.LISTENING, controller.snapshot.value.state)
-        assertEquals(null, controller.snapshot.value.turnId)
+        assertEquals(null, controller.snapshot.value.recordId)
         assertFalse(controller.confirmTurn(turnId, AdmissionEvidence.CLOUD_FINAL_SEMANTIC))
         assertFalse(controller.onFinalSemantic(turnId))
         controller.openCapture(turnId)
@@ -187,7 +187,7 @@ class ConversationControllerTest {
     @Test fun `late thinking timeout cannot clear a turn that is already responding`() {
         val pending = mutableListOf<Boolean>()
         val controller = ConversationController(
-            newCaptureId = { "capture" },
+            newRecordId = { "capture" },
             onPendingVisible = pending::add,
         )
         controller.onWake()
@@ -200,13 +200,13 @@ class ConversationControllerTest {
         val snapshot = controller.onThinkingExpired(turnId)
 
         assertEquals(DialogueState.RESPONDING, snapshot.state)
-        assertEquals(turnId, controller.captureId)
+        assertEquals(turnId, controller.captureRecordId)
         assertEquals(false, pending.last())
         assertTrue(controller.isVisible(turnId))
     }
 
     @Test fun `pending after final semantic or playback cannot rewind a turn`() {
-        val controller = ConversationController(newCaptureId = { "capture" })
+        val controller = ConversationController(newRecordId = { "capture" })
         controller.onWake()
         val turnId = controller.beginCapture()
         controller.openCapture(turnId)
@@ -223,7 +223,7 @@ class ConversationControllerTest {
     @Test fun `reset clears capture pending and dialogue together`() {
         val visible = mutableListOf<Boolean>()
         val controller = ConversationController(
-            newCaptureId = { "capture" },
+            newRecordId = { "capture" },
             onPendingVisible = visible::add,
         )
         controller.onWake()
@@ -233,7 +233,7 @@ class ConversationControllerTest {
 
         controller.reset()
 
-        assertEquals("", controller.captureId)
+        assertEquals("", controller.captureRecordId)
         assertEquals(DialogueSnapshot(), controller.snapshot.value)
         assertEquals(false, visible.last())
         assertFalse(controller.confirmTurn("capture", AdmissionEvidence.LOCAL_ASR))
@@ -242,7 +242,7 @@ class ConversationControllerTest {
     @Test fun `wake clears stale pending and blank ids are never visible`() {
         val visible = mutableListOf<Boolean>()
         val controller = ConversationController(
-            newCaptureId = { "capture" },
+            newRecordId = { "capture" },
             onPendingVisible = visible::add,
         )
         controller.onWake()
@@ -252,7 +252,7 @@ class ConversationControllerTest {
 
         controller.onWake()
 
-        assertEquals("", controller.captureId)
+        assertEquals("", controller.captureRecordId)
         assertEquals(false, visible.last())
         assertFalse(controller.isVisible(""))
         assertFalse(controller.isVisible("capture"))
@@ -262,7 +262,7 @@ class ConversationControllerTest {
         val visible = mutableListOf<Boolean>()
         var nextId = 0
         val controller = ConversationController(
-            newCaptureId = { "capture-${++nextId}" },
+            newRecordId = { "capture-${++nextId}" },
             onPendingVisible = visible::add,
         )
         controller.onWake()
@@ -289,7 +289,7 @@ class ConversationControllerTest {
         val releaseAdmission = CountDownLatch(1)
         val states = Collections.synchronizedList(mutableListOf<DialogueState>())
         val controller = ConversationController(
-            newCaptureId = { "capture" },
+            newRecordId = { "capture" },
             onTurnAdmitted = {
                 admittedEntered.countDown()
                 assertTrue(releaseAdmission.await(5, TimeUnit.SECONDS))
@@ -324,6 +324,6 @@ class ConversationControllerTest {
     }
 
     private fun controller() = ConversationController(
-        newCaptureId = sequenceOf("first", "second", "third").iterator()::next,
+        newRecordId = sequenceOf("first", "second", "third").iterator()::next,
     )
 }

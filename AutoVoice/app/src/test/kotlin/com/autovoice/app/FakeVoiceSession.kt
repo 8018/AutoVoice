@@ -48,6 +48,6 @@ internal class FakeVoiceSession(val callbacks: SessionCallbacks) : VoiceSession 
     override fun submitText(text: String) = submission
     override fun exitCurrentDialogue() = Unit
     override fun resetDialogue() = Unit
-    override fun onInteractionExpired(id: String) = Unit
+    override fun onSessionExpired(sessionId: String) = Unit
     override suspend fun close() { closes++ }
 }

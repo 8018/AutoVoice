@@ -38,7 +38,7 @@ internal interface VoiceSession {
     fun submitText(text: String): TextSubmission
     fun exitCurrentDialogue()
     fun resetDialogue()
-    fun onInteractionExpired(id: String)
+    fun onSessionExpired(sessionId: String)
     suspend fun close()
 }
 

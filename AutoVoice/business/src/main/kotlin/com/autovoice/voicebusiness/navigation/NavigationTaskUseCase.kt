@@ -1,5 +1,14 @@
 package com.autovoice.voicebusiness.navigation
 
+import com.autovoice.business.CommitResult
+import com.autovoice.business.DialogueTask
+import com.autovoice.business.InputExpectation
+import com.autovoice.business.TaskCoordinator
+import com.autovoice.business.TaskEnd
+import com.autovoice.business.TaskEndReason
+import com.autovoice.business.TaskKey
+import com.autovoice.business.TaskStamp
+import com.autovoice.business.TaskUpdate
 import com.autovoice.navigation.RoutePlan
 import com.autovoice.navigation.Step
 import com.autovoice.navigation.Trip
@@ -7,21 +16,12 @@ import com.autovoice.navigation.TripEffect
 import com.autovoice.navigation.TripEvent
 import com.autovoice.navigation.TripState
 import com.autovoice.navigation.decide
-import com.autovoice.voicebusiness.dialog.CommitResult
-import com.autovoice.voicebusiness.dialog.DialogueTask
-import com.autovoice.voicebusiness.dialog.InputExpectation
-import com.autovoice.voicebusiness.dialog.TaskDialogueCoordinator
-import com.autovoice.voicebusiness.dialog.TaskEnd
-import com.autovoice.voicebusiness.dialog.TaskEndReason
-import com.autovoice.voicebusiness.dialog.TaskIdentity
-import com.autovoice.voicebusiness.dialog.TaskStamp
-import com.autovoice.voicebusiness.dialog.TaskUpdate
 
 typealias Admission = CommitResult
 
 /** Supplied by the local presenter after rendering or speaking the actual options. */
 data class PresentedChoices(
-    val identity: TaskIdentity,
+    val identity: TaskKey,
     val expectationId: String,
     val targetId: String,
     val orderedIds: List<String>,
@@ -39,7 +39,7 @@ data class InputSnapshot(
 )
 
 data class NavigationOperation(
-    val identity: TaskIdentity,
+    val identity: TaskKey,
     val trip: Trip,
     val effect: TripEffect,
     val plan: RoutePlan?,
@@ -47,22 +47,80 @@ data class NavigationOperation(
     val replacing: String?,
 )
 
-/** One owner per connection generation. A callback is never admitted as user input. */
+/**
+ * One navigation policy instance per connection generation. It consumes the shared coordinator
+ * owned by the DM instance when provided; the local fallback keeps domain unit tests independent.
+ */
 class NavigationTaskUseCase(
     private val sessionEpoch: Long,
     onChanged: (DialogueTask<TripState>?, TaskEnd?) -> Unit = { _, _ -> },
     private val dispatch: (NavigationOperation) -> Unit,
-) {
-    private val tasks = TaskDialogueCoordinator(onChanged = onChanged)
-    val current: DialogueTask<TripState>? get() = tasks.active
+    sharedTasks: TaskCoordinator<Any>? = null,
+    private val currentSessionId: () -> String = { "navigation-session-$sessionEpoch" },
+) : AutoCloseable {
+    private val tasks = sharedTasks ?: TaskCoordinator<Any>()
+    private var announced = false
+    @Volatile private var currentProjection: DialogueTask<TripState>? = null
+
+    private val registration = tasks.observe { task, end ->
+        if (task != null) {
+            if (task.domain == "navigation") {
+                val typed = current ?: return@observe
+                announced = true
+                onChanged(typed, null)
+            }
+        } else if (announced) {
+            announced = false
+            currentProjection = null
+            onChanged(null, end)
+        }
+    }
+
+    val current: DialogueTask<TripState>?
+        get() {
+            val active = tasks.active?.takeIf { it.domain == "navigation" } ?: run {
+                currentProjection = null
+                return null
+            }
+            val state = active.context as? TripState ?: return null
+            val cached = currentProjection
+            if (cached != null && cached.key == active.key && cached.status == active.status &&
+                cached.expectation == active.expectation && cached.context === state
+            ) return cached
+            return DialogueTask(active.key, active.domain, active.status, active.expectation, state)
+                .also { currentProjection = it }
+        }
+
+    override fun close() {
+        registration.close()
+    }
 
     fun capture(turnId: String, sessionEpoch: Long, presented: PresentedChoices? = null): InputSnapshot =
-        InputSnapshot(turnId, sessionEpoch, tasks.stamp(), presented?.copy(orderedIds = presented.orderedIds.toList()))
+        InputSnapshot(
+            turnId,
+            sessionEpoch,
+            tasks.stamp(turnId),
+            presented?.copy(orderedIds = presented.orderedIds.toList()),
+        )
+
+    /** Re-open the same waiting question after clarification without changing its candidates. */
+    fun refresh(input: InputSnapshot): Admission {
+        if (input.sessionEpoch != sessionEpoch || input.turnId.isBlank()) return Admission.STALE
+        val active = tasks.active ?: return Admission.STALE
+        if (active.key != input.stamp.key || active.status != com.autovoice.business.TaskStatus.WAITING_INPUT) {
+            return Admission.STALE
+        }
+        return if (tasks.advance(active.key) { it } != null) Admission.ACCEPTED else Admission.STALE
+    }
+
+    /** Ends only the still-waiting question identified by [key]; stale UI timers are no-ops. */
+    fun expireWaiting(key: TaskKey): Boolean =
+        if (current?.key == key) tasks.finishWaiting(key, TaskEndReason.EXPIRED) else false
 
     fun submit(input: InputSnapshot, event: TripEvent): Admission {
         if (input.sessionEpoch != sessionEpoch) return Admission.STALE
         if (input.turnId.isBlank()) return Admission.REJECTED
-        val turnId = when (event) {
+        val recordId = when (event) {
             is TripEvent.Planned, is TripEvent.ResolvedStop, is TripEvent.Prepared,
             is TripEvent.OperationFailed -> return Admission.REJECTED
             is TripEvent.Choose -> event.userTurn
@@ -71,12 +129,14 @@ class NavigationTaskUseCase(
             is TripEvent.Navigate -> event.userTurn
             else -> input.turnId
         }
-        if (turnId != input.turnId) return Admission.REJECTED
+        if (recordId != input.turnId) return Admission.REJECTED
         val shown = input.presented
-        if (shown != null && shown.identity != input.stamp.identity) return Admission.STALE
-        return tasks.commit(input.stamp, "navigation", turnId) { active ->
+        if (shown != null && shown.identity != input.stamp.key) return Admission.STALE
+        return tasks.commit(input.stamp, currentSessionId(), "navigation", recordId) { anyTask ->
             val replace = event is TripEvent.Offer || event is TripEvent.SavedShortcut
-            if (active == null && !replace && event != TripEvent.Cancel) return@commit null
+            val active = anyTask?.asNavigation()
+            if (anyTask != null && active == null && !replace) return@commit null
+            if (anyTask == null && !replace && event != TripEvent.Cancel) return@commit null
             val admitted = when (event) {
                 is TripEvent.Choose -> {
                     if (shown == null || shown.targetId != event.stopId || event.candidateId !in shown.orderedIds)
@@ -97,10 +157,11 @@ class NavigationTaskUseCase(
     fun complete(operation: NavigationOperation, result: TripEvent): Admission {
         val identity = operation.identity
         val id = operation.effect.operationId
-        val stamp = tasks.stamp()
-        if (stamp.identity != identity) return Admission.STALE
-        return tasks.commit(stamp, "navigation", id) { task ->
-            val state = task?.context ?: return@commit null
+        val stamp = tasks.stamp(id)
+        if (stamp.key != identity) return Admission.STALE
+        return tasks.commit(stamp, identity.sessionId, "navigation", id) { anyTask ->
+            val active = anyTask?.asNavigation() ?: return@commit null
+            val state = active.context
             if (!state.matches(operation)) return@commit null
             if (result is TripEvent.OperationFailed && operation.effect !is TripEffect.Start) return@commit update(state, result)
             when (operation.effect) {
@@ -116,7 +177,7 @@ class NavigationTaskUseCase(
     /** A retained id alone cannot change the effect type or its trip snapshot. */
     fun owns(operation: NavigationOperation): Boolean {
         val task = current ?: return false
-        return task.identity == operation.identity && task.context.matches(operation)
+        return task.key == operation.identity && task.context.matches(operation)
     }
 
     private fun TripState.matches(operation: NavigationOperation) =
@@ -136,7 +197,15 @@ class NavigationTaskUseCase(
         return tasks.finish(operation.identity, TaskEndReason.COMPLETED)
     }
 
-    private fun update(state: TripState, event: TripEvent, replace: Boolean = false): TaskUpdate<TripState>? {
+    private fun update(state: TripState, event: TripEvent, replace: Boolean = false): TaskUpdate<Any>? {
+        val typed = updateTrip(state, event, replace) ?: return null
+        return TaskUpdate(typed.context, typed.expectation, typed.replace, typed.end) { task ->
+            val projection = task.asNavigation() ?: return@TaskUpdate
+            typed.afterCommit(projection)
+        }
+    }
+
+    private fun updateTrip(state: TripState, event: TripEvent, replace: Boolean = false): TaskUpdate<TripState>? {
         val transition = decide(state, event)
         val next = transition.next
         if (next === state || (!replace && next == state)) return null
@@ -146,10 +215,17 @@ class NavigationTaskUseCase(
         } else null
         return TaskUpdate(next, expectation, replace, end) { task ->
             for (effect in transition.effects) {
-                if (current?.identity == task.identity) {
-                    dispatch(NavigationOperation(task.identity, next.trip, effect, next.plan, next.pathId, next.replacing))
+                if (current?.key == task.key) {
+                    dispatch(NavigationOperation(task.key, next.trip, effect, next.plan, next.pathId, next.replacing))
                 }
             }
         }
     }
+
+    private fun DialogueTask<Any>.asNavigation(): DialogueTask<TripState>? {
+        if (domain != "navigation") return null
+        val state = context as? TripState ?: return null
+        return DialogueTask(key, domain, status, expectation, state)
+    }
+
 }

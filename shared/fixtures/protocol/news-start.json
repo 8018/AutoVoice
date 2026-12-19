@@ -1,0 +1,71 @@
+{
+  "scenario" : "news-start",
+  "handler" : "com.autovoice.server.gateway.VoiceGatewayHandler",
+  "harness" : "AutoVoiceServer/gateway GatewayProtocolConformanceTest (in-process handler; not Spring Boot)",
+  "frames" : [ {
+    "payload" : {
+      "capabilities" : [ "news_stream_v1", "markdown_reply" ],
+      "language" : "zh-CN",
+      "protocolVersion" : "1.1",
+      "resumeToken" : "0000000000000000000000000000000000000000000000000000000000000000",
+      "serverTime" : 1700000000000,
+      "sessionId" : "session-1",
+      "sessionState" : "new"
+    },
+    "type" : "ready"
+  }, {
+    "payload" : {
+      "arbiter" : "cloud",
+      "reason" : "llm_reply",
+      "route" : "llm",
+      "timestampMs" : 1700000000000,
+      "utteranceId" : "utt-news-1"
+    },
+    "type" : "decision"
+  }, {
+    "payload" : {
+      "actionId" : "action-1",
+      "asrText" : "news briefing",
+      "intent" : {
+        "confidence" : 1.0,
+        "domain" : "news",
+        "intent" : "read_briefing",
+        "schemaVersion" : "1.0",
+        "slots" : { },
+        "source" : "llm.news"
+      },
+      "kind" : "action",
+      "segmentId" : "seg-news-1",
+      "speakText" : "Preparing news"
+    },
+    "type" : "reply"
+  }, {
+    "payload" : {
+      "operation" : "start",
+      "segmentId" : "seg-news-1",
+      "seq" : 0,
+      "text" : "",
+      "utteranceId" : "utt-news-1"
+    },
+    "type" : "news_stream"
+  }, {
+    "payload" : {
+      "operation" : "delta",
+      "segmentId" : "seg-news-1",
+      "seq" : 1,
+      "text" : "**Hangzhou** news",
+      "utteranceId" : "utt-news-1"
+    },
+    "type" : "news_stream"
+  }, {
+    "payload" : {
+      "operation" : "complete",
+      "segmentId" : "seg-news-1",
+      "seq" : 2,
+      "speakText" : "Hangzhou news",
+      "text" : "**Hangzhou** news",
+      "utteranceId" : "utt-news-1"
+    },
+    "type" : "news_stream"
+  } ]
+}

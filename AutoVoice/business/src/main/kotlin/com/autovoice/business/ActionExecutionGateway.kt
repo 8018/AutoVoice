@@ -1,31 +1,31 @@
 package com.autovoice.business
 
 /**
- * Gives each current interaction one atomic action slot.
+ * Gives each record one atomic action slot.
  *
  * The gate is intentionally in-memory. A reconnect or process restart never restores unfinished
- * work; saying the same words again creates a new turn and therefore a new action.
+ * work; saying the same words again creates a new record and therefore a new action.
  */
-class ActionExecutionGateway(private val retainedTurns: Int = 64) {
-    private val claimedTurns = LinkedHashSet<String>()
+class ActionExecutionGateway(private val retainedRecords: Int = 64) {
+    private val claimedRecords = LinkedHashSet<String>()
 
     init {
-        require(retainedTurns > 0)
+        require(retainedRecords > 0)
     }
 
-    fun execute(turnId: String, action: () -> Boolean): Result {
-        if (turnId.isBlank()) return Result.INVALID_TURN
-        if (!claim(turnId)) return Result.DUPLICATE
+    fun execute(recordId: String, action: () -> Boolean): Result {
+        if (recordId.isBlank()) return Result.INVALID_TURN
+        if (!claim(recordId)) return Result.DUPLICATE
         return if (runCatching(action).getOrDefault(false)) Result.APPLIED else Result.FAILED
     }
 
     @Synchronized
-    fun hasClaimed(turnId: String): Boolean = turnId in claimedTurns
+    fun hasClaimed(recordId: String): Boolean = recordId in claimedRecords
 
     @Synchronized
-    private fun claim(turnId: String): Boolean {
-        if (!claimedTurns.add(turnId)) return false
-        while (claimedTurns.size > retainedTurns) claimedTurns.remove(claimedTurns.first())
+    private fun claim(recordId: String): Boolean {
+        if (!claimedRecords.add(recordId)) return false
+        while (claimedRecords.size > retainedRecords) claimedRecords.remove(claimedRecords.first())
         return true
     }
 

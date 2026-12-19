@@ -6,19 +6,19 @@ import com.autovoice.navigation.Point
 import com.autovoice.navigation.RoutePlan
 import com.autovoice.navigation.Routing
 import com.autovoice.navigation.Trip
-import com.autovoice.voicebusiness.dialog.TaskIdentity
+import com.autovoice.business.TaskKey
 
 data class TripSnapshot(
-    val identity: TaskIdentity,
+    val identity: TaskKey,
     val trip: Trip,
     val plan: RoutePlan? = null,
     val pathId: String? = null,
     val replacing: String? = null,
 ) {
-    override fun toString() = "TripSnapshot(revision=${identity.revision}, stops=${trip.stops.size})"
+    override fun toString() = "TripSnapshot(ver=${identity.ver}, stops=${trip.stops.size})"
 
     internal fun sameRoute(other: TripSnapshot): Boolean =
-        identity.taskId == other.identity.taskId && identity.interactionId == other.identity.interactionId &&
+        identity.originRecordId == other.identity.originRecordId && identity.sessionId == other.identity.sessionId &&
             replacing == other.replacing && trip.copy(purpose = other.trip.purpose) == other.trip
 }
 
@@ -26,7 +26,7 @@ enum class CoordinatePurpose { CONVERT, PREVIEW }
 
 /** A local, revocable grant to the connected gateway for exactly one task revision and one purpose. */
 data class CoordinateConsent(
-    val identity: TaskIdentity, val purpose: CoordinatePurpose, val granted: () -> Boolean,
+    val identity: TaskKey, val purpose: CoordinatePurpose, val granted: () -> Boolean,
 ) {
     fun permits(snapshot: TripSnapshot, use: CoordinatePurpose): Boolean =
         snapshot.identity == identity && purpose == use && granted()
@@ -45,7 +45,7 @@ sealed interface Preparation {
 /** Owned by one device navigation session. All calls run on the map's owner thread. */
 class TripPreparation(
     private val saved: (String) -> Place?,
-    private val current: (TaskIdentity) -> Boolean,
+    private val current: (TaskKey) -> Boolean,
     private val local: (NavigationTarget) -> NavigationTarget?,
     private val gateway: ((Point) -> Point?)? = null,
     private val now: () -> Long = System::currentTimeMillis,

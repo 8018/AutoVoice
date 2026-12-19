@@ -215,4 +215,42 @@ class GatewayProtocolSender(
         utteranceId?.let { payload["utteranceId"] = it }
         channel.send("tts_request", payload)
     }
+
+    /** Generic task context is optional per connection; callers may treat false as best effort. */
+    fun publishTaskContext(
+        sessionId: String,
+        originRecordId: String,
+        ver: Int,
+        domain: String,
+        context: Map<String, Any?>,
+    ): Boolean {
+        require(sessionId.isNotBlank() && originRecordId.isNotBlank() && ver > 0 && domain.isNotBlank())
+        if (!channel.supportsCapability(GatewayClient.TASK_CONTEXT_CAPABILITY)) return false
+        channel.send("context_publish", linkedMapOf(
+            "sessionId" to sessionId,
+            "originRecordId" to originRecordId,
+            "ver" to ver,
+            "domain" to domain,
+            "context" to context,
+        ))
+        return true
+    }
+
+    fun closeTaskContext(
+        sessionId: String,
+        originRecordId: String,
+        ver: Int,
+        reason: String? = null,
+    ): Boolean {
+        require(sessionId.isNotBlank() && originRecordId.isNotBlank() && ver > 0)
+        if (!channel.supportsCapability(GatewayClient.TASK_CONTEXT_CAPABILITY)) return false
+        val payload = linkedMapOf<String, Any?>(
+            "sessionId" to sessionId,
+            "originRecordId" to originRecordId,
+            "ver" to ver,
+        )
+        if (!reason.isNullOrBlank()) payload["reason"] = reason
+        channel.send("context_close", payload)
+        return true
+    }
 }

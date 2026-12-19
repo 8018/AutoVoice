@@ -1,0 +1,35 @@
+{
+  "scenario" : "text-request",
+  "handler" : "com.autovoice.server.gateway.VoiceGatewayHandler",
+  "harness" : "AutoVoiceServer/gateway GatewayProtocolConformanceTest (in-process handler; not Spring Boot)",
+  "frames" : [ {
+    "payload" : {
+      "capabilities" : [ "text_recognition_v1" ],
+      "language" : "zh-CN",
+      "protocolVersion" : "1.1",
+      "resumeToken" : "0000000000000000000000000000000000000000000000000000000000000000",
+      "serverTime" : 1700000000000,
+      "sessionId" : "session-1",
+      "sessionState" : "new"
+    },
+    "type" : "ready"
+  }, {
+    "payload" : {
+      "arbiter" : "cloud",
+      "reason" : "llm_reply",
+      "route" : "llm",
+      "timestampMs" : 1700000000000,
+      "utteranceId" : "utt-text-1"
+    },
+    "type" : "decision"
+  }, {
+    "payload" : {
+      "kind" : "text",
+      "requestId" : "req-text-1",
+      "segmentId" : "seg-text-1",
+      "speakText" : "text reply ok",
+      "text" : "text reply ok"
+    },
+    "type" : "reply"
+  } ]
+}

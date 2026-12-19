@@ -1,7 +1,7 @@
 package com.autovoice.voicebusiness.navigation
 
 import com.autovoice.navigation.*
-import com.autovoice.voicebusiness.dialog.TaskIdentity
+import com.autovoice.business.TaskKey
 import org.junit.jupiter.api.Assertions.*
 import org.junit.jupiter.api.Test
 
@@ -14,7 +14,7 @@ class NavigationMapPortContractTest {
 
     private val place = Place("A", "目的地", Point(31.2, 121.5, Crs.GCJ02), evidenceRef = "synthetic")
     private val committed = NavigationOperation(
-        TaskIdentity("i", "task", 3),
+        TaskKey("i", "task", 3),
         Trip(Purpose.NAVIGATE, listOf(Stop("s", "目的地", listOf(place), "A"))),
         TripEffect.Start("go"), RoutePlan("p1", listOf("42"), true, 2_000), "42", null,
     )

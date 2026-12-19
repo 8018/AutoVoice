@@ -9,7 +9,7 @@ import com.autovoice.voiceengine.api.MicrophoneRoute
 /** Translates dialogue state and microphone outcomes into session policy. */
 internal abstract class RecordingSession : MicrophoneEvents {
     abstract val dialogueSnapshot: DialogueSnapshot
-    abstract fun onInteractionExpired(interactionId: String)
+    abstract fun onSessionExpired(sessionId: String)
     abstract fun resetDialogue()
 
     final override val microphoneRoute get() = dialogueSnapshot.microphoneRoute()
@@ -17,6 +17,6 @@ internal abstract class RecordingSession : MicrophoneEvents {
     final override fun onBackgrounded() = resetDialogue()
     final override fun onChatModeEnded() = resetDialogue()
     final override fun onFollowUpUnavailable(route: MicrophoneRoute.FollowUp) {
-        if (microphoneRoute == route) onInteractionExpired(route.interactionId)
+        if (microphoneRoute == route) onSessionExpired(route.sessionId)
     }
 }

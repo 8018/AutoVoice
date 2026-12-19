@@ -37,6 +37,9 @@ jobs:
           cache: npm
           cache-dependency-path: shared/package-lock.json
       - run: npm ci
+      - name: Verify operation catalog consistency (AC-ARCH-5)
+        working-directory: .
+        run: node shared/verify-operations-consistency.mjs
       - run: npm test
       - name: Check RexUniNLU slot parsing and deployment scripts
         working-directory: AutoVoiceServer/nlu-server
@@ -296,3 +299,29 @@ jobs:
         with:
           name: ${{ matrix.artifact }}
           path: ${{ matrix.directory }}/coverage
+
+  gateway-protocol-conformance:
+    name: Gateway protocol conformance (real handler harness)
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: 21
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+          cache: npm
+          cache-dependency-path: shared/package-lock.json
+      - uses: gradle/actions/setup-gradle@v4
+      - name: Install shared validator dependencies
+        working-directory: shared
+        run: npm ci
+      - name: Record real VoiceGatewayHandler downlink frames
+        working-directory: AutoVoiceServer
+        run: ./gradlew :gateway:test --tests 'com.autovoice.server.gateway.GatewayProtocolConformanceTest' --rerun --no-watch-fs
+      - name: Validate recorded frames, golden transcripts, and tamper self-tests
+        run: node shared/validate-protocol-conformance.mjs AutoVoiceServer/gateway/build/protocol-recordings
+      - name: Validate committed shared fixtures
+        run: node shared/validate-fixtures.mjs

@@ -1,0 +1,221 @@
+package com.autovoice.server.gateway;
+
+import com.autovoice.server.contracts.Intent;
+import com.autovoice.server.contracts.NewsSlot;
+import com.autovoice.server.contracts.OnlineAudioSink;
+import com.autovoice.server.contracts.OnlineSpeechProvider;
+import com.autovoice.server.contracts.SessionContext;
+import org.slf4j.Logger;
+import org.slf4j.LoggerFactory;
+import org.springframework.web.socket.WebSocketSession;
+
+import java.util.LinkedHashMap;
+import java.util.Map;
+import java.util.concurrent.ExecutorService;
+import java.util.concurrent.ScheduledExecutorService;
+import java.util.concurrent.SynchronousQueue;
+import java.util.concurrent.ThreadPoolExecutor;
+import java.util.concurrent.TimeUnit;
+
+/**
+ * 流式输出端点：audio_reply_*、reply_partial、document_stream 与 news_stream。
+ *
+ * <p>负责新闻/行程流式资源的挂载与释放（{@code news_start} / {@code travel_start} 的准入），
+ * 以及把 provider 的输出 sink 适配成协议帧。所有输出仍通过 {@link TurnOutputPermit}
+ * 与 {@link GatewayConnection#travelReady} / {@link GatewayConnection#news} 受本轮许可约束。</p>
+ */
+final class GatewayStreamEndpoint implements AutoCloseable {
+
+    private static final Logger LOG = LoggerFactory.getLogger(GatewayStreamEndpoint.class);
+    private static final String NEWS = NewsSlot.KEY;
+
+    private final GatewayDownlink downlink;
+    private final OnlineSpeechProvider online;
+    private final ScheduledExecutorService scheduler;
+    /** 新闻流消费线程池（SynchronousQueue，0 核心，最多 8 线程）。 */
+    private final ExecutorService newsWorkers = new ThreadPoolExecutor(
+            0, 8, 30, TimeUnit.SECONDS, new SynchronousQueue<>());
+
+    GatewayStreamEndpoint(GatewayDownlink downlink, OnlineSpeechProvider online,
+                          ScheduledExecutorService scheduler) {
+        this.downlink = downlink;
+        this.online = online;
+        this.scheduler = scheduler;
+    }
+
+    /** 在 audio_start / text_request 的上下文中挂载本轮专属的新闻流端点。 */
+    SessionContext attachNews(GatewayConnection st, SessionContext ctx, TurnOutputPermit permit) {
+        if (!st.newsEnabled) return ctx;
+        var endpoint = new NewsStreamEndpoint(permit, frame -> {
+            if (st.closed) return;
+            if (ctx.attrs().get("newsRequestId") instanceof String requestId) frame.put("requestId", requestId);
+            GatewayDownlink.putConversation(frame, ctx);
+            downlink.send(st.session, "news_stream", frame);
+        });
+        return ctx.withAttr(NEWS, endpoint);
+    }
+
+    /** client 声明的新闻流消费入口：只有在已协商、已 arm 且匹配当前轮许可时才会启动。 */
+    void onNewsStart(GatewayConnection st, Map<String, Object> body) {
+        String id = stringValue(body.get("utteranceId"));
+        if (id != null) {
+            var news = st.news.get(id);
+            if (news != null && news.start(id, stringValue(body.get("segmentId")), newsWorkers))
+                st.news.remove(id, news);
+        }
+    }
+
+    /** 行程流消费入口：本轮必须已签发许可且处于 travelReady 状态。 */
+    void onTravelStart(GatewayConnection st, Map<String, Object> payload) {
+        String utteranceId = stringValue(payload.get("utteranceId"));
+        String segmentId = stringValue(payload.get("segmentId"));
+        if (st.ctx == null || utteranceId == null || segmentId == null) return;
+        TurnOutputPermit permit = st.outputPermits.get(utteranceId);
+        if (permit == null || !permit.allowsOutput() || !segmentId.equals(permit.segmentId())
+                || !segmentId.equals(st.travelReady.get(utteranceId))) return;
+        online.admitTravel(st.ctx, utteranceId);
+    }
+
+    /**
+     * 在最终 reply 之前激活本轮流式输出资格。新闻暂不可用时按既有协议退化为普通文本回复。
+     */
+    SegmentPipeline.SegmentResult prepareDelivery(GatewayConnection st, SessionContext ctx,
+                                                  String utteranceId, String segmentId,
+                                                  SegmentPipeline.SegmentResult result,
+                                                  TurnOutputPermit permit) {
+        if (result.intent() != null && "news".equals(result.intent().domain())
+                && "read_briefing".equals(result.intent().intent())) {
+            if (!(ctx.attrs().get(NEWS) instanceof NewsStreamEndpoint news) || !news.arm()) {
+                result = new SegmentPipeline.SegmentResult("新闻暂不可用","新闻暂不可用",null,result.asrText());
+            } else {
+                st.news.put(utteranceId,news);
+                permit.revoked().thenRun(() -> {
+                    st.news.remove(utteranceId, news);
+                    news.stop();
+                });
+                scheduler.schedule(() -> {
+                    if (st.news.remove(utteranceId, news)) news.stop();
+                }, 5, TimeUnit.SECONDS);
+            }
+        }
+        if (result.intent() != null && "travel".equals(result.intent().domain())
+                && "plan_guide".equals(result.intent().intent())) {
+            st.travelReady.put(utteranceId, segmentId);
+        }
+        return result;
+    }
+
+    /** 在线模型的流式音频/文本/文档输出适配器（文档流经 {@link TravelDocumentInterceptor}）。 */
+    OnlineAudioSink streamSink(WebSocketSession session, GatewayConnection st, SessionContext context, String segmentId,
+                               String utteranceId,
+                               TurnOutputPermit outputPermit) {
+        return new OnlineAudioSink() {
+            private final long startedAtNanos = System.nanoTime();
+            private final TravelDocumentInterceptor documentInterceptor = new TravelDocumentInterceptor(
+                    () -> allowed() && segmentId.equals(st.travelReady.get(utteranceId)),
+                    (operation, text, speech) -> {
+                        if (!allowed() || !segmentId.equals(st.travelReady.get(utteranceId))) return;
+                        Map<String, Object> payload = new LinkedHashMap<>();
+                        payload.put("segmentId", segmentId);
+                        payload.put("utteranceId", utteranceId);
+                        payload.put("format", "text/markdown");
+                        payload.put("operation", operation);
+                        payload.put("text", text);
+                        if (!speech.isBlank()) payload.put("speakText", speech);
+                        GatewayDownlink.putConversation(payload, context);
+                        downlink.send(session, "document_stream", payload);
+                        if ("complete".equals(operation) || "error".equals(operation)) {
+                            st.travelReady.remove(utteranceId, segmentId);
+                            if ("error".equals(operation)) online.cancel(context, utteranceId);
+                        }
+                    });
+
+            private boolean allowed() {
+                return outputPermit.allowsOutput();
+            }
+
+            private boolean modelSpeechAllowed() {
+                return allowed() && !st.navigation.proposals();
+            }
+
+            @Override
+            public void onStart(int sampleRate, int channels, String encoding) {
+                if (!modelSpeechAllowed()) return;
+                Map<String, Object> payload = new LinkedHashMap<>();
+                payload.put("segmentId", segmentId);
+                payload.put("mime", "audio/pcm");
+                payload.put("sampleRate", sampleRate);
+                payload.put("channels", channels);
+                payload.put("encoding", encoding);
+                GatewayDownlink.putConversation(payload, context);
+                downlink.send(session, "audio_reply_start", payload);
+            }
+
+            @Override
+            public void onChunk(byte[] pcm) {
+                if (modelSpeechAllowed() && pcm.length > 0) downlink.sendBinary(session, pcm);
+            }
+
+            @Override
+            public void onReplyText(String text, boolean isFinal) {
+                if (!modelSpeechAllowed() || segmentId == null || text == null || text.isBlank()) return;
+                Map<String, Object> payload = new LinkedHashMap<>();
+                payload.put("segmentId", segmentId);
+                payload.put("text", text);
+                payload.put("isFinal", isFinal);
+                GatewayDownlink.putConversation(payload, context);
+                downlink.send(session, "reply_partial", payload);
+            }
+
+            @Override public void onDocument(String operation, String text) {
+                documentInterceptor.accept(operation, text);
+            }
+
+            @Override
+            public void onComplete(String speakText, Intent intent) {
+                onComplete(speakText, intent, "");
+            }
+
+            @Override
+            public void onComplete(String speakText, Intent intent, String asrText) {
+                if (!modelSpeechAllowed()) return;
+                if (GatewayNavigationGuards.navigation(intent)) {
+                    intent = null;
+                    speakText = "当前连接不支持在线导航。";
+                }
+                Map<String, Object> payload = new LinkedHashMap<>();
+                payload.put("segmentId", segmentId);
+                if (speakText != null && !speakText.isBlank()) payload.put("speakText", speakText);
+                if (intent != null) {
+                    payload.put("intent", intent);
+                }
+                if (asrText != null && !asrText.isBlank()) payload.put("asrText", asrText);
+                GatewayDownlink.putConversation(payload, context);
+                downlink.send(session, "audio_reply_end", payload);
+            }
+
+            @Override
+            public void onError(Throwable error) {
+                if (!allowed()) return;
+                long elapsedMs = TimeUnit.NANOSECONDS.toMillis(System.nanoTime() - startedAtNanos);
+                String errorType = error == null ? "unknown" : error.getClass().getName();
+                String errorMessage = error == null ? "online audio stream aborted"
+                        : String.valueOf(error.getMessage());
+                LOG.warn("online stream aborted: session={} segment={} elapsedMs={} errorType={} message={}",
+                        st.ctx == null ? "" : st.ctx.sessionId(), segmentId, elapsedMs,
+                        errorType, errorMessage, error);
+                downlink.sendError(session, st.ctx, "ONLINE_STREAM_ABORTED",
+                        errorMessage, segmentId);
+            }
+        };
+    }
+
+    private static String stringValue(Object value) {
+        return value instanceof String text ? text : null;
+    }
+
+    @Override
+    public void close() {
+        newsWorkers.shutdownNow();
+    }
+}

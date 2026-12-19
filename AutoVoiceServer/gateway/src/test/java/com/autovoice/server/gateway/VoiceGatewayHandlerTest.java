@@ -101,7 +101,7 @@ class VoiceGatewayHandlerTest {
             }
         };
         VoiceGatewayHandler h = new VoiceGatewayHandler(provider, ttsOk(), noopOffline(),
-                registry, SAFETY, ASR_FAIL_WAIT);
+                registry, options().build());
         try {
             StubSession s = open(h);
             String sid = handshake(h, s);
@@ -208,7 +208,7 @@ class VoiceGatewayHandlerTest {
             }
         };
         VoiceGatewayHandler h = new VoiceGatewayHandler(provider, ttsOk(), noopOffline(),
-                registry, SAFETY, ASR_FAIL_WAIT);
+                registry, options().build());
         try {
             StubSession s = open(h);
             String sid = handshake(h, s);
@@ -261,7 +261,7 @@ class VoiceGatewayHandlerTest {
             }
         }
         VoiceGatewayHandler h = new VoiceGatewayHandler(new TextOnline(), ttsOk(), noopOffline(),
-                registry, SAFETY, ASR_FAIL_WAIT);
+                registry, options().build());
         try {
             StubSession s = open(h);
             String sid = handshake(h, s);
@@ -298,7 +298,7 @@ class VoiceGatewayHandlerTest {
             }
         }
         VoiceGatewayHandler h = new VoiceGatewayHandler(new TextOnline(), ttsOk(), noopOffline(),
-                registry, SAFETY, ASR_FAIL_WAIT);
+                registry, options().build());
         try {
             StubSession session = open(h);
             String sid = handshake(h, session);
@@ -336,7 +336,7 @@ class VoiceGatewayHandlerTest {
                 return CompletableFuture.completedFuture(new OnlineSpeechResult(Reply.ofText("文字收到"), ""));
             }
         }
-        var handler = new VoiceGatewayHandler(new BothOnline(), ttsOk(), noopOffline(), registry, SAFETY, ASR_FAIL_WAIT);
+        var handler = new VoiceGatewayHandler(new BothOnline(), ttsOk(), noopOffline(), registry, options().build());
         try {
             var socket = open(handler);
             String sid = handshake(handler, socket);
@@ -362,7 +362,7 @@ class VoiceGatewayHandlerTest {
     @Test
     void navigationContextCannotFallThroughToLegacyHandlersBeforeNegotiation() throws Exception {
         var handler = new VoiceGatewayHandler(online(Reply.ofText("legacy")), ttsOk(),
-                noopOffline(), registry, SAFETY, ASR_FAIL_WAIT);
+                noopOffline(), registry, options().build());
         try {
             var session = open(handler);
             String sid = handshake(handler, session);
@@ -379,7 +379,7 @@ class VoiceGatewayHandlerTest {
     @Test
     void unsupportedTextRequestIsExplicitlyRejectedAndNotAdvertised() throws Exception {
         VoiceGatewayHandler h = new VoiceGatewayHandler(online(Reply.ofText("audio only")), ttsOk(),
-                noopOffline(), registry, SAFETY, ASR_FAIL_WAIT);
+                noopOffline(), registry, options().build());
         try {
             StubSession s = open(h);
             String sid = handshake(h, s);
@@ -410,7 +410,7 @@ class VoiceGatewayHandlerTest {
             }
         }
         VoiceGatewayHandler h = new VoiceGatewayHandler(new TextOnline(), ttsOk(), noopOffline(),
-                registry, SAFETY, ASR_FAIL_WAIT);
+                registry, options().build());
         try {
             StubSession s = open(h);
             String sid = handshake(h, s);
@@ -466,7 +466,7 @@ class VoiceGatewayHandlerTest {
             }
         };
         VoiceGatewayHandler h = new VoiceGatewayHandler(provider, ttsOk(), noopOffline(),
-                registry, SAFETY, ASR_FAIL_WAIT);
+                registry, options().build());
         for (int i = 0; i < 2; i++) {
             StubSession s = open(h);
             String sid = handshake(h, s);
@@ -484,6 +484,12 @@ class VoiceGatewayHandlerTest {
     private static final long ASR_FAIL_WAIT = 100;
 
     private final SessionRegistry registry = new SessionRegistry();
+
+    /** 测试默认选项：与旧 7 参构造一致（safety/ASR 兜底窗口），新闻默认关闭。 */
+    private static GatewayOptions.Builder options() {
+        return GatewayOptions.builder().safetyTimeoutMs(SAFETY).asrFailWaitMs(ASR_FAIL_WAIT)
+                .newsEnabled(false);
+    }
 
     private static NluService noopOffline() {
         return NluService.NONE;
@@ -546,7 +552,7 @@ class VoiceGatewayHandlerTest {
             @Override public String id() { return "realtime-test"; }
         }
         VoiceGatewayHandler h = new VoiceGatewayHandler(new RealtimeOnline(), ttsOk(), noopOffline(),
-                registry, SAFETY, ASR_FAIL_WAIT);
+                registry, options().build());
         StubSession s = open(h);
         String sid = handshake(h, s);
         h.handleMessage(s, new TextMessage(
@@ -582,7 +588,7 @@ class VoiceGatewayHandlerTest {
             @Override public String id() { return "realtime-close-test"; }
         }
         VoiceGatewayHandler handler = new VoiceGatewayHandler(
-                new RealtimeOnline(), ttsOk(), noopOffline(), registry, SAFETY, ASR_FAIL_WAIT);
+                new RealtimeOnline(), ttsOk(), noopOffline(), registry, options().build());
         StubSession socket = open(handler);
         String sid = handshake(handler, socket);
         handler.handleMessage(socket, new TextMessage(
@@ -617,7 +623,7 @@ class VoiceGatewayHandlerTest {
             @Override public String id() { return "realtime-generation-test"; }
         }
         VoiceGatewayHandler handler = new VoiceGatewayHandler(
-                new RealtimeOnline(), ttsOk(), noopOffline(), registry, SAFETY, ASR_FAIL_WAIT);
+                new RealtimeOnline(), ttsOk(), noopOffline(), registry, options().build());
         StubSession socket = open(handler);
         String sid = handshake(handler, socket);
         handler.handleMessage(socket, new TextMessage(
@@ -677,7 +683,7 @@ class VoiceGatewayHandlerTest {
             @Override public String id() { return "realtime-opening-test"; }
         }
         VoiceGatewayHandler handler = new VoiceGatewayHandler(
-                new SlowRealtimeOnline(), ttsOk(), noopOffline(), registry, SAFETY, ASR_FAIL_WAIT);
+                new SlowRealtimeOnline(), ttsOk(), noopOffline(), registry, options().build());
         StubSession socket = open(handler);
         String sid = handshake(handler, socket);
         socket.sent.clear();
@@ -712,7 +718,7 @@ class VoiceGatewayHandlerTest {
             @Override public String id() { return "realtime-early-close-test"; }
         }
         VoiceGatewayHandler handler = new VoiceGatewayHandler(
-                new ClosingRealtimeOnline(), ttsOk(), noopOffline(), registry, SAFETY, ASR_FAIL_WAIT);
+                new ClosingRealtimeOnline(), ttsOk(), noopOffline(), registry, options().build());
         StubSession socket = open(handler);
         String sid = handshake(handler, socket);
         socket.sent.clear();
@@ -891,7 +897,7 @@ class VoiceGatewayHandlerTest {
                 "qwen-omni.car_control", null);
         OnlineSpeechProvider s2s = online(Reply.ofAudio("audio/wav", WAV, "好的，空调已打开", intent));
         VoiceGatewayHandler h = new VoiceGatewayHandler(s2s, ttsOk(), noopOffline(), registry,
-                SAFETY, ASR_FAIL_WAIT);
+                options().build());
         StubSession s = open(h);
         String sid = handshake(h, s);
 
@@ -934,7 +940,7 @@ class VoiceGatewayHandlerTest {
             @Override public String id() { return "stream-test"; }
         };
         VoiceGatewayHandler h = new VoiceGatewayHandler(streaming, ttsOk(), noopOffline(), registry,
-                SAFETY, ASR_FAIL_WAIT);
+                options().build());
         StubSession s = open(h);
         String sid = handshake(h, s);
         h.handleMessage(s, new TextMessage(audioStart(sid, "stream-1")));
@@ -983,7 +989,7 @@ class VoiceGatewayHandlerTest {
             @Override public String id() { return "cancel-test"; }
         };
         VoiceGatewayHandler h = new VoiceGatewayHandler(cancellable, ttsOk(), noopOffline(), registry,
-                SAFETY, ASR_FAIL_WAIT);
+                options().build());
         StubSession s = open(h);
         String sid = handshake(h, s);
         h.handleMessage(s, new TextMessage(audioStart(sid, "old-segment")));
@@ -1014,10 +1020,10 @@ class VoiceGatewayHandlerTest {
         };
         VoiceGatewayHandler h = new VoiceGatewayHandler(
                 new ClassicOnlineSpeechProvider(asr("x"), llm("LLM")), bigAudio, noopOffline(),
-                registry, SAFETY, ASR_FAIL_WAIT, 1500, false, Map.of(), 32,
-                1_920_000, NoopTelemetryRecorder.INSTANCE,
-                new com.autovoice.server.contracts.ConnectionQuota(4), 10_000, 30_000,
-                128); // 预算 128 字节 < 音频 1024 字节
+                registry, options().nluGraceMs(1500).maxAudioBytes(1_920_000)
+                .connectionQuota(new com.autovoice.server.contracts.ConnectionQuota(4))
+                .helloDeadlineMs(10_000).drainTimeoutMs(30_000).downlinkBudgetBytes(128)
+                .build()); // 预算 128 字节 < 音频 1024 字节
         StubSession s = open(h);
         String sid = handshake(h, s);
         h.handleMessage(s, new TextMessage(
@@ -1071,9 +1077,10 @@ class VoiceGatewayHandlerTest {
         SessionRegistry clockRegistry = new SessionRegistry(clock, 60_000);
         VoiceGatewayHandler h = new VoiceGatewayHandler(
                 new ClassicOnlineSpeechProvider(asr("x"), llm("LLM")), ttsOk(), noopOffline(),
-                clockRegistry, SAFETY, ASR_FAIL_WAIT, 1500, true,
-                Map.of("device-a", "ta"), 32, 1_920_000, NoopTelemetryRecorder.INSTANCE,
-                new com.autovoice.server.contracts.ConnectionQuota(4), 10_000, 30_000);
+                clockRegistry, options().nluGraceMs(1500).authEnabled(true)
+                .authDevices(Map.of("device-a", "ta")).maxAudioBytes(1_920_000)
+                .connectionQuota(new com.autovoice.server.contracts.ConnectionQuota(4))
+                .helloDeadlineMs(10_000).drainTimeoutMs(30_000).build());
         StubSession first = open(h);
         h.handleMessage(first, new TextMessage(helloWithAuth("device-a", "ta")));
         JsonNode ready = parse(first.sent.get(0));
@@ -1109,6 +1116,42 @@ class VoiceGatewayHandlerTest {
         h.close();
     }
 
+    @Test
+    void drainingWaitsForInFlightTurnUntilItCompletes() throws Exception {
+        CountDownLatch started = new CountDownLatch(1);
+        CountDownLatch release = new CountDownLatch(1);
+        OnlineSpeechProvider provider = new OnlineSpeechProvider() {
+            @Override public String id() { return "drain-in-flight"; }
+            @Override public CompletableFuture<OnlineSpeechResult> process(
+                    byte[] pcm, SessionContext ctx, String uid) {
+                started.countDown();
+                try { release.await(5, TimeUnit.SECONDS); }
+                catch (InterruptedException e) { Thread.currentThread().interrupt(); }
+                return CompletableFuture.completedFuture(new OnlineSpeechResult(Reply.ofText("done"), ""));
+            }
+        };
+        VoiceGatewayHandler h = new VoiceGatewayHandler(provider, ttsOk(), noopOffline(), registry,
+                options().drainTimeoutMs(60_000).build());
+        try {
+            StubSession s = open(h);
+            String sid = handshake(h, s);
+            h.handleMessage(s, new TextMessage(audioStart(sid, "drain-segment")));
+            h.handleMessage(s, new BinaryMessage(new byte[]{1}));
+            h.handleMessage(s, new TextMessage(audioEnd(sid)));
+            assertTrue(started.await(2, TimeUnit.SECONDS));
+
+            h.turnCoordinator().beginDraining();
+            assertFalse(h.turnCoordinator().drainComplete(), "有在途轮次且未超时:排空未完成");
+            release.countDown();
+            long deadline = System.nanoTime() + TimeUnit.SECONDS.toNanos(2);
+            while (!h.turnCoordinator().drainComplete() && System.nanoTime() < deadline) Thread.sleep(10);
+            assertTrue(h.turnCoordinator().drainComplete(), "在途轮次完成后排空立即完成");
+        } finally {
+            release.countDown();
+            h.close();
+        }
+    }
+
     // ---------- D10b:TTS 文本长度上限 ----------
 
     @Test
@@ -1120,7 +1163,7 @@ class VoiceGatewayHandlerTest {
         };
         VoiceGatewayHandler h = new VoiceGatewayHandler(
                 new ClassicOnlineSpeechProvider(asr("x"), llm("LLM")), counting, noopOffline(),
-                registry, SAFETY, ASR_FAIL_WAIT);
+                registry, options().build());
         StubSession s = open(h);
         String sid = handshake(h, s);
         String longText = "字".repeat(501);
@@ -1141,9 +1184,9 @@ class VoiceGatewayHandlerTest {
     private VoiceGatewayHandler quotaHandler(
             com.autovoice.server.contracts.ConnectionQuota quota, long helloDeadlineMs) {
         return new VoiceGatewayHandler(new ClassicOnlineSpeechProvider(asr("x"), llm("LLM")),
-                ttsOk(), noopOffline(), registry, SAFETY, ASR_FAIL_WAIT, 1500, true,
-                Map.of("device-a", "ta"), 32, 1_920_000, NoopTelemetryRecorder.INSTANCE,
-                quota, helloDeadlineMs, 30_000);
+                ttsOk(), noopOffline(), registry, options().nluGraceMs(1500).authEnabled(true)
+                .authDevices(Map.of("device-a", "ta")).maxAudioBytes(1_920_000)
+                .connectionQuota(quota).helloDeadlineMs(helloDeadlineMs).drainTimeoutMs(30_000).build());
     }
 
     @Test
@@ -1173,11 +1216,11 @@ class VoiceGatewayHandlerTest {
         assertEquals(1, quota.activeFor(""), "建连即占用匿名配额");
         Thread.sleep(10); // 确保截止已过期(确定性:检查基于墙钟比较)
 
-        h.enforceHelloDeadline(silent);
+        h.handshake().enforceHelloDeadline(silent);
 
         assertNotNull(silent.closeStatus, "静默连接在截止检查时被关闭");
         assertEquals(0, quota.activeFor(""), "关闭后归还配额");
-        h.enforceHelloDeadline(silent); // 幂等:已关闭再触发无副作用
+        h.handshake().enforceHelloDeadline(silent); // 幂等:已关闭再触发无副作用
         assertEquals(0, quota.activeFor(""), "重复触发不得重复归还");
         h.close();
     }
@@ -1198,8 +1241,8 @@ class VoiceGatewayHandlerTest {
             }
         };
         var h = new VoiceGatewayHandler(provider, ttsOk(), noopOffline(), registry,
-                SAFETY, ASR_FAIL_WAIT, 1500, false, Map.of(), 32, 1_920_000,
-                NoopTelemetryRecorder.INSTANCE, quota, 10_000, 30_000);
+                options().nluGraceMs(1500).maxAudioBytes(1_920_000)
+                .connectionQuota(quota).helloDeadlineMs(10_000).drainTimeoutMs(30_000).build());
         var first = open(h);
         var second = open(h);
         var sid = handshake(h, first);
@@ -1284,8 +1327,7 @@ class VoiceGatewayHandlerTest {
                 slots, 1, "navigation.resolve", intent.rawSemantic()), base.speakText());
         var handler = new VoiceGatewayHandler(new ClassicOnlineSpeechProvider(
                 asr("去机场需要多久"), (text, context) -> CompletableFuture.completedFuture(preview)),
-                ttsOk(), noopOffline(), registry, SAFETY, ASR_FAIL_WAIT, 1500, false, Map.of(), 32,
-                1_920_000, NoopTelemetryRecorder.INSTANCE);
+                ttsOk(), noopOffline(), registry, options().nluGraceMs(1500).maxAudioBytes(1_920_000).build());
         try {
             var socket = open(handler);
             String sid = handshake(handler, socket);
@@ -1432,9 +1474,9 @@ class VoiceGatewayHandlerTest {
         var handler = new VoiceGatewayHandler(
                 new ClassicOnlineSpeechProvider(asr(""), (text, context) ->
                         CompletableFuture.completedFuture(Reply.ofText(""))),
-                ttsOk(), noopOffline(), registry, SAFETY, ASR_FAIL_WAIT, 1500,
-                false, Map.of(), 32, 1_920_000, NoopTelemetryRecorder.INSTANCE,
-                new com.autovoice.server.contracts.ConnectionQuota(2), 5000, 5000, service);
+                ttsOk(), noopOffline(), registry, options().nluGraceMs(1500).maxAudioBytes(1_920_000)
+                .connectionQuota(new com.autovoice.server.contracts.ConnectionQuota(2))
+                .helloDeadlineMs(5000).drainTimeoutMs(5000).routePreview(service).build());
         try {
             var socket = open(handler);
             JsonNode hello = parse(new TextMessage(hello()));
@@ -1746,8 +1788,7 @@ class VoiceGatewayHandlerTest {
         };
         VoiceGatewayHandler h = new VoiceGatewayHandler(
                 new ClassicOnlineSpeechProvider(countingAsr, llm("LLM")), ttsOk(), noopOffline(), registry,
-                SAFETY, ASR_FAIL_WAIT, 1500, false, Map.of(), 32, 3,
-                NoopTelemetryRecorder.INSTANCE);
+                options().nluGraceMs(1500).maxAudioBytes(3).build());
         StubSession s = open(h);
         String sid = handshake(h, s);
 
@@ -1946,8 +1987,8 @@ class VoiceGatewayHandlerTest {
         SessionRegistry clockRegistry = new SessionRegistry(clock, 60_000);
         VoiceGatewayHandler h = new VoiceGatewayHandler(
                 new ClassicOnlineSpeechProvider(asr("x"), llm("LLM")), ttsOk(), noopOffline(),
-                clockRegistry, SAFETY, ASR_FAIL_WAIT, 1500, true,
-                Map.of("device-a", "ta"), 32, NoopTelemetryRecorder.INSTANCE);
+                clockRegistry, options().nluGraceMs(1500).authEnabled(true)
+                .authDevices(Map.of("device-a", "ta")).build());
         StubSession a = open(h);
         h.handleMessage(a, new TextMessage(helloWithAuth("device-a", "ta")));
         JsonNode ready = parse(a.sent.get(0));
@@ -2145,7 +2186,7 @@ class VoiceGatewayHandlerTest {
             @Override public String id() { return "output-revocation-e2e"; }
         };
         VoiceGatewayHandler h = new VoiceGatewayHandler(provider, ttsOk(), noopOffline(), registry,
-                SAFETY, ASR_FAIL_WAIT);
+                options().build());
         StubSession s = open(h);
         String sid = handshake(h, s);
 
@@ -2189,7 +2230,7 @@ class VoiceGatewayHandlerTest {
             @Override public String id() { return "supersede-e2e"; }
         };
         VoiceGatewayHandler h = new VoiceGatewayHandler(provider, ttsOk(), noopOffline(), registry,
-                SAFETY, ASR_FAIL_WAIT);
+                options().build());
         StubSession s = open(h);
         String sid = handshake(h, s);
 
@@ -2226,7 +2267,7 @@ class VoiceGatewayHandlerTest {
             @Override public String id() { return "same-uid"; }
         };
         VoiceGatewayHandler h = new VoiceGatewayHandler(provider, ttsOk(), noopOffline(), registry,
-                SAFETY, ASR_FAIL_WAIT);
+                options().build());
         StubSession s = open(h);
         String sid = handshake(h, s);
 
@@ -2258,15 +2299,15 @@ class VoiceGatewayHandlerTest {
     private VoiceGatewayHandler newHandler(AsrProvider asr, LlmProvider llm, TtsProvider tts,
                                            NluService offline) {
         return new VoiceGatewayHandler(new ClassicOnlineSpeechProvider(asr, llm), tts, offline,
-                registry, SAFETY, ASR_FAIL_WAIT);
+                registry, options().build());
     }
 
     /** 鉴权开启（M1）的 handler：设备表 + 连接上限可配。 */
     private VoiceGatewayHandler newAuthHandler(Map<String, String> devices, int maxConnections) {
         return new VoiceGatewayHandler(new ClassicOnlineSpeechProvider(asr("x"), llm("LLM")),
                 ttsOk(), noopOffline(), registry,
-                SAFETY, ASR_FAIL_WAIT, 1500, true, devices, maxConnections,
-                NoopTelemetryRecorder.INSTANCE);
+                options().nluGraceMs(1500).authEnabled(true).authDevices(devices)
+                .maxConnections(maxConnections).build());
     }
 
     /** 带设备凭据的 hello（鉴权开启时的合法握手）。 */

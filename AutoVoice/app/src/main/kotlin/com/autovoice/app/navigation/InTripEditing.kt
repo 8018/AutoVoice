@@ -1,7 +1,8 @@
 package com.autovoice.app.navigation
 
 import com.autovoice.navigation.*
-import com.autovoice.voicebusiness.dialog.TaskIdentity
+import com.autovoice.business.dialog.DialogActResolver
+import com.autovoice.business.TaskKey
 import com.autovoice.voicebusiness.navigation.*
 import java.util.UUID
 
@@ -13,7 +14,7 @@ internal class InTripEditing(
     private val remaining: () -> NavigationTrip?,
     private val publish: (NavigationPanel?) -> Unit,
     private val preview: (String, NavigationTrip, (String?) -> Unit) -> Unit,
-    private val commit: (String, NavigationTrip, List<EditEvidence>, TaskIdentity, () -> Boolean) -> Unit,
+    private val commit: (String, NavigationTrip, List<EditEvidence>, TaskKey, () -> Boolean) -> Unit,
     private val now: () -> Long = { System.nanoTime() / 1_000_000 },
     private val along: () -> MapSearch? = { null },
     private val searchAlong: ((MapAlongCategory, () -> Boolean, (MapSearch?) -> Unit) -> Unit)? = null,
@@ -135,7 +136,7 @@ internal class InTripEditing(
         return show(d, "还有未提交的途经点修改，放弃修改并查看前往${destination.ifBlank { "新地点" }}的行程吗？", switch = submit)
     }
 
-    private data class Submitted(val identity: TaskIdentity, val version: Long, val draft: Draft)
+    private data class Submitted(val identity: TaskKey, val version: Long, val draft: Draft)
     private var submitted: Submitted? = null
     private var version = 0L
     private var expires = 0L
@@ -231,7 +232,7 @@ internal class InTripEditing(
 
     /** Restore the edits, never the previous confirmation or its authorization. */
     @Synchronized fun submissionFailed(
-        identity: TaskIdentity,
+        identity: TaskKey,
         message: String = "地图改线失败，已保留修改。可说重新预览",
     ) {
         val failed = submitted?.takeIf { it.identity == identity } ?: return
@@ -313,7 +314,7 @@ internal class InTripEditing(
         d.listingRoute = listingRoute
         visible = null
         pausedList = null
-        val identity = TaskIdentity(d.id, d.id, ++version)
+        val identity = TaskKey(d.id, d.id, (++version).toInt())
         panel = NavigationPanel(identity, "edit-$version", msg, options,
             if (switch != null) "放弃修改" else if (step == Step.CONFIRM_TRIP) "确认修改" else null,
             step, null, false, cancelLabel = if (switch == null) "取消草稿" else "保留修改")
@@ -443,8 +444,8 @@ internal class InTripEditing(
             .removePrefix("请").removePrefix("帮我")
         val displayed = input.visible?.takeIf { it === panel && it.options.isNotEmpty() &&
             input.version == version && input.active == active() && now() < visibleUntil && now() < expires }
-        val text = if (displayed != null) CandidateAnswer.normalize(utterance) else utterance
-        if (displayed != null) CandidateAnswer.reminder(displayed, text)?.let { return it }
+        val text = if (displayed != null) DialogActResolver.normalizeCandidateAnswer(utterance) else utterance
+        if (displayed != null) DialogActResolver.reminder(displayed.prompt, text)?.let { return it }
         if (text.isBlank() || Regex("翻译|怎么说|他说|她说|[“”「」《》]|不要删|别删|不要加|别加").containsMatchIn(text)) return null
         val insertion = insertion(text)
         val beforeAnchor = insertBefore.matches(text)

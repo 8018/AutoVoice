@@ -34,7 +34,7 @@ internal class AppVoiceSession(
         return { sample -> record(sample.id, sample.operation.name.lowercase(), sample.outcome.name.lowercase(), sample.durationMs) }
     }
 
-    fun dismissNavigation(interactionId: String, turnId: String) = dm.dismissFollowUp(interactionId, turnId)
+    fun dismissNavigation(sessionId: String, originRecordId: String) = dm.dismissFollowUp(sessionId, originRecordId)
     val conversation get() = dm.conversation
     override val snapshot get() = dm.conversation.snapshot
     override val captureState: StateFlow<CaptureState> get() = app.captureState
@@ -85,13 +85,13 @@ internal class AppVoiceSession(
     override fun setWeakNetwork(enabled: Boolean) = app.setWeakNetwork(enabled)
 
     override fun submitText(text: String) = dm.submitText(text)
-    override fun dismissNews() = dm.dismissNews()
+    override fun dismissNews() = dm.dismissDocument()
 
     fun stopPlayback() = dm.stopPlayback()
     override fun exitCurrentDialogue() = dm.exitCurrentDialogue()
     override fun resetDialogue() = dm.resetDialogue()
-    fun dismissFollowUp(interactionId: String, turnId: String) = dm.dismissFollowUp(interactionId, turnId)
-    fun onFollowUpExpired(id: String, expected: DialogueSnapshot? = null) = dm.onFollowUpExpired(id, expected)
-    override fun onInteractionExpired(id: String) = dm.onInteractionExpired(id)
+    fun dismissFollowUp(sessionId: String, originRecordId: String) = dm.dismissFollowUp(sessionId, originRecordId)
+    fun onFollowUpExpired(sessionId: String, expected: DialogueSnapshot? = null) = dm.onFollowUpExpired(sessionId, expected)
+    override fun onSessionExpired(sessionId: String) = dm.onSessionExpired(sessionId)
     override suspend fun close() = closeMutex.withLock { release() }
 }

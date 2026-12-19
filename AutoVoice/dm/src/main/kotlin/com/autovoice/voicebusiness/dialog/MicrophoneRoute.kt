@@ -4,7 +4,7 @@ import com.autovoice.voiceengine.api.MicrophoneRoute
 
 fun DialogueSnapshot.microphoneRoute(): MicrophoneRoute = when {
     state == DialogueState.DORMANT -> MicrophoneRoute.Idle
-    state == DialogueState.LISTENING && turnId == null && interactionId != null ->
-        MicrophoneRoute.FollowUp(interactionId, listenWindowGeneration)
+    state == DialogueState.LISTENING && recordId == null && sessionId != null ->
+        MicrophoneRoute.FollowUp(sessionId, followUpOriginRecordId)
     else -> MicrophoneRoute.Turn
 }

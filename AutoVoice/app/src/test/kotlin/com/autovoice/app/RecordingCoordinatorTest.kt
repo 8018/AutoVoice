@@ -189,11 +189,15 @@ class RecordingCoordinatorTest {
         val coordinator = coordinator(capture, FakeWakeWord(), pipeline) {}
         coordinator.onForeground()
         runCurrent()
-        val first = DialogueSnapshot(DialogueState.LISTENING, "interaction", listenWindowGeneration = 1)
+        val first = DialogueSnapshot(
+            DialogueState.LISTENING,
+            sessionId = "interaction",
+            followUpOriginRecordId = "old-origin",
+        )
         pipeline.dialogueSnapshot = first
         coordinator.applyRoute(first.microphoneRoute())
         capture.detectFollowUp = {
-            pipeline.dialogueSnapshot = first.copy(listenWindowGeneration = 2)
+            pipeline.dialogueSnapshot = first.copy(followUpOriginRecordId = "new-origin")
             coordinator.applyRoute(pipeline.microphoneRoute)
             true
         }
@@ -295,7 +299,7 @@ class RecordingCoordinatorTest {
         assertEquals(9600, pipeline.turnSegments.single().size)
         assertEquals(1, pipeline.finishStreaming)
         assertEquals(0, pipeline.dialogueResets)
-        router.applyRoute(com.autovoice.voiceengine.api.MicrophoneRoute.FollowUp("interaction", 2))
+        router.applyRoute(com.autovoice.voiceengine.api.MicrophoneRoute.FollowUp("interaction", "origin"))
         router.applyRoute(com.autovoice.voiceengine.api.MicrophoneRoute.Idle)
         router.deliverWake("late")
         router.startManualTurn(requirePhysicalCapture = true)
@@ -419,7 +423,7 @@ class RecordingCoordinatorTest {
         override fun appendRealtimeChatAudio(block: ByteArray) { realtimeBlocks += block }
         override fun startRealtimeChat() { startRealtime++ }
         override fun finishRealtimeChat() { finishRealtime++ }
-        override fun onInteractionExpired(interactionId: String) {
+        override fun onSessionExpired(interactionId: String) {
             hardExpiredInteractions += interactionId
         }
         override fun resetDialogue() {

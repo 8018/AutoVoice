@@ -5,7 +5,9 @@ import java.util.concurrent.Executors
 import java.util.concurrent.TimeUnit
 import java.util.concurrent.atomic.AtomicInteger
 import org.junit.jupiter.api.Assertions.assertEquals
+import org.junit.jupiter.api.Assertions.assertFalse
 import org.junit.jupiter.api.Assertions.assertThrows
+import org.junit.jupiter.api.Assertions.assertTrue
 import org.junit.jupiter.api.Test
 
 class ActionExecutionGatewayTest {
@@ -75,5 +77,18 @@ class ActionExecutionGatewayTest {
     @Test
     fun capacityMustBePositive() {
         assertThrows(IllegalArgumentException::class.java) { ActionExecutionGateway(0) }
+    }
+
+    @Test
+    fun oldRecordIdsAreEvictedAtCapacityAndDoNotGrowUnboundedly() {
+        val gateway = ActionExecutionGateway(retainedRecords = 2)
+        assertEquals(ActionExecutionGateway.Result.APPLIED, gateway.execute("record-1") { true })
+        assertEquals(ActionExecutionGateway.Result.APPLIED, gateway.execute("record-2") { true })
+        assertEquals(ActionExecutionGateway.Result.APPLIED, gateway.execute("record-3") { true })
+        assertFalse(gateway.hasClaimed("record-1"))
+        assertTrue(gateway.hasClaimed("record-2"))
+        assertTrue(gateway.hasClaimed("record-3"))
+        assertEquals(ActionExecutionGateway.Result.APPLIED, gateway.execute("record-1") { true })
+        assertFalse(gateway.hasClaimed("record-2"))
     }
 }

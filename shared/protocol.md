@@ -58,6 +58,8 @@
 | `navigation_query_result` | 服务端 → 客户端 | 只读查询结果，回显请求身份 |
 | `dialogue_event` | 客户端 → 服务端 | 通用业务多轮对话状态事件（`business_dialogue_v1`） |
 | `dialogue_event_result` | 服务端 → 客户端 | 业务多轮对话事件受理/拒绝回执 |
+| `context_publish` | 客户端 → 服务端 | 协商 `task_context_v1` 后发布通用任务上下文（`sessionId + originRecordId + ver`） |
+| `context_close` | 客户端 → 服务端 | 关闭同一任务上下文；保留版本 tombstone，旧版本不可复活 |
 | `error` | 服务端 → 客户端 | 错误通知 |
 | `bye` | 服务端 → 客户端 | 服务端主动结束会话 |
 
@@ -149,6 +151,14 @@
 导航拥有焦点时，允许摘要携带字符串 `draftRevision`（零或最多 18 位无前导零的正整数）。它只能提示草稿变化。服务端按本轮标识、导航焦点和待答问题识别序号、纠正和确认等端侧回答，避免重复地点查询。云端 NLU 的外部接口仍只接收当前话语。真实行程、操作记录、音区、地图候选和授权留在设备上。音区切换或显式退出撤销旧交互，不停止实际导航。
 
 `navigation_edit_v1` 同时依赖 `turn_context_v1` 和 `navigation_proposal_v1`。只有能延迟播报且支持可信查询的连接才宣告。新增、替换站点时复用单站查询提议，设备按照原始话语、当时展示的问题和当前路线版本解析编辑对象。提交前仍复核新增地点对应的 queryRef 和 evidenceRefs。删除、纠正、撤销及确认不由云端直接执行。仅 URI 地图没有实际行程证明，不能执行行中修改。
+
+### 3.1a.2 task_context_v1（通用任务上下文）
+
+客户端在 `hello` 的 `capabilities` 中声明 `task_context_v1` 且服务端在 `ready` 回显后，才可发送 `context_publish` / `context_close`。未协商时服务端返回 `UNSUPPORTED_CAPABILITY`。
+
+- `context_publish` payload 仅允许 `sessionId`、`originRecordId`、`ver`、`domain`、`context`：标识为 `sessionId + originRecordId + ver`；`originRecordId` 匹配 `[A-Za-z0-9_-]{1,128}`；`ver` 为正整数；`domain` 为领域标签；`context` 必须为 JSON 对象，紧凑 UTF-8 序列化后不超过 4096 字节。`sessionId` 必须与当前连接一致，否则返回 `BAD_SESSION`。
+- `context_close` payload 为同一 `sessionId + originRecordId + ver`，可选 `reason`。关闭未知上下文可接受并记录 tombstone；同一 `originRecordId` 的发布/关闭版本必须严格递增（关闭可等于已存版本），较小版本返回 `STALE_CONTEXT`；重复/旧 `publish` 不改变已存状态。
+- 成功受理不单独下发成功回执；校验失败使用现有 `error` 消息（`UNSUPPORTED_CAPABILITY`、`BAD_SESSION`、`INVALID_REQUEST`、`STALE_CONTEXT`）。上下文仅属于当前连接，断线自动清空，不跨连接恢复。
 
 ### 3.1b navigation_proposal_v1（按连接协商）
 

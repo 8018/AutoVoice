@@ -21,7 +21,7 @@ internal class NavigationDispatch(
     private val audit: NavigationOperationTracker? = null,
 ) {
     private val adapter = NavigationWireAdapter(saved)
-    private val preparation = TripPreparation(saved, { input.current?.identity == it }, convertGps, now = now)
+    private val preparation = TripPreparation(saved, { input.current?.key == it }, convertGps, now = now)
 
     suspend fun dispatch(operation: TripOperation) {
         if (!current(operation)) return

@@ -5,7 +5,7 @@ import android.view.View
 import com.autovoice.app.BuildConfig
 import com.autovoice.business.AdoptedTurn
 import com.autovoice.business.BusinessHandler
-import com.autovoice.voicebusiness.dialog.TaskIdentity
+import com.autovoice.business.TaskKey
 import com.autovoice.common.GatewayBridge
 import com.autovoice.gatewayclient.*
 import com.autovoice.navigation.*
@@ -372,7 +372,7 @@ class NavigationWireReplayTest {
         private fun dispatchReply(turn: String, reply: Reply) {
             val dispatcher = ResponseDispatcher(
                 output = Output(), business = BusinessHandler { error("Escaped to legacy business") },
-                isCurrentTurn = { it == turn }, onRecognized = {}, onReplyText = {}, adoptedInput = input,
+                isCurrentRecord = { it == turn }, onRecognized = {}, onReplyText = {}, adoptedInput = input,
             )
             dispatcher.dispatchCloud(turn, reply)
             display?.let(input::presented)
@@ -389,7 +389,7 @@ class NavigationWireReplayTest {
             input.capture("seed", "导航到样例")
             dispatchReply("seed", decode(seed, "seed", true))
             assertEquals(listOf("A", "B", "C"), display!!.options.map { it.first })
-            assertEquals(1L, display!!.identity.revision)
+            assertEquals(1, display!!.identity.ver)
             assertEquals(0, map.starts + uris.size)
         }
 
@@ -423,8 +423,8 @@ class NavigationWireReplayTest {
                 return
             }
             val task = checkNotNull(input.current)
-            assertEquals(task.identity, display!!.identity)
-            assertEquals(1L, task.identity.revision)
+            assertEquals(task.key, display!!.identity)
+            assertEquals(1, task.key.ver)
             val trip = task.context.trip
             assertEquals(body["purpose"].asString, trip.purpose.name)
             assertEquals(body["requirements"].asJsonArray.map { it.asString }, trip.requirements.map { it.name })
@@ -656,7 +656,7 @@ class NavigationWireReplayTest {
                 assertNull(receipt)
             }
             val started = launch
-            val identity = started?.identity ?: input.current?.identity ?: initial?.identity ?: prior?.identity
+            val identity = started?.identity ?: input.current?.key ?: initial?.key ?: prior?.key
             val subject = started?.trip?.stops?.last()?.selectedId ?: choices?.singleOrNull()
             if (map.starts + uris.size > 0) {
                 assertNotNull(started)
@@ -681,12 +681,12 @@ class NavigationWireReplayTest {
                 }
             }
             val records = mutableListOf<Map<String, Any?>>()
-            fun record(event: String, result: String, stamp: TaskIdentity?, subjectId: String?,
+            fun record(event: String, result: String, stamp: TaskKey?, subjectId: String?,
                        operationId: String?, starts: Int, opens: Int, stops: Int) {
                 records += mapOf(
                     "commit" to manifest["commit"], "framesSha256" to manifest["framesSha256"],
                     "caseId" to case, "variant" to variant, "turnId" to if (records.isEmpty()) turn else operationId,
-                    "taskId" to stamp?.taskId, "revision" to (stamp?.revision ?: 0L), "operationId" to operationId,
+                    "taskId" to stamp?.originRecordId, "revision" to (stamp?.ver ?: 0).toLong(), "operationId" to operationId,
                     "event" to event, "subjectId" to subjectId, "choiceIds" to choices,
                     "sourceCalls" to if (records.isEmpty()) manifest["sourceCalls"] else JsonObject(),
                     "sdkStarts" to starts, "uriOpens" to opens, "stopCalls" to stops, "receipt" to result,
@@ -697,7 +697,7 @@ class NavigationWireReplayTest {
                 record("START", requireNotNull(firstReceipt).name, identity, subject,
                     receipt?.operationId, map.starts, uris.size, 0)
             } else if (invoked && reply is ProposalReply) {
-                record("PRESENTED", "WAITING", requireNotNull(initial).identity, choices?.singleOrNull(),
+                record("PRESENTED", "WAITING", requireNotNull(initial).key, choices?.singleOrNull(),
                     null, 0, 0, 0)
             }
             when {
@@ -725,7 +725,7 @@ class NavigationWireReplayTest {
                     record("REJECTED", "REJECTED", identity, subject, null, 0, 0, 0)
                 }
                 else -> {
-                    assertEquals(input.current!!.identity, display!!.identity)
+                    assertEquals(input.current!!.key, display!!.identity)
                     record("PRESENTED", "WAITING", identity, subject, null, 0, 0, 0)
                 }
             }

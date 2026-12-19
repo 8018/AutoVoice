@@ -126,7 +126,7 @@ internal class SpeechIntegrationFixture(
     fun onFollowUpExpired(interactionId: String, expected: DialogueSnapshot? = null) =
         voiceBusiness.onFollowUpExpired(interactionId, expected)
 
-    fun onInteractionExpired(interactionId: String) = voiceBusiness.onInteractionExpired(interactionId)
+    fun onSessionExpired(interactionId: String) = voiceBusiness.onSessionExpired(interactionId)
 
     fun resetDialogue() = voiceBusiness.resetDialogue()
 

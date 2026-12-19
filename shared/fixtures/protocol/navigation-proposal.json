@@ -1,0 +1,69 @@
+{
+  "scenario" : "navigation-proposal",
+  "handler" : "com.autovoice.server.gateway.VoiceGatewayHandler",
+  "harness" : "AutoVoiceServer/gateway GatewayProtocolConformanceTest (in-process handler; not Spring Boot)",
+  "frames" : [ {
+    "payload" : {
+      "capabilities" : [ "navigation_proposal_v1" ],
+      "language" : "zh-CN",
+      "protocolVersion" : "1.2",
+      "resumeToken" : "0000000000000000000000000000000000000000000000000000000000000000",
+      "serverTime" : 1700000000000,
+      "sessionId" : "session-1",
+      "sessionState" : "new"
+    },
+    "type" : "ready"
+  }, {
+    "payload" : {
+      "segmentId" : "seg-navigation-1"
+    },
+    "type" : "asr_turn_started"
+  }, {
+    "payload" : {
+      "isFinal" : true,
+      "segmentId" : "seg-navigation-1",
+      "text" : "navigate to west lake"
+    },
+    "type" : "asr_partial"
+  }, {
+    "payload" : {
+      "arbiter" : "cloud",
+      "reason" : "llm_reply",
+      "route" : "llm",
+      "timestampMs" : 1700000000000,
+      "utteranceId" : "utt-navigation-1"
+    },
+    "type" : "decision"
+  }, {
+    "payload" : {
+      "kind" : "navigation",
+      "navigationProposal" : {
+        "base" : null,
+        "kind" : "RESOLVED",
+        "preferences" : [ ],
+        "purpose" : "NAVIGATE",
+        "queryRef" : "query-1",
+        "requirements" : [ "AVOID_HIGHWAYS" ],
+        "stops" : [ {
+          "candidates" : [ {
+            "evidenceRef" : "evidence-1",
+            "id" : "candidate-1",
+            "name" : "West Lake",
+            "point" : {
+              "crs" : "GCJ02",
+              "lat" : 30.25,
+              "lon" : 120.15
+            }
+          } ],
+          "stopId" : "stop-1"
+        }, {
+          "missing" : "museum",
+          "stopId" : "stop-2"
+        } ],
+        "turnId" : "turn-navigation-1"
+      },
+      "segmentId" : "seg-navigation-1"
+    },
+    "type" : "reply"
+  } ]
+}

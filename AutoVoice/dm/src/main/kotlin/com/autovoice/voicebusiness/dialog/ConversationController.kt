@@ -1,19 +1,22 @@
 package com.autovoice.voicebusiness.dialog
 
+import com.autovoice.business.GuardRejection
 import java.util.UUID
 import kotlinx.coroutines.flow.StateFlow
 
 /**
- * Owns capture admission and the current dialogue turn. It does not inspect ASR text, arbitrate
+ * Owns capture admission and the current dialogue record. It does not inspect ASR text, arbitrate
  * semantic candidates, route audio, execute intents or control playback resources.
  */
 class ConversationController(
     private val dialogue: DialogueStateMachine = DialogueStateMachine(),
     private val admission: TurnAdmissionGate = TurnAdmissionGate(),
-    private val newCaptureId: () -> String = { UUID.randomUUID().toString() },
+    private val newRecordId: () -> String = { UUID.randomUUID().toString() },
     private val onState: (DialogueSnapshot) -> Unit = {},
     private val onTurnAdmitted: (AdmittedTurn) -> Unit = {},
     private val onPendingVisible: (Boolean) -> Unit = {},
+    private val guard: IdentityGuard = IdentityGuard(),
+    private val onGuardRejection: (GuardRejection) -> Unit = {},
 ) {
     val snapshot: StateFlow<DialogueSnapshot> = dialogue.snapshot
 
@@ -22,31 +25,31 @@ class ConversationController(
     private var drainingEffects = false
 
     @Volatile
-    var captureId: String = ""
+    var captureRecordId: String = ""
         private set
 
     @Volatile
-    private var pendingTurnId: String? = null
+    private var pendingRecordId: String? = null
 
     fun onWake(doa: Int? = null): DialogueSnapshot = mutate { queue ->
         admission.reset()
-        captureId = ""
+        captureRecordId = ""
         clearPending(queue)
         dialogue.onWake(doa).also { next -> queue.add { onState(next) } }
     }
 
     /** A typed utterance is a complete input, not a VAD/ASR observation. Publish only PROCESSING. */
-    fun beginExplicitText(turnId: String, doa: Int? = null, beforeAdmission: () -> Unit = {}): Boolean = mutate { queue ->
+    fun beginExplicitText(recordId: String, doa: Int? = null, beforeAdmission: () -> Unit = {}): Boolean = mutate { queue ->
         // A synchronous submission must finish its adoption callbacks before cloud commit.
         // Reject contention instead of waiting for a reentrant listener while holding a lock.
-        if (turnId.isBlank() || drainingEffects) return@mutate false
+        if (recordId.isBlank() || drainingEffects) return@mutate false
         if (dialogue.snapshot.value.state == DialogueState.DORMANT) dialogue.onWake(doa)
-        admission.open(turnId)
-        admission.finalizeInput(turnId)
-        val admitted = admission.confirmExplicitText(turnId) ?: return@mutate false
-        captureId = turnId
-        val processing = dialogue.onSpeechCommitted(turnId, inputFinalized = true)
-        if (processing.turnId != turnId) return@mutate false
+        admission.open(recordId)
+        admission.finalizeInput(recordId)
+        val admitted = admission.confirmExplicitText(recordId) ?: return@mutate false
+        captureRecordId = recordId
+        val processing = dialogue.onSpeechCommitted(recordId, inputFinalized = true)
+        if (processing.recordId != recordId) return@mutate false
         clearPending(queue)
         queue.add {
             beforeAdmission()
@@ -57,28 +60,28 @@ class ConversationController(
     }
 
     /** Starts a capture identity without changing the user-visible dialogue state. */
-    fun beginCapture(id: String = newCaptureId()): String = mutate { queue ->
-        captureId = id
-        // Follow-up VAD starts capture before ASR can admit the next turn.
+    fun beginCapture(recordId: String = newRecordId()): String = mutate { queue ->
+        captureRecordId = recordId
+        // Follow-up VAD starts capture before ASR can admit the next record.
         val current = dialogue.snapshot.value
-        if (current.followUpOriginTurnId != null) queue.add { onState(current) }
-        id
+        if (current.followUpOriginRecordId != null) queue.add { onState(current) }
+        recordId
     }
 
     /** VAD/recording may open a candidate, but only ASR or final semantic evidence can admit it. */
-    fun openCapture(id: String = captureId) = mutate {
-        if (id.isNotBlank() && id == captureId) admission.open(id)
+    fun openCapture(recordId: String = captureRecordId) = mutate {
+        if (recordId.isNotBlank() && recordId == captureRecordId) admission.open(recordId)
     }
 
     /** Direct/non-VAD inputs receive an identity and an open admission candidate. */
     fun ensureOpenCapture(): String = mutate {
-        if (captureId.isBlank()) captureId = newCaptureId()
-        if (!admission.owns(captureId)) admission.open(captureId)
-        captureId
+        if (captureRecordId.isBlank()) captureRecordId = newRecordId()
+        if (!admission.owns(captureRecordId)) admission.open(captureRecordId)
+        captureRecordId
     }
 
-    fun rejectCapture(id: String = captureId): Boolean = mutate { queue ->
-        val rejected = admission.reject(id)
+    fun rejectCapture(recordId: String = captureRecordId): Boolean = mutate { queue ->
+        val rejected = admission.reject(recordId)
         val current = dialogue.snapshot.value
         queue.add { onState(current) }
         rejected
@@ -87,192 +90,213 @@ class ConversationController(
     fun reset(): DialogueSnapshot = mutate(::resetLocked)
 
     fun expireIfUnchanged(expected: DialogueSnapshot, expectedFollowUpCapture: String?,
-                          onExpired: (captureId: String) -> Unit) = mutate { queue ->
+                          onExpired: (recordId: String) -> Unit) = mutate { queue ->
         if (expected.state == DialogueState.DORMANT || dialogue.snapshot.value != expected) return@mutate
-        if (expectedFollowUpCapture != null && captureId != expectedFollowUpCapture) return@mutate
-        val expiredCaptureId = captureId
-        queue.add { onExpired(expiredCaptureId) }
+        if (expectedFollowUpCapture != null && captureRecordId != expectedFollowUpCapture) return@mutate
+        val expiredRecordId = captureRecordId
+        queue.add { onExpired(expiredRecordId) }
         resetLocked(queue)
     }
 
     private fun resetLocked(queue: ArrayDeque<() -> Unit>): DialogueSnapshot {
         admission.reset()
-        captureId = ""
+        captureRecordId = ""
         clearPending(queue)
         return dialogue.reset().also { next -> queue.add { onState(next) } }
     }
 
-    /** Interaction hard deadline is independent of the current dialogue phase. */
-    fun onInteractionExpired(interactionId: String): DialogueSnapshot = mutate { queue ->
-        if (dialogue.snapshot.value.interactionId != interactionId) return@mutate dialogue.snapshot.value
+    /** Hard session deadline is independent of the current dialogue phase. */
+    fun onSessionExpired(sessionId: String): DialogueSnapshot = mutate { queue ->
+        reject(guard.checkSession(sessionId, dialogue.snapshot.value.sessionId))
+        if (dialogue.snapshot.value.sessionId != sessionId) return@mutate dialogue.snapshot.value
         resetLocked(queue)
     }
 
     /** Close only the listening window opened by the reply that offered the dismissed task. */
-    fun dismissFollowUp(interactionId: String, originTurnId: String): Boolean = mutate { queue ->
+    fun dismissFollowUp(sessionId: String, originRecordId: String): Boolean = mutate { queue ->
         val current = dialogue.snapshot.value
-        if (current.interactionId != interactionId || current.state != DialogueState.LISTENING ||
-            current.turnId != null || current.followUpOriginTurnId != originTurnId
+        reject(guard.checkSession(sessionId, current.sessionId))
+        if (current.sessionId != sessionId || current.state != DialogueState.LISTENING ||
+            current.recordId != null || current.followUpOriginRecordId != originRecordId
         ) return@mutate false
         resetLocked(queue)
         true
     }
 
-    fun onFollowUpExpired(interactionId: String, expected: DialogueSnapshot? = null): DialogueSnapshot = mutate { queue ->
+    fun onFollowUpExpired(sessionId: String, expected: DialogueSnapshot? = null): DialogueSnapshot = mutate { queue ->
         val current = dialogue.snapshot.value
-        if (current.interactionId != interactionId || current.state != DialogueState.LISTENING ||
-            current.turnId != null || (expected != null && current != expected)
+        reject(guard.checkSession(sessionId, current.sessionId))
+        if (current.sessionId != sessionId || current.state != DialogueState.LISTENING ||
+            current.recordId != null || (expected != null && current != expected)
         ) return@mutate current
         resetLocked(queue)
     }
 
-    fun onThinkingExpired(turnId: String): DialogueSnapshot = mutate { queue ->
+    fun onThinkingExpired(recordId: String): DialogueSnapshot = mutate { queue ->
         val current = dialogue.snapshot.value
-        if (current.turnId == turnId && current.state == DialogueState.PROCESSING) {
+        reject(guard.checkRecord(current.sessionId, recordId, current.sessionId, current.recordId))
+        if (current.recordId == recordId && current.state == DialogueState.PROCESSING) {
             admission.reset()
-            captureId = ""
+            captureRecordId = ""
             clearPending(queue)
         }
-        dialogue.onThinkingExpired(turnId).also { next -> queue.add { onState(next) } }
+        dialogue.onThinkingExpired(recordId).also { next -> queue.add { onState(next) } }
     }
 
     /**
-     * Confirms a capture using evidence produced by ASR/NLU. Repeated evidence for the current turn
-     * is idempotent and never moves SPEAKING or a settled response back to LISTENING.
+     * Confirms a capture using evidence produced by ASR/NLU. Repeated evidence for the current
+     * record is idempotent and never moves SPEAKING or a settled response back to LISTENING.
      */
-    fun confirmTurn(turnId: String, evidence: AdmissionEvidence): Boolean = mutate { queue ->
-        if (turnId.isBlank()) return@mutate false
-        // An open capture is only technical evidence, not permission to start a conversation.
+    fun confirmTurn(recordId: String, evidence: AdmissionEvidence): Boolean = mutate { queue ->
+        if (recordId.isBlank()) return@mutate false
+        val current = dialogue.snapshot.value
+        // An open capture is only technical evidence, not permission to start a session.
         // Exit/reset/expiry can race a late ASR or NLU callback from that capture.
-        if (dialogue.snapshot.value.state == DialogueState.DORMANT) return@mutate false
-        if (dialogue.isCurrentTurn(turnId)) return@mutate true
+        if (current.state == DialogueState.DORMANT) {
+            reject(guard.checkSession(null, current.sessionId))
+            return@mutate false
+        }
+        if (dialogue.isCurrentRecord(recordId)) return@mutate true
+        if (!admission.owns(recordId)) {
+            reject(guard.checkRecord(current.sessionId, recordId, current.sessionId, current.recordId))
+            return@mutate false
+        }
         val admitted = when (evidence) {
             AdmissionEvidence.LOCAL_ASR, AdmissionEvidence.CLOUD_ASR ->
-                admission.confirmAsr(turnId, evidence)
+                admission.confirmAsr(recordId, evidence)
             AdmissionEvidence.LOCAL_SEMANTIC, AdmissionEvidence.CLOUD_FINAL_SEMANTIC ->
-                admission.confirmSemantic(turnId, evidence)
-            AdmissionEvidence.EXPLICIT_TEXT -> admission.confirmExplicitText(turnId)
-        } ?: return@mutate dialogue.isCurrentTurn(turnId)
-        val listening = dialogue.onSpeechCommitted(admitted.turnId, admission.isInputFinalized(admitted.turnId))
+                admission.confirmSemantic(recordId, evidence)
+            AdmissionEvidence.EXPLICIT_TEXT -> admission.confirmExplicitText(recordId)
+        } ?: return@mutate dialogue.isCurrentRecord(recordId)
+        val listening = dialogue.onSpeechCommitted(admitted.recordId, admission.isInputFinalized(admitted.recordId))
         queue.add { onTurnAdmitted(admitted) }
         queue.add { onState(listening) }
-        if (pendingTurnId != null && pendingTurnId != admitted.turnId) {
-            pendingTurnId = null
+        if (pendingRecordId != null && pendingRecordId != admitted.recordId) {
+            pendingRecordId = null
             queue.add { onPendingVisible(false) }
         }
         true
     }
 
-    /** Turn-level input endpoint. It may arrive before ASR confirms this capture. */
-    fun onInputFinalized(turnId: String): Boolean = mutate { queue ->
-        if (!admission.finalizeInput(turnId)) return@mutate false
-        if (dialogue.isCurrentTurn(turnId)) {
+    /** Record-level input endpoint. It may arrive before ASR confirms this capture. */
+    fun onInputFinalized(recordId: String): Boolean = mutate { queue ->
+        if (!admission.finalizeInput(recordId)) return@mutate false
+        if (dialogue.isCurrentRecord(recordId)) {
             val before = dialogue.snapshot.value
-            val after = dialogue.onInputFinalized(turnId)
+            val after = dialogue.onInputFinalized(recordId)
             if (after != before) queue.add { onState(after) }
         }
         true
     }
 
-    fun setPending(turnId: String, pending: Boolean): Boolean = mutate { queue ->
-        if (turnId.isBlank()) return@mutate false
+    fun setPending(recordId: String, pending: Boolean): Boolean = mutate { queue ->
+        if (recordId.isBlank()) return@mutate false
         if (pending) {
-            // A pending signal may arrive after a newer turn was admitted. It must not replace the
-            // pending owner or hide the newer turn's UI state merely because it arrived later.
-            if (!isVisibleLocked(turnId)) return@mutate false
+            // A pending signal may arrive after a newer record was admitted. It must not replace the
+            // pending owner or hide the newer record's UI state merely because it arrived later.
+            if (!isVisibleLocked(recordId)) return@mutate false
             val current = dialogue.snapshot.value
-            if (current.turnId == turnId && current.state != DialogueState.LISTENING &&
+            if (current.recordId == recordId && current.state != DialogueState.LISTENING &&
                 current.state != DialogueState.PROCESSING
             ) return@mutate false
-            pendingTurnId = turnId
+            pendingRecordId = recordId
             queue.add { onPendingVisible(true) }
             true
         } else {
-            // Only the owner may clear the pending indicator. A stale result from another turn is
-            // ignored rather than clearing the current turn's processing state.
-            if (pendingTurnId != turnId) return@mutate false
-            pendingTurnId = null
+            // Only the owner may clear the pending indicator. A stale result from another record is
+            // ignored rather than clearing the current record's processing state.
+            if (pendingRecordId != recordId) return@mutate false
+            pendingRecordId = null
             queue.add { onPendingVisible(false) }
             true
         }
     }
 
-    /** Marks a final semantic only when it still belongs to the locally current turn. */
-    fun onFinalSemantic(turnId: String): Boolean = mutate { queue ->
-        if (!dialogue.isCurrentTurn(turnId)) return@mutate false
-        val state = dialogue.snapshot.value.state
+    /** Marks a final semantic only when it still belongs to the locally current record. */
+    fun onFinalSemantic(recordId: String): Boolean = mutate { queue ->
+        val current = dialogue.snapshot.value
+        reject(guard.checkRecord(current.sessionId, recordId, current.sessionId, current.recordId))
+        if (!dialogue.isCurrentRecord(recordId)) return@mutate false
+        val state = current.state
         if (state != DialogueState.LISTENING && state != DialogueState.PROCESSING) return@mutate false
-        val responding = dialogue.onFinalSemantic(turnId)
-        if (pendingTurnId == turnId) {
-            pendingTurnId = null
+        val responding = dialogue.onFinalSemantic(recordId)
+        if (pendingRecordId == recordId) {
+            pendingRecordId = null
             queue.add { onPendingVisible(false) }
         }
         queue.add { onState(responding) }
         true
     }
 
-    fun newsWaiting(turnId: String, waiting: Boolean): Boolean = mutate { queue ->
-        val before = dialogue.snapshot.value
-        val next = dialogue.newsWaiting(turnId, waiting)
-        if (before == next) return@mutate false
-        queue.add { onState(next) }
-        true
+    fun onPlaybackStarted(recordId: String): DialogueSnapshot = mutate { queue ->
+        val current = dialogue.snapshot.value
+        reject(guard.checkPlayback(current.sessionId, recordId, current.sessionId, current.recordId))
+        dialogue.onPlaybackStarted(recordId).also { next -> queue.add { onState(next) } }
     }
 
-    fun onPlaybackStarted(turnId: String): DialogueSnapshot = mutate { queue ->
-        dialogue.onPlaybackStarted(turnId).also { next -> queue.add { onState(next) } }
-    }
-
-    fun onPlaybackEnded(turnId: String): DialogueSnapshot = mutate { queue ->
+    fun onPlaybackEnded(recordId: String): DialogueSnapshot = mutate { queue ->
         val before = dialogue.snapshot.value
-        dialogue.onPlaybackEnded(turnId).also { next ->
+        reject(guard.checkPlayback(before.sessionId, recordId, before.sessionId, before.recordId))
+        dialogue.onPlaybackEnded(recordId).also { next ->
             if (next != before) {
-                admission.retire(turnId)
-                if (captureId == turnId) captureId = ""
+                admission.retire(recordId)
+                if (captureRecordId == recordId) captureRecordId = ""
                 queue.add { onState(next) }
             }
         }
     }
 
     /** Business completed without requesting audio; playback cannot drive the next state. */
-    fun onOutputSkipped(turnId: String): DialogueSnapshot = mutate { queue ->
+    fun onOutputSkipped(recordId: String): DialogueSnapshot = mutate { queue ->
         val before = dialogue.snapshot.value
-        dialogue.onOutputSkipped(turnId).also { next ->
+        reject(guard.checkPlayback(before.sessionId, recordId, before.sessionId, before.recordId))
+        dialogue.onOutputSkipped(recordId).also { next ->
             if (next != before) {
-                admission.retire(turnId)
-                if (captureId == turnId) captureId = ""
+                admission.retire(recordId)
+                if (captureRecordId == recordId) captureRecordId = ""
                 queue.add { onState(next) }
             }
         }
     }
 
-    fun isCurrentTurn(turnId: String): Boolean = synchronized(lock) {
-        dialogue.isCurrentTurn(turnId)
+    fun isCurrentRecord(recordId: String): Boolean = synchronized(lock) {
+        dialogue.isCurrentRecord(recordId)
     }
 
-    /** A new capture may publish while the previous turn is speaking. Its own adopted
-     * semantic result closes the transcript, even while the turn remains current for playback. */
+    /** True while [recordId] is an admission candidate that has not been settled/retired. */
+    fun ownsRecord(recordId: String): Boolean = synchronized(lock) {
+        recordId.isNotBlank() && admission.owns(recordId)
+    }
+
+    /** A new capture may publish while the previous record is speaking. Its own adopted
+     * semantic result closes the transcript, even while the record remains current for playback. */
     fun publishTranscript(recordId: String, realtime: Boolean, publish: () -> Unit): Unit = mutate { queue ->
         val current = dialogue.snapshot.value
         if (current.state == DialogueState.DORMANT) return@mutate
-        if (recordId == current.turnId &&
+        if (recordId == current.recordId &&
             (current.state == DialogueState.RESPONDING || current.state == DialogueState.SPEAKING)) return@mutate
-        if (realtime || (recordId == captureId && admission.owns(recordId))) queue.add(publish)
+        if (realtime || (recordId == captureRecordId && admission.owns(recordId))) queue.add(publish)
     }
 
-    fun publishReplyCaption(turnId: String, publish: () -> Unit): Unit = mutate { queue ->
-        if (dialogue.isCurrentTurn(turnId)) queue.add(publish)
+    fun publishReplyCaption(recordId: String, publish: () -> Unit): Unit = mutate { queue ->
+        val current = dialogue.snapshot.value
+        reject(guard.checkRecord(current.sessionId, recordId, current.sessionId, current.recordId))
+        if (dialogue.isCurrentRecord(recordId)) queue.add(publish)
     }
 
-    fun isVisible(turnId: String): Boolean = synchronized(lock) { isVisibleLocked(turnId) }
+    fun isVisible(recordId: String): Boolean = synchronized(lock) { isVisibleLocked(recordId) }
 
-    private fun isVisibleLocked(turnId: String): Boolean =
-        turnId.isNotBlank() &&
-            (admission.owns(turnId) || dialogue.snapshot.value.turnId == turnId)
+    private fun isVisibleLocked(recordId: String): Boolean =
+        recordId.isNotBlank() &&
+            (admission.owns(recordId) || dialogue.snapshot.value.recordId == recordId)
 
     private fun clearPending(queue: ArrayDeque<() -> Unit>) {
-        pendingTurnId = null
+        pendingRecordId = null
         queue.add { onPendingVisible(false) }
+    }
+
+    private fun reject(rejection: GuardRejection?) {
+        rejection?.let(onGuardRejection)
     }
 
     /** State mutations are serialized; callbacks drain later in the same order without holding [lock]. */

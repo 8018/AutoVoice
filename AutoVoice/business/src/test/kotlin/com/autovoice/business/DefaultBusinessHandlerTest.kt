@@ -16,7 +16,9 @@ class DefaultBusinessHandlerTest {
             schemaVersion = "1.0", domain = "travel", intent = "plan_guide",
             slots = emptyMap(), confidence = 1.0, source = "llm.plan_travel",
         ))
-        assertEquals(BusinessResult.Status.APPLIED, handler.handle(marker).status)
+        val first = handler.handle(marker)
+        assertEquals(BusinessResult.Status.APPLIED, first.status)
+        assertEquals(BusinessResult.Continuation.EXTERNAL_STREAM, first.continuation)
         assertEquals(BusinessResult.Status.DUPLICATE, handler.handle(marker).status)
         assertEquals(listOf("travel-turn"), started)
     }
@@ -33,7 +35,7 @@ class DefaultBusinessHandlerTest {
             schemaVersion = "1.0", domain = "conversation", intent = "exit_dialogue",
             slots = emptyMap(), confidence = 1.0, source = "rule.nlu",
         ))
-        assertEquals(BusinessResult.Status.REJECTED, handler.handle(command.copy(turnId = "")).status)
+        assertEquals(BusinessResult.Status.REJECTED, handler.handle(command.copy(recordId = "")).status)
         val result = handler.handle(command)
         assertEquals(BusinessResult.Status.DUPLICATE, handler.handle(command).status)
 

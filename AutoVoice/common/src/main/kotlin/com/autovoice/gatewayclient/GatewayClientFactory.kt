@@ -20,10 +20,12 @@ object GatewayClientFactory {
         policy: GatewayConnectionPolicy = GatewayConnectionPolicy(),
         navigationProposals: Boolean = false,
         turnContext: Boolean = false,
+        taskContext: Boolean = false,
     ): GatewayClient = GatewayClient(
         newsEnabled = newsEnabled,
         navigationProposals = navigationProposals,
         turnContext = turnContext,
+        taskContext = taskContext,
         url = url,
         transport = OkHttpGatewaySocketTransport(
             OkHttpClient.Builder()

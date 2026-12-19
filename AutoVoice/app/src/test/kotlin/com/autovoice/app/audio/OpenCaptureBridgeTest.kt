@@ -144,7 +144,7 @@ class OpenCaptureBridgeTest {
         override fun appendRealtimeChatAudio(block: ByteArray) { realtime.add(block) }
         override fun startRealtimeChat() { chatStarts++ }
         override fun finishRealtimeChat() { chatFinishes++ }
-        override fun onInteractionExpired(interactionId: String) = Unit
+        override fun onSessionExpired(interactionId: String) = Unit
         override fun resetDialogue() = Unit
     }
     private fun wake() = object : WakeWordPort {

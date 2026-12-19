@@ -1,0 +1,55 @@
+{
+  "scenario" : "audio-start-end",
+  "handler" : "com.autovoice.server.gateway.VoiceGatewayHandler",
+  "harness" : "AutoVoiceServer/gateway GatewayProtocolConformanceTest (in-process handler; not Spring Boot)",
+  "frames" : [ {
+    "payload" : {
+      "capabilities" : [ "text_recognition_v1" ],
+      "language" : "zh-CN",
+      "protocolVersion" : "1.1",
+      "resumeToken" : "0000000000000000000000000000000000000000000000000000000000000000",
+      "serverTime" : 1700000000000,
+      "sessionId" : "session-1",
+      "sessionState" : "new"
+    },
+    "type" : "ready"
+  }, {
+    "payload" : {
+      "segmentId" : "seg-audio-1"
+    },
+    "type" : "asr_turn_started"
+  }, {
+    "payload" : {
+      "isFinal" : true,
+      "segmentId" : "seg-audio-1",
+      "text" : "set temperature to 24"
+    },
+    "type" : "asr_partial"
+  }, {
+    "payload" : {
+      "arbiter" : "cloud",
+      "reason" : "llm_reply",
+      "route" : "llm",
+      "timestampMs" : 1700000000000,
+      "utteranceId" : "utt-audio-1"
+    },
+    "type" : "decision"
+  }, {
+    "payload" : {
+      "actionId" : "action-1",
+      "asrText" : "set temperature to 24",
+      "intent" : {
+        "confidence" : 0.95,
+        "domain" : "climate",
+        "intent" : "set_temperature",
+        "schemaVersion" : "1.0",
+        "slots" : { },
+        "source" : "llm.deepseek"
+      },
+      "kind" : "action",
+      "segmentId" : "seg-audio-1",
+      "speakText" : "Setting temperature to 24"
+    },
+    "type" : "reply"
+  } ]
+}

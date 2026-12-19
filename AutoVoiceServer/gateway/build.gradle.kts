@@ -36,4 +36,10 @@ sourceSets.test {
 
 tasks.test {
     useJUnitPlatform()
+    // AC-TEST-2: the protocol conformance test records real handler downlink frames here so
+    // shared/validate-protocol-conformance.mjs can validate them without a running server.
+    systemProperty("autovoice.protocol.recordDir",
+        providers.gradleProperty("protocolRecordDir")
+            .orElse(layout.buildDirectory.dir("protocol-recordings").map { it.asFile.absolutePath })
+            .get())
 }

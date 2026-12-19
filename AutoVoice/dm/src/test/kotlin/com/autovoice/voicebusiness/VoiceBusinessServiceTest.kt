@@ -4,6 +4,12 @@ import com.autovoice.business.BusinessHandler
 import com.autovoice.business.AdoptedInputHandler
 import com.autovoice.business.AdoptedTurn
 import com.autovoice.business.BusinessResult
+import com.autovoice.business.DialogueTask
+import com.autovoice.business.GuardRejection
+import com.autovoice.business.GuardRejectionReason
+import com.autovoice.business.InputExpectation
+import com.autovoice.business.TaskEnd
+import com.autovoice.business.TaskEndReason
 import com.autovoice.tts.PlaybackInterruptionReason
 import com.autovoice.tts.PlaybackStage
 import com.autovoice.tts.RealtimePlaybackToken
@@ -40,8 +46,8 @@ import org.junit.jupiter.api.Test
 @OptIn(ExperimentalCoroutinesApi::class)
 class VoiceBusinessServiceTest {
     @Test fun zoneChangeRevokesTasksBeforeCaptureButManualAndTypedContinuationKeepThem() = runTest {
-        val context = ContextCoordinator(emptyList())
         val events = mutableListOf<String>()
+        val input = HistoryInput(events)
         val port = object : FakeEngine() {
             override fun reserveText(requestId: String, text: String) = TextSubmission.ACCEPTED
             override fun commitText(requestId: String) = true
@@ -49,35 +55,26 @@ class VoiceBusinessServiceTest {
         val service = VoiceBusinessService(
             tts = RecordingOutput(), engine = port, scope = backgroundScope,
             business = BusinessHandler { error("stale execution") },
-            adoptedInput = ContextualInput(object : AdoptedInputHandler {
-                override fun capture(turnId: String, text: String?) { events += text ?: turnId }
-                override fun transcript(turnId: String, text: String) = Unit
-                override fun adopt(turn: AdoptedTurn): String? = null
-                override fun endInteraction() { events += "reset" }
-            }, context),
+            adoptedInput = input,
         )
         service.onWake(WakeEvent("", 2, "first"))
-        context.capture("previous", "导航")
-        context.adopt(AdoptedTurn("previous", ""))
-        context.reply("previous", "选哪个")
+        input.record("导航", "选哪个")
         service.onWake(WakeEvent("", 2, "manual"))
-        assertEquals(1, (context.freeze("continuation")["history"] as List<*>).size)
-        service.onFollowUpExpired(requireNotNull(service.conversation.snapshot.value.interactionId))
+        assertEquals(1, input.history.size)
+        service.onFollowUpExpired(requireNotNull(service.conversation.snapshot.value.sessionId))
         assertEquals(TextSubmission.ACCEPTED, service.submitText("第二个"))
         assertEquals(2, port.startedZone)
         assertEquals(2, service.conversation.snapshot.value.doa)
         assertEquals(listOf("第二个"), events)
-        context.capture("typed", "查询天气")
-        context.adopt(AdoptedTurn("typed", ""))
-        context.reply("typed", "晴天")
+        input.record("查询天气", "晴天")
         service.onWake(WakeEvent("唤醒", 3, "change"))
         service.onCapture(CaptureEvent.Started(Capture("rear", 3), false))
         service.onCapture(CaptureEvent.Opened(Capture("rear", 3)))
-        assertEquals(emptyList<Any>(), context.freeze("rear")["history"])
+        assertEquals(emptyList<Any>(), input.history)
         service.onCapture(CaptureEvent.Started(Capture("back", 2), false))
         assertEquals(2, service.conversation.snapshot.value.doa)
         service.onTurnResult("rear", EngineResult.Cloud(TextReply("迟到")))
-        assertEquals(null, service.conversation.snapshot.value.turnId)
+        assertEquals(null, service.conversation.snapshot.value.recordId)
         service.exitCurrentDialogue()
         assertEquals(listOf("第二个", "reset", "rear", "reset", "back", "reset"), events)
         service.close()
@@ -86,7 +83,7 @@ class VoiceBusinessServiceTest {
     @Test fun streamingHistoryRequiresCurrentTurnAndAppliedAction() = runTest {
         val intent = Intent("1.0", "climate", "apply", emptyMap(), 1.0, "climate")
         fun checkStream(result: BusinessResult?, stale: Boolean = false) {
-            val context = ContextCoordinator(emptyList())
+            val input = HistoryInput(mutableListOf())
             val output = RecordingOutput()
             val captions = mutableListOf<String>()
             val recognized = mutableListOf<String?>()
@@ -95,11 +92,7 @@ class VoiceBusinessServiceTest {
                 tts = output, engine = FakeEngine(), scope = backgroundScope,
                 business = BusinessHandler { executions++; requireNotNull(result) },
                 onReplyText = captions::add, onRecognizedText = recognized::add,
-                adoptedInput = ContextualInput(object : AdoptedInputHandler {
-                    override fun capture(turnId: String, text: String?) = Unit
-                    override fun transcript(turnId: String, text: String) = Unit
-                    override fun adopt(turn: AdoptedTurn): String? = null
-                }, context),
+                adoptedInput = input,
             )
             service.onWake(WakeEvent("wake", 1, "start"))
             val capture = Capture("voice", 1)
@@ -115,7 +108,7 @@ class VoiceBusinessServiceTest {
             output.completeStream(AudioStreamEnd("已打开", result?.let { intent }, if (stale) "旧字幕" else ""))
             val accepted = !stale && (result == null || result.status == BusinessResult.Status.APPLIED)
             assertEquals(if (accepted) listOf(mapOf("user" to "打开空调", "assistant" to "已打开")) else emptyList(),
-                context.freeze("next")["history"])
+                input.history)
             assertEquals(if (accepted) listOf("已打开") else emptyList(), captions)
             assertEquals(listOf("打开空调"), recognized)
             assertEquals(if (stale || result == null) 0 else 1, executions)
@@ -245,7 +238,7 @@ class VoiceBusinessServiceTest {
             onTurnAdmitted = { calls += "admitted:$it" })
         assertEquals(TextSubmission.ACCEPTED, service.submitText(" 导航到机场 ") { requestId = it })
         assertEquals(DialogueState.PROCESSING, service.conversation.snapshot.value.state)
-        assertEquals(requestId, service.conversation.snapshot.value.turnId)
+        assertEquals(requestId, service.conversation.snapshot.value.recordId)
         assertEquals(listOf("导航到机场"), recognized)
         assertEquals(listOf("submit:导航到机场", "confirm:$requestId", "admitted:$requestId", "finalize:$requestId"), calls)
 
@@ -290,7 +283,7 @@ class VoiceBusinessServiceTest {
         service.onAsrTurnEstablished(current, RecognitionSource.CLOUD)
         service.onTurnResult(old, EngineResult.Cloud(TextReply("不应播报")))
 
-        assertEquals(current, service.conversation.snapshot.value.turnId)
+        assertEquals(current, service.conversation.snapshot.value.recordId)
         assertTrue(output.spoken.isEmpty())
         assertEquals(0, executions)
     }
@@ -367,7 +360,7 @@ class VoiceBusinessServiceTest {
         service.onCapture(CaptureEvent.Opened(next))
         advanceTimeBy(800)
         service.onAsrTurnEstablished(next.recordId, RecognitionSource.LOCAL)
-        assertEquals(next.recordId, service.conversation.snapshot.value.turnId)
+        assertEquals(next.recordId, service.conversation.snapshot.value.recordId)
         service.onCapture(CaptureEvent.Finalized(next))
         service.onTurnResult(next.recordId, EngineResult.Cloud(TextReply("第二条")))
         assertEquals(next.recordId to "第二条", output.spoken.last())
@@ -453,7 +446,7 @@ class VoiceBusinessServiceTest {
         assertEquals(1, committed.size)
         assertEquals(1, cancelled.size)
         org.junit.jupiter.api.Assertions.assertNotEquals(committed.single(), cancelled.single())
-        assertEquals(committed.single(), service.conversation.snapshot.value.turnId)
+        assertEquals(committed.single(), service.conversation.snapshot.value.recordId)
     }
 
     @Test
@@ -464,7 +457,11 @@ class VoiceBusinessServiceTest {
             override fun begin(turn: String, publish: (String,String?) -> Unit) { emit = publish }
             override fun cancel(turn: String): String? = null
         }
-        val service = service(output, scope = backgroundScope, news = stream)
+        val taskEvents = mutableListOf<TaskEnd>()
+        val service = service(
+            output, scope = backgroundScope, news = stream,
+            onTaskChanged = { _, end -> end?.let(taskEvents::add) },
+        )
         service.onWake(WakeEvent("wake", 1, "fixture"))
         val turn = service.conversation.beginCapture()
         service.conversation.openCapture(turn)
@@ -472,16 +469,240 @@ class VoiceBusinessServiceTest {
         service.conversation.onInputFinalized(turn)
         val intent = com.autovoice.voicecore.Intent("1.0","news","read_briefing",emptyMap(),1.0,"llm.news")
         service.onTurnResult(turn,EngineResult.Cloud(com.autovoice.voicecore.ActionReply(intent,"正在整理新闻")))
+        assertEquals(com.autovoice.business.TaskStatus.EXECUTING, service.tasks.active?.status)
+        assertEquals("document", service.tasks.active?.domain)
         emit("今日", null)
         advanceTimeBy(17_900)
         assertEquals(0, output.spoken.size)
         repeat(2) { emit("今日新闻", "新闻口播") }
+        assertEquals(null, service.tasks.active)
+        assertEquals(listOf(TaskEndReason.COMPLETED), taskEvents.map { it.reason })
         advanceTimeBy(12_000)
         assertEquals(listOf(turn to "新闻口播"),output.spoken)
         assertEquals(DialogueState.RESPONDING, service.conversation.snapshot.value.state)
         service.onPlaybackLifecycle(turn, com.autovoice.tts.PlaybackStage.STARTED)
         advanceTimeBy(16_000)
         assertEquals(DialogueState.SPEAKING, service.conversation.snapshot.value.state)
+        service.close()
+    }
+
+    @Test
+    fun `AC-RACE-1 retired session rejects late ASR and semantic with STALE_SESSION`() = runTest {
+        val output = RecordingOutput()
+        val rejections = mutableListOf<GuardRejection>()
+        val recognized = mutableListOf<String?>()
+        var executions = 0
+        val service = service(
+            output, onRecognized = recognized::add, onExecute = { executions++ },
+            onGuardRejection = rejections::add,
+        )
+        service.onWake(WakeEvent("wake", 1, "first"))
+        val old = Capture("old-record", 1)
+        service.onCapture(CaptureEvent.Started(old, false))
+        service.onCapture(CaptureEvent.Opened(old))
+        service.onAsrTurnEstablished(old.recordId, RecognitionSource.LOCAL)
+        service.onWake(WakeEvent("wake", 1, "second"))
+        val newSession = service.conversation.snapshot.value.sessionId
+        rejections.clear()
+
+        service.onRecognized(AsrEvent(old.recordId, 1, RecognitionSource.CLOUD, "迟到文本", false))
+        service.onTurnResult(old.recordId, EngineResult.Cloud(TextReply("不应播报")))
+
+        assertEquals(listOf(GuardRejectionReason.STALE_SESSION, GuardRejectionReason.STALE_SESSION),
+            rejections.map { it.reason })
+        assertEquals(newSession, service.conversation.snapshot.value.sessionId)
+        assertEquals(null, service.conversation.snapshot.value.recordId)
+        assertTrue(output.spoken.isEmpty())
+        assertTrue(recognized.isEmpty())
+        assertEquals(0, executions)
+        service.close()
+    }
+
+    @Test
+    fun `AC-RACE-2 old record in live session rejects late semantic with STALE_RECORD`() = runTest {
+        val output = RecordingOutput()
+        val rejections = mutableListOf<GuardRejection>()
+        var executions = 0
+        val service = service(output, onExecute = { executions++ }, onGuardRejection = rejections::add)
+        service.onWake(WakeEvent("wake", 1, "fixture"))
+        val old = Capture("old-record", 1)
+        service.onCapture(CaptureEvent.Started(old, false))
+        service.onCapture(CaptureEvent.Opened(old))
+        service.onAsrTurnEstablished(old.recordId, RecognitionSource.LOCAL)
+        val current = Capture("current-record", 1)
+        service.onCapture(CaptureEvent.Started(current, false))
+        service.onCapture(CaptureEvent.Opened(current))
+        service.onAsrTurnEstablished(current.recordId, RecognitionSource.LOCAL)
+        rejections.clear()
+
+        service.onTurnResult(old.recordId, EngineResult.Cloud(TextReply("不应播报")))
+
+        assertEquals(listOf(GuardRejectionReason.STALE_RECORD), rejections.map { it.reason })
+        assertEquals(current.recordId, service.conversation.snapshot.value.recordId)
+        assertTrue(output.spoken.isEmpty())
+        assertEquals(0, executions)
+        service.close()
+    }
+
+    @Test
+    fun `AC-RACE-6 old playback completion cannot settle the newer speaking record`() = runTest {
+        val output = RecordingOutput()
+        val rejections = mutableListOf<GuardRejection>()
+        val service = service(output, onGuardRejection = rejections::add)
+        service.onWake(WakeEvent("wake", 1, "fixture"))
+        val old = Capture("old-record", 1)
+        service.onCapture(CaptureEvent.Started(old, false))
+        service.onCapture(CaptureEvent.Opened(old))
+        service.onAsrTurnEstablished(old.recordId, RecognitionSource.LOCAL)
+        service.onTurnResult(old.recordId, EngineResult.Cloud(TextReply("旧回复")))
+        service.onPlaybackLifecycle(old.recordId, PlaybackStage.STARTED)
+
+        val current = Capture("current-record", 1)
+        service.onCapture(CaptureEvent.Started(current, false))
+        service.onCapture(CaptureEvent.Opened(current))
+        service.onAsrTurnEstablished(current.recordId, RecognitionSource.LOCAL)
+        service.onTurnResult(current.recordId, EngineResult.Cloud(TextReply("新回复")))
+        service.onPlaybackLifecycle(current.recordId, PlaybackStage.STARTED)
+        val before = service.conversation.snapshot.value
+        assertEquals(DialogueState.SPEAKING, before.state)
+        rejections.clear()
+
+        service.onPlaybackLifecycle(old.recordId, PlaybackStage.COMPLETED)
+        service.onPlaybackLifecycle(old.recordId, PlaybackStage.FAILED)
+
+        assertEquals(listOf(GuardRejectionReason.STALE_RECORD, GuardRejectionReason.STALE_RECORD),
+            rejections.map { it.reason })
+        assertEquals(before, service.conversation.snapshot.value)
+        assertEquals(current.recordId, service.conversation.snapshot.value.recordId)
+        service.close()
+    }
+
+    @Test
+    fun `AC-RACE-7 exit ends an active task exactly once and never replays it`() = runTest {
+        val ended = mutableListOf<TaskEnd>()
+        val service = service(
+            RecordingOutput(), scope = backgroundScope,
+            onTaskChanged = { _, end -> end?.let(ended::add) },
+        )
+        service.onWake(WakeEvent("wake", 1, "fixture"))
+        service.tasks.offer(
+            requireNotNull(service.conversation.snapshot.value.sessionId),
+            "origin-record", "navigation", InputExpectation("choice", 30_000), "context",
+        )
+        val activeKey = requireNotNull(service.tasks.active).key
+
+        service.exitCurrentDialogue()
+        service.exitCurrentDialogue()
+        service.onWake(WakeEvent("wake", 1, "again"))
+
+        assertEquals(listOf(activeKey to TaskEndReason.CANCELLED), ended.map { it.key to it.reason })
+        assertEquals(DialogueState.LISTENING, service.conversation.snapshot.value.state)
+        assertEquals(null, service.tasks.active)
+        service.close()
+    }
+
+    @Test
+    fun `external domain stream uses the unified task slot and completes or expires`() = runTest {
+        val ended = mutableListOf<TaskEnd>()
+        val service = service(
+            RecordingOutput(), scope = backgroundScope,
+            onTaskChanged = { _, end -> end?.let(ended::add) },
+        )
+        service.onWake(WakeEvent("wake", 1, "fixture"))
+        assertTrue(service.conversation.beginExplicitText("guide-request"))
+        assertTrue(service.conversation.onFinalSemantic("guide-request"))
+        val record = requireNotNull(service.conversation.snapshot.value.recordId)
+
+        assertTrue(service.beginExternalStream(record))
+        assertEquals("external_stream", service.tasks.active?.domain)
+        assertEquals(com.autovoice.business.TaskStatus.EXECUTING, service.tasks.active?.status)
+        service.completeExternalStream(record)
+        assertEquals(null, service.tasks.active)
+
+        assertTrue(service.beginExternalStream(record))
+        advanceTimeBy(60_001)
+        assertEquals(null, service.tasks.active)
+        assertEquals(listOf(TaskEndReason.COMPLETED, TaskEndReason.EXPIRED), ended.map { it.reason })
+        service.close()
+    }
+
+    @Test
+    fun `realtime intent executes with realtime scope while main dialogue is dormant`() = runTest {
+        val output = RecordingOutput()
+        var executions = 0
+        val service = service(output, onExecute = { executions++ }, scope = backgroundScope)
+        service.onWake(WakeEvent("wake", 1, "fixture"))
+        service.resetDialogue()
+        assertEquals(DialogueState.DORMANT, service.conversation.snapshot.value.state)
+        assertEquals(null, service.conversation.snapshot.value.sessionId)
+
+        val intent = Intent("1.0", "conversation", "exit_chat", emptyMap(), 1.0, "test")
+        val reply = StreamingAudioReply(
+            "audio/pcm", 16_000, 1, "pcm16",
+            kotlinx.coroutines.channels.Channel(),
+            kotlinx.coroutines.CompletableDeferred(),
+        )
+        service.onRealtimeReply(7, "realtime-response", reply)
+        output.completeRealtime(AudioStreamEnd("退出闲聊", intent))
+
+        assertEquals(1, executions)
+        service.close()
+    }
+
+    @Test
+    fun `follow up idle timeout preserves a task with its own longer lifetime until new wake`() = runTest {
+        val ended = mutableListOf<TaskEnd>()
+        val service = service(
+            RecordingOutput(), scope = backgroundScope,
+            onTaskChanged = { _, end -> end?.let(ended::add) },
+        )
+        service.onWake(WakeEvent("wake", 1, "fixture"))
+        val turn = service.conversation.beginCapture()
+        service.conversation.openCapture(turn)
+        service.onAsrTurnEstablished(turn, RecognitionSource.LOCAL)
+        assertTrue(service.beginExternalStream(turn))
+        assertEquals("external_stream", service.tasks.active?.domain)
+
+        advanceTimeBy(10_000)
+        runCurrent()
+        assertEquals(DialogueState.DORMANT, service.conversation.snapshot.value.state)
+        assertEquals("external_stream", service.tasks.active?.domain)
+        assertEquals(com.autovoice.business.TaskStatus.EXECUTING, service.tasks.active?.status)
+
+        service.onWake(WakeEvent("wake", 2, "fixture"))
+        assertEquals(null, service.tasks.active)
+        assertEquals(TaskEndReason.ABORTED, ended.last().reason)
+        service.close()
+    }
+
+    @Test
+    fun `session boundary result still reports execution and reply after self reset`() = runTest {
+        val output = RecordingOutput()
+        val texts = mutableListOf<String>()
+        val executions = mutableListOf<String>()
+        lateinit var serviceRef: VoiceBusinessService
+        val handler = BusinessHandler {
+            serviceRef.resetDialogue()
+            BusinessResult.applied(speakText = "好的，已退出当前对话", sessionBoundary = true)
+        }
+        val service = service(
+            output, onReply = texts::add, scope = backgroundScope,
+            businessHandler = handler,
+            onExecution = { recordId, _, result -> executions += "$recordId:${result.status}" },
+        )
+        serviceRef = service
+        service.onWake(WakeEvent("wake", 1, "fixture"))
+        val turn = service.conversation.beginCapture()
+        service.conversation.openCapture(turn)
+        service.onAsrTurnEstablished(turn, RecognitionSource.LOCAL)
+        service.conversation.onInputFinalized(turn)
+        val intent = Intent("1.0", "conversation", "exit_dialogue", emptyMap(), 1.0, "test")
+        service.onTurnResult(turn, EngineResult.Cloud(com.autovoice.voicecore.ActionReply(intent, "fallback")))
+
+        assertEquals(DialogueState.DORMANT, service.conversation.snapshot.value.state)
+        assertEquals(listOf("$turn:APPLIED"), executions)
+        assertEquals(listOf("好的，已退出当前对话"), texts)
+        assertEquals(turn to "好的，已退出当前对话", output.spoken.lastOrNull())
         service.close()
     }
 
@@ -494,18 +715,29 @@ class VoiceBusinessServiceTest {
         onTurnAdmitted: (String) -> Unit = {},
         scope: CoroutineScope = CoroutineScope(kotlinx.coroutines.test.StandardTestDispatcher()),
         news: com.autovoice.business.NewsOutput? = null,
+        onGuardRejection: (GuardRejection) -> Unit = {},
+        onTaskChanged: (DialogueTask<Any>?, TaskEnd?) -> Unit = { _, _ -> },
+        businessHandler: BusinessHandler? = null,
+        onExecution: (String, Intent, BusinessResult) -> Unit = { _, _, _ -> },
     ): VoiceBusinessService = VoiceBusinessService(
-        news = news,
+        documents = news,
         tts = output,
         engine = engine,
         onTurnAdmitted = onTurnAdmitted,
-        business = BusinessHandler {
+        business = businessHandler ?: BusinessHandler { command ->
             onExecute()
-            BusinessResult.applied()
+            BusinessResult.applied(
+                continuation = if (command.intent.domain == "news" &&
+                    command.intent.intent == "read_briefing"
+                ) BusinessResult.Continuation.STREAM_DOCUMENT else BusinessResult.Continuation.SPEAK,
+            )
         },
+        onExecution = onExecution,
         scope = scope,
         onRecognizedText = onRecognized,
         onReplyText = onReply,
+        onGuardRejection = onGuardRejection,
+        onTaskChanged = onTaskChanged,
     )
 
     private open class FakeEngine : EngineDialoguePort {
@@ -546,7 +778,54 @@ class VoiceBusinessServiceTest {
             token: RealtimePlaybackToken,
             reply: StreamingAudioReply,
             onComplete: (AudioStreamEnd) -> Unit,
-        ) = Unit
+        ) {
+            completeRealtime = onComplete
+        }
+        lateinit var completeRealtime: (AudioStreamEnd) -> Unit
         override fun stop(reason: PlaybackInterruptionReason) { stops += reason }
+    }
+
+    /** Test-local memory seam; the production coordinator now lives in :business. */
+    private class HistoryInput(private val events: MutableList<String>) : AdoptedInputHandler {
+        val history = mutableListOf<Map<String, String>>()
+        private val users = linkedMapOf<String, String>()
+        private val adopted = mutableSetOf<String>()
+
+        override fun capture(turnId: String, text: String?) {
+            events += text ?: turnId
+            users[turnId] = text.orEmpty()
+        }
+
+        override fun transcript(turnId: String, text: String) {
+            if (turnId !in adopted) users[turnId] = text
+        }
+
+        override fun adopt(turn: AdoptedTurn): String? {
+            adopted += turn.turnId
+            if (!turn.cloud && turn.text.isNotBlank()) users[turn.turnId] = turn.text
+            return null
+        }
+
+        override fun reply(turnId: String, text: String) {
+            val user = users[turnId].orEmpty()
+            if (turnId in adopted && user.isNotBlank() && text.isNotBlank()) {
+                history += mapOf("user" to user, "assistant" to text)
+            }
+        }
+
+        override fun resetMemory() {
+            history.clear()
+            users.clear()
+            adopted.clear()
+        }
+
+        override fun endInteraction() {
+            events += "reset"
+            resetMemory()
+        }
+
+        fun record(user: String, assistant: String) {
+            history += mapOf("user" to user, "assistant" to assistant)
+        }
     }
 }

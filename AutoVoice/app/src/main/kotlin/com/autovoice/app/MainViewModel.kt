@@ -224,14 +224,14 @@ class MainViewModel internal constructor(
 
     private fun commitEdit(
         expected: String, route: NavigationTrip, evidence: List<EditEvidence>,
-        identity: com.autovoice.voicebusiness.dialog.TaskIdentity, valid: () -> Boolean,
+        identity: com.autovoice.business.TaskKey, valid: () -> Boolean,
     ) {
         viewModelScope.launch(Dispatchers.Main) {
             for (item in evidence) {
                 if (!valid()) return@launch
                 val id = java.util.UUID.randomUUID().toString()
                 val reference = com.autovoice.protocol.navigation.NavigationWire.Reference(
-                    id, identity.base(), "edit-" + identity.revision)
+                    id, identity.base(), "edit-" + identity.ver)
                 val response = session?.navigationGateway?.navigationQuery(mapOf(
                     "operationId" to id, "navigationContext" to reference, "action" to "REVALIDATE",
                     "queryRef" to item.query, "stopIds" to listOf(item.stop),
@@ -268,6 +268,7 @@ class MainViewModel internal constructor(
             exits.tryEmit(Unit)
         },
         editSaved = ::handleSavedNavigationCommand,
+        timerScope = viewModelScope,
     )
 
     private val navigationDispatch by lazy {
@@ -598,7 +599,7 @@ class MainViewModel internal constructor(
             },
             onFollowUpUnavailable = { window ->
                 if (current() && session?.snapshot?.value?.microphoneRoute() == window) {
-                    session?.onInteractionExpired(window.interactionId)
+                    session?.onSessionExpired(window.sessionId)
                 }
             },
         )
