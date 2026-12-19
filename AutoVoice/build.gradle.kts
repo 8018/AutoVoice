@@ -6,6 +6,8 @@ import org.gradle.api.Project
 import org.gradle.api.tasks.testing.Test
 import org.gradle.testing.jacoco.plugins.JacocoPluginExtension
 import org.gradle.testing.jacoco.tasks.JacocoReport
+import com.android.build.api.variant.ApplicationAndroidComponentsExtension
+import com.android.build.api.variant.LibraryAndroidComponentsExtension
 
 plugins {
     alias(libs.plugins.kotlin.jvm) apply false
@@ -127,6 +129,44 @@ tasks.register("androidUnitTestCoverage") {
     group = "verification"
     description = "Runs Android JVM unit tests and generates coverage reports for every Android module."
     dependsOn(subprojects.mapNotNull { it.tasks.findByName("jacocoDebugUnitTestReport") })
+}
+
+tasks.register("jvmUnitTest") {
+    group = "verification"
+    description = "Runs unit tests for every pure-JVM module; Android variants are covered by androidUnitTestCoverage."
+    dependsOn(subprojects.filter { subproject ->
+        subproject.pluginManager.hasPlugin("java") &&
+            !subproject.pluginManager.hasPlugin("com.android.application") &&
+            !subproject.pluginManager.hasPlugin("com.android.library") &&
+            subproject.tasks.findByName("test") != null
+    }.map { it.tasks.named("test") })
+}
+
+val androidDebugLint = tasks.register("androidDebugLint") {
+    group = "verification"
+    description = "Runs Android Lint for every Debug variant of every Android module, including both speech flavors."
+}
+
+subprojects {
+    val target = this
+    pluginManager.withPlugin("com.android.application") {
+        extensions.configure<ApplicationAndroidComponentsExtension> {
+            onVariants { variant ->
+                if (!variant.name.endsWith("Debug", ignoreCase = true)) return@onVariants
+                val lintTask = "${target.path}:lint${variant.name.replaceFirstChar { it.uppercase() }}"
+                androidDebugLint.configure { dependsOn(lintTask) }
+            }
+        }
+    }
+    pluginManager.withPlugin("com.android.library") {
+        extensions.configure<LibraryAndroidComponentsExtension> {
+            onVariants { variant ->
+                if (!variant.name.endsWith("Debug", ignoreCase = true)) return@onVariants
+                val lintTask = "${target.path}:lint${variant.name.replaceFirstChar { it.uppercase() }}"
+                androidDebugLint.configure { dependsOn(lintTask) }
+            }
+        }
+    }
 }
 
 /** Guard the actual compile classpaths, including transitive API dependencies. */

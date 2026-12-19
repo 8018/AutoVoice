@@ -57,6 +57,14 @@ kotlin {
 val channelSdk = mapOf("iflytek" to "AIKit", "open" to "AIKit-wake")
 val forceStub = providers.gradleProperty("useIflytekStub").orNull == "true"
 
+// The Kotlin compiler's classpath snapshot can otherwise reuse stub-compiled output for a real-vendor
+// build (or the reverse) once org.gradle.caching is enabled. Keep the two bytecode variants apart.
+tasks.withType<org.jetbrains.kotlin.gradle.tasks.KotlinCompile>().configureEach {
+    inputs.property("useIflytekStub", forceStub)
+    inputs.property("hasIflytekVendorAar", file("libs/AIKit.aar").isFile)
+    inputs.property("hasOpenVendorAar", file("libs/AIKit-wake.aar").isFile)
+}
+
 dependencies {
     implementation(project(":voice-core"))
     "iflytekImplementation"(project(":engine:local-command-rules"))

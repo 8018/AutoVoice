@@ -10,6 +10,10 @@ android {
     defaultConfig {
         minSdk = 26
 
+        ndk {
+            abiFilters += "arm64-v8a"
+        }
+
         externalNativeBuild {
             cmake {
                 // 纯 C，无 C++ runtime 依赖；优化开 O3（rnnoise 是 DSP/RNN 数值计算）
