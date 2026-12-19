@@ -1,0 +1,1774 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>AUTOVOICE / 遥测 2.0 交互原型</title>
+  <script src="https://www.gstatic.com/antigravity/web/dev/tailwindcss.min.js"></script>
+  <style>
+    :root {
+      --background: #f4f7f9;
+      --content: #ffffff;
+      --card: #ffffff;
+      --sidebar: #f8fafc;
+      --border: #d5e0e6;
+      --card-border: #e4ecef;
+      --foreground: #132f42;
+      --muted-foreground: #566b7a;
+      --primary: #087970;
+      --primary-foreground: #ffffff;
+      --secondary: #e8f3f1;
+      --secondary-foreground: #132f42;
+      --success: #15803d;
+      --warning: #b45309;
+      --error: #b91c1c;
+      --chart-1: #087970;
+      --chart-2: #0284c7;
+      --chart-3: #6366f1;
+      --chart-4: #d97706;
+      --chart-5: #9333ea;
+      --chart-6: #0d9488;
+    }
+    @media (prefers-color-scheme: dark) {
+      :root {
+        --background: #0f172a;
+        --content: #1e293b;
+        --card: #162033;
+        --sidebar: #111827;
+        --border: #2b3b52;
+        --card-border: #233146;
+        --foreground: #e2e8f0;
+        --muted-foreground: #94a3b8;
+        --primary: #2dd4bf;
+        --primary-foreground: #0b191c;
+        --secondary: #1e293b;
+        --secondary-foreground: #e2e8f0;
+        --success: #4ade80;
+        --warning: #fbbf24;
+        --error: #f87171;
+        --chart-1: #2dd4bf;
+        --chart-2: #38bdf8;
+        --chart-3: #818cf8;
+        --chart-4: #fbbf24;
+        --chart-5: #c084fc;
+        --chart-6: #34d399;
+      }
+    }
+    * { box-sizing: border-box; }
+    .tabular { font-variant-numeric: tabular-nums; }
+    .pill-success { background: color-mix(in srgb, var(--success) 14%, transparent); color: var(--success); border: 1px solid color-mix(in srgb, var(--success) 32%, transparent); }
+    .pill-warning { background: color-mix(in srgb, var(--warning) 14%, transparent); color: var(--warning); border: 1px solid color-mix(in srgb, var(--warning) 32%, transparent); }
+    .pill-error   { background: color-mix(in srgb, var(--error) 14%, transparent); color: var(--error); border: 1px solid color-mix(in srgb, var(--error) 32%, transparent); }
+    .pill-primary { background: color-mix(in srgb, var(--primary) 14%, transparent); color: var(--primary); border: 1px solid color-mix(in srgb, var(--primary) 32%, transparent); }
+    .pill-muted   { background: color-mix(in srgb, var(--muted-foreground) 12%, transparent); color: var(--muted-foreground); border: 1px solid var(--border); }
+    .surface-tint { background: color-mix(in srgb, var(--foreground) 4%, transparent); }
+    .surface-tint-hover:hover { background: color-mix(in srgb, var(--primary) 8%, transparent); }
+    .span-bar { transition: filter 0.12s ease, transform 0.12s ease; cursor: pointer; }
+    .span-bar:hover { filter: brightness(1.12); transform: translateY(-1px); }
+    .span-selected { outline: 2px solid var(--foreground); outline-offset: 1px; }
+    .tab-active { color: var(--primary); border-bottom: 2px solid var(--primary); font-weight: 600; }
+    .tab-idle { color: var(--muted-foreground); border-bottom: 2px solid transparent; }
+    .tab-idle:hover { color: var(--foreground); }
+    .live-dot { width: 8px; height: 8px; border-radius: 9999px; background: var(--success); display: inline-block; animation: pulse 1.8s infinite; }
+    @keyframes pulse { 0%, 100% { opacity: 1; } 50% { opacity: 0.35; } }
+    select, input[type="text"] {
+      background: var(--background);
+      color: var(--foreground);
+      border: 1px solid var(--border);
+    }
+    select:focus, input[type="text"]:focus {
+      outline: 2px solid color-mix(in srgb, var(--primary) 45%, transparent);
+      border-color: var(--primary);
+    }
+  </style>
+</head>
+<body class="bg-[var(--background)] text-[var(--foreground)] antialiased m-0 p-0 tabular">
+  <!-- Toast -->
+  <div id="toast" class="fixed bottom-4 right-4 z-50 hidden px-3.5 py-2 rounded-lg text-xs font-medium bg-[var(--card)] border border-[var(--border)] shadow-lg text-[var(--foreground)]"></div>
+
+  <!-- App Shell -->
+  <div class="max-w-7xl mx-auto px-3 sm:px-5 py-4 space-y-4">
+
+    <!-- Top Header & Navigation -->
+    <header class="bg-[var(--card)] border border-[var(--border)] rounded-xl px-4 pt-3.5 pb-0">
+      <div class="flex flex-wrap items-center justify-between gap-3 pb-3">
+        <div class="flex items-center gap-3 min-w-0">
+          <div class="w-8 h-8 rounded-lg flex items-center justify-center shrink-0 pill-primary">
+            <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">
+              <path d="M12 2a3 3 0 0 0-3 3v7a3 3 0 0 0 6 0V5a3 3 0 0 0-3-3Z"/><path d="M19 10v2a7 7 0 0 1-14 0v-2"/><line x1="12" x2="12" y1="19" y2="22"/>
+            </svg>
+          </div>
+          <div class="min-w-0">
+            <div class="flex items-center gap-2 flex-wrap">
+              <span class="text-xs font-bold tracking-wider uppercase text-[var(--primary)]">AUTOVOICE / 遥测</span>
+              <span class="text-xs px-1.5 py-0.5 rounded pill-muted">口径 v2 · 原型</span>
+            </div>
+            <h1 class="text-base sm:text-lg font-semibold leading-tight truncate">车载语音链路可观测性与质量决策台</h1>
+          </div>
+        </div>
+
+        <div class="flex items-center gap-2 flex-wrap">
+          <button id="btnLiveToggle" onclick="toggleGlobalLive()" class="text-xs px-2.5 py-1.5 rounded-lg border border-[var(--border)] flex items-center gap-1.5 surface-tint-hover">
+            <span id="liveDot" class="live-dot"></span>
+            <span id="liveLabel">自动更新</span>
+          </button>
+          <button onclick="copyShareUrl()" class="text-xs px-2.5 py-1.5 rounded-lg border border-[var(--border)] flex items-center gap-1.5 surface-tint-hover" title="复制带当前筛选条件的链接">
+            <svg width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M10 13a5 5 0 0 0 7.54.54l3-3a5 5 0 0 0-7.07-7.07l-1.72 1.71"/><path d="M14 11a5 5 0 0 0-7.54-.54l-3 3a5 5 0 0 0 7.07 7.07l1.71-1.71"/></svg>
+            <span>分享视图</span>
+          </button>
+          <button id="btnMobileFilters" onclick="toggleMobileFilters()" class="sm:hidden text-xs px-2.5 py-1.5 rounded-lg border border-[var(--border)] surface-tint-hover">
+            筛选 ▾
+          </button>
+        </div>
+      </div>
+
+      <!-- Global Filter Bar -->
+      <div id="filterBar" class="hidden sm:flex flex-wrap items-center gap-2 py-2.5 border-t border-[var(--card-border)] text-xs">
+        <label class="flex items-center gap-1.5 text-[var(--muted-foreground)]">
+          <span>渠道</span>
+          <select id="fFlavor" onchange="onFilterChange()" class="rounded-md px-2 py-1 text-xs">
+            <option value="all">全部渠道</option>
+            <option value="open">小麦 Open (FireRed)</option>
+            <option value="iflytek">小麦 讯飞</option>
+          </select>
+        </label>
+        <label class="flex items-center gap-1.5 text-[var(--muted-foreground)]">
+          <span>版本</span>
+          <select id="fVersion" onchange="onFilterChange()" class="rounded-md px-2 py-1 text-xs">
+            <option value="all">全部版本</option>
+            <option value="v1.5.0-dev">v1.5.0-dev</option>
+            <option value="v1.4.2">v1.4.2</option>
+          </select>
+        </label>
+        <label class="flex items-center gap-1.5 text-[var(--muted-foreground)]">
+          <span>入口</span>
+          <select id="fEntry" onchange="onFilterChange()" class="rounded-md px-2 py-1 text-xs">
+            <option value="all">全部入口</option>
+            <option value="wake">语音唤醒</option>
+            <option value="button">按钮录音</option>
+            <option value="followup">追问窗口</option>
+            <option value="text">显式文本</option>
+            <option value="realtime">实时闲聊</option>
+          </select>
+        </label>
+        <label class="flex items-center gap-1.5 text-[var(--muted-foreground)]">
+          <span>设备</span>
+          <select id="fDevice" onchange="onFilterChange()" class="rounded-md px-2 py-1 text-xs">
+            <option value="all">全部设备 (3)</option>
+            <option value="car-mi14-01">car-mi14-01 (小米14)</option>
+            <option value="car-pixel8-02">car-pixel8-02 (Pixel 8)</option>
+            <option value="car-pad-03">car-pad-03 (车机中控)</option>
+          </select>
+        </label>
+        <div class="flex items-center rounded-md border border-[var(--border)] overflow-hidden ml-auto">
+          <button onclick="setWindow('1h')" data-win="1h" class="win-btn px-2.5 py-1 text-xs">1h</button>
+          <button onclick="setWindow('24h')" data-win="24h" class="win-btn px-2.5 py-1 text-xs">24h</button>
+          <button onclick="setWindow('7d')" data-win="7d" class="win-btn px-2.5 py-1 text-xs">7d</button>
+        </div>
+        <label class="flex items-center gap-1.5 cursor-pointer select-none text-[var(--muted-foreground)]">
+          <input id="fComparePrev" type="checkbox" checked onchange="onFilterChange()" class="accent-[var(--primary)]" />
+          <span>显示环比</span>
+        </label>
+      </div>
+
+      <!-- Primary Tabs -->
+      <nav class="flex items-center gap-5 border-t border-[var(--card-border)] overflow-x-auto whitespace-nowrap -mx-4 px-4 text-sm">
+        <button onclick="switchTab('overview')" data-tab="overview" class="nav-tab py-2.5">1. 总览驾驶舱</button>
+        <button onclick="switchTab('turns')" data-tab="turns" class="nav-tab py-2.5">2. 轮次检索 &amp; 瀑布流</button>
+        <button onclick="switchTab('live')" data-tab="live" class="nav-tab py-2.5 flex items-center gap-1.5">
+          <span>3. 实时联调台</span>
+          <span id="liveCountBadge" class="text-xs px-1.5 py-0.2 rounded-full pill-primary">Live</span>
+        </button>
+        <button onclick="switchTab('domains')" data-tab="domains" class="nav-tab py-2.5">4. 业务域 &amp; 版本对比</button>
+      </nav>
+    </header>
+
+    <!-- Context Banner -->
+    <div id="contextMeta" class="flex flex-wrap items-center justify-between gap-2 px-1 text-xs text-[var(--muted-foreground)]"></div>
+
+    <!-- Main Dynamic View -->
+    <main id="viewContainer" class="space-y-4 min-w-0"></main>
+
+  </div>
+
+<script>
+// ===================== REALISTIC AUTOVOICE TELEMETRY DATASET =====================
+const ENTRY_LABELS = { wake: "语音唤醒", button: "按钮录音", followup: "追问窗口", text: "显式文本", realtime: "实时闲聊" };
+const FLAVOR_LABELS = { open: "小麦 Open", iflytek: "小麦 讯飞" };
+const DOMAIN_LABELS = {
+  vehicle: "车控", navigation: "导航", travel_guide: "旅行攻略",
+  news: "新闻流式", skill: "Skill / MCP", realtime: "实时闲聊", safety: "内容安全"
+};
+const ROUTE_LABELS = {
+  cloud_won: "云端胜出", local_priority: "本地直出", local_fallback_timeout: "云端超时→本地兜底",
+  local_fallback_offline: "离线本地兜底", both_failed: "仲裁双败"
+};
+const STAGE_STATE_LABELS = {
+  routed: "已路由", fallback: "本地兜底", failed: "失败", applied: "已应用",
+  rejected: "已拒绝", duplicate: "重复", completed: "完成", interrupted: "被打断",
+  pending: "待回执", absent: "无记录"
+};
+
+const BASE_TURNS = [
+  {
+    turnId: "utt-9f4a-21c8",
+    tsLabel: "18:42:15",
+    minutesAgo: 6,
+    device: "car-mi14-01",
+    deviceModel: "Xiaomi 14",
+    flavor: "open",
+    version: "v1.5.0-dev",
+    entry: "wake",
+    domain: "vehicle",
+    operationId: "window.power_on",
+    asrCloud: "打开主驾车窗。",
+    asrLocal: "打开主驾车窗",
+    route: "local_fallback_timeout",
+    cloudRoute: "llm",
+    arbiter: "fallback",
+    execution: "applied",
+    playback: "completed",
+    primaryFailure: "none",
+    ttfrMs: 420,
+    ttfaMs: 590,
+    ttsCache: "hit",
+    hasAudio: true,
+    lateEvent: false,
+    spans: [
+      { id: "sp-vad", lane: 0, name: "VAD 语音段 (FireRed)", start: -1440, end: 0, emitter: "client", level: "info", color: "var(--chart-1)",
+        payload: { stage: "vad", segmentCount: 1, durationMs: 1440, maxProb: 0.96, bytes: 46080, device_mono_ms: 8842100 } },
+      { id: "sp-lasr", lane: 1, name: "本地 ASR (FireRed)", start: 4, end: 42, emitter: "client", level: "info", color: "var(--chart-2)",
+        payload: { stage: "local_asr", text: "打开主驾车窗", durationMs: 38, engine: "firered-onnx", device_mono_ms: 8842142 } },
+      { id: "sp-lnlu", lane: 1, name: "本地 NLU 规则", start: 42, end: 56, emitter: "client", level: "info", color: "var(--chart-2)",
+        payload: { stage: "local_nlu", intent: "window/power_on", operationId: "window.power_on", confidence: 0.98, durationMs: 14 } },
+      { id: "sp-casr", lane: 2, name: "云端 ASR", start: 35, end: 445, emitter: "server", level: "info", color: "var(--chart-3)",
+        payload: { stage: "cloud_asr", text: "打开主驾车窗。", durationMs: 410, clockOffsetMs: 18, rttMs: 34 } },
+      { id: "sp-llm", lane: 2, name: "DeepSeek LLM (迟到丢弃)", start: 448, end: 1210, emitter: "server", level: "warn", color: "var(--warning)",
+        payload: { stage: "llm", ttftMs: 410, durationMs: 762, reply: "action:window/power_on", note: "客户端仲裁已超时兜底，云端结果被 device_arbiter 丢弃" } },
+      { id: "sp-darb", lane: 3, name: "端云仲裁 · 等待窗口 → 本地兜底胜出", start: 56, end: 410, emitter: "client", level: "warn", color: "var(--warning)",
+        payload: { stage: "device_arbiter", route: "local", reason: "cloud_timeout_use_local", waitBudgetMs: 350, localArrivedAtMs: 56, decidedAtMs: 410 } },
+      { id: "sp-exec", lane: 4, name: "车控执行 · window.power_on", start: 412, end: 420, emitter: "client", level: "info", color: "var(--success)",
+        payload: { stage: "execute", operationId: "window.power_on", intent: "window/power_on", result: "applied", speakText: "好的，已为您打开主驾车窗" } },
+      { id: "sp-cache", lane: 5, name: "TTS 缓存命中 (2ms)", start: 422, end: 425, emitter: "client", level: "info", color: "var(--success)",
+        payload: { stage: "tts_cache_hit", hit: true, bytes: 52044, cacheKey: "sha256:7d19a4..." } },
+      { id: "sp-play", lane: 5, name: "TTS 播放 (起播 +590ms)", start: 590, end: 1480, emitter: "client", level: "info", color: "var(--chart-4)",
+        payload: { stage: "tts_play_end", result: "completed", source: "local_cache", startDelayMs: 165, playDurationMs: 890, bytes: 52044 } }
+    ]
+  },
+  {
+    turnId: "utt-7b2e-88a1",
+    tsLabel: "18:38:04",
+    minutesAgo: 10,
+    device: "car-pad-03",
+    deviceModel: "AutoPad Cockpit",
+    flavor: "iflytek",
+    version: "v1.5.0-dev",
+    entry: "wake",
+    domain: "navigation",
+    operationId: "navigation.plan",
+    asrCloud: "导航到深圳北站，顺路找一个充电站。",
+    asrLocal: "导航到深圳北站",
+    route: "cloud_won",
+    cloudRoute: "llm",
+    arbiter: "routed",
+    execution: "applied",
+    playback: "completed",
+    primaryFailure: "none",
+    ttfrMs: 1290,
+    ttfaMs: 1620,
+    ttsCache: "miss",
+    hasAudio: true,
+    lateEvent: false,
+    navDetail: {
+      callId: "nav-call-442",
+      searches: 2,
+      amapCandidates: 18,
+      matched: 2,
+      rejected: 4,
+      qpsWaitMs: 145,
+      stops: ["深圳北站 (东广场)", "国家电网充电站(留仙大道)"]
+    },
+    spans: [
+      { id: "n-vad", lane: 0, name: "VAD 语音段 (讯飞)", start: -2150, end: 0, emitter: "client", level: "info", color: "var(--chart-1)",
+        payload: { stage: "vad", durationMs: 2150, bytes: 68800, engine: "iflytek" } },
+      { id: "n-lasr", lane: 1, name: "本地离线识别 (无多途径点能力)", start: 10, end: 75, emitter: "client", level: "info", color: "var(--chart-2)",
+        payload: { stage: "local_asr", text: "导航到深圳北站", partialRuleMatch: false } },
+      { id: "n-casr", lane: 2, name: "云端 ASR", start: 40, end: 360, emitter: "server", level: "info", color: "var(--chart-3)",
+        payload: { stage: "cloud_asr", text: "导航到深圳北站，顺路找一个充电站。", durationMs: 320 } },
+      { id: "n-llm", lane: 2, name: "LLM 意图 + 导航工具规划", start: 365, end: 760, emitter: "server", level: "info", color: "var(--chart-3)",
+        payload: { stage: "llm", ttftMs: 210, durationMs: 395, toolCalls: ["navigation_plan_multi_stop"] } },
+      { id: "n-tool", lane: 2, name: "高德搜索 ×2 (含 QPS 限流等待 145ms)", start: 765, end: 1180, emitter: "server", level: "warn", color: "var(--warning)",
+        payload: { stage: "navigation_result", callId: "nav-call-442", outcome: "resolved", searches: 2, parsedResultCount: 18, qpsWaitMs: 145, stops: ["深圳北站 (东广场)", "国家电网充电站(留仙大道)"], rejected: { category_mismatch: 3, missing_coordinates: 1 } } },
+      { id: "n-arb", lane: 3, name: "云端 pending 延窗 → 云端胜出", start: 380, end: 1210, emitter: "client", level: "info", color: "var(--primary)",
+        payload: { stage: "device_arbiter", route: "cloud", reason: "cloud_won", pendingExtended: true, pendingCount: 1 } },
+      { id: "n-exec", lane: 4, name: "高德 SDK 路线规划 · plan (succeeded)", start: 1215, end: 1290, emitter: "client", level: "info", color: "var(--success)",
+        payload: { stage: "execute", operationId: "navigation.plan", navOperation: "plan", navOutcome: "succeeded", waypoints: 2, result: "applied" } },
+      { id: "n-tts", lane: 5, name: "TTS 云端合成 (未命中 260ms)", start: 1295, end: 1555, emitter: "server", level: "info", color: "var(--chart-5)",
+        payload: { stage: "tts_synth_ok", cache: "miss", durationMs: 260, bytes: 88400, provider: "aliyun" } },
+      { id: "n-play", lane: 5, name: "TTS 播放 (起播 +1620ms)", start: 1620, end: 2950, emitter: "client", level: "info", color: "var(--chart-4)",
+        payload: { stage: "tts_play_end", result: "completed", playDurationMs: 1330 } }
+    ]
+  },
+  {
+    turnId: "utt-3c10-f9e0",
+    tsLabel: "18:31:52",
+    minutesAgo: 17,
+    device: "car-pixel8-02",
+    deviceModel: "Pixel 8",
+    flavor: "open",
+    version: "v1.5.0-dev",
+    entry: "button",
+    domain: "navigation",
+    operationId: "navigation.search",
+    asrCloud: "找一个附近评分最高的星巴克。",
+    asrLocal: "附近星巴克",
+    route: "cloud_won",
+    cloudRoute: "llm",
+    arbiter: "routed",
+    execution: "applied",
+    playback: "failed",
+    primaryFailure: "playback",
+    ttfrMs: 1180,
+    ttfaMs: null,
+    ttsCache: "miss",
+    hasAudio: true,
+    lateEvent: true,
+    spans: [
+      { id: "f1-vad", lane: 0, name: "VAD 语音段", start: -1580, end: 0, emitter: "client", level: "info", color: "var(--chart-1)",
+        payload: { stage: "vad", durationMs: 1580, bytes: 50560 } },
+      { id: "f1-casr", lane: 2, name: "云端 ASR", start: 42, end: 390, emitter: "server", level: "info", color: "var(--chart-3)",
+        payload: { stage: "cloud_asr", text: "找一个附近评分最高的星巴克。", durationMs: 348 } },
+      { id: "f1-llm", lane: 2, name: "LLM + 周边搜索", start: 395, end: 1090, emitter: "server", level: "info", color: "var(--chart-3)",
+        payload: { stage: "navigation_result", outcome: "resolved", parsedResultCount: 10, selected: ["星巴克(科技园万象天地店)"] } },
+      { id: "f1-arb", lane: 3, name: "端云仲裁 · 云端胜出", start: 1095, end: 1120, emitter: "client", level: "info", color: "var(--primary)",
+        payload: { stage: "device_arbiter", route: "cloud", reason: "cloud_won" } },
+      { id: "f1-exec", lane: 4, name: "展示候选卡片 · applied", start: 1125, end: 1180, emitter: "client", level: "info", color: "var(--success)",
+        payload: { stage: "execute", operationId: "navigation.search", result: "applied", candidateCount: 3 } },
+      { id: "f1-synth", lane: 5, name: "TTS 合成超时/失败 (重试后音频损坏)", start: 1185, end: 1890, emitter: "server", level: "error", color: "var(--error)",
+        payload: { stage: "tts_synth_failed", provider: "aliyun", httpStatus: 504, durationMs: 705 } },
+      { id: "f1-play", lane: 5, name: "TTS 播放失败 (封包后迟到回执)", start: 1920, end: 1960, emitter: "client", level: "error", color: "var(--error)",
+        payload: { stage: "tts_play_end", result: "failed", event: "failed", reason: "audio_focus_lost_and_fallback_error", lateAfterRoundEnd: true } }
+    ]
+  },
+  {
+    turnId: "utt-1a84-66d2",
+    tsLabel: "18:24:11",
+    minutesAgo: 24,
+    device: "car-mi14-01",
+    deviceModel: "Xiaomi 14",
+    flavor: "open",
+    version: "v1.5.0-dev",
+    entry: "wake",
+    domain: "vehicle",
+    operationId: "climate.set_temperature",
+    asrCloud: "把空调调到22度。",
+    asrLocal: "空调调到22度",
+    route: "local_priority",
+    cloudRoute: "nlu-traditional",
+    arbiter: "routed",
+    execution: "applied",
+    playback: "completed",
+    primaryFailure: "none",
+    ttfrMs: 185,
+    ttfaMs: 310,
+    ttsCache: "hit",
+    hasAudio: false,
+    lateEvent: false,
+    spans: [
+      { id: "v-vad", lane: 0, name: "VAD 语音段", start: -1120, end: 0, emitter: "client", level: "info", color: "var(--chart-1)",
+        payload: { stage: "vad", durationMs: 1120, bytes: 35840 } },
+      { id: "v-lasr", lane: 1, name: "本地 ASR + NLU (高置信度车控)", start: 6, end: 48, emitter: "client", level: "info", color: "var(--chart-2)",
+        payload: { stage: "local_nlu", intent: "climate/set_temperature", temperature: 22, confidence: 0.99 } },
+      { id: "v-darb", lane: 3, name: "端云仲裁 · 本地优先直出", start: 48, end: 62, emitter: "client", level: "info", color: "var(--success)",
+        payload: { stage: "device_arbiter", route: "local", reason: "priority" } },
+      { id: "v-exec", lane: 4, name: "车控执行 · climate.set_temperature (22℃)", start: 64, end: 185, emitter: "client", level: "info", color: "var(--success)",
+        payload: { stage: "execute", operationId: "climate.set_temperature", value: 22, result: "applied" } },
+      { id: "v-play", lane: 5, name: "TTS 缓存命中 & 播放", start: 310, end: 1090, emitter: "client", level: "info", color: "var(--chart-4)",
+        payload: { stage: "tts_play_end", result: "completed", cache: "hit", ttfaMs: 310 } }
+    ]
+  },
+  {
+    turnId: "utt-5d01-c71b",
+    tsLabel: "18:15:39",
+    minutesAgo: 33,
+    device: "car-pad-03",
+    deviceModel: "AutoPad Cockpit",
+    flavor: "iflytek",
+    version: "v1.4.2",
+    entry: "button",
+    domain: "vehicle",
+    operationId: "trunk.open",
+    asrCloud: "帮我打开后备箱。",
+    asrLocal: "打开后备箱",
+    route: "cloud_won",
+    cloudRoute: "nlu-traditional",
+    arbiter: "routed",
+    execution: "failed",
+    playback: "completed",
+    primaryFailure: "execution",
+    ttfrMs: 520,
+    ttfaMs: 690,
+    ttsCache: "hit",
+    hasAudio: true,
+    lateEvent: false,
+    spans: [
+      { id: "e-vad", lane: 0, name: "VAD 语音段", start: -1020, end: 0, emitter: "client", level: "info", color: "var(--chart-1)",
+        payload: { stage: "vad", durationMs: 1020 } },
+      { id: "e-casr", lane: 2, name: "云端 ASR + 离线命令池", start: 32, end: 340, emitter: "server", level: "info", color: "var(--chart-3)",
+        payload: { stage: "cloud_arbiter", route: "nlu-traditional", intent: "trunk/open" } },
+      { id: "e-arb", lane: 3, name: "端云仲裁 · 云端胜出", start: 345, end: 365, emitter: "client", level: "info", color: "var(--primary)",
+        payload: { stage: "device_arbiter", route: "cloud", reason: "cloud_won" } },
+      { id: "e-exec", lane: 4, name: "车控执行失败 (车速 > 5km/h 拦截异常)", start: 368, end: 520, emitter: "client", level: "error", color: "var(--error)",
+        payload: { stage: "execute", operationId: "trunk.open", result: "failed", errorCode: "VEHICLE_BUS_TIMEOUT", speakText: "当前无法打开后备箱" } },
+      { id: "e-play", lane: 5, name: "兜底错误提示播报完成", start: 690, end: 1580, emitter: "client", level: "info", color: "var(--chart-4)",
+        payload: { stage: "tts_play_end", result: "completed", note: "即使播报完成，主因仍判定为 execution.failed" } }
+    ]
+  },
+  {
+    turnId: "utt-6e77-40a9",
+    tsLabel: "17:58:22",
+    minutesAgo: 50,
+    device: "car-mi14-01",
+    deviceModel: "Xiaomi 14",
+    flavor: "open",
+    version: "v1.5.0-dev",
+    entry: "wake",
+    domain: "travel_guide",
+    operationId: "travel.itinerary",
+    asrCloud: "给我做一份北京两日游攻略。",
+    asrLocal: "",
+    route: "cloud_won",
+    cloudRoute: "llm",
+    arbiter: "routed",
+    execution: "applied",
+    playback: "completed",
+    primaryFailure: "none",
+    ttfrMs: 890,
+    ttfaMs: 1180,
+    ttsCache: "miss",
+    hasAudio: false,
+    lateEvent: false,
+    spans: [
+      { id: "t-vad", lane: 0, name: "VAD 语音段", start: -1780, end: 0, emitter: "client", level: "info", color: "var(--chart-1)",
+        payload: { stage: "vad", durationMs: 1780 } },
+      { id: "t-casr", lane: 2, name: "云端 ASR", start: 30, end: 340, emitter: "server", level: "info", color: "var(--chart-3)",
+        payload: { stage: "cloud_asr", text: "给我做一份北京两日游攻略。", durationMs: 310 } },
+      { id: "t-llm", lane: 2, name: "攻略检索 + 流式生成 (TTFT 490ms)", start: 345, end: 2420, emitter: "server", level: "info", color: "var(--chart-3)",
+        payload: { stage: "llm", ttftMs: 490, totalDurationMs: 2075, streamChunks: 42, docChars: 1260 } },
+      { id: "t-arb", lane: 3, name: "端云仲裁 · 采纳流式攻略", start: 840, end: 865, emitter: "client", level: "info", color: "var(--primary)",
+        payload: { stage: "device_arbiter", route: "cloud", reason: "cloud_won" } },
+      { id: "t-exec", lane: 4, name: "弹窗首字渲染 (TTFR +890ms)", start: 868, end: 890, emitter: "client", level: "info", color: "var(--success)",
+        payload: { stage: "execute", operationId: "travel.itinerary", result: "applied", typewriterMode: "grapheme" } },
+      { id: "t-play", lane: 5, name: "流式分段播报完成", start: 1180, end: 3100, emitter: "client", level: "info", color: "var(--chart-4)",
+        payload: { stage: "tts_play_end", result: "completed", segments: 3 } }
+    ]
+  },
+  {
+    turnId: "utt-8a23-19f4",
+    tsLabel: "17:44:08",
+    minutesAgo: 64,
+    device: "car-pixel8-02",
+    deviceModel: "Pixel 8",
+    flavor: "open",
+    version: "v1.4.2",
+    entry: "wake",
+    domain: "news",
+    operationId: "news.stream",
+    asrCloud: "播报今天的科技新闻。",
+    asrLocal: "",
+    route: "cloud_won",
+    cloudRoute: "skill",
+    arbiter: "routed",
+    execution: "applied",
+    playback: "interrupted",
+    primaryFailure: "none",
+    ttfrMs: 740,
+    ttfaMs: 1050,
+    ttsCache: "miss",
+    hasAudio: false,
+    lateEvent: false,
+    spans: [
+      { id: "nw-vad", lane: 0, name: "VAD 语音段", start: -1320, end: 0, emitter: "client", level: "info", color: "var(--chart-1)",
+        payload: { stage: "vad", durationMs: 1320 } },
+      { id: "nw-casr", lane: 2, name: "云端 ASR + 新闻检索过滤", start: 35, end: 690, emitter: "server", level: "info", color: "var(--chart-3)",
+        payload: { stage: "llm", route: "skill", skill: "news_search", filteredUnsafeStories: 1, storiesReturned: 5 } },
+      { id: "nw-arb", lane: 3, name: "端云仲裁 · 云端胜出", start: 695, end: 715, emitter: "client", level: "info", color: "var(--primary)",
+        payload: { stage: "device_arbiter", route: "cloud", reason: "cloud_won" } },
+      { id: "nw-exec", lane: 4, name: "新闻流式卡片展示", start: 720, end: 740, emitter: "client", level: "info", color: "var(--success)",
+        payload: { stage: "execute", operationId: "news.stream", result: "applied" } },
+      { id: "nw-play", lane: 5, name: "TTS 播放中被用户主动打断 (user_barge_in)", start: 1050, end: 2180, emitter: "client", level: "warn", color: "var(--warning)",
+        payload: { stage: "tts_play_interrupted", interruptReason: "user_barge_in", playedMs: 1130, aecEchoSuppressed: true } }
+    ]
+  },
+  {
+    turnId: "utt-0f91-55de",
+    tsLabel: "17:20:47",
+    minutesAgo: 88,
+    device: "car-pad-03",
+    deviceModel: "AutoPad Cockpit",
+    flavor: "iflytek",
+    version: "v1.4.2",
+    entry: "wake",
+    domain: "realtime",
+    operationId: "chat.general",
+    asrCloud: "",
+    asrLocal: "",
+    route: "both_failed",
+    cloudRoute: "absent",
+    arbiter: "failed",
+    execution: "absent",
+    playback: "absent",
+    primaryFailure: "arbiter",
+    ttfrMs: null,
+    ttfaMs: null,
+    ttsCache: "absent",
+    hasAudio: true,
+    lateEvent: false,
+    spans: [
+      { id: "af-vad", lane: 0, name: "VAD 语音段 (高风噪环境)", start: -950, end: 0, emitter: "client", level: "warn", color: "var(--warning)",
+        payload: { stage: "vad", durationMs: 950, snrDb: 4.2, maxProb: 0.61 } },
+      { id: "af-lasr", lane: 1, name: "本地识别空文本", start: 10, end: 65, emitter: "client", level: "warn", color: "var(--warning)",
+        payload: { stage: "local_asr", text: "", reason: "low_confidence" } },
+      { id: "af-ws", lane: 2, name: "WebSocket 隧道弱网断连 (WS_RECONNECT)", start: 40, end: 1800, emitter: "client", level: "error", color: "var(--error)",
+        payload: { stage: "ws_reconnect_failed", networkType: "cellular_4g", error: "EOFException", cloudReplyReceived: false } },
+      { id: "af-arb", lane: 3, name: "端云仲裁 · 仲裁双败 (both_failed)", start: 1800, end: 1825, emitter: "client", level: "error", color: "var(--error)",
+        payload: { stage: "device_arbiter", route: "none", reason: "both_failed" } }
+    ]
+  },
+  {
+    turnId: "utt-4d55-e201",
+    tsLabel: "16:52:19",
+    minutesAgo: 116,
+    device: "car-mi14-01",
+    deviceModel: "Xiaomi 14",
+    flavor: "open",
+    version: "v1.5.0-dev",
+    entry: "text",
+    domain: "skill",
+    operationId: "skill.weather",
+    asrCloud: "深圳明天需要带伞吗",
+    asrLocal: "",
+    route: "cloud_won",
+    cloudRoute: "skill",
+    arbiter: "routed",
+    execution: "applied",
+    playback: "completed",
+    primaryFailure: "none",
+    ttfrMs: 610,
+    ttfaMs: 840,
+    ttsCache: "miss",
+    hasAudio: false,
+    lateEvent: false,
+    spans: [
+      { id: "tx-start", lane: 0, name: "显式文本输入 (无 VAD)", start: 0, end: 12, emitter: "client", level: "info", color: "var(--chart-1)",
+        payload: { stage: "utterance_start", entry_type: "text", text: "深圳明天需要带伞吗" } },
+      { id: "tx-llm", lane: 2, name: "LLM + MCP 天气工具调用", start: 28, end: 560, emitter: "server", level: "info", color: "var(--chart-3)",
+        payload: { stage: "llm", skill: "mcp.weather_forecast", city: "深圳", durationMs: 532 } },
+      { id: "tx-arb", lane: 3, name: "端云仲裁 · 云端胜出", start: 565, end: 585, emitter: "client", level: "info", color: "var(--primary)",
+        payload: { stage: "device_arbiter", route: "cloud", reason: "cloud_won" } },
+      { id: "tx-exec", lane: 4, name: "回复卡片渲染", start: 590, end: 610, emitter: "client", level: "info", color: "var(--success)",
+        payload: { stage: "execute", operationId: "skill.weather", result: "applied" } },
+      { id: "tx-play", lane: 5, name: "TTS 播放完成", start: 840, end: 1920, emitter: "client", level: "info", color: "var(--chart-4)",
+        payload: { stage: "tts_play_end", result: "completed" } }
+    ]
+  },
+  {
+    turnId: "utt-2c61-99b0",
+    tsLabel: "16:40:05",
+    minutesAgo: 128,
+    device: "car-pad-03",
+    deviceModel: "AutoPad Cockpit",
+    flavor: "iflytek",
+    version: "v1.5.0-dev",
+    entry: "followup",
+    domain: "navigation",
+    operationId: "navigation.select",
+    asrCloud: "选第二个，直接开始导航。",
+    asrLocal: "选第二个",
+    route: "cloud_won",
+    cloudRoute: "llm",
+    arbiter: "routed",
+    execution: "applied",
+    playback: "completed",
+    primaryFailure: "none",
+    ttfrMs: 540,
+    ttfaMs: 730,
+    ttsCache: "hit",
+    hasAudio: false,
+    lateEvent: false,
+    spans: [
+      { id: "fu-vad", lane: 0, name: "追问窗口 VAD 语音段", start: -980, end: 0, emitter: "client", level: "info", color: "var(--chart-1)",
+        payload: { stage: "vad", entry_type: "followup", followUpGen: 2, durationMs: 980 } },
+      { id: "fu-casr", lane: 2, name: "云端 ASR + 多轮上下文绑定", start: 35, end: 470, emitter: "server", level: "info", color: "var(--chart-3)",
+        payload: { stage: "llm", navigationContextVersion: 3, selectedIndex: 1 } },
+      { id: "fu-arb", lane: 3, name: "端云仲裁 · 云端胜出", start: 475, end: 495, emitter: "client", level: "info", color: "var(--primary)",
+        payload: { stage: "device_arbiter", route: "cloud", reason: "cloud_won" } },
+      { id: "fu-exec", lane: 4, name: "高德开始导航 · start (succeeded)", start: 498, end: 540, emitter: "client", level: "info", color: "var(--success)",
+        payload: { stage: "execute", operationId: "navigation.select", navOperation: "start", navOutcome: "succeeded", result: "applied" } },
+      { id: "fu-play", lane: 5, name: "TTS 缓存命中 & 播放", start: 730, end: 1410, emitter: "client", level: "info", color: "var(--chart-4)",
+        payload: { stage: "tts_play_end", result: "completed", cache: "hit" } }
+    ]
+  }
+];
+
+const NAV_OPS_DATA = [
+  { op: "plan", label: "路线规划", total: 148, succeeded: 136, accepted: 0, failed: 4, timeout: 3, missing_location: 2, no_results: 3, cancelled: 0, unsupported: 0, rejected: 0, handed_off: 0, unknown: 0, p50: 410, p95: 1180, sampleTurnId: "utt-7b2e-88a1" },
+  { op: "start", label: "开始导航", total: 112, succeeded: 109, accepted: 0, failed: 2, timeout: 1, missing_location: 0, no_results: 0, cancelled: 0, unsupported: 0, rejected: 0, handed_off: 0, unknown: 0, p50: 185, p95: 420, sampleTurnId: "utt-2c61-99b0" },
+  { op: "search", label: "沿途/周边搜索", total: 86, succeeded: 74, accepted: 0, failed: 3, timeout: 2, missing_location: 1, no_results: 6, cancelled: 0, unsupported: 0, rejected: 0, handed_off: 0, unknown: 0, p50: 520, p95: 1490, sampleTurnId: "utt-3c10-f9e0" },
+  { op: "trip_request", label: "多途径点规划 (新)", total: 34, succeeded: 30, accepted: 1, failed: 1, timeout: 2, missing_location: 0, no_results: 0, cancelled: 0, unsupported: 0, rejected: 0, handed_off: 0, unknown: 0, p50: 680, p95: 1720, sampleTurnId: "utt-7b2e-88a1" },
+  { op: "sdk_submit", label: "高德 SDK 提交 (新)", total: 96, succeeded: 93, accepted: 0, failed: 2, timeout: 0, missing_location: 0, no_results: 0, cancelled: 1, unsupported: 0, rejected: 0, handed_off: 0, unknown: 0, p50: 140, p95: 310, sampleTurnId: "utt-2c61-99b0" },
+  { op: "uri_submit", label: "外部 URI 拉起 (新)", total: 18, succeeded: 0, accepted: 0, failed: 1, timeout: 0, missing_location: 0, no_results: 0, cancelled: 0, unsupported: 0, rejected: 0, handed_off: 17, unknown: 0, p50: 95, p95: 220, sampleTurnId: "utt-7b2e-88a1" }
+];
+
+const OUTCOME_META = [
+  { key: "succeeded", label: "成功" },
+  { key: "handed_off", label: "已移交(新)" },
+  { key: "accepted", label: "已受理" },
+  { key: "failed", label: "失败", alert: true },
+  { key: "timeout", label: "超时", alert: true },
+  { key: "no_results", label: "无结果" },
+  { key: "missing_location", label: "缺定位" },
+  { key: "cancelled", label: "已取消" },
+  { key: "rejected", label: "已拒绝" },
+  { key: "unsupported", label: "不支持" },
+  { key: "unknown", label: "未知" }
+];
+
+// ===================== APPLICATION STATE =====================
+const state = {
+  tab: "overview",
+  flavor: "all",
+  version: "all",
+  entry: "all",
+  device: "all",
+  window: "24h",
+  comparePrev: true,
+  globalLive: true,
+
+  // Turns explorer state
+  turnsSearch: "",
+  turnsQuickFilter: "all", // all | abnormal | fallback | slow | domain:xxx | failure:xxx
+  selectedTurnId: null,
+  detailMode: "waterfall", // waterfall | raw
+  selectedSpanId: null,
+  audioLoaded: false,
+  audioPlaying: false,
+
+  // Live tail state
+  liveItems: [...BASE_TURNS.slice(0, 5)],
+  livePaused: false,
+  liveAutoTimer: null,
+  diagAudioDevice: null,
+  diagAudioRemainSec: 0,
+  diagTimer: null,
+
+  // Domains & Releases state
+  comparePreset: "flavor", // flavor (Open vs Iflytek) | version (v1.5.0-dev vs v1.4.2)
+  showAllNavCols: false
+};
+
+// ===================== FILTERING & AGGREGATION ENGINE =====================
+function getScaleFactor() {
+  let factor = state.window === "1h" ? 0.14 : state.window === "24h" ? 1.0 : 5.4;
+  if (state.flavor !== "all") factor *= 0.52;
+  if (state.version !== "all") factor *= 0.58;
+  if (state.entry !== "all") factor *= 0.28;
+  if (state.device !== "all") factor *= 0.36;
+  return Math.max(0.06, factor);
+}
+
+function getFilteredTurns() {
+  return state.liveItems.concat(BASE_TURNS.slice(5)).filter((t, idx, arr) =>
+    arr.findIndex(x => x.turnId === t.turnId) === idx
+  ).filter(t => {
+    if (state.flavor !== "all" && t.flavor !== state.flavor) return false;
+    if (state.version !== "all" && t.version !== state.version) return false;
+    if (state.entry !== "all" && t.entry !== state.entry) return false;
+    if (state.device !== "all" && t.device !== state.device) return false;
+    return true;
+  });
+}
+
+function computeOverviewMetrics() {
+  const f = getScaleFactor();
+  const isOpen = state.flavor === "open";
+  const isIfly = state.flavor === "iflytek";
+  const isNew = state.version === "v1.5.0-dev";
+
+  const total = Math.max(8, Math.round(1428 * f));
+  const abnormalRate = (isNew ? 0.021 : 0.031) * (isOpen ? 0.92 : isIfly ? 1.08 : 1.0);
+  const abnormal = Math.max(1, Math.round(total * abnormalRate));
+  const ttfrP50 = Math.round((isOpen ? 340 : isIfly ? 410 : 370) * (isNew ? 0.94 : 1.06));
+  const ttfrP95 = Math.round((isOpen ? 640 : isIfly ? 760 : 695) * (isNew ? 0.92 : 1.08));
+  const ttfaP50 = Math.round(ttfrP50 + (isOpen ? 190 : 230));
+  const ttfaP95 = Math.round(ttfrP95 + (isOpen ? 390 : 460));
+  const cacheHitRate = isOpen ? 64.2 : isIfly ? 59.8 : 62.1;
+  const completeness = state.device === "car-pad-03" ? 97.6 : 99.4;
+  const dropped = Math.max(0, Math.round((100 - completeness) / 100 * total));
+
+  const failArbiter = Math.max(0, Math.round(abnormal * 0.34));
+  const failExec = Math.max(0, Math.round(abnormal * 0.28));
+  const failPlay = Math.max(0, Math.round(abnormal * 0.24));
+  const failTimeout = Math.max(0, abnormal - failArbiter - failExec - failPlay);
+
+  return {
+    total,
+    voiceCount: Math.round(total * 0.89),
+    textCount: total - Math.round(total * 0.89),
+    abnormal,
+    abnormalPct: ((abnormal / total) * 100).toFixed(1),
+    ttfrP50, ttfrP95,
+    ttfaP50, ttfaP95,
+    ttfrValid: Math.max(1, total - Math.round(total * 0.025)),
+    ttfaValid: Math.max(1, Math.round(total * 0.72)),
+    cacheHitRate,
+    completeness,
+    dropped,
+    missingEnd: Math.max(0, Math.round(total * 0.008)),
+    clockSkewP95: isOpen ? 32 : 41,
+    lateRate: 1.8,
+    failures: [
+      { key: "arbiter", label: "仲裁双败 (both_failed)", count: failArbiter },
+      { key: "execution", label: "业务执行失败 (execute.failed)", count: failExec },
+      { key: "playback", label: "播报失败 (tts_play_end.failed)", count: failPlay },
+      { key: "timeout", label: "链路超时/断连中止", count: failTimeout }
+    ],
+    routes: [
+      { key: "cloud_won", label: "云端胜出", pct: isOpen ? 56 : 64, color: "var(--chart-1)" },
+      { key: "local_priority", label: "本地优先直出", pct: isOpen ? 34 : 26, color: "var(--success)" },
+      { key: "local_fallback_timeout", label: "云端超时→本地兜底", pct: 7.6, color: "var(--warning)" },
+      { key: "both_failed", label: "仲裁双败", pct: Number(((failArbiter / total) * 100).toFixed(1)), color: "var(--error)" }
+    ],
+    stagesLatency: [
+      { name: "本地识别 + NLU", p50: isOpen ? 46 : 72, p95: isOpen ? 115 : 180, max: 1800, color: "var(--chart-2)" },
+      { name: "云端上行 + ASR", p50: 330, p95: 610, max: 1800, color: "var(--chart-3)" },
+      { name: "LLM / 工具规划", p50: isNew ? 690 : 820, p95: isNew ? 1480 : 1710, max: 1800, color: "var(--chart-1)" },
+      { name: "端云仲裁收敛等待", p50: 210, p95: 440, max: 1800, color: "var(--warning)" },
+      { name: "TTS 合成 (未命中)", p50: 265, p95: 520, max: 1800, color: "var(--chart-5)" },
+      { name: "TTS 播放启动", p50: 85, p95: 168, max: 1800, color: "var(--chart-4)" }
+    ],
+    domains: [
+      { key: "vehicle", name: "车控", count: Math.max(2, Math.round(total * 0.42)), okRate: 99.1, ttfrP95: 290 },
+      { key: "navigation", name: "高德导航", count: Math.max(1, Math.round(total * 0.24)), okRate: 94.2, ttfrP95: 1240 },
+      { key: "travel_guide", name: "旅行攻略", count: Math.max(1, Math.round(total * 0.08)), okRate: 96.5, ttfrP95: 920 },
+      { key: "news", name: "新闻流式", count: Math.max(1, Math.round(total * 0.09)), okRate: 98.2, ttfrP95: 760 },
+      { key: "skill", name: "Skill / MCP", count: Math.max(1, Math.round(total * 0.11)), okRate: 93.8, ttfrP95: 890 },
+      { key: "realtime", name: "实时闲聊", count: Math.max(1, Math.round(total * 0.06)), okRate: 95.4, ttfrP95: 640 }
+    ]
+  };
+}
+
+// ===================== SVG TREND CHARTS =====================
+function renderVolumeAnomalyChart(m) {
+  const labels = state.window === "1h"
+    ? ["-50m", "-40m", "-30m", "-20m", "-10m", "现在"]
+    : state.window === "7d"
+    ? ["D-6", "D-5", "D-4", "D-3", "D-2", "昨天", "今天"]
+    : ["00:00", "04:00", "08:00", "12:00", "16:00", "18:00"];
+  const vols = [0.55, 0.38, 0.85, 1.05, 1.28, 0.96, 1.12].slice(0, labels.length).map(v => Math.max(2, Math.round(v * m.total / labels.length)));
+  const errs = [2.1, 1.8, 2.4, 4.9, 2.2, 1.9, 2.1].slice(0, labels.length);
+  const maxVol = Math.max(...vols) * 1.2;
+  const maxErr = 6.5;
+
+  const W = 520, H = 175, padL = 38, padR = 38, padT = 16, padB = 28;
+  const plotW = W - padL - padR, plotH = H - padT - padB;
+  const stepX = plotW / labels.length;
+
+  let bars = "", points = [], dots = "", xLabels = "";
+  labels.forEach((lbl, i) => {
+    const cx = padL + stepX * i + stepX / 2;
+    const bh = (vols[i] / maxVol) * plotH;
+    const bx = cx - Math.min(18, stepX * 0.28);
+    const bw = Math.min(36, stepX * 0.56);
+    const by = padT + plotH - bh;
+    const isSpike = errs[i] > 4.0;
+    bars += `<rect x="${bx.toFixed(1)}" y="${by.toFixed(1)}" width="${bw.toFixed(1)}" height="${bh.toFixed(1)}" rx="3" fill="${isSpike ? "color-mix(in srgb, var(--error) 30%, transparent)" : "color-mix(in srgb, var(--chart-1) 28%, transparent)"}" class="cursor-pointer" onclick="drillTurns('abnormal')"><title>${lbl}：${vols[i]} 轮 · 异常率 ${errs[i]}%（点击下钻异常）</title></rect>`;
+    const ey = padT + plotH - (errs[i] / maxErr) * plotH;
+    points.push(`${cx.toFixed(1)},${ey.toFixed(1)}`);
+    dots += `<circle cx="${cx.toFixed(1)}" cy="${ey.toFixed(1)}" r="${isSpike ? 4.5 : 3.2}" fill="${isSpike ? "var(--error)" : "var(--chart-1)"}" stroke="var(--card)" stroke-width="1.5" class="cursor-pointer" onclick="drillTurns('abnormal')"><title>${lbl} 异常率 ${errs[i]}%</title></circle>`;
+    xLabels += `<text x="${cx.toFixed(1)}" y="${H - 6}" text-anchor="middle" fill="var(--muted-foreground)" font-size="12">${lbl}</text>`;
+  });
+
+  const releaseX = padL + stepX * Math.min(3, labels.length - 1) + stepX * 0.5;
+  return `
+    <svg viewBox="0 0 ${W} ${H}" class="w-full h-auto block">
+      <line x1="${padL}" y1="${padT}" x2="${W - padR}" y2="${padT}" stroke="var(--card-border)" stroke-dasharray="3 3"/>
+      <line x1="${padL}" y1="${padT + plotH / 2}" x2="${W - padR}" y2="${padT + plotH / 2}" stroke="var(--card-border)" stroke-dasharray="3 3"/>
+      <line x1="${padL}" y1="${padT + plotH}" x2="${W - padR}" y2="${padT + plotH}" stroke="var(--border)"/>
+      <line x1="${releaseX.toFixed(1)}" y1="${padT}" x2="${releaseX.toFixed(1)}" y2="${padT + plotH}" stroke="var(--primary)" stroke-dasharray="4 3" opacity="0.65"/>
+      <text x="${releaseX.toFixed(1)}" y="${padT - 3}" text-anchor="middle" fill="var(--primary)" font-size="12">v1.5.0 发布</text>
+      ${bars}
+      <polyline fill="none" stroke="var(--error)" stroke-width="2" points="${points.join(" ")}"/>
+      ${dots}
+      ${xLabels}
+      <text x="2" y="${padT + 8}" fill="var(--muted-foreground)" font-size="12">${Math.round(maxVol)}</text>
+      <text x="${W - 2}" y="${padT + 8}" text-anchor="end" fill="var(--error)" font-size="12">6%</text>
+    </svg>`;
+}
+
+function renderLatencyTrendChart(m) {
+  const labels = state.window === "1h"
+    ? ["-50m", "-40m", "-30m", "-20m", "-10m", "现在"]
+    : state.window === "7d"
+    ? ["D-6", "D-5", "D-4", "D-3", "D-2", "昨天", "今天"]
+    : ["00:00", "04:00", "08:00", "12:00", "16:00", "18:00"];
+  const mults = [1.04, 0.96, 1.02, 1.24, 0.95, 0.91, 0.94].slice(0, labels.length);
+  const ttfr95 = mults.map(k => Math.round(m.ttfrP95 * k));
+  const ttfa95 = mults.map(k => Math.round(m.ttfaP95 * k));
+  const ttfr50 = mults.map(k => Math.round(m.ttfrP50 * k));
+  const maxY = Math.max(...ttfa95) * 1.15;
+
+  const W = 520, H = 175, padL = 44, padR = 14, padT = 16, padB = 28;
+  const plotW = W - padL - padR, plotH = H - padT - padB;
+  const stepX = plotW / (labels.length - 1 || 1);
+
+  const toLine = arr => arr.map((v, i) => `${(padL + stepX * i).toFixed(1)},${(padT + plotH - (v / maxY) * plotH).toFixed(1)}`).join(" ");
+  let xLabels = "", dots = "";
+  labels.forEach((lbl, i) => {
+    const x = padL + stepX * i;
+    xLabels += `<text x="${x.toFixed(1)}" y="${H - 6}" text-anchor="middle" fill="var(--muted-foreground)" font-size="12">${lbl}</text>`;
+    const yA = padT + plotH - (ttfa95[i] / maxY) * plotH;
+    const yR = padT + plotH - (ttfr95[i] / maxY) * plotH;
+    dots += `<circle cx="${x.toFixed(1)}" cy="${yA.toFixed(1)}" r="3" fill="var(--chart-4)"><title>${lbl} 首音 TTFA P95: ${ttfa95[i]} ms</title></circle>`;
+    dots += `<circle cx="${x.toFixed(1)}" cy="${yR.toFixed(1)}" r="3" fill="var(--chart-1)"><title>${lbl} 首反馈 TTFR P95: ${ttfr95[i]} ms</title></circle>`;
+  });
+
+  return `
+    <svg viewBox="0 0 ${W} ${H}" class="w-full h-auto block">
+      <line x1="${padL}" y1="${padT}" x2="${W - padR}" y2="${padT}" stroke="var(--card-border)" stroke-dasharray="3 3"/>
+      <line x1="${padL}" y1="${padT + plotH / 2}" x2="${W - padR}" y2="${padT + plotH / 2}" stroke="var(--card-border)" stroke-dasharray="3 3"/>
+      <line x1="${padL}" y1="${padT + plotH}" x2="${W - padR}" y2="${padT + plotH}" stroke="var(--border)"/>
+      <polyline fill="none" stroke="var(--chart-4)" stroke-width="2" points="${toLine(ttfa95)}"/>
+      <polyline fill="none" stroke="var(--chart-1)" stroke-width="2" points="${toLine(ttfr95)}"/>
+      <polyline fill="none" stroke="var(--chart-2)" stroke-width="1.75" stroke-dasharray="5 3" points="${toLine(ttfr50)}"/>
+      ${dots}
+      ${xLabels}
+      <text x="2" y="${padT + 8}" fill="var(--muted-foreground)" font-size="12">${Math.round(maxY)}</text>
+      <text x="2" y="${padT + plotH / 2 + 4}" fill="var(--muted-foreground)" font-size="12">${Math.round(maxY / 2)}</text>
+    </svg>`;
+}
+
+// ===================== TAB 1: OVERVIEW =====================
+function renderOverview() {
+  const m = computeOverviewMetrics();
+  const smallSample = m.ttfrValid < 20;
+  const delta = (txt, good) => state.comparePrev
+    ? `<span class="text-xs font-medium ${good ? "text-[var(--success)]" : "text-[var(--error)]"}">${txt}</span>` : "";
+
+  return `
+    <!-- KPI Row -->
+    <section class="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-3">
+      <button onclick="drillTurns('all')" class="bg-[var(--card)] border border-[var(--border)] rounded-xl p-4 text-left surface-tint-hover">
+        <div class="flex items-center justify-between text-xs text-[var(--muted-foreground)]">
+          <span>有效交互轮次</span>
+          ${delta("较上周期 +8.4%", true)}
+        </div>
+        <div class="text-2xl font-bold mt-1.5">${m.total.toLocaleString()}</div>
+        <div class="text-xs text-[var(--muted-foreground)] mt-1">语音 ${m.voiceCount} · 文本 ${m.textCount}</div>
+      </button>
+
+      <button onclick="drillTurns('abnormal')" class="bg-[var(--card)] border border-[var(--border)] rounded-xl p-4 text-left surface-tint-hover">
+        <div class="flex items-center justify-between text-xs text-[var(--muted-foreground)]">
+          <span>明确异常率 (按轮去重)</span>
+          ${delta("较上周期 -0.6pp", true)}
+        </div>
+        <div class="text-2xl font-bold mt-1.5 text-[var(--error)]">${m.abnormalPct}%</div>
+        <div class="text-xs text-[var(--muted-foreground)] mt-1">${m.abnormal} / ${m.total} 轮 · 点击下钻排查</div>
+      </button>
+
+      <button onclick="drillTurns('slow')" class="bg-[var(--card)] border border-[var(--border)] rounded-xl p-4 text-left surface-tint-hover">
+        <div class="flex items-center justify-between text-xs text-[var(--muted-foreground)]">
+          <span>首反馈延迟 TTFR P95</span>
+          ${delta("-54 ms", true)}
+        </div>
+        <div class="text-2xl font-bold mt-1.5">${m.ttfrP95} <span class="text-sm font-normal text-[var(--muted-foreground)]">ms</span></div>
+        <div class="text-xs text-[var(--muted-foreground)] mt-1">P50 ${m.ttfrP50} ms · n=${m.ttfrValid}${smallSample ? " · 小样本" : ""} (单调时钟)</div>
+      </button>
+
+      <button onclick="drillTurns('all')" class="bg-[var(--card)] border border-[var(--border)] rounded-xl p-4 text-left surface-tint-hover">
+        <div class="flex items-center justify-between text-xs text-[var(--muted-foreground)]">
+          <span>首音延迟 TTFA P95</span>
+          ${delta("缓存省 285ms", true)}
+        </div>
+        <div class="text-2xl font-bold mt-1.5">${m.ttfaP95} <span class="text-sm font-normal text-[var(--muted-foreground)]">ms</span></div>
+        <div class="text-xs text-[var(--muted-foreground)] mt-1">P50 ${m.ttfaP50} ms · 端侧 TTS 缓存命中 ${m.cacheHitRate}%</div>
+      </button>
+    </section>
+
+    <!-- Trend Charts -->
+    <section class="grid grid-cols-1 lg:grid-cols-2 gap-4">
+      <div class="bg-[var(--card)] border border-[var(--border)] rounded-xl p-4">
+        <div class="flex items-center justify-between gap-2 mb-2 flex-wrap">
+          <div>
+            <h2 class="text-sm font-semibold">吞吐量与明确异常率趋势</h2>
+            <p class="text-xs text-[var(--muted-foreground)]">柱体为轮次量，红线为异常率；点击异常柱直接下钻</p>
+          </div>
+          <span class="text-xs px-2 py-0.5 rounded pill-error">12:00 曾现突刺 4.9%</span>
+        </div>
+        ${renderVolumeAnomalyChart(m)}
+      </div>
+
+      <div class="bg-[var(--card)] border border-[var(--border)] rounded-xl p-4">
+        <div class="flex items-center justify-between gap-2 mb-2 flex-wrap">
+          <div>
+            <h2 class="text-sm font-semibold">用户感知延迟趋势 (EoU 基准)</h2>
+            <p class="text-xs text-[var(--muted-foreground)]">端侧单调时钟口径，剔除说话停顿与时钟偏移</p>
+          </div>
+          <div class="flex items-center gap-3 text-xs text-[var(--muted-foreground)]">
+            <span class="flex items-center gap-1"><i class="w-2.5 h-2.5 rounded-sm inline-block" style="background:var(--chart-4)"></i>TTFA P95</span>
+            <span class="flex items-center gap-1"><i class="w-2.5 h-2.5 rounded-sm inline-block" style="background:var(--chart-1)"></i>TTFR P95</span>
+            <span class="flex items-center gap-1"><i class="w-2.5 h-0.5 inline-block" style="background:var(--chart-2)"></i>TTFR P50</span>
+          </div>
+        </div>
+        ${renderLatencyTrendChart(m)}
+      </div>
+    </section>
+
+    <!-- 6-Stage Latency Breakdown + Anomaly & Routing -->
+    <section class="grid grid-cols-1 lg:grid-cols-12 gap-4">
+      <div class="lg:col-span-7 bg-[var(--card)] border border-[var(--border)] rounded-xl p-4 space-y-3">
+        <div class="flex items-center justify-between flex-wrap gap-2">
+          <div>
+            <h2 class="text-sm font-semibold">全链路 6 段耗时拆解 (P50 / P95)</h2>
+            <p class="text-xs text-[var(--muted-foreground)]">深色为 P50，浅色延伸为 P95；快速识别哪一环吃掉最多等待</p>
+          </div>
+          <span class="text-xs text-[var(--muted-foreground)]">单位: ms</span>
+        </div>
+        <div class="space-y-3 pt-1">
+          ${m.stagesLatency.map(st => {
+            const w50 = Math.min(100, (st.p50 / st.max) * 100);
+            const w95 = Math.min(100, (st.p95 / st.max) * 100);
+            return `
+              <div class="space-y-1">
+                <div class="flex items-center justify-between text-xs">
+                  <span class="font-medium">${st.name}</span>
+                  <span class="text-[var(--muted-foreground)]">P50 <b class="text-[var(--foreground)]">${st.p50}</b> / P95 <b class="text-[var(--foreground)]">${st.p95}</b> ms</span>
+                </div>
+                <div class="h-2.5 rounded-full surface-tint relative overflow-hidden">
+                  <div class="h-full rounded-full absolute left-0 top-0" style="width:${w95}%; background: color-mix(in srgb, ${st.color} 32%, transparent);"></div>
+                  <div class="h-full rounded-full absolute left-0 top-0" style="width:${w50}%; background: ${st.color};"></div>
+                </div>
+              </div>`;
+          }).join("")}
+        </div>
+      </div>
+
+      <div class="lg:col-span-5 bg-[var(--card)] border border-[var(--border)] rounded-xl p-4 space-y-4">
+        <div>
+          <h2 class="text-sm font-semibold">异常主因分布 (按轮互斥)</h2>
+          <p class="text-xs text-[var(--muted-foreground)] mb-2.5">按仲裁 → 执行 → 播放 → 超时归类，点击直接下钻</p>
+          <div class="space-y-2">
+            ${m.failures.map(f => {
+              const share = m.abnormal ? ((f.count / m.abnormal) * 100).toFixed(0) : 0;
+              return `
+                <button onclick="drillTurns('failure:${f.key}')" class="w-full flex items-center justify-between gap-2 px-3 py-2 rounded-lg border border-[var(--card-border)] surface-tint-hover text-xs text-left">
+                  <span class="font-medium">${f.label}</span>
+                  <span class="shrink-0"><b class="text-[var(--error)]">${f.count} 轮</b> <span class="text-[var(--muted-foreground)]">(${share}%)</span></span>
+                </button>`;
+            }).join("")}
+          </div>
+        </div>
+
+        <div class="pt-3 border-t border-[var(--card-border)]">
+          <h2 class="text-sm font-semibold mb-2">端云仲裁采纳分布</h2>
+          <div class="h-3 rounded-full overflow-hidden flex w-full surface-tint">
+            ${m.routes.map(r => `<div style="width:${r.pct}%; background:${r.color}" title="${r.label}: ${r.pct}%"></div>`).join("")}
+          </div>
+          <div class="grid grid-cols-2 gap-1.5 mt-2.5 text-xs">
+            ${m.routes.map(r => `
+              <button onclick="drillTurns('${r.key === "local_fallback_timeout" ? "fallback" : r.key === "both_failed" ? "failure:arbiter" : "all"}')" class="flex items-center justify-between px-2 py-1 rounded surface-tint-hover text-left">
+                <span class="flex items-center gap-1.5 min-w-0 truncate"><i class="w-2 h-2 rounded-full shrink-0" style="background:${r.color}"></i>${r.label}</span>
+                <b class="ml-1">${r.pct}%</b>
+              </button>`).join("")}
+          </div>
+        </div>
+      </div>
+    </section>
+
+    <!-- Domain Health Matrix -->
+    <section class="bg-[var(--card)] border border-[var(--border)] rounded-xl p-4">
+      <div class="flex items-center justify-between flex-wrap gap-2 mb-3">
+        <div>
+          <h2 class="text-sm font-semibold">全业务域健康矩阵</h2>
+          <p class="text-xs text-[var(--muted-foreground)]">覆盖车控、导航、旅行攻略、新闻、Skill/MCP 与实时闲聊，点击任意域下钻</p>
+        </div>
+        <button onclick="switchTab('domains')" class="text-xs text-[var(--primary)] hover:underline">查看导航专项 &amp; 版本对比 →</button>
+      </div>
+      <div class="grid grid-cols-2 sm:grid-cols-3 lg:grid-cols-6 gap-2.5">
+        ${m.domains.map(d => {
+          const healthy = d.okRate >= 97;
+          const warn = d.okRate >= 94 && d.okRate < 97;
+          const cls = healthy ? "pill-success" : warn ? "pill-warning" : "pill-error";
+          return `
+            <button onclick="drillTurns('domain:${d.key}')" class="p-3 rounded-lg border border-[var(--card-border)] text-left surface-tint-hover space-y-1.5">
+              <div class="flex items-center justify-between gap-1">
+                <span class="text-xs font-semibold truncate">${d.name}</span>
+                <span class="text-xs px-1.5 py-0.5 rounded ${cls}">${d.okRate}%</span>
+              </div>
+              <div class="text-xs text-[var(--muted-foreground)]">${d.count} 轮 · TTFR P95</div>
+              <div class="text-sm font-semibold">${d.ttfrP95} ms</div>
+            </button>`;
+        }).join("")}
+      </div>
+    </section>
+
+    <!-- Data Completeness & Trust Strip -->
+    <section class="bg-[var(--card)] border border-[var(--border)] rounded-xl px-4 py-3 flex flex-wrap items-center gap-x-5 gap-y-2 text-xs text-[var(--muted-foreground)]">
+      <span class="font-semibold text-[var(--foreground)]">数据可信度 (Data Quality)</span>
+      <span>采集完整率 <b class="text-[var(--success)]">${m.completeness}%</b> (端侧队列丢弃 ${m.dropped})</span>
+      <span>缺终态 <b class="text-[var(--foreground)]">${m.missingEnd}</b> 轮</span>
+      <span>端云时钟偏移 P95 <b class="text-[var(--foreground)]">${m.clockSkewP95} ms</b></span>
+      <span>迟到回执 <b class="text-[var(--foreground)]">${m.lateRate}%</b> (已增量局部重算)</span>
+      <span>载荷异常 <b class="text-[var(--foreground)]">0</b></span>
+    </section>
+  `;
+}
+
+// ===================== TAB 2: TURNS EXPLORER & WATERFALL =====================
+function getTurnsTableItems() {
+  let list = getFilteredTurns();
+  const qf = state.turnsQuickFilter;
+  if (qf === "abnormal") list = list.filter(t => t.primaryFailure !== "none");
+  else if (qf === "fallback") list = list.filter(t => t.route === "local_fallback_timeout");
+  else if (qf === "slow") list = list.filter(t => (t.ttfrMs ?? 9999) >= 800);
+  else if (qf.startsWith("domain:")) {
+    const dom = qf.split(":")[1];
+    list = list.filter(t => t.domain === dom);
+  } else if (qf.startsWith("failure:")) {
+    const fail = qf.split(":")[1];
+    list = list.filter(t => t.primaryFailure === fail);
+  }
+  if (state.turnsSearch.trim()) {
+    const q = state.turnsSearch.trim().toLowerCase();
+    list = list.filter(t =>
+      t.turnId.toLowerCase().includes(q) ||
+      (t.asrCloud || "").toLowerCase().includes(q) ||
+      (t.asrLocal || "").toLowerCase().includes(q) ||
+      (t.operationId || "").toLowerCase().includes(q) ||
+      (DOMAIN_LABELS[t.domain] || "").toLowerCase().includes(q)
+    );
+  }
+  return list;
+}
+
+function statusPill(val) {
+  const lbl = STAGE_STATE_LABELS[val] || val;
+  if (val === "failed") return `<span class="text-xs px-1.5 py-0.5 rounded pill-error">${lbl}</span>`;
+  if (val === "fallback" || val === "interrupted" || val === "pending") return `<span class="text-xs px-1.5 py-0.5 rounded pill-warning">${lbl}</span>`;
+  if (val === "applied" || val === "completed" || val === "routed") return `<span class="text-xs px-1.5 py-0.5 rounded pill-success">${lbl}</span>`;
+  return `<span class="text-xs px-1.5 py-0.5 rounded pill-muted">${lbl}</span>`;
+}
+
+function renderWaterfallDetail(turn) {
+  const lanes = [
+    { idx: 0, title: "1. 采集与 VAD", sub: "端侧音频前端" },
+    { idx: 1, title: "2. 本地引擎", sub: turn.flavor === "open" ? "FireRed + 规则" : "讯飞离线" },
+    { idx: 2, title: "3. 云端链路", sub: "ASR / LLM / 工具" },
+    { idx: 3, title: "4. 双端仲裁", sub: "竞速与收敛" },
+    { idx: 4, title: "5. 业务执行", sub: DOMAIN_LABELS[turn.domain] },
+    { idx: 5, title: "6. TTS 与播放", sub: "缓存 / 合成 / 起播" }
+  ];
+
+  const minT = Math.min(-200, ...turn.spans.map(s => s.start));
+  const maxT = Math.max(1200, ...turn.spans.map(s => s.end)) + 80;
+  const totalSpan = maxT - minT;
+  const pct = t => ((t - minT) / totalSpan * 100).toFixed(2);
+  const zeroPct = pct(0);
+
+  const activeSpan = turn.spans.find(s => s.id === state.selectedSpanId) || turn.spans[turn.spans.length - 1];
+  const ticks = [minT, 0, Math.round(maxT * 0.33), Math.round(maxT * 0.66), maxT - 80];
+
+  return `
+    <section class="bg-[var(--card)] border border-[var(--border)] rounded-xl p-4 space-y-4">
+      <!-- Detail Header -->
+      <div class="flex flex-wrap items-center justify-between gap-2 pb-3 border-b border-[var(--card-border)]">
+        <div class="flex items-center gap-2.5 flex-wrap">
+          <button onclick="closeTurnDetail()" class="text-xs px-2.5 py-1.5 rounded-lg border border-[var(--border)] surface-tint-hover">← 返回列表</button>
+          <span class="font-mono text-sm font-semibold">${turn.turnId}</span>
+          <span class="text-xs px-2 py-0.5 rounded pill-primary">${FLAVOR_LABELS[turn.flavor]} · ${turn.version}</span>
+          <span class="text-xs px-2 py-0.5 rounded pill-muted">${ENTRY_LABELS[turn.entry]}</span>
+          <span class="text-xs px-2 py-0.5 rounded pill-muted">${turn.device}</span>
+          ${turn.primaryFailure !== "none" ? `<span class="text-xs px-2 py-0.5 rounded pill-error">主因: ${turn.primaryFailure} 失败</span>` : `<span class="text-xs px-2 py-0.5 rounded pill-success">无明确异常</span>`}
+          ${turn.lateEvent ? `<span class="text-xs px-2 py-0.5 rounded pill-warning">含封包后迟到回执</span>` : ""}
+        </div>
+        <div class="flex items-center gap-2">
+          <button onclick="copyShareUrl('${turn.turnId}')" class="text-xs px-2.5 py-1.5 rounded-lg border border-[var(--border)] surface-tint-hover">复制本轮链接</button>
+        </div>
+      </div>
+
+      <!-- Summary Strip: Recognition + Key Latency + Audio -->
+      <div class="grid grid-cols-1 lg:grid-cols-12 gap-3">
+        <div class="lg:col-span-5 p-3 rounded-lg surface-tint border border-[var(--card-border)] space-y-1.5 text-xs">
+          <div class="font-semibold text-[var(--foreground)]">语音识别对比 (受权视图)</div>
+          <div class="flex gap-2"><span class="text-[var(--muted-foreground)] shrink-0">云端 ASR:</span><span class="font-medium">${turn.asrCloud || "（无记录）"}</span></div>
+          <div class="flex gap-2"><span class="text-[var(--muted-foreground)] shrink-0">本地 ASR:</span><span class="font-medium">${turn.asrLocal || "（无记录）"}</span></div>
+          <div class="flex gap-2"><span class="text-[var(--muted-foreground)] shrink-0">业务动作:</span><span class="font-mono">${DOMAIN_LABELS[turn.domain]} · ${turn.operationId}</span></div>
+        </div>
+
+        <div class="lg:col-span-4 p-3 rounded-lg surface-tint border border-[var(--card-border)] grid grid-cols-2 gap-2 text-xs">
+          <div>
+            <div class="text-[var(--muted-foreground)]">首反馈 TTFR</div>
+            <div class="text-base font-bold mt-0.5">${turn.ttfrMs !== null ? turn.ttfrMs + " ms" : "—"}</div>
+          </div>
+          <div>
+            <div class="text-[var(--muted-foreground)]">首音 TTFA</div>
+            <div class="text-base font-bold mt-0.5">${turn.ttfaMs !== null ? turn.ttfaMs + " ms" : "—"}</div>
+          </div>
+          <div class="col-span-2 flex items-center gap-1.5 flex-wrap pt-1 border-t border-[var(--card-border)]">
+            <span class="text-[var(--muted-foreground)]">路由:</span>
+            <b>${ROUTE_LABELS[turn.route]}</b>
+            <span class="text-[var(--muted-foreground)]">· TTS缓存: ${turn.ttsCache}</span>
+          </div>
+        </div>
+
+        <div class="lg:col-span-3 p-3 rounded-lg surface-tint border border-[var(--card-border)] flex flex-col justify-between gap-2 text-xs">
+          <div class="font-semibold">诊断录音 (按需授权拉取)</div>
+          ${!turn.hasAudio ? `<div class="text-[var(--muted-foreground)]">本轮未开启设备诊断窗口，无持久化音频。</div>` :
+            !state.audioLoaded ? `<button onclick="loadAudio()" class="px-3 py-1.5 rounded-lg border border-[var(--border)] bg-[var(--card)] surface-tint-hover text-left">▶ 读取诊断录音 (16k WAV)</button>` :
+            `<div class="space-y-1.5">
+              <div class="flex items-center gap-2">
+                <button onclick="toggleAudioPlay()" class="px-2.5 py-1 rounded bg-[var(--primary)] text-[var(--primary-foreground)] font-medium">${state.audioPlaying ? "⏸ 暂停" : "▶ 播放"}</button>
+                <div class="flex-1 h-2 rounded-full bg-[var(--border)] overflow-hidden">
+                  <div class="h-full bg-[var(--primary)]" style="width:${state.audioPlaying ? "62%" : "25%"}"></div>
+                </div>
+                <span class="font-mono">1.4s</span>
+              </div>
+              <div class="text-[var(--muted-foreground)]">审计日志已记录 · 16kHz PCM</div>
+            </div>`
+          }
+        </div>
+      </div>
+
+      ${turn.navDetail ? `
+      <div class="p-3 rounded-lg border border-[var(--card-border)] surface-tint text-xs space-y-1">
+        <div class="flex items-center justify-between flex-wrap gap-2">
+          <span class="font-semibold text-[var(--primary)]">高德导航工具调用摘要 (${turn.navDetail.callId})</span>
+          <span class="text-[var(--muted-foreground)]">搜索 ${turn.navDetail.searches} 次 · 候选 ${turn.navDetail.amapCandidates} 个 · 匹配 ${turn.navDetail.matched} 个 · 拒绝 ${turn.navDetail.rejected} 个 · QPS限流等待 ${turn.navDetail.qpsWaitMs} ms</span>
+        </div>
+        <div>规划站点：<b>${turn.navDetail.stops.join(" → ")}</b></div>
+      </div>` : ""}
+
+      <!-- View Mode Toggle -->
+      <div class="flex items-center justify-between flex-wrap gap-2">
+        <div>
+          <h3 class="text-sm font-semibold">端云并行执行时间线</h3>
+          <p class="text-xs text-[var(--muted-foreground)]">以 t = 0 ms (VAD 尾点 / EoU) 为基准线，点击任意色块查看完整结构化 Payload</p>
+        </div>
+        <div class="flex items-center rounded-lg border border-[var(--border)] overflow-hidden text-xs">
+          <button onclick="setDetailMode('waterfall')" class="px-3 py-1.5 ${state.detailMode === "waterfall" ? "bg-[var(--primary)] text-[var(--primary-foreground)] font-medium" : "surface-tint-hover"}">泳道瀑布流</button>
+          <button onclick="setDetailMode('raw')" class="px-3 py-1.5 ${state.detailMode === "raw" ? "bg-[var(--primary)] text-[var(--primary-foreground)] font-medium" : "surface-tint-hover"}">原始事件表 (${turn.spans.length})</button>
+        </div>
+      </div>
+
+      ${state.detailMode === "waterfall" ? `
+      <!-- 6-Swimlane Parallel Waterfall -->
+      <div class="overflow-x-auto border border-[var(--card-border)] rounded-xl">
+        <div class="min-w-[680px]">
+          <!-- Time Ruler -->
+          <div class="grid grid-cols-12 border-b border-[var(--card-border)] surface-tint text-xs text-[var(--muted-foreground)] py-2 px-3">
+            <div class="col-span-3 font-medium">物理执行泳道</div>
+            <div class="col-span-9 relative h-5">
+              ${ticks.map(tk => `<span class="absolute -translate-x-1/2 font-mono" style="left:${pct(tk)}%">${tk === 0 ? "0ms (EoU)" : (tk > 0 ? "+" + tk : tk) + "ms"}</span>`).join("")}
+            </div>
+          </div>
+
+          <!-- Lanes -->
+          ${lanes.map(lane => {
+            const laneSpans = turn.spans.filter(s => s.lane === lane.idx);
+            return `
+              <div class="grid grid-cols-12 border-b last:border-b-0 border-[var(--card-border)] items-center px-3 py-2.5 text-xs">
+                <div class="col-span-3 pr-2">
+                  <div class="font-medium">${lane.title}</div>
+                  <div class="text-[var(--muted-foreground)]">${lane.sub}</div>
+                </div>
+                <div class="col-span-9 relative h-10 flex items-center">
+                  <!-- EoU vertical baseline -->
+                  <div class="absolute top-[-10px] bottom-[-10px] w-px border-l border-dashed border-[var(--primary)] opacity-70 pointer-events-none" style="left:${zeroPct}%"></div>
+                  ${laneSpans.length === 0
+                    ? `<span class="text-[var(--muted-foreground)] italic pl-2">本轮未触发</span>`
+                    : laneSpans.map(sp => {
+                        const left = pct(sp.start);
+                        const width = Math.max(1.8, ((sp.end - sp.start) / totalSpan) * 100).toFixed(2);
+                        const selected = activeSpan && activeSpan.id === sp.id;
+                        return `
+                          <button onclick="selectSpan('${sp.id}')"
+                            class="span-bar absolute h-7 rounded-md px-2 flex items-center text-xs font-medium overflow-hidden whitespace-nowrap ${selected ? "span-selected" : ""}"
+                            style="left:${left}%; width:${width}%; background: color-mix(in srgb, ${sp.color} 22%, var(--card)); border: 1px solid ${sp.color}; color: var(--foreground);"
+                            title="${sp.name} (${sp.start}ms → ${sp.end}ms, 耗时 ${sp.end - sp.start}ms)">
+                            <span class="truncate">${sp.name}</span>
+                          </button>`;
+                      }).join("")}
+                </div>
+              </div>`;
+          }).join("")}
+        </div>
+      </div>
+
+      <!-- Payload Inspector -->
+      ${activeSpan ? `
+      <div class="border border-[var(--border)] rounded-xl p-3.5 surface-tint space-y-2">
+        <div class="flex flex-wrap items-center justify-between gap-2 text-xs">
+          <div class="flex items-center gap-2 flex-wrap">
+            <span class="font-semibold text-sm">${activeSpan.name}</span>
+            <span class="px-1.5 py-0.5 rounded pill-muted font-mono">emitter=${activeSpan.emitter}</span>
+            <span class="px-1.5 py-0.5 rounded pill-muted font-mono">${activeSpan.start}ms → ${activeSpan.end}ms (${activeSpan.end - activeSpan.start}ms)</span>
+            <span class="px-1.5 py-0.5 rounded ${activeSpan.level === "error" ? "pill-error" : activeSpan.level === "warn" ? "pill-warning" : "pill-success"}">level=${activeSpan.level}</span>
+          </div>
+          <span class="text-[var(--muted-foreground)] font-mono">span_id: ${activeSpan.id}</span>
+        </div>
+        <pre class="text-xs font-mono p-3 rounded-lg bg-[var(--card)] border border-[var(--card-border)] overflow-x-auto leading-relaxed">${JSON.stringify(activeSpan.payload, null, 2)}</pre>
+      </div>` : ""}
+      ` : `
+      <!-- Raw Event Table -->
+      <div class="overflow-x-auto border border-[var(--card-border)] rounded-xl">
+        <table class="w-full text-left border-collapse text-xs">
+          <thead>
+            <tr class="surface-tint border-b border-[var(--card-border)] text-[var(--muted-foreground)]">
+              <th class="p-2.5">相对 EoU</th>
+              <th class="p-2.5">耗时</th>
+              <th class="p-2.5">发射端</th>
+              <th class="p-2.5">阶段 / Span</th>
+              <th class="p-2.5">级别</th>
+              <th class="p-2.5">完整 Payload</th>
+            </tr>
+          </thead>
+          <tbody>
+            ${turn.spans.slice().sort((a,b) => a.start - b.start).map(sp => `
+              <tr class="border-b last:border-b-0 border-[var(--card-border)]">
+                <td class="p-2.5 font-mono whitespace-nowrap">${sp.start >= 0 ? "+" : ""}${sp.start} ms</td>
+                <td class="p-2.5 font-mono whitespace-nowrap">${sp.end - sp.start} ms</td>
+                <td class="p-2.5 whitespace-nowrap">${sp.emitter}</td>
+                <td class="p-2.5 font-medium whitespace-nowrap">${sp.name}</td>
+                <td class="p-2.5 whitespace-nowrap"><span class="px-1.5 py-0.5 rounded ${sp.level === "error" ? "pill-error" : sp.level === "warn" ? "pill-warning" : "pill-muted"}">${sp.level}</span></td>
+                <td class="p-2.5 font-mono text-[var(--muted-foreground)] max-w-md break-all">${JSON.stringify(sp.payload)}</td>
+              </tr>`).join("")}
+          </tbody>
+        </table>
+      </div>
+      `}
+    </section>
+  `;
+}
+
+function renderTurnsExplorer() {
+  if (state.selectedTurnId) {
+    const turn = getFilteredTurns().find(t => t.turnId === state.selectedTurnId) || BASE_TURNS.find(t => t.turnId === state.selectedTurnId);
+    if (turn) return renderWaterfallDetail(turn);
+  }
+
+  const items = getTurnsTableItems();
+  const chips = [
+    { key: "all", label: "全部轮次" },
+    { key: "abnormal", label: "仅明确异常" },
+    { key: "fallback", label: "云端超时→本地兜底" },
+    { key: "slow", label: "高延迟 (TTFR ≥ 800ms)" }
+  ];
+
+  const activeCustomChip = !chips.some(c => c.key === state.turnsQuickFilter)
+    ? `<span class="text-xs px-2.5 py-1 rounded-full pill-primary flex items-center gap-1.5">当前下钻: ${state.turnsQuickFilter} <button onclick="setQuickFilter('all')" class="font-bold">×</button></span>` : "";
+
+  return `
+    <section class="bg-[var(--card)] border border-[var(--border)] rounded-xl p-4 space-y-3.5">
+      <div class="flex flex-wrap items-center justify-between gap-2.5">
+        <div class="flex flex-wrap items-center gap-1.5">
+          ${chips.map(c => `
+            <button onclick="setQuickFilter('${c.key}')" class="text-xs px-3 py-1.5 rounded-full border ${state.turnsQuickFilter === c.key ? "pill-primary font-medium" : "border-[var(--border)] surface-tint-hover text-[var(--muted-foreground)]"}">${c.label}</button>
+          `).join("")}
+          ${activeCustomChip}
+        </div>
+        <div class="flex items-center gap-2 w-full sm:w-auto">
+          <input type="text" value="${state.turnsSearch}" oninput="onSearchInput(this.value)" placeholder="搜索 turn_id / 识别文本 / 业务意图…" class="w-full sm:w-64 text-xs px-3 py-1.5 rounded-lg" />
+        </div>
+      </div>
+
+      <div class="text-xs text-[var(--muted-foreground)] flex items-center justify-between">
+        <span>命中 <b>${items.length}</b> 条代表轮次（原型样本）· 点击任意行查看 <b>6 泳道端云并行瀑布流</b></span>
+        <span>游标分页 · 无 409 打断</span>
+      </div>
+
+      <div class="overflow-x-auto border border-[var(--card-border)] rounded-xl">
+        <table class="w-full text-left border-collapse text-xs">
+          <thead>
+            <tr class="surface-tint border-b border-[var(--card-border)] text-[var(--muted-foreground)] whitespace-nowrap">
+              <th class="p-2.5">时间 / ID</th>
+              <th class="p-2.5">入口 / 渠道</th>
+              <th class="p-2.5">识别文本 (云端优先)</th>
+              <th class="p-2.5">业务域 / 动作</th>
+              <th class="p-2.5">采纳路由</th>
+              <th class="p-2.5">仲裁 / 执行 / 播放</th>
+              <th class="p-2.5 text-right">TTFR</th>
+              <th class="p-2.5 text-right">TTFA</th>
+            </tr>
+          </thead>
+          <tbody>
+            ${items.length === 0
+              ? `<tr><td colspan="8" class="p-6 text-center text-[var(--muted-foreground)]">当前筛选条件下暂无匹配轮次，尝试切换条件或清除筛选。</td></tr>`
+              : items.map(t => `
+                <tr onclick="openTurnDetail('${t.turnId}')" class="border-b last:border-b-0 border-[var(--card-border)] surface-tint-hover cursor-pointer">
+                  <td class="p-2.5 whitespace-nowrap">
+                    <div class="font-medium">${t.tsLabel}</div>
+                    <div class="font-mono text-[var(--muted-foreground)]">${t.turnId}</div>
+                  </td>
+                  <td class="p-2.5 whitespace-nowrap">
+                    <div><span class="px-1.5 py-0.5 rounded pill-muted">${ENTRY_LABELS[t.entry]}</span></div>
+                    <div class="text-[var(--muted-foreground)] mt-1">${FLAVOR_LABELS[t.flavor]} · ${t.device}</div>
+                  </td>
+                  <td class="p-2.5 max-w-[240px]">
+                    <div class="font-medium truncate">${t.asrCloud || t.asrLocal || "（识别为空）"}</div>
+                    ${t.lateEvent ? `<span class="text-xs text-[var(--warning)]">含迟到回执</span>` : ""}
+                  </td>
+                  <td class="p-2.5 whitespace-nowrap">
+                    <div class="font-medium">${DOMAIN_LABELS[t.domain]}</div>
+                    <div class="font-mono text-[var(--muted-foreground)]">${t.operationId}</div>
+                  </td>
+                  <td class="p-2.5 whitespace-nowrap">
+                    <span class="${t.route === "both_failed" ? "text-[var(--error)] font-medium" : t.route === "local_fallback_timeout" ? "text-[var(--warning)] font-medium" : ""}">${ROUTE_LABELS[t.route]}</span>
+                  </td>
+                  <td class="p-2.5 whitespace-nowrap">
+                    <div class="flex items-center gap-1">${statusPill(t.arbiter)}${statusPill(t.execution)}${statusPill(t.playback)}</div>
+                  </td>
+                  <td class="p-2.5 text-right font-mono whitespace-nowrap ${t.ttfrMs && t.ttfrMs >= 1000 ? "text-[var(--warning)] font-semibold" : ""}">${t.ttfrMs !== null ? t.ttfrMs + " ms" : "—"}</td>
+                  <td class="p-2.5 text-right font-mono whitespace-nowrap">${t.ttfaMs !== null ? t.ttfaMs + " ms" : "—"}</td>
+                </tr>`).join("")}
+          </tbody>
+        </table>
+      </div>
+    </section>
+  `;
+}
+
+// ===================== TAB 3: LIVE TAIL =====================
+function renderLiveTail() {
+  const lockedDevice = state.device === "all" ? "car-mi14-01" : state.device;
+  const diagActive = state.diagAudioDevice === lockedDevice && state.diagAudioRemainSec > 0;
+  const mm = String(Math.floor(state.diagAudioRemainSec / 60)).padStart(2, "0");
+  const ss = String(state.diagAudioRemainSec % 60).padStart(2, "0");
+
+  return `
+    <!-- Live Controls & Diagnostic Audio Bar -->
+    <section class="grid grid-cols-1 lg:grid-cols-12 gap-4">
+      <div class="lg:col-span-7 bg-[var(--card)] border border-[var(--border)] rounded-xl p-4 flex flex-wrap items-center justify-between gap-3">
+        <div>
+          <div class="flex items-center gap-2">
+            <span class="${state.livePaused ? "" : "live-dot"}"></span>
+            <h2 class="text-sm font-semibold">SSE 实时联调流 (Live Tail)</h2>
+          </div>
+          <p class="text-xs text-[var(--muted-foreground)] mt-0.5">面向真机/车机联调：说完一句秒出卡片，点击即看端云并行瀑布流</p>
+        </div>
+        <div class="flex items-center gap-2 flex-wrap">
+          <button onclick="simulateLiveUtterance()" class="text-xs px-3 py-1.5 rounded-lg bg-[var(--primary)] text-[var(--primary-foreground)] font-medium">+ 模拟真机说一句</button>
+          <button onclick="toggleLivePause()" class="text-xs px-3 py-1.5 rounded-lg border border-[var(--border)] surface-tint-hover">${state.livePaused ? "▶ 恢复实时流" : "⏸ 暂停滚动"}</button>
+        </div>
+      </div>
+
+      <div class="lg:col-span-5 bg-[var(--card)] border border-[var(--border)] rounded-xl p-4 flex flex-wrap items-center justify-between gap-3">
+        <div>
+          <div class="flex items-center gap-2">
+            <h2 class="text-sm font-semibold">临时诊断录音窗口</h2>
+            <span class="text-xs px-1.5 py-0.5 rounded pill-muted">RBAC: adminToken</span>
+          </div>
+          <p class="text-xs text-[var(--muted-foreground)] mt-0.5">目标设备：<b class="text-[var(--foreground)]">${lockedDevice}</b>（默认关闭，到期自动回收）</p>
+        </div>
+        ${diagActive
+          ? `<div class="flex items-center gap-2">
+              <span class="text-xs px-2 py-1 rounded pill-error font-mono">采集中 ${mm}:${ss}</span>
+              <button onclick="stopDiagAudio()" class="text-xs px-2.5 py-1.5 rounded-lg border border-[var(--border)] surface-tint-hover">立即关闭</button>
+            </div>`
+          : `<button onclick="startDiagAudio('${lockedDevice}')" class="text-xs px-3 py-1.5 rounded-lg border border-[var(--border)] surface-tint-hover">开启 5 分钟诊断录音</button>`
+        }
+      </div>
+    </section>
+
+    <!-- Live Stream Cards -->
+    <section class="space-y-2.5">
+      ${state.liveItems.filter(t => state.device === "all" || t.device === state.device).map(t => `
+        <div onclick="openTurnDetail('${t.turnId}')" class="bg-[var(--card)] border border-[var(--border)] rounded-xl p-3.5 surface-tint-hover cursor-pointer flex flex-wrap items-center justify-between gap-3">
+          <div class="flex items-center gap-3 min-w-0">
+            <span class="font-mono text-xs text-[var(--muted-foreground)] shrink-0">${t.tsLabel}</span>
+            <span class="text-xs px-1.5 py-0.5 rounded pill-muted shrink-0">${ENTRY_LABELS[t.entry]}</span>
+            <span class="text-xs px-1.5 py-0.5 rounded pill-primary shrink-0">${FLAVOR_LABELS[t.flavor]}</span>
+            <div class="min-w-0">
+              <div class="text-sm font-medium truncate">${t.asrCloud || t.asrLocal || "（空识别）"}</div>
+              <div class="text-xs text-[var(--muted-foreground)]">${t.device} · ${DOMAIN_LABELS[t.domain]} (${t.operationId}) · ${ROUTE_LABELS[t.route]}</div>
+            </div>
+          </div>
+          <div class="flex items-center gap-2.5 shrink-0 flex-wrap">
+            ${statusPill(t.arbiter)}${statusPill(t.execution)}${statusPill(t.playback)}
+            <span class="text-xs font-mono px-2 py-0.5 rounded surface-tint">TTFR ${t.ttfrMs !== null ? t.ttfrMs + "ms" : "—"}</span>
+            <span class="text-xs text-[var(--primary)] font-medium">看瀑布流 →</span>
+          </div>
+        </div>
+      `).join("")}
+    </section>
+  `;
+}
+
+// ===================== TAB 4: DOMAINS & RELEASES =====================
+function renderDomainsAndReleases() {
+  const isFlavor = state.comparePreset === "flavor";
+  const left = isFlavor
+    ? { name: "小麦 Open (FireRed + WebRTC)", n: 742, err: 2.1, ttfr50: 340, ttfr95: 640, ttfa95: 1030, localPct: 34.0, fallbackPct: 7.4, cachePct: 64.2 }
+    : { name: "v1.5.0-dev (当前开发分支)", n: 816, err: 2.1, ttfr50: 348, ttfr95: 645, ttfa95: 1045, localPct: 32.5, fallbackPct: 6.9, cachePct: 63.4 };
+  const right = isFlavor
+    ? { name: "小麦 讯飞 (Iflytek)", n: 686, err: 2.7, ttfr50: 410, ttfr95: 760, ttfa95: 1220, localPct: 26.2, fallbackPct: 7.9, cachePct: 59.8 }
+    : { name: "v1.4.2 (上期稳定基线)", n: 612, err: 3.1, ttfr50: 392, ttfr95: 752, ttfa95: 1210, localPct: 28.1, fallbackPct: 8.5, cachePct: 60.2 };
+
+  const cmpRows = [
+    { label: "明确异常率", a: left.err + "%", b: right.err + "%", diff: (left.err - right.err).toFixed(1) + " pp", better: left.err < right.err },
+    { label: "首反馈 TTFR P50", a: left.ttfr50 + " ms", b: right.ttfr50 + " ms", diff: (left.ttfr50 - right.ttfr50) + " ms", better: left.ttfr50 < right.ttfr50 },
+    { label: "首反馈 TTFR P95", a: left.ttfr95 + " ms", b: right.ttfr95 + " ms", diff: (left.ttfr95 - right.ttfr95) + " ms", better: left.ttfr95 < right.ttfr95 },
+    { label: "首音 TTFA P95", a: left.ttfa95 + " ms", b: right.ttfa95 + " ms", diff: (left.ttfa95 - right.ttfa95) + " ms", better: left.ttfa95 < right.ttfa95 },
+    { label: "本地优先直出率", a: left.localPct + "%", b: right.localPct + "%", diff: "+" + (left.localPct - right.localPct).toFixed(1) + " pp", better: left.localPct > right.localPct },
+    { label: "TTS 端侧缓存命中率", a: left.cachePct + "%", b: right.cachePct + "%", diff: "+" + (left.cachePct - right.cachePct).toFixed(1) + " pp", better: left.cachePct > right.cachePct }
+  ];
+
+  const visibleOutcomes = state.showAllNavCols
+    ? OUTCOME_META
+    : OUTCOME_META.filter(o => NAV_OPS_DATA.some(row => row[o.key] > 0));
+
+  return `
+    <!-- Release / Flavor Side-by-Side Comparison -->
+    <section class="bg-[var(--card)] border border-[var(--border)] rounded-xl p-4 space-y-3.5">
+      <div class="flex flex-wrap items-center justify-between gap-2">
+        <div>
+          <h2 class="text-sm font-semibold">版本 / 渠道横向对比 (Release &amp; Flavor Compare)</h2>
+          <p class="text-xs text-[var(--muted-foreground)]">强制附带样本量 n 与分布提示，杜绝不可比样本误导决策</p>
+        </div>
+        <div class="flex items-center rounded-lg border border-[var(--border)] overflow-hidden text-xs">
+          <button onclick="setComparePreset('flavor')" class="px-3 py-1.5 ${isFlavor ? "bg-[var(--primary)] text-[var(--primary-foreground)] font-medium" : "surface-tint-hover"}">Open vs 讯飞</button>
+          <button onclick="setComparePreset('version')" class="px-3 py-1.5 ${!isFlavor ? "bg-[var(--primary)] text-[var(--primary-foreground)] font-medium" : "surface-tint-hover"}">v1.5.0-dev vs v1.4.2</button>
+        </div>
+      </div>
+
+      <div class="p-2.5 rounded-lg surface-tint border border-[var(--card-border)] text-xs text-[var(--muted-foreground)] flex flex-wrap items-center justify-between gap-2">
+        <span>左切片: <b class="text-[var(--foreground)]">${left.name}</b> (n=${left.n}) &nbsp;vs&nbsp; 右切片: <b class="text-[var(--foreground)]">${right.name}</b> (n=${right.n})</span>
+        <span class="px-2 py-0.5 rounded pill-success">设备与入口分层均衡 · 具备可比性</span>
+      </div>
+
+      <div class="overflow-x-auto border border-[var(--card-border)] rounded-xl">
+        <table class="w-full text-left border-collapse text-xs">
+          <thead>
+            <tr class="surface-tint border-b border-[var(--card-border)] text-[var(--muted-foreground)]">
+              <th class="p-2.5">核心指标</th>
+              <th class="p-2.5 text-right">${left.name}</th>
+              <th class="p-2.5 text-right">${right.name}</th>
+              <th class="p-2.5 text-right">差值 (左 - 右)</th>
+            </tr>
+          </thead>
+          <tbody>
+            ${cmpRows.map(r => `
+              <tr class="border-b last:border-b-0 border-[var(--card-border)]">
+                <td class="p-2.5 font-medium">${r.label}</td>
+                <td class="p-2.5 text-right font-mono font-semibold">${r.a}</td>
+                <td class="p-2.5 text-right font-mono text-[var(--muted-foreground)]">${r.b}</td>
+                <td class="p-2.5 text-right font-mono font-semibold ${r.better ? "text-[var(--success)]" : "text-[var(--error)]"}">${r.diff}</td>
+              </tr>`).join("")}
+          </tbody>
+        </table>
+      </div>
+    </section>
+
+    <!-- Navigation Quality (Upgraded with turn_id Drilldown & Zero-Column Folding) -->
+    <section class="bg-[var(--card)] border border-[var(--border)] rounded-xl p-4 space-y-3">
+      <div class="flex flex-wrap items-center justify-between gap-2">
+        <div>
+          <h2 class="text-sm font-semibold">高德导航专项质量 (已通过 turn_id 关联语音轮次)</h2>
+          <p class="text-xs text-[var(--muted-foreground)]">已同步 trip_request / sdk_submit / uri_submit / handed_off 等新枚举；点击失败/超时数字直接回溯原话语瀑布流</p>
+        </div>
+        <div class="flex items-center gap-3 text-xs">
+          <span class="text-[var(--muted-foreground)]">协议握手: <b>v1</b> 284 · <b>legacy</b> 12 · <b>declined</b> 2</span>
+          <label class="flex items-center gap-1.5 cursor-pointer select-none">
+            <input type="checkbox" ${state.showAllNavCols ? "checked" : ""} onchange="toggleNavCols()" class="accent-[var(--primary)]"/>
+            <span>展开全量 11 列</span>
+          </label>
+        </div>
+      </div>
+
+      <div class="overflow-x-auto border border-[var(--card-border)] rounded-xl">
+        <table class="w-full text-left border-collapse text-xs whitespace-nowrap">
+          <thead>
+            <tr class="surface-tint border-b border-[var(--card-border)] text-[var(--muted-foreground)]">
+              <th class="p-2.5">导航操作</th>
+              <th class="p-2.5 text-right">样本数</th>
+              <th class="p-2.5 text-right">成功/移交率</th>
+              ${visibleOutcomes.map(o => `<th class="p-2.5 text-right">${o.label}</th>`).join("")}
+              <th class="p-2.5 text-right">P50</th>
+              <th class="p-2.5 text-right">P95</th>
+            </tr>
+          </thead>
+          <tbody>
+            ${NAV_OPS_DATA.map(row => {
+              const rate = (((row.succeeded + row.handed_off) / row.total) * 100).toFixed(1);
+              return `
+                <tr class="border-b last:border-b-0 border-[var(--card-border)]">
+                  <td class="p-2.5 font-medium">${row.label}</td>
+                  <td class="p-2.5 text-right font-mono">${row.total}</td>
+                  <td class="p-2.5 text-right font-mono font-semibold ${Number(rate) >= 95 ? "text-[var(--success)]" : "text-[var(--warning)]"}">${rate}%</td>
+                  ${visibleOutcomes.map(o => {
+                    const val = row[o.key];
+                    if (o.alert && val > 0) {
+                      return `<td class="p-2.5 text-right font-mono"><button onclick="openTurnDetail('${row.sampleTurnId}')" class="px-1.5 py-0.5 rounded pill-error hover:underline" title="点击跳转关联的语音轮次瀑布流">${val} ↗</button></td>`;
+                    }
+                    return `<td class="p-2.5 text-right font-mono ${val === 0 ? "text-[var(--muted-foreground)] opacity-50" : ""}">${val}</td>`;
+                  }).join("")}
+                  <td class="p-2.5 text-right font-mono">${row.p50} ms</td>
+                  <td class="p-2.5 text-right font-mono">${row.p95} ms</td>
+                </tr>`;
+            }).join("")}
+          </tbody>
+        </table>
+      </div>
+    </section>
+
+    <!-- Other Capabilities Cards -->
+    <section class="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-3 text-xs">
+      <div class="bg-[var(--card)] border border-[var(--border)] rounded-xl p-4 space-y-1.5">
+        <div class="font-semibold text-sm">旅行攻略 (流式长文本)</div>
+        <div class="flex justify-between"><span class="text-[var(--muted-foreground)]">首字可见 TTFB P95</span><b>920 ms</b></div>
+        <div class="flex justify-between"><span class="text-[var(--muted-foreground)]">完整生成率</span><b class="text-[var(--success)]">96.5%</b></div>
+        <div class="flex justify-between"><span class="text-[var(--muted-foreground)]">用户中途取消</span><b>3.5%</b></div>
+      </div>
+      <div class="bg-[var(--card)] border border-[var(--border)] rounded-xl p-4 space-y-1.5">
+        <div class="font-semibold text-sm">新闻流式播报</div>
+        <div class="flex justify-between"><span class="text-[var(--muted-foreground)]">首音起播 P95</span><b>1,050 ms</b></div>
+        <div class="flex justify-between"><span class="text-[var(--muted-foreground)]">主动打断 (barge-in)</span><b>18.2%</b></div>
+        <div class="flex justify-between"><span class="text-[var(--muted-foreground)]">内容安全单条过滤</span><b>6 条</b></div>
+      </div>
+      <div class="bg-[var(--card)] border border-[var(--border)] rounded-xl p-4 space-y-1.5">
+        <div class="font-semibold text-sm">Skill / MCP 工具平台</div>
+        <div class="flex justify-between"><span class="text-[var(--muted-foreground)]">工具调用成功率</span><b class="text-[var(--warning)]">93.8%</b></div>
+        <div class="flex justify-between"><span class="text-[var(--muted-foreground)]">Top 慢工具</span><b>amap_around (640ms)</b></div>
+        <div class="flex justify-between"><span class="text-[var(--muted-foreground)]">工具超时占比</span><b class="text-[var(--error)]">2.1%</b></div>
+      </div>
+      <div class="bg-[var(--card)] border border-[var(--border)] rounded-xl p-4 space-y-1.5">
+        <div class="font-semibold text-sm">实时闲聊 &amp; 内容安全</div>
+        <div class="flex justify-between"><span class="text-[var(--muted-foreground)]">闲聊建连成功率</span><b class="text-[var(--success)]">98.7%</b></div>
+        <div class="flex justify-between"><span class="text-[var(--muted-foreground)]">旧代次丢弃 (stale)</span><b>1.2%</b></div>
+        <div class="flex justify-between"><span class="text-[var(--muted-foreground)]">安全拦截命中</span><b>4 轮 (0.3%)</b></div>
+      </div>
+    </section>
+  `;
+}
+
+// ===================== ACTIONS & RENDER LOOP =====================
+function showToast(msg) {
+  const el = document.getElementById("toast");
+  el.textContent = msg;
+  el.classList.remove("hidden");
+  clearTimeout(window.__toastTimer);
+  window.__toastTimer = setTimeout(() => el.classList.add("hidden"), 2600);
+}
+
+function toggleMobileFilters() {
+  document.getElementById("filterBar").classList.toggle("hidden");
+  document.getElementById("filterBar").classList.toggle("flex");
+}
+
+function toggleGlobalLive() {
+  state.globalLive = !state.globalLive;
+  render();
+}
+
+function copyShareUrl(turnId) {
+  const params = new URLSearchParams({
+    tab: turnId ? "turns" : state.tab,
+    flavor: state.flavor,
+    version: state.version,
+    entry: state.entry,
+    device: state.device,
+    win: state.window
+  });
+  if (turnId) params.set("turn", turnId);
+  const url = `https://telemetry.autovoice.local/?${params.toString()}`;
+  if (navigator.clipboard) navigator.clipboard.writeText(url).catch(() => {});
+  showToast("已复制可复现视图链接：" + params.toString());
+}
+
+function onFilterChange() {
+  state.flavor = document.getElementById("fFlavor").value;
+  state.version = document.getElementById("fVersion").value;
+  state.entry = document.getElementById("fEntry").value;
+  state.device = document.getElementById("fDevice").value;
+  state.comparePrev = document.getElementById("fComparePrev").checked;
+  render();
+}
+
+function setWindow(w) {
+  state.window = w;
+  render();
+}
+
+function switchTab(tab) {
+  state.tab = tab;
+  if (tab !== "turns") state.selectedTurnId = null;
+  render();
+}
+
+function drillTurns(filterKey) {
+  state.turnsQuickFilter = filterKey;
+  state.selectedTurnId = null;
+  state.tab = "turns";
+  render();
+}
+
+function setQuickFilter(k) {
+  state.turnsQuickFilter = k;
+  render();
+}
+
+function onSearchInput(v) {
+  state.turnsSearch = v;
+  render();
+}
+
+function openTurnDetail(turnId) {
+  state.tab = "turns";
+  state.selectedTurnId = turnId;
+  state.detailMode = "waterfall";
+  state.audioLoaded = false;
+  state.audioPlaying = false;
+  const turn = getFilteredTurns().find(t => t.turnId === turnId) || BASE_TURNS.find(t => t.turnId === turnId);
+  state.selectedSpanId = turn && turn.spans.length ? turn.spans[Math.min(3, turn.spans.length - 1)].id : null;
+  render();
+}
+
+function closeTurnDetail() {
+  state.selectedTurnId = null;
+  render();
+}
+
+function setDetailMode(mode) {
+  state.detailMode = mode;
+  render();
+}
+
+function selectSpan(spanId) {
+  state.selectedSpanId = spanId;
+  render();
+}
+
+function loadAudio() {
+  state.audioLoaded = true;
+  showToast("已通过 adminToken 鉴权加载 WAV 录音并记录审计日志");
+  render();
+}
+
+function toggleAudioPlay() {
+  state.audioPlaying = !state.audioPlaying;
+  render();
+}
+
+function toggleLivePause() {
+  state.livePaused = !state.livePaused;
+  render();
+}
+
+const SIM_POOL = [
+  { text: "把副驾温度调高两度", domain: "vehicle", op: "climate.adjust_temp", route: "local_priority", arbiter: "routed", exec: "applied", play: "completed", fail: "none", ttfr: 175, ttfa: 295 },
+  { text: "导航去宝安国际机场T3航站楼", domain: "navigation", op: "navigation.plan", route: "cloud_won", arbiter: "routed", exec: "applied", play: "completed", fail: "none", ttfr: 980, ttfa: 1320 },
+  { text: "关闭氛围灯", domain: "vehicle", op: "ambient_light.off", route: "local_fallback_timeout", arbiter: "fallback", exec: "applied", play: "completed", fail: "none", ttfr: 405, ttfa: 560 },
+  { text: "搜索附近免停车费的川菜馆", domain: "navigation", op: "navigation.search", route: "cloud_won", arbiter: "routed", exec: "applied", play: "failed", fail: "playback", ttfr: 1120, ttfa: null }
+];
+
+function simulateLiveUtterance() {
+  const pick = SIM_POOL[Math.floor(Math.random() * SIM_POOL.length)];
+  const now = new Date();
+  const ts = now.toTimeString().slice(0, 8);
+  const id = "utt-live-" + Math.random().toString(16).slice(2, 6);
+  const template = BASE_TURNS[pick.fail !== "none" ? 2 : pick.route === "local_priority" ? 3 : 0];
+  const newTurn = {
+    ...template,
+    turnId: id,
+    tsLabel: ts,
+    device: state.device === "all" ? "car-mi14-01" : state.device,
+    flavor: state.flavor === "all" ? "open" : state.flavor,
+    version: "v1.5.0-dev",
+    entry: "wake",
+    domain: pick.domain,
+    operationId: pick.op,
+    asrCloud: pick.text + "。",
+    asrLocal: pick.text,
+    route: pick.route,
+    arbiter: pick.arbiter,
+    execution: pick.exec,
+    playback: pick.play,
+    primaryFailure: pick.fail,
+    ttfrMs: pick.ttfr,
+    ttfaMs: pick.ttfa,
+    hasAudio: state.diagAudioRemainSec > 0
+  };
+  state.liveItems.unshift(newTurn);
+  if (state.liveItems.length > 12) state.liveItems.pop();
+  showToast(`SSE 收到新轮次 ${id}：「${pick.text}」`);
+  render();
+}
+
+function startDiagAudio(device) {
+  state.diagAudioDevice = device;
+  state.diagAudioRemainSec = 300;
+  clearInterval(state.diagTimer);
+  state.diagTimer = setInterval(() => {
+    state.diagAudioRemainSec--;
+    if (state.diagAudioRemainSec <= 0) {
+      clearInterval(state.diagTimer);
+      state.diagAudioDevice = null;
+    }
+    if (state.tab === "live") render();
+  }, 1000);
+  showToast(`已为 ${device} 开启 5 分钟诊断录音窗口`);
+  render();
+}
+
+function stopDiagAudio() {
+  clearInterval(state.diagTimer);
+  state.diagAudioDevice = null;
+  state.diagAudioRemainSec = 0;
+  showToast("已关闭诊断录音窗口");
+  render();
+}
+
+function setComparePreset(p) {
+  state.comparePreset = p;
+  render();
+}
+
+function toggleNavCols() {
+  state.showAllNavCols = !state.showAllNavCols;
+  render();
+}
+
+function render() {
+  // Sync header controls
+  document.getElementById("liveLabel").textContent = state.globalLive ? "自动更新" : "已冻结";
+  document.getElementById("liveDot").style.background = state.globalLive ? "var(--success)" : "var(--warning)";
+  document.getElementById("liveDot").style.animation = state.globalLive ? "pulse 1.8s infinite" : "none";
+
+  document.querySelectorAll(".win-btn").forEach(btn => {
+    const active = btn.dataset.win === state.window;
+    btn.className = "win-btn px-2.5 py-1 text-xs " + (active ? "bg-[var(--primary)] text-[var(--primary-foreground)] font-medium" : "surface-tint-hover text-[var(--muted-foreground)]");
+  });
+
+  document.querySelectorAll(".nav-tab").forEach(btn => {
+    const active = btn.dataset.tab === state.tab;
+    btn.className = "nav-tab py-2.5 flex items-center gap-1.5 " + (active ? "tab-active" : "tab-idle");
+  });
+
+  const winLabel = state.window === "1h" ? "最近 1 小时" : state.window === "24h" ? "最近 24 小时" : "最近 7 天";
+  const flvLabel = state.flavor === "all" ? "全部渠道" : FLAVOR_LABELS[state.flavor];
+  const devLabel = state.device === "all" ? "全部设备" : state.device;
+  document.getElementById("contextMeta").innerHTML = `
+    <span>窗口: <b>${winLabel}</b> (UTC+8) · 切片: <b>${flvLabel}</b> / <b>${state.version === "all" ? "全部版本" : state.version}</b> / <b>${devLabel}</b></span>
+    <span>底层引擎: Bronze(raw_events) + Silver(turn_facts) + Gold(5m rollup) · 示例交互数据</span>
+  `;
+
+  const container = document.getElementById("viewContainer");
+  if (state.tab === "overview") container.innerHTML = renderOverview();
+  else if (state.tab === "turns") container.innerHTML = renderTurnsExplorer();
+  else if (state.tab === "live") container.innerHTML = renderLiveTail();
+  else if (state.tab === "domains") container.innerHTML = renderDomainsAndReleases();
+}
+
+render();
+</script>
+</body>
+</html>
