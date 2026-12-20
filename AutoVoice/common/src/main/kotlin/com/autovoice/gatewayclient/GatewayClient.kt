@@ -5,14 +5,15 @@ import com.autovoice.protocol.navigation.NavigationWire
 import com.google.gson.Gson
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.CompletableDeferred
-import kotlinx.coroutines.channels.BufferOverflow
+import kotlinx.coroutines.channels.Channel
 import kotlinx.coroutines.delay
-import kotlinx.coroutines.flow.MutableSharedFlow
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.StateFlow
-import kotlinx.coroutines.flow.filter
 import kotlinx.coroutines.flow.asStateFlow
+import kotlinx.coroutines.flow.flow
+import kotlinx.coroutines.runBlocking
+import kotlinx.coroutines.selects.select
 import kotlinx.coroutines.sync.Mutex
 import kotlinx.coroutines.sync.withLock
 import kotlinx.coroutines.withTimeoutOrNull
@@ -39,10 +40,6 @@ enum class GatewayConnectionState {
  *
  * 断线重连：仅在 [connect] 内重试（指数退避 backoffBaseMs 翻倍，默认 1s/2s/4s，
  * 最多 [maxRetries] 次重试），仍失败抛 [GatewayException]。`disconnect()` 幂等。
- *
- * 背压决策：事件流 [messages] 为 SharedFlow，replay=1（connect 后订阅可补到 ready）、
- * extraBufferCapacity=64、onBufferOverflow=SUSPEND。WebSocket listener 使用挂起式 emit，
- * 慢消费者会反压 socket 读取而不会静默丢失 PCM 分片。
  */
 class GatewayClient(
     private val url: String,
@@ -61,6 +58,8 @@ class GatewayClient(
     private val turnTerminal: Boolean = false,
 ) {
     companion object {
+        private const val EVENT_CAPACITY = 65 // replay + 64 pending
+        private const val BACKPRESSURE_MS = 500L
         const val TURN_TERMINAL_CAPABILITY = "turn_terminal_v1"
         const val TURN_CONTEXT_CAPABILITY = "turn_context_v1"
         const val NAVIGATION_EDIT_CAPABILITY = "navigation_edit_v1"
@@ -72,18 +71,60 @@ class GatewayClient(
         const val PROTOCOL_VERSION = "1.2"
     }
 
-    private val events = MutableSharedFlow<GatewayMessage>(
-        // replay=1：connect() 返回后订阅的消费者能立即补到最近一个事件（ready 在
-        // 无订阅者期间被 emit，否则会被丢弃）；active 订阅者不受影响，事件照常下发。
-        replay = 1,
-        extraBufferCapacity = 64,
-        onBufferOverflow = BufferOverflow.SUSPEND,
-    )
+    // One bounded FIFO per collector. Clear retired backlog before a resumed hello,
+    // even if an observer is still suspended processing a previously delivered frame.
+    private val subscribers = mutableSetOf<Channel<GatewayMessage>>()
+    private var replay: GatewayMessage? = null
 
-    /** 网关事件流：文本协议消息与 S2S 二进制 chunk；传输失败合成 error 事件。 */
-    val messages: Flow<GatewayMessage> = events.filter { message ->
-        // Test after dequeue, including replay. Only the latest disconnect diagnostic survives close.
-        synchronized(connectionLock) { message.connectionEpoch == current?.id || message === lastDisconnect }
+    val messages: Flow<GatewayMessage> = flow {
+        val queue = Channel<GatewayMessage>(EVENT_CAPACITY)
+        synchronized(connectionLock) {
+            replay?.let { queue.trySend(it) }
+            subscribers.add(queue)
+        }
+        try {
+            for (message in queue) {
+                val valid = synchronized(connectionLock) {
+                    message.connectionEpoch == current?.id || message === lastDisconnect
+                }
+                if (valid) emit(message)
+            }
+        } finally {
+            synchronized(connectionLock) { subscribers.remove(queue) }
+            queue.cancel()
+        }
+    }
+
+    private fun publish(owner: ConnectionEpoch, message: GatewayMessage) {
+        val targets = synchronized(connectionLock) {
+            if (current !== owner) return
+            replay = message
+            subscribers.toList()
+        }
+        // A send can resume an unconfined observer inline. Never invoke it under the socket lock.
+        val blocked = targets.filter { it.trySend(message).isFailure }
+        if (blocked.isEmpty()) return
+        // A remote close is read on this very thread. Fail the epoch instead of
+        // silently skipping PCM or parking the reader indefinitely.
+        val delivered = runBlocking {
+            withTimeoutOrNull(BACKPRESSURE_MS) {
+                for (queue in blocked) {
+                    if (owner.closed.isCompleted) break
+                    try {
+                        select<Unit> {
+                            owner.closed.onJoin { }
+                            queue.onSend(message) { }
+                        }
+                    } catch (cancelled: CancellationException) {
+                        if (synchronized(connectionLock) { queue in subscribers }) throw cancelled
+                    }
+                }
+                true
+            }
+        }
+        if (delivered == null && retire(owner, GatewayException("gateway event buffer full"))) {
+            owner.socket?.cancel()
+        }
     }
 
     private val mutableConnectionState = MutableStateFlow(GatewayConnectionState.DISCONNECTED)
@@ -231,25 +272,31 @@ class GatewayClient(
     }
 
     private fun retire(owner: ConnectionEpoch, cause: Throwable, diagnostic: GatewayMessage? = null): Boolean {
-        synchronized(connectionLock) {
+        val targets = synchronized(connectionLock) {
             if (current !== owner) return false
             current = null
             lastDisconnect = diagnostic
+            replay = diagnostic
             readyFrame = null
             serverCapabilities = emptySet()
             mutableConnectionState.value = GatewayConnectionState.DISCONNECTED
+            subscribers.toList()
         }
         val error = EpochFailure(owner.id, "connection retired", cause)
         owner.ready.completeExceptionally(error)
         owner.closed.completeExceptionally(error)
-        diagnostic?.let { events.tryEmit(it) }
+        if (diagnostic != null) targets.forEach { it.trySend(diagnostic) }
         return true
     }
 
     private suspend fun doConnect() {
         val owner = synchronized(connectionLock) {
             check(current == null)
+            // The previous socket can leave a full FIFO, including a suspended sender.
+            // No new producer exists yet, so only retired frames are drained.
+            for (queue in subscribers) while (queue.tryReceive().isSuccess) Unit
             lastDisconnect = null
+            replay = null
             ConnectionEpoch().also {
                 current = it
                 mutableConnectionState.value = GatewayConnectionState.CONNECTING
@@ -259,7 +306,7 @@ class GatewayClient(
             current === owner && (owner.socket == null || owner.socket === socket)
         }
         val listener = GatewayListener(
-            events, gson, owner.ready, owner.id, ::accepts,
+            { publish(owner, it) }, gson, owner.ready, owner.id, ::accepts,
             { socket, error, message -> if (accepts(socket)) retire(owner, error, message) },
             { synchronized(connectionLock) { if (current === owner) clearSessionContext() } },
         )

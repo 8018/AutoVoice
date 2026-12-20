@@ -4,11 +4,9 @@ import com.autovoice.voicecore.GatewayMessage
 import com.google.gson.Gson
 import com.google.gson.JsonObject
 import kotlinx.coroutines.CompletableDeferred
-import kotlinx.coroutines.flow.MutableSharedFlow
-import kotlinx.coroutines.runBlocking
 
 /**
- * WebSocket transport events → [MutableSharedFlow] 桥接（Task 15）。
+ * WebSocket transport events → GatewayClient 桥接（Task 15）。
  *
  * 职责：
  *  - 文本帧解析为 [GatewayMessage]（统一信封 `{"type":..., "payload":{...}}`）后挂起式 emit 进事件流；
@@ -22,7 +20,7 @@ import kotlinx.coroutines.runBlocking
  * 每连接一个实例，由 [GatewayClient.connect] 创建；事件流实例在多次连接间共享。
  */
 internal class GatewayListener(
-    private val events: MutableSharedFlow<GatewayMessage>,
+    private val publish: (GatewayMessage) -> Unit,
     private val gson: Gson = Gson(),
     private val ready: CompletableDeferred<GatewayMessage>,
     private val epoch: Long,
@@ -42,7 +40,7 @@ internal class GatewayListener(
         val emitted = msg ?: errorFrame("BAD_FRAME", "unparseable frame: $text")
         // Preserve protocol ordering and never drop S2S PCM when the consumer is slower
         // than the transport callback thread. Backpressure here naturally pauses socket reads.
-        runBlocking { events.emit(emitted) }
+        publish(emitted)
         if (emitted.type == "ready") {
             // connect 等待方可能已超时/取消：complete 返回 false 时忽略即可
             ready.complete(emitted)
@@ -61,9 +59,7 @@ internal class GatewayListener(
 
     override fun onBinary(socket: GatewaySocket, bytes: ByteArray) {
         if (!accepts(socket)) return
-        runBlocking {
-            events.emit(GatewayMessage("audio_reply_chunk", JsonObject(), bytes, epoch))
-        }
+        publish(GatewayMessage("audio_reply_chunk", JsonObject(), bytes, epoch))
     }
 
     override fun onFailure(socket: GatewaySocket, error: Throwable) {

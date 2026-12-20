@@ -33,9 +33,12 @@ class TravelGuideSession(
         if (state.turnId != turn && (state.visible || state.generating)) interrupt()
     }
 
-    @Synchronized fun admit(turn: String, segment: String?) {
+    fun admit(turn: String, segment: String?) = admitResolved(turn) { segment }
+
+    @Synchronized internal fun admitResolved(turn: String, resolve: (String) -> String?) {
         if (closed || turn.isBlank() || confirmedTurn?.let { it != turn } == true || state.turnId == turn) return
         if (state.generating) interrupt()
+        val segment = resolve(turn)
         if (segment.isNullOrBlank()) {
             update(TravelGuideSnapshot(turn, visible = true, error = "旅行指南连接不可用"))
             return

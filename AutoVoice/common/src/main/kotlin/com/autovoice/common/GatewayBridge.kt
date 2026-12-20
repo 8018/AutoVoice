@@ -37,7 +37,7 @@ internal class PendingSlot<T>(
     val segmentId: String,
     val utteranceId: String,
     val deferred: CompletableDeferred<T>,
-    val epoch: Long?,
+    val epoch: Long,
 )
 
 /** Correlate an inbound message with one request slot; missing id is accepted only if unambiguous. */
@@ -87,12 +87,11 @@ class GatewayBridge(
     private val binaryTarget = AtomicReference<ActiveStream?>(null)
     private val pendingTts = ConcurrentHashMap<String, PendingSlot<AudioReply>>()
     private val chatStream = AtomicReference<ActiveStream?>(null)
-    private sealed interface ChatReadyEvent {
-        data class Ready(val chatId: String) : ChatReadyEvent
-        data class Failed(val chatId: String, val error: GatewayRemoteException) : ChatReadyEvent
+    private class Chat(val id: String, val epoch: Long) {
+        val ready = CompletableDeferred<Unit>()
+        var hook: AutoCloseable? = null
     }
-    private val chatReady = Channel<ChatReadyEvent>(Channel.CONFLATED)
-    private val activeChatId = AtomicReference<String?>(null)
+    @Volatile private var chatOwner: Chat? = null
 
     /** TTS response listener is independent from ASR/NLU; error is intentionally multi-cast. */
     private inner class CloudTtsListener : MessageListener {
@@ -142,7 +141,6 @@ class GatewayBridge(
     fun close() {
         val cause = CancellationException("gateway owner closed")
         finishChat()
-        chatReady.cancel(cause)
         waits.close()
         pendingTts.values.forEach { it.deferred.cancel(cause) }
         pendingTts.clear()
@@ -217,8 +215,10 @@ class GatewayBridge(
         return epoch
     }
 
-    fun segmentForTurn(turnId: String): String? = synchronized(segmentByTurn) {
-        segmentByTurn[turnId]?.takeIf { it.first == client.connectionEpoch }?.second
+    fun segmentForTurn(turnId: String): String? = contentTarget(turnId)?.second
+
+    fun contentTarget(turnId: String): Pair<Long, String>? = synchronized(segmentByTurn) {
+        segmentByTurn[turnId]?.takeIf { it.first == client.connectionEpoch }
     }
 
     fun clearReplySlot(deferred: CompletableDeferred<Reply>) = waits.clear(deferred)
@@ -227,16 +227,23 @@ class GatewayBridge(
         streams[segmentId]?.wait?.fail(TurnRetired("stream cancelled"))
     }
 
-    fun newTtsSlot(segmentId: String, utteranceId: String = ""): CompletableDeferred<AudioReply> {
+    fun requireEpoch() = client.requireEpoch()
+
+    fun onEpochClosed(epoch: Long, callback: (Long, Throwable) -> Unit) =
+        client.onEpochClosed(epoch, callback)
+
+    fun newTtsSlot(segmentId: String, utteranceId: String = "", epoch: Long = requireEpoch()): CompletableDeferred<AudioReply> {
         val deferred = CompletableDeferred<AudioReply>()
-        val slot = PendingSlot(segmentId, utteranceId, deferred, client.connectionEpoch)
-        pendingTts[segmentId] = slot
-        slot.epoch?.let { epoch ->
-            val hook = client.onEpochClosed(epoch) { _, error -> deferred.completeExceptionally(error) }
-            deferred.invokeOnCompletion {
-                pendingTts.remove(segmentId, slot)
-                hook.close()
-            }
+        val slot = PendingSlot(segmentId, utteranceId, deferred, epoch)
+        pendingTts.compute(segmentId) { _, current ->
+            if (client.connectionEpoch != epoch) throw GatewayException("TTS connection retired")
+            check(current?.epoch != epoch) { "duplicate TTS segment" }
+            slot
+        }
+        val hook = client.onEpochClosed(epoch) { _, error -> deferred.completeExceptionally(error) }
+        deferred.invokeOnCompletion {
+            pendingTts.remove(segmentId, slot)
+            hook.close()
         }
         return deferred
     }
@@ -247,33 +254,42 @@ class GatewayBridge(
         }
     }
 
-    fun beginChat(chatId: String) {
+    internal fun ownsChat(id: String, epoch: Long): Boolean =
+        chatOwner?.let { it.id == id && it.epoch == epoch && client.connectionEpoch == epoch } == true
+
+    @Synchronized fun beginChat(chatId: String, epoch: Long = requireEpoch()) {
         require(chatId.isNotBlank())
+        if (epoch != client.connectionEpoch) throw GatewayException("chat connection retired")
         finishChat()
-        activeChatId.set(chatId)
+        val owner = Chat(chatId, epoch)
+        chatOwner = owner
+        owner.hook = client.onEpochClosed(epoch) { _, _ -> finishChat(owner) }
     }
 
     suspend fun awaitChatReady(chatId: String) {
-        withTimeoutOrNull(8_000) {
-            while (true) {
-                val received = chatReady.receive()
-                when (received) {
-                    is ChatReadyEvent.Ready ->
-                        if (received.chatId.isBlank() || received.chatId == chatId) break
-                    is ChatReadyEvent.Failed ->
-                        if (received.chatId.isBlank() || received.chatId == chatId) throw received.error
-                }
-            }
-        }
+        val owner = chatOwner?.takeIf { it.id == chatId }
+            ?: throw CancellationException("chat replaced")
+        withTimeoutOrNull(8_000) { owner.ready.await() }
             ?: throw GatewayException("chat_ready timeout")
     }
 
-    fun finishChat() {
-        activeChatId.set(null)
+    fun finishChat(chatId: String? = null) {
+        chatOwner?.takeIf { chatId == null || it.id == chatId }?.let { finishChat(it) }
+    }
+
+    @Synchronized private fun finishChat(owner: Chat) {
+        if (chatOwner !== owner) return
+        chatOwner = null
+        owner.hook?.close()
+        owner.ready.cancel()
+        stopChatStream()
+    }
+
+    private fun stopChatStream() {
         chatStream.getAndSet(null)?.let { stream ->
             binaryTarget.compareAndSet(stream, null)
             val stopped = CancellationException("realtime chat finished")
-            stream.chunks.close(stopped)
+            stream.chunks.cancel(stopped)
             stream.completion.completeExceptionally(stopped)
         }
     }
@@ -312,13 +328,16 @@ class GatewayBridge(
                 val stream = ActiveStream(segment, chunks, completion,
                     msg.connectionEpoch, slot, reply.takeIf { !chat && client.navigationProposals })
                 if (slot == null) {
-                    chatStream.getAndSet(stream)?.let { previous ->
-                        val replaced = CancellationException("replaced by realtime response")
-                        previous.chunks.close(replaced)
-                        previous.completion.completeExceptionally(replaced)
+                    synchronized(this) {
+                        if (matchingChat(msg) == null) return
+                        chatStream.getAndSet(stream)?.let { previous ->
+                            val replaced = CancellationException("replaced by realtime response")
+                            previous.chunks.close(replaced)
+                            previous.completion.completeExceptionally(replaced)
+                        }
+                        binaryTarget.set(stream)
+                        onChatReply(reply)
                     }
-                    binaryTarget.set(stream)
-                    onChatReply(reply)
                     return
                 }
                 if (streams.putIfAbsent(segment, stream) != null) return
@@ -383,11 +402,10 @@ class GatewayBridge(
         }
     }
 
-    private fun handleChat(msg: GatewayMessage) {
+    @Synchronized private fun handleChat(msg: GatewayMessage) {
+        val owner = matchingChat(msg) ?: return
         when (msg.type) {
-            "chat_ready" -> chatReady.trySend(ChatReadyEvent.Ready(
-                msg.payload.get("chatId")?.takeIf { it.isJsonPrimitive }?.asString ?: "",
-            ))
+            "chat_ready" -> owner.ready.complete(Unit)
             "chat_speech_started" -> {
                 chatStream.getAndSet(null)?.let { stream ->
                     binaryTarget.compareAndSet(stream, null)
@@ -408,14 +426,19 @@ class GatewayBridge(
             (message.type == "error" && message.payload.get("code")
                 ?.takeIf { it.isJsonPrimitive }?.asString?.startsWith("CHAT_") == true)
         if (!chat) return false
-        val currentId = activeChatId.get() ?: return true
+        return matchingChat(message) == null
+    }
+
+    private fun matchingChat(message: GatewayMessage): Chat? {
+        val owner = chatOwner ?: return null
         val messageId = message.payload.get("chatId")?.takeIf { it.isJsonPrimitive }?.asString
-        return !messageId.isNullOrBlank() && messageId != currentId
+        return owner.takeIf { it.epoch == message.connectionEpoch && it.epoch == client.connectionEpoch &&
+            (messageId.isNullOrBlank() || messageId == it.id) }
     }
 
     private fun handleTtsResponse(msg: GatewayMessage) {
         val slot = findSlot(msg.payload, pendingTts) ?: return
-        if (slot.epoch != null && slot.epoch != msg.connectionEpoch) return
+        if (slot.epoch != msg.connectionEpoch) return
         parser.tts(msg.payload)?.let { slot.deferred.complete(it) }
     }
 
@@ -424,11 +447,14 @@ class GatewayBridge(
         val message = msg.payload.get("message")?.takeIf { it.isJsonPrimitive }?.asString ?: "网关错误"
         val error = GatewayRemoteException(code, "$message [$code]")
         if (code.startsWith("CHAT_")) {
-            val chatId = msg.payload.get("chatId")?.takeIf { it.isJsonPrimitive }?.asString ?: ""
-            chatReady.trySend(ChatReadyEvent.Failed(chatId, error))
-            if (code == "CHAT_STREAM_FAILED" || code == "CHAT_STREAM_CLOSED") {
-                finishChat()
-                onChatFailure()
+            synchronized(this) {
+                val owner = matchingChat(msg) ?: return
+                owner.ready.completeExceptionally(error)
+                if (code == "CHAT_STREAM_FAILED" || code == "CHAT_STREAM_CLOSED") {
+                    if (chatOwner !== owner) return
+                    stopChatStream()
+                    onChatFailure()
+                }
             }
             return
         }
@@ -445,7 +471,7 @@ class GatewayBridge(
         val affected = if (segmentId == null && code.startsWith("CONNECTION_")) {
             pendingTts.values.filter { it.epoch == msg.connectionEpoch }
         } else listOfNotNull(segmentId?.let(pendingTts::get))
-        affected.filter { it.epoch == null || it.epoch == msg.connectionEpoch }
+        affected.filter { it.epoch == msg.connectionEpoch }
             .forEach { it.deferred.completeExceptionally(error) }
     }
 
