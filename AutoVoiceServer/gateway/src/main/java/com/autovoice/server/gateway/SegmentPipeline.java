@@ -494,9 +494,10 @@ public final class SegmentPipeline {
         }
 
         private static boolean isAirConControl(Intent intent) {
+            // BEGIN generated operations
             if (intent == null || !"climate".equals(intent.domain())) return false;
-            return "apply".equals(intent.intent()) || "power_on".equals(intent.intent()) || "power_off".equals(intent.intent())
-                    || "set_temperature".equals(intent.intent());
+            return "apply".equals(intent.intent()) || "power_on".equals(intent.intent()) || "power_off".equals(intent.intent()) || "set_temperature".equals(intent.intent());
+            // END generated operations
         }
     }
 }

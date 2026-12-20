@@ -290,14 +290,17 @@ public final class RaceArbiter {
                 .thenApply(ArbiterDecision::reply);
     }
 
+    private static boolean hasEmptySlots(Intent intent) {
+        return intent.slots() != null && intent.slots().isEmpty();
+    }
+
     private static boolean isPriorityNluCommand(Intent intent) {
+        // BEGIN generated operations
         if ("conversation".equals(intent.domain()) && "exit_dialogue".equals(intent.intent())) return true;
-        if ("navigation".equals(intent.domain()) && "stop_navigation".equals(intent.intent()))
-            return intent.slots() != null && intent.slots().isEmpty();
+        if ("navigation".equals(intent.domain()) && "stop_navigation".equals(intent.intent())) return hasEmptySlots(intent);
         if (!"climate".equals(intent.domain())) return false;
-        return "apply".equals(intent.intent()) || "power_on".equals(intent.intent())
-                || "power_off".equals(intent.intent())
-                || "set_temperature".equals(intent.intent());
+        return "apply".equals(intent.intent()) || "power_on".equals(intent.intent()) || "power_off".equals(intent.intent()) || "set_temperature".equals(intent.intent());
+        // END generated operations
     }
 
     private DecisionEntry entry(String utteranceId, String route, String reason) {
