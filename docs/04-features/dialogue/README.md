@@ -8,6 +8,7 @@
 |---|---|---|
 | 实施计划 | [轮次生命周期与网关隔离开发计划](../../superpowers/plans/2026-12-20-turn-lifecycle/README.md) | `docs/superpowers/plans/2026-12-20-turn-lifecycle/README.md` |
 | 验收与验证 | [轮次生命周期测试与验收册](../../superpowers/plans/2026-12-20-turn-lifecycle/acceptance.md) | `docs/superpowers/plans/2026-12-20-turn-lifecycle/acceptance.md` |
+| 验收与验证 | [轮次生命周期端云测试契约](../../qa/turn-lifecycle-acceptance.md) | `docs/qa/turn-lifecycle-acceptance.md` |
 | 架构设计 | [对话事件顺序与采集资源归属](../../conversation-event-order.md) | `docs/conversation-event-order.md` |
 | 验收与验证 | [端云退出当前对话：实现与验收](../../dialogue-exit-validation.md) | `docs/dialogue-exit-validation.md` |
 | 架构设计 | [DM 与导航多轮对话架构方案](../../dialogue-manager-task-architecture.md) | `docs/dialogue-manager-task-architecture.md` |
