@@ -23,4 +23,27 @@ final class TurnOutputPermitTest {
         assertFalse(oldTurn.revoke(TurnOutputPermit.RevocationReason.CANCELLED));
         assertEquals(TurnOutputPermit.RevocationReason.SUPERSEDED, oldTurn.reason());
     }
+
+    @Test
+    void futureCallbacksNeverRunUnderPermitMonitor() {
+        var permit = new TurnOutputPermit("u1", "s1");
+        var locked = permit.revoked().thenApply(reason -> Thread.holdsLock(permit));
+        permit.revoke(TurnOutputPermit.RevocationReason.CANCELLED);
+        assertFalse(locked.join());
+    }
+
+    @Test
+    void markingDoesNotWaitForAlreadyAdmittedOutput() throws Exception {
+        var permit = new TurnOutputPermit("u1", "s1");
+        try (var workers = java.util.concurrent.Executors.newVirtualThreadPerTaskExecutor()) {
+            synchronized (permit) {
+                var marked = workers.submit(() -> permit.markRevoked(TurnOutputPermit.RevocationReason.SUPERSEDED));
+                assertTrue(marked.get(5, java.util.concurrent.TimeUnit.SECONDS));
+                assertFalse(permit.allowsOutput());
+                assertFalse(permit.revoked().isDone());
+            }
+            permit.wake();
+            assertTrue(permit.revoked().isDone());
+        }
+    }
 }
