@@ -4,6 +4,8 @@ import com.autovoice.server.contracts.SessionContext;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
 import org.springframework.web.socket.BinaryMessage;
+import org.springframework.web.socket.adapter.NativeWebSocketSession;
+import org.springframework.web.socket.handler.WebSocketSessionDecorator;
 import org.springframework.web.socket.CloseStatus;
 import org.springframework.web.socket.TextMessage;
 import org.springframework.web.socket.WebSocketSession;
@@ -115,13 +117,46 @@ final class GatewayDownlink {
         WriterHandle(WebSocketSession session, long epoch, int limit, Consumer<WriterHandle> failed) {
             this.session = session;
             this.epoch = epoch;
-            writer = new ConnectionWriter(epoch, limit, SEND_TIME_LIMIT_MS, System::nanoTime, frame -> {
-                if (!session.isOpen()) throw new IOException("socket closed");
-                session.sendMessage(frame.binary() == null
-                        ? new TextMessage(frame.text()) : new BinaryMessage(frame.binary()));
-            }, (source, cause) -> {
+            writer = new ConnectionWriter(epoch, limit, SEND_TIME_LIMIT_MS, System::nanoTime, this::send, (source, cause) -> {
                 if (cause != ConnectionWriter.Cause.CLOSED) failed.accept(this);
             });
+        }
+
+        private void send(OutboundFrame frame) throws IOException {
+            if (!session.isOpen()) throw new IOException("socket closed");
+            var message = frame.binary() == null ? new TextMessage(frame.text()) : new BinaryMessage(frame.binary());
+            var raw = WebSocketSessionDecorator.unwrap(session);
+            var nativeSession = raw instanceof NativeWebSocketSession adapter
+                    ? adapter.getNativeSession(jakarta.websocket.Session.class) : null;
+            if (nativeSession == null) {
+                session.sendMessage(message);
+                return;
+            }
+            var properties = nativeSession.getUserProperties();
+            withSendBudget(properties, writer.checkDeadline(), () -> session.sendMessage(message));
+        }
+    }
+
+    @FunctionalInterface
+    interface Send { void run() throws IOException; }
+
+    // Closing a session may leave Tomcat's blocking BasicRemote write waiting for its own timeout.
+    // Each frame has a different admission time, so restore the configured limit after each send.
+    static void withSendBudget(Map<String, Object> properties, long nanos, Send send) throws IOException {
+        if (nanos <= 0) throw new IOException("write deadline expired");
+        String key = org.apache.tomcat.websocket.Constants.BLOCKING_SEND_TIMEOUT_PROPERTY;
+        long millis = Math.ceilDiv(nanos, 1_000_000L);
+        Object previous = properties.get(key);
+        if (previous instanceof Long limit && limit > 0 && limit <= millis) {
+            send.run();
+            return;
+        }
+        properties.put(key, millis);
+        try {
+            send.run();
+        } finally {
+            if (previous == null) properties.remove(key, millis);
+            else properties.replace(key, millis, previous);
         }
     }
 

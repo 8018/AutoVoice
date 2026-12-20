@@ -156,8 +156,8 @@ final class ConnectionWriter {
             result = Result.FAILED;
         } finally {
             synchronized (this) {
-                if (result == Result.FAILED) invalidate(Cause.FAILURE);
                 if (checkDeadline() <= 0 && result == Result.WRITTEN) result = Result.FAILED;
+                if (result == Result.FAILED) invalidate(Cause.FAILURE);
                 bytes -= entry.bytes;
                 active = null;
                 watchdog.headChanged();
