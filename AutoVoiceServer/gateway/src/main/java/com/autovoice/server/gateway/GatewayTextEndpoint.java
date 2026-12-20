@@ -8,6 +8,7 @@ import com.autovoice.server.contracts.OnlineTextProvider;
 import com.autovoice.server.contracts.Reply;
 import com.autovoice.server.contracts.SessionContext;
 import com.autovoice.server.contracts.OnlineAudioSink;
+import com.autovoice.server.contracts.OperationSink;
 
 import java.util.Map;
 import java.util.Objects;
@@ -70,12 +71,13 @@ final class GatewayTextEndpoint {
 
     SegmentPipeline.SegmentResult process(TextRequest request, SessionContext context,
                                           CompletableFuture<?> stopWaiting, OnlineAudioSink sink) {
-        return process(request, context, stopWaiting, sink, com.autovoice.server.nlu.NluService.NONE, null);
+        return process(request, context, stopWaiting, sink, com.autovoice.server.nlu.NluService.NONE, null, null);
     }
 
     SegmentPipeline.SegmentResult process(TextRequest request, SessionContext context,
             CompletableFuture<?> stopWaiting, OnlineAudioSink sink,
-            com.autovoice.server.nlu.NluService nlu, com.autovoice.server.arbitration.RaceArbiter arbiter) {
+            com.autovoice.server.nlu.NluService nlu, com.autovoice.server.arbitration.RaceArbiter arbiter,
+            TurnDeadline deadline) {
         if (stopWaiting.isDone()) return null;
         long start = System.nanoTime();
         var nluEnd = TIMING ? new java.util.concurrent.atomic.AtomicLong() : null;
@@ -87,14 +89,11 @@ final class GatewayTextEndpoint {
         SessionContext inputContext = ContentSafety.cleanMemory(context).withAttr("businessContext", request.businessContext());
         boolean denied = ContentSafety.blockedInput(request.text(), inputContext);
         long reviewed = System.nanoTime();
+        if (deadline != null && deadline.remainingNanos() == 0) return null;
         CompletableFuture<OnlineSpeechResult> future = denied
                 ? CompletableFuture.completedFuture(new OnlineSpeechResult(Reply.ofText(ContentSafety.REFUSAL), ""))
                 : provider.processText(
-                request.text(), inputContext, request.utteranceId(), new OnlineAudioSink() {
-                    @Override public void onDocument(String operation, String text) {
-                        sink.onDocument(operation, text);
-                    }
-                });
+                request.text(), inputContext, request.utteranceId(), OperationSink.documents(sink));
         if (TIMING) future = future.whenComplete((v,e) -> modelEnd.set(System.nanoTime()));
         CompletableFuture<?> selected = future;
         if (arbiter != null) {
@@ -103,8 +102,10 @@ final class GatewayTextEndpoint {
             selected = decision.thenApply(d -> "nlu_won".equals(d.reason())
                     ? SegmentPipeline.SegmentResult.command(d, "") : new OnlineSpeechResult(d.reply(), ""));
         }
-        Object settled = CompletableFuture.anyOf(
-                selected.orTimeout(PROCESS_TIMEOUT_SECONDS, TimeUnit.SECONDS), stopWaiting).join();
+        // Gateway calls already have a queue-inclusive alarm that wakes stopWaiting.
+        // Keep the original standalone guard without restarting it on dequeue.
+        if (deadline == null) selected.orTimeout(PROCESS_TIMEOUT_SECONDS, TimeUnit.SECONDS);
+        Object settled = CompletableFuture.anyOf(selected, stopWaiting).join();
         if (stopWaiting.isDone()) return null;
         if (TIMING) {
             long end = System.nanoTime();

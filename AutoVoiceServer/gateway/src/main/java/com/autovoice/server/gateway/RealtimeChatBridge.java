@@ -29,6 +29,7 @@ final class RealtimeChatBridge implements AutoCloseable {
     private final AtomicBoolean requested = new AtomicBoolean();
     private final AtomicBoolean opening = new AtomicBoolean();
     private final AtomicReference<Generation> openingGeneration = new AtomicReference<>();
+    private final AtomicReference<GatewayDownlink.ChatOwner> latest = new AtomicReference<>();
     private final AtomicReference<Generation> active = new AtomicReference<>();
     private final AtomicReference<String> requestedChatId = new AtomicReference<>();
     private final AtomicLong responseSequence = new AtomicLong();
@@ -58,6 +59,8 @@ final class RealtimeChatBridge implements AutoCloseable {
         }
         if (!opening.compareAndSet(false, true)) return;
         Generation generation = new Generation(chatId);
+        latest.set(generation.owner);
+        generation.writer = downlink.handle(webSocket);
         openingGeneration.set(generation);
         if (provider == null) {
             openingGeneration.compareAndSet(generation, null);
@@ -66,8 +69,10 @@ final class RealtimeChatBridge implements AutoCloseable {
             return;
         }
         try {
+            downlink.drain.observe(generation.finished);
             executor.submit(() -> open(snapshot, generation));
         } catch (RejectedExecutionException rejected) {
+            generation.finished.complete(null);
             openingGeneration.compareAndSet(generation, null);
             opening.set(false);
             error(generation, "CHAT_CONNECT_FAILED", "realtime chat executor is unavailable");
@@ -99,7 +104,11 @@ final class RealtimeChatBridge implements AutoCloseable {
         requestedChatId.set(null);
         Generation openingNow = openingGeneration.getAndSet(null);
         if (openingNow != null) {
-            synchronized (openingNow) { openingNow.closed.set(true); }
+            synchronized (openingNow) {
+                openingNow.closed.set(true);
+                openingNow.finished.complete(null);
+                openingNow.owner.finished = !openingNow.graceful;
+            }
         }
         closeActive();
     }
@@ -121,7 +130,7 @@ final class RealtimeChatBridge implements AutoCloseable {
                     closeQuietly(session);
                     return;
                 }
-                downlink.send(webSocket, "chat_ready", Map.of(
+                output(generation).send(webSocket, "chat_ready", Map.of(
                         "sessionId", snapshot.sessionId(), "chatId", generation.chatId));
             }
         } catch (RuntimeException failure) {
@@ -137,9 +146,15 @@ final class RealtimeChatBridge implements AutoCloseable {
         } finally {
             openingGeneration.compareAndSet(generation, null);
             opening.set(false);
+            if (active.get() != generation) generation.finished.complete(null);
             String next = requestedChatId.get();
             if (next != null && !next.equals(generation.chatId) && active.get() == null) start(next);
         }
+    }
+
+    private GatewayDownlink output(Generation generation) {
+        return downlink.guarded(generation.writer, generation.owner,
+                () -> latest.get() == generation.owner && (isLive(generation) || generation.graceful));
     }
 
     private boolean isLive(Generation generation) {
@@ -172,7 +187,7 @@ final class RealtimeChatBridge implements AutoCloseable {
                     responseStarted = false;
                     SessionContext value = context.get();
                     if (value != null) {
-                        downlink.send(webSocket, "chat_speech_started",
+                        output(generation).send(webSocket, "chat_speech_started",
                                 Map.of("sessionId", value.sessionId(), "chatId", generation.chatId));
                     }
                 });
@@ -186,7 +201,7 @@ final class RealtimeChatBridge implements AutoCloseable {
                     payload.put("isFinal", isFinal);
                     payload.put("chat", true);
                     payload.put("chatId", generation.chatId);
-                    downlink.send(webSocket, "asr_partial", payload);
+                    output(generation).send(webSocket, "asr_partial", payload);
                 });
             }
 
@@ -201,13 +216,13 @@ final class RealtimeChatBridge implements AutoCloseable {
                     payload.put("encoding", encoding);
                     payload.put("chat", true);
                     payload.put("chatId", generation.chatId);
-                    downlink.send(webSocket, "audio_reply_start", payload);
+                    output(generation).send(webSocket, "audio_reply_start", payload);
                 });
             }
 
             @Override public void onChunk(byte[] pcm) {
                 if (pcm != null && pcm.length > 0) {
-                    emitIfLive(generation, () -> downlink.sendBinary(webSocket, pcm));
+                    emitIfLive(generation, () -> output(generation).sendBinary(webSocket, pcm));
                 }
             }
 
@@ -220,7 +235,7 @@ final class RealtimeChatBridge implements AutoCloseable {
                     payload.put("isFinal", isFinal);
                     payload.put("chat", true);
                     payload.put("chatId", generation.chatId);
-                    downlink.send(webSocket, "reply_partial", payload);
+                    output(generation).send(webSocket, "reply_partial", payload);
                 });
             }
 
@@ -234,11 +249,12 @@ final class RealtimeChatBridge implements AutoCloseable {
                     payload.put("chatId", generation.chatId);
                     if (text != null && !text.isBlank()) payload.put("speakText", text);
                     if (intent != null) payload.put("intent", intent);
-                    downlink.send(webSocket, "audio_reply_end", payload);
+                    output(generation).send(webSocket, "audio_reply_end", payload);
                     responseSegment = null;
                     responseStarted = false;
                     if (intent != null && "conversation".equals(intent.domain())
                             && "exit_chat".equals(intent.intent())) {
+                        generation.graceful = true;
                         finish(generation.chatId);
                     }
                 });
@@ -259,6 +275,7 @@ final class RealtimeChatBridge implements AutoCloseable {
                                 failure != null ? String.valueOf(failure.getMessage()) : "realtime chat closed");
                     }
                 }
+                generation.finished.complete(null);
             }
         };
     }
@@ -268,13 +285,17 @@ final class RealtimeChatBridge implements AutoCloseable {
         if (generation != null) {
             synchronized (generation) {
                 generation.closed.set(true);
+                generation.owner.finished = !generation.graceful;
                 if (generation.session != null) closeQuietly(generation.session);
             }
+            generation.finished.complete(null);
         }
     }
 
     private void error(Generation generation, String code, String message) {
-        downlink.sendError(webSocket, context.get(), code,
+        downlink.guarded(generation.writer, generation.owner,
+                () -> latest.get() == generation.owner && !generation.owner.finished)
+                .sendError(webSocket, context.get(), code,
                 message == null ? "unknown realtime chat error" : message, segmentId.get(),
                 generation.chatId);
     }
@@ -287,7 +308,11 @@ final class RealtimeChatBridge implements AutoCloseable {
     }
 
     private static final class Generation {
+        private final java.util.concurrent.CompletableFuture<Void> finished = new java.util.concurrent.CompletableFuture<>();
         private final String chatId;
+        private final GatewayDownlink.ChatOwner owner = new GatewayDownlink.ChatOwner();
+        private GatewayDownlink.WriterHandle writer;
+        private volatile boolean graceful;
         private final AtomicBoolean closed = new AtomicBoolean();
         private volatile RealtimeChatSession session;
 

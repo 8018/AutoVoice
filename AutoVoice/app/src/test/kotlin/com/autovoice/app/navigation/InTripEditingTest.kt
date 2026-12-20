@@ -17,13 +17,58 @@ class InTripEditingTest {
     private var time = 0L
     private val edit = InTripEditing({ active }, { current }, { panel = it },
         { _, _, done -> previews.add(done) },
-        { _, trip, refs, _, valid -> if (valid()) { evidence = refs; sent.add(trip) } }, now = { time })
+        { _, trip, refs, _, ticket -> ticket.finish(true) { evidence = refs; sent.add(trip); "已提交" } }, now = { time })
+
+    @Test fun delayedConfirmationRechecksRemainingStopsEvenOnTheSamePath() {
+        lateinit var ticket: InTripEditing.Ticket
+        val editor = InTripEditing({ active }, { current }, { panel = it },
+            { _, _, done -> done("路线") },
+            { _, _, _, _, pending -> ticket = pending }, now = { time })
+        editor.accept(editor.capture(), "删除第二个", null)
+        val shown = panel!!
+        editor.presented(shown)
+        editor.click(shown, shown.confirm)
+        current = base.copy(waypoints = base.waypoints.drop(1))
+        assertTrue(ticket.finish(true) { error("驶过站点不可提交") }!!.contains("重新规划"))
+        assertNull(ticket.finish(false) { error("不可重复认领") })
+        assertNull(panel)
+        assertNull(editor.accept(editor.capture(), "重新预览", null))
+    }
+
+    @Test fun unverifiedProgressCannotHidePassedStopsDuringLookup() {
+        var route = MapActiveTrip(MapTripIdentity("trip", 1, "path"), base)
+        var verified = true
+        lateinit var ticket: InTripEditing.Ticket
+        val editor = InTripEditing({ "trip:1:path" }, { route.trip.takeIf { verified } }, { panel = it },
+            { _, _, done -> done("路线") }, { _, _, _, _, pending -> ticket = pending }, activeRoute = { route })
+        editor.accept(editor.capture(), "删除超市", null)
+        val shown = requireNotNull(panel)
+        editor.presented(shown)
+        editor.click(shown, requireNotNull(shown.confirm))
+        verified = false
+        route = route.copy(trip = base.copy(waypoints = base.waypoints.drop(1)),
+            passedWaypoints = route.remainingWaypoints.take(1), remainingWaypoints = route.remainingWaypoints.drop(1))
+        assertTrue(ticket.finish(false) { error("地点核验失败不可提交") }!!.contains("重新规划"))
+        assertNull(panel)
+        verified = true
+        assertNull(editor.accept(editor.capture(), "重新预览", null))
+    }
+
+    @Test fun samePathProgressBeforeConfirmationCannotSubmitTheDisplayedDraft() {
+        say("删除第二个")
+        previews.single()("路线")
+        val shown = panel!!
+        edit.presented(shown)
+        current = base.copy(waypoints = base.waypoints.drop(1))
+        assertEquals("行程已变化，请重新确认", edit.click(shown, shown.confirm))
+        assertTrue(sent.isEmpty())
+    }
 
     private fun say(text: String) = edit.accept(edit.capture(), text, null)
 
     private fun externalEditor() = InTripEditing({ active }, { current }, { panel = it },
         { _, _, done -> done("外部高德路线") },
-        { _, trip, refs, _, valid -> if (valid()) { evidence = refs; sent.add(trip) } },
+        { _, trip, refs, _, ticket -> ticket.finish(true) { evidence = refs; sent.add(trip); "已提交" } },
         now = { time }, searchAlong = { _, _, _ -> error("外部地图不能调用应用内的沿途查找") },
         external = { true })
 
@@ -294,7 +339,7 @@ class InTripEditingTest {
         val calls = mutableListOf<MapAlongCategory>()
         val editor = InTripEditing({ "trip:1:path" }, { base }, { panel = it },
             { _, _, done -> previews.add(done) },
-            { _, trip, _, _, valid -> if (valid()) sent.add(trip) },
+            { _, trip, _, _, ticket -> ticket.finish(true) { sent.add(trip); "已提交" } },
             along = { search }, activeRoute = { route }, searchAlong = { category, valid, done ->
                 assertTrue(valid())
                 calls.add(category)
@@ -433,7 +478,7 @@ class InTripEditingTest {
         var verified = true
         val editor = InTripEditing({ "trip:${route.identity.revision}:path" }, { route.trip.takeIf { verified } },
             { panel = it }, { _, _, done -> previews.add(done) },
-            { _, trip, _, _, valid -> if (valid()) sent.add(trip) }, activeRoute = { route })
+            { _, trip, _, _, ticket -> ticket.finish(true) { sent.add(trip); "已提交" } }, activeRoute = { route })
         editor.accept(editor.capture(), "删除超市", null)
         previews.single()("旧路线")
         editor.presented(panel!!)
@@ -816,7 +861,7 @@ class InTripEditingTest {
         val search = MapSearch("op", id, listOf(MapAlongStop(NavigationTarget("水站", 31.0, 112.0))))
         val snapshot = NavigationRouteSnapshot(active = MapActiveTrip(id, base), search = search)
         val fromMap = InTripEditing({ active }, { base }, { panel = it }, { _, _, done -> done("预览") },
-            { _, trip, _, _, valid -> if (valid()) sent.add(trip) }, along = { search })
+            { _, trip, _, _, ticket -> ticket.finish(true) { sent.add(trip); "已提交" } }, along = { search })
         fromMap.fromMap(snapshot.copy(search = search.copy(operationId = "old")), 0)
         assertNull(panel)
         fromMap.fromMap(snapshot, 0)
@@ -1001,7 +1046,7 @@ class InTripEditingTest {
         val snapshot = NavigationRouteSnapshot(active = MapActiveTrip(id, base), search = search)
         val editor = InTripEditing({ "trip:1:path" }, { base }, { panel = it },
             { _, _, done -> previews.add(done) },
-            { _, trip, _, _, valid -> if (valid()) sent.add(trip) }, along = { latest })
+            { _, trip, _, _, ticket -> ticket.finish(true) { sent.add(trip); "已提交" } }, along = { latest })
         fun add(text: String) = editor.accept(editor.capture(), text, null)
         assertTrue(add("第一个加进去")!!.contains("先搜索"))
         latest = search.copy(identity = id.copy(revision = 2))

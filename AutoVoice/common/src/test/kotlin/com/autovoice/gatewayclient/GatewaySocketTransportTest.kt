@@ -1,12 +1,27 @@
 package com.autovoice.gatewayclient
 
 import com.autovoice.common.CloudConnectionOutcome
+import com.autovoice.common.GatewayConnectionOwner
 import com.autovoice.common.GatewaySession
+import com.autovoice.voicecore.CloudConfig
+import okhttp3.Response
+import okhttp3.WebSocket
+import okhttp3.WebSocketListener
+import okhttp3.mockwebserver.MockResponse
+import okhttp3.mockwebserver.MockWebServer
 import com.autovoice.common.GatewayProtocolSender
 import com.autovoice.protocol.navigation.NavigationWire
 import com.google.gson.JsonObject
 import com.google.gson.JsonParser
+import kotlinx.coroutines.CompletableDeferred
+import kotlinx.coroutines.CoroutineStart
+import kotlinx.coroutines.async
+import kotlinx.coroutines.cancelAndJoin
+import kotlinx.coroutines.flow.first
+import kotlinx.coroutines.launch
 import kotlinx.coroutines.runBlocking
+import kotlinx.coroutines.withTimeout
+import kotlinx.coroutines.yield
 import org.junit.jupiter.api.Assertions.assertEquals
 import org.junit.jupiter.api.Assertions.assertFalse
 import org.junit.jupiter.api.Assertions.assertTrue
@@ -14,7 +29,7 @@ import org.junit.jupiter.api.Test
 
 class GatewaySocketTransportTest {
     private class FakeSocket(
-        private val listener: GatewaySocketListener,
+        val listener: GatewaySocketListener,
         private val readyPayload: String = """{"sessionId":"session-1"}""",
     ) : GatewaySocket {
         val texts = mutableListOf<String>()
@@ -204,5 +219,172 @@ class GatewaySocketTransportTest {
         assertTrue(socket.closed)
         assertFalse(socket.cancelled)
         assertEquals(GatewayConnectionState.DISCONNECTED, client.connectionState.value)
+    }
+
+    @Test
+    fun `WAIT-04 buffered and late frames cannot reach a resumed session`() = runBlocking {
+        val sockets = mutableListOf<FakeSocket>()
+        val client = GatewayClient("ws://test", GatewaySocketTransport { _, listener ->
+            FakeSocket(listener).also(sockets::add)
+        })
+        client.connect()
+        val old = sockets.single()
+        val received = mutableListOf<String>()
+        val gate = CompletableDeferred<Unit>()
+        val job = launch(start = CoroutineStart.UNDISPATCHED) {
+            client.messages.collect { gate.await(); received += it.type }
+        }
+        val reply = """{"type":"reply","payload":{"utteranceId":"u1","segmentId":"s1","requestId":"r7"}}"""
+        old.listener.onText(old, reply)
+        old.listener.onBinary(old, byteArrayOf(1))
+        client.disconnect()
+        client.connect()
+        old.listener.onText(old, """{"type":"ready","payload":{"sessionId":"stale"}}""")
+        old.listener.onText(old, """{"type":"error","payload":{"code":"SESSION_EXPIRED"}}""")
+        old.listener.onText(old, reply)
+        old.listener.onBinary(old, byteArrayOf(2))
+        old.listener.onText(old, """{"type":"bye","payload":{}}""")
+        old.listener.onText(old, """{"type":"asr_final","payload":{"utteranceId":"u1","segmentId":"s1"}}""")
+        old.listener.onFailure(old, Exception())
+        old.listener.onClosing(old, 1000, "")
+        old.listener.onClosed(old, 1000, "")
+        val current = sockets.last()
+        current.listener.onText(current, reply)
+        gate.complete(Unit)
+        yield()
+        job.cancelAndJoin()
+        assertEquals(listOf("ready", "ready", "reply"), received)
+        assertEquals("session-1", client.currentSessionId())
+        assertEquals(GatewayConnectionState.READY, client.connectionState.value)
+    }
+
+    @Test
+    fun `WAIT-04 full buffer cannot suppress close and retry never replays old sends`() = runBlocking {
+        val sockets = mutableListOf<FakeSocket>()
+        val client = GatewayClient("ws://test", GatewaySocketTransport { _, listener ->
+            FakeSocket(listener).also(sockets::add)
+        })
+        var losses = 0
+        val session = GatewaySession(client, this, {}, {}, { _, _ -> }, { losses++ })
+        session.ensureReady()
+        val epoch = requireNotNull(session.connectionEpoch)
+        val old = sockets.single()
+        val gate = CompletableDeferred<Unit>()
+        val received = mutableListOf<String>()
+        val job = launch(start = CoroutineStart.UNDISPATCHED) {
+            client.messages.collect { received += it.type; gate.await() }
+        }
+        val waits = List(4) { CompletableDeferred<Throwable>() }
+        waits.forEach { wait ->
+            client.onEpochClosed(epoch) { _, cause -> wait.complete(cause) }
+        }
+        var detached = false
+        client.onEpochClosed(epoch) { _, _ -> detached = true }.close()
+        repeat(65) { old.listener.onBinary(old, byteArrayOf(1)) }
+        old.listener.onFailure(old, Exception())
+        old.listener.onClosed(old, 1000, "")
+        assertTrue(waits.all { it.isCompleted })
+        assertFalse(detached)
+        assertFalse(session.ready)
+        gate.complete(Unit)
+        yield()
+        job.cancelAndJoin()
+        assertEquals(listOf("ready"), received)
+        assertEquals(1, losses)
+        session.ensureReady()
+        val next = requireNotNull(session.connectionEpoch)
+        assertTrue(next > epoch)
+        session.transportFailed(waits.first().await())
+        assertTrue(session.ready)
+        assertFalse(client.sendIfCurrent(epoch, "old"))
+        assertFalse(client.sendIfCurrent(epoch, byteArrayOf(1)))
+        val current = sockets.last()
+        assertEquals(1, current.texts.size)
+        assertTrue(current.binaries.isEmpty())
+        assertTrue(client.sendIfCurrent(next, "new"))
+        assertTrue(client.sendIfCurrent(next, byteArrayOf(2)))
+        assertFalse(com.google.gson.Gson().toJson(client.readyFrame).contains("connectionEpoch"))
+        session.close()
+    }
+
+    @Test
+    fun `TURN-07 closing one lease leaves shared socket and other physical owner independent`() = runBlocking {
+        val server = MockWebServer()
+        repeat(2) {
+            server.enqueue(MockResponse().withWebSocketUpgrade(object : WebSocketListener() {
+                override fun onMessage(webSocket: WebSocket, text: String) {
+                    if (text.contains("\"type\":\"hello\"")) {
+                        webSocket.send("""{"type":"ready","payload":{"sessionId":"same"}}""")
+                    } else {
+                        webSocket.send(text)
+                    }
+                }
+                override fun onClosing(webSocket: WebSocket, code: Int, reason: String) {
+                    webSocket.close(code, reason)
+                }
+            }))
+        }
+        server.start()
+        val config = CloudConfig(enabled = true, gatewayUrl = "ws://localhost:${server.port}/", waitMs = 10)
+        val first = GatewayConnectionOwner(config, this)
+        val second = GatewayConnectionOwner(config, this)
+        try {
+            val a = first.acquire()
+            val b = first.acquire()
+            val other = second.acquire()
+            a.ensureReady()
+            b.ensureReady()
+            other.ensureReady()
+            assertEquals(2, server.requestCount)
+            assertEquals(a.connectionEpoch, b.connectionEpoch)
+            assertEquals(b.sessionId, other.sessionId)
+            val firstEpoch = requireNotNull(b.connectionEpoch)
+            assertFalse(other.client.sendIfCurrent(firstEpoch, "wrong owner"))
+            assertFalse(other.client.sendIfCurrent(firstEpoch, byteArrayOf(1)))
+            a.close()
+            assertFalse(a.ready)
+            assertTrue(b.ready)
+            val otherEpoch = requireNotNull(other.connectionEpoch)
+            val frame = """{"type":"reply","payload":{"utteranceId":"u1","segmentId":"s1","requestId":"r7"}}"""
+            val response = async(start = CoroutineStart.UNDISPATCHED) {
+                other.client.messages.first { it.type == "reply" }
+            }
+            assertTrue(b.client.sendIfCurrent(firstEpoch, frame))
+            val own = withTimeout(2_000) { b.client.messages.first { it.type == "reply" } }
+            assertEquals(firstEpoch, own.connectionEpoch)
+            first.close()
+            assertFalse(b.ready)
+            assertTrue(other.ready)
+            assertFalse(response.isCompleted)
+            assertTrue(other.client.sendIfCurrent(otherEpoch, frame))
+            assertEquals(otherEpoch, withTimeout(2_000) { response.await() }.connectionEpoch)
+        } finally {
+            first.close()
+            second.close()
+            server.shutdown()
+        }
+    }
+
+    @Test
+    fun `WAIT-04 failure inside open cannot publish ready or steal the retry`() = runBlocking {
+        val sockets = mutableListOf<FakeSocket>()
+        val client = GatewayClient("ws://test", GatewaySocketTransport { _, listener ->
+            FakeSocket(listener).also {
+                sockets += it
+                if (sockets.size == 1) listener.onFailure(it, Exception())
+            }
+        }, backoffBaseMs = 0, maxRetries = 1)
+        client.connect()
+        val failed = sockets.first()
+        assertTrue(failed.cancelled)
+        assertTrue(failed.texts.isEmpty())
+        assertEquals(2, sockets.size)
+        val epoch = requireNotNull(client.connectionEpoch)
+        failed.listener.onClosed(failed, 1000, "")
+        assertEquals(epoch, client.connectionEpoch)
+        client.disconnect()
+        var retired = false
+        client.onEpochClosed(epoch) { _, _ -> retired = true }
+        assertTrue(retired)
     }
 }

@@ -4,15 +4,13 @@ import com.autovoice.voicecore.GatewayMessage
 import com.google.gson.Gson
 import com.google.gson.JsonObject
 import kotlinx.coroutines.CompletableDeferred
-import kotlinx.coroutines.flow.MutableSharedFlow
-import kotlinx.coroutines.runBlocking
 
 /**
- * WebSocket transport events → [MutableSharedFlow] 桥接（Task 15）。
+ * WebSocket transport events → GatewayClient 桥接（Task 15）。
  *
  * 职责：
- *  - 文本帧解析为 [GatewayMessage]（统一信封 `{"type":..., "payload":{...}}`）后 tryEmit 进事件流；
- *  - ready 帧同步完成 [connect] 等待的 [CompletableDeferred]；
+ *  - 文本帧解析为 [GatewayMessage]（统一信封 `{"type":..., "payload":{...}}`）后挂起式 emit 进事件流；
+ *  - ready 帧同步完成 [GatewayClient.connect] 等待的 [CompletableDeferred]；
  *  - 服务端 error 帧（如 BAD_HELLO）在握手阶段出现 = 握手必然失败：立即让 deferred 失败，
  *    不等 connectTimeoutMs（否则端侧把协议错误误判成超时，走降级路径）；
  *  - 传输失败（[onFailure]）/ 连接关闭（[onClosed]）时向事件流合成 error 事件
@@ -21,11 +19,13 @@ import kotlinx.coroutines.runBlocking
  *
  * 每连接一个实例，由 [GatewayClient.connect] 创建；事件流实例在多次连接间共享。
  */
-class GatewayListener(
-    private val events: MutableSharedFlow<GatewayMessage>,
+internal class GatewayListener(
+    private val publish: (GatewayMessage) -> Unit,
     private val gson: Gson = Gson(),
     private val ready: CompletableDeferred<GatewayMessage>,
-    private val onDisconnected: (GatewaySocket) -> Boolean,
+    private val epoch: Long,
+    private val accepts: (GatewaySocket) -> Boolean,
+    private val onDisconnected: (GatewaySocket, Throwable, GatewayMessage) -> Unit,
     private val onSessionContextInvalidated: () -> Unit = {},
 ) : GatewaySocketListener {
 
@@ -35,11 +35,12 @@ class GatewayListener(
     }
 
     override fun onText(socket: GatewaySocket, text: String) {
+        if (!accepts(socket)) return
         val msg = parseFrame(text)
         val emitted = msg ?: errorFrame("BAD_FRAME", "unparseable frame: $text")
         // Preserve protocol ordering and never drop S2S PCM when the consumer is slower
         // than the transport callback thread. Backpressure here naturally pauses socket reads.
-        runBlocking { events.emit(emitted) }
+        publish(emitted)
         if (emitted.type == "ready") {
             // connect 等待方可能已超时/取消：complete 返回 false 时忽略即可
             ready.complete(emitted)
@@ -57,33 +58,22 @@ class GatewayListener(
     }
 
     override fun onBinary(socket: GatewaySocket, bytes: ByteArray) {
-        runBlocking {
-            events.emit(GatewayMessage("audio_reply_chunk", JsonObject(), bytes))
-        }
+        if (!accepts(socket)) return
+        publish(GatewayMessage("audio_reply_chunk", JsonObject(), bytes, epoch))
     }
 
     override fun onFailure(socket: GatewaySocket, error: Throwable) {
-        if (onDisconnected(socket)) {
-            events.tryEmit(errorFrame("CONNECTION_FAILED", error.message ?: "websocket failure"))
-        }
-        ready.completeExceptionally(error)
+        onDisconnected(socket, error, errorFrame("CONNECTION_FAILED", error.message ?: "websocket failure"))
     }
 
     override fun onClosing(socket: GatewaySocket, code: Int, reason: String) {
-        // 收到 peer close 后连接已不可再发送；不能等 onClosed 才清状态，否则未主动回 close
-        // 的 listener 会永久保留一条“看似 READY”的死连接。
-        if (onDisconnected(socket)) {
-            events.tryEmit(errorFrame("CONNECTION_CLOSED", "code=$code reason=$reason"))
-        }
-        ready.completeExceptionally(GatewayException("connection closing before ready: code=$code $reason"))
+        onClosed(socket, code, reason)
         socket.close(code, reason)
     }
 
     override fun onClosed(socket: GatewaySocket, code: Int, reason: String) {
-        if (onDisconnected(socket)) {
-            events.tryEmit(errorFrame("CONNECTION_CLOSED", "code=$code reason=$reason"))
-        }
-        ready.completeExceptionally(GatewayException("connection closed before ready: code=$code $reason"))
+        val detail = "code=$code reason=$reason"
+        onDisconnected(socket, GatewayException("connection closed: $detail"), errorFrame("CONNECTION_CLOSED", detail))
     }
 
     /** `{"type":..., "payload":{...}}` 信封解析；JSON 非法或 type 缺失 → null。 */
@@ -92,7 +82,7 @@ class GatewayListener(
             val root = gson.fromJson(text, JsonObject::class.java)
             val type = root.get("type")?.takeIf { it.isJsonPrimitive }?.asString ?: return null
             val payload = root.getAsJsonObject("payload") ?: JsonObject()
-            GatewayMessage(type, payload)
+            GatewayMessage(type, payload, connectionEpoch = epoch)
         } catch (e: Exception) {
             null
         }
@@ -102,6 +92,6 @@ class GatewayListener(
             addProperty("code", code)
             addProperty("message", message)
         }
-        return GatewayMessage("error", payload)
+        return GatewayMessage("error", payload, connectionEpoch = epoch)
     }
 }

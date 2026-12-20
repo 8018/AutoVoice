@@ -30,7 +30,7 @@ class NavigationCapabilityDescriptorTest {
         for (String search : List.of("maps_text_search", "maps_around_search")) {
             var tools = Map.of("maps_geo", new FunctionTool("maps_geo", "", "{}"),
                     search, new FunctionTool(search, "", "{}"));
-            var bound = navigation.bind("", tools, (name, args) -> fail("must not call a source during binding"));
+            var bound = navigation.bind("", tools, (name, args, gate) -> fail("must not call a source during binding"));
             assertEquals(List.of(), descriptor.missingTools(tools.keySet()));
             assertEquals("resolve_navigation", bound.tool().orElseThrow().name());
             assertTrue(bound.alwaysDirect());
@@ -38,6 +38,6 @@ class NavigationCapabilityDescriptorTest {
                     "maps_regeocode"), bound.internalTools());
         }
         assertTrue(navigation.bind("", Map.of("maps_geo", new FunctionTool("maps_geo", "", "{}")),
-                (name, args) -> fail()).tool().isEmpty());
+                (name, args, gate) -> fail()).tool().isEmpty());
     }
 }

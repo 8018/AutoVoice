@@ -1,5 +1,6 @@
 package com.autovoice.server.agentloop;
 
+import com.autovoice.server.contracts.StageGate;
 import com.autovoice.server.contracts.ContentSafetyPolicy;
 import java.util.ArrayList;
 import java.util.List;
@@ -64,6 +65,10 @@ public final class RequestToolExecutor {
     }
 
     public List<AgentToolResult> execute(List<AgentToolCall> calls, ExecutionBudget budget) {
+        return execute(calls, budget, StageGate.OPEN);
+    }
+
+    List<AgentToolResult> execute(List<AgentToolCall> calls, ExecutionBudget budget, StageGate gate) {
         List<AgentToolResult> results = new ArrayList<>(calls.size());
         List<AgentToolCall> reads = new ArrayList<>();
         for (AgentToolCall call : calls) {
@@ -74,13 +79,13 @@ public final class RequestToolExecutor {
             if (policy.isParallelRead(call)) {
                 reads.add(call);
             } else {
-                flush(reads, results, budget);
+                flush(reads, results, budget, gate);
                 // An operation may change data read earlier, even if its response later fails.
                 if (!policy.isReadOnly(call)) cache.clear();
-                results.add(runAndCache(call, budget));
+                results.add(runAndCache(call, budget, gate));
             }
         }
-        flush(reads, results, budget);
+        flush(reads, results, budget, gate);
         return results;
     }
 
@@ -90,17 +95,17 @@ public final class RequestToolExecutor {
                 false, true);
     }
 
-    private void flush(List<AgentToolCall> calls, List<AgentToolResult> target, ExecutionBudget budget) {
+    private void flush(List<AgentToolCall> calls, List<AgentToolResult> target, ExecutionBudget budget, StageGate gate) {
         if (calls.isEmpty()) return;
         if (calls.size() == 1) {
-            target.add(runAndCache(calls.getFirst(), budget));
+            target.add(runAndCache(calls.getFirst(), budget, gate));
             calls.clear();
             return;
         }
         List<Future<AgentToolResult>> futures = new ArrayList<>();
         try {
             for (AgentToolCall call : calls) {
-                futures.add(runtime.submitToolRead(() -> runAndCache(call, budget)));
+                futures.add(runtime.submitToolRead(() -> runAndCache(call, budget, gate)));
             }
             for (int i = 0; i < futures.size(); i++) {
                 try {
@@ -122,7 +127,7 @@ public final class RequestToolExecutor {
         }
     }
 
-    private AgentToolResult runAndCache(AgentToolCall call, ExecutionBudget budget) {
+    private AgentToolResult runAndCache(AgentToolCall call, ExecutionBudget budget, StageGate gate) {
         try {
             if (budget != null) budget.check();
             else if (Thread.currentThread().isInterrupted()) throw new InterruptedException("tool interrupted");
@@ -151,6 +156,7 @@ public final class RequestToolExecutor {
         AgentToolResult result;
         try {
             if (budget != null) budget.check();
+            gate.start(); // producer only, after dequeue and cache election
             result = new AgentToolResult(call, invoker.invoke(call), false, false);
             if (budget != null) budget.check();
         } catch (Throwable error) {
@@ -170,6 +176,9 @@ public final class RequestToolExecutor {
     }
 
     private AgentToolResult failure(AgentToolCall call, Throwable error) {
+        for (Throwable cause = error; cause != null; cause = cause.getCause()) {
+            if (cause instanceof StageGate.Revoked revoked) throw revoked;
+        }
         if (ContentSafetyPolicy.Blocked.causedBy(error)) throw new ContentSafetyPolicy.Blocked();
         return new AgentToolResult(call, errors.format(call, error), false, true);
     }

@@ -7,7 +7,7 @@
   "required": ["type", "payload"],
   "properties": {
     "type": {
-      "enum": ["hello", "audio_start", "audio_end", "text_request", "cancel_turn", "turn_commit", "news_start", "news_stream", "travel_start", "navigation_query", "navigation_query_result", "navigation_route_preview", "navigation_route_preview_result", "dialogue_event", "dialogue_event_result", "context_publish", "context_close", "chat_start", "chat_ready", "chat_finish", "chat_speech_started", "ready", "decision", "asr_turn_started", "asr_partial", "reply_partial", "document_stream", "pending", "reply", "audio_reply_start", "audio_reply_end", "tts_request", "tts_response", "error", "bye"]
+      "enum": ["hello", "audio_start", "audio_end", "text_request", "cancel_turn", "turn_commit", "news_start", "news_stream", "travel_start", "navigation_query", "navigation_query_result", "navigation_route_preview", "navigation_route_preview_result", "dialogue_event", "dialogue_event_result", "context_publish", "context_close", "chat_start", "chat_ready", "chat_finish", "chat_speech_started", "ready", "decision", "asr_turn_started", "asr_partial", "reply_partial", "document_stream", "pending", "turn_terminal", "reply", "audio_reply_start", "audio_reply_end", "tts_request", "tts_response", "error", "bye"]
     }
   },
   "$defs": {
@@ -665,6 +665,7 @@
             "language": { "type": "string" },
             "resumeToken": { "type": "string", "description": "会话恢复凭据（D02a）：客户端重连恢复时在 hello 中回传" },
             "protocolVersion": { "type": "string" },
+            "capabilities": { "type": "array", "items": { "type": "string" }, "uniqueItems": true },
             "serverTime": { "type": "integer", "description": "服务端墙钟毫秒，客户端估算时钟偏移用（可选）" }
           }
         }
@@ -743,6 +744,23 @@
           "properties": {
             "segmentId": { "type": "string", "description": "回显 audio_start 的 segmentId(§3.2),端侧据此对账当前话语" },
             "text": { "type": "string", "description": "处理中文案(可选,端侧可忽略固定文案)" }
+          }
+        }
+      }
+    },
+    {
+      "title": "turn_terminal (server -> client, turn_terminal_v1)",
+      "properties": {
+        "type": { "const": "turn_terminal" },
+        "payload": {
+          "type": "object",
+          "additionalProperties": false,
+          "required": ["utteranceId", "segmentId", "reason"],
+          "properties": {
+            "utteranceId": { "type": "string", "pattern": "\\S" },
+            "segmentId": { "type": "string", "pattern": "\\S" },
+            "requestId": { "type": "string", "pattern": "\\S", "description": "文本请求必须回显，由接收端核对" },
+            "reason": { "enum": ["SUPERSEDED", "CANCELLED", "TIMED_OUT", "DISCARDED"] }
           }
         }
       }

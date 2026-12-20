@@ -1,0 +1,34 @@
+{
+  "scenario" : "terminal-unnegotiated",
+  "handler" : "com.autovoice.server.gateway.VoiceGatewayHandler",
+  "harness" : "AutoVoiceServer/gateway GatewayProtocolConformanceTest (in-process handler; not Spring Boot)",
+  "frames" : [ {
+    "payload" : {
+      "language" : "zh-CN",
+      "protocolVersion" : "1.1",
+      "resumeToken" : "0000000000000000000000000000000000000000000000000000000000000000",
+      "serverTime" : 1700000000000,
+      "sessionId" : "session-1",
+      "sessionState" : "new"
+    },
+    "type" : "ready"
+  }, {
+    "payload" : {
+      "arbiter" : "cloud",
+      "reason" : "llm_reply",
+      "route" : "llm",
+      "timestampMs" : 1700000000000,
+      "utteranceId" : "utt-after-cancel"
+    },
+    "type" : "decision"
+  }, {
+    "payload" : {
+      "asrText" : "second asr",
+      "kind" : "text",
+      "segmentId" : "seg-after-cancel",
+      "speakText" : "second turn reply",
+      "text" : "second turn reply"
+    },
+    "type" : "reply"
+  } ]
+}

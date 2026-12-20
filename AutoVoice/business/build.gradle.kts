@@ -11,6 +11,9 @@ dependencies {
     api(project(":business:api"))
     implementation(libs.gson)
     testImplementation(libs.junit)
+    testImplementation(libs.mockwebserver)
+    testImplementation(libs.coroutines.test)
+    testImplementation(project(":tts"))
 }
 
 tasks.test { useJUnitPlatform() }

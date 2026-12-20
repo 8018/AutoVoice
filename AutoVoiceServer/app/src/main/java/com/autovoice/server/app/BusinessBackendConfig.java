@@ -78,9 +78,9 @@ public class BusinessBackendConfig {
     @Bean(destroyMethod = "close")
     public com.autovoice.server.contracts.LocationContextEnricher locationContextEnricher(
             McpSkillRegistry registry) {
-        return new LocationContextService((context, deadline) -> registry.currentSnapshot()
+        return new LocationContextService((context, deadline, gate) -> registry.currentSnapshot()
                 .capability(NavigationCapability.Bound.class)
-                .map(bound -> bound.enrichLocation(context, deadline)).orElse(context));
+                .map(bound -> bound.enrichLocation(context, deadline, gate)).orElse(context));
     }
 
     @Bean

@@ -57,6 +57,26 @@ class DeepSeekLlmProviderTest {
                 server.url("/chat/completions").toString(), recorder);
     }
 
+    @Test void queuedModelMustReacquireBeforeOpeningTools() throws Exception {
+        var field = DeepSeekLlmProvider.class.getDeclaredField("executorService");
+        field.setAccessible(true);
+        var pool = (java.util.concurrent.ThreadPoolExecutor) field.get(provider);
+        var release = new CompletableFuture<Void>().orTimeout(10, TimeUnit.SECONDS);
+        var valid = new java.util.concurrent.atomic.AtomicBoolean(true);
+        try {
+            for (int i = 0; i < pool.getCorePoolSize(); i++) pool.submit(release::join);
+            var result = provider.chat(USER_TEXT, ctx("s"), "old", valid::get);
+            assertEquals(1, pool.getQueue().size());
+            valid.set(false);
+            release.complete(null);
+            assertThrows(com.autovoice.server.contracts.StageGate.Revoked.class,
+                    () -> result.get(5, TimeUnit.SECONDS));
+            assertEquals(0, server.getRequestCount());
+        } finally {
+            release.complete(null);
+        }
+    }
+
     @AfterEach
     void tearDown() throws Exception {
         provider.close();

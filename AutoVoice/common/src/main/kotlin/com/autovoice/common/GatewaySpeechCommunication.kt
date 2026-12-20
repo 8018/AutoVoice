@@ -5,6 +5,7 @@ import com.autovoice.common.api.SpeechCommunication
 import com.autovoice.common.api.SpeechNluListener
 import com.autovoice.common.api.SpeechSubscription
 import com.autovoice.voicecore.DecisionEntry
+import com.autovoice.voicecore.GatewayMessage
 import com.autovoice.voicecore.Reply
 import com.google.gson.JsonObject
 
@@ -22,10 +23,10 @@ class GatewaySpeechCommunication(
         val registration = bridge.register(setOf("asr_turn_started", "asr_partial")) { message ->
             val payload = message.payload
             when (message.type) {
-                "asr_turn_started" -> bridge.replySlot(payload)?.let { listener.onTurnEstablished(it.utteranceId) }
+                "asr_turn_started" -> bridge.progressTurn(message)?.let(listener::onTurnEstablished)
                 "asr_partial" -> {
                     val text = payload.string("text") ?: return@register
-                    val turn = turnForText(payload) ?: return@register
+                    val turn = turnForText(message) ?: return@register
                     listener.onTranscript(text, payload.isFinal(), turn)
                 }
                 else -> Unit
@@ -41,19 +42,19 @@ class GatewaySpeechCommunication(
                 "decision" -> decision(payload)?.let(listener::onDecision)
                 "reply_partial" -> {
                     val text = payload.string("text") ?: return@register
-                    val turn = turnForText(payload) ?: return@register
+                    val turn = turnForText(message) ?: return@register
                     listener.onReplyText(text, payload.isFinal(), turn)
                 }
-                "pending" -> bridge.replySlot(payload)?.let { listener.onPending(it.utteranceId) }
+                "pending" -> bridge.progressTurn(message)?.let(listener::onPending)
                 else -> Unit
             }
         }
         return SpeechSubscription { registration.unregister() }
     }
 
-    private fun turnForText(payload: JsonObject): String? =
-        if (payload.get("chat")?.takeIf { it.isJsonPrimitive }?.asBoolean == true) ""
-        else bridge.replySlot(payload)?.utteranceId
+    private fun turnForText(message: GatewayMessage): String? =
+        if (message.payload.get("chat")?.takeIf { it.isJsonPrimitive }?.asBoolean == true) ""
+        else bridge.progressTurn(message)
 
     private fun JsonObject.string(key: String): String? = get(key)?.takeIf { it.isJsonPrimitive }?.asString
 

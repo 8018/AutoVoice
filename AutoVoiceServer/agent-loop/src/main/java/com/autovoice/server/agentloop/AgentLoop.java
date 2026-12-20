@@ -1,5 +1,6 @@
 package com.autovoice.server.agentloop;
 
+import com.autovoice.server.contracts.StageGate;
 import java.util.List;
 import java.util.Optional;
 
@@ -40,6 +41,7 @@ public final class AgentLoop<M, R> {
         R exhausted(M lastMessage) throws Exception;
     }
 
+    private final StageGate gate;
     private final Policy policy;
     private final RequestToolExecutor tools;
     private final Adapter<M, R> adapter;
@@ -47,6 +49,12 @@ public final class AgentLoop<M, R> {
 
     public AgentLoop(Policy policy, RequestToolExecutor tools, Adapter<M, R> adapter,
                      AgentExecutionRuntime runtime) {
+        this(policy, tools, adapter, runtime, StageGate.OPEN);
+    }
+
+    public AgentLoop(Policy policy, RequestToolExecutor tools, Adapter<M, R> adapter,
+                     AgentExecutionRuntime runtime, StageGate gate) {
+        this.gate = gate;
         this.policy = policy;
         this.tools = tools;
         this.adapter = adapter;
@@ -59,6 +67,7 @@ public final class AgentLoop<M, R> {
     }
 
     private R runWithinBudget(ExecutionBudget budget) throws Exception {
+        gate.start(); // budget worker dequeued
         long startedAt = System.nanoTime();
         M last = null;
         for (int round = 1; round <= policy.maxRounds(); round++) {
@@ -71,6 +80,7 @@ public final class AgentLoop<M, R> {
                     && System.nanoTime() - startedAt < java.util.concurrent.TimeUnit.MILLISECONDS.toNanos(policy.toolBudgetMs());
             boolean lastRound = round == policy.maxRounds();
             boolean toolsAllowed = withinBudget && !(lastRound && policy.disableToolsOnLastRound());
+            gate.start();
             last = adapter.callModel(round, toolsAllowed);
             budget.check();
             List<AgentToolCall> calls = adapter.toolCalls(last);
@@ -82,10 +92,12 @@ public final class AgentLoop<M, R> {
                     java.util.concurrent.TimeUnit.MILLISECONDS.toNanos(policy.toolBudgetMs())) {
                 throw new java.util.concurrent.TimeoutException("agent tool budget exhausted");
             }
+            gate.start(); // terminal tools can bypass the ordinary executor
             Optional<R> terminal = adapter.terminal(last, calls);
             if (terminal.isPresent()) return terminal.get();
-            List<AgentToolResult> results = tools.execute(calls, budget);
+            List<AgentToolResult> results = tools.execute(calls, budget, gate);
             budget.check();
+            gate.start(); // preparation of a follow-up action is a new stage
             Optional<R> terminalAfterTools = adapter.terminalAfterTools(last, results);
             if (terminalAfterTools.isPresent()) return terminalAfterTools.get();
             adapter.appendToolResults(last, results);

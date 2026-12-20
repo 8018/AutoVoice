@@ -1,5 +1,10 @@
 package com.autovoice.voiceengine.request
 
+import com.autovoice.common.api.TurnWaitOwner
+import kotlinx.coroutines.Job
+import kotlinx.coroutines.channels.Channel
+import kotlinx.coroutines.currentCoroutineContext
+import kotlinx.coroutines.job
 import com.autovoice.voicecore.CloudConfig
 import com.autovoice.voicecore.DecisionEntry
 import com.autovoice.voicecore.DemoConfig
@@ -37,6 +42,10 @@ import kotlinx.coroutines.awaitCancellation
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.runBlocking
 import kotlinx.coroutines.withTimeout
+import kotlinx.coroutines.test.StandardTestDispatcher
+import kotlinx.coroutines.test.runTest
+import kotlinx.coroutines.test.advanceTimeBy
+import kotlinx.coroutines.test.runCurrent
 import kotlinx.coroutines.withTimeoutOrNull
 import org.junit.jupiter.api.Assertions.assertEquals
 import org.junit.jupiter.api.Assertions.assertFalse
@@ -47,6 +56,125 @@ import org.junit.jupiter.api.Test
 
 /** Candidate production tests. Dialogue lifecycle is deliberately tested in dialog/, not here. */
 class CandidateCoordinatorTest {
+    @Test
+    fun `completed producer retains its stream owner until another admission`() = runBlocking {
+        val retired = AtomicInteger()
+        val producer = CompletableDeferred<Job>()
+        harness(
+            local = LocalChainRunner { error("audio") },
+            cloud = CloudRunner { error("audio") },
+            cloudText = CloudTextNluEngine { _, _ ->
+                val context = currentCoroutineContext()
+                requireNotNull(context[TurnWaitOwner]).onRetired { retired.incrementAndGet() }
+                producer.complete(context.job)
+                TextReply("head")
+            },
+        ).use { h ->
+            val c = h.coordinator
+            assertEquals(TextSubmission.ACCEPTED, c.reserveText("a", "a"))
+            c.confirmTurn("a")
+            assertTrue(c.commitText("a"))
+            withTimeout(1000) { producer.await().join() }
+            assertTrue(h.awaitResult() is EngineResult.Cloud)
+            c.beginCapture("vad")
+            c.cancelCapture("vad")
+            assertEquals(0, retired.get())
+            c.beginCapture("b")
+            c.confirmTurn("b")
+            c.confirmTurn("b")
+            assertEquals(1, retired.get())
+        }
+    }
+
+    @Test
+    fun `replacement during audio acceptance prevents a stale launch`() {
+        val calls = AtomicInteger()
+        harness(
+            local = LocalChainRunner { intent() },
+            cloud = CloudRunner { calls.incrementAndGet(); TextReply("late") },
+            cloudText = CloudTextNluEngine { _, _ -> TextReply("ok") },
+        ).use { h ->
+            val c = h.coordinator
+            c.beginCapture("voice")
+            c.confirmTurn("voice")
+            assertTrue(c.appendCloudSegment("voice", segment))
+            assertEquals(TextSubmission.ACCEPTED, c.reserveText("new", "new"))
+            assertTrue(c.submitTurn("voice", segment) { c.confirmTurn("new") })
+            assertEquals(0, calls.get())
+        }
+    }
+
+    @Test
+    fun `one thousand interleaved admitted pairs release each cloud job and preserve next text`() = runBlocking {
+        val starts = Channel<Pair<TurnWaitOwner, Job>>(2)
+        val failures = AtomicInteger()
+        val result = CompletableDeferred<String>()
+        suspend fun hold(): Nothing {
+            val context = currentCoroutineContext()
+            starts.send(requireNotNull(context[TurnWaitOwner]) to context.job)
+            awaitCancellation()
+        }
+        val c = CandidateCoordinator(cfg(), OnDeviceRaceArbiter(sink = DecisionSink {}),
+            LocalChainRunner { Intent.unknown("test") },
+            CloudRunner { hold() },
+            resultListener = ResultListener { id, _ -> result.complete(id) },
+            cloudText = CloudTextNluEngine { id, _ -> if (id == "next") TextReply("ok") else hold() },
+            onTextFailure = { _, _ -> failures.incrementAndGet() })
+        suspend fun replace(id: String) {
+            val (owner, job) = withTimeout(1000) { starts.receive() }
+            assertFalse(owner.isRetired)
+            withTimeout(1000) {
+                c.confirmTurn(id)
+                job.join()
+            }
+            assertTrue(owner.isRetired && job.isCompleted)
+        }
+        try {
+            repeat(1000) { index ->
+                val text = "t$index"
+                val voice = "v$index"
+                assertEquals(TextSubmission.ACCEPTED, c.reserveText(text, text))
+                if (index == 0) c.confirmTurn(text) else replace(text)
+                assertTrue(c.commitText(text))
+                c.beginCapture(voice)
+                assertTrue(c.appendCloudSegment(voice, ByteArray(32000)))
+                replace(voice)
+                assertTrue(c.submitTurn(voice, byteArrayOf(1)))
+            }
+            assertEquals(TextSubmission.ACCEPTED, c.reserveText("next", "next"))
+            replace("next")
+            assertTrue(c.commitText("next"))
+            assertEquals("next", withTimeout(1000) { result.await() })
+            assertEquals(0, failures.get())
+        } finally { c.close() }
+    }
+
+    @Test
+    fun `formal replacement fences reserved and not yet launched text`() {
+        val calls = AtomicInteger()
+        val confirmations = mutableListOf<String>()
+        lateinit var c: CandidateCoordinator
+        c = CandidateCoordinator(cfg(), OnDeviceRaceArbiter(sink = DecisionSink {}),
+            LocalChainRunner { error("audio") }, CloudRunner { error("audio") },
+            cloudText = CloudTextNluEngine { _, _ -> calls.incrementAndGet(); TextReply("late") },
+            onTurnConfirmed = confirmations::add,
+            onTextInputFinalized = { c.confirmTurn("voice") })
+        try {
+            for (id in listOf("a", "b")) {
+                assertEquals(TextSubmission.ACCEPTED, c.reserveText(id, id))
+                c.confirmTurn(id)
+                c.confirmTurn(id)
+            }
+            assertFalse(c.commitText("a"))
+            c.beginCapture("voice")
+            assertFalse(c.commitText("b"))
+            c.confirmTurn("a")
+            assertEquals(listOf("a", "b", "voice"), confirmations)
+            assertEquals(0, calls.get())
+            for (id in listOf("d", "e")) assertEquals(TextSubmission.ACCEPTED, c.reserveText(id, id))
+        } finally { c.close() }
+    }
+
     @Test
     fun `late cleanup after stop all and reopen preserves new input and the old finalized result`() = runBlocking {
         val gate = RecognitionGate()
@@ -652,6 +780,50 @@ class CandidateCoordinatorTest {
             h.coordinator.submitTurn("three", segment)
             assertTrue(h.awaitResult() is EngineResult.Cloud)
             assertEquals(3, calls.get())
+        }
+    }
+
+    @OptIn(kotlinx.coroutines.ExperimentalCoroutinesApi::class)
+    @Test fun submissionDeadlineCoversQueueRunnerAndAudioAcceptance() = runTest {
+        for (ms in listOf(59_999L, 60_000L, 60_001L)) {
+            var now = 0L
+            var starts = 0
+            var failures = 0
+            var localStarts = 0
+            val c = CandidateCoordinator(cfg(), OnDeviceRaceArbiter(sink = DecisionSink {}),
+                LocalChainRunner { localStarts++; intent() },
+                CloudRunner { starts++; TextReply("voice") },
+                cloudText = CloudTextNluEngine { _, _ ->
+                    assertEquals(now, currentCoroutineContext()[TurnWaitOwner]!!.clockNanos())
+                    starts++
+                    awaitCancellation()
+                },
+                onTextFailure = { _, error -> assertTrue(error is CloudRequestFailedException); failures++ },
+                turnClockNanos = { now }, candidateDispatcher = StandardTestDispatcher(testScheduler))
+            try {
+                assertEquals(TextSubmission.ACCEPTED, c.reserveText("held", "held"))
+                assertEquals(TextSubmission.ACCEPTED, c.reserveText("text", "test"))
+                c.confirmTurn("text")
+                assertTrue(c.commitText("text"))
+                assertEquals(TextSubmission.BUSY, c.reserveText("third", "test"))
+                now = ms * 1_000_000
+                runCurrent()
+                assertEquals(if (ms < 60_000) 1 else 0, starts)
+                now = 60_000_000_000
+                advanceTimeBy(60_001)
+                runCurrent()
+                assertEquals(1, failures)
+                assertEquals(TextSubmission.ACCEPTED, c.reserveText("third", "test"))
+                c.beginCapture("voice")
+                c.confirmTurn("voice")
+                assertTrue(c.appendCloudSegment("voice", segment))
+                assertTrue(c.submitTurn("voice", segment) { now += ms * 1_000_000 })
+                runCurrent()
+                assertEquals(if (ms < 60_000) 2 else 0, starts)
+                assertEquals(1, localStarts)
+            } finally {
+                c.close()
+            }
         }
     }
 }

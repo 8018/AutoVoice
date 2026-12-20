@@ -3,6 +3,7 @@ package com.autovoice.server.gateway;
 import com.autovoice.server.contracts.Intent;
 import com.autovoice.server.contracts.NewsSlot;
 import com.autovoice.server.contracts.OnlineAudioSink;
+import com.autovoice.server.contracts.OperationSink;
 import com.autovoice.server.contracts.OnlineSpeechProvider;
 import com.autovoice.server.contracts.SessionContext;
 import org.slf4j.Logger;
@@ -46,11 +47,16 @@ final class GatewayStreamEndpoint implements AutoCloseable {
     /** 在 audio_start / text_request 的上下文中挂载本轮专属的新闻流端点。 */
     SessionContext attachNews(GatewayConnection st, SessionContext ctx, TurnOutputPermit permit) {
         if (!st.newsEnabled) return ctx;
+        // 上游 future 可长期持有 ctx，新闻发送端只在发帧期间借用活跃连接。
+        var connection = new java.lang.ref.WeakReference<>(st);
+        var delivery = new java.lang.ref.WeakReference<>(downlink);
         var endpoint = new NewsStreamEndpoint(permit, frame -> {
-            if (st.closed) return;
+            var current = connection.get();
+            var output = delivery.get();
+            if (current == null || current.closed || output == null) return;
             if (ctx.attrs().get("newsRequestId") instanceof String requestId) frame.put("requestId", requestId);
             GatewayDownlink.putConversation(frame, ctx);
-            downlink.send(st.session, "news_stream", frame);
+            output.guarded(current.writer, permit, permit::allowsOutput).send(current.session, "news_stream", frame);
         });
         return ctx.withAttr(NEWS, endpoint);
     }
@@ -60,7 +66,8 @@ final class GatewayStreamEndpoint implements AutoCloseable {
         String id = stringValue(body.get("utteranceId"));
         if (id != null) {
             var news = st.news.get(id);
-            if (news != null && news.start(id, stringValue(body.get("segmentId")), newsWorkers))
+            if (news != null && news.start(id, stringValue(body.get("segmentId")),
+                    task -> downlink.drain.execute(newsWorkers, task)))
                 st.news.remove(id, news);
         }
     }
@@ -70,10 +77,15 @@ final class GatewayStreamEndpoint implements AutoCloseable {
         String utteranceId = stringValue(payload.get("utteranceId"));
         String segmentId = stringValue(payload.get("segmentId"));
         if (st.ctx == null || utteranceId == null || segmentId == null) return;
-        TurnOutputPermit permit = st.outputPermits.get(utteranceId);
-        if (permit == null || !permit.allowsOutput() || !segmentId.equals(permit.segmentId())
-                || !segmentId.equals(st.travelReady.get(utteranceId))) return;
-        online.admitTravel(st.ctx, utteranceId);
+        var permit = st.travelReady.get(utteranceId);
+        if (permit == null || !segmentId.equals(permit.segmentId())) return;
+        for (var owner : st.owners.values()) {
+            if (owner.permit() == permit) {
+                permit.admit(() -> downlink.drain.trackTravel(() -> owner.operations().admitTravel(
+                        () -> online.admitTravel(owner.context(), utteranceId))));
+                return;
+            }
+        }
     }
 
     /**
@@ -93,28 +105,44 @@ final class GatewayStreamEndpoint implements AutoCloseable {
                     st.news.remove(utteranceId, news);
                     news.stop();
                 });
-                scheduler.schedule(() -> {
+                scheduler.schedule(() -> Thread.startVirtualThread(() -> {
                     if (st.news.remove(utteranceId, news)) news.stop();
-                }, 5, TimeUnit.SECONDS);
+                }), 5, TimeUnit.SECONDS);
             }
         }
         if (result.intent() != null && "travel".equals(result.intent().domain())
                 && "plan_guide".equals(result.intent().intent())) {
-            st.travelReady.put(utteranceId, segmentId);
+            if (segmentId != null) {
+                st.travelReady.put(utteranceId, permit);
+                permit.revoked().thenRun(() -> st.travelReady.remove(utteranceId, permit));
+            }
         }
         return result;
     }
 
     /** 在线模型的流式音频/文本/文档输出适配器（文档流经 {@link TravelDocumentInterceptor}）。 */
-    OnlineAudioSink streamSink(WebSocketSession session, GatewayConnection st, SessionContext context, String segmentId,
-                               String utteranceId,
-                               TurnOutputPermit outputPermit) {
-        return new OnlineAudioSink() {
+    OnlineAudioSink streamSink(WebSocketSession session, GatewayConnection st, SessionContext context,
+                               TurnRef ref, TurnOutputPermit outputPermit) {
+        String utteranceId = ref.utteranceId();
+        var owner = st.owners.get(ref);
+        if (owner == null) {
+            // Cleanup raced handoff. A plain NOOP would appear to be an unrestricted legacy caller.
+            var revoked = new GatewayConnection.Operations();
+            revoked.cancel();
+            return (OperationSink) () -> revoked;
+        }
+        var completion = owner.completion();
+        String segmentId = ref.segmentId();
+        return new OperationSink() {
+            @Override public java.util.function.Consumer<Runnable> cancellationRegistrar() {
+                return owner.operations();
+            }
+
             private final long startedAtNanos = System.nanoTime();
             private final TravelDocumentInterceptor documentInterceptor = new TravelDocumentInterceptor(
-                    () -> allowed() && segmentId.equals(st.travelReady.get(utteranceId)),
+                    () -> allowed() && outputPermit == st.travelReady.get(utteranceId),
                     (operation, text, speech) -> {
-                        if (!allowed() || !segmentId.equals(st.travelReady.get(utteranceId))) return;
+                        if (!allowed() || outputPermit != st.travelReady.get(utteranceId)) return;
                         Map<String, Object> payload = new LinkedHashMap<>();
                         payload.put("segmentId", segmentId);
                         payload.put("utteranceId", utteranceId);
@@ -123,19 +151,20 @@ final class GatewayStreamEndpoint implements AutoCloseable {
                         payload.put("text", text);
                         if (!speech.isBlank()) payload.put("speakText", speech);
                         GatewayDownlink.putConversation(payload, context);
-                        downlink.send(session, "document_stream", payload);
+                        downlink.guarded(st.writer, ref, this::allowed).send(session, "document_stream", payload);
                         if ("complete".equals(operation) || "error".equals(operation)) {
-                            st.travelReady.remove(utteranceId, segmentId);
-                            if ("error".equals(operation)) online.cancel(context, utteranceId);
+                            st.travelReady.remove(utteranceId, outputPermit);
+                            owner.operations().finishLegacyDocument();
+                            if ("error".equals(operation)) st.cancelProvider(st.owners.get(ref));
                         }
                     });
 
             private boolean allowed() {
-                return outputPermit.allowsOutput();
+                return !st.closed && outputPermit.allowsOutput();
             }
 
             private boolean modelSpeechAllowed() {
-                return allowed() && !st.navigation.proposals();
+                return allowed() && completion.active() && !st.navigation.proposals() && st.turns.snapshot().processing() == ref;
             }
 
             @Override
@@ -148,12 +177,13 @@ final class GatewayStreamEndpoint implements AutoCloseable {
                 payload.put("channels", channels);
                 payload.put("encoding", encoding);
                 GatewayDownlink.putConversation(payload, context);
-                downlink.send(session, "audio_reply_start", payload);
+                completion.streamHead(out -> out.send(session, "audio_reply_start", payload));
             }
 
             @Override
             public void onChunk(byte[] pcm) {
-                if (modelSpeechAllowed() && pcm.length > 0) downlink.sendBinary(session, pcm);
+                if (modelSpeechAllowed() && pcm.length > 0)
+                    completion.streamContent(out -> out.sendBinary(session, pcm));
             }
 
             @Override
@@ -164,7 +194,7 @@ final class GatewayStreamEndpoint implements AutoCloseable {
                 payload.put("text", text);
                 payload.put("isFinal", isFinal);
                 GatewayDownlink.putConversation(payload, context);
-                downlink.send(session, "reply_partial", payload);
+                completion.streamContent(out -> out.send(session, "reply_partial", payload));
             }
 
             @Override public void onDocument(String operation, String text) {
@@ -191,12 +221,12 @@ final class GatewayStreamEndpoint implements AutoCloseable {
                 }
                 if (asrText != null && !asrText.isBlank()) payload.put("asrText", asrText);
                 GatewayDownlink.putConversation(payload, context);
-                downlink.send(session, "audio_reply_end", payload);
+                completion.result(out -> out.send(session, "audio_reply_end", payload));
             }
 
             @Override
             public void onError(Throwable error) {
-                if (!allowed()) return;
+                if (!allowed() || st.turns.snapshot().processing() != ref) return;
                 long elapsedMs = TimeUnit.NANOSECONDS.toMillis(System.nanoTime() - startedAtNanos);
                 String errorType = error == null ? "unknown" : error.getClass().getName();
                 String errorMessage = error == null ? "online audio stream aborted"
@@ -204,8 +234,8 @@ final class GatewayStreamEndpoint implements AutoCloseable {
                 LOG.warn("online stream aborted: session={} segment={} elapsedMs={} errorType={} message={}",
                         st.ctx == null ? "" : st.ctx.sessionId(), segmentId, elapsedMs,
                         errorType, errorMessage, error);
-                downlink.sendError(session, st.ctx, "ONLINE_STREAM_ABORTED",
-                        errorMessage, segmentId);
+                completion.error(out -> out.sendError(session, context, "ONLINE_STREAM_ABORTED",
+                        errorMessage, segmentId));
             }
         };
     }

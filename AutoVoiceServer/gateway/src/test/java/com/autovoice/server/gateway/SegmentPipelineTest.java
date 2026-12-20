@@ -12,6 +12,8 @@ import com.autovoice.server.contracts.OnlineSpeechResult;
 import com.autovoice.server.contracts.OnlineAudioSink;
 import com.autovoice.server.contracts.OnlineAsrSink;
 import com.autovoice.server.contracts.Reply;
+import com.autovoice.server.contracts.OperationSink;
+import com.autovoice.server.contracts.StageGate;
 import com.autovoice.server.contracts.SessionContext;
 import com.autovoice.server.contracts.SlotValue;
 import com.autovoice.server.contracts.telemetry.TelemetryEvent;
@@ -38,6 +40,7 @@ import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertFalse;
 import static org.junit.jupiter.api.Assertions.assertNotNull;
 import static org.junit.jupiter.api.Assertions.assertNull;
+import static org.junit.jupiter.api.Assertions.assertSame;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 
 /**
@@ -396,6 +399,45 @@ class SegmentPipelineTest {
     }
 
     // ------------------------------------------------------------ 会话层撤销输出（不进入仲裁器）
+
+    @Test
+    void isolatedArbitrationTimeoutAndStopWaitingPreserveSharedConsumer() throws Exception {
+        for (boolean stop : List.of(false,true)) {
+            var operations = new GatewayConnection.Operations();
+            var permit = new TurnOutputPermit("u","seg");
+            new GatewayConnection.Owner(CTX,permit,null,operations);
+            var entered = new CompletableFuture<StageGate>();
+            var model = new CompletableFuture<Reply>();
+            var consumer = model.thenApply(Reply::text);
+            var provider = new ClassicOnlineSpeechProvider((pcm,ctx) -> "你好",new LlmProvider() {
+                public CompletableFuture<Reply> chat(String input, SessionContext ctx) {
+                    throw new AssertionError("missing gate");
+                }
+                public CompletableFuture<Reply> chat(String input, SessionContext ctx, String id, StageGate gate) {
+                    entered.complete(gate);
+                    return model;
+                }
+            });
+            var arbiter = new RaceArbiter(stop ? 5000 : 100, GRACE, sched, sink,
+                    (uid,event) -> SegmentPipeline.recordArbiterEvent(recorder,uid,event));
+            var pipeline = new SegmentPipeline(provider,arbiter,offlineMiss(),sink,recorder);
+            var stopWaiting = new CompletableFuture<Void>();
+            var waiting = CompletableFuture.supplyAsync(() -> pipeline.handleSegment(PCM,CTX,"u","seg",
+                    (OperationSink) () -> operations,OnlineAsrSink.NOOP,null,stopWaiting));
+            var gate = entered.get(2,TimeUnit.SECONDS);
+            assertSame(operations,gate);
+            if (stop) {
+                stopWaiting.complete(null);
+                assertNull(waiting.get(2,TimeUnit.SECONDS));
+            } else {
+                assertNotNull(waiting.get(2,TimeUnit.SECONDS));
+                assertEquals("safety_timeout",log.getFirst().reason());
+            }
+            assertTrue(gate.tryStart());
+            assertTrue(model.complete(Reply.ofText("late")));
+            assertEquals("late",consumer.get(2,TimeUnit.SECONDS));
+        }
+    }
 
     @Test
     void stopWaitingReturnsNullWithoutCancellingProvider() throws Exception {

@@ -88,7 +88,10 @@ jobs:
       - name: Verify operation catalog consistency (AC-ARCH-5)
         if: env.RUN_SCHEMA == 'true'
         working-directory: .
-        run: node shared/verify-operations-consistency.mjs
+        run: |
+          node shared/verify-operations-consistency.mjs
+          node --test shared/generate-operations.test.mjs
+          node shared/generate-operations.mjs --check
       - name: Verify telemetry v2 schema bindings
         if: env.RUN_SCHEMA == 'true'
         working-directory: .

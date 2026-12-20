@@ -90,6 +90,7 @@ class GatewayBusinessDialogueTest {
     static class Harness implements AutoCloseable {
         final Port port; final Provider provider; final VoiceGatewayHandler handler;
         final List<JsonNode> frames=new CopyOnWriteArrayList<>(); final AtomicBoolean open=new AtomicBoolean(true);
+        volatile Runnable beforeWrite = () -> {};
         final WebSocketSession socket;
         String sessionId;
         Harness(Port port,Provider provider) throws Exception {
@@ -104,13 +105,17 @@ class GatewayBusinessDialogueTest {
             socket=(WebSocketSession)Proxy.newProxyInstance(getClass().getClassLoader(),new Class<?>[]{WebSocketSession.class},(proxy,method,a)->switch(method.getName()){
                 case "getId" -> "socket1"; case "isOpen" -> open.get();case "hashCode" -> System.identityHashCode(proxy);case "equals" -> proxy==a[0];
                 case "getAttributes" -> new HashMap<>();case "getTextMessageSizeLimit","getBinaryMessageSizeLimit" -> 1000000;
-                case "sendMessage" -> {if(a[0] instanceof TextMessage m)frames.add(JSON.readTree(m.getPayload()));yield null;}
+                case "sendMessage" -> {beforeWrite.run();if(a[0] instanceof TextMessage m)frames.add(JSON.readTree(m.getPayload()));yield null;}
                 case "close" -> {open.set(false);yield null;}default -> null;
             });
             handler.afterConnectionEstablished(socket);
         }
         void hello(boolean capable)throws Exception {send("hello",Map.of("client","android","protocolVersion","1.2","capabilities",capable?List.of(BusinessDialogue.CAPABILITY):List.of()));sessionId=frames.stream().filter(f->f.path("type").asText().equals("ready")).findFirst().orElseThrow().path("payload").path("sessionId").asText();}
-        void send(String type,Object payload)throws Exception{handler.handleMessage(socket,new TextMessage(JSON.writeValueAsString(Map.of("type",type,"payload",payload))));}
+        void send(String type,Object payload)throws Exception{
+            handler.handleMessage(socket,new TextMessage(JSON.writeValueAsString(Map.of("type",type,"payload",payload))));
+            var st = handler.handshake().connection(socket);
+            if (st != null) GatewayWriteOrderTest.awaitWrites(st.writer);
+        }
         Map<String,Object> audio(String id){return new LinkedHashMap<>(Map.of("sessionId",sessionId,"sampleRate",16000,"channels",1,"encoding","pcm_s16le","segmentId",id,"utteranceId",id));}
         Map<String,Object> text(String id){return new LinkedHashMap<>(Map.of("sessionId",sessionId,"requestId",id,"segmentId",id,"utteranceId",id,"text","导航","language","zh-CN","inputSource","text","contextVersion",1,"context",Map.of()));}
         Map<String,Object> event(String id){return new LinkedHashMap<>(Map.of("sessionId",sessionId,"eventId",id,"event","ADOPT_PROPOSAL","businessTaskId","task1","baseRevision",0,"proposalId","proposal1"));}
@@ -182,6 +187,7 @@ class GatewayBusinessDialogueTest {
             recognition.onResult("打开", false);
             recognition.onResult("", false);
             recognition.onResult("打开车窗", true);
+            h.waitFor(() -> h.count("asr_partial") == 3);
             assertEquals(1, h.count("asr_turn_started"));
             var revisions = h.frames.stream().filter(f -> "asr_partial".equals(f.path("type").asText()))
                     .map(f -> f.path("payload").path("text").textValue()).toList();
@@ -286,6 +292,28 @@ class GatewayBusinessDialogueTest {
             h.port.eventFuture=new CompletableFuture<>();h.send("dialogue_event",h.event("ev1"));h.waitFor(()->h.port.events.get()==1);h.handler.afterConnectionClosed(h.socket,CloseStatus.NORMAL);
             h.port.eventFuture.complete(new BusinessDialogue.EventResponse(new DialogueEventResult("ev1","task1",DialogueEventResult.Status.ACCEPTED,"proposal1",1L),proposal()));Thread.sleep(30);assertEquals(0,h.port.stages.get());assertEquals(0,h.count("reply"));}
     }
+    @Test void matchingCloseReleasesProcessingAndRejectsLateStage() throws Exception {
+        try (var h = new Harness(new Port(), new Provider())) {
+            h.provider.result = new CompletableFuture<>();
+            h.hello(true);
+            var input = h.text("t1");
+            input.put("businessContext", context());
+            h.send("text_request", input);
+            h.waitFor(() -> h.provider.calls.get() == 1);
+            var state = h.handler.handshake().connection(h.socket);
+            var ref = state.turns.snapshot().processing();
+            h.send("dialogue_event", Map.of("sessionId", h.sessionId, "eventId", "close1", "event", "CLOSE",
+                    "businessTaskId", "task1", "baseRevision", 1, "reason", "USER_CANCELLED"));
+            h.waitFor(() -> h.count("dialogue_event_result") == 1);
+            assertNull(state.turns.snapshot().processing());
+            assertFalse(state.owners.get(ref).permit().allowsOutput());
+            h.provider.result.complete(new OnlineSpeechResult(Reply.ofDialogue(proposal()), ""));
+            state.connExecutor.submit(() -> {}).get(2, TimeUnit.SECONDS);
+            assertEquals(0, h.port.stages.get());
+            assertEquals(0, h.count("reply"));
+        }
+    }
+
     @Test void closeOfDifferentTaskDoesNotCancelCurrentTurn() throws Exception {
         try(var h=new Harness(new Port(),new Provider())){
             h.provider.result=new CompletableFuture<>();h.hello(true);var input=h.text("t1");input.put("businessContext",context());h.send("text_request",input);h.waitFor(()->h.provider.calls.get()==1);

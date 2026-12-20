@@ -32,5 +32,9 @@ public interface NavigationTurns {
 
     boolean available();
     CompletableFuture<Reply> complete(SessionContext context, String text, String utteranceId, LlmProvider model);
+    default CompletableFuture<Reply> complete(SessionContext context, String text, String utteranceId,
+                                               LlmProvider model, StageGate gate) {
+        return gate.tryStart() ? complete(context, text, utteranceId, model) : OperationSink.revoked();
+    }
     CompletableFuture<Map<String,Object>> query(Connection connection, Map<String,Object> request);
 }

@@ -30,7 +30,6 @@ import java.util.concurrent.ConcurrentMap;
 import java.util.concurrent.ScheduledExecutorService;
 import java.util.concurrent.TimeUnit;
 import java.util.concurrent.atomic.AtomicInteger;
-import java.util.concurrent.atomic.AtomicReference;
 import java.util.function.Function;
 
 /**
@@ -71,6 +70,7 @@ final class GatewayHandshakeHandler {
     private final long helloDeadlineMs;
     /** 是否允许在客户端声明 markdown_reply + news_stream_v1 时协商新闻流。 */
     private final boolean allowNews;
+    private final boolean allowTerminal;
 
     /** 原子连接配额；size()+put 不是原子操作，不能作为并发接入守卫。 */
     private final AtomicInteger activeConnections = new AtomicInteger();
@@ -90,6 +90,7 @@ final class GatewayHandshakeHandler {
                 : options.connectionQuota();
         this.helloDeadlineMs = options.helloDeadlineMs() < 1
                 ? VoiceGatewayHandler.DEFAULT_HELLO_DEADLINE_MS : options.helloDeadlineMs();
+        this.allowTerminal = options.turnTerminalEnabled();
         this.allowNews = options.newsEnabled();
         this.navigationTurns = options.navigationTurns();
         this.recorder = options.recorder();
@@ -105,45 +106,39 @@ final class GatewayHandshakeHandler {
         this.connectionFactory = connectionFactory;
     }
 
+    GatewayDownlink downlink() { return downlink; }
+
+    private boolean stopping;
+
     /** 准入一条新连接；任何策略拒绝都只关闭该连接并返回 null。 */
     GatewayConnection admit(WebSocketSession session, boolean draining) {
-        if (draining) {
-            // D12a:排空期间不再接入新连接(负载均衡应已按 /health/ready 摘除本实例)
-            LOG.info("connection rejected while draining: {}", session.getId());
-            downlink.closePolicy(session, "server draining");
-            return null;
+        String rejection;
+        synchronized (this) {
+            if (connections.containsKey(session)) return null;
+            if (draining || stopping) rejection = "server draining";
+            else if (activeConnections.get() >= maxConnections) rejection = "connection limit reached";
+            else if (!connectionQuota.tryAcquire("")) rejection = "connection quota reached";
+            else {
+                try {
+                    var state = connectionFactory.apply(session);
+                    state.helloDeadlineNanos = System.nanoTime() + TimeUnit.MILLISECONDS.toNanos(helloDeadlineMs);
+                    var pending = new WeakReference<>(state);
+                    scheduler.schedule(() -> {
+                        var active = pending.get();
+                        if (active != null) Thread.startVirtualThread(() -> expire(active));
+                    }, helloDeadlineMs, TimeUnit.MILLISECONDS);
+                    state.writer = downlink.register(session, state.epoch, handle -> writerFailed(state));
+                    activeConnections.incrementAndGet();
+                    connections.put(session, state);
+                    return state;
+                } catch (RuntimeException failure) {
+                    connectionQuota.release("");
+                    throw failure;
+                }
+            }
         }
-        int admitted = activeConnections.incrementAndGet();
-        if (admitted > maxConnections) {
-            activeConnections.decrementAndGet();
-            LOG.warn("connection limit reached ({}), rejecting {}", maxConnections, session.getId());
-            downlink.closePolicy(session, "connection limit reached");
-            return null;
-        }
-        // D10a:未认证连接的配额按空主体计;握手认证后迁移到设备主体(见 onHello)
-        if (!connectionQuota.tryAcquire("")) {
-            activeConnections.decrementAndGet();
-            LOG.warn("per-subject connection quota reached, rejecting {}", session.getId());
-            downlink.closePolicy(session, "connection quota reached");
-            return null;
-        }
-        GatewayConnection state = connectionFactory.apply(session);
-        state.quotaSubject = "";
-        state.helloDeadlineAtMs = System.currentTimeMillis() + helloDeadlineMs;
-        GatewayConnection previous = connections.putIfAbsent(session, state);
-        if (previous != null) {
-            activeConnections.decrementAndGet();
-            connectionQuota.release("");
-            return null;
-        }
-        // hello 截止:期限内未完成握手 → 关闭,避免只占接入名额
-        // The connections map owns live sessions. Timers must not retain closed Tomcat buffers.
-        var pendingSession = new WeakReference<>(session);
-        scheduler.schedule(() -> {
-            var active = pendingSession.get();
-            if (active != null) enforceHelloDeadline(active);
-        }, helloDeadlineMs, TimeUnit.MILLISECONDS);
-        return state;
+        downlink.closePolicy(session, rejection);
+        return null;
     }
 
     /** 已准入连接的当前状态；未准入返回 null。 */
@@ -159,41 +154,81 @@ final class GatewayHandshakeHandler {
     /** D10a:握手截止检查(幂等:已握手/已关闭时 no-op);包私有便于确定性测试。 */
     void enforceHelloDeadline(WebSocketSession session) {
         GatewayConnection st = connections.get(session);
-        if (st == null) return;
-        if (st.ctx != null) return; // 已握手
-        if (System.currentTimeMillis() < st.helloDeadlineAtMs) return; // 期限被延长(不应发生,防御)
-        LOG.info("hello deadline exceeded, closing {}", session.getId());
-        downlink.closePolicy(session, "hello deadline exceeded");
-        remove(session);
+        if (st != null) expire(st);
     }
 
-    /**
-     * 连接拆除：移除状态并归还计数/配额，随后释放连接拥有的上游资源。
-     *
-     * <p>Publish removal only after the accounting is complete. A second teardown that sees
-     * no state must not return while this connection still occupies admission capacity.
-     * Only bounded bookkeeping runs in the map transition; upstream effects stay outside.</p>
-     */
+    private void expire(GatewayConnection st) {
+        synchronized (this) {
+            if (st.rejecting || st.ctx != null || System.nanoTime() - st.helloDeadlineNanos < 0 || !detach(st)) return;
+        }
+        finish(st, "hello deadline exceeded");
+    }
+
+    private synchronized boolean detach(GatewayConnection st) {
+        if (st == null || !isCurrent(st)) return false;
+        st.closed = true;
+        downlink.release(st.writer);
+        activeConnections.decrementAndGet();
+        connectionQuota.release(st.quotaSubject);
+        connections.remove(st.session, st);
+        return true;
+    }
+
+    private void finish(GatewayConnection st, String reason) {
+        try { st.close(); }
+        finally { if (reason != null) downlink.closePolicy(st.session, reason); }
+    }
+
+    private void writerFailed(GatewayConnection st) {
+        if (!detach(st)) return;
+        Thread.startVirtualThread(() -> downlink.closePolicy(st.session, "writer failed"));
+        st.close();
+    }
+
+    void transportFailed(WebSocketSession session) {
+        var st = connections.get(session);
+        if (detach(st)) finish(st, "transport failed");
+    }
+
     GatewayConnection remove(WebSocketSession session) {
-        var removed = new AtomicReference<GatewayConnection>();
-        connections.computeIfPresent(session, (key, st) -> {
-            // Teardown bookkeeping must never wait for stage or downstream I/O.
-            // The service serializes stage/disconnect; every output also rechecks this flag.
-            st.closed = true;
-            activeConnections.decrementAndGet();
-            connectionQuota.release(st.quotaSubject == null ? "" : st.quotaSubject);
-            removed.set(st);
-            return null;
-        });
-        downlink.release(session);
-        GatewayConnection st = removed.get();
-        if (st != null) st.close();
+        var st = connections.get(session);
+        if (!detach(st)) return null;
+        finish(st, null);
         return st;
     }
 
-    /** 关闭全部已准入连接（bean 销毁路径）。 */
     void closeAll() {
-        connections.keySet().forEach(this::remove);
+        synchronized (this) { stopping = true; }
+        for (var st : List.copyOf(connections.values())) {
+            if (detach(st)) {
+                Thread.startVirtualThread(() -> downlink.closePolicy(st.session, "server stopping"));
+                st.close();
+            }
+        }
+    }
+
+    private void reject(GatewayConnection st, String code, String message, String reason) {
+        st.rejecting = true;
+        try {
+            downlink.bind(st.writer, st, () -> OutboundFrame.Claim.SEND, result -> {
+                if (result == OutboundFrame.Result.WRITTEN) {
+                    st.writer.writer.invalidate(ConnectionWriter.Cause.CLOSED);
+                    Thread.startVirtualThread(() -> {
+                        if (detach(st)) finish(st, reason);
+                    });
+                }
+            }, false).sendError(st.session, st.ctx, code, message, st.segmentId);
+        } catch (RuntimeException failure) {
+            st.writer.writer.invalidate(ConnectionWriter.Cause.FAILURE);
+        }
+    }
+
+    private synchronized boolean authenticate(GatewayConnection st, String deviceId) {
+        if (!isCurrent(st) || !connectionQuota.tryAcquire(deviceId)) return false;
+        connectionQuota.release(st.quotaSubject);
+        st.quotaSubject = deviceId;
+        st.deviceId = deviceId;
+        return true;
     }
 
     /**
@@ -209,9 +244,7 @@ final class GatewayHandshakeHandler {
                     || !MessageDigest.isEqual(authToken.getBytes(StandardCharsets.UTF_8),
                                               expected.getBytes(StandardCharsets.UTF_8))) {
                 LOG.warn("auth failed for deviceId={} session={}", deviceId, session.getId());
-                downlink.sendError(session, st.ctx,
-                        "BAD_AUTH", "invalid device credentials", st.segmentId);
-                downlink.closePolicy(session, "bad auth");
+                reject(st, "BAD_AUTH", "invalid device credentials", "bad auth");
                 return;
             }
             // A WebSocket connection has one authenticated principal for its whole lifetime.
@@ -219,23 +252,16 @@ final class GatewayHandshakeHandler {
             // while retaining the first principal's SessionContext.
             if (st.deviceId != null && !st.deviceId.equals(deviceId)) {
                 LOG.warn("principal switch denied for session {}", session.getId());
-                downlink.sendError(session, st.ctx, "PRINCIPAL_SWITCH_DENIED",
-                        "authenticated principal cannot change on an existing connection", st.segmentId);
-                downlink.closePolicy(session, "principal switch denied");
+                reject(st, "PRINCIPAL_SWITCH_DENIED", "authenticated principal cannot change on an existing connection", "principal switch denied");
                 return;
             }
             // D10a:按设备主体重新配额(失败即拒绝:同一设备连接数超限)
             if (st.deviceId == null) {
-                if (!connectionQuota.tryAcquire(deviceId)) {
+                if (!authenticate(st, deviceId)) {
                     LOG.warn("per-device connection quota reached, rejecting device {}", deviceId);
-                    downlink.sendError(session, st.ctx, "TOO_MANY_CONNECTIONS",
-                            "too many connections for this device", st.segmentId);
-                    downlink.closePolicy(session, "per-device quota reached");
+                    reject(st, "TOO_MANY_CONNECTIONS", "too many connections for this device", "per-device quota reached");
                     return;
                 }
-                connectionQuota.release(st.quotaSubject == null ? "" : st.quotaSubject);
-                st.quotaSubject = deviceId;
-                st.deviceId = deviceId;
             }
             LOG.info("authenticated device {} session {}", deviceId, session.getId());
         }
@@ -263,9 +289,7 @@ final class GatewayHandshakeHandler {
                     }
                     case OWNER_MISMATCH, BAD_CREDENTIAL -> {
                         LOG.warn("session recovery denied for deviceId={}", st.deviceId);
-                        downlink.sendError(session, st.ctx, "SESSION_RECOVER_DENIED",
-                                "session ownership or recovery credential invalid", st.segmentId);
-                        downlink.closePolicy(session, "session recovery denied");
+                        reject(st, "SESSION_RECOVER_DENIED", "session ownership or recovery credential invalid", "session recovery denied");
                         return;
                     }
                 }
@@ -308,6 +332,7 @@ final class GatewayHandshakeHandler {
                     && payload.get("capabilities") instanceof List<?> requested
                     && requested.contains(BusinessDialogue.CAPABILITY);
             var offered = payload.get("capabilities") instanceof List<?> list ? list : List.of();
+            st.terminalOffered = allowTerminal && offered.contains(TurnCompletion.CAPABILITY);
             st.turnContext = offered.contains(TurnContext.CAPABILITY);
             st.taskContext = offered.contains(TaskContext.CAPABILITY);
             st.navigationEdit = st.turnContext && st.navigation.proposals() && offered.contains(TurnContext.EDIT);
@@ -331,6 +356,7 @@ final class GatewayHandshakeHandler {
         var capabilities = new ArrayList<String>();
         st.newsEnabled = markdown && allowNews
                 && payload.get("capabilities") instanceof List<?> offered && offered.contains(NEWS);
+        if (st.terminalOffered) capabilities.add(TurnCompletion.CAPABILITY);
         if (st.newsEnabled) capabilities.add(NEWS);
         if (markdown) capabilities.add(Reply.MARKDOWN);
         if (ttsEndpoint.supportsStreaming() && payload.get("capabilities") instanceof List<?> ttsFormats
@@ -352,5 +378,6 @@ final class GatewayHandshakeHandler {
         // 时钟同步：携带服务器墙钟毫秒，客户端据此估算时钟偏移（设备端 telemetry 统一换算服务器时钟）
         ready.put("serverTime", System.currentTimeMillis());
         downlink.send(session, "ready", ready);
+        st.turnTerminal = st.terminalOffered;
     }
 }

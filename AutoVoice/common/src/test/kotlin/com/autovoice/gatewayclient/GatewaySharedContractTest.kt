@@ -16,6 +16,36 @@ import org.junit.jupiter.api.Test
  * 确保客户端 GatewayPayloadParser 与共享协议夹具持续同步，不发生静默漂移。
  */
 class GatewaySharedContractTest {
+    @Test fun handlerRecordingsMatchNegotiatedTerminalContract() {
+        for ((name, reason) in mapOf("text-superseded" to "SUPERSEDED",
+            "voice-cancelled" to "CANCELLED", "unnegotiated" to null)) {
+            val file = File(sharedFixturesDir(), "protocol/terminal-$name.json")
+            val frames = JsonParser.parseString(file.readText()).asJsonObject.getAsJsonArray("frames")
+                .map { it.asJsonObject }
+            val capabilities = frames.first()["payload"].asJsonObject.getAsJsonArray("capabilities")
+            assertEquals(reason != null, capabilities?.any { it.asString == GatewayClient.TURN_TERMINAL_CAPABILITY } == true)
+            val controls = frames.filter { it["type"].asString == "turn_terminal" }
+            assertEquals(if (reason == null) 0 else 1, controls.size)
+            if (reason != null) {
+                val body = controls.single()["payload"].asJsonObject
+                assertEquals(reason, com.autovoice.common.terminalReason(body))
+                assertEquals(if (name == "text-superseded") "req-first" else null, body["requestId"]?.asString)
+            }
+        }
+    }
+
+    @Test fun terminalFixturesUseStrictCorrelationFields() {
+        val dir = sharedFixturesDir()
+        for (name in listOf("voice", "text", "no-id", "empty-id", "bad-reason")) {
+            val valid = name == "voice" || name == "text"
+            val file = File(if (valid) dir else File(dir, "invalid"), "gateway-turn-terminal-$name.json")
+            val body = JsonParser.parseString(file.readText()).asJsonObject["payload"].asJsonObject
+            assertEquals(valid, com.autovoice.common.terminalReason(body) != null)
+            body.addProperty("extra", true)
+            assertNull(com.autovoice.common.terminalReason(body))
+        }
+    }
+
     @Test fun initialNavigationContextKeepsAnExplicitNullBase() {
         val data = mapOf("navigationContext" to mapOf("turnId" to "t1", "base" to null))
         val encoded = JsonParser.parseString(NavigationProposalWire.encode("audio_start", data)).asJsonObject

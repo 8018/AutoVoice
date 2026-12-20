@@ -63,7 +63,7 @@ class NavigationInjectionBoundaryTest {
         when(session.scope()).thenReturn("llm");
         when(session.tools()).thenReturn(tools);
         var queries = new AtomicInteger();
-        var navigation = new NavigationCapability((name,args,maps)->{
+        var navigation = new NavigationCapability((gate,name,args,maps)->{
             queries.incrementAndGet();
             return POI;
         }, NavigationSearchPolicy.DEFAULT);

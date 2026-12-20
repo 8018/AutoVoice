@@ -224,9 +224,9 @@ public final class McpSkillRegistry implements AutoCloseable {
                 var tools = session == null ? Map.<String,FunctionTool>of() : Map.copyOf(session.tools());
                 for (var provider : capabilities) {
                     if (!provider.accepts(cfg.id(), scope, cfg.capabilities())) continue;
-                    var bound = provider.bind(cfg.mcpUrl(), tools, (name, args) -> {
+                    var bound = provider.bind(cfg.mcpUrl(), tools, (name, args, gate) -> {
                         if (!tools.containsKey(name)) throw new McpToolException("undeclared source tool " + name);
-                        return session.callTool(name, args);
+                        return session.callTool(name, args, gate);
                     });
                     String key = ownerKey(scope, provider.toolName());
                     if (RESERVED_TOOL_NAMES.contains(provider.toolName()) || bindings.putIfAbsent(key, bound) != null
@@ -628,7 +628,7 @@ public final class McpSkillRegistry implements AutoCloseable {
         }
         String previousRange = "";
         if (!previousInput.isBlank()) {
-            var prior = SkillRouter.route(previousInput, new SkillRouter.Context(previousConversation,
+            var prior = SkillRoutingPolicy.route(previousInput, new SkillRouter.Context(previousConversation,
                     previousConversation, "", false, "", false, false, null, null, List.of()));
             previousRange = prior.business() ? prior.range() : "";
         }
@@ -787,6 +787,7 @@ public final class McpSkillRegistry implements AutoCloseable {
         if (selected && !tool.executionTraits().readOnly())
             throw new McpToolException("selected tool is not approved read-only: " + name);
         try {
+            trace.stages().start();
             if (bound == null) return owner.callTool(name, args);
             return invocation == null ? bound.execute(args, trace)
                     : invocation.execute(bound, current.version(), args, trace);

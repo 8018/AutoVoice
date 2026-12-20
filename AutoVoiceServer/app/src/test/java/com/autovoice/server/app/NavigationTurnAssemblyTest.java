@@ -30,6 +30,36 @@ class NavigationTurnAssemblyTest {
     private static final String CAPABILITY = "navigation_proposal_v1";
 
     @org.junit.jupiter.api.Test
+    void revokedTurnCannotPublishLateNavigationSnapshot() throws Exception {
+        var reads = new AtomicInteger();
+        try (var registry = source(reads)) {
+            var service = new NavigationTurnService(true,registry,null,java.time.Clock.systemUTC());
+            var ctx = new SessionContext("s","zh-CN",Map.of(
+                    NavigationTurns.CONNECTION, new NavigationTurns.Connection("s","epoch",service),
+                    NavigationTurns.INPUT, new NavigationTurns.Input("old",null,null)));
+            var pending = new CompletableFuture<Reply>();
+            var valid = new java.util.concurrent.atomic.AtomicBoolean(true);
+            var result = service.complete(ctx,"导航去上海天气博物馆","old",(text, context) -> {
+                var snapshot = registry.currentSnapshot();
+                var binding = snapshot.capability(com.autovoice.server.navigationcap.NavigationCapability.Bound.class)
+                        .orElseThrow();
+                ToolCapability.Invocation.from(context).execute(binding,snapshot.version(),
+                        """
+                        {"city":"上海","destinations":["上海天气博物馆"]}
+                        """,ToolCallTrace.NONE);
+                return pending;
+            },valid::get);
+            assertEquals(1,reads.get());
+            valid.set(false);
+            pending.complete(Reply.ofText("late"));
+            assertInstanceOf(StageGate.Revoked.class,assertThrows(CompletionException.class,result::join).getCause());
+            var field = NavigationTurnService.class.getDeclaredField("snapshots");
+            field.setAccessible(true);
+            assertTrue(((Map<?,?>) field.get(service)).isEmpty());
+        }
+    }
+
+    @org.junit.jupiter.api.Test
     void displayedEditAnswersDoNotTriggerAnotherModelOrPlaceLookup() {
         var service = new NavigationTurnService(true, null, null, java.time.Clock.systemUTC());
         var snapshot = TurnContext.parse(Map.of("turnId", "edit", "history", List.of(), "focus", "navigation",
@@ -115,7 +145,10 @@ class NavigationTurnAssemblyTest {
                 if (offered) caps.add(CAPABILITY);
                 handler.handleMessage(socket,new TextMessage(GatewayCodec.encode("hello",
                         Map.of("client","test","protocolVersion","1.2","capabilities",caps))));
-                var ready = frames.remove().path("payload");
+                var first = frames.poll(7, TimeUnit.SECONDS);
+                assertNotNull(first, "Timed out waiting for ready");
+                assertEquals("ready", first.path("type").asText(), first.toString());
+                var ready = first.path("payload");
                 assertEquals(active,ready.path("capabilities").toString().contains(CAPABILITY));
                 assertEquals(active,ready.path("capabilities").toString().contains(TurnContext.EDIT));
                 String session = ready.path("sessionId").asText();
@@ -167,6 +200,7 @@ class NavigationTurnAssemblyTest {
                     handler.handleMessage(socket, new TextMessage(JSON.writeValueAsString(Map.of("type", "text_request", "payload", input))));
                     var via = frames.poll(7,TimeUnit.SECONDS);
                     assertNotNull(via);
+                    assertEquals("reply", via.path("type").asText(), via.toString());
                     var stops = via.at("/payload/navigationProposal/stops");
                     assertEquals(2, stops.size(), via.toString());
                     assertEquals("上海天气博物馆", stops.at("/0/candidates/0/name").asText());

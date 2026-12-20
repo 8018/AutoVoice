@@ -29,8 +29,16 @@ final class SkillPlatformModel {
 
     record SkillRevision(String id, int revision, String range, String name, String description,
                          String instructions, List<ToolBinding> bindings, boolean builtin,
-                         List<StudioStore.Example> examples, String scope) {
+                         List<StudioStore.Example> examples, String scope,
+                         @com.fasterxml.jackson.annotation.JsonInclude(com.fasterxml.jackson.annotation.JsonInclude.Include.NON_EMPTY)
+                         List<MigrationIssue> bindingIssues) {
+        SkillRevision(String id, int revision, String range, String name, String description,
+                      String instructions, List<ToolBinding> bindings, boolean builtin,
+                      List<StudioStore.Example> examples, String scope) {
+            this(id, revision, range, name, description, instructions, bindings, builtin, examples, scope, List.of());
+        }
         SkillRevision {
+            bindingIssues = bindingIssues == null ? List.of() : List.copyOf(bindingIssues);
             range = range == null ? "" : range;
             name = name == null ? "" : name;
             description = description == null ? "" : description;
@@ -40,7 +48,7 @@ final class SkillPlatformModel {
             scope = scope == null || scope.isBlank() ? ("chat".equals(range) ? "chat" : "llm") : scope;
         }
         String contentHash() { return hash(new SkillRevision(id, 0, range, name, description, instructions,
-                bindings, builtin, examples, scope)); }
+                bindings, builtin, examples, scope, bindingIssues)); }
         String effectiveRange() { return range == null ? "" : range.strip().toLowerCase(); }
     }
 

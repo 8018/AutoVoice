@@ -2,6 +2,7 @@ package com.autovoice.server.app;
 
 import com.autovoice.server.contracts.AsrProvider;
 import com.autovoice.server.contracts.LlmProvider;
+import com.autovoice.server.contracts.OperationSink;
 import com.autovoice.server.contracts.Reply;
 import com.autovoice.server.contracts.TtsProvider;
 import com.autovoice.server.gateway.GatewayCodec;
@@ -77,7 +78,8 @@ class MultiDeviceGatewayTest {
         // 汇合闩：两段话语都进入 LLM（并行处理证明）后才放行。
         // 若连接处理被串行化，chat#1 在闩上等待 chat#2，而 chat#2 排在其后无法进入 → 超时失败。
         CountDownLatch bothArrived = new CountDownLatch(2);
-        when(llm.chat(any(), any(), any())).thenAnswer(inv -> {
+        when(llm.chat(any(), any(), any(), any(OperationSink.Authority.class))).thenAnswer(inv -> {
+            inv.getArgument(3, OperationSink.Authority.class).start();
             bothArrived.countDown();
             try {
                 if (!bothArrived.await(10, TimeUnit.SECONDS)) {
@@ -127,7 +129,10 @@ class MultiDeviceGatewayTest {
     void telemetryRoundMergesDeviceAndServerEvents() throws Exception {
         // @MockBean 在测试方法间重置：本方法内自建 stub（llm 快速返回，不用汇合闩）
         when(asr.transcribe(any(), any())).thenReturn("空调调到二十四度");
-        when(llm.chat(any(), any(), any())).thenReturn(CompletableFuture.completedFuture(Reply.ofText("好的")));
+        when(llm.chat(any(), any(), any(), any(OperationSink.Authority.class))).thenAnswer(inv -> {
+            inv.getArgument(3, OperationSink.Authority.class).start();
+            return CompletableFuture.completedFuture(Reply.ofText("好的"));
+        });
         when(tts.synthesize(any(), any(), any())).thenReturn(Reply.ofAudio("audio/wav", new byte[]{1, 2, 3}));
 
         // 同现有用例：双连接各说一句（utteranceId = utt-e2e-a / utt-e2e-b）
@@ -195,7 +200,7 @@ class MultiDeviceGatewayTest {
 
         private final LinkedBlockingQueue<String> inbox = new LinkedBlockingQueue<>();
         private WebSocket ws;
-        private final String sessionId;
+        private String sessionId;
         private final String segmentId;
         private final String utteranceId;
 
@@ -211,6 +216,7 @@ class MultiDeviceGatewayTest {
                     "protocolVersion", "1.1", "sessionId", clientSessionId));
             Map<String, Object> ready = s.await("ready");
             assertNotNull(payload(ready).get("sessionId"), "ready 应带 sessionId: " + clientSessionId);
+            s.sessionId = (String) payload(ready).get("sessionId");
             return s;
         }
 
@@ -269,6 +275,7 @@ class MultiDeviceGatewayTest {
                     fail("收到 error: " + raw);
                 }
                 if ("reply".equals(msg.get("type"))) {
+                    assertEquals("好的", payload(msg).get("text"), "不能将兜底回复当作模型回复");
                     return msg;
                 }
             }

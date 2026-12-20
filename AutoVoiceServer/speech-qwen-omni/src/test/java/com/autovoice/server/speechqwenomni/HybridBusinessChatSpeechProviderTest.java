@@ -68,7 +68,7 @@ class HybridBusinessChatSpeechProviderTest {
         };
         try (var provider = new HybridBusinessChatSpeechProvider((pcm, context) -> HybridBusinessChatSpeechProvider.ENTER_CHAT_PHRASE,
                 (text, context) -> CompletableFuture.completedFuture(Reply.ofText("业务")), chat, null, com.autovoice.server.contracts.TravelGuideProvider.NONE,
-                ignored -> pending)) {
+                (ignored, gate) -> pending)) {
             provider.processText(HybridBusinessChatSpeechProvider.ENTER_CHAT_PHRASE, CTX, "enter").join();
             var result = provider.process(new byte[]{1}, CTX, "chat");
             assertFalse(result.isDone());
@@ -81,7 +81,7 @@ class HybridBusinessChatSpeechProviderTest {
         var cancelled = new CompletableFuture<SessionContext>();
         try (var provider = new HybridBusinessChatSpeechProvider((pcm, context) -> "unused",
                 (text, context) -> CompletableFuture.completedFuture(Reply.ofText("业务")), chat, null, com.autovoice.server.contracts.TravelGuideProvider.NONE,
-                ignored -> cancelled)) {
+                (ignored, gate) -> cancelled)) {
             provider.processText(HybridBusinessChatSpeechProvider.ENTER_CHAT_PHRASE, CTX, "enter").join();
             provider.process(new byte[]{1}, CTX, "cancel-chat").cancel(true);
             assertTrue(cancelled.isCancelled());
@@ -112,7 +112,7 @@ class HybridBusinessChatSpeechProviderTest {
         try (var provider = new HybridBusinessChatSpeechProvider(asr, (text, context) -> {
             contexts.add(context);
             return CompletableFuture.completedFuture(Reply.ofText("候选"));
-        }, unusedChat(), null, travel, context -> {
+        }, unusedChat(), null, travel, (context, gate) -> {
             org.junit.jupiter.api.Assertions.assertSame(original, context);
             var future = new CompletableFuture<SessionContext>();
             pending.add(future);

@@ -27,7 +27,7 @@ class DeepSeekRegistryBindingTest {
 
     @Test void configuredProviderUsesRealGeocoderAndOnlyOffersCandidates() throws Exception {
         AtomicInteger searches = new AtomicInteger();
-        try (Fixture f = new Fixture("amap-maps", "llm", (name, args, maps) -> {
+        try (Fixture f = new Fixture("amap-maps", "llm", (gate, name, args, maps) -> {
             searches.incrementAndGet(); return PLACE;
         }, (name, args) -> name.equals("maps_geo") ? GEO : "{\"pois\":[]}")) {
             var result = JSON.readTree(f.registry.callTool("resolve_navigation", REQUEST));
@@ -43,7 +43,7 @@ class DeepSeekRegistryBindingTest {
 
     @Test void internalMapToolsCannotBeInvokedDirectlyOrViaSelector() throws Exception {
         List<String> searches = new CopyOnWriteArrayList<>();
-        try (Fixture f = new Fixture("amap-maps", "llm", (name, args, maps) -> {
+        try (Fixture f = new Fixture("amap-maps", "llm", (gate, name, args, maps) -> {
             searches.add(name); return PLACE;
         }, (name, args) -> GEO)) {
             assertThrows(McpToolException.class, () -> f.registry.callTool("maps_text_search", "{}"));
@@ -56,7 +56,7 @@ class DeepSeekRegistryBindingTest {
     }
 
     @Test void providerFailureNeverFallsBackToOriginalPoiSearch() throws Exception {
-        try (Fixture f = new Fixture("amap-maps", "llm", (name, args, maps) -> {
+        try (Fixture f = new Fixture("amap-maps", "llm", (gate, name, args, maps) -> {
             throw new McpToolException("search unavailable");
         }, (name, args) -> GEO)) {
             assertThrows(McpToolException.class, () -> f.registry.callTool("resolve_navigation", REQUEST));
@@ -65,7 +65,7 @@ class DeepSeekRegistryBindingTest {
     }
 
     @Test void missingGeocodeCoordinatesRemainUnresolved() throws Exception {
-        try (Fixture f = new Fixture("amap-maps", "llm", (name, args, maps) -> PLACE,
+        try (Fixture f = new Fixture("amap-maps", "llm", (gate, name, args, maps) -> PLACE,
                 (name, args) -> "{\"geocodes\":[]}")) {
             assertTrue(candidates(JSON.readTree(f.registry.callTool("resolve_navigation", REQUEST))).isEmpty());
             assertEquals(List.of("maps_geo"), f.mapCalls);
@@ -76,7 +76,7 @@ class DeepSeekRegistryBindingTest {
         for (String geo : List.of(
                 "{\"geocodes\":[{\"city\":\"上海市\",\"location\":\"121.475,31.228\"}]}",
                 "{\"geocodes\":[{\"city\":\"北京市\",\"location\":\"116,91\"}]}")) {
-            try (Fixture f = new Fixture("amap-maps", "llm", (name, args, maps) -> PLACE,
+            try (Fixture f = new Fixture("amap-maps", "llm", (gate, name, args, maps) -> PLACE,
                     (name, args) -> geo)) {
                 assertTrue(candidates(JSON.readTree(f.registry.callTool("resolve_navigation", REQUEST))).isEmpty());
                 assertEquals(List.of("maps_geo"), f.mapCalls);
@@ -85,7 +85,7 @@ class DeepSeekRegistryBindingTest {
     }
 
     @Test void nearbyGeocodedPlaceOutsideRadiusIsRejected() throws Exception {
-        try (Fixture f = new Fixture("amap-maps", "llm", (name, args, maps) ->
+        try (Fixture f = new Fixture("amap-maps", "llm", (gate, name, args, maps) ->
                 "{\"pois\":[{\"name\":\"中国国家博物馆\",\"address\":\"东长安街16号\",\"city\":\"北京市\"}]}",
                 (name, args) -> GEO)) {
             var result = JSON.readTree(f.registry.callTool("resolve_navigation",
@@ -107,7 +107,7 @@ class DeepSeekRegistryBindingTest {
 
     @Test void chatAndOtherSkillScopesDoNotUseNavigationProvider() throws Exception {
         for (String[] scope : List.of(new String[]{"amap-maps", "chat"}, new String[]{"other-maps", "llm"})) {
-            try (Fixture f = new Fixture(scope[0], scope[1], (name, args, maps) -> {
+            try (Fixture f = new Fixture(scope[0], scope[1], (gate, name, args, maps) -> {
                 fail("provider must remain scoped to llm/amap-maps"); return "";
             }, (name, args) -> "original")) {
                 assertEquals("original", f.registry.callTool(scope[1], "maps_text_search", "{}"));
@@ -119,7 +119,7 @@ class DeepSeekRegistryBindingTest {
 
     @Test void repeatedRequestsResolveFreshCandidatesWithoutLeakingPreviousSelection() throws Exception {
         AtomicInteger searches = new AtomicInteger();
-        try (Fixture f = new Fixture("amap-maps", "llm", (name, args, maps) -> {
+        try (Fixture f = new Fixture("amap-maps", "llm", (gate, name, args, maps) -> {
             searches.incrementAndGet(); return PLACE;
         }, (name, args) -> GEO)) {
             var first = JSON.readTree(f.registry.callTool("resolve_navigation", REQUEST));

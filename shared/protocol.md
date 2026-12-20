@@ -40,13 +40,14 @@
 | `ready` | 服务端 → 客户端 | 握手成功，服务端就绪 |
 | `decision` | 服务端 → 客户端 | 决策日志事件：本次请求由谁仲裁、走哪条路线及原因 |
 | `asr_partial` | 服务端 → 客户端 | 云端 ASR 的中间识别结果（流式） |
-| `asr_turn_started` | 服务端 → 客户端 | ASR/AEC 确认输入为有效新话语；状态机据此建立新轮 |
+| `asr_turn_started` | 服务端 → 客户端 | ASR/AEC 话语成立通知，单独收到不推进网关业务轮 |
 | `reply_partial` | 服务端 → 客户端 | 模型回答文本累计快照，音频播放期间增量上屏 |
 | `document_stream` | 服务端 → 客户端 | 已采用的行程攻略任务的 Markdown 增量 |
 | `news_start` | 客户端 → 服务端 | 协商 news_stream_v1 和 markdown_reply 后，仅已采用 news/read_briefing 的当前轮发送 segmentId、utteranceId |
 | `news_stream` | 服务端 → 客户端 | 同一双 ID，seq 从 0 连续递增，start 后追加 delta.text，complete.text 全文对账并播一次 speakText，error 终止且不播残文。最多 4096 UTF-16 单元。不支持时沿用完整回复 |
 | `travel_start` | 客户端 → 服务端 | 端侧仲裁及业务 DM 采用 `travel/plan_guide` 后启动检索生成 |
-| `pending` | 服务端 → 客户端 | LLM 处理中占位：最终 `reply` 前的中间通知（可选，0..1 次） |
+| `pending` | 服务端 → 客户端 | LLM 处理中占位：中间通知（可选，0..1 次） |
+| `turn_terminal` | 服务端 → 客户端 | 仅协商 `turn_terminal_v1` 后，结束精确关联的等待或中止内容流（§4.10） |
 | `reply` | 服务端 → 客户端 | 最终回复（文本 / 动作意图；**TTS 解耦后不再携带音频**） |
 | `audio_reply_start` | 服务端 → 客户端 | S2S 流式回复开始；后续二进制帧属于该回复 |
 | `audio_reply_end` | 服务端 → 客户端 | S2S 流式回复结束，附最终文本/意图（若有） |
@@ -94,7 +95,19 @@
 处理槽（一个执行中、一个排队）；有效文本直接作为新输入证据，旧轮输出权限
 按现有轮次准入规则撤销。最终 `reply` 或 `error` 同时回显 `segmentId`
 和 `requestId`；可用 `cancel_turn(segmentId)` 拒绝未完成结果。
-重复 `requestId` 在短期去重窗口内返回 `DUPLICATE_REQUEST`，不重放旧回复；
+同一物理连接代次内，已受理且尚未提交终态的相同输入元组按重传合并。
+文本元组为 `utteranceId + segmentId + requestId`，语音 `audio_start` 为
+`utteranceId + segmentId`，各项均须提供。以首次受理的输入为准，重传不更新内容、
+不重置录音或截止时间、不再次执行业务，也不单独返回错误。录制、排队、处理以及
+终态等待写入均属在途，写线程取得终态发送权后结束。此约定不支持重发 PCM。
+缺少可信标识的坏信封不得沿用上一段的标识。准入拒绝保留原错误码。若错误的
+关联字段会命中同代在途等待（语音按 `segmentId`，文本按 `segmentId + requestId`，
+即使 `utteranceId` 不同），仅发送会话级 `error`，省略分段和请求 ID，不结算原等待。
+不同话语占用同一在途语音分段时拒绝新开始帧，返回会话级 `DUPLICATE_TURN`。
+被拒绝的开始帧封住原录音，保留已收 PCM 供 `audio_end` 处理，后续无标识 PCM
+在新开始帧获准前丢弃。可区分的拒绝仍回显新尝试的标识。
+其他重复 `requestId`（含不同分段、提交后或重连）在短期去重窗口内向新尝试返回
+`DUPLICATE_REQUEST`，不重放旧回复。已完成语音重发返回 `DUPLICATE_TURN`。
 排队满返回 `BUSY`。断开连接即关闭输出权限，客户端不得自动重试文本或音频。
 文本只调用支持文本的在线后端，不伪造离线音频候选或云端 ASR 决策。
 
@@ -208,7 +221,7 @@
 
 > **关联语义**：`segmentId` 由客户端生成、每轮话语唯一、不重复使用。服务端收到后记录为该话语的标识，
 > 在随后的 `pending`、`reply` 与 `error` payload 中原样回显（未携带时下行省略该字段）。客户端据此丢弃
-> 上一轮的迟到 `pending` / `reply` / `error`，避免串话。服务端侧字段：见 §4.4 / §4.5 / §4.8。
+> 上一轮的迟到 `pending` / `reply` / `error`，避免串话。与在途请求无法区分的准入拒绝按上述会话级错误处理。服务端侧字段：见 §4.4 / §4.5 / §4.8。
 
 ### 3.3 audio_end
 
@@ -231,8 +244,7 @@
 
 > **异步处理（多设备加固 M2）**：服务端收到 `audio_end` 后立即返回，识别/仲裁/回复在
 > 连接专用线程异步进行（`decision` → `reply` 时序不变，见 §5）。每连接允许一个处理中轮和
-> 一个候选等待段。新的 `audio_start` 只建立候选，不会作废旧轮；ASR 或端侧语义通过
-> `turn_commit` 确认新轮后，旧轮输出才被拦截。候选队列已满时返回 `BUSY`，连接保持开放。
+> 一个候选等待段。新的 `audio_start` 只建立候选，不会作废旧轮；按 §3.6 确认新轮后，旧轮输出才被拦截。候选队列已满时返回 `BUSY`，连接保持开放。
 >
 > **流式 ASR 与降级**：支持流式能力的在线链路从首个二进制帧起持续送入 ASR，并可在
 > `audio_end` 之前返回独立的 `asr_turn_started`（至多一次）和 `asr_partial`；`audio_end` 只负责收口并启动 NLU/LLM。流式 ASR
@@ -285,8 +297,9 @@
 ### 3.6 turn_commit
 
 端侧 ASR 发出话语成立事件，或有效最终语义确认候选后，发送
-`turn_commit {segmentId, utteranceId}`。服务端在线 ASR 建立话语时也在内部执行相同准入。
-只有这个事件可以让新的候选轮取代旧的处理中轮；重复提交幂等。
+`turn_commit {segmentId, utteranceId}`。网关以合法提交或有效 final ASR 确认语音候选。
+单独发出 `asr_turn_started` 只通知话语成立，不撤销前轮。文本通过校验并获接纳后可直接确认。
+只有顺序更晚且已取得名额的业务轮可取代前轮。重复确认幂等，迟到、未知或已结束的提交不得重新登记或撤权。
 
 ### 3.7 Realtime 闲聊上行
 
@@ -373,7 +386,7 @@ LLM 通过内置 `exit_dialogue` 工具输出相同意图，不直接修改端�
 ### 4.3 asr_turn_started / asr_partial
 
 ASR 有两个相互独立的输出。`asr_turn_started` 只表示 ASR/AEC 已确认有效新话语，同一
-ASR 会话至多发送一次；客户端状态机只能消费这个事件建立新 turn，不得根据文本长度、
+ASR 会话至多发送一次；客户端只据此确认 ASR 话语成立，网关业务准入见 §3.6，不得根据文本长度、
 partial/final 或内容自行推断。TTS 回声和识别稳定性属于 ASR/AEC 内部职责。
 
 ```json
@@ -531,7 +544,7 @@ operation:"start"|"delta"|"complete"|"error",text,speakText?}`。`delta.text` �
 | `sessionId` | string | 会话 ID（已握手时） |
 | `code` | string | 机器可读错误码（`BAD_HELLO` / `BAD_AUTH`（鉴权失败，随后 4001 关闭） / `SESSION_RECOVER_DENIED`（跨设备或恢复凭据无效，随后关闭；D02a） / `SESSION_EXPIRED`（会话过期，随后关闭；不带 sessionId 重连即可新建；D02a） / `BUSY`（上一段话语处理中，不关连接） / `ASR_FAILED` / `LLM_FAILED` / `TTS_FAILED` / `INTERNAL`） |
 | `message` | string | 人类可读错误说明 |
-| `segmentId` | string（可选） | 回显当前话语的 `segmentId`（§3.2，`tts_request` 失败时回显其 `segmentId`）；未携带时省略。端侧据此丢弃他轮（上一轮）迟到的 `error` |
+| `segmentId` | string（可选） | 回显当前话语的 `segmentId`（§3.2，`tts_request` 失败时回显其 `segmentId`）。未携带时省略。准入拒绝若会误关联在途等待，同时省略 `segmentId` 和 `requestId`。端侧据此丢弃他轮迟到的 `error` |
 
 ### 4.6 tts_response
 
@@ -580,7 +593,7 @@ operation:"start"|"delta"|"complete"|"error",text,speakText?}`。`delta.text` �
 
 LLM 工具循环（多轮工具调用）耗时可能超过端侧本地等待窗口，端侧会静默超时走本地兜底。
 服务端在**RexUniNLU 未命中空调控制、且 LLM 尚未完成**时，先下发一条 `pending` 占位消息，告知端侧
-"云端仍在处理中"，端侧据此**延长等待窗口**并显示处理中状态。
+"云端仍在处理中"，端侧据此显示处理中状态，业务等待硬截止保持不变。
 
 ```json
 {
@@ -599,10 +612,10 @@ LLM 工具循环（多轮工具调用）耗时可能超过端侧本地等待窗�
 
 语义约束：
 
-- **占位消息不等于最终结果**：不得替代 `reply`，`reply` 一定仍会到达（或 `error` / `bye`）。
+- **占位消息不等于最终结果**：按 §4.10 精确关联正常终帧或控制帧。断连按代退出，未协商时仍需本地截止兜底。
 - **至多一次**：每轮话语服务端至多下发一条 `pending`（NLU 回调仅触发一次，且 LLM 已完成时跳过）。
 - **空调控制优先**：RexUniNLU 命中空调控制时直接胜出，**不下发** `pending`（后续 LLM 结果被拦截）。
-- 端侧收到后仅延长等待窗口、更新 UI，**不执行、不播报**；迟到（本地已收敛）的 `pending` 按 §3.2 对账丢弃。
+- 端侧收到后可更新 UI 和交互等待提示，不延长业务硬截止，**不执行、不播报**；迟到（本地已收敛）的 `pending` 按 §3.2 对账丢弃。
 
 ### 4.9 audio_reply_start / 二进制音频块 / audio_reply_end
 
@@ -662,6 +675,25 @@ Realtime 闲聊使用 Qwen `semantic_vad`。收到上游 `input_audio_buffer.spe
 请求，也不拦截 ASR 展示。未命中/失败才按原顺序放行 S2S 回答。这里的“未命中才放行”不是
 “未命中才上传/调用模型”。
 
+### 4.10 turn_terminal（可选下行，默认关闭）
+
+每条物理连接以首次 `hello.payload.capabilities` 中的 `turn_terminal_v1` 申请能力。
+服务端支持且开关开启时，才可在对应 `ready.payload.capabilities` 数组中回显该值。
+双方确认后本代生效，重复 hello 不改变结果。单边声明、能力缺失或开关关闭时禁止发送。
+重连即使复用 sessionId 也要重新协商。网关忽略客户端伪造的下行事件。
+
+- [语音样本](fixtures/gateway-turn-terminal-voice.json)原样回显 `utteranceId` 和 `segmentId`。
+  [文本样本](fixtures/gateway-turn-terminal-text.json)还必须回显独立的 `requestId`，不可假设它等于 `utteranceId`。
+  所有 ID 均为非空白字符串。payload 只含关联 ID 和 `reason`，不含正文、位置、音频或诊断信息。
+- 接收端先核对本地物理连接代次，再按登记的完整元组匹配。代次不写入消息。缺失或错配、重复、迟到均不命中其他等待。
+  新端同代不复用完整元组。旧端在去重窗口后复用时无法区分，旧音频缺少标识时不得猜测关联或发送控制帧。
+- `reason` 仅取 `SUPERSEDED`（新轮正式取代）、`CANCELLED`（显式取消，不回送取消）、
+  `TIMED_OUT`（到期且无合法兜底）或 `DISCARDED`（已接纳后明确丢弃）。未接纳沿用 BUSY 或输入错误。
+- 每个业务等待只结算一次。正常 `reply`、关联 `error`、携带结果的 `audio_reply_end` 与控制终态互斥。
+  未提交写入的旧结果可转为同一请求的控制终态。提交后不再补发，写失败走断连。
+  流头已兑现结果时，控制帧只可中止仍开放的对应内容流。旧端沿用原流边界，无法确认二进制归属时断连。
+  断连只清理本代，重连不自动重放。无终帧时依靠本地取代或截止回收，旧端可能残留等待。
+
 ## 5. 时序（连接 → 录音段 → 结果）
 
 一轮完整对话（单段录音）：
@@ -714,7 +746,7 @@ S2S 编译变体的结果阶段替换为：
 
 1. **连接**：客户端发起 WS 连接 → 发 `hello`；服务端校验后回 `ready`。`ready` 之前客户端不得发送音频帧。
 2. **录音段**：客户端发 `audio_start`（携带 PCM 参数）→ 连续发送二进制音频帧 → 发 `audio_end`。录音期间服务端可持续下发 `asr_partial`。
-3. **结果**：服务端完成 ASR / 仲裁 / 回复生成后，先发 `decision`（日志事件，两端对齐），再发最终 `reply`，最后 `bye` 关闭连接。可选步骤：RexUniNLU 未命中空调控制且 LLM 尚未完成时，在 `decision` 前先发 `pending`（LLM 处理中占位，至多一次），端侧据此延长等待窗口（§4.8）。
+3. **结果**：服务端完成 ASR / 仲裁 / 回复生成后，先发 `decision`（日志事件，两端对齐），再发最终 `reply`，最后 `bye` 关闭连接。可选步骤：RexUniNLU 未命中空调控制且 LLM 尚未完成时，在 `decision` 前先发 `pending`（LLM 处理中占位，至多一次），端侧据此更新等待提示（§4.8）。
 4. **TTS 解耦（v1.1）**：设备收到 `reply` 后（action 先执行 `intent`），按 `speakText` 另发
    `tts_request` 获取播报音频——该请求与话语的识别/仲裁**完全独立**，可随时发起（任意轮之间）：
    `tts_request` → `tts_response`；合成失败 → `error`（`TTS_FAILED`，不关连接）。

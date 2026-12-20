@@ -4,16 +4,22 @@ import com.autovoice.server.contracts.SessionContext;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
 import org.springframework.web.socket.BinaryMessage;
+import org.springframework.web.socket.adapter.NativeWebSocketSession;
+import org.springframework.web.socket.handler.WebSocketSessionDecorator;
 import org.springframework.web.socket.CloseStatus;
 import org.springframework.web.socket.TextMessage;
 import org.springframework.web.socket.WebSocketSession;
-import org.springframework.web.socket.handler.ConcurrentWebSocketSessionDecorator;
 
 import java.io.IOException;
 import java.util.Base64;
 import java.util.LinkedHashMap;
 import java.util.Map;
 import java.util.concurrent.ConcurrentHashMap;
+import java.util.concurrent.atomic.AtomicLong;
+import java.util.function.BooleanSupplier;
+import java.util.function.Consumer;
+
+import static com.autovoice.server.gateway.OutboundFrame.Claim;
 
 /** Serializes all protocol downlink writes for one or more WebSocket sessions. */
 final class GatewayDownlink {
@@ -23,8 +29,36 @@ final class GatewayDownlink {
     private static final int SEND_TIME_LIMIT_MS = 10_000;
     private final int bufferSizeLimit;
     private final java.util.function.Predicate<WebSocketSession> dialogueAllowed;
-    private final Map<WebSocketSession, ConcurrentWebSocketSessionDecorator> sessions =
-            new ConcurrentHashMap<>();
+    private final Map<WebSocketSession, WriterHandle> sessions;
+    private final Binding binding;
+
+    final GatewayDrain drain;
+
+    private record Binding(WriterHandle handle, Object owner, OutboundFrame.WriteGuard guard,
+                           Consumer<OutboundFrame.Result> receipt, boolean replacement) {}
+
+    private GatewayDownlink(GatewayDownlink root, Binding binding) {
+        this.binding = binding;
+        drain = root.drain;
+        sessions = root.sessions;
+        dialogueAllowed = root.dialogueAllowed;
+        bufferSizeLimit = root.bufferSizeLimit;
+    }
+
+    GatewayDownlink bind(WriterHandle handle, Object owner, OutboundFrame.WriteGuard guard,
+                         Consumer<OutboundFrame.Result> receipt, boolean replacement) {
+        return new GatewayDownlink(this, new Binding(handle, owner, guard, receipt, replacement));
+    }
+
+    GatewayDownlink guarded(WriterHandle handle, Object owner, BooleanSupplier live) {
+        return bind(handle, owner, () -> live.getAsBoolean() ? Claim.SEND : Claim.DROP_STALE, ignored -> {}, false);
+    }
+
+    WriterHandle handle(WebSocketSession session) {
+        var handle = sessions.get(session);
+        if (handle == null) throw new IllegalStateException("unregistered connection");
+        return handle;
+    }
 
     /** Live connection authorization: negotiated capability, installed consumer and current output permit. */
     GatewayDownlink(java.util.function.Predicate<WebSocketSession> dialogueAllowed) {
@@ -40,49 +74,205 @@ final class GatewayDownlink {
     }
 
     GatewayDownlink(int bufferSizeLimit, java.util.function.Predicate<WebSocketSession> dialogueAllowed) {
-        this.bufferSizeLimit = Math.max(1, bufferSizeLimit);
+        drain = new GatewayDrain();
+        sessions = new ConcurrentHashMap<>();
+        binding = null;
+        this.bufferSizeLimit = Math.clamp(bufferSizeLimit, 1, 4 * 1024 * 1024);
         this.dialogueAllowed = java.util.Objects.requireNonNull(dialogueAllowed);
     }
 
-    private WebSocketSession writable(WebSocketSession session) {
-        return sessions.computeIfAbsent(session, key ->
-                new ConcurrentWebSocketSessionDecorator(
-                        key, SEND_TIME_LIMIT_MS, bufferSizeLimit));
+    // A chat_finish from the peer also ends its binary target. Keep only this
+    // marker in the writer, never a retired upstream chat session.
+    static final class ChatOwner {
+        volatile boolean finished;
+    }
+
+    static final class WriterHandle {
+        final WebSocketSession session;
+        final long epoch;
+        final ConnectionWriter writer;
+        private Object stream; // writer thread only
+        private final AtomicLong revision = new AtomicLong();
+
+        private Claim boundary(Object owner, String type) {
+            if (stream instanceof ChatOwner chat && chat.finished && stream != owner) stream = null;
+            switch (type) {
+                case "audio_reply_start" -> {
+                    if (stream != null || owner == null) return Claim.FAIL_CONNECTION;
+                    stream = owner;
+                }
+                case "binary" -> {
+                    if (stream == null || stream != owner) return Claim.FAIL_CONNECTION;
+                }
+                case "audio_reply_end" -> {
+                    if (stream != null && stream != owner) return Claim.FAIL_CONNECTION;
+                    stream = null; // navigation may be delivered without a binary head
+                }
+                case "error", "turn_terminal", "chat_speech_started" -> {
+                    if (stream == owner) stream = null;
+                }
+                case "reply" -> {
+                    if (stream != null && stream == owner) return Claim.FAIL_CONNECTION;
+                }
+            }
+            return Claim.SEND;
+        }
+
+        WriterHandle(WebSocketSession session, long epoch, int limit, Consumer<WriterHandle> failed, GatewayDrain drain) {
+            this.session = session;
+            this.epoch = epoch;
+            writer = new ConnectionWriter(epoch, limit, SEND_TIME_LIMIT_MS, System::nanoTime, this::send, (source, cause) -> {
+                if (cause != ConnectionWriter.Cause.CLOSED) failed.accept(this);
+            }, drain);
+        }
+
+        private void send(OutboundFrame frame) throws IOException {
+            if (!session.isOpen()) throw new IOException("socket closed");
+            var message = frame.binary() == null ? new TextMessage(frame.text()) : new BinaryMessage(frame.binary());
+            var raw = WebSocketSessionDecorator.unwrap(session);
+            var nativeSession = raw instanceof NativeWebSocketSession adapter
+                    ? adapter.getNativeSession(jakarta.websocket.Session.class) : null;
+            if (nativeSession == null) {
+                session.sendMessage(message);
+                return;
+            }
+            var properties = nativeSession.getUserProperties();
+            withSendBudget(properties, writer.checkDeadline(), () -> session.sendMessage(message));
+        }
+    }
+
+    @FunctionalInterface
+    interface Send { void run() throws IOException; }
+
+    // Closing a session may leave Tomcat's blocking BasicRemote write waiting for its own timeout.
+    // Each frame has a different admission time, so restore the configured limit after each send.
+    static void withSendBudget(Map<String, Object> properties, long nanos, Send send) throws IOException {
+        if (nanos <= 0) throw new IOException("write deadline expired");
+        String key = org.apache.tomcat.websocket.Constants.BLOCKING_SEND_TIMEOUT_PROPERTY;
+        long millis = Math.ceilDiv(nanos, 1_000_000L);
+        Object previous = properties.get(key);
+        if (previous instanceof Long limit && limit > 0 && limit <= millis) {
+            send.run();
+            return;
+        }
+        properties.put(key, millis);
+        try {
+            send.run();
+        } finally {
+            if (previous == null) properties.remove(key, millis);
+            else properties.replace(key, millis, previous);
+        }
+    }
+
+    WriterHandle register(WebSocketSession session, long epoch) {
+        return register(session, epoch, this::release);
+    }
+
+    synchronized WriterHandle register(WebSocketSession session, long epoch, Consumer<WriterHandle> failed) {
+        if (sessions.containsKey(session)) throw new IllegalStateException("duplicate writer");
+        var handle = new WriterHandle(session, epoch, bufferSizeLimit, failed, drain);
+        sessions.put(session, handle);
+        return handle;
+    }
+
+    boolean current(WriterHandle handle) {
+        return sessions.get(handle.session) == handle && handle.writer.snapshot().cause() == null;
+    }
+
+    void release(WriterHandle handle) {
+        handle.writer.invalidate(ConnectionWriter.Cause.CLOSED);
+        sessions.remove(handle.session, handle);
+    }
+
+    int registrations() { return sessions.size(); }
+
+    ConnectionWriter.Admission submit(WriterHandle handle, OutboundFrame frame) {
+        if (sessions.get(handle.session) != handle) return ConnectionWriter.Admission.CLOSED;
+        return handle.writer.tryEnqueue(frame);
+    }
+
+    private void write(WebSocketSession session, String type, String text, byte[] bytes, boolean dialogue) {
+        var handle = binding == null ? handle(session) : binding.handle();
+        if (handle.session != session) throw new IllegalStateException("wrong socket");
+        Object owner = binding == null ? null : binding.owner();
+        var kind = switch (type) {
+            case "binary" -> OutboundFrame.Kind.BINARY;
+            case "audio_reply_start" -> OutboundFrame.Kind.STREAM_START;
+            case "audio_reply_end" -> OutboundFrame.Kind.STREAM_END;
+            case "reply" -> OutboundFrame.Kind.REPLY;
+            case "turn_terminal" -> OutboundFrame.Kind.CONTROL;
+            case "dialogue_event_result" -> OutboundFrame.Kind.ACK;
+            case "pending" -> owner == null ? OutboundFrame.Kind.OTHER : OutboundFrame.Kind.PENDING;
+            default -> OutboundFrame.Kind.OTHER;
+        };
+        var frame = new OutboundFrame(handle.epoch, kind, owner, handle.revision.incrementAndGet(),
+                text, bytes, () -> {
+                    if (!current(handle)) return Claim.DROP_STALE;
+                    Claim claim = binding == null ? Claim.SEND : binding.guard().claimForWrite();
+                    if (claim != Claim.SEND) return claim;
+                    if (dialogue && !dialogueAllowed.test(session)) return Claim.FAIL_CONNECTION;
+                    return handle.boundary(owner, type);
+                }, binding == null ? ignored -> {} : binding.receipt());
+        if (binding != null && binding.replacement()) handle.writer.replaceTerminal(frame);
+        else submit(handle, frame); // required frame overflow invalidates this writer
+    }
+
+    boolean sendTts(WriterHandle handle, SessionContext context, String segmentId, Map<String,Object> payload) {
+        if (!current(handle)) return false;
+        var frame = ttsFrame(handle, "tts_response", payload);
+        long size = frame.encodedBytes();
+        synchronized (handle.writer) {
+            if (!current(handle)) return false;
+            if (size <= bufferSizeLimit - handle.writer.snapshot().bytes()) {
+                return submit(handle, frame) == ConnectionWriter.Admission.ACCEPTED;
+            }
+        }
+        ttsError(handle, context, segmentId, "DOWNLINK_OVERLOADED", "downlink budget exhausted");
+        return false;
+    }
+
+    void ttsError(WriterHandle handle, SessionContext context, String segmentId, String code, String message) {
+        if (!current(handle)) return;
+        Map<String,Object> payload = new LinkedHashMap<>();
+        putErrorSession(payload, context);
+        if (segmentId != null) payload.put("segmentId", segmentId);
+        payload.put("code", code);
+        payload.put("message", message);
+        submit(handle, ttsFrame(handle, "error", payload)); // FULL invalidates the writer
+    }
+
+    private OutboundFrame ttsFrame(WriterHandle handle, String type, Map<String,Object> payload) {
+        return new OutboundFrame(handle.epoch, OutboundFrame.Kind.OTHER, null, 0,
+                GatewayCodec.encode(type, payload), null,
+                () -> current(handle) ? Claim.SEND : Claim.DROP_STALE, result -> {});
     }
 
     void send(WebSocketSession session, String type, Map<String, Object> payload) {
-        if (("reply".equals(type) && "dialogue".equals(payload.get("kind"))
-                || "dialogue_event_result".equals(type)) && !dialogueAllowed.test(session)) {
+        boolean dialogue = ("reply".equals(type) && "dialogue".equals(payload.get("kind"))
+                || "dialogue_event_result".equals(type));
+        if (dialogue && !dialogueAllowed.test(session)) {
             throw new IllegalStateException("business dialogue output is not authorized for this connection");
         }
-        sendEncoded(session, type, GatewayCodec.encode(type, payload));
+        write(session, type, GatewayCodec.encode(type, payload), null, dialogue);
+    }
+
+    void sendTerminal(WebSocketSession session, TurnRef ref, TurnCompletion.Outcome outcome) {
+        Map<String, Object> payload = new LinkedHashMap<>();
+        payload.put("utteranceId", ref.utteranceId());
+        payload.put("segmentId", ref.segmentId());
+        if (ref.requestId() != null) payload.put("requestId", ref.requestId());
+        payload.put("reason", outcome.name());
+        send(session, "turn_terminal", payload);
     }
 
     void sendNavigation(WebSocketSession session, SessionContext context,
                         com.autovoice.server.contracts.NavigationTurns.Proposal proposal,
                         String segmentId, String requestId, boolean streamed) {
-        sendEncoded(session, "navigation", GatewayCodec.navigationFrame(context, proposal, segmentId, requestId, streamed));
-    }
-
-    private void sendEncoded(WebSocketSession session, String type, String frame) {
-        try {
-            // Spring's raw WebSocketSession does not guarantee concurrent send safety.
-            WebSocketSession writable = writable(session);
-            if (writable.isOpen()) {
-                writable.sendMessage(new TextMessage(frame));
-            }
-        } catch (IOException error) {
-            throw new IllegalStateException("failed to send " + type + " message", error);
-        }
+        write(session, streamed ? "audio_reply_end" : "reply", GatewayCodec.navigationFrame(context, proposal, segmentId, requestId, streamed), null, false);
     }
 
     void sendBinary(WebSocketSession session, byte[] bytes) {
-        try {
-            WebSocketSession writable = writable(session);
-            if (writable.isOpen()) writable.sendMessage(new BinaryMessage(bytes));
-        } catch (IOException error) {
-            throw new IllegalStateException("failed to send audio chunk", error);
-        }
+        write(session, "binary", null, bytes, false);
     }
 
     void sendReply(WebSocketSession session, SegmentPipeline.SegmentResult result,
@@ -171,6 +361,17 @@ final class GatewayDownlink {
         send(session, "error", payload);
     }
 
+    void rejectInput(GatewayConnection st, SessionContext context, String code, String message,
+                     String segment, String request, boolean text) {
+        if (st.ownsCorrelation(segment, request)) {
+            sendError(st.session, context, code, message, null);
+        } else if (text) {
+            sendTextError(st.session, context, code, message, segment, request);
+        } else {
+            sendError(st.session, context, code, message, segment);
+        }
+    }
+
     void sendTextError(WebSocketSession session, SessionContext context,
                        String code, String message, String segmentId, String requestId) {
         Map<String, Object> payload = new LinkedHashMap<>();
@@ -200,12 +401,8 @@ final class GatewayDownlink {
             if (session.isOpen()) {
                 session.close(new CloseStatus(POLICY_CLOSE.getCode(), reason));
             }
-        } catch (IOException error) {
+        } catch (IOException | RuntimeException error) {
             LOG.warn("failed to close {}: {}", session.getId(), error.getMessage());
         }
-    }
-
-    void release(WebSocketSession session) {
-        sessions.remove(session);
     }
 }

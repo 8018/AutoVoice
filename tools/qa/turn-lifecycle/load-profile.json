@@ -1,0 +1,20 @@
+{
+  "transport": "Spring WebSocket / Tomcat / IPv4 loopback",
+  "heapMiB": [512, 1024],
+  "syntheticUpstreamDelayMs": 0,
+  "connections": 32,
+  "observed": 30,
+  "order": ["AB", "BA", "AB"],
+  "warmupBatches": 120,
+  "warmupSeconds": 60,
+  "sampleBatches": 334,
+  "events": 10020,
+  "nluGraceMs": 1,
+  "timerEvent": "RaceArbiter.onGraceExpired",
+  "deltaLimitMs": {"p95": 20, "p99": 50},
+  "slow": {"receiveBufferBytes": 4096, "payloadChars": 4000000, "deadlineMs": 10000, "exitGraceMs": 5000},
+  "disconnects": 10000,
+  "replacements": {"text": 1000, "voice": 1000, "pcmBytesEach": 32000},
+  "turnCacheSeconds": 120,
+  "settleSeconds": 125
+}

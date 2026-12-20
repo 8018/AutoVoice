@@ -147,7 +147,7 @@ test("Messages.kt device priority drift is rejected", (t) => {
     t,
     ({ edit }) =>
       edit(SOURCES.devicePriority, (text) =>
-        text.replace("isWindowPower() || isDialogueExit() || isNavigationStop()", "isWindowPower() || isDialogueExit()"),
+        text.replace(/\s*\|\|\s*\(domain == "navigation" && intent == "stop_navigation"\)/, ""),
       ),
     /Messages\.kt isImmediateLocalCommand.*catalog-only \[navigation\.stop_navigation\]/,
   );
@@ -239,3 +239,18 @@ test("catalog priorityClass is authoritative for whitelist checks", (t) => {
     /(RaceArbiter\.isPriorityNluCommand.*source-only \[climate\.power_on\]|SegmentPipeline\.isAirConControl.*source-only \[climate\.power_on\])/,
   );
 });
+
+for (const [domain, helper] of [
+  ["navigation", "isNavigationStop"],
+  ["window", "isWindowPower"],
+  ["conversation", "isDialogueExit"],
+]) {
+  test(`reject widened ${helper} independently of generated priority`, t => {
+    expectDrift(
+      t,
+      ({ edit }) => edit(SOURCES.devicePriority, source =>
+        source.replace(new RegExp(String.raw`(fun ${helper}\(\): Boolean =\s*domain == "${domain}") &&`), "$1 ||")),
+      new RegExp(helper),
+    );
+  });
+}

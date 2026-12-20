@@ -1,5 +1,6 @@
 package com.autovoice.server.navigationcap;
 
+import com.autovoice.server.contracts.StageGate;
 import com.autovoice.server.contracts.ToolFailure;
 
 import com.fasterxml.jackson.databind.JsonNode;
@@ -18,7 +19,7 @@ import java.util.function.BiFunction;
 import java.util.regex.Pattern;
 
 /** Web discovery supplies grounded names/addresses and provenance, never coordinates or POI attributes. */
-public final class DeepSeekPlaceSearch {
+public final class DeepSeekPlaceSearch implements NavigationCapability.PlaceSearch {
     private static final Logger LOG=LoggerFactory.getLogger(DeepSeekPlaceSearch.class);
     private static final ObjectMapper JSON=new ObjectMapper();
     private static final MediaType JSON_TYPE=MediaType.get("application/json; charset=utf-8");
@@ -57,14 +58,13 @@ public final class DeepSeekPlaceSearch {
         this(client,key,"https://api.deepseek.com/v1/",Clock.systemUTC());
     }
     DeepSeekPlaceSearch(OkHttpClient client, String key, String baseUrl, Clock clock) {
-        this.client=Objects.requireNonNull(client).newBuilder().followRedirects(false).followSslRedirects(false)
-                .retryOnConnectionFailure(false).build();
+        this.client=TurnMapHttp.client(client);
         this.key=key==null?"":key.strip();
         this.baseUrl=baseUrl.endsWith("/")?baseUrl:baseUrl+"/";
         this.clock=Objects.requireNonNull(clock);
     }
 
-    public String search(String toolName, String argsJson, BiFunction<String,String,String> mapCaller) {
+    @Override public String search(StageGate gate, String toolName, String argsJson, BiFunction<String,String,String> mapCaller) {
         long started=System.nanoTime();
         long deadline=started+TimeUnit.SECONDS.toNanos(6);
         String status="invalid_request";
@@ -86,6 +86,7 @@ public final class DeepSeekPlaceSearch {
             if(toolName.equals("maps_around_search") && city.isBlank()) {
                 String location=text(args,"location");
                 if(location.isBlank() || mapCaller==null) throw failure("missing_city");
+                gate.start();
                 JsonNode response=JSON.readTree(mapCaller.apply("maps_regeocode",JSON.writeValueAsString(Map.of("location",location))));
                 city=normalize(findText(response,"city",0));
                 if(city.isBlank()) {
@@ -98,7 +99,7 @@ public final class DeepSeekPlaceSearch {
             String cached=cached(cacheKey);
             if(cached!=null) {hit=true; status="ok"; count=JSON.readTree(cached).path("pois").size(); return cached;}
             String searchQuery=searchQuery(query,city);
-            JsonNode search=post("tools/search",Map.of("query",searchQuery,"count",5,"need_content",true),deadline);
+            JsonNode search=post(gate, "tools/search",Map.of("query",searchQuery,"count",5,"need_content",true),deadline);
             JsonNode results=search.path("results");
             if(!results.isArray()) throw failure("invalid_search_response");
             List<Source> sources=new ArrayList<>();
@@ -125,7 +126,7 @@ public final class DeepSeekPlaceSearch {
             List<Map<String,Object>> places=new ArrayList<>();
             if(!sources.isEmpty()) {
                 String data=JSON.writeValueAsString(Map.of("query",searchQuery,"documents",sources));
-                JsonNode chat=post("chat/completions",Map.of("model","deepseek-flash",
+                JsonNode chat=post(gate, "chat/completions",Map.of("model","deepseek-flash",
                         "thinking",Map.of("type","disabled"),"response_format",Map.of("type","json_object"),
                         "max_tokens",3072,"temperature",0,"messages",List.of(
                                 Map.of("role","system","content",EXTRACTION_PROMPT),Map.of("role","user","content",data))),deadline);
@@ -157,15 +158,19 @@ public final class DeepSeekPlaceSearch {
                 }
             }
             String result=JSON.writeValueAsString(Map.of("provider","deepseek_search","pois",places));
+            gate.start();
             put(cacheKey,result); count=places.size(); status="ok"; return result;
         } catch (ToolFailure error) {
+            StageGate.Revoked.rethrow(error);
             // Only our fixed-vocabulary errors may leave this boundary; map errors may include locations.
             status=error.getMessage()!=null && error.getMessage().matches("DeepSeek place search: [a-z_0-9]+")
                     ? error.getMessage().substring("DeepSeek place search: ".length()):"map_failed";
             throw failure(status);
         } catch (InterruptedIOException error) {
+            StageGate.Revoked.rethrow(error);
             status="timeout"; throw failure(status);
         } catch (Exception error) {
+            StageGate.Revoked.rethrow(error);
             status="invalid_response"; throw failure(status);
         } finally {
             LOG.info("place_search provider=deepseek_search cache={} status={} count={} extracted={} rejected={} duplicates={} sourceFieldContent={} sourceFieldSnippet={} sourceFieldSummary={} elapsedMs={}",
@@ -174,14 +179,15 @@ public final class DeepSeekPlaceSearch {
         }
     }
 
-    private JsonNode post(String path,Map<String,Object> body,long deadline) throws IOException {
+    private JsonNode post(StageGate gate, String path,Map<String,Object> body,long deadline) throws IOException {
         long remaining=deadline-System.nanoTime();
         if(remaining<=0) throw failure("timeout");
-        Request request=new Request.Builder().url(baseUrl+path).header("Authorization","Bearer "+key)
+        Request request=new Request.Builder().tag(StageGate.class, gate).url(baseUrl+path).header("Authorization","Bearer "+key)
                 .post(RequestBody.create(JSON.writeValueAsString(body),JSON_TYPE)).build();
         Call call=client.newCall(request);
         long configured=client.callTimeoutMillis();
         call.timeout().timeout(configured>0?Math.min(remaining,TimeUnit.MILLISECONDS.toNanos(configured)):remaining,TimeUnit.NANOSECONDS);
+        gate.start();
         try(Response response=call.execute()) {
             if(!response.isSuccessful()) throw failure("http_"+response.code());
             ResponseBody responseBody=response.body();

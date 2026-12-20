@@ -12,6 +12,7 @@ import com.autovoice.server.contracts.OnlineSpeechProvider;
 import com.autovoice.server.contracts.NavigationTurns;
 import com.autovoice.server.contracts.OnlineSpeechResult;
 import com.autovoice.server.contracts.OnlineAudioSink;
+import com.autovoice.server.contracts.OperationSink;
 import com.autovoice.server.contracts.OnlineAsrSink;
 import com.autovoice.server.contracts.NluHit;
 import com.autovoice.server.contracts.Reply;
@@ -86,7 +87,13 @@ public final class SegmentPipeline {
             if (!"nlu_won".equals(decision.reason()) || !"action".equals(reply.kind())
                     || reply.intent()==null || reply.dialogue()!=null || reply.data()!=null)
                 throw new IllegalArgumentException("Invalid traditional command");
-            return new SegmentResult(null,reply.speakText(),reply.intent(),echo,null,null,false,null,0L,null,null,true);
+            Intent intent = reply.intent();
+            // A validated command can still carry the suppressed transcript in rawSemantic.
+            if ((echo == null || echo.isBlank()) && intent.rawSemantic() != null) {
+                intent = Intent.of(intent.schemaVersion(), intent.domain(), intent.intent(), intent.slots(),
+                        intent.confidence(), intent.source(), null);
+            }
+            return new SegmentResult(null,reply.speakText(),intent,echo,null,null,false,null,0L,null,null,true);
         }
 
         public SegmentResult(String text, String speakText, Intent intent, String asrText, String mime, byte[] audio,
@@ -173,15 +180,18 @@ public final class SegmentPipeline {
                                 String segmentId, OnlineAudioSink downstreamAudio,
                                 OnlineAsrSink downstreamAsr, CompletableFuture<OnlineSpeechResult> streamingOnline,
                                 CompletableFuture<?> stopWaiting, CompletableFuture<String> transcript) {
+        // The transcript may outlive the socket. Avoid retaining this pipeline and its provider.
+        var recognizer = nlu;
         var nluF = transcript.thenCompose(text -> text.isBlank()
-                ? NluService.NONE.recognize(text) : nlu.validated(utteranceId, text,
+                ? NluService.NONE.recognize(text) : recognizer.validated(utteranceId, text,
                 com.autovoice.server.contracts.TurnContext.from(ctx)));
         OnlineAsrSink fork = new OnlineAsrSink() {
             public void onTurnEstablished() { downstreamAsr.onTurnEstablished(); }
             public void onError(Throwable error) { downstreamAsr.onError(error); }
             public void onResult(String text, boolean last) {
-                if (last && text != null && !text.isBlank()) transcript.complete(text);
                 downstreamAsr.onResult(text, last);
+                // Standalone pipelines also need the final, after downstream publication.
+                if (last && text != null && !text.isBlank()) transcript.complete(text);
             }
         };
         CloudAudioGate audioGate = new CloudAudioGate(nluF, downstreamAudio);
@@ -253,20 +263,12 @@ public final class SegmentPipeline {
             return audioGate.streamed() && "audio".equals(decision.reply().kind())
                     ? result.asStreamed() : result;
         } catch (Exception e) {
-            cancelOnline(onlineF, ctx, utteranceId);
+            onlineF.cancel(true);
             audioGate.abort(e);
             LOG.error("arbitration failed (utt={}) → arbitration_failed_fallback", utteranceId, e);
             SegmentResult result = fallback(ctx, utteranceId, REASON_ARBITRATION_FAILED);
             return audioGate.streamed() ? result.asStreamed() : result;
         }
-    }
-
-    private void cancelOnline(CompletableFuture<OnlineSpeechResult> future,
-                              SessionContext context, String utteranceId) {
-        // Future cancellation stops the current worker; provider cancellation additionally aborts
-        // an in-flight HTTP call (or a tool round) so a timed-out turn cannot occupy the fixed pool.
-        online.cancel(context, utteranceId);
-        future.cancel(true);
     }
 
     /**
@@ -364,6 +366,10 @@ public final class SegmentPipeline {
         }
     }
 
+    static SegmentResult timeoutReply() {
+        return new SegmentResult(FALLBACK_TEXT, FALLBACK_TEXT, null, null);
+    }
+
     /**
      * 兜底收敛：记一条决策事件（reason 区分 ASR / 仲裁失败）+ llm 路超时胜出事件
      * （B3 映射：safety 兜底同源，reason=llm_timeout，decision=兜底 reason），返回兜底话术。
@@ -376,16 +382,20 @@ public final class SegmentPipeline {
     }
 
     /** 服务端云端仲裁门：NLU明确未命中/失败前只缓存在线音频事件。 */
-    private static final class CloudAudioGate implements OnlineAudioSink {
+    private static final class CloudAudioGate implements OperationSink {
         private enum State { PENDING, RELEASED, REJECTED }
 
-        private final OnlineAudioSink downstream;
+        private volatile OnlineAudioSink downstream;
+
+        private final Consumer<Runnable> registrar;
+        @Override public Consumer<Runnable> cancellationRegistrar() { return registrar; }
         private final List<Consumer<OnlineAudioSink>> buffered = new ArrayList<>();
         private State state = State.PENDING;
         private volatile boolean streamed;
 
         CloudAudioGate(CompletableFuture<Optional<NluHit>> nlu,
                        OnlineAudioSink downstream) {
+            registrar = OperationSink.registrar(downstream);
             this.downstream = downstream == null ? OnlineAudioSink.NOOP : downstream;
             nlu.whenComplete((hit, error) -> resolve(error == null && hit != null && hit.isPresent()
                     && isAirConControl(hit.get().intent())));
@@ -410,8 +420,10 @@ public final class SegmentPipeline {
             resolve(false);
         }
 
-        void reject() {
-            resolve(true);
+        synchronized void reject() {
+            state = State.REJECTED;
+            buffered.clear();
+            downstream = OnlineAudioSink.NOOP;
         }
 
         void abort(Throwable error) {
@@ -421,7 +433,9 @@ public final class SegmentPipeline {
                 state = State.REJECTED;
                 buffered.clear();
             }
-            if (notify) downstream.onError(error);
+            var target = downstream;
+            downstream = OnlineAudioSink.NOOP;
+            if (notify) target.onError(error);
         }
 
         private void submit(Consumer<OnlineAudioSink> event) {
@@ -480,9 +494,10 @@ public final class SegmentPipeline {
         }
 
         private static boolean isAirConControl(Intent intent) {
+            // BEGIN generated operations
             if (intent == null || !"climate".equals(intent.domain())) return false;
-            return "apply".equals(intent.intent()) || "power_on".equals(intent.intent()) || "power_off".equals(intent.intent())
-                    || "set_temperature".equals(intent.intent());
+            return "apply".equals(intent.intent()) || "power_on".equals(intent.intent()) || "power_off".equals(intent.intent()) || "set_temperature".equals(intent.intent());
+            // END generated operations
         }
     }
 }

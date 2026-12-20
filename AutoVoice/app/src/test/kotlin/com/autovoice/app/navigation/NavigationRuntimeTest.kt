@@ -330,6 +330,95 @@ class NavigationRuntimeTest {
         assertEquals(trip, state.snapshot.active?.trip)
     }
 
+    @Test fun freshProgressValidPlace() = verifyAddition(fresh = true, verified = true)
+    @Test fun freshProgressInvalidPlace() = verifyAddition(fresh = true, verified = false)
+    @Test fun staleProgressValidPlace() = verifyAddition(fresh = false, verified = true)
+    @Test fun staleProgressInvalidPlace() = verifyAddition(fresh = false, verified = false)
+    @Test fun expiredConfirmationWithFreshProgress() = verifyAddition(true, true, delay = 30_000)
+    @Test fun replacedIdenticalPreviewCannotUseEarlierConfirmation() = verifyAddition(true, true, replace = true)
+
+    @Test fun mapPreviewExpiresBeforeLatePresentationConfirmation() = verifyAddition(true, true, lateDisplay = true)
+
+    private fun verifyAddition(
+        fresh: Boolean, verified: Boolean, delay: Long = 2_100, replace: Boolean = false, lateDisplay: Boolean = false,
+    ) {
+        val current = newRuntime(::EditingMap)
+        val key = current.driving()
+        val adapter = map as EditingMap
+        var panel: NavigationPanel? = null
+        val feedback = mutableListOf<String>()
+        lateinit var resume: (Boolean) -> Unit
+        val editing = InTripEditing(current::activeTrip, current::editableTrip, { panel = it }, current::previewEdit,
+            { expected, route, evidence, _, ticket ->
+                assertEquals("proof", evidence.single().place.evidenceRef)
+                assertTrue(ticket.pending())
+                val finish = current.editVerification(expected, route, ticket)
+                resume = { ok -> finish(ok)?.let { feedback.add(it) } }
+            }, now = main::elapsedMs, activeRoute = { state.snapshot.active })
+        fun refresh() {
+            val active = requireNotNull(state.snapshot.active)
+            map.emit(NavigationMapEvent.Progress(MapProgress(active.identity, main.now, 555, 66, true)))
+        }
+        fun confirm(afterSleep: Boolean = false): NavigationPanel {
+            adapter.complete(estimate)
+            if (afterSleep) {
+                // Handler timers have not run, but the map preview has only two seconds left.
+                main.now += 58_000
+                refresh()
+            }
+            val shown = requireNotNull(panel)
+            editing.presented(shown)
+            editing.click(shown, requireNotNull(shown.confirm))
+            assertNull(panel)
+            return shown
+        }
+        val offer = Trip(Purpose.SEARCH, listOf(Stop("stop", "学校", listOf(
+            Place("school", "学校", Point(31.11, 121.11, Crs.GCJ02), evidenceRef = "proof"),
+        ))), queryRef = "query")
+        main.advance(28_000)
+        editing.accept(editing.capture(), "添加学校", offer)
+        val original = confirm(lateDisplay)
+        val first = resume
+        if (lateDisplay) main.now += delay else main.advance(delay)
+        if (fresh) refresh()
+        assertEquals(key, current.activeTrip())
+        assertEquals(fresh, current.editableTrip() != null)
+        if (replace) {
+            current.previewEdit(key, modified) { assertNotNull(it) }
+            adapter.complete(estimate)
+        }
+        first(verified)
+        first(!verified)
+        val message = feedback.single()
+        if (!fresh || !verified || delay >= 30_000 || replace || lateDisplay) {
+            assertTrue(adapter.commits.isEmpty())
+            assertTrue(message.contains(if (verified) "重新预览" else "未能核实地点"), message)
+            val restored = requireNotNull(panel)
+            assertNull(restored.confirm)
+            refresh()
+            assertNull(editing.click(original, original.confirm))
+            if (!replace) assertTrue(current.commitEdit(key, modified).contains("重新预览"))
+            editing.presented(restored)
+            editing.accept(editing.capture(), "确认", null)
+            assertTrue(adapter.commits.isEmpty())
+            editing.accept(editing.capture(), "重新预览", null)
+            assertEquals(modified, adapter.preview.request.trip)
+            val retry = confirm()
+            assertNotEquals(original.expectationId, retry.expectationId)
+            first(true)
+            first(false)
+            assertNull(panel)
+            assertEquals(1, feedback.size)
+            assertTrue(adapter.commits.isEmpty())
+            resume(true)
+            resume(false)
+            assertEquals(2, feedback.size)
+        }
+        assertTrue(feedback.last().contains("已提交"))
+        assertEquals(modified, adapter.commits.single().request.trip)
+        assertNull(panel)
+    }
+
     @Test fun confirmedFailureRestoresTheEditedRouteAndEvidenceButRequiresAnotherPreview() {
         val current = newRuntime(::EditingMap)
         current.driving()
@@ -337,10 +426,10 @@ class NavigationRuntimeTest {
         var panel: NavigationPanel? = null
         lateinit var editing: InTripEditing
         editing = InTripEditing(current::activeTrip, current::editableTrip, { panel = it }, current::previewEdit,
-            { key, route, evidence, identity, valid ->
-                assertTrue(valid())
+            { key, route, evidence, _, ticket ->
+                assertTrue(ticket.pending())
                 assertEquals("proof", evidence.single().place.evidenceRef)
-                current.commitEdit(key, route) { editing.submissionFailed(identity) }
+                current.editVerification(key, route, ticket)(true)
             }, now = main::elapsedMs)
         val offer = Trip(Purpose.SEARCH, listOf(Stop("stop", "学校", listOf(
             Place("school", "学校", Point(31.11, 121.11, Crs.GCJ02), evidenceRef = "proof"),
@@ -381,8 +470,9 @@ class NavigationRuntimeTest {
             var key = "one"
             var now = 0L
             var panel: NavigationPanel? = null
+            lateinit var pending: InTripEditing.Ticket
             val editing = InTripEditing({ key }, { modified }, { panel = it },
-                { _, _, done -> done("新路线") }, { _, _, _, _, _ -> }, now = { now })
+                { _, _, done -> done("新路线") }, { _, _, _, _, ticket -> pending = ticket }, now = { now })
             editing.accept(editing.capture(), "删除学校", null)
             val question = requireNotNull(panel)
             editing.presented(question)
@@ -395,6 +485,9 @@ class NavigationRuntimeTest {
                 "new draft" -> editing.accept(editing.capture(), "删除学校", null)
             }
             val before = panel
+            assertFalse(pending.pending(), reason)
+            assertNull(pending.finish(true) { error("旧提交不可执行") }, reason)
+            assertNull(pending.finish(false) { error("旧提交不可执行") }, reason)
             editing.submissionFailed(question.identity)
             assertSame(before, panel, reason)
         }

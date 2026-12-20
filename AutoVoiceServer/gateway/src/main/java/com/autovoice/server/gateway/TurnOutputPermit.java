@@ -37,13 +37,44 @@ final class TurnOutputPermit {
         return reason.get() == null;
     }
 
-    synchronized boolean revoke(RevocationReason revocationReason) {
-        if (!reason.compareAndSet(null, revocationReason)) return false;
-        revoked.complete(revocationReason);
+    boolean revoke(RevocationReason revocationReason) {
+        synchronized (this) {
+            if (!markRevoked(revocationReason)) return false;
+        }
+        wake();
         return true;
     }
 
-    /** Atomic output admission relative to cancellation; the callback must be bounded. */
+    /** May be called under the admission monitor. Never complete a future here. */
+    boolean markRevoked(RevocationReason value) {
+        synchronized (reason) {
+            return reason.compareAndSet(null, java.util.Objects.requireNonNull(value));
+        }
+    }
+
+    boolean tryStart(TurnDeadline deadline) {
+        synchronized (reason) {
+            return allowsOutput() && (deadline == null || deadline.remainingNanos() > 0);
+        }
+    }
+
+    // Separate from admit(): revocation must never wait for transport or provider I/O.
+    boolean commitLocal(Runnable change) {
+        synchronized (reason) {
+            if (!allowsOutput()) return false;
+            change.run();
+            return true;
+        }
+    }
+
+    void wake() {
+        revoked.complete(java.util.Objects.requireNonNull(reason()));
+    }
+
+    /**
+     * Admission commits at the reason read. A subsequent mark cannot recall admitted work.
+     * Legacy revoke still serializes with the callback. Never wait for it under the turn lock.
+     */
     synchronized boolean admit(Runnable output) {
         if (!allowsOutput()) return false;
         output.run();

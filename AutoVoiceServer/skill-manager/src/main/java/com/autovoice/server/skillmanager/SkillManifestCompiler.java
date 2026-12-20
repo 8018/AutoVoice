@@ -9,6 +9,7 @@ import com.autovoice.server.contracts.ToolExecutionTraits;
 import com.autovoice.server.navigationcap.NavigationCapability;
 import com.autovoice.server.navigationcap.NavigationSearchPolicy;
 import com.autovoice.server.llm.DeepSeekLlmProvider;
+import com.autovoice.server.skillmcp.SkillRoutingPolicy;
 import com.fasterxml.jackson.databind.JsonNode;
 import com.fasterxml.jackson.databind.node.ArrayNode;
 import com.fasterxml.jackson.databind.node.ObjectNode;
@@ -143,6 +144,8 @@ final class SkillManifestCompiler {
         // Connection and tool changes rebuild only the changed sources from latest discovered revisions.
         Set<String> changedConnections = new LinkedHashSet<>(stringChanges(changes.path("connections")));
         List<ToolChange> toolChanges = toolChanges(changes);
+        // Residual platform rows from a previous attempt are not proof of a current catalog.
+        Set<ToolChange> verifiedTools = initial ? new HashSet<>(toolChanges) : Set.of();
         for (var tool : toolChanges) changedConnections.add(tool.connectionId());
         if (base == null) {
             for (var connection : store.connections()) changedConnections.add(connection.id());
@@ -154,6 +157,7 @@ final class SkillManifestCompiler {
             var tools = new ArrayList<FunctionTool>();
             for (var tool : store.toolsForConnection(connectionId)) {
                 if (!"active".equals(tool.status())) continue;
+                if (initial && !verifiedTools.contains(new ToolChange(connectionId, tool.name()))) continue;
                 String key = connectionId + "/" + tool.name();
                 toolRevisionKeys.put(key, RuntimeManifest.sha256(tool.contentHash()));
                 if (connected) {
@@ -193,6 +197,10 @@ final class SkillManifestCompiler {
             var revision = change.revision() > 0 ? store.skill(change.id(), change.revision())
                     : store.latestSkill(change.id());
             if (revision == null) { blockers.add("missing_skill:" + change.id()); continue; }
+            if (!revision.bindingIssues().isEmpty()) {
+                for (var issue : revision.bindingIssues()) blockers.add(issue.kind() + ":" + issue.reference());
+                continue;
+            }
             compileSkill(revision, sources, chatSources, skills, routes, grants, skillRevisions,
                     toolRevisions, toolRevisionKeys, blockers, !initial);
         }
@@ -223,7 +231,7 @@ final class SkillManifestCompiler {
                 var tools = new LinkedHashMap<String, FunctionTool>();
                 source.tools().forEach(t -> tools.put(t.name(), t));
                 var connection = store.connection(source.id());
-                var bound = navigation.bind(connection == null ? "" : connection.mcpUrl(), tools, (name, args) -> "");
+                var bound = navigation.bind(connection == null ? "" : connection.mcpUrl(), tools, (name, args, gate) -> "");
                 features.addAll(bound.features());
                 var missing = navigation.descriptor().missingTools(source.tools().stream().map(FunctionTool::name).toList());
                 boolean ready = bound.tool().isPresent();
@@ -305,7 +313,7 @@ final class SkillManifestCompiler {
                 boolean positive = false, negative = false;
                 for (var example : revision.examples()) {
                     if (example == null || example.input() == null || example.input().isBlank()) continue;
-                    var decision = SkillRouter.route(example.input(), new SkillRouter.Context("c", "c", "", false,
+                    var decision = SkillRoutingPolicy.route(example.input(), new SkillRouter.Context("c", "c", "", false,
                             "", false, false, null, null, List.of(range)));
                     boolean matches = decision.business() && range.equals(decision.range());
                     if (matches) positive = true; else negative = true;

@@ -1,0 +1,32 @@
+{
+  "normal": [
+    {"event":"openText","epoch":1,"turnHash":"u1","segmentHash":"s1","requestHash":"r7","order":1,"monoNs":0},
+    {"event":"acquire","epoch":1,"turnHash":"u1","segmentHash":"s1","requestHash":"r7","order":1,"monoNs":1000000,"resource":"slot","object":1},
+    {"event":"deliver","epoch":1,"turnHash":"u1","segmentHash":"s1","requestHash":"r7","order":1,"monoNs":2000000,"sourceEpoch":1},
+    {"event":"terminal","epoch":1,"turnHash":"u1","segmentHash":"s1","requestHash":"r7","order":1,"monoNs":3000000,"reason":"REPLY"},
+    {"event":"release","epoch":1,"turnHash":"u1","segmentHash":"s1","requestHash":"r7","order":1,"monoNs":4000000,"resource":"slot","object":1},
+    {"event":"openVoice","epoch":1,"turnHash":"u2","segmentHash":"s2","order":2,"monoNs":5000000},
+    {"event":"acquire","epoch":1,"turnHash":"u2","segmentHash":"s2","order":2,"monoNs":6000000,"resource":"frame","object":1,"bytes":128},
+    {"event":"terminal","epoch":1,"turnHash":"u2","segmentHash":"s2","order":2,"monoNs":7000000,"reason":"REPLY"},
+    {"event":"release","epoch":1,"turnHash":"u2","segmentHash":"s2","order":2,"monoNs":8000000,"resource":"frame","object":1,"bytes":128}
+  ],
+  "duplicate": [
+    {"event":"openText","epoch":1,"turnHash":"u1","segmentHash":"s1","requestHash":"r7","order":1,"monoNs":0},
+    {"event":"terminal","epoch":1,"turnHash":"u1","segmentHash":"s1","requestHash":"r7","order":1,"monoNs":1000000,"reason":"REPLY"},
+    {"event":"terminal","epoch":1,"turnHash":"u1","segmentHash":"s1","requestHash":"r7","order":1,"monoNs":2000000,"reason":"SUPERSEDED"}
+  ],
+  "negative": [
+    {"event":"openVoice","epoch":1,"turnHash":"u2","segmentHash":"s2","order":2,"monoNs":0},
+    {"event":"acquire","epoch":1,"turnHash":"u2","segmentHash":"s2","order":2,"monoNs":1000000,"resource":"frame","object":1,"bytes":128},
+    {"event":"release","epoch":1,"turnHash":"u2","segmentHash":"s2","order":2,"monoNs":2000000,"resource":"frame","object":1,"bytes":128},
+    {"event":"release","epoch":1,"turnHash":"u2","segmentHash":"s2","order":2,"monoNs":3000000,"resource":"frame","object":1,"bytes":128},
+    {"event":"terminal","epoch":1,"turnHash":"u2","segmentHash":"s2","order":2,"monoNs":4000000,"reason":"REPLY"}
+  ],
+  "crossEpoch": [
+    {"event":"openText","epoch":1,"turnHash":"u1","segmentHash":"s1","requestHash":"r7","order":1,"monoNs":0},
+    {"event":"terminal","epoch":1,"turnHash":"u1","segmentHash":"s1","requestHash":"r7","order":1,"monoNs":1000000,"reason":"DISCONNECTED"},
+    {"event":"openText","epoch":2,"turnHash":"u1","segmentHash":"s1","requestHash":"r7","order":1,"monoNs":2000000},
+    {"event":"deliver","epoch":2,"turnHash":"u1","segmentHash":"s1","requestHash":"r7","order":1,"monoNs":3000000,"sourceEpoch":1},
+    {"event":"terminal","epoch":2,"turnHash":"u1","segmentHash":"s1","requestHash":"r7","order":1,"monoNs":4000000,"reason":"REPLY"}
+  ]
+}

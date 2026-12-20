@@ -1,0 +1,6 @@
+gradle.beforeProject { p ->
+    if (p.path == ':dm') p.afterEvaluate {
+        p.dependencies.add('testImplementation', p.project(':common'))
+        p.dependencies.add('testImplementation', 'com.google.code.gson:gson:2.11.0')
+    }
+}

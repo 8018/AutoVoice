@@ -163,45 +163,32 @@ export function parseLocalRuleOperations(source) {
   return sorted(result);
 }
 
+// Read the entire expression up to the next declaration, including continuation lines.
 function kotlinBooleanExpression(source, name) {
   const match = source.match(
-    new RegExp(`fun\\s+${name}\\s*\\([^)]*\\)\\s*:\\s*Boolean\\s*=\\s*([^\\n]+)`),
+    new RegExp(String.raw`\bfun\s+${name}\(\):\s*Boolean\s*=\s*([\s\S]*?)(?=\s*(?:fun\b|companion\b|\}|$))`),
   );
   if (!match) throw new Error(`cannot locate Kotlin boolean helper ${name}`);
-  return match[1].trim();
+  return match[1].trim().replace(/\s+/g, " ");
 }
 
-/**
- * Messages.kt -> isImmediateLocalCommand()'s set. The predicate delegates to small
- * `domain == "..." && intent == "..."` helpers; resolve those helpers recursively and
- * cross their domain/intent literals. An unrecognised predicate shape is a hard error so a
- * refactor cannot silently weaken the check.
- */
 export function parseDevicePriority(source) {
-  const visiting = new Set();
-  const resolve = (name) => {
-    if (visiting.has(name)) throw new Error(`cyclic local-priority helper ${name}`);
-    visiting.add(name);
-    const expression = kotlinBooleanExpression(source, name);
-    const calls = [...expression.matchAll(/\b([A-Za-z_]\w*)\(\)/g)].map((match) => match[1]);
-    let operations;
-    if (calls.length > 0) {
-      operations = calls.flatMap(resolve);
-    } else {
-      const domains = [...expression.matchAll(/\bdomain\s*==\s*"([^"]+)"/g)].map((match) => match[1]);
-      const intents = [...expression.matchAll(/\bintent\s*==\s*"([^"]+)"/g)].map((match) => match[1]);
-      if (domains.length === 0 || intents.length === 0) {
-        throw new Error(`cannot extract domain/intent literals from ${name}: ${expression}`);
-      }
-      operations = [];
-      for (const domain of domains) {
-        for (const intent of intents) operations.push(`${domain}.${intent}`);
-      }
-    }
-    visiting.delete(name);
-    return operations;
-  };
-  return sorted(resolve("isImmediateLocalCommand"));
+  const code = source.replace(/\/\*[\s\S]*?\*\/|\/\/[^\n]*/g, " ");
+  // These public helpers are still used outside the generated arbitration predicate.
+  for (const [name, expected] of [
+    ["isWindowPower", 'domain == "window" && (intent == "power_on" || intent == "power_off")'],
+    ["isDialogueExit", 'domain == "conversation" && intent == "exit_dialogue"'],
+    ["isNavigationStop", 'domain == "navigation" && intent == "stop_navigation"'],
+  ]) {
+    if (kotlinBooleanExpression(code, name) !== expected) throw new Error(`unexpected predicate in ${name}`);
+  }
+  const expression = kotlinBooleanExpression(code, "isImmediateLocalCommand");
+  if (expression === "false") return [];
+  return sorted(expression.split(" || ").map(term => {
+    const pair = /^\(domain == "(\w+)" && intent == "(\w+)"\)$/.exec(term);
+    if (!pair) throw new Error("unknown priority expression: " + term);
+    return pair[1] + "." + pair[2];
+  }));
 }
 
 /** RaceArbiter.isPriorityNluCommand(Intent) -> cloud NLU priority operation ids. */
@@ -210,6 +197,7 @@ export function parseCloudPriority(source) {
   const match = signature.exec(source);
   if (!match) throw new Error("cannot locate RaceArbiter.isPriorityNluCommand(Intent)");
   let body = braceBlock(source, match.index + match[0].length - 1, "isPriorityNluCommand");
+  body = body.replace(/^ *\/\/ (?:BEGIN|END) generated operations\r?$/gm, "");
   const operations = new Set();
 
   const pairPattern = /if\s*\(\s*"([^"]+)"\.equals\(intent\.domain\(\)\)\s*&&\s*"([^"]+)"\.equals\(intent\.intent\(\)\)\s*\)\s*return\s+([^;]+);/g;
@@ -217,13 +205,13 @@ export function parseCloudPriority(source) {
   for (const pair of body.matchAll(pairPattern)) {
     const [, domain, intent, expression] = pair;
     const trimmed = expression.trim();
-    if (trimmed === "true") {
+    if (trimmed === "true" && !(domain === "navigation" && intent === "stop_navigation")) {
       operations.add(`${domain}.${intent}`);
     } else if (
       domain === "navigation" &&
       intent === "stop_navigation" &&
-      trimmed.includes("intent.slots() != null") &&
-      trimmed.includes("intent.slots().isEmpty()")
+      trimmed === "hasEmptySlots(intent)" &&
+      /private static boolean hasEmptySlots\(Intent intent\) \{\s*return intent\.slots\(\) != null && intent\.slots\(\)\.isEmpty\(\);\s*\}/.test(source)
     ) {
       operations.add(`${domain}.${intent}`);
     } else {
@@ -390,7 +378,7 @@ export function parseSpeakTemplateKeys(source) {
   return sorted(keys);
 }
 
-function validateCatalog(catalog, issues) {
+export function validateCatalog(catalog, issues) {
   if (!catalog || typeof catalog !== "object" || Array.isArray(catalog)) {
     throw new Error("operations.json must be an object with an operations array");
   }
@@ -424,6 +412,9 @@ function validateCatalog(catalog, issues) {
     }
     if (!ok) continue;
     const id = entry.operationId;
+    if (!/^[a-z][a-z0-9_]*$/.test(entry.domain) || !/^[a-z][a-z0-9_]*$/.test(entry.intent)) {
+      issues.push(where + ": invalid operation identifier");
+    }
     if (id !== `${entry.domain}.${entry.intent}`) {
       issues.push(`${where}.operationId (${id}) must equal ${entry.domain}.${entry.intent}`);
     }

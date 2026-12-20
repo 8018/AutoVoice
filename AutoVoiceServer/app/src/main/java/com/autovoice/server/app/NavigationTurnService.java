@@ -100,7 +100,7 @@ public final class NavigationTurnService implements NavigationTurns {
                 .flatMap(NavigationCapability.Bound::tool).isPresent();
     }
 
-    private record AdoptableTurn(Connection connection, Input input) {}
+    private record AdoptableTurn(Connection connection, Input input, StageGate gate) {}
     private record TrustedResolution(Resolution resolution, String arguments, long version, String digest,
                                      NavigationEvidenceService.Review review) {
         TrustedResolution(Resolution resolution, String arguments, long version, String digest) {
@@ -111,6 +111,12 @@ public final class NavigationTurnService implements NavigationTurns {
 
     @Override public CompletableFuture<Reply> complete(SessionContext context, String text, String utteranceId,
                                                         LlmProvider model) {
+        return complete(context, text, utteranceId, model, StageGate.OPEN);
+    }
+
+    @Override public CompletableFuture<Reply> complete(SessionContext context, String text, String utteranceId,
+                                                        LlmProvider model, StageGate gate) {
+        if (!gate.tryStart()) return OperationSink.revoked();
         var connection = NavigationTurns.connection(context);
         if (connection == null && context.attrs().get(READ_ONLY) == this)
             return resolve(null,context,text,utteranceId,model);
@@ -118,7 +124,7 @@ public final class NavigationTurnService implements NavigationTurns {
                 || !(context.attrs().get(INPUT) instanceof Input input)
                 || !connection.sessionId().equals(context.attrs().getOrDefault("transportSessionId",context.sessionId())))
             return CompletableFuture.failedFuture(new IllegalArgumentException("missing negotiated navigation context"));
-        return resolve(new AdoptableTurn(connection,input),context,text,utteranceId,model);
+        return resolve(new AdoptableTurn(connection,input,gate),context,text,utteranceId,model);
     }
 
     private CompletableFuture<Reply> resolve(AdoptableTurn turn, SessionContext context, String text,
@@ -286,6 +292,7 @@ public final class NavigationTurnService implements NavigationTurns {
                 stops.stream().map(NavigationTurnService::wireStop).toList());
         var snapshot = new Snapshot(turn.connection().sessionId(),turn.connection().epoch(),read,expires);
         synchronized (snapshots) {
+            turn.gate().start(); // publish only for the originating turn
             snapshots.values().removeIf(s -> !clock.instant().isBefore(s.expires()));
             if (snapshots.size() >= MAX_SNAPSHOTS) snapshots.pollFirstEntry();
             snapshots.put(ref,snapshot);
@@ -316,7 +323,7 @@ public final class NavigationTurnService implements NavigationTurns {
         if (snapshot == null || !connection.sessionId().equals(snapshot.session())
                 || !connection.epoch().equals(snapshot.epoch()) || !clock.instant().isBefore(snapshot.expires()))
             return CompletableFuture.completedFuture(response(request,Review.EXPIRED));
-        return runtime.submitToolRead(() -> lookup(new AdoptableTurn(connection,input),snapshot,request))
+        return runtime.submitToolRead(() -> lookup(new AdoptableTurn(connection,input,StageGate.OPEN),snapshot,request))
                 .exceptionally(error -> response(request,Review.UNAVAILABLE));
     }
 

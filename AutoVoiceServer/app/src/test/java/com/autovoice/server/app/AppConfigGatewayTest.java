@@ -14,6 +14,16 @@ import org.junit.jupiter.api.Test;
 class AppConfigGatewayTest {
 
     @Test
+    void turnTerminalRequiresExplicitOptIn() {
+        var source = new org.springframework.boot.context.properties.source.MapConfigurationPropertySource();
+        source.put("gateway.max-connections", "32");
+        var binder = new org.springframework.boot.context.properties.bind.Binder(source);
+        assertFalse(binder.bind("gateway", Gateway.class).get().turnTerminalEnabled());
+        source.put("gateway.turn-terminal-enabled", "true");
+        assertTrue(binder.bind("gateway", Gateway.class).get().turnTerminalEnabled());
+    }
+
+    @Test
     void parsesValidJsonDeviceTable() {
         Gateway g = new Gateway(true, "{\"demo-1\":\"tok1\",\"demo-2\":\"tok2\"}", 32);
         assertEquals(Map.of("demo-1", "tok1", "demo-2", "tok2"), g.authDevicesMap());

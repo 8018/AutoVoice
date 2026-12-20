@@ -6,8 +6,10 @@ import com.autovoice.server.contracts.BusinessDialogue;
 import com.autovoice.server.contracts.CloudArbiterEvent;
 import com.autovoice.server.contracts.DecisionEntry;
 import com.autovoice.server.contracts.OnlineSpeechProvider;
+import com.autovoice.server.contracts.OperationSink;
 import com.autovoice.server.contracts.OnlineSpeechStream;
 import com.autovoice.server.contracts.RealtimeChatProvider;
+import com.autovoice.server.contracts.RequestLocation;
 import com.autovoice.server.contracts.SessionContext;
 import com.autovoice.server.contracts.telemetry.TelemetryRecorder;
 import com.autovoice.server.nlu.NluService;
@@ -40,9 +42,13 @@ final class GatewayConnection {
     final WebSocketSession session;
     final Object dialogueGate = new Object();
     volatile boolean closed;
+    volatile boolean rejecting;
     volatile boolean dialogueNegotiated;
     GatewayNavigationGuards.Negotiated navigation;
     boolean dialogueHandshakeDone;
+    boolean terminalOffered;
+    volatile boolean turnTerminal;
+    final long safetyTimeoutMs;
     boolean conversationScoped;
     /** task_context_v1 negotiated for this connection; frozen on the first hello. */
     boolean taskContext;
@@ -58,39 +64,170 @@ final class GatewayConnection {
     /** D10a:当前占用配额的主体(未握手为空串,握手认证后迁移到设备标识)。 */
     volatile String quotaSubject = "";
     /** D10a:hello 截止的绝对时刻。 */
-    volatile long helloDeadlineAtMs;
+    volatile long helloDeadlineNanos;
     /** D10b:本连接下行预算(慢客户端保护)。 */
-    final DownlinkBudget downlinkBudget;
+    GatewayDownlink.WriterHandle writer;
 
     /** 本连接串行工作线程（M2 / JDK 21 虚拟线程）：audio_end 后的段处理按连接 FIFO 串行执行，不占 OS 线程与 WS 消息线程。 */
     final ExecutorService connExecutor = Executors.newSingleThreadExecutor(
             Thread.ofVirtual().name("gateway-conn-", CONN_SEQ.incrementAndGet()).factory());
     final AtomicReference<String> routePreviewPending = new AtomicReference<>();
-    final Queue<DecisionEntry> pendingDecisions = new ConcurrentLinkedQueue<>();
-    final ConcurrentMap<String, TurnOutputPermit> outputPermits = new ConcurrentHashMap<>();
-    final AtomicLong nextTurnOrder = new AtomicLong();
-    final ConcurrentMap<String, Long> turnOrder = new ConcurrentHashMap<>();
+    private static final AtomicLong EPOCHS = new AtomicLong();
+    final long epoch = EPOCHS.incrementAndGet();
+    final TurnAdmission<GatewayTurnCoordinator.Pending> turns;
+    final ConcurrentMap<TurnRef, Owner> owners = new ConcurrentHashMap<>();
+    record Owner(SessionContext context, TurnOutputPermit permit, TurnCompletion completion,
+                 Operations operations) {
+        Owner { operations.permit = permit; }
+        java.util.function.BooleanSupplier release() { return operations::release; }
+    }
+
+    /** Revocation and registration can arrive in either order. Run external code outside the monitor. */
+    static final class Operations implements OperationSink.Authority {
+        private TurnOutputPermit permit;
+        private volatile TurnDeadline deadline;
+        private OperationSink.Travel travel;
+        private boolean admitted;
+
+        void bindDeadline(TurnDeadline value) { deadline = value; }
+        TurnDeadline deadline() { return deadline; }
+
+        @Override public synchronized boolean active() {
+            // The alarm may run late. A client-admitted document has its own lifetime.
+            return actions != null && permit.allowsOutput()
+                    && (admitted || deadline == null || deadline.remainingNanos() > 0);
+        }
+
+        // A travel ticket extends only the document lifetime, never the model deadline.
+        @Override public synchronized boolean tryStart() {
+            return actions != null && permit.tryStart(deadline);
+        }
+
+        @Override public synchronized boolean commit(Runnable change) {
+            return active() && permit.commitLocal(change);
+        }
+
+        @Override public synchronized boolean prepareTravel(OperationSink.Travel operation, Runnable register) {
+            if (travel != null || admitted) return false;
+            return commit(() -> {
+                register.run();
+                travel = operation;
+                actions.add(operation::cancel);
+            });
+        }
+
+        // A void provider can keep emitting after admission returns. Only its document
+        // terminal or loss of the output permit closes that observable lifetime.
+        private volatile java.util.concurrent.CompletableFuture<Void> legacyDocument;
+
+        void finishLegacyDocument() {
+            var pending = legacyDocument;
+            if (pending != null) pending.complete(null);
+        }
+
+        java.util.concurrent.CompletionStage<Void> admitTravel(Runnable legacy) {
+            OperationSink.Travel operation;
+            synchronized (this) {
+                if (actions == null || !permit.allowsOutput() || admitted) return java.util.concurrent.CompletableFuture.completedFuture(null);
+                admitted = true;
+                operation = travel;
+            }
+            if (operation != null) return operation.admit();
+            var pending = new java.util.concurrent.CompletableFuture<Void>();
+            legacyDocument = pending;
+            permit.revoked().thenRun(() -> pending.complete(null));
+            if (permit.allowsOutput()) legacy.run();
+            return pending;
+        }
+
+        @Override public void accept(Runnable action) { bind(action); }
+
+        private java.util.List<Runnable> actions = new java.util.ArrayList<>();
+        private boolean cancelled;
+
+        void bind(Runnable action) {
+            synchronized (this) {
+                if (actions != null) actions.add(action);
+                if (!cancelled) return;
+            }
+            cleanup(action);
+        }
+
+        synchronized boolean release() {
+            actions = null;
+            travel = null;
+            return true;
+        }
+
+        void cancel() {
+            java.util.List<Runnable> pending;
+            synchronized (this) {
+                if (actions == null) return;
+                pending = actions;
+                actions = null;
+                travel = null;
+                cancelled = true;
+            }
+            pending.forEach(GatewayConnection::cleanup);
+        }
+    }
+
+    void cancelProvider(Owner owner) {
+        if (owner != null) owner.operations().cancel();
+    }
+
+    void revoke(TurnAdmission.Transition<GatewayTurnCoordinator.Pending> change) {
+        for (var action : change.actions()) {
+            var ref = action.ref();
+            travelReady.remove(ref.utteranceId(), action.permit());
+            cancelProvider(owners.get(ref));
+        }
+    }
+
     boolean newsEnabled;
     final ConcurrentMap<String, NewsStreamEndpoint> news = new ConcurrentHashMap<>();
-    final ConcurrentMap<String, String> travelReady = new ConcurrentHashMap<>();
-    final DecisionSink sink = entry -> {
-        TurnOutputPermit permit = outputPermits.get(entry.utteranceId());
-        if (permit == null || permit.allowsOutput()) pendingDecisions.add(entry);
-    };
-    final RaceArbiter arbiter;
-    final SegmentPipeline pipeline;
-    final ByteArrayOutputStream pcm = new ByteArrayOutputStream();
-    SessionContext ctx;
-    SessionContext audioContext; // Frozen at audio_start; concurrent text requests have their own context.
-    String deviceId; // 鉴权通过后记录（日志/审计用；authEnabled=false 时恒 null）
-    String utteranceId; // 端侧 utteranceId 或自增回退（u-N），决策事件/链路插桩复用
-    String segmentId; // 当前话语的客户端生成 ID（audio_start 可选字段，reply/error 回显）
-    volatile TurnOutputPermit activePermit;
-    volatile AsrTurnTrace activeAsrTrace;
-    final ConnectionTurnCoordinator<GatewayTurnCoordinator.SegmentWork> turns = new ConnectionTurnCoordinator<>();
+    final ConcurrentMap<String, TurnOutputPermit> travelReady = new ConcurrentHashMap<>();
+    record Processing(RaceArbiter arbiter, SegmentPipeline pipeline, Queue<DecisionEntry> decisions) {}
+    final java.util.function.Function<GatewayTurnCoordinator.SegmentWork, Processing> processing;
+    // Admission errors omit utteranceId. Match the fields the receiver actually sees.
+    boolean ownsCorrelation(String segment, String request) {
+        if (segment == null) return false;
+        synchronized (turns) {
+            for (var entry : owners.entrySet()) {
+                var ref = entry.getKey();
+                if (ref.epoch() == epoch && segment.equals(ref.segmentId())
+                        && java.util.Objects.equals(request, ref.requestId())
+                        && entry.getValue().completion().pendingResult()) return true;
+            }
+            return false;
+        }
+    }
+
+    // All input ownership changes are serialized with admission on turns.
+    static final class Capture {
+        final TurnRef ref;
+        final Owner owner;
+        final AsrTurnTrace trace;
+        final boolean anonymous;
+        final ByteArrayOutputStream pcm = new ByteArrayOutputStream();
+        OnlineSpeechStream stream;
+        boolean sealed;
+
+        Capture(TurnRef ref, Owner owner, AsrTurnTrace trace, boolean anonymous) {
+            this.ref = ref;
+            this.owner = owner;
+            this.trace = trace;
+            this.anonymous = anonymous;
+        }
+    }
+
+    Capture capture;
+    record AnonymousSnapshot(TurnRef ref, RequestLocation location) {}
+    AnonymousSnapshot anonymous;
+    volatile SessionContext ctx;
+    String deviceId;
+    volatile String segmentId;
     final RealtimeChatBridge realtimeChat;
-    boolean audioActive;
-    volatile OnlineSpeechStream onlineStream;
     long segmentSeq;
 
     private final OnlineSpeechProvider online;
@@ -98,65 +235,94 @@ final class GatewayConnection {
 
     GatewayConnection(WebSocketSession session, GatewayDownlink downlink, OnlineSpeechProvider online,
                       BusinessDialogue businessDialogue, NluService nlu, TelemetryRecorder recorder,
-                      ScheduledExecutorService scheduler, long safetyTimeoutMs, long nluGraceMs,
-                      long downlinkBudgetBytes) {
+                      ScheduledExecutorService scheduler, long safetyTimeoutMs, long nluGraceMs) {
+        this.safetyTimeoutMs = safetyTimeoutMs;
+        turns = new TurnAdmission<>(epoch, System::nanoTime, downlink.drain);
         this.session = session;
         this.online = online;
         this.businessDialogue = businessDialogue;
-        this.downlinkBudget = new DownlinkBudget(downlinkBudgetBytes);
         RealtimeChatProvider chatProvider = online instanceof RealtimeChatProvider provider
                 ? provider : null;
         realtimeChat = new RealtimeChatBridge(session, chatProvider, connExecutor, downlink,
                 () -> ctx, () -> segmentId);
-        // B3：仲裁过程事件（received/won/lost）经 eventSink 映射为 telemetry 插桩；
-        // 迟到事件在 decide() 返回后仍可能触发（宽限期任务），utteranceId 随事件绑定正确轮次。
-        // B5：PENDING 事件 → 额外下发 pending 占位消息（segmentId 用事件携带的快照，
-        // 不可读本类可变字段——回调可能已被下一轮 audio_start 覆盖）。
-        // 构造器内初始化：lambda 引用 final session，字段初始化器阶段它尚未赋值。
-        arbiter = new RaceArbiter(safetyTimeoutMs, nluGraceMs, scheduler, sink,
-                (uid, event) -> {
-                    SegmentPipeline.recordArbiterEvent(recorder, uid, event);
-                    TurnOutputPermit permit = outputPermits.get(uid);
-                    if (event.kind() == CloudArbiterEvent.Kind.PENDING
-                            && (permit == null || permit.allowsOutput())) {
-                        downlink.sendPending(session, event.segmentId());
-                    }
-                });
-        pipeline = new SegmentPipeline(online, arbiter, nlu, sink, recorder);
+        // Late arbiter callbacks retain their own permit and decision queue, never the next
+        // segment's, even when a retry reuses the same business utterance.
+        processing = work -> {
+            var ref = work.ref();
+            var permit = work.outputPermit();
+            var deadline = work.deadline();
+            var connection = new java.lang.ref.WeakReference<>(this);
+            var completion = new java.lang.ref.WeakReference<>(work.completion());
+            var delivery = new java.lang.ref.WeakReference<>(downlink);
+            Queue<DecisionEntry> decisions = new ConcurrentLinkedQueue<>();
+            DecisionSink sink = entry -> {
+                var current = connection.get();
+                if (current != null && permit.allowsOutput() && current.turns.snapshot().processing() == ref) decisions.add(entry);
+            };
+            var arbiter = new RaceArbiter(safetyTimeoutMs, nluGraceMs, deadline.bound(scheduler), sink,
+                    (uid, event) -> {
+                        SegmentPipeline.recordArbiterEvent(recorder, uid, event);
+                        var current = connection.get();
+                        if (event.kind() != CloudArbiterEvent.Kind.PENDING) return;
+                        var target = completion.get();
+                        var output = delivery.get();
+                        if (output != null && current != null && target != null
+                                && !current.closed && deadline.remainingNanos() > 0
+                                && current.turns.snapshot().processing() == ref && permit.allowsOutput()) {
+                            output.guarded(current.writer, ref, target::contentAllowed)
+                                    .sendPending(current.session, event.segmentId());
+                        }
+                    });
+            return new Processing(arbiter, new SegmentPipeline(online, arbiter, nlu, sink, recorder), decisions);
+        };
     }
 
     /** Both transport teardown and bean destruction own the same upstream resources. */
     void close() {
+        TurnAdmission.Transition<GatewayTurnCoordinator.Pending> change;
+        OnlineSpeechStream stream;
+        synchronized (turns) {
+            change = turns.close();
+            stream = capture == null ? null : capture.stream;
+            capture = null;
+            anonymous = null;
+        }
+        change.wake();
+        revoke(change);
         taskContexts.clear();
         if (dialogueNegotiated) {
             synchronized (scopeLock) {
                 SessionContext bound = conversationScoped ? activeConversation : ctx;
-                if (bound != null) businessDialogue.disconnect(bound);
+                if (bound != null) cleanup(() -> businessDialogue.disconnect(bound));
                 activeConversation = null;
             }
         }
-        outputPermits.values().forEach(
-                permit -> {
-                    permit.revoke(TurnOutputPermit.RevocationReason.CONNECTION_CLOSED);
-                    online.cancel(ctx, permit.utteranceId());
-                });
-        news.values().forEach(NewsStreamEndpoint::stop);
+        owners.values().forEach(owner -> {
+            owner.completion().stopTimer();
+            owner.release().getAsBoolean();
+        });
+        owners.clear();
+        news.values().forEach(endpoint -> cleanup(endpoint::stop));
         news.clear();
         travelReady.clear();
-        OnlineSpeechStream stream = onlineStream;
-        onlineStream = null;
         try {
-            if (stream != null) stream.cancel();
-            GatewayTurnCoordinator.SegmentWork processing = turns.processing();
-            GatewayTurnCoordinator.SegmentWork queued = turns.queued();
-            if (processing != null && processing.inputStream() != null) processing.inputStream().cancel();
-            if (queued != null && queued.inputStream() != null) queued.inputStream().cancel();
-            turns.clear();
-        } catch (RuntimeException ignored) {
-            // A failed upstream cancellation must not skip the other resource owners.
+            cancelStream(stream);
+            for (var slot : change.released()) {
+                if (slot.work() != null) slot.work().cancelUnstarted();
+            }
         } finally {
-            realtimeChat.close();
+            cleanup(realtimeChat::close);
             connExecutor.shutdownNow();
         }
+    }
+
+    private static void cleanup(Runnable action) {
+        try { action.run(); }
+        catch (RuntimeException ignored) { /* Release independent resources even on provider failure. */ }
+    }
+
+    static void cancelStream(OnlineSpeechStream stream) {
+        try { if (stream != null) stream.cancel(); }
+        catch (RuntimeException ignored) { /* Continue releasing other owners. */ }
     }
 }

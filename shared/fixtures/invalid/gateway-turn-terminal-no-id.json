@@ -1,0 +1,7 @@
+{
+  "type": "turn_terminal",
+  "payload": {
+    "segmentId": "s2",
+    "reason": "CANCELLED"
+  }
+}

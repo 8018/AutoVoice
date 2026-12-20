@@ -1,5 +1,6 @@
 package com.autovoice.server.agentloop;
 
+import com.autovoice.server.contracts.StageGate;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.AfterEach;
 
@@ -13,6 +14,35 @@ import static org.junit.jupiter.api.Assertions.assertTrue;
 
 class RequestToolExecutorTest {
     private final AgentExecutionRuntime runtime = new AgentExecutionRuntime();
+
+    @Test
+    void duplicateReadsPropagateRevocationAndReleaseCacheSlot() {
+        var started = new AtomicInteger();
+        var executor = new RequestToolExecutor(call -> "value" + started.incrementAndGet(),
+                (call, error) -> { throw new AssertionError(error); }, queries(), runtime);
+        var call = new AgentToolCall("one", "maps_geo", "{}");
+        org.junit.jupiter.api.Assertions.assertThrows(StageGate.Revoked.class,
+                () -> executor.execute(List.of(call, call), null, () -> false));
+        assertEquals(0, started.get());
+        assertEquals("value1", executor.execute(List.of(call)).getFirst().content());
+        assertTrue(executor.execute(List.of(call), null, () -> false).getFirst().cached());
+        assertEquals(1, started.get());
+    }
+
+    @Test
+    void admittedWriteFinishesOnceAndRevocationStopsFollowingWrite() {
+        var receipts = new java.util.ArrayList<String>();
+        var policy = ToolExecutionPolicy.declared(List.of(new com.autovoice.server.contracts.FunctionTool(
+                "write", "", "{}", com.autovoice.server.contracts.ToolExecutionTraits.APPROVED_COMMIT)));
+        var executor = new RequestToolExecutor(call -> {
+            receipts.add(call.id());
+            return "done";
+        }, (call, error) -> { throw new AssertionError(error); }, policy, runtime);
+        org.junit.jupiter.api.Assertions.assertThrows(StageGate.Revoked.class, () -> executor.execute(List.of(
+                new AgentToolCall("first","write","{}"), new AgentToolCall("second","write","{}")),
+                null, receipts::isEmpty));
+        assertEquals(List.of("first"), receipts);
+    }
 
     @AfterEach void closeRuntime() { runtime.close(); }
 

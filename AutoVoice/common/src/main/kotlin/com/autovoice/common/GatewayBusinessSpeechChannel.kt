@@ -1,16 +1,16 @@
 package com.autovoice.common
 
 import com.autovoice.common.api.SpeechUpload
-import java.util.logging.Level
-import java.util.logging.Logger
+import com.autovoice.common.api.TurnRetired
+import com.autovoice.common.api.TurnWaitOwner
 import com.autovoice.gatewayclient.GatewayClient
-import com.autovoice.gatewayclient.GatewayConnectionState
 import com.autovoice.gatewayclient.GatewayException
 import com.autovoice.voicecore.Reply
 import com.autovoice.voicecore.session.CloudRequestFailedException
 import com.autovoice.voicecore.session.CloudUnavailableException
 import java.util.UUID
 import java.util.concurrent.atomic.AtomicBoolean
+import kotlin.coroutines.coroutineContext
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.CompletableDeferred
 import kotlinx.coroutines.CoroutineScope
@@ -41,17 +41,22 @@ class GatewayBusinessSpeechChannel(
         val utteranceId: String,
         val coordinates: SpeechPosition?,
         val proposal: GatewayProtocolSender.TurnSnapshot,
-        val segmentId: String = UUID.randomUUID().toString(),
+        val wait: TurnWaitRegistry.Wait,
         val chunks: Channel<ByteArray> = Channel(LIVE_UPLOAD_QUEUE_CAPACITY),
-        val reply: CompletableDeferred<Reply> = CompletableDeferred(),
+        var claimed: Boolean = false,
         val inputAllowed: () -> Boolean,
         val inputFinalized: AtomicBoolean = AtomicBoolean(false),
         val admitted: AtomicBoolean = AtomicBoolean(false),
         val audioStarted: AtomicBoolean = AtomicBoolean(false),
+        val cancelSent: AtomicBoolean = AtomicBoolean(false),
         val commitSent: AtomicBoolean = AtomicBoolean(false),
     )
 
     private val uploads = mutableMapOf<String, LiveUpload>()
+    // An early result can beat run(). Keep only the result, never the worker or queued PCM.
+    private class ResultSlot(val segment: String, val reply: CompletableDeferred<Reply>)
+    private val early = LinkedHashMap<String, ResultSlot>()
+    internal val uploadCount get() = synchronized(uploads) { uploads.size }
     @Volatile private var liveUpload: LiveUpload? = null
     // Only audio_start carries a segment ID. PCM and audio_end share the socket's current input.
     private val audioWire = Mutex()
@@ -61,22 +66,40 @@ class GatewayBusinessSpeechChannel(
         if (!inputAllowed()) return
         if (synchronized(uploads) { utteranceId in uploads }) return
         // Capture position at SpeechStart, before connection setup or coroutine scheduling.
-        val upload = LiveUpload(utteranceId, location(), protocol.capture(utteranceId),
-            inputAllowed = inputAllowed)
+        val position = location()
+        val snapshot = protocol.capture(utteranceId)
+        val upload: LiveUpload
         val superseded = synchronized(uploads) {
             if (utteranceId in uploads || !inputAllowed()) return
+            early.remove(utteranceId)
+            upload = LiveUpload(utteranceId, position, snapshot,
+                bridge.waits.open(UUID.randomUUID().toString(), utteranceId, capture = true),
+                inputAllowed = inputAllowed)
             val unfinished = liveUpload?.takeUnless { it.inputFinalized.get() }
             unfinished?.let { uploads.remove(it.utteranceId) }
             uploads[utteranceId] = upload
             liveUpload = upload
             unfinished
         }
-        superseded?.let {
-            it.chunks.cancel(CancellationException("superseded by new streaming turn"))
-            it.reply.cancel()
+        superseded?.wait?.fail(TurnRetired("unfinished capture replaced"))
+        val worker = scope.launch(start = CoroutineStart.UNDISPATCHED) {
+            try {
+                executeLiveUpload(upload)
+            } catch (error: Throwable) {
+                upload.wait.fail(error)
+            }
         }
-        val worker = scope.launch(start = CoroutineStart.UNDISPATCHED) { executeLiveUpload(upload) }
-        upload.reply.invokeOnCompletion { if (it is CancellationException) worker.cancel(it) }
+        upload.wait.deferred.invokeOnCompletion {
+            synchronized(uploads) {
+                if (uploads.remove(utteranceId, upload) && !upload.claimed) {
+                    early[utteranceId] = ResultSlot(upload.wait.segmentId, upload.wait.deferred)
+                    if (early.size > 128) early.remove(early.keys.first())
+                }
+                if (liveUpload === upload) liveUpload = null
+            }
+            upload.chunks.cancel()
+            worker.cancel()
+        }
     }
 
     override fun appendStreamingAudio(pcm: ByteArray) {
@@ -87,27 +110,34 @@ class GatewayBusinessSpeechChannel(
         if (result.isFailure && !result.isClosed) {
             val overflow = CloudRequestFailedException("streaming audio queue overflow")
             upload.chunks.close(overflow)
-            upload.reply.completeExceptionally(overflow)
+            if (upload.wait.fail(overflow) && upload.audioStarted.get()) cancelOnce(upload)
         }
     }
 
     override fun finishStreamingTurn(utteranceId: String) {
-        synchronized(uploads) {
-            val upload = uploads[utteranceId] ?: return
-            upload.inputFinalized.set(true)
-            upload.chunks.close()
+        val upload = synchronized(uploads) {
+            val current = uploads[utteranceId] ?: return
+            if (!current.inputFinalized.compareAndSet(false, true)) return
+            current
         }
+        upload.wait.startDeadline()
+        upload.chunks.close()
     }
 
     override fun isInputFinalized(utteranceId: String): Boolean =
         synchronized(uploads) { uploads[utteranceId]?.inputFinalized?.get() == true }
 
     override fun cancelStreamingTurn(utteranceId: String) {
+        val result: ResultSlot?
         val upload = synchronized(uploads) {
+            result = early.remove(utteranceId)
             uploads.remove(utteranceId)?.also { if (liveUpload === it) liveUpload = null }
-        } ?: return
-        upload.chunks.cancel(CancellationException("streaming turn discarded"))
-        upload.reply.cancel()
+        }
+        result?.let { bridge.cancelStream(it.segment) }
+        if (upload == null) return
+        if (upload.wait.fail(CancellationException("streaming turn discarded")) && upload.audioStarted.get()) {
+            cancelOnce(upload)
+        }
     }
 
     override fun commitStreamingTurn(utteranceId: String) {
@@ -119,64 +149,45 @@ class GatewayBusinessSpeechChannel(
     /** Admission can precede connection and audio_start; send only after both are established. */
     private fun sendCommitIfReady(upload: LiveUpload) {
         if (!upload.admitted.get() || !upload.audioStarted.get()) return
-        if (sessionId().isBlank() || client.connectionState.value != GatewayConnectionState.READY) return
         if (!upload.commitSent.compareAndSet(false, true)) return
-        runCatching { protocol.commitTurn(upload.segmentId, upload.utteranceId) }
-            .onFailure {
-                upload.commitSent.set(false)
-                Logger.getLogger("GatewayBusinessSpeech").log(Level.WARNING, "turn commit send failed", it)
-            }
+        runCatching { protocol.commitTurn(upload.wait.segmentId, upload.utteranceId, upload.wait.activeEpoch()) }
+            .onFailure { upload.wait.fail(it) }
+    }
+
+    private fun cancelOnce(upload: LiveUpload) {
+        if (upload.cancelSent.compareAndSet(false, true)) cancelSent(upload.wait)
+    }
+
+    private fun cancelSent(wait: TurnWaitRegistry.Wait) {
+        if (wait.remoteSettled) return
+        wait.epoch?.let { runCatching { protocol.cancelTurn(wait.segmentId, epoch = it) } }
     }
 
     private suspend fun executeLiveUpload(upload: LiveUpload) {
-        val slot = bridge.newReplySlot(upload.segmentId, upload.utteranceId)
-        try {
-            audioWire.withLock {
-                // Reserve the wire in capture order, then perform connection and writes on the worker.
-                yield()
-                requireQueuedInput(upload)
-                ensureReady()
-                requireQueuedInput(upload)
-                val coordinates = upload.coordinates
-                protocol.audioStart(
-                    sessionId(), upload.segmentId, upload.utteranceId,
-                    position = coordinates,
-                    proposal = upload.proposal,
-                )
-                upload.audioStarted.set(true)
+        val wait = upload.wait
+        audioWire.withLock {
+            yield()
+            requireQueuedInput(upload)
+            ensureReady()
+            requireQueuedInput(upload)
+            bridge.bind(wait)
+            protocol.audioStart(sessionId(), wait.segmentId, upload.utteranceId,
+                position = upload.coordinates, proposal = upload.proposal, epoch = wait.activeEpoch())
+            upload.audioStarted.set(true)
+            // The sender owns the open capture even after wait completion removes the map entry.
+            // Release it before another audio_start can acquire the wire.
+            try {
                 sendCommitIfReady(upload)
                 for (chunk in upload.chunks) {
                     requireQueuedInput(upload)
-                    protocol.audioChunk(chunk)
+                    protocol.audioChunk(chunk, wait.activeEpoch())
                 }
                 requireQueuedInput(upload)
-                protocol.audioEnd(sessionId())
+                protocol.audioEnd(sessionId(), wait.activeEpoch())
+            } catch (failure: Throwable) {
+                cancelOnce(upload)
+                throw failure
             }
-            upload.reply.complete(slot.await())
-        } catch (cancelled: CancellationException) {
-            if (upload.audioStarted.get() && sessionId().isNotBlank() && client.connectionState.value == GatewayConnectionState.READY) {
-                runCatching { protocol.cancelTurn(upload.segmentId) }
-            }
-            bridge.cancelStream(upload.segmentId)
-            upload.reply.cancel(cancelled)
-        } catch (error: GatewayRemoteException) {
-            val lost = error.code == "CONNECTION_FAILED" || error.code == "CONNECTION_CLOSED"
-            if (lost) onTransportFailure(error, true)
-            upload.reply.completeExceptionally(
-                if (lost) CloudUnavailableException("流式云端链路故障：${error.message}", error)
-                else CloudRequestFailedException("流式云端请求失败（${error.code}）：${error.message}", error),
-            )
-        } catch (error: GatewayException) {
-            onTransportFailure(error, true)
-            upload.reply.completeExceptionally(CloudUnavailableException("流式云端链路故障：${error.message}", error))
-        } catch (error: CloudRequestFailedException) {
-            if (upload.audioStarted.get() && client.connectionState.value == GatewayConnectionState.READY) {
-                runCatching { protocol.cancelTurn(upload.segmentId) }
-            }
-            bridge.cancelStream(upload.segmentId)
-            upload.reply.completeExceptionally(error)
-        } finally {
-            bridge.clearReplySlot(slot)
         }
     }
 
@@ -190,67 +201,85 @@ class GatewayBusinessSpeechChannel(
     }
 
     suspend fun run(segment: ByteArray, utteranceId: String): Reply {
-        synchronized(uploads) { uploads[utteranceId] }?.let { upload ->
-            upload.chunks.close()
-            return try { upload.reply.await() } finally {
-                synchronized(uploads) {
-                    uploads.remove(utteranceId, upload)
-                    if (liveUpload === upload) liveUpload = null
-                }
-            }
+        val owner = coroutineContext[TurnWaitOwner]
+        val earlyReply: ResultSlot?
+        val upload = synchronized(uploads) {
+            earlyReply = early.remove(utteranceId)
+            uploads[utteranceId]?.also { it.claimed = true }
         }
-        clearReplyText(utteranceId)
-        val segmentId = UUID.randomUUID().toString()
-        val proposal = protocol.capture(utteranceId)
-        val slot = bridge.newReplySlot(segmentId, utteranceId)
+        val streaming = upload != null || earlyReply != null
+        var sent = false
+        var current = upload?.wait
         try {
-            // Once audio_start is attempted, a transport failure ends this turn. PCM is never replayed.
-            audioWire.withLock {
-                ensureReady()
-                val coordinates = location()
-                protocol.audioStart(
-                    sessionId(), segmentId, utteranceId.takeIf { it.isNotBlank() },
-                    position = coordinates,
-                    proposal = proposal,
-                )
-                var offset = 0
-                while (offset < segment.size) {
-                    val end = minOf(offset + SPEECH_CHUNK_BYTES, segment.size)
-                    protocol.audioChunk(segment.copyOfRange(offset, end))
-                    offset = end
+            if (earlyReply != null) {
+                // A stream head can arrive before the engine attaches its submission owner.
+                if (owner != null) {
+                    bridge.waits.bySegment(earlyReply.segment)?.attach(owner)
+                    if (owner.isRetired) throw TurnRetired("SUPERSEDED")
                 }
-                protocol.audioEnd(sessionId())
+                return earlyReply.reply.await()
             }
-            return slot.await()
+            if (upload != null) {
+                owner?.let(upload.wait::attach)
+                finishStreamingTurn(utteranceId)
+                return upload.wait.deferred.await()
+            }
+            clearReplyText(utteranceId)
+            val wait = bridge.waits.open(UUID.randomUUID().toString(), utteranceId, owner = owner)
+            current = wait
+            return wait.execute {
+                val proposal = protocol.capture(utteranceId)
+                audioWire.withLock {
+                    ensureReady()
+                    bridge.bind(wait)
+                    protocol.audioStart(sessionId(), wait.segmentId, utteranceId.takeIf { it.isNotBlank() },
+                        position = location(), proposal = proposal, epoch = wait.activeEpoch())
+                    try {
+                        var offset = 0
+                        while (offset < segment.size) {
+                            val end = minOf(offset + SPEECH_CHUNK_BYTES, segment.size)
+                            protocol.audioChunk(segment.copyOfRange(offset, end), wait.activeEpoch())
+                            offset = end
+                        }
+                        protocol.audioEnd(sessionId(), wait.activeEpoch())
+                        sent = true
+                    } catch (failure: Throwable) {
+                        cancelSent(wait)
+                        throw failure
+                    }
+                }
+            }
         } catch (error: GatewayRemoteException) {
             clearReplyText(utteranceId)
             if (error.code == "CONNECTION_FAILED" || error.code == "CONNECTION_CLOSED") {
-                onTransportFailure(error, false)
-                throw CloudUnavailableException("云端链路故障，本轮已结束：${error.message}", error)
+                onTransportFailure(error, streaming)
+                throw CloudUnavailableException("speech connection lost", error)
             }
-            throw CloudRequestFailedException("云端请求失败（${error.code}）：${error.message}", error)
+            throw CloudRequestFailedException("speech request failed (${error.code}): ${error.message}", error)
         } catch (error: GatewayException) {
             clearReplyText(utteranceId)
-            onTransportFailure(error, false)
-            throw CloudUnavailableException("云端链路故障，本轮已结束：${error.message}", error)
+            onTransportFailure(error, streaming)
+            throw CloudUnavailableException("speech connection lost", error)
+        } catch (retired: TurnRetired) {
+            throw retired
         } catch (cancelled: CancellationException) {
             clearReplyText(utteranceId)
-            runCatching { protocol.cancelTurn(segmentId) }
-            bridge.cancelStream(segmentId)
+            if (current?.fail(cancelled) == true) {
+                if (upload?.audioStarted?.get() == true) cancelOnce(upload)
+                else if (sent) cancelSent(current)
+            }
             throw cancelled
-        } finally {
-            bridge.clearReplySlot(slot)
         }
     }
 
     fun close() {
         val outstanding = synchronized(uploads) {
             liveUpload = null
+            early.clear()
             uploads.values.toList().also { uploads.clear() }
         }
         outstanding.forEach {
-            it.chunks.close(CancellationException("gateway runner closed"))
-            it.reply.cancel()
+            it.wait.fail(TurnRetired("runner closed"))
         }
     }
 }

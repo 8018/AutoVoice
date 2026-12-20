@@ -9,15 +9,18 @@ class MarkdownSpeechTest {
         var messages = new java.util.ArrayList<String>();
         var session = DialogueWireRuntimeTest.session(messages);
         var downlink = new GatewayDownlink();
+        var writer = downlink.register(session, 1);
         var result = new SegmentPipeline.SegmentResult("## 北京新闻", "## 北京新闻", null, "");
         for (boolean enabled : new boolean[]{false, true}) {
             var context = SegmentPipelineTest.CTX.withAttr("markdown_reply", enabled);
             downlink.sendReply(session, result, "seg", "request", context);
+            GatewayWriteOrderTest.awaitWrites(writer);
             var payload = (java.util.Map<?, ?>) GatewayCodec.decode(messages.getLast()).get("payload");
             assertEquals("## 北京新闻", payload.get("text"));
             assertEquals(enabled ? "text/markdown" : null, payload.get("mime"));
             assertEquals(enabled ? "北京新闻" : "## 北京新闻", payload.get("speakText"));
         }
+        downlink.release(writer);
     }
 
     @Test void speechKeepsSourcesAndDatesWithoutFormatting() {

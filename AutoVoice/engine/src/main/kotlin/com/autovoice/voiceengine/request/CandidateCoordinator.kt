@@ -1,5 +1,12 @@
 package com.autovoice.voiceengine.request
 
+import com.autovoice.common.api.TurnRetired
+import com.autovoice.common.api.TurnWaitOwner
+import kotlinx.coroutines.CoroutineDispatcher
+import kotlinx.coroutines.Job
+import kotlinx.coroutines.delay
+import kotlinx.coroutines.currentCoroutineContext
+import kotlinx.coroutines.job
 import com.autovoice.voicecore.AsrResult
 import com.autovoice.voiceengine.api.AsrEvent
 import com.autovoice.voiceengine.api.MONO_INPUT_ZONE
@@ -35,15 +42,7 @@ fun interface ResultListener {
     fun onAudioResult(utteranceId: String, winner: EngineResult, doa: Int) = onResult(utteranceId, winner)
 }
 
-/**
- * 本地/云端候选生产协调器。它只拥有采集资源事实、云端音频聚合和候选任务，完全不拥有
- * 用户对话状态，也不知道哪个 turn 是当前轮。当前轮、思考、响应、播报和延时聆听统一由
- * DialogueStateMachine 管理。
- *
- * 采集块与业务轮刻意分离：录音开始调用 [beginCapture]，VAD 段调用 [appendCloudSegment]，
- * 抬手调用 [submitTurn] 原子取走云端音频并启动双候选。提交后采集立即关闭，但候选自然完成；
- * 仲裁结果无条件交给 [ResultListener]，是否仍可采用由下游状态机判断。
- */
+/** Coordinates producers. Only DM admission can replace the last confirmed submission. */
 class CandidateCoordinator(
     private val cfg: DemoConfig,
     private val arbiter: SemanticArbitration,
@@ -62,8 +61,122 @@ class CandidateCoordinator(
     onReplyCaption: (String, String) -> Unit = { _, _ -> },
     private val onReleaseReplyText: (String) -> Unit = {},
     private val onTextInputFinalized: (String) -> Unit = {},
+    private val turnClockNanos: () -> Long = System::nanoTime,
+    candidateDispatcher: CoroutineDispatcher = Dispatchers.Default,
 ) {
-    fun confirmTurn(recordId: String) = onTurnConfirmed(recordId)
+    // Keep the token beyond job completion: a delivered stream may still own content.
+    // The DM serializes admissions. Never invoke channel or job callbacks under ownership.
+    private val ownership = Any()
+    private class Submission(val id: String) {
+        @Volatile var retired = false
+        var wait: TurnWaitOwner? = null
+        var alarm: Job? = null
+        var cloudDone = false
+        var audioOpened = false
+        @Volatile var job: Job? = null
+
+        fun release() {
+            try {
+                alarm?.cancel()
+                wait?.retire()
+            } finally {
+                job?.cancel(TurnRetired("SUPERSEDED"))
+            }
+        }
+    }
+    private var confirmed: Submission? = null
+    private val audioOwners = LinkedHashMap<String, Submission>()
+
+    fun confirmTurn(recordId: String) {
+        val previous = synchronized(ownership) {
+            if (!live.get()) return
+            val next = textRequests[recordId]?.owner ?: audioOwners[recordId] ?: return
+            if (next.retired || confirmed === next) return
+            val old = confirmed
+            confirmed = next
+            if (old != null) {
+                old.retired = true
+                if (textRequests[old.id]?.owner === old) textRequests.remove(old.id)
+                audioOwners.remove(old.id, old)
+                captions.discard(old.id)
+            }
+            old
+        }
+        previous?.release()
+        onTurnConfirmed(recordId)
+    }
+
+    private fun eligible(owner: Submission) = live.get() && !owner.retired
+
+    // Arm before finalization callbacks and producer dispatch. Local arbitration remains independent.
+    private fun Submission.arm() {
+        val token = requireNotNull(wait)
+        synchronized(ownership) {
+            if (!eligible(this)) return
+            alarm = candidateScope.launch(start = CoroutineStart.UNDISPATCHED) {
+                do {
+                    delay(((token.remainingNanos() + 999_999) / 1_000_000).coerceAtLeast(1))
+                } while (token.remainingNanos() > 0)
+                expireCloud()
+            }
+        }
+    }
+
+    private fun Submission.expireCloud() {
+        val text: Boolean
+        val audio: Boolean
+        val running: Job?
+        synchronized(ownership) {
+            if (!eligible(this) || cloudDone) return
+            cloudDone = true
+            alarm?.cancel()
+            text = textRequests[id]?.owner === this
+            audio = audioOpened
+            running = job
+            if (text) {
+                textRequests.remove(id)
+                captions.discard(id)
+            }
+        }
+        wait?.retire()
+        running?.cancel(TurnRetired("TIMED_OUT"))
+        if (!eligible(this)) return
+        if (text) onTextFailure(id, CloudRequestFailedException("turn timed out"))
+        if (audio) arbiter.submitCloudUnavailable(id, "cloud_request_failed")
+    }
+
+    private fun Submission.claimCloud(): Boolean {
+        synchronized(ownership) {
+            if (!eligible(this) || cloudDone) return false
+            if (requireNotNull(wait).remainingNanos() > 0) {
+                cloudDone = true
+                alarm?.cancel()
+                return true
+            }
+        }
+        expireCloud()
+        return false
+    }
+
+    private suspend fun Submission.attach(): Boolean {
+        val running = currentCoroutineContext().job
+        synchronized(ownership) {
+            if (!eligible(this) || cloudDone) return false
+            if (requireNotNull(wait).remainingNanos() > 0) {
+                job = running
+                return true
+            }
+        }
+        expireCloud()
+        return false
+    }
+
+    private fun Submission.finished() = synchronized(ownership) {
+        cloudDone = true
+        alarm?.cancel()
+        job = null
+        if (textRequests[id]?.owner === this) textRequests.remove(id)
+    }
 
     val captions = ReplyCaptionArbiter(onReplyCaption)
 
@@ -91,13 +204,13 @@ class CandidateCoordinator(
     }
 
     init { require(localInferenceBudgetMs in 1..300_000) }
-    private val candidateScope = CoroutineScope(SupervisorJob() + Dispatchers.Default)
+    private val candidateScope = CoroutineScope(SupervisorJob() + candidateDispatcher)
     private val captureLock = Any()
     @Volatile private var transcripts = TranscriptArbiter()
 
     fun onTranscript(turnId: String, source: RecognitionSource, result: AsrResult, publish: (AsrEvent) -> Unit): Boolean =
         transcripts.submit(turnId, source, result, publish)
-    private class TextRequest(val text: String, var committed: Boolean = false)
+    private class TextRequest(val owner: Submission, val text: String, var committed: Boolean = false)
     private val textRequests = HashMap<String, TextRequest>()
     private val acceptedTextIds = LinkedHashSet<String>()
     private val live = AtomicBoolean(true)
@@ -131,6 +244,11 @@ class CandidateCoordinator(
     fun beginCapture(captureId: String, doa: Int = MONO_INPUT_ZONE, originalPermitValid: (() -> Boolean)? = null) {
         require(captureId.isNotBlank())
         synchronized(captureLock) {
+            synchronized(ownership) {
+                if (!live.get() || captureId in audioOwners || confirmed?.id == captureId) return
+                audioOwners[captureId] = Submission(captureId)
+                if (audioOwners.size > MAX_LOCAL_REQUESTS) audioOwners.remove(audioOwners.keys.first())
+            }
             transcripts.clear()
             transcripts = TranscriptArbiter().apply { begin(captureId, doa, originalPermitValid) }
             if (currentCaptureId.isNotEmpty() && currentCaptureId != captureId) captions.discard(currentCaptureId)
@@ -142,6 +260,7 @@ class CandidateCoordinator(
 
     fun cancelCapture(captureId: String = currentCaptureId): Boolean = synchronized(captureLock) {
         if (captureId.isBlank() || currentCaptureId != captureId) return@synchronized false
+        synchronized(ownership) { audioOwners.remove(captureId) }
         captions.discard(captureId)
         transcripts.finish(captureId)
         captureRequest = null
@@ -164,10 +283,13 @@ class CandidateCoordinator(
 
     fun submitTurn(captureId: String, localAudio: ByteArray, onAccepted: () -> Unit = {}): Boolean {
         var localPressure = false
-        val (cloudAudio, recognition) = synchronized(captureLock) {
+        val (cloudAudio, recognition, owner) = synchronized(captureLock) {
             if (!live.get() || captureId.isBlank() || currentCaptureId != captureId || captureId in acceptedAudioIds || localRequests.containsKey(captureId)) return false
             val request = captureRequest ?: return false
             if (request.originalPermit?.invoke() == false) return false
+            val owner = synchronized(ownership) {
+                audioOwners[captureId]?.also { it.wait = TurnWaitOwner(turnClockNanos) }
+            } ?: return false
             request.originalPermit?.let { permit ->
                 if (localRequests.size >= MAX_LOCAL_REQUESTS) {
                     localPressure = true
@@ -184,32 +306,37 @@ class CandidateCoordinator(
             request.cloudSubmitted = audio != null
             captureRequest = null
             transcripts.finalizeInput(captureId)
-            audio to transcripts
+            Triple(audio, transcripts, owner)
         }
+        if (cloudAudio != null) owner.arm()
         try {
             onAccepted() // Actual accepted endpoint, before any local worker can start.
             localRequests[captureId]?.finalized?.set(true)
-        } catch (error: Throwable) { retireLocal(captureId);throw error }
+        } catch (error: Throwable) {
+            owner.finished()
+            retireLocal(captureId)
+            throw error
+        }
         // Pressure denies only fact-dependent native admission. Cloud and legacy local work
         // still own this accepted request; diagnostics must never orphan their producers.
         if (localPressure) runCatching { onLocalAdmissionPressure(captureId) }
-        runTurn(captureId, localAudio, cloudAudio, recognition)
+        runTurn(captureId, localAudio, cloudAudio, recognition, owner)
         return true
     }
 
     /** Reserve capacity while DM decides whether to create the turn. */
-    fun reserveText(requestId: String, text: String): TextSubmission = synchronized(textRequests) {
+    fun reserveText(requestId: String, text: String): TextSubmission = synchronized(ownership) {
         require(requestId.isNotBlank() && text.isNotBlank())
         if (!live.get() || cloudText == null || !cfg.cloud.enabled) return TextSubmission.NO_ROUTE
-        if (requestId in acceptedTextIds || requestId in textRequests) return TextSubmission.DUPLICATE_REQUEST
+        if (requestId in acceptedTextIds || requestId in textRequests || confirmed?.id == requestId) return TextSubmission.DUPLICATE_REQUEST
         if (textRequests.size >= MAX_TEXT_IN_FLIGHT) return TextSubmission.BUSY
-        textRequests[requestId] = TextRequest(text)
+        textRequests[requestId] = TextRequest(Submission(requestId), text)
         acceptedTextIds.add(requestId)
         if (acceptedTextIds.size > MAX_RETAINED_TEXT_IDS) acceptedTextIds.remove(acceptedTextIds.first())
         TextSubmission.ACCEPTED
     }
 
-    fun cancelText(requestId: String): Boolean = synchronized(textRequests) {
+    fun cancelText(requestId: String): Boolean = synchronized(ownership) {
         val request = textRequests[requestId] ?: return false
         if (request.committed) return false
         textRequests.remove(requestId)
@@ -218,41 +345,50 @@ class CandidateCoordinator(
 
     fun commitText(requestId: String): Boolean {
         val runner = cloudText ?: return false
-        val request = synchronized(textRequests) {
+        val request = synchronized(ownership) {
             val pending = textRequests[requestId] ?: return false
             if (pending.committed) return false
             pending.committed = true
+            pending.owner.wait = TurnWaitOwner(turnClockNanos)
             captions.begin(requestId)
             pending
         }
+        request.owner.arm()
         try {
             onTextInputFinalized(requestId)
         } catch (failure: Throwable) {
-            synchronized(textRequests) {
-                captions.discard(requestId)
-                textRequests.remove(requestId)
+            synchronized(ownership) {
+                if (textRequests.remove(requestId, request)) captions.discard(requestId)
+                request.owner.finished()
             }
             throw failure
         }
-        candidateScope.launch {
+        val owner = request.owner
+        if (synchronized(ownership) { !eligible(owner) || owner.cloudDone }) return false
+        candidateScope.launch(requireNotNull(owner.wait)) {
+            if (!owner.attach()) return@launch
             try {
                 val reply = runner.understand(requestId, request.text)
-                // A text request has only one candidate. Open arbitration once that candidate exists.
-                synchronized(textRequests) {
-                    if (!live.get()) return@launch
+                if (!owner.claimCloud()) return@launch
+                synchronized(ownership) {
+                    if (!eligible(owner)) return@launch
                     arbiter.openTurn(requestId) { output ->
-                        if (output is ArbitrationOutput.Winner) resultListener.onResult(requestId, output.value)
+                        if (eligible(owner) && output is ArbitrationOutput.Winner) {
+                            resultListener.onResult(requestId, output.value)
+                        }
                     }
                     arbiter.submitCloud(requestId, reply)
                 }
             } catch (cancelled: CancellationException) {
-                captions.discard(requestId)
+                if (eligible(owner)) captions.discard(requestId)
                 throw cancelled
             } catch (failure: Throwable) {
-                captions.discard(requestId)
-                if (live.get()) onTextFailure(requestId, failure)
+                if (owner.claimCloud()) {
+                    captions.discard(requestId)
+                    onTextFailure(requestId, failure)
+                }
             } finally {
-                synchronized(textRequests) { textRequests.remove(requestId) }
+                owner.finished()
             }
         }
         return true
@@ -273,8 +409,19 @@ class CandidateCoordinator(
      * arbiter: candidates post messages to a process-lived FIFO pipeline, whose winner callback is
      * later checked against the dialogue state by the application layer.
      */
-    private fun runTurn(utteranceId: String, segment: ByteArray, cloudAudio: ByteArray?, recognition: TranscriptArbiter) {
-        arbiter.openTurn(utteranceId, { recognition.select(it, candidateScope) }) { output ->
+    private fun runTurn(
+        utteranceId: String,
+        segment: ByteArray,
+        cloudAudio: ByteArray?,
+        recognition: TranscriptArbiter,
+        owner: Submission,
+    ) {
+        if (!eligible(owner)) {
+            retireLocal(utteranceId)
+            return
+        }
+        arbiter.openTurn(utteranceId, { if (eligible(owner)) recognition.select(it, candidateScope) else null }) { output ->
+            if (!eligible(owner)) return@openTurn
             when (output) {
                 is ArbitrationOutput.Winner -> {
                     if (output.value is EngineResult.Local) captions.discard(utteranceId)
@@ -294,6 +441,7 @@ class CandidateCoordinator(
             arbiter.submitCloudUnavailable(utteranceId, reason)
             candidateScope.launch {
                 val result = runLocal(segment, utteranceId)
+                if (!eligible(owner)) return@launch
                 arbiter.submitLocal(
                     utteranceId,
                     result,
@@ -304,21 +452,34 @@ class CandidateCoordinator(
             return
         }
 
+        val expiredBeforeOpen = synchronized(ownership) {
+            owner.audioOpened = true
+            owner.cloudDone
+        }
+        if (expiredBeforeOpen && eligible(owner)) arbiter.submitCloudUnavailable(utteranceId, "cloud_request_failed")
+
         // Start the cloud producer first. FIFO order is determined by actual submitted messages;
         // a synchronous cloud failure must open the local gate before a fast local result is held.
-        candidateScope.launch(start = CoroutineStart.UNDISPATCHED) {
+        candidateScope.launch(requireNotNull(owner.wait), start = CoroutineStart.UNDISPATCHED) {
+            if (!owner.attach()) return@launch
             try {
-                arbiter.submitCloud(utteranceId, cloud.run(cloudAudio, utteranceId))
+                val reply = cloud.run(cloudAudio, utteranceId)
+                if (owner.claimCloud()) arbiter.submitCloud(utteranceId, reply)
+            } catch (_: TurnRetired) {
+                // A peer or local retirement is silent, never a transport failure.
             } catch (error: CloudUnavailableException) {
+                if (!owner.claimCloud()) return@launch
                 onCloudUnavailable()
                 arbiter.submitCloudUnavailable(utteranceId, "cloud_unreachable")
             } catch (error: CloudRequestFailedException) {
-                arbiter.submitCloudUnavailable(utteranceId, "cloud_request_failed")
+                if (owner.claimCloud()) arbiter.submitCloudUnavailable(utteranceId, "cloud_request_failed")
+            } finally {
+                owner.finished()
             }
         }
         candidateScope.launch {
             val result = runLocal(segment, utteranceId)
-            arbiter.submitLocal(utteranceId, result)
+            if (eligible(owner)) arbiter.submitLocal(utteranceId, result)
         }
     }
 
@@ -327,10 +488,15 @@ class CandidateCoordinator(
     private fun retireLocal(id: String) { localRequests.remove(id)?.active?.set(false) }
 
     fun close() {
-        synchronized(textRequests) {
+        val remaining = synchronized(ownership) {
             live.set(false)
+            val owners = audioOwners.values + textRequests.values.map { it.owner } + listOfNotNull(confirmed)
+            confirmed = null
+            audioOwners.clear()
             textRequests.clear()
+            owners.distinct()
         }
+        remaining.forEach { it.release() }
         synchronized(captureLock) {
             captions.clear()
             transcripts.clear()

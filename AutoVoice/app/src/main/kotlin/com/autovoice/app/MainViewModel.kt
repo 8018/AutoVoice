@@ -224,11 +224,12 @@ class MainViewModel internal constructor(
 
     private fun commitEdit(
         expected: String, route: NavigationTrip, evidence: List<EditEvidence>,
-        identity: com.autovoice.business.TaskKey, valid: () -> Boolean,
+        identity: com.autovoice.business.TaskKey, ticket: InTripEditing.Ticket,
     ) {
+        val finish = navigationRuntime.editVerification(expected, route, ticket)
         viewModelScope.launch(Dispatchers.Main) {
             for (item in evidence) {
-                if (!valid()) return@launch
+                if (!ticket.pending()) return@launch
                 val id = java.util.UUID.randomUUID().toString()
                 val reference = com.autovoice.protocol.navigation.NavigationWire.Reference(
                     id, identity.base(), "edit-" + identity.ver)
@@ -238,17 +239,11 @@ class MainViewModel internal constructor(
                     "candidateIds" to listOf(item.place.id), "evidenceRefs" to listOf(item.place.evidenceRef),
                 ))
                 if (response?.payload?.get("status")?.asString != "VALID") {
-                    if (valid()) {
-                        val message = "未能核实地点，已保留修改。请重新查询，原路线未修改"
-                        tripEditing.submissionFailed(identity, message)
-                        showDraftFeedback(message)
-                    }
+                    finish(false)?.let(::showDraftFeedback)
                     return@launch
                 }
             }
-            if (valid()) showDraftFeedback(navigationRuntime.commitEdit(expected, route) {
-                tripEditing.submissionFailed(identity)
-            })
+            finish(true)?.let(::showDraftFeedback)
         }
     }
 

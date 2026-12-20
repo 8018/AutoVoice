@@ -9,6 +9,22 @@ import static org.junit.jupiter.api.Assertions.assertTrue;
 final class TurnOutputPermitTest {
 
     @Test
+    void delayedAlarmAndTravelAdmissionDoNotExtendModelDeadline() {
+        var now = new java.util.concurrent.atomic.AtomicLong();
+        var permit = new TurnOutputPermit("u", "s");
+        var operations = new GatewayConnection.Operations();
+        new GatewayConnection.Owner(null, permit, null, operations);
+        operations.bindDeadline(new TurnDeadline(42, now::get));
+        assertTrue(operations.tryStart());
+        operations.admitTravel(() -> {});
+        now.set(42);
+        assertTrue(operations.active());
+        assertTrue(permit.allowsOutput());
+        assertFalse(operations.tryStart());
+        operations.finishLegacyDocument();
+    }
+
+    @Test
     void revocationIsIdempotentAndWakesOnlyThisTurn() {
         TurnOutputPermit oldTurn = new TurnOutputPermit("u-old", "s-old");
         TurnOutputPermit currentTurn = new TurnOutputPermit("u-current", "s-current");
@@ -22,5 +38,28 @@ final class TurnOutputPermitTest {
         assertTrue(currentTurn.allowsOutput(), "旧轮撤销不得影响新轮");
         assertFalse(oldTurn.revoke(TurnOutputPermit.RevocationReason.CANCELLED));
         assertEquals(TurnOutputPermit.RevocationReason.SUPERSEDED, oldTurn.reason());
+    }
+
+    @Test
+    void futureCallbacksNeverRunUnderPermitMonitor() {
+        var permit = new TurnOutputPermit("u1", "s1");
+        var locked = permit.revoked().thenApply(reason -> Thread.holdsLock(permit));
+        permit.revoke(TurnOutputPermit.RevocationReason.CANCELLED);
+        assertFalse(locked.join());
+    }
+
+    @Test
+    void markingDoesNotWaitForAlreadyAdmittedOutput() throws Exception {
+        var permit = new TurnOutputPermit("u1", "s1");
+        try (var workers = java.util.concurrent.Executors.newVirtualThreadPerTaskExecutor()) {
+            synchronized (permit) {
+                var marked = workers.submit(() -> permit.markRevoked(TurnOutputPermit.RevocationReason.SUPERSEDED));
+                assertTrue(marked.get(5, java.util.concurrent.TimeUnit.SECONDS));
+                assertFalse(permit.allowsOutput());
+                assertFalse(permit.revoked().isDone());
+            }
+            permit.wake();
+            assertTrue(permit.revoked().isDone());
+        }
     }
 }

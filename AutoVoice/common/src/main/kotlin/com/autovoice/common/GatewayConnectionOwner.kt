@@ -22,6 +22,7 @@ class GatewayConnectionOwner(
     captureNavigation: ((String) -> com.autovoice.protocol.navigation.NavigationWire.Reference)? = null,
     captureContext: ((String) -> Map<String, Any>?)? = null,
     taskContext: Boolean = false,
+    turnTerminal: Boolean = false,
 ) : AutoCloseable {
     private val closed = AtomicBoolean(false)
     private val leases = CopyOnWriteArrayList<Lease>()
@@ -31,6 +32,7 @@ class GatewayConnectionOwner(
         navigationProposals = captureNavigation != null,
         turnContext = captureContext != null,
         taskContext = taskContext,
+        turnTerminal = turnTerminal,
         url = cfg.gatewayUrl, deviceId = cfg.deviceId, authToken = cfg.authToken,
         policy = GatewayConnectionPolicy(connectTimeoutMs = 3_000, reconnectAttempts = 0),
     )
@@ -82,6 +84,7 @@ class GatewayConnectionOwner(
         val protocol get() = this@GatewayConnectionOwner.protocol
         val ready get() = active.get() && session.ready
         val sessionId get() = session.sessionId
+        val connectionEpoch get() = if (active.get()) session.connectionEpoch else null
         val readyAttempt get() = if (active.get()) session.currentReadyAttempt else null
         suspend fun ensureReady() {
             check(active.get()) { "gateway lease is closed" }

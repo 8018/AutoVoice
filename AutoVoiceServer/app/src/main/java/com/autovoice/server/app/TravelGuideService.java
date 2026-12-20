@@ -4,6 +4,7 @@ import com.autovoice.server.safety.ContentSafety;
 import com.autovoice.server.navigationcap.NavigationLocationPolicy;
 import com.autovoice.server.contracts.Intent;
 import com.autovoice.server.contracts.OnlineAudioSink;
+import com.autovoice.server.contracts.OperationSink;
 import com.autovoice.server.contracts.Reply;
 import com.autovoice.server.contracts.SessionContext;
 import com.autovoice.server.contracts.SlotValue;
@@ -25,6 +26,7 @@ import java.time.Duration;
 import java.time.Instant;
 import java.util.Map;
 import java.util.concurrent.ArrayBlockingQueue;
+import java.util.concurrent.CompletableFuture;
 import java.util.concurrent.ConcurrentHashMap;
 import java.util.concurrent.ThreadPoolExecutor;
 import java.util.concurrent.TimeUnit;
@@ -51,7 +53,7 @@ final class TravelGuideService implements TravelGuideProvider, AutoCloseable {
         thread.setDaemon(true);
         return thread;
     }, new ThreadPoolExecutor.AbortPolicy());
-    private final Map<String, Task> tasks = new ConcurrentHashMap<>();
+    private final Map<Object, Task> tasks = new ConcurrentHashMap<>();
 
     TravelGuideService(OkHttpClient client, String searchKey, String llmKey,
                        String searchEndpoint, String llmEndpoint) {
@@ -83,27 +85,74 @@ final class TravelGuideService implements TravelGuideProvider, AutoCloseable {
         int days = dayValue.intValue();
         if (city.isBlank() || days < 1 || days > 3) return reply;
         Task task = new Task(city, days, text, context, sink == null ? OnlineAudioSink.NOOP : sink);
-        Task previous = tasks.put(key(context, utteranceId), task);
-        if (previous != null) previous.cancel();
-        java.util.concurrent.CompletableFuture.delayedExecutor(120, TimeUnit.SECONDS).execute(() -> {
-            if (tasks.remove(key(context, utteranceId), task)) task.cancel();
-        });
+        var owner = OperationSink.authority(sink);
+        if (owner != null) {
+            // A resumed session can have multiple generations of the same logical request.
+            // Keep only the opaque key in cancellation and expiry callbacks, never the sink.
+            Object id = new Object();
+            if (!owner.prepareTravel(new Guide(id), () -> tasks.put(id, task))) return reply;
+            CompletableFuture.delayedExecutor(120, TimeUnit.SECONDS).execute(() -> cancelTask(id));
+        } else {
+            String id = key(context, utteranceId);
+            Task previous = tasks.put(id, task);
+            if (previous != null) previous.cancel();
+            Runnable expire = () -> {
+                if (tasks.remove(id, task)) task.cancel();
+            };
+            OperationSink.bind(sink, expire);
+            CompletableFuture.delayedExecutor(120, TimeUnit.SECONDS).execute(expire);
+        }
         return reply;
     }
 
+    private final class Guide implements OperationSink.Travel {
+        private final Object id;
+        Guide(Object id) { this.id = id; }
+        @Override public CompletableFuture<Void> admit() { return start(id); }
+        @Override public void cancel() { cancelTask(id); }
+    }
+
+    private void cancelTask(Object id) {
+        Task task = tasks.remove(id);
+        if (task != null) task.cancel();
+    }
+
     @Override public void admit(SessionContext context, String utteranceId) {
-        if (context == null) return;
-        String key = key(context, utteranceId);
-        Task task = tasks.get(key);
-        if (task == null || !task.started.compareAndSet(false, true)) return;
+        if (context != null) start(key(context, utteranceId));
+    }
+
+    private CompletableFuture<Void> start(Object id) {
+        Task task = tasks.get(id);
+        if (task == null || !OperationSink.active(task.sink) || !task.started.compareAndSet(false, true)) {
+            return CompletableFuture.completedFuture(null);
+        }
+        var job = new Generation(id, task);
         try {
-            workers.execute(() -> {
-                try { generate(task); }
-                finally { tasks.remove(key, task); }
-            });
+            workers.execute(job);
         } catch (RuntimeException overloaded) {
-            tasks.remove(key, task);
-            task.sink.onDocument("error", "攻略服务繁忙，请稍后重试");
+            tasks.remove(id, task);
+            try { task.sink.onDocument("error", "攻略服务繁忙，请稍后重试"); }
+            finally { job.finished.complete(null); }
+        }
+        return job.finished;
+    }
+
+    private final class Generation implements Runnable {
+        private final Object id;
+        private final Task task;
+        private final CompletableFuture<Void> finished = new CompletableFuture<>();
+
+        Generation(Object id, Task task) {
+            this.id = id;
+            this.task = task;
+        }
+
+        @Override public void run() {
+            try { generate(task); }
+            finally {
+                tasks.remove(id, task);
+                finished.complete(null);
+            }
         }
     }
 
@@ -114,13 +163,13 @@ final class TravelGuideService implements TravelGuideProvider, AutoCloseable {
             if (task != null) task.cancel();
         } else {
             tasks.forEach((key, task) -> {
-                if (key.endsWith("|" + utteranceId) && tasks.remove(key, task)) task.cancel();
+                if (key instanceof String legacy && legacy.endsWith("|" + utteranceId) && tasks.remove(key, task)) task.cancel();
             });
         }
     }
 
     private void generate(Task task) {
-        if (task.cancelled.get()) return;
+        if (task.cancelled.get() || !OperationSink.active(task.sink)) return;
         task.sink.onDocument("start", "");
         try {
             if (llmKey.isBlank()) {
@@ -274,7 +323,7 @@ final class TravelGuideService implements TravelGuideProvider, AutoCloseable {
     }
 
     private Response execute(Task task, Request request) throws IOException {
-        if (task.cancelled.get()) throw new IOException("travel task cancelled");
+        if (task.cancelled.get() || !OperationSink.active(task.sink)) throw new IOException("travel task cancelled");
         Call call = client.newCall(request);
         task.call.set(call);
         if (task.cancelled.get()) call.cancel();
@@ -293,7 +342,10 @@ final class TravelGuideService implements TravelGuideProvider, AutoCloseable {
     @Override public void close() {
         tasks.values().forEach(Task::cancel);
         tasks.clear();
-        workers.shutdownNow();
+        // Running jobs acknowledge exit in finally. Only queued jobs can be released here.
+        for (Runnable queued : workers.shutdownNow()) {
+            if (queued instanceof Generation job) job.finished.complete(null);
+        }
     }
 
     private static final class Task {

@@ -17,10 +17,15 @@ const gatewayCheck = ajv.compile(readJson("contracts/gateway-messages.schema.jso
 export const REQUIRED_SCENARIOS = Object.freeze([
   "hello-ready",
   "text-request",
+  "retry-text",
+  "retry-voice",
   "audio-start-end",
   "travel-start",
   "news-start",
   "cancel-turn",
+  "terminal-text-superseded",
+  "terminal-voice-cancelled",
+  "terminal-unnegotiated",
   "navigation-proposal",
   "error-unsupported-text",
 ]);
@@ -121,6 +126,30 @@ function checkSemantics(transcript, push) {
         requestId: "req-text-1",
       }, "text reply");
       break;
+
+    case "retry-text":
+    case "retry-voice": {
+      const text = transcript.scenario === "retry-text";
+      const error = (segmentId) => ({
+        sessionId: NORMALIZED_SESSION_ID, segmentId,
+        ...(text ? { requestId: "retry", code: "DUPLICATE_REQUEST", message: "request already accepted" }
+                 : { code: "DUPLICATE_TURN", message: "turn already completed" }),
+      });
+      expectTypes(push, frames, text
+        ? ["ready", "pending", "error", "decision", "reply", "error"]
+        : ["ready", "asr_turn_started", "asr_partial", "pending", "decision", "reply", "error"]);
+      expectFramePayloads(push, frames, [
+        readyPayload("1.1", ["text_recognition_v1"]),
+        ...(text ? [] : [{ segmentId: "original" }, { segmentId: "original", text: "speech", isFinal: true }]),
+        { segmentId: "original", text: "正在处理，请稍候" },
+        ...(text ? [error("other")] : []),
+        decisionPayload("retry"),
+        { segmentId: "original", kind: "text", text: "once", speakText: "once",
+          ...(text ? { requestId: "retry" } : { asrText: "speech" }) },
+        error("original"),
+      ], "retry before and after reply");
+      break;
+    }
 
     case "audio-start-end":
       expectTypes(push, frames, ["ready", "asr_turn_started", "asr_partial", "decision", "reply"]);
@@ -244,6 +273,29 @@ function checkSemantics(transcript, push) {
       }, "news_stream[complete]");
       break;
 
+    case "terminal-text-superseded":
+      expectTypes(push, frames, ["ready", "pending", "turn_terminal", "decision", "reply"]);
+      expectFramePayloads(push, frames, [
+        readyPayload("1.1", ["turn_terminal_v1", "text_recognition_v1"]),
+        { segmentId: "seg-first", text: "正在处理，请稍候" },
+        { requestId: "req-first", segmentId: "seg-first", utteranceId: "utt-first", reason: "SUPERSEDED" },
+        decisionPayload("utt-next"),
+        { kind: "text", requestId: "req-next", segmentId: "seg-next", text: "next reply", speakText: "next reply" },
+      ], "text supersession");
+      break;
+
+    case "terminal-voice-cancelled":
+      expectTypes(push, frames, ["ready", "turn_terminal", "decision", "reply"]);
+      expectFramePayloads(push, frames, [
+        readyPayload("1.1", ["turn_terminal_v1"]),
+        { segmentId: "seg-cancel-old", utteranceId: "utt-cancel-old", reason: "CANCELLED" },
+        decisionPayload("utt-after-cancel"),
+        { kind: "text", segmentId: "seg-after-cancel", asrText: "second asr",
+          text: "second turn reply", speakText: "second turn reply" },
+      ], "voice cancellation");
+      break;
+
+    case "terminal-unnegotiated":
     case "cancel-turn":
       expectTypes(push, frames, ["ready", "decision", "reply"]);
       if (frames.length !== 3) break;
@@ -379,6 +431,36 @@ export function validateTranscriptSet(transcripts, label = "transcripts") {
  */
 export function runTamperSelfTests(transcripts) {
   const cases = [
+    {
+      label: "misdirect duplicate rejection to original text wait",
+      scenario: "retry-text",
+      schemaMustAccept: true,
+      mutate({ frames }) { frames[2].payload.segmentId = "original"; },
+    },
+    {
+      label: "reject original voice before reply",
+      scenario: "retry-voice",
+      schemaMustAccept: true,
+      mutate({ frames }) { frames.splice(4, 0, frames.pop()); },
+    },
+    {
+      label: "terminal references next request",
+      scenario: "terminal-text-superseded",
+      schemaMustAccept: true,
+      mutate({ frames }) { frames[2].payload.requestId = "req-next"; },
+    },
+    {
+      label: "duplicate terminal for cancelled speech",
+      scenario: "terminal-voice-cancelled",
+      schemaMustAccept: true,
+      mutate({ frames }) { frames.splice(2, 0, structuredClone(frames[1])); },
+    },
+    {
+      label: "terminal without ready capability",
+      scenario: "terminal-voice-cancelled",
+      schemaMustAccept: true,
+      mutate({ frames }) { delete frames[0].payload.capabilities; },
+    },
     {
       label: "rename reply.payload.speakText to speak_text (audio-start-end)",
       scenario: "audio-start-end",

@@ -244,6 +244,10 @@ class RecognitionInput(
                 true
             }
         }
-        return candidates.onTranscript(turnId, source, AsrResult(text, final), events()::onRecognized)
+        val accepted = candidates.onTranscript(turnId, source, AsrResult(text, final), events()::onRecognized)
+        if (accepted && final && source == RecognitionSource.CLOUD) {
+            events().onAsrTurnEstablished(turnId, source)
+        }
+        return accepted
     }
 }

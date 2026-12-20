@@ -83,7 +83,13 @@ data class Intent(
     fun isDialogueExit(): Boolean = domain == "conversation" && intent == "exit_dialogue"
 
     /** Local hard-rule candidates enter the arbiter FIFO immediately. */
-    fun isImmediateLocalCommand(): Boolean = isWindowPower() || isDialogueExit() || isNavigationStop()
+    // BEGIN generated operations
+    fun isImmediateLocalCommand(): Boolean =
+        (domain == "window" && intent == "power_on") ||
+        (domain == "window" && intent == "power_off") ||
+        (domain == "conversation" && intent == "exit_dialogue") ||
+        (domain == "navigation" && intent == "stop_navigation")
+    // END generated operations
 
     fun isNavigationStop(): Boolean = domain == "navigation" && intent == "stop_navigation"
 
@@ -202,4 +208,5 @@ data class GatewayMessage(
     val type: String,
     val payload: JsonObject,
     val binary: ByteArray? = null,
+    @Transient val connectionEpoch: Long = 0L,
 )

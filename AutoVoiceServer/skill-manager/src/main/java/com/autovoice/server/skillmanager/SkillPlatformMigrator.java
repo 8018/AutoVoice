@@ -2,7 +2,6 @@ package com.autovoice.server.skillmanager;
 
 import static com.autovoice.server.skillmanager.SkillPlatformModel.*;
 
-import com.autovoice.server.contracts.RuntimeManifest;
 import com.autovoice.server.contracts.SkillRouter;
 import com.fasterxml.jackson.databind.JsonNode;
 import com.fasterxml.jackson.databind.node.ObjectNode;
@@ -30,6 +29,8 @@ final class SkillPlatformMigrator {
     }
 
     MigrationReport migrate() {
+        var catalog = new Catalog();
+        var snapshots = new HashMap<StudioStore.Draft, SkillRevision>();
         var existing = store.migrationReport();
         if (existing != null && existing.switchAllowed()
                 && !store.setting("platform_active_manifest", "").isBlank()) {
@@ -37,8 +38,8 @@ final class SkillPlatformMigrator {
             // seeders that ran after startup); it never rewrites the active baseline.
             try {
                 copyConnections();
-                copyTools();
-                copySkills();
+                copyTools(catalog);
+                copySkills(catalog, snapshots);
                 copyPrompts();
             } catch (SQLException | IOException ignored) {
                 // Keep the verified active baseline even if a sync read fails.
@@ -48,8 +49,8 @@ final class SkillPlatformMigrator {
         int[] counts = new int[4];
         try {
             counts[0] = copyConnections();
-            counts[1] = copyTools();
-            counts[2] = copySkills();
+            counts[1] = copyTools(catalog);
+            counts[2] = copySkills(catalog, snapshots);
             counts[3] = copyPrompts();
         } catch (SQLException | IOException failure) {
             var report = new MigrationReport(clock.getAsLong(), false,
@@ -62,39 +63,44 @@ final class SkillPlatformMigrator {
         detectStructuredIssues(issues);
 
         // Build the initial baseline only from verifiable legacy live configuration.
-        var activeDrafts = legacyActiveRules();
-        List<String> activeIds = new ArrayList<>();
-        var activeIssues = new ArrayList<MigrationIssue>();
-        for (var draft : activeDrafts) {
-            var latest = store.latestSkill(draft.id());
-            if (latest == null) {
-                activeIssues.add(new MigrationIssue("unmappable_active_skill", draft.id(),
-                        "legacy active rule has no migrated skill revision"));
+        var active = new LinkedHashMap<String, Integer>();
+        var seen = new HashSet<String>();
+        for (var draft : legacyActiveRules(issues)) {
+            if (!seen.add(draft.id())) {
+                issues.add(new MigrationIssue("duplicate_active_rule", "studio_active",
+                        "legacy active rules contain duplicate skill ids"));
                 continue;
             }
-            String range = inferRange(latest);
-            if (!SkillRouter.isSupportedRange(range)) {
-                activeIssues.add(new MigrationIssue("unmappable_active_skill", draft.id(),
-                        "legacy active skill has no supported business range; assign a range before switching"));
+            var matched = snapshots.get(publication(draft));
+            if (matched == null) {
+                issues.add(new MigrationIssue("unmappable_active_skill", draft.id(),
+                        "no verified migration target for active snapshot"));
                 continue;
             }
-            activeIds.add(draft.id());
+            issues.addAll(matched.bindingIssues());
+            if (!SkillRouter.isSupportedRange(inferRange(matched))) {
+                var tools = knownToolRanges(matched.bindings());
+                String reason = new HashSet<>(tools.values()).size() > 1
+                        ? "conflicting tool ranges: " + tools
+                        : "legacy active skill has no unambiguous business range; assign a range before switching";
+                issues.add(new MigrationIssue("unmappable_active_skill", draft.id(), reason));
+                continue;
+            }
+            active.put(draft.id(), matched.revision());
         }
-        if (activeIds.size() != new HashSet<>(activeIds).size()) {
-            activeIssues.add(new MigrationIssue("duplicate_active_rule", "studio_active",
-                    "legacy active rules contain duplicate skill ids"));
-        }
-        issues.addAll(activeIssues);
-        boolean switchAllowed = issues.isEmpty() && activeIssues.isEmpty();
+        boolean switchAllowed = issues.isEmpty();
         String initialHash = "";
         if (switchAllowed) {
             ObjectNode changes = JSON.createObjectNode();
             changes.put("initial", true);
+            var tools = changes.putArray("tools");
+            for (var tool : catalog.targets.values())
+                tools.addObject().put("connectionId", tool.connectionId()).put("name", tool.name());
             var connections = changes.putArray("connections");
             for (var connection : store.connections()) connections.add(connection.id());
             changes.putArray("prompts").add("business").add("chat");
             var skills = changes.putArray("skills");
-            for (String id : activeIds) skills.addObject().put("id", id);
+            active.forEach((id, revision) -> skills.addObject().put("id", id).put("revision", revision));
             String businessRaw = store.promptValue("business", latestPromptRevision("business"));
             String chatRaw = store.promptValue("chat", latestPromptRevision("chat"));
             var compiled = compiler.compile(null, businessRaw, chatRaw, changes, 0L, "initial");
@@ -155,74 +161,118 @@ final class SkillPlatformMigrator {
         return count;
     }
 
-    private int copyTools() throws SQLException, IOException {
+    private static final class Catalog {
+        final Map<StudioStore.Binding, ToolRevision> targets = new LinkedHashMap<>();
+        final Set<String> stale = new HashSet<>();
+        final Map<String, String> scopes = new HashMap<>();
+
+        MigrationIssue problem(String id, StudioStore.Binding binding, String scope) {
+            String source = binding.source();
+            String ref = id + ":" + source + "/" + binding.name();
+            if (stale.contains(source))
+                return new MigrationIssue("stale_catalog", ref, "connection changed since catalog discovery");
+            if (scopes.containsKey(source) && !scope.equals(scopes.get(source)))
+                return new MigrationIssue("source_scope", ref, "connection scope differs from skill scope");
+            if (binding.sourceRevision() <= 0)
+                return new MigrationIssue("catalog_revision", ref, "invalid catalog revision");
+            if (targets.containsKey(binding)) return null;
+            var sameName = targets.keySet().stream().filter(b -> b.name().equals(binding.name())).toList();
+            if (sameName.stream().anyMatch(b -> b.source().equals(source)))
+                return new MigrationIssue("catalog_revision", ref, "missing catalog revision " + binding.sourceRevision());
+            if (!sameName.isEmpty())
+                return new MigrationIssue("changed_source", ref, "tool only present under a different source");
+            return new MigrationIssue("dangling_reference", ref, "draft references a missing source or tool revision");
+        }
+    }
+
+    private int copyTools(Catalog catalog) throws SQLException, IOException {
         int count = 0;
-        Map<String, Map<String, JsonNode>> selections = new HashMap<>();
+        record Row(SkillRecord source, long revision, String body) {}
+        var rows = new ArrayList<Row>();
         try (var c = legacy.connect(); var st = c.createStatement();
-             var r = st.executeQuery("SELECT id,tools_json FROM skills")) {
+             var r = st.executeQuery("SELECT source,revision,body,scope,configured_at=updated_at,skills.* FROM studio_catalog"
+                     + " JOIN skills ON id=source ORDER BY source")) {
             while (r.next()) {
-                var map = new LinkedHashMap<String, JsonNode>();
-                try {
-                    var array = StudioStore.JSON.readTree(Objects.toString(r.getString(2), "[]"));
-                    if (array.isArray()) for (var item : array)
-                        if (item.path("name").isTextual()) map.put(item.path("name").asText(), item);
-                } catch (IOException ignored) {}
-                selections.put(r.getString(1), map);
+                String source = r.getString(1);
+                if (!r.getBoolean(5) || r.getLong(2) <= 0) catalog.stale.add(source);
+                else {
+                    catalog.scopes.put(source, r.getString(4));
+                    rows.add(new Row(SqliteSkillStore.map(r), r.getLong(2), r.getString(3)));
+                }
             }
         }
-        var catalog = new ArrayList<Object[]>();
-        try (var c = legacy.connect(); var st = c.createStatement();
-             var r = st.executeQuery("SELECT source,body FROM studio_catalog ORDER BY source")) {
-            while (r.next()) catalog.add(new Object[]{r.getString(1), r.getString(2)});
-        }
-        for (var entry : catalog) {
-            String connectionId = (String) entry[0];
+        for (var row : rows) {
+            var source = row.source();
+            String connectionId = source.id();
             var connection = store.connection(connectionId);
-            if (connection == null) continue;
-            var tools = StudioStore.JSON.readValue((String) entry[1], ToolInfo[].class);
+            if (connection == null || !connection.scope().equals(catalog.scopes.get(connectionId))) continue;
+            if (!connection.mcpUrl().equals(source.mcpUrl()) || !connection.authHeader().equals(source.authHeader())
+                    || !connection.authValue().equals(source.authValue()) || !connection.toolsJson().equals(source.toolsJson())) {
+                catalog.stale.add(connectionId);
+                continue;
+            }
+            var selections = new LinkedHashMap<String, JsonNode>();
+            try {
+                var array = StudioStore.JSON.readTree(connection.toolsJson());
+                if (array.isArray()) for (var item : array)
+                    if (item.path("name").isTextual()) selections.put(item.path("name").asText(), item);
+            } catch (IOException ignored) {}
+            var tools = StudioStore.JSON.readValue(row.body(), ToolInfo[].class);
+            if (tools == null) throw new IOException("invalid catalog for " + connectionId);
             for (var tool : tools) {
-                var selected = selections.getOrDefault(connectionId, Map.of()).get(tool.name());
+                if (tool == null || tool.name() == null || tool.name().isBlank())
+                    throw new IOException("invalid tool for " + connectionId);
+                var selected = selections.get(tool.name());
                 boolean readOnly = selected != null && selected.path("readOnly").asBoolean(false);
                 boolean parallelSafe = selected != null && selected.path("parallelSafe").asBoolean(false);
                 boolean cacheSuccess = selected != null && selected.path("cacheSuccess").asBoolean(false);
                 boolean approved = selected != null && selected.path("approvedOperation").asBoolean(false);
-                if (selected == null && isEmptySelection(connection.toolsJson())) {
-                    readOnly = false;
-                }
                 JsonNode schema = StudioStore.JSON.valueToTree(tool.inputSchema() == null
                         ? Map.of("type", "object") : tool.inputSchema());
-                store.appendToolRevision(connectionId, tool.name(), tool.description(), schema,
+                var target = store.appendToolRevision(connectionId, tool.name(), tool.description(), schema,
                         readOnly, parallelSafe, cacheSuccess, approved, connection.revision(), "active");
+                var binding = new StudioStore.Binding(connectionId, row.revision(), tool.name());
+                if (catalog.targets.putIfAbsent(binding, target) != null)
+                    throw new IOException("duplicate catalog tool: " + binding);
                 count++;
             }
         }
         return count;
     }
 
-    private static boolean isEmptySelection(String json) {
-        return json == null || json.isBlank() || json.matches("\\s*\\[\\s*]\\s*");
-    }
-
-    private int copySkills() throws SQLException, IOException {
-        Map<String, LinkedHashMap<String, StudioStore.Draft>> drafts = new LinkedHashMap<>();
+    private int copySkills(Catalog catalog, Map<StudioStore.Draft, SkillRevision> snapshots) throws SQLException, IOException {
+        Map<String, LinkedHashMap<StudioStore.Draft, StudioStore.Draft>> drafts = new LinkedHashMap<>();
         Map<String, Integer> draftRevisions = new LinkedHashMap<>();
         // Historical review snapshots first.
         try (var c = legacy.connect(); var st = c.createStatement();
              var r = st.executeQuery("SELECT rules FROM studio_reviews ORDER BY seq")) {
             while (r.next()) {
-                for (var draft : StudioStore.JSON.readValue(r.getString(1), StudioStore.Draft[].class)) {
+                var review = StudioStore.JSON.readValue(r.getString(1), StudioStore.Draft[].class);
+                if (review == null) throw new IOException("invalid legacy review");
+                for (var draft : review) {
+                    validateSnapshot(draft);
                     drafts.computeIfAbsent(draft.id(), k -> new LinkedHashMap<>())
-                            .putIfAbsent(draftContentKey(draft), draft);
+                            .merge(publication(draft), draft, (prior, current) ->
+                                    prior.examples() == null || prior.examples().isEmpty() ? current : prior);
                 }
             }
-        } catch (SQLException ignored) {}
+        }
         try (var c = legacy.connect(); var st = c.createStatement();
-             var r = st.executeQuery("SELECT body FROM studio_drafts d WHERE revision=(SELECT MAX(revision) FROM studio_drafts WHERE id=d.id) ORDER BY id")) {
+             var r = st.executeQuery("SELECT id,revision,body FROM studio_drafts ORDER BY id,revision DESC")) {
             while (r.next()) {
-                var draft = StudioStore.JSON.readValue(r.getString(1), StudioStore.Draft.class);
-                drafts.computeIfAbsent(draft.id(), k -> new LinkedHashMap<>())
-                        .putIfAbsent(draftContentKey(draft), draft);
-                draftRevisions.put(draft.id(), draft.revision());
+                var draft = StudioStore.JSON.readValue(r.getString(3), StudioStore.Draft.class);
+                validateSnapshot(draft);
+                if (!draft.id().equals(r.getString(1)) || r.getInt(2) != draft.revision())
+                    throw new IOException("draft identity mismatch");
+                var history = drafts.computeIfAbsent(draft.id(), k -> new LinkedHashMap<>());
+                var key = publication(draft);
+                if (draftRevisions.putIfAbsent(draft.id(), draft.revision()) == null) {
+                    // Latest draft remains last, even after rolling back to an older review.
+                    history.remove(key);
+                    history.put(key, draft);
+                } else if (history.containsKey(key)) {
+                    history.put(key, draft);
+                }
             }
         }
         int count = 0;
@@ -235,8 +285,10 @@ final class SkillPlatformMigrator {
                 var draft = items.get(i);
                 boolean isLatest = i == items.size() - 1;
                 int revision = isLatest ? Math.max(targetLatest, next) : next;
-                var saved = toSkillRevision(draft, id, revision);
+                var saved = toSkillRevision(draft, revision, catalog);
                 store.insertSkillRevisionIfAbsent(saved);
+                var actual = store.skill(id, revision);
+                if (saved.equals(actual)) snapshots.put(publication(draft), actual);
                 next = revision + 1;
                 count++;
             }
@@ -244,18 +296,28 @@ final class SkillPlatformMigrator {
         return count;
     }
 
-    private SkillRevision toSkillRevision(StudioStore.Draft draft, String id, int revision) {
+    private SkillRevision toSkillRevision(StudioStore.Draft draft, int revision, Catalog catalog) {
+        String id = draft.id();
+        var existing = store.skill(id, revision);
         var bindings = new ArrayList<ToolBinding>();
+        var problems = new ArrayList<MigrationIssue>();
+        String scope = existing != null && "chat".equals(existing.range()) ? "chat" : "llm";
         for (var binding : draft.bindings()) {
-            int toolRevision = 1;
-            var tools = store.toolsForConnection(binding.source());
-            var tool = tools.stream().filter(t -> t.name().equals(binding.name())).findFirst().orElse(null);
-            if (tool != null) toolRevision = tool.revision();
-            bindings.add(new ToolBinding(binding.source(), binding.name(), toolRevision));
+            var issue = catalog.problem(id, binding, scope);
+            if (issue != null) problems.add(issue);
+            // Invalid references retain their original number for repair, never for resolution.
+            long target = issue == null ? catalog.targets.get(binding).revision() : binding.sourceRevision();
+            bindings.add(new ToolBinding(binding.source(), binding.name(), target));
         }
-        var revisionBody = new SkillRevision(id, revision, inferRange(id, draft.name(), draft.instructions(), bindings),
-                draft.name(), "", draft.instructions(), bindings, false, draft.examples(), "");
-        return revisionBody;
+        String range = inferRange(id, draft.name(), draft.instructions(), bindings);
+        if (existing != null && existing.id().equals(id) && existing.revision() == revision && !existing.builtin()
+                && existing.name().equals(draft.name()) && existing.instructions().equals(draft.instructions())
+                && existing.bindings().equals(bindings) && existing.scope().equals(scope)
+                && existing.bindingIssues().equals(problems) && SkillRouter.isSupportedRange(existing.range())
+                && ("chat".equals(scope) || knownToolRanges(bindings).values().stream().allMatch(existing.range()::equals)))
+            return existing;
+        return new SkillRevision(id, revision, range, draft.name(), "", draft.instructions(), bindings,
+                false, draft.examples(), "", problems);
     }
 
     private String inferRange(SkillRevision revision) {
@@ -264,19 +326,41 @@ final class SkillPlatformMigrator {
         return inferRange(revision.id(), revision.name(), revision.instructions(), revision.bindings());
     }
 
-    private String inferRange(String id, String name, String instructions, List<ToolBinding> bindings) {
-        String text = (id + " " + name + " " + instructions).toLowerCase();
-        var names = bindings.stream().map(ToolBinding::toolName).toList();
-        if (names.contains("get_current_datetime") || text.contains("日期") || text.contains("星期")
-                || text.contains("几号") || text.contains("datetime")) return "datetime";
-        if (names.contains("maps_weather") || text.contains("带伞") || text.contains("天气") || text.contains("下雨"))
-            return "weather";
-        if (names.contains("web_search") || text.contains("新闻") || text.contains("简报")) return "news";
-        return "";
+    private static final Map<String, String> TOOL_RANGES = Map.of(
+            "get_current_datetime", "datetime", "maps_weather", "weather", "web_search", "news");
+
+    private static Map<String, String> knownToolRanges(List<ToolBinding> bindings) {
+        var tools = new TreeMap<String, String>();
+        for (var binding : bindings) {
+            String range = TOOL_RANGES.get(binding.toolName());
+            if (range != null) tools.put(binding.toolName(), range);
+        }
+        return tools;
     }
 
-    private static String draftContentKey(StudioStore.Draft draft) {
-        return canonical(draft);
+    private String inferRange(String id, String name, String instructions, List<ToolBinding> bindings) {
+        var ranges = new HashSet<>(knownToolRanges(bindings).values());
+        if (ranges.isEmpty()) {
+            String text = (id + " " + name + " " + instructions).toLowerCase(Locale.ROOT);
+            if (text.contains("日期") || text.contains("星期") || text.contains("几号") || text.contains("datetime"))
+                ranges.add("datetime");
+            if (text.contains("带伞") || text.contains("天气") || text.contains("下雨")) ranges.add("weather");
+            if (text.contains("新闻") || text.contains("简报")) ranges.add("news");
+        }
+        return ranges.size() == 1 ? ranges.iterator().next() : "";
+    }
+
+    private static void validateSnapshot(StudioStore.Draft draft) throws IOException {
+        if (draft == null || draft.id() == null || draft.id().isBlank() || draft.revision() <= 0
+                || draft.name() == null || draft.instructions() == null || draft.bindings() == null
+                || draft.bindings().stream().anyMatch(Objects::isNull))
+            throw new IOException("invalid legacy snapshot");
+    }
+
+    private static StudioStore.Draft publication(StudioStore.Draft draft) {
+        // StudioRelease strips examples from review and active snapshots.
+        return new StudioStore.Draft(draft.id(), draft.revision(), draft.name(), draft.instructions(),
+                draft.bindings(), List.of());
     }
 
     private int copyPrompts() {
@@ -292,12 +376,18 @@ final class SkillPlatformMigrator {
         return count;
     }
 
-    private List<StudioStore.Draft> legacyActiveRules() {
+    private List<StudioStore.Draft> legacyActiveRules(Set<MigrationIssue> issues) {
         var active = legacy.getSetting("studio_active");
         if (active.isEmpty()) return List.of();
         try {
-            return List.of(StudioStore.JSON.readValue(active.get(), StudioStore.Draft[].class));
+            StudioStore.Draft[] rules = StudioStore.JSON.readerFor(StudioStore.Draft[].class)
+                    .with(com.fasterxml.jackson.databind.DeserializationFeature.FAIL_ON_TRAILING_TOKENS)
+                    .readValue(active.get());
+            if (rules == null) throw new IOException("null active snapshot");
+            for (var d : rules) validateSnapshot(d);
+            return List.of(rules);
         } catch (IOException invalid) {
+            issues.add(new MigrationIssue("unmappable_active_skill", "studio_active", "invalid active snapshot"));
             return List.of();
         }
     }
@@ -319,24 +409,5 @@ final class SkillPlatformMigrator {
                         "same tool name from multiple sources cannot be disambiguated: " + entry.getValue()));
             }
         }
-        for (var skill : store.latestSkills()) {
-            for (var binding : skill.bindings()) {
-                var tool = store.tool(binding.sourceId(), binding.toolName(), (int) binding.toolRevision());
-                if (tool == null || store.connection(binding.sourceId()) == null) {
-                    issues.add(new MigrationIssue("dangling_reference", skill.id() + ":" + binding.key(),
-                            "draft references a missing source or tool revision"));
-                }
-            }
-        }
-        // Historical active skills that cannot map their range block the switch.
-        for (var draft : legacyActiveRules()) {
-            var latest = store.latestSkill(draft.id());
-            if (latest != null && !Map.of("weather", 1, "datetime", 1, "news", 1, "chat", 1)
-                    .containsKey(inferRange(latest))) {
-                issues.add(new MigrationIssue("unmappable_active_skill", draft.id(),
-                        "legacy active skill cannot be mapped to a supported range"));
-            }
-        }
     }
-
 }

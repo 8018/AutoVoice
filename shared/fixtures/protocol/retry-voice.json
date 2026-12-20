@@ -1,0 +1,61 @@
+{
+  "scenario" : "retry-voice",
+  "handler" : "com.autovoice.server.gateway.VoiceGatewayHandler",
+  "harness" : "AutoVoiceServer/gateway GatewayProtocolConformanceTest (in-process handler; not Spring Boot)",
+  "frames" : [ {
+    "payload" : {
+      "capabilities" : [ "text_recognition_v1" ],
+      "language" : "zh-CN",
+      "protocolVersion" : "1.1",
+      "resumeToken" : "0000000000000000000000000000000000000000000000000000000000000000",
+      "serverTime" : 1700000000000,
+      "sessionId" : "session-1",
+      "sessionState" : "new"
+    },
+    "type" : "ready"
+  }, {
+    "payload" : {
+      "segmentId" : "original"
+    },
+    "type" : "asr_turn_started"
+  }, {
+    "payload" : {
+      "isFinal" : true,
+      "segmentId" : "original",
+      "text" : "speech"
+    },
+    "type" : "asr_partial"
+  }, {
+    "payload" : {
+      "segmentId" : "original",
+      "text" : "正在处理，请稍候"
+    },
+    "type" : "pending"
+  }, {
+    "payload" : {
+      "arbiter" : "cloud",
+      "reason" : "llm_reply",
+      "route" : "llm",
+      "timestampMs" : 1700000000000,
+      "utteranceId" : "retry"
+    },
+    "type" : "decision"
+  }, {
+    "payload" : {
+      "asrText" : "speech",
+      "kind" : "text",
+      "segmentId" : "original",
+      "speakText" : "once",
+      "text" : "once"
+    },
+    "type" : "reply"
+  }, {
+    "payload" : {
+      "code" : "DUPLICATE_TURN",
+      "message" : "turn already completed",
+      "segmentId" : "original",
+      "sessionId" : "session-1"
+    },
+    "type" : "error"
+  } ]
+}
