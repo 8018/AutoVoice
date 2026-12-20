@@ -628,7 +628,7 @@ public final class McpSkillRegistry implements AutoCloseable {
         }
         String previousRange = "";
         if (!previousInput.isBlank()) {
-            var prior = SkillRouter.route(previousInput, new SkillRouter.Context(previousConversation,
+            var prior = SkillRoutingPolicy.route(previousInput, new SkillRouter.Context(previousConversation,
                     previousConversation, "", false, "", false, false, null, null, List.of()));
             previousRange = prior.business() ? prior.range() : "";
         }

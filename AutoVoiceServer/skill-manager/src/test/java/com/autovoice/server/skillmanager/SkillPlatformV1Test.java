@@ -9,6 +9,7 @@ import com.autovoice.server.contracts.RuntimeManifest;
 import com.autovoice.server.contracts.ToolExecutionTraits;
 import com.autovoice.server.llm.DeepSeekLlmProvider;
 import com.autovoice.server.skillmcp.PlatformConfig;
+import com.autovoice.server.skillmcp.SkillRequestAssembler;
 import com.fasterxml.jackson.databind.JsonNode;
 import com.fasterxml.jackson.databind.node.ObjectNode;
 import java.nio.file.Files;
@@ -112,6 +113,28 @@ class SkillPlatformV1Test {
         assertEquals(connections, oldStore.connections().size());
         assertEquals(revisions, oldStore.skillRevisions("umbrella").size());
         assertNotNull(oldStore.latestSkill("umbrella"), String.valueOf(oldStore.migrationReport()));
+
+        // Use the verified connection in the clean platform fixture. The legacy store
+        // has no verified tool catalog and cannot activate a candidate.
+        weatherConnection();
+        umbrellaSkill();
+        var candidate = service.createCandidate(new ChangeRequest(0L, JSON.readTree(
+                "{\"connections\":[\"amap-maps\"],\"skills\":[\"umbrella\"]}"))).candidate();
+        var manifest = candidate.manifest();
+        var input = "带伞";
+        var row = new EvaluationSuiteStore.Case("migration", input, JSON.createObjectNode(),
+                JSON.createArrayNode(), "", JSON.createArrayNode(), JSON.createArrayNode(), JSON.createObjectNode());
+        assertTrue(SkillPlatformEvaluation.newlyRouted(row, service.activeManifest(), manifest));
+        var preview = service.preview(new PreviewRequest(input, Map.of(), candidate.candidateHash(), null));
+        var runtimeRequest = SkillRequestAssembler.assemble("llm", input, null, "", "", "",
+                manifest.skills(), manifest.routes(), manifest.grants(), manifest.sources(), Map.of());
+        assertEquals("weather", oldStore.latestSkill("umbrella").range());
+        assertEquals(oldStore.latestSkill("umbrella").range(), runtimeRequest.range());
+        assertEquals("umbrella", runtimeRequest.skillId());
+        assertEquals(runtimeRequest.decision().kind().name(), preview.route());
+        assertEquals(runtimeRequest.range(), preview.range());
+        assertEquals(runtimeRequest.skillId(), preview.skillId());
+        assertEquals(runtimeRequest.reason(), preview.reason());
     }
 
     @Test void saveDraftDoesNotChangeActiveManifestOrNotifyAndPromptsStayCandidates() {
