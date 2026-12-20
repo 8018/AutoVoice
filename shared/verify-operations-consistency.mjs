@@ -163,50 +163,32 @@ export function parseLocalRuleOperations(source) {
   return sorted(result);
 }
 
+// Read the entire expression up to the next declaration, including continuation lines.
 function kotlinBooleanExpression(source, name) {
   const match = source.match(
-    new RegExp(`fun\\s+${name}\\s*\\([^)]*\\)\\s*:\\s*Boolean\\s*=\\s*([^\\n]+)`),
+    new RegExp(String.raw`\bfun\s+${name}\(\):\s*Boolean\s*=\s*([\s\S]*?)(?=\s*(?:fun\b|companion\b|\}|$))`),
   );
   if (!match) throw new Error(`cannot locate Kotlin boolean helper ${name}`);
-  return match[1].trim();
+  return match[1].trim().replace(/\s+/g, " ");
 }
 
-/**
- * Messages.kt -> isImmediateLocalCommand()'s set. The predicate delegates to small
- * `domain == "..." && intent == "..."` helpers; resolve those helpers recursively and
- * cross their domain/intent literals. An unrecognised predicate shape is a hard error so a
- * refactor cannot silently weaken the check.
- */
 export function parseDevicePriority(source) {
-  const visiting = new Set();
-  const resolve = (name) => {
-    if (visiting.has(name)) throw new Error(`cyclic local-priority helper ${name}`);
-    visiting.add(name);
-    const expression = kotlinBooleanExpression(source, name);
-    let operations;
-    if (name === "isImmediateLocalCommand") {
-      operations = expression === "false" ? [] : expression.split(/\s*\|\|\s*/).flatMap(term => {
-        const call = /^(\w+)\(\)$/.exec(term);
-        if (call) return resolve(call[1]);
-        const pair = /^\(domain == "(\w+)" && intent == "(\w+)"\)$/.exec(term);
-        if (!pair) throw new Error("unknown priority expression: " + term);
-        return [pair[1] + "." + pair[2]];
-      });
-    } else {
-      const domains = [...expression.matchAll(/\bdomain\s*==\s*"([^"]+)"/g)].map((match) => match[1]);
-      const intents = [...expression.matchAll(/\bintent\s*==\s*"([^"]+)"/g)].map((match) => match[1]);
-      if (domains.length === 0 || intents.length === 0) {
-        throw new Error(`cannot extract domain/intent literals from ${name}: ${expression}`);
-      }
-      operations = [];
-      for (const domain of domains) {
-        for (const intent of intents) operations.push(`${domain}.${intent}`);
-      }
-    }
-    visiting.delete(name);
-    return operations;
-  };
-  return sorted(resolve("isImmediateLocalCommand"));
+  const code = source.replace(/\/\*[\s\S]*?\*\/|\/\/[^\n]*/g, " ");
+  // These public helpers are still used outside the generated arbitration predicate.
+  for (const [name, expected] of [
+    ["isWindowPower", 'domain == "window" && (intent == "power_on" || intent == "power_off")'],
+    ["isDialogueExit", 'domain == "conversation" && intent == "exit_dialogue"'],
+    ["isNavigationStop", 'domain == "navigation" && intent == "stop_navigation"'],
+  ]) {
+    if (kotlinBooleanExpression(code, name) !== expected) throw new Error(`unexpected predicate in ${name}`);
+  }
+  const expression = kotlinBooleanExpression(code, "isImmediateLocalCommand");
+  if (expression === "false") return [];
+  return sorted(expression.split(" || ").map(term => {
+    const pair = /^\(domain == "(\w+)" && intent == "(\w+)"\)$/.exec(term);
+    if (!pair) throw new Error("unknown priority expression: " + term);
+    return pair[1] + "." + pair[2];
+  }));
 }
 
 /** RaceArbiter.isPriorityNluCommand(Intent) -> cloud NLU priority operation ids. */

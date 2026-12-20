@@ -4,23 +4,9 @@ import path from "node:path";
 import { fileURLToPath } from "node:url";
 import { DEFAULT_ROOT, PRIORITY_CLASSES, SOURCES, validateCatalog } from "./verify-operations-consistency.mjs";
 
-// Reuse existing predicates only when their entire domain/intent group is selected.
 function devicePredicate(entries) {
-  const remaining = new Set(entries.map(e => e.operationId));
-  const terms = [];
-  for (const [helper, ...ids] of [
-    ["isWindowPower", "window.power_on", "window.power_off"],
-    ["isDialogueExit", "conversation.exit_dialogue"],
-    ["isNavigationStop", "navigation.stop_navigation"],
-  ]) {
-    if (!ids.every(id => remaining.has(id))) continue;
-    terms.push(helper + "()");
-    ids.forEach(id => remaining.delete(id));
-  }
-  for (const { domain, intent, operationId } of entries) {
-    if (remaining.has(operationId)) terms.push(`(domain == "${domain}" && intent == "${intent}")`);
-  }
-  return "    fun isImmediateLocalCommand(): Boolean = " + (terms.join(" || ") || "false");
+  const terms = entries.map(({ domain, intent }) => `(domain == "${domain}" && intent == "${intent}")`);
+  return "    fun isImmediateLocalCommand(): Boolean =\n        " + (terms.join(" ||\n        ") || "false");
 }
 
 function render(catalog) {
