@@ -1,5 +1,6 @@
 package com.autovoice.server.navigationcap;
 
+import com.autovoice.server.navigation.NavigationCity;
 import com.autovoice.server.navigation.NavigationQueries;
 import com.autovoice.server.navigation.NavigationQuery;
 import com.autovoice.server.navigation.PlaceResolver;
@@ -7,7 +8,6 @@ import com.autovoice.server.navigation.PlaceResolver;
 import com.autovoice.server.contracts.ToolFailure;
 
 import com.autovoice.server.contracts.FunctionTool;
-import com.autovoice.server.contracts.NavigationCity;
 import com.autovoice.server.contracts.NavigationRoutePreview.Preference;
 import com.autovoice.server.navigationcap.NavigationPlaceConstraintService.Constraints;
 import com.fasterxml.jackson.databind.JsonNode;

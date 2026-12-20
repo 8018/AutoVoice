@@ -52,7 +52,7 @@ public final class NavigationRequestContext {
         if (!(args.path("destinations") instanceof com.fasterxml.jackson.databind.node.ArrayNode stops)) return;
         for (int i = 0; i < stops.size(); i++) {
             String stop = stops.get(i).asText("");
-            var prefix = com.autovoice.server.contracts.NavigationCity.PREFIX.matcher(stop);
+            var prefix = NavigationCity.PREFIX.matcher(stop);
             if (!prefix.matches()) continue;
             for (int group = 1; group <= prefix.groupCount(); group += 2) {
                 String city = prefix.group(group);
