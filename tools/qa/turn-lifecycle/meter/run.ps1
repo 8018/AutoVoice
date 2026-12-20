@@ -34,5 +34,5 @@ $src.Replace($anchor, @"
 "@
 ) | Set-Content "$dest/DeepSeekLlmProvider.java"
 javac -encoding UTF-8 -d $dest "@$dest/runtime.args" "$dest/DeepSeekLlmProvider.java" "$PSScriptRoot/MeterIT.java" "$PSScriptRoot/Admission.java"
-$record = if ($Mode -ne 'events') { @("-XX:StartFlightRecording=settings=profile,filename=$dest/meter.jfr") } else { @() }
+[string[]]$record = if ($Mode -ne 'events') { @("-XX:StartFlightRecording=settings=profile,filename=$dest/meter.jfr") } else { @() }
 java -Xmx1024m @record "@$dest/runtime.args" com.autovoice.server.llm.MeterIT $dest $Mode
