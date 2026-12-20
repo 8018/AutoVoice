@@ -110,7 +110,11 @@ class GatewayBusinessDialogueTest {
             handler.afterConnectionEstablished(socket);
         }
         void hello(boolean capable)throws Exception {send("hello",Map.of("client","android","protocolVersion","1.2","capabilities",capable?List.of(BusinessDialogue.CAPABILITY):List.of()));sessionId=frames.stream().filter(f->f.path("type").asText().equals("ready")).findFirst().orElseThrow().path("payload").path("sessionId").asText();}
-        void send(String type,Object payload)throws Exception{handler.handleMessage(socket,new TextMessage(JSON.writeValueAsString(Map.of("type",type,"payload",payload))));}
+        void send(String type,Object payload)throws Exception{
+            handler.handleMessage(socket,new TextMessage(JSON.writeValueAsString(Map.of("type",type,"payload",payload))));
+            var st = handler.handshake().connection(socket);
+            if (st != null) GatewayWriteOrderTest.awaitWrites(st.writer);
+        }
         Map<String,Object> audio(String id){return new LinkedHashMap<>(Map.of("sessionId",sessionId,"sampleRate",16000,"channels",1,"encoding","pcm_s16le","segmentId",id,"utteranceId",id));}
         Map<String,Object> text(String id){return new LinkedHashMap<>(Map.of("sessionId",sessionId,"requestId",id,"segmentId",id,"utteranceId",id,"text","导航","language","zh-CN","inputSource","text","contextVersion",1,"context",Map.of()));}
         Map<String,Object> event(String id){return new LinkedHashMap<>(Map.of("sessionId",sessionId,"eventId",id,"event","ADOPT_PROPOSAL","businessTaskId","task1","baseRevision",0,"proposalId","proposal1"));}
@@ -182,6 +186,7 @@ class GatewayBusinessDialogueTest {
             recognition.onResult("打开", false);
             recognition.onResult("", false);
             recognition.onResult("打开车窗", true);
+            h.waitFor(() -> h.count("asr_partial") == 3);
             assertEquals(1, h.count("asr_turn_started"));
             var revisions = h.frames.stream().filter(f -> "asr_partial".equals(f.path("type").asText()))
                     .map(f -> f.path("payload").path("text").textValue()).toList();

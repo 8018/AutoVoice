@@ -50,7 +50,7 @@ final class GatewayStreamEndpoint implements AutoCloseable {
             if (st.closed) return;
             if (ctx.attrs().get("newsRequestId") instanceof String requestId) frame.put("requestId", requestId);
             GatewayDownlink.putConversation(frame, ctx);
-            downlink.send(st.session, "news_stream", frame);
+            downlink.guarded(st.writer, permit, permit::allowsOutput).send(st.session, "news_stream", frame);
         });
         return ctx.withAttr(NEWS, endpoint);
     }
@@ -97,9 +97,9 @@ final class GatewayStreamEndpoint implements AutoCloseable {
                     st.news.remove(utteranceId, news);
                     news.stop();
                 });
-                scheduler.schedule(() -> {
+                scheduler.schedule(() -> Thread.startVirtualThread(() -> {
                     if (st.news.remove(utteranceId, news)) news.stop();
-                }, 5, TimeUnit.SECONDS);
+                }), 5, TimeUnit.SECONDS);
             }
         }
         if (result.intent() != null && "travel".equals(result.intent().domain())
@@ -134,7 +134,7 @@ final class GatewayStreamEndpoint implements AutoCloseable {
                         payload.put("text", text);
                         if (!speech.isBlank()) payload.put("speakText", speech);
                         GatewayDownlink.putConversation(payload, context);
-                        downlink.send(session, "document_stream", payload);
+                        downlink.guarded(st.writer, ref, this::allowed).send(session, "document_stream", payload);
                         if ("complete".equals(operation) || "error".equals(operation)) {
                             st.travelReady.remove(utteranceId, outputPermit);
                             if ("error".equals(operation)) st.cancelProvider(st.owners.get(ref));
@@ -159,13 +159,13 @@ final class GatewayStreamEndpoint implements AutoCloseable {
                 payload.put("channels", channels);
                 payload.put("encoding", encoding);
                 GatewayDownlink.putConversation(payload, context);
-                completion.streamContent(() -> downlink.send(session, "audio_reply_start", payload));
+                completion.streamContent(out -> out.send(session, "audio_reply_start", payload));
             }
 
             @Override
             public void onChunk(byte[] pcm) {
                 if (modelSpeechAllowed() && pcm.length > 0)
-                    completion.streamContent(() -> downlink.sendBinary(session, pcm));
+                    completion.streamContent(out -> out.sendBinary(session, pcm));
             }
 
             @Override
@@ -176,7 +176,7 @@ final class GatewayStreamEndpoint implements AutoCloseable {
                 payload.put("text", text);
                 payload.put("isFinal", isFinal);
                 GatewayDownlink.putConversation(payload, context);
-                completion.streamContent(() -> downlink.send(session, "reply_partial", payload));
+                completion.streamContent(out -> out.send(session, "reply_partial", payload));
             }
 
             @Override public void onDocument(String operation, String text) {
@@ -203,7 +203,7 @@ final class GatewayStreamEndpoint implements AutoCloseable {
                 }
                 if (asrText != null && !asrText.isBlank()) payload.put("asrText", asrText);
                 GatewayDownlink.putConversation(payload, context);
-                completion.result(() -> downlink.send(session, "audio_reply_end", payload));
+                completion.result(out -> out.send(session, "audio_reply_end", payload));
             }
 
             @Override
@@ -216,7 +216,7 @@ final class GatewayStreamEndpoint implements AutoCloseable {
                 LOG.warn("online stream aborted: session={} segment={} elapsedMs={} errorType={} message={}",
                         st.ctx == null ? "" : st.ctx.sessionId(), segmentId, elapsedMs,
                         errorType, errorMessage, error);
-                completion.error(() -> downlink.sendError(session, context, "ONLINE_STREAM_ABORTED",
+                completion.error(out -> out.sendError(session, context, "ONLINE_STREAM_ABORTED",
                         errorMessage, segmentId));
             }
         };

@@ -1,6 +1,9 @@
 package com.autovoice.server.gateway;
 
 import java.util.concurrent.ScheduledFuture;
+import java.util.function.Consumer;
+
+import static com.autovoice.server.gateway.OutboundFrame.Claim;
 
 /** A single reply obligation, independent of the lifetime of news/travel output. */
 final class TurnCompletion {
@@ -11,28 +14,29 @@ final class TurnCompletion {
     private final TurnRef ref;
     private final TurnOutputPermit permit;
     private final GatewayDownlink downlink;
-    private final Runnable failed;
     private final boolean addressable;
     private TurnDeadline deadline;
     private ScheduledFuture<?> timer;
     private boolean processing;
     private boolean streamOpen;
+    private boolean rejected;
+    private Outcome selected;
     private Outcome committed;
+    private volatile OutboundFrame.Result receipt;
 
     TurnCompletion(GatewayConnection connection, TurnRef ref, TurnOutputPermit permit,
-                   GatewayDownlink downlink, boolean legacy, Runnable failed) {
+                   GatewayDownlink downlink, boolean legacy) {
         this.connection = connection;
         this.ref = ref;
         this.permit = permit;
         this.downlink = downlink;
-        this.failed = failed;
         this.addressable = !legacy && ref.segmentId() != null;
     }
 
     void arm(TurnDeadline budget, ScheduledFuture<?> task) {
         synchronized (connection.turns) {
             deadline = budget;
-            if (connection.closed || committed != null) task.cancel(false);
+            if (connection.closed || selected != null) task.cancel(false);
             else timer = task;
         }
     }
@@ -60,7 +64,7 @@ final class TurnCompletion {
 
     boolean active() {
         synchronized (connection.turns) {
-            return committed == null && !connection.closed && permit.allowsOutput()
+            return selected == null && !connection.closed && permit.allowsOutput()
                     && !expired();
         }
     }
@@ -73,66 +77,108 @@ final class TurnCompletion {
         }
     }
 
-    void streamContent(Runnable send) {
-        if (active()) deliver(send);
+    void streamContent(Consumer<GatewayDownlink> send) {
+        if (!active()) return;
+        try {
+            send.accept(downlink.guarded(connection.writer, this, this::contentAllowed));
+        } catch (RuntimeException failure) {
+            fail();
+        }
     }
 
-    void result(Runnable send) { settle(Outcome.RESULT, send); }
-    void error(Runnable send) { settle(Outcome.ERROR, send); }
-    void discard() { settle(Outcome.DISCARDED, null); }
-
-    // Selection and commit are adjacent with the synchronous downlink. T13 must move the
-    // commit to writer admission immediately before transport, retaining this exact token
-    // and rechecking revocation under turns. No I/O or future completion under that lock.
-    private void settle(Outcome proposed, Runnable send) {
-        select(proposed, send).run();
+    boolean contentAllowed() {
+        synchronized (connection.turns) {
+            return committed == null && !connection.closed && permit.allowsOutput() && !expired();
+        }
     }
 
-    Runnable timeout() { return select(Outcome.TIMED_OUT, null); }
-
-    private Runnable select(Outcome proposed, Runnable send) {
+    void result(Consumer<GatewayDownlink> send) { select(Outcome.RESULT, send).run(); }
+    void error(Consumer<GatewayDownlink> send) { select(Outcome.ERROR, send).run(); }
+    // Local worker/input rejection retires the permit as part of its own cleanup.
+    // The associated error still belongs to this request unless a newer turn wins.
+    void reject(Consumer<GatewayDownlink> send) {
         Runnable delivery;
         synchronized (connection.turns) {
-            if (committed != null || connection.closed) return () -> {};
-            Outcome selected = proposed;
-            if (permit.reason() == TurnOutputPermit.RevocationReason.SUPERSEDED) selected = Outcome.SUPERSEDED;
-            else if (!permit.allowsOutput()) selected = Outcome.CANCELLED;
-            else if (expired()) selected = Outcome.TIMED_OUT;
-            var owner = connection.owners.get(ref);
-            if (owner == null || owner.completion() != this) return () -> {};
-            if (selected == Outcome.TIMED_OUT && processing && !streamOpen) {
-                selected = Outcome.RESULT;
-                delivery = () -> downlink.sendReply(connection.session,
-                        SegmentPipeline.timeoutReply(),
-                        ref.segmentId(), ref.requestId(), owner.context());
-            } else if (selected == Outcome.RESULT || selected == Outcome.ERROR) {
-                delivery = send;
-            } else if (streamOpen && selected == Outcome.TIMED_OUT && !connection.turnTerminal) {
-                selected = Outcome.ERROR;
-                delivery = () -> downlink.sendError(connection.session, owner.context(),
-                        "ONLINE_STREAM_ABORTED", "online speech timed out", ref.segmentId());
-            } else if (connection.turnTerminal && addressable) {
-                var reason = selected;
-                delivery = () -> downlink.sendTerminal(connection.session, ref, reason);
-            } else {
-                // No unambiguous legacy abort frame for an interrupted binary stream.
-                delivery = streamOpen ? failed : null;
-            }
-            committed = selected;
+            if (selected != null) return;
+            delivery = select(Outcome.ERROR, send);
+            rejected = selected == Outcome.ERROR;
         }
-        return () -> deliver(delivery);
+        delivery.run();
     }
 
-    private void deliver(Runnable delivery) {
-        if (delivery == null || connection.closed) return;
-        try {
-            if (connection.session.isOpen()) {
-                delivery.run();
-                return;
-            }
-        } catch (RuntimeException failure) {
-            // A committed result cannot be retried as a second terminal.
+    void discard() { select(Outcome.DISCARDED, null).run(); }
+    Runnable timeout() { return select(Outcome.TIMED_OUT, null); }
+
+    private Outcome resolve(Outcome proposed) {
+        if (permit.reason() == TurnOutputPermit.RevocationReason.SUPERSEDED
+                || connection.turns.snapshot().highWater() > ref.order()) return Outcome.SUPERSEDED;
+        if (rejected) return Outcome.ERROR;
+        if (!permit.allowsOutput()) return Outcome.CANCELLED;
+        return expired() ? Outcome.TIMED_OUT : proposed;
+    }
+
+    private Runnable select(Outcome proposed, Consumer<GatewayDownlink> send) {
+        synchronized (connection.turns) {
+            if (selected != null || connection.closed) return () -> {};
+            var owner = connection.owners.get(ref);
+            if (owner == null || owner.completion() != this) return () -> {};
+            selected = resolve(proposed);
+            Outcome choice = selected;
+            if (choice == Outcome.RESULT || choice == Outcome.ERROR)
+                return () -> deliver(choice, send, false);
+            return () -> control(choice, false);
         }
-        failed.run();
+    }
+
+    private void control(Outcome reason, boolean replacement) {
+        var owner = connection.owners.get(ref);
+        if (reason == Outcome.TIMED_OUT && processing && !streamOpen && owner != null) {
+            deliver(reason, out -> out.sendReply(connection.session, SegmentPipeline.timeoutReply(),
+                    ref.segmentId(), ref.requestId(), owner.context()), replacement);
+        } else if (connection.turnTerminal && addressable) {
+            deliver(reason, out -> out.sendTerminal(connection.session, ref, reason), replacement);
+        } else if (reason == Outcome.TIMED_OUT && streamOpen && owner != null) {
+            deliver(reason, out -> out.sendError(connection.session, owner.context(),
+                    "ONLINE_STREAM_ABORTED", "online speech timed out", ref.segmentId()), replacement);
+        } else if (streamOpen) {
+            fail(); // legacy peer cannot identify the interrupted stream
+        }
+    }
+
+    private Claim claim(Outcome choice) {
+        synchronized (connection.turns) {
+            if (connection.closed || committed != null || connection.writer.epoch != ref.epoch())
+                return Claim.DROP_STALE;
+            if (choice == Outcome.RESULT || choice == Outcome.ERROR) {
+                Outcome actual = resolve(choice);
+                if (actual != choice) {
+                    selected = actual;
+                    return Claim.REPLACE_WITH_TERMINAL;
+                }
+            } else if (choice == Outcome.TIMED_OUT && connection.turns.snapshot().highWater() > ref.order()) {
+                selected = Outcome.SUPERSEDED;
+                return Claim.REPLACE_WITH_TERMINAL;
+            }
+            committed = choice;
+            return Claim.SEND;
+        }
+    }
+
+    private void deliver(Outcome choice, Consumer<GatewayDownlink> send, boolean replacement) {
+        if (connection.closed) return;
+        try {
+            send.accept(downlink.bind(connection.writer, this, () -> claim(choice), result -> {
+                if (result == OutboundFrame.Result.REPLACE_WITH_TERMINAL) control(selected, true);
+                else receipt = result;
+            }, replacement));
+        } catch (RuntimeException failure) {
+            fail();
+        }
+    }
+
+    OutboundFrame.Result receipt() { return receipt; }
+
+    private void fail() {
+        connection.writer.writer.invalidate(ConnectionWriter.Cause.FAILURE);
     }
 }

@@ -146,7 +146,7 @@ class VoiceGatewayHandlerTest {
         try (var h = new VoiceGatewayHandler(provider,ttsOk(),noopOffline(),registry,
                 GatewayOptions.builder().newsEnabled(true).build())) {
             var s = open(h);
-            h.handleMessage(s,new TextMessage("""
+            receiveAndDrain(h, s,new TextMessage("""
                     {"type":"hello","payload":{"client":"autovoice-android","protocolVersion":"1.1",
                     "capabilities":["markdown_reply","news_stream_v1"]}}
                     """));
@@ -507,7 +507,7 @@ class VoiceGatewayHandlerTest {
     void helloGetsReadyWithAdoptedSession() {
         VoiceGatewayHandler h = newHandler(asr("x"), llm("LLM"), ttsOk());
         StubSession s = open(h);
-        h.handleMessage(s, new TextMessage(hello()));
+        receiveAndDrain(h, s, new TextMessage(hello()));
 
         assertEquals(1, s.sent.size());
         JsonNode ready = parse(s.sent.get(0));
@@ -756,7 +756,7 @@ class VoiceGatewayHandlerTest {
             return "把空调调到二十四度";
         }, llmAction(), ttsOk());
         StubSession s = open(h);
-        h.handleMessage(s, new TextMessage(hello()));
+        receiveAndDrain(h, s, new TextMessage(hello()));
         String sid = parse(s.sent.get(0)).get("payload").get("sessionId").asText();
 
         // audio_start 携带客户端生成的 segmentId（每轮话语唯一，reply/error 原样回显）
@@ -829,7 +829,7 @@ class VoiceGatewayHandlerTest {
         awaitSent(first, 5);
 
         StubSession second = open(h);
-        h.handleMessage(second, new TextMessage(helloWithSessionId(sid)));
+        receiveAndDrain(h, second, new TextMessage(helloWithSessionId(sid)));
         assertEquals(sid, parse(second.sent.get(0)).get("payload").get("sessionId").asText());
         h.handleMessage(second, new TextMessage(audioStartWithUtteranceId(sid, "seg-retry", "utt-retry")));
         h.handleMessage(second, new BinaryMessage(new byte[]{1}));
@@ -1043,7 +1043,7 @@ class VoiceGatewayHandlerTest {
     void freshHandshakeReportsNewSessionState() {
         VoiceGatewayHandler h = newAuthHandler(Map.of("device-a", "ta"), 32);
         StubSession s = open(h);
-        h.handleMessage(s, new TextMessage(helloWithAuth("device-a", "ta")));
+        receiveAndDrain(h, s, new TextMessage(helloWithAuth("device-a", "ta")));
 
         JsonNode ready = parse(s.sent.get(0));
         assertEquals("new", ready.path("payload").path("sessionState").asText(),
@@ -1056,13 +1056,13 @@ class VoiceGatewayHandlerTest {
     void resumedSessionReportsResumedState() {
         VoiceGatewayHandler h = newAuthHandler(Map.of("device-a", "ta"), 32);
         StubSession first = open(h);
-        h.handleMessage(first, new TextMessage(helloWithAuth("device-a", "ta")));
+        receiveAndDrain(h, first, new TextMessage(helloWithAuth("device-a", "ta")));
         JsonNode ready = parse(first.sent.get(0));
         String sid = ready.path("payload").path("sessionId").asText();
         String token = ready.path("payload").path("resumeToken").asText();
 
         StubSession second = open(h);
-        h.handleMessage(second, new TextMessage(helloWithRecovery("device-a", "ta", sid, token)));
+        receiveAndDrain(h, second, new TextMessage(helloWithRecovery("device-a", "ta", sid, token)));
 
         JsonNode resumed = parse(second.sent.get(0));
         assertEquals("resumed", resumed.path("payload").path("sessionState").asText(),
@@ -1082,14 +1082,14 @@ class VoiceGatewayHandlerTest {
                 .connectionQuota(new com.autovoice.server.contracts.ConnectionQuota(4))
                 .helloDeadlineMs(10_000).drainTimeoutMs(30_000).build());
         StubSession first = open(h);
-        h.handleMessage(first, new TextMessage(helloWithAuth("device-a", "ta")));
+        receiveAndDrain(h, first, new TextMessage(helloWithAuth("device-a", "ta")));
         JsonNode ready = parse(first.sent.get(0));
         String sid = ready.path("payload").path("sessionId").asText();
         String token = ready.path("payload").path("resumeToken").asText();
 
         clock.advance(61_000);
         StubSession after = open(h);
-        h.handleMessage(after, new TextMessage(helloWithRecovery("device-a", "ta", sid, token)));
+        receiveAndDrain(h, after, new TextMessage(helloWithRecovery("device-a", "ta", sid, token)));
 
         JsonNode reset = parse(after.sent.get(0));
         assertEquals("ready", reset.path("type").asText(), "过期会话应给 ready(而非直接关闭)");
@@ -1194,11 +1194,11 @@ class VoiceGatewayHandlerTest {
         var quota = new com.autovoice.server.contracts.ConnectionQuota(1);
         VoiceGatewayHandler h = quotaHandler(quota, 10_000);
         StubSession first = open(h);
-        h.handleMessage(first, new TextMessage(helloWithAuth("device-a", "ta")));
+        receiveAndDrain(h, first, new TextMessage(helloWithAuth("device-a", "ta")));
         assertEquals("ready", parse(first.sent.get(0)).get("type").asText());
 
         StubSession second = open(h);
-        h.handleMessage(second, new TextMessage(helloWithAuth("device-a", "ta")));
+        receiveAndDrain(h, second, new TextMessage(helloWithAuth("device-a", "ta")));
 
         JsonNode error = parse(second.sent.get(0));
         assertEquals("TOO_MANY_CONNECTIONS", error.path("payload").path("code").asText());
@@ -1266,7 +1266,7 @@ class VoiceGatewayHandlerTest {
         var quota = new com.autovoice.server.contracts.ConnectionQuota(4);
         var h = quotaHandler(quota, 10_000);
         var anonymous = open(h); var authenticated = open(h);
-        h.handleMessage(authenticated, new TextMessage(helloWithAuth("device-a", "ta")));
+        receiveAndDrain(h, authenticated, new TextMessage(helloWithAuth("device-a", "ta")));
         assertEquals(1, quota.activeFor("")); assertEquals(1, quota.activeFor("device-a"));
         h.close();
         assertEquals(0, quota.activeFor("")); assertEquals(0, quota.activeFor("device-a"));
@@ -1280,7 +1280,7 @@ class VoiceGatewayHandlerTest {
         var quota = new com.autovoice.server.contracts.ConnectionQuota(4);
         VoiceGatewayHandler h = quotaHandler(quota, 300);
         StubSession s = open(h);
-        h.handleMessage(s, new TextMessage(helloWithAuth("device-a", "ta")));
+        receiveAndDrain(h, s, new TextMessage(helloWithAuth("device-a", "ta")));
         Thread.sleep(400); // 超过截止窗口
         assertNull(s.closeStatus, "已完成握手的连接不受 hello 截止影响");
         assertEquals(1, quota.activeFor("device-a"), "配额应记在设备主体上");
@@ -1307,7 +1307,7 @@ class VoiceGatewayHandlerTest {
                 ttsOk())) {
             for (String version : List.of("1.1", "1.2")) {
                 StubSession socket = open(handler);
-                handler.handleMessage(socket, new TextMessage(hello().replace("1.1", version)));
+                receiveAndDrain(handler, socket, new TextMessage(hello().replace("1.1", version)));
                 JsonNode ready = awaitType(socket, "ready").path("payload");
                 String sid = ready.path("sessionId").asText();
                 handler.handleMessage(socket, new TextMessage(audioStart(sid)));
@@ -1393,16 +1393,16 @@ class VoiceGatewayHandlerTest {
                 var socket = open(handler);
                 var hello = new TextMessage(GatewayCodec.encode("hello",Map.of("protocolVersion","1.2",
                         "client","test","capabilities",List.of("navigation_proposal_v1","navigation_route_preview","text_recognition_v1"))));
-                handler.handleMessage(socket,hello);
+                receiveAndDrain(handler, socket,hello);
                 var ready = awaitType(socket,"ready").path("payload");
                 String sid = ready.path("sessionId").asText();
                 assertTrue(ready.path("capabilities").toString().contains("navigation_proposal_v1"));
                 available.set(false);
                 synchronized (socket.sent) { socket.sent.clear(); }
-                handler.handleMessage(socket,new TextMessage(hello()));
+                receiveAndDrain(handler, socket,new TextMessage(hello()));
                 assertEquals(ready.path("capabilities"),awaitType(socket,"ready").at("/payload/capabilities"));
                 var other = open(handler);
-                handler.handleMessage(other,hello);
+                receiveAndDrain(handler, other,hello);
                 assertFalse(awaitType(other,"ready").at("/payload/capabilities").toString().contains("navigation_proposal_v1"));
                 assertEquals(1,telemetry.stream().filter(t -> t.contains("protocol=navigation_proposal_v1")).count());
                 assertEquals(1,telemetry.stream().filter(t -> t.contains("protocol=declined")).count());
@@ -1486,7 +1486,7 @@ class VoiceGatewayHandlerTest {
             JsonNode hello = parse(new TextMessage(hello()));
             ((com.fasterxml.jackson.databind.node.ObjectNode) hello.path("payload"))
                     .putArray("capabilities").add("navigation_route_preview");
-            handler.handleMessage(socket, new TextMessage(hello.toString()));
+            receiveAndDrain(handler, socket, new TextMessage(hello.toString()));
             var ready = parse(socket.sent.getFirst()).path("payload");
             String sid = ready.path("sessionId").asText();
             assertTrue(ready.path("capabilities").toString().contains("navigation_route_preview"));
@@ -1533,7 +1533,7 @@ class VoiceGatewayHandlerTest {
         VoiceGatewayHandler h = newHandler(asr("x"), slowLlm(300, "已为您打开车窗"), ttsOk(),
                 NluService.NONE);
         StubSession s = open(h);
-        h.handleMessage(s, new TextMessage(hello()));
+        receiveAndDrain(h, s, new TextMessage(hello()));
         String sid = parse(s.sent.get(0)).get("payload").get("sessionId").asText();
         h.handleMessage(s, new TextMessage(audioStart(sid, "seg-1")));
         h.handleMessage(s, new BinaryMessage(new byte[]{1}));
@@ -1797,7 +1797,7 @@ class VoiceGatewayHandlerTest {
         String sid = handshake(h, s);
 
         h.handleMessage(s, new TextMessage(audioStart(sid, "too-big")));
-        h.handleMessage(s, new BinaryMessage(new byte[]{1, 2, 3, 4}));
+        receiveAndDrain(h, s, new BinaryMessage(new byte[]{1, 2, 3, 4}));
         h.handleMessage(s, new TextMessage(audioEnd(sid)));
 
         assertEquals(2, s.sent.size(), "ready + AUDIO_TOO_LARGE");
@@ -1837,7 +1837,7 @@ class VoiceGatewayHandlerTest {
     void badJsonSendsError() {
         VoiceGatewayHandler h = newHandler(asr("x"), llm("LLM"), ttsOk());
         StubSession s = open(h);
-        h.handleMessage(s, new TextMessage("not json"));
+        receiveAndDrain(h, s, new TextMessage("not json"));
         JsonNode error = parse(s.sent.get(0));
         assertEquals("error", error.get("type").asText());
         assertEquals("INTERNAL", error.get("payload").get("code").asText());
@@ -1851,7 +1851,7 @@ class VoiceGatewayHandlerTest {
         String sid = handshake(h, s);
 
         h.handleMessage(s, new TextMessage(audioStart(sid, "seg-1")));
-        h.handleMessage(s, new TextMessage("not json"));
+        receiveAndDrain(h, s, new TextMessage("not json"));
 
         assertEquals(2, s.sent.size(), "ready + error");
         JsonNode error = parse(s.sent.get(1));
@@ -1868,7 +1868,7 @@ class VoiceGatewayHandlerTest {
         // 缺 sessionId 是合法 hello，服务端采纳/生成 sessionId 并回 ready
         VoiceGatewayHandler h = newHandler(asr("x"), llm("LLM"), ttsOk());
         StubSession s = open(h);
-        h.handleMessage(s, new TextMessage("{\"type\":\"hello\",\"payload\":{\"client\":\"autovoice-android\",\"protocolVersion\":\"1.0\"}}"));
+        receiveAndDrain(h, s, new TextMessage("{\"type\":\"hello\",\"payload\":{\"client\":\"autovoice-android\",\"protocolVersion\":\"1.0\"}}"));
         assertEquals(1, s.sent.size());
         JsonNode ready = parse(s.sent.get(0));
         assertEquals("ready", ready.get("type").asText());
@@ -1882,7 +1882,7 @@ class VoiceGatewayHandlerTest {
         // client 仍必填（协议 §3.1）：缺 client 的 hello 是非法握手
         VoiceGatewayHandler h = newHandler(asr("x"), llm("LLM"), ttsOk());
         StubSession s = open(h);
-        h.handleMessage(s, new TextMessage("{\"type\":\"hello\",\"payload\":{\"protocolVersion\":\"1.0\"}}"));
+        receiveAndDrain(h, s, new TextMessage("{\"type\":\"hello\",\"payload\":{\"protocolVersion\":\"1.0\"}}"));
         JsonNode error = parse(s.sent.get(0));
         assertEquals("error", error.get("type").asText());
         assertEquals("BAD_HELLO", error.get("payload").get("code").asText());
@@ -1894,7 +1894,7 @@ class VoiceGatewayHandlerTest {
     void authEnabledWithValidTokenGetsReady() {
         VoiceGatewayHandler h = newAuthHandler(Map.of("demo-1", "tok"), 32);
         StubSession s = open(h);
-        h.handleMessage(s, new TextMessage(helloWithAuth("demo-1", "tok")));
+        receiveAndDrain(h, s, new TextMessage(helloWithAuth("demo-1", "tok")));
 
         assertEquals(1, s.sent.size());
         assertEquals("ready", parse(s.sent.get(0)).get("type").asText());
@@ -1905,7 +1905,7 @@ class VoiceGatewayHandlerTest {
     void authEnabledWithWrongTokenRejectsWithBadAuth() {
         VoiceGatewayHandler h = newAuthHandler(Map.of("demo-1", "tok"), 32);
         StubSession s = open(h);
-        h.handleMessage(s, new TextMessage(helloWithAuth("demo-1", "wrong")));
+        receiveAndDrain(h, s, new TextMessage(helloWithAuth("demo-1", "wrong")));
 
         assertEquals(1, s.sent.size());
         JsonNode error = parse(s.sent.get(0));
@@ -1920,7 +1920,7 @@ class VoiceGatewayHandlerTest {
         // 共享 fixture 的 hello（无 deviceId/authToken）在鉴权开启时应被拒——旧客户端需升级
         VoiceGatewayHandler h = newAuthHandler(Map.of("demo-1", "tok"), 32);
         StubSession s = open(h);
-        h.handleMessage(s, new TextMessage(TestFixtures.HELLO_JSON));
+        receiveAndDrain(h, s, new TextMessage(TestFixtures.HELLO_JSON));
 
         JsonNode error = parse(s.sent.get(0));
         assertEquals("BAD_AUTH", error.get("payload").get("code").asText());
@@ -1932,7 +1932,7 @@ class VoiceGatewayHandlerTest {
         // 鉴权默认关：fixture 老 hello 裸连兼容（现有全部测试路径回归）
         VoiceGatewayHandler h = newHandler(asr("x"), llm("LLM"), ttsOk());
         StubSession s = open(h);
-        h.handleMessage(s, new TextMessage(TestFixtures.HELLO_JSON));
+        receiveAndDrain(h, s, new TextMessage(TestFixtures.HELLO_JSON));
         assertEquals("ready", parse(s.sent.get(0)).get("type").asText());
         assertNull(s.closeStatus);
     }
@@ -1943,13 +1943,13 @@ class VoiceGatewayHandlerTest {
     void authEnabledOtherDeviceCannotResumeSession() {
         VoiceGatewayHandler h = newAuthHandler(Map.of("device-a", "ta", "device-b", "tb"), 32);
         StubSession a = open(h);
-        h.handleMessage(a, new TextMessage(helloWithAuth("device-a", "ta")));
+        receiveAndDrain(h, a, new TextMessage(helloWithAuth("device-a", "ta")));
         JsonNode ready = parse(a.sent.get(0));
         String sid = ready.get("payload").get("sessionId").asText();
         String token = ready.get("payload").get("resumeToken").asText();
 
         StubSession b = open(h);
-        h.handleMessage(b, new TextMessage(helloWithRecovery("device-b", "tb", sid, token)));
+        receiveAndDrain(h, b, new TextMessage(helloWithRecovery("device-b", "tb", sid, token)));
 
         JsonNode error = parse(b.sent.get(0));
         assertEquals("error", error.get("type").asText());
@@ -1961,10 +1961,10 @@ class VoiceGatewayHandlerTest {
     void authenticatedConnectionCannotSwitchPrincipalWithSecondHello() {
         VoiceGatewayHandler h = newAuthHandler(Map.of("device-a", "ta", "device-b", "tb"), 32);
         StubSession session = open(h);
-        h.handleMessage(session, new TextMessage(helloWithAuth("device-a", "ta")));
+        receiveAndDrain(h, session, new TextMessage(helloWithAuth("device-a", "ta")));
         assertEquals("ready", parse(session.sent.get(0)).get("type").asText());
 
-        h.handleMessage(session, new TextMessage(helloWithAuth("device-b", "tb")));
+        receiveAndDrain(h, session, new TextMessage(helloWithAuth("device-b", "tb")));
 
         JsonNode error = parse(session.sent.get(1));
         assertEquals("error", error.get("type").asText());
@@ -1976,8 +1976,8 @@ class VoiceGatewayHandlerTest {
     void repeatedHelloFromSamePrincipalIsIdempotentAtQuotaLimit() {
         VoiceGatewayHandler h = newAuthHandler(Map.of("device-a", "ta"), 1);
         StubSession session = open(h);
-        h.handleMessage(session, new TextMessage(helloWithAuth("device-a", "ta")));
-        h.handleMessage(session, new TextMessage(helloWithAuth("device-a", "ta")));
+        receiveAndDrain(h, session, new TextMessage(helloWithAuth("device-a", "ta")));
+        receiveAndDrain(h, session, new TextMessage(helloWithAuth("device-a", "ta")));
 
         assertNull(session.closeStatus);
         assertEquals("ready", parse(session.sent.get(1)).get("type").asText());
@@ -1994,14 +1994,14 @@ class VoiceGatewayHandlerTest {
                 clockRegistry, options().nluGraceMs(1500).authEnabled(true)
                 .authDevices(Map.of("device-a", "ta")).build());
         StubSession a = open(h);
-        h.handleMessage(a, new TextMessage(helloWithAuth("device-a", "ta")));
+        receiveAndDrain(h, a, new TextMessage(helloWithAuth("device-a", "ta")));
         JsonNode ready = parse(a.sent.get(0));
         String sid = ready.get("payload").get("sessionId").asText();
         String token = ready.get("payload").get("resumeToken").asText();
 
         clock.advance(61_000);
         StubSession b = open(h);
-        h.handleMessage(b, new TextMessage(helloWithRecovery("device-a", "ta", sid, token)));
+        receiveAndDrain(h, b, new TextMessage(helloWithRecovery("device-a", "ta", sid, token)));
 
         JsonNode reset = parse(b.sent.get(0));
         assertEquals("ready", reset.get("type").asText());
@@ -2013,13 +2013,13 @@ class VoiceGatewayHandlerTest {
     void authEnabledOwnerWithTokenResumesOwnSession() {
         VoiceGatewayHandler h = newAuthHandler(Map.of("device-a", "ta"), 32);
         StubSession first = open(h);
-        h.handleMessage(first, new TextMessage(helloWithAuth("device-a", "ta")));
+        receiveAndDrain(h, first, new TextMessage(helloWithAuth("device-a", "ta")));
         JsonNode ready = parse(first.sent.get(0));
         String sid = ready.get("payload").get("sessionId").asText();
         String token = ready.get("payload").get("resumeToken").asText();
 
         StubSession reconnected = open(h);
-        h.handleMessage(reconnected, new TextMessage(helloWithRecovery("device-a", "ta", sid, token)));
+        receiveAndDrain(h, reconnected, new TextMessage(helloWithRecovery("device-a", "ta", sid, token)));
 
         JsonNode resumed = parse(reconnected.sent.get(0));
         assertEquals("ready", resumed.get("type").asText());
@@ -2032,7 +2032,7 @@ class VoiceGatewayHandlerTest {
     void authEnabledUnknownSessionIdStartsOwnedSession() {
         VoiceGatewayHandler h = newAuthHandler(Map.of("device-a", "ta"), 32);
         StubSession s = open(h);
-        h.handleMessage(s, new TextMessage(helloWithRecovery("device-a", "ta", "no-such-session", "whatever")));
+        receiveAndDrain(h, s, new TextMessage(helloWithRecovery("device-a", "ta", "no-such-session", "whatever")));
 
         JsonNode ready = parse(s.sent.get(0));
         assertEquals("ready", ready.get("type").asText());
@@ -2044,7 +2044,7 @@ class VoiceGatewayHandlerTest {
     void connectionLimitRejectsAdditionalConnection() {
         VoiceGatewayHandler h = newAuthHandler(Map.of("demo-1", "tok"), 1);
         StubSession first = open(h);
-        h.handleMessage(first, new TextMessage(helloWithAuth("demo-1", "tok")));
+        receiveAndDrain(h, first, new TextMessage(helloWithAuth("demo-1", "tok")));
         assertEquals("ready", parse(first.sent.get(0)).get("type").asText(), "第一条连接正常握手");
 
         StubSession second = open(h);
@@ -2112,7 +2112,7 @@ class VoiceGatewayHandlerTest {
         String sid = handshake(h, s);
 
         h.handleMessage(s, new TextMessage(audioStart(sid, "seg-stream")));
-        h.handleMessage(s, new BinaryMessage(new byte[]{1, 2, 3, 4}));
+        receiveAndDrain(h, s, new BinaryMessage(new byte[]{1, 2, 3, 4}));
 
         assertTrue(appended.await(1, TimeUnit.SECONDS));
         assertEquals(3, s.sent.size(), "audio_end 前应已分别下发 ASR 成立事件与 partial");
@@ -2368,8 +2368,8 @@ class VoiceGatewayHandlerTest {
                     options().turnTerminalEnabled(enabled).build())) {
                 for (boolean offer : new boolean[]{false, true}) {
                     var s = open(h);
-                    h.handleMessage(s, terminalHello(offer));
-                    h.handleMessage(s, terminalHello(!offer));
+                    receiveAndDrain(h, s, terminalHello(offer));
+                    receiveAndDrain(h, s, terminalHello(!offer));
                     for (int i = 0; i < 2; i++)
                         assertEquals(offer && enabled, parse(s.sent.get(i)).at("/payload/capabilities")
                                 .toString().contains("turn_terminal_v1"));
@@ -2408,7 +2408,7 @@ class VoiceGatewayHandlerTest {
         try (var h = new VoiceGatewayHandler(provider, ttsOk(), noopOffline(), registry,
                 options().safetyTimeoutMs(500).turnTerminalEnabled(true).build())) {
             var s = open(h);
-            h.handleMessage(s, terminalHello(true));
+            receiveAndDrain(h, s, terminalHello(true));
             String sid = parse(s.sent.get(0)).at("/payload/sessionId").asText();
             capture(h, s, sid, "hold");
             h.handleMessage(s, new TextMessage(audioEnd(sid)));
@@ -2426,7 +2426,7 @@ class VoiceGatewayHandlerTest {
         try (var h = new VoiceGatewayHandler(provider, ttsOk(), noopOffline(), registry,
                 options().safetyTimeoutMs(300).build())) {
             var s = open(h);
-            h.handleMessage(s, terminalHello(true));
+            receiveAndDrain(h, s, terminalHello(true));
             String sid = parse(s.sent.get(0)).at("/payload/sessionId").asText();
             var st = h.handshake().connection(s);
             var release = new CompletableFuture<Void>();
@@ -2475,7 +2475,7 @@ class VoiceGatewayHandlerTest {
             try (var h = new VoiceGatewayHandler(provider, ttsOk(), noopOffline(), registry,
                     options().turnTerminalEnabled(true).build())) {
                 var s = open(h);
-                h.handleMessage(s, terminalHello(true));
+                receiveAndDrain(h, s, terminalHello(true));
                 String sid = parse(s.sent.get(0)).at("/payload/sessionId").asText();
                 var st = h.handshake().connection(s);
                 h.handleMessage(s, new TextMessage(textRequest(sid, "r", "seg", "test")
@@ -2503,6 +2503,7 @@ class VoiceGatewayHandlerTest {
                     race.join();
                 }
                 st.connExecutor.submit(() -> {}).get(3, TimeUnit.SECONDS);
+                GatewayWriteOrderTest.awaitWrites(h.handshake().connection(s).writer);
                 var frames = terminals(s, "seg");
                 assertEquals(1, frames.size());
                 var terminal = frames.getFirst();
@@ -2526,17 +2527,17 @@ class VoiceGatewayHandlerTest {
                     if (first == second) continue;
                     for (boolean concurrent : new boolean[]{false, true}) {
                         var s = open(h);
-                        h.handleMessage(s, terminalHello(true));
+                        receiveAndDrain(h, s, terminalHello(true));
                         String sid = parse(s.sent.get(0)).at("/payload/sessionId").asText();
                         capture(h, s, sid, "pair");
                         var st = h.handshake().connection(s);
                         var token = st.owners.get(st.capture).completion();
                         var downlink = h.handshake().downlink();
                         List<Runnable> exits = List.of(
-                                () -> token.result(() -> downlink.sendReply(s,
+                                () -> token.result(out -> out.sendReply(s,
                                         new SegmentPipeline.SegmentResult("ok", "ok", null, null),
                                         "seg-pair", null, st.ctx)),
-                                () -> token.error(() -> downlink.sendError(s, st.ctx,
+                                () -> token.error(out -> out.sendError(s, st.ctx,
                                         "BUSY", "test", "seg-pair")),
                                 token::discard,
                                 () -> h.handleMessage(s, cancelSegment("seg-pair")),
@@ -2556,9 +2557,17 @@ class VoiceGatewayHandlerTest {
                             race.get(3, TimeUnit.SECONDS);
                         } else {
                             exits.get(first).run();
+                            GatewayWriteOrderTest.awaitWrites(st.writer);
                             exits.get(second).run();
                         }
                         exits.get(0).run(); // late success
+                        GatewayWriteOrderTest.awaitWrites(st.writer);
+                        if (!st.closed) {
+                            long until = System.nanoTime() + TimeUnit.SECONDS.toNanos(2);
+                            while (token.receipt() == null && System.nanoTime() < until)
+                                java.util.concurrent.locks.LockSupport.parkNanos(100_000);
+                            assertEquals(OutboundFrame.Result.WRITTEN, token.receipt());
+                        }
                         var frames = terminals(s, "seg-pair");
                         if (concurrent && (first == 5 || second == 5)) {
                             assertTrue(frames.size() <= 1);
@@ -2582,18 +2591,19 @@ class VoiceGatewayHandlerTest {
         try (var h = new VoiceGatewayHandler(new HeldTurn(), ttsOk(), noopOffline(), registry,
                 options().turnTerminalEnabled(true).build())) {
             var s = open(h);
-            h.handleMessage(s, terminalHello(true));
+            receiveAndDrain(h, s, terminalHello(true));
             String sid = parse(s.sent.get(0)).at("/payload/sessionId").asText();
             var st = h.handshake().connection(s);
             h.handleMessage(s, new TextMessage(audioStartWithUtteranceId(sid, "empty", "u")));
             h.handleMessage(s, new TextMessage(turnCommit("empty", "u")));
             h.handleMessage(s, new TextMessage(audioEnd(sid)));
             h.handleMessage(s, cancelSegment("empty"));
+            GatewayWriteOrderTest.awaitWrites(h.handshake().connection(s).writer);
             assertEquals(1, terminals(s, "empty").size());
             assertEquals("DISCARDED", terminals(s, "empty").getFirst().at("/payload/reason").asText());
             assertNull(st.turns.snapshot().recording());
             st.connExecutor.shutdown();
-            h.handleMessage(s, new TextMessage(textRequest(sid, "r", "busy", "test")));
+            receiveAndDrain(h, s, new TextMessage(textRequest(sid, "r", "busy", "test")));
             assertEquals(1, terminals(s, "busy").size());
             assertEquals("BUSY", terminals(s, "busy").getFirst().at("/payload/code").asText());
             assertNull(st.turns.snapshot().processing());
@@ -2623,7 +2633,7 @@ class VoiceGatewayHandlerTest {
             try (var h = new VoiceGatewayHandler(provider, ttsOk(), noopOffline(), registry,
                     options().turnTerminalEnabled(true).build())) {
                 var s = open(h);
-                h.handleMessage(s, terminalHello(true));
+                receiveAndDrain(h, s, terminalHello(true));
                 String sid = parse(s.sent.get(0)).at("/payload/sessionId").asText();
                 capture(h, s, sid, "hold");
                 h.handleMessage(s, new TextMessage(audioEnd(sid)));
@@ -2631,6 +2641,7 @@ class VoiceGatewayHandlerTest {
                 h.handleMessage(s, cancelSegment("seg-hold"));
                 provider.pending.complete(new OnlineSpeechResult(Reply.ofText("late"), ""));
                 h.handshake().connection(s).connExecutor.submit(() -> {}).get(3, TimeUnit.SECONDS);
+                GatewayWriteOrderTest.awaitWrites(h.handshake().connection(s).writer);
                 var frames = terminals(s, "seg-hold");
                 assertEquals(1, frames.size());
                 assertEquals(tail ? "audio_reply_end" : "turn_terminal", frames.getFirst().path("type").asText());
@@ -2714,7 +2725,7 @@ class VoiceGatewayHandlerTest {
             var before = state.turns.snapshot();
             var text = new TextMessage(textRequest(sid, "request", "seg-text", "test")
                     .replace("\"utteranceId\":\"request\"", "\"utteranceId\":\"distinct\""));
-            h.handleMessage(s, text);
+            receiveAndDrain(h, s, text);
             assertEquals("BUSY", findFrame(s, "error").path("payload").path("code").asText());
             capture(h, s, sid, "full");
             h.handleMessage(s, new TextMessage(turnCommit("seg-full", "full")));
@@ -2740,7 +2751,7 @@ class VoiceGatewayHandlerTest {
             capture(h, old, sid, "hold");
             var oldSink = provider.sink.get();
             var next = open(h);
-            h.handleMessage(next, new TextMessage(helloWithSessionId(sid)));
+            receiveAndDrain(h, next, new TextMessage(helloWithSessionId(sid)));
             capture(h, next, sid, "hold");
             h.handleMessage(next, new TextMessage(audioEnd(sid)));
             assertTrue(provider.started.await(2, TimeUnit.SECONDS));
@@ -2761,6 +2772,7 @@ class VoiceGatewayHandlerTest {
             String sid = handshake(h, s);
             var st = h.handshake().connection(s);
             capture(h, s, "wrong", "wrong");
+            GatewayWriteOrderTest.awaitWrites(h.handshake().connection(s).writer);
             assertEquals("BAD_SESSION", findFrame(s, "error").path("payload").path("code").asText());
             h.handleMessage(s, new TextMessage(audioStart(sid, "bad").replace("16000", "8000")));
             assertEquals(0, st.turns.snapshot().lastOrder());
@@ -2774,7 +2786,7 @@ class VoiceGatewayHandlerTest {
             st.connExecutor.shutdown();
             capture(h, s, sid, "rejected");
             var rejected = st.capture;
-            h.handleMessage(s, new TextMessage(audioEnd(sid)));
+            receiveAndDrain(h, s, new TextMessage(audioEnd(sid)));
             assertNull(st.turns.snapshot().processing());
             assertFalse(st.owners.get(rejected).permit().allowsOutput());
             assertEquals("BUSY", parse(s.sent.getLast()).at("/payload/code").asText());
@@ -2807,6 +2819,19 @@ class VoiceGatewayHandlerTest {
                 + deviceId + "\",\"authToken\":\"" + authToken + "\"}}";
     }
 
+    private static void receiveAndDrain(VoiceGatewayHandler handler, StubSession socket, WebSocketMessage<?> message) {
+        var st = handler.handshake().connection(socket);
+        handler.handleMessage(socket, message);
+        if (st == null) return;
+        GatewayWriteOrderTest.awaitWrites(st.writer);
+        if (st.rejecting) {
+            long until = System.nanoTime() + TimeUnit.SECONDS.toNanos(2);
+            while (socket.closeStatus == null && System.nanoTime() < until)
+                java.util.concurrent.locks.LockSupport.parkNanos(100_000);
+            assertNotNull(socket.closeStatus);
+        }
+    }
+
     private static StubSession open(VoiceGatewayHandler h) {
         StubSession s = new StubSession();
         h.afterConnectionEstablished(s);
@@ -2815,7 +2840,7 @@ class VoiceGatewayHandlerTest {
 
     /** hello → 返回服务端采纳的 sessionId。 */
     private static String handshake(VoiceGatewayHandler h, StubSession s) {
-        h.handleMessage(s, new TextMessage(hello()));
+        receiveAndDrain(h, s, new TextMessage(hello()));
         return parse(s.sent.get(0)).get("payload").get("sessionId").asText();
     }
 

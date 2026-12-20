@@ -79,11 +79,7 @@ final class GatewayTurnCoordinator {
         var key = new ProviderKey(context.owner(), context.sessionId(), permit.utteranceId());
         providerOwners.merge(key, 1, Integer::sum);
         var released = new AtomicBoolean();
-        var completion = new TurnCompletion(st, ref, permit, downlink, legacy, () -> {
-            if (!connections.isCurrent(st)) return;
-            try { connections.remove(st.session); }
-            finally { downlink.closePolicy(st.session, "turn delivery failed"); }
-        });
+        var completion = new TurnCompletion(st, ref, permit, downlink, legacy);
         return new GatewayConnection.Owner(context, permit, completion, () -> released.compareAndSet(false, true)
                 && providerOwners.computeIfPresent(key, (k, count) -> count == 1 ? null : count - 1) == null);
     }
@@ -151,7 +147,7 @@ final class GatewayTurnCoordinator {
         if (st.audioActive && st.activePermit.allowsOutput()) {
             if ((long) st.pcm.size() + bytes.length > maxAudioBytes) {
                 var owner = st.owners.get(st.capture);
-                if (owner != null) owner.completion().error(() -> downlink.sendError(st.session, st.ctx,
+                if (owner != null) owner.completion().reject(out -> out.sendError(st.session, st.ctx,
                         "AUDIO_TOO_LARGE", "audio segment exceeds " + maxAudioBytes + " bytes", st.segmentId));
                 abortCapture(st);
                 return;
@@ -521,7 +517,7 @@ final class GatewayTurnCoordinator {
     private void arm(GatewayConnection st, Pending pending) {
         var work = pending.segment;
         try {
-            var alarm = scheduler.schedule(() -> expire(st, pending),
+            var alarm = scheduler.schedule(() -> Thread.startVirtualThread(() -> expire(st, pending)),
                     work.deadline().remainingNanos(), TimeUnit.NANOSECONDS);
             work.completion().arm(work.deadline(), alarm);
         } catch (RejectedExecutionException shutdown) {
@@ -570,9 +566,9 @@ final class GatewayTurnCoordinator {
                 if (next != null && next.started.compareAndSet(false, true)) processSegment(st, next.segment);
             });
         } catch (RejectedExecutionException rejected) {
-            work.completion().error(() -> {
-                if (work.textRequest() == null) downlink.sendError(st.session, work.ctx(), "BUSY", "worker unavailable", work.segmentId());
-                else downlink.sendTextError(st.session, work.ctx(), "BUSY", "worker unavailable", work.segmentId(), work.ref().requestId());
+            work.completion().reject(out -> {
+                if (work.textRequest() == null) out.sendError(st.session, work.ctx(), "BUSY", "worker unavailable", work.segmentId());
+                else out.sendTextError(st.session, work.ctx(), "BUSY", "worker unavailable", work.segmentId(), work.ref().requestId());
             });
             apply(st, st.turns.finish(work.ref(), TurnAdmission.Outcome.CANCELLED));
             if (pending.started.compareAndSet(false, true)) GatewayConnection.cancelStream(work.inputStream());
@@ -581,7 +577,7 @@ final class GatewayTurnCoordinator {
 
     /**
      * 工作线程执行段处理：只读快照（不回写 GatewayConnection——audioActive 由 onAudioEnd 同步管），
-     * 发送走任务线程 session.sendMessage（Spring WS 线程安全）。handleSegment 返回后本段决策事件
+     * Dispatch through the connection writer.
      * 已全部入队（arbiter 胜方恒先 sink.log 后 complete，迟到者被 CAS 拒绝），drain 无竞态。
      */
     private void processSegment(GatewayConnection st, SegmentWork work) {
@@ -605,11 +601,11 @@ final class GatewayTurnCoordinator {
                 GatewayConnection.cancelStream(inputStream);
                 if (work.outputPermit().allowsOutput()) {
                     if (work.textRequest() != null) {
-                        work.completion().error(() -> downlink.sendTextError(session, ctx, "DUPLICATE_TURN",
+                        work.completion().error(out -> out.sendTextError(session, ctx, "DUPLICATE_TURN",
                                 "this turn has already completed and will not be replayed",
                                 segmentId, work.textRequest().requestId()));
                     } else {
-                        work.completion().error(() -> downlink.sendError(session, ctx, "DUPLICATE_TURN",
+                        work.completion().error(out -> out.sendError(session, ctx, "DUPLICATE_TURN",
                                 "this turn has already completed and will not be replayed", segmentId));
                     }
                 }
@@ -650,7 +646,7 @@ final class GatewayTurnCoordinator {
                 if (work.textRequest() != null) {
                     LOG.warn("text request failed: segment={}", segmentId, e);
                     if (work.outputPermit().allowsOutput()) {
-                        work.completion().error(() -> downlink.sendTextError(session, ctx, "TEXT_PROCESS_FAILED",
+                        work.completion().error(out -> out.sendTextError(session, ctx, "TEXT_PROCESS_FAILED",
                                 "text request failed", segmentId, work.textRequest().requestId()));
                     }
                     return;
@@ -686,7 +682,7 @@ final class GatewayTurnCoordinator {
             schedule(() -> completedTurns.remove(turnKey, completedUntilNs));
             for (DecisionEntry entry : processing.decisions()) {
                 if (!work.outputPermit().allowsOutput() || st.closed) return;
-                downlink.send(session, "decision", MAPPER.convertValue(entry,
+                downlink.guarded(st.writer, work.ref(), work.outputPermit()::allowsOutput).send(session, "decision", MAPPER.convertValue(entry,
                         new TypeReference<Map<String, Object>>() {}));
             }
             if (result.navigation() != null) {
@@ -694,10 +690,10 @@ final class GatewayTurnCoordinator {
                 work.outputPermit().admit(() -> {
                     if (!connections.isCurrent(st) || st.closed) return;
                     if (!st.navigation.proposals()) {
-                        work.completion().error(() -> downlink.sendError(session,ctx,"UNSUPPORTED_CAPABILITY","proposal not negotiated",segmentId));
+                        work.completion().error(out -> out.sendError(session,ctx,"UNSUPPORTED_CAPABILITY","proposal not negotiated",segmentId));
                         return;
                     }
-                    work.completion().result(() -> downlink.sendNavigation(session,ctx,proposal,segmentId,
+                    work.completion().result(out -> out.sendNavigation(session,ctx,proposal,segmentId,
                             work.textRequest() == null ? null : work.textRequest().requestId(),inputStream != null));
                 });
                 return;
@@ -710,7 +706,7 @@ final class GatewayTurnCoordinator {
                             if (connections.isCurrent(st) && work.completion().active() && st.dialogueNegotiated
                                     && businessDialogue.stage(ctx, admittedResult.dialogue())
                                     && !st.closed && work.outputPermit().allowsOutput()) {
-                                work.completion().result(() -> downlink.sendReply(session, admittedResult, segmentId,
+                                work.completion().result(out -> out.sendReply(session, admittedResult, segmentId,
                                         work.textRequest() == null ? null : work.textRequest().requestId(), ctx));
                             }
                         });
@@ -723,7 +719,7 @@ final class GatewayTurnCoordinator {
                     if (!work.completion().active()) return;
                     var delivery = streams.prepareDelivery(st, ctx, utteranceId, segmentId, reply, work.outputPermit());
                     if (work.outputPermit().allowsOutput())
-                        work.completion().result(() -> downlink.sendReply(session, delivery, segmentId, work.ref().requestId(), ctx));
+                        work.completion().result(out -> out.sendReply(session, delivery, segmentId, work.ref().requestId(), ctx));
                 });
             }
         } finally {
@@ -736,7 +732,7 @@ final class GatewayTurnCoordinator {
     }
 
     private void schedule(Runnable cleanup) {
-        try { scheduler.schedule(cleanup, TURN_CACHE_TTL_MS, TimeUnit.MILLISECONDS); }
+        try { scheduler.schedule(() -> Thread.startVirtualThread(cleanup), TURN_CACHE_TTL_MS, TimeUnit.MILLISECONDS); }
         catch (RejectedExecutionException stopped) { LOG.debug("gateway scheduler stopped", stopped); }
     }
 
@@ -784,7 +780,7 @@ final class GatewayTurnCoordinator {
                 Map<String, Object> payload = new LinkedHashMap<>();
                 payload.put("segmentId", segmentId);
                 GatewayDownlink.putConversation(payload, context);
-                downlink.send(st.session, "asr_turn_started", payload);
+                downlink.guarded(st.writer, ref, this::active).send(st.session, "asr_turn_started", payload);
             }
 
             @Override public void onResult(String text, boolean isFinal) {
@@ -801,7 +797,7 @@ final class GatewayTurnCoordinator {
                 payload.put("text", text);
                 payload.put("isFinal", isFinal);
                 GatewayDownlink.putConversation(payload, context);
-                downlink.send(st.session, "asr_partial", payload);
+                downlink.guarded(st.writer, ref, this::active).send(st.session, "asr_partial", payload);
             }
 
             @Override public void onError(Throwable error) {

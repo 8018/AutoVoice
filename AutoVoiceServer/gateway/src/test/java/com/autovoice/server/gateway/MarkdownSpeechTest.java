@@ -14,6 +14,7 @@ class MarkdownSpeechTest {
         for (boolean enabled : new boolean[]{false, true}) {
             var context = SegmentPipelineTest.CTX.withAttr("markdown_reply", enabled);
             downlink.sendReply(session, result, "seg", "request", context);
+            GatewayWriteOrderTest.awaitWrites(writer);
             var payload = (java.util.Map<?, ?>) GatewayCodec.decode(messages.getLast()).get("payload");
             assertEquals("## 北京新闻", payload.get("text"));
             assertEquals(enabled ? "text/markdown" : null, payload.get("mime"));

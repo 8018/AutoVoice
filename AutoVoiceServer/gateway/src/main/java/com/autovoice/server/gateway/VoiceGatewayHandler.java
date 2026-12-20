@@ -119,6 +119,7 @@ public final class VoiceGatewayHandler implements WebSocketHandler, AutoCloseabl
             downlink.closePolicy(session, "connection not admitted");
             return;
         }
+        if (st.rejecting || st.closed) return;
         if (message instanceof BinaryMessage bm) {
             turns.onBinary(st, bm.getPayload());
             return;
@@ -212,13 +213,13 @@ public final class VoiceGatewayHandler implements WebSocketHandler, AutoCloseabl
         var connection = st.navigation.connection();
         connection.service().query(connection, request).orTimeout(7,TimeUnit.SECONDS).whenComplete((reply,error) -> {
             if (st.closed || !st.session.isOpen() || !handshake.isCurrent(st)) return;
-            if (error == null) downlink.send(st.session,"navigation_query_result",reply);
+            if (error == null) downlink.guarded(st.writer, st, () -> !st.closed).send(st.session,"navigation_query_result",reply);
             else {
                 var failure = new LinkedHashMap<String,Object>();
                 for (String key : List.of("sessionId","operationId","navigationContext","action","queryRef"))
                     failure.put(key,request.get(key));
                 failure.put("status","UNAVAILABLE");
-                downlink.send(st.session,"navigation_query_result",failure);
+                downlink.guarded(st.writer, st, () -> !st.closed).send(st.session,"navigation_query_result",failure);
             }
         });
     }
