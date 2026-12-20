@@ -213,7 +213,7 @@ public final class HybridBusinessChatSpeechProvider
 
     private CompletableFuture<OnlineSpeechResult> track(
             SessionContext context, String utteranceId, OnlineAudioSink sink, CompletableFuture<OnlineSpeechResult> future) {
-        if (utteranceId != null && !utteranceId.isBlank()) {
+        if (utteranceId != null && !utteranceId.isBlank() && !future.isDone()) {
             active.put(requestKey(context, utteranceId), future);
         }
         OperationSink.bindFuture(sink, future);
@@ -258,6 +258,7 @@ public final class HybridBusinessChatSpeechProvider
     private CompletableFuture<OnlineSpeechResult> route(SessionContext context,
                                                          String utteranceId, String transcript,
                                                          String asrText, OnlineAudioSink sink) {
+        if (!OperationSink.active(sink)) return OperationSink.revoked();
         String key = context == null || context.sessionId() == null ? "" : context.sessionId();
         String normalized = normalize(transcript);
         var dialogueControl = DialogueControlNlu.reply(transcript, utteranceId);
@@ -265,12 +266,16 @@ public final class HybridBusinessChatSpeechProvider
             return CompletableFuture.completedFuture(new OnlineSpeechResult(
                     dialogueControl.get(), asrText));
         }
-        if (isExit(normalized) && chatSessions.remove(key) != null) {
-            return CompletableFuture.completedFuture(
+        if (isExit(normalized)) {
+            var exited = new AtomicBoolean();
+            if (!OperationSink.commit(sink, () -> exited.set(chatSessions.remove(key) != null))) {
+                return OperationSink.revoked();
+            }
+            if (exited.get()) return CompletableFuture.completedFuture(
                     new OnlineSpeechResult(Reply.ofText(EXIT_CHAT_REPLY), asrText));
         }
         if (isEnter(normalized)) {
-            enterChatSession(key);
+            if (!OperationSink.commit(sink, () -> enterChatSession(key))) return OperationSink.revoked();
             // 入口只切域，不再调用普通 qwen3.5-omni-plus HTTP 模型。客户端收到控制意图后
             // 立即建立 qwen3.5-omni-plus-realtime 长会话，后续音频全走该连接。
             return CompletableFuture.completedFuture(new OnlineSpeechResult(
@@ -282,6 +287,7 @@ public final class HybridBusinessChatSpeechProvider
     private CompletableFuture<OnlineSpeechResult> processChat(
             byte[] pcm16k, SessionContext context, String utteranceId,
             OnlineAudioSink audioSink, Intent forcedIntent) {
+        if (!OperationSink.active(audioSink)) return OperationSink.revoked();
         return locationEnricher.then(context,
                 enriched -> processEnrichedChat(pcm16k, enriched, utteranceId, audioSink, forcedIntent));
     }
@@ -290,11 +296,12 @@ public final class HybridBusinessChatSpeechProvider
             byte[] pcm16k, SessionContext context, String utteranceId,
             OnlineAudioSink audioSink, Intent forcedIntent) {
         OnlineAudioSink controlled = controlSink(audioSink, forcedIntent, context);
+        if (!OperationSink.active(audioSink)) return OperationSink.revoked();
         var source = chatSpeech.process(pcm16k, context, utteranceId, controlled);
         var mapped = source.thenApply(result -> {
             Reply reply = forcedIntent == null ? result.reply() : withIntent(result.reply(), forcedIntent);
             if (isConversationIntent(reply.intent(), "exit_chat")) {
-                chatSessions.remove(sessionKey(context));
+                OperationSink.commit(audioSink, () -> chatSessions.remove(sessionKey(context)));
             }
             return new OnlineSpeechResult(reply, "");
         });
@@ -319,7 +326,7 @@ public final class HybridBusinessChatSpeechProvider
                 Intent control = forcedIntent == null ? intent : forcedIntent;
                 if (isConversationIntent(control, "exit_chat")) {
                     // 流结束事件发出前先解除服务端锁域；下一段立即恢复业务链。
-                    chatSessions.remove(sessionKey(context));
+                    OperationSink.commit(sink, () -> chatSessions.remove(sessionKey(context)));
                 }
                 sink.onComplete(text, control, "");
             }

@@ -81,7 +81,8 @@ final class GatewayStreamEndpoint implements AutoCloseable {
         if (permit == null || !segmentId.equals(permit.segmentId())) return;
         for (var owner : st.owners.values()) {
             if (owner.permit() == permit) {
-                permit.admit(() -> online.admitTravel(owner.context(), utteranceId));
+                permit.admit(() -> owner.operations().admitTravel(
+                        () -> online.admitTravel(owner.context(), utteranceId)));
                 return;
             }
         }
@@ -124,12 +125,17 @@ final class GatewayStreamEndpoint implements AutoCloseable {
                                TurnRef ref, TurnOutputPermit outputPermit) {
         String utteranceId = ref.utteranceId();
         var owner = st.owners.get(ref);
-        if (owner == null) return OnlineAudioSink.NOOP;
+        if (owner == null) {
+            // Cleanup raced handoff. A plain NOOP would appear to be an unrestricted legacy caller.
+            var revoked = new GatewayConnection.Operations();
+            revoked.cancel();
+            return (OperationSink) () -> revoked;
+        }
         var completion = owner.completion();
         String segmentId = ref.segmentId();
         return new OperationSink() {
             @Override public java.util.function.Consumer<Runnable> cancellationRegistrar() {
-                return owner.operations()::bind;
+                return owner.operations();
             }
 
             private final long startedAtNanos = System.nanoTime();

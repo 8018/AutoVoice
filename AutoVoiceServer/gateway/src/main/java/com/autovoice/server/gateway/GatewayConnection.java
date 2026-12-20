@@ -6,6 +6,7 @@ import com.autovoice.server.contracts.BusinessDialogue;
 import com.autovoice.server.contracts.CloudArbiterEvent;
 import com.autovoice.server.contracts.DecisionEntry;
 import com.autovoice.server.contracts.OnlineSpeechProvider;
+import com.autovoice.server.contracts.OperationSink;
 import com.autovoice.server.contracts.OnlineSpeechStream;
 import com.autovoice.server.contracts.RealtimeChatProvider;
 import com.autovoice.server.contracts.SessionContext;
@@ -76,11 +77,50 @@ final class GatewayConnection {
     final ConcurrentMap<TurnRef, Owner> owners = new ConcurrentHashMap<>();
     record Owner(SessionContext context, TurnOutputPermit permit, TurnCompletion completion,
                  Operations operations) {
+        Owner { operations.permit = permit; }
         java.util.function.BooleanSupplier release() { return operations::release; }
     }
 
     /** Revocation and registration can arrive in either order. Run external code outside the monitor. */
-    static final class Operations {
+    static final class Operations implements OperationSink.Authority {
+        private TurnOutputPermit permit;
+        private volatile TurnDeadline deadline;
+        private OperationSink.Travel travel;
+        private boolean admitted;
+
+        @Override public synchronized boolean active() {
+            // The alarm may run late. A client-admitted document has its own lifetime.
+            return actions != null && permit.allowsOutput()
+                    && (admitted || deadline == null || deadline.remainingNanos() > 0);
+        }
+
+        @Override public synchronized boolean commit(Runnable change) {
+            return active() && permit.commitLocal(change);
+        }
+
+        @Override public synchronized boolean prepareTravel(OperationSink.Travel operation, Runnable register) {
+            if (travel != null || admitted) return false;
+            return commit(() -> {
+                register.run();
+                travel = operation;
+                actions.add(operation::cancel);
+            });
+        }
+
+        java.util.concurrent.CompletionStage<Void> admitTravel(Runnable legacy) {
+            OperationSink.Travel operation;
+            synchronized (this) {
+                if (actions == null || !permit.allowsOutput() || admitted) return java.util.concurrent.CompletableFuture.completedFuture(null);
+                admitted = true;
+                operation = travel;
+            }
+            if (operation != null) return operation.admit();
+            legacy.run();
+            return java.util.concurrent.CompletableFuture.completedFuture(null);
+        }
+
+        @Override public void accept(Runnable action) { bind(action); }
+
         private java.util.List<Runnable> actions = new java.util.ArrayList<>();
         private boolean cancelled;
 
@@ -94,6 +134,7 @@ final class GatewayConnection {
 
         synchronized boolean release() {
             actions = null;
+            travel = null;
             return true;
         }
 
@@ -103,6 +144,7 @@ final class GatewayConnection {
                 if (actions == null) return;
                 pending = actions;
                 actions = null;
+                travel = null;
                 cancelled = true;
             }
             pending.forEach(GatewayConnection::cleanup);
@@ -188,6 +230,8 @@ final class GatewayConnection {
             var ref = work.ref();
             var permit = work.outputPermit();
             var deadline = work.deadline();
+            var owner = owners.get(ref);
+            if (owner != null) owner.operations().deadline = deadline;
             var connection = new java.lang.ref.WeakReference<>(this);
             var completion = new java.lang.ref.WeakReference<>(work.completion());
             var delivery = new java.lang.ref.WeakReference<>(downlink);
