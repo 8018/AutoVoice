@@ -26,6 +26,7 @@ dependencies {
     testImplementation(testFixtures(project(":contracts")))
     testImplementation(libs.mockwebserver)
     testImplementation(project(":speech-classic"))
+    testImplementation(project(":speech-qwen-omni"))
 }
 
 sourceSets.main { java.srcDir("../../shared/navigation-wire/src/main/java") }

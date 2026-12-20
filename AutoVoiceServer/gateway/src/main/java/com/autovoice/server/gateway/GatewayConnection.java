@@ -96,19 +96,31 @@ final class GatewayConnection {
     final ConcurrentMap<String, TurnOutputPermit> travelReady = new ConcurrentHashMap<>();
     record Processing(RaceArbiter arbiter, SegmentPipeline pipeline, Queue<DecisionEntry> decisions) {}
     final java.util.function.Function<GatewayTurnCoordinator.SegmentWork, Processing> processing;
-    final ByteArrayOutputStream pcm = new ByteArrayOutputStream();
+    // All input ownership changes are serialized with admission on turns.
+    static final class Capture {
+        final TurnRef ref;
+        final Owner owner;
+        final AsrTurnTrace trace;
+        final boolean anonymous;
+        final ByteArrayOutputStream pcm = new ByteArrayOutputStream();
+        OnlineSpeechStream stream;
+        boolean sealed;
+
+        Capture(TurnRef ref, Owner owner, AsrTurnTrace trace, boolean anonymous) {
+            this.ref = ref;
+            this.owner = owner;
+            this.trace = trace;
+            this.anonymous = anonymous;
+        }
+    }
+
+    Capture capture;
+    record AnonymousSnapshot(TurnRef ref, SessionContext context, byte[] pcm) {}
+    AnonymousSnapshot anonymous;
     volatile SessionContext ctx;
-    SessionContext audioContext; // Frozen at audio_start; concurrent text requests have their own context.
-    String deviceId; // 鉴权通过后记录（日志/审计用；authEnabled=false 时恒 null）
-    String utteranceId; // 端侧 utteranceId 或自增回退（u-N），决策事件/链路插桩复用
-    String segmentId; // 当前话语的客户端生成 ID（audio_start 可选字段，reply/error 回显）
-    volatile TurnOutputPermit activePermit;
-    volatile AsrTurnTrace activeAsrTrace;
-    TurnRef capture;
-    boolean legacyCapture;
+    String deviceId;
+    volatile String segmentId;
     final RealtimeChatBridge realtimeChat;
-    boolean audioActive;
-    volatile OnlineSpeechStream onlineStream;
     long segmentSeq;
 
     private final OnlineSpeechProvider online;
@@ -150,7 +162,14 @@ final class GatewayConnection {
 
     /** Both transport teardown and bean destruction own the same upstream resources. */
     void close() {
-        var change = turns.close();
+        TurnAdmission.Transition<GatewayTurnCoordinator.Pending> change;
+        OnlineSpeechStream stream;
+        synchronized (turns) {
+            change = turns.close();
+            stream = capture == null ? null : capture.stream;
+            capture = null;
+            anonymous = null;
+        }
         change.wake();
         revoke(change);
         taskContexts.clear();
@@ -169,12 +188,10 @@ final class GatewayConnection {
         news.values().forEach(endpoint -> cleanup(endpoint::stop));
         news.clear();
         travelReady.clear();
-        OnlineSpeechStream stream = onlineStream;
-        onlineStream = null;
         try {
             cancelStream(stream);
             for (var slot : change.released()) {
-                if (slot.work() != null) cancelStream(slot.work().segment.inputStream());
+                if (slot.work() != null) slot.work().cancelUnstarted();
             }
         } finally {
             cleanup(realtimeChat::close);
