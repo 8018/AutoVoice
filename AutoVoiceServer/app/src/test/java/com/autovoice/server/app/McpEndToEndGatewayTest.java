@@ -6,6 +6,7 @@ import static org.mockito.Mockito.*;
 
 import com.autovoice.server.contracts.AsrProvider;
 import com.autovoice.server.contracts.LlmProvider;
+import com.autovoice.server.contracts.OperationSink;
 import com.autovoice.server.contracts.Reply;
 import com.autovoice.server.contracts.SessionContext;
 import com.autovoice.server.contracts.TtsProvider;
@@ -80,6 +81,7 @@ class McpEndToEndGatewayTest {
     /** 容器内真实 McpSkillRegistry（bean）：refresh 后持有到假 MCP 的会话快照。 */
     @Autowired McpSkillRegistry registry;
 
+    private DeepSeekLlmProvider realProvider;
     MockWebServer llmServer;
     MockWebServer mcpServer;
     /** 假 MCP 的 tools/call 计数（断言 MCP 工具真被执行）。 */
@@ -182,15 +184,17 @@ class McpEndToEndGatewayTest {
         registry.refresh();
 
         // 真 provider：容器外手工构造（真多轮工具循环 + 真工具路由），@MockBean llm 委托给它
-        DeepSeekLlmProvider realProvider = new DeepSeekLlmProvider(new OkHttpClient(), "k",
+        realProvider = new DeepSeekLlmProvider(new OkHttpClient(), "k",
                 llmServer.url("/").toString(), NoopTelemetryRecorder.INSTANCE,
                 registry.requestTools("llm", List.of(), ""), 5_000, null, null);
-        when(llm.chat(any(), any(), any())).thenAnswer(inv -> realProvider.chat(
-                (String) inv.getArgument(0), (SessionContext) inv.getArgument(1), (String) inv.getArgument(2)));
+        when(llm.chat(any(), any(), any(), any(OperationSink.Authority.class))).thenAnswer(inv -> realProvider.chat(
+                (String) inv.getArgument(0), (SessionContext) inv.getArgument(1), (String) inv.getArgument(2),
+                inv.getArgument(3, OperationSink.Authority.class)));
     }
 
     @AfterEach
     void tearDown() throws Exception {
+        if (realProvider != null) realProvider.close();
         llmServer.shutdown();
         mcpServer.shutdown();
     }
@@ -269,6 +273,7 @@ class McpEndToEndGatewayTest {
             assertEquals("导航去西湖", p.get("asrText"), "asrText 应为 ASR 识别文本");
 
             // 真 MCP 工具执行：tools/call 被调过恰好 1 次（poi_search）
+            assertEquals(2, llmServer.getRequestCount(), "模型应完成工具调用和续轮直答");
             assertEquals(1, toolCallCount.get(), "MCP tools/call 应被调过 1 次");
         } finally {
             ws.close(1000, "test done");
