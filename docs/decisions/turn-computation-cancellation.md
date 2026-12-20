@@ -1,12 +1,12 @@
 # T16 轮次计算取消决策
 
-**决策（2026-12-20）**　所有事件维持原行为，不新增取消对象。T17 关闭、未启动，不阻塞核心交付。本文只记录技术判断，不授予开发、变更协议或发布权限。
+**用户决定（2026-12-20）**　总控说明最小实验后，用户明确答复“维持现状”。所有事件沿用原行为，不新增取消对象。**T17 本轮关闭、未启动，也不启动最小实验。** 核心交付照常进行。
 
-**技术建议**　目前不值得启动跨后端或在途取消。建议只就 Classic 完整语音业务路径征询一次隔离实验授权，验证云端空调指令胜出后能否只移除仍在队列内的独占模型任务。在每秒 5 次、命中 50% 的对照中，2199 项从管线返回到线程开始至少间隔 2.42 秒。真实可移除比例、动态收益和生产发生率仍未知。
+**技术评估**　现有证据不足以支持跨后端或在途取消。此前评估过的最小实验仅涉及 Classic 完整语音业务路径中云端空调指令胜出后的独占队列项。在每秒 5 次、命中 50% 的对照中，2199 项从管线返回到线程开始至少间隔 2.42 秒。真实可移除比例、动态收益和生产发生率仍未知。
 
-| 适用范围 | 用户决定 | 签认人 | 签认时间 | 生效条件 |
+| 适用范围 | 决定与来源 | 署名 | 决定日期与签认时间 | 授权边界 |
 |---|---|---|---|---|
-| 本文全部事件的新增行为，包括末节最小实验 | 未批准，按现状执行 | 未签认 | 未签认 | 用户明确逐项确认范围、诊断差异及门槛，另核 [T22](../superpowers/plans/2026-12-20-turn-lifecycle/README.md#t22) 前置和独立任务授权。缺任一项继续阻塞 |
+| 本文全部事件及最小实验 | 用户选择维持现状，由总控转达 | 未提供签名，仅记录用户答复 | 2026-12-20，未提供具体时刻 | 未批准任何策略变更，最小实验也未获授权。未来重议须由用户重新明确授权，逐项确认范围、诊断差异及门槛，并另核 [T22](../superpowers/plans/2026-12-20-turn-lifecycle/README.md#t22) 前置和独立任务授权 |
 
 ## 依据和复核方法
 
@@ -38,7 +38,7 @@
 
 | 事件 | 许可、输出和诊断 | 结果 / HTTP（先 Classic，后 Hybrid） | 失用 ms | 依赖与边界 |
 |---|---|---|---|---|
-| NLU · `nlu_won` | 有效，指令一次。NLU 优先胜，迟到模型 `RECEIVED → LOST/command_already_won` | 两者 ok/end | 7.0802 / 15.5784 | 保留同轮落败计算。仅此行的 Classic 子集待讨论，排除 S2S、对话退出和已开始任务 |
+| NLU · `nlu_won` | 有效，指令一次。NLU 优先胜，迟到模型 `RECEIVED → LOST/command_already_won` | 两者 ok/end | 7.0802 / 15.5784 | 保留同轮落败计算。Classic 已排队项也照常保留，不改 S2S、对话退出或已开始任务 |
 | CONSUMER · 同样 `nlu_won` | 同上，独立订阅者实际读取模型正文 | 两者 ok/end | 排除 | 共享、可能晚到的订阅或用途不明均保留，不能从当前无人读取推断独占 |
 | DEVICE · 端侧本地胜 | 有效，端侧只输出本地结果。云仍 `llm_reply`，迟到提交得到 `AlreadyOutput` | 两者 ok/end | 1.2606 / 1.8725 | 两级独立，云端无可靠失用信号，不为本地胜出发送取消 |
 | STOP · `stopWaiting` | 有效，等待返回空，拦住音频，后台仍 `llm_reply` | 两者 ok/end | 排除 | 仅释放等待者。标记后仍占 2.5951 / 1.2596 ms，用途未知，不能升级为撤权 |
@@ -89,19 +89,19 @@
 
 **解释限制**　`submitted < lost < started` 只给出基线时序下的候选上界。`submitted` 在执行器接纳之前，`started` 在出队之后。原始行没有胜出瞬间的队列成员或独占证明，能确认可原子移除的数量下界仍为零。移除也可能让后续请求更早开始，使原本可撤的一部分转为在途。不能把 100% 当成预计降幅。三次同种子重复共享主机，每后端 27 个池并发，预热与其他作业重叠。每秒 5 次、命中 50% 的单次拒绝数为 Classic 25–38、Hybrid 29–38。有效排队 p95 分别为 6537–6636 和 6581–6684 ms（取整）。各次到达偏差 p95 为 1.74–6.88 ms。重复范围不能当作独立置信区间或后端排名。JFR 有 Windows PDH 告警。固定 ASR/NLU 和本地 MockWebServer 仅验证业务路由。没有测生产分布、远端计费、语音全链路或策略 A/B。
 
-## 备选方案与用户可确认的最小范围
+## 备选方案与本轮未采纳的最小实验
 
 | 选项 | 收益依据与成本 | 技术结论 |
 |---|---|---|
 | 保留原行为 | 保持输出、独立消费、迟到诊断和封板边界。承担高压排队、拒绝和上表线程占用 | 当前全部事件采用 |
-| 只撤仍排队的独占项 | Classic 高压窗口值得验证。需要精确任务句柄、独占证明、原子移除和独立诊断。无法补救此前的拒绝 | 仅提请确认下列实验。Hybrid 暂缓，不能暗含跳过提交 |
+| 只撤仍排队的独占项 | Classic 高压时有较长的时间窗口。需要精确任务句柄、独占证明、原子移除和独立诊断。无法补救此前的拒绝 | 本轮不执行。排除 Hybrid，不能暗含跳过提交 |
 | 中止已运行任务 | 高压命中样本未显示额外覆盖。低压存在占用，但需跨阶段追踪 HTTP、线程、工具、共享消费和不可逆提交。现有取消可连带中断执行 | 不建议纳入。继续原有正式撤权、期限和关闭清理 |
 
-**供用户确认，尚未批准**　可以维持原行为。若选择隔离实验，建议只验证以下情形。
+**历史技术建议（未获授权）**　以下仅为本次评估过的最小范围，留供将来复核。
 
 > Classic 批量 PCM 业务路径中，已校验的云端 `climate.power_on` 以 `nlu_won` 唯一胜出。仅尝试移除同轮已入队、尚未出队、无后续消费者的独占 DeepSeek 模型任务。排除所有在途工作。实验不含上线。
 
-若选择实验，还需一起确认以下边界。
+只有未来获得新的明确授权，才可按重新确认的范围开展实验。下列约束用于复核原建议，不构成本轮实施计划。
 
 1. **对象与竞争。** 主体、会话、物理代、轮次与分段、精确任务实例全部匹配。只接受胜出时已登记且能证明没有其他或未来消费者的任务。未登记、提交前、已取走、已运行、阶段切换、用途不明、重连同 ID、已有工具或外部提交，一律不动，不在后续阶段补取消。排除 Hybrid、文本、流式、闲聊/S2S、其他指令和表中其他事件。禁止按裸 ID 或会话批撤。
 2. **执行证据。** 仅允许对真实队列中该对象做一次与出队互斥的移除。失败或输给出队便让原任务继续。移除成功后才由撤队方结清该任务的 future、计时和队列账，要求零开始、零 HTTP、零工具、零线程释放记账。不得先取消结果 future 试探。[DeepSeek 现有异常清理](../../AutoVoiceServer/llm/src/main/java/com/autovoice/server/llm/DeepSeekLlmProvider.java)可先取消 HTTP 和工作线程再尝试移除。仲裁线程不等待网络，锁内不触发回调。
@@ -109,4 +109,4 @@
 4. **永久回归。** 保留 [SegmentPipelineTest](../../AutoVoiceServer/gateway/src/test/java/com/autovoice/server/gateway/SegmentPipelineTest.java) 的 `cloudOfflineHitInterceptsWithoutCancellingS2sCandidate`、`safetyTimeoutInterceptsProviderAndAbortsStartedAudioStream`、`stopWaitingReturnsNullWithoutCancellingProvider`、`stopWaitingNeverReleasesBufferedAudioPastGate` 保护。[RaceArbiterTest](../../AutoVoiceServer/arbitration/src/test/java/com/autovoice/server/arbitration/RaceArbiterTest.java) 的 `commandHitWinsThenLateLlmLoses`、`offlineDialogueExitWinsWithoutWaitingForLlmAndDoesNotCancelProducer`、`safetyTimeoutEmitsWonOnly` 原断言不变。[ProviderAuthorityTest](../../AutoVoiceServer/app/src/test/java/com/autovoice/server/gateway/ProviderAuthorityTest.java) 的 `edge` 仍要求撤权后零新增工作，`ordinaryNluWinLeavesModelRunning` 仍要求在途模型可完成。若获批，另设撤队正例和抢先出队、重复请求、延迟登记、跨会话、工具已提交、晚到订阅及关闭开关的负例，配合 `TurnIndexTest`、`ExactOperationTest`、`RaceArbiterDrainTest` 和 [T15 对账负例](../../tools/qa/turn-lifecycle/meter/audit.test.mjs)。
 5. **收益与回退。** 未来独立 R-3 实验开关默认关闭，本卡未创建。先确认主负载和诊断约定，再按 [ML-04](../superpowers/plans/2026-12-20-turn-lifecycle/acceptance.md#ml-04)、[ML-05](../superpowers/plans/2026-12-20-turn-lifecycle/acceptance.md#ml-05) 在同一候选固定 4/32、预算、种子、到达与延迟，交换开关顺序重跑全矩阵。建议用 Classic 每秒 5 次、命中 50% 作压力对照，同时看低压和零命中。该档不能代替经确认的主负载。按冻结口径主负载每千次失用线程毫秒下降 ≥50%，有效排队 p95 不增、有效完成率不降，单列拒绝、替代、移除和真实退出，不靠多拒绝获益。零基线不算比例。输出或动作差异、误伤、诊断不齐、余额不闭合或收益不达标均保持关闭，回到原路径复测，不重放已结算操作。重跑 ML、LAB、FULL、SC、NAV 与 T22，独立验收。
 
-本次没有策略或配置需要回退。撤回本记录即可回到 T15 文档状态。未取得用户签认前，[T17](../superpowers/plans/2026-12-20-turn-lifecycle/README.md#t17) 的 ML-04/05 记为 `NOT_APPLICABLE`，不得据本文改动保护测试、启动实施或扩大封板范围。
+本次没有策略或配置需要回退。撤回本记录即可回到 T15 文档状态。根据用户选择，[T17](../superpowers/plans/2026-12-20-turn-lifecycle/README.md#t17) 本轮关闭，ML-04/05 记为 `NOT_APPLICABLE`，不得据本文改动保护测试、启动实施或扩大封板范围。
