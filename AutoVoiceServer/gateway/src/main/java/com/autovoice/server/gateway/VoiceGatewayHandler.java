@@ -140,9 +140,14 @@ public final class VoiceGatewayHandler implements WebSocketHandler, AutoCloseabl
         String rejected = GatewayNavigationGuards.reject(st.navigation,type,bodyFields);
         if (rejected != null) {
             String segment = stringValue(bodyFields.get("segmentId"));
-            if ("text_request".equals(type))
-                downlink.sendTextError(session,st.ctx,rejected,"input context rejected",segment,stringValue(bodyFields.get("requestId")));
-            else downlink.sendError(session,st.ctx,rejected,"input context rejected",segment);
+            if ("audio_start".equals(type)) {
+                synchronized (st.turns) {
+                    if (st.capture != null) st.capture.sealed = true;
+                }
+            }
+            boolean text = "text_request".equals(type);
+            downlink.rejectInput(st, st.ctx, rejected, "input context rejected", segment,
+                    text ? stringValue(bodyFields.get("requestId")) : null, text);
             return;
         }
         switch (type) {

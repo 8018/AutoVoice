@@ -393,6 +393,36 @@ class TurnWaitRegistryTest {
         }
     }
 
+    @Test fun admissionErrorsLeaveOriginalWaitForItsReply() = runTest {
+        for (offer in listOf(false, true)) for (request in listOf(null, "u")) with(Fixture(this, offer)) {
+            client.connect()
+            val wait = bridge.waits.open("seg", "u", request)
+            wait.bind()
+            var settlements = 0
+            wait.deferred.invokeOnCompletion { settlements++ }
+            val ids = if (request == null) "" else ""","requestId":"u""""
+            for (code in listOf("BAD_SESSION", "INVALID_REQUEST", "BAD_TEXT_REQUEST",
+                    "UNSUPPORTED_CAPABILITY", "DUPLICATE_REQUEST", "DUPLICATE_TURN")) {
+                wire.receive("""{"type":"error","payload":{"sessionId":"s","code":"$code"}}""")
+            }
+            wire.receive("""{"type":"error","payload":{"segmentId":"seg","requestId":"v","code":"BAD_TEXT_REQUEST"}}""")
+            wire.receive("""{"type":"error","payload":{"segmentId":"other"$ids,"code":"DUPLICATE_REQUEST"}}""")
+            runCurrent()
+            assertEquals(0, settlements)
+            wire.receive("""{"type":"reply","payload":{"kind":"text","text":"once","segmentId":"seg"$ids}}""")
+            runCurrent()
+            assertEquals(1, settlements)
+            assertEquals("once", (wait.deferred.await() as com.autovoice.voicecore.TextReply).text)
+            assertEquals(0 to 0, bridge.waits.snapshot())
+
+            val other = bridge.waits.open("other", "u", request)
+            other.bind()
+            wire.receive("""{"type":"error","payload":{"segmentId":"other"$ids,"code":"BAD_SESSION"}}""")
+            runCurrent()
+            assertTrue(other.deferred.isCancelled)
+        }
+    }
+
     @Test fun strictTextCorrelation() = runTest {
         for (dual in listOf(false, true)) for (error in listOf(false, true)) with(Fixture(this)) {
             val result = async { runCatching { text.run("r", "test", utteranceId = "u") } }

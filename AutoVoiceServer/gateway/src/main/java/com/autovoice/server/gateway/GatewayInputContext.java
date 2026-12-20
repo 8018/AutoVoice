@@ -109,10 +109,8 @@ final class GatewayInputContext {
         }
         if (error != null) {
             if (newScope != null) businessDialogue.disconnect(newScope);
-            if (text) downlink.sendTextError(st.session,context,error,"business input context rejected",stringValue(payload.get("segmentId")),stringValue(payload.get("requestId")));
-            else {
-                downlink.sendError(st.session,context,error,"business input context rejected",stringValue(payload.get("segmentId")));
-            }
+            downlink.rejectInput(st, context, error, "business input context rejected",
+                    stringValue(payload.get("segmentId")), text ? stringValue(payload.get("requestId")) : null, text);
             return null;
         }
         context=context.withAttr(BusinessDialogue.ATTR_CONTEXT,input);

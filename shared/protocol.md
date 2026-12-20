@@ -100,7 +100,12 @@
 `utteranceId + segmentId`，各项均须提供。以首次受理的输入为准，重传不更新内容、
 不重置录音或截止时间、不再次执行业务，也不单独返回错误。录制、排队、处理以及
 终态等待写入均属在途，写线程取得终态发送权后结束。此约定不支持重发 PCM。
-缺少可信标识的坏信封不得沿用上一段的标识。
+缺少可信标识的坏信封不得沿用上一段的标识。准入拒绝保留原错误码。若错误的
+关联字段会命中同代在途等待（语音按 `segmentId`，文本按 `segmentId + requestId`，
+即使 `utteranceId` 不同），仅发送会话级 `error`，省略分段和请求 ID，不结算原等待。
+不同话语占用同一在途语音分段时拒绝新开始帧，返回会话级 `DUPLICATE_TURN`。
+被拒绝的开始帧封住原录音，保留已收 PCM 供 `audio_end` 处理，后续无标识 PCM
+在新开始帧获准前丢弃。可区分的拒绝仍回显新尝试的标识。
 其他重复 `requestId`（含不同分段、提交后或重连）在短期去重窗口内向新尝试返回
 `DUPLICATE_REQUEST`，不重放旧回复。已完成语音重发返回 `DUPLICATE_TURN`。
 排队满返回 `BUSY`。断开连接即关闭输出权限，客户端不得自动重试文本或音频。
@@ -216,7 +221,7 @@
 
 > **关联语义**：`segmentId` 由客户端生成、每轮话语唯一、不重复使用。服务端收到后记录为该话语的标识，
 > 在随后的 `pending`、`reply` 与 `error` payload 中原样回显（未携带时下行省略该字段）。客户端据此丢弃
-> 上一轮的迟到 `pending` / `reply` / `error`，避免串话。服务端侧字段：见 §4.4 / §4.5 / §4.8。
+> 上一轮的迟到 `pending` / `reply` / `error`，避免串话。与在途请求无法区分的准入拒绝按上述会话级错误处理。服务端侧字段：见 §4.4 / §4.5 / §4.8。
 
 ### 3.3 audio_end
 
@@ -539,7 +544,7 @@ operation:"start"|"delta"|"complete"|"error",text,speakText?}`。`delta.text` �
 | `sessionId` | string | 会话 ID（已握手时） |
 | `code` | string | 机器可读错误码（`BAD_HELLO` / `BAD_AUTH`（鉴权失败，随后 4001 关闭） / `SESSION_RECOVER_DENIED`（跨设备或恢复凭据无效，随后关闭；D02a） / `SESSION_EXPIRED`（会话过期，随后关闭；不带 sessionId 重连即可新建；D02a） / `BUSY`（上一段话语处理中，不关连接） / `ASR_FAILED` / `LLM_FAILED` / `TTS_FAILED` / `INTERNAL`） |
 | `message` | string | 人类可读错误说明 |
-| `segmentId` | string（可选） | 回显当前话语的 `segmentId`（§3.2，`tts_request` 失败时回显其 `segmentId`）；未携带时省略。端侧据此丢弃他轮（上一轮）迟到的 `error` |
+| `segmentId` | string（可选） | 回显当前话语的 `segmentId`（§3.2，`tts_request` 失败时回显其 `segmentId`）。未携带时省略。准入拒绝若会误关联在途等待，同时省略 `segmentId` 和 `requestId`。端侧据此丢弃他轮迟到的 `error` |
 
 ### 4.6 tts_response
 

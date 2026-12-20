@@ -357,6 +357,17 @@ final class GatewayDownlink {
         send(session, "error", payload);
     }
 
+    void rejectInput(GatewayConnection st, SessionContext context, String code, String message,
+                     String segment, String request, boolean text) {
+        if (st.ownsCorrelation(segment, request)) {
+            sendError(st.session, context, code, message, null);
+        } else if (text) {
+            sendTextError(st.session, context, code, message, segment, request);
+        } else {
+            sendError(st.session, context, code, message, segment);
+        }
+    }
+
     void sendTextError(WebSocketSession session, SessionContext context,
                        String code, String message, String segmentId, String requestId) {
         Map<String, Object> payload = new LinkedHashMap<>();
