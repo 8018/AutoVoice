@@ -1,4 +1,4 @@
-package com.autovoice.server.contracts;
+package com.autovoice.server.navigation;
 
 import java.util.regex.Pattern;
 import java.io.BufferedReader;
