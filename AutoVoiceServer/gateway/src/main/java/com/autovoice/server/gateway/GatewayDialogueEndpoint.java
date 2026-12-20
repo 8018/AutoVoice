@@ -12,6 +12,11 @@ import java.util.function.BooleanSupplier;
 /** Control work has separate bounded capacity; never queues behind speech processing. */
 final class GatewayDialogueEndpoint implements AutoCloseable {
     private static final ObjectMapper JSON = new ObjectMapper();
+    // The business runtime memoizes one future per accepted event. A retry may read
+    // its receipt, but cannot acquire fresh permission to stage the same proposal.
+    private record Submission(long epoch, DialogueEvent event) {}
+    private final Map<CompletableFuture<BusinessDialogue.EventResponse>, Submission> submissions =
+            java.util.Collections.synchronizedMap(new java.util.WeakHashMap<>());
     private final BusinessDialogue dialogue;
     private final GatewayDownlink downlink;
     private final ScheduledExecutorService timer;
@@ -28,7 +33,15 @@ final class GatewayDialogueEndpoint implements AutoCloseable {
     }
     void request(WebSocketSession socket,SessionContext context,DialogueEvent event,AtomicInteger pending,
                  Object outputLock,BooleanSupplier current) {
-        var output = downlink.guarded(downlink.handle(socket), event, current);
+        request(socket, context, event, pending, outputLock, current, () -> true);
+    }
+
+    void request(WebSocketSession socket, SessionContext context, DialogueEvent event, AtomicInteger pending,
+                 Object outputLock, BooleanSupplier current, BooleanSupplier latest) {
+        var writer = downlink.handle(socket);
+        var output = downlink.guarded(writer, event, current);
+        BooleanSupplier canPropose = () -> current.getAsBoolean() && latest.getAsBoolean();
+        var proposals = downlink.guarded(writer, event, canPropose);
         boolean priority=event.event()==DialogueEvent.Type.CLOSE || event.event()==DialogueEvent.Type.ADOPT_PROPOSAL;
         if(pending.incrementAndGet()>(priority?18:16)) {
             pending.decrementAndGet();
@@ -41,22 +54,22 @@ final class GatewayDialogueEndpoint implements AutoCloseable {
             timeout.cancel(false);pending.decrementAndGet();
             synchronized(outputLock) {
                 if(!current.getAsBoolean())return;
-                if(error!=null || value==null || value.receipt()==null
-                        || GatewayNavigationGuards.retired(value.proposal())
-                        || !event.eventId().equals(value.receipt().inReplyToEventId())
-                        || !event.businessTaskId().equals(value.receipt().businessTaskId())) {
-                    sendReceipt(output,socket,context,failure(event,DialogueEventResult.Status.INVALID_REQUEST));return;
+                if (error != null || value == null || !matches(event, value.receipt())) {
+                    sendReceipt(output, socket, context, failure(event, DialogueEventResult.Status.INVALID_REQUEST));
+                    return;
                 }
-                if(!current.getAsBoolean())return;
-                if(value.proposal()!=null && !dialogue.stage(context,value.proposal())) {
-                    if(!current.getAsBoolean())return;
-                    sendReceipt(output,socket,context,failure(event,DialogueEventResult.Status.STALE_REVISION));return;
-                }
-                if(!current.getAsBoolean())return;
-                sendReceipt(output,socket,context,value.receipt());
-                if(value.proposal()!=null && current.getAsBoolean()) {
+                // A committed event is independent of whether its directive may still be shown.
+                sendReceipt(output, socket, context, value.receipt());
+                var proposal = value.proposal();
+                if (proposal != null && value.receipt().status() == DialogueEventResult.Status.ACCEPTED
+                        && event.businessTaskId().equals(proposal.businessTaskId())
+                        && event.baseRevision() == proposal.baseRevision()
+                        && proposal.proposalId().equals(value.receipt().proposalId())
+                        && !GatewayNavigationGuards.retired(proposal)
+                        && canPropose.getAsBoolean() && dialogue.stage(context, proposal)
+                        && canPropose.getAsBoolean()) {
                     Map<String,Object> payload = new java.util.LinkedHashMap<>(Map.of("kind","dialogue","dialogue",value.proposal(),"inReplyToEventId",event.eventId()));
-                    sendEventFrame(output,socket,context,"reply",payload);
+                    sendEventFrame(proposals,socket,context,"reply",payload);
                 }
             }
         });
@@ -64,13 +77,45 @@ final class GatewayDialogueEndpoint implements AutoCloseable {
             (priority?controls:workers).execute(()->{
                 if(response.isDone() || !current.getAsBoolean()){response.completeExceptionally(new CancellationException());return;}
                 try {
+                    if (event.event() != DialogueEvent.Type.CLOSE && !latest.getAsBoolean()) {
+                        response.complete(new BusinessDialogue.EventResponse(
+                                failure(event, DialogueEventResult.Status.STALE_REVISION), null));
+                        return;
+                    }
                     var future=dialogue.event(context,event);
                     if(future==null)throw new IllegalStateException("missing event future");
-                    future.whenComplete((value,error)->{if(error!=null)response.completeExceptionally(error);else response.complete(value);});
+                    var submission = new Submission(writer.epoch, event);
+                    var original = submissions.putIfAbsent(future, submission);
+                    if (original != null && !original.equals(submission)) {
+                        // Includes revision and commandId, which the receipt wire format omits.
+                        response.complete(new BusinessDialogue.EventResponse(
+                                failure(event, DialogueEventResult.Status.EVENT_CONFLICT), null));
+                        return;
+                    }
+                    future.whenComplete((value, error) -> {
+                        if (error != null) response.completeExceptionally(error);
+                        else if (original != null && value != null)
+                            response.complete(new BusinessDialogue.EventResponse(value.receipt(), null));
+                        else response.complete(value);
+                    });
                 } catch(RuntimeException error){response.completeExceptionally(error);}
             });
         } catch(RejectedExecutionException full){response.complete(new BusinessDialogue.EventResponse(failure(event,DialogueEventResult.Status.BUSY),null));}
     }
+    private static boolean matches(DialogueEvent event, DialogueEventResult receipt) {
+        if (receipt == null || !event.eventId().equals(receipt.inReplyToEventId())
+                || !event.businessTaskId().equals(receipt.businessTaskId())) return false;
+        // Rejections may report a different current revision. CLOSE carries no revision.
+        if (receipt.status() != DialogueEventResult.Status.ACCEPTED
+                && receipt.status() != DialogueEventResult.Status.DUPLICATE) return true;
+        if (event.event() == DialogueEvent.Type.CLOSE) return true;
+        if (receipt.committedRevision() == null) return false;
+        long revision = receipt.committedRevision();
+        return (revision == event.baseRevision() || revision == event.baseRevision() + 1)
+                && (event.proposalId() == null || receipt.proposalId() == null
+                    || event.proposalId().equals(receipt.proposalId()));
+    }
+
     private static DialogueEventResult failure(DialogueEvent event,DialogueEventResult.Status status){return new DialogueEventResult(event.eventId(),event.businessTaskId(),status,null,null);}
     private void sendReceipt(GatewayDownlink output, WebSocketSession socket, SessionContext context, DialogueEventResult receipt) {
         sendEventFrame(output,socket, context, "dialogue_event_result", JSON.convertValue(receipt,new TypeReference<Map<String,Object>>(){}));

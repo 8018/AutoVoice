@@ -599,4 +599,51 @@ class NavigationInputParityTest {
         assertNull(fixture.inputs.current)
         assertTrue(fixture.effects.isEmpty())
     }
+
+    private fun Fixture.receiveFinal(id: String, text: String) {
+        inputs.transcript(id, text)
+        inputs.adopt(AdoptedTurn(id, "", cloud = true))
+    }
+
+    @Test fun finalSelectionIsConsumedOnce() = with(Fixture()) {
+        offer()
+        inputs.capture("choice")
+        receiveFinal("choice", "第二个")
+        receiveFinal("choice", "第一个")
+        assertEquals("B", effects.single().trip.stops.single().selectedId)
+    }
+
+    @Test fun finalConfirmationIsConsumedOnce() = with(Fixture()) {
+        inputs.capture("trip")
+        inputs.adopt(AdoptedTurn("trip", "先甲再乙再丙", proposal = multi("trip")))
+        inputs.presented(requireNotNull(panel))
+        assertEquals(Step.CONFIRM_TRIP, inputs.current!!.context.step)
+        inputs.capture("confirm")
+        receiveFinal("confirm", "确认导航")
+        receiveFinal("confirm", "确认导航")
+        assertTrue(effects.single().effect is TripEffect.Prepare)
+    }
+
+    @Test fun finalStopIsConsumedOnce() = with(Fixture("active")) {
+        inputs.capture("stop")
+        receiveFinal("stop", "结束导航")
+        receiveFinal("stop", "结束导航")
+        assertEquals(listOf("active"), stopped)
+    }
+
+    @Test fun retiredSpeechCannotDispatchAnyNavigationAction() {
+        for (words in listOf("第二个", "确认导航", "结束导航")) with(Fixture("active")) {
+            if (words == "确认导航") {
+                inputs.capture("trip")
+                inputs.adopt(AdoptedTurn("trip", "先甲再乙再丙", proposal = multi("trip")))
+                inputs.presented(requireNotNull(panel))
+            } else if (words == "第二个") offer()
+            inputs.capture("old")
+            inputs.connectionLost()
+            receiveFinal("old", words)
+            assertTrue(effects.isEmpty())
+            assertTrue(stopped.isEmpty())
+            assertEquals(0, externalStops)
+        }
+    }
 }
