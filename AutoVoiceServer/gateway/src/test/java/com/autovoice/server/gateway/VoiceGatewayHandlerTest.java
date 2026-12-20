@@ -1853,8 +1853,7 @@ class VoiceGatewayHandlerTest {
     }
 
     @Test
-    void errorEchoesSegmentIdWhenAudioStartCarriedOne() {
-        // 连接内多轮往返时 error 需携带本话语的 segmentId，端侧才能准确对账（丢弃他轮的 error）
+    void malformedEnvelopeCannotClaimRecordingSegment() throws Exception {
         VoiceGatewayHandler h = newHandler(asr("x"), llm("LLM"), ttsOk());
         StubSession s = open(h);
         String sid = handshake(h, s);
@@ -1866,9 +1865,12 @@ class VoiceGatewayHandlerTest {
         JsonNode error = parse(s.sent.get(1));
         assertEquals("error", error.get("type").asText());
         assertEquals("INTERNAL", error.get("payload").get("code").asText());
-        assertEquals("seg-1", error.get("payload").get("segmentId").asText(),
-                "error 应回显当前话语的 segmentId");
+        assertFalse(error.get("payload").has("segmentId"));
         assertEquals(sid, error.get("payload").get("sessionId").asText());
+        h.handleMessage(s, new BinaryMessage(new byte[]{1, 2}));
+        h.handleMessage(s, new TextMessage(audioEnd(sid)));
+        awaitReplyFor(s, "seg-1");
+        assertEquals(1, terminals(s, "seg-1").size());
     }
 
     @Test

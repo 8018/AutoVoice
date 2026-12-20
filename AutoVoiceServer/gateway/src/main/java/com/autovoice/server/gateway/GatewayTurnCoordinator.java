@@ -164,6 +164,20 @@ final class GatewayTurnCoordinator {
         }
     }
 
+    // Admission can retire before the writer claims the result. Owners survive both phases.
+    private static boolean inFlight(GatewayConnection st, String id, String segment, String request) {
+        if (id == null || segment == null || segment.isBlank()) return false;
+        synchronized (st.turns) {
+            for (var entry : st.owners.entrySet()) {
+                var ref = entry.getKey();
+                if (ref.epoch() == st.epoch && id.equals(ref.utteranceId()) && segment.equals(ref.segmentId())
+                        && Objects.equals(request, ref.requestId()))
+                    return entry.getValue().completion().awaitingCommit();
+            }
+            return false;
+        }
+    }
+
     /** audio_start：未握手不处理；开始累积，记录 utteranceId（优先采纳端侧值，缺失回退自增）与可选 segmentId。 */
     void onAudioStart(GatewayConnection st, Map<String, Object> payload) {
         if (st.ctx == null) {
@@ -171,18 +185,23 @@ final class GatewayTurnCoordinator {
         }
         // Binary frames have no identity. Even an invalid start ends the known PCM
         // boundary. Keep the previous bytes for audio_end, resume only on admission.
-        synchronized (st.turns) {
-            if (st.capture != null) st.capture.sealed = true;
-        }
         String segment = stringValue(payload.get("segmentId"));
         String id = stringValue(payload.get("utteranceId"));
-        if (!st.ctx.sessionId().equals(payload.get("sessionId"))) {
+        boolean validSession = st.ctx.sessionId().equals(payload.get("sessionId"));
+        boolean validFormat = Integer.valueOf(16000).equals(payload.get("sampleRate"))
+                && Integer.valueOf(1).equals(payload.get("channels"))
+                && "pcm_s16le".equals(payload.get("encoding"));
+        synchronized (st.turns) {
+            boolean retry = validSession && validFormat && inFlight(st, id, segment, null);
+            if (st.capture != null && !(retry && id.equals(st.capture.ref.utteranceId())
+                    && segment.equals(st.capture.ref.segmentId()))) st.capture.sealed = true;
+            if (retry) return;
+        }
+        if (!validSession) {
             downlink.sendError(st.session, st.ctx, "BAD_SESSION", "session mismatch", segment);
             return;
         }
-        if (!Integer.valueOf(16000).equals(payload.get("sampleRate"))
-                || !Integer.valueOf(1).equals(payload.get("channels"))
-                || !"pcm_s16le".equals(payload.get("encoding"))) {
+        if (!validFormat) {
             downlink.sendError(st.session, st.ctx, "INVALID_REQUEST", "unsupported audio format", segment);
             return;
         }
@@ -276,7 +295,7 @@ final class GatewayTurnCoordinator {
     void onAudioEnd(GatewayConnection st, Map<String, Object> payload) {
         if (st.ctx == null) return;
         if (!st.ctx.sessionId().equals(payload.get("sessionId"))) {
-            downlink.sendError(st.session, st.ctx, "BAD_SESSION", "session mismatch", st.segmentId);
+            downlink.sendError(st.session, st.ctx, "BAD_SESSION", "session mismatch", null);
             return;
         }
         GatewayConnection.Capture input;
@@ -350,6 +369,7 @@ final class GatewayTurnCoordinator {
                     requestId != null && requestId.length() <= 128 ? requestId : null);
             return;
         }
+        if (inFlight(st, request.utteranceId(), request.segmentId(), request.requestId())) return;
         var key = new TurnKey(st.deviceId != null ? st.deviceId : st.ctx.sessionId(), request.requestId());
         long token = System.nanoTime();
         if (acceptedTextRequests.putIfAbsent(key, token) != null) {

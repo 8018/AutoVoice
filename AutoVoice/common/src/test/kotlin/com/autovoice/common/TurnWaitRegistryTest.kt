@@ -371,6 +371,28 @@ class TurnWaitRegistryTest {
         }
     }
 
+    @Test fun retryRecordingsSettleOnlyAtOriginalReply() = runTest {
+        val dir = listOf("../../", "../", "").map { java.io.File(it + "shared/fixtures/protocol") }
+            .first { it.isDirectory }
+        for (kind in listOf("voice", "text")) with(Fixture(this, offer = false)) {
+            client.connect()
+            val wait = bridge.waits.open("original", "retry", if (kind == "text") "retry" else null)
+            wait.bind()
+            var settlements = 0
+            wait.deferred.invokeOnCompletion { settlements++ }
+            val frames = JsonParser.parseString(dir.resolve("retry-$kind.json").readText()).asJsonObject["frames"].asJsonArray
+            var replied = false
+            for (frame in frames.drop(1)) {
+                wire.receive(frame.toString())
+                runCurrent()
+                if (frame.asJsonObject["type"].asString == "reply") replied = true
+                assertEquals(if (replied) 1 else 0, settlements)
+            }
+            assertEquals("once", (wait.deferred.await() as com.autovoice.voicecore.TextReply).text)
+            assertEquals(0 to 0, bridge.waits.snapshot())
+        }
+    }
+
     @Test fun strictTextCorrelation() = runTest {
         for (dual in listOf(false, true)) for (error in listOf(false, true)) with(Fixture(this)) {
             val result = async { runCatching { text.run("r", "test", utteranceId = "u") } }

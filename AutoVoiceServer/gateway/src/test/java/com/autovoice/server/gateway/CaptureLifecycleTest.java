@@ -91,14 +91,21 @@ class CaptureLifecycleTest {
                 awaitReplyFor(s, "seg-b");
             }
             if (!state.equals("control")) {
+                GatewayWriteOrderTest.awaitWrites(st.writer);
                 h.handleMessage(s, new TextMessage(audioStartWithUtteranceId(sid, "seg-a", "a")));
                 h.handleMessage(s, new BinaryMessage(new byte[]{99}));
                 GatewayWriteOrderTest.awaitWrites(st.writer);
-                assertTrue(terminals(s, "seg-a").stream().anyMatch(frame ->
+                if (state.equals("processing") && phase == 0) {
+                    assertTrue(terminals(s, "seg-a").isEmpty());
+                } else assertTrue(terminals(s, "seg-a").stream().anyMatch(frame ->
                         (state.equals("full") ? "BUSY" : "DUPLICATE_TURN").equals(frame.at("/payload/code").asText())));
             }
             assertTrue(st.owners.get(ref).permit().allowsOutput(), state);
             gate.complete(Reply.ofText("a"));
+            if (state.equals("processing") && phase == 0) {
+                awaitReplyFor(s, "seg-a");
+                assertEquals(1, terminals(s, "seg-a").size());
+            }
             if (phase < 2) h.handleMessage(s, new TextMessage(audioEnd(sid)));
             h.handleMessage(s, new TextMessage(audioEnd(sid)));
             awaitReplyFor(s, "seg-b");

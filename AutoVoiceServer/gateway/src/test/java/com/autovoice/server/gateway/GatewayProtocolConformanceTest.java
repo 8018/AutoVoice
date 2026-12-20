@@ -79,6 +79,8 @@ class GatewayProtocolConformanceTest {
         Files.createDirectories(RECORD_DIR);
         recordHelloReady();
         recordTextRequest();
+        recordRetry(false);
+        recordRetry(true);
         recordAudioStartEnd();
         recordTravelStart();
         recordNewsStart();
@@ -123,6 +125,37 @@ class GatewayProtocolConformanceTest {
             handler.handleMessage(s, new TextMessage(frame("text_request", payload)));
             awaitReplyFor(s, "seg-text-1");
             emit("text-request", s);
+        }
+    }
+
+    private void recordRetry(boolean text) throws Exception {
+        var started = new CountDownLatch(1);
+        var held = new CompletableFuture<Reply>();
+        LlmProvider llm = (input, ctx) -> {
+            started.countDown();
+            return held;
+        };
+        try (var handler = new VoiceGatewayHandler(new ClassicOnlineSpeechProvider((pcm, ctx) -> "speech", llm),
+                ttsOk(), NluService.NONE, new SessionRegistry(), options().build())) {
+            var s = open(handler);
+            var sid = handshake(handler, s);
+            var start = new TextMessage(text ? VoiceGatewayHandlerTest.textRequest(sid, "retry", "original", "hello")
+                    : audioStart(sid, "original", "retry"));
+            handler.handleMessage(s, start);
+            if (!text) {
+                handler.handleMessage(s, new BinaryMessage(new byte[]{1, 2}));
+                handler.handleMessage(s, new TextMessage(audioEnd(sid)));
+            }
+            assertTrue(started.await(5, TimeUnit.SECONDS));
+            awaitType(s, "pending");
+            handler.handleMessage(s, start);
+            if (text) handler.handleMessage(s, new TextMessage(
+                    VoiceGatewayHandlerTest.textRequest(sid, "retry", "other", "hello")));
+            held.complete(Reply.ofText("once"));
+            awaitReplyFor(s, "original");
+            handler.handleMessage(s, start);
+            GatewayWriteOrderTest.awaitWrites(handler.handshake().connection(s).writer);
+            emit(text ? "retry-text" : "retry-voice", s);
         }
     }
 
