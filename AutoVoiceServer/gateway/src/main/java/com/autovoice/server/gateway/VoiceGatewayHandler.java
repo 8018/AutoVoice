@@ -132,7 +132,7 @@ public final class VoiceGatewayHandler implements WebSocketHandler, AutoCloseabl
             msg = GatewayCodec.decode(tm.getPayload());
         } catch (IllegalArgumentException e) {
             downlink.sendError(session, st.ctx, errorCodeOf(tm.getPayload()),
-                    "invalid message: " + e.getMessage(), st.segmentId);
+                    "invalid message: " + e.getMessage(), null);
             return;
         }
         String type = (String)msg.get("type");

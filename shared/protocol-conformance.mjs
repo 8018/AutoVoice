@@ -17,6 +17,8 @@ const gatewayCheck = ajv.compile(readJson("contracts/gateway-messages.schema.jso
 export const REQUIRED_SCENARIOS = Object.freeze([
   "hello-ready",
   "text-request",
+  "retry-text",
+  "retry-voice",
   "audio-start-end",
   "travel-start",
   "news-start",
@@ -124,6 +126,30 @@ function checkSemantics(transcript, push) {
         requestId: "req-text-1",
       }, "text reply");
       break;
+
+    case "retry-text":
+    case "retry-voice": {
+      const text = transcript.scenario === "retry-text";
+      const error = (segmentId) => ({
+        sessionId: NORMALIZED_SESSION_ID, segmentId,
+        ...(text ? { requestId: "retry", code: "DUPLICATE_REQUEST", message: "request already accepted" }
+                 : { code: "DUPLICATE_TURN", message: "turn already completed" }),
+      });
+      expectTypes(push, frames, text
+        ? ["ready", "pending", "error", "decision", "reply", "error"]
+        : ["ready", "asr_turn_started", "asr_partial", "pending", "decision", "reply", "error"]);
+      expectFramePayloads(push, frames, [
+        readyPayload("1.1", ["text_recognition_v1"]),
+        ...(text ? [] : [{ segmentId: "original" }, { segmentId: "original", text: "speech", isFinal: true }]),
+        { segmentId: "original", text: "正在处理，请稍候" },
+        ...(text ? [error("other")] : []),
+        decisionPayload("retry"),
+        { segmentId: "original", kind: "text", text: "once", speakText: "once",
+          ...(text ? { requestId: "retry" } : { asrText: "speech" }) },
+        error("original"),
+      ], "retry before and after reply");
+      break;
+    }
 
     case "audio-start-end":
       expectTypes(push, frames, ["ready", "asr_turn_started", "asr_partial", "decision", "reply"]);
@@ -405,6 +431,18 @@ export function validateTranscriptSet(transcripts, label = "transcripts") {
  */
 export function runTamperSelfTests(transcripts) {
   const cases = [
+    {
+      label: "misdirect duplicate rejection to original text wait",
+      scenario: "retry-text",
+      schemaMustAccept: true,
+      mutate({ frames }) { frames[2].payload.segmentId = "original"; },
+    },
+    {
+      label: "reject original voice before reply",
+      scenario: "retry-voice",
+      schemaMustAccept: true,
+      mutate({ frames }) { frames.splice(4, 0, frames.pop()); },
+    },
     {
       label: "terminal references next request",
       scenario: "terminal-text-superseded",

@@ -49,6 +49,15 @@ final class TurnCompletion {
         }
     }
 
+    boolean awaitingCommit() {
+        synchronized (connection.turns) {
+            if (!addressable || connection.closed || committed != null) return false;
+            // A legacy peer gets no frame for a silent withdrawal.
+            return selected == null || selected == Outcome.RESULT || selected == Outcome.ERROR
+                    || selected == Outcome.TIMED_OUT && processing || connection.turnTerminal;
+        }
+    }
+
     boolean begin() {
         synchronized (connection.turns) {
             if (!active()) return false;
