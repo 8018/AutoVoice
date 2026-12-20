@@ -97,7 +97,7 @@ class GatewayWriteOrderTest {
             var ref = new TurnRef(st.epoch, "u", "s", null, 1);
             var permit = new TurnOutputPermit("u", "s");
             var token = new TurnCompletion(st, ref, permit, link, false);
-            st.owners.put(ref, new GatewayConnection.Owner(null, permit, token, () -> true));
+            st.owners.put(ref, new GatewayConnection.Owner(null, permit, token, new GatewayConnection.Operations()));
             token.result(out -> out.send(socket, "reply", Map.of("kind", "text", "text", "ok")));
             assertTrue(socket.entered.await(2, TimeUnit.SECONDS));
             assertNull(token.receipt());
@@ -120,7 +120,7 @@ class GatewayWriteOrderTest {
             var ref = new TurnRef(st.epoch, "u", "s", null, 1);
             var permit = new TurnOutputPermit("u", "s");
             var token = new TurnCompletion(st, ref, permit, link, true);
-            st.owners.put(ref, new GatewayConnection.Owner(null, permit, token, () -> true));
+            st.owners.put(ref, new GatewayConnection.Owner(null, permit, token, new GatewayConnection.Operations()));
             link.sendPending(socket, "s");
             assertTrue(socket.entered.await(2, TimeUnit.SECONDS));
             token.streamHead(out -> out.send(socket, "audio_reply_start", Map.of()));
@@ -150,7 +150,7 @@ class GatewayWriteOrderTest {
             var ref = new TurnRef(st.epoch, "utterance", "segment", "request", 1);
             var permit = new TurnOutputPermit("utterance", "segment");
             var token = new TurnCompletion(st, ref, permit, link, false);
-            st.owners.put(ref, new GatewayConnection.Owner(null, permit, token, () -> true));
+            st.owners.put(ref, new GatewayConnection.Owner(null, permit, token, new GatewayConnection.Operations()));
             try {
                 var producer = CompletableFuture.runAsync(() -> {
                     if (stream) token.streamHead(out -> out.send(socket, "audio_reply_start", Map.of()));

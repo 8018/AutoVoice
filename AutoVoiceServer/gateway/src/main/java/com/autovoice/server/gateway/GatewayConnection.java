@@ -75,12 +75,42 @@ final class GatewayConnection {
     final TurnAdmission<GatewayTurnCoordinator.Pending> turns = new TurnAdmission<>(epoch);
     final ConcurrentMap<TurnRef, Owner> owners = new ConcurrentHashMap<>();
     record Owner(SessionContext context, TurnOutputPermit permit, TurnCompletion completion,
-                 java.util.function.BooleanSupplier release) {}
+                 Operations operations) {
+        java.util.function.BooleanSupplier release() { return operations::release; }
+    }
+
+    /** Revocation and registration can arrive in either order. Run external code outside the monitor. */
+    static final class Operations {
+        private java.util.List<Runnable> actions = new java.util.ArrayList<>();
+        private boolean cancelled;
+
+        void bind(Runnable action) {
+            synchronized (this) {
+                if (actions != null) actions.add(action);
+                if (!cancelled) return;
+            }
+            cleanup(action);
+        }
+
+        synchronized boolean release() {
+            actions = null;
+            return true;
+        }
+
+        void cancel() {
+            java.util.List<Runnable> pending;
+            synchronized (this) {
+                if (actions == null) return;
+                pending = actions;
+                actions = null;
+                cancelled = true;
+            }
+            pending.forEach(GatewayConnection::cleanup);
+        }
+    }
 
     void cancelProvider(Owner owner) {
-        if (owner == null || !owner.release().getAsBoolean()) return;
-        try { online.cancel(owner.context(), owner.permit().utteranceId()); }
-        catch (RuntimeException ignored) { /* Other turns still need to be released. */ }
+        if (owner != null) owner.operations().cancel();
     }
 
     void revoke(TurnAdmission.Transition<GatewayTurnCoordinator.Pending> change) {
@@ -143,17 +173,26 @@ final class GatewayConnection {
             var ref = work.ref();
             var permit = work.outputPermit();
             var deadline = work.deadline();
+            var connection = new java.lang.ref.WeakReference<>(this);
+            var completion = new java.lang.ref.WeakReference<>(work.completion());
+            var delivery = new java.lang.ref.WeakReference<>(downlink);
             Queue<DecisionEntry> decisions = new ConcurrentLinkedQueue<>();
             DecisionSink sink = entry -> {
-                if (permit.allowsOutput() && turns.snapshot().processing() == ref) decisions.add(entry);
+                var current = connection.get();
+                if (current != null && permit.allowsOutput() && current.turns.snapshot().processing() == ref) decisions.add(entry);
             };
             var arbiter = new RaceArbiter(safetyTimeoutMs, nluGraceMs, deadline.bound(scheduler), sink,
                     (uid, event) -> {
                         SegmentPipeline.recordArbiterEvent(recorder, uid, event);
-                        if (event.kind() == CloudArbiterEvent.Kind.PENDING && !closed && deadline.remainingNanos() > 0
-                                && turns.snapshot().processing() == ref && permit.allowsOutput()) {
-                            downlink.guarded(writer, ref, work.completion()::contentAllowed)
-                                    .sendPending(session, event.segmentId());
+                        var current = connection.get();
+                        if (event.kind() != CloudArbiterEvent.Kind.PENDING) return;
+                        var target = completion.get();
+                        var output = delivery.get();
+                        if (output != null && current != null && target != null
+                                && !current.closed && deadline.remainingNanos() > 0
+                                && current.turns.snapshot().processing() == ref && permit.allowsOutput()) {
+                            output.guarded(current.writer, ref, target::contentAllowed)
+                                    .sendPending(current.session, event.segmentId());
                         }
                     });
             return new Processing(arbiter, new SegmentPipeline(online, arbiter, nlu, sink, recorder), decisions);

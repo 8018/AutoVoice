@@ -5,6 +5,7 @@ import com.autovoice.server.contracts.DialogueControlNlu;
 import com.autovoice.server.contracts.LlmProvider;
 import com.autovoice.server.contracts.OnlineAsrSink;
 import com.autovoice.server.contracts.OnlineAudioSink;
+import com.autovoice.server.contracts.OperationSink;
 import com.autovoice.server.contracts.OnlineSpeechProvider;
 import com.autovoice.server.contracts.OnlineSpeechResult;
 import com.autovoice.server.contracts.OnlineSpeechStream;
@@ -131,15 +132,15 @@ public final class HybridBusinessChatSpeechProvider
             return CompletableFuture.failedFuture(new IllegalStateException("hybrid provider is closed"));
         }
         if (isChatting(context)) {
-            return track(context, utteranceId, processChat(pcm16k, context, utteranceId, audioSink, null));
+            return track(context, utteranceId, audioSink, processChat(pcm16k, context, utteranceId, audioSink, null));
         }
         AtomicReference<CompletableFuture<?>> stage = new AtomicReference<>();
         CompletableFuture<OnlineSpeechResult> out = new CompletableFuture<>() {
             @Override public boolean cancel(boolean mayInterruptIfRunning) {
-                CompletableFuture<?> running = stage.get();
+                if (!super.cancel(mayInterruptIfRunning)) return false;
+                CompletableFuture<?> running = stage.getAndSet(null);
                 if (running != null) running.cancel(mayInterruptIfRunning);
-                if (utteranceId != null) chatSpeech.cancel(utteranceId);
-                return super.cancel(mayInterruptIfRunning);
+                return true;
             }
         };
         CompletableFuture<String> transcript;
@@ -170,6 +171,7 @@ public final class HybridBusinessChatSpeechProvider
                 CompletableFuture<OnlineSpeechResult> routed = route(
                         context, utteranceId, text, text, audioSink);
                 stage.set(routed);
+                if (out.isCancelled() && stage.compareAndSet(routed, null)) routed.cancel(true);
                 routed.whenComplete((result, error) -> {
                     if (error != null) out.completeExceptionally(error);
                     else out.complete(result);
@@ -178,10 +180,7 @@ public final class HybridBusinessChatSpeechProvider
                 out.completeExceptionally(syncError);
             }
         });
-        if (utteranceId != null && !utteranceId.isBlank()) {
-            active.put(requestKey(context, utteranceId), out);
-        }
-        return out;
+        return track(context, utteranceId, audioSink, out);
     }
 
     @Override
@@ -192,19 +191,20 @@ public final class HybridBusinessChatSpeechProvider
             return null;
         }
         StreamingAsrSession session = streaming.start(context, asrSink);
-        return new OnlineSpeechStream() {
+        return new OperationSink.Stream() {
             @Override public synchronized void append(byte[] chunk) {
                 if (chunk == null || chunk.length == 0) return;
                 session.append(chunk);
             }
-            @Override public CompletableFuture<OnlineSpeechResult> finish() {
+            @Override public CompletableFuture<OnlineSpeechResult> finish(OperationSink documents) {
+                OnlineAudioSink output = documents == null ? audioSink : documents;
                 return session.finishWithin(streaming.finishTimeoutMs(), TimeUnit.MILLISECONDS)
                         .thenCompose(text -> {
                     if (text == null || text.isBlank()) {
                         return CompletableFuture.failedFuture(new IllegalStateException("ASR returned blank text"));
                     }
-                    return track(context, utteranceId, route(
-                            context, utteranceId, text.trim(), text.trim(), audioSink));
+                    return track(context, utteranceId, output, route(
+                            context, utteranceId, text.trim(), text.trim(), output));
                 });
             }
             @Override public void cancel() { session.cancel(); }
@@ -212,10 +212,12 @@ public final class HybridBusinessChatSpeechProvider
     }
 
     private CompletableFuture<OnlineSpeechResult> track(
-            SessionContext context, String utteranceId, CompletableFuture<OnlineSpeechResult> future) {
+            SessionContext context, String utteranceId, OnlineAudioSink sink, CompletableFuture<OnlineSpeechResult> future) {
         if (utteranceId != null && !utteranceId.isBlank()) {
             active.put(requestKey(context, utteranceId), future);
         }
+        OperationSink.bindFuture(sink, future);
+        if (closed.get()) future.cancel(true);
         return future;
     }
 
@@ -250,7 +252,7 @@ public final class HybridBusinessChatSpeechProvider
         if (closed.get()) return CompletableFuture.failedFuture(new IllegalStateException("hybrid provider is closed"));
         if (text == null || text.isBlank()) return CompletableFuture.failedFuture(new IllegalArgumentException("text input is blank"));
         if (isChatting(context)) return CompletableFuture.failedFuture(new IllegalStateException("realtime chat domain is active"));
-        return track(context, utteranceId, route(context, utteranceId, text, "", sink));
+        return track(context, utteranceId, sink, route(context, utteranceId, text, "", sink));
     }
 
     private CompletableFuture<OnlineSpeechResult> route(SessionContext context,
@@ -288,13 +290,18 @@ public final class HybridBusinessChatSpeechProvider
             byte[] pcm16k, SessionContext context, String utteranceId,
             OnlineAudioSink audioSink, Intent forcedIntent) {
         OnlineAudioSink controlled = controlSink(audioSink, forcedIntent, context);
-        return chatSpeech.process(pcm16k, context, utteranceId, controlled).thenApply(result -> {
+        var source = chatSpeech.process(pcm16k, context, utteranceId, controlled);
+        var mapped = source.thenApply(result -> {
             Reply reply = forcedIntent == null ? result.reply() : withIntent(result.reply(), forcedIntent);
             if (isConversationIntent(reply.intent(), "exit_chat")) {
                 chatSessions.remove(sessionKey(context));
             }
             return new OnlineSpeechResult(reply, "");
         });
+        mapped.whenComplete((value, error) -> {
+            if (mapped.isCancelled()) source.cancel(true);
+        });
+        return mapped;
     }
 
     private OnlineAudioSink controlSink(OnlineAudioSink downstream, Intent forcedIntent,
@@ -412,7 +419,6 @@ public final class HybridBusinessChatSpeechProvider
         } else {
             active.cancelTurn(utteranceId);
         }
-        chatSpeech.cancel(utteranceId);
         businessDelegate.cancel(context, utteranceId);
     }
 

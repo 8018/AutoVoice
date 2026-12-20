@@ -3,6 +3,7 @@ package com.autovoice.server.gateway;
 import com.autovoice.server.contracts.Intent;
 import com.autovoice.server.contracts.NewsSlot;
 import com.autovoice.server.contracts.OnlineAudioSink;
+import com.autovoice.server.contracts.OperationSink;
 import com.autovoice.server.contracts.OnlineSpeechProvider;
 import com.autovoice.server.contracts.SessionContext;
 import org.slf4j.Logger;
@@ -120,7 +121,11 @@ final class GatewayStreamEndpoint implements AutoCloseable {
         if (owner == null) return OnlineAudioSink.NOOP;
         var completion = owner.completion();
         String segmentId = ref.segmentId();
-        return new OnlineAudioSink() {
+        return new OperationSink() {
+            @Override public java.util.function.Consumer<Runnable> cancellationRegistrar() {
+                return owner.operations()::bind;
+            }
+
             private final long startedAtNanos = System.nanoTime();
             private final TravelDocumentInterceptor documentInterceptor = new TravelDocumentInterceptor(
                     () -> allowed() && outputPermit == st.travelReady.get(utteranceId),

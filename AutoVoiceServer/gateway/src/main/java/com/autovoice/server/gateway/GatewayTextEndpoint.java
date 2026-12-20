@@ -8,6 +8,7 @@ import com.autovoice.server.contracts.OnlineTextProvider;
 import com.autovoice.server.contracts.Reply;
 import com.autovoice.server.contracts.SessionContext;
 import com.autovoice.server.contracts.OnlineAudioSink;
+import com.autovoice.server.contracts.OperationSink;
 
 import java.util.Map;
 import java.util.Objects;
@@ -92,11 +93,7 @@ final class GatewayTextEndpoint {
         CompletableFuture<OnlineSpeechResult> future = denied
                 ? CompletableFuture.completedFuture(new OnlineSpeechResult(Reply.ofText(ContentSafety.REFUSAL), ""))
                 : provider.processText(
-                request.text(), inputContext, request.utteranceId(), new OnlineAudioSink() {
-                    @Override public void onDocument(String operation, String text) {
-                        sink.onDocument(operation, text);
-                    }
-                });
+                request.text(), inputContext, request.utteranceId(), OperationSink.documents(sink));
         if (TIMING) future = future.whenComplete((v,e) -> modelEnd.set(System.nanoTime()));
         CompletableFuture<?> selected = future;
         if (arbiter != null) {
