@@ -1,6 +1,7 @@
 package com.autovoice.server.navigationcap;
 
 import com.autovoice.server.contracts.RequestLocation;
+import com.autovoice.server.contracts.StageGate;
 import com.fasterxml.jackson.databind.ObjectMapper;
 import org.junit.jupiter.api.Test;
 import java.time.Clock;
@@ -10,6 +11,10 @@ import static org.junit.jupiter.api.Assertions.*;
 
 class AmapLocationContextTest {
     private final ObjectMapper json = new ObjectMapper();
+    private RequestLocation enrich(AmapRoutePreview service, RequestLocation location) {
+        return service.enrichLocation(location, System.nanoTime() + 2_500_000_000L, "test", StageGate.OPEN);
+    }
+
     private RequestLocation fix(String crs) {
         long now = System.currentTimeMillis();
         return RequestLocation.parse(Map.of("version", 1, "latitude", 39.907291,
@@ -28,12 +33,12 @@ class AmapLocationContextTest {
             return json.readTree("{\"status\":\"1\",\"regeocode\":{\"addressComponent\":{\"city\":[],\"province\":\"北京市\"}}}");
         });
         var original = fix("WGS84");
-        var enriched = service.enrichLocation(original);
+        var enriched = enrich(service, original);
         assertEquals("北京市", enriched.city());
         assertEquals(39.908722, enriched.amapLatitude());
         assertEquals(original.ageMs(), enriched.ageMs());
         assertFalse(enriched.nearbyUsable(System.currentTimeMillis()));
-        assertEquals(enriched, service.enrichLocation(original));
+        assertEquals(enriched, enrich(service, original));
         assertEquals(2, calls.get());
     }
     @Test void conversionFailureNeverUsesWgs84AsAmapPositionOrInventsCity() {
@@ -41,7 +46,7 @@ class AmapLocationContextTest {
             assertEquals("/v3/assistant/coordinate/convert", path);
             return json.readTree("{\"status\":\"0\"}");
         });
-        var result = service.enrichLocation(fix("WGS84"));
+        var result = enrich(service, fix("WGS84"));
         assertNull(result.city());
         assertNull(result.amapLatitude());
     }
@@ -49,7 +54,7 @@ class AmapLocationContextTest {
         for (String reply : new String[]{"{\"status\":\"0\"}",
                 "{\"status\":\"1\",\"regeocode\":{\"addressComponent\":{\"city\":[],\"province\":\"四川省\"}}}"}) {
             var service = new AmapRoutePreview(Clock.systemUTC(), (path, params) -> json.readTree(reply));
-            assertNull(service.enrichLocation(fix("GCJ02")).city());
+            assertNull(enrich(service, fix("GCJ02")).city());
         }
     }
     @Test void conversionAndGeocodingShareOneDeadlineAndExpiredWorkMakesNoQuery() {
@@ -59,7 +64,8 @@ class AmapLocationContextTest {
             @Override public com.fasterxml.jackson.databind.JsonNode get(String path, Map<String, String> params) {
                 throw new AssertionError("must use deadline-aware query");
             }
-            @Override public com.fasterxml.jackson.databind.JsonNode get(String path, Map<String, String> params, long timeout) throws java.io.IOException {
+            @Override public com.fasterxml.jackson.databind.JsonNode get(String path, Map<String, String> params, long timeout, StageGate gate) throws java.io.IOException {
+                gate.start();
                 budgets.add(timeout);
                 calls.incrementAndGet();
                 if (path.contains("convert")) {
@@ -70,11 +76,11 @@ class AmapLocationContextTest {
             }
         });
         var location = fix("WGS84");
-        service.enrichLocation(location, System.nanoTime() + java.util.concurrent.TimeUnit.MILLISECONDS.toNanos(200));
+        service.enrichLocation(location, System.nanoTime() + java.util.concurrent.TimeUnit.MILLISECONDS.toNanos(200), "test", StageGate.OPEN);
         assertEquals(2, calls.get());
         assertTrue(budgets.get(1) < budgets.get(0));
         assertTrue(budgets.get(0) <= 200);
         var expired = new AmapRoutePreview(Clock.systemUTC(), (path, params) -> { throw new AssertionError("expired"); });
-        assertNull(expired.enrichLocation(location, System.nanoTime() - 1).city());
+        assertNull(expired.enrichLocation(location, System.nanoTime() - 1, "test", StageGate.OPEN).city());
     }
 }

@@ -1,5 +1,6 @@
 package com.autovoice.server.app;
 
+import com.autovoice.server.contracts.StageGate;
 import com.autovoice.server.contracts.RequestLocation;
 import com.autovoice.server.contracts.SessionContext;
 import org.junit.jupiter.api.Test;
@@ -21,14 +22,14 @@ class BusinessLocationContextTest {
         var started = new CountDownLatch(1);
         var thread = new AtomicReference<Thread>();
         var registry = mock(LocationContextService.Source.class);
-        when(registry.enrichLocation(eq(context), anyLong())).thenAnswer(ignored -> {
+        when(registry.enrichLocation(eq(context), anyLong(), eq(StageGate.OPEN))).thenAnswer(ignored -> {
             thread.set(Thread.currentThread());
             started.countDown();
             release.await(5, TimeUnit.SECONDS);
             return RequestLocation.attach(context, location.enriched(39.901, 116.405, "北京市"));
         });
         try (var enricher = new LocationContextService(registry, 1, 1, 200)) {
-            var future = enricher.enrich(context);
+            var future = enricher.enrich(context, StageGate.OPEN);
             assertTrue(started.await(1, TimeUnit.SECONDS));
             assertNotSame(Thread.currentThread(), thread.get());
             assertFalse(future.isDone());
@@ -49,7 +50,7 @@ class BusinessLocationContextTest {
         var started = new CountDownLatch(1);
         var stopped = new CountDownLatch(1);
         var registry = mock(LocationContextService.Source.class);
-        when(registry.enrichLocation(eq(context), anyLong())).thenAnswer(ignored -> {
+        when(registry.enrichLocation(eq(context), anyLong(), eq(StageGate.OPEN))).thenAnswer(ignored -> {
             started.countDown();
             // Deliberately emulate a misbehaving dependency so queued-work cleanup is exercised.
             while (release.getCount() != 0) {
@@ -59,17 +60,17 @@ class BusinessLocationContextTest {
             return context;
         });
         try (var enricher = new LocationContextService(registry, 1, 1, 200)) {
-            var first = enricher.enrich(context);
+            var first = enricher.enrich(context, StageGate.OPEN);
             assertTrue(started.await(1, TimeUnit.SECONDS));
-            var queued = enricher.enrich(context);
-            assertSame(context, enricher.enrich(context).get(100, TimeUnit.MILLISECONDS), "full queue degrades immediately");
+            var queued = enricher.enrich(context, StageGate.OPEN);
+            assertSame(context, enricher.enrich(context, StageGate.OPEN).get(100, TimeUnit.MILLISECONDS), "full queue degrades immediately");
             assertSame(context, first.get(1, TimeUnit.SECONDS));
             assertSame(context, queued.get(1, TimeUnit.SECONDS));
             release.countDown();
             assertTrue(stopped.await(1, TimeUnit.SECONDS));
             // A new request can execute; the expired queued request must never execute in between.
-            enricher.enrich(context).get(1, TimeUnit.SECONDS);
-            verify(registry, times(2)).enrichLocation(eq(context), anyLong());
+            enricher.enrich(context, StageGate.OPEN).get(1, TimeUnit.SECONDS);
+            verify(registry, times(2)).enrichLocation(eq(context), anyLong(), eq(StageGate.OPEN));
         } finally { release.countDown(); }
     }
 }

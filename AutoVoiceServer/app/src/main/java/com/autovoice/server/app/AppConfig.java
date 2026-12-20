@@ -236,7 +236,7 @@ public class AppConfig {
                         || props.secrets().deepseekApiKey().isBlank()) {
                     throw new IllegalStateException("DeepSeek search requires a configured API key");
                 }
-                yield new DeepSeekPlaceSearch(client, props.secrets().deepseekApiKey())::search;
+                yield new DeepSeekPlaceSearch(client, props.secrets().deepseekApiKey());
             }
             default -> throw new IllegalStateException("autovoice.navigation.search-provider must be amap or deepseek");
         };

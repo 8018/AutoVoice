@@ -231,7 +231,7 @@ final class SkillManifestCompiler {
                 var tools = new LinkedHashMap<String, FunctionTool>();
                 source.tools().forEach(t -> tools.put(t.name(), t));
                 var connection = store.connection(source.id());
-                var bound = navigation.bind(connection == null ? "" : connection.mcpUrl(), tools, (name, args) -> "");
+                var bound = navigation.bind(connection == null ? "" : connection.mcpUrl(), tools, (name, args, gate) -> "");
                 features.addAll(bound.features());
                 var missing = navigation.descriptor().missingTools(source.tools().stream().map(FunctionTool::name).toList());
                 boolean ready = bound.tool().isPresent();

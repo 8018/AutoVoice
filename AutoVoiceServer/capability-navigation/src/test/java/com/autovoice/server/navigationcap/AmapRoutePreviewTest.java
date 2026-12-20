@@ -19,7 +19,7 @@ class AmapRoutePreviewTest {
                         {"status":"1","route":{"paths":[{"distance":"120","cost":{"duration":"60"}}]}}
                         """));
         var bound = new NavigationCapability(null, NavigationSearchPolicy.DEFAULT, endpoint -> service)
-                .bind("https://offline.invalid", java.util.Map.of(), (tool, args) -> { throw new AssertionError(tool); });
+                .bind("https://offline.invalid", java.util.Map.of(), (tool, args, gate) -> { throw new AssertionError(tool); });
         var request = new com.autovoice.server.navigation.RoutePlanner.PlanQuery("op1",
                 new com.autovoice.server.navigation.RoutePlanner.Point(39.9, 116.3, "GCJ02"),
                 List.of(new com.autovoice.server.navigation.RoutePlanner.Point(39.91, 116.4, "GCJ02")), null);

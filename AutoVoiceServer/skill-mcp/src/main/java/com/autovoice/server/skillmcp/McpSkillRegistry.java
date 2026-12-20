@@ -224,9 +224,9 @@ public final class McpSkillRegistry implements AutoCloseable {
                 var tools = session == null ? Map.<String,FunctionTool>of() : Map.copyOf(session.tools());
                 for (var provider : capabilities) {
                     if (!provider.accepts(cfg.id(), scope, cfg.capabilities())) continue;
-                    var bound = provider.bind(cfg.mcpUrl(), tools, (name, args) -> {
+                    var bound = provider.bind(cfg.mcpUrl(), tools, (name, args, gate) -> {
                         if (!tools.containsKey(name)) throw new McpToolException("undeclared source tool " + name);
-                        return session.callTool(name, args);
+                        return session.callTool(name, args, gate);
                     });
                     String key = ownerKey(scope, provider.toolName());
                     if (RESERVED_TOOL_NAMES.contains(provider.toolName()) || bindings.putIfAbsent(key, bound) != null

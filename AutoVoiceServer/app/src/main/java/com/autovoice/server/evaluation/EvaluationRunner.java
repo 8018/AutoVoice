@@ -57,7 +57,7 @@ final class EvaluationRunner {
                 var ctx = context(run,clock);
                 var navigation = registry.currentSnapshot().capability(NavigationCapability.Bound.class);
                 if (navigation.isPresent()) {
-                    ctx = navigation.get().enrichLocation(ctx,System.nanoTime()+TimeUnit.MILLISECONDS.toNanos(2500));
+                    ctx = navigation.get().enrichLocation(ctx,System.nanoTime()+TimeUnit.MILLISECONDS.toNanos(2500), StageGate.OPEN);
                 }
                 boolean replay = "replay".equals(run.mode());
                 var http = client.newBuilder();

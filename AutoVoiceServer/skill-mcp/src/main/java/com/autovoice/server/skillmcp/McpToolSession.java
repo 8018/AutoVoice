@@ -1,5 +1,6 @@
 package com.autovoice.server.skillmcp;
 
+import com.autovoice.server.contracts.StageGate;
 import com.autovoice.server.contracts.FunctionTool;
 import com.autovoice.server.contracts.ToolExecutionTraits;
 import com.fasterxml.jackson.core.type.TypeReference;
@@ -203,6 +204,10 @@ public final class McpToolSession implements AutoCloseable {
 
     /** 调用工具，返回文本结果（content 中 TextContent 拼接）；isError=true 抛 McpToolException。 */
     public String callTool(String name, String argumentsJson) throws McpToolException {
+        return callTool(name, argumentsJson, StageGate.OPEN);
+    }
+
+    String callTool(String name, String argumentsJson, StageGate gate) {
         CallToolRequest req;
         try {
             // 2.0.0 的 CallToolRequest 构造器为 (String, Map<String,Object>) 或
@@ -220,12 +225,15 @@ public final class McpToolSession implements AutoCloseable {
         }
         if (caller != null) {
             if (isClosed() || !tools.containsKey(name)) throw new McpToolException("unavailable replay tool");
+            gate.start();
             return caller.apply(name, argumentsJson);
         }
+        gate.start();
         CallToolResult res;
         try {
             res = client.callTool(req);
         } catch (RuntimeException e) {
+            StageGate.Revoked.rethrow(e);
             // SDK 层调用失败（超时、传输中断等）也统一转 McpToolException：message 作为 tool_result 回 LLM
             throw new McpToolException("tool " + name + " call failed: " + e.getMessage(), e);
         }

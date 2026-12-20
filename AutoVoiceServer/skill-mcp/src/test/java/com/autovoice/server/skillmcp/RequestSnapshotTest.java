@@ -117,7 +117,7 @@ class RequestSnapshotTest {
     @Test void cancellationDoesNotCloseAnInFlightSelectorWorker() throws Exception {
         var started = new CountDownLatch(1);
         var finish = new CountDownLatch(1);
-        try (var reg = registry(config("amap-maps", null), (name, args, maps) -> {
+        try (var reg = registry(config("amap-maps", null), (gate, name, args, maps) -> {
             started.countDown();
             try { assertTrue(finish.await(5, TimeUnit.SECONDS)); }
             catch (InterruptedException e) { throw new AssertionError(e); }

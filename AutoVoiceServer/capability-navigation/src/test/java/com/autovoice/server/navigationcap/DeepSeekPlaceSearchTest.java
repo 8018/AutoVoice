@@ -1,5 +1,6 @@
 package com.autovoice.server.navigationcap;
 
+import com.autovoice.server.contracts.StageGate;
 import com.autovoice.server.contracts.ToolFailure;
 
 import com.fasterxml.jackson.databind.JsonNode;
@@ -47,7 +48,7 @@ class DeepSeekPlaceSearchTest {
         source(SOURCE, "https://example.org/stations");
         extraction(List.of(place("北京南站","北京市丰台区永外大街12号"),place("北京西站","北京市丰台区莲花池东路118号")));
     }
-    private JsonNode search() throws Exception { return json.readTree(adapter.search("maps_text_search", ARGS, noMap)); }
+    private JsonNode search() throws Exception { return json.readTree(adapter.search(StageGate.OPEN, "maps_text_search", ARGS, noMap)); }
 
     @Test void extractsTwoEvidenceBackedPlacesUsingOfficialRequests() throws Exception {
         good();
@@ -94,7 +95,7 @@ class DeepSeekPlaceSearchTest {
         String quote="北京南站 | 北京市西城区（原崇文区）永外车站路12号";
         source(body,url);
         extraction(List.of(Map.of("name","北京南站","address","北京市西城区（原崇文区）永外车站路12号", "city","北京市","sourceIndex",0,"evidenceQuote",quote)));
-        JsonNode result=json.readTree(adapter.search("maps_text_search","{\"keywords\":\"北京南站\",\"city\":\"北京市\"}",noMap)).path("pois").get(0);
+        JsonNode result=json.readTree(adapter.search(StageGate.OPEN, "maps_text_search","{\"keywords\":\"北京南站\",\"city\":\"北京市\"}",noMap)).path("pois").get(0);
         String query=json.readTree(server.takeRequest().getBody().readUtf8()).path("query").asText();
         assertTrue(query.contains("site:12306.cn")); assertTrue(query.contains("site:gov.cn"));
         assertTrue(query.contains("北京南站")); assertTrue(query.contains("北京市"));
@@ -105,14 +106,14 @@ class DeepSeekPlaceSearchTest {
     @Test void railwayRoutingGeneralizesWithoutRoutingOtherKindsOfStations() throws Exception {
         for(String query:List.of("天津西站","南昌站","火车站","高铁站")) {
             server.enqueue(new MockResponse().setBody("{\"results\":[]}"));
-            adapter.search("maps_text_search",json.writeValueAsString(Map.of("keywords",query,"city","天津市")),noMap);
+            adapter.search(StageGate.OPEN, "maps_text_search",json.writeValueAsString(Map.of("keywords",query,"city","天津市")),noMap);
             String sent=json.readTree(server.takeRequest().getBody().readUtf8()).path("query").asText();
             assertTrue(sent.contains("site:12306.cn"),query); assertTrue(sent.contains("site:gov.cn"));
             assertTrue(sent.contains(query)); assertTrue(sent.contains("天津市"));
         }
         for(String query:List.of("地铁站","公交站","汽车站","客运站","充电站","加油站","咖啡站","北京南站附近星巴克","咖啡店")) {
             server.enqueue(new MockResponse().setBody("{\"results\":[]}"));
-            adapter.search("maps_text_search",json.writeValueAsString(Map.of("keywords",query,"city","天津市")),noMap);
+            adapter.search(StageGate.OPEN, "maps_text_search",json.writeValueAsString(Map.of("keywords",query,"city","天津市")),noMap);
             String sent=json.readTree(server.takeRequest().getBody().readUtf8()).path("query").asText();
             assertFalse(sent.contains("site:12306.cn"),query);
         }
@@ -120,7 +121,7 @@ class DeepSeekPlaceSearchTest {
     @Test void overlongRailQueryCannotSilentlyLoseIdentityOrOfficialScope() throws Exception {
         server.enqueue(new MockResponse().setBody("{\"results\":[]}"));
         String args=json.writeValueAsString(Map.of("keywords","很长的铁路站点名称".repeat(20)+"站","city","北京市"));
-        ToolFailure error=assertThrows(ToolFailure.class,()->adapter.search("maps_text_search",args,noMap));
+        ToolFailure error=assertThrows(ToolFailure.class,()->adapter.search(StageGate.OPEN, "maps_text_search",args,noMap));
         assertEquals("DeepSeek place search: query_too_long",error.getMessage());
         assertEquals(0,server.getRequestCount());
     }
@@ -130,11 +131,11 @@ class DeepSeekPlaceSearchTest {
                     "title","北京西站",field,SOURCE,"url","https://example.org/"+field))))));
             extraction(List.of(place("北京南站","北京市丰台区永外大街12号")));
             String args=json.writeValueAsString(Map.of("keywords","北京南站 "+field,"city","北京市"));
-            JsonNode result=json.readTree(adapter.search("maps_text_search",args,noMap)).path("pois").get(0);
+            JsonNode result=json.readTree(adapter.search(StageGate.OPEN, "maps_text_search",args,noMap)).path("pois").get(0);
             assertEquals(field,result.path("evidenceField").asText()); assertEquals("https://example.org/"+field,result.path("sourceUrl").asText());
             long retrievedAt=result.path("retrievedAt").asLong(); assertEquals(clock.millis(),retrievedAt);
             clock.now=clock.now.plusSeconds(20);
-            assertEquals(retrievedAt,json.readTree(adapter.search("maps_text_search",args,noMap)).path("pois").get(0).path("retrievedAt").asLong());
+            assertEquals(retrievedAt,json.readTree(adapter.search(StageGate.OPEN, "maps_text_search",args,noMap)).path("pois").get(0).path("retrievedAt").asLong());
         }
         assertEquals(4,server.getRequestCount());
     }
@@ -220,7 +221,7 @@ class DeepSeekPlaceSearchTest {
     @Test void httpFailuresAreSanitizedAndNotCached() throws Exception {
         for(int status: new int[]{401,402,429,500}) {
             server.enqueue(new MockResponse().setResponseCode(status).setBody("test-secret private query"));
-            var error=assertThrows(ToolFailure.class,()->adapter.search("maps_text_search",ARGS,noMap));
+            var error=assertThrows(ToolFailure.class,()->adapter.search(StageGate.OPEN, "maps_text_search",ARGS,noMap));
             assertFalse(error.toString().contains("test-secret")); assertFalse(error.toString().contains("private query"));
             assertNull(error.getCause());
         }
@@ -228,37 +229,37 @@ class DeepSeekPlaceSearchTest {
     }
     @Test void malformedSearchFailsAndCanRetry() throws Exception {
         server.enqueue(new MockResponse().setBody("not-json test-secret"));
-        assertThrows(ToolFailure.class,()->adapter.search("maps_text_search",ARGS,noMap));
+        assertThrows(ToolFailure.class,()->adapter.search(StageGate.OPEN, "maps_text_search",ARGS,noMap));
         good(); assertEquals(2,search().path("pois").size());
     }
     @Test void malformedExtractionFailsAndCanRetry() throws Exception {
         source(SOURCE,"https://example.org/stations"); server.enqueue(new MockResponse().setBody("{}"));
-        assertThrows(ToolFailure.class,()->adapter.search("maps_text_search",ARGS,noMap));
+        assertThrows(ToolFailure.class,()->adapter.search(StageGate.OPEN, "maps_text_search",ARGS,noMap));
         good(); assertEquals(2,search().path("pois").size());
     }
     @Test void rejectsOversizedResponse() {
         server.enqueue(new MockResponse().setBody("x".repeat(1_048_577)));
-        assertThrows(ToolFailure.class,()->adapter.search("maps_text_search",ARGS,noMap));
+        assertThrows(ToolFailure.class,()->adapter.search(StageGate.OPEN, "maps_text_search",ARGS,noMap));
     }
     @Test void respectsShorterClientTimeout() {
         var fast = new DeepSeekPlaceSearch(new OkHttpClient.Builder().callTimeout(80,TimeUnit.MILLISECONDS).build(),
                 "test-secret",server.url("/v1/").toString(),clock);
         server.enqueue(new MockResponse().setBody("{}").setBodyDelay(1,TimeUnit.SECONDS));
         long start=System.nanoTime();
-        assertThrows(ToolFailure.class,()->fast.search("maps_text_search",ARGS,noMap));
+        assertThrows(ToolFailure.class,()->fast.search(StageGate.OPEN, "maps_text_search",ARGS,noMap));
         assertTrue(TimeUnit.NANOSECONDS.toMillis(System.nanoTime()-start)<1000);
     }
     @Test void cachesNormalizedQueryButSeparatesCityAndExpires() throws Exception {
-        good(); String first=adapter.search("maps_text_search",ARGS,noMap);
-        assertEquals(first,adapter.search("maps_text_search","{\"keywords\":\" 火车站  \",\"city\":\"北京市\"}",noMap));
+        good(); String first=adapter.search(StageGate.OPEN, "maps_text_search",ARGS,noMap);
+        assertEquals(first,adapter.search(StageGate.OPEN, "maps_text_search","{\"keywords\":\" 火车站  \",\"city\":\"北京市\"}",noMap));
         assertEquals(2,server.getRequestCount());
-        good(); adapter.search("maps_text_search","{\"keywords\":\"火车站\",\"city\":\"上海市\"}",noMap);
+        good(); adapter.search(StageGate.OPEN, "maps_text_search","{\"keywords\":\"火车站\",\"city\":\"上海市\"}",noMap);
         assertEquals(4,server.getRequestCount());
         clock.now=clock.now.plusSeconds(301); good(); search(); assertEquals(6,server.getRequestCount());
     }
     @Test void aroundResolvesCityLocallyAndNeverSendsOriginOrRadius() throws Exception {
         good(); AtomicInteger calls=new AtomicInteger();
-        String result=adapter.search("maps_around_search","{\"keywords\":\"火车站\",\"location\":\"116.397499,39.908722\",\"radius\":3000}",(tool,args)->{
+        String result=adapter.search(StageGate.OPEN, "maps_around_search","{\"keywords\":\"火车站\",\"location\":\"116.397499,39.908722\",\"radius\":3000}",(tool,args)->{
             assertEquals("maps_regeocode",tool); assertTrue(args.contains("116.397499,39.908722")); calls.incrementAndGet();
             return "{\"content\":[{\"type\":\"text\",\"text\":\"{\\\"regeocode\\\":{\\\"addressComponent\\\":{\\\"city\\\":[],\\\"province\\\":\\\"北京市\\\"}}}\"}]}";
         });
@@ -269,16 +270,16 @@ class DeepSeekPlaceSearchTest {
         }
     }
     @Test void aroundWithoutCityFailsClosedAndDoesNotSearchWholeCountry() {
-        assertThrows(ToolFailure.class,()->adapter.search("maps_around_search","{\"keywords\":\"火车站\",\"location\":\"116.397499,39.908722\"}",(t,a)->"{}"));
+        assertThrows(ToolFailure.class,()->adapter.search(StageGate.OPEN, "maps_around_search","{\"keywords\":\"火车站\",\"location\":\"116.397499,39.908722\"}",(t,a)->"{}"));
         assertEquals(0,server.getRequestCount());
     }
     @Test void unsupportedToolAndEmptyQueryFailBeforeNetwork() {
-        assertThrows(ToolFailure.class,()->adapter.search("maps_driving",ARGS,noMap));
-        assertThrows(ToolFailure.class,()->adapter.search("maps_text_search","{}",noMap));
+        assertThrows(ToolFailure.class,()->adapter.search(StageGate.OPEN, "maps_driving",ARGS,noMap));
+        assertThrows(ToolFailure.class,()->adapter.search(StageGate.OPEN, "maps_text_search","{}",noMap));
         assertEquals(0,server.getRequestCount());
     }
     @Test void queryIsBoundedByUnicodeCodepoints() throws Exception {
-        good(); adapter.search("maps_text_search",json.writeValueAsString(Map.of("keywords","🚉".repeat(200),"city","北京市")),noMap);
+        good(); adapter.search(StageGate.OPEN, "maps_text_search",json.writeValueAsString(Map.of("keywords","🚉".repeat(200),"city","北京市")),noMap);
         String query=json.readTree(server.takeRequest().getBody().readUtf8()).path("query").asText();
         assertTrue(query.codePointCount(0,query.length())<=128); assertFalse(Character.isHighSurrogate(query.charAt(query.length()-1)));
     }
@@ -295,30 +296,30 @@ class DeepSeekPlaceSearchTest {
     @Test void cacheEvictsLeastRecentlyUsedEntryAt128() throws Exception {
         for(int i=0;i<129;i++) {
             good();
-            adapter.search("maps_text_search",json.writeValueAsString(Map.of("keywords","火车站"+i,"city","北京市")),noMap);
+            adapter.search(StageGate.OPEN, "maps_text_search",json.writeValueAsString(Map.of("keywords","火车站"+i,"city","北京市")),noMap);
         }
         assertEquals(258,server.getRequestCount());
-        adapter.search("maps_text_search","{\"keywords\":\"火车站128\",\"city\":\"北京市\"}",noMap);
+        adapter.search(StageGate.OPEN, "maps_text_search","{\"keywords\":\"火车站128\",\"city\":\"北京市\"}",noMap);
         assertEquals(258,server.getRequestCount());
-        good(); adapter.search("maps_text_search","{\"keywords\":\"火车站0\",\"city\":\"北京市\"}",noMap);
+        good(); adapter.search(StageGate.OPEN, "maps_text_search","{\"keywords\":\"火车站0\",\"city\":\"北京市\"}",noMap);
         assertEquals(260,server.getRequestCount());
     }
     @Test void networkWaitDoesNotHoldCacheMonitor() throws Exception {
         server.enqueue(new MockResponse().setBody("{\"results\":[]}").setBodyDelay(2,TimeUnit.SECONDS));
-        CompletableFuture<String> first=CompletableFuture.supplyAsync(()->adapter.search("maps_text_search",ARGS,noMap));
+        CompletableFuture<String> first=CompletableFuture.supplyAsync(()->adapter.search(StageGate.OPEN, "maps_text_search",ARGS,noMap));
         assertNotNull(server.takeRequest(1,TimeUnit.SECONDS));
         good();
-        CompletableFuture<String> second=CompletableFuture.supplyAsync(()->adapter.search("maps_text_search",
+        CompletableFuture<String> second=CompletableFuture.supplyAsync(()->adapter.search(StageGate.OPEN, "maps_text_search",
                 "{\"keywords\":\"北京西站\",\"city\":\"北京市\"}",noMap));
         assertEquals(2,json.readTree(second.get(1,TimeUnit.SECONDS)).path("pois").size());
         assertFalse(first.isDone());
         assertEquals(0,json.readTree(first.get(3,TimeUnit.SECONDS)).path("pois").size());
     }
     @Test void aroundReuseDoesNotCacheVehiclePositionOrMapResolution() throws Exception {
-        good(); String expected=adapter.search("maps_text_search",ARGS,noMap);
+        good(); String expected=adapter.search(StageGate.OPEN, "maps_text_search",ARGS,noMap);
         AtomicInteger mapCalls=new AtomicInteger();
         for(String origin:List.of("116.397499,39.908722","116.407499,39.918722")) {
-            String actual=adapter.search("maps_around_search",json.writeValueAsString(Map.of("keywords","火车站","location",origin)),(t,a)->{
+            String actual=adapter.search(StageGate.OPEN, "maps_around_search",json.writeValueAsString(Map.of("keywords","火车站","location",origin)),(t,a)->{
                 mapCalls.incrementAndGet(); return "{\"city\":\"北京市\"}";
             });
             assertEquals(expected,actual);
@@ -329,7 +330,7 @@ class DeepSeekPlaceSearchTest {
     @Test void redirectDoesNotForwardCredentialToAnotherHost() throws Exception {
         try(var other=new MockWebServer()) {
             server.enqueue(new MockResponse().setResponseCode(307).setHeader("Location",other.url("/capture")));
-            ToolFailure failure=assertThrows(ToolFailure.class,()->adapter.search("maps_text_search",ARGS,noMap));
+            ToolFailure failure=assertThrows(ToolFailure.class,()->adapter.search(StageGate.OPEN, "maps_text_search",ARGS,noMap));
             assertEquals("DeepSeek place search: http_307",failure.getMessage());
             assertEquals(0,other.getRequestCount());
         }
@@ -341,7 +342,7 @@ class DeepSeekPlaceSearchTest {
     }
     @Test void extractionHttpFailureIsNotCached() throws Exception {
         source(SOURCE,"https://example.org/stations"); server.enqueue(new MockResponse().setResponseCode(429).setBody("test-secret"));
-        ToolFailure failure=assertThrows(ToolFailure.class,()->adapter.search("maps_text_search",ARGS,noMap));
+        ToolFailure failure=assertThrows(ToolFailure.class,()->adapter.search(StageGate.OPEN, "maps_text_search",ARGS,noMap));
         assertEquals("DeepSeek place search: http_429",failure.getMessage());
         good(); assertEquals(2,search().path("pois").size());
     }

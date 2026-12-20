@@ -1,5 +1,6 @@
 package com.autovoice.server.navigationcap;
 
+import com.autovoice.server.contracts.StageGate;
 import com.autovoice.server.contracts.ToolFailure;
 
 import com.autovoice.server.contracts.NavigationRoutePreview.*;
@@ -26,6 +27,7 @@ final class AmapRoutePreview {
     private static final HttpUrl WEB = HttpUrl.get("https://restapi.amap.com/");
     private static final OkHttpClient HTTP = new OkHttpClient.Builder()
             .followRedirects(false).followSslRedirects(false).callTimeout(Duration.ofSeconds(3)).build();
+    private static final OkHttpClient TURN_HTTP = TurnMapHttp.client(HTTP);
     private final Clock clock;
     private final WebQuery query;
     private final Map<LocationKey, LocationValue> locationCache = new LinkedHashMap<>();
@@ -39,7 +41,8 @@ final class AmapRoutePreview {
     @FunctionalInterface
     interface WebQuery {
         JsonNode get(String path, Map<String, String> params) throws IOException;
-        default JsonNode get(String path, Map<String, String> params, long timeoutMs) throws IOException {
+        default JsonNode get(String path, Map<String, String> params, long timeoutMs, StageGate gate) throws IOException {
+            gate.start();
             return get(path, params);
         }
     }
@@ -51,7 +54,7 @@ final class AmapRoutePreview {
 
     HubAccessPoints hubAccessPoints() { return new HubAccessPoints(query); }
 
-    String geocode(String argumentsJson) {
+    String geocode(String argumentsJson, StageGate gate) {
         try {
             if (argumentsJson == null || argumentsJson.length() > 4096) throw new IOException();
             JsonNode args = JSON.readTree(argumentsJson);
@@ -63,7 +66,7 @@ final class AmapRoutePreview {
             Map<String,String> params = new LinkedHashMap<>();
             params.put("address", address);
             if (!city.isEmpty()) params.put("city", city);
-            JsonNode raw = query.get("/v3/geocode/geo", params);
+            JsonNode raw = query.get("/v3/geocode/geo", params, 3_000, gate);
             if (raw == null || !"1".equals(raw.path("status").asText())
                     || !raw.path("geocodes").isArray() || raw.path("geocodes").size() > 20) throw new IOException();
             var result = JSON.createObjectNode().put("status","1");
@@ -82,6 +85,7 @@ final class AmapRoutePreview {
             }
             return result.toString();
         } catch (Exception error) {
+            StageGate.Revoked.rethrow(error);
             // Map exceptions can contain credential-bearing URLs or the source address.
             throw new ToolFailure("AMap geocode unavailable");
         }
@@ -96,14 +100,20 @@ final class AmapRoutePreview {
         String key = keys.getFirst();
         return new AmapRoutePreview(Clock.systemUTC(), new WebQuery() {
           @Override public JsonNode get(String path, Map<String, String> params) throws IOException {
-              return get(path, params, 3_000);
+              // Independent route previews retain the original client and its retry policy.
+              return send(HTTP, path, params, 3_000, StageGate.OPEN);
           }
-          @Override public JsonNode get(String path, Map<String, String> params, long timeoutMs) throws IOException {
+          @Override public JsonNode get(String path, Map<String, String> params, long timeoutMs, StageGate gate) throws IOException {
+              return send(TURN_HTTP, path, params, timeoutMs, gate);
+          }
+          private JsonNode send(OkHttpClient client, String path, Map<String, String> params,
+                                long timeoutMs, StageGate gate) throws IOException {
             var url = WEB.newBuilder().encodedPath(path).addQueryParameter("key", key);
             params.forEach(url::addQueryParameter);
-            var request = new okhttp3.Request.Builder().url(url.build()).build();
-            var call = HTTP.newCall(request);
+            var request = new okhttp3.Request.Builder().url(url.build()).tag(StageGate.class, gate).build();
+            var call = client.newCall(request);
             call.timeout().timeout(Math.max(1, Math.min(3_000, timeoutMs)), java.util.concurrent.TimeUnit.MILLISECONDS);
+            gate.start();
             try (var response = call.execute()) {
                 if (!response.isSuccessful() || response.body() == null) throw new IOException("AMap request failed");
                 return JSON.readTree(response.body().byteStream());
@@ -114,17 +124,7 @@ final class AmapRoutePreview {
 
     /** Called on the dedicated bounded location pool, never on the WebSocket thread. */
     com.autovoice.server.contracts.RequestLocation enrichLocation(
-            com.autovoice.server.contracts.RequestLocation input) {
-        return enrichLocation(input, System.nanoTime() + java.util.concurrent.TimeUnit.MILLISECONDS.toNanos(2500));
-    }
-
-    com.autovoice.server.contracts.RequestLocation enrichLocation(
-            com.autovoice.server.contracts.RequestLocation input, long deadlineNanos) {
-        return enrichLocation(input, deadlineNanos, "unavailable");
-    }
-
-    com.autovoice.server.contracts.RequestLocation enrichLocation(
-            com.autovoice.server.contracts.RequestLocation input, long deadlineNanos, String requestId) {
+            com.autovoice.server.contracts.RequestLocation input, long deadlineNanos, String requestId, StageGate gate) {
         if (input == null || input.ageAt(clock.millis()) > com.autovoice.server.contracts.RequestLocation.MAX_AGE_MS) return input;
         WebQuery boundedQuery = (path, params) -> {
             long remaining = deadlineNanos - System.nanoTime();
@@ -135,7 +135,8 @@ final class AmapRoutePreview {
                     status = "deadline";
                     throw new IOException("location deadline reached");
                 }
-                JsonNode response = query.get(path, params, Math.max(1, java.util.concurrent.TimeUnit.NANOSECONDS.toMillis(remaining)));
+                JsonNode response = query.get(path, params,
+                        Math.max(1, java.util.concurrent.TimeUnit.NANOSECONDS.toMillis(remaining)), gate);
                 String code = response == null ? "" : response.path("infocode").asText("");
                 status = code.matches("[0-9]{5}") ? code : "unknown_response";
                 return response;
@@ -173,8 +174,10 @@ final class AmapRoutePreview {
                 if (candidate.matches("[\\p{IsHan}A-Za-z· -]{2,64}")) city = candidate;
             }
         } catch (IOException | RuntimeException ignored) {
+            StageGate.Revoked.rethrow(ignored);
             // AMap exceptions may contain both credential-bearing URLs and private coordinates.
         }
+        gate.start();
         synchronized (locationCache) {
             if (locationCache.size() >= 256) locationCache.remove(locationCache.keySet().iterator().next());
             locationCache.put(key, new LocationValue(lat, lon, city, clock.millis() + (city == null ? 5_000 : 60_000)));

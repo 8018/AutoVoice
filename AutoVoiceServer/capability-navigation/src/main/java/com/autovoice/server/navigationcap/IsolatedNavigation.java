@@ -14,7 +14,7 @@ public final class IsolatedNavigation {
             OkHttpClient searchTransport, BiFunction<String,Map<String,String>,JsonNode> mapTransport) {
         NavigationCapability.PlaceSearch search = switch (provider) {
             case "amap" -> null;
-            case "deepseek" -> new DeepSeekPlaceSearch(searchTransport, "isolated", "https://search.invalid/v1/", clock)::search;
+            case "deepseek" -> new DeepSeekPlaceSearch(searchTransport, "isolated", "https://search.invalid/v1/", clock);
             default -> throw new IllegalArgumentException("unknown search provider");
         };
         // The source contains a marker only, never an endpoint or a map key.

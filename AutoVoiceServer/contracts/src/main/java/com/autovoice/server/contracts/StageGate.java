@@ -14,6 +14,20 @@ public interface StageGate {
 
     /** Terminal even when an executor wraps it or a tool normally formats failures. */
     final class Revoked extends java.util.concurrent.CancellationException {
+        public static void rethrow(Throwable error) {
+            var revoked = find(error);
+            if (revoked != null) throw revoked;
+        }
+
+        public static Revoked find(Throwable error) {
+            if (error == null) return null;
+            var seen = new java.util.IdentityHashMap<Throwable, Boolean>();
+            for (Throwable cause = error; cause != null && seen.put(cause, true) == null; cause = cause.getCause()) {
+                if (cause instanceof Revoked revoked) return revoked;
+            }
+            return null;
+        }
+
         public Revoked() { super("operation no longer admits new stages"); }
     }
 }

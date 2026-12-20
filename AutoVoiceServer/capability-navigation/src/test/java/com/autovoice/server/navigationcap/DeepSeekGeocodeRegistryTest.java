@@ -1,5 +1,6 @@
 package com.autovoice.server.navigationcap;
 
+import com.autovoice.server.contracts.StageGate;
 import com.autovoice.server.contracts.ToolFailure;
 
 import com.autovoice.server.contracts.FunctionTool;
@@ -50,11 +51,11 @@ class DeepSeekGeocodeRegistryTest {
               {"name":"其他机场T2航站楼","location":"116.62,40.08"}]}
             """));
         var roots = JSON.createArrayNode().add(hub);
-        var points = access.expand("北京",roots);
+        var points = access.expand("北京",roots, StageGate.OPEN);
         assertEquals(4,points.size());
         assertTrue(points.toString().contains("T2航站楼国内到达"));
         assertTrue(points.toString().contains("T3航站楼国内出发"));
-        assertTrue(new HubAccessPoints((path,args) -> {throw new java.io.IOException();}).expand("北京",roots).isEmpty());
+        assertTrue(new HubAccessPoints((path,args) -> {throw new java.io.IOException();}).expand("北京",roots, StageGate.OPEN).isEmpty());
     }
     @Test void multipleStationsIncludeAccessPointsForEachStation() throws Exception {
         var roots = JSON.createArrayNode();
@@ -69,14 +70,14 @@ class DeepSeekGeocodeRegistryTest {
             }
             return data;
         });
-        var points = access.expand("深圳",roots);
+        var points = access.expand("深圳",roots, StageGate.OPEN);
         assertEquals(9,points.size());
         for (var root : roots) assertTrue(points.toString().contains(root.path("poiname").asText()+"地下停车场"));
     }
 
     @Test void restFailureDoesNotFallBackToIdentityStrippingMcp() {
         var planner = new AmapRoutePreview(Clock.systemUTC(), (path,args) -> {throw new java.io.IOException("private detail");});
-        var error = assertThrows(ToolFailure.class, () -> planner.geocode("{\"address\":\"北京西站\"}"));
+        var error = assertThrows(ToolFailure.class, () -> planner.geocode("{\"address\":\"北京西站\"}", StageGate.OPEN));
         assertEquals("AMap geocode unavailable",error.getMessage());
         assertNull(error.getCause());
     }
@@ -84,9 +85,9 @@ class DeepSeekGeocodeRegistryTest {
         String schema="{\"type\":\"object\",\"properties\":{\"address\":{\"type\":\"string\"},\"city\":{\"type\":\"string\"},\"keywords\":{\"type\":\"string\"}}}";
         var geo=new FunctionTool("maps_geo","",schema,com.autovoice.server.contracts.ToolExecutionTraits.INDEPENDENT_QUERY);
         var search=new FunctionTool("maps_text_search","",schema,com.autovoice.server.contracts.ToolExecutionTraits.INDEPENDENT_QUERY);
-        return new NavigationCapability((name,args,maps) ->
+        return new NavigationCapability((gate,name,args,maps) ->
                 "{\"pois\":[{\"name\":\"北京西站\",\"address\":\"莲花池东路118号\",\"city\":\"北京市\"}]}",
                 NavigationSearchPolicy.DEFAULT, endpoint -> planner)
-                .bind("", Map.of(geo.name(),geo,search.name(),search), (name,args) -> { throw new AssertionError(name); });
+                .bind("", Map.of(geo.name(),geo,search.name(),search), (name,args, gate) -> { throw new AssertionError(name); });
     }
 }

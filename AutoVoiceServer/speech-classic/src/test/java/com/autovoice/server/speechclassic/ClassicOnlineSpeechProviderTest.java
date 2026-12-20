@@ -35,7 +35,7 @@ class ClassicOnlineSpeechProviderTest {
         var provider = new ClassicOnlineSpeechProvider((pcm, context) -> "找博物馆", (text, context) -> {
             contexts.add(context);
             return CompletableFuture.completedFuture(Reply.ofText("候选"));
-        }, travel, ignored -> pending);
+        }, travel, (ignored, gate) -> pending);
         var result = provider.processText("找博物馆", original, "u");
         assertFalse(result.isDone());
         assertTrue(contexts.isEmpty());

@@ -37,7 +37,7 @@ class NavigationBaselineTest {
         var tools = Map.of("maps_geo", new FunctionTool("maps_geo", "", "{}"),
                 "maps_text_search", new FunctionTool("maps_text_search", "", "{}"));
         var bound = new NavigationCapability(null, NavigationSearchPolicy.DEFAULT)
-                .bind("https://offline.invalid", tools, (name, arguments) -> {
+                .bind("https://offline.invalid", tools, (name, arguments, gate) -> {
                     assertTrue(fixtures.hasNext(), () -> "unexpected source call " + name);
                     var fixture = fixtures.next();
                     assertEquals(fixture.required("name").asText(), name);

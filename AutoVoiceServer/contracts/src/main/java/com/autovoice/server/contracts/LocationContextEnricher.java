@@ -7,10 +7,10 @@ import java.util.function.Function;
 /** Async, bounded trusted enrichment shared by text, batch speech and streaming speech routing. */
 @FunctionalInterface
 public interface LocationContextEnricher {
-    LocationContextEnricher NONE = CompletableFuture::completedFuture;
-    CompletableFuture<SessionContext> enrich(SessionContext context);
+    LocationContextEnricher NONE = (context, gate) -> CompletableFuture.completedFuture(context);
+    CompletableFuture<SessionContext> enrich(SessionContext context, StageGate gate);
 
-    default <T> CompletableFuture<T> then(SessionContext context,
+    default <T> CompletableFuture<T> then(SessionContext context, StageGate gate,
             Function<SessionContext, CompletableFuture<T>> next) {
         AtomicReference<CompletableFuture<?>> stage = new AtomicReference<>();
         CompletableFuture<T> result = new CompletableFuture<>() {
@@ -22,12 +22,14 @@ public interface LocationContextEnricher {
             }
         };
         CompletableFuture<SessionContext> enrichment;
-        try { enrichment = enrich(context); }
-        catch (RuntimeException error) { enrichment = CompletableFuture.completedFuture(context); }
+        try { enrichment = enrich(context, gate); }
+        catch (RuntimeException error) { enrichment = CompletableFuture.failedFuture(error); }
         stage.set(enrichment);
         enrichment.whenComplete((enriched, error) -> {
             if (result.isDone()) return;
             try {
+                StageGate.Revoked.rethrow(error);
+                gate.start();
                 var downstream = next.apply(error == null && enriched != null ? enriched : context);
                 stage.set(downstream);
                 if (result.isCancelled()) downstream.cancel(true);

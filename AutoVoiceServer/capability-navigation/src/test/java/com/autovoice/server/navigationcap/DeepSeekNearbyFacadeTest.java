@@ -1,5 +1,6 @@
 package com.autovoice.server.navigationcap;
 
+import com.autovoice.server.contracts.StageGate;
 import com.autovoice.server.contracts.ToolFailure;
 
 import com.autovoice.server.contracts.FunctionTool;
@@ -103,7 +104,7 @@ class DeepSeekNearbyFacadeTest {
             facade = new NavigationToolFacade(tools, (name, args) -> {
                 if (name.equals("maps_around_search") || name.equals("maps_text_search")) {
                     searchCalls.add(name);
-                    return adapter.search(name, args, maps);
+                    return adapter.search(StageGate.OPEN, name, args, maps);
                 }
                 return maps.apply(name, args);
             }, false);
