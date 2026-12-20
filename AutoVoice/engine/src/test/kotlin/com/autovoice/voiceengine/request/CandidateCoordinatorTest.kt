@@ -42,6 +42,10 @@ import kotlinx.coroutines.awaitCancellation
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.runBlocking
 import kotlinx.coroutines.withTimeout
+import kotlinx.coroutines.test.StandardTestDispatcher
+import kotlinx.coroutines.test.runTest
+import kotlinx.coroutines.test.advanceTimeBy
+import kotlinx.coroutines.test.runCurrent
 import kotlinx.coroutines.withTimeoutOrNull
 import org.junit.jupiter.api.Assertions.assertEquals
 import org.junit.jupiter.api.Assertions.assertFalse
@@ -776,6 +780,50 @@ class CandidateCoordinatorTest {
             h.coordinator.submitTurn("three", segment)
             assertTrue(h.awaitResult() is EngineResult.Cloud)
             assertEquals(3, calls.get())
+        }
+    }
+
+    @OptIn(kotlinx.coroutines.ExperimentalCoroutinesApi::class)
+    @Test fun submissionDeadlineCoversQueueRunnerAndAudioAcceptance() = runTest {
+        for (ms in listOf(59_999L, 60_000L, 60_001L)) {
+            var now = 0L
+            var starts = 0
+            var failures = 0
+            var localStarts = 0
+            val c = CandidateCoordinator(cfg(), OnDeviceRaceArbiter(sink = DecisionSink {}),
+                LocalChainRunner { localStarts++; intent() },
+                CloudRunner { starts++; TextReply("voice") },
+                cloudText = CloudTextNluEngine { _, _ ->
+                    assertEquals(now, currentCoroutineContext()[TurnWaitOwner]!!.clockNanos())
+                    starts++
+                    awaitCancellation()
+                },
+                onTextFailure = { _, error -> assertTrue(error is CloudRequestFailedException); failures++ },
+                turnClockNanos = { now }, candidateDispatcher = StandardTestDispatcher(testScheduler))
+            try {
+                assertEquals(TextSubmission.ACCEPTED, c.reserveText("held", "held"))
+                assertEquals(TextSubmission.ACCEPTED, c.reserveText("text", "test"))
+                c.confirmTurn("text")
+                assertTrue(c.commitText("text"))
+                assertEquals(TextSubmission.BUSY, c.reserveText("third", "test"))
+                now = ms * 1_000_000
+                runCurrent()
+                assertEquals(if (ms < 60_000) 1 else 0, starts)
+                now = 60_000_000_000
+                advanceTimeBy(60_001)
+                runCurrent()
+                assertEquals(1, failures)
+                assertEquals(TextSubmission.ACCEPTED, c.reserveText("third", "test"))
+                c.beginCapture("voice")
+                c.confirmTurn("voice")
+                assertTrue(c.appendCloudSegment("voice", segment))
+                assertTrue(c.submitTurn("voice", segment) { now += ms * 1_000_000 })
+                runCurrent()
+                assertEquals(if (ms < 60_000) 2 else 0, starts)
+                assertEquals(1, localStarts)
+            } finally {
+                c.close()
+            }
         }
     }
 }

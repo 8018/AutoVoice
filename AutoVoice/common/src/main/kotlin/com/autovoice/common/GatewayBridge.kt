@@ -64,6 +64,7 @@ class GatewayBridge(
     private val onChatSpeechStarted: () -> Unit = {},
     /** Realtime 上游断开；调用方在锁域仍有效时重建 chat_start。 */
     private val onChatFailure: () -> Unit = {},
+    waitClockNanos: () -> Long = System::nanoTime,
 ) {
     private val dispatcher = MessageDispatcher { message, failure ->
         logger.log(Level.WARNING, "gateway listener failed: type=${message.type}", failure)
@@ -80,7 +81,7 @@ class GatewayBridge(
         var end: AudioStreamEnd? = null,
     )
 
-    internal val waits = TurnWaitRegistry(client, scope)
+    internal val waits = TurnWaitRegistry(client, scope, waitClockNanos)
     private val segmentByTurn = LinkedHashMap<String, Pair<Long, String>>()
     private val streams = ConcurrentHashMap<String, ActiveStream>()
     // Untagged PCM belongs only to the last start. Never fall back to a previous stream.
@@ -189,7 +190,7 @@ class GatewayBridge(
 
     /** Protocol-level request correlation; semantic interpretation belongs to cloud speech engines. */
     internal fun replySlot(message: GatewayMessage) =
-        waits.find(message.payload, message.connectionEpoch, legacy = true)?.takeIf { it.pending }
+        waits.find(message.payload, message.connectionEpoch, legacy = true)?.takeIf { it.awaitingReply() }
 
     fun newReplySlot(segmentId: String, utteranceId: String = ""): CompletableDeferred<Reply> {
         // The legacy two-ID API also decodes ordinary text replies whose three IDs coincide.
@@ -351,8 +352,8 @@ class GatewayBridge(
             "audio_reply_chunk" -> {
                 val stream = binaryTarget.get()?.takeIf { it.epoch == msg.connectionEpoch } ?: return
                 val bytes = msg.binary?.takeIf { it.isNotEmpty() } ?: return
-                if (stream.chunks.trySend(bytes).isSuccess) stream.wait?.progress()
-                else {
+                if (stream.wait?.progress() == false) return
+                if (stream.chunks.trySend(bytes).isFailure) {
                     val overflow = GatewayException("audio reply queue overflow")
                     stream.wait?.fail(overflow)
                     if (chatStream.compareAndSet(stream, null)) {
@@ -433,7 +434,8 @@ class GatewayBridge(
             return
         }
         val transport = code == "CONNECTION_FAILED" || code == "CONNECTION_CLOSED"
-        waits.find(msg.payload, msg.connectionEpoch, legacy = transport)?.fail(error)
+        if (transport) waits.failEpoch(msg.connectionEpoch, error)
+        else waits.find(msg.payload, msg.connectionEpoch)?.fail(error)
     }
 
     private fun handleTtsError(msg: GatewayMessage) {
