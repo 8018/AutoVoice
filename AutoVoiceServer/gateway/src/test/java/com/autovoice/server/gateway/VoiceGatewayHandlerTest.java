@@ -2143,10 +2143,13 @@ class VoiceGatewayHandlerTest {
     void audioEndWhileProcessingQueuesOneCandidate() throws Exception {
         CountDownLatch entered = new CountDownLatch(1);
         CountDownLatch release = new CountDownLatch(1);
+        CountDownLatch firstWritten = new CountDownLatch(1);
         VoiceGatewayHandler h = newHandler((pcm, ctx) -> {
             entered.countDown();
             try {
-                release.await(10, TimeUnit.SECONDS);
+                // This case requires both replies. The opposite order is covered by revokeQueuedReply.
+                var gate = pcm[0] == 2 ? firstWritten : release;
+                assertTrue(gate.await(10, TimeUnit.SECONDS), "ASR barrier timed out");
             } catch (InterruptedException e) {
                 Thread.currentThread().interrupt();
                 throw new RuntimeException(e);
@@ -2167,8 +2170,13 @@ class VoiceGatewayHandlerTest {
         h.handleMessage(s, new TextMessage(audioEnd(sid)));
         assertEquals(1, s.sent.size(), "未准入候选不得作废旧轮或产生 BUSY");
 
+        assertNotNull(h.handshake().connection(s).turns.snapshot().queued());
         release.countDown();
-        awaitReplyFor(s, "seg-1");
+        try {
+            awaitReplyFor(s, "seg-1");
+        } finally {
+            firstWritten.countDown();
+        }
         awaitReplyFor(s, "seg-2");
         assertFalse(s.sent.stream().map(VoiceGatewayHandlerTest::parse)
                 .anyMatch(n -> "error".equals(n.path("type").asText())));
