@@ -1,6 +1,6 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { account, checkEvent, cost } from './audit.mjs';
+import { account, checkControls, checkEvent, cost } from './audit.mjs';
 
 const row = {id:'a', submitted:1, started:6, workerReleased:20, modelDone:18,
   upstreamStopped:22, http:'failed', lost:10, usedByConsumer:0, event:'CANCELLED'};
@@ -42,7 +42,7 @@ const shared = {
   submitted:4, started:5, lost:1, returned:3, cancelRequested:0, removed:0,
   upstreamStopped:6, usedByConsumer:7, modelDone:8, workerReleased:9,
   reason:'nlu_won', output:'command', outputAllowed:true, future:'ok', http:'end',
-  diagnostics:['WON/nlu-traditional/priority','RECEIVED/llm/-','LOST/llm/command_already_won']
+  diagnostics:['RECEIVED/nlu-traditional/-','WON/nlu-traditional/priority','RECEIVED/llm/-','LOST/llm/command_already_won']
 };
 
 test('early NLU can precede submission but CONSUMER must actually read the reply', () => {
@@ -82,4 +82,48 @@ test('Classic provider cancellation still delivers the fixture to the waiter', (
   checkEvent(provider);
   assert.throws(() => checkEvent({...provider,usedByConsumer:9}), /classic-PROVIDER.*usedByConsumer/);
   assert.throws(() => checkEvent({...provider,upstreamStopped:5}), /classic-PROVIDER.*upstreamStopped/);
+});
+
+test('STOP drains naturally while aborted HTTP and its worker can exit independently', () => {
+  const stop = {...cancelled,id:'classic-STOP',event:'STOP',registered:0,cancelRequested:0,
+    outputAllowed:true,reason:'llm_reply',future:'ok',http:'end',upstreamStopped:8,
+    diagnostics:['WON/llm/priority','RECEIVED/llm/-']};
+  checkEvent(stop);
+  assert.throws(() => checkEvent({...stop,modelDone:stop.workerReleased+5e9}), /classic-STOP.*modelDone/);
+  checkEvent({...cancelled,modelDone:12,upstreamStopped:7});
+});
+
+test('diagnostics count each route and reason separately within a turn', () => {
+  for (const entry of shared.diagnostics) {
+    assert.throws(() => checkEvent({...shared,diagnostics:[...shared.diagnostics,entry]}),
+      new RegExp('classic-CONSUMER.*diagnostics.*'+entry));
+    assert.throws(() => checkEvent({...shared,diagnostics:shared.diagnostics.filter(d => d !== entry)}),
+      /classic-CONSUMER.*diagnostics/);
+  }
+  const pending = 'PENDING/llm/llm_pending';
+  checkEvent({...cancelled,diagnostics:[pending,...cancelled.diagnostics]});
+  for (const [r,extra] of [[shared,[pending]],[cancelled,[pending,pending]],
+    [cancelled,['RECEIVED/llm/-']],[shared,['LOST/llm/other']]]) {
+    assert.throws(() => checkEvent({...r,diagnostics:[...r.diagnostics,...extra]}), /diagnostics/);
+  }
+});
+
+test('queue and load drain before worker release, tool cancellation races worker exit', () => {
+  const normal = {...shared,usedByConsumer:10};
+  const queue = Array.from({length:4}, (_,i) => ({...normal,id:'queue-'+(i+1)}));
+  queue.push({...normal,id:'queue-5',cancelRequested:5,removed:9,usedByConsumer:0,
+    started:0,workerReleased:0,upstreamStopped:0,http:null});
+  const load = Array.from({length:36}, (_,i) => ({...normal,id:'load-'+i}));
+  load.push({...normal,id:'load-36',rejected:true,usedByConsumer:0,started:0,
+    workerReleased:0,upstreamStopped:0,http:null});
+  const tool = {...normal,id:'tool',toolStarted:7,cancelRequested:8,toolExited:11,usedByConsumer:0};
+  checkControls(queue,load,tool);
+  checkControls(queue,load,{...tool,modelDone:10});
+  for (const r of [queue[1],queue[4],load[35],tool]) {
+    const saved = r.modelDone;
+    r.modelDone = r.submitted;
+    assert.throws(() => checkControls(queue,load,tool), new RegExp(r.id+'.*modelDone'));
+    r.modelDone = saved;
+  }
+  assert.throws(() => checkControls(queue,load,{...tool,modelDone:12}), /tool.*modelDone/);
 });
