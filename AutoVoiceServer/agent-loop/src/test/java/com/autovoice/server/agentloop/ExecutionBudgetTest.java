@@ -84,27 +84,80 @@ class ExecutionBudgetTest {
     }
 
     @Test
-    void serialToolTimeoutDoesNotStartNextOperation() throws Exception {
-        AtomicInteger writes = new AtomicInteger();
-        CountDownLatch interrupted = new CountDownLatch(1);
+    void timeoutBeforeSerialToolEntrySkipsBothOperations() {
+        verifySerialTimeout(true);
+    }
+
+    @Test
+    void serialToolTimeoutDoesNotStartNextOperation() {
+        verifySerialTimeout(false);
+    }
+
+    private void verifySerialTimeout(boolean expireBeforeEntry) {
+        // Initialize Jackson before AgentLoop starts the 300 ms budget.
+        var calls = List.of(new AgentToolCall("1", "get_place", "{}"),
+                new AgentToolCall("2", "set_destination", "{}"));
+        var parsing = new CountDownLatch(1);
+        var entered = new CountDownLatch(1);
+        var interrupted = new CountDownLatch(1);
+        var releaseParsing = new CompletableFuture<Void>();
+        var releaseTool = new CountDownLatch(1);
+        var secondEntries = new AtomicInteger();
+        var writes = new AtomicInteger();
         RequestToolExecutor executor = new RequestToolExecutor(call -> {
             if (call.name().equals("get_place")) {
-                try { new CountDownLatch(1).await(); }
-                catch (InterruptedException error) { interrupted.countDown(); throw error; }
-            } else writes.incrementAndGet();
+                entered.countDown();
+                try {
+                    releaseTool.await();
+                } catch (InterruptedException error) {
+                    interrupted.countDown();
+                    throw error;
+                }
+            } else {
+                secondEntries.incrementAndGet();
+                if (call.name().equals("set_destination")) writes.incrementAndGet();
+            }
             return "ok";
-        }, (call, error) -> error.toString(),
-                com.autovoice.server.agentloop.ToolExecutionPolicy.conservative(), runtime, false);
+        }, (call, error) -> error.toString(), ToolExecutionPolicy.conservative(), runtime, false);
         var loop = new AgentLoop<>(new AgentLoop.Policy(3, 300, true), executor, new Adapter() {
             public String callModel(int round, boolean allowed) { return "tools"; }
             public List<AgentToolCall> toolCalls(String message) {
-                return List.of(new AgentToolCall("1", "get_place", "{}"),
-                        new AgentToolCall("2", "set_destination", "{}"));
+                parsing.countDown();
+                // Ignore cancellation until the caller observes the timeout.
+                if (expireBeforeEntry) releaseParsing.join();
+                return calls;
             }
         }, runtime);
-        assertThrows(TimeoutException.class, loop::run);
-        assertTrue(interrupted.await(2, TimeUnit.SECONDS));
-        assertEquals(0, writes.get());
+        var pool = runtime.budgets();
+        String phase = expireBeforeEntry ? "before-entry" : "after-entry";
+        assertAll(phase,
+                () -> {
+                    try {
+                        assertThrows(TimeoutException.class, loop::run);
+                        assertEquals(0, parsing.getCount(), "toolCalls reached");
+                        if (!expireBeforeEntry) {
+                            assertEquals(0, entered.getCount(), "get_place entered before timeout");
+                            assertTrue(interrupted.await(2, TimeUnit.SECONDS), "get_place interrupted");
+                        }
+                    } finally {
+                        releaseParsing.complete(null);
+                        releaseTool.countDown();
+                        // Do not let runtime.close() supply the interrupt under test.
+                        pool.shutdown();
+                    }
+                },
+                () -> assertTrue(pool.awaitTermination(2, TimeUnit.SECONDS), "budget worker exited"),
+                () -> assertEquals(expireBeforeEntry ? 1 : 0, entered.getCount(), "get_place latch"),
+                () -> {
+                    System.out.printf("%s terminated=%s entered=%s interrupted=%s secondEntries=%d%n",
+                            phase, pool.isTerminated(), entered.getCount() == 0,
+                            interrupted.getCount() == 0, secondEntries.get());
+                    assertEquals(0, secondEntries.get(), "second operation");
+                },
+                () -> {
+                    System.out.printf("%s writes=%d%n", phase, writes.get());
+                    assertEquals(0, writes.get(), "destination writes");
+                });
     }
 
     @Test
