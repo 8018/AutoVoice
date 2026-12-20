@@ -15,6 +15,7 @@ $Suite = $Suite.ToLowerInvariant()
 $available = switch ($Suite) {
     compat { 'WAIT-01','TURN-02','WIRE-05' }
     smoke { 'WAIT-01','TURN-02','WAIT-07','IO-01','IO-06' }
+    load { 'IO-04','IO-06','WAIT-07','IO-07' }
     pool { if ($Backend -ne 'classic') { throw 'Unsupported pool backend' }; 'ML-01' }
     default { throw "Unsupported suite $Suite" }
 }
@@ -38,6 +39,11 @@ if (Test-Path -LiteralPath $dest) {
 } else { New-Item -ItemType Directory -Path $dest | Out-Null }
 @{server=$server;client=$client;backend=$Backend;suite=$Suite;cases=$Cases} |
     ConvertTo-Json | Set-Content "$dest/run.json"
+if ($Suite -eq 'load') {
+    if ($server -ne $client -or $server -ne (Resolve-Commit HEAD)) { throw 'load requires same candidate HEAD' }
+    if ($dest.StartsWith("$repo\",[StringComparison]::OrdinalIgnoreCase)) { throw 'Store dumps outside the checkout' }
+    Copy-Item "$PSScriptRoot/load-profile.json" $dest
+}
 $work = Join-Path $env:TEMP ("av-" + [guid]::NewGuid().ToString('N').Substring(0,10))
 New-Item -ItemType Directory -Path $work | Out-Null
 Write-Host "$server / $client $Backend $Suite -> $dest"
@@ -56,17 +62,17 @@ try {
     }
     Build-Root cloud $server AutoVoiceServer @("-PvoiceBackend=$Backend",':app:reviewPaths')
     $paths = @('.')
-    if ($Suite -in 'smoke','compat') {
+    if ($Suite -in 'smoke','compat','load') {
         Build-Root device $client AutoVoice @(':common:reviewPaths',':engine:reviewPaths',':dm:reviewPaths')
         $paths += (Get-Content -Raw device/common.cp),(Get-Content -Raw device/engine.cp),(Get-Content -Raw device/dm.cp)
     }
     $paths += Get-Content -Raw cloud/app.cp
     $cp = (($paths -split ';' | Select-Object -Unique | Where-Object { Test-Path -LiteralPath $_ }) -join ';').Replace('\','/')
     "-cp `"$cp`"" | Set-Content runtime.args
-    if ($Suite -in 'smoke','compat') {
+    if ($Suite -in 'smoke','compat','load') {
         $compiler = (Get-Content -Raw device/compiler.cp).Replace('\','/')
-        "-cp `"$compiler`" org.jetbrains.kotlin.cli.jvm.K2JVMCompiler -no-stdlib -no-reflect -jvm-target 21 -cp `"$cp`" -d . TurnLifecycleIT.kt ClientAdapter.kt" | Set-Content build.args
-        Copy-Item "$PSScriptRoot/TurnLifecycleIT.kt" .
+        "-cp `"$compiler`" org.jetbrains.kotlin.cli.jvm.K2JVMCompiler -no-stdlib -no-reflect -jvm-target 21 -cp `"$cp`" -d . TurnLifecycleIT.kt Load.kt ClientAdapter.kt" | Set-Content build.args
+        Copy-Item "$PSScriptRoot/TurnLifecycleIT.kt","$PSScriptRoot/Load.kt" .
         $baseline = 'ea83ea0cfebedd1e3af518d1e9904a66980bd1cd'
         $adapter = if ($client -eq $baseline -or $Suite -eq 'smoke') { 'Legacy' } else { 'Terminal' }
         Copy-Item "$PSScriptRoot/${adapter}Client.kt" ClientAdapter.kt
@@ -94,6 +100,9 @@ try {
             IO-06 { 'control','success','failure','stream' }
             default { 'control','repair' }
         }
+        if ($Suite -eq 'load') {
+            $variants = 'load'
+        }
         foreach ($variant in $variants) {
             $name = "$id-$variant"
             $main = if ($Suite -eq 'pool') { 'PoolIT' } else { 'review.TurnLifecycleITKt' }
@@ -105,10 +114,13 @@ try {
             if ($Suite -eq 'compat') {
                 $arguments += @('compat',($client -ne $baseline),($server -ne $baseline))
             }
+            if ($Suite -eq 'load') {
+                $arguments = @('-Xms512m','-Xmx1024m','-Dt14.loopback=true') + $arguments
+            }
             $child = Start-Process -FilePath "$env:JAVA_HOME/bin/java.exe" -ArgumentList $arguments `
                 -WorkingDirectory $work -WindowStyle Hidden -PassThru `
                 -RedirectStandardOutput "$work/$name.log" -RedirectStandardError "$work/$name.err"
-            $limitMs = if ($id -eq 'WAIT-01') { 90000 } else { 60000 }
+            $limitMs = if ($Suite -eq 'load') { 3600000 } elseif ($id -eq 'WAIT-01') { 90000 } else { 60000 }
             if (!$child.WaitForExit($limitMs)) {
                 $child.Kill()
                 $child.WaitForExit()
@@ -118,6 +130,7 @@ try {
                 $result = $child.ExitCode
             }
             $child.Dispose()
+            if ($Suite -eq 'load') { Copy-Item "$name.log","$name.err" $dest }
             $summary = Get-Content "$name.log" | Where-Object { $_ -match '^(OBS |ASSERT |PASS$)' }
             $snapshots += @{case=$name; exit=$result; observations=@($summary -match '^OBS ')}
             Write-Host "$name exit=$result $summary"

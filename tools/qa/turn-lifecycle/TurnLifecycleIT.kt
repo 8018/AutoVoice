@@ -136,16 +136,17 @@ val llm = LlmProvider { text, _ ->
 }
 val classic = ClassicOnlineSpeechProvider(asr, llm)
 val hybrid = HybridBusinessChatSpeechProvider(asr, llm, classic)
-val ttsBegun = CountDownLatch(1)
-val ttsRelease = CountDownLatch(1)
+var ttsBegun = CountDownLatch(1)
+var ttsRelease = CountDownLatch(1)
 
-val streamEntered = CountDownLatch(1)
+var streamEntered = CountDownLatch(1)
+var lateMode = ""
 val tts = object : TtsProvider.Streaming {
     override fun synthesize(text: String, context: SessionContext): SReply {
         if (text != "barrier") {
             ttsBegun.countDown()
             check(ttsRelease.await(8, TimeUnit.SECONDS))
-            if (variant == "failure") error("synthetic upstream failure")
+            if (variant == "failure" || lateMode == "failure") error("synthetic upstream failure")
         }
         return SReply.ofAudio("audio/wav", byteArrayOf(1,2,3))
     }
@@ -167,15 +168,26 @@ class Stall(val h: VoiceGatewayHandler):WebSocketHandler {
                     stalls.countDown()
                     check(unstall.await(8, TimeUnit.SECONDS))
                 }
+                val stats = measuring
+                val writer = if (stats==null) null else Snapshot.registrations()[this]?.let { Snapshot.read(it,"writer") }
+                val entry = writer?.let { Snapshot.read(it,"active") }
+                val admitted = entry?.let { Snapshot.read(it,"admitted") as Long }
+                val begin = System.nanoTime()
                 super.sendMessage(msg)
-                if (msg is TextMessage) record(s.id, "out", msg.payload)
+                if (admitted!=null) {
+                    val end = System.nanoTime()
+                    val bytes = Snapshot.read(entry,"bytes") as Int
+                    val total = Snapshot.read(snapshot(writer),"bytes") as Int
+                    stats!!.add("${begin-admitted},${end-begin},$bytes,${total-bytes}")
+                }
+                if (!loading && msg is TextMessage) record(s.id, "out", msg.payload)
             }
         }
         m[s.id]=decorated
         h.afterConnectionEstablished(decorated)
     }
     override fun handleMessage(s: WebSocketSession, msg: WebSocketMessage<*>) {
-        if (msg is TextMessage) record(s.id, "in", msg.payload)
+        if (!loading && msg is TextMessage) record(s.id, "in", msg.payload)
         h.handleMessage(m.getValue(s.id), msg)
     }
     override fun afterConnectionClosed(s: WebSocketSession, status: CloseStatus)=h.afterConnectionClosed(m.remove(s.id)!!, status)
@@ -192,12 +204,13 @@ class LocalConfigWs : WebSocketConfigurer {
 }
 val http = OkHttpClient.Builder().proxy(java.net.Proxy.NO_PROXY).build()
 var port = 0
-class Peer(val name: String = "normal"):AutoCloseable {
+class Peer(val name: String = "normal", val device: String = "lab0"):AutoCloseable {
     val scope = CoroutineScope(SupervisorJob()+Dispatchers.Default)
     val url = "ws://127.0.0.1:"+port+"/"+name
     val owner = if (compat) connection(CloudConfig(enabled=true, gatewayUrl=url, waitMs=2000), scope, offer) else null
     val lease = owner?.acquire()
-    val client = lease?.client ?: GatewayClient(url, OkHttpGatewaySocketTransport(http))
+    val client = lease?.client ?: GatewayClient(url, OkHttpGatewaySocketTransport(http),
+        deviceId=if (loading) device else null, authToken=if (loading) "synthetic" else null)
     val bridge = lease?.bridge ?: GatewayBridge(client, scope)
     val proto = lease?.protocol ?: GatewayProtocolSender(client)
     fun sid()=client.currentSessionId()!!
@@ -256,7 +269,14 @@ class Peer(val name: String = "normal"):AutoCloseable {
         }
     }
 }
-suspend fun eventually(ok:()->Boolean) = withTimeout(5000) {while (!ok()) delay(5)}
+suspend fun eventually(ok:()->Boolean) = withTimeout(5000) {
+    while (!ok()) {
+        if (loading) {
+            java.util.concurrent.locks.LockSupport.parkNanos(200000)
+            kotlinx.coroutines.yield()
+        } else delay(5)
+    }
+}
 
 suspend fun testTurns(p: Peer) {
     p.begin()
@@ -417,6 +437,7 @@ suspend fun testReverse(replay: Boolean) {
 suspend fun testPcm() {
     Peer().use{p->
         p.begin()
+        if (loading) track(Snapshot.registrations().keys.single()!!)
         val recognizer = com.autovoice.voiceengine.cloud.CloudAsrEngine(p.comm,{_, _, _->},{})
         val sub = recognizer.register()
         val asrModule = com.autovoice.voiceengine.AsrModule().apply{bindCloud(recognizer, recognizer::release, recognizer::close)}
@@ -436,7 +457,7 @@ suspend fun testPcm() {
             override suspend fun run(segment: ByteArray) = NluResult(Intent.unknown("window"))
         }
         val coord = CandidateCoordinator(
-            p.config, race, local, producer, recognitionGate=gate, onTurnConfirmed=route::commitStreamingTurn
+            p.config, race, local, producer, recognitionGate=gate, onTurnConfirmed=route::commitStreamingTurn, cloudText=p.nlu
         )
         suspend fun say(id: String, slow: Boolean) {
             coord.beginCapture(id,1)
@@ -457,6 +478,39 @@ suspend fun testPcm() {
 
         try {
             say("v0", false)
+            if (loading) {
+                val jobs = mutableListOf<Job>()
+                fun remember() {
+                    val owner = Snapshot.read(coord, "confirmed")!!
+                    jobs.add(Snapshot.read(owner, "job") as Job)
+                }
+                for (i in 1..1000) {
+                    say("v$i", true)
+                    remember()
+                    val id = "t$i"
+                    check(coord.reserveText(id, "hold$id").name=="ACCEPTED")
+                    coord.confirmTurn(id)
+                    check(coord.commitText(id))
+                    eventually { id in p.pending && waiting.containsKey("hold$id") }
+                    remember()
+                    waiting.remove("holdaudio$i")!!.complete(SReply.ofText("late"))
+                    if (i > 1) waiting.remove("holdt${i-1}")!!.complete(SReply.ofText("late"))
+                    if (i == 500) histogram("peak")
+                }
+                say("v1001", false)
+                waiting.remove("holdt1000")!!.complete(SReply.ofText("late"))
+                p.barrier("last")
+                withTimeout(1000) { jobs.joinAll() }
+                jobs.clear()
+                histogram("quiet")
+                diagnostic("quietHeap","GC.heap_dump",File("$evidence.quiet.hprof").absolutePath)
+                val bytes = (1..1000).sumOf { refs.getValue("v$it").get()?.size ?: 0 }
+                expect(bytes == 0 && Snapshot.sinks(recognizer).isEmpty() && Snapshot.uploads(p).isEmpty() &&
+                    Snapshot.slots(p)==0 && Snapshot.map(coord,"textRequests").isEmpty() &&
+                    p.received.count { it.type=="reply" } == 2,
+                    "retired=2000 joined=2000 oldPCM=$bytes slots=${Snapshot.slots(p)} uploads=${Snapshot.uploads(p).size}")
+                return
+            }
             if (variant != "control") for (i in 1..3) say("v$i", true)
             say("v4", false)
             val held = waiting.filterKeys { it.startsWith("holdaudio") }
@@ -480,28 +534,37 @@ suspend fun testPcm() {
     }
 }
 
-suspend fun testClose() {
+suspend fun testClose(mode: String = variant) {
+    ttsBegun = CountDownLatch(1)
+    ttsRelease = CountDownLatch(1)
+    streamEntered = CountDownLatch(1)
+    lateMode = mode
     val p = Peer()
     try {
         p.begin()
-        p.barrier("registered")
+        if (!loading) p.barrier("registered")
         val pool = Snapshot.ttsPool()
         eventually { pool.activeCount == 0 }
         val completed = pool.completedTaskCount
         val before = Snapshot.registrations().size
         check(before == 1)
-        if (variant != "control") {
-            p.proto.tts("sample", "late", stream=variant=="stream")
+        val w = if (loading) track(Snapshot.registrations().keys.single()!!) else null
+        if (mode != "control") {
+            p.proto.tts("sample", "late", stream=mode=="stream")
             check(ttsBegun.await(5, TimeUnit.SECONDS))
-            check((streamEntered.count == 0L) == (variant == "stream"))
+            check((streamEntered.count == 0L) == (mode == "stream"))
         }
+        if (loading && tracked.size == 15000) histogram("peak")
         p.close()
         eventually { Snapshot.registrations().isEmpty() && Snapshot.connections().isEmpty() }
         val retired = Snapshot.registrations().size
         ttsRelease.countDown()
-        if (variant != "control") eventually { pool.completedTaskCount > completed }
+        if (mode != "control") eventually { pool.completedTaskCount > completed }
         val after = Snapshot.registrations().size
-        expect(after==0 && Snapshot.connections().isEmpty(), "registrations=$before,$retired,$after")
+        if (loading) {
+            eventually { drained(w!!) && quota().isEmpty() && pool.activeCount == 0 }
+            check(after == 0 && Snapshot.connections().isEmpty())
+        } else expect(after==0 && Snapshot.connections().isEmpty(), "registrations=$before,$retired,$after")
     } finally {
         ttsRelease.countDown()
         if (p.scope.isActive) p.close()
@@ -546,6 +609,7 @@ suspend fun testArbiter()=coroutineScope {
 fun main(args: Array<String>) {
     val (backend, id, mode, path) = args
     variant = mode
+    loading = mode == "load"
     compat = args.getOrNull(4) == "compat"
     newClient = compat && args[5].lowercase().toBooleanStrict()
     newServer = compat && args[6].lowercase().toBooleanStrict()
@@ -554,6 +618,7 @@ fun main(args: Array<String>) {
     val online = if (id == "TURN-02") observeCancels(provider) else provider
     handler = VoiceGatewayHandler(online, tts, NluService.NONE, SessionRegistry(),
         GatewayOptions.builder().safetyTimeoutMs(if (backend=="classic") 15000 else 45000).apply {
+            if (loading) authEnabled(true).authDevices((0..31).associate { "lab$it" to "synthetic" })
             if (enabled) javaClass.getMethod("turnTerminalEnabled", Boolean::class.javaPrimitiveType).invoke(this, true)
         }.build())
     val ctx = SpringApplication.run(LocalConfigWs::class.java, "--server.address=127.0.0.1",
@@ -561,8 +626,8 @@ fun main(args: Array<String>) {
     port = ctx.webServer.port
     try {
         runBlocking {
-            withTimeout(if (id == "WAIT-01") 80_000 else 20_000) {
-                when (id) {
+            withTimeout(if (loading) 3500000 else if (id == "WAIT-01") 80_000 else 20_000) {
+                if (loading) load(id, path) else when (id) {
                     "WAIT-01" -> Peer().use { if (mode == "dm") checkDm(it) else testTurns(it) }
                     "WIRE-05" -> Peer().use { reconnect(it) }
                     "TURN-02" -> testReverse(mode=="repair")
