@@ -202,4 +202,5 @@ data class GatewayMessage(
     val type: String,
     val payload: JsonObject,
     val binary: ByteArray? = null,
+    @Transient val connectionEpoch: Long = 0L,
 )

@@ -9,9 +9,9 @@ import kotlinx.coroutines.channels.BufferOverflow
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.MutableSharedFlow
 import kotlinx.coroutines.flow.MutableStateFlow
-import kotlinx.coroutines.flow.SharedFlow
+import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.StateFlow
-import kotlinx.coroutines.flow.asSharedFlow
+import kotlinx.coroutines.flow.filter
 import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.sync.Mutex
 import kotlinx.coroutines.sync.withLock
@@ -79,15 +79,43 @@ class GatewayClient(
     )
 
     /** 网关事件流：文本协议消息与 S2S 二进制 chunk；传输失败合成 error 事件。 */
-    val messages: SharedFlow<GatewayMessage> = events.asSharedFlow()
+    val messages: Flow<GatewayMessage> = events.filter { message ->
+        // Test after dequeue, including replay. Only the latest disconnect diagnostic survives close.
+        synchronized(connectionLock) { message.connectionEpoch == current?.id || message === lastDisconnect }
+    }
 
     private val mutableConnectionState = MutableStateFlow(GatewayConnectionState.DISCONNECTED)
     val connectionState: StateFlow<GatewayConnectionState> = mutableConnectionState.asStateFlow()
 
     private val connectMutex = Mutex()
 
-    @Volatile
-    private var webSocket: GatewaySocket? = null
+    private val connectionLock = Any()
+    private var current: ConnectionEpoch? = null
+    private var lastDisconnect: GatewayMessage? = null
+
+    val connectionEpoch: Long? get() = readyFrame?.connectionEpoch
+
+    /** Register before sending. A racing close (even before registration) is delivered once. */
+    fun onEpochClosed(epoch: Long, callback: (Long, Throwable) -> Unit): AutoCloseable {
+        val owner = synchronized(connectionLock) { current?.takeIf { it.id == epoch } }
+        if (owner == null) {
+            callback(epoch, EpochFailure(epoch, "connection already retired"))
+            return AutoCloseable {}
+        }
+        val handle = owner.closed.invokeOnCompletion { cause ->
+            runCatching { callback(epoch, requireNotNull(cause)) }
+                .onFailure { java.util.logging.Logger.getLogger("GatewayClient").warning("close observer failed") }
+        }
+        return AutoCloseable { handle.dispose() }
+    }
+
+    private fun socketFor(epoch: Long): GatewaySocket? = synchronized(connectionLock) {
+        current?.takeIf { it.id == epoch && connectionEpoch == epoch }?.socket
+    }
+
+    // The snapshot is the write commitment. Never look up a replacement socket during I/O.
+    fun sendIfCurrent(epoch: Long, frame: String): Boolean = socketFor(epoch)?.send(frame) == true
+    fun sendIfCurrent(epoch: Long, frame: ByteArray): Boolean = socketFor(epoch)?.send(frame) == true
 
     /**
      * 设备端与服务器墙钟偏移（ms）：ready 携带 serverTime 时按
@@ -113,7 +141,7 @@ class GatewayClient(
     @Volatile
     private var serverCapabilities: Set<String> = emptySet()
 
-    fun supportsCapability(capability: String): Boolean {
+    fun supportsCapability(capability: String): Boolean = synchronized(connectionLock) {
         val ready = serverCapabilities
         if (mutableConnectionState.value != GatewayConnectionState.READY || capability !in ready) return false
         return when (capability) {
@@ -130,7 +158,7 @@ class GatewayClient(
     fun currentSessionId(): String? = serverSessionId
 
     /** 清除存储的会话上下文（会话级错误 SESSION_EXPIRED / SESSION_RECOVER_DENIED 后调用）。 */
-    fun clearSessionContext() {
+    fun clearSessionContext() = synchronized(connectionLock) {
         serverSessionId = null
         serverResumeToken = null
     }
@@ -143,13 +171,14 @@ class GatewayClient(
      */
     fun send(type: String, payload: Map<String, Any?> = emptyMap()) {
         require(type.isNotBlank()) { "message type must not be blank" }
-        sendFrame(mapOf("type" to type, "payload" to payload))
+        val epoch = connectionEpoch ?: throw GatewayException("not connected")
+        sendEncoded(gson.toJson(mapOf("type" to type, "payload" to payload)), epoch)
     }
 
     /** Transport-only binary send API; framing semantics belong to the protocol layer. */
     fun send(bytes: ByteArray) {
-        val ws = webSocket ?: throw GatewayException("not connected")
-        if (!ws.send(bytes)) throw GatewayException("send binary frame failed: websocket not open")
+        val epoch = connectionEpoch ?: throw GatewayException("not connected")
+        if (!sendIfCurrent(epoch, bytes)) throw EpochFailure(epoch, "send binary frame failed: websocket not open")
     }
 
     /**
@@ -160,18 +189,15 @@ class GatewayClient(
      * 协程取消原样传播（不吞）。
      */
     suspend fun connect() = connectMutex.withLock {
-        if (mutableConnectionState.value == GatewayConnectionState.READY && webSocket != null) return
+        if (mutableConnectionState.value == GatewayConnectionState.READY && connectionEpoch != null) return
         var attempt = 0
         while (true) {
             try {
-                mutableConnectionState.value = GatewayConnectionState.CONNECTING
                 doConnect()
                 return
             } catch (e: CancellationException) {
-                mutableConnectionState.value = GatewayConnectionState.DISCONNECTED
                 throw e
             } catch (e: Exception) {
-                mutableConnectionState.value = GatewayConnectionState.DISCONNECTED
                 if (attempt >= maxRetries) {
                     throw GatewayException(
                         "connect to $url failed after ${attempt + 1} attempts: ${e.message}",
@@ -185,67 +211,83 @@ class GatewayClient(
     }
 
     /** 断开连接（幂等）：发送 1000 正常关闭帧；未连接时为 no-op。 */
-    fun disconnect() {
-        mutableConnectionState.value = GatewayConnectionState.CLOSING
-        readyFrame = null
-        serverCapabilities = emptySet()
-        val ws = webSocket
-        webSocket = null
-        ws?.close(1000, "client disconnect")
-        mutableConnectionState.value = GatewayConnectionState.DISCONNECTED
+    fun disconnect() = disconnect(null)
+
+    internal fun disconnect(expected: Long?) {
+        val owner = synchronized(connectionLock) { current } ?: return
+        if (expected != null && expected != owner.id) return
+        if (retire(owner, GatewayException("client disconnect"))) owner.socket?.close(1000, "client disconnect")
+    }
+
+    private fun retire(owner: ConnectionEpoch, cause: Throwable, diagnostic: GatewayMessage? = null): Boolean {
+        synchronized(connectionLock) {
+            if (current !== owner) return false
+            current = null
+            lastDisconnect = diagnostic
+            readyFrame = null
+            serverCapabilities = emptySet()
+            mutableConnectionState.value = GatewayConnectionState.DISCONNECTED
+        }
+        val error = EpochFailure(owner.id, "connection retired", cause)
+        owner.ready.completeExceptionally(error)
+        owner.closed.completeExceptionally(error)
+        diagnostic?.let { events.tryEmit(it) }
+        return true
     }
 
     private suspend fun doConnect() {
-        readyFrame = null
-        serverCapabilities = emptySet()
-        val ready = CompletableDeferred<GatewayMessage>()
-        val ws = try {
-            transport.open(url, GatewayListener(events, gson, ready, ::markDisconnected, ::clearSessionContext))
-        } catch (e: Exception) {
-            throw GatewayException("cannot open websocket to $url: ${e.message}", e)
-        }
-        webSocket = ws
-        try {
-            // open 后立即发 hello（传输层排队到握手完成后发出）；ready 回执由 listener 完成
-            val t0 = System.currentTimeMillis()
-            ws.send(helloFrame())
-            val readyMsg = withTimeoutOrNull(connectTimeoutMs) { ready.await() }
-                ?: throw GatewayException("timeout waiting for ready within ${connectTimeoutMs}ms")
-            // 时钟同步：ready 带 serverTime（服务器墙钟毫秒）→ 估算时钟偏移；
-            // RTT ≈ hello→ready 往返（服务器处理微秒级可忽略），对称假设误差 ±RTT/2
-            val t1 = System.currentTimeMillis()
-            readyMsg.payload["serverTime"]?.takeIf { it.isJsonPrimitive && it.asJsonPrimitive.isNumber }
-                ?.let { clockOffsetMs = it.asLong + (t1 - t0) / 2 - t1 }
-            serverSessionId = readyMsg.payload["sessionId"]
-                ?.takeIf { it.isJsonPrimitive && it.asJsonPrimitive.isString }?.asString
-                ?.takeIf { it.isNotBlank() } ?: throw GatewayException("ready 事件缺少 sessionId")
-            readyMsg.payload["resumeToken"]?.takeIf { it.isJsonPrimitive }?.asString
-                ?.takeIf { it.isNotBlank() }?.let { serverResumeToken = it }
-            serverCapabilities = readyMsg.payload.get("capabilities")?.takeIf { it.isJsonArray }?.asJsonArray
-                ?.mapNotNull { value -> value.takeIf { it.isJsonPrimitive && it.asJsonPrimitive.isString }?.asString }
-                ?.toSet() ?: emptySet()
-            if (webSocket !== ws) {
-                throw GatewayException("websocket disconnected before ready completed")
+        val owner = synchronized(connectionLock) {
+            check(current == null)
+            lastDisconnect = null
+            ConnectionEpoch().also {
+                current = it
+                mutableConnectionState.value = GatewayConnectionState.CONNECTING
             }
-            readyFrame = readyMsg
-            mutableConnectionState.value = GatewayConnectionState.READY
+        }
+        fun accepts(socket: GatewaySocket) = synchronized(connectionLock) {
+            current === owner && (owner.socket == null || owner.socket === socket)
+        }
+        val listener = GatewayListener(
+            events, gson, owner.ready, owner.id, ::accepts,
+            { socket, error, message -> if (accepts(socket)) retire(owner, error, message) },
+            { synchronized(connectionLock) { if (current === owner) clearSessionContext() } },
+        )
+        var opened: GatewaySocket? = null
+        try {
+            val ws = transport.open(url, listener)
+            opened = ws
+            synchronized(connectionLock) {
+                if (current !== owner) throw GatewayException("connection retired during open")
+                owner.socket = ws
+            }
+            val hello = helloFrame()
+            val t0 = System.currentTimeMillis()
+            if (!accepts(ws) || !ws.send(hello)) throw GatewayException("hello send failed")
+            val readyMsg = withTimeoutOrNull(connectTimeoutMs) { owner.ready.await() }
+                ?: throw GatewayException("timeout waiting for ready within ${connectTimeoutMs}ms")
+            synchronized(connectionLock) {
+                if (current !== owner) throw GatewayException("websocket disconnected before ready completed")
+                // 时钟同步：ready 带 serverTime（服务器墙钟毫秒）→ 估算时钟偏移；
+                // RTT ≈ hello→ready 往返（服务器处理微秒级可忽略），对称假设误差 ±RTT/2
+                val t1 = System.currentTimeMillis()
+                readyMsg.payload["serverTime"]?.takeIf { it.isJsonPrimitive && it.asJsonPrimitive.isNumber }
+                    ?.let { clockOffsetMs = it.asLong + (t1 - t0) / 2 - t1 }
+                serverSessionId = readyMsg.payload["sessionId"]
+                    ?.takeIf { it.isJsonPrimitive && it.asJsonPrimitive.isString }?.asString
+                    ?.takeIf { it.isNotBlank() } ?: throw GatewayException("ready 事件缺少 sessionId")
+                readyMsg.payload["resumeToken"]?.takeIf { it.isJsonPrimitive }?.asString
+                    ?.takeIf { it.isNotBlank() }?.let { serverResumeToken = it }
+                serverCapabilities = readyMsg.payload.get("capabilities")?.takeIf { it.isJsonArray }?.asJsonArray
+                    ?.mapNotNull { value -> value.takeIf { it.isJsonPrimitive && it.asJsonPrimitive.isString }?.asString }
+                    ?.toSet() ?: emptySet()
+                readyFrame = readyMsg
+                mutableConnectionState.value = GatewayConnectionState.READY
+            }
         } catch (e: Exception) {
-            readyFrame = null
-            serverCapabilities = emptySet()
-            if (webSocket === ws) webSocket = null
-            ws.cancel()
+            retire(owner, e)
+            opened?.cancel()
             throw e
         }
-    }
-
-    /** 只允许当前连接改变状态；旧连接迟到的 close/failure 不得击穿新连接。 */
-    private fun markDisconnected(socket: GatewaySocket): Boolean {
-        if (webSocket !== socket) return false
-        webSocket = null
-        readyFrame = null
-        serverCapabilities = emptySet()
-        mutableConnectionState.value = GatewayConnectionState.DISCONNECTED
-        return true
     }
 
     /** hello 文本帧：payload 字段照 protocol.md §3.1；sessionId 服务端权威，客户端不预生成。 */
@@ -275,13 +317,7 @@ class GatewayClient(
             ),
         )
 
-    private fun sendFrame(frame: Map<String, Any>) = sendEncoded(gson.toJson(frame))
-
-    internal fun sendEncoded(frame: String) {
-        val ws = webSocket ?: throw GatewayException("not connected")
-        if (!ws.send(frame)) {
-            throw GatewayException("send failed: websocket not open")
-        }
+    internal fun sendEncoded(frame: String, epoch: Long = connectionEpoch ?: throw GatewayException("not connected")) {
+        if (!sendIfCurrent(epoch, frame)) throw EpochFailure(epoch, "send failed: websocket not open")
     }
-
 }

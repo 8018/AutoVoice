@@ -82,6 +82,7 @@ class GatewayConnectionOwner(
         val protocol get() = this@GatewayConnectionOwner.protocol
         val ready get() = active.get() && session.ready
         val sessionId get() = session.sessionId
+        val connectionEpoch get() = if (active.get()) session.connectionEpoch else null
         val readyAttempt get() = if (active.get()) session.currentReadyAttempt else null
         suspend fun ensureReady() {
             check(active.get()) { "gateway lease is closed" }

@@ -1,9 +1,10 @@
 package com.autovoice.common
 
+import com.autovoice.gatewayclient.EpochFailure
 import com.autovoice.gatewayclient.GatewayClient
-import com.autovoice.gatewayclient.GatewayConnectionState
 import com.autovoice.gatewayclient.GatewayException
 import kotlinx.coroutines.CoroutineScope
+import kotlinx.coroutines.launch
 import kotlinx.coroutines.sync.Mutex
 import kotlinx.coroutines.sync.withLock
 
@@ -17,7 +18,7 @@ private class GatewayHandshakeException(cause: GatewayException) :
 /** Serializes handshakes and associates readiness and loss with their connection attempt. */
 class GatewaySession(
     private val client: GatewayClient,
-    scope: CoroutineScope,
+    private val scope: CoroutineScope,
     private val onDiagnostic: (CloudConnectionDiagnostic) -> Unit,
     private val onConnecting: () -> Unit,
     private val onReady: (String, SessionRecovery) -> Unit,
@@ -30,7 +31,9 @@ class GatewaySession(
     private var readyAttempt = 0L
     @Volatile var sessionId = ""
         private set
-    val ready: Boolean get() = sessionId.isNotBlank() && client.connectionState.value == GatewayConnectionState.READY
+    @Volatile private var readyEpoch: Long? = null
+    val connectionEpoch: Long? get() = readyEpoch?.takeIf { it == client.connectionEpoch && !closed }
+    val ready: Boolean get() = connectionEpoch != null
 
     val currentReadyAttempt: Long?
         get() = synchronized(stateLock) { readyAttempt.takeIf { it > 0 && ready } }
@@ -39,20 +42,25 @@ class GatewaySession(
         if (!closed) runCatching { onDiagnostic(CloudConnectionDiagnostic(id, outcome)) }
     }
 
-    private val observer = observeConnectionLoss(scope, client.connectionState) {
+    private fun lost(epoch: Long) {
         val lost = synchronized(stateLock) {
-            if (readyAttempt == 0L || client.connectionState.value == GatewayConnectionState.READY) return@observeConnectionLoss
+            if (readyEpoch != epoch) return
             sessionId = ""
+            readyEpoch = null
             readyAttempt.also { readyAttempt = 0 }
         }
-        report(lost, CloudConnectionOutcome.LOST)
-        onLost()
+        scope.launch {
+            if (synchronized(stateLock) { closed || attempt != lost }) return@launch
+            report(lost, CloudConnectionOutcome.LOST)
+            if (synchronized(stateLock) { !closed && attempt == lost }) onLost()
+        }
     }
 
     suspend fun ensureReady() = connectLock.withLock {
         check(!closed) { "gateway owner is closed" }
         if (ready) return@withLock
         val id = synchronized(stateLock) {
+            readyEpoch = null
             readyAttempt = 0
             ++attempt
         }
@@ -66,10 +74,13 @@ class GatewaySession(
                 ?: throw GatewayException("ready 事件缺少 sessionId")
             synchronized(stateLock) {
                 check(!closed) { "gateway owner is closed" }
-                if (client.connectionState.value != GatewayConnectionState.READY) throw GatewayException("connection lost during handshake")
+                if (client.connectionEpoch != frame.connectionEpoch) throw GatewayException("connection lost during handshake")
                 sessionId = session
                 readyAttempt = id
+                readyEpoch = frame.connectionEpoch
             }
+            client.onEpochClosed(frame.connectionEpoch) { epoch, _ -> lost(epoch) }
+            if (!ready) throw GatewayException("connection lost during handshake")
             report(id, CloudConnectionOutcome.READY)
             onReady(session, SessionRecovery.parse(frame.payload))
         } catch (error: Throwable) {
@@ -81,24 +92,17 @@ class GatewaySession(
     }
 
     fun transportFailed(error: Throwable) {
-        if (error is GatewayHandshakeException) return
-        val lost = synchronized(stateLock) {
-            if (readyAttempt == 0L) return
-            sessionId = ""
-            readyAttempt.also { readyAttempt = 0 }
-        }
-        report(lost, CloudConnectionOutcome.LOST)
-        client.disconnect()
-        onLost()
+        // A delayed failure without an originating socket cannot revoke a resumed session.
+        if (error is EpochFailure) client.disconnect(error.epoch)
     }
 
     override fun close() {
         synchronized(stateLock) {
             closed = true
             sessionId = ""
+            readyEpoch = null
             readyAttempt = 0
         }
-        observer.cancel()
         client.disconnect()
     }
 }
