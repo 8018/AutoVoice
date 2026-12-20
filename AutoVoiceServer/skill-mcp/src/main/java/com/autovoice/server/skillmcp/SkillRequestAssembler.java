@@ -67,7 +67,7 @@ public final class SkillRequestAssembler {
         }
         SkillRouter.Context ctx = context == null ? SkillRouter.Context.EMPTY :
                 withAvailableRanges(context, routeList);
-        SkillRouter.Decision decision = SkillRouter.route(input, ctx);
+        SkillRouter.Decision decision = SkillRoutingPolicy.route(input, ctx);
         if (decision.kind() == SkillRouter.Kind.SYSTEM) {
             return new Request(decision, base, List.of(), List.of(), "", SkillRouter.RANGE_NONE, decision.reason());
         }

@@ -9,6 +9,7 @@ import com.autovoice.server.contracts.ToolExecutionTraits;
 import com.autovoice.server.navigationcap.NavigationCapability;
 import com.autovoice.server.navigationcap.NavigationSearchPolicy;
 import com.autovoice.server.llm.DeepSeekLlmProvider;
+import com.autovoice.server.skillmcp.SkillRoutingPolicy;
 import com.fasterxml.jackson.databind.JsonNode;
 import com.fasterxml.jackson.databind.node.ArrayNode;
 import com.fasterxml.jackson.databind.node.ObjectNode;
@@ -305,7 +306,7 @@ final class SkillManifestCompiler {
                 boolean positive = false, negative = false;
                 for (var example : revision.examples()) {
                     if (example == null || example.input() == null || example.input().isBlank()) continue;
-                    var decision = SkillRouter.route(example.input(), new SkillRouter.Context("c", "c", "", false,
+                    var decision = SkillRoutingPolicy.route(example.input(), new SkillRouter.Context("c", "c", "", false,
                             "", false, false, null, null, List.of(range)));
                     boolean matches = decision.business() && range.equals(decision.range());
                     if (matches) positive = true; else negative = true;
