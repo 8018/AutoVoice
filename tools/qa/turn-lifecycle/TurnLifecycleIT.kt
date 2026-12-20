@@ -42,9 +42,23 @@ object Snapshot {
     fun map(owner: Any, key: String) = read(owner, key) as Map<*, *>
     fun connections() = map(handler, "connections")
     fun registrations() = map(read(handler, "downlink")!!, "sessions")
-    fun processing(state: Any) = read(read(state, "turns")!!, "processing")
-    fun permit(state: Any, id: String) =
-        read(map(state, "outputPermits")[id]!!, "reason") as java.util.concurrent.atomic.AtomicReference<*>
+    fun processing(state: Any): Any? {
+        val turns = read(state, "turns")!!
+        return synchronized(turns) { read(turns, "processing") }
+    }
+    fun permit(state: Any, id: String, segment: String): java.util.concurrent.atomic.AtomicReference<*> {
+        val turns = read(state, "turns")!!
+        val permit = if (turns.javaClass.simpleName == "TurnAdmission") synchronized(turns) {
+            val entry = processing(state)!!
+            val ref = read(entry, "ref")!!
+            check(read(ref, "epoch") == read(state, "epoch"))
+            check(read(ref, "utteranceId") == id && read(ref, "requestId") == id)
+            check(read(ref, "segmentId") == segment)
+            read(entry, "permit")!!
+        } else map(state, "outputPermits")[id]!!
+        check(read(permit, "segmentId") == segment)
+        return read(permit, "reason") as java.util.concurrent.atomic.AtomicReference<*>
+    }
     fun ttsPool() = read(read(handler, "ttsEndpoint")!!, "executor") as ThreadPoolExecutor
     fun slots(p: Peer) = map(p.bridge, "pendingReplies").size
     fun reservations(p: Peer) = map(p.coord, "textRequests").size
@@ -310,7 +324,7 @@ suspend fun testReverse(replay: Boolean) {
         p.hold(b)
 
         val state = Snapshot.connections().values.single()!!
-        val reason = Snapshot.permit(state, b)
+        val reason = Snapshot.permit(state, b, p.bridge.segmentForTurn(b)!!)
         check(reason.get() == null)
         if (replay) p.proto.commitTurn(oldSeg, a)
         p.barrier("first")

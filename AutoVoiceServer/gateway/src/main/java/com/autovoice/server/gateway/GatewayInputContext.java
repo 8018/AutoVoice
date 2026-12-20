@@ -18,8 +18,7 @@ import java.util.UUID;
  * 轮次输入上下文解析：把 audio_start / text_request 的协议字段冻结为本轮专属的
  * {@link SessionContext}（请求记忆、turn context、会话作用域与业务对话上下文）。
  *
- * <p>校验失败沿用原有错误码并直接下发 error；此时 audio 候选的音频缓冲与输出许可
- * 一并撤销，调用方拿到 null 后不得继续开始轮次。</p>
+ * <p>校验失败沿用原有错误码并直接下发 error，不更改已有轮次。</p>
  */
 final class GatewayInputContext {
 
@@ -31,8 +30,18 @@ final class GatewayInputContext {
         this.businessDialogue = businessDialogue;
     }
 
+    record Resolved(SessionContext context, SessionContext newScope) {}
+
     SessionContext resolve(GatewayConnection st, Map<String,Object> payload, boolean text) {
+        var resolved = prepare(st, payload, text);
+        if (resolved == null) return null;
+        settle(st, resolved, true);
+        return resolved.context();
+    }
+
+    Resolved prepare(GatewayConnection st, Map<String,Object> payload, boolean text) {
         SessionContext context = st.ctx;
+        SessionContext newScope = null;
         String error = null;
         RequestMemory memory = null;
         if (st.requestMemory) {
@@ -73,10 +82,9 @@ final class GatewayInputContext {
                     synchronized (st.scopeLock) {
                         if (st.closed) return null;
                         if (st.activeConversation == null || !partition.equals(st.activeConversation.sessionId())) {
-                            if (st.activeConversation != null) businessDialogue.disconnect(st.activeConversation);
-                            st.activeConversation = businessDialogue.connect(context, UUID.randomUUID().toString());
-                        }
-                        context = st.activeConversation;
+                            newScope = businessDialogue.connect(context, UUID.randomUUID().toString());
+                            context = newScope;
+                        } else context = st.activeConversation;
                     }
                 }
                 context = context.withAttr("requestId", requestId).withAttr("requestMemory", memory);
@@ -100,11 +108,9 @@ final class GatewayInputContext {
             }
         }
         if (error != null) {
+            if (newScope != null) businessDialogue.disconnect(newScope);
             if (text) downlink.sendTextError(st.session,context,error,"business input context rejected",stringValue(payload.get("segmentId")),stringValue(payload.get("requestId")));
             else {
-                st.audioActive=false; st.pcm.reset();
-                if(st.activePermit!=null)st.activePermit.revoke(TurnOutputPermit.RevocationReason.CANCELLED);
-                if(st.onlineStream!=null)st.onlineStream.cancel();st.onlineStream=null;
                 downlink.sendError(st.session,context,error,"business input context rejected",stringValue(payload.get("segmentId")));
             }
             return null;
@@ -127,7 +133,19 @@ final class GatewayInputContext {
             });
             if (!active.isEmpty()) context = context.withAttr(TaskContext.FIELD, active);
         }
-        return ContentSafety.cleanMemory(context);
+        return new Resolved(ContentSafety.cleanMemory(context), newScope);
+    }
+
+    // A tentative scope must never replace the active dialogue on BUSY or invalid input.
+    void settle(GatewayConnection st, Resolved resolved, boolean accepted) {
+        if (resolved.newScope() == null) return;
+        synchronized (st.scopeLock) {
+            if (!accepted || st.closed) businessDialogue.disconnect(resolved.newScope());
+            else {
+                if (st.activeConversation != null) businessDialogue.disconnect(st.activeConversation);
+                st.activeConversation = resolved.newScope();
+            }
+        }
     }
 
     private static boolean validScopeId(String value) {

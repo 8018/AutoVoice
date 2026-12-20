@@ -39,7 +39,7 @@ final class NewsStreamEndpoint implements NewsSlot {
     }
 
     boolean start(String id, String segment, Executor executor) {
-        if (!armed || !permit.utteranceId().equals(id) || !permit.segmentId().equals(segment)
+        if (!armed || !permit.utteranceId().equals(id) || segment == null || !segment.equals(permit.segmentId())
                 || !permit.allowsOutput() || !started.compareAndSet(false,true)) return false;
         emit("start","");
         try {
