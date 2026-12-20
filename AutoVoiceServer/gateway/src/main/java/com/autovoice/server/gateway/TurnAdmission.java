@@ -117,12 +117,27 @@ final class TurnAdmission<W> {
         return id == null || id.isBlank();
     }
 
+    private enum Input { VOICE, REPLACE, TEXT }
+
     /** Recording uses at most the one available candidate position, never starts work. */
     synchronized Registration register(Identity id) {
-        return allocate(id, false);
+        var registration = allocate(id, Input.VOICE);
+        if (registration.ref != null) recording = entries.getLast();
+        return registration;
     }
 
-    private Registration allocate(Identity id, boolean text) {
+    /** Validate before touching the current recording. A failed attempt consumes no order. */
+    synchronized Transition<W> replaceCapture(Identity id) {
+        var next = allocate(id, Input.REPLACE);
+        if (next.ref == null) return unchanged(next.decision);
+        var old = recording == null ? unchanged(Decision.STALE) : finish(recording.ref, Outcome.CANCELLED);
+        recording = entries.getLast();
+        return new Transition<>(next.decision, next.ref, next.permit, null, old.released, old.actions);
+    }
+
+    private Registration allocate(Identity id, Input input) {
+        boolean text = input == Input.TEXT;
+        boolean replace = input == Input.REPLACE;
         if (closed) return new Registration(Decision.CLOSED, null, null);
         if (id == null || id.epoch != epoch || blank(id.utteranceId)
                 || (text ? blank(id.requestId) || blank(id.segmentId)
@@ -141,21 +156,22 @@ final class TurnAdmission<W> {
             }
             order = old.order();
         }
-        if (order != 0 && order < highWater) return new Registration(Decision.STALE, null, null);
+        if (order != 0 && (order < highWater || replace && recording != null && order < recording.ref.order())) {
+            return new Registration(Decision.STALE, null, null);
+        }
         // Only formal early confirmation reserves the second slot against text.
         if (entries.size() >= MAX_TRACKED || queued != null
-                || recording != null && (!text || processing != null && recording.reserved)) {
+                || !replace && recording != null && (!text || processing != null && recording.reserved)) {
             return new Registration(Decision.BUSY, null, null);
         }
         var entry = new Entry(id, order == 0 ? ++lastOrder : order);
         entries.add(entry);
-        if (!text) recording = entry;
         return new Registration(Decision.REGISTERED, entry.ref, entry.permit);
     }
 
     synchronized Transition<W> offerText(Identity id, W work) {
         if (work == null) return unchanged(Decision.INVALID);
-        var registration = allocate(id, true);
+        var registration = allocate(id, Input.TEXT);
         if (registration.ref == null) return unchanged(registration.decision);
         var change = offer(find(registration.ref), work, Evidence.TEXT);
         if (recording == null) return change;

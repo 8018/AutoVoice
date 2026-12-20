@@ -434,7 +434,7 @@ class VoiceGatewayHandlerTest {
         }
     }
 
-    private static String textRequest(String sessionId, String requestId, String segmentId, String text) {
+    static String textRequest(String sessionId, String requestId, String segmentId, String text) {
         return "{\"type\":\"text_request\",\"payload\":{\"sessionId\":\"" + sessionId
                 + "\",\"requestId\":\"" + requestId + "\",\"utteranceId\":\"" + requestId
                 + "\",\"segmentId\":\"" + segmentId + "\",\"text\":\"" + text
@@ -2355,7 +2355,7 @@ class VoiceGatewayHandlerTest {
         } finally { h.close(); }
     }
 
-    private static TextMessage terminalHello(boolean offer) throws Exception {
+    static TextMessage terminalHello(boolean offer) throws Exception {
         var frame = MAPPER.readTree(hello());
         var caps = ((com.fasterxml.jackson.databind.node.ObjectNode) frame.get("payload")).putArray("capabilities");
         if (offer) caps.add("turn_terminal_v1");
@@ -2451,11 +2451,11 @@ class VoiceGatewayHandlerTest {
         }
     }
 
-    private static TextMessage cancelSegment(String segment) {
+    static TextMessage cancelSegment(String segment) {
         return new TextMessage("{\"type\":\"cancel_turn\",\"payload\":{\"segmentId\":\"" + segment + "\"}}");
     }
 
-    private static List<JsonNode> terminals(StubSession s, String segment) {
+    static List<JsonNode> terminals(StubSession s, String segment) {
         synchronized (s.sent) {
             return s.sent.stream().filter(TextMessage.class::isInstance).map(VoiceGatewayHandlerTest::parse)
                     .filter(f -> segment.equals(f.at("/payload/segmentId").asText()))
@@ -2531,7 +2531,7 @@ class VoiceGatewayHandlerTest {
                         String sid = parse(s.sent.get(0)).at("/payload/sessionId").asText();
                         capture(h, s, sid, "pair");
                         var st = h.handshake().connection(s);
-                        var token = st.owners.get(st.capture).completion();
+                        var token = st.owners.get(st.capture.ref).completion();
                         var downlink = h.handshake().downlink();
                         List<Runnable> exits = List.of(
                                 () -> token.result(out -> out.sendReply(s,
@@ -2678,7 +2678,7 @@ class VoiceGatewayHandlerTest {
         }
     }
 
-    private static void capture(VoiceGatewayHandler h, StubSession s, String sid, String uid) {
+    static void capture(VoiceGatewayHandler h, StubSession s, String sid, String uid) {
         h.handleMessage(s, new TextMessage(audioStartWithUtteranceId(sid, "seg-" + uid, uid)));
         h.handleMessage(s, new BinaryMessage(new byte[]{1}));
     }
@@ -2777,7 +2777,7 @@ class VoiceGatewayHandlerTest {
             h.handleMessage(s, new TextMessage(audioStart(sid, "bad").replace("16000", "8000")));
             assertEquals(0, st.turns.snapshot().lastOrder());
             h.handleMessage(s, new TextMessage(audioStartWithUtteranceId(sid, "empty")));
-            var empty = st.capture;
+            var empty = st.capture.ref;
             h.handleMessage(s, new TextMessage(turnCommit("unknown", "empty")));
             assertEquals(0, st.turns.snapshot().highWater());
             h.handleMessage(s, new TextMessage(audioEnd(sid)));
@@ -2785,7 +2785,7 @@ class VoiceGatewayHandlerTest {
             assertFalse(st.owners.get(empty).permit().allowsOutput());
             st.connExecutor.shutdown();
             capture(h, s, sid, "rejected");
-            var rejected = st.capture;
+            var rejected = st.capture.ref;
             receiveAndDrain(h, s, new TextMessage(audioEnd(sid)));
             assertNull(st.turns.snapshot().processing());
             assertFalse(st.owners.get(rejected).permit().allowsOutput());
@@ -2819,7 +2819,7 @@ class VoiceGatewayHandlerTest {
                 + deviceId + "\",\"authToken\":\"" + authToken + "\"}}";
     }
 
-    private static void receiveAndDrain(VoiceGatewayHandler handler, StubSession socket, WebSocketMessage<?> message) {
+    static void receiveAndDrain(VoiceGatewayHandler handler, StubSession socket, WebSocketMessage<?> message) {
         var st = handler.handshake().connection(socket);
         handler.handleMessage(socket, message);
         if (st == null) return;
@@ -2832,7 +2832,7 @@ class VoiceGatewayHandlerTest {
         }
     }
 
-    private static StubSession open(VoiceGatewayHandler h) {
+    static StubSession open(VoiceGatewayHandler h) {
         StubSession s = new StubSession();
         h.afterConnectionEstablished(s);
         return s;
@@ -2896,7 +2896,7 @@ class VoiceGatewayHandlerTest {
         return TestFixtures.HELLO_JSON;
     }
 
-    private static String helloWithSessionId(String sessionId) {
+    static String helloWithSessionId(String sessionId) {
         return "{\"type\":\"hello\",\"payload\":{\"client\":\"autovoice-android\","
                 + "\"protocolVersion\":\"1.1\",\"sessionId\":\"" + sessionId + "\"}}";
     }
@@ -2930,17 +2930,17 @@ class VoiceGatewayHandlerTest {
     }
 
 
-    private static String audioStartWithUtteranceId(String sessionId, String segmentId, String utteranceId) {
+    static String audioStartWithUtteranceId(String sessionId, String segmentId, String utteranceId) {
         return "{\"type\":\"audio_start\",\"payload\":{\"sessionId\":\"" + sessionId
                 + "\",\"sampleRate\":16000,\"channels\":1,\"encoding\":\"pcm_s16le\""
                 + ",\"segmentId\":\"" + segmentId + "\",\"utteranceId\":\"" + utteranceId + "\"}}";
     }
 
-    private static String audioEnd(String sessionId) {
+    static String audioEnd(String sessionId) {
         return "{\"type\":\"audio_end\",\"payload\":{\"sessionId\":\"" + sessionId + "\",\"durationMs\":640}}";
     }
 
-    private static String turnCommit(String segmentId, String utteranceId) {
+    static String turnCommit(String segmentId, String utteranceId) {
         return "{\"type\":\"turn_commit\",\"payload\":{\"segmentId\":\"" + segmentId
                 + "\",\"utteranceId\":\"" + utteranceId + "\"}}";
     }
@@ -2951,7 +2951,7 @@ class VoiceGatewayHandlerTest {
         return "{\"type\":\"tts_request\",\"payload\":{\"text\":\"" + text + "\"" + seg + "}}";
     }
 
-    private static JsonNode parse(WebSocketMessage<?> m) {
+    static JsonNode parse(WebSocketMessage<?> m) {
         try {
             return MAPPER.readTree(((TextMessage) m).getPayload());
         } catch (IOException e) {
@@ -2968,7 +2968,7 @@ class VoiceGatewayHandlerTest {
         assertEquals(n, s.sent.size(), "5s 内应收到 " + n + " 条下行消息（异步处理）");
     }
 
-    private static JsonNode awaitType(StubSession s, String type) throws InterruptedException {
+    static JsonNode awaitType(StubSession s, String type) throws InterruptedException {
         long deadline = System.currentTimeMillis() + 5000;
         JsonNode frame;
         while (System.currentTimeMillis() < deadline) {
@@ -2991,7 +2991,7 @@ class VoiceGatewayHandlerTest {
     }
 
     /** 等待携带指定 segmentId 的 reply 帧（撤销用例不依赖消息总数，容忍前置 pending）。 */
-    private static JsonNode awaitReplyFor(StubSession s, String segmentId) throws InterruptedException {
+    static JsonNode awaitReplyFor(StubSession s, String segmentId) throws InterruptedException {
         long deadline = System.currentTimeMillis() + 5000;
         while (System.currentTimeMillis() < deadline) {
             synchronized (s.sent) {
@@ -3042,7 +3042,7 @@ class VoiceGatewayHandlerTest {
 
     /** 最小 WebSocketSession stub：记录所有下行消息与最近一次服务端关闭（closeStatus）。
      *  下行可能来自工作线程（M2 异步化），sent 必须线程安全。 */
-    private static final class StubSession implements WebSocketSession {
+    static final class StubSession implements WebSocketSession {
         final List<WebSocketMessage<?>> sent = Collections.synchronizedList(new ArrayList<>());
         volatile CloseStatus closeStatus;
 
