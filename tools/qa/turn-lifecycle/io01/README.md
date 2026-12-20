@@ -1,6 +1,6 @@
 # IO-01 慢写隔离取证
 
-在本仓库用 Python 3.12+、PowerShell 7.4+、Node 22 和已填充的离线 Gradle 缓存运行。脚本使用本机 OpenJDK 21.0.2 与 Android SDK 路径，换机器时调整 run.py 的 env。输出目录下的后端目录须不存在。
+在本仓库用 Python 3.12+、PowerShell 7.4+、Node 22 和已填充的离线 Gradle 缓存运行。运行前设置 JAVA_HOME 指向 JDK 21，并通过 ANDROID_HOME 或 ANDROID_SDK_ROOT 指定 Android SDK。输出目录下的后端目录须不存在。
 
 ```powershell
 python tools/qa/turn-lifecycle/io01/run.py "$env:TEMP/av-supplement-q" classic

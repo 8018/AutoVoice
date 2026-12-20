@@ -54,8 +54,10 @@ def prepare(work, log):
 def run(backend, dest):
     dest.mkdir(parents=True)
     env = dict(os.environ, IO01_REPO=str(ROOT), AUTOVOICE_SPEECH_BACKEND=backend,
-               JAVA_HOME=str(Path.home() / ".jdks/openjdk-21.0.2"))
-    sdk = "C:/Users/Neo/code/AutoVoice-handoff-20261114/toolchain/android-sdk"
+               JAVA_HOME=os.environ.get("JAVA_HOME") or str(Path.home() / ".jdks/openjdk-21.0.2"))
+    sdk = env.get("ANDROID_HOME") or env.get("ANDROID_SDK_ROOT")
+    if not sdk:
+        raise SystemExit("Set ANDROID_HOME or ANDROID_SDK_ROOT to the Android SDK directory.")
     env.update(ANDROID_HOME=sdk, ANDROID_SDK_ROOT=sdk)
     with tempfile.TemporaryDirectory() as tmp, (dest / "commands.log").open("w", encoding="utf8") as log:
         runner = prepare(Path(tmp), log)
