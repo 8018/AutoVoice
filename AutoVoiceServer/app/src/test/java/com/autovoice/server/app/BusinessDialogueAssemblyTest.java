@@ -47,14 +47,18 @@ class BusinessDialogueAssemblyTest {
 
     @Test void gatewayAssemblyNegotiatesInjectedBusinessService() throws Exception {
         var dialogue=mock(BusinessDialogue.class); when(dialogue.available()).thenReturn(true); when(dialogue.connect(any(),any())).thenAnswer(call->call.getArgument(0));
-        var online=createProvider(dialogue);var messages=new ArrayList<String>();
+        var online=createProvider(dialogue);var messages=new LinkedBlockingQueue<String>();
         var session=mock(WebSocketSession.class);when(session.getId()).thenReturn("assembly-ws");when(session.isOpen()).thenReturn(true);when(session.getAttributes()).thenReturn(new ConcurrentHashMap<>());
         doAnswer(call->{if(call.getArgument(0) instanceof TextMessage text)messages.add(text.getPayload());return null;}).when(session).sendMessage(any());
         var handler=new AppConfig().voiceGatewayHandler(online,mock(TtsProvider.class),NluService.NONE,new SessionRegistry(),properties(),NoopTelemetryRecorder.INSTANCE,NavigationRoutePreview.NONE,dialogue);
         try {
             handler.afterConnectionEstablished(session);
             handler.handleMessage(session,new TextMessage("{\"type\":\"hello\",\"payload\":{\"client\":\"assembly\",\"protocolVersion\":\"1.0\",\"capabilities\":[\"business_dialogue_v1\"]}}"));
-            var json=new ObjectMapper();assertTrue(messages.stream().map(text->{try{return json.readTree(text);}catch(Exception ex){throw new RuntimeException(ex);}}).anyMatch(node->"ready".equals(node.path("type").asText())&&node.path("payload").path("capabilities").toString().contains(BusinessDialogue.CAPABILITY)));
+            var first = messages.poll(7, TimeUnit.SECONDS);
+            assertNotNull(first, "Timed out waiting for ready");
+            var frame = new ObjectMapper().readTree(first);
+            assertEquals("ready", frame.path("type").asText(), first);
+            assertTrue(frame.path("payload").path("capabilities").toString().contains(BusinessDialogue.CAPABILITY));
         } finally {handler.close();if(online instanceof AutoCloseable closeable)closeable.close();}
     }
     OnlineSpeechProvider createProvider(BusinessDialogue dialogue) throws Exception {

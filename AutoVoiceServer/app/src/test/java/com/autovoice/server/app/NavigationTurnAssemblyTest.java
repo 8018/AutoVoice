@@ -115,7 +115,10 @@ class NavigationTurnAssemblyTest {
                 if (offered) caps.add(CAPABILITY);
                 handler.handleMessage(socket,new TextMessage(GatewayCodec.encode("hello",
                         Map.of("client","test","protocolVersion","1.2","capabilities",caps))));
-                var ready = frames.remove().path("payload");
+                var first = frames.poll(7, TimeUnit.SECONDS);
+                assertNotNull(first, "Timed out waiting for ready");
+                assertEquals("ready", first.path("type").asText(), first.toString());
+                var ready = first.path("payload");
                 assertEquals(active,ready.path("capabilities").toString().contains(CAPABILITY));
                 assertEquals(active,ready.path("capabilities").toString().contains(TurnContext.EDIT));
                 String session = ready.path("sessionId").asText();
@@ -167,6 +170,7 @@ class NavigationTurnAssemblyTest {
                     handler.handleMessage(socket, new TextMessage(JSON.writeValueAsString(Map.of("type", "text_request", "payload", input))));
                     var via = frames.poll(7,TimeUnit.SECONDS);
                     assertNotNull(via);
+                    assertEquals("reply", via.path("type").asText(), via.toString());
                     var stops = via.at("/payload/navigationProposal/stops");
                     assertEquals(2, stops.size(), via.toString());
                     assertEquals("上海天气博物馆", stops.at("/0/candidates/0/name").asText());
