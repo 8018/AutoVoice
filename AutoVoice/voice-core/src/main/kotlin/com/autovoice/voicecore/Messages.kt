@@ -83,7 +83,9 @@ data class Intent(
     fun isDialogueExit(): Boolean = domain == "conversation" && intent == "exit_dialogue"
 
     /** Local hard-rule candidates enter the arbiter FIFO immediately. */
+    // BEGIN generated operations
     fun isImmediateLocalCommand(): Boolean = isWindowPower() || isDialogueExit() || isNavigationStop()
+    // END generated operations
 
     fun isNavigationStop(): Boolean = domain == "navigation" && intent == "stop_navigation"
 
