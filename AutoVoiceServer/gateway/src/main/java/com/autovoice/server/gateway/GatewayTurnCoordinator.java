@@ -186,26 +186,31 @@ final class GatewayTurnCoordinator {
             if (retry) return;
         }
         if (!validSession) {
-            downlink.sendError(st.session, st.ctx, "BAD_SESSION", "session mismatch", segment);
+            downlink.rejectInput(st, st.ctx, "BAD_SESSION", "session mismatch", segment, null, false);
             return;
         }
         if (!validFormat) {
-            downlink.sendError(st.session, st.ctx, "INVALID_REQUEST", "unsupported audio format", segment);
+            downlink.rejectInput(st, st.ctx, "INVALID_REQUEST", "unsupported audio format", segment, null, false);
             return;
         }
         if (payload.containsKey("segmentId") && (segment == null || segment.isBlank())
                 || payload.containsKey("utteranceId") && (id == null || id.isBlank())) {
-            downlink.sendError(st.session, st.ctx, "INVALID_REQUEST", "invalid audio identity", segment);
+            downlink.rejectInput(st, st.ctx, "INVALID_REQUEST", "invalid audio identity", segment, null, false);
             return;
         }
         boolean legacy = id == null;
         if (legacy) id = "u-" + ++st.segmentSeq;
         if (completed(st, id)) {
-            downlink.sendError(st.session, st.ctx, "DUPLICATE_TURN", "turn already completed", segment);
+            downlink.rejectInput(st, st.ctx, "DUPLICATE_TURN", "turn already completed", segment, null, false);
             return;
         }
         var resolved = inputContext.prepare(st, payload, false);
         if (resolved == null) return;
+        if (st.ownsCorrelation(segment, null)) {
+            inputContext.settle(st, resolved, false);
+            downlink.sendError(st.session, st.ctx, "DUPLICATE_TURN", "audio segment in use", null);
+            return;
+        }
         SessionContext context = resolved.context();
         var identity = new TurnAdmission.Identity(st.epoch, id, segment, null);
         context = com.autovoice.server.contracts.RequestLocation.replace(context, payload, System.currentTimeMillis());
@@ -236,7 +241,7 @@ final class GatewayTurnCoordinator {
         inputContext.settle(st, resolved, input != null);
         if (input == null) {
             String code = registration.decision() == TurnAdmission.Decision.BUSY ? "BUSY" : "DUPLICATE_TURN";
-            downlink.sendError(st.session, st.ctx, code, "audio candidate rejected", segment);
+            downlink.rejectInput(st, st.ctx, code, "audio candidate rejected", segment, null, false);
             return;
         }
         if (!input.owner.completion().active()) return;
@@ -346,30 +351,29 @@ final class GatewayTurnCoordinator {
 
     /** 显式文本提交：独立于 audio/ASR，但共享本连接的轮次槽与输出许可。 */
     void onTextRequest(GatewayConnection st, Map<String, Object> payload) {
-        WebSocketSession session = st.session;
         GatewayTextEndpoint.TextRequest request;
         try {
             request = textEndpoint.validate(payload, st.ctx);
         } catch (GatewayTextEndpoint.InvalidTextRequest error) {
             String requestId = stringValue(payload.get("requestId"));
-            downlink.sendTextError(session, st.ctx, error.code(), error.getMessage(),
+            downlink.rejectInput(st, st.ctx, error.code(), error.getMessage(),
                     stringValue(payload.get("segmentId")),
-                    requestId != null && requestId.length() <= 128 ? requestId : null);
+                    requestId != null && requestId.length() <= 128 ? requestId : null, true);
             return;
         }
         if (inFlight(st, request.utteranceId(), request.segmentId(), request.requestId())) return;
         var key = new TurnKey(st.deviceId != null ? st.deviceId : st.ctx.sessionId(), request.requestId());
         long token = System.nanoTime();
         if (acceptedTextRequests.putIfAbsent(key, token) != null) {
-            downlink.sendTextError(session, st.ctx, "DUPLICATE_REQUEST", "request already accepted",
-                    request.segmentId(), request.requestId());
+            downlink.rejectInput(st, st.ctx, "DUPLICATE_REQUEST", "request already accepted",
+                    request.segmentId(), request.requestId(), true);
             return;
         }
         boolean accepted = false;
         try {
             if (completed(st, request.utteranceId())) {
-                downlink.sendTextError(session, st.ctx, "DUPLICATE_TURN", "turn already completed",
-                        request.segmentId(), request.requestId());
+                downlink.rejectInput(st, st.ctx, "DUPLICATE_TURN", "turn already completed",
+                        request.segmentId(), request.requestId(), true);
                 return;
             }
             var resolved = inputContext.prepare(st, payload, true);
@@ -409,8 +413,8 @@ final class GatewayTurnCoordinator {
             inputContext.settle(st, resolved, accepted);
             if (!accepted) {
                 String code = change.decision() == TurnAdmission.Decision.BUSY ? "BUSY" : "DUPLICATE_TURN";
-                downlink.sendTextError(session, st.ctx, code, "text candidate rejected",
-                        request.segmentId(), request.requestId());
+                downlink.rejectInput(st, st.ctx, code, "text candidate rejected",
+                        request.segmentId(), request.requestId(), true);
                 return;
             }
             if (!st.conversationScoped && !st.navigation.proposals() && !st.turnContext) st.ctx = context;

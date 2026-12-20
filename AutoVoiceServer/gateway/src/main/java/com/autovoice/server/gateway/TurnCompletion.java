@@ -50,11 +50,16 @@ final class TurnCompletion {
     }
 
     boolean awaitingCommit() {
+        return addressable && pendingResult();
+    }
+
+    // Legacy starts can still have a segment for reply/error correlation.
+    boolean pendingResult() {
         synchronized (connection.turns) {
-            if (!addressable || connection.closed || committed != null) return false;
+            if (connection.closed || committed != null) return false;
             // A legacy peer gets no frame for a silent withdrawal.
             return selected == null || selected == Outcome.RESULT || selected == Outcome.ERROR
-                    || selected == Outcome.TIMED_OUT && processing || connection.turnTerminal;
+                    || selected == Outcome.TIMED_OUT && processing || connection.turnTerminal && addressable;
         }
     }
 

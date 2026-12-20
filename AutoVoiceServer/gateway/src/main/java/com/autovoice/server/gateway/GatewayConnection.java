@@ -126,6 +126,20 @@ final class GatewayConnection {
     final ConcurrentMap<String, TurnOutputPermit> travelReady = new ConcurrentHashMap<>();
     record Processing(RaceArbiter arbiter, SegmentPipeline pipeline, Queue<DecisionEntry> decisions) {}
     final java.util.function.Function<GatewayTurnCoordinator.SegmentWork, Processing> processing;
+    // Admission errors omit utteranceId. Match the fields the receiver actually sees.
+    boolean ownsCorrelation(String segment, String request) {
+        if (segment == null) return false;
+        synchronized (turns) {
+            for (var entry : owners.entrySet()) {
+                var ref = entry.getKey();
+                if (ref.epoch() == epoch && segment.equals(ref.segmentId())
+                        && java.util.Objects.equals(request, ref.requestId())
+                        && entry.getValue().completion().pendingResult()) return true;
+            }
+            return false;
+        }
+    }
+
     // All input ownership changes are serialized with admission on turns.
     static final class Capture {
         final TurnRef ref;
