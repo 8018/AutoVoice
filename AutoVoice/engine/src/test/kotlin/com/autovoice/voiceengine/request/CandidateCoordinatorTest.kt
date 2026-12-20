@@ -48,6 +48,32 @@ import org.junit.jupiter.api.Test
 /** Candidate production tests. Dialogue lifecycle is deliberately tested in dialog/, not here. */
 class CandidateCoordinatorTest {
     @Test
+    fun `formal replacement fences reserved and not yet launched text`() {
+        val calls = AtomicInteger()
+        val confirmations = mutableListOf<String>()
+        lateinit var c: CandidateCoordinator
+        c = CandidateCoordinator(cfg(), OnDeviceRaceArbiter(sink = DecisionSink {}),
+            LocalChainRunner { error("audio") }, CloudRunner { error("audio") },
+            cloudText = CloudTextNluEngine { _, _ -> calls.incrementAndGet(); TextReply("late") },
+            onTurnConfirmed = confirmations::add,
+            onTextInputFinalized = { c.confirmTurn("voice") })
+        try {
+            for (id in listOf("a", "b")) {
+                assertEquals(TextSubmission.ACCEPTED, c.reserveText(id, id))
+                c.confirmTurn(id)
+                c.confirmTurn(id)
+            }
+            assertFalse(c.commitText("a"))
+            c.beginCapture("voice")
+            assertFalse(c.commitText("b"))
+            c.confirmTurn("a")
+            assertEquals(listOf("a", "b", "voice"), confirmations)
+            assertEquals(0, calls.get())
+            for (id in listOf("d", "e")) assertEquals(TextSubmission.ACCEPTED, c.reserveText(id, id))
+        } finally { c.close() }
+    }
+
+    @Test
     fun `late cleanup after stop all and reopen preserves new input and the old finalized result`() = runBlocking {
         val gate = RecognitionGate()
         val cloudStarted = CompletableDeferred<Unit>()

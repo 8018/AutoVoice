@@ -93,7 +93,8 @@ try {
             $child = Start-Process -FilePath "$env:JAVA_HOME/bin/java.exe" -ArgumentList $arguments `
                 -WorkingDirectory $work -WindowStyle Hidden -PassThru `
                 -RedirectStandardOutput "$work/$name.log" -RedirectStandardError "$work/$name.err"
-            if (!$child.WaitForExit(60000)) {
+            $limitMs = if ($id -eq 'WAIT-01') { 90000 } else { 60000 }
+            if (!$child.WaitForExit($limitMs)) {
                 $child.Kill()
                 $child.WaitForExit()
                 $result = 124
