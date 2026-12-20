@@ -21,6 +21,9 @@ public interface OnlineSpeechProvider {
         return null;
     }
 
+    /** 被取代的匿名录音仅可观察冻结位置。不得启动识别、路由、输出或写入会话。 */
+    default void observeAnonymousLocation(RequestLocation frozen) {}
+
     /** 启动在线候选；返回的 future 必须支持取消，并尽可能向底层网络调用传播取消。 */
     CompletableFuture<OnlineSpeechResult> process(
             byte[] pcm16k, SessionContext context, String utteranceId);

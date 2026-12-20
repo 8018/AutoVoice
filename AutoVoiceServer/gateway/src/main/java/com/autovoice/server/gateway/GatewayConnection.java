@@ -9,6 +9,7 @@ import com.autovoice.server.contracts.OnlineSpeechProvider;
 import com.autovoice.server.contracts.OperationSink;
 import com.autovoice.server.contracts.OnlineSpeechStream;
 import com.autovoice.server.contracts.RealtimeChatProvider;
+import com.autovoice.server.contracts.RequestLocation;
 import com.autovoice.server.contracts.SessionContext;
 import com.autovoice.server.contracts.telemetry.TelemetryRecorder;
 import com.autovoice.server.nlu.NluService;
@@ -221,7 +222,7 @@ final class GatewayConnection {
     }
 
     Capture capture;
-    record AnonymousSnapshot(TurnRef ref, SessionContext context, byte[] pcm) {}
+    record AnonymousSnapshot(TurnRef ref, RequestLocation location) {}
     AnonymousSnapshot anonymous;
     volatile SessionContext ctx;
     String deviceId;

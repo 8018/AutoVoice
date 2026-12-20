@@ -9,6 +9,7 @@ import com.autovoice.server.contracts.OnlineSpeechProvider;
 import com.autovoice.server.contracts.OnlineSpeechResult;
 import com.autovoice.server.contracts.OnlineSpeechStream;
 import com.autovoice.server.contracts.Reply;
+import com.autovoice.server.contracts.RequestLocation;
 import com.autovoice.server.contracts.SessionContext;
 import com.autovoice.server.contracts.telemetry.TelemetryRecorder;
 import com.autovoice.server.nlu.NluService;
@@ -220,7 +221,7 @@ final class GatewayTurnCoordinator {
         }
         SessionContext context = resolved.context();
         var identity = new TurnAdmission.Identity(st.epoch, id, segment, null);
-        context = com.autovoice.server.contracts.RequestLocation.replace(context, payload, System.currentTimeMillis());
+        context = RequestLocation.replace(context, payload, System.currentTimeMillis());
         TurnAdmission.Transition<Pending> registration;
         GatewayConnection.Capture input = null;
         GatewayConnection.Capture previous = null;
@@ -255,7 +256,7 @@ final class GatewayTurnCoordinator {
         LOG.info("audio_start_received recordId={} hasLocationContext={} hasCoordinates={} usableFix={}",
                 id, payload.containsKey("locationContext"),
                 payload.containsKey("latitude") && payload.containsKey("longitude"),
-                com.autovoice.server.contracts.RequestLocation.nearbyLocation(context) != null);
+                RequestLocation.nearbyLocation(context) != null);
         try {
             // The streaming provider may prepare a travel task before arbitration finishes.
             // Keep its document outlet, but never release answer audio/text before the gate.
@@ -323,12 +324,9 @@ final class GatewayTurnCoordinator {
             }
         }
         if (input == null) {
-            // Historical anonymous batch recognition observes its frozen location, without output.
-            try {
-                st.connExecutor.submit(() -> {
-                    if (!st.closed) online.process(snapshot.pcm(), snapshot.context(), snapshot.ref().utteranceId());
-                });
-            } catch (RejectedExecutionException ignored) { /* connection closed */ }
+            if (!st.closed && snapshot.location() != null) {
+                online.observeAnonymousLocation(snapshot.location());
+            }
         } else if (change == null) {
             abortCapture(st, input);
         } else if (change.ref() == null) {
@@ -386,7 +384,7 @@ final class GatewayTurnCoordinator {
             var resolved = inputContext.prepare(st, payload, true);
             if (resolved == null) return;
             SessionContext context = resolved.context();
-            context = com.autovoice.server.contracts.RequestLocation.replace(context, payload, System.currentTimeMillis());
+            context = RequestLocation.replace(context, payload, System.currentTimeMillis());
             var identity = new TurnAdmission.Identity(st.epoch, request.utteranceId(), request.segmentId(), request.requestId());
             var pending = new Pending();
             TurnAdmission.Transition<Pending> change;
@@ -403,7 +401,7 @@ final class GatewayTurnCoordinator {
                         if (displaced != null && displaced.anonymous && displaced.stream == null
                                 && displaced.pcm.size() > 0) {
                             st.anonymous = new GatewayConnection.AnonymousSnapshot(displaced.ref,
-                                    displaced.owner.context(), displaced.pcm.toByteArray());
+                                    RequestLocation.from(displaced.owner.context()));
                         }
                     }
                     if (st.newsEnabled) context = streams.attachNews(st,
