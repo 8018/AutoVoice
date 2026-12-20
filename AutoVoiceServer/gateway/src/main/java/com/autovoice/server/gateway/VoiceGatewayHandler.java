@@ -7,8 +7,6 @@ import com.autovoice.server.contracts.SessionContext;
 import com.autovoice.server.contracts.TtsProvider;
 import com.autovoice.server.nlu.NluService;
 import com.autovoice.server.session.SessionRegistry;
-import com.fasterxml.jackson.databind.JsonNode;
-import com.fasterxml.jackson.databind.ObjectMapper;
 import org.springframework.web.socket.BinaryMessage;
 import org.springframework.web.socket.CloseStatus;
 import org.springframework.web.socket.TextMessage;
@@ -57,7 +55,6 @@ public final class VoiceGatewayHandler implements WebSocketHandler, AutoCloseabl
     static final long DEFAULT_DRAIN_TIMEOUT_MS = 30_000;
     /** D10b:每连接下行字节预算(未完成发送的累计上限),防慢客户端无界堆积。 */
     static final long DEFAULT_DOWNLINK_BUDGET_BYTES = 4L * 1024 * 1024;
-    private static final ObjectMapper MAPPER = new ObjectMapper();
 
     private final GatewayDownlink downlink;
     private final GatewayHandshakeHandler handshake;
@@ -137,27 +134,28 @@ public final class VoiceGatewayHandler implements WebSocketHandler, AutoCloseabl
             return;
         }
         Map<String, Object> msg;
+        String type = null;
         try {
-            msg = GatewayCodec.decode(tm.getPayload());
+            var envelope = GatewayCodec.envelope(tm.getPayload());
+            type = envelope.type();
+            msg = GatewayCodec.decodeEnvelope(envelope);
         } catch (IllegalArgumentException e) {
-            downlink.sendError(session, st.ctx, errorCodeOf(tm.getPayload()),
+            // Never correlate a malformed payload with a live turn.
+            if ("audio_start".equals(type)) turns.sealCapture(st);
+            downlink.sendError(session, st.ctx, errorCodeOf(type),
                     "invalid message: " + e.getMessage(), null);
             return;
         }
-        String type = (String)msg.get("type");
+        // audio_start checks drain under the capture lock, after identifying retries.
         if (turns.isDraining() && !switch (type) {
-            case "audio_end", "turn_commit", "cancel_turn", "chat_finish" -> true;
+            case "audio_start", "audio_end", "turn_commit", "cancel_turn", "chat_finish" -> true;
             default -> false;
         }) return;
         var bodyFields = castPayload(msg);
         String rejected = GatewayNavigationGuards.reject(st.navigation,type,bodyFields);
         if (rejected != null) {
             String segment = stringValue(bodyFields.get("segmentId"));
-            if ("audio_start".equals(type)) {
-                synchronized (st.turns) {
-                    if (st.capture != null) st.capture.sealed = true;
-                }
-            }
+            if ("audio_start".equals(type)) turns.sealCapture(st);
             boolean text = "text_request".equals(type);
             downlink.rejectInput(st, st.ctx, rejected, "input context rejected", segment,
                     text ? stringValue(bodyFields.get("requestId")) : null, text);
@@ -283,17 +281,9 @@ public final class VoiceGatewayHandler implements WebSocketHandler, AutoCloseabl
     }
 
     /** 解码失败时粗判错误码：hello → BAD_HELLO，任务上下文形状非法 → INVALID_REQUEST，其余 → INTERNAL。 */
-    private static String errorCodeOf(String raw) {
-        try {
-            JsonNode node = MAPPER.readTree(raw);
-            if (node != null && node.isObject()) {
-                String type = node.path("type").asText();
-                if ("hello".equals(type)) return "BAD_HELLO";
-                if ("context_publish".equals(type) || "context_close".equals(type)) return "INVALID_REQUEST";
-            }
-        } catch (Exception ignored) {
-            // 无法解析的原始文本：按 INTERNAL 处理
-        }
+    private static String errorCodeOf(String type) {
+        if ("hello".equals(type)) return "BAD_HELLO";
+        if ("context_publish".equals(type) || "context_close".equals(type)) return "INVALID_REQUEST";
         return "INTERNAL";
     }
 

@@ -173,6 +173,13 @@ public final class GatewayCodec {
      *                                 或按 kind 校验的必需字段缺失
      */
     public static Map<String, Object> decode(String json) {
+        return decodeEnvelope(envelope(json));
+    }
+
+    // Dispatch needs the validated type even when payload validation fails.
+    record Envelope(String type, JsonNode payload) {}
+
+    static Envelope envelope(String json) {
         JsonNode root;
         try {
             root = MAPPER.readTree(json);
@@ -190,7 +197,12 @@ public final class GatewayCodec {
         if (!TYPES.contains(type)) {
             throw new IllegalArgumentException("unknown gateway message type: " + type);
         }
-        JsonNode payloadNode = root.get("payload");
+        return new Envelope(type, root.get("payload"));
+    }
+
+    static Map<String, Object> decodeEnvelope(Envelope envelope) {
+        String type = envelope.type();
+        JsonNode payloadNode = envelope.payload();
         if (payloadNode == null || !payloadNode.isObject()) {
             throw new IllegalArgumentException("gateway message '" + type + "' requires an object payload");
         }
