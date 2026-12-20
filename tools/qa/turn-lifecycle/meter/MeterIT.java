@@ -148,10 +148,10 @@ public final class MeterIT implements AutoCloseable {
             public CompletableFuture<Reply> chat(String text, SessionContext ctx) {
                 throw new AssertionError("missing ID");
             }
-            public CompletableFuture<Reply> chat(String text, SessionContext ctx, String id) {
+            @Override public CompletableFuture<Reply> chat(String text, SessionContext ctx, String id, StageGate gate) {
                 Row row = rows.get(id);
                 row.submitted = now();
-                row.model = llm.chat(text, ctx, id);
+                row.model = llm.chat(text, ctx, id, gate);
                 row.model.whenComplete((v, e) -> {
                     row.modelDone = now();
                     row.rejected = e instanceof LlmException && e.getCause() instanceof RejectedExecutionException;

@@ -3,6 +3,7 @@ package com.autovoice.server.app;
 import com.autovoice.server.contracts.AsrProvider;
 import com.autovoice.server.contracts.Intent;
 import com.autovoice.server.contracts.LlmProvider;
+import com.autovoice.server.contracts.OperationSink;
 import com.autovoice.server.contracts.Reply;
 import com.autovoice.server.contracts.TtsProvider;
 import com.autovoice.server.gateway.GatewayCodec;
@@ -72,10 +73,12 @@ class EndToEndGatewayTest {
     @BeforeEach
     void stubProviders() {
         when(asr.transcribe(any(), any())).thenReturn("空调调到二十四度");
-        // 3 参入口（utteranceId 贯通）：pipeline 现以 chat(text, ctx, utteranceId) 调用
-        when(llm.chat(any(), any(), any())).thenReturn(CompletableFuture.completedFuture(Reply.ofAction(
-                Intent.of("1.0", "climate", "set_temperature", Map.of(), 0.95, "llm.car_control", null),
-                "好的，空调温度已调到24度")));
+        when(llm.chat(any(), any(), any(), any(OperationSink.Authority.class))).thenAnswer(inv -> {
+            inv.getArgument(3, OperationSink.Authority.class).start();
+            return CompletableFuture.completedFuture(Reply.ofAction(
+                    Intent.of("1.0", "climate", "set_temperature", Map.of(), 0.95, "llm.car_control", null),
+                    "好的，空调温度已调到24度"));
+        });
         when(tts.synthesize(any(), any(), any())).thenReturn(Reply.ofAudio("audio/wav", new byte[]{1, 2, 3}));
     }
 
