@@ -136,26 +136,40 @@ public final class ClassicOnlineSpeechProvider implements OnlineSpeechProvider, 
 
     private CompletableFuture<OnlineSpeechResult> completeFromText(
             String text, SessionContext context, String utteranceId, String asrText, OnlineAudioSink sink) {
+        if (!OperationSink.active(sink)) return OperationSink.revoked();
         var safe = ContentSafety.cleanMemory(context);
         if (ContentSafety.blockedInput(text, safe)) {
             return CompletableFuture.completedFuture(new OnlineSpeechResult(Reply.ofText(ContentSafety.REFUSAL), ""));
         }
+        if (!OperationSink.active(sink)) return OperationSink.revoked();
         return locationEnricher.then(safe,
                 enriched -> completeEnriched(text, enriched, utteranceId, asrText, sink));
     }
 
     private CompletableFuture<OnlineSpeechResult> completeEnriched(
             String text, SessionContext context, String utteranceId, String asrText, OnlineAudioSink sink) {
+        if (!OperationSink.active(sink)) return OperationSink.revoked();
         var connection = NavigationTurns.connection(context);
+        // Navigation and business dialogue can defer their model fallback.
+        LlmProvider model = new LlmProvider() {
+            @Override public CompletableFuture<Reply> chat(String input, SessionContext fixed) {
+                return OperationSink.active(sink) ? llm.chat(input, fixed) : OperationSink.revoked();
+            }
+            @Override public CompletableFuture<Reply> chat(String input, SessionContext fixed, String id) {
+                return OperationSink.active(sink) ? llm.chat(input, fixed, id) : OperationSink.revoked();
+            }
+        };
         CompletableFuture<com.autovoice.server.contracts.Reply> source = DialogueControlNlu
                 .reply(text, utteranceId)
                 .map(CompletableFuture::completedFuture)
                 .orElseGet(() -> connection != null
-                        ? connection.service().complete(context, text, utteranceId, llm)
-                        : businessDialogue.complete(context, text, (fixed, input) ->
-                            fixed != null && fixed.attrs().get(NavigationTurns.READ_ONLY) instanceof NavigationTurns readOnly
-                                ? readOnly.complete(fixed,input,utteranceId,llm)
-                                : llm.chat(input, fixed, utteranceId)));
+                        ? connection.service().complete(context, text, utteranceId, model)
+                        : businessDialogue.complete(context, text, (fixed, input) -> {
+                            if (!OperationSink.active(sink)) return OperationSink.revoked();
+                            return fixed != null && fixed.attrs().get(NavigationTurns.READ_ONLY) instanceof NavigationTurns readOnly
+                                ? readOnly.complete(fixed,input,utteranceId,model)
+                                : model.chat(input, fixed, utteranceId);
+                        }));
         CompletableFuture<OnlineSpeechResult> out = new CompletableFuture<>() {
             @Override
             public boolean cancel(boolean mayInterruptIfRunning) {
@@ -168,6 +182,7 @@ public final class ClassicOnlineSpeechProvider implements OnlineSpeechProvider, 
                     || (reply != null && "audio".equals(reply.kind()))) {
                 out.complete(new OnlineSpeechResult(Reply.ofText(ContentSafety.REFUSAL), ""));
             } else if (error != null) out.completeExceptionally(error);
+            else if (!OperationSink.active(sink)) out.completeExceptionally(new java.util.concurrent.CancellationException());
             else out.complete(new OnlineSpeechResult(
                     reply.navigation() != null ? reply : travelGuide.prepare(reply, text, context, utteranceId, sink), asrText));
         });

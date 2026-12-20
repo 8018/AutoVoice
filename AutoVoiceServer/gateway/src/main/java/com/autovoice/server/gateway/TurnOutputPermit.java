@@ -47,7 +47,18 @@ final class TurnOutputPermit {
 
     /** May be called under the admission monitor. Never complete a future here. */
     boolean markRevoked(RevocationReason value) {
-        return reason.compareAndSet(null, java.util.Objects.requireNonNull(value));
+        synchronized (reason) {
+            return reason.compareAndSet(null, java.util.Objects.requireNonNull(value));
+        }
+    }
+
+    // Separate from admit(): revocation must never wait for transport or provider I/O.
+    boolean commitLocal(Runnable change) {
+        synchronized (reason) {
+            if (!allowsOutput()) return false;
+            change.run();
+            return true;
+        }
     }
 
     void wake() {

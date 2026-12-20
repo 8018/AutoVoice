@@ -2,6 +2,41 @@ package com.autovoice.server.contracts;
 
 /** Optional turn capability. Register only an exact operation, never a lookup by business ID. */
 public interface OperationSink extends OnlineAudioSink {
+    /** The same registrar follows a turn through document-only and gated sinks. */
+    interface Authority extends java.util.function.Consumer<Runnable> {
+        boolean active();
+        /** Only short local state changes, never network calls or future callbacks. */
+        boolean commit(Runnable change);
+        boolean prepareTravel(Travel operation, Runnable register);
+    }
+
+    interface Travel {
+        /** Completes on worker exit, including submission failure. */
+        java.util.concurrent.CompletionStage<Void> admit();
+        void cancel();
+    }
+
+    static Authority authority(OnlineAudioSink sink) {
+        return registrar(sink) instanceof Authority owner ? owner : null;
+    }
+
+    /** Stage admission linearizes at this read. Already admitted work may finish. */
+    static boolean active(OnlineAudioSink sink) {
+        var owner = authority(sink);
+        return owner == null || owner.active();
+    }
+
+    static boolean commit(OnlineAudioSink sink, Runnable change) {
+        var owner = authority(sink);
+        if (owner != null) return owner.commit(change);
+        change.run();
+        return true;
+    }
+
+    static <T> java.util.concurrent.CompletableFuture<T> revoked() {
+        return java.util.concurrent.CompletableFuture.failedFuture(new java.util.concurrent.CancellationException());
+    }
+
     /** Streaming ASR receives the processing capability only on handoff, never during capture. */
     interface Stream extends OnlineSpeechStream {
         java.util.concurrent.CompletableFuture<OnlineSpeechResult> finish(OperationSink documents);
