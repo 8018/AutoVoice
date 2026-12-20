@@ -330,7 +330,7 @@ suspend fun testTurns(p: Peer) {
                 "KNOWN legacy client retains A/B and rejects D")
             return
         }
-        if (negotiated) expect(cleared && p.failures.isEmpty(), "terminal cleanup within 1s")
+        if (negotiated) expect(cleared && elapsed <= 1000 && p.failures.isEmpty(), "terminal cleanup within 1s")
     }
     expect(cleared && elapsed <= 61_000 && next == "ACCEPTED" && p.replies(a)+p.replies(b)==0 && p.sid()==sid,
         "$counts next=$next oldReplies=${p.replies(a)+p.replies(b)}")
@@ -599,66 +599,65 @@ suspend fun reconnect(p: Peer) {
     check(p.client.supportsCapability("turn_terminal_v1") == negotiated)
     p.hold("new")
     waiting.getValue("holdold").complete(SReply.ofText("late"))
-    check(p.coord.reserveText("d","next").name=="ACCEPTED")
+    var next = p.coord.reserveText("d", "next").name
+    if (!newClient) {
+        // The baseline leaves the disconnected request committed. Preserve the
+        // original BUSY result before completing the *current* request and retrying.
+        val counts = "reservations=${Snapshot.reservations(p)} slots=${Snapshot.slots(p)}"
+        expect(next == "BUSY" && Snapshot.reservations(p) == 2 && Snapshot.slots(p) == 2,
+            "KNOWN legacy disconnect $counts firstD=$next")
+        waiting.getValue("holdnew").complete(SReply.ofText("current"))
+        eventually { p.replies("new") == 1 && Snapshot.reservations(p) == 1 }
+        next = p.coord.reserveText("d", "next").name
+    }
+    expect(next == "ACCEPTED", "D after available capacity=$next")
     check(p.coord.commitText("d"))
     eventually { p.replies("d")==1 }
-    waiting.getValue("holdnew").complete(SReply.ofText("late"))
+    if (newClient) waiting.getValue("holdnew").complete(SReply.ofText("late"))
     p.barrier("end")
     val controls = p.received.filter { it.type=="turn_terminal" }
+    val expectedReplies = if (newClient) listOf("d") else listOf("new", "d")
+    val replies = p.received.filter { it.type == "reply" }.map { it.payload["requestId"]?.asString }
     val hellos = frames.filter { it["type"]=="hello" }
     val ready = frames.filter { it["type"]=="ready" }
     expect(hellos.size==2 && ready.size==2 && hellos.all { it["terminal"]==offer } &&
-        ready.all { it["terminal"]==negotiated } && p.received.count { it.type=="reply" }==1 &&
+        ready.all { it["terminal"]==negotiated } && replies == expectedReplies &&
         controls.size==(if (negotiated) 1 else 0) &&
         (!negotiated || controls.single().payload["requestId"].asString=="new"),
         "generations=${ready.size} offer=$offer enabled=$enabled negotiated=$negotiated controls=${controls.size} D=1")
 }
 
-private class FakeEngine(val coord: CandidateCoordinator) : EngineDialoguePort {
-        override fun restartRecognitionForWake(doa: Int) = startRecognition(doa)
-        override fun cancelText(requestId: String) = coord.cancelText(requestId)
-        override fun confirmTurn(recordId: String) = coord.confirmTurn(recordId)
-        override fun releaseReplyText(recordId: String) = Unit
-        var startedZone: Int? = null
-        var stoppedZone: Int? = null
-        var lastRoute: MicrophoneRoute = MicrophoneRoute.Idle
-        override fun startRecognition(doa: Int): EngineCommandResult {
-            startedZone = doa
-            return EngineCommandResult.Accepted
-        }
-        override fun stopRecognition(doa: Int): EngineCommandResult {
-            stoppedZone = doa
-            return EngineCommandResult.Accepted
-        }
-        override fun reserveText(requestId: String, text: String) = coord.reserveText(requestId,text)
-        override fun commitText(requestId: String) = coord.commitText(requestId)
-        override fun setRoute(route: MicrophoneRoute) { lastRoute = route }
-        override fun registerRecognitionListener(listener: RecognitionListener) = Registration {}
-        override fun registerSemanticListener(listener: SemanticListener) = Registration {}
-    }
+private class FakeEngine(private val coord: CandidateCoordinator) : EngineDialoguePort {
+    override fun restartRecognitionForWake(doa: Int) = startRecognition(doa)
+    override fun cancelText(requestId: String) = coord.cancelText(requestId)
+    override fun confirmTurn(recordId: String) = coord.confirmTurn(recordId)
+    override fun releaseReplyText(recordId: String) = Unit
+    override fun startRecognition(doa: Int) = EngineCommandResult.Accepted
+    override fun stopRecognition(doa: Int) = EngineCommandResult.Accepted
+    override fun reserveText(requestId: String, text: String) = coord.reserveText(requestId, text)
+    override fun commitText(requestId: String) = coord.commitText(requestId)
+    override fun setRoute(route: MicrophoneRoute) = Unit
+    override fun registerRecognitionListener(listener: RecognitionListener) = Registration {}
+    override fun registerSemanticListener(listener: SemanticListener) = Registration {}
+}
 
 private class RecordingOutput : TtsOutput {
-        override val speaking = kotlinx.coroutines.flow.MutableStateFlow(false)
-        val spoken = CopyOnWriteArrayList<Pair<String, String>>()
-        val stops = mutableListOf<PlaybackInterruptionReason>()
+    override val speaking = kotlinx.coroutines.flow.MutableStateFlow(false)
+    val spoken = CopyOnWriteArrayList<Pair<String, String>>()
+    val unexpected = CopyOnWriteArrayList<String>()
 
-        override fun speak(turnId: String, text: String) { spoken += turnId to text }
-        override fun play(turnId: String, reply: AudioReply) = Unit
-        lateinit var completeStream: (AudioStreamEnd) -> Unit
-        override fun playStream(turnId: String, reply: StreamingAudioReply, onComplete: (AudioStreamEnd) -> Unit) {
-            completeStream = onComplete
-        }
-        override fun playRealtimeStream(
-            token: RealtimePlaybackToken,
-            reply: StreamingAudioReply,
-            onComplete: (AudioStreamEnd) -> Unit,
-        ) {
-            completeRealtime = onComplete
-        }
-        lateinit var completeRealtime: (AudioStreamEnd) -> Unit
-        override fun stop(reason: PlaybackInterruptionReason) { stops += reason }
+    override fun speak(turnId: String, text: String) { spoken += turnId to text }
+    override fun play(turnId: String, reply: AudioReply) { unexpected += turnId }
+    override fun playStream(turnId: String, reply: StreamingAudioReply, onComplete: (AudioStreamEnd) -> Unit) {
+        unexpected += turnId
     }
-
+    override fun playRealtimeStream(
+        token: RealtimePlaybackToken,
+        reply: StreamingAudioReply,
+        onComplete: (AudioStreamEnd) -> Unit,
+    ) { unexpected += "realtime" }
+    override fun stop(reason: PlaybackInterruptionReason) = Unit
+}
 
 suspend fun checkDm(p:Peer) {
     p.begin()
@@ -666,7 +665,10 @@ suspend fun checkDm(p:Peer) {
     val output=RecordingOutput()
     val admitted=CopyOnWriteArrayList<String>()
     val business=java.util.concurrent.atomic.AtomicInteger()
-    val dm=VoiceBusinessService(output,BusinessHandler {business.incrementAndGet(); error("unexpected")},p.scope,engine=FakeEngine(p.coord),onTurnAdmitted={admitted.add(it)})
+    val dm = VoiceBusinessService(
+        output, BusinessHandler { business.incrementAndGet(); error("unexpected") }, p.scope,
+        engine = FakeEngine(p.coord), onTurnAdmitted = { admitted.add(it) }
+    )
     p.dm=dm
     try {
         check(dm.submitText("holda").name=="ACCEPTED")
@@ -704,7 +706,7 @@ suspend fun checkDm(p:Peer) {
         eventually {output.spoken.size==2 && Snapshot.slots(p)==0 && Snapshot.reservations(p)==0}
         check(admitted.size==4 && admitted[2]==c && output.spoken.map{it.first}==admitted.drop(2))
         check(p.received.none{it.type=="reply" && it.payload["segmentId"]?.asString in listOf(segA,segB)})
-        check(p.failures.isEmpty() && business.get()==0 && p.sid()==sid)
+        check(output.unexpected.isEmpty() && p.failures.isEmpty() && business.get()==0 && p.sid()==sid)
         println("OBS DM abMs=$ab bcMs=$bc admissions=4 spoken=C,D errors=0 actions=0 reservations=0 slots=0")
     } finally {dm.close()}
 }
