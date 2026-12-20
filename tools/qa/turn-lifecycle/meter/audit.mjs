@@ -57,6 +57,90 @@ function checkDiagnostics(r) {
   assert.equal(r.diagnostics.includes('RECEIVED/llm/-'), !r.rejected && r.reason !== 'online_failed');
 }
 
+function expectFields(r, expected) {
+  const wrong = Object.keys(expected).filter(k => r[k] !== expected[k]);
+  if (wrong.length) assert.fail(r.id + ': ' + wrong.map(k =>
+    k + '=' + r[k] + ' expected ' + expected[k]).join(', '));
+}
+
+function ordered(r, ...fields) {
+  let previous = 1;
+  for (const field of fields) {
+    assert.ok(Number.isSafeInteger(r[field]) && r[field] >= previous,
+      r.id + ': ' + fields.join(' <= ') + ' invalid ' + field);
+    previous = r[field];
+  }
+}
+
+// Match MeterIT.event. Revocation cancels the result on both routes, but
+// Classic still drains HTTP naturally. STOP only detaches the waiter.
+export function checkEvent(r) {
+  const [backend,event] = r.id.split('-');
+  assert.ok(backends.includes(backend) && events.includes(event), r.id);
+  const hybrid = backend === 'hybrid';
+  const revoke = ['CANCELLED','SUPERSEDED','CONNECTION_CLOSED'].includes(event);
+  const hit = event === 'NLU' || event === 'CONSUMER';
+  const timeout = event === 'TIMEOUT';
+  const abort = event === 'RESULT' || hybrid && (revoke || event === 'PROVIDER');
+  const detached = revoke || event === 'STOP';
+  const output = detached ? 'none' : hit ? 'command' : abort || timeout ? 'fallback'
+    : event === 'DEVICE' ? 'local' : 'fixture';
+  expectFields(r, {
+    event, hit, registered:hybrid ? 1 : 0, rejected:false, removed:0,
+    reason:hit ? 'nlu_won' : timeout ? 'safety_timeout' : abort || revoke ? 'online_failed' : 'llm_reply',
+    output, outputAllowed:!revoke, future:abort || revoke ? 'cancelled' : 'ok',
+    http:abort ? 'failed' : 'end'
+  });
+  ordered(r,'submitted','started','workerReleased');
+  ordered(r,'started','modelDone');
+  ordered(r,'started','upstreamStopped');
+  if (!abort) {
+    ordered(r,'upstreamStopped','modelDone');
+    ordered(r,'upstreamStopped','workerReleased');
+  }
+  if (revoke || event === 'RESULT' || event === 'PROVIDER') {
+    ordered(r,'started','cancelRequested','returned');
+    for (const exit of ['modelDone','workerReleased','upstreamStopped']) ordered(r,'cancelRequested',exit);
+  } else expectFields(r,{cancelRequested:0});
+  if (revoke) expectFields(r,{lost:r.cancelRequested});
+  // NLU can win before the model is even submitted. Early answers unblock
+  // the server response, except when cancellation already aborted the call.
+  if (detached || hit || timeout) {
+    ordered(r,'lost','returned');
+    if (!abort) ordered(r,'returned','upstreamStopped');
+    if (detached) ordered(r,'started','lost');
+  } else {
+    if (event === 'DEVICE') ordered(r,'started','lost','upstreamStopped');
+    else expectFields(r,{lost:0});
+    if (!abort) ordered(r,'upstreamStopped','returned');
+  }
+  if (event === 'CONSUMER') ordered(r,'upstreamStopped','usedByConsumer','workerReleased');
+  else expectFields(r,{usedByConsumer:output === 'fixture' ? r.returned : 0});
+  checkDiagnostics(r);
+}
+
+function checkControls(queue, saturation, tool) {
+  for (const [rows,prefix,count] of [[queue,'queue-',5],[saturation,'load-',37]]) {
+    const first = prefix === 'queue-' ? 1 : 0;
+    assert.deepEqual(rows.map(r => r.id).sort(),
+      Array.from({length:count}, (_,i) => prefix + (first+i)).sort());
+    for (const r of rows) {
+      const rejected = r.id === 'load-36';
+      expectFields(r,{rejected});
+      if (r.id === 'queue-5') {
+        ordered(r,'submitted','cancelRequested','modelDone','removed');
+        expectFields(r,{usedByConsumer:0});
+      } else {
+        expectFields(r,{removed:0,cancelRequested:0,http:rejected ? null : 'end'});
+        if (rejected) expectFields(r,{usedByConsumer:0});
+        else ordered(r,'workerReleased','usedByConsumer');
+      }
+    }
+  }
+  expectFields(tool,{id:'tool',rejected:false,removed:0,http:'end',usedByConsumer:0});
+  ordered(tool,'upstreamStopped','toolStarted','cancelRequested','workerReleased','toolExited');
+}
+
 function cell(rows, rate, hits) {
   assert.equal(rows.length, rate * 360);
   account(rows);
@@ -68,7 +152,7 @@ function cell(rows, rate, hits) {
     assert.equal(r.http, r.rejected ? null : 'end');
     assert.equal(r.reason, r.hit ? 'nlu_won' : r.rejected ? 'online_failed' : 'llm_reply');
     assert.equal(r.output, r.hit ? 'command' : r.rejected ? 'fallback' : 'fixture');
-    assert.equal(r.usedByConsumer > 0, !r.hit && !r.rejected);
+    expectFields(r,{usedByConsumer:!r.hit && !r.rejected ? r.returned : 0, removed:0, cancelRequested:0});
     checkDiagnostics(r);
     assert.equal(r.lost > 0, r.hit);
   }
@@ -94,14 +178,12 @@ function audit(eventDir, classic, hybrid) {
   assert.deepEqual(rows.map(r => r.id).sort(),backends.flatMap(b => events.map(e => b+'-'+e)).sort());
   const queue = json(eventDir,'queue');
   const tool = json(eventDir,'tool');
-  assert.ok(tool.toolStarted > 0 && tool.toolStarted <= tool.cancelRequested &&
-    tool.cancelRequested <= tool.workerReleased && tool.workerReleased <= tool.toolExited);
   const saturation = json(eventDir,'saturation');
+  rows.forEach(checkEvent);
+  checkControls(queue,saturation,tool);
   const balance = account([...rows,...queue,tool,...saturation]);
   assert.deepEqual(balance,{arrivals:63,rejected:1,removed:1,natural:55,aborted:6});
   const report = {sha,balance,events:rows.map(r => {
-    assert.ok(r.id.endsWith('-'+r.event) && r.reason && r.output && r.future);
-    checkDiagnostics(r);
     const use = r.usedByConsumer ? 'consumed' :
       exclusive.has(r.event) && r.lost ? 'exclusive' : 'unknown';
     return {id:r.id, reason:r.reason, output:r.output, permit:r.outputAllowed,
