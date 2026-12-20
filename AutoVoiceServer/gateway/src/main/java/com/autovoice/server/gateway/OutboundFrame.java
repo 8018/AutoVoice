@@ -7,7 +7,7 @@ import java.util.function.Consumer;
  * Borrow binary input only until tryEnqueue returns. turn is the exact local request handle
  * (identity, never a wire ID). Higher revisions supersede queued updates of the same kind.
  * beforeWrite runs once outside the queue lock and may atomically claim a terminal token.
- * REPLACE_WITH_TERMINAL returns ownership to the receipt for a fresh, budgeted control submission.
+ * REPLACE_WITH_TERMINAL lets the receipt synchronously reuse the original FIFO slot and deadline.
  * Only accepted submissions get a receipt. Receivers must be nonblocking and reentrant.
  */
 record OutboundFrame(long epoch, Kind kind, Object turn, long revision,

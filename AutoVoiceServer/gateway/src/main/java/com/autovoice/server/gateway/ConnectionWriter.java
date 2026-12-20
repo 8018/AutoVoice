@@ -30,6 +30,8 @@ final class ConnectionWriter {
     private final ArrayDeque<Entry> queue = new ArrayDeque<>();
     private Entry active;
     private int bytes;
+    private int outstandingReceipts;
+    private boolean handingOff;
     private Cause cause;
 
     /** onClose runs once on its own thread. Compare-remove this instance before closing the socket. */
@@ -48,18 +50,27 @@ final class ConnectionWriter {
         writer.start();
     }
 
+    // Called synchronously by the revoked frame's receipt, outside the queue lock.
+    // The original remains active until we exchange its reservation for the new head.
+    synchronized Admission replaceTerminal(OutboundFrame frame) {
+        if (Thread.currentThread() != writer || !handingOff || active == null)
+            throw new IllegalStateException();
+        if (frame.epoch() != epoch || frame.turn() != active.frame.turn()) return Admission.STALE;
+        if (checkDeadline() <= 0) return Admission.CLOSED;
+        long size = frame.encodedBytes();
+        int retained = bytes - active.bytes;
+        if (size > byteLimit - retained) {
+            invalidate(Cause.FULL);
+            return Admission.FULL;
+        }
+        queue.addFirst(new Entry(frame.owned(), (int) size, active.admitted));
+        bytes = retained + (int) size;
+        active = null;
+        outstandingReceipts++;
+        return Admission.ACCEPTED;
+    }
+
     Admission tryEnqueue(OutboundFrame frame) {
-        return enqueue(frame, false);
-    }
-
-    // A revoked terminal keeps its FIFO position. Charge its replacement after releasing
-    // the original frame, before draining any subsequent stream head.
-    Admission replaceTerminal(OutboundFrame frame) {
-        if (Thread.currentThread() != writer) throw new IllegalStateException();
-        return enqueue(frame, true);
-    }
-
-    private Admission enqueue(OutboundFrame frame, boolean first) {
         if (frame.epoch() != epoch) return Admission.STALE;
         long size = frame.encodedBytes();
         Entry replaced = null;
@@ -84,8 +95,8 @@ final class ConnectionWriter {
                 Entry obsolete = replaced;
                 queue.removeIf(item -> item == obsolete);
             }
-            if (first) queue.addFirst(entry);
-            else queue.addLast(entry);
+            queue.addLast(entry);
+            outstandingReceipts++;
             bytes = retained + entry.bytes;
             watchdog.headChanged();
             LockSupport.unpark(writer);
@@ -158,12 +169,17 @@ final class ConnectionWriter {
             synchronized (this) {
                 if (checkDeadline() <= 0 && result == Result.WRITTEN) result = Result.FAILED;
                 if (result == Result.FAILED) invalidate(Cause.FAILURE);
-                bytes -= entry.bytes;
-                active = null;
-                watchdog.headChanged();
+                handingOff = result == Result.REPLACE_WITH_TERMINAL;
+                if (!handingOff) releaseActive();
             }
             complete(entry, result);
         }
+    }
+
+    private void releaseActive() {
+        bytes -= active.bytes;
+        active = null;
+        watchdog.headChanged();
     }
 
     private void complete(Entry entry, Result result) {
@@ -171,7 +187,32 @@ final class ConnectionWriter {
             entry.frame.receipt().accept(result);
         } catch (RuntimeException failure) {
             invalidate(Cause.FAILURE);
+        } finally {
+            synchronized (this) {
+                if (result == Result.REPLACE_WITH_TERMINAL) {
+                    handingOff = false;
+                    // Legacy peers can legitimately omit the replacement.
+                    if (active == entry) releaseActive();
+                }
+                if (--outstandingReceipts == 0) notifyAll();
+            }
         }
+    }
+
+    // Includes replacement chains and asynchronous discard receipts. Stop producers
+    // separately when a stable drain is required.
+    synchronized boolean settled() {
+        return outstandingReceipts == 0;
+    }
+
+    synchronized boolean awaitSettled(long duration, TimeUnit unit) throws InterruptedException {
+        long deadline = System.nanoTime() + unit.toNanos(duration);
+        while (!settled()) {
+            long remaining = deadline - System.nanoTime();
+            if (remaining <= 0) return false;
+            TimeUnit.NANOSECONDS.timedWait(this, remaining);
+        }
+        return true;
     }
 
     private int frames() {

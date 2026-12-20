@@ -14,10 +14,11 @@ import static org.junit.jupiter.api.Assertions.*;
 
 class GatewayWriteOrderTest {
     static void awaitWrites(GatewayDownlink.WriterHandle handle) {
-        long deadline = System.nanoTime() + TimeUnit.SECONDS.toNanos(2);
-        while (handle.writer.snapshot().frames() > 0) {
-            assertTrue(System.nanoTime() < deadline, "writer did not drain");
-            java.util.concurrent.locks.LockSupport.parkNanos(100_000);
+        try {
+            assertTrue(handle.writer.awaitSettled(2, TimeUnit.SECONDS), "writer receipts did not settle");
+        } catch (InterruptedException e) {
+            Thread.currentThread().interrupt();
+            throw new AssertionError(e);
         }
     }
 
@@ -164,7 +165,60 @@ class GatewayWriteOrderTest {
             assertTrue(socket.frames.poll(2, TimeUnit.SECONDS).contains(stream ? "audio_reply_start" : "pending"));
             var control = socket.frames.poll(2, TimeUnit.SECONDS);
             assertTrue(control.contains("SUPERSEDED") && control.contains("requestId"), control);
+            awaitWrites(st.writer);
+            assertEquals(OutboundFrame.Result.WRITTEN, token.receipt());
             assertTrue(socket.frames.isEmpty());
+        }
+    }
+
+    @Test void concurrentChatAndAckRespectStreamAndReplacementOrder() throws Exception {
+        var socket = new Socket();
+        var link = new GatewayDownlink(session -> true);
+        var handle = link.register(socket, 1);
+        var stream = link.guarded(handle, this, () -> true);
+        var accepted = new ArrayList<String>();
+        var receipt = new CompletableFuture<OutboundFrame.Result>();
+        try {
+            stream.sendPending(socket, "first");
+            assertTrue(socket.entered.await(2, TimeUnit.SECONDS));
+            stream.send(socket, "audio_reply_start", Map.of());
+            stream.sendBinary(socket, new byte[]{1});
+            try (var pool = Executors.newVirtualThreadPerTaskExecutor()) {
+                var tasks = new ArrayList<Future<?>>();
+                for (String type : List.of("chat_ready", "dialogue_event_result")) {
+                    tasks.add(pool.submit(() -> {
+                        synchronized (handle.writer) {
+                            link.send(socket, type, type.equals("chat_ready") ? Map.of("chatId", "c")
+                                    : Map.of("inReplyToEventId", "e", "businessTaskId", "task", "status", "ACCEPTED"));
+                            accepted.add(type);
+                        }
+                    }));
+                }
+                for (var task : tasks) task.get(2, TimeUnit.SECONDS);
+            }
+            stream.sendBinary(socket, new byte[]{2});
+            stream.send(socket, "audio_reply_end", Map.of());
+            link.bind(handle, this, () -> OutboundFrame.Claim.REPLACE_WITH_TERMINAL, result -> {
+                if (result == OutboundFrame.Result.REPLACE_WITH_TERMINAL)
+                    link.bind(handle, this, () -> OutboundFrame.Claim.SEND, receipt::complete, true)
+                            .sendTerminal(socket, new TurnRef(1, "u", "s", null, 1), TurnCompletion.Outcome.CANCELLED);
+            }, false).send(socket, "reply", Map.of("kind", "text", "text", "old"));
+            link.guarded(handle, this, () -> false).sendPending(socket, "late");
+            link.send(socket, "reply", Map.of("kind", "text", "text", "next"));
+            socket.release.countDown();
+            awaitWrites(handle);
+            assertEquals(OutboundFrame.Result.WRITTEN, receipt.getNow(null), () -> handle.writer.snapshot() + " " + socket.frames);
+            assertEquals(2, accepted.size());
+            for (String expected : List.of("pending", "audio_reply_start", "binary", accepted.get(0),
+                    accepted.get(1), "binary", "audio_reply_end", "turn_terminal", "next")) {
+                String actual = socket.frames.remove();
+                assertTrue(actual.contains(expected), actual);
+            }
+            assertTrue(socket.frames.isEmpty());
+        } finally {
+            socket.release.countDown();
+            link.release(handle);
+            handle.writer.join();
         }
     }
 }
