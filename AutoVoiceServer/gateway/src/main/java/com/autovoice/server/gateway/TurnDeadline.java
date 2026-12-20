@@ -17,10 +17,10 @@ record TurnDeadline(long expiresAt, LongSupplier clock) {
     ArbiterScheduler bound(ScheduledExecutorService executor) {
         return new ArbiterScheduler() {
             public long nowMs() { return System.currentTimeMillis(); }
-            public void execute(Runnable task) { executor.execute(task); }
+            public void execute(Runnable task) { Thread.startVirtualThread(task); }
             public ScheduledHandle schedule(long delayMs, Runnable task) {
                 long delay = Math.min(TimeUnit.MILLISECONDS.toNanos(delayMs), remainingNanos());
-                var future = executor.schedule(task, delay, TimeUnit.NANOSECONDS);
+                var future = executor.schedule(() -> Thread.startVirtualThread(task), delay, TimeUnit.NANOSECONDS);
                 return () -> future.cancel(false);
             }
         };

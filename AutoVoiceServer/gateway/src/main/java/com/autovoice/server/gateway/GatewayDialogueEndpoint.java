@@ -28,14 +28,15 @@ final class GatewayDialogueEndpoint implements AutoCloseable {
     }
     void request(WebSocketSession socket,SessionContext context,DialogueEvent event,AtomicInteger pending,
                  Object outputLock,BooleanSupplier current) {
+        var output = downlink.guarded(downlink.handle(socket), event, current);
         boolean priority=event.event()==DialogueEvent.Type.CLOSE || event.event()==DialogueEvent.Type.ADOPT_PROPOSAL;
         if(pending.incrementAndGet()>(priority?18:16)) {
             pending.decrementAndGet();
-            synchronized(outputLock){if(current.getAsBoolean())sendReceipt(socket,context,failure(event,DialogueEventResult.Status.BUSY));}
+            synchronized(outputLock){if(current.getAsBoolean())sendReceipt(output,socket,context,failure(event,DialogueEventResult.Status.BUSY));}
             return;
         }
         var response=new CompletableFuture<BusinessDialogue.EventResponse>();
-        var timeout=timer.schedule(()->response.complete(new BusinessDialogue.EventResponse(failure(event,DialogueEventResult.Status.BUSY),null)),timeoutMs,TimeUnit.MILLISECONDS);
+        var timeout=timer.schedule(()->Thread.startVirtualThread(()->response.complete(new BusinessDialogue.EventResponse(failure(event,DialogueEventResult.Status.BUSY),null))),timeoutMs,TimeUnit.MILLISECONDS);
         response.whenComplete((value,error)->{
             timeout.cancel(false);pending.decrementAndGet();
             synchronized(outputLock) {
@@ -44,18 +45,18 @@ final class GatewayDialogueEndpoint implements AutoCloseable {
                         || GatewayNavigationGuards.retired(value.proposal())
                         || !event.eventId().equals(value.receipt().inReplyToEventId())
                         || !event.businessTaskId().equals(value.receipt().businessTaskId())) {
-                    sendReceipt(socket,context,failure(event,DialogueEventResult.Status.INVALID_REQUEST));return;
+                    sendReceipt(output,socket,context,failure(event,DialogueEventResult.Status.INVALID_REQUEST));return;
                 }
                 if(!current.getAsBoolean())return;
                 if(value.proposal()!=null && !dialogue.stage(context,value.proposal())) {
                     if(!current.getAsBoolean())return;
-                    sendReceipt(socket,context,failure(event,DialogueEventResult.Status.STALE_REVISION));return;
+                    sendReceipt(output,socket,context,failure(event,DialogueEventResult.Status.STALE_REVISION));return;
                 }
                 if(!current.getAsBoolean())return;
-                sendReceipt(socket,context,value.receipt());
+                sendReceipt(output,socket,context,value.receipt());
                 if(value.proposal()!=null && current.getAsBoolean()) {
                     Map<String,Object> payload = new java.util.LinkedHashMap<>(Map.of("kind","dialogue","dialogue",value.proposal(),"inReplyToEventId",event.eventId()));
-                    sendEventFrame(socket,context,"reply",payload);
+                    sendEventFrame(output,socket,context,"reply",payload);
                 }
             }
         });
@@ -71,12 +72,12 @@ final class GatewayDialogueEndpoint implements AutoCloseable {
         } catch(RejectedExecutionException full){response.complete(new BusinessDialogue.EventResponse(failure(event,DialogueEventResult.Status.BUSY),null));}
     }
     private static DialogueEventResult failure(DialogueEvent event,DialogueEventResult.Status status){return new DialogueEventResult(event.eventId(),event.businessTaskId(),status,null,null);}
-    private void sendReceipt(WebSocketSession socket, SessionContext context, DialogueEventResult receipt) {
-        sendEventFrame(socket, context, "dialogue_event_result", JSON.convertValue(receipt,new TypeReference<Map<String,Object>>(){}));
+    private void sendReceipt(GatewayDownlink output, WebSocketSession socket, SessionContext context, DialogueEventResult receipt) {
+        sendEventFrame(output,socket, context, "dialogue_event_result", JSON.convertValue(receipt,new TypeReference<Map<String,Object>>(){}));
     }
-    private void sendEventFrame(WebSocketSession socket, SessionContext context, String type, Map<String,Object> payload) {
+    private void sendEventFrame(GatewayDownlink output, WebSocketSession socket, SessionContext context, String type, Map<String,Object> payload) {
         if (context.attrs().get("conversationId") instanceof String conversation) payload.put("conversationId",conversation);
-        downlink.send(socket,type,payload);
+        output.send(socket,type,payload);
     }
     public void close(){workers.shutdownNow();controls.shutdownNow();}
 }

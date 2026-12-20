@@ -125,7 +125,7 @@ final class GatewayHandshakeHandler {
                     var pending = new WeakReference<>(state);
                     scheduler.schedule(() -> {
                         var active = pending.get();
-                        if (active != null) expire(active);
+                        if (active != null) Thread.startVirtualThread(() -> expire(active));
                     }, helloDeadlineMs, TimeUnit.MILLISECONDS);
                     state.writer = downlink.register(session, state.epoch, handle -> writerFailed(state));
                     activeConnections.incrementAndGet();
@@ -159,7 +159,7 @@ final class GatewayHandshakeHandler {
 
     private void expire(GatewayConnection st) {
         synchronized (this) {
-            if (st.ctx != null || System.nanoTime() - st.helloDeadlineNanos < 0 || !detach(st)) return;
+            if (st.rejecting || st.ctx != null || System.nanoTime() - st.helloDeadlineNanos < 0 || !detach(st)) return;
         }
         finish(st, "hello deadline exceeded");
     }
@@ -208,10 +208,18 @@ final class GatewayHandshakeHandler {
     }
 
     private void reject(GatewayConnection st, String code, String message, String reason) {
+        st.rejecting = true;
         try {
-            downlink.sendError(st.session, st.ctx, code, message, st.segmentId);
-        } finally {
-            if (detach(st)) finish(st, reason);
+            downlink.bind(st.writer, st, () -> OutboundFrame.Claim.SEND, result -> {
+                if (result == OutboundFrame.Result.WRITTEN) {
+                    st.writer.writer.invalidate(ConnectionWriter.Cause.CLOSED);
+                    Thread.startVirtualThread(() -> {
+                        if (detach(st)) finish(st, reason);
+                    });
+                }
+            }, false).sendError(st.session, st.ctx, code, message, st.segmentId);
+        } catch (RuntimeException failure) {
+            st.writer.writer.invalidate(ConnectionWriter.Cause.FAILURE);
         }
     }
 

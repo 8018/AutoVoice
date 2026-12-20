@@ -37,6 +37,7 @@ final class GatewayRoutePreviewEndpoint {
         if (!(payload.get("operationId") instanceof String operationId)
                 || !operationId.matches("[A-Za-z0-9_-]{1,128}")) return;
 
+        var handle = downlink.handle(session);
         Object reference = payload.get("navigationContext");
         Request request;
         try {
@@ -45,19 +46,19 @@ final class GatewayRoutePreviewEndpoint {
                     waypoints(payload.getOrDefault("waypoints", List.of())),
                     Preference.valueOf(String.valueOf(payload.get("preference"))));
         } catch (IllegalArgumentException ignored) {
-            send(session, reference, Result.failure(operationId, Status.INVALID_REQUEST));
+            send(handle, reference, Result.failure(operationId, Status.INVALID_REQUEST));
             return;
         }
         if (request.origin() == null) {
-            send(session, reference, Result.failure(operationId, Status.ORIGIN_REQUIRED));
+            send(handle, reference, Result.failure(operationId, Status.ORIGIN_REQUIRED));
             return;
         }
         if (!supported()) {
-            send(session, reference, Result.failure(operationId, Status.UNAVAILABLE));
+            send(handle, reference, Result.failure(operationId, Status.UNAVAILABLE));
             return;
         }
         if (!pending.compareAndSet(null, operationId)) {
-            if (!operationId.equals(pending.get())) send(session, reference, Result.failure(operationId, Status.BUSY));
+            if (!operationId.equals(pending.get())) send(handle, reference, Result.failure(operationId, Status.BUSY));
             return;
         }
 
@@ -67,22 +68,22 @@ final class GatewayRoutePreviewEndpoint {
             if (planned == null) throw new IllegalStateException("route provider did not start planning");
         } catch (RuntimeException ignored) {
             pending.compareAndSet(operationId, null);
-            send(session, reference, Result.failure(operationId, Status.UNAVAILABLE));
+            send(handle, reference, Result.failure(operationId, Status.UNAVAILABLE));
             return;
         }
         planned.orTimeout(7, TimeUnit.SECONDS).whenComplete((result, error) -> {
             pending.compareAndSet(operationId, null);
             if (session.isOpen()) {
-                send(session, reference, error == null && result != null && operationId.equals(result.operationId())
+                send(handle, reference, error == null && result != null && operationId.equals(result.operationId())
                         ? result : Result.failure(operationId, Status.UNAVAILABLE));
             }
         });
     }
 
-    private void send(WebSocketSession session, Object reference, Result result) {
+    private void send(GatewayDownlink.WriterHandle handle, Object reference, Result result) {
         Map<String, Object> payload = JSON.convertValue(result, new TypeReference<>() {});
         if (reference != null) payload.put("navigationContext", reference);
-        downlink.send(session, RESULT, payload);
+        downlink.guarded(handle, reference, () -> true).send(handle.session, RESULT, payload);
     }
 
     private static Coordinate coordinate(Object value) {

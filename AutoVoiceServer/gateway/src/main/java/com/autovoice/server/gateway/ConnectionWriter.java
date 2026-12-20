@@ -49,6 +49,17 @@ final class ConnectionWriter {
     }
 
     Admission tryEnqueue(OutboundFrame frame) {
+        return enqueue(frame, false);
+    }
+
+    // A revoked terminal keeps its FIFO position. Charge its replacement after releasing
+    // the original frame, before draining any subsequent stream head.
+    Admission replaceTerminal(OutboundFrame frame) {
+        if (Thread.currentThread() != writer) throw new IllegalStateException();
+        return enqueue(frame, true);
+    }
+
+    private Admission enqueue(OutboundFrame frame, boolean first) {
         if (frame.epoch() != epoch) return Admission.STALE;
         long size = frame.encodedBytes();
         Entry replaced = null;
@@ -73,7 +84,8 @@ final class ConnectionWriter {
                 Entry obsolete = replaced;
                 queue.removeIf(item -> item == obsolete);
             }
-            queue.addLast(entry);
+            if (first) queue.addFirst(entry);
+            else queue.addLast(entry);
             bytes = retained + entry.bytes;
             watchdog.headChanged();
             LockSupport.unpark(writer);

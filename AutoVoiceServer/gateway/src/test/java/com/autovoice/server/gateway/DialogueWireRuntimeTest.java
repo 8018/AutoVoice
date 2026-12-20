@@ -36,6 +36,7 @@ class DialogueWireRuntimeTest {
            continue;
          }
          downlink.sendReply(session,result,"seg");
+         GatewayWriteOrderTest.awaitWrites(writer);
          var payload=(Map<?,?>)GatewayCodec.decode(messages.getLast()).get("payload");
          assertEquals("dialogue",payload.get("kind"));assertEquals(p,DialogueProposal.parse(payload.get("dialogue")));
        }
@@ -69,6 +70,7 @@ class DialogueWireRuntimeTest {
    var link=new GatewayDownlink(s->enabled.get());var writer=link.register(session,1);var p=proposal();
    var result=new SegmentPipeline.SegmentResult(null,null,null,"去博物馆",null,null,false,null,0,p);
    link.sendReply(session,result,"seg-1");
+   GatewayWriteOrderTest.awaitWrites(writer);
    var payload=(Map<?,?>)GatewayCodec.decode(messages.getFirst()).get("payload");
    assertEquals("dialogue",payload.get("kind"));assertEquals("seg-1",payload.get("segmentId"));assertEquals("去博物馆",payload.get("asrText"));
    assertEquals(p,DialogueProposal.parse(payload.get("dialogue")));

@@ -40,6 +40,7 @@ final class GatewayConnection {
     final WebSocketSession session;
     final Object dialogueGate = new Object();
     volatile boolean closed;
+    volatile boolean rejecting;
     volatile boolean dialogueNegotiated;
     GatewayNavigationGuards.Negotiated navigation;
     boolean dialogueHandshakeDone;
@@ -139,7 +140,8 @@ final class GatewayConnection {
                         SegmentPipeline.recordArbiterEvent(recorder, uid, event);
                         if (event.kind() == CloudArbiterEvent.Kind.PENDING && !closed && deadline.remainingNanos() > 0
                                 && turns.snapshot().processing() == ref && permit.allowsOutput()) {
-                            downlink.sendPending(session, event.segmentId());
+                            downlink.guarded(writer, ref, work.completion()::contentAllowed)
+                                    .sendPending(session, event.segmentId());
                         }
                     });
             return new Processing(arbiter, new SegmentPipeline(online, arbiter, nlu, sink, recorder), decisions);
