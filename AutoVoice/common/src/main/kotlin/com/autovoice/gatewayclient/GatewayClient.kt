@@ -73,14 +73,24 @@ class GatewayClient(
 
     // One bounded FIFO per collector. Clear retired backlog before a resumed hello,
     // even if an observer is still suspended processing a previously delivered frame.
-    private val subscribers = mutableSetOf<Channel<GatewayMessage>>()
+    private class Subscription(val required: Boolean) {
+        val queue = Channel<GatewayMessage>(EVENT_CAPACITY)
+    }
+    private val subscribers = mutableSetOf<Subscription>()
     private var replay: GatewayMessage? = null
 
-    val messages: Flow<GatewayMessage> = flow {
-        val queue = Channel<GatewayMessage>(EVENT_CAPACITY)
+    /** Optional diagnostics. Overflow detaches this collector with CancellationException. */
+    val messages = subscribe(required = false)
+
+    /** Protocol dispatch must receive every frame in order or fail the connection. */
+    internal val orderedMessages = subscribe(required = true)
+
+    private fun subscribe(required: Boolean): Flow<GatewayMessage> = flow {
+        val subscription = Subscription(required)
+        val queue = subscription.queue
         synchronized(connectionLock) {
             replay?.let { queue.trySend(it) }
-            subscribers.add(queue)
+            subscribers.add(subscription)
         }
         try {
             for (message in queue) {
@@ -90,7 +100,7 @@ class GatewayClient(
                 if (valid) emit(message)
             }
         } finally {
-            synchronized(connectionLock) { subscribers.remove(queue) }
+            synchronized(connectionLock) { subscribers.remove(subscription) }
             queue.cancel()
         }
     }
@@ -102,21 +112,27 @@ class GatewayClient(
             subscribers.toList()
         }
         // A send can resume an unconfined observer inline. Never invoke it under the socket lock.
-        val blocked = targets.filter { it.trySend(message).isFailure }
+        val blocked = targets.filter { subscription ->
+            if (subscription.queue.trySend(message).isSuccess) return@filter false
+            if (subscription.required) return@filter true
+            synchronized(connectionLock) { subscribers.remove(subscription) }
+            subscription.queue.cancel(CancellationException("gateway observer buffer full"))
+            false
+        }
         if (blocked.isEmpty()) return
         // A remote close is read on this very thread. Fail the epoch instead of
         // silently skipping PCM or parking the reader indefinitely.
         val delivered = runBlocking {
             withTimeoutOrNull(BACKPRESSURE_MS) {
-                for (queue in blocked) {
+                for (subscription in blocked) {
                     if (owner.closed.isCompleted) break
                     try {
                         select<Unit> {
                             owner.closed.onJoin { }
-                            queue.onSend(message) { }
+                            subscription.queue.onSend(message) { }
                         }
                     } catch (cancelled: CancellationException) {
-                        if (synchronized(connectionLock) { queue in subscribers }) throw cancelled
+                        if (synchronized(connectionLock) { subscription in subscribers }) throw cancelled
                     }
                 }
                 true
@@ -285,7 +301,7 @@ class GatewayClient(
         val error = EpochFailure(owner.id, "connection retired", cause)
         owner.ready.completeExceptionally(error)
         owner.closed.completeExceptionally(error)
-        if (diagnostic != null) targets.forEach { it.trySend(diagnostic) }
+        if (diagnostic != null) targets.forEach { it.queue.trySend(diagnostic) }
         return true
     }
 
@@ -294,7 +310,7 @@ class GatewayClient(
             check(current == null)
             // The previous socket can leave a full FIFO, including a suspended sender.
             // No new producer exists yet, so only retired frames are drained.
-            for (queue in subscribers) while (queue.tryReceive().isSuccess) Unit
+            for (subscription in subscribers) while (subscription.queue.tryReceive().isSuccess) Unit
             lastDisconnect = null
             replay = null
             ConnectionEpoch().also {

@@ -97,7 +97,13 @@ class TurnWaitRegistryTest {
             if (sent.size == 1) receive("""{"type":"ready","payload":{"sessionId":"s","capabilities":["turn_terminal_v1","navigation_proposal_v1","text_recognition_v1"]}}""")
             return !reject
         }
-        override fun send(bytes: ByteArray) = !reject
+        val pcm = mutableListOf<Int>()
+        var onChunk: () -> Unit = {}
+        override fun send(bytes: ByteArray): Boolean {
+            onChunk()
+            pcm.add(bytes.first().toInt())
+            return !reject
+        }
         override fun close(code: Int, reason: String) = true
         override fun cancel() {}
         fun start(s: String) = receive("""{"type":"audio_reply_start","payload":{"segmentId":"$s","mime":"audio/pcm","sampleRate":16000,"channels":1,"encoding":"pcm"}}""")
@@ -119,6 +125,103 @@ class TurnWaitRegistryTest {
         val text = GatewayBusinessTextChannel(client, bridge, sender, { client.connect() }, { "s" }, {})
         val speech = GatewayBusinessSpeechChannel(client, bridge, sender, scope, { client.connect() },
             { "s" }, { null }, { _, _ -> }, {})
+    }
+
+    @Test fun overflowBeforeStartLeavesTheConnectionUntouched() = runTest {
+        with(Fixture(this)) {
+            client.connect()
+            speech.beginStreamingTurn("u")
+            repeat(140) { speech.appendStreamingAudio(byteArrayOf(9)) }
+            runCurrent()
+            assertEquals(1, wire.sent.size) // hello only
+            assertTrue(wire.pcm.isEmpty())
+            assertEquals(0 to 0, bridge.waits.snapshot())
+        }
+    }
+
+    @Test fun overflowCancelsOnlyTheStartedSegmentOnce() = runTest {
+        with(Fixture(this)) {
+            speech.beginStreamingTurn("u")
+            speech.appendStreamingAudio(byteArrayOf(1))
+            runCurrent()
+            val segment = wire.lastSegment()
+            // The test dispatcher holds the sender until the queue has overflowed.
+            repeat(140) { speech.appendStreamingAudio(byteArrayOf(9)) }
+            runCurrent()
+            assertTrue(runCatching { speech.run(byteArrayOf(), "u") }.exceptionOrNull()
+                ?.message?.contains("overflow") == true)
+            speech.cancelStreamingTurn("u")
+            assertEquals(listOf(1), wire.pcm)
+            assertEquals(1, wire.sent.count { "audio_start" in it })
+            assertEquals(0, wire.sent.count { "audio_end" in it })
+            assertEquals(1, wire.sent.count { "cancel_turn" in it })
+            assertEquals(segment, wire.lastSegment())
+            assertEquals(0, speech.uploadCount)
+            assertEquals(0 to 0, bridge.waits.snapshot())
+        }
+    }
+
+    @Test fun failedChunkCleansUpUnlessTheOriginalSocketIsGone() = runTest {
+        for (replace in listOf(false, true)) with(Fixture(this)) {
+            speech.beginStreamingTurn("u")
+            runCurrent()
+            val old = wire
+            val segment = old.lastSegment()
+            old.onChunk = {
+                if (replace) {
+                    client.disconnect()
+                    runBlocking { client.connect() }
+                }
+                error("chunk failed")
+            }
+            speech.appendStreamingAudio(byteArrayOf(1))
+            runCurrent()
+            assertEquals(if (replace) 0 else 1, old.sent.count { "cancel_turn" in it })
+            if (replace) {
+                assertNotSame(old, wire)
+                assertFalse(wire.sent.any { "cancel_turn" in it })
+            } else assertEquals(segment, old.lastSegment())
+            assertEquals(0 to 0, bridge.waits.snapshot())
+        }
+    }
+
+    @Test fun cancellingWorkerWhileWaitingForPcmReleasesCapture() = runTest {
+        with(Fixture(this)) {
+            val job = SupervisorJob()
+            val upload = GatewayBusinessSpeechChannel(client, bridge, sender, CoroutineScope(coroutineContext + job),
+                { client.connect() }, { "s" }, { null }, { _, _ -> }, {})
+            upload.beginStreamingTurn("u")
+            runCurrent()
+            val segment = wire.lastSegment()
+            job.cancelAndJoin()
+            assertEquals(1, wire.sent.count { "cancel_turn" in it })
+            assertEquals(segment, wire.lastSegment())
+            assertEquals(0 to 0, bridge.waits.snapshot())
+        }
+    }
+
+    @Test fun openCaptureOnlyEchoesLocalCancellation() = runTest {
+        for (local in listOf(true, false)) with(Fixture(this)) {
+            speech.beginStreamingTurn("u")
+            runCurrent()
+            val segment = wire.lastSegment()
+            if (local) speech.cancelStreamingTurn("u") else wire.terminal(segment, "u")
+            runCurrent()
+            speech.cancelStreamingTurn("u")
+            assertEquals(if (local) 1 else 0, wire.sent.count { "cancel_turn" in it })
+            assertEquals(0 to 0, bridge.waits.snapshot())
+        }
+    }
+
+    @Test fun batchChunkFailureAlsoReleasesStartedCapture() = runTest {
+        with(Fixture(this)) {
+            client.connect()
+            wire.onChunk = { error("broken chunk") }
+            assertTrue(runCatching { speech.run(byteArrayOf(1), "u") }.isFailure)
+            assertEquals(1, wire.sent.count { "cancel_turn" in it })
+            assertFalse(wire.sent.any { "audio_end" in it })
+            assertEquals(0 to 0, bridge.waits.snapshot())
+        }
     }
 
     @Test fun textNeedsThreeIdsAndOnlyExplicitCancellationSendsCancel() = runTest {
