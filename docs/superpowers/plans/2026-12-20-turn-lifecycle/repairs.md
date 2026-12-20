@@ -253,3 +253,7 @@ Probe2 显示 drainComplete=true 时还有 5 帧、486 B、inFlight=true。`Gate
 ## L　坏帧与在途请求的关联隔离
 
 沿用 G 的接口和测试入口。补 G 的相邻反例。持有原请求时同段错误 session、错误格式、文本校验失败、冲突身份不能产生可结算原请求的关联错误。拒绝保留错误码，无法区分时用会话级错误，原等待与成功回复各一次。非冲突拒绝和重复 ID 不变。保留 PCM 边界。补服务端和客户端对照、协议说明。只改准入拒绝路径与专用测试。
+
+## M　文本进度帧关联回归
+
+前置 C、L。主责 TurnWaitRegistry、GatewayBridge、GatewaySpeechCommunication 与 TurnWaitRegistryTest。文本 pending 合法仅带 segmentId，不能套最终回复强制 requestId 的规则。单设非结算进度查询，精确 epoch 和 segment，存在的 ID 要匹配，检查过期和独立事件，不允许续期、误结算或弱化 reply/error/terminal。核查 reply_partial 与音频边界，禁止语音 ASR 误投文本。固定反例，单测并双后端运行 smoke 与新端新云 compat，直接验证 WAIT-01、TURN-02、WIRE-05，不改 LAB 断言。仅改相关端侧与测试。 修复后以新提交重新执行 J 的负载及 K 的集成验收。
