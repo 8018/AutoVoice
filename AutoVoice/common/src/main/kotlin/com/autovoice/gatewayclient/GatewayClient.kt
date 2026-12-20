@@ -58,8 +58,10 @@ class GatewayClient(
     val navigationProposals: Boolean = false,
     private val turnContext: Boolean = false,
     private val taskContext: Boolean = false,
+    private val turnTerminal: Boolean = false,
 ) {
     companion object {
+        const val TURN_TERMINAL_CAPABILITY = "turn_terminal_v1"
         const val TURN_CONTEXT_CAPABILITY = "turn_context_v1"
         const val NAVIGATION_EDIT_CAPABILITY = "navigation_edit_v1"
         const val TASK_CONTEXT_CAPABILITY = "task_context_v1"
@@ -148,6 +150,7 @@ class GatewayClient(
             NavigationWire.CAPABILITY -> navigationProposals
             TURN_CONTEXT_CAPABILITY -> turnContext
             TASK_CONTEXT_CAPABILITY -> taskContext
+            TURN_TERMINAL_CAPABILITY -> turnTerminal
             NAVIGATION_EDIT_CAPABILITY -> navigationProposals && turnContext &&
                 NavigationWire.CAPABILITY in ready && TURN_CONTEXT_CAPABILITY in ready
             else -> true
@@ -170,14 +173,22 @@ class GatewayClient(
      * Transport-only text send API. Protocol/business layers own message names and payload shape.
      */
     fun send(type: String, payload: Map<String, Any?> = emptyMap()) {
+        sendAt(requireEpoch(), type, payload)
+    }
+
+    internal fun requireEpoch() = connectionEpoch ?: throw GatewayException("not connected")
+
+    internal fun sendAt(epoch: Long, type: String, payload: Map<String, Any?>) {
         require(type.isNotBlank()) { "message type must not be blank" }
-        val epoch = connectionEpoch ?: throw GatewayException("not connected")
         sendEncoded(gson.toJson(mapOf("type" to type, "payload" to payload)), epoch)
     }
 
     /** Transport-only binary send API; framing semantics belong to the protocol layer. */
     fun send(bytes: ByteArray) {
-        val epoch = connectionEpoch ?: throw GatewayException("not connected")
+        sendAt(requireEpoch(), bytes)
+    }
+
+    internal fun sendAt(epoch: Long, bytes: ByteArray) {
         if (!sendIfCurrent(epoch, bytes)) throw EpochFailure(epoch, "send binary frame failed: websocket not open")
     }
 
@@ -303,6 +314,7 @@ class GatewayClient(
                         if (newsEnabled) add("news_stream_v1")
                         if (navigationProposals) addAll(listOf(NavigationWire.CAPABILITY, "text_recognition_v1"))
                         if (turnContext) add(TURN_CONTEXT_CAPABILITY)
+                        if (turnTerminal) add(TURN_TERMINAL_CAPABILITY)
                         if (taskContext) add(TASK_CONTEXT_CAPABILITY)
                         if (navigationProposals && turnContext) add(NAVIGATION_EDIT_CAPABILITY)
                     })
