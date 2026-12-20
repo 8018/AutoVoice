@@ -9,6 +9,22 @@ import static org.junit.jupiter.api.Assertions.assertTrue;
 final class TurnOutputPermitTest {
 
     @Test
+    void delayedAlarmAndTravelAdmissionDoNotExtendModelDeadline() {
+        var now = new java.util.concurrent.atomic.AtomicLong();
+        var permit = new TurnOutputPermit("u", "s");
+        var operations = new GatewayConnection.Operations();
+        new GatewayConnection.Owner(null, permit, null, operations);
+        operations.bindDeadline(new TurnDeadline(42, now::get));
+        assertTrue(operations.tryStart());
+        operations.admitTravel(() -> {});
+        now.set(42);
+        assertTrue(operations.active());
+        assertTrue(permit.allowsOutput());
+        assertFalse(operations.tryStart());
+        operations.finishLegacyDocument();
+    }
+
+    @Test
     void revocationIsIdempotentAndWakesOnlyThisTurn() {
         TurnOutputPermit oldTurn = new TurnOutputPermit("u-old", "s-old");
         TurnOutputPermit currentTurn = new TurnOutputPermit("u-current", "s-current");

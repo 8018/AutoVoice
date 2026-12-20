@@ -3,8 +3,9 @@ package com.autovoice.server.contracts;
 /** Optional turn capability. Register only an exact operation, never a lookup by business ID. */
 public interface OperationSink extends OnlineAudioSink {
     /** The same registrar follows a turn through document-only and gated sinks. */
-    interface Authority extends java.util.function.Consumer<Runnable> {
+    interface Authority extends java.util.function.Consumer<Runnable>, StageGate {
         boolean active();
+        default boolean tryStart() { return commit(() -> {}); }
         /** Only short local state changes, never network calls or future callbacks. */
         boolean commit(Runnable change);
         boolean prepareTravel(Travel operation, Runnable register);
@@ -20,7 +21,18 @@ public interface OperationSink extends OnlineAudioSink {
         return registrar(sink) instanceof Authority owner ? owner : null;
     }
 
-    /** Stage admission linearizes at this read. Already admitted work may finish. */
+    /** Forward admission without registering another cancellation target. */
+    interface StageSource extends OnlineAudioSink {
+        StageGate stages();
+    }
+
+    static StageGate stages(OnlineAudioSink sink) {
+        if (sink instanceof StageSource source) return source.stages();
+        var owner = authority(sink);
+        return owner == null ? StageGate.OPEN : owner;
+    }
+
+    /** Document lifetime may extend beyond the model deadline. Use stages(sink) for model work. */
     static boolean active(OnlineAudioSink sink) {
         var owner = authority(sink);
         return owner == null || owner.active();

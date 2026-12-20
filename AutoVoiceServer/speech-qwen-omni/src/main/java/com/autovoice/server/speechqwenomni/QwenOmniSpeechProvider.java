@@ -1,5 +1,6 @@
 package com.autovoice.server.speechqwenomni;
 
+import com.autovoice.server.contracts.StageGate;
 import com.autovoice.server.agentloop.AgentLoop;
 import com.autovoice.server.agentloop.AgentExecutionRuntime;
 import com.autovoice.server.agentloop.AgentToolCall;
@@ -12,6 +13,8 @@ import com.autovoice.server.contracts.Intent;
 import com.autovoice.server.contracts.OnlineSpeechProvider;
 import com.autovoice.server.contracts.OnlineSpeechResult;
 import com.autovoice.server.contracts.OnlineAudioSink;
+import com.autovoice.server.contracts.OperationSink;
+import com.autovoice.server.contracts.ToolCallTrace;
 import com.autovoice.server.contracts.Reply;
 import com.autovoice.server.contracts.SessionContext;
 import com.autovoice.server.contracts.TurnContext;
@@ -218,6 +221,7 @@ public final class QwenOmniSpeechProvider implements OnlineSpeechProvider, AutoC
         try {
             task.set(workers.submit(() -> {
                 try {
+                    OperationSink.stages(sink).start();
                     var completed = runConversation(pcm16k, context, activeCall, sink);
                     out.complete(new OnlineSpeechResult(completed.reply().bindLlm(utteranceId), completed.asrText()));
                 } catch (Throwable error) {
@@ -232,7 +236,7 @@ public final class QwenOmniSpeechProvider implements OnlineSpeechProvider, AutoC
             active.put(utteranceId, out);
             out.whenComplete((ignored, error) -> active.remove(utteranceId, out));
         }
-        com.autovoice.server.contracts.OperationSink.bindFuture(sink, out);
+        OperationSink.bindFuture(sink, out);
         if (closed.get()) out.cancel(true);
         return out;
     }
@@ -294,6 +298,7 @@ public final class QwenOmniSpeechProvider implements OnlineSpeechProvider, AutoC
         AtomicReference<Intent> terminalIntent = new AtomicReference<>();
         AtomicReference<Reply> directReply = new AtomicReference<>();
         AtomicReference<String> lastAssistantText = new AtomicReference<>("");
+        var gate = OperationSink.stages(audioSink);
         RequestToolExecutor requestTools = new RequestToolExecutor(call -> {
             policy.rejection(call.name(),requestToolSnapshot).ifPresent(reason -> {
                 throw new IllegalArgumentException(reason);
@@ -310,7 +315,7 @@ public final class QwenOmniSpeechProvider implements OnlineSpeechProvider, AutoC
                 return "Action validated. Reply briefly in the user's spoken language.";
             }
             long started = System.currentTimeMillis();
-            String result = executeTool(request.executor(), qwenCall);
+            String result = executeTool(request.executor(), qwenCall, gate);
             LOG.info("qwen omni tool {} completed in {}ms", call.name(),
                     Math.max(1, System.currentTimeMillis() - started));
             return result;
@@ -412,10 +417,10 @@ public final class QwenOmniSpeechProvider implements OnlineSpeechProvider, AutoC
                         audioSink.onReplyText(TOOL_LOOP_FALLBACK_TEXT, true);
                         return new OnlineSpeechResult(Reply.ofText(TOOL_LOOP_FALLBACK_TEXT), "");
                     }
-                }, agentRuntime);
+                }, agentRuntime, gate);
         try {
             return loop.run();
-        } catch (IOException e) {
+        } catch (StageGate.Revoked | IOException e) {
             throw e;
         } catch (InterruptedException e) {
             Thread.currentThread().interrupt();
@@ -456,6 +461,7 @@ public final class QwenOmniSpeechProvider implements OnlineSpeechProvider, AutoC
                 .post(RequestBody.create(MAPPER.writeValueAsBytes(body), JSON))
                 .build();
         Call call = client.newCall(request);
+        OperationSink.stages(audioSink).start();
         activeCall.set(call);
         if (Thread.currentThread().isInterrupted()) call.cancel();
         try (Response response = call.execute()) {
@@ -640,9 +646,10 @@ public final class QwenOmniSpeechProvider implements OnlineSpeechProvider, AutoC
         if (ownsAgentRuntime) agentRuntime.close();
     }
 
-    private String executeTool(ToolExecutor toolExecutor, ToolCall call) {
+    private String executeTool(ToolExecutor toolExecutor, ToolCall call, StageGate gate) {
         if (toolExecutor == null) throw new IllegalStateException("工具执行不可用");
-        return toolExecutor.execute(call.name, call.arguments);
+        gate.start();
+        return toolExecutor.execute(call.name, call.arguments, new ToolCallTrace.Scoped(ToolCallTrace.NONE, gate));
     }
 
     private boolean isTerminal(String name) {

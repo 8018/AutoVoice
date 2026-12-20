@@ -61,6 +61,49 @@ class ExactOperationTest {
         return "{\"choices\":[{\"delta\":{\"" + field + "\":\"" + value + "\"}}]}";
     }
 
+    @Test void hybridChatPreservesGateWhenOnlyStageAdmissionIsRevoked() throws Exception {
+        var valid = new java.util.concurrent.atomic.AtomicBoolean(true);
+        var tools = new AtomicInteger();
+        var registrations = new AtomicInteger();
+        var owner = new OperationSink.Authority() {
+            public void accept(Runnable cancel) { registrations.incrementAndGet(); }
+            public boolean active() { return valid.get(); }
+            public boolean commit(Runnable change) {
+                if (!active()) return false;
+                change.run();
+                return true;
+            }
+            public boolean prepareTravel(OperationSink.Travel task, Runnable register) { return false; }
+        };
+        var release = new CompletableFuture<Void>().orTimeout(8,TimeUnit.SECONDS);
+        server.setDispatcher(new okhttp3.mockwebserver.Dispatcher() {
+            @Override public MockResponse dispatch(RecordedRequest request) {
+                release.join();
+                return sse("""
+                        {"choices":[{"delta":{"tool_calls":[{"index":0,"id":"t","function":{"name":"weather","arguments":"{}"}}]}}]}
+                        """.strip());
+            }
+        });
+        try (var chat = provider((name,args) -> { tools.incrementAndGet(); return "late"; });
+             var hybrid = new HybridBusinessChatSpeechProvider((pcm,ctx) -> "业务",
+                     (t,c) -> CompletableFuture.completedFuture(Reply.ofText("business")),chat)) {
+            hybrid.processText(HybridBusinessChatSpeechProvider.ENTER_CHAT_PHRASE,context(),"enter").join();
+            var result = hybrid.process(new byte[]{1,2},context(),"old",(OperationSink) () -> owner,
+                    com.autovoice.server.contracts.OnlineAsrSink.NOOP);
+            assertNotNull(server.takeRequest(4,TimeUnit.SECONDS));
+            valid.set(false);
+            release.complete(null);
+            var error = org.junit.jupiter.api.Assertions.assertThrows(java.util.concurrent.ExecutionException.class,
+                    () -> result.get(4,TimeUnit.SECONDS));
+            assertTrue(error.getCause() instanceof com.autovoice.server.contracts.StageGate.Revoked);
+            assertEquals(0,tools.get());
+            assertEquals(1,server.getRequestCount());
+            assertEquals(1,registrations.get());
+        } finally {
+            release.complete(null);
+        }
+    }
+
     @Test void pausedOldCancellationOnlyStopsItsOwnHttpCall() throws Exception {
         checkOverlap(true, context());
     }

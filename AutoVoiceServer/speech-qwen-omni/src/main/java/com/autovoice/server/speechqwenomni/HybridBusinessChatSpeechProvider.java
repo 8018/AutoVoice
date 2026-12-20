@@ -1,5 +1,6 @@
 package com.autovoice.server.speechqwenomni;
 
+import com.autovoice.server.contracts.StageGate;
 import com.autovoice.server.contracts.AsrProvider;
 import com.autovoice.server.contracts.DialogueControlNlu;
 import com.autovoice.server.contracts.LlmProvider;
@@ -146,6 +147,7 @@ public final class HybridBusinessChatSpeechProvider
         CompletableFuture<String> transcript;
         try {
             transcript = CompletableFuture.supplyAsync(() -> {
+                OperationSink.stages(audioSink).start();
                 String text = asr.transcribe(pcm16k, context);
                 return text == null ? "" : text.trim();
             }, asrWorkers);
@@ -258,7 +260,7 @@ public final class HybridBusinessChatSpeechProvider
     private CompletableFuture<OnlineSpeechResult> route(SessionContext context,
                                                          String utteranceId, String transcript,
                                                          String asrText, OnlineAudioSink sink) {
-        if (!OperationSink.active(sink)) return OperationSink.revoked();
+        if (!OperationSink.stages(sink).tryStart()) return OperationSink.revoked();
         String key = context == null || context.sessionId() == null ? "" : context.sessionId();
         String normalized = normalize(transcript);
         var dialogueControl = DialogueControlNlu.reply(transcript, utteranceId);
@@ -287,7 +289,7 @@ public final class HybridBusinessChatSpeechProvider
     private CompletableFuture<OnlineSpeechResult> processChat(
             byte[] pcm16k, SessionContext context, String utteranceId,
             OnlineAudioSink audioSink, Intent forcedIntent) {
-        if (!OperationSink.active(audioSink)) return OperationSink.revoked();
+        if (!OperationSink.stages(audioSink).tryStart()) return OperationSink.revoked();
         return locationEnricher.then(context,
                 enriched -> processEnrichedChat(pcm16k, enriched, utteranceId, audioSink, forcedIntent));
     }
@@ -296,7 +298,7 @@ public final class HybridBusinessChatSpeechProvider
             byte[] pcm16k, SessionContext context, String utteranceId,
             OnlineAudioSink audioSink, Intent forcedIntent) {
         OnlineAudioSink controlled = controlSink(audioSink, forcedIntent, context);
-        if (!OperationSink.active(audioSink)) return OperationSink.revoked();
+        if (!OperationSink.stages(audioSink).tryStart()) return OperationSink.revoked();
         var source = chatSpeech.process(pcm16k, context, utteranceId, controlled);
         var mapped = source.thenApply(result -> {
             Reply reply = forcedIntent == null ? result.reply() : withIntent(result.reply(), forcedIntent);
@@ -314,7 +316,8 @@ public final class HybridBusinessChatSpeechProvider
     private OnlineAudioSink controlSink(OnlineAudioSink downstream, Intent forcedIntent,
                                         SessionContext context) {
         OnlineAudioSink sink = downstream == null ? OnlineAudioSink.NOOP : downstream;
-        return new OnlineAudioSink() {
+        return new OperationSink.StageSource() {
+            @Override public StageGate stages() { return OperationSink.stages(sink); }
             @Override public void onStart(int rate, int channels, String encoding) {
                 sink.onStart(rate, channels, encoding);
             }

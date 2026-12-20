@@ -558,6 +558,8 @@ final class GatewayTurnCoordinator {
     // a blocked synchronous provider or an executor that has not started this work yet.
     private void arm(GatewayConnection st, Pending pending) {
         var work = pending.segment;
+        var owner = st.owners.get(work.ref());
+        if (owner != null) owner.operations().bindDeadline(work.deadline());
         try {
             var alarm = scheduler.schedule(() -> Thread.startVirtualThread(() -> downlink.drain.runPending(() -> expire(st, pending))),
                     work.deadline().remainingNanos(), TimeUnit.NANOSECONDS);
@@ -576,7 +578,8 @@ final class GatewayTurnCoordinator {
             change = st.turns.finish(work.ref(), TurnAdmission.Outcome.COMPLETE);
             if (change.ref() == null) return;
             deliver = work.completion().timeout();
-            // Stop waiting without cancelling arbitration candidates.
+            // Stop waiting without cancelling arbitration candidates. The bound deadline
+            // independently prevents new model/tool stages even if this alarm runs late.
             work.outputPermit().markRevoked(TurnOutputPermit.RevocationReason.CANCELLED);
         }
         work.outputPermit().wake();

@@ -8,6 +8,14 @@
 |---|---|---|---|---|
 | 本文全部事件及最小实验 | 用户选择维持现状，由总控转达 | 未提供签名，仅记录用户答复 | 2026-12-20，未提供具体时刻 | 未批准任何策略变更，最小实验也未获授权。未来重议须由用户重新明确授权，逐项确认范围、诊断差异及门槛，并另核 [T22](../superpowers/plans/2026-12-20-turn-lifecycle/README.md#t22) 前置和独立任务授权 |
 
+## R01 阶段启动边界（2026-12-20）
+
+正式撤权包括显式取消、已准入新轮取代、原物理连接关闭。网关在登记处理任务时绑定原轮的单调时钟截止时间。即使定时器迟到，截止后也禁止启动新阶段。网关到期时以 COMPLETE 退槽、标记输出许可 CANCELLED，保留在途候选和一次兜底。旅行文档独立准入不能延长模型截止。普通 COMPLETE、同轮落败、单独的仲裁 `safety_timeout` 和 `stopWaiting` 本身均不撤计算授权。模型预算及关闭清理沿用各自路径。
+
+[StageGate](../../AutoVoiceServer/contracts/src/main/java/com/autovoice/server/contracts/StageGate.java) 随原操作传递。取得一次启动权即为该阶段的启动点，和原操作取消、原输出许可撤销互斥。锁外执行远端调用。模型、预算及并行读工作线程出队后重新取权，每轮 HTTP、工具实际调用、导航查询（含退避后重试）和候选快照发布分别取权。拒绝时终止本次循环，清理共享读占位，不把撤权格式化成工具结果回问模型。已启动调用照原约定收尾，已提交写入按原 ID 结算，不补偿、不重放。独立消费者不因其他等待者退出而失权。T17 保持关闭。
+
+[ProviderAuthorityTest](../../AutoVoiceServer/app/src/test/java/com/autovoice/server/gateway/ProviderAuthorityTest.java) 用真实网关、本机 HTTP 和隔离工具检查双后端。首个响应前撤权时，旧轮只发出首次 HTTP，工具启动零次。工具已排队时检查实际出队，工具完成后检查无第二次请求。1.4 秒截止例另核原时钟、撤权原因及兜底。对照组单工具、两次 HTTP、一次回复。下文 T15 数据保留原测量版本及适用边界。
+
 ## 依据和复核方法
 
 [T16 任务](../superpowers/plans/2026-12-20-turn-lifecycle/README.md#t16) · [ML-02](../superpowers/plans/2026-12-20-turn-lifecycle/acceptance.md#ml-02) · [ML-03 与 PERF](../superpowers/plans/2026-12-20-turn-lifecycle/acceptance.md#ml-03) · [封板保护](../superpowers/plans/2026-12-20-turn-lifecycle/seal.md)

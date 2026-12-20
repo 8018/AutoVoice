@@ -1,5 +1,6 @@
 package com.autovoice.server.llm;
 
+import com.autovoice.server.contracts.StageGate;
 import com.autovoice.server.safety.ContentSafety;
 
 import com.autovoice.server.agentloop.AgentLoop;
@@ -275,6 +276,12 @@ public final class DeepSeekLlmProvider implements LlmProvider, AutoCloseable {
 
     @Override
     public CompletableFuture<Reply> chat(String text, SessionContext ctx, String utteranceId) {
+        return chat(text, ctx, utteranceId, StageGate.OPEN);
+    }
+
+    @Override
+    public CompletableFuture<Reply> chat(String text, SessionContext ctx, String utteranceId, StageGate gate) {
+        if (!gate.tryStart()) return com.autovoice.server.contracts.OperationSink.revoked();
         SessionContext safeContext = ContentSafety.cleanMemory(ctx);
         if (ContentSafety.blockedInput(text, safeContext))
             return CompletableFuture.completedFuture(Reply.ofText(ContentSafety.REFUSAL));
@@ -317,7 +324,8 @@ public final class DeepSeekLlmProvider implements LlmProvider, AutoCloseable {
             long start = System.nanoTime();
             phase(utteranceId, "queue", submittedAt, 0, "ok", "");
             try {
-                Reply reply = callAndParse(text, safeContext, activeCall, utteranceId, submittedAt, requestBudgetMs);
+                gate.start();
+                Reply reply = callAndParse(text, safeContext, activeCall, utteranceId, submittedAt, requestBudgetMs, gate);
                 if (result.isDone() || deadlineExpired.get()) return;
                 boolean privateTurn = ToolCapability.Invocation.from(ctx) != null;
                 recorder.record(utteranceId, TelemetryStages.LLM, "info",
@@ -398,14 +406,14 @@ public final class DeepSeekLlmProvider implements LlmProvider, AutoCloseable {
      * 到期结束任务；预算内最后一轮强制直答。car_control 工具调用立即终局。
      */
     private Reply callAndParse(String text, SessionContext ctx, AtomicReference<Call> activeCall,
-                              String utteranceId, long submittedAt, long requestBudgetMs) throws IOException {
+                              String utteranceId, long submittedAt, long requestBudgetMs, StageGate gate) throws IOException {
         try (var request = tools.open(executor, systemPrompt, ToolCapability.Invocation.from(ctx), text, ctx)) {
-            return callAndParse(text, ctx, activeCall, utteranceId, submittedAt, requestBudgetMs, request);
+            return callAndParse(text, ctx, activeCall, utteranceId, submittedAt, requestBudgetMs, request, gate);
         }
     }
 
     private Reply callAndParse(String text, SessionContext ctx, AtomicReference<Call> activeCall,
-                              String utteranceId, long submittedAt, long requestBudgetMs, ToolProvider.Request request)
+                              String utteranceId, long submittedAt, long requestBudgetMs, ToolProvider.Request request, StageGate gate)
             throws IOException {
         List<FunctionTool> compactTools = ToolSchemaCompactor.compact(request.tools());
         var invocation = ToolCapability.Invocation.from(ctx);
@@ -431,7 +439,9 @@ public final class DeepSeekLlmProvider implements LlmProvider, AutoCloseable {
                                 ? policy.bind(call,ctx,text)
                                 : invocation.arguments(call.name(), call.argumentsJson());
                         ContentSafety.requireAllowed("bound-arguments", arguments);
-                        String value = runTool(request.executor(), call.id(), call.name(), arguments, trace);
+                        gate.start();
+                        String value = runTool(request.executor(), call.id(), call.name(), arguments,
+                                new ToolCallTrace.Scoped(trace, gate));
                         ContentSafety.requireAllowed("tool-result", value);
                         outcome = "ok";
                         return value;
@@ -463,7 +473,7 @@ public final class DeepSeekLlmProvider implements LlmProvider, AutoCloseable {
                         long started = System.nanoTime();
                         String outcome = "error";
                         try {
-                            JsonNode message = callChat(messages, enabled, activeCall, request.temperature());
+                            JsonNode message = callChat(messages, enabled, activeCall, request.temperature(), gate);
                             outcome = "ok";
                             return message;
                         } finally {
@@ -525,10 +535,10 @@ public final class DeepSeekLlmProvider implements LlmProvider, AutoCloseable {
                     public Reply exhausted(JsonNode lastMessage) {
                         throw new LlmException("deepseek llm tool loop ended without terminal result");
                     }
-                }, agentRuntime);
+                }, agentRuntime, gate);
         try {
             return loop.run().bindLlm(utteranceId);
-        } catch (LlmException | IOException e) {
+        } catch (StageGate.Revoked | LlmException | IOException e) {
             throw e;
         } catch (InterruptedException e) {
             Thread.currentThread().interrupt();
@@ -590,7 +600,7 @@ public final class DeepSeekLlmProvider implements LlmProvider, AutoCloseable {
 
     /** 一次 LLM 调用：组装 messages + tools（空则不设 tools 字段），返回 choices[0].message。 */
     private JsonNode callChat(List<ObjectNode> messages, List<FunctionTool> tools,
-                              AtomicReference<Call> activeCall, Double temperature) throws IOException {
+                              AtomicReference<Call> activeCall, Double temperature, StageGate gate) throws IOException {
         ObjectNode root = MAPPER.createObjectNode();
         root.put("model", model);
         if (temperature != null) root.put("temperature", temperature);
@@ -617,6 +627,7 @@ public final class DeepSeekLlmProvider implements LlmProvider, AutoCloseable {
                 .header(HEADER_AUTHORIZATION, BEARER_PREFIX + apiKey)
                 .build();
         Call call = client.newCall(request);
+        gate.start();
         activeCall.set(call);
         if (Thread.currentThread().isInterrupted()) call.cancel();
         try (Response response = call.execute()) {
