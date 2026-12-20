@@ -2294,6 +2294,210 @@ class VoiceGatewayHandlerTest {
         Thread.sleep(SAFETY + 200); // 等 SAFETY 兜底收敛在途轮，避免 worker 泄漏到其他测试
     }
 
+    @Test void completedAudioIgnoresLateFinal() throws Exception { replayCompleted(false); }
+    @Test void completedAudioIgnoresOldCommit() throws Exception { replayCompleted(true); }
+
+    private void replayCompleted(boolean replay) throws Exception {
+        var sink = new AtomicReference<com.autovoice.server.contracts.OnlineAsrSink>();
+        var started = new CountDownLatch(1);
+        var pending = new CompletableFuture<OnlineSpeechResult>();
+        var cancels = new AtomicInteger();
+        class Both implements OnlineSpeechProvider, OnlineTextProvider {
+            public String id() { return "late-asr"; }
+            public OnlineSpeechStream openStream(SessionContext ctx, String uid, OnlineAudioSink out,
+                                                 com.autovoice.server.contracts.OnlineAsrSink asr) {
+                sink.set(asr);
+                return null;
+            }
+            public CompletableFuture<OnlineSpeechResult> process(byte[] pcm, SessionContext ctx, String uid) {
+                return CompletableFuture.completedFuture(new OnlineSpeechResult(Reply.ofText("first"), ""));
+            }
+            public CompletableFuture<OnlineSpeechResult> processText(String text, SessionContext ctx, String uid) {
+                started.countDown();
+                return pending;
+            }
+            public void cancel(SessionContext ctx, String uid) {
+                if ("second".equals(uid)) cancels.incrementAndGet();
+            }
+        }
+        var h = new VoiceGatewayHandler(new Both(), ttsOk(), noopOffline(), registry, options().build());
+        try {
+            var socket = open(h);
+            var sid = handshake(h, socket);
+            h.handleMessage(socket, new TextMessage(audioStartWithUtteranceId(sid, "s1", "first")));
+            h.handleMessage(socket, new BinaryMessage(new byte[]{1}));
+            h.handleMessage(socket, new TextMessage(turnCommit("s1", "first")));
+            h.handleMessage(socket, new TextMessage(audioEnd(sid)));
+            awaitReplyFor(socket, "s1");
+            h.handleMessage(socket, new TextMessage(textRequest(sid, "second", "s2", "test")));
+            assertTrue(started.await(2, TimeUnit.SECONDS));
+            for (int i = 0; i < 100; i++) {
+                sink.get().onResult("late", true);
+                if (replay) {
+                    h.handleMessage(socket, new TextMessage(turnCommit("s1", "first")));
+                    h.handleMessage(socket, new TextMessage(turnCommit("s2", "first")));
+                }
+            }
+            assertNull(findTextFrame(socket, "asr_partial"));
+            assertEquals(0, cancels.get());
+            pending.complete(new OnlineSpeechResult(Reply.ofText("second"), ""));
+            awaitReplyFor(socket, "s2");
+            var state = h.handshake().connection(socket);
+            state.connExecutor.submit(() -> {}).get(2, TimeUnit.SECONDS);
+            var after = state.turns.snapshot();
+            assertNull(after.processing());
+            for (int i = 0; i < 100; i++) {
+                h.handleMessage(socket, new TextMessage(turnCommit("s1", "first")));
+                sink.get().onResult("late", true);
+            }
+            assertEquals(after, state.turns.snapshot());
+            assertEquals(0, cancels.get());
+        } finally { h.close(); }
+    }
+
+    private static final class HeldTurn implements OnlineSpeechProvider, OnlineTextProvider {
+        final CountDownLatch started = new CountDownLatch(1);
+        final CompletableFuture<OnlineSpeechResult> pending = new CompletableFuture<>();
+        final AtomicInteger cancels = new AtomicInteger();
+        final AtomicInteger textCalls = new AtomicInteger();
+        final AtomicReference<com.autovoice.server.contracts.OnlineAsrSink> sink = new AtomicReference<>();
+
+        public String id() { return "turn-admission"; }
+        public OnlineSpeechStream openStream(SessionContext ctx, String uid, OnlineAudioSink out,
+                                             com.autovoice.server.contracts.OnlineAsrSink asr) {
+            sink.set(asr);
+            return null;
+        }
+        public CompletableFuture<OnlineSpeechResult> process(byte[] pcm, SessionContext ctx, String uid) {
+            if ("hold".equals(uid)) {
+                started.countDown();
+                return pending;
+            }
+            return CompletableFuture.completedFuture(new OnlineSpeechResult(Reply.ofText("audio"), ""));
+        }
+        public CompletableFuture<OnlineSpeechResult> processText(String text, SessionContext ctx, String uid) {
+            textCalls.incrementAndGet();
+            return CompletableFuture.completedFuture(new OnlineSpeechResult(Reply.ofText("text"), ""));
+        }
+        public void cancel(SessionContext ctx, String uid) {
+            if ("hold".equals(uid)) cancels.incrementAndGet();
+        }
+    }
+
+    private static void capture(VoiceGatewayHandler h, StubSession s, String sid, String uid) {
+        h.handleMessage(s, new TextMessage(audioStartWithUtteranceId(sid, "seg-" + uid, uid)));
+        h.handleMessage(s, new BinaryMessage(new byte[]{1}));
+    }
+
+    @Test void earlyEvidenceReservesCaptureAndCancelsOnce() throws Exception {
+        for (boolean asr : new boolean[]{true, false}) {
+            var provider = new HeldTurn();
+            var h = new VoiceGatewayHandler(provider, ttsOk(), noopOffline(), registry, options().build());
+            try {
+                var s = open(h);
+                String sid = handshake(h, s);
+                capture(h, s, sid, "hold");
+                h.handleMessage(s, new TextMessage(audioEnd(sid)));
+                assertTrue(provider.started.await(2, TimeUnit.SECONDS));
+                capture(h, s, sid, "next");
+                var sink = provider.sink.get();
+                sink.onTurnEstablished();
+                sink.onResult(" ", true);
+                assertEquals(0, provider.cancels.get());
+                if (asr) sink.onResult("next", true);
+                else h.handleMessage(s, new TextMessage(turnCommit("seg-next", "next")));
+                assertEquals(1, provider.cancels.get());
+                h.handleMessage(s, new TextMessage(turnCommit("seg-next", "next")));
+                h.handleMessage(s, new TextMessage(audioEnd(sid)));
+                awaitReplyFor(s, "seg-next");
+                assertEquals(1, provider.cancels.get());
+                assertFalse(provider.pending.isCancelled());
+            } finally { h.close(); }
+        }
+    }
+
+    @Test void fullQueueRejectsWithoutConsumingRequestOrRevokingProcessing() throws Exception {
+        var provider = new HeldTurn();
+        var h = new VoiceGatewayHandler(provider, ttsOk(), noopOffline(), registry, options().build());
+        try {
+            var s = open(h);
+            String sid = handshake(h, s);
+            capture(h, s, sid, "hold");
+            h.handleMessage(s, new TextMessage(audioEnd(sid)));
+            assertTrue(provider.started.await(2, TimeUnit.SECONDS));
+            capture(h, s, sid, "queued");
+            h.handleMessage(s, new TextMessage(audioEnd(sid)));
+            var state = h.handshake().connection(s);
+            var before = state.turns.snapshot();
+            var text = new TextMessage(textRequest(sid, "request", "seg-text", "test")
+                    .replace("\"utteranceId\":\"request\"", "\"utteranceId\":\"distinct\""));
+            h.handleMessage(s, text);
+            assertEquals("BUSY", findFrame(s, "error").path("payload").path("code").asText());
+            capture(h, s, sid, "full");
+            h.handleMessage(s, new TextMessage(turnCommit("seg-full", "full")));
+            h.handleMessage(s, new TextMessage(audioEnd(sid)));
+            assertEquals(0, provider.cancels.get());
+            assertEquals(0, provider.textCalls.get());
+            assertEquals(before, state.turns.snapshot());
+            assertEquals(2, state.owners.size());
+            h.handleMessage(s, new TextMessage("{\"type\":\"cancel_turn\",\"payload\":{\"segmentId\":\"seg-queued\"}}"));
+            h.handleMessage(s, text);
+            awaitReplyFor(s, "seg-text");
+            assertEquals(1, provider.textCalls.get());
+            assertEquals(1, provider.cancels.get());
+        } finally { h.close(); }
+    }
+
+    @Test void oldCloseAndLateAsrDoNotCancelResumedCaptureWithSameIds() throws Exception {
+        var provider = new HeldTurn();
+        var h = new VoiceGatewayHandler(provider, ttsOk(), noopOffline(), registry, options().build());
+        try {
+            var old = open(h);
+            String sid = handshake(h, old);
+            capture(h, old, sid, "hold");
+            var oldSink = provider.sink.get();
+            var next = open(h);
+            h.handleMessage(next, new TextMessage(helloWithSessionId(sid)));
+            capture(h, next, sid, "hold");
+            h.handleMessage(next, new TextMessage(audioEnd(sid)));
+            assertTrue(provider.started.await(2, TimeUnit.SECONDS));
+            h.afterConnectionClosed(old, CloseStatus.NORMAL);
+            oldSink.onResult("late", true);
+            assertNull(findTextFrame(next, "asr_partial"));
+            assertEquals(0, provider.cancels.get());
+            provider.pending.complete(new OnlineSpeechResult(Reply.ofText("active"), ""));
+            awaitReplyFor(next, "seg-hold");
+        } finally { h.close(); }
+    }
+
+    @Test void invalidAndEmptyCaptureAndRejectedWorkerReleaseOnlyTheirOwnSlot() throws Exception {
+        var provider = new HeldTurn();
+        var h = new VoiceGatewayHandler(provider, ttsOk(), noopOffline(), registry, options().build());
+        try {
+            var s = open(h);
+            String sid = handshake(h, s);
+            var st = h.handshake().connection(s);
+            capture(h, s, "wrong", "wrong");
+            assertEquals("BAD_SESSION", findFrame(s, "error").path("payload").path("code").asText());
+            h.handleMessage(s, new TextMessage(audioStart(sid, "bad").replace("16000", "8000")));
+            assertEquals(0, st.turns.snapshot().lastOrder());
+            h.handleMessage(s, new TextMessage(audioStartWithUtteranceId(sid, "empty")));
+            var empty = st.capture;
+            h.handleMessage(s, new TextMessage(turnCommit("unknown", "empty")));
+            assertEquals(0, st.turns.snapshot().highWater());
+            h.handleMessage(s, new TextMessage(audioEnd(sid)));
+            assertNull(st.turns.snapshot().recording());
+            assertFalse(st.owners.get(empty).permit().allowsOutput());
+            st.connExecutor.shutdown();
+            capture(h, s, sid, "rejected");
+            var rejected = st.capture;
+            h.handleMessage(s, new TextMessage(audioEnd(sid)));
+            assertNull(st.turns.snapshot().processing());
+            assertFalse(st.owners.get(rejected).permit().allowsOutput());
+            assertEquals("BUSY", parse(s.sent.getLast()).at("/payload/code").asText());
+        } finally { h.close(); }
+    }
+
     // ---------- helpers ----------
 
     private VoiceGatewayHandler newHandler(AsrProvider asr, LlmProvider llm, TtsProvider tts) {

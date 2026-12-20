@@ -66,19 +66,32 @@ final class GatewayConnection {
     final ExecutorService connExecutor = Executors.newSingleThreadExecutor(
             Thread.ofVirtual().name("gateway-conn-", CONN_SEQ.incrementAndGet()).factory());
     final AtomicReference<String> routePreviewPending = new AtomicReference<>();
-    final Queue<DecisionEntry> pendingDecisions = new ConcurrentLinkedQueue<>();
-    final ConcurrentMap<String, TurnOutputPermit> outputPermits = new ConcurrentHashMap<>();
-    final AtomicLong nextTurnOrder = new AtomicLong();
-    final ConcurrentMap<String, Long> turnOrder = new ConcurrentHashMap<>();
+    private static final AtomicLong EPOCHS = new AtomicLong();
+    final long epoch = EPOCHS.incrementAndGet();
+    final TurnAdmission<GatewayTurnCoordinator.Pending> turns = new TurnAdmission<>(epoch);
+    final ConcurrentMap<TurnRef, Owner> owners = new ConcurrentHashMap<>();
+    record Owner(SessionContext context, TurnOutputPermit permit, java.util.function.BooleanSupplier release) {}
+
+    void cancelProvider(Owner owner) {
+        if (owner == null || !owner.release().getAsBoolean()) return;
+        try { online.cancel(owner.context(), owner.permit().utteranceId()); }
+        catch (RuntimeException ignored) { /* Other turns still need to be released. */ }
+    }
+
+    void revoke(TurnAdmission.Transition<GatewayTurnCoordinator.Pending> change) {
+        change.wake();
+        for (var action : change.actions()) {
+            var ref = action.ref();
+            travelReady.remove(ref.utteranceId(), action.permit());
+            cancelProvider(owners.get(ref));
+        }
+    }
+
     boolean newsEnabled;
     final ConcurrentMap<String, NewsStreamEndpoint> news = new ConcurrentHashMap<>();
-    final ConcurrentMap<String, String> travelReady = new ConcurrentHashMap<>();
-    final DecisionSink sink = entry -> {
-        TurnOutputPermit permit = outputPermits.get(entry.utteranceId());
-        if (permit == null || permit.allowsOutput()) pendingDecisions.add(entry);
-    };
-    final RaceArbiter arbiter;
-    final SegmentPipeline pipeline;
+    final ConcurrentMap<String, TurnOutputPermit> travelReady = new ConcurrentHashMap<>();
+    record Processing(RaceArbiter arbiter, SegmentPipeline pipeline, Queue<DecisionEntry> decisions) {}
+    final java.util.function.BiFunction<TurnRef, TurnOutputPermit, Processing> processing;
     final ByteArrayOutputStream pcm = new ByteArrayOutputStream();
     SessionContext ctx;
     SessionContext audioContext; // Frozen at audio_start; concurrent text requests have their own context.
@@ -87,7 +100,8 @@ final class GatewayConnection {
     String segmentId; // 当前话语的客户端生成 ID（audio_start 可选字段，reply/error 回显）
     volatile TurnOutputPermit activePermit;
     volatile AsrTurnTrace activeAsrTrace;
-    final ConnectionTurnCoordinator<GatewayTurnCoordinator.SegmentWork> turns = new ConnectionTurnCoordinator<>();
+    TurnRef capture;
+    boolean legacyCapture;
     final RealtimeChatBridge realtimeChat;
     boolean audioActive;
     volatile OnlineSpeechStream onlineStream;
@@ -108,25 +122,29 @@ final class GatewayConnection {
                 ? provider : null;
         realtimeChat = new RealtimeChatBridge(session, chatProvider, connExecutor, downlink,
                 () -> ctx, () -> segmentId);
-        // B3：仲裁过程事件（received/won/lost）经 eventSink 映射为 telemetry 插桩；
-        // 迟到事件在 decide() 返回后仍可能触发（宽限期任务），utteranceId 随事件绑定正确轮次。
-        // B5：PENDING 事件 → 额外下发 pending 占位消息（segmentId 用事件携带的快照，
-        // 不可读本类可变字段——回调可能已被下一轮 audio_start 覆盖）。
-        // 构造器内初始化：lambda 引用 final session，字段初始化器阶段它尚未赋值。
-        arbiter = new RaceArbiter(safetyTimeoutMs, nluGraceMs, scheduler, sink,
-                (uid, event) -> {
-                    SegmentPipeline.recordArbiterEvent(recorder, uid, event);
-                    TurnOutputPermit permit = outputPermits.get(uid);
-                    if (event.kind() == CloudArbiterEvent.Kind.PENDING
-                            && (permit == null || permit.allowsOutput())) {
-                        downlink.sendPending(session, event.segmentId());
-                    }
-                });
-        pipeline = new SegmentPipeline(online, arbiter, nlu, sink, recorder);
+        // Late arbiter callbacks retain their own permit and decision queue, never the next
+        // segment's, even when a retry reuses the same business utterance.
+        processing = (ref, permit) -> {
+            Queue<DecisionEntry> decisions = new ConcurrentLinkedQueue<>();
+            DecisionSink sink = entry -> {
+                if (permit.allowsOutput() && turns.snapshot().processing() == ref) decisions.add(entry);
+            };
+            var arbiter = new RaceArbiter(safetyTimeoutMs, nluGraceMs, scheduler, sink,
+                    (uid, event) -> {
+                        SegmentPipeline.recordArbiterEvent(recorder, uid, event);
+                        if (event.kind() == CloudArbiterEvent.Kind.PENDING && !closed
+                                && turns.snapshot().processing() == ref && permit.allowsOutput()) {
+                            downlink.sendPending(session, event.segmentId());
+                        }
+                    });
+            return new Processing(arbiter, new SegmentPipeline(online, arbiter, nlu, sink, recorder), decisions);
+        };
     }
 
     /** Both transport teardown and bean destruction own the same upstream resources. */
     void close() {
+        var change = turns.close();
+        revoke(change);
         taskContexts.clear();
         if (dialogueNegotiated) {
             synchronized (scopeLock) {
@@ -135,28 +153,26 @@ final class GatewayConnection {
                 activeConversation = null;
             }
         }
-        outputPermits.values().forEach(
-                permit -> {
-                    permit.revoke(TurnOutputPermit.RevocationReason.CONNECTION_CLOSED);
-                    online.cancel(ctx, permit.utteranceId());
-                });
+        owners.values().forEach(owner -> owner.release().getAsBoolean());
+        owners.clear();
         news.values().forEach(NewsStreamEndpoint::stop);
         news.clear();
         travelReady.clear();
         OnlineSpeechStream stream = onlineStream;
         onlineStream = null;
         try {
-            if (stream != null) stream.cancel();
-            GatewayTurnCoordinator.SegmentWork processing = turns.processing();
-            GatewayTurnCoordinator.SegmentWork queued = turns.queued();
-            if (processing != null && processing.inputStream() != null) processing.inputStream().cancel();
-            if (queued != null && queued.inputStream() != null) queued.inputStream().cancel();
-            turns.clear();
-        } catch (RuntimeException ignored) {
-            // A failed upstream cancellation must not skip the other resource owners.
+            cancelStream(stream);
+            for (var slot : change.released()) {
+                if (slot.work() != null) cancelStream(slot.work().segment.inputStream());
+            }
         } finally {
             realtimeChat.close();
             connExecutor.shutdownNow();
         }
+    }
+
+    static void cancelStream(OnlineSpeechStream stream) {
+        try { if (stream != null) stream.cancel(); }
+        catch (RuntimeException ignored) { /* Continue releasing other owners. */ }
     }
 }

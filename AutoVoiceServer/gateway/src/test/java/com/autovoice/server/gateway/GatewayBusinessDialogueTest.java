@@ -286,6 +286,27 @@ class GatewayBusinessDialogueTest {
             h.port.eventFuture=new CompletableFuture<>();h.send("dialogue_event",h.event("ev1"));h.waitFor(()->h.port.events.get()==1);h.handler.afterConnectionClosed(h.socket,CloseStatus.NORMAL);
             h.port.eventFuture.complete(new BusinessDialogue.EventResponse(new DialogueEventResult("ev1","task1",DialogueEventResult.Status.ACCEPTED,"proposal1",1L),proposal()));Thread.sleep(30);assertEquals(0,h.port.stages.get());assertEquals(0,h.count("reply"));}
     }
+    @Test void matchingCloseReleasesProcessingAndRejectsLateStage() throws Exception {
+        try (var h = new Harness(new Port(), new Provider())) {
+            h.provider.result = new CompletableFuture<>();
+            h.hello(true);
+            var input = h.text("t1");
+            input.put("businessContext", context());
+            h.send("text_request", input);
+            h.waitFor(() -> h.provider.calls.get() == 1);
+            var state = h.handler.handshake().connection(h.socket);
+            var ref = state.turns.snapshot().processing();
+            h.send("dialogue_event", Map.of("sessionId", h.sessionId, "eventId", "close1", "event", "CLOSE",
+                    "businessTaskId", "task1", "baseRevision", 1, "reason", "USER_CANCELLED"));
+            assertNull(state.turns.snapshot().processing());
+            assertFalse(state.owners.get(ref).permit().allowsOutput());
+            h.provider.result.complete(new OnlineSpeechResult(Reply.ofDialogue(proposal()), ""));
+            state.connExecutor.submit(() -> {}).get(2, TimeUnit.SECONDS);
+            assertEquals(0, h.port.stages.get());
+            assertEquals(0, h.count("reply"));
+        }
+    }
+
     @Test void closeOfDifferentTaskDoesNotCancelCurrentTurn() throws Exception {
         try(var h=new Harness(new Port(),new Provider())){
             h.provider.result=new CompletableFuture<>();h.hello(true);var input=h.text("t1");input.put("businessContext",context());h.send("text_request",input);h.waitFor(()->h.provider.calls.get()==1);

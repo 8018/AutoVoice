@@ -46,11 +46,14 @@ final class GatewayDialogueEndpoint implements AutoCloseable {
                         || !event.businessTaskId().equals(value.receipt().businessTaskId())) {
                     sendReceipt(socket,context,failure(event,DialogueEventResult.Status.INVALID_REQUEST));return;
                 }
-                if(value.proposal()!=null && (!dialogue.stage(context,value.proposal()) || !current.getAsBoolean())) {
+                if(!current.getAsBoolean())return;
+                if(value.proposal()!=null && !dialogue.stage(context,value.proposal())) {
+                    if(!current.getAsBoolean())return;
                     sendReceipt(socket,context,failure(event,DialogueEventResult.Status.STALE_REVISION));return;
                 }
+                if(!current.getAsBoolean())return;
                 sendReceipt(socket,context,value.receipt());
-                if(value.proposal()!=null) {
+                if(value.proposal()!=null && current.getAsBoolean()) {
                     Map<String,Object> payload = new java.util.LinkedHashMap<>(Map.of("kind","dialogue","dialogue",value.proposal(),"inReplyToEventId",event.eventId()));
                     sendEventFrame(socket,context,"reply",payload);
                 }

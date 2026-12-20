@@ -70,10 +70,14 @@ final class GatewayStreamEndpoint implements AutoCloseable {
         String utteranceId = stringValue(payload.get("utteranceId"));
         String segmentId = stringValue(payload.get("segmentId"));
         if (st.ctx == null || utteranceId == null || segmentId == null) return;
-        TurnOutputPermit permit = st.outputPermits.get(utteranceId);
-        if (permit == null || !permit.allowsOutput() || !segmentId.equals(permit.segmentId())
-                || !segmentId.equals(st.travelReady.get(utteranceId))) return;
-        online.admitTravel(st.ctx, utteranceId);
+        var permit = st.travelReady.get(utteranceId);
+        if (permit == null || !segmentId.equals(permit.segmentId())) return;
+        for (var owner : st.owners.values()) {
+            if (owner.permit() == permit) {
+                permit.admit(() -> online.admitTravel(owner.context(), utteranceId));
+                return;
+            }
+        }
     }
 
     /**
@@ -100,21 +104,25 @@ final class GatewayStreamEndpoint implements AutoCloseable {
         }
         if (result.intent() != null && "travel".equals(result.intent().domain())
                 && "plan_guide".equals(result.intent().intent())) {
-            st.travelReady.put(utteranceId, segmentId);
+            if (segmentId != null) {
+                st.travelReady.put(utteranceId, permit);
+                permit.revoked().thenRun(() -> st.travelReady.remove(utteranceId, permit));
+            }
         }
         return result;
     }
 
     /** 在线模型的流式音频/文本/文档输出适配器（文档流经 {@link TravelDocumentInterceptor}）。 */
-    OnlineAudioSink streamSink(WebSocketSession session, GatewayConnection st, SessionContext context, String segmentId,
-                               String utteranceId,
-                               TurnOutputPermit outputPermit) {
+    OnlineAudioSink streamSink(WebSocketSession session, GatewayConnection st, SessionContext context,
+                               TurnRef ref, TurnOutputPermit outputPermit) {
+        String utteranceId = ref.utteranceId();
+        String segmentId = ref.segmentId();
         return new OnlineAudioSink() {
             private final long startedAtNanos = System.nanoTime();
             private final TravelDocumentInterceptor documentInterceptor = new TravelDocumentInterceptor(
-                    () -> allowed() && segmentId.equals(st.travelReady.get(utteranceId)),
+                    () -> allowed() && outputPermit == st.travelReady.get(utteranceId),
                     (operation, text, speech) -> {
-                        if (!allowed() || !segmentId.equals(st.travelReady.get(utteranceId))) return;
+                        if (!allowed() || outputPermit != st.travelReady.get(utteranceId)) return;
                         Map<String, Object> payload = new LinkedHashMap<>();
                         payload.put("segmentId", segmentId);
                         payload.put("utteranceId", utteranceId);
@@ -125,17 +133,17 @@ final class GatewayStreamEndpoint implements AutoCloseable {
                         GatewayDownlink.putConversation(payload, context);
                         downlink.send(session, "document_stream", payload);
                         if ("complete".equals(operation) || "error".equals(operation)) {
-                            st.travelReady.remove(utteranceId, segmentId);
-                            if ("error".equals(operation)) online.cancel(context, utteranceId);
+                            st.travelReady.remove(utteranceId, outputPermit);
+                            if ("error".equals(operation)) st.cancelProvider(st.owners.get(ref));
                         }
                     });
 
             private boolean allowed() {
-                return outputPermit.allowsOutput();
+                return !st.closed && outputPermit.allowsOutput();
             }
 
             private boolean modelSpeechAllowed() {
-                return allowed() && !st.navigation.proposals();
+                return allowed() && !st.navigation.proposals() && st.turns.snapshot().processing() == ref;
             }
 
             @Override
@@ -196,7 +204,7 @@ final class GatewayStreamEndpoint implements AutoCloseable {
 
             @Override
             public void onError(Throwable error) {
-                if (!allowed()) return;
+                if (!allowed() || st.turns.snapshot().processing() != ref) return;
                 long elapsedMs = TimeUnit.NANOSECONDS.toMillis(System.nanoTime() - startedAtNanos);
                 String errorType = error == null ? "unknown" : error.getClass().getName();
                 String errorMessage = error == null ? "online audio stream aborted"
@@ -204,7 +212,7 @@ final class GatewayStreamEndpoint implements AutoCloseable {
                 LOG.warn("online stream aborted: session={} segment={} elapsedMs={} errorType={} message={}",
                         st.ctx == null ? "" : st.ctx.sessionId(), segmentId, elapsedMs,
                         errorType, errorMessage, error);
-                downlink.sendError(session, st.ctx, "ONLINE_STREAM_ABORTED",
+                downlink.sendError(session, context, "ONLINE_STREAM_ABORTED",
                         errorMessage, segmentId);
             }
         };

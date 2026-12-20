@@ -98,8 +98,7 @@ public final class VoiceGatewayHandler implements WebSocketHandler, AutoCloseabl
                 session -> new GatewayConnection(session, downlink, online, dialogue, nlu, options.recorder(),
                         scheduler, options.safetyTimeoutMs(), options.nluGraceMs(), downlinkBudgetBytes));
         this.turns = new GatewayTurnCoordinator(downlink, online, nlu, textEndpoint, streams, handshake,
-                dialogueEndpoint, dialogue, options.recorder(), scheduler, options.safetyTimeoutMs(),
-                options.nluGraceMs(), options.drainTimeoutMs(), options.maxAudioBytes());
+                dialogueEndpoint, dialogue, options.recorder(), scheduler, options.drainTimeoutMs(), options.maxAudioBytes());
     }
 
     /** demo 默认仲裁参数（安全兜底 4s，NLU 宽限期 450ms）；鉴权关、连接上限 32。 */
@@ -150,7 +149,7 @@ public final class VoiceGatewayHandler implements WebSocketHandler, AutoCloseabl
             case "hello" -> handshake.onHello(session, st, bodyFields);
             case "dialogue_event" -> turns.onDialogueEvent(st, bodyFields);
             case "audio_start" -> turns.onAudioStart(st, bodyFields);
-            case "audio_end" -> turns.onAudioEnd(st);
+            case "audio_end" -> turns.onAudioEnd(st, bodyFields);
             case "text_request" -> turns.onTextRequest(st, bodyFields);
             case "turn_commit" -> turns.onTurnCommit(st, bodyFields);
             case "context_publish" -> onTaskContext(st, bodyFields, true);

@@ -195,7 +195,7 @@ class MultiDeviceGatewayTest {
 
         private final LinkedBlockingQueue<String> inbox = new LinkedBlockingQueue<>();
         private WebSocket ws;
-        private final String sessionId;
+        private String sessionId;
         private final String segmentId;
         private final String utteranceId;
 
@@ -211,6 +211,7 @@ class MultiDeviceGatewayTest {
                     "protocolVersion", "1.1", "sessionId", clientSessionId));
             Map<String, Object> ready = s.await("ready");
             assertNotNull(payload(ready).get("sessionId"), "ready 应带 sessionId: " + clientSessionId);
+            s.sessionId = (String) payload(ready).get("sessionId");
             return s;
         }
 
