@@ -47,11 +47,16 @@ final class GatewayStreamEndpoint implements AutoCloseable {
     /** 在 audio_start / text_request 的上下文中挂载本轮专属的新闻流端点。 */
     SessionContext attachNews(GatewayConnection st, SessionContext ctx, TurnOutputPermit permit) {
         if (!st.newsEnabled) return ctx;
+        // 上游 future 可长期持有 ctx，新闻发送端只在发帧期间借用活跃连接。
+        var connection = new java.lang.ref.WeakReference<>(st);
+        var delivery = new java.lang.ref.WeakReference<>(downlink);
         var endpoint = new NewsStreamEndpoint(permit, frame -> {
-            if (st.closed) return;
+            var current = connection.get();
+            var output = delivery.get();
+            if (current == null || current.closed || output == null) return;
             if (ctx.attrs().get("newsRequestId") instanceof String requestId) frame.put("requestId", requestId);
             GatewayDownlink.putConversation(frame, ctx);
-            downlink.guarded(st.writer, permit, permit::allowsOutput).send(st.session, "news_stream", frame);
+            output.guarded(current.writer, permit, permit::allowsOutput).send(current.session, "news_stream", frame);
         });
         return ctx.withAttr(NEWS, endpoint);
     }
