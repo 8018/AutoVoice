@@ -15,6 +15,7 @@ import com.autovoice.server.contracts.Reply;
 import com.autovoice.server.contracts.RealtimeChatProvider;
 import com.autovoice.server.contracts.RealtimeChatSession;
 import com.autovoice.server.contracts.RealtimeChatSink;
+import com.autovoice.server.contracts.RequestLocation;
 import com.autovoice.server.contracts.SessionContext;
 import com.autovoice.server.contracts.StreamingAsrProvider;
 import com.autovoice.server.contracts.StreamingAsrSession;
@@ -317,23 +318,27 @@ class VoiceGatewayHandlerTest {
                 awaitType(session, "reply");
             }
             assertEquals(3, observed.size());
-            assertNotNull(com.autovoice.server.contracts.RequestLocation.from(observed.get(0)));
-            assertNull(com.autovoice.server.contracts.RequestLocation.from(observed.get(1)));
-            assertNull(com.autovoice.server.contracts.RequestLocation.from(observed.get(2)));
-            assertEquals(39.9, com.autovoice.server.contracts.RequestLocation.from(observed.get(0)).latitude());
+            assertNotNull(RequestLocation.from(observed.get(0)));
+            assertNull(RequestLocation.from(observed.get(1)));
+            assertNull(RequestLocation.from(observed.get(2)));
+            assertEquals(39.9, RequestLocation.from(observed.get(0)).latitude());
         } finally { h.close(); }
     }
 
     @Test void textArrivingDuringAudioCaptureCannotReplaceTheAudioSnapshot() throws Exception {
-        var voiceContext = new AtomicReference<SessionContext>();
+        var observed = new java.util.concurrent.CopyOnWriteArrayList<RequestLocation>();
+        var processCalls = new AtomicInteger();
         class BothOnline implements OnlineSpeechProvider, OnlineTextProvider {
+            @Override public void observeAnonymousLocation(RequestLocation frozen) {
+                observed.add(frozen);
+            }
             @Override public String id() { return "location-overlap"; }
             @Override public CompletableFuture<OnlineSpeechResult> process(byte[] pcm, SessionContext ctx, String uid) {
-                voiceContext.set(ctx);
+                processCalls.incrementAndGet();
                 return CompletableFuture.completedFuture(new OnlineSpeechResult(Reply.ofText("语音收到"), "找博物馆"));
             }
             @Override public CompletableFuture<OnlineSpeechResult> processText(String text, SessionContext ctx, String uid) {
-                assertNull(com.autovoice.server.contracts.RequestLocation.from(ctx));
+                assertNull(RequestLocation.from(ctx));
                 return CompletableFuture.completedFuture(new OnlineSpeechResult(Reply.ofText("文字收到"), ""));
             }
         }
@@ -352,11 +357,10 @@ class VoiceGatewayHandlerTest {
             awaitType(socket, "reply");
             socket.sent.clear();
             handler.handleMessage(socket, new TextMessage(audioEnd(sid)));
-            long deadline = System.nanoTime() + TimeUnit.SECONDS.toNanos(3);
-            while (voiceContext.get() == null && System.nanoTime() < deadline) Thread.sleep(5);
-            assertNotNull(voiceContext.get());
-            assertNotNull(com.autovoice.server.contracts.RequestLocation.from(voiceContext.get()));
-            assertEquals(39.9, com.autovoice.server.contracts.RequestLocation.from(voiceContext.get()).latitude());
+            handler.handleMessage(socket, new TextMessage(audioEnd(sid)));
+            assertEquals(1, observed.size());
+            assertEquals(39.9, observed.getFirst().latitude());
+            assertEquals(0, processCalls.get());
         } finally { handler.close(); }
     }
 
