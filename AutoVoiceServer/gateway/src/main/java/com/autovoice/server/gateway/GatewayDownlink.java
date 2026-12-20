@@ -32,11 +32,14 @@ final class GatewayDownlink {
     private final Map<WebSocketSession, WriterHandle> sessions;
     private final Binding binding;
 
+    final GatewayDrain drain;
+
     private record Binding(WriterHandle handle, Object owner, OutboundFrame.WriteGuard guard,
                            Consumer<OutboundFrame.Result> receipt, boolean replacement) {}
 
     private GatewayDownlink(GatewayDownlink root, Binding binding) {
         this.binding = binding;
+        drain = root.drain;
         sessions = root.sessions;
         dialogueAllowed = root.dialogueAllowed;
         bufferSizeLimit = root.bufferSizeLimit;
@@ -71,6 +74,7 @@ final class GatewayDownlink {
     }
 
     GatewayDownlink(int bufferSizeLimit, java.util.function.Predicate<WebSocketSession> dialogueAllowed) {
+        drain = new GatewayDrain();
         sessions = new ConcurrentHashMap<>();
         binding = null;
         this.bufferSizeLimit = Math.clamp(bufferSizeLimit, 1, 4 * 1024 * 1024);
@@ -114,12 +118,12 @@ final class GatewayDownlink {
             return Claim.SEND;
         }
 
-        WriterHandle(WebSocketSession session, long epoch, int limit, Consumer<WriterHandle> failed) {
+        WriterHandle(WebSocketSession session, long epoch, int limit, Consumer<WriterHandle> failed, GatewayDrain drain) {
             this.session = session;
             this.epoch = epoch;
             writer = new ConnectionWriter(epoch, limit, SEND_TIME_LIMIT_MS, System::nanoTime, this::send, (source, cause) -> {
                 if (cause != ConnectionWriter.Cause.CLOSED) failed.accept(this);
-            });
+            }, drain);
         }
 
         private void send(OutboundFrame frame) throws IOException {
@@ -166,7 +170,7 @@ final class GatewayDownlink {
 
     synchronized WriterHandle register(WebSocketSession session, long epoch, Consumer<WriterHandle> failed) {
         if (sessions.containsKey(session)) throw new IllegalStateException("duplicate writer");
-        var handle = new WriterHandle(session, epoch, bufferSizeLimit, failed);
+        var handle = new WriterHandle(session, epoch, bufferSizeLimit, failed, drain);
         sessions.put(session, handle);
         return handle;
     }

@@ -56,7 +56,7 @@ final class GatewayTtsEndpoint implements AutoCloseable {
                 ? String.valueOf(payload.get("utteranceId")) : "";
         try {
             boolean stream = Boolean.TRUE.equals(payload.get("stream")) && segmentId != null;
-            executor.execute(() -> synthesizeAndSend(handle, context,
+            downlink.drain.execute(executor, () -> synthesizeAndSend(handle, context,
                     ContentSafety.blocked("tts", text) ? ContentSafety.REFUSAL : text, segmentId, utteranceId, stream));
         } catch (RejectedExecutionException error) {
             downlink.ttsError(handle, context, segmentId, "TTS_BUSY", "tts queue is full");

@@ -71,13 +71,13 @@ final class GatewayRoutePreviewEndpoint {
             send(handle, reference, Result.failure(operationId, Status.UNAVAILABLE));
             return;
         }
-        planned.orTimeout(7, TimeUnit.SECONDS).whenComplete((result, error) -> {
+        downlink.drain.observe(planned.orTimeout(7, TimeUnit.SECONDS).whenComplete((result, error) -> {
             pending.compareAndSet(operationId, null);
             if (session.isOpen()) {
                 send(handle, reference, error == null && result != null && operationId.equals(result.operationId())
                         ? result : Result.failure(operationId, Status.UNAVAILABLE));
             }
-        });
+        }));
     }
 
     private void send(GatewayDownlink.WriterHandle handle, Object reference, Result result) {

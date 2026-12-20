@@ -19,6 +19,7 @@ final class ConnectionWriter {
     record Snapshot(long epoch, int frames, int bytes, boolean inFlight, boolean writerAlive, Cause cause) {}
     private record Entry(OutboundFrame frame, int bytes, long admitted) {}
 
+    private final GatewayDrain drain;
     private final long epoch;
     private final int byteLimit;
     private final long timeout;
@@ -37,6 +38,12 @@ final class ConnectionWriter {
     /** onClose runs once on its own thread. Compare-remove this instance before closing the socket. */
     ConnectionWriter(long epoch, int byteLimit, long timeoutMillis, LongSupplier nanoTime,
                      Transport transport, BiConsumer<ConnectionWriter, Cause> onClose) {
+        this(epoch, byteLimit, timeoutMillis, nanoTime, transport, onClose, new GatewayDrain());
+    }
+
+    ConnectionWriter(long epoch, int byteLimit, long timeoutMillis, LongSupplier nanoTime,
+                     Transport transport, BiConsumer<ConnectionWriter, Cause> onClose, GatewayDrain drain) {
+        this.drain = drain;
         if (epoch <= 0 || byteLimit <= 0 || timeoutMillis <= 0) throw new IllegalArgumentException();
         this.epoch = epoch;
         this.byteLimit = Math.min(byteLimit, 4 * 1024 * 1024);
@@ -63,6 +70,7 @@ final class ConnectionWriter {
             invalidate(Cause.FULL);
             return Admission.FULL;
         }
+        if (!drain.reserve()) return Admission.CLOSED;
         queue.addFirst(new Entry(frame.owned(), (int) size, active.admitted));
         bytes = retained + (int) size;
         active = null;
@@ -91,6 +99,7 @@ final class ConnectionWriter {
                 return Admission.FULL;
             }
             Entry entry = new Entry(frame.owned(), (int) size, clock.getAsLong());
+            if (!drain.reserve()) return Admission.CLOSED;
             if (replaced != null) {
                 Entry obsolete = replaced;
                 queue.removeIf(item -> item == obsolete);
@@ -194,6 +203,7 @@ final class ConnectionWriter {
                     // Legacy peers can legitimately omit the replacement.
                     if (active == entry) releaseActive();
                 }
+                drain.received(result);
                 if (--outstandingReceipts == 0) notifyAll();
             }
         }

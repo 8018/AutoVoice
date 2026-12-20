@@ -1,5 +1,6 @@
 package com.autovoice.server.app.health;
 
+import com.autovoice.server.gateway.VoiceGatewayHandler;
 import java.util.LinkedHashMap;
 import java.util.Map;
 import org.springframework.http.ResponseEntity;
@@ -27,7 +28,14 @@ public class HealthController {
     private final ServiceReadiness readiness;
 
     public HealthController(ServiceReadiness readiness) {
+        this(readiness, null);
+    }
+
+    private final VoiceGatewayHandler gateway;
+
+    public HealthController(ServiceReadiness readiness, VoiceGatewayHandler gateway) {
         this.readiness = readiness;
+        this.gateway = gateway;
     }
 
     @GetMapping("/live")
@@ -44,16 +52,19 @@ public class HealthController {
         body.put("status", ready ? "UP" : "DOWN");
         body.put("draining", readiness.isDraining());
         body.put("inFlight", readiness.inFlight());
+        if (gateway != null && readiness.isDraining()) body.put("gatewayDrain", gateway.drainStatus());
         body.put("components", readiness.snapshot());
         return ready ? ResponseEntity.ok(body) : ResponseEntity.status(503).body(body);
     }
 
     @PostMapping("/drain")
     public ResponseEntity<Map<String, Object>> drain() {
+        if (gateway != null) gateway.beginDraining();
         readiness.beginDraining();
         Map<String, Object> body = new LinkedHashMap<>();
         body.put("draining", true);
         body.put("inFlight", readiness.inFlight());
+        if (gateway != null && readiness.isDraining()) body.put("gatewayDrain", gateway.drainStatus());
         return ResponseEntity.ok(body);
     }
 }

@@ -37,7 +37,7 @@ final class GatewayDialogueEndpoint implements AutoCloseable {
         }
         var response=new CompletableFuture<BusinessDialogue.EventResponse>();
         var timeout=timer.schedule(()->Thread.startVirtualThread(()->response.complete(new BusinessDialogue.EventResponse(failure(event,DialogueEventResult.Status.BUSY),null))),timeoutMs,TimeUnit.MILLISECONDS);
-        response.whenComplete((value,error)->{
+        downlink.drain.observe(response.whenComplete((value,error)->{
             timeout.cancel(false);pending.decrementAndGet();
             synchronized(outputLock) {
                 if(!current.getAsBoolean())return;
@@ -59,7 +59,7 @@ final class GatewayDialogueEndpoint implements AutoCloseable {
                     sendEventFrame(output,socket,context,"reply",payload);
                 }
             }
-        });
+        }));
         try {
             (priority?controls:workers).execute(()->{
                 if(response.isDone() || !current.getAsBoolean()){response.completeExceptionally(new CancellationException());return;}

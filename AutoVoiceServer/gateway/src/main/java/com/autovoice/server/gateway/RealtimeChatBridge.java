@@ -69,8 +69,10 @@ final class RealtimeChatBridge implements AutoCloseable {
             return;
         }
         try {
+            downlink.drain.observe(generation.finished);
             executor.submit(() -> open(snapshot, generation));
         } catch (RejectedExecutionException rejected) {
+            generation.finished.complete(null);
             openingGeneration.compareAndSet(generation, null);
             opening.set(false);
             error(generation, "CHAT_CONNECT_FAILED", "realtime chat executor is unavailable");
@@ -104,6 +106,7 @@ final class RealtimeChatBridge implements AutoCloseable {
         if (openingNow != null) {
             synchronized (openingNow) {
                 openingNow.closed.set(true);
+                openingNow.finished.complete(null);
                 openingNow.owner.finished = !openingNow.graceful;
             }
         }
@@ -143,6 +146,7 @@ final class RealtimeChatBridge implements AutoCloseable {
         } finally {
             openingGeneration.compareAndSet(generation, null);
             opening.set(false);
+            if (active.get() != generation) generation.finished.complete(null);
             String next = requestedChatId.get();
             if (next != null && !next.equals(generation.chatId) && active.get() == null) start(next);
         }
@@ -271,6 +275,7 @@ final class RealtimeChatBridge implements AutoCloseable {
                                 failure != null ? String.valueOf(failure.getMessage()) : "realtime chat closed");
                     }
                 }
+                generation.finished.complete(null);
             }
         };
     }
@@ -283,6 +288,7 @@ final class RealtimeChatBridge implements AutoCloseable {
                 generation.owner.finished = !generation.graceful;
                 if (generation.session != null) closeQuietly(generation.session);
             }
+            generation.finished.complete(null);
         }
     }
 
@@ -302,6 +308,7 @@ final class RealtimeChatBridge implements AutoCloseable {
     }
 
     private static final class Generation {
+        private final java.util.concurrent.CompletableFuture<Void> finished = new java.util.concurrent.CompletableFuture<>();
         private final String chatId;
         private final GatewayDownlink.ChatOwner owner = new GatewayDownlink.ChatOwner();
         private GatewayDownlink.WriterHandle writer;

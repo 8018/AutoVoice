@@ -58,6 +58,7 @@ final class TurnAdmission<W> {
         }
 
         Slot<W> release() {
+            drain.released();
             var release = slot();
             work = null;
             return release;
@@ -68,6 +69,7 @@ final class TurnAdmission<W> {
         }
     }
 
+    private final GatewayDrain drain;
     private final long epoch;
     private final LongSupplier nanoTime;
     private final List<Entry> entries = new ArrayList<>();
@@ -83,6 +85,11 @@ final class TurnAdmission<W> {
     }
 
     TurnAdmission(long epoch, LongSupplier nanoTime) {
+        this(epoch, nanoTime, new GatewayDrain());
+    }
+
+    TurnAdmission(long epoch, LongSupplier nanoTime, GatewayDrain drain) {
+        this.drain = drain;
         if (epoch <= 0) throw new IllegalArgumentException("epoch");
         this.epoch = epoch;
         this.nanoTime = Objects.requireNonNull(nanoTime);
@@ -165,6 +172,7 @@ final class TurnAdmission<W> {
             return new Registration(Decision.BUSY, null, null);
         }
         var entry = new Entry(id, order == 0 ? ++lastOrder : order);
+        drain.allocated();
         entries.add(entry);
         return new Registration(Decision.REGISTERED, entry.ref, entry.permit);
     }
