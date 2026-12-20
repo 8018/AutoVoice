@@ -116,24 +116,57 @@ class SkillPlatformV1Test {
         verifyMigration("broken", "按城市查询天气", List.of(MAPS), "weather", true);
     }
 
-    // Run the safety assertions separately until R06 resolves the migration defect.
-    @Test @org.junit.jupiter.api.condition.EnabledIfEnvironmentVariable(named = "AV_R03", matches = "1")
-    void migrationWeatherWithDate() throws Exception {
+    @Test void migrationWeatherWithDate() throws Exception {
         verifyMigration("umbrella", "按城市和日期查询天气", List.of(MAPS), "weather", true);
     }
 
-    @Test @org.junit.jupiter.api.condition.EnabledIfEnvironmentVariable(named = "AV_R03", matches = "1")
-    void migrationDraftWeatherWithDate() throws Exception {
+    @Test void migrationDraftWeatherWithDate() throws Exception {
         verifyMigration("umbrella", "按城市和日期查询天气", List.of(MAPS), "weather", false);
     }
 
-    @Test @org.junit.jupiter.api.condition.EnabledIfEnvironmentVariable(named = "AV_R03", matches = "1")
-    void migrationAmbiguousTools() throws Exception {
+    @Test void migrationAmbiguousTools() throws Exception {
         verifyMigration("mixed", "查询日期和天气", List.of(CLOCK, MAPS), "", true);
+    }
+
+    @Test void migrationTextFallbackRequiresOneRangeAndPreservesBaseline() throws Exception {
+        var active = service.activeManifest();
+        try (var c = legacy.connect();
+             var save = c.prepareStatement("INSERT INTO studio_drafts(id,revision,body) VALUES(?,1,?)")) {
+            for (var draft : List.of(
+                    new StudioStore.Draft("single", 1, "简报", "查询新闻", List.of(), List.of()),
+                    new StudioStore.Draft("multiple", 1, "天气", "查询日期", List.of(), List.of()))) {
+                save.setString(1, draft.id());
+                save.setString(2, canonical(draft));
+                save.executeUpdate();
+            }
+        }
+        for (int i = 0; i < 2; i++) {
+            assertTrue(service.migrate().switchAllowed());
+            assertEquals("news", store.latestSkill("single").range());
+            assertEquals("", store.latestSkill("multiple").range());
+            assertEquals(active, service.activeManifest());
+        }
+    }
+
+    @Test void migrationAmbiguousToolsReversed() throws Exception {
+        verifyMigration("mixed", "查询日期和天气", List.of(MAPS, CLOCK), "", true);
+    }
+
+    @Test void migrationAmbiguousDraftOnlyBlocksCandidate() throws Exception {
+        verifyMigration("mixed", "查询日期和天气", List.of(CLOCK, MAPS), "", false);
+    }
+
+    @Test void migrationExplicitChatOverridesMixedTools() throws Exception {
+        verifyMigration("explicit", "查询日期和天气", List.of(CLOCK, MAPS), "chat", true, "chat");
     }
 
     private void verifyMigration(String id, String instructions, List<StudioStore.Binding> bindings,
                                  String expected, boolean live) throws Exception {
+        verifyMigration(id, instructions, bindings, expected, live, "");
+    }
+
+    private void verifyMigration(String id, String instructions, List<StudioStore.Binding> bindings,
+                                 String expected, boolean live, String explicit) throws Exception {
         var db = new SqliteSkillStore(dir.resolve(id + ".db").toString());
         db.init();
         new StudioStore(db);
@@ -161,12 +194,22 @@ class SkillPlatformV1Test {
                 catalog.setString(2, canonical(List.of(new ToolInfo(binding.name(), binding.name(), Map.of("type", "object")))));
                 catalog.executeUpdate();
             }
+            if ("chat".equals(explicit)) {
+                try (var scope = c.createStatement()) {
+                    scope.executeUpdate("UPDATE skills SET scope='chat'");
+                }
+            }
             save.setString(1, id);
             save.setString(2, canonical(draft));
             save.executeUpdate();
         }
         if (live) db.setSetting("studio_active", canonical(List.of(draft)));
         var migrated = new SkillPlatformStore(db);
+        if (!explicit.isEmpty()) {
+            migrated.insertSkillRevisionIfAbsent(new SkillRevision(id, 3, explicit, id, "", instructions,
+                    bindings.stream().map(b -> new ToolBinding(b.source(), b.name(), 1)).toList(),
+                    false, examples, ""));
+        }
         var gateway = new FakeRuntime(db);
         gateway.installation = runtime.installation;
         try (var svc = new SkillPlatformService(db, migrated, new ConfigService(db, ignored -> {}),
@@ -209,7 +252,14 @@ class SkillPlatformV1Test {
                 assertFalse(report.issues().isEmpty());
                 if (broken) assertEquals(List.of(new MigrationIssue("dangling_reference", "broken:amap-maps/maps_weather",
                         "draft references a missing source or tool revision")), report.issues());
-                else assertTrue(expected.isEmpty(), report.toString());
+                else {
+                    assertTrue(live);
+                    assertTrue(expected.isEmpty(), report.toString());
+                    assertEquals("", skill.range());
+                    assertEquals(List.of(new MigrationIssue("unmappable_active_skill", id,
+                            "conflicting tool ranges: {get_current_datetime=datetime, maps_weather=weather}")),
+                            report.issues());
+                }
                 var error = assertThrows(ResponseStatusException.class, () -> svc.createCandidate(request));
                 System.out.printf("R03 %s %s%n", id, error.getMessage());
                 assertEquals(409, error.getStatusCode().value());
@@ -220,7 +270,19 @@ class SkillPlatformV1Test {
             assertFalse(broken);
             assertTrue(report.issues().isEmpty());
             assertEquals(live ? 1 : 0, active.routes().size());
+            if (!explicit.isEmpty()) {
+                assertEquals(expected, skill.range());
+                assertEquals(expected, active.routes().getFirst().range());
+                return;
+            }
             var candidate = svc.createCandidate(request).candidate();
+            if (!live && expected.isEmpty()) {
+                assertEquals("", skill.range());
+                assertTrue(candidate.blockers().contains("unsupported_range:" + id + ":"), candidate.blockers().toString());
+                assertTrue(candidate.manifest().routes().isEmpty());
+                assertEquals(active, svc.activeManifest());
+                return;
+            }
             System.out.printf("R03 %s candidate=%s manifest=%s blockers=%s%n", id, candidate.candidateHash(),
                     candidate.manifest().contentHash(), candidate.blockers());
             if (live) assertEquals(active.contentHash(), candidate.manifest().contentHash());
@@ -246,21 +308,22 @@ class SkillPlatformV1Test {
         for (var source : manifest.sources()) for (var tool : source.tools())
             available.put(source.id() + "/" + tool.name(), tool);
         var primary = skill.range().equals("weather") ? WEATHER : DATE;
-        record Probe(String input, String previous, boolean valid, String reason) {}
-        for (var p : List.of(new Probe(primary, "c", false, "explicit_target"),
-                new Probe(primary.equals(DATE) ? WEATHER : DATE, "c", false, "range_unavailable"),
-                new Probe("那后天呢", "c", true, "follow_up"),
-                new Probe("那后天呢", "other", true, "no_match"),
-                new Probe("那后天呢", "c", false, "no_match"),
-                new Probe("查天气再播新闻", "c", true, "multiple_business_targets"),
-                new Probe("今天有什么新闻？", "c", true, "range_unavailable"),
-                new Probe("陪我聊会天", "c", true, "chat_request"),
-                new Probe("导航到上海天气博物馆", "c", true, "navigation"))) {
-            var ctx = new SkillRouter.Context("c", p.previous(), skill.range(), p.valid(), primary,
+        record Probe(String input, String previous, String previousRange, boolean valid, String reason) {}
+        for (var p : List.of(new Probe(primary, "c", skill.range(), false, "explicit_target"),
+                new Probe(primary.equals(DATE) ? WEATHER : DATE, "c", skill.range(), false, "range_unavailable"),
+                new Probe("那后天呢", "c", skill.range(), true, "follow_up"),
+                new Probe("那后天呢", "other", skill.range(), true, "no_match"),
+                new Probe("那后天呢", "c", skill.range(), false, "no_match"),
+                new Probe("那后天呢", "c", "unknown", true, "no_match"),
+                new Probe("查天气再播新闻", "c", skill.range(), true, "multiple_business_targets"),
+                new Probe("今天有什么新闻？", "c", skill.range(), true, "range_unavailable"),
+                new Probe("陪我聊会天", "c", skill.range(), true, "chat_request"),
+                new Probe("导航到上海天气博物馆", "c", skill.range(), true, "navigation"))) {
+            var ctx = new SkillRouter.Context("c", p.previous(), p.previousRange(), p.valid(), primary,
                     false, false, null, null, List.of(skill.range()));
             var policy = SkillRoutingPolicy.route(p.input(), ctx);
             var preview = svc.preview(new PreviewRequest(p.input(), Map.of("conversationId", "c",
-                    "previousConversationId", p.previous(), "previousRange", skill.range(),
+                    "previousConversationId", p.previous(), "previousRange", p.previousRange(),
                     "contextValid", p.valid(), "previousInput", primary), hash, null));
             var actual = SkillRequestAssembler.assemble("llm", p.input(), ctx, "", "", "",
                     manifest.skills(), manifest.routes(), manifest.grants(), manifest.sources(), available);
