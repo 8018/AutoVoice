@@ -61,4 +61,17 @@ node gate.mjs full $sha "$out/classic" "$out/omni" @loads @compat "$out/lab.json
 
 lab 共 133 个键，含 76 个工具运行键及 57 个外部证据键。full 再加 REL-02 的双渠道、双后端、文本和语音各 20 轮，共 293 键。未执行设备验收时 full 必须失败。T15–T21 后续策略和领域改造、T23 发布回滚不在本批签收范围。BASE-02 和 ML-01 只收固定旧版对照。
 
-外部文件为 JSON 数组，每项包含 plan 输出的完整 key、status（仅 PASS）、artifact（相对该 JSON 的原始报告路径）、sha256（文件内容小写十六进制）。REL-01 另填 variants 数值 82。REL-02 每轮另填 apk（包 SHA-256）、actions 和 expectedActions 两个非负整数。外部行由验收人按验收册核实后登记，工具验证清单、状态和文件摘要，无法替代人工核对报告语义或证明设备来源。延期和未跑项保留实际状态。
+### 外部原始材料与退出码
+
+ledger、load、compat 的完整矩阵通过返回 0。lab、full 核对原始材料、外部键和总矩阵，缺项、重复、错版、失败或无法解析均硬失败（退出 1）。机验全部通过也只输出 `PENDING_MANUAL`、档位、候选 SHA 和逐行待核验键，退出 **2**。按验收册复核来源、业务断言和覆盖范围，另记签收人及结论。无自动转绿开关。
+
+清单为 UTF-8 JSON 数组。每项包含 plan 的完整 key、status（PASS）、artifact（相对清单的原始报告路径）和 sha256（文件字节摘要，小写十六进制）。采集端须将运行版本、实际后端、渠道、用例及适用的输入方式和轮号写入原始材料的完整键。可共享报告，须分别匹配其中的记录。禁止用清单回填旧材料。摘要只能证明内容一致。
+
+- 普通 JVM 用例可交 UTF-8 JUnit `.xml`。由 Python 标准库解析，禁止 DTD。每个 testsuite 的 tests 必须与实际执行数一致且大于零，全报告无失败、错误、禁用或跳过。testcase 的 name 用完整键或参数化方法名 `method[完整键]`。仅在日志或注释里出现键无效。
+- 其他材料为 UTF-8 JSON 数组。按键唯一匹配含 key、exit（0）、status（PASS）的记录，并按下述类型提供实测数据。保留原件、命令和运行日志供复核。
+- BASE-02 和使用回环记录的 JVM 用例提供 frames，沿用工具的 direction（in/out）、type、epoch 和非递减 monoNs。至少有 text_request 或 audio_start 及同代后续出站帧。另核五项旧缺陷与对照、帧归属、时序及业务断言。
+- ML-01 提供 PoolIT 的 busy、queued、completed（4、1、5）和 samples 数组。每个 id（u1 至 u5）分别记录 submitNs、startNs、releasedByNs。复查 HTTP 屏障与 nlu_won。
+- REL-01 清单另填 variants 数值 82。原始记录的 variants 数组需 82 个不同非空字符串 id，逐项 status 为 PASS。复查冻结名单、构建、协议、模块边界与渠道包。
+- REL-02 清单另填 apk（包 SHA-256）、actions 和 expectedActions。原始记录含相同 apk、对应输入的 frames 和 receiver 数组。接收器实际执行事件含 type（executed）、轮内唯一非空字符串 id 和整数 monoNs。事件数须与清单两项一致。预期零动作的轮次可交空数组，每个后端和渠道组合须保持同一包且有实际执行。复查设备及包来源、连续轮次、动作内容与预期、漏播误播和等待清理。消息不能替代执行记录。
+
+在本目录运行 `node --test gate.test.mjs scenarios.test.mjs`。隔离夹具只验证工具，不计入产品签收。
