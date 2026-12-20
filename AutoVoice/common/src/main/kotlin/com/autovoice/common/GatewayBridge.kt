@@ -130,7 +130,7 @@ class GatewayBridge(
         dispatcher.register(chatListener.messageTypes, chatListener)
         dispatcher.register(audioListener.messageTypes, audioListener)
         scope.launch(start = kotlinx.coroutines.CoroutineStart.UNDISPATCHED) {
-            client.messages.collect { message ->
+            client.orderedMessages.collect { message ->
                 if (client.navigationProposals && message.type == "reply_partial" &&
                     message.payload["chat"]?.asBoolean != true) return@collect
                 if (!isStaleChatMessage(message)) dispatcher.dispatch(message)
@@ -148,7 +148,7 @@ class GatewayBridge(
         synchronized(segmentByTurn) { segmentByTurn.clear() }
     }
 
-    /** Additional observers may subscribe without becoming part of the gateway transport. */
+    /** Synchronous ordered protocol handlers must return promptly. Use client.messages for optional diagnostics. */
     fun register(types: Set<String>, listener: MessageListener): ListenerRegistration =
         dispatcher.register(types, listener)
 

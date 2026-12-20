@@ -48,6 +48,7 @@ class GatewayBusinessSpeechChannel(
         val inputFinalized: AtomicBoolean = AtomicBoolean(false),
         val admitted: AtomicBoolean = AtomicBoolean(false),
         val audioStarted: AtomicBoolean = AtomicBoolean(false),
+        val cancelSent: AtomicBoolean = AtomicBoolean(false),
         val commitSent: AtomicBoolean = AtomicBoolean(false),
     )
 
@@ -109,7 +110,7 @@ class GatewayBusinessSpeechChannel(
         if (result.isFailure && !result.isClosed) {
             val overflow = CloudRequestFailedException("streaming audio queue overflow")
             upload.chunks.close(overflow)
-            upload.wait.fail(overflow)
+            if (upload.wait.fail(overflow) && upload.audioStarted.get()) cancelOnce(upload)
         }
     }
 
@@ -135,7 +136,7 @@ class GatewayBusinessSpeechChannel(
         result?.let { bridge.cancelStream(it.segment) }
         if (upload == null) return
         if (upload.wait.fail(CancellationException("streaming turn discarded")) && upload.audioStarted.get()) {
-            cancelSent(upload.wait)
+            cancelOnce(upload)
         }
     }
 
@@ -153,7 +154,12 @@ class GatewayBusinessSpeechChannel(
             .onFailure { upload.wait.fail(it) }
     }
 
+    private fun cancelOnce(upload: LiveUpload) {
+        if (upload.cancelSent.compareAndSet(false, true)) cancelSent(upload.wait)
+    }
+
     private fun cancelSent(wait: TurnWaitRegistry.Wait) {
+        if (wait.remoteSettled) return
         wait.epoch?.let { runCatching { protocol.cancelTurn(wait.segmentId, epoch = it) } }
     }
 
@@ -168,13 +174,20 @@ class GatewayBusinessSpeechChannel(
             protocol.audioStart(sessionId(), wait.segmentId, upload.utteranceId,
                 position = upload.coordinates, proposal = upload.proposal, epoch = wait.activeEpoch())
             upload.audioStarted.set(true)
-            sendCommitIfReady(upload)
-            for (chunk in upload.chunks) {
+            // The sender owns the open capture even after wait completion removes the map entry.
+            // Release it before another audio_start can acquire the wire.
+            try {
+                sendCommitIfReady(upload)
+                for (chunk in upload.chunks) {
+                    requireQueuedInput(upload)
+                    protocol.audioChunk(chunk, wait.activeEpoch())
+                }
                 requireQueuedInput(upload)
-                protocol.audioChunk(chunk, wait.activeEpoch())
+                protocol.audioEnd(sessionId(), wait.activeEpoch())
+            } catch (failure: Throwable) {
+                cancelOnce(upload)
+                throw failure
             }
-            requireQueuedInput(upload)
-            protocol.audioEnd(sessionId(), wait.activeEpoch())
         }
     }
 
@@ -221,14 +234,19 @@ class GatewayBusinessSpeechChannel(
                     bridge.bind(wait)
                     protocol.audioStart(sessionId(), wait.segmentId, utteranceId.takeIf { it.isNotBlank() },
                         position = location(), proposal = proposal, epoch = wait.activeEpoch())
-                    sent = true
-                    var offset = 0
-                    while (offset < segment.size) {
-                        val end = minOf(offset + SPEECH_CHUNK_BYTES, segment.size)
-                        protocol.audioChunk(segment.copyOfRange(offset, end), wait.activeEpoch())
-                        offset = end
+                    try {
+                        var offset = 0
+                        while (offset < segment.size) {
+                            val end = minOf(offset + SPEECH_CHUNK_BYTES, segment.size)
+                            protocol.audioChunk(segment.copyOfRange(offset, end), wait.activeEpoch())
+                            offset = end
+                        }
+                        protocol.audioEnd(sessionId(), wait.activeEpoch())
+                        sent = true
+                    } catch (failure: Throwable) {
+                        cancelSent(wait)
+                        throw failure
                     }
-                    protocol.audioEnd(sessionId(), wait.activeEpoch())
                 }
             }
         } catch (error: GatewayRemoteException) {
@@ -246,7 +264,10 @@ class GatewayBusinessSpeechChannel(
             throw retired
         } catch (cancelled: CancellationException) {
             clearReplyText(utteranceId)
-            current?.let { if (it.fail(cancelled) && (sent || upload?.audioStarted?.get() == true)) cancelSent(it) }
+            if (current?.fail(cancelled) == true) {
+                if (upload?.audioStarted?.get() == true) cancelOnce(upload)
+                else if (sent) cancelSent(current)
+            }
             throw cancelled
         }
     }

@@ -89,7 +89,7 @@ internal class TurnWaitRegistry(
         val reason = terminalReason(body) ?: return
         val wait = find(body, epoch) ?: return
         if (wait.requestId != body.id("requestId")) return
-        wait.fail(if (reason == "TIMED_OUT") timeout() else TurnRetired(reason))
+        wait.remoteTerminal(if (reason == "TIMED_OUT") timeout() else TurnRetired(reason))
     }
 
     private fun timeout() = CloudRequestFailedException("turn timed out")
@@ -109,6 +109,9 @@ internal class TurnWaitRegistry(
         @Volatile var epoch: Long? = null
             private set
         @Volatile var pending = true
+            private set
+        // A peer settlement can stop a capture worker too. Never echo it as a local cancel.
+        @Volatile var remoteSettled = false
             private set
         private var done = false
         private var budget: TurnWaitOwner? = null
@@ -199,6 +202,7 @@ internal class TurnWaitRegistry(
                 if (stream != null) return false
                 stream = close
                 if (head != null) {
+                    remoteSettled = true
                     pending = false
                     hard?.cancel()
                     hard = null
@@ -224,14 +228,17 @@ internal class TurnWaitRegistry(
         fun succeed(reply: Reply) = finish(reply, null)
         fun end(held: Reply?) = finish(held, null)
         fun fail(error: Throwable) = finish(null, error)
+        fun remoteTerminal(error: Throwable) = finish(null, error, terminal = true)
 
-        private fun finish(reply: Reply?, error: Throwable?, timer: Job? = null, content: Boolean = false): Boolean {
+        private fun finish(reply: Reply?, error: Throwable?, timer: Job? = null,
+                           content: Boolean = false, terminal: Boolean = false): Boolean {
             val deliver: Boolean
             val failure: Throwable?
             synchronized(this) {
                 if (done || (timer != null && timer !== (if (content) idle else hard))) return false
                 if (error == null && pending && reply == null) return false
                 failure = if (expired(now())) timeout() else error
+                if (terminal || error == null || error is GatewayRemoteException) remoteSettled = true
                 done = true
                 deliver = pending
                 pending = false
