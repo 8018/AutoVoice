@@ -69,7 +69,7 @@ base-pool/ 仅 O Classic。ML-01 四个 nlu_won，HTTP 未放行时 busy=4、que
 
 gates.ps1 在证据根运行。compat.gate 的 52 项符合预期，含 20 个 KNOWN，不能算作已修复。移除 Omni O/O 后 negative.gate 精确缺六项，退出 1。gate.mjs 无 smoke 总 profile，两个 subset 各 12，再由 review.mjs 调用原 verifyRun 和 compare 对照两端 SHA、后端及完整用例集合。首次调用漏传 SHA，见 review-missing-arg.log。传入 N 后 review.log 为 smoke 24/24，另核 ledger、load、compat 合计 76/76。smoke 不重复加进 LAB。
 
-**LAB 未通过。** 按 plan 的 133 键核实 76 个工具键和 51 个外部键。external.py 把各项原始报告按键打包在 reports/，lab.json 记录相对路径和 SHA-256。相同的端侧 JVM 测试供两个后端引用，不计两次执行。REL-01 四键均引用同一套 82 例混合录制，表示本地 CI 范围。lab.gate、full.gate 均退出 1。仅登记有证据的行，缺项见 missing.log。
+**LAB 复验通过 133/133，full 仍未通过。** 初验 lab.json 只有 51 个外部键，lab.gate、full.gate 均退出 1，缺项见 missing.log。补测后用 probes/gate.ps1 运行冻结工具 `node gate.mjs lab`，输入 N、总控两份 ledger、N 卡四份 load、K 八份 compat 和 lab-final.json。lab-final.gate 返回 PASS 133，退出 0。76 个工具键和 57 个外部键齐全，已核对 reports/ 全部 57 份证据包的 SHA-256。相同的端侧 JVM 测试供两个后端引用，不计两次执行。REL-01 四键均引用同一套 82 例混合录制，表示本地 CI 范围。full-final.gate 退出 1，按 full-plan.json 比对仅缺 160 个 REL-02 键。
 
 | 外部键 | 复核内容及主要测试 |
 |---|---|
@@ -83,10 +83,21 @@ gates.ps1 在证据根运行。compat.gate 的 52 项符合预期，含 20 个 K
 | IO-02、03、05 | ConnectionWriterTest 覆盖字节上下界、含在途 255/256/257 帧与单物理写。GatewayWriteOrderTest、TerminalReplacementTest 和 GatewaySpeechCommunicationTest 覆盖流、回执与撤权顺序。GatewayDownlinkLifecycleTest、GatewayDrainTest 和 handler 覆盖失败及配额清理 |
 | REL-01 | 双后端 FULL、SC、两渠道回放和打包、lint 与清单，见上文 |
 
-### 未闭合及未运行项
+### 六个外部键补测
 
-- TURN-07 两键。MultiDeviceGatewayTest 实际用不同 segment 和 utterance。另有重连、旧 close 和 Lease 隔离单测，未证明双设备复用同标识时全部撤权与主体去重条件。
-- TURN-08 两键。GatewaySpeechCommunicationTest 验过旧识别与已受理回执，未取得确认前、排队未写、已写未执行、执行后四个时点的端云动作接收器计数。
-- IO-01 两键。smoke 的双慢写屏障和健康响应通过。TurnLifecycleIT.kt 仅筛选含 sendMessage 的仲裁栈，未据此排除同一时点的 socket close、业务锁和 writer 等待。
+仓库外 `%TEMP%/av-k7/probes/` 从 N 单独归档端、云、共享契约及工具，JDK 21 离线 Gradle 两个 worker。make.py 在夹具副本追加观测点与屏障，未修改产品代码、原门禁或生产配置。复用真实 Spring/Tomcat 回环及 ClassicOnlineSpeechProvider、HybridBusinessChatSpeechProvider，ASR、模型、TTS 为本机替身。每个用例独立 JVM。最终 r4/ 含双后端各 7 份 XML、原始日志、frames.json、trace.json、探针源码和线程栈。run.py 将退出码、后端类和断言输出封装为 JUnit，collect.py 复核 XML、逐帧关联、动作计数和栈后追加六键。见 verified.log、gates.status、sha256.txt。
+
+| 键 | Classic 与 Omni 实测 | r4/ 文件后缀 |
+|---|---|---|
+| TURN-07 | 两个认证设备并发复用 T、sameText。取消 A，A 仅收到 CANCELLED，B 正常回复一次。A 持令牌重连，确认逻辑 session 未变，同主体重发 T 被 DUPLICATE_REQUEST 拒绝。新旧物理连接复用 V、shared，在新语音等待时取消旧请求、关旧连接再放行旧 ASR。新连接只收到本轮最终识别和回复各一次，无跨代撤权 | isolate |
+| TURN-08 | 用合成 climate.power_on 和隔离 BusinessHandler 记录每个 recordId 的执行次数，另核播报。确认前扣住语音 ASR，无干扰时原输入能产生动作回复。排队时以独立 TTS 卡住写线程并检查队列中对应 REPLY。已写时扣住端侧仲裁结果，待新轮准入再交给真实 DM。已执行时等接收器和播报后才插入新轮 | control、before、queued、written、applied |
+| IO-01 | 两个 pending 均已进入 sendMessage 时以及健康回复后放行前各取一次线程栈。四份快照各见两个受阻虚拟写线程、两个 gateway-arbiter 均在执行器 getTask，无发送、关闭、阻塞业务锁或等待 writer。健康请求 Classic 3 ms、Omni 4 ms，均在放行前完成，恢复各 3 ms。旧版 700 ms 屏障对照见 BASE-02 | repair、repair.before.txt、repair.healthy-before-release.txt |
+
+按确认前、入队未写、已写未执行、已执行的顺序，两后端各自实测旧动作回复数为 0/0/1/1，旧动作调用及播报数均为 0/0/0/1，活跃动作调用及播报均为 1/1/1/1。前两组旧轮仅以 SUPERSEDED 收尾。确认前的旧输入经端侧协议发送器直驱，检查云端不下发旧动作；其余三组从 DM 提交文本。这里计数的是隔离接收器调用，未触达车辆。
+
+保留探针调试失败。r1 的 audio_end 漏 durationMs 导致 INTERNAL，Classic 确认前等待新模型启动与旧 ASR 屏障互锁，常规线程枚举也漏掉虚拟写线程。r2 补合法时长、按 SUPERSEDED 释放 ASR、直接采集被阻塞线程的栈，六个重测进程通过。r3 追加对照时源文件编码处理失败，两个 control 落入 bad phase。显式用 UTF-8 重新生成并编译后，r4 同版 14/14 通过。初轮和调试结果未用于补键。
+
+### 未运行项
+
 - Omni CorpusGateTest 缺外部语料，QualityLoadTest 和 TelemetryV2LoadTest 未开 VOICE_QUALITY_LOAD。Python test_real_cpu_model 缺离线模型，test_python36_online_backup 依赖 Linux SQLite。五项跳过不计通过。
 - REL-02 四格 Classic × Iflytek、Classic × Open、Omni × Iflytek、Omni × Open 均文本 0/20、语音 0/20，共 0/160，动作数未知。无设备、生产上游、弱网、抢话、重连、导航、车控、TTS 或回前台实测。无可信生产依赖与生产渠道验包、远端 CI、线上版本占比、部署或回退演练。T15–T21、T23 仍延期。
