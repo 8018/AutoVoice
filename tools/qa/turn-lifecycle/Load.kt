@@ -3,7 +3,6 @@ package review
 import com.autovoice.voicecore.TextReply
 import java.io.File
 import java.util.concurrent.ConcurrentLinkedQueue
-import java.util.concurrent.ScheduledExecutorService
 import java.util.concurrent.TimeUnit
 import com.google.gson.JsonParser
 import kotlinx.coroutines.*
@@ -189,16 +188,6 @@ suspend fun load(id: String, path: String) {
 
 @Volatile var measuring: ConcurrentLinkedQueue<String>? = null
 
-// Exercise the production timer adapter on the same two gateway-arbiter workers.
-// One 1 ms timer per measured submission, including the virtual-thread dispatch.
-fun timer(): com.autovoice.server.arbitration.ArbiterScheduler {
-    val c = Class.forName("com.autovoice.server.gateway.TurnDeadline")
-    val deadline = c.declaredConstructors.single().apply { isAccessible=true }
-        .newInstance(System.nanoTime()+TimeUnit.MINUTES.toNanos(5),java.util.function.LongSupplier(System::nanoTime))
-    return c.getDeclaredMethod("bound",ScheduledExecutorService::class.java).apply { isAccessible=true }
-        .invoke(deadline,Snapshot.read(handler,"scheduler")) as com.autovoice.server.arbitration.ArbiterScheduler
-}
-
 fun quantiles(ns: List<Long>): List<Long> {
     val sorted = ns.sorted()
     return listOf(50,95,99).map { sorted[(it*sorted.size+99)/100-1] }
@@ -210,21 +199,19 @@ suspend fun group(label: String): List<Long> = coroutineScope {
     val pair = (30..31).map { Slow(it) }
     val rows = ConcurrentLinkedQueue<String>()
     val writes = ConcurrentLinkedQueue<String>()
-    val clock = timer()
     val os = java.lang.management.ManagementFactory.getOperatingSystemMXBean() as com.sun.management.OperatingSystemMXBean
+    // The NLU future stays pending so RaceArbiter actually releases each online result on grace.
     fun gc() = java.lang.management.ManagementFactory.getGarbageCollectorMXBeans().sumOf { it.collectionTime }
     suspend fun batch(seq: Int, sample: Boolean) = coroutineScope {
         peers.mapIndexed { i, peer -> async(Dispatchers.Default) {
             val id = "$label-$seq-$i"
-            val tick = CompletableDeferred<Long>()
-            val due = System.nanoTime()+1000000
-            clock.schedule(1) { tick.complete(maxOf(0L,System.nanoTime()-due)) }
             val start = System.nanoTime()
             val result = peer.text.run(id,"fast")
             val elapsed = System.nanoTime()-start
             check((result as TextReply).text=="done")
-            val lag = tick.await()
-            if (sample) rows.add("$seq,$i,$lag,$elapsed")
+            val (due, fired) = checkNotNull(Probe.timers.remove(id)) { "missing grace expiry $id" }
+            val lag = maxOf(0L, fired-due)
+            if (sample) rows.add("$seq,$i,$lag,$elapsed,$due,$fired")
         } }.awaitAll()
     }
     try {
@@ -263,14 +250,14 @@ suspend fun group(label: String): List<Long> = coroutineScope {
         if (stressed) slowPair(pair,false) { collect() } else collect()
         check(rows.size==10020)
         val lag = quantiles(rows.map { it.split(',')[2].toLong() })
-        val end = quantiles(rows.map { it.substringAfterLast(',').toLong() })
+        val end = quantiles(rows.map { it.split(',')[3].toLong() })
         println("OBS $label lagNs=$lag endNs=$end")
         lag
     } finally {
         pair.forEach { it.close() }
         peers.forEach { it.close() }
         File("$evidence.$label.csv").printWriter().use { out ->
-            out.println("seq,device,lagNs,endNs")
+            out.println("seq,device,lagNs,endNs,dueNs,firedNs")
             rows.forEach(out::println)
         }
         File("$evidence.$label.writes.csv").printWriter().use { out ->

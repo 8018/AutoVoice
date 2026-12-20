@@ -4,7 +4,7 @@ param(
     [Parameter(Mandatory)][string]$ServerRef,
     [Parameter(Mandatory)][string]$ClientRef,
     [Parameter(Mandatory)][ValidateSet('classic','omni')][string]$Backend,
-    [Parameter(Mandatory)][ValidateSet('smoke','pool','compat','load')][string]$Suite,
+    [Parameter(Mandatory)][ValidateSet('smoke','pool','compat','load','ledger')][string]$Suite,
     [Parameter(Mandatory)][string]$Out,
     [string[]]$Cases
 )
@@ -16,6 +16,7 @@ $available = switch ($Suite) {
     compat { 'WAIT-01','TURN-02','WIRE-05' }
     smoke { 'WAIT-01','TURN-02','WAIT-07','IO-01','IO-06' }
     load { 'IO-04','IO-06','WAIT-07','IO-07' }
+    ledger { 'BASE-01','IO-08' }
     pool { if ($Backend -ne 'classic') { throw 'Unsupported pool backend' }; 'ML-01' }
     default { throw "Unsupported suite $Suite" }
 }
@@ -62,14 +63,21 @@ try {
     }
     Build-Root cloud $server AutoVoiceServer @("-PvoiceBackend=$Backend",':app:reviewPaths')
     $paths = @('.')
-    if ($Suite -in 'smoke','compat','load') {
+    if ($Suite -in 'smoke','compat','load','ledger') {
         Build-Root device $client AutoVoice @(':common:reviewPaths',':engine:reviewPaths',':dm:reviewPaths')
         $paths += (Get-Content -Raw device/common.cp),(Get-Content -Raw device/engine.cp),(Get-Content -Raw device/dm.cp)
     }
     $paths += Get-Content -Raw cloud/app.cp
     $cp = (($paths -split ';' | Select-Object -Unique | Where-Object { Test-Path -LiteralPath $_ }) -join ';').Replace('\','/')
     "-cp `"$cp`"" | Set-Content runtime.args
-    if ($Suite -in 'smoke','compat','load') {
+    if ($Suite -in 'smoke','compat','load','ledger') {
+        javac -d . -encoding UTF-8 '@runtime.args' "$PSScriptRoot/Probe.java"
+        if ($Suite -eq 'ledger' -or ($Suite -eq 'load' -and 'IO-07' -in $Cases)) {
+            python "$PSScriptRoot/instrument.py" $Suite
+            $sources = @(Get-ChildItem *.java -Name)
+            if ($Suite -eq 'ledger') { $sources += "$PSScriptRoot/EndpointProbe.java" }
+            javac -d . -encoding UTF-8 '@runtime.args' @sources
+        }
         $compiler = (Get-Content -Raw device/compiler.cp).Replace('\','/')
         "-cp `"$compiler`" org.jetbrains.kotlin.cli.jvm.K2JVMCompiler -no-stdlib -no-reflect -jvm-target 21 -cp `"$cp`" -d . TurnLifecycleIT.kt Load.kt ClientAdapter.kt" | Set-Content build.args
         Copy-Item "$PSScriptRoot/TurnLifecycleIT.kt","$PSScriptRoot/Load.kt" .
@@ -96,6 +104,8 @@ try {
                     if ($client -ne $baseline) { 'dm' }
                 }
             }
+            BASE-01 { 'enabled','serverOff','clientOff' }
+            IO-08 { 'terminal','tts','navigation','ack','tail' }
             ML-01 { 'observe' }
             IO-06 { 'control','success','failure','stream' }
             default { 'control','repair' }
@@ -110,8 +120,9 @@ try {
             $test.SetAttribute('name',$name)
             $test.SetAttribute('classname',"$Backend.$id")
             # Bound startup and teardown too. Only this case's child is owned here.
+            if ($id -eq 'IO-08') { $main = 'com.autovoice.server.gateway.EndpointProbe' }
             $arguments = @('-XX:TieredStopAtLevel=1','@runtime.args',$main,$Backend,$id,$variant,"`"$dest/$name`"")
-            if ($Suite -eq 'compat') {
+            if ($Suite -in 'compat','ledger') {
                 $arguments += @('compat',($client -ne $baseline),($server -ne $baseline))
             }
             if ($Suite -eq 'load') {
@@ -130,7 +141,7 @@ try {
                 $result = $child.ExitCode
             }
             $child.Dispose()
-            if ($Suite -eq 'load') { Copy-Item "$name.log","$name.err" $dest }
+            if ($Suite -in 'load','ledger') { Copy-Item "$name.log","$name.err" $dest }
             $summary = Get-Content "$name.log" | Where-Object { $_ -match '^(OBS |ASSERT |PASS$)' }
             $snapshots += @{case=$name; exit=$result; observations=@($summary -match '^OBS ')}
             Write-Host "$name exit=$result $summary"
@@ -169,6 +180,13 @@ try {
     if ((Resolve-Path -LiteralPath $work).Path -eq $work -and
         (Split-Path $work) -eq $env:TEMP -and (Split-Path $work -Leaf) -match '^av-[a-f0-9]{10}$') {
         Remove-Item -LiteralPath $work -Force -Recurse
+    }
+}
+if (!$code -and $Suite -in 'ledger','compat','load') {
+    try { node "$PSScriptRoot/gate.mjs" subset $dest }
+    catch {
+        2 | Set-Content "$dest/exit.txt"
+        throw
     }
 }
 exit $code

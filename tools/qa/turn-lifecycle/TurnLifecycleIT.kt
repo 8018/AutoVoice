@@ -85,13 +85,14 @@ val json = Gson()
 val events = mutableListOf<Map<String, Any>>()
 val segments = mutableMapOf<String, Map<String, Any>>()
 val epochs = mutableMapOf<String, Int>()
+val wireSegments = mutableMapOf<String,Int>()
 val turns = mutableMapOf<String, Int>()
 val requests = mutableMapOf<String, Int>()
 val frames = CopyOnWriteArrayList<Map<String, Any>>()
 
 // Observe only the synthetic wire IDs. Frame journal includes barriers. T01 trace
 // covers wire requests and observed terminals, never infers client cleanup.
-@Synchronized fun record(session: String, direction: String, raw: String) {
+fun record(session: String, direction: String, raw: String) = synchronized(epochs) {
     val msg = JsonParser.parseString(raw).asJsonObject
     val type = msg["type"].asString
     val body = msg["payload"]?.takeIf { it.isJsonObject }?.asJsonObject
@@ -115,7 +116,19 @@ val frames = CopyOnWriteArrayList<Map<String, Any>>()
     val capabilities = if (type=="hello" || type=="ready")
         mapOf("terminal" to (body?.getAsJsonArray("capabilities")?.any { it.asString=="turn_terminal_v1" } == true))
         else emptyMap()
-    frames += ids + capabilities + mapOf("monoNs" to ns, "direction" to direction, "type" to type)
+    // Only fields present in this envelope. Never fill missing IDs from a request.
+    val wire = mutableMapOf<String,Any>("epoch" to epoch)
+    segment?.let { wire["segmentHash"] = "s" + wireSegments.getOrPut(it) { wireSegments.size+1 } }
+    body?.get("requestId")?.takeIf { it.isJsonPrimitive }?.asString?.let {
+        wire["requestHash"] = "r" + requests.getOrPut(it) { requests.size+1 }
+    }
+    body?.get("utteranceId")?.takeIf { it.isJsonPrimitive }?.asString?.let {
+        wire["turnHash"] = "u" + turns.getOrPut(it) { turns.size+1 }
+    }
+    for (field in listOf("isFinal","reason","code")) {
+        body?.get(field)?.takeIf { it.isJsonPrimitive }?.let { wire[field] = it }
+    }
+    frames += wire + capabilities + mapOf("monoNs" to ns, "direction" to direction, "type" to type)
     if (type == "turn_terminal" && key in segments)
         events += ids + mapOf("monoNs" to ns, "event" to "terminal", "reason" to body!!["reason"].asString)
     if (type == "reply" && key in segments)
@@ -135,7 +148,10 @@ val llm = LlmProvider { text, _ ->
     else CompletableFuture.completedFuture(SReply.ofText("done"))
 }
 val classic = ClassicOnlineSpeechProvider(asr, llm)
-val hybrid = HybridBusinessChatSpeechProvider(asr, llm, classic)
+val qwen = com.autovoice.server.speechqwenomni.QwenOmniSpeechProvider(
+    OkHttpClient.Builder().proxy(java.net.Proxy.NO_PROXY).build(), "synthetic", "http://127.0.0.1:1/chat",
+    null, null, { emptyList() }, { _, _ -> error("unexpected tool") }, { "local" })
+val hybrid = HybridBusinessChatSpeechProvider(asr, llm, qwen)
 var ttsBegun = CountDownLatch(1)
 var ttsRelease = CountDownLatch(1)
 
@@ -188,6 +204,10 @@ class Stall(val h: VoiceGatewayHandler):WebSocketHandler {
     }
     override fun handleMessage(s: WebSocketSession, msg: WebSocketMessage<*>) {
         if (!loading && msg is TextMessage) record(s.id, "in", msg.payload)
+        if (!loading && msg is BinaryMessage) synchronized(epochs) {
+            frames += mapOf("direction" to "in", "type" to "pcm", "bytes" to msg.payloadLength,
+                "epoch" to epochs.getValue(s.id), "monoNs" to System.nanoTime()-origin)
+        }
         h.handleMessage(m.getValue(s.id), msg)
     }
     override fun afterConnectionClosed(s: WebSocketSession, status: CloseStatus)=h.afterConnectionClosed(m.remove(s.id)!!, status)
@@ -606,6 +626,27 @@ suspend fun testArbiter()=coroutineScope {
     } finally { unstall.countDown(); x.close(); y.close(); p.close() }
 }
 
+suspend fun ledger(path: String) {
+    val settlements = mutableListOf<String>()
+    Peer().use { p ->
+        p.begin()
+        checkNotNull(p.lease)
+        p.owner!!.acquire().close()
+        check((p.text.run("text", "fast") as TextReply).text == "done")
+        settlements += "text"
+        val sourceEpoch = p.client.javaClass.getMethod("getConnectionEpoch").invoke(p.client)
+        check((p.speech.run(ByteArray(3200), "voice") as TextReply).text == "done")
+        settlements += "voice"
+        p.barrier("end")
+        eventually { Probe.complete() && Snapshot.slots(p) == 0 }
+        val orders = Probe.orders.entries.associate { "s" + wireSegments.getValue(it.key) to it.value }
+        File("$path.observed.json").writeText(json.toJson(mapOf(
+            "grace" to Probe.timers, "sourceEpoch" to sourceEpoch, "orders" to orders, "writer" to Probe.rows, "settlements" to settlements,
+            "actions" to p.received.count { it.payload["kind"]?.asString == "action" },
+            "slots" to Snapshot.slots(p))))
+    }
+}
+
 fun main(args: Array<String>) {
     val (backend, id, mode, path) = args
     variant = mode
@@ -616,8 +657,11 @@ fun main(args: Array<String>) {
     val provider = if (backend == "classic") classic else hybrid
     println("OBS provider=${provider.javaClass.name}")
     val online = if (id == "TURN-02") observeCancels(provider) else provider
-    handler = VoiceGatewayHandler(online, tts, NluService.NONE, SessionRegistry(),
+    val timed = id == "IO-07" || id == "BASE-01"
+    val nlu = if (timed) NluService { CompletableFuture() } else NluService.NONE
+    handler = VoiceGatewayHandler(online, tts, nlu, SessionRegistry(),
         GatewayOptions.builder().safetyTimeoutMs(if (backend=="classic") 15000 else 45000).apply {
+            if (timed) nluGraceMs(1)
             if (loading) authEnabled(true).authDevices((0..31).associate { "lab$it" to "synthetic" })
             if (enabled) javaClass.getMethod("turnTerminalEnabled", Boolean::class.javaPrimitiveType).invoke(this, true)
         }.build())
@@ -628,6 +672,7 @@ fun main(args: Array<String>) {
         runBlocking {
             withTimeout(if (loading) 3500000 else if (id == "WAIT-01") 80_000 else 20_000) {
                 if (loading) load(id, path) else when (id) {
+                    "BASE-01" -> ledger(path)
                     "WAIT-01" -> Peer().use { if (mode == "dm") checkDm(it) else testTurns(it) }
                     "WIRE-05" -> Peer().use { reconnect(it) }
                     "TURN-02" -> testReverse(mode=="repair")
@@ -772,6 +817,6 @@ suspend fun checkDm(p:Peer) {
         check(admitted.size==4 && admitted[2]==c && output.spoken.map{it.first}==admitted.drop(2))
         check(p.received.none{it.type=="reply" && it.payload["segmentId"]?.asString in listOf(segA,segB)})
         check(output.unexpected.isEmpty() && p.failures.isEmpty() && business.get()==0 && p.sid()==sid)
-        println("OBS DM abMs=$ab bcMs=$bc admissions=4 spoken=C,D errors=0 actions=0 reservations=0 slots=0")
+        println("OBS DM abMs=$ab bcMs=$bc admissions=4 spoken=${output.spoken.size} errors=${p.failures.size} actions=${business.get()} reservations=${Snapshot.reservations(p)} slots=${Snapshot.slots(p)}")
     } finally {dm.close()}
 }
