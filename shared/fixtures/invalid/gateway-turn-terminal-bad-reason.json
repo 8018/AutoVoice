@@ -1,0 +1,8 @@
+{
+  "type": "turn_terminal",
+  "payload": {
+    "utteranceId": "u2",
+    "segmentId": "s2",
+    "reason": "DISCONNECTED"
+  }
+}
