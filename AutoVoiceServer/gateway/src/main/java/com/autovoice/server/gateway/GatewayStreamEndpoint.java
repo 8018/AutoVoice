@@ -151,7 +151,7 @@ final class GatewayStreamEndpoint implements AutoCloseable {
 
             @Override
             public void onStart(int sampleRate, int channels, String encoding) {
-                if (!modelSpeechAllowed() || !completion.openStream()) return;
+                if (!modelSpeechAllowed()) return;
                 Map<String, Object> payload = new LinkedHashMap<>();
                 payload.put("segmentId", segmentId);
                 payload.put("mime", "audio/pcm");
@@ -159,7 +159,7 @@ final class GatewayStreamEndpoint implements AutoCloseable {
                 payload.put("channels", channels);
                 payload.put("encoding", encoding);
                 GatewayDownlink.putConversation(payload, context);
-                completion.streamContent(out -> out.send(session, "audio_reply_start", payload));
+                completion.streamHead(out -> out.send(session, "audio_reply_start", payload));
             }
 
             @Override

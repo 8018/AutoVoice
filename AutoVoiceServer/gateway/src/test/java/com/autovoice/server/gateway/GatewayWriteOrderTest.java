@@ -110,6 +110,32 @@ class GatewayWriteOrderTest {
         }
     }
 
+    @Test void legacyUnwrittenStreamCanBeDroppedWithoutDisconnecting() throws Exception {
+        var socket = new Socket();
+        try (var h = gateway()) {
+            h.afterConnectionEstablished(socket);
+            var st = h.handshake().connection(socket);
+            var link = h.handshake().downlink();
+            var ref = new TurnRef(st.epoch, "u", "s", null, 1);
+            var permit = new TurnOutputPermit("u", "s");
+            var token = new TurnCompletion(st, ref, permit, link, true);
+            st.owners.put(ref, new GatewayConnection.Owner(null, permit, token, () -> true));
+            link.sendPending(socket, "s");
+            assertTrue(socket.entered.await(2, TimeUnit.SECONDS));
+            token.streamHead(out -> out.send(socket, "audio_reply_start", Map.of()));
+            token.streamContent(out -> out.sendBinary(socket, new byte[]{1}));
+            permit.revoke(TurnOutputPermit.RevocationReason.SUPERSEDED);
+            token.discard();
+            link.sendPending(socket, "next");
+            socket.release.countDown();
+            awaitWrites(st.writer);
+            assertTrue(link.current(st.writer));
+            assertEquals(2, socket.frames.size());
+            assertTrue(socket.frames.remove().contains("pending"));
+            assertTrue(socket.frames.remove().contains("next"));
+        }
+    }
+
     @Test void revokeQueuedReply() throws Exception { revoke(false); }
     @Test void revokeAfterStreamHead() throws Exception { revoke(true); }
 
@@ -124,10 +150,9 @@ class GatewayWriteOrderTest {
             var permit = new TurnOutputPermit("utterance", "segment");
             var token = new TurnCompletion(st, ref, permit, link, false);
             st.owners.put(ref, new GatewayConnection.Owner(null, permit, token, () -> true));
-            if (stream) assertTrue(token.openStream());
             try {
                 var producer = CompletableFuture.runAsync(() -> {
-                    if (stream) token.streamContent(out -> out.send(socket, "audio_reply_start", Map.of()));
+                    if (stream) token.streamHead(out -> out.send(socket, "audio_reply_start", Map.of()));
                     else link.sendPending(socket, "segment");
                     if (stream) token.streamContent(out -> out.sendBinary(socket, new byte[]{1}));
                     token.result(out -> out.send(socket, stream ? "audio_reply_end" : "reply", Map.of("kind", "text", "text", "ok")));

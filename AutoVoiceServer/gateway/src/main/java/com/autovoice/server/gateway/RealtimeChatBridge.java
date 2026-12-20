@@ -29,7 +29,7 @@ final class RealtimeChatBridge implements AutoCloseable {
     private final AtomicBoolean requested = new AtomicBoolean();
     private final AtomicBoolean opening = new AtomicBoolean();
     private final AtomicReference<Generation> openingGeneration = new AtomicReference<>();
-    private final AtomicReference<Generation> latest = new AtomicReference<>();
+    private final AtomicReference<GatewayDownlink.ChatOwner> latest = new AtomicReference<>();
     private final AtomicReference<Generation> active = new AtomicReference<>();
     private final AtomicReference<String> requestedChatId = new AtomicReference<>();
     private final AtomicLong responseSequence = new AtomicLong();
@@ -59,7 +59,7 @@ final class RealtimeChatBridge implements AutoCloseable {
         }
         if (!opening.compareAndSet(false, true)) return;
         Generation generation = new Generation(chatId);
-        latest.set(generation);
+        latest.set(generation.owner);
         generation.writer = downlink.handle(webSocket);
         openingGeneration.set(generation);
         if (provider == null) {
@@ -102,7 +102,10 @@ final class RealtimeChatBridge implements AutoCloseable {
         requestedChatId.set(null);
         Generation openingNow = openingGeneration.getAndSet(null);
         if (openingNow != null) {
-            synchronized (openingNow) { openingNow.closed.set(true); }
+            synchronized (openingNow) {
+                openingNow.closed.set(true);
+                openingNow.owner.finished = !openingNow.graceful;
+            }
         }
         closeActive();
     }
@@ -146,8 +149,8 @@ final class RealtimeChatBridge implements AutoCloseable {
     }
 
     private GatewayDownlink output(Generation generation) {
-        return downlink.guarded(generation.writer, generation,
-                () -> latest.get() == generation && (isLive(generation) || generation.graceful));
+        return downlink.guarded(generation.writer, generation.owner,
+                () -> latest.get() == generation.owner && (isLive(generation) || generation.graceful));
     }
 
     private boolean isLive(Generation generation) {
@@ -277,13 +280,16 @@ final class RealtimeChatBridge implements AutoCloseable {
         if (generation != null) {
             synchronized (generation) {
                 generation.closed.set(true);
+                generation.owner.finished = !generation.graceful;
                 if (generation.session != null) closeQuietly(generation.session);
             }
         }
     }
 
     private void error(Generation generation, String code, String message) {
-        downlink.guarded(generation.writer, generation, () -> latest.get() == generation).sendError(webSocket, context.get(), code,
+        downlink.guarded(generation.writer, generation.owner,
+                () -> latest.get() == generation.owner && !generation.owner.finished)
+                .sendError(webSocket, context.get(), code,
                 message == null ? "unknown realtime chat error" : message, segmentId.get(),
                 generation.chatId);
     }
@@ -297,6 +303,7 @@ final class RealtimeChatBridge implements AutoCloseable {
 
     private static final class Generation {
         private final String chatId;
+        private final GatewayDownlink.ChatOwner owner = new GatewayDownlink.ChatOwner();
         private GatewayDownlink.WriterHandle writer;
         private volatile boolean graceful;
         private final AtomicBoolean closed = new AtomicBoolean();

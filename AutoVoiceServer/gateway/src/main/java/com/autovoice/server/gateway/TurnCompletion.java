@@ -19,6 +19,7 @@ final class TurnCompletion {
     private ScheduledFuture<?> timer;
     private boolean processing;
     private boolean streamOpen;
+    private boolean headClaimed;
     private boolean rejected;
     private Outcome selected;
     private Outcome committed;
@@ -69,11 +70,26 @@ final class TurnCompletion {
         }
     }
 
-    boolean openStream() {
+    private boolean openStream() {
         synchronized (connection.turns) {
             if (streamOpen || !active()) return false;
             streamOpen = true;
             return true;
+        }
+    }
+
+    void streamHead(Consumer<GatewayDownlink> send) {
+        if (!openStream()) return;
+        try {
+            send.accept(downlink.guarded(connection.writer, this, () -> {
+                synchronized (connection.turns) {
+                    if (!contentAllowed()) return false;
+                    headClaimed = true;
+                    return true;
+                }
+            }));
+        } catch (RuntimeException failure) {
+            fail();
         }
     }
 
@@ -88,7 +104,8 @@ final class TurnCompletion {
 
     boolean contentAllowed() {
         synchronized (connection.turns) {
-            return committed == null && !connection.closed && permit.allowsOutput() && !expired();
+            return committed == null && (selected == null || selected == Outcome.RESULT)
+                    && !connection.closed && permit.allowsOutput() && !expired();
         }
     }
 
@@ -141,7 +158,11 @@ final class TurnCompletion {
             deliver(reason, out -> out.sendError(connection.session, owner.context(),
                     "ONLINE_STREAM_ABORTED", "online speech timed out", ref.segmentId()), replacement);
         } else if (streamOpen) {
-            fail(); // legacy peer cannot identify the interrupted stream
+            // The legacy peer owns a binary target only after we claim its head.
+            synchronized (connection.turns) {
+                if (!headClaimed) return;
+            }
+            fail();
         }
     }
 

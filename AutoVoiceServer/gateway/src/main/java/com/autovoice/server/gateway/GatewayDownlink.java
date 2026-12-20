@@ -12,11 +12,12 @@ import java.io.IOException;
 import java.util.Base64;
 import java.util.LinkedHashMap;
 import java.util.Map;
+import java.util.concurrent.ConcurrentHashMap;
+import java.util.concurrent.atomic.AtomicLong;
 import java.util.function.BooleanSupplier;
+import java.util.function.Consumer;
 
 import static com.autovoice.server.gateway.OutboundFrame.Claim;
-import java.util.concurrent.ConcurrentHashMap;
-import java.util.function.Consumer;
 
 /** Serializes all protocol downlink writes for one or more WebSocket sessions. */
 final class GatewayDownlink {
@@ -74,14 +75,21 @@ final class GatewayDownlink {
         this.dialogueAllowed = java.util.Objects.requireNonNull(dialogueAllowed);
     }
 
+    // A chat_finish from the peer also ends its binary target. Keep only this
+    // marker in the writer, never a retired upstream chat session.
+    static final class ChatOwner {
+        volatile boolean finished;
+    }
+
     static final class WriterHandle {
         final WebSocketSession session;
         final long epoch;
         final ConnectionWriter writer;
         private Object stream; // writer thread only
-        private final java.util.concurrent.atomic.AtomicLong revision = new java.util.concurrent.atomic.AtomicLong();
+        private final AtomicLong revision = new AtomicLong();
 
         private Claim boundary(Object owner, String type) {
+            if (stream instanceof ChatOwner chat && chat.finished && stream != owner) stream = null;
             switch (type) {
                 case "audio_reply_start" -> {
                     if (stream != null || owner == null) return Claim.FAIL_CONNECTION;
@@ -103,7 +111,6 @@ final class GatewayDownlink {
             }
             return Claim.SEND;
         }
-
 
         WriterHandle(WebSocketSession session, long epoch, int limit, Consumer<WriterHandle> failed) {
             this.session = session;
