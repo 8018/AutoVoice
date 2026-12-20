@@ -1,5 +1,6 @@
 package com.autovoice.server.navigationcap;
 
+import com.autovoice.server.contracts.StageGate;
 import com.fasterxml.jackson.databind.JsonNode;
 import com.fasterxml.jackson.databind.node.ArrayNode;
 import com.fasterxml.jackson.databind.node.JsonNodeFactory;
@@ -15,10 +16,10 @@ final class HubAccessPoints {
 
     HubAccessPoints(AmapRoutePreview.WebQuery maps) { this.maps = maps; }
 
-    ArrayNode expand(String city, ArrayNode roots) {
+    ArrayNode expand(String city, ArrayNode roots, StageGate gate) {
         long deadline = System.nanoTime() + 2_500_000_000L;
         List<ArrayNode> groups = new ArrayList<>();
-        for (JsonNode root : roots) groups.add(find(city, root, deadline));
+        for (JsonNode root : roots) groups.add(find(city, root, deadline, gate));
         ArrayNode result = JsonNodeFactory.instance.arrayNode();
         // Share the visible slots across stations before filling the remaining places.
         int[] counts = new int[groups.size()];
@@ -33,17 +34,20 @@ final class HubAccessPoints {
         return result;
     }
 
-    private ArrayNode find(String city, JsonNode root, long deadline) {
+    private ArrayNode find(String city, JsonNode root, long deadline, StageGate gate) {
         String hub = root.path("poiname").asText();
         boolean airport = hub.endsWith("机场");
         Map<String,JsonNode> points = new LinkedHashMap<>();
         Set<String> closed = new HashSet<>();
         for (String suffix : airport ? List.of("", "到达", "出发") : List.of("")) {
             long remaining = (deadline - System.nanoTime()) / 1_000_000;
-            if (remaining < 100 || Thread.currentThread().isInterrupted()) break;
+            if (remaining < 100 || Thread.currentThread().isInterrupted()) {
+                gate.start();
+                break;
+            }
             try {
                 JsonNode data = maps.get("/v3/place/text", Map.of("keywords",hub + suffix,"city",city,
-                        "citylimit","true","extensions","all","children","1","offset","25"), remaining);
+                        "citylimit","true","extensions","all","children","1","offset","25"), remaining, gate);
                 if (!"1".equals(data.path("status").asText())) continue;
                 for (JsonNode poi : data.path("pois")) {
                     String actual = poi.path("cityname").asText("");
@@ -54,6 +58,7 @@ final class HubAccessPoints {
                     }
                 }
             } catch (IOException unavailable) {
+                StageGate.Revoked.rethrow(unavailable);
                 // Keep already verified points. Never expose credential-bearing request URLs.
                 break;
             }

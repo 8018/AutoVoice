@@ -348,7 +348,7 @@ final class NavigationReplayCapture {
                         if (expected.has("location")) assertEquals(expected.get("location"),actual.get("location"));
                     } catch (IOException error) { throw new AssertionError(error); }
                     return item.required("result").toString();
-                }),BusinessToolAssembly.capabilities(variant.equals("source") ? (tool,args,unused) -> {
+                }),BusinessToolAssembly.capabilities(variant.equals("source") ? (gate,tool,args,unused) -> {
                     assertEquals("maps_text_search",tool);
                     calls.merge(tool,1,Integer::sum);
                     return input.fixtures().get(reads.getAndIncrement()).required("result").toString();

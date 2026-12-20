@@ -1,5 +1,6 @@
 package com.autovoice.server.app;
 
+import com.autovoice.server.contracts.StageGate;
 import com.autovoice.server.contracts.LocationContextEnricher;
 import com.autovoice.server.contracts.RequestLocation;
 import com.autovoice.server.contracts.SessionContext;
@@ -9,7 +10,7 @@ import java.util.concurrent.atomic.AtomicReference;
 
 /** Separate capacity and an end-to-end deadline for optional position enrichment. */
 final class LocationContextService implements LocationContextEnricher, AutoCloseable {
-    interface Source { SessionContext enrichLocation(SessionContext context, long deadlineNanos); }
+    interface Source { SessionContext enrichLocation(SessionContext context, long deadlineNanos, StageGate gate); }
     private final Source registry;
     private final long budgetMs;
     private final ThreadPoolExecutor workers;
@@ -32,7 +33,7 @@ final class LocationContextService implements LocationContextEnricher, AutoClose
                 }, new ThreadPoolExecutor.AbortPolicy());
     }
 
-    @Override public CompletableFuture<SessionContext> enrich(SessionContext context) {
+    @Override public CompletableFuture<SessionContext> enrich(SessionContext context, StageGate gate) {
         if (RequestLocation.from(context) == null) return CompletableFuture.completedFuture(context);
         long deadlineNanos = System.nanoTime() + TimeUnit.MILLISECONDS.toNanos(budgetMs);
         var task = new AtomicReference<FutureTask<Void>>();
@@ -53,8 +54,18 @@ final class LocationContextService implements LocationContextEnricher, AutoClose
                 return null;
             }
             SessionContext enriched;
-            try { enriched = registry.enrichLocation(context, deadlineNanos); }
-            catch (RuntimeException unavailable) { enriched = context; }
+            try {
+                gate.start();
+                enriched = registry.enrichLocation(context, deadlineNanos, gate);
+            } catch (RuntimeException unavailable) {
+                var revoked = StageGate.Revoked.find(unavailable);
+                if (revoked != null) {
+                    finished.set(true);
+                    result.completeExceptionally(revoked);
+                    return null;
+                }
+                enriched = context;
+            }
             finished.set(true);
             result.complete(enriched);
             return null;

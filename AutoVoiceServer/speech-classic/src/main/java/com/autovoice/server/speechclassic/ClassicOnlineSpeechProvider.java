@@ -145,7 +145,7 @@ public final class ClassicOnlineSpeechProvider implements OnlineSpeechProvider, 
             return CompletableFuture.completedFuture(new OnlineSpeechResult(Reply.ofText(ContentSafety.REFUSAL), ""));
         }
         if (!gate.tryStart()) return OperationSink.revoked();
-        return locationEnricher.then(safe,
+        return locationEnricher.then(safe, gate,
                 enriched -> completeEnriched(text, enriched, utteranceId, asrText, sink, gate));
     }
 

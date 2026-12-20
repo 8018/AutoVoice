@@ -1,5 +1,6 @@
 package com.autovoice.server.navigationcap;
 
+import com.autovoice.server.contracts.ToolCapability;
 import com.autovoice.server.contracts.StageGate;
 import com.autovoice.server.navigation.NavigationCity;
 import com.autovoice.server.navigation.NavigationQueries;
@@ -103,7 +104,7 @@ final class NavigationToolFacade {
             """, com.autovoice.server.contracts.ToolExecutionTraits.INDEPENDENT_QUERY);
 
     private final Map<String, FunctionTool> tools;
-    private final BiFunction<String, String, String> caller;
+    private final ToolCapability.Source caller;
     private final NavigationSearchPolicy policy;
     private final boolean coordinateSearchFallbacks;
     private final LongSupplier nanoTime;
@@ -146,16 +147,22 @@ final class NavigationToolFacade {
 
     NavigationToolFacade(Map<String, FunctionTool> tools, BiFunction<String, String, String> caller,
                          boolean coordinateSearchFallbacks, NavigationSearchPolicy policy) {
+        this(tools, (name, args, gate) -> caller.apply(name, args), coordinateSearchFallbacks, policy);
+    }
+
+    NavigationToolFacade(Map<String, FunctionTool> tools, ToolCapability.Source caller,
+                         boolean coordinateSearchFallbacks, NavigationSearchPolicy policy) {
         this(tools, caller, System::nanoTime, Thread::sleep, new PoiRateGate(), NavigationTrace.NONE,
                 coordinateSearchFallbacks, policy);
     }
 
     NavigationToolFacade(Map<String, FunctionTool> tools, BiFunction<String, String, String> caller,
                          LongSupplier nanoTime, Sleeper sleeper) {
-        this(tools,caller,nanoTime,sleeper,new PoiRateGate(),NavigationTrace.NONE,true, NavigationSearchPolicy.DEFAULT);
+        this(tools, (name, args, gate) -> caller.apply(name, args), nanoTime, sleeper,
+                new PoiRateGate(), NavigationTrace.NONE, true, NavigationSearchPolicy.DEFAULT);
     }
 
-    private NavigationToolFacade(Map<String,FunctionTool> tools, BiFunction<String,String,String> caller,
+    private NavigationToolFacade(Map<String,FunctionTool> tools, ToolCapability.Source caller,
             LongSupplier nanoTime, Sleeper sleeper, PoiRateGate gate, ToolCallTrace trace,
             boolean coordinateSearchFallbacks, NavigationSearchPolicy policy) {
         this.policy = policy;
@@ -394,7 +401,7 @@ final class NavigationToolFacade {
                         && java.util.stream.StreamSupport.stream(matches.spliterator(),false)
                                 .allMatch(point -> transportHub(point.path("poiname").asText()))) {
                     int hubs = matches.size();
-                    matches = accessPoints.expand(search.city(), matches);
+                    matches = accessPoints.expand(search.city(), matches, stages);
                     item.put("hubAccess", true);
                     if (matches.isEmpty() || hubs > 1 && matches.size() == 1) {
                         matches.removeAll();
@@ -440,6 +447,7 @@ final class NavigationToolFacade {
         } catch (StageGate.Revoked | ToolFailure e) {
             throw e;
         } catch (Exception e) {
+            StageGate.Revoked.rethrow(e);
             throw new ToolFailure("resolve_navigation failed: " + e.getMessage(), e);
         }
     }
@@ -847,7 +855,9 @@ final class NavigationToolFacade {
         long started=System.nanoTime();String outcome="error";int count=-1; List<String> names=List.of();
         try {
             stages.start();
-            String result=caller.apply(tool,args);outcome="ok";
+            String result=caller.call(tool, args, stages);
+            stages.start();
+            outcome="ok";
             try {
                 if (!tool.equals("maps_regeocode")) {
                     names=tool.equals("maps_geo") ? candidates(result,policy.railLimit()).stream().map(c -> c.name()).toList()
@@ -858,8 +868,13 @@ final class NavigationToolFacade {
             catch (RuntimeException ignored) { }
             return result;
         } catch (ToolFailure error) {
+            StageGate.Revoked.rethrow(error);
+            stages.start();
             if (isQpsExceeded(error)) outcome="qps_error";
             else if (Thread.currentThread().isInterrupted()) outcome="cancelled";
+            throw error;
+        } catch (RuntimeException error) {
+            StageGate.Revoked.rethrow(error);
             throw error;
         } finally { trace.query(stopIndex,tool,args,TimeUnit.NANOSECONDS.toMillis(System.nanoTime()-started),outcome,count,names); }
     }
@@ -909,6 +924,7 @@ final class NavigationToolFacade {
             sleeper.sleep(Math.max(1, TimeUnit.NANOSECONDS.toMillis(nanos)));
         } catch (InterruptedException error) {
             Thread.currentThread().interrupt();
+            stages.start();
             throw new ToolFailure("AMap POI tool rate-limit wait interrupted", error);
         }
     }

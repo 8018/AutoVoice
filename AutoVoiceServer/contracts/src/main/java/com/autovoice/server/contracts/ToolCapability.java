@@ -2,7 +2,6 @@ package com.autovoice.server.contracts;
 
 import java.util.Map;
 import java.util.Set;
-import java.util.function.BiFunction;
 
 /** Trusted application extension, bound once per source and snapshot. */
 public interface ToolCapability {
@@ -10,7 +9,12 @@ public interface ToolCapability {
     String name();
     String toolName();
     boolean accepts(String id, String scope, java.util.List<String> declarations);
-    Binding bind(String endpoint, Map<String, FunctionTool> tools, BiFunction<String,String,String> source);
+    @FunctionalInterface
+    interface Source {
+        String call(String name, String arguments, StageGate gate);
+    }
+
+    Binding bind(String endpoint, Map<String, FunctionTool> tools, Source source);
 
     /** Invoked only after normal tool lookup, scope checks and acquisition of a snapshot lease. */
     interface Invocation {

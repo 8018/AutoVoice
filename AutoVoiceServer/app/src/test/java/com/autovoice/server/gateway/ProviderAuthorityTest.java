@@ -214,7 +214,7 @@ class ProviderAuthorityTest {
         var classic = new ClassicOnlineSpeechProvider((pcm,ctx) -> "北京两日游", (t,c) -> {
             model.incrementAndGet();
             return CompletableFuture.completedFuture(Reply.ofText("late"));
-        }, TravelGuideProvider.NONE, ctx -> {
+        }, TravelGuideProvider.NONE, (ctx, gate) -> {
             started.complete(ctx);
             return enrichment;
         });

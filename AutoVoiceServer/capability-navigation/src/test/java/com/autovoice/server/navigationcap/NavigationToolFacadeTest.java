@@ -30,7 +30,7 @@ class NavigationToolFacadeTest {
         });
         var calls = new ArrayList<String>();
         var bound = new NavigationCapability(null, NavigationSearchPolicy.DEFAULT, ignored -> map)
-                .bind("https://offline.invalid", tools(), (tool, args) -> {
+                .bind("https://offline.invalid", tools(), (tool, args, gate) -> {
                     if (tool.equals("maps_regeocode")) {
                         city.incrementAndGet();
                         return JSON.createObjectNode().put("city", "上海市").toString();

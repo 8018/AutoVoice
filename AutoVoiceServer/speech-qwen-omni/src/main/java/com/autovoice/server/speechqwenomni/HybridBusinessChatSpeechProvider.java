@@ -289,8 +289,9 @@ public final class HybridBusinessChatSpeechProvider
     private CompletableFuture<OnlineSpeechResult> processChat(
             byte[] pcm16k, SessionContext context, String utteranceId,
             OnlineAudioSink audioSink, Intent forcedIntent) {
-        if (!OperationSink.stages(audioSink).tryStart()) return OperationSink.revoked();
-        return locationEnricher.then(context,
+        var gate = OperationSink.stages(audioSink);
+        if (!gate.tryStart()) return OperationSink.revoked();
+        return locationEnricher.then(context, gate,
                 enriched -> processEnrichedChat(pcm16k, enriched, utteranceId, audioSink, forcedIntent));
     }
 
