@@ -61,9 +61,9 @@ final class GatewayConnection {
     /** D10a:当前占用配额的主体(未握手为空串,握手认证后迁移到设备标识)。 */
     volatile String quotaSubject = "";
     /** D10a:hello 截止的绝对时刻。 */
-    volatile long helloDeadlineAtMs;
+    volatile long helloDeadlineNanos;
     /** D10b:本连接下行预算(慢客户端保护)。 */
-    final DownlinkBudget downlinkBudget;
+    GatewayDownlink.WriterHandle writer;
 
     /** 本连接串行工作线程（M2 / JDK 21 虚拟线程）：audio_end 后的段处理按连接 FIFO 串行执行，不占 OS 线程与 WS 消息线程。 */
     final ExecutorService connExecutor = Executors.newSingleThreadExecutor(
@@ -96,7 +96,7 @@ final class GatewayConnection {
     record Processing(RaceArbiter arbiter, SegmentPipeline pipeline, Queue<DecisionEntry> decisions) {}
     final java.util.function.Function<GatewayTurnCoordinator.SegmentWork, Processing> processing;
     final ByteArrayOutputStream pcm = new ByteArrayOutputStream();
-    SessionContext ctx;
+    volatile SessionContext ctx;
     SessionContext audioContext; // Frozen at audio_start; concurrent text requests have their own context.
     String deviceId; // 鉴权通过后记录（日志/审计用；authEnabled=false 时恒 null）
     String utteranceId; // 端侧 utteranceId 或自增回退（u-N），决策事件/链路插桩复用
@@ -115,13 +115,11 @@ final class GatewayConnection {
 
     GatewayConnection(WebSocketSession session, GatewayDownlink downlink, OnlineSpeechProvider online,
                       BusinessDialogue businessDialogue, NluService nlu, TelemetryRecorder recorder,
-                      ScheduledExecutorService scheduler, long safetyTimeoutMs, long nluGraceMs,
-                      long downlinkBudgetBytes) {
+                      ScheduledExecutorService scheduler, long safetyTimeoutMs, long nluGraceMs) {
         this.safetyTimeoutMs = safetyTimeoutMs;
         this.session = session;
         this.online = online;
         this.businessDialogue = businessDialogue;
-        this.downlinkBudget = new DownlinkBudget(downlinkBudgetBytes);
         RealtimeChatProvider chatProvider = online instanceof RealtimeChatProvider provider
                 ? provider : null;
         realtimeChat = new RealtimeChatBridge(session, chatProvider, connExecutor, downlink,
@@ -157,7 +155,7 @@ final class GatewayConnection {
         if (dialogueNegotiated) {
             synchronized (scopeLock) {
                 SessionContext bound = conversationScoped ? activeConversation : ctx;
-                if (bound != null) businessDialogue.disconnect(bound);
+                if (bound != null) cleanup(() -> businessDialogue.disconnect(bound));
                 activeConversation = null;
             }
         }
@@ -166,7 +164,7 @@ final class GatewayConnection {
             owner.release().getAsBoolean();
         });
         owners.clear();
-        news.values().forEach(NewsStreamEndpoint::stop);
+        news.values().forEach(endpoint -> cleanup(endpoint::stop));
         news.clear();
         travelReady.clear();
         OnlineSpeechStream stream = onlineStream;
@@ -177,9 +175,14 @@ final class GatewayConnection {
                 if (slot.work() != null) cancelStream(slot.work().segment.inputStream());
             }
         } finally {
-            realtimeChat.close();
+            cleanup(realtimeChat::close);
             connExecutor.shutdownNow();
         }
+    }
+
+    private static void cleanup(Runnable action) {
+        try { action.run(); }
+        catch (RuntimeException ignored) { /* Release independent resources even on provider failure. */ }
     }
 
     static void cancelStream(OnlineSpeechStream stream) {

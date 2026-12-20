@@ -123,7 +123,13 @@ public class AppConfig {
          */
         public record Gateway(boolean authEnabled, String authDevices, int maxConnections, int maxAudioBytes,
                               int maxConnectionsPerDevice, long helloDeadlineMs,
-                              long drainTimeoutMs) {
+                              long drainTimeoutMs, boolean turnTerminalEnabled) {
+
+            public Gateway(boolean authEnabled, String authDevices, int maxConnections, int maxAudioBytes,
+                           int maxConnectionsPerDevice, long helloDeadlineMs, long drainTimeoutMs) {
+                this(authEnabled, authDevices, maxConnections, maxAudioBytes, maxConnectionsPerDevice,
+                        helloDeadlineMs, drainTimeoutMs, false);
+            }
 
             /** 兼容构造(历史配置/测试):每设备 4 连接、hello 截止 10s、排空期限 30s。 */
             public Gateway(boolean authEnabled, String authDevices, int maxConnections, int maxAudioBytes) {
@@ -366,6 +372,7 @@ public class AppConfig {
         var options = com.autovoice.server.gateway.GatewayOptions.builder()
                 .safetyTimeoutMs(safetyTimeoutMs)
                 .nluGraceMs(props.arbitration().nluGraceMs())
+                .turnTerminalEnabled(g.turnTerminalEnabled())
                 .authEnabled(g.authEnabled())
                 .authDevices(g.authDevicesMap())
                 .maxConnections(g.maxConnections())

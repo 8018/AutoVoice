@@ -7,13 +7,14 @@ import org.springframework.web.socket.BinaryMessage;
 import org.springframework.web.socket.CloseStatus;
 import org.springframework.web.socket.TextMessage;
 import org.springframework.web.socket.WebSocketSession;
-import org.springframework.web.socket.handler.ConcurrentWebSocketSessionDecorator;
 
 import java.io.IOException;
 import java.util.Base64;
 import java.util.LinkedHashMap;
 import java.util.Map;
+import java.util.concurrent.CompletableFuture;
 import java.util.concurrent.ConcurrentHashMap;
+import java.util.function.Consumer;
 
 /** Serializes all protocol downlink writes for one or more WebSocket sessions. */
 final class GatewayDownlink {
@@ -23,7 +24,7 @@ final class GatewayDownlink {
     private static final int SEND_TIME_LIMIT_MS = 10_000;
     private final int bufferSizeLimit;
     private final java.util.function.Predicate<WebSocketSession> dialogueAllowed;
-    private final Map<WebSocketSession, ConcurrentWebSocketSessionDecorator> sessions =
+    private final Map<WebSocketSession, WriterHandle> sessions =
             new ConcurrentHashMap<>();
 
     /** Live connection authorization: negotiated capability, installed consumer and current output permit. */
@@ -40,14 +41,98 @@ final class GatewayDownlink {
     }
 
     GatewayDownlink(int bufferSizeLimit, java.util.function.Predicate<WebSocketSession> dialogueAllowed) {
-        this.bufferSizeLimit = Math.max(1, bufferSizeLimit);
+        this.bufferSizeLimit = Math.clamp(bufferSizeLimit, 1, 4 * 1024 * 1024);
         this.dialogueAllowed = java.util.Objects.requireNonNull(dialogueAllowed);
     }
 
-    private WebSocketSession writable(WebSocketSession session) {
-        return sessions.computeIfAbsent(session, key ->
-                new ConcurrentWebSocketSessionDecorator(
-                        key, SEND_TIME_LIMIT_MS, bufferSizeLimit));
+    static final class WriterHandle {
+        final WebSocketSession session;
+        final long epoch;
+        final ConnectionWriter writer;
+        private final CompletableFuture<OutboundFrame.Result> closed = new CompletableFuture<>();
+
+        WriterHandle(WebSocketSession session, long epoch, int limit, Consumer<WriterHandle> failed) {
+            this.session = session;
+            this.epoch = epoch;
+            writer = new ConnectionWriter(epoch, limit, SEND_TIME_LIMIT_MS, System::nanoTime, frame -> {
+                if (!session.isOpen()) throw new IOException("socket closed");
+                session.sendMessage(frame.binary() == null
+                        ? new TextMessage(frame.text()) : new BinaryMessage(frame.binary()));
+            }, (source, cause) -> {
+                if (cause != ConnectionWriter.Cause.CLOSED) failed.accept(this);
+            });
+        }
+    }
+
+    WriterHandle register(WebSocketSession session, long epoch) {
+        return register(session, epoch, this::release);
+    }
+
+    synchronized WriterHandle register(WebSocketSession session, long epoch, Consumer<WriterHandle> failed) {
+        if (sessions.containsKey(session)) throw new IllegalStateException("duplicate writer");
+        var handle = new WriterHandle(session, epoch, bufferSizeLimit, failed);
+        sessions.put(session, handle);
+        return handle;
+    }
+
+    boolean current(WriterHandle handle) {
+        return sessions.get(handle.session) == handle && handle.writer.snapshot().cause() == null;
+    }
+
+    void release(WriterHandle handle) {
+        handle.writer.invalidate(ConnectionWriter.Cause.CLOSED);
+        sessions.remove(handle.session, handle);
+        handle.closed.complete(OutboundFrame.Result.CLOSED);
+    }
+
+    int registrations() { return sessions.size(); }
+
+    ConnectionWriter.Admission submit(WriterHandle handle, OutboundFrame frame) {
+        if (sessions.get(handle.session) != handle) return ConnectionWriter.Admission.CLOSED;
+        return handle.writer.tryEnqueue(frame);
+    }
+
+    // Legacy callers still consume a write receipt. TTS uses asynchronous admission directly.
+    private void write(WebSocketSession session, String text, byte[] bytes) {
+        var handle = sessions.get(session);
+        if (handle == null) throw new IllegalStateException("unregistered connection");
+        var receipt = new CompletableFuture<OutboundFrame.Result>();
+        var frame = new OutboundFrame(handle.epoch, bytes == null ? OutboundFrame.Kind.OTHER
+                : OutboundFrame.Kind.BINARY, null, 0, text, bytes,
+                () -> OutboundFrame.Claim.SEND, receipt::complete);
+        if (submit(handle, frame) != ConnectionWriter.Admission.ACCEPTED
+                || receipt.applyToEither(handle.closed, result -> result).join() != OutboundFrame.Result.WRITTEN) {
+            throw new IllegalStateException("downlink write failed");
+        }
+    }
+
+    boolean sendTts(WriterHandle handle, SessionContext context, String segmentId, Map<String,Object> payload) {
+        if (!current(handle)) return false;
+        var frame = ttsFrame(handle, "tts_response", payload);
+        long size = frame.encodedBytes();
+        synchronized (handle.writer) {
+            if (!current(handle)) return false;
+            if (size <= bufferSizeLimit - handle.writer.snapshot().bytes()) {
+                return submit(handle, frame) == ConnectionWriter.Admission.ACCEPTED;
+            }
+        }
+        ttsError(handle, context, segmentId, "DOWNLINK_OVERLOADED", "downlink budget exhausted");
+        return false;
+    }
+
+    void ttsError(WriterHandle handle, SessionContext context, String segmentId, String code, String message) {
+        if (!current(handle)) return;
+        Map<String,Object> payload = new LinkedHashMap<>();
+        putErrorSession(payload, context);
+        if (segmentId != null) payload.put("segmentId", segmentId);
+        payload.put("code", code);
+        payload.put("message", message);
+        submit(handle, ttsFrame(handle, "error", payload)); // FULL invalidates the writer
+    }
+
+    private OutboundFrame ttsFrame(WriterHandle handle, String type, Map<String,Object> payload) {
+        return new OutboundFrame(handle.epoch, OutboundFrame.Kind.OTHER, null, 0,
+                GatewayCodec.encode(type, payload), null, () -> OutboundFrame.Claim.SEND, result -> {});
     }
 
     void send(WebSocketSession session, String type, Map<String, Object> payload) {
@@ -55,7 +140,7 @@ final class GatewayDownlink {
                 || "dialogue_event_result".equals(type)) && !dialogueAllowed.test(session)) {
             throw new IllegalStateException("business dialogue output is not authorized for this connection");
         }
-        sendEncoded(session, type, GatewayCodec.encode(type, payload));
+        write(session, GatewayCodec.encode(type, payload), null);
     }
 
     void sendTerminal(WebSocketSession session, TurnRef ref, TurnCompletion.Outcome outcome) {
@@ -70,28 +155,11 @@ final class GatewayDownlink {
     void sendNavigation(WebSocketSession session, SessionContext context,
                         com.autovoice.server.contracts.NavigationTurns.Proposal proposal,
                         String segmentId, String requestId, boolean streamed) {
-        sendEncoded(session, "navigation", GatewayCodec.navigationFrame(context, proposal, segmentId, requestId, streamed));
-    }
-
-    private void sendEncoded(WebSocketSession session, String type, String frame) {
-        try {
-            // Spring's raw WebSocketSession does not guarantee concurrent send safety.
-            WebSocketSession writable = writable(session);
-            if (writable.isOpen()) {
-                writable.sendMessage(new TextMessage(frame));
-            }
-        } catch (IOException error) {
-            throw new IllegalStateException("failed to send " + type + " message", error);
-        }
+        write(session, GatewayCodec.navigationFrame(context, proposal, segmentId, requestId, streamed), null);
     }
 
     void sendBinary(WebSocketSession session, byte[] bytes) {
-        try {
-            WebSocketSession writable = writable(session);
-            if (writable.isOpen()) writable.sendMessage(new BinaryMessage(bytes));
-        } catch (IOException error) {
-            throw new IllegalStateException("failed to send audio chunk", error);
-        }
+        write(session, null, bytes);
     }
 
     void sendReply(WebSocketSession session, SegmentPipeline.SegmentResult result,
@@ -209,12 +277,8 @@ final class GatewayDownlink {
             if (session.isOpen()) {
                 session.close(new CloseStatus(POLICY_CLOSE.getCode(), reason));
             }
-        } catch (IOException error) {
+        } catch (IOException | RuntimeException error) {
             LOG.warn("failed to close {}: {}", session.getId(), error.getMessage());
         }
-    }
-
-    void release(WebSocketSession session) {
-        sessions.remove(session);
     }
 }

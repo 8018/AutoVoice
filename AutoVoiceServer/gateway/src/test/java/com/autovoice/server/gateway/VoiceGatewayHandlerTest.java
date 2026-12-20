@@ -1016,14 +1016,14 @@ class VoiceGatewayHandlerTest {
         java.util.concurrent.atomic.AtomicInteger synthCalls = new java.util.concurrent.atomic.AtomicInteger();
         TtsProvider bigAudio = (text, ctx) -> {
             synthCalls.incrementAndGet();
-            return Reply.ofAudio("audio/wav", new byte[1024]); // 音频大于测试预算
+            return Reply.ofAudio("audio/wav", new byte[1024]); // 编码后大于测试预算
         };
         VoiceGatewayHandler h = new VoiceGatewayHandler(
                 new ClassicOnlineSpeechProvider(asr("x"), llm("LLM")), bigAudio, noopOffline(),
                 registry, options().nluGraceMs(1500).maxAudioBytes(1_920_000)
                 .connectionQuota(new com.autovoice.server.contracts.ConnectionQuota(4))
-                .helloDeadlineMs(10_000).drainTimeoutMs(30_000).downlinkBudgetBytes(128)
-                .build()); // 预算 128 字节 < 音频 1024 字节
+                .helloDeadlineMs(10_000).drainTimeoutMs(30_000).downlinkBudgetBytes(1024)
+                .build()); // 原始音频恰好装满，编码后超限
         StubSession s = open(h);
         String sid = handshake(h, s);
         h.handleMessage(s, new TextMessage(
@@ -1219,7 +1219,7 @@ class VoiceGatewayHandlerTest {
         assertNull(silent.closeStatus, "未到截止时刻不得提前关闭");
         assertEquals(1, quota.activeFor(""), "未到截止时刻配额保持占用");
 
-        h.handshake().connection(silent).helloDeadlineAtMs = System.currentTimeMillis() - 1;
+        h.handshake().connection(silent).helloDeadlineNanos = System.nanoTime() - 1;
         h.handshake().enforceHelloDeadline(silent);
 
         assertNotNull(silent.closeStatus, "静默连接在截止检查时被关闭");
@@ -2531,7 +2531,7 @@ class VoiceGatewayHandlerTest {
                         capture(h, s, sid, "pair");
                         var st = h.handshake().connection(s);
                         var token = st.owners.get(st.capture).completion();
-                        var downlink = new GatewayDownlink();
+                        var downlink = h.handshake().downlink();
                         List<Runnable> exits = List.of(
                                 () -> token.result(() -> downlink.sendReply(s,
                                         new SegmentPipeline.SegmentResult("ok", "ok", null, null),
@@ -2600,6 +2600,9 @@ class VoiceGatewayHandlerTest {
             capture(h, s, sid, "broken");
             s.failWrite = true;
             h.handleMessage(s, cancelSegment("seg-broken"));
+            // Writer failure retires the connection before asynchronous socket cleanup.
+            long until = System.nanoTime() + TimeUnit.SECONDS.toNanos(1);
+            while ((s.closeStatus == null || !st.owners.isEmpty()) && System.nanoTime() < until) Thread.sleep(1);
             assertNull(h.handshake().connection(s));
             assertNotNull(s.closeStatus);
             assertTrue(st.owners.isEmpty());
@@ -3016,7 +3019,7 @@ class VoiceGatewayHandlerTest {
      *  下行可能来自工作线程（M2 异步化），sent 必须线程安全。 */
     private static final class StubSession implements WebSocketSession {
         final List<WebSocketMessage<?>> sent = Collections.synchronizedList(new ArrayList<>());
-        CloseStatus closeStatus;
+        volatile CloseStatus closeStatus;
 
         @Override public String getId() { return "ws-1"; }
         @Override public URI getUri() { return URI.create("ws://localhost/ws"); }
