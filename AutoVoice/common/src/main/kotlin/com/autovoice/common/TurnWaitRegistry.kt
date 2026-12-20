@@ -26,7 +26,11 @@ internal fun terminalReason(body: JsonObject): String? {
     return body.id("reason")?.takeIf { it in setOf("SUPERSEDED", "CANCELLED", "TIMED_OUT", "DISCARDED") }
 }
 
-internal class TurnWaitRegistry(private val client: GatewayClient, private val scope: CoroutineScope) {
+internal class TurnWaitRegistry(
+    private val client: GatewayClient,
+    private val scope: CoroutineScope,
+    private val clockNanos: () -> Long = System::nanoTime,
+) {
     // A wait stays indexed through stream handoff. Only finish removes the exact object.
     private val entries = ConcurrentHashMap<String, Wait>()
     @Volatile private var closed = false
@@ -44,14 +48,17 @@ internal class TurnWaitRegistry(private val client: GatewayClient, private val s
             if (error != null) wait.fail(error)
         }
         owner?.let(wait::attach)
-        if (!capture) wait.startDeadline(owner?.startedNanos)
+        if (!capture) wait.startDeadline(owner)
         return wait
     }
 
     fun find(body: JsonObject, epoch: Long, legacy: Boolean = false): Wait? {
+        if (body.has("inReplyToEventId")) return null
         val wait = if (body.has("segmentId")) entries[body.id("segmentId") ?: return null]
             else if (legacy) entries.values.singleOrNull { it.epoch == epoch && it.pending } else null
         if (wait == null || wait.epoch != epoch || epoch != client.connectionEpoch) return null
+        if (!body.has("segmentId") && !wait.legacyReply) return null
+        if (wait.requestId != null && body.id("requestId") != wait.requestId) return null
         if (body.has("utteranceId") && body.id("utteranceId") != wait.utteranceId) return null
         if (body.has("requestId")) {
             val request = body.id("requestId") ?: return null
@@ -59,6 +66,10 @@ internal class TurnWaitRegistry(private val client: GatewayClient, private val s
             if (request != wait.requestId && !legacyEcho) return null
         }
         return wait
+    }
+
+    fun failEpoch(epoch: Long, error: Throwable) {
+        entries.values.forEach { if (it.epoch == epoch) it.fail(error) }
     }
 
     fun terminal(body: JsonObject, epoch: Long) {
@@ -88,6 +99,8 @@ internal class TurnWaitRegistry(private val client: GatewayClient, private val s
         @Volatile var pending = true
             private set
         private var done = false
+        private var budget: TurnWaitOwner? = null
+        private var lastContent: Long? = null
         private var hard: Job? = null
         private var idle: Job? = null
         private var stream: ((Throwable?) -> Unit)? = null
@@ -105,56 +118,93 @@ internal class TurnWaitRegistry(private val client: GatewayClient, private val s
 
         fun attach(owner: TurnWaitOwner) = track(owner.onRetired { fail(TurnRetired("SUPERSEDED")) })
 
+        private fun now() = (budget?.clockNanos ?: clockNanos)()
+
+        private fun expired(at: Long): Boolean =
+            (pending && budget?.let { it.remainingNanos(at) <= 0 } == true) ||
+                lastContent?.let { at - it >= 20_000_000_000L } == true
+
+        // Check at the transition, even if the timer dispatcher has not run yet.
+        // Complete outside the monitor: hooks can re-enter the upload and stream maps.
+        private inline fun <T> beforeDeadline(block: (Long) -> T): T? {
+            synchronized(this) {
+                if (done) return null
+                val at = now()
+                if (!expired(at)) return block(at)
+            }
+            fail(timeout())
+            return null
+        }
+
         fun bind(): Long {
             val id = client.requireEpoch()
-            synchronized(this) {
-                if (done) throw TurnRetired("inactive")
+            beforeDeadline {
                 check(epoch == null)
                 epoch = id
-            }
+            } ?: throw TurnRetired("inactive")
             track(client.onEpochClosed(id) { _, error -> fail(error) })
             return activeEpoch()
         }
 
-        @Synchronized fun activeEpoch(): Long {
-            if (done || !pending) throw TurnRetired("inactive")
-            return checkNotNull(epoch)
-        }
+        fun awaitingReply() = beforeDeadline { pending } == true
 
-        fun startDeadline(start: Long? = null) {
-            val elapsed = start?.let { (System.nanoTime() - it).coerceAtLeast(0) / 1_000_000 } ?: 0
-            if (elapsed >= 60_000) {
-                fail(timeout())
-                return
-            }
+        fun activeEpoch(): Long = beforeDeadline {
+            if (!pending) throw TurnRetired("inactive")
+            checkNotNull(epoch)
+        } ?: throw TurnRetired("inactive")
+
+        fun startDeadline(owner: TurnWaitOwner? = null) {
             synchronized(this) {
-                if (hard != null || done || !pending) return
-                hard = alarm(60_000 - elapsed, false)
+                if (budget != null || done || !pending) return
+                val deadline = owner ?: TurnWaitOwner(clockNanos)
+                budget = deadline
+                val remaining = deadline.remainingNanos()
+                if (remaining > 0) {
+                    hard = alarm((remaining + 999_999) / 1_000_000, false)
+                    return
+                }
             }
+            fail(timeout())
         }
 
         private fun alarm(ms: Long, content: Boolean) = scope.launch(start = CoroutineStart.UNDISPATCHED) {
-            delay(ms)
+            var sleepMs = ms
+            while (true) {
+                delay(sleepMs)
+                val remaining = synchronized(this@Wait) {
+                    if (done || coroutineContext.job !== (if (content) idle else hard)) return@launch
+                    if (content) 20_000_000_000L - (now() - requireNotNull(lastContent))
+                    else requireNotNull(budget).remainingNanos()
+                }
+                if (remaining <= 0) break
+                sleepMs = (remaining + 999_999) / 1_000_000
+            }
             finish(null, timeout(), coroutineContext.job, content)
         }
 
         fun beginStream(head: Reply?, close: (Throwable?) -> Unit): Boolean {
-            synchronized(this) {
-                if (done || stream != null) return false
+            beforeDeadline { at ->
+                if (stream != null) return false
                 stream = close
                 if (head != null) {
                     pending = false
                     hard?.cancel()
                     hard = null
                 }
-                progress()
-            }
+                renewIdle(at)
+            } ?: return false
             if (head != null) deferred.complete(head)
             return true
         }
 
-        @Synchronized fun progress() {
-            if (done || stream == null) return
+        fun progress(): Boolean = beforeDeadline { at ->
+            if (stream == null) return false
+            renewIdle(at)
+            true
+        } ?: false
+
+        private fun renewIdle(at: Long) {
+            lastContent = at
             idle?.cancel()
             idle = alarm(20_000, true)
         }
@@ -165,9 +215,11 @@ internal class TurnWaitRegistry(private val client: GatewayClient, private val s
 
         private fun finish(reply: Reply?, error: Throwable?, timer: Job? = null, content: Boolean = false): Boolean {
             val deliver: Boolean
+            val failure: Throwable?
             synchronized(this) {
                 if (done || (timer != null && timer !== (if (content) idle else hard))) return false
                 if (error == null && pending && reply == null) return false
+                failure = if (expired(now())) timeout() else error
                 done = true
                 deliver = pending
                 pending = false
@@ -176,19 +228,19 @@ internal class TurnWaitRegistry(private val client: GatewayClient, private val s
             hard?.cancel()
             idle?.cancel()
             hooks.forEach { it.close() }
-            stream?.invoke(error)
+            stream?.invoke(failure)
             if (deliver) {
-                if (error != null) deferred.completeExceptionally(error)
+                if (failure != null) deferred.completeExceptionally(failure)
                 else deferred.complete(requireNotNull(reply))
             }
-            return true
+            return failure === error
         }
 
         /** A terminal can win while readiness, the wire mutex or upload input is suspended. */
         suspend fun execute(send: suspend () -> Unit): Reply = coroutineScope {
             val worker = launch(start = CoroutineStart.UNDISPATCHED) {
                 try {
-                    if (pending) send()
+                    if (awaitingReply()) send()
                 } catch (failure: Throwable) {
                     fail(failure)
                 }

@@ -14,7 +14,7 @@ import org.junit.jupiter.api.Test
 class TurnWaitRegistryTest {
     @Test fun hardDeadlineIncludesOpeningAndFinishedCapture() = runTest {
         val client = GatewayClient("ws://test", GatewaySocketTransport { _, _ -> error("unexpected open") })
-        val bridge = GatewayBridge(client, backgroundScope)
+        val bridge = GatewayBridge(client, backgroundScope, waitClockNanos = { currentTime * 1_000_000 })
         val sender = GatewayProtocolSender(client)
         val text = GatewayBusinessTextChannel(client, bridge, sender, { awaitCancellation() }, { "s" }, {})
         val voice = GatewayBusinessSpeechChannel(client, bridge, sender, backgroundScope,
@@ -54,12 +54,14 @@ class TurnWaitRegistryTest {
         fun lastSegment() = JsonParser.parseString(sent.last()).asJsonObject["payload"].asJsonObject.id("segmentId")!!
     }
 
-    private inner class Fixture(scope: CoroutineScope, offer: Boolean = true, navigation: Boolean = false) {
+    private inner class Fixture(test: TestScope, offer: Boolean = true, navigation: Boolean = false,
+                                clock: () -> Long = { test.currentTime * 1_000_000 }) {
+        private val scope = test.backgroundScope
         lateinit var wire: Wire
         val client = GatewayClient("ws://test", GatewaySocketTransport { _, listener ->
             Wire(listener).also { wire = it }
         }, turnTerminal = offer, navigationProposals = navigation)
-        val bridge = GatewayBridge(client, scope)
+        val bridge = GatewayBridge(client, scope, waitClockNanos = clock)
         val sender = GatewayProtocolSender(client)
         val text = GatewayBusinessTextChannel(client, bridge, sender, { client.connect() }, { "s" }, {})
         val speech = GatewayBusinessSpeechChannel(client, bridge, sender, scope, { client.connect() },
@@ -67,7 +69,7 @@ class TurnWaitRegistryTest {
     }
 
     @Test fun textNeedsThreeIdsAndOnlyExplicitCancellationSendsCancel() = runTest {
-        with(Fixture(backgroundScope)) {
+        with(Fixture(this)) {
             val a = async { runCatching { text.run("r", "test", utteranceId = "u") } }
             runCurrent()
             assertTrue(wire.sent.first().contains("turn_terminal_v1"))
@@ -95,7 +97,7 @@ class TurnWaitRegistryTest {
     }
 
     @Test fun oldPeerPendingCannotRenewAndLongValidRequestSurvives() = runTest {
-        with(Fixture(backgroundScope, offer = false)) {
+        with(Fixture(this, offer = false)) {
             val a = async { runCatching { text.run("a", "test") } }
             runCurrent()
             assertFalse(wire.sent.first().contains("turn_terminal_v1"))
@@ -103,11 +105,11 @@ class TurnWaitRegistryTest {
             wire.terminal(s, "a", ""","requestId":"a"""")
             val b = async { text.run("b", "test") }
             advanceTimeBy(20_001)
-            wire.reply(wire.lastSegment())
+            wire.receive("""{"type":"reply","payload":{"kind":"text","text":"ok","segmentId":"${wire.lastSegment()}","requestId":"b"}}""")
             runCurrent()
             assertTrue(b.isCompleted)
             repeat(2) {
-                wire.receive("""{"type":"pending","payload":{"segmentId":"$s"}}""")
+                wire.receive("""{"type":"pending","payload":{"segmentId":"$s","requestId":"a"}}""")
                 advanceTimeBy(19_999)
             }
             assertFalse(a.isCompleted)
@@ -120,7 +122,7 @@ class TurnWaitRegistryTest {
     }
 
     @Test fun streamHandoffIndependentTailIdleTtsAndChat() = runTest {
-        with(Fixture(backgroundScope)) {
+        with(Fixture(this)) {
             val tts = bridge.newTtsSlot("tts-1")
             client.connect()
             runCurrent()
@@ -162,7 +164,7 @@ class TurnWaitRegistryTest {
     }
 
     @Test fun legacyTwoIdReplyCanDecodeEchoWithoutWeakeningTerminal() = runTest {
-        with(Fixture(backgroundScope)) {
+        with(Fixture(this)) {
             client.connect()
             val wait = bridge.newReplySlot("same", "same")
             wire.terminal("same", "same", ""","requestId":"same"""")
@@ -176,7 +178,7 @@ class TurnWaitRegistryTest {
     }
 
     @Test fun heldNavigationTailAndEpochReuse() = runTest {
-        with(Fixture(backgroundScope, navigation = true)) {
+        with(Fixture(this, navigation = true)) {
             client.connect()
             runCurrent()
             val a = bridge.newReplySlot("seg-1", "t1")
@@ -202,7 +204,7 @@ class TurnWaitRegistryTest {
     }
 
     @Test fun retiredBeforeStreamingOwnerAttaches() = runTest {
-        with(Fixture(backgroundScope)) {
+        with(Fixture(this)) {
             for (earlyHead in listOf(false, true)) {
                 val id = "old-$earlyHead"
                 speech.beginStreamingTurn(id)
@@ -229,7 +231,7 @@ class TurnWaitRegistryTest {
     }
 
     @Test fun retirementBeforeDispatchAndDuringWaitDoesNotReplay() = runTest {
-        with(Fixture(backgroundScope)) {
+        with(Fixture(this)) {
             val obsolete = TurnWaitOwner().apply { retire() }
             withContext(obsolete) {
                 assertTrue(runCatching { text.run("late", "test") }.exceptionOrNull() is TurnRetired)
@@ -268,14 +270,14 @@ class TurnWaitRegistryTest {
             assertFalse(wire.sent.any { "cancel_turn" in it })
             val next = async { text.run("next", "test") }
             runCurrent()
-            wire.reply(wire.lastSegment())
+            wire.receive("""{"type":"reply","payload":{"kind":"text","text":"ok","segmentId":"${wire.lastSegment()}","requestId":"next"}}""")
             runCurrent()
             assertTrue(next.isCompleted && !next.isCancelled)
         }
     }
 
     @Test fun earlyFinishedUploadDoesNotReplayAndContentMappingSurvivesReply() = runTest {
-        with(Fixture(backgroundScope)) {
+        with(Fixture(this)) {
             speech.beginStreamingTurn("old")
             speech.appendStreamingAudio(ByteArray(32_000))
             speech.finishStreamingTurn("old")
@@ -305,7 +307,7 @@ class TurnWaitRegistryTest {
     }
 
     @Test fun everyPairOfExitsHasOneWinner() = runTest {
-        val registry = Fixture(backgroundScope).bridge.waits
+        val registry = Fixture(this).bridge.waits
         val exits = listOf<(TurnWaitRegistry.Wait) -> Boolean>(
             { it.succeed(com.autovoice.voicecore.TextReply("ok")) },
             { it.fail(GatewayRemoteException("BUSY", "busy")) },
@@ -338,7 +340,7 @@ class TurnWaitRegistryTest {
     }
 
     @Test fun heldStreamProgressCannotExtendOriginalBudget() = runTest {
-        with(Fixture(backgroundScope, navigation = true)) {
+        with(Fixture(this, navigation = true)) {
             client.connect()
             runCurrent()
             val a = bridge.newReplySlot("a", "A")
@@ -353,6 +355,177 @@ class TurnWaitRegistryTest {
             runCurrent()
             assertTrue(a.isCancelled)
             assertEquals(0 to 0, bridge.waits.snapshot())
+        }
+    }
+
+    @Test fun expiredSuccessCannotBeatPausedTimer() = runTest {
+        val waits = Fixture(this).bridge.waits
+        for (ms in listOf(59_999L, 60_000L, 60_001L)) {
+            var now = 0L
+            val wait = waits.open("s", "u", owner = TurnWaitOwner(0) { now })
+            now = ms * 1_000_000
+            assertEquals(ms < 60_000, wait.succeed(com.autovoice.voicecore.TextReply("result")))
+            assertEquals(ms >= 60_000, wait.deferred.isCancelled)
+            assertFalse(wait.succeed(com.autovoice.voicecore.TextReply("duplicate")))
+            assertEquals(0 to 0, waits.snapshot())
+        }
+    }
+
+    @Test fun strictTextCorrelation() = runTest {
+        for (dual in listOf(false, true)) for (error in listOf(false, true)) with(Fixture(this)) {
+            val result = async { runCatching { text.run("r", "test", utteranceId = "u") } }
+            runCurrent()
+            val s = wire.lastSegment()
+            val other = if (dual) async { runCatching { text.run("other", "test") } } else null
+            runCurrent()
+            val segment = """"segmentId":"$s","""
+            val request = """"requestId":"r","""
+            val both = segment + request
+            fun send(ids: String) {
+                wire.receive("""{"type":"reply","payload":{${ids}"kind":"text","text":"ok"}}""")
+                wire.receive("""{"type":"error","payload":{${ids}"code":"BUSY"}}""")
+            }
+            for (bad in listOf("", segment, request, request + """"segmentId":"wrong",""",
+                segment + """"requestId":"wrong",""", both + """"utteranceId":"wrong",""",
+                both + """"inReplyToEventId":"event",""")) send(bad)
+            wire.receive("""{"type":"reply","payload":{"kind":"dialogue","inReplyToEventId":"event"}}""")
+            runCurrent()
+            assertFalse(result.isCompleted)
+            if (error) wire.receive("""{"type":"error","payload":{${both}"code":"BUSY"}}""")
+            send(both)
+            runCurrent()
+            assertTrue(result.isCompleted)
+            assertEquals(error, result.await().isFailure)
+            if (other != null) {
+                assertFalse(other.isCompleted)
+                other.cancelAndJoin()
+            }
+            assertEquals(0 to 0, bridge.waits.snapshot())
+        }
+    }
+
+    @Test fun pausedTimersCannotAdmitLateBindSendHeadOrProgress() = runTest {
+        for (ms in listOf(59_999L, 60_000L, 60_001L)) with(Fixture(this)) {
+            var now = 0L
+            val ready = CompletableDeferred<Unit>()
+            client.connect()
+            val channel = GatewayBusinessTextChannel(client, bridge, sender,
+                { ready.await() }, { "s" }, {})
+            val result = async(TurnWaitOwner(0) { now }) { runCatching { channel.run("r", "text") } }
+            runCurrent()
+            val head = bridge.waits.open("head", "u", owner = TurnWaitOwner(0) { now })
+            val content = bridge.waits.open("stream", "u", owner = TurnWaitOwner(0) { now })
+            val send = bridge.waits.open("send", "u", owner = TurnWaitOwner(0) { now })
+            send.bind()
+            now = 40_000_000_000
+            var closed = 0
+            val reply = com.autovoice.voicecore.TextReply("head")
+            assertTrue(content.beginStream(reply) { closed++ })
+            now = ms * 1_000_000
+            ready.complete(Unit)
+            runCurrent()
+            val live = ms < 60_000
+            assertEquals(live, wire.sent.any { "text_request" in it })
+            assertEquals(live, runCatching { send.activeEpoch() }.isSuccess)
+            assertEquals(live, head.beginStream(reply) {})
+            assertEquals(live, content.progress())
+            assertEquals(if (live) 0 else 1, closed)
+            if (live) {
+                wire.receive("""{"type":"reply","payload":{"segmentId":"${wire.lastSegment()}","requestId":"r","kind":"text","text":"ok"}}""")
+                runCurrent()
+                assertTrue(result.isCompleted)
+                send.succeed(reply)
+                now += 20_000_000_000
+                assertFalse(content.end(null))
+                assertFalse(head.end(null))
+            }
+            runCurrent()
+            assertEquals(live, result.await().isSuccess)
+            assertEquals(1, closed)
+            assertEquals(0 to 0, bridge.waits.snapshot())
+        }
+    }
+
+    @Test fun transportFailureOnlyClearsItsEpoch() = runTest {
+        with(Fixture(this)) {
+            val a = async { runCatching { text.run("a", "test") } }
+            val b = async { runCatching { text.run("b", "test") } }
+            runCurrent()
+            val old = client.connectionEpoch!! - 1
+            val body = JsonParser.parseString("""{"requestId":"b","segmentId":"${wire.lastSegment()}"}""").asJsonObject
+            assertNull(bridge.waits.find(body, old))
+            bridge.waits.failEpoch(old, GatewayException("old"))
+            assertEquals(2 to 0, bridge.waits.snapshot())
+            wire.receive("""{"type":"error","payload":{"code":"CONNECTION_FAILED"}}""")
+            runCurrent()
+            assertTrue(listOf(a, b).all { it.isCompleted && it.await().isFailure })
+            assertEquals(0 to 0, bridge.waits.snapshot())
+        }
+    }
+
+    @Test fun finishedCaptureUsesOriginalClockEvenWhenOwnerAttachesLater() = runTest {
+        for (ms in listOf(59_999L, 60_000L, 60_001L)) {
+            var now = 0L
+            with(Fixture(this, clock = { now })) {
+                speech.beginStreamingTurn("u")
+                speech.appendStreamingAudio(byteArrayOf(1, 2))
+                runCurrent()
+                now = 80_000_000_000
+                speech.finishStreamingTurn("u")
+                val id = requireNotNull(bridge.segmentForTurn("u"))
+                now += ms * 1_000_000
+                val result = async(TurnWaitOwner(now) { now }) {
+                    runCatching { speech.run(byteArrayOf(), "u") }
+                }
+                runCurrent()
+                wire.reply(id)
+                runCurrent()
+                assertEquals(ms < 60_000, wire.sent.any { "audio_end" in it })
+                assertTrue(result.isCompleted)
+                assertEquals(ms < 60_000, result.await().isSuccess)
+                assertEquals(0, speech.uploadCount)
+                assertEquals(0 to 0, bridge.waits.snapshot())
+            }
+        }
+    }
+
+    @Test fun emptyPcmAndPendingDoNotRenewContent() = runTest {
+        with(Fixture(this)) {
+            client.connect()
+            val result = bridge.newReplySlot("s", "u")
+            wire.start("s")
+            runCurrent()
+            val reply = result.await() as StreamingAudioReply
+            advanceTimeBy(19_999)
+            wire.listener.onBinary(wire, byteArrayOf())
+            wire.receive("""{"type":"pending","payload":{"segmentId":"s"}}""")
+            runCurrent()
+            assertFalse(reply.completion.isCompleted)
+            advanceTimeBy(1)
+            runCurrent()
+            assertTrue(reply.completion.isCancelled)
+            assertEquals(0 to 0, bridge.waits.snapshot())
+        }
+    }
+
+    @Test fun alarmWakesEarlyThenRechecksOwnerClockAndReleasesJobs() = runTest {
+        var now = 0L
+        val parent = SupervisorJob()
+        val registry = TurnWaitRegistry(Fixture(this).client, backgroundScope + parent)
+        try {
+            val wait = registry.open("s", "u", owner = TurnWaitOwner { now })
+            now = 59_999_000_000L
+            advanceTimeBy(60_000)
+            runCurrent()
+            assertFalse(wait.deferred.isCompleted)
+            now += 1_000_000
+            advanceTimeBy(1)
+            runCurrent()
+            assertTrue(wait.deferred.isCancelled)
+            assertEquals(0 to 0, registry.snapshot())
+            assertFalse(parent.children.any())
+        } finally {
+            parent.cancel()
         }
     }
 }

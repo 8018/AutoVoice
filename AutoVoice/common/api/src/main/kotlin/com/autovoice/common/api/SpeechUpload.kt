@@ -13,9 +13,15 @@ interface SpeechUpload {
 /** One cloud submission. Carry in the coroutine context from commitText / submitTurn.
  * A capture has its own clock starting at finishStreamingTurn. */
 class TurnWaitOwner(
-    val startedNanos: Long = System.nanoTime(),
+    val startedNanos: Long,
+    val clockNanos: () -> Long,
 ) : kotlin.coroutines.AbstractCoroutineContextElement(Key) {
+    constructor(startedNanos: Long) : this(startedNanos, System::nanoTime)
+    constructor(clockNanos: () -> Long = System::nanoTime) : this(clockNanos(), clockNanos)
+
     companion object Key : kotlin.coroutines.CoroutineContext.Key<TurnWaitOwner>
+
+    fun remainingNanos(at: Long = clockNanos()): Long = 60_000_000_000L - (at - startedNanos)
 
     private var retired = false
     private var listener: (() -> Unit)? = null
