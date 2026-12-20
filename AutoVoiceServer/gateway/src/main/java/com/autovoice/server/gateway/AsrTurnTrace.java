@@ -13,7 +13,21 @@ import java.util.concurrent.atomic.AtomicBoolean;
 /** Request-scoped ASR lifecycle observations shared by streaming and batch fallback paths. */
 final class AsrTurnTrace {
 
-    final java.util.concurrent.CompletableFuture<String> transcript = new java.util.concurrent.CompletableFuture<>();
+    // Streaming and batch listeners share this claim. Neither a duplicate callback nor
+    // the online result fallback may complete the future during final publication.
+    static final class Transcript extends java.util.concurrent.CompletableFuture<String> {
+        private final AtomicBoolean claimed = new AtomicBoolean();
+
+        boolean claimFinal() { return claimed.compareAndSet(false, true); }
+
+        void publishClaimed(String text) { super.complete(text); }
+
+        @Override public boolean complete(String text) {
+            return claimFinal() && super.complete(text);
+        }
+    }
+
+    final Transcript transcript = new Transcript();
     private final TelemetryRecorder recorder;
     private final String utteranceId;
     private final String backend;
@@ -51,7 +65,6 @@ final class AsrTurnTrace {
 
     void onResult(String text, boolean isFinal) {
         if (text == null || text.isBlank()) return;
-        if (isFinal) transcript.complete(text);
         if (firstRecorded.compareAndSet(false, true)) {
             Map<String, Object> payload = base("first_result");
             if (!redact) payload.put("text", text);
