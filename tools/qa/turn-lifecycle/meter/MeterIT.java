@@ -31,10 +31,28 @@ public final class MeterIT implements AutoCloseable {
         public long arrival;
         public boolean outputAllowed;
         public long toolStarted, toolExited, interrupted, removed;
+        public final List<String> diagnostics = new CopyOnWriteArrayList<>();
         final CountDownLatch decided = new CountDownLatch(1);
+        final CountDownLatch lateLoss = new CountDownLatch(1);
+        final CountDownLatch lateReply = new CountDownLatch(1);
+        void record(String turn, CloudArbiterEvent e) {
+            require(id.equals(turn), "cross-turn event");
+            diagnostics.add(e.kind() + "/" + e.route() + "/" + (e.reason() == null ? "-" : e.reason().wire()));
+            if (e.kind() == CloudArbiterEvent.Kind.WON) decided.countDown();
+            if (e.reason() == CloudArbiterEvent.Reason.COMMAND_ALREADY_WON) lateLoss.countDown();
+            if (e.kind() == CloudArbiterEvent.Kind.RECEIVED && e.route().equals("llm")) lateReply.countDown();
+        }
+        void verifyDiagnostics() throws InterruptedException {
+            require(decided.await(5, SECONDS), "missing WON " + id);
+            if (hit && !rejected) require(lateLoss.await(5, SECONDS), "missing late loss " + id);
+            if (!rejected && !"online_failed".equals(reason)) require(lateReply.await(5, SECONDS), "missing model " + id);
+            require(diagnostics.stream().filter(d -> d.startsWith("WON/")).count() == 1, "winners " + id);
+        }
         public String future;
         public String id, reason, output, http, event;
         public boolean hit, warm;
+        public volatile boolean rejected;
+        final CountDownLatch classified = new CountDownLatch(1);
         public int delay;
         public long due, submitted, started, lost, cancelRequested, upstreamStopped,
                 workerReleased, usedByConsumer, returned, modelDone;
@@ -47,9 +65,19 @@ public final class MeterIT implements AutoCloseable {
         Row(String id) { this.id = id; }
         void decision(DecisionEntry entry) {
             if (entry.reason().equals("nlu_won") || entry.reason().equals("safety_timeout")) lost = now();
+            require(reason == null, "duplicate decision");
             reason = entry.reason();
-            decided.countDown();
         }
+        void checkModelExit() throws Exception {
+            require(classified.await(30, SECONDS), "no model outcome " + id);
+            if (!rejected) {
+                drained();
+                return;
+            }
+            require(started == 0 && workerReleased == 0 && arrived.getCount() == 1
+                    && upstreamStopped == 0 && http == null && modelDone >= submitted, "false rejection " + id);
+        }
+
         void drained() throws Exception {
             require(released.await(30, SECONDS), "missing worker " + id);
             require(stopped.await(5, SECONDS), "missing HTTP exit");
@@ -124,7 +152,11 @@ public final class MeterIT implements AutoCloseable {
                 Row row = rows.get(id);
                 row.submitted = now();
                 row.model = llm.chat(text, ctx, id);
-                row.model.whenComplete((v, e) -> row.modelDone = now());
+                row.model.whenComplete((v, e) -> {
+                    row.modelDone = now();
+                    row.rejected = e instanceof LlmException && e.getCause() instanceof RejectedExecutionException;
+                    row.classified.countDown();
+                });
                 return row.model;
             }
         };
@@ -143,7 +175,7 @@ public final class MeterIT implements AutoCloseable {
     }
 
     SegmentPipeline pipeline(Row row, OnlineSpeechProvider provider, long timeout) {
-        return new SegmentPipeline(provider, new RaceArbiter(timeout, timers, row::decision),
+        return new SegmentPipeline(provider, new RaceArbiter(timeout, 450, timers, row::decision, row::record),
                 s -> CompletableFuture.completedFuture(row.hit ? Optional.of(new NluHit(s,
                         Intent.of("1.0","climate","power_on",Map.of(),1.0,"rexuninlu",null))) : Optional.empty()),
                 row::decision, (id, entry) -> {});
@@ -188,13 +220,16 @@ public final class MeterIT implements AutoCloseable {
             for (var f : answers) f.get();
         }
         for (var row : inputs) {
-            row.drained();
-            require("end".equals(row.http) && (row.hit
-                    ? "nlu_won".equals(row.reason) && "power_on".equals(row.output)
-                    : "llm_reply".equals(row.reason) && "上海明天多云，25到31度。".equals(row.output)), row.id);
-            row.output = row.hit ? "command" : "fixture";
+            row.checkModelExit();
+            row.verifyDiagnostics();
+            if (!row.rejected) require("end".equals(row.http), "HTTP " + row.id);
+            if (row.hit) require("nlu_won".equals(row.reason) && "power_on".equals(row.output), row.id);
+            else if (row.rejected) require("online_failed".equals(row.reason)
+                    && SegmentPipeline.FALLBACK_TEXT.equals(row.output), "rejection " + row.id);
+            else require("llm_reply".equals(row.reason) && "上海明天多云，25到31度。".equals(row.output), row.id);
+            row.output = row.hit ? "command" : row.rejected ? "fallback" : "fixture";
         }
-        require(server.getRequestCount() == inputs.size(), "arrival count");
+        require(server.getRequestCount() == inputs.stream().filter(r -> !r.rejected).count(), "arrival count");
         JSON.writeValue(dir.resolve(backend + "-" + rate + "-" + hits + "-" + repeat + ".json").toFile(), inputs);
     }
 
@@ -230,6 +265,26 @@ public final class MeterIT implements AutoCloseable {
         }
         require(server.getRequestCount() == 4 && rows.get("queue-5").started == 0, "unexpected start");
         JSON.writeValue(dir.resolve("queue.json").toFile(), new TreeMap<>(rows).values());
+    }
+
+    void saturation(Path dir) throws Exception {
+        for (int i = 0; i < 37; i++) {
+            Row row = new Row("load-" + i);
+            rows.put(row.id, row);
+            classic.process(new byte[640], new SessionContext(row.id,"zh-CN", Map.of()), row.id);
+            if (i < 4) require(row.arrived.await(5, SECONDS), "missing blocker");
+            if (i == 36) require(row.rejected, "expected executor rejection");
+        }
+        rows.values().forEach(row -> row.allow.countDown());
+        for (Row row : rows.values()) {
+            row.checkModelExit();
+            if (!row.rejected) {
+                require("end".equals(row.http) && "text".equals(row.model.join().kind()), "control");
+                row.usedByConsumer = now();
+            }
+        }
+        require(server.getRequestCount() == 36, "saturated HTTP count");
+        JSON.writeValue(dir.resolve("saturation.json").toFile(), new TreeMap<>(rows).values());
     }
 
     void tool(Path dir) throws Exception {
@@ -375,7 +430,8 @@ public final class MeterIT implements AutoCloseable {
             }
             String reason = row.hit ? "nlu_won" : timeout ? "safety_timeout" : abort || revoke
                     ? "online_failed" : "llm_reply";
-            require(row.decided.await(5, SECONDS) && reason.equals(row.reason), row.id + " decision " + row.reason);
+            row.verifyDiagnostics();
+            require(reason.equals(row.reason), row.id + " decision " + row.reason);
             row.future = result.isCancelled() ? "cancelled" : result.isCompletedExceptionally() ? "failed" : "ok";
             row.outputAllowed = gate.cancellationRegistrar().active();
             require(registrations() == 0 && row.outputAllowed != revoke, "ownership");
@@ -406,6 +462,7 @@ public final class MeterIT implements AutoCloseable {
         if ("events".equals(args[1])) {
             try (var meter = new MeterIT()) { meter.events(dir); }
             try (var meter = new MeterIT()) { meter.queued(dir); }
+            try (var meter = new MeterIT()) { meter.saturation(dir); }
             try (var meter = new MeterIT(true)) { meter.tool(dir); }
             return;
         }
