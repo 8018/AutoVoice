@@ -96,7 +96,7 @@ public final class VoiceGatewayHandler implements WebSocketHandler, AutoCloseabl
         this.handshake = new GatewayHandshakeHandler(options, downlink, registry, online, textEndpoint,
                 ttsEndpoint, routePreviewEndpoint, dialogue, scheduler, connections,
                 session -> new GatewayConnection(session, downlink, online, dialogue, nlu, options.recorder(),
-                        scheduler, options.safetyTimeoutMs(), options.nluGraceMs(), downlinkBudgetBytes));
+                        scheduler, options.safetyTimeoutMs(), options.nluGraceMs()));
         this.turns = new GatewayTurnCoordinator(downlink, online, nlu, textEndpoint, streams, handshake,
                 dialogueEndpoint, dialogue, options.recorder(), scheduler, options.drainTimeoutMs(), options.maxAudioBytes());
     }
@@ -156,7 +156,7 @@ public final class VoiceGatewayHandler implements WebSocketHandler, AutoCloseabl
             case "context_close" -> onTaskContext(st, bodyFields, false);
             case "news_start" -> streams.onNewsStart(st, bodyFields);
             case "travel_start" -> streams.onTravelStart(st, bodyFields);
-            case "tts_request" -> ttsEndpoint.request(session, st.ctx, st.downlinkBudget, bodyFields);
+            case "tts_request" -> ttsEndpoint.request(st.writer, st.ctx, bodyFields);
             case "navigation_route_preview" -> routePreviewEndpoint.request(
                     session, st.ctx, st.routePreviewPending, bodyFields);
             case "cancel_turn" -> turns.onCancelTurn(st, bodyFields);
@@ -170,7 +170,7 @@ public final class VoiceGatewayHandler implements WebSocketHandler, AutoCloseabl
 
     @Override
     public void handleTransportError(WebSocketSession session, Throwable exception) {
-        handshake.remove(session);
+        handshake.transportFailed(session);
     }
 
     @Override

@@ -26,6 +26,7 @@ class DialogueWireRuntimeTest {
        var textEndpoint=new GatewayTextEndpoint((text,ctx,uid)->CompletableFuture.completedFuture(new OnlineSpeechResult(Reply.ofDialogue(p),"")));
        var typed=textEndpoint.process(new GatewayTextEndpoint.TextRequest("r","u","seg","去博物馆"),SegmentPipelineTest.CTX,new CompletableFuture<>());
        var messages=new ArrayList<String>();var session=session(messages);var downlink=new GatewayDownlink(s->true);
+       var writer=downlink.register(session,1);
        for(var result:List.of(spoken,typed)) {
          assertEquals(p,result.dialogue());assertNull(result.intent());assertNull(result.text());
          if ("navigation".equals(p.domain()) || p.directive().completion()==DialogueProposal.Completion.LOCAL_EXECUTE
@@ -38,6 +39,7 @@ class DialogueWireRuntimeTest {
          var payload=(Map<?,?>)GatewayCodec.decode(messages.getLast()).get("payload");
          assertEquals("dialogue",payload.get("kind"));assertEquals(p,DialogueProposal.parse(payload.get("dialogue")));
        }
+       downlink.release(writer);
      } finally {setup.shutdownScheduler();}
    }
    assertEquals(Set.of("ASK_INFO","SELECT","CONFIRM","EXECUTE","RESULT","ERROR"),seen);
@@ -64,7 +66,7 @@ class DialogueWireRuntimeTest {
  }
  @Test void downlinkPreservesDialogueAndChecksLiveGuardOnEveryTurnIncludingGenericSend() throws Exception {
    var messages=new ArrayList<String>();var session=session(messages);var enabled=new AtomicBoolean(true);
-   var link=new GatewayDownlink(s->enabled.get());var p=proposal();
+   var link=new GatewayDownlink(s->enabled.get());var writer=link.register(session,1);var p=proposal();
    var result=new SegmentPipeline.SegmentResult(null,null,null,"去博物馆",null,null,false,null,0,p);
    link.sendReply(session,result,"seg-1");
    var payload=(Map<?,?>)GatewayCodec.decode(messages.getFirst()).get("payload");
@@ -76,6 +78,7 @@ class DialogueWireRuntimeTest {
    assertThrows(IllegalStateException.class,()->new GatewayDownlink().sendReply(session,result,"seg-3"));
    assertThrows(IllegalStateException.class,()->link.send(session,"dialogue_event_result",Map.of("inReplyToEventId","evt-1","businessTaskId","task-1","status","ACCEPTED")));
    assertEquals(1,messages.size());
+   link.release(writer);
  }
  @Test void textInputFreezesBusinessContextAndRejectsLegacyMixing() throws Exception {
    var contexts=new ArrayList<SessionContext>();var endpoint=new GatewayTextEndpoint((text,ctx,uid)->{contexts.add(ctx);return CompletableFuture.completedFuture(new OnlineSpeechResult(Reply.ofText("收到"),""));});
