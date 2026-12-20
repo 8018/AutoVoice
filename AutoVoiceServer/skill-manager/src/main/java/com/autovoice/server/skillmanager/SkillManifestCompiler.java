@@ -144,6 +144,8 @@ final class SkillManifestCompiler {
         // Connection and tool changes rebuild only the changed sources from latest discovered revisions.
         Set<String> changedConnections = new LinkedHashSet<>(stringChanges(changes.path("connections")));
         List<ToolChange> toolChanges = toolChanges(changes);
+        // Residual platform rows from a previous attempt are not proof of a current catalog.
+        Set<ToolChange> verifiedTools = initial ? new HashSet<>(toolChanges) : Set.of();
         for (var tool : toolChanges) changedConnections.add(tool.connectionId());
         if (base == null) {
             for (var connection : store.connections()) changedConnections.add(connection.id());
@@ -155,6 +157,7 @@ final class SkillManifestCompiler {
             var tools = new ArrayList<FunctionTool>();
             for (var tool : store.toolsForConnection(connectionId)) {
                 if (!"active".equals(tool.status())) continue;
+                if (initial && !verifiedTools.contains(new ToolChange(connectionId, tool.name()))) continue;
                 String key = connectionId + "/" + tool.name();
                 toolRevisionKeys.put(key, RuntimeManifest.sha256(tool.contentHash()));
                 if (connected) {
@@ -194,6 +197,10 @@ final class SkillManifestCompiler {
             var revision = change.revision() > 0 ? store.skill(change.id(), change.revision())
                     : store.latestSkill(change.id());
             if (revision == null) { blockers.add("missing_skill:" + change.id()); continue; }
+            if (!revision.bindingIssues().isEmpty()) {
+                for (var issue : revision.bindingIssues()) blockers.add(issue.kind() + ":" + issue.reference());
+                continue;
+            }
             compileSkill(revision, sources, chatSources, skills, routes, grants, skillRevisions,
                     toolRevisions, toolRevisionKeys, blockers, !initial);
         }
