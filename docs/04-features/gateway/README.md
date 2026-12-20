@@ -6,6 +6,8 @@
 
 | 类别 | 阅读入口 | 仓库路径 |
 |---|---|---|
+| 实施计划 | [轮次生命周期与网关隔离开发计划](../../superpowers/plans/2026-12-20-turn-lifecycle/README.md) | `docs/superpowers/plans/2026-12-20-turn-lifecycle/README.md` |
+| 验收与验证 | [轮次生命周期测试与验收册](../../superpowers/plans/2026-12-20-turn-lifecycle/acceptance.md) | `docs/superpowers/plans/2026-12-20-turn-lifecycle/acceptance.md` |
 | 架构设计 | [网关关闭资源清理](../../gateway-shutdown.md) | `docs/gateway-shutdown.md` |
 | 架构设计 | [Qwen Omni S2S 架构与实施计划](../../qwen-omni-s2s-architecture.md) | `docs/qwen-omni-s2s-architecture.md` |
 | 架构设计 | [WebSocket 断线恢复方案](../../websocket-recovery.md) | `docs/websocket-recovery.md` |
