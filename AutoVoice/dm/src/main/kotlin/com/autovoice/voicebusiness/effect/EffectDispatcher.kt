@@ -28,6 +28,7 @@ class EffectDispatcher(
     private class PendingEffect(
         val effect: DmEffect,
         val onSettled: ((List<DmReceipt>, Throwable?) -> Unit)? = null,
+        val eligible: (() -> Boolean)? = null,
     ) {
         val receipts = mutableListOf<DmReceipt>()
         @Volatile var failure: Throwable? = null
@@ -84,6 +85,15 @@ class EffectDispatcher(
         dispatchPending(listOf(PendingEffect(effect, onSettled)))
     }
 
+    /** Recheck after FIFO delay, immediately before committing the external call. */
+    internal fun dispatchIf(
+        effect: DmEffect,
+        eligible: () -> Boolean,
+        onSettled: ((List<DmReceipt>, Throwable?) -> Unit)? = null,
+    ) {
+        dispatchPending(listOf(PendingEffect(effect, onSettled, eligible)))
+    }
+
     private fun dispatchPending(pending: List<PendingEffect>) {
         var drainNow = false
         synchronized(lock) {
@@ -109,7 +119,7 @@ class EffectDispatcher(
             } ?: break
             var execError: Throwable? = null
             try {
-                execute(pending.effect, pending.receipts)
+                if (pending.eligible?.invoke() != false) execute(pending.effect, pending.receipts)
             } catch (error: Throwable) {
                 execError = error
                 pending.failure = error

@@ -69,24 +69,27 @@ class CandidateCoordinator(
         @Volatile var job: Job? = null
 
         fun release() {
-            wait?.retire()
-            job?.cancel(TurnRetired("SUPERSEDED"))
+            try {
+                wait?.retire()
+            } finally {
+                job?.cancel(TurnRetired("SUPERSEDED"))
+            }
         }
     }
     private var confirmed: Submission? = null
-    private val audio = LinkedHashMap<String, Submission>()
+    private val audioOwners = LinkedHashMap<String, Submission>()
 
     fun confirmTurn(recordId: String) {
         val previous = synchronized(ownership) {
             if (!live.get()) return
-            val next = textRequests[recordId]?.owner ?: audio[recordId] ?: return
+            val next = textRequests[recordId]?.owner ?: audioOwners[recordId] ?: return
             if (next.retired || confirmed === next) return
             val old = confirmed
             confirmed = next
             if (old != null) {
                 old.retired = true
                 if (textRequests[old.id]?.owner === old) textRequests.remove(old.id)
-                audio.remove(old.id, old)
+                audioOwners.remove(old.id, old)
                 captions.discard(old.id)
             }
             old
@@ -178,9 +181,9 @@ class CandidateCoordinator(
         require(captureId.isNotBlank())
         synchronized(captureLock) {
             synchronized(ownership) {
-                if (!live.get() || captureId in audio) return
-                audio[captureId] = Submission(captureId)
-                if (audio.size > MAX_LOCAL_REQUESTS) audio.remove(audio.keys.first())
+                if (!live.get() || captureId in audioOwners || confirmed?.id == captureId) return
+                audioOwners[captureId] = Submission(captureId)
+                if (audioOwners.size > MAX_LOCAL_REQUESTS) audioOwners.remove(audioOwners.keys.first())
             }
             transcripts.clear()
             transcripts = TranscriptArbiter().apply { begin(captureId, doa, originalPermitValid) }
@@ -193,7 +196,7 @@ class CandidateCoordinator(
 
     fun cancelCapture(captureId: String = currentCaptureId): Boolean = synchronized(captureLock) {
         if (captureId.isBlank() || currentCaptureId != captureId) return@synchronized false
-        synchronized(ownership) { audio.remove(captureId) }
+        synchronized(ownership) { audioOwners.remove(captureId) }
         captions.discard(captureId)
         transcripts.finish(captureId)
         captureRequest = null
@@ -220,6 +223,9 @@ class CandidateCoordinator(
             if (!live.get() || captureId.isBlank() || currentCaptureId != captureId || captureId in acceptedAudioIds || localRequests.containsKey(captureId)) return false
             val request = captureRequest ?: return false
             if (request.originalPermit?.invoke() == false) return false
+            val owner = synchronized(ownership) {
+                audioOwners[captureId]?.also { it.wait = TurnWaitOwner() }
+            } ?: return false
             request.originalPermit?.let { permit ->
                 if (localRequests.size >= MAX_LOCAL_REQUESTS) {
                     localPressure = true
@@ -232,12 +238,6 @@ class CandidateCoordinator(
             }
             acceptedAudioIds.add(captureId)
             if (acceptedAudioIds.size > MAX_LOCAL_REQUESTS) acceptedAudioIds.remove(acceptedAudioIds.first())
-            val owner = synchronized(ownership) {
-                audio[captureId]?.also { it.wait = TurnWaitOwner() }
-            } ?: run {
-                retireLocal(captureId)
-                return false
-            }
             val audio = takeCloudAudioLocked()
             request.cloudSubmitted = audio != null
             captureRequest = null
@@ -259,7 +259,7 @@ class CandidateCoordinator(
     fun reserveText(requestId: String, text: String): TextSubmission = synchronized(ownership) {
         require(requestId.isNotBlank() && text.isNotBlank())
         if (!live.get() || cloudText == null || !cfg.cloud.enabled) return TextSubmission.NO_ROUTE
-        if (requestId in acceptedTextIds || requestId in textRequests) return TextSubmission.DUPLICATE_REQUEST
+        if (requestId in acceptedTextIds || requestId in textRequests || confirmed?.id == requestId) return TextSubmission.DUPLICATE_REQUEST
         if (textRequests.size >= MAX_TEXT_IN_FLIGHT) return TextSubmission.BUSY
         textRequests[requestId] = TextRequest(Submission(requestId), text)
         acceptedTextIds.add(requestId)
@@ -337,7 +337,13 @@ class CandidateCoordinator(
      * arbiter: candidates post messages to a process-lived FIFO pipeline, whose winner callback is
      * later checked against the dialogue state by the application layer.
      */
-    private fun runTurn(utteranceId: String, segment: ByteArray, cloudAudio: ByteArray?, recognition: TranscriptArbiter, owner: Submission) {
+    private fun runTurn(
+        utteranceId: String,
+        segment: ByteArray,
+        cloudAudio: ByteArray?,
+        recognition: TranscriptArbiter,
+        owner: Submission,
+    ) {
         if (!eligible(owner)) {
             retireLocal(utteranceId)
             return
@@ -406,9 +412,9 @@ class CandidateCoordinator(
     fun close() {
         val remaining = synchronized(ownership) {
             live.set(false)
-            val owners = audio.values + textRequests.values.map { it.owner } + listOfNotNull(confirmed)
+            val owners = audioOwners.values + textRequests.values.map { it.owner } + listOfNotNull(confirmed)
             confirmed = null
-            audio.clear()
+            audioOwners.clear()
             textRequests.clear()
             owners.distinct()
         }
