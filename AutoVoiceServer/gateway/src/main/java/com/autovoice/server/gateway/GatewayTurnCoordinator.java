@@ -166,6 +166,12 @@ final class GatewayTurnCoordinator {
         }
     }
 
+    void sealCapture(GatewayConnection st) {
+        synchronized (st.turns) {
+            if (st.capture != null) st.capture.sealed = true;
+        }
+    }
+
     /** audio_start：未握手不处理；开始累积，记录 utteranceId（优先采纳端侧值，缺失回退自增）与可选 segmentId。 */
     void onAudioStart(GatewayConnection st, Map<String, Object> payload) {
         if (st.ctx == null) {
@@ -181,9 +187,10 @@ final class GatewayTurnCoordinator {
                 && "pcm_s16le".equals(payload.get("encoding"));
         synchronized (st.turns) {
             boolean retry = validSession && validFormat && inFlight(st, id, segment, null);
-            if (st.capture != null && !(retry && id.equals(st.capture.ref.utteranceId())
-                    && segment.equals(st.capture.ref.segmentId()))) st.capture.sealed = true;
-            if (retry) return;
+            if (retry && st.capture != null && id.equals(st.capture.ref.utteranceId())
+                    && segment.equals(st.capture.ref.segmentId())) return;
+            sealCapture(st);
+            if (retry || isDraining()) return;
         }
         if (!validSession) {
             downlink.rejectInput(st, st.ctx, "BAD_SESSION", "session mismatch", segment, null, false);
