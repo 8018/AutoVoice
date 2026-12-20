@@ -86,7 +86,7 @@ if (freshDir) {
   }
 }
 
-// 3. Negative self-tests: each single-field mutation must be rejected. Some are schema-valid
+// 3. Negative self-tests: each mutation must be rejected. Some are schema-valid
 // (for example error.payload.code is a free-form string in the schema) and rely on semantic
 // expectations, so a self-test that stops failing is itself a CI failure.
 const tamperResults = runTamperSelfTests(golden);
@@ -97,7 +97,7 @@ for (const result of tamperResults) {
     console.error(`FAIL negative self-test did not reject as expected: ${result.label}`);
     console.error(`  rejected=${result.rejected} schemaRejected=${result.schemaRejected} schemaMustAccept=${result.schemaMustAccept}`);
   } else {
-    console.log(`negative self-test rejected (${result.schemaRejected ? "schema" : "semantic"}): ${result.label}`);
+    console.log(`negative self-test rejected (${result.schemaRejected ? "schema" : "semantic"}): ${result.label} — ${result.firstError.slice(0, 240)}`);
   }
 }
 

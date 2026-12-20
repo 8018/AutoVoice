@@ -1,4 +1,8 @@
 package review
+import com.autovoice.voicebusiness.VoiceBusinessService
+import com.autovoice.voiceengine.api.*
+import com.autovoice.tts.*
+import com.autovoice.business.BusinessHandler
 import com.autovoice.common.*
 import com.autovoice.gatewayclient.GatewayClient
 import com.autovoice.gatewayclient.OkHttpGatewaySocketTransport
@@ -70,6 +74,12 @@ object Snapshot {
 
 lateinit var handler: VoiceGatewayHandler
 lateinit var variant: String
+var compat = false
+var newClient = false
+var newServer = false
+val offer get() = newClient && variant != "clientOff"
+val enabled get() = newServer && variant != "serverOff"
+val negotiated get() = offer && enabled
 val origin = System.nanoTime()
 val json = Gson()
 val events = mutableListOf<Map<String, Any>>()
@@ -102,7 +112,12 @@ val frames = CopyOnWriteArrayList<Map<String, Any>>()
         events += ids + mapOf("monoNs" to ns, "event" to if (type == "text_request") "openText" else "openVoice")
     }
     val ids = segments[key] ?: mapOf("epoch" to epoch)
-    frames += ids + mapOf("monoNs" to ns, "direction" to direction, "type" to type)
+    val capabilities = if (type=="hello" || type=="ready")
+        mapOf("terminal" to (body?.getAsJsonArray("capabilities")?.any { it.asString=="turn_terminal_v1" } == true))
+        else emptyMap()
+    frames += ids + capabilities + mapOf("monoNs" to ns, "direction" to direction, "type" to type)
+    if (type == "turn_terminal" && key in segments)
+        events += ids + mapOf("monoNs" to ns, "event" to "terminal", "reason" to body!!["reason"].asString)
     if (type == "reply" && key in segments)
         events += ids + mapOf("monoNs" to ns, "event" to "terminal", "reason" to "REPLY")
 }
@@ -180,9 +195,11 @@ var port = 0
 class Peer(val name: String = "normal"):AutoCloseable {
     val scope = CoroutineScope(SupervisorJob()+Dispatchers.Default)
     val url = "ws://127.0.0.1:"+port+"/"+name
-    val client = GatewayClient(url, OkHttpGatewaySocketTransport(http))
-    val bridge = GatewayBridge(client, scope)
-    val proto = GatewayProtocolSender(client)
+    val owner = if (compat) connection(CloudConfig(enabled=true, gatewayUrl=url, waitMs=2000), scope, offer) else null
+    val lease = owner?.acquire()
+    val client = lease?.client ?: GatewayClient(url, OkHttpGatewaySocketTransport(http))
+    val bridge = lease?.bridge ?: GatewayBridge(client, scope)
+    val proto = lease?.protocol ?: GatewayProtocolSender(client)
     fun sid()=client.currentSessionId()!!
     val text = GatewayBusinessTextChannel(client, bridge, proto,{client.connect()},::sid,{})
     val speech = GatewayBusinessSpeechChannel(client, bridge, proto, scope,{client.connect()},::sid,{null},{_, _->},{})
@@ -196,8 +213,11 @@ class Peer(val name: String = "normal"):AutoCloseable {
         cloud=CloudConfig(enabled=true, gatewayUrl=url, waitMs=2000), mock=MockConfig()
     )
     val failures = CopyOnWriteArrayList<String>()
+    var dm: VoiceBusinessService? = null
     val coord = CandidateCoordinator(
-        config, arbiter, LocalChainRunner { awaitCancellation() }, CloudRunner { error("use speech channel") },
+        config, arbiter, LocalChainRunner { awaitCancellation() }, CloudRunner { speech.run(it, "voice") },
+        resultListener = com.autovoice.voiceengine.request.ResultListener { id, result -> dm?.onTurnResult(id, result) },
+        onTurnConfirmed=speech::commitStreamingTurn,
         cloudText=nlu, onTextFailure={ id, _ -> failures.add(id) }
     )
 
@@ -222,9 +242,18 @@ class Peer(val name: String = "normal"):AutoCloseable {
         arbiter.close()
         sub.unregister()
         speech.close()
-        bridge.close()
+        lease?.close()
+        owner?.close() ?: bridge.close()
         scope.cancel()
         client.disconnect()
+        // The factory owns a separate dispatcher. Do not keep the test JVM
+        // alive for its idle timeout or hide a stuck worker by forcing exit.
+        if (owner != null) {
+            val transport = Snapshot.read(client, "transport")!!
+            val factoryHttp = Snapshot.read(transport, "client") as OkHttpClient
+            factoryHttp.dispatcher.executorService.shutdown()
+            factoryHttp.connectionPool.evictAll()
+        }
     }
 }
 suspend fun eventually(ok:()->Boolean) = withTimeout(5000) {while (!ok()) delay(5)}
@@ -243,9 +272,10 @@ suspend fun testTurns(p: Peer) {
     val a = "a"
     val b = "b"
     p.hold(a)
+    val segmentA = checkNotNull(p.bridge.segmentForTurn(a))
     val beforeB = System.nanoTime()
     p.hold(b)
-    val oldSegments = listOf(a, b).map { checkNotNull(p.bridge.segmentForTurn(it)) }
+    val oldSegments = listOf(segmentA, checkNotNull(p.bridge.segmentForTurn(b)))
     // A third, admitted speech turn supersedes text B. Both held LLM calls are now obsolete.
     val sid = p.sid()
     val voice = p.name+"voice"
@@ -262,9 +292,19 @@ suspend fun testTurns(p: Peer) {
     check(old.all{it.isDone})
 
     p.barrier("after-old")
-    // Direct channel drive: no DM confirmation, no negotiated terminal. Measure the
+    if (compat && negotiated) {
+        eventually { p.received.count { it.type == "turn_terminal" } == 2 }
+        val controls = p.received.filter { it.type == "turn_terminal" }
+        for ((i, id) in listOf(a,b).withIndex()) {
+            val body = controls[i].payload
+            expect(body["requestId"].asString == id && body["utteranceId"].asString == id &&
+                body["segmentId"].asString == oldSegments[i] && body["reason"].asString == "SUPERSEDED",
+                "control=$i exactCorrelation")
+        }
+    }
+    // Direct channel drive without DM confirmation. For silent servers measure the
     // independent deadline from before B's commit. Preserve the original baseline probe.
-    if (Snapshot.hasWaitRegistry(p)) {
+    if (Snapshot.hasWaitRegistry(p) && !negotiated) {
         println("OBS noAdmission reservations=${Snapshot.reservations(p)} slots=${Snapshot.slots(p)}")
         while ((Snapshot.reservations(p) != 0 || Snapshot.slots(p) != 0) &&
             System.nanoTime() - beforeB < 60_000_000_000L) delay(5)
@@ -281,6 +321,16 @@ suspend fun testTurns(p: Peer) {
     if (next == "ACCEPTED") {
         check(p.coord.commitText("d"))
         eventually { p.replies("d") == 1 }
+    }
+    if (compat) {
+        expect(p.received.count { it.type == "turn_terminal" } == if (negotiated) 2 else 0,
+            "negotiated=$negotiated $counts next=$next")
+        if (!newClient) {
+            expect(!cleared && Snapshot.reservations(p)==2 && Snapshot.slots(p)==2 && next=="BUSY",
+                "KNOWN legacy client retains A/B and rejects D")
+            return
+        }
+        if (negotiated) expect(cleared && p.failures.isEmpty(), "terminal cleanup within 1s")
     }
     expect(cleared && elapsed <= 61_000 && next == "ACCEPTED" && p.replies(a)+p.replies(b)==0 && p.sid()==sid,
         "$counts next=$next oldReplies=${p.replies(a)+p.replies(b)}")
@@ -354,6 +404,11 @@ suspend fun testReverse(replay: Boolean) {
         check(commits == if (replay) 2 else 1)
         val cancelCount = cancellations.count { it == b }
         val counts = "cancelB=$cancelCount commits=$commits A=${p.replies(a)} B=${p.replies(b)} requestB=${rb.size}"
+        if (compat && replay && !newServer) {
+            expect(p.replies(a)==1 && p.replies(b)==0 && cancelCount==1 && reason.get()!=null,
+                "KNOWN legacy reverse cancellation $counts revoked=${reason.get()}")
+            return
+        }
         expect(p.replies(a)==1 && p.replies(b)==1 && rb.size==1 && reason.get()==null &&
             cancelCount==0 && !future.isCancelled && b !in p.failures,
             "$counts revoked=${reason.get()} cancelled=${future.isCancelled}")
@@ -491,11 +546,16 @@ suspend fun testArbiter()=coroutineScope {
 fun main(args: Array<String>) {
     val (backend, id, mode, path) = args
     variant = mode
+    compat = args.getOrNull(4) == "compat"
+    newClient = compat && args[5].lowercase().toBooleanStrict()
+    newServer = compat && args[6].lowercase().toBooleanStrict()
     val provider = if (backend == "classic") classic else hybrid
     println("OBS provider=${provider.javaClass.name}")
     val online = if (id == "TURN-02") observeCancels(provider) else provider
     handler = VoiceGatewayHandler(online, tts, NluService.NONE, SessionRegistry(),
-        GatewayOptions.builder().safetyTimeoutMs(if (backend=="classic") 15000 else 45000).build())
+        GatewayOptions.builder().safetyTimeoutMs(if (backend=="classic") 15000 else 45000).apply {
+            if (enabled) javaClass.getMethod("turnTerminalEnabled", Boolean::class.javaPrimitiveType).invoke(this, true)
+        }.build())
     val ctx = SpringApplication.run(LocalConfigWs::class.java, "--server.address=127.0.0.1",
         "--server.port=0", "--spring.main.banner-mode=off", "--logging.level.root=ERROR") as ServletWebServerApplicationContext
     port = ctx.webServer.port
@@ -503,7 +563,8 @@ fun main(args: Array<String>) {
         runBlocking {
             withTimeout(if (id == "WAIT-01") 80_000 else 20_000) {
                 when (id) {
-                    "WAIT-01" -> Peer().use { testTurns(it) }
+                    "WAIT-01" -> Peer().use { if (mode == "dm") checkDm(it) else testTurns(it) }
+                    "WIRE-05" -> Peer().use { reconnect(it) }
                     "TURN-02" -> testReverse(mode=="repair")
                     "WAIT-07" -> testPcm()
                     "IO-01" -> testArbiter()
@@ -526,4 +587,124 @@ fun main(args: Array<String>) {
         File("$path.trace.json").writeText(json.toJson(events))
     }
     println("PASS")
+}
+
+suspend fun reconnect(p: Peer) {
+    p.begin()
+    check(p.client.supportsCapability("turn_terminal_v1") == negotiated)
+    p.hold("old")
+    p.client.disconnect()
+    eventually { Snapshot.connections().isEmpty() }
+    p.begin()
+    check(p.client.supportsCapability("turn_terminal_v1") == negotiated)
+    p.hold("new")
+    waiting.getValue("holdold").complete(SReply.ofText("late"))
+    check(p.coord.reserveText("d","next").name=="ACCEPTED")
+    check(p.coord.commitText("d"))
+    eventually { p.replies("d")==1 }
+    waiting.getValue("holdnew").complete(SReply.ofText("late"))
+    p.barrier("end")
+    val controls = p.received.filter { it.type=="turn_terminal" }
+    val hellos = frames.filter { it["type"]=="hello" }
+    val ready = frames.filter { it["type"]=="ready" }
+    expect(hellos.size==2 && ready.size==2 && hellos.all { it["terminal"]==offer } &&
+        ready.all { it["terminal"]==negotiated } && p.received.count { it.type=="reply" }==1 &&
+        controls.size==(if (negotiated) 1 else 0) &&
+        (!negotiated || controls.single().payload["requestId"].asString=="new"),
+        "generations=${ready.size} offer=$offer enabled=$enabled negotiated=$negotiated controls=${controls.size} D=1")
+}
+
+private class FakeEngine(val coord: CandidateCoordinator) : EngineDialoguePort {
+        override fun restartRecognitionForWake(doa: Int) = startRecognition(doa)
+        override fun cancelText(requestId: String) = coord.cancelText(requestId)
+        override fun confirmTurn(recordId: String) = coord.confirmTurn(recordId)
+        override fun releaseReplyText(recordId: String) = Unit
+        var startedZone: Int? = null
+        var stoppedZone: Int? = null
+        var lastRoute: MicrophoneRoute = MicrophoneRoute.Idle
+        override fun startRecognition(doa: Int): EngineCommandResult {
+            startedZone = doa
+            return EngineCommandResult.Accepted
+        }
+        override fun stopRecognition(doa: Int): EngineCommandResult {
+            stoppedZone = doa
+            return EngineCommandResult.Accepted
+        }
+        override fun reserveText(requestId: String, text: String) = coord.reserveText(requestId,text)
+        override fun commitText(requestId: String) = coord.commitText(requestId)
+        override fun setRoute(route: MicrophoneRoute) { lastRoute = route }
+        override fun registerRecognitionListener(listener: RecognitionListener) = Registration {}
+        override fun registerSemanticListener(listener: SemanticListener) = Registration {}
+    }
+
+private class RecordingOutput : TtsOutput {
+        override val speaking = kotlinx.coroutines.flow.MutableStateFlow(false)
+        val spoken = CopyOnWriteArrayList<Pair<String, String>>()
+        val stops = mutableListOf<PlaybackInterruptionReason>()
+
+        override fun speak(turnId: String, text: String) { spoken += turnId to text }
+        override fun play(turnId: String, reply: AudioReply) = Unit
+        lateinit var completeStream: (AudioStreamEnd) -> Unit
+        override fun playStream(turnId: String, reply: StreamingAudioReply, onComplete: (AudioStreamEnd) -> Unit) {
+            completeStream = onComplete
+        }
+        override fun playRealtimeStream(
+            token: RealtimePlaybackToken,
+            reply: StreamingAudioReply,
+            onComplete: (AudioStreamEnd) -> Unit,
+        ) {
+            completeRealtime = onComplete
+        }
+        lateinit var completeRealtime: (AudioStreamEnd) -> Unit
+        override fun stop(reason: PlaybackInterruptionReason) { stops += reason }
+    }
+
+
+suspend fun checkDm(p:Peer) {
+    p.begin()
+    val sid=p.sid()
+    val output=RecordingOutput()
+    val admitted=CopyOnWriteArrayList<String>()
+    val business=java.util.concurrent.atomic.AtomicInteger()
+    val dm=VoiceBusinessService(output,BusinessHandler {business.incrementAndGet(); error("unexpected")},p.scope,engine=FakeEngine(p.coord),onTurnAdmitted={admitted.add(it)})
+    p.dm=dm
+    try {
+        check(dm.submitText("holda").name=="ACCEPTED")
+        eventually { admitted[0] in p.pending && "holda" in waiting.keys }
+        val a=admitted[0]
+        val segA=checkNotNull(p.bridge.segmentForTurn(a))
+        val t=System.nanoTime()
+        check(dm.submitText("holdb").name=="ACCEPTED")
+        eventually {p.bridge.segmentForTurn(a)==null && Snapshot.reservations(p)==1}
+        val ab=(System.nanoTime()-t)/1000000
+        val b=admitted[1]
+        eventually { b in p.pending && "holdb" in waiting.keys }
+        val segB=checkNotNull(p.bridge.segmentForTurn(b))
+        val c="voice"
+        dm.conversation.beginCapture(c)
+        dm.conversation.openCapture(c)
+        p.coord.beginCapture(c)
+        p.speech.beginStreamingTurn(c){true}
+        val pcm=ByteArray(3200)
+        p.speech.appendStreamingAudio(pcm)
+        check(p.bridge.segmentForTurn(b)==segB)
+        val t2=System.nanoTime()
+        dm.onAsrTurnEstablished(c,RecognitionSource.LOCAL)
+        eventually {p.bridge.segmentForTurn(b)==null && Snapshot.reservations(p)==0}
+        val bc=(System.nanoTime()-t2)/1000000
+        check(ab<=1000 && bc<=1000)
+        p.speech.finishStreamingTurn(c)
+        check(p.coord.appendCloudSegment(c,pcm))
+        check(p.coord.submitTurn(c,pcm){dm.conversation.onInputFinalized(c)})
+        eventually {output.spoken.any{it.first==c}}
+        waiting.getValue("holda").complete(SReply.ofText("late"))
+        waiting.getValue("holdb").complete(SReply.ofText("late"))
+        p.barrier("after-late")
+        check(dm.submitText("next").name=="ACCEPTED")
+        eventually {output.spoken.size==2 && Snapshot.slots(p)==0 && Snapshot.reservations(p)==0}
+        check(admitted.size==4 && admitted[2]==c && output.spoken.map{it.first}==admitted.drop(2))
+        check(p.received.none{it.type=="reply" && it.payload["segmentId"]?.asString in listOf(segA,segB)})
+        check(p.failures.isEmpty() && business.get()==0 && p.sid()==sid)
+        println("OBS DM abMs=$ab bcMs=$bc admissions=4 spoken=C,D errors=0 actions=0 reservations=0 slots=0")
+    } finally {dm.close()}
 }
