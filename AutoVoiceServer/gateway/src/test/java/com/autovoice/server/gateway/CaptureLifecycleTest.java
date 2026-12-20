@@ -317,7 +317,8 @@ class CaptureLifecycleTest {
                 System.out.printf("%s %s finish=%s cancel=%s model=%s prepare=%s providerCancel=%s%n",
                         hybrid ? "hybrid" : "classic", reason, old.finished, old.cancelled, calls, tools, cancels);
                 assertEquals(normal ? 1 : 0, tools.stream().filter("a"::equals).count());
-                assertEquals(normal || reason.equals("timeout") ? 0 : 1, cancels.stream().filter("a"::equals).count());
+                // No travel operation exists during capture. Only the exact ASR stream may be cancelled.
+                assertTrue(cancels.isEmpty(), "unexpected cancellation by business ID: " + cancels);
                 if (!reason.equals("replace")) assertNull(st.capture);
                 assertNull(st.anonymous);
                 assertEquals(normal ? 1 : 0, old.finished.get(), reason);
