@@ -1332,6 +1332,23 @@ class NavigationToolFacadeTest {
     }
 
     @Test
+    void revocationDuringBackoffBlocksTheRetry() {
+        var now = new AtomicLong();
+        var calls = new AtomicInteger();
+        var facade = new NavigationToolFacade(tools(), (name, args) -> {
+            if (name.equals("maps_text_search"))
+                return "{\"pois\":[{\"name\":\"爱情广场\",\"address\":\"竞秀区\"}]}";
+            calls.incrementAndGet();
+            throw new ToolFailure("CUQPS_HAS_EXCEEDED_THE_LIMIT");
+        }, now::get, millis -> now.addAndGet(TimeUnit.MILLISECONDS.toNanos(millis)));
+        var scoped = new com.autovoice.server.contracts.ToolCallTrace.Scoped(NavigationTrace.NONE, () -> now.get() == 0);
+        org.junit.jupiter.api.Assertions.assertThrows(com.autovoice.server.contracts.StageGate.Revoked.class,
+                () -> facade.resolve("{\"destinations\":[\"爱情广场\"],\"city\":\"保定\"}", scoped));
+        assertEquals(1, calls.get());
+        assertEquals(TimeUnit.SECONDS.toNanos(1), now.get());
+    }
+
+    @Test
     void retriesOnlyExplicitQpsFailureAfterBackoff() throws Exception {
         AtomicLong now = new AtomicLong();
         List<Long> sleeps = new ArrayList<>();

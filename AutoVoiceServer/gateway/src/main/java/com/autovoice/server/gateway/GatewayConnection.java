@@ -88,10 +88,18 @@ final class GatewayConnection {
         private OperationSink.Travel travel;
         private boolean admitted;
 
+        void bindDeadline(TurnDeadline value) { deadline = value; }
+        TurnDeadline deadline() { return deadline; }
+
         @Override public synchronized boolean active() {
             // The alarm may run late. A client-admitted document has its own lifetime.
             return actions != null && permit.allowsOutput()
                     && (admitted || deadline == null || deadline.remainingNanos() > 0);
+        }
+
+        // A travel ticket extends only the document lifetime, never the model deadline.
+        @Override public synchronized boolean tryStart() {
+            return actions != null && permit.tryStart(deadline);
         }
 
         @Override public synchronized boolean commit(Runnable change) {
@@ -242,8 +250,6 @@ final class GatewayConnection {
             var ref = work.ref();
             var permit = work.outputPermit();
             var deadline = work.deadline();
-            var owner = owners.get(ref);
-            if (owner != null) owner.operations().deadline = deadline;
             var connection = new java.lang.ref.WeakReference<>(this);
             var completion = new java.lang.ref.WeakReference<>(work.completion());
             var delivery = new java.lang.ref.WeakReference<>(downlink);

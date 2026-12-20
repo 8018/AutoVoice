@@ -80,13 +80,13 @@ public final class NavigationCapability implements ToolCapability {
         @Override public Set<String> suppressedBuiltins() { return Set.of(VehicleAgentTools.NAVIGATE); }
         @Override public String execute(String arguments, ToolCallTrace trace) {
             if (facade == null) throw new ToolFailure("Navigation unavailable");
-            return facade.resolve(arguments, NavigationTrace.from(trace));
+            return facade.resolve(arguments, trace);
         }
         @Override public Set<String> features() { return available() ? Set.of(ROUTE_PREVIEW) : Set.of(); }
         public boolean available() { return planner != null; }
         public NavigationQueries.Resolution query(String utterance, String arguments, ToolCallTrace trace) {
             if (facade == null) throw new ToolFailure("Navigation unavailable");
-            return facade.query(utterance, arguments, NavigationTrace.from(trace));
+            return facade.query(utterance, arguments, trace);
         }
 
         public RoutePlanner routePlanner(java.time.Duration validity) {

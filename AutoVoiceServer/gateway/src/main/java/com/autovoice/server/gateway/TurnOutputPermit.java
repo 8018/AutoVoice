@@ -52,6 +52,12 @@ final class TurnOutputPermit {
         }
     }
 
+    boolean tryStart(TurnDeadline deadline) {
+        synchronized (reason) {
+            return allowsOutput() && (deadline == null || deadline.remainingNanos() > 0);
+        }
+    }
+
     // Separate from admit(): revocation must never wait for transport or provider I/O.
     boolean commitLocal(Runnable change) {
         synchronized (reason) {

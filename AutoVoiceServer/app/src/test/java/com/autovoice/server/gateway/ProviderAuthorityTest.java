@@ -188,6 +188,8 @@ class ProviderAuthorityTest {
             assertEquals(expected,tools);
             assertEquals(expected,prepared);
             assertTrue(state.travelReady.isEmpty());
+            assertEquals(reason.equals("timeout") ? 1 : 0,replies(a,"seg-u"));
+            if (reason.equals("replace")) assertEquals(1,replies(a,"seg-new"));
 
             var next = reason.equals("disconnect") ? new Client(h,a.sid) : a;
             assertEquals(a.sid,next.sid);
@@ -199,6 +201,8 @@ class ProviderAuthorityTest {
             } else next.next();
             h.handshake().connection(next.socket).connExecutor.submit(() -> {}).get(3,TimeUnit.SECONDS);
             assertEquals(before + 1,model.size(),"next request lost business route");
+            var segment = reason.equals("replace") ? "seg-last" : "seg-new";
+            await().until(() -> replies(next,segment) == 1);
         }
     }
 
@@ -245,4 +249,137 @@ class ProviderAuthorityTest {
             assertTrue(model.complete(Reply.ofText("late")));
         }
     }
+
+    static java.util.stream.Stream<Arguments> modelStages() {
+        return List.of("cancel","replace","disconnect","deadline","control").stream().flatMap(reason ->
+                List.of("http","queued","afterTool").stream().flatMap(stage ->
+                        List.of("classic","hybrid").stream().map(mode -> Arguments.of(reason,stage,mode))));
+    }
+
+    private static Object fieldValue(Object owner, String name) throws Exception {
+        var field = owner.getClass().getDeclaredField(name);
+        field.setAccessible(true);
+        return field.get(owner);
+    }
+
+    private static ThreadPoolExecutor pool(Object owner, String name) throws Exception {
+        return (ThreadPoolExecutor) fieldValue(owner,name);
+    }
+
+    private static long replies(Client client, String segment) {
+        return client.frames.stream().filter(f -> "reply".equals(f.path("type").asText())
+                && segment.equals(f.at("/payload/segmentId").asText())).count();
+    }
+
+    @ParameterizedTest
+    @MethodSource
+    void modelStages(String reason, String stage, String mode) throws Exception {
+        boolean control = reason.equals("control");
+        boolean queued = stage.equals("queued");
+        var requests = new AtomicInteger();
+        var tools = new AtomicInteger();
+        var entered = new CompletableFuture<Void>();
+        var release = new CompletableFuture<Void>().orTimeout(15,TimeUnit.SECONDS);
+        String finished = """
+                {"choices":[{"message":{"role":"assistant","content":"测试完成"}}]}
+                """;
+        String tool = """
+                {"id":"call-1","type":"function","function":{"name":"t","arguments":"{}"}}
+                """;
+        String calls = queued ? tool + "," + tool.replace("call-1","call-2").replace("{}", "{\\\"x\\\":1}") : tool;
+        try (var server = new MockWebServer(); var runtime = new com.autovoice.server.agentloop.AgentExecutionRuntime()) {
+            server.setDispatcher(new okhttp3.mockwebserver.Dispatcher() {
+                @Override public MockResponse dispatch(okhttp3.mockwebserver.RecordedRequest req) {
+                    if (req.getBody().readUtf8().contains("新的文本") || requests.incrementAndGet() > 1)
+                        return new MockResponse().setBody(finished);
+                    if (stage.equals("http")) {
+                        entered.complete(null);
+                        release.join();
+                    }
+                    return new MockResponse().setBody("""
+                            {"choices":[{"message":{"role":"assistant","content":null,"tool_calls":[%s]}}]}
+                            """.formatted(calls));
+                }
+            });
+            server.start(java.net.InetAddress.getByName("127.0.0.1"),0);
+            var reads = pool(runtime,"toolReads");
+            if (queued) {
+                for (int i=0; i<reads.getCorePoolSize(); i++) runtime.submitToolRead(release::join);
+            }
+            var http = new OkHttpClient.Builder().proxy(java.net.Proxy.NO_PROXY).build();
+            var deep = new com.autovoice.server.llm.DeepSeekLlmProvider(http,"test",
+                    "http://127.0.0.1:"+server.getPort()+"/chat/completions", (id,event) -> {
+                        if (stage.equals("afterTool") && "tool".equals(event.payload().get("phase"))) {
+                            entered.complete(null);
+                            release.join();
+                        }
+                    }, () -> List.of(new FunctionTool("t","probe","{}",ToolExecutionTraits.INDEPENDENT_QUERY)),
+                    20000, (name,input) -> { tools.incrementAndGet(); return "ok"; }, null, runtime);
+            var classic = new ClassicOnlineSpeechProvider((pcm,c) -> "查天气",deep);
+            try (deep; var hybrid = new HybridBusinessChatSpeechProvider((pcm,c) -> "查天气",deep,classic);
+                 var h = gateway(mode.equals("classic") ? classic : hybrid,reason.equals("deadline") ? 1400 : 10000)) {
+                var a = new Client(h,"");
+                a.audio();
+                var state = h.handshake().connection(a.socket);
+                if (queued) await().until(() -> reads.getQueue().size() == 2);
+                else entered.get(5,TimeUnit.SECONDS);
+                var owner = state.owners.values().iterator().next();
+                switch (reason) {
+                    case "cancel" -> a.send("cancel_turn", Map.of("segmentId","seg-u","reason","user"));
+                    case "disconnect" -> h.afterConnectionClosed(a.socket,CloseStatus.NORMAL);
+                    case "replace" -> a.next();
+                    case "deadline" -> a.waitFor("reply");
+                    case "control" -> {}
+                    default -> fail(reason);
+                }
+                if (!control) {
+                    var expected = switch (reason) {
+                        case "replace" -> "SUPERSEDED";
+                        case "disconnect" -> "CONNECTION_CLOSED";
+                        default -> "CANCELLED";
+                    };
+                    assertEquals(expected,owner.permit().revoked().get(4,TimeUnit.SECONDS).name());
+                }
+                if (!control) assertFalse(owner.operations().tryStart());
+                if (reason.equals("deadline")) {
+                    var deadline = owner.operations().deadline();
+                    assertEquals(0,deadline.remainingNanos());
+                    System.out.printf("%s %s deadlineNs=%d nowNs=%d%n",mode,stage,deadline.expiresAt(),System.nanoTime());
+                }
+                int started = tools.get();
+                release.complete(null);
+                if (control) a.waitFor("reply");
+                var model = pool(deep,"executorService");
+                for (var executor : List.of(model,pool(runtime,"budgets"),reads))
+                    await().until(() -> executor.getActiveCount()==0 && executor.getQueue().isEmpty());
+                System.out.printf("%s %s %s reason=%s tools=%d http=%d replies=%d%n",
+                        mode,stage,reason,owner.permit().reason(),tools.get(),requests.get(),replies(a,"seg-u"));
+                assertEquals(stage.equals("afterTool") ? 1 : 0,started);
+                assertEquals(control ? (queued ? 2 : 1) : started,tools.get());
+                assertEquals(control ? 2 : 1,requests.get());
+                assertEquals(control || reason.equals("deadline") ? 1 : 0,replies(a,"seg-u"));
+                var next = reason.equals("disconnect") ? new Client(h,a.sid) : a;
+                if (!reason.equals("replace")) next.next();
+                await().until(() -> replies(next,"seg-new")==1);
+                var current = h.handshake().connection(next.socket);
+                await().until(() -> current.turns.snapshot().processing() == null
+                        && current.turns.snapshot().queued() == null);
+                assertTrue(state.travelReady.isEmpty() && current.travelReady.isEmpty());
+                var index = (TurnIndex<?>) fieldValue(hybrid,"active");
+                await().until(() -> index.size() == 0 && model.getActiveCount() == 0);
+                assertTrue(((Set<?>) fieldValue(runtime,"pending")).isEmpty());
+                assertTrue(((Set<?>) fieldValue(deep,"pending")).isEmpty());
+                // Completed owners remain in the two-minute deduplication cache until teardown.
+                h.afterConnectionClosed(next.socket,CloseStatus.NORMAL);
+                assertTrue(state.owners.isEmpty() && current.owners.isEmpty());
+                assertTrue(state.travelReady.isEmpty() && current.travelReady.isEmpty());
+                assertEquals(1,replies(next,"seg-new"));
+                assertEquals(requests.get()+1,server.getRequestCount());
+                assertEquals(control || reason.equals("deadline") ? 1 : 0,replies(a,"seg-u"));
+            } finally {
+                release.complete(null);
+            }
+        }
+    }
+
 }

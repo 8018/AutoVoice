@@ -8,4 +8,12 @@ package com.autovoice.server.contracts;
 public interface ToolCallTrace {
     ToolCallTrace NONE = () -> "";
     String callId();
+
+    default StageGate stages() { return StageGate.OPEN; }
+    default ToolCallTrace diagnostics() { return this; }
+
+    /** Preserve the original diagnostic identity across capability dispatch, even with telemetry disabled. */
+    record Scoped(ToolCallTrace diagnostics, StageGate stages) implements ToolCallTrace {
+        @Override public String callId() { return diagnostics.callId(); }
+    }
 }

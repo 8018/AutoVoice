@@ -30,6 +30,34 @@ class ExecutionBudgetTest {
     }
 
     @Test
+    void revokedWhileBudgetWorkerIsQueuedNeverEntersAdapter() throws Exception {
+        var pool = runtime.budgets();
+        var release = new CompletableFuture<Void>().orTimeout(10,TimeUnit.SECONDS);
+        var valid = new java.util.concurrent.atomic.AtomicBoolean(true);
+        var calls = new AtomicInteger();
+        var loop = new AgentLoop<>(new AgentLoop.Policy(3, 5000, true), tools(calls), new Adapter() {
+            public String callModel(int round, boolean allowed) {
+                calls.incrementAndGet();
+                return "late";
+            }
+        }, runtime, valid::get);
+        try (var worker = Executors.newVirtualThreadPerTaskExecutor()) {
+            for (int i = 0; i < pool.getCorePoolSize(); i++) pool.submit(release::join);
+            var result = worker.submit(loop::run);
+            long end = System.nanoTime() + TimeUnit.SECONDS.toNanos(2);
+            while (pool.getQueue().isEmpty() && System.nanoTime() < end) Thread.sleep(1);
+            assertEquals(1,pool.getQueue().size());
+            valid.set(false);
+            release.complete(null);
+            var error = assertThrows(ExecutionException.class, () -> result.get(2,TimeUnit.SECONDS));
+            assertInstanceOf(com.autovoice.server.contracts.StageGate.Revoked.class,error.getCause());
+            assertEquals(0,calls.get());
+        } finally {
+            release.complete(null);
+        }
+    }
+
+    @Test
     void lateModelCannotExecuteTerminalActionEvenIfItIgnoresInterrupt() throws Exception {
         CountDownLatch release = new CountDownLatch(1), stopped = new CountDownLatch(1);
         AtomicInteger terminals = new AtomicInteger(), cancels = new AtomicInteger(), calls = new AtomicInteger();

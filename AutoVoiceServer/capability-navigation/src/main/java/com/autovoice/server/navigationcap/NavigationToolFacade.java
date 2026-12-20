@@ -1,11 +1,13 @@
 package com.autovoice.server.navigationcap;
 
+import com.autovoice.server.contracts.StageGate;
 import com.autovoice.server.navigation.NavigationCity;
 import com.autovoice.server.navigation.NavigationQueries;
 import com.autovoice.server.navigation.NavigationQuery;
 import com.autovoice.server.navigation.PlaceResolver;
 
 import com.autovoice.server.contracts.ToolFailure;
+import com.autovoice.server.contracts.ToolCallTrace;
 
 import com.autovoice.server.contracts.FunctionTool;
 import com.autovoice.server.contracts.NavigationRoutePreview.Preference;
@@ -114,6 +116,7 @@ final class NavigationToolFacade {
     }
     private final PoiRateGate poiRateGate;
     private final NavigationTrace trace;
+    private final StageGate stages;
     private ChargingInputProvider chargingInputs = ChargingInputProvider.UNAVAILABLE;
     private AttributeInputProvider attributeInputs = AttributeInputProvider.UNAVAILABLE;
     private HubAccessPoints accessPoints;
@@ -153,7 +156,7 @@ final class NavigationToolFacade {
     }
 
     private NavigationToolFacade(Map<String,FunctionTool> tools, BiFunction<String,String,String> caller,
-            LongSupplier nanoTime, Sleeper sleeper, PoiRateGate gate, NavigationTrace trace,
+            LongSupplier nanoTime, Sleeper sleeper, PoiRateGate gate, ToolCallTrace trace,
             boolean coordinateSearchFallbacks, NavigationSearchPolicy policy) {
         this.policy = policy;
         this.tools = tools;
@@ -162,13 +165,14 @@ final class NavigationToolFacade {
         this.nanoTime = nanoTime;
         this.sleeper = sleeper;
         this.poiRateGate = gate;
-        this.trace = trace;
+        this.trace = NavigationTrace.from(trace.diagnostics());
+        this.stages = trace.stages();
     }
 
     String resolve(String argumentsJson) { return resolve(argumentsJson, NavigationTrace.NONE); }
 
     /** Proposal mode never asks a POI supplier to interpret route constraints or user consent. */
-    NavigationQueries.Resolution query(String utterance, String arguments, NavigationTrace trace) {
+    NavigationQueries.Resolution query(String utterance, String arguments, ToolCallTrace trace) {
         try {
             var args = JSON.readTree(arguments);
             var destinations = args.path("destinations");
@@ -210,7 +214,7 @@ final class NavigationToolFacade {
 
     /** Keep one city lookup and one source trace even when a trip contains repeated stops. */
     private Map<NavigationQuery.StopQuery, PlaceResolver.Result> queryPlaces(
-            ObjectNode source, NavigationQuery query, NavigationTrace trace) throws java.io.IOException {
+            ObjectNode source, NavigationQuery query, ToolCallTrace trace) throws java.io.IOException {
         var batch = source.deepCopy();
         batch.remove(List.of("routePreviewPreference", "constraints"));
         var names = batch.putArray("destinations");
@@ -252,12 +256,13 @@ final class NavigationToolFacade {
         return results;
     }
 
-    String resolve(String argumentsJson, NavigationTrace trace) {
+    String resolve(String argumentsJson, ToolCallTrace trace) {
         return resolve(argumentsJson, trace, false);
     }
 
-    private String resolve(String argumentsJson, NavigationTrace trace, boolean multiStopRequest) {
-        var invocation = new NavigationToolFacade(tools,caller,nanoTime,sleeper,poiRateGate,trace,
+    private String resolve(String argumentsJson, ToolCallTrace call, boolean multiStopRequest) {
+        var trace = NavigationTrace.from(call.diagnostics());
+        var invocation = new NavigationToolFacade(tools,caller,nanoTime,sleeper,poiRateGate,call,
                 coordinateSearchFallbacks, policy);
         invocation.accessPoints = accessPoints;
         invocation.chargingInputs = chargingInputs;
@@ -432,7 +437,7 @@ final class NavigationToolFacade {
                             && !out.has("availabilityNotice") && !out.path("search").has("constraints")
                             ? "使用已核实的唯一目的地导航" : "向用户展示候选，等待下一轮确认");
             return JSON.writeValueAsString(out);
-        } catch (ToolFailure e) {
+        } catch (StageGate.Revoked | ToolFailure e) {
             throw e;
         } catch (Exception e) {
             throw new ToolFailure("resolve_navigation failed: " + e.getMessage(), e);
@@ -841,6 +846,7 @@ final class NavigationToolFacade {
     private String queryCall(String tool,String args) {
         long started=System.nanoTime();String outcome="error";int count=-1; List<String> names=List.of();
         try {
+            stages.start();
             String result=caller.apply(tool,args);outcome="ok";
             try {
                 if (!tool.equals("maps_regeocode")) {
