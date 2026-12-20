@@ -87,7 +87,13 @@ public final class SegmentPipeline {
             if (!"nlu_won".equals(decision.reason()) || !"action".equals(reply.kind())
                     || reply.intent()==null || reply.dialogue()!=null || reply.data()!=null)
                 throw new IllegalArgumentException("Invalid traditional command");
-            return new SegmentResult(null,reply.speakText(),reply.intent(),echo,null,null,false,null,0L,null,null,true);
+            Intent intent = reply.intent();
+            // A validated command can still carry the suppressed transcript in rawSemantic.
+            if ((echo == null || echo.isBlank()) && intent.rawSemantic() != null) {
+                intent = Intent.of(intent.schemaVersion(), intent.domain(), intent.intent(), intent.slots(),
+                        intent.confidence(), intent.source(), null);
+            }
+            return new SegmentResult(null,reply.speakText(),intent,echo,null,null,false,null,0L,null,null,true);
         }
 
         public SegmentResult(String text, String speakText, Intent intent, String asrText, String mime, byte[] audio,
@@ -183,8 +189,9 @@ public final class SegmentPipeline {
             public void onTurnEstablished() { downstreamAsr.onTurnEstablished(); }
             public void onError(Throwable error) { downstreamAsr.onError(error); }
             public void onResult(String text, boolean last) {
-                if (last && text != null && !text.isBlank()) transcript.complete(text);
                 downstreamAsr.onResult(text, last);
+                // Standalone pipelines also need the final, after downstream publication.
+                if (last && text != null && !text.isBlank()) transcript.complete(text);
             }
         };
         CloudAudioGate audioGate = new CloudAudioGate(nluF, downstreamAudio);

@@ -819,13 +819,21 @@ final class GatewayTurnCoordinator {
 
             @Override public void onResult(String text, boolean isFinal) {
                 if (!active() || text == null || isFinal && text.isBlank()) return;
-                if (isFinal) {
-                    confirm(st, ref, TurnAdmission.Evidence.FINAL_ASR);
-                    asrTrace.transcript.complete(text);
+                if (isFinal && !asrTrace.transcript.claimFinal()) return;
+                boolean visible;
+                try {
+                    if (isFinal) confirm(st, ref, TurnAdmission.Evidence.FINAL_ASR);
+                    visible = !ContentSafety.blockedInput(text, context);
+                    if (visible && segmentId != null && active()) enqueue(text, isFinal);
+                } finally {
+                    // A synchronous NLU hit can retire this turn immediately. Reserve FIFO
+                    // order first, without waiting for the writer or the telemetry recorder.
+                    if (isFinal) asrTrace.transcript.publishClaimed(text);
                 }
-                if (ContentSafety.blockedInput(text, context)) return;
-                asrTrace.onResult(text, isFinal);
-                if (segmentId == null || !active()) return;
+                if (visible) asrTrace.onResult(text, isFinal);
+            }
+
+            private void enqueue(String text, boolean isFinal) {
                 Map<String, Object> payload = new LinkedHashMap<>();
                 payload.put("segmentId", segmentId);
                 payload.put("text", text);
