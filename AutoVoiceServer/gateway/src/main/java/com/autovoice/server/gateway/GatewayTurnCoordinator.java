@@ -4,6 +4,7 @@ import com.autovoice.server.contracts.BusinessDialogue;
 import com.autovoice.server.contracts.DecisionEntry;
 import com.autovoice.server.contracts.OnlineAsrSink;
 import com.autovoice.server.contracts.OnlineAudioSink;
+import com.autovoice.server.contracts.OperationSink;
 import com.autovoice.server.contracts.OnlineSpeechProvider;
 import com.autovoice.server.contracts.OnlineSpeechResult;
 import com.autovoice.server.contracts.OnlineSpeechStream;
@@ -69,19 +70,10 @@ final class GatewayTurnCoordinator {
     /** Accepted explicit text IDs are never replayed, including after reconnect. */
     private final ConcurrentMap<TurnKey, Long> acceptedTextRequests = new ConcurrentHashMap<>();
 
-    // Provider cancellation has no epoch or segment. Only the last local owner of that
-    // provider key may issue it, including when two sockets resume the same session.
-    private record ProviderKey(String owner, String session, String utterance) {}
-    private final ConcurrentMap<ProviderKey, Integer> providerOwners = new ConcurrentHashMap<>();
-
     private GatewayConnection.Owner claim(GatewayConnection st, TurnRef ref, SessionContext context,
                                           TurnOutputPermit permit, boolean legacy) {
-        var key = new ProviderKey(context.owner(), context.sessionId(), permit.utteranceId());
-        providerOwners.merge(key, 1, Integer::sum);
-        var released = new AtomicBoolean();
-        var completion = new TurnCompletion(st, ref, permit, downlink, legacy);
-        return new GatewayConnection.Owner(context, permit, completion, () -> released.compareAndSet(false, true)
-                && providerOwners.computeIfPresent(key, (k, count) -> count == 1 ? null : count - 1) == null);
+        return new GatewayConnection.Owner(context, permit, new TurnCompletion(st, ref, permit, downlink, legacy),
+                new GatewayConnection.Operations());
     }
 
     GatewayTurnCoordinator(GatewayDownlink downlink, OnlineSpeechProvider online, NluService nlu,
@@ -620,12 +612,15 @@ final class GatewayTurnCoordinator {
                             work.outputPermit().revoked(),
                             streams.streamSink(session, st, ctx, work.ref(), work.outputPermit()), nlu, processing.arbiter(), work.deadline());
                 } else {
+                    var output = streams.streamSink(session, st, ctx, work.ref(), work.outputPermit());
                     CompletableFuture<OnlineSpeechResult> onlineCandidate = null;
                     if (inputStream != null) {
                         try {
-                            CompletableFuture<OnlineSpeechResult> streamed = inputStream.finish();
+                            CompletableFuture<OnlineSpeechResult> streamed = inputStream instanceof OperationSink.Stream owned
+                                    ? owned.finish(OperationSink.documents(output)) : inputStream.finish();
+                            var trace = work.asrTrace();
                             streamed.whenComplete((value, error) -> {
-                                if (error != null) work.asrTrace().onFailure(error);
+                                if (error != null) trace.onFailure(error);
                             });
                             onlineCandidate = streamed;
                         }
@@ -637,7 +632,7 @@ final class GatewayTurnCoordinator {
                     }
                     if (onlineCandidate == null && work.deadline().remainingNanos() == 0) return;
                     result = processing.pipeline().handleSegment(pcm, ctx, utteranceId, segmentId,
-                            streams.streamSink(session, st, ctx, work.ref(), work.outputPermit()),
+                            output,
                             asrSink(st, ctx, work.ref(),
                                     work.outputPermit(), work.asrTrace()),
                             onlineCandidate, work.outputPermit().revoked(), work.asrTrace().transcript);

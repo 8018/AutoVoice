@@ -191,6 +191,7 @@ class VoiceGatewayHandlerTest {
             }
             @Override public CompletableFuture<OnlineSpeechResult> process(
                     byte[] pcm, SessionContext ctx, String uid, OnlineAudioSink sink) {
+                com.autovoice.server.contracts.OperationSink.bind(sink, cancelled::incrementAndGet);
                 documentSink.set(sink);
                 Intent marker = Intent.of("1.0", "travel", "plan_guide", Map.of(), 1,
                         "llm.plan_travel", null);
@@ -1235,10 +1236,18 @@ class VoiceGatewayHandlerTest {
         var release = new CountDownLatch(1);
         OnlineSpeechProvider provider = new OnlineSpeechProvider() {
             public String id() { return "cleanup-gate"; }
+            public OnlineSpeechStream openStream(SessionContext ctx, String uid, OnlineAudioSink sink,
+                    com.autovoice.server.contracts.OnlineAsrSink asr) {
+                return new OnlineSpeechStream() {
+                    public void append(byte[] bytes) {}
+                    public CompletableFuture<OnlineSpeechResult> finish() { return new CompletableFuture<>(); }
+                    public void cancel() { cleanup(); }
+                };
+            }
             public CompletableFuture<OnlineSpeechResult> process(byte[] pcm, SessionContext ctx, String id) {
                 return CompletableFuture.completedFuture(new OnlineSpeechResult(Reply.ofText("unused"), ""));
             }
-            @Override public void cancel(SessionContext ctx, String id) {
+            private void cleanup() {
                 entered.countDown();
                 try { assertTrue(release.await(3, TimeUnit.SECONDS)); }
                 catch (InterruptedException e) { Thread.currentThread().interrupt(); throw new AssertionError(e); }
@@ -2657,6 +2666,11 @@ class VoiceGatewayHandlerTest {
         final AtomicReference<com.autovoice.server.contracts.OnlineAsrSink> sink = new AtomicReference<>();
 
         public String id() { return "turn-admission"; }
+        public CompletableFuture<OnlineSpeechResult> process(byte[] pcm, SessionContext ctx, String uid,
+                OnlineAudioSink audio, com.autovoice.server.contracts.OnlineAsrSink asr) {
+            if ("hold".equals(uid)) com.autovoice.server.contracts.OperationSink.bind(audio, cancels::incrementAndGet);
+            return process(pcm, ctx, uid);
+        }
         public OnlineSpeechStream openStream(SessionContext ctx, String uid, OnlineAudioSink out,
                                              com.autovoice.server.contracts.OnlineAsrSink asr) {
             sink.set(asr);

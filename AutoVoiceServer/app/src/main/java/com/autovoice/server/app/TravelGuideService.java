@@ -85,6 +85,9 @@ final class TravelGuideService implements TravelGuideProvider, AutoCloseable {
         Task task = new Task(city, days, text, context, sink == null ? OnlineAudioSink.NOOP : sink);
         Task previous = tasks.put(key(context, utteranceId), task);
         if (previous != null) previous.cancel();
+        com.autovoice.server.contracts.OperationSink.bind(sink, () -> {
+            if (tasks.remove(key(context, utteranceId), task)) task.cancel();
+        });
         java.util.concurrent.CompletableFuture.delayedExecutor(120, TimeUnit.SECONDS).execute(() -> {
             if (tasks.remove(key(context, utteranceId), task)) task.cancel();
         });

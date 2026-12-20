@@ -12,6 +12,7 @@ import com.autovoice.server.contracts.OnlineSpeechResult;
 import com.autovoice.server.contracts.OnlineSpeechStream;
 import com.autovoice.server.contracts.OnlineTextProvider;
 import com.autovoice.server.contracts.OnlineAudioSink;
+import com.autovoice.server.contracts.OperationSink;
 import com.autovoice.server.contracts.OnlineAsrSink;
 import com.autovoice.server.contracts.Reply;
 import com.autovoice.server.contracts.SessionContext;
@@ -90,15 +91,16 @@ public final class ClassicOnlineSpeechProvider implements OnlineSpeechProvider, 
             return null;
         }
         StreamingAsrSession session = streaming.start(context, asrSink);
-        return new OnlineSpeechStream() {
+        return new OperationSink.Stream() {
             @Override public void append(byte[] pcm16k) { session.append(pcm16k); }
-            @Override public CompletableFuture<OnlineSpeechResult> finish() {
+            @Override public CompletableFuture<OnlineSpeechResult> finish(OperationSink documents) {
+                OnlineAudioSink output = documents == null ? audioSink : documents;
                 return session.finishWithin(streaming.finishTimeoutMs(), TimeUnit.MILLISECONDS)
                         .thenCompose(text -> {
                     if (text == null || text.isBlank()) {
                         return CompletableFuture.failedFuture(new AsrException("ASR returned blank text"));
                     }
-                    return completeFromText(text, context, utteranceId, text, audioSink);
+                    return completeFromText(text, context, utteranceId, text, output);
                 });
             }
             @Override public void cancel() { session.cancel(); }

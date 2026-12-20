@@ -207,11 +207,12 @@ public final class QwenOmniSpeechProvider implements OnlineSpeechProvider, AutoC
         CompletableFuture<OnlineSpeechResult> out = new CompletableFuture<>() {
             @Override
             public boolean cancel(boolean mayInterruptIfRunning) {
-                Call call = activeCall.get();
+                if (!super.cancel(mayInterruptIfRunning)) return false;
+                Call call = activeCall.getAndSet(null);
                 if (call != null) call.cancel();
-                Future<?> running = task.get();
+                Future<?> running = task.getAndSet(null);
                 if (running != null) running.cancel(mayInterruptIfRunning);
-                return super.cancel(mayInterruptIfRunning);
+                return true;
             }
         };
         try {
@@ -231,6 +232,8 @@ public final class QwenOmniSpeechProvider implements OnlineSpeechProvider, AutoC
             active.put(utteranceId, out);
             out.whenComplete((ignored, error) -> active.remove(utteranceId, out));
         }
+        com.autovoice.server.contracts.OperationSink.bindFuture(sink, out);
+        if (closed.get()) out.cancel(true);
         return out;
     }
 
