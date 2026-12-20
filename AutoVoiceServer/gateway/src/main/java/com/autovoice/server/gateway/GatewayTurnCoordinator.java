@@ -488,7 +488,7 @@ final class GatewayTurnCoordinator {
         }
     }
 
-    /** 业务对话事件：仅撤销匹配任务的轮次输出，然后异步提交对话端点。 */
+    /** 业务对话事件：首次关闭获准后才撤销原任务的轮次。 */
     void onDialogueEvent(GatewayConnection st, Map<String, Object> payload) {
         if(st.ctx==null || !st.ctx.sessionId().equals(payload.get("sessionId"))) {
             downlink.sendError(st.session,st.ctx,"BAD_SESSION","event session does not match connection",null);return;
@@ -504,19 +504,25 @@ final class GatewayTurnCoordinator {
         fields.remove("conversationId");
         fields.put("sessionId", context.sessionId());
         var event=com.autovoice.server.contracts.DialogueEvent.parse(fields);
-        if (event.event() == com.autovoice.server.contracts.DialogueEvent.Type.CLOSE) {
+        // Freeze original operations before dispatch. A late decision must never target a replacement.
+        var targets = new java.util.ArrayList<TurnRef>(3);
+        long order;
+        synchronized (st.turns) {
             var snapshot = st.turns.snapshot();
-            for (var ref : new TurnRef[]{snapshot.queued(), snapshot.recording(), snapshot.processing()}) {
-                var owner = ref == null ? null : st.owners.get(ref);
-                if (owner != null && matchesBusinessTask(owner.context(), event)) cancel(st, ref);
+            order = snapshot.highWater();
+            if (event.event() == com.autovoice.server.contracts.DialogueEvent.Type.CLOSE) {
+                for (var ref : new TurnRef[]{snapshot.queued(), snapshot.recording(), snapshot.processing()}) {
+                    var owner = ref == null ? null : st.owners.get(ref);
+                    if (owner != null && matchesBusinessTask(owner.context(), context, event)) targets.add(ref);
+                }
             }
         }
-        long order = st.turns.snapshot().highWater();
         synchronized(st.dialogueGate) {
             if(st.closed)return;
             dialogueEndpoint.request(st.session,context,event,st.dialoguePending,st.dialogueGate,
                     () -> dialogueCurrent(st, context),
-                    () -> st.turns.snapshot().highWater() == order);
+                    () -> st.turns.snapshot().highWater() == order,
+                    () -> targets.forEach(ref -> cancel(st, ref)));
         }
     }
 
@@ -530,10 +536,13 @@ final class GatewayTurnCoordinator {
                                   bound.attrs().get(BusinessDialogue.ATTR_CONNECTION));
     }
 
-    private static boolean matchesBusinessTask(SessionContext context, com.autovoice.server.contracts.DialogueEvent event) {
+    private static boolean matchesBusinessTask(SessionContext context, SessionContext bound,
+                                               com.autovoice.server.contracts.DialogueEvent event) {
         return context!=null && context.sessionId().equals(event.sessionId()) && context.attrs().get(BusinessDialogue.ATTR_CONTEXT)
                 instanceof com.autovoice.server.contracts.BusinessContext input
-                && input.businessTaskId().equals(event.businessTaskId()) && input.businessRevision()==event.baseRevision();
+                && input.businessTaskId().equals(event.businessTaskId()) && Objects.equals(
+                        context.attrs().get(BusinessDialogue.ATTR_CONNECTION),
+                        bound.attrs().get(BusinessDialogue.ATTR_CONNECTION));
     }
 
     static final class Pending {

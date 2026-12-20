@@ -158,7 +158,9 @@ public final class BusinessDialogueService implements BusinessDialogue {
             (runtime.events.size()<maxEvents?runtime.events:runtime.closes).put(event.eventId(),memo);
             if(event.event()==DialogueEvent.Type.CLOSE) {
                 var status=store.close(runtime.binding.connection(),event.businessTaskId());
-                runtime.proposals.values().removeIf(p->p.wire().businessTaskId().equals(event.businessTaskId()));
+                if (status == BusinessTaskStore.Status.ACCEPTED) {
+                    runtime.proposals.values().removeIf(p -> p.wire().businessTaskId().equals(event.businessTaskId()));
+                }
                 complete(memo,event,status(status),null,null);return memo.result();
             }
             if(event.event()==DialogueEvent.Type.ADOPT_PROPOSAL || event.event()==DialogueEvent.Type.EXECUTION_RESULT) {

@@ -224,6 +224,7 @@ class CaptureLifecycleTest {
                 h.handler.handleMessage(h.socket, new BinaryMessage(new byte[]{1}));
                 h.send("dialogue_event", Map.of("sessionId", h.sessionId, "eventId", "close1", "event", "CLOSE",
                         "businessTaskId", matching ? "task1" : "other", "baseRevision", 1, "reason", "USER_CANCELLED"));
+                h.waitFor(() -> h.count("dialogue_event_result") == 1);
                 h.send("audio_end", Map.of("sessionId", h.sessionId, "durationMs", 100));
                 if (!matching) h.waitFor(() -> h.count("reply") == 1);
                 assertEquals(matching ? 1 : 0, input.cancelled.get());

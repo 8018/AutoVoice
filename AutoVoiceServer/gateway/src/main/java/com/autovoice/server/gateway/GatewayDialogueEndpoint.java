@@ -33,11 +33,11 @@ final class GatewayDialogueEndpoint implements AutoCloseable {
     }
     void request(WebSocketSession socket,SessionContext context,DialogueEvent event,AtomicInteger pending,
                  Object outputLock,BooleanSupplier current) {
-        request(socket, context, event, pending, outputLock, current, () -> true);
+        request(socket, context, event, pending, outputLock, current, () -> true, () -> {});
     }
 
     void request(WebSocketSession socket, SessionContext context, DialogueEvent event, AtomicInteger pending,
-                 Object outputLock, BooleanSupplier current, BooleanSupplier latest) {
+                 Object outputLock, BooleanSupplier current, BooleanSupplier latest, Runnable onClosed) {
         var writer = downlink.handle(socket);
         var output = downlink.guarded(writer, event, current);
         BooleanSupplier canPropose = () -> current.getAsBoolean() && latest.getAsBoolean();
@@ -96,7 +96,18 @@ final class GatewayDialogueEndpoint implements AutoCloseable {
                         if (error != null) response.completeExceptionally(error);
                         else if (original != null && value != null)
                             response.complete(new BusinessDialogue.EventResponse(value.receipt(), null));
-                        else response.complete(value);
+                        else {
+                            // The store accepts CLOSE exactly once per task. Retries reuse the memoized
+                            // future above. A transport timeout cannot undo a committed close.
+                            try {
+                                if (original == null && event.event() == DialogueEvent.Type.CLOSE
+                                        && value != null && matches(event, value.receipt())
+                                        && value.receipt().status() == DialogueEventResult.Status.ACCEPTED
+                                        && current.getAsBoolean()) onClosed.run();
+                            } finally {
+                                response.complete(value);
+                            }
+                        }
                     });
                 } catch(RuntimeException error){response.completeExceptionally(error);}
             });
