@@ -1,0 +1,9 @@
+{
+  "type": "turn_terminal",
+  "payload": {
+    "utteranceId": "u1",
+    "segmentId": "s1",
+    "requestId": "r7",
+    "reason": "SUPERSEDED"
+  }
+}

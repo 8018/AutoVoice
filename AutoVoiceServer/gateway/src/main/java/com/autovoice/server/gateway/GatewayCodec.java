@@ -74,9 +74,12 @@ public final class GatewayCodec {
         return encode(streamed ? "audio_reply_end" : "reply", payload);
     }
 
+    private static final Set<String> TERMINAL_REASONS = Set.of(
+            "SUPERSEDED", "CANCELLED", "TIMED_OUT", "DISCARDED");
+
     /** 全部合法消息类型（protocol.md §2 消息总览）。 */
     private static final Set<String> TYPES = Set.of(
-            "hello", "audio_start", "audio_end", "ready", "decision", "asr_turn_started", "asr_partial", "reply_partial", "document_stream", "news_start", "news_stream", "travel_start", "pending", "reply", "error", "bye",
+            "hello", "audio_start", "audio_end", "ready", "decision", "asr_turn_started", "asr_partial", "reply_partial", "document_stream", "news_start", "news_stream", "travel_start", "pending", "turn_terminal", "reply", "error", "bye",
             "tts_request", "tts_response", "cancel_turn", "turn_commit", "audio_reply_start", "audio_reply_end",
             "chat_start", "chat_ready", "chat_finish", "chat_speech_started",
             "text_request",
@@ -110,6 +113,7 @@ public final class GatewayCodec {
             Map.entry("news_start", Set.of("segmentId", "utteranceId")),
             Map.entry("news_stream", Set.of("conversationId","requestId","segmentId","utteranceId","operation","seq","text","speakText")),
             Map.entry("travel_start", Set.of("segmentId", "utteranceId")),
+            Map.entry("turn_terminal", Set.of("utteranceId", "segmentId", "requestId", "reason")),
             Map.entry("pending", Set.of("segmentId", "text")),
             Map.entry("reply", Set.of("navigationProposal", "conversationId", "kind", "text", "speakText", "mime", "dataBase64", "intent", "segmentId", "requestId", "asrText", "actionId", "actionExpiresAtMs", "dialogue", "inReplyToEventId")),
             Map.entry("dialogue_event", Set.of("conversationId","sessionId","eventId","event","businessTaskId","baseRevision","proposalId","expectationId","candidateSetId","candidateId","objectId","reason","commandId","result")),
@@ -142,6 +146,7 @@ public final class GatewayCodec {
             Map.entry("chat_start", List.of("sessionId")),
             Map.entry("chat_finish", List.of("sessionId")),
             Map.entry("cancel_turn", List.of("segmentId")),
+            Map.entry("turn_terminal", List.of("utteranceId", "segmentId", "reason")),
             Map.entry("turn_commit", List.of("segmentId", "utteranceId")),
             Map.entry("audio_reply_start", List.of("segmentId", "mime", "sampleRate", "channels", "encoding")),
             Map.entry("audio_reply_end", List.of("segmentId")),
@@ -197,6 +202,7 @@ public final class GatewayCodec {
         }
         if (payloadNode.has("turnContext") && !"audio_start".equals(type) && !"text_request".equals(type))
             throw new IllegalArgumentException("turnContext outside input");
+        if ("turn_terminal".equals(type)) validateTerminal(payloadNode);
         validateDialogue(type, payloadNode);
         validateTaskContext(type, payloadNode);
         if ("reply".equals(type)) {
@@ -209,6 +215,22 @@ public final class GatewayCodec {
         out.put("type", type);
         out.put("payload", payload);
         return out;
+    }
+
+    // 与 JSON Schema 的 ECMAScript 空白集合一致。
+    private static void validateTerminal(JsonNode payload) {
+        payload.fieldNames().forEachRemaining(field -> {
+            if (!FIELD_WHITELIST.get("turn_terminal").contains(field))
+                throw new IllegalArgumentException("unexpected turn_terminal field");
+        });
+        for (String field : List.of("utteranceId", "segmentId", "requestId")) {
+            if ("requestId".equals(field) && !payload.has(field)) continue;
+            JsonNode id = payload.path(field);
+            if (!id.isTextual() || id.textValue().matches("[\\p{Z}\\t-\\r\\uFEFF]*"))
+                throw new IllegalArgumentException("invalid turn_terminal " + field);
+        }
+        if (!TERMINAL_REASONS.contains(payload.path("reason").asText()))
+            throw new IllegalArgumentException("invalid turn_terminal reason");
     }
 
     /** reply 按 schema 校验 kind、分支必需字段和规范 intent。 */
@@ -359,6 +381,8 @@ public final class GatewayCodec {
         if (("reply".equals(type) || "audio_reply_end".equals(type))
                 && "navigation".equals(original.at("/intent/domain").asText()))
             throw new IllegalArgumentException("navigation actions cannot be sent on the reply channel");
+        if ("turn_terminal".equals(type) && original.path("requestId").isNull())
+            throw new IllegalArgumentException("invalid turn_terminal requestId");
         validateDialogue(type, original);
         validateTaskContext(type, original);
         if ("reply".equals(type) && "dialogue".equals(original.path("kind").asText())) validateReply(original);
@@ -388,6 +412,7 @@ public final class GatewayCodec {
                 payloadNode.set(key, valueNode);
             }
         }
+        if ("turn_terminal".equals(type)) validateTerminal(payloadNode);
         try {
             return MAPPER.writeValueAsString(root);
         } catch (JsonProcessingException e) {

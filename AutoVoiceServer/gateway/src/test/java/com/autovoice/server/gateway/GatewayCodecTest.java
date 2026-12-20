@@ -83,6 +83,62 @@ class GatewayCodecTest {
     }
 
     @Test
+    void terminalFixturesRoundTripWithoutLeakingExtraFields() throws Exception {
+        for (String input : new String[]{"voice", "text"}) {
+            String json = TestFixtures.read("gateway-turn-terminal-" + input + ".json");
+            var payload = MAPPER.readTree(json).withObject("/payload");
+            if (input.equals("text")) {
+                assertEquals("r7", payload.path("requestId").asText());
+                assertEquals("u1", payload.path("utteranceId").asText());
+            } else {
+                assertFalse(payload.has("requestId"));
+            }
+            payload.put("text", "private");
+            assertThrows(IllegalArgumentException.class, () -> GatewayCodec.decode(
+                    MAPPER.writeValueAsString(Map.of("type", "turn_terminal", "payload", payload))));
+            var encoded = GatewayCodec.encode("turn_terminal", MAPPER.convertValue(payload, Map.class));
+            assertEquals(read(json), read(encoded));
+            assertEquals(GatewayCodec.decode(json), GatewayCodec.decode(encoded));
+        }
+    }
+
+    @Test
+    void rejectsMalformedTerminalsInBothDirections() throws Exception {
+        for (String suffix : new String[]{"no-id", "empty-id", "bad-reason"}) {
+            String bad = TestFixtures.read("invalid/gateway-turn-terminal-" + suffix + ".json");
+            assertThrows(IllegalArgumentException.class, () -> GatewayCodec.decode(bad), suffix);
+            var payload = MAPPER.convertValue(read(bad).path("payload"), Map.class);
+            assertThrows(IllegalArgumentException.class, () -> GatewayCodec.encode("turn_terminal", payload), suffix);
+        }
+        for (String field : new String[]{"utteranceId", "segmentId", "requestId"}) {
+            for (Object invalid : new Object[]{null, 42, "", " \t\u00a0"}) {
+                var payload = new LinkedHashMap<String, Object>(Map.of(
+                        "utteranceId", "u1", "segmentId", "s1", "reason", "DISCARDED"));
+                payload.put(field, invalid);
+                String json = MAPPER.writeValueAsString(Map.of("type", "turn_terminal", "payload", payload));
+                assertThrows(IllegalArgumentException.class, () -> GatewayCodec.decode(json));
+                assertThrows(IllegalArgumentException.class, () -> GatewayCodec.encode("turn_terminal", payload));
+            }
+        }
+    }
+
+    @Test
+    void terminalReasonsAndHandshakeCapabilitiesSurviveCodec() {
+        for (String reason : new String[]{"SUPERSEDED", "CANCELLED", "TIMED_OUT", "DISCARDED"}) {
+            var payload = Map.of("utteranceId", "u2", "segmentId", "s2", "reason", reason);
+            assertEquals(payload, GatewayCodec.decode(GatewayCodec.encode("turn_terminal", payload)).get("payload"));
+        }
+        for (String type : new String[]{"hello", "ready"}) {
+            var payload = new LinkedHashMap<String, Object>();
+            payload.put("sessionId", "s");
+            if (type.equals("hello")) payload.putAll(Map.of("client", "android", "protocolVersion", "1.1"));
+            assertEquals(payload, GatewayCodec.decode(GatewayCodec.encode(type, payload)).get("payload"));
+            payload.put("capabilities", java.util.List.of("text_recognition_v1", "turn_terminal_v1"));
+            assertEquals(payload, GatewayCodec.decode(GatewayCodec.encode(type, payload)).get("payload"));
+        }
+    }
+
+    @Test
     void realtimeChatIdentitySurvivesEncoding() {
         for (String type : new String[]{"chat_ready", "chat_speech_started", "asr_partial",
                 "reply_partial", "audio_reply_start", "audio_reply_end", "error"}) {
