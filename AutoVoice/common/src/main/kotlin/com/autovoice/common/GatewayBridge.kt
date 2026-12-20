@@ -187,7 +187,13 @@ class GatewayBridge(
     }
 
     /** Protocol-level request correlation; semantic interpretation belongs to cloud speech engines. */
-    internal fun replySlot(message: GatewayMessage) =
+    internal fun progressTurn(message: GatewayMessage): String? = when (message.type) {
+        "pending", "reply_partial" -> waits.progressTurn(message.payload, message.connectionEpoch, asr = false)
+        "asr_turn_started", "asr_partial" -> waits.progressTurn(message.payload, message.connectionEpoch, asr = true)
+        else -> null
+    }
+
+    private fun replySlot(message: GatewayMessage) =
         waits.find(message.payload, message.connectionEpoch, legacy = true)?.takeIf { it.awaitingReply() }
 
     fun newReplySlot(segmentId: String, utteranceId: String = ""): CompletableDeferred<Reply> {

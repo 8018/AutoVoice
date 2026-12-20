@@ -52,6 +52,18 @@ internal class TurnWaitRegistry(
         return wait
     }
 
+    // Progress can omit requestId. Expose only the turn, never a settlement handle.
+    fun progressTurn(body: JsonObject, epoch: Long, asr: Boolean): String? {
+        if (body.has("inReplyToEventId") || body.has("chatId") ||
+            body.get("chat")?.let { !it.isJsonPrimitive || it.asBoolean } == true) return null
+        val wait = entries[body.id("segmentId") ?: return null] ?: return null
+        if (wait.epoch != epoch || epoch != client.connectionEpoch) return null
+        if (asr && wait.requestId != null) return null
+        if (body.has("utteranceId") && body.id("utteranceId") != wait.utteranceId) return null
+        if (body.has("requestId") && (body.id("requestId") ?: return null) != wait.requestId) return null
+        return wait.utteranceId.takeIf { wait.awaitingReply() }
+    }
+
     fun find(body: JsonObject, epoch: Long, legacy: Boolean = false): Wait? {
         if (body.has("inReplyToEventId")) return null
         val wait = if (body.has("segmentId")) entries[body.id("segmentId") ?: return null]

@@ -23,7 +23,7 @@ class GatewaySpeechCommunication(
         val registration = bridge.register(setOf("asr_turn_started", "asr_partial")) { message ->
             val payload = message.payload
             when (message.type) {
-                "asr_turn_started" -> bridge.replySlot(message)?.let { listener.onTurnEstablished(it.utteranceId) }
+                "asr_turn_started" -> bridge.progressTurn(message)?.let(listener::onTurnEstablished)
                 "asr_partial" -> {
                     val text = payload.string("text") ?: return@register
                     val turn = turnForText(message) ?: return@register
@@ -45,7 +45,7 @@ class GatewaySpeechCommunication(
                     val turn = turnForText(message) ?: return@register
                     listener.onReplyText(text, payload.isFinal(), turn)
                 }
-                "pending" -> bridge.replySlot(message)?.let { listener.onPending(it.utteranceId) }
+                "pending" -> bridge.progressTurn(message)?.let(listener::onPending)
                 else -> Unit
             }
         }
@@ -54,7 +54,7 @@ class GatewaySpeechCommunication(
 
     private fun turnForText(message: GatewayMessage): String? =
         if (message.payload.get("chat")?.takeIf { it.isJsonPrimitive }?.asBoolean == true) ""
-        else bridge.replySlot(message)?.utteranceId
+        else bridge.progressTurn(message)
 
     private fun JsonObject.string(key: String): String? = get(key)?.takeIf { it.isJsonPrimitive }?.asString
 

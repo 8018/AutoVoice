@@ -12,6 +12,59 @@ import org.junit.jupiter.api.Test
 
 @OptIn(ExperimentalCoroutinesApi::class)
 class TurnWaitRegistryTest {
+    @Test fun segmentOnlyProgressReachesTextWithoutSettlingOrRenewingIt() = runTest {
+        var now = 0L
+        with(Fixture(this, offer = false, clock = { now })) {
+            val events = mutableListOf<String>()
+            val speechEvents = GatewaySpeechCommunication(bridge, { _, _ -> error("unused") }, { _, _ -> error("unused") })
+            speechEvents.subscribeNlu(object : com.autovoice.common.api.SpeechNluListener {
+                override fun onDecision(entry: com.autovoice.voicecore.DecisionEntry) = Unit
+                override fun onPending(turnId: String) { events += "pending:$turnId" }
+                override fun onReplyText(text: String, isFinal: Boolean, turnId: String) { events += "$text:$turnId" }
+            })
+            speechEvents.subscribeAsr(object : com.autovoice.common.api.SpeechAsrListener {
+                override fun onTurnEstablished(turnId: String) { events += "start:$turnId" }
+                override fun onTranscript(text: String, isFinal: Boolean, turnId: String) { events += "asr:$turnId" }
+            })
+            client.connect()
+            val wait = bridge.waits.open("s", "u", "r")
+            val epoch = bridge.bind(wait)
+            val body = JsonParser.parseString("""{"segmentId":"s"}""").asJsonObject
+            assertNull(bridge.waits.progressTurn(body, epoch - 1, asr = false))
+            assertNull(bridge.waits.progressTurn(JsonParser.parseString("{}").asJsonObject, epoch, asr = false))
+            fun emit(type: String, segment: String = "s", extra: String = "") =
+                wire.receive("""{"type":"$type","payload":{"segmentId":"$segment","text":"part"$extra}}""")
+            now = 59_999_000_000
+            emit("pending")
+            emit("reply_partial")
+            emit("pending", extra = ""","requestId":"r","utteranceId":"u"""")
+            emit("pending", "other")
+            emit("asr_partial")
+            emit("asr_turn_started")
+            for (key in listOf("requestId", "utteranceId", "inReplyToEventId")) {
+                emit("pending", extra = ""","$key":"wrong"""")
+                emit("reply_partial", extra = ""","$key":null""")
+            }
+            emit("asr_partial", extra = ""","requestId":"r"""")
+            emit("asr_turn_started", extra = ""","requestId":"r"""")
+            wire.start("s")
+            wire.reply("s")
+            runCurrent()
+            assertFalse(wait.deferred.isCompleted)
+            assertEquals(listOf("pending:u", "part:u", "pending:u"), events)
+            val voice = bridge.newReplySlot("v", "voice")
+            emit("asr_turn_started", "v")
+            emit("asr_partial", "v")
+            emit("pending", "v")
+            now = 60_000_000_000
+            emit("pending")
+            runCurrent()
+            assertEquals(listOf("start:voice", "asr:voice", "pending:voice"), events.drop(3))
+            assertTrue(wait.deferred.isCancelled)
+            voice.cancel()
+        }
+    }
+
     @Test fun hardDeadlineIncludesOpeningAndFinishedCapture() = runTest {
         val client = GatewayClient("ws://test", GatewaySocketTransport { _, _ -> error("unexpected open") })
         val bridge = GatewayBridge(client, backgroundScope, waitClockNanos = { currentTime * 1_000_000 })
