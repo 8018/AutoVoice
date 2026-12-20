@@ -496,11 +496,19 @@ final class GatewayTurnCoordinator {
         synchronized(st.dialogueGate) {
             if(st.closed)return;
             dialogueEndpoint.request(st.session,context,event,st.dialoguePending,st.dialogueGate,
-                    ()->connections.isCurrent(st) && !st.closed && st.dialogueNegotiated && st.session.isOpen()
-                            && (!st.conversationScoped || st.activeConversation == context)
-                            && (event.event() == com.autovoice.server.contracts.DialogueEvent.Type.CLOSE
-                                || st.turns.snapshot().highWater() == order));
+                    () -> dialogueCurrent(st, context),
+                    () -> st.turns.snapshot().highWater() == order);
         }
+    }
+
+    private boolean dialogueCurrent(GatewayConnection st, SessionContext context) {
+        if (!connections.isCurrent(st) || st.closed || !st.dialogueNegotiated || !st.session.isOpen()) return false;
+        if (st.conversationScoped) return st.activeConversation == context;
+        // Text and speech may refresh request attributes within the same binding.
+        var bound = st.ctx;
+        return bound != null && context.sessionId().equals(bound.sessionId())
+                && Objects.equals(context.attrs().get(BusinessDialogue.ATTR_CONNECTION),
+                                  bound.attrs().get(BusinessDialogue.ATTR_CONNECTION));
     }
 
     private static boolean matchesBusinessTask(SessionContext context, com.autovoice.server.contracts.DialogueEvent event) {
@@ -782,9 +790,14 @@ final class GatewayTurnCoordinator {
         return new OnlineAsrSink() {
             private final AtomicBoolean turnEstablishedSent = new AtomicBoolean();
 
+            // Normal retirement frees the slot without revoking accepted output.
+            private boolean deliverable() {
+                return !st.closed && connections.isCurrent(st) && outputPermit.allowsOutput();
+            }
+
             private boolean active() {
                 var state = st.turns.snapshot();
-                return !st.closed && connections.isCurrent(st) && outputPermit.allowsOutput()
+                return deliverable()
                         && (ref == state.recording() || ref == state.processing() || ref == state.queued());
             }
 
@@ -793,7 +806,7 @@ final class GatewayTurnCoordinator {
                 Map<String, Object> payload = new LinkedHashMap<>();
                 payload.put("segmentId", segmentId);
                 GatewayDownlink.putConversation(payload, context);
-                downlink.guarded(st.writer, ref, this::active).send(st.session, "asr_turn_started", payload);
+                downlink.guarded(st.writer, ref, this::deliverable).send(st.session, "asr_turn_started", payload);
             }
 
             @Override public void onResult(String text, boolean isFinal) {
@@ -810,7 +823,8 @@ final class GatewayTurnCoordinator {
                 payload.put("text", text);
                 payload.put("isFinal", isFinal);
                 GatewayDownlink.putConversation(payload, context);
-                downlink.guarded(st.writer, ref, this::active).send(st.session, "asr_partial", payload);
+                downlink.guarded(st.writer, ref, isFinal ? this::deliverable : this::active)
+                        .send(st.session, "asr_partial", payload);
             }
 
             @Override public void onError(Throwable error) {

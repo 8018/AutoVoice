@@ -90,6 +90,7 @@ class GatewayBusinessDialogueTest {
     static class Harness implements AutoCloseable {
         final Port port; final Provider provider; final VoiceGatewayHandler handler;
         final List<JsonNode> frames=new CopyOnWriteArrayList<>(); final AtomicBoolean open=new AtomicBoolean(true);
+        volatile Runnable beforeWrite = () -> {};
         final WebSocketSession socket;
         String sessionId;
         Harness(Port port,Provider provider) throws Exception {
@@ -104,7 +105,7 @@ class GatewayBusinessDialogueTest {
             socket=(WebSocketSession)Proxy.newProxyInstance(getClass().getClassLoader(),new Class<?>[]{WebSocketSession.class},(proxy,method,a)->switch(method.getName()){
                 case "getId" -> "socket1"; case "isOpen" -> open.get();case "hashCode" -> System.identityHashCode(proxy);case "equals" -> proxy==a[0];
                 case "getAttributes" -> new HashMap<>();case "getTextMessageSizeLimit","getBinaryMessageSizeLimit" -> 1000000;
-                case "sendMessage" -> {if(a[0] instanceof TextMessage m)frames.add(JSON.readTree(m.getPayload()));yield null;}
+                case "sendMessage" -> {beforeWrite.run();if(a[0] instanceof TextMessage m)frames.add(JSON.readTree(m.getPayload()));yield null;}
                 case "close" -> {open.set(false);yield null;}default -> null;
             });
             handler.afterConnectionEstablished(socket);
