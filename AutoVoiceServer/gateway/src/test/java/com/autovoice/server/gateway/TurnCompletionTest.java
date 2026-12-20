@@ -1,0 +1,37 @@
+package com.autovoice.server.gateway;
+
+import org.junit.jupiter.api.Test;
+
+import java.util.concurrent.TimeUnit;
+import java.util.concurrent.atomic.AtomicLong;
+
+import static org.junit.jupiter.api.Assertions.assertEquals;
+
+class TurnCompletionTest {
+    @Test void oneMonotonicBudgetAcrossQueuePreparationAndWaitEvenAcrossNanoTimeWrap() {
+        for (boolean text : new boolean[]{false, true}) {
+            for (long safety : new long[]{15_000, 45_000, 60_000}) {
+                var now = new AtomicLong(Long.MAX_VALUE - 3);
+                var deadline = TurnDeadline.start(safety, text, now::get);
+                long limit = text ? Math.min(safety, 45_000) : safety;
+                advance(now, 8_000);
+                assertEquals(limit - 8_000, remaining(deadline));
+                advance(now, 3_000);
+                assertEquals(limit - 11_000, remaining(deadline));
+                if (limit > 20_000) {
+                    advance(now, 9_000);
+                    assertEquals(limit - 20_000, remaining(deadline));
+                }
+                advance(now, remaining(deadline) - 1);
+                assertEquals(1, remaining(deadline));
+                advance(now, 1);
+                assertEquals(0, remaining(deadline));
+                advance(now, 1);
+                assertEquals(0, remaining(deadline));
+            }
+        }
+    }
+
+    private static void advance(AtomicLong now, long ms) { now.addAndGet(TimeUnit.MILLISECONDS.toNanos(ms)); }
+    private static long remaining(TurnDeadline d) { return TimeUnit.NANOSECONDS.toMillis(d.remainingNanos()); }
+}

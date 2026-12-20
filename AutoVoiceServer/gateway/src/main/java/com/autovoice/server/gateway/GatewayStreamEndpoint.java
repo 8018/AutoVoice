@@ -116,6 +116,9 @@ final class GatewayStreamEndpoint implements AutoCloseable {
     OnlineAudioSink streamSink(WebSocketSession session, GatewayConnection st, SessionContext context,
                                TurnRef ref, TurnOutputPermit outputPermit) {
         String utteranceId = ref.utteranceId();
+        var owner = st.owners.get(ref);
+        if (owner == null) return OnlineAudioSink.NOOP;
+        var completion = owner.completion();
         String segmentId = ref.segmentId();
         return new OnlineAudioSink() {
             private final long startedAtNanos = System.nanoTime();
@@ -143,12 +146,12 @@ final class GatewayStreamEndpoint implements AutoCloseable {
             }
 
             private boolean modelSpeechAllowed() {
-                return allowed() && !st.navigation.proposals() && st.turns.snapshot().processing() == ref;
+                return allowed() && completion.active() && !st.navigation.proposals() && st.turns.snapshot().processing() == ref;
             }
 
             @Override
             public void onStart(int sampleRate, int channels, String encoding) {
-                if (!modelSpeechAllowed()) return;
+                if (!modelSpeechAllowed() || !completion.openStream()) return;
                 Map<String, Object> payload = new LinkedHashMap<>();
                 payload.put("segmentId", segmentId);
                 payload.put("mime", "audio/pcm");
@@ -156,12 +159,13 @@ final class GatewayStreamEndpoint implements AutoCloseable {
                 payload.put("channels", channels);
                 payload.put("encoding", encoding);
                 GatewayDownlink.putConversation(payload, context);
-                downlink.send(session, "audio_reply_start", payload);
+                completion.streamContent(() -> downlink.send(session, "audio_reply_start", payload));
             }
 
             @Override
             public void onChunk(byte[] pcm) {
-                if (modelSpeechAllowed() && pcm.length > 0) downlink.sendBinary(session, pcm);
+                if (modelSpeechAllowed() && pcm.length > 0)
+                    completion.streamContent(() -> downlink.sendBinary(session, pcm));
             }
 
             @Override
@@ -172,7 +176,7 @@ final class GatewayStreamEndpoint implements AutoCloseable {
                 payload.put("text", text);
                 payload.put("isFinal", isFinal);
                 GatewayDownlink.putConversation(payload, context);
-                downlink.send(session, "reply_partial", payload);
+                completion.streamContent(() -> downlink.send(session, "reply_partial", payload));
             }
 
             @Override public void onDocument(String operation, String text) {
@@ -199,7 +203,7 @@ final class GatewayStreamEndpoint implements AutoCloseable {
                 }
                 if (asrText != null && !asrText.isBlank()) payload.put("asrText", asrText);
                 GatewayDownlink.putConversation(payload, context);
-                downlink.send(session, "audio_reply_end", payload);
+                completion.result(() -> downlink.send(session, "audio_reply_end", payload));
             }
 
             @Override
@@ -212,8 +216,8 @@ final class GatewayStreamEndpoint implements AutoCloseable {
                 LOG.warn("online stream aborted: session={} segment={} elapsedMs={} errorType={} message={}",
                         st.ctx == null ? "" : st.ctx.sessionId(), segmentId, elapsedMs,
                         errorType, errorMessage, error);
-                downlink.sendError(session, context, "ONLINE_STREAM_ABORTED",
-                        errorMessage, segmentId);
+                completion.error(() -> downlink.sendError(session, context, "ONLINE_STREAM_ABORTED",
+                        errorMessage, segmentId));
             }
         };
     }

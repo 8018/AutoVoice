@@ -28,6 +28,7 @@ public record GatewayOptions(
         NavigationRoutePreview routePreview,
         BusinessDialogue businessDialogue,
         boolean newsEnabled,
+        boolean turnTerminalEnabled,
         NavigationTurns navigationTurns
 ) {
     public static Builder builder() {
@@ -49,6 +50,8 @@ public record GatewayOptions(
         private long drainTimeoutMs = VoiceGatewayHandler.DEFAULT_DRAIN_TIMEOUT_MS;
         private long downlinkBudgetBytes = VoiceGatewayHandler.DEFAULT_DOWNLINK_BUDGET_BYTES;
         private NavigationRoutePreview routePreview = null;
+        private boolean turnTerminalEnabled;
+        public Builder turnTerminalEnabled(boolean value) { turnTerminalEnabled = value; return this; }
         private boolean newsEnabled = Boolean.parseBoolean(System.getenv("NEWS_STREAM_ENABLED"));
         public Builder newsEnabled(boolean value) { newsEnabled = value; return this; }
         private BusinessDialogue businessDialogue = BusinessDialogue.NONE;
@@ -75,7 +78,7 @@ public record GatewayOptions(
                     authEnabled, authDevices, maxConnections, maxAudioBytes,
                     recorder, connectionQuota,
                     helloDeadlineMs, drainTimeoutMs, downlinkBudgetBytes,
-                    routePreview, businessDialogue, newsEnabled, navigationTurns);
+                    routePreview, businessDialogue, newsEnabled, turnTerminalEnabled, navigationTurns);
         }
     }
 }
