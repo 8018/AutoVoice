@@ -27,6 +27,8 @@ import java.util.concurrent.CompletableFuture;
 import java.util.concurrent.CountDownLatch;
 import java.util.concurrent.TimeUnit;
 import org.junit.jupiter.api.Test;
+import org.junit.jupiter.params.ParameterizedTest;
+import org.junit.jupiter.params.provider.ValueSource;
 import static org.junit.jupiter.api.Assertions.*;
 
 class PendingRetentionTest {
@@ -96,7 +98,7 @@ class PendingRetentionTest {
     private static String init(VoiceGatewayHandler h, StubSession s) throws Exception {
         h.afterConnectionEstablished(s);
         send(h, s, """
-                {"type":"hello","payload":{"client":"lab","protocolVersion":"1.2","capabilities":["turn_terminal_v1"]}}
+                {"type":"hello","payload":{"client":"lab","protocolVersion":"1.2","capabilities":["turn_terminal_v1","markdown_reply","news_stream_v1"]}}
                 """);
         await(s, "ready");
         return new ObjectMapper().readTree((String) s.sent.getFirst().getPayload()).at("/payload/sessionId").asText();
@@ -113,10 +115,10 @@ class PendingRetentionTest {
         fail("missing " + needle + " " + s.sent);
     }
 
-    private static VoiceGatewayHandler handler(OnlineSpeechProvider provider, long timeout) {
+    private static VoiceGatewayHandler handler(OnlineSpeechProvider provider, long timeout, boolean news) {
         return new VoiceGatewayHandler(provider, (text, ctx) -> Reply.ofAudio("audio/wav", new byte[]{1}),
                 NluService.NONE, new SessionRegistry(),
-                GatewayOptions.builder().safetyTimeoutMs(timeout).turnTerminalEnabled(true).build());
+                GatewayOptions.builder().newsEnabled(news).safetyTimeoutMs(timeout).turnTerminalEnabled(true).build());
     }
 
     private static String cancel(String id) {
@@ -158,7 +160,7 @@ class PendingRetentionTest {
             }
             @Override public void cancel(SessionContext ctx, String uid) { fail("ambiguous cancellation"); }
         };
-        try (var h = handler(provider, 10000)) {
+        try (var h = handler(provider, 10000, false)) {
             var old = new StubSession();
             var next = new StubSession();
             String sid = init(h, old);
@@ -207,16 +209,27 @@ class PendingRetentionTest {
         assertFalse(active.isDone());
     }
 
-    @Test void cancel() throws Exception { verify("cancel"); }
-    @Test void replace() throws Exception { verify("replace"); }
-    @Test void timeout() throws Exception { verify("timeout"); }
-    @Test void disconnect() throws Exception { verify("disconnect"); }
+    @ParameterizedTest(name = "{displayName} news={0}")
+    @ValueSource(booleans = {false, true})
+    void cancel(boolean news) throws Exception { verify("cancel", news); }
 
-    private void verify(String mode) throws Exception {
+    @ParameterizedTest(name = "{displayName} news={0}")
+    @ValueSource(booleans = {false, true})
+    void replace(boolean news) throws Exception { verify("replace", news); }
+
+    @ParameterizedTest(name = "{displayName} news={0}")
+    @ValueSource(booleans = {false, true})
+    void timeout(boolean news) throws Exception { verify("timeout", news); }
+
+    @ParameterizedTest(name = "{displayName} news={0}")
+    @ValueSource(booleans = {false, true})
+    void disconnect(boolean news) throws Exception { verify("disconnect", news); }
+
+    private void verify(String mode, boolean news) throws Exception {
         var provider = new HeldTurn();
-        try (var h = handler(provider, mode.equals("timeout") ? 800 : 10000)) {
+        try (var h = handler(provider, mode.equals("timeout") ? 800 : 10000, news)) {
             var s = new StubSession();
-            var connection = exercise(h, s, provider, mode);
+            var connection = exercise(h, s, provider, mode, news);
             System.gc();
             assertNotNull(provider.pcmRef.get());
             provider.control = null;
@@ -242,13 +255,14 @@ class PendingRetentionTest {
     }
 
     private java.lang.ref.WeakReference<GatewayConnection> exercise(
-            VoiceGatewayHandler h, StubSession s, HeldTurn provider, String mode) throws Exception {
+            VoiceGatewayHandler h, StubSession s, HeldTurn provider, String mode, boolean news) throws Exception {
         var sid = init(h, s);
         capture(h, s, sid, "hold");
         h.handleMessage(s, new BinaryMessage(new byte[32000]));
         send(h, s, audioEnd(sid));
         assertTrue(provider.started.await(3, TimeUnit.SECONDS));
         var st = h.handshake().connection(s);
+        assertEquals(news, st.newsEnabled);
         switch (mode) {
             case "cancel" -> send(h, s, cancel("hold"));
             case "replace" -> {
