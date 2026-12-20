@@ -304,6 +304,7 @@ class GatewayBusinessDialogueTest {
             var ref = state.turns.snapshot().processing();
             h.send("dialogue_event", Map.of("sessionId", h.sessionId, "eventId", "close1", "event", "CLOSE",
                     "businessTaskId", "task1", "baseRevision", 1, "reason", "USER_CANCELLED"));
+            h.waitFor(() -> h.count("dialogue_event_result") == 1);
             assertNull(state.turns.snapshot().processing());
             assertFalse(state.owners.get(ref).permit().allowsOutput());
             h.provider.result.complete(new OnlineSpeechResult(Reply.ofDialogue(proposal()), ""));
