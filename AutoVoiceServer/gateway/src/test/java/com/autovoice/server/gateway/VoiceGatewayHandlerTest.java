@@ -2403,6 +2403,10 @@ class VoiceGatewayHandlerTest {
                     h.handleMessage(s, new TextMessage("""
                         {"type":"cancel_turn","payload":{"segmentId":"s"}}
                         """));
+                    // The replacement reply can arrive before the old control receipt.
+                    var state = h.handshake().connection(s);
+                    state.connExecutor.submit(() -> {}).get(3, TimeUnit.SECONDS);
+                    GatewayWriteOrderTest.awaitWrites(state.writer);
                     synchronized (s.sent) {
                         var controls = s.sent.stream().map(VoiceGatewayHandlerTest::parse)
                                 .filter(f -> "turn_terminal".equals(f.path("type").asText())).toList();
