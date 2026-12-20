@@ -58,6 +58,15 @@ final class GatewayDownlink {
         sendEncoded(session, type, GatewayCodec.encode(type, payload));
     }
 
+    void sendTerminal(WebSocketSession session, TurnRef ref, TurnCompletion.Outcome outcome) {
+        Map<String, Object> payload = new LinkedHashMap<>();
+        payload.put("utteranceId", ref.utteranceId());
+        payload.put("segmentId", ref.segmentId());
+        if (ref.requestId() != null) payload.put("requestId", ref.requestId());
+        payload.put("reason", outcome.name());
+        send(session, "turn_terminal", payload);
+    }
+
     void sendNavigation(WebSocketSession session, SessionContext context,
                         com.autovoice.server.contracts.NavigationTurns.Proposal proposal,
                         String segmentId, String requestId, boolean streamed) {

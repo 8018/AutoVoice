@@ -74,11 +74,17 @@ final class GatewayTurnCoordinator {
     private record ProviderKey(String owner, String session, String utterance) {}
     private final ConcurrentMap<ProviderKey, Integer> providerOwners = new ConcurrentHashMap<>();
 
-    private GatewayConnection.Owner claim(SessionContext context, TurnOutputPermit permit) {
+    private GatewayConnection.Owner claim(GatewayConnection st, TurnRef ref, SessionContext context,
+                                          TurnOutputPermit permit, boolean legacy) {
         var key = new ProviderKey(context.owner(), context.sessionId(), permit.utteranceId());
         providerOwners.merge(key, 1, Integer::sum);
         var released = new AtomicBoolean();
-        return new GatewayConnection.Owner(context, permit, () -> released.compareAndSet(false, true)
+        var completion = new TurnCompletion(st, ref, permit, downlink, legacy, () -> {
+            if (!connections.isCurrent(st)) return;
+            try { connections.remove(st.session); }
+            finally { downlink.closePolicy(st.session, "turn delivery failed"); }
+        });
+        return new GatewayConnection.Owner(context, permit, completion, () -> released.compareAndSet(false, true)
                 && providerOwners.computeIfPresent(key, (k, count) -> count == 1 ? null : count - 1) == null);
     }
 
@@ -144,9 +150,10 @@ final class GatewayTurnCoordinator {
         if (st.realtimeChat.appendIfActive(bytes)) return;
         if (st.audioActive && st.activePermit.allowsOutput()) {
             if ((long) st.pcm.size() + bytes.length > maxAudioBytes) {
+                var owner = st.owners.get(st.capture);
+                if (owner != null) owner.completion().error(() -> downlink.sendError(st.session, st.ctx,
+                        "AUDIO_TOO_LARGE", "audio segment exceeds " + maxAudioBytes + " bytes", st.segmentId));
                 abortCapture(st);
-                downlink.sendError(st.session, st.ctx, "AUDIO_TOO_LARGE",
-                        "audio segment exceeds " + maxAudioBytes + " bytes", st.segmentId);
                 return;
             }
             st.pcm.writeBytes(bytes);
@@ -207,7 +214,7 @@ final class GatewayTurnCoordinator {
             registration = st.turns.register(identity);
             if (registration.ref() != null) {
                 context = streams.attachNews(st, context, registration.permit());
-                st.owners.put(registration.ref(), claim(context, registration.permit()));
+                st.owners.put(registration.ref(), claim(st, registration.ref(), context, registration.permit(), legacy));
             }
         }
         inputContext.settle(st, resolved, registration.ref() != null);
@@ -274,12 +281,26 @@ final class GatewayTurnCoordinator {
         var ref = st.capture;
         boolean legacy = st.legacyCapture;
         st.activeAsrTrace.markFinish();
+        var owner = st.owners.get(ref);
+        if (owner == null) {
+            // An already displaced recording can outlive its deduplication entry.
+            var stream = st.onlineStream;
+            clearCapture(st);
+            finishStream(stream);
+            return;
+        }
+        var deadline = TurnDeadline.start(st.safetyTimeoutMs, false, System::nanoTime);
         var work = new SegmentWork(ref, st.pcm.toByteArray(), st.audioContext, st.utteranceId,
-                st.segmentId, st.onlineStream, st.activePermit, st.activeAsrTrace, null);
+                st.segmentId, st.onlineStream, st.activePermit, st.activeAsrTrace, null,
+                owner.completion(), deadline);
         clearCapture(st);
         var pending = new Pending();
         pending.segment = work;
-        var change = st.turns.offerAndConfirm(ref, pending, TurnAdmission.Evidence.NONE);
+        TurnAdmission.Transition<Pending> change;
+        synchronized (st.turns) {
+            change = st.turns.offerAndConfirm(ref, pending, TurnAdmission.Evidence.NONE);
+            if (change.ref() != null) arm(st, pending);
+        }
         if (change.ref() == null) {
             // A displaced recording cannot re-enter arbitration. Existing streams finish
             // naturally. Legacy anonymous batch capture keeps its frozen recognition context.
@@ -315,6 +336,8 @@ final class GatewayTurnCoordinator {
     private void abortCapture(GatewayConnection st) {
         var ref = st.capture;
         var stream = st.onlineStream;
+        var owner = st.owners.get(ref);
+        if (owner != null) owner.completion().discard();
         clearCapture(st);
         apply(st, st.turns.finish(ref, TurnAdmission.Outcome.CANCELLED));
         GatewayConnection.cancelStream(stream);
@@ -362,14 +385,18 @@ final class GatewayTurnCoordinator {
             TurnAdmission.Transition<Pending> change;
             // Publish the exact work before a concurrent finish can promote this slot.
             synchronized (st.turns) {
+                var deadline = TurnDeadline.start(st.safetyTimeoutMs, true, System::nanoTime);
                 change = st.turns.offerText(identity, pending);
                 accepted = change.ref() != null;
                 if (accepted) {
                     if (st.newsEnabled) context = streams.attachNews(st,
                             context.withAttr("newsRequestId", request.requestId()), change.permit());
-                    st.owners.put(change.ref(), claim(context, change.permit()));
+                    var owner = claim(st, change.ref(), context, change.permit(), false);
+                    st.owners.put(change.ref(), owner);
                     pending.segment = new SegmentWork(change.ref(), new byte[0], context, request.utteranceId(),
-                            request.segmentId(), null, change.permit(), null, request);
+                            request.segmentId(), null, change.permit(), null, request,
+                            owner.completion(), deadline);
+                    arm(st, pending);
                 }
             }
             inputContext.settle(st, resolved, accepted);
@@ -394,7 +421,14 @@ final class GatewayTurnCoordinator {
     }
 
     private void confirm(GatewayConnection st, TurnRef ref, TurnAdmission.Evidence evidence) {
-        if (!st.closed && connections.isCurrent(st)) apply(st, st.turns.confirm(ref, evidence));
+        if (st.closed || !connections.isCurrent(st)) return;
+        TurnAdmission.Transition<Pending> change;
+        synchronized (st.turns) {
+            var owner = st.owners.get(ref);
+            if (owner == null || owner.completion().expired()) return;
+            change = st.turns.confirm(ref, evidence);
+        }
+        apply(st, change);
     }
 
     void onCancelTurn(GatewayConnection st, Map<String, Object> payload) {
@@ -482,23 +516,66 @@ final class GatewayTurnCoordinator {
         final AtomicBoolean started = new AtomicBoolean();
     }
 
+    // Install before publishing the work to a concurrent promotion. The alarm also covers
+    // a blocked synchronous provider or an executor that has not started this work yet.
+    private void arm(GatewayConnection st, Pending pending) {
+        var work = pending.segment;
+        try {
+            var alarm = scheduler.schedule(() -> expire(st, pending),
+                    work.deadline().remainingNanos(), TimeUnit.NANOSECONDS);
+            work.completion().arm(work.deadline(), alarm);
+        } catch (RejectedExecutionException shutdown) {
+            // Handler destruction closes admission before shutting down this scheduler.
+            if (!st.closed) throw shutdown;
+        }
+    }
+
+    private void expire(GatewayConnection st, Pending pending) {
+        var work = pending.segment;
+        TurnAdmission.Transition<Pending> change;
+        Runnable deliver;
+        synchronized (st.turns) {
+            change = st.turns.finish(work.ref(), TurnAdmission.Outcome.COMPLETE);
+            if (change.ref() == null) return;
+            deliver = work.completion().timeout();
+            // Stop waiting without cancelling arbitration candidates.
+            work.outputPermit().markRevoked(TurnOutputPermit.RevocationReason.CANCELLED);
+        }
+        work.outputPermit().wake();
+        apply(st, change);
+        deliver.run();
+        if (pending.started.compareAndSet(false, true)) finishStream(work.inputStream());
+    }
+
     private void apply(GatewayConnection st, TurnAdmission.Transition<Pending> change) {
+        change.wake();
+        for (var action : change.actions()) {
+            var owner = st.owners.get(action.ref());
+            if (owner != null) owner.completion().discard(); // exact revocation reason wins
+        }
         st.revoke(change);
-        for (var slot : change.released()) schedulePermitCleanup(st, slot.ref());
+        for (var slot : change.released()) {
+            if (slot.work() != null) slot.work().segment.completion().stopTimer();
+            schedulePermitCleanup(st, slot.ref());
+        }
         var pending = change.start();
         if (pending == null) return;
         var work = pending.segment;
         try {
+            // Admission owns the work until finish. A stalled executor must not retain
+            // expired snapshots (especially PCM) behind a blocked synchronous provider.
+            var queued = new java.lang.ref.WeakReference<>(pending);
             st.connExecutor.execute(() -> {
-                if (pending.started.compareAndSet(false, true)) processSegment(st, work);
+                var next = queued.get();
+                if (next != null && next.started.compareAndSet(false, true)) processSegment(st, next.segment);
             });
         } catch (RejectedExecutionException rejected) {
-            apply(st, st.turns.finish(work.ref(), TurnAdmission.Outcome.CANCELLED));
-            GatewayConnection.cancelStream(work.inputStream());
-            if (!st.closed) {
+            work.completion().error(() -> {
                 if (work.textRequest() == null) downlink.sendError(st.session, work.ctx(), "BUSY", "worker unavailable", work.segmentId());
                 else downlink.sendTextError(st.session, work.ctx(), "BUSY", "worker unavailable", work.segmentId(), work.ref().requestId());
-            }
+            });
+            apply(st, st.turns.finish(work.ref(), TurnAdmission.Outcome.CANCELLED));
+            if (pending.started.compareAndSet(false, true)) GatewayConnection.cancelStream(work.inputStream());
         }
     }
 
@@ -516,7 +593,7 @@ final class GatewayTurnCoordinator {
         OnlineSpeechStream inputStream = work.inputStream();
         boolean inFlightStarted = false; // D12a:排空计数标志(与 increment 配对递减)
         try {
-            if (st.closed || !work.outputPermit().allowsOutput()) {
+            if (!work.completion().begin()) {
                 finishStream(inputStream);
                 return;
             }
@@ -528,24 +605,24 @@ final class GatewayTurnCoordinator {
                 GatewayConnection.cancelStream(inputStream);
                 if (work.outputPermit().allowsOutput()) {
                     if (work.textRequest() != null) {
-                        downlink.sendTextError(session, ctx, "DUPLICATE_TURN",
+                        work.completion().error(() -> downlink.sendTextError(session, ctx, "DUPLICATE_TURN",
                                 "this turn has already completed and will not be replayed",
-                                segmentId, work.textRequest().requestId());
+                                segmentId, work.textRequest().requestId()));
                     } else {
-                        downlink.sendError(session, ctx, "DUPLICATE_TURN",
-                                "this turn has already completed and will not be replayed", segmentId);
+                        work.completion().error(() -> downlink.sendError(session, ctx, "DUPLICATE_TURN",
+                                "this turn has already completed and will not be replayed", segmentId));
                     }
                 }
                 return;
             }
             if (completedUntil != null) completedTurns.remove(turnKey, completedUntil);
-            var processing = st.processing.apply(work.ref(), work.outputPermit());
+            var processing = st.processing.apply(work);
             SegmentPipeline.SegmentResult result;
             try {
                 if (work.textRequest() != null) {
                     result = textEndpoint.process(work.textRequest(), ctx,
                             work.outputPermit().revoked(),
-                            streams.streamSink(session, st, ctx, work.ref(), work.outputPermit()), nlu, processing.arbiter());
+                            streams.streamSink(session, st, ctx, work.ref(), work.outputPermit()), nlu, processing.arbiter(), work.deadline());
                 } else {
                     CompletableFuture<OnlineSpeechResult> onlineCandidate = null;
                     if (inputStream != null) {
@@ -562,6 +639,7 @@ final class GatewayTurnCoordinator {
                             onlineCandidate = CompletableFuture.failedFuture(error);
                         }
                     }
+                    if (onlineCandidate == null && work.deadline().remainingNanos() == 0) return;
                     result = processing.pipeline().handleSegment(pcm, ctx, utteranceId, segmentId,
                             streams.streamSink(session, st, ctx, work.ref(), work.outputPermit()),
                             asrSink(st, ctx, work.ref(),
@@ -572,14 +650,15 @@ final class GatewayTurnCoordinator {
                 if (work.textRequest() != null) {
                     LOG.warn("text request failed: segment={}", segmentId, e);
                     if (work.outputPermit().allowsOutput()) {
-                        downlink.sendTextError(session, ctx, "TEXT_PROCESS_FAILED",
-                                "text request failed", segmentId, work.textRequest().requestId());
+                        work.completion().error(() -> downlink.sendTextError(session, ctx, "TEXT_PROCESS_FAILED",
+                                "text request failed", segmentId, work.textRequest().requestId()));
                     }
                     return;
                 }
                 // 防御：pipeline 保证不抛异常；意外失败仍走兜底话术
-                result = new SegmentPipeline.SegmentResult(null, SegmentPipeline.FALLBACK_TEXT, null, null);
+                result = SegmentPipeline.timeoutReply();
             }
+            if (work.deadline().remainingNanos() == 0) return;
             if (result != null && work.textRequest() == null && result.asrText() != null && !result.asrText().isBlank()) {
                 confirm(st, work.ref(), TurnAdmission.Evidence.FINAL_ASR);
             }
@@ -615,11 +694,11 @@ final class GatewayTurnCoordinator {
                 work.outputPermit().admit(() -> {
                     if (!connections.isCurrent(st) || st.closed) return;
                     if (!st.navigation.proposals()) {
-                        downlink.sendError(session,ctx,"UNSUPPORTED_CAPABILITY","proposal not negotiated",segmentId);
+                        work.completion().error(() -> downlink.sendError(session,ctx,"UNSUPPORTED_CAPABILITY","proposal not negotiated",segmentId));
                         return;
                     }
-                    downlink.sendNavigation(session,ctx,proposal,segmentId,
-                            work.textRequest() == null ? null : work.textRequest().requestId(),inputStream != null);
+                    work.completion().result(() -> downlink.sendNavigation(session,ctx,proposal,segmentId,
+                            work.textRequest() == null ? null : work.textRequest().requestId(),inputStream != null));
                 });
                 return;
             }
@@ -628,11 +707,11 @@ final class GatewayTurnCoordinator {
                     var admittedResult = result;
                     synchronized (st.dialogueGate) {
                         work.outputPermit().admit(() -> {
-                            if (connections.isCurrent(st) && !st.closed && st.dialogueNegotiated
+                            if (connections.isCurrent(st) && work.completion().active() && st.dialogueNegotiated
                                     && businessDialogue.stage(ctx, admittedResult.dialogue())
                                     && !st.closed && work.outputPermit().allowsOutput()) {
-                                downlink.sendReply(session, admittedResult, segmentId,
-                                        work.textRequest() == null ? null : work.textRequest().requestId(), ctx);
+                                work.completion().result(() -> downlink.sendReply(session, admittedResult, segmentId,
+                                        work.textRequest() == null ? null : work.textRequest().requestId(), ctx));
                             }
                         });
                     }
@@ -641,15 +720,17 @@ final class GatewayTurnCoordinator {
                 var reply = result;
                 work.outputPermit().admit(() -> {
                     if (!connections.isCurrent(st) || st.closed) return;
+                    if (!work.completion().active()) return;
                     var delivery = streams.prepareDelivery(st, ctx, utteranceId, segmentId, reply, work.outputPermit());
                     if (work.outputPermit().allowsOutput())
-                        downlink.sendReply(session, delivery, segmentId, work.ref().requestId(), ctx);
+                        work.completion().result(() -> downlink.sendReply(session, delivery, segmentId, work.ref().requestId(), ctx));
                 });
             }
         } finally {
             if (inFlightStarted) {
                 inFlightTurns.updateAndGet(current -> Math.max(0, current - 1));
             }
+            work.completion().discard();
             apply(st, st.turns.finish(work.ref(), TurnAdmission.Outcome.COMPLETE));
         }
     }
@@ -737,5 +818,6 @@ final class GatewayTurnCoordinator {
 
     record SegmentWork(TurnRef ref, byte[] pcm, SessionContext ctx, String utteranceId, String segmentId,
                        OnlineSpeechStream inputStream, TurnOutputPermit outputPermit,
-                       AsrTurnTrace asrTrace, GatewayTextEndpoint.TextRequest textRequest) {}
+                       AsrTurnTrace asrTrace, GatewayTextEndpoint.TextRequest textRequest,
+                       TurnCompletion completion, TurnDeadline deadline) {}
 }

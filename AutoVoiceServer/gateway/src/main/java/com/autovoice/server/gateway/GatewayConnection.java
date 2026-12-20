@@ -43,6 +43,9 @@ final class GatewayConnection {
     volatile boolean dialogueNegotiated;
     GatewayNavigationGuards.Negotiated navigation;
     boolean dialogueHandshakeDone;
+    boolean terminalOffered;
+    volatile boolean turnTerminal;
+    final long safetyTimeoutMs;
     boolean conversationScoped;
     /** task_context_v1 negotiated for this connection; frozen on the first hello. */
     boolean taskContext;
@@ -70,7 +73,8 @@ final class GatewayConnection {
     final long epoch = EPOCHS.incrementAndGet();
     final TurnAdmission<GatewayTurnCoordinator.Pending> turns = new TurnAdmission<>(epoch);
     final ConcurrentMap<TurnRef, Owner> owners = new ConcurrentHashMap<>();
-    record Owner(SessionContext context, TurnOutputPermit permit, java.util.function.BooleanSupplier release) {}
+    record Owner(SessionContext context, TurnOutputPermit permit, TurnCompletion completion,
+                 java.util.function.BooleanSupplier release) {}
 
     void cancelProvider(Owner owner) {
         if (owner == null || !owner.release().getAsBoolean()) return;
@@ -79,7 +83,6 @@ final class GatewayConnection {
     }
 
     void revoke(TurnAdmission.Transition<GatewayTurnCoordinator.Pending> change) {
-        change.wake();
         for (var action : change.actions()) {
             var ref = action.ref();
             travelReady.remove(ref.utteranceId(), action.permit());
@@ -91,7 +94,7 @@ final class GatewayConnection {
     final ConcurrentMap<String, NewsStreamEndpoint> news = new ConcurrentHashMap<>();
     final ConcurrentMap<String, TurnOutputPermit> travelReady = new ConcurrentHashMap<>();
     record Processing(RaceArbiter arbiter, SegmentPipeline pipeline, Queue<DecisionEntry> decisions) {}
-    final java.util.function.BiFunction<TurnRef, TurnOutputPermit, Processing> processing;
+    final java.util.function.Function<GatewayTurnCoordinator.SegmentWork, Processing> processing;
     final ByteArrayOutputStream pcm = new ByteArrayOutputStream();
     SessionContext ctx;
     SessionContext audioContext; // Frozen at audio_start; concurrent text requests have their own context.
@@ -114,6 +117,7 @@ final class GatewayConnection {
                       BusinessDialogue businessDialogue, NluService nlu, TelemetryRecorder recorder,
                       ScheduledExecutorService scheduler, long safetyTimeoutMs, long nluGraceMs,
                       long downlinkBudgetBytes) {
+        this.safetyTimeoutMs = safetyTimeoutMs;
         this.session = session;
         this.online = online;
         this.businessDialogue = businessDialogue;
@@ -124,15 +128,18 @@ final class GatewayConnection {
                 () -> ctx, () -> segmentId);
         // Late arbiter callbacks retain their own permit and decision queue, never the next
         // segment's, even when a retry reuses the same business utterance.
-        processing = (ref, permit) -> {
+        processing = work -> {
+            var ref = work.ref();
+            var permit = work.outputPermit();
+            var deadline = work.deadline();
             Queue<DecisionEntry> decisions = new ConcurrentLinkedQueue<>();
             DecisionSink sink = entry -> {
                 if (permit.allowsOutput() && turns.snapshot().processing() == ref) decisions.add(entry);
             };
-            var arbiter = new RaceArbiter(safetyTimeoutMs, nluGraceMs, scheduler, sink,
+            var arbiter = new RaceArbiter(safetyTimeoutMs, nluGraceMs, deadline.bound(scheduler), sink,
                     (uid, event) -> {
                         SegmentPipeline.recordArbiterEvent(recorder, uid, event);
-                        if (event.kind() == CloudArbiterEvent.Kind.PENDING && !closed
+                        if (event.kind() == CloudArbiterEvent.Kind.PENDING && !closed && deadline.remainingNanos() > 0
                                 && turns.snapshot().processing() == ref && permit.allowsOutput()) {
                             downlink.sendPending(session, event.segmentId());
                         }
@@ -144,6 +151,7 @@ final class GatewayConnection {
     /** Both transport teardown and bean destruction own the same upstream resources. */
     void close() {
         var change = turns.close();
+        change.wake();
         revoke(change);
         taskContexts.clear();
         if (dialogueNegotiated) {
@@ -153,7 +161,10 @@ final class GatewayConnection {
                 activeConversation = null;
             }
         }
-        owners.values().forEach(owner -> owner.release().getAsBoolean());
+        owners.values().forEach(owner -> {
+            owner.completion().stopTimer();
+            owner.release().getAsBoolean();
+        });
         owners.clear();
         news.values().forEach(NewsStreamEndpoint::stop);
         news.clear();

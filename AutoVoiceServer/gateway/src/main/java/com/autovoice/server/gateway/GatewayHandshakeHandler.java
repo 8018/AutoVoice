@@ -71,6 +71,7 @@ final class GatewayHandshakeHandler {
     private final long helloDeadlineMs;
     /** 是否允许在客户端声明 markdown_reply + news_stream_v1 时协商新闻流。 */
     private final boolean allowNews;
+    private final boolean allowTerminal;
 
     /** 原子连接配额；size()+put 不是原子操作，不能作为并发接入守卫。 */
     private final AtomicInteger activeConnections = new AtomicInteger();
@@ -90,6 +91,7 @@ final class GatewayHandshakeHandler {
                 : options.connectionQuota();
         this.helloDeadlineMs = options.helloDeadlineMs() < 1
                 ? VoiceGatewayHandler.DEFAULT_HELLO_DEADLINE_MS : options.helloDeadlineMs();
+        this.allowTerminal = options.turnTerminalEnabled();
         this.allowNews = options.newsEnabled();
         this.navigationTurns = options.navigationTurns();
         this.recorder = options.recorder();
@@ -308,6 +310,7 @@ final class GatewayHandshakeHandler {
                     && payload.get("capabilities") instanceof List<?> requested
                     && requested.contains(BusinessDialogue.CAPABILITY);
             var offered = payload.get("capabilities") instanceof List<?> list ? list : List.of();
+            st.terminalOffered = allowTerminal && offered.contains(TurnCompletion.CAPABILITY);
             st.turnContext = offered.contains(TurnContext.CAPABILITY);
             st.taskContext = offered.contains(TaskContext.CAPABILITY);
             st.navigationEdit = st.turnContext && st.navigation.proposals() && offered.contains(TurnContext.EDIT);
@@ -331,6 +334,7 @@ final class GatewayHandshakeHandler {
         var capabilities = new ArrayList<String>();
         st.newsEnabled = markdown && allowNews
                 && payload.get("capabilities") instanceof List<?> offered && offered.contains(NEWS);
+        if (st.terminalOffered) capabilities.add(TurnCompletion.CAPABILITY);
         if (st.newsEnabled) capabilities.add(NEWS);
         if (markdown) capabilities.add(Reply.MARKDOWN);
         if (ttsEndpoint.supportsStreaming() && payload.get("capabilities") instanceof List<?> ttsFormats
@@ -352,5 +356,6 @@ final class GatewayHandshakeHandler {
         // 时钟同步：携带服务器墙钟毫秒，客户端据此估算时钟偏移（设备端 telemetry 统一换算服务器时钟）
         ready.put("serverTime", System.currentTimeMillis());
         downlink.send(session, "ready", ready);
+        st.turnTerminal = st.terminalOffered;
     }
 }

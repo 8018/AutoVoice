@@ -364,6 +364,10 @@ public final class SegmentPipeline {
         }
     }
 
+    static SegmentResult timeoutReply() {
+        return new SegmentResult(FALLBACK_TEXT, FALLBACK_TEXT, null, null);
+    }
+
     /**
      * 兜底收敛：记一条决策事件（reason 区分 ASR / 仲裁失败）+ llm 路超时胜出事件
      * （B3 映射：safety 兜底同源，reason=llm_timeout，decision=兜底 reason），返回兜底话术。
