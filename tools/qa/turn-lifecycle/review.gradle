@@ -1,0 +1,15 @@
+allprojects { p ->
+    p.plugins.withId('java') {
+        p.tasks.register('reviewPaths') {
+            def runtime = p.sourceSets.main.runtimeClasspath + p.configurations.testRuntimeClasspath
+            dependsOn runtime
+            doLast {
+                def dir = p.rootDir.parentFile
+                new File(dir, p.name + '.cp').setText(runtime.asPath, 'UTF-8')
+                if (p.name == 'engine') {
+                    new File(dir, 'compiler.cp').setText(p.configurations.kotlinCompilerClasspath.asPath, 'UTF-8')
+                }
+            }
+        }
+    }
+}
