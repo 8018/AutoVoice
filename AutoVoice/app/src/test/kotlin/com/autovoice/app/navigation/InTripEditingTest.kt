@@ -33,6 +33,16 @@ class InTripEditingTest {
         assertTrue(sent.isEmpty())
     }
 
+    @Test fun samePathProgressBeforeConfirmationCannotSubmitTheDisplayedDraft() {
+        say("删除第二个")
+        previews.single()("路线")
+        val shown = panel!!
+        edit.presented(shown)
+        current = base.copy(waypoints = base.waypoints.drop(1))
+        assertEquals("行程已变化，请重新确认", edit.click(shown, shown.confirm))
+        assertTrue(sent.isEmpty())
+    }
+
     private fun say(text: String) = edit.accept(edit.capture(), text, null)
 
     private fun externalEditor() = InTripEditing({ active }, { current }, { panel = it },
