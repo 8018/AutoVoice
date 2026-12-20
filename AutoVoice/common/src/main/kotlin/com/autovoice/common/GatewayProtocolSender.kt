@@ -77,14 +77,14 @@ class GatewayProtocolSender(
         return frozen
     }
 
-    private fun sendInput(type: String, payload: MutableMap<String, Any?>, snapshot: TurnSnapshot?) {
+    private fun sendInput(type: String, payload: MutableMap<String, Any?>, snapshot: TurnSnapshot?, epoch: Long) {
         if (channel.supportsCapability(GatewayClient.TURN_CONTEXT_CAPABILITY)) {
             snapshot?.context?.let { context ->
                 if (context["turnId"].asString == payload["utteranceId"]) payload["turnContext"] = context
             }
         }
         if (!channel.supportsCapability(NavigationWire.CAPABILITY)) {
-            channel.send(type, payload)
+            channel.sendAt(epoch, type, payload)
             return
         }
         val proposal = snapshot?.navigation
@@ -101,7 +101,7 @@ class GatewayProtocolSender(
         } catch (_: IllegalArgumentException) {
             throw CloudRequestFailedException("Invalid navigation context")
         }
-        channel.sendEncoded(message)
+        channel.sendEncoded(message, epoch)
     }
 
     fun audioStart(
@@ -113,6 +113,7 @@ class GatewayProtocolSender(
         attempt: Int = 0,
         proposal: TurnSnapshot? = utteranceId?.let(::capture),
         position: SpeechPosition? = null,
+        epoch: Long = channel.requireEpoch(),
     ) {
         val payload = linkedMapOf<String, Any?>(
             "sessionId" to sessionId,
@@ -131,16 +132,16 @@ class GatewayProtocolSender(
             payload["latitude"] = latitude
             payload["longitude"] = longitude
         }
-        sendInput("audio_start", payload, proposal)
+        sendInput("audio_start", payload, proposal, epoch)
         segmentBytes = 0
     }
 
-    fun audioChunk(pcm: ByteArray) {
-        channel.send(pcm)
+    fun audioChunk(pcm: ByteArray, epoch: Long = channel.requireEpoch()) {
+        channel.sendAt(epoch, pcm)
         segmentBytes += pcm.size
     }
 
-    fun audioEnd(sessionId: String) = channel.send(
+    fun audioEnd(sessionId: String, epoch: Long = channel.requireEpoch()) = channel.sendAt(epoch,
         "audio_end",
         mapOf("sessionId" to sessionId, "durationMs" to segmentBytes * 1000 / (2L * sampleRate)),
     )
@@ -153,7 +154,8 @@ class GatewayProtocolSender(
         segmentId: String,
         text: String,
         language: String,
-        proposal: TurnSnapshot? = capture(requestId),
+        proposal: TurnSnapshot? = capture(utteranceId),
+        epoch: Long = channel.requireEpoch(),
     ) {
         check(channel.supportsCapability(TEXT_RECOGNITION_CAPABILITY)) {
             "UNSUPPORTED_CAPABILITY: text input is unavailable on this connection"
@@ -173,7 +175,7 @@ class GatewayProtocolSender(
                 "contextVersion" to 1,
                 "context" to emptyMap<String, Any>(),
             ),
-            proposal,
+            proposal, epoch,
         )
     }
 
@@ -186,14 +188,14 @@ class GatewayProtocolSender(
             (chatId?.let { mapOf("chatId" to it) } ?: emptyMap()),
     )
 
-    fun cancelTurn(segmentId: String, reason: String = "device_local_won") = channel.send(
+    fun cancelTurn(segmentId: String, reason: String = "device_local_won", epoch: Long = channel.requireEpoch()) = channel.sendAt(epoch,
         "cancel_turn",
         mapOf("segmentId" to segmentId, "reason" to reason),
     )
 
-    fun commitTurn(segmentId: String, utteranceId: String) {
+    fun commitTurn(segmentId: String, utteranceId: String, epoch: Long = channel.requireEpoch()) {
         require(segmentId.isNotBlank() && utteranceId.isNotBlank())
-        channel.send("turn_commit", mapOf("segmentId" to segmentId, "utteranceId" to utteranceId))
+        channel.sendAt(epoch, "turn_commit", mapOf("segmentId" to segmentId, "utteranceId" to utteranceId))
     }
 
     fun newsStart(segmentId: String, utteranceId: String) {

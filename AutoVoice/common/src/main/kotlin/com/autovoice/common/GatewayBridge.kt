@@ -1,25 +1,25 @@
 package com.autovoice.common
 
-import java.util.logging.Level
-import java.util.logging.Logger
+import com.autovoice.common.api.TurnRetired
 import com.autovoice.gatewayclient.GatewayClient
 import com.autovoice.gatewayclient.GatewayException
 import com.autovoice.gatewayclient.GatewayPayloadParser
 import com.autovoice.gatewayclient.NavigationProposalWire
-import com.autovoice.protocol.navigation.NavigationWire
-import com.autovoice.voicecore.ProposalReply
 import com.autovoice.messaging.ListenerRegistration
 import com.autovoice.messaging.MessageDispatcher
 import com.autovoice.messaging.MessageListener
+import com.autovoice.protocol.navigation.NavigationWire
 import com.autovoice.voicecore.AudioReply
 import com.autovoice.voicecore.AudioStreamEnd
 import com.autovoice.voicecore.GatewayMessage
+import com.autovoice.voicecore.ProposalReply
 import com.autovoice.voicecore.Reply
 import com.autovoice.voicecore.StreamingAudioReply
 import com.google.gson.JsonObject
 import java.util.concurrent.ConcurrentHashMap
-import java.util.concurrent.ConcurrentLinkedQueue
 import java.util.concurrent.atomic.AtomicReference
+import java.util.logging.Level
+import java.util.logging.Logger
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.CompletableDeferred
 import kotlinx.coroutines.CoroutineScope
@@ -37,6 +37,7 @@ internal class PendingSlot<T>(
     val segmentId: String,
     val utteranceId: String,
     val deferred: CompletableDeferred<T>,
+    val epoch: Long?,
 )
 
 /** Correlate an inbound message with one request slot; missing id is accepted only if unambiguous. */
@@ -49,30 +50,10 @@ private fun <T> findSlot(
     return slots.values.singleOrNull()
 }
 
-private fun isForSlot(payload: JsonObject, slot: PendingSlot<*>): Boolean {
-    val messageSegmentId = payload.get("segmentId")?.takeIf { it.isJsonPrimitive }?.asString
-    if (messageSegmentId == null) return true
-    if (messageSegmentId != slot.segmentId) {
-        logger.fine(
-            "丢弃不属于当前话语的消息（segmentId=$messageSegmentId, 期望=${slot.segmentId}）",
-        )
-        return false
-    }
-    return true
-}
-
 /**
- * 网关事件桥：构造时一次性订阅 [GatewayClient.messages]（SharedFlow replay=1），
- * 按消息类型分发；ASR/NLU 模块由 VoiceEngine 的云端候选链装配并分别注册。
- * 桥只保留协议请求槽及音频流关联；错误由对应监听器通知等待槽快速失败。
- *
- * 消息关联（protocol.md §3.2）：reply / error 按 payload 中的 `segmentId` 与当前话语的等待槽对账——
- * 携带的 segmentId 与本轮不一致（上一轮迟到的消息）→ 丢弃并 Log.d；未携带 segmentId（服务端
- * 合成的传输错误 / 旧版服务端）→ 无法对账，按当前槽处理（保留快速失败语义）。同一时刻至多一个
- * 等待槽；多个重叠等待槽按 segmentId 隔离。
- *
- * TTS 槽（A3）：tts_response 走独立的 [pendingTts] 槽，与话语 reply 槽互不干扰
- * （tts 播报与话语回复是两条独立时间线），各自按 segmentId 对账。
+ * Dispatch shared transport events by epoch and exact segment. Legacy untagged replies
+ * may use a single unambiguous wait. Control frames always require the full identity.
+ * Business content, chat and standalone TTS have independent lifetimes.
  */
 class GatewayBridge(
     private val client: GatewayClient,
@@ -91,17 +72,21 @@ class GatewayBridge(
 
     private class ActiveStream(
         val segmentId: String,
-        val utteranceId: String,
         val chunks: Channel<ByteArray>,
         val completion: CompletableDeferred<AudioStreamEnd>,
+        val epoch: Long,
+        val wait: TurnWaitRegistry.Wait? = null,
         val held: StreamingAudioReply? = null,
+        var end: AudioStreamEnd? = null,
     )
 
-    private val pendingReplies = ConcurrentHashMap<String, PendingSlot<Reply>>()
-    private val segmentByTurn = ConcurrentHashMap<String, String>()
-    private val recentTurns = ConcurrentLinkedQueue<String>()
+    internal val waits = TurnWaitRegistry(client, scope)
+    private val segmentByTurn = LinkedHashMap<String, Pair<Long, String>>()
+    private val streams = ConcurrentHashMap<String, ActiveStream>()
+    // Untagged PCM belongs only to the last start. Never fall back to a previous stream.
+    private val binaryTarget = AtomicReference<ActiveStream?>(null)
     private val pendingTts = ConcurrentHashMap<String, PendingSlot<AudioReply>>()
-    private val activeStream = AtomicReference<ActiveStream?>(null)
+    private val chatStream = AtomicReference<ActiveStream?>(null)
     private sealed interface ChatReadyEvent {
         data class Ready(val chatId: String) : ChatReadyEvent
         data class Failed(val chatId: String, val error: GatewayRemoteException) : ChatReadyEvent
@@ -129,11 +114,12 @@ class GatewayBridge(
     }
 
     init {
+        dispatcher.register(setOf("turn_terminal")) { waits.terminal(it.payload, it.connectionEpoch) }
         dispatcher.register(setOf("reply", "error")) { message ->
             if (message.type == "error") handleSpeechError(message)
-            else replySlot(message.payload)?.let { slot ->
+            else replySlot(message)?.let { slot ->
                 if (!handleProposal(message, slot)) {
-                    parser.reply(message.payload)?.let { slot.deferred.complete(it) }
+                    parser.reply(message.payload)?.let { slot.succeed(it) }
                 }
             }
         }
@@ -143,7 +129,7 @@ class GatewayBridge(
         dispatcher.register(ttsListener.messageTypes, ttsListener)
         dispatcher.register(chatListener.messageTypes, chatListener)
         dispatcher.register(audioListener.messageTypes, audioListener)
-        scope.launch {
+        scope.launch(start = kotlinx.coroutines.CoroutineStart.UNDISPATCHED) {
             client.messages.collect { message ->
                 if (client.navigationProposals && message.type == "reply_partial" &&
                     message.payload["chat"]?.asBoolean != true) return@collect
@@ -157,12 +143,10 @@ class GatewayBridge(
         val cause = CancellationException("gateway owner closed")
         finishChat()
         chatReady.cancel(cause)
-        pendingReplies.values.forEach { it.deferred.cancel(cause) }
+        waits.close()
         pendingTts.values.forEach { it.deferred.cancel(cause) }
-        pendingReplies.clear()
         pendingTts.clear()
-        segmentByTurn.clear()
-        recentTurns.clear()
+        synchronized(segmentByTurn) { segmentByTurn.clear() }
     }
 
     /** Additional observers may subscribe without becoming part of the gateway transport. */
@@ -204,49 +188,62 @@ class GatewayBridge(
     }
 
     /** Protocol-level request correlation; semantic interpretation belongs to cloud speech engines. */
-    internal fun replySlot(payload: JsonObject): PendingSlot<Reply>? =
-        findSlot(payload, pendingReplies)?.takeIf { isForSlot(payload, it) }
+    internal fun replySlot(message: GatewayMessage) =
+        waits.find(message.payload, message.connectionEpoch, legacy = true)?.takeIf { it.pending }
 
-    /** 注册当前话语的回复等待槽（先于发送注册，避免 reply 先到被丢）。 */
     fun newReplySlot(segmentId: String, utteranceId: String = ""): CompletableDeferred<Reply> {
-        val deferred = CompletableDeferred<Reply>()
-        pendingReplies[segmentId] = PendingSlot(segmentId, utteranceId, deferred)
-        if (utteranceId.isNotBlank()) {
-            segmentByTurn[utteranceId] = segmentId
-            recentTurns.add(utteranceId)
-            while (recentTurns.size > 128) {
-                recentTurns.poll()?.let { old -> segmentByTurn.remove(old) }
+        // The legacy two-ID API also decodes ordinary text replies whose three IDs coincide.
+        // Production text submissions always register their actual independent requestId.
+        val wait = waits.open(segmentId, utteranceId, legacyReply = true)
+        try {
+            bind(wait)
+        } catch (failure: Throwable) {
+            wait.fail(failure)
+        }
+        return wait.deferred
+    }
+
+    internal fun bind(wait: TurnWaitRegistry.Wait): Long {
+        val epoch = wait.bind()
+        if (wait.utteranceId.isNotBlank()) synchronized(segmentByTurn) {
+            val entry = epoch to wait.segmentId
+            segmentByTurn.remove(wait.utteranceId)
+            segmentByTurn[wait.utteranceId] = entry
+            if (segmentByTurn.size > 128) segmentByTurn.remove(segmentByTurn.keys.first())
+            wait.deferred.invokeOnCompletion { error ->
+                if (error != null) synchronized(segmentByTurn) { segmentByTurn.remove(wait.utteranceId, entry) }
+            }
+        }
+        return epoch
+    }
+
+    fun segmentForTurn(turnId: String): String? = synchronized(segmentByTurn) {
+        segmentByTurn[turnId]?.takeIf { it.first == client.connectionEpoch }?.second
+    }
+
+    fun clearReplySlot(deferred: CompletableDeferred<Reply>) = waits.clear(deferred)
+
+    fun cancelStream(segmentId: String) {
+        streams[segmentId]?.wait?.fail(TurnRetired("stream cancelled"))
+    }
+
+    fun newTtsSlot(segmentId: String, utteranceId: String = ""): CompletableDeferred<AudioReply> {
+        val deferred = CompletableDeferred<AudioReply>()
+        val slot = PendingSlot(segmentId, utteranceId, deferred, client.connectionEpoch)
+        pendingTts[segmentId] = slot
+        slot.epoch?.let { epoch ->
+            val hook = client.onEpochClosed(epoch) { _, error -> deferred.completeExceptionally(error) }
+            deferred.invokeOnCompletion {
+                pendingTts.remove(segmentId, slot)
+                hook.close()
             }
         }
         return deferred
     }
 
-    fun segmentForTurn(turnId: String): String? = segmentByTurn[turnId]
-
-    fun clearReplySlot(deferred: CompletableDeferred<Reply>) {
-        pendingReplies.entries.firstOrNull { it.value.deferred === deferred }?.let {
-            pendingReplies.remove(it.key, it.value)
-        }
-    }
-
-    fun cancelStream(segmentId: String) {
-        val stream = activeStream.get() ?: return
-        if (stream.segmentId != segmentId || !activeStream.compareAndSet(stream, null)) return
-        val error = CancellationException("audio stream cancelled: $segmentId")
-        stream.chunks.close(error)
-        stream.completion.completeExceptionally(error)
-    }
-
-    /** 注册独立 TTS 播报槽（tts_response 对账用，与 reply 槽隔离）。 */
-    fun newTtsSlot(segmentId: String, utteranceId: String = ""): CompletableDeferred<AudioReply> {
-        val deferred = CompletableDeferred<AudioReply>()
-        pendingTts[segmentId] = PendingSlot(segmentId, utteranceId, deferred)
-        return deferred
-    }
-
     fun clearTtsSlot(deferred: CompletableDeferred<AudioReply>) {
         pendingTts.entries.firstOrNull { it.value.deferred === deferred }?.let {
-            pendingTts.remove(it.key, it.value)
+            if (pendingTts.remove(it.key, it.value)) deferred.cancel()
         }
     }
 
@@ -273,7 +270,8 @@ class GatewayBridge(
 
     fun finishChat() {
         activeChatId.set(null)
-        activeStream.getAndSet(null)?.let { stream ->
+        chatStream.getAndSet(null)?.let { stream ->
+            binaryTarget.compareAndSet(stream, null)
             val stopped = CancellationException("realtime chat finished")
             stream.chunks.close(stopped)
             stream.completion.completeExceptionally(stopped)
@@ -281,7 +279,7 @@ class GatewayBridge(
     }
 
     /** Only negotiated proposals may carry navigation. Reject direct actions on every connection. */
-    private fun handleProposal(msg: GatewayMessage, slot: PendingSlot<Reply>): Boolean {
+    private fun handleProposal(msg: GatewayMessage, slot: TurnWaitRegistry.Wait): Boolean {
         val body = msg.payload
         val extension = body.has("navigationProposal") || body.has("navigationContext") ||
             body["kind"]?.takeIf { it.isJsonPrimitive }?.asString == "navigation"
@@ -293,76 +291,95 @@ class GatewayBridge(
         val proposal = if (negotiated) NavigationProposalWire.decode(msg.type, body) else null
         if (proposal == null || proposal.reference.turnId() != slot.utteranceId ||
             body["segmentId"]?.takeIf { it.isJsonPrimitive }?.asString != slot.segmentId) {
-            slot.deferred.completeExceptionally(GatewayRemoteException("INVALID_PROPOSAL", "Rejected navigation frame"))
+            slot.fail(GatewayRemoteException("INVALID_PROPOSAL", "Rejected navigation frame"))
         } else {
-            slot.deferred.complete(ProposalReply(GatewayMessage(msg.type, proposal.payload)))
+            slot.succeed(ProposalReply(GatewayMessage(msg.type, proposal.payload)))
         }
-        cancelStream(slot.segmentId)
         return true
     }
 
     private fun handleAudioReply(msg: GatewayMessage) {
+        if (msg.connectionEpoch != client.connectionEpoch) return
         when (msg.type) {
             "audio_reply_start" -> {
-                if (msg.payload.get("chat")?.takeIf { it.isJsonPrimitive }?.asBoolean == true) {
-                    val segmentId = msg.payload.get("segmentId")?.asString ?: return
-                    val chunks = Channel<ByteArray>(AUDIO_REPLY_QUEUE_CAPACITY)
-                    val completion = CompletableDeferred<AudioStreamEnd>()
-                    val reply = parser.streamStart(msg.payload, chunks, completion) ?: return
-                    val stream = ActiveStream(segmentId, "", chunks, completion)
-                    activeStream.getAndSet(stream)?.let { previous ->
+                binaryTarget.set(null)
+                val chat = msg.payload["chat"]?.asBoolean == true
+                val slot = if (chat) null else replySlot(msg) ?: return
+                val segment = slot?.segmentId ?: msg.payload.id("segmentId") ?: return
+                val chunks = Channel<ByteArray>(AUDIO_REPLY_QUEUE_CAPACITY)
+                val completion = CompletableDeferred<AudioStreamEnd>()
+                val reply = parser.streamStart(msg.payload, chunks, completion) ?: return
+                val stream = ActiveStream(segment, chunks, completion,
+                    msg.connectionEpoch, slot, reply.takeIf { !chat && client.navigationProposals })
+                if (slot == null) {
+                    chatStream.getAndSet(stream)?.let { previous ->
                         val replaced = CancellationException("replaced by realtime response")
                         previous.chunks.close(replaced)
                         previous.completion.completeExceptionally(replaced)
                     }
+                    binaryTarget.set(stream)
                     onChatReply(reply)
                     return
                 }
-                val slot = findSlot(msg.payload, pendingReplies) ?: return
-                if (!isForSlot(msg.payload, slot)) return
-                val chunks = Channel<ByteArray>(AUDIO_REPLY_QUEUE_CAPACITY)
-                val completion = CompletableDeferred<AudioStreamEnd>()
-                val reply = parser.streamStart(msg.payload, chunks, completion) ?: return
-                val stream = ActiveStream(slot.segmentId, slot.utteranceId, chunks, completion,
-                    held = reply.takeIf { client.navigationProposals })
-                activeStream.getAndSet(stream)?.let { previous ->
-                    if (previous.held != null) pendingReplies[previous.segmentId]?.deferred?.cancel()
-                    previous.chunks.close(CancellationException("replaced by a newer stream"))
-                    previous.completion.completeExceptionally(
-                        CancellationException("replaced by a newer stream"),
-                    )
+                if (streams.putIfAbsent(segment, stream) != null) return
+                binaryTarget.set(stream)
+                val accepted = slot.beginStream(reply.takeIf { stream.held == null }) { failure ->
+                    streams.remove(segment, stream)
+                    binaryTarget.compareAndSet(stream, null)
+                    val end = stream.end
+                    if (failure == null && end != null) {
+                        chunks.close()
+                        completion.complete(end)
+                    } else {
+                        val cause = failure ?: TurnRetired("stream replaced by result")
+                        if (failure != null) synchronized(segmentByTurn) {
+                            segmentByTurn.remove(slot.utteranceId, msg.connectionEpoch to segment)
+                        }
+                        chunks.cancel(CancellationException("audio stream stopped", cause))
+                        completion.completeExceptionally(cause)
+                    }
                 }
-                if (stream.held == null) slot.deferred.complete(reply)
+                if (accepted) {
+                    chunks.invokeOnClose { cause ->
+                        if (cause != null) slot.fail(TurnRetired("content consumer closed"))
+                    }
+                } else {
+                    streams.remove(segment, stream)
+                    binaryTarget.compareAndSet(stream, null)
+                }
             }
             "audio_reply_chunk" -> {
-                val stream = activeStream.get() ?: return
-                msg.binary?.let { bytes ->
-                    val result = stream.chunks.trySend(bytes)
-                    if (result.isFailure && !result.isClosed && activeStream.compareAndSet(stream, null)) {
-                        val overflow = GatewayException("audio reply queue overflow: ${stream.segmentId}")
-                        if (stream.held != null) pendingReplies[stream.segmentId]?.deferred?.completeExceptionally(overflow)
+                val stream = binaryTarget.get()?.takeIf { it.epoch == msg.connectionEpoch } ?: return
+                val bytes = msg.binary?.takeIf { it.isNotEmpty() } ?: return
+                if (stream.chunks.trySend(bytes).isSuccess) stream.wait?.progress()
+                else {
+                    val overflow = GatewayException("audio reply queue overflow")
+                    stream.wait?.fail(overflow)
+                    if (chatStream.compareAndSet(stream, null)) {
+                        binaryTarget.compareAndSet(stream, null)
                         stream.chunks.close(overflow)
                         stream.completion.completeExceptionally(overflow)
                     }
                 }
             }
             "audio_reply_end" -> {
-                val slot = replySlot(msg.payload)
-                if (slot != null && handleProposal(msg, slot)) return
-                val stream = activeStream.get() ?: return
-                val msgSegmentId = msg.payload.get("segmentId")?.takeIf { it.isJsonPrimitive }?.asString
-                    ?: return
-                if (msgSegmentId != stream.segmentId) return
-                if (activeStream.compareAndSet(stream, null)) {
-                    val end = parser.streamEnd(msg.payload)
-                    stream.completion.complete(end)
+                val segment = msg.payload.id("segmentId") ?: return
+                val slot = waits.find(msg.payload, msg.connectionEpoch)
+                if (slot != null && slot.pending && handleProposal(msg, slot)) return
+                val end = parser.streamEnd(msg.payload)
+                if (slot != null) {
+                    val stream = streams[segment]?.takeIf { it.wait === slot } ?: return
+                    stream.end = end
+                    slot.end(stream.held?.copy(asrText = end.asrText))
+                } else {
+                    val stream = chatStream.get() ?: return
+                    if (segment != stream.segmentId || stream.epoch != msg.connectionEpoch ||
+                        !chatStream.compareAndSet(stream, null)) return
+                    binaryTarget.compareAndSet(stream, null)
                     stream.chunks.close()
-                    stream.held?.let { held ->
-                        slot?.deferred?.complete(held.copy(asrText = end.asrText))
-                    }
+                    stream.completion.complete(end)
                 }
             }
-            else -> Unit
         }
     }
 
@@ -372,7 +389,8 @@ class GatewayBridge(
                 msg.payload.get("chatId")?.takeIf { it.isJsonPrimitive }?.asString ?: "",
             ))
             "chat_speech_started" -> {
-                activeStream.getAndSet(null)?.let { stream ->
+                chatStream.getAndSet(null)?.let { stream ->
+                    binaryTarget.compareAndSet(stream, null)
                     val interrupted = CancellationException("user speech started")
                     stream.chunks.close(interrupted)
                     stream.completion.completeExceptionally(interrupted)
@@ -397,7 +415,7 @@ class GatewayBridge(
 
     private fun handleTtsResponse(msg: GatewayMessage) {
         val slot = findSlot(msg.payload, pendingTts) ?: return
-        if (!isForSlot(msg.payload, slot)) return
+        if (slot.epoch != null && slot.epoch != msg.connectionEpoch) return
         parser.tts(msg.payload)?.let { slot.deferred.complete(it) }
     }
 
@@ -414,18 +432,8 @@ class GatewayBridge(
             }
             return
         }
-        val messageSegment = msg.payload.get("segmentId")
-            ?.takeIf { value -> value.isJsonPrimitive }?.asString
-        val affected = if (messageSegment == null) pendingReplies.values.toList()
-        else listOfNotNull(pendingReplies[messageSegment])
-        affected.forEach { it.deferred.completeExceptionally(error) }
-        activeStream.get()?.takeIf {
-            messageSegment == null || messageSegment == it.segmentId
-        }?.let { stream ->
-            if (!activeStream.compareAndSet(stream, null)) return@let
-            stream.chunks.close(error)
-            stream.completion.completeExceptionally(error)
-        }
+        val transport = code == "CONNECTION_FAILED" || code == "CONNECTION_CLOSED"
+        waits.find(msg.payload, msg.connectionEpoch, legacy = transport)?.fail(error)
     }
 
     private fun handleTtsError(msg: GatewayMessage) {
@@ -434,9 +442,11 @@ class GatewayBridge(
         val message = msg.payload.get("message")?.takeIf { it.isJsonPrimitive }?.asString ?: "网关错误"
         val error = GatewayRemoteException(code, "$message [$code]")
         val segmentId = msg.payload.get("segmentId")?.takeIf { it.isJsonPrimitive }?.asString
-        val affected = if (segmentId == null) pendingTts.values.toList()
-        else listOfNotNull(pendingTts[segmentId])
-        affected.forEach { it.deferred.completeExceptionally(error) }
+        val affected = if (segmentId == null && code.startsWith("CONNECTION_")) {
+            pendingTts.values.filter { it.epoch == msg.connectionEpoch }
+        } else listOfNotNull(segmentId?.let(pendingTts::get))
+        affected.filter { it.epoch == null || it.epoch == msg.connectionEpoch }
+            .forEach { it.deferred.completeExceptionally(error) }
     }
 
 }

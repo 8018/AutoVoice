@@ -1,12 +1,14 @@
 package com.autovoice.common
 
+import com.autovoice.common.api.TurnRetired
+import com.autovoice.common.api.TurnWaitOwner
 import com.autovoice.gatewayclient.GatewayClient
-import com.autovoice.gatewayclient.GatewayConnectionState
 import com.autovoice.gatewayclient.GatewayException
 import com.autovoice.voicecore.Reply
 import com.autovoice.voicecore.session.CloudRequestFailedException
 import com.autovoice.voicecore.session.CloudUnavailableException
 import java.util.UUID
+import kotlin.coroutines.coroutineContext
 import kotlinx.coroutines.CancellationException
 
 /** One explicit text request over the shared gateway. It owns no audio or ASR lifecycle. */
@@ -18,23 +20,28 @@ class GatewayBusinessTextChannel(
     private val sessionId: () -> String,
     private val onTransportFailure: (Throwable) -> Unit,
 ) {
-    suspend fun run(requestId: String, text: String, language: String = "zh-CN"): Reply {
-        require(requestId.isNotBlank() && text.isNotBlank())
+    suspend fun run(requestId: String, text: String, language: String = "zh-CN", utteranceId: String = requestId): Reply {
+        require(utteranceId.isNotBlank() && requestId.isNotBlank() && text.isNotBlank())
         val segmentId = "text-${UUID.randomUUID()}"
-        val proposal = protocol.capture(requestId)
-        val slot = bridge.newReplySlot(segmentId, requestId)
+        val wait = bridge.waits.open(segmentId, utteranceId, requestId, coroutineContext[TurnWaitOwner])
         var sent = false
         try {
-            ensureReady()
-            if (!client.supportsCapability(GatewayProtocolSender.TEXT_RECOGNITION_CAPABILITY)) {
-                throw CloudRequestFailedException("UNSUPPORTED_CAPABILITY: server does not accept text")
+            return wait.execute {
+                val proposal = protocol.capture(utteranceId)
+                ensureReady()
+                bridge.bind(wait)
+                if (!client.supportsCapability(GatewayProtocolSender.TEXT_RECOGNITION_CAPABILITY)) {
+                    throw CloudRequestFailedException("UNSUPPORTED_CAPABILITY: server does not accept text")
+                }
+                protocol.textRequest(sessionId(), requestId, utteranceId, segmentId, text, language,
+                    proposal, wait.activeEpoch())
+                sent = true
             }
-            protocol.textRequest(sessionId(), requestId, requestId, segmentId, text, language, proposal)
-            sent = true
-            return slot.await()
+        } catch (retired: TurnRetired) {
+            throw retired
         } catch (cancelled: CancellationException) {
-            if (sent && client.connectionState.value == GatewayConnectionState.READY) {
-                runCatching { protocol.cancelTurn(segmentId, "text_request_discarded") }
+            if (wait.fail(cancelled) && sent) {
+                runCatching { protocol.cancelTurn(segmentId, "text_request_discarded", requireNotNull(wait.epoch)) }
             }
             throw cancelled
         } catch (error: GatewayRemoteException) {
@@ -46,8 +53,6 @@ class GatewayBusinessTextChannel(
         } catch (error: GatewayException) {
             onTransportFailure(error)
             throw CloudUnavailableException("text connection lost; request will not be replayed", error)
-        } finally {
-            bridge.clearReplySlot(slot)
         }
     }
 }

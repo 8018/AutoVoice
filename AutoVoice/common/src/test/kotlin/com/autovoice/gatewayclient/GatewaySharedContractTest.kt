@@ -16,6 +16,18 @@ import org.junit.jupiter.api.Test
  * 确保客户端 GatewayPayloadParser 与共享协议夹具持续同步，不发生静默漂移。
  */
 class GatewaySharedContractTest {
+    @Test fun terminalFixturesUseStrictCorrelationFields() {
+        val dir = sharedFixturesDir()
+        for (name in listOf("voice", "text", "no-id", "empty-id", "bad-reason")) {
+            val valid = name == "voice" || name == "text"
+            val file = File(if (valid) dir else File(dir, "invalid"), "gateway-turn-terminal-$name.json")
+            val body = JsonParser.parseString(file.readText()).asJsonObject["payload"].asJsonObject
+            assertEquals(valid, com.autovoice.common.terminalReason(body) != null)
+            body.addProperty("extra", true)
+            assertNull(com.autovoice.common.terminalReason(body))
+        }
+    }
+
     @Test fun initialNavigationContextKeepsAnExplicitNullBase() {
         val data = mapOf("navigationContext" to mapOf("turnId" to "t1", "base" to null))
         val encoded = JsonParser.parseString(NavigationProposalWire.encode("audio_start", data)).asJsonObject
