@@ -201,6 +201,33 @@ class TurnWaitRegistryTest {
         }
     }
 
+    @Test fun retiredBeforeStreamingOwnerAttaches() = runTest {
+        with(Fixture(backgroundScope)) {
+            for (earlyHead in listOf(false, true)) {
+                val id = "old-$earlyHead"
+                speech.beginStreamingTurn(id)
+                speech.appendStreamingAudio(ByteArray(32_000))
+                speech.finishStreamingTurn(id)
+                runCurrent()
+                val segment = requireNotNull(bridge.segmentForTurn(id))
+                if (earlyHead) {
+                    wire.start(segment)
+                    runCurrent()
+                    assertEquals(0, speech.uploadCount)
+                } else assertEquals(1, speech.uploadCount)
+                val owner = TurnWaitOwner()
+                owner.retire()
+                val result = withContext(owner) { runCatching { speech.run(ByteArray(32_000), id) } }
+                runCurrent()
+                assertTrue(result.exceptionOrNull() is TurnRetired)
+                assertEquals(0, speech.uploadCount)
+                assertEquals(0 to 0, bridge.waits.snapshot())
+            }
+            assertEquals(2, wire.sent.count { "audio_start" in it })
+            assertFalse(wire.sent.any { "cancel_turn" in it })
+        }
+    }
+
     @Test fun retirementBeforeDispatchAndDuringWaitDoesNotReplay() = runTest {
         with(Fixture(backgroundScope)) {
             val obsolete = TurnWaitOwner().apply { retire() }
