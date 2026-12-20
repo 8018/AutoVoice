@@ -2,13 +2,15 @@ package com.autovoice.server.gateway;
 
 import java.util.EnumMap;
 import java.util.Map;
+import java.util.concurrent.CompletionStage;
 import java.util.concurrent.TimeUnit;
+import java.util.function.Supplier;
 
 /** Per handler. Never enter a writer, admission or provider lock while holding this monitor. */
 final class GatewayDrain {
     private enum State { OPEN, WAITING, SAFE, FORCED }
     private State state = State.OPEN;
-    private int producers, slots, receipts;
+    private int producers, travelProducers, slots, receipts;
     private final EnumMap<OutboundFrame.Result, Long> results = new EnumMap<>(OutboundFrame.Result.class);
 
     synchronized void begin(java.util.concurrent.ScheduledExecutorService timer, long millis, Runnable force) {
@@ -37,6 +39,25 @@ final class GatewayDrain {
     // Register before the dispatching producer leaves, including already completed stages.
     void observe(java.util.concurrent.CompletionStage<?> delivery) {
         if (enter(true)) delivery.whenComplete((value, failure) -> leave());
+    }
+
+    // Count before dispatch. Cancellation of output alone does not stop a running guide.
+    void trackTravel(Supplier<CompletionStage<Void>> dispatch) {
+        synchronized (this) {
+            if (!enter(true)) return;
+            travelProducers++;
+        }
+        try {
+            dispatch.get().whenComplete((ignored, failure) -> travelFinished());
+        } catch (RuntimeException | Error failure) {
+            travelFinished();
+            throw failure;
+        }
+    }
+
+    private synchronized void travelFinished() {
+        travelProducers--;
+        leave();
     }
 
     void execute(java.util.concurrent.Executor executor, Runnable action) {
@@ -87,6 +108,6 @@ final class GatewayDrain {
 
     synchronized Map<String, Object> snapshot() {
         return Map.of("state", state.name(), "producers", producers, "slots", slots,
-                "pendingReceipts", receipts, "receipts", Map.copyOf(results));
+                "travelProducers", travelProducers, "pendingReceipts", receipts, "receipts", Map.copyOf(results));
     }
 }

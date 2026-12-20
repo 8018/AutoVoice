@@ -81,8 +81,8 @@ final class GatewayStreamEndpoint implements AutoCloseable {
         if (permit == null || !segmentId.equals(permit.segmentId())) return;
         for (var owner : st.owners.values()) {
             if (owner.permit() == permit) {
-                permit.admit(() -> owner.operations().admitTravel(
-                        () -> online.admitTravel(owner.context(), utteranceId)));
+                permit.admit(() -> downlink.drain.trackTravel(() -> owner.operations().admitTravel(
+                        () -> online.admitTravel(owner.context(), utteranceId))));
                 return;
             }
         }
@@ -154,6 +154,7 @@ final class GatewayStreamEndpoint implements AutoCloseable {
                         downlink.guarded(st.writer, ref, this::allowed).send(session, "document_stream", payload);
                         if ("complete".equals(operation) || "error".equals(operation)) {
                             st.travelReady.remove(utteranceId, outputPermit);
+                            owner.operations().finishLegacyDocument();
                             if ("error".equals(operation)) st.cancelProvider(st.owners.get(ref));
                         }
                     });
