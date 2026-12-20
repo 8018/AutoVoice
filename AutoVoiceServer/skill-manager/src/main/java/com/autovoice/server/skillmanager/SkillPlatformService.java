@@ -235,11 +235,16 @@ public final class SkillPlatformService implements AutoCloseable {
             }
             ObjectNode changes = JSON.createObjectNode();
             changes.put("initial", true);
+            var tools = changes.putArray("tools");
+            for (var sources : List.of(active.sources(), active.chatSources()))
+                for (var source : sources) for (var tool : source.tools())
+                    tools.addObject().put("connectionId", source.id()).put("name", tool.name());
             var connections = changes.putArray("connections");
             for (var c : store.connections()) connections.add(c.id());
             changes.putArray("prompts").add("business").add("chat");
             var skills = changes.putArray("skills");
-            for (var skill : active.skills()) skills.addObject().put("id", skill.id()).put("action", "update");
+            for (var skill : active.skills()) skills.addObject().put("id", skill.id())
+                    .put("revision", skill.revision()).put("action", "update");
             String businessRaw = rawPrompt("business");
             String chatRaw = rawPrompt("chat");
             var compiled = compiler.compile(null, businessRaw, chatRaw, changes, 0, "initial",
@@ -541,6 +546,8 @@ public final class SkillPlatformService implements AutoCloseable {
             if (binding == null || binding.sourceId() == null || binding.toolName() == null
                     || binding.sourceId().isBlank() || binding.toolName().isBlank()) throw bad("工具绑定无效");
             if (RESERVED_TOOL_NAMES.contains(binding.toolName())) throw bad("保留工具不可绑定");
+            if (latest != null && !latest.bindingIssues().isEmpty() && binding.toolRevision() <= 0)
+                throw bad("请明确选择工具修订以重新绑定");
             ToolRevision tool = binding.toolRevision() > 0
                     ? store.tool(binding.sourceId(), binding.toolName(), (int) binding.toolRevision()) : null;
             if (tool == null && binding.toolRevision() <= 0) {
@@ -585,6 +592,7 @@ public final class SkillPlatformService implements AutoCloseable {
         if (store.latestSkill(newId) != null) throw conflict("技能 ID 已存在");
         var source = store.latestSkill(sourceId);
         if (source == null) throw notFound("技能不存在");
+        if (!source.bindingIssues().isEmpty()) throw conflict("请先重新绑定失效工具");
         var copy = new SkillRevision(newId, 1, source.range(), source.name(), source.description(),
                 source.instructions(), source.bindings(), false, source.examples(), source.scope());
         store.appendSkillRevision(copy);
@@ -607,7 +615,9 @@ public final class SkillPlatformService implements AutoCloseable {
         boolean blocked = false;
         String reason = "";
         if ("restore".equals(action)) {
-            if (!SkillRouter.isSupportedRange(range) && !"chat".equals(range)) {
+            if (!latest.bindingIssues().isEmpty()) {
+                blocked = true; reason = latest.bindingIssues().getFirst().kind();
+            } else if (!SkillRouter.isSupportedRange(range) && !"chat".equals(range)) {
                 blocked = true; reason = "unsupported_range";
             } else if (active != null && active.routes().stream().anyMatch(r -> r.range().equals(range)
                     && !r.skillId().equals(id))) {
