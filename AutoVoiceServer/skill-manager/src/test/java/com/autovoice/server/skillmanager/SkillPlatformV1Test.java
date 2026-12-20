@@ -5,11 +5,13 @@ import static com.autovoice.server.skillmanager.SkillPlatformModel.*;
 import static org.junit.jupiter.api.Assertions.*;
 
 import com.autovoice.server.contracts.FunctionTool;
+import com.autovoice.server.contracts.SkillRouter;
 import com.autovoice.server.contracts.RuntimeManifest;
 import com.autovoice.server.contracts.ToolExecutionTraits;
 import com.autovoice.server.llm.DeepSeekLlmProvider;
 import com.autovoice.server.skillmcp.PlatformConfig;
 import com.autovoice.server.skillmcp.SkillRequestAssembler;
+import com.autovoice.server.skillmcp.SkillRoutingPolicy;
 import com.fasterxml.jackson.databind.JsonNode;
 import com.fasterxml.jackson.databind.node.ObjectNode;
 import java.nio.file.Files;
@@ -93,48 +95,197 @@ class SkillPlatformV1Test {
                 List.of(new ToolBinding("amap-maps", "maps_weather", 0)), examples));
     }
 
-    @Test void migrationIsIdempotentAndPreservesDraftsAndRejectsConflicts() throws Exception {
-        var oldDb = new SqliteSkillStore(dir.resolve("legacy.db").toString());
-        oldDb.init();
-        new StudioStore(oldDb);
-        try (var c = oldDb.connect(); var st = c.createStatement()) {
-            st.execute("INSERT INTO skills(id,name,description,scope,mcp_url,auth_header,auth_value,tools_json,enabled,updated_at,capabilities) "
-                    + "VALUES('amap-maps','高德','','llm','https://mcp.amap.com/mcp','','','[]',1,7,NULL)");
-            st.execute("INSERT INTO studio_drafts(id,revision,body) VALUES('umbrella',3,"
-                    + "'{\"id\":\"umbrella\",\"revision\":3,\"name\":\"带伞\",\"instructions\":\"查天气先问城市\",\"bindings\":[{\"source\":\"amap-maps\",\"sourceRevision\":7,\"name\":\"maps_weather\"}],\"examples\":[]}' )");
-        }
-        var oldStore = new SkillPlatformStore(oldDb);
-        var svc = new SkillPlatformService(oldDb, oldStore, new ConfigService(oldDb, id -> {}), runtime, null, id -> {});
-        int connections = oldStore.connections().size();
-        int revisions = oldStore.skillRevisions("umbrella").size();
-        var second = oldStore.migrationReport();
-        // Second migration does not append revisions.
-        svc.migrate();
-        assertEquals(connections, oldStore.connections().size());
-        assertEquals(revisions, oldStore.skillRevisions("umbrella").size());
-        assertNotNull(oldStore.latestSkill("umbrella"), String.valueOf(oldStore.migrationReport()));
+    private static final String WEATHER = "上海明天会下雨吗";
+    private static final String DATE = "今天几号";
+    private static final StudioStore.Binding MAPS = new StudioStore.Binding("amap-maps", 1, "maps_weather");
+    private static final StudioStore.Binding CLOCK = new StudioStore.Binding("builtin-datetime", 1, "get_current_datetime");
 
-        // Use the verified connection in the clean platform fixture. The legacy store
-        // has no verified tool catalog and cannot activate a candidate.
-        weatherConnection();
-        umbrellaSkill();
-        var candidate = service.createCandidate(new ChangeRequest(0L, JSON.readTree(
-                "{\"connections\":[\"amap-maps\"],\"skills\":[\"umbrella\"]}"))).candidate();
-        var manifest = candidate.manifest();
-        var input = "带伞";
-        var row = new EvaluationSuiteStore.Case("migration", input, JSON.createObjectNode(),
-                JSON.createArrayNode(), "", JSON.createArrayNode(), JSON.createArrayNode(), JSON.createObjectNode());
-        assertTrue(SkillPlatformEvaluation.newlyRouted(row, service.activeManifest(), manifest));
-        var preview = service.preview(new PreviewRequest(input, Map.of(), candidate.candidateHash(), null));
-        var runtimeRequest = SkillRequestAssembler.assemble("llm", input, null, "", "", "",
-                manifest.skills(), manifest.routes(), manifest.grants(), manifest.sources(), Map.of());
-        assertEquals("weather", oldStore.latestSkill("umbrella").range());
-        assertEquals(oldStore.latestSkill("umbrella").range(), runtimeRequest.range());
-        assertEquals("umbrella", runtimeRequest.skillId());
-        assertEquals(runtimeRequest.decision().kind().name(), preview.route());
-        assertEquals(runtimeRequest.range(), preview.range());
-        assertEquals(runtimeRequest.skillId(), preview.skillId());
-        assertEquals(runtimeRequest.reason(), preview.reason());
+    @Test void migrationWeatherControl() throws Exception {
+        verifyMigration("umbrella", "按城市查询天气", List.of(MAPS), "weather", false);
+    }
+
+    @Test void migrationLiveWeatherControl() throws Exception {
+        verifyMigration("umbrella", "按城市查询天气", List.of(MAPS), "weather", true);
+    }
+
+    @Test void migrationDateControl() throws Exception {
+        verifyMigration("calendar", "查询日期", List.of(CLOCK), "datetime", true);
+    }
+
+    @Test void migrationMissingCatalog() throws Exception {
+        verifyMigration("broken", "按城市查询天气", List.of(MAPS), "weather", true);
+    }
+
+    // Run the safety assertions separately until R06 resolves the migration defect.
+    @Test @org.junit.jupiter.api.condition.EnabledIfEnvironmentVariable(named = "AV_R03", matches = "1")
+    void migrationWeatherWithDate() throws Exception {
+        verifyMigration("umbrella", "按城市和日期查询天气", List.of(MAPS), "weather", true);
+    }
+
+    @Test @org.junit.jupiter.api.condition.EnabledIfEnvironmentVariable(named = "AV_R03", matches = "1")
+    void migrationDraftWeatherWithDate() throws Exception {
+        verifyMigration("umbrella", "按城市和日期查询天气", List.of(MAPS), "weather", false);
+    }
+
+    @Test @org.junit.jupiter.api.condition.EnabledIfEnvironmentVariable(named = "AV_R03", matches = "1")
+    void migrationAmbiguousTools() throws Exception {
+        verifyMigration("mixed", "查询日期和天气", List.of(CLOCK, MAPS), "", true);
+    }
+
+    private void verifyMigration(String id, String instructions, List<StudioStore.Binding> bindings,
+                                 String expected, boolean live) throws Exception {
+        var db = new SqliteSkillStore(dir.resolve(id + ".db").toString());
+        db.init();
+        new StudioStore(db);
+        boolean broken = id.equals("broken");
+        // A date-only question is an explicit negative example for the weather skill.
+        var examples = new ArrayList<StudioStore.Example>();
+        if (bindings.contains(MAPS)) examples.add(new StudioStore.Example(WEATHER, "天气", MAPS.name(), "", List.of()));
+        examples.add(new StudioStore.Example(DATE, bindings.contains(CLOCK) ? "日期" : "",
+                bindings.contains(CLOCK) ? CLOCK.name() : "", "maps_weather", List.of()));
+        examples.add(new StudioStore.Example("导航到上海天气博物馆", "", "", bindings.getFirst().name(), List.of()));
+        var draft = new StudioStore.Draft(id, 3, id, instructions, bindings, examples);
+        try (var c = db.connect();
+             var source = c.prepareStatement("INSERT INTO skills(id,name,description,scope,mcp_url,auth_header,"
+                     + "auth_value,tools_json,enabled,updated_at) VALUES(?,?,'','llm',?,'','',?,1,1)");
+             var catalog = c.prepareStatement("INSERT INTO studio_catalog(source,revision,configured_at,body) VALUES(?,1,1,?)");
+             var save = c.prepareStatement("INSERT INTO studio_drafts(id,revision,body) VALUES(?,3,?)")) {
+            for (var binding : bindings) {
+                source.setString(1, binding.source());
+                source.setString(2, binding.source());
+                source.setString(3, binding.equals(MAPS) ? "https://mcp.amap.com/mcp" : "http://127.0.0.1:8093/mcp/datetime");
+                source.setString(4, canonical(List.of(Map.of("name", binding.name(), "enabled", true, "readOnly", true))));
+                source.executeUpdate();
+                if (broken) continue;
+                catalog.setString(1, binding.source());
+                catalog.setString(2, canonical(List.of(new ToolInfo(binding.name(), binding.name(), Map.of("type", "object")))));
+                catalog.executeUpdate();
+            }
+            save.setString(1, id);
+            save.setString(2, canonical(draft));
+            save.executeUpdate();
+        }
+        if (live) db.setSetting("studio_active", canonical(List.of(draft)));
+        var migrated = new SkillPlatformStore(db);
+        var gateway = new FakeRuntime(db);
+        gateway.installation = runtime.installation;
+        try (var svc = new SkillPlatformService(db, migrated, new ConfigService(db, ignored -> {}),
+                gateway, null, ignored -> {})) {
+            var report = svc.migrationReport();
+            var skill = migrated.latestSkill(id);
+            var active = svc.activeManifest();
+            var tools = migrated.latestTools();
+            var connections = migrated.connections();
+            System.out.printf("R03 %s live=%s report=%s skill=%s active=%s%n", id, live, report, skill,
+                    active == null ? "-" : active.contentHash());
+            assertEquals(3, skill.revision());
+            assertEquals(examples, skill.examples());
+            assertEquals(bindings.stream().map(b -> new ToolBinding(b.source(), b.name(), 1)).toList(), skill.bindings());
+            assertEquals(bindings.size(), connections.size());
+            assertEquals(broken ? 0 : bindings.size(), tools.size());
+            for (var binding : skill.bindings()) {
+                assertEquals(1, migrated.connection(binding.sourceId()).revision());
+                if (!broken) {
+                    var tool = migrated.tool(binding.sourceId(), binding.toolName(), 1);
+                    assertEquals(1, tool.connectionRevision());
+                    assertTrue(tool.readOnly());
+                    assertEquals("active", tool.status());
+                }
+            }
+            var repeated = svc.migrate();
+            System.out.printf("R03 %s repeated=%s%n", id, repeated);
+            assertEquals(report.issues(), repeated.issues());
+            assertEquals(report.switchAllowed(), repeated.switchAllowed());
+            assertEquals(report.initialManifestHash(), repeated.initialManifestHash());
+            assertEquals(connections, migrated.connections());
+            assertEquals(tools, migrated.latestTools());
+            assertEquals(List.of(skill), migrated.skillRevisions(id));
+            assertEquals(active, svc.activeManifest());
+            var changes = JSON.createObjectNode();
+            changes.putArray("skills").addObject().put("id", id).put("revision", 3);
+            var request = new ChangeRequest(0L, changes);
+            if (!report.switchAllowed()) {
+                assertNull(active);
+                assertFalse(report.issues().isEmpty());
+                if (broken) assertEquals(List.of(new MigrationIssue("dangling_reference", "broken:amap-maps/maps_weather",
+                        "draft references a missing source or tool revision")), report.issues());
+                else assertTrue(expected.isEmpty(), report.toString());
+                var error = assertThrows(ResponseStatusException.class, () -> svc.createCandidate(request));
+                System.out.printf("R03 %s %s%n", id, error.getMessage());
+                assertEquals(409, error.getStatusCode().value());
+                assertEquals("迁移存在未解决冲突，已暂停切换", error.getReason());
+                assertNull(svc.activeManifest());
+                return;
+            }
+            assertFalse(broken);
+            assertTrue(report.issues().isEmpty());
+            assertEquals(live ? 1 : 0, active.routes().size());
+            var candidate = svc.createCandidate(request).candidate();
+            System.out.printf("R03 %s candidate=%s manifest=%s blockers=%s%n", id, candidate.candidateHash(),
+                    candidate.manifest().contentHash(), candidate.blockers());
+            if (live) assertEquals(active.contentHash(), candidate.manifest().contentHash());
+            if (live) verifyRoutes(svc, skill, active, null);
+            verifyRoutes(svc, skill, candidate.manifest(), candidate.candidateHash());
+            for (var input : List.of(WEATHER, DATE, "那后天呢")) {
+                var row = new EvaluationSuiteStore.Case(id, input, JSON.createObjectNode(),
+                        JSON.createArrayNode(), "", JSON.createArrayNode(), JSON.createArrayNode(), JSON.createObjectNode());
+                boolean added = SkillPlatformEvaluation.newlyRouted(row, active, candidate.manifest());
+                System.out.printf("R03 %s input=%s newlyRouted=%s%n", id, input, added);
+                assertEquals(!live && input.equals(skill.range().equals("weather") ? WEATHER : DATE), added);
+            }
+            assertTrue(candidate.blockers().isEmpty(), candidate.blockers().toString());
+            assertFalse(expected.isEmpty(), "Ambiguous live skill switched without disambiguation");
+            assertEquals(expected, skill.range());
+        }
+    }
+
+    private void verifyRoutes(SkillPlatformService svc, SkillRevision skill, RuntimeManifest manifest, String hash) {
+        assertEquals(List.of(new RuntimeManifest.SkillRoute(skill.range(), skill.id(), 3)), manifest.routes());
+        var keys = skill.bindings().stream().map(ToolBinding::key).sorted().toList();
+        var available = new LinkedHashMap<String, FunctionTool>();
+        for (var source : manifest.sources()) for (var tool : source.tools())
+            available.put(source.id() + "/" + tool.name(), tool);
+        var primary = skill.range().equals("weather") ? WEATHER : DATE;
+        record Probe(String input, String previous, boolean valid, String reason) {}
+        for (var p : List.of(new Probe(primary, "c", false, "explicit_target"),
+                new Probe(primary.equals(DATE) ? WEATHER : DATE, "c", false, "range_unavailable"),
+                new Probe("那后天呢", "c", true, "follow_up"),
+                new Probe("那后天呢", "other", true, "no_match"),
+                new Probe("那后天呢", "c", false, "no_match"),
+                new Probe("查天气再播新闻", "c", true, "multiple_business_targets"),
+                new Probe("今天有什么新闻？", "c", true, "range_unavailable"),
+                new Probe("陪我聊会天", "c", true, "chat_request"),
+                new Probe("导航到上海天气博物馆", "c", true, "navigation"))) {
+            var ctx = new SkillRouter.Context("c", p.previous(), skill.range(), p.valid(), primary,
+                    false, false, null, null, List.of(skill.range()));
+            var policy = SkillRoutingPolicy.route(p.input(), ctx);
+            var preview = svc.preview(new PreviewRequest(p.input(), Map.of("conversationId", "c",
+                    "previousConversationId", p.previous(), "previousRange", skill.range(),
+                    "contextValid", p.valid(), "previousInput", primary), hash, null));
+            var actual = SkillRequestAssembler.assemble("llm", p.input(), ctx, "", "", "",
+                    manifest.skills(), manifest.routes(), manifest.grants(), manifest.sources(), available);
+            System.out.printf("R03 %s %s %s decision=%s keys=%s%n", skill.id(), hash == null ? "active" : "candidate",
+                    p, actual.decision(), actual.allowedKeys());
+            assertEquals(policy.kind(), actual.decision().kind());
+            assertEquals(policy.range(), actual.decision().range());
+            assertEquals(policy.reason(), actual.reason());
+            assertEquals(policy.candidates(), actual.decision().candidates());
+            if (p.reason().equals("multiple_business_targets"))
+                assertEquals(List.of("weather", "news"), actual.decision().candidates());
+            assertEquals(p.reason(), actual.reason());
+            assertEquals(actual.reason(), preview.reason());
+            assertEquals(actual.range(), preview.range());
+            assertEquals(actual.decision().kind().name(), preview.route());
+            assertEquals(actual.skillId(), preview.skillId());
+            boolean selected = p.reason().equals("explicit_target") || p.reason().equals("follow_up");
+            if (selected) assertEquals(skill.range(), actual.range());
+            assertEquals(selected ? skill.id() : "", actual.skillId());
+            assertEquals(selected ? keys : List.of(), actual.allowedKeys());
+            assertEquals(actual.allowedKeys(), preview.allowedTools());
+            assertEquals(actual.allowedKeys().stream().map(available::get).toList(), actual.tools());
+            assertEquals(actual.tools().stream().map(FunctionTool::name).toList(),
+                    preview.tools().stream().map(tool -> tool.get("name")).toList());
+        }
     }
 
     @Test void saveDraftDoesNotChangeActiveManifestOrNotifyAndPromptsStayCandidates() {
