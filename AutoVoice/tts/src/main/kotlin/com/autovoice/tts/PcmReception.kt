@@ -6,6 +6,7 @@ import com.autovoice.voicecore.GatewayMessage
 import com.autovoice.voicecore.StreamingAudioReply
 import java.io.ByteArrayOutputStream
 import java.util.Base64
+import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.CompletableDeferred
 import kotlinx.coroutines.channels.Channel
 
@@ -46,7 +47,7 @@ internal class PcmReception(private val id: String) {
     @Synchronized fun fail(error: Throwable) {
         if (end.isCompleted) return
         first.completeExceptionally(error)
-        chunks.close(error)
+        chunks.cancel(CancellationException("PCM transfer stopped", error))
         end.completeExceptionally(error)
     }
 

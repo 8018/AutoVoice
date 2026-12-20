@@ -123,8 +123,8 @@ class TurnWaitRegistryTest {
 
     @Test fun streamHandoffIndependentTailIdleTtsAndChat() = runTest {
         with(Fixture(this)) {
-            val tts = bridge.newTtsSlot("tts-1")
             client.connect()
+            val tts = bridge.newTtsSlot("tts-1")
             runCurrent()
             val a = bridge.newReplySlot("a", "A")
             val b = bridge.newReplySlot("b", "B")

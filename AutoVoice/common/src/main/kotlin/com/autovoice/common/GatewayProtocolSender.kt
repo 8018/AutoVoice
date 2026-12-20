@@ -179,11 +179,11 @@ class GatewayProtocolSender(
         )
     }
 
-    fun chatStart(sessionId: String, chatId: String) = channel.send(
+    fun chatStart(sessionId: String, chatId: String, epoch: Long = channel.requireEpoch()) = channel.sendAt(epoch,
         "chat_start", mapOf("sessionId" to sessionId, "chatId" to chatId),
     )
-    fun chatAudio(pcm: ByteArray) = channel.send(pcm)
-    fun chatFinish(sessionId: String, chatId: String?) = channel.send(
+    fun chatAudio(pcm: ByteArray, epoch: Long = channel.requireEpoch()) = channel.sendAt(epoch, pcm)
+    fun chatFinish(sessionId: String, chatId: String?, epoch: Long = channel.requireEpoch()) = channel.sendAt(epoch,
         "chat_finish", mapOf("sessionId" to sessionId) +
             (chatId?.let { mapOf("chatId" to it) } ?: emptyMap()),
     )
@@ -198,24 +198,24 @@ class GatewayProtocolSender(
         channel.sendAt(epoch, "turn_commit", mapOf("segmentId" to segmentId, "utteranceId" to utteranceId))
     }
 
-    fun newsStart(segmentId: String, utteranceId: String) {
+    fun newsStart(segmentId: String, utteranceId: String, epoch: Long = channel.requireEpoch()) {
         check(channel.supportsCapability("news_stream_v1") && channel.supportsCapability("markdown_reply"))
-        channel.send("news_start", mapOf("segmentId" to segmentId, "utteranceId" to utteranceId))
+        channel.sendAt(epoch, "news_start", mapOf("segmentId" to segmentId, "utteranceId" to utteranceId))
     }
 
-    fun travelStart(segmentId: String, utteranceId: String) {
+    fun travelStart(segmentId: String, utteranceId: String, epoch: Long = channel.requireEpoch()) {
         require(segmentId.isNotBlank() && utteranceId.isNotBlank())
-        channel.send("travel_start", mapOf("segmentId" to segmentId, "utteranceId" to utteranceId))
+        channel.sendAt(epoch, "travel_start", mapOf("segmentId" to segmentId, "utteranceId" to utteranceId))
     }
 
     val supportsPcmTts: Boolean get() = channel.supportsCapability("tts_pcm_v1")
 
-    fun tts(text: String, segmentId: String? = null, utteranceId: String? = null, stream: Boolean = false) {
+    fun tts(text: String, segmentId: String? = null, utteranceId: String? = null, stream: Boolean = false, epoch: Long = channel.requireEpoch()) {
         val payload = linkedMapOf<String, Any?>("text" to text)
         if (stream) payload["stream"] = true
         segmentId?.let { payload["segmentId"] = it }
         utteranceId?.let { payload["utteranceId"] = it }
-        channel.send("tts_request", payload)
+        channel.sendAt(epoch, "tts_request", payload)
     }
 
     /** Generic task context is optional per connection; callers may treat false as best effort. */

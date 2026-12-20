@@ -1,0 +1,130 @@
+package com.autovoice.business
+
+import com.autovoice.common.GatewayConnectionOwner
+import com.autovoice.tts.GatewayTtsSynthesizer
+import com.autovoice.voicecore.CloudConfig
+import com.google.gson.JsonParser
+import kotlinx.coroutines.*
+import kotlinx.coroutines.channels.Channel
+import okhttp3.WebSocket
+import okhttp3.WebSocketListener
+import okhttp3.mockwebserver.MockResponse
+import okhttp3.mockwebserver.MockWebServer
+import org.junit.jupiter.api.Assertions.*
+import org.junit.jupiter.api.Test
+
+class ContentEpochTest {
+    private class Peer : WebSocketListener() {
+        lateinit var socket: WebSocket
+        val requests = Channel<Pair<String, String>>(8)
+        override fun onMessage(webSocket: WebSocket, text: String) {
+            socket = webSocket
+            val message = JsonParser.parseString(text).asJsonObject
+            val type = message["type"].asString
+            if (type == "hello") {
+                socket.send("""{"type":"ready","payload":{"sessionId":"same","capabilities":["markdown_reply","news_stream_v1","tts_pcm_v1"]}}""")
+            } else {
+                val payload = message["payload"].asJsonObject
+                requests.trySend((payload["text"]?.asString ?: type) to payload["segmentId"].asString)
+            }
+        }
+        override fun onClosing(webSocket: WebSocket, code: Int, reason: String) {
+            webSocket.close(code, reason)
+        }
+        fun content(type: String, id: String, seq: Int, operation: String, text: String) {
+            socket.send("""{"type":"$type","payload":{"utteranceId":"$id","segmentId":"$id","format":"text/markdown","seq":$seq,"operation":"$operation","text":"$text","speakText":"spoken"}}""")
+        }
+        fun pcm(id: String, seq: Int, data: String) {
+            socket.send("""{"type":"tts_response","payload":{"segmentId":"$id","mime":"audio/pcm","seq":$seq,"dataBase64":"$data","last":${data.isEmpty()}}}""")
+        }
+    }
+
+    @Test fun localCloseDuringContentAndSynthesis() = exercise(false)
+    @Test fun fullReaderDuringContentAndSynthesis() = exercise(true)
+
+    private fun exercise(flood: Boolean) = runBlocking {
+        val server = MockWebServer()
+        val peers = List(2) { Peer() }
+        for (peer in peers) server.enqueue(MockResponse().withWebSocketUpgrade(peer))
+        server.start()
+        val owner = GatewayConnectionOwner(CloudConfig(enabled = true,
+            gatewayUrl = "ws://localhost:${server.port}/", waitMs = 10), this, newsEnabled = true)
+        val speech = owner.acquire()
+        val audio = owner.acquire()
+        val tts = GatewayTtsSynthesizer(audio.bridge, audio.protocol, audio::ensureReady)
+        val news = Channel<String>(8)
+        val guides = Channel<TravelGuideSnapshot>(8)
+        val business = BusinessGatewayBindings(owner, { guides.trySend(it) })
+        var stalled: Job? = null
+        try {
+            withTimeout(8000) {
+                for ((index, peer) in peers.withIndex()) {
+                    val wav = async(start = CoroutineStart.UNDISPATCHED) { tts.synthesize("wav", "a") }
+                    speech.ensureReady()
+                    val chunks = mutableListOf<Byte>()
+                    val pcm = async {
+                        runCatching {
+                            tts.synthesizeForPlayback("pcm", "b") { stream ->
+                                for (chunk in stream.chunks) chunks.addAll(chunk.toList())
+                            }
+                        }
+                    }
+                    val travel = "guide$index"
+                    for (id in listOf("news", travel)) {
+                        val reply = speech.bridge.newReplySlot(id, id)
+                        peer.socket.send("""{"type":"reply","payload":{"segmentId":"$id","utteranceId":"$id","kind":"text","text":"ok"}}""")
+                        reply.await()
+                    }
+                    business.news.begin("news") { body, _ -> news.trySend(body) }
+                    business.startTravelGuide(travel)
+                    assertTrue(guides.receive().generating)
+                    val sent = List(4) { peer.requests.receive() }.toMap()
+                    assertEquals("news", sent["news_start"])
+                    assertEquals(travel, sent["travel_start"])
+                    if (index == 0) {
+                        if (flood) {
+                            stalled = launch(start = CoroutineStart.UNDISPATCHED) {
+                                speech.client.messages.collect { awaitCancellation() }
+                            }
+                            repeat(70) { peer.socket.send("""{"type":"ping","payload":{}}""") }
+                            peer.socket.close(1000, "remote")
+                        } else {
+                            speech.client.disconnect()
+                        }
+                        assertNull(wav.await())
+                        assertTrue(pcm.await().isFailure)
+                        assertTrue(chunks.isEmpty())
+                        assertTrue(news.receive().isNotBlank())
+                        assertNotNull(guides.receive().error)
+                    } else {
+                        val id = sent.getValue("pcm")
+                        peer.content("news_stream", "news", 0, "start", "")
+                        peer.content("document_stream", travel, 0, "start", "")
+                        peer.pcm(id, 0, "AQI=")
+                        peer.content("news_stream", "news", 1, "delta", "abc")
+                        peer.content("news_stream", "news", 2, "complete", "abc")
+                        assertEquals("abc", news.receive())
+                        assertEquals("abc", news.receive())
+                        peer.content("document_stream", travel, 1, "delta", "guide")
+                        peer.content("document_stream", travel, 2, "complete", "")
+                        assertEquals("guide", guides.receive().markdown)
+                        assertFalse(guides.receive().generating)
+                        peer.pcm(id, 1, "AwQ=")
+                        peer.pcm(id, 2, "")
+                        val wavId = sent.getValue("wav")
+                        peer.socket.send("""{"type":"tts_response","payload":{"segmentId":"$wavId","mime":"audio/wav","text":"ok","dataBase64":"BQY="}}""")
+                        assertArrayEquals(byteArrayOf(5, 6), wav.await()?.data)
+                        assertArrayEquals(byteArrayOf(1, 2, 3, 4), pcm.await().getOrThrow()?.data)
+                        assertArrayEquals(byteArrayOf(1, 2, 3, 4), chunks.toByteArray())
+                        stalled?.cancelAndJoin()
+                    }
+                }
+            }
+        } finally {
+            stalled?.cancelAndJoin()
+            business.close()
+            owner.close()
+            server.shutdown()
+        }
+    }
+}
