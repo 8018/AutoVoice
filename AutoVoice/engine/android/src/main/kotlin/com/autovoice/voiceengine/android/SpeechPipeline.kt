@@ -177,9 +177,10 @@ internal class SpeechPipeline(
     internal fun onRecognized(turnId: String, text: String, final: Boolean, source: RecognitionSource) =
         input.onRecognized(turnId, text, final, source)
 
-    /** ASR evidence is sent to business-owned dialogue admission. */
-    internal fun onAsrTurnEstablished(turnId: String, source: RecognitionSource) =
-        engineEvents.onAsrTurnEstablished(turnId, source)
+    /** A cloud asr_turn_started alone is not evidence. RecognitionInput checks final ASR. */
+    internal fun onAsrTurnEstablished(turnId: String, source: RecognitionSource) {
+        if (source == RecognitionSource.LOCAL) engineEvents.onAsrTurnEstablished(turnId, source)
+    }
 
     companion object {
         private const val TAG = "VoiceEngine"

@@ -79,6 +79,56 @@ import org.junit.jupiter.api.Test
 class SpeechIntegrationTest {
 
     @Test
+    fun `DM retires only admitted producers and accepts the next text`() = runBlocking {
+        val starts = Channel<Pair<String, kotlinx.coroutines.Job>>(4)
+        val winners = java.util.concurrent.CopyOnWriteArrayList<String>()
+        val cloud = object : CloudRunner, CloudTextNluEngine {
+            suspend fun hold(id: String): Nothing {
+                starts.send(id to requireNotNull(kotlinx.coroutines.currentCoroutineContext()[kotlinx.coroutines.Job]))
+                awaitCancellation()
+            }
+            override suspend fun run(segment: ByteArray): Reply = hold("audio")
+            override suspend fun understand(turnId: String, text: String): Reply =
+                if (text == "D") TextReply("ok") else hold(text)
+        }
+        val (engine, _) = engine(CoroutineScope(SupervisorJob() + Dispatchers.Default),
+            LocalChainRunner { Intent.unknown("test") }, cloud,
+            onCloudWon = winners::add, dialogueIdleTimeoutMs = 10_000)
+        suspend fun started(label: String): kotlinx.coroutines.Job {
+            val (name, job) = withTimeout(1000) { starts.receive() }
+            assertEquals(label, name)
+            return job
+        }
+        try {
+            engine.onWake()
+            assertEquals(TextSubmission.ACCEPTED, engine.submitText("A"))
+            val a = started("A")
+            assertEquals(TextSubmission.ACCEPTED, engine.submitText("B"))
+            withTimeout(1000) { a.join() }
+            val b = started("B")
+            engine.onListeningStart()
+            engine.onVadStart()
+            val voice = engine.currentUtteranceId
+            engine.onRecognized(voice, "partial", false, RecognitionSource.CLOUD)
+            engine.onRecognized(voice, " ", true, RecognitionSource.CLOUD)
+            engine.onCloudSegment(segment)
+            engine.onTurnSegment(segment)
+            val c = started("audio")
+            engine.stopRecognition(ALL_INPUT_ZONES)
+            assertTrue(b.isActive && c.isActive)
+            engine.onRecognized(voice, "final", true, RecognitionSource.CLOUD)
+            withTimeout(1000) { b.join() }
+            assertTrue(c.isActive)
+            assertEquals(TextSubmission.ACCEPTED, engine.submitText("D"))
+            withTimeout(1000) {
+                c.join()
+                while (winners.isEmpty()) delay(5)
+            }
+            assertEquals(listOf(engine.currentUtteranceId), winners)
+        } finally { engine.close() }
+    }
+
+    @Test
     fun `explicit text reaches cloud arbitration without either audio runner`() = runBlocking {
         var localCalls = 0
         var cloudAudioCalls = 0

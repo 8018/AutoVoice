@@ -94,6 +94,8 @@ class VoiceBusinessService(
     @Volatile private var externalTaskKey: TaskKey? = null
     private var externalTaskJob: Job? = null
     @Volatile private var lastKnownSessionId: String? = null
+    // Only the acknowledgement of a committed exit may outlive its own session reset.
+    @Volatile private var boundaryReply: Pair<String, String>? = null
     private var dialogueIdleJob: Job? = null
     private var lastDialogueSnapshot = DialogueSnapshot()
     private var lastFollowUpCapture: String? = null
@@ -120,8 +122,9 @@ class VoiceBusinessService(
     val conversation = ConversationController(
         onState = ::onConversationState,
         onTurnAdmitted = { admitted ->
-            stopPlaybackByEffect(PlaybackInterruptionReason.NEW_TURN)
+            boundaryReply = null
             engine.confirmTurn(admitted.recordId)
+            stopPlaybackByEffect(PlaybackInterruptionReason.NEW_TURN)
             onTurnAdmitted(admitted.recordId)
         },
         onPendingVisible = onCloudPending,
@@ -132,16 +135,20 @@ class VoiceBusinessService(
         command: BusinessCommand,
         sessionId: String?,
         onResult: (BusinessResult) -> Unit,
+        realtime: Boolean = false,
     ) {
         if (sessionId == null) {
             onResult(BusinessResult.rejected())
             return
         }
-        effects.dispatch(
+        effects.dispatchIf(
             DmEffect.ExecuteBusiness(sessionId, command.recordId, command.intent),
+            { realtime || ownsEffect(sessionId, command.recordId) },
         ) { receipts, _ ->
-            onResult(receipts.filterIsInstance<DmReceipt.BusinessCompleted>().lastOrNull()?.result
-                ?: BusinessResult.failed())
+            val result = receipts.filterIsInstance<DmReceipt.BusinessCompleted>().lastOrNull()?.result
+                ?: BusinessResult.failed()
+            if (!realtime && result.sessionBoundary) boundaryReply = sessionId to command.recordId
+            onResult(result)
         }
     }
 
@@ -166,7 +173,7 @@ class VoiceBusinessService(
         },
         realtimeBusiness = { command, generation, onResult ->
             executeBusinessAsync(
-                command, conversation.snapshot.value.sessionId ?: "realtime:$generation", onResult,
+                command, conversation.snapshot.value.sessionId ?: "realtime:$generation", onResult, realtime = true,
             )
         },
     )
@@ -537,10 +544,16 @@ class VoiceBusinessService(
     private fun currentSessionId(): String? =
         conversation.snapshot.value.sessionId ?: lastKnownSessionId
 
+    private fun ownsEffect(sessionId: String, recordId: String): Boolean =
+        conversation.snapshot.value.let { it.sessionId == sessionId && it.recordId == recordId }
+
     private fun emitSpeak(recordId: String, text: String) {
         val sessionId = currentSessionId()
         if (sessionId != null && text.isNotBlank()) {
-            effects.dispatch(DmEffect.Speak(sessionId, recordId, text = text))
+            effects.dispatchIf(DmEffect.Speak(sessionId, recordId, text = text),
+                { ownsEffect(sessionId, recordId) ||
+                    (conversation.snapshot.value.state == DialogueState.DORMANT &&
+                        boundaryReply == (sessionId to recordId)) })
         } else {
             output.speak(recordId, text)
         }
@@ -549,7 +562,8 @@ class VoiceBusinessService(
     private fun emitAudio(recordId: String, reply: AudioReply) {
         val sessionId = currentSessionId()
         if (sessionId != null) {
-            effects.dispatch(DmEffect.Speak(sessionId, recordId, audioReply = reply))
+            effects.dispatchIf(DmEffect.Speak(sessionId, recordId, audioReply = reply),
+                { ownsEffect(sessionId, recordId) })
         } else {
             output.play(recordId, reply)
         }
@@ -563,7 +577,11 @@ class VoiceBusinessService(
         val sessionId = currentSessionId()
         if (sessionId != null) {
             streamCompletions[recordId] = onComplete
-            effects.dispatch(DmEffect.StreamAudio(sessionId, recordId, reply))
+            effects.dispatchIf(DmEffect.StreamAudio(sessionId, recordId, reply), {
+                ownsEffect(sessionId, recordId).also { current ->
+                    if (!current) streamCompletions.remove(recordId, onComplete)
+                }
+            })
         } else {
             output.playStream(recordId, reply, onComplete)
         }

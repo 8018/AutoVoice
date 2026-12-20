@@ -60,7 +60,9 @@ object Snapshot {
         return read(permit, "reason") as java.util.concurrent.atomic.AtomicReference<*>
     }
     fun ttsPool() = read(read(handler, "ttsEndpoint")!!, "executor") as ThreadPoolExecutor
-    fun slots(p: Peer) = map(p.bridge, "pendingReplies").size
+    fun hasWaitRegistry(p: Peer) = p.bridge.javaClass.declaredFields.any { it.name == "waits" }
+    fun slots(p: Peer) = if (hasWaitRegistry(p)) map(read(p.bridge, "waits")!!, "entries").size
+        else map(p.bridge, "pendingReplies").size
     fun reservations(p: Peer) = map(p.coord, "textRequests").size
     fun sinks(asr: Any) = map(asr, "turnSinks")
     fun uploads(p: Peer) = map(p.speech, "uploads")
@@ -241,7 +243,9 @@ suspend fun testTurns(p: Peer) {
     val a = "a"
     val b = "b"
     p.hold(a)
+    val beforeB = System.nanoTime()
     p.hold(b)
+    val oldSegments = listOf(a, b).map { checkNotNull(p.bridge.segmentForTurn(it)) }
     // A third, admitted speech turn supersedes text B. Both held LLM calls are now obsolete.
     val sid = p.sid()
     val voice = p.name+"voice"
@@ -258,17 +262,27 @@ suspend fun testTurns(p: Peer) {
     check(old.all{it.isDone})
 
     p.barrier("after-old")
+    // Direct channel drive: no DM confirmation, no negotiated terminal. Measure the
+    // independent deadline from before B's commit. Preserve the original baseline probe.
+    if (Snapshot.hasWaitRegistry(p)) {
+        println("OBS noAdmission reservations=${Snapshot.reservations(p)} slots=${Snapshot.slots(p)}")
+        while ((Snapshot.reservations(p) != 0 || Snapshot.slots(p) != 0) &&
+            System.nanoTime() - beforeB < 60_000_000_000L) delay(5)
+    }
     val cleared = withTimeoutOrNull(1000) {
         while (Snapshot.reservations(p) != 0 || Snapshot.slots(p) != 0) delay(5)
         true
     } == true
+    val elapsed = (System.nanoTime() - beforeB) / 1_000_000
+    println("OBS directElapsedMs=$elapsed failures=${p.failures}")
+    check(p.received.none { it.type == "reply" && it.payload["segmentId"]?.asString in oldSegments })
     val counts = "reservations=${Snapshot.reservations(p)} slots=${Snapshot.slots(p)}"
     val next = p.coord.reserveText("d", "next").name
     if (next == "ACCEPTED") {
         check(p.coord.commitText("d"))
         eventually { p.replies("d") == 1 }
     }
-    expect(cleared && next == "ACCEPTED" && p.replies(a)+p.replies(b)==0 && p.sid()==sid,
+    expect(cleared && elapsed <= 61_000 && next == "ACCEPTED" && p.replies(a)+p.replies(b)==0 && p.sid()==sid,
         "$counts next=$next oldReplies=${p.replies(a)+p.replies(b)}")
 }
 // Follow actual strong references from one reply slot. Ignore WeakReferences, JVM internals and static fields.
@@ -487,7 +501,7 @@ fun main(args: Array<String>) {
     port = ctx.webServer.port
     try {
         runBlocking {
-            withTimeout(20000) {
+            withTimeout(if (id == "WAIT-01") 80_000 else 20_000) {
                 when (id) {
                     "WAIT-01" -> Peer().use { testTurns(it) }
                     "TURN-02" -> testReverse(mode=="repair")

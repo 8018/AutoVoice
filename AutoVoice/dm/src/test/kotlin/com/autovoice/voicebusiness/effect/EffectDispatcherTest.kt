@@ -39,6 +39,31 @@ class EffectDispatcherTest {
     private val dispatcher = EffectDispatcher(tts, engine)
 
     @Test
+    fun `replacement before execution drops queued business and speech without undoing a committed call`() {
+        var current = "a"
+        val calls = mutableListOf<String>()
+        val queue = EffectDispatcher(tts, engine, BusinessHandler {
+            calls += it.recordId
+            BusinessResult.rejected()
+        })
+        val intent = Intent("1.0", "seat", "heat_on", emptyMap(), 1.0, "test")
+        fun enqueue(id: String) {
+            queue.dispatchIf(DmEffect.ExecuteBusiness("s", id, intent), { current == id })
+            queue.dispatchIf(DmEffect.Speak("s", id, text = id), { current == id })
+        }
+        tts.onSpeak = { _, text ->
+            if (text == "a") {
+                enqueue("a")
+                current = "b"
+                enqueue("b")
+            }
+        }
+        enqueue("a")
+        assertEquals(listOf("a", "b"), calls)
+        assertEquals(listOf("speak:a:a", "speak:b:b"), events)
+    }
+
+    @Test
     fun `executes immutable effects in FIFO order outside the queue lock`() {
         tts.onSpeak = { _, text ->
             if (text == "first") dispatcher.dispatch(DmEffect.Speak("s", "r", text = "reentrant"))
