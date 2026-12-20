@@ -36,8 +36,8 @@ internal class TurnWaitRegistry(private val client: GatewayClient, private val s
     }
 
     fun open(segment: String, turn: String, request: String? = null, owner: TurnWaitOwner? = null,
-             capture: Boolean = false): Wait {
-        val wait = Wait(segment, turn, request)
+             capture: Boolean = false, legacyReply: Boolean = false): Wait {
+        val wait = Wait(segment, turn, request, legacyReply)
         check(entries.putIfAbsent(segment, wait) == null)
         if (closed) wait.fail(TurnRetired("closed"))
         wait.deferred.invokeOnCompletion { error ->
@@ -51,11 +51,14 @@ internal class TurnWaitRegistry(private val client: GatewayClient, private val s
     fun find(body: JsonObject, epoch: Long, legacy: Boolean = false): Wait? {
         val wait = if (body.has("segmentId")) entries[body.id("segmentId") ?: return null]
             else if (legacy) entries.values.singleOrNull { it.epoch == epoch && it.pending } else null
-        return wait?.takeIf {
-            it.epoch == epoch && epoch == client.connectionEpoch &&
-                (!body.has("utteranceId") || body.id("utteranceId") == it.utteranceId) &&
-                (!body.has("requestId") || body.id("requestId") == it.requestId)
+        if (wait == null || wait.epoch != epoch || epoch != client.connectionEpoch) return null
+        if (body.has("utteranceId") && body.id("utteranceId") != wait.utteranceId) return null
+        if (body.has("requestId")) {
+            val request = body.id("requestId") ?: return null
+            val legacyEcho = legacy && wait.legacyReply && request == wait.segmentId && request == wait.utteranceId
+            if (request != wait.requestId && !legacyEcho) return null
         }
+        return wait
     }
 
     fun terminal(body: JsonObject, epoch: Long) {
@@ -78,7 +81,7 @@ internal class TurnWaitRegistry(private val client: GatewayClient, private val s
         entries.values.forEach { it.fail(TurnRetired("closed")) }
     }
 
-    inner class Wait(val segmentId: String, val utteranceId: String, val requestId: String?) {
+    inner class Wait(val segmentId: String, val utteranceId: String, val requestId: String?, val legacyReply: Boolean) {
         val deferred = CompletableDeferred<Reply>()
         @Volatile var epoch: Long? = null
             private set

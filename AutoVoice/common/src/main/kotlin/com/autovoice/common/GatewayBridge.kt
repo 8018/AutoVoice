@@ -192,7 +192,9 @@ class GatewayBridge(
         waits.find(message.payload, message.connectionEpoch, legacy = true)?.takeIf { it.pending }
 
     fun newReplySlot(segmentId: String, utteranceId: String = ""): CompletableDeferred<Reply> {
-        val wait = waits.open(segmentId, utteranceId)
+        // The legacy two-ID API also decodes ordinary text replies whose three IDs coincide.
+        // Production text submissions always register their actual independent requestId.
+        val wait = waits.open(segmentId, utteranceId, legacyReply = true)
         try {
             bind(wait)
         } catch (failure: Throwable) {

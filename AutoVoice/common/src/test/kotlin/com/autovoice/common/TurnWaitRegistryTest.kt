@@ -161,6 +161,20 @@ class TurnWaitRegistryTest {
         }
     }
 
+    @Test fun legacyTwoIdReplyCanDecodeEchoWithoutWeakeningTerminal() = runTest {
+        with(Fixture(backgroundScope)) {
+            client.connect()
+            val wait = bridge.newReplySlot("same", "same")
+            wire.terminal("same", "same", ""","requestId":"same"""")
+            wire.receive("""{"type":"reply","payload":{"segmentId":"same","requestId":"wrong","kind":"text","text":"bad"}}""")
+            runCurrent()
+            assertFalse(wait.isCompleted)
+            wire.receive("""{"type":"reply","payload":{"segmentId":"same","requestId":"same","kind":"text","text":"ok"}}""")
+            runCurrent()
+            assertTrue(wait.isCompleted && !wait.isCancelled)
+        }
+    }
+
     @Test fun heldNavigationTailAndEpochReuse() = runTest {
         with(Fixture(backgroundScope, navigation = true)) {
             client.connect()
