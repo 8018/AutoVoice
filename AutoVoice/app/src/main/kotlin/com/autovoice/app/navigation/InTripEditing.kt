@@ -15,7 +15,7 @@ internal class InTripEditing(
     private val remaining: () -> NavigationTrip?,
     private val publish: (NavigationPanel?) -> Unit,
     private val preview: (String, NavigationTrip, (String?) -> Unit) -> Unit,
-    private val commit: (String, NavigationTrip, List<EditEvidence>, TaskKey, () -> Boolean) -> Unit,
+    private val commit: (String, NavigationTrip, List<EditEvidence>, TaskKey, Ticket) -> Unit,
     private val now: () -> Long = { System.nanoTime() / 1_000_000 },
     private val along: () -> MapSearch? = { null },
     private val searchAlong: ((MapAlongCategory, () -> Boolean, (MapSearch?) -> Unit) -> Unit)? = null,
@@ -114,7 +114,44 @@ internal class InTripEditing(
         return show(d, "还有未提交的途经点修改，放弃修改并查看前往${destination.ifBlank { "新地点" }}的行程吗？", switch = submit)
     }
 
-    private data class Submitted(val identity: TaskKey, val previewId: String, val version: Long, val draft: Draft)
+    class Ticket(
+        val pending: () -> Boolean,
+        val finish: (verified: Boolean, submit: (onFailure: () -> Unit) -> String) -> String?,
+    )
+
+    private class Submitted(val question: NavigationPanel, val grant: TripEditPolicy.Snapshot, val draft: Draft) {
+        val identity = question.identity
+        val version = grant.version
+        var claimed = false
+    }
+
+    @Synchronized private fun owns(attempt: Submitted) =
+        submitted === attempt && !attempt.claimed && version == attempt.version && draft == null &&
+            active() == attempt.draft.key && now() < expires
+
+    @Synchronized private fun finishVerification(
+        attempt: Submitted, verified: Boolean, submit: (() -> Unit) -> String,
+    ): String? {
+        if (!owns(attempt)) return null
+        attempt.claimed = true
+        val d = attempt.draft
+        val route = remaining()
+        if ((route != null && route != d.original) || activeRoute()?.trip?.let { it != d.original } == true) {
+            clear()
+            return "剩余行程已变化，请重新规划"
+        }
+        val current = TripEditPolicy.Current(active(), version, attempt.question.expectationId, now())
+        val message = when {
+            !verified -> "未能核实地点，已保留修改。请重新查询，原路线未修改"
+            route == null -> "暂时无法核实剩余行程，已保留修改。请等待进度刷新后重新预览"
+            TripEditPolicy.authorize(attempt.grant, current, attempt.grant.previewId) != TripEditPolicy.EditDecision.ALLOW ->
+                "确认已过期，已保留修改。请重新预览"
+            else -> return submit { submissionFailed(attempt.identity) }
+        }
+        submissionFailed(attempt.identity, message)
+        return message
+    }
+
     private var submitted: Submitted? = null
     private var version = 0L
     private var expires = 0L
@@ -216,6 +253,7 @@ internal class InTripEditing(
         val failed = submitted?.takeIf { it.identity == identity } ?: return
         submitted = null
         if (failed.version != version || draft != null || now() >= expires || failed.draft.key != active()) return
+        if (remaining()?.let { it != failed.draft.original } == true) return clear()
         recent = null
         failed.draft.editor.submissionFailed()
         draft = failed.draft
@@ -520,14 +558,12 @@ internal class InTripEditing(
             d.editor.submitted()
             // Clearing consumes the displayed version. Only this submission may survive the lookup.
             val grant = snapshot.copy(version = ticket)
-            submitted = Submitted(question.identity, grant.previewId, ticket, d)
-            commit(key, trip, refs, question.identity) {
-                synchronized(this) {
-                    val current = TripEditPolicy.Current(active(), version, submitted?.previewId, now())
-                    TripEditPolicy.authorize(grant, current, question.expectationId) ==
-                        TripEditPolicy.EditDecision.ALLOW && remaining() == route
-                }
-            }
+            val attempt = Submitted(question, grant, d)
+            submitted = attempt
+            commit(key, trip, refs, question.identity, Ticket(
+                pending = { owns(attempt) },
+                finish = { verified, submit -> finishVerification(attempt, verified, submit) },
+            ))
             return if (d.external) "正在核对站点，准备重新发起高德路线" else "正在核对修改后的路线"
         }
         val number = if (previousChoice && draft != null) {

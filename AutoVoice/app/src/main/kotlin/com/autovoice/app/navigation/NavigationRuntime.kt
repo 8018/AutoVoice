@@ -447,6 +447,27 @@ internal class NavigationRuntime(
         }
     }
 
+    /** Bind the lookup to the exact map preview, even if a later preview has identical stops. */
+    fun editVerification(expected: String, trip: NavigationTrip, ticket: InTripEditing.Ticket): (Boolean) -> String? {
+        val embedded = confirmedPreview
+        val outside = externalPreview
+        return { verified ->
+            val result = ticket.finish(verified) { failed ->
+                if ((embedded == null && outside == null) ||
+                    embedded !== confirmedPreview || outside !== externalPreview) {
+                    failed()
+                    "行程或预览已变更，请重新预览"
+                } else {
+                    commitEdit(expected, trip, failed)
+                }
+            }
+            // A rejected verification must not leave a reusable map authorization.
+            if (confirmedPreview === embedded) confirmedPreview = null
+            if (externalPreview === outside) externalPreview = null
+            result
+        }
+    }
+
     fun commitEdit(expected: String, trip: NavigationTrip, onFailure: () -> Unit = {}): String {
         val expired = "行程或预览已变更，请重新预览"
         if (!main.isMainThread()) return expired
@@ -458,7 +479,7 @@ internal class NavigationRuntime(
                 sameRoute = confirmation.route === externalRoute() && confirmation.route.key == expected,
                 sameTrip = confirmation.trip == trip,
             )
-            if (!valid) return expired
+            if (!valid) return expired.also { onFailure() }
             // Consume the preview before crossing the URI boundary. Never stop first
             // and never mutate SDK state based on the external activity's acceptance.
             val authorization = operations.begin(TRIP_AUTHORIZATION)
@@ -473,13 +494,13 @@ internal class NavigationRuntime(
         val confirmed = confirmedPreview ?: return expired
         confirmedPreview = null
         val edit = confirmed.edit
-        val adapter = sdk ?: return expired
+        val adapter = sdk ?: return expired.also { onFailure() }
         val valid = TripEditPolicy.previewValid(
             confirmed.confirmedAtMs, main.elapsedMs(), EDIT_CONFIRMATION_MS,
             sameRoute = expected == activeTrip() && session.snapshot.active?.identity == edit.previous,
             sameTrip = edit.request.trip == trip && editableTrip() == edit.remaining,
         )
-        if (!valid || !hasLocation()) return expired
+        if (!valid || !hasLocation()) return expired.also { onFailure() }
         val attempt = Submission(edit, onFailure)
         submitting = attempt
         val accepted = runCatching { adapter.commitEdit(edit) }.getOrNull()
