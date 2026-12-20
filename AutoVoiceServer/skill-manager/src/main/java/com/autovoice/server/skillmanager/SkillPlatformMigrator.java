@@ -74,8 +74,11 @@ final class SkillPlatformMigrator {
             }
             String range = inferRange(latest);
             if (!SkillRouter.isSupportedRange(range)) {
-                activeIssues.add(new MigrationIssue("unmappable_active_skill", draft.id(),
-                        "legacy active skill has no supported business range; assign a range before switching"));
+                var tools = knownToolRanges(latest.bindings());
+                String reason = new HashSet<>(tools.values()).size() > 1
+                        ? "conflicting tool ranges: " + tools
+                        : "legacy active skill has no unambiguous business range; assign a range before switching";
+                activeIssues.add(new MigrationIssue("unmappable_active_skill", draft.id(), reason));
                 continue;
             }
             activeIds.add(draft.id());
@@ -264,15 +267,28 @@ final class SkillPlatformMigrator {
         return inferRange(revision.id(), revision.name(), revision.instructions(), revision.bindings());
     }
 
+    private static final Map<String, String> TOOL_RANGES = Map.of(
+            "get_current_datetime", "datetime", "maps_weather", "weather", "web_search", "news");
+
+    private static Map<String, String> knownToolRanges(List<ToolBinding> bindings) {
+        var tools = new TreeMap<String, String>();
+        for (var binding : bindings) {
+            String range = TOOL_RANGES.get(binding.toolName());
+            if (range != null) tools.put(binding.toolName(), range);
+        }
+        return tools;
+    }
+
     private String inferRange(String id, String name, String instructions, List<ToolBinding> bindings) {
-        String text = (id + " " + name + " " + instructions).toLowerCase();
-        var names = bindings.stream().map(ToolBinding::toolName).toList();
-        if (names.contains("get_current_datetime") || text.contains("日期") || text.contains("星期")
-                || text.contains("几号") || text.contains("datetime")) return "datetime";
-        if (names.contains("maps_weather") || text.contains("带伞") || text.contains("天气") || text.contains("下雨"))
-            return "weather";
-        if (names.contains("web_search") || text.contains("新闻") || text.contains("简报")) return "news";
-        return "";
+        var ranges = new HashSet<>(knownToolRanges(bindings).values());
+        if (ranges.isEmpty()) {
+            String text = (id + " " + name + " " + instructions).toLowerCase(Locale.ROOT);
+            if (text.contains("日期") || text.contains("星期") || text.contains("几号") || text.contains("datetime"))
+                ranges.add("datetime");
+            if (text.contains("带伞") || text.contains("天气") || text.contains("下雨")) ranges.add("weather");
+            if (text.contains("新闻") || text.contains("简报")) ranges.add("news");
+        }
+        return ranges.size() == 1 ? ranges.iterator().next() : "";
     }
 
     private static String draftContentKey(StudioStore.Draft draft) {
@@ -326,15 +342,6 @@ final class SkillPlatformMigrator {
                     issues.add(new MigrationIssue("dangling_reference", skill.id() + ":" + binding.key(),
                             "draft references a missing source or tool revision"));
                 }
-            }
-        }
-        // Historical active skills that cannot map their range block the switch.
-        for (var draft : legacyActiveRules()) {
-            var latest = store.latestSkill(draft.id());
-            if (latest != null && !Map.of("weather", 1, "datetime", 1, "news", 1, "chat", 1)
-                    .containsKey(inferRange(latest))) {
-                issues.add(new MigrationIssue("unmappable_active_skill", draft.id(),
-                        "legacy active skill cannot be mapped to a supported range"));
             }
         }
     }
