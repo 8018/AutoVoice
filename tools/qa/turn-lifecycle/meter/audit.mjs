@@ -52,9 +52,22 @@ function checkDiagnostics(r) {
     nlu_won:'WON/nlu-traditional/priority', llm_reply:'WON/llm/priority',
     online_failed:'WON/llm/llm_failed', safety_timeout:'WON/llm/llm_timeout'
   };
-  assert.deepEqual(r.diagnostics.filter(d => d.startsWith('WON/')), [expected[r.reason]]);
-  assert.equal(r.diagnostics.includes('LOST/llm/command_already_won'), r.hit && !r.rejected);
-  assert.equal(r.diagnostics.includes('RECEIVED/llm/-'), !r.rejected && r.reason !== 'online_failed');
+  const counts = new Map([
+    [expected[r.reason], 1],
+    ['RECEIVED/nlu-traditional/-', Number(r.hit)],
+    ['RECEIVED/llm/-', Number(!r.rejected && r.reason !== 'online_failed')],
+    ['LOST/llm/command_already_won', Number(r.hit && !r.rejected)]
+  ]);
+  const pending = 'PENDING/llm/llm_pending';
+  assert.ok(Array.isArray(r.diagnostics), r.id + ': diagnostics');
+  if (!r.hit && r.diagnostics.includes(pending)) counts.set(pending, 1);
+  for (const entry of r.diagnostics) {
+    assert.equal(counts.get(entry), 1, r.id + ': diagnostics unexpected or duplicate ' + entry);
+    counts.set(entry, 0);
+  }
+  for (const [entry,remaining] of counts) {
+    assert.equal(remaining, 0, r.id + ': diagnostics missing ' + entry);
+  }
 }
 
 function expectFields(r, expected) {
@@ -64,12 +77,19 @@ function expectFields(r, expected) {
 }
 
 function ordered(r, ...fields) {
-  let previous = 1;
-  for (const field of fields) {
-    assert.ok(Number.isSafeInteger(r[field]) && r[field] >= previous,
-      r.id + ': ' + fields.join(' <= ') + ' invalid ' + field);
-    previous = r[field];
+  for (const [i,field] of fields.entries()) {
+    assert.ok(Number.isSafeInteger(r[field]) && r[field] > 0, r.id + ': invalid ' + field);
+    const prev = fields[i-1];
+    if (i && r[prev] > r[field]) {
+      assert.fail(r.id + ': ' + prev + '=' + r[prev] + ' > ' + field + '=' + r[field]);
+    }
   }
+}
+
+// MeterIT holds these responses until the completion callback is attached.
+// Matrix runs have no such barrier, so this does not belong in account().
+function checkNatural(r) {
+  ordered(r,'submitted','started','upstreamStopped','modelDone','workerReleased');
 }
 
 // Match MeterIT.event. Revocation cancels the result on both routes, but
@@ -91,13 +111,11 @@ export function checkEvent(r) {
     output, outputAllowed:!revoke, future:abort || revoke ? 'cancelled' : 'ok',
     http:abort ? 'failed' : 'end'
   });
-  ordered(r,'submitted','started','workerReleased');
-  ordered(r,'started','modelDone');
-  ordered(r,'started','upstreamStopped');
-  if (!abort) {
-    ordered(r,'upstreamStopped','modelDone');
-    ordered(r,'upstreamStopped','workerReleased');
-  }
+  if (abort) {
+    ordered(r,'submitted','started','workerReleased');
+    ordered(r,'started','modelDone');
+    ordered(r,'started','upstreamStopped');
+  } else checkNatural(r);
   if (revoke || event === 'RESULT' || event === 'PROVIDER') {
     ordered(r,'started','cancelRequested','returned');
     for (const exit of ['modelDone','workerReleased','upstreamStopped']) ordered(r,'cancelRequested',exit);
@@ -119,7 +137,7 @@ export function checkEvent(r) {
   checkDiagnostics(r);
 }
 
-function checkControls(queue, saturation, tool) {
+export function checkControls(queue, saturation, tool) {
   for (const [rows,prefix,count] of [[queue,'queue-',5],[saturation,'load-',37]]) {
     const first = prefix === 'queue-' ? 1 : 0;
     assert.deepEqual(rows.map(r => r.id).sort(),
@@ -133,12 +151,16 @@ function checkControls(queue, saturation, tool) {
       } else {
         expectFields(r,{removed:0,cancelRequested:0,http:rejected ? null : 'end'});
         if (rejected) expectFields(r,{usedByConsumer:0});
-        else ordered(r,'workerReleased','usedByConsumer');
+        else {
+          checkNatural(r);
+          ordered(r,'workerReleased','usedByConsumer');
+        }
       }
     }
   }
   expectFields(tool,{id:'tool',rejected:false,removed:0,http:'end',usedByConsumer:0});
-  ordered(tool,'upstreamStopped','toolStarted','cancelRequested','workerReleased','toolExited');
+  ordered(tool,'submitted','started','upstreamStopped','toolStarted','cancelRequested','workerReleased','toolExited');
+  ordered(tool,'cancelRequested','modelDone','toolExited');
 }
 
 function cell(rows, rate, hits) {
