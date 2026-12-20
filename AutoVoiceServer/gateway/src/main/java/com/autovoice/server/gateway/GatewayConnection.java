@@ -107,6 +107,15 @@ final class GatewayConnection {
             });
         }
 
+        // A void provider can keep emitting after admission returns. Only its document
+        // terminal or loss of the output permit closes that observable lifetime.
+        private volatile java.util.concurrent.CompletableFuture<Void> legacyDocument;
+
+        void finishLegacyDocument() {
+            var pending = legacyDocument;
+            if (pending != null) pending.complete(null);
+        }
+
         java.util.concurrent.CompletionStage<Void> admitTravel(Runnable legacy) {
             OperationSink.Travel operation;
             synchronized (this) {
@@ -115,8 +124,11 @@ final class GatewayConnection {
                 operation = travel;
             }
             if (operation != null) return operation.admit();
-            legacy.run();
-            return java.util.concurrent.CompletableFuture.completedFuture(null);
+            var pending = new java.util.concurrent.CompletableFuture<Void>();
+            legacyDocument = pending;
+            permit.revoked().thenRun(() -> pending.complete(null));
+            if (permit.allowsOutput()) legacy.run();
+            return pending;
         }
 
         @Override public void accept(Runnable action) { bind(action); }
