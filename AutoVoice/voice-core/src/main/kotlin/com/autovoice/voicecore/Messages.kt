@@ -84,7 +84,11 @@ data class Intent(
 
     /** Local hard-rule candidates enter the arbiter FIFO immediately. */
     // BEGIN generated operations
-    fun isImmediateLocalCommand(): Boolean = isWindowPower() || isDialogueExit() || isNavigationStop()
+    fun isImmediateLocalCommand(): Boolean =
+        (domain == "window" && intent == "power_on") ||
+        (domain == "window" && intent == "power_off") ||
+        (domain == "conversation" && intent == "exit_dialogue") ||
+        (domain == "navigation" && intent == "stop_navigation")
     // END generated operations
 
     fun isNavigationStop(): Boolean = domain == "navigation" && intent == "stop_navigation"
