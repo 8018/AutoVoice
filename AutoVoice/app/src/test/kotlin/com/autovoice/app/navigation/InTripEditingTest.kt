@@ -19,6 +19,30 @@ class InTripEditingTest {
         { _, _, done -> previews.add(done) },
         { _, trip, refs, _, valid -> if (valid()) { evidence = refs; sent.add(trip) } }, now = { time })
 
+    @Test fun delayedConfirmationRechecksRemainingStopsEvenOnTheSamePath() {
+        lateinit var execute: () -> Unit
+        val editor = InTripEditing({ active }, { current }, { panel = it },
+            { _, _, done -> done("路线") },
+            { _, trip, _, _, valid -> execute = { if (valid()) sent.add(trip) } }, now = { time })
+        editor.accept(editor.capture(), "删除第二个", null)
+        val shown = panel!!
+        editor.presented(shown)
+        editor.click(shown, shown.confirm)
+        current = base.copy(waypoints = base.waypoints.drop(1))
+        execute()
+        assertTrue(sent.isEmpty())
+    }
+
+    @Test fun samePathProgressBeforeConfirmationCannotSubmitTheDisplayedDraft() {
+        say("删除第二个")
+        previews.single()("路线")
+        val shown = panel!!
+        edit.presented(shown)
+        current = base.copy(waypoints = base.waypoints.drop(1))
+        assertEquals("行程已变化，请重新确认", edit.click(shown, shown.confirm))
+        assertTrue(sent.isEmpty())
+    }
+
     private fun say(text: String) = edit.accept(edit.capture(), text, null)
 
     private fun externalEditor() = InTripEditing({ active }, { current }, { panel = it },
