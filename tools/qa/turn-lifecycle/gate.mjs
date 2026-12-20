@@ -2,7 +2,8 @@ import assert from 'node:assert/strict';
 import { readFileSync, statSync } from 'node:fs';
 import { createHash } from 'node:crypto';
 import { dirname, join } from 'node:path';
-import { pathToFileURL } from 'node:url';
+import { spawnSync } from 'node:child_process';
+import { fileURLToPath, pathToFileURL } from 'node:url';
 
 export const baseline = 'ea83ea0cfebedd1e3af518d1e9904a66980bd1cd';
 const capabilities = ['enabled','serverOff','clientOff'];
@@ -53,19 +54,119 @@ export function external(sha,profile) {
   return rows;
 }
 
-function reports(path) {
-  return json(path).map(({key,status,artifact,sha256,actions,apk,expectedActions,variants})=>{
+function parseJUnit(bytes) {
+  const result = spawnSync('python', ['-I', fileURLToPath(new URL('./junit.py',import.meta.url))],
+    {input:bytes, encoding:'utf8', windowsHide:true});
+  if (result.error) throw result.error;
+  assert.equal(result.status,0,result.stderr);
+  return JSON.parse(result.stdout);
+}
+
+function frames(trace,inputs=['text_request','audio_start']) {
+  assert.ok(Array.isArray(trace) && trace.length>=2,'missing frames');
+  let last = -1;
+  for (const {direction,type,monoNs,epoch} of trace) {
+    assert.ok(['in','out'].includes(direction) && typeof type==='string' && type.trim(),'frame');
+    assert.ok(Number.isSafeInteger(epoch) && epoch>0 && Number.isSafeInteger(monoNs) && monoNs>=last,'frame clock');
+    last = monoNs;
+  }
+  const request = trace.findIndex(f=>f.direction==='in' && inputs.includes(f.type));
+  assert.ok(request>=0,'request');
+  assert.ok(trace.slice(request+1).some(f=>f.direction==='out' && f.epoch===trace[request].epoch),'response');
+}
+
+function samples(raw) {
+  assert.deepEqual([raw.busy,raw.queued,raw.completed],[4,1,5],'pool');
+  compare(['u1','u2','u3','u4','u5'],raw.samples.map(s=>s.id));
+  for (const {submitNs,startNs,releasedByNs} of raw.samples)
+    assert.ok([submitNs,startNs,releasedByNs].every(Number.isSafeInteger)
+      && submitNs<=startNs && startNs<=releasedByNs,'pool timing');
+}
+
+function device(row,raw) {
+  const {key,apk,actions,expectedActions} = row;
+  assert.match(apk,/^[0-9a-f]{64}$/);
+  assert.equal(raw.apk,apk,key);
+  assert.ok(Number.isSafeInteger(actions) && actions>=0 && actions===expectedActions,key);
+  const input = key.split('/')[4]==='voice'?'audio_start':'text_request';
+  frames(raw.frames,[input]);
+  assert.ok(Array.isArray(raw.receiver),'receiver events');
+  const ids = new Set();
+  for (const event of raw.receiver) {
+    assert.equal(event.type,'executed','receiver execution');
+    assert.ok(typeof event.id==='string' && event.id.trim() && !ids.has(event.id),'action id');
+    assert.ok(Number.isSafeInteger(event.monoNs),'receiver time');
+    ids.add(event.id);
+  }
+  assert.equal(ids.size,actions,'receiver count');
+}
+
+export function externalReports(paths) {
+  const devices = new Map();
+  const keys = paths.flatMap(path=>reports(path,devices));
+  for (const [group,run] of devices)
+    assert.ok(run.actions>0,'no receiver executions in '+group);
+  return keys;
+}
+
+function reports(path,devices) {
+  const cache = new Map();
+  return json(path).map(row=>{
+    const {key,status,artifact,sha256} = row;
     assert.equal(status,'PASS',key);
-    const bytes = readFileSync(join(dirname(path),artifact));
-    assert.ok(bytes.length>0);
-    assert.equal(createHash('sha256').update(bytes).digest('hex'),sha256,key);
-    if (key.endsWith('/REL-01')) assert.equal(variants,82,key);
-    if (key.includes('/REL-02/')) {
-      assert.match(apk,/^[0-9a-f]{64}$/);
-      assert.ok(Number.isSafeInteger(actions) && actions>=0 && actions===expectedActions,key);
+    const [,,channel,id] = key.split('/');
+    const xml = channel==='jvm' && !['ML-01','BASE-02'].includes(id) && artifact.endsWith('.xml');
+    const file = join(dirname(path),artifact);
+    if (!cache.has(file)) {
+      const bytes = readFileSync(file);
+      assert.ok(bytes.length>0,key);
+      const hash = createHash('sha256').update(bytes).digest('hex');
+      assert.equal(hash,sha256,key);
+      const data = xml ? parseJUnit(bytes) : JSON.parse(new TextDecoder('utf8',{fatal:true}).decode(bytes));
+      assert.ok(Array.isArray(data) && data.length,key);
+      cache.set(file,{hash,xml,data});
     }
+    const report = cache.get(file);
+    assert.equal(report.hash,sha256,key);
+    assert.equal(report.xml,xml,key);
+    if (xml) {
+      assert.ok(report.data.includes(key),'JUnit case '+key);
+      return key;
+    }
+    const matches = report.data.filter(r=>r.key===key);
+    assert.equal(matches.length,1,'raw identity '+key);
+    const [raw] = matches;
+    assert.equal(raw.exit,0,key);
+    assert.ok(!raw.skipped,key);
+    assert.equal(raw.status,'PASS',key);
+    if (id==='ML-01') samples(raw);
+    else if (id==='REL-01') {
+      assert.equal(row.variants,82,key);
+      assert.ok(Array.isArray(raw.variants) && raw.variants.length===82,key);
+      const names = raw.variants.map(v=>{
+        assert.equal(v.status,'PASS',key);
+        assert.ok(typeof v.id==='string' && v.id.trim(),key);
+        return v.id;
+      });
+      assert.equal(new Set(names).size,82,key);
+    } else if (id==='REL-02') {
+      device(row,raw);
+      const group = key.split('/').slice(0,3).join('/');
+      const run = devices.get(group) ?? {apk:row.apk,actions:0};
+      assert.equal(run.apk,row.apk,'APK changed in '+group);
+      run.actions += row.actions;
+      devices.set(group,run);
+    } else frames(raw.frames);
     return key;
   });
+}
+
+// Raw observations cannot prove provenance, business semantics or physical device identity.
+export function verdict(profile,sha,actual,extras) {
+  compare(external(sha,profile),extras);
+  compare(matrix(sha,profile),[...actual,...extras]);
+  if (extras.length) return {code:2,message:['PENDING_MANUAL',profile,sha,...extras].join('\n')};
+  return {code:0,message:['PASS',profile,sha,actual.length].join(' ')};
 }
 
 export function verifyLedger(frames, observed, mode) {
@@ -245,9 +346,8 @@ if (process.argv[1] && import.meta.url===pathToFileURL(process.argv[1]).href) {
     process.exit(0);
   }
   const actual = dirs.filter(dir=>!dir.endsWith('.json')).flatMap(verifyRun);
-  const extras = dirs.filter(dir=>dir.endsWith('.json')).flatMap(reports);
-  compare(external(sha,profile),extras);
-  actual.push(...extras);
-  compare(matrix(sha,profile),actual);
-  console.log('PASS',profile,sha,actual.length);
+  const extras = externalReports(dirs.filter(dir=>dir.endsWith('.json')));
+  const result = verdict(profile,sha,actual,extras);
+  console.log(result.message);
+  process.exitCode = result.code;
 }
