@@ -338,8 +338,8 @@ public class AppConfig {
 
     @Bean
     public com.autovoice.server.app.health.HealthController healthController(
-            com.autovoice.server.app.health.ServiceReadiness readiness) {
-        return new com.autovoice.server.app.health.HealthController(readiness);
+            com.autovoice.server.app.health.ServiceReadiness readiness, VoiceGatewayHandler gateway) {
+        return new com.autovoice.server.app.health.HealthController(readiness, gateway);
     }
 
     public VoiceGatewayHandler voiceGatewayHandler(OnlineSpeechProvider online,

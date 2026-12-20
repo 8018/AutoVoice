@@ -109,11 +109,20 @@ public final class VoiceGatewayHandler implements WebSocketHandler, AutoCloseabl
 
     @Override
     public void afterConnectionEstablished(WebSocketSession session) {
-        handshake.admit(session, turns.isDraining());
+        if (!downlink.drain.enter(false)) {
+            handshake.admit(session, true);
+            return;
+        }
+        try { handshake.admit(session, turns.isDraining()); }
+        finally { downlink.drain.leave(); }
     }
 
     @Override
     public void handleMessage(WebSocketSession session, WebSocketMessage<?> message) {
+        downlink.drain.runPending(() -> dispatch(session, message));
+    }
+
+    private void dispatch(WebSocketSession session, WebSocketMessage<?> message) {
         GatewayConnection st = connections.get(session);
         if (st == null) {
             downlink.closePolicy(session, "connection not admitted");
@@ -136,6 +145,10 @@ public final class VoiceGatewayHandler implements WebSocketHandler, AutoCloseabl
             return;
         }
         String type = (String)msg.get("type");
+        if (turns.isDraining() && !switch (type) {
+            case "audio_end", "turn_commit", "cancel_turn", "chat_finish" -> true;
+            default -> false;
+        }) return;
         var bodyFields = castPayload(msg);
         String rejected = GatewayNavigationGuards.reject(st.navigation,type,bodyFields);
         if (rejected != null) {
@@ -189,9 +202,13 @@ public final class VoiceGatewayHandler implements WebSocketHandler, AutoCloseabl
         turns.beginDraining();
     }
 
-    /** D12a:排空是否完成(无在途,或超过排空期限)。 */
+    /** Safe only after producers, admitted turns and all writer receipts have settled. */
     public boolean drainComplete() {
         return turns.drainComplete();
+    }
+
+    public Map<String, Object> drainStatus() {
+        return downlink.drain.snapshot();
     }
 
     /** 握手协作者（包内可见，供按职责拆分的网关测试使用）。 */
@@ -211,7 +228,7 @@ public final class VoiceGatewayHandler implements WebSocketHandler, AutoCloseabl
 
     private void onNavigationQuery(GatewayConnection st, Map<String,Object> request) {
         var connection = st.navigation.connection();
-        connection.service().query(connection, request).orTimeout(7,TimeUnit.SECONDS).whenComplete((reply,error) -> {
+        downlink.drain.observe(connection.service().query(connection, request).orTimeout(7,TimeUnit.SECONDS).whenComplete((reply,error) -> {
             if (st.closed || !st.session.isOpen() || !handshake.isCurrent(st)) return;
             if (error == null) downlink.guarded(st.writer, st, () -> !st.closed).send(st.session,"navigation_query_result",reply);
             else {
@@ -221,7 +238,7 @@ public final class VoiceGatewayHandler implements WebSocketHandler, AutoCloseabl
                 failure.put("status","UNAVAILABLE");
                 downlink.guarded(st.writer, st, () -> !st.closed).send(st.session,"navigation_query_result",failure);
             }
-        });
+        }));
     }
 
     /** context_publish/context_close require task_context_v1 and bind to the connection session. */

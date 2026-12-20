@@ -61,7 +61,8 @@ final class GatewayStreamEndpoint implements AutoCloseable {
         String id = stringValue(body.get("utteranceId"));
         if (id != null) {
             var news = st.news.get(id);
-            if (news != null && news.start(id, stringValue(body.get("segmentId")), newsWorkers))
+            if (news != null && news.start(id, stringValue(body.get("segmentId")),
+                    task -> downlink.drain.execute(newsWorkers, task)))
                 st.news.remove(id, news);
         }
     }

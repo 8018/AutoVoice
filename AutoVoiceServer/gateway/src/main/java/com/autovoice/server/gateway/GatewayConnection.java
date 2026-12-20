@@ -72,7 +72,7 @@ final class GatewayConnection {
     final AtomicReference<String> routePreviewPending = new AtomicReference<>();
     private static final AtomicLong EPOCHS = new AtomicLong();
     final long epoch = EPOCHS.incrementAndGet();
-    final TurnAdmission<GatewayTurnCoordinator.Pending> turns = new TurnAdmission<>(epoch);
+    final TurnAdmission<GatewayTurnCoordinator.Pending> turns;
     final ConcurrentMap<TurnRef, Owner> owners = new ConcurrentHashMap<>();
     record Owner(SessionContext context, TurnOutputPermit permit, TurnCompletion completion,
                  Operations operations) {
@@ -160,6 +160,7 @@ final class GatewayConnection {
                       BusinessDialogue businessDialogue, NluService nlu, TelemetryRecorder recorder,
                       ScheduledExecutorService scheduler, long safetyTimeoutMs, long nluGraceMs) {
         this.safetyTimeoutMs = safetyTimeoutMs;
+        turns = new TurnAdmission<>(epoch, System::nanoTime, downlink.drain);
         this.session = session;
         this.online = online;
         this.businessDialogue = businessDialogue;

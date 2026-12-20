@@ -31,7 +31,6 @@ import java.util.concurrent.ConcurrentMap;
 import java.util.concurrent.ScheduledExecutorService;
 import java.util.concurrent.TimeUnit;
 import java.util.concurrent.atomic.AtomicBoolean;
-import java.util.concurrent.atomic.AtomicInteger;
 
 /**
  * 轮次协调：轮次槽（每连接一处理一候选）、{@link TurnOutputPermit}、候选准入与取消、
@@ -62,9 +61,7 @@ final class GatewayTurnCoordinator {
 
     /** D12a 排空闸门:排空期间拒绝新连接;在途工作计数用于排空判定。 */
     private volatile boolean draining;
-    private volatile long drainStartedAtMs;
     private final long drainTimeoutMs;
-    private final AtomicInteger inFlightTurns = new AtomicInteger();
 
     /** Short-lived duplicate marker. Duplicate turns are rejected; business replies are never replayed. */
     private final ConcurrentMap<TurnKey, Long> completedTurns = new ConcurrentHashMap<>();
@@ -100,24 +97,15 @@ final class GatewayTurnCoordinator {
 
     /** D12a:进入排空——停止接入新连接,等待在途轮次结束(有期限)。 */
     void beginDraining() {
-        draining = true;
-        drainStartedAtMs = System.currentTimeMillis();
-        LOG.info("gateway draining: {} in-flight turns", inFlightTurns.get());
+        downlink.drain.begin(scheduler, drainTimeoutMs, connections::closeAll);
     }
 
-    /** D12a:排空是否完成(无在途,或超过排空期限)。 */
     boolean drainComplete() {
-        if (!draining) {
-            return false;
-        }
-        if (inFlightTurns.get() == 0) {
-            return true;
-        }
-        return System.currentTimeMillis() - drainStartedAtMs >= drainTimeoutMs;
+        return downlink.drain.safe();
     }
 
     boolean isDraining() {
-        return draining;
+        return draining || downlink.drain.draining();
     }
 
     /** Bean 销毁第一步：停止接入新连接（不写排空日志，与历史关闭路径一致）。 */
@@ -551,7 +539,7 @@ final class GatewayTurnCoordinator {
     private void arm(GatewayConnection st, Pending pending) {
         var work = pending.segment;
         try {
-            var alarm = scheduler.schedule(() -> Thread.startVirtualThread(() -> expire(st, pending)),
+            var alarm = scheduler.schedule(() -> Thread.startVirtualThread(() -> downlink.drain.runPending(() -> expire(st, pending))),
                     work.deadline().remainingNanos(), TimeUnit.NANOSECONDS);
             work.completion().arm(work.deadline(), alarm);
         } catch (RejectedExecutionException shutdown) {
@@ -597,7 +585,9 @@ final class GatewayTurnCoordinator {
             var queued = new java.lang.ref.WeakReference<>(pending);
             st.connExecutor.execute(() -> {
                 var next = queued.get();
-                if (next != null && next.started.compareAndSet(false, true)) processSegment(st, next.segment);
+                if (next != null) downlink.drain.runPending(() -> {
+                    if (next.started.compareAndSet(false, true)) processSegment(st, next.segment);
+                });
             });
         } catch (RejectedExecutionException rejected) {
             work.completion().reject(out -> {
@@ -621,14 +611,11 @@ final class GatewayTurnCoordinator {
         String utteranceId = work.utteranceId();
         String segmentId = work.segmentId();
         OnlineSpeechStream inputStream = work.inputStream();
-        boolean inFlightStarted = false; // D12a:排空计数标志(与 increment 配对递减)
         try {
             if (!work.completion().begin()) {
                 GatewayConnection.cancelStream(inputStream);
                 return;
             }
-            inFlightTurns.incrementAndGet(); // D12a:在途轮次计数(排空判定)
-            inFlightStarted = true;
             TurnKey turnKey = new TurnKey(st.deviceId != null ? st.deviceId : st.ctx.sessionId(), utteranceId);
             Long completedUntil = completedTurns.get(turnKey);
             if (completedUntil != null && completedUntil > System.nanoTime()) {
@@ -764,9 +751,6 @@ final class GatewayTurnCoordinator {
                 });
             }
         } finally {
-            if (inFlightStarted) {
-                inFlightTurns.updateAndGet(current -> Math.max(0, current - 1));
-            }
             work.completion().discard();
             apply(st, st.turns.finish(work.ref(), TurnAdmission.Outcome.COMPLETE));
         }
