@@ -13,6 +13,7 @@ $PSNativeCommandUseErrorActionPreference = $true
 $Backend = $Backend.ToLowerInvariant()
 $Suite = $Suite.ToLowerInvariant()
 $available = switch ($Suite) {
+    compat { 'WAIT-01','TURN-02','WIRE-05' }
     smoke { 'WAIT-01','TURN-02','WAIT-07','IO-01','IO-06' }
     pool { if ($Backend -ne 'classic') { throw 'Unsupported pool backend' }; 'ML-01' }
     default { throw "Unsupported suite $Suite" }
@@ -55,17 +56,20 @@ try {
     }
     Build-Root cloud $server AutoVoiceServer @("-PvoiceBackend=$Backend",':app:reviewPaths')
     $paths = @('.')
-    if ($Suite -eq 'smoke') {
-        Build-Root device $client AutoVoice @(':common:reviewPaths',':engine:reviewPaths')
-        $paths += (Get-Content -Raw device/common.cp),(Get-Content -Raw device/engine.cp)
+    if ($Suite -in 'smoke','compat') {
+        Build-Root device $client AutoVoice @(':common:reviewPaths',':engine:reviewPaths',':dm:reviewPaths')
+        $paths += (Get-Content -Raw device/common.cp),(Get-Content -Raw device/engine.cp),(Get-Content -Raw device/dm.cp)
     }
     $paths += Get-Content -Raw cloud/app.cp
     $cp = (($paths -split ';' | Select-Object -Unique | Where-Object { Test-Path -LiteralPath $_ }) -join ';').Replace('\','/')
     "-cp `"$cp`"" | Set-Content runtime.args
-    if ($Suite -eq 'smoke') {
+    if ($Suite -in 'smoke','compat') {
         $compiler = (Get-Content -Raw device/compiler.cp).Replace('\','/')
-        "-cp `"$compiler`" org.jetbrains.kotlin.cli.jvm.K2JVMCompiler -no-stdlib -no-reflect -jvm-target 21 -cp `"$cp`" -d . TurnLifecycleIT.kt" | Set-Content build.args
+        "-cp `"$compiler`" org.jetbrains.kotlin.cli.jvm.K2JVMCompiler -no-stdlib -no-reflect -jvm-target 21 -cp `"$cp`" -d . TurnLifecycleIT.kt ClientAdapter.kt" | Set-Content build.args
         Copy-Item "$PSScriptRoot/TurnLifecycleIT.kt" .
+        $baseline = 'ea83ea0cfebedd1e3af518d1e9904a66980bd1cd'
+        $adapter = if ($client -eq $baseline -or $Suite -eq 'smoke') { 'Legacy' } else { 'Terminal' }
+        Copy-Item "$PSScriptRoot/${adapter}Client.kt" ClientAdapter.kt
         java -XX:TieredStopAtLevel=1 '@build.args'
     } else {
         javac -d . -encoding UTF-8 '@runtime.args' "$PSScriptRoot/PoolIT.java"
@@ -78,6 +82,14 @@ try {
     $errors = 0
     foreach ($id in $Cases) {
         $variants = switch ($id) {
+            WIRE-05 { 'enabled','serverOff','clientOff' }
+            WAIT-01 {
+                if ($Suite -eq 'smoke') { 'control','repair' }
+                else {
+                    'direct'
+                    if ($client -ne $baseline) { 'dm' }
+                }
+            }
             ML-01 { 'observe' }
             IO-06 { 'control','success','failure','stream' }
             default { 'control','repair' }
@@ -90,6 +102,9 @@ try {
             $test.SetAttribute('classname',"$Backend.$id")
             # Bound startup and teardown too. Only this case's child is owned here.
             $arguments = @('-XX:TieredStopAtLevel=1','@runtime.args',$main,$Backend,$id,$variant,"`"$dest/$name`"")
+            if ($Suite -eq 'compat') {
+                $arguments += @('compat',($client -ne $baseline),($server -ne $baseline))
+            }
             $child = Start-Process -FilePath "$env:JAVA_HOME/bin/java.exe" -ArgumentList $arguments `
                 -WorkingDirectory $work -WindowStyle Hidden -PassThru `
                 -RedirectStandardOutput "$work/$name.log" -RedirectStandardError "$work/$name.err"

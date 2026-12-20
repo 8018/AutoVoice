@@ -8,7 +8,10 @@ These transcripts are real JSON downlink frames emitted by
   WebSocket, exercise Spring bean wiring, or call real ASR/LLM/TTS services.
 - **Recorded coverage:** `hello`/`ready`, `text_request`, `audio_start`/`audio_end`,
   `travel_start`, `news_start`, `cancel_turn`, `navigation_proposal_v1`, plus an
-  `UNSUPPORTED_CAPABILITY` error.
+  `UNSUPPORTED_CAPABILITY` error. The three terminal recordings cover text supersession
+  with distinct request and utterance IDs, voice cancellation after negotiation, and
+  the same cancellation without a client offer. The last one must retain the original
+  cancellation sequence even when the gateway feature is enabled.
 - **Nondeterministic normalisation:** `sessionId`, `resumeToken`, wall-clock timestamps
   (`serverTime`, `timestampMs`) and the compatibility `actionId` UUID are replaced with fixed
   values. JSON object keys are sorted. Everything else is the handler output.

@@ -82,7 +82,10 @@ class GatewayProtocolConformanceTest {
         recordAudioStartEnd();
         recordTravelStart();
         recordNewsStart();
-        recordCancelTurn();
+        recordCancelTurn("cancel-turn", false, false);
+        recordCancelTurn("terminal-voice-cancelled", true, true);
+        recordCancelTurn("terminal-unnegotiated", true, false);
+        recordSupersededText();
         recordNavigationProposal();
         recordUnsupportedTextError();
     }
@@ -235,7 +238,37 @@ class GatewayProtocolConformanceTest {
         }
     }
 
-    private void recordCancelTurn() throws Exception {
+    private void recordSupersededText() throws Exception {
+        var started = new CountDownLatch(1);
+        var held = new CompletableFuture<Reply>();
+        LlmProvider llm = (text, ctx) -> {
+            if ("first".equals(text)) {
+                started.countDown();
+                return held;
+            }
+            return CompletableFuture.completedFuture(Reply.ofText("next reply"));
+        };
+        try (var handler = new VoiceGatewayHandler(new ClassicOnlineSpeechProvider((pcm, ctx) -> "", llm),
+                ttsOk(), NluService.NONE, new SessionRegistry(), options().turnTerminalEnabled(true).build())) {
+            StubSession s = open(handler);
+            String sid = handshakeWithCapabilities(handler, s, "1.1", List.of("turn_terminal_v1"));
+            for (String id : List.of("first", "next")) {
+                handler.handleMessage(s, new TextMessage(frame("text_request", Map.of(
+                        "sessionId", sid, "requestId", "req-" + id, "segmentId", "seg-" + id,
+                        "utteranceId", "utt-" + id, "text", id, "language", "zh-CN",
+                        "inputSource", "text", "contextVersion", 1, "context", Map.of()))));
+                if ("first".equals(id)) {
+                    assertTrue(started.await(5, TimeUnit.SECONDS));
+                    awaitType(s, "pending");
+                }
+            }
+            awaitReplyFor(s, "seg-next");
+            held.complete(Reply.ofText("late"));
+            emit("terminal-text-superseded", s);
+        }
+    }
+
+    private void recordCancelTurn(String scenario, boolean enabled, boolean offer) throws Exception {
         CountDownLatch firstStarted = new CountDownLatch(1);
         AtomicInteger calls = new AtomicInteger();
         CompletableFuture<OnlineSpeechResult> pending = new CompletableFuture<>();
@@ -253,9 +286,10 @@ class GatewayProtocolConformanceTest {
             }
         };
         try (var handler = new VoiceGatewayHandler(provider, ttsOk(), NluService.NONE,
-                new SessionRegistry(), options().build())) {
+                new SessionRegistry(), options().turnTerminalEnabled(enabled).build())) {
             StubSession s = open(handler);
-            String sid = handshake(handler, s);
+            String sid = offer ? handshakeWithCapabilities(handler, s, "1.1", List.of("turn_terminal_v1"))
+                    : handshake(handler, s);
             handler.handleMessage(s, new TextMessage(audioStart(sid, "seg-cancel-old", "utt-cancel-old")));
             handler.handleMessage(s, new BinaryMessage(new byte[]{7}));
             handler.handleMessage(s, new TextMessage(audioEnd(sid)));
@@ -272,7 +306,7 @@ class GatewayProtocolConformanceTest {
             // the revoked output permit must keep all of its frames off the wire.
             pending.complete(new OnlineSpeechResult(Reply.ofText("LATE_REPLY_MUST_NOT_LEAK"), "late asr"));
             Thread.sleep(300);
-            emit("cancel-turn", s);
+            emit(scenario, s);
         }
     }
 

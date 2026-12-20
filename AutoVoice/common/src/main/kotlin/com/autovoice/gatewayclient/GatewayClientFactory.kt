@@ -21,11 +21,13 @@ object GatewayClientFactory {
         navigationProposals: Boolean = false,
         turnContext: Boolean = false,
         taskContext: Boolean = false,
+        turnTerminal: Boolean = false,
     ): GatewayClient = GatewayClient(
         newsEnabled = newsEnabled,
         navigationProposals = navigationProposals,
         turnContext = turnContext,
         taskContext = taskContext,
+        turnTerminal = turnTerminal,
         url = url,
         transport = OkHttpGatewaySocketTransport(
             OkHttpClient.Builder()

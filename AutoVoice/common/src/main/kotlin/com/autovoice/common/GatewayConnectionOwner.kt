@@ -22,6 +22,7 @@ class GatewayConnectionOwner(
     captureNavigation: ((String) -> com.autovoice.protocol.navigation.NavigationWire.Reference)? = null,
     captureContext: ((String) -> Map<String, Any>?)? = null,
     taskContext: Boolean = false,
+    turnTerminal: Boolean = false,
 ) : AutoCloseable {
     private val closed = AtomicBoolean(false)
     private val leases = CopyOnWriteArrayList<Lease>()
@@ -31,6 +32,7 @@ class GatewayConnectionOwner(
         navigationProposals = captureNavigation != null,
         turnContext = captureContext != null,
         taskContext = taskContext,
+        turnTerminal = turnTerminal,
         url = cfg.gatewayUrl, deviceId = cfg.deviceId, authToken = cfg.authToken,
         policy = GatewayConnectionPolicy(connectTimeoutMs = 3_000, reconnectAttempts = 0),
     )

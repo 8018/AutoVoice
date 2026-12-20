@@ -1,0 +1,49 @@
+{
+  "scenario" : "terminal-text-superseded",
+  "handler" : "com.autovoice.server.gateway.VoiceGatewayHandler",
+  "harness" : "AutoVoiceServer/gateway GatewayProtocolConformanceTest (in-process handler; not Spring Boot)",
+  "frames" : [ {
+    "payload" : {
+      "capabilities" : [ "turn_terminal_v1", "text_recognition_v1" ],
+      "language" : "zh-CN",
+      "protocolVersion" : "1.1",
+      "resumeToken" : "0000000000000000000000000000000000000000000000000000000000000000",
+      "serverTime" : 1700000000000,
+      "sessionId" : "session-1",
+      "sessionState" : "new"
+    },
+    "type" : "ready"
+  }, {
+    "payload" : {
+      "segmentId" : "seg-first",
+      "text" : "正在处理，请稍候"
+    },
+    "type" : "pending"
+  }, {
+    "payload" : {
+      "reason" : "SUPERSEDED",
+      "requestId" : "req-first",
+      "segmentId" : "seg-first",
+      "utteranceId" : "utt-first"
+    },
+    "type" : "turn_terminal"
+  }, {
+    "payload" : {
+      "arbiter" : "cloud",
+      "reason" : "llm_reply",
+      "route" : "llm",
+      "timestampMs" : 1700000000000,
+      "utteranceId" : "utt-next"
+    },
+    "type" : "decision"
+  }, {
+    "payload" : {
+      "kind" : "text",
+      "requestId" : "req-next",
+      "segmentId" : "seg-next",
+      "speakText" : "next reply",
+      "text" : "next reply"
+    },
+    "type" : "reply"
+  } ]
+}
