@@ -75,7 +75,7 @@ class TurnWaitRegistryTest {
         val a = async { runCatching { text.run("a", "test") } }
         val b = async { runCatching { voice.run(ByteArray(32_000), "b") } }
         voice.beginStreamingTurn("c")
-        voice.finishStreamingTurn("c")
+        voice.finishStreamingTurn("c") { true }
         val c = async { runCatching { voice.run(byteArrayOf(), "c") } }
         advanceTimeBy(59_999)
         val waits = listOf(a, b, c)
@@ -365,7 +365,7 @@ class TurnWaitRegistryTest {
                 val id = "old-$earlyHead"
                 speech.beginStreamingTurn(id)
                 speech.appendStreamingAudio(ByteArray(32_000))
-                speech.finishStreamingTurn(id)
+                speech.finishStreamingTurn(id) { true }
                 runCurrent()
                 val segment = requireNotNull(bridge.segmentForTurn(id))
                 if (earlyHead) {
@@ -405,7 +405,7 @@ class TurnWaitRegistryTest {
                 if (i % 2 == 0) {
                     speech.beginStreamingTurn("b$i")
                     speech.appendStreamingAudio(ByteArray(32_000))
-                    speech.finishStreamingTurn("b$i")
+                    speech.finishStreamingTurn("b$i") { true }
                 }
                 val b = async(ownerB) { runCatching { speech.run(ByteArray(32_000), "b$i") } }
                 runCurrent()
@@ -436,7 +436,7 @@ class TurnWaitRegistryTest {
         with(Fixture(this)) {
             speech.beginStreamingTurn("old")
             speech.appendStreamingAudio(ByteArray(32_000))
-            speech.finishStreamingTurn("old")
+            speech.finishStreamingTurn("old") { true }
             runCurrent()
             val segment = requireNotNull(bridge.segmentForTurn("old"))
             speech.beginStreamingTurn("new")
@@ -448,7 +448,7 @@ class TurnWaitRegistryTest {
             assertTrue(failure is TurnRetired)
             assertEquals(2, wire.sent.count { "audio_start" in it })
             assertFalse(wire.sent.any { "cancel_turn" in it })
-            speech.finishStreamingTurn("new")
+            speech.finishStreamingTurn("new") { true }
             runCurrent()
             val fresh = requireNotNull(bridge.segmentForTurn("new"))
             wire.reply(fresh)
@@ -679,7 +679,7 @@ class TurnWaitRegistryTest {
                 speech.appendStreamingAudio(byteArrayOf(1, 2))
                 runCurrent()
                 now = 80_000_000_000
-                speech.finishStreamingTurn("u")
+                speech.finishStreamingTurn("u") { true }
                 val id = requireNotNull(bridge.segmentForTurn("u"))
                 now += ms * 1_000_000
                 val result = async(TurnWaitOwner(now) { now }) {

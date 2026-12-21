@@ -203,11 +203,12 @@ class CandidateCoordinatorTest {
             override fun onRealtimeSpeechStarted() = Unit
             override fun onRealtimeReply(generation: Long, responseId: String, reply: StreamingAudioReply) = Unit
         }
+        val seals = mutableMapOf<String, () -> Boolean>()
         val stoppedStreams = mutableListOf<String>()
         val streaming = object : StreamingCloudRunner {
             override fun beginStreamingTurn(utteranceId: String, doa: Int) = Unit
             override fun appendStreamingAudio(pcm: ByteArray) = Unit
-            override fun finishStreamingTurn(utteranceId: String) = Unit
+            override fun finishStreamingTurn(utteranceId: String, submitted: () -> Boolean) { seals[utteranceId] = submitted }
             override fun cancelStreamingTurn(utteranceId: String) { stoppedStreams += utteranceId }
         }
         val input = RecognitionInput(coordinator, gate, streaming, null, this, { events },
@@ -229,6 +230,8 @@ class CandidateCoordinatorTest {
             input.finishStreamingCloudAudio()
             assertEquals(EngineCommandResult.Accepted, coordinator.stopRecognition(0))
             assertEquals(EngineCommandResult.Accepted, coordinator.startRecognition(1))
+            assertTrue(seals.getValue(finalizedId)())
+            assertFalse(seals.getValue(revokedId)())
             assertFalse(coordinator.appendCloudSegment(revokedId, segment))
             assertFalse(coordinator.submitTurn(revokedId, segment))
             input.onTurnSegment(segment)

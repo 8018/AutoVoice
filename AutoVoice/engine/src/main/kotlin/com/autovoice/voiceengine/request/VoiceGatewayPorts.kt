@@ -11,7 +11,8 @@ interface RealtimeChatRunner {
 interface StreamingCloudRunner {
     fun beginStreamingTurn(utteranceId: String, doa: Int = com.autovoice.voiceengine.api.MONO_INPUT_ZONE)
     fun appendStreamingAudio(pcm: ByteArray)
-    fun finishStreamingTurn(utteranceId: String)
+    /** Seal PCM now. Only a successful cloud submission can outlive input revocation. */
+    fun finishStreamingTurn(utteranceId: String, submitted: () -> Boolean)
     fun cancelStreamingTurn(utteranceId: String)
     /** Candidate audio has been admitted as a business turn by ASR or final semantic evidence. */
     fun commitStreamingTurn(utteranceId: String) {}

@@ -143,7 +143,10 @@ class RecognitionInput(
 
     fun finishStreamingCloudAudio() {
         synchronized(captureLock) {
-            if (recognitionGate.accepts(capturePermit)) streamingCloud?.finishStreamingTurn(currentUtteranceId)
+            val permit = capturePermit ?: return
+            val stream = streamingTurns[permit] ?: return
+            if (stream.id != currentUtteranceId || !recognitionGate.accepts(permit)) return
+            streamingCloud?.finishStreamingTurn(stream.id) { stream.cloudSubmitted }
         }
     }
 

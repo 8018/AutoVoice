@@ -32,6 +32,9 @@ class RecognitionGate {
         }
     }
 
+    /** Serialize the final admission decision with stop and wake. No I/O or dispatch here. */
+    internal fun <T> withPermitLock(block: () -> T): T = synchronized(permits, block)
+
     fun admitInput(doa: Int = MONO_INPUT_ZONE): InputPermit? = synchronized(permits) { permits[doa] }
 
     fun accepts(permit: InputPermit?): Boolean = synchronized(permits) {
