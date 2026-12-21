@@ -286,10 +286,18 @@ class CandidateCoordinator(
         val (cloudAudio, recognition, owner) = synchronized(captureLock) {
             if (!live.get() || captureId.isBlank() || currentCaptureId != captureId || captureId in acceptedAudioIds || localRequests.containsKey(captureId)) return false
             val request = captureRequest ?: return false
-            if (request.originalPermit?.invoke() == false) return false
             val owner = synchronized(ownership) {
-                audioOwners[captureId]?.also { it.wait = TurnWaitOwner(turnClockNanos) }
-            } ?: return false
+                val pending = audioOwners[captureId] ?: return false
+                // Publish before revocation becomes visible to the queued sender.
+                val accepted = recognitionGate.withPermitLock {
+                    if (request.originalPermit?.invoke() == false) false else {
+                        request.cloudSubmitted = cloudSegments.isNotEmpty()
+                        true
+                    }
+                }
+                if (!accepted) return false
+                pending.also { it.wait = TurnWaitOwner(turnClockNanos) }
+            }
             request.originalPermit?.let { permit ->
                 if (localRequests.size >= MAX_LOCAL_REQUESTS) {
                     localPressure = true
@@ -303,7 +311,6 @@ class CandidateCoordinator(
             acceptedAudioIds.add(captureId)
             if (acceptedAudioIds.size > MAX_LOCAL_REQUESTS) acceptedAudioIds.remove(acceptedAudioIds.first())
             val audio = takeCloudAudioLocked()
-            request.cloudSubmitted = audio != null
             captureRequest = null
             transcripts.finalizeInput(captureId)
             Triple(audio, transcripts, owner)

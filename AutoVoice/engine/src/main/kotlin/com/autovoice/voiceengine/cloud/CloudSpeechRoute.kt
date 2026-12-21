@@ -26,7 +26,7 @@ class CloudSpeechRoute(
     }
 
     override fun appendStreamingAudio(pcm: ByteArray) = upload.appendStreamingAudio(pcm)
-    override fun finishStreamingTurn(utteranceId: String) = upload.finishStreamingTurn(utteranceId)
+    override fun finishStreamingTurn(utteranceId: String, submitted: () -> Boolean) = upload.finishStreamingTurn(utteranceId, submitted)
     override fun commitStreamingTurn(utteranceId: String) = upload.commitStreamingTurn(utteranceId)
 
     override fun cancelStreamingTurn(utteranceId: String) {

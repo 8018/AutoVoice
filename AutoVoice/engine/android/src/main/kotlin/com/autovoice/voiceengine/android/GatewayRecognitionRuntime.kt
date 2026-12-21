@@ -135,7 +135,7 @@ internal class GatewayRecognitionRuntime(
     }
 
     override fun appendStreamingAudio(pcm: ByteArray) = speechRoute.appendStreamingAudio(pcm)
-    override fun finishStreamingTurn(utteranceId: String) = speechRoute.finishStreamingTurn(utteranceId)
+    override fun finishStreamingTurn(utteranceId: String, submitted: () -> Boolean) = speechRoute.finishStreamingTurn(utteranceId, submitted)
     override fun cancelStreamingTurn(utteranceId: String) = speechRoute.cancelStreamingTurn(utteranceId)
     override fun commitStreamingTurn(utteranceId: String) = speechRoute.commitStreamingTurn(utteranceId)
     override suspend fun understand(turnId: String, text: String): Reply = nluModule.understandCloudText(turnId, text)

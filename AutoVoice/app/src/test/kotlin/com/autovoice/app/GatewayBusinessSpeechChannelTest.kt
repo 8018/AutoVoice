@@ -13,6 +13,8 @@ import com.google.gson.JsonObject
 import java.util.concurrent.ConcurrentLinkedQueue
 import kotlinx.coroutines.CompletableDeferred
 import kotlinx.coroutines.CoroutineScope
+import kotlinx.coroutines.CoroutineStart
+import kotlinx.coroutines.async
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.SupervisorJob
 import kotlinx.coroutines.cancel
@@ -56,11 +58,13 @@ class GatewayBusinessSpeechChannelTest {
             speech.appendStreamingAudio(byteArrayOf(1, 2, 3, 4))
             withTimeout(2_000) { enteredReady.await() }
             gate.stopRecognition()
+            // Claim the result before the sender can recheck its permit.
+            val result = async(start = CoroutineStart.UNDISPATCHED) {
+                runCatching { speech.run(byteArrayOf(), "turn-1") }
+            }
             releaseReady.complete(Unit)
-            val failure = runCatching {
-                withTimeout(2_000) { speech.run(byteArrayOf(), "turn-1") }
-            }.exceptionOrNull()
-            assertTrue(failure is CloudRequestFailedException)
+            val failure = withTimeout(2_000) { result.await() }.exceptionOrNull()
+            assertTrue(failure is CloudRequestFailedException) { "unexpected result: $failure" }
             assertFalse(gate.recognitionEnabled)
             assertEquals(1, locationCalls, "VAD snapshots location even when the queued upload is later rejected")
         } finally {
@@ -132,7 +136,7 @@ class GatewayBusinessSpeechChannelTest {
             speech.beginStreamingTurn("turn-1", gate.admitInput().let { permit -> { gate.accepts(permit) } }) // another VAD segment must preserve the first fix
             speech.appendStreamingAudio(byteArrayOf(1, 2, 3, 4))
             withTimeout(2_000) { enteredReady.await() }
-            speech.finishStreamingTurn("turn-1")
+            speech.finishStreamingTurn("turn-1") { true }
             assertTrue(speech.isInputFinalized("turn-1"))
             gate.stopRecognition()
             gate.startRecognition()

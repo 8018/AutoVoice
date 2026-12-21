@@ -10,6 +10,7 @@ import com.autovoice.voicecore.session.CloudRequestFailedException
 import com.autovoice.voicecore.session.CloudUnavailableException
 import java.util.UUID
 import java.util.concurrent.atomic.AtomicBoolean
+import java.util.concurrent.atomic.AtomicReference
 import kotlin.coroutines.coroutineContext
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.CompletableDeferred
@@ -45,7 +46,7 @@ class GatewayBusinessSpeechChannel(
         val chunks: Channel<ByteArray> = Channel(LIVE_UPLOAD_QUEUE_CAPACITY),
         var claimed: Boolean = false,
         val inputAllowed: () -> Boolean,
-        val inputFinalized: AtomicBoolean = AtomicBoolean(false),
+        val sealedSubmission: AtomicReference<(() -> Boolean)?> = AtomicReference(null),
         val admitted: AtomicBoolean = AtomicBoolean(false),
         val audioStarted: AtomicBoolean = AtomicBoolean(false),
         val cancelSent: AtomicBoolean = AtomicBoolean(false),
@@ -75,7 +76,7 @@ class GatewayBusinessSpeechChannel(
             upload = LiveUpload(utteranceId, position, snapshot,
                 bridge.waits.open(UUID.randomUUID().toString(), utteranceId, capture = true),
                 inputAllowed = inputAllowed)
-            val unfinished = liveUpload?.takeUnless { it.inputFinalized.get() }
+            val unfinished = liveUpload?.takeUnless { it.sealedSubmission.get() != null }
             unfinished?.let { uploads.remove(it.utteranceId) }
             uploads[utteranceId] = upload
             liveUpload = upload
@@ -105,7 +106,7 @@ class GatewayBusinessSpeechChannel(
     override fun appendStreamingAudio(pcm: ByteArray) {
         if (pcm.isEmpty()) return
         val upload = liveUpload ?: return
-        if (upload.inputFinalized.get() || !acceptsQueuedInput(upload)) return
+        if (upload.sealedSubmission.get() != null || !upload.inputAllowed()) return
         val result = upload.chunks.trySend(pcm.copyOf())
         if (result.isFailure && !result.isClosed) {
             val overflow = CloudRequestFailedException("streaming audio queue overflow")
@@ -114,10 +115,10 @@ class GatewayBusinessSpeechChannel(
         }
     }
 
-    override fun finishStreamingTurn(utteranceId: String) {
+    override fun finishStreamingTurn(utteranceId: String, submitted: () -> Boolean) {
         val upload = synchronized(uploads) {
             val current = uploads[utteranceId] ?: return
-            if (!current.inputFinalized.compareAndSet(false, true)) return
+            if (!current.sealedSubmission.compareAndSet(null, submitted)) return
             current
         }
         upload.wait.startDeadline()
@@ -125,7 +126,7 @@ class GatewayBusinessSpeechChannel(
     }
 
     override fun isInputFinalized(utteranceId: String): Boolean =
-        synchronized(uploads) { uploads[utteranceId]?.inputFinalized?.get() == true }
+        synchronized(uploads) { uploads[utteranceId]?.sealedSubmission?.get()?.invoke() == true }
 
     override fun cancelStreamingTurn(utteranceId: String) {
         val result: ResultSlot?
@@ -192,7 +193,7 @@ class GatewayBusinessSpeechChannel(
     }
 
     private fun acceptsQueuedInput(upload: LiveUpload): Boolean =
-        upload.inputFinalized.get() || upload.inputAllowed()
+        upload.inputAllowed() || upload.sealedSubmission.get()?.invoke() == true
 
     private fun requireQueuedInput(upload: LiveUpload) {
         if (!acceptsQueuedInput(upload)) {
@@ -221,7 +222,9 @@ class GatewayBusinessSpeechChannel(
             }
             if (upload != null) {
                 owner?.let(upload.wait::attach)
-                finishStreamingTurn(utteranceId)
+                // A result waiter may close the queue, but cannot authorize revoked input.
+                upload.wait.startDeadline(owner)
+                upload.chunks.close()
                 return upload.wait.deferred.await()
             }
             clearReplyText(utteranceId)

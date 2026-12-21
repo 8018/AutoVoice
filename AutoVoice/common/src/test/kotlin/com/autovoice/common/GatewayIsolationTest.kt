@@ -64,6 +64,46 @@ class GatewayIsolationTest {
             }
         }
 
+    @Test fun waitingForRevokedUploadCannotAuthorizeQueuedPcm() = checkRevocation(sealed = false)
+
+    @Test fun sealedButUnsubmittedPcmStillRequiresTheOriginalPermit() = checkRevocation(sealed = true)
+
+    @Test fun senderRejectsRevokedPcmBeforeResultIsClaimed() = checkRevocation(sealed = false, senderFirst = true)
+
+    private fun checkRevocation(sealed: Boolean, senderFirst: Boolean = false) = loopback { lease, peer, _ ->
+        val entered = CompletableDeferred<Unit>()
+        val release = CompletableDeferred<Unit>()
+        var allowed = true
+        val speech = GatewayBusinessSpeechChannel(lease.client, lease.bridge, lease.protocol, this,
+            { entered.complete(Unit); release.await() }, { lease.sessionId }, { null }, { _, _ -> }, {})
+        try {
+            speech.beginStreamingTurn("revoked") { allowed }
+            speech.appendStreamingAudio(byteArrayOf(1))
+            entered.await()
+            if (sealed) speech.finishStreamingTurn("revoked") { false }
+            allowed = false
+            if (senderFirst) {
+                release.complete(Unit)
+                while (speech.uploadCount != 0) yield()
+            }
+            val result = async(start = CoroutineStart.UNDISPATCHED) {
+                runCatching { speech.run(byteArrayOf(), "revoked") }
+            }
+            if (!senderFirst) release.complete(Unit)
+            val failure = result.await().exceptionOrNull()
+            // A subsequent valid turn is a FIFO fence on the same socket.
+            speech.beginStreamingTurn("next")
+            speech.appendStreamingAudio(byteArrayOf(2))
+            speech.finishStreamingTurn("next") { true }
+            assertTrue(peer.frames.receive().startsWith("audio_start/"))
+            assertEquals("pcm/2", peer.frames.receive())
+            assertEquals("audio_end/null", peer.frames.receive())
+            assertTrue(failure is com.autovoice.voicecore.session.CloudRequestFailedException)
+        } finally {
+            speech.close()
+        }
+    }
+
     @Test fun overflowReleasesRemoteCaptureBeforeNextStart() = loopback { lease, peer, _ ->
         val speech = GatewayBusinessSpeechChannel(lease.client, lease.bridge, lease.protocol, this,
             lease::ensureReady, { lease.sessionId }, { null }, { _, _ -> }, {})
@@ -76,7 +116,7 @@ class GatewayIsolationTest {
         repeat(140) { speech.appendStreamingAudio(byteArrayOf(9)) }
         speech.beginStreamingTurn("next")
         speech.appendStreamingAudio(byteArrayOf(2))
-        speech.finishStreamingTurn("next")
+        speech.finishStreamingTurn("next") { true }
         try {
             assertEquals(start.replace("audio_start", "cancel_turn"), peer.frames.receive())
             val next = peer.frames.receive()

@@ -321,7 +321,7 @@ class SpeechIntegrationTest {
         val streaming = object : StreamingCloudRunner {
             override fun beginStreamingTurn(utteranceId: String, doa: Int) { events += "begin" }
             override fun appendStreamingAudio(pcm: ByteArray) { events += "audio" }
-            override fun finishStreamingTurn(utteranceId: String) { events += "finish" }
+            override fun finishStreamingTurn(utteranceId: String, submitted: () -> Boolean) { events += "finish" }
             override fun cancelStreamingTurn(utteranceId: String) { events += "cancel" }
         }
         val (engine, _) = engine(
@@ -414,7 +414,7 @@ class SpeechIntegrationTest {
         val streaming = object : StreamingCloudRunner {
             override fun beginStreamingTurn(utteranceId: String, doa: Int) = Unit
             override fun appendStreamingAudio(pcm: ByteArray) = Unit
-            override fun finishStreamingTurn(utteranceId: String) = Unit
+            override fun finishStreamingTurn(utteranceId: String, submitted: () -> Boolean) = Unit
             override fun cancelStreamingTurn(utteranceId: String) { stopped += utteranceId }
         }
         val (engine, _) = engine(
@@ -442,7 +442,7 @@ class SpeechIntegrationTest {
         val streaming = object : StreamingCloudRunner {
             override fun beginStreamingTurn(utteranceId: String, doa: Int) = Unit
             override fun appendStreamingAudio(pcm: ByteArray) = Unit
-            override fun finishStreamingTurn(utteranceId: String) { finalized = true }
+            override fun finishStreamingTurn(utteranceId: String, submitted: () -> Boolean) { finalized = true }
             override fun cancelStreamingTurn(utteranceId: String) { cancelled = true }
         }
         val (engine, _) = engine(
@@ -839,7 +839,7 @@ class SpeechIntegrationTest {
         val streaming = object : StreamingCloudRunner {
             override fun beginStreamingTurn(utteranceId: String, doa: Int) { events += "start:$utteranceId" }
             override fun appendStreamingAudio(pcm: ByteArray) { events += "chunk:${pcm.size}" }
-            override fun finishStreamingTurn(utteranceId: String) { events += "finish:$utteranceId" }
+            override fun finishStreamingTurn(utteranceId: String, submitted: () -> Boolean) { events += "finish:$utteranceId" }
             override fun cancelStreamingTurn(utteranceId: String) { events += "cancel:$utteranceId" }
         }
         val (engine, _) = engine(
@@ -868,7 +868,7 @@ class SpeechIntegrationTest {
         val streaming = object : StreamingCloudRunner {
             override fun beginStreamingTurn(utteranceId: String, doa: Int) { events += "start:$utteranceId" }
             override fun appendStreamingAudio(pcm: ByteArray) = Unit
-            override fun finishStreamingTurn(utteranceId: String) = Unit
+            override fun finishStreamingTurn(utteranceId: String, submitted: () -> Boolean) = Unit
             override fun cancelStreamingTurn(utteranceId: String) = Unit
             override fun commitStreamingTurn(utteranceId: String) { events += "commit:$utteranceId" }
         }

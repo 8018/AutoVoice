@@ -4,7 +4,8 @@ package com.autovoice.common.api
 interface SpeechUpload {
     fun beginStreamingTurn(utteranceId: String, inputAllowed: () -> Boolean = { true })
     fun appendStreamingAudio(pcm: ByteArray)
-    fun finishStreamingTurn(utteranceId: String)
+    /** Seal PCM now. Only a successful cloud submission can outlive input revocation. */
+    fun finishStreamingTurn(utteranceId: String, submitted: () -> Boolean)
     fun cancelStreamingTurn(utteranceId: String)
     fun commitStreamingTurn(utteranceId: String)
     fun isInputFinalized(utteranceId: String): Boolean
