@@ -14,6 +14,7 @@ dependencies {
     implementation(libs.retrofit.gson)
     implementation(libs.coroutines.core)
     implementation(libs.gson)
+    testRuntimeOnly("org.xerial:sqlite-jdbc:3.45.3.0")
     testImplementation(libs.orgjson)
     testImplementation(libs.mockwebserver)
     testImplementation(libs.junit)
