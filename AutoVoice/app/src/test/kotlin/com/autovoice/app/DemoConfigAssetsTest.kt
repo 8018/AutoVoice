@@ -25,11 +25,11 @@ class DemoConfigAssetsTest {
     }
 
     @Test
-    fun `demo-dev points to the dedicated dev gateway`() {
+    fun `demo-dev contains no operational endpoint`() {
         val cfg = DemoConfig.fromJson(readAsset("demo-dev.json"))
         assertEquals("dev", cfg.mode)
         assertTrue(cfg.cloud.enabled)
-        assertEquals("ws://8.153.153.77:8090/ws", cfg.cloud.gatewayUrl)
+        assertEquals("wss://unconfigured.invalid/ws", cfg.cloud.gatewayUrl)
     }
 
     @Test

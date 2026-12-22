@@ -1,6 +1,7 @@
 import java.io.FileInputStream
 import java.security.MessageDigest
 import java.util.Properties
+import java.net.URI
 import java.util.zip.ZipFile
 import org.gradle.testing.jacoco.plugins.JacocoTaskExtension
 
@@ -15,6 +16,20 @@ val localProps = Properties().apply {
     if (f.exists()) FileInputStream(f).use { load(it) }
 }
 fun quoted(value: String): String = "\"" + value.replace("\\", "\\\\").replace("\"", "\\\"") + "\""
+val inviteOrigin = providers.gradleProperty("inviteOrigin").orNull.orEmpty().removeSuffix("/")
+val selfHosted = providers.gradleProperty("selfHostedGateway").orNull.orEmpty()
+require(inviteOrigin.isEmpty() || selfHosted.isEmpty()) { "Choose one cloud mode" }
+if (inviteOrigin.isNotEmpty()) {
+    val origin = URI(inviteOrigin)
+    require(origin.scheme == "https" && origin.host != null && origin.rawUserInfo == null &&
+        origin.rawPath.isEmpty() && origin.rawQuery == null && origin.rawFragment == null)
+}
+if (selfHosted.isNotEmpty()) {
+    val gateway = URI(selfHosted)
+    require(gateway.scheme in setOf("ws", "wss") && gateway.host != null && gateway.rawUserInfo == null &&
+        gateway.rawQuery == null && gateway.rawFragment == null)
+}
+val privateSdk = providers.gradleProperty("privateSdkCredentials").orNull == "true"
 fun gatewayAuthToken(): String = System.getenv("AUTOVOICE_GATEWAY_AUTH_TOKEN")
     ?: localProps.getProperty("gateway.authToken", "")
 // Telemetry 2.0 ingest token: local.properties `telemetry.accessToken` or env. Never logged.
@@ -27,7 +42,7 @@ fun debugOnlineConfigAsset(): String =
     if (System.getenv("AUTOVOICE_APP_ENV") == "prod") "demo-full.json" else "demo-dev.json"
 
 // The navigation SDK is opt-in so the external-map build stays small and builds offline.
-val amapAndroidKey = System.getenv("AUTOVOICE_AMAP_ANDROID_KEY")
+val amapAndroidKey = if (!privateSdk) "" else System.getenv("AUTOVOICE_AMAP_ANDROID_KEY")
     ?: localProps.getProperty("amap.androidKey", "")
 val amapLocalJar = providers.gradleProperty("amapNavigationSdkJar").orNull
 val amapEnabled = amapAndroidKey.isNotBlank() ||
@@ -83,8 +98,10 @@ android {
         // 接入令牌不进入配置资产；本地从 local.properties 注入，CI/发行从环境变量注入。
         buildConfigField("String", "AMAP_ANDROID_KEY", quoted(amapAndroidKey))
         manifestPlaceholders["amapLocationServiceEnabled"] = amapAndroidKey.isNotBlank().toString()
-        buildConfigField("String", "GATEWAY_AUTH_TOKEN", quoted(gatewayAuthToken()))
-        buildConfigField("String", "TELEMETRY_ACCESS_TOKEN", quoted(telemetryAccessToken()))
+        buildConfigField("String", "INVITE_ORIGIN", quoted(inviteOrigin))
+        buildConfigField("String", "SELF_HOSTED_GATEWAY", quoted(selfHosted))
+        buildConfigField("String", "GATEWAY_AUTH_TOKEN", quoted(if (selfHosted.isEmpty()) "" else gatewayAuthToken()))
+        buildConfigField("String", "TELEMETRY_ACCESS_TOKEN", quoted(if (selfHosted.isEmpty()) "" else telemetryAccessToken()))
 
     }
 

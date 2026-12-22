@@ -155,9 +155,16 @@ class MainViewModel internal constructor(
     sessionFactory: VoiceSessionFactory = AppVoiceAssembly(application),
     modes: ModeRepository = PreferencesModeRepository(application),
     navigation: NavigationLauncher = AndroidNavigationLauncher(application),
+    managedCloud: Boolean = false,
     readConfiguration: (Context, String, String, String) -> DemoConfig = ::loadEngineConfiguration,
 ) : AndroidViewModel(application) {
-    constructor(application: Application) : this(application, readConfiguration = ::loadEngineConfiguration)
+    constructor(application: Application) : this(application, managedCloud = true, readConfiguration = ::loadEngineConfiguration)
+
+    internal val cloudAccess: CloudAccess? = if (managedCloud) CloudAccess(
+        viewModelScope, BuildConfig.INVITE_ORIGIN, BuildConfig.SELF_HOSTED_GATEWAY,
+        create = { com.autovoice.app.invite.AndroidInviteClient.create(application, BuildConfig.INVITE_ORIGIN) },
+        switch = ::switchMode,
+    ) else null
 
     private val session: VoiceSession? get() = sessions.session
     @Volatile private var foreground = false
@@ -441,9 +448,13 @@ class MainViewModel internal constructor(
         readConfiguration = { mode ->
             val online = BuildConfig.ONLINE_CONFIG_ASSET
             val asset = if (mode == DemoMode.DEMO_FULL) online else ASSET_DEMO_OFFLINE
-            readConfiguration(application, asset, online, BuildConfig.GATEWAY_AUTH_TOKEN)
+            val config = readConfiguration(application, asset, online, BuildConfig.GATEWAY_AUTH_TOKEN)
+            cloudAccess?.configure(config) ?: config
         },
-        request = { cfg, health -> SessionRequest(cfg, health, vehicleState, vehicleContext, navigationInput) },
+        request = { cfg, health -> SessionRequest(
+            cfg, health, vehicleState, vehicleContext, navigationInput,
+            cloudAccess?.active?.takeIf { cfg.cloud.enabled },
+        ) },
         callbacks = ::sessionCallbacks,
         beforeSwitch = { if (chat.isChatMode) setChatMode(false) },
         beforeClose = navigationInput::reset,
@@ -595,7 +606,8 @@ class MainViewModel internal constructor(
         }
     }
 
-    fun setMode(mode: DemoMode) = sessions.setMode(mode)
+    fun setMode(mode: DemoMode) = cloudAccess?.select(mode) ?: switchMode(mode)
+    private fun switchMode(mode: DemoMode): Unit = sessions.setMode(mode)
 
     private fun sessionCallbacks(current: () -> Boolean): SessionCallbacks {
         fun updateUi(change: (UiState) -> UiState) {
@@ -685,6 +697,7 @@ class MainViewModel internal constructor(
     }
 
     override fun onCleared() {
+        cloudAccess?.active?.revoke()
         if (chat.isChatMode) setChatMode(false)
         navigationRuntime.close()
         sessions.shutdown {
