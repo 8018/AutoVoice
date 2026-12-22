@@ -77,15 +77,15 @@ Android 构建向 Gradle 传入 `-PinviteOrigin=https://voice.example.invalid`�
 .\AutoVoiceServer\gradlew.bat -p AutoVoiceServer --offline --max-workers=2 :tts-server:test :telemetry:test --tests '*TelemetryAuthInterceptorTest'
 ```
 
-在 JDK 21 环境构建服务端后运行以下 PowerShell 命令。测试只启动本地子进程，使用临时证书、独立目录和合成设备密钥。在 CI 未设置环境变量时，该跨构建测试跳过。
+在 JDK 21 环境构建服务端后运行以下 PowerShell 命令。测试只启动本地子进程，使用临时证书、独立目录和合成设备密钥。在 CI 未设置环境变量时，该跨构建测试跳过。请保留同一版本的 app/build/libs/app.jar 与 app/build/classes/java/test 目录。首次启动直接运行应用包，重启后额外加载测试类 InviteLoopbackApp，把 Classic 文字请求中的模型调用限定到本机 HTTP 模拟端。Android JVM 测试经 HTTPS 上传、WSS 交互，核对 SQLite 归属和错误脱敏。TTS 关闭转发由同一命令中的 TtsInviteConfigTest 独立验证。
 
 ```powershell
 Push-Location AutoVoiceServer
-.\gradlew.bat :app:bootJar
+.\gradlew.bat --offline --max-workers=2 :app:bootJar :app:testClasses :tts-server:test --tests '*TtsInviteConfigTest' --rerun
 $env:AUTOVOICE_LOCAL_INVITE_JAR = (Resolve-Path app/build/libs/app.jar).Path
 Pop-Location
 Push-Location AutoVoice
-.\gradlew.bat :common:test --tests '*InviteLoopbackTest' --rerun -x :common:jacocoTestReport -PuseIflytekStub=true
+.\gradlew.bat --offline --max-workers=2 :common:test --tests '*InviteLoopbackTest' --rerun -x :common:jacocoTestReport -PuseIflytekStub=true
 Pop-Location
 Remove-Item Env:AUTOVOICE_LOCAL_INVITE_JAR
 ```
