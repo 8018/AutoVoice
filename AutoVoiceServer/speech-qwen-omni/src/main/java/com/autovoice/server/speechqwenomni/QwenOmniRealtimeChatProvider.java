@@ -396,7 +396,8 @@ public final class QwenOmniRealtimeChatProvider {
             ArrayNode modalities = session.putArray("modalities");
             modalities.add("text").add("audio");
             session.put("voice", voice);
-            if (charges != null) session.put("max_response_output_tokens", 2048);
+            // Caps returned content only. Keep local stream guards and settle full reported usage.
+            if (charges != null) session.put("max_tokens", 2048);
             session.put("instructions", configuredPrompt());
             session.put("enable_input_audio_transcription", true);
             session.putObject("input_audio_transcription")
