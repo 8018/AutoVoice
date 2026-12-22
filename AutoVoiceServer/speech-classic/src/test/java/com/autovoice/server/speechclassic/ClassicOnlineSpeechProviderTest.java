@@ -1,6 +1,12 @@
 package com.autovoice.server.speechclassic;
 
 import com.autovoice.server.contracts.Intent;
+import com.autovoice.server.contracts.BusinessDialogue;
+import com.autovoice.server.contracts.BusinessContext;
+import com.autovoice.server.contracts.NavigationTurns;
+import com.autovoice.server.contracts.TurnContext;
+import com.autovoice.server.contracts.LocationContextEnricher;
+import com.autovoice.server.contracts.TravelGuideProvider;
 import com.autovoice.server.contracts.OnlineAsrSink;
 import com.autovoice.server.contracts.OnlineAudioSink;
 import com.autovoice.server.contracts.OnlineSpeechResult;
@@ -145,5 +151,64 @@ class ClassicOnlineSpeechProviderTest {
         assertThrows(java.util.concurrent.ExecutionException.class,
                 () -> stream.finish().get(1, TimeUnit.SECONDS));
         assertTrue(cancelled.get());
+    }
+
+    private ClassicOnlineSpeechProvider classic(String transcript, ChatEntryPolicy policy) {
+        StreamingAsrProvider asr = (context, sink) -> new StreamingAsrSession() {
+            public void append(byte[] pcm) {}
+            public CompletableFuture<String> finish() { return CompletableFuture.completedFuture(transcript); }
+            public void cancel() {}
+        };
+        return new ClassicOnlineSpeechProvider(asr,
+                (text, context) -> CompletableFuture.completedFuture(Reply.ofText("business")),
+                TravelGuideProvider.NONE, LocationContextEnricher.NONE, BusinessDialogue.NONE, policy);
+    }
+
+    @Test
+    void onlyExactVoiceCommandsMayEnter() {
+        var context = new SessionContext("s", "zh", Map.of());
+        for (var policy : List.of(ChatEntryPolicy.ENABLED, ChatEntryPolicy.DISABLED)) {
+            for (var text : List.of("进入闲聊", "进入闲聊模式", "陪我聊会天", "陪我聊会儿天",
+                    "陪我聊天", "陪我聊聊天", "我们聊聊天吧", " 我们，聊 聊天吧！")) {
+                var provider = classic(text, policy);
+                var stream = provider.openStream(context, "a", OnlineAudioSink.NOOP, OnlineAsrSink.NOOP);
+                for (var result : List.of(stream.finish().join(), provider.process(new byte[]{1}, context, "b").join())) {
+                    assertEquals(text, result.asrText());
+                    if (policy == ChatEntryPolicy.ENABLED) {
+                        assertEquals("action", result.reply().kind());
+                        assertEquals("conversation", result.reply().intent().domain());
+                        assertEquals("enter_chat", result.reply().intent().intent());
+                    } else {
+                        assertTrue(result.reply().text().contains("未启用"));
+                    }
+                }
+                var typed = provider.processText(text, context, "c").join().reply();
+                assertTrue(typed.text().contains(policy == ChatEntryPolicy.ENABLED ? "语音" : "未启用"));
+            }
+            for (var text : List.of("不要进入闲聊", "怎么进入闲聊模式", "把‘进入闲聊模式’翻译成日语",
+                    "用日语陪我聊天", "打开空调")) {
+                var provider = classic(text, policy);
+                var stream = provider.openStream(context, "a", OnlineAudioSink.NOOP, OnlineAsrSink.NOOP);
+                for (var result : List.of(stream.finish().join(), provider.process(new byte[]{1}, context, "b").join(),
+                        provider.processText(text, context, "c").join())) {
+                    assertEquals("business", result.reply().text(), text);
+                }
+            }
+        }
+    }
+
+    @Test
+    void entryDoesNotConsumeOutstandingChoicesOrConfirmation() {
+        var provider = classic("进入闲聊", ChatEntryPolicy.ENABLED);
+        var context = new SessionContext("s", "zh", Map.of());
+        for (var pending : List.of(
+                context.withAttr(NavigationTurns.INPUT, new NavigationTurns.Input("u",
+                        new NavigationTurns.Base("task",1,"pick"), null)),
+                context.withAttr(BusinessDialogue.ATTR_CONTEXT, new BusinessContext("task",1,"confirm")),
+                context.withAttr(TurnContext.FIELD, new TurnContext("u","navigation",true,1,
+                        Map.of("expectation","CONFIRM"),null,List.of())))) {
+            assertTrue(provider.process(new byte[]{1}, pending, "u").join().reply().text().contains("完成或取消"));
+            assertTrue(provider.processText("进入闲聊", pending, "u").join().reply().text().contains("完成或取消"));
+        }
     }
 }

@@ -26,6 +26,12 @@ import java.util.List;
 @ConditionalOnProperty(name = "autovoice.speech.backend", havingValue = "omni")
 public class OmniBackendConfig {
 
+    @org.springframework.beans.factory.annotation.Autowired
+    void validateRealtimeFlag(@org.springframework.beans.factory.annotation.Value(
+            "${autovoice.chat.realtime.enabled:false}") boolean enabled) {
+        if (enabled) throw new IllegalStateException("autovoice.chat.realtime.enabled conflicts with omni backend");
+    }
+
     private OnlineSpeechProvider createOnlineSpeechProvider(OkHttpClient client, AsrProvider asr,
                                                             LlmProvider businessLlm,
                                                             AppConfig.AutovoiceProperties props,

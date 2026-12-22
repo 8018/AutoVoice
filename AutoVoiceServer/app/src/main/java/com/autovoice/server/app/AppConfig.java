@@ -360,12 +360,27 @@ public class AppConfig {
         return voiceGatewayHandler(online,tts,nlu,registry,props,recorder,routePreview,businessDialogue,null);
     }
 
-    @Bean
     public VoiceGatewayHandler voiceGatewayHandler(OnlineSpeechProvider online,
             TtsProvider tts, NluService nlu, SessionRegistry registry,
             AutovoiceProperties props, TelemetryRecorder recorder,
             com.autovoice.server.contracts.NavigationRoutePreview routePreview,
             com.autovoice.server.contracts.BusinessDialogue businessDialogue, NavigationTurnService turns) {
+        return voiceGatewayHandler(online, tts, nlu, registry, props, recorder, routePreview, businessDialogue, turns, java.util.Optional.empty());
+    }
+
+    @Bean
+    public VoiceGatewayHandler voiceGatewayHandler(OnlineSpeechProvider online,
+            TtsProvider tts, NluService nlu, SessionRegistry registry,
+            AutovoiceProperties props, TelemetryRecorder recorder,
+            com.autovoice.server.contracts.NavigationRoutePreview routePreview,
+            com.autovoice.server.contracts.BusinessDialogue businessDialogue, NavigationTurnService turns,
+            @org.springframework.beans.factory.annotation.Qualifier("classicRealtimeChat")
+            java.util.Optional<com.autovoice.server.contracts.RealtimeChatProvider> classicRealtime) {
+        var realtime = classicRealtime.orElse(null);
+        System.getLogger(AppConfig.class.getName()).log(System.Logger.Level.INFO,
+                "speech backend={0} classicRealtime={1} realtimeAvailable={2}",
+                online.getClass().getSimpleName(), realtime != null,
+                realtime != null || online instanceof com.autovoice.server.contracts.RealtimeChatProvider);
         AutovoiceProperties.Gateway g = props.gateway();
         long safetyTimeoutMs = Math.max(
                 props.arbitration().safetyTimeoutMs(), online.minimumTurnTimeoutMs());
@@ -379,6 +394,7 @@ public class AppConfig {
                 .maxAudioBytes(g.maxAudioBytes())
                 .recorder(recorder)
 
+                .realtimeChatProvider(realtime)
                 .navigationTurns(turns)
                 .connectionQuota(new com.autovoice.server.contracts.ConnectionQuota(g.maxConnectionsPerDevice()))
                 .helloDeadlineMs(g.helloDeadlineMs())
