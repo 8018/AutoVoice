@@ -22,6 +22,9 @@ import java.sql.ResultSet;
 import java.sql.SQLException;
 import java.time.Clock;
 import java.time.Duration;
+import java.time.Instant;
+import java.time.LocalDate;
+import java.time.ZoneId;
 import java.util.ArrayList;
 import java.util.HexFormat;
 import java.util.List;
@@ -74,6 +77,13 @@ public final class SqliteInviteStore implements InviteStore {
                     CREATE UNIQUE INDEX IF NOT EXISTS pending_invite ON invites(member)
                     WHERE cancelled=0 AND redeemed_device IS NULL
                     """);
+            // Old UTC buckets cannot be split at Beijing midnight. Preserve the source
+            // and count both overlapping days conservatively, only on first upgrade.
+            boolean migrate = db.one("""
+                    SELECT 1 FROM sqlite_master WHERE type='table' AND name='invite_usage'
+                    AND NOT EXISTS(SELECT 1 FROM sqlite_master WHERE name='invite_cost_cycle')
+                    """, r -> true) != null;
+            if (migrate) db.update("ALTER TABLE invite_usage RENAME TO invite_usage_utc");
             db.update("""
                     CREATE TABLE IF NOT EXISTS invite_usage (
                       day INTEGER NOT NULL, member TEXT NOT NULL REFERENCES invite_members(member),
@@ -84,6 +94,15 @@ public final class SqliteInviteStore implements InviteStore {
                       time_ms INTEGER NOT NULL, event TEXT NOT NULL, member TEXT NOT NULL, subject TEXT NOT NULL,
                       result TEXT NOT NULL)
                     """);
+            if (migrate) {
+                long day = db.day();
+                db.update("""
+                        INSERT INTO invite_usage(day,member,voice,model)
+                        SELECT ?,member,sum(voice),sum(model) FROM invite_usage_utc
+                        WHERE day BETWEEN ? AND ? GROUP BY member
+                        """, day, day - 1, day);
+            }
+            InviteCosts.initialize(db);
             return null;
         });
     }
@@ -211,23 +230,60 @@ public final class SqliteInviteStore implements InviteStore {
     @Override
     public boolean charge(DeviceIdentity id, long voiceMillis, long modelUnits) {
         if (voiceMillis < 0 || modelUnits < 0) return false;
+        return transaction(true, db -> db.active(id) && debit(db, id, voiceMillis, modelUnits));
+    }
+
+    @Override
+    public boolean reserve(DeviceIdentity id, String attemptId, Quote quote) {
         return transaction(true, db -> {
-            if (!db.active(id)) return false;
-            long day = Math.floorDiv(db.now, DAY);
-            boolean fits = db.one("""
-                    SELECT coalesce(sum(voice),0)<=? AND coalesce(sum(model),0)<=?
-                      AND coalesce(max(CASE WHEN member=? THEN voice END),0)<=?
-                      AND coalesce(max(CASE WHEN member=? THEN model END),0)<=?
-                    FROM invite_usage WHERE day=?
-                    """, r -> r.getBoolean(1), siteVoiceMillis - voiceMillis, siteModelUnits - modelUnits,
-                    id.memberId(), memberVoiceMillis - voiceMillis, id.memberId(), memberModelUnits - modelUnits, day);
-            if (!fits) return false;
-            db.update("""
-                    INSERT INTO invite_usage(day,member,voice,model) VALUES(?,?,?,?)
-                    ON CONFLICT(day,member) DO UPDATE SET voice=voice+excluded.voice, model=model+excluded.model
-                    """, day, id.memberId(), voiceMillis, modelUnits);
+            if (!db.active(id) || !InviteCosts.admit(db, attemptId, quote)) return false;
+            if (!debit(db, id, 0, quote.modelUnits())) return false;
+            InviteCosts.reserve(db, id, attemptId, quote);
             return true;
         });
+    }
+
+    @Override
+    public void settle(String attemptId, Amount amount) {
+        transaction(true, db -> {
+            InviteCosts.settle(db, attemptId, amount);
+            return null;
+        });
+    }
+
+    @Override
+    public Summary costs() {
+        return transaction(false, InviteCosts::summary);
+    }
+
+    @Override
+    public boolean resetCosts(long expectedCycle) {
+        return transaction(true, db -> InviteCosts.reset(db, expectedCycle));
+    }
+
+    @Override
+    public void invoice(Invoice invoice) {
+        transaction(true, db -> {
+            InviteCosts.invoice(db, invoice);
+            return null;
+        });
+    }
+
+    private boolean debit(Db db, DeviceIdentity id, long voiceMillis, long modelUnits) throws SQLException {
+        long day = db.day();
+        boolean fits = db.one("""
+                SELECT coalesce(sum(voice),0)<=? AND coalesce(sum(model),0)<=?
+                  AND coalesce(max(CASE WHEN member=? THEN voice END),0)<=?
+                  AND coalesce(max(CASE WHEN member=? THEN model END),0)<=?
+                FROM invite_usage WHERE day=?
+                """, r -> r.getBoolean(1), siteVoiceMillis - voiceMillis, siteModelUnits - modelUnits,
+                id.memberId(), memberVoiceMillis - voiceMillis, id.memberId(), memberModelUnits - modelUnits, day);
+        if (!fits) return false;
+        db.update("""
+                INSERT INTO invite_usage(day,member,voice,model) VALUES(?,?,?,?)
+                ON CONFLICT(day,member) DO UPDATE SET voice=voice+excluded.voice, model=model+excluded.model
+                """, day, id.memberId(), voiceMillis, modelUnits);
+        return true;
     }
 
     @Override
@@ -244,7 +300,7 @@ public final class SqliteInviteStore implements InviteStore {
                     LEFT JOIN invites i ON i.member=m.member AND i.cancelled=0 AND i.redeemed_device IS NULL AND i.expires>?
                     LEFT JOIN invite_usage u ON u.member=m.member AND u.day=?
                     ORDER BY m.rowid DESC
-                    """, db.now, Math.floorDiv(db.now, DAY));
+                    """, db.now, db.day());
                  var r = statement.executeQuery()) {
                 while (r.next()) {
                     rows.add(new MemberView(r.getString(1), r.getString(2), r.getString(3), r.getString(4),
@@ -260,7 +316,7 @@ public final class SqliteInviteStore implements InviteStore {
     }
 
     @FunctionalInterface
-    private interface SqlFunction<I, O> {
+    interface SqlFunction<I, O> {
         O apply(I input) throws SQLException;
     }
 
@@ -280,7 +336,11 @@ public final class SqliteInviteStore implements InviteStore {
         }
     }
 
-    private record Db(Connection connection, long now) {
+    record Db(Connection connection, long now) {
+        long day() {
+            return LocalDate.ofInstant(Instant.ofEpochMilli(now), ZoneId.of("Asia/Shanghai")).toEpochDay();
+        }
+
         PreparedStatement prepare(String sql, Object... values) throws SQLException {
             var statement = connection.prepareStatement(sql);
             for (int i = 0; i < values.length; i++) statement.setObject(i + 1, values[i]);

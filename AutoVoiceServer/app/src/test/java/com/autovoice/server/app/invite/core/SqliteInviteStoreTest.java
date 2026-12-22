@@ -21,7 +21,7 @@ import static org.junit.jupiter.api.Assertions.*;
 
 class SqliteInviteStoreTest {
     @TempDir Path dir;
-    private final Clock start = Clock.fixed(Instant.parse("2026-01-01T23:59:59Z"), ZoneId.of("Asia/Shanghai"));
+    private final Clock start = Clock.fixed(Instant.parse("2026-01-01T15:59:59Z"), ZoneId.of("Asia/Shanghai"));
 
     private SqliteInviteStore open(long seconds) {
         return new SqliteInviteStore(dir.resolve("db"), Clock.offset(start, java.time.Duration.ofSeconds(seconds)),
@@ -123,7 +123,7 @@ class SqliteInviteStoreTest {
     }
 
     @Test
-    void chargesCheckIdentityAndBothBudgetsAtomicallyUntilUtcMidnight() throws Exception {
+    void chargesCheckIdentityAndBothBudgetsAtomicallyUntilBeijingMidnight() throws Exception {
         var db = open(0);
         var first = db.activate(db.create("").code(), "A", "a", "");
         var second = db.activate(db.create("").code(), "B", "b", "");
