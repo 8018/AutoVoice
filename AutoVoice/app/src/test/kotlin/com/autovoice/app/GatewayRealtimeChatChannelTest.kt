@@ -26,6 +26,17 @@ import kotlinx.coroutines.test.*
 
 @OptIn(kotlinx.coroutines.ExperimentalCoroutinesApi::class)
 class GatewayRealtimeChatChannelTest {
+    @Test fun failureBeforeFirstObservationEndsImmediatelyWithoutListening() = runTest {
+        var reason: String? = null
+        backgroundScope.launch {
+            monitorChat(MutableStateFlow(CaptureState()), MutableStateFlow(false), 0,
+                { currentTime * 1_000_000 }, { error("failed chat cannot listen") }, { reason = it })
+        }
+        runCurrent()
+        assertTrue(reason!!.contains("中断"))
+        assertEquals(0L, currentTime)
+    }
+
     @Test fun chatBudgetIsIndependentOfOrdinaryWindow() = runTest {
         assertEquals(8_000L, windowPhase(UiState(recording = true), null).timeout)
         assertNull(windowPhase(UiState(recording = true, chatMode = true), null).timeout)

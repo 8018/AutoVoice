@@ -16,6 +16,15 @@ import org.robolectric.RobolectricTestRunner
 class AssistantScreenTest {
     @get:Rule val compose = createComposeRule()
 
+    @Test fun failedStartClearsChatAndShowsRetryInsteadOfListening() {
+        compose.setContent {
+            AssistantScreen(UiState(chatError = "连接中断，请重新进入"), null, {}, {}, {})
+        }
+        compose.onNodeWithText("连接中断，请重新进入").assertIsDisplayed()
+        compose.onNodeWithText("闲聊模式").assertDoesNotExist()
+        compose.onNodeWithText("正在听").assertDoesNotExist()
+    }
+
     @Test fun connectingDoesNotShowListeningOrCloseAtOrdinaryTimeout() {
         compose.mainClock.autoAdvance = false
         var closed = false
