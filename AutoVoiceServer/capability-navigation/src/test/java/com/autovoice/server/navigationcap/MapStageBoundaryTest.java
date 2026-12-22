@@ -37,9 +37,42 @@ class MapStageBoundaryTest {
             server.enqueue(new okhttp3.mockwebserver.MockResponse().setBody("{\"results\":[]}"));
             var search = new DeepSeekPlaceSearch(new OkHttpClient.Builder().proxy(java.net.Proxy.NO_PROXY).build(),
                     "test", "http://127.0.0.1:" + server.getPort(), Clock.systemUTC());
-            assertThrows(StageGate.Revoked.class, () -> search.search(() -> server.getRequestCount() == 0,
+            assertThrows(StageGate.Revoked.class, () -> search.search(new StageGate() {
+                public boolean tryStart() { return true; }
+                public boolean tryPaidStart() { return server.getRequestCount() == 0; }
+            },
                     "maps_text_search", "{\"keywords\":\"火车站\",\"city\":\"北京市\"}", null));
             assertEquals(1, server.getRequestCount());
+        }
+    }
+
+    @Test void blockedSearchReleasesRealHttpCallOnCancellation() throws Exception {
+        try (var server = new okhttp3.mockwebserver.MockWebServer()) {
+            server.start(java.net.InetAddress.getByName("127.0.0.1"), 0);
+            server.enqueue(new okhttp3.mockwebserver.MockResponse()
+                    .setSocketPolicy(okhttp3.mockwebserver.SocketPolicy.NO_RESPONSE));
+            var http = new OkHttpClient.Builder().proxy(java.net.Proxy.NO_PROXY).build();
+            var search = new DeepSeekPlaceSearch(http, "test", "http://127.0.0.1:" + server.getPort(), Clock.systemUTC());
+            var cancel = new java.util.concurrent.atomic.AtomicReference<Runnable>();
+            var paid = new AtomicInteger();
+            var gate = new StageGate() {
+                public boolean tryStart() { return true; }
+                public boolean tryPaidStart() { paid.incrementAndGet(); return true; }
+                public AutoCloseable onCancel(Runnable action) {
+                    cancel.set(action);
+                    return () -> cancel.compareAndSet(action, null);
+                }
+            };
+            var result = CompletableFuture.supplyAsync(() -> search.search(gate, "maps_text_search",
+                    "{\"keywords\":\"火车站\",\"city\":\"北京市\"}", null));
+            assertNotNull(server.takeRequest(2, java.util.concurrent.TimeUnit.SECONDS));
+            var call = http.dispatcher().runningCalls().getFirst();
+            cancel.get().run();
+            result.handle((v, error) -> null).get(2, java.util.concurrent.TimeUnit.SECONDS);
+            assertTrue(call.isCanceled());
+            assertEquals(0, http.dispatcher().runningCallsCount());
+            assertNull(cancel.get());
+            assertEquals(1, paid.get());
         }
     }
 

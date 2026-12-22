@@ -10,7 +10,6 @@ import com.autovoice.server.gateway.GatewayDownlink.WriterHandle;
 import java.util.Base64;
 import java.util.LinkedHashMap;
 import java.util.Map;
-import java.util.concurrent.ExecutorService;
 import java.util.concurrent.LinkedBlockingQueue;
 import java.util.concurrent.RejectedExecutionException;
 import java.util.concurrent.ThreadPoolExecutor;
@@ -24,7 +23,7 @@ final class GatewayTtsEndpoint implements AutoCloseable {
 
     private final TtsProvider provider;
     private final GatewayDownlink downlink;
-    private final ExecutorService executor = new ThreadPoolExecutor(
+    private final ThreadPoolExecutor executor = new ThreadPoolExecutor(
             WORKERS, WORKERS, 0L, TimeUnit.MILLISECONDS,
             new LinkedBlockingQueue<>(QUEUE_CAPACITY),
             runnable -> {
@@ -45,7 +44,7 @@ final class GatewayTtsEndpoint implements AutoCloseable {
                  Map<String, Object> payload) {
         if (context == null) return; // A valid hello is required before business requests.
         var handle = st.writer;
-        String text = String.valueOf(payload.get("text"));
+        if (!(payload.get("text") instanceof String text) || text.isBlank()) return;
         String segmentId = payload.get("segmentId") != null
                 ? String.valueOf(payload.get("segmentId")) : null;
         if (text.length() > MAX_TEXT_CHARS) {
@@ -55,19 +54,37 @@ final class GatewayTtsEndpoint implements AutoCloseable {
         }
         String utteranceId = payload.get("utteranceId") != null
                 ? String.valueOf(payload.get("utteranceId")) : "";
+        var operation = st.beginIndependent(segmentId == null ? new Object() : "tts:" + segmentId);
+        if (operation == null) return;
         try {
             boolean stream = Boolean.TRUE.equals(payload.get("stream")) && segmentId != null;
-            downlink.drain.execute(executor, () -> {
-                if (downlink.current(handle) && st.chargeModel()) synthesizeAndSend(handle, context,
-                        ContentSafety.blocked("tts", text) ? ContentSafety.REFUSAL : text, segmentId, utteranceId, stream);
+            if (!downlink.drain.enter(true)) {
+                operation.close();
+                return;
+            }
+            Runnable task = () -> {
+                try (operation) {
+                    if (downlink.current(handle) && operation.tryStart()) synthesizeAndSend(handle, context,
+                            ContentSafety.blocked("tts", text) ? ContentSafety.REFUSAL : text,
+                            segmentId, utteranceId, stream, operation);
+                } finally {
+                    downlink.drain.leave();
+                }
+            };
+            executor.execute(task);
+            operation.onCancel(() -> {
+                if (executor.remove(task)) downlink.drain.leave();
             });
         } catch (RejectedExecutionException error) {
+            operation.close();
+            downlink.drain.leave();
             downlink.ttsError(handle, context, segmentId, "TTS_BUSY", "tts queue is full");
         }
     }
 
     private void synthesizeAndSend(WriterHandle handle, SessionContext context,
-                                   String text, String segmentId, String utteranceId, boolean stream) {
+                                   String text, String segmentId, String utteranceId, boolean stream,
+                                   GatewayOperation operation) {
         if (!downlink.current(handle)) return;
         var stopped = new java.util.concurrent.atomic.AtomicBoolean();
         try {
@@ -76,19 +93,19 @@ final class GatewayTtsEndpoint implements AutoCloseable {
                 var seq = new java.util.concurrent.atomic.AtomicInteger();
                 streaming.streamPcm(text, context, utteranceId, bytes -> {
                     if (System.nanoTime() - started >= TimeUnit.SECONDS.toNanos(60)
-                            || stopped.get() || !downlink.current(handle)
+                            || stopped.get() || !operation.tryStart() || !downlink.current(handle)
                             || !downlink.sendTts(handle, context, segmentId, Map.of("segmentId", segmentId,
                                 "mime", "audio/pcm", "seq", seq.getAndIncrement(), "last", false,
                                 "dataBase64", Base64.getEncoder().encodeToString(bytes)))) {
                         stopped.set(true);
                         throw new IllegalStateException("PCM downlink unavailable");
                     }
-                });
-                if (!stopped.get()) downlink.sendTts(handle, context, segmentId, Map.of("segmentId", segmentId,
+                }, operation);
+                if (!stopped.get() && operation.tryStart()) downlink.sendTts(handle, context, segmentId, Map.of("segmentId", segmentId,
                         "mime", "audio/pcm", "seq", seq.get(), "last", true, "dataBase64", ""));
                 return;
             }
-            Reply reply = provider.synthesize(text, context, utteranceId);
+            Reply reply = provider.synthesize(text, context, utteranceId, operation);
             if (!downlink.current(handle)) return;
             if (!"audio".equals(reply.kind()) || reply.data() == null || reply.data().length == 0) {
                 throw new IllegalStateException("tts returned non-audio reply");
@@ -100,7 +117,7 @@ final class GatewayTtsEndpoint implements AutoCloseable {
             if (segmentId != null) response.put("segmentId", segmentId);
             downlink.sendTts(handle, context, segmentId, response);
         } catch (Exception error) {
-            if (!stopped.get()) downlink.ttsError(handle, context, segmentId, "TTS_FAILED", "语音合成失败，请查看文字回复");
+            if (!stopped.get() && operation.tryStart()) downlink.ttsError(handle, context, segmentId, "TTS_FAILED", "语音合成失败，请查看文字回复");
         }
     }
 

@@ -93,6 +93,16 @@ final class GatewayConnection {
     final ExecutorService connExecutor = Executors.newSingleThreadExecutor(
             Thread.ofVirtual().name("gateway-conn-", CONN_SEQ.incrementAndGet()).factory());
     final AtomicReference<String> routePreviewPending = new AtomicReference<>();
+    final ConcurrentMap<Object, GatewayOperation> independent = new ConcurrentHashMap<>();
+
+    GatewayOperation beginIndependent(Object key) {
+        var operation = new GatewayOperation(this, key, lease);
+        if (closed || independent.putIfAbsent(key, operation) != null) return null;
+        // A detach may have completed its sweep just before insertion.
+        if (operation.tryStart()) return operation;
+        operation.close();
+        return null;
+    }
     private static final AtomicLong EPOCHS = new AtomicLong();
     final long epoch = EPOCHS.incrementAndGet();
     final TurnAdmission<GatewayTurnCoordinator.Pending> turns;
@@ -338,6 +348,8 @@ final class GatewayConnection {
 
     /** Both transport teardown and bean destruction own the same upstream resources. */
     void close() {
+        closed = true;
+        independent.values().forEach(GatewayOperation::close);
         TurnAdmission.Transition<GatewayTurnCoordinator.Pending> change;
         OnlineSpeechStream stream;
         synchronized (turns) {

@@ -28,6 +28,7 @@ class InviteGatewayTest implements VoiceAccess, OnlineSpeechProvider, RealtimeCh
     private final AtomicInteger opens = new AtomicInteger();
     private final AtomicInteger tts = new AtomicInteger();
     private volatile CountDownLatch blockCheck;
+    private volatile Runnable afterCharge = () -> {};
     private volatile long voice, model;
     private volatile long maxVoice = 100, maxModel = 10;
     private final VoiceGatewayHandler handler = new VoiceGatewayHandler(this, (text, ctx) -> {
@@ -55,6 +56,7 @@ class InviteGatewayTest implements VoiceAccess, OnlineSpeechProvider, RealtimeCh
         if (!active(id) || voice + millis > maxVoice || model + units > maxModel) return false;
         voice += millis;
         model += units;
+        afterCharge.run();
         return true;
     }
     @Override public String id() { return "test"; }
@@ -131,6 +133,162 @@ class InviteGatewayTest implements VoiceAccess, OnlineSpeechProvider, RealtimeCh
         assertEquals(Set.of(id), records.keySet());
         assertEquals(id, records.get(id).recordId());
         assertFalse(records.get(id).payload().containsValue("private"));
+    }
+
+    @Test void revokeTtsBeforeHeaders() throws Exception { revokeRemote(false); }
+    @Test void revokeTtsAfterFirstFrame() throws Exception { revokeRemote(true); }
+
+    private void revokeRemote(boolean stream) throws Exception {
+        try (var server = new okhttp3.mockwebserver.MockWebServer()) {
+            server.start(java.net.InetAddress.getByName("127.0.0.1"), 0);
+            var response = new okhttp3.mockwebserver.MockResponse();
+            if (stream) response.setBody(new okio.Buffer().writeInt(320).write(new byte[320]))
+                    .setHeader("Content-Length", "1024");
+            else response.setSocketPolicy(okhttp3.mockwebserver.SocketPolicy.NO_RESPONSE);
+            server.enqueue(response);
+            var started = new AtomicReference<okhttp3.Call>();
+            var finished = new CountDownLatch(1);
+            var client = new okhttp3.OkHttpClient.Builder().proxy(java.net.Proxy.NO_PROXY)
+                    .eventListener(new okhttp3.EventListener() {
+                        @Override public void callStart(okhttp3.Call call) { started.set(call); }
+                        @Override public void callFailed(okhttp3.Call call, java.io.IOException failure) {
+                            finished.countDown();
+                        }
+                        @Override public void callEnd(okhttp3.Call call) { finished.countDown(); }
+                    }).build();
+            var remote = new com.autovoice.server.ttsgateway.RemoteTtsProvider(client,
+                    "http://127.0.0.1:" + server.getPort() + "/tts");
+            try (var gateway = new VoiceGatewayHandler(this, remote, NluService.NONE, registry,
+                    GatewayOptions.builder().voiceAccess(this).build())) {
+                var socket = open(gateway);
+                gateway.handleMessage(socket, new TextMessage(new ObjectMapper().writeValueAsString(Map.of(
+                        "type", "hello", "payload", Map.of("client", "test", "protocolVersion", "1.1",
+                                "deviceId", "a", "authToken", ticket("m", "a", 1))))));
+                var sid = ready(socket).get("sessionId").asText();
+                var request = new TextMessage(new ObjectMapper().writeValueAsString(Map.of("type", "tts_request",
+                        "payload", Map.of("text", "test", "segmentId", "seg", "stream", stream))));
+                gateway.handleMessage(socket, request);
+                assertNotNull(server.takeRequest(3, TimeUnit.SECONDS));
+                if (stream) awaitType(socket, "tts_response");
+                var call = started.get();
+                var state = gateway.handshake().connection(socket);
+                assertEquals(1, finished.getCount());
+                int frames = socket.sent.size();
+                long start = System.nanoTime();
+                revoked.add("a");
+                until(() -> socket.closeStatus != null && call.isCanceled()
+                        && finished.getCount() == 0 && state.independent.isEmpty()
+                        && gateway.drainStatus().get("producers").equals(0));
+                assertTrue(System.nanoTime() - start < TimeUnit.SECONDS.toNanos(5));
+                assertNull(registry.get(sid));
+                assertEquals(1, model);
+                assertEquals(frames, socket.sent.size());
+            }
+        }
+    }
+
+    @Test void revokePendingPreviewWithDuplicateAndIndependentMember() throws Exception {
+        var waiting = new CompletableFuture<NavigationRoutePreview.Result>();
+        var active = new AtomicInteger();
+        var starts = new AtomicInteger();
+        var preview = new NavigationRoutePreview() {
+            @Override public boolean available() { return true; }
+            @Override public CompletableFuture<Result> plan(Request request) { return fail("missing gate"); }
+            @Override public CompletableFuture<Result> plan(Request request, StageGate gate) {
+                starts.incrementAndGet();
+                active.incrementAndGet();
+                gate.onCancel(active::decrementAndGet);
+                assertTrue(gate.tryPaidStart());
+                return waiting;
+            }
+        };
+        try (var gateway = new VoiceGatewayHandler(this, (text, context) -> Reply.ofAudio("audio/wav", new byte[2]),
+                NluService.NONE, registry, GatewayOptions.builder().voiceAccess(this).routePreview(preview).build())) {
+            var socket = open(gateway);
+            var other = open(gateway);
+            for (var client : List.of(socket, other)) {
+                var device = client == socket ? "a" : "b";
+                gateway.handleMessage(client, new TextMessage(new ObjectMapper().writeValueAsString(Map.of(
+                        "type", "hello", "payload", Map.of("client", "test", "protocolVersion", "1.1",
+                                "deviceId", device, "authToken", ticket(device, device, 1),
+                                "capabilities", List.of("navigation_route_preview"))))));
+            }
+            var sid = ready(socket).get("sessionId").asText();
+            ready(other);
+            var state = gateway.handshake().connection(socket);
+            var fixture = TestFixtures.read("gateway-navigation-route-preview.json").replace("demo-1", sid);
+            gateway.handleMessage(socket, new TextMessage(fixture.replace("39.907291", "500.0")));
+            awaitType(socket, "navigation_route_preview_result");
+            assertEquals(0, model);
+            gateway.handleMessage(socket, new TextMessage(fixture));
+            gateway.handleMessage(socket, new TextMessage(fixture));
+            assertEquals(1, starts.get());
+            assertEquals(1, active.get());
+            assertEquals(1, model);
+            int frames = socket.sent.size();
+            long start = System.nanoTime();
+            revoked.add("a");
+            until(() -> socket.closeStatus != null && waiting.isCancelled() && active.get() == 0
+                    && state.independent.isEmpty() && state.routePreviewPending.get() == null);
+            assertTrue(System.nanoTime() - start < TimeUnit.SECONDS.toNanos(5));
+            assertNull(registry.get(sid));
+            assertFalse(waiting.complete(NavigationRoutePreview.Result.failure("route-op-1", NavigationRoutePreview.Status.NO_ROUTE)));
+            assertEquals(frames, socket.sent.size());
+            assertNull(other.closeStatus);
+            assertNull(state.beginIndependent("late"));
+        }
+    }
+
+    @Test void timedOutNavigationCannotAffectReusedOperationId() throws Exception {
+        var socket = hello("a", ticket("m", "a", 1), null);
+        ready(socket);
+        var owner = handler.handshake().connection(socket);
+        var old = owner.beginIndependent("query:test");
+        var stale = new CompletableFuture<String>();
+        var delivered = new CompletableFuture<Throwable>();
+        var cancels = new AtomicInteger();
+        old.onCancel(cancels::incrementAndGet);
+        old.navigate(new GatewayDrain(), () -> stale, (value, failure) -> delivered.complete(failure));
+        assertInstanceOf(TimeoutException.class, delivered.get(9, TimeUnit.SECONDS));
+        assertTrue(stale.isCancelled());
+        assertEquals(1, cancels.get());
+        var fresh = owner.beginIndependent("query:test");
+        assertFalse(stale.complete("late"));
+        old.close();
+        assertFalse(old.tryPaidStart());
+        assertTrue(fresh.tryStart());
+        assertEquals(0, model);
+        fresh.close();
+        assertTrue(owner.independent.isEmpty());
+    }
+
+    @Test void disconnectDuringPrechargeRetainsUnitButNeverLaunches() throws Exception {
+        var socket = hello("a", ticket("m", "a", 1), null);
+        ready(socket);
+        var owner = handler.handshake().connection(socket);
+        var operation = owner.beginIndependent("preview:test");
+        var cancelled = new AtomicInteger();
+        operation.onCancel(cancelled::incrementAndGet);
+        var entered = new CountDownLatch(1);
+        var release = new CountDownLatch(1);
+        afterCharge = () -> {
+            entered.countDown();
+            try { assertTrue(release.await(5, TimeUnit.SECONDS)); }
+            catch (InterruptedException failure) { throw new AssertionError(failure); }
+        };
+        var admitted = CompletableFuture.supplyAsync(operation::tryPaidStart);
+        try {
+            assertTrue(entered.await(2, TimeUnit.SECONDS));
+            handler.afterConnectionClosed(socket, CloseStatus.NORMAL);
+            assertEquals(1, cancelled.get());
+        } finally {
+            release.countDown();
+        }
+        assertFalse(admitted.get(2, TimeUnit.SECONDS));
+        operation.close();
+        assertEquals(1, cancelled.get());
+        assertTrue(owner.independent.isEmpty());
+        assertEquals(1, model);
     }
 
     @Test void onlyFreshTicketCanResumeSameNonemptyOwner() throws Exception {
