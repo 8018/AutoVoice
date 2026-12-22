@@ -53,7 +53,7 @@ class DeepSeekLlmBudgetTest {
                 }
             }
             assertEquals(3, quotes.size());
-            assertEquals(List.of(new CostLedger.Amount(44400,20,3,0,0,0,1)), amounts);
+            assertEquals(List.of(new CostLedger.Amount(44400,20,3,0,0,0,1,10)), amounts);
         }
     }
 
