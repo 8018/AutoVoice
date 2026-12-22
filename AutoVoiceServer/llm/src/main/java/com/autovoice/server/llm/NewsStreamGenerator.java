@@ -27,6 +27,14 @@ final class NewsStreamGenerator {
                 if (!text.isEmpty()) out.accept(text);
             }
             throw new IOException("incomplete news stream");
+        } catch (java.util.concurrent.CancellationException cancelled) {
+            if (com.autovoice.server.contracts.StageGate.Revoked.find(cancelled) != null)
+                throw new com.autovoice.server.contracts.StageGate.Revoked();
+            throw new java.util.concurrent.CancellationException();
+        } catch (com.fasterxml.jackson.core.JsonProcessingException malformed) {
+            throw new IOException("deepseek news invalid_json");
+        } catch (IOException | RuntimeException failure) {
+            throw new IOException("deepseek news stream_failed");
         }
     }
 }

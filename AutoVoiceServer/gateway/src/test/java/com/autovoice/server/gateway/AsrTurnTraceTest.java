@@ -39,6 +39,7 @@ final class AsrTurnTraceTest {
         trace.onFailure(new CompletionException(new TimeoutException("late final")));
         trace.useBatch("streaming_finish_failed", new TimeoutException("late final"));
 
+        assertTrue(events.stream().noneMatch(event -> event.toString().contains("late final")));
         assertEquals("timeout", events.get(0).payload().get("event"));
         assertEquals("streaming", events.get(0).payload().get("mode"));
         assertEquals("fallback", events.get(1).payload().get("event"));
