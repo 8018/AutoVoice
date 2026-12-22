@@ -241,7 +241,7 @@ class HttpInviteClient internal constructor(
                 val code = json.field("error")
                 throw InviteException(if (code in setOf(
                     "invite_invalid", "invalid_proof", "invalid_token", "invalid_ticket",
-                    "device_revoked", "rate_limited", "quota_exceeded", "service_unavailable",
+                    "device_revoked", "rate_limited", "quota_exceeded", "access_unavailable", "service_unavailable",
                 )) code else "service_error")
             }
             json

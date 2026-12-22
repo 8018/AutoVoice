@@ -75,7 +75,7 @@ internal class GatewayListener(
 
     override fun onClosed(socket: GatewaySocket, code: Int, reason: String) {
         // Revocation and quota termination of an active stream can arrive as close-only.
-        if (accepts(socket) && reason in setOf("DEVICE_REVOKED", "QUOTA_EXCEEDED", "BAD_AUTH")) {
+        if (accepts(socket) && reason in setOf("DEVICE_REVOKED", "QUOTA_EXCEEDED", "ACCESS_UNAVAILABLE", "TOO_MANY_CONNECTIONS", "BAD_AUTH")) {
             if (reason == "DEVICE_REVOKED") onSessionContextInvalidated()
             onAccessError(reason)
         }

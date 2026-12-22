@@ -58,9 +58,29 @@ class CloudAccessTest {
         assertFalse(restored.waitForAccess().input)
         assertEquals(1, device.activations)
         assertEquals("registered", restored.active!!.ticket().deviceId)
-        restored.active!!.error("QUOTA_EXCEEDED")
-        withTimeout(3000) { restored.status.first { it.message.contains("额度") } }
-        assertEquals("registered", device.deviceId)
+        for ((code, hint) in mapOf(
+            "QUOTA_EXCEEDED" to "额度", "ACCESS_UNAVAILABLE" to "暂时不可用",
+            "service_unavailable" to "暂时不可用", "rate_limited" to "频繁",
+            "TOO_MANY_CONNECTIONS" to "连接数量",
+        )) {
+            val previous = restored.active!!
+            restored.consent(true, true)
+            val before = modes.size
+            previous.error(code)
+            previous.error(code)
+            val status = withTimeout(3000) { restored.status.first { it.message.contains(hint) } }
+            assertFalse(status.input || status.diagnostic || status.audio)
+            assertEquals(listOf(DemoMode.DEMO_OFFLINE), modes.drop(before))
+            assertNull(restored.active)
+            assertTrue(runCatching { previous.ticket() }.isFailure)
+            assertEquals("registered", device.deviceId)
+            restored.select(DemoMode.DEMO_FULL)
+            assertFalse(restored.waitForAccess().input)
+            previous.error("DEVICE_REVOKED")
+            yield()
+            assertEquals("registered", restored.active!!.ticket().deviceId)
+            assertEquals(1, device.activations)
+        }
         restored.active!!.error("DEVICE_REVOKED")
         withTimeout(3000) { restored.status.first { it.input } }
         assertNull(device.deviceId)
