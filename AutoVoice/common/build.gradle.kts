@@ -8,6 +8,7 @@ kotlin {
 
 dependencies {
     api(project(":common:api"))
+    implementation("com.nimbusds:nimbus-jose-jwt:10.6")
     implementation(libs.okhttp)
     implementation(libs.retrofit)
     implementation(libs.retrofit.gson)
