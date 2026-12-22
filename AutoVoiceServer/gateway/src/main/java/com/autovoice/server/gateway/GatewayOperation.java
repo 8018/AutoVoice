@@ -38,6 +38,8 @@ final class GatewayOperation implements StageGate, AutoCloseable {
         }
     }
 
+    @Override public boolean isMetered() { return lease != null || owner.invited; }
+
     @Override public CostTicket reserve(CostLedger.Quote quote) {
         start();
         var ticket = owner.reserve(quote);

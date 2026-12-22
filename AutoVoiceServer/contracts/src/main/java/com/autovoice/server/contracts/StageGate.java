@@ -15,6 +15,9 @@ public interface StageGate {
     /** Acquire exactly once immediately before each actual paid attempt, including retries. */
     default boolean tryPaidStart() { return tryStart(); }
 
+    /** Preserve historical payloads on unmetered connections and in local evaluations. */
+    default boolean isMetered() { return this != OPEN; }
+
     /** A refused reservation throws Revoked. Legacy gates retain their per-attempt checks. */
     default CostTicket reserve(CostLedger.Quote quote) {
         if (!tryPaidStart()) throw new Revoked();

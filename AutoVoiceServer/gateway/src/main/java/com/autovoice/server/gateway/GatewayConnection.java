@@ -157,6 +157,8 @@ final class GatewayConnection {
             return current != null && !current.closed;
         }
 
+        @Override public boolean isMetered() { return invited; }
+
         @Override public CostTicket reserve(CostLedger.Quote quote) {
             start();
             if (connection == null) return CostTicket.FREE;
