@@ -34,6 +34,7 @@ final class NavigationReplayCapture {
     private final NavigationReplayEvidence evidence;
     private final String backend, caseId, variant, turn;
     private final Input input;
+    private final boolean chatEnabled;
     private final Map<String,Integer> calls = new ConcurrentHashMap<>();
     private final AtomicInteger reads = new AtomicInteger();
     private final AtomicInteger requests = new AtomicInteger();
@@ -43,6 +44,11 @@ final class NavigationReplayCapture {
     private record Input(String text, JsonNode arguments, List<JsonNode> fixtures, JsonNode location) {}
 
     NavigationReplayCapture(String backend, String caseId, String variant) throws IOException {
+        this(backend, caseId, variant, false);
+    }
+
+    NavigationReplayCapture(String backend, String caseId, String variant, boolean chatEnabled) throws IOException {
+        this.chatEnabled = chatEnabled;
         this.backend = backend;
         this.caseId = caseId;
         this.variant = variant;
@@ -107,14 +113,21 @@ final class NavigationReplayCapture {
             var online = provider(http,registry,runtime,caseId.equals("A06") || caseId.equals("X02")
                     ? safetyModel() : model);
             var options = GatewayOptions.builder().navigationTurns(service)
+                    .realtimeChatProvider(chatEnabled ? (context, sink) -> {
+                        throw new AssertionError("navigation must not open a realtime chat session");
+                    } : null)
                     .authEnabled(true).authDevices(Map.of("fixture","test")).safetyTimeoutMs(6000).build();
             try (var gateway = new VoiceGatewayHandler(online,mock(TtsProvider.class),NluService.NONE,sessions,options)) {
                 gateway.afterConnectionEstablished(session);
                 hello(gateway,session);
                 var hello = ready.get(2,TimeUnit.SECONDS);
                 boolean negotiated = false;
-                for (var capability : hello.path("capabilities"))
+                boolean chatNegotiated = false;
+                for (var capability : hello.path("capabilities")) {
                     if (NavigationWire.CAPABILITY.equals(capability.textValue())) negotiated = true;
+                    if ("realtime_chat_v1".equals(capability.textValue())) chatNegotiated = true;
+                }
+                assertEquals(chatEnabled, chatNegotiated, "chat negotiation");
                 protocol = negotiated ? NavigationWire.CAPABILITY : "legacy";
                 assertEquals("classic".equals(backend) && !Set.of("legacy-server","legacy-client","disabled").contains(variant),
                         negotiated);
@@ -174,6 +187,7 @@ final class NavigationReplayCapture {
 
     private void hello(VoiceGatewayHandler gateway,WebSocketSession session) throws Exception {
         var caps = new ArrayList<>(List.of("text_recognition_v1","navigation_route_preview"));
+        if (chatEnabled) caps.add("realtime_chat_v1");
         if (!variant.equals("legacy-client")) caps.add(NavigationWire.CAPABILITY);
         gateway.handleMessage(session,new TextMessage(GatewayCodec.encode("hello",
                 Map.of("client","test","protocolVersion","1.2","capabilities",caps,
@@ -288,7 +302,7 @@ final class NavigationReplayCapture {
             }
         };
         if ("classic".equals(backend)) return new ClassicBackendConfig().onlineSpeechProvider(asr,model,
-                TravelGuideProvider.NONE,LocationContextEnricher.NONE,BusinessDialogue.NONE);
+                TravelGuideProvider.NONE,LocationContextEnricher.NONE,BusinessDialogue.NONE,chatEnabled);
         var props = new AppConfig.AutovoiceProperties(null,null,
                 new AppConfig.AutovoiceProperties.Secrets("","","","offline","","","","offline","test"),null,null,null,null);
         return new OmniBackendConfig().onlineSpeechProvider(http,asr,model,props,registry,new ChatSystemPromptStore(),
