@@ -14,6 +14,10 @@ public interface OperationSink extends OnlineAudioSink {
     interface Travel {
         /** Completes on worker exit, including submission failure. */
         java.util.concurrent.CompletionStage<Void> admit();
+        /** First attempt was prepaid by the gateway. Each subsequent outbound call needs a new grant. */
+        default java.util.concurrent.CompletionStage<Void> admit(java.util.function.BooleanSupplier nextAttempt) {
+            return admit();
+        }
         void cancel();
     }
 

@@ -1,6 +1,8 @@
 package com.autovoice.server.app;
 
 import com.autovoice.server.contracts.Intent;
+import com.autovoice.server.contracts.OperationSink;
+import java.util.concurrent.atomic.AtomicInteger;
 import com.autovoice.server.contracts.OnlineAudioSink;
 import com.autovoice.server.contracts.Reply;
 import com.autovoice.server.contracts.SessionContext;
@@ -207,6 +209,71 @@ class TravelGuideServiceTest {
                 assertTrue(done.await(5, TimeUnit.SECONDS));
                 assertEquals(1, search.getRequestCount());
                 assertEquals(List.of("start:", "delta:# 北京经典路线", "complete:"), frames);
+            }
+        }
+    }
+
+    static final class Document implements OperationSink, OperationSink.Authority {
+        Travel guide;
+        final List<String> frames = new CopyOnWriteArrayList<>();
+        public Authority cancellationRegistrar() { return this; }
+        public boolean active() { return true; }
+        public boolean tryStart() { return false; } // Model deadline elapsed.
+        public boolean commit(Runnable change) { change.run(); return true; }
+        public void accept(Runnable action) { throw new AssertionError(); }
+        public boolean prepareTravel(Travel operation, Runnable register) {
+            guide = operation;
+            register.run();
+            return true;
+        }
+        public void onDocument(String operation, String text) { frames.add(operation); }
+    }
+
+    @Test void searchThenGenerationRequiresAnotherGrantAndCannotReplay503() throws Exception {
+        for (boolean allowed : List.of(false, true)) {
+            try (var search = new MockWebServer(); var llm = new MockWebServer()) {
+                var retry = new MockResponse().setResponseCode(503).setHeader("Retry-After", "0");
+                search.enqueue(retry);
+                search.enqueue(new MockResponse().setResponseCode(500));
+                llm.enqueue(retry);
+                llm.enqueue(new MockResponse().setResponseCode(500));
+                try (var service = new TravelGuideService(new OkHttpClient(), "search", "model",
+                        search.url("/").toString(), llm.url("/").toString())) {
+                    var out = new Document();
+                    service.prepare(travelReply(), "plan", CONTEXT, "u", out);
+                    assertEquals(1, service.pendingExpirations());
+                    var grants = new AtomicInteger();
+                    out.guide.admit(() -> { grants.incrementAndGet(); return allowed; })
+                            .toCompletableFuture().get(5, TimeUnit.SECONDS);
+                    assertEquals(1, grants.get());
+                    assertEquals(1, search.getRequestCount());
+                    assertEquals(allowed ? 1 : 0, llm.getRequestCount());
+                    assertEquals(List.of("start", "error"), out.frames);
+                    assertEquals(0, service.pendingExpirations());
+                    assertEquals(0, service.activeTasks());
+                }
+            }
+        }
+    }
+
+    @Test void prepaidGenerationAndRevocationCleanExactTask() throws Exception {
+        try (var llm = new MockWebServer()) {
+            llm.enqueue(new MockResponse().setBody("data: [DONE]\n\n"));
+            try (var service = new TravelGuideService(new OkHttpClient(), "", "model",
+                    "", llm.url("/").toString())) {
+                var old = new Document();
+                var current = new Document();
+                service.prepare(travelReply(), "plan", CONTEXT, "u", old);
+                service.prepare(travelReply(), "plan", CONTEXT, "u", current);
+                old.guide.cancel();
+                old.guide.cancel();
+                assertEquals(1, service.pendingExpirations());
+                assertEquals(1, service.activeTasks());
+                current.guide.admit(() -> { throw new AssertionError(); }).toCompletableFuture().get(5, TimeUnit.SECONDS);
+                assertEquals(1, llm.getRequestCount());
+                assertEquals(List.of("start", "complete"), current.frames);
+                assertEquals(0, service.pendingExpirations());
+                assertEquals(0, service.activeTasks());
             }
         }
     }

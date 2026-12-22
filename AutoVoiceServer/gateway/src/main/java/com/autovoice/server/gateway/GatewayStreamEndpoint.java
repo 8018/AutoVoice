@@ -87,15 +87,40 @@ final class GatewayStreamEndpoint implements AutoCloseable {
         if (permit == null || !segmentId.equals(permit.segmentId())) return;
         for (var owner : st.owners.values()) {
             if (owner.permit() == permit) {
-                if (!st.chargeModel()) return;
-                if (st.lease != null) {
-                    var timeout = scheduler.schedule(() -> Thread.startVirtualThread(() -> {
-                        if (st.travelReady.remove(utteranceId, permit)) st.cancelProvider(owner);
-                    }), 60, TimeUnit.SECONDS);
-                    permit.revoked().thenRun(() -> timeout.cancel(false));
+                var operations = owner.operations();
+                var document = operations.claimTravel();
+                if (document == null) return;
+                document.thenRun(() -> st.travelReady.remove(utteranceId, permit));
+                permit.revoked().thenRun(operations::finishDocument);
+                java.util.function.BooleanSupplier live = () -> !st.closed && operations.documentActive()
+                        && st.travelReady.get(utteranceId) == permit;
+                java.util.function.BooleanSupplier paid = () -> live.getAsBoolean()
+                        && st.chargeModel() && live.getAsBoolean();
+                boolean dispatched = false;
+                try {
+                    if (!paid.getAsBoolean()) return;
+                    if (st.lease != null) {
+                        var timeout = scheduler.schedule(() -> {
+                            Thread.startVirtualThread(() -> {
+                                if (document.complete(null)) operations.cancel();
+                            });
+                        }, 60, TimeUnit.SECONDS);
+                        document.thenRun(() -> {
+                            timeout.cancel(false);
+                            if (scheduler instanceof java.util.concurrent.ScheduledThreadPoolExecutor pool
+                                    && timeout instanceof Runnable job) pool.remove(job);
+                        });
+                    }
+                    if (!live.getAsBoolean()) return;
+                    dispatched = downlink.drain.trackTravel(() -> operations.admitTravel(
+                            () -> online.admitTravel(owner.context(), utteranceId), paid)
+                            .whenComplete((ignored, error) -> {
+                                operations.finishDocument();
+                                if (error != null) operations.cancel();
+                            }));
+                } finally {
+                    if (!dispatched) operations.cancel();
                 }
-                permit.admit(() -> downlink.drain.trackTravel(() -> owner.operations().admitTravel(
-                        () -> online.admitTravel(owner.context(), utteranceId))));
                 return;
             }
         }
@@ -167,7 +192,7 @@ final class GatewayStreamEndpoint implements AutoCloseable {
                         downlink.guarded(st.writer, ref, this::allowed).send(session, "document_stream", payload);
                         if ("complete".equals(operation) || "error".equals(operation)) {
                             st.travelReady.remove(utteranceId, outputPermit);
-                            owner.operations().finishLegacyDocument();
+                            owner.operations().finishDocument();
                             if ("error".equals(operation)) st.cancelProvider(st.owners.get(ref));
                         }
                     });

@@ -16,12 +16,14 @@ final class TurnOutputPermitTest {
         new GatewayConnection.Owner(null, permit, null, operations);
         operations.bindDeadline(new TurnDeadline(42, now::get));
         assertTrue(operations.tryStart());
-        operations.admitTravel(() -> {});
+        assertTrue(operations.claimTravel() != null);
+        operations.admitTravel(() -> {}, () -> true);
         now.set(42);
         assertTrue(operations.active());
         assertTrue(permit.allowsOutput());
         assertFalse(operations.tryStart());
-        operations.finishLegacyDocument();
+        operations.finishDocument();
+        assertFalse(operations.active());
     }
 
     @Test
