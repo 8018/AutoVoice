@@ -4,6 +4,15 @@ import org.junit.jupiter.api.Assertions.*
 import org.junit.jupiter.api.Test
 
 class ChatModeControllerTest {
+    @Test fun channelAlreadyReleasedStillClearsSelection() {
+        val manager = ChatModeController { enabled -> enabled }
+        assertTrue(manager.setChatMode(true))
+        assertTrue(manager.setChatMode(false))
+        assertFalse(manager.isChatMode)
+        assertFalse(manager.setChatMode(false))
+        assertTrue(manager.setChatMode(true))
+    }
+
     @Test
     fun `chat domain changes once and rejected capture change does not publish mode`() {
         val applied = mutableListOf<Boolean>()

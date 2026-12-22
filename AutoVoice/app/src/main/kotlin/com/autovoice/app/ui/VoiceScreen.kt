@@ -46,6 +46,8 @@ import com.autovoice.app.health.ComponentHealthPanel
 import com.autovoice.voicebusiness.navigation.SavedPlaceEdit
 import com.autovoice.voicebusiness.navigation.SavedPlaceKind
 
+internal const val CHAT_MODE_HINT = "可以说“用日语聊”，也可切换中文、英语、泰语或韩语。说“退出闲聊”结束。"
+
 /** 语音交互首页。设置是二级页面，首页只展示真实状态与已有操作。 */
 @Composable
 fun VoiceScreen(
@@ -100,12 +102,18 @@ fun VoiceScreen(
         verticalArrangement = Arrangement.spacedBy(16.dp),
     ) {
         Header(
+            chatMode = state.chatMode,
+            chatReady = state.chatReady,
             sessionState = state.sessionState,
             cloudPending = state.cloudPending,
             recording = state.recording,
             settingsOpen = settingsOpen,
             onToggleSettings = { settingsOpen = !settingsOpen; if (settingsOpen) onRefreshSavedPlaces() },
         )
+        if (state.chatMode) {
+            Text(if (state.chatReady) CHAT_MODE_HINT else "连接后请再说一次。", style = MaterialTheme.typography.bodyMedium)
+        }
+        state.chatError?.let { Text(it, color = MaterialTheme.colorScheme.error) }
         assistant()
         navigationPanel()
         if (settingsOpen) {
@@ -326,7 +334,8 @@ private fun InteractionHeadline(state: UiState, modifier: Modifier = Modifier) {
         )
         Text(
             text = when {
-                state.chatMode -> "闲聊模式持续聆听；说“退出闲聊”返回普通指令。"
+                state.chatMode && !state.chatReady -> "请稍候。"
+                state.chatMode -> "直接说话就可以继续聊。"
                 state.recording -> "正在接收语音。"
                 state.wakeListening && state.openMicBargeInAvailable -> "说“小麦小麦”或“你好麦麦”唤醒，播报时可直接打断。"
                 state.wakeListening -> "说“小麦小麦”或“你好麦麦”开始。"
@@ -412,7 +421,12 @@ private fun WakeGuidance(state: UiState) {
             border = BorderStroke(1.dp, MaterialTheme.colorScheme.primary.copy(alpha = 0.2f)),
         ) {
             Text(
-                text = if (state.chatMode) "持续聆听中" else if (state.wakeListening) "小麦小麦 / 你好麦麦" else "等待语音就绪",
+                text = when {
+                    state.chatMode && !state.chatReady -> "等待连接"
+                    state.chatMode -> "持续聆听中"
+                    state.wakeListening -> "小麦小麦 / 你好麦麦"
+                    else -> "等待语音就绪"
+                },
                 style = MaterialTheme.typography.labelMedium,
                 color = MaterialTheme.colorScheme.primary,
                 modifier = Modifier.padding(horizontal = 14.dp, vertical = 6.dp),
@@ -423,6 +437,8 @@ private fun WakeGuidance(state: UiState) {
 
 @Composable
 private fun Header(
+    chatMode: Boolean,
+    chatReady: Boolean,
     sessionState: VoiceUiPhase,
     cloudPending: Boolean,
     recording: Boolean,
@@ -443,7 +459,7 @@ private fun Header(
         }
         Column(modifier = Modifier.weight(1f)) {
             Text(
-                text = if (settingsOpen) "设置" else "AutoVoice",
+                text = if (chatMode) "闲聊模式" else if (settingsOpen) "设置" else "AutoVoice",
                 style = MaterialTheme.typography.titleLarge,
                 color = MaterialTheme.colorScheme.onSurface,
             )
@@ -453,10 +469,12 @@ private fun Header(
                 color = MaterialTheme.colorScheme.onSurfaceVariant,
             )
         }
-        if (!settingsOpen) {
+        if (!settingsOpen || chatMode) {
             val isIdle = sessionState == VoiceUiPhase.IDLE
             StatusPill(
-                label = if (cloudPending && sessionState == VoiceUiPhase.UNDERSTANDING) "处理中…"
+                label = if (chatMode && !chatReady) "正在连接"
+                else if (chatMode && sessionState != VoiceUiPhase.SPEAKING) "正在听"
+                else if (cloudPending && sessionState == VoiceUiPhase.UNDERSTANDING) "处理中…"
                 else sessionState.displayName(),
                 dotColor = sessionState.dotColor(),
                 containerColor = if (isIdle) {

@@ -87,7 +87,19 @@ class ConversationController(
         rejected
     }
 
-    fun reset(): DialogueSnapshot = mutate(::resetLocked)
+    private var resetGeneration = 0L
+
+    /** Complete DORMANT side effects (including recognition revocation) before admitting new input. */
+    fun reset(afterReset: (() -> Unit)? = null): DialogueSnapshot = mutate { queue ->
+        val snapshot = resetLocked(queue)
+        val generation = resetGeneration
+        if (afterReset != null) queue.add {
+            if (synchronized(lock) { generation == resetGeneration && dialogue.snapshot.value == snapshot }) {
+                afterReset()
+            }
+        }
+        snapshot
+    }
 
     fun expireIfUnchanged(expected: DialogueSnapshot, expectedFollowUpCapture: String?,
                           onExpired: (recordId: String) -> Unit) = mutate { queue ->
@@ -99,6 +111,7 @@ class ConversationController(
     }
 
     private fun resetLocked(queue: ArrayDeque<() -> Unit>): DialogueSnapshot {
+        resetGeneration++
         admission.reset()
         captureRecordId = ""
         clearPending(queue)

@@ -468,12 +468,12 @@ class VoiceBusinessService(
         }
     }
 
-    fun resetDialogue() {
+    fun resetDialogue(afterReset: (() -> Unit)? = null) {
         tasks.abortActive(TaskEndReason.CANCELLED)
         lastInputZone = null
         adoptedInput?.endInteraction()
         finishOpenRounds("dialogue_reset")
-        conversation.reset()
+        conversation.reset(afterReset)
     }
 
     fun close() {

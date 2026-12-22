@@ -8,6 +8,20 @@ import org.junit.jupiter.api.Test
 
 @OptIn(ExperimentalCoroutinesApi::class)
 class WakeMonitoringControllerTest {
+    @Test fun lockDuringChatEndsOnceEvenIfWindowDetachesSynchronously() = runTest {
+        val controller = controller()
+        controller.started()
+        ui.value = UiState(chatMode = true, recording = true)
+        lateinit var close: () -> Unit
+        close = { controller.detachWindow(close) }
+        controller.attachWindow(close)
+        device.locked = true
+        controller.checkMonitoring()
+        controller.detachWindow(close)
+        assertFalse(capturing)
+        assertEquals(1, ended)
+    }
+
     private class Device : ListeningEnvironment {
         var locked = false
         var permitted = true

@@ -16,6 +16,33 @@ import org.robolectric.RobolectricTestRunner
 class AssistantScreenTest {
     @get:Rule val compose = createComposeRule()
 
+    @Test fun connectingDoesNotShowListeningOrCloseAtOrdinaryTimeout() {
+        compose.mainClock.autoAdvance = false
+        var closed = false
+        compose.setContent {
+            AssistantScreen(UiState(chatMode = true, recording = true), null, { closed = true }, {}, {})
+        }
+        compose.mainClock.advanceTimeBy(8_100)
+        compose.onNodeWithText("正在连接").assertIsDisplayed()
+        compose.onNodeWithText("正在听").assertDoesNotExist()
+        compose.onNodeWithText("说完了").assertDoesNotExist()
+        check(!closed)
+    }
+
+    @Test fun chatKeepsPhaseVisibleAndHidesManualActionsUntilExit() {
+        var state by mutableStateOf(UiState(chatMode = true, chatReady = true, recording = true, engineReady = true))
+        compose.setContent { AssistantScreen(state, null, {}, {}, {}) }
+        compose.onNodeWithText("闲聊模式").assertIsDisplayed()
+        compose.onNodeWithText("正在听").assertIsDisplayed()
+        compose.onNodeWithText("退出闲聊", substring = true).assertIsDisplayed()
+        compose.onNodeWithText("说完了").assertDoesNotExist()
+        compose.runOnIdle { state = state.copy(recording = false, lastReplyText = "完成") }
+        compose.onNodeWithText("继续说").assertDoesNotExist()
+        compose.runOnIdle { state = state.copy(chatMode = false) }
+        compose.onNodeWithText("闲聊模式").assertDoesNotExist()
+        compose.onNodeWithText("继续说").assertIsDisplayed()
+    }
+
     @Test fun finishAndContinueFollowTheDisplayedRecordingState() {
         var state by mutableStateOf(UiState(recording = true, engineReady = true))
         val actions = mutableListOf<String>()

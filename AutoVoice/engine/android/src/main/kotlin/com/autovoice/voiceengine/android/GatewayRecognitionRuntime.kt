@@ -67,7 +67,7 @@ internal class GatewayRecognitionRuntime(
             onCloudUnavailable()
         }
         override fun onChatReply(reply: StreamingAudioReply) = realtimeChatChannel.onReply(reply)
-        override fun onChatSpeechStarted() = onRealtimeSpeechStarted()
+        override fun onChatSpeechStarted() = realtimeChatChannel.onSpeechStarted()
         override fun onChatFailure() = realtimeChatChannel.onStreamFailed()
     }
     private val realtimeChatChannel: GatewayRealtimeChatChannel by lazy {
@@ -140,6 +140,11 @@ internal class GatewayRecognitionRuntime(
     override fun commitStreamingTurn(utteranceId: String) = speechRoute.commitStreamingTurn(utteranceId)
     override suspend fun understand(turnId: String, text: String): Reply = nluModule.understandCloudText(turnId, text)
     override suspend fun startRealtimeChat() = realtimeChatChannel.startRealtimeChat()
+    override suspend fun startRealtimeChat(onFailure: () -> Unit, onSpeech: () -> Unit) =
+        realtimeChatChannel.startRealtimeChat(onFailure) {
+            onSpeech()
+            onRealtimeSpeechStarted()
+        }
     override fun appendRealtimeAudio(pcm: ByteArray) = realtimeChatChannel.appendRealtimeAudio(pcm)
     override fun finishRealtimeChat() = realtimeChatChannel.finishRealtimeChat()
     override suspend fun run(segment: ByteArray): Reply = run(segment, utteranceIdProvider())

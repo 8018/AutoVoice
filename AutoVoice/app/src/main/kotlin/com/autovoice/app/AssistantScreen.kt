@@ -44,6 +44,7 @@ import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import com.autovoice.app.ui.AutoVoiceColors
+import com.autovoice.app.ui.CHAT_MODE_HINT
 import com.autovoice.app.ui.GuideReader
 import com.autovoice.app.ui.ReplyBody
 import com.autovoice.app.ui.VoiceWaveIndicator
@@ -59,7 +60,8 @@ internal fun AssistantScreen(
     onContinue: () -> Unit,
     navigation: (@Composable (com.autovoice.app.navigation.NavigationPanel) -> Unit)? = null,
 ) {
-    if (state.travelGuide.visible && error == null) {
+    val displayedError = error ?: state.chatError
+    if (state.travelGuide.visible && displayedError == null) {
         GuideReader(state.travelGuide, close)
         return
     }
@@ -147,7 +149,7 @@ internal fun AssistantScreen(
                         horizontalArrangement = Arrangement.spacedBy(8.dp),
                     ) {
                         Text(
-                            text = "小麦",
+                            text = if (state.chatMode) "闲聊模式" else "小麦",
                             color = Color(0xFFF3FAF8),
                             fontWeight = FontWeight.Bold,
                             fontSize = 16.sp,
@@ -199,6 +201,9 @@ internal fun AssistantScreen(
                 }
             }
 
+            if (state.chatMode) {
+                Text(if (state.chatReady) CHAT_MODE_HINT else "连接后请再说一次。", color = Color(0xFFC5D7D9), fontSize = 13.sp, lineHeight = 18.sp)
+            }
             HorizontalDivider(color = Color(0x18FFFFFF))
 
             // Scrollable dialogue body
@@ -236,9 +241,9 @@ internal fun AssistantScreen(
                     }
                 }
 
-                if (state.navigationPanel != null && navigation != null && error == null) {
+                if (state.navigationPanel != null && navigation != null && displayedError == null) {
                     navigation(state.navigationPanel)
-                } else if (error != null) {
+                } else if (displayedError != null) {
                     Surface(
                         shape = RoundedCornerShape(16.dp),
                         color = Color(0x26EF4444),
@@ -247,7 +252,7 @@ internal fun AssistantScreen(
                     ) {
                         Box(Modifier.padding(horizontal = 14.dp, vertical = 12.dp)) {
                             ReplyBody(
-                                text = error,
+                                text = displayedError,
                                 turn = null,
                                 complete = true,
                                 claim = state.overlayRevealClaim,
@@ -260,6 +265,8 @@ internal fun AssistantScreen(
                         ReplyBody(
                             text = when (phase) {
                                 WindowPhase.CHOOSE -> "去哪个？可以直接说序号"
+                                WindowPhase.CONNECTING -> "请稍候"
+                                WindowPhase.CHAT_LISTEN -> state.lastReplyText ?: "我在听，请说"
                                 WindowPhase.LISTEN -> "我在听，请说"
                                 WindowPhase.INPUT -> "正在聆听…"
                                 else -> state.lastReplyText ?: phase.label
@@ -277,10 +284,10 @@ internal fun AssistantScreen(
 
             // Bottom tactile action bar
             val showFinish = state.recording
-            val showContinue = !showFinish && error == null && state.engineReady &&
+            val showContinue = !showFinish && displayedError == null && state.engineReady &&
                 phase in listOf(WindowPhase.DONE, WindowPhase.SPEAK, WindowPhase.FOLLOW_UP)
 
-            if (showFinish || showContinue) {
+            if (!state.chatMode && (showFinish || showContinue)) {
                 Row(
                     modifier = Modifier.fillMaxWidth().padding(top = 2.dp),
                     horizontalArrangement = Arrangement.End,
@@ -319,9 +326,9 @@ internal fun AssistantScreen(
 }
 
 private fun WindowPhase.accentColor(): Color = when (this) {
-    WindowPhase.INPUT, WindowPhase.LISTEN, WindowPhase.FOLLOW_UP -> AutoVoiceColors.StatusListening
+    WindowPhase.CHAT_LISTEN, WindowPhase.INPUT, WindowPhase.LISTEN, WindowPhase.FOLLOW_UP -> AutoVoiceColors.StatusListening
     WindowPhase.SPEAK, WindowPhase.CHOOSE -> AutoVoiceColors.XiaomaiMint
-    WindowPhase.THINK, WindowPhase.EXECUTE, WindowPhase.INIT -> AutoVoiceColors.StatusThinking
+    WindowPhase.CONNECTING, WindowPhase.THINK, WindowPhase.EXECUTE, WindowPhase.INIT -> AutoVoiceColors.StatusThinking
     WindowPhase.ERROR -> AutoVoiceColors.StatusError
     WindowPhase.DONE, WindowPhase.EXPIRED -> AutoVoiceColors.XiaomaiMintMuted
 }

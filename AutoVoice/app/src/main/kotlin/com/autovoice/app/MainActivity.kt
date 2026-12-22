@@ -130,6 +130,7 @@ class MainActivity : ComponentActivity() {
             var setup by rememberSaveable { mutableStateOf(false) }
             com.autovoice.app.ui.AutoVoiceTheme {
                 Surface(Modifier.fillMaxSize(), color = MaterialTheme.colorScheme.background) {
+                    androidx.activity.compose.BackHandler(enabled = state.chatMode) { viewModel.endAssistantInput() }
                     if (state.embedded.showMap) {
                         com.autovoice.app.ui.EmbeddedNavigationMap(state.embedded, viewModel.navigationRuntime)
                     } else VoiceScreen(
@@ -145,7 +146,8 @@ class MainActivity : ComponentActivity() {
                                 state = AssistantSetupState(
                                     micGranted = micGranted, active = active, enabled = enabled,
                                     wakeListening = state.wakeListening, message = message,
-                                    engineReady = state.engineReady, recording = state.recording,
+                                    engineReady = state.engineReady, chatMode = state.chatMode,
+                                    recording = state.recording && (!state.chatMode || state.chatReady),
                                     canExitAmap = canExitAmap, amapConfigured = amapConfigured, pauseReason = pauseReason,
                                     permissionsExpanded = setup,
                                     showFileAccess = setup && Build.VERSION.SDK_INT >= 30 &&
@@ -153,6 +155,7 @@ class MainActivity : ComponentActivity() {
                                 ),
                             ) { action ->
                                 when (action) {
+                                    SetupAction.EXIT_CHAT -> viewModel.endAssistantInput()
                                     SetupAction.MIC -> permissionLauncher.launch(arrayOf(Manifest.permission.RECORD_AUDIO))
                                     SetupAction.ASSISTANT -> requestAssistant()
                                     SetupAction.ENABLE_WAKE -> enableWake()

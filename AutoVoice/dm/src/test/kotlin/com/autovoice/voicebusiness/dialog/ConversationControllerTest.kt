@@ -10,6 +10,21 @@ import java.util.concurrent.Executors
 import java.util.concurrent.TimeUnit
 
 class ConversationControllerTest {
+    @Test fun nestedChatAdmissionWaitsForDormantAndCanBeSupersededByClose() {
+        for (close in listOf(false, true)) {
+            val events = mutableListOf<String>()
+            lateinit var controller: ConversationController
+            controller = ConversationController(onState = {
+                if (it.state == DialogueState.DORMANT) events += "stop" else {
+                    controller.reset { events += "chat" }
+                    if (close) controller.reset()
+                }
+            })
+            controller.onWake()
+            assertEquals(if (close) listOf("stop", "stop") else listOf("stop", "chat"), events)
+        }
+    }
+
     @Test fun `explicit text publishes processing directly and stale result remains rejected`() {
         val states = mutableListOf<DialogueSnapshot>()
         val admitted = mutableListOf<AdmittedTurn>()

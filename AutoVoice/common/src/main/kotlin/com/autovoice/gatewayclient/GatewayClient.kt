@@ -373,7 +373,7 @@ class GatewayClient(
                     put("client", CLIENT_NAME)
                     put("protocolVersion", PROTOCOL_VERSION)
                     put("capabilities", buildList {
-                        addAll(listOf("markdown_reply", "tts_pcm_v1", NAVIGATION_ROUTE_PREVIEW_CAPABILITY))
+                        addAll(listOf("realtime_chat_v1", "markdown_reply", "tts_pcm_v1", NAVIGATION_ROUTE_PREVIEW_CAPABILITY))
                         if (newsEnabled) add("news_stream_v1")
                         if (navigationProposals) addAll(listOf(NavigationWire.CAPABILITY, "text_recognition_v1"))
                         if (turnContext) add(TURN_CONTEXT_CAPABILITY)
