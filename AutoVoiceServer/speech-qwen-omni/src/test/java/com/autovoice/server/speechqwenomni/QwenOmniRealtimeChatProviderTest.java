@@ -111,6 +111,8 @@ class QwenOmniRealtimeChatProviderTest {
         assertFalse(clientEvents.stream().anyMatch(value -> value.contains("response.cancel")));
 
         JsonNode update = JSON.readTree(clientEvents.get(0));
+        assertFalse(update.path("session").has("max_tokens"));
+        assertFalse(update.path("session").has("max_response_output_tokens"));
         assertEquals("session.update", update.path("type").asText());
         assertEquals("semantic_vad", update.at("/session/turn_detection/type").asText());
         assertTrue(update.at("/session/enable_input_audio_transcription").asBoolean());
@@ -169,14 +171,19 @@ class QwenOmniRealtimeChatProviderTest {
     private static final String UPDATED = "{\"type\":\"session.updated\"}";
     private static final String ERROR = "{\"type\":\"error\",\"error\":{\"message\":\"rejected\"}}";
 
-    private CompletableFuture<WebSocket> peer() {
+    private CompletableFuture<WebSocket> peer() { return peer(new AtomicReference<>()); }
+
+    private CompletableFuture<WebSocket> peer(AtomicReference<String> sentUpdate) {
         CompletableFuture<WebSocket> update = new CompletableFuture<>();
         server.enqueue(new MockResponse().withWebSocketUpgrade(new WebSocketListener() {
             @Override public void onOpen(WebSocket ws, Response response) {
                 ws.send("{\"type\":\"session.created\"}");
             }
             @Override public void onMessage(WebSocket ws, String text) {
-                if (text.contains("session.update")) update.complete(ws);
+                if (text.contains("session.update")) {
+                    sentUpdate.set(text);
+                    update.complete(ws);
+                }
             }
             @Override public void onClosing(WebSocket ws, int code, String reason) { ws.close(code, reason); }
         }));
@@ -292,7 +299,9 @@ class QwenOmniRealtimeChatProviderTest {
     }
 
     @Test void interruptedAndDuplicateReceiptsSettleOriginalTicketsOnly() throws Exception {
-        var update = peer();
+        var sentUpdate = new AtomicReference<String>();
+        var audio = new CopyOnWriteArrayList<byte[]>();
+        var update = peer(sentUpdate);
         update.thenAccept(ws -> ws.send(UPDATED));
         var settled = new CopyOnWriteArrayList<Integer>();
         var amounts = new CopyOnWriteArrayList<Amount>();
@@ -304,8 +313,12 @@ class QwenOmniRealtimeChatProviderTest {
                 int index = count.incrementAndGet();
                 return amount -> { settled.add(index); amounts.add(amount); };
             }
+            public void onChunk(byte[] pcm) { audio.add(pcm); }
             public void onComplete(String text, Intent intent, String asr) { complete.countDown(); }
         })) {
+            var config = JSON.readTree(sentUpdate.get()).required("session");
+            assertEquals(JSON.getNodeFactory().numberNode(2048), config.required("max_tokens"));
+            assertFalse(config.has("max_response_output_tokens"));
             var ws = update.get();
             ws.send(created("a"));
             ws.send("{\"type\":\"input_audio_buffer.speech_started\"}");
@@ -317,8 +330,12 @@ class QwenOmniRealtimeChatProviderTest {
             ws.send(done("x", "completed", USAGE));
             ws.send(done("a", "cancelled", "null"));
             ws.send(done("a", "cancelled", USAGE));
+            ws.send("{\"type\":\"response.audio.delta\",\"response_id\":\"a\",\"delta\":\"AQI=\"}");
+            ws.send("{\"type\":\"response.audio.delta\",\"response_id\":\"c\",\"delta\":\"AwQ=\"}");
             ws.send(done("c", "completed", "null"));
             assertTrue(complete.await(2, TimeUnit.SECONDS));
+            assertEquals(1, audio.size());
+            assertArrayEquals(new byte[]{3, 4}, audio.getFirst());
             assertEquals(3, count.get());
             assertEquals(List.of(2, 1), settled);
             assertEquals(new Amount(1_370_000L, 3, 2, 4, 3, 0, 1), amounts.getFirst());
