@@ -45,6 +45,11 @@ import org.springframework.web.socket.server.standard.ServletServerContainerFact
 @Configuration
 @EnableConfigurationProperties(AppConfig.AutovoiceProperties.class)
 public class AppConfig {
+    @Bean
+    public AutovoiceProperties.Gateway gatewayProperties(AutovoiceProperties props) {
+        return props.gateway();
+    }
+
     @Bean(destroyMethod = "close")
     public SafetySync safetySync(@Value("${autovoice.content-safety.url:}") String url,
                                  @Value("${autovoice.content-safety.service-token:}") String token,
