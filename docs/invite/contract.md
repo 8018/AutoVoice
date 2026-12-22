@@ -110,9 +110,15 @@ interface InviteClient {
     val deviceId: String?
     suspend fun activate(code: String, alias: String = ""): String
     suspend fun ticket(): VoiceTicket
-    suspend fun uploadHeaders(method: String, url: String): Map<String, String>
+    suspend fun uploadHeaders(method: String, url: String): UploadHeaders
     fun clear()
 }
+class UploadHeaders(
+    val values: Map<String, String>,
+    val current: () -> Boolean = { true },
+    val invalidate: () -> Unit = {},
+    val refresh: (suspend (() -> Boolean) -> UploadHeaders)? = null,
+)
 class VoiceTicket(val deviceId: String, val ticket: String)
 class InviteException(val code: String) : java.io.IOException(code)
 ```
@@ -121,7 +127,7 @@ class InviteException(val code: String) : java.io.IOException(code)
 
 [Android Keystore](https://developer.android.com/reference/android/security/keystore/KeyGenParameterSpec) 生成不可导出的 secp256r1 签名密钥，SHA256withECDSA 的 DER 输出转换为 [ES256 的 64 字节 R 与 S](https://www.rfc-editor.org/rfc/rfc7518.html#section-3.4)。服务端可直接使用 [JDK 21 的 SHA256withECDSAinP1363Format](https://docs.oracle.com/en/java/javase/21/docs/specs/security/standard-names.html)。Android 默认最低 API 26，open 为 27，需真机验证。公开构建禁止打包团队网关、遥测或供应商长期密钥。
 
-data 在 TelemetryClient 末尾接受 `uploadHeaders: (suspend (String, String) -> Map<String, String>)? = null`，ui 传入 `client::uploadHeaders`。每次 POST 都取新证明。仅允许 /api/telemetry/round、/api/telemetry/events、/api/telemetry/audio、/api/v2/telemetry/ingest 等明确注册的写入处理器。认证上下文确定设备和成员，拒绝伪造主体或跨成员覆盖相同记录。查看和管理使用独立凭据，不得回退到写入令牌。诊断开关默认关闭，用户分别同意遥测和音频，撤回后停止发送、清除待上传内容，旧队列不得切换身份后补发。
+data 在 TelemetryClient 末尾接受 `uploadHeaders: (suspend (String, String) -> UploadHeaders)? = null`，ui 传入 `client::uploadHeaders`。每次 POST 都取新证明。仅结构明确的 401 invalid_token 可使对应令牌对象失效，按绑定代次和 scope 合并并发换证。重发前及出队时复查身份、会话和同意状态。仅重发一次，重新挑战并签名，保留原事件 ID，二次拒绝不得转入普通网络重试。仅允许 /api/telemetry/round、/api/telemetry/events、/api/telemetry/audio、/api/v2/telemetry/ingest 等明确注册的写入处理器。认证上下文确定设备和成员，拒绝伪造主体或跨成员覆盖相同记录。查看和管理使用独立凭据，不得回退到写入令牌。诊断开关默认关闭，用户分别同意遥测和音频，撤回后停止发送、清除待上传内容，旧队列不得切换身份后补发。
 
 ## 启动与传输边界
 
