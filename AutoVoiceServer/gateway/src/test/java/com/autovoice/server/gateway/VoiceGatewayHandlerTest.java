@@ -578,6 +578,8 @@ class VoiceGatewayHandlerTest {
 
         JsonNode await(String type) throws Exception {
             var payload = awaitType(socket, type).path("payload");
+            // StubSession records the frame before the writer commits the ready state.
+            if ("chat_ready".equals(type)) GatewayWriteOrderTest.awaitWrites(handler.handshake().connection(socket).writer);
             socket.sent.clear();
             return payload;
         }

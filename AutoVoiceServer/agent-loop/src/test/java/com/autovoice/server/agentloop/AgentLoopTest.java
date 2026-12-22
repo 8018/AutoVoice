@@ -23,7 +23,8 @@ class AgentLoopTest {
                 (call, error) -> error.getMessage(),
                 com.autovoice.server.agentloop.ToolExecutionPolicy.conservative(), runtime, false);
         AgentLoop<String, String> loop = new AgentLoop<>(
-                new AgentLoop.Policy(3, 1_000, true), tools, new AgentLoop.Adapter<>() {
+                // Exercise the state machine without making cold worker startup a one-second SLA.
+                new AgentLoop.Policy(3, 10_000, true), tools, new AgentLoop.Adapter<>() {
                     @Override public String callModel(int round, boolean toolsAllowed) {
                         modelCalls.incrementAndGet();
                         return round == 1 ? "tool" : "done";
