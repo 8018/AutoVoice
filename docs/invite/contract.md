@@ -128,3 +128,21 @@ data 在 TelemetryClient 末尾接受 `uploadHeaders: (suspend (String, String) 
 配置统一前缀 `autovoice.invite.`。app 使用 enabled、public-origin、db-path、member-voice-millis、member-model-units、site-voice-millis、site-model-units、service-token、trust-loopback-proxy。技能管理使用 service-origin 和 service-token。公开部署缺邀请鉴权、合法 HTTPS origin、可写库、正额度或必要管理秘密时拒绝启动，启用后对旧静态口令和匿名入口一律拒绝。离线或本地自建模式不能触发官方云请求。
 
 总控在入口统一保护公开邀请、WSS 升级及遥测。默认仅允许原生 TLS。关闭框架自动信任转发头。仅在显式开启 trust-loopback-proxy 且直接连接的物理对端为回环时接受受控代理覆盖的单值 `X-Forwarded-Proto: https`。代理须丢弃客户端自带的转发头并隔离内部管理路径，禁止直接公网访问后端端口。禁用抓取请求体、凭据头和 hello 帧的日志。测试只用临时生成的凭据，留存结果码、用量增量及脱敏时间线。
+
+## Gate A 付费尝试和请求归属（F01–F04）
+
+以出站尝试为预算单位。StageGate.tryStart 只检查本地阶段、截止时间和撤销，排队、解析、缓存命中、本地审核、NLU、纯本地对话与结果发布不增加 modelUnits。StageGate.tryPaidStart 是付费边界，非邀请路径保留原有阶段门。不同分支按实际尝试分别计量，候选胜负不改变已发生的用量。
+
+| 路径 | 唯一预扣点 |
+| --- | --- |
+| 普通语音 | 识别流开启或批量识别尝试一次，采集最长 60 秒。PCM 另按连接累计。语音和文字进入推理前不另收入口单位 |
+| Classic、Omni、工具与重试 | DeepSeek 和 Qwen 每次模型请求各一，包括工具后的下一轮及重试。实际对外 MCP 工具调用每次一，工具调度本身零。一次执行内的自动重发也须重新准入或阻止 |
+| 闲聊与新闻 | 闲聊开启及每续 60 秒各一，PCM 同上。已准备的新闻流在唯一消费者启动时扣一，限 60 秒 |
+| 旅行 | 先取得本轮唯一启动权，预扣一次用于首次上游尝试，最多一个 60 秒定时器。若另启搜索及生成，第二次出站另扣，禁止重复消息再扣 |
+| 导航和独立 TTS | 本地验证、过期快照、重复请求零。实际地图、检索、推理请求按次扣，预览和细化传递同一授权。独立合成每次一，分块不重扣 |
+
+每个操作先按连接和授权代次登记取消句柄，再核对本地许可，在锁外由 VoiceLease 调用 charge。SQLite 在同一写事务核对身份版本、UTC 日、成员和站点余额。提交前拒绝不得有部分扣量。余额不足、失效、库不可用分别按 QUOTA_EXCEEDED、DEVICE_REVOKED、ACCESS_UNAVAILABLE 失败关闭，不能自动切换成匿名路径。重复或已撤销的启动请求直接丢弃。提交后再次核对许可，已取消则停止出站。预扣成功后发生取消、超时、上游失败均保留该笔，下一次尝试重新申请。预算单位不能换算成实际费用。
+
+F03 维护 StageGate、Operations 的公共准入和模型调用点。F02 管理连接注销、独立 TTS 和导航，通过 onCancel 注册具体调用，完成后解除注册。F04 管理旅行启动权、额外调用及定时器，文档授权可越过模型截止时间，不能延长模型许可。取消和完成幂等，网络、数据库及外部回调均不得占用准入锁。无法证明对方停止计费时只报告本机释放。
+
+F01 通过 OperationSink 和 StageGate.scopeRecorder 传递不可变的请求级记录上下文。捕获成员、设备、授权版本，业务 ID 不变，仅在写出时按 DeviceIdentity.telemetryId 与 UploadOwner 一致地映射一次。邀请请求缺失身份或原 ID 时丢弃记录。工具、错误与迟到回调使用原请求上下文，不能从线程、全局可变字段或当前连接重新推断用户。默认不记问答正文，供应商异常按 F07 在源头脱敏。
