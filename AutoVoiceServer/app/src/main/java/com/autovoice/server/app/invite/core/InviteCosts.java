@@ -140,17 +140,22 @@ final class InviteCosts {
         alert(db, day, cycle);
     }
 
+    private static long estimate(Db db, long day, String service) throws SQLException {
+        long total = 0;
+        try (var paid = db.prepare("""
+                SELECT amount FROM invite_cost WHERE day=? AND service=? AND amount IS NOT NULL
+                """, day, service); var charges = paid.executeQuery()) {
+            while (charges.next()) total = plus(total, charges.getLong(1));
+        }
+        return total;
+    }
+
     private static void reconcile(Db db, long day) throws SQLException {
         try (var query = db.prepare("SELECT service,nanos FROM invite_invoice WHERE day=?", day);
              var rows = query.executeQuery()) {
             while (rows.next()) {
                 String service = rows.getString(1);
-                long delta = rows.getLong(2);
-                try (var paid = db.prepare("""
-                        SELECT amount FROM invite_cost WHERE day=? AND service=? AND amount IS NOT NULL
-                        """, day, service); var charges = paid.executeQuery()) {
-                    while (delta > 0 && charges.next()) delta = Math.max(0, delta - charges.getLong(1));
-                }
+                long delta = Math.max(0, rows.getLong(2) - estimate(db, day, service));
                 db.update("UPDATE invite_invoice SET delta=? WHERE day=? AND service=?", delta, day, service);
             }
         }
@@ -230,7 +235,7 @@ final class InviteCosts {
              var r = query.executeQuery()) {
             while (r.next()) {
                 invoices.add(new Invoice(LocalDate.ofEpochDay(r.getLong(1)).toString(),
-                        Service.valueOf(r.getString(2)), r.getLong(3)));
+                        Service.valueOf(r.getString(2)), r.getLong(3), estimate(db, r.getLong(1), r.getString(2))));
             }
         }
         return new Summary(LocalDate.ofEpochDay(day).toString(), cycle, DAILY, TOTAL, today, total, level,

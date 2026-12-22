@@ -159,6 +159,8 @@ class InviteCostsTest {
         assertTrue(db.costs().blocked());
         db.settle(id, receipt(YUAN));
         assertEquals(18 * YUAN, db.costs().today().settledNanos());
+        assertEquals(YUAN, db.costs().invoices().getFirst().estimatedNanos());
+        assertEquals(18 * YUAN, db.costs().invoices().getFirst().nanos());
         assertFalse(db.costs().blocked());
         db.invoice(new Invoice("2026-01-01", DEEPSEEK, 0));
         db.invoice(new Invoice("2026-01-01", AMAP, 2 * YUAN));
