@@ -78,7 +78,15 @@ internal class AppVoiceSession(
         return app.startAssistantInput(doa)
     }
     override fun cancelManualInput() = app.cancelManualInput()
-    override fun setRealtimeInput(enabled: Boolean, doa: Int): Boolean = app.setRealtimeInput(enabled, doa)
+    override fun setRealtimeInput(enabled: Boolean, doa: Int): Boolean {
+        // The entry command completed its ordinary dialogue and retired that input permit.
+        if (enabled && engine.startRecognition(doa) is com.autovoice.voiceengine.api.EngineCommandResult.Rejected) {
+            return false
+        }
+        val applied = app.setRealtimeInput(enabled, doa)
+        if (!enabled || !applied) engine.stopRecognition(doa)
+        return applied
+    }
     override fun setInputZone(doa: Int) = app.setInputZone(doa)
     override fun selectSimulatedDoa(doa: Int) {
         app.cancelManualInput()

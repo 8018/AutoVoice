@@ -62,7 +62,7 @@ class GatewayBridge(
     private val onChatReply: (StreamingAudioReply) -> Unit = {},
     /** 模型语义 VAD 检测到用户开口：只截断播放，连续上行不停止。 */
     private val onChatSpeechStarted: () -> Unit = {},
-    /** Realtime 上游断开；调用方在锁域仍有效时重建 chat_start。 */
+    /** Realtime 上游断开；当前连接许可随之失效。 */
     private val onChatFailure: () -> Unit = {},
     waitClockNanos: () -> Long = System::nanoTime,
 ) {
@@ -276,7 +276,7 @@ class GatewayBridge(
     suspend fun awaitChatReady(chatId: String) {
         val owner = chatOwner?.takeIf { it.id == chatId }
             ?: throw CancellationException("chat replaced")
-        withTimeoutOrNull(8_000) { owner.ready.await() }
+        withTimeoutOrNull(10_000) { owner.ready.await() }
             ?: throw GatewayException("chat_ready timeout")
     }
 
@@ -439,6 +439,11 @@ class GatewayBridge(
     private fun matchingChat(message: GatewayMessage): Chat? {
         val owner = chatOwner ?: return null
         val messageId = message.payload.get("chatId")?.takeIf { it.isJsonPrimitive }?.asString
+        if (client.supportsCapability("realtime_chat_v1")) {
+            if (messageId != owner.id) return null
+            val session = message.payload.get("sessionId")?.takeIf { it.isJsonPrimitive }?.asString
+            if ((message.type == "chat_ready" || session != null) && session != client.currentSessionId()) return null
+        }
         return owner.takeIf { it.epoch == message.connectionEpoch && it.epoch == client.connectionEpoch &&
             (messageId.isNullOrBlank() || messageId == it.id) }
     }
@@ -457,7 +462,7 @@ class GatewayBridge(
             synchronized(this) {
                 val owner = matchingChat(msg) ?: return
                 owner.ready.completeExceptionally(error)
-                if (code == "CHAT_STREAM_FAILED" || code == "CHAT_STREAM_CLOSED") {
+                if (client.supportsCapability("realtime_chat_v1") || code == "CHAT_STREAM_FAILED" || code == "CHAT_STREAM_CLOSED") {
                     if (chatOwner !== owner) return
                     stopChatStream()
                     onChatFailure()

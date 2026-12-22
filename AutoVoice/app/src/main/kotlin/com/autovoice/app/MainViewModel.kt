@@ -135,6 +135,8 @@ data class UiState(
     /** 导航 POI 候选；非空时在本应用内显示语音选择弹窗，尚未拉起地图。 */
     /** 已进入 S2S 闲聊锁域；麦克风常开且绕过端侧 ASR/NLU。 */
     val chatMode: Boolean = false,
+    val chatReady: Boolean = false,
+    val chatError: String? = null,
     /** 模拟音区 DOA（1=主驾，2=副驾，3=左后，4=右后）。 */
     val simulatedDoa: Int = MONO_INPUT_ZONE,
     val textInputError: String? = null,
@@ -487,9 +489,10 @@ class MainViewModel internal constructor(
     }
 
     internal fun endAssistantInput() {
-        session?.cancelManualInput()
-        if (chat.isChatMode) setChatMode(false)
-        session?.exitCurrentDialogue()
+        if (chat.isChatMode) setChatMode(false) else {
+            session?.cancelManualInput()
+            session?.exitCurrentDialogue()
+        }
         _uiState.update { it.withoutDialogue() }
     }
 
@@ -538,25 +541,56 @@ class MainViewModel internal constructor(
 
     fun onBackground() {
         foreground = false
+        if (chat.isChatMode) setChatMode(false)
         vehicleContext.stopRefresh()
         session?.onBackground()
     }
 
-    fun onPermissionDenied() { session?.onPermissionDenied() }
+    fun onPermissionDenied() {
+        if (chat.isChatMode) setChatMode(false)
+        session?.onPermissionDenied()
+    }
     fun clearPermissionHint() = onAudioPermissionGranted()
 
     private fun handleDialogueState(snapshot: DialogueSnapshot) {
-        _uiState.update { VoiceUiReducer.dialogue(it, snapshot) }
+        _uiState.update { if (it.chatMode) it else VoiceUiReducer.dialogue(it, snapshot) }
     }
 
-    private fun setChatMode(enabled: Boolean) {
-        if (!chat.setChatMode(enabled)) return
+    private var chatWatch: Job? = null
+    @Volatile private var chatGeneration = 0L
+
+    @Synchronized private fun setChatMode(enabled: Boolean, error: String? = null) {
+        if (chat.isChatMode == enabled) return
+        val started = System.nanoTime()
+        val owner = session
+        if (!chat.setChatMode(enabled)) {
+            _uiState.update { it.copy(chatError = "麦克风启动失败，请检查权限后重新进入闲聊") }
+            return
+        }
+        val generation = ++chatGeneration
+        chatWatch?.cancel()
+        chatWatch = null
+        if (!enabled) owner?.exitCurrentDialogue()
+        Log.i("RealtimeChat", "mode=$enabled record=${_uiState.value.admittedTurn} failure=${error != null}")
         _uiState.update {
-            it.copy(
-                chatMode = enabled,
-                sessionState = if (enabled) VoiceUiPhase.LISTENING else
-                    VoiceUiReducer.dialogueToUiPhase(session?.snapshot?.value?.state ?: DialogueState.DORMANT),
-            )
+            it.copy(chatMode = enabled, chatReady = false, chatError = error,
+                recording = enabled, sessionState = VoiceUiPhase.IDLE, followUp = FollowUpPhase.NONE)
+        }
+        if (enabled && owner != null) {
+            chatWatch = viewModelScope.launch(Dispatchers.Main) {
+                monitorChat(owner.captureState, owner.playbackSpeaking, started,
+                    phase = { speaking ->
+                        _uiState.update { state ->
+                            if (generation != chatGeneration || !state.chatMode) state else state.copy(chatReady = true,
+                                sessionState = if (speaking) VoiceUiPhase.SPEAKING else VoiceUiPhase.LISTENING)
+                        }
+                    },
+                    end = { reason ->
+                        synchronized(this@MainViewModel) {
+                            if (chatGeneration == generation) setChatMode(false, reason)
+                        }
+                    })
+            }
         }
     }
 
@@ -650,6 +684,7 @@ class MainViewModel internal constructor(
     }
 
     override fun onCleared() {
+        if (chat.isChatMode) setChatMode(false)
         navigationRuntime.close()
         sessions.shutdown {
             foreground = false

@@ -1,5 +1,7 @@
 package com.autovoice.voiceengine.request
 
+import com.autovoice.voiceengine.api.ChatSignal
+
 import com.autovoice.voicecore.AsrResult
 import com.autovoice.voiceengine.RecognitionGate
 import com.autovoice.voiceengine.api.AsrEvent
@@ -55,6 +57,7 @@ class RecognitionInput(
     private var realtimeRecordId = ""
     private var realtimePermit: RecognitionGate.InputPermit? = null
     private var realtimeStart: Job? = null
+    private var realtimeSignal: ((ChatSignal) -> Unit)? = null
 
     fun close() {
         synchronized(realtimeInputLock) {
@@ -182,18 +185,25 @@ class RecognitionInput(
         candidates.submitTurn(captureId, segment) { events().onCapture(CaptureEvent.Finalized(capture)) }
     }
 
-    fun startRealtimeChat(doa: Int = MONO_INPUT_ZONE) {
+    fun startRealtimeChat(doa: Int = MONO_INPUT_ZONE, signal: (ChatSignal) -> Unit = {}) {
         var startedRecordId: String? = null
         synchronized(realtimeInputLock) {
-            val permit = recognitionGate.admitInput(doa) ?: return
+            val permit = recognitionGate.admitInput(doa) ?: return signal(ChatSignal.FAILED)
             if (realtimePermit != null && realtimePermit !== permit) finishRealtimeChat()
             realtimePermit = permit
+            realtimeSignal = signal
             realtimeRecordId = UUID.randomUUID().toString()
             startedRecordId = realtimeRecordId
             // Install the chat before a concurrent stop can supersede its connection attempt.
             realtimeStart = scope.launch(start = CoroutineStart.UNDISPATCHED) {
-                runCatching { realtimeChat?.startRealtimeChat() }
-                    .onFailure { if (it !is kotlinx.coroutines.CancellationException) onFailure("start realtime chat failed", it) }
+                try {
+                    checkNotNull(realtimeChat).startRealtimeChat(
+                        { signal(ChatSignal.FAILED) }, { signal(ChatSignal.SPEECH) })
+                    signal(ChatSignal.READY)
+                } catch (failure: Exception) {
+                    signal(ChatSignal.FAILED)
+                    if (failure !is kotlinx.coroutines.CancellationException) onFailure("start realtime chat failed", failure)
+                }
             }
         }
         startedRecordId?.let(onRealtimeStarted)
@@ -214,6 +224,9 @@ class RecognitionInput(
             finishedRecordId = realtimeRecordId.takeIf { it.isNotBlank() && realtimePermit != null }
             realtimeRecordId = ""
             realtimePermit = null
+            // Revocation may originate from the engine rather than the microphone router.
+            realtimeSignal?.invoke(ChatSignal.FAILED)
+            realtimeSignal = null
             realtimeStart?.cancel()
             realtimeStart = null
             realtimeChat?.finishRealtimeChat()

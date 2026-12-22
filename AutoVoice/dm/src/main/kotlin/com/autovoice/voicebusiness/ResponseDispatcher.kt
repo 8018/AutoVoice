@@ -208,7 +208,10 @@ class ResponseDispatcher(
     fun dispatchRealtime(token: RealtimePlaybackToken, reply: StreamingAudioReply) {
         val onComplete: (AudioStreamEnd) -> Unit = { end ->
             if (end.speakText.isNotBlank()) onReplyText(end.speakText)
-            end.intent?.let { intent ->
+            end.intent?.takeIf {
+                it.domain == "conversation" && com.autovoice.business.OperationId.from(it) ==
+                    com.autovoice.business.OperationId.CONVERSATION_EXIT_CHAT
+            }?.let { intent ->
                 val command = BusinessCommand(token.playbackOwner, intent)
                 if (realtimeBusiness != null) realtimeBusiness(command, token.generation) { }
                 else business.handle(command)

@@ -1,5 +1,7 @@
 package com.autovoice.engine.channels
 
+import com.autovoice.voiceengine.api.ChatSignal
+
 import com.autovoice.audiofrontend.capture.CaptureFrontendBatch
 import com.autovoice.audiofrontend.capture.RecordingCapture
 import com.autovoice.audiofrontend.vad.VadEvent
@@ -21,6 +23,8 @@ data class RecordingLifecycleSnapshot(
     val openMicBargeInAvailable: Boolean = false,
     val wakeError: String? = null,
     val chatMode: Boolean = false,
+    val chatReady: Boolean = false,
+    val chatActivity: Long = 0,
 )
 
 /**
@@ -46,6 +50,7 @@ class MicrophoneRouter(
     // Coordinator lock precedes Recorder locks. Recorder signals only outside its own locks.
     private val captureBatchLock = Any()
     private var activeInputEpoch: Long? = null
+    private var chatGeneration = 0L
     private var realtimeSessionActive = false
     private var stopAfterOpenDrain = false
     private val cloudPreRoll = ArrayDeque<ByteArray>()
@@ -181,8 +186,7 @@ class MicrophoneRouter(
             capture.setOpenMicBargeInListening(false)
             pauseWakeObservation()
             if (chatLocked) {
-                consumeOpenBatches(allowStop = false)
-                endChatCapture()
+                endChatCapture(clearMode = true)
             } else if (recording) stopTurn()
         } finally {
             capture.stopMonitoring()
@@ -235,7 +239,7 @@ class MicrophoneRouter(
         wakeSetupJob?.cancel()
         wakeSetupJob = null
         if (chatLocked) {
-            endChatCapture()
+            endChatCapture(clearMode = true)
         } else if (recording) {
             cancelTurn(rearm = false)
         }
@@ -335,6 +339,11 @@ class MicrophoneRouter(
             capture.setFollowUpListening(false)
             capture.setOpenMicBargeInListening(false)
             startChatCapture()
+            if (!recording) {
+                endChatCapture(clearMode = true)
+                rearmWakeWhenIdle()
+                return false
+            }
         } else {
             endChatCapture()
             pipeline.onChatModeEnded()
@@ -557,7 +566,26 @@ class MicrophoneRouter(
         if (epoch != null) activeInputEpoch = epoch
         recording = true
         realtimeSessionActive = true
-        pipeline.startRealtimeChat()
+        val generation = ++chatGeneration
+        onLog("chat capture started generation=$generation")
+        // Gateway callbacks may run under the bridge lock. Reenter the capture lock asynchronously.
+        pipeline.startRealtimeChat { event ->
+            scope.launch {
+                kotlinx.coroutines.yield()
+                synchronized(captureBatchLock) {
+                    if (!realtimeSessionActive || chatGeneration != generation) return@synchronized
+                    when (event) {
+                        ChatSignal.READY -> updateState { it.copy(chatReady = true) }
+                        ChatSignal.SPEECH -> updateState { it.copy(chatActivity = it.chatActivity + 1) }
+                        ChatSignal.FAILED -> {
+                            endChatCapture(clearMode = true)
+                            pipeline.onChatModeEnded()
+                            rearmWakeWhenIdle()
+                        }
+                    }
+                }
+            }
+        }
         updateState {
             it.copy(
                 chatMode = true,
@@ -581,7 +609,7 @@ class MicrophoneRouter(
         }
         if (clearMode) chatLocked = false
         synchronized(denoisedBlocks) { denoisedBlocks.clear() }
-        updateState { it.copy(recording = false,chatMode = chatLocked) }
+        updateState { it.copy(recording = false, chatMode = chatLocked, chatReady = false) }
     }
 
     private fun resetCloudStreamGate() = synchronized(cloudStreamLock) {

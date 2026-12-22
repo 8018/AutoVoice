@@ -132,6 +132,9 @@ internal class AppVoiceAssembly(private val context: Context) : VoiceSessionFact
                     telemetry.recordFor(eventTurnId, stage, level, payload - "turnId")
                     // First audible output is a first-feedback anchor (first per turn is kept by TelemetryClient).
                     if (stage == TelemetryStages.TTS_PLAY_START && eventTurnId.isNotBlank()) {
+                        if (eventTurnId.startsWith("chat:")) {
+                            android.util.Log.i("RealtimeChat", "playback_start owner=$eventTurnId")
+                        }
                         telemetry.recordFor(
                             eventTurnId, TelemetryStages.FIRST_FEEDBACK, "info",
                             mapOf("anchor" to "tts_play_start", "turnId" to eventTurnId),
@@ -146,8 +149,8 @@ internal class AppVoiceAssembly(private val context: Context) : VoiceSessionFact
             val business = DefaultBusinessHandler(vehicle,
                 onVehicleApplied = onVehicleApplied,
                 onConversationMode = { enabled ->
-                    if (enabled) dmRef.get()?.resetDialogue()
-                    onConversationMode(enabled)
+                    if (enabled) dmRef.get()?.resetDialogue { onConversationMode(true) }
+                    else onConversationMode(false)
                 },
                 onExitDialogue = {
                     dmRef.get()?.exitCurrentDialogue()

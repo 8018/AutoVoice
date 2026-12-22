@@ -1,5 +1,7 @@
 package com.autovoice.engine.channels
 
+import com.autovoice.voiceengine.api.ChatSignal
+
 import com.autovoice.voiceengine.api.MicrophoneRoute
 
 interface MicrophoneEvents {
@@ -21,6 +23,7 @@ interface MicrophoneEvents {
     fun onTurnSegment(segment: ByteArray)
     fun appendRealtimeChatAudio(block: ByteArray)
     fun startRealtimeChat()
+    fun startRealtimeChat(signal: (ChatSignal) -> Unit) = startRealtimeChat()
     fun finishRealtimeChat()
     fun onFollowUpUnavailable(route: MicrophoneRoute.FollowUp)
     fun onCaptureStartFailed()

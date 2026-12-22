@@ -1,5 +1,7 @@
 package com.autovoice.voiceengine.android
 
+import com.autovoice.voiceengine.api.ChatSignal
+
 import android.util.Log
 import com.autovoice.common.telemetry.TelemetryClient
 import com.autovoice.common.telemetry.TelemetrySchemaV2
@@ -169,7 +171,8 @@ internal class SpeechPipeline(
     fun cancelStreamingCloudAudio() = input.cancelStreamingCloudAudio()
     fun onCloudSegment(segment: ByteArray) = input.onCloudSegment(segment)
     fun onTurnSegment(segment: ByteArray) = input.onTurnSegment(segment)
-    fun startRealtimeChat(doa: Int = MONO_INPUT_ZONE) = input.startRealtimeChat(doa)
+    fun startRealtimeChat(doa: Int = MONO_INPUT_ZONE, signal: (ChatSignal) -> Unit = {}) =
+        input.startRealtimeChat(doa, signal)
     fun appendRealtimeChatAudio(pcm: ByteArray) = input.appendRealtimeChatAudio(pcm)
     fun finishRealtimeChat() = input.finishRealtimeChat()
 

@@ -7,8 +7,7 @@ import java.util.UUID
 import java.util.concurrent.atomic.AtomicLong
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.CoroutineScope
-import kotlinx.coroutines.delay
-import kotlinx.coroutines.launch
+import kotlinx.coroutines.withTimeout
 
 /** Realtime transport owns chat generation/readiness; the app DM owns whether the chat domain is selected. */
 class GatewayRealtimeChatChannel(
@@ -22,10 +21,18 @@ class GatewayRealtimeChatChannel(
 ) {
     @Volatile private var desired = false
     @Volatile private var ready = false
-    private var reconnecting: Long? = null
+    private var failed: () -> Unit = {}
+    private var speech: () -> Unit = {}
     private val generation = AtomicLong(0)
     private class Chat(val id: String, val session: String, val epoch: Long) {
         var hook: AutoCloseable? = null
+        val start = System.nanoTime()
+        var frames = 0L
+        fun trace(event: String) {
+            Logger.getLogger("GatewayRealtimeChat").info(
+                "chat=$id session=${session.hashCode().toUInt().toString(16)} epoch=$epoch event=$event " +
+                    "ms=${(System.nanoTime() - start) / 1_000_000} frames=$frames")
+        }
     }
     @Volatile private var active: Chat? = null
 
@@ -36,7 +43,9 @@ class GatewayRealtimeChatChannel(
 
     fun onReply(reply: StreamingAudioReply): Unit = synchronized(bridge) {
         if (desired && ready && active?.current() == true) {
-            onReply(generation.get(), UUID.randomUUID().toString(), reply)
+            val responseId = UUID.randomUUID().toString()
+            active?.trace("response_${generation.get()}_$responseId")
+            onReply(generation.get(), responseId, reply)
         }
     }
 
@@ -48,39 +57,25 @@ class GatewayRealtimeChatChannel(
 
     fun onStreamFailed(): Unit = synchronized(bridge) {
         if (active == null) return
-        val retryInProgress = !ready && reconnecting == generation.get()
-        release(false)
-        if (!desired || retryInProgress) return
-        val failed = generation.incrementAndGet()
-        reconnecting = failed
-        reconnect(failed)
+        desired = false
+        active?.trace("stream_failed")
+        release(true)
+        failed()
     }
 
-    private fun reconnect(failed: Long) {
-        scope.launch {
-            try {
-                var delayMs = 500L
-                repeat(3) {
-                    delay(delayMs)
-                    if (!desired || generation.get() != failed) return@launch
-                    val recovered = runCatching { connect(failed) }.isSuccess
-                    if (recovered) return@launch
-                    delayMs *= 2
-                }
-                Logger.getLogger("GatewayRealtimeChat").warning("realtime chat reconnect exhausted")
-            } finally {
-                synchronized(bridge) { if (reconnecting == failed) reconnecting = null }
-            }
-        }
+    fun onSpeechStarted() = synchronized(bridge) {
+        if (desired && ready && active?.current() == true) speech()
     }
 
-    suspend fun startRealtimeChat() {
+    suspend fun startRealtimeChat(onFailure: () -> Unit = {}, onSpeech: () -> Unit = {}) {
         val token = synchronized(bridge) {
+            failed = onFailure
+            speech = onSpeech
             desired = true
             release(true)
             generation.incrementAndGet()
         }
-        connect(token)
+        withTimeout(10_000) { connect(token) }
     }
 
     private suspend fun connect(token: Long) {
@@ -99,6 +94,7 @@ class GatewayRealtimeChatChannel(
                 owner.hook = client.onEpochClosed(owner.epoch) { _, _ ->
                     synchronized(bridge) { if (active === owner) onStreamFailed() }
                 }
+                owner.trace("start")
                 protocol.chatStart(owner.session, owner.id, owner.epoch)
             }
             bridge.awaitChatReady(owner.id)
@@ -107,9 +103,15 @@ class GatewayRealtimeChatChannel(
                     throw CancellationException("realtime chat exited before ready")
                 }
                 ready = true
+                owner.trace("ready")
             }
         } catch (failure: Exception) {
-            synchronized(bridge) { if (active === owner) release(true) }
+            synchronized(bridge) {
+                if (active === owner) {
+                    owner.trace("open_failed_${failure.javaClass.simpleName}")
+                    release(true)
+                }
+            }
             throw failure
         }
     }
@@ -117,12 +119,21 @@ class GatewayRealtimeChatChannel(
     fun appendRealtimeAudio(pcm: ByteArray): Unit = synchronized(bridge) {
         val owner = active ?: return
         if (ready && pcm.isNotEmpty() && owner.current()) {
-            protocol.chatAudio(pcm, owner.epoch)
+            try {
+                protocol.chatAudio(pcm, owner.epoch)
+                owner.frames += pcm.size / 2
+                if (owner.frames == (pcm.size / 2).toLong() && owner.frames > 0) owner.trace("first_upload")
+            } catch (failure: Exception) {
+                onStreamFailed()
+                throw failure
+            }
         }
     }
 
     fun finishRealtimeChat(): Unit = synchronized(bridge) {
         generation.incrementAndGet()
+        failed = {}
+        speech = {}
         desired = false
         release(true)
     }
@@ -131,6 +142,7 @@ class GatewayRealtimeChatChannel(
         ready = false
         val owner = active ?: return
         active = null
+        owner.trace("finish")
         owner.hook?.close()
         if (sendFinish && owner.current()) runCatching {
             protocol.chatFinish(owner.session, owner.id, owner.epoch)
