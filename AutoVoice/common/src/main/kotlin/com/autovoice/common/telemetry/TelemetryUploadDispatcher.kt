@@ -115,6 +115,22 @@ internal class TelemetryUploadDispatcher(
         }
     }
 
+    private var revoked = false
+
+    fun revoke() {
+        closed.set(true)
+        jsonWorker.cancel()
+        envelopeWorker.cancel()
+        audioWorker.cancel()
+        jsonQueue.cancel()
+        envelopeQueue.cancel()
+        audioQueue.cancel()
+        synchronized(pendingStore) {
+            revoked = true
+            pendingStore.clear()
+        }
+    }
+
     private fun enqueueJson(upload: JsonUpload): Boolean {
         val accepted = jsonQueue.trySend(upload).isSuccess
         if (!accepted) noteDrop("JSON", droppedJson)
@@ -128,7 +144,7 @@ internal class TelemetryUploadDispatcher(
         } catch (cancelled: CancellationException) {
             throw cancelled
         } catch (failure: Exception) {
-            warn("telemetry $kind upload failed", failure)
+            warn("telemetry $kind upload failed", null)
         }
     }
 
@@ -154,7 +170,7 @@ internal class TelemetryUploadDispatcher(
                         } catch (cancelled: CancellationException) {
                             throw cancelled
                         } catch (failure: Exception) {
-                            warn("telemetry v2 heartbeat failed", failure)
+                            warn("telemetry v2 heartbeat failed", null)
                         }
                     }
                     continue
@@ -170,7 +186,9 @@ internal class TelemetryUploadDispatcher(
                     schemaVersion = TelemetrySchemaV2.SCHEMA_VERSION,
                     clientHealth = pendingStore.health(sequence.start, sequence.end),
                 )
-                pendingStore.enqueue(stamped, upload.turn)
+                synchronized(pendingStore) {
+                    if (!revoked) pendingStore.enqueue(stamped, upload.turn)
+                }
             }
         }
 
@@ -258,7 +276,7 @@ internal class TelemetryUploadDispatcher(
         } catch (cancelled: CancellationException) {
             throw cancelled
         } catch (failure: Exception) {
-            warn("telemetry v2 upload failed", failure)
+            warn("telemetry v2 upload failed", null)
             Delivery.RETRY
         }
     }

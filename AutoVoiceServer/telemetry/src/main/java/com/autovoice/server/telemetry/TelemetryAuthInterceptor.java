@@ -1,5 +1,10 @@
 package com.autovoice.server.telemetry;
 
+import com.autovoice.server.contracts.invite.InviteDenied;
+import com.autovoice.server.contracts.invite.UploadAccess;
+import org.springframework.beans.factory.ObjectProvider;
+import org.springframework.web.servlet.HandlerMapping;
+import java.util.Set;
 import jakarta.servlet.http.HttpServletRequest;
 import jakarta.servlet.http.HttpServletResponse;
 import org.springframework.web.servlet.HandlerInterceptor;
@@ -29,6 +34,10 @@ final class TelemetryAuthInterceptor implements HandlerInterceptor {
     static final String ROLE_VIEWER = "viewer";
     static final String ROLE_ADMIN = "admin";
 
+    private static final Set<String> UPLOADS = Set.of("/api/telemetry/round", "/api/telemetry/events",
+            "/api/telemetry/audio", "/api/v2/telemetry/ingest");
+    private final boolean invite;
+    private final ObjectProvider<UploadAccess> uploads;
     private final String accessToken;
     private final String adminToken;
     private final String viewerToken;
@@ -44,6 +53,13 @@ final class TelemetryAuthInterceptor implements HandlerInterceptor {
     }
 
     TelemetryAuthInterceptor(String accessToken, String adminToken, String viewerToken) {
+        this(accessToken, adminToken, viewerToken, false, null);
+    }
+
+    TelemetryAuthInterceptor(String accessToken, String adminToken, String viewerToken,
+                             boolean invite, ObjectProvider<UploadAccess> uploads) {
+        this.invite = invite;
+        this.uploads = uploads;
         this.accessToken = normalize(accessToken);
         this.adminToken = normalize(adminToken);
         this.viewerToken = normalize(viewerToken);
@@ -52,6 +68,7 @@ final class TelemetryAuthInterceptor implements HandlerInterceptor {
     @Override
     public boolean preHandle(HttpServletRequest request, HttpServletResponse response, Object handler)
             throws Exception {
+        if (invite) return invited(request, response);
         EndpointRule rule = ruleFor(request.getMethod(), pathOf(request));
         String role = authorize(rule, request.getHeader(TOKEN_HEADER));
         if (role != null) {
@@ -61,6 +78,64 @@ final class TelemetryAuthInterceptor implements HandlerInterceptor {
         response.setStatus(HttpServletResponse.SC_UNAUTHORIZED);
         response.setContentType("application/json; charset=utf-8");
         response.getWriter().write("{\"error\":\"unauthorized\"}");
+        return false;
+    }
+
+    private boolean invited(HttpServletRequest request, HttpServletResponse response) throws Exception {
+        response.setHeader("Cache-Control", "no-store");
+        String pattern = String.valueOf(request.getAttribute(HandlerMapping.BEST_MATCHING_PATTERN_ATTRIBUTE));
+        if (UPLOADS.contains(pattern)) {
+            if (!"POST".equals(request.getMethod()) || !pattern.equals(request.getRequestURI())) {
+                return deny(response, 401, "invalid_proof");
+            }
+            try {
+                UploadAccess access = uploads.getIfAvailable();
+                if (access == null) return deny(response, 503, "unavailable");
+                var id = access.authorize("POST", pattern, single(request, "Authorization"), single(request, "DPoP"));
+                if (id == null) return deny(response, 401, "invalid_token");
+                request.setAttribute(UploadOwner.class.getName(), new UploadOwner(id));
+                request.setAttribute(ROLE_ATTRIBUTE, ROLE_INGEST);
+                return true;
+            } catch (InviteDenied failure) {
+                return switch (failure.code()) {
+                    case "invalid_token" -> deny(response, 401, "invalid_token");
+                    case "invalid_proof" -> deny(response, 401, "invalid_proof");
+                    case "device_revoked" -> deny(response, 403, "device_revoked");
+                    case "rate_limited" -> deny(response, 429, "rate_limited");
+                    default -> deny(response, 503, "unavailable");
+                };
+            } catch (RuntimeException failure) {
+                return deny(response, 503, "unavailable");
+            }
+        }
+        String token = request.getHeader(TOKEN_HEADER);
+        if (token != null && !matches(token, accessToken)) {
+            if (matches(token, adminToken) && !matches(token, viewerToken)) {
+                request.setAttribute(ROLE_ATTRIBUTE, ROLE_ADMIN);
+                return true;
+            }
+            // Only v2 query handlers implement viewer redaction.
+            if ("GET".equals(request.getMethod()) && pattern.startsWith("/api/v2/telemetry/")
+                    && matches(token, viewerToken)) {
+                request.setAttribute(ROLE_ATTRIBUTE, ROLE_VIEWER);
+                return true;
+            }
+        }
+        return deny(response, 401, "unauthorized");
+    }
+
+    private static String single(HttpServletRequest request, String name) {
+        var values = request.getHeaders(name);
+        if (!values.hasMoreElements()) throw new InviteDenied("invalid_proof");
+        String value = values.nextElement();
+        if (values.hasMoreElements()) throw new InviteDenied("invalid_proof");
+        return value;
+    }
+
+    private static boolean deny(HttpServletResponse response, int status, String code) throws Exception {
+        response.setStatus(status);
+        response.setContentType("application/json");
+        response.getWriter().write("{\"error\":\"" + code + "\"}");
         return false;
     }
 
