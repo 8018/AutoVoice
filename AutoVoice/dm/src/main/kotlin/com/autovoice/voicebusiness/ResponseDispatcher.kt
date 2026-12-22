@@ -42,8 +42,6 @@ class ResponseDispatcher(
     private val speakDelegate: (String, String) -> Unit = { recordId, text -> output.speak(recordId, text) },
     private val playDelegate: (String, AudioReply) -> Unit = { recordId, reply -> output.play(recordId, reply) },
     private val playStreamDelegate: ((String, StreamingAudioReply, (AudioStreamEnd) -> Unit) -> Unit)? = null,
-    private val playRealtimeDelegate:
-        ((RealtimePlaybackToken, StreamingAudioReply, (AudioStreamEnd) -> Unit) -> Unit)? = null,
     /** Production async business executor; null keeps the synchronous test-only path. */
     private val deferBusiness: ((BusinessCommand, (BusinessResult) -> Unit) -> Unit)? = null,
     /** Realtime chat has its own scope even while the main dialogue is DORMANT. */
@@ -205,20 +203,16 @@ class ResponseDispatcher(
         speakDelegate(recordId, FALLBACK_PHRASE)
     }
 
-    fun dispatchRealtime(token: RealtimePlaybackToken, reply: StreamingAudioReply) {
-        val onComplete: (AudioStreamEnd) -> Unit = { end ->
-            if (end.speakText.isNotBlank()) onReplyText(end.speakText)
-            end.intent?.takeIf {
-                it.domain == "conversation" && com.autovoice.business.OperationId.from(it) ==
-                    com.autovoice.business.OperationId.CONVERSATION_EXIT_CHAT
-            }?.let { intent ->
-                val command = BusinessCommand(token.playbackOwner, intent)
-                if (realtimeBusiness != null) realtimeBusiness(command, token.generation) { }
-                else business.handle(command)
-            }
+    internal fun completeRealtime(token: RealtimePlaybackToken, end: AudioStreamEnd) {
+        if (end.speakText.isNotBlank()) onReplyText(end.speakText)
+        end.intent?.takeIf {
+            it.domain == "conversation" && com.autovoice.business.OperationId.from(it) ==
+                com.autovoice.business.OperationId.CONVERSATION_EXIT_CHAT
+        }?.let { intent ->
+            val command = BusinessCommand(token.playbackOwner, intent)
+            if (realtimeBusiness != null) realtimeBusiness(command, token.generation) { }
+            else business.handle(command)
         }
-        if (playRealtimeDelegate != null) playRealtimeDelegate(token, reply, onComplete)
-        else output.playRealtimeStream(token, reply, onComplete)
     }
 
     private fun continuationOutcome(recordId: String, result: BusinessResult): Outcome? =
