@@ -33,11 +33,11 @@ final class GatewayDialogueEndpoint implements AutoCloseable {
     }
     void request(WebSocketSession socket,SessionContext context,DialogueEvent event,AtomicInteger pending,
                  Object outputLock,BooleanSupplier current) {
-        request(socket, context, event, pending, outputLock, current, () -> true, () -> {});
+        request(socket, context, event, pending, outputLock, current, () -> true, () -> {}, () -> true);
     }
 
     void request(WebSocketSession socket, SessionContext context, DialogueEvent event, AtomicInteger pending,
-                 Object outputLock, BooleanSupplier current, BooleanSupplier latest, Runnable onClosed) {
+                 Object outputLock, BooleanSupplier current, BooleanSupplier latest, Runnable onClosed, BooleanSupplier charge) {
         var writer = downlink.handle(socket);
         var output = downlink.guarded(writer, event, current);
         BooleanSupplier canPropose = () -> current.getAsBoolean() && latest.getAsBoolean();
@@ -82,6 +82,7 @@ final class GatewayDialogueEndpoint implements AutoCloseable {
                                 failure(event, DialogueEventResult.Status.STALE_REVISION), null));
                         return;
                     }
+                    if (!charge.getAsBoolean()) { response.completeExceptionally(new CancellationException()); return; }
                     var future=dialogue.event(context,event);
                     if(future==null)throw new IllegalStateException("missing event future");
                     var submission = new Submission(writer.epoch, event);

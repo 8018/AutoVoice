@@ -5,7 +5,6 @@ import com.autovoice.server.contracts.NavigationRoutePreview.*;
 import com.autovoice.server.contracts.SessionContext;
 import com.fasterxml.jackson.core.type.TypeReference;
 import com.fasterxml.jackson.databind.ObjectMapper;
-import org.springframework.web.socket.WebSocketSession;
 
 import java.util.ArrayList;
 import java.util.List;
@@ -31,12 +30,13 @@ final class GatewayRoutePreviewEndpoint {
         return preview.available();
     }
 
-    void request(WebSocketSession session, SessionContext context, AtomicReference<String> pending,
+    void request(GatewayConnection st, SessionContext context, AtomicReference<String> pending,
                  Map<String, Object> payload) {
         if (context == null || !context.sessionId().equals(payload.get("sessionId"))) return;
         if (!(payload.get("operationId") instanceof String operationId)
                 || !operationId.matches("[A-Za-z0-9_-]{1,128}")) return;
 
+        var session = st.session;
         var handle = downlink.handle(session);
         Object reference = payload.get("navigationContext");
         Request request;
@@ -64,6 +64,7 @@ final class GatewayRoutePreviewEndpoint {
 
         CompletableFuture<Result> planned;
         try {
+            if (!st.chargeModel()) return;
             planned = preview.plan(request);
             if (planned == null) throw new IllegalStateException("route provider did not start planning");
         } catch (RuntimeException ignored) {

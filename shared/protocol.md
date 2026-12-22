@@ -140,7 +140,14 @@
 
 #### 鉴权与连接准入（多设备加固）
 
-网关可开启设备鉴权（`autovoice.gateway.auth-enabled`）：
+启用邀请制（`autovoice.invite.enabled`）时，以下规则取代静态设备表校验。
+
+- 每条 WSS 连接只接受一次 `hello`。使用服务端登记的 `deviceId` 和新申请的一次性票据 `authToken`，不得把凭据放入 URL。握手前发送业务帧或重复握手会关闭连接。
+- 网关先验票，再按成员申请连接名额。恢复时还需同时匹配成员、设备、授权版本和 `resumeToken`。无主会话不能恢复。找不到历史会话时创建新会话，过期时返回 `sessionState=reset`。
+- 票据过期不切断已认证连接。握手失败可返回 `BAD_AUTH`、`DEVICE_REVOKED`、`TOO_MANY_CONNECTIONS` 或 `SESSION_RECOVER_DENIED`。活动连接的设备被撤销、用量超限或授权服务不可用时，以 4001 关闭，原因分别为 `DEVICE_REVOKED`、`QUOTA_EXCEEDED`、`ACCESS_UNAVAILABLE`。重连必须重新取票。
+- 普通语音与闲聊在同一连接累计 PCM16 输入，每 32 字节计 1 毫秒，余数向上取整。语音轮次、文字、闲聊、新闻、旅行、对话事件、导航查询及预览、独立 TTS 每次准入预扣 1 个模型预算单位。闲聊每 60 秒续扣。预算单位用于限流，不代表供应商账单金额。
+
+未启用邀请制的自建网关可开启设备鉴权（`autovoice.gateway.auth-enabled`）：
 
 - **鉴权开启**：`hello` 须携带合法 `deviceId` + `authToken`（与设备表精确匹配，常量时间比较）。
   失败 → `error`（code `BAD_AUTH`）+ `close(4001)`，**不注册会话**；
