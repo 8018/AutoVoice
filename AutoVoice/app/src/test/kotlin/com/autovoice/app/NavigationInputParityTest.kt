@@ -333,6 +333,42 @@ class NavigationInputParityTest {
         return frame
     }
 
+    @Test fun explicitChatEntryLeavesMissingStopAvailableForTheNextPlace() = with(Fixture()) {
+        inputs.capture("offer")
+        inputs.adopt(AdoptedTurn("offer", "先去甲再去乙最后去丙", proposal = multi("offer", true)))
+        val shown = requireNotNull(panel)
+        inputs.presented(shown)
+        assertEquals(Step.NEED_STOP, shown.step)
+        val draft = inputs.current
+        inputs.capture("voice")
+        inputs.transcript("voice", "进入，闲聊模式！")
+        val displayed = mutableListOf<String>()
+        val spoken = mutableListOf<String>()
+        val prompt = "请先完成或取消当前任务，再进入闲聊。"
+        val dispatcher = com.autovoice.voicebusiness.ResponseDispatcher(
+            output = com.autovoice.tts.createTtsOutput(
+                synthesizer = com.autovoice.tts.TtsSynthesizer { _, _ -> null },
+                cacheDir = null, driver = com.autovoice.tts.TtsPlaybackDriver { _, _ -> },
+                scope = CoroutineScope(Dispatchers.Unconfined), isCurrentTurn = { true }, onEmptyOutput = {},
+            ),
+            business = com.autovoice.business.BusinessHandler { error("unexpected command") },
+            isCurrentRecord = { true }, onRecognized = {}, onReplyText = displayed::add,
+            speakDelegate = { _, text -> spoken += text }, adoptedInput = inputs,
+        )
+        dispatcher.dispatchCloud("voice", TextReply(prompt))
+        assertEquals(listOf(prompt), displayed)
+        assertEquals(listOf(prompt), spoken)
+        inputs.capture("typed", "陪我聊会儿天")
+        assertNull(inputs.adopt(AdoptedTurn("typed", "")))
+        assertSame(draft, inputs.current)
+        assertSame(shown, panel)
+        assertTrue(effects.isEmpty())
+
+        inputs.capture("place", "闲聊咖啡馆")
+        inputs.adopt(AdoptedTurn("place", ""))
+        assertEquals(TripEffect.ResolveStop("place", "s1", "闲聊咖啡馆"), effects.single().effect)
+    }
+
     @Test fun aReplyToAMissingStopNeverReplacesTheRestOfTheItinerary() = with(Fixture()) {
         inputs.capture("offer")
         inputs.adopt(AdoptedTurn("offer", "先去甲再去乙最后去丙", proposal = multi("offer", true)))

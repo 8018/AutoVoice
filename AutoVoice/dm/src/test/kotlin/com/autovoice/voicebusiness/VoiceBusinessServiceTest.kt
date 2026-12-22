@@ -627,6 +627,29 @@ class VoiceBusinessServiceTest {
     }
 
     @Test
+    fun `cancelled responses cannot execute or consume a later generation completion`() = runTest {
+        val output = RecordingOutput()
+        var executions = 0
+        val service = service(output, onExecute = { executions++ }, scope = backgroundScope)
+        val end = AudioStreamEnd("退出闲聊", Intent("1.0", "conversation", "exit_chat", emptyMap(), 1.0, "test"))
+        fun stream() = StreamingAudioReply(
+            "audio/pcm", 16_000, 1, "pcm16",
+            kotlinx.coroutines.channels.Channel(), kotlinx.coroutines.CompletableDeferred(),
+        )
+        val old = stream()
+        service.onRealtimeReply(7, "same-id", old)
+        val late = output.completeRealtime
+        service.onRealtimeReply(8, "same-id", stream())
+        old.completion.cancel()
+        late(end)
+        assertEquals(0, executions)
+        output.completeRealtime(end)
+        output.completeRealtime(end)
+        assertEquals(1, executions)
+        service.close()
+    }
+
+    @Test
     fun `realtime intent executes with realtime scope while main dialogue is dormant`() = runTest {
         val output = RecordingOutput()
         var executions = 0

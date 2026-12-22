@@ -95,6 +95,12 @@ private fun DialogueTask<TripState>.panel(): NavigationPanel {
         state.step, stop?.id ?: plan?.id, offerStart)
 }
 
+// Keep exact command matching aligned with Classic ChatEntryPolicy.
+private val chatEntrySeparators = Regex("""[\p{P}\p{Z}\s]+""")
+private val chatEntryCommands = setOf(
+    "进入闲聊", "进入闲聊模式", "陪我聊会天", "陪我聊会儿天", "陪我聊天", "陪我聊聊天", "我们聊聊天吧",
+)
+
 /** Freezes input evidence before any suspension. Only adopt() or an actual rendered button submits. */
 internal class NavigationInputController(
     private val publish: (NavigationPanel?) -> Unit,
@@ -336,6 +342,8 @@ internal class NavigationInputController(
         val shown = captured.shown
         val raw = (captured.text?.takeIf { it.isNotBlank() } ?: (if (turn.cloud) captured.finalText else null) ?: turn.text)
             .filterNot(Char::isWhitespace).trimEnd('。', '！', '!', '.')
+        // Let the cloud entry policy explain the pending task without editing the draft.
+        if (turn.cloud && intent == null && proposal == null && raw.replace(chatEntrySeparators, "") in chatEntryCommands) return null
         val text = if (shown?.options?.isNotEmpty() == true) DialogActResolver.normalizeCandidateAnswer(raw) else raw
         if (input.sessionEpoch != epoch) return if (navigation || shown != null) "" else null
         if (turn.cloud && intent?.domain == "navigation") return "导航回复已失效，请重新查询"

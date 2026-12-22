@@ -154,10 +154,18 @@ class EffectDispatcher(
             is DmEffect.StreamAudio -> tts.playStream(effect.recordId, effect.reply) { end ->
                 streamListeners.forEach { it(effect, end) }
             }
-            is DmEffect.StreamRealtimeAudio -> tts.playRealtimeStream(
-                RealtimePlaybackToken(effect.playbackGeneration, effect.responseId),
-                effect.reply,
-            ) { end -> realtimeListeners.forEach { it(effect, end) } }
+            is DmEffect.StreamRealtimeAudio -> {
+                // Only the playback owns this callback. Interrupted streams may never call it.
+                val delivered = java.util.concurrent.atomic.AtomicBoolean()
+                tts.playRealtimeStream(
+                    RealtimePlaybackToken(effect.playbackGeneration, effect.responseId),
+                    effect.reply,
+                ) { end ->
+                    if (!effect.reply.completion.isCancelled && delivered.compareAndSet(false, true)) {
+                        realtimeListeners.forEach { it(effect, end) }
+                    }
+                }
+            }
             is DmEffect.PresentTask -> taskPresentedListeners.forEach { it(effect) }
             is DmEffect.EndTask -> taskEndedListeners.forEach { it(effect.end) }
             is DmEffect.PublishContext, is DmEffect.CloseContext ->
