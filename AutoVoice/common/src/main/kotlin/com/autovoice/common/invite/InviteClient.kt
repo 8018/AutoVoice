@@ -8,6 +8,8 @@ import com.nimbusds.jose.jwk.Curve
 import com.nimbusds.jose.jwk.ECKey
 import com.nimbusds.jose.util.Base64URL
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.currentCoroutineContext
+import kotlinx.coroutines.ensureActive
 import kotlinx.coroutines.withContext
 import okhttp3.HttpUrl.Companion.toHttpUrl
 import okhttp3.MediaType.Companion.toMediaType
@@ -29,11 +31,19 @@ interface InviteClient {
     suspend fun ticket(): VoiceTicket
 
     /** Send only on the exact request, with automatic redirects and retries disabled. */
-    suspend fun uploadHeaders(method: String, url: String): Map<String, String>
+    suspend fun uploadHeaders(method: String, url: String): UploadHeaders
 
     /** May wait for an in-flight exchange and access storage. Call off the main thread. */
     fun clear()
 }
+
+/** Never include credentials in generated toString, logs or error messages. */
+class UploadHeaders(
+    val values: Map<String, String>,
+    val current: () -> Boolean = { true },
+    val invalidate: () -> Unit = {},
+    val refresh: (suspend (() -> Boolean) -> UploadHeaders)? = null,
+)
 
 class VoiceTicket(val deviceId: String, val ticket: String)
 class InviteException(val code: String) : IOException(code)
@@ -67,13 +77,17 @@ class HttpInviteClient internal constructor(
     private val base = "${this.origin}/api/invite/v1"
     private val http = client.newBuilder().followRedirects(false).followSslRedirects(false)
         .retryOnConnectionFailure(false).callTimeout(15, TimeUnit.SECONDS).build()
-    private class Token(val value: String, val refreshAt: Long)
+    private class Token(val value: String, val refreshAt: Long) {
+        @Volatile var rejected = false
+    }
+    @Volatile private var generation = 0L
     private val tokens = mutableMapOf<String, Token>()
 
     override val deviceId get() = store.deviceId
 
     @Synchronized
     override fun clear() {
+        generation++
         tokens.clear()
         store.clear()
     }
@@ -108,6 +122,7 @@ class HttpInviteClient internal constructor(
         }
         val url = "$base/activate"
         val id = post(url, payload, proof(url)).field("deviceId")
+        generation++
         tokens.clear()
         store.bind(id)
         id
@@ -115,13 +130,13 @@ class HttpInviteClient internal constructor(
 
     override suspend fun ticket(): VoiceTicket = exchange {
         val url = "$base/ticket"
-        fun issue() = post(url, JsonObject(), authorized(url, "voice:connect"))
+        fun issue() = post(url, JsonObject(), proof(url, token("voice:connect").value))
         val result = try {
             issue()
         } catch (e: InviteException) {
             // A server restart can invalidate a token before its advertised expiry.
             if (e.code != "invalid_token") throw e
-            tokens.clear()
+            tokens.remove("voice:connect")
             issue()
         }
         val id = result.field("deviceId")
@@ -129,7 +144,7 @@ class HttpInviteClient internal constructor(
         VoiceTicket(id, result.field("ticket"))
     }
 
-    override suspend fun uploadHeaders(method: String, url: String): Map<String, String> {
+    override suspend fun uploadHeaders(method: String, url: String): UploadHeaders {
         val target = url.toHttpUrl()
         require(method == "POST" && target.toString() == url && url.startsWith("$origin/") &&
             target.query == null && target.fragment == null &&
@@ -137,13 +152,39 @@ class HttpInviteClient internal constructor(
                 "/api/telemetry/round", "/api/telemetry/events",
                 "/api/telemetry/audio", "/api/v2/telemetry/ingest",
             ))
-        return exchange { authorized(url, "telemetry:write") }
+        return exchange {
+            val version = generation
+            val id = deviceId ?: throw InviteException("not_activated")
+            val scope = "telemetry:write"
+            val initial = token(scope)
+            val current = { generation == version && deviceId == id }
+            UploadHeaders(proof(url, initial.value), current, invalidate = { initial.rejected = true }) { permitted ->
+                val context = currentCoroutineContext()
+                exchange {
+                    context.ensureActive()
+                    check(current() && permitted())
+                    // Only one request may replace this exact token. A failed exchange leaves
+                    // no entry, so late denials cannot start another exchange for the same batch.
+                    val cached = tokens[scope] ?: throw InviteException("invalid_token")
+                    val fresh = if (cached === initial) {
+                        tokens.remove(scope)
+                        token(scope)
+                    } else {
+                        check(!cached.rejected && seconds() < cached.refreshAt)
+                        cached
+                    }
+                    context.ensureActive()
+                    check(current() && permitted())
+                    UploadHeaders(proof(url, fresh.value), current, invalidate = { fresh.rejected = true })
+                }
+            }
+        }
     }
 
-    private fun authorized(url: String, scope: String): Map<String, String> {
+    private fun token(scope: String): Token {
         val id = deviceId ?: throw InviteException("not_activated")
         val now = seconds()
-        val token = tokens[scope]?.takeIf { now < it.refreshAt } ?: run {
+        return tokens[scope]?.takeIf { !it.rejected && now < it.refreshAt } ?: run {
             val endpoint = "$base/token"
             val body = JsonObject().apply {
                 addProperty("deviceId", id)
@@ -155,7 +196,6 @@ class HttpInviteClient internal constructor(
             val ttl = result.get("expiresIn").asLong.coerceIn(1, 600)
             Token(result.field("accessToken"), now + ttl - 30).also { tokens[scope] = it }
         }
-        return proof(url, token.value)
     }
 
     private fun proof(url: String, token: String? = null): Map<String, String> {

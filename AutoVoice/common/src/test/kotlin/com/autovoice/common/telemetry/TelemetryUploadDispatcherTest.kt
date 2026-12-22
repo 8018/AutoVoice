@@ -1,6 +1,13 @@
 package com.autovoice.common.telemetry
 
+import com.autovoice.common.invite.UploadHeaders
 import java.util.Collections
+import java.util.concurrent.TimeUnit
+import java.util.concurrent.atomic.AtomicBoolean
+import java.util.concurrent.atomic.AtomicInteger
+import okhttp3.OkHttpClient
+import okhttp3.mockwebserver.MockResponse
+import okhttp3.mockwebserver.MockWebServer
 import kotlinx.coroutines.CompletableDeferred
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
@@ -185,6 +192,136 @@ class TelemetryUploadDispatcherTest {
             dispatcher.close()
         } finally {
             scope.cancel()
+        }
+    }
+
+    private val denied = """{"error":"invalid_token"}"""
+    private fun failure(code: Int = 401, body: String = denied) = MockResponse().setResponseCode(code).setBody(body)
+    private fun proof(value: String) = mapOf("DPoP" to value, "Authorization" to "DPoP synthetic")
+
+    private fun loopback(test: suspend (MockWebServer, OkHttpClient) -> Unit) = runBlocking {
+        MockWebServer().use { server ->
+            server.start()
+            val client = OkHttpClient.Builder().callTimeout(5, TimeUnit.SECONDS).build()
+            try {
+                test(server, client)
+            } finally {
+                client.dispatcher.executorService.shutdown()
+                client.connectionPool.evictAll()
+            }
+        }
+    }
+
+    @Test fun retryOnlyStructuredInvalidTokenWithSamePayloadAndNewProof() = loopback { server, client ->
+        val refreshes = AtomicInteger()
+        val transport = TelemetryTransport.create(client, server.url("/").toString(), { _, _ ->
+            UploadHeaders(proof("old")) {
+                refreshes.incrementAndGet()
+                UploadHeaders(proof("new"))
+            }
+        })
+        for ((status, body) in listOf(
+            403 to denied, 401 to """{"error":"device_revoked"}""", 401 to """{"error":"invalid_proof"}""",
+            401 to "invalid_token", 401 to "{error:'invalid_token'}", 401 to denied + "x",
+            401 to """{"error":"unauthorized","error":"invalid_token"}""", 401 to denied + " ".repeat(4096),
+        )) {
+            server.enqueue(failure(status, body))
+            assertEquals(status, transport.postEvents(batch("event")))
+            server.takeRequest()
+        }
+        assertEquals(0, refreshes.get())
+        suspend fun recover(call: suspend () -> Int) {
+            server.enqueue(failure())
+            server.enqueue(MockResponse().setResponseCode(204))
+            assertEquals(204, call())
+            val first = server.takeRequest()
+            val next = server.takeRequest()
+            assertEquals(first.path, next.path)
+            assertEquals("old", first.getHeader("DPoP"))
+            assertEquals("new", next.getHeader("DPoP"))
+            if (first.path!!.endsWith("audio")) {
+                for (request in listOf(first, next)) {
+                    val body = request.body.readUtf8()
+                    assertTrue(body.contains("event.pcm") && body.contains("audio-content"))
+                }
+            } else assertEquals(first.body.readByteString(), next.body.readByteString())
+        }
+        recover { transport.postRound(round("event")) }
+        recover { transport.postEvents(batch("event")) }
+        recover { transport.postAudio("event", "device", "audio-content".toByteArray()) }
+        recover { transport.postEnvelope(envelope("event")) }
+        assertEquals(4, refreshes.get())
+    }
+
+    @Test fun secondRejectionNeverReentersV2Backoff() = loopback { server, client ->
+        val scope = CoroutineScope(SupervisorJob())
+        val buffer = RingDiskBuffer(null)
+        val invalidations = AtomicInteger()
+        val transport = TelemetryTransport.create(client, server.url("/").toString(), { _, _ ->
+            UploadHeaders(proof("old")) {
+                UploadHeaders(proof("new"), invalidate = { invalidations.incrementAndGet() })
+            }
+        })
+        try {
+            val dispatcher = TelemetryUploadDispatcher(scope, transport, buffer = buffer, retryDelaysMs = listOf(0))
+            for (code in listOf(401, 503)) {
+                server.enqueue(failure())
+                server.enqueue(failure(code))
+                val expected = buffer.droppedJson() + 1
+                assertTrue(dispatcher.postEnvelope(envelope("event-$code"), true))
+                withTimeout(5_000) { while (buffer.droppedJson() < expected) delay(10) }
+                assertEquals(0, buffer.pendingCount())
+            }
+            assertEquals(1, invalidations.get())
+            assertEquals(4, server.requestCount)
+        } finally {
+            scope.cancel()
+        }
+    }
+
+    @Test fun noRenewalIfConsentOrIdentityChangedDuringFirstAttempt() = loopback { server, client ->
+        val renewals = AtomicInteger()
+        for (withdraw in listOf(true, false)) {
+            val allowed = AtomicBoolean(true)
+            val current = AtomicBoolean(true)
+            val intercepted = client.newBuilder().addNetworkInterceptor { chain ->
+                chain.proceed(chain.request()).also {
+                    if (withdraw) allowed.set(false) else current.set(false)
+                }
+            }.build()
+            val transport = TelemetryTransport.create(intercepted, server.url("/").toString(), { _, _ ->
+                UploadHeaders(proof("old"), current::get) {
+                    renewals.incrementAndGet()
+                    UploadHeaders(proof("new"))
+                }
+            }) { allowed.get() }
+            val count = server.requestCount
+            server.enqueue(failure())
+            val result = runCatching { transport.postEvents(batch("event")) }
+            assertTrue(result.exceptionOrNull() is UploadRejected)
+            assertEquals(count + 1, server.requestCount)
+            assertEquals(0, renewals.get())
+        }
+    }
+
+    @Test fun queuedRetryRechecksIdentityAndConsentAtDispatch() = loopback { server, client ->
+        for (withdraw in listOf(true, false)) {
+            val permitted = AtomicBoolean(true)
+            val current = AtomicBoolean(true)
+            val queued = client.newBuilder().addInterceptor { chain ->
+                if (chain.request().header("DPoP") == "new") {
+                    if (withdraw) permitted.set(false) else current.set(false)
+                }
+                chain.proceed(chain.request())
+            }.build()
+            val transport = TelemetryTransport.create(queued, server.url("/").toString(), { _, _ ->
+                UploadHeaders(proof("old"), current::get) { UploadHeaders(proof("new"), current::get) }
+            }) { permitted.get() }
+            server.enqueue(failure())
+            val count = server.requestCount
+            val result = runCatching { transport.postAudio("event", null, byteArrayOf(1)) }
+            assertTrue(result.exceptionOrNull() is UploadRejected)
+            assertEquals(count + 1, server.requestCount)
         }
     }
 

@@ -1,5 +1,6 @@
 package com.autovoice.common.telemetry
 
+import com.autovoice.common.invite.UploadHeaders
 import java.util.concurrent.TimeUnit
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
@@ -103,7 +104,7 @@ class TelemetryClientTest {
                     started.countDown()
                     kotlinx.coroutines.awaitCancellation()
                 }
-                mapOf("DPoP" to "fresh", "Authorization" to "DPoP test")
+                UploadHeaders(mapOf("DPoP" to "fresh", "Authorization" to "DPoP test"))
             }).also(clients::add)
         server.enqueue(MockResponse())
         for (id in listOf("old", "queued")) {
@@ -126,7 +127,7 @@ class TelemetryClientTest {
             v2Enabled = false, diagnosticConsent = { true }, uploadHeaders = { method, url ->
                 assertEquals("POST", method)
                 assertTrue(url.endsWith("/api/telemetry/round"))
-                mapOf("DPoP" to count.incrementAndGet().toString(), "Authorization" to "DPoP test")
+                UploadHeaders(mapOf("DPoP" to count.incrementAndGet().toString(), "Authorization" to "DPoP test"))
             }).also(clients::add)
         server.enqueue(MockResponse().setResponseCode(302).addHeader("Location", "/wrong"))
         server.enqueue(MockResponse().setResponseCode(503).addHeader("Retry-After", "0"))

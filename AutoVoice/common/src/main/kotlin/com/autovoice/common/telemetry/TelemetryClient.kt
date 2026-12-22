@@ -1,5 +1,6 @@
 package com.autovoice.common.telemetry
 
+import com.autovoice.common.invite.UploadHeaders
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
@@ -63,20 +64,21 @@ class TelemetryClient(
     private val heartbeatIntervalMs: Long = DEFAULT_HEARTBEAT_INTERVAL_MS,
     private val diagnosticConsent: () -> Boolean = { false },
     private val audioConsent: () -> Boolean = { false },
-    uploadHeaders: (suspend (String, String) -> Map<String, String>)? = null,
+    uploadHeaders: (suspend (String, String) -> UploadHeaders)? = null,
 ) {
     private fun permitted() = enabled && diagnosticConsent()
+    @Volatile private var generation = 0L
     private val newUploader = {
+        val epoch = generation
         TelemetryUploadDispatcher(
             scope, TelemetryTransport.create(okHttp, baseUrl, uploadHeaders) { audio ->
-                permitted() && (!audio || audioConsent())
+                epoch == generation && permitted() && (!audio || audioConsent())
             }, warn = warn, buffer = diskBuffer.takeIf { uploadHeaders == null },
         )
     }
     private var currentUploader: TelemetryUploadDispatcher? = null
     private val uploader: TelemetryUploadDispatcher?
         get() = if (!permitted() || closed) null else currentUploader ?: newUploader().also { currentUploader = it }
-    private var generation = 0L
 
     init {
         // Invitation uploads never restore a queue from another login or origin.

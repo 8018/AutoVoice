@@ -148,7 +148,7 @@ class InviteLoopbackTest {
         fun client(device: Device) = HttpInviteClient(origin, device, http) { System.nanoTime() / 1_000_000_000 }
         val first = Device()
         val calls = CopyOnWriteArrayList<String>()
-        val observed = http.newBuilder().addInterceptor { chain ->
+        val observed = http.newBuilder().addNetworkInterceptor { chain ->
             val request = chain.request()
             chain.proceed(request).also { calls.add(request.url.pathSegments.last() + "/" + it.code) }
         }.build()
@@ -168,7 +168,7 @@ class InviteLoopbackTest {
             return http.newCall(request.build()).execute().use { it.code }
         }
         assertEquals(401, upload(emptyMap()))
-        val headers = a.uploadHeaders("POST", url)
+        val headers = a.uploadHeaders("POST", url).values
         assertEquals(200, upload(headers))
         assertEquals(401, upload(headers))
         restart()
@@ -186,7 +186,7 @@ class InviteLoopbackTest {
                 }
             }
         }
-        val stale = a.uploadHeaders("POST", url)
+        val stale = a.uploadHeaders("POST", url).values
         val ticket = client(first).ticket()
         val live = Link(ticket)
         assertEquals("ready", live.first())

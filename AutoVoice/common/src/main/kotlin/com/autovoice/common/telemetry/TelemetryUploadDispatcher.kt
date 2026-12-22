@@ -275,6 +275,9 @@ internal class TelemetryUploadDispatcher(
             }
         } catch (cancelled: CancellationException) {
             throw cancelled
+        } catch (_: UploadRejected) {
+            warn("telemetry v2 authorization rejected", null)
+            Delivery.DROP
         } catch (failure: Exception) {
             warn("telemetry v2 upload failed", null)
             Delivery.RETRY
