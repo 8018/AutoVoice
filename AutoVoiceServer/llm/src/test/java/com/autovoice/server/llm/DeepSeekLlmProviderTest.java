@@ -113,6 +113,28 @@ class DeepSeekLlmProviderTest {
         assertTrue(events.toString().contains(category));
     }
 
+    @Test void sanitizedTimeoutKeepsTypeWithoutLeakingTransportDetails() throws Exception {
+        var client = new OkHttpClient.Builder().addInterceptor(chain -> {
+            var timeout = new java.net.SocketTimeoutException(chain.request().url() + " "
+                    + chain.request().header("Authorization"));
+            timeout.initCause(new IllegalStateException(SECRET));
+            timeout.addSuppressed(new java.io.IOException(SECRET));
+            throw timeout;
+        }).build();
+        try (var model = new DeepSeekLlmProvider(client, "markerAuth", server.url("/markerProof").toString(),
+                (id, event) -> events.add(event))) {
+            var error = assertThrows(java.util.concurrent.ExecutionException.class,
+                    () -> model.chat("markerQuestion", ctx("s"), "turn").get(5, TimeUnit.SECONDS));
+            var cause = error.getCause();
+            assertTrue(cause instanceof java.net.SocketTimeoutException);
+            assertNull(cause.getCause());
+            assertEquals(0, cause.getSuppressed().length);
+            assertEquals("deepseek timeout", cause.getMessage());
+            assertTrue(events.stream().anyMatch(event -> "timeout".equals(event.payload().get("category"))));
+            assertFalse(events.toString().contains("marker"));
+        }
+    }
+
     @Test void sanitizesTransportAndThrowingTelemetryCallback() throws Exception {
         var client = new OkHttpClient.Builder().addInterceptor(chain -> {
             throw new java.io.IOException(chain.request().url() + " " + chain.request().header("Authorization"),
