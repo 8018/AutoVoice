@@ -57,6 +57,76 @@ class DeepSeekLlmProviderTest {
                 server.url("/chat/completions").toString(), recorder);
     }
 
+    private static final String SECRET = "markerAnswer markerAuth markerInvite markerToken markerProof markerTool";
+
+    @Test void sanitizesToolNameAndFailureInNextAttempt() throws Exception {
+        server.enqueue(new MockResponse().setBody("""
+                {"choices":[{"message":{"tool_calls":[{"id":"id","type":"function",
+                "function":{"name":"markerTool","arguments":"{}"}}]}}]}
+                """));
+        server.enqueue(new MockResponse().setResponseCode(502).setBody(SECRET));
+        var tool = new com.autovoice.server.contracts.FunctionTool("markerTool", "test", "{\"type\":\"object\"}",
+                com.autovoice.server.contracts.ToolExecutionTraits.INDEPENDENT_QUERY);
+        try (var model = new DeepSeekLlmProvider(new OkHttpClient(), API_KEY, server.url("/").toString(),
+                (id, event) -> events.add(event), () -> List.of(tool), 5000,
+                (name, args) -> { throw new IllegalStateException(SECRET); }, null)) {
+            var error = assertThrows(CompletionException.class,
+                    () -> model.chat("markerQuestion", ctx("s"), "turn").join());
+            assertTrue(error.getCause().getMessage().contains("502"));
+            assertFalse(error.toString().contains("marker"));
+            assertFalse(events.toString().contains("marker"));
+            assertEquals(2, server.getRequestCount());
+            server.takeRequest();
+            var followup = mapper.readTree(server.takeRequest().getBody().readUtf8()).path("messages");
+            var result = followup.get(followup.size() - 1);
+            assertEquals("tool", result.path("role").asText());
+            assertFalse(result.path("content").asText().contains("marker"));
+        }
+    }
+
+    @Test void sanitizesMalformedNewsFrame() {
+        server.enqueue(new MockResponse().setBody("data: {markerAnswer\n"));
+        var call = new OkHttpClient().newCall(new okhttp3.Request.Builder().url(server.url("/markerToken")).build());
+        var failure = assertThrows(java.io.IOException.class, () -> NewsStreamGenerator.generate(call, text -> {}));
+        assertEquals("deepseek news invalid_json", failure.getMessage());
+        assertNull(failure.getCause());
+    }
+
+    @Test void sanitizesHttp() { verifyFailure(429, SECRET, "429"); }
+    @Test void sanitizesParse() { verifyFailure(200, "{markerAnswer", "invalid_json"); }
+    @Test void sanitizesChoices() { verifyFailure(200, "{\"detail\":\"" + SECRET + "\"}", "missing_choices"); }
+    @Test void sanitizesProviderError() { verifyFailure(200, "{\"error\":\"" + SECRET + "\"}", "provider_error"); }
+    @Test void sanitizesMissingContent() {
+        verifyFailure(200, "{\"choices\":[{\"message\":{\"detail\":\"" + SECRET + "\"}}]}", "missing_content");
+    }
+
+    private void verifyFailure(int status, String body, String category) {
+        server.enqueue(new MockResponse().setResponseCode(status).setBody(body));
+        var error = assertThrows(CompletionException.class,
+                () -> provider.chat("markerQuestion", ctx("s"), "turn").join());
+        var stack = new java.io.StringWriter();
+        error.printStackTrace(new java.io.PrintWriter(stack));
+        assertFalse(stack.toString().contains("marker"));
+        assertFalse(events.toString().contains("marker"));
+        assertNull(error.getCause().getCause());
+        assertTrue(error.getCause().getMessage().contains(category));
+        assertTrue(events.toString().contains(category));
+    }
+
+    @Test void sanitizesTransportAndThrowingTelemetryCallback() throws Exception {
+        var client = new OkHttpClient.Builder().addInterceptor(chain -> {
+            throw new java.io.IOException(chain.request().url() + " " + chain.request().header("Authorization"),
+                    new IllegalStateException(SECRET));
+        }).build();
+        try (var model = new DeepSeekLlmProvider(client, "markerAuth", server.url("/markerProof").toString(),
+                (id, event) -> { throw new IllegalStateException(SECRET); })) {
+            var error = assertThrows(java.util.concurrent.ExecutionException.class,
+                    () -> model.chat("markerQuestion", ctx("s"), "turn").get(5, TimeUnit.SECONDS));
+            assertNull(error.getCause().getCause());
+            assertTrue(error.getCause().getMessage().contains("transport"));
+        }
+    }
+
     @Test void queuedModelMustReacquireBeforeOpeningTools() throws Exception {
         var field = DeepSeekLlmProvider.class.getDeclaredField("executorService");
         field.setAccessible(true);

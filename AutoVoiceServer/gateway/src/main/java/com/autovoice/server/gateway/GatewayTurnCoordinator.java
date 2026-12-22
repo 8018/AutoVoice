@@ -154,7 +154,7 @@ final class GatewayTurnCoordinator {
                     input.stream = null;
                 }
                 GatewayConnection.cancelStream(stream);
-                LOG.warn("streaming ASR append failed; batch fallback on audio_end", error);
+                LOG.warn("streaming ASR append failed; batch fallback on audio_end");
             }
         }
     }
@@ -304,7 +304,7 @@ final class GatewayTurnCoordinator {
             GatewayConnection.cancelStream(opened);
         } catch (RuntimeException error) {
             input.trace.useBatch("streaming_start_failed", error);
-            LOG.warn("streaming ASR start failed; batch fallback on audio_end", error);
+            LOG.warn("streaming ASR start failed; batch fallback on audio_end");
         }
         // audio_start only creates a recognition candidate. VAD alone must not supersede the
         // currently processing business turn; ASR/semantic admission calls confirm.
@@ -709,7 +709,7 @@ final class GatewayTurnCoordinator {
                         }
                         catch (RuntimeException error) {
                             work.asrTrace().onFailure(error);
-                            LOG.warn("streaming ASR finish failed; turn will not be replayed as batch", error);
+                            LOG.warn("streaming ASR finish failed; turn will not be replayed as batch");
                             onlineCandidate = CompletableFuture.failedFuture(error);
                         }
                     }
@@ -722,7 +722,7 @@ final class GatewayTurnCoordinator {
                 }
             } catch (RuntimeException e) {
                 if (work.textRequest() != null) {
-                    LOG.warn("text request failed: segment={}", segmentId, e);
+                    LOG.warn("text request failed: TEXT_PROCESS_FAILED");
                     if (work.outputPermit().allowsOutput()) {
                         work.completion().error(out -> out.sendTextError(session, ctx, "TEXT_PROCESS_FAILED",
                                 "text request failed", segmentId, work.textRequest().requestId()));

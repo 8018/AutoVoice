@@ -241,14 +241,9 @@ final class GatewayStreamEndpoint implements AutoCloseable {
             public void onError(Throwable error) {
                 if (!allowed() || st.turns.snapshot().processing() != ref) return;
                 long elapsedMs = TimeUnit.NANOSECONDS.toMillis(System.nanoTime() - startedAtNanos);
-                String errorType = error == null ? "unknown" : error.getClass().getName();
-                String errorMessage = error == null ? "online audio stream aborted"
-                        : String.valueOf(error.getMessage());
-                LOG.warn("online stream aborted: session={} segment={} elapsedMs={} errorType={} message={}",
-                        st.ctx == null ? "" : st.ctx.sessionId(), segmentId, elapsedMs,
-                        errorType, errorMessage, error);
+                LOG.warn("ONLINE_STREAM_ABORTED elapsedMs={}", elapsedMs);
                 completion.error(out -> out.sendError(session, context, "ONLINE_STREAM_ABORTED",
-                        errorMessage, segmentId));
+                        "online audio stream aborted", segmentId));
             }
         };
     }

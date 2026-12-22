@@ -21,6 +21,55 @@ class GatewayBusinessDialogueTest {
         return new DialogueProposal("task1",0,1,"proposal1","expect1","weather",System.currentTimeMillis()+60000,
                 new DialogueProposal.AskInfo("去哪里","destination",DialogueProposal.AnswerType.PLACE,DialogueProposal.Completion.RETURN_TO_CLOUD));
     }
+    @Test void sanitizesAbortedAudioCallback() throws Exception {
+        try (var h = new Harness(new Port(), new Provider() {
+            @Override public CompletableFuture<OnlineSpeechResult> process(byte[] pcm, SessionContext ctx,
+                    String uid, OnlineAudioSink stream, OnlineAsrSink asr) {
+                asr.onResult("hello", true);
+                stream.onError(new CompletionException(new IllegalStateException("markerProof markerAuth")));
+                return result;
+            }
+        })) {
+            h.provider.result = new CompletableFuture<>();
+            h.hello(true);
+            h.send("audio_start", h.audio("a1"));
+            h.handler.handleMessage(h.socket, new BinaryMessage(new byte[]{1,2}));
+            h.send("audio_end", Map.of("sessionId", h.sessionId, "durationMs", 100));
+            h.waitFor(() -> h.count("error") == 1);
+            assertTrue(h.frames.toString().contains("ONLINE_STREAM_ABORTED"));
+            assertFalse(h.frames.toString().contains("marker"));
+        }
+    }
+
+    @Test void sanitizesFailedTextCallbackAndClientError() throws Exception {
+        var logger = (ch.qos.logback.classic.Logger) org.slf4j.LoggerFactory.getLogger(GatewayTurnCoordinator.class);
+        var logs = new ch.qos.logback.core.read.ListAppender<ch.qos.logback.classic.spi.ILoggingEvent>();
+        logs.start();
+        logger.addAppender(logs);
+        try (var h = new Harness(new Port(), new Provider() {
+            @Override public CompletableFuture<OnlineSpeechResult> processText(String text, SessionContext ctx, String uid) {
+                throw new CompletionException(new IllegalStateException(
+                        text + " markerAnswer markerAuth markerInvite markerToken markerProof markerTool"));
+            }
+        })) {
+            h.hello(true);
+            var request = h.text("t1");
+            request.put("text", "markerQuestion");
+            h.send("text_request", request);
+            h.waitFor(() -> h.count("error") == 1);
+            assertTrue(h.frames.toString().contains("TEXT_PROCESS_FAILED"));
+            assertFalse(h.frames.toString().contains("marker"));
+            assertFalse(logs.list.isEmpty());
+            for (var event : logs.list) {
+                assertFalse(event.getFormattedMessage().contains("marker"));
+                assertNull(event.getThrowableProxy());
+            }
+        } finally {
+            logger.detachAppender(logs);
+            logs.stop();
+        }
+    }
+
     @Test void turnContextIsNegotiatedBoundAndFrozenPerRequest() throws Exception {
         try (var h = new Harness(new Port(), new Provider())) {
             h.send("hello", Map.of("client", "android", "protocolVersion", "1.2",
