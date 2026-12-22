@@ -22,6 +22,7 @@ public class InviteProxyController {
     private final AdminSessionStore sessions;
     private final String origin;
     private final String token;
+    private final String adminOrigin;
     private final OkHttpClient client = new OkHttpClient.Builder()
             .proxy(Proxy.NO_PROXY).followRedirects(false).followSslRedirects(false)
             .retryOnConnectionFailure(false).callTimeout(5, TimeUnit.SECONDS).build();
@@ -29,7 +30,9 @@ public class InviteProxyController {
 
     public InviteProxyController(AdminSessionStore sessions,
             @Value("${autovoice.invite.service-origin:}") String origin,
-            @Value("${autovoice.invite.service-token:}") String token) {
+            @Value("${autovoice.invite.service-token:}") String token,
+            @Value("${autovoice.invite.admin-origin:}") String adminOrigin) {
+        this.adminOrigin = adminOrigin;
         this.sessions = sessions;
         this.origin = origin;
         this.token = token;
@@ -40,12 +43,13 @@ public class InviteProxyController {
                    HttpServletRequest request, HttpServletResponse response) {
         response.setHeader("Cache-Control", "no-store");
         if (!sessions.validate(cookie)) throw new SecurityException();
-        String expected = UriComponentsBuilder.fromUriString(request.getRequestURL().toString())
+        String expected = !adminOrigin.isBlank() ? adminOrigin : UriComponentsBuilder.fromUriString(request.getRequestURL().toString())
                 .replacePath(null).build().toUriString();
         String source = request.getHeader("Origin");
         boolean write = "POST".equals(request.getMethod());
-        if ((write || source != null) && !expected.equals(source)
-                || write && !"1".equals(request.getHeader("X-Invite-CSRF"))) {
+        boolean invalidOrigin = "null".equals(source) || !expected.equals(source);
+        if (((write || source != null) && invalidOrigin)
+                || (write && !"1".equals(request.getHeader("X-Invite-CSRF")))) {
             throw new SecurityException();
         }
     }
