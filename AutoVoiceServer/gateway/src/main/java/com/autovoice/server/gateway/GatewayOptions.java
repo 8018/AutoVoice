@@ -9,6 +9,7 @@ import com.autovoice.server.contracts.telemetry.NoopTelemetryRecorder;
 import com.autovoice.server.contracts.telemetry.TelemetryRecorder;
 
 import java.util.Map;
+import com.autovoice.server.contracts.invite.VoiceAccess;
 
 /**
  * {@link VoiceGatewayHandler} 的不可变配置对象，用于替代多层重载的 19 参构造器。
@@ -31,7 +32,8 @@ public record GatewayOptions(
         boolean newsEnabled,
         boolean turnTerminalEnabled,
         NavigationTurns navigationTurns,
-        RealtimeChatProvider realtimeChatProvider
+        RealtimeChatProvider realtimeChatProvider,
+        VoiceAccess voiceAccess
 ) {
     public static Builder builder() {
         return new Builder();
@@ -57,6 +59,12 @@ public record GatewayOptions(
         private boolean newsEnabled = Boolean.parseBoolean(System.getenv("NEWS_STREAM_ENABLED"));
         public Builder newsEnabled(boolean value) { newsEnabled = value; return this; }
         private RealtimeChatProvider realtimeChatProvider;
+        private VoiceAccess voiceAccess;
+
+        public Builder voiceAccess(VoiceAccess access) {
+            voiceAccess = java.util.Objects.requireNonNull(access);
+            return this;
+        }
         private BusinessDialogue businessDialogue = BusinessDialogue.NONE;
 
         public Builder safetyTimeoutMs(long v) { this.safetyTimeoutMs = v; return this; }
@@ -88,7 +96,7 @@ public record GatewayOptions(
                     recorder, connectionQuota,
                     helloDeadlineMs, drainTimeoutMs, downlinkBudgetBytes,
                     routePreview, businessDialogue, newsEnabled, turnTerminalEnabled, navigationTurns,
-                    realtimeChatProvider);
+                    realtimeChatProvider, voiceAccess);
         }
     }
 }

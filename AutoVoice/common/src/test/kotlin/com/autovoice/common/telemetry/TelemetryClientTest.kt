@@ -1,5 +1,6 @@
 package com.autovoice.common.telemetry
 
+import com.autovoice.common.invite.UploadHeaders
 import java.util.concurrent.TimeUnit
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
@@ -56,6 +57,8 @@ class TelemetryClientTest {
             networkType = networkType,
             v2Enabled = v2Enabled,
             diskBuffer = diskBuffer,
+            diagnosticConsent = { true },
+            audioConsent = { true },
         ).also(clients::add)
 
     private fun gunzip(bytes: ByteArray): String {
@@ -77,6 +80,66 @@ class TelemetryClientTest {
         val event = body.getJSONArray("events").getJSONObject(0)
         assertEquals("navigation_operation", event.getString("stage"))
         assertEquals(125, event.getJSONObject("payload").getInt("durationMs"))
+    }
+
+    @Test fun consentDefaultsOffAndAudioIsSeparate() {
+        val url = server.url("/").toString()
+        val off = TelemetryClient(okHttp, url, "id", scope, "button").also(clients::add)
+        off.begin("private")
+        off.end("private")
+        off.uploadAudio("private", byteArrayOf(1))
+        off.heartbeat()
+        val diagnostics = TelemetryClient(okHttp, url, "id", scope, "button",
+            diagnosticConsent = { true }).also(clients::add)
+        diagnostics.uploadAudio("no-audio", byteArrayOf(1))
+        assertNull(server.takeRequest(300, TimeUnit.MILLISECONDS))
+    }
+
+    @Test fun revocationCancelsProofAndQueuedRoundsBeforeReenable() {
+        val started = java.util.concurrent.CountDownLatch(1)
+        val count = java.util.concurrent.atomic.AtomicInteger()
+        val client = TelemetryClient(okHttp, server.url("/").toString(), "id", scope, "button",
+            v2Enabled = false, diagnosticConsent = { true }, uploadHeaders = { _, _ ->
+                if (count.incrementAndGet() == 1) {
+                    started.countDown()
+                    kotlinx.coroutines.awaitCancellation()
+                }
+                UploadHeaders(mapOf("DPoP" to "fresh", "Authorization" to "DPoP test"))
+            }).also(clients::add)
+        server.enqueue(MockResponse())
+        for (id in listOf("old", "queued")) {
+            client.begin(id)
+            client.end(id)
+        }
+        assertTrue(started.await(5, TimeUnit.SECONDS))
+        client.revokeConsent()
+        client.begin("new")
+        client.end("new")
+        val request = requireNotNull(server.takeRequest(5, TimeUnit.SECONDS))
+        assertEquals("fresh", request.getHeader("DPoP"))
+        assertEquals("new", JSONObject(request.body.readUtf8()).getString("utteranceId"))
+        assertNull(server.takeRequest(300, TimeUnit.MILLISECONDS))
+    }
+
+    @Test fun proofsAreFreshAndNeverFollowRedirectsOrAutomaticRetries() {
+        val count = java.util.concurrent.atomic.AtomicInteger()
+        val client = TelemetryClient(okHttp, server.url("/").toString(), "id", scope, "button",
+            v2Enabled = false, diagnosticConsent = { true }, uploadHeaders = { method, url ->
+                assertEquals("POST", method)
+                assertTrue(url.endsWith("/api/telemetry/round"))
+                UploadHeaders(mapOf("DPoP" to count.incrementAndGet().toString(), "Authorization" to "DPoP test"))
+            }).also(clients::add)
+        server.enqueue(MockResponse().setResponseCode(302).addHeader("Location", "/wrong"))
+        server.enqueue(MockResponse().setResponseCode(503).addHeader("Retry-After", "0"))
+        server.enqueue(MockResponse())
+        for (index in 1..2) {
+            client.begin("turn")
+            client.end("turn")
+            val request = requireNotNull(server.takeRequest(5, TimeUnit.SECONDS))
+            assertEquals(index.toString(), request.getHeader("DPoP"))
+            assertEquals("/api/telemetry/round", request.path)
+        }
+        assertNull(server.takeRequest(300, TimeUnit.MILLISECONDS))
     }
 
     @BeforeEach

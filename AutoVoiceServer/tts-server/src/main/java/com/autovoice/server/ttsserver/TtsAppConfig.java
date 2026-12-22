@@ -45,8 +45,15 @@ public class TtsAppConfig {
 
     /** 链路事件记录器（Task 5）：telemetryUrl 空 → Noop（不转发不依赖网关）；否则 HTTP 转发网关。 */
     @Bean
-    public TelemetryRecorder ttsTelemetryRecorder(OkHttpClient client, TtsProperties props) {
+    public TelemetryRecorder ttsTelemetryRecorder(
+            OkHttpClient client, TtsProperties props,
+            @Value("${autovoice.invite.enabled:false}") boolean invited,
+            @Value("${autovoice.telemetry.url:}") String nestedUrl) {
         String url = props.telemetryUrl();
+        // Guard both spellings. Keep the original binding outside invitation mode.
+        if (invited && (!nestedUrl.isBlank() || (url != null && !url.isBlank()))) {
+            throw new IllegalStateException("Invitation mode requires empty AUTOVOICE_TELEMETRY_URL");
+        }
         if (url == null || url.isBlank()) {
             return NoopTelemetryRecorder.INSTANCE;
         }

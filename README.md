@@ -58,6 +58,8 @@ cd AutoVoice
 > [!IMPORTANT]
 > 上面的命令与 CI 一样使用讯飞 SDK 桩，仅用于验证构建。真机测试讯飞唤醒需要准备真实 SDK、授权和资源，并去掉 `-PuseIflytekStub=true`。Open 本地识别还需要原生库和模型，详见 [WebRTC 与 FireRed 集成指南](docs/webrtc-firered-android-build.md)。
 
+默认调试包仅启用离线模式。使用邀请制云服务请先阅读[网关与管理端配置](docs/invite/operations.md)和 [Android 构建参数](docs/invite/android.md)。
+
 ## 一条语音指令如何执行
 
 ```mermaid

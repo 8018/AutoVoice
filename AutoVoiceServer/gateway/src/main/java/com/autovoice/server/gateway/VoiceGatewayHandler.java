@@ -21,7 +21,6 @@ import java.util.concurrent.ConcurrentHashMap;
 import java.util.concurrent.ConcurrentMap;
 import java.util.concurrent.Executors;
 import java.util.concurrent.ScheduledExecutorService;
-import java.util.concurrent.TimeUnit;
 
 /**
  * 网关 WebSocket 处理器：只保留连接生命周期与帧路由。
@@ -122,12 +121,12 @@ public final class VoiceGatewayHandler implements WebSocketHandler, AutoCloseabl
     private void dispatch(WebSocketSession session, WebSocketMessage<?> message) {
         GatewayConnection st = connections.get(session);
         if (st == null) {
-            downlink.closePolicy(session, "connection not admitted");
+            if (!handshake.invited()) downlink.closePolicy(session, "connection not admitted");
             return;
         }
         if (st.rejecting || st.closed) return;
         if (message instanceof BinaryMessage bm) {
-            turns.onBinary(st, bm.getPayload());
+            if (handshake.permitted(st, null)) turns.onBinary(st, bm.getPayload());
             return;
         }
         if (!(message instanceof TextMessage tm)) {
@@ -138,8 +137,13 @@ public final class VoiceGatewayHandler implements WebSocketHandler, AutoCloseabl
         try {
             var envelope = GatewayCodec.envelope(tm.getPayload());
             type = envelope.type();
+            if (!handshake.permitted(st, type)) return;
             msg = GatewayCodec.decodeEnvelope(envelope);
         } catch (IllegalArgumentException e) {
+            if (!st.ready && handshake.invited()) {
+                handshake.transportFailed(session);
+                return;
+            }
             if ("chat_start".equals(type) || "chat_finish".equals(type)) {
                 var payload = GatewayCodec.envelope(tm.getPayload()).payload();
                 st.realtimeChat.reject(payload == null ? null : payload.path("chatId").textValue());
@@ -148,7 +152,7 @@ public final class VoiceGatewayHandler implements WebSocketHandler, AutoCloseabl
             // Never correlate a malformed payload with a live turn.
             if ("audio_start".equals(type)) turns.sealCapture(st);
             downlink.sendError(session, st.ctx, errorCodeOf(type),
-                    "invalid message: " + e.getMessage(), null);
+                    handshake.invited() ? "invalid message" : "invalid message: " + e.getMessage(), null);
             return;
         }
         // audio_start checks drain under the capture lock, after identifying retries.
@@ -186,9 +190,10 @@ public final class VoiceGatewayHandler implements WebSocketHandler, AutoCloseabl
             case "context_close" -> onTaskContext(st, bodyFields, false);
             case "news_start" -> streams.onNewsStart(st, bodyFields);
             case "travel_start" -> streams.onTravelStart(st, bodyFields);
-            case "tts_request" -> ttsEndpoint.request(st.writer, st.ctx, bodyFields);
-            case "navigation_route_preview" -> routePreviewEndpoint.request(
-                    session, st.ctx, st.routePreviewPending, bodyFields);
+            case "tts_request" -> ttsEndpoint.request(st, st.ctx, bodyFields);
+            case "navigation_route_preview" -> {
+                routePreviewEndpoint.request(st, st.ctx, st.routePreviewPending, bodyFields);
+            }
             case "cancel_turn" -> turns.onCancelTurn(st, bodyFields);
             case "chat_start" -> st.realtimeChat.start(bodyFields);
             case "chat_finish" -> st.realtimeChat.finish(bodyFields);
@@ -243,8 +248,10 @@ public final class VoiceGatewayHandler implements WebSocketHandler, AutoCloseabl
     }
 
     private void onNavigationQuery(GatewayConnection st, Map<String,Object> request) {
+        var operation = st.beginIndependent("query:" + request.get("operationId"));
+        if (operation == null) return;
         var connection = st.navigation.connection();
-        downlink.drain.observe(connection.service().query(connection, request).orTimeout(7,TimeUnit.SECONDS).whenComplete((reply,error) -> {
+        operation.navigate(downlink.drain, () -> connection.service().query(connection, request, operation), (reply,error) -> {
             if (st.closed || !st.session.isOpen() || !handshake.isCurrent(st)) return;
             if (error == null) downlink.guarded(st.writer, st, () -> !st.closed).send(st.session,"navigation_query_result",reply);
             else {
@@ -254,7 +261,7 @@ public final class VoiceGatewayHandler implements WebSocketHandler, AutoCloseabl
                 failure.put("status","UNAVAILABLE");
                 downlink.guarded(st.writer, st, () -> !st.closed).send(st.session,"navigation_query_result",failure);
             }
-        }));
+        });
     }
 
     /** context_publish/context_close require task_context_v1 and bind to the connection session. */

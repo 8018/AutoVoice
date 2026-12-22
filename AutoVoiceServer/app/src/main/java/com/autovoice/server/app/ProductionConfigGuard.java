@@ -20,9 +20,17 @@ import org.springframework.stereotype.Component;
 public class ProductionConfigGuard implements ApplicationRunner {
 
     private final Gateway gateway;
+    private final boolean invited;
     private final TelemetryProperties telemetry;
 
     public ProductionConfigGuard(Gateway gateway, TelemetryProperties telemetry) {
+        this(gateway, telemetry, false);
+    }
+
+    @org.springframework.beans.factory.annotation.Autowired
+    ProductionConfigGuard(Gateway gateway, TelemetryProperties telemetry,
+            @org.springframework.beans.factory.annotation.Value("${autovoice.invite.enabled:false}") boolean invited) {
+        this.invited = invited;
         this.gateway = gateway;
         this.telemetry = telemetry;
     }
@@ -33,10 +41,10 @@ public class ProductionConfigGuard implements ApplicationRunner {
         if (!gateway.authEnabled()) {
             missing.add("autovoice.gateway.auth-enabled=true (AUTOVOICE_GATEWAY_AUTH_ENABLED)");
         }
-        if (gateway.authDevicesMap().isEmpty()) {
+        if (!invited && gateway.authDevicesMap().isEmpty()) {
             missing.add("autovoice.gateway.auth-devices 非空设备表 (AUTOVOICE_GATEWAY_AUTH_DEVICES)");
         }
-        if (telemetry.accessToken() == null || telemetry.accessToken().isBlank()) {
+        if (!invited && (telemetry.accessToken() == null || telemetry.accessToken().isBlank())) {
             missing.add("autovoice.telemetry.access-token (AUTOVOICE_TELEMETRY_ACCESS_TOKEN)");
         }
         if (telemetry.adminToken() == null || telemetry.adminToken().isBlank()) {

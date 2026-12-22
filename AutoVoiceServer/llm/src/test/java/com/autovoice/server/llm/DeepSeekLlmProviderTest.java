@@ -57,6 +57,152 @@ class DeepSeekLlmProviderTest {
                 server.url("/chat/completions").toString(), recorder);
     }
 
+    private static final String SECRET = "markerAnswer markerAuth markerInvite markerToken markerProof markerTool";
+
+    @Test void namedTimingsRequireLocalEvaluationAndExactDeclaration() throws Exception {
+        var tool = new com.autovoice.server.contracts.FunctionTool("markerTool", "test", "{\"type\":\"object\"}",
+                com.autovoice.server.contracts.ToolExecutionTraits.INDEPENDENT_QUERY);
+        DeepSeekLlmProvider.EvaluationTimings local = (id, event) -> events.add(event);
+        var invited = com.autovoice.server.contracts.invite.InviteRecorder.bind(local,
+                new com.autovoice.server.contracts.invite.DeviceIdentity("m", "d", 1, "test"));
+        TelemetryRecorder ordinary = (id, event) -> events.add(event);
+        for (var recorder : List.of(local, ordinary, invited)) {
+            for (String scenario : List.of("success", "undeclared", "failed")) {
+                String requested = scenario.equals("undeclared") ? "markerToolExtra" : tool.name();
+                events.clear();
+                server.enqueue(new MockResponse().setBody("""
+                        {"choices":[{"message":{"tool_calls":[{"id":"id","type":"function",
+                        "function":{"name":"%s","arguments":"{}"}}]}}]}
+                        """.formatted(requested)));
+                server.enqueue(new MockResponse().setBody("""
+                        {"choices":[{"message":{"content":"done"}}]}
+                        """));
+                try (var model = new DeepSeekLlmProvider(new OkHttpClient(), API_KEY, server.url("/").toString(),
+                        recorder, () -> List.of(tool), 5000, (name, args) -> {
+                            if (scenario.equals("failed")) throw new IllegalStateException(SECRET);
+                            return "ok";
+                        }, null)) {
+                    model.chat("test", ctx("s"), "turn").get(5, TimeUnit.SECONDS);
+                    if (scenario.equals("undeclared")) {
+                        assertFalse(events.toString().contains("marker"));
+                        assertFalse(events.stream().anyMatch(e -> "tool".equals(e.payload().get("phase"))));
+                        continue;
+                    }
+                    var timing = events.stream().filter(e -> "tool".equals(e.payload().get("phase")))
+                            .findFirst().orElseThrow();
+                    assertEquals(scenario.equals("success") ? "ok" : "error", timing.payload().get("outcome"));
+                    assertEquals(recorder == local && scenario.equals("success") ? tool.name() : null,
+                            timing.payload().get("tool"));
+                }
+            }
+        }
+    }
+
+    @Test void sanitizesToolNameAndFailureInNextAttempt() throws Exception {
+        server.enqueue(new MockResponse().setBody("""
+                {"choices":[{"message":{"tool_calls":[{"id":"id","type":"function",
+                "function":{"name":"markerTool","arguments":"{}"}}]}}]}
+                """));
+        server.enqueue(new MockResponse().setResponseCode(502).setBody(SECRET));
+        var tool = new com.autovoice.server.contracts.FunctionTool("markerTool", "test", "{\"type\":\"object\"}",
+                com.autovoice.server.contracts.ToolExecutionTraits.INDEPENDENT_QUERY);
+        try (var model = new DeepSeekLlmProvider(new OkHttpClient(), API_KEY, server.url("/").toString(),
+                (id, event) -> events.add(event), () -> List.of(tool), 5000,
+                (name, args) -> { throw new IllegalStateException(SECRET); }, null)) {
+            var error = assertThrows(CompletionException.class,
+                    () -> model.chat("markerQuestion", ctx("s"), "turn").join());
+            assertTrue(error.getCause().getMessage().contains("502"));
+            assertFalse(error.toString().contains("marker"));
+            assertFalse(events.toString().contains("marker"));
+            assertEquals(2, server.getRequestCount());
+            server.takeRequest();
+            var followup = mapper.readTree(server.takeRequest().getBody().readUtf8()).path("messages");
+            var result = followup.get(followup.size() - 1);
+            assertEquals("tool", result.path("role").asText());
+            assertFalse(result.path("content").asText().contains("marker"));
+        }
+    }
+
+    @Test void incompleteOrAmbiguousNewsNeverReleasesReservation() throws Exception {
+        var valid = "data: {\"choices\":[],\"usage\":{\"prompt_tokens\":3,\"completion_tokens\":2}}\n";
+        var done = "data: [DONE]\n";
+        for (var tail : java.util.List.of(done, valid, valid + valid + done,
+                "data: {\"choices\":[],\"usage\":{\"prompt_tokens\":-1,\"completion_tokens\":2}}\n" + done)) {
+            server.enqueue(new MockResponse().setBody("data: {\"choices\":[{\"delta\":{\"content\":\"x\"}}]}\n" + tail));
+            var call = new OkHttpClient().newCall(new okhttp3.Request.Builder().url(server.url("/")).build());
+            var receipts = new java.util.ArrayList<com.autovoice.server.contracts.invite.CostLedger.Amount>();
+            if (tail.endsWith(done)) NewsStreamGenerator.generate(call, text -> {}, receipts::add);
+            else assertThrows(java.io.IOException.class,
+                    () -> NewsStreamGenerator.generate(call, text -> {}, receipts::add));
+            assertTrue(receipts.isEmpty());
+        }
+    }
+
+    @Test void sanitizesMalformedNewsFrame() {
+        server.enqueue(new MockResponse().setBody("data: {markerAnswer\n"));
+        var call = new OkHttpClient().newCall(new okhttp3.Request.Builder().url(server.url("/markerToken")).build());
+        var failure = assertThrows(java.io.IOException.class, () -> NewsStreamGenerator.generate(call, text -> {}));
+        assertEquals("deepseek news invalid_json", failure.getMessage());
+        assertNull(failure.getCause());
+    }
+
+    @Test void sanitizesHttp() { verifyFailure(429, SECRET, "429"); }
+    @Test void sanitizesParse() { verifyFailure(200, "{markerAnswer", "invalid_json"); }
+    @Test void sanitizesChoices() { verifyFailure(200, "{\"detail\":\"" + SECRET + "\"}", "missing_choices"); }
+    @Test void sanitizesProviderError() { verifyFailure(200, "{\"error\":\"" + SECRET + "\"}", "provider_error"); }
+    @Test void sanitizesMissingContent() {
+        verifyFailure(200, "{\"choices\":[{\"message\":{\"detail\":\"" + SECRET + "\"}}]}", "missing_content");
+    }
+
+    private void verifyFailure(int status, String body, String category) {
+        server.enqueue(new MockResponse().setResponseCode(status).setBody(body));
+        var error = assertThrows(CompletionException.class,
+                () -> provider.chat("markerQuestion", ctx("s"), "turn").join());
+        var stack = new java.io.StringWriter();
+        error.printStackTrace(new java.io.PrintWriter(stack));
+        assertFalse(stack.toString().contains("marker"));
+        assertFalse(events.toString().contains("marker"));
+        assertNull(error.getCause().getCause());
+        assertTrue(error.getCause().getMessage().contains(category));
+        assertTrue(events.toString().contains(category));
+    }
+
+    @Test void sanitizedTimeoutKeepsTypeWithoutLeakingTransportDetails() throws Exception {
+        var client = new OkHttpClient.Builder().addInterceptor(chain -> {
+            var timeout = new java.net.SocketTimeoutException(chain.request().url() + " "
+                    + chain.request().header("Authorization"));
+            timeout.initCause(new IllegalStateException(SECRET));
+            timeout.addSuppressed(new java.io.IOException(SECRET));
+            throw timeout;
+        }).build();
+        try (var model = new DeepSeekLlmProvider(client, "markerAuth", server.url("/markerProof").toString(),
+                (id, event) -> events.add(event))) {
+            var error = assertThrows(java.util.concurrent.ExecutionException.class,
+                    () -> model.chat("markerQuestion", ctx("s"), "turn").get(5, TimeUnit.SECONDS));
+            var cause = error.getCause();
+            assertTrue(cause instanceof java.net.SocketTimeoutException);
+            assertNull(cause.getCause());
+            assertEquals(0, cause.getSuppressed().length);
+            assertEquals("deepseek timeout", cause.getMessage());
+            assertTrue(events.stream().anyMatch(event -> "timeout".equals(event.payload().get("category"))));
+            assertFalse(events.toString().contains("marker"));
+        }
+    }
+
+    @Test void sanitizesTransportAndThrowingTelemetryCallback() throws Exception {
+        var client = new OkHttpClient.Builder().addInterceptor(chain -> {
+            throw new java.io.IOException(chain.request().url() + " " + chain.request().header("Authorization"),
+                    new IllegalStateException(SECRET));
+        }).build();
+        try (var model = new DeepSeekLlmProvider(client, "markerAuth", server.url("/markerProof").toString(),
+                (id, event) -> { throw new IllegalStateException(SECRET); })) {
+            var error = assertThrows(java.util.concurrent.ExecutionException.class,
+                    () -> model.chat("markerQuestion", ctx("s"), "turn").get(5, TimeUnit.SECONDS));
+            assertNull(error.getCause().getCause());
+            assertTrue(error.getCause().getMessage().contains("transport"));
+        }
+    }
+
     @Test void queuedModelMustReacquireBeforeOpeningTools() throws Exception {
         var field = DeepSeekLlmProvider.class.getDeclaredField("executorService");
         field.setAccessible(true);
@@ -326,14 +472,14 @@ class DeepSeekLlmProviderTest {
 
         Reply reply = provider.chat(USER_TEXT, ctx("s1"), "utt-llm-1").get(5, TimeUnit.SECONDS);
 
-        // llm 事件：3 参入口按 utteranceId 关联（时间线"大模型"阶段贯通）+ text/reply/durationMs
+        // llm 事件：3 参入口按 utteranceId 关联（时间线"大模型"阶段贯通）+ durationMs
         TelemetryEvent e = events.stream()
                 .filter(x -> TelemetryStages.LLM.equals(x.stage()))
                 .findFirst().orElseThrow();
         assertEquals("info", e.level());
         assertEquals("utt-llm-1", recordKeys.get(0), "llm 事件应按 utteranceId 汇入");
-        assertEquals(USER_TEXT, e.payload().get("text"));
-        assertEquals("text:" + reply.text(), e.payload().get("reply"));
+        assertFalse(e.payload().containsKey("text"));
+        assertFalse(e.payload().containsKey("reply"));
         assertTrue(e.payload().containsKey("durationMs"));
     }
 

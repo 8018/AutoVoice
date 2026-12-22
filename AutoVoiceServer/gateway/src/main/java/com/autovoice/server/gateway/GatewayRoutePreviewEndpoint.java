@@ -5,13 +5,10 @@ import com.autovoice.server.contracts.NavigationRoutePreview.*;
 import com.autovoice.server.contracts.SessionContext;
 import com.fasterxml.jackson.core.type.TypeReference;
 import com.fasterxml.jackson.databind.ObjectMapper;
-import org.springframework.web.socket.WebSocketSession;
 
 import java.util.ArrayList;
 import java.util.List;
 import java.util.Map;
-import java.util.concurrent.CompletableFuture;
-import java.util.concurrent.TimeUnit;
 import java.util.concurrent.atomic.AtomicReference;
 
 final class GatewayRoutePreviewEndpoint {
@@ -31,12 +28,13 @@ final class GatewayRoutePreviewEndpoint {
         return preview.available();
     }
 
-    void request(WebSocketSession session, SessionContext context, AtomicReference<String> pending,
+    void request(GatewayConnection st, SessionContext context, AtomicReference<String> pending,
                  Map<String, Object> payload) {
         if (context == null || !context.sessionId().equals(payload.get("sessionId"))) return;
         if (!(payload.get("operationId") instanceof String operationId)
                 || !operationId.matches("[A-Za-z0-9_-]{1,128}")) return;
 
+        var session = st.session;
         var handle = downlink.handle(session);
         Object reference = payload.get("navigationContext");
         Request request;
@@ -62,22 +60,17 @@ final class GatewayRoutePreviewEndpoint {
             return;
         }
 
-        CompletableFuture<Result> planned;
-        try {
-            planned = preview.plan(request);
-            if (planned == null) throw new IllegalStateException("route provider did not start planning");
-        } catch (RuntimeException ignored) {
+        var operation = st.beginIndependent("preview:" + operationId);
+        if (operation == null) {
             pending.compareAndSet(operationId, null);
-            send(handle, reference, Result.failure(operationId, Status.UNAVAILABLE));
             return;
         }
-        downlink.drain.observe(planned.orTimeout(7, TimeUnit.SECONDS).whenComplete((result, error) -> {
-            pending.compareAndSet(operationId, null);
-            if (session.isOpen()) {
+        operation.navigate(downlink.drain, () -> preview.plan(request, operation), (result, error) -> {
+            if (pending.compareAndSet(operationId, null) && !st.closed && session.isOpen()) {
                 send(handle, reference, error == null && result != null && operationId.equals(result.operationId())
                         ? result : Result.failure(operationId, Status.UNAVAILABLE));
             }
-        }));
+        });
     }
 
     private void send(GatewayDownlink.WriterHandle handle, Object reference, Result result) {

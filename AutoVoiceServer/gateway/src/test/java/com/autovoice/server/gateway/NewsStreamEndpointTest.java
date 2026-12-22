@@ -1,10 +1,40 @@
 package com.autovoice.server.gateway;
 
 import static org.junit.jupiter.api.Assertions.*;
+import com.autovoice.server.contracts.NewsSlot;
+import com.autovoice.server.contracts.invite.CostLedger.*;
+import com.autovoice.server.contracts.invite.CostTicket;
+import java.util.function.Consumer;
 import org.junit.jupiter.api.Test;
 import java.util.*;
 
 class NewsStreamEndpointTest {
+    @Test void claimedGenerationReceivesItsOwnTicketExactlyOnce() {
+        var endpoint = new NewsStreamEndpoint(new TurnOutputPermit("u","s"), frame -> {});
+        var expected = new Quote(Service.NEWS, 42, 1);
+        var actual = new ArrayList<Quote>();
+        var receipts = new ArrayList<Amount>();
+        var amount = new Amount(3, 1, 1, 0, 0, 0, 1);
+        assertTrue(endpoint.prepare(new NewsSlot.Generation() {
+            public Quote quote() { return expected; }
+            public void run(Consumer<String> delta) { fail(); }
+            public void run(Consumer<String> delta, CostTicket ticket) {
+                delta.accept("ok");
+                ticket.settle(amount);
+            }
+        }, () -> {}));
+        assertTrue(endpoint.arm());
+        java.util.concurrent.Executor worker = task -> {
+            endpoint.reserve(quote -> { actual.add(quote); return receipts::add; });
+            task.run();
+        };
+        assertFalse(endpoint.start("u", "bad", worker));
+        assertTrue(endpoint.start("u", "s", worker));
+        assertFalse(endpoint.start("u", "s", worker));
+        assertEquals(List.of(expected), actual);
+        assertEquals(List.of(amount), receipts);
+    }
+
     @Test void admitOnceAndVerifyFrames() {
         var permit = new TurnOutputPermit("u","s");
         var frames = new ArrayList<Map<String,Object>>();

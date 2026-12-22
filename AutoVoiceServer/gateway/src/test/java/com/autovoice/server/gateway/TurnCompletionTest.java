@@ -2,12 +2,55 @@ package com.autovoice.server.gateway;
 
 import org.junit.jupiter.api.Test;
 
+import java.util.Map;
+import java.util.concurrent.Executors;
 import java.util.concurrent.TimeUnit;
 import java.util.concurrent.atomic.AtomicLong;
 
 import static org.junit.jupiter.api.Assertions.assertEquals;
+import static org.junit.jupiter.api.Assertions.assertTrue;
 
 class TurnCompletionTest {
+    @Test void discardBeforeLateAlarmRevokesPermit() throws Exception { expireBeforeAlarm(false); }
+
+    @Test void replyClaimBeforeLateAlarmRevokesPermit() throws Exception { expireBeforeAlarm(true); }
+
+    private void expireBeforeAlarm(boolean replaceReply) throws Exception {
+        var socket = new GatewayWriteOrderTest.Socket();
+        socket.release.countDown();
+        try (var gateway = GatewayWriteOrderTest.gateway();
+             var timer = Executors.newSingleThreadScheduledExecutor()) {
+            gateway.afterConnectionEstablished(socket);
+            var st = gateway.handshake().connection(socket);
+            st.turnTerminal = true;
+            var ref = new TurnRef(st.epoch, "u", "s", null, 1);
+            var permit = new TurnOutputPermit("u", "s");
+            var token = new TurnCompletion(st, ref, permit, gateway.handshake().downlink(), false);
+            st.owners.put(ref, new GatewayConnection.Owner(null, permit, token, new GatewayConnection.Operations()));
+            var now = new AtomicLong();
+            token.arm(TurnDeadline.start(15_000, false, now::get), timer.schedule(() -> {}, 1, TimeUnit.DAYS));
+            var locked = permit.revoked().thenApply(reason -> Thread.holdsLock(st.turns));
+            try {
+                if (replaceReply) {
+                    token.result(out -> {
+                        advance(now, 15_000);
+                        out.send(socket, "reply", Map.of("kind", "text", "text", "late"));
+                    });
+                } else {
+                    advance(now, 15_000);
+                    token.discard();
+                }
+                GatewayWriteOrderTest.awaitWrites(st.writer);
+                assertEquals(1, socket.frames.size());
+                assertTrue(socket.frames.remove().contains("TIMED_OUT"));
+                assertEquals(TurnOutputPermit.RevocationReason.CANCELLED, permit.reason());
+                assertEquals(false, locked.getNow(null));
+            } finally {
+                token.stopTimer();
+            }
+        }
+    }
+
     @Test void oneMonotonicBudgetAcrossQueuePreparationAndWaitEvenAcrossNanoTimeWrap() {
         for (boolean text : new boolean[]{false, true}) {
             for (long safety : new long[]{15_000, 45_000, 60_000}) {

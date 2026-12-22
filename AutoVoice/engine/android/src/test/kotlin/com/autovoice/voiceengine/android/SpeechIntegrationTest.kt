@@ -958,6 +958,8 @@ class SpeechIntegrationTest {
                     deviceId = "demo-1",
                     scope = telemetryScope,
                     enabled = true,
+                    diagnosticConsent = { true },
+                    audioConsent = { true },
                 )
                 val pair = engine(
                     scope = engineScope,
@@ -1128,6 +1130,8 @@ class SpeechIntegrationTest {
                     deviceId = "demo-1",
                     scope = telemetryScope,
                     enabled = true,
+                    diagnosticConsent = { true },
+                    audioConsent = { true },
                 )
                 val pair = engine(
                     scope = this,
@@ -1188,6 +1192,8 @@ class SpeechIntegrationTest {
                     deviceId = "demo-1",
                     scope = telemetryScope,
                     enabled = true,
+                    diagnosticConsent = { true },
+                    audioConsent = { true },
                 )
                 val pair = engine(
                     scope = this,
@@ -1237,6 +1243,8 @@ class SpeechIntegrationTest {
                     deviceId = "demo-1",
                     scope = telemetryScope,
                     enabled = true,
+                    diagnosticConsent = { true },
+                    audioConsent = { true },
                 )
                 val pair = engine(
                     scope = this,
@@ -1282,6 +1290,8 @@ class SpeechIntegrationTest {
                     deviceId = "demo-1",
                     scope = telemetryScope,
                     enabled = true,
+                    diagnosticConsent = { true },
+                    audioConsent = { true },
                 )
                 val pair = engine(
                     scope = this,

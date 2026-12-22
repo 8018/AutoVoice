@@ -98,6 +98,8 @@ public class TelemetryV2IngestController {
             return error(HttpStatus.BAD_REQUEST, "too_many_events");
         }
         try {
+            var owner = UploadOwner.from(request);
+            if (owner != null) envelope = owner.envelope(envelope);
             if (!pipeline.submit(envelope)) {
                 return error(HttpStatus.SERVICE_UNAVAILABLE, "queue_full");
             }

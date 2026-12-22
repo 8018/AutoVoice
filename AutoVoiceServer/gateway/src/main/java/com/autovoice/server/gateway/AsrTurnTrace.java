@@ -54,7 +54,6 @@ final class AsrTurnTrace {
         mode = "batch_fallback";
         Map<String, Object> payload = base("fallback");
         payload.put("reason", reason);
-        if (!redact && error != null && error.getMessage() != null) payload.put("error", error.getMessage());
         String level = "streaming_unsupported".equals(reason) ? "info" : "warn";
         recorder.record(utteranceId, TelemetryStages.CLOUD_ASR, level, payload);
     }
@@ -88,8 +87,7 @@ final class AsrTurnTrace {
         boolean timeout = isTimeout(cause);
         Map<String, Object> payload = base(timeout ? "timeout" : "failed");
         payload.put("reason", timeout ? "final_result_timeout" : "provider_error");
-        payload.put("errorType", cause.getClass().getSimpleName());
-        if (!redact && cause.getMessage() != null) payload.put("error", cause.getMessage());
+        payload.put("errorType", timeout ? "timeout" : "provider_error");
         if (finishStartedAtNanos != 0) payload.put("finishLatencyMs", elapsedMs(finishStartedAtNanos));
         recorder.record(utteranceId, TelemetryStages.CLOUD_ASR, "warn", payload);
     }

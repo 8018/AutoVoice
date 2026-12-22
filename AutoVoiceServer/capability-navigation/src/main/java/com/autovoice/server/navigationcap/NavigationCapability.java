@@ -111,9 +111,12 @@ public final class NavigationCapability implements ToolCapability {
         }
 
         public NavigationRoutePreview.Result preview(NavigationRoutePreview.Request request) {
+            return preview(request, StageGate.OPEN);
+        }
+        public NavigationRoutePreview.Result preview(NavigationRoutePreview.Request request, StageGate gate) {
             return planner == null
                     ? NavigationRoutePreview.Result.failure(request.operationId(), NavigationRoutePreview.Status.UNAVAILABLE)
-                    : planner.preview(request);
+                    : planner.preview(request, gate);
         }
         public SessionContext enrichLocation(SessionContext context, long deadlineNanos, StageGate gate) {
             var location = RequestLocation.from(context);

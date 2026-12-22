@@ -1,5 +1,6 @@
 package com.autovoice.server.speechqwenomni;
 
+import com.autovoice.server.contracts.invite.CostLedger;
 import com.autovoice.server.contracts.StageGate;
 import com.autovoice.server.agentloop.AgentLoop;
 import com.autovoice.server.agentloop.AgentExecutionRuntime;
@@ -162,6 +163,13 @@ public final class QwenOmniSpeechProvider implements OnlineSpeechProvider, AutoC
         // SSE 可能在模型推理或工具调用期间长时间没有字节。OkHttp 默认 10s read timeout
         // 会把健康流误判为中断；模型/工具循环自身预算到期时取消当前 Call，与仲裁拦截独立。
         this.client = Objects.requireNonNull(client, "client").newBuilder()
+                .retryOnConnectionFailure(false).followRedirects(false)
+                .addNetworkInterceptor(chain -> {
+                    // Retry-After: 0 on a 503 otherwise replays a prepaid POST within execute().
+                    var sent = chain.call().request().tag(AtomicBoolean.class);
+                    if (sent == null || sent.getAndSet(true)) throw new java.io.IOException("paid replay blocked");
+                    return chain.proceed(chain.request());
+                })
                 .readTimeout(0, TimeUnit.MILLISECONDS)
                 .callTimeout(0, TimeUnit.MILLISECONDS)
                 .build();
@@ -436,6 +444,8 @@ public final class QwenOmniSpeechProvider implements OnlineSpeechProvider, AutoC
         ObjectNode body = MAPPER.createObjectNode();
         body.put("model", model);
         body.put("stream", true);
+        var gate = OperationSink.stages(audioSink);
+        if (gate.isMetered()) body.put("max_tokens", 2048);
         body.putArray("modalities").add("text").add("audio");
         body.putObject("audio").put("voice", voice).put("format", "wav");
         body.set("messages", messages);
@@ -455,13 +465,17 @@ public final class QwenOmniSpeechProvider implements OnlineSpeechProvider, AutoC
             body.put("parallel_tool_calls", true);
         }
 
-        Request request = new Request.Builder().url(endpoint)
+        byte[] encoded = MAPPER.writeValueAsBytes(body);
+        if (gate.isMetered() && encoded.length > 4 * 1024 * 1024) throw new IOException("omni request exceeds local limit");
+        Request request = new Request.Builder().tag(AtomicBoolean.class, new AtomicBoolean()).url(endpoint)
                 .header("Authorization", "Bearer " + apiKey)
                 .header("Accept", "text/event-stream")
-                .post(RequestBody.create(MAPPER.writeValueAsBytes(body), JSON))
+                .post(RequestBody.create(encoded, JSON))
                 .build();
         Call call = client.newCall(request);
-        OperationSink.stages(audioSink).start();
+        // No authoritative disjoint audio/text receipt here. Retain the whole estimate.
+        gate.reserve(new CostLedger.Quote(
+                CostLedger.Service.QWEN_OMNI, CostLedger.YUAN, 1));
         activeCall.set(call);
         if (Thread.currentThread().isInterrupted()) call.cancel();
         try (Response response = call.execute()) {

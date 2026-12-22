@@ -42,13 +42,14 @@ final class GatewayDrain {
     }
 
     // Count before dispatch. Cancellation of output alone does not stop a running guide.
-    void trackTravel(Supplier<CompletionStage<Void>> dispatch) {
+    boolean trackTravel(Supplier<CompletionStage<Void>> dispatch) {
         synchronized (this) {
-            if (!enter(true)) return;
+            if (!enter(true)) return false;
             travelProducers++;
         }
         try {
             dispatch.get().whenComplete((ignored, failure) -> travelFinished());
+            return true;
         } catch (RuntimeException | Error failure) {
             travelFinished();
             throw failure;

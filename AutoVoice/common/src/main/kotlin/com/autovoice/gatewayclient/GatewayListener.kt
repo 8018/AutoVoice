@@ -27,11 +27,12 @@ internal class GatewayListener(
     private val accepts: (GatewaySocket) -> Boolean,
     private val onDisconnected: (GatewaySocket, Throwable, GatewayMessage) -> Unit,
     private val onSessionContextInvalidated: () -> Unit = {},
+    private val onAccessError: (String) -> Unit = {},
 ) : GatewaySocketListener {
 
     /** D02b：会话级错误码——存储的 sessionId/resumeToken 已失效,须清除后全新握手。 */
     companion object {
-        private val SESSION_LEVEL_ERRORS = setOf("SESSION_EXPIRED", "SESSION_RECOVER_DENIED")
+        private val SESSION_LEVEL_ERRORS = setOf("SESSION_EXPIRED", "SESSION_RECOVER_DENIED", "DEVICE_REVOKED")
     }
 
     override fun onText(socket: GatewaySocket, text: String) {
@@ -46,6 +47,7 @@ internal class GatewayListener(
             ready.complete(emitted)
         } else if (emitted.type == "error") {
             val code = emitted.payload["code"]?.takeIf { it.isJsonPrimitive }?.asString
+            if (code != null) onAccessError(code)
             if (code in SESSION_LEVEL_ERRORS) {
                 // 会话已被服务端判失效:清除本地会话上下文,下次连接全新握手
                 onSessionContextInvalidated()
@@ -72,6 +74,11 @@ internal class GatewayListener(
     }
 
     override fun onClosed(socket: GatewaySocket, code: Int, reason: String) {
+        // Revocation and quota termination of an active stream can arrive as close-only.
+        if (accepts(socket) && reason in setOf("DEVICE_REVOKED", "QUOTA_EXCEEDED", "ACCESS_UNAVAILABLE", "TOO_MANY_CONNECTIONS", "BAD_AUTH")) {
+            if (reason == "DEVICE_REVOKED") onSessionContextInvalidated()
+            onAccessError(reason)
+        }
         val detail = "code=$code reason=$reason"
         onDisconnected(socket, GatewayException("connection closed: $detail"), errorFrame("CONNECTION_CLOSED", detail))
     }

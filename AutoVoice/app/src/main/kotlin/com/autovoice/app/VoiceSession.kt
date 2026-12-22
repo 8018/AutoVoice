@@ -52,6 +52,7 @@ internal class SessionRequest(
     val vehicle: MockVehicleState,
     val vehicleContext: VehicleContextProvider,
     val navigationInput: NavigationInputController,
+    val cloudSession: CloudSession? = null,
 )
 
 internal class SessionCallbacks(

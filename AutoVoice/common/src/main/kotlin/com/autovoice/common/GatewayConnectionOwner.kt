@@ -23,6 +23,8 @@ class GatewayConnectionOwner(
     captureContext: ((String) -> Map<String, Any>?)? = null,
     taskContext: Boolean = false,
     turnTerminal: Boolean = false,
+    ticketProvider: (suspend () -> com.autovoice.common.invite.VoiceTicket)? = null,
+    onAccessError: (String) -> Unit = {},
 ) : AutoCloseable {
     private val closed = AtomicBoolean(false)
     private val leases = CopyOnWriteArrayList<Lease>()
@@ -33,6 +35,7 @@ class GatewayConnectionOwner(
         turnContext = captureContext != null,
         taskContext = taskContext,
         turnTerminal = turnTerminal,
+        ticketProvider = ticketProvider, onAccessError = onAccessError,
         url = cfg.gatewayUrl, deviceId = cfg.deviceId, authToken = cfg.authToken,
         policy = GatewayConnectionPolicy(connectTimeoutMs = 3_000, reconnectAttempts = 0),
     )

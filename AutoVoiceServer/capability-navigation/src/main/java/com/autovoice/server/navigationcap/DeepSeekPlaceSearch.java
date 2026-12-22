@@ -1,5 +1,6 @@
 package com.autovoice.server.navigationcap;
 
+import com.autovoice.server.contracts.invite.ProviderPricing;
 import com.autovoice.server.contracts.StageGate;
 import com.autovoice.server.contracts.ToolFailure;
 
@@ -182,13 +183,18 @@ public final class DeepSeekPlaceSearch implements NavigationCapability.PlaceSear
     private JsonNode post(StageGate gate, String path,Map<String,Object> body,long deadline) throws IOException {
         long remaining=deadline-System.nanoTime();
         if(remaining<=0) throw failure("timeout");
-        Request request=new Request.Builder().tag(StageGate.class, gate).url(baseUrl+path).header("Authorization","Bearer "+key)
-                .post(RequestBody.create(JSON.writeValueAsString(body),JSON_TYPE)).build();
+        byte[] encoded = JSON.writeValueAsBytes(body);
+        boolean search = "tools/search".equals(path);
+        var billing = new TurnMapHttp.Billing(search ? ProviderPricing.SEARCH
+                : ProviderPricing.deepSeek(encoded.length, (int) body.get("max_tokens")));
+        Request request=new Request.Builder().tag(StageGate.class, gate)
+                .tag(TurnMapHttp.Billing.class, billing).url(baseUrl+path).header("Authorization","Bearer "+key)
+                .post(RequestBody.create(encoded,JSON_TYPE)).build();
         Call call=client.newCall(request);
         long configured=client.callTimeoutMillis();
         call.timeout().timeout(configured>0?Math.min(remaining,TimeUnit.MILLISECONDS.toNanos(configured)):remaining,TimeUnit.NANOSECONDS);
         gate.start();
-        try(Response response=call.execute()) {
+        try (var registration = TurnMapHttp.register(gate, call); Response response = call.execute()) {
             if(!response.isSuccessful()) throw failure("http_"+response.code());
             ResponseBody responseBody=response.body();
             if(responseBody==null) throw failure("empty_response");
@@ -197,6 +203,10 @@ public final class DeepSeekPlaceSearch implements NavigationCapability.PlaceSear
             if(bytes.length>MAX_BODY) throw failure("response_too_large");
             JsonNode parsed=JSON.readTree(bytes);
             if(parsed==null || !parsed.isObject()) throw failure("invalid_response");
+            if (!call.isCanceled() && !parsed.hasNonNull("error")) {
+                if (search) billing.ticket.settle(ProviderPricing.fixed(ProviderPricing.SEARCH));
+                else ProviderPricing.settleDeepSeek(billing.ticket, parsed.path("usage"));
+            }
             return parsed;
         }
     }

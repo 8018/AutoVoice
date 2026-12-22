@@ -1,6 +1,10 @@
 package com.autovoice.server.ttsgateway;
 
+import com.autovoice.server.contracts.invite.CostTicket;
+import com.autovoice.server.contracts.invite.CostLedger;
+import com.autovoice.server.contracts.invite.ProviderPricing;
 import com.autovoice.server.contracts.Reply;
+import com.autovoice.server.contracts.StageGate;
 import com.autovoice.server.contracts.SessionContext;
 import com.autovoice.server.contracts.TtsProvider;
 import com.fasterxml.jackson.databind.JsonNode;
@@ -26,6 +30,16 @@ import java.util.concurrent.TimeUnit;
  */
 public final class RemoteTtsProvider implements TtsProvider.Streaming {
 
+    // Request-local. A follow-up replaces the failed exchange's ticket, leaving its hold intact.
+    private static final class Billing {
+        final CostLedger.Amount amount;
+        CostTicket ticket = CostTicket.FREE;
+
+        Billing(String text) { amount = ProviderPricing.speech(text); }
+
+        void complete() { ticket.settle(amount); }
+    }
+
     private static final long CALL_TIMEOUT_MS = 15_000;
     private static final MediaType JSON = MediaType.get("application/json");
     private static final ObjectMapper MAPPER = new ObjectMapper();
@@ -40,7 +54,15 @@ public final class RemoteTtsProvider implements TtsProvider.Streaming {
 
     /** 测试用：可注入短超时，避免超时用例等满 15s。 */
     RemoteTtsProvider(OkHttpClient client, String remoteUrl, long timeoutMs) {
-        this.client = client;
+        this.client = client.newBuilder().followRedirects(false).followSslRedirects(false)
+                .retryOnConnectionFailure(false)
+                .addNetworkInterceptor(chain -> {
+                    var request = chain.request();
+                    var gate = java.util.Objects.requireNonNull(request.tag(StageGate.class));
+                    var billing = java.util.Objects.requireNonNull(request.tag(Billing.class));
+                    billing.ticket = ProviderPricing.reserveSpeech(gate, billing.amount);
+                    return chain.proceed(request);
+                }).build();
         this.url = okhttp3.HttpUrl.get(remoteUrl);
         this.timeoutMs = timeoutMs;
     }
@@ -53,14 +75,32 @@ public final class RemoteTtsProvider implements TtsProvider.Streaming {
     /** 3 参版：utteranceId 随请求 body 透传 tts-server（非空才带，兼容旧协议）。 */
     @Override
     public Reply synthesize(String text, SessionContext ctx, String utteranceId) {
-        var call = request(url, text, ctx, utteranceId);
-        return fetch(call);
+        return synthesize(text, ctx, utteranceId, StageGate.OPEN);
+    }
+
+    @Override public Reply synthesize(String text, SessionContext ctx, String utteranceId, StageGate gate) {
+        var call = request(url, text, ctx, utteranceId, gate);
+        try (var registration = gate.onCancel(call::cancel)) {
+            gate.start();
+            Reply reply = fetch(call);
+            call.request().tag(Billing.class).complete();
+            return reply;
+        } catch (RuntimeException error) {
+            throw error;
+        } catch (Exception error) {
+            throw new IllegalStateException("tts cancellation cleanup failed", error);
+        }
     }
 
     @Override
     public void streamPcm(String text, SessionContext ctx, String utteranceId, java.util.function.Consumer<byte[]> sink) {
-        var call = request(url.newBuilder().addPathSegment("stream").build(), text, ctx, utteranceId);
-        try (Response response = call.execute()) {
+        streamPcm(text, ctx, utteranceId, sink, StageGate.OPEN);
+    }
+
+    @Override public void streamPcm(String text, SessionContext ctx, String utteranceId,
+                                    java.util.function.Consumer<byte[]> sink, StageGate gate) {
+        var call = request(url.newBuilder().addPathSegment("stream").build(), text, ctx, utteranceId, gate);
+        try (var registration = gate.onCancel(call::cancel); Response response = call.execute()) {
             if (!response.isSuccessful() || response.body() == null)
                 throw new IOException("tts stream http " + response.code());
             var input = new java.io.DataInputStream(response.body().byteStream());
@@ -70,6 +110,7 @@ public final class RemoteTtsProvider implements TtsProvider.Streaming {
                 int size = input.readInt();
                 if (size == 0) {
                     SpeechAudio.checkLength("pcm", total);
+                    call.request().tag(Billing.class).complete();
                     return;
                 }
                 if (size <= 0 || size > MAX_FRAME_BYTES || (size & 1) != 0 || (total += size) > 8_388_608)
@@ -80,17 +121,23 @@ public final class RemoteTtsProvider implements TtsProvider.Streaming {
             }
         } catch (IOException e) {
             throw new java.io.UncheckedIOException(e);
+        } catch (RuntimeException error) {
+            throw error;
+        } catch (Exception error) {
+            throw new IllegalStateException("tts cancellation cleanup failed", error);
         }
     }
 
-    private okhttp3.Call request(okhttp3.HttpUrl endpoint, String text, SessionContext ctx, String utteranceId) {
+    private okhttp3.Call request(okhttp3.HttpUrl endpoint, String text, SessionContext ctx, String utteranceId,
+                                 StageGate gate) {
         ObjectNode body = MAPPER.createObjectNode();
         body.put("text", text);
         body.put("sessionId", ctx == null ? null : ctx.sessionId());
         if (utteranceId != null && !utteranceId.isBlank()) {
             body.put("utteranceId", utteranceId);
         }
-        Request request = new Request.Builder().url(endpoint)
+        Request request = new Request.Builder().url(endpoint).tag(StageGate.class, gate)
+                .tag(Billing.class, new Billing(text))
                 .post(RequestBody.create(body.toString(), JSON))
                 .build();
         okhttp3.Call call = client.newCall(request);

@@ -1,5 +1,9 @@
 package com.autovoice.server.gateway;
 
+import com.autovoice.server.contracts.invite.CostLedger;
+import com.autovoice.server.contracts.invite.CostTicket;
+import com.autovoice.server.contracts.StageGate;
+
 import com.autovoice.server.contracts.Intent;
 import com.autovoice.server.contracts.NewsSlot;
 import com.autovoice.server.contracts.OnlineAudioSink;
@@ -67,7 +71,16 @@ final class GatewayStreamEndpoint implements AutoCloseable {
         if (id != null) {
             var news = st.news.get(id);
             if (news != null && news.start(id, stringValue(body.get("segmentId")),
-                    task -> downlink.drain.execute(newsWorkers, task)))
+                    task -> downlink.drain.execute(newsWorkers, () -> {
+                        if (!news.active()) { news.stop(); return; }
+                        try { news.reserve(st::reserve); }
+                        catch (StageGate.Revoked denied) { news.stop(); return; }
+                        if (!news.active()) { news.stop(); return; }
+                        if (st.lease == null) { task.run(); return; }
+                        var timeout = scheduler.schedule(() -> Thread.startVirtualThread(news::stop), 60, TimeUnit.SECONDS);
+                        try { task.run(); }
+                        finally { timeout.cancel(false); }
+                    })))
                 st.news.remove(id, news);
         }
     }
@@ -81,8 +94,46 @@ final class GatewayStreamEndpoint implements AutoCloseable {
         if (permit == null || !segmentId.equals(permit.segmentId())) return;
         for (var owner : st.owners.values()) {
             if (owner.permit() == permit) {
-                permit.admit(() -> downlink.drain.trackTravel(() -> owner.operations().admitTravel(
-                        () -> online.admitTravel(owner.context(), utteranceId))));
+                var operations = owner.operations();
+                var document = operations.claimTravel();
+                if (document == null) return;
+                document.thenRun(() -> st.travelReady.remove(utteranceId, permit));
+                permit.revoked().thenRun(operations::finishDocument);
+                java.util.function.BooleanSupplier live = () -> !st.closed && operations.documentActive()
+                        && st.travelReady.get(utteranceId) == permit;
+                java.util.function.Function<CostLedger.Quote, CostTicket> reserve = quote -> {
+                    if (!live.getAsBoolean()) throw new StageGate.Revoked();
+                    var ticket = st.reserve(quote);
+                    if (!live.getAsBoolean()) throw new StageGate.Revoked();
+                    return ticket;
+                };
+                boolean dispatched = false;
+                try {
+                    CostTicket first;
+                    try { first = reserve.apply(operations.travelQuote()); }
+                    catch (StageGate.Revoked denied) { return; }
+                    if (st.lease != null) {
+                        var timeout = scheduler.schedule(() -> {
+                            Thread.startVirtualThread(() -> {
+                                if (document.complete(null)) operations.cancel();
+                            });
+                        }, 60, TimeUnit.SECONDS);
+                        document.thenRun(() -> {
+                            timeout.cancel(false);
+                            if (scheduler instanceof java.util.concurrent.ScheduledThreadPoolExecutor pool
+                                    && timeout instanceof Runnable job) pool.remove(job);
+                        });
+                    }
+                    if (!live.getAsBoolean()) return;
+                    dispatched = downlink.drain.trackTravel(() -> operations.admitTravel(
+                            () -> online.admitTravel(owner.context(), utteranceId), first, reserve)
+                            .whenComplete((ignored, error) -> {
+                                operations.finishDocument();
+                                if (error != null) operations.cancel();
+                            }));
+                } finally {
+                    if (!dispatched) operations.cancel();
+                }
                 return;
             }
         }
@@ -154,7 +205,7 @@ final class GatewayStreamEndpoint implements AutoCloseable {
                         downlink.guarded(st.writer, ref, this::allowed).send(session, "document_stream", payload);
                         if ("complete".equals(operation) || "error".equals(operation)) {
                             st.travelReady.remove(utteranceId, outputPermit);
-                            owner.operations().finishLegacyDocument();
+                            owner.operations().finishDocument();
                             if ("error".equals(operation)) st.cancelProvider(st.owners.get(ref));
                         }
                     });
@@ -228,14 +279,9 @@ final class GatewayStreamEndpoint implements AutoCloseable {
             public void onError(Throwable error) {
                 if (!allowed() || st.turns.snapshot().processing() != ref) return;
                 long elapsedMs = TimeUnit.NANOSECONDS.toMillis(System.nanoTime() - startedAtNanos);
-                String errorType = error == null ? "unknown" : error.getClass().getName();
-                String errorMessage = error == null ? "online audio stream aborted"
-                        : String.valueOf(error.getMessage());
-                LOG.warn("online stream aborted: session={} segment={} elapsedMs={} errorType={} message={}",
-                        st.ctx == null ? "" : st.ctx.sessionId(), segmentId, elapsedMs,
-                        errorType, errorMessage, error);
+                LOG.warn("ONLINE_STREAM_ABORTED elapsedMs={}", elapsedMs);
                 completion.error(out -> out.sendError(session, context, "ONLINE_STREAM_ABORTED",
-                        errorMessage, segmentId));
+                        "online audio stream aborted", segmentId));
             }
         };
     }

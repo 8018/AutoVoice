@@ -1,6 +1,9 @@
 package com.autovoice.server.llm;
 
 import com.autovoice.server.contracts.StageGate;
+import com.autovoice.server.contracts.NewsSlot;
+import com.autovoice.server.contracts.invite.CostLedger;
+import com.autovoice.server.contracts.invite.CostTicket;
 import com.autovoice.server.safety.ContentSafety;
 
 import com.autovoice.server.agentloop.AgentLoop;
@@ -33,6 +36,7 @@ import com.fasterxml.jackson.databind.node.ArrayNode;
 import com.fasterxml.jackson.databind.node.ObjectNode;
 import okhttp3.MediaType;
 import okhttp3.OkHttpClient;
+import java.util.concurrent.atomic.AtomicBoolean;
 import okhttp3.Call;
 import okhttp3.Request;
 import okhttp3.RequestBody;
@@ -79,10 +83,8 @@ import java.util.function.Supplier;
  *       {@link Reply#ofText(String)}。</li>
  * </ul>
  *
- * <p>错误语义：IO 异常（网络失败/超时）包装为 {@link RuntimeException}，HTTP 非 2xx
- * 抛 {@link LlmException}；工具调用解析失败（参数不完整、无 tools 仍调工具）抛
- * {@link LlmException} —— 均在 supplyAsync lambda 内包装使 future 异常完成，
- * 由调用方（SegmentPipeline）safety 兜底收敛。</p>
+ * <p>Only local failure categories and numeric HTTP status cross the model future.
+ * Cancellation and content safety keep their separate control flow.</p>
  */
 public final class DeepSeekLlmProvider implements LlmProvider, AutoCloseable {
 
@@ -163,7 +165,7 @@ public final class DeepSeekLlmProvider implements LlmProvider, AutoCloseable {
     }
     /** D06b:在途 chat 请求登记;close 排空给出确定性终态。 */
     private final java.util.Set<CompletableFuture<Reply>> pending = ConcurrentHashMap.newKeySet();
-    private final java.util.concurrent.atomic.AtomicBoolean closed = new java.util.concurrent.atomic.AtomicBoolean();
+    private final AtomicBoolean closed = new AtomicBoolean();
     private final AgentExecutionRuntime agentRuntime;
     private final boolean ownsAgentRuntime;
 
@@ -247,7 +249,15 @@ public final class DeepSeekLlmProvider implements LlmProvider, AutoCloseable {
                                 boolean ownsAgentRuntime, String model) {
         this.model = model;
         // 派生 callTimeout 10s，不改动调用方传入的 client
-        this.client = client.newBuilder().callTimeout(CALL_TIMEOUT_MS, TimeUnit.MILLISECONDS).build();
+        this.client = client.newBuilder()
+                .retryOnConnectionFailure(false).followRedirects(false)
+                .addNetworkInterceptor(chain -> {
+                    // Retry-After: 0 on a 503 otherwise replays a prepaid POST within execute().
+                    var sent = chain.call().request().tag(AtomicBoolean.class);
+                    if (sent == null || sent.getAndSet(true)) throw new java.io.IOException("paid replay blocked");
+                    return chain.proceed(chain.request());
+                })
+                .callTimeout(CALL_TIMEOUT_MS, TimeUnit.MILLISECONDS).build();
         this.apiKey = apiKey;
         this.endpoint = endpoint;
         this.recorder = recorder;
@@ -298,13 +308,14 @@ public final class DeepSeekLlmProvider implements LlmProvider, AutoCloseable {
                     new IllegalStateException("deepseek llm provider closed"));
             return result;
         }
+        var recorder = gate.scopeRecorder(this.recorder);
         long submittedAt = System.nanoTime();
         long requestBudgetMs = toolLoopBudgetMs == Long.MAX_VALUE ? 45_000
                 : toolLoopBudgetMs > 0 ? toolLoopBudgetMs : 10_000;
         AtomicReference<Call> activeCall = new AtomicReference<>();
         AtomicReference<Future<?>> workerRef = new AtomicReference<>();
         AtomicReference<Future<?>> deadlineRef = new AtomicReference<>();
-        var deadlineExpired = new java.util.concurrent.atomic.AtomicBoolean();
+        var deadlineExpired = new AtomicBoolean();
         result.whenComplete((reply, error) -> {
             pending.remove(result);
             Future<?> deadline = deadlineRef.get();
@@ -322,28 +333,41 @@ public final class DeepSeekLlmProvider implements LlmProvider, AutoCloseable {
         Runnable task = () -> {
             if (result.isDone() || deadlineExpired.get()) return;
             long start = System.nanoTime();
-            phase(utteranceId, "queue", submittedAt, 0, "ok", "");
+            phase(recorder, utteranceId, "queue", submittedAt, 0, "ok");
             try {
                 gate.start();
-                Reply reply = callAndParse(text, safeContext, activeCall, utteranceId, submittedAt, requestBudgetMs, gate);
+                Reply reply = callAndParse(text, safeContext, activeCall, utteranceId, submittedAt, requestBudgetMs, gate, recorder);
                 if (result.isDone() || deadlineExpired.get()) return;
-                boolean privateTurn = ToolCapability.Invocation.from(ctx) != null;
-                recorder.record(utteranceId, TelemetryStages.LLM, "info",
-                        Map.of("text", privateTurn ? "[redacted]" : text, "reply", privateTurn ? reply.kind() : replySummary(reply),
+                recordResult(recorder, utteranceId, "info",
+                        Map.of("kind", reply.kind(),
                                 "durationMs", elapsedMs(start), "totalMs", elapsedMs(submittedAt)));
                 result.complete(reply);
             } catch (IOException | RuntimeException e) {
                 if (result.isDone() || deadlineExpired.get()) return;
-                boolean privateTurn = ToolCapability.Invocation.from(ctx) != null;
                 if (com.autovoice.server.contracts.ContentSafetyPolicy.Blocked.causedBy(e)) {
                     result.complete(Reply.ofText(ContentSafety.REFUSAL));
                     return;
                 }
-                recorder.record(utteranceId, TelemetryStages.LLM, "error",
-                        Map.of("text", privateTurn ? "[redacted]" : text, "error", e.getClass().getSimpleName(),
-                                "durationMs", elapsedMs(start), "totalMs", elapsedMs(submittedAt)));
-                result.completeExceptionally(e instanceof IOException
-                        ? new RuntimeException("deepseek llm request failed", e) : e);
+                if (StageGate.Revoked.find(e) != null) {
+                    result.completeExceptionally(new StageGate.Revoked());
+                    return;
+                }
+                if (e instanceof java.util.concurrent.CancellationException) {
+                    result.cancel(false);
+                    return;
+                }
+                var failure = sanitized(e);
+                recordResult(recorder, utteranceId, "error",
+                        Map.of("provider", "deepseek", "category", failure.code.name().toLowerCase(java.util.Locale.ROOT),
+                                "status", failure.status, "durationMs", elapsedMs(start), "totalMs", elapsedMs(submittedAt)));
+                // Evaluation and arbitration classify timeouts by type. Never forward the original throwable.
+                if (e instanceof java.net.SocketTimeoutException) {
+                    result.completeExceptionally(new java.net.SocketTimeoutException("deepseek timeout"));
+                } else if (failure.code == Failure.TIMEOUT) {
+                    result.completeExceptionally(new java.util.concurrent.TimeoutException("deepseek timeout"));
+                } else {
+                    result.completeExceptionally(failure);
+                }
             }
         };
         try {
@@ -360,7 +384,7 @@ public final class DeepSeekLlmProvider implements LlmProvider, AutoCloseable {
                         worker.cancel(true);
                         ((ThreadPoolExecutor) executorService).remove((Runnable) worker);
                     }
-                    phase(utteranceId, "deadline", submittedAt, 0, "timeout", "");
+                    phase(recorder, utteranceId, "deadline", submittedAt, 0, "timeout");
                     result.completeExceptionally(new java.util.concurrent.TimeoutException("model request deadline exceeded"));
                 });
             }, requestBudgetMs, TimeUnit.MILLISECONDS);
@@ -373,32 +397,71 @@ public final class DeepSeekLlmProvider implements LlmProvider, AutoCloseable {
                 ((ThreadPoolExecutor) executorService).remove((Runnable) worker);
             }
         } catch (RejectedExecutionException e) {
-            result.completeExceptionally(new LlmException("deepseek llm executor overloaded", e));
+            result.completeExceptionally(new LlmException("deepseek llm executor overloaded"));
         }
         return result;
+    }
+
+    private enum Failure {
+        HTTP, INVALID_JSON, MISSING_CHOICES, MISSING_CONTENT, PROVIDER_ERROR,
+        AMBIGUOUS, UNSUPPORTED, INVALID_TOOL, TOOL_LIMIT, TRANSPORT, TIMEOUT, INTERNAL
+    }
+
+    /** Only these local codes and numeric statuses may cross the asynchronous boundary. */
+    private static final class ModelFailure extends LlmException {
+        private final Failure code;
+        private final int status;
+
+        ModelFailure(Failure code) { this(code, 0); }
+
+        ModelFailure(Failure code, int status) {
+            super("deepseek " + code.name().toLowerCase(java.util.Locale.ROOT)
+                    + (status == 0 ? "" : " HTTP " + status));
+            this.code = code;
+            this.status = status;
+        }
+    }
+
+    private static ModelFailure sanitized(Exception error) {
+        // Rebuild even our own failures: close() can attach untrusted suppressed exceptions.
+        if (error instanceof ModelFailure failure) return new ModelFailure(failure.code, failure.status);
+        if (error instanceof com.fasterxml.jackson.core.JsonProcessingException)
+            return new ModelFailure(Failure.INVALID_JSON);
+        if (error instanceof java.io.InterruptedIOException) return new ModelFailure(Failure.TIMEOUT);
+        if (error instanceof IOException) return new ModelFailure(Failure.TRANSPORT);
+        return new ModelFailure(Failure.INTERNAL);
+    }
+
+    private static void recordResult(TelemetryRecorder recorder, String id, String level, Map<String,Object> fields) {
+        try {
+            recorder.record(id, TelemetryStages.LLM, level, fields);
+        } catch (RuntimeException ignored) { /* a broken recorder must not strand the model future */ }
     }
 
     private static long elapsedMs(long start) {
         return TimeUnit.NANOSECONDS.toMillis(Math.max(0, System.nanoTime() - start));
     }
 
+    /** Opt-in for local evaluation only. Ordinary telemetry never receives tool names. */
+    @FunctionalInterface
+    public interface EvaluationTimings extends TelemetryRecorder {}
+
     /** Phase metrics deliberately exclude prompts, arguments, results, endpoints and error text. */
-    private void phase(String id, String phase, long start, int round, String outcome, String tool) {
-        // Only server-declared tool names are supplied by the caller, never arbitrary model text.
-        try {
-            recorder.record(id, "llm_phase", "info", Map.of("phase", phase,
-                    "durationMs", elapsedMs(start), "round", round, "outcome", outcome, "tool", tool));
-        } catch (RuntimeException ignored) { /* observability must not change navigation */ }
+    private static void phase(TelemetryRecorder recorder, String id, String phase, long start, int round, String outcome) {
+        phase(recorder, id, phase, start, round, outcome, null);
     }
 
-    /** reply 摘要：action → intent 摘要（domain/intent），text → 截断 80 字符。 */
-    private static String replySummary(Reply reply) {
-        Intent intent = reply.intent();
-        if (intent != null) {
-            return "action:" + intent.domain() + "/" + intent.intent();
-        }
-        String t = reply.text() == null ? "" : reply.text();
-        return "text:" + (t.length() <= 80 ? t : t.substring(0, 80));
+    private static void phase(TelemetryRecorder recorder, String id, String phase, long start,
+                              int round, String outcome, String declaredTool) {
+        try {
+            var fields = new java.util.HashMap<String,Object>();
+            fields.put("phase", phase);
+            fields.put("durationMs", elapsedMs(start));
+            fields.put("round", round);
+            fields.put("outcome", outcome);
+            if (declaredTool != null) fields.put("tool", declaredTool);
+            recorder.record(id, "llm_phase", "info", Map.copyOf(fields));
+        } catch (RuntimeException ignored) { /* observability must not change navigation */ }
     }
 
     /**
@@ -406,18 +469,19 @@ public final class DeepSeekLlmProvider implements LlmProvider, AutoCloseable {
      * 到期结束任务；预算内最后一轮强制直答。car_control 工具调用立即终局。
      */
     private Reply callAndParse(String text, SessionContext ctx, AtomicReference<Call> activeCall,
-                              String utteranceId, long submittedAt, long requestBudgetMs, StageGate gate) throws IOException {
+                              String utteranceId, long submittedAt, long requestBudgetMs, StageGate gate, TelemetryRecorder recorder) throws IOException {
         try (var request = tools.open(executor, systemPrompt, ToolCapability.Invocation.from(ctx), text, ctx)) {
-            return callAndParse(text, ctx, activeCall, utteranceId, submittedAt, requestBudgetMs, request, gate);
+            return callAndParse(text, ctx, activeCall, utteranceId, submittedAt, requestBudgetMs, request, gate, recorder);
         }
     }
 
     private Reply callAndParse(String text, SessionContext ctx, AtomicReference<Call> activeCall,
-                              String utteranceId, long submittedAt, long requestBudgetMs, ToolProvider.Request request, StageGate gate)
+                              String utteranceId, long submittedAt, long requestBudgetMs, ToolProvider.Request request, StageGate gate,
+                              TelemetryRecorder recorder)
             throws IOException {
         List<FunctionTool> compactTools = ToolSchemaCompactor.compact(request.tools());
         var invocation = ToolCapability.Invocation.from(ctx);
-        List<FunctionTool> requestToolSnapshot = policy.visible(compactTools, ctx);
+        List<FunctionTool> requestToolSnapshot = List.copyOf(policy.visible(compactTools, ctx));
         AtomicInteger currentRound = new AtomicInteger();
         List<ObjectNode> messages = new ArrayList<>();
         messages.add(systemMessage(ctx, requestToolSnapshot, request.prompt()));
@@ -429,7 +493,7 @@ public final class DeepSeekLlmProvider implements LlmProvider, AutoCloseable {
         RequestToolExecutor requestTools = new RequestToolExecutor(
                 call -> {
                     policy.rejection(call.name(), requestToolSnapshot).ifPresent(reason -> {
-                        throw new LlmException(reason);
+                        throw new ModelFailure(Failure.UNSUPPORTED);
                     });
                     long started = System.nanoTime();
                     String outcome = "error";
@@ -446,19 +510,22 @@ public final class DeepSeekLlmProvider implements LlmProvider, AutoCloseable {
                         outcome = "ok";
                         return value;
                     } finally {
-                        String name = requestToolSnapshot.stream().anyMatch(t -> t.name().equals(call.name()))
-                                ? call.name() : "undeclared";
-                        phase(utteranceId, "tool", started, currentRound.get(), outcome, name);
+                        String declared = null;
+                        if (recorder instanceof EvaluationTimings && "ok".equals(outcome)) {
+                            declared = requestToolSnapshot.stream().map(FunctionTool::name)
+                                    .filter(name -> name != null && name.equals(call.name())).findFirst().orElse(null);
+                        }
+                        phase(recorder, utteranceId, "tool", started, currentRound.get(), outcome, declared);
                     }
                 },
                 (call, error) -> {
                     ContentSafety.requireAllowed("tool-error", error.getMessage());
-                    return "工具执行失败：" + error.getMessage();
+                    return "工具执行失败，服务不可用";
                 },
                 com.autovoice.server.agentloop.ToolExecutionPolicy.declared(requestToolSnapshot),
                 agentRuntime);
         long remainingMs = requestBudgetMs - elapsedMs(submittedAt);
-        if (remainingMs <= 0 || Thread.currentThread().isInterrupted()) throw new IOException("model request deadline exceeded");
+        if (remainingMs <= 0 || Thread.currentThread().isInterrupted()) throw new ModelFailure(Failure.TIMEOUT);
         AgentLoop<JsonNode, Reply> loop = new AgentLoop<>(
                 new AgentLoop.Policy(MAX_LLM_ROUNDS, toolLoopBudgetMs, true, remainingMs), requestTools,
                 new AgentLoop.Adapter<>() {
@@ -477,7 +544,7 @@ public final class DeepSeekLlmProvider implements LlmProvider, AutoCloseable {
                             outcome = "ok";
                             return message;
                         } finally {
-                            phase(utteranceId, "model", started, round, outcome, "");
+                            phase(recorder, utteranceId, "model", started, round, outcome);
                         }
                     }
 
@@ -493,13 +560,13 @@ public final class DeepSeekLlmProvider implements LlmProvider, AutoCloseable {
                         if (invocation != null && calls.stream().anyMatch(c -> policy.ownsTerminal(c.name())))
                             return java.util.Optional.of(Reply.ofText("没有可确认的候选地点，请重新说出目的地。"));
                         if (isTerminalTool(raw) && raw.size() != 1)
-                            throw new LlmException("ambiguous: terminal tool must be the only call");
+                            throw new ModelFailure(Failure.AMBIGUOUS);
                         if (calls.stream().anyMatch(call -> policy.rejection(call.name(), requestToolSnapshot)
                                 .isPresent())) return java.util.Optional.empty();
                         if (!isTerminalTool(raw)) return java.util.Optional.empty();
                         String name = raw.get(0).path("function").path("name").asText();
                         if (requestToolSnapshot.stream().noneMatch(t -> t.name().equals(name)))
-                            throw new LlmException("unsupported: disabled terminal tool");
+                            throw new ModelFailure(Failure.UNSUPPORTED);
                         return java.util.Optional.of(terminalReply(raw, utteranceId));
                     }
 
@@ -509,7 +576,7 @@ public final class DeepSeekLlmProvider implements LlmProvider, AutoCloseable {
                         if (direct.isPresent() || currentRound.get() != 1 || ctx == null
                                 || !(ctx.attrs().get(com.autovoice.server.contracts.NewsSlot.KEY)
                                 instanceof com.autovoice.server.contracts.NewsSlot slot)) return direct;
-                        return prepareNews(slot, results, message, messages);
+                        return prepareNews(slot, results, message, messages, gate.isMetered());
                     }
 
                     private java.util.Optional<Reply> directToolReply(
@@ -533,23 +600,26 @@ public final class DeepSeekLlmProvider implements LlmProvider, AutoCloseable {
 
                     @Override
                     public Reply exhausted(JsonNode lastMessage) {
-                        throw new LlmException("deepseek llm tool loop ended without terminal result");
+                        throw new ModelFailure(Failure.TOOL_LIMIT);
                     }
                 }, agentRuntime, gate);
         try {
             return loop.run().bindLlm(utteranceId);
-        } catch (StageGate.Revoked | LlmException | IOException e) {
+        } catch (java.util.concurrent.CancellationException | LlmException | IOException e) {
             throw e;
         } catch (InterruptedException e) {
             Thread.currentThread().interrupt();
-            throw new IOException("deepseek llm request cancelled", e);
+            throw new java.util.concurrent.CancellationException();
         } catch (Exception e) {
-            throw new IOException("deepseek agent loop failed", e);
+            StageGate.Revoked.rethrow(e);
+            if (com.autovoice.server.contracts.ContentSafetyPolicy.Blocked.causedBy(e))
+                throw new com.autovoice.server.contracts.ContentSafetyPolicy.Blocked();
+            throw new ModelFailure(e instanceof java.util.concurrent.TimeoutException ? Failure.TIMEOUT : Failure.INTERNAL);
         }
     }
 
     private java.util.Optional<Reply> prepareNews(com.autovoice.server.contracts.NewsSlot slot,
-            List<AgentToolResult> results, JsonNode message, List<ObjectNode> history) {
+            List<AgentToolResult> results, JsonNode message, List<ObjectNode> history, boolean metered) {
         if (results.size() != 1) return java.util.Optional.empty();
         var result = results.get(0);
         if (result.error() || !"web_search".equals(result.call().name())) return java.util.Optional.empty();
@@ -574,11 +644,25 @@ public final class DeepSeekLlmProvider implements LlmProvider, AutoCloseable {
             history.forEach(messages::add);
             messages.add(assistantToolCallsMessage(message));
             messages.add(toolResultMessage(result.call().id(), result.content()));
-            Call call = client.newCall(new Request.Builder().url(endpoint)
-                    .post(RequestBody.create(MAPPER.writeValueAsString(body), JSON_MEDIA_TYPE))
+            var encoded = metered ? DeepSeekPricing.encode(body) : MAPPER.writeValueAsBytes(body);
+            Call call = client.newCall(new Request.Builder().tag(AtomicBoolean.class, new AtomicBoolean()).url(endpoint)
+                    .post(RequestBody.create(encoded, JSON_MEDIA_TYPE))
                     .header(HEADER_AUTHORIZATION, BEARER_PREFIX + apiKey).build());
             call.timeout().timeout(18, java.util.concurrent.TimeUnit.SECONDS);
-            if (!slot.prepare(out -> NewsStreamGenerator.generate(call, out), call::cancel))
+            int bytes = encoded.length;
+            NewsSlot.Generation generation = new NewsSlot.Generation() {
+                @Override public CostLedger.Quote quote() {
+                    return metered ? DeepSeekPricing.quote(CostLedger.Service.NEWS, bytes)
+                            : NewsSlot.Generation.super.quote();
+                }
+                @Override public void run(java.util.function.Consumer<String> out) throws IOException {
+                    NewsStreamGenerator.generate(call, out);
+                }
+                @Override public void run(java.util.function.Consumer<String> out, CostTicket ticket) throws IOException {
+                    NewsStreamGenerator.generate(call, out, ticket);
+                }
+            };
+            if (!slot.prepare(generation, call::cancel))
                 return java.util.Optional.empty();
             return java.util.Optional.of(Reply.ofAction(Intent.of("1.0","news","read_briefing",
                     Map.of(),1.0,"llm.news","{}"), "正在整理新闻"));
@@ -621,25 +705,26 @@ public final class DeepSeekLlmProvider implements LlmProvider, AutoCloseable {
             root.put("parallel_tool_calls", true);
         }
         root.put("stream", false);
-        Request request = new Request.Builder()
+        byte[] encoded = gate.isMetered() ? DeepSeekPricing.encode(root) : MAPPER.writeValueAsBytes(root);
+        Request request = new Request.Builder().tag(AtomicBoolean.class, new AtomicBoolean())
                 .url(endpoint)
-                .post(RequestBody.create(MAPPER.writeValueAsString(root), JSON_MEDIA_TYPE))
+                .post(RequestBody.create(encoded, JSON_MEDIA_TYPE))
                 .header(HEADER_AUTHORIZATION, BEARER_PREFIX + apiKey)
                 .build();
         Call call = client.newCall(request);
-        gate.start();
+        if (!gate.isMetered() && !gate.tryPaidStart()) throw new StageGate.Revoked();
+        var ticket = !gate.isMetered() ? com.autovoice.server.contracts.invite.CostTicket.FREE
+                : gate.reserve(DeepSeekPricing.quote(encoded.length));
         activeCall.set(call);
         if (Thread.currentThread().isInterrupted()) call.cancel();
         try (Response response = call.execute()) {
+            if (!response.isSuccessful()) throw new ModelFailure(Failure.HTTP, response.code());
             String body = response.body() == null ? "" : response.body().string();
-            if (!response.isSuccessful()) {
-                throw new LlmException("deepseek llm returned HTTP " + response.code() + ": " + body);
-            }
             JsonNode parsed = MAPPER.readTree(body);
+            if (parsed == null || parsed.isMissingNode()) throw new ModelFailure(Failure.INVALID_JSON);
+            if (parsed.hasNonNull("error")) throw new ModelFailure(Failure.PROVIDER_ERROR);
             JsonNode choices = parsed.path("choices");
-            if (!choices.isArray() || choices.isEmpty()) {
-                throw new LlmException("deepseek llm response has no choices: " + body);
-            }
+            if (!choices.isArray() || choices.isEmpty()) throw new ModelFailure(Failure.MISSING_CHOICES);
             JsonNode choice = choices.get(0);
             JsonNode message = choice.path("message");
             if ("content_filter".equals(choice.path("finish_reason").asText())
@@ -653,6 +738,7 @@ public final class DeepSeekLlmProvider implements LlmProvider, AutoCloseable {
                 ContentSafety.requireAllowed("tool-name", function.path("name").asText(""));
                 ContentSafety.requireAllowed("tool-arguments", function.path("arguments").asText(""));
             }
+            if (!call.isCanceled()) DeepSeekPricing.settle(ticket, parsed.path("usage"));
             return message;
         } finally {
             activeCall.compareAndSet(call, null);
@@ -663,7 +749,7 @@ public final class DeepSeekLlmProvider implements LlmProvider, AutoCloseable {
     private static Reply textReply(JsonNode message) {
         JsonNode content = message.path("content");
         if (content.isMissingNode() || content.isNull() || content.asText().isBlank()) {
-            throw new LlmException("deepseek llm response message has no content or tool_calls: " + message);
+            throw new ModelFailure(Failure.MISSING_CONTENT);
         }
         return Reply.ofText(content.asText());
     }
@@ -697,7 +783,7 @@ public final class DeepSeekLlmProvider implements LlmProvider, AutoCloseable {
             }
             if (EXIT_DIALOGUE_TOOL_NAME.equals(name)) {
                 JsonNode args = VehicleAgentTools.arguments(arguments);
-                if (!args.isObject() || !args.isEmpty()) throw new LlmException("invalid exit_dialogue arguments");
+                if (!args.isObject() || !args.isEmpty()) throw new ModelFailure(Failure.INVALID_TOOL);
                 Intent intent = Intent.of("1.0", "conversation", "exit_dialogue", Map.of(), 1.0,
                         "llm.exit-dialogue", arguments);
                 return Reply.ofAction(intent, "好的，已退出当前对话");
@@ -707,7 +793,7 @@ public final class DeepSeekLlmProvider implements LlmProvider, AutoCloseable {
                 String city = args.path("city").asText("").strip();
                 int days = args.path("days").asInt(1);
                 if (city.isBlank() || city.length() > 30 || days < 1 || days > 3) {
-                    throw new LlmException("invalid plan_travel arguments");
+                    throw new ModelFailure(Failure.INVALID_TOOL);
                 }
                 Intent intent = Intent.of("1.0", "travel", "plan_guide",
                         Map.of("city", SlotValue.stringValue(city), "days", SlotValue.number(days)),
@@ -715,8 +801,7 @@ public final class DeepSeekLlmProvider implements LlmProvider, AutoCloseable {
                 return Reply.ofAction(intent, "正在生成" + city + days + "日游攻略");
             }
         }
-        throw new LlmException("deepseek llm called unexpected tool: "
-                + toolCalls.path(0).path("function").path("name").asText(""));
+        throw new ModelFailure(Failure.UNSUPPORTED);
     }
 
     private static Reply carControlReply(String arguments, String turnId) throws IOException {
@@ -724,20 +809,20 @@ public final class DeepSeekLlmProvider implements LlmProvider, AutoCloseable {
         String domain = args.path("domain").asText("");
         String action = args.path("action").asText("");
         if (domain.isBlank() || action.isBlank()) {
-            throw new LlmException("deepseek llm car_control missing domain/action: " + arguments);
+            throw new ModelFailure(Failure.INVALID_TOOL);
         }
         if ("climate".equals(domain)) return semanticText(turnId, "clarify", "请再说一次需要的空调设置");
-        if (!VehicleAgentTools.validWindowCommand(args)) throw new LlmException("unsupported car_control arguments");
+        if (!VehicleAgentTools.validWindowCommand(args)) throw new ModelFailure(Failure.UNSUPPORTED);
         Intent intent = Intent.of("1.0", domain, action, Map.of(), 1.0, INTENT_SOURCE, arguments);
         return Reply.ofAction(intent, SpeakTexts.speak(intent));
     }
 
     private String runTool(ToolExecutor executor, String callId, String name, String argumentsJson,ToolCallTrace trace) {
         if (Thread.currentThread().isInterrupted()) {
-            throw new LlmException("tool call cancelled before execution: " + name);
+            throw new ModelFailure(Failure.INVALID_TOOL);
         }
         if (executor == null) {
-            throw new LlmException("工具执行不可用");
+            throw new ModelFailure(Failure.INVALID_TOOL);
         }
         return executor.executeCall(callId, name, argumentsJson, trace);
     }

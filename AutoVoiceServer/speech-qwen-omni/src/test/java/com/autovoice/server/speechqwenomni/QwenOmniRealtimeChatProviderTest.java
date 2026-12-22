@@ -1,6 +1,9 @@
 package com.autovoice.server.speechqwenomni;
 
 import com.autovoice.server.contracts.Intent;
+import com.autovoice.server.contracts.StageGate;
+import com.autovoice.server.contracts.invite.CostLedger.Amount;
+import com.autovoice.server.contracts.invite.CostTicket;
 import com.autovoice.server.contracts.RealtimeChatSession;
 import com.autovoice.server.contracts.RealtimeChatSink;
 import com.autovoice.server.contracts.SessionContext;
@@ -108,6 +111,8 @@ class QwenOmniRealtimeChatProviderTest {
         assertFalse(clientEvents.stream().anyMatch(value -> value.contains("response.cancel")));
 
         JsonNode update = JSON.readTree(clientEvents.get(0));
+        assertFalse(update.path("session").has("max_tokens"));
+        assertFalse(update.path("session").has("max_response_output_tokens"));
         assertEquals("session.update", update.path("type").asText());
         assertEquals("semantic_vad", update.at("/session/turn_detection/type").asText());
         assertTrue(update.at("/session/enable_input_audio_transcription").asBoolean());
@@ -166,14 +171,19 @@ class QwenOmniRealtimeChatProviderTest {
     private static final String UPDATED = "{\"type\":\"session.updated\"}";
     private static final String ERROR = "{\"type\":\"error\",\"error\":{\"message\":\"rejected\"}}";
 
-    private CompletableFuture<WebSocket> peer() {
+    private CompletableFuture<WebSocket> peer() { return peer(new AtomicReference<>()); }
+
+    private CompletableFuture<WebSocket> peer(AtomicReference<String> sentUpdate) {
         CompletableFuture<WebSocket> update = new CompletableFuture<>();
         server.enqueue(new MockResponse().withWebSocketUpgrade(new WebSocketListener() {
             @Override public void onOpen(WebSocket ws, Response response) {
                 ws.send("{\"type\":\"session.created\"}");
             }
             @Override public void onMessage(WebSocket ws, String text) {
-                if (text.contains("session.update")) update.complete(ws);
+                if (text.contains("session.update")) {
+                    sentUpdate.set(text);
+                    update.complete(ws);
+                }
             }
             @Override public void onClosing(WebSocket ws, int code, String reason) { ws.close(code, reason); }
         }));
@@ -271,6 +281,143 @@ class QwenOmniRealtimeChatProviderTest {
             assertTrue(done.await(2, TimeUnit.SECONDS));
             assertEquals(List.of("exitfalse", "exit chattrue", "exit chat", "exit_chat"), events);
         }
+    }
+
+    private static final String USAGE = """
+            {"input_tokens":7,"output_tokens":5,"total_tokens":12,
+             "input_tokens_details":{"text_tokens":3,"audio_tokens":4},
+             "output_tokens_details":{"text_tokens":2,"audio_tokens":3}}
+            """;
+
+    private static String created(String id) {
+        return "{\"type\":\"response.created\",\"response\":{\"id\":\"" + id + "\"}}";
+    }
+
+    private static String done(String id, String status, String usage) {
+        return "{\"type\":\"response.done\",\"response\":{\"id\":\"" + id
+                + "\",\"status\":\"" + status + "\",\"usage\":" + usage + "}}";
+    }
+
+    @Test void interruptedAndDuplicateReceiptsSettleOriginalTicketsOnly() throws Exception {
+        var sentUpdate = new AtomicReference<String>();
+        var audio = new CopyOnWriteArrayList<byte[]>();
+        var update = peer(sentUpdate);
+        update.thenAccept(ws -> ws.send(UPDATED));
+        var settled = new CopyOnWriteArrayList<Integer>();
+        var amounts = new CopyOnWriteArrayList<Amount>();
+        var count = new AtomicInteger();
+        var complete = new CountDownLatch(1);
+        try (var session = provider().open(context(), new RealtimeChatSink() {
+            public boolean metered() { return true; }
+            public CostTicket reserveResponse() {
+                int index = count.incrementAndGet();
+                return amount -> { settled.add(index); amounts.add(amount); };
+            }
+            public void onChunk(byte[] pcm) { audio.add(pcm); }
+            public void onComplete(String text, Intent intent, String asr) { complete.countDown(); }
+        })) {
+            var config = JSON.readTree(sentUpdate.get()).required("session");
+            assertEquals(JSON.getNodeFactory().numberNode(2048), config.required("max_tokens"));
+            assertFalse(config.has("max_response_output_tokens"));
+            var ws = update.get();
+            ws.send(created("a"));
+            ws.send("{\"type\":\"input_audio_buffer.speech_started\"}");
+            ws.send(created("b"));
+            ws.send(created("b"));
+            ws.send(created("c"));
+            ws.send(done("b", "cancelled", USAGE));
+            ws.send(done("b", "cancelled", USAGE));
+            ws.send(done("x", "completed", USAGE));
+            ws.send(done("a", "cancelled", "null"));
+            ws.send(done("a", "cancelled", USAGE));
+            ws.send("{\"type\":\"response.audio.delta\",\"response_id\":\"a\",\"delta\":\"AQI=\"}");
+            ws.send("{\"type\":\"response.audio.delta\",\"response_id\":\"c\",\"delta\":\"AwQ=\"}");
+            ws.send(done("c", "completed", "null"));
+            assertTrue(complete.await(2, TimeUnit.SECONDS));
+            assertEquals(1, audio.size());
+            assertArrayEquals(new byte[]{3, 4}, audio.getFirst());
+            assertEquals(3, count.get());
+            assertEquals(List.of(2, 1), settled);
+            assertEquals(new Amount(1_370_000L, 3, 2, 4, 3, 0, 1), amounts.getFirst());
+        }
+    }
+
+    @Test void blockedReservationDoesNotBlockLocalCloseAndQueuedReceiptsStillSettle() throws Exception {
+        var update = peer();
+        update.thenAccept(ws -> ws.send(UPDATED));
+        var entered = new CountDownLatch(1);
+        var release = new CountDownLatch(1);
+        var settled = new CountDownLatch(1);
+        var playback = new AtomicInteger();
+        try (var session = provider().open(context(), new RealtimeChatSink() {
+            public boolean metered() { return true; }
+            public CostTicket reserveResponse() {
+                entered.countDown();
+                try { release.await(3, TimeUnit.SECONDS); }
+                catch (InterruptedException e) { throw new IllegalStateException(); }
+                return amount -> settled.countDown();
+            }
+            public void onComplete(String text, Intent intent, String asr) { playback.incrementAndGet(); }
+        })) {
+            var ws = update.get();
+            ws.send(created("a"));
+            assertTrue(entered.await(2, TimeUnit.SECONDS));
+            ws.send(done("a", "completed", USAGE));
+            session.close();
+            release.countDown();
+            assertTrue(settled.await(2, TimeUnit.SECONDS));
+            assertEquals(0, playback.get());
+        } finally { release.countDown(); }
+    }
+
+    @Test void refusalStopsOutputAndClosesUpstream() throws Exception {
+        var update = peer();
+        update.thenAccept(ws -> ws.send(UPDATED));
+        var closed = new CompletableFuture<Throwable>();
+        var output = new AtomicInteger();
+        try (var session = provider().open(context(), new RealtimeChatSink() {
+            public boolean metered() { return true; }
+            public CostTicket reserveResponse() { throw new StageGate.Revoked(); }
+            public void onChunk(byte[] pcm) { output.incrementAndGet(); }
+            public void onSessionClosed(Throwable error) { closed.complete(error); }
+        })) {
+            var ws = update.get();
+            ws.send(created("a"));
+            ws.send("{\"type\":\"response.audio.delta\",\"response_id\":\"a\",\"delta\":\"AQI=\"}");
+            assertTrue(closed.get(2, TimeUnit.SECONDS) instanceof StageGate.Revoked);
+            assertEquals(0, output.get());
+        }
+    }
+
+    @Test void overrunSettlesUnclampedAndInvalidOrAmbiguousReceiptsStayHeld() throws Exception {
+        var values = new CopyOnWriteArrayList<Amount>();
+        var charges = new RealtimeChatCharges(new RealtimeChatSink() {
+            public CostTicket reserveResponse() { return values::add; }
+        });
+        charges.created("bad");
+        charges.done("bad", JSON.readTree(USAGE.replace("12", "10")));
+        charges.created("missing");
+        charges.done("missing", JSON.readTree("{}"));
+        charges.created("");
+        charges.done("", JSON.readTree(USAGE));
+        assertTrue(values.isEmpty());
+        charges.created("over");
+        var over = JSON.readTree(USAGE.replace("12", "6009").replace(":5,", ":6002,")
+                .replace("audio_tokens\":3", "audio_tokens\":6000"));
+        assertThrows(IllegalStateException.class, () -> charges.done("over", over));
+        charges.done("over", over);
+        assertEquals(List.of(new Amount(1_800_470_000L, 3, 2, 4, 6000, 0, 1)), values);
+    }
+
+    @Test void outputStopsBeforeUnboundedTranscriptOrAudio() {
+        var charges = new RealtimeChatCharges(new RealtimeChatSink() {});
+        charges.created("a");
+        charges.created("b");
+        var text = JSON.createObjectNode().put("delta", "a".repeat(4096));
+        charges.delta("a", "response.audio_transcript.delta", text);
+        assertThrows(IllegalStateException.class, () -> charges.delta("a", "response.audio_transcript.delta", text));
+        var audio = JSON.createObjectNode().put("delta", "a".repeat(1_920_001));
+        assertThrows(IllegalStateException.class, () -> charges.delta("b", "response.audio.delta", audio));
     }
 
     private QwenOmniRealtimeChatProvider provider() {

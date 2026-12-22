@@ -9,6 +9,7 @@ java {
 }
 
 dependencies {
+    implementation(libs.sqlite.jdbc)
     implementation(project(":content-safety"))
     implementation(project(":contracts"))
     implementation(project(":agent-loop"))

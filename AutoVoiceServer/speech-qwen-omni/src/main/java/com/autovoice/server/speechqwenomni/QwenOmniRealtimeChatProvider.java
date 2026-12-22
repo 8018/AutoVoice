@@ -17,11 +17,14 @@ import okhttp3.WebSocketListener;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
 
+import java.util.ArrayDeque;
 import java.util.Base64;
 import java.util.Map;
 import java.util.Objects;
 import java.util.UUID;
 import java.util.concurrent.CountDownLatch;
+import java.util.concurrent.ArrayBlockingQueue;
+import java.util.concurrent.ThreadPoolExecutor;
 import java.util.concurrent.TimeUnit;
 import java.util.concurrent.atomic.AtomicLong;
 import java.util.concurrent.atomic.AtomicReference;
@@ -70,6 +73,7 @@ public final class QwenOmniRealtimeChatProvider {
                                         String model, String voice, Supplier<String> systemPrompt,
                                         String endpointTemplate) {
         this.client = Objects.requireNonNull(client, "client").newBuilder()
+                .retryOnConnectionFailure(false).followRedirects(false)
                 .readTimeout(0, TimeUnit.MILLISECONDS)
                 .callTimeout(0, TimeUnit.MILLISECONDS)
                 .pingInterval(15, TimeUnit.SECONDS)
@@ -115,7 +119,15 @@ public final class QwenOmniRealtimeChatProvider {
         private final AtomicLong inputs = new AtomicLong();
         private final AtomicLong outputs = new AtomicLong();
 
-        // Only OkHttp's serial reader mutates configuration and response fields.
+        // Keep ordered reservation and settlement I/O off OkHttp and gateway writer threads.
+        // Let the worker expire after idle, including after a local close with late receipts.
+        private final ThreadPoolExecutor events = new ThreadPoolExecutor(0, 1, 1, TimeUnit.SECONDS,
+                new ArrayBlockingQueue<>(128), Thread.ofVirtual().name("chat-events-", 0).factory());
+        private final RealtimeChatCharges charges;
+        private final ArrayDeque<byte[]> heldPcm = new ArrayDeque<>();
+        private boolean admitting;
+        private int heldBytes;
+
         private boolean updateSent;
         private String responseId;
         private boolean audioStarted;
@@ -124,6 +136,7 @@ public final class QwenOmniRealtimeChatProvider {
 
         private RealtimeSession(SessionContext context, RealtimeChatSink sink) {
             this.sink = sink;
+            charges = sink.metered() ? new RealtimeChatCharges(sink) : null;
             sessionTag = Integer.toHexString(Objects.hashCode(context == null ? null : context.sessionId()));
             trace("opening");
         }
@@ -163,16 +176,51 @@ public final class QwenOmniRealtimeChatProvider {
                     connected.countDown();
                     return;
                 }
-                if (state.get() != State.READY) return;
+                if (charges == null) handle(type, event);
+                else if (state.get() == State.READY || "response.done".equals(type)) {
+                    events.execute(() -> handle(type, event));
+                }
+            } catch (Exception error) {
+                failSession(error);
+            }
+        }
+
+        private void handle(String type, JsonNode event) {
+            try {
                 // An empty id represents an ordered peer without ids. Null means no active response.
                 String id = event.path("response_id").asText(event.at("/response/id").asText(""));
+                if (charges != null && type.startsWith("response.")) {
+                    JsonNode response = event.path("response");
+                    if (response.has("id") && !id.equals(response.path("id").textValue()) ||
+                            event.has("response_id") && !id.equals(event.path("response_id").textValue())) {
+                        throw new IllegalStateException("ambiguous chat response");
+                    }
+                    if ("response.done".equals(type)) charges.done(id, response.path("usage"));
+                }
+                if (state.get() != State.READY) return;
+                if (charges != null && type.startsWith("response.") && type.endsWith(".delta")) {
+                    charges.delta(id, type, event);
+                }
                 if (type.startsWith("response.") && !"response.created".equals(type)
                         && !id.equals(responseId)) return;
                 switch (type) {
-                    case "response.created" -> resetResponse(id);
+                    case "response.created" -> {
+                        if (charges != null) {
+                            synchronized (heldPcm) { admitting = true; }
+                            boolean created = charges.created(id);
+                            resumeAudio();
+                            if (!created) return;
+                        }
+                        resetResponse(id);
+                    }
                     case "input_audio_buffer.speech_started" -> {
                         resetResponse(null);
                         sink.onUserSpeechStarted();
+                        if (charges != null) {
+                            synchronized (heldPcm) { admitting = true; }
+                            charges.speechStarted();
+                            resumeAudio();
+                        }
                     }
                     case "conversation.item.input_audio_transcription.delta" -> {
                         String preview = event.path("text").asText("")
@@ -201,6 +249,8 @@ public final class QwenOmniRealtimeChatProvider {
                     }
                     case "response.audio_transcript.done" -> {
                         String complete = event.path("transcript").asText(transcript.toString());
+                        if (charges != null && complete.getBytes(java.nio.charset.StandardCharsets.UTF_8).length > 4096)
+                            throw new IllegalStateException("chat transcript limit");
                         transcript.setLength(0);
                         transcript.append(complete);
                         if (!complete.isBlank()) sink.onReplyText(complete, true);
@@ -257,6 +307,36 @@ public final class QwenOmniRealtimeChatProvider {
 
         @Override public void appendAudio(byte[] pcm16k) {
             if (state.get() != State.READY || pcm16k == null || pcm16k.length == 0) return;
+            synchronized (heldPcm) {
+                if (admitting) {
+                    if (heldPcm.size() >= 64 || pcm16k.length > 64 * 1024 - heldBytes) {
+                        throw new IllegalStateException("chat admission backlog");
+                    }
+                    heldPcm.addLast(pcm16k);
+                    heldBytes += pcm16k.length;
+                    return;
+                }
+            }
+            sendAudio(pcm16k);
+        }
+
+        private void resumeAudio() {
+            while (state.get() == State.READY) {
+                byte[] next;
+                synchronized (heldPcm) {
+                    next = heldPcm.pollFirst();
+                    if (next == null) {
+                        admitting = false;
+                        return;
+                    }
+                    heldBytes -= next.length;
+                }
+                sendAudio(next);
+            }
+        }
+
+        private void sendAudio(byte[] pcm16k) {
+            if (state.get() != State.READY) return;
             ObjectNode event = event("input_audio_buffer.append");
             event.put("audio", Base64.getEncoder().encodeToString(pcm16k));
             WebSocket ws = socket.get();
@@ -316,6 +396,8 @@ public final class QwenOmniRealtimeChatProvider {
             ArrayNode modalities = session.putArray("modalities");
             modalities.add("text").add("audio");
             session.put("voice", voice);
+            // Caps returned content only. Keep local stream guards and settle full reported usage.
+            if (charges != null) session.put("max_tokens", 2048);
             session.put("instructions", configuredPrompt());
             session.put("enable_input_audio_transcription", true);
             session.putObject("input_audio_transcription")

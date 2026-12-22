@@ -37,4 +37,10 @@ public interface NavigationTurns {
         return gate.tryStart() ? complete(context, text, utteranceId, model) : OperationSink.revoked();
     }
     CompletableFuture<Map<String,Object>> query(Connection connection, Map<String,Object> request);
+
+    default CompletableFuture<Map<String,Object>> query(Connection connection, Map<String,Object> request,
+                                                         StageGate gate) {
+        gate.start();
+        return query(connection, request);
+    }
 }

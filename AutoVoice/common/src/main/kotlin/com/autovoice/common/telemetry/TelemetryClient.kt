@@ -1,5 +1,6 @@
 package com.autovoice.common.telemetry
 
+import com.autovoice.common.invite.UploadHeaders
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
@@ -61,13 +62,43 @@ class TelemetryClient(
     private val diskBuffer: RingDiskBuffer? = null,
     /** Periodic health-only heartbeat when the buffer is empty; 0 disables. */
     private val heartbeatIntervalMs: Long = DEFAULT_HEARTBEAT_INTERVAL_MS,
+    private val diagnosticConsent: () -> Boolean = { false },
+    private val audioConsent: () -> Boolean = { false },
+    uploadHeaders: (suspend (String, String) -> UploadHeaders)? = null,
 ) {
-    private val uploader = if (enabled) {
+    private fun permitted() = enabled && diagnosticConsent()
+    @Volatile private var generation = 0L
+    private val newUploader = {
+        val epoch = generation
         TelemetryUploadDispatcher(
-            scope, TelemetryTransport.create(okHttp, baseUrl), warn = warn, buffer = diskBuffer,
+            scope, TelemetryTransport.create(okHttp, baseUrl, uploadHeaders) { audio ->
+                epoch == generation && permitted() && (!audio || audioConsent())
+            }, warn = warn, buffer = diskBuffer.takeIf { uploadHeaders == null },
         )
-    } else {
-        null
+    }
+    private var currentUploader: TelemetryUploadDispatcher? = null
+    private val uploader: TelemetryUploadDispatcher?
+        get() = if (!permitted() || closed) null else currentUploader ?: newUploader().also { currentUploader = it }
+
+    init {
+        // Invitation uploads never restore a queue from another login or origin.
+        if (!permitted() || uploadHeaders != null) diskBuffer?.clear()
+        else if (diskBuffer != null) currentUploader = newUploader()
+    }
+
+    @Synchronized
+    fun revokeConsent() {
+        generation++
+        currentUploader?.revoke()
+        currentUploader = null
+        rounds.clear()
+        lastSeq.clear()
+        recordSessions.clear()
+        recordEntryTypes.clear()
+        firstFeedbackTurns.clear()
+        spanStarts.clear()
+        activeUtteranceId = ""
+        sessionId = ""
     }
 
     /** barge-in 允许旧轮候选与新轮重叠，因此 telemetry 也按 utteranceId 并发持有。 */
@@ -103,7 +134,7 @@ class TelemetryClient(
 
     @Synchronized
     fun onSessionId(id: String) {
-        if (!enabled || closed) return
+        if (!permitted() || closed) return
         sessionId = id
     }
 
@@ -114,7 +145,7 @@ class TelemetryClient(
      */
     @Synchronized
     fun begin(utteranceId: String, entryType: String = source) {
-        if (!enabled || closed) return
+        if (!permitted() || closed) return
         if (utteranceId.isBlank()) return
         if (rounds.size >= MAX_OPEN_ROUNDS && utteranceId !in rounds) {
             end(rounds.keys.first(), "capacity_evicted")
@@ -132,7 +163,7 @@ class TelemetryClient(
     /** 追加一条事件到当前轮（未 [begin] 时丢弃，防御）。 */
     @Synchronized
     fun record(stage: String, level: String, payload: Map<String, Any?>) {
-        if (!enabled || closed) return
+        if (!permitted() || closed) return
         val round = rounds[activeUtteranceId] ?: return
         if (!claimFirstFeedback(stage, round.utteranceId)) return
         round.events.add(
@@ -151,7 +182,7 @@ class TelemetryClient(
      */
     @Synchronized
     fun recordFor(utteranceId: String, stage: String, level: String, payload: Map<String, Any?>) {
-        if (!enabled || closed) return
+        if (!permitted() || closed) return
         val round = rounds[utteranceId]
         if (round != null) {
             if (!claimFirstFeedback(stage, utteranceId)) return
@@ -197,7 +228,7 @@ class TelemetryClient(
         durationMs: Long,
         sessionId: String? = null,
     ) {
-        if (!enabled || closed) return
+        if (!permitted() || closed) return
         val captured = sessionId ?: this.sessionId
         recordNavigationLocked(
             turnId?.takeIf { it.isNotBlank() }, operationUid, operation, outcome, durationMs,
@@ -206,13 +237,14 @@ class TelemetryClient(
     }
 
     private fun navigationRecorderInternal(turnIdProvider: (() -> String?)?): ((String, String, String, Long) -> Unit)? {
-        if (!enabled || closed) return null
+        if (!permitted() || closed) return null
+        val epoch = generation
         val session = sessionId
         val start = clock()
         val triggerTurnId = runCatching { turnIdProvider?.invoke() }.getOrNull()?.takeIf { it.isNotBlank() }
         return { id, operation, outcome, elapsed ->
             synchronized(this) {
-                if (!closed) {
+                if (!closed && epoch == generation && permitted()) {
                     recordNavigationLocked(triggerTurnId, id, operation, outcome, elapsed, session, start)
                 }
             }
@@ -280,7 +312,7 @@ class TelemetryClient(
     /** 收包并 POST /api/telemetry/round（异步；utteranceId 与 begin 不一致时不收）。 */
     @Synchronized
     fun end(utteranceId: String, reason: String? = null) {
-        if (!enabled || closed) return
+        if (!permitted() || closed) return
         val round = rounds.remove(utteranceId) ?: return
         if (reason != null) {
             round.events.add(
@@ -314,14 +346,14 @@ class TelemetryClient(
 
     @Synchronized
     fun finishOpenRounds(reason: String) {
-        if (!enabled || closed) return
+        if (!permitted() || closed) return
         rounds.keys.toList().forEach { end(it, reason) }
     }
 
     /** Health-only v2 envelope (no events) so the server still sees complete counters when idle. */
     @Synchronized
     fun heartbeat() {
-        if (!enabled || closed || !v2Enabled) return
+        if (!permitted() || closed || !v2Enabled) return
         uploader?.postEnvelope(envelope(emptyList()), turn = false)
     }
 
@@ -334,13 +366,14 @@ class TelemetryClient(
         rounds.clear()
         activeUtteranceId = ""
         heartbeatJob?.cancel()
-        uploader?.close()
+        if (permitted()) currentUploader?.close() else revokeConsent()
     }
 
     /** 单独上传 VAD 后 PCM（multipart：utteranceId + deviceId + <id>.pcm，异步）。 */
     @Synchronized
     fun uploadAudio(utteranceId: String, pcm: ByteArray) {
-        if (!enabled || closed) return
+        if (!permitted() || closed) return
+        if (!audioConsent()) return
         uploader?.postAudio(utteranceId, deviceId, pcm)
     }
 

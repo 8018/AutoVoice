@@ -72,7 +72,7 @@ final class GatewayTurnCoordinator {
     private GatewayConnection.Owner claim(GatewayConnection st, TurnRef ref, SessionContext context,
                                           TurnOutputPermit permit, boolean legacy) {
         return new GatewayConnection.Owner(context, permit, new TurnCompletion(st, ref, permit, downlink, legacy),
-                new GatewayConnection.Operations());
+                new GatewayConnection.Operations(st));
     }
 
     GatewayTurnCoordinator(GatewayDownlink downlink, OnlineSpeechProvider online, NluService nlu,
@@ -133,8 +133,14 @@ final class GatewayTurnCoordinator {
             input = st.capture;
             if (input == null || input.sealed || !input.owner.permit().allowsOutput()) return;
             overflow = (long) input.pcm.size() + bytes.length > maxAudioBytes;
-            if (!overflow) input.pcm.writeBytes(bytes);
             stream = input.stream;
+        }
+        if (!overflow) {
+            if (!st.chargeAudio(bytes.length)) return;
+            synchronized (st.turns) {
+                if (st.closed || st.capture != input || input.sealed || !input.owner.permit().allowsOutput()) return;
+                input.pcm.writeBytes(bytes);
+            }
         }
         if (overflow) {
             input.owner.completion().reject(out -> out.sendError(st.session, input.owner.context(),
@@ -148,7 +154,7 @@ final class GatewayTurnCoordinator {
                     input.stream = null;
                 }
                 GatewayConnection.cancelStream(stream);
-                LOG.warn("streaming ASR append failed; batch fallback on audio_end", error);
+                LOG.warn("streaming ASR append failed; batch fallback on audio_end");
             }
         }
     }
@@ -234,7 +240,7 @@ final class GatewayTurnCoordinator {
                 var owner = claim(st, registration.ref(), context, registration.permit(), legacy);
                 st.owners.put(registration.ref(), owner);
                 previous = st.capture;
-                var trace = new AsrTurnTrace(recorder, id, providerId,
+                var trace = new AsrTurnTrace(st.scopeRecorder(recorder), id, providerId,
                         com.autovoice.server.contracts.NavigationTurns.protects(context));
                 input = new GatewayConnection.Capture(registration.ref(), owner, trace, legacy);
                 st.capture = input;
@@ -254,6 +260,19 @@ final class GatewayTurnCoordinator {
             return;
         }
         if (!input.owner.completion().active()) return;
+        if (st.lease != null) {
+            var pending = new java.lang.ref.WeakReference<>(input);
+            var connection = new java.lang.ref.WeakReference<>(st);
+            scheduler.schedule(() -> Thread.startVirtualThread(() -> {
+                var current = connection.get();
+                var capture = pending.get();
+                if (current == null || capture == null) return;
+                synchronized (current.turns) {
+                    if (current.capture != capture) return;
+                }
+                abortCapture(current, capture);
+            }), 60, TimeUnit.SECONDS);
+        }
         LOG.info("audio_start_received recordId={} hasLocationContext={} hasCoordinates={} usableFix={}",
                 id, payload.containsKey("locationContext"),
                 payload.containsKey("latitude") && payload.containsKey("longitude"),
@@ -262,8 +281,10 @@ final class GatewayTurnCoordinator {
             // The streaming provider may prepare a travel task before arbitration finishes.
             // Keep its document outlet, but never release answer audio/text before the gate.
             OnlineAudioSink documentSink = streams.streamSink(st.session, st, context, input.ref, input.owner.permit());
+            var stages = input.owner.operations();
             var opened = online.openStream(context, id,
-                    new OnlineAudioSink() {
+                    new OperationSink.StageSource() {
+                        @Override public OperationSink.Authority stages() { return stages; }
                         @Override public void onDocument(String operation, String text) {
                             documentSink.onDocument(operation, text);
                         }
@@ -283,7 +304,7 @@ final class GatewayTurnCoordinator {
             GatewayConnection.cancelStream(opened);
         } catch (RuntimeException error) {
             input.trace.useBatch("streaming_start_failed", error);
-            LOG.warn("streaming ASR start failed; batch fallback on audio_end", error);
+            LOG.warn("streaming ASR start failed; batch fallback on audio_end");
         }
         // audio_start only creates a recognition candidate. VAD alone must not supersede the
         // currently processing business turn; ASR/semantic admission calls confirm.
@@ -523,7 +544,7 @@ final class GatewayTurnCoordinator {
             dialogueEndpoint.request(st.session,context,event,st.dialoguePending,st.dialogueGate,
                     () -> dialogueCurrent(st, context),
                     () -> st.turns.snapshot().highWater() == order,
-                    () -> targets.forEach(ref -> cancel(st, ref)));
+                    () -> targets.forEach(ref -> cancel(st, ref)), () -> st.lease == null || st.lease.revalidate());
         }
     }
 
@@ -665,10 +686,15 @@ final class GatewayTurnCoordinator {
             SegmentPipeline.SegmentResult result;
             try {
                 if (work.textRequest() != null) {
+                    if (st.lease != null && !st.lease.revalidate()) return;
                     result = textEndpoint.process(work.textRequest(), ctx,
                             work.outputPermit().revoked(),
                             streams.streamSink(session, st, ctx, work.ref(), work.outputPermit()), nlu, processing.arbiter(), work.deadline());
                 } else {
+                    if (st.lease != null && !st.lease.revalidate()) {
+                        GatewayConnection.cancelStream(inputStream);
+                        return;
+                    }
                     var output = streams.streamSink(session, st, ctx, work.ref(), work.outputPermit());
                     CompletableFuture<OnlineSpeechResult> onlineCandidate = null;
                     if (inputStream != null) {
@@ -683,7 +709,7 @@ final class GatewayTurnCoordinator {
                         }
                         catch (RuntimeException error) {
                             work.asrTrace().onFailure(error);
-                            LOG.warn("streaming ASR finish failed; turn will not be replayed as batch", error);
+                            LOG.warn("streaming ASR finish failed; turn will not be replayed as batch");
                             onlineCandidate = CompletableFuture.failedFuture(error);
                         }
                     }
@@ -696,7 +722,7 @@ final class GatewayTurnCoordinator {
                 }
             } catch (RuntimeException e) {
                 if (work.textRequest() != null) {
-                    LOG.warn("text request failed: segment={}", segmentId, e);
+                    LOG.warn("text request failed: TEXT_PROCESS_FAILED");
                     if (work.outputPermit().allowsOutput()) {
                         work.completion().error(out -> out.sendTextError(session, ctx, "TEXT_PROCESS_FAILED",
                                 "text request failed", segmentId, work.textRequest().requestId()));

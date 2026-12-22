@@ -1,5 +1,6 @@
 package com.autovoice.server.speechqwenomni;
 
+import com.autovoice.server.contracts.invite.ProviderPricing;
 import com.autovoice.server.contracts.StageGate;
 import com.autovoice.server.contracts.AsrProvider;
 import com.autovoice.server.contracts.DialogueControlNlu;
@@ -147,8 +148,9 @@ public final class HybridBusinessChatSpeechProvider
         CompletableFuture<String> transcript;
         try {
             transcript = CompletableFuture.supplyAsync(() -> {
-                OperationSink.stages(audioSink).start();
+                var ticket = OperationSink.stages(audioSink).reserve(ProviderPricing.ASR);
                 String text = asr.transcribe(pcm16k, context);
+                if (text != null && !text.isBlank()) ticket.settle(ProviderPricing.fixed(ProviderPricing.ASR));
                 return text == null ? "" : text.trim();
             }, asrWorkers);
         } catch (java.util.concurrent.RejectedExecutionException error) {
@@ -192,6 +194,7 @@ public final class HybridBusinessChatSpeechProvider
         if (isChatting(context) || !(asr instanceof StreamingAsrProvider streaming)) {
             return null;
         }
+        var ticket = OperationSink.stages(audioSink).reserve(ProviderPricing.ASR);
         StreamingAsrSession session = streaming.start(context, asrSink);
         return new OperationSink.Stream() {
             @Override public synchronized void append(byte[] chunk) {
@@ -205,6 +208,7 @@ public final class HybridBusinessChatSpeechProvider
                     if (text == null || text.isBlank()) {
                         return CompletableFuture.failedFuture(new IllegalStateException("ASR returned blank text"));
                     }
+                    ticket.settle(ProviderPricing.fixed(ProviderPricing.ASR));
                     return track(context, utteranceId, output, route(
                             context, utteranceId, text.trim(), text.trim(), output));
                 });
@@ -395,6 +399,10 @@ public final class HybridBusinessChatSpeechProvider
             throw new IllegalStateException("Qwen Realtime chat is not configured");
         }
         RealtimeChatSink controlled = new RealtimeChatSink() {
+            @Override public boolean metered() { return sink.metered(); }
+            @Override public com.autovoice.server.contracts.invite.CostTicket reserveResponse() {
+                return sink.reserveResponse();
+            }
             @Override public void onUserTranscript(String text, boolean isFinal) {
                 sink.onUserTranscript(text, isFinal);
             }

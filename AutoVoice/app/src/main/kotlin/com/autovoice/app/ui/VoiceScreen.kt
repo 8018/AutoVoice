@@ -66,6 +66,7 @@ fun VoiceScreen(
     navigationPanel: @Composable () -> Unit = {},
     assistant: @Composable () -> Unit = {},
     systemAssistant: Boolean = false,
+    cloudSettings: @Composable (Boolean) -> Unit = {},
 ) {
     if (!state.assemblyReady) {
         Column(
@@ -76,6 +77,7 @@ fun VoiceScreen(
                 .padding(horizontal = 18.dp, vertical = 16.dp),
             verticalArrangement = Arrangement.spacedBy(14.dp),
         ) {
+            cloudSettings(true)
             assistant()
             navigationPanel()
             CockpitCard {
@@ -113,6 +115,7 @@ fun VoiceScreen(
         if (state.chatMode) {
             Text(if (state.chatReady) CHAT_MODE_HINT else "连接后请再说一次。", style = MaterialTheme.typography.bodyMedium)
         }
+        cloudSettings(settingsOpen)
         state.chatError?.let { Text(it, color = MaterialTheme.colorScheme.error) }
         assistant()
         navigationPanel()

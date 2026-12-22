@@ -204,7 +204,7 @@ public final class SegmentPipeline {
                     : online.process(pcm, ctx, utteranceId, audioGate, fork);
         } catch (RuntimeException e) {
             audioGate.abort(e);
-            recordOnlineStartFailure(e, pcm, utteranceId, onlineStart, NavigationTurns.protects(ctx));
+            recordOnlineStartFailure(utteranceId, onlineStart);
             return fallback(ctx, utteranceId, REASON_ASR_FAILED);
         }
         CompletableFuture<Reply> replyF = onlineF.handle((value, error) -> {
@@ -265,7 +265,7 @@ public final class SegmentPipeline {
         } catch (Exception e) {
             onlineF.cancel(true);
             audioGate.abort(e);
-            LOG.error("arbitration failed (utt={}) → arbitration_failed_fallback", utteranceId, e);
+            LOG.error("arbitration_failed_fallback");
             SegmentResult result = fallback(ctx, utteranceId, REASON_ARBITRATION_FAILED);
             return audioGate.streamed() ? result.asStreamed() : result;
         }
@@ -296,13 +296,10 @@ public final class SegmentPipeline {
         }
     }
 
-    private void recordOnlineStartFailure(RuntimeException error, byte[] pcm,
-                                          String utteranceId, long start, boolean redact) {
-        Throwable cause = error.getCause() == null ? error : error.getCause();
-        LOG.error("{} online speech failed before candidate start (pcm={}B utt={})",
-                online.id(), pcm.length, utteranceId, redact ? null : cause);
+    private void recordOnlineStartFailure(String utteranceId, long start) {
+        LOG.error("online speech failed before candidate start");
         recorder.record(utteranceId, TelemetryStages.CLOUD_ASR, "warn",
-                Map.of("backend", online.id(), "error", redact ? cause.getClass().getSimpleName() : String.valueOf(cause.getMessage()),
+                Map.of("backend", online.id(), "error", "provider_error",
                         "durationMs", elapsedMs(start)));
     }
 

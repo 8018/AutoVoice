@@ -16,12 +16,35 @@ final class TurnOutputPermitTest {
         new GatewayConnection.Owner(null, permit, null, operations);
         operations.bindDeadline(new TurnDeadline(42, now::get));
         assertTrue(operations.tryStart());
-        operations.admitTravel(() -> {});
+        assertTrue(operations.claimTravel() != null);
+        operations.admitTravel(() -> {}, () -> true);
         now.set(42);
         assertTrue(operations.active());
         assertTrue(permit.allowsOutput());
         assertFalse(operations.tryStart());
-        operations.finishLegacyDocument();
+        operations.finishDocument();
+        assertFalse(operations.active());
+    }
+
+    @Test
+    void completedRegistrationsDetachAndLateRegistrationsCancelImmediately() throws Exception {
+        var operations = new GatewayConnection.Operations();
+        new GatewayConnection.Owner(null, new TurnOutputPermit("u", "s"), null, operations);
+        var calls = new java.util.concurrent.atomic.AtomicInteger();
+        Runnable cancel = () -> {
+            assertFalse(Thread.holdsLock(operations));
+            calls.incrementAndGet();
+        };
+        var detached = operations.onCancel(cancel);
+        operations.onCancel(cancel);
+        detached.close();
+        detached.close();
+        operations.cancel();
+        operations.cancel();
+        assertEquals(1, calls.get());
+        operations.onCancel(cancel).close();
+        assertEquals(2, calls.get());
+        assertFalse(operations.tryPaidStart());
     }
 
     @Test

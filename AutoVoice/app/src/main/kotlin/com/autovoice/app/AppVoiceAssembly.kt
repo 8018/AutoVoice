@@ -9,7 +9,6 @@ import com.autovoice.business.*
 import com.autovoice.business.vehicle.MockVehicleState
 import com.autovoice.business.vehicle.VehicleContextProvider
 import com.autovoice.common.GatewayConnectionOwner
-import com.autovoice.common.telemetry.RingDiskBuffer
 import com.autovoice.common.telemetry.TelemetryClient
 import com.autovoice.common.telemetry.TelemetryStages
 import com.autovoice.tts.*
@@ -35,6 +34,10 @@ import okhttp3.OkHttpClient
 
 internal class AppVoiceAssembly(private val context: Context) : VoiceSessionFactory {
     override suspend fun create(request: SessionRequest, callbacks: SessionCallbacks): AppVoiceSession {
+        // Old queues predate consent and have no authenticated owner. Never replay them.
+        withContext(Dispatchers.IO) {
+            File(context.filesDir, "telemetry-v2/telemetry-queue.ndjson").delete()
+        }
         val cfg = request.cfg
         val reporting = request.reporting
         val vehicle = request.vehicle
@@ -73,7 +76,11 @@ internal class AppVoiceAssembly(private val context: Context) : VoiceSessionFact
         }
         cleanup.addLast { scope.cancel() }
         try {
+            val cloud = request.cloudSession
+            val invited = cloud?.takeIf { it.invite != null }
             val owner = GatewayConnectionOwner(cfg.cloud, scope, newsEnabled = BuildConfig.NEWS_STREAM,
+                ticketProvider = invited?.let { it::ticket },
+                onAccessError = { cloud?.error(it) },
                 locationProvider = {
                     vehicleContext.snapshot().position?.let { point ->
                         SpeechPosition(point.latitude, point.longitude, point.phoneFix?.let {
@@ -87,8 +94,10 @@ internal class AppVoiceAssembly(private val context: Context) : VoiceSessionFact
             )
             cleanup.addLast { owner.close() }
             val telemetryScope = CoroutineScope(SupervisorJob() + Dispatchers.IO)
-            val telemetry = createTelemetry(cfg, owner, telemetryScope)
+            val telemetry = createTelemetry(cfg, owner, telemetryScope, cloud)
+            cloud?.telemetry = telemetry
             cleanup.addLast {
+                cloud?.telemetry = null
                 telemetry.finishOpenRounds("engine_closed")
                 telemetry.close()
                 telemetryScope.cancel()
@@ -246,7 +255,7 @@ internal class AppVoiceAssembly(private val context: Context) : VoiceSessionFact
         }
     }
 
-    private fun createTelemetry(cfg: DemoConfig, owner: GatewayConnectionOwner, telemetryScope: CoroutineScope): TelemetryClient {
+    private fun createTelemetry(cfg: DemoConfig, owner: GatewayConnectionOwner, telemetryScope: CoroutineScope, cloud: CloudSession?): TelemetryClient {
         val warn: (String, Throwable?) -> Unit = { message, cause -> android.util.Log.w("TelemetryClient", message, cause) }
         val token = cfg.cloud.telemetry?.accessToken?.takeIf { it.isNotBlank() }
             ?: BuildConfig.TELEMETRY_ACCESS_TOKEN.takeIf { it.isNotBlank() }
@@ -256,6 +265,7 @@ internal class AppVoiceAssembly(private val context: Context) : VoiceSessionFact
             okHttp = OkHttpClient.Builder()
                 .connectTimeout(5, TimeUnit.SECONDS)
                 .callTimeout(20, TimeUnit.SECONDS)
+                .followRedirects(false).followSslRedirects(false)
                 .retryOnConnectionFailure(false)
                 .apply { telemetryTokenInterceptor(token)?.let(::addInterceptor) }
                 .build(),
@@ -265,7 +275,10 @@ internal class AppVoiceAssembly(private val context: Context) : VoiceSessionFact
             // Diagnostic close-out must survive VoiceEngine.close() cancelling its own scope;
             // telemetryScope is explicitly cancelled after telemetry.close() in release().
             scope = telemetryScope,
-            enabled = cfg.cloud.telemetry?.enabled ?: false,
+            enabled = cfg.cloud.enabled && cloud != null && cfg.cloud.telemetry?.enabled == true,
+            diagnosticConsent = { cloud?.diagnostic == true },
+            audioConsent = { cloud?.audio == true },
+            uploadHeaders = cloud?.takeIf { it.invite != null }?.let { it::headers },
             elapsedMs = android.os.SystemClock::elapsedRealtime,
             deviceModel = android.os.Build.MODEL,
             clock = { System.currentTimeMillis() + owner.clockOffsetMs() },
@@ -273,7 +286,6 @@ internal class AppVoiceAssembly(private val context: Context) : VoiceSessionFact
             appVersion = BuildConfig.VERSION_NAME,
             configVersion = telemetryConfigVersion(cfg),
             networkType = { telemetryNetworkType(context) },
-            diskBuffer = RingDiskBuffer(File(context.filesDir, "telemetry-v2"), warn = warn),
         )
     }
 }

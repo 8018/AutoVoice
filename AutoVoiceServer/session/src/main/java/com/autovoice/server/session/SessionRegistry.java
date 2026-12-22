@@ -106,7 +106,7 @@ public final class SessionRegistry {
             remove(sessionId);
             return ResumeResult.EXPIRED;
         }
-        if (!stored.owner().isBlank() && !stored.owner().equals(owner)) {
+        if (stored.owner().isBlank() || !stored.owner().equals(owner)) {
             return ResumeResult.OWNER_MISMATCH;
         }
         if (resumeToken == null || !MessageDigest.isEqual(

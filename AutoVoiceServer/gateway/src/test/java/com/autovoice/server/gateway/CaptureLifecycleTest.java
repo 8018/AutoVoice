@@ -91,6 +91,14 @@ class CaptureLifecycleTest {
                 awaitReplyFor(s, "seg-b");
             }
             if (!state.equals("control")) {
+                // Selection and enqueue can happen on different threads. An idle writer
+                // does not imply the earlier turn has committed its terminal yet.
+                if (negotiated && (state.equals("cancel") || state.equals("processing") && phase > 0)) {
+                    var terminal = awaitType(s, "turn_terminal").path("payload");
+                    assertEquals("seg-a", terminal.path("segmentId").asText());
+                    assertEquals(state.equals("cancel") ? "CANCELLED" : "SUPERSEDED",
+                            terminal.path("reason").asText());
+                }
                 GatewayWriteOrderTest.awaitWrites(st.writer);
                 h.handleMessage(s, new TextMessage(audioStartWithUtteranceId(sid, "seg-a", "a")));
                 h.handleMessage(s, new BinaryMessage(new byte[]{99}));

@@ -1,3 +1,4 @@
+import InvitePage from './platform/InvitePage'
 import { useCallback, useEffect, useState, type ReactNode } from 'react'
 import { getWorkspace, type WorkspaceView } from './platformApi'
 import SkillsPage from './platform/SkillsPage'
@@ -8,7 +9,7 @@ import SettingsPage from './platform/SettingsPage'
 import { Pill, errorText, short, time } from './platform/ui'
 import './studio.css'
 
-type Page = 'skills' | 'tools' | 'tests' | 'release' | 'settings'
+type Page = 'skills' | 'tools' | 'tests' | 'release' | 'settings' | 'invite'
 interface Route { page: Page; target?: string }
 
 function parseRoute(raw: string, fallback: Page = 'skills'): Route {
@@ -20,6 +21,7 @@ function parseRoute(raw: string, fallback: Page = 'skills'): Route {
   if (hash.startsWith('#tests/')) return { page: 'tests', target: decodeURIComponent(hash.slice('#tests/'.length)) }
   if (hash === '#release') return { page: 'release' }
   if (hash.startsWith('#release/')) return { page: 'release', target: hash.slice('#release/'.length) }
+  if (hash === '#invite') return { page: 'invite' }
   if (hash === '#settings') return { page: 'settings' }
   return { page: fallback }
 }
@@ -119,6 +121,7 @@ export default function Studio(props: {
     { page: 'tools', label: '工具' },
     { page: 'tests', label: '测试与报告' },
     { page: 'release', label: '发布' },
+    { page: 'invite', label: '邀请管理' },
   ]
   const migrationBlocked = workspace?.migration?.switchAllowed === false
   const migrationIssues: unknown[] = Array.isArray(workspace?.migration?.issues) ? workspace.migration.issues : []
@@ -159,6 +162,7 @@ export default function Studio(props: {
     {!loading && !workspace && error && <div className="p-panel">
       <button onClick={() => { setLoading(true); void loadWorkspace() }}>重新加载工作区</button>
     </div>}
+    {route.page === 'invite' && <InvitePage />}
     {workspace && <>
       {route.page === 'skills' && <SkillsPage workspace={workspace}
         targetId={route.target}

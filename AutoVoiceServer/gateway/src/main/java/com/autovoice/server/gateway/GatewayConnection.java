@@ -1,5 +1,9 @@
 package com.autovoice.server.gateway;
 
+import com.autovoice.server.contracts.invite.CostLedger;
+import com.autovoice.server.contracts.invite.CostTicket;
+import com.autovoice.server.contracts.StageGate;
+
 import com.autovoice.server.arbitration.DecisionSink;
 import com.autovoice.server.arbitration.RaceArbiter;
 import com.autovoice.server.contracts.BusinessDialogue;
@@ -11,6 +15,8 @@ import com.autovoice.server.contracts.OnlineSpeechStream;
 import com.autovoice.server.contracts.RealtimeChatProvider;
 import com.autovoice.server.contracts.RequestLocation;
 import com.autovoice.server.contracts.SessionContext;
+import com.autovoice.server.contracts.invite.InviteRecorder;
+import com.autovoice.server.contracts.invite.DeviceIdentity;
 import com.autovoice.server.contracts.telemetry.TelemetryRecorder;
 import com.autovoice.server.nlu.NluService;
 import org.springframework.web.socket.WebSocketSession;
@@ -42,6 +48,38 @@ final class GatewayConnection {
     final WebSocketSession session;
     final Object dialogueGate = new Object();
     volatile boolean closed;
+    volatile VoiceLease lease;
+    volatile boolean ready;
+    final java.util.concurrent.atomic.AtomicBoolean helloStarted = new java.util.concurrent.atomic.AtomicBoolean();
+
+    boolean invited;
+
+    TelemetryRecorder scopeRecorder(TelemetryRecorder downstream) {
+        var current = lease;
+        return current == null && !invited ? downstream
+                : InviteRecorder.bind(downstream, current == null ? null : current.identity());
+    }
+
+    CostTicket reserve(CostLedger.Quote quote) {
+        var current = lease;
+        if (closed || (invited && current == null)) throw new StageGate.Revoked();
+        var ticket = current == null ? CostTicket.FREE : current.reserve(quote);
+        if (closed || lease != current) throw new StageGate.Revoked();
+        return ticket;
+    }
+
+    boolean chargeModel(CostLedger.Service service) {
+        try {
+            reserve(new CostLedger.Quote(service, 100_000_000L, 1));
+            return true;
+        } catch (StageGate.Revoked denied) {
+            return false;
+        }
+    }
+
+    boolean chargeAudio(int bytes) {
+        return !closed && (lease == null || lease.audio(bytes));
+    }
     volatile boolean rejecting;
     volatile boolean dialogueNegotiated;
     GatewayNavigationGuards.Negotiated navigation;
@@ -72,6 +110,16 @@ final class GatewayConnection {
     final ExecutorService connExecutor = Executors.newSingleThreadExecutor(
             Thread.ofVirtual().name("gateway-conn-", CONN_SEQ.incrementAndGet()).factory());
     final AtomicReference<String> routePreviewPending = new AtomicReference<>();
+    final ConcurrentMap<Object, GatewayOperation> independent = new ConcurrentHashMap<>();
+
+    GatewayOperation beginIndependent(Object key) {
+        var operation = new GatewayOperation(this, key, lease);
+        if (closed || independent.putIfAbsent(key, operation) != null) return null;
+        // A detach may have completed its sweep just before insertion.
+        if (operation.tryStart()) return operation;
+        operation.close();
+        return null;
+    }
     private static final AtomicLong EPOCHS = new AtomicLong();
     final long epoch = EPOCHS.incrementAndGet();
     final TurnAdmission<GatewayTurnCoordinator.Pending> turns;
@@ -84,23 +132,86 @@ final class GatewayConnection {
 
     /** Revocation and registration can arrive in either order. Run external code outside the monitor. */
     static final class Operations implements OperationSink.Authority {
+        // Pending provider callbacks may outlive the transport. A cleared reference
+        // must never acquire the privileges of an unbound test or revoked sentinel.
+        private final java.lang.ref.WeakReference<GatewayConnection> connection;
+        private final DeviceIdentity identity;
+        private final boolean invited;
+
+        Operations() { connection = null; identity = null; invited = false; }
+
+        Operations(GatewayConnection connection) {
+            this.connection = new java.lang.ref.WeakReference<>(java.util.Objects.requireNonNull(connection));
+            var current = connection.lease;
+            identity = current == null ? null : current.identity();
+            invited = current != null || connection.invited;
+        }
+
+        @Override public TelemetryRecorder scopeRecorder(TelemetryRecorder downstream) {
+            return invited ? InviteRecorder.bind(downstream, identity) : downstream;
+        }
+
+        private boolean connected() {
+            if (connection == null) return true;
+            var current = connection.get();
+            return current != null && !current.closed;
+        }
+
+        @Override public boolean isMetered() { return invited; }
+
+        @Override public CostTicket reserve(CostLedger.Quote quote) {
+            start();
+            if (connection == null) return CostTicket.FREE;
+            var current = connection.get();
+            if (current == null || (invited && (identity == null || current.lease == null
+                    || !identity.equals(current.lease.identity())))) throw new StageGate.Revoked();
+            var ticket = current.reserve(quote);
+            start();
+            return ticket;
+        }
+
+        @Override public boolean tryPaidStart() {
+            try {
+                reserve(new CostLedger.Quote(CostLedger.Service.OTHER, 100_000_000L, 1));
+                return true;
+            } catch (StageGate.Revoked denied) {
+                return false;
+            }
+        }
+
+        @Override public AutoCloseable onCancel(Runnable cancel) {
+            Runnable registration = cancel::run;
+            synchronized (this) {
+                if (actions != null) {
+                    actions.add(registration);
+                    return () -> {
+                        synchronized (this) {
+                            if (actions != null) actions.remove(registration);
+                        }
+                    };
+                }
+            }
+            cleanup(registration);
+            return () -> {};
+        }
+
         private TurnOutputPermit permit;
         private volatile TurnDeadline deadline;
         private OperationSink.Travel travel;
-        private boolean admitted;
+        private volatile java.util.concurrent.CompletableFuture<Void> document;
 
         void bindDeadline(TurnDeadline value) { deadline = value; }
         TurnDeadline deadline() { return deadline; }
 
         @Override public synchronized boolean active() {
             // The alarm may run late. A client-admitted document has its own lifetime.
-            return actions != null && permit.allowsOutput()
-                    && (admitted || deadline == null || deadline.remainingNanos() > 0);
+            return actions != null && connected() && permit.allowsOutput()
+                    && (document != null ? !document.isDone() : deadline == null || deadline.remainingNanos() > 0);
         }
 
         // A travel ticket extends only the document lifetime, never the model deadline.
         @Override public synchronized boolean tryStart() {
-            return actions != null && permit.tryStart(deadline);
+            return actions != null && connected() && permit.tryStart(deadline);
         }
 
         @Override public synchronized boolean commit(Runnable change) {
@@ -108,7 +219,7 @@ final class GatewayConnection {
         }
 
         @Override public synchronized boolean prepareTravel(OperationSink.Travel operation, Runnable register) {
-            if (travel != null || admitted) return false;
+            if (travel != null || document != null) return false;
             return commit(() -> {
                 register.run();
                 travel = operation;
@@ -116,28 +227,46 @@ final class GatewayConnection {
             });
         }
 
-        // A void provider can keep emitting after admission returns. Only its document
-        // terminal or loss of the output permit closes that observable lifetime.
-        private volatile java.util.concurrent.CompletableFuture<Void> legacyDocument;
-
-        void finishLegacyDocument() {
-            var pending = legacyDocument;
-            if (pending != null) pending.complete(null);
+        // One immutable claim per turn. A terminal document is never eligible for a replay.
+        synchronized java.util.concurrent.CompletableFuture<Void> claimTravel() {
+            if (actions == null || document != null || !permit.allowsOutput()) return null;
+            document = new java.util.concurrent.CompletableFuture<>();
+            return document;
         }
 
-        java.util.concurrent.CompletionStage<Void> admitTravel(Runnable legacy) {
+        void finishDocument() {
+            var current = document;
+            if (current != null) current.complete(null);
+        }
+
+        synchronized boolean documentActive() {
+            return document != null && !document.isDone() && actions != null && permit.allowsOutput();
+        }
+
+        synchronized CostLedger.Quote travelQuote() {
+            return travel != null ? travel.firstQuote()
+                    : new CostLedger.Quote(CostLedger.Service.TRAVEL, 100_000_000L, 1);
+        }
+
+        java.util.concurrent.CompletionStage<Void> admitTravel(Runnable legacy,
+                                                               java.util.function.BooleanSupplier nextAttempt) {
+            return admitTravel(legacy, CostTicket.FREE, quote -> {
+                if (!nextAttempt.getAsBoolean()) throw new StageGate.Revoked();
+                return CostTicket.FREE;
+            });
+        }
+
+        java.util.concurrent.CompletionStage<Void> admitTravel(Runnable legacy, CostTicket first,
+                java.util.function.Function<CostLedger.Quote, CostTicket> reserve) {
             OperationSink.Travel operation;
             synchronized (this) {
-                if (actions == null || !permit.allowsOutput() || admitted) return java.util.concurrent.CompletableFuture.completedFuture(null);
-                admitted = true;
+                if (!documentActive()) return java.util.concurrent.CompletableFuture.completedFuture(null);
                 operation = travel;
             }
-            if (operation != null) return operation.admit();
-            var pending = new java.util.concurrent.CompletableFuture<Void>();
-            legacyDocument = pending;
-            permit.revoked().thenRun(() -> pending.complete(null));
-            if (permit.allowsOutput()) legacy.run();
-            return pending;
+            if (operation != null) return operation.admit(first, reserve);
+            // Legacy providers signal exit only by a document terminal or loss of the permit.
+            legacy.run();
+            return document;
         }
 
         @Override public void accept(Runnable action) { bind(action); }
@@ -153,9 +282,16 @@ final class GatewayConnection {
             cleanup(action);
         }
 
-        synchronized boolean release() {
-            actions = null;
-            travel = null;
+        boolean release() {
+            OperationSink.Travel prepared;
+            synchronized (this) {
+                actions = null;
+                prepared = travel;
+                travel = null;
+            }
+            // A late start can overlap eviction of the finished turn from the cache.
+            finishDocument();
+            if (prepared != null) cleanup(prepared::cancel);
             return true;
         }
 
@@ -168,6 +304,7 @@ final class GatewayConnection {
                 travel = null;
                 cancelled = true;
             }
+            finishDocument();
             pending.forEach(GatewayConnection::cleanup);
         }
     }
@@ -246,6 +383,7 @@ final class GatewayConnection {
         // Late arbiter callbacks retain their own permit and decision queue, never the next
         // segment's, even when a retry reuses the same business utterance.
         processing = work -> {
+            var scoped = scopeRecorder(recorder);
             var ref = work.ref();
             var permit = work.outputPermit();
             var deadline = work.deadline();
@@ -259,7 +397,7 @@ final class GatewayConnection {
             };
             var arbiter = new RaceArbiter(safetyTimeoutMs, nluGraceMs, deadline.bound(scheduler), sink,
                     (uid, event) -> {
-                        SegmentPipeline.recordArbiterEvent(recorder, uid, event);
+                        SegmentPipeline.recordArbiterEvent(scoped, uid, event);
                         var current = connection.get();
                         if (event.kind() != CloudArbiterEvent.Kind.PENDING) return;
                         var target = completion.get();
@@ -271,12 +409,14 @@ final class GatewayConnection {
                                     .sendPending(current.session, event.segmentId());
                         }
                     });
-            return new Processing(arbiter, new SegmentPipeline(online, arbiter, nlu, sink, recorder), decisions);
+            return new Processing(arbiter, new SegmentPipeline(online, arbiter, nlu, sink, scoped), decisions);
         };
     }
 
     /** Both transport teardown and bean destruction own the same upstream resources. */
     void close() {
+        closed = true;
+        independent.values().forEach(GatewayOperation::close);
         TurnAdmission.Transition<GatewayTurnCoordinator.Pending> change;
         OnlineSpeechStream stream;
         synchronized (turns) {
@@ -284,6 +424,11 @@ final class GatewayConnection {
             stream = capture == null ? null : capture.stream;
             capture = null;
             anonymous = null;
+        }
+        if (lease != null) {
+            // A provider cancellation or conversation cleanup may block independently of the others.
+            Thread.startVirtualThread(() -> cleanup(realtimeChat::close));
+            Thread.startVirtualThread(() -> cancelStream(stream));
         }
         change.wake();
         revoke(change);
@@ -304,12 +449,12 @@ final class GatewayConnection {
         news.clear();
         travelReady.clear();
         try {
-            cancelStream(stream);
+            if (lease == null) cancelStream(stream);
             for (var slot : change.released()) {
                 if (slot.work() != null) slot.work().cancelUnstarted();
             }
         } finally {
-            cleanup(realtimeChat::close);
+            if (lease == null) cleanup(realtimeChat::close);
             connExecutor.shutdownNow();
         }
     }
