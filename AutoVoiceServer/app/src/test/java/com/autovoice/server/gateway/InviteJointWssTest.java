@@ -1,5 +1,10 @@
 package com.autovoice.server.gateway;
 
+import com.autovoice.server.app.invite.admin.InviteAdminController;
+import org.springframework.test.web.servlet.MockMvc;
+import org.springframework.test.web.servlet.setup.MockMvcBuilders;
+import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.*;
+import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.status;
 import com.autovoice.server.app.invite.core.SqliteInviteStore;
 import com.autovoice.server.contracts.*;
 import com.autovoice.server.contracts.invite.*;
@@ -60,13 +65,16 @@ class InviteJointWssTest implements VoiceAccess {
     final CountDownLatch entered = new CountDownLatch(1);
     final CompletableFuture<Void> release = new CompletableFuture<>();
     final AtomicInteger frames = new AtomicInteger();
+    final AtomicInteger requestsStarted = new AtomicInteger();
     final AtomicReference<Call> pending = new AtomicReference<>();
     final List<Peer> peers = new ArrayList<>();
     final OkHttpClient http = new OkHttpClient.Builder().proxy(Proxy.NO_PROXY)
             .eventListener(new okhttp3.EventListener() {
+                @Override public void requestHeadersStart(Call call) { requestsStarted.incrementAndGet(); }
                 @Override public void callStart(Call call) { pending.set(call); }
             }).build();
     ServletWebServerApplicationContext context;
+    Path database;
     SqliteInviteStore store;
     DeepSeekLlmProvider model;
     VoiceGatewayHandler gateway;
@@ -117,7 +125,8 @@ class InviteJointWssTest implements VoiceAccess {
 
     @BeforeEach void open(@TempDir Path dir, TestInfo info) throws Exception {
         System.out.println("WSS " + info.getDisplayName());
-        store = new SqliteInviteStore(dir.resolve("db"), Clock.fixed(java.time.Instant.now(), java.time.ZoneOffset.UTC), 100, 4, 200, 5);
+        database = dir.resolve("db");
+        store = new SqliteInviteStore(database, Clock.fixed(java.time.Instant.now(), java.time.ZoneOffset.UTC), 100, 4, 200, 5);
         first = store.activate(store.create("").code(), "a", "k1", "");
         other = store.activate(store.create("").code(), "b", "k2", "");
         upstream.start(InetAddress.getByName("127.0.0.1"), 0);
@@ -161,6 +170,7 @@ class InviteJointWssTest implements VoiceAccess {
     }
 
     class Peer extends WebSocketListener {
+        final Queue<String> received = new ConcurrentLinkedQueue<>();
         final BlockingQueue<JsonNode> inbox = new LinkedBlockingQueue<>();
         final CompletableFuture<String> closed = new CompletableFuture<>();
         final WebSocket socket;
@@ -206,6 +216,7 @@ class InviteJointWssTest implements VoiceAccess {
             }
         }
         @Override public void onMessage(WebSocket ws, String text) {
+            received.add(text);
             try { inbox.add(json.readTree(text)); }
             catch (IOException e) { closed.completeExceptionally(e); }
         }
@@ -228,6 +239,7 @@ class InviteJointWssTest implements VoiceAccess {
         assertEquals(control, rows.stream().filter(r -> other.memberId().equals(r.memberId())).findFirst().orElseThrow().modelUnits());
         assertEquals(member + control, rows.stream().mapToLong(MemberView::modelUnits).sum());
         assertEquals(requests, upstream.getRequestCount());
+        assertEquals(requests, requestsStarted.get());
         System.out.printf("member=%d control=%d site=%d http=%d%n", member, control, member + control, requests);
     }
 
@@ -261,6 +273,109 @@ class InviteJointWssTest implements VoiceAccess {
     long revoke() {
         assertTrue(store.revoke(first.deviceId()));
         return System.nanoTime();
+    }
+
+    static final String COSTS = "/internal/invite/v1/costs";
+    static final String HEADER = "X-Invite-Service-Token";
+    final String token = UUID.randomUUID().toString();
+
+    CostLedger.Summary summary(MockMvc admin) throws Exception {
+        var response = admin.perform(get(COSTS).header(HEADER, token))
+                .andExpect(status().isOk()).andReturn().getResponse();
+        return json.readValue(response.getContentAsByteArray(), CostLedger.Summary.class);
+    }
+
+    void checkWire() {
+        for (var peer : peers) {
+            for (var frame : peer.received) {
+                for (var field : List.of(token, first.memberId(), other.memberId(), "settledNanos", "heldNanos",
+                        "cachedInputTokens", "prompt_cache_hit_tokens", "estimatedNanos", "invite_cost", "SQLITE_")) {
+                    assertFalse(frame.contains(field), "internal data in WSS frame");
+                }
+            }
+        }
+    }
+
+    @Test void reconcileProviderReceiptsAndBlockBothMembersAcrossReset() throws Exception {
+        var admin = MockMvcBuilders.standaloneSetup(new InviteAdminController(store, token)).build();
+        upstream.enqueue(new MockResponse().setBody("""
+                {"choices":[{"message":{"role":"assistant","content":"ok"}}],
+                 "usage":{"prompt_tokens":20,"completion_tokens":3,"prompt_cache_hit_tokens":10,
+                          "prompt_cache_miss_tokens":10,"total_tokens":23}}
+                """));
+        a.text("metered");
+        assertEquals("ok", a.receive("reply").path("text").asText());
+        control();
+        usage(1, 1, 2);
+
+        var before = summary(admin);
+        var modelCost = new CostLedger.Totals(44_400, 0, 1, 20, 3, 0, 0, 0, 1, 10);
+        var speechCost = new CostLedger.Totals(400_000, 0, 1, 0, 0, 0, 0, 4, 1);
+        assertEquals(new CostLedger.Totals(444_400, 0, 2, 20, 3, 0, 0, 4, 2, 10), before.today());
+        assertEquals(before.today(), before.cumulative());
+        assertEquals(List.of(new CostLedger.Row("DEEPSEEK", modelCost, modelCost),
+                new CostLedger.Row("SAMBERT", speechCost, speechCost)), before.services());
+        assertEquals(Set.of(new CostLedger.Row(first.memberId(), modelCost, modelCost),
+                new CostLedger.Row(other.memberId(), speechCost, speechCost)), Set.copyOf(before.members()));
+
+        var invoice = json.writeValueAsString(Map.of("date", before.date(), "service", "DEEPSEEK",
+                "nanos", 20 * CostLedger.YUAN));
+        var reset = json.writeValueAsString(Map.of("expectedCycle", before.cycle(), "confirmed", true));
+        admin.perform(get(COSTS)).andExpect(status().isForbidden());
+        admin.perform(post(COSTS + "/invoice").header(HEADER, "invalid").contentType("application/json")
+                .content(invoice)).andExpect(status().isForbidden());
+        admin.perform(post(COSTS + "/reset").contentType("application/json").content(reset))
+                .andExpect(status().isForbidden());
+        assertEquals(before, summary(admin));
+
+        for (int i = 0; i < 2; i++) {
+            admin.perform(post(COSTS + "/invoice").header(HEADER, token).contentType("application/json")
+                    .content(invoice)).andExpect(status().isOk());
+        }
+        var blocked = summary(admin);
+        assertTrue(blocked.blocked());
+        assertEquals(100, blocked.level());
+        assertEquals(4, blocked.alerts().size());
+        assertEquals(20 * CostLedger.YUAN + 400_000, blocked.today().settledNanos());
+        assertEquals(blocked.today(), blocked.cumulative());
+        assertEquals(List.of(new CostLedger.Invoice(before.date(), CostLedger.Service.DEEPSEEK,
+                20 * CostLedger.YUAN, 44_400L)), blocked.invoices());
+        a.text("denied");
+        assertEquals("QUOTA_EXCEEDED", a.closed.get(5, SECONDS));
+        usage(1, 1, 2);
+
+        for (int expected : List.of(200, 409)) {
+            admin.perform(post(COSTS + "/reset").header(HEADER, token).contentType("application/json")
+                    .content(reset)).andExpect(status().is(expected));
+        }
+        var after = summary(admin);
+        assertEquals(before.cycle() + 1, after.cycle());
+        assertEquals(blocked.today(), after.today());
+        assertEquals(new CostLedger.Totals(0,0,0,0,0,0,0,0,0), after.cumulative());
+        assertTrue(after.blocked());
+        b.tts(false);
+        assertEquals("QUOTA_EXCEEDED", b.closed.get(5, SECONDS));
+        assertEquals(after, summary(admin));
+        usage(1, 1, 2);
+        checkWire();
+    }
+
+    @Test void failedLedgerWriteRollsBackUnitsAndStopsOutboundCalls() throws Exception {
+        // Keep identity reads healthy and fail after the unit debit, inside the same transaction.
+        try (var db = java.sql.DriverManager.getConnection("jdbc:sqlite:" + database.toAbsolutePath());
+             var sql = db.createStatement()) {
+            sql.execute("""
+                    CREATE TRIGGER fail_cost BEFORE INSERT ON invite_cost
+                    BEGIN SELECT RAISE(ABORT, 'invite_cost unavailable'); END
+                    """);
+        }
+        var before = store.costs();
+        a.text("failed");
+        b.tts(false);
+        for (var peer : peers) assertEquals("ACCESS_UNAVAILABLE", peer.closed.get(5, SECONDS));
+        assertEquals(before, store.costs());
+        usage(0, 0, 0);
+        checkWire();
     }
 
     @Test void idle() throws Exception {
