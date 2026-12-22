@@ -678,6 +678,31 @@ class VoiceGatewayHandlerTest {
         }
     }
 
+    @Test void standaloneChatHoldsInputDuringReadyWriteUntilReceipt() throws Exception {
+        for (String result : List.of("success", "failure", "finish")) {
+            try (var f = new ChatFixture(true, () -> {})) {
+                String id = java.util.UUID.randomUUID().toString();
+                f.enter();
+                var observed = new AtomicInteger(-1);
+                var during = new CountDownLatch(1);
+                f.socket.duringReady = () -> {
+                    f.pcm();
+                    f.pcm();
+                    observed.set(f.frames.get());
+                    if ("finish".equals(result)) f.command("chat_finish", id);
+                    if ("failure".equals(result)) f.socket.failWrite = true;
+                    during.countDown();
+                };
+                var writer = f.handler.handshake().connection(f.socket).writer;
+                f.command("chat_start", id);
+                assertTrue(during.await(5, TimeUnit.SECONDS));
+                GatewayWriteOrderTest.awaitWrites(writer);
+                assertEquals(0, observed.get());
+                assertEquals("success".equals(result) ? 2 : 0, f.frames.get(), result);
+            }
+        }
+    }
+
     @Test void standaloneChatIsolatesGenerationsAndReturnsToOrdinarySpeech() throws Exception {
         try (var f = new ChatFixture(true, () -> {})) {
             String old = null;
@@ -711,6 +736,7 @@ class VoiceGatewayHandlerTest {
                     f.handler.handleMessage(f.socket, new TextMessage(audioEnd(f.sid)));
                     f.sinks.getFirst().onComplete("", chatIntent("exit_chat"), "");
                     assertEquals(id, f.await("audio_reply_end").path("chatId").asText());
+                    assertTrue(f.firstClose.await(5, TimeUnit.SECONDS));
                 } else f.command("chat_finish", id);
                 assertEquals(i+1, f.closed.get());
                 assertEquals(i+1, f.sinks.size());
@@ -3282,10 +3308,13 @@ class VoiceGatewayHandlerTest {
         @Override public List<WebSocketExtension> getExtensions() { return List.of(); }
         @Override public boolean isOpen() { return true; }
         volatile Runnable beforeReply;
+        volatile Runnable duringReady;
         boolean failWrite;
         @Override public void sendMessage(WebSocketMessage<?> message) throws IOException {
             if (beforeReply != null && message instanceof TextMessage text
                     && text.getPayload().contains("\"type\":\"reply\"")) beforeReply.run();
+            if (duringReady != null && message instanceof TextMessage text
+                    && text.getPayload().contains("\"type\":\"chat_ready\"")) duringReady.run();
             if (failWrite) throw new IOException("injected transport failure");
             sent.add(message);
         }

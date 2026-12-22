@@ -7,6 +7,7 @@ import com.autovoice.server.contracts.RealtimeChatSink;
 import com.autovoice.server.contracts.SessionContext;
 import org.springframework.web.socket.WebSocketSession;
 
+import java.util.ArrayDeque;
 import java.util.LinkedHashMap;
 import java.util.Map;
 import java.util.Objects;
@@ -180,14 +181,31 @@ final class RealtimeChatBridge implements AutoCloseable {
     synchronized boolean appendIfActive(byte[] pcm) {
         Generation generation = current;
         if (generation == null) return false;
-        if (!generation.ready || generation.graceful || rejectedAudio || !live(generation) || pcm.length == 0) return true;
+        if (generation.graceful || rejectedAudio || !live(generation) || pcm.length == 0) return true;
+        if (!generation.ready) {
+            // The peer can see chat_ready before transport.send returns. Only buffer
+            // during that write, never while opening or queued behind other frames.
+            if (generation.writingReady) {
+                if (generation.pendingAudio.size() >= 64 || pcm.length > 64 * 1024 - generation.pendingBytes) {
+                    fail(generation, "CHAT_STREAM_FAILED");
+                } else {
+                    generation.pendingAudio.addLast(pcm); // onBinary transferred ownership
+                    generation.pendingBytes += pcm.length;
+                }
+            }
+            return true;
+        }
+        append(generation, pcm);
+        return true;
+    }
+
+    private void append(Generation generation, byte[] pcm) {
         try {
             generation.session.appendAudio(pcm);
             if (++generation.frames == 1) trace(generation, "first_uplink");
         } catch (RuntimeException failure) {
             fail(generation, "CHAT_STREAM_FAILED");
         }
-        return true;
     }
 
     synchronized void finish(Map<String,Object> request) {
@@ -221,13 +239,24 @@ final class RealtimeChatBridge implements AutoCloseable {
                 }
                 generation.session = session;
                 trace(generation, "upstream_confirmed");
-                downlink.bind(connection.writer, generation.owner, () -> live(generation)
-                        ? OutboundFrame.Claim.SEND : OutboundFrame.Claim.DROP_STALE, receipt -> {
+                downlink.bind(connection.writer, generation.owner, () -> {
+                    synchronized (this) {
+                        if (!live(generation)) return OutboundFrame.Claim.DROP_STALE;
+                        generation.writingReady = true;
+                        return OutboundFrame.Claim.SEND;
+                    }
+                }, receipt -> {
                     synchronized (this) {
                         if (!live(generation)) return;
+                        generation.writingReady = false;
                         if (receipt == OutboundFrame.Result.WRITTEN) {
                             generation.ready = true;
                             trace(generation, "ready");
+                            while (!generation.pendingAudio.isEmpty() && live(generation) && !generation.graceful) {
+                                append(generation, generation.pendingAudio.removeFirst());
+                            }
+                            generation.pendingAudio.clear();
+                            generation.pendingBytes = 0;
                         } else retire(generation, "ready_failed");
                     }
                 }, false).send(webSocket, "chat_ready", Map.of(
@@ -369,6 +398,7 @@ final class RealtimeChatBridge implements AutoCloseable {
         if (current != generation) return;
         current = null;
         rejectedAudio = false;
+        generation.pendingAudio.clear();
         generation.owner.finished = true;
         if (standalone && generation.session == null) generation.task.cancel(true);
         if (generation.session != null) closeQuietly(generation.session);
@@ -399,6 +429,9 @@ final class RealtimeChatBridge implements AutoCloseable {
         final long started = System.nanoTime();
         FutureTask<Void> task;
         boolean graceful;
+        boolean writingReady;
+        final ArrayDeque<byte[]> pendingAudio = new ArrayDeque<>();
+        int pendingBytes;
         boolean ready;
         int frames;
         RealtimeChatSession session;
