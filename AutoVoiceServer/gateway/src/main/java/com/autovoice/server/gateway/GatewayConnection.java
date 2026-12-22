@@ -157,7 +157,7 @@ final class GatewayConnection {
         private TurnOutputPermit permit;
         private volatile TurnDeadline deadline;
         private OperationSink.Travel travel;
-        private boolean admitted;
+        private volatile java.util.concurrent.CompletableFuture<Void> document;
 
         void bindDeadline(TurnDeadline value) { deadline = value; }
         TurnDeadline deadline() { return deadline; }
@@ -165,7 +165,7 @@ final class GatewayConnection {
         @Override public synchronized boolean active() {
             // The alarm may run late. A client-admitted document has its own lifetime.
             return actions != null && permit.allowsOutput()
-                    && (admitted || deadline == null || deadline.remainingNanos() > 0);
+                    && (document != null ? !document.isDone() : deadline == null || deadline.remainingNanos() > 0);
         }
 
         // A travel ticket extends only the document lifetime, never the model deadline.
@@ -178,7 +178,7 @@ final class GatewayConnection {
         }
 
         @Override public synchronized boolean prepareTravel(OperationSink.Travel operation, Runnable register) {
-            if (travel != null || admitted) return false;
+            if (travel != null || document != null) return false;
             return commit(() -> {
                 register.run();
                 travel = operation;
@@ -186,28 +186,33 @@ final class GatewayConnection {
             });
         }
 
-        // A void provider can keep emitting after admission returns. Only its document
-        // terminal or loss of the output permit closes that observable lifetime.
-        private volatile java.util.concurrent.CompletableFuture<Void> legacyDocument;
-
-        void finishLegacyDocument() {
-            var pending = legacyDocument;
-            if (pending != null) pending.complete(null);
+        // One immutable claim per turn. A terminal document is never eligible for a replay.
+        synchronized java.util.concurrent.CompletableFuture<Void> claimTravel() {
+            if (actions == null || document != null || !permit.allowsOutput()) return null;
+            document = new java.util.concurrent.CompletableFuture<>();
+            return document;
         }
 
-        java.util.concurrent.CompletionStage<Void> admitTravel(Runnable legacy) {
+        void finishDocument() {
+            var current = document;
+            if (current != null) current.complete(null);
+        }
+
+        synchronized boolean documentActive() {
+            return document != null && !document.isDone() && actions != null && permit.allowsOutput();
+        }
+
+        java.util.concurrent.CompletionStage<Void> admitTravel(Runnable legacy,
+                                                               java.util.function.BooleanSupplier nextAttempt) {
             OperationSink.Travel operation;
             synchronized (this) {
-                if (actions == null || !permit.allowsOutput() || admitted) return java.util.concurrent.CompletableFuture.completedFuture(null);
-                admitted = true;
+                if (!documentActive()) return java.util.concurrent.CompletableFuture.completedFuture(null);
                 operation = travel;
             }
-            if (operation != null) return operation.admit();
-            var pending = new java.util.concurrent.CompletableFuture<Void>();
-            legacyDocument = pending;
-            permit.revoked().thenRun(() -> pending.complete(null));
-            if (permit.allowsOutput()) legacy.run();
-            return pending;
+            if (operation != null) return operation.admit(nextAttempt);
+            // Legacy providers signal exit only by a document terminal or loss of the permit.
+            legacy.run();
+            return document;
         }
 
         @Override public void accept(Runnable action) { bind(action); }
@@ -223,9 +228,16 @@ final class GatewayConnection {
             cleanup(action);
         }
 
-        synchronized boolean release() {
-            actions = null;
-            travel = null;
+        boolean release() {
+            OperationSink.Travel prepared;
+            synchronized (this) {
+                actions = null;
+                prepared = travel;
+                travel = null;
+            }
+            // A late start can overlap eviction of the finished turn from the cache.
+            finishDocument();
+            if (prepared != null) cleanup(prepared::cancel);
             return true;
         }
 
@@ -238,6 +250,7 @@ final class GatewayConnection {
                 travel = null;
                 cancelled = true;
             }
+            finishDocument();
             pending.forEach(GatewayConnection::cleanup);
         }
     }

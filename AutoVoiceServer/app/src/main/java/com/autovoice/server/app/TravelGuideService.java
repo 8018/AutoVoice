@@ -28,10 +28,13 @@ import java.util.Map;
 import java.util.concurrent.ArrayBlockingQueue;
 import java.util.concurrent.CompletableFuture;
 import java.util.concurrent.ConcurrentHashMap;
+import java.util.concurrent.ScheduledFuture;
+import java.util.concurrent.ScheduledThreadPoolExecutor;
 import java.util.concurrent.ThreadPoolExecutor;
 import java.util.concurrent.TimeUnit;
 import java.util.concurrent.atomic.AtomicBoolean;
 import java.util.concurrent.atomic.AtomicReference;
+import java.util.function.BooleanSupplier;
 
 /** Search-grounded Markdown guide, launched only after the client accepts the travel action. */
 final class TravelGuideService implements TravelGuideProvider, AutoCloseable {
@@ -53,6 +56,8 @@ final class TravelGuideService implements TravelGuideProvider, AutoCloseable {
         thread.setDaemon(true);
         return thread;
     }, new ThreadPoolExecutor.AbortPolicy());
+    private final ScheduledThreadPoolExecutor expiry = new ScheduledThreadPoolExecutor(
+            1, Thread.ofPlatform().daemon().name("travel-expiry").factory());
     private final Map<Object, Task> tasks = new ConcurrentHashMap<>();
 
     TravelGuideService(OkHttpClient client, String searchKey, String llmKey,
@@ -62,7 +67,15 @@ final class TravelGuideService implements TravelGuideProvider, AutoCloseable {
 
     TravelGuideService(OkHttpClient client, String searchKey, String secretId, String secretKey,
                        String llmKey, String searchEndpoint, String llmEndpoint) {
-        this.client = client.newBuilder().callTimeout(Duration.ofSeconds(50)).build();
+        expiry.setRemoveOnCancelPolicy(true);
+        this.client = client.newBuilder().callTimeout(Duration.ofSeconds(50))
+                .retryOnConnectionFailure(false).followRedirects(false)
+                .addNetworkInterceptor(chain -> {
+                    // OkHttp may otherwise replay a prepaid POST on 503 with Retry-After: 0.
+                    var sent = chain.call().request().tag(AtomicBoolean.class);
+                    if (sent == null || sent.getAndSet(true)) throw new IOException("travel replay blocked");
+                    return chain.proceed(chain.request());
+                }).build();
         this.searchKey = searchKey == null ? "" : searchKey.strip();
         this.secretId = secretId == null ? "" : secretId.strip();
         this.secretKey = secretKey == null ? "" : secretKey.strip();
@@ -86,29 +99,55 @@ final class TravelGuideService implements TravelGuideProvider, AutoCloseable {
         if (city.isBlank() || days < 1 || days > 3) return reply;
         Task task = new Task(city, days, text, context, sink == null ? OnlineAudioSink.NOOP : sink);
         var owner = OperationSink.authority(sink);
+        if (expiry.isShutdown()) {
+            if (owner != null) owner.prepareTravel(new OperationSink.Travel() {
+                public CompletableFuture<Void> admit() {
+                    task.sink.onDocument("error", "攻略服务繁忙，请稍后重试");
+                    return CompletableFuture.completedFuture(null);
+                }
+                public void cancel() {}
+            }, () -> {});
+            return reply;
+        }
         if (owner != null) {
             // A resumed session can have multiple generations of the same logical request.
-            // Keep only the opaque key in cancellation and expiry callbacks, never the sink.
+            // The turn retains only an opaque key. Its expiry is cancelled at admission.
             Object id = new Object();
             if (!owner.prepareTravel(new Guide(id), () -> tasks.put(id, task))) return reply;
-            CompletableFuture.delayedExecutor(120, TimeUnit.SECONDS).execute(() -> cancelTask(id));
+            expireIfUnclaimed(id, task);
         } else {
             String id = key(context, utteranceId);
             Task previous = tasks.put(id, task);
             if (previous != null) previous.cancel();
-            Runnable expire = () -> {
+            OperationSink.bind(sink, () -> {
                 if (tasks.remove(id, task)) task.cancel();
-            };
-            OperationSink.bind(sink, expire);
-            CompletableFuture.delayedExecutor(120, TimeUnit.SECONDS).execute(expire);
+            });
+            expireIfUnclaimed(id, task);
         }
         return reply;
     }
 
+    private void expireIfUnclaimed(Object id, Task task) {
+        try {
+            task.expiration = expiry.schedule(() -> {
+                if (task.started.compareAndSet(false, true) && tasks.remove(id, task)) task.cancel();
+            }, 120, TimeUnit.SECONDS);
+            if (task.started.get() || task.cancelled.get()) task.clearExpiration();
+        } catch (java.util.concurrent.RejectedExecutionException stopped) {
+            if (tasks.remove(id, task)) task.cancel();
+        }
+    }
+
+    int pendingExpirations() { return expiry.getQueue().size(); }
+    int activeTasks() { return tasks.size(); }
+
     private final class Guide implements OperationSink.Travel {
         private final Object id;
         Guide(Object id) { this.id = id; }
-        @Override public CompletableFuture<Void> admit() { return start(id); }
+        @Override public CompletableFuture<Void> admit() { return admit(() -> false); }
+        @Override public CompletableFuture<Void> admit(BooleanSupplier nextAttempt) {
+            return start(id, nextAttempt);
+        }
         @Override public void cancel() { cancelTask(id); }
     }
 
@@ -118,14 +157,16 @@ final class TravelGuideService implements TravelGuideProvider, AutoCloseable {
     }
 
     @Override public void admit(SessionContext context, String utteranceId) {
-        if (context != null) start(key(context, utteranceId));
+        if (context != null) start(key(context, utteranceId), () -> true);
     }
 
-    private CompletableFuture<Void> start(Object id) {
+    private CompletableFuture<Void> start(Object id, BooleanSupplier nextAttempt) {
         Task task = tasks.get(id);
         if (task == null || !OperationSink.active(task.sink) || !task.started.compareAndSet(false, true)) {
             return CompletableFuture.completedFuture(null);
         }
+        task.clearExpiration();
+        task.nextAttempt = nextAttempt;
         var job = new Generation(id, task);
         try {
             workers.execute(job);
@@ -324,9 +365,14 @@ final class TravelGuideService implements TravelGuideProvider, AutoCloseable {
 
     private Response execute(Task task, Request request) throws IOException {
         if (task.cancelled.get() || !OperationSink.active(task.sink)) throw new IOException("travel task cancelled");
-        Call call = client.newCall(request);
+        if (task.attempted && !task.nextAttempt.getAsBoolean()) throw new IOException("travel admission denied");
+        task.attempted = true;
+        Call call = client.newCall(request.newBuilder().tag(AtomicBoolean.class, new AtomicBoolean()).build());
         task.call.set(call);
-        if (task.cancelled.get()) call.cancel();
+        if (task.cancelled.get() || !OperationSink.active(task.sink)) {
+            call.cancel();
+            throw new IOException("travel task cancelled");
+        }
         return call.execute();
     }
 
@@ -340,6 +386,7 @@ final class TravelGuideService implements TravelGuideProvider, AutoCloseable {
     }
 
     @Override public void close() {
+        expiry.shutdownNow();
         tasks.values().forEach(Task::cancel);
         tasks.clear();
         // Running jobs acknowledge exit in finally. Only queued jobs can be released here.
@@ -354,6 +401,9 @@ final class TravelGuideService implements TravelGuideProvider, AutoCloseable {
         final String question;
         final SessionContext context;
         final OnlineAudioSink sink;
+        volatile ScheduledFuture<?> expiration;
+        BooleanSupplier nextAttempt;
+        boolean attempted;
         final AtomicBoolean started = new AtomicBoolean();
         final AtomicBoolean cancelled = new AtomicBoolean();
         final AtomicReference<Call> call = new AtomicReference<>();
@@ -366,8 +416,14 @@ final class TravelGuideService implements TravelGuideProvider, AutoCloseable {
             this.sink = sink;
         }
 
+        void clearExpiration() {
+            var current = expiration;
+            if (current != null) current.cancel(false);
+        }
+
         void cancel() {
             cancelled.set(true);
+            clearExpiration();
             Call active = call.get();
             if (active != null) active.cancel();
         }
