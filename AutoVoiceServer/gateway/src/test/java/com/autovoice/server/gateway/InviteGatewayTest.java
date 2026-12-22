@@ -62,6 +62,7 @@ class InviteGatewayTest implements VoiceAccess, OnlineSpeechProvider, RealtimeCh
         throw new AssertionError();
     }
     @Override public OnlineSpeechStream openStream(SessionContext ctx, String id, OnlineAudioSink out, OnlineAsrSink asr) {
+        if (!OperationSink.stages(out).tryPaidStart()) throw new StageGate.Revoked();
         opens.incrementAndGet();
         return new OnlineSpeechStream() {
             public void append(byte[] pcm) { appended.addAndGet(pcm.length); }

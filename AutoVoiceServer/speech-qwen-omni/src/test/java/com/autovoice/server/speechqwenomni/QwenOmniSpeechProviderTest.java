@@ -445,6 +445,25 @@ class QwenOmniSpeechProviderTest {
     // ------------------------------------------------------------ 工具循环上限与优雅降级
 
     @Test
+    void toolFollowupNeedsItsOwnPaidAdmission() throws Exception {
+        var attempts = new AtomicInteger();
+        var gate = new com.autovoice.server.contracts.StageGate() {
+            public boolean tryStart() { return true; }
+            public boolean tryPaidStart() { return attempts.incrementAndGet() == 1; }
+        };
+        com.autovoice.server.contracts.OperationSink.StageSource sink = () -> gate;
+        server.enqueue(sse(toolCall("weather", "{}")));
+        server.enqueue(sse(delta("content", "unpaid")));
+        try (var model = provider((name, args) -> "local")) {
+            var result = model.process(new byte[]{1, 2}, context(), "u", sink);
+            var error = assertThrows(Exception.class, () -> result.get(5, TimeUnit.SECONDS));
+            assertNotNull(com.autovoice.server.contracts.StageGate.Revoked.find(error));
+            assertEquals(2, attempts.get());
+            assertEquals(1, server.getRequestCount());
+        }
+    }
+
+    @Test
     void toolChainBeyondSevenRoundsCompletes() throws Exception {
         // 多步工具链（selector 注入下每个真实动作 2 轮）超过旧上限 7 轮仍应完成：
         // 7 轮工具调用 + 1 轮最终回答 = 8 次 HTTP

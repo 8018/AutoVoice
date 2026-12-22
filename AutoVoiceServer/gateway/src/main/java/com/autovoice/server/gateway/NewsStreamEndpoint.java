@@ -28,6 +28,8 @@ final class NewsStreamEndpoint implements NewsSlot {
         return true;
     }
 
+    boolean active() { return armed && permit.allowsOutput(); }
+
     boolean arm() {
         return armed = task != null && permit.allowsOutput();
     }

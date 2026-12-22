@@ -72,7 +72,7 @@ final class GatewayTurnCoordinator {
     private GatewayConnection.Owner claim(GatewayConnection st, TurnRef ref, SessionContext context,
                                           TurnOutputPermit permit, boolean legacy) {
         return new GatewayConnection.Owner(context, permit, new TurnCompletion(st, ref, permit, downlink, legacy),
-                new GatewayConnection.Operations());
+                new GatewayConnection.Operations(st));
     }
 
     GatewayTurnCoordinator(GatewayDownlink downlink, OnlineSpeechProvider online, NluService nlu,
@@ -259,7 +259,7 @@ final class GatewayTurnCoordinator {
             downlink.rejectInput(st, st.ctx, code, "audio candidate rejected", segment, null, false);
             return;
         }
-        if (!input.owner.completion().active() || !st.chargeModel()) return;
+        if (!input.owner.completion().active()) return;
         if (st.lease != null) {
             var pending = new java.lang.ref.WeakReference<>(input);
             var connection = new java.lang.ref.WeakReference<>(st);
@@ -281,8 +281,10 @@ final class GatewayTurnCoordinator {
             // The streaming provider may prepare a travel task before arbitration finishes.
             // Keep its document outlet, but never release answer audio/text before the gate.
             OnlineAudioSink documentSink = streams.streamSink(st.session, st, context, input.ref, input.owner.permit());
+            var stages = input.owner.operations();
             var opened = online.openStream(context, id,
-                    new OnlineAudioSink() {
+                    new OperationSink.StageSource() {
+                        @Override public OperationSink.Authority stages() { return stages; }
                         @Override public void onDocument(String operation, String text) {
                             documentSink.onDocument(operation, text);
                         }
@@ -542,7 +544,7 @@ final class GatewayTurnCoordinator {
             dialogueEndpoint.request(st.session,context,event,st.dialoguePending,st.dialogueGate,
                     () -> dialogueCurrent(st, context),
                     () -> st.turns.snapshot().highWater() == order,
-                    () -> targets.forEach(ref -> cancel(st, ref)), st::chargeModel);
+                    () -> targets.forEach(ref -> cancel(st, ref)), () -> st.lease == null || st.lease.revalidate());
         }
     }
 
@@ -684,7 +686,7 @@ final class GatewayTurnCoordinator {
             SegmentPipeline.SegmentResult result;
             try {
                 if (work.textRequest() != null) {
-                    if (!st.chargeModel()) return;
+                    if (st.lease != null && !st.lease.revalidate()) return;
                     result = textEndpoint.process(work.textRequest(), ctx,
                             work.outputPermit().revoked(),
                             streams.streamSink(session, st, ctx, work.ref(), work.outputPermit()), nlu, processing.arbiter(), work.deadline());

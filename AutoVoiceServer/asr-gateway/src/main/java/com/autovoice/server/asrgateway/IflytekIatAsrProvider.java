@@ -84,7 +84,8 @@ public final class IflytekIatAsrProvider implements StreamingAsrProvider {
     /** 全参构造（测试注入 business 参数与超时）。 */
     IflytekIatAsrProvider(OkHttpClient client, String appId, String apiKey, String apiSecret,
                           String endpoint, String businessJson, Clock clock, long timeoutMs) {
-        this.client = client;
+        this.client = client.newBuilder()
+                .retryOnConnectionFailure(false).followRedirects(false).build();
         this.appId = appId;
         this.apiKey = apiKey;
         this.apiSecret = apiSecret;

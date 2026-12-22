@@ -8,6 +8,7 @@ import com.fasterxml.jackson.databind.ObjectMapper;
 import okhttp3.HttpUrl;
 import okhttp3.MediaType;
 import okhttp3.OkHttpClient;
+import java.util.concurrent.atomic.AtomicBoolean;
 import okhttp3.Request;
 import okhttp3.RequestBody;
 import okhttp3.Response;
@@ -53,7 +54,15 @@ public final class AliyunAsrProvider implements AsrProvider {
      */
     public AliyunAsrProvider(OkHttpClient client, String appkey, String endpoint, Supplier<String> tokenSupplier) {
         // 派生 callTimeout 10s，不改动调用方传入的 client
-        this.client = client.newBuilder().callTimeout(CALL_TIMEOUT_MS, TimeUnit.MILLISECONDS).build();
+        this.client = client.newBuilder()
+                .retryOnConnectionFailure(false).followRedirects(false)
+                .addNetworkInterceptor(chain -> {
+                    // Retry-After: 0 on a 503 otherwise replays a prepaid POST within execute().
+                    var sent = chain.call().request().tag(AtomicBoolean.class);
+                    if (sent == null || sent.getAndSet(true)) throw new java.io.IOException("paid replay blocked");
+                    return chain.proceed(chain.request());
+                })
+                .callTimeout(CALL_TIMEOUT_MS, TimeUnit.MILLISECONDS).build();
         this.appkey = appkey;
         this.endpoint = endpoint;
         this.tokenSupplier = tokenSupplier;
@@ -74,7 +83,7 @@ public final class AliyunAsrProvider implements AsrProvider {
                 .addQueryParameter("sample_rate", "16000")
                 .addQueryParameter("enable_punctuation_prediction", "true")
                 .build();
-        Request request = new Request.Builder()
+        Request request = new Request.Builder().tag(AtomicBoolean.class, new AtomicBoolean())
                 .url(url)
                 .post(RequestBody.create(pcm16k, MediaType.get(PCM_MEDIA_TYPE)))
                 .header(HEADER_X_NLS_TOKEN, token)

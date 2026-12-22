@@ -162,6 +162,13 @@ public final class QwenOmniSpeechProvider implements OnlineSpeechProvider, AutoC
         // SSE 可能在模型推理或工具调用期间长时间没有字节。OkHttp 默认 10s read timeout
         // 会把健康流误判为中断；模型/工具循环自身预算到期时取消当前 Call，与仲裁拦截独立。
         this.client = Objects.requireNonNull(client, "client").newBuilder()
+                .retryOnConnectionFailure(false).followRedirects(false)
+                .addNetworkInterceptor(chain -> {
+                    // Retry-After: 0 on a 503 otherwise replays a prepaid POST within execute().
+                    var sent = chain.call().request().tag(AtomicBoolean.class);
+                    if (sent == null || sent.getAndSet(true)) throw new java.io.IOException("paid replay blocked");
+                    return chain.proceed(chain.request());
+                })
                 .readTimeout(0, TimeUnit.MILLISECONDS)
                 .callTimeout(0, TimeUnit.MILLISECONDS)
                 .build();
@@ -455,13 +462,13 @@ public final class QwenOmniSpeechProvider implements OnlineSpeechProvider, AutoC
             body.put("parallel_tool_calls", true);
         }
 
-        Request request = new Request.Builder().url(endpoint)
+        Request request = new Request.Builder().tag(AtomicBoolean.class, new AtomicBoolean()).url(endpoint)
                 .header("Authorization", "Bearer " + apiKey)
                 .header("Accept", "text/event-stream")
                 .post(RequestBody.create(MAPPER.writeValueAsBytes(body), JSON))
                 .build();
         Call call = client.newCall(request);
-        OperationSink.stages(audioSink).start();
+        if (!OperationSink.stages(audioSink).tryPaidStart()) throw new StageGate.Revoked();
         activeCall.set(call);
         if (Thread.currentThread().isInterrupted()) call.cancel();
         try (Response response = call.execute()) {

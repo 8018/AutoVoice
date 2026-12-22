@@ -228,7 +228,7 @@ public final class McpToolSession implements AutoCloseable {
             gate.start();
             return caller.apply(name, argumentsJson);
         }
-        gate.start();
+        if (!gate.tryPaidStart()) throw new StageGate.Revoked();
         CallToolResult res;
         try {
             res = client.callTool(req);

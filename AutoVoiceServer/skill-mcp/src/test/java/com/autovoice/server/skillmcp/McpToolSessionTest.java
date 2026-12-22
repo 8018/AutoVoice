@@ -11,6 +11,25 @@ import java.util.Map;
 class McpToolSessionTest {
 
     @Test
+    void validatesArgumentsBeforeChargingAndRejectsUnpaidToolCalls() throws Exception {
+        var attempts = new java.util.concurrent.atomic.AtomicInteger();
+        var gate = new com.autovoice.server.contracts.StageGate() {
+            public boolean tryStart() { return true; }
+            public boolean tryPaidStart() { return attempts.incrementAndGet() == 1; }
+        };
+        try (var fake = new FakeMcpServer();
+             var session = McpToolSession.connect(new SkillConfig("a", "b", "c", fake.url(), "", "", "", true, 1L), 5000)) {
+            assertThrows(McpToolException.class, () -> session.callTool("poi_search", "[1]", gate));
+            assertEquals(0, attempts.get());
+            session.callTool("poi_search", "{}", gate);
+            assertThrows(com.autovoice.server.contracts.StageGate.Revoked.class,
+                    () -> session.callTool("poi_search", "{}", gate));
+            assertEquals(2, attempts.get());
+            assertEquals(1, fake.callCount.get());
+        }
+    }
+
+    @Test
     void connectsListsFiltersAndCalls() throws Exception {
         try (FakeMcpServer fake = new FakeMcpServer()) {
             SkillConfig cfg = new SkillConfig("amap-maps", "高德地图", "导航",
