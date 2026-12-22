@@ -7,7 +7,7 @@ import java.util.Objects;
 public interface CostLedger {
     long YUAN = 1_000_000_000L;
     enum Service { DEEPSEEK, XFYUN_ASR, SAMBERT, AMAP, MCP, NEWS, TRAVEL, QWEN_OMNI,
-        CHAT_OPEN, CHAT_RENEW, CHAT_EXTRA, OTHER }
+        CHAT_OPEN, CHAT_RENEW, CHAT_EXTRA, CHAT_ASR, OTHER }
 
     record Quote(Service service, long ceilingNanos, int modelUnits) {
         public Quote {

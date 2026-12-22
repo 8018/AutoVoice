@@ -396,6 +396,10 @@ public final class HybridBusinessChatSpeechProvider
             throw new IllegalStateException("Qwen Realtime chat is not configured");
         }
         RealtimeChatSink controlled = new RealtimeChatSink() {
+            @Override public boolean metered() { return sink.metered(); }
+            @Override public com.autovoice.server.contracts.invite.CostTicket reserveResponse() {
+                return sink.reserveResponse();
+            }
             @Override public void onUserTranscript(String text, boolean isFinal) {
                 sink.onUserTranscript(text, isFinal);
             }
