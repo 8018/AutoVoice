@@ -1,5 +1,7 @@
 package com.autovoice.server.gateway;
 
+import com.autovoice.server.contracts.invite.CostLedger.Service;
+
 import com.autovoice.server.contracts.Intent;
 import com.autovoice.server.contracts.NewsSlot;
 import com.autovoice.server.contracts.OnlineAudioSink;
@@ -68,7 +70,7 @@ final class GatewayStreamEndpoint implements AutoCloseable {
             var news = st.news.get(id);
             if (news != null && news.start(id, stringValue(body.get("segmentId")),
                     task -> downlink.drain.execute(newsWorkers, () -> {
-                        if (!news.active() || !st.chargeModel() || !news.active()) { news.stop(); return; }
+                        if (!news.active() || !st.chargeModel(Service.NEWS) || !news.active()) { news.stop(); return; }
                         if (st.lease == null) { task.run(); return; }
                         var timeout = scheduler.schedule(() -> Thread.startVirtualThread(news::stop), 60, TimeUnit.SECONDS);
                         try { task.run(); }
@@ -95,7 +97,7 @@ final class GatewayStreamEndpoint implements AutoCloseable {
                 java.util.function.BooleanSupplier live = () -> !st.closed && operations.documentActive()
                         && st.travelReady.get(utteranceId) == permit;
                 java.util.function.BooleanSupplier paid = () -> live.getAsBoolean()
-                        && st.chargeModel() && live.getAsBoolean();
+                        && st.chargeModel(Service.TRAVEL) && live.getAsBoolean();
                 boolean dispatched = false;
                 try {
                     if (!paid.getAsBoolean()) return;

@@ -1,5 +1,9 @@
 package com.autovoice.server.gateway;
 
+import com.autovoice.server.contracts.invite.CostLedger;
+import com.autovoice.server.contracts.invite.CostTicket;
+import com.autovoice.server.contracts.StageGate;
+
 import com.autovoice.server.contracts.invite.DeviceIdentity;
 import com.autovoice.server.contracts.invite.VoiceAccess;
 
@@ -67,8 +71,24 @@ final class VoiceLease {
         return false;
     }
 
-    boolean model() {
-        return charge(0, 1);
+    CostTicket reserve(CostLedger.Quote quote) {
+        if (timer.isCancelled()) throw new StageGate.Revoked();
+        String attempt = java.util.UUID.randomUUID().toString();
+        VoiceAccess ledger = access; // never capture the socket in a late receipt
+        String reason;
+        try {
+            if (ledger.reserve(identity, attempt, quote)) {
+                if (timer.isCancelled()) throw new StageGate.Revoked();
+                return amount -> ledger.settle(attempt, amount);
+            }
+            reason = ledger.active(identity) ? "QUOTA_EXCEEDED" : "DEVICE_REVOKED";
+        } catch (StageGate.Revoked cancelled) {
+            throw cancelled;
+        } catch (RuntimeException unavailable) {
+            reason = "ACCESS_UNAVAILABLE";
+        }
+        terminate.accept(reason);
+        throw new StageGate.Revoked();
     }
 
     // Retain the fractional millisecond across segments and chat switches on this socket.

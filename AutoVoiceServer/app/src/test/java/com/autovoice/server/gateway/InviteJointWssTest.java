@@ -99,11 +99,20 @@ class InviteJointWssTest implements VoiceAccess {
     @Override public boolean active(DeviceIdentity id) { return store.active(id); }
 
     @Override public boolean charge(DeviceIdentity id, long millis, long units) {
+        return store.charge(id, millis, units);
+    }
+
+    @Override public void settle(String attempt, com.autovoice.server.contracts.invite.CostLedger.Amount amount) {
+        store.settle(attempt, amount);
+    }
+
+    @Override public boolean reserve(DeviceIdentity id, String attempt,
+                                     com.autovoice.server.contracts.invite.CostLedger.Quote quote) {
         if (pause && first.equals(id)) {
             entered.countDown();
             release.orTimeout(6, SECONDS).join();
         }
-        return store.charge(id, millis, units);
+        return store.reserve(id, attempt, quote);
     }
 
     @BeforeEach void open(@TempDir Path dir, TestInfo info) throws Exception {

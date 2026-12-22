@@ -1,5 +1,7 @@
 package com.autovoice.server.gateway;
 
+import com.autovoice.server.contracts.invite.CostLedger.Service;
+
 import com.autovoice.server.contracts.Intent;
 import com.autovoice.server.contracts.RealtimeChatProvider;
 import com.autovoice.server.contracts.RealtimeChatSession;
@@ -232,10 +234,10 @@ final class RealtimeChatBridge implements AutoCloseable {
 
     private void open(SessionContext snapshot, Generation generation) {
         try {
-            if (!live(generation) || !connection.chargeModel() || !live(generation)) return;
+            if (!live(generation) || !connection.chargeModel(Service.CHAT_OPEN) || !live(generation)) return;
             if (connection.lease != null) {
                 var renewal = scheduler.scheduleAtFixedRate(() -> Thread.startVirtualThread(() -> {
-                    if (live(generation)) connection.chargeModel();
+                    if (live(generation)) connection.chargeModel(Service.CHAT_RENEW);
                 }), 60, 60, TimeUnit.SECONDS);
                 generation.finished.whenComplete((ignored, failure) -> renewal.cancel(false));
             }

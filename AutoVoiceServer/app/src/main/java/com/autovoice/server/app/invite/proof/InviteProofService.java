@@ -164,6 +164,12 @@ public final class InviteProofService implements VoiceAccess, UploadAccess {
     }
 
     @Override public boolean active(DeviceIdentity id) { return store.active(id); }
+    @Override public boolean reserve(DeviceIdentity id, String attemptId, CostLedger.Quote quote) {
+        return store.reserve(id, attemptId, quote);
+    }
+    @Override public void settle(String attemptId, CostLedger.Amount amount) {
+        store.settle(attemptId, amount);
+    }
     @Override public boolean charge(DeviceIdentity id, long voiceMillis, long modelUnits) {
         return store.charge(id, voiceMillis, modelUnits);
     }

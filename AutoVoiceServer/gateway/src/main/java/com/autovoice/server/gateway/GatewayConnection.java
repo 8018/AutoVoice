@@ -1,5 +1,9 @@
 package com.autovoice.server.gateway;
 
+import com.autovoice.server.contracts.invite.CostLedger;
+import com.autovoice.server.contracts.invite.CostTicket;
+import com.autovoice.server.contracts.StageGate;
+
 import com.autovoice.server.arbitration.DecisionSink;
 import com.autovoice.server.arbitration.RaceArbiter;
 import com.autovoice.server.contracts.BusinessDialogue;
@@ -56,8 +60,21 @@ final class GatewayConnection {
                 : InviteRecorder.bind(downstream, current == null ? null : current.identity());
     }
 
-    boolean chargeModel() {
-        return !closed && (lease == null || lease.model());
+    CostTicket reserve(CostLedger.Quote quote) {
+        var current = lease;
+        if (closed || (invited && current == null)) throw new StageGate.Revoked();
+        var ticket = current == null ? CostTicket.FREE : current.reserve(quote);
+        if (closed || lease != current) throw new StageGate.Revoked();
+        return ticket;
+    }
+
+    boolean chargeModel(CostLedger.Service service) {
+        try {
+            reserve(new CostLedger.Quote(service, 100_000_000L, 1));
+            return true;
+        } catch (StageGate.Revoked denied) {
+            return false;
+        }
     }
 
     boolean chargeAudio(int bytes) {
@@ -140,12 +157,24 @@ final class GatewayConnection {
             return current != null && !current.closed;
         }
 
-        @Override public boolean tryPaidStart() {
-            // A successful transaction is retained even if cancellation wins during I/O.
-            if (invited && identity == null) return false;
-            if (connection == null) return tryStart();
+        @Override public CostTicket reserve(CostLedger.Quote quote) {
+            start();
+            if (connection == null) return CostTicket.FREE;
             var current = connection.get();
-            return current != null && tryStart() && current.chargeModel() && tryStart();
+            if (current == null || (invited && (identity == null || current.lease == null
+                    || !identity.equals(current.lease.identity())))) throw new StageGate.Revoked();
+            var ticket = current.reserve(quote);
+            start();
+            return ticket;
+        }
+
+        @Override public boolean tryPaidStart() {
+            try {
+                reserve(new CostLedger.Quote(CostLedger.Service.OTHER, 100_000_000L, 1));
+                return true;
+            } catch (StageGate.Revoked denied) {
+                return false;
+            }
         }
 
         @Override public AutoCloseable onCancel(Runnable cancel) {

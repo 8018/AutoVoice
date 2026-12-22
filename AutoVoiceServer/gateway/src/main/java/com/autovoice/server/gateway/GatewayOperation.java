@@ -1,5 +1,8 @@
 package com.autovoice.server.gateway;
 
+import com.autovoice.server.contracts.invite.CostLedger;
+import com.autovoice.server.contracts.invite.CostTicket;
+
 import com.autovoice.server.contracts.StageGate;
 
 import java.util.ArrayList;
@@ -27,7 +30,19 @@ final class GatewayOperation implements StageGate, AutoCloseable {
     }
 
     @Override public boolean tryPaidStart() {
-        return tryStart() && (lease == null || lease.model()) && tryStart();
+        try {
+            reserve(new CostLedger.Quote(CostLedger.Service.OTHER, 100_000_000L, 1));
+            return true;
+        } catch (StageGate.Revoked denied) {
+            return false;
+        }
+    }
+
+    @Override public CostTicket reserve(CostLedger.Quote quote) {
+        start();
+        var ticket = owner.reserve(quote);
+        start();
+        return ticket;
     }
 
     @Override public AutoCloseable onCancel(Runnable action) {

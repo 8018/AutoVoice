@@ -1,5 +1,7 @@
 package com.autovoice.server.contracts;
 
+import com.autovoice.server.contracts.invite.CostLedger;
+import com.autovoice.server.contracts.invite.CostTicket;
 import com.autovoice.server.contracts.telemetry.TelemetryRecorder;
 
 /** Per-operation admission. A successful acquisition starts exactly one stage.
@@ -12,6 +14,12 @@ public interface StageGate {
 
     /** Acquire exactly once immediately before each actual paid attempt, including retries. */
     default boolean tryPaidStart() { return tryStart(); }
+
+    /** A refused reservation throws Revoked. Legacy gates retain their per-attempt checks. */
+    default CostTicket reserve(CostLedger.Quote quote) {
+        if (!tryPaidStart()) throw new Revoked();
+        return CostTicket.FREE;
+    }
 
     /** Return an immutable request-scoped recording context. Never store caller identity globally. */
     default TelemetryRecorder scopeRecorder(TelemetryRecorder downstream) { return downstream; }
