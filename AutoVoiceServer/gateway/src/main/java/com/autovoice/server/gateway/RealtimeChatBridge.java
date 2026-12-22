@@ -189,19 +189,19 @@ final class RealtimeChatBridge implements AutoCloseable {
                 if (generation.pendingAudio.size() >= 64 || pcm.length > 64 * 1024 - generation.pendingBytes) {
                     fail(generation, "CHAT_STREAM_FAILED");
                 } else {
+                    if (!connection.chargeAudio(pcm.length) || !live(generation)) return true;
                     generation.pendingAudio.addLast(pcm); // onBinary transferred ownership
                     generation.pendingBytes += pcm.length;
                 }
             }
             return true;
         }
-        append(generation, pcm);
+        if (connection.chargeAudio(pcm.length) && live(generation)) append(generation, pcm);
         return true;
     }
 
     private void append(Generation generation, byte[] pcm) {
         try {
-            if (!connection.chargeAudio(pcm.length)) return true;
             generation.session.appendAudio(pcm);
             if (++generation.frames == 1) trace(generation, "first_uplink");
         } catch (RuntimeException failure) {

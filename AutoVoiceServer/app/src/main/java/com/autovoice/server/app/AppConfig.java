@@ -59,6 +59,14 @@ public class AppConfig {
 
 
     private final NavigationSearchPolicy navigationPolicy;
+    private org.springframework.beans.factory.ObjectProvider<com.autovoice.server.contracts.invite.VoiceAccess> inviteAccess;
+
+    // Resolve lazily: the enrollment service depends on the gateway configuration bean above.
+    @org.springframework.beans.factory.annotation.Autowired
+    void configureInvitation(@Value("${autovoice.invite.enabled:false}") boolean enabled,
+            org.springframework.beans.factory.ObjectProvider<com.autovoice.server.contracts.invite.VoiceAccess> access) {
+        if (enabled) inviteAccess = access;
+    }
 
     AppConfig() { this.navigationPolicy = NavigationSearchPolicy.DEFAULT; }
 
@@ -389,12 +397,12 @@ public class AppConfig {
         AutovoiceProperties.Gateway g = props.gateway();
         long safetyTimeoutMs = Math.max(
                 props.arbitration().safetyTimeoutMs(), online.minimumTurnTimeoutMs());
-        var options = com.autovoice.server.gateway.GatewayOptions.builder()
+        var builder = com.autovoice.server.gateway.GatewayOptions.builder()
                 .safetyTimeoutMs(safetyTimeoutMs)
                 .nluGraceMs(props.arbitration().nluGraceMs())
                 .turnTerminalEnabled(g.turnTerminalEnabled())
                 .authEnabled(g.authEnabled())
-                .authDevices(g.authDevicesMap())
+                .authDevices(inviteAccess == null ? g.authDevicesMap() : java.util.Map.of())
                 .maxConnections(g.maxConnections())
                 .maxAudioBytes(g.maxAudioBytes())
                 .recorder(recorder)
@@ -405,9 +413,9 @@ public class AppConfig {
                 .helloDeadlineMs(g.helloDeadlineMs())
                 .drainTimeoutMs(g.drainTimeoutMs())
                 .routePreview(routePreview)
-                .businessDialogue(businessDialogue)
-                .build();
-        return new VoiceGatewayHandler(online, tts, nlu, registry, options);
+                .businessDialogue(businessDialogue);
+        if (inviteAccess != null) builder.voiceAccess(inviteAccess.getObject());
+        return new VoiceGatewayHandler(online, tts, nlu, registry, builder.build());
     }
 
     private static final org.slf4j.Logger LOG = org.slf4j.LoggerFactory.getLogger(AppConfig.class);
