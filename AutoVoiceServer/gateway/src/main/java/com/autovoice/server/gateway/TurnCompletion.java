@@ -159,6 +159,12 @@ final class TurnCompletion {
         return expired() ? Outcome.TIMED_OUT : proposed;
     }
 
+    // The worker or writer can notice expiry before the alarm. Mark under turns,
+    // but complete the revocation future only after leaving the monitor.
+    private boolean markTimeout(Outcome choice) {
+        return choice == Outcome.TIMED_OUT && permit.markRevoked(TurnOutputPermit.RevocationReason.CANCELLED);
+    }
+
     private Runnable select(Outcome proposed, Consumer<GatewayDownlink> send) {
         synchronized (connection.turns) {
             if (selected != null || connection.closed) return () -> {};
@@ -168,7 +174,11 @@ final class TurnCompletion {
             Outcome choice = selected;
             if (choice == Outcome.RESULT || choice == Outcome.ERROR)
                 return () -> deliver(choice, send, false);
-            return () -> control(choice, false);
+            boolean wake = markTimeout(choice);
+            return () -> {
+                if (wake) permit.wake();
+                control(choice, false);
+            };
         }
     }
 
@@ -196,19 +206,19 @@ final class TurnCompletion {
             if (connection.closed || committed != null || connection.writer.epoch != ref.epoch())
                 return Claim.DROP_STALE;
             if (choice == Outcome.RESULT || choice == Outcome.ERROR) {
-                Outcome actual = resolve(choice);
-                if (actual != choice) {
-                    selected = actual;
-                    return Claim.REPLACE_WITH_TERMINAL;
-                }
+                selected = resolve(choice);
             } else if (choice == Outcome.TIMED_OUT && connection.turns.snapshot().highWater() > ref.order()) {
                 selected = Outcome.SUPERSEDED;
-                return Claim.REPLACE_WITH_TERMINAL;
             }
-            committed = choice;
-            if (chatEntry && choice == Outcome.RESULT) connection.realtimeChat.writing(ref);
-            return Claim.SEND;
+            if (selected == choice) {
+                committed = choice;
+                if (chatEntry && choice == Outcome.RESULT) connection.realtimeChat.writing(ref);
+                return Claim.SEND;
+            }
+            if (!markTimeout(selected)) return Claim.REPLACE_WITH_TERMINAL;
         }
+        permit.wake();
+        return Claim.REPLACE_WITH_TERMINAL;
     }
 
     private void deliver(Outcome choice, Consumer<GatewayDownlink> send, boolean replacement) {
