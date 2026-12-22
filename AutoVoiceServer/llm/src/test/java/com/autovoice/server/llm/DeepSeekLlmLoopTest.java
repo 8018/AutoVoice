@@ -58,7 +58,9 @@ class DeepSeekLlmLoopTest {
     }
 
 
-    @Test void searchedNewsWaitsForAdmissionAndStreamsOnlyVisibleWords() throws Exception {
+    @org.junit.jupiter.params.ParameterizedTest
+    @org.junit.jupiter.params.provider.ValueSource(booleans = {true, false})
+    void searchedNewsWaitsForAdmissionAndStreamsOnlyVisibleWords(boolean metered) throws Exception {
         try (var server = new MockWebServer()) {
             server.enqueue(new MockResponse().setBody("""
                     {"choices":[{"message":{"role":"assistant","tool_calls":[{"id":"a","type":"function","function":{"name":"web_search","arguments":"{\\\"mode\\\":\\\"news\\\"}"}}]}}]}
@@ -69,6 +71,8 @@ class DeepSeekLlmLoopTest {
                     data: {"choices":[{"delta":{"content":"今日"}}]}
 
                     data: {"choices":[{"delta":{"content":"新闻"}}]}
+
+                    data: {"choices":[],"usage":{"prompt_tokens":3,"completion_tokens":2}}
 
                     data: [DONE]
 
@@ -87,15 +91,28 @@ class DeepSeekLlmLoopTest {
             try (var model = new DeepSeekLlmProvider(NavigationModelPolicy.INSTANCE, new OkHttpClient(),"test",
                     server.url("/chat/completions").toString(),NoopTelemetryRecorder.INSTANCE,tools,5000,executor,null)) {
                 var ctx = new SessionContext("s","zh",java.util.Map.of("news_stream_v1",slot,"markdown_reply",true));
-                var reply = model.chat("今日新闻",ctx).get(8,TimeUnit.SECONDS);
+                com.autovoice.server.contracts.StageGate gate = metered
+                        ? () -> true : com.autovoice.server.contracts.StageGate.OPEN;
+                var reply = model.chat("今日新闻",ctx,"u",gate).get(8,TimeUnit.SECONDS);
                 assertEquals("read_briefing", reply.intent().intent());
                 assertEquals(1, server.getRequestCount());
                 var out = new ArrayList<String>();
-                tasks.get(0).run(out::add);
+                var amounts = new ArrayList<com.autovoice.server.contracts.invite.CostLedger.Amount>();
+                if (metered) tasks.getFirst().run(out::add, amounts::add);
+                else tasks.getFirst().run(out::add);
                 assertEquals(List.of("今日","新闻"),out);
                 assertEquals(1,searches.get());
                 server.takeRequest();
-                var request = MAPPER.readTree(server.takeRequest().getBody().readUtf8());
+                var bytes = server.takeRequest().getBody().readByteArray();
+                var request = MAPPER.readTree(bytes);
+                assertEquals(metered, request.has("max_tokens"));
+                assertEquals(metered, request.at("/stream_options/include_usage").asBoolean());
+                if (metered) {
+                    assertEquals(DeepSeekPricing.quote(com.autovoice.server.contracts.invite.CostLedger.Service.NEWS,
+                            bytes.length), tasks.getFirst().quote());
+                    assertEquals(1, amounts.size());
+                    assertEquals(22_000, amounts.getFirst().nanos());
+                }
                 assertTrue(request.path("stream").asBoolean());
                 assertFalse(request.has("tools"));
             }

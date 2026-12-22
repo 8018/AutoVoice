@@ -1,6 +1,9 @@
 package com.autovoice.server.llm;
 
 import com.autovoice.server.contracts.StageGate;
+import com.autovoice.server.contracts.NewsSlot;
+import com.autovoice.server.contracts.invite.CostLedger;
+import com.autovoice.server.contracts.invite.CostTicket;
 import com.autovoice.server.safety.ContentSafety;
 
 import com.autovoice.server.agentloop.AgentLoop;
@@ -573,7 +576,7 @@ public final class DeepSeekLlmProvider implements LlmProvider, AutoCloseable {
                         if (direct.isPresent() || currentRound.get() != 1 || ctx == null
                                 || !(ctx.attrs().get(com.autovoice.server.contracts.NewsSlot.KEY)
                                 instanceof com.autovoice.server.contracts.NewsSlot slot)) return direct;
-                        return prepareNews(slot, results, message, messages);
+                        return prepareNews(slot, results, message, messages, gate.isMetered());
                     }
 
                     private java.util.Optional<Reply> directToolReply(
@@ -616,7 +619,7 @@ public final class DeepSeekLlmProvider implements LlmProvider, AutoCloseable {
     }
 
     private java.util.Optional<Reply> prepareNews(com.autovoice.server.contracts.NewsSlot slot,
-            List<AgentToolResult> results, JsonNode message, List<ObjectNode> history) {
+            List<AgentToolResult> results, JsonNode message, List<ObjectNode> history, boolean metered) {
         if (results.size() != 1) return java.util.Optional.empty();
         var result = results.get(0);
         if (result.error() || !"web_search".equals(result.call().name())) return java.util.Optional.empty();
@@ -641,11 +644,25 @@ public final class DeepSeekLlmProvider implements LlmProvider, AutoCloseable {
             history.forEach(messages::add);
             messages.add(assistantToolCallsMessage(message));
             messages.add(toolResultMessage(result.call().id(), result.content()));
+            var encoded = metered ? DeepSeekPricing.encode(body) : MAPPER.writeValueAsBytes(body);
             Call call = client.newCall(new Request.Builder().tag(AtomicBoolean.class, new AtomicBoolean()).url(endpoint)
-                    .post(RequestBody.create(MAPPER.writeValueAsString(body), JSON_MEDIA_TYPE))
+                    .post(RequestBody.create(encoded, JSON_MEDIA_TYPE))
                     .header(HEADER_AUTHORIZATION, BEARER_PREFIX + apiKey).build());
             call.timeout().timeout(18, java.util.concurrent.TimeUnit.SECONDS);
-            if (!slot.prepare(out -> NewsStreamGenerator.generate(call, out), call::cancel))
+            int bytes = encoded.length;
+            NewsSlot.Generation generation = new NewsSlot.Generation() {
+                @Override public CostLedger.Quote quote() {
+                    return metered ? DeepSeekPricing.quote(CostLedger.Service.NEWS, bytes)
+                            : NewsSlot.Generation.super.quote();
+                }
+                @Override public void run(java.util.function.Consumer<String> out) throws IOException {
+                    NewsStreamGenerator.generate(call, out);
+                }
+                @Override public void run(java.util.function.Consumer<String> out, CostTicket ticket) throws IOException {
+                    NewsStreamGenerator.generate(call, out, ticket);
+                }
+            };
+            if (!slot.prepare(generation, call::cancel))
                 return java.util.Optional.empty();
             return java.util.Optional.of(Reply.ofAction(Intent.of("1.0","news","read_briefing",
                     Map.of(),1.0,"llm.news","{}"), "正在整理新闻"));
