@@ -29,6 +29,7 @@ import java.util.concurrent.TimeUnit;
 /** 现有在线链路适配器：PCM → ASR → DeepSeek；不改变原有请求和工具循环。 */
 public final class ClassicOnlineSpeechProvider implements OnlineSpeechProvider, OnlineTextProvider {
 
+    private final ChatEntryPolicy chatEntry;
     private final AsrProvider asr;
     private final LlmProvider llm;
     private final com.autovoice.server.contracts.BusinessDialogue businessDialogue;
@@ -51,6 +52,13 @@ public final class ClassicOnlineSpeechProvider implements OnlineSpeechProvider, 
     public ClassicOnlineSpeechProvider(AsrProvider asr, LlmProvider llm, TravelGuideProvider travelGuide,
             com.autovoice.server.contracts.LocationContextEnricher locationEnricher,
             com.autovoice.server.contracts.BusinessDialogue businessDialogue) {
+        this(asr, llm, travelGuide, locationEnricher, businessDialogue, ChatEntryPolicy.DELEGATED);
+    }
+
+    public ClassicOnlineSpeechProvider(AsrProvider asr, LlmProvider llm, TravelGuideProvider travelGuide,
+            com.autovoice.server.contracts.LocationContextEnricher locationEnricher,
+            com.autovoice.server.contracts.BusinessDialogue businessDialogue, ChatEntryPolicy chatEntry) {
+        this.chatEntry = Objects.requireNonNull(chatEntry);
         this.businessDialogue = Objects.requireNonNull(businessDialogue, "businessDialogue");
         this.asr = Objects.requireNonNull(asr, "asr");
         this.llm = Objects.requireNonNull(llm, "llm");
@@ -153,6 +161,14 @@ public final class ClassicOnlineSpeechProvider implements OnlineSpeechProvider, 
             String text, SessionContext context, String utteranceId, String asrText, OnlineAudioSink sink,
             StageGate gate) {
         if (!gate.tryStart()) return OperationSink.revoked();
+        var control = DialogueControlNlu.reply(text, utteranceId);
+        if (control.isEmpty()) {
+            var entry = chatEntry.reply(text, context, utteranceId, asrText != null && !asrText.isBlank());
+            if (entry.isPresent()) {
+                if (!gate.tryStart()) return OperationSink.revoked();
+                return CompletableFuture.completedFuture(new OnlineSpeechResult(entry.get(), asrText));
+            }
+        }
         var connection = NavigationTurns.connection(context);
         // Navigation and business dialogue can defer their model fallback.
         LlmProvider model = new LlmProvider() {
@@ -163,8 +179,7 @@ public final class ClassicOnlineSpeechProvider implements OnlineSpeechProvider, 
                 return llm.chat(input, fixed, id, gate);
             }
         };
-        CompletableFuture<com.autovoice.server.contracts.Reply> source = DialogueControlNlu
-                .reply(text, utteranceId)
+        CompletableFuture<com.autovoice.server.contracts.Reply> source = control
                 .map(CompletableFuture::completedFuture)
                 .orElseGet(() -> connection != null
                         ? connection.service().complete(context, text, utteranceId, model, gate)
