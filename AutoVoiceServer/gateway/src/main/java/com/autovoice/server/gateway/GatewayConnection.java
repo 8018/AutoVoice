@@ -115,27 +115,37 @@ final class GatewayConnection {
 
     /** Revocation and registration can arrive in either order. Run external code outside the monitor. */
     static final class Operations implements OperationSink.Authority {
-        private final GatewayConnection connection;
+        // Pending provider callbacks may outlive the transport. A cleared reference
+        // must never acquire the privileges of an unbound test or revoked sentinel.
+        private final java.lang.ref.WeakReference<GatewayConnection> connection;
         private final DeviceIdentity identity;
         private final boolean invited;
 
-        Operations() { this(null); }
+        Operations() { connection = null; identity = null; invited = false; }
 
         Operations(GatewayConnection connection) {
-            this.connection = connection;
-            var current = connection == null ? null : connection.lease;
+            this.connection = new java.lang.ref.WeakReference<>(java.util.Objects.requireNonNull(connection));
+            var current = connection.lease;
             identity = current == null ? null : current.identity();
-            invited = current != null || (connection != null && connection.invited);
+            invited = current != null || connection.invited;
         }
 
         @Override public TelemetryRecorder scopeRecorder(TelemetryRecorder downstream) {
             return invited ? InviteRecorder.bind(downstream, identity) : downstream;
         }
 
+        private boolean connected() {
+            if (connection == null) return true;
+            var current = connection.get();
+            return current != null && !current.closed;
+        }
+
         @Override public boolean tryPaidStart() {
             // A successful transaction is retained even if cancellation wins during I/O.
-            return (!invited || identity != null) && tryStart()
-                    && (connection == null || connection.chargeModel()) && tryStart();
+            if (invited && identity == null) return false;
+            if (connection == null) return tryStart();
+            var current = connection.get();
+            return current != null && tryStart() && current.chargeModel() && tryStart();
         }
 
         @Override public AutoCloseable onCancel(Runnable cancel) {
@@ -164,13 +174,13 @@ final class GatewayConnection {
 
         @Override public synchronized boolean active() {
             // The alarm may run late. A client-admitted document has its own lifetime.
-            return actions != null && permit.allowsOutput()
+            return actions != null && connected() && permit.allowsOutput()
                     && (document != null ? !document.isDone() : deadline == null || deadline.remainingNanos() > 0);
         }
 
         // A travel ticket extends only the document lifetime, never the model deadline.
         @Override public synchronized boolean tryStart() {
-            return actions != null && (connection == null || !connection.closed) && permit.tryStart(deadline);
+            return actions != null && connected() && permit.tryStart(deadline);
         }
 
         @Override public synchronized boolean commit(Runnable change) {
