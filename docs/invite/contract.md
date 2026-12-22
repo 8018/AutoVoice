@@ -30,7 +30,7 @@ record MemberView(String memberId, String note, String deviceId, String alias,
                   long activatedAtMs, String status, String inviteId, long expiresAtMs,
                   long voiceMillis, long modelUnits) {}
 
-interface InviteStore {
+interface InviteStore extends CostLedger {
     DeviceIdentity activate(String code, String installationId, String jkt, String alias);
     DeviceIdentity renew(String deviceId, String jkt);
     boolean active(DeviceIdentity id);
@@ -43,6 +43,8 @@ interface InviteStore {
 }
 interface VoiceAccess {
     DeviceIdentity consume(String ticket, String deviceId);
+    boolean reserve(DeviceIdentity id, String attemptId, CostLedger.Quote quote);
+    void settle(String attemptId, CostLedger.Amount amount);
     boolean active(DeviceIdentity id);
     boolean charge(DeviceIdentity id, long voiceMillis, long modelUnits);
 }
@@ -53,7 +55,7 @@ interface UploadAccess {
 
 - core 另提供 `InviteDenied extends RuntimeException`，公开构造器 `InviteDenied(String code)` 和访问器 `String code()`。异常仅含固定错误码。IssuedInvite 的 toString 必须隐藏邀请码。
 - core 实现 `SqliteInviteStore(Path path, Clock clock, long memberVoiceMillis, long memberModelUnits, long siteVoiceMillis, long siteModelUnits)`。
-- proof 实现 `InviteProofService(InviteStore store, Clock clock, String publicOrigin)`，同时实现 VoiceAccess 和 UploadAccess。active、charge 委托 store。authorize 接收原始完整请求头和以斜杠开头的固定路径。consume 与 authorize 失败抛 InviteDenied。
+- proof 实现 `InviteProofService(InviteStore store, Clock clock, String publicOrigin)`，同时实现 VoiceAccess 和 UploadAccess。active、charge、reserve、settle 委托 store。authorize 接收原始完整请求头和以斜杠开头的固定路径。consume 与 authorize 失败抛 InviteDenied。
 - integration 注册一个 store 和一个 proof 实例。proof、admin 自有控制器按 `autovoice.invite.enabled=true` 注册。gate 经 `GatewayOptions.builder().voiceAccess(VoiceAccess)` 注入，data 可经 `ObjectProvider<UploadAccess>` 获取同一服务。启用后依赖缺失必须拒绝服务。
 
 ## HTTPS 设备接口
@@ -99,7 +101,7 @@ scope 每次只允许 `voice:connect` 或 `telemetry:write`。前者仅能向票
 
 票据过期不切断已接通会话。每次新付费操作前重新检查，存量连接至少每 2 秒更新一次短租约，校验失败或超时即停止新任务、丢弃迟到输出、取消普通及闲聊流、删除恢复状态并关闭连接。断线缓存也必须经过新票及相同授权版本才能恢复。验收从撤销提交起 5 秒内完成，含无上行的空闲连接。
 
-charge 在同一数据库事务内核对版本并增加 UTC 日的成员和全站两级计数。拒绝负数、溢出、越界及无效身份。失败不部分扣量，换机不重置。语音按实际接纳的 16 kHz 单声道 PCM16 输入累计，每毫秒 32 字节，按累计长度向上取整，覆盖普通与闲聊。模型用量按上游付费操作预扣预算单位，覆盖语音、文字、闲聊、新闻、旅行、导航和 TTS，长流限制时长或分段追加预算。未获准不得转发。成员额度耗尽只影响该成员，站点额度耗尽阻止全站相应操作。modelUnits 是预算计数，真实金额上限还需按供应商单价、最大输出量和重试上界校准并设置供应商侧硬限额。
+charge 在同一数据库事务内核对版本并增加 北京时间自然日的成员和全站两级计数。拒绝负数、溢出、越界及无效身份。失败不部分扣量，换机不重置。语音按实际接纳的 16 kHz 单声道 PCM16 输入累计，每毫秒 32 字节，按累计长度向上取整，覆盖普通与闲聊。模型用量按上游付费操作预扣预算单位，覆盖语音、文字、闲聊、新闻、旅行、导航和 TTS，长流限制时长或分段追加预算。未获准不得转发。成员额度耗尽只影响该成员，站点额度耗尽阻止全站相应操作。modelUnits 是预算计数，真实金额上限还需按供应商单价、最大输出量和重试上界校准并设置供应商侧硬限额。
 
 ## Android 与遥测
 
@@ -137,7 +139,7 @@ data 在 TelemetryClient 末尾接受 `uploadHeaders: (suspend (String, String) 
 
 ## Gate A 付费尝试和请求归属（F01–F04）
 
-以出站尝试为预算单位。StageGate.tryStart 只检查本地阶段、截止时间和撤销，排队、解析、缓存命中、本地审核、NLU、纯本地对话与结果发布不增加 modelUnits。StageGate.tryPaidStart 是付费边界，非邀请路径保留原有阶段门。不同分支按实际尝试分别计量，候选胜负不改变已发生的用量。
+以出站尝试为预算单位。StageGate.tryStart 只检查本地阶段、截止时间和撤销，排队、解析、缓存命中、本地审核、NLU、纯本地对话与结果发布不增加 modelUnits。StageGate.reserve 是带服务报价的付费边界，tryPaidStart 用于旧接入，非邀请路径保留原有阶段门。不同分支按实际尝试分别计量，候选胜负不改变已发生的用量。
 
 | 路径 | 唯一预扣点 |
 | --- | --- |
@@ -147,8 +149,18 @@ data 在 TelemetryClient 末尾接受 `uploadHeaders: (suspend (String, String) 
 | 旅行 | 先取得本轮唯一启动权，预扣一次用于首次上游尝试，最多一个 60 秒定时器。若另启搜索及生成，第二次出站另扣，禁止重复消息再扣 |
 | 导航和独立 TTS | 本地验证、过期快照、重复请求零。实际地图、检索、推理请求按次扣，预览和细化传递同一授权。独立合成每次一，分块不重扣 |
 
-每个操作先按连接和授权代次登记取消句柄，再核对本地许可，在锁外由 VoiceLease 调用 charge。SQLite 在同一写事务核对身份版本、UTC 日、成员和站点余额。提交前拒绝不得有部分扣量。余额不足、失效、库不可用分别按 QUOTA_EXCEEDED、DEVICE_REVOKED、ACCESS_UNAVAILABLE 失败关闭，不能自动切换成匿名路径。重复或已撤销的启动请求直接丢弃。提交后再次核对许可，已取消则停止出站。预扣成功后发生取消、超时、上游失败均保留该笔，下一次尝试重新申请。预算单位不能换算成实际费用。
+每个操作先按连接和授权代次登记取消句柄，再核对本地许可，在锁外由 VoiceLease 调用 reserve，PCM 单独调用 charge。SQLite 在同一写事务核对身份版本、北京时间自然日、成员和站点余额。提交前拒绝不得有部分扣量。余额不足、失效、库不可用分别按 QUOTA_EXCEEDED、DEVICE_REVOKED、ACCESS_UNAVAILABLE 失败关闭，不能自动切换成匿名路径。重复或已撤销的启动请求直接丢弃。提交后再次核对许可，已取消则停止出站。预扣成功后发生取消、超时、上游失败均保留该笔，下一次尝试重新申请。预算单位不能换算成实际费用。
 
 F03 维护 StageGate、Operations 的公共准入和模型调用点。F02 管理连接注销、独立 TTS 和导航，通过 onCancel 注册具体调用，完成后解除注册。F04 管理旅行启动权、额外调用及定时器，文档授权可越过模型截止时间，不能延长模型许可。取消和完成幂等，网络、数据库及外部回调均不得占用准入锁。无法证明对方停止计费时只报告本机释放。
 
 F01 通过 OperationSink 和 StageGate.scopeRecorder 传递不可变的请求级记录上下文。捕获成员、设备、授权版本，业务 ID 不变，仅在写出时按 DeviceIdentity.telemetryId 与 UploadOwner 一致地映射一次。邀请请求缺失身份或原 ID 时丢弃记录。工具、错误与迟到回调使用原请求上下文，不能从线程、全局可变字段或当前连接重新推断用户。默认不记问答正文，供应商异常按 F07 在源头脱敏。
+
+## 内测费用契约
+
+计量范围为邀请网关授权的操作。单位为纳元，一元等于 1,000,000,000 纳元。按 Asia/Shanghai 每日零点重置 20 元日预算与原语音、操作额度。新累计周期仅由管理员明确开启，初始 100 元。所有成员和服务共享金额上限。迁移前使用 UTC 日汇总的版本无法还原逐笔时刻，迁移当天将相交的两日历史用量合并一次，并保留原表。单实例部署，数据库迁移后不得用早期版本就地写新库。
+
+- 以每次出站的随机 attemptId 为主键。先检查授权代次、两级用量和共享预算，扣模型单位并持久化预留。所有操作在同一 SQLite 写事务中完成。新尝试不得挤占在途请求预留。超时、断线、撤销、损坏回执均不得作为退款证据。只有预留的原始凭据能结算该尝试，迟到回执不依赖当前登录设备。禁止将明文问题、音频、供应商正文及鉴权头写入费用账本。
+- 日或累计的已结算、补差和预留之和决定等级。50% 提示，80% 暂停新闲聊，90% 只放行核心识别、DeepSeek 与 Sambert。任何尝试都必须先容纳其完整报价。任一上限耗尽或结算超过预留则阻断新增付费请求。已签发且可撤销的任务仍受原有撤销约束。额度拒绝沿用 QUOTA_EXCEEDED，存储故障沿用 ACCESS_UNAVAILABLE。客户端保留设备授权并允许离线。
+- 实时闲聊首段和每次 60 秒续段各一模型单位，语音转写按独立服务记账，随段一起原子准入。额外应答只申请金额，不重复消耗模型单位。实时服务可能在本地收到事件之前开始生成，本地熔断无法保证供应商立即停费。
+- 管理员按北京时间日期、服务录入账单，重复录入替换同一项。计入预算的补差为账单超过已结算估算的部分，未决预留仍保留。补差仅归服务，不能反推成员应付。累计重置必须核对周期，旧未决按预留估结，超额迟到回执仍能阻断新周期。保留当日额度、历史账单和审计。
+- 本地预估按标价与暂定单价计算，不自动读取供应商余额。后台评测、管理员单独调用、独立客户端 SDK 及同账号其他系统不经邀请网关，需使用分离凭据或单独限制。开通真实调用前需确认地域、价格、资源包、出站上界及供应商侧预算。
