@@ -229,6 +229,7 @@ final class GatewayTurnCoordinator {
         synchronized (st.turns) {
             registration = st.turns.replaceCapture(identity);
             if (registration.ref() != null) {
+                st.realtimeChat.admitted(registration.ref());
                 context = streams.attachNews(st, context, registration.permit());
                 var owner = claim(st, registration.ref(), context, registration.permit(), legacy);
                 st.owners.put(registration.ref(), owner);
@@ -395,6 +396,7 @@ final class GatewayTurnCoordinator {
                 change = st.turns.offerText(identity, pending);
                 accepted = change.ref() != null;
                 if (accepted) {
+                    st.realtimeChat.admitted(change.ref());
                     if (!change.released().isEmpty()) {
                         displaced = st.capture;
                         st.capture = null;
@@ -450,6 +452,7 @@ final class GatewayTurnCoordinator {
     void onCancelTurn(GatewayConnection st, Map<String, Object> payload) {
         String segment = stringValue(payload.get("segmentId"));
         if (segment == null || segment.isBlank()) return;
+        st.realtimeChat.cancel(segment);
         TurnRef target = null;
         for (var ref : st.owners.keySet()) {
             if (!segment.equals(ref.segmentId())) continue;
@@ -720,6 +723,11 @@ final class GatewayTurnCoordinator {
                     || st.navigation.proposals() && result.dialogue() != null) {
                 result = GatewayNavigationGuards.readOnly(result);
             }
+            if (RealtimeChatBridge.entry(result) && st.realtimeChat.standalone()
+                    && (!st.realtimeChat.negotiated() || work.textRequest() != null)) {
+                String hint = st.realtimeChat.negotiated() ? "请使用语音进入闲聊模式。" : "请升级客户端后使用闲聊模式。";
+                result = new SegmentPipeline.SegmentResult(hint, hint, null, result.asrText());
+            }
             if (result.intent() != null && result.actionId() == null) {
                 // Compatibility-only correlation ID for older clients. Current clients authorize
                 // execution from their current-turn gate; this ID is not persisted or replayed.
@@ -768,7 +776,8 @@ final class GatewayTurnCoordinator {
                     if (!work.completion().active()) return;
                     var delivery = streams.prepareDelivery(st, ctx, utteranceId, segmentId, reply, work.outputPermit());
                     if (work.outputPermit().allowsOutput())
-                        work.completion().result(out -> out.sendReply(session, delivery, segmentId, work.ref().requestId(), ctx));
+                        work.completion().result(out -> out.sendReply(session, delivery, segmentId, work.ref().requestId(), ctx),
+                                work.textRequest() == null && RealtimeChatBridge.entry(delivery));
                 });
             }
         } finally {

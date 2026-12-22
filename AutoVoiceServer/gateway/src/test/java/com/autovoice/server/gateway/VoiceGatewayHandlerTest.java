@@ -532,6 +532,193 @@ class VoiceGatewayHandlerTest {
 
     // ---------- 接线：完整段 → decision 先行 + reply(action，无音频) ----------
 
+    private static final String CHAT_CAP = "realtime_chat_v1";
+
+    private static Intent chatIntent(String name) {
+        return Intent.of("1.0", "conversation", name, Map.of(), 1, "chat", null);
+    }
+
+    private static final class ChatFixture implements AutoCloseable {
+        final List<RealtimeChatSink> sinks = new java.util.concurrent.CopyOnWriteArrayList<>();
+        final AtomicInteger closed = new AtomicInteger();
+        final CountDownLatch firstClose = new CountDownLatch(1);
+        final AtomicInteger frames = new AtomicInteger();
+        final VoiceGatewayHandler handler;
+        final StubSession socket;
+        final String sid;
+        int sequence;
+
+        ChatFixture(boolean offer, Runnable opening) throws Exception {
+            handler = new VoiceGatewayHandler(online(Reply.ofAction(chatIntent("enter_chat"), "连接中")),
+                    ttsOk(), noopOffline(), new SessionRegistry(), options().realtimeChatProvider((ctx, sink) -> {
+                        sinks.add(sink);
+                        opening.run();
+                        return new RealtimeChatSession() {
+                            public void appendAudio(byte[] pcm) { frames.incrementAndGet(); }
+                            public void close() { closed.incrementAndGet(); firstClose.countDown(); }
+                        };
+                    }).build());
+            socket = open(handler);
+            send("hello", Map.of("client","autovoice-android","protocolVersion","1.1",
+                    "capabilities",offer ? List.of(CHAT_CAP) : List.of()));
+            var ready = await("ready");
+            sid = ready.path("sessionId").asText();
+            assertEquals(offer, ready.path("capabilities").toString().contains(CHAT_CAP));
+        }
+
+        void send(String type, Map<String, Object> payload) {
+            handler.handleMessage(socket, new TextMessage(GatewayCodec.encode(type, payload)));
+        }
+
+        void command(String type, String id) {
+            send(type, Map.of("sessionId", sid, "chatId", id));
+        }
+
+        void pcm() { handler.handleMessage(socket, new BinaryMessage(new byte[]{1, 2})); }
+
+        JsonNode await(String type) throws Exception {
+            var payload = awaitType(socket, type).path("payload");
+            socket.sent.clear();
+            return payload;
+        }
+
+        JsonNode enter() throws Exception {
+            String segment = "s-" + ++sequence;
+            handler.handleMessage(socket, new TextMessage(audioStartWithUtteranceId(sid, segment, segment)));
+            pcm();
+            handler.handleMessage(socket, new TextMessage(audioEnd(sid)));
+            return await("reply");
+        }
+
+        public void close() { handler.close(); }
+    }
+
+    @Test void standaloneChatRequiresDeliveredVoiceTurnAndNegotiation() throws Exception {
+        String id = java.util.UUID.randomUUID().toString();
+        try (var f = new ChatFixture(false, () -> {})) {
+            var reply = f.enter();
+            assertFalse(reply.has("intent"));
+            assertTrue(reply.path("text").asText().contains("升级"));
+            f.command("chat_start", id);
+            assertEquals("CHAT_UNSUPPORTED", f.await("error").path("code").asText());
+        }
+        try (var f = new ChatFixture(true, () -> {})) {
+            f.command("chat_start", id);
+            assertEquals(id, f.await("error").path("chatId").asText());
+            f.enter();
+            f.send("cancel_turn", Map.of("segmentId", "s-1"));
+            f.command("chat_start", id);
+            f.await("error");
+            f.enter();
+            f.handler.handleMessage(f.socket, new TextMessage(audioStart(f.sid, "next")));
+            f.command("chat_start", id);
+            f.await("error");
+            assertTrue(f.sinks.isEmpty());
+        }
+    }
+
+    @Test void standaloneChatDefersImmediateStartUntilWriteReceipt() throws Exception {
+        String id = java.util.UUID.randomUUID().toString();
+        try (var f = new ChatFixture(true, () -> {})) {
+            var duringWrite = new AtomicInteger(-1);
+            f.socket.beforeReply = () -> {
+                f.command("chat_start", id);
+                duringWrite.set(f.sinks.size());
+            };
+            f.handler.handleMessage(f.socket, new TextMessage(audioStart(f.sid, "entry")));
+            f.pcm();
+            f.handler.handleMessage(f.socket, new TextMessage(audioEnd(f.sid)));
+            assertEquals(id, f.await("chat_ready").path("chatId").asText());
+            assertEquals(0, duringWrite.get());
+            assertEquals(1, f.sinks.size());
+        }
+    }
+
+    @Test void standaloneChatCancelsOpeningAndClosesEvenLateSessions() throws Exception {
+        var opening = new CountDownLatch(1);
+        var interrupted = new CountDownLatch(1);
+        var release = new CountDownLatch(1);
+        try (var f = new ChatFixture(true, () -> {
+            opening.countDown();
+            try { release.await(5, TimeUnit.SECONDS); }
+            catch (InterruptedException expected) { interrupted.countDown(); }
+        })) {
+            String id = java.util.UUID.randomUUID().toString();
+            f.enter();
+            f.command("chat_start", id);
+            assertTrue(opening.await(2, TimeUnit.SECONDS));
+            f.pcm();
+            f.handler.handleMessage(f.socket, new TextMessage(textRequest(f.sid, "req", "text", "测试")));
+            assertEquals("BUSY", f.await("error").path("code").asText());
+            f.command("chat_start", java.util.UUID.randomUUID().toString());
+            f.await("error");
+            assertEquals(0, f.frames.get());
+            f.command("chat_finish", id);
+            assertTrue(interrupted.await(2, TimeUnit.SECONDS));
+            assertTrue(f.firstClose.await(2, TimeUnit.SECONDS));
+            assertNull(findTextFrame(f.socket, "chat_ready"));
+            assertEquals("action", f.enter().path("kind").asText());
+        } finally { release.countDown(); }
+    }
+
+    @Test void standaloneChatFailureIsRedactedAndRetiresGrant() throws Exception {
+        try (var f = new ChatFixture(true, () -> { throw new IllegalStateException("private"); })) {
+            String id = java.util.UUID.randomUUID().toString();
+            f.enter();
+            f.command("chat_start", id);
+            var error = f.await("error");
+            assertEquals("CHAT_CONNECT_FAILED", error.path("code").asText());
+            assertFalse(error.toString().contains("private"));
+            f.command("chat_start", java.util.UUID.randomUUID().toString());
+            f.await("error");
+            assertEquals(1, f.sinks.size());
+            assertEquals("action", f.enter().path("kind").asText());
+        }
+    }
+
+    @Test void standaloneChatIsolatesGenerationsAndReturnsToOrdinarySpeech() throws Exception {
+        try (var f = new ChatFixture(true, () -> {})) {
+            String old = null;
+            for (int i = 0; i < 100; i++) {
+                assertEquals("enter_chat", f.enter().path("intent").path("intent").asText());
+                String id = java.util.UUID.randomUUID().toString();
+                if (i == 0) {
+                    f.send("chat_start", Map.of("sessionId", f.sid));
+                    assertFalse(f.await("error").has("chatId"));
+                    f.send("chat_start", Map.of("sessionId", "wrong", "chatId", id));
+                    assertEquals(id, f.await("error").path("chatId").asText());
+                }
+                f.command("chat_start", id);
+                f.command("chat_start", id);
+                assertEquals(id, f.await("chat_ready").path("chatId").asText());
+                if (old != null) {
+                    f.command("chat_finish", old);
+                    var retired = f.sinks.get(i-1);
+                    retired.onChunk(new byte[]{1,2});
+                    retired.onComplete("", chatIntent("exit_chat"), "");
+                    retired.onError(new RuntimeException());
+                    retired.onSessionClosed(null);
+                }
+                f.pcm();
+                assertEquals(i+1, f.frames.get());
+                if (i == 0) {
+                    f.handler.handleMessage(f.socket, new TextMessage(audioStart(f.sid, "busy")));
+                    assertEquals("BUSY", f.await("error").path("code").asText());
+                    f.pcm();
+                    assertEquals(1, f.frames.get());
+                    f.handler.handleMessage(f.socket, new TextMessage(audioEnd(f.sid)));
+                    f.sinks.getFirst().onComplete("", chatIntent("exit_chat"), "");
+                    assertEquals(id, f.await("audio_reply_end").path("chatId").asText());
+                } else f.command("chat_finish", id);
+                assertEquals(i+1, f.closed.get());
+                assertEquals(i+1, f.sinks.size());
+                old = id;
+            }
+            f.command("chat_start", java.util.UUID.randomUUID().toString());
+            f.await("error");
+        }
+    }
+
     @Test
     void realtimeChatBinaryBypassesSegmentPipelineAndStreamsUnsolicitedReply() throws Exception {
         AtomicInteger ordinaryCalls = new AtomicInteger();
@@ -3092,8 +3279,11 @@ class VoiceGatewayHandlerTest {
         @Override public int getBinaryMessageSizeLimit() { return 0; }
         @Override public List<WebSocketExtension> getExtensions() { return List.of(); }
         @Override public boolean isOpen() { return true; }
+        volatile Runnable beforeReply;
         boolean failWrite;
         @Override public void sendMessage(WebSocketMessage<?> message) throws IOException {
+            if (beforeReply != null && message instanceof TextMessage text
+                    && text.getPayload().contains("\"type\":\"reply\"")) beforeReply.run();
             if (failWrite) throw new IOException("injected transport failure");
             sent.add(message);
         }
