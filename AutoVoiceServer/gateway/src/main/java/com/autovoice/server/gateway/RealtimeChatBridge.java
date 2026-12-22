@@ -1,6 +1,8 @@
 package com.autovoice.server.gateway;
 
+import com.autovoice.server.contracts.StageGate;
 import com.autovoice.server.contracts.invite.CostLedger.Service;
+import com.autovoice.server.contracts.invite.CostTicket;
 
 import com.autovoice.server.contracts.Intent;
 import com.autovoice.server.contracts.RealtimeChatProvider;
@@ -188,12 +190,8 @@ final class RealtimeChatBridge implements AutoCloseable {
             // The peer can see chat_ready before transport.send returns. Only buffer
             // during that write, never while opening or queued behind other frames.
             if (generation.writingReady) {
-                if (generation.pendingAudio.size() >= 64 || pcm.length > 64 * 1024 - generation.pendingBytes) {
-                    fail(generation, "CHAT_STREAM_FAILED");
-                } else {
-                    if (!connection.chargeAudio(pcm.length) || !live(generation)) return true;
-                    generation.pendingAudio.addLast(pcm); // onBinary transferred ownership
-                    generation.pendingBytes += pcm.length;
+                if (room(generation, pcm) && connection.chargeAudio(pcm.length) && live(generation)) {
+                    buffer(generation, pcm);
                 }
             }
             return true;
@@ -202,7 +200,36 @@ final class RealtimeChatBridge implements AutoCloseable {
         return true;
     }
 
+    private boolean room(Generation generation, byte[] pcm) {
+        if (generation.pendingAudio.size() < 64 && pcm.length <= 64 * 1024 - generation.pendingBytes) return true;
+        fail(generation, "CHAT_STREAM_FAILED");
+        return false;
+    }
+
+    private void buffer(Generation generation, byte[] pcm) {
+        generation.pendingAudio.addLast(pcm); // onBinary transferred ownership
+        generation.pendingBytes += pcm.length;
+    }
+
+    private synchronized void drain(Generation generation) {
+        if (!generation.ready) return;
+        while (!generation.pendingAudio.isEmpty() && live(generation) && !generation.graceful) {
+            byte[] pcm = generation.pendingAudio.getFirst();
+            if (generation.budget != null && !generation.budget.accept(pcm.length)) break;
+            generation.pendingAudio.removeFirst();
+            generation.pendingBytes -= pcm.length;
+            sendAudio(generation, pcm);
+        }
+    }
+
     private void append(Generation generation, byte[] pcm) {
+        if (!generation.pendingAudio.isEmpty() ||
+                generation.budget != null && !generation.budget.accept(pcm.length)) {
+            if (room(generation, pcm)) buffer(generation, pcm);
+        } else sendAudio(generation, pcm);
+    }
+
+    private void sendAudio(Generation generation, byte[] pcm) {
         try {
             generation.session.appendAudio(pcm);
             if (++generation.frames == 1) trace(generation, "first_uplink");
@@ -234,13 +261,26 @@ final class RealtimeChatBridge implements AutoCloseable {
 
     private void open(SessionContext snapshot, Generation generation) {
         try {
-            if (!live(generation) || !connection.chargeModel(Service.CHAT_OPEN) || !live(generation)) return;
-            if (connection.lease != null) {
+            if (!live(generation)) return;
+            if (connection.invited || connection.lease != null) {
+                generation.budget = new ChatBudget(quote -> {
+                    if (!live(generation)) throw new StageGate.Revoked();
+                    CostTicket ticket = connection.reserve(quote);
+                    if (!live(generation)) throw new StageGate.Revoked();
+                    return ticket;
+                });
+                generation.budget.begin(Service.CHAT_OPEN);
                 var renewal = scheduler.scheduleAtFixedRate(() -> Thread.startVirtualThread(() -> {
-                    if (live(generation)) connection.chargeModel(Service.CHAT_RENEW);
+                    try {
+                        generation.budget.begin(Service.CHAT_RENEW);
+                        drain(generation);
+                    } catch (RuntimeException failure) {
+                        synchronized (this) { fail(generation, "CHAT_STREAM_FAILED"); }
+                    }
                 }), 60, 60, TimeUnit.SECONDS);
                 generation.finished.whenComplete((ignored, failure) -> renewal.cancel(false));
             }
+            if (!live(generation)) return;
             var session = Objects.requireNonNull(provider.openRealtimeChat(snapshot, sink(generation)));
             synchronized (this) {
                 if (!live(generation)) {
@@ -262,11 +302,7 @@ final class RealtimeChatBridge implements AutoCloseable {
                         if (receipt == OutboundFrame.Result.WRITTEN) {
                             generation.ready = true;
                             trace(generation, "ready");
-                            while (!generation.pendingAudio.isEmpty() && live(generation) && !generation.graceful) {
-                                append(generation, generation.pendingAudio.removeFirst());
-                            }
-                            generation.pendingAudio.clear();
-                            generation.pendingBytes = 0;
+                            drain(generation);
                         } else retire(generation, "ready_failed");
                     }
                 }, false).send(webSocket, "chat_ready", Map.of(
@@ -291,6 +327,13 @@ final class RealtimeChatBridge implements AutoCloseable {
 
     private RealtimeChatSink sink(Generation generation) {
         return new RealtimeChatSink() {
+            @Override public boolean metered() { return generation.budget != null; }
+
+            @Override public CostTicket reserveResponse() {
+                if (!live(generation)) throw new StageGate.Revoked();
+                return metered() ? generation.budget.response() : CostTicket.FREE;
+            }
+
             private String responseSegment;
             private boolean responseStarted;
 
@@ -444,6 +487,7 @@ final class RealtimeChatBridge implements AutoCloseable {
         int pendingBytes;
         boolean ready;
         int frames;
+        ChatBudget budget;
         RealtimeChatSession session;
 
         Generation(String chatId, String turn) {

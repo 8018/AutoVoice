@@ -1,7 +1,17 @@
 package com.autovoice.server.contracts;
 
+import com.autovoice.server.contracts.invite.CostTicket;
+
 /** Realtime 模型的多轮事件出口。每个模型回答各自成对调用 onStart/onComplete。 */
 public interface RealtimeChatSink extends OnlineAudioSink {
+
+    /** Per-answer hold in billionths of CNY, shared by admission and the stream guard. */
+    long RESPONSE_RESERVATION_NANOS = 1_500_000_000L;
+
+    /** Invited sessions require a separate reservation for each automatic VAD response.
+     * Called on a provider worker, never on the transport writer. */
+    default boolean metered() { return false; }
+    default CostTicket reserveResponse() { return CostTicket.FREE; }
 
     /** 服务端语义 VAD 检测到用户开始说话；端侧仅停止当前播放，不停止录音或上行。 */
     default void onUserSpeechStarted() {}
