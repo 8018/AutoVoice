@@ -70,6 +70,7 @@ public final class QwenOmniRealtimeChatProvider {
                                         String model, String voice, Supplier<String> systemPrompt,
                                         String endpointTemplate) {
         this.client = Objects.requireNonNull(client, "client").newBuilder()
+                .retryOnConnectionFailure(false).followRedirects(false)
                 .readTimeout(0, TimeUnit.MILLISECONDS)
                 .callTimeout(0, TimeUnit.MILLISECONDS)
                 .pingInterval(15, TimeUnit.SECONDS)

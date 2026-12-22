@@ -232,7 +232,7 @@ final class RealtimeChatBridge implements AutoCloseable {
 
     private void open(SessionContext snapshot, Generation generation) {
         try {
-            if (!live(generation) || !connection.chargeModel()) return;
+            if (!live(generation) || !connection.chargeModel() || !live(generation)) return;
             if (connection.lease != null) {
                 var renewal = scheduler.scheduleAtFixedRate(() -> Thread.startVirtualThread(() -> {
                     if (live(generation)) connection.chargeModel();

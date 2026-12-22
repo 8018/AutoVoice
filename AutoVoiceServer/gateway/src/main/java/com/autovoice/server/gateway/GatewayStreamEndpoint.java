@@ -68,7 +68,7 @@ final class GatewayStreamEndpoint implements AutoCloseable {
             var news = st.news.get(id);
             if (news != null && news.start(id, stringValue(body.get("segmentId")),
                     task -> downlink.drain.execute(newsWorkers, () -> {
-                        if (!st.chargeModel()) { news.stop(); return; }
+                        if (!news.active() || !st.chargeModel() || !news.active()) { news.stop(); return; }
                         if (st.lease == null) { task.run(); return; }
                         var timeout = scheduler.schedule(() -> Thread.startVirtualThread(news::stop), 60, TimeUnit.SECONDS);
                         try { task.run(); }

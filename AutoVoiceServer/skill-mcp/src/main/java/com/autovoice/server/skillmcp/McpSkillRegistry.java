@@ -788,7 +788,7 @@ public final class McpSkillRegistry implements AutoCloseable {
             throw new McpToolException("selected tool is not approved read-only: " + name);
         try {
             trace.stages().start();
-            if (bound == null) return owner.callTool(name, args);
+            if (bound == null) return owner.callTool(name, args, trace.stages());
             return invocation == null ? bound.execute(args, trace)
                     : invocation.execute(bound, current.version(), args, trace);
         } catch (McpToolException error) {

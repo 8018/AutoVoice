@@ -112,6 +112,31 @@ final class GatewayConnection {
 
     /** Revocation and registration can arrive in either order. Run external code outside the monitor. */
     static final class Operations implements OperationSink.Authority {
+        private final GatewayConnection connection;
+        Operations() { this(null); } // revoked sentinel and isolated tests
+        Operations(GatewayConnection connection) { this.connection = connection; }
+
+        @Override public boolean tryPaidStart() {
+            // A successful transaction is retained even if cancellation wins during I/O.
+            return tryStart() && (connection == null || connection.chargeModel()) && tryStart();
+        }
+
+        @Override public AutoCloseable onCancel(Runnable cancel) {
+            Runnable registration = cancel::run;
+            synchronized (this) {
+                if (actions != null) {
+                    actions.add(registration);
+                    return () -> {
+                        synchronized (this) {
+                            if (actions != null) actions.remove(registration);
+                        }
+                    };
+                }
+            }
+            cleanup(registration);
+            return () -> {};
+        }
+
         private TurnOutputPermit permit;
         private volatile TurnDeadline deadline;
         private OperationSink.Travel travel;
@@ -128,7 +153,7 @@ final class GatewayConnection {
 
         // A travel ticket extends only the document lifetime, never the model deadline.
         @Override public synchronized boolean tryStart() {
-            return actions != null && permit.tryStart(deadline);
+            return actions != null && (connection == null || !connection.closed) && permit.tryStart(deadline);
         }
 
         @Override public synchronized boolean commit(Runnable change) {

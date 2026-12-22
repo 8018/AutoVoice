@@ -147,7 +147,7 @@ public final class HybridBusinessChatSpeechProvider
         CompletableFuture<String> transcript;
         try {
             transcript = CompletableFuture.supplyAsync(() -> {
-                OperationSink.stages(audioSink).start();
+                if (!OperationSink.stages(audioSink).tryPaidStart()) throw new StageGate.Revoked();
                 String text = asr.transcribe(pcm16k, context);
                 return text == null ? "" : text.trim();
             }, asrWorkers);
@@ -192,6 +192,7 @@ public final class HybridBusinessChatSpeechProvider
         if (isChatting(context) || !(asr instanceof StreamingAsrProvider streaming)) {
             return null;
         }
+        if (!OperationSink.stages(audioSink).tryPaidStart()) throw new StageGate.Revoked();
         StreamingAsrSession session = streaming.start(context, asrSink);
         return new OperationSink.Stream() {
             @Override public synchronized void append(byte[] chunk) {

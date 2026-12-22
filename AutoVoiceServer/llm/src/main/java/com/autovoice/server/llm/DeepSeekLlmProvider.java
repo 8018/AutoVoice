@@ -33,6 +33,7 @@ import com.fasterxml.jackson.databind.node.ArrayNode;
 import com.fasterxml.jackson.databind.node.ObjectNode;
 import okhttp3.MediaType;
 import okhttp3.OkHttpClient;
+import java.util.concurrent.atomic.AtomicBoolean;
 import okhttp3.Call;
 import okhttp3.Request;
 import okhttp3.RequestBody;
@@ -163,7 +164,7 @@ public final class DeepSeekLlmProvider implements LlmProvider, AutoCloseable {
     }
     /** D06b:在途 chat 请求登记;close 排空给出确定性终态。 */
     private final java.util.Set<CompletableFuture<Reply>> pending = ConcurrentHashMap.newKeySet();
-    private final java.util.concurrent.atomic.AtomicBoolean closed = new java.util.concurrent.atomic.AtomicBoolean();
+    private final AtomicBoolean closed = new AtomicBoolean();
     private final AgentExecutionRuntime agentRuntime;
     private final boolean ownsAgentRuntime;
 
@@ -247,7 +248,15 @@ public final class DeepSeekLlmProvider implements LlmProvider, AutoCloseable {
                                 boolean ownsAgentRuntime, String model) {
         this.model = model;
         // 派生 callTimeout 10s，不改动调用方传入的 client
-        this.client = client.newBuilder().callTimeout(CALL_TIMEOUT_MS, TimeUnit.MILLISECONDS).build();
+        this.client = client.newBuilder()
+                .retryOnConnectionFailure(false).followRedirects(false)
+                .addNetworkInterceptor(chain -> {
+                    // Retry-After: 0 on a 503 otherwise replays a prepaid POST within execute().
+                    var sent = chain.call().request().tag(AtomicBoolean.class);
+                    if (sent == null || sent.getAndSet(true)) throw new java.io.IOException("paid replay blocked");
+                    return chain.proceed(chain.request());
+                })
+                .callTimeout(CALL_TIMEOUT_MS, TimeUnit.MILLISECONDS).build();
         this.apiKey = apiKey;
         this.endpoint = endpoint;
         this.recorder = recorder;
@@ -304,7 +313,7 @@ public final class DeepSeekLlmProvider implements LlmProvider, AutoCloseable {
         AtomicReference<Call> activeCall = new AtomicReference<>();
         AtomicReference<Future<?>> workerRef = new AtomicReference<>();
         AtomicReference<Future<?>> deadlineRef = new AtomicReference<>();
-        var deadlineExpired = new java.util.concurrent.atomic.AtomicBoolean();
+        var deadlineExpired = new AtomicBoolean();
         result.whenComplete((reply, error) -> {
             pending.remove(result);
             Future<?> deadline = deadlineRef.get();
@@ -574,7 +583,7 @@ public final class DeepSeekLlmProvider implements LlmProvider, AutoCloseable {
             history.forEach(messages::add);
             messages.add(assistantToolCallsMessage(message));
             messages.add(toolResultMessage(result.call().id(), result.content()));
-            Call call = client.newCall(new Request.Builder().url(endpoint)
+            Call call = client.newCall(new Request.Builder().tag(AtomicBoolean.class, new AtomicBoolean()).url(endpoint)
                     .post(RequestBody.create(MAPPER.writeValueAsString(body), JSON_MEDIA_TYPE))
                     .header(HEADER_AUTHORIZATION, BEARER_PREFIX + apiKey).build());
             call.timeout().timeout(18, java.util.concurrent.TimeUnit.SECONDS);
@@ -621,13 +630,13 @@ public final class DeepSeekLlmProvider implements LlmProvider, AutoCloseable {
             root.put("parallel_tool_calls", true);
         }
         root.put("stream", false);
-        Request request = new Request.Builder()
+        Request request = new Request.Builder().tag(AtomicBoolean.class, new AtomicBoolean())
                 .url(endpoint)
                 .post(RequestBody.create(MAPPER.writeValueAsString(root), JSON_MEDIA_TYPE))
                 .header(HEADER_AUTHORIZATION, BEARER_PREFIX + apiKey)
                 .build();
         Call call = client.newCall(request);
-        gate.start();
+        if (!gate.tryPaidStart()) throw new StageGate.Revoked();
         activeCall.set(call);
         if (Thread.currentThread().isInterrupted()) call.cancel();
         try (Response response = call.execute()) {

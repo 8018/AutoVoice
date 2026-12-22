@@ -25,6 +25,27 @@ final class TurnOutputPermitTest {
     }
 
     @Test
+    void completedRegistrationsDetachAndLateRegistrationsCancelImmediately() throws Exception {
+        var operations = new GatewayConnection.Operations();
+        new GatewayConnection.Owner(null, new TurnOutputPermit("u", "s"), null, operations);
+        var calls = new java.util.concurrent.atomic.AtomicInteger();
+        Runnable cancel = () -> {
+            assertFalse(Thread.holdsLock(operations));
+            calls.incrementAndGet();
+        };
+        var detached = operations.onCancel(cancel);
+        operations.onCancel(cancel);
+        detached.close();
+        detached.close();
+        operations.cancel();
+        operations.cancel();
+        assertEquals(1, calls.get());
+        operations.onCancel(cancel).close();
+        assertEquals(2, calls.get());
+        assertFalse(operations.tryPaidStart());
+    }
+
+    @Test
     void revocationIsIdempotentAndWakesOnlyThisTurn() {
         TurnOutputPermit oldTurn = new TurnOutputPermit("u-old", "s-old");
         TurnOutputPermit currentTurn = new TurnOutputPermit("u-current", "s-current");

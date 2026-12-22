@@ -76,7 +76,7 @@ public final class ClassicOnlineSpeechProvider implements OnlineSpeechProvider, 
     public CompletableFuture<OnlineSpeechResult> process(
             byte[] pcm16k, SessionContext context, String utteranceId,
             OnlineAudioSink replySink, OnlineAsrSink asrSink) {
-        if (!OperationSink.stages(replySink).tryStart()) return OperationSink.revoked();
+        if (!OperationSink.stages(replySink).tryPaidStart()) return OperationSink.revoked();
         final String text;
         try {
             text = asr.transcribe(pcm16k, context);
@@ -100,6 +100,7 @@ public final class ClassicOnlineSpeechProvider implements OnlineSpeechProvider, 
         if (!(asr instanceof StreamingAsrProvider streaming)) {
             return null;
         }
+        if (!OperationSink.stages(audioSink).tryPaidStart()) throw new StageGate.Revoked();
         StreamingAsrSession session = streaming.start(context, asrSink);
         return new OperationSink.Stream() {
             @Override public void append(byte[] pcm16k) { session.append(pcm16k); }
