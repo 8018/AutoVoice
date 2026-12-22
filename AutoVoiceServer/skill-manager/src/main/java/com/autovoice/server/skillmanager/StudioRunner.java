@@ -112,7 +112,7 @@ final class StudioRunner {
     Result evaluate(String system, List<Draft> drafts, List<Tool> catalog, Example example,ReadOnly reader) throws IOException {
         long start = System.nanoTime();
         var timings = new CopyOnWriteArrayList<Timing>();
-        com.autovoice.server.contracts.telemetry.TelemetryRecorder recorder = (id,event) -> {
+        DeepSeekLlmProvider.EvaluationTimings recorder = (id,event) -> {
             if (!"llm_phase".equals(event.stage())) return;
             var p = event.payload();
             timings.add(new Timing((String)p.get("phase"), ((Number)p.get("round")).intValue(),

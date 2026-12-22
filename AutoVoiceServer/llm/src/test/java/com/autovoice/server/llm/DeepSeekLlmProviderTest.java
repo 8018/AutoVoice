@@ -59,6 +59,45 @@ class DeepSeekLlmProviderTest {
 
     private static final String SECRET = "markerAnswer markerAuth markerInvite markerToken markerProof markerTool";
 
+    @Test void namedTimingsRequireLocalEvaluationAndExactDeclaration() throws Exception {
+        var tool = new com.autovoice.server.contracts.FunctionTool("markerTool", "test", "{\"type\":\"object\"}",
+                com.autovoice.server.contracts.ToolExecutionTraits.INDEPENDENT_QUERY);
+        DeepSeekLlmProvider.EvaluationTimings local = (id, event) -> events.add(event);
+        var invited = com.autovoice.server.contracts.invite.InviteRecorder.bind(local,
+                new com.autovoice.server.contracts.invite.DeviceIdentity("m", "d", 1, "test"));
+        TelemetryRecorder ordinary = (id, event) -> events.add(event);
+        for (var recorder : List.of(local, ordinary, invited)) {
+            for (String scenario : List.of("success", "undeclared", "failed")) {
+                String requested = scenario.equals("undeclared") ? "markerToolExtra" : tool.name();
+                events.clear();
+                server.enqueue(new MockResponse().setBody("""
+                        {"choices":[{"message":{"tool_calls":[{"id":"id","type":"function",
+                        "function":{"name":"%s","arguments":"{}"}}]}}]}
+                        """.formatted(requested)));
+                server.enqueue(new MockResponse().setBody("""
+                        {"choices":[{"message":{"content":"done"}}]}
+                        """));
+                try (var model = new DeepSeekLlmProvider(new OkHttpClient(), API_KEY, server.url("/").toString(),
+                        recorder, () -> List.of(tool), 5000, (name, args) -> {
+                            if (scenario.equals("failed")) throw new IllegalStateException(SECRET);
+                            return "ok";
+                        }, null)) {
+                    model.chat("test", ctx("s"), "turn").get(5, TimeUnit.SECONDS);
+                    if (scenario.equals("undeclared")) {
+                        assertFalse(events.toString().contains("marker"));
+                        assertFalse(events.stream().anyMatch(e -> "tool".equals(e.payload().get("phase"))));
+                        continue;
+                    }
+                    var timing = events.stream().filter(e -> "tool".equals(e.payload().get("phase")))
+                            .findFirst().orElseThrow();
+                    assertEquals(scenario.equals("success") ? "ok" : "error", timing.payload().get("outcome"));
+                    assertEquals(recorder == local && scenario.equals("success") ? tool.name() : null,
+                            timing.payload().get("tool"));
+                }
+            }
+        }
+    }
+
     @Test void sanitizesToolNameAndFailureInNextAttempt() throws Exception {
         server.enqueue(new MockResponse().setBody("""
                 {"choices":[{"message":{"tool_calls":[{"id":"id","type":"function",
