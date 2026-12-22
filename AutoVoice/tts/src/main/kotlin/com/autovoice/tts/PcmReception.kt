@@ -23,11 +23,12 @@ internal class PcmReception(private val id: String) {
         val p = message.payload
         if (end.isCompleted || p["segmentId"]?.takeIf { it.isJsonPrimitive }?.asString != id) return
         try {
-            check(message.type == "tts_response") { "PCM synthesis failed" }
+            check(message.type == "tts_response") { "语音合成失败，请查看文字回复" }
             check(p["mime"].asString == "audio/pcm" && p["seq"].asInt == expected) { "invalid PCM sequence" }
             val encoded = p["dataBase64"].asString
             if (p["last"].asBoolean) {
                 check(expected > 0 && encoded.isEmpty()) { "invalid PCM end" }
+                check(cache.size() >= MIN_SPEECH_BYTES) { "合成语音过短，请查看文字回复" }
                 complete = true
                 chunks.close()
                 end.complete(AudioStreamEnd())
@@ -38,7 +39,10 @@ internal class PcmReception(private val id: String) {
             require(bytes.size in 2..16384 && bytes.size % 2 == 0 && cache.size() + bytes.size <= 8_388_608)
             check(chunks.trySend(bytes).isSuccess) { "PCM buffer full" }
             cache.write(bytes)
-            if (expected++ == 0) first.complete(StreamingAudioReply("audio/pcm", 16000, 1, "pcm_s16le", chunks, end))
+            expected++
+            if (!first.isCompleted && cache.size() >= MIN_SPEECH_BYTES) {
+                first.complete(StreamingAudioReply("audio/pcm", 16000, 1, "pcm_s16le", chunks, end))
+            }
         } catch (error: Exception) {
             fail(error)
         }

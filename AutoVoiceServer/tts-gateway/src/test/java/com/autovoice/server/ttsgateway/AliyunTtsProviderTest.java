@@ -42,7 +42,7 @@ class AliyunTtsProviderTest {
     static final String API_KEY = "sk-test-dashscope";
     static final String TEXT = "空调调到二十四度";
     // 假 wav 字节（RIFF 头），server 端 WS 原样推送
-    static final byte[] WAV_BYTES = {0x52, 0x49, 0x46, 0x46, 0x24, 0x00, 0x00, 0x00, 0x57, 0x41, 0x56, 0x45};
+    static final byte[] WAV_BYTES = AliyunTtsProvider.fixWavHeader(brokenHeaderWav(640));
 
     final ObjectMapper mapper = new ObjectMapper();
 
@@ -82,6 +82,38 @@ class AliyunTtsProviderTest {
     }
 
     @Test
+    void successfulThaiTaskWithOnlySixteenFramesFailsBeforeDelivery() {
+        var rec = new RecordingRecorder();
+        var recording = new AliyunTtsProvider(new OkHttpClient(), API_KEY, server.url("/").toString(), 2000, rec);
+        server.enqueue(new MockResponse().withWebSocketUpgrade(new ServerListener() {
+            @Override public void onMessage(@NotNull WebSocket ws, @NotNull String message) {
+                ws.send(ByteString.of(new byte[16]));
+                ws.send(ByteString.of(new byte[16]));
+                ws.send(finishedFrame("SUCCEEDED"));
+            }
+        }));
+        var out = new java.io.ByteArrayOutputStream();
+        RuntimeException error = assertThrows(RuntimeException.class,
+                () -> recording.streamPcm("สวัสดี", ctx("s1"), "thai", out::writeBytes));
+        assertTrue(error.getMessage().contains("32 bytes"), error.getMessage());
+        assertEquals(0, out.size());
+        assertEquals(TelemetryStages.TTS_SYNTH_FAILED, rec.events.getLast().stage());
+    }
+
+    @Test
+    void wavHeaderDoesNotCountTowardsSpeech() {
+        server.enqueue(new MockResponse().withWebSocketUpgrade(new ServerListener() {
+            @Override public void onMessage(@NotNull WebSocket ws, @NotNull String message) {
+                ws.send(ByteString.of(brokenHeaderWav(300)));
+                ws.send(finishedFrame("SUCCEEDED"));
+            }
+        }));
+        RuntimeException error = assertThrows(RuntimeException.class,
+                () -> provider.synthesize("สวัสดี", ctx("s1")));
+        assertTrue(error.getMessage().contains("344 bytes"), error.getMessage());
+    }
+
+    @Test
     void sendsPcmBeforeUpstreamFinishes() throws Exception {
         var received = new CountDownLatch(1);
         var early = new java.util.concurrent.atomic.AtomicBoolean();
@@ -90,6 +122,7 @@ class AliyunTtsProviderTest {
             @Override public void onMessage(@NotNull WebSocket ws, @NotNull String message) {
                 request.set(message);
                 ws.send(ByteString.of(new byte[]{1,2}));
+                ws.send(ByteString.of(new byte[318]));
                 try {
                     early.set(received.await(3, TimeUnit.SECONDS));
                 } catch (InterruptedException e) { Thread.currentThread().interrupt(); }
@@ -104,7 +137,12 @@ class AliyunTtsProviderTest {
         });
         assertTrue(early.get());
         assertEquals("pcm", mapper.readTree(request.get()).at("/payload/parameters/format").asText());
-        assertArrayEquals(new byte[]{1,2,3,4}, data.toByteArray());
+        byte[] expected = new byte[322];
+        expected[0] = 1;
+        expected[1] = 2;
+        expected[320] = 3;
+        expected[321] = 4;
+        assertArrayEquals(expected, data.toByteArray());
     }
 
     @Test
@@ -310,7 +348,7 @@ class AliyunTtsProviderTest {
 
     @Test
     void synthesizeFixesBrokenWavHeader() throws Exception {
-        byte[] broken = brokenHeaderWav(200);
+        byte[] broken = brokenHeaderWav(640);
         server.enqueue(new MockResponse().withWebSocketUpgrade(new ServerListener() {
             @Override
             public void onOpen(@NotNull WebSocket ws, @NotNull Response response) {
@@ -322,7 +360,7 @@ class AliyunTtsProviderTest {
 
         Reply reply = provider.synthesize(TEXT, ctx("s6"));
 
-        assertEquals(200L, readU32(reply.data(), 40), "synthesize 出口修复坏头");
-        assertEquals(44 + 200, reply.data().length);
+        assertEquals(640L, readU32(reply.data(), 40), "synthesize 出口修复坏头");
+        assertEquals(44 + 640, reply.data().length);
     }
 }
