@@ -80,6 +80,7 @@ class EndToEndGatewayTest {
                     "好的，空调温度已调到24度"));
         });
         when(tts.synthesize(any(), any(), any())).thenReturn(Reply.ofAudio("audio/wav", new byte[]{1, 2, 3}));
+        when(tts.synthesize(any(), any(), any(), any())).thenCallRealMethod();
     }
 
     @Test
