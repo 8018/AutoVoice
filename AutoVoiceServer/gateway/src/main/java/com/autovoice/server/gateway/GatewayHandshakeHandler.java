@@ -332,6 +332,7 @@ final class GatewayHandshakeHandler {
                     && payload.get("capabilities") instanceof List<?> requested
                     && requested.contains(BusinessDialogue.CAPABILITY);
             var offered = payload.get("capabilities") instanceof List<?> list ? list : List.of();
+            st.realtimeChat.negotiate(offered);
             st.terminalOffered = allowTerminal && offered.contains(TurnCompletion.CAPABILITY);
             st.turnContext = offered.contains(TurnContext.CAPABILITY);
             st.taskContext = offered.contains(TaskContext.CAPABILITY);
@@ -356,6 +357,7 @@ final class GatewayHandshakeHandler {
         var capabilities = new ArrayList<String>();
         st.newsEnabled = markdown && allowNews
                 && payload.get("capabilities") instanceof List<?> offered && offered.contains(NEWS);
+        if (st.realtimeChat.negotiated()) capabilities.add(RealtimeChatBridge.CAPABILITY);
         if (st.terminalOffered) capabilities.add(TurnCompletion.CAPABILITY);
         if (st.newsEnabled) capabilities.add(NEWS);
         if (markdown) capabilities.add(Reply.MARKDOWN);
