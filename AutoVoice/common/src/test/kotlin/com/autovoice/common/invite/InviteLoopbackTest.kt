@@ -1,5 +1,8 @@
 package com.autovoice.common.invite
 
+import com.autovoice.common.telemetry.TelemetryEventBatch
+import com.autovoice.common.telemetry.TelemetryEventPayload
+import com.autovoice.common.telemetry.TelemetryTransport
 import com.google.gson.JsonParser
 import kotlinx.coroutines.runBlocking
 import okhttp3.*
@@ -71,6 +74,8 @@ class InviteLoopbackTest {
             put("AUTOVOICE_SSL_KEYSTORE_TYPE", "PKCS12")
             put("AUTOVOICE_GATEWAY_AUTH_ENABLED", "true")
             put("AUTOVOICE_TELEMETRY_ADMIN_TOKEN", UUID.randomUUID().toString())
+            put("AUTOVOICE_TELEMETRY_DB", dir.resolve("telemetry.db").toString())
+            put("AUTOVOICE_TELEMETRY_AUDIO_DIR", dir.resolve("audio").toString())
             put("AUTOVOICE_TELEMETRY_ENABLED", "true")
             put("AUTOVOICE_INVITE_ENABLED", "true")
             put("AUTOVOICE_INVITE_PUBLICORIGIN", origin)
@@ -80,24 +85,37 @@ class InviteLoopbackTest {
                 put("AUTOVOICE_INVITE_$key", "10000")
             }
         }
-        val child = server.start()
-        try {
-            val end = System.nanoTime() + TimeUnit.SECONDS.toNanos(90)
-            while (true) {
-                if (!child.isAlive || System.nanoTime() > end) {
-                    val causes = dir.resolve("boot.log").toFile().readLines().filter { it.startsWith("Caused by:") }
-                        .map { it.substringBefore(": ", "Caused by") + " " + it.substringAfter(": ").substringBefore(":") }
-                    error("Local server failed startup: $causes")
+        fun start(): Process {
+            val child = server.start()
+            try {
+                val end = System.nanoTime() + TimeUnit.SECONDS.toNanos(90)
+                while (true) {
+                    if (!child.isAlive || System.nanoTime() > end) {
+                        val causes = dir.resolve("boot.log").toFile().readLines().filter { it.startsWith("Caused by:") }
+                            .map { it.substringBefore(": ", "Caused by") + " " + it.substringAfter(": ").substringBefore(":") }
+                        error("Local server failed startup: $causes")
+                    }
+                    try {
+                        if (http.newCall(Request.Builder().url("$origin/health/ready").build()).execute().use { it.isSuccessful }) break
+                    } catch (_: java.io.IOException) { /* still starting */ }
+                    Thread.sleep(150)
                 }
-                try {
-                    if (http.newCall(Request.Builder().url("$origin/health/ready").build()).execute().use { it.isSuccessful }) break
-                } catch (_: java.io.IOException) { /* still starting */ }
-                Thread.sleep(150)
+                return child
+            } catch (failure: Throwable) {
+                child.destroyForcibly().waitFor()
+                throw failure
             }
-            runBlocking { exercise() }
-        } finally {
+        }
+        var child = start()
+        fun stop() {
             child.destroy()
             if (!child.waitFor(10, TimeUnit.SECONDS)) child.destroyForcibly().waitFor()
+            http.connectionPool.evictAll()
+        }
+        try {
+            runBlocking { exercise { stop(); child = start() } }
+        } finally {
+            stop()
             http.dispatcher.executorService.shutdownNow()
             http.connectionPool.evictAll()
         }
@@ -126,10 +144,15 @@ class InviteLoopbackTest {
         fun first(): String? = events.poll(5, TimeUnit.SECONDS)
     }
 
-    private suspend fun exercise() {
+    private suspend fun exercise(restart: () -> Unit) {
         fun client(device: Device) = HttpInviteClient(origin, device, http) { System.nanoTime() / 1_000_000_000 }
         val first = Device()
-        val a = client(first)
+        val calls = CopyOnWriteArrayList<String>()
+        val observed = http.newBuilder().addNetworkInterceptor { chain ->
+            val request = chain.request()
+            chain.proceed(request).also { calls.add(request.url.pathSegments.last() + "/" + it.code) }
+        }.build()
+        val a = HttpInviteClient(origin, first, observed) { System.nanoTime() / 1_000_000_000 }
         val b = client(Device())
         val invitation = admin("members", """{"note":"local"}""")
         val code = invitation["code"].asString
@@ -145,10 +168,25 @@ class InviteLoopbackTest {
             return http.newCall(request.build()).execute().use { it.code }
         }
         assertEquals(401, upload(emptyMap()))
-        val headers = a.uploadHeaders("POST", url)
+        val headers = a.uploadHeaders("POST", url).values
         assertEquals(200, upload(headers))
         assertEquals(401, upload(headers))
-        val stale = a.uploadHeaders("POST", url)
+        restart()
+        calls.clear()
+        val transport = TelemetryTransport.create(observed, origin, a::uploadHeaders)
+        val event = TelemetryEventPayload("vad", System.currentTimeMillis(), "info", emptyMap(), seq = 1)
+        assertEquals(200, transport.postEvents(TelemetryEventBatch("restart", listOf(event))))
+        assertEquals(listOf("challenge/200", "events/401", "challenge/200", "token/200",
+            "challenge/200", "events/200"), calls.toList())
+        java.sql.DriverManager.getConnection("jdbc:sqlite:" + dir.resolve("telemetry.db")).use { db ->
+            db.createStatement().use { query ->
+                query.executeQuery("SELECT count(*) FROM events WHERE ts_ms = ${event.tsMs}").use {
+                    assertTrue(it.next())
+                    assertEquals(1, it.getInt(1))
+                }
+            }
+        }
+        val stale = a.uploadHeaders("POST", url).values
         val ticket = client(first).ticket()
         val live = Link(ticket)
         assertEquals("ready", live.first())

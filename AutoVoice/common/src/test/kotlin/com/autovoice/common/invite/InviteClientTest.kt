@@ -44,6 +44,7 @@ class InviteClientTest {
     private var status = 200
     private var error = "device_revoked"
     private var restart = false
+    private var tokenFailure = false
 
     private fun verify(url: String, headers: Headers, scope: String?) {
         val (head, body, signature) = headers["DPoP"]!!.split(".")
@@ -92,6 +93,7 @@ class InviteClientTest {
             }
             "token" -> {
                 tokens++
+                if (tokenFailure) return response("""{"error":"service_unavailable"}""", 503)
                 val scope = body["scope"].asString
                 response("""{"scope":"$scope","accessToken":"$scope","tokenType":"DPoP","expiresIn":600}""")
             }
@@ -118,13 +120,56 @@ class InviteClientTest {
         }
         repeat(2) {
             val headers = Headers.Builder()
-            client.uploadHeaders("POST", upload).forEach { (name, value) -> headers.add(name, value) }
+            client.uploadHeaders("POST", upload).values.forEach { (name, value) -> headers.add(name, value) }
             verify(upload, headers.build(), "telemetry:write")
         }
         assertEquals(3, tokens)
         restart = true
         client.ticket()
         assertEquals(5, tokens)
+    }
+
+    @Test fun refreshOncePerRejectedTokenEvenOnFailureAndIgnoreLateRejections() = runBlocking {
+        val client = client()
+        client.activate("synthetic")
+        client.ticket()
+        suspend fun issue() = client.uploadHeaders("POST", upload)
+        suspend fun renew(auth: UploadHeaders): UploadHeaders {
+            auth.invalidate()
+            return requireNotNull(auth.refresh).invoke { true }
+        }
+        val batch = List(9) { issue() }
+        val refreshed = batch.take(8).map { async { renew(it) } }.awaitAll()
+        assertEquals(8, refreshed.map { it.values["DPoP"] }.distinct().size)
+        assertTrue(refreshed.all { it.refresh == null })
+        assertEquals(3, tokens)
+        renew(batch.last())
+        client.ticket()
+        assertEquals(3, tokens)
+        restart = true
+        client.ticket()
+        issue()
+        assertEquals(4, tokens, "voice renewal leaves telemetry intact")
+        refreshed.first().invalidate()
+        issue()
+        assertEquals(5, tokens, "second 401 only retires the replacement")
+        val rejected = List(8) { issue() }
+        tokenFailure = true
+        val failed = rejected.map { async { runCatching { renew(it) }.isFailure } }.awaitAll()
+        assertTrue(failed.all { it })
+        assertEquals(6, tokens)
+    }
+
+    @Test fun clearAndReactivationFencePendingUploadEvenWithSameDeviceId() = runBlocking {
+        val client = client()
+        client.activate("synthetic")
+        val initial = client.uploadHeaders("POST", upload)
+        client.clear()
+        assertFalse(initial.current())
+        client.activate("synthetic")
+        assertFalse(initial.current())
+        assertTrue(runCatching { requireNotNull(initial.refresh).invoke { true } }.isFailure)
+        assertEquals(1, tokens)
     }
 
     @Test fun refuseUnsafeDestinationsAndRedirects() {

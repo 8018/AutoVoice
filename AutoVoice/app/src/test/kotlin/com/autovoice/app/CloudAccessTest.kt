@@ -17,7 +17,7 @@ class CloudAccessTest {
             return "registered"
         }
         override suspend fun ticket() = VoiceTicket(checkNotNull(deviceId), "single")
-        override suspend fun uploadHeaders(method: String, url: String) = mapOf("DPoP" to "fresh")
+        override suspend fun uploadHeaders(method: String, url: String) = UploadHeaders(mapOf("DPoP" to "fresh"))
         override fun clear() { deviceId = null }
     }
 
@@ -47,7 +47,10 @@ class CloudAccessTest {
         first.consent(true, true)
         assertTrue(first.active!!.audio)
         val initial = first.active!!
+        val pending = initial.headers("POST", "https://example.invalid/api/telemetry/events")
+        assertTrue(pending.current())
         first.select(DemoMode.DEMO_OFFLINE)
+        assertFalse(pending.current())
         assertFalse(initial.diagnostic)
         assertFalse(initial.audio)
         val restored = controller()

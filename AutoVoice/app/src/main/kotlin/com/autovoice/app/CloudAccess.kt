@@ -2,6 +2,7 @@ package com.autovoice.app
 
 import com.autovoice.common.invite.InviteClient
 import com.autovoice.common.invite.InviteException
+import com.autovoice.common.invite.UploadHeaders
 import com.autovoice.common.invite.inviteOrigin
 import com.autovoice.common.telemetry.TelemetryClient
 import com.autovoice.voicecore.DemoConfig
@@ -158,7 +159,15 @@ internal class CloudSession(
     }
 
     suspend fun ticket() = request { this.ticket() }
-    suspend fun headers(method: String, url: String) = request { uploadHeaders(method, url) }
+    suspend fun headers(method: String, url: String): UploadHeaders {
+        val initial = request { uploadHeaders(method, url) }
+        val current = { !retired && deviceId == invite?.deviceId && initial.current() }
+        val refresh = initial.refresh ?: return UploadHeaders(initial.values, current, initial.invalidate)
+        return UploadHeaders(initial.values, current, initial.invalidate) { permitted ->
+            val fresh = request { refresh { current() && permitted() } }
+            UploadHeaders(fresh.values, { current() && fresh.current() }, fresh.invalidate)
+        }
+    }
 }
 
 private fun accessHint(code: String?) = when (code) {
