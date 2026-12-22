@@ -192,10 +192,12 @@ class InviteClientTest {
         assertEquals("key_lost", failure())
         assertNull(client.deviceId)
         runBlocking { client.activate("synthetic") }
-        status = 429
-        error = "rate_limited"
-        assertEquals(error, failure())
-        assertEquals("test", client.deviceId)
+        for (code in listOf("rate_limited", "quota_exceeded", "access_unavailable", "service_unavailable")) {
+            status = if (code.endsWith("_unavailable")) 503 else 429
+            error = code
+            assertEquals(error, failure())
+            assertEquals("test", client.deviceId)
+        }
         status = 403
         error = "device_revoked"
         assertEquals(error, failure())

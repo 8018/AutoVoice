@@ -11,11 +11,11 @@ class GatewayInviteTest {
     @Test fun freshTicketPerSocketAndResumeOnlyForSameIdentity() = runBlocking {
         val frames = mutableListOf<JsonObject>()
         val errors = mutableListOf<String>()
-        lateinit var end: () -> Unit
+        lateinit var end: (String) -> Unit
         val transport = GatewaySocketTransport { _, listener ->
             object : GatewaySocket {
                 override fun send(text: String): Boolean {
-                    end = { listener.onClosing(this, 4001, "DEVICE_REVOKED") }
+                    end = { listener.onClosing(this, 4001, it) }
                     frames += JsonParser.parseString(text).asJsonObject.getAsJsonObject("payload")
                     listener.onText(this, """{"type":"ready","payload":{"sessionId":"s","resumeToken":"r"}}""")
                     return true
@@ -39,9 +39,12 @@ class GatewayInviteTest {
         assertEquals(listOf("one", "one", "two"), frames.map { it["deviceId"].asString })
         assertEquals(listOf(null, "r", null), frames.map { it["resumeToken"]?.asString })
         assertFalse(frames.last().has("sessionId"))
-        client.connect()
-        end()
-        assertEquals(listOf("DEVICE_REVOKED"), errors)
+        val reasons = listOf("ACCESS_UNAVAILABLE", "QUOTA_EXCEEDED", "DEVICE_REVOKED")
+        for (reason in reasons) {
+            client.connect()
+            end(reason)
+        }
+        assertEquals(reasons, errors)
         assertNull(client.currentSessionId())
     }
 }

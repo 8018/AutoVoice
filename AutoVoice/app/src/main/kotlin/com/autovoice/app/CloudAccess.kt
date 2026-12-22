@@ -96,9 +96,12 @@ internal class CloudAccess(
                     status.value = CloudStatus("清理授权失败，请重启后重试。")
                 }
             }
-            "bad_auth", "quota_exceeded", "too_many_connections", "session_recover_denied",
-            "network_error", "rate_limited", "invalid_token", "invalid_proof", "key_unavailable",
-            "service_unavailable", "service_error", "redirect_rejected", "invalid_ticket",
+            "quota_exceeded", "access_unavailable", "service_unavailable",
+            "too_many_connections", "rate_limited" ->
+                offline(CloudStatus(accessHint(code) + " 已切换离线。"))
+            "bad_auth", "session_recover_denied",
+            "network_error", "invalid_token", "invalid_proof", "key_unavailable",
+            "service_error", "redirect_rejected", "invalid_ticket",
             "invalid_response" -> status.update { it.copy(message = accessHint(code)) }
         }
     }
@@ -173,11 +176,11 @@ internal class CloudSession(
 private fun accessHint(code: String?) = when (code) {
     "invite_invalid" -> "邀请码无效、已使用或已过期，请核对或联系管理员。"
     "device_revoked", "key_lost", "not_activated" -> "设备授权已失效，已切换离线。请联系管理员重新邀请。"
-    "quota_exceeded" -> "今日云服务额度已用完，请稍后再试。"
+    "quota_exceeded" -> "云服务额度已用完，请稍后再试。"
     "too_many_connections" -> "连接数量已达上限，请关闭其他连接后重试。"
     "rate_limited" -> "操作过于频繁，请稍后再试。"
     "session_recover_denied" -> "上次会话已失效，请重新发起对话。"
-    "service_unavailable" -> "云服务暂时不可用，请稍后重试。"
+    "access_unavailable", "service_unavailable" -> "云服务暂时不可用，请稍后重试。"
     "network_error" -> "无法连接云服务，请检查网络后重试。"
     else -> "未能验证云服务授权，请重试或联系管理员。"
 }
