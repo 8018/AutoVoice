@@ -114,7 +114,17 @@ class InviteGatewayTest implements VoiceAccess, OnlineSpeechProvider, RealtimeCh
         var socket = hello("a", ticket("m", "a", 1), null);
         ready(socket);
         var records = new java.util.HashMap<String, com.autovoice.server.contracts.telemetry.TelemetryEvent>();
-        var recorder = handler.handshake().connection(socket).scopeRecorder(records::put);
+        var state = handler.handshake().connection(socket);
+        var operation = new GatewayConnection.Operations(state);
+        var sink = (com.autovoice.server.contracts.OperationSink) () -> operation;
+        var gate = com.autovoice.server.contracts.OperationSink.stages(
+                com.autovoice.server.contracts.OperationSink.documents(sink));
+        assertSame(operation, gate);
+        handler.afterConnectionClosed(socket, CloseStatus.NORMAL);
+        state.lease = null;
+        state.scopeRecorder(records::put).record("orphan", "cloud", "info", Map.of());
+        var recorder = gate.scopeRecorder(records::put);
+        recorder.record(" ", "cloud", "info", Map.of());
         recorder.record("same", "cloud", "info", Map.of("text", "private"));
         String id = new DeviceIdentity("m", "a", 1, "key").telemetryId("same");
         assertNotEquals(id, new DeviceIdentity("n", "b", 1, "key").telemetryId("same"));

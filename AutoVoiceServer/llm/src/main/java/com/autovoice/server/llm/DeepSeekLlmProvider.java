@@ -307,6 +307,7 @@ public final class DeepSeekLlmProvider implements LlmProvider, AutoCloseable {
                     new IllegalStateException("deepseek llm provider closed"));
             return result;
         }
+        var recorder = gate.scopeRecorder(this.recorder);
         long submittedAt = System.nanoTime();
         long requestBudgetMs = toolLoopBudgetMs == Long.MAX_VALUE ? 45_000
                 : toolLoopBudgetMs > 0 ? toolLoopBudgetMs : 10_000;
@@ -331,25 +332,23 @@ public final class DeepSeekLlmProvider implements LlmProvider, AutoCloseable {
         Runnable task = () -> {
             if (result.isDone() || deadlineExpired.get()) return;
             long start = System.nanoTime();
-            phase(utteranceId, "queue", submittedAt, 0, "ok", "");
+            phase(recorder, utteranceId, "queue", submittedAt, 0, "ok", "");
             try {
                 gate.start();
-                Reply reply = callAndParse(text, safeContext, activeCall, utteranceId, submittedAt, requestBudgetMs, gate);
+                Reply reply = callAndParse(text, safeContext, activeCall, utteranceId, submittedAt, requestBudgetMs, gate, recorder);
                 if (result.isDone() || deadlineExpired.get()) return;
-                boolean privateTurn = ToolCapability.Invocation.from(ctx) != null;
                 recorder.record(utteranceId, TelemetryStages.LLM, "info",
-                        Map.of("text", privateTurn ? "[redacted]" : text, "reply", privateTurn ? reply.kind() : replySummary(reply),
+                        Map.of("kind", reply.kind(),
                                 "durationMs", elapsedMs(start), "totalMs", elapsedMs(submittedAt)));
                 result.complete(reply);
             } catch (IOException | RuntimeException e) {
                 if (result.isDone() || deadlineExpired.get()) return;
-                boolean privateTurn = ToolCapability.Invocation.from(ctx) != null;
                 if (com.autovoice.server.contracts.ContentSafetyPolicy.Blocked.causedBy(e)) {
                     result.complete(Reply.ofText(ContentSafety.REFUSAL));
                     return;
                 }
                 recorder.record(utteranceId, TelemetryStages.LLM, "error",
-                        Map.of("text", privateTurn ? "[redacted]" : text, "error", e.getClass().getSimpleName(),
+                        Map.of("error", e.getClass().getSimpleName(),
                                 "durationMs", elapsedMs(start), "totalMs", elapsedMs(submittedAt)));
                 result.completeExceptionally(e instanceof IOException
                         ? new RuntimeException("deepseek llm request failed", e) : e);
@@ -369,7 +368,7 @@ public final class DeepSeekLlmProvider implements LlmProvider, AutoCloseable {
                         worker.cancel(true);
                         ((ThreadPoolExecutor) executorService).remove((Runnable) worker);
                     }
-                    phase(utteranceId, "deadline", submittedAt, 0, "timeout", "");
+                    phase(recorder, utteranceId, "deadline", submittedAt, 0, "timeout", "");
                     result.completeExceptionally(new java.util.concurrent.TimeoutException("model request deadline exceeded"));
                 });
             }, requestBudgetMs, TimeUnit.MILLISECONDS);
@@ -392,7 +391,7 @@ public final class DeepSeekLlmProvider implements LlmProvider, AutoCloseable {
     }
 
     /** Phase metrics deliberately exclude prompts, arguments, results, endpoints and error text. */
-    private void phase(String id, String phase, long start, int round, String outcome, String tool) {
+    private static void phase(TelemetryRecorder recorder, String id, String phase, long start, int round, String outcome, String tool) {
         // Only server-declared tool names are supplied by the caller, never arbitrary model text.
         try {
             recorder.record(id, "llm_phase", "info", Map.of("phase", phase,
@@ -400,29 +399,20 @@ public final class DeepSeekLlmProvider implements LlmProvider, AutoCloseable {
         } catch (RuntimeException ignored) { /* observability must not change navigation */ }
     }
 
-    /** reply 摘要：action → intent 摘要（domain/intent），text → 截断 80 字符。 */
-    private static String replySummary(Reply reply) {
-        Intent intent = reply.intent();
-        if (intent != null) {
-            return "action:" + intent.domain() + "/" + intent.intent();
-        }
-        String t = reply.text() == null ? "" : reply.text();
-        return "text:" + (t.length() <= 80 ? t : t.substring(0, 80));
-    }
-
     /**
      * 多轮工具循环：最多 {@link #MAX_LLM_ROUNDS} 次 LLM 调用。模型与工具共享单调时钟预算，
      * 到期结束任务；预算内最后一轮强制直答。car_control 工具调用立即终局。
      */
     private Reply callAndParse(String text, SessionContext ctx, AtomicReference<Call> activeCall,
-                              String utteranceId, long submittedAt, long requestBudgetMs, StageGate gate) throws IOException {
+                              String utteranceId, long submittedAt, long requestBudgetMs, StageGate gate, TelemetryRecorder recorder) throws IOException {
         try (var request = tools.open(executor, systemPrompt, ToolCapability.Invocation.from(ctx), text, ctx)) {
-            return callAndParse(text, ctx, activeCall, utteranceId, submittedAt, requestBudgetMs, request, gate);
+            return callAndParse(text, ctx, activeCall, utteranceId, submittedAt, requestBudgetMs, request, gate, recorder);
         }
     }
 
     private Reply callAndParse(String text, SessionContext ctx, AtomicReference<Call> activeCall,
-                              String utteranceId, long submittedAt, long requestBudgetMs, ToolProvider.Request request, StageGate gate)
+                              String utteranceId, long submittedAt, long requestBudgetMs, ToolProvider.Request request, StageGate gate,
+                              TelemetryRecorder recorder)
             throws IOException {
         List<FunctionTool> compactTools = ToolSchemaCompactor.compact(request.tools());
         var invocation = ToolCapability.Invocation.from(ctx);
@@ -457,7 +447,7 @@ public final class DeepSeekLlmProvider implements LlmProvider, AutoCloseable {
                     } finally {
                         String name = requestToolSnapshot.stream().anyMatch(t -> t.name().equals(call.name()))
                                 ? call.name() : "undeclared";
-                        phase(utteranceId, "tool", started, currentRound.get(), outcome, name);
+                        phase(recorder, utteranceId, "tool", started, currentRound.get(), outcome, name);
                     }
                 },
                 (call, error) -> {
@@ -486,7 +476,7 @@ public final class DeepSeekLlmProvider implements LlmProvider, AutoCloseable {
                             outcome = "ok";
                             return message;
                         } finally {
-                            phase(utteranceId, "model", started, round, outcome, "");
+                            phase(recorder, utteranceId, "model", started, round, outcome, "");
                         }
                     }
 
