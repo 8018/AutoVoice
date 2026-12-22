@@ -14,6 +14,51 @@ import static org.springframework.test.web.servlet.request.MockMvcRequestBuilder
 import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.*;
 
 class InviteProxyControllerTest {
+    @Test void costsRequireSessionAndProtectedWrites() throws Exception {
+        try (var server = new MockWebServer()) {
+            server.start(InetAddress.getByName("127.0.0.1"), 0);
+            var sessions = new AdminSessionStore(System::currentTimeMillis, 60000);
+            var cookie = new Cookie(AdminController.COOKIE_NAME, sessions.create());
+            var origin = "https://admin.example.org";
+            var token = UUID.randomUUID().toString();
+            var mvc = MockMvcBuilders.standaloneSetup(new InviteProxyController(sessions,
+                            "http://127.0.0.1:" + server.getPort(), token, origin))
+                    .addInterceptors(new AdminAuthInterceptor(sessions, "generic")).build();
+            var path = "/api/admin/invite/costs";
+            mvc.perform(get(path)).andExpect(status().isUnauthorized());
+            mvc.perform(get(path).header("X-Skill-Service-Token", "generic")).andExpect(status().isForbidden());
+            mvc.perform(get(path).cookie(cookie).header("Origin", "null")).andExpect(status().isForbidden());
+            for (String suffix : new String[]{"/invoice", "/reset"}) {
+                mvc.perform(post(path + suffix).cookie(cookie).header("Origin", origin)).andExpect(status().isForbidden());
+                mvc.perform(post(path + suffix).cookie(cookie).header("Origin", "https://example.org")
+                        .header("X-Invite-CSRF", "1")).andExpect(status().isForbidden());
+            }
+            assertEquals(0, server.getRequestCount());
+            server.enqueue(new MockResponse().setBody("""
+                    {"cycle":2,"level":90,"invoices":[{"date":"2026-12-20","service":"CHAT_ASR","nanos":12,"estimatedNanos":5}]}
+                    """));
+            mvc.perform(get(path).cookie(cookie)).andExpect(status().isOk())
+                    .andExpect(jsonPath("$.invoices[0].estimatedNanos").value(5))
+                    .andExpect(header().string("Cache-Control", "no-store"))
+                    .andExpect(header().doesNotExist("X-Invite-Service-Token"));
+            assertEquals("/internal/invite/v1/costs", server.takeRequest().getPath());
+            server.enqueue(new MockResponse().setBody("{\"ok\":true}"));
+            mvc.perform(post(path + "/invoice").cookie(cookie).header("Origin", origin).header("X-Invite-CSRF", "1")
+                    .contentType("application/json").content("{\"date\":\"2026-12-20\",\"service\":\"CHAT_ASR\",\"nanos\":6000000001}"))
+                    .andExpect(status().isOk());
+            var write = server.takeRequest();
+            assertEquals("/internal/invite/v1/costs/invoice", write.getPath());
+            assertEquals(token, write.getHeader("X-Invite-Service-Token"));
+            assertNull(write.getHeader("Cookie"));
+            assertTrue(write.getBody().readUtf8().contains("6000000001"));
+            server.enqueue(new MockResponse().setResponseCode(409).setBody("private"));
+            mvc.perform(post(path + "/reset").cookie(cookie).header("Origin", origin).header("X-Invite-CSRF", "1")
+                    .contentType("application/json").content("{\"expectedCycle\":2,\"confirmed\":true}"))
+                    .andExpect(status().isConflict()).andExpect(content().json("{\"error\":\"invite_failed\"}"));
+            assertEquals("/internal/invite/v1/costs/reset", server.takeRequest().getPath());
+        }
+    }
+
     @Test void requiresBrowserSessionAndSameOrigin() throws Exception {
         try (var server = new MockWebServer()) {
             server.start(InetAddress.getByName("127.0.0.1"), 0);

@@ -1,7 +1,10 @@
 package com.autovoice.server.app.invite.admin;
 
 import com.autovoice.server.contracts.invite.*;
+import com.fasterxml.jackson.databind.JsonNode;
 import jakarta.servlet.http.HttpServletRequest;
+import java.time.LocalDate;
+import java.time.format.DateTimeParseException;
 import jakarta.servlet.http.HttpServletResponse;
 import org.springframework.beans.factory.annotation.Value;
 import org.springframework.boot.autoconfigure.condition.ConditionalOnProperty;
@@ -35,6 +38,42 @@ public class InviteAdminController {
                 || !InetAddress.getByName(request.getRemoteAddr()).isLoopbackAddress()) {
             throw new SecurityException();
         }
+    }
+
+    @GetMapping("/costs")
+    CostLedger.Summary costs() {
+        return store.costs();
+    }
+
+    // Reject missing, fractional or coerced amounts and cycles before they reach the ledger.
+    private static long integer(JsonNode input) {
+        if (!input.isIntegralNumber() || !input.canConvertToLong() || input.longValue() < 0)
+            throw new IllegalArgumentException();
+        return input.longValue();
+    }
+
+    @PostMapping("/costs/invoice")
+    Map<String, Boolean> invoice(@RequestBody JsonNode input) {
+        String date = input.path("date").asText("");
+        if (date.length() != 10) throw new IllegalArgumentException();
+        try {
+            LocalDate.parse(date);
+        } catch (DateTimeParseException invalid) {
+            throw new IllegalArgumentException();
+        }
+        var service = CostLedger.Service.valueOf(input.path("service").asText(""));
+        store.invoice(new CostLedger.Invoice(date, service, integer(input.path("nanos"))));
+        return Map.of("ok", true);
+    }
+
+    @PostMapping("/costs/reset")
+    Map<String, Boolean> reset(@RequestBody JsonNode input) {
+        var confirmation = input.path("confirmed");
+        long cycle = integer(input.path("expectedCycle"));
+        if (!confirmation.isBoolean() || !confirmation.booleanValue() || cycle == 0)
+            throw new IllegalArgumentException();
+        if (!store.resetCosts(cycle)) throw new InviteDenied("cycle_changed");
+        return Map.of("ok", true);
     }
 
     @GetMapping("/members")
