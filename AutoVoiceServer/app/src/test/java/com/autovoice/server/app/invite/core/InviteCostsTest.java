@@ -83,16 +83,33 @@ class InviteCostsTest {
         assertEquals(0, db.costs().today().heldNanos());
     }
 
+    @Test void realtimeAndTranscriptionShareOneAdmission() {
+        var db = open(0);
+        var owner = activate(db);
+        assertTrue(db.reserve(owner, uuid(), new Quote(DEEPSEEK, 15 * YUAN, 1)));
+        assertFalse(db.reserve(owner, uuid(), new Quote(CHAT_OPEN, 5 * YUAN, 1)));
+        assertEquals(1, db.members().getFirst().modelUnits());
+        assertEquals(1, db.costs().today().attempts());
+        String attempt = uuid();
+        assertTrue(db.reserve(owner, attempt, new Quote(CHAT_OPEN, 4_950_000_000L, 1)));
+        assertTrue(db.costs().blocked());
+        db.settle(attempt, receipt(YUAN));
+        assertEquals(15_050_000_000L, db.costs().today().heldNanos());
+        assertEquals(2, db.members().getFirst().modelUnits());
+        assertEquals(50_000_000L, db.costs().services().stream()
+                .filter(r -> r.key().equals("CHAT_ASR")).findFirst().orElseThrow().today().heldNanos());
+    }
+
     @Test void thresholdsAndConcurrentLastNanoAcrossIndependentStores() throws Exception {
         var db = open(0);
         var owner = activate(db);
         assertFalse(db.reserve(owner, uuid(), new Quote(DEEPSEEK, Long.MAX_VALUE, 1)));
-        assertTrue(db.reserve(owner, uuid(), new Quote(CHAT_OPEN, 10 * YUAN, 1)));
+        assertTrue(db.reserve(owner, uuid(), new Quote(CHAT_OPEN, 10 * YUAN - 50_000_000L, 1)));
         assertEquals(50, db.costs().level());
-        assertTrue(db.reserve(owner, uuid(), new Quote(CHAT_OPEN, 6 * YUAN, 1)));
+        assertTrue(db.reserve(owner, uuid(), new Quote(CHAT_OPEN, 6 * YUAN - 50_000_000L, 1)));
         assertEquals(80, db.costs().level());
         assertFalse(db.reserve(owner, uuid(), new Quote(CHAT_OPEN, 1, 1)));
-        assertTrue(db.reserve(owner, uuid(), new Quote(CHAT_RENEW, 2 * YUAN, 0)));
+        assertTrue(db.reserve(owner, uuid(), new Quote(CHAT_RENEW, 2 * YUAN - 50_000_000L, 0)));
         assertEquals(90, db.costs().level());
         assertFalse(db.reserve(owner, uuid(), new Quote(CHAT_RENEW, 1, 0)));
         assertFalse(db.reserve(owner, uuid(), new Quote(AMAP, 1, 1)));

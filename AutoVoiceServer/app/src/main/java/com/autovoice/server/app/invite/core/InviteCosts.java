@@ -16,6 +16,14 @@ import static com.autovoice.server.contracts.invite.CostLedger.YUAN;
 
 /** All mutations run inside the store's IMMEDIATE transaction, including identity and unit checks. */
 final class InviteCosts {
+    // A realtime segment also enables separate input transcription. No trustworthy
+    // itemized ASR receipt is available. Reserve it in the very same transaction.
+    private static final Quote TRANSCRIPTION = new Quote(Service.CHAT_ASR, 50_000_000L, 0);
+
+    private static boolean transcribes(Quote quote) {
+        return quote.service() == Service.CHAT_OPEN || quote.service() == Service.CHAT_RENEW;
+    }
+
     private static final long DAILY = 20 * YUAN;
     private static final long TOTAL = 100 * YUAN;
     private static final int[] LEVELS = {50, 80, 90, 100};
@@ -106,7 +114,8 @@ final class InviteCosts {
         if (overrun(db, cycle)) return false;
         long today = used(db, "day", db.day());
         long total = used(db, "cycle", cycle);
-        if (today > DAILY - quote.ceilingNanos() || total > TOTAL - quote.ceilingNanos()) return false;
+        long combined = quote.ceilingNanos() + (transcribes(quote) ? TRANSCRIPTION.ceilingNanos() : 0);
+        if (today > DAILY - combined || total > TOTAL - combined) return false;
         int level = Math.max(level(today, DAILY), level(total, TOTAL));
         return switch (quote.service()) {
             case CHAT_OPEN -> level < 80;
@@ -117,12 +126,17 @@ final class InviteCosts {
 
     static void reserve(Db db, DeviceIdentity id, String attempt, Quote quote) throws SQLException {
         long cycle = cycle(db);
+        insert(db, id, attempt, quote, cycle);
+        if (transcribes(quote)) insert(db, id, UUID.randomUUID().toString(), TRANSCRIPTION, cycle);
+        alert(db, db.day(), cycle);
+    }
+
+    private static void insert(Db db, DeviceIdentity id, String attempt, Quote quote, long cycle) throws SQLException {
         db.update("""
                 INSERT INTO invite_cost(attempt,day,cycle,member,device,version,service,reserved_ms,units,ceiling)
                 VALUES(?,?,?,?,?,?,?,?,?,?)
                 """, attempt, db.day(), cycle, id.memberId(), id.deviceId(), id.version(), quote.service().name(),
                 db.now(), quote.modelUnits(), quote.ceilingNanos());
-        alert(db, db.day(), cycle);
     }
 
     static void settle(Db db, String attempt, Amount amount) throws SQLException {
