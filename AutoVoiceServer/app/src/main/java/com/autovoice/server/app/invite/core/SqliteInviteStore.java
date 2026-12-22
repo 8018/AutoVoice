@@ -43,9 +43,19 @@ public final class SqliteInviteStore implements InviteStore {
     private final long memberModelUnits;
     private final long siteVoiceMillis;
     private final long siteModelUnits;
+    private final String developerMember;
+    private final boolean disableSiteModelLimit;
 
     public SqliteInviteStore(Path path, Clock clock, long memberVoiceMillis, long memberModelUnits,
                              long siteVoiceMillis, long siteModelUnits) {
+        this(path, clock, memberVoiceMillis, memberModelUnits, siteVoiceMillis, siteModelUnits, null, false);
+    }
+
+    public SqliteInviteStore(Path path, Clock clock, long memberVoiceMillis, long memberModelUnits,
+                             long siteVoiceMillis, long siteModelUnits, UUID developerMember,
+                             boolean disableSiteModelLimit) {
+        this.developerMember = developerMember == null ? "" : developerMember.toString();
+        this.disableSiteModelLimit = disableSiteModelLimit;
         this.clock = Objects.requireNonNull(clock);
         if (memberVoiceMillis <= 0 || memberModelUnits <= 0 || siteVoiceMillis <= 0 || siteModelUnits <= 0) {
             throw new IllegalArgumentException("Invite limits must be positive");
@@ -271,13 +281,17 @@ public final class SqliteInviteStore implements InviteStore {
 
     private boolean debit(Db db, DeviceIdentity id, long voiceMillis, long modelUnits) throws SQLException {
         long day = db.day();
+        // Exempt only the personal limits. Keep accounting, cost admission and site voice limits.
+        boolean developer = id.memberId().equals(developerMember);
         boolean fits = db.one("""
                 SELECT coalesce(sum(voice),0)<=? AND coalesce(sum(model),0)<=?
                   AND coalesce(max(CASE WHEN member=? THEN voice END),0)<=?
                   AND coalesce(max(CASE WHEN member=? THEN model END),0)<=?
                 FROM invite_usage WHERE day=?
-                """, r -> r.getBoolean(1), siteVoiceMillis - voiceMillis, siteModelUnits - modelUnits,
-                id.memberId(), memberVoiceMillis - voiceMillis, id.memberId(), memberModelUnits - modelUnits, day);
+                """, r -> r.getBoolean(1), siteVoiceMillis - voiceMillis,
+                (disableSiteModelLimit ? Long.MAX_VALUE : siteModelUnits) - modelUnits,
+                id.memberId(), (developer ? Long.MAX_VALUE : memberVoiceMillis) - voiceMillis,
+                id.memberId(), (developer ? Long.MAX_VALUE : memberModelUnits) - modelUnits, day);
         if (!fits) return false;
         db.update("""
                 INSERT INTO invite_usage(day,member,voice,model) VALUES(?,?,?,?)

@@ -42,7 +42,9 @@ class InviteConfiguration {
                 env.getRequiredProperty(PREFIX + "member-voice-millis", Long.class),
                 env.getRequiredProperty(PREFIX + "member-model-units", Long.class),
                 env.getRequiredProperty(PREFIX + "site-voice-millis", Long.class),
-                env.getRequiredProperty(PREFIX + "site-model-units", Long.class));
+                env.getRequiredProperty(PREFIX + "site-model-units", Long.class),
+                env.getProperty(PREFIX + "developer-member", java.util.UUID.class),
+                env.getProperty(PREFIX + "disable-site-model-limit", Boolean.class, false));
     }
 
     @Bean

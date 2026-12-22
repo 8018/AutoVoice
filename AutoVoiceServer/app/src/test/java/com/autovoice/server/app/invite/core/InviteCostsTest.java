@@ -37,6 +37,25 @@ class InviteCostsTest {
 
     private static Amount receipt(long nanos) { return new Amount(nanos, 1, 2, 3, 4, 5, 6); }
 
+    @Test void developerBypassesPersonalLimitsButStillSharesVoiceAndCostCaps() {
+        var initial = open(0);
+        var dev = activate(initial);
+        var normal = initial.activate(initial.create("normal").code(), uuid(), "other-key", "");
+        assertTrue(initial.charge(dev, 100, 10));
+        assertFalse(initial.charge(dev, 1, 1));
+        var db = new SqliteInviteStore(dir.resolve("db"), START, 100, 10, 150, 15,
+                UUID.fromString(dev.memberId()), true);
+        assertTrue(db.charge(dev, 50, 20));
+        assertFalse(db.charge(dev, 1, 0));
+        assertTrue(db.charge(normal, 0, 10));
+        assertFalse(db.charge(normal, 0, 1));
+        assertTrue(db.reserve(dev, uuid(), new Quote(DEEPSEEK, 20 * YUAN, 1)));
+        assertFalse(db.reserve(dev, uuid(), new Quote(DEEPSEEK, YUAN, 1)));
+        assertEquals(31, db.members().stream().filter(m -> m.modelUnits() > 10).findFirst().orElseThrow().modelUnits());
+        assertTrue(db.revoke(dev.deviceId()));
+        assertFalse(db.charge(dev, 0, 1));
+    }
+
     @Test void duplicateAndLateReceiptsSurviveRestartReplacementAndRevocation() {
         var db = open(0);
         var owner = activate(db);
