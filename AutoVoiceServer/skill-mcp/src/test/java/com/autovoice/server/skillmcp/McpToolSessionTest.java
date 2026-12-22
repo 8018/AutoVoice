@@ -1,5 +1,8 @@
 package com.autovoice.server.skillmcp;
 
+import com.autovoice.server.contracts.StageGate;
+import com.autovoice.server.contracts.invite.CostTicket;
+import com.autovoice.server.contracts.invite.CostLedger;
 import static org.junit.jupiter.api.Assertions.*;
 
 import com.autovoice.server.contracts.FunctionTool;
@@ -9,6 +12,24 @@ import java.io.IOException;
 import java.util.Map;
 
 class McpToolSessionTest {
+
+    @Test void successfulMcpAttemptSettlesOneEstimatedCall() throws Exception {
+        var receipts = new java.util.ArrayList<CostLedger.Amount>();
+        var gate = new StageGate() {
+            public boolean tryStart() { return true; }
+            public CostTicket reserve(CostLedger.Quote quote) {
+                assertEquals(new CostLedger.Quote(CostLedger.Service.MCP, 50_000_000, 1), quote);
+                return receipts::add;
+            }
+        };
+        try (var fake = new FakeMcpServer();
+             var session = McpToolSession.connect(new SkillConfig("a", "b", "c", fake.url(), "", "", "", true, 1L), 5000)) {
+            session.callTool("poi_search", "{}", gate);
+            assertEquals(1, fake.callCount.get());
+            assertEquals(java.util.List.of(new CostLedger.Amount(50_000_000,0,0,0,0,0,1)), receipts);
+        }
+    }
+
 
     @Test
     void validatesArgumentsBeforeChargingAndRejectsUnpaidToolCalls() throws Exception {

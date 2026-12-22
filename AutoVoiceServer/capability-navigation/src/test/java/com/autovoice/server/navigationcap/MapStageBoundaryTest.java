@@ -1,5 +1,8 @@
 package com.autovoice.server.navigationcap;
 
+import com.autovoice.server.contracts.StageGate;
+import com.autovoice.server.contracts.invite.CostTicket;
+import com.autovoice.server.contracts.invite.CostLedger;
 import com.autovoice.server.contracts.*;
 import com.fasterxml.jackson.databind.ObjectMapper;
 import okhttp3.OkHttpClient;
@@ -14,6 +17,35 @@ import java.util.concurrent.atomic.AtomicInteger;
 import static org.junit.jupiter.api.Assertions.*;
 
 class MapStageBoundaryTest {
+
+    @Test void mapAndSearchUseDifferentServices() throws Exception {
+        var services = new java.util.ArrayList<CostLedger.Service>();
+        var receipts = new java.util.ArrayList<CostLedger.Amount>();
+        var gate = new StageGate() {
+            public boolean tryStart() { return true; }
+            public CostTicket reserve(CostLedger.Quote quote) {
+                assertEquals(1, quote.modelUnits());
+                services.add(quote.service());
+                return receipts::add;
+            }
+        };
+        try (var server = new okhttp3.mockwebserver.MockWebServer()) {
+            server.start();
+            server.enqueue(new okhttp3.mockwebserver.MockResponse().setBody("{}"));
+            server.enqueue(new okhttp3.mockwebserver.MockResponse().setBody("{\"results\":[]}"));
+            var client = new OkHttpClient.Builder().proxy(java.net.Proxy.NO_PROXY).build();
+            var request = new okhttp3.Request.Builder().url(server.url("/")).tag(StageGate.class, gate).build();
+            try (var response = TurnMapHttp.client(client).newCall(request).execute()) {
+                assertTrue(response.isSuccessful());
+            }
+            var search = new DeepSeekPlaceSearch(client, "test", server.url("/").toString(), Clock.systemUTC());
+            search.search(gate, "maps_text_search", "{\"keywords\":\"火车站\",\"city\":\"北京市\"}", null);
+            assertEquals(List.of(CostLedger.Service.AMAP, CostLedger.Service.DEEPSEEK_SEARCH), services);
+            assertEquals(List.of(new CostLedger.Amount(3_000_000,0,0,0,0,0,1),
+                    new CostLedger.Amount(50_000_000,0,0,0,0,0,1)), receipts);
+        }
+    }
+
     private final ObjectMapper json = new ObjectMapper();
 
     @Test void eachAirportSuffixNeedsPermission() throws Exception {

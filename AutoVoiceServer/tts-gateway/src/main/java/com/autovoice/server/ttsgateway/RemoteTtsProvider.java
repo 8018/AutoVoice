@@ -1,5 +1,8 @@
 package com.autovoice.server.ttsgateway;
 
+import com.autovoice.server.contracts.invite.CostTicket;
+import com.autovoice.server.contracts.invite.CostLedger;
+import com.autovoice.server.contracts.invite.ProviderPricing;
 import com.autovoice.server.contracts.Reply;
 import com.autovoice.server.contracts.StageGate;
 import com.autovoice.server.contracts.SessionContext;
@@ -27,6 +30,16 @@ import java.util.concurrent.TimeUnit;
  */
 public final class RemoteTtsProvider implements TtsProvider.Streaming {
 
+    // Request-local. A follow-up replaces the failed exchange's ticket, leaving its hold intact.
+    private static final class Billing {
+        final CostLedger.Amount amount;
+        CostTicket ticket = CostTicket.FREE;
+
+        Billing(String text) { amount = ProviderPricing.speech(text); }
+
+        void complete() { ticket.settle(amount); }
+    }
+
     private static final long CALL_TIMEOUT_MS = 15_000;
     private static final MediaType JSON = MediaType.get("application/json");
     private static final ObjectMapper MAPPER = new ObjectMapper();
@@ -46,7 +59,8 @@ public final class RemoteTtsProvider implements TtsProvider.Streaming {
                 .addNetworkInterceptor(chain -> {
                     var request = chain.request();
                     var gate = java.util.Objects.requireNonNull(request.tag(StageGate.class));
-                    if (!gate.tryPaidStart()) throw new StageGate.Revoked();
+                    var billing = java.util.Objects.requireNonNull(request.tag(Billing.class));
+                    billing.ticket = ProviderPricing.reserveSpeech(gate, billing.amount);
                     return chain.proceed(request);
                 }).build();
         this.url = okhttp3.HttpUrl.get(remoteUrl);
@@ -68,7 +82,9 @@ public final class RemoteTtsProvider implements TtsProvider.Streaming {
         var call = request(url, text, ctx, utteranceId, gate);
         try (var registration = gate.onCancel(call::cancel)) {
             gate.start();
-            return fetch(call);
+            Reply reply = fetch(call);
+            call.request().tag(Billing.class).complete();
+            return reply;
         } catch (RuntimeException error) {
             throw error;
         } catch (Exception error) {
@@ -94,6 +110,7 @@ public final class RemoteTtsProvider implements TtsProvider.Streaming {
                 int size = input.readInt();
                 if (size == 0) {
                     SpeechAudio.checkLength("pcm", total);
+                    call.request().tag(Billing.class).complete();
                     return;
                 }
                 if (size <= 0 || size > MAX_FRAME_BYTES || (size & 1) != 0 || (total += size) > 8_388_608)
@@ -120,6 +137,7 @@ public final class RemoteTtsProvider implements TtsProvider.Streaming {
             body.put("utteranceId", utteranceId);
         }
         Request request = new Request.Builder().url(endpoint).tag(StageGate.class, gate)
+                .tag(Billing.class, new Billing(text))
                 .post(RequestBody.create(body.toString(), JSON))
                 .build();
         okhttp3.Call call = client.newCall(request);

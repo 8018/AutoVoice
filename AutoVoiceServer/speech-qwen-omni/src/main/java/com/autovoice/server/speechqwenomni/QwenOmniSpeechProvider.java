@@ -1,5 +1,6 @@
 package com.autovoice.server.speechqwenomni;
 
+import com.autovoice.server.contracts.invite.CostLedger;
 import com.autovoice.server.contracts.StageGate;
 import com.autovoice.server.agentloop.AgentLoop;
 import com.autovoice.server.agentloop.AgentExecutionRuntime;
@@ -443,6 +444,8 @@ public final class QwenOmniSpeechProvider implements OnlineSpeechProvider, AutoC
         ObjectNode body = MAPPER.createObjectNode();
         body.put("model", model);
         body.put("stream", true);
+        var gate = OperationSink.stages(audioSink);
+        if (gate.isMetered()) body.put("max_tokens", 2048);
         body.putArray("modalities").add("text").add("audio");
         body.putObject("audio").put("voice", voice).put("format", "wav");
         body.set("messages", messages);
@@ -462,13 +465,17 @@ public final class QwenOmniSpeechProvider implements OnlineSpeechProvider, AutoC
             body.put("parallel_tool_calls", true);
         }
 
+        byte[] encoded = MAPPER.writeValueAsBytes(body);
+        if (gate.isMetered() && encoded.length > 4 * 1024 * 1024) throw new IOException("omni request exceeds local limit");
         Request request = new Request.Builder().tag(AtomicBoolean.class, new AtomicBoolean()).url(endpoint)
                 .header("Authorization", "Bearer " + apiKey)
                 .header("Accept", "text/event-stream")
-                .post(RequestBody.create(MAPPER.writeValueAsBytes(body), JSON))
+                .post(RequestBody.create(encoded, JSON))
                 .build();
         Call call = client.newCall(request);
-        if (!OperationSink.stages(audioSink).tryPaidStart()) throw new StageGate.Revoked();
+        // No authoritative disjoint audio/text receipt here. Retain the whole estimate.
+        gate.reserve(new CostLedger.Quote(
+                CostLedger.Service.QWEN_OMNI, CostLedger.YUAN, 1));
         activeCall.set(call);
         if (Thread.currentThread().isInterrupted()) call.cancel();
         try (Response response = call.execute()) {

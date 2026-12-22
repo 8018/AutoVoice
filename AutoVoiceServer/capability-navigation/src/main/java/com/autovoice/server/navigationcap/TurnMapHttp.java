@@ -1,5 +1,8 @@
 package com.autovoice.server.navigationcap;
 
+import com.autovoice.server.contracts.invite.CostTicket;
+import com.autovoice.server.contracts.invite.CostLedger;
+import com.autovoice.server.contracts.invite.ProviderPricing;
 import com.autovoice.server.contracts.StageGate;
 import okhttp3.OkHttpClient;
 
@@ -17,6 +20,13 @@ final class TurnMapHttp {
         };
     }
 
+    static final class Billing {
+        final CostLedger.Quote quote;
+        CostTicket ticket = CostTicket.FREE;
+
+        Billing(CostLedger.Quote quote) { this.quote = quote; }
+    }
+
     static OkHttpClient client(OkHttpClient base) {
         return base.newBuilder().followRedirects(false).followSslRedirects(false)
                 .retryOnConnectionFailure(false)
@@ -24,8 +34,18 @@ final class TurnMapHttp {
                     // A 503 with Retry-After: 0 can still cause another exchange within one execute().
                     var request = chain.request();
                     var gate = Objects.requireNonNull(request.tag(StageGate.class));
-                    if (!gate.tryPaidStart()) throw new StageGate.Revoked();
-                    return chain.proceed(request);
+                    var billing = request.tag(Billing.class);
+                    if (billing != null) {
+                        billing.ticket = gate.reserve(billing.quote);
+                        return chain.proceed(request);
+                    }
+                    var ticket = gate.reserve(ProviderPricing.MAP);
+                    var response = chain.proceed(request);
+                    if (response.isSuccessful()) {
+                        try { ticket.settle(ProviderPricing.fixed(ProviderPricing.MAP)); }
+                        catch (RuntimeException failure) { response.close(); throw failure; }
+                    }
+                    return response;
                 }).build();
     }
 }

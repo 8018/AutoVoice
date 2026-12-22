@@ -1,5 +1,8 @@
 package com.autovoice.server.speechclassic;
 
+import com.autovoice.server.contracts.StageGate;
+import com.autovoice.server.contracts.invite.CostTicket;
+import com.autovoice.server.contracts.invite.CostLedger;
 import com.autovoice.server.contracts.Intent;
 import com.autovoice.server.contracts.BusinessDialogue;
 import com.autovoice.server.contracts.BusinessContext;
@@ -27,6 +30,26 @@ import java.util.concurrent.atomic.AtomicBoolean;
 import static org.junit.jupiter.api.Assertions.*;
 
 class ClassicOnlineSpeechProviderTest {
+
+    @Test void successfulRecognitionSettlesOnceBeforeBusinessRouting() throws Exception {
+        var receipts = new ArrayList<CostLedger.Amount>();
+        var gate = new StageGate() {
+            public boolean tryStart() { return true; }
+            public CostTicket reserve(CostLedger.Quote quote) {
+                assertEquals(new CostLedger.Quote(CostLedger.Service.XFYUN_ASR, 20_000_000, 1), quote);
+                return receipts::add;
+            }
+        };
+        var provider = new ClassicOnlineSpeechProvider((pcm, ctx) -> "测试", (text, ctx) -> {
+            assertEquals(List.of(new CostLedger.Amount(20_000_000, 0, 0, 0, 0, 0, 1)), receipts);
+            return CompletableFuture.completedFuture(Reply.ofText("ok"));
+        });
+        com.autovoice.server.contracts.OperationSink.StageSource sink = () -> gate;
+        provider.process(new byte[320], new SessionContext("s","zh",Map.of()), "u", sink, OnlineAsrSink.NOOP)
+                .get(2, TimeUnit.SECONDS);
+        assertEquals(1, receipts.size());
+    }
+
     @Test void textWaitsForEnrichmentAndCarriesTheSameSnapshotToTravelPlanner() throws Exception {
         var original = new SessionContext("s", "zh", Map.of());
         var enriched = original.withAttr("trusted-city", "北京市");

@@ -1,5 +1,8 @@
 package com.autovoice.server.llm;
 
+import com.autovoice.server.contracts.StageGate;
+import com.autovoice.server.contracts.invite.CostTicket;
+import com.autovoice.server.contracts.invite.CostLedger;
 import static org.junit.jupiter.api.Assertions.*;
 
 import com.autovoice.server.contracts.FunctionTool;
@@ -23,6 +26,45 @@ import java.util.concurrent.TimeUnit;
 import java.util.concurrent.atomic.AtomicInteger;
 
 class DeepSeekLlmBudgetTest {
+
+    @Test void reservesEncodedRequestAndSettlesOnlyConsistentUsage() throws Exception {
+        var quotes = new java.util.ArrayList<CostLedger.Quote>();
+        var amounts = new java.util.ArrayList<CostLedger.Amount>();
+        var gate = new StageGate() {
+            public boolean tryStart() { return true; }
+            public boolean tryPaidStart() { throw new AssertionError("duplicate unit"); }
+            public CostTicket reserve(CostLedger.Quote q) { quotes.add(q); return amounts::add; }
+        };
+        try (var server = new MockWebServer()) {
+            server.start();
+            for (String usage : List.of(
+                    "{\"prompt_tokens\":20,\"completion_tokens\":3,\"prompt_cache_hit_tokens\":10,\"prompt_cache_miss_tokens\":10}",
+                    "null", "{\"prompt_tokens\":2,\"completion_tokens\":3,\"prompt_cache_hit_tokens\":3}")) {
+                server.enqueue(new MockResponse().setBody("{\"choices\":[{\"message\":{\"content\":\"OK\"}}],\"usage\":" + usage + "}"));
+            }
+            try (var provider = new DeepSeekLlmProvider(new OkHttpClient(), "k",
+                    server.url("/").toString(), NoopTelemetryRecorder.INSTANCE)) {
+                for (int i = 0; i < 3; i++) {
+                    provider.chat("你好", new SessionContext("s","zh",Map.of()), "u", gate).get(5, TimeUnit.SECONDS);
+                    var request = server.takeRequest();
+                    assertEquals(2048, MAPPER.readTree(request.getBody().readUtf8()).path("max_tokens").asInt());
+                    assertEquals(new CostLedger.Quote(CostLedger.Service.DEEPSEEK,
+                            (request.getBodySize() + 1024) * 2000 + 2048 * 8000, 1), quotes.get(i));
+                }
+            }
+            assertEquals(3, quotes.size());
+            assertEquals(List.of(new CostLedger.Amount(44400,20,3,0,0,0,1)), amounts);
+        }
+    }
+
+    @Test void streamRequestsUsageAndRejectsOversizedInputs() throws Exception {
+        var root = MAPPER.createObjectNode().put("stream", true);
+        var encoded = MAPPER.readTree(DeepSeekPricing.encode(root));
+        assertTrue(encoded.at("/stream_options/include_usage").asBoolean());
+        root.put("content", "中".repeat(100_000));
+        assertThrows(IllegalArgumentException.class, () -> DeepSeekPricing.encode(root));
+    }
+
 
     static final ObjectMapper MAPPER = new ObjectMapper();
 

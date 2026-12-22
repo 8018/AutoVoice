@@ -1,5 +1,7 @@
 package com.autovoice.server.speechclassic;
 
+import com.autovoice.server.contracts.invite.CostTicket;
+import com.autovoice.server.contracts.invite.ProviderPricing;
 import com.autovoice.server.safety.ContentSafety;
 
 import com.autovoice.server.contracts.AsrException;
@@ -76,13 +78,16 @@ public final class ClassicOnlineSpeechProvider implements OnlineSpeechProvider, 
     public CompletableFuture<OnlineSpeechResult> process(
             byte[] pcm16k, SessionContext context, String utteranceId,
             OnlineAudioSink replySink, OnlineAsrSink asrSink) {
-        if (!OperationSink.stages(replySink).tryPaidStart()) return OperationSink.revoked();
+        final CostTicket ticket;
+        try { ticket = OperationSink.stages(replySink).reserve(ProviderPricing.ASR); }
+        catch (StageGate.Revoked denied) { return CompletableFuture.failedFuture(denied); }
         final String text;
         try {
             text = asr.transcribe(pcm16k, context);
             if (text == null || text.isBlank()) {
                 throw new CompletionException(new AsrException("ASR returned blank text"));
             }
+            ticket.settle(ProviderPricing.fixed(ProviderPricing.ASR));
             // ASR 一完成立即独立输出，不等待 LLM/NLU，更不等待语义仲裁。
             asrSink.onTurnEstablished();
             asrSink.onResult(text, true);
@@ -100,7 +105,7 @@ public final class ClassicOnlineSpeechProvider implements OnlineSpeechProvider, 
         if (!(asr instanceof StreamingAsrProvider streaming)) {
             return null;
         }
-        if (!OperationSink.stages(audioSink).tryPaidStart()) throw new StageGate.Revoked();
+        var ticket = OperationSink.stages(audioSink).reserve(ProviderPricing.ASR);
         StreamingAsrSession session = streaming.start(context, asrSink);
         return new OperationSink.Stream() {
             @Override public void append(byte[] pcm16k) { session.append(pcm16k); }
@@ -111,6 +116,7 @@ public final class ClassicOnlineSpeechProvider implements OnlineSpeechProvider, 
                     if (text == null || text.isBlank()) {
                         return CompletableFuture.failedFuture(new AsrException("ASR returned blank text"));
                     }
+                    ticket.settle(ProviderPricing.fixed(ProviderPricing.ASR));
                     return completeFromText(text, context, utteranceId, text, output);
                 });
             }
