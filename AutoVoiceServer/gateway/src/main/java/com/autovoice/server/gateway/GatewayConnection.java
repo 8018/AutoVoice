@@ -243,14 +243,27 @@ final class GatewayConnection {
             return document != null && !document.isDone() && actions != null && permit.allowsOutput();
         }
 
+        synchronized CostLedger.Quote travelQuote() {
+            return travel != null ? travel.firstQuote()
+                    : new CostLedger.Quote(CostLedger.Service.TRAVEL, 100_000_000L, 1);
+        }
+
         java.util.concurrent.CompletionStage<Void> admitTravel(Runnable legacy,
                                                                java.util.function.BooleanSupplier nextAttempt) {
+            return admitTravel(legacy, CostTicket.FREE, quote -> {
+                if (!nextAttempt.getAsBoolean()) throw new StageGate.Revoked();
+                return CostTicket.FREE;
+            });
+        }
+
+        java.util.concurrent.CompletionStage<Void> admitTravel(Runnable legacy, CostTicket first,
+                java.util.function.Function<CostLedger.Quote, CostTicket> reserve) {
             OperationSink.Travel operation;
             synchronized (this) {
                 if (!documentActive()) return java.util.concurrent.CompletableFuture.completedFuture(null);
                 operation = travel;
             }
-            if (operation != null) return operation.admit(nextAttempt);
+            if (operation != null) return operation.admit(first, reserve);
             // Legacy providers signal exit only by a document terminal or loss of the permit.
             legacy.run();
             return document;

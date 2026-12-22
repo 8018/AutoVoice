@@ -27,6 +27,31 @@ public final class DeepSeekPricing {
         return ProviderPricing.deepSeek(bytes, MAX_OUTPUT);
     }
 
+    public static CostLedger.Quote quote(CostLedger.Service service, int bytes) {
+        var model = quote(bytes);
+        return new CostLedger.Quote(service, model.ceilingNanos(), model.modelUnits());
+    }
+
+    /** Only an unambiguous receipt from a complete stream can release the hold. */
+    public static final class StreamReceipt {
+        private JsonNode usage;
+        private boolean ambiguous;
+
+        public boolean observe(JsonNode chunk) throws IOException {
+            if (chunk.hasNonNull("error")) throw new IOException("model stream failed");
+            if (usage != null) ambiguous = true; // More data after a purported final receipt.
+            if (chunk.hasNonNull("usage")) {
+                usage = chunk.get("usage");
+            }
+            return chunk.has("usage") && (!chunk.has("choices")
+                    || (chunk.path("choices").isArray() && chunk.path("choices").isEmpty()));
+        }
+
+        public void complete(CostTicket ticket) {
+            if (!ambiguous) settle(ticket, usage);
+        }
+    }
+
     public static void settle(CostTicket ticket, JsonNode usage) {
         ProviderPricing.settleDeepSeek(ticket, usage);
     }

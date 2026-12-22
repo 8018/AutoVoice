@@ -1,6 +1,8 @@
 package com.autovoice.server.gateway;
 
-import com.autovoice.server.contracts.invite.CostLedger.Service;
+import com.autovoice.server.contracts.invite.CostLedger;
+import com.autovoice.server.contracts.invite.CostTicket;
+import com.autovoice.server.contracts.StageGate;
 
 import com.autovoice.server.contracts.Intent;
 import com.autovoice.server.contracts.NewsSlot;
@@ -70,7 +72,10 @@ final class GatewayStreamEndpoint implements AutoCloseable {
             var news = st.news.get(id);
             if (news != null && news.start(id, stringValue(body.get("segmentId")),
                     task -> downlink.drain.execute(newsWorkers, () -> {
-                        if (!news.active() || !st.chargeModel(Service.NEWS) || !news.active()) { news.stop(); return; }
+                        if (!news.active()) { news.stop(); return; }
+                        try { news.reserve(st::reserve); }
+                        catch (StageGate.Revoked denied) { news.stop(); return; }
+                        if (!news.active()) { news.stop(); return; }
                         if (st.lease == null) { task.run(); return; }
                         var timeout = scheduler.schedule(() -> Thread.startVirtualThread(news::stop), 60, TimeUnit.SECONDS);
                         try { task.run(); }
@@ -96,11 +101,17 @@ final class GatewayStreamEndpoint implements AutoCloseable {
                 permit.revoked().thenRun(operations::finishDocument);
                 java.util.function.BooleanSupplier live = () -> !st.closed && operations.documentActive()
                         && st.travelReady.get(utteranceId) == permit;
-                java.util.function.BooleanSupplier paid = () -> live.getAsBoolean()
-                        && st.chargeModel(Service.TRAVEL) && live.getAsBoolean();
+                java.util.function.Function<CostLedger.Quote, CostTicket> reserve = quote -> {
+                    if (!live.getAsBoolean()) throw new StageGate.Revoked();
+                    var ticket = st.reserve(quote);
+                    if (!live.getAsBoolean()) throw new StageGate.Revoked();
+                    return ticket;
+                };
                 boolean dispatched = false;
                 try {
-                    if (!paid.getAsBoolean()) return;
+                    CostTicket first;
+                    try { first = reserve.apply(operations.travelQuote()); }
+                    catch (StageGate.Revoked denied) { return; }
                     if (st.lease != null) {
                         var timeout = scheduler.schedule(() -> {
                             Thread.startVirtualThread(() -> {
@@ -115,7 +126,7 @@ final class GatewayStreamEndpoint implements AutoCloseable {
                     }
                     if (!live.getAsBoolean()) return;
                     dispatched = downlink.drain.trackTravel(() -> operations.admitTravel(
-                            () -> online.admitTravel(owner.context(), utteranceId), paid)
+                            () -> online.admitTravel(owner.context(), utteranceId), first, reserve)
                             .whenComplete((ignored, error) -> {
                                 operations.finishDocument();
                                 if (error != null) operations.cancel();

@@ -1,6 +1,8 @@
 package com.autovoice.server.app;
 
 import com.autovoice.server.contracts.Intent;
+import com.autovoice.server.contracts.invite.CostLedger.*;
+import com.autovoice.server.llm.DeepSeekPricing;
 import com.autovoice.server.contracts.OperationSink;
 import java.util.concurrent.atomic.AtomicInteger;
 import com.autovoice.server.contracts.OnlineAudioSink;
@@ -73,6 +75,8 @@ class TravelGuideServiceTest {
                 assertTrue(searchRequest.getBody().readUtf8().contains("北京 2日游"));
                 var llmBody = JSON.readTree(llm.takeRequest(1, TimeUnit.SECONDS).getBody().readUtf8());
                 assertEquals("deepseek-flash", llmBody.path("model").asText());
+                assertFalse(llmBody.has("stream_options"));
+                assertFalse(llmBody.has("max_tokens"));
                 assertEquals("disabled", llmBody.path("thinking").path("type").asText());
                 assertTrue(llmBody.toString().contains("https://example.org/gugong"));
                 String system = llmBody.path("messages").get(0).path("content").asText();
@@ -274,6 +278,47 @@ class TravelGuideServiceTest {
                 assertEquals(List.of("start", "complete"), current.frames);
                 assertEquals(0, service.pendingExpirations());
                 assertEquals(0, service.activeTasks());
+            }
+        }
+    }
+
+    @Test void separatesSearchAndGenerationTicketsWithUsageOnlyChunk() throws Exception {
+        for (boolean search : List.of(true, false)) {
+            try (var server = new MockWebServer()) {
+                if (search) server.enqueue(new MockResponse().setBody("""
+                        {"Response":{"Pages":[]}}
+                        """));
+                server.enqueue(new MockResponse().setBody("""
+                        data: {"choices":[{"delta":{"content":"guide"}}]}
+                        data: {"choices":[],"usage":{"prompt_tokens":10,"completion_tokens":5,"prompt_cache_hit_tokens":2}}
+                        data: [DONE]
+                        """));
+                try (var service = new TravelGuideService(new OkHttpClient(), search ? "key" : "", "model",
+                        server.url("/search").toString(), server.url("/generate").toString())) {
+                    var out = new Document();
+                    service.prepare(travelReply(), "plan", CONTEXT, "u", out);
+                    var quotes = new CopyOnWriteArrayList<Quote>();
+                    var amounts = new CopyOnWriteArrayList<Amount>();
+                    quotes.add(out.guide.firstQuote());
+                    out.guide.admit(amounts::add, quote -> {
+                        quotes.add(quote);
+                        return amounts::add;
+                    }).toCompletableFuture().get(5, TimeUnit.SECONDS);
+                    assertEquals(List.of("start", "delta", "complete"), out.frames);
+                    assertEquals(search ? 2 : 1, quotes.size());
+                    assertEquals(quotes.size(), amounts.size());
+                    if (search) {
+                        assertEquals("/search", server.takeRequest().getPath());
+                        assertEquals(new Quote(Service.TRAVEL_SEARCH, 50_000_000, 1), quotes.getFirst());
+                        assertEquals(50_000_000, amounts.getFirst().nanos());
+                    }
+                    var bytes = server.takeRequest().getBody().readByteArray();
+                    assertEquals(DeepSeekPricing.quote(Service.TRAVEL, search ? bytes.length : 256 * 1024),
+                            quotes.getLast());
+                    assertEquals(2048, JSON.readTree(bytes).path("max_tokens").asInt());
+                    assertTrue(JSON.readTree(bytes).path("stream_options").path("include_usage").asBoolean());
+                    assertEquals(new Amount(56_080, 10, 5, 0, 0, 0, 1, 2), amounts.getLast());
+                }
             }
         }
     }

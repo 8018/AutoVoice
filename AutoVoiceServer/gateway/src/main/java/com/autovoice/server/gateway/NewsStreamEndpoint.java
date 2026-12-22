@@ -1,6 +1,8 @@
 package com.autovoice.server.gateway;
 
 import com.autovoice.server.contracts.NewsSlot;
+import com.autovoice.server.contracts.invite.CostLedger;
+import com.autovoice.server.contracts.invite.CostTicket;
 import java.util.LinkedHashMap;
 import java.util.Map;
 import java.util.concurrent.Executor;
@@ -12,6 +14,8 @@ final class NewsStreamEndpoint implements NewsSlot {
     private final Consumer<Map<String,Object>> send;
     private final AtomicBoolean started = new AtomicBoolean();
     private volatile Generation task;
+    private CostTicket ticket = CostTicket.FREE;
+
     private volatile Runnable cancel;
     private volatile boolean armed;
     private int seq;
@@ -26,6 +30,10 @@ final class NewsStreamEndpoint implements NewsSlot {
         this.task = task;
         this.cancel = cancel;
         return true;
+    }
+
+    void reserve(java.util.function.Function<CostLedger.Quote, CostTicket> reserve) {
+        ticket = reserve.apply(task.quote());
     }
 
     boolean active() { return armed && permit.allowsOutput(); }
@@ -69,7 +77,7 @@ final class NewsStreamEndpoint implements NewsSlot {
                     throw new IllegalStateException("invalid news stream");
                 full.append(text);
                 if (!gate.accept("delta",text) || !armed) throw new IllegalStateException("news stopped");
-            });
+            }, ticket);
             if (full.toString().isBlank()) throw new IllegalStateException("empty news");
         } catch (Exception e) {
             emit("error","新闻未完整生成");

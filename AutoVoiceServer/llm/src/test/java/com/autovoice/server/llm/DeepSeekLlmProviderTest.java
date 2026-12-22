@@ -123,6 +123,21 @@ class DeepSeekLlmProviderTest {
         }
     }
 
+    @Test void incompleteOrAmbiguousNewsNeverReleasesReservation() throws Exception {
+        var valid = "data: {\"choices\":[],\"usage\":{\"prompt_tokens\":3,\"completion_tokens\":2}}\n";
+        var done = "data: [DONE]\n";
+        for (var tail : java.util.List.of(done, valid, valid + valid + done,
+                "data: {\"choices\":[],\"usage\":{\"prompt_tokens\":-1,\"completion_tokens\":2}}\n" + done)) {
+            server.enqueue(new MockResponse().setBody("data: {\"choices\":[{\"delta\":{\"content\":\"x\"}}]}\n" + tail));
+            var call = new OkHttpClient().newCall(new okhttp3.Request.Builder().url(server.url("/")).build());
+            var receipts = new java.util.ArrayList<com.autovoice.server.contracts.invite.CostLedger.Amount>();
+            if (tail.endsWith(done)) NewsStreamGenerator.generate(call, text -> {}, receipts::add);
+            else assertThrows(java.io.IOException.class,
+                    () -> NewsStreamGenerator.generate(call, text -> {}, receipts::add));
+            assertTrue(receipts.isEmpty());
+        }
+    }
+
     @Test void sanitizesMalformedNewsFrame() {
         server.enqueue(new MockResponse().setBody("data: {markerAnswer\n"));
         var call = new OkHttpClient().newCall(new okhttp3.Request.Builder().url(server.url("/markerToken")).build());
