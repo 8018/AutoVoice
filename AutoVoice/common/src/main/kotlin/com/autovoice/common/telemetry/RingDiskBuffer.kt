@@ -68,6 +68,12 @@ class RingDiskBuffer(
     }
 
     @Synchronized
+    internal fun clear() {
+        pending.clear()
+        runCatching { persist() }.onFailure { warn("telemetry queue purge failed", null) }
+    }
+
+    @Synchronized
     fun currentSeq(): Long = state.deviceSeq
 
     /**

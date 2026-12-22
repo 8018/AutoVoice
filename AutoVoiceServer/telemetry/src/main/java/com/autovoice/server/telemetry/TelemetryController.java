@@ -84,16 +84,17 @@ public class TelemetryController implements AutoCloseable {
     }
 
     @PostMapping("/round")
-    public void recordRound(@RequestBody TelemetryService.DeviceRoundPayload payload) {
+    public void recordRound(HttpServletRequest request, @RequestBody TelemetryService.DeviceRoundPayload payload) {
         if (payload != null && payload.events() != null && payload.events().size() > MAX_EVENTS_PER_REQUEST) {
             throw new ResponseStatusException(HttpStatus.PAYLOAD_TOO_LARGE, "too many telemetry events");
         }
-        service.recordDeviceRound(payload);
+        var owner = UploadOwner.from(request);
+        service.recordDeviceRound(owner == null ? payload : owner.round(payload));
     }
 
     /** tts-server 事件转发（独立进程不跨进程写库）：逐条 record，与本地插桩同通道。 */
     @PostMapping("/events")
-    public void recordEvents(@RequestBody EventBatch batch) {
+    public void recordEvents(HttpServletRequest request, @RequestBody EventBatch batch) {
         if (batch == null || batch.utteranceId() == null || batch.utteranceId().isBlank()
                 || batch.events() == null) {
             throw new ResponseStatusException(HttpStatus.BAD_REQUEST,
@@ -106,6 +107,12 @@ public class TelemetryController implements AutoCloseable {
                 ? batch.utteranceId() : batch.recordId();
         if (!batch.utteranceId().equals(batchRecord)) {
             throw new ResponseStatusException(HttpStatus.BAD_REQUEST, "recordId must match utteranceId");
+        }
+        var owner = UploadOwner.from(request);
+        if (owner != null) {
+            service.recordDeviceRound(owner.round(new TelemetryService.DeviceRoundPayload(
+                    batch.utteranceId(), batch.sessionId(), null, null, null, null, batch.events(), batchRecord)));
+            return;
         }
         for (TelemetryEvent e : batch.events()) {
             if (e == null || NavigationStatistics.HANDSHAKE.equals(e.stage())) continue;
@@ -122,7 +129,7 @@ public class TelemetryController implements AutoCloseable {
     }
 
     @PostMapping(value = "/audio", consumes = MediaType.MULTIPART_FORM_DATA_VALUE)
-    public void uploadAudio(@RequestParam String utteranceId,
+    public void uploadAudio(HttpServletRequest request, @RequestParam String utteranceId,
                             @RequestParam("file") MultipartFile file,
                             @RequestParam(required = false) String deviceId) throws IOException {
         if (file == null || file.isEmpty()) {
@@ -131,6 +138,11 @@ public class TelemetryController implements AutoCloseable {
         if (file.getSize() > MAX_AUDIO_UPLOAD_BYTES) {
             throw new ResponseStatusException(HttpStatus.PAYLOAD_TOO_LARGE,
                     "audio exceeds " + MAX_AUDIO_UPLOAD_BYTES + " bytes");
+        }
+        var owner = UploadOwner.from(request);
+        if (owner != null) {
+            deviceId = owner.device(deviceId);
+            utteranceId = owner.turn(utteranceId);
         }
         service.saveAudio(utteranceId, file.getBytes(), deviceId); // D14b:按设备判定诊断窗口
     }
@@ -240,7 +252,7 @@ public class TelemetryController implements AutoCloseable {
             IllegalArgumentException.class})
     public ResponseEntity<String> badRequest(Exception ex) {
         return ResponseEntity.status(HttpStatus.BAD_REQUEST)
-                .body(ex.getMessage() == null ? "bad request" : ex.getMessage());
+                .body("bad request");
     }
 
     @Override

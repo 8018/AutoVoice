@@ -17,6 +17,9 @@ import retrofit2.Response
 import retrofit2.Retrofit
 import retrofit2.converter.gson.GsonConverterFactory
 import retrofit2.http.Body
+import retrofit2.http.HeaderMap
+import kotlinx.coroutines.currentCoroutineContext
+import kotlinx.coroutines.ensureActive
 import retrofit2.http.Multipart
 import retrofit2.http.POST
 import retrofit2.http.Part
@@ -24,8 +27,12 @@ import retrofit2.http.Part
 /** Only the telemetry HTTP contract lives here; Gateway WebSocket traffic is separate. */
 interface TelemetryTransport {
     companion object {
-        fun create(okHttp: OkHttpClient, baseUrl: String): TelemetryTransport =
-            RetrofitTelemetryTransport(okHttp, baseUrl)
+        fun create(
+            okHttp: OkHttpClient,
+            baseUrl: String,
+            sign: (suspend (String, String) -> Map<String, String>)? = null,
+            permitted: (Boolean) -> Boolean = { true },
+        ): TelemetryTransport = RetrofitTelemetryTransport(okHttp, baseUrl, sign, permitted)
 
         const val V2_INGEST_PATH = "api/v2/telemetry/ingest"
         const val TELEMETRY_TOKEN_HEADER = "X-Telemetry-Token"
@@ -44,14 +51,15 @@ interface TelemetryTransport {
 
 private interface TelemetryApi {
     @POST("api/telemetry/round")
-    suspend fun postRound(@Body body: TelemetryRoundPayload): Response<Unit>
+    suspend fun postRound(@HeaderMap headers: Map<String, String>, @Body body: TelemetryRoundPayload): Response<Unit>
 
     @POST("api/telemetry/events")
-    suspend fun postEvents(@Body body: TelemetryEventBatch): Response<Unit>
+    suspend fun postEvents(@HeaderMap headers: Map<String, String>, @Body body: TelemetryEventBatch): Response<Unit>
 
     @Multipart
     @POST("api/telemetry/audio")
     suspend fun postAudio(
+        @HeaderMap headers: Map<String, String>,
         @Part("utteranceId") utteranceId: RequestBody,
         @Part("deviceId") deviceId: RequestBody?,
         @Part file: MultipartBody.Part,
@@ -59,7 +67,41 @@ private interface TelemetryApi {
 }
 
 /** Retrofit owns REST declarations and JSON conversion; OkHttp owns transport policy. */
-private class RetrofitTelemetryTransport(private val okHttp: OkHttpClient, baseUrl: String) : TelemetryTransport {
+private class RetrofitTelemetryTransport(
+    client: OkHttpClient,
+    baseUrl: String,
+    private val sign: (suspend (String, String) -> Map<String, String>)?,
+    private val permitted: (Boolean) -> Boolean,
+) : TelemetryTransport {
+    private val okHttp = client.newBuilder()
+        .followRedirects(false)
+        .followSslRedirects(false)
+        .retryOnConnectionFailure(false)
+        .addInterceptor { chain ->
+            val request = chain.request()
+            val body = requireNotNull(request.body)
+            // OkHttp may otherwise repeat a 503 with Retry-After: 0.
+            val singleUse = object : RequestBody() {
+                override fun contentType() = body.contentType()
+                override fun contentLength() = body.contentLength()
+                override fun isOneShot() = true
+                override fun writeTo(sink: okio.BufferedSink) = body.writeTo(sink)
+            }
+            if (!permitted(request.url.encodedPath.endsWith("/audio"))) throw java.io.IOException("consent")
+            chain.proceed(request.newBuilder().post(singleUse).build())
+        }
+        .build()
+
+    private suspend fun headers(path: String): Map<String, String> {
+        val audio = path.endsWith("/audio")
+        check(permitted(audio))
+        val headers = sign?.invoke("POST", base + path) ?: emptyMap()
+        currentCoroutineContext().ensureActive()
+        check(permitted(audio))
+        if (sign != null) check(!headers["DPoP"].isNullOrBlank() && !headers["Authorization"].isNullOrBlank())
+        return headers
+    }
+
     private val base = baseUrl.trimEnd('/') + "/"
     private val gson = Gson()
     private val api = Retrofit.Builder()
@@ -70,10 +112,10 @@ private class RetrofitTelemetryTransport(private val okHttp: OkHttpClient, baseU
         .create(TelemetryApi::class.java)
 
     override suspend fun postRound(round: TelemetryRoundPayload): Int =
-        api.postRound(round).code()
+        api.postRound(headers("api/telemetry/round"), round).code()
 
     override suspend fun postEvents(batch: TelemetryEventBatch): Int =
-        api.postEvents(batch).code()
+        api.postEvents(headers("api/telemetry/events"), batch).code()
 
     override suspend fun postAudio(utteranceId: String, deviceId: String?, pcm: ByteArray): Int {
         val file = MultipartBody.Part.createFormData(
@@ -82,6 +124,7 @@ private class RetrofitTelemetryTransport(private val okHttp: OkHttpClient, baseU
             pcm.toRequestBody(OCTET_STREAM),
         )
         return api.postAudio(
+            headers("api/telemetry/audio"),
             utteranceId.toRequestBody(),
             deviceId?.takeIf { it.isNotBlank() }?.toRequestBody(),
             file,
@@ -94,6 +137,7 @@ private class RetrofitTelemetryTransport(private val okHttp: OkHttpClient, baseU
         val request = Request.Builder()
             .url(base + TelemetryTransport.V2_INGEST_PATH)
             .post(bytes.toRequestBody(JSON))
+            .apply { headers(TelemetryTransport.V2_INGEST_PATH).forEach { (key, value) -> header(key, value) } }
             .apply { if (gzip) header("Content-Encoding", "gzip") }
             .build()
         return suspendCancellableCoroutine { continuation ->
