@@ -19,6 +19,35 @@ import org.junit.jupiter.api.Test
 
 @OptIn(ExperimentalCoroutinesApi::class)
 class RecordingCoordinatorTest {
+    @Test fun rejectedChatAndLateSignalsCannotReopenCapture() = runTest {
+        val capture = FakeCapture()
+        val pipeline = FakePipeline()
+        var last = RecordingLifecycleSnapshot()
+        val router = coordinator(capture, FakeWakeWord(), pipeline) { last = it }
+        router.onForeground()
+        runCurrent()
+        capture.monitoringResult = false
+        assertFalse(router.setChatMode(true))
+        assertFalse(router.isChatLocked)
+        capture.monitoringResult = true
+        assertTrue(router.setChatMode(true))
+        val old = pipeline.signal
+        assertFalse(last.chatReady)
+        old(com.autovoice.voiceengine.api.ChatSignal.FAILED)
+        runCurrent()
+        assertFalse(last.recording)
+        assertTrue(router.setChatMode(true))
+        old(com.autovoice.voiceengine.api.ChatSignal.READY)
+        runCurrent()
+        assertFalse(last.chatReady)
+        pipeline.signal(com.autovoice.voiceengine.api.ChatSignal.READY)
+        runCurrent()
+        assertTrue(last.chatReady)
+        router.stopRecording()
+        assertFalse(last.chatMode)
+        assertEquals(2, pipeline.finishRealtime)
+    }
+
     @Test fun `assistant requires monitoring and one invocation stops at speech end`() = runTest {
         val capture = FakeCapture()
         val pipeline = FakePipeline()
@@ -421,6 +450,11 @@ class RecordingCoordinatorTest {
         override fun onCloudSegment(segment: ByteArray) { cloudSegments += segment }
         override fun onTurnSegment(segment: ByteArray) { turnSegments += segment }
         override fun appendRealtimeChatAudio(block: ByteArray) { realtimeBlocks += block }
+        lateinit var signal: (com.autovoice.voiceengine.api.ChatSignal) -> Unit
+        override fun startRealtimeChat(signal: (com.autovoice.voiceengine.api.ChatSignal) -> Unit) {
+            this.signal = signal
+            startRealtimeChat()
+        }
         override fun startRealtimeChat() { startRealtime++ }
         override fun finishRealtimeChat() { finishRealtime++ }
         override fun onSessionExpired(interactionId: String) {

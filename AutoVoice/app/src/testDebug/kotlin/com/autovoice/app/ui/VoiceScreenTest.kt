@@ -47,6 +47,30 @@ class VoiceScreenTest {
         }
     }
 
+    @Test fun connectingHeaderAndFailureRemainVisibleWithoutConversationCard() {
+        systemAssistant = true
+        state = state.copy(chatMode = true, recording = true)
+        showScreen()
+        compose.onNodeWithText("正在连接").assertIsDisplayed()
+        compose.onNodeWithText("正在听").assertDoesNotExist()
+        compose.runOnIdle { state = state.copy(chatMode = false, recording = false, chatError = "请重新进入") }
+        compose.onNodeWithText("请重新进入").assertIsDisplayed()
+        compose.onNodeWithText("闲聊模式").assertDoesNotExist()
+    }
+
+    @Test fun chatModeRemainsVisibleWithOrWithoutTheConversationCardUntilExit() {
+        state = state.copy(chatMode = true, chatReady = true, sessionState = VoiceUiPhase.SPEAKING)
+        showScreen()
+        compose.onNodeWithText("闲聊模式").assertIsDisplayed()
+        compose.runOnIdle { systemAssistant = true }
+        compose.onNodeWithText("闲聊模式").assertIsDisplayed()
+        compose.onNodeWithText("播报中…").assertIsDisplayed()
+        compose.onNodeWithText("用日语聊", substring = true).assertIsDisplayed()
+        compose.runOnIdle { state = state.copy(chatMode = false) }
+        compose.onNodeWithText("闲聊模式").assertDoesNotExist()
+        compose.onNodeWithText("退出闲聊", substring = true).assertDoesNotExist()
+    }
+
     @Test fun rejectedTextRemainsEditableAndOnlyAnAcceptedRetryClearsTheDraft() {
         val submissions = mutableListOf<String>()
         showScreen(submit = { text ->
@@ -84,8 +108,12 @@ class VoiceScreenTest {
         compose.onNodeWithText("我在听，请说").assertExists()
         compose.runOnIdle { state = state.copy(recording = false, chatMode = true) }
         send.assertIsNotEnabled()
+        compose.onNodeWithText("持续聆听中").assertDoesNotExist()
+        compose.onNodeWithText("正在连接").assertExists()
+        compose.runOnIdle { state = state.copy(recording = true, chatReady = true) }
+        send.assertIsNotEnabled()
         compose.onNodeWithText("持续聆听中").assertExists()
-        compose.runOnIdle { state = state.copy(chatMode = false, capabilities = CapabilitySummary()) }
+        compose.runOnIdle { state = state.copy(chatMode = false, chatReady = false, recording = false, capabilities = CapabilitySummary()) }
         send.assertIsNotEnabled()
         compose.runOnIdle { state = state.copy(capabilities = CapabilitySummary(canSubmitText = true)) }
         field.assertIsEnabled().assertTextContains("去机场")

@@ -11,162 +11,243 @@ import java.util.LinkedHashMap;
 import java.util.Map;
 import java.util.Objects;
 import java.util.UUID;
-import java.util.concurrent.ExecutorService;
-import java.util.concurrent.RejectedExecutionException;
-import java.util.concurrent.atomic.AtomicBoolean;
+import java.util.concurrent.CompletableFuture;
+import java.util.concurrent.FutureTask;
+import java.util.concurrent.ScheduledExecutorService;
+import java.util.concurrent.ScheduledFuture;
+import java.util.concurrent.TimeUnit;
 import java.util.concurrent.atomic.AtomicLong;
-import java.util.concurrent.atomic.AtomicReference;
-import java.util.function.Supplier;
 
-/** Owns the upstream realtime chat session and maps its events to gateway downlink messages. */
 final class RealtimeChatBridge implements AutoCloseable {
+    static final String CAPABILITY = "realtime_chat_v1";
+    private static final org.slf4j.Logger LOG = org.slf4j.LoggerFactory.getLogger(RealtimeChatBridge.class);
+    private final GatewayConnection connection;
     private final WebSocketSession webSocket;
     private final RealtimeChatProvider provider;
-    private final ExecutorService executor;
+    private final boolean standalone;
     private final GatewayDownlink downlink;
-    private final Supplier<SessionContext> context;
-    private final Supplier<String> segmentId;
-    private final AtomicBoolean requested = new AtomicBoolean();
-    private final AtomicBoolean opening = new AtomicBoolean();
-    private final AtomicReference<Generation> openingGeneration = new AtomicReference<>();
-    private final AtomicReference<GatewayDownlink.ChatOwner> latest = new AtomicReference<>();
-    private final AtomicReference<Generation> active = new AtomicReference<>();
-    private final AtomicReference<String> requestedChatId = new AtomicReference<>();
+    private final ScheduledExecutorService scheduler;
     private final AtomicLong responseSequence = new AtomicLong();
+    // Bounded replay cache on a physical connection. Callback guards always use object identity.
+    private final java.util.LinkedHashSet<UUID> consumed = new java.util.LinkedHashSet<>();
+    private boolean rejectedAudio;
+    private volatile boolean negotiated;
+    private volatile Generation current;
+    private volatile GatewayDownlink.ChatOwner latest;
 
-    RealtimeChatBridge(WebSocketSession webSocket, RealtimeChatProvider provider,
-                       ExecutorService executor, GatewayDownlink downlink,
-                       Supplier<SessionContext> context, Supplier<String> segmentId) {
-        this.webSocket = java.util.Objects.requireNonNull(webSocket, "webSocket");
-        this.provider = provider;
-        this.executor = java.util.Objects.requireNonNull(executor, "executor");
-        this.downlink = java.util.Objects.requireNonNull(downlink, "downlink");
-        this.context = java.util.Objects.requireNonNull(context, "context");
-        this.segmentId = java.util.Objects.requireNonNull(segmentId, "segmentId");
+    // Only the last admitted voice turn can acquire a grant. An immediate peer response
+    // during the transport write waits for its receipt without blocking the writer.
+    private TurnRef candidate;
+    private boolean writing;
+    private String pending;
+    private String device;
+    private String sessionId;
+    private long issued;
+    private ScheduledFuture<?> expiry;
+
+    RealtimeChatBridge(GatewayConnection connection, GatewayDownlink downlink,
+                       com.autovoice.server.contracts.OnlineSpeechProvider online,
+                       RealtimeChatProvider standalone, ScheduledExecutorService scheduler) {
+        this.connection = connection;
+        this.webSocket = connection.session;
+        this.downlink = downlink;
+        this.scheduler = scheduler;
+        this.standalone = standalone != null;
+        provider = standalone != null ? standalone : online instanceof RealtimeChatProvider legacy ? legacy : null;
     }
 
-    void start(String requestedId) {
-        SessionContext snapshot = context.get();
-        if (snapshot == null) return;
-        String chatId = requestedId == null || requestedId.isBlank()
-                ? UUID.randomUUID().toString() : requestedId;
-        requestedChatId.set(chatId);
-        requested.set(true);
-        Generation previous = active.get();
-        if (previous != null) {
-            if (previous.chatId.equals(chatId)) return;
-            closeActive();
-        }
-        if (!opening.compareAndSet(false, true)) return;
-        Generation generation = new Generation(chatId);
-        latest.set(generation.owner);
-        generation.writer = downlink.handle(webSocket);
-        openingGeneration.set(generation);
-        if (provider == null) {
-            openingGeneration.compareAndSet(generation, null);
-            opening.set(false);
-            error(generation, "CHAT_UNSUPPORTED", "realtime chat provider is unavailable");
+    boolean standalone() { return standalone; }
+    boolean negotiated() { return negotiated; }
+    void negotiate(java.util.List<?> offered) { negotiated = standalone && offered.contains(CAPABILITY); }
+
+    static boolean entry(SegmentPipeline.SegmentResult result) {
+        return !result.streamed() && result.audio() == null && result.intent() != null
+                && "conversation".equals(result.intent().domain()) && "enter_chat".equals(result.intent().intent());
+    }
+
+    synchronized void admitted(TurnRef ref) {
+        if (!negotiated) return;
+        revoke();
+        if (ref.requestId() == null) candidate = ref;
+    }
+
+    synchronized void cancel(String segment) {
+        if (candidate != null && segment.equals(candidate.segmentId())) revoke();
+    }
+
+    private void revoke() {
+        if (expiry != null) expiry.cancel(false);
+        expiry = null;
+        candidate = null;
+        writing = false;
+        pending = null;
+    }
+
+    synchronized void writing(TurnRef ref) {
+        if (candidate != ref || connection.closed) return;
+        writing = true;
+        device = connection.deviceId;
+        sessionId = connection.ctx.sessionId();
+    }
+
+    private boolean valid(TurnRef ref) {
+        return ref != null && candidate == ref && connection.epoch == ref.epoch()
+                && !connection.closed && downlink.current(connection.writer)
+                && Objects.equals(device, connection.deviceId) && connection.ctx.sessionId().equals(sessionId);
+    }
+
+    synchronized void delivered(TurnRef ref, OutboundFrame.Result receipt) {
+        if (candidate != ref || !writing) return;
+        writing = false;
+        if (receipt != OutboundFrame.Result.WRITTEN || !valid(ref)) {
+            revoke();
             return;
         }
-        try {
-            downlink.drain.observe(generation.finished);
-            executor.submit(() -> open(snapshot, generation));
-        } catch (RejectedExecutionException rejected) {
-            generation.finished.complete(null);
-            openingGeneration.compareAndSet(generation, null);
-            opening.set(false);
-            error(generation, "CHAT_CONNECT_FAILED", "realtime chat executor is unavailable");
-        }
+        issued = System.nanoTime();
+        expiry = scheduler.schedule(() -> {
+            synchronized (this) { if (candidate == ref) revoke(); }
+        }, 10, TimeUnit.SECONDS);
+        LOG.info("chat entry_written epoch={} session={} turn={}", connection.epoch, tag(sessionId), tag(ref.utteranceId()));
+        if (pending != null) start(Map.of("sessionId", sessionId, "chatId", pending));
     }
 
-    boolean appendIfActive(byte[] pcm) {
-        Generation generation = active.get();
-        if (generation == null) return false;
-        synchronized (generation) {
-            if (generation.closed.get() || active.get() != generation || generation.session == null) return false;
-            try {
-                generation.session.appendAudio(pcm);
-            } catch (RuntimeException failure) {
-                error(generation, "CHAT_STREAM_FAILED", failure.getMessage());
+    synchronized boolean rejectOrdinary(boolean audio) {
+        if (!standalone || current == null && pending == null) return false;
+        // Until audio_end, untagged bytes may belong to the rejected business recording.
+        if (audio) rejectedAudio = true;
+        return true;
+    }
+
+    synchronized boolean endRejectedAudio(Object session) {
+        if (!rejectedAudio || !Objects.equals(session, sessionId)) return false;
+        rejectedAudio = false;
+        return true;
+    }
+
+    private static boolean uuid(String id) {
+        if (id == null || id.length() != 36) return false;
+        try { return UUID.fromString(id).toString().equalsIgnoreCase(id); }
+        catch (IllegalArgumentException invalid) { return false; }
+    }
+
+    void reject(String id) {
+        String code = negotiated ? "CHAT_CONNECT_FAILED" : "CHAT_UNSUPPORTED";
+        downlink.sendError(webSocket, connection.ctx, code, "realtime chat unavailable or unauthorized",
+                null, uuid(id) ? id : null);
+    }
+
+    synchronized void start(Map<String,Object> request) {
+        SessionContext snapshot = connection.ctx;
+        String id = request.get("chatId") instanceof String value ? value : null;
+        if (connection.closed) return;
+        if (snapshot == null || !snapshot.sessionId().equals(request.get("sessionId")) || provider == null
+                || standalone && (!negotiated || !uuid(id))) {
+            reject(id);
+            return;
+        }
+        if (id == null || id.isBlank()) id = UUID.randomUUID().toString();
+        if (current != null) {
+            if (current.chatId.equals(id)) return;
+            if (standalone) { reject(id); return; }
+            retire(current, "replace");
+        }
+        String turn = "-";
+        if (standalone) {
+            if (!valid(candidate) || consumed.contains(UUID.fromString(id))) { reject(id); return; }
+            if (writing) {
+                if (pending == null || pending.equals(id)) pending = id;
+                else reject(id);
+                return;
             }
+            if (expiry == null || System.nanoTime() - issued >= TimeUnit.SECONDS.toNanos(10)) {
+                reject(id);
+                return;
+            }
+            turn = tag(candidate.utteranceId());
+            consumed.add(UUID.fromString(id));
+            if (consumed.size() > 1024) consumed.removeFirst();
+            revoke();
+        }
+        Generation generation = new Generation(id, turn);
+        latest = generation.owner;
+        current = generation;
+        trace(generation, "start");
+        downlink.drain.observe(generation.finished);
+        generation.task = new FutureTask<>(() -> open(snapshot, generation), null);
+        Thread.ofVirtual().name("gateway-chat-open").start(generation.task);
+    }
+
+    synchronized boolean appendIfActive(byte[] pcm) {
+        Generation generation = current;
+        if (generation == null) return false;
+        if (!generation.ready || generation.graceful || rejectedAudio || !live(generation) || pcm.length == 0) return true;
+        try {
+            generation.session.appendAudio(pcm);
+            if (++generation.frames == 1) trace(generation, "first_uplink");
+        } catch (RuntimeException failure) {
+            fail(generation, "CHAT_STREAM_FAILED");
         }
         return true;
     }
 
-    void finish() {
-        finish(null);
-    }
-
-    void finish(String chatId) {
-        String current = requestedChatId.get();
-        if (chatId != null && !chatId.equals(current)) return;
-        requested.set(false);
-        requestedChatId.set(null);
-        Generation openingNow = openingGeneration.getAndSet(null);
-        if (openingNow != null) {
-            synchronized (openingNow) {
-                openingNow.closed.set(true);
-                openingNow.finished.complete(null);
-                openingNow.owner.finished = !openingNow.graceful;
-            }
+    synchronized void finish(Map<String,Object> request) {
+        String id = request.get("chatId") instanceof String value ? value : null;
+        if (connection.ctx == null || !connection.ctx.sessionId().equals(request.get("sessionId"))
+                || standalone && (!negotiated || !uuid(id))) {
+            reject(id);
+            return;
         }
-        closeActive();
+        if (id != null && id.equals(pending)) {
+            rejectedAudio = false;
+            revoke();
+        }
+        if (current != null && (id == null || current.chatId.equals(id))) retire(current, "finish");
     }
 
-    @Override
-    public void close() {
-        finish();
+    @Override public synchronized void close() {
+        revoke();
+        if (current != null) retire(current, "disconnect");
+        consumed.clear();
+        latest = null;
     }
 
     private void open(SessionContext snapshot, Generation generation) {
         try {
-            RealtimeChatSession session = provider.openRealtimeChat(snapshot, sink(generation));
-            generation.session = java.util.Objects.requireNonNull(session, "realtime chat session");
-            synchronized (generation) {
-                if (!requested.get() || generation.closed.get()
-                        || !generation.chatId.equals(requestedChatId.get())
-                        || !active.compareAndSet(null, generation)) {
-                    generation.closed.set(true);
+            var session = Objects.requireNonNull(provider.openRealtimeChat(snapshot, sink(generation)));
+            synchronized (this) {
+                if (!live(generation)) {
                     closeQuietly(session);
                     return;
                 }
-                output(generation).send(webSocket, "chat_ready", Map.of(
+                generation.session = session;
+                trace(generation, "upstream_confirmed");
+                downlink.bind(connection.writer, generation.owner, () -> live(generation)
+                        ? OutboundFrame.Claim.SEND : OutboundFrame.Claim.DROP_STALE, receipt -> {
+                    synchronized (this) {
+                        if (!live(generation)) return;
+                        if (receipt == OutboundFrame.Result.WRITTEN) {
+                            generation.ready = true;
+                            trace(generation, "ready");
+                        } else retire(generation, "ready_failed");
+                    }
+                }, false).send(webSocket, "chat_ready", Map.of(
                         "sessionId", snapshot.sessionId(), "chatId", generation.chatId));
             }
         } catch (RuntimeException failure) {
-            synchronized (generation) {
-                if (!generation.closed.get() && generation.chatId.equals(requestedChatId.get())) {
-                    error(generation, "CHAT_CONNECT_FAILED", failure.getMessage());
-                }
-                if (active.compareAndSet(generation, null)) {
-                    generation.closed.set(true);
-                    if (generation.session != null) closeQuietly(generation.session);
-                }
-            }
-        } finally {
-            openingGeneration.compareAndSet(generation, null);
-            opening.set(false);
-            if (active.get() != generation) generation.finished.complete(null);
-            String next = requestedChatId.get();
-            if (next != null && !next.equals(generation.chatId) && active.get() == null) start(next);
+            synchronized (this) { fail(generation, "CHAT_CONNECT_FAILED"); }
         }
+    }
+
+    private boolean live(Generation generation) {
+        return current == generation && !connection.closed && downlink.current(connection.writer);
     }
 
     private GatewayDownlink output(Generation generation) {
-        return downlink.guarded(generation.writer, generation.owner,
-                () -> latest.get() == generation.owner && (isLive(generation) || generation.graceful));
+        return downlink.guarded(connection.writer, generation.owner, () -> live(generation));
     }
 
-    private boolean isLive(Generation generation) {
-        return !generation.closed.get()
-                && (active.get() == generation || openingGeneration.get() == generation);
-    }
-
-    /** Serialize each generation's send with finish/close; raw PCM chunks have no chatId. */
-    private void emitIfLive(Generation generation, Runnable send) {
-        synchronized (generation) {
-            if (isLive(generation)) send.run();
-        }
+    private synchronized void emitIfLive(Generation generation, Runnable send) {
+        if (live(generation) && generation.ready && !generation.graceful) send.run();
     }
 
     private RealtimeChatSink sink(Generation generation) {
@@ -185,7 +266,7 @@ final class RealtimeChatBridge implements AutoCloseable {
                 emitIfLive(generation, () -> {
                     responseSegment = null;
                     responseStarted = false;
-                    SessionContext value = context.get();
+                    SessionContext value = connection.ctx;
                     if (value != null) {
                         output(generation).send(webSocket, "chat_speech_started",
                                 Map.of("sessionId", value.sessionId(), "chatId", generation.chatId));
@@ -248,74 +329,83 @@ final class RealtimeChatBridge implements AutoCloseable {
                     payload.put("chat", true);
                     payload.put("chatId", generation.chatId);
                     if (text != null && !text.isBlank()) payload.put("speakText", text);
-                    if (intent != null) payload.put("intent", intent);
-                    output(generation).send(webSocket, "audio_reply_end", payload);
+                    boolean exit = intent != null && "conversation".equals(intent.domain())
+                            && "exit_chat".equals(intent.intent());
+                    if (exit) {
+                        payload.put("intent", intent);
+                        generation.graceful = true;
+                        downlink.bind(connection.writer, generation.owner, () -> live(generation)
+                                ? OutboundFrame.Claim.SEND : OutboundFrame.Claim.DROP_STALE, receipt -> {
+                            synchronized (RealtimeChatBridge.this) {
+                                retire(generation, "exit_" + receipt);
+                            }
+                        }, false).send(webSocket, "audio_reply_end", payload);
+                    } else output(generation).send(webSocket, "audio_reply_end", payload);
                     responseSegment = null;
                     responseStarted = false;
-                    if (intent != null && "conversation".equals(intent.domain())
-                            && "exit_chat".equals(intent.intent())) {
-                        generation.graceful = true;
-                        finish(generation.chatId);
-                    }
                 });
             }
 
             @Override public void onError(Throwable failure) {
-                emitIfLive(generation, () -> error(generation, "CHAT_STREAM_FAILED", failure == null
-                        ? "realtime chat failed" : String.valueOf(failure.getMessage())));
+                synchronized (RealtimeChatBridge.this) { fail(generation, "CHAT_STREAM_FAILED"); }
             }
 
             @Override public void onSessionClosed(Throwable failure) {
-                synchronized (generation) {
-                    boolean openingNow = openingGeneration.get() == generation;
-                    generation.closed.set(true);
-                    if (active.compareAndSet(generation, null) ||
-                            (openingNow && generation.chatId.equals(requestedChatId.get()))) {
-                        error(generation, failure != null ? "CHAT_STREAM_FAILED" : "CHAT_STREAM_CLOSED",
-                                failure != null ? String.valueOf(failure.getMessage()) : "realtime chat closed");
-                    }
+                synchronized (RealtimeChatBridge.this) {
+                    fail(generation, failure == null ? "CHAT_STREAM_CLOSED" : "CHAT_STREAM_FAILED");
                 }
-                generation.finished.complete(null);
             }
         };
     }
 
-    private void closeActive() {
-        Generation generation = active.getAndSet(null);
-        if (generation != null) {
-            synchronized (generation) {
-                generation.closed.set(true);
-                generation.owner.finished = !generation.graceful;
-                if (generation.session != null) closeQuietly(generation.session);
-            }
-            generation.finished.complete(null);
-        }
+    private void fail(Generation generation, String code) {
+        if (!live(generation) || generation.graceful) return;
+        retire(generation, code);
+        downlink.guarded(connection.writer, generation.owner, () -> latest == generation.owner)
+                .sendError(webSocket, connection.ctx, code, "realtime chat ended", null, generation.chatId);
     }
 
-    private void error(Generation generation, String code, String message) {
-        downlink.guarded(generation.writer, generation.owner,
-                () -> latest.get() == generation.owner && !generation.owner.finished)
-                .sendError(webSocket, context.get(), code,
-                message == null ? "unknown realtime chat error" : message, segmentId.get(),
-                generation.chatId);
+    private void retire(Generation generation, String reason) {
+        if (current != generation) return;
+        current = null;
+        rejectedAudio = false;
+        generation.owner.finished = true;
+        if (standalone && generation.session == null) generation.task.cancel(true);
+        if (generation.session != null) closeQuietly(generation.session);
+        generation.finished.complete(null);
+        trace(generation, reason);
+    }
+
+    private static String tag(String value) {
+        return Integer.toHexString(value.hashCode());
+    }
+
+    private void trace(Generation generation, String event) {
+        LOG.info("chat event={} epoch={} session={} turn={} chat={} elapsedMs={} frames={}",
+                event, connection.epoch, tag(connection.ctx.sessionId()), generation.turn, tag(generation.chatId),
+                TimeUnit.NANOSECONDS.toMillis(System.nanoTime() - generation.started), generation.frames);
     }
 
     private static void closeQuietly(RealtimeChatSession session) {
-        try {
-            session.close();
-        } catch (RuntimeException ignored) {
-        }
+        try { session.close(); }
+        catch (RuntimeException ignored) { }
     }
 
     private static final class Generation {
-        private final java.util.concurrent.CompletableFuture<Void> finished = new java.util.concurrent.CompletableFuture<>();
-        private final String chatId;
-        private final GatewayDownlink.ChatOwner owner = new GatewayDownlink.ChatOwner();
-        private GatewayDownlink.WriterHandle writer;
-        private volatile boolean graceful;
-        private final AtomicBoolean closed = new AtomicBoolean();
-        private volatile RealtimeChatSession session;
+        final CompletableFuture<Void> finished = new CompletableFuture<>();
+        final String chatId;
+        final String turn;
+        final GatewayDownlink.ChatOwner owner = new GatewayDownlink.ChatOwner();
+        final long started = System.nanoTime();
+        FutureTask<Void> task;
+        boolean graceful;
+        boolean ready;
+        int frames;
+        RealtimeChatSession session;
 
-        private Generation(String chatId) { this.chatId = Objects.requireNonNull(chatId); }
+        Generation(String chatId, String turn) {
+            this.chatId = chatId;
+            this.turn = turn;
+        }
     }
 }

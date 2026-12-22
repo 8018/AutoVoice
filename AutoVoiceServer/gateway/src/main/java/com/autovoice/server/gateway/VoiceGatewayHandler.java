@@ -93,7 +93,7 @@ public final class VoiceGatewayHandler implements WebSocketHandler, AutoCloseabl
         this.handshake = new GatewayHandshakeHandler(options, downlink, registry, online, textEndpoint,
                 ttsEndpoint, routePreviewEndpoint, dialogue, scheduler, connections,
                 session -> new GatewayConnection(session, downlink, online, dialogue, nlu, options.recorder(),
-                        scheduler, options.safetyTimeoutMs(), options.nluGraceMs()));
+                        scheduler, options.safetyTimeoutMs(), options.nluGraceMs(), options.realtimeChatProvider()));
         this.turns = new GatewayTurnCoordinator(downlink, online, nlu, textEndpoint, streams, handshake,
                 dialogueEndpoint, dialogue, options.recorder(), scheduler, options.drainTimeoutMs(), options.maxAudioBytes());
     }
@@ -140,6 +140,11 @@ public final class VoiceGatewayHandler implements WebSocketHandler, AutoCloseabl
             type = envelope.type();
             msg = GatewayCodec.decodeEnvelope(envelope);
         } catch (IllegalArgumentException e) {
+            if ("chat_start".equals(type) || "chat_finish".equals(type)) {
+                var payload = GatewayCodec.envelope(tm.getPayload()).payload();
+                st.realtimeChat.reject(payload == null ? null : payload.path("chatId").textValue());
+                return;
+            }
             // Never correlate a malformed payload with a live turn.
             if ("audio_start".equals(type)) turns.sealCapture(st);
             downlink.sendError(session, st.ctx, errorCodeOf(type),
@@ -152,6 +157,14 @@ public final class VoiceGatewayHandler implements WebSocketHandler, AutoCloseabl
             default -> false;
         }) return;
         var bodyFields = castPayload(msg);
+        if (("audio_start".equals(type) || "text_request".equals(type))
+                && st.realtimeChat.rejectOrdinary("audio_start".equals(type))) {
+            downlink.rejectInput(st, st.ctx, "BUSY", "realtime chat in progress",
+                    stringValue(bodyFields.get("segmentId")), stringValue(bodyFields.get("requestId")),
+                    "text_request".equals(type));
+            return;
+        }
+        if ("audio_end".equals(type) && st.realtimeChat.endRejectedAudio(bodyFields.get("sessionId"))) return;
         String rejected = GatewayNavigationGuards.reject(st.navigation,type,bodyFields);
         if (rejected != null) {
             String segment = stringValue(bodyFields.get("segmentId"));
@@ -177,8 +190,8 @@ public final class VoiceGatewayHandler implements WebSocketHandler, AutoCloseabl
             case "navigation_route_preview" -> routePreviewEndpoint.request(
                     session, st.ctx, st.routePreviewPending, bodyFields);
             case "cancel_turn" -> turns.onCancelTurn(st, bodyFields);
-            case "chat_start" -> st.realtimeChat.start(stringValue(bodyFields.get("chatId")));
-            case "chat_finish" -> st.realtimeChat.finish(stringValue(bodyFields.get("chatId")));
+            case "chat_start" -> st.realtimeChat.start(bodyFields);
+            case "chat_finish" -> st.realtimeChat.finish(bodyFields);
             default -> {
                 // ready/decision/reply/error/bye/tts_response 为服务端消息，客户端不应发送，忽略
             }

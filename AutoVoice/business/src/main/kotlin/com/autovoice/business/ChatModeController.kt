@@ -10,7 +10,8 @@ class ChatModeController(private val applyChatMode: (Boolean) -> Boolean) {
     @Synchronized
     fun setChatMode(enabled: Boolean): Boolean {
         if (chatMode == enabled) return false
-        if (!applyChatMode(enabled)) return false
+        // A failed channel may already have released the microphone before the UI sees it.
+        if (!applyChatMode(enabled) && enabled) return false
         chatMode = enabled
         return true
     }

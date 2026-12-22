@@ -20,9 +20,9 @@ internal object VoiceUiReducer {
         return current.copy(
             componentHealth = health,
             capabilities = capabilities(current.mode, health, captureState, cloudRouteEnabled),
-            recording = captureState.recording,
+            recording = captureState.recording && current.chatMode == captureState.chatMode,
             wakeListening = captureState.wakeListening,
-            chatMode = captureState.chatMode,
+            chatError = current.chatError.takeUnless { captureState.recording && !captureState.chatMode },
             openMicBargeInAvailable = captureState.openMicBargeInAvailable,
             permissionHint = captureState.permissionRequired,
             vadUnavailable = captureState.vadUnavailable || health.components["vad"]?.lifecycle == Lifecycle.FAILED,

@@ -86,7 +86,6 @@ class VoiceBusinessService(
     private val output = tts
     private val effects = effectDispatcher ?: EffectDispatcher(output, engine, business)
     private val streamCompletions = ConcurrentHashMap<String, (AudioStreamEnd) -> Unit>()
-    private val realtimeCompletions = ConcurrentHashMap<String, (AudioStreamEnd) -> Unit>()
     // The listen window can expire while a displayed task is still answerable.
     @Volatile private var lastInputZone: Int? = null
     @Volatile private var streamingRecordId: String? = null
@@ -113,9 +112,6 @@ class VoiceBusinessService(
         effects.observeTaskEnded { end -> onTaskChanged(null, end) }
         effects.observeStreamCompleted { effect, end ->
             streamCompletions.remove(effect.recordId)?.invoke(end)
-        }
-        effects.observeRealtimeCompleted { effect, end ->
-            realtimeCompletions.remove(realtimeKey(effect.playbackGeneration, effect.responseId))?.invoke(end)
         }
     }
 
@@ -167,7 +163,6 @@ class VoiceBusinessService(
         speakDelegate = ::emitSpeak,
         playDelegate = ::emitAudio,
         playStreamDelegate = ::emitStream,
-        playRealtimeDelegate = ::emitRealtimeStream,
         deferBusiness = { command, onResult ->
             executeBusinessAsync(command, conversation.snapshot.value.sessionId, onResult)
         },
@@ -177,6 +172,10 @@ class VoiceBusinessService(
             )
         },
     )
+
+    private val realtimeSubscription = effects.observeRealtimeCompleted { effect, end ->
+        responses.completeRealtime(RealtimePlaybackToken(effect.playbackGeneration, effect.responseId), end)
+    }
 
     @Synchronized
     override fun onWake(event: WakeEvent) {
@@ -439,8 +438,9 @@ class VoiceBusinessService(
     override fun onRealtimeSpeechStarted() = stopPlayback()
 
     override fun onRealtimeReply(generation: Long, responseId: String, reply: StreamingAudioReply) {
-        val token = RealtimePlaybackToken(generation, responseId)
-        responses.dispatchRealtime(token, reply)
+        effects.dispatch(DmEffect.StreamRealtimeAudio(
+            "realtime:$generation", responseId, generation, reply,
+        ))
     }
 
     fun exitCurrentDialogue() {
@@ -468,12 +468,12 @@ class VoiceBusinessService(
         }
     }
 
-    fun resetDialogue() {
+    fun resetDialogue(afterReset: (() -> Unit)? = null) {
         tasks.abortActive(TaskEndReason.CANCELLED)
         lastInputZone = null
         adoptedInput?.endInteraction()
         finishOpenRounds("dialogue_reset")
-        conversation.reset()
+        conversation.reset(afterReset)
     }
 
     fun close() {
@@ -481,7 +481,7 @@ class VoiceBusinessService(
         stopPlaybackByEffect(PlaybackInterruptionReason.INTERACTION_CLOSED)
         conversation.reset()
         streamCompletions.clear()
-        realtimeCompletions.clear()
+        realtimeSubscription.close()
     }
 
     private fun isCurrentRecord(recordId: String): Boolean =
@@ -586,19 +586,6 @@ class VoiceBusinessService(
             output.playStream(recordId, reply, onComplete)
         }
     }
-
-    private fun emitRealtimeStream(
-        token: RealtimePlaybackToken,
-        reply: StreamingAudioReply,
-        onComplete: (AudioStreamEnd) -> Unit,
-    ) {
-        realtimeCompletions[realtimeKey(token.generation, token.responseId)] = onComplete
-        effects.dispatch(DmEffect.StreamRealtimeAudio(
-            "realtime:${token.generation}", token.responseId, token.generation, reply,
-        ))
-    }
-
-    private fun realtimeKey(generation: Long, responseId: String): String = "$generation:$responseId"
 
     private fun stopPlaybackByEffect(reason: PlaybackInterruptionReason) {
         val sessionId = currentSessionId()

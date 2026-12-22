@@ -34,6 +34,7 @@ internal class AssistantWindowController(
 }
 
 internal enum class WindowPhase(val label: String, val timeout: Long?) {
+    CONNECTING("正在连接", null), CHAT_LISTEN("正在听", null),
     INPUT("语音输入", 60_000),
     INIT("正在准备", 16_000), LISTEN("正在听", 8_000), THINK("正在处理", 30_000),
     EXECUTE("执行中", 30_000), CHOOSE("等你选择", 15_000), SPEAK("正在回复", null),
@@ -42,7 +43,9 @@ internal enum class WindowPhase(val label: String, val timeout: Long?) {
 }
 
 internal fun windowPhase(state: UiState, error: String?): WindowPhase = when {
-    error != null -> WindowPhase.ERROR
+    error != null || state.chatError != null -> WindowPhase.ERROR
+    state.chatMode && !state.chatReady -> WindowPhase.CONNECTING
+    state.chatMode && state.sessionState != VoiceUiPhase.SPEAKING -> WindowPhase.CHAT_LISTEN
     state.sessionState == VoiceUiPhase.SPEAKING -> WindowPhase.SPEAK
     state.navigationPanel != null -> WindowPhase.CHOOSE
     state.recording && state.speechDetected -> WindowPhase.INPUT

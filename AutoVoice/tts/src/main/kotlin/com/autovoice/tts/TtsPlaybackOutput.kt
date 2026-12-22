@@ -100,7 +100,7 @@ private class DefaultTtsOutput(
                 if (streamed) return@launch // complete PCM is for cache only
                 if (!isCurrentTurn(turnId)) playback.abandon(identity)
                 else if (audio != null) playback.play(identity, audio)
-                else playback.failed(identity, IllegalStateException("TTS synthesis failed"))
+                else playback.failed(identity, IllegalStateException("语音合成失败，请查看文字回复"))
             } catch (cancelled: CancellationException) {
                 playback.abandon(identity)
                 throw cancelled

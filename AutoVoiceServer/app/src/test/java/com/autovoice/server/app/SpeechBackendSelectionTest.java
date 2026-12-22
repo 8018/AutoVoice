@@ -7,6 +7,8 @@ import com.autovoice.server.contracts.LlmProvider;
 import com.autovoice.server.contracts.LocationContextEnricher;
 import com.autovoice.server.contracts.OnlineSpeechProvider;
 import com.autovoice.server.contracts.Reply;
+import com.autovoice.server.contracts.RealtimeChatProvider;
+import com.autovoice.server.contracts.SessionContext;
 import com.autovoice.server.contracts.TravelGuideProvider;
 import com.autovoice.server.skillmcp.ChatSystemPromptStore;
 import com.autovoice.server.skillmcp.McpSkillRegistry;
@@ -24,16 +26,23 @@ import java.util.concurrent.CompletableFuture;
 import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertInstanceOf;
 import static org.junit.jupiter.api.Assertions.assertTrue;
+import static org.junit.jupiter.api.Assertions.assertFalse;
 
 /**
  * 验证单一 app.jar 下通过 autovoice.speech.backend 运行时互斥装配 Classic / Omni 语音后端。
  */
 class SpeechBackendSelectionTest {
 
-    private final ApplicationContextRunner baseRunner = new ApplicationContextRunner()
+    private final ApplicationContextRunner baseRunner = runner("dashscope-key");
+
+    private ApplicationContextRunner runner(String key) {
+        return new ApplicationContextRunner()
+            // Each case selects its backend independently of the CI matrix environment.
+            .withInitializer(ctx -> ctx.getEnvironment().getPropertySources()
+                    .remove(StandardEnvironment.SYSTEM_ENVIRONMENT_PROPERTY_SOURCE_NAME))
             .withUserConfiguration(ClassicBackendConfig.class, OmniBackendConfig.class)
             .withBean(OkHttpClient.class, OkHttpClient::new)
-            .withBean(AsrProvider.class, () -> (pcm, ctx) -> "测试")
+            .withBean(AsrProvider.class, () -> (pcm, ctx) -> "进入闲聊")
             .withBean(LlmProvider.class, () -> (text, ctx) -> CompletableFuture.completedFuture(Reply.ofText("ok")))
             .withBean(TravelGuideProvider.class, () -> TravelGuideProvider.NONE)
             .withBean(LocationContextEnricher.class, () -> LocationContextEnricher.NONE)
@@ -47,14 +56,13 @@ class SpeechBackendSelectionTest {
                     null,
                     new AppConfig.AutovoiceProperties.Providers("deepseek", "aliyun", "aliyun"),
                     new AppConfig.AutovoiceProperties.Secrets(
-                            "", "", "", "deepseek-key", "", "", "", "dashscope-key", "ws-1"),
+                            "", "", "", "deepseek-key", "", "", "", key, "ws-1"),
                     null, null, null, null));
+    }
 
     @Test
     void defaultsToClassicBackendWhenPropertyMissing() {
         baseRunner
-                .withInitializer(ctx -> ctx.getEnvironment().getPropertySources()
-                        .remove(StandardEnvironment.SYSTEM_ENVIRONMENT_PROPERTY_SOURCE_NAME))
                 .run(ctx -> {
                     assertTrue(ctx.containsBean("classicBackendConfig"));
                     assertEquals(1, ctx.getBeansOfType(OnlineSpeechProvider.class).size());
@@ -75,8 +83,42 @@ class SpeechBackendSelectionTest {
     void selectsOmniBackendWhenConfiguredAtRuntime() {
         baseRunner.withPropertyValues("autovoice.speech.backend=omni").run(ctx -> {
             assertTrue(ctx.containsBean("omniBackendConfig"));
+            assertFalse(ctx.containsBean("classicRealtimeChat"));
             assertEquals(1, ctx.getBeansOfType(OnlineSpeechProvider.class).size());
             assertInstanceOf(HybridBusinessChatSpeechProvider.class, ctx.getBean(OnlineSpeechProvider.class));
         });
+    }
+
+    private static final String ENABLED = "autovoice.chat.realtime.enabled=true";
+
+    @Test
+    void independentRealtimeKeepsClassicAsOnlySpeechProvider() {
+        baseRunner.withPropertyValues(ENABLED).run(ctx -> {
+            assertEquals(1, ctx.getBeansOfType(RealtimeChatProvider.class).size());
+            var online = assertInstanceOf(ClassicOnlineSpeechProvider.class, ctx.getBean(OnlineSpeechProvider.class));
+            var result = online.process(new byte[]{1}, new SessionContext("s","zh",java.util.Map.of()),"u").join();
+            assertEquals("enter_chat", result.reply().intent().intent());
+        });
+    }
+
+    @Test
+    void disabledNeedsNoKeyAndStillRecognizesEntry() {
+        runner("").run(ctx -> {
+            assertTrue(ctx.getBeansOfType(RealtimeChatProvider.class).isEmpty());
+            var online = ctx.getBean(OnlineSpeechProvider.class);
+            var result = online.process(new byte[]{1}, new SessionContext("s","zh",java.util.Map.of()),"u").join();
+            assertTrue(result.reply().text().contains("未启用"));
+        });
+    }
+
+    @Test
+    void startupRejectsInvalidRealtimeCombinations() {
+        runner(" ").withPropertyValues(ENABLED).run(ctx ->
+                assertTrue(ctx.getStartupFailure().getMessage().contains("DashScope")));
+        baseRunner.withPropertyValues(ENABLED, "autovoice.chat.realtime.model=invalid").run(ctx ->
+                assertTrue(ctx.getStartupFailure().getMessage().contains("autovoice.chat.realtime.model")));
+        baseRunner.withPropertyValues(ENABLED, "autovoice.speech.backend=omni").run(ctx ->
+                assertTrue(org.springframework.core.NestedExceptionUtils.getMostSpecificCause(ctx.getStartupFailure())
+                        .getMessage().contains("conflicts")));
     }
 }

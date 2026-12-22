@@ -19,7 +19,7 @@ import java.util.concurrent.TimeUnit;
 /**
  * 远程 TTS 转发（M4 TTS 独立服务）：网关不再本地合成，HTTP POST 到独立 tts-server 的
  * {@code /tts} 端点（body {@code {text, sessionId}} → {@code {mime, dataBase64}}，内部
- * 协议见 runbook，不进对外契约），合成与缓存（CachedTtsProvider）全部归 TTS 服务侧。
+ * 协议见 runbook，不进对外契约），合成归 TTS 服务侧，缓存归端侧。
  *
  * <p>失败/超时 → {@link RuntimeException}（TTS 失败由调用方降级为文本回复，语义与
  * 本地合成一致，设备协议不变——仍走接入网关）。超时 15s 与 AliyunTtsProvider 对齐。</p>
@@ -64,15 +64,19 @@ public final class RemoteTtsProvider implements TtsProvider.Streaming {
             if (!response.isSuccessful() || response.body() == null)
                 throw new IOException("tts stream http " + response.code());
             var input = new java.io.DataInputStream(response.body().byteStream());
+            var audio = new SpeechAudio(sink);
             int total = 0;
             while (true) {
                 int size = input.readInt();
-                if (size == 0 && total > 0) return;
+                if (size == 0) {
+                    SpeechAudio.checkLength("pcm", total);
+                    return;
+                }
                 if (size <= 0 || size > MAX_FRAME_BYTES || (size & 1) != 0 || (total += size) > 8_388_608)
                     throw new IOException("invalid PCM frame");
                 byte[] frame = new byte[size];
                 input.readFully(frame);
-                sink.accept(frame);
+                audio.accept(frame);
             }
         } catch (IOException e) {
             throw new java.io.UncheckedIOException(e);
@@ -105,6 +109,8 @@ public final class RemoteTtsProvider implements TtsProvider.Streaming {
             if (data.length == 0) {
                 throw new RuntimeException("tts remote empty audio");
             }
+            if ("audio/wav".equals(mime)) SpeechAudio.checkLength("wav", data.length);
+            if ("audio/pcm".equals(mime)) SpeechAudio.checkLength("pcm", data.length);
             return Reply.ofAudio(mime, data);
         } catch (IOException | RuntimeException e) {
             if (e instanceof RuntimeException re) {

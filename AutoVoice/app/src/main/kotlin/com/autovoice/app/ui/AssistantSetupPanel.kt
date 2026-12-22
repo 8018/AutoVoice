@@ -43,10 +43,11 @@ internal data class AssistantSetupState(
     val canExitAmap: Boolean = false,
     val pauseReason: String? = null,
     val amapConfigured: Boolean = false,
+    val chatMode: Boolean = false,
 )
 
 internal enum class SetupAction {
-    MIC, ASSISTANT, ENABLE_WAKE, STOP_WAKE, POWER, TRY_WINDOW, START_INPUT, FINISH_INPUT,
+    EXIT_CHAT, MIC, ASSISTANT, ENABLE_WAKE, STOP_WAKE, POWER, TRY_WINDOW, START_INPUT, FINISH_INPUT,
     ACCESSIBILITY, TOGGLE_PERMISSIONS, LOCATION, FILES
 }
 
@@ -121,7 +122,9 @@ internal fun AssistantSetupPanel(
                 horizontalArrangement = Arrangement.spacedBy(10.dp),
                 verticalArrangement = Arrangement.spacedBy(8.dp),
             ) {
-                if (state.active) {
+                if (state.chatMode) {
+                    Button(onClick = { onAction(SetupAction.EXIT_CHAT) }) { Text("结束闲聊") }
+                } else if (state.active) {
                     Button(
                         enabled = state.micGranted,
                         onClick = { onAction(SetupAction.TRY_WINDOW) },

@@ -1466,7 +1466,7 @@ class SpeechIntegrationTest {
         val requested = mutableListOf<String>()
         val played = mutableListOf<AudioReply>()
         val audio =
-            AudioReply(mime = "audio/wav", data = ByteArray(6) { it.toByte() }, speakText = "已为您把空调调到 24 度",
+            AudioReply(mime = "audio/pcm", data = ByteArray(640) { it.toByte() }, speakText = "已为您把空调调到 24 度",
                     actionId = "test-action-ac")
         lateinit var engine: SpeechIntegrationFixture
         runBlocking {
@@ -1516,7 +1516,7 @@ class SpeechIntegrationTest {
         val requested = mutableListOf<String>()
         val played = mutableListOf<AudioReply>()
         val ttsAudio =
-            AudioReply(mime = "audio/wav", data = ByteArray(6) { it.toByte() }, speakText = "已为您把空调调到24度",
+            AudioReply(mime = "audio/pcm", data = ByteArray(640) { it.toByte() }, speakText = "已为您把空调调到24度",
                     actionId = "test-action-ac")
         lateinit var engine: SpeechIntegrationFixture
         lateinit var vehicle: MockVehicleState

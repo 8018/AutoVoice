@@ -28,6 +28,14 @@ class AssistantSetupPanelTest {
         compose.setContent { Column { AssistantSetupPanel(state) { events += it } } }
     }
 
+    @Test fun chatOffersOnlyExplicitExitForManualInput() {
+        state = state.copy(chatMode = true, micGranted = true, recording = true)
+        show()
+        compose.onNodeWithText("说完了").assertDoesNotExist()
+        compose.onNodeWithText("结束闲聊").performClick()
+        assertEquals(listOf(SetupAction.EXIT_CHAT), events)
+    }
+
     @Test fun manualInputRequiresPermissionAndReadyEngine() {
         show()
         compose.onNodeWithText("应用内试说").assertDoesNotExist()

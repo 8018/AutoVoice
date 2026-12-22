@@ -2,6 +2,8 @@ package com.autovoice.voiceengine.api
 
 import kotlinx.coroutines.flow.StateFlow
 
+enum class ChatSignal { READY, SPEECH, FAILED }
+
 /** Capture and input facts for the current engine generation. */
 data class CaptureState(
     val recording: Boolean = false,
@@ -15,6 +17,8 @@ data class CaptureState(
     val auxiliaryBridgeAvailable: Boolean = false,
     val localBridgeAvailable: Boolean = false,
     val openMicDeviceValidated: Boolean = false,
+    val chatReady: Boolean = false,
+    val chatActivity: Long = 0,
 )
 
 interface CaptureControl {

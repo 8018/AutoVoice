@@ -98,6 +98,7 @@ internal class AndroidCapture(
                 override fun onTurnSegment(segment: ByteArray) = pipeline.onTurnSegment(segment)
                 override fun appendRealtimeChatAudio(block: ByteArray) = pipeline.appendRealtimeChatAudio(block)
                 override fun startRealtimeChat() = pipeline.startRealtimeChat(doa)
+                override fun startRealtimeChat(signal: (ChatSignal) -> Unit) = pipeline.startRealtimeChat(doa, signal)
                 override fun finishRealtimeChat() = pipeline.finishRealtimeChat()
                 override fun onFollowUpUnavailable(route: MicrophoneRoute.FollowUp) = onFollowUpUnavailable.invoke(route)
                 override fun onCaptureStartFailed() = onReset()
@@ -120,7 +121,7 @@ internal class AndroidCapture(
             snapshot.recording, snapshot.wakeListening, snapshot.permissionRequired, snapshot.vadUnavailable,
             snapshot.openMicBargeInAvailable, snapshot.wakeError, snapshot.chatMode,
             recorder.frontendUnavailableReason != null, features.auxiliaryBridgeAvailable,
-            features.localBridgeAvailable, features.openMicDeviceValidated,
+            features.localBridgeAvailable, features.openMicDeviceValidated, snapshot.chatReady, snapshot.chatActivity,
         )
         state.value = next
         onState(next)

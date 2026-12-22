@@ -92,8 +92,11 @@ class NavigationTurnAssemblyTest {
     }
 
     @ParameterizedTest
-    @CsvSource({"classic,true,true,true","classic,true,false,false","classic,default,true,false","omni,true,true,false"})
-    void handshakeAndReadOnlyFallbackUseTheInstalledSource(String backend,String flag,boolean offered,boolean active) {
+    @CsvSource({"classic,true,true,true,false", "classic,true,false,false,false",
+            "classic,default,true,false,false", "omni,true,true,false,false",
+            "classic,true,true,true,true", "classic,true,false,false,true", "classic,default,true,false,true"})
+    void handshakeAndReadOnlyFallbackUseTheInstalledSource(String backend,String flag,boolean offered,boolean active,
+                                                            boolean realtime) {
         var reads = new AtomicInteger();
         var props = new AppConfig.AutovoiceProperties(new AppConfig.AutovoiceProperties.Arbitration(5000,10),
                 new AppConfig.AutovoiceProperties.Providers("deepseek","aliyun","aliyun"),
@@ -101,7 +104,7 @@ class NavigationTurnAssemblyTest {
                 new AppConfig.AutovoiceProperties.Nlu("",100),null,null,null);
         var runner = new ApplicationContextRunner()
                 .withUserConfiguration(BusinessBackendConfig.class,ClassicBackendConfig.class,OmniBackendConfig.class)
-                .withPropertyValues("autovoice.speech.backend="+backend)
+                .withPropertyValues("autovoice.speech.backend="+backend, "autovoice.chat.realtime.enabled="+realtime)
                 .withBean(AppConfig.AutovoiceProperties.class,() -> props)
                 .withBean(TelemetryRecorder.class,() -> NoopTelemetryRecorder.INSTANCE)
                 .withBean(SystemPromptStore.class,SystemPromptStore::new)
@@ -139,7 +142,8 @@ class NavigationTurnAssemblyTest {
             try (var handler = new AppConfig().voiceGatewayHandler(app.getBean(OnlineSpeechProvider.class),
                     mock(TtsProvider.class),NluService.NONE,sessions,props,NoopTelemetryRecorder.INSTANCE,
                     app.getBean(NavigationRoutePreview.class),app.getBean(BusinessDialogue.class),
-                    app.getBean(NavigationTurnService.class))) {
+                    app.getBean(NavigationTurnService.class),
+                    java.util.Optional.ofNullable(app.getBeanProvider(RealtimeChatProvider.class).getIfAvailable()))) {
                 handler.afterConnectionEstablished(socket);
                 var caps = new java.util.ArrayList<>(List.of("text_recognition_v1", TurnContext.CAPABILITY, TurnContext.EDIT));
                 if (offered) caps.add(CAPABILITY);

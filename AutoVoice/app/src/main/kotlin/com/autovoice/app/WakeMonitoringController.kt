@@ -207,8 +207,9 @@ internal class WakeMonitoringController(
 
     private fun clearInteraction() {
         page = false
-        window?.invoke()
+        val closing = window
         window = null
+        closing?.invoke()
         if (capturing) model.endAssistantInput()
     }
 

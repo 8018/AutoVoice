@@ -126,13 +126,14 @@ public final class AliyunTtsProvider implements TtsProvider.Streaming {
 
     @Override
     public void streamPcm(String text, SessionContext ctx, String utteranceId, java.util.function.Consumer<byte[]> sink) {
-        runSynthesis(text, utteranceId, "pcm", sink);
+        runSynthesis(text, utteranceId, "pcm", new SpeechAudio(sink));
     }
 
     private void runSynthesis(String text, String utteranceId, String format, java.util.function.Consumer<byte[]> sink) {
         long startedNanos = System.nanoTime();
         // B4 需求 1 事件细分：生成请求（发起合成前）→ tts_synth_request
-        recorder.record(utteranceId, TelemetryStages.TTS_SYNTH_REQUEST, "info", Map.of("text", text));
+        recorder.record(utteranceId, TelemetryStages.TTS_SYNTH_REQUEST, "info", Map.of(
+                "text", text, "model", MODEL_SAMBERT, "format", format, "sampleRate", 16_000));
         CompletableFuture<Integer> audio = new CompletableFuture<>();
         Request request = new Request.Builder().url(endpoint)
                 .header(HEADER_AUTHORIZATION, BEARER_PREFIX + apiKey) // WS 握手 Bearer 鉴权
@@ -140,7 +141,7 @@ public final class AliyunTtsProvider implements TtsProvider.Streaming {
         WebSocket socket = client.newWebSocket(request, new Listener(audio, sink, text, format));
         try {
             int bytes = audio.get(timeoutMs, TimeUnit.MILLISECONDS);
-            if (bytes == 0) throw new IllegalStateException("empty audio");
+            SpeechAudio.checkLength(format, bytes);
             recorder.record(utteranceId, TelemetryStages.TTS_SYNTH_OK, "info", Map.of(
                     "text", text, "bytes", bytes, "durationMs", elapsedMs(startedNanos)));
         } catch (TimeoutException e) {

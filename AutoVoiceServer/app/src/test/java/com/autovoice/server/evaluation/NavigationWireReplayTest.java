@@ -47,6 +47,16 @@ class NavigationWireReplayTest {
                 export(target,row,commit,index.required("policy").asText(),casesSha256,captured);
                 verify(target,row,commit,casesSha256);
             }));
+            // Reuse the frozen Classic expectations without changing the exported device corpus.
+            if ("classic".equals(row.required("backend").asText())) {
+                tests.add(DynamicTest.dynamicTest("chat-enabled/" + key, () -> {
+                    var target = temporary.resolve("chat-enabled").resolve(key);
+                    var captured = new NavigationReplayCapture("classic", row.required("caseId").asText(),
+                            row.required("variant").asText(), true).capture();
+                    export(target, row, commit, index.required("policy").asText(), casesSha256, captured);
+                    verify(target, row, commit, casesSha256);
+                }));
+            }
         }
         assertFalse(tests.isEmpty(),"backend has no gateway inputs");
         return tests;

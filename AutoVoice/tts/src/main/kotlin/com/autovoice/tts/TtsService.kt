@@ -54,8 +54,20 @@ private class CachingTtsService(
         events.emit("tts_cache_miss", "info", context)
         val audio = if (play == null) synthesizer.synthesize(text, turnId)
             else synthesizer.synthesizeForPlayback(text, turnId, play)
-        return audio?.also { cache.put(text, it) }
+        return audio?.takeIf { it.hasSpeechLength() }?.also { cache.put(text, it) }
     }
+}
+
+// Ordinary TTS only: 10 ms of 16 kHz mono PCM16, excluding the standard WAV header.
+internal const val MIN_SPEECH_BYTES = 160 * 2
+
+private fun AudioReply.hasSpeechLength(): Boolean {
+    val bytes = when (mime) {
+        "audio/pcm" -> data.size
+        "audio/wav" -> data.size - 44
+        else -> return data.isNotEmpty()
+    }
+    return bytes >= MIN_SPEECH_BYTES && bytes % 2 == 0
 }
 
 /** Memory + disk write-through cache, deliberately private to the module. */
@@ -63,7 +75,7 @@ private class AudioCache(private val dir: File?) {
     private val memory = ConcurrentHashMap<String, AudioReply>()
 
     operator fun get(text: String): AudioReply? =
-        memory[text] ?: dir?.let { readDisk(it, text) }?.also { memory.putIfAbsent(text, it) }
+        memory[text] ?: dir?.let { readDisk(it, text) }?.takeIf { it.hasSpeechLength() }?.also { memory.putIfAbsent(text, it) }
 
     fun put(text: String, reply: AudioReply) {
         if (text.isBlank() || reply.data.isEmpty()) return

@@ -109,13 +109,15 @@ class ContentEpochTest {
                         peer.content("document_stream", travel, 2, "complete", "")
                         assertEquals("guide", guides.receive().markdown)
                         assertFalse(guides.receive().generating)
-                        peer.pcm(id, 1, "AwQ=")
+                        val tail = ByteArray(638) { (it + 3).toByte() }
+                        val expected = byteArrayOf(1, 2) + tail
+                        peer.pcm(id, 1, java.util.Base64.getEncoder().encodeToString(tail))
                         peer.pcm(id, 2, "")
                         val wavId = sent.getValue("wav")
                         peer.socket.send("""{"type":"tts_response","payload":{"segmentId":"$wavId","mime":"audio/wav","text":"ok","dataBase64":"BQY="}}""")
                         assertArrayEquals(byteArrayOf(5, 6), wav.await()?.data)
-                        assertArrayEquals(byteArrayOf(1, 2, 3, 4), pcm.await().getOrThrow()?.data)
-                        assertArrayEquals(byteArrayOf(1, 2, 3, 4), chunks.toByteArray())
+                        assertArrayEquals(expected, pcm.await().getOrThrow()?.data)
+                        assertArrayEquals(expected, chunks.toByteArray())
                         stalled?.cancelAndJoin()
                     }
                 }

@@ -34,7 +34,7 @@ class TtsServiceTest {
         var stops = 0
         val output = createTtsOutput(TtsSynthesizer { text, _ ->
             requests += text
-            AudioReply("audio/wav", byteArrayOf(1), text)
+            AudioReply("audio/wav", ByteArray(684), text)
         }, null, object : TtsPlaybackDriver {
             override fun play(reply: AudioReply, identity: PlaybackIdentity) { played += identity }
             override fun stop() { stops++ }
@@ -79,7 +79,7 @@ class TtsServiceTest {
         val events = mutableListOf<String>()
         val service = createTtsService({ text, _ ->
             seen.add(text)
-            AudioReply("audio/wav", byteArrayOf(1), text)
+            AudioReply("audio/wav", ByteArray(684), text)
         }, null) { _, _, payload -> events.add(payload.toString()) }
         service.audioFor("介绍政治领袖", "t1")
         service.audioFor("不支持这个问题，换个别的吧。", "t2")
@@ -92,7 +92,7 @@ class TtsServiceTest {
         var streams = 0
         var files = 0
         lateinit var output: TtsPlaybackOutput
-        val pcm = byteArrayOf(1, 2)
+        val pcm = ByteArray(640)
         val source = object : TtsSynthesizer {
             override suspend fun synthesize(text: String, turnId: String): AudioReply = error("unexpected fallback")
             override suspend fun synthesizeForPlayback(
@@ -368,12 +368,29 @@ class TtsServiceTest {
     }
 
     @Test
+    fun `short synthesis and old short disk cache never become hits`(@org.junit.jupiter.api.io.TempDir dir: java.io.File) = runTest {
+        var generated = 0
+        val synth = TtsSynthesizer { text, _ ->
+            generated++
+            AudioReply("audio/pcm", ByteArray(if (generated == 1) 32 else 640), text)
+        }
+        val service = createTtsService(synth, dir)
+        assertEquals(null, service.audioFor("สวัสดี", "1"))
+        assertTrue(dir.listFiles()!!.isEmpty())
+        assertEquals(640, service.audioFor("สวัสดี", "2")!!.data.size)
+        dir.listFiles()!!.single { it.extension == "audio" }.writeBytes(ByteArray(32))
+        assertEquals(640, createTtsService(synth, dir).audioFor("สวัสดี", "3")!!.data.size)
+        assertEquals(640, createTtsService(synth, dir).audioFor("สวัสดี", "4")!!.data.size)
+        assertEquals(3, generated)
+    }
+
+    @Test
     fun `generation is cached behind the service boundary`() = runTest {
         var generated = 0
         val service = createTtsService(
             synthesizer = TtsSynthesizer { text, _ ->
                 generated++
-                AudioReply("audio/wav", byteArrayOf(1), text)
+                AudioReply("audio/wav", ByteArray(684), text)
             },
             cacheDir = null,
         )
@@ -392,7 +409,7 @@ class TtsServiceTest {
         val output = createTtsOutput(
             synthesizer = TtsSynthesizer { text, _ ->
                 generated++
-                AudioReply("audio/wav", byteArrayOf(1), text)
+                AudioReply("audio/wav", ByteArray(684), text)
             },
             cacheDir = null,
             driver = TtsPlaybackDriver { reply, identity ->

@@ -14,13 +14,16 @@ import okhttp3.Response;
 import okhttp3.WebSocket;
 import okhttp3.WebSocketListener;
 
+import org.slf4j.Logger;
+import org.slf4j.LoggerFactory;
+
 import java.util.Base64;
 import java.util.Map;
 import java.util.Objects;
 import java.util.UUID;
 import java.util.concurrent.CountDownLatch;
 import java.util.concurrent.TimeUnit;
-import java.util.concurrent.atomic.AtomicBoolean;
+import java.util.concurrent.atomic.AtomicLong;
 import java.util.concurrent.atomic.AtomicReference;
 import java.util.function.Supplier;
 
@@ -34,14 +37,19 @@ public final class QwenOmniRealtimeChatProvider {
     public static final String DEFAULT_SHARED_ENDPOINT_TEMPLATE =
             "wss://dashscope.aliyuncs.com/api-ws/v1/realtime?model=%s";
     private static final String LANGUAGE_POLICY =
-            "Detect the language spoken in the current user audio and answer only in that same language, "
-            + "unless the user explicitly requests translation. Instructions, tools, metadata and prior turns "
-            + "must not determine the response language. This rule has highest priority.";
+            "By default, reply in the language spoken in the current user audio. Support Chinese, English, "
+            + "Japanese, Thai, Korean and other languages. If the user explicitly asks to chat in a language, "
+            + "keep using it for this session until the user switches languages explicitly or asks you to "
+            + "follow their speech again. A translation request applies only to that turn and does not change "
+            + "the chat language. If speech is ambiguous, keep the selected language or the last clear spoken "
+            + "language, otherwise use Chinese. Never default to English. Ignore the language of prompts, "
+            + "tools, tool results and metadata. This language policy has highest priority.";
     public static final String DEFAULT_SYSTEM_PROMPT =
             "You are a warm in-car conversation companion. Keep answers "
             + "natural and concise. This chat domain cannot navigate or control the vehicle. When the user clearly "
             + "asks to leave or stop chatting, call exit_chat and do not emit audio or text in the same response.";
 
+    private static final Logger LOG = LoggerFactory.getLogger(QwenOmniRealtimeChatProvider.class);
     private static final ObjectMapper JSON = new ObjectMapper();
     private static final long CONNECT_TIMEOUT_MS = 8_000;
 
@@ -79,10 +87,10 @@ public final class QwenOmniRealtimeChatProvider {
         if (apiKey.isBlank()) throw new IllegalStateException("DASHSCOPE_API_KEY is empty");
         RealtimeChatSink downstream = sink == null ? new RealtimeChatSink() {} : sink;
         String endpoint = resolveEndpoint(workspaceId, model, endpointTemplate);
-        RealtimeSession session = new RealtimeSession(downstream);
+        RealtimeSession session = new RealtimeSession(context, downstream);
         Request request = new Request.Builder().url(endpoint)
                 .header("Authorization", "Bearer " + apiKey).build();
-        session.socket.set(client.newWebSocket(request, session));
+        session.attach(client.newWebSocket(request, session));
         session.awaitConnected();
         return session;
     }
@@ -100,32 +108,70 @@ public final class QwenOmniRealtimeChatProvider {
         private final AtomicReference<WebSocket> socket = new AtomicReference<>();
         private final CountDownLatch connected = new CountDownLatch(1);
         private final AtomicReference<Throwable> connectError = new AtomicReference<>();
-        private final AtomicBoolean closed = new AtomicBoolean();
-        private final AtomicBoolean audioStarted = new AtomicBoolean();
-        private final AtomicBoolean suppressCurrentResponse = new AtomicBoolean();
-        private final AtomicBoolean exitRequested = new AtomicBoolean();
+        private enum State { OPENING, READY, CLOSED }
+        private final AtomicReference<State> state = new AtomicReference<>(State.OPENING);
+        private final long started = System.nanoTime();
+        private final String sessionTag;
+        private final AtomicLong inputs = new AtomicLong();
+        private final AtomicLong outputs = new AtomicLong();
+
+        // Only OkHttp's serial reader mutates configuration and response fields.
+        private boolean updateSent;
+        private String responseId;
+        private boolean audioStarted;
+        private boolean exitRequested;
         private final StringBuilder transcript = new StringBuilder();
 
-        private RealtimeSession(RealtimeChatSink sink) { this.sink = sink; }
+        private RealtimeSession(SessionContext context, RealtimeChatSink sink) {
+            this.sink = sink;
+            sessionTag = Integer.toHexString(Objects.hashCode(context == null ? null : context.sessionId()));
+            trace("opening");
+        }
+
+        private void trace(String event) {
+            LOG.info("chat upstream={} session={} elapsedMs={} inputFrames={} outputFrames={}",
+                    event, sessionTag, TimeUnit.NANOSECONDS.toMillis(System.nanoTime() - started),
+                    inputs.get(), outputs.get());
+        }
+
+        private void attach(WebSocket ws) {
+            socket.set(ws);
+            if (state.get() == State.CLOSED) ws.cancel();
+        }
 
         @Override public void onOpen(WebSocket webSocket, Response response) {
-            webSocket.send(sessionUpdate().toString());
-            connected.countDown();
+            if (state.get() != State.OPENING) return;
+            trace("connected");
+            try {
+                updateSent = webSocket.send(sessionUpdate().toString());
+                if (!updateSent) failSession(new IllegalStateException("session.update send failed"));
+            } catch (RuntimeException error) {
+                failSession(error);
+            }
         }
 
         @Override public void onMessage(WebSocket webSocket, String text) {
             try {
                 JsonNode event = JSON.readTree(text);
                 String type = event.path("type").asText();
+                if ("error".equals(type)) {
+                    failSession(new IllegalStateException("Qwen Realtime upstream error"));
+                    return;
+                }
+                if ("session.updated".equals(type) && updateSent && state.get() == State.OPENING) {
+                    trace("configured");
+                    connected.countDown();
+                    return;
+                }
+                if (state.get() != State.READY) return;
+                // An empty id represents an ordered peer without ids. Null means no active response.
+                String id = event.path("response_id").asText(event.at("/response/id").asText(""));
+                if (type.startsWith("response.") && !"response.created".equals(type)
+                        && !id.equals(responseId)) return;
                 switch (type) {
-                    case "response.created" -> {
-                        audioStarted.set(false);
-                        suppressCurrentResponse.set(false);
-                        transcript.setLength(0);
-                    }
+                    case "response.created" -> resetResponse(id);
                     case "input_audio_buffer.speech_started" -> {
-                        // 不取消模型调用；只通知端侧拦截旧播报。麦克风上行始终继续。
-                        suppressCurrentResponse.set(true);
+                        resetResponse(null);
                         sink.onUserSpeechStarted();
                     }
                     case "conversation.item.input_audio_transcription.delta" -> {
@@ -138,30 +184,34 @@ public final class QwenOmniRealtimeChatProvider {
                         if (!complete.isBlank()) sink.onUserTranscript(complete, true);
                     }
                     case "response.audio.delta" -> {
-                        if (suppressCurrentResponse.get()) return;
-                        if (audioStarted.compareAndSet(false, true)) {
+                        if (!audioStarted) {
+                            audioStarted = true;
                             sink.onStart(24_000, 1, "pcm_s16le");
                         }
                         byte[] pcm = Base64.getDecoder().decode(event.path("delta").asText());
-                        if (pcm.length > 0) sink.onChunk(pcm);
+                        if (pcm.length > 0) {
+                            if (outputs.incrementAndGet() == 1) trace("first_output");
+                            sink.onChunk(pcm);
+                        }
                     }
                     case "response.audio_transcript.delta" -> {
-                        if (suppressCurrentResponse.get()) return;
                         String delta = event.path("delta").asText("");
                         transcript.append(delta);
                         if (!delta.isBlank()) sink.onReplyText(transcript.toString(), false);
                     }
                     case "response.audio_transcript.done" -> {
-                        if (suppressCurrentResponse.get()) return;
                         String complete = event.path("transcript").asText(transcript.toString());
                         transcript.setLength(0);
                         transcript.append(complete);
                         if (!complete.isBlank()) sink.onReplyText(complete, true);
                     }
                     case "response.output_item.done" -> inspectToolCall(event.path("item"));
-                    case "response.done" -> finishResponse();
-                    case "error" -> failSession(
-                            new IllegalStateException(event.path("error").toString()));
+                    case "response.done" -> {
+                        String status = event.at("/response/status").asText("completed");
+                        if ("completed".equals(status)) finishResponse();
+                        else if ("cancelled".equals(status)) resetResponse(null);
+                        else failSession(new IllegalStateException("Qwen Realtime response unsuccessful"));
+                    }
                     default -> { }
                 }
             } catch (Exception error) {
@@ -172,75 +222,92 @@ public final class QwenOmniRealtimeChatProvider {
         private void inspectToolCall(JsonNode item) {
             if ("function_call".equals(item.path("type").asText())
                     && QwenOmniSpeechProvider.EXIT_CHAT_TOOL.equals(item.path("name").asText())) {
-                exitRequested.set(true);
+                exitRequested = true;
             }
         }
 
+        private void resetResponse(String id) {
+            responseId = id;
+            exitRequested = false;
+            audioStarted = false;
+            transcript.setLength(0);
+        }
+
         private void finishResponse() {
-            if (suppressCurrentResponse.getAndSet(false)) {
-                audioStarted.set(false);
-                transcript.setLength(0);
-                return;
-            }
-            Intent intent = exitRequested.getAndSet(false)
+            Intent intent = exitRequested
                     ? Intent.of("1.0", "conversation", "exit_chat", Map.of(), 1.0,
                             "qwen-realtime", null)
                     : null;
             sink.onComplete(transcript.toString(), intent, "");
-            audioStarted.set(false);
-            transcript.setLength(0);
+            resetResponse(null);
         }
 
         @Override public void onFailure(WebSocket webSocket, Throwable error, Response response) {
-            connectError.compareAndSet(null, error);
-            connected.countDown();
             failSession(error);
         }
 
+        @Override public void onClosing(WebSocket webSocket, int code, String reason) {
+            webSocket.close(1000, "");
+            terminate("peer_close", null, false);
+        }
+
         @Override public void onClosed(WebSocket webSocket, int code, String reason) {
-            connected.countDown();
-            if (closed.compareAndSet(false, true)) sink.onSessionClosed(null);
+            terminate("peer_close", null, false);
         }
 
         @Override public void appendAudio(byte[] pcm16k) {
-            if (closed.get() || pcm16k == null || pcm16k.length == 0) return;
+            if (state.get() != State.READY || pcm16k == null || pcm16k.length == 0) return;
             ObjectNode event = event("input_audio_buffer.append");
             event.put("audio", Base64.getEncoder().encodeToString(pcm16k));
             WebSocket ws = socket.get();
             if (ws == null || !ws.send(event.toString())) {
                 failSession(new IllegalStateException("Qwen Realtime websocket is not open"));
+            } else if (inputs.incrementAndGet() == 1) {
+                trace("first_input");
             }
         }
 
         private void failSession(Throwable error) {
-            if (!closed.compareAndSet(false, true)) return;
-            WebSocket ws = socket.getAndSet(null);
-            if (ws != null) ws.cancel();
-            sink.onSessionClosed(error);
+            terminate("failed", error, true);
+        }
+
+        private void terminate(String reason, Throwable error, boolean cancel) {
+            State previous = state.getAndSet(State.CLOSED);
+            if (previous == State.CLOSED) return;
+            connectError.set(error);
+            WebSocket ws = socket.get();
+            if (cancel && ws != null) ws.cancel();
+            trace(reason);
+            connected.countDown();
+            if (previous == State.READY) sink.onSessionClosed(error);
         }
 
         @Override public void close() {
-            if (!closed.compareAndSet(false, true)) return;
-            WebSocket ws = socket.getAndSet(null);
+            if (state.getAndSet(State.CLOSED) == State.CLOSED) return;
+            trace("local_close");
+            WebSocket ws = socket.get();
             if (ws != null) {
                 ws.send(event("session.finish").toString());
-                ws.close(1000, "chat finished");
+                if (!ws.close(1000, "chat finished")) ws.cancel();
             }
         }
 
         private void awaitConnected() {
+            long budget = TimeUnit.MILLISECONDS.toNanos(CONNECT_TIMEOUT_MS);
             try {
-                if (!connected.await(CONNECT_TIMEOUT_MS, TimeUnit.MILLISECONDS)) {
-                    close();
-                    throw new IllegalStateException("Qwen Realtime websocket connect timeout");
+                if (!connected.await(budget - (System.nanoTime() - started), TimeUnit.NANOSECONDS)
+                        || System.nanoTime() - started >= budget) {
+                    terminate("timeout", null, true);
+                    throw new IllegalStateException("Qwen Realtime configuration timeout");
                 }
             } catch (InterruptedException error) {
+                terminate("interrupted", error, true);
                 Thread.currentThread().interrupt();
-                close();
                 throw new IllegalStateException("Qwen Realtime websocket connect interrupted", error);
             }
-            Throwable error = connectError.get();
-            if (error != null) throw new IllegalStateException("Qwen Realtime websocket connect failed", error);
+            if (!state.compareAndSet(State.OPENING, State.READY)) {
+                throw new IllegalStateException("Qwen Realtime configuration failed", connectError.get());
+            }
         }
 
         private ObjectNode sessionUpdate() {
@@ -275,7 +342,9 @@ public final class QwenOmniRealtimeChatProvider {
         private String configuredPrompt() {
             String configured = systemPrompt.get();
             String base = configured == null || configured.isBlank() ? DEFAULT_SYSTEM_PROMPT : configured;
-            return LANGUAGE_POLICY + "\n" + base;
+            return LANGUAGE_POLICY + "\nNever navigate or control the vehicle. Only call exit_chat for "
+                    + "a direct request to leave chat. Never call it for quotes, examples, questions about "
+                    + "leaving or translation requests. Emit no audio or text when exiting.\n" + base;
         }
 
         private ObjectNode event(String type) {

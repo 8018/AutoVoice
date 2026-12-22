@@ -21,6 +21,7 @@ final class TurnCompletion {
     private boolean streamOpen;
     private boolean headClaimed;
     private boolean rejected;
+    private boolean chatEntry;
     private Outcome selected;
     private Outcome committed;
     private volatile OutboundFrame.Result receipt;
@@ -124,6 +125,16 @@ final class TurnCompletion {
     }
 
     void result(Consumer<GatewayDownlink> send) { select(Outcome.RESULT, send).run(); }
+    void result(Consumer<GatewayDownlink> send, boolean entry) {
+        Runnable delivery;
+        synchronized (connection.turns) {
+            if (selected != null) return;
+            chatEntry = entry;
+            delivery = select(Outcome.RESULT, send);
+        }
+        delivery.run();
+    }
+
     void error(Consumer<GatewayDownlink> send) { select(Outcome.ERROR, send).run(); }
     // Local worker/input rejection retires the permit as part of its own cleanup.
     // The associated error still belongs to this request unless a newer turn wins.
@@ -195,6 +206,7 @@ final class TurnCompletion {
                 return Claim.REPLACE_WITH_TERMINAL;
             }
             committed = choice;
+            if (chatEntry && choice == Outcome.RESULT) connection.realtimeChat.writing(ref);
             return Claim.SEND;
         }
     }
@@ -204,7 +216,10 @@ final class TurnCompletion {
         try {
             send.accept(downlink.bind(connection.writer, this, () -> claim(choice), result -> {
                 if (result == OutboundFrame.Result.REPLACE_WITH_TERMINAL) control(selected, true);
-                else receipt = result;
+                else {
+                    receipt = result;
+                    if (chatEntry && choice == Outcome.RESULT) connection.realtimeChat.delivered(ref, result);
+                }
             }, replacement));
         } catch (RuntimeException failure) {
             fail();

@@ -235,16 +235,14 @@ final class GatewayConnection {
 
     GatewayConnection(WebSocketSession session, GatewayDownlink downlink, OnlineSpeechProvider online,
                       BusinessDialogue businessDialogue, NluService nlu, TelemetryRecorder recorder,
-                      ScheduledExecutorService scheduler, long safetyTimeoutMs, long nluGraceMs) {
+                      ScheduledExecutorService scheduler, long safetyTimeoutMs, long nluGraceMs,
+                      RealtimeChatProvider standalone) {
         this.safetyTimeoutMs = safetyTimeoutMs;
         turns = new TurnAdmission<>(epoch, System::nanoTime, downlink.drain);
         this.session = session;
         this.online = online;
         this.businessDialogue = businessDialogue;
-        RealtimeChatProvider chatProvider = online instanceof RealtimeChatProvider provider
-                ? provider : null;
-        realtimeChat = new RealtimeChatBridge(session, chatProvider, connExecutor, downlink,
-                () -> ctx, () -> segmentId);
+        realtimeChat = new RealtimeChatBridge(this, downlink, online, standalone, scheduler);
         // Late arbiter callbacks retain their own permit and decision queue, never the next
         // segment's, even when a retry reuses the same business utterance.
         processing = work -> {
