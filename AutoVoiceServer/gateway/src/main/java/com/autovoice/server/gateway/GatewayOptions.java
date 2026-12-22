@@ -4,6 +4,7 @@ import com.autovoice.server.contracts.BusinessDialogue;
 import com.autovoice.server.contracts.ConnectionQuota;
 import com.autovoice.server.contracts.NavigationRoutePreview;
 import com.autovoice.server.contracts.NavigationTurns;
+import com.autovoice.server.contracts.RealtimeChatProvider;
 import com.autovoice.server.contracts.telemetry.NoopTelemetryRecorder;
 import com.autovoice.server.contracts.telemetry.TelemetryRecorder;
 
@@ -29,7 +30,8 @@ public record GatewayOptions(
         BusinessDialogue businessDialogue,
         boolean newsEnabled,
         boolean turnTerminalEnabled,
-        NavigationTurns navigationTurns
+        NavigationTurns navigationTurns,
+        RealtimeChatProvider realtimeChatProvider
 ) {
     public static Builder builder() {
         return new Builder();
@@ -54,6 +56,7 @@ public record GatewayOptions(
         public Builder turnTerminalEnabled(boolean value) { turnTerminalEnabled = value; return this; }
         private boolean newsEnabled = Boolean.parseBoolean(System.getenv("NEWS_STREAM_ENABLED"));
         public Builder newsEnabled(boolean value) { newsEnabled = value; return this; }
+        private RealtimeChatProvider realtimeChatProvider;
         private BusinessDialogue businessDialogue = BusinessDialogue.NONE;
 
         public Builder safetyTimeoutMs(long v) { this.safetyTimeoutMs = v; return this; }
@@ -72,13 +75,20 @@ public record GatewayOptions(
         public Builder navigationTurns(NavigationTurns v) { this.navigationTurns = v; return this; }
         public Builder businessDialogue(BusinessDialogue v) { this.businessDialogue = v == null ? BusinessDialogue.NONE : v; return this; }
 
+        /** Optional standalone chat channel. Null leaves legacy provider selection unchanged. */
+        public Builder realtimeChatProvider(RealtimeChatProvider provider) {
+            this.realtimeChatProvider = provider;
+            return this;
+        }
+
         public GatewayOptions build() {
             return new GatewayOptions(
                     safetyTimeoutMs, asrFailWaitMs, nluGraceMs,
                     authEnabled, authDevices, maxConnections, maxAudioBytes,
                     recorder, connectionQuota,
                     helloDeadlineMs, drainTimeoutMs, downlinkBudgetBytes,
-                    routePreview, businessDialogue, newsEnabled, turnTerminalEnabled, navigationTurns);
+                    routePreview, businessDialogue, newsEnabled, turnTerminalEnabled, navigationTurns,
+                    realtimeChatProvider);
         }
     }
 }
