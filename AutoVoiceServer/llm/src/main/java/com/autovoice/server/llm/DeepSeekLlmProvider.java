@@ -439,11 +439,25 @@ public final class DeepSeekLlmProvider implements LlmProvider, AutoCloseable {
         return TimeUnit.NANOSECONDS.toMillis(Math.max(0, System.nanoTime() - start));
     }
 
+    /** Opt-in for local evaluation only. Ordinary telemetry never receives tool names. */
+    @FunctionalInterface
+    public interface EvaluationTimings extends TelemetryRecorder {}
+
     /** Phase metrics deliberately exclude prompts, arguments, results, endpoints and error text. */
     private static void phase(TelemetryRecorder recorder, String id, String phase, long start, int round, String outcome) {
+        phase(recorder, id, phase, start, round, outcome, null);
+    }
+
+    private static void phase(TelemetryRecorder recorder, String id, String phase, long start,
+                              int round, String outcome, String declaredTool) {
         try {
-            recorder.record(id, "llm_phase", "info", Map.of("phase", phase,
-                    "durationMs", elapsedMs(start), "round", round, "outcome", outcome));
+            var fields = new java.util.HashMap<String,Object>();
+            fields.put("phase", phase);
+            fields.put("durationMs", elapsedMs(start));
+            fields.put("round", round);
+            fields.put("outcome", outcome);
+            if (declaredTool != null) fields.put("tool", declaredTool);
+            recorder.record(id, "llm_phase", "info", Map.copyOf(fields));
         } catch (RuntimeException ignored) { /* observability must not change navigation */ }
     }
 
@@ -464,7 +478,7 @@ public final class DeepSeekLlmProvider implements LlmProvider, AutoCloseable {
             throws IOException {
         List<FunctionTool> compactTools = ToolSchemaCompactor.compact(request.tools());
         var invocation = ToolCapability.Invocation.from(ctx);
-        List<FunctionTool> requestToolSnapshot = policy.visible(compactTools, ctx);
+        List<FunctionTool> requestToolSnapshot = List.copyOf(policy.visible(compactTools, ctx));
         AtomicInteger currentRound = new AtomicInteger();
         List<ObjectNode> messages = new ArrayList<>();
         messages.add(systemMessage(ctx, requestToolSnapshot, request.prompt()));
@@ -493,7 +507,12 @@ public final class DeepSeekLlmProvider implements LlmProvider, AutoCloseable {
                         outcome = "ok";
                         return value;
                     } finally {
-                        phase(recorder, utteranceId, "tool", started, currentRound.get(), outcome);
+                        String declared = null;
+                        if (recorder instanceof EvaluationTimings && "ok".equals(outcome)) {
+                            declared = requestToolSnapshot.stream().map(FunctionTool::name)
+                                    .filter(name -> name != null && name.equals(call.name())).findFirst().orElse(null);
+                        }
+                        phase(recorder, utteranceId, "tool", started, currentRound.get(), outcome, declared);
                     }
                 },
                 (call, error) -> {
