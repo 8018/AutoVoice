@@ -1,5 +1,8 @@
 package com.autovoice.server.ttsgateway;
 
+import com.autovoice.server.contracts.StageGate;
+import com.autovoice.server.contracts.invite.CostTicket;
+import com.autovoice.server.contracts.invite.CostLedger;
 import com.autovoice.server.contracts.Reply;
 import com.autovoice.server.contracts.SessionContext;
 import com.fasterxml.jackson.databind.JsonNode;
@@ -23,6 +26,32 @@ import static org.junit.jupiter.api.Assertions.assertTrue;
 
 /** 网关 → tts-server 转发：请求体透传 / base64 回包 / 5xx、空音频、超时 → 异常。 */
 class RemoteTtsProviderTest {
+
+    @Test void onlySuccessfulExchangeSettlesUnicodeCharacters() {
+        var quotes = new java.util.ArrayList<CostLedger.Quote>();
+        var settled = new java.util.ArrayList<Integer>();
+        var gate = new StageGate() {
+            public boolean tryStart() { return true; }
+            public CostTicket reserve(CostLedger.Quote quote) {
+                quotes.add(quote);
+                int attempt = quotes.size();
+                return amount -> {
+                    assertEquals(new CostLedger.Amount(200_000, 0, 0, 0, 0, 2, 1), amount);
+                    settled.add(attempt);
+                };
+            }
+        };
+        server.enqueue(new MockResponse().setResponseCode(503).addHeader("Retry-After","0"));
+        server.enqueue(new MockResponse().setBody("{\"mime\":\"audio/wav\",\"dataBase64\":\""
+                + Base64.getEncoder().encodeToString(new byte[684]) + "\"}"));
+        server.enqueue(new MockResponse().setBody("{}"));
+        provider.synthesize("车🚗", ctx("s"), "u", gate);
+        assertThrows(RuntimeException.class, () -> provider.synthesize("车🚗", ctx("s"), "u2", gate));
+        assertEquals(3, server.getRequestCount());
+        assertEquals(java.util.Collections.nCopies(3, new CostLedger.Quote(CostLedger.Service.SAMBERT, 200_000, 1)), quotes);
+        assertEquals(java.util.List.of(2), settled);
+    }
+
 
     private MockWebServer server;
     private RemoteTtsProvider provider;

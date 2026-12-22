@@ -688,13 +688,15 @@ public final class DeepSeekLlmProvider implements LlmProvider, AutoCloseable {
             root.put("parallel_tool_calls", true);
         }
         root.put("stream", false);
+        byte[] encoded = gate == StageGate.OPEN ? MAPPER.writeValueAsBytes(root) : DeepSeekPricing.encode(root);
         Request request = new Request.Builder().tag(AtomicBoolean.class, new AtomicBoolean())
                 .url(endpoint)
-                .post(RequestBody.create(MAPPER.writeValueAsString(root), JSON_MEDIA_TYPE))
+                .post(RequestBody.create(encoded, JSON_MEDIA_TYPE))
                 .header(HEADER_AUTHORIZATION, BEARER_PREFIX + apiKey)
                 .build();
         Call call = client.newCall(request);
-        if (!gate.tryPaidStart()) throw new StageGate.Revoked();
+        var ticket = gate == StageGate.OPEN ? com.autovoice.server.contracts.invite.CostTicket.FREE
+                : gate.reserve(DeepSeekPricing.quote(encoded.length));
         activeCall.set(call);
         if (Thread.currentThread().isInterrupted()) call.cancel();
         try (Response response = call.execute()) {
@@ -718,6 +720,7 @@ public final class DeepSeekLlmProvider implements LlmProvider, AutoCloseable {
                 ContentSafety.requireAllowed("tool-name", function.path("name").asText(""));
                 ContentSafety.requireAllowed("tool-arguments", function.path("arguments").asText(""));
             }
+            if (!call.isCanceled()) DeepSeekPricing.settle(ticket, parsed.path("usage"));
             return message;
         } finally {
             activeCall.compareAndSet(call, null);

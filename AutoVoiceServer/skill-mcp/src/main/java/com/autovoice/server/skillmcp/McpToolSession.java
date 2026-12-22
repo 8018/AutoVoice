@@ -1,5 +1,6 @@
 package com.autovoice.server.skillmcp;
 
+import com.autovoice.server.contracts.invite.ProviderPricing;
 import com.autovoice.server.contracts.StageGate;
 import com.autovoice.server.contracts.FunctionTool;
 import com.autovoice.server.contracts.ToolExecutionTraits;
@@ -228,7 +229,7 @@ public final class McpToolSession implements AutoCloseable {
             gate.start();
             return caller.apply(name, argumentsJson);
         }
-        if (!gate.tryPaidStart()) throw new StageGate.Revoked();
+        var ticket = gate.reserve(ProviderPricing.MCP);
         CallToolResult res;
         try {
             res = client.callTool(req);
@@ -244,6 +245,7 @@ public final class McpToolSession implements AutoCloseable {
         if (res.isError()) {
             throw new McpToolException("tool " + name + " failed: " + text);
         }
+        ticket.settle(ProviderPricing.fixed(ProviderPricing.MCP));
         return text;
     }
 

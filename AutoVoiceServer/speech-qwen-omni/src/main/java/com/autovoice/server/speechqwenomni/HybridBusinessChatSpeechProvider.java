@@ -1,5 +1,6 @@
 package com.autovoice.server.speechqwenomni;
 
+import com.autovoice.server.contracts.invite.ProviderPricing;
 import com.autovoice.server.contracts.StageGate;
 import com.autovoice.server.contracts.AsrProvider;
 import com.autovoice.server.contracts.DialogueControlNlu;
@@ -147,8 +148,9 @@ public final class HybridBusinessChatSpeechProvider
         CompletableFuture<String> transcript;
         try {
             transcript = CompletableFuture.supplyAsync(() -> {
-                if (!OperationSink.stages(audioSink).tryPaidStart()) throw new StageGate.Revoked();
+                var ticket = OperationSink.stages(audioSink).reserve(ProviderPricing.ASR);
                 String text = asr.transcribe(pcm16k, context);
+                if (text != null && !text.isBlank()) ticket.settle(ProviderPricing.fixed(ProviderPricing.ASR));
                 return text == null ? "" : text.trim();
             }, asrWorkers);
         } catch (java.util.concurrent.RejectedExecutionException error) {
@@ -192,7 +194,7 @@ public final class HybridBusinessChatSpeechProvider
         if (isChatting(context) || !(asr instanceof StreamingAsrProvider streaming)) {
             return null;
         }
-        if (!OperationSink.stages(audioSink).tryPaidStart()) throw new StageGate.Revoked();
+        var ticket = OperationSink.stages(audioSink).reserve(ProviderPricing.ASR);
         StreamingAsrSession session = streaming.start(context, asrSink);
         return new OperationSink.Stream() {
             @Override public synchronized void append(byte[] chunk) {
@@ -206,6 +208,7 @@ public final class HybridBusinessChatSpeechProvider
                     if (text == null || text.isBlank()) {
                         return CompletableFuture.failedFuture(new IllegalStateException("ASR returned blank text"));
                     }
+                    ticket.settle(ProviderPricing.fixed(ProviderPricing.ASR));
                     return track(context, utteranceId, output, route(
                             context, utteranceId, text.trim(), text.trim(), output));
                 });

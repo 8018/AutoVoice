@@ -6,7 +6,7 @@ import java.util.Objects;
 /** Invitation spend, in billionths of CNY. All token counters are disjoint (text vs audio). */
 public interface CostLedger {
     long YUAN = 1_000_000_000L;
-    enum Service { DEEPSEEK, XFYUN_ASR, SAMBERT, AMAP, MCP, NEWS, TRAVEL, QWEN_OMNI,
+    enum Service { DEEPSEEK, DEEPSEEK_SEARCH, XFYUN_ASR, SAMBERT, AMAP, MCP, NEWS, TRAVEL, QWEN_OMNI,
         CHAT_OPEN, CHAT_RENEW, CHAT_EXTRA, OTHER }
 
     record Quote(Service service, long ceilingNanos, int modelUnits) {
