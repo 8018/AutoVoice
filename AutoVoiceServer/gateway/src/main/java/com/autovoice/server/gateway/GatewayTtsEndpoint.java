@@ -95,7 +95,7 @@ final class GatewayTtsEndpoint implements AutoCloseable {
             if (segmentId != null) response.put("segmentId", segmentId);
             downlink.sendTts(handle, context, segmentId, response);
         } catch (Exception error) {
-            if (!stopped.get()) downlink.ttsError(handle, context, segmentId, "TTS_FAILED", "tts failed");
+            if (!stopped.get()) downlink.ttsError(handle, context, segmentId, "TTS_FAILED", "语音合成失败，请查看文字回复");
         }
     }
 

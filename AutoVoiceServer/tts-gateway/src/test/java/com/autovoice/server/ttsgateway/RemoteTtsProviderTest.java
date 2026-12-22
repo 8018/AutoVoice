@@ -46,7 +46,7 @@ class RemoteTtsProviderTest {
 
     @Test
     void forwardsTextAndSessionIdAndDecodesBase64() throws Exception {
-        byte[] wav = {0x52, 0x49, 0x46, 0x46, 0x00};
+        byte[] wav = new byte[684];
         server.enqueue(new MockResponse().setBody(
                 "{\"mime\":\"audio/wav\",\"dataBase64\":\"" + Base64.getEncoder().encodeToString(wav) + "\"}"));
 
@@ -67,7 +67,7 @@ class RemoteTtsProviderTest {
     @Test
     void forwardsUtteranceId() throws Exception {
         MockResponse ok = new MockResponse().setResponseCode(200)
-                .setBody("{\"mime\":\"audio/wav\",\"dataBase64\":\"AQID\"}");
+                .setBody("{\"mime\":\"audio/wav\",\"dataBase64\":\"" + Base64.getEncoder().encodeToString(new byte[684]) + "\"}");
         server.enqueue(ok);
         provider.synthesize("你好", ctx("demo-1"), "utt-5");
         RecordedRequest req = server.takeRequest();
@@ -78,12 +78,38 @@ class RemoteTtsProviderTest {
     @Test
     void omitsUtteranceIdWhenBlank() throws Exception {
         MockResponse ok = new MockResponse().setResponseCode(200)
-                .setBody("{\"mime\":\"audio/wav\",\"dataBase64\":\"AQID\"}");
+                .setBody("{\"mime\":\"audio/wav\",\"dataBase64\":\"" + Base64.getEncoder().encodeToString(new byte[684]) + "\"}");
         server.enqueue(ok);
         provider.synthesize("你好", ctx("demo-1"), "");
         RecordedRequest req = server.takeRequest();
         JsonNode body = new ObjectMapper().readTree(req.getBody().readUtf8());
         assertTrue(body.get("utteranceId") == null, "空 utteranceId 应省略: " + body);
+    }
+
+    @Test
+    void forwardsSmallFramesInOrderRegardlessOfLanguage() {
+        for (String text : java.util.List.of("你好", "Hello", "こんにちは", "สวัสดี")) {
+            var wire = new okio.Buffer();
+            var expected = new java.io.ByteArrayOutputStream();
+            for (int i = 0; i < 12; i++) {
+                byte[] bytes = new byte[32];
+                java.util.Arrays.fill(bytes, (byte) i);
+                wire.writeInt(bytes.length).write(bytes);
+                expected.writeBytes(bytes);
+            }
+            server.enqueue(new MockResponse().setBody(wire.writeInt(0)));
+            var out = new java.io.ByteArrayOutputStream();
+            provider.streamPcm(text, ctx("s"), "u", out::writeBytes);
+            assertArrayEquals(expected.toByteArray(), out.toByteArray());
+        }
+    }
+
+    @Test
+    void rejectsShortStreamFromOlderServerWithoutForwardingIt() {
+        server.enqueue(new MockResponse().setBody(new okio.Buffer().writeInt(32).write(new byte[32]).writeInt(0)));
+        var out = new java.io.ByteArrayOutputStream();
+        assertThrows(IllegalStateException.class, () -> provider.streamPcm("สวัสดี", ctx("s"), "u", out::writeBytes));
+        assertEquals(0, out.size());
     }
 
     @Test
