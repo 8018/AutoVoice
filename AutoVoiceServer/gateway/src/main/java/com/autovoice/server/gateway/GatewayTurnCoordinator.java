@@ -72,7 +72,7 @@ final class GatewayTurnCoordinator {
     private GatewayConnection.Owner claim(GatewayConnection st, TurnRef ref, SessionContext context,
                                           TurnOutputPermit permit, boolean legacy) {
         return new GatewayConnection.Owner(context, permit, new TurnCompletion(st, ref, permit, downlink, legacy),
-                new GatewayConnection.Operations());
+                new GatewayConnection.Operations(st));
     }
 
     GatewayTurnCoordinator(GatewayDownlink downlink, OnlineSpeechProvider online, NluService nlu,

@@ -11,6 +11,8 @@ import com.autovoice.server.contracts.OnlineSpeechStream;
 import com.autovoice.server.contracts.RealtimeChatProvider;
 import com.autovoice.server.contracts.RequestLocation;
 import com.autovoice.server.contracts.SessionContext;
+import com.autovoice.server.contracts.invite.InviteRecorder;
+import com.autovoice.server.contracts.invite.DeviceIdentity;
 import com.autovoice.server.contracts.telemetry.TelemetryRecorder;
 import com.autovoice.server.nlu.NluService;
 import org.springframework.web.socket.WebSocketSession;
@@ -46,21 +48,12 @@ final class GatewayConnection {
     volatile boolean ready;
     final java.util.concurrent.atomic.AtomicBoolean helloStarted = new java.util.concurrent.atomic.AtomicBoolean();
 
+    boolean invited;
+
     TelemetryRecorder scopeRecorder(TelemetryRecorder downstream) {
-        if (lease == null) return downstream;
-        // Capture the identity, never the socket, for late arbitration callbacks.
-        var identity = lease.identity();
-        return (raw, event) -> {
-            if (raw == null || raw.isBlank()) return;
-            String key = identity.telemetryId(raw);
-            var payload = new java.util.HashMap<>(event.payload());
-            payload.remove("text");
-            payload.remove("error");
-            payload.put("recordId", key);
-            payload.put("deviceId", identity.deviceId());
-            payload.put("memberId", identity.memberId());
-            downstream.record(key, event.withPayload(payload).withIdentity(event.sessionId(), key, event.seq()));
-        };
+        var current = lease;
+        return current == null && !invited ? downstream
+                : InviteRecorder.bind(downstream, current == null ? null : current.identity());
     }
 
     boolean chargeModel() {
@@ -112,6 +105,23 @@ final class GatewayConnection {
 
     /** Revocation and registration can arrive in either order. Run external code outside the monitor. */
     static final class Operations implements OperationSink.Authority {
+        private final GatewayConnection connection;
+        private final DeviceIdentity identity;
+        private final boolean invited;
+
+        Operations() { this(null); }
+
+        Operations(GatewayConnection connection) {
+            this.connection = connection;
+            var current = connection == null ? null : connection.lease;
+            identity = current == null ? null : current.identity();
+            invited = current != null || (connection != null && connection.invited);
+        }
+
+        @Override public TelemetryRecorder scopeRecorder(TelemetryRecorder downstream) {
+            return invited ? InviteRecorder.bind(downstream, identity) : downstream;
+        }
+
         private TurnOutputPermit permit;
         private volatile TurnDeadline deadline;
         private OperationSink.Travel travel;

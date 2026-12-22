@@ -26,6 +26,9 @@ import java.util.List;
 /** Shared ASR, business LLM and navigation assembly for both speech build variants. */
 @Configuration
 public class BusinessBackendConfig {
+    @org.springframework.beans.factory.annotation.Value("${autovoice.invite.enabled:false}")
+    private boolean invited;
+
     @Bean
     public AgentExecutionRuntime agentExecutionRuntime() {
         return new AgentExecutionRuntime();
@@ -70,7 +73,9 @@ public class BusinessBackendConfig {
         }
         ToolProvider businessTools = BusinessToolAssembly.businessTools(registry);
         return new DeepSeekLlmProvider(NavigationModelPolicy.INSTANCE, client, props.secrets().deepseekApiKey(),
-                DeepSeekLlmProvider.DEFAULT_ENDPOINT, recorder, businessTools,
+                DeepSeekLlmProvider.DEFAULT_ENDPOINT,
+                invited ? com.autovoice.server.contracts.invite.InviteRecorder.requireIdentity(recorder) : recorder,
+                businessTools,
                 DeepSeekLlmProvider.DEFAULT_TOOL_LOOP_BUDGET_MS,
                 null, null, agentRuntime);
     }

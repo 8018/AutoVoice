@@ -326,14 +326,14 @@ class DeepSeekLlmProviderTest {
 
         Reply reply = provider.chat(USER_TEXT, ctx("s1"), "utt-llm-1").get(5, TimeUnit.SECONDS);
 
-        // llm 事件：3 参入口按 utteranceId 关联（时间线"大模型"阶段贯通）+ text/reply/durationMs
+        // llm 事件：3 参入口按 utteranceId 关联（时间线"大模型"阶段贯通）+ durationMs
         TelemetryEvent e = events.stream()
                 .filter(x -> TelemetryStages.LLM.equals(x.stage()))
                 .findFirst().orElseThrow();
         assertEquals("info", e.level());
         assertEquals("utt-llm-1", recordKeys.get(0), "llm 事件应按 utteranceId 汇入");
-        assertEquals(USER_TEXT, e.payload().get("text"));
-        assertEquals("text:" + reply.text(), e.payload().get("reply"));
+        assertFalse(e.payload().containsKey("text"));
+        assertFalse(e.payload().containsKey("reply"));
         assertTrue(e.payload().containsKey("durationMs"));
     }
 

@@ -1,6 +1,7 @@
 package com.autovoice.server.telemetry;
 
 import com.autovoice.server.contracts.invite.DeviceIdentity;
+import com.autovoice.server.contracts.invite.InviteRecorder;
 import com.autovoice.server.contracts.invite.UploadAccess;
 import com.autovoice.server.contracts.telemetry.TelemetryEnvelopeV2;
 import com.fasterxml.jackson.databind.ObjectMapper;
@@ -57,6 +58,19 @@ class InviteTelemetryTest {
         verify(service).recordDeviceRound(argThat(r -> r.deviceId().equals("device")
                 && r.utteranceId().equals(new UploadOwner(ID).turn("same"))
                 && r.events().getFirst().subject().equals("member")));
+    }
+
+    @Test void missingIdentityDropsAndRepeatedBindingMapsOnlyOnce() {
+        var records = new java.util.HashMap<String, com.autovoice.server.contracts.telemetry.TelemetryEvent>();
+        var required = InviteRecorder.requireIdentity(records::put);
+        required.record("raw", "llm", "info", java.util.Map.of());
+        InviteRecorder.bind(required, null).record("raw", "llm", "info", java.util.Map.of());
+        var bound = InviteRecorder.bind(required, ID);
+        bound.record("", "llm", "info", java.util.Map.of());
+        assertTrue(records.isEmpty());
+        InviteRecorder.bind(bound, ID).record("same", "llm", "info", java.util.Map.of("reply", "private"));
+        assertEquals(java.util.Set.of(new UploadOwner(ID).turn("same")), records.keySet());
+        assertFalse(records.toString().contains("private"));
     }
 
     @Test void v2NamespacesEvenIdenticalEventAndTurnIds() throws Exception {

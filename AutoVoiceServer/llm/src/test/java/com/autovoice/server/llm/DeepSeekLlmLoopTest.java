@@ -4,6 +4,11 @@ import com.autovoice.server.navigation.NavigationModelPolicy;
 import static org.junit.jupiter.api.Assertions.*;
 
 import com.autovoice.server.contracts.FunctionTool;
+import com.autovoice.server.contracts.StageGate;
+import com.autovoice.server.contracts.invite.DeviceIdentity;
+import com.autovoice.server.contracts.invite.InviteRecorder;
+import com.autovoice.server.contracts.telemetry.TelemetryRecorder;
+import com.autovoice.server.contracts.telemetry.TelemetryEvent;
 import com.autovoice.server.contracts.Reply;
 import com.autovoice.server.contracts.SessionContext;
 import com.autovoice.server.contracts.ToolExecutor;
@@ -119,8 +124,16 @@ class DeepSeekLlmLoopTest {
                     "accuracyMeters", 25, "source", "cached"), now).enriched(31.23, 121.47, "上海市");
             ToolProvider tools = () -> List.of(new FunctionTool("resolve_navigation", "导航", "{\"type\":\"object\"}",
                     com.autovoice.server.contracts.ToolExecutionTraits.INDEPENDENT_QUERY));
+            var id = new DeviceIdentity("member", "device", 1, "test");
+            var events = new java.util.concurrent.CopyOnWriteArrayList<TelemetryEvent>();
+            StageGate gate = new StageGate() {
+                public boolean tryStart() { return true; }
+                public TelemetryRecorder scopeRecorder(TelemetryRecorder downstream) {
+                    return InviteRecorder.bind(downstream, id);
+                }
+            };
             try (var provider = new DeepSeekLlmProvider(NavigationModelPolicy.INSTANCE, new OkHttpClient(), "test-key", server.url("/chat").toString(),
-                    NoopTelemetryRecorder.INSTANCE, tools, 5_000, (name, args) -> {
+                    InviteRecorder.requireIdentity((key, event) -> events.add(event)), tools, 5_000, (name, args) -> {
                         try {
                             var bound = MAPPER.readTree(args);
                             assertFalse(bound.has("location"));
@@ -132,7 +145,10 @@ class DeepSeekLlmLoopTest {
                                 + "\"lat\":31.228,\"lon\":121.475}]}]}";
                     }, null)) {
                 var context = com.autovoice.server.contracts.RequestLocation.attach(new SessionContext("s", "zh", java.util.Map.of()), location);
-                Reply reply = provider.chat("找博物馆", context).get(5, TimeUnit.SECONDS);
+                Reply reply = provider.chat("找博物馆", context, "same", gate).get(5, TimeUnit.SECONDS);
+                assertTrue(events.stream().anyMatch(e -> "navigation_arguments".equals(e.stage())));
+                assertTrue(events.stream().anyMatch(e -> "tool".equals(e.payload().get("phase"))));
+                assertTrue(events.stream().allMatch(e -> id.telemetryId("same").equals(e.recordId())));
                 assertNull(reply.intent());
                 assertEquals("text",reply.kind());
                 assertEquals(1, server.getRequestCount());

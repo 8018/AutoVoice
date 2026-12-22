@@ -123,6 +123,7 @@ final class GatewayHandshakeHandler {
             else {
                 try {
                     var state = connectionFactory.apply(session);
+                    state.invited = invited();
                     state.helloDeadlineNanos = System.nanoTime() + TimeUnit.MILLISECONDS.toNanos(helloDeadlineMs);
                     var pending = new WeakReference<>(state);
                     scheduler.schedule(() -> {
