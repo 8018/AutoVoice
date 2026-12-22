@@ -357,7 +357,14 @@ public final class DeepSeekLlmProvider implements LlmProvider, AutoCloseable {
                 recordResult(recorder, utteranceId, "error",
                         Map.of("provider", "deepseek", "category", failure.code.name().toLowerCase(java.util.Locale.ROOT),
                                 "status", failure.status, "durationMs", elapsedMs(start), "totalMs", elapsedMs(submittedAt)));
-                result.completeExceptionally(failure);
+                // Evaluation and arbitration classify timeouts by type. Never forward the original throwable.
+                if (e instanceof java.net.SocketTimeoutException) {
+                    result.completeExceptionally(new java.net.SocketTimeoutException("deepseek timeout"));
+                } else if (failure.code == Failure.TIMEOUT) {
+                    result.completeExceptionally(new java.util.concurrent.TimeoutException("deepseek timeout"));
+                } else {
+                    result.completeExceptionally(failure);
+                }
             }
         };
         try {
@@ -417,7 +424,7 @@ public final class DeepSeekLlmProvider implements LlmProvider, AutoCloseable {
         if (error instanceof ModelFailure failure) return new ModelFailure(failure.code, failure.status);
         if (error instanceof com.fasterxml.jackson.core.JsonProcessingException)
             return new ModelFailure(Failure.INVALID_JSON);
-        if (error instanceof java.net.SocketTimeoutException) return new ModelFailure(Failure.TIMEOUT);
+        if (error instanceof java.io.InterruptedIOException) return new ModelFailure(Failure.TIMEOUT);
         if (error instanceof IOException) return new ModelFailure(Failure.TRANSPORT);
         return new ModelFailure(Failure.INTERNAL);
     }
