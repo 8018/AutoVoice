@@ -109,6 +109,19 @@ class InviteGatewayTest implements VoiceAccess, OnlineSpeechProvider, RealtimeCh
         assertEquals(code, awaitType(socket, "error").at("/payload/code").asText());
         until(() -> socket.closeStatus != null);
     }
+    @Test void telemetryIsScopedToAuthenticatedInstallation() throws Exception {
+        var socket = hello("a", ticket("m", "a", 1), null);
+        ready(socket);
+        var records = new java.util.HashMap<String, com.autovoice.server.contracts.telemetry.TelemetryEvent>();
+        var recorder = handler.handshake().connection(socket).scopeRecorder(records::put);
+        recorder.record("same", "cloud", "info", Map.of("text", "private"));
+        String id = new DeviceIdentity("m", "a", 1, "key").telemetryId("same");
+        assertNotEquals(id, new DeviceIdentity("n", "b", 1, "key").telemetryId("same"));
+        assertEquals(Set.of(id), records.keySet());
+        assertEquals(id, records.get(id).recordId());
+        assertFalse(records.get(id).payload().containsValue("private"));
+    }
+
     @Test void onlyFreshTicketCanResumeSameNonemptyOwner() throws Exception {
         denied(hello("a", "legacy", null), "BAD_AUTH");
         denied(hello("b", ticket("m", "a", 1), null), "BAD_AUTH");

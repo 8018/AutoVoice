@@ -240,7 +240,7 @@ final class GatewayTurnCoordinator {
                 var owner = claim(st, registration.ref(), context, registration.permit(), legacy);
                 st.owners.put(registration.ref(), owner);
                 previous = st.capture;
-                var trace = new AsrTurnTrace(recorder, id, providerId,
+                var trace = new AsrTurnTrace(st.scopeRecorder(recorder), id, providerId,
                         com.autovoice.server.contracts.NavigationTurns.protects(context));
                 input = new GatewayConnection.Capture(registration.ref(), owner, trace, legacy);
                 st.capture = input;

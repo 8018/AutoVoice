@@ -6,11 +6,7 @@ import com.autovoice.server.contracts.telemetry.TelemetryEvent;
 import com.autovoice.server.contracts.telemetry.TelemetryEventV2;
 import jakarta.servlet.http.HttpServletRequest;
 
-import java.nio.charset.StandardCharsets;
-import java.security.MessageDigest;
-import java.security.NoSuchAlgorithmException;
 import java.util.HashMap;
-import java.util.HexFormat;
 import java.util.List;
 import java.util.Map;
 
@@ -32,14 +28,7 @@ record UploadOwner(DeviceIdentity id) {
     }
 
     String turn(String raw) {
-        if (raw == null || raw.isBlank()) throw new IllegalArgumentException("missing id");
-        String key = id.memberId() + "\0" + id.deviceId() + "\0" + id.version() + "\0" + raw;
-        try {
-            return "inv-" + HexFormat.of().formatHex(MessageDigest.getInstance("SHA-256")
-                    .digest(key.getBytes(StandardCharsets.UTF_8)));
-        } catch (NoSuchAlgorithmException impossible) {
-            throw new IllegalStateException(impossible);
-        }
+        return id.telemetryId(raw);
     }
 
     private Map<String, Object> payload(Map<String, Object> raw, String record) {

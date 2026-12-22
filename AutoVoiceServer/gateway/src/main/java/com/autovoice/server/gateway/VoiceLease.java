@@ -27,6 +27,8 @@ final class VoiceLease {
         timer = scheduler.scheduleAtFixedRate(this::tick, 500, 500, TimeUnit.MILLISECONDS);
     }
 
+    DeviceIdentity identity() { return identity; }
+
     String owner() {
         return "invite:" + identity.memberId().length() + ":" + identity.memberId()
                 + ":" + identity.deviceId() + ":" + identity.version();

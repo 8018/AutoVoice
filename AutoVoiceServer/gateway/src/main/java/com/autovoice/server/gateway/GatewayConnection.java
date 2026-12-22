@@ -46,6 +46,23 @@ final class GatewayConnection {
     volatile boolean ready;
     final java.util.concurrent.atomic.AtomicBoolean helloStarted = new java.util.concurrent.atomic.AtomicBoolean();
 
+    TelemetryRecorder scopeRecorder(TelemetryRecorder downstream) {
+        if (lease == null) return downstream;
+        // Capture the identity, never the socket, for late arbitration callbacks.
+        var identity = lease.identity();
+        return (raw, event) -> {
+            if (raw == null || raw.isBlank()) return;
+            String key = identity.telemetryId(raw);
+            var payload = new java.util.HashMap<>(event.payload());
+            payload.remove("text");
+            payload.remove("error");
+            payload.put("recordId", key);
+            payload.put("deviceId", identity.deviceId());
+            payload.put("memberId", identity.memberId());
+            downstream.record(key, event.withPayload(payload).withIdentity(event.sessionId(), key, event.seq()));
+        };
+    }
+
     boolean chargeModel() {
         return !closed && (lease == null || lease.model());
     }
@@ -257,6 +274,7 @@ final class GatewayConnection {
         // Late arbiter callbacks retain their own permit and decision queue, never the next
         // segment's, even when a retry reuses the same business utterance.
         processing = work -> {
+            var scoped = scopeRecorder(recorder);
             var ref = work.ref();
             var permit = work.outputPermit();
             var deadline = work.deadline();
@@ -270,7 +288,7 @@ final class GatewayConnection {
             };
             var arbiter = new RaceArbiter(safetyTimeoutMs, nluGraceMs, deadline.bound(scheduler), sink,
                     (uid, event) -> {
-                        SegmentPipeline.recordArbiterEvent(recorder, uid, event);
+                        SegmentPipeline.recordArbiterEvent(scoped, uid, event);
                         var current = connection.get();
                         if (event.kind() != CloudArbiterEvent.Kind.PENDING) return;
                         var target = completion.get();
@@ -282,7 +300,7 @@ final class GatewayConnection {
                                     .sendPending(current.session, event.segmentId());
                         }
                     });
-            return new Processing(arbiter, new SegmentPipeline(online, arbiter, nlu, sink, recorder), decisions);
+            return new Processing(arbiter, new SegmentPipeline(online, arbiter, nlu, sink, scoped), decisions);
         };
     }
 
