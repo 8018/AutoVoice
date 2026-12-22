@@ -1,4 +1,6 @@
 import { useEffect, useState } from 'react'
+import { request } from './inviteApi'
+import InviteCosts from './InviteCosts'
 
 interface Member {
   memberId: string
@@ -17,16 +19,6 @@ type Issued = { code: string; expiresAtMs: number }
 const statuses = { active: '已激活', pending: '待激活', revoked: '已吊销', inactive: '未激活' }
 const date = (ms: number) => new Date(ms).toLocaleString('zh-CN')
 
-async function request<T>(path: string, data?: object, signal?: AbortSignal): Promise<T> {
-  const response = await fetch('/api/admin/invite/' + path, {
-    method: data ? 'POST' : 'GET', credentials: 'same-origin', redirect: 'error', cache: 'no-store', signal,
-    headers: data ? { 'Content-Type': 'application/json', 'X-Invite-CSRF': '1' } : {},
-    body: JSON.stringify(data),
-  })
-  if (!response.ok) throw response.status
-  return response.json()
-}
-
 function message(error: unknown) {
   if (error === 401 || error === 403) return '请从管理站点重新登录，确认当前会话有效。'
   if (error === 409) return '设备或邀请码状态已变化，请刷新后核对。'
@@ -34,6 +26,7 @@ function message(error: unknown) {
 }
 
 export default function InvitePage() {
+  const [showCosts, setShowCosts] = useState(false)
   const [members, setMembers] = useState<Member[]>([])
   const [note, setNote] = useState('')
   const [issued, setIssued] = useState<Issued | null>(null)
@@ -86,6 +79,11 @@ export default function InvitePage() {
 
   const disabled = busy || !!issued || !!error
   return <div className="p-page">
+    <div className="p-toolbar">
+      <button aria-pressed={!showCosts} onClick={() => setShowCosts(false)}>成员管理</button>
+      <button aria-pressed={showCosts} disabled={busy || !!issued} onClick={() => setShowCosts(true)}>费用与预算</button>
+    </div>
+    {showCosts ? <InviteCosts members={members} /> : <>
     <section className="p-panel" aria-label="邀请新成员">
       <h2>邀请新成员</h2>
       <form className="p-toolbar" onSubmit={e => { e.preventDefault(); if (!disabled) void change('members') }}>
@@ -134,5 +132,6 @@ export default function InvitePage() {
         })}</tbody>
       </table></div>}
     </section>
+    </>}
   </div>
 }

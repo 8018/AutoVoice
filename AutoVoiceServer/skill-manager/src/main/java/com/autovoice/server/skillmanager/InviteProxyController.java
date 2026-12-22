@@ -1,6 +1,8 @@
 package com.autovoice.server.skillmanager;
 
+import com.autovoice.server.contracts.invite.CostLedger;
 import com.autovoice.server.contracts.invite.IssuedInvite;
+import com.fasterxml.jackson.databind.JsonNode;
 import com.autovoice.server.contracts.invite.MemberView;
 import com.fasterxml.jackson.databind.ObjectMapper;
 import jakarta.servlet.http.HttpServletRequest;
@@ -52,6 +54,24 @@ public class InviteProxyController {
                 || (write && !"1".equals(request.getHeader("X-Invite-CSRF")))) {
             throw new SecurityException();
         }
+    }
+
+    @GetMapping("/costs")
+    ResponseEntity<?> costs() {
+        return forward("/costs", null, CostLedger.Summary.class);
+    }
+
+    record Invoice(JsonNode date, JsonNode service, JsonNode nanos) {}
+    record Reset(JsonNode expectedCycle, JsonNode confirmed) {}
+
+    @PostMapping("/costs/invoice")
+    ResponseEntity<?> invoice(@org.springframework.web.bind.annotation.RequestBody Invoice input) {
+        return forward("/costs/invoice", input, Result.class);
+    }
+
+    @PostMapping("/costs/reset")
+    ResponseEntity<?> reset(@org.springframework.web.bind.annotation.RequestBody Reset input) {
+        return forward("/costs/reset", input, Result.class);
     }
 
     @GetMapping("/members")
