@@ -39,6 +39,15 @@ autovoice:
     site-model-units: 3000
 ```
 
+独立 `tts-server` 不读取网关的进程配置。邀请制试部署时必须在 **TTS 进程** 同步设置以下环境变量，并清除外部配置中 `autovoice.telemetry.url` 和旧式 `autovoice.telemetry-url` 的非空覆盖。
+
+```dotenv
+AUTOVOICE_INVITE_ENABLED=true
+AUTOVOICE_TELEMETRY_URL=
+```
+
+TTS 启动时在本地检查配置。邀请开关开启且转发地址非空时拒绝启动，地址为空时使用 Noop，合成不依赖遥测。只启用网关开关无法触发独立进程的检查。旧转发器向 `/api/telemetry/events` 发送匿名事件，邀请网关会拒绝并返回 401。不可放开匿名写入或给服务共享设备密钥。服务间认证尚未提供，非邀请模式沿用原有转发行为。
+
 技能管理服务使用独立管理员口令和会话，邀请服务密钥必须与网关相同，至少 32 个字符，并与其他口令相互独立。以下示例假设网关监听本机 8080。admin-origin 是浏览器所使用的完整 HTTPS 源，不含路径或尾斜杠。
 
 ```yaml
@@ -61,6 +70,12 @@ Android 构建向 Gradle 传入 `-PinviteOrigin=https://voice.example.invalid`�
 4. 额度按 UTC 日统计。模型单位用于限制请求和长流预算，不等价于 token 数或货币。接入限额针对成员，不能靠重装规避。
 
 ## 本地复验与回退
+
+在 JDK 21 环境从仓库根目录复验 TTS 配置。测试加载实际应用配置并注入合成环境变量，通过本机模拟合成与转发，检查误配启动失败、正常合成零转发、匿名上传拒绝和旧模式转发失败隔离。
+
+```powershell
+.\AutoVoiceServer\gradlew.bat -p AutoVoiceServer --offline --max-workers=2 :tts-server:test :telemetry:test --tests '*TelemetryAuthInterceptorTest'
+```
 
 在 JDK 21 环境构建服务端后运行以下 PowerShell 命令。测试只启动本地子进程，使用临时证书、独立目录和合成设备密钥。在 CI 未设置环境变量时，该跨构建测试跳过。
 

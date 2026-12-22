@@ -1,11 +1,15 @@
 package com.autovoice.server.telemetry;
 
+import com.autovoice.server.contracts.invite.UploadAccess;
 import org.junit.jupiter.api.Test;
+import org.springframework.beans.factory.support.DefaultListableBeanFactory;
+import org.springframework.web.servlet.HandlerMapping;
 import org.springframework.mock.web.MockHttpServletRequest;
 import org.springframework.mock.web.MockHttpServletResponse;
 
 import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertTrue;
+import static org.junit.jupiter.api.Assertions.assertFalse;
 
 class TelemetryAuthInterceptorTest {
 
@@ -13,6 +17,22 @@ class TelemetryAuthInterceptorTest {
         var request = new MockHttpServletRequest();
         request.setMethod(method);
         return request;
+    }
+
+    @Test
+    void invitationRejectsAnonymousTtsEventsBeforeIngest() throws Exception {
+        var beans = new DefaultListableBeanFactory();
+        beans.registerSingleton("access", (UploadAccess) (method, path, auth, proof) -> {
+            throw new AssertionError("Anonymous request must be rejected before authorization");
+        });
+        var interceptor = new TelemetryAuthInterceptor("", "", "", true, beans.getBeanProvider(UploadAccess.class));
+        var request = request("POST");
+        request.setRequestURI("/api/telemetry/events");
+        request.setAttribute(HandlerMapping.BEST_MATCHING_PATTERN_ATTRIBUTE, request.getRequestURI());
+        var response = new MockHttpServletResponse();
+        assertFalse(interceptor.preHandle(request, response, new Object()));
+        assertEquals(401, response.getStatus());
+        assertEquals("{\"error\":\"invalid_proof\"}", response.getContentAsString());
     }
 
     @Test
