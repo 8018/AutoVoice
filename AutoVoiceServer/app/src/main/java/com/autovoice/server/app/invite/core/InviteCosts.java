@@ -43,8 +43,12 @@ final class InviteCosts {
                   service TEXT NOT NULL, reserved_ms INTEGER NOT NULL, units INTEGER NOT NULL, ceiling INTEGER NOT NULL,
                   settled_ms INTEGER, amount INTEGER, estimated INTEGER NOT NULL DEFAULT 0, excess_cycle INTEGER,
                   input INTEGER DEFAULT 0, output INTEGER DEFAULT 0, audio_in INTEGER DEFAULT 0,
-                  audio_out INTEGER DEFAULT 0, chars INTEGER DEFAULT 0, calls INTEGER DEFAULT 0)
+                  audio_out INTEGER DEFAULT 0, chars INTEGER DEFAULT 0, calls INTEGER DEFAULT 0, cached INTEGER DEFAULT 0)
                 """);
+        if (db.one("SELECT 1 FROM pragma_table_info('invite_cost') WHERE name='cached'", r -> true) == null) {
+            db.update("ALTER TABLE invite_cost ADD COLUMN cached INTEGER DEFAULT 0");
+            db.update("DROP VIEW IF EXISTS invite_cost_lines");
+        }
         db.update("CREATE INDEX IF NOT EXISTS cost_day ON invite_cost(day,service)");
         db.update("CREATE INDEX IF NOT EXISTS cost_cycle ON invite_cost(cycle)");
         db.update("CREATE INDEX IF NOT EXISTS cost_excess ON invite_cost(excess_cycle) WHERE excess_cycle IS NOT NULL");
@@ -60,14 +64,14 @@ final class InviteCosts {
                 CREATE VIEW IF NOT EXISTS invite_cost_lines AS
                 SELECT day,cycle,service,member,coalesce(amount,0) settled,
                   CASE WHEN amount IS NULL THEN ceiling ELSE 0 END held,1 attempts,
-                  input,output,audio_in,audio_out,chars,calls
+                  input,output,audio_in,audio_out,chars,calls,cached
                 FROM invite_cost
                 UNION ALL
-                SELECT day,NULL,service,NULL,delta,0,0,0,0,0,0,0,0 FROM invite_invoice
+                SELECT day,NULL,service,NULL,delta,0,0,0,0,0,0,0,0,0 FROM invite_invoice
                 UNION ALL
-                SELECT NULL,cycle,service,NULL,max(0,delta-frozen),0,0,0,0,0,0,0,0 FROM invite_invoice
+                SELECT NULL,cycle,service,NULL,max(0,delta-frozen),0,0,0,0,0,0,0,0,0 FROM invite_invoice
                 UNION ALL
-                SELECT NULL,excess_cycle,service,member,amount-ceiling,0,0,0,0,0,0,0,0
+                SELECT NULL,excess_cycle,service,member,amount-ceiling,0,0,0,0,0,0,0,0,0
                 FROM invite_cost WHERE excess_cycle IS NOT NULL
                 """);
         db.update("""
@@ -145,11 +149,11 @@ final class InviteCosts {
         if (day == null) return;
         long cycle = cycle(db);
         db.update("""
-                UPDATE invite_cost SET amount=?,settled_ms=?,input=?,output=?,audio_in=?,audio_out=?,chars=?,calls=?,
+                UPDATE invite_cost SET amount=?,settled_ms=?,input=?,output=?,audio_in=?,audio_out=?,chars=?,calls=?,cached=?,
                   excess_cycle=CASE WHEN estimated=1 AND ?>ceiling THEN ? END
                 WHERE attempt=?
                 """, amount.nanos(), db.now(), amount.inputTokens(), amount.outputTokens(), amount.audioIn(),
-                amount.audioOut(), amount.chars(), amount.calls(), amount.nanos(), cycle, attempt);
+                amount.audioOut(), amount.chars(), amount.calls(), amount.cachedInputTokens(), amount.nanos(), cycle, attempt);
         reconcile(db, day);
         alert(db, day, cycle);
     }
@@ -267,7 +271,7 @@ final class InviteCosts {
             while (r.next()) {
                 Totals entry = new Totals(r.getLong("settled"), r.getLong("held"), r.getLong("attempts"),
                         r.getLong("input"), r.getLong("output"), r.getLong("audio_in"), r.getLong("audio_out"),
-                        r.getLong("chars"), r.getLong("calls"));
+                        r.getLong("chars"), r.getLong("calls"), r.getLong("cached"));
                 total = add(total, entry);
                 boolean today = scope.equals("day");
                 accumulate(services, r.getString("service"), today, entry);
@@ -287,7 +291,8 @@ final class InviteCosts {
         return new Totals(plus(a.settledNanos(), b.settledNanos()), plus(a.heldNanos(), b.heldNanos()),
                 plus(a.attempts(), b.attempts()), plus(a.inputTokens(), b.inputTokens()),
                 plus(a.outputTokens(), b.outputTokens()), plus(a.audioIn(), b.audioIn()),
-                plus(a.audioOut(), b.audioOut()), plus(a.chars(), b.chars()), plus(a.calls(), b.calls()));
+                plus(a.audioOut(), b.audioOut()), plus(a.chars(), b.chars()), plus(a.calls(), b.calls()),
+                plus(a.cachedInputTokens(), b.cachedInputTokens()));
     }
 
     // Nonnegative values must never wrap and re-open a budget.

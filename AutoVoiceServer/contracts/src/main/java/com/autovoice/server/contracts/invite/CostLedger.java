@@ -17,14 +17,24 @@ public interface CostLedger {
         }
     }
     record Amount(long nanos, long inputTokens, long outputTokens, long audioIn, long audioOut,
-                  long chars, long calls) {
+                  long chars, long calls, long cachedInputTokens) {
+        public Amount(long nanos, long inputTokens, long outputTokens, long audioIn, long audioOut,
+                      long chars, long calls) {
+            this(nanos, inputTokens, outputTokens, audioIn, audioOut, chars, calls, 0);
+        }
         public Amount {
-            if ((nanos | inputTokens | outputTokens | audioIn | audioOut | chars | calls) < 0)
+            if ((nanos | inputTokens | outputTokens | audioIn | audioOut | chars | calls | cachedInputTokens) < 0
+                    || cachedInputTokens > inputTokens)
                 throw new IllegalArgumentException("Negative amount or usage");
         }
     }
     record Totals(long settledNanos, long heldNanos, long attempts, long inputTokens, long outputTokens,
-                  long audioIn, long audioOut, long chars, long calls) {}
+                  long audioIn, long audioOut, long chars, long calls, long cachedInputTokens) {
+        public Totals(long settledNanos, long heldNanos, long attempts, long inputTokens, long outputTokens,
+                      long audioIn, long audioOut, long chars, long calls) {
+            this(settledNanos, heldNanos, attempts, inputTokens, outputTokens, audioIn, audioOut, chars, calls, 0);
+        }
+    }
     record Row(String key, Totals today, Totals cumulative) {}
     record Invoice(String date, Service service, long nanos, Long estimatedNanos) {
         public Invoice(String date, Service service, long nanos) { this(date, service, nanos, null); }
