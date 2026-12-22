@@ -37,6 +37,9 @@ class SpeechBackendSelectionTest {
 
     private ApplicationContextRunner runner(String key) {
         return new ApplicationContextRunner()
+            // Each case selects its backend independently of the CI matrix environment.
+            .withInitializer(ctx -> ctx.getEnvironment().getPropertySources()
+                    .remove(StandardEnvironment.SYSTEM_ENVIRONMENT_PROPERTY_SOURCE_NAME))
             .withUserConfiguration(ClassicBackendConfig.class, OmniBackendConfig.class)
             .withBean(OkHttpClient.class, OkHttpClient::new)
             .withBean(AsrProvider.class, () -> (pcm, ctx) -> "进入闲聊")
@@ -60,8 +63,6 @@ class SpeechBackendSelectionTest {
     @Test
     void defaultsToClassicBackendWhenPropertyMissing() {
         baseRunner
-                .withInitializer(ctx -> ctx.getEnvironment().getPropertySources()
-                        .remove(StandardEnvironment.SYSTEM_ENVIRONMENT_PROPERTY_SOURCE_NAME))
                 .run(ctx -> {
                     assertTrue(ctx.containsBean("classicBackendConfig"));
                     assertEquals(1, ctx.getBeansOfType(OnlineSpeechProvider.class).size());
