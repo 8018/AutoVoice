@@ -64,7 +64,7 @@ internal class IflytekSpeechChannel(
         val full = DemoConfig(
             mode = if (dev) "dev" else "full", vad = VadConfig(), ecnr = "rnnoise",
             local = LocalConfig("iflytek.fake-cmd", "rule.nlu"),
-            cloud = CloudConfig(true, if (dev) "ws://8.153.153.77:8090/ws" else "ws://47.94.4.204:8080/ws", 2000),
+            cloud = CloudConfig(true, "wss://unconfigured.invalid/ws", 2000),
             mock = MockConfig(),
         )
         return if (asset == "demo-offline.json") full.copy(mode = "offline", cloud = full.cloud.copy(enabled = false, gatewayUrl = "")) else full

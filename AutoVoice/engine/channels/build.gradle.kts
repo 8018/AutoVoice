@@ -7,7 +7,7 @@ plugins {
 
 val localProps = Properties().apply {
     val file = rootProject.file("local.properties")
-    if (file.exists()) file.inputStream().use { load(it) }
+    if (providers.gradleProperty("privateSdkCredentials").orNull == "true" && file.exists()) file.inputStream().use { load(it) }
 }
 fun xfyunProp(key: String): String = "\"" + localProps.getProperty(key, "").replace("\\", "\\\\").replace("\"", "\\\"") + "\""
 

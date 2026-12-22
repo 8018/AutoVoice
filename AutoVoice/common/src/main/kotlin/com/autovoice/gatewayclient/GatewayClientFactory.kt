@@ -22,15 +22,19 @@ object GatewayClientFactory {
         turnContext: Boolean = false,
         taskContext: Boolean = false,
         turnTerminal: Boolean = false,
+        ticketProvider: (suspend () -> com.autovoice.common.invite.VoiceTicket)? = null,
+        onAccessError: (String) -> Unit = {},
     ): GatewayClient = GatewayClient(
         newsEnabled = newsEnabled,
         navigationProposals = navigationProposals,
         turnContext = turnContext,
         taskContext = taskContext,
         turnTerminal = turnTerminal,
+        ticketProvider = ticketProvider, onAccessError = onAccessError,
         url = url,
         transport = OkHttpGatewaySocketTransport(
             OkHttpClient.Builder()
+                .followRedirects(false).followSslRedirects(false)
                 .pingInterval(policy.pingIntervalMs, TimeUnit.MILLISECONDS)
                 .build(),
         ),

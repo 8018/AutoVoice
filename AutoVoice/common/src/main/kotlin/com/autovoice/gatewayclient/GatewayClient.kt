@@ -56,6 +56,8 @@ class GatewayClient(
     private val turnContext: Boolean = false,
     private val taskContext: Boolean = false,
     private val turnTerminal: Boolean = false,
+    private val ticketProvider: (suspend () -> com.autovoice.common.invite.VoiceTicket)? = null,
+    private val onAccessError: (String) -> Unit = {},
 ) {
     companion object {
         private const val EVENT_CAPACITY = 65 // replay + 64 pending
@@ -305,6 +307,8 @@ class GatewayClient(
         return true
     }
 
+    private var sessionDevice: String? = null
+
     private suspend fun doConnect() {
         val owner = synchronized(connectionLock) {
             check(current == null)
@@ -325,16 +329,25 @@ class GatewayClient(
             { publish(owner, it) }, gson, owner.ready, owner.id, ::accepts,
             { socket, error, message -> if (accepts(socket)) retire(owner, error, message) },
             { synchronized(connectionLock) { if (current === owner) clearSessionContext() } },
+            onAccessError,
         )
         var opened: GatewaySocket? = null
         try {
+            val ticket = ticketProvider?.let { issue ->
+                require(url.startsWith("wss://"))
+                issue().also {
+                    require(it.deviceId.isNotBlank() && it.ticket.isNotBlank())
+                    if (sessionDevice != it.deviceId) clearSessionContext()
+                    sessionDevice = it.deviceId
+                }
+            }
             val ws = transport.open(url, listener)
             opened = ws
             synchronized(connectionLock) {
                 if (current !== owner) throw GatewayException("connection retired during open")
                 owner.socket = ws
             }
-            val hello = helloFrame()
+            val hello = helloFrame(ticket?.deviceId ?: deviceId, ticket?.ticket ?: authToken)
             val t0 = System.currentTimeMillis()
             if (!accepts(ws) || !ws.send(hello)) throw GatewayException("hello send failed")
             val readyMsg = withTimeoutOrNull(connectTimeoutMs) { owner.ready.await() }
@@ -365,7 +378,7 @@ class GatewayClient(
     }
 
     /** hello 文本帧：payload 字段照 protocol.md §3.1；sessionId 服务端权威，客户端不预生成。 */
-    private fun helloFrame(): String =
+    private fun helloFrame(deviceId: String?, authToken: String?): String =
         gson.toJson(
             mapOf(
                 "type" to "hello",

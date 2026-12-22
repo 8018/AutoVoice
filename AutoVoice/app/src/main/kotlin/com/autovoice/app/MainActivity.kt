@@ -177,6 +177,9 @@ class MainActivity : ComponentActivity() {
                         },
                         state = state,
                         onModeChange = viewModel::setMode,
+                        cloudSettings = { settings ->
+                            viewModel.cloudAccess?.let { CloudAccessPanel(it, settings) }
+                        },
                         onSelectDoa = viewModel::selectSimulatedDoa,
                         onWeakNetworkChange = viewModel::setWeakNetwork,
                         onSubmitText = viewModel::submitText,

@@ -12,7 +12,7 @@
   },
   "cloud": {
     "enabled": true,
-    "gatewayUrl": "ws://8.153.153.77:8090/ws",
+    "gatewayUrl": "wss://unconfigured.invalid/ws",
     "waitMs": 3000,
     "deviceId": "demo-1",
     "authToken": "",
