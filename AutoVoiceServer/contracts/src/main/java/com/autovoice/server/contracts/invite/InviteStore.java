@@ -2,7 +2,7 @@ package com.autovoice.server.contracts.invite;
 
 import java.util.List;
 
-public interface InviteStore {
+public interface InviteStore extends CostLedger {
     DeviceIdentity activate(String code, String installationId, String jkt, String alias);
     DeviceIdentity renew(String deviceId, String jkt);
     boolean active(DeviceIdentity id);
