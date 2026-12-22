@@ -314,7 +314,27 @@ public final class NavigationTurnService implements NavigationTurns {
         return RuntimeManifest.sha256("candidate/" + evidenceRef);
     }
 
+    // Interrupt SDK waits and rate-limit sleeps as well as cancelling registered HTTP calls.
+    // FutureTask confines interruption to this invocation even when the pool reuses the worker.
+    static <T> CompletableFuture<T> submitRead(AgentExecutionRuntime runtime, StageGate gate,
+                                                java.util.concurrent.Callable<T> read) {
+        return runtime.submitToolRead(() -> {
+            var task = new java.util.concurrent.FutureTask<>(read);
+            try (var registration = gate.onCancel(() -> task.cancel(true))) {
+                gate.start();
+                task.run();
+                return task.get();
+            }
+        });
+    }
+
     @Override public CompletableFuture<Map<String,Object>> query(Connection connection, Map<String,Object> request) {
+        return query(connection, request, StageGate.OPEN);
+    }
+
+    @Override public CompletableFuture<Map<String,Object>> query(Connection connection, Map<String,Object> request,
+                                                                  StageGate gate) {
+        gate.start();
         var input = GatewayCodec.navigationInput("navigation_query",request);
         if (connection.service() != this || !connection.sessionId().equals(request.get("sessionId")))
             return CompletableFuture.failedFuture(new IllegalArgumentException("wrong navigation session"));
@@ -323,11 +343,12 @@ public final class NavigationTurnService implements NavigationTurns {
         if (snapshot == null || !connection.sessionId().equals(snapshot.session())
                 || !connection.epoch().equals(snapshot.epoch()) || !clock.instant().isBefore(snapshot.expires()))
             return CompletableFuture.completedFuture(response(request,Review.EXPIRED));
-        return runtime.submitToolRead(() -> lookup(new AdoptableTurn(connection,input,StageGate.OPEN),snapshot,request))
+        return submitRead(runtime, gate, () -> lookup(new AdoptableTurn(connection,input,gate),snapshot,request))
                 .exceptionally(error -> response(request,Review.UNAVAILABLE));
     }
 
     private Map<String,Object> lookup(AdoptableTurn turn, Snapshot snapshot, Map<String,Object> request) throws IOException {
+        turn.gate().start();
         var read = snapshot.read();
         var source = registry.currentSnapshot();
         if (source.version() != read.version()) return response(request,Review.CHANGED);
@@ -387,7 +408,8 @@ public final class NavigationTurnService implements NavigationTurns {
         var partial = args.deepCopy();
         partial.putArray("destinations").add(replacement);
         if (args.has("constraints")) partial.putArray("constraints").add(args.path("constraints").get(index));
-        var searched = bound.query(replacement,partial.toString(),ToolCallTrace.NONE).stops().getFirst();
+        var searched = bound.query(replacement, partial.toString(),
+                new ToolCallTrace.Scoped(ToolCallTrace.NONE, turn.gate())).stops().getFirst();
         var revised = new NavigationQueries(q -> searched.result()).refine(original,stop.id(),replacement);
         args.withArray("destinations").set(index,JSON.getNodeFactory().textNode(replacement));
         var read = new TrustedResolution(revised,args.toString(),previous.version(),

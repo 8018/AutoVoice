@@ -21,7 +21,6 @@ import java.util.concurrent.ConcurrentHashMap;
 import java.util.concurrent.ConcurrentMap;
 import java.util.concurrent.Executors;
 import java.util.concurrent.ScheduledExecutorService;
-import java.util.concurrent.TimeUnit;
 
 /**
  * 网关 WebSocket 处理器：只保留连接生命周期与帧路由。
@@ -249,9 +248,10 @@ public final class VoiceGatewayHandler implements WebSocketHandler, AutoCloseabl
     }
 
     private void onNavigationQuery(GatewayConnection st, Map<String,Object> request) {
-        if (!st.chargeModel()) return;
+        var operation = st.beginIndependent("query:" + request.get("operationId"));
+        if (operation == null) return;
         var connection = st.navigation.connection();
-        downlink.drain.observe(connection.service().query(connection, request).orTimeout(7,TimeUnit.SECONDS).whenComplete((reply,error) -> {
+        operation.navigate(downlink.drain, () -> connection.service().query(connection, request, operation), (reply,error) -> {
             if (st.closed || !st.session.isOpen() || !handshake.isCurrent(st)) return;
             if (error == null) downlink.guarded(st.writer, st, () -> !st.closed).send(st.session,"navigation_query_result",reply);
             else {
@@ -261,7 +261,7 @@ public final class VoiceGatewayHandler implements WebSocketHandler, AutoCloseabl
                 failure.put("status","UNAVAILABLE");
                 downlink.guarded(st.writer, st, () -> !st.closed).send(st.session,"navigation_query_result",failure);
             }
-        }));
+        });
     }
 
     /** context_publish/context_close require task_context_v1 and bind to the connection session. */

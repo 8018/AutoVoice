@@ -17,6 +17,11 @@ public interface NavigationRoutePreview {
 
     CompletableFuture<Result> plan(Request request);
 
+    default CompletableFuture<Result> plan(Request request, StageGate gate) {
+        gate.start();
+        return plan(request);
+    }
+
     enum CoordinateSystem { WGS84, GCJ02 }
 
     enum Preference {

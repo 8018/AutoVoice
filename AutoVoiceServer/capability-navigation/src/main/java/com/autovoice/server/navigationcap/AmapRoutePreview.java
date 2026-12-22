@@ -100,8 +100,7 @@ final class AmapRoutePreview {
         String key = keys.getFirst();
         return new AmapRoutePreview(Clock.systemUTC(), new WebQuery() {
           @Override public JsonNode get(String path, Map<String, String> params) throws IOException {
-              // Independent route previews retain the original client and its retry policy.
-              return send(HTTP, path, params, 3_000, StageGate.OPEN);
+              return send(TURN_HTTP, path, params, 3_000, StageGate.OPEN);
           }
           @Override public JsonNode get(String path, Map<String, String> params, long timeoutMs, StageGate gate) throws IOException {
               return send(TURN_HTTP, path, params, timeoutMs, gate);
@@ -114,7 +113,7 @@ final class AmapRoutePreview {
             var call = client.newCall(request);
             call.timeout().timeout(Math.max(1, Math.min(3_000, timeoutMs)), java.util.concurrent.TimeUnit.MILLISECONDS);
             gate.start();
-            try (var response = call.execute()) {
+            try (var registration = TurnMapHttp.register(gate, call); var response = call.execute()) {
                 if (!response.isSuccessful() || response.body() == null) throw new IOException("AMap request failed");
                 return JSON.readTree(response.body().byteStream());
             }
@@ -186,13 +185,17 @@ final class AmapRoutePreview {
     }
 
     Result preview(Request request) {
+        return preview(request, StageGate.OPEN);
+    }
+
+    Result preview(Request request, StageGate gate) {
         if (request.origin() == null) return Result.failure(request.operationId(), Status.ORIGIN_REQUIRED);
         try {
             List<Coordinate> points = new ArrayList<>();
             points.add(request.origin());
             points.addAll(request.waypoints());
             points.add(request.destination());
-            convertGps(points);
+            convertGps(points, (path, params) -> query.get(path, params, 3_000, gate));
 
             Coordinate origin = points.getFirst();
             Coordinate destination = points.getLast();
@@ -206,7 +209,7 @@ final class AmapRoutePreview {
                 params.put("waypoints", waypoints.stream().map(AmapRoutePreview::format).collect(Collectors.joining(";")));
             }
 
-            JsonNode response = query.get("/v5/direction/driving", params);
+            JsonNode response = query.get("/v5/direction/driving", params, 3_000, gate);
             if (response == null || !"1".equals(response.path("status").asText())) {
                 return Result.failure(request.operationId(), Status.UNAVAILABLE);
             }
@@ -229,13 +232,10 @@ final class AmapRoutePreview {
             return new Result(request.operationId(), Status.OK, routeSetId, clock.millis(), "AMAP_WEB",
                     origin, destination, waypoints, request.preference(), List.copyOf(estimates));
         } catch (IOException | RuntimeException ignored) {
+            StageGate.Revoked.rethrow(ignored);
             // Downstream exceptions can contain credential-bearing URLs or user coordinates.
             return Result.failure(request.operationId(), Status.UNAVAILABLE);
         }
-    }
-
-    private void convertGps(List<Coordinate> points) throws IOException {
-        convertGps(points, query);
     }
 
     private static void convertGps(List<Coordinate> points, WebQuery query) throws IOException {

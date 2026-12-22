@@ -1,6 +1,7 @@
 package com.autovoice.server.app;
 
 import com.autovoice.server.navigation.NavigationModelPolicy;
+import com.autovoice.server.contracts.StageGate;
 import com.autovoice.server.agentloop.AgentExecutionRuntime;
 import com.autovoice.server.asrgateway.AliyunAsrProvider;
 import com.autovoice.server.asrgateway.AliyunTokenClient;
@@ -144,8 +145,13 @@ public class BusinessBackendConfig {
             }
 
             @Override public java.util.concurrent.CompletableFuture<Result> plan(Request request) {
-                return runtime.submitToolRead(() -> registry.currentSnapshot().capability(NavigationCapability.Bound.class)
-                        .map(bound -> bound.preview(request))
+                return plan(request, StageGate.OPEN);
+            }
+
+            @Override public java.util.concurrent.CompletableFuture<Result> plan(Request request, StageGate gate) {
+                return NavigationTurnService.submitRead(runtime, gate,
+                        () -> registry.currentSnapshot().capability(NavigationCapability.Bound.class)
+                        .map(bound -> bound.preview(request, gate))
                         .orElseGet(() -> Result.failure(request.operationId(), Status.UNAVAILABLE)));
             }
         };

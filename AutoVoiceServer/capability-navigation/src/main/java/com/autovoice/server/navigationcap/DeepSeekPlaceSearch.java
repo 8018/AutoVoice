@@ -188,7 +188,7 @@ public final class DeepSeekPlaceSearch implements NavigationCapability.PlaceSear
         long configured=client.callTimeoutMillis();
         call.timeout().timeout(configured>0?Math.min(remaining,TimeUnit.MILLISECONDS.toNanos(configured)):remaining,TimeUnit.NANOSECONDS);
         gate.start();
-        try(Response response=call.execute()) {
+        try (var registration = TurnMapHttp.register(gate, call); Response response = call.execute()) {
             if(!response.isSuccessful()) throw failure("http_"+response.code());
             ResponseBody responseBody=response.body();
             if(responseBody==null) throw failure("empty_response");

@@ -26,6 +26,31 @@ import static org.junit.jupiter.api.Assertions.*;
 import static org.mockito.Mockito.*;
 
 class NavigationTurnAssemblyTest {
+    @org.junit.jupiter.api.Test void revokeWhileNavigationWorkerWaitsForSdk() throws Exception {
+        var waiting = new CountDownLatch(1);
+        var interrupted = new CountDownLatch(1);
+        var cancel = new java.util.concurrent.atomic.AtomicReference<Runnable>();
+        StageGate gate = new StageGate() {
+            public boolean tryStart() { return true; }
+            public AutoCloseable onCancel(Runnable action) {
+                cancel.set(action);
+                return () -> cancel.compareAndSet(action, null);
+            }
+        };
+        try (var runtime = new com.autovoice.server.agentloop.AgentExecutionRuntime()) {
+            var result = NavigationTurnService.submitRead(runtime, gate, () -> {
+                waiting.countDown();
+                try { return new CountDownLatch(1).await(8, TimeUnit.SECONDS); }
+                catch (InterruptedException error) { interrupted.countDown(); throw error; }
+            });
+            assertTrue(waiting.await(2, TimeUnit.SECONDS));
+            cancel.get().run();
+            assertTrue(interrupted.await(2, TimeUnit.SECONDS));
+            assertThrows(CancellationException.class, () -> result.get(2, TimeUnit.SECONDS));
+            assertNull(cancel.get());
+        }
+    }
+
     private static final ObjectMapper JSON = new ObjectMapper();
     private static final String CAPABILITY = "navigation_proposal_v1";
 

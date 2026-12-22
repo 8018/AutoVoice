@@ -9,8 +9,6 @@ import com.fasterxml.jackson.databind.ObjectMapper;
 import java.util.ArrayList;
 import java.util.List;
 import java.util.Map;
-import java.util.concurrent.CompletableFuture;
-import java.util.concurrent.TimeUnit;
 import java.util.concurrent.atomic.AtomicReference;
 
 final class GatewayRoutePreviewEndpoint {
@@ -62,23 +60,17 @@ final class GatewayRoutePreviewEndpoint {
             return;
         }
 
-        CompletableFuture<Result> planned;
-        try {
-            if (!st.chargeModel()) return;
-            planned = preview.plan(request);
-            if (planned == null) throw new IllegalStateException("route provider did not start planning");
-        } catch (RuntimeException ignored) {
+        var operation = st.beginIndependent("preview:" + operationId);
+        if (operation == null) {
             pending.compareAndSet(operationId, null);
-            send(handle, reference, Result.failure(operationId, Status.UNAVAILABLE));
             return;
         }
-        downlink.drain.observe(planned.orTimeout(7, TimeUnit.SECONDS).whenComplete((result, error) -> {
-            pending.compareAndSet(operationId, null);
-            if (session.isOpen()) {
+        operation.navigate(downlink.drain, () -> preview.plan(request, operation), (result, error) -> {
+            if (pending.compareAndSet(operationId, null) && !st.closed && session.isOpen()) {
                 send(handle, reference, error == null && result != null && operationId.equals(result.operationId())
                         ? result : Result.failure(operationId, Status.UNAVAILABLE));
             }
-        }));
+        });
     }
 
     private void send(GatewayDownlink.WriterHandle handle, Object reference, Result result) {

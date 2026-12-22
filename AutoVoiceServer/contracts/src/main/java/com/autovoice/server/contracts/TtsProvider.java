@@ -7,9 +7,20 @@ public interface TtsProvider {
         int MAX_FRAME_BYTES = 16_384;
         /** Signed little-endian 16 kHz mono PCM. Return only after successful completion. */
         void streamPcm(String text, SessionContext ctx, String utteranceId, java.util.function.Consumer<byte[]> sink);
+
+        default void streamPcm(String text, SessionContext ctx, String utteranceId,
+                               java.util.function.Consumer<byte[]> sink, StageGate gate) {
+            if (!gate.tryPaidStart()) throw new StageGate.Revoked();
+            streamPcm(text, ctx, utteranceId, sink);
+        }
     }
 
     Reply synthesize(String text, SessionContext ctx);
+
+    default Reply synthesize(String text, SessionContext ctx, String utteranceId, StageGate gate) {
+        if (!gate.tryPaidStart()) throw new StageGate.Revoked();
+        return synthesize(text, ctx, utteranceId);
+    }
 
     /**
      * 带 utteranceId 的合成（telemetry 链路贯通，Task 5）：实现类可重写以透传

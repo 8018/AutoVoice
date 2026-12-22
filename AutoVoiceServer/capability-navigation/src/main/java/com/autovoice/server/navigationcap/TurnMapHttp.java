@@ -5,9 +5,17 @@ import okhttp3.OkHttpClient;
 
 import java.util.Objects;
 
-/** Only for turn-scoped map requests. Each request carries its own gate, including HTTP follow-ups. */
+/** Each request carries its own gate, including HTTP follow-ups. */
 final class TurnMapHttp {
     private TurnMapHttp() {}
+
+    static java.io.Closeable register(StageGate gate, okhttp3.Call call) {
+        var registration = gate.onCancel(call::cancel);
+        return () -> {
+            try { registration.close(); }
+            catch (Exception error) { throw new java.io.IOException("map cancellation cleanup failed", error); }
+        };
+    }
 
     static OkHttpClient client(OkHttpClient base) {
         return base.newBuilder().followRedirects(false).followSslRedirects(false)
@@ -15,7 +23,8 @@ final class TurnMapHttp {
                 .addNetworkInterceptor(chain -> {
                     // A 503 with Retry-After: 0 can still cause another exchange within one execute().
                     var request = chain.request();
-                    Objects.requireNonNull(request.tag(StageGate.class)).start();
+                    var gate = Objects.requireNonNull(request.tag(StageGate.class));
+                    if (!gate.tryPaidStart()) throw new StageGate.Revoked();
                     return chain.proceed(request);
                 }).build();
     }
