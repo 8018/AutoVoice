@@ -133,8 +133,14 @@ final class GatewayTurnCoordinator {
             input = st.capture;
             if (input == null || input.sealed || !input.owner.permit().allowsOutput()) return;
             overflow = (long) input.pcm.size() + bytes.length > maxAudioBytes;
-            if (!overflow) input.pcm.writeBytes(bytes);
             stream = input.stream;
+        }
+        if (!overflow) {
+            if (!st.chargeAudio(bytes.length)) return;
+            synchronized (st.turns) {
+                if (st.closed || st.capture != input || input.sealed || !input.owner.permit().allowsOutput()) return;
+                input.pcm.writeBytes(bytes);
+            }
         }
         if (overflow) {
             input.owner.completion().reject(out -> out.sendError(st.session, input.owner.context(),
@@ -253,7 +259,20 @@ final class GatewayTurnCoordinator {
             downlink.rejectInput(st, st.ctx, code, "audio candidate rejected", segment, null, false);
             return;
         }
-        if (!input.owner.completion().active()) return;
+        if (!input.owner.completion().active() || !st.chargeModel()) return;
+        if (st.lease != null) {
+            var pending = new java.lang.ref.WeakReference<>(input);
+            var connection = new java.lang.ref.WeakReference<>(st);
+            scheduler.schedule(() -> Thread.startVirtualThread(() -> {
+                var current = connection.get();
+                var capture = pending.get();
+                if (current == null || capture == null) return;
+                synchronized (current.turns) {
+                    if (current.capture != capture) return;
+                }
+                abortCapture(current, capture);
+            }), 60, TimeUnit.SECONDS);
+        }
         LOG.info("audio_start_received recordId={} hasLocationContext={} hasCoordinates={} usableFix={}",
                 id, payload.containsKey("locationContext"),
                 payload.containsKey("latitude") && payload.containsKey("longitude"),
@@ -523,7 +542,7 @@ final class GatewayTurnCoordinator {
             dialogueEndpoint.request(st.session,context,event,st.dialoguePending,st.dialogueGate,
                     () -> dialogueCurrent(st, context),
                     () -> st.turns.snapshot().highWater() == order,
-                    () -> targets.forEach(ref -> cancel(st, ref)));
+                    () -> targets.forEach(ref -> cancel(st, ref)), st::chargeModel);
         }
     }
 
@@ -665,10 +684,15 @@ final class GatewayTurnCoordinator {
             SegmentPipeline.SegmentResult result;
             try {
                 if (work.textRequest() != null) {
+                    if (!st.chargeModel()) return;
                     result = textEndpoint.process(work.textRequest(), ctx,
                             work.outputPermit().revoked(),
                             streams.streamSink(session, st, ctx, work.ref(), work.outputPermit()), nlu, processing.arbiter(), work.deadline());
                 } else {
+                    if (st.lease != null && !st.lease.revalidate()) {
+                        GatewayConnection.cancelStream(inputStream);
+                        return;
+                    }
                     var output = streams.streamSink(session, st, ctx, work.ref(), work.outputPermit());
                     CompletableFuture<OnlineSpeechResult> onlineCandidate = null;
                     if (inputStream != null) {

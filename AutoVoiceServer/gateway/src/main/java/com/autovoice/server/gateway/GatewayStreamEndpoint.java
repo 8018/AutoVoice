@@ -67,7 +67,13 @@ final class GatewayStreamEndpoint implements AutoCloseable {
         if (id != null) {
             var news = st.news.get(id);
             if (news != null && news.start(id, stringValue(body.get("segmentId")),
-                    task -> downlink.drain.execute(newsWorkers, task)))
+                    task -> downlink.drain.execute(newsWorkers, () -> {
+                        if (!st.chargeModel()) { news.stop(); return; }
+                        if (st.lease == null) { task.run(); return; }
+                        var timeout = scheduler.schedule(() -> Thread.startVirtualThread(news::stop), 60, TimeUnit.SECONDS);
+                        try { task.run(); }
+                        finally { timeout.cancel(false); }
+                    })))
                 st.news.remove(id, news);
         }
     }
@@ -81,6 +87,13 @@ final class GatewayStreamEndpoint implements AutoCloseable {
         if (permit == null || !segmentId.equals(permit.segmentId())) return;
         for (var owner : st.owners.values()) {
             if (owner.permit() == permit) {
+                if (!st.chargeModel()) return;
+                if (st.lease != null) {
+                    var timeout = scheduler.schedule(() -> Thread.startVirtualThread(() -> {
+                        if (st.travelReady.remove(utteranceId, permit)) st.cancelProvider(owner);
+                    }), 60, TimeUnit.SECONDS);
+                    permit.revoked().thenRun(() -> timeout.cancel(false));
+                }
                 permit.admit(() -> downlink.drain.trackTravel(() -> owner.operations().admitTravel(
                         () -> online.admitTravel(owner.context(), utteranceId))));
                 return;

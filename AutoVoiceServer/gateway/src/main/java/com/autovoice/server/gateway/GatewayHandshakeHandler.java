@@ -60,6 +60,7 @@ final class GatewayHandshakeHandler {
 
     /** 接入网关（M1）：authEnabled=false → 裸连兼容（本地）；否则 hello 须携带合法 deviceId+authToken。 */
     private final boolean authEnabled;
+    private final com.autovoice.server.contracts.invite.VoiceAccess voiceAccess;
     /** 合法设备表 {@code {deviceId: token}}（值不打印，仅 MessageDigest.isEqual 比对）。 */
     private final Map<String, String> authDevices;
     /** 并发连接上限（含所有设备），超限新连接直接 close(4001) 不登记。 */
@@ -82,7 +83,8 @@ final class GatewayHandshakeHandler {
                             BusinessDialogue businessDialogue, ScheduledExecutorService scheduler,
                             ConcurrentMap<WebSocketSession, GatewayConnection> connections,
                             Function<WebSocketSession, GatewayConnection> connectionFactory) {
-        this.authEnabled = options.authEnabled();
+        voiceAccess = options.voiceAccess();
+        this.authEnabled = options.authEnabled() || voiceAccess != null;
         this.authDevices = options.authDevices();
         this.maxConnections = options.maxConnections();
         this.connectionQuota = options.connectionQuota() == null
@@ -159,7 +161,7 @@ final class GatewayHandshakeHandler {
 
     private void expire(GatewayConnection st) {
         synchronized (this) {
-            if (st.rejecting || st.ctx != null || System.nanoTime() - st.helloDeadlineNanos < 0 || !detach(st)) return;
+            if (st.ctx != null || System.nanoTime() - st.helloDeadlineNanos < 0 || !detach(st)) return;
         }
         finish(st, "hello deadline exceeded");
     }
@@ -167,6 +169,7 @@ final class GatewayHandshakeHandler {
     private synchronized boolean detach(GatewayConnection st) {
         if (st == null || !isCurrent(st)) return false;
         st.closed = true;
+        if (st.lease != null) st.lease.stop();
         downlink.release(st.writer);
         activeConnections.decrementAndGet();
         connectionQuota.release(st.quotaSubject);
@@ -209,6 +212,10 @@ final class GatewayHandshakeHandler {
 
     private void reject(GatewayConnection st, String code, String message, String reason) {
         st.rejecting = true;
+        if (voiceAccess != null) {
+            // A stuck error write must not retain the member or pending slot.
+            scheduler.schedule(() -> Thread.startVirtualThread(() -> terminate(st, reason)), 1, TimeUnit.SECONDS);
+        }
         try {
             downlink.bind(st.writer, st, () -> OutboundFrame.Claim.SEND, result -> {
                 if (result == OutboundFrame.Result.WRITTEN) {
@@ -235,8 +242,60 @@ final class GatewayHandshakeHandler {
      * hello：接入策略校验（M1，authEnabled 时）→ SessionRegistry 取会话，不存在则新建 →
      * 回 ready（sessionId 以服务端采纳为准）。鉴权失败：error(BAD_AUTH) + close(4001)。
      */
+    boolean invited() { return voiceAccess != null; }
+
+    boolean permitted(GatewayConnection st, String type) {
+        if (voiceAccess == null) return true;
+        if ("hello".equals(type)) {
+            if (st.helloStarted.compareAndSet(false, true)) return true;
+        } else if (st.ready) return true;
+        terminate(st, "BAD_AUTH");
+        return false;
+    }
+
+    private void terminate(GatewayConnection st, String reason) {
+        if (!detach(st)) return;
+        if (st.ctx != null && !"QUOTA_EXCEEDED".equals(reason)) registry.remove(st.ctx.sessionId());
+        Thread.startVirtualThread(() -> downlink.closePolicy(st.session, reason));
+        Thread.startVirtualThread(st::close);
+    }
+
+    private boolean bindTicket(GatewayConnection st, Map<String, Object> payload) {
+        if (!(payload.get("deviceId") instanceof String device) || device.isBlank()
+                || !(payload.get("authToken") instanceof String ticket) || ticket.isBlank()) {
+            reject(st, "BAD_AUTH", "missing credentials", "BAD_AUTH");
+            return false;
+        }
+        try {
+            var identity = voiceAccess.consume(ticket, device);
+            if (!device.equals(identity.deviceId()) || identity.memberId().isBlank() || !voiceAccess.active(identity)) {
+                reject(st, "DEVICE_REVOKED", "inactive device", "DEVICE_REVOKED");
+                return false;
+            }
+            synchronized (this) {
+                if (!isCurrent(st)) return false;
+                if (connectionQuota.tryAcquire(identity.memberId())) {
+                    connectionQuota.release(st.quotaSubject);
+                    st.quotaSubject = identity.memberId();
+                    st.deviceId = device;
+                    st.lease = new VoiceLease(voiceAccess, identity, reason -> terminate(st, reason), scheduler);
+                    return true;
+                }
+            }
+            reject(st, "TOO_MANY_CONNECTIONS", "member connection limit", "TOO_MANY_CONNECTIONS");
+        } catch (com.autovoice.server.contracts.invite.InviteDenied denied) {
+            String code = "device_revoked".equals(denied.code()) ? "DEVICE_REVOKED" : "BAD_AUTH";
+            reject(st, code, "ticket denied", code);
+        } catch (RuntimeException unavailable) {
+            terminate(st, "ACCESS_UNAVAILABLE");
+        }
+        return false;
+    }
+
     void onHello(WebSocketSession session, GatewayConnection st, Map<String, Object> payload) {
-        if (authEnabled) {
+        if (voiceAccess != null) {
+            if (!bindTicket(st, payload)) return;
+        } else if (authEnabled) {
             String deviceId = payload.get("deviceId") != null ? String.valueOf(payload.get("deviceId")) : null;
             String authToken = payload.get("authToken") != null ? String.valueOf(payload.get("authToken")) : null;
             String expected = deviceId == null ? null : authDevices.get(deviceId);
@@ -265,6 +324,7 @@ final class GatewayHandshakeHandler {
             }
             LOG.info("authenticated device {} session {}", deviceId, session.getId());
         }
+        String owner = st.lease == null ? st.deviceId : st.lease.owner();
         String sessionState = "new"; // D15a:new | resumed | reset
         if (st.ctx == null) {
             Object sessionIdRaw = payload.get("sessionId");
@@ -273,18 +333,19 @@ final class GatewayHandshakeHandler {
                 // D02a：鉴权开启时按所有者 + 恢复凭据恢复会话,恢复凭据不写日志
                 String resumeToken = payload.get("resumeToken") != null
                         ? String.valueOf(payload.get("resumeToken")) : null;
-                SessionRegistry.ResumeResult result = registry.resume(sessionId, st.deviceId, resumeToken);
+                SessionRegistry.ResumeResult result = registry.resume(sessionId, owner, resumeToken);
                 switch (result) {
                     case OK -> {
                         st.ctx = registry.get(sessionId);
+                        if (st.ctx == null) { terminate(st, "SESSION_RECOVER_DENIED"); return; }
                         sessionState = "resumed";
                     }
-                    case NOT_FOUND -> st.ctx = registry.create(VoiceGatewayHandler.DEFAULT_LANGUAGE, st.deviceId);
+                    case NOT_FOUND -> st.ctx = registry.create(VoiceGatewayHandler.DEFAULT_LANGUAGE, owner);
                     case EXPIRED -> {
                         // D15a:过期会话明确报告 reset(而非直接关闭)——客户端据此清理本地
                         // 状态(会话/候选列表),避免界面继续显示服务端已不认识的列表
                         LOG.warn("session expired for deviceId={}; issuing reset", st.deviceId);
-                        st.ctx = registry.create(VoiceGatewayHandler.DEFAULT_LANGUAGE, st.deviceId);
+                        st.ctx = registry.create(VoiceGatewayHandler.DEFAULT_LANGUAGE, owner);
                         sessionState = "reset";
                     }
                     case OWNER_MISMATCH, BAD_CREDENTIAL -> {
@@ -295,16 +356,20 @@ final class GatewayHandshakeHandler {
                 }
             } else {
                 // 兼容路径:鉴权关闭(demo/本地)时按 sessionId 直接恢复,行为与历史一致
-                SessionContext ctx = registry.get(sessionId == null ? "" : sessionId);
+                SessionContext ctx = authEnabled ? null : registry.get(sessionId == null ? "" : sessionId);
                 if (ctx == null) {
                     ctx = authEnabled
-                            ? registry.create(VoiceGatewayHandler.DEFAULT_LANGUAGE, st.deviceId)
+                            ? registry.create(VoiceGatewayHandler.DEFAULT_LANGUAGE, owner)
                             : registry.create(VoiceGatewayHandler.DEFAULT_LANGUAGE);
                 } else if (sessionId != null && !sessionId.isBlank()) {
                     sessionState = "resumed";
                 }
                 st.ctx = ctx;
             }
+        }
+        if (st.closed) {
+            if (voiceAccess != null) registry.remove(st.ctx.sessionId());
+            return;
         }
         if (st.navigation == null) {
             st.navigation = GatewayNavigationGuards.negotiate(st.ctx,payload,navigationTurns,
@@ -379,6 +444,7 @@ final class GatewayHandshakeHandler {
         if (!capabilities.isEmpty()) ready.put("capabilities", capabilities);
         // 时钟同步：携带服务器墙钟毫秒，客户端据此估算时钟偏移（设备端 telemetry 统一换算服务器时钟）
         ready.put("serverTime", System.currentTimeMillis());
+        st.ready = true;
         downlink.send(session, "ready", ready);
         st.turnTerminal = st.terminalOffered;
     }

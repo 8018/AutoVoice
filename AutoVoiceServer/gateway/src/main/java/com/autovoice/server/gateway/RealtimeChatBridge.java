@@ -201,6 +201,7 @@ final class RealtimeChatBridge implements AutoCloseable {
 
     private void append(Generation generation, byte[] pcm) {
         try {
+            if (!connection.chargeAudio(pcm.length)) return true;
             generation.session.appendAudio(pcm);
             if (++generation.frames == 1) trace(generation, "first_uplink");
         } catch (RuntimeException failure) {
@@ -231,6 +232,13 @@ final class RealtimeChatBridge implements AutoCloseable {
 
     private void open(SessionContext snapshot, Generation generation) {
         try {
+            if (!live(generation) || !connection.chargeModel()) return;
+            if (connection.lease != null) {
+                var renewal = scheduler.scheduleAtFixedRate(() -> Thread.startVirtualThread(() -> {
+                    if (live(generation)) connection.chargeModel();
+                }), 60, 60, TimeUnit.SECONDS);
+                generation.finished.whenComplete((ignored, failure) -> renewal.cancel(false));
+            }
             var session = Objects.requireNonNull(provider.openRealtimeChat(snapshot, sink(generation)));
             synchronized (this) {
                 if (!live(generation)) {

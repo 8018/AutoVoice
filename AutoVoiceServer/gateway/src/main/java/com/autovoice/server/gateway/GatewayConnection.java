@@ -42,6 +42,17 @@ final class GatewayConnection {
     final WebSocketSession session;
     final Object dialogueGate = new Object();
     volatile boolean closed;
+    volatile VoiceLease lease;
+    volatile boolean ready;
+    final java.util.concurrent.atomic.AtomicBoolean helloStarted = new java.util.concurrent.atomic.AtomicBoolean();
+
+    boolean chargeModel() {
+        return !closed && (lease == null || lease.model());
+    }
+
+    boolean chargeAudio(int bytes) {
+        return !closed && (lease == null || lease.audio(bytes));
+    }
     volatile boolean rejecting;
     volatile boolean dialogueNegotiated;
     GatewayNavigationGuards.Negotiated navigation;
@@ -285,6 +296,11 @@ final class GatewayConnection {
             capture = null;
             anonymous = null;
         }
+        if (lease != null) {
+            // A provider cancellation or conversation cleanup may block independently of the others.
+            Thread.startVirtualThread(() -> cleanup(realtimeChat::close));
+            Thread.startVirtualThread(() -> cancelStream(stream));
+        }
         change.wake();
         revoke(change);
         taskContexts.clear();
@@ -304,12 +320,12 @@ final class GatewayConnection {
         news.clear();
         travelReady.clear();
         try {
-            cancelStream(stream);
+            if (lease == null) cancelStream(stream);
             for (var slot : change.released()) {
                 if (slot.work() != null) slot.work().cancelUnstarted();
             }
         } finally {
-            cleanup(realtimeChat::close);
+            if (lease == null) cleanup(realtimeChat::close);
             connExecutor.shutdownNow();
         }
     }

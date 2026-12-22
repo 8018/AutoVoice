@@ -41,9 +41,10 @@ final class GatewayTtsEndpoint implements AutoCloseable {
 
     boolean supportsStreaming() { return provider instanceof TtsProvider.Streaming; }
 
-    void request(WriterHandle handle, SessionContext context,
+    void request(GatewayConnection st, SessionContext context,
                  Map<String, Object> payload) {
         if (context == null) return; // A valid hello is required before business requests.
+        var handle = st.writer;
         String text = String.valueOf(payload.get("text"));
         String segmentId = payload.get("segmentId") != null
                 ? String.valueOf(payload.get("segmentId")) : null;
@@ -56,8 +57,10 @@ final class GatewayTtsEndpoint implements AutoCloseable {
                 ? String.valueOf(payload.get("utteranceId")) : "";
         try {
             boolean stream = Boolean.TRUE.equals(payload.get("stream")) && segmentId != null;
-            downlink.drain.execute(executor, () -> synthesizeAndSend(handle, context,
-                    ContentSafety.blocked("tts", text) ? ContentSafety.REFUSAL : text, segmentId, utteranceId, stream));
+            downlink.drain.execute(executor, () -> {
+                if (downlink.current(handle) && st.chargeModel()) synthesizeAndSend(handle, context,
+                        ContentSafety.blocked("tts", text) ? ContentSafety.REFUSAL : text, segmentId, utteranceId, stream);
+            });
         } catch (RejectedExecutionException error) {
             downlink.ttsError(handle, context, segmentId, "TTS_BUSY", "tts queue is full");
         }
@@ -69,9 +72,11 @@ final class GatewayTtsEndpoint implements AutoCloseable {
         var stopped = new java.util.concurrent.atomic.AtomicBoolean();
         try {
             if (stream && provider instanceof TtsProvider.Streaming streaming) {
+                long started = System.nanoTime();
                 var seq = new java.util.concurrent.atomic.AtomicInteger();
                 streaming.streamPcm(text, context, utteranceId, bytes -> {
-                    if (stopped.get() || !downlink.current(handle)
+                    if (System.nanoTime() - started >= TimeUnit.SECONDS.toNanos(60)
+                            || stopped.get() || !downlink.current(handle)
                             || !downlink.sendTts(handle, context, segmentId, Map.of("segmentId", segmentId,
                                 "mime", "audio/pcm", "seq", seq.getAndIncrement(), "last", false,
                                 "dataBase64", Base64.getEncoder().encodeToString(bytes)))) {
