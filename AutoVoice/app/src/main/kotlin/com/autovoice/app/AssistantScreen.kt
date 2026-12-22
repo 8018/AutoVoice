@@ -251,7 +251,9 @@ internal fun AssistantScreen(
                         modifier = Modifier.fillMaxWidth(),
                     ) {
                         Box(Modifier.padding(horizontal = 14.dp, vertical = 12.dp)) {
-                            ReplyBody(
+                            if (state.chatError != null) {
+                                Text(displayedError, color = Color(0xFFFEE2E2), fontSize = 14.sp, lineHeight = 20.sp)
+                            } else ReplyBody(
                                 text = displayedError,
                                 turn = null,
                                 complete = true,

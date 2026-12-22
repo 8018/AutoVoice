@@ -334,7 +334,6 @@ class MicrophoneRouter(
         if (chatLocked == enabled) return false
         if (enabled && recording) cancelTurn(rearm = false)
         chatLocked = enabled
-        updateState { it.copy(chatMode = enabled) }
         if (enabled) {
             capture.setFollowUpListening(false)
             capture.setOpenMicBargeInListening(false)

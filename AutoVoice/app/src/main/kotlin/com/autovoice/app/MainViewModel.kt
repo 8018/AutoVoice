@@ -160,7 +160,7 @@ class MainViewModel internal constructor(
     constructor(application: Application) : this(application, readConfiguration = ::loadEngineConfiguration)
 
     private val session: VoiceSession? get() = sessions.session
-    private var foreground = false
+    @Volatile private var foreground = false
     val vehicleState = MockVehicleState()
 
     fun controlClimate(actions: String) {
@@ -488,7 +488,7 @@ class MainViewModel internal constructor(
         return session?.startAssistantInput(_uiState.value.simulatedDoa) == true
     }
 
-    internal fun endAssistantInput() {
+    @Synchronized internal fun endAssistantInput() {
         if (chat.isChatMode) setChatMode(false) else {
             session?.cancelManualInput()
             session?.exitCurrentDialogue()
@@ -541,13 +541,13 @@ class MainViewModel internal constructor(
 
     fun onBackground() {
         foreground = false
-        if (chat.isChatMode) setChatMode(false)
+        setChatMode(false)
         vehicleContext.stopRefresh()
         session?.onBackground()
     }
 
     fun onPermissionDenied() {
-        if (chat.isChatMode) setChatMode(false)
+        setChatMode(false)
         session?.onPermissionDenied()
     }
     fun clearPermissionHint() = onAudioPermissionGranted()
@@ -560,11 +560,12 @@ class MainViewModel internal constructor(
     @Volatile private var chatGeneration = 0L
 
     @Synchronized private fun setChatMode(enabled: Boolean, error: String? = null) {
-        if (chat.isChatMode == enabled) return
+        if (chat.isChatMode == enabled || enabled && !foreground) return
         val started = System.nanoTime()
         val owner = session
         if (!chat.setChatMode(enabled)) {
-            _uiState.update { it.copy(chatError = "麦克风启动失败，请检查权限后重新进入闲聊") }
+            _uiState.update { it.copy(chatError = "麦克风启动失败，请检查权限后重新进入闲聊",
+                chatReady = false, recording = false, sessionState = VoiceUiPhase.IDLE, followUp = FollowUpPhase.NONE) }
             return
         }
         val generation = ++chatGeneration

@@ -12,6 +12,25 @@ import org.junit.jupiter.api.Test
 class VoiceEngineLifecycleTest {
     private val config = EngineConfig.fromJson("""{"mode":"offline","cloud":{"enabled":false,"gatewayUrl":"","waitMs":10},"local":{"asr":"fake","nlu":"rules"}}""")
 
+    @Test fun chatCommandPublishesLatestCaptureEvenWhenIoCollectorIsBehind() = runBlocking {
+        val runtime = Runtime()
+        val engine = DefaultVoiceEngine { _, _, _ -> runtime.resources }
+        engine.initialize(config)
+        try {
+            repeat(50) {
+                assertTrue(engine.setRealtimeInput(true, MONO_INPUT_ZONE))
+                assertEquals(CaptureState(chatMode = true, recording = true), engine.captureState.value)
+                assertTrue(engine.setRealtimeInput(false, MONO_INPUT_ZONE))
+                assertEquals(CaptureState(), engine.captureState.value)
+            }
+            runtime.failedBeforeReturn = true
+            assertTrue(engine.setRealtimeInput(true, MONO_INPUT_ZONE))
+            assertEquals(CaptureState(), engine.captureState.value)
+        } finally {
+            engine.release()
+        }
+    }
+
     @Test fun concurrentInitializeSharesResourcesAndReleaseDrainsListeners() = runBlocking {
         val opened = AtomicInteger()
         val runtime = Runtime()
@@ -168,9 +187,16 @@ class VoiceEngineLifecycleTest {
         val stopped = CompletableDeferred<Unit>()
         var closes = 0
         var recognitionEnabled = false
+        var failedBeforeReturn = false
         private val capture = FakeCapture()
         val resources = EngineRuntime(
             capture = object : EngineCapture by capture {
+                override fun setRealtimeInput(enabled: Boolean, doa: Int): Boolean {
+                    capture.captureState.value = CaptureState(chatMode = enabled)
+                    capture.captureState.value = if (enabled && !failedBeforeReturn)
+                        CaptureState(chatMode = true, recording = true) else CaptureState()
+                    return true
+                }
                 override fun stopRecording() {
                     capture.stopRecording()
                     stopped.complete(Unit)

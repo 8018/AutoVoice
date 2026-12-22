@@ -52,8 +52,10 @@ internal class DefaultVoiceEngine(
             val opened = open(config, events) { availability -> events.availability(availability) }
             val publish = synchronized(lock) { runtime = opened; closing == null }
             if (publish) {
-                capture.value = opened.capture.captureState.value
-                captureObservation = scope.launch { opened.capture.captureState.collect { capture.value = it } }
+                publishCapture(opened.capture)
+                captureObservation = scope.launch {
+                    opened.capture.captureState.collect { publishCapture(opened.capture) }
+                }
                 events.initialized(opened.availability)
             }
             events.snapshot
@@ -165,7 +167,17 @@ internal class DefaultVoiceEngine(
     override fun finishManualInput() = useRuntime(Unit) { it.capture.finishManualInput() }
     override fun cancelManualInput() = useRuntime(Unit) { it.capture.cancelManualInput() }
     override fun setRoute(route: MicrophoneRoute) = useRuntime(Unit) { it.capture.setRoute(route) }
-    override fun setRealtimeInput(enabled: Boolean, doa: Int) = useRuntime(false) { it.capture.setRealtimeInput(enabled, doa) }
+    // A delayed IO notification can describe a previous command or a partial microphone start.
+    // Serialize sampling and publication, always reading the source at publication time.
+    private fun publishCapture(source: EngineCapture) = synchronized(capture) {
+        capture.value = source.captureState.value
+    }
+
+    override fun setRealtimeInput(enabled: Boolean, doa: Int) = useRuntime(false) { runtime ->
+        val applied = runtime.capture.setRealtimeInput(enabled, doa)
+        publishCapture(runtime.capture)
+        applied
+    }
     override fun setInputZone(doa: Int) = useRuntime(Unit) { it.capture.setInputZone(doa) }
     override fun setPlaybackSpeaking(speaking: Boolean) = useRuntime(Unit) { it.capture.setPlaybackSpeaking(speaking) }
     override fun permissionChanged(granted: Boolean) = useRuntime(Unit) { runtime ->
