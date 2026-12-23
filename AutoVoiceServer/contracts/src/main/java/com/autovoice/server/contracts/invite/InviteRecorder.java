@@ -33,17 +33,39 @@ public final class InviteRecorder implements TelemetryRecorder {
         return new InviteRecorder(downstream, owner);
     }
 
+    @Override public boolean capturesTranscripts() {
+        return store != null && store.capturesTranscripts();
+    }
+
     @Override public void record(String raw, TelemetryEvent event) {
         if (owner == null || raw == null || raw.isBlank() || event == null) return;
         String key = owner.telemetryId(raw);
+        store.record(key, bindEvent(key, event));
+    }
+
+    @Override public void recordRecognition(String raw, TelemetryEvent event, String transcript) {
+        if (owner == null || raw == null || raw.isBlank() || event == null) return;
+        String key = owner.telemetryId(raw);
+        TelemetryEvent bound = bindEvent(key, event);
+        if (capturesTranscripts()) {
+            store.recordRecognition(key, bound, transcript);
+        } else {
+            store.record(key, bound);
+        }
+    }
+
+    private TelemetryEvent bindEvent(String key, TelemetryEvent event) {
         var payload = new HashMap<>(event.payload());
-        payload.keySet().removeAll(List.of("text", "reply", "error", "eventUid", "event_uid",
+        payload.keySet().removeAll(List.of("error", "eventUid", "event_uid",
                 "member_id", "device_id", "subject"));
+        if (!capturesTranscripts()) {
+            payload.keySet().removeAll(List.of("text", "reply", "asrText", "llmText", "speakText", "ttsText"));
+        }
         payload.put("recordId", key);
         payload.put("deviceId", owner.deviceId());
         payload.put("memberId", owner.memberId());
-        store.record(key, new TelemetryEvent(event.stage(), event.tsMs(), event.level(), payload,
+        return new TelemetryEvent(event.stage(), event.tsMs(), event.level(), payload,
                 owner.memberId(), event.session(), key, event.request(), event.configVersion(),
-                event.result(), event.reason(), event.sessionId(), key, event.seq()));
+                event.result(), event.reason(), event.sessionId(), key, event.seq());
     }
 }

@@ -96,6 +96,7 @@ public class TelemetryV2QueryService implements TelemetryV2LivePublisher {
             + "llm_total_ms, llm_ttft_ms, arbiter_wait_ms, tts_synth_ms, tts_startup_ms, latency_state, "
             + "has_late_event, has_bad_payload, has_conflict, clock_skew_ms, asr_cloud, asr_local, "
             + "audio_path, revision, created_ms, updated_ms";
+    private static final String FACT_COLUMNS_WITH_REPLY = FACT_COLUMNS + ", reply_text";
 
     private final TelemetryProperties props;
     private final LiveTailBroker broker;
@@ -736,19 +737,20 @@ public class TelemetryV2QueryService implements TelemetryV2LivePublisher {
                 return out;
             }
             Connection c = tx.c;
-            Where base = turnsWhere(query, rawAuthorized, null);
+            boolean hasReply = tx.hasColumn(FACTS, "reply_text");
+            Where base = turnsWhere(query, rawAuthorized, hasReply, null);
             long total = countFacts(c, base);
             List<Map<String, Object>> items = new ArrayList<>();
             boolean more = false;
             if (total > 0) {
-                Where page = turnsWhere(query, rawAuthorized, cursor);
-                try (PreparedStatement ps = c.prepareStatement("SELECT " + FACT_COLUMNS + " FROM v2_turn_facts"
+                Where page = turnsWhere(query, rawAuthorized, hasReply, cursor);
+                try (PreparedStatement ps = c.prepareStatement("SELECT " + factColumns(hasReply) + " FROM v2_turn_facts"
                         + page.sql() + " ORDER BY start_epoch_ms DESC, turn_id DESC LIMIT ?")) {
                     bind(ps, page.args);
                     ps.setInt(page.args.size() + 1, query.limit() + 1);
                     try (ResultSet rs = ps.executeQuery()) {
                         while (rs.next()) {
-                            if (items.size() < query.limit()) items.add(factMap(rs, rawAuthorized));
+                            if (items.size() < query.limit()) items.add(factMap(rs, rawAuthorized, hasReply));
                             else {
                                 more = true;
                                 break;
@@ -769,7 +771,7 @@ public class TelemetryV2QueryService implements TelemetryV2LivePublisher {
         });
     }
 
-    private Where turnsWhere(TurnsQuery q, boolean rawAuthorized, Cursor cursor) {
+    private Where turnsWhere(TurnsQuery q, boolean rawAuthorized, boolean hasReply, Cursor cursor) {
         Where w = factsWhere(q.filter());
         if (q.q() != null) {
             String pattern = "%" + escapeLike(q.q()) + "%";
@@ -783,6 +785,10 @@ public class TelemetryV2QueryService implements TelemetryV2LivePublisher {
                 clause.append(" OR asr_cloud LIKE ? ESCAPE '\\' OR asr_local LIKE ? ESCAPE '\\'");
                 args.add(pattern);
                 args.add(pattern);
+                if (hasReply) {
+                    clause.append(" OR reply_text LIKE ? ESCAPE '\\'");
+                    args.add(pattern);
+                }
             }
             clause.append(")");
             w.add(clause.toString(), args.toArray());
@@ -844,13 +850,14 @@ public class TelemetryV2QueryService implements TelemetryV2LivePublisher {
         return read(tx -> {
             if (!tx.has(FACTS)) throw new NotFound("turn not found");
             Connection c = tx.c;
+            boolean hasReply = tx.hasColumn(FACTS, "reply_text");
             Map<String, Object> fact;
-            try (PreparedStatement ps = c.prepareStatement("SELECT " + FACT_COLUMNS
+            try (PreparedStatement ps = c.prepareStatement("SELECT " + factColumns(hasReply)
                     + " FROM v2_turn_facts WHERE turn_id = ?")) {
                 ps.setString(1, turnId);
                 try (ResultSet rs = ps.executeQuery()) {
                     if (!rs.next()) throw new NotFound("turn not found");
-                    fact = factMap(rs, rawAuthorized);
+                    fact = factMap(rs, rawAuthorized, hasReply);
                 }
             }
             List<Map<String, Object>> events = List.of();
@@ -890,7 +897,11 @@ public class TelemetryV2QueryService implements TelemetryV2LivePublisher {
         });
     }
 
-    private Map<String, Object> factMap(ResultSet rs, boolean rawAuthorized) throws SQLException {
+    private static String factColumns(boolean hasReply) {
+        return hasReply ? FACT_COLUMNS_WITH_REPLY : FACT_COLUMNS;
+    }
+
+    private Map<String, Object> factMap(ResultSet rs, boolean rawAuthorized, boolean hasReply) throws SQLException {
         LinkedHashMap<String, Object> m = new LinkedHashMap<>();
         m.put("turnId", rs.getString("turn_id"));
         m.put("sessionId", rs.getString("session_id"));
@@ -929,6 +940,7 @@ public class TelemetryV2QueryService implements TelemetryV2LivePublisher {
         m.put("clockSkewMs", nullableLong(rs, "clock_skew_ms"));
         m.put("asrCloud", transcript(rs.getString("asr_cloud"), rawAuthorized));
         m.put("asrLocal", transcript(rs.getString("asr_local"), rawAuthorized));
+        if (hasReply) m.put("replyText", transcript(rs.getString("reply_text"), rawAuthorized));
         m.put("audioPath", rs.getString("audio_path"));
         m.put("revision", rs.getLong("revision"));
         m.put("createdMs", rs.getLong("created_ms"));
@@ -1526,16 +1538,17 @@ public class TelemetryV2QueryService implements TelemetryV2LivePublisher {
         String fl = blankToNull(flavor);
         return read(tx -> {
             if (!tx.has(FACTS)) return List.of();
+            boolean hasReply = tx.hasColumn(FACTS, "reply_text");
             Where w = new Where();
             if (d != null) w.add("device_id = ?", d);
             if (fl != null) w.add("app_flavor = ?", fl);
             List<Map<String, Object>> out = new ArrayList<>();
-            try (PreparedStatement ps = tx.c.prepareStatement("SELECT " + FACT_COLUMNS + " FROM v2_turn_facts"
+            try (PreparedStatement ps = tx.c.prepareStatement("SELECT " + factColumns(hasReply) + " FROM v2_turn_facts"
                     + w.sql() + " ORDER BY start_epoch_ms DESC, turn_id DESC LIMIT ?")) {
                 bind(ps, w.args);
                 ps.setInt(w.args.size() + 1, LiveTailBroker.SNAPSHOT_LIMIT);
                 try (ResultSet rs = ps.executeQuery()) {
-                    while (rs.next()) out.add(factMap(rs, true));
+                    while (rs.next()) out.add(factMap(rs, true, hasReply));
                 }
             }
             return out;
@@ -1563,15 +1576,16 @@ public class TelemetryV2QueryService implements TelemetryV2LivePublisher {
                 List<String> chunk = ids.subList(start, Math.min(ids.size(), start + 400));
                 List<Map<String, Object>> page = read(tx -> {
                     if (!tx.has(FACTS)) return List.of();
+                    boolean hasReply = tx.hasColumn(FACTS, "reply_text");
                     Where w = new Where();
                     w.add("turn_id IN (" + placeholders(chunk.size()) + ")", chunk.toArray(new Object[0]));
                     List<Map<String, Object>> out = new ArrayList<>();
-                    try (PreparedStatement ps = tx.c.prepareStatement("SELECT " + FACT_COLUMNS
+                    try (PreparedStatement ps = tx.c.prepareStatement("SELECT " + factColumns(hasReply)
                             + " FROM v2_turn_facts" + w.sql()
                             + " ORDER BY start_epoch_ms DESC, turn_id DESC")) {
                         bind(ps, w.args);
                         try (ResultSet rs = ps.executeQuery()) {
-                            while (rs.next()) out.add(factMap(rs, true));
+                            while (rs.next()) out.add(factMap(rs, true, hasReply));
                         }
                     }
                     return out;
@@ -1593,6 +1607,7 @@ public class TelemetryV2QueryService implements TelemetryV2LivePublisher {
     private static final class Tx {
         final Connection c;
         private final Map<String, Boolean> tableCache = new LinkedHashMap<>();
+        private final Map<String, Set<String>> columnCache = new LinkedHashMap<>();
 
         Tx(Connection c) {
             this.c = c;
@@ -1612,6 +1627,20 @@ public class TelemetryV2QueryService implements TelemetryV2LivePublisher {
                 tableCache.put(table, cached);
             }
             return cached;
+        }
+
+        boolean hasColumn(String table, String column) throws SQLException {
+            if (!has(table)) return false;
+            Set<String> cols = columnCache.get(table);
+            if (cols == null) {
+                cols = new HashSet<>();
+                try (Statement st = c.createStatement();
+                     ResultSet rs = st.executeQuery("PRAGMA table_info(" + table + ")")) {
+                    while (rs.next()) cols.add(rs.getString("name").toLowerCase(java.util.Locale.ROOT));
+                }
+                columnCache.put(table, cols);
+            }
+            return cols.contains(column.toLowerCase(java.util.Locale.ROOT));
         }
     }
 

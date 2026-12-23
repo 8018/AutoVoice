@@ -7,6 +7,11 @@ public interface TelemetryRecorder {
 
     void record(String utteranceId, TelemetryEvent event);
 
+    /** Whether downstream telemetry storage explicitly opted into retaining L2 transcript/reply text. */
+    default boolean capturesTranscripts() {
+        return false;
+    }
+
     /** The ordinary event stays redacted. Only an explicitly enabled diagnostic store
      * may retain the separate recognition text in its restricted round view. */
     default void recordRecognition(String utteranceId, TelemetryEvent event, String transcript) {

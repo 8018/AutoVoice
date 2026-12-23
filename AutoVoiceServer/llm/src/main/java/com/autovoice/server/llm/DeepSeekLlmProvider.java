@@ -338,9 +338,18 @@ public final class DeepSeekLlmProvider implements LlmProvider, AutoCloseable {
                 gate.start();
                 Reply reply = callAndParse(text, safeContext, activeCall, utteranceId, submittedAt, requestBudgetMs, gate, recorder);
                 if (result.isDone() || deadlineExpired.get()) return;
-                recordResult(recorder, utteranceId, "info",
-                        Map.of("kind", reply.kind(),
-                                "durationMs", elapsedMs(start), "totalMs", elapsedMs(submittedAt)));
+                var fields = new java.util.LinkedHashMap<String, Object>();
+                fields.put("kind", reply.kind());
+                fields.put("durationMs", elapsedMs(start));
+                fields.put("totalMs", elapsedMs(submittedAt));
+                if (recorder.capturesTranscripts()) {
+                    String answer = reply.speakText() != null && !reply.speakText().isBlank()
+                            ? reply.speakText() : reply.text();
+                    if (answer != null && !answer.isBlank()) {
+                        fields.put("llmText", answer);
+                    }
+                }
+                recordResult(recorder, utteranceId, "info", Map.copyOf(fields));
                 result.complete(reply);
             } catch (IOException | RuntimeException e) {
                 if (result.isDone() || deadlineExpired.get()) return;
