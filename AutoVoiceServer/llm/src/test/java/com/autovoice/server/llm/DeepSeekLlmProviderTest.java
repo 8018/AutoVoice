@@ -326,6 +326,33 @@ class DeepSeekLlmProviderTest {
         assertTrue(body.path("stream").isBoolean()); // stream=false
     }
 
+    @Test void negatedWindowRejectsAnUnsolicitedInverseAction() throws Exception {
+        var response = mapper.createObjectNode();
+        response.putArray("choices").addObject().putObject("message").putArray("tool_calls")
+                .addObject().put("id", "inv").put("type", "function").putObject("function")
+                .put("name", "car_control").put("arguments", "{\"domain\":\"window\",\"action\":\"power_off\"}");
+        server.enqueue(new MockResponse().setBody(response.toString()));
+        var failure = assertThrows(CompletionException.class,
+                () -> provider.chat("别 打开车窗", ctx("neg"), "turn-neg").join());
+        assertTrue(failure.getCause().getMessage().contains("unsupported"));
+    }
+
+    @Test void negatedWindowCommandsCannotDispatchCarControl() throws Exception {
+        for (String text : java.util.List.of("别打开车窗。", "不要把车窗关上", "请别降下左前车窗", "车窗不要开")) {
+            server.enqueue(new MockResponse().setBody(fixture("deepseek-llm-reply.json")));
+            Reply reply = provider.chat(text, ctx("neg")).get(5, TimeUnit.SECONDS);
+            org.junit.jupiter.api.Assertions.assertNull(reply.intent());
+            var request = mapper.readTree(server.takeRequest().getBody().readUtf8());
+            for (var tool : request.path("tools"))
+                org.junit.jupiter.api.Assertions.assertNotEquals("car_control", tool.at("/function/name").asText(), text);
+        }
+        for (String text : java.util.List.of("打开车窗", "分别打开左右车窗", "别开空调，打开车窗")) {
+            server.enqueue(new MockResponse().setBody(fixture("deepseek-llm-reply.json")));
+            provider.chat(text, ctx("pos")).get(5, TimeUnit.SECONDS);
+            assertTrue(mapper.readTree(server.takeRequest().getBody().readUtf8()).path("tools").toString().contains("car_control"));
+        }
+    }
+
     @Test void modelReceivesCachedCityAgeAccuracyAndExplicitCityPrecedence() throws Exception {
         server.enqueue(new MockResponse().setBody(fixture("deepseek-llm-reply.json")));
         long now = System.currentTimeMillis();
