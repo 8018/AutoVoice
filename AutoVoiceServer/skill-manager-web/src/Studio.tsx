@@ -14,6 +14,7 @@ interface Route { page: Page; target?: string }
 
 function parseRoute(raw: string, fallback: Page = 'skills'): Route {
   const hash = (raw || '').trim()
+  if (hash === '#skills/new') return { page: 'skills', target: '__new__' }
   if (hash.startsWith('#skills/')) return { page: 'skills', target: decodeURIComponent(hash.slice('#skills/'.length)) }
   if (hash === '#skills' || hash === '#studio' || hash === '') return { page: 'skills' }
   if (hash === '#tools') return { page: 'tools' }

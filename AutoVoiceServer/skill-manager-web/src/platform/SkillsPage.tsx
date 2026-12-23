@@ -140,6 +140,10 @@ export default function SkillsPage({ workspace, targetId, onSelect, onReload, on
       setLocalInfo('已保存草稿 v' + saved.summary.revision + '，未修改线上配置。')
       onNotice('已保存草稿 v' + saved.summary.revision + '，未修改线上配置。')
       await onReload()
+      if (creating) {
+        onSelect(saved.summary.id)
+        onNavigate('skills', '#skills/' + encodeURIComponent(saved.summary.id))
+      }
     } catch (error) {
       // Preserve unsaved edits; only offer retry or explicit reload.
       setLocalError(errorText(error, '保存失败'))
