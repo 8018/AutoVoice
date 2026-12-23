@@ -115,6 +115,17 @@ public final class DeepSeekLlmProvider implements LlmProvider, AutoCloseable {
     /** 车控 skill：结构化语义由模型以工具调用产出（skill 定义见 {@link #defaultTools()}）。 */
     static final String TOOL_NAME = VehicleAgentTools.CAR_CONTROL;
 
+    // Limit negation to a window action in the same clause. Never invert a
+    // negative instruction into an instruction to perform the opposite action.
+    private static final String WINDOW_NEGATION = "(?:(?<!分)别|不要|不用|不许|禁止|无需|不能|勿)";
+    private static final String WINDOW_ACTION = "(?:打开|[开关升降摇拉合])";
+    private static final String WINDOW_NOUN = "窗(?:户|子|玻璃)?";
+    private static final java.util.regex.Pattern NEGATED_WINDOW = java.util.regex.Pattern.compile(
+            WINDOW_NEGATION + "(?:再|去|帮我|给我|自动|把|将|请|先){0,5}"
+                    + "(?:" + WINDOW_ACTION + "[^，。！？、,;；!?]{0,8}窗"
+                    + "|[^，。！？、,;；!?]{0,6}" + WINDOW_NOUN + WINDOW_ACTION + ")"
+                    + "|" + WINDOW_NOUN + WINDOW_NEGATION + "(?:再|自动|去){0,3}" + WINDOW_ACTION);
+
     /** 退出当前普通语音对话；由客户端会话状态机执行，不关闭应用。 */
     static final String EXIT_DIALOGUE_TOOL_NAME = VehicleAgentTools.EXIT_DIALOGUE;
     static final String PLAN_TRAVEL_TOOL_NAME = VehicleAgentTools.PLAN_TRAVEL;
@@ -490,10 +501,18 @@ public final class DeepSeekLlmProvider implements LlmProvider, AutoCloseable {
             throws IOException {
         List<FunctionTool> compactTools = ToolSchemaCompactor.compact(request.tools());
         var invocation = ToolCapability.Invocation.from(ctx);
-        List<FunctionTool> requestToolSnapshot = List.copyOf(policy.visible(compactTools, ctx));
+        boolean negatedWindow = NEGATED_WINDOW.matcher(text.replaceAll("\\s+", "")).find();
+        List<FunctionTool> requestToolSnapshot = policy.visible(compactTools, ctx).stream()
+                .filter(tool -> !negatedWindow || !TOOL_NAME.equals(tool.name()))
+                .toList();
         AtomicInteger currentRound = new AtomicInteger();
         List<ObjectNode> messages = new ArrayList<>();
-        messages.add(systemMessage(ctx, requestToolSnapshot, request.prompt()));
+        ObjectNode system = systemMessage(ctx, requestToolSnapshot, request.prompt());
+        if (negatedWindow) {
+            system.put("content", system.path("content").asText()
+                    + "\n用户否定了车窗操作。保持车窗现状，不调用车控，不推断当前开关状态或声称执行了操作。");
+        }
+        messages.add(system);
         TurnContext.appendMessages(ctx, text, (role, content) ->
                 messages.add(MAPPER.createObjectNode().put("role", role).put("content", content)));
         TaskContext.appendMessages(ctx, (role, content) ->

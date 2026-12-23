@@ -6,6 +6,7 @@ import com.autovoice.server.skillmcp.McpToolException;
 import com.autovoice.server.skillmcp.McpToolSession;
 import com.autovoice.server.skillmcp.SkillConfig;
 import com.fasterxml.jackson.databind.JsonNode;
+import com.fasterxml.jackson.databind.node.ObjectNode;
 import okhttp3.*;
 import okio.Buffer;
 
@@ -78,6 +79,22 @@ final class EvaluationSources implements AutoCloseable {
         return new McpToolException(reason);
     }
 
+    // Mirror DatetimeMcpController defaults only at the fixture boundary. Keep raw
+    // arguments in the trace so explicit argument assertions still see the actual call.
+    static boolean matchesArguments(String source, String name, JsonNode actual, JsonNode expected) {
+        if (actual.equals(expected)) return true;
+        if (!"builtin-datetime".equals(source) || !"get_current_datetime".equals(name)
+                || !(actual instanceof ObjectNode a) || !(expected instanceof ObjectNode b)) return false;
+        return withDateDefaults(a).equals(withDateDefaults(b));
+    }
+
+    private static ObjectNode withDateDefaults(ObjectNode args) {
+        ObjectNode normalized = args.deepCopy();
+        if (!args.has("timezone")) normalized.put("timezone", "Asia/Shanghai");
+        if (!args.has("offsetDays")) normalized.put("offsetDays", 0);
+        return normalized;
+    }
+
     private String invoke(String source, String name, JsonNode arguments, FunctionTool tool) {
         long start = System.nanoTime();
         String status = "error";
@@ -99,7 +116,8 @@ final class EvaluationSources implements AutoCloseable {
                 var queue = fixtures.get(new Key(source,name));
                 var fixture = queue == null ? null : queue.poll();
                 if (fixture == null || !fixture.has("result")) throw reject("missing_fixture");
-                if (!arguments.equals(fixture.get("arguments"))) throw reject("fixture_arguments_mismatch");
+                if (!matchesArguments(source, name, arguments, fixture.get("arguments")))
+                    throw reject("fixture_arguments_mismatch");
                 value = fixture.get("result");
                 error = fixture.path("error").asBoolean();
             }

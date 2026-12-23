@@ -35,6 +35,20 @@ import static org.springframework.test.web.servlet.request.MockMvcRequestBuilder
 import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.status;
 
 class EvaluationParityTest {
+    @Test void dateDefaultsOnlyMatchTheBuiltinToolAndNeverChangeExplicitArguments() {
+        var yesterday = JSON.createObjectNode().put("offsetDays", -1);
+        var full = yesterday.deepCopy().put("timezone", "Asia/Shanghai");
+        String source = "builtin-datetime", tool = "get_current_datetime";
+        assertTrue(EvaluationSources.matchesArguments(source, tool, yesterday, full));
+        assertFalse(yesterday.has("timezone"));
+        assertTrue(EvaluationSources.matchesArguments(source, tool, JSON.createObjectNode(), full.deepCopy().put("offsetDays", 0)));
+        assertFalse(EvaluationSources.matchesArguments(source, tool, yesterday, full.deepCopy().put("timezone", "America/New_York")));
+        assertFalse(EvaluationSources.matchesArguments(source, tool, yesterday, full.deepCopy().put("offsetDays", 1)));
+        assertFalse(EvaluationSources.matchesArguments(source, tool, yesterday, full.deepCopy().put("extra", true)));
+        assertFalse(EvaluationSources.matchesArguments("other", tool, yesterday, full));
+        assertFalse(EvaluationSources.matchesArguments(source, "other", yesterday, full));
+    }
+
     @Test void modelOnlyNavigationClaimProducesAReadOnlyGatewayReply() throws Exception {
         var turns = JSON.createArrayNode().add(answer("已为你启动导航"));
         var request = run(manifest(8,false,"amap"),"replay",turns,JSON.createArrayNode(),Set.of());
