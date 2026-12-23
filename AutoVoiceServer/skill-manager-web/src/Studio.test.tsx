@@ -585,4 +585,67 @@ describe('Skill Platform V1 UI', () => {
     expect(within(diagnostic).getByText('用户选择 680 ms')).toBeVisible()
     expect(within(diagnostic).getByText('启动请求已受理 未采集')).toBeVisible()
   })
+
+  it('opens the new skill form on click and #skills/new without fetching /skills/new, then transitions after save', async () => {
+    const createdSummary = skillSummary({
+      id: 'commute-tip', revision: 1, activeRevision: null, range: 'weather', name: '通勤提醒',
+      description: '出门前提醒天气', instructions: '结合通勤时间提醒降雨', bindings: [], examples: [],
+      status: 'draft', bindingCount: 0, exampleCount: 0,
+    })
+    const createdDetail = {
+      summary: createdSummary,
+      revisions: [createdSummary],
+      activeRevision: null,
+      impacts: [],
+      tests: {},
+      lastRun: {},
+    }
+    let created = false
+    const calls = stubFetch(workspaceFixture(), (url, init) => {
+      const method = (init?.method || 'GET').toUpperCase()
+      if (url === '/api/admin/platform/workspace') {
+        const base = workspaceFixture()
+        return json(created ? { ...base, skills: [...base.skills, createdSummary] } : base)
+      }
+      if (url === '/api/admin/platform/skills' && method === 'POST') {
+        created = true
+        return json(createdDetail)
+      }
+      if (url === '/api/admin/platform/skills/commute-tip' && method === 'GET') {
+        return json(createdDetail)
+      }
+      if (url === '/api/admin/platform/skills/new' && method === 'GET') {
+        return json({ error: '技能不存在' }, 404)
+      }
+      return undefined
+    })
+
+    const user = userEvent.setup()
+    const first = render(<Studio dirty={{ current: false }} />)
+    await screen.findByLabelText('技能列表')
+    await user.click(screen.getByRole('button', { name: '＋ 新建技能' }))
+
+    expect(await screen.findByRole('heading', { name: '新建技能' })).toBeVisible()
+    expect(screen.getByLabelText('技能 ID')).toBeVisible()
+    expect(window.location.hash).toBe('#skills/new')
+    expect(calls.some(c => c.url === '/api/admin/platform/skills/new')).toBe(false)
+    expect(screen.queryByText('技能不存在')).toBeNull()
+
+    await user.type(screen.getByLabelText('技能 ID'), 'commute-tip')
+    await user.type(screen.getByLabelText('技能名称'), '通勤提醒')
+    await user.type(screen.getByLabelText('技能规则'), '结合通勤时间提醒降雨')
+    await user.click(screen.getByRole('button', { name: '保存草稿' }))
+
+    expect(await screen.findByRole('heading', { name: '通勤提醒' })).toBeVisible()
+    expect(window.location.hash).toBe('#skills/commute-tip')
+    expect(screen.queryByLabelText('技能 ID')).toBeNull()
+    first.unmount()
+
+    // Direct navigation / refresh on #skills/new also opens the creation form.
+    window.history.replaceState(null, '', '/#skills/new')
+    render(<Studio dirty={{ current: false }} />)
+    expect(await screen.findByRole('heading', { name: '新建技能' })).toBeVisible()
+    expect(screen.getByLabelText('技能 ID')).toBeVisible()
+    expect(calls.some(c => c.url === '/api/admin/platform/skills/new')).toBe(false)
+  })
 })

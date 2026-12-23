@@ -115,6 +115,7 @@ public class TelemetryService implements TelemetryRecorder, AutoCloseable {
     public TelemetryService(TelemetryProperties props, LongSupplier clock) {
         this.props = props;
         this.clock = clock;
+        this.qualityTranscripts = props.transcriptCaptureEnabled();
         this.store = new SqliteTelemetryStore(props.dbPath());
         this.store.init();
         this.v2Pipeline = props.v2Enabled() ? new BatchIngestPipeline(props) : null;
@@ -129,6 +130,11 @@ public class TelemetryService implements TelemetryRecorder, AutoCloseable {
     }
 
     // ---------- 写入（TelemetryRecorder） ----------
+
+    @Override
+    public boolean capturesTranscripts() {
+        return props.transcriptCaptureEnabled();
+    }
 
     /**
      * 记录单阶段事件：陌生 utteranceId 首见建 round 骨架（created_ms=now、start_ms=事件时刻），

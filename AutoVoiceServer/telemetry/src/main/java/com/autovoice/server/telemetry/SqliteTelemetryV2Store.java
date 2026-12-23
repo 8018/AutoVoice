@@ -46,7 +46,7 @@ public class SqliteTelemetryV2Store implements TelemetryRepository {
     };
     private static final String INSERT_RAW_SQL;
 
-    /** v2_turn_facts columns in contract order (all 41). */
+    /** v2_turn_facts columns in contract order (42, including reply_text). */
     private static final String[] FACT_COLUMNS = {
             "turn_id", "session_id", "device_id", "device_model", "app_flavor", "app_version",
             "config_version", "entry_type", "domain", "operation_id", "start_epoch_ms",
@@ -55,7 +55,7 @@ public class SqliteTelemetryV2Store implements TelemetryRepository {
             "ttfr_ms", "ttfa_ms", "local_nlu_ms", "cloud_asr_ms", "llm_total_ms", "llm_ttft_ms",
             "arbiter_wait_ms", "tts_synth_ms", "tts_startup_ms", "latency_state",
             "has_late_event", "has_bad_payload", "has_conflict", "clock_skew_ms", "asr_cloud",
-            "asr_local", "audio_path", "revision", "created_ms", "updated_ms"
+            "asr_local", "reply_text", "audio_path", "revision", "created_ms", "updated_ms"
     };
     private static final String SAVE_FACT_SQL;
 
@@ -141,6 +141,7 @@ public class SqliteTelemetryV2Store implements TelemetryRepository {
                 clock_skew_ms      INTEGER,
                 asr_cloud          TEXT,
                 asr_local          TEXT,
+                reply_text         TEXT,
                 audio_path         TEXT,
                 revision           INTEGER NOT NULL DEFAULT 1,
                 created_ms         INTEGER NOT NULL,
@@ -295,6 +296,7 @@ public class SqliteTelemetryV2Store implements TelemetryRepository {
         ensureColumn(c, "v2_raw_events", "app_flavor", "TEXT NOT NULL DEFAULT 'unknown'");
         ensureColumn(c, "v2_raw_events", "app_version", "TEXT NOT NULL DEFAULT ''");
         ensureColumn(c, "v2_raw_events", "config_version", "TEXT NOT NULL DEFAULT ''");
+        ensureColumn(c, "v2_turn_facts", "reply_text", "TEXT");
     }
 
     private static void ensureColumn(Connection c, String table, String column, String type)
@@ -493,6 +495,7 @@ public class SqliteTelemetryV2Store implements TelemetryRepository {
             setNullableLong(ps, i++, f.clockSkewMs());
             ps.setString(i++, f.asrCloud());
             ps.setString(i++, f.asrLocal());
+            ps.setString(i++, f.replyText());
             ps.setString(i++, f.audioPath());
             ps.setLong(i++, f.revision());
             ps.setLong(i++, f.createdMs());
@@ -540,6 +543,7 @@ public class SqliteTelemetryV2Store implements TelemetryRepository {
                 nullableLong(rs, "clock_skew_ms"),
                 rs.getString("asr_cloud"),
                 rs.getString("asr_local"),
+                rs.getString("reply_text"),
                 rs.getString("audio_path"),
                 rs.getLong("revision"),
                 rs.getLong("created_ms"),

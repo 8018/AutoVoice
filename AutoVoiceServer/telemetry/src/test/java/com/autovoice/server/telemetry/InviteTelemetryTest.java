@@ -73,6 +73,52 @@ class InviteTelemetryTest {
         assertFalse(records.toString().contains("private"));
     }
 
+    @Test void transcriptCaptureOptInRetainsTextAndRecognitionWhilePreservingIdentityAndErrorStrip(
+            @org.junit.jupiter.api.io.TempDir java.nio.file.Path dir) throws Exception {
+        var props = new TelemetryProperties(true, dir.resolve("capture.db").toString(),
+                dir.resolve("audio").toString(), 7, "", "admin", false, 100000, "viewer", true, true);
+        try (var target = new TelemetryService(props, System::currentTimeMillis)) {
+            var bound = InviteRecorder.bind(InviteRecorder.requireIdentity(target), ID);
+            assertTrue(bound.capturesTranscripts());
+            var cloudEvent = new com.autovoice.server.contracts.telemetry.TelemetryEvent(
+                    "cloud_asr", 1000L, "info", java.util.Map.of("backend", "classic", "text", "[redacted]", "error", "secret"));
+            bound.recordRecognition("turn-1", cloudEvent, "今天保定天气怎么样");
+            bound.record("turn-1", "llm", "info", java.util.Map.of("kind", "text", "llmText", "今天保定晴，最高6度。", "error", "hidden"));
+            bound.record("turn-2", "local_nlu", "info", java.util.Map.of("text", "退下", "intent", "conversation/exit_dialogue"));
+            assertTrue(target.v2Pipeline().awaitIdle(10_000));
+
+            String key1 = new UploadOwner(ID).turn("turn-1");
+            String key2 = new UploadOwner(ID).turn("turn-2");
+            var fact1 = target.v2Pipeline().store().findTurnFact(key1);
+            var fact2 = target.v2Pipeline().store().findTurnFact(key2);
+            assertNotNull(fact1);
+            assertEquals("今天保定天气怎么样", fact1.asrCloud());
+            assertEquals("今天保定晴，最高6度。", fact1.replyText());
+            assertNotNull(fact2);
+            assertEquals("退下", fact2.asrLocal());
+
+            var broker = new LiveTailBroker();
+            var queryService = new TelemetryV2QueryService(props, broker, new ObjectMapper());
+            try {
+                var adminDetail = queryService.detail(key1, true, true);
+                @SuppressWarnings("unchecked")
+                var adminFact = (java.util.Map<String, Object>) adminDetail.get("fact");
+                assertEquals("今天保定天气怎么样", adminFact.get("asrCloud"));
+                assertEquals("今天保定晴，最高6度。", adminFact.get("replyText"));
+                assertFalse(adminDetail.toString().contains("hidden"));
+
+                var viewerDetail = queryService.detail(key1, true, false);
+                @SuppressWarnings("unchecked")
+                var viewerFact = (java.util.Map<String, Object>) viewerDetail.get("fact");
+                assertEquals("[redacted]", viewerFact.get("asrCloud"));
+                assertEquals("[redacted]", viewerFact.get("replyText"));
+            } finally {
+                queryService.closeSummaryRefresher();
+                broker.close();
+            }
+        }
+    }
+
     @Test void v2NamespacesEvenIdenticalEventAndTurnIds() throws Exception {
         var raw = new ObjectMapper().readValue("""
                 {"events":[{"eventUid":"same:client:1","turnId":"same"}]}

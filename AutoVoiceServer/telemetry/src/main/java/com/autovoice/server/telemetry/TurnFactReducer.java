@@ -317,6 +317,8 @@ public final class TurnFactReducer {
 
         String asrCloud = latestTranscript(views, "cloud_asr");
         String asrLocal = latestTranscript(views, "local_asr");
+        if (asrLocal == null) asrLocal = latestTranscript(views, "local_nlu");
+        String replyText = latestReply(views);
 
         return new TurnFact(
                 turnId, sessionId, deviceId, deviceModel, appFlavor, appVersion, configVersion,
@@ -326,7 +328,7 @@ public final class TurnFactReducer {
                 lat.ttfrMs, lat.ttfaMs, lat.localNluMs, lat.cloudAsrMs, lat.llmTotalMs,
                 lat.llmTtftMs, lat.arbiterWaitMs, lat.ttsSynthMs, lat.ttsStartupMs,
                 latencyState, hasLateEvent, badPayload, hasConflict, clockSkewMs,
-                asrCloud, asrLocal, null, 0L, createdAt, updatedAt);
+                asrCloud, asrLocal, replyText, null, 0L, createdAt, updatedAt);
     }
 
     // ---------------------------------------------------------------------------------
@@ -741,10 +743,26 @@ public final class TurnFactReducer {
     }
 
     private static String latestTranscript(List<EventView> views, String stage) {
+        return latestText(views, stage, "text", "transcript", "asrText");
+    }
+
+    private static String latestReply(List<EventView> views) {
+        String ttsPlay = latestText(views, "tts_play_request", "text", "speakText", "ttsText");
+        if (ttsPlay != null) return ttsPlay;
+        String llm = latestText(views, "llm", "llmText", "speakText", "text");
+        if (llm != null) return llm;
+        String execute = latestText(views, "execute", "speakText", "text");
+        if (execute != null) return execute;
+        String synthReq = latestText(views, "tts_synth_request", "text", "ttsText");
+        if (synthReq != null) return synthReq;
+        return latestText(views, "tts_synth_ok", "text", "ttsText");
+    }
+
+    private static String latestText(List<EventView> views, String stage, String... keys) {
         String latest = null;
         for (EventView v : views) {
             if (!stage.equals(v.stage)) continue;
-            String text = firstNonBlankString(v.payload, "text", "transcript", "asrText");
+            String text = firstNonBlankString(v.payload, keys);
             if (text != null) latest = text;
         }
         if (latest == null) return null;

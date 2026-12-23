@@ -83,6 +83,11 @@ function LiveTurnCard({ turn, onOpen }: { turn: TurnSummary; onOpen: () => void 
               : transcript
             : "（空识别）"}
         </span>
+        {turn.replyText ? (
+          <span className="live-reply" title={turn.replyText}>
+            答：{turn.replyText === "[redacted]" ? "已脱敏" : turn.replyText}
+          </span>
+        ) : null}
         <span className="live-card-meta">
           <span>
             {labelDomain(turn.domain)} · <span className="mono">{turn.operationId || "—"}</span>

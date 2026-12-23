@@ -239,7 +239,7 @@ function TurnDetailView({
 
       <div className="detail-summary-grid">
         <div className="detail-summary-card detail-transcript">
-          <div className="detail-card-title">语音识别对比（受权视图）</div>
+          <div className="detail-card-title">识别与回答文本（受权视图）</div>
           <div className="kv-row">
             <span className="kv-key">云端 ASR</span>
             <span className="kv-value">{transcriptText(fact.asrCloud)}</span>
@@ -247,6 +247,10 @@ function TurnDetailView({
           <div className="kv-row">
             <span className="kv-key">本地 ASR</span>
             <span className="kv-value">{transcriptText(fact.asrLocal)}</span>
+          </div>
+          <div className="kv-row">
+            <span className="kv-key">回答文本</span>
+            <span className="kv-value">{transcriptText(fact.replyText)}</span>
           </div>
           <div className="kv-row">
             <span className="kv-key">业务动作</span>
@@ -736,6 +740,7 @@ export default function TurnsExplorer({
                       <th>入口</th>
                       <th>设备 / 渠道 / 版本</th>
                       <th>识别摘要</th>
+                      <th>回答文本</th>
                       <th>业务域 / 动作</th>
                       <th>最终路由</th>
                       <th>仲裁 / 执行 / 播放</th>
@@ -798,6 +803,15 @@ export default function TurnsExplorer({
                               {turn.latencyState === "invalid" ? (
                                 <span className="mini-flag mini-flag-bad">延迟非法</span>
                               ) : null}
+                            </div>
+                          </td>
+                          <td className="transcript-cell">
+                            <div className="transcript" title={turn.replyText ?? undefined}>
+                              {turn.replyText
+                                ? turn.replyText === "[redacted]"
+                                  ? "已脱敏"
+                                  : turn.replyText
+                                : "（无回答）"}
                             </div>
                           </td>
                           <td className="nowrap">

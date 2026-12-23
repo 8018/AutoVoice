@@ -199,10 +199,12 @@ public class LiveTailBroker {
     private static Map<String, Object> redact(Map<String, Object> turn) {
         boolean cloud = nonBlank(turn.get("asrCloud"));
         boolean local = nonBlank(turn.get("asrLocal"));
-        if (!cloud && !local) return turn;
+        boolean reply = nonBlank(turn.get("replyText"));
+        if (!cloud && !local && !reply) return turn;
         Map<String, Object> copy = new LinkedHashMap<>(turn);
         if (cloud) copy.put("asrCloud", REDACTED);
         if (local) copy.put("asrLocal", REDACTED);
+        if (reply) copy.put("replyText", REDACTED);
         return copy;
     }
 

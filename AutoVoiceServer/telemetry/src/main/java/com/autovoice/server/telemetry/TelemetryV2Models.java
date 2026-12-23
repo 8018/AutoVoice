@@ -106,10 +106,32 @@ public final class TelemetryV2Models {
             Long clockSkewMs,
             String asrCloud,
             String asrLocal,
+            String replyText,
             String audioPath,
             long revision,
             long createdMs,
             long updatedMs) {
+
+        /** Backward-compatible 41-argument constructor without replyText. */
+        public TurnFact(
+                String turnId, String sessionId, String deviceId, String deviceModel,
+                String appFlavor, String appVersion, String configVersion, String entryType,
+                String domain, String operationId, long startEpochMs, Long endEpochMs,
+                long bucket5m, String arbiterState, String executionState, String playbackState,
+                String primaryFailure, String finalRoute, String cloudRoute, String ttsCacheState,
+                String bargeInType, Long ttfrMs, Long ttfaMs, Long localNluMs, Long cloudAsrMs,
+                Long llmTotalMs, Long llmTtftMs, Long arbiterWaitMs, Long ttsSynthMs,
+                Long ttsStartupMs, String latencyState, boolean hasLateEvent, boolean hasBadPayload,
+                boolean hasConflict, Long clockSkewMs, String asrCloud, String asrLocal,
+                String audioPath, long revision, long createdMs, long updatedMs) {
+            this(turnId, sessionId, deviceId, deviceModel, appFlavor, appVersion, configVersion,
+                    entryType, domain, operationId, startEpochMs, endEpochMs, bucket5m,
+                    arbiterState, executionState, playbackState, primaryFailure, finalRoute,
+                    cloudRoute, ttsCacheState, bargeInType, ttfrMs, ttfaMs, localNluMs, cloudAsrMs,
+                    llmTotalMs, llmTtftMs, arbiterWaitMs, ttsSynthMs, ttsStartupMs, latencyState,
+                    hasLateEvent, hasBadPayload, hasConflict, clockSkewMs, asrCloud, asrLocal,
+                    null, audioPath, revision, createdMs, updatedMs);
+        }
 
         public TurnFact {
             sessionId = nullToEmpty(sessionId);
@@ -141,8 +163,8 @@ public final class TelemetryV2Models {
                     finalRoute, cloudRoute, ttsCacheState, bargeInType, ttfrMs, ttfaMs,
                     localNluMs, cloudAsrMs, llmTotalMs, llmTtftMs, arbiterWaitMs, ttsSynthMs,
                     ttsStartupMs, latencyState, hasLateEvent, hasBadPayload, hasConflict,
-                    clockSkewMs, asrCloud, asrLocal, newAudioPath, newRevision, newCreatedMs,
-                    newUpdatedMs);
+                    clockSkewMs, asrCloud, asrLocal, replyText, newAudioPath, newRevision,
+                    newCreatedMs, newUpdatedMs);
         }
 
         /** Copy with only the audio path, revision and updated timestamp replaced. */

@@ -153,6 +153,7 @@ export interface TurnSummary {
   clockSkewMs?: number | null;
   asrCloud?: string | null;
   asrLocal?: string | null;
+  replyText?: string | null;
   audioPath?: string | null;
   revision?: number;
   createdMs?: number | null;

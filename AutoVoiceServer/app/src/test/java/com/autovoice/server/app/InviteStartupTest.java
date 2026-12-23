@@ -19,6 +19,32 @@ class InviteStartupTest {
             .withBean(TelemetryProperties.class, () ->
                     new TelemetryProperties(true, "db", "audio", 7, "", "dashboard"));
 
+    @Test void existingDeveloperCanResumeAfterHittingQuotaWithoutChangingOtherMembers() {
+        var configured = runner.withPropertyValues("autovoice.invite.enabled=true",
+                "autovoice.invite.public-origin=https://example.org",
+                "autovoice.invite.service-token=" + UUID.randomUUID(),
+                "autovoice.invite.db-path=" + dir.resolve("invite.db"),
+                "autovoice.invite.member-voice-millis=900000", "autovoice.invite.member-model-units=100",
+                "autovoice.invite.site-voice-millis=3600000", "autovoice.invite.site-model-units=400");
+        var owner = new java.util.concurrent.atomic.AtomicReference<DeviceIdentity>();
+        configured.run(c -> {
+            var store = c.getBean(InviteStore.class);
+            owner.set(store.activate(store.create("test").code(), "install", "key", ""));
+            assertTrue(store.charge(owner.get(), 210118, 100));
+            assertFalse(store.charge(owner.get(), 0, 1));
+        });
+        configured.withPropertyValues("autovoice.invite.developer-member=" + owner.get().memberId(),
+                "autovoice.invite.disable-site-model-limit=true").run(c -> {
+            var store = c.getBean(InviteStore.class);
+            assertTrue(store.charge(owner.get(), 900000, 301));
+            var other = store.activate(store.create("test").code(), "other", "other-key", "");
+            assertTrue(store.charge(other, 900000, 100));
+            assertFalse(store.charge(other, 1, 0));
+            assertFalse(store.charge(other, 0, 1));
+            assertFalse(store.charge(owner.get(), 3600000, 0));
+        });
+    }
+
     @Test void secureDefaultsAndSingleAuthority() {
         runner.run(c -> assertTrue(c.getBeansOfType(VoiceAccess.class).isEmpty()));
         var enabled = runner.withPropertyValues("autovoice.invite.enabled=true");
