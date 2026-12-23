@@ -507,9 +507,11 @@ class TelemetryClient(
     }
 
     private fun inferDomain(payload: Map<String, Any?>, stage: String): String? {
-        stringValue(payload["domain"])?.let { return TelemetrySchemaV2.normalizeDomain(it) }
+        canonicalDomain(stringValue(payload["domain"]))?.let { return it }
         stringValue(payload["intent"])?.let { intent ->
-            if (intent.contains('/')) return TelemetrySchemaV2.normalizeDomain(intent.substringBefore('/'))
+            val trimmed = intent.trim().removePrefix("/")
+            val prefix = if (trimmed.contains('/')) trimmed.substringBefore('/') else trimmed
+            canonicalDomain(prefix)?.let { return it }
         }
         return when (stage) {
             TelemetryStages.NAVIGATION_OPERATION, TelemetryStages.NAVIGATION_RESULT,
@@ -521,6 +523,21 @@ class TelemetryClient(
             TelemetryStages.REALTIME_CONNECT, TelemetryStages.REALTIME_RECONNECT,
             TelemetryStages.REALTIME_STALE_GENERATION -> "realtime"
             else -> null
+        }
+    }
+
+    private fun canonicalDomain(raw: String?): String? {
+        val value = raw?.trim()?.lowercase()?.takeIf { it.isNotEmpty() && it != "unknown" } ?: return null
+        return when {
+            value.startsWith("navigation") -> "navigation"
+            value.startsWith("travel") || value.startsWith("guide") -> "travel_guide"
+            value.startsWith("news") -> "news"
+            value.startsWith("skill") || value.startsWith("mcp") -> "skill"
+            value.startsWith("realtime") -> "realtime"
+            value.startsWith("safety") -> "safety"
+            value.startsWith("climate") || value.startsWith("window") ||
+                value.startsWith("vehicle") || value.startsWith("car") -> "vehicle"
+            else -> TelemetrySchemaV2.normalizeDomain(value).takeUnless { it == "unknown" }
         }
     }
 

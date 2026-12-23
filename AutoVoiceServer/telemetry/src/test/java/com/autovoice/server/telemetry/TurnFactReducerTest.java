@@ -154,6 +154,19 @@ class TurnFactReducerTest {
                 raw(2, "p2", TURN, "execute", 200, 300L).result("applied")
                         .payload("{\"domain\":\"skill\"}").build()));
         assertEquals("skill", fallback.domain());
+
+        TurnFact trailingUnknownDoesNotOverwrite = reduce(List.of(
+                raw(1, "u1", TURN, "navigation_operation", 100, 100L).domain("navigation")
+                        .operationId("uri_submit").build(),
+                raw(2, "u2", TURN, "tts_play_end", 200, 200L).domain("unknown").build(),
+                raw(3, "u3", TURN, "turn_finished", 300, 300L).domain("unknown").build()));
+        assertEquals("navigation", trailingUnknownDoesNotOverwrite.domain());
+
+        TurnFact vehicleAlias = reduce(List.of(
+                raw(1, "c1", TURN, "execute", 100, 100L).domain("climate")
+                        .payload("{\"intent\":\"climate/power_on\"}").build(),
+                raw(2, "c2", TURN, "tts_play_end", 200, 200L).domain("unknown").build()));
+        assertEquals("vehicle", vehicleAlias.domain());
     }
 
     @Test

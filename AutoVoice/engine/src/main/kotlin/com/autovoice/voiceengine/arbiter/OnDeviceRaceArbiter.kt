@@ -31,7 +31,6 @@ sealed class OnDeviceArbiterEvent {
 sealed interface ArbitrationOutput {
     data class Winner(val value: EngineResult) : ArbitrationOutput
     data object Exhausted : ArbitrationOutput
-    data object UnknownLocal : ArbitrationOutput
     data object AlreadyOutput : ArbitrationOutput
 }
 
@@ -53,7 +52,8 @@ enum class LocalAdmission {
  *
  * The ready queue contains only eligible semantics: cloud and local hard-rule commands enter
  * immediately; ordinary local semantics are held before the queue until the cloud window opens;
- * pending moves that release time without changing already queued messages.
+ * cloud pending cancels the local fallback wait without scheduling any delayed release, and
+ * winning or exhaustion clears any held local and cancels its timer immediately.
  *
  * The actor dispatcher and monotonic clock are injectable; their defaults preserve the production
  * behavior while tests can run the arbitration timeline on a virtual scheduler.
@@ -64,7 +64,6 @@ class OnDeviceRaceArbiter(
     private val sink: DecisionSink,
     private val onEvent: (OnDeviceArbiterEvent) -> Unit = {},
     private val onTurnEvent: (String, OnDeviceArbiterEvent) -> Unit = { _, _ -> },
-    private val pendingWaitMs: Long = 50_000,
     private val emissionLedger: SemanticEmissionLedger = SemanticEmissionLedger(),
     retainedTurns: Int = 64,
     private val onPipelineFailure: (Throwable) -> Unit = {},
@@ -118,6 +117,8 @@ class OnDeviceRaceArbiter(
     private data class TurnState(
         var cloudDeadlineMs: Long,
         var generation: Long = 0,
+        var cloudPending: Boolean = false,
+        var releaseJob: Job? = null,
         val rejected: MutableSet<Route> = mutableSetOf(),
         var exhausted: Boolean = false,
         var heldLocal: HeldLocal? = null,
@@ -125,7 +126,14 @@ class OnDeviceRaceArbiter(
         var output: (ArbitrationOutput) -> Unit = {},
         var winner: Route? = null,
         var immediateLocalReason: String? = null,
-    )
+    ) {
+        fun clearHeldLocal() {
+            heldLocal = null
+            generation += 1
+            releaseJob?.cancel()
+            releaseJob = null
+        }
+    }
 
     /** Registers the result listener and starts the cloud-preference window for a turn. */
     override fun openTurn(turnId: String, select: (EngineResult) -> EngineResult?, output: (ArbitrationOutput) -> Unit) {
@@ -208,12 +216,23 @@ class OnDeviceRaceArbiter(
     private fun onLocal(message: Message.Local) {
         val now = monotonicMs()
         val state = stateFor(message.turnId, now)
+        if (state.exhausted) return
         val immediateReason = state.immediateLocalReason
         // A closed vocabulary recognizer can truncate “退出导航” to “退出”.
         // Give the full cloud transcript the normal preference window in that case.
         val ambiguousExit = message.nlu.intent.isDialogueExit() && message.nlu.recognizedText?.trim() == "退出"
         val immediateLocal = message.nlu.intent.isImmediateLocalCommand() && !ambiguousExit
+        val inCloudWindow = state.cloudPending || now < state.cloudDeadlineMs
         when {
+            state.winner != null -> dispatch(
+                ReadyCandidate.LocalCandidate(
+                    message.turnId,
+                    message.nlu,
+                    directLocal = false,
+                    decisionReason = immediateReason ?: message.immediateReason,
+                ),
+            )
+
             message.admission == LocalAdmission.IMMEDIATE || immediateReason != null -> dispatch(
                 ReadyCandidate.LocalCandidate(
                     message.turnId,
@@ -227,14 +246,16 @@ class OnDeviceRaceArbiter(
                 ReadyCandidate.LocalCandidate(
                     message.turnId,
                     message.nlu,
-                    directLocal = now < state.cloudDeadlineMs,
-                    decisionReason = if (now < state.cloudDeadlineMs) {
+                    directLocal = inCloudWindow,
+                    decisionReason = if (inCloudWindow) {
                         "local_command_won"
                     } else {
                         "cloud_timeout_use_local"
                     },
                 ),
             )
+
+            state.cloudPending -> Unit
 
             now >= state.cloudDeadlineMs -> dispatch(
                 ReadyCandidate.LocalCandidate(
@@ -255,18 +276,19 @@ class OnDeviceRaceArbiter(
     private fun onPending(turnId: String) {
         val now = monotonicMs()
         val state = stateFor(turnId, now)
+        if (state.winner != null || state.exhausted) return
         emitEvent(turnId, OnDeviceArbiterEvent.Pending(Route.CLOUD.wire))
-        state.cloudDeadlineMs = now + pendingWaitMs
-        state.generation += 1
-        if (state.heldLocal != null) scheduleRelease(turnId, state)
+        state.cloudPending = true
+        state.clearHeldLocal()
     }
 
     private fun onCloudUnavailable(message: Message.CloudUnavailable) {
         val state = stateFor(message.turnId, monotonicMs())
+        if (state.winner != null || state.exhausted) return
         reject(state, Route.CLOUD)
         state.immediateLocalReason = message.reason
         val held = state.heldLocal ?: return
-        state.heldLocal = null
+        state.clearHeldLocal()
         dispatch(
             ReadyCandidate.LocalCandidate(
                 message.turnId,
@@ -279,6 +301,7 @@ class OnDeviceRaceArbiter(
 
     private fun onReleaseLocal(message: Message.ReleaseLocal) {
         val state = states[message.turnId] ?: return
+        if (state.winner != null || state.exhausted || state.cloudPending) return
         if (message.generation != state.generation) return
         val held = state.heldLocal ?: return
         val remaining = state.cloudDeadlineMs - monotonicMs()
@@ -286,7 +309,7 @@ class OnDeviceRaceArbiter(
             scheduleRelease(message.turnId, state)
             return
         }
-        state.heldLocal = null
+        state.clearHeldLocal()
         dispatch(
             ReadyCandidate.LocalCandidate(
                 message.turnId,
@@ -315,13 +338,6 @@ class OnDeviceRaceArbiter(
             return
         }
 
-        if (candidate is ReadyCandidate.LocalCandidate && candidate.nlu.intent.isUnknown()) {
-            emitEvent(candidate.turnId, OnDeviceArbiterEvent.Lost(Route.LOCAL.wire, "unknown_intent"))
-            emitOutput(state, ArbitrationOutput.UnknownLocal)
-            reject(state, Route.LOCAL)
-            return
-        }
-
         val proposed = when (candidate) {
             is ReadyCandidate.CloudCandidate -> EngineResult.Cloud(candidate.reply)
             is ReadyCandidate.LocalCandidate -> EngineResult.Local(candidate.nlu)
@@ -343,6 +359,7 @@ class OnDeviceRaceArbiter(
         }
 
         state.winner = candidate.route
+        state.clearHeldLocal()
         when (candidate) {
             is ReadyCandidate.CloudCandidate -> {
                 emitEvent(candidate.turnId, OnDeviceArbiterEvent.Won(Route.CLOUD.wire, "priority"))
@@ -368,14 +385,16 @@ class OnDeviceRaceArbiter(
         state.rejected.add(route)
         if (state.rejected.size == Route.entries.size) {
             state.exhausted = true
+            state.clearHeldLocal()
             emitOutput(state, ArbitrationOutput.Exhausted)
         }
     }
 
     private fun scheduleRelease(turnId: String, state: TurnState) {
+        state.releaseJob?.cancel()
         val generation = ++state.generation
         val waitMs = (state.cloudDeadlineMs - monotonicMs()).coerceAtLeast(0)
-        scope.launch {
+        state.releaseJob = scope.launch {
             delay(waitMs)
             inbox.send(Message.ReleaseLocal(turnId, generation))
         }
@@ -390,7 +409,7 @@ class OnDeviceRaceArbiter(
     }
 
     private fun trimStates() {
-        while (states.size > retainedTurns) states.remove(states.keys.first())
+        while (states.size > retainedTurns) states.remove(states.keys.first())?.clearHeldLocal()
     }
 
     private fun emitEvent(turnId: String, event: OnDeviceArbiterEvent) {

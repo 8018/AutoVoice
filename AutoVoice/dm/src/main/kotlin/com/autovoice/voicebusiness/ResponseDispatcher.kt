@@ -178,6 +178,13 @@ class ResponseDispatcher(
         nlu.recognizedText?.takeIf(String::isNotBlank)?.let(onRecognized)
         dispatchAdopted(recordId, AdoptedTurn(recordId, nlu.recognizedText.orEmpty(), nlu.intent, cloud = false))
             ?.let { onOutcome(it); return }
+        if (nlu.intent.isUnknown()) {
+            onReplyText(LOCAL_UNKNOWN_PHRASE)
+            adoptedInput?.reply(recordId, LOCAL_UNKNOWN_PHRASE)
+            speakDelegate(recordId, LOCAL_UNKNOWN_PHRASE)
+            onOutcome(Outcome.OUTPUT_REQUESTED)
+            return
+        }
         execute(recordId, nlu.intent) { result ->
             if (!isCurrentRecord(recordId) && !result.sessionBoundary) onOutcome(Outcome.STALE)
             else if (result.status == BusinessResult.Status.APPLIED &&
@@ -250,5 +257,6 @@ class ResponseDispatcher(
     companion object {
         private const val FALLBACK_PHRASE = "网络开小差了，请稍后再试"
         private const val EXECUTION_FAILED_PHRASE = "这个操作没有执行，请再说一次"
+        const val LOCAL_UNKNOWN_PHRASE = "抱歉，本地暂不支持这个指令，请联网后再试"
     }
 }

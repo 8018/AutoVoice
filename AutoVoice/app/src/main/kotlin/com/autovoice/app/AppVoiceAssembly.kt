@@ -166,7 +166,24 @@ internal class AppVoiceAssembly(private val context: Context) : VoiceSessionFact
                     onDialogueExit()
                 },
                 onTravelGuideStarted = bindings::startTravelGuide)
-            val adoptedInput = ContextualInput(navigationInput, contexts)
+            val tracedNavigationInput = object : com.autovoice.business.AdoptedInputHandler {
+                override fun capture(turnId: String, text: String?) = navigationInput.capture(turnId, text)
+                override fun transcript(turnId: String, text: String) = navigationInput.transcript(turnId, text)
+                override fun reply(turnId: String, text: String) = navigationInput.reply(turnId, text)
+                override fun adopt(turn: com.autovoice.business.AdoptedTurn): String? {
+                    val response = navigationInput.adopt(turn)
+                    if (!response.isNullOrBlank() && turn.turnId.isNotBlank()) {
+                        telemetry.recordFor(
+                            turn.turnId,
+                            TelemetryStages.NAVIGATION_RESULT,
+                            "info",
+                            mapOf("domain" to "navigation", "result" to "adopted"),
+                        )
+                    }
+                    return response
+                }
+            }
+            val adoptedInput = ContextualInput(tracedNavigationInput, contexts)
             val effectDispatcher = EffectDispatcher(output, voice.dialogue, business)
             val contextEffects = effectDispatcher.observeContext { effect ->
                 when (effect) {

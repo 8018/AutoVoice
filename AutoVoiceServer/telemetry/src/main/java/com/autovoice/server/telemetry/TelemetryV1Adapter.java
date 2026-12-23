@@ -90,7 +90,7 @@ final class TelemetryV1Adapter {
             String result = firstNonBlank(event.result(), text(payload, "result", "event"));
             String reason = firstNonBlank(event.reason(), text(payload, "reason"));
             String domainValue = text(payload, "domain");
-            String domain = inferDomain(domainValue, text(payload, "intent"));
+            String domain = inferDomain(stage, domainValue, text(payload, "intent"));
             String operationId = text(payload, "operationId", "operation_id");
             if (operationId.isBlank() && "navigation_operation".equals(stage)) {
                 operationId = text(payload, "operation");
@@ -191,20 +191,42 @@ final class TelemetryV1Adapter {
         return Map.of();
     }
 
-    private static String inferDomain(String explicit, String intent) {
-        if (explicit != null && !explicit.isBlank()) {
-            return TelemetrySchemaV2.normalizeDomain(explicit);
+    private static String inferDomain(String stage, String explicit, String intent) {
+        String mappedExplicit = canonicalDomain(explicit);
+        if (mappedExplicit != null) return mappedExplicit;
+        if (intent != null && !intent.isBlank()) {
+            String trimmed = intent.trim();
+            if (trimmed.startsWith("/")) trimmed = trimmed.substring(1);
+            int slash = trimmed.indexOf('/');
+            String prefix = slash >= 0 ? trimmed.substring(0, slash) : trimmed;
+            String mappedIntent = canonicalDomain(prefix);
+            if (mappedIntent != null) return mappedIntent;
         }
-        String prefix = intent == null ? "" : intent.toLowerCase(java.util.Locale.ROOT);
-        if (prefix.startsWith("navigation")) return "navigation";
-        if (prefix.startsWith("travel") || prefix.startsWith("guide")) return "travel_guide";
-        if (prefix.startsWith("news")) return "news";
-        if (prefix.startsWith("skill") || prefix.startsWith("mcp")) return "skill";
-        if (prefix.startsWith("realtime")) return "realtime";
-        if (prefix.startsWith("safety")) return "safety";
-        if (prefix.startsWith("climate") || prefix.startsWith("window")
-                || prefix.startsWith("vehicle") || prefix.startsWith("car")) return "vehicle";
-        return "unknown";
+        return switch (stage) {
+            case "navigation_operation", "navigation_result", "navigation_handshake" -> "navigation";
+            case "travel_guide_chunk" -> "travel_guide";
+            case "news_chunk" -> "news";
+            case "safety_block" -> "safety";
+            case "skill_call" -> "skill";
+            case "realtime_connect", "realtime_reconnect", "realtime_stale_generation" -> "realtime";
+            default -> null;
+        };
+    }
+
+    private static String canonicalDomain(String raw) {
+        if (raw == null || raw.isBlank()) return null;
+        String value = raw.trim().toLowerCase(java.util.Locale.ROOT);
+        if ("unknown".equals(value)) return null;
+        if (value.startsWith("navigation")) return "navigation";
+        if (value.startsWith("travel") || value.startsWith("guide")) return "travel_guide";
+        if (value.startsWith("news")) return "news";
+        if (value.startsWith("skill") || value.startsWith("mcp")) return "skill";
+        if (value.startsWith("realtime")) return "realtime";
+        if (value.startsWith("safety")) return "safety";
+        if (value.startsWith("climate") || value.startsWith("window")
+                || value.startsWith("vehicle") || value.startsWith("car")) return "vehicle";
+        String normalized = TelemetrySchemaV2.normalizeDomain(value);
+        return "unknown".equals(normalized) ? null : normalized;
     }
 
     private static String normalizeSource(String source) {

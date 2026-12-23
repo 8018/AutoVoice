@@ -230,11 +230,11 @@ class SpeechIntegrationTest {
     private val segment = ByteArray(960) { 7 }
 
     @Test
-    fun `Open offline unmatched command ends processing without waiting for timeout`() =
+    fun `Open offline unmatched command wins locally and speaks fallback phrase`() =
         verifyUnmatchedOpenCommand(online = false)
 
     @Test
-    fun `Open online unmatched command waits for cloud then ends processing when it fails`() =
+    fun `Open online unmatched command waits for cloud then wins locally when cloud fails`() =
         verifyUnmatchedOpenCommand(online = true)
 
     private fun verifyUnmatchedOpenCommand(online: Boolean) = runBlocking {
@@ -242,6 +242,7 @@ class SpeechIntegrationTest {
         val localFinished = CompletableDeferred<DialogueState>()
         val cloudMayFail = CompletableDeferred<Unit>()
         val decisions = java.util.concurrent.CopyOnWriteArrayList<DecisionEntry>()
+        val spoken = java.util.concurrent.CopyOnWriteArrayList<String>()
         lateinit var voiceEngine: SpeechIntegrationFixture
         val local = object : LocalChainRunner {
             override suspend fun run(segment: ByteArray): NluResult = error("Expected a capture ID")
@@ -252,7 +253,7 @@ class SpeechIntegrationTest {
                 return NluResult(Intent.unknown("rule.text"))
             }
         }
-        val base = cfg(100)
+        val base = cfg(500)
         val (engine, vehicle) = engine(
             scope = engineScope,
             local = local,
@@ -261,6 +262,8 @@ class SpeechIntegrationTest {
                 cloudMayFail.await()
                 throw CloudUnavailableException("Controlled gateway failure")
             },
+            tts = TtsSynthesizer { text, _ -> spoken += text; null },
+            cloudWaitMs = 500,
             config = base.copy(mode = if (online) "full" else "offline", frontend = "webrtc.apm",
                 cloud = base.cloud.copy(enabled = online)),
             dialogueIdleTimeoutMs = 10_000,
@@ -276,16 +279,16 @@ class SpeechIntegrationTest {
             engine.onTurnSegment(segment)
             assertEquals(DialogueState.PROCESSING, withTimeout(2_000) { localFinished.await() })
             if (online) {
-                assertNull(withTimeoutOrNull(200) {
-                    engine.conversation.snapshot.first { it.state == DialogueState.DORMANT }
-                }, "A pending cloud candidate can still resolve this turn")
+                delay(150)
+                assertTrue(decisions.isEmpty(), "A pending cloud candidate within cloudWaitMs can still resolve this turn")
                 cloudMayFail.complete(Unit)
             }
-            val settled = withTimeoutOrNull(1_000) {
-                engine.conversation.snapshot.first { it.state == DialogueState.DORMANT }
+            withTimeout(1_000) {
+                while (spoken.isEmpty()) delay(10)
             }
-            assertNotNull(settled, "A turn with no remaining candidate must end processing immediately")
-            assertTrue(decisions.isEmpty())
+            assertEquals(listOf(com.autovoice.voicebusiness.ResponseDispatcher.LOCAL_UNKNOWN_PHRASE), spoken)
+            assertEquals(1, decisions.size)
+            assertEquals("local", decisions.single().route)
             assertFalse(vehicle.isWindowsOpen)
         } finally {
             engine.close()
