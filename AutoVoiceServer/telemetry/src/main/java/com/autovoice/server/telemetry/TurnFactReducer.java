@@ -352,10 +352,11 @@ public final class TurnFactReducer {
     }
 
     private static String resolveDomain(List<EventView> views) {
-        // 1. explicit event.domain column (latest non-blank wins, lowercased)
+        // 1. explicit event.domain column (latest known domain wins, skipping "unknown")
         for (int i = views.size() - 1; i >= 0; i--) {
             EventView v = views.get(i);
-            if (notBlank(v.row.domain())) return lower(trim(v.row.domain()));
+            String resolved = canonicalKnownDomain(v.row.domain());
+            if (resolved != null) return resolved;
         }
         // 2. latest execute event: payload.intent "<prefix>/<intent>" (an optional leading
         //    slash is tolerated) or that event's payload.domain.
@@ -368,13 +369,28 @@ public final class TurnFactReducer {
                 if (rest.startsWith("/")) rest = rest.substring(1);
                 int slash = rest.indexOf('/');
                 if (slash >= 0) rest = rest.substring(0, slash);
-                rest = rest.trim();
-                if (!rest.isEmpty()) return rest.toLowerCase(Locale.ROOT);
+                String resolved = canonicalKnownDomain(rest);
+                if (resolved != null) return resolved;
             }
-            String value = string(v.payload.get("domain"));
-            if (notBlank(value)) return value.trim().toLowerCase(Locale.ROOT);
+            String resolved = canonicalKnownDomain(string(v.payload.get("domain")));
+            if (resolved != null) return resolved;
         }
         return "unknown";
+    }
+
+    private static String canonicalKnownDomain(String raw) {
+        String value = lower(trim(raw));
+        if (value == null || "unknown".equals(value)) return null;
+        if (value.startsWith("navigation")) return "navigation";
+        if (value.startsWith("travel") || value.startsWith("guide")) return "travel_guide";
+        if (value.startsWith("news")) return "news";
+        if (value.startsWith("skill") || value.startsWith("mcp")) return "skill";
+        if (value.startsWith("realtime")) return "realtime";
+        if (value.startsWith("safety")) return "safety";
+        if (value.startsWith("climate") || value.startsWith("window")
+                || value.startsWith("vehicle") || value.startsWith("car")) return "vehicle";
+        String normalized = TelemetrySchemaV2.normalizeDomain(value);
+        return "unknown".equals(normalized) ? null : normalized;
     }
 
     private static String normalizeFlavor(String raw) {

@@ -58,7 +58,6 @@ class OnDeviceRaceArbiterTest {
      */
     private fun TestScope.harness(
         cloudWaitMs: Long = CLOUD_WAIT_MS,
-        pendingWaitMs: Long = PENDING_WAIT_MS,
         emissionLedger: SemanticEmissionLedger = SemanticEmissionLedger(),
         sink: DecisionSink? = null,
         onEvent: ((OnDeviceArbiterEvent) -> Unit)? = null,
@@ -77,7 +76,6 @@ class OnDeviceRaceArbiterTest {
             sink = sink ?: DecisionSink { decisions += it },
             onEvent = onEvent ?: { events += it },
             onTurnEvent = onTurnEvent,
-            pendingWaitMs = pendingWaitMs,
             emissionLedger = emissionLedger,
             onPipelineFailure = onPipelineFailure ?: { failures += it },
             dispatcher = StandardTestDispatcher(testScheduler),
@@ -188,10 +186,17 @@ class OnDeviceRaceArbiterTest {
             assertTrue(h.winner() is EngineResult.Cloud)
             assertEquals("cloud_won", h.decisions.single().reason)
 
-            h.scheduler.advanceTimeBy(1)
+            h.scheduler.advanceTimeBy(60_000)
             h.scheduler.runCurrent()
-            assertEquals(ArbitrationOutput.AlreadyOutput, h.outputs.last())
+            assertEquals(1, h.outputs.size)
             assertEquals(1, h.decisions.size)
+            assertEquals(
+                listOf(
+                    OnDeviceArbiterEvent.Received("cloud"),
+                    OnDeviceArbiterEvent.Won("cloud", "priority"),
+                ),
+                h.events,
+            )
         }
     }
 
@@ -210,7 +215,14 @@ class OnDeviceRaceArbiterTest {
             assertEquals("cloud_won", h.decisions.single().reason)
 
             h.scheduler.advanceUntilIdle()
-            assertEquals(ArbitrationOutput.AlreadyOutput, h.outputs.last())
+            assertEquals(1, h.outputs.size)
+            assertEquals(
+                listOf(
+                    OnDeviceArbiterEvent.Received("cloud"),
+                    OnDeviceArbiterEvent.Won("cloud", "priority"),
+                ),
+                h.events,
+            )
         }
     }
 
@@ -235,8 +247,8 @@ class OnDeviceRaceArbiterTest {
     }
 
     @Test
-    fun `pending arriving at the local timeout instant extends the deadline by pendingWaitMs`() = runTest {
-        harness(cloudWaitMs = ALT_CLOUD_WAIT_MS, pendingWaitMs = PENDING_WAIT_MS).use { h ->
+    fun `pending arriving at the local timeout instant cancels held local without delayed release`() = runTest {
+        harness(cloudWaitMs = ALT_CLOUD_WAIT_MS).use { h ->
             h.arbiter.submitLocal("turn-1", nlu(normalIntent()))
             h.scheduler.runCurrent()
 
@@ -246,24 +258,19 @@ class OnDeviceRaceArbiterTest {
             h.arbiter.submitPending("turn-1")
             h.scheduler.runCurrent()
             assertTrue(h.outputs.isEmpty())
-            assertEquals(OnDeviceArbiterEvent.Pending("cloud"), h.events.first())
+            assertEquals(listOf(OnDeviceArbiterEvent.Pending("cloud")), h.events)
 
-            h.scheduler.advanceTimeBy(PENDING_WAIT_MS - 1)
+            h.scheduler.advanceTimeBy(120_000)
             h.scheduler.runCurrent()
             assertTrue(h.outputs.isEmpty())
-
-            h.scheduler.advanceTimeBy(1)
-            h.scheduler.runCurrent()
-            assertTrue(h.winner() is EngineResult.Local)
-            assertEquals("cloud_timeout_use_local", h.decisions.single().reason)
-            assertEquals(ALT_CLOUD_WAIT_MS + PENDING_WAIT_MS, h.decisions.single().timestampMs)
-            assertEquals(1, h.decisions.size)
+            assertTrue(h.decisions.isEmpty())
+            assertEquals(listOf(OnDeviceArbiterEvent.Pending("cloud")), h.events)
         }
     }
 
     @Test
-    fun `pending before the deadline postpones held local by pendingWaitMs`() = runTest {
-        harness(cloudWaitMs = ALT_CLOUD_WAIT_MS, pendingWaitMs = PENDING_WAIT_MS).use { h ->
+    fun `pending before the deadline cancels held local and cloud win emits no late local events`() = runTest {
+        harness(cloudWaitMs = ALT_CLOUD_WAIT_MS).use { h ->
             h.arbiter.submitLocal("turn-1", nlu(normalIntent()))
             h.scheduler.runCurrent()
 
@@ -273,15 +280,50 @@ class OnDeviceRaceArbiterTest {
             h.scheduler.runCurrent()
 
             // Passing the original deadline must not release the held local.
-            h.scheduler.advanceTimeBy(PENDING_WAIT_MS - 1)
+            h.scheduler.advanceTimeBy(ALT_CLOUD_WAIT_MS)
             h.scheduler.runCurrent()
             assertTrue(h.outputs.isEmpty())
 
-            h.scheduler.advanceTimeBy(1)
+            h.arbiter.submitCloud("turn-1", TextReply("cloud answer"))
             h.scheduler.runCurrent()
-            assertTrue(h.winner() is EngineResult.Local)
-            assertEquals("cloud_timeout_use_local", h.decisions.single().reason)
-            assertEquals(1_000 + PENDING_WAIT_MS, h.decisions.single().timestampMs)
+            assertTrue(h.winner() is EngineResult.Cloud)
+            assertEquals("cloud_won", h.decisions.single().reason)
+
+            // Even far past 50s, no delayed local release or lost event is emitted.
+            h.scheduler.advanceTimeBy(120_000)
+            h.scheduler.runCurrent()
+            assertEquals(1, h.outputs.size)
+            assertEquals(1, h.decisions.size)
+            assertEquals(
+                listOf(
+                    OnDeviceArbiterEvent.Pending("cloud"),
+                    OnDeviceArbiterEvent.Received("cloud"),
+                    OnDeviceArbiterEvent.Won("cloud", "priority"),
+                ),
+                h.events,
+            )
+        }
+    }
+
+    @Test
+    fun `ordinary local arriving after pending is not scheduled for delayed release`() = runTest {
+        harness(cloudWaitMs = ALT_CLOUD_WAIT_MS).use { h ->
+            h.arbiter.submitPending("turn-1")
+            h.scheduler.runCurrent()
+
+            h.arbiter.submitLocal("turn-1", nlu(normalIntent()))
+            h.scheduler.runCurrent()
+
+            h.scheduler.advanceTimeBy(120_000)
+            h.scheduler.runCurrent()
+            assertTrue(h.outputs.isEmpty())
+            assertTrue(h.decisions.isEmpty())
+            assertEquals(listOf(OnDeviceArbiterEvent.Pending("cloud")), h.events)
+
+            h.arbiter.submitCloud("turn-1", TextReply("cloud answer"))
+            h.scheduler.runCurrent()
+            assertTrue(h.winner() is EngineResult.Cloud)
+            assertEquals(1, h.decisions.size)
         }
     }
 
@@ -520,27 +562,43 @@ class OnDeviceRaceArbiterTest {
     }
 
     @Test
-    fun `unknown local is rejected without consuming turn output`() = runTest {
+    fun `unknown local waits for cloud and wins on timeout when no cloud arrives`() = runTest {
         harness(cloudWaitMs = CLOUD_WAIT_MS).use { h ->
             h.arbiter.submitLocal("turn-1", nlu(Intent.unknown("rule.nlu")))
             h.scheduler.runCurrent()
             assertTrue(h.outputs.isEmpty())
 
-            h.scheduler.advanceTimeBy(CLOUD_WAIT_MS)
+            h.scheduler.advanceTimeBy(CLOUD_WAIT_MS - 1)
             h.scheduler.runCurrent()
-            assertEquals(listOf(ArbitrationOutput.UnknownLocal), h.outputs)
-            assertTrue(h.decisions.isEmpty())
+            assertTrue(h.outputs.isEmpty())
 
-            h.arbiter.submitCloud("turn-1", TextReply("still valid"))
+            h.scheduler.advanceTimeBy(1)
             h.scheduler.runCurrent()
-            assertTrue(h.winner(1) is EngineResult.Cloud)
-            assertEquals(1, h.decisions.size)
+            val winner = h.winner() as EngineResult.Local
+            assertTrue(winner.nlu.intent.isUnknown())
+            assertEquals("cloud_timeout_use_local", h.decisions.single().reason)
+            assertEquals(OnDeviceArbiterEvent.Won("local", "cloud_timeout"), h.events[1])
+        }
+    }
+
+    @Test
+    fun `unknown local wins immediately when cloud is unavailable`() = runTest {
+        harness(cloudWaitMs = CLOUD_WAIT_MS).use { h ->
+            h.arbiter.submitLocal("turn-1", nlu(Intent.unknown("rule.nlu")))
+            h.scheduler.runCurrent()
+            assertTrue(h.outputs.isEmpty())
+
+            h.arbiter.submitCloudUnavailable("turn-1", "cloud_unreachable")
+            h.scheduler.runCurrent()
+            val winner = h.winner() as EngineResult.Local
+            assertTrue(winner.nlu.intent.isUnknown())
+            assertEquals("cloud_unreachable", h.decisions.single().reason)
         }
     }
 
     @Test
     fun `pending never delays an immediate window command`() = runTest {
-        harness(cloudWaitMs = ALT_CLOUD_WAIT_MS, pendingWaitMs = PENDING_WAIT_MS).use { h ->
+        harness(cloudWaitMs = ALT_CLOUD_WAIT_MS).use { h ->
             h.arbiter.submitPending("turn-1")
             h.scheduler.runCurrent()
             h.arbiter.submitLocal("turn-1", nlu(windowIntent()))
@@ -628,6 +686,5 @@ class OnDeviceRaceArbiterTest {
         /** Production defaults; tests never shrink these windows. */
         const val CLOUD_WAIT_MS = 2_000L
         const val ALT_CLOUD_WAIT_MS = 3_000L
-        const val PENDING_WAIT_MS = 50_000L
     }
 }

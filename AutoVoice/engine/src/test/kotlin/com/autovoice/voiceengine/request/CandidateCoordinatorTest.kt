@@ -701,15 +701,16 @@ class CandidateCoordinatorTest {
     }
 
     @Test
-    fun `unknown local candidate emits no result`() = runBlocking {
+    fun `unknown local candidate wins when cloud route is absent`() = runBlocking {
         harness(
             local = LocalChainRunner { Intent.unknown("test") },
             cloud = CloudRunner { error("cloud must not run") },
         ).use { h ->
             h.coordinator.beginCapture("turn-1")
             h.coordinator.submitTurn("turn-1", segment)
-            assertEquals(null, h.awaitResult(150))
-            assertTrue(h.decisions.isEmpty())
+            val result = h.awaitResult() as EngineResult.Local
+            assertTrue(result.nlu.intent.isUnknown())
+            assertEquals("no_cloud_segment", h.decisions.single().reason)
         }
     }
 

@@ -1,5 +1,6 @@
 package com.autovoice.app
 
+import com.autovoice.business.BusinessHandler
 import com.autovoice.business.vehicle.MockVehicleState
 import com.autovoice.voicebusiness.ResponseDispatcher
 import com.autovoice.business.DefaultBusinessHandler
@@ -12,6 +13,7 @@ import com.autovoice.voicecore.Intent
 import com.autovoice.voicecore.TextReply
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.SupervisorJob
 import org.junit.jupiter.api.Assertions.assertEquals
 import org.junit.jupiter.api.Test
 
@@ -124,5 +126,32 @@ class ResponseDispatcherTest {
             ),
         )
         assertEquals(ResponseDispatcher.Outcome.NO_OUTPUT, result)
+    }
+
+    @Test
+    fun `unknown local intent replies and speaks fallback phrase`() {
+        val texts = mutableListOf<String>()
+        val spoken = mutableListOf<String>()
+        val output = createTtsOutput(
+            synthesizer = TtsSynthesizer { text, _ -> spoken += text; null },
+            cacheDir = null,
+            driver = TtsPlaybackDriver { _, _ -> },
+            scope = CoroutineScope(SupervisorJob() + Dispatchers.Unconfined),
+            isCurrentTurn = { true },
+        )
+        val dispatcher = ResponseDispatcher(
+            output = output,
+            business = BusinessHandler { error("unknown intent must not invoke business execution") },
+            isCurrentRecord = { true },
+            onRecognized = {},
+            onReplyText = { texts += it },
+        )
+        val result = dispatcher.dispatchLocal(
+            "t1",
+            com.autovoice.voicecore.NluResult(Intent.unknown("rule.nlu"), "今天天气怎么样"),
+        )
+        assertEquals(ResponseDispatcher.Outcome.OUTPUT_REQUESTED, result)
+        assertEquals(listOf(ResponseDispatcher.LOCAL_UNKNOWN_PHRASE), texts)
+        assertEquals(listOf(ResponseDispatcher.LOCAL_UNKNOWN_PHRASE), spoken)
     }
 }
