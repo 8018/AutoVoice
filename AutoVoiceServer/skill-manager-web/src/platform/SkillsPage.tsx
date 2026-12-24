@@ -1,39 +1,59 @@
 import { useEffect, useMemo, useState } from 'react'
 import {
   trialSkill, createCandidate, duplicateSkill, getSkill, lifecycleSkill, previewRequest, saveSkill,
-  type Example, type SkillDetail, type SkillSummary, type ToolBinding,
+  type Example, type RoutingSpec, type SkillDetail, type SkillSummary, type ToolBinding,
   type ToolView, type WorkspaceView,
 } from '../platformApi'
 import { Blockers, JsonBlock, Notice, Pill, errorText, pretty, skillStatusLabel, time } from './ui'
 
 const RANGE_LABELS: Record<string, string> = {
-  weather: '天气与带伞', datetime: '日期查询', news: '新闻简报', chat: '闲聊', system: '系统（代码）', '': '未选择',
+  weather: '天气与带伞', datetime: '日期查询', news: '新闻简报', car_control: '车控', chat: '闲聊', system: '系统（代码）', '': '未选择',
 }
 const RANGE_OPTIONS = [
   { value: 'weather', label: '天气与带伞' },
   { value: 'datetime', label: '日期查询' },
   { value: 'news', label: '新闻简报' },
+  { value: 'car_control', label: '车控' },
   { value: 'chat', label: '闲聊' },
 ]
+
+const BUILTIN_RANGES = new Set(['weather', 'datetime', 'news', 'car_control', 'chat'])
+const parseTerms = (text: string) => Array.from(new Set(text.split(/[,，\n]/).map(s => s.trim()).filter(Boolean)))
+const formatTerms = (terms?: string[]) => (terms || []).join('，')
 
 interface DraftForm {
   id: string; baseRevision: number; range: string; name: string; description: string; instructions: string
   bindings: ToolBinding[]; examples: Example[]
+  routingKeywords: string; routingExcludeKeywords: string; allowFollowUp: boolean
 }
 const blankForm = (): DraftForm => ({
   id: '', baseRevision: 0, range: 'weather', name: '', description: '', instructions: '', bindings: [], examples: [],
+  routingKeywords: '', routingExcludeKeywords: '', allowFollowUp: true,
 })
 const emptyExample = (): Example => ({ input: '', expected: '', requiredTool: '', forbiddenTool: '', fixtures: [] })
 const toForm = (revision: SkillDetail['revisions'][number]): DraftForm => ({
   id: revision.id, baseRevision: revision.revision, range: revision.range, name: revision.name,
   description: revision.description || '', instructions: revision.instructions,
   bindings: revision.bindings || [], examples: revision.examples || [],
+  routingKeywords: formatTerms(revision.routing?.keywords),
+  routingExcludeKeywords: formatTerms(revision.routing?.excludeKeywords),
+  allowFollowUp: revision.routing ? revision.routing.allowFollowUp : true,
 })
 const toDraftFromSummary = (summary: SkillSummary): DraftForm => ({
   id: summary.id, baseRevision: summary.revision, range: summary.range || '', name: summary.name || '',
   description: summary.description || '', instructions: summary.instructions || '',
   bindings: summary.bindings || [], examples: summary.examples || [],
+  routingKeywords: formatTerms(summary.routing?.keywords),
+  routingExcludeKeywords: formatTerms(summary.routing?.excludeKeywords),
+  allowFollowUp: summary.routing ? summary.routing.allowFollowUp : true,
 })
+const buildRouting = (form: DraftForm): RoutingSpec | null => {
+  if (form.range === 'chat') return null
+  const keywords = parseTerms(form.routingKeywords)
+  const excludeKeywords = parseTerms(form.routingExcludeKeywords)
+  if (!keywords.length && !excludeKeywords.length && form.allowFollowUp) return null
+  return { keywords, excludeKeywords, allowFollowUp: form.allowFollowUp }
+}
 
 interface Props {
   workspace: WorkspaceView
@@ -130,8 +150,9 @@ export default function SkillsPage({ workspace, targetId, onSelect, onReload, on
     setSaving(true); setLocalError(''); setLocalInfo('')
     try {
       const saved = await saveSkill({
-        id: form.id.trim(), baseRevision: form.baseRevision, range: form.range, name: form.name,
+        id: form.id.trim(), baseRevision: form.baseRevision, range: form.range.trim(), name: form.name,
         description: form.description, instructions: form.instructions, bindings: form.bindings, examples: form.examples,
+        routing: buildRouting(form),
       })
       setDetail(saved)
       const latest = saved.revisions[saved.revisions.length - 1]
@@ -286,13 +307,36 @@ export default function SkillsPage({ workspace, targetId, onSelect, onReload, on
             <div className="p-grid2">
               <label>技能名称<input value={form.name} placeholder="输入业务名称" onChange={e => update({ name: e.target.value })} /></label>
               <label>适用范围
-                <select value={form.range} onChange={e => update({ range: e.target.value })}>
-                  {!RANGE_OPTIONS.some(o => o.value === form.range) && <option value={form.range}>{RANGE_LABELS[form.range] || form.range || '未选择范围'}</option>}
+                <select value={BUILTIN_RANGES.has(form.range) ? form.range : '__custom__'}
+                  onChange={e => update({ range: e.target.value === '__custom__' ? (BUILTIN_RANGES.has(form.range) ? '' : form.range) : e.target.value })}>
                   {RANGE_OPTIONS.map(o => <option key={o.value} value={o.value}>{o.label}</option>)}
+                  <option value="__custom__">自定义范围…</option>
                 </select>
               </label>
             </div>
+            {!BUILTIN_RANGES.has(form.range) && <label>自定义范围标识
+              <input value={form.range} placeholder="小写字母开头，2-32位字母/数字/_/-，如 poi_qa"
+                onChange={e => update({ range: e.target.value.toLowerCase() })} />
+            </label>}
             <label>技能描述<input value={form.description} onChange={e => update({ description: e.target.value })} /></label>
+            {form.range !== 'chat' && <div className="p-card">
+              <div className="p-subhead">
+                <h3>路由触发规则</h3>
+                <small>{BUILTIN_RANGES.has(form.range) ? '留空则沿用系统内置路由规则。' : '自定义范围必须填写至少 1 个 2-32 字的触发关键词。'}</small>
+              </div>
+              <label>触发关键词（逗号或换行分隔）
+                <input value={form.routingKeywords} placeholder="如：推荐美食，有什么好吃的，附近咖啡推荐"
+                  onChange={e => update({ routingKeywords: e.target.value })} />
+              </label>
+              <label>排除关键词（命中时不触发）
+                <input value={form.routingExcludeKeywords} placeholder="如：做法，菜谱"
+                  onChange={e => update({ routingExcludeKeywords: e.target.value })} />
+              </label>
+              <label className="p-check">
+                <input type="checkbox" checked={form.allowFollowUp} onChange={e => update({ allowFollowUp: e.target.checked })} />
+                允许同会话追问继承
+              </label>
+            </div>}
             <label>技能规则
               <textarea rows={8} value={form.instructions} placeholder="写明触发条件、排除场景、缺参处理、工具使用和回复要求"
                 onChange={e => update({ instructions: e.target.value })} />
@@ -306,7 +350,7 @@ export default function SkillsPage({ workspace, targetId, onSelect, onReload, on
             {tools.map(tool => <label className="p-check p-tool" key={tool.connectionId + '/' + tool.name}>
               <input type="checkbox" checked={bindingMatches(tool)} onChange={e => toggleTool(tool, e.target.checked)} />
               <span><b>{tool.name}</b> <small>{connectionName(tool.connectionId)} · {tool.connectionId} · rev {tool.revision}</small>
-                <span className="p-tool-desc">{tool.description} {tool.readOnly ? '· 只读' : '· 非只读'}</span>
+                <span className="p-tool-desc">{tool.description} {tool.readOnly ? '· 只读' : tool.approvedOperation ? '· 车端动作' : '· 非只读'}</span>
                 {form.bindings.some(b => b.sourceId === tool.connectionId && b.toolName === tool.name && b.toolRevision !== tool.revision) &&
                   <span className="p-warn">当前绑定使用旧工具修订，请重新勾选或建立候选更新。</span>}
               </span>

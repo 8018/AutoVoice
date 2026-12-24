@@ -45,6 +45,7 @@ async function legacy<T>(path: string, init?: RequestInit): Promise<T> {
 }
 
 export interface ToolBinding { sourceId: string; toolName: string; toolRevision: number }
+export interface RoutingSpec { keywords: string[]; excludeKeywords: string[]; allowFollowUp: boolean }
 export interface Example {
   input: string; expected: string; requiredTool: string; forbiddenTool: string
   fixtures: { name: string; arguments: Record<string, unknown>; result: unknown }[]
@@ -52,11 +53,12 @@ export interface Example {
 export interface SkillSummary {
   id: string; revision: number; range: string; name: string; description?: string; instructions?: string
   bindings?: ToolBinding[]; builtin?: boolean; examples?: Example[]; scope?: string; status?: string
-  activeRevision?: number | null; bindingCount?: number; exampleCount?: number
+  activeRevision?: number | null; bindingCount?: number; exampleCount?: number; routing?: RoutingSpec | null
 }
 export interface SkillRevision {
   id: string; revision: number; range: string; name: string; description: string;
   instructions: string; bindings: ToolBinding[]; builtin: boolean; examples: Example[]; scope: string;
+  routing?: RoutingSpec | null;
 }
 export interface SkillDetail {
   summary: SkillSummary

@@ -766,4 +766,104 @@ class SkillPlatformV1Test {
         String hash = new EvaluationSuiteStore(legacy).save(doc).suiteHash();
         assertTrue(store.suitesReferencing("W01").stream().anyMatch(s -> hash.equals(s.get("suiteHash"))));
     }
+
+    @Test void customRangeSkillValidatesRoutingCompilesAndPreviewsEndToEnd() {
+        weatherConnection();
+        var amapTool = store.toolsForConnection("amap-maps").stream()
+                .filter(t -> t.name().equals("maps_weather")).findFirst().orElseThrow();
+        var binding = List.of(new ToolBinding("amap-maps", "maps_weather", amapTool.revision()));
+        var examples = List.of(
+                new StudioStore.Example("西湖边有什么好吃的？", "推荐", "maps_weather", "", List.of()),
+                new StudioStore.Example("把“西湖边有什么好吃的”翻译成英文", "", "", "maps_weather", List.of()));
+
+        // 1. Custom range without routing keywords is blocked at compile time.
+        service.saveSkill(new SkillInput("poi-missing-kw", 0, "poi_qa", "周边美食", "", "推荐周边美食",
+                binding, examples, null));
+        var missingChanges = JSON.createObjectNode();
+        missingChanges.putArray("connections").add("amap-maps");
+        missingChanges.putArray("skills").addObject().put("id", "poi-missing-kw").put("revision", 1);
+        var missingCandidate = service.createCandidate(new ChangeRequest(0L, missingChanges)).candidate();
+        assertTrue(missingCandidate.blockers().contains("missing_routing_keywords:poi-missing-kw"),
+                missingCandidate.blockers().toString());
+
+        // 2. Single-character keyword and system-shadowed keyword are blocked.
+        service.saveSkill(new SkillInput("poi-bad-kw", 0, "poi_qa", "周边美食", "", "推荐周边美食",
+                binding, examples, new SkillRouter.RoutingSpec(List.of("吃"), List.of(), true)));
+        var badChanges = JSON.createObjectNode();
+        badChanges.putArray("connections").add("amap-maps");
+        badChanges.putArray("skills").addObject().put("id", "poi-bad-kw").put("revision", 1);
+        var badCandidate = service.createCandidate(new ChangeRequest(0L, badChanges)).candidate();
+        assertTrue(badCandidate.blockers().contains("invalid_routing_spec:poi-bad-kw"),
+                badCandidate.blockers().toString());
+
+        service.saveSkill(new SkillInput("poi-sys-kw", 0, "poi_qa", "周边美食", "", "推荐周边美食",
+                binding, examples, new SkillRouter.RoutingSpec(List.of("结束对话"), List.of(), true)));
+        var sysChanges = JSON.createObjectNode();
+        sysChanges.putArray("connections").add("amap-maps");
+        sysChanges.putArray("skills").addObject().put("id", "poi-sys-kw").put("revision", 1);
+        var sysCandidate = service.createCandidate(new ChangeRequest(0L, sysChanges)).candidate();
+        assertTrue(sysCandidate.blockers().stream().anyMatch(b -> b.startsWith("routing_shadowed_by_system:poi-sys-kw")),
+                sysCandidate.blockers().toString());
+
+        // 3. Valid custom range with declarative routing compiles cleanly, previews, and triggers newlyRouted.
+        var routing = new SkillRouter.RoutingSpec(List.of("有什么好吃的", "推荐美食"), List.of("做法"), true);
+        service.saveSkill(new SkillInput("poi-ok", 0, "poi_qa", "周边美食问答", "高德周边问答", "用简短口语推荐周边美食",
+                binding, examples, routing));
+        assertTrue(service.workspace().supportedRanges().contains("poi_qa"));
+        var okChanges = JSON.createObjectNode();
+        okChanges.putArray("connections").add("amap-maps");
+        okChanges.putArray("skills").addObject().put("id", "poi-ok").put("revision", 1);
+        var okCandidate = service.createCandidate(new ChangeRequest(0L, okChanges)).candidate();
+        assertTrue(okCandidate.blockers().isEmpty(), okCandidate.blockers().toString());
+        assertTrue(okCandidate.manifest().intact());
+
+        var previewHit = service.preview(new PreviewRequest("西湖边有什么好吃的？", Map.of(), okCandidate.candidateHash(), null));
+        assertEquals("BUSINESS", previewHit.route());
+        assertEquals("poi_qa", previewHit.range());
+        assertEquals("poi-ok", previewHit.skillId());
+        assertEquals(List.of("amap-maps/maps_weather"), previewHit.allowedTools());
+
+        var previewExcluded = service.preview(new PreviewRequest("推荐美食做法教程", Map.of(), okCandidate.candidateHash(), null));
+        assertEquals("NONE", previewExcluded.route());
+
+        var row = new EvaluationSuiteStore.Case("P01", "西湖边有什么好吃的？", JSON.createObjectNode(),
+                JSON.createArrayNode(), "2026-12-15T00:00:00Z", JSON.createArrayNode(),
+                JSON.createArrayNode(), JSON.createObjectNode());
+        assertTrue(SkillPlatformEvaluation.newlyRouted(row, service.activeManifest(), okCandidate.manifest()));
+    }
+
+    @Test void configurableCarControlSkillBindsDeviceActionCatalogAndReplacesReadOnlyPlaceholder() {
+        // core-car-control read-only placeholder is gone; builtin-vehicle/car_control is in the tool catalog.
+        assertTrue(service.workspace().skills().stream().noneMatch(s -> "core-car-control".equals(s.get("id"))));
+        assertTrue(service.toolViews().stream().anyMatch(t -> "builtin-vehicle".equals(t.connectionId())
+                && "car_control".equals(t.name()) && t.approvedOperation() && !t.readOnly()));
+        assertTrue(service.connections().stream().anyMatch(c -> "builtin-vehicle".equals(c.id())));
+
+        var routing = new SkillRouter.RoutingSpec(List.of("车窗", "开窗", "关窗", "摇下"), List.of("空调", "温度"), false);
+        var binding = List.of(new ToolBinding("builtin-vehicle", "car_control", 1));
+        var examples = List.of(
+                new StudioStore.Example("打开车窗", "车窗", "car_control", "", List.of()),
+                new StudioStore.Example("把“打开车窗”翻译成英文", "", "", "car_control", List.of()));
+        service.saveSkill(new SkillInput("car-control", 0, "car_control", "车控（车窗）", "可配置车窗技能",
+                "仅当用户明确要求打开或关闭车窗时调用 car_control，否定句禁止调用。", binding, examples, routing));
+
+        var changes = JSON.createObjectNode();
+        changes.putArray("skills").addObject().put("id", "car-control").put("revision", 1);
+        var candidate = service.createCandidate(new ChangeRequest(0L, changes)).candidate();
+        assertTrue(candidate.blockers().isEmpty(), candidate.blockers().toString());
+        assertTrue(candidate.manifest().intact());
+        assertTrue(candidate.manifest().sources().stream().anyMatch(s -> "builtin-vehicle".equals(s.id())
+                && "device_action".equals(s.effectiveKind())));
+
+        // Window command routes to configurable BUSINESS car_control skill with car_control tool.
+        var winPreview = service.preview(new PreviewRequest("打开车窗", Map.of(), candidate.candidateHash(), null));
+        assertEquals("BUSINESS", winPreview.route());
+        assertEquals("car_control", winPreview.range());
+        assertEquals("car-control", winPreview.skillId());
+        assertEquals(List.of("builtin-vehicle/car_control"), winPreview.allowedTools());
+
+        // Climate guard still protects AC utterances from misrouting to weather or car-control.
+        var acPreview = service.preview(new PreviewRequest("空调温度调到24度", Map.of(), candidate.candidateHash(), null));
+        assertEquals("SYSTEM", acPreview.route());
+    }
 }

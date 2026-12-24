@@ -2,6 +2,7 @@ package com.autovoice.server.skillmanager;
 
 import static com.autovoice.server.skillmanager.SkillPlatformModel.*;
 
+import com.autovoice.server.contracts.DeviceActionCatalog;
 import com.autovoice.server.contracts.FunctionTool;
 import com.autovoice.server.contracts.RuntimeManifest;
 import com.autovoice.server.contracts.SkillRouter;
@@ -217,6 +218,12 @@ final class SkillManifestCompiler {
                         toolRevisionKeys, blockers, "affected_skill_not_in_candidate:" + id);
             }
         }
+        boolean needsVehicleSource = skills.values().stream()
+                .flatMap(s -> s.bindings().stream())
+                .anyMatch(b -> DeviceActionCatalog.isVehicleSource(b.sourceId()));
+        if (!needsVehicleSource) {
+            sources.remove(DeviceActionCatalog.VEHICLE_SOURCE_ID);
+        }
 
         // Deterministic ordering for identical candidate hashes.
         // Mirror the gateway's built-in capability binding projection so the manifest digest is
@@ -243,7 +250,7 @@ final class SkillManifestCompiler {
         }
         var enrichedSources = sources.values().stream().sorted(Comparator.comparing(RuntimeManifest.Source::id))
                 .map(s -> new RuntimeManifest.Source(s.id(), s.revision(), s.scope(), s.declarations(), s.tools(),
-                        s.connected(), sourceFeatures.getOrDefault(s.id(), List.of())))
+                        s.connected(), sourceFeatures.getOrDefault(s.id(), List.of()), s.kind()))
                 .toList();
         var sortedChat = chatSources.values().stream().sorted(Comparator.comparing(RuntimeManifest.Source::id)).toList();
         var sortedSkills = skills.values().stream().sorted(Comparator.comparing(RuntimeManifest.Skill::id)).toList();
@@ -307,14 +314,26 @@ final class SkillManifestCompiler {
         if (revision.name().isBlank() || revision.instructions().isBlank()) {
             blockers.add("incomplete_skill:" + revision.id());
         }
+        SkillRouter.RoutingSpec routing = revision.effectiveRouting();
+        if (!chat) {
+            validateRouting(revision.id(), range, routing, blockers);
+        }
         if (validateExamples) {
             if (revision.examples().isEmpty()) blockers.add("missing_examples:" + revision.id());
             else {
+                var matchers = new ArrayList<SkillRoutingPolicy.RouteMatcher>();
+                if (!chat) matchers.add(new SkillRoutingPolicy.RouteMatcher(range, revision.id(), revision.name(), routing));
+                for (var existing : skills.values()) {
+                    if (!existing.id().equals(revision.id()) && SkillRouter.isBusinessRange(existing.range())) {
+                        matchers.add(new SkillRoutingPolicy.RouteMatcher(existing.range(), existing.id(),
+                                existing.name(), existing.effectiveRouting()));
+                    }
+                }
                 boolean positive = false, negative = false;
                 for (var example : revision.examples()) {
                     if (example == null || example.input() == null || example.input().isBlank()) continue;
                     var decision = SkillRoutingPolicy.route(example.input(), new SkillRouter.Context("c", "c", "", false,
-                            "", false, false, null, null, List.of(range)));
+                            "", false, false, null, null, List.of(range)), matchers);
                     boolean matches = decision.business() && range.equals(decision.range());
                     if (matches) positive = true; else negative = true;
                 }
@@ -326,12 +345,15 @@ final class SkillManifestCompiler {
         Set<String> names = new LinkedHashSet<>();
         for (var binding : revision.bindings()) {
             String key = binding.sourceId() + "/" + binding.toolName();
-            var tool = store.tool(binding.sourceId(), binding.toolName(), (int) binding.toolRevision());
+            if (!chat && DeviceActionCatalog.isVehicleSource(binding.sourceId())) {
+                sources.putIfAbsent(DeviceActionCatalog.VEHICLE_SOURCE_ID, DeviceActionCatalog.vehicleSource());
+            }
+            var tool = resolveTool(binding.sourceId(), binding.toolName(), (int) binding.toolRevision());
             if (tool == null) { blockers.add("dangling_binding:" + revision.id() + ":" + key); continue; }
-            if (!"active".equals(tool.status()) || !tool.readOnly()) {
+            var source = scopeSources.get(binding.sourceId());
+            if (!isToolPermittedForSkill(source, tool)) {
                 blockers.add("unapproved_tool:" + revision.id() + ":" + key); continue;
             }
-            var source = scopeSources.get(binding.sourceId());
             if (source == null || !source.connected()) {
                 blockers.add("binding_source_unavailable:" + revision.id() + ":" + key); continue;
             }
@@ -350,7 +372,7 @@ final class SkillManifestCompiler {
         }
         validBindings.sort(Comparator.comparing(RuntimeManifest.SkillTool::key));
         var skill = new RuntimeManifest.Skill(revision.id(), revision.revision(), range, revision.name(),
-                revision.instructions(), validBindings, revision.builtin());
+                revision.instructions(), validBindings, revision.builtin(), chat ? null : revision.routing());
         skills.put(revision.id(), skill);
         grants.put(revision.id(), new RuntimeManifest.SkillGrant(revision.id(), range, List.copyOf(validBindings)));
         skillRevisions.put(revision.id(), revision);
@@ -378,11 +400,11 @@ final class SkillManifestCompiler {
         var scopeSources = chat ? chatSources : sources;
         for (var ref : refs) {
             String key = ref.sourceId() + "/" + ref.toolName();
-            var tool = store.tool(ref.sourceId(), ref.toolName(), (int) ref.toolRevision());
-            if (tool == null || !"active".equals(tool.status()) || !tool.readOnly()) {
+            var tool = resolveTool(ref.sourceId(), ref.toolName(), (int) ref.toolRevision());
+            var source = scopeSources.get(ref.sourceId());
+            if (!isToolPermittedForSkill(source, tool)) {
                 blockers.add(prefix + ":tool_revision_changed:" + key); ok = false; continue;
             }
-            var source = scopeSources.get(ref.sourceId());
             if (source == null || !source.connected()) {
                 blockers.add(prefix + ":source_unavailable:" + key); ok = false; continue;
             }
@@ -395,6 +417,60 @@ final class SkillManifestCompiler {
             }
         }
         return ok;
+    }
+
+    /** Centralized admission seam: read-only MCP tools and code-verified device_action commit tools. */
+    static boolean isToolPermittedForSkill(RuntimeManifest.Source source, ToolRevision tool) {
+        if (tool == null || !"active".equals(tool.status())) return false;
+        String kind = source == null ? "mcp" : source.effectiveKind();
+        if ("mcp".equals(kind)) return tool.readOnly();
+        if (DeviceActionCatalog.KIND.equals(kind)) return tool.approvedOperation();
+        return false;
+    }
+
+    private ToolRevision resolveTool(String sourceId, String toolName, int revision) {
+        if (DeviceActionCatalog.isVehicleSource(sourceId)) {
+            if (revision != 1) return null;
+            return DeviceActionCatalog.find(sourceId, toolName)
+                    .map(SkillManifestCompiler::toDeviceActionToolRevision)
+                    .orElse(null);
+        }
+        return store.tool(sourceId, toolName, revision);
+    }
+
+    static ToolRevision toDeviceActionToolRevision(FunctionTool tool) {
+        JsonNode schema;
+        try { schema = JSON.readTree(tool.parametersJson()); }
+        catch (Exception e) { schema = JSON.createObjectNode(); }
+        return new ToolRevision(DeviceActionCatalog.VEHICLE_SOURCE_ID, tool.name(), 1, tool.description(),
+                schema, tool.executionTraits().readOnly(), tool.executionTraits().parallelSafe(),
+                tool.executionTraits().cacheSuccess(), tool.executionTraits().approvedOperation(), 1, "active");
+    }
+
+    private static void validateRouting(String skillId, String range, SkillRouter.RoutingSpec routing,
+                                        List<String> blockers) {
+        if (!SkillRouter.isBuiltinBusinessRange(range) && routing.keywords().isEmpty()) {
+            blockers.add("missing_routing_keywords:" + skillId);
+        }
+        if (routing.keywords().size() > 40 || routing.excludeKeywords().size() > 40) {
+            blockers.add("invalid_routing_spec:" + skillId);
+            return;
+        }
+        for (String kw : routing.keywords()) {
+            if (kw.length() < 2 || kw.length() > 32) {
+                blockers.add("invalid_routing_spec:" + skillId);
+                return;
+            }
+            if (SkillRoutingPolicy.isHardSystemProtected(kw)) {
+                blockers.add("routing_shadowed_by_system:" + skillId + ":" + kw);
+            }
+        }
+        for (String ex : routing.excludeKeywords()) {
+            if (ex.length() < 2 || ex.length() > 32) {
+                blockers.add("invalid_routing_spec:" + skillId);
+                return;
+            }
+        }
     }
 
     static FunctionTool toFunctionTool(ToolRevision tool) {

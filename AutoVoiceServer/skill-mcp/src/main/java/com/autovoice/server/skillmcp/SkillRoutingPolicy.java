@@ -2,20 +2,36 @@ package com.autovoice.server.skillmcp;
 
 import static com.autovoice.server.contracts.SkillRouter.*;
 
+import com.autovoice.server.contracts.RuntimeManifest;
 import java.util.ArrayList;
+import java.util.LinkedHashMap;
 import java.util.LinkedHashSet;
 import java.util.List;
+import java.util.Locale;
+import java.util.Map;
 import java.util.Set;
 import java.util.regex.Pattern;
 
 /**
- * Deterministic first-stage business range selection for the Skill Platform pilot.
+ * Deterministic first-stage business range selection for the Skill Platform.
  *
- * <p>It deliberately does not infer authorization from free text or tool names: the selected
- * range is owned by the server and only a supported range can activate a configured skill.
- * Navigation, car control and explicit chat sessions keep their existing dedicated paths.</p>
+ * <p>Hard system protections (non-execution, exit, navigation, chat) always run first.
+ * Active skills in the published manifest supply declarative {@link RoutingSpec} matchers;
+ * built-in weather/datetime/news matchers remain the default fallback when a built-in range
+ * has no custom routing rules. {@code car_control} keeps its system fallback unless an active
+ * manifest explicitly publishes a {@code car_control} business skill.</p>
  */
 public final class SkillRoutingPolicy {
+    /** Compiled matcher for one active business skill range. */
+    public record RouteMatcher(String range, String skillId, String skillName, RoutingSpec routing) {
+        public RouteMatcher {
+            range = normalizeRange(range);
+            skillId = skillId == null ? "" : skillId;
+            skillName = skillName == null ? "" : skillName;
+            routing = routing == null ? RoutingSpec.EMPTY : routing;
+        }
+    }
+
     private static final Pattern NON_EXECUTION = Pattern.compile(
             "翻译|英文|英语|译文|translate|怎么念|怎么读|怎么说|什么意思|复述|改写|转述|解释一下");
     private static final Pattern QUOTED = Pattern.compile("[‘’“”\"'`「」『』][^‘’“”\"'`「」『』]{1,40}[‘’“”\"'`「」『』]");
@@ -23,8 +39,10 @@ public final class SkillRoutingPolicy {
             "导航|规划路线|路线规划|怎么走|怎么去|开车去|带我去|(?:去|到)[^，。！？?]{0,12}(?:机场|航站楼|火车站|高铁站|地铁站)"
                     + "|(?:找|搜|查)[^，。！？?]{0,16}(?:附近的|周边|星巴克|充电站|咖啡|餐厅|酒店|大厦|博物馆)"
                     + "|找[^，。！？?]{0,10}(?:北京|上海|杭州|三亚|深圳|广州)");
+    private static final Pattern CLIMATE_GUARD = Pattern.compile(
+            "空调|温度调到|调到[0-9一二三四五六七八九十]+度");
     private static final Pattern CAR_CONTROL = Pattern.compile(
-            "车窗|开窗|关窗|摇下|空调|温度调到|调到[0-9一二三四五六七八九十]+度|打开.*(?:灯|门)|关闭.*(?:灯|门)");
+            "车窗|开窗|关窗|摇下|打开.*(?:灯|门)|关闭.*(?:灯|门)");
     private static final Pattern EXIT = Pattern.compile("结束(?:这次|当前)?(?:语音)?对话|退出(?:语音)?对话|结束对话");
     private static final Pattern CHAT = Pattern.compile("陪我聊|闲聊|聊会天|聊聊天|随便聊聊");
 
@@ -41,14 +59,52 @@ public final class SkillRoutingPolicy {
     private static final Pattern NEWS_TOPIC_WEATHER = Pattern.compile(
             "新闻[^，。！？?]{0,8}(?:里|中|提到|报道|说)[^，。！？?]{0,8}天气|天气[^，。！？?]{0,6}预警");
 
+    private static final List<RouteMatcher> BUILTIN_MATCHERS = List.of(
+            new RouteMatcher(RANGE_WEATHER, "", "天气查询", RoutingSpec.EMPTY),
+            new RouteMatcher(RANGE_DATETIME, "", "日期时间", RoutingSpec.EMPTY),
+            new RouteMatcher(RANGE_NEWS, "", "新闻简报", RoutingSpec.EMPTY));
+
     private SkillRoutingPolicy() {}
 
+    public static List<RouteMatcher> builtinMatchers() { return BUILTIN_MATCHERS; }
+
+    public static boolean isHardSystemProtected(String phrase) {
+        if (phrase == null || phrase.isBlank()) return false;
+        String text = phrase.strip();
+        return NON_EXECUTION.matcher(text).find() || EXIT.matcher(text).find();
+    }
+
+    public static List<RouteMatcher> fromManifest(List<RuntimeManifest.Skill> skills,
+                                                  List<RuntimeManifest.SkillRoute> routes) {
+        if (skills == null || routes == null || routes.isEmpty()) return List.of();
+        Map<String, RuntimeManifest.Skill> byId = new LinkedHashMap<>();
+        for (var s : skills) if (s != null) byId.put(s.id(), s);
+        List<RouteMatcher> out = new ArrayList<>();
+        for (var r : routes) {
+            if (r == null) continue;
+            String range = normalizeRange(r.range());
+            if (!isBusinessRange(range)) continue;
+            var skill = byId.get(r.skillId());
+            if (skill == null || skill.revision() != r.skillRevision()) continue;
+            out.add(new RouteMatcher(range, skill.id(), skill.name(), skill.effectiveRouting()));
+        }
+        return List.copyOf(out);
+    }
+
     public static Decision route(String rawInput, Context context) {
+        return route(rawInput, context, List.of());
+    }
+
+    public static Decision route(String rawInput, Context context, List<RouteMatcher> matchers) {
         Context ctx = context == null ? Context.EMPTY : context;
         String input = rawInput == null ? "" : rawInput.strip();
+        Map<String, RouteMatcher> effective = effectiveMatchers(matchers);
+        boolean configuredCarControl = matchers != null && matchers.stream()
+                .anyMatch(m -> m != null && "car_control".equals(m.range()));
+
         String explicitRange = normalizeRange(ctx.explicitRange());
         if (RANGE_CHAT.equals(explicitRange)) return Decision.chat("explicit_chat");
-        if (!explicitRange.isEmpty() && BUSINESS_RANGES.contains(explicitRange)) {
+        if (!explicitRange.isEmpty() && effective.containsKey(explicitRange)) {
             return decision(ctx, explicitRange, "explicit_skill");
         }
         if (ctx.chatEvent()) return Decision.chat("chat_session_event");
@@ -58,13 +114,13 @@ public final class SkillRoutingPolicy {
         }
         if (EXIT.matcher(input).find()) return Decision.system("exit_dialogue");
         if (ctx.navigationRequested() || NAVIGATION.matcher(input).find()) return Decision.system("navigation");
-        if (CAR_CONTROL.matcher(input).find()) return Decision.system("car_control");
+        if (CLIMATE_GUARD.matcher(input).find()) return Decision.system("car_control");
+        if (!configuredCarControl && CAR_CONTROL.matcher(input).find()) return Decision.system("car_control");
         if (CHAT.matcher(input).find()) return Decision.chat("chat_request");
 
         Set<String> targets = new LinkedHashSet<>();
         for (String clause : splitClauses(input)) {
-            String target = classifyClause(clause);
-            if (target != null) targets.add(target);
+            classifyClause(clause, effective, targets);
         }
         if (targets.size() > 1) return Decision.clarify(List.copyOf(targets), "multiple_business_targets");
         if (targets.size() == 1) {
@@ -73,13 +129,27 @@ public final class SkillRoutingPolicy {
             return Decision.clarify(List.of(range), "range_unavailable");
         }
         // Follow-up inheritance is only valid for the same conversation, an unexpired server-side
-        // context and a previous business target. A new explicit target was handled above.
+        // context and a known business target whose routing allows follow-ups.
         String previous = normalizeRange(ctx.previousRange());
-        if (BUSINESS_RANGES.contains(previous) && inheritAllowed(input, ctx)) {
+        RouteMatcher prevMatcher = effective.get(previous);
+        if (prevMatcher != null && prevMatcher.routing().allowFollowUp() && inheritAllowed(input, ctx)) {
             if (available(ctx, previous)) return decision(ctx, previous, "follow_up");
             return Decision.clarify(List.of(previous), "range_unavailable");
         }
         return Decision.none("no_match");
+    }
+
+    private static Map<String, RouteMatcher> effectiveMatchers(List<RouteMatcher> custom) {
+        Map<String, RouteMatcher> map = new LinkedHashMap<>();
+        for (var b : BUILTIN_MATCHERS) map.put(b.range(), b);
+        if (custom != null) {
+            for (var m : custom) {
+                if (m != null && isBusinessRange(m.range())) {
+                    map.put(m.range(), m);
+                }
+            }
+        }
+        return map;
     }
 
     private static Decision decision(Context ctx, String range, String reason) {
@@ -91,10 +161,39 @@ public final class SkillRoutingPolicy {
         return ctx.availableRanges().isEmpty() || ctx.availableRanges().contains(range);
     }
 
-    private static String classifyClause(String clause) {
-        boolean news = NEWS.matcher(clause).find();
-        boolean datetime = DATETIME.matcher(clause).find();
-        boolean weather = WEATHER.matcher(clause).find();
+    private static void classifyClause(String clause, Map<String, RouteMatcher> effective, Set<String> targets) {
+        boolean builtinNews = !effective.get(RANGE_NEWS).routing().hasRules();
+        boolean builtinDatetime = !effective.get(RANGE_DATETIME).routing().hasRules();
+        boolean builtinWeather = !effective.get(RANGE_WEATHER).routing().hasRules();
+        String builtinHit = classifyBuiltinClause(clause, builtinNews, builtinDatetime, builtinWeather);
+        if (builtinHit != null) targets.add(builtinHit);
+
+        for (var matcher : effective.values()) {
+            boolean isBuiltin = isBuiltinBusinessRange(matcher.range());
+            if (isBuiltin && !matcher.routing().hasRules()) continue;
+            if (matchesRouting(clause, matcher.routing())) {
+                targets.add(matcher.range());
+            }
+        }
+    }
+
+    private static boolean matchesRouting(String clause, RoutingSpec routing) {
+        if (routing == null || routing.keywords().isEmpty()) return false;
+        String lower = clause.toLowerCase(Locale.ROOT);
+        for (String exclude : routing.excludeKeywords()) {
+            if (!exclude.isEmpty() && lower.contains(exclude.toLowerCase(Locale.ROOT))) return false;
+        }
+        for (String keyword : routing.keywords()) {
+            if (!keyword.isEmpty() && lower.contains(keyword.toLowerCase(Locale.ROOT))) return true;
+        }
+        return false;
+    }
+
+    private static String classifyBuiltinClause(String clause, boolean checkNews, boolean checkDatetime,
+                                                boolean checkWeather) {
+        boolean news = checkNews && NEWS.matcher(clause).find();
+        boolean datetime = checkDatetime && DATETIME.matcher(clause).find();
+        boolean weather = checkWeather && WEATHER.matcher(clause).find();
         if (news && (NEWS_TOPIC_WEATHER.matcher(clause).find()
                 || !WEATHER_QUESTION.matcher(clause).find())) {
             weather = false;
@@ -112,8 +211,6 @@ public final class SkillRoutingPolicy {
             return null;
         }
         if ((int) (news ? 1 : 0) + (weather ? 1 : 0) + (datetime ? 1 : 0) > 1) {
-            // Prefer datetime when a date question mentions weather only as a topic, otherwise
-            // require clarification by returning no single target for this clause.
             if (datetime && !weather && !news) return RANGE_DATETIME;
             if (news && !weather && !datetime) return RANGE_NEWS;
             if (weather && !news && !datetime) return RANGE_WEATHER;

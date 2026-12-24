@@ -367,7 +367,8 @@ final class SkillPlatformEvaluation {
     // A first-time range cannot legally replay the candidate's tool calls. The suite
     // freezes a separate response for that arm. Existing routes retain identical tests.
     static boolean newlyRouted(EvaluationSuiteStore.Case row, RuntimeManifest baseline, RuntimeManifest candidate) {
-        var decision = SkillRoutingPolicy.route(row.input(), SkillRouter.Context.EMPTY);
+        var matchers = SkillRoutingPolicy.fromManifest(candidate.skills(), candidate.routes());
+        var decision = SkillRoutingPolicy.route(row.input(), SkillRouter.Context.EMPTY, matchers);
         return decision.business() && row.history().isEmpty() && !StudioNavigationEvidence.requested(row)
                 && baseline.routes().stream().noneMatch(route -> route.range().equals(decision.range()))
                 && candidate.routes().stream().anyMatch(route -> route.range().equals(decision.range()));

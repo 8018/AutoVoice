@@ -115,4 +115,48 @@ class SkillRoutingPolicyTest {
                 false, false, "unknown", null, List.of());
         assertEquals(SkillRouter.Decision.none("no_match"), route("继续", unknown));
     }
+
+    @Test void customSkillRoutingMatchesKeywordsRespectsExcludesAndFollowUp() {
+        var poiMatcher = new SkillRoutingPolicy.RouteMatcher("poi_qa", "amap-poi", "周边美食问答",
+                new SkillRouter.RoutingSpec(List.of("推荐美食", "有什么好吃的"), List.of("做法", "菜谱"), true));
+        var noFollowMatcher = new SkillRoutingPolicy.RouteMatcher("ride_preview", "amap-ride", "打车估价",
+                new SkillRouter.RoutingSpec(List.of("打车多少钱", "叫车估价"), List.of("开发打车应用"), false));
+        var matchers = List.of(poiMatcher, noFollowMatcher);
+
+        var hit = SkillRoutingPolicy.route("西湖边有什么好吃的？", SkillRouter.Context.EMPTY, matchers);
+        assertEquals(SkillRouter.Kind.BUSINESS, hit.kind());
+        assertEquals("poi_qa", hit.range());
+
+        var excluded = SkillRoutingPolicy.route("推荐美食做法教程", SkillRouter.Context.EMPTY, matchers);
+        assertEquals(SkillRouter.Kind.NONE, excluded.kind());
+
+        // Hard system protection still wins over custom keywords.
+        assertEquals(SkillRouter.Kind.NONE, SkillRoutingPolicy.route("把“有什么好吃的”翻译成英文",
+                SkillRouter.Context.EMPTY, matchers).kind());
+        assertEquals(SkillRouter.Kind.SYSTEM, SkillRoutingPolicy.route("导航去推荐美食广场",
+                SkillRouter.Context.EMPTY, matchers).kind());
+
+        // Conflict between built-in weather and custom poi_qa asks for clarification.
+        var conflict = SkillRoutingPolicy.route("查天气然后推荐美食", SkillRouter.Context.EMPTY, matchers);
+        assertEquals(SkillRouter.Kind.CLARIFY, conflict.kind());
+        assertEquals(List.of("weather", "poi_qa"), conflict.candidates());
+
+        // Follow-up allowed for poi_qa, disallowed for ride_preview.
+        var poiFollow = SkillRouter.Context.followUp("c1", "poi_qa", "西湖边有什么好吃的");
+        assertEquals("poi_qa", SkillRoutingPolicy.route("那灵隐寺呢", poiFollow, matchers).range());
+        var rideFollow = SkillRouter.Context.followUp("c1", "ride_preview", "打车多少钱");
+        assertEquals(SkillRouter.Kind.NONE, SkillRoutingPolicy.route("那明天早上呢", rideFollow, matchers).kind());
+    }
+
+    @Test void configuredCarControlSkillCanTakeOverBuiltinCarControlFallback() {
+        var carMatcher = new SkillRoutingPolicy.RouteMatcher("car_control", "vehicle-skill", "车控技能",
+                new SkillRouter.RoutingSpec(List.of("车窗", "开窗", "关窗"), List.of(), false));
+        // Without configured car_control matcher, falls back to SYSTEM.
+        assertEquals(SkillRouter.Decision.system("car_control"),
+                SkillRoutingPolicy.route("打开车窗", SkillRouter.Context.EMPTY, List.of()));
+        // With configured car_control matcher, routes to BUSINESS car_control.
+        var configured = SkillRoutingPolicy.route("打开车窗", SkillRouter.Context.EMPTY, List.of(carMatcher));
+        assertEquals(SkillRouter.Kind.BUSINESS, configured.kind());
+        assertEquals("car_control", configured.range());
+    }
 }

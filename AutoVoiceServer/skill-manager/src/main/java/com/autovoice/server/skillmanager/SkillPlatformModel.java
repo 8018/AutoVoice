@@ -1,6 +1,7 @@
 package com.autovoice.server.skillmanager;
 
 import com.autovoice.server.contracts.RuntimeManifest;
+import com.autovoice.server.contracts.SkillRouter;
 import com.fasterxml.jackson.databind.JsonNode;
 import com.fasterxml.jackson.databind.ObjectMapper;
 import com.fasterxml.jackson.databind.SerializationFeature;
@@ -31,11 +32,18 @@ final class SkillPlatformModel {
                          String instructions, List<ToolBinding> bindings, boolean builtin,
                          List<StudioStore.Example> examples, String scope,
                          @com.fasterxml.jackson.annotation.JsonInclude(com.fasterxml.jackson.annotation.JsonInclude.Include.NON_EMPTY)
-                         List<MigrationIssue> bindingIssues) {
+                         List<MigrationIssue> bindingIssues,
+                         @com.fasterxml.jackson.annotation.JsonInclude(com.fasterxml.jackson.annotation.JsonInclude.Include.NON_NULL)
+                         SkillRouter.RoutingSpec routing) {
         SkillRevision(String id, int revision, String range, String name, String description,
                       String instructions, List<ToolBinding> bindings, boolean builtin,
                       List<StudioStore.Example> examples, String scope) {
-            this(id, revision, range, name, description, instructions, bindings, builtin, examples, scope, List.of());
+            this(id, revision, range, name, description, instructions, bindings, builtin, examples, scope, List.of(), null);
+        }
+        SkillRevision(String id, int revision, String range, String name, String description,
+                      String instructions, List<ToolBinding> bindings, boolean builtin,
+                      List<StudioStore.Example> examples, String scope, List<MigrationIssue> bindingIssues) {
+            this(id, revision, range, name, description, instructions, bindings, builtin, examples, scope, bindingIssues, null);
         }
         SkillRevision {
             bindingIssues = bindingIssues == null ? List.of() : List.copyOf(bindingIssues);
@@ -46,10 +54,12 @@ final class SkillPlatformModel {
             bindings = bindings == null ? List.of() : List.copyOf(bindings);
             examples = examples == null ? List.of() : List.copyOf(examples);
             scope = scope == null || scope.isBlank() ? ("chat".equals(range) ? "chat" : "llm") : scope;
+            routing = routing == null || routing.isEmpty() ? null : routing;
         }
         String contentHash() { return hash(new SkillRevision(id, 0, range, name, description, instructions,
-                bindings, builtin, examples, scope, bindingIssues)); }
+                bindings, builtin, examples, scope, bindingIssues, routing)); }
         String effectiveRange() { return range == null ? "" : range.strip().toLowerCase(); }
+        SkillRouter.RoutingSpec effectiveRouting() { return routing == null ? SkillRouter.RoutingSpec.EMPTY : routing; }
     }
 
     record ToolRevision(String connectionId, String name, int revision, String description,
@@ -143,7 +153,15 @@ final class SkillPlatformModel {
 
     record SkillSummary(String id, int revision, String range, String name, String description,
                         String instructions, List<ToolBinding> bindings, boolean builtin,
-                        List<StudioStore.Example> examples, String scope, String status) {}
+                        List<StudioStore.Example> examples, String scope, String status,
+                        @com.fasterxml.jackson.annotation.JsonInclude(com.fasterxml.jackson.annotation.JsonInclude.Include.NON_NULL)
+                        SkillRouter.RoutingSpec routing) {
+        SkillSummary(String id, int revision, String range, String name, String description,
+                     String instructions, List<ToolBinding> bindings, boolean builtin,
+                     List<StudioStore.Example> examples, String scope, String status) {
+            this(id, revision, range, name, description, instructions, bindings, builtin, examples, scope, status, null);
+        }
+    }
 
     record ToolView(String connectionId, String name, int revision, String description,
                     JsonNode inputSchema, boolean readOnly, boolean parallelSafe, boolean cacheSuccess,

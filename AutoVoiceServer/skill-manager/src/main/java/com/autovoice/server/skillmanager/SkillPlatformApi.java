@@ -2,6 +2,7 @@ package com.autovoice.server.skillmanager;
 
 import static com.autovoice.server.skillmanager.SkillPlatformModel.*;
 
+import com.autovoice.server.contracts.SkillRouter;
 import com.fasterxml.jackson.databind.JsonNode;
 import java.util.List;
 import java.util.Map;
@@ -11,7 +12,13 @@ public final class SkillPlatformApi {
     private SkillPlatformApi() {}
 
     public record SkillInput(String id, Integer baseRevision, String range, String name, String description,
-                             String instructions, List<ToolBinding> bindings, List<StudioStore.Example> examples) {}
+                             String instructions, List<ToolBinding> bindings, List<StudioStore.Example> examples,
+                             SkillRouter.RoutingSpec routing) {
+        public SkillInput(String id, Integer baseRevision, String range, String name, String description,
+                          String instructions, List<ToolBinding> bindings, List<StudioStore.Example> examples) {
+            this(id, baseRevision, range, name, description, instructions, bindings, examples, null);
+        }
+    }
 
     public record ConnectionInput(String id, Integer baseRevision, String name, String description, String scope,
                                   String mcpUrl, String authHeader, String authValue, String toolsJson,

@@ -286,4 +286,100 @@ class SkillPlatformAuthorizationTest {
             assertSame(old, registry.currentSnapshot());
         }
     }
+
+    @Test void customSkillCanReuseCapabilityHiddenReadOnlyToolWithoutExposingItToSystemOrLegacy() {
+        var calls = new LinkedHashMap<String, AtomicInteger>();
+        var around = tool("maps_around_search", MAPS_SCHEMA);
+        var geo = tool("maps_geo", MAPS_SCHEMA);
+        var weather = tool("maps_weather", MAPS_SCHEMA);
+        var amapSource = new RuntimeManifest.Source("amap-maps", 1, "llm", List.of("navigation"),
+                List.of(around, geo, weather), true);
+        var poiSkill = new RuntimeManifest.Skill("amap-poi", 1, "poi_qa", "周边美食问答", "周边问答规则",
+                List.of(new RuntimeManifest.SkillTool("amap-maps", "maps_around_search", 1)), false,
+                new SkillRouter.RoutingSpec(List.of("推荐美食", "有什么好吃的"), List.of("做法"), true));
+        var weatherSkill = new RuntimeManifest.Skill("umbrella", 1, "weather", "天气出行", "天气规则",
+                List.of(new RuntimeManifest.SkillTool("amap-maps", "maps_weather", 1)), false);
+        var platform = new PlatformConfig("rel-poi", 1, "d".repeat(64), "", List.of(), "BASE PROMPT", "CHAT PROMPT",
+                List.of(amapSource), List.of(), List.of(poiSkill, weatherSkill),
+                List.of(new RuntimeManifest.SkillRoute("poi_qa", "amap-poi", 1),
+                        new RuntimeManifest.SkillRoute("weather", "umbrella", 1)),
+                List.of(new RuntimeManifest.SkillGrant("amap-poi", "poi_qa",
+                                List.of(new RuntimeManifest.SkillTool("amap-maps", "maps_around_search", 1))),
+                        new RuntimeManifest.SkillGrant("umbrella", "weather",
+                                List.of(new RuntimeManifest.SkillTool("amap-maps", "maps_weather", 1)))),
+                List.of(),
+                Map.of("amap-maps/maps_around_search", 1L, "amap-maps/maps_geo", 1L, "amap-maps/maps_weather", 1L),
+                Map.of("amap-maps", 1L));
+        ToolCapability navStub = new ToolCapability() {
+            private final CapabilityDescriptor desc = new CapabilityDescriptor("navigation", "导航解析", "1", "llm",
+                    "resolve_navigation", List.of("maps_geo"), List.of("maps_around_search"), List.of(), true, List.of("amap-maps"));
+            @Override public CapabilityDescriptor descriptor() { return desc; }
+            @Override public String name() { return "navigation"; }
+            @Override public String toolName() { return "resolve_navigation"; }
+            @Override public boolean accepts(String id, String scope, List<String> declarations) { return "amap-maps".equals(id); }
+            @Override public Binding bind(String endpoint, Map<String, FunctionTool> tools, Source source) {
+                var facadeTool = tool("resolve_navigation", MAPS_SCHEMA);
+                return new Binding() {
+                    @Override public Optional<FunctionTool> tool() { return Optional.of(facadeTool); }
+                    @Override public Set<String> internalTools() { return Set.of("maps_around_search", "maps_geo"); }
+                    @Override public boolean alwaysDirect() { return true; }
+                    @Override public String execute(String arguments, ToolCallTrace trace) { return "{\"nav\":true}"; }
+                };
+            }
+        };
+        var client = new SkillPlatformClient(new OkHttpClient(), "", "") {
+            @Override public List<SkillConfig> fetchEnabled() {
+                return List.of(new SkillConfig("amap-maps", "amap-maps", "", "llm", "https://mcp.amap.com/mcp",
+                        "", "", "[]", true, 1, List.of("navigation")));
+            }
+            @Override public String fetchSystemPrompt() { return "BASE PROMPT"; }
+            @Override public String fetchChatSystemPrompt() { return "CHAT PROMPT"; }
+            @Override public PlatformConfig fetchPlatformConfig() { return platform; }
+        };
+        try (var registry = new McpSkillRegistry(client, new DirectToolInjector(), new SystemPromptStore(),
+                new ChatSystemPromptStore(), 60000, 5000, (c, timeout) -> {
+                    var tools = new LinkedHashMap<String, FunctionTool>();
+                    tools.put("maps_around_search", around);
+                    tools.put("maps_geo", geo);
+                    tools.put("maps_weather", weather);
+                    return McpToolSession.replay(c, tools, (name, args) -> {
+                        calls.computeIfAbsent(name, k -> new AtomicInteger()).incrementAndGet();
+                        return "{\"ok\":\"" + name + "\"}";
+                    });
+                }, List.of(navStub))) {
+            registry.refresh();
+            assertEquals("ok", registry.runtimeState().status());
+            // Unscoped/legacy direct call to capability-hidden tool remains blocked.
+            assertThrows(McpToolException.class, () -> registry.callTool("maps_around_search", "{}"));
+
+            var provider = registry.requestTools("llm", List.of(tool("car_control", "{}")), "");
+            // 1. Navigation system route only sees resolve_navigation, cannot invoke maps_around_search.
+            try (var navReq = provider.open(null, null, null, "导航去西湖", null)) {
+                assertTrue(navReq.tools().stream().anyMatch(t -> t.name().equals("resolve_navigation")));
+                assertFalse(navReq.tools().stream().anyMatch(t -> t.name().equals("maps_around_search")));
+                assertThrows(McpToolException.class, () -> navReq.executor().execute("maps_around_search", "{}"));
+            }
+            // 2. Custom poi_qa skill sees and invokes granted maps_around_search, but not maps_geo or resolve_navigation.
+            try (var poiReq = provider.open(null, null, null, "西湖边有什么好吃的", null)) {
+                assertEquals(List.of("maps_around_search"), poiReq.tools().stream().map(FunctionTool::name).toList());
+                assertTrue(poiReq.prompt().contains("周边问答规则"));
+                assertTrue(poiReq.executor().execute("maps_around_search", "{\"city\":\"杭州\"}").contains("maps_around_search"));
+                assertEquals(1, calls.get("maps_around_search").get());
+                assertThrows(McpToolException.class, () -> poiReq.executor().execute("maps_geo", "{}"));
+                assertThrows(McpToolException.class, () -> poiReq.executor().execute("resolve_navigation", "{}"));
+            }
+            // 3. Multi-target clarify dynamically names actual skills.
+            try (var clarifyReq = provider.open(null, null, null, "查天气再推荐美食", null)) {
+                assertTrue(clarifyReq.tools().isEmpty());
+                assertTrue(clarifyReq.prompt().contains("一次只能办理一件事"));
+                assertTrue(clarifyReq.prompt().contains("天气出行"));
+                assertTrue(clarifyReq.prompt().contains("周边美食问答"));
+            }
+            // 4. Emergency credential revocation immediately blocks poi_qa execution.
+            registry.revokeCredential("amap-maps");
+            try (var poiReq = provider.open(null, null, null, "西湖边有什么好吃的", null)) {
+                assertThrows(McpToolException.class, () -> poiReq.executor().execute("maps_around_search", "{}"));
+            }
+        }
+    }
 }

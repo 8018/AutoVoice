@@ -81,4 +81,78 @@ class PlatformEvaluationParityTest {
         assertTrue(result.events().stream().noneMatch(e -> e.kind().equals("source")),
                 result.events().toString());
     }
+
+    @Test void customRangeSkillReusesAmapReadOnlyToolInIsolatedWorkerWithNavigationCapabilityActive() throws Exception {
+        var around = new FunctionTool("maps_around_search", "周边搜索", SCHEMA, ToolExecutionTraits.INDEPENDENT_QUERY);
+        var geo = new FunctionTool("maps_geo", "地理编码", SCHEMA, ToolExecutionTraits.INDEPENDENT_QUERY);
+        var source = new RuntimeManifest.Source("amap-maps", 1, "llm", List.of("navigation"),
+                List.of(around, geo), true);
+        var navBinding = new RuntimeManifest.Binding("amap-maps", "llm", "navigation", "resolve_navigation",
+                "active", List.of(), List.of("maps_around_search", "maps_geo", "maps_regeocode",
+                "maps_search_detail", "maps_text_search"));
+        var skill = new RuntimeManifest.Skill("amap-poi", 1, "poi_qa", "周边美食问答", "用简短口语推荐周边美食。",
+                List.of(new RuntimeManifest.SkillTool("amap-maps", "maps_around_search", 1)), false,
+                new SkillRouter.RoutingSpec(List.of("有什么好吃的", "推荐美食"), List.of("做法"), true));
+        var route = new RuntimeManifest.SkillRoute("poi_qa", "amap-poi", 1);
+        var grant = new RuntimeManifest.SkillGrant("amap-poi", "poi_qa",
+                List.of(new RuntimeManifest.SkillTool("amap-maps", "maps_around_search", 1)));
+        var policy = JSON.convertValue(NavigationSearchPolicy.DEFAULT,
+                new com.fasterxml.jackson.core.type.TypeReference<Map<String,Integer>>() {});
+        var manifest = RuntimeManifest.create("eval-instance", BUILD, 1, 1, "ok", PROMPT, "",
+                List.of(source), List.of(), List.of(skill), List.of(route), List.of(grant),
+                List.of(new NavigationCapability(null, NavigationSearchPolicy.DEFAULT).descriptor()),
+                List.of(navBinding), "amap", policy, DeepSeekLlmProvider.MODEL, 1, "rel-poi-1");
+
+        var fixtures = JSON.valueToTree(List.of(Map.of("source", "amap-maps", "name", "maps_around_search",
+                "arguments", Map.of("city", "杭州"), "result", Map.of("pois", List.of("楼外楼")))));
+        var turns = JSON.createArrayNode()
+                .add(call("maps_around_search", Map.of("city", "杭州")))
+                .add(answer("西湖边推荐楼外楼"));
+        var run = new Run("run-poi", "P01", "candidate", manifest, PROMPT, "西湖边有什么好吃的？",
+                JSON.createObjectNode(), JSON.createArrayNode(), "replay", fixtures,
+                "2026-12-15T00:00:00Z", turns, Set.of(), Set.of(), 0);
+        var result = new EvaluationRunner(BUILD, "token", "", "", "", new OkHttpClient()).run(run);
+        assertEquals("ok", result.status(), result.toString());
+        assertEquals("西湖边推荐楼外楼", result.reply().path("text").asText());
+        var sourceEvents = result.events().stream().filter(e -> e.kind().equals("source")).toList();
+        assertEquals(1, sourceEvents.size());
+        assertEquals("maps_around_search", sourceEvents.getFirst().name());
+        var modelEvent = result.events().stream().filter(e -> e.kind().equals("model")).findFirst().orElseThrow();
+        var tools = new ArrayList<String>();
+        modelEvent.data().path("tools").forEach(t -> tools.add(t.asText()));
+        assertEquals(List.of("maps_around_search"), tools);
+    }
+
+    @Test void configurableCarControlSkillProducesValidatedWindowActionInIsolatedWorker() throws Exception {
+        var vehicleSource = DeviceActionCatalog.vehicleSource();
+        var skill = new RuntimeManifest.Skill("car-control", 1, "car_control", "车控（车窗）",
+                "仅当用户明确要求打开或关闭车窗时调用 car_control。",
+                List.of(new RuntimeManifest.SkillTool(DeviceActionCatalog.VEHICLE_SOURCE_ID,
+                        VehicleAgentTools.CAR_CONTROL, 1)), false,
+                new SkillRouter.RoutingSpec(List.of("车窗", "开窗", "关窗"), List.of("空调"), false));
+        var route = new RuntimeManifest.SkillRoute("car_control", "car-control", 1);
+        var grant = new RuntimeManifest.SkillGrant("car-control", "car_control",
+                List.of(new RuntimeManifest.SkillTool(DeviceActionCatalog.VEHICLE_SOURCE_ID,
+                        VehicleAgentTools.CAR_CONTROL, 1)));
+        var policy = JSON.convertValue(NavigationSearchPolicy.DEFAULT,
+                new com.fasterxml.jackson.core.type.TypeReference<Map<String,Integer>>() {});
+        var manifest = RuntimeManifest.create("eval-instance", BUILD, 1, 1, "ok", PROMPT, "",
+                List.of(vehicleSource), List.of(), List.of(skill), List.of(route), List.of(grant),
+                List.of(new NavigationCapability(null, NavigationSearchPolicy.DEFAULT).descriptor()),
+                List.of(), "amap", policy, DeepSeekLlmProvider.MODEL, 1, "rel-car-1");
+
+        var turns = JSON.createArrayNode()
+                .add(call("car_control", Map.of("domain", "window", "action", "power_on")));
+        var run = new Run("run-car", "C01", "candidate", manifest, PROMPT, "打开车窗",
+                JSON.createObjectNode(), JSON.createArrayNode(), "replay", JSON.createArrayNode(),
+                "2026-12-15T00:00:00Z", turns, Set.of(), Set.of(), 0);
+        var result = new EvaluationRunner(BUILD, "token", "", "", "", new OkHttpClient()).run(run);
+        assertEquals("ok", result.status(), result.toString());
+        assertEquals("window", result.reply().path("intent").path("domain").asText());
+        assertEquals("power_on", result.reply().path("intent").path("intent").asText());
+        var modelEvent = result.events().stream().filter(e -> e.kind().equals("model")).findFirst().orElseThrow();
+        var tools = new ArrayList<String>();
+        modelEvent.data().path("tools").forEach(t -> tools.add(t.asText()));
+        assertEquals(List.of("car_control"), tools);
+    }
 }

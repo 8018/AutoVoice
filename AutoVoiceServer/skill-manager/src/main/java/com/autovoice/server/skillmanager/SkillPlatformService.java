@@ -4,6 +4,7 @@ import static com.autovoice.server.skillmanager.SkillPlatformApi.*;
 import static com.autovoice.server.skillmanager.SkillPlatformModel.*;
 import static com.autovoice.server.skillmanager.StudioStore.JSON;
 
+import com.autovoice.server.contracts.DeviceActionCatalog;
 import com.autovoice.server.contracts.FunctionTool;
 import com.autovoice.server.contracts.RuntimeManifest;
 import com.autovoice.server.contracts.SkillRouter;
@@ -23,7 +24,7 @@ import org.springframework.web.server.ResponseStatusException;
 
 /** Unified Skill Platform V1 service: revisions, candidates, evidence gates, releases and lifecycle. */
 public final class SkillPlatformService implements AutoCloseable {
-    public static final List<String> BUILTIN_SKILLS = List.of("core-navigation", "core-car-control", "core-safety");
+    public static final List<String> BUILTIN_SKILLS = List.of("core-navigation", "core-safety");
     static final Set<String> RESERVED_TOOL_NAMES = Set.of("car_control", "navigate", "exit_dialogue", "exit_chat",
             "mcp_tools_get", "mcp_tools_execute");
     private static final Pattern ID = Pattern.compile("[a-zA-Z0-9_-]{1,64}");
@@ -313,6 +314,7 @@ public final class SkillPlatformService implements AutoCloseable {
             node.put("bindingCount", latest.bindings().size());
             node.put("exampleCount", latest.examples().size());
             node.put("bindings", latest.bindings());
+            if (latest.routing() != null) node.put("routing", latest.routing());
             skills.add(node);
         }
         var promptStates = new LinkedHashMap<String, Object>();
@@ -335,6 +337,11 @@ public final class SkillPlatformService implements AutoCloseable {
         var connections = new ArrayList<ConnectionView>();
         for (var connection : store.connections()) connections.add(connectionView(connection));
         var tools = toolViews();
+        var supportedRanges = new LinkedHashSet<>(SkillRouter.SUPPORTED_RANGES);
+        for (var latest : store.latestSkills()) {
+            String normalized = SkillRouter.normalizeRange(latest.range());
+            if (!normalized.isEmpty()) supportedRanges.add(normalized);
+        }
         return new WorkspaceView(workspaceSnapshot(), migrationMap, activeReleaseSeq(),
                 store.setting("platform_active_release_id", "initial"),
                 active == null ? "" : active.contentHash(),
@@ -342,7 +349,7 @@ public final class SkillPlatformService implements AutoCloseable {
                 desired == null ? "" : desired.contentHash(),
                 latestRelease == null ? "none" : latestRelease.status(),
                 skills, connections, tools, promptStates, candidateViews, releaseSummaries,
-                store.tasks(), SkillRouter.SUPPORTED_RANGES, "single-admin");
+                store.tasks(), List.copyOf(supportedRanges), "single-admin");
     }
 
     private List<Map<String, Object>> builtinSkills() {
@@ -355,7 +362,6 @@ public final class SkillPlatformService implements AutoCloseable {
             node.put("range", "system");
             node.put("name", switch (id) {
                 case "core-navigation" -> "导航解析（代码）";
-                case "core-car-control" -> "车控（代码）";
                 default -> "内容安全策略（代码）";
             });
             node.put("description", "代码内置能力，只读展示，不通过技能配置覆盖");
@@ -404,7 +410,7 @@ public final class SkillPlatformService implements AutoCloseable {
             else if (activeSkill != null && !Set.of("disabled", "deleted").contains(status)) status = "active_draft";
             list.add(new SkillSummary(latest.id(), latest.revision(), latest.range(), latest.name(),
                     latest.description(), latest.instructions(), latest.bindings(), latest.builtin(),
-                    latest.examples(), latest.scope(), status));
+                    latest.examples(), latest.scope(), status, latest.routing()));
         }
         return List.copyOf(list);
     }
@@ -482,7 +488,17 @@ public final class SkillPlatformService implements AutoCloseable {
     public List<ConnectionView> connections() {
         var list = new ArrayList<ConnectionView>();
         for (var c : store.connections()) list.add(connectionView(c));
+        list.add(builtinVehicleConnectionView());
         return list;
+    }
+
+    private ConnectionView builtinVehicleConnectionView() {
+        var refs = store.latestSkills().stream()
+                .filter(s -> s.bindings().stream().anyMatch(b -> DeviceActionCatalog.isVehicleSource(b.sourceId())))
+                .map(SkillRevision::id).toList();
+        return new ConnectionView(DeviceActionCatalog.VEHICLE_SOURCE_ID, 1, "内置车控动作",
+                "车端终局动作工具（由代码校验参数并下发端侧执行，不经外部 MCP）", "llm",
+                "builtin://vehicle", "", "", "[]", true, List.of(), false, "builtin", refs, List.of());
     }
 
     public List<ToolView> toolViews() {
@@ -496,10 +512,24 @@ public final class SkillPlatformService implements AutoCloseable {
                     tool.inputSchema(), tool.readOnly(), tool.parallelSafe(), tool.cacheSuccess(),
                     tool.approvedOperation(), tool.connectionRevision(), tool.status(), tool.contentHash(), refs));
         }
+        for (var fn : DeviceActionCatalog.vehicleTools()) {
+            var tool = SkillManifestCompiler.toDeviceActionToolRevision(fn);
+            var refs = latestSkills.stream().filter(s -> s.bindings().stream()
+                    .anyMatch(b -> b.sourceId().equals(tool.connectionId()) && b.toolName().equals(tool.name())))
+                    .map(SkillRevision::id).toList();
+            list.add(new ToolView(tool.connectionId(), tool.name(), tool.revision(), tool.description(),
+                    tool.inputSchema(), tool.readOnly(), tool.parallelSafe(), tool.cacheSuccess(),
+                    tool.approvedOperation(), tool.connectionRevision(), tool.status(), tool.contentHash(), refs));
+        }
         return List.copyOf(list);
     }
 
     public List<ToolRevision> toolRevisions(String connectionId, String name) {
+        if (DeviceActionCatalog.isVehicleSource(connectionId)) {
+            return DeviceActionCatalog.find(connectionId, name)
+                    .map(fn -> List.of(SkillManifestCompiler.toDeviceActionToolRevision(fn)))
+                    .orElse(List.of());
+        }
         return store.allToolRevisions(connectionId, name);
     }
 
@@ -545,14 +575,26 @@ public final class SkillPlatformService implements AutoCloseable {
         for (var binding : input.bindings() == null ? List.<ToolBinding>of() : input.bindings()) {
             if (binding == null || binding.sourceId() == null || binding.toolName() == null
                     || binding.sourceId().isBlank() || binding.toolName().isBlank()) throw bad("工具绑定无效");
-            if (RESERVED_TOOL_NAMES.contains(binding.toolName())) throw bad("保留工具不可绑定");
+            if (RESERVED_TOOL_NAMES.contains(binding.toolName())
+                    && !(DeviceActionCatalog.isVehicleSource(binding.sourceId())
+                        && DeviceActionCatalog.find(binding.sourceId(), binding.toolName()).isPresent())) {
+                throw bad("保留工具不可绑定");
+            }
             if (latest != null && !latest.bindingIssues().isEmpty() && binding.toolRevision() <= 0)
                 throw bad("请明确选择工具修订以重新绑定");
-            ToolRevision tool = binding.toolRevision() > 0
-                    ? store.tool(binding.sourceId(), binding.toolName(), (int) binding.toolRevision()) : null;
-            if (tool == null && binding.toolRevision() <= 0) {
-                tool = store.toolsForConnection(binding.sourceId()).stream()
-                        .filter(t -> t.name().equals(binding.toolName())).findFirst().orElse(null);
+            ToolRevision tool;
+            if (DeviceActionCatalog.isVehicleSource(binding.sourceId())) {
+                tool = (binding.toolRevision() <= 0 || binding.toolRevision() == 1)
+                        ? DeviceActionCatalog.find(binding.sourceId(), binding.toolName())
+                                .map(SkillManifestCompiler::toDeviceActionToolRevision).orElse(null)
+                        : null;
+            } else {
+                tool = binding.toolRevision() > 0
+                        ? store.tool(binding.sourceId(), binding.toolName(), (int) binding.toolRevision()) : null;
+                if (tool == null && binding.toolRevision() <= 0) {
+                    tool = store.toolsForConnection(binding.sourceId()).stream()
+                            .filter(t -> t.name().equals(binding.toolName())).findFirst().orElse(null);
+                }
             }
             if (tool == null) throw bad("工具不存在或修订无效 " + binding.sourceId() + "/" + binding.toolName());
             if (!seen.add(binding.sourceId() + "/" + binding.toolName())) throw bad("重复绑定工具 " + binding.toolName());
@@ -562,7 +604,8 @@ public final class SkillPlatformService implements AutoCloseable {
         validateExamples(examples);
         var body = new SkillRevision(id, expected + 1, range, input.name().trim(),
                 input.description() == null ? "" : input.description(), input.instructions(), bindings,
-                false, examples, "chat".equals(range) ? "chat" : "llm");
+                false, examples, "chat".equals(range) ? "chat" : "llm", List.of(),
+                "chat".equals(range) ? null : input.routing());
         if (canonical(body).getBytes(java.nio.charset.StandardCharsets.UTF_8).length > 512_000)
             throw bad("技能内容过大");
         var saved = store.appendSkillRevision(body);
@@ -594,7 +637,8 @@ public final class SkillPlatformService implements AutoCloseable {
         if (source == null) throw notFound("技能不存在");
         if (!source.bindingIssues().isEmpty()) throw conflict("请先重新绑定失效工具");
         var copy = new SkillRevision(newId, 1, source.range(), source.name(), source.description(),
-                source.instructions(), source.bindings(), false, source.examples(), source.scope());
+                source.instructions(), source.bindings(), false, source.examples(), source.scope(),
+                List.of(), source.routing());
         store.appendSkillRevision(copy);
         store.setSkillStatus(newId, "draft");
         return skillsForApi().stream().filter(s -> s.id().equals(newId)).findFirst().orElseThrow();
@@ -624,6 +668,12 @@ public final class SkillPlatformService implements AutoCloseable {
                 blocked = true; reason = "range_occupied";
             } else {
                 for (var b : latest.bindings()) {
+                    if (DeviceActionCatalog.isVehicleSource(b.sourceId())) {
+                        if (b.toolRevision() != 1 || DeviceActionCatalog.find(b.sourceId(), b.toolName()).isEmpty()) {
+                            blocked = true; reason = "tool_unavailable:" + b.key(); break;
+                        }
+                        continue;
+                    }
                     var tool = store.tool(b.sourceId(), b.toolName(), (int) b.toolRevision());
                     var connection = store.connection(b.sourceId());
                     if (tool == null || !tool.readOnly() || !"active".equals(tool.status())) {

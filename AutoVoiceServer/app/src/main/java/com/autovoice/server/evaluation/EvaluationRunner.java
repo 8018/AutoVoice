@@ -162,7 +162,9 @@ final class EvaluationRunner {
         }
         var platform = new SkillPlatformClient(client,"","") {
             public List<SkillConfig> fetchEnabled() {
-                return catalog.values().stream().map(s->new SkillConfig(s.id(),s.id(),"",s.scope(),
+                return catalog.values().stream()
+                        .filter(s -> !DeviceActionCatalog.KIND.equals(s.effectiveKind()))
+                        .map(s->new SkillConfig(s.id(),s.id(),"",s.scope(),
                         s.features().contains(NavigationCapability.ROUTE_PREVIEW)?"amap-rest":"","","","",true,s.revision(),s.declarations())).toList();
             }
             public String fetchSystemPrompt() { return run.prompt(); }
