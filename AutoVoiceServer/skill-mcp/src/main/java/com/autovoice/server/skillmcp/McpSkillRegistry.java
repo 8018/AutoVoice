@@ -798,7 +798,7 @@ public final class McpSkillRegistry implements AutoCloseable {
                 : owner == null ? null : sourceIdOf(current, owner);
         if (bound == null && owner == null && allowed != null) {
             // Managed business skills may explicitly grant read-only MCP tools hidden from
-            // unscoped/system paths by a capability facade (e.g. NavigationCapability).
+            // unscoped/system paths by a capability facade.
             for (String grantKey : allowed) {
                 int slash = grantKey.indexOf('/');
                 if (slash <= 0 || !name.equals(grantKey.substring(slash + 1))) continue;
