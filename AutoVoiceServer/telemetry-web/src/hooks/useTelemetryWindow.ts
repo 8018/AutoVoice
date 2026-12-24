@@ -1,4 +1,4 @@
-import { useCallback, useMemo, useState } from "react";
+import { useCallback, useMemo, useRef, useState } from "react";
 import { resolveWindow, type TimeWindow, type UrlFilters } from "../lib/filters";
 
 export interface TelemetryWindow extends TimeWindow {
@@ -13,25 +13,32 @@ export interface TelemetryWindow extends TimeWindow {
  * Resolves the query window. Preset ranges roll from an anchor that is refreshed when the
  * range/custom values change or the user explicitly refreshes; this keeps query keys stable
  * while auto-refresh polls in the background.
+ *
+ * Uses a ref instead of render-phase setState so sibling useSyncExternalStore hooks (URL
+ * filters) always commit their updated snapshot cleanly in React 18.
  */
 export function useTelemetryWindow(
   filters: Pick<UrlFilters, "range" | "from" | "to">,
 ): TelemetryWindow {
   const signature = `${filters.range}:${filters.from ?? ""}:${filters.to ?? ""}`;
-  const [state, setState] = useState(() => ({ signature, anchor: Date.now() }));
+  const [nonce, setNonce] = useState(0);
+  const anchorRef = useRef<{ signature: string; nonce: number; anchor: number }>({
+    signature,
+    nonce,
+    anchor: Date.now(),
+  });
 
-  let active = state;
-  if (state.signature !== signature) {
-    active = { signature, anchor: Date.now() };
-    setState(active);
+  if (anchorRef.current.signature !== signature || anchorRef.current.nonce !== nonce) {
+    anchorRef.current = { signature, nonce, anchor: Date.now() };
   }
 
+  const anchor = anchorRef.current.anchor;
   const resolved = useMemo(
-    () => resolveWindow(filters, active.anchor),
-    [filters.range, filters.from, filters.to, active.anchor],
+    () => resolveWindow(filters, anchor),
+    [filters.range, filters.from, filters.to, anchor],
   );
 
-  const reanchor = useCallback(() => setState((prev) => ({ ...prev, anchor: Date.now() })), []);
+  const reanchor = useCallback(() => setNonce((value) => value + 1), []);
 
-  return { ...resolved, anchor: active.anchor, signature, reanchor };
+  return { ...resolved, anchor, signature, reanchor };
 }

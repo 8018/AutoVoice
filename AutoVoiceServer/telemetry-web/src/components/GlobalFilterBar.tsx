@@ -21,6 +21,8 @@ interface Props {
     versions: string[];
     flavors?: string[];
   };
+  /** Re-anchors the rolling window when the user clicks the already-active preset range. */
+  onReanchor?: () => void;
 }
 
 function unique(values: string[]): string[] {
@@ -31,7 +33,14 @@ function unique(values: string[]): string[] {
  * Global filter bar: rolling 1h / 24h / 7d and custom time windows plus flavor, version,
  * entry, device and (where relevant) domain. Every change is persisted in the URL.
  */
-export default function GlobalFilterBar({ filters, window, update, resetScope, available }: Props) {
+export default function GlobalFilterBar({
+  filters,
+  window,
+  update,
+  resetScope,
+  available,
+  onReanchor,
+}: Props) {
   const [editorOpen, setEditorOpen] = useState(filters.range === "custom");
   const [fromDraft, setFromDraft] = useState(() =>
     toDatetimeLocal(filters.range === "custom" && filters.from != null ? filters.from : window.from),
@@ -56,6 +65,9 @@ export default function GlobalFilterBar({ filters, window, update, resetScope, a
   function choosePreset(range: PresetRange): void {
     setEditorOpen(false);
     setError("");
+    if (filters.range === range) {
+      onReanchor?.();
+    }
     update({ range, from: null, to: null, cursor: "", turn: "" });
   }
 

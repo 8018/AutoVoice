@@ -76,5 +76,5 @@ export function useApiQuery<T>(
 
   const reload = useCallback(() => setReloadNonce((value) => value + 1), []);
 
-  return { ...state, key, reload };
+  return { ...state, reload };
 }
