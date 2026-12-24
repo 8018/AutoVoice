@@ -218,4 +218,44 @@ describe("Telemetry 2.0 shell", () => {
     expect(screen.getByRole("heading", { name: /SSE 实时联调流/ })).toBeInTheDocument();
     expect(screen.queryByRole("button", { name: /开启 5 分钟诊断录音/ })).not.toBeInTheDocument();
   });
+
+  it("switches 24h -> 1h -> 24h -> 7d -> 24h cleanly on both Overview and Turns without dropping URL updates", async () => {
+    const fetchMock = installAppFetch();
+    render(<App />);
+    await screen.findByRole("button", { name: /有效交互轮次 120/ });
+
+    // Overview: 24h -> 1h -> 24h -> 7d -> 24h
+    for (const [label, expectedRange] of [
+      ["最近 1 小时", "1h"],
+      ["最近 24 小时", null],
+      ["最近 7 天", "7d"],
+      ["最近 24 小时", null],
+    ] as const) {
+      const before = fetchMock.mock.calls.length;
+      fireEvent.click(screen.getByRole("button", { name: label }));
+      await waitFor(() => {
+        expect(searchParams().get("range")).toBe(expectedRange);
+        expect(screen.getByRole("button", { name: label })).toHaveAttribute("aria-pressed", "true");
+        expect(fetchMock.mock.calls.length).toBeGreaterThan(before);
+      });
+    }
+
+    // Turns: 24h -> 1h -> 24h -> 7d -> 24h
+    fireEvent.click(screen.getByRole("tab", { name: "轮次检索" }));
+    await screen.findByRole("table", { name: "遥测轮次列表" });
+    for (const [label, expectedRange] of [
+      ["最近 1 小时", "1h"],
+      ["最近 24 小时", null],
+      ["最近 7 天", "7d"],
+      ["最近 24 小时", null],
+    ] as const) {
+      const before = fetchMock.mock.calls.length;
+      fireEvent.click(screen.getByRole("button", { name: label }));
+      await waitFor(() => {
+        expect(searchParams().get("range")).toBe(expectedRange);
+        expect(screen.getByRole("button", { name: label })).toHaveAttribute("aria-pressed", "true");
+        expect(fetchMock.mock.calls.length).toBeGreaterThan(before);
+      });
+    }
+  });
 });

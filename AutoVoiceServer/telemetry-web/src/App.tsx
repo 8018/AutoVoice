@@ -39,14 +39,19 @@ export default function App() {
   const [tokenOpen, setTokenOpen] = useState(false);
   const [toast, setToast] = useState("");
   const [refreshNonce, setRefreshNonce] = useState(0);
+  const [overviewAvailable, setOverviewAvailable] = useState<AvailableFilters | undefined>(undefined);
 
   const optionsParams = buildOptionsParams({ from: timeWindow.from, to: timeWindow.to });
   const optionsKey = `filter-options:${timeWindow.from}:${timeWindow.to}:${token}:${refreshNonce}`;
   const optionsQuery = useApiQuery<OverviewResponse>(
     optionsKey,
     (signal) => fetchOverview(optionsParams, token, signal),
+    { enabled: filters.tab !== "overview" },
   );
-  const available: AvailableFilters | undefined = optionsQuery.data?.availableFilters;
+  const available: AvailableFilters | undefined =
+    filters.tab === "overview"
+      ? (overviewAvailable ?? optionsQuery.data?.availableFilters)
+      : (optionsQuery.data?.availableFilters ?? overviewAvailable);
 
   useEffect(() => {
     if (!toast) return;
@@ -151,6 +156,7 @@ export default function App() {
             refreshNonce={refreshNonce}
             onAuth={openTokenPanel}
             onPollWindow={timeWindow.reanchor}
+            onAvailableFilters={setOverviewAvailable}
           />
         );
     }
@@ -213,6 +219,7 @@ export default function App() {
           update={setFilters}
           resetScope={resetScope}
           available={filterOptions}
+          onReanchor={timeWindow.reanchor}
         />
       </header>
 

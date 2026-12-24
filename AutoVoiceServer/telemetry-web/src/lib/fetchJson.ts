@@ -1,4 +1,4 @@
-export type ApiErrorKind = "http" | "network" | "bad_response";
+export type ApiErrorKind = "http" | "network" | "timeout" | "bad_response";
 
 /** Error type shared by all telemetry v2 fetch helpers (JSON and SSE). */
 export class ApiError extends Error {
@@ -70,6 +70,9 @@ export interface ErrorCopy {
 /** Human-facing copy for every failure mode the workstations must tolerate. */
 export function errorCopy(error: unknown): ErrorCopy {
   const api = toApiError(error);
+  if (api.kind === "timeout") {
+    return { title: "遥测查询超时", hint: "服务端在限定时间内未响应，请重试或检查网络连接。" };
+  }
   if (api.kind === "network") {
     return { title: "无法连接遥测服务", hint: "请确认网关可达、网络正常，然后重试。" };
   }
@@ -104,10 +107,14 @@ export function errorCopy(error: unknown): ErrorCopy {
   }
 }
 
+export const DEFAULT_FETCH_TIMEOUT_MS = 15_000;
+
 export interface FetchJsonOptions {
   token?: string;
   signal?: AbortSignal;
   method?: "GET" | "POST" | "DELETE";
+  /** Abort the request if it does not settle within this duration. Set 0 to disable. */
+  timeoutMs?: number;
 }
 
 /** Only adds X-Telemetry-Token when the token is non-empty (never in the URL). */
@@ -119,25 +126,51 @@ export function authHeaders(token: string | undefined, extra: Record<string, str
 }
 
 export async function fetchJson<T>(path: string, options: FetchJsonOptions = {}): Promise<T> {
-  const { token, signal, method = "GET" } = options;
-  let response: Response;
-  try {
-    response = await fetch(path, {
-      method,
-      signal,
-      cache: "no-store",
-      credentials: "same-origin",
-      headers: authHeaders(token, method === "GET" ? { Accept: "application/json" } : {}),
-    });
-  } catch (error) {
-    if (isAbortError(error) || signal?.aborted) throw error;
-    throw new ApiError("network", 0, "无法连接遥测服务", error instanceof Error ? error.message : String(error));
+  const { token, signal, method = "GET", timeoutMs = DEFAULT_FETCH_TIMEOUT_MS } = options;
+  const controller = new AbortController();
+  let timedOut = false;
+  const onCallerAbort = () => controller.abort();
+  if (signal) {
+    if (signal.aborted) controller.abort();
+    else signal.addEventListener("abort", onCallerAbort, { once: true });
   }
-  if (!response.ok) throw await apiErrorFromResponse(response);
+  const timer =
+    timeoutMs > 0
+      ? globalThis.setTimeout(() => {
+          timedOut = true;
+          controller.abort();
+        }, timeoutMs)
+      : undefined;
+
   try {
-    return (await response.json()) as T;
-  } catch (error) {
-    if (isAbortError(error)) throw error;
-    throw new ApiError("bad_response", response.status, "响应格式无法解析", "服务端未返回合法 JSON");
+    let response: Response;
+    try {
+      response = await fetch(path, {
+        method,
+        signal: controller.signal,
+        cache: "no-store",
+        credentials: "same-origin",
+        headers: authHeaders(token, method === "GET" ? { Accept: "application/json" } : {}),
+      });
+    } catch (error) {
+      if (timedOut) {
+        throw new ApiError("timeout", 0, "遥测查询超时", `超过 ${timeoutMs} ms 未收到响应`);
+      }
+      if (isAbortError(error) || signal?.aborted) throw error;
+      throw new ApiError("network", 0, "无法连接遥测服务", error instanceof Error ? error.message : String(error));
+    }
+    if (!response.ok) throw await apiErrorFromResponse(response);
+    try {
+      return (await response.json()) as T;
+    } catch (error) {
+      if (timedOut) {
+        throw new ApiError("timeout", 0, "遥测查询超时", `超过 ${timeoutMs} ms 未完成响应读取`);
+      }
+      if (isAbortError(error) || signal?.aborted) throw error;
+      throw new ApiError("bad_response", response.status, "响应格式无法解析", "服务端未返回合法 JSON");
+    }
+  } finally {
+    if (timer !== undefined) globalThis.clearTimeout(timer);
+    if (signal) signal.removeEventListener("abort", onCallerAbort);
   }
 }

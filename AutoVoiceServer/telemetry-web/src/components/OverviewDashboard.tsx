@@ -60,6 +60,8 @@ interface Props {
   pollMs?: number;
   /** Called on each poll for rolling presets so the parent can slide the window anchor. */
   onPollWindow?: () => void;
+  /** Reports available filter options from the loaded overview so App avoids a duplicate /overview request. */
+  onAvailableFilters?: (available: OverviewResponse["availableFilters"]) => void;
 }
 
 const TURN_FILTER_RESET: Partial<UrlFilters> = {
@@ -116,6 +118,7 @@ export default function OverviewDashboard({
   onAuth,
   pollMs = 60_000,
   onPollWindow,
+  onAvailableFilters,
 }: Props) {
   const polling = pollMs > 0 ? pollMs : 0;
   const overviewParams = buildOverviewParams(filters, window, filters.comparePrev);
@@ -163,6 +166,7 @@ export default function OverviewDashboard({
   useEffect(() => {
     const data = overviewQuery.data;
     if (!data || overviewQuery.key !== overviewKey) return;
+    if (data.availableFilters) onAvailableFilters?.(data.availableFilters);
     if (handledData.current === data) return;
     handledData.current = data;
     const signature = overviewSignature(data);

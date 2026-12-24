@@ -85,4 +85,25 @@ describe("fetchJson", () => {
     expect(fetchMock.mock.calls[0][1]).toMatchObject({ method: "POST" });
     expect(fetchMock.mock.calls[1][1]).toMatchObject({ method: "DELETE" });
   });
+
+  it("aborts stalled requests after timeoutMs and maps to a retryable timeout error", async () => {
+    vi.stubGlobal(
+      "fetch",
+      vi.fn(
+        (_input: RequestInfo | URL, init?: RequestInit) =>
+          new Promise<Response>((_resolve, reject) => {
+            init?.signal?.addEventListener("abort", () => {
+              reject(new DOMException("Aborted", "AbortError"));
+            });
+          }),
+      ),
+    );
+    await expect(
+      fetchJson("/api/v2/telemetry/overview", { timeoutMs: 25 }),
+    ).rejects.toMatchObject({
+      kind: "timeout",
+      status: 0,
+    });
+    expect(errorCopy(new ApiError("timeout", 0, "遥测查询超时")).title).toBe("遥测查询超时");
+  });
 });

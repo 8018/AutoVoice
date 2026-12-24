@@ -62,4 +62,32 @@ describe("useApiQuery", () => {
     expect(result.current.data).toBeUndefined();
     expect(result.current.loading).toBe(false);
   });
+
+  it("never pairs the new key with stale data from the previous key", async () => {
+    let resolveSecond!: (value: string) => void;
+    const { result, rerender } = renderHook(
+      ({ key }: { key: string }) =>
+        useApiQuery<string>(key, () =>
+          key === "first"
+            ? Promise.resolve("v1")
+            : new Promise<string>((resolve) => {
+                resolveSecond = resolve;
+              }),
+        ),
+      { initialProps: { key: "first" } },
+    );
+    await waitFor(() => expect(result.current.data).toBe("v1"));
+    expect(result.current.key).toBe("first");
+
+    rerender({ key: "second" });
+    expect(result.current.data).toBeUndefined();
+    expect(result.current.key).toBe("second");
+    expect(result.current.loading).toBe(true);
+
+    await act(async () => {
+      resolveSecond("v2");
+    });
+    await waitFor(() => expect(result.current.data).toBe("v2"));
+    expect(result.current.key).toBe("second");
+  });
 });
