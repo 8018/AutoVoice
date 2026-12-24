@@ -67,7 +67,8 @@ public final class SkillRequestAssembler {
         }
         SkillRouter.Context ctx = context == null ? SkillRouter.Context.EMPTY :
                 withAvailableRanges(context, routeList);
-        SkillRouter.Decision decision = SkillRoutingPolicy.route(input, ctx);
+        List<SkillRoutingPolicy.RouteMatcher> matchers = matchersFor(skillList, routeList, ctx);
+        SkillRouter.Decision decision = SkillRoutingPolicy.route(input, ctx, matchers);
         if (decision.kind() == SkillRouter.Kind.SYSTEM) {
             return new Request(decision, base, List.of(), List.of(), "", SkillRouter.RANGE_NONE, decision.reason());
         }
@@ -88,7 +89,7 @@ public final class SkillRequestAssembler {
         }
         if (decision.kind() == SkillRouter.Kind.CLARIFY) {
             String message = decision.candidates().size() > 1
-                    ? "一次只能办理一件事，请先说明你要查询天气、日期还是新闻。"
+                    ? clarifyMultiple(decision.candidates(), skillList, routeList)
                     : UNAVAILABLE;
             return new Request(decision, clarification(message), List.of(), List.of(),
                     "", decision.range(), decision.reason());
@@ -104,10 +105,42 @@ public final class SkillRequestAssembler {
     private static SkillRouter.Context withAvailableRanges(SkillRouter.Context ctx,
                                                              List<RuntimeManifest.SkillRoute> routes) {
         List<String> available = routes.stream().map(RuntimeManifest.SkillRoute::range)
-                .filter(SkillRouter.SUPPORTED_RANGES::contains).toList();
+                .filter(SkillRouter::isSupportedRange).toList();
         return new SkillRouter.Context(ctx.conversationId(), ctx.previousConversationId(), ctx.previousRange(),
                 ctx.contextValid(), ctx.previousInput(), ctx.navigationRequested(), ctx.chatEvent(),
                 ctx.explicitRange(), ctx.explicitSkillId(), available);
+    }
+
+    private static List<SkillRoutingPolicy.RouteMatcher> matchersFor(List<RuntimeManifest.Skill> skills,
+                                                                     List<RuntimeManifest.SkillRoute> routes,
+                                                                     SkillRouter.Context ctx) {
+        List<SkillRoutingPolicy.RouteMatcher> out = new ArrayList<>(SkillRoutingPolicy.fromManifest(skills, routes));
+        if (ctx != null && ctx.explicitSkillId() != null && !ctx.explicitSkillId().isBlank()) {
+            var explicit = skillById(skills, ctx.explicitSkillId());
+            if (explicit != null && SkillRouter.isBusinessRange(explicit.range())
+                    && out.stream().noneMatch(m -> m.range().equals(explicit.range()))) {
+                out.add(new SkillRoutingPolicy.RouteMatcher(explicit.range(), explicit.id(),
+                        explicit.name(), explicit.effectiveRouting()));
+            }
+        }
+        return List.copyOf(out);
+    }
+
+    private static String clarifyMultiple(List<String> candidates, List<RuntimeManifest.Skill> skills,
+                                          List<RuntimeManifest.SkillRoute> routes) {
+        List<String> labels = new ArrayList<>();
+        for (String range : candidates) {
+            var active = activeForRange(skills, routes, range);
+            String label = active != null && !active.name().isBlank() ? active.name()
+                    : switch (range) {
+                        case SkillRouter.RANGE_WEATHER -> "天气查询";
+                        case SkillRouter.RANGE_DATETIME -> "日期时间";
+                        case SkillRouter.RANGE_NEWS -> "新闻简报";
+                        default -> range;
+                    };
+            if (!labels.contains(label)) labels.add(label);
+        }
+        return "一次只能办理一件事，请先说明你要办理：" + String.join("、", labels) + "。";
     }
 
     private static Request selected(String scope, String base, RuntimeManifest.Skill skill,

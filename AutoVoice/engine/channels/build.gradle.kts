@@ -5,10 +5,13 @@ plugins {
     alias(libs.plugins.kotlin.android)
 }
 
-val localProps = Properties().apply {
+val rawLocalProps = Properties().apply {
     val file = rootProject.file("local.properties")
-    if (providers.gradleProperty("privateSdkCredentials").orNull == "true" && file.exists()) file.inputStream().use { load(it) }
+    if (file.exists()) file.inputStream().use { load(it) }
 }
+val privateSdk = (providers.gradleProperty("privateSdkCredentials").orNull
+    ?: rawLocalProps.getProperty("privateSdkCredentials", "false")) == "true"
+val localProps = if (privateSdk) rawLocalProps else Properties()
 fun xfyunProp(key: String): String = "\"" + localProps.getProperty(key, "").replace("\\", "\\\\").replace("\"", "\\\"") + "\""
 
 android {

@@ -16,8 +16,9 @@ val localProps = Properties().apply {
     if (f.exists()) FileInputStream(f).use { load(it) }
 }
 fun quoted(value: String): String = "\"" + value.replace("\\", "\\\\").replace("\"", "\\\"") + "\""
-val inviteOrigin = providers.gradleProperty("inviteOrigin").orNull.orEmpty().removeSuffix("/")
 val selfHosted = providers.gradleProperty("selfHostedGateway").orNull.orEmpty()
+val inviteOrigin = (providers.gradleProperty("inviteOrigin").orNull
+    ?: if (selfHosted.isEmpty()) localProps.getProperty("invite.origin", "") else "").removeSuffix("/")
 require(inviteOrigin.isEmpty() || selfHosted.isEmpty()) { "Choose one cloud mode" }
 if (inviteOrigin.isNotEmpty()) {
     val origin = URI(inviteOrigin)
@@ -29,7 +30,8 @@ if (selfHosted.isNotEmpty()) {
     require(gateway.scheme in setOf("ws", "wss") && gateway.host != null && gateway.rawUserInfo == null &&
         gateway.rawQuery == null && gateway.rawFragment == null)
 }
-val privateSdk = providers.gradleProperty("privateSdkCredentials").orNull == "true"
+val privateSdk = (providers.gradleProperty("privateSdkCredentials").orNull
+    ?: localProps.getProperty("privateSdkCredentials", "false")) == "true"
 fun gatewayAuthToken(): String = System.getenv("AUTOVOICE_GATEWAY_AUTH_TOKEN")
     ?: localProps.getProperty("gateway.authToken", "")
 // Telemetry 2.0 ingest token: local.properties `telemetry.accessToken` or env. Never logged.

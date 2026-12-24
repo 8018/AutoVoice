@@ -21,7 +21,9 @@ public record RuntimeManifest(int schemaVersion, String instanceId, String build
     private static final ObjectMapper JSON = new ObjectMapper().enable(SerializationFeature.ORDER_MAP_ENTRIES_BY_KEYS);
 
     public record Source(String id, long revision, String scope, List<String> declarations,
-                         List<FunctionTool> tools, boolean connected, List<String> features) {
+                         List<FunctionTool> tools, boolean connected, List<String> features,
+                         @com.fasterxml.jackson.annotation.JsonInclude(com.fasterxml.jackson.annotation.JsonInclude.Include.NON_NULL)
+                         String kind) {
         public Source {
             declarations = declarations == null ? null : List.copyOf(declarations);
             tools = List.copyOf(tools);
@@ -30,11 +32,24 @@ public record RuntimeManifest(int schemaVersion, String instanceId, String build
                 throw new IllegalArgumentException("Invalid or repeated capability feature");
             }
             features = features.stream().sorted().toList();
+            String normalizedKind = kind == null ? "" : kind.strip().toLowerCase();
+            if (normalizedKind.isEmpty() || "mcp".equals(normalizedKind)) {
+                kind = null;
+            } else if ("device_action".equals(normalizedKind)) {
+                kind = "device_action";
+            } else {
+                throw new IllegalArgumentException("Unsupported source kind: " + kind);
+            }
+        }
+        public Source(String id, long revision, String scope, List<String> declarations,
+                      List<FunctionTool> tools, boolean connected, List<String> features) {
+            this(id, revision, scope, declarations, tools, connected, features, null);
         }
         public Source(String id, long revision, String scope, List<String> declarations,
                       List<FunctionTool> tools, boolean connected) {
-            this(id,revision,scope,declarations,tools,connected,List.of());
+            this(id, revision, scope, declarations, tools, connected, List.of(), null);
         }
+        public String effectiveKind() { return kind == null ? "mcp" : kind; }
     }
     public record Binding(String sourceId,String scope,String capability,String toolName,
                           String status,List<String> missingTools,List<String> internalTools) {
@@ -55,13 +70,23 @@ public record RuntimeManifest(int schemaVersion, String instanceId, String build
 
     /** One active configurable skill revision. Built-in code abilities are declared read-only. */
     public record Skill(String id, long revision, String range, String name, String instructions,
-                        List<SkillTool> bindings, boolean builtin) {
+                        List<SkillTool> bindings, boolean builtin,
+                        @com.fasterxml.jackson.annotation.JsonInclude(com.fasterxml.jackson.annotation.JsonInclude.Include.NON_NULL)
+                        SkillRouter.RoutingSpec routing) {
         public Skill {
             bindings = bindings == null ? List.of() : List.copyOf(bindings);
             instructions = instructions == null ? "" : instructions;
             range = range == null ? "" : range;
+            routing = routing == null || routing.isEmpty() ? null : routing;
+        }
+        public Skill(String id, long revision, String range, String name, String instructions,
+                     List<SkillTool> bindings, boolean builtin) {
+            this(id, revision, range, name, instructions, bindings, builtin, null);
         }
         public String scope() { return "chat".equals(range) ? "chat" : "llm"; }
+        public SkillRouter.RoutingSpec effectiveRouting() {
+            return routing == null ? SkillRouter.RoutingSpec.EMPTY : routing;
+        }
     }
 
     /** Range -> active skill mapping owned by the server. */

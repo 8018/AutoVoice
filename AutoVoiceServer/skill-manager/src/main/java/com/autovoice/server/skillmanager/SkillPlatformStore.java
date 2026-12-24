@@ -276,7 +276,8 @@ final class SkillPlatformStore {
         var latest = latestSkill(body.id());
         int next = latest == null ? Math.max(1, body.revision()) : latest.revision() + 1;
         var saved = new SkillRevision(body.id(), next, body.range(), body.name().trim(), body.description(),
-                body.instructions(), body.bindings(), body.builtin(), body.examples(), body.scope(), body.bindingIssues());
+                body.instructions(), body.bindings(), body.builtin(), body.examples(), body.scope(),
+                body.bindingIssues(), body.routing());
         try (var c = store.connect()) {
             c.setAutoCommit(false);
             try (var q = c.prepareStatement(

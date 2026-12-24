@@ -648,4 +648,50 @@ describe('Skill Platform V1 UI', () => {
     expect(screen.getByLabelText('技能 ID')).toBeVisible()
     expect(calls.some(c => c.url === '/api/admin/platform/skills/new')).toBe(false)
   })
+
+  it('creates a custom-range skill with declarative routing keywords and exclude terms', async () => {
+    let savedBody: Record<string, unknown> | null = null
+    const createdSummary = {
+      id: 'amap-nearby', revision: 1, activeRevision: null, range: 'nearby_qa', name: '周边美食问答',
+      description: '高德周边美食', instructions: '简短口语推荐周边美食', bindings: [],
+      builtin: false, examples: [], scope: 'llm', status: 'draft', bindingCount: 0, exampleCount: 0,
+      routing: { keywords: ['推荐美食', '有什么好吃的'], excludeKeywords: ['做法'], allowFollowUp: false },
+    }
+    const createdDetail = {
+      summary: createdSummary, revisions: [createdSummary], activeRevision: null, impacts: [], tests: {}, lastRun: {},
+    }
+    stubFetch(workspaceFixture(), (url, init) => {
+      const method = (init?.method || 'GET').toUpperCase()
+      if (url === '/api/admin/platform/skills' && method === 'POST') {
+        savedBody = JSON.parse(String(init?.body || '{}'))
+        return json(createdDetail)
+      }
+      if (url === '/api/admin/platform/skills/amap-nearby' && method === 'GET') {
+        return json(createdDetail)
+      }
+      return undefined
+    })
+
+    const user = userEvent.setup()
+    render(<Studio dirty={{ current: false }} />)
+    await screen.findByLabelText('技能列表')
+    await user.click(screen.getByRole('button', { name: '＋ 新建技能' }))
+
+    await user.type(screen.getByLabelText('技能 ID'), 'amap-nearby')
+    await user.type(screen.getByLabelText('技能名称'), '周边美食问答')
+    await user.selectOptions(screen.getByLabelText('适用范围'), '__custom__')
+    await user.type(screen.getByLabelText('自定义范围标识'), 'nearby_qa')
+    await user.type(screen.getByLabelText('触发关键词（逗号或换行分隔）'), '推荐美食，有什么好吃的')
+    await user.type(screen.getByLabelText('排除关键词（命中时不触发）'), '做法')
+    await user.click(screen.getByLabelText('允许同会话追问继承'))
+    await user.type(screen.getByLabelText('技能规则'), '简短口语推荐周边美食')
+    await user.click(screen.getByRole('button', { name: '保存草稿' }))
+
+    expect(await screen.findByRole('heading', { name: '周边美食问答' })).toBeVisible()
+    expect(savedBody).toMatchObject({
+      id: 'amap-nearby',
+      range: 'nearby_qa',
+      routing: { keywords: ['推荐美食', '有什么好吃的'], excludeKeywords: ['做法'], allowFollowUp: false },
+    })
+  })
 })

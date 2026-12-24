@@ -1,6 +1,7 @@
 package com.autovoice.server.skillmcp;
 
 import com.autovoice.server.contracts.ContentSafetyPolicy;
+import com.autovoice.server.contracts.DeviceActionCatalog;
 import com.autovoice.server.agentloop.ToolSchemaCompactor;
 import com.autovoice.server.contracts.FunctionTool;
 import com.fasterxml.jackson.databind.JsonNode;
@@ -275,6 +276,17 @@ public final class McpSkillRegistry implements AutoCloseable {
                             session == null ? List.of() : List.copyOf(session.tools().values()), session != null));
                 }
             }
+            if (nextPlatform.managed()) {
+                for (var declared : declaredLlm.values()) {
+                    if (!DeviceActionCatalog.KIND.equals(declared.effectiveKind()) || !declared.connected()) continue;
+                    var verifiedTools = declared.tools().stream()
+                            .filter(t -> !drifted.contains(declared.id() + "/" + t.name())
+                                    && DeviceActionCatalog.matches(declared.id(), t))
+                            .toList();
+                    projectionList.add(new InstalledSource(declared.id(), declared.revision(), declared.scope(),
+                            declared.declarations(), verifiedTools, !verifiedTools.isEmpty()));
+                }
+            }
             var projection = List.copyOf(projectionList);
             synchronized (publication) {
                 snapshot = candidate;
@@ -321,7 +333,7 @@ public final class McpSkillRegistry implements AutoCloseable {
         if (!platform.managed()) return;
         Map<String, RuntimeManifest.Skill> skills = new LinkedHashMap<>();
         for (var skill : platform.skills()) {
-            if (!SkillRouter.SUPPORTED_RANGES.contains(skill.range()))
+            if (!SkillRouter.isSupportedRange(skill.range()))
                 throw new IllegalArgumentException("unsupported skill range " + skill.range());
             if (skills.put(skill.id(), skill) != null)
                 throw new IllegalArgumentException("duplicate skill " + skill.id());
@@ -333,7 +345,7 @@ public final class McpSkillRegistry implements AutoCloseable {
         }
         Set<String> ranges = new LinkedHashSet<>();
         for (var route : platform.routes()) {
-            if (!SkillRouter.SUPPORTED_RANGES.contains(route.range()))
+            if (!SkillRouter.isSupportedRange(route.range()))
                 throw new IllegalArgumentException("unsupported route range " + route.range());
             if (!ranges.add(route.range()))
                 throw new IllegalArgumentException("duplicate route range " + route.range());
@@ -351,6 +363,14 @@ public final class McpSkillRegistry implements AutoCloseable {
                 if (expectedRevision != null && expectedRevision != source.revision())
                     throw new IllegalArgumentException("source revision mismatch " + source.id());
                 if (!source.connected()) continue;
+                if (DeviceActionCatalog.KIND.equals(source.effectiveKind())) {
+                    for (var declaredTool : source.tools()) {
+                        if (!DeviceActionCatalog.matches(source.id(), declaredTool)) {
+                            drifted.add(source.id() + "/" + declaredTool.name());
+                        }
+                    }
+                    continue;
+                }
                 var session = sessions.get(source.id());
                 if (session == null)
                     throw new IllegalArgumentException("declared source unavailable: " + source.id());
@@ -397,6 +417,12 @@ public final class McpSkillRegistry implements AutoCloseable {
                 Long sourceRevision = platform.sourceRevisions().get(ref.sourceId());
                 if (sourceRevision != null && sourceRevision != source.revision())
                     throw new IllegalArgumentException("source revision mismatch " + ref.sourceId());
+                if (DeviceActionCatalog.KIND.equals(source.effectiveKind())) {
+                    if (!DeviceActionCatalog.matches(ref.sourceId(), declaredTool)) {
+                        drifted.add(ref.key());
+                    }
+                    continue;
+                }
                 var session = sessions.get(ref.sourceId());
                 if (session == null)
                     throw new IllegalArgumentException("granted source unavailable: " + ref.sourceId());
@@ -628,8 +654,9 @@ public final class McpSkillRegistry implements AutoCloseable {
         }
         String previousRange = "";
         if (!previousInput.isBlank()) {
+            var matchers = SkillRoutingPolicy.fromManifest(current.platform().skills(), current.platform().routes());
             var prior = SkillRoutingPolicy.route(previousInput, new SkillRouter.Context(previousConversation,
-                    previousConversation, "", false, "", false, false, null, null, List.of()));
+                    previousConversation, "", false, "", false, false, null, null, List.of()), matchers);
             previousRange = prior.business() ? prior.range() : "";
         }
         boolean contextValid = !previousInput.isBlank() && !conversation.isBlank()
@@ -664,7 +691,15 @@ public final class McpSkillRegistry implements AutoCloseable {
         var sources = "chat".equals(scope) ? current.platform().chatSources() : current.platform().sources();
         for (var source : sources) {
             if (!source.connected() || !scope.equals(source.scope())) continue;
-            if (!scope.equals(source.scope())) continue;
+            if (DeviceActionCatalog.KIND.equals(source.effectiveKind())) {
+                for (var tool : source.tools()) {
+                    String key = source.id() + "/" + tool.name();
+                    if (current.driftedTools().contains(key)) continue;
+                    if (!DeviceActionCatalog.matches(source.id(), tool)) continue;
+                    result.put(key, tool);
+                }
+                continue;
+            }
             var session = current.sessions().get(source.id());
             if (session == null) continue;
             for (var tool : source.tools()) {
@@ -761,6 +796,21 @@ public final class McpSkillRegistry implements AutoCloseable {
         var owner = current.toolOwners().get(key);
         String ownerSource = bound != null ? current.bindingSource(key)
                 : owner == null ? null : sourceIdOf(current, owner);
+        if (bound == null && owner == null && allowed != null) {
+            // Managed business skills may explicitly grant read-only MCP tools hidden from
+            // unscoped/system paths by a capability facade (e.g. NavigationCapability).
+            for (String grantKey : allowed) {
+                int slash = grantKey.indexOf('/');
+                if (slash <= 0 || !name.equals(grantKey.substring(slash + 1))) continue;
+                String candidateSource = grantKey.substring(0, slash);
+                var session = current.sessions().get(candidateSource);
+                if (session != null && scope.equals(session.scope()) && session.tools().containsKey(name)) {
+                    owner = session;
+                    ownerSource = candidateSource;
+                    break;
+                }
+            }
+        }
         if (allowed != null) {
             if (requestedSkillId != null && !requestedSkillId.equals(skillId)) {
                 deny(scope, name, "foreign_skill_id", range, skillId);

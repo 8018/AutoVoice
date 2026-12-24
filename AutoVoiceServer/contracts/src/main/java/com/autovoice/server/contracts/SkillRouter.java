@@ -1,8 +1,11 @@
 package com.autovoice.server.contracts;
 
+import java.util.LinkedHashSet;
 import java.util.List;
+import java.util.Set;
+import java.util.regex.Pattern;
 
-/** Shared skill ranges, request context and routing result. */
+/** Shared skill ranges, routing metadata, request context and routing result. */
 public final class SkillRouter {
     private SkillRouter() {}
 
@@ -13,8 +16,40 @@ public final class SkillRouter {
     public static final String RANGE_NONE = "none";
     public static final List<String> BUSINESS_RANGES = List.of(RANGE_WEATHER, RANGE_DATETIME, RANGE_NEWS);
     public static final List<String> SUPPORTED_RANGES = List.of(RANGE_WEATHER, RANGE_DATETIME, RANGE_NEWS, RANGE_CHAT);
+    public static final Set<String> RESERVED_RANGES = Set.of(RANGE_NONE, "system");
+    private static final Pattern CUSTOM_RANGE = Pattern.compile("[a-z][a-z0-9_-]{1,31}");
 
     public enum Kind { SYSTEM, BUSINESS, CLARIFY, CHAT, NONE }
+
+    /** Declarative, ReDoS-free routing specification stored with a skill revision. */
+    public record RoutingSpec(List<String> keywords, List<String> excludeKeywords, boolean allowFollowUp) {
+        public static final RoutingSpec EMPTY = new RoutingSpec(List.of(), List.of(), true);
+
+        public RoutingSpec {
+            keywords = normalizeTerms(keywords);
+            excludeKeywords = normalizeTerms(excludeKeywords);
+        }
+
+        @com.fasterxml.jackson.annotation.JsonIgnore
+        public boolean isEmpty() {
+            return keywords.isEmpty() && excludeKeywords.isEmpty() && allowFollowUp;
+        }
+
+        public boolean hasRules() {
+            return !keywords.isEmpty() || !excludeKeywords.isEmpty();
+        }
+
+        private static List<String> normalizeTerms(List<String> raw) {
+            if (raw == null || raw.isEmpty()) return List.of();
+            var out = new LinkedHashSet<String>();
+            for (String item : raw) {
+                if (item == null) continue;
+                String trimmed = item.strip();
+                if (!trimmed.isEmpty()) out.add(trimmed);
+            }
+            return List.copyOf(out);
+        }
+    }
 
     /**
      * Server-side context available for one user utterance. A follow-up may only inherit a
@@ -56,10 +91,21 @@ public final class SkillRouter {
     public static String normalizeRange(String value) {
         if (value == null) return "";
         String normalized = value.strip().toLowerCase();
-        return SUPPORTED_RANGES.contains(normalized) ? normalized : "";
+        if (normalized.isEmpty() || RESERVED_RANGES.contains(normalized)) return "";
+        if (SUPPORTED_RANGES.contains(normalized)) return normalized;
+        return CUSTOM_RANGE.matcher(normalized).matches() ? normalized : "";
+    }
+
+    public static boolean isBuiltinBusinessRange(String value) {
+        return BUSINESS_RANGES.contains(normalizeRange(value));
+    }
+
+    public static boolean isBusinessRange(String value) {
+        String normalized = normalizeRange(value);
+        return !normalized.isEmpty() && !RANGE_CHAT.equals(normalized);
     }
 
     public static boolean isSupportedRange(String value) {
-        return SUPPORTED_RANGES.contains(normalizeRange(value));
+        return !normalizeRange(value).isEmpty();
     }
 }
