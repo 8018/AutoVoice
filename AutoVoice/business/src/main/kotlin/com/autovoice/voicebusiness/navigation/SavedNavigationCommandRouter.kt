@@ -1,10 +1,9 @@
-package com.autovoice.app.navigation
+package com.autovoice.voicebusiness.navigation
 
 import com.autovoice.business.ActionExecutionGateway
-import com.autovoice.voicebusiness.navigation.SavedPlaceCommand
 
 /** Uses the accepted turn's identity to consume duplicate replies without repeating a handoff. */
-internal class SavedNavigationCommandRouter(
+class SavedNavigationCommandRouter(
     private val handleCommand: (String, SavedPlaceCommand) -> String,
 ) {
     private val gate = ActionExecutionGateway()

@@ -6,6 +6,7 @@ import com.autovoice.audiofrontend.RenderReferenceFrame
 import com.autovoice.audiofrontend.RenderReferenceSink
 import com.autovoice.app.navigation.NavigationInputController
 import com.autovoice.business.*
+import com.autovoice.business.climate.ClimateContextSummary
 import com.autovoice.business.vehicle.MockVehicleState
 import com.autovoice.business.vehicle.VehicleContextProvider
 import com.autovoice.common.GatewayConnectionOwner
@@ -45,10 +46,7 @@ internal class AppVoiceAssembly(private val context: Context) : VoiceSessionFact
         val navigationInput = request.navigationInput
         val contexts = ContextCoordinator(listOf(
             BusinessContextProvider(navigationInput::capturedSummary),
-            BusinessContextProvider {
-                if (vehicle.isAcOn) DomainSummary("climate", mapOf("power" to "on",
-                    "driverCelsius" to vehicle.acTemperature.toString())) else null
-            },
+            ClimateContextSummary.provider(vehicle),
         ))
         val scope = CoroutineScope(SupervisorJob() + Dispatchers.IO)
         val sink = callbacks.sink

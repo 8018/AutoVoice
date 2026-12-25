@@ -1,8 +1,8 @@
-package com.autovoice.app.ui
+package com.autovoice.business.climate
 
 import com.google.gson.JsonObject
 
-internal sealed interface ClimateAction {
+sealed interface ClimateAction {
     data class DriverTemperature(val delta: Int, val sync: Boolean) : ClimateAction
     data class PassengerTemperature(val delta: Int) : ClimateAction
     data class Fan(val delta: Int) : ClimateAction
@@ -11,7 +11,7 @@ internal sealed interface ClimateAction {
     data class Airflow(val directions: List<String>, val key: String) : ClimateAction
 }
 
-internal object ClimateCommandEncoder {
+object ClimateCommandEncoder {
     fun encode(action: ClimateAction): String {
         val step = JsonObject()
         fun adjust(op: String, delta: Int, zone: String? = null) {

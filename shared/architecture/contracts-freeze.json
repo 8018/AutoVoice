@@ -47,7 +47,5 @@
     "com.autovoice.voicebusiness",
     "com.autovoice.voiceengine.arbiter"
   ],
-  "allowedAndroidUiProtocolFiles": [
-    "AutoVoice/app/src/main/kotlin/com/autovoice/app/ui/ClimateCommandEncoder.kt"
-  ]
+  "allowedAndroidUiProtocolFiles": []
 }

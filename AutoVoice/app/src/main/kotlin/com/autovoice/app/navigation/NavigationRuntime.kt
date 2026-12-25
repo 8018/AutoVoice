@@ -1,29 +1,12 @@
 package com.autovoice.app.navigation
 
 import com.autovoice.navigation.TripEditPolicy
-import java.util.Date
 import android.content.Context
 import android.content.pm.PackageManager
-import android.os.Handler
-import android.os.Looper
-import android.os.SystemClock
 import android.view.View
 import com.autovoice.app.navigation.NavigationOperation.*
 import com.autovoice.app.navigation.NavigationOutcome.*
 import com.autovoice.voicebusiness.navigation.*
-
-data class NavigationRuntimeUi(
-    val sdkConfigured: Boolean = false,
-    val embeddedEnabled: Boolean = false,
-    val snapshot: NavigationRouteSnapshot = NavigationRouteSnapshot(),
-    val message: String? = null,
-    val showMap: Boolean = false,
-    val freshProgress: MapProgress? = null,
-    val lastStart: NavigationActionResult? = null,
-    // Last requested route only. External maps do not report actual guidance or progress.
-    val externalKey: String? = null,
-    val externalTrip: NavigationTrip? = null,
-)
 
 internal class NavigationRuntime(
     private val main: NavigationDispatcher,
@@ -679,8 +662,8 @@ internal class NavigationRuntime(
     fun mapCommand(expectedTrip: String?, text: String): String? {
         val normalized = text.filterNot(Char::isWhitespace).trim { it in "。！？!?.，," }
         val presentation = parsePresentationVoiceCommand(normalized)
-        if (presentation == null && normalized !in COMMANDS &&
-            MapAlongCategory.entries.none { normalized in it.commands() }) return null
+        if (presentation == null && normalized !in NAVIGATION_VOICE_COMMANDS &&
+            MapAlongCategory.entries.none { normalized in it.voiceCommands() }) return null
         val state = latest
         if (closed || expectedTrip != state.snapshot.tripKey()) return "导航行程已变更"
         if (presentation != null) return applyPresentationCommand(state, presentation)
@@ -689,14 +672,8 @@ internal class NavigationRuntime(
                 state.liveProgress()?.meters?.let { "剩余${distance(it)}" } ?: "当前无法确认导航剩余里程"
             "剩余时间", "还要多久", "还有多久", "还要多久到", "导航还剩多久" ->
                 state.liveProgress()?.seconds?.let { "预计还要${duration(it)}" } ?: "当前无法确认导航剩余时间"
-            "几点到", "预计几点到", "预计到达时间", "什么时候到" -> {
-                val observed = state.liveProgress()
-                val seconds = observed?.seconds
-                if (seconds != null) {
-                    val arrival = System.currentTimeMillis() - (main.elapsedMs() - observed.observedAtMs) + seconds * 1_000L
-                    "预计${java.text.DateFormat.getTimeInstance(java.text.DateFormat.SHORT).format(Date(arrival))}到达"
-                } else "当前无法确认预计到达时间"
-            }
+            "几点到", "预计几点到", "预计到达时间", "什么时候到" ->
+                formatNavigationEta(state.liveProgress(), main.elapsedMs())
             "确认结束导航" -> control(state, STOP, "当前没有可结束的应用内导航") { requestStop(state.snapshot) }
             "继续导航", "恢复导航", "继续刚才的导航", "按原目的地重新规划" ->
                 if (expectedTrip != null) "当前行程状态尚未结束" else "请重新确认行程"
@@ -709,31 +686,23 @@ internal class NavigationRuntime(
                 }, ::cancelSearch)
             }
             else -> {
-                val category = MapAlongCategory.entries.firstOrNull {
-                    normalized in it.commands()
-                }
+                val category = MapAlongCategory.entries.firstOrNull { normalized in it.voiceCommands() }
                 if (category != null) control(state, SEARCH, "当前无法搜索高德路线沿途地点") { search(category) }
                 else null
             }
         }
     }
 
-    private fun applyPresentationCommand(state: NavigationRuntimeUi, command: PresentationVoiceCommand): String {
-        return when (command) {
-            is PresentationVoiceCommand.Mute -> control(state, AUDIO_MUTE, "当前无法调整导航播报") { mute(command.muted) }
-            is PresentationVoiceCommand.Volume -> control(state, AUDIO_VOLUME, "当前无法调整导航播报音量") { volume(command.percent) }
-            is PresentationVoiceCommand.AdjustVolume -> control(state, AUDIO_VOLUME, "当前无法调整导航播报音量") {
-                volume((guidanceVolumePercent + command.delta).coerceIn(0, 100))
-            }
-            is PresentationVoiceCommand.View -> control(state, MAP_CONTROL, "当前无法调整地图") { mapAction(command.action) }
-            PresentationVoiceCommand.ClearHistory ->
-                "AutoVoice没有保存导航搜索历史。如需清除高德地图的记录，请在高德地图内操作。"
+    private fun applyPresentationCommand(state: NavigationRuntimeUi, command: PresentationVoiceCommand): String = when (command) {
+        is PresentationVoiceCommand.Mute -> control(state, AUDIO_MUTE, "当前无法调整导航播报") { mute(command.muted) }
+        is PresentationVoiceCommand.Volume -> control(state, AUDIO_VOLUME, "当前无法调整导航播报音量") { volume(command.percent) }
+        is PresentationVoiceCommand.AdjustVolume -> control(state, AUDIO_VOLUME, "当前无法调整导航播报音量") {
+            volume((guidanceVolumePercent + command.delta).coerceIn(0, 100))
         }
+        is PresentationVoiceCommand.View -> control(state, MAP_CONTROL, "当前无法调整地图") { mapAction(command.action) }
+        PresentationVoiceCommand.ClearHistory ->
+            "AutoVoice没有保存导航搜索历史。如需清除高德地图的记录，请在高德地图内操作。"
     }
-
-    private fun MapAlongCategory.commands() =
-        (listOf(label) + if (this == MapAlongCategory.TOILET) listOf("厕所", "卫生间") else emptyList())
-            .flatMap { name -> listOf("沿途找$name", "沿途找个$name", "找个沿途$name", "找沿途$name", "搜沿途$name") }
 
     private fun control(
         state: NavigationRuntimeUi,
@@ -933,67 +902,7 @@ internal class NavigationRuntime(
         private const val EDIT_CONFIRMATION_MS = 60_000L
         private const val EXTERNAL_MEMORY_MS = 4 * 60 * 60 * 1000L
         private const val SEARCH_RESULTS_MS = 30_000L
-        private val COMMANDS = setOf(
-            "剩余里程", "还剩多少公里", "还要走多远", "导航还剩多远", "还剩多远",
-            "剩余时间", "还要多久", "还有多久", "还要多久到", "导航还剩多久",
-            "几点到", "预计几点到", "预计到达时间", "什么时候到",
-            "确认结束导航", "继续导航", "恢复导航", "继续刚才的导航", "按原目的地重新规划",
-            "取消沿途搜索", "放弃沿途搜索",
-        )
-        fun distance(meters: Int) = if (meters < 1_000) "${meters}米" else
-            "${String.format(java.util.Locale.ROOT, "%.1f", meters / 1000.0)}公里"
-        fun duration(seconds: Int) = if (seconds < 60) "${seconds}秒" else "约${(seconds + 59) / 60}分钟"
+        fun distance(meters: Int) = formatNavigationDistance(meters)
+        fun duration(seconds: Int) = formatNavigationDuration(seconds)
     }
 }
-
-internal interface NavigationDispatcher {
-    fun elapsedMs(): Long
-    fun isMainThread(): Boolean
-    fun post(task: Runnable)
-    fun postDelayed(task: Runnable, delayMs: Long)
-    fun removeCallbacks(task: Runnable)
-    fun clear()
-}
-
-private class AndroidNavigationDispatcher : NavigationDispatcher {
-    private val handler = Handler(Looper.getMainLooper())
-    override fun elapsedMs() = SystemClock.elapsedRealtime()
-    override fun isMainThread() = Looper.myLooper() == handler.looper
-    override fun post(task: Runnable) { handler.post(task) }
-    override fun postDelayed(task: Runnable, delayMs: Long) { handler.postDelayed(task, delayMs) }
-    override fun removeCallbacks(task: Runnable) { handler.removeCallbacks(task) }
-    override fun clear() { handler.removeCallbacksAndMessages(null) }
-}
-
-internal sealed interface PresentationVoiceCommand {
-    data class Mute(val muted: Boolean) : PresentationVoiceCommand
-    data class Volume(val percent: Int) : PresentationVoiceCommand
-    data class AdjustVolume(val delta: Int) : PresentationVoiceCommand
-    data class View(val action: MapViewAction) : PresentationVoiceCommand
-    data object ClearHistory : PresentationVoiceCommand
-}
-
-private val navigationVolumePattern = Regex("导航音量(?:调到|设为|调成|到)?(?:百分之)?([0-9]{1,3})%?")
-
-internal fun parsePresentationVoiceCommand(text: String): PresentationVoiceCommand? = when (text) {
-    "导航静音", "关闭导航播报", "导航别说话" -> PresentationVoiceCommand.Mute(true)
-    "恢复导航播报", "打开导航播报", "恢复导航语音", "导航取消静音" -> PresentationVoiceCommand.Mute(false)
-    "导航声音小一点", "导航音量小一点" -> PresentationVoiceCommand.AdjustVolume(-10)
-    "导航声音大一点", "导航音量大一点" -> PresentationVoiceCommand.AdjustVolume(10)
-    "放大地图" -> PresentationVoiceCommand.View(MapViewAction.ZOOM_IN)
-    "缩小地图" -> PresentationVoiceCommand.View(MapViewAction.ZOOM_OUT)
-    "查看全程", "全程总览", "看看全程" -> PresentationVoiceCommand.View(MapViewAction.OVERVIEW)
-    "切换路况图" -> PresentationVoiceCommand.View(MapViewAction.TRAFFIC)
-    "显示路况", "显示路况图", "打开路况" -> PresentationVoiceCommand.View(MapViewAction.TRAFFIC_ON)
-    "关闭路况", "关闭路况图", "关掉路况" -> PresentationVoiceCommand.View(MapViewAction.TRAFFIC_OFF)
-    "切换卫星图" -> PresentationVoiceCommand.View(MapViewAction.SATELLITE)
-    "显示卫星图", "打开卫星图" -> PresentationVoiceCommand.View(MapViewAction.SATELLITE_ON)
-    "关闭卫星图", "关掉卫星图", "显示普通地图" -> PresentationVoiceCommand.View(MapViewAction.SATELLITE_OFF)
-    "清除导航记录", "清除搜索记录", "清除导航搜索记录", "删除导航搜索记录" ->
-        PresentationVoiceCommand.ClearHistory
-    else -> navigationVolumePattern.matchEntire(text)?.groupValues?.get(1)?.toIntOrNull()
-        ?.let { PresentationVoiceCommand.Volume(it) }
-}
-
-internal fun acceptsNavigationControl(snapshot: NavigationRouteSnapshot, identity: MapTripIdentity): Boolean =
-    snapshot.active?.identity == identity && snapshot.stopping == null

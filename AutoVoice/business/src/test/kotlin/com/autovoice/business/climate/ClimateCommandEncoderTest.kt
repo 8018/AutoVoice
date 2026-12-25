@@ -1,6 +1,6 @@
-package com.autovoice.app.ui
+package com.autovoice.business.climate
 
-import com.autovoice.app.ui.ClimateAction.*
+import com.autovoice.business.climate.ClimateAction.*
 import com.google.gson.JsonParser
 import org.junit.jupiter.api.Assertions.*
 import org.junit.jupiter.api.Test

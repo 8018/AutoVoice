@@ -39,6 +39,24 @@ class ClientArchitectureGuardTest {
     }
 
     @Test
+    fun appModuleNeverDirectlyInstantiatesActionExecutionGateway() {
+        val appDir = androidRoot.resolve("app/src/main/kotlin")
+        val forbidden = Regex("""\bActionExecutionGateway\b""")
+        val violations = mutableListOf<String>()
+        appDir.walkTopDown().filter { it.isFile && it.extension == "kt" }.forEach { file ->
+            val stripped = stripComments(file.readText())
+            if (forbidden.containsMatchIn(stripped)) {
+                violations += file.relativeTo(repoRoot).invariantSeparatorsPath
+            }
+        }
+        assertTrue(
+            violations.isEmpty(),
+            "[ARCH-GUARD-A13] :app must not directly use ActionExecutionGateway: $violations. " +
+                "Remediation: keep command idempotency and routing inside :business.",
+        )
+    }
+
+    @Test
     fun dmModuleNeverImportsAndroidOrConcreteBusinessPackages() {
         val dmDir = androidRoot.resolve("dm/src/main/kotlin")
         val forbiddenImport = Regex(
