@@ -72,3 +72,7 @@ AutoVoiceServer/app/action-ledger.db
 /AutoVoice/engine/adapter-webrtc/src/main/jniLibs/
 /AutoVoice/engine/adapter-firered/src/main/jniLibs/
 /AutoVoice/tools/native/**/__pycache__/
+
+# Built frontend bundles are generated at package time into build/generated-web-resources (never commit)
+/AutoVoiceServer/telemetry/src/main/resources/static/telemetry/
+/AutoVoiceServer/skill-manager/src/main/resources/static/skill-manager/

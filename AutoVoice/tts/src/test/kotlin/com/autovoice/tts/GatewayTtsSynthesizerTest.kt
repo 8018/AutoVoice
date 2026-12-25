@@ -2,6 +2,7 @@ package com.autovoice.tts
 
 import com.autovoice.common.GatewayBridge
 import com.autovoice.common.GatewayProtocolSender
+import com.autovoice.common.ttsGatewayPort
 import com.autovoice.gatewayclient.GatewayClientFactory
 import kotlinx.coroutines.CompletableDeferred
 import kotlinx.coroutines.async
@@ -38,9 +39,11 @@ class GatewayTtsSynthesizerTest {
     private fun TestScope.synthesizer(ensureReady: suspend () -> Unit): TtsSynthesizer {
         val client = GatewayClientFactory.create("ws://localhost", null, null)
         return GatewayTtsSynthesizer(
-            GatewayBridge(client, backgroundScope),
-            GatewayProtocolSender(client),
-            ensureReady,
+            ttsGatewayPort(
+                GatewayBridge(client, backgroundScope),
+                GatewayProtocolSender(client),
+                ensureReady,
+            ),
         )
     }
 

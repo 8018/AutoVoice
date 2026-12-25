@@ -10,7 +10,7 @@ export default defineConfig({
     proxy: { '/api': 'http://127.0.0.1:8083' },
   },
   build: {
-    outDir: '../skill-manager/src/main/resources/static/skill-manager',
+    outDir: '../skill-manager/build/generated-web-resources/static/skill-manager',
     emptyOutDir: true,
   },
   test: {

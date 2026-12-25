@@ -5,7 +5,7 @@ cd "$(dirname "$0")/.."
 jar=skill-manager/build/libs/skill-manager.jar
 test -s "$jar"
 sha=$(sha256sum "$jar" | cut -d' ' -f1)
-asset=$(grep -oE 'assets/index-[a-zA-Z0-9_-]+\.js' skill-manager/src/main/resources/static/skill-manager/index.html)
+asset=$(unzip -p "$jar" BOOT-INF/classes/static/skill-manager/index.html | grep -oE 'assets/index-[a-zA-Z0-9_-]+\.js')
 [[ $asset =~ ^assets/index-[a-zA-Z0-9_-]+\.js$ ]]
 target="${DEV_SSH_USER:-root}@8.153.153.77"
 opts=(-o BatchMode=yes -o StrictHostKeyChecking=yes -o ConnectTimeout=12 -o ServerAliveInterval=15 -o ServerAliveCountMax=3)

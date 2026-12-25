@@ -1,0 +1,292 @@
+{
+  "schemaVersion": "1.0",
+  "description": "Default-deny module dependency matrix for AutoVoice (Android) and AutoVoiceServer (Java). Every subproject must be registered here.",
+  "android": {
+    "modules": {
+      ":voice-core": {
+        "layer": "L0_FOUNDATION",
+        "allowedCompileProjects": [],
+        "forbiddenGroups": ["com.squareup.okhttp3", "com.squareup.retrofit2", "com.nimbusds"]
+      },
+      ":navigation-domain": {
+        "layer": "L0_FOUNDATION",
+        "allowedCompileProjects": [],
+        "allowedExternalModules": ["org.jetbrains.kotlin:kotlin-stdlib", "org.jetbrains:annotations"],
+        "rejectLocalLibraries": true
+      },
+      ":common:api": {
+        "layer": "L1_API",
+        "allowedCompileProjects": [":voice-core"],
+        "forbiddenGroups": ["com.squareup.okhttp3", "com.squareup.retrofit2", "com.nimbusds"]
+      },
+      ":engine:api": {
+        "layer": "L1_API",
+        "allowedCompileProjects": [":voice-core"],
+        "forbiddenGroups": ["com.squareup.okhttp3", "com.squareup.retrofit2", "com.nimbusds"]
+      },
+      ":business:api": {
+        "layer": "L1_API",
+        "allowedCompileProjects": [":voice-core"],
+        "forbiddenGroups": ["com.squareup.okhttp3", "com.squareup.retrofit2", "com.nimbusds"]
+      },
+      ":tts:api": {
+        "layer": "L1_API",
+        "allowedCompileProjects": [":voice-core"],
+        "forbiddenGroups": ["com.squareup.okhttp3", "com.squareup.retrofit2", "com.nimbusds"]
+      },
+      ":engine:local-command-rules": {
+        "layer": "L2_CORE",
+        "allowedCompileProjects": [":voice-core"],
+        "forbiddenGroups": ["com.squareup.okhttp3", "com.squareup.retrofit2", "com.nimbusds"]
+      },
+      ":dm": {
+        "layer": "L2_CORE",
+        "allowedCompileProjects": [":voice-core", ":engine:api", ":business:api", ":tts:api"],
+        "forbiddenGroups": ["com.squareup.okhttp3", "com.squareup.retrofit2", "com.nimbusds"]
+      },
+      ":engine": {
+        "layer": "L2_CORE",
+        "allowedCompileProjects": [":voice-core", ":engine:api", ":engine:local-command-rules", ":common:api"],
+        "forbiddenGroups": ["com.squareup.okhttp3", "com.squareup.retrofit2", "com.nimbusds"]
+      },
+      ":business": {
+        "layer": "L2_CORE",
+        "allowedCompileProjects": [":voice-core", ":navigation-domain", ":business:api", ":common:api"],
+        "forbiddenGroups": ["com.squareup.okhttp3", "com.squareup.retrofit2", "com.nimbusds"]
+      },
+      ":tts": {
+        "layer": "L2_CORE",
+        "allowedCompileProjects": [":voice-core", ":tts:api", ":common:api"],
+        "forbiddenGroups": ["com.squareup.okhttp3", "com.squareup.retrofit2", "com.nimbusds"]
+      },
+      ":common": {
+        "layer": "L3_ADAPTER",
+        "allowedCompileProjects": [":voice-core", ":common:api"]
+      },
+      ":common:android": {
+        "layer": "L3_ADAPTER",
+        "allowedCompileProjects": []
+      },
+      ":engine:audio-frontend": {
+        "layer": "L3_ADAPTER",
+        "allowedCompileProjects": [":voice-core"]
+      },
+      ":engine:audio-frontend-legacy": {
+        "layer": "L3_ADAPTER",
+        "allowedCompileProjects": [":voice-core", ":engine:audio-frontend"]
+      },
+      ":engine:iflytek-sdk-stub": {
+        "layer": "L3_ADAPTER",
+        "allowedCompileProjects": []
+      },
+      ":engine:adapter-iflytek": {
+        "layer": "L3_ADAPTER",
+        "allowedCompileProjects": [":voice-core", ":engine:local-command-rules", ":engine:iflytek-sdk-stub"]
+      },
+      ":engine:adapter-webrtc": {
+        "layer": "L3_ADAPTER",
+        "allowedCompileProjects": [":voice-core", ":engine:audio-frontend"]
+      },
+      ":engine:adapter-firered": {
+        "layer": "L3_ADAPTER",
+        "allowedCompileProjects": [":voice-core"]
+      },
+      ":engine:channels": {
+        "layer": "L3_ADAPTER",
+        "allowedCompileProjects": [
+          ":voice-core",
+          ":engine:api",
+          ":engine:local-command-rules",
+          ":common:api",
+          ":engine",
+          ":engine:audio-frontend",
+          ":engine:audio-frontend-legacy",
+          ":engine:adapter-iflytek",
+          ":engine:iflytek-sdk-stub",
+          ":engine:adapter-webrtc",
+          ":engine:adapter-firered"
+        ]
+      },
+      ":engine:android": {
+        "layer": "L3_ADAPTER",
+        "allowedCompileProjects": [
+          ":voice-core",
+          ":engine:api",
+          ":engine:local-command-rules",
+          ":common:api",
+          ":common",
+          ":engine",
+          ":engine:audio-frontend",
+          ":engine:audio-frontend-legacy",
+          ":engine:adapter-iflytek",
+          ":engine:iflytek-sdk-stub",
+          ":engine:adapter-webrtc",
+          ":engine:adapter-firered",
+          ":engine:channels"
+        ]
+      },
+      ":tts:android": {
+        "layer": "L3_ADAPTER",
+        "allowedCompileProjects": [":voice-core", ":tts:api", ":common:api", ":tts", ":engine:audio-frontend"]
+      },
+      ":app": {
+        "layer": "L4_APP",
+        "allowedCompileProjects": [
+          ":voice-core",
+          ":navigation-domain",
+          ":common:api",
+          ":common",
+          ":common:android",
+          ":engine:api",
+          ":engine:android",
+          ":business:api",
+          ":business",
+          ":dm",
+          ":tts:api",
+          ":tts",
+          ":tts:android"
+        ]
+      }
+    }
+  },
+  "server": {
+    "modules": {
+      ":navigation-domain": {
+        "layer": "L0_PURE_DOMAIN",
+        "allowedProjects": [],
+        "pureJdk": true
+      },
+      ":contracts": {
+        "layer": "L1_CONTRACTS",
+        "allowedProjects": []
+      },
+      ":agent-loop": {
+        "layer": "L2_GENERIC_ENGINE",
+        "allowedProjects": [":contracts"]
+      },
+      ":session": {
+        "layer": "L2_GENERIC_ENGINE",
+        "allowedProjects": [":contracts"]
+      },
+      ":arbitration": {
+        "layer": "L2_GENERIC_ENGINE",
+        "allowedProjects": [":contracts"]
+      },
+      ":content-safety": {
+        "layer": "L2_GENERIC_ENGINE",
+        "allowedProjects": [":contracts"]
+      },
+      ":climate-domain": {
+        "layer": "L3_DOMAIN_CAPABILITY",
+        "allowedProjects": [":contracts"]
+      },
+      ":business-dialogue": {
+        "layer": "L3_DOMAIN_CAPABILITY",
+        "allowedProjects": [":contracts", ":content-safety"]
+      },
+      ":capability-navigation": {
+        "layer": "L3_DOMAIN_CAPABILITY",
+        "allowedProjects": [":contracts", ":navigation-domain"]
+      },
+      ":navigation-model": {
+        "layer": "L3_DOMAIN_CAPABILITY",
+        "allowedProjects": [":contracts", ":navigation-domain", ":agent-loop", ":capability-navigation"]
+      },
+      ":skill-mcp": {
+        "layer": "L3_DOMAIN_CAPABILITY",
+        "allowedProjects": [":contracts", ":agent-loop"],
+        "allowedExternalGroups": [
+          "com.fasterxml.jackson",
+          "com.fasterxml.jackson.core",
+          "com.fasterxml.jackson.dataformat",
+          "com.squareup.okhttp3",
+          "com.squareup.okio",
+          "io.modelcontextprotocol.sdk",
+          "org.slf4j",
+          "org.jetbrains.kotlin",
+          "org.jetbrains",
+          "io.projectreactor",
+          "org.reactivestreams",
+          "com.networknt",
+          "com.ethlo.time",
+          "org.yaml"
+        ],
+        "rejectLocalLibraries": true
+      },
+      ":asr-gateway": {
+        "layer": "L4_PROVIDER_GATEWAY",
+        "allowedProjects": [":contracts"]
+      },
+      ":tts-gateway": {
+        "layer": "L4_PROVIDER_GATEWAY",
+        "allowedProjects": [":contracts"]
+      },
+      ":nlu-gateway": {
+        "layer": "L4_PROVIDER_GATEWAY",
+        "allowedProjects": [":contracts", ":climate-domain"]
+      },
+      ":llm": {
+        "layer": "L4_PROVIDER_GATEWAY",
+        "allowedProjects": [":contracts", ":agent-loop", ":content-safety"],
+        "rejectLocalLibraries": true
+      },
+      ":speech-classic": {
+        "layer": "L4_PROVIDER_GATEWAY",
+        "allowedProjects": [":contracts", ":content-safety"]
+      },
+      ":speech-qwen-omni": {
+        "layer": "L4_PROVIDER_GATEWAY",
+        "allowedProjects": [":contracts", ":agent-loop", ":content-safety", ":speech-classic"],
+        "rejectLocalLibraries": true
+      },
+      ":gateway": {
+        "layer": "L4_PROVIDER_GATEWAY",
+        "allowedProjects": [":contracts", ":content-safety", ":arbitration", ":session", ":nlu-gateway", ":climate-domain"]
+      },
+      ":telemetry": {
+        "layer": "L5_EXECUTABLE_APP",
+        "allowedProjects": [":contracts"]
+      },
+      ":tts-server": {
+        "layer": "L5_EXECUTABLE_APP",
+        "allowedProjects": [":contracts", ":content-safety", ":tts-gateway"]
+      },
+      ":skill-manager": {
+        "layer": "L5_EXECUTABLE_APP",
+        "allowedProjects": [
+          ":contracts",
+          ":content-safety",
+          ":agent-loop",
+          ":skill-mcp",
+          ":navigation-domain",
+          ":capability-navigation",
+          ":llm"
+        ]
+      },
+      ":app": {
+        "layer": "L5_EXECUTABLE_APP",
+        "allowedProjects": [
+          ":contracts",
+          ":content-safety",
+          ":agent-loop",
+          ":session",
+          ":arbitration",
+          ":climate-domain",
+          ":business-dialogue",
+          ":navigation-domain",
+          ":capability-navigation",
+          ":navigation-model",
+          ":skill-mcp",
+          ":asr-gateway",
+          ":tts-gateway",
+          ":nlu-gateway",
+          ":llm",
+          ":speech-classic",
+          ":speech-qwen-omni",
+          ":gateway",
+          ":telemetry"
+        ]
+      }
+    }
+  }
+}

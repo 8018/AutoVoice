@@ -24,6 +24,28 @@ dependencies {
     testImplementation(libs.mockwebserver)
 }
 
+sourceSets.main {
+    resources.srcDir(layout.buildDirectory.dir("generated-web-resources"))
+}
+
+val verifySkillManagerWebAssets by tasks.registering {
+    group = "verification"
+    description = "Verify skill-manager-web Vite bundle exists when packaging with -PrequireWebAssets=true."
+    doLast {
+        if (providers.gradleProperty("requireWebAssets").orNull == "true") {
+            val indexHtml = layout.buildDirectory.file("generated-web-resources/static/skill-manager/index.html").get().asFile
+            require(indexHtml.isFile) {
+                "[ARCH-GUARD-W02] Missing built skill-manager-web bundle at ${indexHtml.absolutePath}. " +
+                    "Remediation: run 'npm --prefix AutoVoiceServer/skill-manager-web run build' before packaging."
+            }
+        }
+    }
+}
+
+tasks.named("processResources") {
+    dependsOn(verifySkillManagerWebAssets)
+}
+
 tasks.test { useJUnitPlatform() }
 
 tasks.bootJar { mainClass.set("com.autovoice.server.skillmanager.SkillManagerApplication") }

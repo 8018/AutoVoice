@@ -1,0 +1,12 @@
+#!/usr/bin/env sh
+set -eu
+
+repo_root="$(git rev-parse --show-toplevel)"
+cd "$repo_root"
+
+if ! command -v node >/dev/null 2>&1; then
+  echo "[ARCH-GUARD] node is required to run pre-commit architecture checks." >&2
+  exit 1
+fi
+
+node tools/arch-guard.mjs --quick --check-ratchet

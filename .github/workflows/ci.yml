@@ -56,6 +56,43 @@ jobs:
             echo "$group=true" >> "$GITHUB_OUTPUT"
           done
 
+  architecture-guard:
+    name: Architecture guard (cross-Agent boundaries & ratchets)
+    needs: changes
+    if: >-
+      needs.changes.outputs.shared_or_ci == 'true' ||
+      needs.changes.outputs.android == 'true' ||
+      needs.changes.outputs.server == 'true' ||
+      needs.changes.outputs.telemetry_web == 'true' ||
+      needs.changes.outputs.skill_manager_web == 'true'
+    runs-on: ubuntu-latest
+    env:
+      GRADLE_OPTS: "-Dorg.gradle.jvmargs=-Xmx4096m -XX:MaxMetaspaceSize=1024m -Dfile.encoding=UTF-8"
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+      - uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: 21
+      - uses: android-actions/setup-android@v4
+        with:
+          packages: platform-tools
+      - uses: gradle/actions/setup-gradle@v4
+      - name: Ensure Android SDK 34 platform and build tools
+        run: |
+          if [ ! -d "$ANDROID_HOME/platforms/android-34" ] || [ ! -d "$ANDROID_HOME/build-tools/34.0.0" ]; then
+            sdkmanager "platforms;android-34" "build-tools;34.0.0"
+          fi
+      - name: Run unified cross-Agent architecture guard
+        env:
+          ARCH_GUARD_BASE_REF: ${{ github.base_ref != '' && format('origin/{0}', github.base_ref) || 'origin/dev' }}
+        run: node tools/arch-guard.mjs --full --check-ratchet
+
   schema-fixtures:
     name: Schema fixtures
     needs: changes
@@ -182,7 +219,7 @@ jobs:
           NAV_REPLAY_DIR: ${{ runner.temp }}/navigation-replay
         run: |
           if [ "${{ matrix.backend }}" = "classic" ]; then
-            ./gradlew :speech-classic:test :gateway:test :app:test
+            ./gradlew verifyServerModuleBoundaries :speech-classic:test :gateway:test :app:test
           else
             ./gradlew verifyServerModuleBoundaries test :app:bootJar
           fi

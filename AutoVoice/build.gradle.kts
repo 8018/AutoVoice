@@ -1,3 +1,4 @@
+import groovy.json.JsonSlurper
 import org.gradle.api.artifacts.component.ProjectComponentIdentifier
 import org.gradle.api.artifacts.component.ModuleComponentIdentifier
 import org.gradle.api.artifacts.result.UnresolvedDependencyResult
@@ -268,5 +269,115 @@ tasks.register("verifyTtsBoundary") {
             .incoming.resolutionResult.allComponents.mapNotNull { (it.id as? ProjectComponentIdentifier)?.projectPath }
             .filter { it == ":tts" || it.startsWith(":tts:") }.toSet()
         check(ttsDependencies == setOf(":tts:api")) { "DM TTS dependencies: $ttsDependencies" }
+    }
+}
+
+val verifyModuleGraph by tasks.registering {
+    group = "verification"
+    description = "Enforce default-deny Android module dependency matrix declared in shared/architecture/module-graph.json."
+    doLast {
+        val matrixFile = rootProject.file("../shared/architecture/module-graph.json")
+        check(matrixFile.isFile) { "[ARCH-GUARD-A00] Missing module matrix: ${matrixFile.absolutePath}" }
+        @Suppress("UNCHECKED_CAST")
+        val rootJson = JsonSlurper().parse(matrixFile) as Map<String, Any?>
+        @Suppress("UNCHECKED_CAST")
+        val androidSection = rootJson["android"] as Map<String, Any?>
+        @Suppress("UNCHECKED_CAST")
+        val modules = androidSection["modules"] as Map<String, Map<String, Any?>>
+
+        val actualSubprojects = subprojects.map { it.path }.toSet()
+        val unregistered = (actualSubprojects - modules.keys).sorted()
+        check(unregistered.isEmpty()) {
+            "[ARCH-GUARD-A01] Unregistered Android subproject(s): $unregistered. " +
+                "Remediation: declare each module's layer and allowedCompileProjects in shared/architecture/module-graph.json."
+        }
+        val stale = (modules.keys - actualSubprojects).sorted()
+        check(stale.isEmpty()) {
+            "[ARCH-GUARD-A02] Stale Android module(s) in shared/architecture/module-graph.json: $stale."
+        }
+
+        for ((modulePath, spec) in modules) {
+            val sub = project(modulePath)
+            @Suppress("UNCHECKED_CAST")
+            val allowedProjects = (spec["allowedCompileProjects"] as? List<String> ?: emptyList()).toSet()
+            @Suppress("UNCHECKED_CAST")
+            val forbiddenGroups = (spec["forbiddenGroups"] as? List<String> ?: emptyList()).toSet()
+            @Suppress("UNCHECKED_CAST")
+            val allowedExternalModules = (spec["allowedExternalModules"] as? List<String>)?.toSet()
+            val rejectLocalLibraries = (spec["rejectLocalLibraries"] as? Boolean) ?: false
+
+            val compileConfigs = listOf("compileClasspath", "debugCompileClasspath", "iflytekDebugCompileClasspath", "openDebugCompileClasspath")
+                .mapNotNull { sub.configurations.findByName(it) }
+            check(compileConfigs.isNotEmpty()) {
+                "[ARCH-GUARD-A03] No resolvable compileClasspath found for Android module $modulePath."
+            }
+
+            for (conf in compileConfigs) {
+                if (rejectLocalLibraries) {
+                    check(conf.allDependencies.none { it is FileCollectionDependency }) {
+                        "[ARCH-GUARD-A04] Local file library dependency is forbidden in $modulePath (${conf.name})."
+                    }
+                }
+                val result = conf.incoming.resolutionResult
+                check(result.allDependencies.none { it is UnresolvedDependencyResult }) {
+                    "[ARCH-GUARD-A05] Unresolved dependency in $modulePath (${conf.name})."
+                }
+                val resolvedProjects = result.allComponents
+                    .mapNotNull { (it.id as? ProjectComponentIdentifier)?.projectPath }
+                    .filter { it != modulePath }
+                    .toSet()
+                val unexpectedProjects = (resolvedProjects - allowedProjects).sorted()
+                check(unexpectedProjects.isEmpty()) {
+                    "[ARCH-GUARD-A06] Module $modulePath (${conf.name}) depends on forbidden project(s): $unexpectedProjects " +
+                        "(allowed: ${allowedProjects.sorted()}). " +
+                        "Remediation: depend on the corresponding :*:api contract module and wire implementations in :app."
+                }
+                if (forbiddenGroups.isNotEmpty()) {
+                    val leakedGroups = result.allComponents
+                        .mapNotNull { it.id as? ModuleComponentIdentifier }
+                        .filter { it.group in forbiddenGroups }
+                        .map { "${it.group}:${it.module}" }
+                        .sorted()
+                        .distinct()
+                    check(leakedGroups.isEmpty()) {
+                        "[ARCH-GUARD-A07] Module $modulePath (${conf.name}) leaks forbidden external library(ies): $leakedGroups. " +
+                            "Remediation: remove direct/transitive implementation dependencies (e.g. :common) and depend on :common:api."
+                    }
+                }
+                if (allowedExternalModules != null) {
+                    val unexpectedExternal = result.allComponents
+                        .mapNotNull { it.id as? ModuleComponentIdentifier }
+                        .map { "${it.group}:${it.module}" }
+                        .filter { it !in allowedExternalModules }
+                        .sorted()
+                        .distinct()
+                    check(unexpectedExternal.isEmpty()) {
+                        "[ARCH-GUARD-A08] Pure module $modulePath (${conf.name}) has unexpected external dependencies: $unexpectedExternal."
+                    }
+                }
+            }
+        }
+    }
+}
+
+val verifyArchitecture by tasks.registering {
+    group = "verification"
+    description = "Runs all Android module graph and architecture boundary guards."
+    dependsOn(
+        verifyModuleGraph,
+        "verifyEngineBoundary",
+        "verifyBusinessBoundary",
+        "verifyCommunicationBoundary",
+        "verifyTtsBoundary",
+    )
+}
+
+tasks.matching { it.name == "check" }.configureEach {
+    dependsOn(verifyArchitecture)
+}
+if (tasks.findByName("check") == null) {
+    tasks.register("check") {
+        group = "verification"
+        dependsOn(verifyArchitecture)
     }
 }

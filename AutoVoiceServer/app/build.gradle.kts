@@ -29,6 +29,7 @@ dependencies {
     implementation(libs.spring.boot.starter.websocket)
     implementation(libs.okhttp)
     testImplementation(libs.spring.boot.starter.test)
+    testImplementation(libs.archunit.junit5)
     testImplementation(testFixtures(project(":contracts")))
     testImplementation(libs.okhttp)
     testImplementation(libs.mockwebserver)

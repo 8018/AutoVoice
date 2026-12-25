@@ -173,7 +173,7 @@ jobs:
 
       - name: Build deployable jars
         working-directory: AutoVoiceServer
-        run: ./gradlew :app:bootJar :tts-server:bootJar :skill-manager:bootJar
+        run: ./gradlew :app:bootJar :tts-server:bootJar :skill-manager:bootJar -PrequireWebAssets=true
 
       - uses: actions/setup-python@v5
         if: env.DEPLOY_NLU == 'true'

@@ -1,8 +1,7 @@
 package com.autovoice.tts
 
-import com.autovoice.common.GatewayBridge
-import com.autovoice.common.GatewayProtocolSender
-import com.autovoice.gatewayclient.GatewayException
+import com.autovoice.common.api.GatewayTransportException
+import com.autovoice.common.api.TtsGatewayPort
 import com.autovoice.voicecore.AudioReply
 import com.autovoice.voicecore.StreamingAudioReply
 import kotlinx.coroutines.coroutineScope
@@ -13,41 +12,39 @@ import kotlinx.coroutines.withTimeoutOrNull
 
 /** Independent TTS request/response correlation over the shared gateway connection. */
 class GatewayTtsSynthesizer(
-    private val bridge: GatewayBridge,
-    private val protocol: GatewayProtocolSender,
-    private val ensureReady: suspend () -> Unit,
+    private val port: TtsGatewayPort,
 ) : TtsSynthesizer {
     override suspend fun synthesizeForPlayback(
         text: String, turnId: String, play: suspend (StreamingAudioReply) -> Unit,
     ): AudioReply? {
         val started = System.nanoTime()
         val epoch = try {
-            withTimeoutOrNull(5_000L) { ensureReady(); bridge.requireEpoch() } ?: return null
-        } catch (_: GatewayException) {
+            withTimeoutOrNull(5_000L) { port.ensureReady(); port.requireEpoch() } ?: return null
+        } catch (_: GatewayTransportException) {
             return null
         }
         val remaining = PlaybackTimeouts.SYNTHESIS_AND_DOWNLOAD_MS - (System.nanoTime() - started) / 1_000_000
-        if (!protocol.supportsPcmTts) return try {
+        if (!port.supportsPcmTts) return try {
             withTimeoutOrNull(remaining) { request(text, turnId, epoch) }
-        } catch (_: GatewayException) {
+        } catch (_: GatewayTransportException) {
             null
         }
         return coroutineScope {
             val id = UUID.randomUUID().toString()
             val pcm = PcmReception(id)
-            val listener = bridge.register(setOf("tts_response", "error")) {
+            val listener = port.register(setOf("tts_response", "error")) {
                 if (it.connectionEpoch == epoch) pcm.accept(it)
             }
-            val hook = bridge.onEpochClosed(epoch) { _, error -> pcm.fail(error) }
+            val hook = port.onEpochClosed(epoch) { _, error -> pcm.fail(error) }
             val deadline = launch {
                 delay(remaining)
                 pcm.fail(IllegalStateException("PCM transfer timeout"))
             }
             try {
-                protocol.tts(text, id, turnId.takeIf(String::isNotBlank), stream = true, epoch = epoch)
+                port.sendPcmTtsRequest(text, id, turnId.takeIf(String::isNotBlank), epoch = epoch)
                 // Don't signal playback STARTED until actual PCM has arrived.
                 val reply = pcm.first.await()
-                if (bridge.requireEpoch() != epoch) return@coroutineScope null
+                if (port.requireEpoch() != epoch) return@coroutineScope null
                 play(reply)
                 pcm.cachedAudio(text)
             } finally {
@@ -61,21 +58,15 @@ class GatewayTtsSynthesizer(
 
     override suspend fun synthesize(text: String, turnId: String): AudioReply? {
         return try {
-            awaitGatewayAudio(ensureReady) { request(text, turnId, bridge.requireEpoch()) }
-        } catch (_: GatewayException) {
+            awaitGatewayAudio(port::ensureReady) { request(text, turnId, port.requireEpoch()) }
+        } catch (_: GatewayTransportException) {
             null
         }
     }
 
     private suspend fun request(text: String, turnId: String, epoch: Long): AudioReply {
         val ttsId = UUID.randomUUID().toString()
-        val slot = bridge.newTtsSlot(ttsId, turnId, epoch)
-        return try {
-            protocol.tts(text, ttsId, turnId.takeIf(String::isNotBlank), epoch = epoch)
-            slot.await()
-        } finally {
-            bridge.clearTtsSlot(slot)
-        }
+        return port.requestAudioTts(text, ttsId, turnId.takeIf(String::isNotBlank), epoch)
     }
 
 }

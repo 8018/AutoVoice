@@ -1,3 +1,4 @@
+import groovy.json.JsonSlurper
 import org.gradle.api.tasks.testing.Test
 import org.gradle.api.artifacts.FileCollectionDependency
 import org.gradle.api.artifacts.component.ModuleComponentIdentifier
@@ -40,88 +41,95 @@ subprojects {
 
 val verifyServerModuleBoundaries by tasks.registering {
     group = "verification"
-    description = "Enforce server module dependency boundaries (contracts/agent-loop/session/arbitration remain domain-agnostic)."
+    description = "Enforce default-deny server module dependency matrix declared in shared/architecture/module-graph.json across full compile and runtime closures."
     doLast {
-        fun projectDeps(modulePath: String): Set<String> {
+        val matrixFile = rootProject.file("../shared/architecture/module-graph.json")
+        require(matrixFile.isFile) { "[ARCH-GUARD-S00] Missing module matrix: ${matrixFile.absolutePath}" }
+        @Suppress("UNCHECKED_CAST")
+        val rootJson = JsonSlurper().parse(matrixFile) as Map<String, Any?>
+        @Suppress("UNCHECKED_CAST")
+        val serverSection = rootJson["server"] as Map<String, Any?>
+        @Suppress("UNCHECKED_CAST")
+        val modules = serverSection["modules"] as Map<String, Map<String, Any?>>
+
+        val actualSubprojects = subprojects.map { it.path }.toSet()
+        val unregistered = (actualSubprojects - modules.keys).sorted()
+        require(unregistered.isEmpty()) {
+            "[ARCH-GUARD-S01] Unregistered server subproject(s): $unregistered. " +
+                "Remediation: register each module and its allowedProjects in shared/architecture/module-graph.json."
+        }
+        val stale = (modules.keys - actualSubprojects).sorted()
+        require(stale.isEmpty()) {
+            "[ARCH-GUARD-S02] Stale server module(s) in shared/architecture/module-graph.json: $stale."
+        }
+
+        for ((modulePath, spec) in modules) {
             val sub = project(modulePath)
-            val conf = sub.configurations.findByName("compileClasspath") ?: return emptySet()
-            return conf.allDependencies
-                .filterIsInstance<org.gradle.api.artifacts.ProjectDependency>()
-                .map { it.dependencyProject.path }
-                .toSet()
-        }
+            @Suppress("UNCHECKED_CAST")
+            val allowedProjects = (spec["allowedProjects"] as? List<String> ?: emptyList()).toSet()
+            @Suppress("UNCHECKED_CAST")
+            val allowedExternalGroups = (spec["allowedExternalGroups"] as? List<String>)?.toSet()
+            val pureJdk = (spec["pureJdk"] as? Boolean) ?: false
+            val rejectLocalLibraries = (spec["rejectLocalLibraries"] as? Boolean) ?: false
 
-        // Navigation decisions and evidence are plain JDK values. Reject runtime-only leaks too.
-        for (name in listOf("compileClasspath", "runtimeClasspath")) {
-            val domain = project(":navigation-domain").configurations.getByName(name)
-            val domainGraph = domain.incoming.resolutionResult
-            require(domain.allDependencies.isEmpty() && domainGraph.allDependencies.isEmpty()) {
-                "Only JDK is allowed in :navigation-domain $name. Found ${domain.allDependencies.toList()}"
-            }
-            for (module in listOf(":llm", ":speech-qwen-omni", ":skill-mcp")) {
-                val conf = project(module).configurations.getByName(name)
+            for (confName in listOf("compileClasspath", "runtimeClasspath")) {
+                val conf = sub.configurations.findByName(confName)
+                    ?: error("[ARCH-GUARD-S03] Missing $confName in server module $modulePath.")
                 val graph = conf.incoming.resolutionResult
-                require(graph.allDependencies.none { it is UnresolvedDependencyResult }) { "Unresolved $module $name" }
-                val forbidden = setOf(":navigation-domain", ":capability-navigation", ":navigation-model")
-                val leaked = graph.allComponents.mapNotNull { (it.id as? ProjectComponentIdentifier)?.projectPath }
-                    .filter { it in forbidden }
-                require(leaked.isEmpty()) { "Navigation implementation in $module $name: $leaked" }
-                require(conf.allDependencies.none { it is FileCollectionDependency }) { "Local library in $module $name" }
-            }
-        }
-        require(projectDeps(":skill-mcp").all { it in setOf(":contracts", ":agent-loop") })
-        // Inspect the resolved production closure. Test fixtures may use the navigation adapter.
-        val genericProjects = setOf(":skill-mcp", ":contracts", ":agent-loop")
-        val genericGroups = setOf(
-            "com.fasterxml.jackson", "com.fasterxml.jackson.core", "com.fasterxml.jackson.dataformat",
-            "com.squareup.okhttp3", "com.squareup.okio", "io.modelcontextprotocol.sdk", "org.slf4j",
-            "org.jetbrains.kotlin", "org.jetbrains", "io.projectreactor", "org.reactivestreams",
-            "com.networknt", "com.ethlo.time", "org.yaml",
-        )
-        for (name in listOf("compileClasspath", "runtimeClasspath")) {
-            val graph = project(":skill-mcp").configurations.getByName(name).incoming.resolutionResult
-            require(graph.allDependencies.none { it is UnresolvedDependencyResult }) { "Unresolved :skill-mcp $name" }
-            val unexpected = graph.allComponents.map { it.id }.filterNot { id ->
-                when (id) {
-                    is ProjectComponentIdentifier -> id.projectPath in genericProjects
-                    is ModuleComponentIdentifier -> id.group in genericGroups
-                    else -> false
+                require(graph.allDependencies.none { it is UnresolvedDependencyResult }) {
+                    "[ARCH-GUARD-S04] Unresolved dependency in $modulePath $confName."
                 }
-            }
-            require(unexpected.isEmpty()) { "Unexpected :skill-mcp $name dependencies: $unexpected" }
-            for (module in genericProjects) {
-                val dependencies = project(module).configurations.getByName(name).allDependencies
-                require(dependencies.none { it is FileCollectionDependency }) { "Local library in $module $name" }
-            }
-        }
-        require(projectDeps(":capability-navigation").all { it in setOf(":contracts", ":navigation-domain") })
-        val vendor = Regex("amap|maps_geo|maps_text_search|resolve_navigation|navigationcap", RegexOption.IGNORE_CASE)
-        fileTree("skill-mcp/src/main/java").matching { include("**/*.java") }.forEach {
-            require(!vendor.containsMatchIn(it.readText())) { "Vendor routing in generic MCP module: $it" }
-        }
+                if (pureJdk) {
+                    require(conf.allDependencies.isEmpty() && graph.allDependencies.isEmpty()) {
+                        "[ARCH-GUARD-S05] Only JDK is allowed in $modulePath $confName. Found: ${conf.allDependencies.toList()}"
+                    }
+                    continue
+                }
+                if (rejectLocalLibraries) {
+                    require(conf.allDependencies.none { it is FileCollectionDependency }) {
+                        "[ARCH-GUARD-S06] Local file library dependency is forbidden in $modulePath $confName."
+                    }
+                }
 
-        for (module in listOf("contracts", "agent-loop", "llm", "speech-qwen-omni", "skill-mcp")) {
-            val implementation = Regex("""com\.autovoice\.server\.navigation(?:cap)?\.|resolve_navigation|NavigationTrace""")
-            fileTree("$module/src/main/java").matching { include("**/*.java") }.forEach {
-                require(!implementation.containsMatchIn(it.readText())) {
-                    "Install capability policies in the composition root, not in $it"
+                val resolvedProjects = graph.allComponents
+                    .mapNotNull { (it.id as? ProjectComponentIdentifier)?.projectPath }
+                    .filter { it != modulePath }
+                    .toSet()
+                val unexpectedProjects = (resolvedProjects - allowedProjects).sorted()
+                require(unexpectedProjects.isEmpty()) {
+                    "[ARCH-GUARD-S07] Server module $modulePath ($confName) depends on forbidden project(s): $unexpectedProjects " +
+                        "(allowed: ${allowedProjects.sorted()}). " +
+                        "Remediation: depend only on allowed SPI/domain modules and wire implementations in the composition root (:app)."
+                }
+
+                if (allowedExternalGroups != null) {
+                    val unexpectedExternal = graph.allComponents
+                        .mapNotNull { it.id as? ModuleComponentIdentifier }
+                        .filter { it.group !in allowedExternalGroups }
+                        .map { "${it.group}:${it.module}" }
+                        .sorted()
+                        .distinct()
+                    require(unexpectedExternal.isEmpty()) {
+                        "[ARCH-GUARD-S08] Generic module $modulePath ($confName) pulled unexpected external dependencies: $unexpectedExternal."
+                    }
                 }
             }
         }
+    }
+}
 
-        val contractsDeps = projectDeps(":contracts")
-        require(contractsDeps.isEmpty()) { ":contracts must not depend on other server modules, found: $contractsDeps" }
-
-        val agentLoopDeps = projectDeps(":agent-loop")
-        val forbiddenAgentLoop = agentLoopDeps - setOf(":contracts")
-        require(forbiddenAgentLoop.isEmpty()) {
-            ":agent-loop must remain domain-agnostic (only :contracts allowed), found: $forbiddenAgentLoop"
-        }
-
-        val sessionDeps = projectDeps(":session") - setOf(":contracts")
-        require(sessionDeps.isEmpty()) { ":session must only depend on :contracts, found: $sessionDeps" }
-
-        val arbitrationDeps = projectDeps(":arbitration") - setOf(":contracts")
-        require(arbitrationDeps.isEmpty()) { ":arbitration must only depend on :contracts, found: $arbitrationDeps" }
+if (tasks.findByName("check") == null) {
+    tasks.register("check") {
+        group = "verification"
+        dependsOn(verifyServerModuleBoundaries)
+    }
+} else {
+    tasks.named("check").configure {
+        dependsOn(verifyServerModuleBoundaries)
+    }
+}
+subprojects {
+    tasks.matching { it.name == "check" }.configureEach {
+        dependsOn(verifyServerModuleBoundaries)
     }
 }

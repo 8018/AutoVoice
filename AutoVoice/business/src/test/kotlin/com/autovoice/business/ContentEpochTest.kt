@@ -1,6 +1,8 @@
 package com.autovoice.business
 
 import com.autovoice.common.GatewayConnectionOwner
+import com.autovoice.common.asTtsGatewayPort
+import com.autovoice.common.openContentStreamPort
 import com.autovoice.tts.GatewayTtsSynthesizer
 import com.autovoice.voicecore.CloudConfig
 import com.google.gson.JsonParser
@@ -51,10 +53,10 @@ class ContentEpochTest {
             gatewayUrl = "ws://localhost:${server.port}/", waitMs = 10), this, newsEnabled = true)
         val speech = owner.acquire()
         val audio = owner.acquire()
-        val tts = GatewayTtsSynthesizer(audio.bridge, audio.protocol, audio::ensureReady)
+        val tts = GatewayTtsSynthesizer(audio.asTtsGatewayPort())
         val news = Channel<String>(8)
         val guides = Channel<TravelGuideSnapshot>(8)
-        val business = BusinessGatewayBindings(owner, { guides.trySend(it) })
+        val business = BusinessGatewayBindings(owner.openContentStreamPort(), { guides.trySend(it) })
         var stalled: Job? = null
         try {
             withTimeout(8000) {

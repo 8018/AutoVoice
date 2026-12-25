@@ -9,7 +9,7 @@ export default defineConfig({
   base: "./",
   server: { proxy: { "/api": "http://127.0.0.1:8080" } },
   build: {
-    outDir: "../telemetry/src/main/resources/static/telemetry",
+    outDir: "../telemetry/build/generated-web-resources/static/telemetry",
     emptyOutDir: true,
   },
   test: {

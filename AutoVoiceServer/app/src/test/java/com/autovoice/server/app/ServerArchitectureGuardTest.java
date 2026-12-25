@@ -1,0 +1,238 @@
+package com.autovoice.server.app;
+
+import com.fasterxml.jackson.databind.JsonNode;
+import com.fasterxml.jackson.databind.ObjectMapper;
+import com.tngtech.archunit.core.domain.JavaClass;
+import com.tngtech.archunit.core.domain.JavaClasses;
+import com.tngtech.archunit.core.importer.ClassFileImporter;
+import com.tngtech.archunit.core.importer.ImportOption;
+import org.junit.jupiter.api.BeforeAll;
+import org.junit.jupiter.api.Test;
+
+import java.io.IOException;
+import java.nio.file.Files;
+import java.nio.file.Path;
+import java.util.ArrayList;
+import java.util.HashMap;
+import java.util.HashSet;
+import java.util.List;
+import java.util.Map;
+import java.util.Set;
+import java.util.TreeSet;
+import java.util.regex.Matcher;
+import java.util.regex.Pattern;
+import java.util.stream.Stream;
+
+import static com.tngtech.archunit.lang.syntax.ArchRuleDefinition.noClasses;
+import static org.junit.jupiter.api.Assertions.assertTrue;
+
+/**
+ * Bytecode-level architecture guards for AutoVoiceServer.
+ * Replaces fragile raw-text regex checks and freezes legacy debt via one-way baselines.
+ */
+class ServerArchitectureGuardTest {
+    private static final ObjectMapper JSON = new ObjectMapper();
+    private static JavaClasses serverClasses;
+    private static Path repoRoot;
+
+    @BeforeAll
+    static void importProductionClasses() {
+        serverClasses = new ClassFileImporter()
+                .withImportOption(ImportOption.Predefined.DO_NOT_INCLUDE_TESTS)
+                .withImportOption(location -> !location.contains("test-fixtures"))
+                .importPackages("com.autovoice.server");
+        repoRoot = locateRepoRoot();
+        assertTrue(!serverClasses.isEmpty(), "ArchUnit failed to import com.autovoice.server production classes");
+    }
+
+    @Test
+    void genericModulesNeverDependOnNavigationImplementationPackages() {
+        noClasses()
+                .that().resideInAnyPackage(
+                        "com.autovoice.server.contracts..",
+                        "com.autovoice.server.agentloop..",
+                        "com.autovoice.server.session..",
+                        "com.autovoice.server.arbitration..",
+                        "com.autovoice.server.llm..",
+                        "com.autovoice.server.speechqwenomni..",
+                        "com.autovoice.server.skillmcp.."
+                )
+                .should().dependOnClassesThat().resideInAnyPackage(
+                        "com.autovoice.server.navigation..",
+                        "com.autovoice.server.navigationcap.."
+                )
+                .because("[ARCH-GUARD-S10] Generic modules must remain navigation-agnostic. " +
+                        "Remediation: inject navigation capabilities from :app composition root via ToolCapability SPI.")
+                .check(serverClasses);
+    }
+
+    @Test
+    void domainAndEngineModulesNeverDependOnSpringWebOrJdbc() {
+        noClasses()
+                .that().resideInAnyPackage(
+                        "com.autovoice.server.contracts..",
+                        "com.autovoice.server.agentloop..",
+                        "com.autovoice.server.session..",
+                        "com.autovoice.server.arbitration..",
+                        "com.autovoice.server.navigation..",
+                        "com.autovoice.server.navigationcap..",
+                        "com.autovoice.server.climate..",
+                        "com.autovoice.server.dialogue..",
+                        "com.autovoice.server.skillmcp..",
+                        "com.autovoice.server.llm..",
+                        "com.autovoice.server.speechclassic..",
+                        "com.autovoice.server.speechqwenomni.."
+                )
+                .should().dependOnClassesThat().resideInAnyPackage(
+                        "org.springframework.web..",
+                        "java.sql.."
+                )
+                .because("[ARCH-GUARD-S11] Domain and engine modules must not couple to Spring MVC or JDBC. " +
+                        "Remediation: keep controllers in :app/:telemetry/:skill-manager and SQLite access in dedicated Store classes.")
+                .check(serverClasses);
+    }
+
+    @Test
+    void skillMcpCodeContainsNoVendorRoutingStringLiteralsIgnoringComments() throws IOException {
+        Pattern stringLiteral = Pattern.compile("\"((?:\\\\.|[^\"\\\\])*)\"");
+        Pattern vendor = Pattern.compile("amap|maps_geo|maps_text_search|resolve_navigation|navigationcap", Pattern.CASE_INSENSITIVE);
+        Path skillMcpSrc = repoRoot.resolve("AutoVoiceServer/skill-mcp/src/main/java");
+        List<String> violations = new ArrayList<>();
+        try (Stream<Path> files = Files.walk(skillMcpSrc)) {
+            for (Path file : files.filter(p -> p.toString().endsWith(".java")).toList()) {
+                String stripped = stripJavaComments(Files.readString(file));
+                Matcher matcher = stringLiteral.matcher(stripped);
+                while (matcher.find()) {
+                    if (vendor.matcher(matcher.group(1)).find()) {
+                        violations.add(repoRoot.relativize(file) + " -> \"" + matcher.group(1) + "\"");
+                    }
+                }
+            }
+        }
+        assertTrue(violations.isEmpty(),
+                "[ARCH-GUARD-S12] Vendor/navigation routing literal found in generic :skill-mcp code (comments are ignored): " +
+                        violations + ". Remediation: register capability policies in :app instead of hardcoding in :skill-mcp.");
+    }
+
+    @Test
+    void contractsModuleConcreteClassesAreFrozenAgainstBloat() throws IOException {
+        JsonNode freeze = JSON.readTree(repoRoot.resolve("shared/architecture/contracts-freeze.json").toFile());
+        int maxTotal = freeze.path("maxTotalContractsTypes").asInt();
+        Set<String> allowedConcrete = new HashSet<>();
+        freeze.path("allowedConcreteContractClasses").forEach(n -> allowedConcrete.add(n.asText()));
+
+        List<JavaClass> topLevelContracts = serverClasses.stream()
+                .filter(c -> c.getPackageName().equals("com.autovoice.server.contracts")
+                        || c.getPackageName().startsWith("com.autovoice.server.contracts."))
+                .filter(JavaClass::isTopLevelClass)
+                .toList();
+
+        assertTrue(!topLevelContracts.isEmpty(),
+                "[ARCH-GUARD-S13] ArchUnit imported 0 classes from com.autovoice.server.contracts");
+        assertTrue(topLevelContracts.size() <= maxTotal,
+                "[ARCH-GUARD-S13] :contracts top-level type count (" + topLevelContracts.size() +
+                        ") exceeded freeze limit (" + maxTotal + "). " +
+                        "Remediation: place new domain/business contracts in a dedicated domain contract module instead of :contracts.");
+
+        List<String> unexpectedConcrete = new ArrayList<>();
+        for (JavaClass clazz : topLevelContracts) {
+            boolean isPureContract = clazz.isInterface()
+                    || clazz.isEnum()
+                    || clazz.isRecord()
+                    || clazz.isAssignableTo(Throwable.class);
+            if (!isPureContract && !allowedConcrete.contains(clazz.getName())) {
+                unexpectedConcrete.add(clazz.getName());
+            }
+        }
+        assertTrue(unexpectedConcrete.isEmpty(),
+                "[ARCH-GUARD-S14] New concrete implementation class(es) added to :contracts: " + unexpectedConcrete +
+                        ". Remediation: :contracts only accepts interfaces, records, enums, or exceptions. " +
+                        "Move concrete logic/catalogs out of :contracts (never add to contracts-freeze.json).");
+    }
+
+    @Test
+    void noUnexpectedSplitPackagesAcrossServerModules() throws IOException {
+        JsonNode freeze = JSON.readTree(repoRoot.resolve("shared/architecture/contracts-freeze.json").toFile());
+        Set<String> allowedSplit = new HashSet<>();
+        freeze.path("allowedServerSplitPackages").forEach(n -> allowedSplit.add(n.asText()));
+
+        Path serverRoot = repoRoot.resolve("AutoVoiceServer");
+        Pattern pkgPattern = Pattern.compile("^\\s*package\\s+([a-zA-Z0-9_.]+)\\s*;", Pattern.MULTILINE);
+        Map<String, Set<String>> packageToModules = new HashMap<>();
+
+        try (Stream<Path> moduleDirs = Files.list(serverRoot)) {
+            for (Path moduleDir : moduleDirs.filter(Files::isDirectory).toList()) {
+                Path javaRoot = moduleDir.resolve("src/main/java");
+                if (!Files.isDirectory(javaRoot)) continue;
+                String moduleName = ":" + moduleDir.getFileName();
+                try (Stream<Path> sources = Files.walk(javaRoot)) {
+                    for (Path source : sources.filter(p -> p.toString().endsWith(".java")).toList()) {
+                        Matcher matcher = pkgPattern.matcher(Files.readString(source));
+                        if (matcher.find()) {
+                            packageToModules.computeIfAbsent(matcher.group(1), k -> new TreeSet<>()).add(moduleName);
+                        }
+                    }
+                }
+            }
+        }
+
+        List<String> violations = new ArrayList<>();
+        for (Map.Entry<String, Set<String>> entry : packageToModules.entrySet()) {
+            if (entry.getValue().size() > 1 && !allowedSplit.contains(entry.getKey())) {
+                violations.add(entry.getKey() + " -> " + entry.getValue());
+            }
+        }
+        assertTrue(violations.isEmpty(),
+                "[ARCH-GUARD-S15] Unexpected split package(s) across AutoVoiceServer modules: " + violations +
+                        ". Remediation: give each Gradle module a unique Java package namespace.");
+    }
+
+    private static String stripJavaComments(String source) {
+        StringBuilder out = new StringBuilder(source.length());
+        int i = 0;
+        while (i < source.length()) {
+            char c = source.charAt(i);
+            char next = i + 1 < source.length() ? source.charAt(i + 1) : '\0';
+            if (c == '"') {
+                out.append(c);
+                i++;
+                while (i < source.length()) {
+                    char ch = source.charAt(i);
+                    out.append(ch);
+                    if (ch == '\\' && i + 1 < source.length()) {
+                        out.append(source.charAt(i + 1));
+                        i += 2;
+                        continue;
+                    }
+                    i++;
+                    if (ch == '"') break;
+                }
+                continue;
+            }
+            if (c == '/' && next == '/') {
+                i += 2;
+                while (i < source.length() && source.charAt(i) != '\n') i++;
+                continue;
+            }
+            if (c == '/' && next == '*') {
+                i += 2;
+                while (i + 1 < source.length() && !(source.charAt(i) == '*' && source.charAt(i + 1) == '/')) i++;
+                i += 2;
+                continue;
+            }
+            out.append(c);
+            i++;
+        }
+        return out.toString();
+    }
+
+    private static Path locateRepoRoot() {
+        Path dir = Path.of("").toAbsolutePath();
+        for (int depth = 0; depth < 6 && dir != null; depth++, dir = dir.getParent()) {
+            if (Files.isRegularFile(dir.resolve("shared/architecture/contracts-freeze.json"))) {
+                return dir;
+            }
+        }
+        throw new IllegalStateException("Cannot locate repository root containing shared/architecture/contracts-freeze.json from " + Path.of("").toAbsolutePath());
+    }
+}
