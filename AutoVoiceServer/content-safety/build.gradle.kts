@@ -1,9 +1,9 @@
 plugins { `java-library` }
 
 java { toolchain { languageVersion = JavaLanguageVersion.of(21) } }
-sourceSets.main { java.srcDir("../../shared/content-safety") }
 
 dependencies {
+    api("com.autovoice.shared:content-safety:1.0.0")
     api(project(":contracts"))
     implementation(libs.okhttp)
     testImplementation(libs.mockwebserver)

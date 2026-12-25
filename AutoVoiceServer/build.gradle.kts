@@ -92,7 +92,7 @@ val verifyServerModuleBoundaries by tasks.registering {
                 }
 
                 val resolvedProjects = graph.allComponents
-                    .mapNotNull { (it.id as? ProjectComponentIdentifier)?.projectPath }
+                    .mapNotNull { (it.id as? ProjectComponentIdentifier)?.takeIf { id -> id.build.isCurrentBuild }?.projectPath }
                     .filter { it != modulePath }
                     .toSet()
                 val unexpectedProjects = (resolvedProjects - allowedProjects).sorted()

@@ -7,13 +7,13 @@ kotlin {
 }
 
 dependencies {
+    api("com.autovoice.shared:content-safety:1.0.0")
     implementation(libs.gson)
     implementation(libs.coroutines.core)
     testImplementation(libs.junit)
     testImplementation(libs.coroutines.test)
 }
 
-sourceSets.main { java.srcDir("../../shared/content-safety") }
 sourceSets.test { resources.srcDir("../../shared/fixtures") }
 
 tasks.test {

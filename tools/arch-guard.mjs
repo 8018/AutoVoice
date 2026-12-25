@@ -124,6 +124,32 @@ function checkSizeRatchet() {
   }
 }
 
+function checkNoCrossDirSourceMounts() {
+  const roots = [path.join(ROOT, "AutoVoice"), path.join(ROOT, "AutoVoiceServer")];
+  const skip = new Set(["build", "node_modules", ".gradle", ".kotlin", ".idea"]);
+  const forbidden = /\b(?:java|kotlin)\.srcDir\s*\(\s*["']\.\.\//;
+  function scan(dir) {
+    if (!fs.existsSync(dir)) return;
+    for (const entry of fs.readdirSync(dir, { withFileTypes: true })) {
+      if (skip.has(entry.name)) continue;
+      const full = path.join(dir, entry.name);
+      if (entry.isDirectory()) scan(full);
+      else if (entry.name === "build.gradle.kts") {
+        const text = fs.readFileSync(full, "utf8");
+        if (forbidden.test(text)) {
+          const rel = path.relative(ROOT, full).replaceAll("\\", "/");
+          fail(
+            "ARCH-GUARD-B01",
+            `Cross-directory source mount detected in ${rel}.`,
+            "Share JVM code via Gradle composite build (includeBuild(\"../shared\")) instead of mounting ../../shared source directories.",
+          );
+        }
+      }
+    }
+  }
+  roots.forEach(scan);
+}
+
 function checkNoCommittedWebBundles() {
   const forbiddenDirs = [
     "AutoVoiceServer/telemetry/src/main/resources/static/telemetry",
@@ -233,6 +259,7 @@ if (!python) {
   }
 }
 
+checkNoCrossDirSourceMounts();
 checkNoCommittedWebBundles();
 checkSizeRatchet();
 if (checkRatchet) {

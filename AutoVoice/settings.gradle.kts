@@ -11,6 +11,7 @@ dependencyResolutionManagement {
     }
 }
 rootProject.name = "AutoVoice"
+includeBuild("../shared")
 include(
     ":voice-core",
     ":engine:local-command-rules",
