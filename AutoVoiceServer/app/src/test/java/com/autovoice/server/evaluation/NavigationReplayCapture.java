@@ -102,7 +102,7 @@ final class NavigationReplayCapture {
         }).build();
         try (var registry = registry();
              var runtime = new AgentExecutionRuntime();
-             var model = new DeepSeekLlmProvider(com.autovoice.server.navigation.NavigationModelPolicy.INSTANCE,
+             var model = new DeepSeekLlmProvider(com.autovoice.server.navigationmodel.NavigationModelPolicy.INSTANCE,
                      http,"isolated","https://model.invalid/",(id,event)->{},
                      BusinessToolAssembly.businessTools(registry),5000,null,null,runtime)) {
             var config = new BusinessBackendConfig();

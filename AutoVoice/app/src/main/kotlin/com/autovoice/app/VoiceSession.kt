@@ -3,12 +3,12 @@ package com.autovoice.app
 import com.autovoice.business.TravelGuideSnapshot
 import com.autovoice.business.vehicle.MockVehicleState
 import com.autovoice.business.vehicle.VehicleContextProvider
-import com.autovoice.voicebusiness.dialog.DialogueSnapshot
+import com.autovoice.dm.dialog.DialogueSnapshot
 import com.autovoice.app.navigation.NavigationInputController
 import com.autovoice.voicecore.DemoConfig
 import com.autovoice.voicecore.health.ChannelComponentReporting
 import com.autovoice.voiceengine.api.*
-import com.autovoice.voiceengine.arbiter.DecisionSink
+import com.autovoice.voiceengine.api.arbiter.DecisionSink
 import kotlinx.coroutines.flow.StateFlow
 
 internal interface VoiceSession {

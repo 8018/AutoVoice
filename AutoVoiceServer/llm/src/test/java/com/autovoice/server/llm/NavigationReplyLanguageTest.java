@@ -1,6 +1,6 @@
 package com.autovoice.server.llm;
 
-import com.autovoice.server.navigation.NavigationModelPolicy;
+import com.autovoice.server.navigationmodel.NavigationModelPolicy;
 import com.autovoice.server.contracts.*;
 import com.autovoice.server.contracts.telemetry.NoopTelemetryRecorder;
 import com.fasterxml.jackson.databind.ObjectMapper;

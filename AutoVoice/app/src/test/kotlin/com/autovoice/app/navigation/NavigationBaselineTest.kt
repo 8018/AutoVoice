@@ -1,6 +1,6 @@
 package com.autovoice.app.navigation
 
-import com.autovoice.business.AdoptedTurn
+import com.autovoice.business.api.AdoptedTurn
 import com.autovoice.voicecore.Intent
 import com.autovoice.voicecore.SlotValue
 import org.json.JSONArray

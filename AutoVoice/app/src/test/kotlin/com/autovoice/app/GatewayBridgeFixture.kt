@@ -4,7 +4,7 @@ import com.autovoice.common.GatewayBridge
 import com.autovoice.common.GatewaySpeechCommunication
 import com.autovoice.gatewayclient.GatewayClient
 import com.autovoice.voicecore.StreamingAudioReply
-import com.autovoice.voiceengine.arbiter.DecisionSink
+import com.autovoice.voiceengine.api.arbiter.DecisionSink
 import com.autovoice.voiceengine.cloud.CloudAsrEngine
 import com.autovoice.voiceengine.cloud.CloudNluEngine
 import kotlinx.coroutines.CoroutineScope

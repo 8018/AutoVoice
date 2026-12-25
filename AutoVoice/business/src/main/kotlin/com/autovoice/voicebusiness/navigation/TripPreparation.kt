@@ -6,7 +6,7 @@ import com.autovoice.navigation.Point
 import com.autovoice.navigation.RoutePlan
 import com.autovoice.navigation.Routing
 import com.autovoice.navigation.Trip
-import com.autovoice.business.TaskKey
+import com.autovoice.business.api.TaskKey
 
 data class TripSnapshot(
     val identity: TaskKey,

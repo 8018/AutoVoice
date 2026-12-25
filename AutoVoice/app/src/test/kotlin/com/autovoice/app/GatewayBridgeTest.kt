@@ -9,7 +9,7 @@ import com.autovoice.voicecore.AsrResult
 import com.autovoice.voicecore.AsrSink
 import com.autovoice.voicecore.StreamingAudioReply
 import com.autovoice.voicecore.TextReply
-import com.autovoice.voiceengine.arbiter.DecisionSink
+import com.autovoice.voiceengine.api.arbiter.DecisionSink
 import com.autovoice.voiceengine.cloud.CloudAsrEngine
 import com.autovoice.voiceengine.cloud.CloudNluEngine
 import com.google.gson.Gson

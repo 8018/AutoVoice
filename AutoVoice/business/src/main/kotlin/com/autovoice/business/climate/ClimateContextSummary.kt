@@ -1,7 +1,7 @@
 package com.autovoice.business.climate
 
-import com.autovoice.business.BusinessContextProvider
-import com.autovoice.business.DomainSummary
+import com.autovoice.business.api.BusinessContextProvider
+import com.autovoice.business.api.DomainSummary
 import com.autovoice.business.vehicle.MockVehicleState
 
 /** Produces the climate domain context summary for cloud NLU turns. */

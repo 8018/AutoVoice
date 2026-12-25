@@ -9,7 +9,7 @@ export const DEFAULT_ROOT = path.resolve(HERE, "..");
 /** Every source that participates in AC-ARCH-5, relative to the repository root. */
 export const SOURCES = Object.freeze({
   catalog: "shared/contracts/operations.json",
-  operationId: "AutoVoice/business/api/src/main/kotlin/com/autovoice/business/OperationId.kt",
+  operationId: "AutoVoice/business/api/src/main/kotlin/com/autovoice/business/api/OperationId.kt",
   localCommandRules:
     "AutoVoice/engine/local-command-rules/src/main/kotlin/com/autovoice/localcommandrules/LocalCommandRules.kt",
   devicePriority: "AutoVoice/voice-core/src/main/kotlin/com/autovoice/voicecore/Messages.kt",

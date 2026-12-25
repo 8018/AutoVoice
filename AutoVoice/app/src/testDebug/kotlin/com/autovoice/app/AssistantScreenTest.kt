@@ -4,7 +4,7 @@ import androidx.compose.runtime.*
 import androidx.compose.ui.test.*
 import androidx.compose.ui.test.junit4.createComposeRule
 import com.autovoice.app.navigation.NavigationPanel
-import com.autovoice.business.TaskKey
+import com.autovoice.business.api.TaskKey
 import com.autovoice.navigation.Step
 import org.junit.Assert.assertEquals
 import org.junit.Rule

@@ -1,6 +1,6 @@
 package com.autovoice.server.llm;
 
-import com.autovoice.server.navigation.NavigationModelPolicy;
+import com.autovoice.server.navigationmodel.NavigationModelPolicy;
 import static org.junit.jupiter.api.Assertions.*;
 
 import com.autovoice.server.contracts.FunctionTool;

@@ -1,6 +1,6 @@
 package com.autovoice.server.app;
 
-import com.autovoice.server.navigation.NavigationModelPolicy;
+import com.autovoice.server.navigationmodel.NavigationModelPolicy;
 import com.autovoice.server.contracts.*;
 import com.autovoice.server.llm.DeepSeekLlmProvider;
 import com.autovoice.server.navigationcap.NavigationCapability;

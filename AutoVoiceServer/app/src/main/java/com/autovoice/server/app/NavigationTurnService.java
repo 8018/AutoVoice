@@ -7,7 +7,7 @@ import com.autovoice.server.gateway.GatewayCodec;
 import com.autovoice.protocol.navigation.NavigationWire;
 import com.autovoice.server.navigation.NavigationQueries;
 import com.autovoice.server.navigation.NavigationQueries.Resolution;
-import com.autovoice.server.navigation.NavigationRequestContext;
+import com.autovoice.server.navigationmodel.NavigationRequestContext;
 import com.autovoice.server.navigationcap.NavigationCapability;
 import com.autovoice.server.skillmcp.McpSkillRegistry;
 import com.fasterxml.jackson.databind.ObjectMapper;

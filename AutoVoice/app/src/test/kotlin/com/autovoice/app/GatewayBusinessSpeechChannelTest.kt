@@ -7,7 +7,7 @@ import com.autovoice.gatewayclient.GatewayClient
 import com.autovoice.voicecore.TextReply
 import com.autovoice.voicecore.session.CloudRequestFailedException
 import com.autovoice.voiceengine.RecognitionGate
-import com.autovoice.voiceengine.arbiter.DecisionSink
+import com.autovoice.voiceengine.api.arbiter.DecisionSink
 import com.google.gson.Gson
 import com.google.gson.JsonObject
 import java.util.concurrent.ConcurrentLinkedQueue

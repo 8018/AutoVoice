@@ -1,7 +1,7 @@
 package com.autovoice.app
 
-import com.autovoice.voicebusiness.dialog.DialogueSnapshot
-import com.autovoice.voicebusiness.dialog.microphoneRoute
+import com.autovoice.dm.dialog.DialogueSnapshot
+import com.autovoice.dm.dialog.microphoneRoute
 
 import com.autovoice.engine.channels.MicrophoneEvents
 import com.autovoice.voiceengine.api.MicrophoneRoute

@@ -2,13 +2,13 @@ package com.autovoice.app
 
 import com.autovoice.engine.channels.MicrophoneRouter
 import com.autovoice.app.RecordingSession
-import com.autovoice.voicebusiness.dialog.microphoneRoute
+import com.autovoice.dm.dialog.microphoneRoute
 import com.autovoice.engine.channels.RecordingLifecycleSnapshot
 import com.autovoice.audiofrontend.capture.RecordingCapture
 import com.autovoice.audiofrontend.vad.VadEvent
 import com.autovoice.engine.channels.WakeWordPort
-import com.autovoice.voicebusiness.dialog.DialogueSnapshot
-import com.autovoice.voicebusiness.dialog.DialogueState
+import com.autovoice.dm.dialog.DialogueSnapshot
+import com.autovoice.dm.dialog.DialogueState
 import kotlinx.coroutines.ExperimentalCoroutinesApi
 import kotlinx.coroutines.flow.MutableSharedFlow
 import kotlinx.coroutines.test.StandardTestDispatcher

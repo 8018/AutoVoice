@@ -1,7 +1,7 @@
 package com.autovoice.server.evaluation;
 
 import com.autovoice.server.navigationcap.NavigationLocationPolicy;
-import com.autovoice.server.navigation.NavigationModelPolicy;
+import com.autovoice.server.navigationmodel.NavigationModelPolicy;
 import com.autovoice.server.contracts.*;
 import com.autovoice.server.contracts.skill.*;
 import com.autovoice.server.contracts.skill.EvaluationContract.*;
@@ -11,7 +11,7 @@ import com.autovoice.server.agentloop.AgentExecutionRuntime;
 import com.autovoice.server.llm.DeepSeekLlmProvider;
 import com.autovoice.server.navigationcap.NavigationCapability;
 import com.autovoice.server.navigationcap.NavigationSearchPolicy;
-import com.autovoice.server.navigation.NavigationRequestContext;
+import com.autovoice.server.navigationmodel.NavigationRequestContext;
 import com.autovoice.server.skillmcp.*;
 import com.fasterxml.jackson.databind.JsonNode;
 import com.fasterxml.jackson.databind.ObjectMapper;

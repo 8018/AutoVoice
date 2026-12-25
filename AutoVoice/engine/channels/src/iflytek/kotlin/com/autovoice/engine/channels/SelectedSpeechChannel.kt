@@ -1,4 +1,5 @@
 package com.autovoice.engine.channels
+import com.autovoice.audiofrontend.legacy.*
 
 import android.content.Context
 import android.media.MediaRecorder

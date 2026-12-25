@@ -12,7 +12,7 @@ import androidx.lifecycle.Lifecycle
 import androidx.test.core.app.ActivityScenario
 import androidx.test.ext.junit.runners.AndroidJUnit4
 import androidx.test.platform.app.InstrumentationRegistry
-import com.autovoice.audiofrontend.RenderReferenceSink
+import com.autovoice.voicecore.audio.RenderReferenceSink
 import com.autovoice.common.GatewayConnectionOwner
 import com.autovoice.tts.PlaybackIdentity
 import com.autovoice.tts.android.PlaybackDriverPorts

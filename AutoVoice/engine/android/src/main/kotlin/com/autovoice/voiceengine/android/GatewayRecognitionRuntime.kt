@@ -10,7 +10,7 @@ import com.autovoice.voiceengine.AsrModule
 import com.autovoice.voiceengine.CloudTextNluEngine
 import com.autovoice.voiceengine.NluModule
 import com.autovoice.voiceengine.RecognitionGate
-import com.autovoice.voiceengine.arbiter.DecisionSink
+import com.autovoice.voiceengine.api.arbiter.DecisionSink
 import com.autovoice.voiceengine.cloud.CloudAsrEngine
 import com.autovoice.voiceengine.cloud.CloudNluEngine
 import com.autovoice.voiceengine.cloud.CloudSpeechRoute

@@ -1,9 +1,10 @@
 package com.autovoice.app
+import com.autovoice.business.api.*
 
 import com.autovoice.common.SpeechPosition
 import android.content.Context
-import com.autovoice.audiofrontend.RenderReferenceFrame
-import com.autovoice.audiofrontend.RenderReferenceSink
+import com.autovoice.voicecore.audio.RenderReferenceFrame
+import com.autovoice.voicecore.audio.RenderReferenceSink
 import com.autovoice.app.navigation.NavigationInputController
 import com.autovoice.business.*
 import com.autovoice.business.climate.ClimateContextSummary
@@ -15,18 +16,18 @@ import com.autovoice.common.telemetry.TelemetryStages
 import com.autovoice.tts.*
 import com.autovoice.tts.android.PlaybackDriverPorts
 import com.autovoice.tts.android.createPlaybackDriver
-import com.autovoice.voicebusiness.VoiceBusinessService
+import com.autovoice.dm.VoiceBusinessService
 import com.autovoice.voicebusiness.ContextCoordinator
 import com.autovoice.voicebusiness.ContextualInput
-import com.autovoice.voicebusiness.bindTo
-import com.autovoice.voicebusiness.dialog.DialogueSnapshot
-import com.autovoice.voicebusiness.effect.EffectDispatcher
+import com.autovoice.dm.bindTo
+import com.autovoice.dm.dialog.DialogueSnapshot
+import com.autovoice.dm.effect.EffectDispatcher
 import com.autovoice.voicecore.DemoConfig
 import com.autovoice.voicecore.health.ChannelComponentReporting
 import com.autovoice.voiceengine.android.EnginePlatformPorts
 import com.autovoice.voiceengine.android.VoiceEngineFactory
 import com.autovoice.voiceengine.api.*
-import com.autovoice.voiceengine.arbiter.DecisionSink
+import com.autovoice.voiceengine.api.arbiter.DecisionSink
 import java.io.File
 import java.util.concurrent.TimeUnit
 import java.util.concurrent.atomic.AtomicReference
@@ -164,11 +165,11 @@ internal class AppVoiceAssembly(private val context: Context) : VoiceSessionFact
                     onDialogueExit()
                 },
                 onTravelGuideStarted = bindings::startTravelGuide)
-            val tracedNavigationInput = object : com.autovoice.business.AdoptedInputHandler {
+            val tracedNavigationInput = object : com.autovoice.business.api.AdoptedInputHandler {
                 override fun capture(turnId: String, text: String?) = navigationInput.capture(turnId, text)
                 override fun transcript(turnId: String, text: String) = navigationInput.transcript(turnId, text)
                 override fun reply(turnId: String, text: String) = navigationInput.reply(turnId, text)
-                override fun adopt(turn: com.autovoice.business.AdoptedTurn): String? {
+                override fun adopt(turn: com.autovoice.business.api.AdoptedTurn): String? {
                     val response = navigationInput.adopt(turn)
                     if (!response.isNullOrBlank() && turn.turnId.isNotBlank()) {
                         telemetry.recordFor(
@@ -185,11 +186,11 @@ internal class AppVoiceAssembly(private val context: Context) : VoiceSessionFact
             val effectDispatcher = EffectDispatcher(output, voice.dialogue, business)
             val contextEffects = effectDispatcher.observeContext { effect ->
                 when (effect) {
-                    is com.autovoice.business.DmEffect.PublishContext -> {
+                    is com.autovoice.business.api.DmEffect.PublishContext -> {
                         val domain = effect.contextPayload["domain"] as? String ?: "task"
                         owner.publishTaskContext(effect.key.originRecordId, effect.key.ver, domain, effect.contextPayload)
                     }
-                    is com.autovoice.business.DmEffect.CloseContext -> {
+                    is com.autovoice.business.api.DmEffect.CloseContext -> {
                         owner.closeTaskContext(effect.key.originRecordId, effect.key.ver)
                     }
                     else -> Unit

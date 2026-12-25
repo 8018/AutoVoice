@@ -1,7 +1,7 @@
 package com.autovoice.app
 
-import com.autovoice.voicebusiness.dialog.DialogueSnapshot
-import com.autovoice.voicebusiness.dialog.DialogueState
+import com.autovoice.dm.dialog.DialogueSnapshot
+import com.autovoice.dm.dialog.DialogueState
 import com.autovoice.voicecore.health.*
 import com.autovoice.voiceengine.api.CaptureState
 import com.autovoice.voiceengine.api.TextSubmission

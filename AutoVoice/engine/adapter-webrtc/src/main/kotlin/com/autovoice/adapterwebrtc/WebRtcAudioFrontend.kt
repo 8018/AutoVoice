@@ -1,4 +1,5 @@
 package com.autovoice.adapterwebrtc
+import com.autovoice.voicecore.audio.*
 
 import com.autovoice.audiofrontend.*
 import com.autovoice.audiofrontend.vad.VadEvent

@@ -1,16 +1,16 @@
 package com.autovoice.app.navigation
 
-import com.autovoice.business.AdoptedInputHandler
-import com.autovoice.business.AdoptedTurn
-import com.autovoice.business.DomainSummary
-import com.autovoice.business.TaskCoordinator
-import com.autovoice.business.TaskEndReason
+import com.autovoice.business.api.AdoptedInputHandler
+import com.autovoice.business.api.AdoptedTurn
+import com.autovoice.business.api.DomainSummary
+import com.autovoice.business.api.TaskCoordinator
+import com.autovoice.business.api.TaskEndReason
 import com.autovoice.business.dialog.DialogActResolver
 import com.autovoice.navigation.*
 import com.autovoice.protocol.navigation.NavigationWire
 import com.autovoice.voicecore.Intent
-import com.autovoice.business.DialogueTask
-import com.autovoice.business.TaskKey
+import com.autovoice.business.api.DialogueTask
+import com.autovoice.business.api.TaskKey
 import com.autovoice.voicebusiness.navigation.*
 import com.autovoice.voicebusiness.navigation.NavigationOperation as TripOperation
 import java.util.UUID

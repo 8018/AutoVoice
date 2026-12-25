@@ -10,7 +10,7 @@ import com.autovoice.app.createRuntime
 import com.autovoice.app.navigation.NavigationPanel
 import com.autovoice.app.navigation.NavigationRuntimeUi
 import com.autovoice.navigation.Step
-import com.autovoice.business.TaskKey
+import com.autovoice.business.api.TaskKey
 import com.autovoice.voicebusiness.navigation.*
 import org.junit.After
 import org.junit.Assert.*

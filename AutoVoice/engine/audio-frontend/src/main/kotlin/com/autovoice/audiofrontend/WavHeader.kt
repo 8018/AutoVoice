@@ -1,4 +1,5 @@
 package com.autovoice.audiofrontend
+import com.autovoice.voicecore.audio.*
 
 /**
  * WAV/RIFF 头写入（44 字节，纯函数，JVM 可测）。

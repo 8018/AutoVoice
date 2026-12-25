@@ -3,6 +3,7 @@ package com.autovoice.server.app;
 import com.autovoice.server.agentloop.AgentExecutionRuntime;
 import com.autovoice.server.contracts.*;
 import com.autovoice.server.navigation.*;
+import com.autovoice.server.navigationmodel.*;
 import com.autovoice.server.navigation.NavigationAttributeVerifier.*;
 import com.autovoice.server.skillmcp.McpSkillRegistry;
 import java.time.*;

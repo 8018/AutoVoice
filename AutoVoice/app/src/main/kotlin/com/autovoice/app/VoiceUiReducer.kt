@@ -1,8 +1,8 @@
 package com.autovoice.app
 
 import com.autovoice.app.health.CapabilityEvaluator
-import com.autovoice.voicebusiness.dialog.DialogueSnapshot
-import com.autovoice.voicebusiness.dialog.DialogueState
+import com.autovoice.dm.dialog.DialogueSnapshot
+import com.autovoice.dm.dialog.DialogueState
 import com.autovoice.voicecore.health.ComponentHealthSnapshot
 import com.autovoice.voicecore.health.Lifecycle
 import com.autovoice.voiceengine.api.CaptureState

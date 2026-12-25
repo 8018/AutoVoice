@@ -1,6 +1,6 @@
 package com.autovoice.server.app;
 
-import com.autovoice.server.navigation.NavigationModelPolicy;
+import com.autovoice.server.navigationmodel.NavigationModelPolicy;
 import com.autovoice.server.contracts.StageGate;
 import com.autovoice.server.agentloop.AgentExecutionRuntime;
 import com.autovoice.server.asrgateway.AliyunAsrProvider;
@@ -90,15 +90,15 @@ public class BusinessBackendConfig {
     }
 
     @Bean
-    @org.springframework.boot.autoconfigure.condition.ConditionalOnMissingBean(com.autovoice.server.navigation.NavigationAttributeSource.class)
-    public com.autovoice.server.navigation.NavigationAttributeSource navigationAttributeSource() {
-        return com.autovoice.server.navigation.NavigationAttributeSource.UNAVAILABLE;
+    @org.springframework.boot.autoconfigure.condition.ConditionalOnMissingBean(com.autovoice.server.navigationmodel.NavigationAttributeSource.class)
+    public com.autovoice.server.navigationmodel.NavigationAttributeSource navigationAttributeSource() {
+        return com.autovoice.server.navigationmodel.NavigationAttributeSource.UNAVAILABLE;
     }
 
     @Bean
-    @org.springframework.boot.autoconfigure.condition.ConditionalOnMissingBean(com.autovoice.server.navigation.NavigationChargingSource.class)
-    public com.autovoice.server.navigation.NavigationChargingSource navigationChargingSource() {
-        return com.autovoice.server.navigation.NavigationChargingSource.UNAVAILABLE;
+    @org.springframework.boot.autoconfigure.condition.ConditionalOnMissingBean(com.autovoice.server.navigationmodel.NavigationChargingSource.class)
+    public com.autovoice.server.navigationmodel.NavigationChargingSource navigationChargingSource() {
+        return com.autovoice.server.navigationmodel.NavigationChargingSource.UNAVAILABLE;
     }
 
     @Bean
@@ -132,8 +132,8 @@ public class BusinessBackendConfig {
     @Bean
     public NavigationTurnService navigationTurns(org.springframework.core.env.Environment environment,
             McpSkillRegistry registry, AgentExecutionRuntime runtime, Clock clock,
-            com.autovoice.server.navigation.NavigationAttributeSource attributes,
-            com.autovoice.server.navigation.NavigationChargingSource charging, NavigationTurnService.Verifier verifier) {
+            com.autovoice.server.navigationmodel.NavigationAttributeSource attributes,
+            com.autovoice.server.navigationmodel.NavigationChargingSource charging, NavigationTurnService.Verifier verifier) {
         return new NavigationTurnService(
                 () -> environment.getProperty("autovoice.navigation.proposal-enabled",Boolean.class,false),
                 registry,runtime,clock,

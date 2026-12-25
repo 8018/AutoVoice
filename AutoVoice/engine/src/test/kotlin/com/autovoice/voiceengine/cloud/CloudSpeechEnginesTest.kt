@@ -9,7 +9,7 @@ import com.autovoice.voicecore.AsrSink
 import com.autovoice.voicecore.DecisionEntry
 import com.autovoice.voicecore.Reply
 import com.autovoice.voicecore.TextReply
-import com.autovoice.voiceengine.arbiter.DecisionSink
+import com.autovoice.voiceengine.api.arbiter.DecisionSink
 import kotlinx.coroutines.channels.Channel
 import kotlinx.coroutines.runBlocking
 import org.junit.jupiter.api.Assertions.assertEquals

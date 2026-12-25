@@ -1,14 +1,14 @@
 package com.autovoice.voicebusiness.navigation
 
-import com.autovoice.business.CommitResult
-import com.autovoice.business.DialogueTask
-import com.autovoice.business.InputExpectation
-import com.autovoice.business.TaskCoordinator
-import com.autovoice.business.TaskEnd
-import com.autovoice.business.TaskEndReason
-import com.autovoice.business.TaskKey
-import com.autovoice.business.TaskStamp
-import com.autovoice.business.TaskUpdate
+import com.autovoice.business.api.CommitResult
+import com.autovoice.business.api.DialogueTask
+import com.autovoice.business.api.InputExpectation
+import com.autovoice.business.api.TaskCoordinator
+import com.autovoice.business.api.TaskEnd
+import com.autovoice.business.api.TaskEndReason
+import com.autovoice.business.api.TaskKey
+import com.autovoice.business.api.TaskStamp
+import com.autovoice.business.api.TaskUpdate
 import com.autovoice.navigation.RoutePlan
 import com.autovoice.navigation.Step
 import com.autovoice.navigation.Trip
@@ -107,7 +107,7 @@ class NavigationTaskUseCase(
     fun refresh(input: InputSnapshot): Admission {
         if (input.sessionEpoch != sessionEpoch || input.turnId.isBlank()) return Admission.STALE
         val active = tasks.active ?: return Admission.STALE
-        if (active.key != input.stamp.key || active.status != com.autovoice.business.TaskStatus.WAITING_INPUT) {
+        if (active.key != input.stamp.key || active.status != com.autovoice.business.api.TaskStatus.WAITING_INPUT) {
             return Admission.STALE
         }
         return if (tasks.advance(active.key) { it } != null) Admission.ACCEPTED else Admission.STALE

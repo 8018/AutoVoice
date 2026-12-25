@@ -1,8 +1,8 @@
 package com.autovoice.app.navigation
 
-import com.autovoice.business.AdoptedTurn
-import com.autovoice.business.BusinessContextProvider
-import com.autovoice.business.DomainSummary
+import com.autovoice.business.api.AdoptedTurn
+import com.autovoice.business.api.BusinessContextProvider
+import com.autovoice.business.api.DomainSummary
 import com.autovoice.voicebusiness.ContextCoordinator
 import com.google.gson.Gson
 import org.junit.jupiter.api.Assertions.*

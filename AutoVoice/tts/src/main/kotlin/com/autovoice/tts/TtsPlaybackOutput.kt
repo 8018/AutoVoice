@@ -1,4 +1,5 @@
 package com.autovoice.tts
+import com.autovoice.tts.api.*
 
 import com.autovoice.voicecore.AudioReply
 import com.autovoice.voicecore.AudioStreamEnd

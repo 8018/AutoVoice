@@ -1,6 +1,6 @@
 package com.autovoice.app
 
-import com.autovoice.voicebusiness.dialog.DialogueSnapshot
+import com.autovoice.dm.dialog.DialogueSnapshot
 import com.autovoice.voiceengine.api.*
 import kotlinx.coroutines.flow.MutableStateFlow
 

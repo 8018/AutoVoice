@@ -1,4 +1,5 @@
 package com.autovoice.business
+import com.autovoice.business.api.*
 
 import com.autovoice.business.adapters.ConversationDomainAdapter
 import com.autovoice.business.adapters.NewsDomainAdapter

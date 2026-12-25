@@ -1,7 +1,7 @@
 package com.autovoice.voicebusiness.navigation
 
 import com.autovoice.navigation.*
-import com.autovoice.business.TaskKey
+import com.autovoice.business.api.TaskKey
 import org.junit.jupiter.api.Assertions.*
 import org.junit.jupiter.api.Test
 

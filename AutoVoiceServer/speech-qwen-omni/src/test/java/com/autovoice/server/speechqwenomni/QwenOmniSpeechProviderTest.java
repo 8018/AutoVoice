@@ -1,6 +1,6 @@
 package com.autovoice.server.speechqwenomni;
 
-import com.autovoice.server.navigation.NavigationModelPolicy;
+import com.autovoice.server.navigationmodel.NavigationModelPolicy;
 import com.fasterxml.jackson.databind.JsonNode;
 import com.fasterxml.jackson.databind.ObjectMapper;
 import com.autovoice.server.contracts.OnlineSpeechResult;
