@@ -2,10 +2,10 @@ package com.autovoice.server.skillmanager;
 
 import static com.autovoice.server.skillmanager.SkillPlatformModel.*;
 
-import com.autovoice.server.contracts.DeviceActionCatalog;
+import com.autovoice.server.contracts.skill.DeviceActionCatalog;
 import com.autovoice.server.contracts.FunctionTool;
-import com.autovoice.server.contracts.RuntimeManifest;
-import com.autovoice.server.contracts.SkillRouter;
+import com.autovoice.server.contracts.skill.RuntimeManifest;
+import com.autovoice.server.contracts.skill.SkillRouter;
 import com.autovoice.server.contracts.ToolExecutionTraits;
 import com.autovoice.server.navigationcap.NavigationCapability;
 import com.autovoice.server.navigationcap.NavigationSearchPolicy;

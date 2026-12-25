@@ -4,6 +4,7 @@ import static org.junit.jupiter.api.Assertions.*;
 import static org.mockito.Mockito.*;
 
 import com.autovoice.server.contracts.*;
+import com.autovoice.server.contracts.skill.*;
 import com.autovoice.server.navigationcap.NavigationCapability;
 import com.autovoice.server.navigationcap.NavigationSearchPolicy;
 import com.autovoice.server.skillmcp.*;

@@ -1,6 +1,6 @@
 package com.autovoice.server.skillmanager;
 
-import com.autovoice.server.contracts.RuntimeManifest;
+import com.autovoice.server.contracts.skill.RuntimeManifest;
 import com.fasterxml.jackson.databind.JsonNode;
 import com.fasterxml.jackson.databind.SerializationFeature;
 import java.io.IOException;

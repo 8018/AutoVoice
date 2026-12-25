@@ -1,6 +1,6 @@
 package com.autovoice.server.skillmcp;
 
-import com.autovoice.server.contracts.RuntimeManifest;
+import com.autovoice.server.contracts.skill.RuntimeManifest;
 import java.util.*;
 
 /**

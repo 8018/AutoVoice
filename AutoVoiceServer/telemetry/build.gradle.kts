@@ -13,6 +13,29 @@ dependencies {
     implementation(libs.spring.boot.starter.web)
     implementation(libs.sqlite.jdbc)
     testImplementation(libs.spring.boot.starter.test)
+    testImplementation(testFixtures(project(":contracts")))
+}
+
+sourceSets.main {
+    resources.srcDir(layout.buildDirectory.dir("generated-web-resources"))
+}
+
+val verifyTelemetryWebAssets by tasks.registering {
+    group = "verification"
+    description = "Verify telemetry-web Vite bundle exists when packaging with -PrequireWebAssets=true."
+    doLast {
+        if (providers.gradleProperty("requireWebAssets").orNull == "true") {
+            val indexHtml = layout.buildDirectory.file("generated-web-resources/static/telemetry/index.html").get().asFile
+            require(indexHtml.isFile) {
+                "[ARCH-GUARD-W01] Missing built telemetry-web bundle at ${indexHtml.absolutePath}. " +
+                    "Remediation: run 'npm --prefix AutoVoiceServer/telemetry-web run build' before packaging."
+            }
+        }
+    }
+}
+
+tasks.named("processResources") {
+    dependsOn(verifyTelemetryWebAssets)
 }
 
 tasks.test {

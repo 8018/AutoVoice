@@ -1,14 +1,14 @@
 package com.autovoice.server.skillmcp;
 
 import com.autovoice.server.contracts.ContentSafetyPolicy;
-import com.autovoice.server.contracts.DeviceActionCatalog;
+import com.autovoice.server.contracts.skill.DeviceActionCatalog;
 import com.autovoice.server.agentloop.ToolSchemaCompactor;
 import com.autovoice.server.contracts.FunctionTool;
 import com.fasterxml.jackson.databind.JsonNode;
 import com.autovoice.server.contracts.RequestMemory;
-import com.autovoice.server.contracts.RuntimeManifest;
+import com.autovoice.server.contracts.skill.RuntimeManifest;
 import com.autovoice.server.contracts.SessionContext;
-import com.autovoice.server.contracts.SkillRouter;
+import com.autovoice.server.contracts.skill.SkillRouter;
 import com.autovoice.server.contracts.ToolCapability;
 import com.autovoice.server.contracts.ToolProvider;
 import com.autovoice.server.contracts.ToolExecutor;

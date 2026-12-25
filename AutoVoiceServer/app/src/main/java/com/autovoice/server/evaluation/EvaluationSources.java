@@ -1,7 +1,8 @@
 package com.autovoice.server.evaluation;
 
 import com.autovoice.server.contracts.*;
-import com.autovoice.server.contracts.EvaluationContract.*;
+import com.autovoice.server.contracts.skill.*;
+import com.autovoice.server.contracts.skill.EvaluationContract.*;
 import com.autovoice.server.skillmcp.McpToolException;
 import com.autovoice.server.skillmcp.McpToolSession;
 import com.autovoice.server.skillmcp.SkillConfig;

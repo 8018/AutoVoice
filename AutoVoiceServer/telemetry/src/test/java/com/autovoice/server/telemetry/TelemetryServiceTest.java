@@ -152,7 +152,7 @@ class TelemetryServiceTest {
         // D14b:原始音频默认不落盘;本用例验证"显式开启"后的 WAV 头与内容正确
         TelemetryService svc = newService();
         svc.setDiagnosticAudioWindow(
-                new com.autovoice.server.contracts.DiagnosticAudioWindow(System::currentTimeMillis));
+                new com.autovoice.server.telemetry.DiagnosticAudioWindow(System::currentTimeMillis));
         svc.openDiagnosticAudio("device-test", 60_000);
         byte[] pcm = new byte[3200];
         svc.saveAudio("utt-2", pcm, "device-test");

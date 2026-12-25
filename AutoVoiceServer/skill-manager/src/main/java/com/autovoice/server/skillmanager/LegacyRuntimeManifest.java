@@ -2,7 +2,7 @@ package com.autovoice.server.skillmanager;
 
 import com.autovoice.server.contracts.CapabilityDescriptor;
 import com.autovoice.server.contracts.FunctionTool;
-import com.autovoice.server.contracts.RuntimeManifest;
+import com.autovoice.server.contracts.skill.RuntimeManifest;
 import com.fasterxml.jackson.databind.ObjectMapper;
 import com.fasterxml.jackson.databind.SerializationFeature;
 

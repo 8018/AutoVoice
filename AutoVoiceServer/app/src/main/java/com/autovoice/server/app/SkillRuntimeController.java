@@ -1,6 +1,6 @@
 package com.autovoice.server.app;
 
-import com.autovoice.server.contracts.RuntimeManifest;
+import com.autovoice.server.contracts.skill.RuntimeManifest;
 import com.autovoice.server.contracts.ToolCapability;
 import com.autovoice.server.contracts.FunctionTool;
 import com.autovoice.server.llm.DeepSeekLlmProvider;

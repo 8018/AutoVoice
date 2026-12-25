@@ -6,7 +6,8 @@ import static com.autovoice.server.skillmanager.StudioStore.JSON;
 import static org.junit.jupiter.api.Assertions.*;
 
 import com.autovoice.server.contracts.*;
-import com.autovoice.server.contracts.EvaluationContract.*;
+import com.autovoice.server.contracts.skill.*;
+import com.autovoice.server.contracts.skill.EvaluationContract.*;
 import com.autovoice.server.llm.DeepSeekLlmProvider;
 import com.fasterxml.jackson.databind.JsonNode;
 import com.fasterxml.jackson.databind.node.ObjectNode;

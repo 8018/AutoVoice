@@ -1,14 +1,13 @@
 package com.autovoice.business
 
-import com.autovoice.common.GatewayConnectionOwner
+import com.autovoice.common.api.ContentStreamGatewayPort
 
 /** Owns the news and document protocols on its own gateway lease. */
 class BusinessGatewayBindings(
-    owner: GatewayConnectionOwner,
+    private val port: ContentStreamGatewayPort,
     onGuideChanged: (TravelGuideSnapshot) -> Unit,
     private val onLost: () -> Unit = {},
 ) : AutoCloseable {
-    private val lease = owner.acquire()
     // Access each binding under its session monitor, including retirement and
     // frame dispatch. Never resolve a segment again after publishing admission.
     private inner class Content {
@@ -16,14 +15,14 @@ class BusinessGatewayBindings(
         private var hook: AutoCloseable? = null
 
         fun resolve(turn: String): String? {
-            target = lease.bridge.contentTarget(turn)
+            target = port.contentTarget(turn)
             return target?.second
         }
 
         fun bind(session: Any, lost: () -> Unit): Long {
             val owner = requireNotNull(target)
             hook?.close()
-            hook = lease.client.onEpochClosed(owner.first) { _, _ ->
+            hook = port.onEpochClosed(owner.first) { _, _ ->
                 synchronized(session) {
                     if (target === owner) {
                         target = null
@@ -34,12 +33,12 @@ class BusinessGatewayBindings(
             return owner.first
         }
 
-        fun accepts(epoch: Long) = epoch == target?.first && epoch == lease.connectionEpoch
+        fun accepts(epoch: Long) = epoch == target?.first && epoch == port.connectionEpoch
 
         fun cancel(segment: String, reason: String) {
             val epoch = target?.first ?: return
             clear()
-            lease.protocol.cancelTurn(segment, reason, epoch)
+            port.cancelTurn(segment, reason, epoch)
         }
 
         fun clear() {
@@ -56,9 +55,9 @@ class BusinessGatewayBindings(
     }
 
     private fun startNews(segment: String, turn: String) =
-        lease.protocol.newsStart(segment, turn, briefing.bind(news, news::lost))
+        port.newsStart(segment, turn, briefing.bind(news, news::lost))
 
-    private val newsRegistration = lease.bridge.register(setOf("news_stream")) { message ->
+    private val newsRegistration = port.register(setOf("news_stream")) { message ->
         fun field(key: String) = message.payload.get(key)?.takeIf { it.isJsonPrimitive }?.asString
         // The current Android channel does not negotiate conversation-scoped transport.
         if (field("conversationId") != null) return@register
@@ -76,7 +75,7 @@ class BusinessGatewayBindings(
         cancelStream = { guide.cancel(it, "new_admitted_turn") },
         publish = onGuideChanged,
     )
-    private val documentRegistration = lease.bridge.register(setOf("document_stream")) { message ->
+    private val documentRegistration = port.register(setOf("document_stream")) { message ->
         val payload = message.payload
         val turn = payload.get("utteranceId")?.takeIf { it.isJsonPrimitive }?.asString ?: return@register
         val segment = payload.get("segmentId")?.takeIf { it.isJsonPrimitive }?.asString ?: return@register
@@ -90,20 +89,18 @@ class BusinessGatewayBindings(
     }
 
     init {
-        lease.observe(object : GatewayConnectionOwner.Listener {
-            override fun onLost() {
-                this@BusinessGatewayBindings.onLost()
-            }
-        })
+        port.observeLost {
+            this@BusinessGatewayBindings.onLost()
+        }
     }
 
     private fun startGuide(segment: String, turn: String) =
-        lease.protocol.travelStart(segment, turn, guide.bind(travelGuide, travelGuide::transportLost))
+        port.travelStart(segment, turn, guide.bind(travelGuide, travelGuide::transportLost))
 
     fun startTravelGuide(turn: String) = travelGuide.admitResolved(turn, guide::resolve)
 
     override fun close() {
-        lease.close()
+        port.close()
         newsRegistration.unregister()
         synchronized(news) { briefing.clear(); news.lost() }
         documentRegistration.unregister()

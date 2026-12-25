@@ -3,6 +3,7 @@ package com.autovoice.server.skillmcp;
 import static org.junit.jupiter.api.Assertions.*;
 
 import com.autovoice.server.contracts.*;
+import com.autovoice.server.contracts.skill.*;
 import java.util.*;
 import java.util.concurrent.atomic.AtomicInteger;
 import okhttp3.OkHttpClient;

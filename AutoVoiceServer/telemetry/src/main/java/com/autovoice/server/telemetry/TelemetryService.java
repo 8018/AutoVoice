@@ -67,7 +67,7 @@ public class TelemetryService implements TelemetryRecorder, AutoCloseable {
 
     private final TelemetryProperties props;
     /** D14b:临时诊断音频窗口(null = 未接线,仅按全局开关判定)。 */
-    private volatile com.autovoice.server.contracts.DiagnosticAudioWindow diagnosticAudioWindow;
+    private volatile com.autovoice.server.telemetry.DiagnosticAudioWindow diagnosticAudioWindow;
     private final LongSupplier clock;
     private final SqliteTelemetryStore store;
     /** v2 writer pipeline; null when the v2 feature switch is off. */
@@ -121,7 +121,7 @@ public class TelemetryService implements TelemetryRecorder, AutoCloseable {
         this.v2Pipeline = props.v2Enabled() ? new BatchIngestPipeline(props) : null;
         // D14b diagnostic capture is now part of the normal telemetry assembly instead of
         // depending on a test-only setter; RBAC limits its control to admins.
-        this.diagnosticAudioWindow = new com.autovoice.server.contracts.DiagnosticAudioWindow(clock);
+        this.diagnosticAudioWindow = new com.autovoice.server.telemetry.DiagnosticAudioWindow(clock);
     }
 
     /** The unique v2 pipeline owned by this service; exposed for the HTTP ingest controller bean. */
@@ -263,7 +263,7 @@ public class TelemetryService implements TelemetryRecorder, AutoCloseable {
         }
         window.open(deviceId, durationMs);
         LOG.info("diagnostic audio enabled for {} ({}ms)", deviceId,
-                Math.min(durationMs, com.autovoice.server.contracts.DiagnosticAudioWindow.MAX_WINDOW_MS));
+                Math.min(durationMs, com.autovoice.server.telemetry.DiagnosticAudioWindow.MAX_WINDOW_MS));
     }
 
     public void closeDiagnosticAudio(String deviceId) {
@@ -290,7 +290,7 @@ public class TelemetryService implements TelemetryRecorder, AutoCloseable {
 
     /** D14b:接线临时诊断窗口(由配置装配)。 */
     public void setDiagnosticAudioWindow(
-            com.autovoice.server.contracts.DiagnosticAudioWindow window) {
+            com.autovoice.server.telemetry.DiagnosticAudioWindow window) {
         this.diagnosticAudioWindow = window;
     }
 

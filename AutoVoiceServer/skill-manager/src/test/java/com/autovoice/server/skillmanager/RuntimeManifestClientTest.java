@@ -1,6 +1,7 @@
 package com.autovoice.server.skillmanager;
 
 import com.autovoice.server.contracts.*;
+import com.autovoice.server.contracts.skill.*;
 import com.fasterxml.jackson.databind.ObjectMapper;
 import okhttp3.mockwebserver.MockResponse;
 import okhttp3.mockwebserver.MockWebServer;

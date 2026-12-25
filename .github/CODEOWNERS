@@ -1,0 +1,10 @@
+# Architecture guardrails and cross-end contracts require explicit review.
+/AGENTS.md @8018
+/CLAUDE.md @8018
+/.githooks/ @8018
+/shared/architecture/ @8018
+/shared/contracts/ @8018
+/shared/telemetry/ @8018
+/tools/arch-guard.mjs @8018
+/AutoVoice/build.gradle.kts @8018
+/AutoVoiceServer/build.gradle.kts @8018

@@ -1,6 +1,6 @@
 package com.autovoice.server.skillmanager;
 
-import com.autovoice.server.contracts.RuntimeManifest;
+import com.autovoice.server.contracts.skill.RuntimeManifest;
 import java.io.IOException;
 import java.sql.*;
 import java.util.*;

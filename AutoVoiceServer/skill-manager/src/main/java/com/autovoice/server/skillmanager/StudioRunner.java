@@ -1,6 +1,7 @@
 package com.autovoice.server.skillmanager;
 
 import com.autovoice.server.contracts.*;
+import com.autovoice.server.contracts.skill.*;
 import com.autovoice.server.llm.DeepSeekLlmProvider;
 import com.fasterxml.jackson.databind.JsonNode;
 import com.fasterxml.jackson.databind.node.ObjectNode;

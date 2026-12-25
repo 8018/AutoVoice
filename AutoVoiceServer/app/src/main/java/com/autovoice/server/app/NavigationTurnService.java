@@ -2,6 +2,7 @@ package com.autovoice.server.app;
 
 import com.autovoice.server.agentloop.AgentExecutionRuntime;
 import com.autovoice.server.contracts.*;
+import com.autovoice.server.contracts.skill.*;
 import com.autovoice.server.gateway.GatewayCodec;
 import com.autovoice.protocol.navigation.NavigationWire;
 import com.autovoice.server.navigation.NavigationQueries;

@@ -5,8 +5,8 @@ import static com.autovoice.server.skillmanager.SkillPlatformModel.*;
 import static org.junit.jupiter.api.Assertions.*;
 
 import com.autovoice.server.contracts.FunctionTool;
-import com.autovoice.server.contracts.SkillRouter;
-import com.autovoice.server.contracts.RuntimeManifest;
+import com.autovoice.server.contracts.skill.SkillRouter;
+import com.autovoice.server.contracts.skill.RuntimeManifest;
 import com.autovoice.server.contracts.ToolExecutionTraits;
 import com.autovoice.server.llm.DeepSeekLlmProvider;
 import com.autovoice.server.skillmcp.PlatformConfig;

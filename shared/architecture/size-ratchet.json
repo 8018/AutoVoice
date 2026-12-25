@@ -1,0 +1,21 @@
+{
+  "schemaVersion": "1.0",
+  "defaultMaxLines": 800,
+  "description": "One-way complexity ratchet for production source files. Legacy files above 800 lines are frozen at their current physical line count and may only decrease.",
+  "exemptions": {
+    "AutoVoiceServer/telemetry/src/main/java/com/autovoice/server/telemetry/TelemetryV2QueryService.java": 1916,
+    "AutoVoiceServer/skill-manager/src/main/java/com/autovoice/server/skillmanager/SkillPlatformService.java": 1783,
+    "AutoVoiceServer/capability-navigation/src/main/java/com/autovoice/server/navigationcap/NavigationToolFacade.java": 1715,
+    "AutoVoice/engine/adapter-firered/src/main/kotlin/com/k2fsa/sherpa/onnx/OfflineRecognizer.kt": 1523,
+    "AutoVoiceServer/skill-manager/src/main/java/com/autovoice/server/skillmanager/SkillPlatformEvaluation.java": 1039,
+    "AutoVoice/app/src/main/kotlin/com/autovoice/app/navigation/NavigationRuntime.kt": 909,
+    "AutoVoiceServer/skill-manager/src/main/java/com/autovoice/server/skillmanager/SkillPlatformStore.java": 973,
+    "AutoVoiceServer/skill-mcp/src/main/java/com/autovoice/server/skillmcp/McpSkillRegistry.java": 966,
+    "AutoVoiceServer/llm/src/main/java/com/autovoice/server/llm/DeepSeekLlmProvider.java": 924,
+    "AutoVoiceServer/telemetry/src/main/java/com/autovoice/server/telemetry/TurnFactReducer.java": 922,
+    "AutoVoiceServer/gateway/src/main/java/com/autovoice/server/gateway/GatewayTurnCoordinator.java": 915,
+    "AutoVoiceServer/telemetry-web/src/components/TurnsExplorer.tsx": 884,
+    "AutoVoice/engine/audio-frontend/src/main/kotlin/com/autovoice/audiofrontend/capture/AudioRecorder.kt": 852,
+    "AutoVoiceServer/telemetry-web/src/components/DomainsAndCompare.tsx": 802
+  }
+}

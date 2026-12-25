@@ -1,6 +1,6 @@
 package com.autovoice.server.skillmanager;
 
-import com.autovoice.server.contracts.EvaluationEvidence;
+import com.autovoice.server.contracts.skill.EvaluationEvidence;
 import com.fasterxml.jackson.databind.JsonNode;
 import com.fasterxml.jackson.databind.node.ArrayNode;
 import com.fasterxml.jackson.databind.node.ObjectNode;

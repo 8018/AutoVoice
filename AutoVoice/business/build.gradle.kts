@@ -7,9 +7,10 @@ kotlin { jvmToolchain(21) }
 dependencies {
     implementation(project(":navigation-domain"))
     implementation(project(":voice-core"))
-    implementation(project(":common"))
+    implementation(project(":common:api"))
     api(project(":business:api"))
     implementation(libs.gson)
+    testImplementation(project(":common"))
     testImplementation(libs.junit)
     testImplementation(libs.mockwebserver)
     testImplementation(libs.coroutines.test)
