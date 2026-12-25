@@ -1,8 +1,8 @@
 package com.autovoice.server.skillmcp;
 
 import com.autovoice.server.contracts.FunctionTool;
-import com.autovoice.server.contracts.RuntimeManifest;
-import com.autovoice.server.contracts.SkillRouter;
+import com.autovoice.server.contracts.skill.RuntimeManifest;
+import com.autovoice.server.contracts.skill.SkillRouter;
 import java.util.*;
 
 /**

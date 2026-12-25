@@ -38,7 +38,7 @@ class TelemetryAudioGovernanceTest {
 
     @Test
     void diagnosticWindowEnablesCaptureForThatDeviceOnly() throws Exception {
-        var window = new com.autovoice.server.contracts.DiagnosticAudioWindow(
+        var window = new com.autovoice.server.telemetry.DiagnosticAudioWindow(
                 System::currentTimeMillis, 60_000);
         try (TelemetryService service = service(props(false, 1_000_000))) {
             service.setDiagnosticAudioWindow(window);

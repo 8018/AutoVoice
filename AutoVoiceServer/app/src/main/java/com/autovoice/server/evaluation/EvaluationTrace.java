@@ -1,7 +1,8 @@
 package com.autovoice.server.evaluation;
 
 import com.autovoice.server.contracts.*;
-import com.autovoice.server.contracts.EvaluationContract.*;
+import com.autovoice.server.contracts.skill.*;
+import com.autovoice.server.contracts.skill.EvaluationContract.*;
 import com.fasterxml.jackson.databind.JsonNode;
 import com.fasterxml.jackson.databind.ObjectMapper;
 import okhttp3.*;

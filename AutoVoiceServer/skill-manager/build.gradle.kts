@@ -9,6 +9,7 @@ java { toolchain { languageVersion = JavaLanguageVersion.of(21) } }
 dependencies {
     implementation(project(":content-safety"))
     implementation(project(":contracts"))
+    implementation(project(":contracts-skill"))
     implementation(project(":skill-mcp"))
     implementation(project(":capability-navigation"))
     implementation(project(":llm"))

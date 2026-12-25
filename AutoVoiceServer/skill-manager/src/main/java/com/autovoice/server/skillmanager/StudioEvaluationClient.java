@@ -1,7 +1,7 @@
 package com.autovoice.server.skillmanager;
 
-import com.autovoice.server.contracts.EvaluationContract.*;
-import com.autovoice.server.contracts.RuntimeManifest;
+import com.autovoice.server.contracts.skill.EvaluationContract.*;
+import com.autovoice.server.contracts.skill.RuntimeManifest;
 import okhttp3.*;
 import org.springframework.beans.factory.annotation.Value;
 import org.springframework.stereotype.Component;

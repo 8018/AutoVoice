@@ -160,6 +160,10 @@
         "layer": "L1_CONTRACTS",
         "allowedProjects": []
       },
+      ":contracts-skill": {
+        "layer": "L1_CONTRACTS",
+        "allowedProjects": [":contracts"]
+      },
       ":agent-loop": {
         "layer": "L2_GENERIC_ENGINE",
         "allowedProjects": [":contracts"]
@@ -194,7 +198,7 @@
       },
       ":skill-mcp": {
         "layer": "L3_DOMAIN_CAPABILITY",
-        "allowedProjects": [":contracts", ":agent-loop"],
+        "allowedProjects": [":contracts", ":contracts-skill", ":agent-loop"],
         "allowedExternalGroups": [
           "com.fasterxml.jackson",
           "com.fasterxml.jackson.core",
@@ -255,6 +259,7 @@
         "layer": "L5_EXECUTABLE_APP",
         "allowedProjects": [
           ":contracts",
+          ":contracts-skill",
           ":content-safety",
           ":agent-loop",
           ":skill-mcp",
@@ -267,6 +272,7 @@
         "layer": "L5_EXECUTABLE_APP",
         "allowedProjects": [
           ":contracts",
+          ":contracts-skill",
           ":content-safety",
           ":agent-loop",
           ":session",

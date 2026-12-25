@@ -1,4 +1,6 @@
-package com.autovoice.server.contracts;
+package com.autovoice.server.contracts.skill;
+
+import com.autovoice.server.contracts.*;
 
 import static org.junit.jupiter.api.Assertions.*;
 

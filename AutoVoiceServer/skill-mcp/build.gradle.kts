@@ -15,6 +15,7 @@ dependencyManagement {
 
 dependencies {
     api(project(":contracts"))
+    api(project(":contracts-skill"))
     implementation(project(":agent-loop"))
     testImplementation(project(":capability-navigation"))
     implementation(libs.okhttp)

@@ -39,7 +39,7 @@ class ServerArchitectureGuardTest {
     static void importProductionClasses() {
         serverClasses = new ClassFileImporter()
                 .withImportOption(ImportOption.Predefined.DO_NOT_INCLUDE_TESTS)
-                .withImportOption(location -> !location.contains("test-fixtures"))
+                .withImportOption(location -> !location.contains("test-fixtures") && !location.contains("testFixtures"))
                 .importPackages("com.autovoice.server");
         repoRoot = locateRepoRoot();
         assertTrue(!serverClasses.isEmpty(), "ArchUnit failed to import com.autovoice.server production classes");
@@ -123,7 +123,10 @@ class ServerArchitectureGuardTest {
 
         List<JavaClass> topLevelContracts = serverClasses.stream()
                 .filter(c -> c.getPackageName().equals("com.autovoice.server.contracts")
-                        || c.getPackageName().startsWith("com.autovoice.server.contracts."))
+                        || (c.getPackageName().startsWith("com.autovoice.server.contracts.")
+                            && !c.getPackageName().equals("com.autovoice.server.contracts.skill")
+                            && !c.getPackageName().equals("com.autovoice.server.contracts.secret")
+                            && !c.getPackageName().equals("com.autovoice.server.contracts.testing")))
                 .filter(JavaClass::isTopLevelClass)
                 .toList();
 

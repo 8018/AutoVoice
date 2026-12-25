@@ -1,4 +1,4 @@
-package com.autovoice.server.contracts;
+package com.autovoice.server.telemetry;
 
 import java.util.Map;
 import java.util.Set;

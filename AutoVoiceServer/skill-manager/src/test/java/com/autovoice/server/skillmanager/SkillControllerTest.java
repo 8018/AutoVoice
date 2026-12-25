@@ -8,7 +8,7 @@ import static org.mockito.Mockito.doThrow;
 
 import com.autovoice.server.contracts.CapabilityDescriptor;
 import com.autovoice.server.contracts.FunctionTool;
-import com.autovoice.server.contracts.RuntimeManifest;
+import com.autovoice.server.contracts.skill.RuntimeManifest;
 import com.fasterxml.jackson.databind.ObjectMapper;
 import jakarta.servlet.http.Cookie;
 import org.junit.jupiter.api.BeforeEach;

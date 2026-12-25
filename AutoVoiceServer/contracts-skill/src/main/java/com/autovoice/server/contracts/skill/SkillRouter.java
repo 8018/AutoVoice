@@ -1,4 +1,6 @@
-package com.autovoice.server.contracts;
+package com.autovoice.server.contracts.skill;
+
+import com.autovoice.server.contracts.*;
 
 import java.util.LinkedHashSet;
 import java.util.List;

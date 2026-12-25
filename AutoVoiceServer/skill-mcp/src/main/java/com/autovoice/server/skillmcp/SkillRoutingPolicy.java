@@ -1,8 +1,8 @@
 package com.autovoice.server.skillmcp;
 
-import static com.autovoice.server.contracts.SkillRouter.*;
+import static com.autovoice.server.contracts.skill.SkillRouter.*;
 
-import com.autovoice.server.contracts.RuntimeManifest;
+import com.autovoice.server.contracts.skill.RuntimeManifest;
 import java.util.ArrayList;
 import java.util.LinkedHashMap;
 import java.util.LinkedHashSet;

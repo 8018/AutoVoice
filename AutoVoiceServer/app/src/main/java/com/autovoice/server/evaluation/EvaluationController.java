@@ -1,7 +1,7 @@
 package com.autovoice.server.evaluation;
 
-import com.autovoice.server.contracts.EvaluationContract.Result;
-import com.autovoice.server.contracts.EvaluationContract.Run;
+import com.autovoice.server.contracts.skill.EvaluationContract.Result;
+import com.autovoice.server.contracts.skill.EvaluationContract.Run;
 import org.springframework.beans.factory.annotation.Value;
 import org.springframework.http.CacheControl;
 import org.springframework.http.ResponseEntity;

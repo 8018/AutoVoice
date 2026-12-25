@@ -2,7 +2,7 @@ package com.autovoice.server.skillmanager;
 
 import static com.autovoice.server.skillmanager.SkillPlatformModel.*;
 
-import com.autovoice.server.contracts.SkillRouter;
+import com.autovoice.server.contracts.skill.SkillRouter;
 import com.fasterxml.jackson.databind.JsonNode;
 import java.util.List;
 import java.util.Map;

@@ -1,7 +1,7 @@
 package com.autovoice.server.skillmanager;
 
 import com.autovoice.server.contracts.CapabilityDescriptor;
-import com.autovoice.server.contracts.RuntimeManifest;
+import com.autovoice.server.contracts.skill.RuntimeManifest;
 import org.springframework.http.CacheControl;
 import org.springframework.http.ResponseEntity;
 import org.springframework.web.bind.annotation.GetMapping;

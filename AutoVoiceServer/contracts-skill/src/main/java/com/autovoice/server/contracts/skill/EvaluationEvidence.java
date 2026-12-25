@@ -1,4 +1,6 @@
-package com.autovoice.server.contracts;
+package com.autovoice.server.contracts.skill;
+
+import com.autovoice.server.contracts.*;
 
 import com.fasterxml.jackson.databind.JsonNode;
 import com.fasterxml.jackson.databind.node.*;

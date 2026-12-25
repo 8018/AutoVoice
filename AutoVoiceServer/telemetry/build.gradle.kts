@@ -13,6 +13,7 @@ dependencies {
     implementation(libs.spring.boot.starter.web)
     implementation(libs.sqlite.jdbc)
     testImplementation(libs.spring.boot.starter.test)
+    testImplementation(testFixtures(project(":contracts")))
 }
 
 sourceSets.main {

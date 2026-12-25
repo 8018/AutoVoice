@@ -12,6 +12,7 @@ dependencies {
     implementation(libs.sqlite.jdbc)
     implementation(project(":content-safety"))
     implementation(project(":contracts"))
+    implementation(project(":contracts-skill"))
     implementation(project(":agent-loop"))
     implementation(project(":session"))
     implementation(project(":tts-gateway"))
