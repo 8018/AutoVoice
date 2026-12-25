@@ -512,59 +512,7 @@ final class GatewayTurnCoordinator {
 
     /** 业务对话事件：首次关闭获准后才撤销原任务的轮次。 */
     void onDialogueEvent(GatewayConnection st, Map<String, Object> payload) {
-        if(st.ctx==null || !st.ctx.sessionId().equals(payload.get("sessionId"))) {
-            downlink.sendError(st.session,st.ctx,"BAD_SESSION","event session does not match connection",null);return;
-        }
-        if(!st.dialogueNegotiated){downlink.sendError(st.session,st.ctx,"UNSUPPORTED_CAPABILITY","business dialogue not negotiated",null);return;}
-        SessionContext context = st.conversationScoped ? st.activeConversation : st.ctx;
-        if (st.conversationScoped ? context == null || !context.attrs().get("conversationId").equals(payload.get("conversationId"))
-                : payload.containsKey("conversationId")) {
-            downlink.sendError(st.session, st.ctx, "CONTEXT_MISSING", "event conversation is not active", null);
-            return;
-        }
-        var fields = new LinkedHashMap<>(payload);
-        fields.remove("conversationId");
-        fields.put("sessionId", context.sessionId());
-        var event=com.autovoice.server.contracts.DialogueEvent.parse(fields);
-        // Freeze original operations before dispatch. A late decision must never target a replacement.
-        var targets = new java.util.ArrayList<TurnRef>(3);
-        long order;
-        synchronized (st.turns) {
-            var snapshot = st.turns.snapshot();
-            order = snapshot.highWater();
-            if (event.event() == com.autovoice.server.contracts.DialogueEvent.Type.CLOSE) {
-                for (var ref : new TurnRef[]{snapshot.queued(), snapshot.recording(), snapshot.processing()}) {
-                    var owner = ref == null ? null : st.owners.get(ref);
-                    if (owner != null && matchesBusinessTask(owner.context(), context, event)) targets.add(ref);
-                }
-            }
-        }
-        synchronized(st.dialogueGate) {
-            if(st.closed)return;
-            dialogueEndpoint.request(st.session,context,event,st.dialoguePending,st.dialogueGate,
-                    () -> dialogueCurrent(st, context),
-                    () -> st.turns.snapshot().highWater() == order,
-                    () -> targets.forEach(ref -> cancel(st, ref)), () -> st.lease == null || st.lease.revalidate());
-        }
-    }
-
-    private boolean dialogueCurrent(GatewayConnection st, SessionContext context) {
-        if (!connections.isCurrent(st) || st.closed || !st.dialogueNegotiated || !st.session.isOpen()) return false;
-        if (st.conversationScoped) return st.activeConversation == context;
-        // Text and speech may refresh request attributes within the same binding.
-        var bound = st.ctx;
-        return bound != null && context.sessionId().equals(bound.sessionId())
-                && Objects.equals(context.attrs().get(BusinessDialogue.ATTR_CONNECTION),
-                                  bound.attrs().get(BusinessDialogue.ATTR_CONNECTION));
-    }
-
-    private static boolean matchesBusinessTask(SessionContext context, SessionContext bound,
-                                               com.autovoice.server.contracts.DialogueEvent event) {
-        return context!=null && context.sessionId().equals(event.sessionId()) && context.attrs().get(BusinessDialogue.ATTR_CONTEXT)
-                instanceof com.autovoice.server.contracts.BusinessContext input
-                && input.businessTaskId().equals(event.businessTaskId()) && Objects.equals(
-                        context.attrs().get(BusinessDialogue.ATTR_CONNECTION),
-                        bound.attrs().get(BusinessDialogue.ATTR_CONNECTION));
+        GatewayDialogueEventHandler.handle(downlink, dialogueEndpoint, connections::isCurrent, this::cancel, st, payload);
     }
 
     static final class Pending {
@@ -740,25 +688,7 @@ final class GatewayTurnCoordinator {
                 // 会话层已撤销输出：不缓存、不下发决策、不回复；候选仍自然完成。
                 return;
             }
-            if (!result.traditionalNlu() && result.audio() == null && !result.streamed() && blockedResult(result, ctx)) {
-                st.cancelProvider(st.owners.get(work.ref()));
-                result = SegmentPipeline.refusal();
-            }
-            if (GatewayNavigationGuards.navigation(result.intent())
-                    || GatewayNavigationGuards.retired(result.dialogue())
-                    || st.navigation.proposals() && result.dialogue() != null) {
-                result = GatewayNavigationGuards.readOnly(result);
-            }
-            if (RealtimeChatBridge.entry(result) && st.realtimeChat.standalone()
-                    && (!st.realtimeChat.negotiated() || work.textRequest() != null)) {
-                String hint = st.realtimeChat.negotiated() ? "请使用语音进入闲聊模式。" : "请升级客户端后使用闲聊模式。";
-                result = new SegmentPipeline.SegmentResult(hint, hint, null, result.asrText());
-            }
-            if (result.intent() != null && result.actionId() == null) {
-                // Compatibility-only correlation ID for older clients. Current clients authorize
-                // execution from their current-turn gate; this ID is not persisted or replayed.
-                result = result.withActionId(UUID.randomUUID().toString(), 0L);
-            }
+            result = GatewayTurnOutputSupport.sanitizeResult(st, work, ctx, result);
             if (!work.outputPermit().allowsOutput() || st.closed) return;
             long completedUntilNs = System.nanoTime() + TimeUnit.MILLISECONDS.toNanos(TURN_CACHE_TTL_MS);
             completedTurns.put(turnKey, completedUntilNs);
@@ -831,74 +761,13 @@ final class GatewayTurnCoordinator {
         });
     }
 
-    private static boolean blockedResult(SegmentPipeline.SegmentResult result, SessionContext ctx) {
-        if (ContentSafety.REFUSAL.equals(result.text()) || ContentSafety.REFUSAL.equals(result.speakText())
-                || ContentSafety.blockedInput(result.asrText(), ctx)
-                || ContentSafety.blocked("display", result.text())
-                || ContentSafety.blocked("speech", result.speakText())
-                || ContentSafety.blockedPayload(result.intent())
-                || ContentSafety.blockedPayload(result.dialogue())) return true;
-        if (result.text() == null || !Reply.supportsMarkdown(ctx)) return false;
-        String spoken = result.speakText() == null ? result.text() : result.speakText();
-        return ContentSafety.blocked("markdown", MarkdownSpeech.plain(spoken));
-    }
-
-    /** ASR/PGS 旁路：不经过语义仲裁门，识别一出字就下发；仅拦截取消/过期轮。 */
     private OnlineAsrSink asrSink(GatewayConnection st, SessionContext context,
                                   TurnRef ref, TurnOutputPermit outputPermit, AsrTurnTrace asrTrace) {
-        String segmentId = ref.segmentId();
-        return new OnlineAsrSink() {
-            private final AtomicBoolean turnEstablishedSent = new AtomicBoolean();
-
-            // Normal retirement frees the slot without revoking accepted output.
-            private boolean deliverable() {
-                return !st.closed && connections.isCurrent(st) && outputPermit.allowsOutput();
-            }
-
-            private boolean active() {
-                var state = st.turns.snapshot();
-                return deliverable()
-                        && (ref == state.recording() || ref == state.processing() || ref == state.queued());
-            }
-
-            @Override public void onTurnEstablished() {
-                if (segmentId == null || !active() || !turnEstablishedSent.compareAndSet(false, true)) return;
-                Map<String, Object> payload = new LinkedHashMap<>();
-                payload.put("segmentId", segmentId);
-                GatewayDownlink.putConversation(payload, context);
-                downlink.guarded(st.writer, ref, this::deliverable).send(st.session, "asr_turn_started", payload);
-            }
-
-            @Override public void onResult(String text, boolean isFinal) {
-                if (!active() || text == null || isFinal && text.isBlank()) return;
-                if (isFinal && !asrTrace.transcript.claimFinal()) return;
-                boolean visible;
-                try {
-                    if (isFinal) confirm(st, ref, TurnAdmission.Evidence.FINAL_ASR);
-                    visible = !ContentSafety.blockedInput(text, context);
-                    if (visible && segmentId != null && active()) enqueue(text, isFinal);
-                } finally {
-                    // A synchronous NLU hit can retire this turn immediately. Reserve FIFO
-                    // order first, without waiting for the writer or the telemetry recorder.
-                    if (isFinal) asrTrace.transcript.publishClaimed(text);
-                }
-                if (visible) asrTrace.onResult(text, isFinal);
-            }
-
-            private void enqueue(String text, boolean isFinal) {
-                Map<String, Object> payload = new LinkedHashMap<>();
-                payload.put("segmentId", segmentId);
-                payload.put("text", text);
-                payload.put("isFinal", isFinal);
-                GatewayDownlink.putConversation(payload, context);
-                downlink.guarded(st.writer, ref, isFinal ? this::deliverable : this::active)
-                        .send(st.session, "asr_partial", payload);
-            }
-
-            @Override public void onError(Throwable error) {
-                asrTrace.onFailure(error);
-            }
-        };
+        return GatewayTurnOutputSupport.createAsrSink(
+                downlink,
+                connections::isCurrent,
+                (conn, turnRef) -> confirm(conn, turnRef, TurnAdmission.Evidence.FINAL_ASR),
+                st, context, ref, outputPermit, asrTrace);
     }
 
     private static String stringValue(Object value) {

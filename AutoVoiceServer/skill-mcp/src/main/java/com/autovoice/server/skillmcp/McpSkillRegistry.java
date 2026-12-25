@@ -189,7 +189,7 @@ public final class McpSkillRegistry implements AutoCloseable {
             return;
         }
         RegistrySnapshot previous = snapshot;
-        validateReleaseTransition(previous.platform(), nextPlatform);
+        PlatformManifestValidator.validateReleaseTransition(previous.platform(), nextPlatform);
 
         Map<String, McpToolSession> next = new LinkedHashMap<>();
         Map<String, McpToolSession> nextOwners = new LinkedHashMap<>();
@@ -238,7 +238,7 @@ public final class McpSkillRegistry implements AutoCloseable {
                 }
             }
             Set<String> drifted = new LinkedHashSet<>();
-            validatePlatformConfig(nextPlatform, next, drifted);
+            PlatformManifestValidator.validatePlatformConfig(nextPlatform, next, drifted);
             if (nextPlatform.managed()) {
                 prompt = nextPlatform.businessPrompt();
                 chatPrompt = nextPlatform.chatPrompt();
@@ -312,126 +312,6 @@ public final class McpSkillRegistry implements AutoCloseable {
         }
         LOG.info("skill registry refreshed: v{} {} sessions ({} tools)",
                 snapshot.version(), next.size(), snapshot.toolCount());
-    }
-
-    private static void validateReleaseTransition(PlatformConfig previous, PlatformConfig next) {
-        if (previous.managed() && !next.managed())
-            throw new IllegalArgumentException("managed release unavailable; keeping previous snapshot");
-        if (!next.managed() || !previous.managed()) return;
-        if (next.releaseSeq() < previous.releaseSeq())
-            throw new IllegalArgumentException("stale release sequence " + next.releaseSeq());
-        if (next.releaseSeq() == previous.releaseSeq() && !next.contentHash().equals(previous.contentHash())
-                && !previous.sameInitialProjection(next))
-            throw new IllegalArgumentException("conflicting content for release sequence " + next.releaseSeq());
-        if (next.releaseSeq() > previous.releaseSeq() && !next.acceptedFromHashes().isEmpty()
-                && !next.acceptedFromHashes().contains(previous.contentHash()))
-            throw new IllegalArgumentException("release precondition mismatch");
-    }
-
-    private static void validatePlatformConfig(PlatformConfig platform, Map<String, McpToolSession> sessions,
-                                               Set<String> drifted) {
-        if (!platform.managed()) return;
-        Map<String, RuntimeManifest.Skill> skills = new LinkedHashMap<>();
-        for (var skill : platform.skills()) {
-            if (!SkillRouter.isSupportedRange(skill.range()))
-                throw new IllegalArgumentException("unsupported skill range " + skill.range());
-            if (skills.put(skill.id(), skill) != null)
-                throw new IllegalArgumentException("duplicate skill " + skill.id());
-            Set<String> names = new LinkedHashSet<>();
-            for (var binding : skill.bindings()) {
-                if (!names.add(binding.toolName()))
-                    throw new IllegalArgumentException("duplicate skill tool " + binding.toolName());
-            }
-        }
-        Set<String> ranges = new LinkedHashSet<>();
-        for (var route : platform.routes()) {
-            if (!SkillRouter.isSupportedRange(route.range()))
-                throw new IllegalArgumentException("unsupported route range " + route.range());
-            if (!ranges.add(route.range()))
-                throw new IllegalArgumentException("duplicate route range " + route.range());
-            var skill = skills.get(route.skillId());
-            if (skill == null || skill.revision() != route.skillRevision() || !skill.range().equals(route.range()))
-                throw new IllegalArgumentException("route does not match skill revision " + route.range());
-        }
-        Map<String, RuntimeManifest.Source> declared = new LinkedHashMap<>();
-        for (var group : List.of(platform.sources(), platform.chatSources())) {
-            for (var source : group) {
-                String key = source.scope() + "\u0000" + source.id();
-                if (declared.put(key, source) != null)
-                    throw new IllegalArgumentException("duplicate declared source " + source.id());
-                Long expectedRevision = platform.sourceRevisions().get(source.id());
-                if (expectedRevision != null && expectedRevision != source.revision())
-                    throw new IllegalArgumentException("source revision mismatch " + source.id());
-                if (!source.connected()) continue;
-                if (DeviceActionCatalog.KIND.equals(source.effectiveKind())) {
-                    for (var declaredTool : source.tools()) {
-                        if (!DeviceActionCatalog.matches(source.id(), declaredTool)) {
-                            drifted.add(source.id() + "/" + declaredTool.name());
-                        }
-                    }
-                    continue;
-                }
-                var session = sessions.get(source.id());
-                if (session == null)
-                    throw new IllegalArgumentException("declared source unavailable: " + source.id());
-                for (var declaredTool : source.tools()) {
-                    String toolKey = source.id() + "/" + declaredTool.name();
-                    Long expectedToolRevision = platform.toolRevisions().get(toolKey);
-                    var ref = source.tools().stream().filter(t -> t.name().equals(declaredTool.name())).findFirst();
-                    if (ref.isEmpty()) continue;
-                    // Catalog drift: verified tools must keep exact description and schema.
-                    var discovered = session.tools().get(declaredTool.name());
-                    if (discovered != null && (!Objects.equals(discovered.description(), declaredTool.description())
-                            || !Objects.equals(discovered.parametersJson(), declaredTool.parametersJson()))) {
-                        drifted.add(toolKey);
-                    }
-                }
-            }
-        }
-        Map<String, RuntimeManifest.SkillGrant> grants = new LinkedHashMap<>();
-        for (var grant : platform.grants()) {
-            if (grants.put(grant.skillId(), grant) != null)
-                throw new IllegalArgumentException("duplicate grant " + grant.skillId());
-        }
-        for (var skill : platform.skills()) {
-            var grant = grants.get(skill.id());
-            List<RuntimeManifest.SkillTool> allowed = grant == null ? List.of() : grant.tools();
-            if (grant == null && !skill.bindings().isEmpty())
-                throw new IllegalArgumentException("missing grant " + skill.id());
-            if (grant != null && !grant.range().equals(skill.range()))
-                throw new IllegalArgumentException("grant range mismatch " + skill.id());
-            if (!allowed.isEmpty() && !skill.bindings().containsAll(allowed))
-                throw new IllegalArgumentException("grant exceeds skill binding " + skill.id());
-            for (var ref : allowed) {
-                if (!skill.bindings().contains(ref))
-                    throw new IllegalArgumentException("unbound grant tool " + ref.key());
-                String declaredKey = skill.scope() + "\u0000" + ref.sourceId();
-                var source = declared.get(declaredKey);
-                if (source == null || !source.connected())
-                    throw new IllegalArgumentException("unverified source " + ref.sourceId());
-                var declaredTool = source.tools().stream().filter(t -> t.name().equals(ref.toolName())).findFirst()
-                        .orElseThrow(() -> new IllegalArgumentException("undeclared tool " + ref.key()));
-                Long expectedRevision = platform.toolRevisions().get(ref.key());
-                if (expectedRevision != null && expectedRevision != ref.toolRevision())
-                    throw new IllegalArgumentException("tool revision mismatch " + ref.key());
-                Long sourceRevision = platform.sourceRevisions().get(ref.sourceId());
-                if (sourceRevision != null && sourceRevision != source.revision())
-                    throw new IllegalArgumentException("source revision mismatch " + ref.sourceId());
-                if (DeviceActionCatalog.KIND.equals(source.effectiveKind())) {
-                    if (!DeviceActionCatalog.matches(ref.sourceId(), declaredTool)) {
-                        drifted.add(ref.key());
-                    }
-                    continue;
-                }
-                var session = sessions.get(ref.sourceId());
-                if (session == null)
-                    throw new IllegalArgumentException("granted source unavailable: " + ref.sourceId());
-                var discovered = session.tools().get(ref.toolName());
-                if (discovered == null || !Objects.equals(discovered.description(), declaredTool.description())
-                        || !Objects.equals(discovered.parametersJson(), declaredTool.parametersJson()))
-                    drifted.add(ref.key());
-            }
-        }
     }
 
     private static void retire(RegistrySnapshot previous, Map<String,McpToolSession> next) {
@@ -856,89 +736,11 @@ public final class McpSkillRegistry implements AutoCloseable {
     }
 
     private String searchTools(RegistrySnapshot current, String scope, String argumentsJson, Set<String> allowed) {
-        try {
-            String query = JSON.readTree(argumentsJson).path("query").asText("").toLowerCase();
-            List<FunctionTool> all = rawToolSpecs(current, scope, allowed);
-            List<FunctionTool> matched = all.stream()
-                    .filter(tool -> query.isBlank()
-                            || query.contains(tool.name().toLowerCase())
-                            || containsQueryTerm(query, tool.description().toLowerCase()))
-                    .limit(SELECTOR_RESULT_LIMIT)
-                    .map(ToolSchemaCompactor::compact)
-                    .toList();
-            if (matched.isEmpty()) {
-                matched = all.stream().limit(SELECTOR_RESULT_LIMIT)
-                        .map(ToolSchemaCompactor::compact).toList();
-            }
-            List<Map<String, Object>> result = matched.stream().map(tool -> Map.<String, Object>of(
-                    "name", tool.name(),
-                    "description", tool.description(),
-                    "parameters", parseJson(tool.parametersJson()))).toList();
-            return JSON.writeValueAsString(result);
-        } catch (Exception e) {
-            throw new McpToolException("invalid mcp_tools_get arguments: " + e.getMessage());
-        }
+        return McpToolSearchSupport.searchTools(JSON, rawToolSpecs(current, scope, allowed), argumentsJson);
     }
 
     private List<FunctionTool> rawToolSpecs(RegistrySnapshot current, String scope, Set<String> allowed) {
-        List<FunctionTool> all = new ArrayList<>();
-        if (current.managed() && "llm".equals(scope) && !current.platform().skills().isEmpty()) {
-            // Managed business requests expose only declared, verified, authorized tools.
-            var available = availableTools(current, scope);
-            Set<String> seen = new LinkedHashSet<>();
-            for (var entry : available.entrySet()) {
-                if (allowed != null && !allowed.contains(entry.getKey())) continue;
-                String name = entry.getValue().name();
-                if (!seen.add(name)) continue;
-                all.add(entry.getValue());
-            }
-            if (allowed == null) {
-                // System routes keep capability facades, but never undeclared MCP tools.
-                current.bindings().forEach((key, binding) -> {
-                    if (key.startsWith(ownerKey(scope, "")) && binding.alwaysDirect())
-                        binding.tool().ifPresent(all::add);
-                });
-            }
-            return all;
-        }
-        if (current.managed() && "chat".equals(scope)) {
-            var available = availableTools(current, scope);
-            Set<String> seen = new LinkedHashSet<>();
-            for (var entry : available.entrySet()) {
-                if (allowed != null && !allowed.contains(entry.getKey())) continue;
-                if (seen.add(entry.getValue().name())) all.add(entry.getValue());
-            }
-            current.bindings().forEach((key, binding) -> {
-                if (key.startsWith(ownerKey(scope, "")) && binding.alwaysDirect())
-                    binding.tool().filter(tool -> seen.add(tool.name())).ifPresent(all::add);
-            });
-            return all;
-        }
-        for (var session : current.sessions().values()) {
-            if (!scope.equals(session.scope())) continue;
-            for (var tool : session.tools().values()) {
-                if (current.toolOwners().get(ownerKey(scope, tool.name())) == session) all.add(tool);
-            }
-        }
-        current.bindings().forEach((key, binding) -> {
-            if (key.startsWith(ownerKey(scope, ""))) binding.tool().ifPresent(all::add);
-        });
-        return all;
-    }
-
-    private static boolean containsQueryTerm(String query, String description) {
-        for (String term : query.split("[\\s,，。！？?]+")) {
-            if (term.length() >= 2 && description.contains(term)) return true;
-        }
-        return false;
-    }
-
-    private static Object parseJson(String json) {
-        try {
-            return JSON.readTree(json);
-        } catch (Exception e) {
-            return Map.of();
-        }
+        return McpToolSearchSupport.rawToolSpecs(current, scope, allowed, McpSkillRegistry::availableTools);
     }
 
     private static String ownerKey(String scope, String toolName) {
