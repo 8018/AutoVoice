@@ -13,7 +13,7 @@ import com.autovoice.voicecore.LocalConfig
 import com.autovoice.voicecore.MockConfig
 import com.autovoice.voicecore.TextReply
 import com.autovoice.voicecore.VadConfig
-import com.autovoice.voiceengine.arbiter.DecisionSink
+import com.autovoice.voiceengine.api.arbiter.DecisionSink
 import com.autovoice.voiceengine.arbiter.OnDeviceRaceArbiter
 import com.autovoice.voiceengine.api.EngineResult
 import com.autovoice.voicecore.session.CloudRequestFailedException

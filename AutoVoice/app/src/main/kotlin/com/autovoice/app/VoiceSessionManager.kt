@@ -1,6 +1,6 @@
 package com.autovoice.app
 
-import com.autovoice.voicebusiness.dialog.DialogueSnapshot
+import com.autovoice.dm.dialog.DialogueSnapshot
 import com.autovoice.voicecore.DemoConfig
 import com.autovoice.voicecore.health.*
 import com.autovoice.voiceengine.api.*

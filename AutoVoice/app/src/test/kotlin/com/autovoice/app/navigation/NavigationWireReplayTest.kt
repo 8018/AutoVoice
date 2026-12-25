@@ -1,16 +1,17 @@
 package com.autovoice.app.navigation
+import com.autovoice.tts.api.*
 
 import android.content.Context
 import android.view.View
 import com.autovoice.app.BuildConfig
-import com.autovoice.business.AdoptedTurn
-import com.autovoice.business.BusinessHandler
-import com.autovoice.business.TaskKey
+import com.autovoice.business.api.AdoptedTurn
+import com.autovoice.business.api.BusinessHandler
+import com.autovoice.business.api.TaskKey
 import com.autovoice.common.GatewayBridge
 import com.autovoice.gatewayclient.*
 import com.autovoice.navigation.*
 import com.autovoice.tts.*
-import com.autovoice.voicebusiness.ResponseDispatcher
+import com.autovoice.dm.ResponseDispatcher
 import com.autovoice.voicebusiness.navigation.*
 import com.autovoice.voicebusiness.navigation.NavigationOperation as TripOperation
 import com.autovoice.voicecore.*

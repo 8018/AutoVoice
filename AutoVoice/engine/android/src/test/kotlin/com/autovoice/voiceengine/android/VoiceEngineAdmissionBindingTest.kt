@@ -5,8 +5,8 @@ import com.autovoice.voiceengine.health.EngineCapabilityEvaluator
 import com.autovoice.voiceengine.api.*
 import com.autovoice.common.GatewayConnectionOwner
 import com.autovoice.common.telemetry.TelemetryClient
-import com.autovoice.audiofrontend.RenderReferenceSink
-import com.autovoice.audiofrontend.RenderReferenceFrame
+import com.autovoice.voicecore.audio.RenderReferenceSink
+import com.autovoice.voicecore.audio.RenderReferenceFrame
 import kotlinx.coroutines.flow.MutableStateFlow
 import okhttp3.OkHttpClient
 import com.autovoice.engine.channels.LocalEngineAssembly

@@ -1,6 +1,6 @@
 package com.autovoice.server.speechqwenomni;
 
-import com.autovoice.server.navigation.NavigationModelPolicy;
+import com.autovoice.server.navigationmodel.NavigationModelPolicy;
 import com.autovoice.server.contracts.SessionContext;
 import com.autovoice.server.contracts.Reply;
 import okhttp3.OkHttpClient;

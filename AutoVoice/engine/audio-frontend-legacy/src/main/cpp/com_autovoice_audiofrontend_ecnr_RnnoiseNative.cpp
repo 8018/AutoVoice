@@ -14,7 +14,7 @@ extern "C" {
 #endif
 
 JNIEXPORT jlong JNICALL
-Java_com_autovoice_audiofrontend_ecnr_RnnoiseNative_create(JNIEnv *env, jclass clazz)
+Java_com_autovoice_audiofrontend_legacy_ecnr_RnnoiseNative_create(JNIEnv *env, jclass clazz)
 {
     (void) env; (void) clazz;
     DenoiseState *st = rnnoise_create(NULL);
@@ -22,14 +22,14 @@ Java_com_autovoice_audiofrontend_ecnr_RnnoiseNative_create(JNIEnv *env, jclass c
 }
 
 JNIEXPORT void JNICALL
-Java_com_autovoice_audiofrontend_ecnr_RnnoiseNative_destroy(JNIEnv *env, jclass clazz, jlong handle)
+Java_com_autovoice_audiofrontend_legacy_ecnr_RnnoiseNative_destroy(JNIEnv *env, jclass clazz, jlong handle)
 {
     (void) env; (void) clazz;
     rnnoise_destroy((DenoiseState *) handle);
 }
 
 JNIEXPORT jshortArray JNICALL
-Java_com_autovoice_audiofrontend_ecnr_RnnoiseNative_processFrame(JNIEnv *env, jclass clazz, jlong handle, jshortArray frame)
+Java_com_autovoice_audiofrontend_legacy_ecnr_RnnoiseNative_processFrame(JNIEnv *env, jclass clazz, jlong handle, jshortArray frame)
 {
     (void) clazz;
     jsize len = env->GetArrayLength(frame);

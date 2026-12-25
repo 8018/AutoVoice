@@ -3,7 +3,7 @@ package com.autovoice.app
 import com.autovoice.common.GatewayRealtimeChatChannel
 import com.autovoice.common.GatewayProtocolSender
 import com.autovoice.gatewayclient.GatewayClient
-import com.autovoice.voiceengine.arbiter.DecisionSink
+import com.autovoice.voiceengine.api.arbiter.DecisionSink
 import com.google.gson.Gson
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.CompletableDeferred

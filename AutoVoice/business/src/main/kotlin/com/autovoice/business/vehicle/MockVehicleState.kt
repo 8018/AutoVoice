@@ -1,7 +1,7 @@
 package com.autovoice.business.vehicle
 
-import com.autovoice.business.BusinessCommand
-import com.autovoice.business.OperationId
+import com.autovoice.business.api.BusinessCommand
+import com.autovoice.business.api.OperationId
 import com.autovoice.business.climate.ClimateHandler
 import com.autovoice.business.window.WindowHandler
 import com.autovoice.voicecore.Intent

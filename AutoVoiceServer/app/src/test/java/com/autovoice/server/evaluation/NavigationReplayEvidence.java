@@ -1,15 +1,15 @@
 package com.autovoice.server.evaluation;
 
 import com.autovoice.server.contracts.SessionContext;
-import com.autovoice.server.navigation.NavigationAttributeSource;
+import com.autovoice.server.navigationmodel.NavigationAttributeSource;
 import com.autovoice.server.navigation.NavigationAttributeVerifier.Evidence;
 import com.autovoice.server.navigation.NavigationAttributeVerifier.Kind;
 import com.autovoice.server.navigation.NavigationAttributeVerifier.Place;
 import com.autovoice.server.navigation.NavigationAttributeVerifier.Query;
 import com.autovoice.server.navigation.NavigationAttributeVerifier.Snapshot;
 import com.autovoice.server.navigation.NavigationAttributeVerifier.Truth;
-import com.autovoice.server.navigation.NavigationChargingSource;
-import com.autovoice.server.navigation.NavigationChargingSource.Prepared;
+import com.autovoice.server.navigationmodel.NavigationChargingSource;
+import com.autovoice.server.navigationmodel.NavigationChargingSource.Prepared;
 import com.autovoice.server.navigation.ChargingPlanningKernel;
 import com.autovoice.server.navigation.ChargingPlanningKernel.Fact;
 import com.autovoice.server.navigation.ChargingPlanningKernel.Mode;

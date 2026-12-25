@@ -1,4 +1,5 @@
 package com.autovoice.business
+import com.autovoice.business.api.*
 
 class NewsBriefingSession(
     private val segmentFor: (String) -> String?,

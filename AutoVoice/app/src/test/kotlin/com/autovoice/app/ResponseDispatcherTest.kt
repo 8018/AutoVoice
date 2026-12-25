@@ -1,8 +1,8 @@
 package com.autovoice.app
 
-import com.autovoice.business.BusinessHandler
+import com.autovoice.business.api.BusinessHandler
 import com.autovoice.business.vehicle.MockVehicleState
-import com.autovoice.voicebusiness.ResponseDispatcher
+import com.autovoice.dm.ResponseDispatcher
 import com.autovoice.business.DefaultBusinessHandler
 import com.autovoice.tts.TtsPlaybackDriver
 import com.autovoice.tts.TtsSynthesizer
@@ -23,16 +23,16 @@ class ResponseDispatcherTest {
     @Test
     fun adoptedReplyReplacesCloudGuess() {
         val texts = mutableListOf<String>()
-        dispatcher(adopted = object : com.autovoice.business.AdoptedInputHandler {
+        dispatcher(adopted = object : com.autovoice.business.api.AdoptedInputHandler {
             override fun capture(turnId: String, text: String?) = Unit
             override fun transcript(turnId: String, text: String) = Unit
-            override fun adopt(turn: com.autovoice.business.AdoptedTurn) = if (turn.turnId == "t2") "终点是机场，请确认行程" else null
+            override fun adopt(turn: com.autovoice.business.api.AdoptedTurn) = if (turn.turnId == "t2") "终点是机场，请确认行程" else null
         }) { texts += it }
             .dispatchCloud("t2", TextReply("没有找到地点", asrText = "第二个"))
         assertEquals(listOf("终点是机场，请确认行程"), texts)
     }
 
-    private fun dispatcher(adopted: com.autovoice.business.AdoptedInputHandler? = null, onReplyText: (String) -> Unit): ResponseDispatcher {
+    private fun dispatcher(adopted: com.autovoice.business.api.AdoptedInputHandler? = null, onReplyText: (String) -> Unit): ResponseDispatcher {
         val output = createTtsOutput(
             synthesizer = TtsSynthesizer { _, _ -> null },
             cacheDir = null,

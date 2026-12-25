@@ -1,10 +1,10 @@
 package com.autovoice.business.adapters
 
 import com.autovoice.business.ActionExecutionGateway
-import com.autovoice.business.BusinessCommand
-import com.autovoice.business.BusinessResult
-import com.autovoice.business.DomainAdapter
-import com.autovoice.business.OperationId
+import com.autovoice.business.api.BusinessCommand
+import com.autovoice.business.api.BusinessResult
+import com.autovoice.business.api.DomainAdapter
+import com.autovoice.business.api.OperationId
 import com.autovoice.business.vehicle.MockVehicleState
 
 /** Vehicle commands: climate and window present separate plugin instances over one vehicle. */

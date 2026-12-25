@@ -1,4 +1,5 @@
 package com.autovoice.tts.android
+import com.autovoice.voicecore.audio.*
 
 import com.autovoice.audiofrontend.WavHeader
 import com.autovoice.audiofrontend.*

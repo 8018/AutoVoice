@@ -9,7 +9,7 @@ import com.autovoice.voicecore.health.ComponentStatusRegistry
 import com.autovoice.voicecore.CloudConfig
 import com.autovoice.voicecore.health.*
 import com.autovoice.voiceengine.*
-import com.autovoice.voiceengine.arbiter.DecisionSink
+import com.autovoice.voiceengine.api.arbiter.DecisionSink
 import java.util.concurrent.atomic.AtomicInteger
 import java.util.concurrent.atomic.AtomicReference
 import kotlinx.coroutines.*

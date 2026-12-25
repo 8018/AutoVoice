@@ -11,12 +11,12 @@ import com.autovoice.common.telemetry.TelemetryClient
 import com.autovoice.common.telemetry.TelemetryStages
 import com.autovoice.tts.AudioPlayer
 import com.autovoice.tts.PlaybackIdentity
-import com.autovoice.tts.PlaybackStage
+import com.autovoice.tts.api.PlaybackStage
 import com.autovoice.tts.TtsPlaybackDriver
 import com.autovoice.tts.TtsSynthesizer
 import com.autovoice.tts.createTtsOutput
-import com.autovoice.voicebusiness.dialog.AdmissionEvidence
-import com.autovoice.voicebusiness.dialog.DialogueState
+import com.autovoice.dm.dialog.AdmissionEvidence
+import com.autovoice.dm.dialog.DialogueState
 import com.autovoice.voicecore.ActionReply
 import com.autovoice.voicecore.AudioReply
 import com.autovoice.voicecore.AudioStreamEnd
@@ -37,7 +37,7 @@ import com.autovoice.voicecore.session.CloudUnavailableException
 import com.autovoice.voicecore.session.LocalChainRunner
 import com.autovoice.voiceengine.CloudTextNluEngine
 import com.autovoice.voiceengine.api.TextSubmission
-import com.autovoice.voiceengine.arbiter.DecisionSink
+import com.autovoice.voiceengine.api.arbiter.DecisionSink
 import com.autovoice.voiceengine.arbiter.OnDeviceArbiterEvent
 import com.autovoice.voiceengine.arbiter.OnDeviceRaceArbiter
 import java.util.concurrent.TimeUnit
@@ -286,7 +286,7 @@ class SpeechIntegrationTest {
             withTimeout(1_000) {
                 while (spoken.isEmpty()) delay(10)
             }
-            assertEquals(listOf(com.autovoice.voicebusiness.ResponseDispatcher.LOCAL_UNKNOWN_PHRASE), spoken)
+            assertEquals(listOf(com.autovoice.dm.ResponseDispatcher.LOCAL_UNKNOWN_PHRASE), spoken)
             assertEquals(1, decisions.size)
             assertEquals("local", decisions.single().route)
             assertFalse(vehicle.isWindowsOpen)

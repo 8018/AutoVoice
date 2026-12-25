@@ -1,7 +1,7 @@
 package com.autovoice.tts.android
 
-import com.autovoice.audiofrontend.RenderReferenceFrame
-import com.autovoice.audiofrontend.RenderReferenceSink
+import com.autovoice.voicecore.audio.RenderReferenceFrame
+import com.autovoice.voicecore.audio.RenderReferenceSink
 import com.autovoice.tts.PlaybackIdentity
 import com.autovoice.tts.TtsPlaybackDriver
 import com.autovoice.voicecore.AudioReply

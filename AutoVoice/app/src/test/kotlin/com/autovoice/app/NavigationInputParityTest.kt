@@ -1,7 +1,7 @@
 package com.autovoice.app
 
 import com.autovoice.app.navigation.*
-import com.autovoice.business.AdoptedTurn
+import com.autovoice.business.api.AdoptedTurn
 import com.autovoice.common.GatewayProtocolSender
 import com.autovoice.common.GatewayBridge
 import com.autovoice.gatewayclient.*
@@ -25,7 +25,7 @@ class NavigationInputParityTest {
         inputs.click(shown, "B")
         assertNull(inputs.summary())
         val coordinator = com.autovoice.voicebusiness.ContextCoordinator(listOf(
-            com.autovoice.business.BusinessContextProvider(inputs::capturedSummary)))
+            com.autovoice.business.api.BusinessContextProvider(inputs::capturedSummary)))
         val snapshot = coordinator.freeze("frozen")
         assertEquals("navigation", snapshot["focus"])
         val domains = snapshot["domains"] as Map<*, *>
@@ -345,13 +345,13 @@ class NavigationInputParityTest {
         val displayed = mutableListOf<String>()
         val spoken = mutableListOf<String>()
         val prompt = "请先完成或取消当前任务，再进入闲聊。"
-        val dispatcher = com.autovoice.voicebusiness.ResponseDispatcher(
+        val dispatcher = com.autovoice.dm.ResponseDispatcher(
             output = com.autovoice.tts.createTtsOutput(
                 synthesizer = com.autovoice.tts.TtsSynthesizer { _, _ -> null },
                 cacheDir = null, driver = com.autovoice.tts.TtsPlaybackDriver { _, _ -> },
                 scope = CoroutineScope(Dispatchers.Unconfined), isCurrentTurn = { true }, onEmptyOutput = {},
             ),
-            business = com.autovoice.business.BusinessHandler { error("unexpected command") },
+            business = com.autovoice.business.api.BusinessHandler { error("unexpected command") },
             isCurrentRecord = { true }, onRecognized = {}, onReplyText = displayed::add,
             speakDelegate = { _, text -> spoken += text }, adoptedInput = inputs,
         )

@@ -254,7 +254,8 @@ tasks.register("verifyCommunicationBoundary") {
             "Engine cannot depend on HTTP or WebSocket implementations"
         }
         for (module in listOf(":common", ":common:api")) {
-            val projects = dependencies(module).mapNotNull { (it.id as? ProjectComponentIdentifier)?.projectPath }
+            val projects = dependencies(module)
+                .mapNotNull { (it.id as? ProjectComponentIdentifier)?.takeIf { id -> id.build.isCurrentBuild }?.projectPath }
             check(projects.all { it in setOf(":voice-core", ":common", ":common:api") }) {
                 "Unexpected application dependency in $module: $projects"
             }
@@ -323,7 +324,7 @@ val verifyModuleGraph by tasks.registering {
                     "[ARCH-GUARD-A05] Unresolved dependency in $modulePath (${conf.name})."
                 }
                 val resolvedProjects = result.allComponents
-                    .mapNotNull { (it.id as? ProjectComponentIdentifier)?.projectPath }
+                    .mapNotNull { (it.id as? ProjectComponentIdentifier)?.takeIf { id -> id.build.isCurrentBuild }?.projectPath }
                     .filter { it != modulePath }
                     .toSet()
                 val unexpectedProjects = (resolvedProjects - allowedProjects).sorted()

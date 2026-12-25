@@ -1,4 +1,5 @@
 package com.autovoice.voiceengine.arbiter
+import com.autovoice.voiceengine.api.arbiter.DecisionSink
 
 import com.autovoice.voiceengine.api.EngineResult
 

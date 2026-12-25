@@ -118,17 +118,17 @@ class InTripEditingTest {
         assertEquals("ACTIVE", facts["status"])
         assertEquals("EXTERNAL_HANDOFF", facts["source"])
         assertEquals("3", facts["waypointCount"])
-        inputs.adopt(com.autovoice.business.AdoptedTurn("delete", ""))
+        inputs.adopt(com.autovoice.business.api.AdoptedTurn("delete", ""))
         val shown = requireNotNull(panel)
         assertTrue(sent.isEmpty())
         inputs.presented(shown)
         inputs.capture("confirm", "确认修改")
-        inputs.adopt(com.autovoice.business.AdoptedTurn("confirm", ""))
+        inputs.adopt(com.autovoice.business.api.AdoptedTurn("confirm", ""))
         inputs.click(shown, shown.confirm)
         assertEquals(base.copy(waypoints = base.waypoints.drop(1)), sent.single())
         inputs.capture("oldStop", "结束导航")
         active = "new"
-        assertEquals("导航行程已变更", inputs.adopt(com.autovoice.business.AdoptedTurn("oldStop", "")))
+        assertEquals("导航行程已变更", inputs.adopt(com.autovoice.business.api.AdoptedTurn("oldStop", "")))
     }
 
     @Test fun beforeShortNameKeepsTheAnchorAcrossCandidateSelection() {
@@ -506,7 +506,7 @@ class InTripEditingTest {
         for ((index, text) in listOf("在超市后面加万达", "超市之后再去万达", "换一家加油站").withIndex()) {
             val id = "legacy-$index"
             controller.capture(id, text)
-            assertTrue(controller.adopt(com.autovoice.business.AdoptedTurn(id, text))!!.contains("不支持"))
+            assertTrue(controller.adopt(com.autovoice.business.api.AdoptedTurn(id, text))!!.contains("不支持"))
             assertNull(controller.current)
             assertNull(panel)
         }
@@ -755,7 +755,7 @@ class InTripEditingTest {
             val id = "filler-$index"
             controller.capture(id, text)
             val intent = if (index == 1) com.autovoice.voicecore.Intent.unknown("unknown") else null
-            assertNotNull(controller.adopt(com.autovoice.business.AdoptedTurn(id, "", intent)))
+            assertNotNull(controller.adopt(com.autovoice.business.api.AdoptedTurn(id, "", intent)))
             assertSame(displayed, panel)
         }
         for (text in listOf("郑州东站", "刚才说的是哪个")) {
@@ -765,11 +765,11 @@ class InTripEditingTest {
         assertTrue(sent.isEmpty())
         controller.capture("select", "")
         controller.transcript("select", "小麦小麦，就选第二个吧")
-        controller.adopt(com.autovoice.business.AdoptedTurn("select", ""))
+        controller.adopt(com.autovoice.business.api.AdoptedTurn("select", ""))
         controller.presented(requireNotNull(panel))
         assertTrue(sent.isEmpty())
         controller.capture("confirm", "确认修改")
-        controller.adopt(com.autovoice.business.AdoptedTurn("confirm", ""))
+        controller.adopt(com.autovoice.business.api.AdoptedTurn("confirm", ""))
         assertEquals("郑州东站东出站口", sent.single().waypoints.first().name)
         assertEquals("proof1", evidence.single().place.evidenceRef)
     }
@@ -796,10 +796,10 @@ class InTripEditingTest {
         val current = requireNotNull(panel)
         controller.presented(current)
         val climate = com.autovoice.voicecore.Intent("1.0", "climate", "apply", emptyMap(), 1.0, "local")
-        assertNull(controller.adopt(com.autovoice.business.AdoptedTurn("old", "", climate)))
+        assertNull(controller.adopt(com.autovoice.business.api.AdoptedTurn("old", "", climate)))
         assertSame(current, panel)
         controller.capture("new", "打开空调")
-        assertNull(controller.adopt(com.autovoice.business.AdoptedTurn("new", "", climate)))
+        assertNull(controller.adopt(com.autovoice.business.api.AdoptedTurn("new", "", climate)))
         assertNull(panel)
         assertTrue(say("第二个")!!.contains("继续修改"))
         assertTrue(previews.isEmpty())
@@ -838,19 +838,19 @@ class InTripEditingTest {
           ]}]}}""").asJsonObject
         controller.capture("add")
         controller.transcript("add", utterance)
-        controller.adopt(com.autovoice.business.AdoptedTurn("add", "",
+        controller.adopt(com.autovoice.business.api.AdoptedTurn("add", "",
             proposal = com.autovoice.voicecore.GatewayMessage("reply",payload)))
         val choice = requireNotNull(panel)
         controller.presented(choice)
         controller.capture("choice","第二个")
-        controller.adopt(com.autovoice.business.AdoptedTurn("choice",""))
+        controller.adopt(com.autovoice.business.api.AdoptedTurn("choice",""))
         controller.click(choice, "p1")
         previews.single()("预览")
         val confirm = requireNotNull(panel)
         controller.presented(confirm)
         controller.capture("confirm","确认")
         controller.click(confirm, confirm.confirm)
-        controller.adopt(com.autovoice.business.AdoptedTurn("confirm","确认"))
+        controller.adopt(com.autovoice.business.api.AdoptedTurn("confirm","确认"))
         assertEquals("万达北店", sent.single().waypoints.first().name)
         assertEquals("e2", evidence.single().place.evidenceRef)
     }

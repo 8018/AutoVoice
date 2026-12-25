@@ -6,7 +6,7 @@ import android.content.pm.PackageManager
 import android.media.AudioFormat
 import android.media.AudioRecord
 import android.util.Log
-import com.autovoice.audiofrontend.RenderReferenceSink
+import com.autovoice.voicecore.audio.RenderReferenceSink
 import com.autovoice.audiofrontend.capture.AudioRecorder
 import com.autovoice.audiofrontend.capture.TestAudioSource
 import com.autovoice.engine.channels.MicrophoneEvents

@@ -8,6 +8,7 @@ kotlin {
 
 dependencies {
     api(project(":common:api"))
+    api("com.autovoice.shared:navigation-wire:1.0.0")
     implementation("com.nimbusds:nimbus-jose-jwt:10.6")
     implementation(libs.okhttp)
     implementation(libs.retrofit)
@@ -21,7 +22,6 @@ dependencies {
     testImplementation(libs.coroutines.test)
 }
 
-sourceSets.main { java.srcDir("../../shared/navigation-wire/src/main/java") }
 sourceSets.test { resources.srcDir("../../shared/fixtures") }
 
 tasks.test {

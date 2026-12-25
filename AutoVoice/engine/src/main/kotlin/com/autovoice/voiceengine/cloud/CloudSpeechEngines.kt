@@ -11,7 +11,7 @@ import com.autovoice.voicecore.DecisionEntry
 import com.autovoice.voicecore.NluEngine
 import com.autovoice.voicecore.Reply
 import com.autovoice.voiceengine.CloudTextNluEngine
-import com.autovoice.voiceengine.arbiter.DecisionSink
+import com.autovoice.voiceengine.api.arbiter.DecisionSink
 import java.util.concurrent.ConcurrentHashMap
 import kotlinx.coroutines.channels.SendChannel
 

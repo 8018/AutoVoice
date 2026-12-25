@@ -1,7 +1,7 @@
 package com.autovoice.voicebusiness.navigation
 
-import com.autovoice.business.BusinessCommand
-import com.autovoice.business.BusinessResult
+import com.autovoice.business.api.BusinessCommand
+import com.autovoice.business.api.BusinessResult
 import com.autovoice.business.DefaultBusinessHandler
 import com.autovoice.business.vehicle.MockVehicleState
 import com.autovoice.voicecore.Intent

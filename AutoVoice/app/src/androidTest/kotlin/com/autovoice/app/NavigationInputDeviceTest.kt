@@ -4,7 +4,7 @@ import androidx.test.platform.app.InstrumentationRegistry
 import com.autovoice.app.navigation.NavigationDispatch
 import com.autovoice.app.navigation.NavigationInputController
 import com.autovoice.app.navigation.NavigationPanel
-import com.autovoice.business.AdoptedTurn
+import com.autovoice.business.api.AdoptedTurn
 import com.autovoice.common.GatewayProtocolSender
 import com.autovoice.gatewayclient.GatewayClientFactory
 import com.autovoice.protocol.navigation.NavigationWire

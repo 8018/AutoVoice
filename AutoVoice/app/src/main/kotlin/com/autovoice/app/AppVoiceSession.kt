@@ -1,8 +1,8 @@
 package com.autovoice.app
 
 import com.autovoice.tts.TtsPlaybackOutput
-import com.autovoice.voicebusiness.VoiceBusinessService
-import com.autovoice.voicebusiness.dialog.DialogueSnapshot
+import com.autovoice.dm.VoiceBusinessService
+import com.autovoice.dm.dialog.DialogueSnapshot
 import com.autovoice.voiceengine.api.ALL_INPUT_ZONES
 import com.autovoice.voiceengine.api.CaptureState
 import com.autovoice.voiceengine.api.EngineAppControl

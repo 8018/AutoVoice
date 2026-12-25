@@ -28,17 +28,7 @@
     "com.autovoice.server.contracts.telemetry.TelemetrySchemaV2",
     "com.autovoice.server.contracts.telemetry.TelemetryStages"
   ],
-  "allowedServerSplitPackages": [
-    "com.autovoice.server.navigation"
-  ],
-  "allowedAndroidSplitPackages": [
-    "com.autovoice.audiofrontend",
-    "com.autovoice.audiofrontend.ecnr",
-    "com.autovoice.audiofrontend.vad",
-    "com.autovoice.business",
-    "com.autovoice.tts",
-    "com.autovoice.voicebusiness",
-    "com.autovoice.voiceengine.arbiter"
-  ],
+  "allowedServerSplitPackages": [],
+  "allowedAndroidSplitPackages": [],
   "allowedAndroidUiProtocolFiles": []
 }

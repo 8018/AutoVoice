@@ -1,7 +1,7 @@
 package com.autovoice.app
 import com.autovoice.app.navigation.NavigationInputController
 import com.autovoice.app.navigation.NavigationPanel
-import com.autovoice.business.AdoptedTurn
+import com.autovoice.business.api.AdoptedTurn
 import com.autovoice.common.observeConnectionLoss
 import com.autovoice.gatewayclient.GatewayConnectionState
 import kotlinx.coroutines.flow.MutableStateFlow

@@ -6,7 +6,7 @@ import com.autovoice.common.GatewayProtocolSender
 import com.autovoice.common.GatewaySpeechCommunication
 import com.autovoice.gatewayclient.GatewayClient
 import com.autovoice.voicecore.TextReply
-import com.autovoice.voiceengine.arbiter.DecisionSink
+import com.autovoice.voiceengine.api.arbiter.DecisionSink
 import com.autovoice.voiceengine.cloud.CloudNluEngine
 import com.google.gson.Gson
 import com.google.gson.JsonObject

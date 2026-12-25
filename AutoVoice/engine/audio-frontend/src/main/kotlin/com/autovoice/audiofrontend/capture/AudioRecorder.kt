@@ -20,8 +20,8 @@ import com.autovoice.audiofrontend.VadObservation
 import com.autovoice.audiofrontend.AudioInputHistory
 import com.autovoice.audiofrontend.inSampleRange
 import com.autovoice.audiofrontend.PositionedPcmBlock
-import com.autovoice.audiofrontend.RenderReferenceFrame
-import com.autovoice.audiofrontend.RenderReferenceSink
+import com.autovoice.voicecore.audio.RenderReferenceFrame
+import com.autovoice.voicecore.audio.RenderReferenceSink
 import java.util.concurrent.atomic.AtomicLong
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow

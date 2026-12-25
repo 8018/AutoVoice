@@ -59,6 +59,7 @@ class ServerArchitectureGuardTest {
                 )
                 .should().dependOnClassesThat().resideInAnyPackage(
                         "com.autovoice.server.navigation..",
+                        "com.autovoice.server.navigationmodel..",
                         "com.autovoice.server.navigationcap.."
                 )
                 .because("[ARCH-GUARD-S10] Generic modules must remain navigation-agnostic. " +
@@ -75,6 +76,7 @@ class ServerArchitectureGuardTest {
                         "com.autovoice.server.session..",
                         "com.autovoice.server.arbitration..",
                         "com.autovoice.server.navigation..",
+                        "com.autovoice.server.navigationmodel..",
                         "com.autovoice.server.navigationcap..",
                         "com.autovoice.server.climate..",
                         "com.autovoice.server.dialogue..",

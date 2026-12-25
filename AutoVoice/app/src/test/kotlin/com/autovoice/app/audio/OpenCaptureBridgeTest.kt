@@ -1,4 +1,5 @@
 package com.autovoice.app.audio
+import com.autovoice.voicecore.audio.*
 
 import com.autovoice.engine.channels.MicrophoneRouter
 import com.autovoice.app.RecordingSession
@@ -13,7 +14,7 @@ import com.autovoice.app.*
 import com.autovoice.audiofrontend.*
 import com.autovoice.audiofrontend.vad.VadEvent
 import com.autovoice.engine.channels.WakeWordPort
-import com.autovoice.voicebusiness.dialog.DialogueSnapshot
+import com.autovoice.dm.dialog.DialogueSnapshot
 import com.autovoice.voicecore.health.ErrorCode
 import kotlinx.coroutines.CoroutineStart
 import kotlinx.coroutines.Dispatchers

@@ -3,7 +3,7 @@ package com.autovoice.voiceengine.android
 import android.content.Context
 import android.net.ConnectivityManager
 import android.util.Log
-import com.autovoice.audiofrontend.RenderReferenceSink
+import com.autovoice.voicecore.audio.RenderReferenceSink
 import com.autovoice.common.GatewayConnectionOwner
 import com.autovoice.common.telemetry.TelemetryClient
 import com.autovoice.common.telemetry.TelemetryStages
@@ -15,7 +15,7 @@ import com.autovoice.voiceengine.AsrModule
 import com.autovoice.voiceengine.NluModule
 import com.autovoice.voiceengine.RecognitionGate
 import com.autovoice.voiceengine.api.*
-import com.autovoice.voiceengine.arbiter.DecisionSink
+import com.autovoice.voiceengine.api.arbiter.DecisionSink
 import com.autovoice.voiceengine.arbiter.createSemanticArbitration
 import java.util.concurrent.atomic.AtomicReference
 import kotlinx.coroutines.*

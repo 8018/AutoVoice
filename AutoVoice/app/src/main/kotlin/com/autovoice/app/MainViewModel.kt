@@ -3,7 +3,7 @@ package com.autovoice.app
 import com.autovoice.voicebusiness.navigation.*
 import com.autovoice.app.navigation.*
 
-import com.autovoice.voicebusiness.dialog.microphoneRoute
+import com.autovoice.dm.dialog.microphoneRoute
 import com.autovoice.voiceengine.android.loadEngineConfiguration
 import kotlinx.coroutines.withContext
 import com.autovoice.business.vehicle.MockVehicleState
@@ -17,8 +17,8 @@ import androidx.lifecycle.AndroidViewModel
 import androidx.lifecycle.viewModelScope
 import com.autovoice.app.BuildConfig
 import com.autovoice.app.health.*
-import com.autovoice.voicebusiness.dialog.DialogueSnapshot
-import com.autovoice.voicebusiness.dialog.DialogueState
+import com.autovoice.dm.dialog.DialogueSnapshot
+import com.autovoice.dm.dialog.DialogueState
 import com.autovoice.voicebusiness.navigation.NavigationOperation as TripOperation
 import com.autovoice.voicecore.DemoConfig
 import com.autovoice.voicecore.DecisionEntry
@@ -233,7 +233,7 @@ class MainViewModel internal constructor(
 
     private fun commitEdit(
         expected: String, route: NavigationTrip, evidence: List<EditEvidence>,
-        identity: com.autovoice.business.TaskKey, ticket: InTripEditing.Ticket,
+        identity: com.autovoice.business.api.TaskKey, ticket: InTripEditing.Ticket,
     ) {
         val finish = navigationRuntime.editVerification(expected, route, ticket)
         viewModelScope.launch(Dispatchers.Main) {

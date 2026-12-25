@@ -1,6 +1,6 @@
 package com.autovoice.server.evaluation;
 
-import com.autovoice.server.navigation.NavigationModelPolicy;
+import com.autovoice.server.navigationmodel.NavigationModelPolicy;
 import com.autovoice.server.app.BusinessToolAssembly;
 import com.autovoice.server.agentloop.AgentExecutionRuntime;
 import com.autovoice.server.app.NavigationTurnService;

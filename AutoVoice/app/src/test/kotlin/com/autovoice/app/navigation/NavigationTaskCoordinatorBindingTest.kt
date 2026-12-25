@@ -1,7 +1,7 @@
 package com.autovoice.app.navigation
 
-import com.autovoice.business.InputExpectation
-import com.autovoice.business.TaskCoordinator
+import com.autovoice.business.api.InputExpectation
+import com.autovoice.business.api.TaskCoordinator
 import com.autovoice.navigation.TripState
 import org.junit.jupiter.api.Assertions.assertEquals
 import org.junit.jupiter.api.Assertions.assertNull
