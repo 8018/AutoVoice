@@ -112,13 +112,33 @@ class AmapNavigationMapTest {
         assertTrue(map.plan(plan))
         calculation.onIndependentCalculateSuccess(group(path))
         assertEquals(NavigationMapEvent.Routes("plan", listOf(MapRoute("10", 4200, 600, 0.0))), events.single())
-        assertFalse(map.start(start.copy(pathId = "11")))
-        assertTrue(map.start(start))
+        assertFalse(map.start(start.copy(pathId = "11")) { true })
+        assertTrue(map.start(start) { true })
         map.onStartNavi(NaviType.GPS)
         assertEquals(NavigationMapEvent.Started(start), events.last())
         progress(10, 1)
         assertTrue((events.last() as NavigationMapEvent.Progress).value.remainingVerified)
         events.clear()
+    }
+
+    @Test fun selectingPathCanConsumeTheLastMillisecondOfAuthorization() {
+        val paths = group(path(10, original))
+        `when`(paths.mainPathIndex).thenReturn(1)
+        `when`(paths.selectRouteWithIndex(0)).thenAnswer { now++; true }
+        assertTrue(map.plan(plan))
+        calculation.onIndependentCalculateSuccess(paths)
+        val deadline = now + 1
+        assertFalse(map.start(start) { now < deadline })
+        verify(paths).selectRouteWithIndex(0)
+        verify(sdk, never()).startNaviWithPath(anyInt(), any())
+        assertTrue(map.start(start) { true })
+    }
+
+    @Test fun lostEditAuthorizationDoesNotReachSdkOrLeaveAnOutstandingEdit() {
+        begin()
+        assertFalse(map.commitEdit(edit) { false })
+        verify(sdk, never()).calculateDriveRoute(any(), any(), anyList(), anyInt(), any())
+        assertTrue(map.commitEdit(edit) { true })
     }
 
     @Test fun previewAndSubmissionRequireMatchingItineraryAndTwoLiveFrames() {
@@ -130,9 +150,9 @@ class AmapNavigationMapTest {
         assertTrue(map.previewEdit(edit, results::add))
         calculation.onIndependentCalculateSuccess(group(path(12, changed)))
         assertEquals(MapRoute("12", 4200, 600, 0.0), results.last())
-        assertFalse(map.commitEdit(edit.copy(request = edit.request.copy(trip = original))))
-        assertTrue(map.commitEdit(edit))
-        assertFalse(map.commitEdit(edit))
+        assertFalse(map.commitEdit(edit.copy(request = edit.request.copy(trip = original))) { true })
+        assertTrue(map.commitEdit(edit) { true })
+        assertFalse(map.commitEdit(edit) { true })
         val applied = path(13, changed)
         `when`(sdk.naviPath).thenReturn(applied)
         progress(13, 2)
@@ -145,12 +165,12 @@ class AmapNavigationMapTest {
     @Test fun rejectionNeedsProgressAfterSubmissionBeforeRestoringTheDraft() {
         begin()
         now += 10
-        assertTrue(map.commitEdit(edit))
+        assertTrue(map.commitEdit(edit) { true })
         val failure = mock(AMapCalcRouteResult::class.java)
         `when`(failure.routeRequestId).thenReturn(46)
         map.onCalculateRouteFailure(failure)
         assertTrue(events.isEmpty())
-        assertFalse(map.commitEdit(edit))
+        assertFalse(map.commitEdit(edit) { true })
         progress(10, 1)
         assertEquals(NavigationMapEvent.EditFailed(edit), events.last())
         map.onCalculateRouteFailure(failure)
@@ -159,7 +179,7 @@ class AmapNavigationMapTest {
 
     @Test fun staleFailureCannotRejectAnotherRequestAndYawRequiresFreshEvidence() {
         begin()
-        assertTrue(map.commitEdit(edit))
+        assertTrue(map.commitEdit(edit) { true })
         val failure = mock(AMapCalcRouteResult::class.java)
         `when`(failure.routeRequestId).thenReturn(45, 46)
         map.onCalculateRouteFailure(failure)
@@ -170,14 +190,14 @@ class AmapNavigationMapTest {
         progress(10, 1)
         assertEquals(NavigationMapEvent.EditFailed(edit), events.last())
         now += 30_001
-        assertFalse(map.commitEdit(edit))
+        assertFalse(map.commitEdit(edit) { true })
     }
 
     @Test fun passageAndRecoveryRetainVerifiedRemainingTripOnlyOnSameSdk() {
         begin()
         map.onArrivedWayPoint(0)
         assertEquals(NavigationMapEvent.RouteUnverified(identity), events.single())
-        assertFalse(map.commitEdit(edit))
+        assertFalse(map.commitEdit(edit) { true })
         progress(10, 0)
         assertTrue(events.contains(NavigationMapEvent.WaypointsPassed(identity, 1)))
         val active = MapActiveTrip(identity, original).passed(1)
@@ -259,7 +279,7 @@ class AmapNavigationMapTest {
         `when`(sdk.naviPath).thenReturn(replacement)
         progress(12, 1)
         assertTrue(events.contains(NavigationMapEvent.RouteChanged(identity, "12")))
-        assertFalse(map.commitEdit(edit))
+        assertFalse(map.commitEdit(edit) { true })
         events.clear()
         `when`(sdk.naviPath).thenReturn(old)
         progress(10, 1)

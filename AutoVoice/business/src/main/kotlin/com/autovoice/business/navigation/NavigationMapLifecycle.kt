@@ -68,37 +68,47 @@ class NavigationMapLifecycle(
 
     private var reserving = false
 
-    /** commit() may outlast the plan or the task lease. Recheck both after the write. */
-    fun reserve(operationId: String, id: String, planId: String, pathId: String, stillValid: () -> Boolean): MapStart? {
-        if (reserving || pending != null || recoveryBlocked) {
+    /** Ignore reentrant receipts throughout persistence and SDK preparation. A provider may
+     * synchronously acknowledge only after claiming the final permission to cross its boundary. */
+    fun reserve(
+        operationId: String, id: String, planId: String, pathId: String, stillValid: () -> Boolean,
+        submit: (MapStart, () -> Boolean) -> Unit,
+    ): Boolean {
+        val request = if (reserving || pending != null || recoveryBlocked) null
+            else session.reserveStart(id, planId, pathId)
+        if (request == null) {
             operations.finish(id, REJECTED)
-            return null
+            return false
         }
         reserving = true
+        val record = PendingMapStart(operationId, request)
+        var claimed = false
+        var available = false
+        fun valid() = runCatching(stillValid).getOrDefault(false) && !recoveryBlocked &&
+            pending === record && session.snapshot.starting === request
         try {
-            return reserveAndCheck(operationId, id, planId, pathId, stillValid)
+            if (save(record) && valid()) {
+                available = true
+                submit(request) {
+                    if (!available) false else {
+                        available = false
+                        claimed = valid()
+                        reserving = !claimed
+                        claimed
+                    }
+                }
+            }
+            return claimed
         } finally {
+            available = false
+            if (!claimed) {
+                session.startFailed(request)
+                if (pending === record) save(null)
+                operations.finish(id, REJECTED)
+                if (recoveryBlocked) update(UNKNOWN_START)
+            }
             reserving = false
         }
-    }
-
-    private fun reserveAndCheck(
-        operationId: String, id: String, planId: String, pathId: String, stillValid: () -> Boolean,
-    ): MapStart? {
-        val request = session.reserveStart(id, planId, pathId)
-        if (request != null) {
-            val record = PendingMapStart(operationId, request)
-            val saved = save(record)
-            if (saved && runCatching(stillValid).getOrDefault(false) && !recoveryBlocked &&
-                pending === record && session.snapshot.starting == request) {
-                return request
-            }
-            session.startFailed(request)
-            if (saved) save(null)
-            if (recoveryBlocked) update(UNKNOWN_START)
-        }
-        operations.finish(id, REJECTED)
-        return null
     }
 
     private fun save(next: PendingMapStart?): Boolean {
@@ -112,7 +122,9 @@ class NavigationMapLifecycle(
     }
 
     fun markUnknown(request: MapStart) {
+        if (reserving) return
         val record = pending?.takeIf { it.start == request && session.snapshot.starting == request } ?: return
+        operations.finish(request.tripId, UNKNOWN)
         lastStart = NavigationActionResult(record.operationId, NavigationActionStatus.UNKNOWN, UNKNOWN_START)
         update(UNKNOWN_START)
         reconcile()
@@ -225,8 +237,9 @@ class NavigationMapLifecycle(
                 operations.finish(event.request.tripId, FAILED)
                 val record = requireNotNull(pending)
                 operations.finish(record.stopId, CANCELLED)
-                save(null)
-                lastStart = NavigationActionResult(record.operationId, NavigationActionStatus.FAILED, "未启动导航")
+                val cleared = save(null)
+                lastStart = if (cleared) NavigationActionResult(record.operationId, NavigationActionStatus.FAILED, "未启动导航")
+                    else NavigationActionResult(record.operationId, NavigationActionStatus.UNKNOWN, UNKNOWN_START)
                 update(lastStart?.message)
             }
             is NavigationMapEvent.Progress -> {

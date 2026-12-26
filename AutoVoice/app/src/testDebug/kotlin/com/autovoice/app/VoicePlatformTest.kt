@@ -23,9 +23,25 @@ class VoicePlatformTest {
         assertEquals(DemoMode.DEMO_OFFLINE, PreferencesModeRepository(app).load())
     }
 
+    @Test fun explicitRefusalAndLostReplyAreDifferentOutcomes() {
+        val context = object : android.content.ContextWrapper(app) {
+            var accepted = false
+            override fun startActivity(intent: Intent) {
+                if (!accepted) throw android.content.ActivityNotFoundException()
+                super.startActivity(intent)
+                error("lost reply")
+            }
+        }
+        val launch = AndroidNavigationLauncher(context).prepare("androidamap://navi")
+        org.junit.Assert.assertFalse(launch.open())
+        context.accepted = true
+        org.junit.Assert.assertThrows(IllegalStateException::class.java) { launch.open() }
+        assertEquals("androidamap://navi", shadowOf(app).nextStartedActivity.dataString)
+    }
+
     @Test fun navigationUsesTheRequestedUriAndStartsANewTaskFromTheApplication() {
         val uri = "androidamap://navi?sourceApplication=autovoice&lat=31.2&lon=121.4"
-        assertTrue(AndroidNavigationLauncher(app).launch(uri))
+        assertTrue(AndroidNavigationLauncher(app).prepare(uri).open())
         val intent = shadowOf(app).nextStartedActivity
         assertEquals(Intent.ACTION_VIEW, intent.action)
         assertEquals(uri, intent.dataString)
