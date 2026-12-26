@@ -5,7 +5,6 @@
   "exemptions": {
     "AutoVoice/engine/adapter-firered/src/main/kotlin/com/k2fsa/sherpa/onnx/OfflineRecognizer.kt": 1523,
     "AutoVoiceServer/skill-manager/src/main/java/com/autovoice/server/skillmanager/SkillPlatformEvaluation.java": 1039,
-    "AutoVoice/app/src/main/kotlin/com/autovoice/app/navigation/NavigationRuntime.kt": 909,
     "AutoVoiceServer/skill-manager/src/main/java/com/autovoice/server/skillmanager/SkillPlatformStore.java": 973,
     "AutoVoiceServer/llm/src/main/java/com/autovoice/server/llm/DeepSeekLlmProvider.java": 924,
     "AutoVoiceServer/telemetry/src/main/java/com/autovoice/server/telemetry/TurnFactReducer.java": 922,
