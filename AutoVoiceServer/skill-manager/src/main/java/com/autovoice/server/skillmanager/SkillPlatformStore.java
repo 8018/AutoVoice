@@ -109,6 +109,7 @@ final class SkillPlatformStore {
 
     /** Stores a revision if absent; never creates two revisions for identical content. */
     int appendConnectionRevision(ConnectionRevision revision) {
+        store.requireTransaction();
         var current = connection(revision.id());
         if (current != null && current.revision() == revision.revision()
                 && current.withoutSecret().equals(revision.withoutSecret())
@@ -120,8 +121,7 @@ final class SkillPlatformStore {
                 revision.credentialDigest());
         long now = clock.getAsLong();
         try (var c = store.connect()) {
-            c.setAutoCommit(false);
-            try (var q = c.prepareStatement("INSERT OR IGNORE INTO platform_connection_revisions(id,revision,body,created_at) VALUES(?,?,?,?)")) {
+            try (var q = c.prepareStatement("INSERT INTO platform_connection_revisions(id,revision,body,created_at) VALUES(?,?,?,?)")) {
                 q.setString(1, saved.id()); q.setInt(2, saved.revision()); q.setString(3, canonical(saved));
                 q.setLong(4, now); q.executeUpdate();
             }
@@ -135,22 +135,40 @@ final class SkillPlatformStore {
                 q.setString(4, saved.credentialVersion()); q.setInt(5, saved.revoked() ? 1 : 0); q.setLong(6, now);
                 q.executeUpdate();
             }
-            c.commit();
         } catch (SQLException e) { throw new IllegalStateException("connection save failed", e); }
         return next;
     }
 
-    ConnectionRevision setConnectionRevoked(String id, boolean revoked) {
-        var current = connection(id);
-        if (current == null) return null;
-        // Revocation rotates/erases the stored credential reference so rollback cannot restore it.
-        var next = new ConnectionRevision(current.id(), current.revision(), current.name(), current.description(),
-                current.scope(), current.mcpUrl(), current.authHeader(), revoked ? "" : current.authValue(),
-                current.toolsJson(), current.enabled(), current.capabilities(), revoked,
-                revoked ? RuntimeManifest.sha256("revoked:" + current.credentialVersion() + ":" + clock.getAsLong())
-                        : current.credentialDigest());
-        appendConnectionRevision(next);
-        return connection(id);
+    /** Persisted tombstones survive credential rotation, restarts and rollback. */
+    Map<String, Long> revocationWatermarks() {
+        try (var c = store.connect()) { return revocationWatermarks(c); }
+        catch (SQLException e) { throw new IllegalStateException("credential history unavailable", e); }
+    }
+
+    static Map<String, Long> revocationWatermarks(Connection c) {
+        var result = new TreeMap<String, Long>();
+        try (var st = c.createStatement();
+             var rows = st.executeQuery("""
+                     SELECT id, MAX(revision) FROM platform_connection_revisions
+                     WHERE json_extract(body, '$.revoked') = 1 GROUP BY id
+                     """)) {
+            while (rows.next()) result.put(rows.getString(1), rows.getLong(2));
+        } catch (SQLException e) { throw new IllegalStateException("credential history unavailable", e); }
+        return Map.copyOf(result);
+    }
+
+    boolean previouslyRevoked(String id, String authValue) {
+        long cutoff = revocationWatermarks().getOrDefault(id, -1L);
+        if (cutoff < 0 || authValue.isBlank()) return false;
+        try (var c = store.connect(); var q = c.prepareStatement("""
+                SELECT 1 FROM platform_connection_revisions
+                WHERE id=? AND revision<=? AND json_extract(body, '$.authValue')=? LIMIT 1
+                """)) {
+            q.setString(1, id);
+            q.setLong(2, cutoff);
+            q.setString(3, authValue);
+            try (var rows = q.executeQuery()) { return rows.next(); }
+        } catch (SQLException e) { throw new IllegalStateException("credential history unavailable", e); }
     }
 
     // ---------- tools ----------

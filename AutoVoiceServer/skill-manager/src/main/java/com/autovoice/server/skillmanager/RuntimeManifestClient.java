@@ -36,7 +36,7 @@ public class RuntimeManifestClient {
         }
     }
     public record Status(String state,List<Receipt> instances) {}
-    private record Expected(String prompt,List<SkillRecord> sources, RuntimeManifest platform) {}
+    private record Expected(String prompt,List<SkillRecord> sources, RuntimeManifest platform, boolean revoked) {}
     private record Check(Status status, RuntimeManifest manifest) {}
 
     @Autowired
@@ -110,7 +110,8 @@ public class RuntimeManifestClient {
                 } catch (IOException ignored) { platform = null; }
             }
             return new Expected(ConfigService.compose(settings.getOrDefault("system_prompt",""),
-                    settings.getOrDefault("studio_prompt","")),sources,platform);
+                    settings.getOrDefault("studio_prompt","")), sources, platform,
+                    platform != null && PublishedConnections.revoked(platform, SkillPlatformStore.revocationWatermarks(c)));
         } catch (SQLException ignored) { throw unavailable(); }
     }
 
@@ -118,7 +119,9 @@ public class RuntimeManifestClient {
         if (actual.schemaVersion() != RuntimeManifest.SCHEMA_VERSION) return "legacy_manifest";
         if (actual.snapshotVersion() < 1 || actual.buildSha() == null || !actual.buildSha().matches("[0-9a-fA-F]{40}|[0-9a-fA-F]{64}"))
             return "unknown_build_or_version";
+        if ("revoked".equals(actual.lastRefreshStatus())) return "credential_revoked";
         if (!"ok".equals(actual.lastRefreshStatus())) return "refresh_incomplete";
+        if (desired.revoked()) return "revocation_not_applied";
         if (desired.platform != null && desired.platform.managedForRuntime()) {
             if (actual.releaseSeq() != desired.platform.releaseSeq()
                     || !Objects.equals(actual.releaseId(), desired.platform.releaseId()))
@@ -184,8 +187,9 @@ public class RuntimeManifestClient {
     public Receipt receipt(String instanceId) {
         try {
             var actual = fetch(instanceId);
-            return new Receipt(instanceId, "observed", actual.buildSha(), actual.snapshotVersion(),
-                    actual.contentHash(), "", actual.releaseSeq(), actual.releaseId());
+            boolean complete = "ok".equals(actual.lastRefreshStatus());
+            return new Receipt(instanceId, complete ? "observed" : "pending", actual.buildSha(), actual.snapshotVersion(),
+                    actual.contentHash(), complete ? "" : "refresh_incomplete", actual.releaseSeq(), actual.releaseId());
         } catch (RuntimeException unreachable) {
             return new Receipt(instanceId, "unverified", "", 0, "", "unreachable");
         }

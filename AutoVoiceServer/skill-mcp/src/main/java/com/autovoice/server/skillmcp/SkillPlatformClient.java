@@ -32,7 +32,8 @@ public class SkillPlatformClient {
     }
 
     SkillPlatformClient(OkHttpClient client, String baseUrl, String serviceToken) {
-        this.client = client.newBuilder().callTimeout(CALL_TIMEOUT_MS, java.util.concurrent.TimeUnit.MILLISECONDS).build();
+        this.client = client.newBuilder().followRedirects(false).followSslRedirects(false)
+                .callTimeout(CALL_TIMEOUT_MS, java.util.concurrent.TimeUnit.MILLISECONDS).build();
         this.baseUrl = baseUrl == null ? "" : baseUrl.trim().replaceAll("/+$", "");
         this.serviceToken = serviceToken;
     }
@@ -53,7 +54,7 @@ public class SkillPlatformClient {
         try (Response resp = client.newCall(req).execute()) {
             String body = resp.body() == null ? "" : resp.body().string();
             if (!resp.isSuccessful()) {
-                throw new IOException("skill platform pull failed: HTTP " + resp.code() + ": " + body);
+                throw new IOException("skill platform pull failed: HTTP " + resp.code());
             }
             return MAPPER.readValue(body, new TypeReference<List<SkillConfig>>() {});
         }
@@ -78,6 +79,7 @@ public class SkillPlatformClient {
      */
     public PlatformConfig fetchPlatformConfig() {
         if (!isEnabled()) return null;
+        if (serviceToken == null || serviceToken.isBlank()) throw new IllegalStateException("missing service token");
         try {
             Request req = new Request.Builder()
                     .url(baseUrl + "/api/skills/platform-config")

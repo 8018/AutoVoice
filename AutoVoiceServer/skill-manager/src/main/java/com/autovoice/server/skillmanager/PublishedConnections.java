@@ -1,0 +1,66 @@
+package com.autovoice.server.skillmanager;
+
+import com.autovoice.server.contracts.skill.DeviceActionCatalog;
+import com.autovoice.server.contracts.skill.RuntimeManifest;
+import com.autovoice.server.skillmcp.SkillConfig;
+import java.util.*;
+
+/** Resolve the two gateway views against immutable history, never the editable head. */
+record PublishedConnections(SkillPlatformStore store) {
+    List<SkillConfig> read(RuntimeManifest manifest, Map<String, Long> revokedThrough) {
+        store.legacy().requireTransaction();
+        var configs = new TreeMap<String, SkillConfig>();
+        for (var group : List.of(manifest.sources(), manifest.chatSources())) {
+            for (var source : group) {
+                if (!source.connected() || DeviceActionCatalog.isVehicleSource(source.id())
+                        || source.revision() <= revokedThrough.getOrDefault(source.id(), -1L)) continue;
+                var row = store.connectionRevision(source.id(), Math.toIntExact(source.revision()));
+                if (row == null || !row.enabled() || row.revoked() || row.mcpUrl().isBlank()
+                        || !row.id().equals(source.id()) || row.revision() != source.revision()
+                        || !row.scope().equals(source.scope()) || !Objects.equals(row.capabilities(), source.declarations())
+                        || !row.credentialDigest().equals(row.credentialVersion()))
+                    throw SkillPlatformRules.conflict("发布连接修订不可用: " + source.id());
+                var config = new SkillConfig(row.id(), row.name(), row.description(), row.scope(), row.mcpUrl(),
+                        row.authHeader(), row.authValue(), row.toolsJson(), true, row.revision(), row.capabilities(),
+                        manifest.releaseId());
+                if (configs.put(row.id(), config) != null) throw SkillPlatformRules.conflict("发布连接重复");
+            }
+        }
+        return List.copyOf(configs.values());
+    }
+
+    List<SkillResponse> enabled(RuntimeManifest manifest) {
+        if (!manifest.intact()) throw SkillPlatformRules.conflict("发布清单校验失败");
+        return read(manifest, store.revocationWatermarks()).stream()
+                .map(c -> new SkillResponse(c.id(), c.name(), c.description(), c.scope(), c.mcpUrl(),
+                        c.authHeader(), c.authValue(), c.toolsJson(), true, c.updatedAt(), c.capabilities(),
+                        c.releaseId())).toList();
+    }
+
+    boolean revoked(RuntimeManifest manifest) {
+        return revoked(manifest, store.revocationWatermarks());
+    }
+
+    static boolean revoked(RuntimeManifest manifest, Map<String, Long> through) {
+        return java.util.stream.Stream.concat(manifest.sources().stream(), manifest.chatSources().stream())
+                .anyMatch(s -> s.revision() <= through.getOrDefault(s.id(), -1L));
+    }
+
+    /** Only a replacement/removal release can follow this exact, degraded installation.
+     * It never counts as an active receipt. */
+    RuntimeManifest withoutRevoked(RuntimeManifest base, String business, String chat) {
+        var through = store.revocationWatermarks();
+        var removed = new HashSet<String>();
+        for (var group : List.of(base.sources(), base.chatSources()))
+            for (var s : group)
+                if (s.revision() <= through.getOrDefault(s.id(), -1L)) removed.add(s.id());
+        if (removed.isEmpty()) throw SkillPlatformRules.conflict("当前基线没有撤销连接");
+        return RuntimeManifest.create(base.instanceId(), base.buildSha(), base.snapshotVersion(), base.publishedAt(),
+                "revoked", business, chat,
+                base.sources().stream().filter(s -> !removed.contains(s.id())).toList(),
+                base.chatSources().stream().filter(s -> !removed.contains(s.id())).toList(),
+                base.skills(), base.routes(), base.grants(), base.capabilities(),
+                base.bindings().stream().filter(b -> !removed.contains(b.sourceId())).toList(),
+                base.searchProvider(), base.policy(), base.model(), base.releaseSeq(), base.releaseId());
+    }
+}

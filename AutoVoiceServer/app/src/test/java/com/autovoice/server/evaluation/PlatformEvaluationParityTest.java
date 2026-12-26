@@ -34,7 +34,8 @@ class PlatformEvaluationParityTest {
         var policy = JSON.convertValue(NavigationSearchPolicy.DEFAULT,
                 new com.fasterxml.jackson.core.type.TypeReference<Map<String,Integer>>() {});
         return RuntimeManifest.create("eval-instance", BUILD, 1, 1, "ok", PROMPT, "",
-                List.of(source), List.of(), List.of(skill), List.of(route), List.of(grant),
+                List.of(source), List.of(new RuntimeManifest.Source("chat-test", 2, "chat", List.of(), List.of(), true)),
+                List.of(skill), List.of(route), List.of(grant),
                 List.of(new NavigationCapability(null, NavigationSearchPolicy.DEFAULT).descriptor()),
                 List.of(), "amap", policy, DeepSeekLlmProvider.MODEL, 1, "rel-1");
     }

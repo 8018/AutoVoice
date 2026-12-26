@@ -143,14 +143,16 @@ final class SkillCandidates {
         var sources = new ArrayList<RuntimeManifest.Source>();
         sources.addAll(target.sources());
         sources.addAll(target.chatSources());
+        var revoked = store.revocationWatermarks();
         for (var source : sources) {
             if (DeviceActionCatalog.isVehicleSource(source.id()) || DeviceActionCatalog.KIND.equals(source.effectiveKind())) {
                 if (!DeviceActionCatalog.vehicleSource().equals(source) || target.chatSources().contains(source))
                     blockers.add("rollback_dependency_unavailable:" + source.id());
                 continue;
             }
-            var connection = store.connection(source.id());
-            if (connection == null || connection.revoked() || connection.mcpUrl().isBlank()
+            var connection = store.connectionRevision(source.id(), Math.toIntExact(source.revision()));
+            if (source.revision() <= revoked.getOrDefault(source.id(), -1L)
+                    || connection == null || connection.revoked() || connection.mcpUrl().isBlank()
                     || !connection.enabled()) {
                 blockers.add("rollback_dependency_unavailable:" + source.id());
             }

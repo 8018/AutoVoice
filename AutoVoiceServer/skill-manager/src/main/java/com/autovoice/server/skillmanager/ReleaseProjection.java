@@ -14,7 +14,10 @@ record ReleaseProjection(SkillPlatformStore store, PlatformManifests manifests, 
     void repairDesired(long seq, List<String> targets) {
         store.legacy().requireTransaction();
         var checked = new ReleaseTransitions(store, manifests).inspectPending(seq, targets);
-        if (checked.projected()) return;
+        if (checked.projected()) {
+            projectConnections(checked.manifest());
+            return;
+        }
         var release = checked.release();
         var next = checked.manifest();
         var business = checked.business();
@@ -24,7 +27,7 @@ record ReleaseProjection(SkillPlatformStore store, PlatformManifests manifests, 
         store.setSetting("platform_desired_release_seq", Long.toString(seq));
         if ("confirmed".equals(release.status()) && release.confirmedAt() == null)
             store.setReleaseConfirmed(seq, release.createdAt());
-        projectConnections();
+        projectConnections(next);
         store.addReleaseEvent(seq, "desired_repaired", "", "", "", Map.of("contentHash", next.contentHash()));
     }
 
@@ -32,6 +35,8 @@ record ReleaseProjection(SkillPlatformStore store, PlatformManifests manifests, 
         store.legacy().requireTransaction();
         var verified = new ReleaseTransitions(store, manifests).activation(release);
         if (!verified.equals(desired)) throw SkillPlatformRules.conflict("发布清单已变化");
+        if (!"active".equals(release.status()) && new PublishedConnections(store).revoked(desired))
+            throw SkillPlatformRules.conflict("连接凭据已撤销，不能激活此发布");
         long seq = release.seq();
         var candidate = store.candidate(release.candidateHash());
         if (candidate != null) {
@@ -53,7 +58,7 @@ record ReleaseProjection(SkillPlatformStore store, PlatformManifests manifests, 
         store.setSetting("platform_desired_manifest", canonical(desired));
         store.setSetting("platform_desired_release_seq", Long.toString(seq));
         applyReleasePrompts(desired);
-        projectConnections();
+        projectConnections(desired);
         if (release.events().stream().noneMatch(e -> e.type().equals("active"))) {
             store.addReleaseEvent(seq, "active", "", "", "", Map.of("contentHash", desired.contentHash(),
                     "releaseId", release.releaseId()));
@@ -87,13 +92,15 @@ record ReleaseProjection(SkillPlatformStore store, PlatformManifests manifests, 
         store.setSetting("studio_prompt", "");
     }
 
-    void projectConnections() {
-        for (var connection : store.connections()) {
-            legacy.upsert(new SkillRecord(connection.id(), connection.name(), connection.description(),
-                    connection.scope(), connection.mcpUrl(), connection.authHeader(),
-                    connection.revoked() ? "" : connection.authValue(), connection.toolsJson(),
-                    connection.enabled() && !connection.revoked(), connection.revision(),
-                    connection.capabilities()));
+    void projectConnections(RuntimeManifest manifest) {
+        var configs = new PublishedConnections(store).read(manifest, store.revocationWatermarks());
+        var enabled = new HashSet<String>();
+        for (var c : configs) {
+            enabled.add(c.id());
+            legacy.upsert(new SkillRecord(c.id(), c.name(), c.description(), c.scope(), c.mcpUrl(),
+                    c.authHeader(), c.authValue(), c.toolsJson(), true, c.updatedAt(), c.capabilities()));
         }
+        for (var row : legacy.findAll(true))
+            if (!enabled.contains(row.id())) legacy.disableCredential(row.id());
     }
 }

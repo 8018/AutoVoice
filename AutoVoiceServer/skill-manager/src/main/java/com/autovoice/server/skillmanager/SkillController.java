@@ -47,7 +47,7 @@ public class SkillController {
     public List<SkillResponse> list(@RequestParam(value = "enabled", required = false) Boolean enabled,
                                     HttpServletRequest request) {
         boolean gatewayView = Boolean.TRUE.equals(enabled);
-        return service.list(gatewayView);
+        return service.list(gatewayView, legacyWritesEnabled);
     }
 
     @GetMapping("/{id}")

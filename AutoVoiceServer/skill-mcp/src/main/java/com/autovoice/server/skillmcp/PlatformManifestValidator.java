@@ -28,6 +28,11 @@ final class PlatformManifestValidator {
         if (next.releaseSeq() < previous.releaseSeq())
             throw new IllegalArgumentException("stale release sequence " + next.releaseSeq());
         if (next.releaseSeq() == previous.releaseSeq()) {
+            previous.connectionFingerprints().forEach((id, fingerprint) -> {
+                if (!next.revoked(id, previous.sourceRevisions().getOrDefault(id, Long.MAX_VALUE))
+                        && !fingerprint.equals(next.connectionFingerprints().get(id)))
+                    throw new IllegalArgumentException("conflicting connection fingerprint");
+            });
             if (previous.sameInitialProjection(next)) return;
             if (!next.releaseId().equals(previous.releaseId()) || !next.contentHash().equals(previous.contentHash())
                     || !next.parentReleaseId().equals(previous.parentReleaseId())
@@ -44,6 +49,38 @@ final class PlatformManifestValidator {
                 || !next.acceptedFromHashes().contains(previous.contentHash())
                 || (previous.contentHash().equals(next.contentHash()) && !previous.samePayload(next)))
             throw new IllegalArgumentException("release precondition mismatch");
+    }
+
+    /** Check the entire enabled response before passing any endpoint or credential to a factory. */
+    static void validateConnections(PlatformConfig feed, List<SkillConfig> configs, boolean http,
+                                    CredentialRevocations revocations) {
+        if (!feed.managed()) return;
+        var expected = new LinkedHashMap<String, RuntimeManifest.Source>();
+        for (var group : List.of(feed.sources(), feed.chatSources())) {
+            for (var source : group) {
+                if (DeviceActionCatalog.isVehicleSource(source.id()) || !source.connected()) continue;
+                if (DeviceActionCatalog.KIND.equals(source.effectiveKind()) || source.revision() <= 0
+                        || !(group == feed.sources() ? "llm" : "chat").equals(source.scope())
+                        || !Objects.equals(feed.sourceRevisions().getOrDefault(source.id(), source.revision()), source.revision())
+                        || expected.put(source.id(), source) != null)
+                    throw new IllegalArgumentException("invalid source identity");
+            }
+        }
+        expected.values().removeIf(s -> feed.revoked(s.id(), s.revision()));
+        if ((http || !feed.connectionFingerprints().isEmpty())
+                && !expected.keySet().equals(feed.connectionFingerprints().keySet()))
+            throw new IllegalArgumentException("incomplete connection projection");
+        for (var cfg : configs) {
+            var source = expected.remove(cfg.id());
+            if (source == null || !cfg.enabled() || !source.scope().equals(cfg.scope())
+                    || source.revision() != cfg.updatedAt() || !Objects.equals(source.declarations(), cfg.capabilities())
+                    || ((http || cfg.releaseId() != null) && !feed.releaseId().equals(cfg.releaseId()))
+                    || (!feed.connectionFingerprints().isEmpty()
+                        && !cfg.fingerprint(feed.releaseId()).equals(feed.connectionFingerprints().get(cfg.id())))
+                    || revocations.blocks(cfg))
+                throw new IllegalArgumentException("connection does not match release: " + cfg.id());
+        }
+        if (!expected.isEmpty()) throw new IllegalArgumentException("missing declared connection");
     }
 
     static void validatePlatformConfig(PlatformConfig platform, Map<String, McpToolSession> sessions,
@@ -88,7 +125,7 @@ final class PlatformManifestValidator {
                         throw new IllegalArgumentException("unverified vehicle source " + source.id());
                     continue;
                 }
-                if (!source.connected()) continue;
+                if (!source.connected() || platform.revoked(source.id(), source.revision())) continue;
                 var session = sessions.get(source.id());
                 if (session == null)
                     throw new IllegalArgumentException("declared source unavailable: " + source.id());
@@ -98,8 +135,7 @@ final class PlatformManifestValidator {
                     if (ref.isEmpty()) continue;
                     // Catalog drift: verified tools must keep exact description and schema.
                     var discovered = session.tools().get(declaredTool.name());
-                    if (discovered != null && (!Objects.equals(discovered.description(), declaredTool.description())
-                            || !Objects.equals(discovered.parametersJson(), declaredTool.parametersJson()))) {
+                    if (!declaredTool.equals(discovered)) {
                         drifted.add(toolKey);
                     }
                 }
@@ -140,13 +176,12 @@ final class PlatformManifestValidator {
                     }
                     continue;
                 }
+                if (platform.revoked(source.id(), source.revision())) continue;
                 var session = sessions.get(ref.sourceId());
                 if (session == null)
                     throw new IllegalArgumentException("granted source unavailable: " + ref.sourceId());
                 var discovered = session.tools().get(ref.toolName());
-                if (discovered == null || !Objects.equals(discovered.description(), declaredTool.description())
-                        || !Objects.equals(discovered.parametersJson(), declaredTool.parametersJson()))
-                    drifted.add(ref.key());
+                if (!declaredTool.equals(discovered)) drifted.add(ref.key());
             }
         }
     }

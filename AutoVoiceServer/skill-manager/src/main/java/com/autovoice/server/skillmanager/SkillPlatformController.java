@@ -104,10 +104,13 @@ public class SkillPlatformController {
     public List<ToolInfo> discover(@PathVariable String id, @RequestBody(required = false) JsonNode body) {
         var connection = service.store().connection(id);
         if (connection == null) throw new ResponseStatusException(HttpStatus.NOT_FOUND, "连接不存在");
+        if (connection.revoked()) throw SkillPlatformRules.conflict("已撤销连接不可发现工具");
         String mcpUrl = body != null && body.hasNonNull("mcpUrl") ? body.path("mcpUrl").asText() : connection.mcpUrl();
         String header = body != null && body.hasNonNull("authHeader") ? body.path("authHeader").asText() : connection.authHeader();
         String reference = body != null && body.hasNonNull("authValue") && !body.path("authValue").asText().isBlank()
                 ? body.path("authValue").asText() : connection.authValue();
+        if (service.store().previouslyRevoked(id, reference))
+            throw SkillPlatformRules.conflict("已撤销凭据不可发现工具");
         String secret = "";
         if (header != null && !header.isBlank()) {
             var resolved = new com.autovoice.server.contracts.secret.SecretResolver(System::getenv).resolve(reference);
@@ -130,6 +133,13 @@ public class SkillPlatformController {
                     new com.fasterxml.jackson.core.type.TypeReference<List<ToolInfo>>() {});
             return service.importTools(id, tools);
         } catch (java.io.IOException e) { throw new ResponseStatusException(HttpStatus.BAD_REQUEST, "工具清单格式无效"); }
+    }
+
+    /** Creates a draft only. A new evaluated and confirmed release must select it before dispatch. */
+    @PostMapping("/connections/{id}/rotate")
+    public ConnectionView rotate(@PathVariable String id, @RequestBody ConnectionInput input,
+                                 HttpServletRequest request) {
+        return service.rotateCredential(id, input, actor(request), session(request));
     }
 
     @PostMapping("/connections/{id}/revoke")
