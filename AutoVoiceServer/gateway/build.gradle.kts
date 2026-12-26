@@ -42,10 +42,7 @@ dependencies {
     testImplementation(project(":speech-qwen-omni"))
 }
 
-sourceSets.test {
-    resources.srcDir("../../shared/fixtures")
-    resources.srcDir("../../shared/contracts")
-}
+apply(from = rootProject.file("../shared/resource-bundles.gradle"))
 
 tasks.test {
     useJUnitPlatform()

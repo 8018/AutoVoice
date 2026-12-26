@@ -1,5 +1,6 @@
 import groovy.json.JsonSlurper
 
+apply(from = "resource-bundles.gradle")
 apply(from = "architecture/source-ownership.gradle")
 
 tasks.register("verifySharedBoundaries") {

@@ -1,0 +1,59 @@
+// Resource-only variants of the included build root. Keep them off Java dependency graphs.
+def bundle = Attribute.of('com.autovoice.shared.bundle', String)
+if (project == rootProject) {
+    group = 'com.autovoice.shared'
+    version = '1.0.0'
+    def publish = { name, directory, patterns ->
+        def archive = tasks.register("package${name.capitalize()}", Zip) {
+            from(directory) { include(patterns) }
+            destinationDirectory.set(layout.buildDirectory.dir('bundles'))
+            archiveFileName.set("${name}.zip")
+            preserveFileTimestamps = false
+            reproducibleFileOrder = true
+        }
+        configurations.consumable(name) {
+            attributes.attribute(bundle, name)
+            outgoing.artifact(archive)
+        }
+    }
+    publish('wireFixtures', 'fixtures', ['**/*.json', 'protocol/README.md'])
+    publish('navigationBaseline', 'fixtures', ['navigation/baseline.json'])
+    publish('testContracts', 'contracts', ['*.json'])
+    publish('climateSchema', 'contracts', ['climate-actions.schema.json'])
+    return
+}
+
+// Gateway enumerates fixtures via file: URLs, so unpack each archive into an owned directory.
+def consume = { name, resources ->
+    def deps = configurations.dependencyScope("${name}Dependencies") {
+        dependencies.add(project.dependencies.create('com.autovoice.shared:autovoice-shared:1.0.0'))
+    }
+    def input = configurations.resolvable(name) {
+        extendsFrom(deps.get())
+        attributes.attribute(bundle, name)
+    }
+    def generated = layout.buildDirectory.dir("generated/shared/${name}")
+    def unpack = tasks.register("unpack${name.capitalize()}", Sync) {
+        dependsOn(input)
+        from(zipTree(input.map { it.singleFile }))
+        into(generated)
+    }
+    if (plugins.hasPlugin('com.android.application')) {
+        // AGP resolves resource roots to files and drops the producer dependency.
+        resources.srcDir(generated)
+        tasks.matching { it.name.startsWith('process') && it.name.endsWith('UnitTestJavaRes') }
+            .configureEach { dependsOn(unpack) }
+    } else {
+        resources.srcDir(unpack)
+    }
+}
+def sets = extensions.findByName('android')?.sourceSets ?: sourceSets
+if (rootProject.name == 'AutoVoiceServer' && path == ':app') {
+    consume('navigationBaseline', sets.test.resources)
+    return
+}
+consume('wireFixtures', sets.test.resources)
+if (rootProject.name == 'AutoVoiceServer') {
+    if (path == ':gateway') consume('testContracts', sets.test.resources)
+    if (path == ':climate-domain') consume('climateSchema', sets.main.resources)
+}

@@ -120,3 +120,4 @@ tasks.register('verifySourceOwnership') {
     doLast { inspectOwnership() }
     finalizedBy(compiled)
 }
+apply(from: shared ? 'architecture/resource-ownership.gradle' : '../shared/architecture/resource-ownership.gradle')

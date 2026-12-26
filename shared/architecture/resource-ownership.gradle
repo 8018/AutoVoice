@@ -1,0 +1,42 @@
+// Inspect the evaluated resource roots, including Android variants, tests and lazy providers.
+def resourceTask = { task ->
+    task instanceof ProcessResources || (task.name.startsWith('process') && task.name.endsWith('JavaRes'))
+}
+def inspectResources = { p, processing = null ->
+    def base = p.projectDir.canonicalFile.toPath()
+    def allowed = ['src', 'build/generated', 'build/generated-web-resources'].collect { base.resolve(it) }
+    def verify = { File file ->
+        def path = file.canonicalFile.toPath()
+        // AGP adds the variant's compiled Kotlin metadata to Java resources.
+        if (processing?.name?.endsWith('JavaRes') && path.startsWith(base.resolve('build/tmp/kotlin-classes'))
+                && file.name.endsWith('.kotlin_module')) return
+        if (!allowed.any { path.startsWith(it) }) {
+            throw new GradleException("[ARCH-GUARD-B06] ${p.path} mounts resource $file. Remediation: consume a shared resource bundle in the module's generated directory.")
+        }
+    }
+    def roots = [] as Set
+    ['android', 'java', 'kotlin'].each { plugin ->
+        p.extensions.findByName(plugin)?.sourceSets?.each { source -> roots.addAll(source.resources.srcDirs) }
+    }
+    roots.each { root ->
+        verify(root)
+        p.fileTree(root).each(verify)
+    }
+    // Catch task-level from(...) and symlinks below an otherwise owned root.
+    (processing ? [processing] : p.tasks.withType(ProcessResources)).each { task ->
+        task.source.each(verify)
+    }
+}
+
+allprojects { p ->
+    p.tasks.matching(resourceTask).configureEach { task ->
+        task.doFirst { inspectResources(p, task) }
+    }
+}
+tasks.named('verifySourceOwnership') {
+    doLast { allprojects.each(inspectResources) }
+}
+tasks.named('verifyCompiledSourceOwnership') {
+    allprojects.each { p -> mustRunAfter(p.tasks.matching(resourceTask)) }
+    doLast { allprojects.each(inspectResources) }
+}
