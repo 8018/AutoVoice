@@ -169,16 +169,17 @@ final class SkillPlatformReleaseCoordinator {
         if (!List.copyOf(targets).equals(runtime.instanceIds().stream().sorted().toList()))
             throw SkillPlatformRules.conflict("目标成员已变化，请重新核对并确认");
         if (request.targetIds() != null && !request.targetIds().isEmpty()
-                && !new TreeSet<>(request.targetIds()).equals(targets)) {
+                && !request.targetIds().stream().sorted().toList().equals(List.copyOf(targets))) {
             throw SkillPlatformRules.conflict("目标成员已变化，请重新核对并确认");
         }
         long seq = parent.releaseSeq() + 1;
-        String releaseId = "rel-" + seq + "-" + candidateHash.substring(0, 8);
+        String releaseId = "rel-" + seq + "-" + candidateHash.substring(0, 8) + "-v2";
         var committed = legacy.transaction(() -> {
             // No network calls in this transaction. Re-read every mutable input after the receipt wait.
             if (!parent.equals(confirmationParent(active, candidate)) || !active.equals(manifests.activeManifest())
                     || (activeSeq > 0 && !List.copyOf(targets).equals(store.release(activeSeq).targets().stream()
                         .map(TargetView::instanceId).sorted().toList()))
+                    || !List.copyOf(targets).equals(runtime.instanceIds().stream().sorted().toList())
                     || !watermarks.equals(store.revocationWatermarks())
                     || !candidate.equals(store.candidate(candidateHash))
                     || !authorization.equals(authorize(candidate, active)))
@@ -189,12 +190,19 @@ final class SkillPlatformReleaseCoordinator {
             if (connections.revoked(releaseManifest) || connections.revoked(active) != replacing)
                 throw SkillPlatformRules.conflict("连接凭据已撤销，请重新确认候选");
             manifests.storeManifestArtifacts(releaseManifest, prompts.get("business"), prompts.get("chat"));
+            var confirmation = Map.of("candidateHash", candidateHash, "baselineHash", active.contentHash(),
+                    "afterHash", releaseManifest.contentHash(),
+                    "reportSetHash", hash(readiness.evidence().stream().map(EvidenceView::reportSeq).sorted().toList()),
+                    "targets", List.copyOf(targets), "taskId", Objects.toString(readiness.taskId(), ""));
             var metadata = new LinkedHashMap<String, Object>(Map.of(
                     "prompts", prompts, "candidateHash", candidateHash, "baselineHash", active.contentHash(),
                     "dependencyHash", evaluation.dependencyHash(candidate)));
             if (parent.releaseSeq() != activeSeq) metadata.put("replacementDependency", candidate.dependency());
-            store.setSetting("platform_release_meta_" + seq, canonical(metadata));
             long now = clock.getAsLong();
+            metadata.put("confirmationV1", Map.of("data", StudioEvidence.copy(confirmation), "confirmedAt", now,
+                    "parentId", parent.releaseId(), "parentSeq", parent.releaseSeq(), "baseSeq", activeSeq,
+                    "replacing", replacing));
+            store.setSetting("platform_release_meta_" + seq, canonical(metadata));
             var release = store.createRelease(releaseId, parent.releaseSeq(), parent.contentHash(), candidateHash,
                     releaseManifest.contentHash(), canonical(releaseManifest), "confirmed", null,
                     request.reason() == null ? "" : request.reason(), request.actor() == null ? "" : request.actor(),
@@ -206,12 +214,7 @@ final class SkillPlatformReleaseCoordinator {
             projection.pinPrompts(releaseManifest, active, candidate);
             projection.projectConnections(releaseManifest);
             store.addReleaseEvent(release.seq(), "confirmed", request.actor(),
-                    SkillPlatformRules.safeSession(request.sessionId()), request.reason(),
-                    Map.of("candidateHash", candidateHash, "baselineHash", active.contentHash(),
-                            "afterHash", releaseManifest.contentHash(),
-                            "reportSetHash", RuntimeManifest.sha256(canonical(
-                                    readiness.evidence().stream().map(EvidenceView::reportSeq).sorted().toList())),
-                            "targets", List.copyOf(targets), "taskId", Objects.toString(readiness.taskId(), "")));
+                    SkillPlatformRules.safeSession(request.sessionId()), request.reason(), confirmation);
             if (replacing) store.addReleaseEvent(seq, "credential_recovery", request.actor(),
                     SkillPlatformRules.safeSession(request.sessionId()), request.reason(),
                     Map.of("oldBuild", active.buildSha(), "newBuild", baseline.buildSha(),
@@ -233,14 +236,13 @@ final class SkillPlatformReleaseCoordinator {
 
     private RuntimeManifest confirmationParent(RuntimeManifest active, Candidate candidate) {
         if (queries.publishable(active.releaseSeq())) return active;
-        if (candidate.changes().has("recoveryBuild") && store.latestReleaseSeq() == active.releaseSeq() + 1
+        if (candidate.changes().has("recoveryBuild") && store.latestReleaseSeq() > active.releaseSeq()
                 && active.releaseSeq() > 0) {
             var original = store.release(active.releaseSeq());
             if (original == null) throw SkillPlatformRules.conflict("缺少生效发布记录");
             var targets = original.targets().stream().map(TargetView::instanceId).toList();
-            var checked = transitions.pending(active.releaseSeq() + 1, targets);
-            if (active.equals(checked.predecessor())
-                    && transitions.revokedBuild(active, checked.release(), checked.manifest())
+            var checked = transitions.pending(store.latestReleaseSeq(), targets);
+            if (transitions.replaceable(active, checked.release(), checked.manifest())
                     && checked.manifest().buildSha().equals(candidate.manifest().buildSha()))
                 return checked.manifest();
         }
@@ -264,7 +266,9 @@ final class SkillPlatformReleaseCoordinator {
             }
         }
         if (candidate.changes().has("rollbackTo")
-                && !candidates.rollbackCompatibility(candidate.manifest(), active).isEmpty())
+                && (!candidates.rollbackCompatibility(candidate.manifest(), active).isEmpty()
+                    || !candidate.dependency().path("connectionFingerprints").equals(JSON.valueToTree(
+                            new PublishedConnections(store).candidateFingerprints(candidate.manifest())))))
             throw SkillPlatformRules.conflict("回滚目标已不兼容，请重新核对");
         var readiness = evaluation.readiness(candidate);
         if (!readiness.ready()) {
@@ -342,7 +346,10 @@ final class SkillPlatformReleaseCoordinator {
             legacy.transaction(() -> {
                 var desired = transitions.activation(release);
                 if (!queries.evidence().matches(release, desired)) projection.activate(release, desired);
-                else projection.projectConnections(desired);
+                else {
+                    projection.repairPrompts(desired);
+                    projection.projectConnections(desired);
+                }
                 if (!queries.publishable(seq)) throw SkillPlatformRules.conflict("发布证据不完整");
                 return null;
             });

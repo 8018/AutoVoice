@@ -117,3 +117,32 @@ it('requires fresh credentials and submits a revision-bound rotation draft', asy
     expect.objectContaining({ method: 'POST', body: expect.stringContaining('"baseRevision":3') }))
   expect(password).toHaveValue('')
 })
+
+it.each([40, 64])('accepts uppercase hex without folding build identity (%i)', length => {
+  const upper = 'C'.repeat(length)
+  const liveHealth = { ...row.liveHealth!, recoveryBuild: upper, targets: row.targets.map(t => ({ ...t, buildSha: upper })) }
+  expect(buildAction({ ...row, liveHealth }, workspace)?.build).toBe(upper)
+  expect(buildAction({ ...row, liveHealth: { ...liveHealth, recoveryBuild: upper.toLowerCase() } }, workspace)).toBeNull()
+  expect(buildAction({ ...row, liveHealth: { ...liveHealth, availableBuild: upper, recoveryBuild: '' } }, workspace)?.kind)
+    .toBe('upgrade')
+})
+
+it('binds repeated rotation to the same active baseline and immediate parent', () => {
+  const proof = { baseSeq: 2, originalHash: 'hash', parentSeq: 3, parentHash: 'third', newBuild: build }
+  const pending = { ...row, seq: 4, parentSeq: 3, status: 'partial', releaseId: 'four', baseHash: 'third',
+    contentHash: 'fourth', liveHealth: { ...row.liveHealth!, targets: row.targets.map(t => ({ ...t, observedSeq: 4 })) },
+    events: [{ type: 'credential_recovery', data: proof }] as ReleaseView['events'] }
+  const current = { ...workspace, desiredReleaseSeq: 4, desiredReleaseId: 'four', desiredContentHash: 'fourth' }
+  const action = buildAction(pending, current)
+  expect(action?.seq).toBe(2)
+  expect(buildAction({ ...pending, events: [] }, current)).toBeNull()
+  expect(buildAction({ ...pending, baseHash: 'other' }, current)).toBeNull()
+  expect(buildAction(pending, { ...current, activeContentHash: 'other' })).toBeNull()
+  const draft = candidate('evaluated', build).candidate as unknown as Candidate
+  draft.dependency = { recoveryParentSeq: 4, recoveryParentId: 'four', recoveryParentHash: 'fourth',
+    recoveryBaseSeq: 2, recoveryBaseId: 'release', recoveryTargets: ['east', 'west'] }
+  draft.baseHash = 'hash'
+  expect(permitsRecovery(action, draft)).toBe(true)
+  draft.dependency.recoveryTargets = ['east']
+  expect(permitsRecovery(action, draft)).toBe(false)
+})

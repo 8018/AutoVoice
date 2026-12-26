@@ -29,6 +29,30 @@ record PublishedConnections(SkillPlatformStore store) {
         return List.copyOf(configs.values());
     }
 
+    boolean revokedBoth(RuntimeManifest active, RuntimeManifest pending) {
+        var through = store.revocationWatermarks();
+        return revoked(active, through) && revoked(pending, through);
+    }
+
+    boolean covers(Map<String, Long> frozen) {
+        var current = store.revocationWatermarks();
+        return frozen.entrySet().stream().allMatch(e -> current.getOrDefault(e.getKey(), -1L) >= e.getValue());
+    }
+
+    Map<String, String> candidateFingerprints(RuntimeManifest manifest) {
+        var fingerprints = new TreeMap<String, String>();
+        for (var group : List.of(manifest.sources(), manifest.chatSources())) {
+            for (var source : group) {
+                if (!source.connected() || DeviceActionCatalog.isVehicleSource(source.id())) continue;
+                var row = store.connectionRevision(source.id(), Math.toIntExact(source.revision()));
+                if (row != null) fingerprints.put(source.id(), new SkillConfig(row.id(), row.name(), row.description(),
+                        row.scope(), row.mcpUrl(), row.authHeader(), row.authValue(), row.toolsJson(), row.enabled(),
+                        row.revision(), row.capabilities()).fingerprint("candidate"));
+            }
+        }
+        return fingerprints;
+    }
+
     boolean revoked(RuntimeManifest manifest) {
         return revoked(manifest, store.revocationWatermarks());
     }

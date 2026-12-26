@@ -1045,6 +1045,7 @@ class SkillPlatformV1Test {
     private void recordRelease(RuntimeManifest manifest, Long parent, String baseHash, String status) {
         store.createRelease(manifest.releaseId(), parent, baseHash, manifest.contentHash(), manifest.contentHash(),
                 canonical(manifest), status, null, "test", "admin", "session", null, null, runtime.instanceIds());
+        SkillPlatformReleaseFixture.migratedCommand(store, manifest, baseHash);
     }
 
     private void projectPending(RuntimeManifest manifest, Long parent, String baseHash) {
@@ -1141,6 +1142,7 @@ class SkillPlatformV1Test {
         store.setSetting("platform_active_manifest", canonical(current));
         store.setSetting("platform_active_release_seq", "2");
         store.setSetting("platform_active_release_id", "current");
+        ReleaseEvidence.promptProjection(new PlatformManifests(store, runtime), current).forEach(store::setSetting);
         store.setSetting("platform_desired_manifest", canonical(current));
         store.setSetting("platform_desired_release_seq", "2");
         // The current release needs independent activation evidence, unlike the incompatible rollback target.
