@@ -1,11 +1,13 @@
 package com.autovoice.server.contracts;
 
+import com.fasterxml.jackson.annotation.JsonInclude;
+
 /**
  * 槽位值，与 shared/contracts/intent.schema.json 的 slots 内嵌对象对齐。
  *
  * <p>序列化形状：{@code {"type":"number","value":24.0}}，unit 为空时不输出。</p>
  */
-@WireSnapshot.OmitNull
+@JsonInclude(JsonInclude.Include.NON_NULL)
 public record SlotValue(String type, Object value, String unit) {
     public SlotValue {
         value = WireSnapshot.scalar(value);

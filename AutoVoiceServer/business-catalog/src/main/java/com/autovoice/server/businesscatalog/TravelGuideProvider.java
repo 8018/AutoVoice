@@ -1,4 +1,5 @@
 package com.autovoice.server.businesscatalog;
+import com.autovoice.server.businesscatalog.speech.OnlineAudioSink;
 
 import com.autovoice.server.contracts.*;
 

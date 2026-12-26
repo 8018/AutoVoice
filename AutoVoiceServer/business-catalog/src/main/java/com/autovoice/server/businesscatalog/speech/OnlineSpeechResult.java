@@ -1,4 +1,6 @@
-package com.autovoice.server.contracts;
+package com.autovoice.server.businesscatalog.speech;
+import com.autovoice.server.contracts.NluHit;
+import com.autovoice.server.contracts.Reply;
 
 import java.util.Objects;
 

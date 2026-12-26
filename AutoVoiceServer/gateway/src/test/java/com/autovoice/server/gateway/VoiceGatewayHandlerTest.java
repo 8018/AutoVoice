@@ -7,10 +7,10 @@ import com.autovoice.server.businesscatalog.NavigationRoutePreview;
 import com.autovoice.server.businesscatalog.NavigationTurns;
 import com.autovoice.server.contracts.LlmProvider;
 import com.autovoice.server.businesscatalog.speech.OnlineSpeechProvider;
-import com.autovoice.server.contracts.OnlineSpeechResult;
-import com.autovoice.server.contracts.OnlineSpeechStream;
+import com.autovoice.server.businesscatalog.speech.OnlineSpeechResult;
+import com.autovoice.server.businesscatalog.speech.OnlineSpeechStream;
 import com.autovoice.server.businesscatalog.speech.OnlineTextProvider;
-import com.autovoice.server.contracts.OnlineAudioSink;
+import com.autovoice.server.businesscatalog.speech.OnlineAudioSink;
 import com.autovoice.server.contracts.Reply;
 import com.autovoice.server.businesscatalog.speech.RealtimeChatProvider;
 import com.autovoice.server.businesscatalog.speech.RealtimeChatSession;
@@ -192,7 +192,7 @@ class VoiceGatewayHandlerTest {
             }
             @Override public CompletableFuture<OnlineSpeechResult> process(
                     byte[] pcm, SessionContext ctx, String uid, OnlineAudioSink sink) {
-                com.autovoice.server.contracts.OperationSink.bind(sink, cancelled::incrementAndGet);
+                com.autovoice.server.businesscatalog.speech.OperationSink.bind(sink, cancelled::incrementAndGet);
                 documentSink.set(sink);
                 Intent marker = Intent.of("1.0", "travel", "plan_guide", Map.of(), 1,
                         "llm.plan_travel", null);
@@ -455,10 +455,10 @@ class VoiceGatewayHandlerTest {
                     byte[] pcm, SessionContext ctx, String uid) {
                 throw new AssertionError("No completed utterance expected");
             }
-            @Override public com.autovoice.server.contracts.OnlineSpeechStream openStream(
+            @Override public com.autovoice.server.businesscatalog.speech.OnlineSpeechStream openStream(
                     SessionContext ctx, String uid, OnlineAudioSink audio,
                     com.autovoice.server.contracts.OnlineAsrSink asr) {
-                return new com.autovoice.server.contracts.OnlineSpeechStream() {
+                return new com.autovoice.server.businesscatalog.speech.OnlineSpeechStream() {
                     @Override public void append(byte[] pcm) { }
                     @Override public CompletableFuture<OnlineSpeechResult> finish() {
                         return new CompletableFuture<>();
@@ -2901,7 +2901,7 @@ class VoiceGatewayHandlerTest {
         public String id() { return "turn-admission"; }
         public CompletableFuture<OnlineSpeechResult> process(byte[] pcm, SessionContext ctx, String uid,
                 OnlineAudioSink audio, com.autovoice.server.contracts.OnlineAsrSink asr) {
-            if ("hold".equals(uid)) com.autovoice.server.contracts.OperationSink.bind(audio, cancels::incrementAndGet);
+            if ("hold".equals(uid)) com.autovoice.server.businesscatalog.speech.OperationSink.bind(audio, cancels::incrementAndGet);
             return process(pcm, ctx, uid);
         }
         public OnlineSpeechStream openStream(SessionContext ctx, String uid, OnlineAudioSink out,

@@ -1,4 +1,5 @@
 package com.autovoice.server.gateway;
+import com.autovoice.server.businesscatalog.speech.OnlineSpeechResult;
 
 import com.autovoice.server.contracts.BusinessDialogue.DialogueEvent;
 import com.autovoice.server.contracts.BusinessDialogue.DialogueEventResult;

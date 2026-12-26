@@ -2,7 +2,7 @@ package com.autovoice.server.telemetry;
 
 import com.autovoice.server.app.GatewayModelTransport;
 
-import com.autovoice.server.contracts.OperationSink;
+import com.autovoice.server.businesscatalog.speech.OperationSink;
 import com.autovoice.server.contracts.SessionContext;
 import com.autovoice.server.contracts.cost.DeviceIdentity;
 import com.autovoice.server.contracts.invite.InviteRecorder;

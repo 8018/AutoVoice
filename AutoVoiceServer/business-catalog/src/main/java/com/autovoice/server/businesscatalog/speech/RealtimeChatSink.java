@@ -1,6 +1,5 @@
 package com.autovoice.server.businesscatalog.speech;
 
-import com.autovoice.server.contracts.OnlineAudioSink;
 
 import com.autovoice.server.contracts.AttemptTicket;
 

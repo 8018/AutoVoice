@@ -11,8 +11,8 @@ import com.autovoice.server.businesscatalog.BusinessTurn;
 import com.autovoice.server.businesscatalog.context.LocationContextEnricher;
 import com.autovoice.server.businesscatalog.TravelGuideProvider;
 import com.autovoice.server.contracts.OnlineAsrSink;
-import com.autovoice.server.contracts.OnlineAudioSink;
-import com.autovoice.server.contracts.OnlineSpeechResult;
+import com.autovoice.server.businesscatalog.speech.OnlineAudioSink;
+import com.autovoice.server.businesscatalog.speech.OnlineSpeechResult;
 import com.autovoice.server.contracts.Reply;
 import com.autovoice.server.contracts.SessionContext;
 import com.autovoice.server.contracts.SlotValue;
@@ -45,7 +45,7 @@ class ClassicOnlineSpeechProviderTest {
             assertEquals(List.of(new CostLedger.Amount(20_000_000, 0, 0, 0, 0, 0, 1)), receipts);
             return CompletableFuture.completedFuture(Reply.ofText("ok"));
         });
-        com.autovoice.server.contracts.OperationSink.StageSource sink = () -> gate;
+        com.autovoice.server.businesscatalog.speech.OperationSink.StageSource sink = () -> gate;
         provider.process(new byte[320], new SessionContext("s","zh",Map.of()), "u", sink, OnlineAsrSink.NOOP)
                 .get(2, TimeUnit.SECONDS);
         assertEquals(1, receipts.size());

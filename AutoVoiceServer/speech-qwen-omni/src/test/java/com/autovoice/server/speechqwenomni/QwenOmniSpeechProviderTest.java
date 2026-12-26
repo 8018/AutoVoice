@@ -3,8 +3,8 @@ package com.autovoice.server.speechqwenomni;
 import com.autovoice.server.navigationmodel.NavigationModelPolicy;
 import com.fasterxml.jackson.databind.JsonNode;
 import com.fasterxml.jackson.databind.ObjectMapper;
-import com.autovoice.server.contracts.OnlineSpeechResult;
-import com.autovoice.server.contracts.OnlineAudioSink;
+import com.autovoice.server.businesscatalog.speech.OnlineSpeechResult;
+import com.autovoice.server.businesscatalog.speech.OnlineAudioSink;
 import com.autovoice.server.contracts.Intent;
 import com.autovoice.server.businesscatalog.NavigationTurns;
 import com.autovoice.server.contracts.SessionContext;
@@ -449,7 +449,7 @@ class QwenOmniSpeechProviderTest {
             public boolean tryStart() { return true; }
             public boolean tryPaidStart() { return attempts.incrementAndGet() == 1; }
         };
-        com.autovoice.server.contracts.OperationSink.StageSource sink = () -> gate;
+        com.autovoice.server.businesscatalog.speech.OperationSink.StageSource sink = () -> gate;
         server.enqueue(sse(toolCall("weather", "{}")));
         server.enqueue(sse(delta("content", "unpaid")));
         try (var model = provider((name, args) -> "local")) {

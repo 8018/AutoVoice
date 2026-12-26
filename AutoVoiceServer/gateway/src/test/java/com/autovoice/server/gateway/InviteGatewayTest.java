@@ -1,4 +1,8 @@
 package com.autovoice.server.gateway;
+import com.autovoice.server.businesscatalog.speech.OperationSink;
+import com.autovoice.server.businesscatalog.speech.OnlineSpeechStream;
+import com.autovoice.server.businesscatalog.speech.OnlineSpeechResult;
+import com.autovoice.server.businesscatalog.speech.OnlineAudioSink;
 
 import com.autovoice.server.businesscatalog.NavigationRoutePreview;
 import com.autovoice.server.businesscatalog.speech.OnlineSpeechProvider;
@@ -130,9 +134,9 @@ class InviteGatewayTest implements VoiceAccess, OnlineSpeechProvider, RealtimeCh
         var records = new java.util.HashMap<String, com.autovoice.server.contracts.telemetry.TelemetryEvent>();
         var state = handler.handshake().connection(socket);
         var operation = new GatewayConnection.Operations(state);
-        var sink = (com.autovoice.server.contracts.OperationSink) () -> operation;
-        var gate = com.autovoice.server.contracts.OperationSink.stages(
-                com.autovoice.server.contracts.OperationSink.documents(sink));
+        var sink = (com.autovoice.server.businesscatalog.speech.OperationSink) () -> operation;
+        var gate = com.autovoice.server.businesscatalog.speech.OperationSink.stages(
+                com.autovoice.server.businesscatalog.speech.OperationSink.documents(sink));
         assertSame(operation, gate);
         handler.afterConnectionClosed(socket, CloseStatus.NORMAL);
         state.lease = null;

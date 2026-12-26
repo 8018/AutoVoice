@@ -11,17 +11,6 @@ public record WireSnapshot(Map<String, Object> values) {
         values = snapshot(values);
     }
 
-    // Bundle optional serialization metadata so javac consumers need no Jackson enum definitions.
-    @java.lang.annotation.Retention(java.lang.annotation.RetentionPolicy.RUNTIME)
-    @com.fasterxml.jackson.annotation.JacksonAnnotationsInside
-    @com.fasterxml.jackson.annotation.JsonInclude(com.fasterxml.jackson.annotation.JsonInclude.Include.NON_NULL)
-    @interface OmitNull {}
-
-    @java.lang.annotation.Retention(java.lang.annotation.RetentionPolicy.RUNTIME)
-    @com.fasterxml.jackson.annotation.JacksonAnnotationsInside
-    @com.fasterxml.jackson.annotation.JsonInclude(com.fasterxml.jackson.annotation.JsonInclude.Include.NON_EMPTY)
-    @interface OmitEmpty {}
-
     static final long MAX_INTEGER = 9_007_199_254_740_991L;
     static JsonNode node(Object value) {
         // Proposal validation also accepts maps with typed directives. Never retain the codec in a contract.

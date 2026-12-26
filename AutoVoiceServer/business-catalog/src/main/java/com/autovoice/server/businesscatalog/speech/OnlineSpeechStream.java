@@ -1,4 +1,4 @@
-package com.autovoice.server.contracts;
+package com.autovoice.server.businesscatalog.speech;
 
 import java.util.concurrent.CompletableFuture;
 

@@ -8,7 +8,7 @@ public interface LlmProvider {
     CompletableFuture<Reply> chat(String text, SessionContext ctx);
 
     default CompletableFuture<Reply> chat(String text, SessionContext ctx, String utteranceId, StageGate gate) {
-        return gate.tryStart() ? chat(text, ctx, utteranceId) : OperationSink.revoked();
+        return gate.tryStart() ? chat(text, ctx, utteranceId) : java.util.concurrent.CompletableFuture.failedFuture(new java.util.concurrent.CancellationException());
     }
 
     /**

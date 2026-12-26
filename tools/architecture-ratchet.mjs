@@ -16,6 +16,7 @@ function validate(size, freeze) {
   if (!limit(size?.defaultMaxLines) || !size.exemptions || typeof size.exemptions !== "object"
       || Array.isArray(size.exemptions) || !Object.values(size.exemptions).every(limit)
       || !limit(freeze?.maxTotalContractsTypes) || !limit(freeze.maxNamedContractsTypes)
+      || (Object.hasOwn(freeze, "maxContractClassFiles") && !limit(freeze.maxContractClassFiles))
       || !lists.every(k => Array.isArray(freeze[k]) && freeze[k].every(x => typeof x === "string"))) {
     throw new Error("invalid size or contract policy");
   }
@@ -63,8 +64,8 @@ export function checkOneWayRatchet(root, baseRef, fail, env = process.env) {
       );
     }
   }
-  for (const key of ["maxTotalContractsTypes", "maxNamedContractsTypes"]) {
-    if (currFreeze[key] > baseFreeze[key]) {
+  for (const key of ["maxTotalContractsTypes", "maxNamedContractsTypes", "maxContractClassFiles"]) {
+    if (Object.hasOwn(baseFreeze, key) && (!Object.hasOwn(currFreeze, key) || currFreeze[key] > baseFreeze[key])) {
       fail(
         "ARCH-GUARD-R13",
         "contracts-freeze.json " + key + " was loosened (" + baseFreeze[key] + " -> " + currFreeze[key] + ").",

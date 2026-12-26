@@ -290,7 +290,7 @@ public final class DeepSeekLlmProvider implements LlmProvider, AutoCloseable {
 
     @Override
     public CompletableFuture<Reply> chat(String text, SessionContext ctx, String utteranceId, StageGate gate) {
-        if (!gate.tryStart()) return com.autovoice.server.contracts.OperationSink.revoked();
+        if (!gate.tryStart()) return java.util.concurrent.CompletableFuture.failedFuture(new java.util.concurrent.CancellationException());
         SessionContext safeContext = ContentSafety.cleanMemory(ctx);
         if (ContentSafety.blockedInput(text, safeContext))
             return CompletableFuture.completedFuture(Reply.ofText(ContentSafety.REFUSAL));

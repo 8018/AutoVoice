@@ -1,4 +1,6 @@
-package com.autovoice.server.contracts;
+package com.autovoice.server.businesscatalog.speech;
+import com.autovoice.server.contracts.AttemptTicket;
+import com.autovoice.server.contracts.StageGate;
 
 /** Optional turn capability. Register only an exact operation, never a lookup by business ID. */
 public interface OperationSink extends OnlineAudioSink {

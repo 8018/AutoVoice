@@ -1,4 +1,5 @@
-package com.autovoice.server.contracts;
+package com.autovoice.server.businesscatalog.speech;
+import com.autovoice.server.contracts.Intent;
 
 /** 增量 S2S 音频出口。音频固定为 24kHz、单声道、PCM s16le。 */
 public interface OnlineAudioSink {

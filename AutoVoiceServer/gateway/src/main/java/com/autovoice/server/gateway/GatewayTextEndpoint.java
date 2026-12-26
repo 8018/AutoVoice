@@ -2,13 +2,13 @@ package com.autovoice.server.gateway;
 
 import com.autovoice.server.safety.ContentSafety;
 
-import com.autovoice.server.contracts.OnlineSpeechResult;
+import com.autovoice.server.businesscatalog.speech.OnlineSpeechResult;
 import com.autovoice.server.contracts.BusinessDialogue.BusinessContext;
 import com.autovoice.server.businesscatalog.speech.OnlineTextProvider;
 import com.autovoice.server.contracts.Reply;
 import com.autovoice.server.contracts.SessionContext;
-import com.autovoice.server.contracts.OnlineAudioSink;
-import com.autovoice.server.contracts.OperationSink;
+import com.autovoice.server.businesscatalog.speech.OnlineAudioSink;
+import com.autovoice.server.businesscatalog.speech.OperationSink;
 
 import java.util.Map;
 import java.util.Objects;
