@@ -1,6 +1,6 @@
 import { useEffect, useState, type ReactNode } from 'react'
 import {
-  connectionImpact, discoverTools, importTools, revokeCredential, saveConnection, toolRevisions,
+  connectionImpact, discoverTools, importTools, revokeCredential, rotateCredential, saveConnection, toolRevisions,
   type ConnectionView, type ToolView, type WorkspaceView,
 } from '../platformApi'
 import { Blockers, DataTable, JsonBlock, Notice, Pill, errorText, short } from './ui'
@@ -52,17 +52,19 @@ export default function ToolsPage({ workspace, onReload, legacyConnections }: Pr
   }
   const update = (patch: Partial<ConnectionForm>) => { setForm(prev => ({ ...prev, ...patch })); setError(''); setInfo('') }
 
+  const rotating = !creating && !!selected?.revoked
   async function save() {
     setBusy(true); setError(''); setInfo('')
     try {
-      const saved = await saveConnection({
+      const input = {
         id: form.id.trim(), baseRevision: creating ? null : form.baseRevision, name: form.name,
         description: form.description, scope: form.scope, mcpUrl: form.mcpUrl,
         authHeader: form.authHeader, authValue: form.authValue || undefined,
-        toolsJson: form.toolsJson, enabled: form.enabled,
-      })
+        toolsJson: form.toolsJson, enabled: form.enabled, capabilities: selected?.capabilities,
+      }
+      const saved = rotating ? await rotateCredential(input.id, input) : await saveConnection(input)
       setSelectedId(saved.id); setCreating(false); setForm(fromConnection(saved))
-      setInfo('已保存连接修订 rev ' + saved.revision + '，仅生成草稿/候选，确认发布前线上不变。')
+      setInfo(rotating ? '替换凭据已保存为新修订。请到发布页创建恢复候选并重新评测。' : '已保存连接修订 rev ' + saved.revision + '，仅生成草稿/候选，确认发布前线上不变。')
       await onReload()
     } catch (e) { setError(errorText(e, '保存连接失败')) }
     finally { setBusy(false) }
@@ -104,7 +106,7 @@ export default function ToolsPage({ workspace, onReload, legacyConnections }: Pr
     setBusy(true); setError(''); setInfo('')
     try {
       await revokeCredential(id)
-      setInfo('凭据已撤销：旧凭据立即失效，在途请求也会被拒绝，且不能通过回滚恢复。')
+      setInfo('已记录撤销。请核对网关撤销回执，旧凭据不能通过回滚恢复。')
       await onReload()
       setSelectedId('')
     } catch (e) { setError(errorText(e, '撤销凭据失败')) }
@@ -165,12 +167,13 @@ export default function ToolsPage({ workspace, onReload, legacyConnections }: Pr
           <label>MCP 地址<input value={form.mcpUrl} placeholder="https://..." onChange={e => update({ mcpUrl: e.target.value })} /></label>
           <div className="p-grid2">
             <label>认证头<input value={form.authHeader} onChange={e => update({ authHeader: e.target.value })} /></label>
-            <label>凭据值（留空保持旧值）<input type="password" value={form.authValue} onChange={e => update({ authValue: e.target.value })} /></label>
+            <label>{rotating ? '替换凭据值（必填）' : '凭据值（留空保持旧值）'}<input type="password" value={form.authValue} onChange={e => update({ authValue: e.target.value })} /></label>
           </div>
           <label>勾选工具清单 JSON<textarea rows={3} value={form.toolsJson} onChange={e => update({ toolsJson: e.target.value })} /></label>
           <label className="p-check"><input type="checkbox" checked={form.enabled} onChange={e => update({ enabled: e.target.checked })} />启用连接</label>
           <div className="p-actions">
-            <button className="save" disabled={busy || !form.id.trim()} onClick={() => void save()}>保存连接草稿</button>
+            <button className="save" disabled={busy || !form.id.trim() || (rotating && (!form.authValue.trim() || !form.authHeader.trim() || !form.enabled))}
+              onClick={() => void save()}>{rotating ? '保存替换凭据草稿' : '保存连接草稿'}</button>
             {!creating && <button disabled={busy} onClick={() => { setForm(fromConnection(selected!)) }}>放弃修改</button>}
           </div>
           {!creating && selected && <DetailsConnection connection={selected} />}
@@ -209,6 +212,6 @@ function DetailsConnection({ connection }: { connection: ConnectionView }) {
     <p><span>状态：{connection.revoked ? '已撤销' : connection.enabled ? '已启用' : '已停用'} · 模型域 {connection.scope}</span></p>
     <p><code>{connection.mcpUrl}</code></p>
     <small>凭据管理：{connection.authValue || '无'}（凭据版本 {short(connection.credentialVersion)}）。</small>
-    <Blockers blockers={connection.revoked ? ['连接凭据已撤销：在途调用被拒绝，回滚不能恢复权限。'] : []} />
+    <Blockers blockers={connection.revoked ? ['连接凭据已撤销，请核对网关回执。回滚不能恢复权限。'] : []} />
   </div>
 }
