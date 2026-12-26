@@ -42,7 +42,7 @@ function walkSourceFiles(root, dir, out = [], source = false) {
       const sourceSet = rel.match(/(?:^|\/)src\/([^/]+)\//)?.[1];
       if (/^(?:test|androidTest|testFixtures|testAmap)$/.test(sourceSet)) continue;
       if (!source && /Tests?\.(?:kt|java)$/.test(rel)) continue;
-      if (sourceSet !== "main" && /\.(test|spec)\.[mc]?[tj]sx?$/.test(rel)) continue;
+      if (sourceSet !== "main" && /\.test\.[mc]?[tj]sx?$/.test(rel)) continue;
       if (rel.startsWith("tools/") && /(?:^|\/)(?:test_[^/]+\.py|[^/]+IT\.kt)$/.test(rel)) continue;
       out.push({ full, rel });
     }

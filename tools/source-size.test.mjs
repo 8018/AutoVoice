@@ -24,6 +24,7 @@ test("size limits cover shared, split collaborators and renamed or new productio
     ["example/src/open/kotlin/com/autovoice/build/ReleaseTest.kt", 800],
     ["AutoVoiceServer/gateway/src/main/java/com/autovoice/build/BuildInfo.java", 600],
     ["another/src/coverage/index.ts", 800],
+    ["example/src/open/script.spec.ts", 800],
     ["tools/build/task.mjs", 800],
     ["shared/architecture/ownership.gradle", 800],
     ["example/src/main/java/com/foo/src/test/Example.java", 800],
