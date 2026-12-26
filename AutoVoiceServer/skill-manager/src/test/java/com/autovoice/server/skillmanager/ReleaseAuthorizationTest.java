@@ -18,6 +18,10 @@ class ReleaseAuthorizationTest extends SkillPlatformReleaseFixture {
     enum Race { CANCEL, EXPIRE, REMOVE_EVIDENCE, REPLACE_TASK, CONFIRM_FIRST }
 
     @Test void staleOkReceiptCannotAlignARevokedInitialCatalog() throws Exception {
+        var aligned = store.setting("platform_initial_alignment", "");
+        var bootstrap = store.setting("platform_initial_bootstrap", "");
+        assertEquals(SkillPlatformModel.canonical(service.activeManifest()), aligned);
+        assertEquals(store.migrationReport().initialManifestHash(), bootstrap);
         setupWeatherSkill();
         var initial = candidate("{\"connections\":[\"amap-maps\"],\"skills\":[\"umbrella\"]}")
                 .candidate().manifest().withRelease(0, "initial");
@@ -28,7 +32,9 @@ class ReleaseAuthorizationTest extends SkillPlatformReleaseFixture {
         service.alignInitialBaselineBuild();
         assertEquals(initial, service.activeManifest());
         assertTrue(service.runtimePlatformConfig().revokedConnections().contains("amap-maps"));
-        assertEquals("", store.setting("platform_initial_alignment", ""));
+        assertEquals(aligned, store.setting("platform_initial_alignment", ""));
+        assertEquals(bootstrap, store.setting("platform_initial_bootstrap", ""));
+        assertEquals("[]", store.setting("platform_initial_witnesses", "[]"));
     }
 
     private RuntimeManifestClient.Receipt receipt(String id, RuntimeManifest actual, String reason) {
