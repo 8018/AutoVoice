@@ -42,7 +42,11 @@ class ReleaseReplacementTest extends SkillPlatformReleaseFixture {
                 Object result = switch (ex.getRequestURI().toString()) {
                     case "/api/skills?enabled=true" -> skills.list(true);
                     case "/api/skills/runtime/revocations" -> feed.revocations().getBody();
-                    case "/api/skills/platform-config" -> feed.platformConfig().getBody();
+                    case "/api/skills/platform-config" -> {
+                        var response = feed.platformConfig();
+                        ex.getResponseHeaders().putAll(response.getHeaders());
+                        yield response.getBody();
+                    }
                     case "/api/west/api/internal/skills/runtime" -> west;
                     case "/api/internal/skills/runtime" -> east;
                     default -> null;

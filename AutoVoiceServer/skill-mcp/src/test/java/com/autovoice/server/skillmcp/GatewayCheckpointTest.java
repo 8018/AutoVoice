@@ -143,6 +143,11 @@ class GatewayCheckpointTest {
         var hot = new CredentialRevocations(file, nanos::get);
         hot.confirm(Map.of("other", 3L), 0);
         assertThrows(IllegalArgumentException.class, () -> hot.observe(pinned("a", false)));
+        hot.observe(pinned("a", true));
+        nanos.set(TimeUnit.SECONDS.toNanos(60));
+        assertThrows(IllegalStateException.class, () -> hot.installed(pinned("a", true)));
+        assertTrue(GatewayCheckpoint.load(file).legacy());
+        hot.confirm(Map.of("other", 3L), nanos.get());
         hot.installed(pinned("a", true));
         var cold = new CredentialRevocations(file, nanos::get);
         assertFalse(GatewayCheckpoint.load(file).legacy());

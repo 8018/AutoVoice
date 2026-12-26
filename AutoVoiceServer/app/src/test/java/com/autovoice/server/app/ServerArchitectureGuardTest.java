@@ -417,7 +417,7 @@ class ServerArchitectureGuardTest {
     @Test void releaseQueriesCannotIssueCommands() {
         Path path = Path.of(System.getProperty("server.api.skill-manager"));
         var classes = new ClassFileImporter().importPath(path);
-        var reads = Set.of("ReleaseQueries", "ReleaseEvidence", "ReleaseBuildEvidence", "RuntimePlatformFeed", "ReleaseTransitions", "PublishedConnections");
+        var reads = Set.of("ReleaseQueries", "ReleaseEvidence", "ReleaseBuildEvidence", "ReleaseCommandEvidence", "RuntimePlatformFeed", "ReleaseTransitions", "PublishedConnections");
         var seen = new HashSet<String>();
         for (var type : classes) {
             for (var call : type.getMethodCallsFromSelf()) {
@@ -442,7 +442,7 @@ class ServerArchitectureGuardTest {
             for (var call : type.getMethodCallsFromSelf()) {
                 String owner = call.getTargetOwner().getSimpleName();
                 String method = call.getTarget().getName();
-                boolean forbidden = Set.of("ReleaseProjection", "SkillPlatformReleaseCoordinator",
+                boolean forbidden = Set.of("ReleaseProjection", "ConnectionPinWriter", "SkillPlatformReleaseCoordinator",
                         "SkillWebhookNotifier", "SkillPlatformService").contains(owner)
                         || ("PlatformManifests".equals(owner) && !Set.of("activeManifest", "activeReleaseSeq",
                         "manifestForHash", "migrationAllowed", "parseManifest", "promptForManifest", "publishedPrompt").contains(method))

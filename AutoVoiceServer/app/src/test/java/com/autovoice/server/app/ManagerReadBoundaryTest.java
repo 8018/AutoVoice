@@ -151,6 +151,7 @@ final class ManagerReadBoundaryTest {
                         && !target.name.equals("executeQuery") || target.name.equals("addBatch")))
                         || target.owner.endsWith("/SkillWebhookNotifier")
                         || target.owner.endsWith("/ReleaseProjection")
+                        || target.owner.endsWith("/ConnectionPinWriter")
                         || target.name.equals("alignInitialBaselineBuild")) violations.add(path);
                 else queue.add(target);
             }
@@ -200,7 +201,8 @@ final class ManagerReadBoundaryTest {
     @Test void indirectEffectsAreRejected() {
         var get = new Method("Controller", "get", "()V");
         var helper = new Method("Catalog", "load", "()V");
-        for (var effect : List.of(new Method("java/sql/PreparedStatement", "executeUpdate", "()I"),
+        for (var effect : List.of(new Method("platform/ConnectionPinWriter", "freeze", "()V"),
+                new Method("java/sql/PreparedStatement", "executeUpdate", "()I"),
                 new Method("platform/SkillWebhookNotifier", "notifySkillChanged", "(Ljava/lang/String;)V"),
                 new Method("platform/PlatformManifests", "alignInitialBaselineBuild", "()V"))) {
             var graph = Map.of(get, Set.of(helper), helper, Set.of(effect));

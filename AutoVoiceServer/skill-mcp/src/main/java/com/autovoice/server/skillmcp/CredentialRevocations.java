@@ -41,6 +41,8 @@ final class CredentialRevocations {
 
     synchronized void installed(PlatformConfig feed) {
         if (path == null || !feed.managed()) return;
+        // Opening sessions may have taken longer than the lease observed before I/O.
+        requireFreshUpgrade();
         persist(checkpoint.install(feed, denied));
     }
 
@@ -56,10 +58,21 @@ final class CredentialRevocations {
         validate(updates);
         merge(updates);
         if (path != null) {
-            if (checkpoint.legacy() && (verifiedAt == null || clock.getAsLong() - verifiedAt >= MAX_AGE))
-                throw new IllegalStateException("checkpoint upgrade requires fresh revocation history");
+            requireFreshUpgrade();
             checkpoint.verify(feed);
         }
+    }
+
+    private void requireFreshUpgrade() {
+        if (checkpoint.legacy() && stale())
+            throw new IllegalStateException("checkpoint upgrade requires fresh revocation history");
+    }
+
+    private boolean stale() {
+        var verified = verifiedAt;
+        if (verified == null) return true;
+        long age = clock.getAsLong() - verified;
+        return age < 0 || age >= MAX_AGE;
     }
 
     static void validate(Map<String, Long> updates) {
@@ -96,10 +109,9 @@ final class CredentialRevocations {
     Set<String> ids() { return denied.keySet(); }
 
     boolean expired(SkillConfig config) {
-        var verified = verifiedAt;
         return path != null && (EndpointCredentials.sensitive(config.mcpUrl())
                 || config.authValue() != null && !config.authValue().isBlank())
-                && (verified == null || clock.getAsLong() - verified >= MAX_AGE);
+                && stale();
     }
 
     boolean blocks(SkillConfig config) {

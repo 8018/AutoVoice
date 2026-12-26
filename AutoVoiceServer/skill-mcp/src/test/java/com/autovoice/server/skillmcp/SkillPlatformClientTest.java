@@ -15,6 +15,21 @@ import java.util.concurrent.TimeUnit;
 
 class SkillPlatformClientTest {
 
+    @Test void onlyOneMatchingHeaderCanAttestFrozenConnections() throws Exception {
+        var json = new ObjectMapper();
+        var config = new PlatformConfig("rel-1", 1, "a".repeat(64), "", List.of("a".repeat(64)), "", "",
+                List.of(), List.of(), List.of(), List.of(), List.of(), List.of(), java.util.Map.of(), java.util.Map.of());
+        String body = json.writeValueAsString(config.withFrozenConnections(true));
+        assertFalse(body.contains("frozenConnections"), "preserve #259 strict wire schema");
+        server.enqueue(new MockResponse().setBody(body).addHeader(PlatformConfig.PINS_HEADER, "v2"));
+        assertTrue(client.fetchPlatformConfig().frozenConnections());
+        server.enqueue(new MockResponse().setBody(body).addHeader(PlatformConfig.PINS_HEADER, "none")
+                .addHeader(PlatformConfig.PINS_HEADER, "v2"));
+        assertFalse(client.fetchPlatformConfig().frozenConnections());
+        server.enqueue(new MockResponse().setBody("{\"frozenConnections\":true," + body.substring(1)));
+        assertFalse(client.fetchPlatformConfig().frozenConnections());
+    }
+
     @Test void unavailableProjectionMustNotSelectLegacyTools() {
         server.enqueue(new MockResponse().setResponseCode(503));
         org.junit.jupiter.api.Assertions.assertThrows(IllegalStateException.class, client::fetchPlatformConfig);

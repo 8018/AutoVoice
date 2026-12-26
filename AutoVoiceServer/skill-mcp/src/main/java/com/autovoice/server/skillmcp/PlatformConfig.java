@@ -15,7 +15,7 @@ public record PlatformConfig(String releaseId, long releaseSeq, String contentHa
                              List<String> revokedConnections, Map<String,Long> toolRevisions,
                              Map<String,Long> sourceRevisions, Map<String, Long> revokedThrough,
                              Map<String, String> connectionFingerprints,
-                             @com.fasterxml.jackson.annotation.JsonIgnore boolean frozenConnections) {
+                             boolean frozenConnections) {
     public PlatformConfig(String releaseId, long releaseSeq, String contentHash, String parentReleaseId,
                           List<String> acceptedFromHashes, String businessPrompt, String chatPrompt,
                           List<RuntimeManifest.Source> sources, List<RuntimeManifest.Source> chatSources,
@@ -63,10 +63,13 @@ public record PlatformConfig(String releaseId, long releaseSeq, String contentHa
     // Keep the JSON compatible with #259 gateways (strict unknown-field handling).
     public static final String PINS_HEADER = "X-Skill-Connection-Pins";
 
-    PlatformConfig withFrozenConnections() {
+    @Override @java.beans.Transient
+    public boolean frozenConnections() { return frozenConnections; }
+
+    PlatformConfig withFrozenConnections(boolean verified) {
         return new PlatformConfig(releaseId, releaseSeq, contentHash, parentReleaseId, acceptedFromHashes,
                 businessPrompt, chatPrompt, sources, chatSources, skills, routes, grants, revokedConnections,
-                toolRevisions, sourceRevisions, revokedThrough, connectionFingerprints, true);
+                toolRevisions, sourceRevisions, revokedThrough, connectionFingerprints, verified);
     }
 
     public static PlatformConfig disabled() {
