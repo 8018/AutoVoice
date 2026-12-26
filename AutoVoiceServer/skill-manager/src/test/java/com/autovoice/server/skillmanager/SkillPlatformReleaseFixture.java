@@ -45,9 +45,15 @@ abstract class SkillPlatformReleaseFixture {
             if (installation == null) throw new ResponseStatusException(org.springframework.http.HttpStatus.CONFLICT, "unavailable");
             return installation;
         }
-        @Override public Status status() { return status; }
+        volatile Runnable beforeReturn = () -> {};
+        @Override public Status status() {
+            var snapshot = status;
+            beforeReturn.run();
+            return snapshot;
+        }
         @Override public RuntimeManifest verified() { return installation; }
-        @Override public List<String> instanceIds() { return List.of("gw-east", "gw-west"); }
+        volatile List<String> members = List.of("gw-east", "gw-west");
+        @Override public List<String> instanceIds() { return members; }
     }
 
     @BeforeEach void setup() throws Exception {

@@ -6,7 +6,7 @@ import java.util.*;
 import java.util.function.LongSupplier;
 import org.springframework.web.server.ResponseStatusException;
 
-/** Observe without repairing, saving ACKs or notifying. Network I/O precedes the SQLite snapshot. */
+/** Observe without repairing, saving ACKs or notifying. Keep gateway I/O outside both the command monitor and SQLite snapshots. */
 record ReleaseQueries(SkillPlatformStore store, PlatformManifests manifests, RuntimeManifestClient runtime,
                       LongSupplier clock, ReleaseEvidence evidence, ReleaseTransitions transitions) {
     private List<String> members() {
@@ -84,31 +84,59 @@ record ReleaseQueries(SkillPlatformStore store, PlatformManifests manifests, Run
                 revoked ? "" : build, revoked ? build : ""));
     }
 
+    // The sequence alone cannot detect activation, an ACK refresh or revocation during the poll.
+    private record Baseline(ReleaseView row, List<String> members, String desired, String active,
+                            PublishedConnections.Version connections) {}
+
+    private Baseline baseline(ReleaseView row) {
+        return new Baseline(row, members(), store.setting("platform_desired_manifest", null),
+                store.setting("platform_active_manifest", null),
+                new PublishedConnections(store).version(row.seq(), row.releaseId()));
+    }
+
+    private ReleaseView required(long seq) {
+        var row = store.release(seq);
+        if (row == null) throw SkillPlatformRules.notFound("发布不存在");
+        return row;
+    }
+
+    private Baseline head() {
+        long seq = store.latestReleaseSeq();
+        if (seq != 0) return baseline(required(seq));
+        if (store.releaseWatermark() != 0) throw SkillPlatformRules.conflict("缺少发布记录");
+        return null;
+    }
+
+    // An overlapping command wins. Preserve its durable state and withhold stale live observations
+    // (including build offers). No retry loop when the head is changing continuously.
+    private ReleaseView reconcile(Baseline before, ReleaseView row, RuntimeManifestClient.Status polled) {
+        var after = baseline(row);
+        return latest(row, after.members(), after.equals(before) ? polled : null);
+    }
+
     List<ReleaseView> releases() {
-        synchronized (manifests) {
-            var members = members();
-            var status = status();
-            return store.legacy().transaction(() -> {
-                var rows = store.releases();
-                if (rows.isEmpty()) {
-                    if (store.releaseWatermark() != 0) throw SkillPlatformRules.conflict("缺少发布记录");
-                    return List.of();
-                }
-                var latest = latest(rows.getFirst(), members, status);
-                return rows.stream().map(row -> row.seq() == latest.seq() ? latest : row).toList();
-            });
-        }
+        var before = store.legacy().transaction(this::head);
+        if (before == null) return List.of();
+        var polled = status();
+        return store.legacy().transaction(() -> {
+            var rows = store.releases();
+            if (rows.isEmpty()) throw SkillPlatformRules.conflict("缺少发布记录");
+            var current = reconcile(before, rows.getFirst(), polled);
+            return rows.stream().map(row -> row.seq() == current.seq() ? current : row).toList();
+        });
     }
 
     ReleaseView release(long seq) {
-        synchronized (manifests) {
-            var members = members();
-            var status = status();
-            return store.legacy().transaction(() -> {
-                var row = store.release(seq);
-                if (row == null) throw SkillPlatformRules.notFound("发布不存在");
-                return seq == store.latestReleaseSeq() ? latest(row, members, status) : row;
-            });
-        }
+        record Detail(ReleaseView row, Baseline current) {}
+        var detail = store.legacy().transaction(() -> {
+            var row = required(seq);
+            return new Detail(row, seq == store.latestReleaseSeq() ? baseline(row) : null);
+        });
+        if (detail.current() == null) return detail.row();
+        var polled = status();
+        return store.legacy().transaction(() -> {
+            var row = required(seq);
+            return seq == store.latestReleaseSeq() ? reconcile(detail.current(), row, polled) : row;
+        });
     }
 }
