@@ -218,9 +218,9 @@ public class AppConfig {
 
     /** skill 平台拉取客户端：url 空白 → 功能关闭（fetchEnabled 空表，MCP 工具不注入）。 */
     @Bean
-    public SkillPlatformClient skillPlatformClient(OkHttpClient client, AutovoiceProperties props) {
+    public SkillPlatformClient skillPlatformClient(AutovoiceProperties props) {
         AutovoiceProperties.SkillManager sm = props.skillManager();
-        return new SkillPlatformClient(client, sm.url(), sm.serviceToken());
+        return new SkillPlatformClient(sm.url(), sm.serviceToken());
     }
 
     /** 平台 system prompt 运行时快照：registry 刷新写入，LLM 读取（未配置回退 provider 默认）。 */

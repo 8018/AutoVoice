@@ -48,7 +48,7 @@ class NavigationGoldenTest {
                 assertEquals(expected.tool, name);
                 try { assertEquals(expected.args, JSON.readTree(args)); }
                 catch (java.io.IOException e) { throw new AssertionError(e); }
-                if (expected.error != null) throw new com.autovoice.server.businesscatalog.tools.ToolFailure(expected.error);
+                if (expected.error != null) throw new com.autovoice.server.contracts.ToolExecutor.ToolFailure(expected.error);
                 return expected.value;
             }, () -> 0L, ms -> {});
             assertEquals(normalized(row.result), normalized(JSON.readTree(facade.resolve(row.args.toString()))));

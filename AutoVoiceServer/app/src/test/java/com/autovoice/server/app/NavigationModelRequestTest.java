@@ -27,7 +27,7 @@ class NavigationModelRequestTest {
         var original = json.treeToValue(baseline.get("tool"), FunctionTool.class);
         String prompt = "固定导航请求";
         var cfg = new SkillConfig("amap-maps", "map", "", "", "", "", "", true, 1);
-        var platform = new SkillPlatformClient(new OkHttpClient(), "", "") {
+        var platform = new SkillPlatformClient("", "") {
             @Override public List<SkillConfig> fetchEnabled() { return List.of(cfg); }
             @Override public String fetchSystemPrompt() { return prompt; }
             @Override public String fetchChatSystemPrompt() { return null; }

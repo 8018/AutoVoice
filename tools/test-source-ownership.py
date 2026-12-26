@@ -7,11 +7,14 @@ import tempfile
 ROOT = Path(__file__).resolve().parents[1]
 
 
-def check(build, module, script, expected, header="package com.autovoice.safety;"):
+def check(build, module, script, expected, header="package com.autovoice.safety;", compile_task=False):
     base = ROOT / build
     with tempfile.TemporaryDirectory(dir=base / module / "build" / "generated") as td:
         fixture = Path(td)
         (fixture / "Sibling.java").write_text(header + " class Sibling {}\n", encoding="utf8")
+        if compile_task and "generateOwnershipProbe" in script:
+            # Start cold. The provider output does not exist during the first ownership scan.
+            (fixture / "Sibling.java").unlink()
         init = fixture / "probe.gradle"
         init.write_text("""
 gradle.projectsEvaluated {
@@ -25,6 +28,7 @@ gradle.projectsEvaluated {
 """ % (module, fixture.as_posix().replace("'", "\\'"), script), encoding="utf8")
         wrapper = base / ("gradlew.bat" if os.name == "nt" else "gradlew")
         result = subprocess.run([str(wrapper), "-I", str(init), "verifySourceOwnership",
+                                 *([f":{module}:compileJava", "--rerun-tasks"] if compile_task else []),
                                  "-PuseIflytekStub=true", "--console=plain"], cwd=base,
                                 stdout=subprocess.PIPE, stderr=subprocess.STDOUT)
         if result.returncode == 0 or expected.encode() not in result.stdout:
@@ -40,5 +44,38 @@ if __name__ == "__main__":
         check(build, module, "target.tasks.named('compileJava').get().source(externalSources)", "ARCH-GUARD-B04")
         check(build, module, "target.sourceSets.main.java.srcDir(duplicate)", "ARCH-GUARD-B05",
               "/* header */ package com.autovoice. /* split */ safety;")
+        check(build, module, "target.tasks.named('compileJava').get().source(duplicate)", "ARCH-GUARD-B05",
+              r"package com.autovoice.\u0073afety;")
+        # Model an annotation processor emitting a class outside the declared source packages.
+        check(build, module, """
+            def compile = target.tasks.named('compileJava').get()
+            compile.destinationDirectory.set(new File(duplicate, 'classes'))
+            compile.source(new File(duplicate, "Sibling.java"))
+            compile.doLast {
+                def hidden = new File(duplicate, 'Hidden.java')
+                hidden.text = 'package com.autovoice.safety; class Hidden {}'
+                assert javax.tools.ToolProvider.systemJavaCompiler.run(null, null, null,
+                    '-d', compile.destinationDirectory.get().asFile.path, hidden.path) == 0
+            }
+        """, "ARCH-GUARD-B05", header="package internal.probe;", compile_task=True)
+        late = """
+            def out = new File(duplicate, 'late')
+            def gen = target.tasks.register('generateOwnershipProbe') {
+                outputs.dir(out)
+                mustRunAfter(target.rootProject.tasks.named('verifySourceOwnership'))
+                doLast {
+                    out.mkdirs()
+                    new File(out, 'Late.java').text = 'package com.autovoice.safety; class Late {}'
+                }
+            }
+            def compile = target.tasks.named('compileJava').get()
+            compile.destinationDirectory.set(new File(duplicate, 'classes'))
+            compile.source(gen)
+        """
+        check(build, module, late, "ARCH-GUARD-B05", compile_task=True)
+        with tempfile.TemporaryDirectory() as outside:
+            external = Path(outside).as_posix().replace("'", "\\'")
+            check(build, module, late.replace("new File(duplicate,", f"new File('{external}',"),
+                  "ARCH-GUARD-B04", compile_task=True)
         if build == "AutoVoice":
             check(build, module, "target.tasks.named('compileKotlin').get().source(externalSources)", "ARCH-GUARD-B04")

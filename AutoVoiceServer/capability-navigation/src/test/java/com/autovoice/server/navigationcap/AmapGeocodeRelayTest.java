@@ -1,7 +1,7 @@
 package com.autovoice.server.navigationcap;
 
 import com.autovoice.server.contracts.StageGate;
-import com.autovoice.server.businesscatalog.tools.ToolFailure;
+import com.autovoice.server.contracts.ToolExecutor.ToolFailure;
 
 import com.fasterxml.jackson.databind.ObjectMapper;
 import org.junit.jupiter.api.Test;

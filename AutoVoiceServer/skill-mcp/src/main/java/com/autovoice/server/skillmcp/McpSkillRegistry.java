@@ -12,7 +12,7 @@ import com.autovoice.server.contracts.skill.SkillRouter;
 import com.autovoice.server.contracts.FunctionTool.ToolCapability;
 import com.autovoice.server.contracts.ToolExecutor.ToolProvider;
 import com.autovoice.server.contracts.ToolExecutor;
-import com.autovoice.server.businesscatalog.tools.ToolFailure;
+import com.autovoice.server.contracts.ToolExecutor.ToolFailure;
 import com.autovoice.server.contracts.ToolCallTrace;
 import com.fasterxml.jackson.databind.ObjectMapper;
 import org.slf4j.Logger;

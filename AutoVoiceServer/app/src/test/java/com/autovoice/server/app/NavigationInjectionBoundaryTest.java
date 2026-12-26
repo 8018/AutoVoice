@@ -50,7 +50,7 @@ class NavigationInjectionBoundaryTest {
         var client = new OkHttpClient();
         var cfg = new SkillConfig("custom", "fixture", "", "llm", "https://fixture.invalid",
                 "", "", "[]", true, 1, List.of("navigation"));
-        var platform = new SkillPlatformClient(client,"","") {
+        var platform = new SkillPlatformClient("","") {
             @Override public List<SkillConfig> fetchEnabled() { return List.of(cfg); }
             @Override public String fetchSystemPrompt() { return "test"; }
             @Override public String fetchChatSystemPrompt() { return ""; }

@@ -1,7 +1,24 @@
 package com.autovoice.common.api
 
 import com.autovoice.voicecore.AudioReply
-import com.autovoice.voicecore.GatewayMessage
+
+enum class ContentOperation { START, DELTA, COMPLETE, ERROR, INVALID }
+
+data class ContentFrame(
+    val connectionEpoch: Long, val turnId: String, val segmentId: String,
+    val operation: ContentOperation, val text: String, val speech: String?, val sequence: Int,
+)
+
+sealed interface PcmEvent {
+    val connectionEpoch: Long
+    val segmentId: String
+    data class Samples(override val connectionEpoch: Long, override val segmentId: String,
+                       val sequence: Int, val bytes: ByteArray) : PcmEvent
+    data class End(override val connectionEpoch: Long, override val segmentId: String,
+                   val sequence: Int) : PcmEvent
+    data class Failure(override val connectionEpoch: Long, override val segmentId: String,
+                       val error: GatewayTransportException) : PcmEvent
+}
 
 /** Transport-agnostic gateway failure exposed across :common:api boundaries. */
 open class GatewayTransportException(
@@ -17,7 +34,8 @@ interface ContentStreamGatewayPort : AutoCloseable {
     val connectionEpoch: Long?
     fun contentTarget(turnId: String): Pair<Long, String>?
     fun onEpochClosed(epoch: Long, onClosed: (Long, Throwable) -> Unit): AutoCloseable
-    fun register(types: Set<String>, listener: (GatewayMessage) -> Unit): SpeechSubscription
+    fun onNews(listener: (ContentFrame) -> Unit): SpeechSubscription
+    fun onDocument(listener: (ContentFrame) -> Unit): SpeechSubscription
     fun newsStart(segmentId: String, turnId: String, epoch: Long)
     fun travelStart(segmentId: String, turnId: String, epoch: Long)
     fun cancelTurn(segmentId: String, reason: String, epoch: Long)
@@ -32,7 +50,7 @@ interface TtsGatewayPort {
     val supportsPcmTts: Boolean
     suspend fun ensureReady()
     fun requireEpoch(): Long
-    fun register(types: Set<String>, listener: (GatewayMessage) -> Unit): SpeechSubscription
+    fun onPcm(segmentId: String, listener: (PcmEvent) -> Unit): SpeechSubscription
     fun onEpochClosed(epoch: Long, onClosed: (Long, Throwable) -> Unit): AutoCloseable
     fun sendPcmTtsRequest(text: String, ttsId: String, turnId: String?, epoch: Long)
     suspend fun requestAudioTts(text: String, ttsId: String, turnId: String?, epoch: Long): AudioReply

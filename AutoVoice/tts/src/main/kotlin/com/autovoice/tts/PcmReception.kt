@@ -2,10 +2,9 @@ package com.autovoice.tts
 
 import com.autovoice.voicecore.AudioReply
 import com.autovoice.voicecore.AudioStreamEnd
-import com.autovoice.voicecore.GatewayMessage
+import com.autovoice.common.api.PcmEvent
 import com.autovoice.voicecore.StreamingAudioReply
 import java.io.ByteArrayOutputStream
-import java.util.Base64
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.CompletableDeferred
 import kotlinx.coroutines.channels.Channel
@@ -19,23 +18,22 @@ internal class PcmReception(private val id: String) {
     private var expected = 0
     private var complete = false
 
-    @Synchronized fun accept(message: GatewayMessage) {
-        val p = message.payload
-        if (end.isCompleted || p["segmentId"]?.takeIf { it.isJsonPrimitive }?.asString != id) return
+    @Synchronized fun accept(message: PcmEvent) {
+        if (end.isCompleted || message.segmentId != id) return
         try {
-            check(message.type == "tts_response") { "语音合成失败，请查看文字回复" }
-            check(p["mime"].asString == "audio/pcm" && p["seq"].asInt == expected) { "invalid PCM sequence" }
-            val encoded = p["dataBase64"].asString
-            if (p["last"].asBoolean) {
-                check(expected > 0 && encoded.isEmpty()) { "invalid PCM end" }
-                check(cache.size() >= MIN_SPEECH_BYTES) { "合成语音过短，请查看文字回复" }
-                complete = true
-                chunks.close()
-                end.complete(AudioStreamEnd())
-                return
+            when (message) {
+                is PcmEvent.Failure -> return fail(message.error)
+                is PcmEvent.End -> {
+                    check(expected > 0 && message.sequence == expected) { "invalid PCM end" }
+                    check(cache.size() >= MIN_SPEECH_BYTES) { "合成语音过短，请查看文字回复" }
+                    complete = true
+                    chunks.close()
+                    end.complete(AudioStreamEnd())
+                    return
+                }
+                is PcmEvent.Samples -> check(message.sequence == expected) { "invalid PCM sequence" }
             }
-            require(encoded.length in 1..21848)
-            val bytes = Base64.getDecoder().decode(encoded)
+            val bytes = message.bytes
             require(bytes.size in 2..16384 && bytes.size % 2 == 0 && cache.size() + bytes.size <= 8_388_608)
             check(chunks.trySend(bytes).isSuccess) { "PCM buffer full" }
             cache.write(bytes)

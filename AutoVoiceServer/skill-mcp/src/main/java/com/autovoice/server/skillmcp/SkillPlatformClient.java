@@ -23,7 +23,15 @@ public class SkillPlatformClient {
     private final String baseUrl;
     private final String serviceToken;
 
-    public SkillPlatformClient(OkHttpClient client, String baseUrl, String serviceToken) {
+    public SkillPlatformClient(String baseUrl, String serviceToken) {
+        this(DefaultClient.INSTANCE, baseUrl, serviceToken);
+    }
+
+    private static final class DefaultClient {
+        static final OkHttpClient INSTANCE = new OkHttpClient();
+    }
+
+    SkillPlatformClient(OkHttpClient client, String baseUrl, String serviceToken) {
         this.client = client.newBuilder().callTimeout(CALL_TIMEOUT_MS, java.util.concurrent.TimeUnit.MILLISECONDS).build();
         this.baseUrl = baseUrl == null ? "" : baseUrl.trim().replaceAll("/+$", "");
         this.serviceToken = serviceToken;

@@ -59,7 +59,7 @@ class AppConfigSearchProviderTest {
     private static McpSkillRegistry registry(String mode, String key) {
         var secrets = key == null ? null : new AppConfig.AutovoiceProperties.Secrets("", "", "", key, "", "", "", "", "");
         var props = new AppConfig.AutovoiceProperties(null, null, secrets, null, null, null, null);
-        var platform = new SkillPlatformClient(HTTP, "", "") {
+        var platform = new SkillPlatformClient("", "") {
             @Override public List<SkillConfig> fetchEnabled() { return List.of(); }
             @Override public String fetchSystemPrompt() { return null; }
             @Override public String fetchChatSystemPrompt() { return null; }

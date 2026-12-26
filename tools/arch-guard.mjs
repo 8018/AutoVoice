@@ -303,7 +303,10 @@ if (mode === "full") {
       "--tests", "com.autovoice.app.navigation.NavigationEvidenceAdapterTest",
       ":business:test", "--tests", "com.autovoice.business.ContentEpochTest.retiredPortCannotUseAnotherLeasesEpoch",
       "--tests", "com.autovoice.business.ContentEpochTest.retiredTtsCannotSendOrLeaveWaitersOnSharedConnection",
-      "--tests", "com.autovoice.business.navigation.NavigationEditCoordinatorTest", "-PuseIflytekStub=true", "--console=plain"], {
+      "--tests", "com.autovoice.business.navigation.NavigationEditCoordinatorTest",
+      "--tests", "com.autovoice.business.navigation.RoutePreparationTest",
+      ":common:test", "--tests", "com.autovoice.common.GatewayStreamDecoderTest",
+      ":tts:test", "--tests", "com.autovoice.tts.PcmReceptionTest", "-PuseIflytekStub=true", "--console=plain"], {
       cwd: path.join(ROOT, "AutoVoice"),
       env: javaEnv,
       shell: IS_WIN,

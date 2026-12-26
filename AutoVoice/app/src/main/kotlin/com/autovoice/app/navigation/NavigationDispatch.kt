@@ -3,6 +3,7 @@ package com.autovoice.app.navigation
 import com.autovoice.navigation.*
 import com.autovoice.business.navigation.*
 import com.autovoice.business.navigation.NavigationOperation as TripOperation
+import com.autovoice.business.navigation.RouteDecision.Rejected
 import com.google.gson.JsonObject
 import kotlinx.coroutines.CancellationException
 
@@ -11,18 +12,20 @@ internal class NavigationDispatch(
     private val input: NavigationInputController,
     saved: (String) -> Place?,
     private val active: () -> String?,
-    private val embedded: () -> Boolean,
+    embedded: () -> Boolean,
     convertGps: (NavigationTarget) -> NavigationTarget?,
-    private val plan: suspend (MapPlanRequest) -> List<MapRoute>?,
+    plan: suspend (MapPlanRequest) -> List<MapRoute>?,
     query: suspend (Map<String, Any?>) -> JsonObject?,
     private val effects: NavigationEffects,
     private val feedback: (String) -> Unit,
-    private val now: () -> Long = System::currentTimeMillis,
+    now: () -> Long = System::currentTimeMillis,
     private val audit: NavigationOperationTracker? = null,
 ) {
     private val evidence = NavigationEvidenceAdapter(query)
     private val adapter = NavigationWireAdapter(saved)
     private val preparation = TripPreparation(saved, { input.current?.key == it }, convertGps, now = now)
+
+    private val routes = RoutePreparation(preparation, active, embedded, plan, now)
 
     suspend fun dispatch(operation: TripOperation) {
         if (!current(operation)) return
@@ -62,11 +65,8 @@ internal class NavigationDispatch(
         val context = input.contextFor(op) ?: return
         val revised = op.trip.queryRef?.let { evidence.refine(context, it, effect, adapter) }
         if (!current(op)) return
-        val stop = revised?.stops?.singleOrNull()
-        if (revised == null || stop == null || stop.id != effect.stopId || revised.queryRef.isNullOrBlank() ||
-            revised.purpose != op.trip.purpose || revised.requirements != op.trip.requirements ||
-            revised.preferences != op.trip.preferences) return fail(op, "地点信息已变化，请重新查询完整行程")
-        input.complete(op, TripEvent.ResolvedStop(effect.operationId, stop, revised.queryRef))
+        val event = routes.refinement(op, revised) ?: return fail(op, "地点信息已变化，请重新查询完整行程")
+        input.complete(op, event)
     }
 
     private fun TripOperation.snapshot() = TripSnapshot(identity, trip, plan, pathId, replacing)
@@ -85,46 +85,20 @@ internal class NavigationDispatch(
     }
 
     private suspend fun prepare(op: TripOperation) {
-        val snapshot = op.snapshot()
-        val id = op.effect.operationId
-        if (op.replacing != null || active() != null) return fail(op, "当前地图不支持直接替换，请先确认在途导航")
-        fun unsupported() {
-            val message = if (Routing.AVOID_HIGHWAYS in op.trip.requirements)
-                "地图只能尽量少走高速，不能保证避开高速。如需修改，请重新说明行程。"
-            else "地图无法验证全部路线要求，请修改后重新确认"
-            fail(op, message)
+        when (val decision = routes.prepare(op, { current(op) }) { verify(op, it) }) {
+            is RouteDecision.Accepted -> input.complete(op, decision.event)
+            is Rejected -> fail(op, when (decision) {
+                Rejected.ACTIVE_TRIP -> "当前地图不支持直接替换，请先确认在途导航"
+                Rejected.HIGHWAYS -> "地图只能尽量少走高速，不能保证避开高速。如需修改，请重新说明行程。"
+                Rejected.REQUIREMENTS -> "地图无法验证全部路线要求，请修改后重新确认"
+                Rejected.ADDRESS -> "地址或路线已变化，或本机无法转换坐标，请重新确认"
+                Rejected.PREFERENCES -> "当前地图一次只支持一种路线偏好"
+                Rejected.NO_ROUTES -> "没有取得可供选择的本机路线，请重新查询"
+                Rejected.CHANGED -> "行程已变化，请重新确认"
+                Rejected.UNSUPPORTED -> "当前地图无法提供这项路线能力"
+                Rejected.EVIDENCE -> "行程或地点条件已失效，请重新查询"
+            })
         }
-        if (op.trip.requirements.isNotEmpty() && !embedded()) return unsupported()
-        val ready = preparation.prepareTrip(snapshot) as? Preparation.Ready
-            ?: return fail(op, "地址或路线已变化，或本机无法转换坐标，请重新确认")
-        val preview = op.effect !is TripEffect.Prepare
-        var firstPlan: RoutePlan? = null
-        var verified = ready.verified
-        if (op.plan == null && embedded()) {
-            if (op.trip.preferences.size > 1) return fail(op, "当前地图一次只支持一种路线偏好")
-            val preference = op.trip.preferences.singleOrNull()?.let { RoutePreference.valueOf(it.name) }
-                ?: RoutePreference.DEFAULT
-            val request = MapPlanRequest(java.util.UUID.randomUUID().toString(), ready.trip, null, preference,
-                requirements = op.trip.requirements.toSet())
-            val routes = plan(request).orEmpty()
-            if (routes.isEmpty() || routes.size > 3 || routes.distinctBy { it.id }.size != routes.size)
-                return fail(op, "没有取得可供选择的本机路线，请重新查询")
-            val proof = routes.associate { it.id to it.provenRequirements.toSet() }
-                .filterValues { it.containsAll(op.trip.requirements) }
-            if (proof.isEmpty()) return unsupported()
-            val sdk = RoutePlan(request.id, proof.keys.toList(), true, now() + 60_000L)
-            if (!preparation.bindSdkPlan(snapshot, ready, sdk, proof)) return fail(op, "行程已变化，请重新确认")
-            if (preview) {
-                input.complete(op, TripEvent.Planned(id, sdk))
-                return
-            }
-            firstPlan = sdk
-            verified = proof.values.singleOrNull().orEmpty()
-        } else if (preview || (op.plan == null && (op.trip.preferences.isNotEmpty() || op.trip.requirements.isNotEmpty()))) {
-            return fail(op, "当前地图无法提供这项路线能力")
-        }
-        if (!verify(op, snapshot)) return fail(op, "行程或地点条件已失效，请重新查询")
-        input.complete(op, TripEvent.Prepared(id, true, verified, now(), firstPlan))
     }
 
     private fun start(op: TripOperation) {

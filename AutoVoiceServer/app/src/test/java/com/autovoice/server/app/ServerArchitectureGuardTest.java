@@ -56,7 +56,11 @@ class ServerArchitectureGuardTest {
                 import com.autovoice.server.skillmcp.McpSkillRegistry;
                 import com.autovoice.server.contracts.FunctionTool.CapabilityDescriptor;
                 import com.autovoice.server.contracts.skill.RuntimeManifest;
+                import com.autovoice.server.skillmcp.SkillPlatformClient;
+                import com.autovoice.server.skillmcp.McpToolException;
                 class RegistryConsumer {
+                    SkillPlatformClient platform() { return new SkillPlatformClient("", ""); }
+                    RuntimeException failed() { return new McpToolException("error"); }
                     CapabilityDescriptor capability(McpSkillRegistry.RuntimeState s) { return s.capabilities().get(0); }
                     RuntimeManifest.Binding binding(McpSkillRegistry.RuntimeState s) { return s.bindings().get(0); }
                     Object tools(McpSkillRegistry r) { return r.requestTools("llm", java.util.List.of(), ""); }
@@ -70,6 +74,18 @@ class ServerArchitectureGuardTest {
         int result = javax.tools.ToolProvider.getSystemJavaCompiler().run(null, null, null,
                 "-proc:none", "-classpath", String.join(java.io.File.pathSeparator, paths), source.toString());
         assertTrue(result == 0, "[ARCH-GUARD-S20] Remediation: publish immutable registry data on the API classpath.");
+        var dependencies = new java.io.StringWriter();
+        var output = new java.io.PrintWriter(dependencies);
+        int exit = java.util.spi.ToolProvider.findFirst("jdeps").orElseThrow().run(output, output,
+                "--api-only", "-verbose:class", "-filter:none", paths.getFirst());
+        assertTrue(exit == 0, dependencies.toString());
+        for (String line : dependencies.toString().lines().toList()) {
+            if (!line.stripLeading().startsWith("com.autovoice.server.skillmcp.") || !line.contains(" -> ")) continue;
+            String type = line.split(" -> ", 2)[1].stripLeading();
+            assertTrue(type.startsWith("java.") || type.startsWith("com.autovoice.server.contracts.")
+                    || type.startsWith("com.autovoice.server.skillmcp."),
+                    "[ARCH-GUARD-S20] " + line + " Remediation: expose only declared API types.");
+        }
         for (var member : registry.getConstructors()) {
             assertTrue(!member.toGenericString().contains(".businesscatalog."),
                     "[ARCH-GUARD-S20] Remediation: inject capabilities through the tool contract.");

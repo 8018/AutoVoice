@@ -27,7 +27,6 @@ import java.nio.file.Files;
 import java.nio.file.Path;
 import java.sql.Statement;
 import java.util.*;
-import okhttp3.OkHttpClient;
 import org.junit.jupiter.api.*;
 import org.junit.jupiter.api.io.TempDir;
 import org.springframework.web.server.ResponseStatusException;
@@ -81,6 +80,29 @@ class SkillPlatformV1Test {
         assertEquals(car, service.desiredManifest());
         assertEquals(0, service.activeReleaseSeq());
         assertEquals(1, service.retryRelease(1).events().stream().filter(e -> e.type().equals("desired_repaired")).count());
+        runtime.status = new RuntimeManifestClient.Status("active", List.of(
+                installed("gw-east", car), installed("gw-west", car)));
+        assertEquals("active", service.retryRelease(1).status());
+    }
+
+    @Test void retryRejectsWrongBaselineEvenWithCompleteDesiredPointer() {
+        var car = vehicleCandidate().manifest().withRelease(1, "windows");
+        recordRelease(car, null, "wrong", "confirmed");
+        store.setSetting("platform_desired_manifest", canonical(car));
+        store.setSetting("platform_desired_release_seq", "1");
+        int sent = notified.size();
+        assertThrows(ResponseStatusException.class, () -> service.retryRelease(1));
+        assertEquals(sent, notified.size());
+        assertEquals(0, service.activeReleaseSeq());
+    }
+
+    @Test void retryRequiresMatchingReleaseIdentityForEveryReceipt() {
+        var car = vehicleCandidate().manifest().withRelease(1, "windows");
+        recordRelease(car, null, service.activeManifest().contentHash(), "pending");
+        runtime.status = new RuntimeManifestClient.Status("active", List.of(
+                installed("gw-east", car), installed("gw-west", car.withRelease(1, "other"))));
+        assertEquals("partial", service.refreshReceipts(1).status());
+        assertEquals(0, service.activeReleaseSeq());
         runtime.status = new RuntimeManifestClient.Status("active", List.of(
                 installed("gw-east", car), installed("gw-west", car)));
         assertEquals("active", service.retryRelease(1).status());
@@ -980,7 +1002,7 @@ class SkillPlatformV1Test {
         store.setSetting("platform_desired_manifest", canonical(car));
         var wire = JSON.writeValueAsBytes(service.runtimePlatformConfig());
         var config = JSON.readValue(wire, PlatformConfig.class);
-        var client = new SkillPlatformClient(new OkHttpClient(), "", "") {
+        var client = new SkillPlatformClient("", "") {
             @Override public List<SkillConfig> fetchEnabled() { return List.of(); }
             @Override public PlatformConfig fetchPlatformConfig() { return config; }
         };

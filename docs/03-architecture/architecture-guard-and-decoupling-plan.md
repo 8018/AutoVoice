@@ -27,6 +27,13 @@
 > - D3 Java 调用方改用 FunctionTool.ToolCapability 和 ToolExecutor.ToolProvider。McpSkillRegistry.RuntimeState 只返回不可变描述数据，评测读取同一份快照。S20 以不含 business-catalog 的消费者验证编译边界。
 > - D4 / D5 除源码根外，B04、B05 还核对生产编译任务的实际输入。S15 使用 Java 语法树读取包声明。
 > - D6 发布重试在事务内核对最新记录、目标和历史基线，恢复缺失的 desired 投影。未确认的发布仍需等待运行时回执。
+>
+> **#252 后续复查与迁移**
+> - D6 即使 desired 指针与清单完整，重试也要核对父版本、基线和提示词摘要。激活时，每个实例的回执必须与目标和发布记录的序号、发布 ID、内容摘要及构建匹配。
+> - D5 / D4 编译前检查生成输入的归属。守护任务在本次构建的生产编译任务结束后再次扫描，使用 javac 解析 Java 声明，并核对实际类输出目录中的包。负例覆盖冷构建、Unicode 转义和编译器生成类。
+> - D3 Java 客户端改为 `new SkillPlatformClient(baseUrl, serviceToken)`，工具异常改用 `ToolExecutor.ToolFailure`。S20 在最小类路径编译调用者，并用 JDK 的 jdeps 检查整个 skill-mcp 公开 API。业务目录仍通过 contracts-skill 为内置车控工具提供运行时定义。
+> - D1 内容端口改用 `onNews`、`onDocument` 和 `ContentFrame`，合成端口使用 `onPcm(segmentId, listener)` 和 `PcmEvent`。common 解析帧和解码 PCM，业务层按连接代次、会话和序号决定是否接收。A16 检查协议泄漏。
+> - D2 RoutePreparation 决定路线偏好、必选条件证明和有效期，异步核验结束后重新检查操作归属与路线时效。A17 将 SDK 调度和提示文案留在应用层。
 
 >
 > 下文保留原始设计方案与历史基线，当前约束以 shared/architecture 和自动化守护为准。

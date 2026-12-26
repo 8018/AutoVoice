@@ -77,6 +77,11 @@ val verifyServerModuleBoundaries by tasks.registering {
             val pureJdk = (spec["pureJdk"] as? Boolean) ?: false
             val rejectLocalLibraries = (spec["rejectLocalLibraries"] as? Boolean) ?: false
 
+            if (modulePath == ":skill-mcp") {
+                check(sub.configurations.getByName("compileClasspath").allDependencies.none { it.name == "business-catalog" }) {
+                    "[ARCH-GUARD-S20] Remediation: depend on the tool SPI in :contracts."
+                }
+            }
             if (modulePath == ":contracts" || modulePath == ":contracts-skill") {
                 val exported = sub.configurations.getByName("api").allDependencies
                 check(exported.none { it.group == "com.fasterxml.jackson.core" || it.name == "business-catalog" }) {

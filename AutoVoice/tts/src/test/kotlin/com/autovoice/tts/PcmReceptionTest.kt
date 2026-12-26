@@ -1,20 +1,13 @@
 package com.autovoice.tts
 
-import com.autovoice.voicecore.GatewayMessage
-import com.google.gson.JsonObject
+import com.autovoice.common.api.PcmEvent
 import kotlinx.coroutines.test.runTest
 import org.junit.jupiter.api.Assertions.*
 import org.junit.jupiter.api.Test
 
 class PcmReceptionTest {
     private fun frame(seq: Int, last: Boolean = false, id: String = "tts") =
-        GatewayMessage("tts_response", JsonObject().apply {
-            addProperty("segmentId", id)
-            addProperty("seq", seq)
-            addProperty("last", last)
-            addProperty("mime", "audio/pcm")
-            addProperty("dataBase64", if (last) "" else "AQI=")
-        })
+        if (last) PcmEvent.End(1, id, seq) else PcmEvent.Samples(1, id, seq, byteArrayOf(1, 2))
 
     @Test fun sixteenFramesFailWithoutStartingPlaybackOrCaching() = runTest {
         val pcm = PcmReception("tts")
