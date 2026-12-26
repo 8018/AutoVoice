@@ -329,18 +329,28 @@ val verifyModuleGraph by tasks.registering {
             val rejectLocalLibraries = spec["rejectLocalLibraries"] == true ||
                 forbiddenGroups.isNotEmpty() || allowedExternalModules != null
 
-            val production = sub.configurations.filter { config ->
+            // Transport-free modules enforce the same graph on every JVM source set.
+            val transportFree = forbiddenGroups.isNotEmpty()
+            val classpaths = sub.configurations.filter { config ->
                 val name = config.name
-                config.isCanBeResolved && !name.contains("test", ignoreCase = true) &&
+                config.isCanBeResolved && (transportFree || !name.contains("test", ignoreCase = true)) &&
                     (name.endsWith("CompileClasspath", true) || name.endsWith("RuntimeClasspath", true))
             }
             for (suffix in listOf("CompileClasspath", "RuntimeClasspath")) {
-                check(production.any { it.name.endsWith(suffix, true) }) {
+                check(classpaths.any { !it.name.contains("test", true) && it.name.endsWith(suffix, true) }) {
                     "[ARCH-GUARD-A03] Missing production $suffix in $modulePath."
                 }
             }
 
-            for (conf in production) {
+            if (transportFree) {
+                for (name in listOf("testCompileClasspath", "testRuntimeClasspath")) {
+                    check(classpaths.any { it.name == name }) {
+                        "[ARCH-GUARD-A03] Missing test classpath $name in $modulePath."
+                    }
+                }
+            }
+
+            for (conf in classpaths) {
                 val runtime = conf.name.endsWith("RuntimeClasspath", true)
                 if (rejectLocalLibraries) {
                     check(conf.allDependencies.none { it is FileCollectionDependency }) {
@@ -368,7 +378,8 @@ val verifyModuleGraph by tasks.registering {
                     .toSet()
                 // Runtime includes implementation edges of dependencies. Validate every
                 // direct edge against its own owner, without exposing adapters to app compilation.
-                val checkedProjects = if (runtime) {
+                // Transport-free modules also forbid transitive implementation leaks at runtime.
+                val checkedProjects = if (runtime && !transportFree) {
                     result.root.dependencies.filterIsInstance<org.gradle.api.artifacts.result.ResolvedDependencyResult>()
                         .mapNotNull { it.selected.id as? ProjectComponentIdentifier }
                         .filter { it.build.isCurrentBuild }.map { it.projectPath }.toSet() - modulePath
