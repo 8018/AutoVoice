@@ -90,8 +90,10 @@ class NavigationRuntimeTest {
     private val journal = object : MapStartJournal {
         var saved: PendingMapStart? = null
         var writable = true
+        var onWrite: (PendingMapStart?) -> Unit = {}
         override fun read() = saved
         override fun write(value: PendingMapStart?): Boolean {
+            onWrite(value)
             if (!writable) return false
             saved = value
             return true
@@ -822,12 +824,62 @@ class NavigationRuntimeTest {
         assertTrue(uris.isEmpty())
     }
 
+    @Test fun journalReachesDeadline() = assertExpiredWrite(1)
+    @Test fun journalCrossesDeadline() = assertExpiredWrite(5)
+    @Test fun journalCleanupFailureBlocksNewOperations() = assertExpiredWrite(5, cleanupFails = true)
+
+    private fun assertExpiredWrite(delayMs: Long, cleanupFails: Boolean = false) {
+        val current = newRuntime()
+        current.planTrip(MapPlanRequest("plan", trip, null, RoutePreference.DEFAULT)) { assertNotNull(it) }
+        map.routes()
+        main.now = 59_999
+        journal.onWrite = { if (it != null) main.now += delayMs else journal.writable = !cleanupFails }
+        val effects = NavigationEffects(current::dispatchStart, main::elapsedMs)
+        val point = Place("A", "车站", Point(31.1, 121.1, Crs.GCJ02), evidenceRef = "synthetic")
+        val op = com.autovoice.business.navigation.NavigationOperation(
+            com.autovoice.business.api.TaskKey("i", "task", 3),
+            Trip(Purpose.NAVIGATE, listOf(Stop("s", "车站", listOf(point), "A"))),
+            com.autovoice.navigation.TripEffect.Start("one"),
+            com.autovoice.navigation.RoutePlan("plan", listOf("path"), true, 60_000), "path", null)
+        val result = effects.dispatch(op, trip) { true }
+        assertEquals(0, map.starts)
+        assertFalse(result.accepted)
+        assertNull(state.snapshot.starting)
+        assertEquals(NavigationOutcome.REJECTED, samples.single { it.operation == NavigationOperation.TRIP_AUTHORIZATION }.outcome)
+        assertTrue(samples.none { it.operation == NavigationOperation.SDK_SUBMIT })
+        assertFalse(current.dispatchStart("one", trip, "plan", "path") { true }.accepted)
+        journal.writable = true
+        if (cleanupFails) {
+            assertEquals("one", journal.saved?.operationId)
+            assertTrue(state.message.orEmpty().contains("未知"))
+            assertFalse(current.dispatchStart("new", trip, "plan", "path") { true }.accepted)
+        } else {
+            assertNull(journal.saved)
+            assertTrue(current.dispatchStart("new", trip, "plan", "path") { true }.accepted)
+        }
+    }
+
+    @Test fun revokedLeaseDuringWriteRollsBackWithoutSubmitting() {
+        val current = newRuntime()
+        current.planTrip(MapPlanRequest("plan", trip, null, RoutePreference.DEFAULT)) { assertNotNull(it) }
+        map.routes()
+        var authorized = true
+        journal.onWrite = { authorized = false }
+        assertFalse(current.dispatchStart("lease", trip, "plan", "path") { authorized }.accepted)
+        assertNull(journal.saved)
+        assertEquals(0, map.starts)
+        assertTrue(samples.none { it.operation == NavigationOperation.SDK_SUBMIT })
+    }
+
     @Test fun failedRecoveryWritePreventsPhysicalLaunch() {
         val current = newRuntime()
         current.planTrip(MapPlanRequest("sdk", trip, null, RoutePreference.DEFAULT)) { }
         map.routes()
         journal.writable = false
         assertFalse(current.dispatchStart("go", trip, "sdk", "path") { true }.accepted)
+        assertTrue(state.message.orEmpty().contains("未知"))
+        assertNull(state.snapshot.starting)
+        assertTrue(samples.none { it.operation == NavigationOperation.SDK_SUBMIT })
         assertEquals(0, map.starts)
         assertTrue(uris.isEmpty())
     }

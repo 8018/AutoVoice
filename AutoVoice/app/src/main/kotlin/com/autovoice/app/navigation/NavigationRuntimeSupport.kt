@@ -19,12 +19,9 @@ data class NavigationRuntimeUi(
     val externalTrip: NavigationTrip? = null,
 )
 
-internal interface NavigationDispatcher {
-    fun elapsedMs(): Long
+internal interface NavigationDispatcher : MapTimer {
     fun isMainThread(): Boolean
     fun post(task: Runnable)
-    fun postDelayed(task: Runnable, delayMs: Long)
-    fun removeCallbacks(task: Runnable)
     fun clear()
 }
 

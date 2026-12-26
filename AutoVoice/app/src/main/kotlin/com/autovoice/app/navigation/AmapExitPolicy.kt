@@ -10,6 +10,11 @@ internal object AmapExitPolicy {
     fun exit(packageName: String?, id: String?, description: String?): Boolean =
         packageName == PACKAGE && (id == EXIT_ID || description == EXIT_DESCRIPTION)
 
+    /** Handler delays pause in deep sleep. Recheck elapsed time and the route before each tap. */
+    class Authorization(private val issuedAt: Long, private val current: () -> Boolean) {
+        fun valid(now: Long) = now - issuedAt in 0L until 8_500L && current()
+    }
+
     enum class Stage { FIND, VERIFY, CONFIRMED }
     enum class Step { WAIT, EXIT, CONFIRM, GONE, FAILED }
 

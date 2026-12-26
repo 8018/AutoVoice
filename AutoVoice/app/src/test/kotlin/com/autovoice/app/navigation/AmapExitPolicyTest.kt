@@ -10,6 +10,17 @@ import com.autovoice.app.navigation.AmapExitPolicy.Step
 class AmapExitPolicyTest {
     private val amap = AmapExitPolicy.PACKAGE
 
+    @Test fun delayedStopExpiresAcrossSleepAndCannotFollowANewHandoff() {
+        var token = "first"
+        val permission = AmapExitPolicy.Authorization(100) { token == "first" }
+        assertTrue(permission.valid(8_599))
+        assertFalse(permission.valid(8_600))
+        assertFalse(permission.valid(90_100))
+        val next = AmapExitPolicy.Authorization(90_101) { token == "first" }
+        token = "second"
+        assertFalse(next.valid(90_102))
+    }
+
     @Test fun matchesObservedControlsOnlyInAmap() {
         assertTrue(AmapExitPolicy.exit(amap, "com.autonavi.minimap:id/hc_navi_exit_navi_btn", null))
         assertTrue(AmapExitPolicy.exit(amap, null, "退出导航按钮"))

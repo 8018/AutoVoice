@@ -119,20 +119,20 @@ class AmapExitService : AccessibilityService() {
     }
 
     // AMap accepts ACTION_CLICK on its exit wrapper without acting on it.
-    private fun tap(node: AccessibilityNodeInfo, first: Boolean): Boolean {
+    private fun tap(node: AccessibilityNodeInfo, first: Boolean, authorization: AmapExitPolicy.Authorization): Boolean {
         val active = mapRoot() ?: return false
         val target = (if (first) exitButton(active) else confirmation(active)) ?: return false
         if (active.windowId != node.windowId || target != node) return false
-        return gestureAt(target)
+        return gestureAt(target) { authorization.valid(SystemClock.elapsedRealtime()) }
     }
 
-    private fun gestureAt(target: AccessibilityNodeInfo): Boolean {
+    private fun gestureAt(target: AccessibilityNodeInfo, valid: () -> Boolean): Boolean {
         val bounds = Rect().also(target::getBoundsInScreen)
         if (bounds.isEmpty) return false
         val path = Path().apply { moveTo(bounds.exactCenterX(), bounds.exactCenterY()) }
         val gesture = GestureDescription.Builder()
             .addStroke(GestureDescription.StrokeDescription(path, 0, 80)).build()
-        return dispatchGesture(gesture, null, null)
+        return valid() && dispatchGesture(gesture, null, null)
     }
 
     private fun finish(message: String? = null) {
@@ -144,12 +144,12 @@ class AmapExitService : AccessibilityService() {
         if (message != null) Toast.makeText(this, message, Toast.LENGTH_LONG).show()
     }
 
-    private fun begin(deadline: Long) {
-        if (current !== this || pending || SystemClock.uptimeMillis() >= deadline) return
+    private fun begin(authorization: AmapExitPolicy.Authorization) {
+        if (current !== this || pending || !authorization.valid(SystemClock.elapsedRealtime())) return
         pending = true
         restoreOverlay = runCatching { AssistantService.suspendOverlay?.invoke() }.getOrNull()
         Log.i(TAG, "request overlaySuppressed=" + (restoreOverlay != null))
-        handler.postDelayed({ poll(deadline, AmapExitPolicy.Stage.FIND, 0) }, 400L)
+        handler.postDelayed({ poll(authorization, AmapExitPolicy.Stage.FIND, 0) }, 400L)
     }
 
     private data class Preview(val stage: Stage, val button: AccessibilityNodeInfo? = null)
@@ -268,6 +268,7 @@ class AmapExitService : AccessibilityService() {
         val redirect = if (page.stage == Stage.PARKING_REDIRECT) root?.windowId else null
         if (restore != null && policy.restoreOnce(SystemClock.elapsedRealtime(), redirect) && valid()) {
             journal.record(Stage.RESTORE_ROUTE)
+            if (!valid() || policy.expired(SystemClock.elapsedRealtime())) return finish()
             runCatching { restore() }.onFailure { return finish("高德已更改终点，请手动核对路线") }
             return again()
         }
@@ -276,7 +277,7 @@ class AmapExitService : AccessibilityService() {
         val ready = finalPage.button?.takeIf { valid() }
         if (ready == null) journal.record(finalPage.stage)
         if (!policy.claim(SystemClock.elapsedRealtime(), ready?.windowId) || ready == null) return again()
-        val clicked = runCatching { gestureAt(ready) }.getOrDefault(false)
+        val clicked = runCatching { gestureAt(ready) { valid() && policy.withinDeadline(SystemClock.elapsedRealtime()) } }.getOrDefault(false)
         journal.record(if (clicked) Stage.FIRST_SENT else Stage.FIRST_REJECTED)
         handler.postDelayed({ verifyStart(policy, valid, ready) }, 500L)
     }
@@ -304,7 +305,7 @@ class AmapExitService : AccessibilityService() {
             }
             AmapStartPolicy.Retry.TAP -> {
                 if (fresh == null) return finish()
-                val retried = runCatching { gestureAt(fresh) }.getOrDefault(false)
+                val retried = runCatching { gestureAt(fresh) { valid() && policy.withinDeadline(SystemClock.elapsedRealtime()) } }.getOrDefault(false)
                 journal.record(if (retried) Stage.RETRY_SENT else Stage.RETRY_REJECTED)
                 if (!retried) return finish("请在高德手动开始导航")
                 handler.postDelayed({ verifyStart(policy, valid, fresh, afterRetry = true) }, 900L)
@@ -344,19 +345,20 @@ class AmapExitService : AccessibilityService() {
         return false
     }
 
-    private fun poll(deadline: Long, stage: AmapExitPolicy.Stage, observations: Int) {
+    private fun poll(authorization: AmapExitPolicy.Authorization, stage: AmapExitPolicy.Stage, observations: Int) {
         if (!pending || current !== this) return
-        val now = SystemClock.uptimeMillis()
+        if (!authorization.valid(SystemClock.elapsedRealtime())) return finish()
         val root = runCatching { mapRoot() }.getOrNull()
         val exit = root?.let { runCatching { exitButton(it) }.getOrNull() }
         val confirm = if (stage != AmapExitPolicy.Stage.FIND && root != null)
             runCatching { confirmation(root) }.getOrNull() else null
         val outside = stage != AmapExitPolicy.Stage.FIND && root != null && exit == null && confirm == null &&
             runCatching { outsideGuidance(root) }.getOrDefault(false)
-        val step = AmapExitPolicy.next(stage, now >= deadline, root != null, exit != null, confirm != null, outside, observations)
+        val step = AmapExitPolicy.next(stage, !authorization.valid(SystemClock.elapsedRealtime()),
+            root != null, exit != null, confirm != null, outside, observations)
         if (step != AmapExitPolicy.Step.WAIT) Log.i(TAG, "stage=$stage step=$step")
         fun again(next: AmapExitPolicy.Stage, count: Int = 0) {
-            handler.postDelayed({ poll(deadline, next, count) }, 180L)
+            handler.postDelayed({ poll(authorization, next, count) }, 180L)
         }
         when (step) {
             AmapExitPolicy.Step.WAIT -> again(stage, if (outside) observations + 1 else 0)
@@ -365,7 +367,7 @@ class AmapExitService : AccessibilityService() {
                 val node = (if (first) exit else confirm) ?: return finish("高德页面已变化，请重试")
                 val clicked = runCatching {
                     node.refresh() && node.usable() &&
-                        tap(node, first)
+                        tap(node, first, authorization)
                 }.getOrDefault(false)
                 Log.i(TAG, "action=$step accepted=$clicked")
                 if (clicked) again(if (first) AmapExitPolicy.Stage.VERIFY else AmapExitPolicy.Stage.CONFIRMED)
@@ -410,12 +412,13 @@ class AmapExitService : AccessibilityService() {
             return true
         }
 
-        internal fun requestStop(): String {
+        internal fun requestStop(currentTarget: () -> Boolean = { true }): String {
             val service = current ?: return "高德导航辅助未连接，请在无障碍设置中开启或重新开启小麦的高德导航辅助服务"
-            val deadline = SystemClock.uptimeMillis() + 8500L
+            val authorization = AmapExitPolicy.Authorization(SystemClock.elapsedRealtime(), currentTarget)
             service.handler.post {
+                if (service !== current || !authorization.valid(SystemClock.elapsedRealtime())) return@post
                 if (service.starting) service.cancel()
-                service.begin(deadline)
+                service.begin(authorization)
             }
             return "正在请求高德结束导航"
         }
