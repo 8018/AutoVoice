@@ -1,7 +1,6 @@
 package com.autovoice.server.app;
 
 import static org.junit.jupiter.api.Assertions.*;
-import static org.mockito.Mockito.*;
 
 import com.autovoice.server.contracts.*;
 import com.autovoice.server.contracts.skill.*;
@@ -23,22 +22,22 @@ class SkillRuntimePlatformControllerTest {
         var route = new RuntimeManifest.SkillRoute("weather", "umbrella", 2);
         var grant = new RuntimeManifest.SkillGrant("umbrella", "weather",
                 List.of(new RuntimeManifest.SkillTool("weather-src", "maps_weather", 1)));
+        var row = new SkillConfig("weather-src", "天气", "", "llm", "http://unused",
+                "", "", "[]", true, 1, List.of(), "rel-8");
         var config = new PlatformConfig("rel-8", 8, "a".repeat(64), "rel-7", List.of("b".repeat(64)),
                 "业务基础提示词", "闲聊基础提示词", List.of(source), List.of(), List.of(skill),
                 List.of(route), List.of(grant), List.of("revoked-src"),
-                Map.of("weather-src/maps_weather", 1L), Map.of("weather-src", 1L));
+                Map.of("weather-src/maps_weather", 1L), Map.of("weather-src", 1L),
+                Map.of("revoked-src", 1L), Map.of("weather-src", row.fingerprint("rel-8")));
         var client = new SkillPlatformClient("", "") {
             @Override public List<SkillConfig> fetchEnabled() {
-                return List.of(new SkillConfig("weather-src", "天气", "", "llm", "http://unused",
-                        "", "", "[]", true, 1, List.of()));
+                return List.of(row);
             }
             @Override public PlatformConfig fetchPlatformConfig() { return config; }
             @Override public String fetchSystemPrompt() { return "legacy"; }
             @Override public String fetchChatSystemPrompt() { return "legacy chat"; }
         };
-        var session = mock(McpToolSession.class);
-        when(session.tools()).thenReturn(Map.of("maps_weather", tool));
-        when(session.scope()).thenReturn("llm");
+        var session = McpToolSession.replay(row, Map.of("maps_weather", tool), (n, a) -> fail(n));
         try (var registry = new McpSkillRegistry(client, new DirectToolInjector(), new SystemPromptStore(),
                 new ChatSystemPromptStore(), 60000, 5000, (c, timeout) -> session,
                 List.of(new NavigationCapability(null, NavigationSearchPolicy.DEFAULT)))) {

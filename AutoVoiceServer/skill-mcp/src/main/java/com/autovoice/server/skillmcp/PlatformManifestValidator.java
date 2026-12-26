@@ -15,15 +15,20 @@ import java.util.Set;
 final class PlatformManifestValidator {
     private PlatformManifestValidator() {}
 
+    static void validateReleaseIdentity(PlatformConfig next) {
+        if (next.releaseSeq() < 0 || next.releaseId().isBlank() || !next.contentHash().matches("[a-f0-9]{64}")
+                || (next.releaseSeq() <= 1 && !next.parentReleaseId().isEmpty())
+                || next.releaseId().equals(next.parentReleaseId()))
+            throw new IllegalArgumentException("invalid release identity");
+    }
+
     static void validateReleaseTransition(PlatformConfig previous, PlatformConfig next) {
         if (previous.managed() && !next.managed())
             throw new IllegalArgumentException("managed release unavailable; keeping previous snapshot");
         if (!next.managed()) return;
-        if (next.releaseSeq() < 0 || next.releaseId().isBlank() || !next.contentHash().matches("[a-f0-9]{64}")
-                || (next.releaseSeq() <= 1 && !next.parentReleaseId().isEmpty())
-                || (previous.managed() && next.releaseSeq() > 1 && next.parentReleaseId().isBlank())
-                || next.releaseId().equals(next.parentReleaseId()))
-            throw new IllegalArgumentException("invalid release identity");
+        validateReleaseIdentity(next);
+        if (previous.managed() && next.releaseSeq() > 1 && next.parentReleaseId().isBlank())
+            throw new IllegalArgumentException("missing release parent");
         if (!previous.managed()) return;
         if (next.releaseSeq() < previous.releaseSeq())
             throw new IllegalArgumentException("stale release sequence " + next.releaseSeq());

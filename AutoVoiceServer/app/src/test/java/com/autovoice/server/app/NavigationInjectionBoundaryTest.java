@@ -19,7 +19,6 @@ import java.util.*;
 import java.util.concurrent.TimeUnit;
 import java.util.concurrent.atomic.AtomicInteger;
 import static org.junit.jupiter.api.Assertions.*;
-import static org.mockito.Mockito.*;
 
 class NavigationInjectionBoundaryTest {
     private static final ObjectMapper JSON = new ObjectMapper();
@@ -61,9 +60,7 @@ class NavigationInjectionBoundaryTest {
         for (String name : names) tools.put(name,new FunctionTool(name,name,
                 "{\"type\":\"object\",\"properties\":{\"keywords\":{\"type\":\"string\"},\"city\":{\"type\":\"string\"}}}",
                 ToolExecutionTraits.INDEPENDENT_QUERY));
-        var session = mock(McpToolSession.class);
-        when(session.scope()).thenReturn("llm");
-        when(session.tools()).thenReturn(tools);
+        var session = McpToolSession.replay(cfg, tools, (name, args) -> fail("unexpected remote call"));
         var queries = new AtomicInteger();
         var navigation = new NavigationCapability((gate,name,args,maps)->{
             queries.incrementAndGet();

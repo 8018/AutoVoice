@@ -127,4 +127,25 @@ class CredentialRevocationTest {
             assertTrue(registry.runtimeState().sources().isEmpty());
         }
     }
+
+    @Test void missingParentBlocksCatalogueInstallationButNotTrustedRevocation() {
+        try (var registry = registry()) {
+            registry.refresh();
+            var first = registry.currentSnapshot();
+            try (var lease = registry.lease()) {
+                var retained = first.sessions().get(A.id());
+                client.platform = new PlatformConfig("third", 3, "c".repeat(64), "second",
+                        List.of("b".repeat(64)), "", "", List.of(source(A)), List.of(source(B)),
+                        List.of(), List.of(), List.of(), List.of(A.id()), Map.of(),
+                        Map.of(A.id(), 1L, B.id(), 1L), Map.of(A.id(), 2L), Map.of());
+                registry.refresh();
+                assertSame(first, registry.currentSnapshot());
+                assertEquals("rejected", registry.runtimeState().status());
+                assertThrows(McpToolException.class, () -> retained.callTool("alpha_tool", "{}"));
+                assertThrows(McpToolException.class, () -> registry.callTool("alpha_tool", "{}"));
+                assertEquals(0, calls.get());
+                assertEquals("{}", registry.callTool("chat", "beta_tool", "{}"));
+            }
+        }
+    }
 }

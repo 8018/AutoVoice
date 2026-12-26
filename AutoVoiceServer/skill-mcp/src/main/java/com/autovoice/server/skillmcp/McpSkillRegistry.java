@@ -192,9 +192,13 @@ public final class McpSkillRegistry implements AutoCloseable {
             return;
         }
         RegistrySnapshot previous = snapshot;
+        // A trusted manager may be multiple releases ahead. A missing parent prevents
+        // installing its catalogue, but cannot prolong an explicitly revoked lease.
+        if (nextPlatform.managed()) {
+            PlatformManifestValidator.validateReleaseIdentity(nextPlatform);
+            revocations.observe(nextPlatform);
+        }
         PlatformManifestValidator.validateReleaseTransition(previous.platform(), nextPlatform);
-
-        revocations.observe(nextPlatform);
         List<SkillConfig> configs;
         try {
             configs = client.fetchEnabled();

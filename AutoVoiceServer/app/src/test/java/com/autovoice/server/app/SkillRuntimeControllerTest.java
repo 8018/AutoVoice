@@ -9,7 +9,6 @@ import org.junit.jupiter.api.Test;
 import org.springframework.mock.web.MockHttpServletRequest;
 import java.util.*;
 import static org.junit.jupiter.api.Assertions.*;
-import static org.mockito.Mockito.*;
 
 class SkillRuntimeControllerTest {
     @Test void vehicleIdIsRejectedBeforeAnyRemoteConnection() {
@@ -95,7 +94,7 @@ class SkillRuntimeControllerTest {
             @Override public String fetchChatSystemPrompt() {return "chat";}
         };
         try(var registry=new McpSkillRegistry(client,new DirectToolInjector(),new SystemPromptStore(),
-                new ChatSystemPromptStore(),60000,5000,(c,t)->mock(McpToolSession.class),List.of());
+                new ChatSystemPromptStore(),60000,5000,(c,t)->McpToolSession.replay(c,Map.of(),(n,a)->fail(n)),List.of());
             var executor=java.util.concurrent.Executors.newSingleThreadExecutor()) {
             var controller=new SkillRuntimeController(registry,"secret","a","a".repeat(40),
                     "amap",NavigationSearchPolicy.DEFAULT);
@@ -126,14 +125,13 @@ class SkillRuntimeControllerTest {
             @Override public String fetchSystemPrompt() {return "private-prompt";}
             @Override public String fetchChatSystemPrompt() {return "chat";}
         };
-        var session=mock(McpToolSession.class);
-        when(session.tools()).thenReturn(Map.of("maps_geo",new FunctionTool("maps_geo","","{}"),
-                "maps_text_search",new FunctionTool("maps_text_search","","{}")));
+        var tools=Map.of("maps_geo",new FunctionTool("maps_geo","","{}"),
+                "maps_text_search",new FunctionTool("maps_text_search","","{}"));
         boolean[] offline={false};
         try (var registry=new McpSkillRegistry(client,new DirectToolInjector(),new SystemPromptStore(),
                 new ChatSystemPromptStore(),60000,5000,(c,t)->{
                     if (offline[0]) throw new IllegalStateException("unreachable");
-                    return session;
+                    return McpToolSession.replay(c,tools,(n,a)->fail(n));
                 },List.of(new NavigationCapability(null,NavigationSearchPolicy.DEFAULT)))) {
             var controller=new SkillRuntimeController(registry,"test-token","one","a".repeat(40),
                     "amap",NavigationSearchPolicy.DEFAULT);
