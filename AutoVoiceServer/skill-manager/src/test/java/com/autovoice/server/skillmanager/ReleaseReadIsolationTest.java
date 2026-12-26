@@ -308,11 +308,11 @@ class ReleaseReadIsolationTest extends SkillPlatformReleaseFixture {
         confirm(WEATHER, "one");
         activate();
         var original = store.release(1);
-        var members = runtime.members;
-        var drift = whileObserving(() -> service.release(1), () -> runtime.members = List.of("gw-west"));
+        var members = runtime.configuredInstances;
+        var drift = whileObserving(() -> service.release(1), () -> runtime.configuredInstances = List.of("gw-west"));
         assertTrue(drift.liveHealth().anomalies().contains("membership_changed"));
         assertTrue(drift.liveHealth().targets().stream().allMatch(target -> target.ackSeq() == 0));
-        runtime.members = members;
+        runtime.configuredInstances = members;
         var stale = whileObserving(() -> service.releases().getFirst(),
                 () -> service.revokeCredential("amap-maps", "admin", "s"));
         assertEquals(original, store.release(1));

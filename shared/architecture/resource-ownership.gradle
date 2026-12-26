@@ -7,9 +7,6 @@ def inspectResources = { p, processing = null ->
     def allowed = ['src', 'build/generated', 'build/generated-web-resources'].collect { base.resolve(it) }
     def verify = { File file ->
         def path = file.canonicalFile.toPath()
-        // AGP adds the variant's compiled Kotlin metadata to Java resources.
-        if (processing?.name?.endsWith('JavaRes') && path.startsWith(base.resolve('build/tmp/kotlin-classes'))
-                && file.name.endsWith('.kotlin_module')) return
         if (!allowed.any { path.startsWith(it) }) {
             throw new GradleException("[ARCH-GUARD-B06] ${p.path} mounts resource $file. Remediation: consume a shared resource bundle in the module's generated directory.")
         }
@@ -24,7 +21,17 @@ def inspectResources = { p, processing = null ->
     }
     // Catch task-level from(...) and symlinks below an otherwise owned root.
     (processing ? [processing] : p.tasks.withType(ProcessResources)).each { task ->
-        task.source.each(verify)
+        task.source.each { File file ->
+            // AGP merges local Kotlin compiler metadata, including a separate Release descriptor.
+            // Only processing inputs get this treatment. Source roots must always be owned.
+            if (task.name.endsWith('JavaRes')) {
+                def path = file.canonicalFile.toPath()
+                if (path.startsWith(base.resolve('build/tmp/kotlin-classes'))
+                        && file.name.endsWith('.kotlin_module')) return
+                if (path == base.resolve('build/kotlinToolingMetadata/kotlin-tooling-metadata.json')) return
+            }
+            verify(file)
+        }
     }
 }
 

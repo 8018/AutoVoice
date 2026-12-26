@@ -52,8 +52,8 @@ abstract class SkillPlatformReleaseFixture {
             return snapshot;
         }
         @Override public RuntimeManifest verified() { return installation; }
-        volatile List<String> members = List.of("gw-east", "gw-west");
-        @Override public List<String> instanceIds() { return members; }
+        volatile List<String> configuredInstances = List.of("gw-east", "gw-west");
+        @Override public List<String> instanceIds() { return configuredInstances; }
     }
 
     @BeforeEach void setup() throws Exception {
