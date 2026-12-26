@@ -8,6 +8,7 @@ import java.nio.file.Path;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.io.TempDir;
 import org.springframework.test.web.servlet.setup.MockMvcBuilders;
+import org.springframework.web.context.request.RequestContextHolder;
 import org.springframework.web.bind.annotation.*;
 
 class ReadOnlyConnectionTest {
@@ -32,12 +33,21 @@ class ReadOnlyConnectionTest {
         store.setSetting("guard", "original");
         var mvc = MockMvcBuilders.standaloneSetup(new Probe(store)).build();
         for (var request : java.util.List.of(get("/direct"), head("/direct"), get("/indirect"))) {
-            var error = assertThrows(jakarta.servlet.ServletException.class, () -> mvc.perform(request));
-            assertTrue(org.springframework.core.NestedExceptionUtils.getMostSpecificCause(error)
-                    .getMessage().contains("SQLITE_READONLY"), error::getMessage);
+            // MockMvc can exit before restoring the request when a servlet throws.
+            // Do not leave the test worker in a GET context for the next Spring startup.
+            var previous = RequestContextHolder.getRequestAttributes();
+            try {
+                var error = assertThrows(jakarta.servlet.ServletException.class, () -> mvc.perform(request));
+                assertTrue(org.springframework.core.NestedExceptionUtils.getMostSpecificCause(error)
+                        .getMessage().contains("SQLITE_READONLY"), error::getMessage);
+            } finally {
+                RequestContextHolder.setRequestAttributes(previous);
+            }
             mvc.perform(get("/read")).andExpect(content().string("original"));
         }
         mvc.perform(post("/command")).andExpect(content().string("changed"));
         mvc.perform(get("/read")).andExpect(content().string("changed"));
+        store.setSetting("guard", "outside-request");
+        assertEquals("outside-request", store.getSetting("guard").orElseThrow());
     }
 }
