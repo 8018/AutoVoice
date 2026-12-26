@@ -2,6 +2,10 @@ package com.autovoice.business.navigation
 
 /** All ages use monotonic elapsed time. Handler execution may be delayed by deep sleep. */
 object NavigationTiming {
+    // Standalone JVM clients. Android supplies the dispatcher clock, which includes deep sleep.
+    private val origin = kotlin.time.TimeSource.Monotonic.markNow()
+    fun monotonicMs(): Long = origin.elapsedNow().inWholeMilliseconds
+
     const val PLAN_TIMEOUT_MS = 12_000L
     const val EXTERNAL_MEMORY_MS = 4 * 60 * 60 * 1000L
     internal const val SEARCH_RESPONSE_MS = 12_000L

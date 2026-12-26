@@ -43,23 +43,29 @@ record ReleaseEvidence(SkillPlatformStore store, PlatformManifests manifests) {
         return store.latestReleaseSeq() == seq && store.releaseWatermark() == seq;
     }
 
-    void requireRepairable(ReleaseView row, RuntimeManifest desired) {
-        if (!current(row.seq()) || !acknowledged(row, desired)) throw conflict();
+    static boolean activationRecorded(ReleaseView release) {
+        var events = release.events().stream().filter(e -> "active".equals(e.type())).toList();
+        if (events.size() != 1) return false;
+        var data = events.getFirst().data();
+        return release.contentHash().equals(data.path("contentHash").textValue())
+                && release.releaseId().equals(data.path("releaseId").textValue());
+    }
+
+    /** Only missing fields and exact predecessor/current values are recoverable, even across torn writes. */
+    void requireRepairable(ReleaseView row, RuntimeManifest desired, RuntimeManifest parent) {
+        if (!current(row.seq()) || !acknowledged(row, desired) || !activationRecorded(row)) throw conflict();
         for (String kind : List.of("active", "desired")) {
             String prefix = "platform_" + kind + "_";
             String pointer = store.setting(prefix + "release_seq", "");
-            if (!pointer.isBlank() && !pointer.equals(Long.toString(row.seq()))
-                    && !pointer.equals(Long.toString(row.parentSeq() == null ? 0 : row.parentSeq()))) throw conflict();
+            if (!pointer.isEmpty() && !pointer.equals(Long.toString(row.seq()))
+                    && !pointer.equals(Long.toString(parent.releaseSeq()))) throw conflict();
             String raw = store.setting(prefix + "manifest", "");
-            if (raw.isBlank()) continue;
+            if (raw.isEmpty()) continue;
             var old = manifests.parseManifest(raw);
-            if (old == null || (!old.equals(desired) && !(old.releaseSeq() == row.seq() - 1
-                    && old.contentHash().equals(row.baseHash())))) throw conflict();
+            if (!desired.equals(old) && !parent.equals(old)) throw conflict();
         }
         String id = store.setting("platform_active_release_id", "");
-        var parent = row.seq() == 1 ? null : store.release(row.seq() - 1);
-        if (!id.isBlank() && !id.equals(row.releaseId())
-                && !id.equals(parent == null ? "initial" : parent.releaseId())) throw conflict();
+        if (!id.isEmpty() && !id.equals(row.releaseId()) && !id.equals(parent.releaseId())) throw conflict();
     }
 
     private static RuntimeException conflict() {
@@ -72,8 +78,17 @@ record ReleaseEvidence(SkillPlatformStore store, PlatformManifests manifests) {
                 && Long.toString(release.seq()).equals(store.setting("platform_active_release_seq", ""))
                 && release.releaseId().equals(store.setting("platform_active_release_id", ""))
                 && Long.toString(release.seq()).equals(store.setting("platform_desired_release_seq", ""))
-                && release.events().stream().anyMatch(e -> e.type().equals("active")
-                        && release.contentHash().equals(e.data().path("contentHash").asText())
-                        && release.releaseId().equals(e.data().path("releaseId").asText()));
+                && activationRecorded(release);
+    }
+
+    /** The initial release predates the history table. Only its desired projection may be absent. */
+    boolean initial(RuntimeManifest active) {
+        store.legacy().requireTransaction();
+        if (!current(0) || active == null || active.releaseSeq() != 0 || !"initial".equals(active.releaseId())
+                || !"initial".equals(store.setting("platform_active_release_id", ""))
+                || !"0".equals(store.setting("platform_active_release_seq", ""))
+                || !"0".equals(store.setting("platform_desired_release_seq", "0"))) return false;
+        String raw = store.setting("platform_desired_manifest", "");
+        return raw.isEmpty() || active.equals(manifests.parseManifest(raw));
     }
 }

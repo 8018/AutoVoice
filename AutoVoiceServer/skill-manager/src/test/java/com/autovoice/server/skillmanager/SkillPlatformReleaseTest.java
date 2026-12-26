@@ -784,4 +784,32 @@ class SkillPlatformReleaseTest {
         assertNotNull(store.skill("umbrella", 1));
         assertFalse(service.release(1).manifestJson().isBlank());
     }
+
+    @Test void auditFirstReleaseCannotReplaceFutureProjection() throws Exception {
+        setupWeatherSkill();
+        var c = candidate("{\"connections\":[\"amap-maps\"],\"skills\":[\"umbrella\"]}");
+        assertTrue(c.readiness().blockers().contains("missing_regression_evidence"));
+        assertEquals(runtime.installation.snapshotVersion(), c.candidate().manifest().snapshotVersion());
+        String suite = suiteHash();
+        var task = runRegression(c, suite);
+        assertEquals("completed", task.status());
+        assertTrue(task.items().stream().allMatch(i -> i.status().equals("passed")));
+        var readiness = service.readiness(c.candidate().candidateHash());
+        assertTrue(readiness.ready(), readiness.blockers().toString());
+        var summary = service.taskSummary(task.taskId());
+        assertNotNull(summary);
+
+        var foreign = service.activeManifest().withRelease(9,"newer");
+        store.setSetting("platform_desired_release_seq","9");
+        store.setSetting("platform_desired_manifest",SkillPlatformModel.canonical(foreign));
+        assertNull(service.runtimePlatformConfig());
+        int before=notified.size();
+        var rejected = assertThrows(ResponseStatusException.class, () ->
+                service.confirmCandidate(c.candidate().candidateHash(),
+                        new ConfirmRequest(true, "test", "future-pointer", "admin", "s", null)));
+        assertEquals(409, rejected.getStatusCode().value());
+        assertEquals(9,service.desiredManifest().releaseSeq(),"future desired projection overwritten");
+        assertEquals(0,store.latestReleaseSeq());
+        assertEquals(before,notified.size());
+    }
 }

@@ -297,8 +297,7 @@ if (mode === "full") {
       ":skill-manager:test", "--tests", "com.autovoice.server.skillmanager.PlatformArchitectureTest",
       "--tests", "com.autovoice.server.skillmanager.ReleaseTransitionsTest",
       "--tests", "com.autovoice.server.skillmanager.SkillPlatformV1Test",
-      "--tests", "com.autovoice.server.skillmanager.SkillPlatformReleaseTest.fullEvidenceGate*",
-      "--tests", "com.autovoice.server.skillmanager.SkillPlatformReleaseTest.binaryUpgrade*",
+      "--tests", "com.autovoice.server.skillmanager.SkillPlatformReleaseTest",
       ":contracts:test", "--tests", "com.autovoice.server.contracts.TtsProviderMeterTest",
       "--tests", "com.autovoice.server.contracts.ReplyCompatibilityTest", "--console=plain"], {
       cwd: path.join(ROOT, "AutoVoiceServer"),
@@ -313,6 +312,7 @@ if (mode === "full") {
     runCmd(gradlew, ["verifyArchitecture", ":app:testIflytekDebugUnitTest", "--tests", "com.autovoice.app.ClientArchitectureGuardTest",
       "--tests", "com.autovoice.app.navigation.NavigationEvidenceAdapterTest",
       "--tests", "com.autovoice.app.navigation.NavigationRuntimeTest",
+      "--tests", "com.autovoice.app.navigation.NavigationDispatchTest",
       "--tests", "com.autovoice.app.NavigationInputParityTest",
       ":business:test", "--tests", "com.autovoice.business.ContentEpochTest.retiredPortCannotUseAnotherLeasesEpoch",
       "--tests", "com.autovoice.business.ContentEpochTest.retiredTtsCannotSendOrLeaveWaitersOnSharedConnection",

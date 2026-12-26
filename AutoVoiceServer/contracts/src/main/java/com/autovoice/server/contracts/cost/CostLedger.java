@@ -41,7 +41,14 @@ public interface CostLedger {
     }
     record Summary(String date, long cycle, long dailyLimitNanos, long totalLimitNanos, Totals today,
                    Totals cumulative, int level, boolean blocked, List<Row> services, List<Row> members,
-                   List<Invoice> invoices, List<String> alerts) {}
+                   List<Invoice> invoices, List<String> alerts) {
+        public Summary {
+            services = services == null ? List.of() : List.copyOf(services);
+            members = members == null ? List.of() : List.copyOf(members);
+            invoices = invoices == null ? List.of() : List.copyOf(invoices);
+            alerts = alerts == null ? List.of() : List.copyOf(alerts);
+        }
+    }
 
     /** Unavailable implementations must not admit traffic. */
     default boolean reserve(DeviceIdentity id, String attemptId, Quote quote) { throw new UnsupportedOperationException(); }

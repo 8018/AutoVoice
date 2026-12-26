@@ -7,7 +7,7 @@ import com.autovoice.navigation.TripEffect
 /** One instance per task owner. Only the coordinator's committed Start registers a launch. */
 class NavigationEffects(
     private val start: (String, NavigationTrip, String?, String?, () -> Boolean) -> NavigationActionResult,
-    private val nowMs: () -> Long = System::currentTimeMillis,
+    private val nowMs: () -> Long = NavigationTiming::monotonicMs,
 ) {
     private class Launch(
         val operation: NavigationOperation,

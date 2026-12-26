@@ -3,19 +3,59 @@ package com.autovoice.server.contracts;
 import com.fasterxml.jackson.databind.JsonNode;
 import com.fasterxml.jackson.databind.ObjectMapper;
 import java.nio.charset.StandardCharsets;
-import java.util.Set;
+import java.util.*;
 
 /** Strict wire primitives. Never coerce strings, floating point revisions, or booleans. */
-record DialogueJson(JsonNode object) {
+public record DialogueJson() {
     private static final ObjectMapper MAPPER = new ObjectMapper();
     static final long MAX_INTEGER = 9_007_199_254_740_991L;
     static JsonNode node(Object value) {
-        return new DialogueJson(value instanceof JsonNode json ? json : MAPPER.valueToTree(value)).object();
-    }
-    DialogueJson {
+        JsonNode object = value instanceof JsonNode json ? json : MAPPER.valueToTree(value);
         if (object == null || !object.isObject()) throw bad("object required");
         if (object.toString().getBytes(StandardCharsets.UTF_8).length > 65_536) throw bad("payload too large");
+        return object;
     }
+
+    /** Own every JSON container, including nested arrays and objects, preserving order and JSON nulls. */
+    public static Map<String, Object> snapshot(Map<String, ?> source) {
+        return snapshotMap(source, 0, false);
+    }
+
+    static List<Map<String, Object>> snapshotStops(List<Map<String, Object>> stops) {
+        return stops.stream().map(DialogueJson::snapshot).toList();
+    }
+
+    // In-process attributes also hold live SPI handles (clock, connection, invocation).
+    static Map<String, Object> attributes(Map<String, ?> source) {
+        return snapshotMap(source, 0, true);
+    }
+
+    private static Map<String, Object> snapshotMap(Map<?, ?> source, int depth, boolean internal) {
+        var copy = new LinkedHashMap<String, Object>();
+        source.forEach((key, value) -> {
+            if (!(key instanceof String name)) throw bad("non-string key");
+            copy.put(name, snapshotValue(value, depth + 1, internal));
+        });
+        return Collections.unmodifiableMap(copy);
+    }
+
+    private static Object snapshotValue(Object value, int depth, boolean internal) {
+        if (depth > 64) throw bad("cyclic or deeply nested value");
+        if (value instanceof Map<?, ?> map) return snapshotMap(map, depth, internal);
+        if (value instanceof List<?> list)
+            return list.stream().map(item -> snapshotValue(item, depth + 1, internal)).toList();
+        if (internal && value instanceof Set<?> set) {
+            var copy = new LinkedHashSet<>();
+            for (var item : set) copy.add(snapshotValue(item, depth + 1, true));
+            return Collections.unmodifiableSet(copy);
+        }
+        if (internal || value == null || value instanceof String || value instanceof Boolean ||
+                value instanceof Byte || value instanceof Short || value instanceof Integer || value instanceof Long ||
+                value instanceof Float || value instanceof Double || value.getClass() == java.math.BigDecimal.class ||
+                value.getClass() == java.math.BigInteger.class) return value;
+        throw bad("unsupported wire value");
+    }
+
     static void fields(JsonNode node, String... allowed) {
         if (node == null || !node.isObject()) throw bad("object required");
         Set<String> names = Set.of(allowed);

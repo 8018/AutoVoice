@@ -24,7 +24,7 @@ public record Reply(String kind, String text, String speakText, String mime, byt
         public NavigationProposal {
             preferences = List.copyOf(preferences);
             requirements = List.copyOf(requirements);
-            stops = List.copyOf(stops);
+            stops = DialogueJson.snapshotStops(stops);
         }
     }
 

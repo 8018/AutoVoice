@@ -285,7 +285,7 @@ final class SkillPlatformReleaseCoordinator {
                     ? current.status() : health.state();
             boolean changed = !nextStatus.equals(release.status());
             if ("active".equals(nextStatus)) {
-                projection.activate(release, desired);
+                projection.activate(current, desired);
             } else {
                 store.updateReleaseStatus(seq, nextStatus, null);
                 if (changed) {
@@ -317,7 +317,6 @@ final class SkillPlatformReleaseCoordinator {
         if ("active".equals(release.status())) {
             legacy.transaction(() -> {
                 var desired = transitions.activation(release);
-                queries.evidence().requireRepairable(release, desired);
                 if (!queries.evidence().matches(release, desired)) projection.activate(release, desired);
                 if (!queries.publishable(seq)) throw SkillPlatformRules.conflict("发布证据不完整");
                 return null;

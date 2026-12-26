@@ -10,12 +10,15 @@ import org.junit.jupiter.api.Test
 class NavigationInputSessionTest {
     private var active: String? = null
     private var now = 0L
+    private var delayMs = 0L
+    private var onTimeout: (() -> Unit)? = null
     private var shown: NavigationPanel? = null
     private val stops = mutableListOf<String>()
     private val choices = listOf("东站", "西站").mapIndexed { index, name ->
         Place("p$index", name, Point(31.2, 121.5, Crs.GCJ02), evidenceRef = "proof-$index")
     }
     private val session = NavigationInputSession(
+        schedule = { delay, callback -> delayMs = delay; onTimeout = callback; null },
         publish = { shown = it }, dispatch = { error("no start without confirmation") },
         activeTrip = { active }, now = { now }, stopNavigation = { stops += it; "stop" },
         savedPlace = { choices.first().copy(savedVersion = "1", evidenceRef = null) },
@@ -67,5 +70,66 @@ class NavigationInputSessionTest {
         assertTrue(stops.isEmpty())
         say("取消")
         assertNull(session.current)
+    }
+
+    @Test fun auditWallClockChangeMustNotExtendChoiceAfterTimeout() {
+        now = 1_000_000L
+        pause()
+        val timeout = requireNotNull(onTimeout)
+        // Timer reaches its due time after a wall-clock adjustment back past the display instant.
+        now = 999_999L
+        timeout()
+        say("刚才西站选第二个")
+        assertNull(session.current?.context?.trip?.stops?.single()?.selected)
+    }
+
+    @Test fun sleepPastDeadlineRejectsVoiceClickAndAddressBookWithoutTimer() {
+        say("导航到车站", true)
+        val panel = requireNotNull(shown)
+        session.presented(panel)
+        now = delayMs - 1
+        assertNotNull(session.summary())
+        ++now
+        assertNull(session.summary())
+        assertNull(session.takeForAddressBook(panel, "p1"))
+        assertEquals("选择已过期，请重新查询", session.click(panel, "p1"))
+        say("选第二个")
+        assertNull(session.current?.context?.trip?.stops?.single()?.selected)
+    }
+
+    @Test fun resumeKeepsDeadlineAndObsoleteTimersCannotEndReplacement() {
+        pause()
+        val first = requireNotNull(onTimeout)
+        val original = delayMs
+        now += 100
+        say("继续导航")
+        session.presented(requireNotNull(shown))
+        assertEquals(original - 100, delayMs)
+        first()
+        assertNotNull(session.current)
+        val resumed = requireNotNull(onTimeout)
+        session.reset()
+        say("重新导航到车站", true)
+        session.presented(requireNotNull(shown))
+        resumed()
+        assertNotNull(session.current)
+        val latest = requireNotNull(onTimeout)
+        latest()
+        latest()
+        assertNull(session.current)
+    }
+
+    @Test fun immediateStartRequiresEligibleTripAndDisplayedPermission() {
+        for (purpose in Purpose.entries) for (multi in listOf(false, true)) {
+            for (replacing in listOf(null, "old")) for (offered in listOf(false, true)) {
+                val stops = List(if (multi) 2 else 1) { Stop("s$it", "车站", choices) }
+                val state = decide(TripState.empty(), TripEvent.Offer(Trip(purpose, stops), replacing)).next
+                val eligible = purpose == Purpose.NAVIGATE && !multi && replacing == null
+                assertEquals(eligible, state.canOfferStart)
+                val choice = decide(state, TripEvent.Choose("s0", "p1", "turn", offered))
+                assertEquals(eligible && offered, choice.effects.any { it is TripEffect.Prepare })
+                assertFalse(choice.effects.any { it is TripEffect.Start })
+            }
+        }
     }
 }

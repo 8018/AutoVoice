@@ -48,7 +48,7 @@ class TripPreparation(
     private val current: (TaskKey) -> Boolean,
     private val local: (NavigationTarget) -> NavigationTarget?,
     private val gateway: ((Point) -> Point?)? = null,
-    private val now: () -> Long = System::currentTimeMillis,
+    private val now: () -> Long = NavigationTiming::monotonicMs,
 ) {
     private class SdkBinding(
         val snapshot: TripSnapshot, val plan: RoutePlan, val ready: Preparation.Ready,

@@ -168,54 +168,65 @@ final class PlatformManifests {
         try {
             var installed = runtime.installation();
             if (installed == null || installed.buildSha() == null || installed.buildSha().isBlank()) return;
-            if (active.buildSha() != null && !active.buildSha().isBlank() && active.snapshotVersion() > 0) {
-                if (!canRefreshInitialBuild(active, installed)) return;
-                // Reuse the attested projection. Never compile newer drafts during a binary upgrade.
-                String prompts = store.setting("platform_prompts_by_manifest_" + active.contentHash(), "");
-                if (prompts.isBlank()) return;
-                store.setSetting("platform_manifest_by_hash_" + installed.contentHash(), canonical(installed));
-                store.setSetting("platform_prompts_by_manifest_" + installed.contentHash(), prompts);
-                store.setSetting("platform_active_manifest", canonical(installed));
-                return;
-            }
-            ObjectNode changes = JSON.createObjectNode();
-            changes.put("initial", true);
-            var tools = changes.putArray("tools");
-            for (var sources : List.of(active.sources(), active.chatSources())) {
-                for (var source : sources) {
-                    for (var tool : source.tools()) {
-                        tools.addObject().put("connectionId", source.id()).put("name", tool.name());
-                    }
+            store.legacy().transaction(() -> {
+                if (!active.equals(activeManifest()) || !new ReleaseEvidence(store, this).initial(active)) return null;
+                boolean projected = !store.setting("platform_desired_manifest", "").isEmpty();
+                alignVerifiedBuild(active, installed);
+                if (projected && !active.equals(activeManifest()))
+                    store.setSetting("platform_desired_manifest", canonical(activeManifest()));
+                return null;
+            });
+        } catch (RuntimeException ignored) { /* unverified gateway keeps local baseline */ }
+    }
+
+    private void alignVerifiedBuild(RuntimeManifest active, RuntimeManifest installed) {
+        if (active.buildSha() != null && !active.buildSha().isBlank() && active.snapshotVersion() > 0) {
+            if (!canRefreshInitialBuild(active, installed)) return;
+            // Reuse the attested projection. Never compile newer drafts during a binary upgrade.
+            String prompts = store.setting("platform_prompts_by_manifest_" + active.contentHash(), "");
+            if (prompts.isBlank()) return;
+            store.setSetting("platform_manifest_by_hash_" + installed.contentHash(), canonical(installed));
+            store.setSetting("platform_prompts_by_manifest_" + installed.contentHash(), prompts);
+            store.setSetting("platform_active_manifest", canonical(installed));
+            return;
+        }
+        ObjectNode changes = JSON.createObjectNode();
+        changes.put("initial", true);
+        var tools = changes.putArray("tools");
+        for (var sources : List.of(active.sources(), active.chatSources())) {
+            for (var source : sources) {
+                for (var tool : source.tools()) {
+                    tools.addObject().put("connectionId", source.id()).put("name", tool.name());
                 }
             }
-            var connections = changes.putArray("connections");
-            for (var c : store.connections()) connections.add(c.id());
-            changes.putArray("prompts").add("business").add("chat");
-            var skills = changes.putArray("skills");
-            for (var skill : active.skills()) {
-                skills.addObject().put("id", skill.id()).put("revision", skill.revision()).put("action", "update");
-            }
-            String businessRaw = rawPrompt("business");
-            String chatRaw = rawPrompt("chat");
-            var compiled = compiler.compile(null, businessRaw, chatRaw, changes, 0, "initial",
-                    installed.buildSha(), installed.searchProvider(), installed.policy(),
-                    installed.model(), installed.snapshotVersion());
-            if (!compiled.blockers().isEmpty()) return;
-            var manifest = compiled.manifest();
-            store.setSetting("platform_active_manifest", canonical(manifest));
-            store.setSetting("platform_active_release_seq", "0");
-            store.setSetting("platform_active_release_id", "initial");
-            store.setSetting("platform_business_prompt", compiled.businessPrompt());
-            store.setSetting("platform_chat_prompt", compiled.chatPrompt());
-            store.setSetting("platform_business_prompt_raw", businessRaw);
-            store.setSetting("platform_chat_prompt_raw", chatRaw);
-            store.setSetting("platform_manifest_by_hash_" + manifest.contentHash(), canonical(manifest));
-            store.setSetting("platform_prompts_by_manifest_" + manifest.contentHash(),
-                    canonical(Map.of("business", compiled.businessPrompt(), "chat", compiled.chatPrompt())));
-            store.setSetting("platform_release_meta_0", canonical(Map.of(
-                    "prompts", Map.of("business", compiled.businessPrompt(), "chat", compiled.chatPrompt()),
-                    "candidateHash", manifest.contentHash(), "baselineHash", "",
-                    "dependencyHash", compiled.dependencyHash())));
-        } catch (RuntimeException ignored) { /* unverified gateway keeps local baseline */ }
+        }
+        var connections = changes.putArray("connections");
+        for (var c : store.connections()) connections.add(c.id());
+        changes.putArray("prompts").add("business").add("chat");
+        var skills = changes.putArray("skills");
+        for (var skill : active.skills()) {
+            skills.addObject().put("id", skill.id()).put("revision", skill.revision()).put("action", "update");
+        }
+        String businessRaw = rawPrompt("business");
+        String chatRaw = rawPrompt("chat");
+        var compiled = compiler.compile(null, businessRaw, chatRaw, changes, 0, "initial",
+                installed.buildSha(), installed.searchProvider(), installed.policy(),
+                installed.model(), installed.snapshotVersion());
+        if (!compiled.blockers().isEmpty()) return;
+        var manifest = compiled.manifest();
+        store.setSetting("platform_active_manifest", canonical(manifest));
+        store.setSetting("platform_active_release_seq", "0");
+        store.setSetting("platform_active_release_id", "initial");
+        store.setSetting("platform_business_prompt", compiled.businessPrompt());
+        store.setSetting("platform_chat_prompt", compiled.chatPrompt());
+        store.setSetting("platform_business_prompt_raw", businessRaw);
+        store.setSetting("platform_chat_prompt_raw", chatRaw);
+        store.setSetting("platform_manifest_by_hash_" + manifest.contentHash(), canonical(manifest));
+        store.setSetting("platform_prompts_by_manifest_" + manifest.contentHash(),
+                canonical(Map.of("business", compiled.businessPrompt(), "chat", compiled.chatPrompt())));
+        store.setSetting("platform_release_meta_0", canonical(Map.of(
+                "prompts", Map.of("business", compiled.businessPrompt(), "chat", compiled.chatPrompt()),
+                "candidateHash", manifest.contentHash(), "baselineHash", "",
+                "dependencyHash", compiled.dependencyHash())));
     }
 }

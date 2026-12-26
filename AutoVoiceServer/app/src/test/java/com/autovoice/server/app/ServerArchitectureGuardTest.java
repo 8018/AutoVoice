@@ -282,7 +282,7 @@ class ServerArchitectureGuardTest {
                 || name.equals("java.lang.StringBuilder") || name.equals("java.lang.StringBuffer")
                 || type.isAssignableTo(ThreadLocal.class)) return true;
         if (type.isAssignableTo(java.util.Collection.class) || type.isAssignableTo(Map.class))
-            return !component || !type.isInterface();
+            return !component || !Set.of("java.util.List", "java.util.Set", "java.util.Map").contains(name);
         return false;
     }
 
@@ -302,6 +302,7 @@ class ServerArchitectureGuardTest {
                         ") exceeded freeze limit (" + maxTotal + "). " +
                         "Remediation: place new domain/business contracts in a dedicated domain contract module instead of :contracts.");
 
+        ContractCollections.verify(output);
         List<String> unexpectedConcrete = new ArrayList<>();
         for (JavaClass clazz : contracts) {
             // Local anonymous callbacks can only capture final compiler-generated fields.
@@ -342,6 +343,12 @@ class ServerArchitectureGuardTest {
             "enum Policy { ONE; final java.util.List<String> cache = new java.util.ArrayList<>(); }",
             "int[] counter = {0};",
             "record Bytes(byte[] counter) {}",
+            "record State(java.util.Map<String,Integer> values) {}",
+            "record State(java.util.Set<String> values) { public State { java.util.Set.copyOf(values); } }",
+            "record State(java.util.List<String> a, java.util.List<String> b) { public State { a = java.util.List.copyOf(a); } }",
+            "record State(java.util.List<java.util.Map<String,String>> a) { public State { a = java.util.List.copyOf(a); } }",
+            "record State(java.util.List<String> a) { public State { a = java.util.List.copyOf(a); } void mutate(){var b=a; b.clear();} }",
+            "record State(java.util.List<String> a) { public State { a = java.util.Collections.unmodifiableList(a); } }",
             "record Bytes(byte[] counter) { public Bytes { counter = counter.clone(); } }",
             "enum Policy { ONE; final Object state = new java.util.concurrent.atomic.AtomicInteger(); }",
             "record State(java.util.concurrent.atomic.AtomicLong count) {}"
@@ -361,6 +368,23 @@ class ServerArchitectureGuardTest {
         var reads = Set.of("ReleaseQueries", "ReleaseEvidence", "RuntimePlatformFeed", "ReleaseTransitions");
         var seen = new HashSet<String>();
         for (var type : classes) {
+            for (var call : type.getMethodCallsFromSelf()) {
+                String owner = call.getTargetOwner().getSimpleName();
+                String method = call.getTarget().getName();
+                if (owner.equals("ReleaseTransitions") && method.equals("inspectPending")) {
+                    assertTrue(Set.of("ReleaseTransitions.pending", "ReleaseQueries.latest", "ReleaseProjection.repairDesired")
+                            .contains(type.getSimpleName() + "." + call.getOrigin().getName()),
+                            "[ARCH-GUARD-S25] " + call.getDescription()
+                                    + " Remediation: require the committed projection via pending before advancing.");
+                }
+                if (owner.equals("ReleaseProjection") && Set.of("activate", "repairDesired").contains(method)) {
+                    assertTrue(type.getSimpleName().equals("SkillPlatformReleaseCoordinator")
+                            && (call.getOrigin().getName().contains("retryReleaseLocked")
+                            || (method.equals("activate") && call.getOrigin().getName().contains("refreshReceiptsLocked"))),
+                            "[ARCH-GUARD-S25] " + call.getDescription()
+                                    + " Remediation: only explicit retry can repair a projection.");
+                }
+            }
             if (!reads.contains(type.getSimpleName())) continue;
             seen.add(type.getSimpleName());
             for (var call : type.getMethodCallsFromSelf()) {
@@ -487,5 +511,20 @@ class ServerArchitectureGuardTest {
             }
         }
         throw new IllegalStateException("Cannot locate repository root containing shared/architecture/contracts-freeze.json from " + Path.of("").toAbsolutePath());
+    }
+
+    @Test void auditFreezeRejectsStatefulRecord(@org.junit.jupiter.api.io.TempDir Path dir) throws Exception {
+        var file=dir.resolve("Probe.java");
+        Files.writeString(file,"""
+          package com.autovoice.server.contracts;
+          public interface Probe {
+              record Policy(java.util.List<Integer> state) {
+                  public int nextDecision(){state.add(1);return state.size();}
+              }
+          }
+          """);
+        assertTrue(javax.tools.ToolProvider.getSystemJavaCompiler().run(null,null,null,
+                "-proc:none","-d",dir.toString(),file.toString())==0);
+        org.junit.jupiter.api.Assertions.assertThrows(AssertionError.class,()->verifyContracts(dir,35));
     }
 }

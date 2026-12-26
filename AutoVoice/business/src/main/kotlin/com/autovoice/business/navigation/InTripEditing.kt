@@ -15,7 +15,7 @@ class InTripEditing(
     private val publish: (NavigationPanel?) -> Unit,
     private val preview: (String, NavigationTrip, (String?) -> Unit) -> Unit,
     private val commit: (String, NavigationTrip, List<EditEvidence>, TaskKey, Ticket) -> Unit,
-    private val now: () -> Long = { System.nanoTime() / 1_000_000 },
+    private val now: () -> Long = NavigationTiming::monotonicMs,
     private val along: () -> MapSearch? = { null },
     private val searchAlong: ((MapAlongCategory, () -> Boolean, (MapSearch?) -> Unit) -> Unit)? = null,
     private val activeRoute: () -> MapActiveTrip? = { null },

@@ -210,6 +210,7 @@ class MainViewModel internal constructor(
         captureOperationRecorder = { session?.navigationRecorder() },
     )
     private val tripEditing = InTripEditing(
+        now = navigationRuntime.elapsedMs,
         active = { navigationRuntime.activeTrip() ?: navigationRuntime.externalTripKey() },
         external = { navigationRuntime.externalTripKey() != null },
         remaining = navigationRuntime::editableTrip,
@@ -244,6 +245,7 @@ class MainViewModel internal constructor(
     }
 
     private val navigationInput = NavigationInputController(
+        now = navigationRuntime.elapsedMs,
         editing = tripEditing,
         supportsEdit = { session?.navigationGateway?.supportsNavigationEdit == true },
         publish = { panel -> _uiState.update { it.copy(navigationPanel = panel) } },
@@ -274,7 +276,8 @@ class MainViewModel internal constructor(
                 }
             },
             query = { payload -> session?.navigationGateway?.navigationQuery(payload)?.payload },
-            effects = NavigationEffects(navigationRuntime::dispatchStart),
+            now = navigationRuntime.elapsedMs,
+            effects = NavigationEffects(navigationRuntime::dispatchStart, navigationRuntime.elapsedMs),
             feedback = ::showDraftFeedback,
             audit = navigationRuntime.operations,
         )

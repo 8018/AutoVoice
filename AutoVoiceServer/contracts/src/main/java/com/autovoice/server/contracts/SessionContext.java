@@ -1,6 +1,5 @@
 package com.autovoice.server.contracts;
 
-import java.util.Collections;
 import java.util.HashMap;
 import java.util.Map;
 
@@ -16,7 +15,7 @@ public record SessionContext(String sessionId, String language, Map<String, Obje
                              String owner, String resumeToken, long createdAtMs,
                              long lastActiveAtMs, long expiresAtMs) {
     public SessionContext {
-        attrs = attrs == null ? Map.of() : Collections.unmodifiableMap(new HashMap<>(attrs));
+        attrs = attrs == null ? Map.of() : DialogueJson.attributes(attrs);
         owner = owner == null ? "" : owner;
         resumeToken = resumeToken == null ? "" : resumeToken;
     }

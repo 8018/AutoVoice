@@ -18,7 +18,7 @@ internal class NavigationDispatch(
     query: suspend (Map<String, Any?>) -> JsonObject?,
     private val effects: NavigationEffects,
     private val feedback: (String) -> Unit,
-    now: () -> Long = System::currentTimeMillis,
+    now: () -> Long = NavigationTiming::monotonicMs,
     private val audit: NavigationOperationTracker? = null,
 ) {
     private val evidence = NavigationEvidenceAdapter(query)

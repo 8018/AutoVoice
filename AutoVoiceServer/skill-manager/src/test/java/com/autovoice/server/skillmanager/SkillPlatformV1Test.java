@@ -54,12 +54,12 @@ class SkillPlatformV1Test {
     void recoveryRejectsInconsistentEvidence(String defect) {
         var base = service.activeManifest();
         var car = vehicleCandidate().manifest().withRelease(1, "windows");
-        recordRelease(car, null, base.contentHash(), "pending");
+        projectPending(car, null, base.contentHash());
         runtime.status = new RuntimeManifestClient.Status("active", List.of(
                 installed("gw-east", car), installed("gw-west", car)));
         assertEquals("active", service.refreshReceipts(1).status());
         var failed = base.withRelease(2, "disable");
-        recordRelease(failed, 1L, car.contentHash(), "pending");
+        projectPending(failed, 1L, car.contentHash());
         var east = installed("gw-east", failed);
         runtime.status = new RuntimeManifestClient.Status("partial", List.of(east, installed("gw-west", car)));
         assertEquals("partial", service.refreshReceipts(2).status());
@@ -154,7 +154,7 @@ class SkillPlatformV1Test {
 
     @Test void retryRequiresMatchingReleaseIdentityForEveryReceipt() {
         var car = vehicleCandidate().manifest().withRelease(1, "windows");
-        recordRelease(car, null, service.activeManifest().contentHash(), "pending");
+        projectPending(car, null, service.activeManifest().contentHash());
         runtime.status = new RuntimeManifestClient.Status("active", List.of(
                 installed("gw-east", car), installed("gw-west", car.withRelease(1, "other"))));
         assertEquals("partial", service.refreshReceipts(1).status());
@@ -1047,6 +1047,12 @@ class SkillPlatformV1Test {
                 canonical(manifest), status, null, "test", "admin", "session", null, null, runtime.instanceIds());
     }
 
+    private void projectPending(RuntimeManifest manifest, Long parent, String baseHash) {
+        recordRelease(manifest, parent, baseHash, "pending");
+        store.setSetting("platform_desired_manifest", canonical(manifest));
+        store.setSetting("platform_desired_release_seq", Long.toString(manifest.releaseSeq()));
+    }
+
     private RuntimeManifestClient.Receipt installed(String instance, RuntimeManifest manifest) {
         return new RuntimeManifestClient.Receipt(instance, "active", BUILD, manifest.releaseSeq() + 1,
                 manifest.contentHash(), "", manifest.releaseSeq(), manifest.releaseId());
@@ -1080,12 +1086,12 @@ class SkillPlatformV1Test {
     @Test void vehicleRollbackAndRecoveryUseCodeCatalogWithoutConnectionRows() throws Exception {
         var base = service.activeManifest();
         var car = vehicleCandidate().manifest().withRelease(1, "windows");
-        recordRelease(car, null, base.contentHash(), "pending");
+        projectPending(car, null, base.contentHash());
         runtime.status = new RuntimeManifestClient.Status("active", List.of(
                 installed("gw-east", car), installed("gw-west", car)));
         assertEquals("active", service.refreshReceipts(1).status());
         var failed = base.withRelease(2, "disable");
-        recordRelease(failed, 1L, car.contentHash(), "pending");
+        projectPending(failed, 1L, car.contentHash());
         runtime.status = new RuntimeManifestClient.Status("partial", List.of(
                 installed("gw-east", failed), installed("gw-west", car)));
         assertEquals("partial", service.refreshReceipts(2).status());
@@ -1151,7 +1157,7 @@ class SkillPlatformV1Test {
     private RuntimeManifest activateVehicleRelease() {
         var base = service.activeManifest();
         var car = vehicleCandidate().manifest().withRelease(1, "windows");
-        recordRelease(car, null, base.contentHash(), "pending");
+        projectPending(car, null, base.contentHash());
         runtime.status = new RuntimeManifestClient.Status("active", List.of(
                 installed("gw-east", car), installed("gw-west", car)));
         assertEquals("active",service.refreshReceipts(1).status());
@@ -1181,7 +1187,7 @@ class SkillPlatformV1Test {
         var initial=service.activeManifest();
         var car=activateVehicleRelease();
         var disable=initial.withRelease(2,"disable");
-        recordRelease(disable, 1L, car.contentHash(), "pending");
+        projectPending(disable, 1L, car.contentHash());
         runtime.status=new RuntimeManifestClient.Status("active",List.of(installed("gw-east",disable),installed("gw-west",disable)));
         assertEquals("active",service.refreshReceipts(2).status());
         store.setSetting("platform_desired_manifest",canonical(car));
@@ -1270,7 +1276,7 @@ class SkillPlatformV1Test {
         var initial=service.activeManifest();
         var car=activateVehicleRelease();
         var disable=initial.withRelease(2,"disable");
-        recordRelease(disable,1L,car.contentHash(),"pending");
+        projectPending(disable, 1L, car.contentHash());
         runtime.status=new RuntimeManifestClient.Status("active",List.of(installed("gw-east",disable),installed("gw-west",disable)));
         assertEquals("active",service.refreshReceipts(2).status());
         assertEquals(2,service.runtimePlatformConfig().releaseSeq());
@@ -1306,7 +1312,7 @@ class SkillPlatformV1Test {
     }
     @Test void changingAnomaliesVisibleWhileStillPartial() {
         var car=vehicleCandidate().manifest().withRelease(1,"windows");
-        recordRelease(car,null,service.activeManifest().contentHash(),"pending");
+        projectPending(car, null, service.activeManifest().contentHash());
         runtime.status=new RuntimeManifestClient.Status("partial",List.of(installed("gw-east",car)));
         assertEquals("partial",service.refreshReceipts(1).status());
         runtime.status=new RuntimeManifestClient.Status("partial",List.of(installed("gw-east",car),
@@ -1380,5 +1386,207 @@ class SkillPlatformV1Test {
         runtime.status = null;
         assertEquals("unverified", service.release(1).liveHealth().state());
         assertNotNull(service.runtimePlatformConfig());
+    }
+
+    @Test void auditRetryRejectsForeignPredecessorWithSameHash() {
+        var initial = service.activeManifest();
+        activateVehicleRelease();
+        var foreign = initial.withRelease(0,"foreign");
+        assertEquals(initial.contentHash(),foreign.contentHash());
+        store.setSetting("platform_desired_manifest",canonical(foreign));
+        store.setSetting("platform_desired_release_seq","0");
+        assertNull(service.runtimePlatformConfig());
+        assertConflict(() -> service.retryRelease(1));
+        assertEquals("foreign",service.desiredManifest().releaseId(),"unverified identity was silently replaced");
+        assertNull(service.runtimePlatformConfig());
+    }
+
+    @Test void auditConflictingActivationProof() {
+        var car = activateVehicleRelease();
+        store.addReleaseEvent(1L,"active","","","",Map.of("contentHash",car.contentHash(),"releaseId","other"));
+        assertNull(service.runtimePlatformConfig(), "contradictory activations served");
+        assertConflict(() -> service.retryRelease(1));
+        assertFalse(service.bookkeepingReleaseAllowed());
+    }
+
+    @Test void auditPendingCannotBypassBlockedProjection() {
+        var initial=service.activeManifest();
+        var car=vehicleCandidate().manifest().withRelease(1,"windows");
+        recordRelease(car,null,initial.contentHash(),"pending");
+        store.setSetting("platform_desired_manifest",canonical(initial));
+        store.setSetting("platform_desired_release_seq","0");
+        runtime.status=new RuntimeManifestClient.Status("active",List.of(installed("gw-east",car),installed("gw-west",car)));
+        assertFalse(service.release(1).liveHealth().feedBlocker().isEmpty());
+        var before = store.release(1);
+        assertConflict(() -> service.refreshReceipts(1));
+        assertEquals(before, store.release(1));
+        assertEquals(0,service.activeReleaseSeq(),"refresh performed implicit projection repair");
+    }
+
+    private static void assertConflict(Runnable action) {
+        var error = assertThrows(ResponseStatusException.class, action::run);
+        assertEquals(409, error.getStatusCode().value());
+    }
+
+    @Test void initialPublicationAndFeedAgreeOnEveryProjectionCombination() {
+        var base = service.activeManifest();
+        var future = canonical(base.withRelease(9, "foreign"));
+        var foreign = canonical(base.withRelease(0, "foreign"));
+        var bodies = List.of("", canonical(base), foreign, future, "{", "null", " ");
+        var pointers = List.of("0", "9", "invalid", "-1", "00");
+        for (String body : bodies) for (String pointer : pointers) {
+            store.setSetting("platform_desired_manifest", body);
+            store.setSetting("platform_desired_release_seq", pointer);
+            boolean expected = (body.isEmpty() || body.equals(canonical(base))) && pointer.equals("0");
+            assertEquals(expected, service.runtimePlatformConfig() != null);
+            assertEquals(expected, service.bookkeepingReleaseAllowed());
+            assertEquals(body, store.setting("platform_desired_manifest", ""));
+            assertEquals(0, store.latestReleaseSeq());
+        }
+    }
+
+    @Test void projectionMatrixSeparatesInspectionRepairAndAdvancement() {
+        var base = service.activeManifest();
+        var car = vehicleCandidate().manifest().withRelease(1, "windows");
+        projectPending(car, null, base.contentHash());
+        var manifests = new PlatformManifests(store, runtime, null);
+        var transitions = new ReleaseTransitions(store, manifests);
+        var members = runtime.instanceIds();
+        var bodies = List.of(canonical(car), canonical(base), "", canonical(base.withRelease(0, "foreign")),
+                canonical(car.withRelease(1, "foreign")), canonical(car.withRelease(9, "future")), "{", "null", " ");
+        var pointers = List.of("1", "0", "", "9", "-1", "01", "bad", " ");
+        legacy.transaction(() -> {
+            for (String state : ReleaseTransitions.OPEN) {
+                store.updateReleaseStatus(1, state, null);
+                for (int i = 0; i < bodies.size(); ++i) for (int j = 0; j < pointers.size(); ++j) {
+                    store.setSetting("platform_desired_manifest", bodies.get(i));
+                    store.setSetting("platform_desired_release_seq", pointers.get(j));
+                    if (i < 3 && j < 3) {
+                        assertEquals(i == 0 && j == 0, transitions.inspectPending(1, members).projected());
+                    } else assertConflict(() -> transitions.inspectPending(1, members));
+                    if (i == 0 && j == 0) assertEquals(car, transitions.pending(1, members).manifest());
+                    else assertConflict(() -> transitions.pending(1, members));
+                }
+            }
+            return null;
+        });
+    }
+
+    @Test void recoveryAndRefreshCannotRepairAnIncompleteProjection() {
+        var base = service.activeManifest();
+        var car = vehicleCandidate().manifest().withRelease(1, "windows");
+        recordRelease(car, null, base.contentHash(), "partial");
+        int sent = notified.size();
+        var before = store.release(1);
+        for (var receipts : List.of(List.of(installed("gw-east", base), installed("gw-west", car)),
+                                    List.of(installed("gw-east", car), installed("gw-west", car)))) {
+            runtime.status = new RuntimeManifestClient.Status("active", receipts);
+            assertConflict(() -> service.recoverRelease(1, new RecoverRequest(true, "check", "admin", "session")));
+            assertConflict(() -> service.refreshReceipts(1));
+            assertConflict(service::runtimePlatformConfig);
+            assertFalse(service.bookkeepingReleaseAllowed());
+            assertEquals(before, store.release(1));
+            assertEquals(1, store.latestReleaseSeq());
+            assertEquals(sent, notified.size());
+        }
+        var repaired = service.retryRelease(1);
+        assertEquals("active", repaired.status());
+        assertEquals(1, repaired.events().stream().filter(e -> e.type().equals("desired_repaired")).count());
+        assertEquals(sent + 1, notified.size());
+    }
+
+    @Test void activeRepairChecksBothProjectionsAgainstThePersistedNonInitialParent() {
+        var base = service.activeManifest();
+        var car = activateVehicleRelease();
+        var next = base.withRelease(2, "disable");
+        projectPending(next, 1L, car.contentHash());
+        runtime.status = new RuntimeManifestClient.Status("active", List.of(
+                installed("gw-east", next), installed("gw-west", next)));
+        assertEquals("active", service.refreshReceipts(2).status());
+        var before = store.release(2);
+        for (var slot : List.of("active", "desired")) {
+            String key = "platform_" + slot + "_manifest";
+            store.setSetting(key, canonical(car.withRelease(1, "foreign")));
+            assertConflict(() -> service.retryRelease(2));
+            assertEquals(before, store.release(2));
+            store.setSetting(key, canonical(car));
+            assertEquals("active", service.retryRelease(2).status());
+            assertEquals(canonical(next), store.setting(key, ""));
+        }
+    }
+
+    @org.junit.jupiter.params.ParameterizedTest
+    @org.junit.jupiter.params.provider.ValueSource(strings = {"missing", "duplicate", "wrongHash", "empty", "premature"})
+    void activationProofMustBeUniqueAndMatchPhase(String defect) throws Exception {
+        var car = vehicleCandidate().manifest().withRelease(1, "windows");
+        projectPending(car, null, service.activeManifest().contentHash());
+        runtime.status = new RuntimeManifestClient.Status("active", List.of(
+                installed("gw-east", car), installed("gw-west", car)));
+        boolean pending = defect.equals("premature");
+        if (!pending) assertEquals("active", service.refreshReceipts(1).status());
+        if (defect.equals("missing")) {
+            try (var db = legacy.connect(); var sql = db.createStatement()) {
+                assertEquals(1, sql.executeUpdate("DELETE FROM platform_release_events WHERE type='active'"));
+            }
+        } else store.addReleaseEvent(1L, "active", "", "", "", defect.equals("empty") ? Map.of()
+                : Map.of("releaseId", car.releaseId(), "contentHash",
+                        defect.equals("wrongHash") ? "invalid" : car.contentHash()));
+        var before = store.release(1);
+        if (pending) {
+            assertConflict(() -> service.refreshReceipts(1));
+            assertConflict(service::runtimePlatformConfig);
+        } else {
+            assertNull(service.runtimePlatformConfig());
+            assertFalse(service.refreshReceipts(1).liveHealth().feedBlocker().isEmpty());
+        }
+        assertFalse(service.bookkeepingReleaseAllowed());
+        assertConflict(() -> service.retryRelease(1));
+        assertEquals(before, store.release(1));
+    }
+
+    @Test void startupAlignmentWillNotRewriteAnUnverifiedInitialProjection() {
+        var base = service.activeManifest();
+        var stale = canonical(base.withRelease(7, "future"));
+        store.setSetting("platform_desired_manifest", stale);
+        // Trigger the initial compiler path as on a legacy installation.
+        var draft = RuntimeManifest.create("gw-east", "", 0, 0, "ok", "",
+                List.of(), List.of(), List.of(), "amap", Map.of(), DeepSeekLlmProvider.MODEL).withRelease(0, "initial");
+        store.setSetting("platform_active_manifest", canonical(draft));
+        service.alignInitialBaselineBuild();
+        assertEquals(stale, store.setting("platform_desired_manifest", ""));
+        assertEquals(draft, service.activeManifest());
+        store.setSetting("platform_desired_manifest", canonical(draft));
+        service.alignInitialBaselineBuild();
+        assertEquals(BUILD, service.activeManifest().buildSha());
+        assertEquals(service.activeManifest(), service.desiredManifest());
+        assertNotNull(service.runtimePlatformConfig());
+    }
+
+    @Test void activeProjectionMatrixDistinguishesServingFromExplicitRepair() {
+        var initial = service.activeManifest();
+        var car = activateVehicleRelease();
+        var row = store.release(1);
+        var evidence = new ReleaseEvidence(store, new PlatformManifests(store, runtime, null));
+        // Each field independently holds the committed value, predecessor, absence or a conflict.
+        var fields = List.of("platform_active_manifest", "platform_desired_manifest", "platform_active_release_seq",
+                "platform_desired_release_seq", "platform_active_release_id");
+        var bodies = List.of(canonical(car), canonical(initial), "", canonical(initial.withRelease(0, "foreign")));
+        var pointers = List.of("1", "0", "", "9");
+        var ids = List.of("windows", "initial", "", "foreign");
+        var values = List.of(bodies, bodies, pointers, pointers, ids);
+        legacy.transaction(() -> {
+            for (int mask = 0; mask < 1024; ++mask) {
+                boolean conflict = false;
+                for (int i = 0; i < fields.size(); ++i) {
+                    int state = (mask >> (2 * i)) & 3;
+                    if (state == 3) conflict = true;
+                    store.setSetting(fields.get(i), values.get(i).get(state));
+                }
+                assertEquals(mask == 0, evidence.matches(row, car), "field mask " + mask);
+                if (conflict) assertConflict(() -> evidence.requireRepairable(row, car, initial));
+                else evidence.requireRepairable(row, car, initial);
+            }
+            return null;
+        });
     }
 }
