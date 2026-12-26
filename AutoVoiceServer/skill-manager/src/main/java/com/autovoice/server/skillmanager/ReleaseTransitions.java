@@ -217,14 +217,19 @@ record ReleaseTransitions(SkillPlatformStore store, PlatformManifests manifests)
         return allUnverified ? "unverified" : "pending";
     }
 
-    static void requireRecoverable(Checked checked, List<RuntimeManifestClient.Receipt> receipts) {
+    void requireRecoverable(Checked checked, List<RuntimeManifestClient.Receipt> receipts) {
+        var connections = new PublishedConnections(store);
+        var degraded = connections.revoked(checked.manifest())
+                ? connections.withoutRevoked(checked.manifest(), checked.business(), checked.chat()) : null;
         var release = checked.release();
         var targets = release.targets().stream().map(TargetView::instanceId).sorted().toList();
         if (!targets.equals(receipts.stream().map(RuntimeManifestClient.Receipt::instanceId).sorted().toList()))
             throw inconsistent();
         for (var receipt : receipts) {
             if (receipt.state() == null || !Set.of("active", "observed", "pending", "mismatch").contains(receipt.state())
-                    || (!matches(checked.predecessor(), receipt) && !matches(checked.manifest(), receipt)))
+                    || (!matches(checked.predecessor(), receipt) && !matches(checked.manifest(), receipt)
+                        && !("pending".equals(receipt.state()) && "credential_revoked".equals(receipt.reason())
+                            && matches(degraded, receipt))))
                 throw SkillPlatformRules.conflict("实例版本、发布 ID 或构建无法核实，停止自动恢复");
         }
     }

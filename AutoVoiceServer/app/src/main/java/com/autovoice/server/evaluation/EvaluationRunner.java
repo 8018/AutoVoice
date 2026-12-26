@@ -140,7 +140,7 @@ final class EvaluationRunner {
                 .equals(manifest.capabilities()) || state.sources().size()!=manifest.sources().size()) return false;
         if ((!manifest.skills().isEmpty() || !manifest.routes().isEmpty()) && state.platform().managed()) {
             var platform = state.platform();
-            if (!platform.skills().equals(manifest.skills()) || !platform.routes().equals(manifest.routes())
+            if (!state.chatSources().equals(manifest.chatSources()) || !platform.skills().equals(manifest.skills()) || !platform.routes().equals(manifest.routes())
                     || !platform.grants().equals(manifest.grants())
                     || platform.releaseSeq() != manifest.releaseSeq()
                     || !platform.releaseId().equals(manifest.releaseId())) return false;
@@ -158,8 +158,9 @@ final class EvaluationRunner {
     private McpSkillRegistry registry(Run<JsonNode> run, EvaluationSources sources, Clock clock, NavigationSearchPolicy policy) {
         var m = run.manifest();
         var catalog = new LinkedHashMap<String,RuntimeManifest.Source>();
-        for (var source : m.sources()) {
-            if (catalog.put(source.id(),source)!=null) throw new IllegalArgumentException("duplicate source");
+        for (var group : List.of(m.sources(), m.chatSources())) {
+            for (var source : group)
+                if (catalog.put(source.id(),source)!=null) throw new IllegalArgumentException("duplicate source");
         }
         var platform = new SkillPlatformClient("","") {
             public List<SkillConfig> fetchEnabled() {

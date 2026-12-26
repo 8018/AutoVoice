@@ -49,7 +49,7 @@ public final class SkillPlatformService implements AutoCloseable {
                 new ReleaseEvidence(store, manifests), new ReleaseTransitions(store, manifests));
         this.releaseCoordinator = new SkillPlatformReleaseCoordinator(
                 manifests, legacy, store, compiler, evaluation, runtime, effectiveNotifier, clock, queries);
-        this.sources = new SkillConnections(manifests, store, releaseCoordinator, effectiveNotifier);
+        this.sources = new SkillConnections(manifests, store, effectiveNotifier);
         this.catalog = new SkillPlatformCatalogService(manifests, releaseCoordinator, legacy, store, sources);
         if (!store.migrated()) migrator.migrate();
         ensureInitialArtifacts();
@@ -104,6 +104,10 @@ public final class SkillPlatformService implements AutoCloseable {
         return catalog.changeLifecycle(id, action, confirmed, actor, sessionId);
     }
     public void deleteRevision(String id, int revision) { catalog.deleteRevision(id, revision); }
+    ConnectionView rotateCredential(String id, ConnectionInput input, String actor, String session) {
+        return sources.rotateCredential(id, input, actor, session);
+    }
+
     public ConnectionView saveConnection(ConnectionInput input) { return sources.saveConnection(input); }
     public ImportResult importTools(String connectionId, List<ToolInfo> discovered) {
         return sources.importTools(connectionId, discovered);
@@ -134,7 +138,6 @@ public final class SkillPlatformService implements AutoCloseable {
     CandidateView candidateView(Candidate candidate) { return releaseCoordinator.candidateView(candidate); }
     public List<CandidateView> candidates() { return releaseCoordinator.candidates(); }
     boolean bookkeepingReleaseAllowed() { return releaseCoordinator.bookkeepingReleaseAllowed(); }
-    void projectConnections() { releaseCoordinator.projectConnections(); }
 
     ReleaseView confirmBuild(long seq, String expectedBuild, String actor, String session) {
         return releaseCoordinator.confirmBuild(seq, expectedBuild, actor, session);

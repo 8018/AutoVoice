@@ -37,16 +37,13 @@ record RuntimePlatformFeed(SkillPlatformStore store, PlatformManifests manifests
         var accepted = new ArrayList<String>();
         if (!initial && release.baseHash() != null && !release.baseHash().isBlank()) accepted.add(release.baseHash());
         if (!accepted.contains(desired.contentHash())) accepted.add(desired.contentHash());
-        var revoked = new ArrayList<String>();
+        var revoked = store.revocationWatermarks();
+        var fingerprints = new TreeMap<String, String>();
+        for (var config : new PublishedConnections(store).read(desired, revoked))
+            fingerprints.put(config.id(), config.fingerprint(desired.releaseId()));
         var sourceRevisions = new LinkedHashMap<String, Long>();
         for (var source : desired.sources()) sourceRevisions.put(source.id(), source.revision());
         for (var source : desired.chatSources()) sourceRevisions.put(source.id(), source.revision());
-        for (var connection : store.connections()) {
-            if (connection.revoked()) revoked.add(connection.id());
-            if (!sourceRevisions.containsKey(connection.id())) {
-                sourceRevisions.put(connection.id(), (long) connection.revision());
-            }
-        }
         var toolRevisions = new LinkedHashMap<String, Long>();
         for (var skill : desired.skills()) {
             for (var binding : skill.bindings()) toolRevisions.put(binding.key(), binding.toolRevision());
@@ -56,6 +53,7 @@ record RuntimePlatformFeed(SkillPlatformStore store, PlatformManifests manifests
                         : store.release(release.parentSeq()).releaseId(),
                 accepted, business, chat,
                 desired.sources(), desired.chatSources(), desired.skills(), desired.routes(), desired.grants(),
-                revoked, toolRevisions, sourceRevisions);
+                revoked.keySet().stream().filter(id -> sourceRevisions.getOrDefault(id, 0L) <= revoked.get(id))
+                        .sorted().toList(), toolRevisions, sourceRevisions, revoked, fingerprints);
     }
 }

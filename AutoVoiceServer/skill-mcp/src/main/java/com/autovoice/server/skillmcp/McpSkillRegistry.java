@@ -26,7 +26,6 @@ import java.util.List;
 import java.util.Map;
 import java.util.Objects;
 import java.util.Set;
-import java.util.concurrent.ConcurrentHashMap;
 import java.util.concurrent.CopyOnWriteArrayList;
 import java.util.function.BiFunction;
 
@@ -55,18 +54,19 @@ public final class McpSkillRegistry implements AutoCloseable {
     private List<InstalledSource> installed = List.of();
     private String lastRefreshStatus = "starting";
     /** Credential ids emergency-revoked by the platform; checked even by in-flight leases. */
-    private final Set<String> revokedConnections = ConcurrentHashMap.newKeySet();
+    private final CredentialRevocations revocations = new CredentialRevocations();
     private final List<DenialEvent> denials = new CopyOnWriteArrayList<>();
 
     /** No endpoint, authentication, transport or mutable sessions leave the registry. */
     record InstalledSource(String id, long revision, String scope, List<String> declarations,
                                   List<FunctionTool> tools, boolean connected, String kind) {}
     public record RuntimeState(long version, long createdAtMs, String status, String systemPrompt,
-                               List<RuntimeManifest.Source> sources,
+                               List<RuntimeManifest.Source> sources, List<RuntimeManifest.Source> chatSources,
                                List<FunctionTool.CapabilityDescriptor> capabilities,
                                List<RuntimeManifest.Binding> bindings, PlatformConfig platform) {
         public RuntimeState {
             sources = List.copyOf(sources);
+            chatSources = List.copyOf(chatSources);
             capabilities = List.copyOf(capabilities);
             bindings = List.copyOf(bindings);
         }
@@ -82,6 +82,8 @@ public final class McpSkillRegistry implements AutoCloseable {
             current = snapshot;
             sources = installed;
             status = lastRefreshStatus;
+            if ("ok".equals(status) && current.sessions().values().stream()
+                    .anyMatch(session -> revocations.blocks(session.config()))) status = "revoked";
         }
         // Never call extension code while holding the publication monitor.
         var bound = new LinkedHashMap<String, ToolCapability.Binding>();
@@ -106,10 +108,17 @@ public final class McpSkillRegistry implements AutoCloseable {
 
     /** Explicit emergency revocation is effective immediately for in-flight leases too. */
     public void revokeCredential(String connectionId) {
-        if (connectionId != null && !connectionId.isBlank()) revokedConnections.add(connectionId);
+        revocations.revoke(connectionId);
     }
 
-    public Set<String> revokedConnections() { return Set.copyOf(revokedConnections); }
+    public Set<String> revokedConnections() {
+        var current = snapshot;
+        var denied = new LinkedHashSet<>(revocations.ids());
+        current.sessions().forEach((id, session) -> {
+            if (!revocations.blocks(session.config())) denied.remove(id);
+        });
+        return Set.copyOf(denied);
+    }
 
     public McpSkillRegistry(SkillPlatformClient client, ToolInjector injector,
                             SystemPromptStore promptStore, long pollMs, long connectTimeoutMs,
@@ -173,14 +182,6 @@ public final class McpSkillRegistry implements AutoCloseable {
     }
 
     private void refreshInternal() {
-        List<SkillConfig> configs;
-        try {
-            configs = client.fetchEnabled();
-        } catch (IOException e) {
-            LOG.warn("skill platform pull failed, keep {} sessions", snapshot.sessions().size(), e);
-            synchronized (publication) { lastRefreshStatus = "unreachable"; }
-            return; // 平台不可达：保留旧快照
-        }
         PlatformConfig nextPlatform;
         try {
             var fetched = client.fetchPlatformConfig();
@@ -193,6 +194,16 @@ public final class McpSkillRegistry implements AutoCloseable {
         RegistrySnapshot previous = snapshot;
         PlatformManifestValidator.validateReleaseTransition(previous.platform(), nextPlatform);
 
+        revocations.observe(nextPlatform);
+        List<SkillConfig> configs;
+        try {
+            configs = client.fetchEnabled();
+        } catch (IOException e) {
+            LOG.warn("skill platform pull failed, keep {} sessions", snapshot.sessions().size(), e);
+            synchronized (publication) { lastRefreshStatus = "unreachable"; }
+            return; // 平台不可达：保留旧快照
+        }
+        PlatformManifestValidator.validateConnections(nextPlatform, configs, client.isEnabled(), revocations);
         Map<String, McpToolSession> next = new LinkedHashMap<>();
         Map<String, McpToolSession> nextOwners = new LinkedHashMap<>();
         Map<String, ToolCapability.Binding> bindings = new LinkedHashMap<>();
@@ -205,6 +216,11 @@ public final class McpSkillRegistry implements AutoCloseable {
                 if (DeviceActionCatalog.isVehicleSource(cfg.id()))
                     throw new IllegalArgumentException("reserved device source " + cfg.id());
                 var session = pool.connect(cfg, next);
+                if (session != null) {
+                    if (nextPlatform.managed() && !cfg.equals(session.config()))
+                        throw new IllegalArgumentException("unexpected session configuration");
+                    session.guard(revocations);
+                }
                 var tools = session == null ? Map.<String,FunctionTool>of() : session.tools();
                 var scope = cfg.normalizedScope();
                 for (String name : tools.keySet()) {
@@ -247,34 +263,34 @@ public final class McpSkillRegistry implements AutoCloseable {
                     prompt != null ? prompt : previous.systemPrompt(),
                     chatPrompt != null ? chatPrompt : previous.chatSystemPrompt(), System.currentTimeMillis(),
                     nextPlatform, drifted, bindingSources);
-            var declaredLlm = new LinkedHashMap<String, RuntimeManifest.Source>();
+            var declaredSources = new LinkedHashMap<String, RuntimeManifest.Source>();
             for (var declared : nextPlatform.sources()) {
-                if ("llm".equals(declared.scope())) declaredLlm.put(declared.id(), declared);
+                declaredSources.put(declared.id(), declared);
             }
+            for (var declared : nextPlatform.chatSources()) declaredSources.put(declared.id(), declared);
             List<InstalledSource> projectionList = new ArrayList<>();
             for (var c : configs) {
-                if (!c.enabled() || !"llm".equals(c.normalizedScope())) continue;
+                if (!c.enabled() || (!nextPlatform.managed() && !"llm".equals(c.normalizedScope()))) continue;
                 var session = next.get(c.id());
                 if (nextPlatform.managed()) {
-                    var declared = declaredLlm.get(c.id());
+                    var declared = declaredSources.get(c.id());
                     if (declared == null || !declared.connected() || DeviceActionCatalog.KIND.equals(declared.effectiveKind())) continue;
                     var verifiedTools = declared.tools().stream().filter(t -> {
                         String key = declared.id() + "/" + t.name();
                         if (drifted.contains(key) || session == null) return false;
                         var discovered = session.tools().get(t.name());
-                        return discovered != null && Objects.equals(discovered.description(), t.description())
-                                && Objects.equals(discovered.parametersJson(), t.parametersJson());
-                    }).toList();
-                    projectionList.add(new InstalledSource(declared.id(), declared.revision(), declared.scope(),
-                            declared.declarations(), verifiedTools, session != null && !verifiedTools.isEmpty()
-                            || session != null && declared.tools().isEmpty(), declared.kind()));
+                        return t.equals(discovered);
+                    }).map(t -> session.tools().get(t.name())).toList();
+                    var actual = session.config();
+                    projectionList.add(new InstalledSource(actual.id(), actual.updatedAt(), actual.scope(),
+                            actual.capabilities(), verifiedTools, verifiedTools.size() == declared.tools().size(), declared.kind()));
                 } else {
                     projectionList.add(new InstalledSource(c.id(), c.updatedAt(), c.normalizedScope(), c.capabilities(),
                             session == null ? List.of() : List.copyOf(session.tools().values()), session != null, null));
                 }
             }
             if (nextPlatform.managed()) {
-                for (var declared : declaredLlm.values()) {
+                for (var declared : declaredSources.values()) {
                     if (!DeviceActionCatalog.KIND.equals(declared.effectiveKind()) || !declared.connected()) continue;
                     var verifiedTools = declared.tools().stream()
                             .filter(t -> !drifted.contains(declared.id() + "/" + t.name())
@@ -288,10 +304,8 @@ public final class McpSkillRegistry implements AutoCloseable {
             synchronized (publication) {
                 snapshot = candidate;
                 installed = projection;
-                revokedConnections.clear();
-                revokedConnections.addAll(nextPlatform.revokedConnections());
                 lastRefreshStatus = prompt == null || projection.stream().anyMatch(s -> !s.connected())
-                        || !drifted.isEmpty() ? "degraded" : "ok";
+                        || !drifted.isEmpty() ? "degraded" : nextPlatform.hasRevokedSources() ? "revoked" : "ok";
             }
         } catch (RuntimeException failure) {
             pool.discard(previous, next);
@@ -444,7 +458,8 @@ public final class McpSkillRegistry implements AutoCloseable {
             if (allowed != null) deny(scope, name, "no_owner", range, skillId);
             throw new McpToolException("no " + scope + " skill owns tool: " + name);
         }
-        if (ownerSource != null && revokedConnections.contains(ownerSource)) {
+        var origin = ownerSource == null ? null : current.sessions().get(ownerSource);
+        if (origin != null && revocations.blocks(origin.config())) {
             deny(scope, name, "credential_revoked", range, skillId);
             throw new McpToolException("credential revoked for source " + ownerSource);
         }
@@ -456,6 +471,7 @@ public final class McpSkillRegistry implements AutoCloseable {
             throw new McpToolException("selected tool is not approved read-only: " + name);
         try {
             trace.stages().start();
+            if (origin != null) revocations.check(origin.config());
             if (bound == null) return owner.callTool(name, args, trace.stages());
             return invocation == null ? bound.execute(args, trace)
                     : invocation.execute(bound, current.version(), args, trace);

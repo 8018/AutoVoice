@@ -95,6 +95,7 @@ final class SkillPlatformReleaseCoordinator {
             store.setReleaseConfirmed(next, clock.getAsLong());
             store.setSetting("platform_desired_manifest", canonical(manifest));
             store.setSetting("platform_desired_release_seq", Long.toString(next));
+            projection.projectConnections(manifest);
             store.addReleaseEvent(next, "build_confirmed", actor, SkillPlatformRules.safeSession(session), reason,
                     Map.of("oldBuild", active.buildSha(), "newBuild", expectedBuild, "targets", targets));
             transitions.pending(next, targets);
@@ -157,17 +158,26 @@ final class SkillPlatformReleaseCoordinator {
         }
         if (runtime == null) throw SkillPlatformRules.conflict("无法核实目标实例");
         var status = runtime.status();
-        if (status == null || !"active".equals(status.state()) || status.instances() == null || status.instances().isEmpty()) {
+        var connections = new PublishedConnections(store);
+        boolean replacing = connections.revoked(active);
+        if (status == null || !(replacing ? "pending" : "active").equals(status.state())
+                || status.instances() == null || status.instances().isEmpty()) {
             throw SkillPlatformRules.conflict("目标实例未处于一致生效基线");
         }
+        var baseline = replacing ? connections.withoutRevoked(active, manifests.promptForManifest(active, "business"),
+                manifests.promptForManifest(active, "chat")) : active;
         RuntimeManifest installedBaseline = null;
         if (activeSeq == 0) {
             try { installedBaseline = runtime.installation(); } catch (RuntimeException ignored) {}
         }
         var targets = new TreeSet<String>();
         for (var receipt : status.instances()) {
-            if (!"active".equals(receipt.state()) || !(ReleaseTransitions.matches(active, receipt)
-                    || (activeSeq == 0 && ReleaseTransitions.matches(installedBaseline, receipt)))) {
+            boolean valid = replacing
+                    ? "pending".equals(receipt.state()) && "credential_revoked".equals(receipt.reason())
+                        && ReleaseTransitions.matches(baseline, receipt)
+                    : "active".equals(receipt.state()) && (ReleaseTransitions.matches(active, receipt)
+                        || (activeSeq == 0 && ReleaseTransitions.matches(installedBaseline, receipt)));
+            if (!valid) {
                 throw SkillPlatformRules.conflict("目标实例摘要或构建与基线不一致: " + receipt.instanceId());
             }
             if (!targets.add(receipt.instanceId())) {
@@ -190,6 +200,8 @@ final class SkillPlatformReleaseCoordinator {
         var committed = legacy.transaction(() -> {
             if (!queries.publishable(activeSeq)) throw SkillPlatformRules.conflict("发布基线已变化");
             var releaseManifest = candidate.manifest().withRelease(seq, releaseId);
+            if (connections.revoked(releaseManifest) || connections.revoked(active) != replacing)
+                throw SkillPlatformRules.conflict("连接凭据已撤销，请重新确认候选");
             manifests.storeManifestArtifacts(releaseManifest, prompts.get("business"), prompts.get("chat"));
             store.setSetting("platform_release_meta_" + seq, canonical(Map.of(
                     "prompts", prompts, "candidateHash", candidateHash, "baselineHash", active.contentHash(),
@@ -204,7 +216,7 @@ final class SkillPlatformReleaseCoordinator {
             store.setSetting("platform_desired_manifest", canonical(releaseManifest));
             store.setSetting("platform_desired_release_seq", Long.toString(release.seq()));
             updateRawPrompts(candidate.changes(), prompts);
-            projectConnections();
+            projection.projectConnections(releaseManifest);
             store.addReleaseEvent(release.seq(), "confirmed", request.actor(),
                     SkillPlatformRules.safeSession(request.sessionId()), request.reason(),
                     Map.of("candidateHash", candidateHash, "baselineHash", active.contentHash(),
@@ -303,8 +315,6 @@ final class SkillPlatformReleaseCoordinator {
         });
     }
 
-    void projectConnections() { projection.projectConnections(); }
-
     ReleaseView retryRelease(long seq) {
         synchronized (manifests) {
             return retryReleaseLocked(seq);
@@ -318,6 +328,7 @@ final class SkillPlatformReleaseCoordinator {
             legacy.transaction(() -> {
                 var desired = transitions.activation(release);
                 if (!queries.evidence().matches(release, desired)) projection.activate(release, desired);
+                else projection.projectConnections(desired);
                 if (!queries.publishable(seq)) throw SkillPlatformRules.conflict("发布证据不完整");
                 return null;
             });
@@ -362,7 +373,7 @@ final class SkillPlatformReleaseCoordinator {
         var status = runtime.status();
         var receipts = status == null || status.instances() == null
                 ? List.<RuntimeManifestClient.Receipt>of() : List.copyOf(status.instances());
-        ReleaseTransitions.requireRecoverable(checked, receipts);
+
         long seq = store.latestReleaseSeq() + 1;
         String releaseId = "recover-" + failedSeq + "-" + predecessor.contentHash().substring(0, 8) + "-" + seq;
         var business = manifests.promptForManifest(predecessor, "business");
@@ -380,6 +391,9 @@ final class SkillPlatformReleaseCoordinator {
         var committed = legacy.transaction(() -> {
             var current = transitions.pending(failedSeq, members);
             if (!current.equals(checked)) throw SkillPlatformRules.conflict("恢复基线已变化");
+            transitions.requireRecoverable(current, receipts);
+            if (new PublishedConnections(store).revoked(predecessor))
+                throw SkillPlatformRules.conflict("前序连接凭据已撤销");
             var recoveryManifest = predecessor.withRelease(seq, releaseId);
             manifests.storeManifestArtifacts(recoveryManifest, businessPrompt, chatPrompt);
             store.setSetting("platform_release_meta_" + seq, canonical(Map.of(
@@ -396,6 +410,7 @@ final class SkillPlatformReleaseCoordinator {
             store.setSetting("platform_desired_release_seq", Long.toString(created.seq()));
             store.setSetting("platform_business_prompt", businessPrompt);
             store.setSetting("platform_chat_prompt", chatPrompt);
+            projection.projectConnections(recoveryManifest);
             store.addReleaseEvent(created.seq(), "recovery_requested", request.actor(),
                     SkillPlatformRules.safeSession(request.sessionId()), request.reason(),
                     Map.of("failedReleaseSeq", failedSeq, "predecessorSeq", parentSeq,
