@@ -9,14 +9,17 @@ import java.nio.charset.StandardCharsets;
 import java.security.MessageDigest;
 
 /**
- * 平台鉴权：/api/skills/** 与 /api/admin/**（除 login/logout）要求
- * 服务端会话 cookie（D03b，由 AdminSessionStore 校验与撤销）
- * 或 X-Skill-Service-Token 二选一通过。
+ * 认证身份由服务端判定。运行时投影只接受服务令牌，管理会话读取脱敏视图。
  */
 public class AdminAuthInterceptor implements HandlerInterceptor {
 
     public static final String SERVICE_TOKEN_HEADER = "X-Skill-Service-Token";
 
+    @java.lang.annotation.Retention(java.lang.annotation.RetentionPolicy.RUNTIME)
+    @java.lang.annotation.Target(java.lang.annotation.ElementType.METHOD)
+    @interface GatewayList {}
+
+    static final String GATEWAY = AdminAuthInterceptor.class.getName() + ".gateway";
     private final AdminSessionStore sessions;
     private final String serviceToken;
 
@@ -28,9 +31,21 @@ public class AdminAuthInterceptor implements HandlerInterceptor {
     @Override
     public boolean preHandle(HttpServletRequest request, HttpServletResponse response, Object handler)
             throws Exception {
-        if (checkServiceToken(request) || checkSessionCookie(request.getCookies())) {
-            return true;
-        }
+        boolean gateway = checkServiceToken(request);
+        request.setAttribute(GATEWAY, gateway);
+        if (handler instanceof org.springframework.web.method.HandlerMethod method) {
+            if (SkillPlatformRuntimeController.class.isAssignableFrom(method.getBeanType())) {
+                if (gateway) return true;
+                if (checkSessionCookie(request.getCookies())) {
+                    response.setStatus(403);
+                    return false;
+                }
+            } else if (SkillController.class.isAssignableFrom(method.getBeanType())) {
+                response.setHeader("Cache-Control", "no-store");
+                if (gateway && method.hasMethodAnnotation(GatewayList.class)) return true;
+                if (checkSessionCookie(request.getCookies())) return true;
+            } else if (gateway || checkSessionCookie(request.getCookies())) return true;
+        } else if (gateway || checkSessionCookie(request.getCookies())) return true;
         response.setStatus(401);
         response.setContentType("application/json; charset=utf-8");
         response.getWriter().write("{\"error\":\"unauthorized\"}");
@@ -40,7 +55,7 @@ public class AdminAuthInterceptor implements HandlerInterceptor {
     private boolean checkServiceToken(HttpServletRequest request) {
         String given = request.getHeader(SERVICE_TOKEN_HEADER);
         // 先拒空：空 header 绝不等于任何配置 token（防 token 侧为空的静默开门）
-        return given != null && !given.isEmpty() && MessageDigest.isEqual(
+        return !serviceToken.isBlank() && given != null && !given.isBlank() && MessageDigest.isEqual(
                 given.getBytes(StandardCharsets.UTF_8), serviceToken.getBytes(StandardCharsets.UTF_8));
     }
 

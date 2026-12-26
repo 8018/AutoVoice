@@ -6,6 +6,7 @@ include(":contracts", ":contracts-skill", ":contracts-invite", ":business-catalo
 include(":skill-mcp", ":capability-navigation")
 include(":skill-manager")
 include(":agent-loop")
+include(":contracts-asr", ":contracts-dialogue", ":contracts-tools")
 include(":navigation-domain", ":navigation-model")
 include(":business-dialogue")
 include(":speech-classic")

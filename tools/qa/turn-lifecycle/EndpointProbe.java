@@ -2,6 +2,7 @@ package com.autovoice.server.gateway;
 
 import com.autovoice.server.businesscatalog.NavigationTurns;
 import com.autovoice.server.contracts.*;
+import com.autovoice.server.contracts.dialogue.Reply;
 import org.springframework.web.socket.*;
 import java.util.*;
 import java.util.concurrent.*;

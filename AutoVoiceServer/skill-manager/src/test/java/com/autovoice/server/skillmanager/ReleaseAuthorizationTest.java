@@ -54,6 +54,7 @@ class ReleaseAuthorizationTest extends SkillPlatformReleaseFixture {
         var original = initial.withRelease(1, "first");
         store.createRelease(original.releaseId(), 0L, initial.contentHash(), original.contentHash(), original.contentHash(),
                 SkillPlatformModel.canonical(original), "pending", null, "first", "admin", "s", null, null, members);
+        SkillPlatformReleaseFixture.migratedCommand(store, original, initial.contentHash());
         store.setSetting("platform_desired_manifest", SkillPlatformModel.canonical(original));
         store.setSetting("platform_desired_release_seq", "1");
         gateway.status = new RuntimeManifestClient.Status("active",

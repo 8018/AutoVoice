@@ -12,7 +12,7 @@ import java.util.List;
 import java.util.Map;
 import java.util.concurrent.atomic.AtomicInteger;
 
-import com.autovoice.server.contracts.FunctionTool;
+import com.autovoice.server.contracts.tools.FunctionTool;
 
 class McpSkillRegistryTest {
 

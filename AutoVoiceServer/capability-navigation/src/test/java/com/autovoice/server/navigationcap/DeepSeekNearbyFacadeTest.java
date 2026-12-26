@@ -1,9 +1,9 @@
 package com.autovoice.server.navigationcap;
 
 import com.autovoice.server.contracts.StageGate;
-import com.autovoice.server.contracts.ToolExecutor.ToolFailure;
+import com.autovoice.server.contracts.tools.ToolExecutor.ToolFailure;
 
-import com.autovoice.server.contracts.FunctionTool;
+import com.autovoice.server.contracts.tools.FunctionTool;
 import com.fasterxml.jackson.databind.ObjectMapper;
 import okhttp3.OkHttpClient;
 import okhttp3.mockwebserver.Dispatcher;

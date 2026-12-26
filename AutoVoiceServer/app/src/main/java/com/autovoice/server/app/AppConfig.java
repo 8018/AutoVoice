@@ -3,7 +3,7 @@ package com.autovoice.server.app;
 import org.springframework.beans.factory.annotation.Value;
 import com.autovoice.server.safety.SafetySync;
 import com.autovoice.server.businesscatalog.speech.OnlineSpeechProvider;
-import com.autovoice.server.contracts.TtsProvider;
+import com.autovoice.server.contracts.dialogue.TtsProvider;
 import com.autovoice.server.contracts.telemetry.TelemetryRecorder;
 import com.autovoice.server.gateway.VoiceGatewayHandler;
 import com.autovoice.server.nlu.NluService;
@@ -362,14 +362,14 @@ public class AppConfig {
                                                    TelemetryRecorder recorder,
                                                    com.autovoice.server.businesscatalog.NavigationRoutePreview routePreview) {
         return voiceGatewayHandler(online,tts,nlu,registry,props,recorder,routePreview,
-                com.autovoice.server.contracts.BusinessDialogue.NONE);
+                com.autovoice.server.contracts.dialogue.BusinessDialogue.NONE);
     }
 
     public VoiceGatewayHandler voiceGatewayHandler(OnlineSpeechProvider online,
             TtsProvider tts, NluService nlu, SessionRegistry registry,
             AutovoiceProperties props, TelemetryRecorder recorder,
             com.autovoice.server.businesscatalog.NavigationRoutePreview routePreview,
-            com.autovoice.server.contracts.BusinessDialogue businessDialogue) {
+            com.autovoice.server.contracts.dialogue.BusinessDialogue businessDialogue) {
         return voiceGatewayHandler(online,tts,nlu,registry,props,recorder,routePreview,businessDialogue,null);
     }
 
@@ -377,7 +377,7 @@ public class AppConfig {
             TtsProvider tts, NluService nlu, SessionRegistry registry,
             AutovoiceProperties props, TelemetryRecorder recorder,
             com.autovoice.server.businesscatalog.NavigationRoutePreview routePreview,
-            com.autovoice.server.contracts.BusinessDialogue businessDialogue, NavigationTurnService turns) {
+            com.autovoice.server.contracts.dialogue.BusinessDialogue businessDialogue, NavigationTurnService turns) {
         return voiceGatewayHandler(online, tts, nlu, registry, props, recorder, routePreview, businessDialogue, turns, java.util.Optional.empty());
     }
 
@@ -386,7 +386,7 @@ public class AppConfig {
             TtsProvider tts, NluService nlu, SessionRegistry registry,
             AutovoiceProperties props, TelemetryRecorder recorder,
             com.autovoice.server.businesscatalog.NavigationRoutePreview routePreview,
-            com.autovoice.server.contracts.BusinessDialogue businessDialogue, NavigationTurnService turns,
+            com.autovoice.server.contracts.dialogue.BusinessDialogue businessDialogue, NavigationTurnService turns,
             @org.springframework.beans.factory.annotation.Qualifier("classicRealtimeChat")
             java.util.Optional<com.autovoice.server.businesscatalog.speech.RealtimeChatProvider> classicRealtime) {
         var realtime = classicRealtime.orElse(null);

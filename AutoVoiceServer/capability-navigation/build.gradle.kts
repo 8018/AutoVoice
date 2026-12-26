@@ -17,6 +17,7 @@ dependencies {
     api(project(":business-catalog"))
     implementation(project(":contracts-invite"))
     api(project(":contracts"))
+    api(project(":contracts-tools"))
     api(project(":navigation-domain"))
     implementation(libs.okhttp)
     implementation(libs.jackson.databind)

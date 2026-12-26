@@ -1,7 +1,7 @@
 package com.autovoice.server.gateway;
 
-import com.autovoice.server.contracts.OnlineSpeechResult;
-import com.autovoice.server.contracts.Reply;
+import com.autovoice.server.businesscatalog.speech.OnlineSpeechResult;
+import com.autovoice.server.contracts.dialogue.Reply;
 import com.autovoice.server.contracts.SessionContext;
 import org.junit.jupiter.api.Test;
 
@@ -15,7 +15,7 @@ import static org.junit.jupiter.api.Assertions.assertThrows;
 class GatewayTextEndpointTest {
     @Test void safetyHoldsTextProviderPartialsEvenIfProviderIgnoresItsInstructions() {
         var leaked = new java.util.ArrayList<String>();
-        var sink = new com.autovoice.server.contracts.OnlineAudioSink() {
+        var sink = new com.autovoice.server.businesscatalog.speech.OnlineAudioSink() {
             public void onReplyText(String text, boolean last) { leaked.add(text); }
             public void onChunk(byte[] pcm) { leaked.add("pcm"); }
         };
@@ -24,7 +24,7 @@ class GatewayTextEndpointTest {
                 throw new AssertionError("streaming entry expected");
             }
             public CompletableFuture<OnlineSpeechResult> processText(String text, SessionContext ctx, String uid,
-                    com.autovoice.server.contracts.OnlineAudioSink outlet) {
+                    com.autovoice.server.businesscatalog.speech.OnlineAudioSink outlet) {
                 outlet.onReplyText("政治", false);
                 outlet.onChunk(new byte[]{1});
                 return CompletableFuture.completedFuture(new OnlineSpeechResult(Reply.ofText("正常的最终回答"), ""));
@@ -61,7 +61,7 @@ class GatewayTextEndpointTest {
         var endpoint = new GatewayTextEndpoint((text, context, id) -> pending);
         var failure = assertThrows(java.util.concurrent.CompletionException.class,
                 () -> endpoint.process(endpoint.validate(payload(), session), session,
-                        new CompletableFuture<>(), com.autovoice.server.contracts.OnlineAudioSink.NOOP));
+                        new CompletableFuture<>(), com.autovoice.server.businesscatalog.speech.OnlineAudioSink.NOOP));
         org.junit.jupiter.api.Assertions.assertInstanceOf(java.util.concurrent.TimeoutException.class, failure.getCause());
         assertEquals(45_000L, observedMs.get(), "cloud text must settle before the 50s device deadline");
     }

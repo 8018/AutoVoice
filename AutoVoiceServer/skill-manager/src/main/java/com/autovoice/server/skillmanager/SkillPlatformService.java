@@ -52,6 +52,7 @@ public final class SkillPlatformService implements AutoCloseable {
         this.sources = new SkillConnections(manifests, store, effectiveNotifier);
         this.catalog = new SkillPlatformCatalogService(manifests, releaseCoordinator, legacy, store, sources);
         if (!store.migrated()) migrator.migrate();
+        new ConnectionPinWriter(store).upgrade(manifests);
         ensureInitialArtifacts();
         alignInitialBaselineBuild();
     }

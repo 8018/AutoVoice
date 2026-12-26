@@ -1,4 +1,5 @@
 package com.autovoice.server.contracts.skill;
+import com.autovoice.server.contracts.tools.FunctionTool;
 
 import com.autovoice.server.businesscatalog.VehicleAgentTools;
 import com.autovoice.server.contracts.*;

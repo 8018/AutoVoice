@@ -8,6 +8,16 @@ import com.autovoice.business.navigation.MapOutcome.SUCCEEDED
 import com.autovoice.business.navigation.MapOutcome.UNKNOWN
 import java.util.UUID
 
+/** Prepared Intent or equivalent. Only explicit platform refusal returns false.
+ * Exceptions after entering open leave acceptance unknown. */
+fun interface PreparedNavigationUri {
+    fun open(): Boolean
+}
+
+fun interface ExternalRouteRestore {
+    fun reopen(valid: () -> Boolean): Boolean
+}
+
 /**
  * Coordinates external AMap URI handoff, bounded trip memory, and external route previews.
  */
@@ -21,7 +31,7 @@ internal class ExternalNavigationHandoff(
     private val memoryMs: Long,
     private val unknownStartMessage: String,
 ) {
-    @Volatile var uriOpener: ((String) -> Boolean)? = null
+    @Volatile var uriOpener: ((String) -> PreparedNavigationUri)? = null
     @Volatile var external: ExternalRoute? = null
         private set
     // Keep this identity after clearing the visible trip on a stop request.
@@ -57,7 +67,7 @@ internal class ExternalNavigationHandoff(
         previous: ExternalRoute? = null,
         rejected: (String, String) -> NavigationActionResult,
     ): NavigationActionResult {
-        val open = uriOpener ?: return rejected(operationId, "行程已变更，请重新确认")
+        val prepare = uriOpener ?: return rejected(operationId, "行程已变更，请重新确认")
         if (handingOff || isBlocked() || (previous != null && previous !== route())) {
             return rejected(operationId, "行程已变更，请重新确认")
         }
@@ -68,22 +78,24 @@ internal class ExternalNavigationHandoff(
             invalidatePreview()
             operations.finish(authorization, SUCCEEDED)
             id = operations.begin(START)
+            val intent = prepare(uri)
             val now = main.elapsedMs()
             // Invalidation, reporting and recorder capture can synchronously retire this lease.
-            if (!stillValid() || (previous != null && previous !== route()) || isBlocked() || open !== uriOpener) {
+            if ((previous != null && previous !== route()) || !stillValid() ||
+                (previous != null && previous !== external) || isBlocked() || prepare !== uriOpener) {
                 return rejected(operationId, "行程已变更，请重新确认")
             }
             operations.submittingUri(id, now)
             handoffToken = Any()
             submitted = true
-            if (open(uri)) {
+            if (intent.open()) {
                 if (!isBlocked()) remember(trip, previous)
                 operations.finish(id, HANDED_OFF)
                 val activeRoute = route()
                 val automatic = activeRoute != null && trip.waypoints.isNotEmpty() &&
                     assistance.requestStart(
                         trip.waypoints.map { it.name } + trip.destination.name,
-                        restore = if (previous == null) null else ({ check(open(uri)) }),
+                        restore = if (previous == null) null else restoration(intent, activeRoute),
                     ) { route() === activeRoute }
                 NavigationActionResult(
                     operationId,
@@ -112,6 +124,34 @@ internal class ExternalNavigationHandoff(
             NavigationActionResult(operationId, NavigationActionStatus.UNKNOWN, unknownStartMessage)
         } finally {
             if (!submitted) operations.finish(id, REJECTED)
+            handingOff = false
+        }
+    }
+
+    /** A parking redirect is a distinct attempt. Reuse the prepared intent only for this route. */
+    private fun restoration(intent: PreparedNavigationUri, route: ExternalRoute): ExternalRouteRestore {
+        var used = false
+        return ExternalRouteRestore { valid ->
+            if (used || !main.isMainThread()) false else {
+                used = true
+                restore(intent, route, valid)
+            }
+        }
+    }
+
+    private fun restore(intent: PreparedNavigationUri, route: ExternalRoute, valid: () -> Boolean): Boolean {
+        if (handingOff || this.route() !== route || !valid() || external !== route || isBlocked()) return false
+        handingOff = true
+        try {
+            return try {
+                intent.open()
+            } catch (error: Exception) {
+                onRecoveryBlocked()
+                clear()
+                onStateChanged(unknownStartMessage, false)
+                throw error
+            }
+        } finally {
             handingOff = false
         }
     }

@@ -164,21 +164,36 @@
         "layer": "L1_CONTRACTS",
         "allowedProjects": []
       },
+      ":contracts-asr": {
+        "layer": "L1_CONTRACTS",
+        "allowedProjects": [":contracts"],
+        "directConsumers": [":app", ":asr-gateway", ":speech-classic", ":speech-qwen-omni"]
+      },
+      ":contracts-dialogue": {
+        "layer": "L1_CONTRACTS",
+        "allowedProjects": [":contracts"],
+        "directConsumers": [":agent-loop", ":app", ":arbitration", ":business-catalog", ":business-dialogue", ":gateway", ":llm", ":navigation-model", ":skill-manager", ":speech-classic", ":speech-qwen-omni", ":tts-gateway", ":tts-server"]
+      },
+      ":contracts-tools": {
+        "layer": "L1_CONTRACTS",
+        "allowedProjects": [":contracts"],
+        "directConsumers": [":agent-loop", ":app", ":business-catalog", ":capability-navigation", ":contracts-skill", ":llm", ":navigation-model", ":skill-manager", ":skill-mcp", ":speech-qwen-omni"]
+      },
       ":contracts-invite": {
         "layer": "L1_CONTRACTS",
         "allowedProjects": [":contracts"]
       },
       ":business-catalog": {
         "layer": "L1_CONTRACTS",
-        "allowedProjects": [":contracts"]
+        "allowedProjects": [":contracts", ":contracts-dialogue", ":contracts-tools"]
       },
       ":contracts-skill": {
         "layer": "L1_CONTRACTS",
-        "allowedProjects": [":contracts", ":business-catalog"]
+        "allowedProjects": [":contracts", ":contracts-dialogue", ":contracts-tools", ":business-catalog"]
       },
       ":agent-loop": {
         "layer": "L2_GENERIC_ENGINE",
-        "allowedProjects": [":contracts"]
+        "allowedProjects": [":contracts", ":contracts-dialogue", ":contracts-tools"]
       },
       ":session": {
         "layer": "L2_GENERIC_ENGINE",
@@ -186,7 +201,7 @@
       },
       ":arbitration": {
         "layer": "L2_GENERIC_ENGINE",
-        "allowedProjects": [":contracts", ":business-catalog"]
+        "allowedProjects": [":contracts", ":contracts-dialogue", ":contracts-tools", ":business-catalog"]
       },
       ":content-safety": {
         "layer": "L2_GENERIC_ENGINE",
@@ -198,19 +213,19 @@
       },
       ":business-dialogue": {
         "layer": "L3_DOMAIN_CAPABILITY",
-        "allowedProjects": [":contracts", ":content-safety"]
+        "allowedProjects": [":contracts", ":contracts-dialogue", ":content-safety"]
       },
       ":capability-navigation": {
         "layer": "L3_DOMAIN_CAPABILITY",
-        "allowedProjects": [":contracts", ":contracts-invite", ":business-catalog", ":navigation-domain"]
+        "allowedProjects": [":contracts", ":contracts-dialogue", ":contracts-tools", ":contracts-invite", ":business-catalog", ":navigation-domain"]
       },
       ":navigation-model": {
         "layer": "L3_DOMAIN_CAPABILITY",
-        "allowedProjects": [":contracts", ":contracts-invite", ":business-catalog", ":navigation-domain", ":agent-loop", ":capability-navigation"]
+        "allowedProjects": [":contracts", ":contracts-dialogue", ":contracts-tools", ":contracts-invite", ":business-catalog", ":navigation-domain", ":agent-loop", ":capability-navigation"]
       },
       ":skill-mcp": {
         "layer": "L3_DOMAIN_CAPABILITY",
-        "allowedProjects": [":contracts", ":contracts-invite", ":business-catalog", ":contracts-skill", ":agent-loop"],
+        "allowedProjects": [":contracts", ":contracts-dialogue", ":contracts-tools", ":contracts-invite", ":business-catalog", ":contracts-skill", ":agent-loop"],
         "allowedExternalGroups": [
           "com.fasterxml.jackson",
           "com.fasterxml.jackson.core",
@@ -231,33 +246,33 @@
       },
       ":asr-gateway": {
         "layer": "L4_PROVIDER_GATEWAY",
-        "allowedProjects": [":contracts"]
+        "allowedProjects": [":contracts", ":contracts-asr"]
       },
       ":tts-gateway": {
         "layer": "L4_PROVIDER_GATEWAY",
-        "allowedProjects": [":contracts", ":contracts-invite"]
+        "allowedProjects": [":contracts", ":contracts-dialogue", ":contracts-invite"]
       },
       ":nlu-gateway": {
         "layer": "L4_PROVIDER_GATEWAY",
-        "allowedProjects": [":contracts", ":business-catalog", ":climate-domain"]
+        "allowedProjects": [":contracts", ":contracts-dialogue", ":contracts-tools", ":business-catalog", ":climate-domain"]
       },
       ":llm": {
         "layer": "L4_PROVIDER_GATEWAY",
-        "allowedProjects": [":contracts", ":contracts-invite", ":business-catalog", ":agent-loop", ":content-safety"],
+        "allowedProjects": [":contracts", ":contracts-dialogue", ":contracts-tools", ":contracts-invite", ":business-catalog", ":agent-loop", ":content-safety"],
         "rejectLocalLibraries": true
       },
       ":speech-classic": {
         "layer": "L4_PROVIDER_GATEWAY",
-        "allowedProjects": [":contracts", ":contracts-invite", ":business-catalog", ":content-safety"]
+        "allowedProjects": [":contracts", ":contracts-asr", ":contracts-dialogue", ":contracts-tools", ":contracts-invite", ":business-catalog", ":content-safety"]
       },
       ":speech-qwen-omni": {
         "layer": "L4_PROVIDER_GATEWAY",
-        "allowedProjects": [":contracts", ":contracts-invite", ":business-catalog", ":agent-loop", ":content-safety", ":speech-classic"],
+        "allowedProjects": [":contracts", ":contracts-asr", ":contracts-dialogue", ":contracts-tools", ":contracts-invite", ":business-catalog", ":agent-loop", ":content-safety", ":speech-classic"],
         "rejectLocalLibraries": true
       },
       ":gateway": {
         "layer": "L4_PROVIDER_GATEWAY",
-        "allowedProjects": [":contracts", ":contracts-invite", ":business-catalog", ":content-safety", ":arbitration", ":session", ":nlu-gateway", ":climate-domain"]
+        "allowedProjects": [":contracts", ":contracts-dialogue", ":contracts-tools", ":contracts-invite", ":business-catalog", ":content-safety", ":arbitration", ":session", ":nlu-gateway", ":climate-domain"]
       },
       ":telemetry": {
         "layer": "L5_EXECUTABLE_APP",
@@ -265,12 +280,12 @@
       },
       ":tts-server": {
         "layer": "L5_EXECUTABLE_APP",
-        "allowedProjects": [":contracts", ":contracts-invite", ":content-safety", ":tts-gateway"]
+        "allowedProjects": [":contracts", ":contracts-dialogue", ":contracts-invite", ":content-safety", ":tts-gateway"]
       },
       ":skill-manager": {
         "layer": "L5_EXECUTABLE_APP",
         "allowedProjects": [
-          ":contracts",
+          ":contracts", ":contracts-dialogue", ":contracts-tools",
           ":contracts-invite",
           ":business-catalog",
           ":contracts-skill",
@@ -285,7 +300,7 @@
       ":app": {
         "layer": "L5_EXECUTABLE_APP",
         "allowedProjects": [
-          ":contracts",
+          ":contracts", ":contracts-asr", ":contracts-dialogue", ":contracts-tools",
           ":contracts-invite",
           ":business-catalog",
           ":contracts-skill",

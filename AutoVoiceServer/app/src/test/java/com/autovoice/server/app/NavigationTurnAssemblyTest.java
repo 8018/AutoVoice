@@ -1,4 +1,9 @@
 package com.autovoice.server.app;
+import com.autovoice.server.contracts.tools.ToolCallTrace;
+import com.autovoice.server.contracts.tools.FunctionTool;
+import com.autovoice.server.contracts.dialogue.TtsProvider;
+import com.autovoice.server.contracts.dialogue.Reply;
+import com.autovoice.server.contracts.dialogue.BusinessDialogue;
 
 import com.autovoice.server.businesscatalog.BusinessTurn;
 
@@ -6,7 +11,7 @@ import com.autovoice.server.businesscatalog.NavigationRoutePreview;
 import com.autovoice.server.businesscatalog.NavigationTurns;
 import com.autovoice.server.businesscatalog.speech.OnlineSpeechProvider;
 import com.autovoice.server.businesscatalog.speech.RealtimeChatProvider;
-import com.autovoice.server.contracts.FunctionTool.ToolCapability;
+import com.autovoice.server.contracts.tools.FunctionTool.ToolCapability;
 import com.autovoice.server.contracts.*;
 import com.autovoice.server.contracts.telemetry.NoopTelemetryRecorder;
 import com.autovoice.server.contracts.telemetry.TelemetryRecorder;

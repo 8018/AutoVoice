@@ -21,6 +21,8 @@ dependencies {
     api("com.autovoice.shared:navigation-wire:1.0.0")
     implementation("com.atlassian.commonmark:commonmark:0.13.0")
     api(project(":contracts"))
+    api(project(":contracts-dialogue"))
+    testImplementation(project(":contracts-asr"))
     api(project(":arbitration"))
     api(project(":session"))
     api(project(":nlu-gateway"))

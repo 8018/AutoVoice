@@ -13,6 +13,7 @@ import android.os.SystemClock
 import android.view.accessibility.AccessibilityEvent
 import android.view.accessibility.AccessibilityNodeInfo
 import com.autovoice.app.AssistantService
+import com.autovoice.business.navigation.ExternalRouteRestore
 import com.autovoice.app.navigation.AmapStartJournal.Stage
 import android.util.Log
 import android.widget.Toast
@@ -238,7 +239,7 @@ class AmapExitService : AccessibilityService() {
         return page
     }
 
-    private fun pollStart(policy: AmapStartPolicy, valid: () -> Boolean, restore: (() -> Unit)?) {
+    private fun pollStart(policy: AmapStartPolicy, valid: () -> Boolean, restore: ExternalRouteRestore?) {
         if (!starting || current !== this) return
         if (!valid()) {
             journal.record(Stage.CANCELLED)
@@ -269,7 +270,15 @@ class AmapExitService : AccessibilityService() {
         if (restore != null && policy.restoreOnce(SystemClock.elapsedRealtime(), redirect) && valid()) {
             journal.record(Stage.RESTORE_ROUTE)
             if (!valid() || policy.expired(SystemClock.elapsedRealtime())) return finish()
-            runCatching { restore() }.onFailure { return finish("高德已更改终点，请手动核对路线") }
+            val restored = runCatching {
+                restore.reopen { valid() && !policy.expired(SystemClock.elapsedRealtime()) && starting && current === this }
+            }.getOrNull()
+            journal.record(when (restored) {
+                true -> Stage.RESTORE_SENT
+                false -> Stage.RESTORE_REJECTED
+                null -> Stage.RESTORE_UNKNOWN
+            })
+            if (restored != true) return finish("高德已更改终点，请手动核对路线")
             return again()
         }
         if (!policy.observe(SystemClock.elapsedRealtime(), button?.windowId) || button == null) return again()
@@ -395,7 +404,7 @@ class AmapExitService : AccessibilityService() {
                 ?.split(':')?.any { android.content.ComponentName.unflattenFromString(it) == service } == true
         }
 
-        internal fun requestStart(stops: List<String>, restore: (() -> Unit)? = null, valid: () -> Boolean): Boolean {
+        internal fun requestStart(stops: List<String>, restore: ExternalRouteRestore? = null, valid: () -> Boolean): Boolean {
             val service = current ?: return false
             if (Looper.myLooper() != Looper.getMainLooper() || !valid()) return false
             if (service.starting) service.cancel()

@@ -39,6 +39,19 @@ record ReleaseEvidence(SkillPlatformStore store, PlatformManifests manifests) {
                 && desired.buildSha().equals(t.buildSha()));
     }
 
+    static Map<String, String> promptProjection(PlatformManifests manifests, RuntimeManifest manifest) {
+        var settings = new LinkedHashMap<String, String>();
+        for (String scope : List.of("business", "chat")) {
+            var prompt = manifests.publishedPrompt(manifest, scope);
+            settings.put("platform_" + scope + "_prompt", prompt.effective());
+            settings.put("platform_" + scope + "_prompt_raw", prompt.raw());
+            settings.put("platform_" + scope + "_active_revision", Integer.toString(prompt.revision()));
+            settings.put(scope.equals("business") ? "system_prompt" : "chat_system_prompt", prompt.effective());
+        }
+        settings.put("studio_prompt", "");
+        return settings;
+    }
+
     boolean current(long seq) {
         return store.latestReleaseSeq() == seq && store.releaseWatermark() == seq;
     }

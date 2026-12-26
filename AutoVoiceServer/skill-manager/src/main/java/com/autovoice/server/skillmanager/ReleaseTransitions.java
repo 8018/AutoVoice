@@ -27,8 +27,8 @@ record ReleaseTransitions(SkillPlatformStore store, PlatformManifests manifests)
                 || release.events().stream().anyMatch(e -> "active".equals(e.type()))
                 || !manifests.migrationAllowed()) throw inconsistent();
         var next = manifests.parseManifest(release.manifestJson());
-        if (next == null || next.releaseSeq() != seq || !release.releaseId().equals(next.releaseId())
-                || !release.contentHash().equals(next.contentHash()) || targets.isEmpty() || new HashSet<>(targets).size() != targets.size()
+        var commands = new ReleaseCommandEvidence(store, manifests);
+        if (!commands.valid(release, next) || targets.isEmpty() || new HashSet<>(targets).size() != targets.size()
                 || !targets.stream().sorted().toList().equals(release.targets().stream()
                     .map(TargetView::instanceId).sorted().toList())
                 || release.targets().stream().anyMatch(t -> t.desiredSeq() != seq
@@ -45,7 +45,9 @@ record ReleaseTransitions(SkillPlatformStore store, PlatformManifests manifests)
         if (active.releaseSeq() > 0) {
             var baseline = store.release(active.releaseSeq());
             if (baseline == null || !"active".equals(baseline.status()) || !priorManifest(baseline.seq()).equals(active)
-                    || !ReleaseEvidence.activationRecorded(baseline) || !ReleaseEvidence.acknowledged(baseline, active)) throw inconsistent();
+                    || !commands.valid(baseline, active) || !ReleaseEvidence.activationRecorded(baseline)
+                    || !ReleaseEvidence.acknowledged(baseline, active) || !historicalReplacement(baseline, active))
+                throw inconsistent();
         }
         String pointer = store.setting("platform_desired_release_seq", "");
 
@@ -75,62 +77,111 @@ record ReleaseTransitions(SkillPlatformStore store, PlatformManifests manifests)
                 next.equals(desired) && Long.toString(seq).equals(pointer));
     }
 
-    // A build confirmation can be superseded only when it changed nothing except the binary.
-    // The active row remains the evaluation baseline. The gateway has already installed its successor.
-    boolean revokedBuild(RuntimeManifest active, ReleaseView row, RuntimeManifest build) {
-        if (active == null || active.releaseSeq() <= 0 || row == null || row.seq() != active.releaseSeq() + 1
-                || !Objects.equals(row.parentSeq(), active.releaseSeq()) || row.rollbackTargetSeq() != null
-                || !active.contentHash().equals(row.baseHash()) || row.confirmedAt() == null || row.activatedAt() != null
-                || !row.contentHash().equals(row.candidateHash()) || !ReleaseEvidence.completeTargets(row)
-                || row.events().stream().anyMatch(e -> Set.of("active", "confirmed", "recovery_requested").contains(e.type()))
-                || active.buildSha().equals(build.buildSha()) || !build.buildSha().matches("[0-9a-fA-F]{40}|[0-9a-fA-F]{64}")
-                || "recovering".equals(row.status())
-                || !new PublishedConnections(store).revoked(active)) return false;
-        var events = row.events().stream().filter(e -> "build_confirmed".equals(e.type())).toList();
-        if (events.size() != 1) return false;
-        var event = events.getFirst().data();
+    // Callers must inspect the entire chain first. Only a fully installed, revoked
+    // release may be superseded, and only if restoring the active baseline is unsafe.
+    boolean replaceable(RuntimeManifest active, ReleaseView row, RuntimeManifest desired) {
+        if (active == null || active.releaseSeq() <= 0 || row.seq() <= active.releaseSeq()
+                || row.rollbackTargetSeq() != null || row.activatedAt() != null || row.confirmedAt() == null
+                || row.events().stream().anyMatch(e -> "active".equals(e.type()))
+                || !desired.buildSha().matches("[0-9a-fA-F]{40}|[0-9a-fA-F]{64}")) return false;
         var original = store.release(active.releaseSeq());
-        var business = manifests.publishedPrompt(active, "business").effective();
-        var chat = manifests.publishedPrompt(active, "chat").effective();
-        return original != null && active.buildSha().equals(event.path("oldBuild").textValue())
-                && row.releaseId().equals("build-" + row.seq() + "-" + build.buildSha().substring(0, 8))
-                && build.buildSha().equals(event.path("newBuild").textValue())
-                && original.targets().stream().map(TargetView::instanceId).sorted().toList().equals(
-                        row.targets().stream().map(TargetView::instanceId).sorted().toList())
-                && active.validAllHashes(business, chat)
-                && build.equals(ReleaseBuildEvidence.onBuild(active, build.buildSha(), business, chat)
-                        .withRelease(row.seq(), row.releaseId()));
+        return original != null && members(original).equals(members(row))
+                && active.validAllHashes(manifests.publishedPrompt(active, "business").effective(),
+                        manifests.publishedPrompt(active, "chat").effective())
+                && new PublishedConnections(store).revokedBoth(active, desired)
+                && desired.validAllHashes(manifests.publishedPrompt(desired, "business").effective(),
+                        manifests.publishedPrompt(desired, "chat").effective());
     }
 
+    private static List<String> members(ReleaseView row) {
+        return row.targets().stream().map(TargetView::instanceId).sorted().toList();
+    }
+
+    // Iterative and strictly descending, independent of the history page size or candidate retention.
     private boolean verifiedReplacement(RuntimeManifest active, RuntimeManifest prior, ReleaseView row, RuntimeManifest next) {
-        var parent = store.release(prior.releaseSeq());
-        if (parent == null || !"superseded".equals(parent.status()) || !revokedBuild(active, parent, prior))
-            return false;
-        // The published projection must remain verifiable even after candidate archival.
-        com.fasterxml.jackson.databind.JsonNode dependency;
+        var commands = new ReleaseCommandEvidence(store, manifests);
+        while (prior.releaseSeq() > active.releaseSeq()) {
+            var parent = store.release(prior.releaseSeq());
+            if (parent == null || !"superseded".equals(parent.status()) || !commands.valid(parent, prior)
+                    || !replaceable(active, parent, prior) || row.seq() != parent.seq() + 1
+                    || !members(parent).equals(members(row)) || !parent.contentHash().equals(row.baseHash())
+                    || !verifiedLink(active, prior, parent, row, next)) return false;
+            row = parent;
+            next = prior;
+            prior = priorManifest(row.seq() - 1);
+        }
+        return prior.equals(active) && active.contentHash().equals(row.baseHash());
+    }
+
+    private boolean verifiedLink(RuntimeManifest active, RuntimeManifest prior, ReleaseView parent,
+                                 ReleaseView row, RuntimeManifest next) {
+        var superseded = ReleaseCommandEvidence.events(parent, "superseded");
+        var recovery = ReleaseCommandEvidence.events(row, "credential_recovery");
+        var confirmed = ReleaseCommandEvidence.events(row, "confirmed");
+        if (superseded.size() != 1 || recovery.size() != 1 || confirmed.size() != 1) return false;
+        var child = superseded.getFirst().data();
+        var event = recovery.getFirst().data();
         try {
             var meta = JSON.readTree(store.setting("platform_release_meta_" + row.seq(), ""));
-            dependency = meta.path("replacementDependency");
-            var digest = hash(dependency);
-            if (!digest.equals(meta.path("dependencyHash").textValue())
-                    || !active.contentHash().equals(meta.path("baselineHash").textValue())
-                    || !active.contentHash().equals(dependency.path("baseHash").textValue())
-                    || !next.contentHash().equals(dependency.path("candidateHash").textValue())
-                    || !prior.buildSha().equals(dependency.path("recoveryBuild").textValue())
-                    || !row.candidateHash().equals(meta.path("candidateHash").textValue())
-                    || !row.candidateHash().equals(hash(Map.of("manifest", next.contentHash(), "dependency", digest))))
-                return false;
+            var dependency = meta.path("replacementDependency");
+            var watermarks = dependency.path("revocations");
+            if (!watermarks.isObject() || !watermarks.equals(event.path("revocations"))) return false;
+            var frozen = new TreeMap<String, Long>();
+            for (var it = watermarks.fields(); it.hasNext();) {
+                var entry = it.next();
+                var mark = entry.getValue();
+                if (!mark.isIntegralNumber() || !mark.canConvertToLong() || mark.longValue() < 0) return false;
+                frozen.put(entry.getKey(), mark.longValue());
+            }
+            if (!new PublishedConnections(store).covers(frozen)
+                    || !PublishedConnections.revoked(active, frozen) || !PublishedConnections.revoked(prior, frozen)
+                    || PublishedConnections.revoked(next, frozen)) return false;
+            // Previously issued build-only replacements predate the explicit cohort fields.
+            if (dependency.has("recoveryBaseSeq")) {
+                if (!ReleaseCommandEvidence.number(dependency, "recoveryBaseSeq", active.releaseSeq())
+                        || !active.releaseId().equals(dependency.path("recoveryBaseId").textValue())
+                        || !dependency.path("recoveryTargets").equals(JSON.valueToTree(members(row)))) return false;
+            } else if (!parent.releaseId().startsWith("build-")) return false;
+            return hash(dependency).equals(meta.path("dependencyHash").textValue())
+                    && active.contentHash().equals(meta.path("baselineHash").textValue())
+                    && active.contentHash().equals(dependency.path("baseHash").textValue())
+                    && next.contentHash().equals(dependency.path("candidateHash").textValue())
+                    && prior.buildSha().equals(next.buildSha())
+                    && prior.buildSha().equals(dependency.path("recoveryBuild").textValue())
+                    && ReleaseCommandEvidence.number(dependency, "recoveryParentSeq", parent.seq())
+                    && parent.contentHash().equals(dependency.path("recoveryParentHash").textValue())
+                    && parent.releaseId().equals(dependency.path("recoveryParentId").textValue())
+                    && row.releaseId().equals(child.path("releaseId").textValue())
+                    && row.candidateHash().equals(child.path("candidateHash").textValue())
+                    && ReleaseCommandEvidence.number(child, "releaseSeq", row.seq())
+                    && active.contentHash().equals(event.path("originalHash").textValue())
+                    && active.buildSha().equals(event.path("oldBuild").textValue())
+                    && prior.buildSha().equals(event.path("newBuild").textValue())
+                    && confirmed.getFirst().data().path("taskId").equals(event.path("taskId"))
+                    && event.path("targets").equals(JSON.valueToTree(members(row)))
+                    && ReleaseCommandEvidence.number(event, "baseSeq", active.releaseSeq())
+                    && parent.contentHash().equals(event.path("parentHash").textValue())
+                    && ReleaseCommandEvidence.number(event, "parentSeq", parent.seq());
         } catch (java.io.IOException | RuntimeException malformed) { return false; }
-        return dependency.path("recoveryParentSeq").asLong(-1) == parent.seq()
-                && parent.contentHash().equals(dependency.path("recoveryParentHash").textValue())
-                && parent.releaseId().equals(dependency.path("recoveryParentId").textValue())
-                && parent.events().stream().anyMatch(e -> "superseded".equals(e.type())
-                        && row.releaseId().equals(e.data().path("releaseId").textValue()))
-                && row.events().stream().anyMatch(e -> "credential_recovery".equals(e.type())
-                        && active.contentHash().equals(e.data().path("originalHash").textValue())
-                        && active.releaseSeq() == e.data().path("baseSeq").asLong(-1)
-                        && parent.contentHash().equals(e.data().path("parentHash").textValue())
-                        && parent.seq() == e.data().path("parentSeq").asLong(-1));
+    }
+
+    // A retry must not convert a damaged replacement chain into a new source of truth.
+    private boolean historicalReplacement(ReleaseView row, RuntimeManifest next) {
+        if (row.seq() <= 1 || row.rollbackTargetSeq() != null) return true;
+        var parent = store.release(row.seq() - 1);
+        if (parent == null) return false;
+        var events = ReleaseCommandEvidence.events(row, "credential_recovery");
+        if ("active".equals(parent.status()))
+            return events.isEmpty() || events.size() == 1
+                    && ReleaseCommandEvidence.number(events.getFirst().data(), "baseSeq", parent.seq());
+        if (!"superseded".equals(parent.status()) || events.size() != 1) return false;
+        long seq = events.getFirst().data().path("baseSeq").asLong(-1);
+        if (seq <= 0 || seq >= parent.seq()) return false;
+        var active = priorManifest(seq);
+        var baseline = store.release(seq);
+        return "active".equals(baseline.status()) && new ReleaseCommandEvidence(store, manifests).valid(baseline, active)
+                && ReleaseEvidence.activationRecorded(baseline) && ReleaseEvidence.acknowledged(baseline, active)
+                && verifiedReplacement(active, priorManifest(parent.seq()), row, next);
     }
 
     /** Never reconstruct active state from a detached row or an unacknowledged target. */
@@ -149,7 +200,8 @@ record ReleaseTransitions(SkillPlatformStore store, PlatformManifests manifests)
         // Historical activation is authoritative when repairing legacy partial projections.
         var manifest = priorManifest(current.seq());
         long parent = current.parentSeq() == null ? 0 : current.parentSeq();
-        if (parent != current.seq() - 1) throw inconsistent();
+        if (!new ReleaseCommandEvidence(store, manifests).valid(current, manifest)
+                || !historicalReplacement(current, manifest)) throw inconsistent();
         var base = parent == 0 ? manifests.parseManifest(store.setting("platform_manifest_by_hash_" + current.baseHash(), ""))
                 : priorManifest(parent);
         if (base == null || !base.contentHash().equals(current.baseHash())

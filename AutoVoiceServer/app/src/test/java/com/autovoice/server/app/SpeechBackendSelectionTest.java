@@ -1,12 +1,12 @@
 package com.autovoice.server.app;
 
 import com.autovoice.server.agentloop.AgentExecutionRuntime;
-import com.autovoice.server.contracts.AsrProvider;
-import com.autovoice.server.contracts.BusinessDialogue;
-import com.autovoice.server.contracts.LlmProvider;
+import com.autovoice.server.contracts.asr.AsrProvider;
+import com.autovoice.server.contracts.dialogue.BusinessDialogue;
+import com.autovoice.server.contracts.dialogue.LlmProvider;
 import com.autovoice.server.businesscatalog.context.LocationContextEnricher;
 import com.autovoice.server.businesscatalog.speech.OnlineSpeechProvider;
-import com.autovoice.server.contracts.Reply;
+import com.autovoice.server.contracts.dialogue.Reply;
 import com.autovoice.server.businesscatalog.speech.RealtimeChatProvider;
 import com.autovoice.server.contracts.SessionContext;
 import com.autovoice.server.businesscatalog.TravelGuideProvider;

@@ -1,7 +1,10 @@
 package com.autovoice.server.businessdialogue;
+import com.autovoice.server.contracts.dialogue.Reply;
+import com.autovoice.server.contracts.dialogue.DialogueProposal;
+import com.autovoice.server.contracts.dialogue.BusinessDialogue;
 
-import com.autovoice.server.contracts.BusinessDialogue.BusinessContext;
-import com.autovoice.server.contracts.BusinessDialogue.DialogueEvent;
+import com.autovoice.server.contracts.dialogue.BusinessDialogue.BusinessContext;
+import com.autovoice.server.contracts.dialogue.BusinessDialogue.DialogueEvent;
 import com.autovoice.server.contracts.*;
 import com.fasterxml.jackson.databind.ObjectMapper;
 import org.junit.jupiter.api.*;

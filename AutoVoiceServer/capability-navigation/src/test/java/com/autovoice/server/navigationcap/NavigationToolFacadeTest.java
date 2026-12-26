@@ -1,8 +1,8 @@
 package com.autovoice.server.navigationcap;
 
-import com.autovoice.server.contracts.ToolExecutor.ToolFailure;
+import com.autovoice.server.contracts.tools.ToolExecutor.ToolFailure;
 
-import com.autovoice.server.contracts.FunctionTool;
+import com.autovoice.server.contracts.tools.FunctionTool;
 import com.fasterxml.jackson.databind.JsonNode;
 import com.fasterxml.jackson.databind.ObjectMapper;
 import org.junit.jupiter.api.Test;
@@ -1341,7 +1341,7 @@ class NavigationToolFacadeTest {
             calls.incrementAndGet();
             throw new ToolFailure("CUQPS_HAS_EXCEEDED_THE_LIMIT");
         }, now::get, millis -> now.addAndGet(TimeUnit.MILLISECONDS.toNanos(millis)));
-        var scoped = new com.autovoice.server.contracts.ToolCallTrace.Scoped(NavigationTrace.NONE, () -> now.get() == 0);
+        var scoped = new com.autovoice.server.contracts.tools.ToolCallTrace.Scoped(NavigationTrace.NONE, () -> now.get() == 0);
         org.junit.jupiter.api.Assertions.assertThrows(com.autovoice.server.contracts.StageGate.Revoked.class,
                 () -> facade.resolve("{\"destinations\":[\"爱情广场\"],\"city\":\"保定\"}", scoped));
         assertEquals(1, calls.get());

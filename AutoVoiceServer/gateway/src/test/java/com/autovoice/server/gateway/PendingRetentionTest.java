@@ -1,8 +1,8 @@
 package com.autovoice.server.gateway;
 
 import com.autovoice.server.businesscatalog.speech.OnlineSpeechProvider;
-import com.autovoice.server.contracts.OnlineSpeechResult;
-import com.autovoice.server.contracts.Reply;
+import com.autovoice.server.businesscatalog.speech.OnlineSpeechResult;
+import com.autovoice.server.contracts.dialogue.Reply;
 import com.autovoice.server.contracts.SessionContext;
 import com.autovoice.server.nlu.NluService;
 import com.autovoice.server.session.SessionRegistry;
@@ -142,14 +142,14 @@ class PendingRetentionTest {
         var nextResult = new CompletableFuture<OnlineSpeechResult>();
         var provider = new HeldTurn() {
             @Override public CompletableFuture<OnlineSpeechResult> process(byte[] pcm, SessionContext ctx,
-                    String uid, com.autovoice.server.contracts.OnlineAudioSink audio,
+                    String uid, com.autovoice.server.businesscatalog.speech.OnlineAudioSink audio,
                     com.autovoice.server.contracts.OnlineAsrSink asr) {
                 if (oldBound.getCount() == 0) {
-                    com.autovoice.server.contracts.OperationSink.bind(audio, nextCancels::incrementAndGet);
+                    com.autovoice.server.businesscatalog.speech.OperationSink.bind(audio, nextCancels::incrementAndGet);
                     nextBound.countDown();
                     return nextResult;
                 }
-                com.autovoice.server.contracts.OperationSink.bind(audio, () -> {
+                com.autovoice.server.businesscatalog.speech.OperationSink.bind(audio, () -> {
                     entered.countDown();
                     try { assertTrue(release.await(5, TimeUnit.SECONDS)); }
                     catch (InterruptedException e) { throw new AssertionError(e); }

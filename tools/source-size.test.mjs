@@ -14,6 +14,14 @@ test("size limits cover shared, split collaborators and renamed or new productio
   }
   file("shared/architecture/size-ratchet.json", JSON.stringify({ defaultMaxLines: 800 }));
   const cases = new Map([
+    ["AutoVoiceServer/telemetry-web/src/index.css", 800],
+    ["AutoVoiceServer/skill-manager-web/src/panels.scss", 800],
+    ["AutoVoice/engine/audio-frontend-legacy/src/main/cpp/vec_avx.h", 800],
+    ["AutoVoice/engine/audio-frontend-legacy/src/main/cpp/rnnoise_data.c", 800],
+    ["AutoVoice/app/src/main/cpp/adapter.c", 800],
+    ["tools/qa/source.mjs", 800],
+    ["new-application/src/main/script.ts", 800],
+    ["new-application/src/main/NamedTest.java", 800],
     ["shared/content-safety/src/main/java/ContentRules.java", 800],
     ["shared/other/src/main/java/Unrelated.java", 800],
     ["AutoVoiceServer/skill-mcp/src/main/java/RequestToolProjector.java", 600],

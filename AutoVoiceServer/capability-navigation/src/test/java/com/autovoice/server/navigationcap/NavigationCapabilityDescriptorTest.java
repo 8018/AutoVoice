@@ -1,6 +1,6 @@
 package com.autovoice.server.navigationcap;
 
-import com.autovoice.server.contracts.FunctionTool;
+import com.autovoice.server.contracts.tools.FunctionTool;
 import org.junit.jupiter.api.Test;
 
 import java.util.List;

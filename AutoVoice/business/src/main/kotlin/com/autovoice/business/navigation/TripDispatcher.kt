@@ -101,7 +101,7 @@ class TripDispatcher(
         val ready = preparation.prepareTrip(snapshot) as? Preparation.Ready
             ?: return fail(op, "地址或路线已变化，请重新确认")
         val result = effects.dispatch(op, ready.trip) {
-            current(op) && active() == op.replacing && preparation.valid(snapshot)
+            preparation.valid(snapshot) && active() == op.replacing && current(op)
         }
         if (input.dispatched(op)) {
             preparation.clear()

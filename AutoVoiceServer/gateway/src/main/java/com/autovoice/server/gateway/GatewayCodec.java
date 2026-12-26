@@ -2,12 +2,12 @@ package com.autovoice.server.gateway;
 
 import com.autovoice.protocol.navigation.NavigationWire;
 
-import com.autovoice.server.contracts.DialogueProposal;
-import com.autovoice.server.contracts.BusinessDialogue.DialogueEvent;
-import com.autovoice.server.contracts.BusinessDialogue.DialogueEventResult;
-import com.autovoice.server.contracts.BusinessDialogue.BusinessContext;
+import com.autovoice.server.contracts.dialogue.DialogueProposal;
+import com.autovoice.server.contracts.dialogue.BusinessDialogue.DialogueEvent;
+import com.autovoice.server.contracts.dialogue.BusinessDialogue.DialogueEventResult;
+import com.autovoice.server.contracts.dialogue.BusinessDialogue.BusinessContext;
 import com.autovoice.server.businesscatalog.NavigationTurns;
-import com.autovoice.server.contracts.Reply;
+import com.autovoice.server.contracts.dialogue.Reply;
 import com.autovoice.server.contracts.SessionContext;
 import com.autovoice.server.businesscatalog.context.TaskContext;
 

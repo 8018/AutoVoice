@@ -32,8 +32,8 @@ class RequestToolExecutorTest {
     @Test
     void admittedWriteFinishesOnceAndRevocationStopsFollowingWrite() {
         var receipts = new java.util.ArrayList<String>();
-        var policy = ToolExecutionPolicy.declared(List.of(new com.autovoice.server.contracts.FunctionTool(
-                "write", "", "{}", com.autovoice.server.contracts.ToolExecutionTraits.APPROVED_COMMIT)));
+        var policy = ToolExecutionPolicy.declared(List.of(new com.autovoice.server.contracts.tools.FunctionTool(
+                "write", "", "{}", com.autovoice.server.contracts.tools.ToolExecutionTraits.APPROVED_COMMIT)));
         var executor = new RequestToolExecutor(call -> {
             receipts.add(call.id());
             return "done";
@@ -50,10 +50,10 @@ class RequestToolExecutorTest {
     void operationInvalidatesEarlierReadCacheAndIsNeverDeduplicated() {
         AtomicInteger reads = new AtomicInteger(), writes = new AtomicInteger();
         var policy = ToolExecutionPolicy.declared(List.of(
-                new com.autovoice.server.contracts.FunctionTool("maps_geo", "", "{}",
-                        com.autovoice.server.contracts.ToolExecutionTraits.INDEPENDENT_QUERY),
-                new com.autovoice.server.contracts.FunctionTool("set_destination", "", "{}",
-                        new com.autovoice.server.contracts.ToolExecutionTraits(false, false, false))));
+                new com.autovoice.server.contracts.tools.FunctionTool("maps_geo", "", "{}",
+                        com.autovoice.server.contracts.tools.ToolExecutionTraits.INDEPENDENT_QUERY),
+                new com.autovoice.server.contracts.tools.FunctionTool("set_destination", "", "{}",
+                        new com.autovoice.server.contracts.tools.ToolExecutionTraits(false, false, false))));
         var executor = new RequestToolExecutor(call -> {
             if (call.name().equals("maps_geo")) return "" + reads.incrementAndGet();
             writes.incrementAndGet(); return "ok";
@@ -84,8 +84,8 @@ class RequestToolExecutorTest {
     @Test
     void declaredWriteToolIsRejectedWithoutInvocation() {
         var policy = ToolExecutionPolicy.declared(List.of(
-                new com.autovoice.server.contracts.FunctionTool("set_destination", "", "{}",
-                        new com.autovoice.server.contracts.ToolExecutionTraits(false, false, false))));
+                new com.autovoice.server.contracts.tools.FunctionTool("set_destination", "", "{}",
+                        new com.autovoice.server.contracts.tools.ToolExecutionTraits(false, false, false))));
         AtomicInteger calls = new AtomicInteger();
         var executor = new RequestToolExecutor(call -> {
             calls.incrementAndGet();
@@ -100,8 +100,8 @@ class RequestToolExecutorTest {
     @Test
     void approvedCommitOperationIsAllowedDuringTransition() {
         var policy = ToolExecutionPolicy.declared(List.of(
-                new com.autovoice.server.contracts.FunctionTool("mcp_tools_execute", "", "{}",
-                        com.autovoice.server.contracts.ToolExecutionTraits.APPROVED_COMMIT)));
+                new com.autovoice.server.contracts.tools.FunctionTool("mcp_tools_execute", "", "{}",
+                        com.autovoice.server.contracts.tools.ToolExecutionTraits.APPROVED_COMMIT)));
         AtomicInteger calls = new AtomicInteger();
         var executor = new RequestToolExecutor(call -> {
             calls.incrementAndGet();
@@ -157,8 +157,8 @@ class RequestToolExecutorTest {
 
     @Test
     void declarationsSurviveCompactionAndDuplicatesFailClosed() {
-        var definition = new com.autovoice.server.contracts.FunctionTool("maps_geo", "", "{}",
-                com.autovoice.server.contracts.ToolExecutionTraits.INDEPENDENT_QUERY);
+        var definition = new com.autovoice.server.contracts.tools.FunctionTool("maps_geo", "", "{}",
+                com.autovoice.server.contracts.tools.ToolExecutionTraits.INDEPENDENT_QUERY);
         var call = new AgentToolCall("1", "maps_geo", "{}");
         assertTrue(ToolExecutionPolicy.declared(ToolSchemaCompactor.compact(List.of(definition))).cacheSuccess(call));
         assertTrue(!ToolExecutionPolicy.declared(List.of(definition, definition)).cacheSuccess(call));
@@ -179,10 +179,10 @@ class RequestToolExecutorTest {
 
     private static ToolExecutionPolicy queries() {
         return ToolExecutionPolicy.declared(List.of(
-                new com.autovoice.server.contracts.FunctionTool("maps_text_search", "", "{}",
-                        com.autovoice.server.contracts.ToolExecutionTraits.INDEPENDENT_QUERY),
-                new com.autovoice.server.contracts.FunctionTool("maps_geo", "", "{}",
-                        com.autovoice.server.contracts.ToolExecutionTraits.INDEPENDENT_QUERY)));
+                new com.autovoice.server.contracts.tools.FunctionTool("maps_text_search", "", "{}",
+                        com.autovoice.server.contracts.tools.ToolExecutionTraits.INDEPENDENT_QUERY),
+                new com.autovoice.server.contracts.tools.FunctionTool("maps_geo", "", "{}",
+                        com.autovoice.server.contracts.tools.ToolExecutionTraits.INDEPENDENT_QUERY)));
     }
     @Test
     void parallelizesIndependentReadsAndKeepsSourceOrder() {

@@ -2,13 +2,13 @@ package com.autovoice.server.speechqwenomni;
 
 import com.autovoice.server.navigationmodel.NavigationModelPolicy;
 import com.autovoice.server.contracts.SessionContext;
-import com.autovoice.server.contracts.Reply;
+import com.autovoice.server.contracts.dialogue.Reply;
 import okhttp3.OkHttpClient;
 import okhttp3.mockwebserver.MockResponse;
 import okhttp3.mockwebserver.MockWebServer;
 import okhttp3.mockwebserver.RecordedRequest;
 import org.junit.jupiter.api.AfterEach;
-import com.autovoice.server.contracts.OperationSink;
+import com.autovoice.server.businesscatalog.speech.OperationSink;
 import java.util.concurrent.CompletableFuture;
 import java.util.concurrent.CountDownLatch;
 import org.junit.jupiter.api.Test;
@@ -31,7 +31,7 @@ class ExactOperationTest {
     void close() throws Exception {
         server.close();
     }
-    private QwenOmniSpeechProvider provider(com.autovoice.server.contracts.ToolExecutor executor) {
+    private QwenOmniSpeechProvider provider(com.autovoice.server.contracts.tools.ToolExecutor executor) {
         // D04:内置工具(已审核提交)+ exit_chat + weather(已审核只读)的完整测试清单
         return new QwenOmniSpeechProvider(NavigationModelPolicy.INSTANCE, new OkHttpClient(), "test-key", server.url("/chat").toString(),
                 null, null,
@@ -39,8 +39,8 @@ class ExactOperationTest {
                     var tools = new java.util.ArrayList<>(
                             com.autovoice.server.businesscatalog.VehicleAgentTools.definitions());
                     tools.add(QwenOmniSpeechProvider.exitChatTool());
-                    tools.add(new com.autovoice.server.contracts.FunctionTool("weather", "天气", "{\"type\":\"object\"}",
-                            com.autovoice.server.contracts.ToolExecutionTraits.INDEPENDENT_QUERY));
+                    tools.add(new com.autovoice.server.contracts.tools.FunctionTool("weather", "天气", "{\"type\":\"object\"}",
+                            com.autovoice.server.contracts.tools.ToolExecutionTraits.INDEPENDENT_QUERY));
                     return tools;
                 },
                 executor, () -> "测试");

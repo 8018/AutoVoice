@@ -47,7 +47,7 @@ internal class NavigationRuntime(
 
 private object AndroidMapAssistance : ExternalMapAssistance {
     override val enabled get() = AmapExitService.enabled.value
-    override fun requestStart(stops: List<String>, restore: (() -> Unit)?, valid: () -> Boolean) =
+    override fun requestStart(stops: List<String>, restore: ExternalRouteRestore?, valid: () -> Boolean) =
         AmapExitService.requestStart(stops, restore, valid)
     override fun requestStop(currentTarget: () -> Boolean) = AmapExitService.requestStop(currentTarget)
 }

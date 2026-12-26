@@ -4,10 +4,10 @@ import static com.autovoice.server.skillmanager.SkillPlatformApi.*;
 import static com.autovoice.server.skillmanager.SkillPlatformModel.*;
 import static org.junit.jupiter.api.Assertions.*;
 
-import com.autovoice.server.contracts.FunctionTool;
+import com.autovoice.server.contracts.tools.FunctionTool;
 import com.autovoice.server.contracts.skill.SkillRouter;
 import com.autovoice.server.contracts.skill.RuntimeManifest;
-import com.autovoice.server.contracts.ToolExecutionTraits;
+import com.autovoice.server.contracts.tools.ToolExecutionTraits;
 import com.autovoice.server.llm.DeepSeekLlmProvider;
 import com.autovoice.server.navigationcap.NavigationCapability;
 import com.autovoice.server.navigationcap.NavigationSearchPolicy;
@@ -229,7 +229,7 @@ class SkillPlatformV1Test {
     ConnectionView weatherConnection() {
         String tools = "[{\"name\":\"maps_weather\",\"enabled\":true,\"readOnly\":true,\"parallelSafe\":true}]";
         var view = service.saveConnection(new ConnectionInput("amap-maps", 0, "高德地图", "天气与地点", "llm",
-                "https://mcp.amap.com/mcp?key=test", "", "", tools, true, List.of()));
+                "https://mcp.amap.com/mcp", "query:key", "env:TEST_AMAP_KEY", tools, true, List.of()));
         var imported = service.importTools("amap-maps", List.of(new ToolInfo("maps_weather", "按城市和日期返回天气预报",
                 Map.of("type", "object", "properties", Map.of("city", Map.of("type", "string")), "required", List.of("city")))));
         assertEquals(1, imported.added());
@@ -1045,6 +1045,7 @@ class SkillPlatformV1Test {
     private void recordRelease(RuntimeManifest manifest, Long parent, String baseHash, String status) {
         store.createRelease(manifest.releaseId(), parent, baseHash, manifest.contentHash(), manifest.contentHash(),
                 canonical(manifest), status, null, "test", "admin", "session", null, null, runtime.instanceIds());
+        SkillPlatformReleaseFixture.migratedCommand(store, manifest, baseHash);
     }
 
     private void projectPending(RuntimeManifest manifest, Long parent, String baseHash) {
@@ -1141,6 +1142,7 @@ class SkillPlatformV1Test {
         store.setSetting("platform_active_manifest", canonical(current));
         store.setSetting("platform_active_release_seq", "2");
         store.setSetting("platform_active_release_id", "current");
+        ReleaseEvidence.promptProjection(new PlatformManifests(store, runtime), current).forEach(store::setSetting);
         store.setSetting("platform_desired_manifest", canonical(current));
         store.setSetting("platform_desired_release_seq", "2");
         // The current release needs independent activation evidence, unlike the incompatible rollback target.

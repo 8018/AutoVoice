@@ -86,4 +86,77 @@ class GatewayCheckpointTest {
     void malformedRevocationResponsesAreNotAccepted(String body) {
         assertThrows(java.io.IOException.class, () -> GatewayCheckpoint.watermarks(body.getBytes()));
     }
+
+    @ParameterizedTest
+    @ValueSource(strings = {"https://example.invalid/mcp?key=test", "https://example.invalid/?custom=x",
+            "https://user:password@example.invalid/mcp", "https://example.invalid/#opaque", "malformed"})
+    void opaqueEndpointRequiresFreshAuthorityEvenWithoutHeader(String url) {
+        var policy = new CredentialRevocations(dir.resolve("gateway.json"), nanos::get);
+        var config = new SkillConfig("alpha", "alpha", "", "llm", url, "", "", "[]", true, 1, List.of());
+        assertTrue(policy.blocks(config));
+        policy.confirm(Map.of(), 0);
+        assertFalse(policy.blocks(config));
+        nanos.set(TimeUnit.SECONDS.toNanos(60));
+        assertTrue(policy.blocks(config));
+        policy.confirm(Map.of(), nanos.get());
+        assertFalse(policy.blocks(config));
+        policy.confirm(Map.of("alpha", 1L), nanos.get());
+        assertTrue(policy.blocks(config));
+    }
+
+    @Test void diskRegressionIsNotAcknowledgedUntilRepaired() throws Exception {
+        var file = dir.resolve("gateway.json");
+        var hot = new CredentialRevocations(file, nanos::get);
+        hot.installed(release(1, "a"));
+        byte[] backup = Files.readAllBytes(file);
+        hot.confirm(Map.of("alpha", 2L), 0);
+        hot.installed(release(2, "b"));
+        Files.write(file, backup);
+        assertTrue(hot.acknowledged().isEmpty());
+        hot.confirm(Map.of("alpha", 2L), 1);
+        assertEquals(2, GatewayCheckpoint.load(file).sequence());
+        var cold = new CredentialRevocations(file, nanos::get);
+        assertThrows(IllegalArgumentException.class, () -> cold.confirm(Map.of(), 2));
+        assertEquals(hot.acknowledged(), cold.acknowledged());
+        Files.delete(file);
+        assertTrue(hot.acknowledged().isEmpty());
+        hot.installed(release(2, "b"));
+        assertEquals(Map.of("alpha", 2L), GatewayCheckpoint.load(file).revokedThrough());
+        Files.writeString(file, "{}");
+        assertTrue(hot.acknowledged().isEmpty());
+        assertThrows(IllegalStateException.class, () -> hot.confirm(Map.of("alpha", 2L), 3));
+        assertEquals("{}", Files.readString(file));
+    }
+
+    private PlatformConfig pinned(String hash, boolean trusted) {
+        var revoked = hash.isEmpty();
+        return new PlatformConfig("release1", 1, "a".repeat(64), "", List.of(), "", "",
+                List.of(), List.of(), List.of(), List.of(), List.of(), List.of(), Map.of(), Map.of("alpha", 1L),
+                revoked ? Map.of("alpha", 2L) : Map.of(),
+                revoked ? Map.of() : Map.of("alpha", hash.repeat(64)), trusted);
+    }
+
+    @Test void v1RequiresTrustedUpgradeAndSameGenerationCannotDrift() throws Exception {
+        var file = dir.resolve("gateway.json");
+        Files.writeString(file, "{\"sequence\":1,\"releaseId\":\"release1\",\"hash\":\"" + "a".repeat(64)
+                + "\",\"revokedThrough\":{\"other\":3}}");
+        var hot = new CredentialRevocations(file, nanos::get);
+        hot.confirm(Map.of("other", 3L), 0);
+        assertThrows(IllegalArgumentException.class, () -> hot.observe(pinned("a", false)));
+        hot.observe(pinned("a", true));
+        nanos.set(TimeUnit.SECONDS.toNanos(60));
+        assertThrows(IllegalStateException.class, () -> hot.installed(pinned("a", true)));
+        assertTrue(GatewayCheckpoint.load(file).legacy());
+        hot.confirm(Map.of("other", 3L), nanos.get());
+        hot.installed(pinned("a", true));
+        var cold = new CredentialRevocations(file, nanos::get);
+        assertFalse(GatewayCheckpoint.load(file).legacy());
+        assertEquals(Map.of("other", 3L), cold.acknowledged());
+        cold.observe(pinned("a", true));
+        assertThrows(IllegalArgumentException.class, () -> cold.observe(pinned("b", true)));
+        assertThrows(IllegalArgumentException.class, () -> cold.observe(release(1, "a")));
+        cold.observe(pinned("", true));
+        cold.installed(pinned("", true));
+        assertTrue(GatewayCheckpoint.load(file).bindings().isEmpty());
+    }
 }

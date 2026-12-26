@@ -49,6 +49,13 @@ if __name__ == "__main__":
         check("AutoVoiceServer", module, f"target.dependencies.add('{scope}', {dep})", "ARCH-GUARD-S17",
               task="verifyServerModuleBoundaries")
 
+    for module, unexpected in [("gateway", "contracts-tools"), ("session", "contracts-dialogue"),
+                               ("business-dialogue", "contracts-asr")]:
+        (ROOT / "AutoVoiceServer" / module / "build/generated").mkdir(parents=True, exist_ok=True)
+        check("AutoVoiceServer", module,
+              f"target.dependencies.add('implementation', target.project(':{unexpected}'))",
+              "ARCH-GUARD-S26", task="verifyServerModuleBoundaries")
+
     for build, module in [("AutoVoiceServer", "navigation-domain"), ("AutoVoice", "voice-core")]:
         (ROOT / build / module / "build/generated").mkdir(parents=True, exist_ok=True)
         check(build, module, "target.sourceSets.main.java.srcDir(target.provider { externalSources })", "ARCH-GUARD-B04")

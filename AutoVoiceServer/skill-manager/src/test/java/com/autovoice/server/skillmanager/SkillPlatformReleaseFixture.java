@@ -170,10 +170,21 @@ abstract class SkillPlatformReleaseFixture {
                 .body(ResponseBody.create(JSON.writeValueAsBytes(result), MediaType.get("application/json"))).build();
     }
 
+    // Older fixtures predate evaluated releases. Model a reviewed import explicitly.
+    static void migratedCommand(SkillPlatformStore store, RuntimeManifest manifest, String baseHash) {
+        store.addReleaseEvent(manifest.releaseSeq(), "import_confirmed_v1", "admin", "", "",
+                Map.of("releaseId", manifest.releaseId(), "contentHash", manifest.contentHash(), "baseHash", baseHash));
+    }
+
     void setupWeatherSkill() {
         String tools = "[{\"name\":\"maps_weather\",\"enabled\":true,\"readOnly\":true,\"parallelSafe\":true}]";
-        service.saveConnection(new ConnectionInput("amap-maps", 0, "高德地图", "天气与地点", "llm",
-                "https://mcp.amap.com/mcp?key=test", "", "", tools, true, List.of()));
+        // #259 permitted inline query credentials. Keep exercising that historical shape without
+        // making it possible to create new plaintext URLs through the platform command.
+        var old = new ConnectionInput("amap-maps", 0, "高德地图", "天气与地点", "llm",
+                "https://mcp.amap.com/mcp?key=test", "", "", tools, true, List.of());
+        assertThrows(ResponseStatusException.class, () -> service.saveConnection(old));
+        legacy.transaction(() -> store.appendConnectionRevision(new ConnectionRevision(old.id(), 1, old.name(),
+                old.description(), old.scope(), old.mcpUrl(), "", "", tools, true, List.of(), false, "")));
         service.importTools("amap-maps", List.of(new ToolInfo("maps_weather", "按城市和日期返回天气预报",
                 Map.of("type", "object", "properties", Map.of("city", Map.of("type", "string")), "required", List.of("city")))));
         var examples = List.of(

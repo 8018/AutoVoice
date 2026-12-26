@@ -1,4 +1,6 @@
 package com.autovoice.server.skillmanager;
+import com.autovoice.server.contracts.tools.ToolExecutionTraits;
+import com.autovoice.server.contracts.tools.FunctionTool;
 
 import com.fasterxml.jackson.databind.JsonNode;
 import static com.autovoice.server.skillmanager.StudioStore.*;

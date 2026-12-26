@@ -1,10 +1,10 @@
 package com.autovoice.server.gateway;
 
-import com.autovoice.server.contracts.BusinessDialogue;
-import com.autovoice.server.contracts.OnlineAudioSink;
-import com.autovoice.server.contracts.OperationSink;
+import com.autovoice.server.contracts.dialogue.BusinessDialogue;
+import com.autovoice.server.businesscatalog.speech.OnlineAudioSink;
+import com.autovoice.server.businesscatalog.speech.OperationSink;
 import com.autovoice.server.businesscatalog.speech.OnlineSpeechProvider;
-import com.autovoice.server.contracts.OnlineSpeechStream;
+import com.autovoice.server.businesscatalog.speech.OnlineSpeechStream;
 import com.autovoice.server.businesscatalog.context.RequestLocation;
 import com.autovoice.server.contracts.SessionContext;
 import com.autovoice.server.contracts.telemetry.TelemetryRecorder;

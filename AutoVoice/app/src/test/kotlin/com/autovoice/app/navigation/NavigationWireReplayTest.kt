@@ -275,7 +275,7 @@ class NavigationWireReplayTest {
             main, { true }, { emit -> map.apply { listener = emit } }, "synthetic",
             { NavigationTarget("起点", 1.0, 1.0) }, {}, { state = it }, { null }, journal,
         ).apply {
-            enableUnifiedNavigation { uris.add(it) }
+            enableUnifiedNavigation { PreparedNavigationUri { uris.add(it) } }
             if (variant != "confirm-uri") enableEmbedded()
         }
         private val input = NavigationInputController(
@@ -770,7 +770,8 @@ class NavigationWireReplayTest {
                 listener(NavigationMapEvent.Routes(request.id, paths.map { MapRoute(it, 500, 100, null, verified) }))
                 return true
             }
-            override fun start(request: MapStart): Boolean {
+            override fun start(request: MapStart, authorize: MapAuthorization): Boolean {
+                if (!authorize()) return false
                 start = request
                 starts++
                 if (case != "A04") repeat(2) { listener(NavigationMapEvent.Started(request)) }
@@ -794,7 +795,8 @@ class NavigationWireReplayTest {
 
         /** Unlike the synchronous provider, this implementation acknowledges after start returns. */
         private inner class AlternateMap : CountingMap() {
-            override fun start(request: MapStart): Boolean {
+            override fun start(request: MapStart, authorize: MapAuthorization): Boolean {
+                if (!authorize()) return false
                 start = request
                 starts++
                 main.postDelayed({ listener(NavigationMapEvent.Started(request)) }, 50)

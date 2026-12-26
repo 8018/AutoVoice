@@ -30,6 +30,7 @@ class ConfigControllerTest {
     void cleanDb() {
         store.setSetting("system_prompt", "");
         store.setSetting("chat_system_prompt", "");
+        store.setSetting("studio_prompt", "");
     }
 
     private String login() throws Exception {
@@ -38,6 +39,19 @@ class ConfigControllerTest {
                         .content("{\"password\":\"admin-secret\"}"))
                 .andExpect(status().isOk())
                 .andReturn().getResponse().getCookie("skill_admin").getValue();
+    }
+
+    @Test
+    void unverifiedHeaderCannotSelectGatewayPrompt() throws Exception {
+        store.setSetting("system_prompt", "base");
+        store.setSetting("studio_prompt", "-rules");
+        var cookie = new jakarta.servlet.http.Cookie("skill_admin", login());
+        mvc.perform(get("/api/config/system-prompt").cookie(cookie)
+                        .header(AdminAuthInterceptor.SERVICE_TOKEN_HEADER, "invalid"))
+                .andExpect(status().isOk()).andExpect(jsonPath("$.value").value("base"));
+        mvc.perform(get("/api/config/system-prompt")
+                        .header(AdminAuthInterceptor.SERVICE_TOKEN_HEADER, "svc-secret"))
+                .andExpect(status().isOk()).andExpect(jsonPath("$.value").value("base-rules"));
     }
 
     @Test

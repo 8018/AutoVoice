@@ -6,8 +6,8 @@ import static org.hamcrest.Matchers.containsString;
 import static org.mockito.Mockito.doReturn;
 import static org.mockito.Mockito.doThrow;
 
-import com.autovoice.server.contracts.FunctionTool.CapabilityDescriptor;
-import com.autovoice.server.contracts.FunctionTool;
+import com.autovoice.server.contracts.tools.FunctionTool.CapabilityDescriptor;
+import com.autovoice.server.contracts.tools.FunctionTool;
 import com.autovoice.server.contracts.skill.RuntimeManifest;
 import com.fasterxml.jackson.databind.ObjectMapper;
 import jakarta.servlet.http.Cookie;
@@ -343,5 +343,38 @@ class SkillControllerTest {
                         .contentType(MediaType.APPLICATION_JSON)
                         .content("{\"id\":\"bad id!\",\"name\":\"x\"}"))
                 .andExpect(status().isBadRequest());
+    }
+
+    @Test void gatewayAndAdminReadViewsCannotBeSwapped() throws Exception {
+        var admin = new Cookie("skill_admin", login());
+        store.upsert(new SkillRecord("amap-maps", "test", "", "llm",
+                "https://user:secret@example.invalid/mcp?key=value", "Authorization", "env:TEST",
+                "[]", true, 1, null));
+        mvc.perform(post("/api/skills/amap-maps/discover").cookie(admin).contentType(MediaType.APPLICATION_JSON)
+                        .content("{\"authHeader\":\"query:key\",\"authValue\":\"env:TEST\"}"))
+                .andExpect(status().isConflict());
+        mvc.perform(delete("/api/skills/amap-maps").header(AdminAuthInterceptor.SERVICE_TOKEN_HEADER, "svc-secret"))
+                .andExpect(status().isUnauthorized());
+        for (var raw : java.util.List.of("true", "1", "yes", "on")) {
+            mvc.perform(get("/api/skills").param("enabled", raw).cookie(admin))
+                    .andExpect(status().isOk())
+                    .andExpect(jsonPath("$[0].mcpUrl").value("https://example.invalid/mcp?****"))
+                    .andExpect(jsonPath("$[0].authValue").value("****"));
+        }
+        mvc.perform(get("/api/skills").param("enabled", "true").cookie(admin)
+                .header(AdminAuthInterceptor.SERVICE_TOKEN_HEADER, "bad")).andExpect(status().isOk())
+                .andExpect(jsonPath("$[0].authValue").value("****"));
+        for (String path : java.util.List.of("/api/skills/platform-config", "/api/skills/runtime/revocations"))
+            mvc.perform(get(path).cookie(admin)).andExpect(status().isForbidden());
+        mvc.perform(get("/api/skills/amap-maps").cookie(admin)).andExpect(status().isOk())
+                .andExpect(jsonPath("$.mcpUrl").value("https://example.invalid/mcp?****"))
+                .andExpect(jsonPath("$.authValue").value("****"));
+        mvc.perform(get("/api/skills").header(AdminAuthInterceptor.SERVICE_TOKEN_HEADER, "svc-secret"))
+                .andExpect(status().isForbidden());
+        mvc.perform(get("/api/skills").param("enabled", "true")
+                        .header(AdminAuthInterceptor.SERVICE_TOKEN_HEADER, "svc-secret"))
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$[0].mcpUrl").value("https://user:secret@example.invalid/mcp?key=value"))
+                .andExpect(jsonPath("$[0].authValue").value("env:TEST"));
     }
 }

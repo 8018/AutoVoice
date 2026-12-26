@@ -1,7 +1,12 @@
 package com.autovoice.server.speechqwenomni;
+import com.autovoice.server.contracts.asr.AsrProvider;
+import com.autovoice.server.contracts.dialogue.Reply;
+import com.autovoice.server.contracts.dialogue.LlmProvider;
+import com.autovoice.server.contracts.dialogue.DialogueProposal;
+import com.autovoice.server.contracts.dialogue.BusinessDialogue;
 
 import com.autovoice.server.businesscatalog.context.LocationContextEnricher;
-import com.autovoice.server.contracts.BusinessDialogue.BusinessContext;
+import com.autovoice.server.contracts.dialogue.BusinessDialogue.BusinessContext;
 
 import com.autovoice.server.businesscatalog.TravelGuideProvider;
 import com.autovoice.server.contracts.*;

@@ -103,6 +103,7 @@ export default function ReleasePage({ workspace, targetReleaseSeq, onSelectRelea
     try {
       const release = await confirmCandidate(hash, {
         confirmed: true, reason: reasons[hash] || '', idempotencyKey: 'ui-' + candidate.candidate.baseReleaseSeq + '-' + hash,
+        targetIds: candidate.candidate.changes.recoveryBuild ? action?.targets : undefined,
       })
       updateRelease(release)
       setChecks(prev => ({ ...prev, [hash]: false }))

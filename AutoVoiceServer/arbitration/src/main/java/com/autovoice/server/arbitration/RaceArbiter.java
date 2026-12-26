@@ -1,9 +1,9 @@
 package com.autovoice.server.arbitration;
 
 import com.autovoice.server.contracts.Intent;
-import com.autovoice.server.contracts.LlmProvider;
+import com.autovoice.server.contracts.dialogue.LlmProvider;
 import com.autovoice.server.contracts.NluHit;
-import com.autovoice.server.contracts.Reply;
+import com.autovoice.server.contracts.dialogue.Reply;
 import com.autovoice.server.contracts.SessionContext;
 import com.autovoice.server.businesscatalog.SpeakTexts;
 import com.autovoice.server.businesscatalog.SemanticPolicy;
@@ -172,7 +172,7 @@ public final class RaceArbiter {
         turn.cancelTimers();
         String speech = "apply".equals(hit.intent().intent()) ? "收到空调指令" : SpeakTexts.speak(hit.intent());
         Reply reply = hit.candidate() == null ? Reply.ofAction(hit.intent(), speech)
-                : hit.candidate().reply(turn.utteranceId, speech);
+                : Reply.fromCandidate(hit.candidate(), turn.utteranceId, speech);
         log(entry(turn.utteranceId, ROUTE_NLU_TRADITIONAL, "nlu_won"));
         onEvent(turn.utteranceId, CloudArbiterEvent.won(
                 ROUTE_NLU_TRADITIONAL, CloudArbiterEvent.Reason.PRIORITY, "nlu_won"));

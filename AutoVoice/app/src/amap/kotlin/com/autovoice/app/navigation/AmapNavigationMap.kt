@@ -145,7 +145,7 @@ internal class AmapNavigationMap(
             })
     }
 
-    override fun commitEdit(edit: MapEdit): Boolean {
+    override fun commitEdit(edit: MapEdit, authorize: MapAuthorization): Boolean {
         if (!canEdit(edit)) return false
         val request = edit.request
         val origin = request.origin?.let { poi(it, gps = true) } ?: return false
@@ -153,22 +153,28 @@ internal class AmapNavigationMap(
         val waypoints = request.trip.waypoints.map { poi(it) ?: return false }
         // Waypoint names alone are not observable on the live path.
         if (matches(navi.naviPath, request.trip)) return false
+        val strategy = strategy(request.preference)
+        if (!canEdit(edit)) return false
         val pending = Submission(edit, SystemClock.elapsedRealtime())
+        if (!authorize() || closed || !available || stopping || active != edit.previous ||
+            submission != null || recalculatingSince != null || passages?.verified != true) return false
         submission = pending
-        val accepted = navi.calculateDriveRoute(origin, destination, waypoints, strategy(request.preference)) { id ->
+        val accepted = navi.calculateDriveRoute(origin, destination, waypoints, strategy) { id ->
             pending.requestId = id
         }
         if (!accepted) submission = null
         return accepted
     }
 
-    override fun start(request: MapStart): Boolean {
+    override fun start(request: MapStart, authorize: MapAuthorization): Boolean {
         if (closed || !available || planId != request.planId || active != null || starting != null) return false
         val paths = group ?: return false
         val index = (0 until paths.pathCount).firstOrNull { paths.getPath(it)?.pathid?.toString() == request.pathId }
             ?: return false
         if (paths.mainPathIndex != index && !paths.selectRouteWithIndex(index)) return false
         if (paths.mainPath?.pathid?.toString() != request.pathId) return false
+        if (!authorize() || closed || !available || group !== paths || planId != request.planId ||
+            active != null || starting != null) return false
         starting = request
         if (navi.startNaviWithPath(NaviType.GPS, paths)) return true
         starting = null

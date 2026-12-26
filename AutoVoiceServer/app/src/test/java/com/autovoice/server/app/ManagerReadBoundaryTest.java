@@ -20,6 +20,14 @@ final class ManagerReadBoundaryTest {
             for (var file : files.filter(f -> f.toString().endsWith(".class")).toList()) {
                 var type = new ClassNode();
                 new ClassReader(Files.readAllBytes(file)).accept(type, ClassReader.SKIP_DEBUG | ClassReader.SKIP_FRAMES);
+                if (type.name.endsWith("Controller")) {
+                    for (var method : type.methods) for (var op : method.instructions) {
+                        if (op instanceof LdcInsnNode constant && constant.cst instanceof String value)
+                            assertFalse(value.equalsIgnoreCase("X-Skill-Service-Token"),
+                                    "[ARCH-GUARD-S24] " + type.name + "." + method.name
+                                    + " Remediation: consume the verified request role from AdminAuthInterceptor.");
+                    }
+                }
                 classes.add(type);
             }
         }
@@ -56,7 +64,29 @@ final class ManagerReadBoundaryTest {
                     }
                 }
             }
+            // invokevirtual Child.read may have no Child.read declaration. Resolve the
+            // symbolic receiver first, including method handles from invokedynamic.
+            var targets = graph.values().stream().flatMap(Set::stream).distinct().toList();
+            for (var target : targets) {
+                if (target.name.startsWith("<") || graph.containsKey(target)) continue;
+                var resolved = new HashSet<Method>();
+                resolve(target.owner, target, resolved, new HashSet<>());
+                if (!resolved.isEmpty()) graph.put(target, resolved);
+            }
             classes.forEach(this::linkOverrides);
+        }
+
+        private void resolve(String owner, Method target, Set<Method> result, Set<String> visited) {
+            var type = types.get(owner);
+            if (type == null || !visited.add(owner)) return;
+            var method = new Method(owner, target.name, target.descriptor);
+            if (graph.containsKey(method)) {
+                result.add(method);
+                return;
+            }
+            resolve(type.superName, target, result, visited);
+            // Include all candidate defaults. An implementation can arrive via another interface.
+            type.interfaces.forEach(i -> resolve(i, target, result, visited));
         }
 
         // Method-level @RequestMapping without a verb also handles GET. Resolve local
@@ -71,7 +101,7 @@ final class ManagerReadBoundaryTest {
                     if (method < 0) return true;
                     var verbs = (List<?>) a.values.get(method + 1);
                     if (verbs.isEmpty() || verbs.stream().map(v -> ((String[]) v)[1])
-                            .anyMatch(v -> v.equals("GET") || v.equals("HEAD"))) return true;
+                            .anyMatch(v -> v.equals("GET") || v.equals("HEAD") || v.equals("OPTIONS"))) return true;
                 }
                 var meta = types.get(Type.getType(a.desc).getInternalName());
                 if (meta != null && seen.add(a.desc) && readMapping(meta.visibleAnnotations, seen)) return true;
@@ -129,6 +159,7 @@ final class ManagerReadBoundaryTest {
                         && !target.name.equals("executeQuery") || target.name.equals("addBatch")))
                         || target.owner.endsWith("/SkillWebhookNotifier")
                         || target.owner.endsWith("/ReleaseProjection")
+                        || target.owner.endsWith("/ConnectionPinWriter")
                         || target.name.equals("alignInitialBaselineBuild")) violations.add(path);
                 else queue.add(target);
             }
@@ -137,10 +168,49 @@ final class ManagerReadBoundaryTest {
                 + " Remediation: move writes, publication and notifications to an explicit command.");
     }
 
+    interface Query { void load() throws java.sql.SQLException; }
+    static class Write implements Query {
+        java.sql.PreparedStatement sql;
+        public void load() throws java.sql.SQLException { sql.executeUpdate(); }
+    }
+    static class Child extends Write {}
+    interface DefaultQuery {
+        default void change(java.sql.Statement sql) throws java.sql.SQLException { sql.executeUpdate("probe"); }
+    }
+    static class InheritsDefault implements DefaultQuery {}
+    static class Routes {
+        Child child;
+        InheritsDefault inherited;
+        @org.springframework.web.bind.annotation.GetMapping
+        void view() throws java.sql.SQLException { child.load(); }
+        @org.springframework.web.bind.annotation.GetMapping
+        Query reference() { return child::load; }
+        @org.springframework.web.bind.annotation.RequestMapping(method = org.springframework.web.bind.annotation.RequestMethod.OPTIONS)
+        void options() throws java.sql.SQLException { inherited.change(null); }
+    }
+
+    @Test void inheritedConcreteCallsReferencesAndDefaultsCannotHideWrites() throws Exception {
+        var classes = new ArrayList<ClassNode>();
+        for (var type : List.of(Query.class, Write.class, Child.class, DefaultQuery.class, InheritsDefault.class, Routes.class)) {
+            var node = new ClassNode();
+            try (var in = type.getResourceAsStream("/" + Type.getInternalName(type) + ".class")) {
+                new ClassReader(in).accept(node, 0);
+            }
+            classes.add(node);
+        }
+        var graph = new ReadGraph(classes);
+        assertEquals(Set.of("view", "reference", "options"), graph.getNames());
+        for (var name : graph.getNames()) {
+            var error = assertThrows(AssertionError.class, () -> graph.check(name));
+            assertTrue(error.getMessage().contains("executeUpdate"), error.getMessage());
+        }
+    }
+
     @Test void indirectEffectsAreRejected() {
         var get = new Method("Controller", "get", "()V");
         var helper = new Method("Catalog", "load", "()V");
-        for (var effect : List.of(new Method("java/sql/PreparedStatement", "executeUpdate", "()I"),
+        for (var effect : List.of(new Method("platform/ConnectionPinWriter", "freeze", "()V"),
+                new Method("java/sql/PreparedStatement", "executeUpdate", "()I"),
                 new Method("platform/SkillWebhookNotifier", "notifySkillChanged", "(Ljava/lang/String;)V"),
                 new Method("platform/PlatformManifests", "alignInitialBaselineBuild", "()V"))) {
             var graph = Map.of(get, Set.of(helper), helper, Set.of(effect));

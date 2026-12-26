@@ -54,6 +54,7 @@ class InTripEditing(
 
     class Ticket(
         val pending: () -> Boolean,
+        val authorized: () -> Boolean = pending,
         val finish: (verified: Boolean, submit: (onFailure: () -> Unit) -> String) -> String?,
     )
 
@@ -462,6 +463,10 @@ class InTripEditing(
             submitted = attempt
             commit(key, trip, refs, question.identity, Ticket(
                 pending = { owns(attempt) },
+                authorized = { synchronized(this) {
+                    active() == d.key && now() < grant.expiresAt && submitted === attempt &&
+                        attempt.claimed && version == attempt.version && draft == null
+                } },
                 finish = { verified, submit -> finishVerification(attempt, verified, submit) },
             ))
             return if (d.external) "正在核对站点，准备重新发起高德路线" else "正在核对修改后的路线"

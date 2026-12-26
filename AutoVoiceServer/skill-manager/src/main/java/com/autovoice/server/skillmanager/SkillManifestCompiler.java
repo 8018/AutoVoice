@@ -3,10 +3,10 @@ package com.autovoice.server.skillmanager;
 import static com.autovoice.server.skillmanager.SkillPlatformModel.*;
 
 import com.autovoice.server.contracts.skill.DeviceActionCatalog;
-import com.autovoice.server.contracts.FunctionTool;
+import com.autovoice.server.contracts.tools.FunctionTool;
 import com.autovoice.server.contracts.skill.RuntimeManifest;
 import com.autovoice.server.contracts.skill.SkillRouter;
-import com.autovoice.server.contracts.ToolExecutionTraits;
+import com.autovoice.server.contracts.tools.ToolExecutionTraits;
 import com.autovoice.server.navigationcap.NavigationCapability;
 import com.autovoice.server.navigationcap.NavigationSearchPolicy;
 import com.autovoice.server.llm.DeepSeekLlmProvider;
@@ -285,9 +285,17 @@ final class SkillManifestCompiler {
         var toolDeps = dependency.putObject("tools");
         new TreeMap<>(toolRevisionKeys).forEach(toolDeps::put);
         if (!promptRevisions.isEmpty()) dependency.set("promptRevisions", promptRevisions);
+        var fingerprints = new PublishedConnections(store).candidateFingerprints(manifest);
+        if (!fingerprints.isEmpty()) dependency.set("connectionFingerprints", JSON.valueToTree(fingerprints));
         if (rawChanges != null && rawChanges.has("recoveryBuild")) {
             dependency.put("recoveryBuild", buildSha);
             var parent = store.release(store.latestReleaseSeq());
+            if (base != null) {
+                dependency.put("recoveryBaseSeq", base.releaseSeq());
+                dependency.put("recoveryBaseId", base.releaseId());
+            }
+            if (parent != null) dependency.set("recoveryTargets", JSON.valueToTree(parent.targets().stream()
+                    .map(SkillPlatformModel.TargetView::instanceId).sorted().toList()));
             if (base != null && parent != null && parent.seq() != base.releaseSeq()) {
                 dependency.put("recoveryParentSeq", parent.seq());
                 dependency.put("recoveryParentId", parent.releaseId());

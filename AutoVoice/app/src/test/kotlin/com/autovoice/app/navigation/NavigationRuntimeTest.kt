@@ -44,7 +44,7 @@ class NavigationRuntimeTest {
         var observed: MapObservation = MapObservation.Unknown
         override fun reconcile(start: MapStart) = observed
         override fun plan(request: MapPlanRequest): Boolean { plan = request; return true }
-        override fun start(request: MapStart): Boolean { starts++; start = request; return true }
+        override fun start(request: MapStart, authorize: MapAuthorization): Boolean { if (!authorize()) return false; starts++; start = request; return true }
         override fun stop(operationId: String, identity: MapTripIdentity): Boolean {
             stops += identity
             stopped = identity
@@ -65,8 +65,8 @@ class NavigationRuntimeTest {
 
     /** A second provider confirms inline, before returning from the physical start call. */
     private class InlineMap(emit: (NavigationMapEvent) -> Unit) : MapAdapter(emit) {
-        override fun start(request: MapStart): Boolean {
-            super.start(request)
+        override fun start(request: MapStart, authorize: MapAuthorization): Boolean {
+            if (!super.start(request, authorize)) return false
             emit(NavigationMapEvent.Started(request))
             return true
         }
@@ -104,7 +104,7 @@ class NavigationRuntimeTest {
         NavigationRuntime(
             main, { true }, { factory(it).also { adapter -> map = adapter } }, "key",
             { location }, { refreshes++ }, { state = it }, { { samples.add(it) } }, journal,
-        ).apply { enableUnifiedNavigation { uris.add(it) }; enableEmbedded() }
+        ).apply { enableUnifiedNavigation { PreparedNavigationUri { uris.add(it) } }; enableEmbedded() }
 
     private class EditingMap(emit: (NavigationMapEvent) -> Unit) : MapAdapter(emit) {
         lateinit var preview: MapEdit
@@ -118,7 +118,8 @@ class NavigationRuntimeTest {
             complete = done
             return true
         }
-        override fun commitEdit(edit: MapEdit): Boolean {
+        override fun commitEdit(edit: MapEdit, authorize: MapAuthorization): Boolean {
+            if (!authorize()) return false
             commits += edit
             if (inlineFailure) emit(NavigationMapEvent.EditFailed(edit))
             if (crash) error("missing receipt")
@@ -670,7 +671,7 @@ class NavigationRuntimeTest {
     }
 
     @Test fun externalReplanIsOneHandoffWithTheSameDestinationAndNoStop() {
-        runtime.enableUnifiedNavigation { uris.add(it) }
+        runtime.enableUnifiedNavigation { PreparedNavigationUri { uris.add(it) } }
         runtime.dispatchStart("original", trip, null, null) { true }
         val key = requireNotNull(runtime.externalTripKey())
         assertEquals(key, state.externalKey)
@@ -701,7 +702,7 @@ class NavigationRuntimeTest {
     }
 
     @Test fun externalPreviewRequiresExactTripAndExpiresDuringSleep() {
-        runtime.enableUnifiedNavigation { uris.add(it) }
+        runtime.enableUnifiedNavigation { PreparedNavigationUri { uris.add(it) } }
         runtime.dispatchStart("original", trip, null, null) { true }
         val key = requireNotNull(runtime.externalTripKey())
         val other = modified.copy(destination = location!!)
@@ -729,14 +730,14 @@ class NavigationRuntimeTest {
     }
 
     @Test fun failedReplanKeepsThePreviousRecordButUnknownOutcomeCannotRetry() {
-        runtime.enableUnifiedNavigation {
+        runtime.enableUnifiedNavigation { PreparedNavigationUri {
             uris += it
             when (uris.size) {
                 1 -> true
                 2 -> false
                 else -> error("unknown handoff")
             }
-        }
+        } }
         runtime.dispatchStart("original", trip, null, null) { true }
         val key = requireNotNull(runtime.externalTripKey())
         runtime.previewEdit(key, modified) { assertNotNull(it) }
@@ -758,7 +759,7 @@ class NavigationRuntimeTest {
     }
 
     @Test fun externalRecordExpiresAndCannotLeakIntoEmbeddedMode() {
-        runtime.enableUnifiedNavigation { uris.add(it) }
+        runtime.enableUnifiedNavigation { PreparedNavigationUri { uris.add(it) } }
         runtime.dispatchStart("original", trip, null, null) { true }
         main.advance(4 * 60 * 60 * 1000L)
         assertNull(runtime.externalTripKey())
@@ -775,7 +776,7 @@ class NavigationRuntimeTest {
     }
 
     @Test fun uriIsAHandoffOnlyAndFailureCannotRetryTheSameOperation() {
-        runtime.enableUnifiedNavigation { uris.add(it); uris.size == 1 }
+        runtime.enableUnifiedNavigation { PreparedNavigationUri { uris.add(it); uris.size == 1 } }
         assertEquals(NavigationActionStatus.HANDED_OFF, runtime.dispatchStart("a", trip, null, null) { true }.status)
         assertEquals(NavigationOutcome.HANDED_OFF, samples.single { it.operation.name == "URI_SUBMIT" }.outcome)
         assertNull(runtime.activeTrip())
@@ -902,7 +903,7 @@ class NavigationRuntimeTest {
             main, { true }, { MapAdapter(it).also { adapter -> map = adapter } }, "key",
             { location }, { }, { state = it }, { null }, journal,
         )
-        recovered.enableUnifiedNavigation { uris.add(it) }
+        recovered.enableUnifiedNavigation { PreparedNavigationUri { uris.add(it) } }
         assertFalse(recovered.dispatchStart("different", trip, null, null) { true }.accepted)
         recovered.enableEmbedded()
         map.observed = MapObservation.NotStarted
@@ -1122,8 +1123,8 @@ class NavigationRuntimeTest {
     @Test fun explicitStartRejectionAndMissingReceiptHaveDifferentRecoveryRules() {
         val current = newRuntime { sink ->
             object : MapAdapter(sink) {
-                override fun start(request: MapStart): Boolean {
-                    super.start(request)
+                override fun start(request: MapStart, authorize: MapAuthorization): Boolean {
+                    if (!super.start(request, authorize)) return false
                     if (starts == 1) return false
                     error("response lost")
                 }
@@ -1144,7 +1145,7 @@ class NavigationRuntimeTest {
     }
 
     @Test fun externalHandoffExceptionBlocksAutomaticRetries() {
-        runtime.enableUnifiedNavigation { uris.add(it); error("handoff unknown") }
+        runtime.enableUnifiedNavigation { PreparedNavigationUri { uris.add(it); error("handoff unknown") } }
         assertEquals(NavigationActionStatus.UNKNOWN, runtime.dispatchStart("one", trip, null, null) { true }.status)
         assertFalse(runtime.dispatchStart("another", trip, null, null) { true }.accepted)
         assertEquals(1, uris.size)
@@ -1206,7 +1207,7 @@ class NavigationRuntimeTest {
         val current = NavigationRuntime(
             main, { permission }, { MapAdapter(it).also { adapter -> map = adapter } }, "key",
             { location }, { refreshes++ }, { state = it }, { { samples.add(it) } }, journal,
-        ).apply { enableUnifiedNavigation { uris.add(it) }; enableEmbedded() }
+        ).apply { enableUnifiedNavigation { PreparedNavigationUri { uris.add(it) } }; enableEmbedded() }
         current.planTrip(MapPlanRequest("plan", trip, null, RoutePreference.DEFAULT)) { assertNotNull(it) }
         map.routes()
         journal.onWrite = { if (it != null) permission = false }
@@ -1222,7 +1223,7 @@ class NavigationRuntimeTest {
         val current = NavigationRuntime(
             main, { true }, { null }, "", { location }, {}, { state = it },
             { { event -> samples.add(event); if (event.operation == NavigationOperation.TRIP_AUTHORIZATION) main.now += 5 } }
-        ).apply { enableUnifiedNavigation { uris.add(it) } }
+        ).apply { enableUnifiedNavigation { PreparedNavigationUri { uris.add(it) } } }
         main.now = 59999
         val effects = NavigationEffects(current::dispatchStart, main::elapsedMs)
         val point = Place("A", "车站", Point(31.1, 121.1, Crs.GCJ02), evidenceRef = "synthetic")
@@ -1244,7 +1245,7 @@ class NavigationRuntimeTest {
             main, { if (revoked) throw SecurityException() else true },
             { MapAdapter(it).also { adapter -> map = adapter } }, "key",
             { location }, {}, { state = it }, { { samples.add(it) } }, journal,
-        ).apply { enableUnifiedNavigation { uris.add(it) }; enableEmbedded() }
+        ).apply { enableUnifiedNavigation { PreparedNavigationUri { uris.add(it) } }; enableEmbedded() }
         current.planTrip(MapPlanRequest("plan", trip, null, RoutePreference.DEFAULT)) { assertNotNull(it) }
         map.routes()
         journal.onWrite = { if (it != null) revoked = true else error("cleanup") }
@@ -1298,7 +1299,7 @@ class NavigationRuntimeTest {
                 if (sample.operation == NavigationOperation.TRIP_AUTHORIZATION) onAuthorization()
             }
         },
-    ).apply { enableUnifiedNavigation { uris.add(it) } }
+    ).apply { enableUnifiedNavigation { PreparedNavigationUri { uris.add(it) } } }
 
     @Test fun authorizationEnablingSdkCancelsExternalLaunch() {
         lateinit var current: NavigationRuntime

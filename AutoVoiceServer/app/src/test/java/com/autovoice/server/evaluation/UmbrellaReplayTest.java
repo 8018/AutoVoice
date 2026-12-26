@@ -1,4 +1,6 @@
 package com.autovoice.server.evaluation;
+import com.autovoice.server.contracts.tools.ToolExecutionTraits;
+import com.autovoice.server.contracts.tools.FunctionTool;
 
 import com.autovoice.server.contracts.*;
 import com.autovoice.server.contracts.skill.*;

@@ -1,6 +1,6 @@
 package com.autovoice.server.gateway;
 
-import com.autovoice.server.contracts.OperationSink;
+import com.autovoice.server.businesscatalog.speech.OperationSink;
 import com.autovoice.server.contracts.SessionContext;
 import java.util.concurrent.CompletableFuture;
 

@@ -1,4 +1,6 @@
 package com.autovoice.server.app;
+import com.autovoice.server.contracts.tools.ToolExecutionTraits;
+import com.autovoice.server.contracts.tools.FunctionTool;
 
 import static org.junit.jupiter.api.Assertions.*;
 

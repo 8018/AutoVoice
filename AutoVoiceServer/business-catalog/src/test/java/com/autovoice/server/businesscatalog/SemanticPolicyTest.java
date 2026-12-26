@@ -1,7 +1,7 @@
 package com.autovoice.server.businesscatalog;
 
 import com.autovoice.server.contracts.Intent;
-import com.autovoice.server.contracts.Reply;
+import com.autovoice.server.contracts.dialogue.Reply;
 import com.autovoice.server.contracts.SemanticCandidate;
 import java.util.List;
 import java.util.Map;
@@ -20,7 +20,7 @@ class SemanticPolicyTest {
             var nlu = SemanticCandidate.nlu("t", action);
             assertTrue(SemanticPolicy.accepts(nlu));
             assertFalse(SemanticPolicy.accepts(llm));
-            assertThrows(IllegalArgumentException.class, () -> SemanticPolicy.bindLlm(llm.reply("t", "ok"), "t"));
+            assertThrows(IllegalArgumentException.class, () -> SemanticPolicy.bindLlm(Reply.fromCandidate(llm, "t", "ok"), "t"));
             assertThrows(IllegalArgumentException.class, () -> SemanticPolicy.bindLlm(Reply.ofAction(intent, "ok"), "t"));
             assertThrows(IllegalArgumentException.class, () ->
                     SemanticPolicy.bindLlm(Reply.ofAudio("audio/pcm", new byte[]{1}, "ok", intent), "t"));

@@ -70,17 +70,28 @@ try {
     }
     $cp = (($paths -split ';' | Select-Object -Unique | Where-Object { Test-Path -LiteralPath $_ }) -join ';').Replace('\','/')
     "-cp `"$cp`"" | Set-Content runtime.args
+    function Copy-ServerProbe($name) {
+        $source = Get-Content -Raw "$PSScriptRoot/$name"
+        if (!(Test-Path cloud/AutoVoiceServer/contracts-dialogue)) {
+            $source = $source -replace 'server\.contracts\.(dialogue|asr)\.', 'server.contracts.'
+        }
+        Set-Content $name $source -Encoding utf8
+    }
     if ($Suite -in 'smoke','compat','load','ledger') {
         javac -d . -encoding UTF-8 '@runtime.args' "$PSScriptRoot/Probe.java"
         if ($Suite -eq 'ledger' -or ($Suite -eq 'load' -and 'IO-07' -in $Cases)) {
             python "$PSScriptRoot/instrument.py" $Suite
             $sources = @(Get-ChildItem *.java -Name)
-            if ($Suite -eq 'ledger') { $sources += "$PSScriptRoot/EndpointProbe.java" }
+            if ($Suite -eq 'ledger') {
+                Copy-ServerProbe EndpointProbe.java
+                $sources += 'EndpointProbe.java'
+            }
             javac -d . -encoding UTF-8 '@runtime.args' @sources
         }
         $compiler = (Get-Content -Raw device/compiler.cp).Replace('\','/')
         "-cp `"$compiler`" org.jetbrains.kotlin.cli.jvm.K2JVMCompiler -no-stdlib -no-reflect -jvm-target 21 -cp `"$cp`" -d . TurnLifecycleIT.kt Load.kt ClientAdapter.kt" | Set-Content build.args
-        Copy-Item "$PSScriptRoot/TurnLifecycleIT.kt","$PSScriptRoot/Load.kt" .
+        Copy-ServerProbe TurnLifecycleIT.kt
+        Copy-Item "$PSScriptRoot/Load.kt" .
         $baseline = 'ea83ea0cfebedd1e3af518d1e9904a66980bd1cd'
         # Only adapt the temporary probe to the frozen pre-split client/server APIs.
         $probe = Get-Content -Raw TurnLifecycleIT.kt
@@ -93,12 +104,20 @@ try {
         if ($server -eq $baseline) {
             $probe = $probe.Replace('businesscatalog.speech.OnlineSpeechProvider','contracts.OnlineSpeechProvider')
         }
+        $qwen = 'cloud/AutoVoiceServer/speech-qwen-omni/src/main/java/com/autovoice/server/speechqwenomni/QwenOmniSpeechProvider.java'
+        if (!(Select-String -Quiet -SimpleMatch 'public static QwenOmniSpeechProvider create(' $qwen)) {
+            $probe = $probe -replace '(?m)^val agentRuntime = .*$', ''
+            $probe = $probe.Replace('QwenOmniSpeechProvider.create(', 'QwenOmniSpeechProvider(').
+                Replace('com.autovoice.server.agentloop.ModelToolPolicy.NONE', 'OkHttpClient.Builder().proxy(java.net.Proxy.NO_PROXY).build()').
+                Replace(', agentRuntime)', ')').Replace('agentRuntime.close()', '')
+        }
         Set-Content TurnLifecycleIT.kt $probe -Encoding utf8
         $adapter = if ($client -eq $baseline -or $Suite -eq 'smoke') { 'Legacy' } else { 'Terminal' }
         Copy-Item "$PSScriptRoot/${adapter}Client.kt" ClientAdapter.kt
         java -XX:TieredStopAtLevel=1 '@build.args'
     } else {
-        javac -d . -encoding UTF-8 '@runtime.args' "$PSScriptRoot/PoolIT.java"
+        Copy-ServerProbe PoolIT.java
+        javac -d . -encoding UTF-8 '@runtime.args' PoolIT.java
     }
     $xml = [xml]'<testsuite/>'
     $root = $xml.DocumentElement

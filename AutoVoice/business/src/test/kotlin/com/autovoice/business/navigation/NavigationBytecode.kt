@@ -5,6 +5,8 @@ import org.objectweb.asm.ClassVisitor
 import org.objectweb.asm.Handle
 import org.objectweb.asm.MethodVisitor
 import org.objectweb.asm.Opcodes.ASM9
+import org.objectweb.asm.Opcodes.IFEQ
+import org.objectweb.asm.Opcodes.IFNE
 
 /** Source spellings cannot identify implicit receivers, aliases or method handles. */
 internal object NavigationBytecode {
@@ -16,27 +18,47 @@ internal object NavigationBytecode {
         val reader = ClassReader(bytes)
         val caller = reader.className
         val seen = mutableSetOf<String>()
-        fun checkSite(method: String, owner: String, name: String, descriptor: String) {
+        fun checkSite(method: String, owner: String, name: String, descriptor: String, authorized: Boolean = false) {
             val allowed = when {
-                name == "start" && descriptor == "(L${BUSINESS}MapStart;)Z" ->
+                name == "start" && descriptor.startsWith("(L${BUSINESS}MapStart;") ->
                     caller == "${BUSINESS}NavigationMapCoordinator" && method == "launchSdk" && owner == "${BUSINESS}NavigationMapPort"
+                name == "commitEdit" && descriptor.startsWith("(L${BUSINESS}MapEdit;") ->
+                    caller == "${BUSINESS}NavigationEditCoordinator" && method == "commitEdit" && owner == "${BUSINESS}NavigationMapPort"
+                owner.startsWith("com/amap/") && name == "calculateDriveRoute" ->
+                    caller == "${NAV}AmapNavigationMap" && method == "commitEdit" && authorized
+                name == "open" && owner == "${BUSINESS}PreparedNavigationUri" ->
+                    caller == "${BUSINESS}ExternalNavigationHandoff" && method in setOf("handoff", "restore")
                 name == "dispatchStart" ->
                     caller.startsWith("${APP}MainViewModel\$navigationDispatch\$") && method == "invoke"
                 name == "handoffUri" && owner == "${BUSINESS}NavigationHandoff" ->
                     caller == "${BUSINESS}NavigationMapCoordinator" && method == "handoff"
                 owner.startsWith("com/amap/") && name.startsWith("startNavi") ->
-                    caller == "${NAV}AmapNavigationMap" && method == "start" && name == "startNaviWithPath"
+                    caller == "${NAV}AmapNavigationMap" && method == "start" && name == "startNaviWithPath" && authorized
                 else -> return
             }
-            check(allowed && seen.add(name)) {
+            val site = if (name == "open") "$method.$name" else name
+            check(allowed && seen.add(site)) {
                 "[ARCH-GUARD-A21] $caller.$method calls $owner.$name. Remediation: route launches through NavigationEffects."
             }
         }
         reader.accept(object : ClassVisitor(ASM9) {
             override fun visitMethod(access: Int, method: String, desc: String, signature: String?,
                                      exceptions: Array<out String>?) = object : MethodVisitor(ASM9) {
+                private var claim = false
+                private var authorized = false
+
+                // A discarded return value is not a check. Further SDK work invalidates the sample.
+                override fun visitJumpInsn(opcode: Int, label: org.objectweb.asm.Label) {
+                    if (claim && (opcode == IFEQ || opcode == IFNE)) authorized = true
+                    claim = false
+                }
+
+                override fun visitInsn(opcode: Int) { claim = false }
+
                 override fun visitMethodInsn(opcode: Int, owner: String, name: String, descriptor: String, isInterface: Boolean) {
-                    checkSite(method, owner, name, descriptor)
+                    claim = owner == "${BUSINESS}MapAuthorization" && name == "invoke" && descriptor == "()Z"
+                    checkSite(method, owner, name, descriptor, authorized)
+                    if (owner.startsWith("com/amap/")) authorized = false
                 }
 
                 private fun inspect(value: Any) {

@@ -81,6 +81,7 @@ class NavigationEditCoordinator(
     }
 
     fun invalidatePreview() {
+        previewGeneration++
         externalPreview = null
         confirmedPreview = null
         val old = preview
@@ -158,7 +159,7 @@ class NavigationEditCoordinator(
                     failed()
                     "行程或预览已变更，请重新预览"
                 } else {
-                    commitEdit(expected, trip, failed)
+                    commitEdit(expected, trip, failed, ticket.authorized)
                 }
             }
             // A rejected verification must not leave a reusable map authorization.
@@ -168,15 +169,23 @@ class NavigationEditCoordinator(
         }
     }
 
-    fun commitEdit(expected: String, trip: NavigationTrip, onFailure: () -> Unit = {}): String {
+    fun commitEdit(expected: String, trip: NavigationTrip, onFailure: () -> Unit = {}): String =
+        commitEdit(expected, trip, onFailure) { true }
+
+    private var preparing = false
+    private var previewGeneration = 0L
+
+    private fun commitEdit(
+        expected: String, trip: NavigationTrip, onFailure: () -> Unit, authorized: () -> Boolean,
+    ): String {
         val expired = "行程或预览已变更，请重新预览"
         if (!main.isMainThread()) return expired.also { onFailure() }
-        if (submitting != null) return "正在核对上次改线，请查看地图"
+        if (preparing || submitting != null) return "正在核对上次改线，请查看地图"
         externalPreview?.let { confirmation ->
             externalPreview = null
-            fun valid() = TripEditPolicy.previewValid(
+            fun valid() = confirmation.route === externalRoute() && authorized() && TripEditPolicy.previewValid(
                 confirmation.at, main.elapsedMs(), EDIT_CONFIRMATION_MS,
-                sameRoute = confirmation.route === externalRoute() && confirmation.route.key == expected,
+                sameRoute = confirmation.route.key == expected,
                 sameTrip = confirmation.trip == trip,
             )
             if (!valid()) return expired.also { onFailure() }
@@ -190,15 +199,35 @@ class NavigationEditCoordinator(
         confirmedPreview = null
         val edit = confirmed.edit
         val adapter = map() ?: return expired.also { onFailure() }
-        val valid = TripEditPolicy.previewValid(
-            confirmed.confirmedAtMs, main.elapsedMs(), EDIT_CONFIRMATION_MS,
-            sameRoute = expected == activeTrip() && session.snapshot.active?.identity == edit.previous,
-            sameTrip = edit.request.trip == trip && editableTrip() == edit.remaining,
-        )
-        if (!valid || !hasLocation()) return expired.also { onFailure() }
+        val generation = previewGeneration
         val attempt = Submission(edit, onFailure)
-        submitting = attempt
-        val accepted = runCatching { adapter.commitEdit(edit) }.getOrNull()
+        fun valid() = runCatching {
+            hasLocation() && verifiedTrip() == edit.remaining && expected == activeTrip() && authorized() &&
+                TripEditPolicy.previewValid(
+                    confirmed.confirmedAtMs, main.elapsedMs(), EDIT_CONFIRMATION_MS,
+                    sameRoute = session.snapshot.active?.identity == edit.previous && session.snapshot.stopping == null,
+                    sameTrip = edit.request.trip == trip,
+                ) && map() === adapter && generation == previewGeneration && submitting == null
+        }.getOrDefault(false)
+        var claimed = false
+        var offered = true
+        preparing = true
+        val accepted = try {
+            if (!valid()) false else runCatching {
+                adapter.commitEdit(edit) {
+                    if (!offered) false else {
+                        offered = false
+                        claimed = valid()
+                        if (claimed) submitting = attempt
+                        claimed
+                    }
+                }
+            }.getOrNull()
+        } finally {
+            offered = false
+            preparing = false
+        }
+        if (!claimed) return expired.also { onFailure() }
         // The provider can deliver a terminal receipt before returning from commitEdit.
         if (submitting !== attempt) return message() ?: UNKNOWN_EDIT
         if (accepted == false) {

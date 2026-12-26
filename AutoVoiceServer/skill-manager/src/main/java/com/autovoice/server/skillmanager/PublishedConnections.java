@@ -9,6 +9,29 @@ import java.util.*;
 record PublishedConnections(SkillPlatformStore store) {
     List<SkillConfig> read(RuntimeManifest manifest, Map<String, Long> revokedThrough) {
         store.legacy().requireTransaction();
+        var configs = resolve(manifest, revokedThrough);
+        var key = key(manifest);
+        com.fasterxml.jackson.databind.JsonNode pins;
+        try {
+            pins = SkillPlatformModel.JSON.reader()
+                    .with(com.fasterxml.jackson.databind.DeserializationFeature.FAIL_ON_READING_DUP_TREE_KEY)
+                    .with(com.fasterxml.jackson.databind.DeserializationFeature.FAIL_ON_TRAILING_TOKENS)
+                    .readTree(store.setting(key, "{}"));
+        } catch (java.io.IOException failure) {
+            throw SkillPlatformRules.conflict("发布连接指纹不可用");
+        }
+        for (var config : configs) {
+            if (!config.fingerprint(manifest.releaseId()).equals(pins.path(config.id()).asText()))
+                throw SkillPlatformRules.conflict("发布连接指纹不一致: " + config.id());
+        }
+        return configs;
+    }
+
+    static String key(RuntimeManifest manifest) {
+        return "platform_connection_pins_" + manifest.releaseSeq() + "_" + manifest.releaseId();
+    }
+
+    List<SkillConfig> resolve(RuntimeManifest manifest, Map<String, Long> revokedThrough) {
         var configs = new TreeMap<String, SkillConfig>();
         for (var group : List.of(manifest.sources(), manifest.chatSources())) {
             for (var source : group) {
@@ -18,7 +41,7 @@ record PublishedConnections(SkillPlatformStore store) {
                 if (row == null || !row.enabled() || row.revoked() || row.mcpUrl().isBlank()
                         || !row.id().equals(source.id()) || row.revision() != source.revision()
                         || !row.scope().equals(source.scope()) || !Objects.equals(row.capabilities(), source.declarations())
-                        || !row.credentialDigest().equals(row.credentialVersion()))
+                        || !row.credentialValid())
                     throw SkillPlatformRules.conflict("发布连接修订不可用: " + source.id());
                 var config = new SkillConfig(row.id(), row.name(), row.description(), row.scope(), row.mcpUrl(),
                         row.authHeader(), row.authValue(), row.toolsJson(), true, row.revision(), row.capabilities(),
@@ -27,6 +50,30 @@ record PublishedConnections(SkillPlatformStore store) {
             }
         }
         return List.copyOf(configs.values());
+    }
+
+    boolean revokedBoth(RuntimeManifest active, RuntimeManifest pending) {
+        var through = store.revocationWatermarks();
+        return revoked(active, through) && revoked(pending, through);
+    }
+
+    boolean covers(Map<String, Long> frozen) {
+        var current = store.revocationWatermarks();
+        return frozen.entrySet().stream().allMatch(e -> current.getOrDefault(e.getKey(), -1L) >= e.getValue());
+    }
+
+    Map<String, String> candidateFingerprints(RuntimeManifest manifest) {
+        var fingerprints = new TreeMap<String, String>();
+        for (var group : List.of(manifest.sources(), manifest.chatSources())) {
+            for (var source : group) {
+                if (!source.connected() || DeviceActionCatalog.isVehicleSource(source.id())) continue;
+                var row = store.connectionRevision(source.id(), Math.toIntExact(source.revision()));
+                if (row != null) fingerprints.put(source.id(), new SkillConfig(row.id(), row.name(), row.description(),
+                        row.scope(), row.mcpUrl(), row.authHeader(), row.authValue(), row.toolsJson(), row.enabled(),
+                        row.revision(), row.capabilities()).fingerprint("candidate"));
+            }
+        }
+        return fingerprints;
     }
 
     boolean revoked(RuntimeManifest manifest) {

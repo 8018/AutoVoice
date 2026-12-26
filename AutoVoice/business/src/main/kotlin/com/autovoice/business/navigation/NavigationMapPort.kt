@@ -90,12 +90,19 @@ sealed interface NavigationMapEvent {
     ) : NavigationMapEvent
 }
 
+/** A one-shot claim for this request. Call after SDK preparation and just before submission. */
+fun interface MapAuthorization {
+    operator fun invoke(): Boolean
+}
+
 /** Calls must be serialized on the provider's owner thread. Boolean returns describe request acceptance. */
 interface NavigationMapPort : AutoCloseable {
     fun plan(request: MapPlanRequest): Boolean
     fun previewEdit(edit: MapEdit, done: (MapRoute?) -> Unit): Boolean = false
-    fun commitEdit(edit: MapEdit): Boolean = false
-    fun start(request: MapStart): Boolean
+    /** For both submissions call authorize exactly once after all SDK preparation, immediately
+     * before the physical call. Never retain the callback or submit after a refusal. */
+    fun commitEdit(edit: MapEdit, authorize: MapAuthorization): Boolean = false
+    fun start(request: MapStart, authorize: MapAuthorization): Boolean
     fun reconcile(start: MapStart): MapObservation = MapObservation.Unknown
     fun stop(operationId: String, identity: MapTripIdentity): Boolean
     fun search(operationId: String, identity: MapTripIdentity, category: MapAlongCategory): Boolean

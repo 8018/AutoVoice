@@ -12,19 +12,19 @@ import com.autovoice.server.agentloop.AgentToolResult;
 import com.autovoice.server.agentloop.ModelToolPolicy;
 import com.autovoice.server.agentloop.RequestToolExecutor;
 import com.autovoice.server.agentloop.ToolSchemaCompactor;
-import com.autovoice.server.contracts.FunctionTool;
+import com.autovoice.server.contracts.tools.FunctionTool;
 import com.autovoice.server.contracts.Intent;
 import com.autovoice.server.businesscatalog.speech.OnlineSpeechProvider;
-import com.autovoice.server.contracts.OnlineSpeechResult;
-import com.autovoice.server.contracts.OnlineAudioSink;
-import com.autovoice.server.contracts.OperationSink;
-import com.autovoice.server.contracts.ToolCallTrace;
-import com.autovoice.server.contracts.Reply;
+import com.autovoice.server.businesscatalog.speech.OnlineSpeechResult;
+import com.autovoice.server.businesscatalog.speech.OnlineAudioSink;
+import com.autovoice.server.businesscatalog.speech.OperationSink;
+import com.autovoice.server.contracts.tools.ToolCallTrace;
+import com.autovoice.server.contracts.dialogue.Reply;
 import com.autovoice.server.contracts.SessionContext;
 import com.autovoice.server.businesscatalog.context.TaskContext;
 import com.autovoice.server.businesscatalog.SpeakTexts;
-import com.autovoice.server.contracts.ToolExecutor;
-import com.autovoice.server.contracts.ToolExecutor.ToolProvider;
+import com.autovoice.server.contracts.tools.ToolExecutor;
+import com.autovoice.server.contracts.tools.ToolExecutor.ToolProvider;
 import com.autovoice.server.businesscatalog.VehicleAgentTools;
 import com.fasterxml.jackson.databind.JsonNode;
 import com.fasterxml.jackson.databind.ObjectMapper;
@@ -87,7 +87,7 @@ public final class QwenOmniSpeechProvider implements OnlineSpeechProvider, AutoC
     private static final FunctionTool EXIT_CHAT = new FunctionTool(EXIT_CHAT_TOOL,
             "仅当用户明确要退出或结束当前闲聊会话时调用",
             "{\"type\":\"object\",\"properties\":{}}",
-            com.autovoice.server.contracts.ToolExecutionTraits.APPROVED_COMMIT);
+            com.autovoice.server.contracts.tools.ToolExecutionTraits.APPROVED_COMMIT);
     private static final MediaType JSON = MediaType.get("application/json; charset=utf-8");
     private static final ObjectMapper MAPPER = new ObjectMapper();
     /** 工具循环上限：

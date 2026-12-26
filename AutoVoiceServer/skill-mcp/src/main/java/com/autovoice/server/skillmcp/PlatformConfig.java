@@ -14,7 +14,21 @@ public record PlatformConfig(String releaseId, long releaseSeq, String contentHa
                              List<RuntimeManifest.SkillGrant> grants,
                              List<String> revokedConnections, Map<String,Long> toolRevisions,
                              Map<String,Long> sourceRevisions, Map<String, Long> revokedThrough,
-                             Map<String, String> connectionFingerprints) {
+                             Map<String, String> connectionFingerprints,
+                             boolean frozenConnections) {
+    public PlatformConfig(String releaseId, long releaseSeq, String contentHash, String parentReleaseId,
+                          List<String> acceptedFromHashes, String businessPrompt, String chatPrompt,
+                          List<RuntimeManifest.Source> sources, List<RuntimeManifest.Source> chatSources,
+                          List<RuntimeManifest.Skill> skills, List<RuntimeManifest.SkillRoute> routes,
+                          List<RuntimeManifest.SkillGrant> grants,
+                          List<String> revokedConnections, Map<String,Long> toolRevisions,
+                          Map<String,Long> sourceRevisions, Map<String, Long> revokedThrough,
+                          Map<String, String> connectionFingerprints) {
+        this(releaseId, releaseSeq, contentHash, parentReleaseId, acceptedFromHashes, businessPrompt, chatPrompt,
+                sources, chatSources, skills, routes, grants, revokedConnections, toolRevisions, sourceRevisions,
+                revokedThrough, connectionFingerprints, false);
+    }
+
     public PlatformConfig(String releaseId, long releaseSeq, String contentHash, String parentReleaseId,
                              List<String> acceptedFromHashes, String businessPrompt, String chatPrompt,
                              List<RuntimeManifest.Source> sources, List<RuntimeManifest.Source> chatSources,
@@ -46,6 +60,18 @@ public record PlatformConfig(String releaseId, long releaseSeq, String contentHa
         sourceRevisions = sourceRevisions == null ? Map.of() : Map.copyOf(sourceRevisions);
     }
 
+    // Keep the JSON compatible with #259 gateways (strict unknown-field handling).
+    public static final String PINS_HEADER = "X-Skill-Connection-Pins";
+
+    @Override @java.beans.Transient
+    public boolean frozenConnections() { return frozenConnections; }
+
+    PlatformConfig withFrozenConnections(boolean verified) {
+        return new PlatformConfig(releaseId, releaseSeq, contentHash, parentReleaseId, acceptedFromHashes,
+                businessPrompt, chatPrompt, sources, chatSources, skills, routes, grants, revokedConnections,
+                toolRevisions, sourceRevisions, revokedThrough, connectionFingerprints, verified);
+    }
+
     public static PlatformConfig disabled() {
         return new PlatformConfig("", 0, "", "", List.of(), "", "", List.of(), List.of(),
                 List.of(), List.of(), List.of(), List.of(), Map.of(), Map.of());
@@ -64,7 +90,7 @@ public record PlatformConfig(String releaseId, long releaseSeq, String contentHa
                 && next.acceptedFromHashes.equals(List.of(next.contentHash))
                 && next.equals(new PlatformConfig(releaseId, 0, next.contentHash, parentReleaseId,
                     next.acceptedFromHashes, businessPrompt, chatPrompt, sources, chatSources, skills,
-                    routes, grants, next.revokedConnections, toolRevisions, sourceRevisions, next.revokedThrough, connectionFingerprints));
+                    routes, grants, next.revokedConnections, toolRevisions, sourceRevisions, next.revokedThrough, connectionFingerprints, next.frozenConnections));
     }
 
     boolean revoked(String id, long revision) {

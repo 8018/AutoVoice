@@ -1,7 +1,7 @@
 package com.autovoice.server.skillmcp;
 
 import com.autovoice.server.agentloop.ToolSchemaCompactor;
-import com.autovoice.server.contracts.FunctionTool;
+import com.autovoice.server.contracts.tools.FunctionTool;
 import com.fasterxml.jackson.databind.ObjectMapper;
 
 import java.util.ArrayList;

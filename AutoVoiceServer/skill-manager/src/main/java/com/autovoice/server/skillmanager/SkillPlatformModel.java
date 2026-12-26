@@ -91,12 +91,13 @@ final class SkillPlatformModel {
             capabilities = capabilities == null ? null : List.copyOf(capabilities);
             credentialVersion = credentialVersion == null ? "" : credentialVersion;
         }
-        ConnectionRevision withoutSecret() {
-            return new ConnectionRevision(id, revision, name, description, scope, mcpUrl, authHeader,
-                    authValue.isBlank() ? "" : "****", toolsJson, enabled, capabilities, revoked, credentialVersion);
-        }
         String credentialDigest() {
-            return RuntimeManifest.sha256(authHeader + "\u0000" + authValue);
+            return "v2:" + new com.autovoice.server.skillmcp.SkillConfig(id, name, description, scope, mcpUrl,
+                    authHeader, authValue, toolsJson, enabled, revision, capabilities).fingerprint(Boolean.toString(revoked));
+        }
+        boolean credentialValid() {
+            return credentialDigest().equals(credentialVersion)
+                    || RuntimeManifest.sha256(authHeader + "\u0000" + authValue).equals(credentialVersion);
         }
     }
 

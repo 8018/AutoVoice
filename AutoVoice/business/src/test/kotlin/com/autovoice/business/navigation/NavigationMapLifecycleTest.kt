@@ -21,7 +21,7 @@ class NavigationMapLifecycleTest {
     }
     private val adapter = object : NavigationMapPort {
         override fun plan(request: MapPlanRequest) = false
-        override fun start(request: MapStart) = error("Recovery cannot start a map")
+        override fun start(request: MapStart, authorize: MapAuthorization) = error("Recovery cannot start a map")
         override fun reconcile(start: MapStart) = observed
         override fun stop(operationId: String, identity: MapTripIdentity): Boolean {
             assertEquals(identity, saved?.stopTarget)

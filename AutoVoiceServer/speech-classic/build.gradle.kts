@@ -12,6 +12,8 @@ dependencies {
     implementation(project(":contracts-invite"))
     implementation(project(":content-safety"))
     api(project(":contracts"))
+    api(project(":contracts-asr"))
+    api(project(":contracts-dialogue"))
     testImplementation(libs.junit)
 }
 

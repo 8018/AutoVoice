@@ -1,7 +1,7 @@
 package com.autovoice.server.businesscatalog;
 
 import com.autovoice.server.contracts.Intent;
-import com.autovoice.server.contracts.Reply;
+import com.autovoice.server.contracts.dialogue.Reply;
 import com.autovoice.server.contracts.SemanticCandidate;
 import com.autovoice.server.contracts.SemanticCandidate.Origin;
 
@@ -52,7 +52,7 @@ public final class SemanticPolicy {
                 : action(reply.intent());
         var bound = SemanticCandidate.llm(turnId, result);
         validate(bound);
-        if (!"audio".equals(reply.kind())) return bound.reply(turnId, speech);
+        if (!"audio".equals(reply.kind())) return Reply.fromCandidate(bound, turnId, speech);
         return new Reply(reply.kind(), reply.text(), speech, reply.mime(), reply.data(),
                 result instanceof SemanticCandidate.Action a ? a.intent() : null, null, bound, null);
     }

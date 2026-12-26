@@ -11,6 +11,8 @@ dependencies {
     implementation(project(":contracts-invite"))
     implementation(project(":content-safety"))
     implementation(project(":contracts"))
+    implementation(project(":contracts-dialogue"))
+    implementation(project(":contracts-tools"))
     implementation(project(":contracts-skill"))
     implementation(project(":skill-mcp"))
     implementation(project(":capability-navigation"))

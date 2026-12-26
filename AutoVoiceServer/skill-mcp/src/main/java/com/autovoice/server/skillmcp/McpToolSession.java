@@ -2,8 +2,8 @@ package com.autovoice.server.skillmcp;
 
 import com.autovoice.server.contracts.invite.ProviderPricing;
 import com.autovoice.server.contracts.StageGate;
-import com.autovoice.server.contracts.FunctionTool;
-import com.autovoice.server.contracts.ToolExecutionTraits;
+import com.autovoice.server.contracts.tools.FunctionTool;
+import com.autovoice.server.contracts.tools.ToolExecutionTraits;
 import com.fasterxml.jackson.core.type.TypeReference;
 import com.fasterxml.jackson.databind.ObjectMapper;
 import io.modelcontextprotocol.client.McpClient;
@@ -79,37 +79,21 @@ public final class McpToolSession implements AutoCloseable {
     public static McpToolSession connect(SkillConfig config, long connectTimeoutMs) throws IOException {
         McpSyncClient c = null;
         try {
-            // SDK 2.0.0 的 HttpClientStreamableHttpTransport.builder 只有 String 重载（无 URI 版本）
-            HttpClientStreamableHttpTransport.Builder tb = HttpClientStreamableHttpTransport
-                    .builder(config.mcpUrl())
+            String header = config.authHeader();
+            var secret = SECRET_RESOLVER.resolve(config.authValue());
+            if (secret.failed() || EndpointCredentials.query(header) && secret.legacyInline())
+                throw new IOException("skill " + config.id() + " credential unresolved");
+            String url = EndpointCredentials.inject(config.mcpUrl(), header, secret.value());
+            var tb = HttpClientStreamableHttpTransport.builder(url)
                     .connectTimeout(Duration.ofMillis(connectTimeoutMs));
-            // SDK 2.0.0：所有请求走 resolveUri(base, "/mcp")，Java URI.resolve 会丢弃 base 的
-            // query 与自定义子路径（如高德 ?key= 或内置 /mcp/datetime）。
-            // 修复：存在 query 或非根路径时将 endpoint 设为完整 URL，确保路径与 query 均保留。
-            URI mcpUri = URI.create(config.mcpUrl());
-            boolean hasCustomPath = mcpUri.getRawPath() != null
-                    && !mcpUri.getRawPath().isEmpty() && !"/".equals(mcpUri.getRawPath());
-            if (mcpUri.getRawQuery() != null || hasCustomPath) {
-                tb.endpoint(config.mcpUrl());
-            }
-            if (!config.authHeader().isBlank()) {
-                String header = config.authHeader();
-                // D14a:authValue 是**秘密引用**(env:NAME / file:/path);解析失败必须让连接失败,
-                // 不得静默退化为"无凭据连接"(那会以未认证身份访问下游)
-                var secret = SECRET_RESOLVER.resolve(config.authValue());
-                if (secret.failed()) {
-                    throw new IOException("skill " + config.id() + " credential unresolved: "
-                            + secret.reason());
-                }
-                if (secret.legacyInline()) {
-                    LOG.warn("skill {} uses inline credential; migrate to env:/file: reference",
-                            config.id());
-                }
-                String value = secret.value();
-                // 认证头必须每请求注入（httpRequestCustomizer），不能用已弃用的 customizeRequest()
-                // 2.0.0 的自定义器签名为 customize(builder, method, endpoint, body, context)，比计划多一个 context 参数
+            URI uri = URI.create(url);
+            // SDK resolves against /mcp by default, losing query and custom paths.
+            if (uri.getRawQuery() != null || !uri.getRawPath().isEmpty() && !"/".equals(uri.getRawPath()))
+                tb.endpoint(url);
+            if (!header.isBlank() && !EndpointCredentials.query(header)) {
+                if (secret.legacyInline()) LOG.warn("skill {} uses inline credential; migrate to env:/file: reference", config.id());
                 tb.httpRequestCustomizer((HttpRequest.Builder b, String method, URI endpoint, String body,
-                                          McpTransportContext ctx) -> b.header(header, value));
+                                          McpTransportContext ctx) -> b.header(header, secret.value()));
             }
             c = McpClient.sync(tb.build())
                     .requestTimeout(Duration.ofMillis(connectTimeoutMs))
@@ -126,7 +110,7 @@ public final class McpToolSession implements AutoCloseable {
                     // 关闭失败不致命，不覆盖原始错误
                 }
             }
-            throw new IOException("mcp connect/initialize failed for " + config.id() + ": " + e.getMessage(), e);
+            throw new IOException("mcp connect/initialize failed for " + config.id());
         }
         ListToolsResult listed;
         try {
@@ -137,7 +121,7 @@ public final class McpToolSession implements AutoCloseable {
             } catch (RuntimeException ignored) {
                 // 连接已死时 DELETE 同样会抛：关闭失败不致命，不覆盖原始 list_tools 错误
             }
-            throw new IOException("mcp list_tools failed for " + config.id() + ": " + e.getMessage(), e);
+            throw new IOException("mcp list_tools failed for " + config.id());
         }
         Map<String, ToolSelection> chosen = parseToolsJson(config.toolsJson());
         boolean explicitSelection = !chosen.isEmpty();
@@ -253,7 +237,7 @@ public final class McpToolSession implements AutoCloseable {
         } catch (RuntimeException e) {
             StageGate.Revoked.rethrow(e);
             // SDK 层调用失败（超时、传输中断等）也统一转 McpToolException：message 作为 tool_result 回 LLM
-            throw new McpToolException("tool " + name + " call failed: " + e.getMessage(), e);
+            throw new McpToolException("tool " + name + " call failed");
         }
         String text = res.content() == null ? "" : res.content().stream()
                 .filter(TextContent.class::isInstance)

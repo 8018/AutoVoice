@@ -12,10 +12,10 @@ import com.autovoice.voiceengine.request.CandidateCoordinator
 import com.autovoice.voiceengine.cloud.CloudNluEngine
 import com.autovoice.voicecore.*
 import com.autovoice.voicecore.session.*
-import com.autovoice.server.contracts.AsrProvider
-import com.autovoice.server.contracts.LlmProvider
-import com.autovoice.server.contracts.TtsProvider
-import com.autovoice.server.contracts.Reply as SReply
+import com.autovoice.server.contracts.asr.AsrProvider
+import com.autovoice.server.contracts.dialogue.LlmProvider
+import com.autovoice.server.contracts.dialogue.TtsProvider
+import com.autovoice.server.contracts.dialogue.Reply as SReply
 import com.autovoice.server.gateway.*
 import com.autovoice.server.speechclassic.ClassicOnlineSpeechProvider
 import com.autovoice.server.speechqwenomni.HybridBusinessChatSpeechProvider
@@ -149,9 +149,10 @@ val llm = LlmProvider { text, _ ->
     else CompletableFuture.completedFuture(SReply.ofText("done"))
 }
 val classic = ClassicOnlineSpeechProvider(asr, llm)
-val qwen = com.autovoice.server.speechqwenomni.QwenOmniSpeechProvider(
-    OkHttpClient.Builder().proxy(java.net.Proxy.NO_PROXY).build(), "synthetic", "http://127.0.0.1:1/chat",
-    null, null, { emptyList() }, { _, _ -> error("unexpected tool") }, { "local" })
+val agentRuntime = com.autovoice.server.agentloop.AgentExecutionRuntime()
+val qwen = com.autovoice.server.speechqwenomni.QwenOmniSpeechProvider.create(
+    com.autovoice.server.agentloop.ModelToolPolicy.NONE, "synthetic", "http://127.0.0.1:1/chat",
+    null, null, { emptyList() }, { _, _ -> error("unexpected tool") }, { "local" }, agentRuntime)
 val hybrid = HybridBusinessChatSpeechProvider(asr, llm, qwen)
 var ttsBegun = CountDownLatch(1)
 var ttsRelease = CountDownLatch(1)
@@ -692,6 +693,7 @@ fun main(args: Array<String>) {
         ttsRelease.countDown()
         handler.close()
         hybrid.close()
+        agentRuntime.close()
         http.dispatcher.executorService.shutdown()
         http.connectionPool.evictAll()
         ctx.close()

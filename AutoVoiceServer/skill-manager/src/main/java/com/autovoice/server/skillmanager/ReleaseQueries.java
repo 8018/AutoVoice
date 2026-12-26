@@ -39,8 +39,12 @@ record ReleaseQueries(SkillPlatformStore store, PlatformManifests manifests, Run
         if (!ReleaseEvidence.completeTargets(row)) return "target_evidence_missing";
         var manifest = manifests.parseManifest(row.manifestJson());
         if (manifest == null) return "invalid_manifest";
+        if (!new ReleaseCommandEvidence(store, manifests).valid(row, manifest)) return "command_evidence_missing";
         if ("active".equals(row.status()) && !ReleaseEvidence.acknowledged(row, manifest))
             return "ack_evidence_missing";
+        if ("active".equals(row.status()) && ReleaseEvidence.promptProjection(manifests, manifest)
+                .entrySet().stream().anyMatch(e -> !e.getValue().equals(store.setting(e.getKey(), null))))
+            return "prompt_projection_inconsistent";
         try { return feed(members) == null ? "projection_inconsistent" : ""; }
         catch (ResponseStatusException inconsistent) { return "release_inconsistent"; }
     }
@@ -54,7 +58,8 @@ record ReleaseQueries(SkillPlatformStore store, PlatformManifests manifests, Run
         if (desired == null || row.seq() != desired.releaseSeq() || !row.releaseId().equals(desired.releaseId())
                 || !row.contentHash().equals(desired.contentHash()))
             throw SkillPlatformRules.conflict("清单与发布记录不一致");
-        if (!"active".equals(row.status())) transitions.inspectPending(row.seq(), members);
+        if (!"active".equals(row.status()) && new ReleaseCommandEvidence(store, manifests).valid(row, desired))
+            transitions.inspectPending(row.seq(), members);
         var health = ReleaseTransitions.health(row, desired, members, status, clock.getAsLong());
         var result = observe(row, members, health);
         if (!result.liveHealth().feedBlocker().isEmpty()
@@ -65,7 +70,7 @@ record ReleaseQueries(SkillPlatformStore store, PlatformManifests manifests, Run
         if (build == null || !build.matches("[0-9a-fA-F]{40}|[0-9a-fA-F]{64}")) return result;
         boolean revoked = new PublishedConnections(store).revoked(desired);
         if (!"active".equals(row.status()) && (!build.equals(desired.buildSha()) || !revoked
-                || !transitions.revokedBuild(manifests.activeManifest(), row, desired))) return result;
+                || !transitions.replaceable(manifests.activeManifest(), row, desired))) return result;
         if (!revoked && build.equals(desired.buildSha())) return result;
         var expected = revoked ? new ReleaseBuildEvidence(store, manifests).recoveryBaseline(desired, build)
                 : ReleaseBuildEvidence.onBuild(desired, build, manifests.promptForManifest(desired, "business"),

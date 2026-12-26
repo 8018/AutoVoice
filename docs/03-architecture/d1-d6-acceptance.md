@@ -1,5 +1,51 @@
 # D1 至 D6 目标与回归矩阵
 
+## #259 独立复核后的整改
+
+以 `d2be450d` 为基线。按[原始目标第四、五节](architecture-guard-and-decoupling-plan.md)逐项核验。下方 #258 及更早记录保留当时的统计口径。测试数字、构建和覆盖率见本次 PR。
+
+| 目标 | 验收依据 |
+|---|---|
+| D1 | 生产依赖和独立消费方继续检查两个端口与网络实现隔离。`GatewayTtsSynthesizerTest` 覆盖监听注册中断、过期首帧、断连和取消的两种次序。`ContentEpochTest` 在共享连接验证旧租约不能重发或留下等待者。 |
+| D2 | 车控编码、常用地址、当前地址选择、行程编辑及地图协调在 JVM 业务层。应用持有 Geocoder、SDK 与 Intent 适配器。生命周期交由 VoiceSessionWiring。UI 协议例外为空。R3 验证实际提交前的最后一次授权。 |
+| D3 | 严格消费方、快照、模块边界和类型预算见下文。 |
+| D4 | 检查双端生产源码、编译输出归属及分裂包，例外为空。 |
+| D5 | 两个 shared 组件仍由四个直接入口按制品消费。校验越界、重复、延迟挂载与导出负例。遥测 Web 覆盖率去除测试和初始化夹具，保持原有生产阈值。构建后比对 JAR 和 HTTP 输出。 |
+| D6 | 七个指定服务及拆分协作者受 600 行守护。全仓第一方业务源码含样式、脚本及原生源文件受 800 行守护，测试、文档和构建产物单列。遥测样式按原顺序拆为九组。RNNoise 的两个生成表和 SIMD 头仅在路径和标准化内容摘要都匹配时识别为第三方，改动即纳入；大小豁免仍只含 OfflineRecognizer。 |
+
+### D3 契约迁移与计数
+
+对话、工具、ASR 各自只依赖核心项目。这样工具消费者不必引入回复模型，流式识别的取消和超时实现也不会进入核心。原有模块之间的禁边保持不变。模块图的 `allowedProjects` 限制传递闭包，`directConsumers` 列出实际需要直接声明的使用方。S26 对照 Gradle 声明与生产字节码，S17 检查 API 导出范围。
+
+| 位置 | 顶层 / 具名 / 全部 class | 迁移方式 |
+|---|---|---|
+| `:contracts` | 16 / 30 / 30 | 保留跨域值、会话及遥测端口。WireSnapshot 封装传输值快照，Jackson 仅导出 annotations。 |
+| `:contracts-dialogue` | 6 / 31 / 32 | 迁入 `contracts.dialogue`。改用 `Reply.fromCandidate` 和 `BusinessDialogue.parseMemory`。 |
+| `:contracts-tools` | 4 / 13 / 13 | 迁入 `contracts.tools`。由 LLM 侧 `TerminalToolInvocation` 识别终态回复。 |
+| `:contracts-asr` | 4 / 4 / 5 | 迁入 `contracts.asr`。保留流式 Future 的取消、超时语义。 |
+| `:business-catalog` 的 `businesscatalog.speech` | 9 / 13 / 15 | 语音流、结果、音频和操作回调与已有语音端口同包。 |
+
+S13、S14 按编译输出核算，匿名和编译器生成的 class 计入最后一列。核心三个阈值只降不升。S20 与隔离编译检查完整公开签名，R11 另用手写消费方验证实际调用。
+
+### 本轮反例与永久回归
+
+| 编号 | 验证入口与要求 |
+|---|---|
+| R1 | `ReleaseReplacementTest` 使用两个独立注册表、客户端和检查点，轮换先后到达顺序。普通发布和替换再次撤销均须绑定全部原目标、评测和直接父版本。离线、取消评测及链损坏时拒绝确认，重复确认不新增序号。 |
+| R2 | `GatewayCheckpointTest`、`McpToolSessionCredentialTest`、`PublishedConnectionsTest` 检查 URL 与头凭据的首次验证、失联时限、恢复、重新引用、旧租约与匿名对照。 |
+| R3 | `NavigationMapCoordinatorTest`、`NavigationEditCoordinatorTest`、`AmapNavigationMapTest`、`VoicePlatformTest` 检查权限回调跨过最后 1 ms、选路、改线、准备 URI、未知提交与清理失败。选配 SDK 使用模拟输入，未替代实机验收。 |
+| R4 | `PublishedConnectionsTest` 核验同一序号内历史地址等字段变化，热实例和重启均拒绝。`GatewayCheckpointTest` 和 `SkillPlatformClientTest` 核验旧检查点升级所需的独立证据。 |
+| R5 | `GatewayCheckpointTest` 在进程内替换、删除或损坏文件，检查持久化回执与磁盘、单调恢复和拒绝覆盖冲突。 |
+| R6 | `ReleaseEvidenceIntegrityTest` 分别删除普通确认、构建确认和恢复事件，检查成员证据不可替代命令，新版确认快照不可降级。 |
+| R7 | 同一套件单独破坏提示词原文、生效文本与修订。GET 仅诊断，显式重试恢复兼容设置并保留草稿。 |
+| R8 | `SkillControllerTest` 和 `ConfigControllerTest` 检查管理会话、服务令牌与已启用查询参数的组合，含 URL 和认证值掩码。 |
+| R9 | `ManagerReadBoundaryTest`、`ReadDispatchTest` 对真实字节码检查继承未覆盖的接收者、接口默认实现、方法引用与组合注解。 |
+| R10 | `InviteJointWssTest.travelReplay` 在共享队列加入许可清理，按操作对象捕获旅行超时句柄。10 和 100 次重放核对创建、取消、出队、生产者、上游与计费。 |
+| R11 | `ServerPublicApiTest` 对隔离类路径执行严格编译。真实消费者构造 Event、Read 和 SessionContext，修改内外层数据并重新读取。从编译路径拿掉注解包的负例须失败。 |
+| R12 | `BuildReconciliation.test.tsx` 覆盖大小写十六进制、目标、基线及实例不一致。 |
+
+升级及恢复参见[管理端试点手册](../qa/skill-platform-v1/dev-pilot-runbook.md)和[网关检查点说明](../../AutoVoiceServer/deploy/README.md#网关撤销与备份恢复)。
+
 ## #258 独立复核后的修复与验收入口
 
 基线为 dev 的 `f7bc04b4`。按[原始目标第四、五节](architecture-guard-and-decoupling-plan.md#L121-L209)验收。下方各节是历史快照。本节列出行为判据，本轮实际构建、覆盖率、回放和未验证范围以对应 PR 的记录为准。

@@ -1,7 +1,7 @@
 package com.autovoice.server.navigationcap;
 
-import com.autovoice.server.contracts.FunctionTool;
-import com.autovoice.server.contracts.ToolExecutionTraits;
+import com.autovoice.server.contracts.tools.FunctionTool;
+import com.autovoice.server.contracts.tools.ToolExecutionTraits;
 
 import java.util.Set;
 

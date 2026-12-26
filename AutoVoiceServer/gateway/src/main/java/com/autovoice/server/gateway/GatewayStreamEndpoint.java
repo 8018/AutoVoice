@@ -5,8 +5,8 @@ import com.autovoice.server.contracts.StageGate;
 
 import com.autovoice.server.contracts.Intent;
 import com.autovoice.server.businesscatalog.NewsSlot;
-import com.autovoice.server.contracts.OnlineAudioSink;
-import com.autovoice.server.contracts.OperationSink;
+import com.autovoice.server.businesscatalog.speech.OnlineAudioSink;
+import com.autovoice.server.businesscatalog.speech.OperationSink;
 import com.autovoice.server.businesscatalog.speech.OnlineSpeechProvider;
 import com.autovoice.server.contracts.SessionContext;
 import org.slf4j.Logger;
@@ -32,6 +32,15 @@ final class GatewayStreamEndpoint implements AutoCloseable {
 
     private static final Logger LOG = LoggerFactory.getLogger(GatewayStreamEndpoint.class);
     private static final String NEWS = NewsSlot.KEY;
+
+    record TravelTimeout(GatewayConnection.Operations operations,
+                         java.util.concurrent.CompletableFuture<Void> document) implements Runnable {
+        @Override public void run() {
+            Thread.startVirtualThread(() -> {
+                if (document.complete(null)) operations.cancel();
+            });
+        }
+    }
 
     private final GatewayDownlink downlink;
     private final OnlineSpeechProvider online;
@@ -112,11 +121,7 @@ final class GatewayStreamEndpoint implements AutoCloseable {
                     try { first = reserve.apply(operations.travelQuote()); }
                     catch (StageGate.Revoked denied) { return; }
                     if (st.lease != null) {
-                        var timeout = scheduler.schedule(() -> {
-                            Thread.startVirtualThread(() -> {
-                                if (document.complete(null)) operations.cancel();
-                            });
-                        }, 60, TimeUnit.SECONDS);
+                        var timeout = scheduler.schedule(new TravelTimeout(operations, document), 60, TimeUnit.SECONDS);
                         document.thenRun(() -> {
                             timeout.cancel(false);
                             if (scheduler instanceof java.util.concurrent.ScheduledThreadPoolExecutor pool

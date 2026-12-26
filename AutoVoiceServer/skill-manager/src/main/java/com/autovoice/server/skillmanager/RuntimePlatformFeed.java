@@ -89,6 +89,6 @@ record RuntimePlatformFeed(SkillPlatformStore store, PlatformManifests manifests
                 accepted, business, chat,
                 desired.sources(), desired.chatSources(), desired.skills(), desired.routes(), desired.grants(),
                 revoked.keySet().stream().filter(id -> sourceRevisions.getOrDefault(id, 0L) <= revoked.get(id))
-                        .sorted().toList(), toolRevisions, sourceRevisions, revoked, fingerprints), connections);
+                        .sorted().toList(), toolRevisions, sourceRevisions, revoked, fingerprints, true), connections);
     }
 }
