@@ -7,7 +7,6 @@ import com.autovoice.server.contracts.skill.RuntimeManifest;
 import com.fasterxml.jackson.databind.JsonNode;
 import com.fasterxml.jackson.databind.node.ArrayNode;
 import com.fasterxml.jackson.databind.node.ObjectNode;
-import java.io.IOException;
 import java.util.*;
 import java.util.function.LongSupplier;
 
@@ -53,20 +52,11 @@ final class SkillCandidates {
             if (target == null) throw SkillPlatformRules.bad("回滚目标不存在");
             var targetManifest = manifests.parseManifest(target.manifestJson());
             if (targetManifest == null) throw SkillPlatformRules.conflict("回滚目标清单不可用");
-            blockers = rollbackCompatibility(targetManifest, active);
-            String rawB = manifests.rawPrompt("business");
-            String rawC = manifests.rawPrompt("chat");
-            businessPrompt = rawB.isBlank() ? SkillManifestCompiler.BUSINESS_DEFAULT : rawB;
-            chatPrompt = rawC.isBlank() ? SkillManifestCompiler.CHAT_DEFAULT : rawC;
-            // Use the historical release's effective prompts when available, not the current ones.
-            String metaJson = store.setting("platform_release_meta_" + targetSeq, "");
-            if (!metaJson.isBlank()) {
-                try {
-                    var meta = JSON.readTree(metaJson).path("prompts");
-                    if (meta.hasNonNull("business")) businessPrompt = meta.path("business").asText(businessPrompt);
-                    if (meta.hasNonNull("chat")) chatPrompt = meta.path("chat").asText(chatPrompt);
-                } catch (IOException ignored) {}
-            }
+            blockers = new ArrayList<>(rollbackCompatibility(targetManifest, active));
+            businessPrompt = manifests.promptForManifest(targetManifest, "business");
+            chatPrompt = manifests.promptForManifest(targetManifest, "chat");
+            if (!targetManifest.validAllHashes(businessPrompt, chatPrompt))
+                blockers.add("rollback_prompt_unavailable");
             candidateManifest = targetManifest.withRelease(0, "candidate");
             ObjectNode dep = JSON.createObjectNode();
             dep.put("baseHash", active.contentHash());
@@ -94,7 +84,8 @@ final class SkillCandidates {
         String dependencyHash = RuntimeManifest.sha256(canonical(dependency));
         String candidateHash = RuntimeManifest.sha256(canonical(Map.of(
                 "manifest", candidateManifest.contentHash(), "dependency", dependencyHash)));
-        manifests.storeManifestArtifacts(candidateManifest, businessPrompt, chatPrompt);
+        if (candidateManifest.validAllHashes(businessPrompt, chatPrompt))
+            manifests.storeManifestArtifacts(candidateManifest, businessPrompt, chatPrompt);
         var candidate = new Candidate(candidateHash, baseSeq, active.contentHash(), candidateManifest, changes,
                 dependency, blockers.isEmpty() ? "pending_test" : "blocked", blockers,
                 clock.getAsLong(), clock.getAsLong());
@@ -152,14 +143,16 @@ final class SkillCandidates {
         var sources = new ArrayList<RuntimeManifest.Source>();
         sources.addAll(target.sources());
         sources.addAll(target.chatSources());
+        var revoked = store.revocationWatermarks();
         for (var source : sources) {
             if (DeviceActionCatalog.isVehicleSource(source.id()) || DeviceActionCatalog.KIND.equals(source.effectiveKind())) {
                 if (!DeviceActionCatalog.vehicleSource().equals(source) || target.chatSources().contains(source))
                     blockers.add("rollback_dependency_unavailable:" + source.id());
                 continue;
             }
-            var connection = store.connection(source.id());
-            if (connection == null || connection.revoked() || connection.mcpUrl().isBlank()
+            var connection = store.connectionRevision(source.id(), Math.toIntExact(source.revision()));
+            if (source.revision() <= revoked.getOrDefault(source.id(), -1L)
+                    || connection == null || connection.revoked() || connection.mcpUrl().isBlank()
                     || !connection.enabled()) {
                 blockers.add("rollback_dependency_unavailable:" + source.id());
             }

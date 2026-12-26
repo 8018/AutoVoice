@@ -1,12 +1,13 @@
 package com.autovoice.server.llm;
 
+import com.autovoice.server.contracts.invite.ProviderPricing;
 import com.autovoice.server.businesscatalog.SemanticPolicy;
 import com.autovoice.server.businesscatalog.TurnMessages;
 
 import com.autovoice.server.contracts.StageGate;
 import com.autovoice.server.businesscatalog.NewsSlot;
 import com.autovoice.server.contracts.cost.CostLedger;
-import com.autovoice.server.contracts.cost.CostTicket;
+import com.autovoice.server.contracts.AttemptTicket;
 import com.autovoice.server.safety.ContentSafety;
 
 import com.autovoice.server.agentloop.AgentLoop;
@@ -663,14 +664,14 @@ public final class DeepSeekLlmProvider implements LlmProvider, AutoCloseable {
             Call call = client.newCall(endpoint, BEARER_PREFIX + apiKey, encoded, 18_000);
             int bytes = encoded.length;
             NewsSlot.Generation generation = new NewsSlot.Generation() {
-                @Override public CostLedger.Quote quote() {
-                    return metered ? DeepSeekPricing.quote(CostLedger.Service.NEWS, bytes)
+                @Override public AttemptTicket.Reservation quote() {
+                    return metered ? ProviderPricing.deepSeekFor(CostLedger.Service.NEWS, bytes)
                             : NewsSlot.Generation.super.quote();
                 }
                 @Override public void run(java.util.function.Consumer<String> out) throws IOException {
                     NewsStreamGenerator.generate(call, out);
                 }
-                @Override public void run(java.util.function.Consumer<String> out, CostTicket ticket) throws IOException {
+                @Override public void run(java.util.function.Consumer<String> out, AttemptTicket ticket) throws IOException {
                     NewsStreamGenerator.generate(call, out, ticket);
                 }
             };
@@ -701,7 +702,7 @@ public final class DeepSeekLlmProvider implements LlmProvider, AutoCloseable {
         byte[] encoded = gate.isMetered() ? DeepSeekPricing.encodeBody(root) : MAPPER.writeValueAsBytes(root);
         Call call = client.newCall(endpoint, BEARER_PREFIX + apiKey, encoded, CALL_TIMEOUT_MS);
         if (!gate.isMetered() && !gate.tryPaidStart()) throw new StageGate.Revoked();
-        var ticket = !gate.isMetered() ? com.autovoice.server.contracts.cost.CostTicket.FREE
+        var ticket = !gate.isMetered() ? com.autovoice.server.contracts.AttemptTicket.FREE
                 : gate.reserve(DeepSeekPricing.quote(encoded.length));
         activeCall.set(call);
         if (Thread.currentThread().isInterrupted()) call.cancel();

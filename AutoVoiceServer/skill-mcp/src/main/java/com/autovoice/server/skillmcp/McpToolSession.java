@@ -39,6 +39,20 @@ public final class McpToolSession implements AutoCloseable {
             new com.autovoice.server.contracts.secret.SecretResolver(System::getenv);
 
     private final SkillConfig config;
+    private volatile CredentialRevocations revocations;
+
+    SkillConfig config() { return config; }
+
+    synchronized void guard(CredentialRevocations policy) {
+        if (revocations != null && revocations != policy)
+            throw new IllegalArgumentException("session belongs to another registry");
+        revocations = policy;
+    }
+
+    private void checkCredential() {
+        var policy = revocations;
+        if (policy != null) policy.check(config);
+    }
     private final McpSyncClient client;
     private final Map<String, FunctionTool> tools;
     private final java.util.function.BiFunction<String,String,String> caller;
@@ -227,11 +241,14 @@ public final class McpToolSession implements AutoCloseable {
         if (caller != null) {
             if (isClosed() || !tools.containsKey(name)) throw new McpToolException("unavailable replay tool");
             gate.start();
+            checkCredential();
             return caller.apply(name, argumentsJson);
         }
+        checkCredential();
         var ticket = gate.reserve(ProviderPricing.MCP);
         CallToolResult res;
         try {
+            checkCredential();
             res = client.callTool(req);
         } catch (RuntimeException e) {
             StageGate.Revoked.rethrow(e);

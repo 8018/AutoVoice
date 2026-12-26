@@ -9,6 +9,39 @@ import org.junit.jupiter.api.Test;
 import static org.junit.jupiter.api.Assertions.*;
 
 class ReplyCompatibilityTest {
+    @Test void serializationMetadataPreservesWireOmissions() throws Exception {
+        var mapper = new ObjectMapper();
+        var slot = SlotValue.number(1);
+        var encoded = mapper.writeValueAsBytes(slot);
+        assertFalse(mapper.readTree(encoded).has("unit"));
+        assertEquals(slot, mapper.readValue(encoded, SlotValue.class));
+        var command = new DialogueProposal.Command("id", "NAVIGATE",
+                new DialogueProposal.Destination("label", 1, 2, DialogueProposal.CoordinateSystem.WGS84));
+        assertFalse(mapper.valueToTree(command).has("waypoints"));
+    }
+
+    @Test void sessionDetachesMutableLeavesAndAcceptsOnlyExplicitHandles() {
+        byte[] data = {1};
+        var tree = new ObjectMapper().createObjectNode().put("v", 1);
+        var session = new SessionContext("id", "zh", Map.of("nested", List.of(data, tree)));
+        data[0] = 2;
+        tree.put("v", 2);
+        for (int i = 0; i < 2; i++) {
+            var nested = (List<?>) session.attrs().get("nested");
+            byte[] bytes = (byte[]) nested.getFirst();
+            assertEquals(1, bytes[0]);
+            bytes[0] = 3;
+            var object = (com.fasterxml.jackson.databind.node.ObjectNode) nested.getLast();
+            assertEquals(1, object.path("v").intValue());
+            object.put("v", 3);
+        }
+        var handle = new SessionContext.Attribute() {};
+        assertSame(handle, session.withAttr("port", handle).attrs().get("port"));
+        for (Object value : List.of(new java.util.Date(), new StringBuilder(), new Object(), new java.util.Random(),
+                new java.util.concurrent.atomic.AtomicInteger(), List.of(handle)))
+            assertThrows(IllegalArgumentException.class, () -> session.withAttr("key", value));
+    }
+
     @Test void slotsCannotRetainMutableObjectsThroughErasedValueType() {
         assertThrows(IllegalArgumentException.class, () -> new SlotValue("number", new java.util.concurrent.atomic.AtomicInteger(), null));
         assertThrows(IllegalArgumentException.class, () -> new SlotValue("string", new byte[1], null));
@@ -97,17 +130,11 @@ class ReplyCompatibilityTest {
                     "RESOLVED", "NAVIGATE", List.of(), List.of(), "ref", List.of(Map.of("field", value))));
     }
 
-    @Test void intentAndCostSummaryRetainNoCallerCollections() {
+    @Test void intentRetainsNoCallerCollections() {
         var slots = new HashMap<String, SlotValue>();
         var intent = Intent.of("1.0", "test", "test", slots, 1, "test", null);
         slots.put("x", SlotValue.bool(true));
         assertTrue(intent.slots().isEmpty());
         assertThrows(UnsupportedOperationException.class, () -> intent.slots().clear());
-        var alerts = new java.util.ArrayList<String>();
-        var summary = new com.autovoice.server.contracts.cost.CostLedger.Summary(
-                "today", 1, 0, 0, null, null, 0, false, null, null, null, alerts);
-        alerts.add("late");
-        assertTrue(summary.alerts().isEmpty());
-        assertThrows(UnsupportedOperationException.class, () -> summary.services().clear());
     }
 }

@@ -3,7 +3,7 @@ package com.autovoice.server.gateway;
 import static org.junit.jupiter.api.Assertions.*;
 import com.autovoice.server.businesscatalog.NewsSlot;
 import com.autovoice.server.contracts.cost.CostLedger.*;
-import com.autovoice.server.contracts.cost.CostTicket;
+import com.autovoice.server.contracts.AttemptTicket;
 import java.util.function.Consumer;
 import org.junit.jupiter.api.Test;
 import java.util.*;
@@ -12,20 +12,20 @@ class NewsStreamEndpointTest {
     @Test void claimedGenerationReceivesItsOwnTicketExactlyOnce() {
         var endpoint = new NewsStreamEndpoint(new TurnOutputPermit("u","s"), frame -> {});
         var expected = new Quote(Service.NEWS, 42, 1);
-        var actual = new ArrayList<Quote>();
+        var actual = new ArrayList<AttemptTicket.Reservation>();
         var receipts = new ArrayList<Amount>();
         var amount = new Amount(3, 1, 1, 0, 0, 0, 1);
         assertTrue(endpoint.prepare(new NewsSlot.Generation() {
             public Quote quote() { return expected; }
             public void run(Consumer<String> delta) { fail(); }
-            public void run(Consumer<String> delta, CostTicket ticket) {
+            public void run(Consumer<String> delta, AttemptTicket ticket) {
                 delta.accept("ok");
                 ticket.settle(amount);
             }
         }, () -> {}));
         assertTrue(endpoint.arm());
         java.util.concurrent.Executor worker = task -> {
-            endpoint.reserve(quote -> { actual.add(quote); return receipts::add; });
+            endpoint.reserve(quote -> { actual.add(quote); return receipt -> receipts.add((Amount) receipt); });
             task.run();
         };
         assertFalse(endpoint.start("u", "bad", worker));
@@ -33,6 +33,17 @@ class NewsStreamEndpointTest {
         assertFalse(endpoint.start("u", "s", worker));
         assertEquals(List.of(expected), actual);
         assertEquals(List.of(amount), receipts);
+    }
+
+    @Test void legacyGenerationUsesTheNewsReservation() {
+        var endpoint = new NewsStreamEndpoint(new TurnOutputPermit("u","s"), frame -> {});
+        assertTrue(endpoint.prepare(out -> {}, () -> {}));
+        var reservations = new ArrayList<AttemptTicket.Reservation>();
+        endpoint.reserve(quote -> {
+            reservations.add(quote);
+            return AttemptTicket.FREE;
+        });
+        assertEquals(List.of(new Quote(Service.NEWS, 100_000_000L, 1)), reservations);
     }
 
     @Test void admitOnceAndVerifyFrames() {

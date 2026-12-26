@@ -1,6 +1,6 @@
 package com.autovoice.server.ttsgateway;
 
-import com.autovoice.server.contracts.cost.CostTicket;
+import com.autovoice.server.contracts.AttemptTicket;
 import com.autovoice.server.contracts.cost.CostLedger;
 import com.autovoice.server.contracts.invite.ProviderPricing;
 import com.autovoice.server.contracts.Reply;
@@ -33,7 +33,7 @@ public final class RemoteTtsProvider implements TtsProvider.Streaming {
     // Request-local. A follow-up replaces the failed exchange's ticket, leaving its hold intact.
     private static final class Billing {
         final CostLedger.Amount amount;
-        CostTicket ticket = CostTicket.FREE;
+        AttemptTicket ticket = AttemptTicket.FREE;
 
         Billing(String text) { amount = ProviderPricing.speech(text); }
 

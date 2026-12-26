@@ -164,6 +164,15 @@ public class SqliteSkillStore {
         }
     }
 
+    void disableCredential(String id) {
+        requireTransaction();
+        try (var c = connect(); var ps = c.prepareStatement(
+                "UPDATE skills SET auth_value='',enabled=0 WHERE id=?")) {
+            ps.setString(1, id);
+            ps.executeUpdate();
+        } catch (SQLException e) { throw new IllegalStateException("connection disable failed", e); }
+    }
+
     public void upsert(SkillRecord r) {
         try (Connection c = connect(); PreparedStatement ps = c.prepareStatement(
                 "INSERT INTO skills (id, name, description, scope, mcp_url, auth_header, auth_value,"

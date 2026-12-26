@@ -250,14 +250,16 @@ class ServerArchitectureGuardTest {
     void contractsModuleConcreteClassesAreFrozenAgainstBloat() throws IOException {
         JsonNode freeze = JSON.readTree(repoRoot.resolve("shared/architecture/contracts-freeze.json").toFile());
         int maxTotal = freeze.path("maxTotalContractsTypes").asInt();
-        assertTrue(maxTotal <= 35 && freeze.path("allowedConcreteContractClasses").isEmpty(),
+        assertTrue(maxTotal <= 33 && freeze.path("allowedConcreteContractClasses").isEmpty(),
                 "[ARCH-GUARD-S14] No concrete implementation exemptions are permitted in :contracts.");
 
-        verifyContracts(Path.of(System.getProperty("server.api.contracts")), maxTotal);
+        int maxNamed = freeze.path("maxNamedContractsTypes").asInt();
+        assertTrue(maxNamed > 0 && maxNamed <= 88, "[ARCH-GUARD-S13] Freeze all named types, including nested contracts.");
+        verifyContracts(Path.of(System.getProperty("server.api.contracts")), maxTotal, maxNamed);
     }
 
     /** A final reference is not necessarily a constant. Check retained state, not method locals. */
-    private static boolean retainsState(com.tngtech.archunit.core.domain.JavaField field) {
+    private static boolean retainsState(com.tngtech.archunit.core.domain.JavaField field, Set<String> values) {
         var modifiers = field.getModifiers();
         if (!modifiers.contains(com.tngtech.archunit.core.domain.JavaModifier.FINAL)) return true;
         if (modifiers.contains(com.tngtech.archunit.core.domain.JavaModifier.SYNTHETIC)) return false;
@@ -270,26 +272,37 @@ class ServerArchitectureGuardTest {
         if (field.getOwner().getConstructorCallsFromSelf().stream().anyMatch(call ->
                 Set.of("<init>", "<clinit>").contains(call.getOrigin().getName())
                 && call.getTargetOwner().getName().startsWith("java.util.concurrent.atomic."))) return true;
-        if (type.isArray()) {
-            // Only primitive value components with defensive copies on both boundaries.
-            if (!component || !type.getComponentType().isPrimitive()) return true;
-            var copies = field.getOwner().getMethodCallsFromSelf().stream()
-                    .filter(call -> call.getTarget().getName().equals("clone") && call.getTargetOwner().equals(type))
-                    .map(call -> call.getOrigin().getName()).toList();
-            return !copies.contains("<init>") || !copies.contains(field.getName());
-        }
-        if (name.startsWith("java.util.concurrent.") || (!component && name.equals("java.lang.Object"))
-                || name.equals("java.lang.StringBuilder") || name.equals("java.lang.StringBuffer")
-                || type.isAssignableTo(ThreadLocal.class)) return true;
-        if (type.isAssignableTo(java.util.Collection.class) || type.isAssignableTo(Map.class))
-            return !component || !Set.of("java.util.List", "java.util.Set", "java.util.Map").contains(name);
-        return false;
+        if (type.isArray()) return !component || !type.getComponentType().isPrimitive();
+        if (type.isPrimitive() || values.contains(name)
+                || Set.of("java.lang.String", "java.lang.Boolean", "java.lang.Byte", "java.lang.Short",
+                        "java.lang.Integer", "java.lang.Long", "java.lang.Float", "java.lang.Double",
+                        "java.lang.Character").contains(name)) return false;
+        if (component && Set.of("java.util.List", "java.util.Set", "java.util.Map", "java.lang.Object")
+                .contains(name)) return false; // ContractCollections verifies each actual write.
+        if (type.isInterface() && type.equals(field.getOwner())) return false; // stateless SPI constants
+        // Only the actual request lease may retain its release callback and executing port.
+        if (field.getOwner().isEquivalentTo(com.autovoice.server.contracts.ToolExecutor.ToolProvider.Request.class)
+                && (type.isEquivalentTo(com.autovoice.server.contracts.ToolExecutor.class)
+                    || type.isEquivalentTo(Runnable.class))) return false;
+        if (field.getOwner().isEquivalentTo(com.autovoice.server.contracts.ToolCallTrace.Scoped.class)
+                && (type.isEquivalentTo(com.autovoice.server.contracts.StageGate.class)
+                    || type.isEquivalentTo(com.autovoice.server.contracts.ToolCallTrace.class))) return false;
+        if (type.isEquivalentTo(com.autovoice.server.contracts.SemanticCandidate.Result.class)
+                || type.isEquivalentTo(com.autovoice.server.contracts.DialogueProposal.Directive.class)) return false;
+        return !(field.getOwner().isEquivalentTo(com.autovoice.server.contracts.DialogueJson.class)
+                && type.isEquivalentTo(ObjectMapper.class)
+                && modifiers.contains(com.tngtech.archunit.core.domain.JavaModifier.PRIVATE)
+                && modifiers.contains(com.tngtech.archunit.core.domain.JavaModifier.STATIC));
     }
 
     private static void verifyContracts(Path output, int maxTotal) {
+        verifyContracts(output, maxTotal, 88);
+    }
+
+    private static void verifyContracts(Path output, int maxTotal, int maxNamed) {
         var contracts = new ClassFileImporter().importPath(output);
         var topLevelContracts = contracts.stream().filter(JavaClass::isTopLevelClass).toList();
-        var packages = Set.of("com.autovoice.server.contracts", "com.autovoice.server.contracts.cost",
+        var packages = Set.of("com.autovoice.server.contracts",
                 "com.autovoice.server.contracts.telemetry");
         for (var type : contracts) {
             assertTrue(packages.contains(type.getPackageName()),
@@ -302,7 +315,12 @@ class ServerArchitectureGuardTest {
                         ") exceeded freeze limit (" + maxTotal + "). " +
                         "Remediation: place new domain/business contracts in a dedicated domain contract module instead of :contracts.");
 
-        ContractCollections.verify(output);
+        long named = contracts.stream().filter(type -> !type.isAnonymousClass()).count();
+        assertTrue(named <= maxNamed, "[ARCH-GUARD-S13] :contracts named type count " + named
+                + " exceeds " + maxNamed + ". Remediation: move domain types to their owning module.");
+        Set<String> values = contracts.stream().filter(type -> type.isRecord() || type.isEnum())
+                .map(JavaClass::getName).collect(java.util.stream.Collectors.toSet());
+        ContractCollections.verify(output, values);
         List<String> unexpectedConcrete = new ArrayList<>();
         for (JavaClass clazz : contracts) {
             // Local anonymous callbacks can only capture final compiler-generated fields.
@@ -313,7 +331,7 @@ class ServerArchitectureGuardTest {
                     || clazz.isEnum()
                     || clazz.isRecord()
                     || clazz.isAssignableTo(Throwable.class);
-            boolean mutable = clazz.getFields().stream().anyMatch(ServerArchitectureGuardTest::retainsState);
+            boolean mutable = clazz.getFields().stream().anyMatch(field -> retainsState(field, values));
             if (!isPureContract || mutable) {
                 unexpectedConcrete.add(clazz.getName());
             }
@@ -343,6 +361,16 @@ class ServerArchitectureGuardTest {
             "enum Policy { ONE; final java.util.List<String> cache = new java.util.ArrayList<>(); }",
             "int[] counter = {0};",
             "record Bytes(byte[] counter) {}",
+            "record A(java.util.Date t) {}",
+            "interface Handle {} record A(java.util.List<Handle> t){public A { t=java.util.List.copyOf(t); }}",
+            "record A(byte[] t){public A {t=t.clone();} public byte[] t(){return t.clone();} void edit(){t[0]=1;}}",
+            "record A(Object t) {}",
+            "record A(java.util.List<String> t) {}",
+            "enum A { INSTANCE; private final java.util.Random r = new java.util.Random(); public int next(){return r.nextInt();} }",
+            "record A(byte[] t){public A {t.clone();} public byte[] t(){t.clone(); return t;}}",
+            "record A(byte[] t){public A {t=t.clone();} public byte[] t(){t.clone(); return t;}}",
+            "record A(byte[] t){public A {t.clone();} public byte[] t(){return t.clone();}}",
+            "record A(byte[] t){public A {t=t.clone();} public byte[] t(){return t.clone();} Object leak(){return t;}}",
             "record State(java.util.Map<String,Integer> values) {}",
             "record State(java.util.Set<String> values) { public State { java.util.Set.copyOf(values); } }",
             "record State(java.util.List<String> a, java.util.List<String> b) { public State { a = java.util.List.copyOf(a); } }",
@@ -365,7 +393,7 @@ class ServerArchitectureGuardTest {
     @Test void releaseQueriesCannotIssueCommands() {
         Path path = Path.of(System.getProperty("server.api.skill-manager"));
         var classes = new ClassFileImporter().importPath(path);
-        var reads = Set.of("ReleaseQueries", "ReleaseEvidence", "RuntimePlatformFeed", "ReleaseTransitions");
+        var reads = Set.of("ReleaseQueries", "ReleaseEvidence", "RuntimePlatformFeed", "ReleaseTransitions", "PublishedConnections");
         var seen = new HashSet<String>();
         for (var type : classes) {
             for (var call : type.getMethodCallsFromSelf()) {
@@ -393,12 +421,16 @@ class ServerArchitectureGuardTest {
                 boolean forbidden = Set.of("ReleaseProjection", "SkillPlatformReleaseCoordinator",
                         "SkillWebhookNotifier", "SkillPlatformService").contains(owner)
                         || ("PlatformManifests".equals(owner) && !Set.of("activeManifest", "activeReleaseSeq",
-                        "manifestForHash", "migrationAllowed", "parseManifest", "promptForManifest").contains(method))
+                        "manifestForHash", "migrationAllowed", "parseManifest", "promptForManifest", "publishedPrompt").contains(method))
                         || ("RuntimeManifestClient".equals(owner) && !Set.of("instanceIds", "status").contains(method))
                         || call.getTargetOwner().getPackageName().equals("java.sql")
                         || (owner.endsWith("Store") && !Set.of("legacy", "transaction", "requireTransaction",
                         "release", "releases", "latestReleaseSeq", "releaseWatermark", "setting", "connections")
-                        .contains(method));
+                        .contains(method) && !(owner.equals("SkillPlatformStore")
+                            && (type.getSimpleName().equals("PublishedConnections")
+                                && Set.of("connectionRevision", "revocationWatermarks").contains(method)
+                                || type.getSimpleName().equals("RuntimePlatformFeed")
+                                && method.equals("revocationWatermarks"))));
                 assertTrue(!forbidden, () -> "[ARCH-GUARD-S24] " + call.getDescription()
                         + " Remediation: keep release reads free of commands and projection writes.");
             }

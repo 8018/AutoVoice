@@ -1,5 +1,6 @@
 package com.autovoice.server.llm;
 
+import com.autovoice.server.contracts.invite.ProviderPricing;
 import com.autovoice.server.navigationmodel.NavigationModelPolicy;
 import static org.junit.jupiter.api.Assertions.*;
 
@@ -98,7 +99,7 @@ class DeepSeekLlmLoopTest {
                 assertEquals(1, server.getRequestCount());
                 var out = new ArrayList<String>();
                 var amounts = new ArrayList<com.autovoice.server.contracts.cost.CostLedger.Amount>();
-                if (metered) tasks.getFirst().run(out::add, amounts::add);
+                if (metered) tasks.getFirst().run(out::add, receipt -> amounts.add((com.autovoice.server.contracts.cost.CostLedger.Amount) receipt));
                 else tasks.getFirst().run(out::add);
                 assertEquals(List.of("今日","新闻"),out);
                 assertEquals(1,searches.get());
@@ -108,7 +109,7 @@ class DeepSeekLlmLoopTest {
                 assertEquals(metered, request.has("max_tokens"));
                 assertEquals(metered, request.at("/stream_options/include_usage").asBoolean());
                 if (metered) {
-                    assertEquals(DeepSeekPricing.quote(com.autovoice.server.contracts.cost.CostLedger.Service.NEWS,
+                    assertEquals(ProviderPricing.deepSeekFor(com.autovoice.server.contracts.cost.CostLedger.Service.NEWS,
                             bytes.length), tasks.getFirst().quote());
                     assertEquals(1, amounts.size());
                     assertEquals(22_000, amounts.getFirst().nanos());

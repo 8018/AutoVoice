@@ -16,14 +16,12 @@ final class SkillConnections {
     private static final Pattern ID = Pattern.compile("[a-zA-Z0-9_-]{1,64}");
     private final PlatformManifests manifests;
     private final SkillPlatformStore store;
-    private final SkillPlatformReleaseCoordinator coordinator;
     private final SkillWebhookNotifier notifier;
 
-    SkillConnections(PlatformManifests manifests, SkillPlatformStore store, SkillPlatformReleaseCoordinator coordinator,
+    SkillConnections(PlatformManifests manifests, SkillPlatformStore store,
                      SkillWebhookNotifier notifier) {
         this.manifests = manifests;
         this.store = store;
-        this.coordinator = coordinator;
         this.notifier = notifier;
     }
 
@@ -121,6 +119,24 @@ final class SkillConnections {
     // ---------- connections / tools ----------
 
     ConnectionView saveConnection(ConnectionInput input) {
+        return store.legacy().transaction(() -> saveDraft(input, false));
+    }
+
+    ConnectionView rotateCredential(String id, ConnectionInput input, String actor, String session) {
+        if (input == null || !id.equals(input.id()) || input.authValue() == null || input.authValue().isBlank()
+                || "****".equals(input.authValue()) || input.authHeader() == null || input.authHeader().isBlank())
+            throw SkillPlatformRules.bad("需要明确提供新的凭据引用与认证头");
+        return store.legacy().transaction(() -> {
+            var current = store.connection(id);
+            if (current == null || !current.revoked()) throw SkillPlatformRules.conflict("仅可替换已撤销凭据");
+            var saved = saveDraft(input, true);
+            store.addReleaseEvent(null, "credential_rotation_drafted", actor, SkillPlatformRules.safeSession(session),
+                    "", Map.of("connectionId", id, "revision", saved.revision()));
+            return saved;
+        });
+    }
+
+    private ConnectionView saveDraft(ConnectionInput input, boolean rotating) {
         if (input == null || input.id() == null || !ID.matcher(input.id()).matches()) {
             throw SkillPlatformRules.bad("连接 ID 无效");
         }
@@ -141,6 +157,8 @@ final class SkillConnections {
         if (scope == null) throw SkillPlatformRules.bad("不支持的模型域");
         String authValue = input.authValue() == null || input.authValue().isBlank()
                 ? (existing == null ? "" : existing.authValue()) : input.authValue();
+        if (store.previouslyRevoked(input.id(), authValue))
+            throw SkillPlatformRules.conflict("不能重用已撤销的凭据");
         String toolsJson = input.toolsJson() == null ? (existing == null ? "[]" : existing.toolsJson()) : input.toolsJson();
         try {
             var parsed = JSON.readTree(toolsJson);
@@ -157,8 +175,8 @@ final class SkillConnections {
                 authValue, toolsJson,
                 input.enabled() == null ? (existing == null || existing.enabled()) : input.enabled(),
                 input.capabilities() == null ? (existing == null ? null : existing.capabilities()) : input.capabilities(),
-                existing != null && existing.revoked(), "");
-        if (existing != null && existing.revoked()) throw SkillPlatformRules.conflict("已撤销凭据的连接不能通过编辑恢复");
+                false, "");
+        if (existing != null && existing.revoked() && !rotating) throw SkillPlatformRules.conflict("已撤销凭据的连接不能通过编辑恢复");
         store.appendConnectionRevision(body);
         return connectionView(store.connection(input.id()));
     }
@@ -218,15 +236,20 @@ final class SkillConnections {
     }
 
     ConnectionView revokeCredential(String connectionId, String actor, String sessionId) {
-        var connection = store.connection(connectionId);
-        if (connection == null) throw SkillPlatformRules.notFound("连接不存在");
-        var revoked = store.setConnectionRevoked(connectionId, true);
-        store.addReleaseEvent(null, "credential_revoked", actor, SkillPlatformRules.safeSession(sessionId), "",
-                Map.of("connectionId", connectionId, "credentialVersion", revoked.credentialVersion()));
-        try { coordinator.projectConnections(); } catch (RuntimeException ignored) {}
+        var result = store.legacy().transaction(() -> {
+            var c = store.connection(connectionId);
+            if (c == null) throw SkillPlatformRules.notFound("连接不存在");
+            if (!c.revoked()) {
+                int revision = store.appendConnectionRevision(new ConnectionRevision(c.id(), c.revision() + 1,
+                        c.name(), c.description(), c.scope(), c.mcpUrl(), c.authHeader(), "", c.toolsJson(),
+                        c.enabled(), c.capabilities(), true, ""));
+                store.addReleaseEvent(null, "credential_revoked", actor, SkillPlatformRules.safeSession(sessionId), "",
+                        Map.of("connectionId", c.id(), "credentialVersion", c.credentialVersion(), "through", revision));
+            }
+            store.legacy().disableCredential(connectionId);
+            return connectionView(store.connection(connectionId));
+        });
         notifier.notifySkillChanged("platform");
-        return connectionView(revoked);
+        return result;
     }
-
-    // ---------- prompts ----------
 }

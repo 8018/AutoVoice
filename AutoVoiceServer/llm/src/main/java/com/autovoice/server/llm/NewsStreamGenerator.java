@@ -1,6 +1,6 @@
 package com.autovoice.server.llm;
 
-import com.autovoice.server.contracts.cost.CostTicket;
+import com.autovoice.server.contracts.AttemptTicket;
 import java.io.BufferedReader;
 import java.io.IOException;
 import java.util.function.Consumer;
@@ -8,10 +8,10 @@ import com.autovoice.server.llm.ModelTransport.Call;
 
 final class NewsStreamGenerator {
     static void generate(Call call, Consumer<String> out) throws IOException {
-        generate(call, out, CostTicket.FREE);
+        generate(call, out, AttemptTicket.FREE);
     }
 
-    static void generate(Call call, Consumer<String> out, CostTicket ticket) throws IOException {
+    static void generate(Call call, Consumer<String> out, AttemptTicket ticket) throws IOException {
         var receipt = new DeepSeekPricing.StreamReceipt();
         boolean visible = false;
         try (var response = call.execute()) {

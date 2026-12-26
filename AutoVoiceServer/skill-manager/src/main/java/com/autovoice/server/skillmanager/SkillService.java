@@ -34,9 +34,30 @@ public final class SkillService {
     }
 
     public List<SkillResponse> list(boolean gatewayView) {
+        return list(gatewayView, false);
+    }
+
+    List<SkillResponse> list(boolean gatewayView, boolean allowLegacyBootstrap) {
+        if (gatewayView) return store.transaction(() -> {
+            var raw = store.getSetting("platform_desired_manifest").filter(s -> !s.isBlank())
+                    .or(() -> store.getSetting("platform_active_manifest"));
+            if (raw.isEmpty()) return store.findAll(true).stream().map(row -> toResponse(row, true)).toList();
+            try {
+                var manifest = SkillPlatformModel.JSON.readValue(raw.get(),
+                        com.autovoice.server.contracts.skill.RuntimeManifest.class);
+                // Legacy admin installations may still bootstrap an empty catalog. These unversioned
+                // rows are never eligible for installation by a managed gateway.
+                if (allowLegacyBootstrap && manifest.releaseSeq() == 0 && manifest.sources().isEmpty()
+                        && manifest.chatSources().isEmpty())
+                    return store.findAll(true).stream().map(row -> toResponse(row, true)).toList();
+                return new PublishedConnections(new SkillPlatformStore(store)).enabled(manifest);
+            } catch (java.io.IOException failure) {
+                throw SkillPlatformRules.conflict("发布清单不可用");
+            }
+        });
         List<SkillResponse> out = new ArrayList<>();
-        for (SkillRecord r : store.findAll(gatewayView)) {   // 网关视图只拿 enabled
-            out.add(toResponse(r, gatewayView));
+        for (SkillRecord r : store.findAll(false)) {
+            out.add(toResponse(r, false));
         }
         return out;
     }

@@ -1,5 +1,6 @@
 package com.autovoice.server.contracts.cost;
 
+import com.autovoice.server.contracts.AttemptTicket;
 import java.util.List;
 import java.util.Objects;
 
@@ -9,7 +10,7 @@ public interface CostLedger {
     enum Service { DEEPSEEK, XFYUN_ASR, SAMBERT, AMAP, MCP, NEWS, TRAVEL, QWEN_OMNI,
         CHAT_OPEN, CHAT_RENEW, CHAT_EXTRA, CHAT_ASR, DEEPSEEK_SEARCH, TRAVEL_SEARCH, OTHER }
 
-    record Quote(Service service, long ceilingNanos, int modelUnits) {
+    record Quote(Service service, long ceilingNanos, int modelUnits) implements AttemptTicket.Reservation {
         public Quote {
             Objects.requireNonNull(service);
             if (ceilingNanos <= 0 || modelUnits < 0 || modelUnits > 1)
@@ -17,7 +18,7 @@ public interface CostLedger {
         }
     }
     record Amount(long nanos, long inputTokens, long outputTokens, long audioIn, long audioOut,
-                  long chars, long calls, long cachedInputTokens) {
+                  long chars, long calls, long cachedInputTokens) implements AttemptTicket.Receipt {
         public Amount(long nanos, long inputTokens, long outputTokens, long audioIn, long audioOut,
                       long chars, long calls) {
             this(nanos, inputTokens, outputTokens, audioIn, audioOut, chars, calls, 0);

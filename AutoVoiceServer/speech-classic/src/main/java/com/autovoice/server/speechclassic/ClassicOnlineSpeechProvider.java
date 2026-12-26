@@ -1,6 +1,6 @@
 package com.autovoice.server.speechclassic;
 
-import com.autovoice.server.contracts.cost.CostTicket;
+import com.autovoice.server.contracts.AttemptTicket;
 import com.autovoice.server.contracts.invite.ProviderPricing;
 import com.autovoice.server.safety.ContentSafety;
 
@@ -78,7 +78,7 @@ public final class ClassicOnlineSpeechProvider implements OnlineSpeechProvider, 
     public CompletableFuture<OnlineSpeechResult> process(
             byte[] pcm16k, SessionContext context, String utteranceId,
             OnlineAudioSink replySink, OnlineAsrSink asrSink) {
-        final CostTicket ticket;
+        final AttemptTicket ticket;
         try { ticket = OperationSink.stages(replySink).reserve(ProviderPricing.ASR); }
         catch (StageGate.Revoked denied) { return CompletableFuture.failedFuture(denied); }
         final String text;

@@ -4,7 +4,6 @@ import com.autovoice.server.contracts.ToolExecutor.ToolProvider;
 
 import com.autovoice.server.navigationmodel.NavigationModelPolicy;
 import com.autovoice.server.skillmcp.*;
-import static org.mockito.Mockito.*;
 import com.autovoice.server.contracts.*;
 import com.autovoice.server.llm.DeepSeekLlmProvider;
 import com.autovoice.server.navigationcap.NavigationCapability;
@@ -35,11 +34,10 @@ class NavigationModelRequestTest {
         var builtin = DeepSeekLlmProvider.defaultTools();
         var legacy = new ArrayList<>(builtin);
         legacy.add(original);
-        var session = mock(McpToolSession.class);
-        when(session.scope()).thenReturn("llm");
-        when(session.tools()).thenReturn(Map.of(
+        var session = McpToolSession.replay(cfg, Map.of(
                 "maps_geo", new FunctionTool("maps_geo", "", "{}"),
-                "maps_text_search", new FunctionTool("maps_text_search", "", "{}")));
+                "maps_text_search", new FunctionTool("maps_text_search", "", "{}")),
+                (name, args) -> fail("unexpected remote call"));
         try (var registry = new McpSkillRegistry(platform, new DirectToolInjector(), new SystemPromptStore(),
                 new ChatSystemPromptStore(), 60000, 5000, (c, timeout) -> session,
                 List.of(new NavigationCapability(null, NavigationSearchPolicy.DEFAULT)))) {

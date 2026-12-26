@@ -154,7 +154,7 @@ final class SkillPlatformMigrator {
                 var revision = new ConnectionRevision(record.id(), 1, record.name(), record.description(),
                         record.scope(), record.mcpUrl(), record.authHeader(), record.authValue(),
                         record.toolsJson(), record.enabled(), record.capabilities(), false, "");
-                store.appendConnectionRevision(revision);
+                legacy.transaction(() -> store.appendConnectionRevision(revision));
                 count++;
             }
         }

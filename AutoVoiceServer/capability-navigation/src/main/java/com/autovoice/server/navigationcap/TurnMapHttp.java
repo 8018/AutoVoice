@@ -1,6 +1,6 @@
 package com.autovoice.server.navigationcap;
 
-import com.autovoice.server.contracts.cost.CostTicket;
+import com.autovoice.server.contracts.AttemptTicket;
 import com.autovoice.server.contracts.cost.CostLedger;
 import com.autovoice.server.contracts.invite.ProviderPricing;
 import com.autovoice.server.contracts.StageGate;
@@ -22,7 +22,7 @@ final class TurnMapHttp {
 
     static final class Billing {
         final CostLedger.Quote quote;
-        CostTicket ticket = CostTicket.FREE;
+        AttemptTicket ticket = AttemptTicket.FREE;
 
         Billing(CostLedger.Quote quote) { this.quote = quote; }
     }

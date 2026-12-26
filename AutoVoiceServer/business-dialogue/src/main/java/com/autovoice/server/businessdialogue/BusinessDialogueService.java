@@ -12,7 +12,7 @@ import java.util.function.BiFunction;
 
 /** Owns business state; all domain/network reads run outside this runtime's transition monitor. */
 public final class BusinessDialogueService implements BusinessDialogue {
-    private record Binding(String connectionId,BusinessTaskStore.Connection connection) {}
+    private record Binding(String connectionId,BusinessTaskStore.Connection connection) implements SessionContext.Attribute {}
     private record Prepared(DialogueProposal wire,BusinessTaskStore.Proposal stored,BusinessDomainPolicy.Decision decision,boolean staged) {
         Prepared stagedCopy(){return new Prepared(wire,stored,decision,true);}
     }

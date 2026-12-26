@@ -155,7 +155,7 @@ class ServerPublicApiTest {
             case "capability-navigation" -> "new com.autovoice.server.navigationcap.DeepSeekPlaceSearch(\"\")";
             case "climate-domain" -> "com.autovoice.server.climate.ClimateIntent.decode(\"{}\")";
             case "content-safety" -> "com.autovoice.server.safety.SafetyPolicy.parse(null)";
-            case "contracts" -> "com.autovoice.server.contracts.ToolExecutionTraits.APPROVED_COMMIT";
+            case "contracts" -> "com.autovoice.server.contracts.SlotValue.number(1).type()";
             case "contracts-invite" -> "com.autovoice.server.contracts.invite.ProviderPricing.deepSeek(1,1)";
             case "contracts-skill" -> "com.autovoice.server.contracts.skill.SkillRouter.isSupportedRange(\"test\")";
             case "gateway" -> "com.autovoice.server.gateway.GatewayOptions.builder().build().navigationTurns()";
@@ -170,6 +170,25 @@ class ServerPublicApiTest {
             case "tts-gateway" -> "new com.autovoice.server.ttsgateway.RemoteTtsProvider(\"\")";
             default -> throw new AssertionError("Add a standalone consumer for " + module);
         };
+    }
+
+    @Test void onlyBillingConsumersCanCompileLedgerCalls(@TempDir Path dir) throws Exception {
+        var probe = dir.resolve("CostVisibility.java");
+        Files.writeString(probe, """
+                import com.autovoice.server.contracts.cost.CostLedger;
+                class CostVisibility {
+                    CostLedger.Summary view(CostLedger ledger) { return ledger.costs(); }
+                }
+                """);
+        var compiler = javax.tools.ToolProvider.getSystemJavaCompiler();
+        for (String module : List.of("contracts-invite", "arbitration", "session", "business-dialogue",
+                "climate-domain", "asr-gateway")) {
+            String cp = Files.readString(Path.of(System.getProperty("server.consumers"), module + ".cp"));
+            var errors = new java.io.ByteArrayOutputStream();
+            int result = compiler.run(null, null, errors, "-Werror", "-proc:none", "-classpath", cp, probe.toString());
+            assertEquals(module.equals("contracts-invite") ? 0 : 1, result, module + " " + errors);
+            if (result != 0) assertTrue(errors.toString().contains("CostLedger"), module);
+        }
     }
 
     @Test void eachLibraryCompilesForAnIsolatedJavaConsumer(@TempDir Path dir) throws Exception {
@@ -201,8 +220,14 @@ class ServerPublicApiTest {
                 for (String forbidden : List.of("okhttp3.OkHttpClient", "com.fasterxml.jackson.databind.JsonNode"))
                     if (files.getJavaFileForInput(location, forbidden, kind) != null)
                         failures.add(module + " exports " + forbidden);
+                if (!Set.of("contracts-invite", "gateway").contains(module)) {
+                    for (String type : List.of("cost.CostLedger", "cost.CostLedger$Summary", "cost.CostLedger$Quote",
+                            "cost.CostTicket", "cost.DeviceIdentity", "invite.ProviderPricing", "invite.InviteStore"))
+                        if (files.getJavaFileForInput(location, "com.autovoice.server.contracts." + type, kind) != null)
+                            failures.add(module + " exposes " + type);
+                }
                 var diagnostics = new java.io.StringWriter();
-                if (!compiler.getTask(diagnostics, files, null, List.of("-proc:none", "-d", dir.toString()),
+                if (!compiler.getTask(diagnostics, files, null, List.of("-proc:none", "-Werror", "-d", dir.toString()),
                         null, files.getJavaFileObjects(source, calls)).call()) failures.add(module + " " + diagnostics);
             }
         }

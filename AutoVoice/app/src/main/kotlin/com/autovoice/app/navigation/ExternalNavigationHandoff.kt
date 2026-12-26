@@ -1,10 +1,10 @@
 package com.autovoice.app.navigation
 
-import com.autovoice.app.navigation.NavigationOperation.URI_SUBMIT
-import com.autovoice.app.navigation.NavigationOutcome.FAILED
-import com.autovoice.app.navigation.NavigationOutcome.HANDED_OFF
-import com.autovoice.app.navigation.NavigationOutcome.SUCCEEDED
-import com.autovoice.app.navigation.NavigationOutcome.UNKNOWN
+import com.autovoice.business.navigation.MapOperation.URI_SUBMIT
+import com.autovoice.business.navigation.MapOutcome.FAILED
+import com.autovoice.business.navigation.MapOutcome.HANDED_OFF
+import com.autovoice.business.navigation.MapOutcome.SUCCEEDED
+import com.autovoice.business.navigation.MapOutcome.UNKNOWN
 import com.autovoice.business.navigation.NavigationActionError
 import com.autovoice.business.navigation.NavigationActionResult
 import com.autovoice.business.navigation.NavigationActionStatus
@@ -27,6 +27,9 @@ internal class ExternalNavigationHandoff(
 ) {
     @Volatile var uriOpener: ((String) -> Boolean)? = null
     @Volatile var external: ExternalRoute? = null
+        private set
+    // Keep this identity after clearing the visible trip on a stop request.
+    @Volatile var handoffToken = Any()
         private set
     var invalidatePreview: () -> Unit = {}
     var handingOff: Boolean = false
@@ -62,6 +65,7 @@ internal class ExternalNavigationHandoff(
             return rejected(operationId, "行程已变更，请重新确认")
         }
         handingOff = true
+        handoffToken = Any()
         invalidatePreview()
         operations.finish(authorization, SUCCEEDED)
         val id = operations.begin(URI_SUBMIT)

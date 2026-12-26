@@ -1,5 +1,29 @@
 # D1 至 D6 目标与回归矩阵
 
+## #257 独立复核后的验收
+
+基线为 dev 的 `a07ef1bb`。按[原始目标与门禁](architecture-guard-and-decoupling-plan.md#L125-L209)逐项检查。下方历史记录保留当轮的模块数、接口和行数。
+
+| 目标 | 本轮决策与验收入口 |
+|---|---|
+| D1 传输端口 | `:business` 和 `:tts` 继续通过 `implementation` 引用 `:common:api`。直接构造绑定或合成器的组合根需提供该端口库。`tools/test-android-boundaries.mjs` 用两个独立 javac 消费方验证缺少端口时的诊断和补齐后的编译，并验证坐标和本地 OkHttp JAR 均被拒绝。模块图同时扫描解析文件和类目录。 |
+| D2 组合与导航 | 保留车控工厂、常用地址、行程编辑及生命周期接口的分层。`NavigationMapLifecycle` 负责预留、落盘后复核、恢复与停止。落盘跨过 60 秒或资格丢失时不得调用地图，清理失败要阻断重试。应用保留 SDK、URI、手势与存储适配。A21 按生产变体检查隐式接收者、方法引用及实际调用点。 |
+| D3 契约 | 遥测、技能和业务目录归属沿用下方说明。账本、设备身份与报表由 `:contracts-invite` 持有，核心仅提供单次计量接口。核心由 35 收紧到 33 个顶层类型，另冻结含嵌套在内的 88 个具名类型。S14 逐个检查类型形状、集合及可变字段，覆盖 Date、Object、丢弃 clone 返回值与有状态枚举。`ReplyCompatibilityTest` 和 `EvaluationContractTest` 检查嵌套输入和读取别名。会话内部端口保留显式实时引用，数据按值复制。21 个库用各自 API 类路径执行 javac 严格编译，五个无关模块不得看到计费账本。 |
+| D4 包归属 | 双端零分裂包、接口包和历史命名检查继续执行。用 `tools/test-source-ownership.py` 注入重复来源、越界目录和错误导出。 |
+| D5 共享库与 Web | 两个 JDK 21 共享库经复合构建接入四个消费方。源码归属检查包含延迟 Provider 和直接编译输入。两套前端执行 lint、测试、覆盖率、构建及 `tools/verify-packaged-web.py`，资源由 bootJar 注入。 |
+| D6 职责与规模 | `tools/source-size.mjs` 扫描 Android、Server 和 shared。技能管理、MCP、导航能力、网关及遥测查询按 600 行限制，其他业务源码按 800 行限制。新增、重命名、RequestToolProjector 及 shared ContentRules 超限由负例验证。 |
+
+### D6 发布不变量
+
+- 先处理独立于目录刷新的撤销信息。按连接记录已撤销的最高修订，执行时检查已有租约与新会话。仅在明确提供新凭据并完成正常评测发布后恢复授权，旧会话保持失效。
+- 确认、重试、激活、恢复和回滚时只使用清单引用的连接历史。启用列表与平台配置必须匹配发布身份、修订及配置指纹。通过实际会话产生回执。见 `PublishedConnectionsTest` 的直连与 HTTP 回环，以及 `CredentialRevocationTest`。
+- 确认保存期望发布和提示词修订，全部回执匹配后在同一事务内投影生效文本、原文和修订指针。失败后的技能候选沿用已恢复版本。历史库无修订指针时按已验证文本匹配历史，多个同文版本无法从旧清单唯一还原。见 `ReleaseReadIsolationTest`。
+- 初装对齐由启动或创建候选执行。管理 GET 不写库、不通知。旧 Studio 查询也只展示实时观测。`ManagerReadBoundaryTest` 从 GET 入口检查间接调用和方法引用，SQLite 回归比较读取前后的表、事件、通知并注入写入失败。
+
+### 兼容与边界
+
+旧源码引用 `CostTicket` 或旧报价签名时需要随同迁移到 `AttemptTicket` 和邀请模块计费接口。受管连接的两个 HTTP 响应增加发布身份、撤销修订和指纹，网关与管理端需配套升级。回环验证使用本地数据库、模拟实例及可控工具，真实厂商、真机深睡与跨主机故障需另行实测。
+
 ## #256 合并后复核与修复
 
 基线为 dev 的 `90775c30`。按[原始方案第四、五节](architecture-guard-and-decoupling-plan.md#L125-L209)验收。7 条断言先在基线失败，再在本轮测试中通过。早期章节中的行数和测试数量为当时快照。

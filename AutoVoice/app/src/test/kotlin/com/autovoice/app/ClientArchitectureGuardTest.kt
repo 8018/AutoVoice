@@ -222,14 +222,25 @@ class ClientArchitectureGuardTest {
     }
 
     @Test
+    fun onlyBusinessAdvancesMapReceiptsAndStopState() {
+        val app = productionSources("app")
+        val runtime = stripComments(app.single { it.name == "NavigationRuntime.kt" }.readText())
+        val transitions = Regex("""\.\s*(reserveStop|restoreStart|reserveStart|startFailed|invalidateProgress)\s*\(""")
+        assertTrue("NavigationMapLifecycle(" in runtime && "lifecycle.onMapEvent(" in runtime &&
+            app.none { transitions.containsMatchIn(stripComments(it.readText())) },
+            "[ARCH-GUARD-A22] Remediation: keep receipt, recovery and stop transitions in :business.")
+    }
+
+    @Test
     fun navigationDecisionsShareDomainEligibilityAndElapsedTime() {
         val app = productionSources("app")
         val root = stripComments(app.single { it.name == "MainViewModel.kt" }.readText())
         val adapter = stripComments(app.single { it.name == "NavigationInputController.kt" }.readText())
         val domain = productionSources("navigation-domain").map { stripComments(it.readText()) }.joinToString()
-        val clock = Regex("""\b(?:currentTimeMillis|wallClock|Clock\.system\w*|Instant\.now)\b""")
+        val clock = Regex("""\b(?:uptimeMillis|currentTimeMillis|wallClock|Clock\.system\w*|Instant\.now)\b""")
         val decisions = productionSources("business").filter { it.parentFile?.name == "navigation" } +
-            app.filter { it.name in setOf("NavigationDispatch.kt", "NavigationInputController.kt", "NavigationRuntime.kt") }
+            app.filter { it.name in setOf("NavigationDispatch.kt", "NavigationInputController.kt", "NavigationRuntime.kt", "AmapExitService.kt",
+                "AmapStartPolicy.kt", "AmapExitPolicy.kt") }
         for (file in decisions) {
             assertTrue(!clock.containsMatchIn(stripComments(file.readText())),
                 "[ARCH-GUARD-A20] $file Remediation: use the injected elapsed clock for decisions.")

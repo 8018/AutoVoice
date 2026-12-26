@@ -40,8 +40,6 @@ final class SkillPlatformCatalogService {
     }
 
     WorkspaceView workspace() {
-        // The manager may start before the first gateway publishes its build.
-        if (manifests.activeReleaseSeq() == 0 && store.latestReleaseSeq() == 0) manifests.alignInitialBaselineBuild();
         var migration = store.migrationReport();
         var migrationMap = new LinkedHashMap<String, Object>();
         if (migration != null) {
@@ -505,21 +503,9 @@ final class SkillPlatformCatalogService {
 
     PromptState promptState(String scope) {
         if (!Set.of("business", "chat").contains(scope)) throw SkillPlatformRules.bad("未知提示词范围");
-        int activeRev = manifests.activePromptRevision(scope);
-        if (activeRev == 0 && store.promptRevisions(scope).isEmpty()) {
-            store.appendPromptRevision(scope, "", "migration", true);
-            activeRev = 1;
-        }
-        if (activeRev == 0) activeRev = manifests.latestPromptRevision(scope);
-        String activeValue = store.promptValue(scope, activeRev);
-        if (activeValue == null) activeValue = store.setting("platform_" + scope + "_prompt_raw", "");
-        String effective = store.setting("platform_" + scope + "_prompt", "");
-        if (effective.isBlank()) {
-            effective = "chat".equals(scope)
-                    ? SkillManifestCompiler.CHAT_DEFAULT : SkillManifestCompiler.BUSINESS_DEFAULT;
-        }
-        return new PromptState(scope, activeRev == 0 ? null : activeRev, activeValue, effective,
-                RuntimeManifest.sha256(effective), manifests.latestPromptRevision(scope),
+        var live = manifests.publishedPrompt(manifests.activeManifest(), scope);
+        return new PromptState(scope, live.revision() == 0 ? null : live.revision(), live.raw(), live.effective(),
+                RuntimeManifest.sha256(live.effective()), manifests.latestPromptRevision(scope),
                 store.promptCandidate(scope), store.promptRevisions(scope));
     }
 }

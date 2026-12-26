@@ -48,7 +48,7 @@ class NavigationEffects(
                 return rejected(operationId)
             }
         } else if (!plan.executable || path !in plan.paths) return rejected(operationId)
-        fun valid() = (plan == null || nowMs() < plan.expiresAtMs) && launch.stillValid()
+        fun valid() = launch.stillValid() && (plan == null || nowMs() < plan.expiresAtMs)
         if (!runCatching { valid() }.getOrDefault(false)) return rejected(operationId)
         return try {
             start(operationId, launch.trip, plan?.id, path, ::valid)

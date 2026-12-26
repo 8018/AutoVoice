@@ -67,8 +67,8 @@ record ReleaseTransitions(SkillPlatformStore store, PlatformManifests manifests)
                     || !restored.contentHash().equals(next.contentHash())
                     || !store.release(parent).baseHash().equals(next.contentHash())) throw inconsistent();
         }
-        var business = manifests.promptForManifest(next, "business");
-        var chat = manifests.promptForManifest(next, "chat");
+        var business = manifests.publishedPrompt(next, "business").effective();
+        var chat = manifests.publishedPrompt(next, "chat").effective();
         if (!next.validAllHashes(business, chat)) throw inconsistent();
         return new Checked(release, next, prior, business, chat,
                 next.equals(desired) && Long.toString(seq).equals(pointer));
@@ -95,8 +95,8 @@ record ReleaseTransitions(SkillPlatformStore store, PlatformManifests manifests)
                 : priorManifest(parent);
         if (base == null || !base.contentHash().equals(current.baseHash())
                 || !ReleaseEvidence.activationRecorded(current) || !ReleaseEvidence.acknowledged(current, manifest)
-                || !manifest.validAllHashes(manifests.promptForManifest(manifest, "business"),
-                        manifests.promptForManifest(manifest, "chat"))) throw inconsistent();
+                || !manifest.validAllHashes(manifests.publishedPrompt(manifest, "business").effective(),
+                        manifests.publishedPrompt(manifest, "chat").effective())) throw inconsistent();
         // Hash-indexed artifacts may have been reissued with another release identity.
         if (parent == 0) base = base.withRelease(0, "initial");
         new ReleaseEvidence(store, manifests).requireRepairable(current, manifest, base);
@@ -217,14 +217,19 @@ record ReleaseTransitions(SkillPlatformStore store, PlatformManifests manifests)
         return allUnverified ? "unverified" : "pending";
     }
 
-    static void requireRecoverable(Checked checked, List<RuntimeManifestClient.Receipt> receipts) {
+    void requireRecoverable(Checked checked, List<RuntimeManifestClient.Receipt> receipts) {
+        var connections = new PublishedConnections(store);
+        var degraded = connections.revoked(checked.manifest())
+                ? connections.withoutRevoked(checked.manifest(), checked.business(), checked.chat()) : null;
         var release = checked.release();
         var targets = release.targets().stream().map(TargetView::instanceId).sorted().toList();
         if (!targets.equals(receipts.stream().map(RuntimeManifestClient.Receipt::instanceId).sorted().toList()))
             throw inconsistent();
         for (var receipt : receipts) {
             if (receipt.state() == null || !Set.of("active", "observed", "pending", "mismatch").contains(receipt.state())
-                    || (!matches(checked.predecessor(), receipt) && !matches(checked.manifest(), receipt)))
+                    || (!matches(checked.predecessor(), receipt) && !matches(checked.manifest(), receipt)
+                        && !("pending".equals(receipt.state()) && "credential_revoked".equals(receipt.reason())
+                            && matches(degraded, receipt))))
                 throw SkillPlatformRules.conflict("实例版本、发布 ID 或构建无法核实，停止自动恢复");
         }
     }

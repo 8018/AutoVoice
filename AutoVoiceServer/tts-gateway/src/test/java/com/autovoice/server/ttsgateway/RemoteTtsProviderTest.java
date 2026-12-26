@@ -1,7 +1,7 @@
 package com.autovoice.server.ttsgateway;
 
 import com.autovoice.server.contracts.StageGate;
-import com.autovoice.server.contracts.cost.CostTicket;
+import com.autovoice.server.contracts.AttemptTicket;
 import com.autovoice.server.contracts.cost.CostLedger;
 import com.autovoice.server.contracts.Reply;
 import com.autovoice.server.contracts.SessionContext;
@@ -32,7 +32,8 @@ class RemoteTtsProviderTest {
         var settled = new java.util.ArrayList<Integer>();
         var gate = new StageGate() {
             public boolean tryStart() { return true; }
-            public CostTicket reserve(CostLedger.Quote quote) {
+            public AttemptTicket reserve(AttemptTicket.Reservation reservation) {
+                var quote = (CostLedger.Quote) reservation;
                 quotes.add(quote);
                 int attempt = quotes.size();
                 return amount -> {

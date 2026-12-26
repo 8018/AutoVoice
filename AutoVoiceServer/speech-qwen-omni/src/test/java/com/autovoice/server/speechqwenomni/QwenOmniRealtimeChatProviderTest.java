@@ -3,7 +3,7 @@ package com.autovoice.server.speechqwenomni;
 import com.autovoice.server.contracts.Intent;
 import com.autovoice.server.contracts.StageGate;
 import com.autovoice.server.contracts.cost.CostLedger.Amount;
-import com.autovoice.server.contracts.cost.CostTicket;
+import com.autovoice.server.contracts.AttemptTicket;
 import com.autovoice.server.businesscatalog.speech.RealtimeChatSession;
 import com.autovoice.server.businesscatalog.speech.RealtimeChatSink;
 import com.autovoice.server.contracts.SessionContext;
@@ -309,9 +309,9 @@ class QwenOmniRealtimeChatProviderTest {
         var complete = new CountDownLatch(1);
         try (var session = provider().open(context(), new RealtimeChatSink() {
             public boolean metered() { return true; }
-            public CostTicket reserveResponse() {
+            public AttemptTicket reserveResponse() {
                 int index = count.incrementAndGet();
-                return amount -> { settled.add(index); amounts.add(amount); };
+                return amount -> { settled.add(index); amounts.add((Amount) amount); };
             }
             public void onChunk(byte[] pcm) { audio.add(pcm); }
             public void onComplete(String text, Intent intent, String asr) { complete.countDown(); }
@@ -351,7 +351,7 @@ class QwenOmniRealtimeChatProviderTest {
         var playback = new AtomicInteger();
         try (var session = provider().open(context(), new RealtimeChatSink() {
             public boolean metered() { return true; }
-            public CostTicket reserveResponse() {
+            public AttemptTicket reserveResponse() {
                 entered.countDown();
                 try { release.await(3, TimeUnit.SECONDS); }
                 catch (InterruptedException e) { throw new IllegalStateException(); }
@@ -377,7 +377,7 @@ class QwenOmniRealtimeChatProviderTest {
         var output = new AtomicInteger();
         try (var session = provider().open(context(), new RealtimeChatSink() {
             public boolean metered() { return true; }
-            public CostTicket reserveResponse() { throw new StageGate.Revoked(); }
+            public AttemptTicket reserveResponse() { throw new StageGate.Revoked(); }
             public void onChunk(byte[] pcm) { output.incrementAndGet(); }
             public void onSessionClosed(Throwable error) { closed.complete(error); }
         })) {
@@ -392,7 +392,7 @@ class QwenOmniRealtimeChatProviderTest {
     @Test void overrunSettlesUnclampedAndInvalidOrAmbiguousReceiptsStayHeld() throws Exception {
         var values = new CopyOnWriteArrayList<Amount>();
         var charges = new RealtimeChatCharges(new RealtimeChatSink() {
-            public CostTicket reserveResponse() { return values::add; }
+            public AttemptTicket reserveResponse() { return receipt -> values.add((Amount) receipt); }
         });
         charges.created("bad");
         charges.done("bad", JSON.readTree(USAGE.replace("12", "10")));

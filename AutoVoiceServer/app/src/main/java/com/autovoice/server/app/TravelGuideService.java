@@ -3,7 +3,7 @@ package com.autovoice.server.app;
 import com.autovoice.server.safety.ContentSafety;
 import com.autovoice.server.contracts.StageGate;
 import com.autovoice.server.contracts.cost.CostLedger.*;
-import com.autovoice.server.contracts.cost.CostTicket;
+import com.autovoice.server.contracts.AttemptTicket;
 import com.autovoice.server.contracts.invite.ProviderPricing;
 import com.autovoice.server.llm.DeepSeekPricing;
 import com.autovoice.server.navigationcap.NavigationLocationPolicy;
@@ -154,15 +154,15 @@ final class TravelGuideService implements TravelGuideProvider, AutoCloseable {
         Guide(Object id) { this.id = id; }
         @Override public CompletableFuture<Void> admit() { return admit(() -> false); }
         @Override public CompletableFuture<Void> admit(BooleanSupplier nextAttempt) {
-            return admit(CostTicket.FREE, quote -> {
+            return admit(AttemptTicket.FREE, quote -> {
                 if (!nextAttempt.getAsBoolean()) throw new StageGate.Revoked();
-                return CostTicket.FREE;
+                return AttemptTicket.FREE;
             });
         }
         @Override public Quote firstQuote() {
-            return searchConfigured() ? SEARCH : DeepSeekPricing.quote(Service.TRAVEL, 256 * 1024);
+            return searchConfigured() ? SEARCH : ProviderPricing.deepSeekFor(Service.TRAVEL, 256 * 1024);
         }
-        @Override public CompletableFuture<Void> admit(CostTicket first, Function<Quote, CostTicket> reserve) {
+        @Override public CompletableFuture<Void> admit(AttemptTicket first, Function<AttemptTicket.Reservation, AttemptTicket> reserve) {
             return start(id, first, reserve);
         }
         @Override public void cancel() { cancelTask(id); }
@@ -174,10 +174,10 @@ final class TravelGuideService implements TravelGuideProvider, AutoCloseable {
     }
 
     @Override public void admit(SessionContext context, String utteranceId) {
-        if (context != null) start(key(context, utteranceId), CostTicket.FREE, quote -> CostTicket.FREE);
+        if (context != null) start(key(context, utteranceId), AttemptTicket.FREE, quote -> AttemptTicket.FREE);
     }
 
-    private CompletableFuture<Void> start(Object id, CostTicket first, Function<Quote, CostTicket> reserve) {
+    private CompletableFuture<Void> start(Object id, AttemptTicket first, Function<AttemptTicket.Reservation, AttemptTicket> reserve) {
         Task task = tasks.get(id);
         if (task == null || !OperationSink.active(task.sink) || !task.started.compareAndSet(false, true)) {
             return CompletableFuture.completedFuture(null);
@@ -355,7 +355,7 @@ final class TravelGuideService implements TravelGuideProvider, AutoCloseable {
         if (task.cancelled.get() || !OperationSink.active(task.sink)) throw new IOException("travel task cancelled");
         // Even a search that failed during setup must never fund a generation with its search ticket.
         var ticket = searchConfigured() ? task.reserve.apply(metered
-                ? DeepSeekPricing.quote(Service.TRAVEL, encoded.length)
+                ? ProviderPricing.deepSeekFor(Service.TRAVEL, encoded.length)
                 : new Quote(Service.TRAVEL, 100_000_000L, 1)) : task.first;
         var receipt = new DeepSeekPricing.StreamReceipt();
         try (Response response = execute(task, request)) {
@@ -432,8 +432,8 @@ final class TravelGuideService implements TravelGuideProvider, AutoCloseable {
         final SessionContext context;
         final OnlineAudioSink sink;
         volatile ScheduledFuture<?> expiration;
-        CostTicket first;
-        Function<Quote, CostTicket> reserve;
+        AttemptTicket first;
+        Function<AttemptTicket.Reservation, AttemptTicket> reserve;
         final AtomicBoolean started = new AtomicBoolean();
         final AtomicBoolean cancelled = new AtomicBoolean();
         final AtomicReference<Call> call = new AtomicReference<>();

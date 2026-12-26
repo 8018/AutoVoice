@@ -1,5 +1,6 @@
 package com.autovoice.server.app;
 
+import com.autovoice.server.contracts.invite.ProviderPricing;
 import com.autovoice.server.contracts.Intent;
 import com.autovoice.server.contracts.cost.CostLedger.*;
 import com.autovoice.server.llm.DeepSeekPricing;
@@ -297,12 +298,12 @@ class TravelGuideServiceTest {
                         server.url("/search").toString(), server.url("/generate").toString())) {
                     var out = new Document();
                     service.prepare(travelReply(), "plan", CONTEXT, "u", out);
-                    var quotes = new CopyOnWriteArrayList<Quote>();
+                    var quotes = new CopyOnWriteArrayList<com.autovoice.server.contracts.AttemptTicket.Reservation>();
                     var amounts = new CopyOnWriteArrayList<Amount>();
                     quotes.add(out.guide.firstQuote());
-                    out.guide.admit(amounts::add, quote -> {
+                    out.guide.admit(amount -> amounts.add((Amount) amount), quote -> {
                         quotes.add(quote);
-                        return amounts::add;
+                        return amount -> amounts.add((Amount) amount);
                     }).toCompletableFuture().get(5, TimeUnit.SECONDS);
                     assertEquals(List.of("start", "delta", "complete"), out.frames);
                     assertEquals(search ? 2 : 1, quotes.size());
@@ -313,7 +314,7 @@ class TravelGuideServiceTest {
                         assertEquals(50_000_000, amounts.getFirst().nanos());
                     }
                     var bytes = server.takeRequest().getBody().readByteArray();
-                    assertEquals(DeepSeekPricing.quote(Service.TRAVEL, search ? bytes.length : 256 * 1024),
+                    assertEquals(ProviderPricing.deepSeekFor(Service.TRAVEL, search ? bytes.length : 256 * 1024),
                             quotes.getLast());
                     assertEquals(2048, JSON.readTree(bytes).path("max_tokens").asInt());
                     assertTrue(JSON.readTree(bytes).path("stream_options").path("include_usage").asBoolean());

@@ -14,8 +14,14 @@ public final class RuntimeReceipt {
             java.util.List<McpSkillRegistry.InstalledSource> installed, java.util.List<ToolCapability> capabilities,
             Map<String, ToolCapability.Binding> bound, PlatformConfig platform) {
         var sources = new ArrayList<RuntimeManifest.Source>();
+        var chatSources = new ArrayList<RuntimeManifest.Source>();
         var bindings = new ArrayList<RuntimeManifest.Binding>();
         for (var source : installed) {
+            if ("chat".equals(source.scope())) {
+                chatSources.add(new RuntimeManifest.Source(source.id(), source.revision(), source.scope(),
+                        source.declarations(), source.tools(), source.connected()));
+                continue;
+            }
             var features = new java.util.TreeSet<String>();
             for (var capability : capabilities) {
                 if (!capability.accepts(source.id(),source.scope(),source.declarations())) continue;
@@ -31,8 +37,9 @@ public final class RuntimeReceipt {
             sources.add(new RuntimeManifest.Source(source.id(),source.revision(),source.scope(),source.declarations(),
                     sortedTools,source.connected(),java.util.List.copyOf(features),source.kind()));
         }
+        chatSources.sort(java.util.Comparator.comparing(RuntimeManifest.Source::id));
         sources.sort(java.util.Comparator.comparing(RuntimeManifest.Source::id));
-        return new McpSkillRegistry.RuntimeState(version, createdAt, status, prompt, sources,
+        return new McpSkillRegistry.RuntimeState(version, createdAt, status, prompt, sources, chatSources,
                 capabilities.stream().map(ToolCapability::descriptor).toList(), bindings, platform);
     }
 
@@ -42,7 +49,7 @@ public final class RuntimeReceipt {
         String prompt = platform.managed() ? platform.businessPrompt() : state.systemPrompt();
         return RuntimeManifest.create(instance,build,state.version(),state.createdAtMs(),state.status(),
                         prompt, platform.managed() ? platform.chatPrompt() : "",
-                        state.sources(), platform.chatSources(), platform.skills(), platform.routes(), platform.grants(),
+                        state.sources(), state.chatSources(), platform.skills(), platform.routes(), platform.grants(),
                         state.capabilities(),
                         state.bindings(),provider,policy,model,
                         platform.releaseSeq(), platform.releaseId());

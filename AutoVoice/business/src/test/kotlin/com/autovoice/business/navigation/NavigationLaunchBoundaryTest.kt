@@ -1,5 +1,6 @@
 package com.autovoice.business.navigation
 
+import com.google.gson.JsonParser
 import java.io.File
 import org.junit.jupiter.api.Assertions.assertThrows
 import org.junit.jupiter.api.Assertions.assertTrue
@@ -13,7 +14,11 @@ class NavigationLaunchBoundaryTest {
 
     @Test fun productionLaunchSitesAreConfinedToTheMapAdapterAndTheRegisteredEffect() {
         val root = File("..").canonicalFile
-        val files = listOf("app", "business", "dm").flatMap { module ->
+        val graph = root.resolve("../shared/architecture/module-graph.json")
+        val modules = JsonParser.parseString(graph.readText()).asJsonObject
+            .getAsJsonObject("android").getAsJsonObject("modules").keySet()
+        val files = modules.flatMap { path ->
+            val module = path.removePrefix(":").replace(':', '/')
             root.resolve("$module/src").walkTopDown().filter {
                 it.isFile && it.extension in setOf("kt", "java") &&
                     !it.relativeTo(root.resolve("$module/src")).invariantSeparatorsPath
@@ -23,10 +28,21 @@ class NavigationLaunchBoundaryTest {
         val sources = files.associate { it.relativeTo(root).invariantSeparatorsPath to it.readText() }
         assertTrue(runtime in sources && assembly in sources, "missing production sources")
         sources.forEach { (path, code) -> verify(path, code) }
+        // The root verification task supplies every production variant, even for a filtered test run.
+        System.getProperty("navigation.production.classes")?.let { paths ->
+            val roots = paths.split(File.pathSeparator).map(::File)
+            check(roots.any { it.resolve("com/autovoice/app/navigation/NavigationRuntime.class").isFile })
+            roots.forEach { root ->
+                root.walkTopDown().filter { it.isFile && it.extension == "class" }.forEach {
+                    NavigationBytecode.verify(it.readBytes())
+                }
+            }
+        }
     }
 
     @Test fun extraPhysicalCallsAndUnregisteredMethodReferencesAreRejected() {
         for (code in listOf(
+            "fun invoke(m: AndroidNavigationMap, r: MapStart) = with(m) { start(r) }",
             "map.start(request)", "map ?. start ( request )", "NavigationMapPort::start",
             "val vendor: AndroidNavigationMap = sdk; vendor.start(request)",
             "navigationRuntime.dispatchStart(op, trip, plan, path) { true }",
@@ -42,6 +58,22 @@ class NavigationLaunchBoundaryTest {
         verify(assembly, "NavigationEffects(\n start = navigationRuntime::dispatchStart,\n)")
         assertThrows(IllegalStateException::class.java) { verify(assembly, "val direct = navigationRuntime::dispatchStart") }
         verify("$app/ui/Player.kt", "player.start() // map.start(request)")
+    }
+
+    private class Implicit {
+        fun launch(map: NavigationMapPort, request: MapStart) = with(map) { start(request) }
+    }
+
+    private class Reference {
+        fun launchClass() = (NavigationMapPort::start).javaClass
+    }
+
+    @Test fun bytecodeRejectsImplicitReceiversAndCallableReferences() {
+        for (type in listOf(Implicit::class.java, Reference().launchClass())) {
+            val bytes = requireNotNull(type.getResourceAsStream("/" + type.name.replace('.', '/') + ".class"))
+                .use { it.readBytes() }
+            assertThrows(IllegalStateException::class.java) { NavigationBytecode.verify(bytes) }
+        }
     }
 
     // Strip comments and string literals while keeping map URI literals visible to the check.
@@ -67,7 +99,7 @@ class NavigationLaunchBoundaryTest {
             assembly -> code.replaceFirst(Regex("""NavigationEffects\((?:start=)?navigationRuntime::dispatchStart(?=[,)])"""), "")
             else -> code
         }
-        val mapStart = if (mapType.containsMatchIn(code)) Regex("""\.start\(|::start\b""") else namedMap
+        val mapStart = if (mapType.containsMatchIn(code)) Regex("""\bstart\(|::start\b""") else namedMap
         check(!physicalCall.containsMatchIn(code) && !mapStart.containsMatchIn(code)) {
             "Direct navigation launch in $path. Route the committed operation through NavigationEffects."
         }

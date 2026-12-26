@@ -3,7 +3,7 @@ package com.autovoice.server.gateway;
 import com.autovoice.server.contracts.StageGate;
 import com.autovoice.server.contracts.cost.CostLedger.Quote;
 import com.autovoice.server.contracts.cost.CostLedger.Service;
-import com.autovoice.server.contracts.cost.CostTicket;
+import com.autovoice.server.contracts.AttemptTicket;
 
 import java.util.concurrent.TimeUnit;
 import java.util.function.Function;
@@ -12,16 +12,16 @@ import static com.autovoice.server.businesscatalog.speech.RealtimeChatSink.RESPO
 
 /** One generation. No database work under the bridge or segment monitor. */
 final class ChatBudget {
-    private final Function<Quote, CostTicket> reserve;
-    private CostTicket first;
+    private final Function<Quote, AttemptTicket> reserve;
+    private AttemptTicket first;
     private long start;
     private int remaining;
 
-    ChatBudget(Function<Quote, CostTicket> reserve) { this.reserve = reserve; }
+    ChatBudget(Function<Quote, AttemptTicket> reserve) { this.reserve = reserve; }
 
     void begin(Service service) {
         // The ledger adds the independent transcription hold atomically with this segment.
-        CostTicket ticket = reserve.apply(new Quote(service, RESPONSE_RESERVATION_NANOS, 1));
+        AttemptTicket ticket = reserve.apply(new Quote(service, RESPONSE_RESERVATION_NANOS, 1));
         synchronized (this) {
             first = ticket; // Unused previous segment is not refunded or reused.
             start = System.nanoTime();
@@ -36,7 +36,7 @@ final class ChatBudget {
         return true;
     }
 
-    CostTicket response() {
+    AttemptTicket response() {
         synchronized (this) {
             if (expired()) {
                 // The renewal worker may still be committing. Only the event worker waits.
@@ -48,7 +48,7 @@ final class ChatBudget {
                 if (expired()) throw new StageGate.Revoked();
             }
             if (first != null) {
-                CostTicket result = first;
+                AttemptTicket result = first;
                 first = null;
                 return result;
             }

@@ -1,8 +1,5 @@
 package com.autovoice.server.contracts;
 
-import com.autovoice.server.contracts.cost.CostLedger;
-import com.autovoice.server.contracts.cost.CostTicket;
-
 /** Optional turn capability. Register only an exact operation, never a lookup by business ID. */
 public interface OperationSink extends OnlineAudioSink {
     /** The same registrar follows a turn through document-only and gated sinks. */
@@ -21,9 +18,9 @@ public interface OperationSink extends OnlineAudioSink {
         default java.util.concurrent.CompletionStage<Void> admit(java.util.function.BooleanSupplier nextAttempt) {
             return admit();
         }
-        CostLedger.Quote firstQuote();
-        default java.util.concurrent.CompletionStage<Void> admit(CostTicket first,
-                java.util.function.Function<CostLedger.Quote, CostTicket> reserve) {
+        AttemptTicket.Reservation firstQuote();
+        default java.util.concurrent.CompletionStage<Void> admit(AttemptTicket first,
+                java.util.function.Function<AttemptTicket.Reservation, AttemptTicket> reserve) {
             return admit(() -> {
                 try { reserve.apply(firstQuote()); return true; }
                 catch (StageGate.Revoked denied) { return false; }

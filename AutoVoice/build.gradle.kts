@@ -1,4 +1,6 @@
 import groovy.json.JsonSlurper
+import java.util.zip.ZipFile
+import org.jetbrains.kotlin.gradle.tasks.KotlinCompile
 import org.gradle.api.artifacts.component.ProjectComponentIdentifier
 import org.gradle.api.artifacts.component.ModuleComponentIdentifier
 import org.gradle.api.artifacts.result.UnresolvedDependencyResult
@@ -207,7 +209,18 @@ val verifyNavigationLaunchBoundary by tasks.registering(Test::class) {
     reports.html.outputLocation.set(layout.buildDirectory.dir("reports/tests/$name"))
     useJUnitPlatform()
     filter { includeTestsMatching("com.autovoice.business.navigation.NavigationLaunchBoundaryTest") }
-    for (module in listOf("app", "business", "dm")) {
+    inputs.file("../shared/architecture/module-graph.json")
+    val classes = objects.fileCollection()
+    for (module in subprojects) {
+        // Consume production compiler outputs, not test classes or packaged third-party code.
+        val kotlin = module.tasks.withType<KotlinCompile>().matching { !it.name.contains("test", true) }
+        val java = module.tasks.withType<JavaCompile>().matching { !it.name.contains("test", true) }
+        classes.from(kotlin.map { it.destinationDirectory }, java.map { it.destinationDirectory })
+        dependsOn(kotlin, java)
+    }
+    inputs.files(classes).withPathSensitivity(PathSensitivity.RELATIVE)
+    doFirst { systemProperty("navigation.production.classes", classes.asPath) }
+    for (module in subprojects.map { it.projectDir.relativeTo(rootDir) }) {
         inputs.files(fileTree("$module/src") { include("**/*.kt", "**/*.java") })
             .withPathSensitivity(PathSensitivity.RELATIVE)
     }
@@ -302,6 +315,9 @@ val verifyModuleGraph by tasks.registering {
             "[ARCH-GUARD-A02] Stale Android module(s) in shared/architecture/module-graph.json: $stale."
         }
 
+        val scanned = mutableSetOf<Pair<File, Set<String>>>()
+        val transportPackages = mapOf("com.squareup.okhttp3" to "okhttp3/",
+            "com.squareup.retrofit2" to "retrofit2/", "com.nimbusds" to "com/nimbusds/")
         for ((modulePath, spec) in modules) {
             val sub = project(modulePath)
             @Suppress("UNCHECKED_CAST")
@@ -310,7 +326,8 @@ val verifyModuleGraph by tasks.registering {
             val forbiddenGroups = (spec["forbiddenGroups"] as? List<String> ?: emptyList()).toSet()
             @Suppress("UNCHECKED_CAST")
             val allowedExternalModules = (spec["allowedExternalModules"] as? List<String>)?.toSet()
-            val rejectLocalLibraries = (spec["rejectLocalLibraries"] as? Boolean) ?: false
+            val rejectLocalLibraries = spec["rejectLocalLibraries"] == true ||
+                forbiddenGroups.isNotEmpty() || allowedExternalModules != null
 
             val production = sub.configurations.filter { config ->
                 val name = config.name
@@ -327,7 +344,8 @@ val verifyModuleGraph by tasks.registering {
                 val runtime = conf.name.endsWith("RuntimeClasspath", true)
                 if (rejectLocalLibraries) {
                     check(conf.allDependencies.none { it is FileCollectionDependency }) {
-                        "[ARCH-GUARD-A04] Local file library dependency is forbidden in $modulePath (${conf.name})."
+                        "[ARCH-GUARD-A04] Local file library dependency is forbidden in $modulePath (${conf.name}). " +
+                            "Remediation: use registered API modules and dependencies with module coordinates."
                     }
                 }
                 val result = conf.incoming.resolutionResult
@@ -371,6 +389,31 @@ val verifyModuleGraph by tasks.registering {
                     check(leakedGroups.isEmpty()) {
                         "[ARCH-GUARD-A07] Module $modulePath (${conf.name}) leaks forbidden external library(ies): $leakedGroups. " +
                             "Remediation: remove direct/transitive implementation dependencies (e.g. :common) and depend on :common:api."
+                    }
+                }
+                if (rejectLocalLibraries) {
+                    // ResolutionResult omits file dependencies, including files exported by a project.
+                    val external = conf.incoming.artifactView {
+                        componentFilter { it !is ProjectComponentIdentifier }
+                    }.artifacts.artifacts
+                    for (artifact in external) {
+                        val file = artifact.file
+                        check(artifact.id.componentIdentifier is ModuleComponentIdentifier) {
+                            "[ARCH-GUARD-A04] Unidentified artifact $file in $modulePath (${conf.name}). " +
+                                "Remediation: remove local libraries from the dependency closure."
+                        }
+                        if (!scanned.add(file to forbiddenGroups)) continue
+                        val prefixes = forbiddenGroups.mapNotNull(transportPackages::get)
+                        fun forbidden(path: String) = path.endsWith(".class") &&
+                            prefixes.any { path.startsWith(it) || path.contains("/$it") }
+                        val leak = if (file.isDirectory) {
+                            file.walkTopDown().filter { it.isFile }.map { it.relativeTo(file).invariantSeparatorsPath }
+                                .firstOrNull(::forbidden)
+                        } else ZipFile(file).use { zip -> zip.entries().asSequence().map { it.name }.firstOrNull(::forbidden) }
+                        check(leak == null) {
+                            "[ARCH-GUARD-A07] $modulePath (${conf.name}) contains $leak in $file. " +
+                                "Remediation: isolate transport implementations in :common."
+                        }
                     }
                 }
                 if (allowedExternalModules != null) {

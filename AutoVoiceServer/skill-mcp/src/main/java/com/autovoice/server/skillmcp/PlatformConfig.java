@@ -13,7 +13,20 @@ public record PlatformConfig(String releaseId, long releaseSeq, String contentHa
                              List<RuntimeManifest.Skill> skills, List<RuntimeManifest.SkillRoute> routes,
                              List<RuntimeManifest.SkillGrant> grants,
                              List<String> revokedConnections, Map<String,Long> toolRevisions,
+                             Map<String,Long> sourceRevisions, Map<String, Long> revokedThrough,
+                             Map<String, String> connectionFingerprints) {
+    public PlatformConfig(String releaseId, long releaseSeq, String contentHash, String parentReleaseId,
+                             List<String> acceptedFromHashes, String businessPrompt, String chatPrompt,
+                             List<RuntimeManifest.Source> sources, List<RuntimeManifest.Source> chatSources,
+                             List<RuntimeManifest.Skill> skills, List<RuntimeManifest.SkillRoute> routes,
+                             List<RuntimeManifest.SkillGrant> grants,
+                             List<String> revokedConnections, Map<String,Long> toolRevisions,
                              Map<String,Long> sourceRevisions) {
+        this(releaseId, releaseSeq, contentHash, parentReleaseId, acceptedFromHashes, businessPrompt, chatPrompt,
+                sources, chatSources, skills, routes, grants, revokedConnections, toolRevisions, sourceRevisions,
+                Map.of(), Map.of());
+    }
+
     public PlatformConfig {
         releaseId = releaseId == null ? "" : releaseId;
         contentHash = contentHash == null ? "" : contentHash;
@@ -28,6 +41,8 @@ public record PlatformConfig(String releaseId, long releaseSeq, String contentHa
         grants = grants == null ? List.of() : List.copyOf(grants);
         revokedConnections = revokedConnections == null ? List.of() : List.copyOf(revokedConnections);
         toolRevisions = toolRevisions == null ? Map.of() : Map.copyOf(toolRevisions);
+        revokedThrough = revokedThrough == null ? Map.of() : Map.copyOf(revokedThrough);
+        connectionFingerprints = connectionFingerprints == null ? Map.of() : Map.copyOf(connectionFingerprints);
         sourceRevisions = sourceRevisions == null ? Map.of() : Map.copyOf(sourceRevisions);
     }
 
@@ -49,7 +64,16 @@ public record PlatformConfig(String releaseId, long releaseSeq, String contentHa
                 && next.acceptedFromHashes.equals(List.of(next.contentHash))
                 && next.equals(new PlatformConfig(releaseId, 0, next.contentHash, parentReleaseId,
                     next.acceptedFromHashes, businessPrompt, chatPrompt, sources, chatSources, skills,
-                    routes, grants, revokedConnections, toolRevisions, sourceRevisions));
+                    routes, grants, next.revokedConnections, toolRevisions, sourceRevisions, next.revokedThrough, connectionFingerprints));
+    }
+
+    boolean revoked(String id, long revision) {
+        return revokedConnections.contains(id) || revision <= revokedThrough.getOrDefault(id, -1L);
+    }
+
+    boolean hasRevokedSources() {
+        return java.util.stream.Stream.concat(sources.stream(), chatSources.stream())
+                .anyMatch(s -> revoked(s.id(), s.revision()));
     }
 
     public boolean managed() {

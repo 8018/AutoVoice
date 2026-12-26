@@ -1,7 +1,8 @@
 {
   "schemaVersion": "1.0",
-  "description": "Freeze baseline for AutoVoiceServer :contracts concrete implementation classes and split packages. Entries may only be removed as Wave D3/D4 proceed.",
-  "maxTotalContractsTypes": 35,
+  "description": "AutoVoiceServer :contracts limits count top-level types and all named types (including nested) respectively. All class files are checked for retained state. Limits may only decrease.",
+  "maxTotalContractsTypes": 33,
+  "maxNamedContractsTypes": 88,
   "allowedConcreteContractClasses": [],
   "allowedServerSplitPackages": [],
   "allowedAndroidSplitPackages": [],
