@@ -1,4 +1,7 @@
 import com.autovoice.server.contracts.*;
+import com.autovoice.server.contracts.dialogue.LlmProvider;
+import com.autovoice.server.contracts.dialogue.TtsProvider;
+import com.autovoice.server.contracts.dialogue.Reply;
 import com.autovoice.server.safety.ContentSafety;
 import com.fasterxml.jackson.databind.ObjectMapper;
 import org.springframework.context.*;

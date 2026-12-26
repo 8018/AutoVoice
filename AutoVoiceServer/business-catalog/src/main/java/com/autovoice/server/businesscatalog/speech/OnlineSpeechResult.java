@@ -1,6 +1,6 @@
 package com.autovoice.server.businesscatalog.speech;
 import com.autovoice.server.contracts.NluHit;
-import com.autovoice.server.contracts.Reply;
+import com.autovoice.server.contracts.dialogue.Reply;
 
 import java.util.Objects;
 

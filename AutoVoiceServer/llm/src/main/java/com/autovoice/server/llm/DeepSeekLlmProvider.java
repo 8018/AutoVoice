@@ -17,18 +17,18 @@ import com.autovoice.server.agentloop.AgentToolResult;
 import com.autovoice.server.agentloop.ModelToolPolicy;
 import com.autovoice.server.agentloop.RequestToolExecutor;
 import com.autovoice.server.agentloop.ToolSchemaCompactor;
-import com.autovoice.server.contracts.FunctionTool;
-import com.autovoice.server.contracts.ToolCallTrace;
+import com.autovoice.server.contracts.tools.FunctionTool;
+import com.autovoice.server.contracts.tools.ToolCallTrace;
 import com.autovoice.server.contracts.Intent;
-import com.autovoice.server.contracts.LlmProvider;
-import com.autovoice.server.contracts.Reply;
+import com.autovoice.server.contracts.dialogue.LlmProvider;
+import com.autovoice.server.contracts.dialogue.Reply;
 import com.autovoice.server.contracts.SessionContext;
 import com.autovoice.server.businesscatalog.context.TaskContext;
 import com.autovoice.server.contracts.SlotValue;
 import com.autovoice.server.businesscatalog.SpeakTexts;
-import com.autovoice.server.contracts.ToolExecutor;
-import com.autovoice.server.contracts.ToolExecutor.ToolProvider;
-import com.autovoice.server.contracts.FunctionTool.ToolCapability;
+import com.autovoice.server.contracts.tools.ToolExecutor;
+import com.autovoice.server.contracts.tools.ToolExecutor.ToolProvider;
+import com.autovoice.server.contracts.tools.FunctionTool.ToolCapability;
 import com.autovoice.server.businesscatalog.VehicleAgentTools;
 import com.autovoice.server.contracts.telemetry.TelemetryRecorder;
 import com.autovoice.server.contracts.telemetry.TelemetryStages;
@@ -597,8 +597,8 @@ public final class DeepSeekLlmProvider implements LlmProvider, AutoCloseable {
 
                     private java.util.Optional<Reply> directToolReply(
                             JsonNode message, List<AgentToolResult> results) {
-                        return invocation == null ? policy.afterTools(results,requestToolSnapshot)
-                                : invocation.terminal();
+                        return invocation instanceof TerminalToolInvocation terminal ? terminal.terminal()
+                                : policy.afterTools(results, requestToolSnapshot);
                     }
 
                     @Override

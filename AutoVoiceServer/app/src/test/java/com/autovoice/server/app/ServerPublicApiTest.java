@@ -62,10 +62,49 @@ class ServerPublicApiTest {
         return (access & (ACC_PUBLIC | ACC_PROTECTED)) != 0;
     }
 
+    private static final Map<String, Set<String>> SPLIT = splitContractConsumers();
+
+    private static Map<String, Set<String>> splitContractConsumers() {
+        try {
+            var policy = ServerArchitectureGuardTest.locateRepoRoot().resolve("shared/architecture/module-graph.json");
+            var modules = new com.fasterxml.jackson.databind.ObjectMapper().readTree(policy.toFile()).at("/server/modules");
+            var result = new HashMap<String, Set<String>>();
+            for (String library : List.of("contracts-asr", "contracts-tools", "contracts-dialogue")) {
+                var consumers = new TreeSet<String>();
+                modules.path(":" + library).path("directConsumers").forEach(n -> consumers.add(n.asText().substring(1)));
+                if (consumers.isEmpty()) throw new AssertionError("Missing direct consumers for " + library);
+                result.put(library, Set.copyOf(consumers));
+            }
+            return Map.copyOf(result);
+        } catch (IOException e) {
+            throw new UncheckedIOException(e);
+        }
+    }
+
+    // Check implementation references too. A library on the transitive classpath is not an import permit.
+    @Test void splitContractsHaveExactlyTheDeclaredBytecodeConsumers() {
+        var found = new TreeMap<String, Set<String>>();
+        SPLIT.keySet().forEach(module -> found.put(module, new TreeSet<>()));
+        for (var key : System.getProperties().stringPropertyNames()) {
+            if (!key.startsWith(PREFIX)) continue;
+            String consumer = key.substring(PREFIX.length());
+            var classes = new com.tngtech.archunit.core.importer.ClassFileImporter()
+                    .importPath(Path.of(System.getProperty(key)));
+            for (var type : classes) for (var dep : type.getDirectDependenciesFromSelf()) {
+                String target = dep.getTargetClass().getPackageName();
+                if (!target.startsWith("com.autovoice.server.contracts.")) continue;
+                String library = "contracts-" + target.substring("com.autovoice.server.contracts.".length()).split("[.]")[0];
+                if (found.containsKey(library) && !library.equals(consumer)) found.get(library).add(consumer);
+            }
+        }
+        assertEquals(SPLIT, found, "[ARCH-GUARD-S26] Remediation: remove unused edges and indirect contract imports.");
+    }
+
     // Module ownership is determined by the actual class file, never by a shared package prefix.
     private static boolean published(String module, String type, String owner) {
         if (type.startsWith("java.") || module.equals(owner)) return true;
         if (owner != null) {
+            if (SPLIT.containsKey(owner)) return SPLIT.get(owner).contains(module);
             if (BOOT.contains(module)) return true;
             if ("contracts".equals(owner)) return !module.equals("navigation-domain");
             return switch (module) {
@@ -82,7 +121,7 @@ class ServerPublicApiTest {
         }
         // Metadata is separate from the JSON tree/mapper. Framework types belong at integration edges.
         if (type.startsWith("com.fasterxml.jackson.annotation."))
-            return Set.of("arbitration", "contracts", "contracts-skill", "telemetry").contains(module);
+            return Set.of("arbitration", "contracts", "contracts-dialogue", "contracts-skill", "telemetry").contains(module);
         if (type.equals("okhttp3.OkHttpClient"))
             return Set.of("app", "skill-manager", "tts-server").contains(module);
         if (type.equals("com.fasterxml.jackson.databind.JsonNode")) return module.equals("skill-manager");
@@ -155,6 +194,9 @@ class ServerPublicApiTest {
             case "capability-navigation" -> "new com.autovoice.server.navigationcap.DeepSeekPlaceSearch(\"\")";
             case "climate-domain" -> "com.autovoice.server.climate.ClimateIntent.decode(\"{}\")";
             case "content-safety" -> "com.autovoice.server.safety.SafetyPolicy.parse(null)";
+            case "contracts-tools" -> "new com.autovoice.server.contracts.tools.FunctionTool(\"f\",\"d\",\"{}\").name()";
+            case "contracts-asr" -> "((com.autovoice.server.contracts.asr.StreamingAsrSession)null).finish()";
+            case "contracts-dialogue" -> "com.autovoice.server.contracts.dialogue.Reply.ofText(\"ok\").text()";
             case "contracts" -> "com.autovoice.server.contracts.SlotValue.number(1).type()";
             case "contracts-invite" -> "com.autovoice.server.contracts.invite.ProviderPricing.deepSeek(1,1)";
             case "contracts-skill" -> "com.autovoice.server.contracts.skill.SkillRouter.isSupportedRange(\"test\")";
@@ -227,7 +269,7 @@ class ServerPublicApiTest {
         var properties = System.getProperties();
         var libraryNames = properties.stringPropertyNames().stream().filter(k -> k.startsWith(PREFIX))
                 .map(k -> k.substring(PREFIX.length())).filter(m -> !BOOT.contains(m)).sorted().toList();
-        assertTrue(libraryNames.size() >= 21);
+        assertTrue(libraryNames.size() >= 24 && libraryNames.containsAll(SPLIT.keySet()));
         for (String module : libraryNames) {
             String cp = Files.readString(Path.of(System.getProperty("server.consumers"), module + ".cp"));
             Path output = Path.of(System.getProperty(PREFIX + module));

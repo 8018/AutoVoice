@@ -1,11 +1,11 @@
 package com.autovoice.server.app;
 
-import com.autovoice.server.contracts.AsrProvider;
+import com.autovoice.server.contracts.asr.AsrProvider;
 import com.autovoice.server.contracts.Intent;
-import com.autovoice.server.contracts.LlmProvider;
+import com.autovoice.server.contracts.dialogue.LlmProvider;
 import com.autovoice.server.businesscatalog.speech.OperationSink;
-import com.autovoice.server.contracts.Reply;
-import com.autovoice.server.contracts.TtsProvider;
+import com.autovoice.server.contracts.dialogue.Reply;
+import com.autovoice.server.contracts.dialogue.TtsProvider;
 import com.autovoice.server.gateway.GatewayCodec;
 import okhttp3.OkHttpClient;
 import okhttp3.Request;

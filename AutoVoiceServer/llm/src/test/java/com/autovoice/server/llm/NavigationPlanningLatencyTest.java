@@ -1,6 +1,8 @@
 package com.autovoice.server.llm;
+import com.autovoice.server.contracts.tools.ToolExecutionTraits;
+import com.autovoice.server.contracts.tools.FunctionTool;
 
-import com.autovoice.server.contracts.ToolExecutor.ToolProvider;
+import com.autovoice.server.contracts.tools.ToolExecutor.ToolProvider;
 
 import com.autovoice.server.navigationmodel.NavigationModelPolicy;
 import com.autovoice.server.contracts.*;

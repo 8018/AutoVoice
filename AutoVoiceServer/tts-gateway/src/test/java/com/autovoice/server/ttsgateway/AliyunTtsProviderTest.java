@@ -1,6 +1,6 @@
 package com.autovoice.server.ttsgateway;
 
-import com.autovoice.server.contracts.Reply;
+import com.autovoice.server.contracts.dialogue.Reply;
 import com.autovoice.server.contracts.SessionContext;
 import com.autovoice.server.contracts.telemetry.TelemetryStages;
 import com.fasterxml.jackson.databind.JsonNode;

@@ -2,7 +2,7 @@ package com.autovoice.server.skillmcp;
 
 import static org.junit.jupiter.api.Assertions.*;
 
-import com.autovoice.server.contracts.FunctionTool;
+import com.autovoice.server.contracts.tools.FunctionTool;
 import org.junit.jupiter.api.Test;
 
 import java.util.List;

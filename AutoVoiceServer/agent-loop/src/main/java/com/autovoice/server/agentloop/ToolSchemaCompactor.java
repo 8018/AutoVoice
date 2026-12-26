@@ -1,6 +1,6 @@
 package com.autovoice.server.agentloop;
 
-import com.autovoice.server.contracts.FunctionTool;
+import com.autovoice.server.contracts.tools.FunctionTool;
 import com.fasterxml.jackson.databind.JsonNode;
 import com.fasterxml.jackson.databind.ObjectMapper;
 import com.fasterxml.jackson.databind.node.ObjectNode;

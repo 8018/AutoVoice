@@ -7,7 +7,7 @@ import com.autovoice.server.contracts.StageGate;
 
 import com.autovoice.server.arbitration.DecisionSink;
 import com.autovoice.server.arbitration.RaceArbiter;
-import com.autovoice.server.contracts.BusinessDialogue;
+import com.autovoice.server.contracts.dialogue.BusinessDialogue;
 import com.autovoice.server.arbitration.CloudArbiterEvent;
 import com.autovoice.server.arbitration.DecisionEntry;
 import com.autovoice.server.businesscatalog.speech.OnlineSpeechProvider;

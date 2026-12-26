@@ -1,7 +1,8 @@
 package com.autovoice.server.gateway;
+import com.autovoice.server.contracts.dialogue.BusinessDialogue;
 
-import com.autovoice.server.contracts.BusinessDialogue.DialogueEvent;
-import com.autovoice.server.contracts.BusinessDialogue.DialogueEventResult;
+import com.autovoice.server.contracts.dialogue.BusinessDialogue.DialogueEvent;
+import com.autovoice.server.contracts.dialogue.BusinessDialogue.DialogueEventResult;
 import com.autovoice.server.contracts.*;
 import org.junit.jupiter.api.Test;
 import java.util.*;

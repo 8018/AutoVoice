@@ -1,6 +1,6 @@
 package com.autovoice.server.arbitration;
 
-import com.autovoice.server.contracts.Reply;
+import com.autovoice.server.contracts.dialogue.Reply;
 
 /**
  * 云端仲裁结果（双候选竞速：NLU命令 ∥ LLM）。

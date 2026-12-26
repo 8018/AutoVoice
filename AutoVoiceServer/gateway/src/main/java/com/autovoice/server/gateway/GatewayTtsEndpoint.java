@@ -2,9 +2,9 @@ package com.autovoice.server.gateway;
 
 import com.autovoice.server.safety.ContentSafety;
 
-import com.autovoice.server.contracts.Reply;
+import com.autovoice.server.contracts.dialogue.Reply;
 import com.autovoice.server.contracts.SessionContext;
-import com.autovoice.server.contracts.TtsProvider;
+import com.autovoice.server.contracts.dialogue.TtsProvider;
 import com.autovoice.server.gateway.GatewayDownlink.WriterHandle;
 
 import java.util.Base64;

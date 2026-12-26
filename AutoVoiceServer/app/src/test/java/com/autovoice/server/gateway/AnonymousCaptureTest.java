@@ -1,4 +1,9 @@
 package com.autovoice.server.gateway;
+import com.autovoice.server.contracts.asr.StreamingAsrSession;
+import com.autovoice.server.contracts.asr.StreamingAsrProvider;
+import com.autovoice.server.contracts.asr.AsrProvider;
+import com.autovoice.server.contracts.dialogue.Reply;
+import com.autovoice.server.contracts.dialogue.LlmProvider;
 import com.autovoice.server.businesscatalog.speech.OnlineAudioSink;
 
 import com.autovoice.server.businesscatalog.speech.OnlineSpeechProvider;

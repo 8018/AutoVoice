@@ -1,8 +1,13 @@
 package com.autovoice.server.evaluation;
+import com.autovoice.server.contracts.tools.ToolExecutor;
+import com.autovoice.server.contracts.tools.ToolExecutionTraits;
+import com.autovoice.server.contracts.tools.ToolCallTrace;
+import com.autovoice.server.contracts.tools.FunctionTool;
+import com.autovoice.server.contracts.dialogue.Reply;
 
-import com.autovoice.server.contracts.FunctionTool.ToolCapability;
-import com.autovoice.server.contracts.ToolExecutor.ToolFailure;
-import com.autovoice.server.contracts.ToolExecutor.ToolProvider;
+import com.autovoice.server.contracts.tools.FunctionTool.ToolCapability;
+import com.autovoice.server.contracts.tools.ToolExecutor.ToolFailure;
+import com.autovoice.server.contracts.tools.ToolExecutor.ToolProvider;
 import com.autovoice.server.contracts.*;
 import com.autovoice.server.contracts.skill.*;
 import com.autovoice.server.contracts.skill.EvaluationContract.*;

@@ -1,6 +1,6 @@
 package com.autovoice.server.asrgateway;
 
-import com.autovoice.server.contracts.AsrException;
+import com.autovoice.server.contracts.asr.AsrException;
 import com.autovoice.server.contracts.SessionContext;
 import okhttp3.OkHttpClient;
 import okhttp3.mockwebserver.MockResponse;

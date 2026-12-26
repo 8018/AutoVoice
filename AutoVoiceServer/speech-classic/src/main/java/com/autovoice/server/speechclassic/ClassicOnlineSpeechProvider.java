@@ -4,10 +4,10 @@ import com.autovoice.server.contracts.AttemptTicket;
 import com.autovoice.server.contracts.invite.ProviderPricing;
 import com.autovoice.server.safety.ContentSafety;
 
-import com.autovoice.server.contracts.AsrException;
-import com.autovoice.server.contracts.AsrProvider;
+import com.autovoice.server.contracts.asr.AsrException;
+import com.autovoice.server.contracts.asr.AsrProvider;
 import com.autovoice.server.businesscatalog.DialogueControlNlu;
-import com.autovoice.server.contracts.LlmProvider;
+import com.autovoice.server.contracts.dialogue.LlmProvider;
 import com.autovoice.server.businesscatalog.NavigationTurns;
 import com.autovoice.server.businesscatalog.speech.OnlineSpeechProvider;
 import com.autovoice.server.businesscatalog.speech.OnlineSpeechResult;
@@ -17,10 +17,10 @@ import com.autovoice.server.businesscatalog.speech.OnlineAudioSink;
 import com.autovoice.server.businesscatalog.speech.OperationSink;
 import com.autovoice.server.contracts.StageGate;
 import com.autovoice.server.contracts.OnlineAsrSink;
-import com.autovoice.server.contracts.Reply;
+import com.autovoice.server.contracts.dialogue.Reply;
 import com.autovoice.server.contracts.SessionContext;
-import com.autovoice.server.contracts.StreamingAsrProvider;
-import com.autovoice.server.contracts.StreamingAsrSession;
+import com.autovoice.server.contracts.asr.StreamingAsrProvider;
+import com.autovoice.server.contracts.asr.StreamingAsrSession;
 import com.autovoice.server.businesscatalog.TravelGuideProvider;
 
 import java.util.Objects;
@@ -34,7 +34,7 @@ public final class ClassicOnlineSpeechProvider implements OnlineSpeechProvider, 
     private final ChatEntryPolicy chatEntry;
     private final AsrProvider asr;
     private final LlmProvider llm;
-    private final com.autovoice.server.contracts.BusinessDialogue businessDialogue;
+    private final com.autovoice.server.contracts.dialogue.BusinessDialogue businessDialogue;
     private final TravelGuideProvider travelGuide;
     private final com.autovoice.server.businesscatalog.context.LocationContextEnricher locationEnricher;
 
@@ -48,18 +48,18 @@ public final class ClassicOnlineSpeechProvider implements OnlineSpeechProvider, 
 
     public ClassicOnlineSpeechProvider(AsrProvider asr, LlmProvider llm, TravelGuideProvider travelGuide,
             com.autovoice.server.businesscatalog.context.LocationContextEnricher locationEnricher) {
-        this(asr, llm, travelGuide, locationEnricher, com.autovoice.server.contracts.BusinessDialogue.NONE);
+        this(asr, llm, travelGuide, locationEnricher, com.autovoice.server.contracts.dialogue.BusinessDialogue.NONE);
     }
 
     public ClassicOnlineSpeechProvider(AsrProvider asr, LlmProvider llm, TravelGuideProvider travelGuide,
             com.autovoice.server.businesscatalog.context.LocationContextEnricher locationEnricher,
-            com.autovoice.server.contracts.BusinessDialogue businessDialogue) {
+            com.autovoice.server.contracts.dialogue.BusinessDialogue businessDialogue) {
         this(asr, llm, travelGuide, locationEnricher, businessDialogue, ChatEntryPolicy.DELEGATED);
     }
 
     public ClassicOnlineSpeechProvider(AsrProvider asr, LlmProvider llm, TravelGuideProvider travelGuide,
             com.autovoice.server.businesscatalog.context.LocationContextEnricher locationEnricher,
-            com.autovoice.server.contracts.BusinessDialogue businessDialogue, ChatEntryPolicy chatEntry) {
+            com.autovoice.server.contracts.dialogue.BusinessDialogue businessDialogue, ChatEntryPolicy chatEntry) {
         this.chatEntry = Objects.requireNonNull(chatEntry);
         this.businessDialogue = Objects.requireNonNull(businessDialogue, "businessDialogue");
         this.asr = Objects.requireNonNull(asr, "asr");
@@ -186,7 +186,7 @@ public final class ClassicOnlineSpeechProvider implements OnlineSpeechProvider, 
                 return llm.chat(input, fixed, id, gate);
             }
         };
-        CompletableFuture<com.autovoice.server.contracts.Reply> source = control
+        CompletableFuture<com.autovoice.server.contracts.dialogue.Reply> source = control
                 .map(CompletableFuture::completedFuture)
                 .orElseGet(() -> connection != null
                         ? connection.service().complete(context, text, utteranceId, model, gate)

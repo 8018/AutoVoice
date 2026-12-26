@@ -12,6 +12,8 @@ dependencies {
     implementation(project(":content-safety"))
     // LlmProvider/Reply/SessionContext 是公开 API 的一部分（implements LlmProvider、返回 CompletableFuture<Reply>）
     api(project(":contracts"))
+    api(project(":contracts-dialogue"))
+    api(project(":contracts-tools"))
     api(project(":agent-loop"))
     testImplementation(project(":navigation-model"))
     testImplementation(libs.okhttp)

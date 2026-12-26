@@ -1,7 +1,7 @@
 package com.autovoice.server.app;
 
-import com.autovoice.server.contracts.FunctionTool.ToolCapability;
-import com.autovoice.server.contracts.ToolExecutor.ToolProvider;
+import com.autovoice.server.contracts.tools.FunctionTool.ToolCapability;
+import com.autovoice.server.contracts.tools.ToolExecutor.ToolProvider;
 import com.autovoice.server.llm.DeepSeekLlmProvider;
 import com.autovoice.server.navigationcap.NavigationCapability;
 import com.autovoice.server.navigationcap.NavigationSearchPolicy;

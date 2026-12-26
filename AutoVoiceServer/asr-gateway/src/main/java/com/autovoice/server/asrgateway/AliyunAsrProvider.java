@@ -1,7 +1,7 @@
 package com.autovoice.server.asrgateway;
 
-import com.autovoice.server.contracts.AsrException;
-import com.autovoice.server.contracts.AsrProvider;
+import com.autovoice.server.contracts.asr.AsrException;
+import com.autovoice.server.contracts.asr.AsrProvider;
 import com.autovoice.server.contracts.SessionContext;
 import com.fasterxml.jackson.databind.JsonNode;
 import com.fasterxml.jackson.databind.ObjectMapper;

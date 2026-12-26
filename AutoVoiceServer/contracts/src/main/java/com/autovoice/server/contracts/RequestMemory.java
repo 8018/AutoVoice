@@ -1,7 +1,5 @@
 package com.autovoice.server.contracts;
 
-import com.fasterxml.jackson.databind.JsonNode;
-import java.util.ArrayList;
 import java.util.HashSet;
 import java.util.List;
 
@@ -28,21 +26,6 @@ public record RequestMemory(String conversationId, String requestId, long versio
         var ids = new HashSet<String>();
         ids.add(requestId);
         for (Turn turn : turns) if (!ids.add(turn.requestId())) throw bad("duplicate memory turn");
-    }
-
-    public static RequestMemory parse(Object value, String conversation, String request) {
-        JsonNode n = node(value);
-        fields(n, "conversationId", "requestId", "version", "turns");
-        if (!conversation.equals(id(n, "conversationId")) || !request.equals(id(n, "requestId"))) throw bad("memory scope");
-        var items = n.path("turns");
-        if (!items.isArray() || items.size() > 16) throw bad("memory turns");
-        var turns = new ArrayList<Turn>();
-        for (var item : items) {
-            fields(item, "requestId", "userText", "replyText");
-            if (!item.path("replyText").isTextual()) throw bad("replyText");
-            turns.add(new Turn(id(item, "requestId"), text(item, "userText", 2048), item.get("replyText").textValue()));
-        }
-        return new RequestMemory(conversation, request, integer(n, "version"), turns);
     }
 
     public static List<Turn> boundTurns(SessionContext ctx) {

@@ -10,7 +10,7 @@ import com.autovoice.server.navigationcap.NavigationLocationPolicy;
 import com.autovoice.server.contracts.Intent;
 import com.autovoice.server.businesscatalog.speech.OnlineAudioSink;
 import com.autovoice.server.businesscatalog.speech.OperationSink;
-import com.autovoice.server.contracts.Reply;
+import com.autovoice.server.contracts.dialogue.Reply;
 import com.autovoice.server.contracts.SessionContext;
 import com.autovoice.server.contracts.SlotValue;
 import com.autovoice.server.businesscatalog.TravelGuideProvider;

@@ -1,12 +1,15 @@
 package com.autovoice.server.app;
+import com.autovoice.server.contracts.tools.ToolCallTrace;
+import com.autovoice.server.contracts.dialogue.Reply;
+import com.autovoice.server.contracts.dialogue.LlmProvider;
 import com.autovoice.server.businesscatalog.speech.OperationSink;
 
 import com.autovoice.server.businesscatalog.BusinessTurn;
 
 import com.autovoice.server.businesscatalog.NavigationTurns;
 import com.autovoice.server.businesscatalog.TurnMessages;
-import com.autovoice.server.contracts.FunctionTool.ToolCapability;
-import com.autovoice.server.contracts.ToolExecutor.ToolFailure;
+import com.autovoice.server.contracts.tools.FunctionTool.ToolCapability;
+import com.autovoice.server.contracts.tools.ToolExecutor.ToolFailure;
 
 import com.autovoice.server.agentloop.AgentExecutionRuntime;
 import com.autovoice.server.contracts.*;
@@ -230,7 +233,7 @@ public final class NavigationTurnService implements NavigationTurns {
         catch (RuntimeException unavailable) { return true; }
     }
 
-    private final class Invocation implements ToolCapability.Invocation {
+    private final class Invocation implements com.autovoice.server.llm.TerminalToolInvocation {
         private final SessionContext context;
         private final String text;
         private final AtomicBoolean attempted = new AtomicBoolean();

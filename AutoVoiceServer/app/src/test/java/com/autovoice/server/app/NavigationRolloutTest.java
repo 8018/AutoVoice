@@ -1,6 +1,6 @@
 package com.autovoice.server.app;
 
-import com.autovoice.server.contracts.Reply;
+import com.autovoice.server.contracts.dialogue.Reply;
 
 import com.autovoice.server.businesscatalog.NavigationTurns;
 import com.autovoice.server.contracts.SessionContext;

@@ -3,9 +3,9 @@ package com.autovoice.server.gateway;
 import com.autovoice.server.safety.ContentSafety;
 
 import com.autovoice.server.businesscatalog.speech.OnlineSpeechResult;
-import com.autovoice.server.contracts.BusinessDialogue.BusinessContext;
+import com.autovoice.server.contracts.dialogue.BusinessDialogue.BusinessContext;
 import com.autovoice.server.businesscatalog.speech.OnlineTextProvider;
-import com.autovoice.server.contracts.Reply;
+import com.autovoice.server.contracts.dialogue.Reply;
 import com.autovoice.server.contracts.SessionContext;
 import com.autovoice.server.businesscatalog.speech.OnlineAudioSink;
 import com.autovoice.server.businesscatalog.speech.OperationSink;

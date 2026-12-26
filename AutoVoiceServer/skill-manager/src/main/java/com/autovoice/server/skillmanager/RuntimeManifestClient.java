@@ -1,7 +1,7 @@
 package com.autovoice.server.skillmanager;
 
-import com.autovoice.server.contracts.FunctionTool.CapabilityDescriptor;
-import com.autovoice.server.contracts.FunctionTool;
+import com.autovoice.server.contracts.tools.FunctionTool.CapabilityDescriptor;
+import com.autovoice.server.contracts.tools.FunctionTool;
 import com.autovoice.server.contracts.skill.RuntimeManifest;
 import com.fasterxml.jackson.databind.ObjectMapper;
 import okhttp3.OkHttpClient;

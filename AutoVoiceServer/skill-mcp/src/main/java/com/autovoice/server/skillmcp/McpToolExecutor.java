@@ -1,7 +1,7 @@
 package com.autovoice.server.skillmcp;
 
-import com.autovoice.server.contracts.ToolExecutor;
-import com.autovoice.server.contracts.ToolCallTrace;
+import com.autovoice.server.contracts.tools.ToolExecutor;
+import com.autovoice.server.contracts.tools.ToolCallTrace;
 
 import java.util.function.BiFunction;
 

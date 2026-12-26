@@ -1,7 +1,7 @@
 package com.autovoice.server.llm;
 
 import com.autovoice.server.navigationmodel.NavigationModelPolicy;
-import com.autovoice.server.contracts.Reply;
+import com.autovoice.server.contracts.dialogue.Reply;
 import com.autovoice.server.contracts.SessionContext;
 import com.autovoice.server.contracts.telemetry.TelemetryEvent;
 import com.autovoice.server.contracts.telemetry.TelemetryRecorder;
@@ -60,8 +60,8 @@ class DeepSeekLlmProviderTest {
     private static final String SECRET = "markerAnswer markerAuth markerInvite markerToken markerProof markerTool";
 
     @Test void namedTimingsRequireLocalEvaluationAndExactDeclaration() throws Exception {
-        var tool = new com.autovoice.server.contracts.FunctionTool("markerTool", "test", "{\"type\":\"object\"}",
-                com.autovoice.server.contracts.ToolExecutionTraits.INDEPENDENT_QUERY);
+        var tool = new com.autovoice.server.contracts.tools.FunctionTool("markerTool", "test", "{\"type\":\"object\"}",
+                com.autovoice.server.contracts.tools.ToolExecutionTraits.INDEPENDENT_QUERY);
         DeepSeekLlmProvider.EvaluationTimings local = (id, event) -> events.add(event);
         var invited = com.autovoice.server.contracts.invite.InviteRecorder.bind(local,
                 new com.autovoice.server.contracts.cost.DeviceIdentity("m", "d", 1, "test"));
@@ -104,8 +104,8 @@ class DeepSeekLlmProviderTest {
                 "function":{"name":"markerTool","arguments":"{}"}}]}}]}
                 """));
         server.enqueue(new MockResponse().setResponseCode(502).setBody(SECRET));
-        var tool = new com.autovoice.server.contracts.FunctionTool("markerTool", "test", "{\"type\":\"object\"}",
-                com.autovoice.server.contracts.ToolExecutionTraits.INDEPENDENT_QUERY);
+        var tool = new com.autovoice.server.contracts.tools.FunctionTool("markerTool", "test", "{\"type\":\"object\"}",
+                com.autovoice.server.contracts.tools.ToolExecutionTraits.INDEPENDENT_QUERY);
         try (var model = new DeepSeekLlmProvider(new TestModelTransport(new OkHttpClient()), API_KEY, server.url("/").toString(),
                 (id, event) -> events.add(event), () -> List.of(tool), 5000,
                 (name, args) -> { throw new IllegalStateException(SECRET); }, null)) {

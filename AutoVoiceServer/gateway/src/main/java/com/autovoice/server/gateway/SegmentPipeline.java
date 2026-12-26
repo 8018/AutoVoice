@@ -15,7 +15,7 @@ import com.autovoice.server.businesscatalog.speech.OnlineAudioSink;
 import com.autovoice.server.businesscatalog.speech.OperationSink;
 import com.autovoice.server.contracts.OnlineAsrSink;
 import com.autovoice.server.contracts.NluHit;
-import com.autovoice.server.contracts.Reply;
+import com.autovoice.server.contracts.dialogue.Reply;
 import com.autovoice.server.contracts.SessionContext;
 import com.autovoice.server.businesscatalog.SpeakTexts;
 import com.autovoice.server.contracts.telemetry.TelemetryRecorder;
@@ -73,12 +73,12 @@ public final class SegmentPipeline {
      */
     public record SegmentResult(String text, String speakText, Intent intent, String asrText,
                                 String mime, byte[] audio, boolean streamed, String actionId,
-                                long actionExpiresAtMs, com.autovoice.server.contracts.DialogueProposal dialogue,
-                                com.autovoice.server.contracts.Reply.NavigationProposal navigation, boolean traditionalNlu) {
+                                long actionExpiresAtMs, com.autovoice.server.contracts.dialogue.DialogueProposal dialogue,
+                                com.autovoice.server.contracts.dialogue.Reply.NavigationProposal navigation, boolean traditionalNlu) {
         public SegmentResult(String text, String speakText, Intent intent, String asrText, String mime, byte[] audio,
                              boolean streamed, String actionId, long actionExpiresAtMs,
-                             com.autovoice.server.contracts.DialogueProposal dialogue,
-                             com.autovoice.server.contracts.Reply.NavigationProposal navigation) {
+                             com.autovoice.server.contracts.dialogue.DialogueProposal dialogue,
+                             com.autovoice.server.contracts.dialogue.Reply.NavigationProposal navigation) {
             this(text,speakText,intent,asrText,mime,audio,streamed,actionId,actionExpiresAtMs,dialogue,navigation,false);
         }
         // Only a winning, validated NLU candidate may take this path. Never trust intent.source.
@@ -98,7 +98,7 @@ public final class SegmentPipeline {
 
         public SegmentResult(String text, String speakText, Intent intent, String asrText, String mime, byte[] audio,
                              boolean streamed, String actionId, long actionExpiresAtMs,
-                             com.autovoice.server.contracts.DialogueProposal dialogue) {
+                             com.autovoice.server.contracts.dialogue.DialogueProposal dialogue) {
             this(text,speakText,intent,asrText,mime,audio,streamed,actionId,actionExpiresAtMs,dialogue,null);
         }
         public SegmentResult(String text, String speakText, Intent intent, String asrText, String mime, byte[] audio, boolean streamed, String actionId, long actionExpiresAtMs) {

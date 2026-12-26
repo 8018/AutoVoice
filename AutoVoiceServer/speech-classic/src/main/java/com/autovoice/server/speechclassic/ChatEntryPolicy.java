@@ -1,10 +1,10 @@
 package com.autovoice.server.speechclassic;
 
-import com.autovoice.server.contracts.BusinessDialogue.BusinessContext;
-import com.autovoice.server.contracts.BusinessDialogue;
+import com.autovoice.server.contracts.dialogue.BusinessDialogue.BusinessContext;
+import com.autovoice.server.contracts.dialogue.BusinessDialogue;
 import com.autovoice.server.contracts.Intent;
 import com.autovoice.server.businesscatalog.NavigationTurns;
-import com.autovoice.server.contracts.Reply;
+import com.autovoice.server.contracts.dialogue.Reply;
 import com.autovoice.server.contracts.SessionContext;
 import com.autovoice.server.businesscatalog.BusinessTurn;
 

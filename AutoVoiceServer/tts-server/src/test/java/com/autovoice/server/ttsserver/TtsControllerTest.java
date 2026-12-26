@@ -1,7 +1,7 @@
 package com.autovoice.server.ttsserver;
 
-import com.autovoice.server.contracts.Reply;
-import com.autovoice.server.contracts.TtsProvider;
+import com.autovoice.server.contracts.dialogue.Reply;
+import com.autovoice.server.contracts.dialogue.TtsProvider;
 import com.autovoice.server.contracts.telemetry.TelemetryRecorder;
 import com.autovoice.server.contracts.telemetry.TelemetryStages;
 import com.autovoice.server.ttsserver.TtsController.TtsRequest;

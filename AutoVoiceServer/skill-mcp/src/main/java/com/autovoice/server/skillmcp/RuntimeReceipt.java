@@ -1,7 +1,7 @@
 package com.autovoice.server.skillmcp;
 
-import com.autovoice.server.contracts.FunctionTool.ToolCapability;
-import com.autovoice.server.contracts.FunctionTool;
+import com.autovoice.server.contracts.tools.FunctionTool.ToolCapability;
+import com.autovoice.server.contracts.tools.FunctionTool;
 import com.autovoice.server.contracts.skill.RuntimeManifest;
 import java.util.ArrayList;
 import java.util.Map;

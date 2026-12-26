@@ -5,11 +5,11 @@ import com.autovoice.server.contracts.AttemptTicket;
 import com.autovoice.server.contracts.cost.CostLedger;
 import static org.junit.jupiter.api.Assertions.*;
 
-import com.autovoice.server.contracts.FunctionTool;
-import com.autovoice.server.contracts.Reply;
+import com.autovoice.server.contracts.tools.FunctionTool;
+import com.autovoice.server.contracts.dialogue.Reply;
 import com.autovoice.server.contracts.SessionContext;
-import com.autovoice.server.contracts.ToolExecutor;
-import com.autovoice.server.contracts.ToolExecutor.ToolProvider;
+import com.autovoice.server.contracts.tools.ToolExecutor;
+import com.autovoice.server.contracts.tools.ToolExecutor.ToolProvider;
 import com.autovoice.server.contracts.telemetry.NoopTelemetryRecorder;
 import com.fasterxml.jackson.databind.JsonNode;
 import com.fasterxml.jackson.databind.ObjectMapper;
@@ -92,7 +92,7 @@ class DeepSeekLlmBudgetTest {
         });
         server.start();
         try {
-            ToolProvider tools = () -> List.of(new FunctionTool("t", "d", "{}", com.autovoice.server.contracts.ToolExecutionTraits.INDEPENDENT_QUERY));
+            ToolProvider tools = () -> List.of(new FunctionTool("t", "d", "{}", com.autovoice.server.contracts.tools.ToolExecutionTraits.INDEPENDENT_QUERY));
             DeepSeekLlmProvider provider = new DeepSeekLlmProvider(new TestModelTransport(new OkHttpClient()), "k",
                     server.url("/").toString(), NoopTelemetryRecorder.INSTANCE, tools, 0, (n, a) -> "x", null);
             Reply r = provider.chat("hi", new SessionContext("s", "zh", Map.of())).get(5, TimeUnit.SECONDS);
@@ -129,7 +129,7 @@ class DeepSeekLlmBudgetTest {
         });
         server.start();
         try {
-            ToolProvider tools = () -> List.of(new FunctionTool("t", "d", "{}", com.autovoice.server.contracts.ToolExecutionTraits.INDEPENDENT_QUERY));
+            ToolProvider tools = () -> List.of(new FunctionTool("t", "d", "{}", com.autovoice.server.contracts.tools.ToolExecutionTraits.INDEPENDENT_QUERY));
             ToolExecutor exec = (n, a) -> "ok";
             DeepSeekLlmProvider provider = new DeepSeekLlmProvider(new TestModelTransport(new OkHttpClient()), "k",
                     server.url("/").toString(), NoopTelemetryRecorder.INSTANCE, tools, 60_000, exec, null);
@@ -195,7 +195,7 @@ class DeepSeekLlmBudgetTest {
             ToolExecutor exec = (n, a) -> { throw new RuntimeException("高德服务不可用"); };
             DeepSeekLlmProvider provider = new DeepSeekLlmProvider(new TestModelTransport(new OkHttpClient()), "k",
                     server.url("/").toString(), NoopTelemetryRecorder.INSTANCE,
-                    () -> List.of(new FunctionTool("t", "d", "{}", com.autovoice.server.contracts.ToolExecutionTraits.INDEPENDENT_QUERY)), 5_000, exec, null);
+                    () -> List.of(new FunctionTool("t", "d", "{}", com.autovoice.server.contracts.tools.ToolExecutionTraits.INDEPENDENT_QUERY)), 5_000, exec, null);
             Reply r = provider.chat("hi", new SessionContext("s", "zh", Map.of())).get(5, TimeUnit.SECONDS);
             assertEquals("抱歉，服务暂时不可用", r.text()); // 错误文本回 LLM → 兜底回复
         } finally {

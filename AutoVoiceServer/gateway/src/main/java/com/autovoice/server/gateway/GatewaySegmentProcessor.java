@@ -1,6 +1,6 @@
 package com.autovoice.server.gateway;
 
-import com.autovoice.server.contracts.BusinessDialogue;
+import com.autovoice.server.contracts.dialogue.BusinessDialogue;
 import com.autovoice.server.arbitration.DecisionEntry;
 import com.autovoice.server.contracts.OnlineAsrSink;
 import com.autovoice.server.businesscatalog.speech.OperationSink;

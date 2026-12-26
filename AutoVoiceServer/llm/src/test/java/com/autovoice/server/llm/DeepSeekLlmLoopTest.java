@@ -4,16 +4,16 @@ import com.autovoice.server.contracts.invite.ProviderPricing;
 import com.autovoice.server.navigationmodel.NavigationModelPolicy;
 import static org.junit.jupiter.api.Assertions.*;
 
-import com.autovoice.server.contracts.FunctionTool;
+import com.autovoice.server.contracts.tools.FunctionTool;
 import com.autovoice.server.contracts.StageGate;
 import com.autovoice.server.contracts.cost.DeviceIdentity;
 import com.autovoice.server.contracts.invite.InviteRecorder;
 import com.autovoice.server.contracts.telemetry.TelemetryRecorder;
 import com.autovoice.server.contracts.telemetry.TelemetryEvent;
-import com.autovoice.server.contracts.Reply;
+import com.autovoice.server.contracts.dialogue.Reply;
 import com.autovoice.server.contracts.SessionContext;
-import com.autovoice.server.contracts.ToolExecutor;
-import com.autovoice.server.contracts.ToolExecutor.ToolProvider;
+import com.autovoice.server.contracts.tools.ToolExecutor;
+import com.autovoice.server.contracts.tools.ToolExecutor.ToolProvider;
 import com.autovoice.server.contracts.telemetry.NoopTelemetryRecorder;
 import com.fasterxml.jackson.databind.JsonNode;
 import com.fasterxml.jackson.databind.ObjectMapper;
@@ -44,7 +44,7 @@ class DeepSeekLlmLoopTest {
             server.enqueue(new MockResponse().setBody("{\"choices\":[{\"message\":{\"content\":\"不应重试\"}}]}"));
             var executed = new AtomicInteger();
             ToolProvider tools = () -> List.of(new FunctionTool("poi_search", "查找", "{\"type\":\"object\"}",
-                    com.autovoice.server.contracts.ToolExecutionTraits.INDEPENDENT_QUERY));
+                    com.autovoice.server.contracts.tools.ToolExecutionTraits.INDEPENDENT_QUERY));
             try (var provider = new DeepSeekLlmProvider(new TestModelTransport(new OkHttpClient()), "test", server.url("/").toString(),
                     NoopTelemetryRecorder.INSTANCE, tools, 5000, (name, args) -> {
                         executed.incrementAndGet();
@@ -81,7 +81,7 @@ class DeepSeekLlmLoopTest {
             var tasks = new ArrayList<com.autovoice.server.businesscatalog.NewsSlot.Generation>();
             com.autovoice.server.businesscatalog.NewsSlot slot = (task, cancel) -> tasks.add(task);
             ToolProvider tools = () -> List.of(new FunctionTool("web_search","新闻","{\"type\":\"object\"}",
-                    com.autovoice.server.contracts.ToolExecutionTraits.INDEPENDENT_QUERY));
+                    com.autovoice.server.contracts.tools.ToolExecutionTraits.INDEPENDENT_QUERY));
             var searches = new AtomicInteger();
             ToolExecutor executor = (name, args) -> {
                 searches.incrementAndGet();
@@ -141,7 +141,7 @@ class DeepSeekLlmLoopTest {
                     "capturedAtEpochMs", now - 180_000, "ageMs", 180_000,
                     "accuracyMeters", 25, "source", "cached"), now).enriched(31.23, 121.47, "上海市");
             ToolProvider tools = () -> List.of(new FunctionTool("resolve_navigation", "导航", "{\"type\":\"object\"}",
-                    com.autovoice.server.contracts.ToolExecutionTraits.INDEPENDENT_QUERY));
+                    com.autovoice.server.contracts.tools.ToolExecutionTraits.INDEPENDENT_QUERY));
             var id = new DeviceIdentity("member", "device", 1, "test");
             var events = new java.util.concurrent.CopyOnWriteArrayList<TelemetryEvent>();
             StageGate gate = new StageGate() {
@@ -190,9 +190,9 @@ class DeepSeekLlmLoopTest {
             }
             List<String> executed = new ArrayList<>();
             ToolProvider tools = () -> List.of(new FunctionTool("resolve_navigation", "导航", "{\"type\":\"object\"}",
-                        com.autovoice.server.contracts.ToolExecutionTraits.INDEPENDENT_QUERY),
-                        new com.autovoice.server.contracts.FunctionTool("navigate", "导航动作", "{\"type\":\"object\"}",
-                                com.autovoice.server.contracts.ToolExecutionTraits.APPROVED_COMMIT));
+                        com.autovoice.server.contracts.tools.ToolExecutionTraits.INDEPENDENT_QUERY),
+                        new com.autovoice.server.contracts.tools.FunctionTool("navigate", "导航动作", "{\"type\":\"object\"}",
+                                com.autovoice.server.contracts.tools.ToolExecutionTraits.APPROVED_COMMIT));
             try (var provider = new DeepSeekLlmProvider(NavigationModelPolicy.INSTANCE, new TestModelTransport(new OkHttpClient()), "test-key",
                     server.url("/chat").toString(), NoopTelemetryRecorder.INSTANCE,
                     tools, 5_000, (name, args) -> {
@@ -251,7 +251,7 @@ class DeepSeekLlmLoopTest {
         try (MockWebServer llm = twoRoundLlm(calls, bodies)) {
             ToolProvider tools = () -> List.of(new FunctionTool("poi_search", "搜索兴趣点",
                     "{\"type\":\"object\",\"properties\":{\"query\":{\"type\":\"string\"}},\"required\":[\"query\"]}",
-                    com.autovoice.server.contracts.ToolExecutionTraits.INDEPENDENT_QUERY));
+                    com.autovoice.server.contracts.tools.ToolExecutionTraits.INDEPENDENT_QUERY));
             ToolExecutor exec = (name, args) -> {
                 execs.incrementAndGet();
                 assertEquals("{\"query\":\"西湖\"}", args);

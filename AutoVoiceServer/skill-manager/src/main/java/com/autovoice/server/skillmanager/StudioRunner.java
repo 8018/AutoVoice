@@ -1,4 +1,8 @@
 package com.autovoice.server.skillmanager;
+import com.autovoice.server.contracts.tools.ToolExecutor;
+import com.autovoice.server.contracts.tools.ToolExecutionTraits;
+import com.autovoice.server.contracts.tools.ToolCallTrace;
+import com.autovoice.server.contracts.tools.FunctionTool;
 
 import com.autovoice.server.contracts.*;
 import com.autovoice.server.contracts.skill.*;

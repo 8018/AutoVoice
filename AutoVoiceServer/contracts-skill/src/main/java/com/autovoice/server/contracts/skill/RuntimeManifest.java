@@ -1,6 +1,7 @@
 package com.autovoice.server.contracts.skill;
+import com.autovoice.server.contracts.tools.FunctionTool;
 
-import com.autovoice.server.contracts.FunctionTool.CapabilityDescriptor;
+import com.autovoice.server.contracts.tools.FunctionTool.CapabilityDescriptor;
 import com.autovoice.server.contracts.*;
 
 import com.fasterxml.jackson.databind.ObjectMapper;

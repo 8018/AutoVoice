@@ -4,7 +4,7 @@ import static com.autovoice.server.skillmanager.SkillPlatformApi.*;
 import static com.autovoice.server.skillmanager.SkillPlatformModel.*;
 import static com.autovoice.server.skillmanager.StudioStore.JSON;
 
-import com.autovoice.server.contracts.FunctionTool;
+import com.autovoice.server.contracts.tools.FunctionTool;
 import com.autovoice.server.contracts.skill.RuntimeManifest;
 import com.autovoice.server.skillmcp.SkillRequestAssembler;
 import com.fasterxml.jackson.databind.JsonNode;

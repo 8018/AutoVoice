@@ -10,6 +10,7 @@ dependencies {
     implementation(libs.jackson.annotations)
     implementation(project(":business-catalog"))
     api(project(":contracts"))
+    api(project(":contracts-dialogue"))
     testImplementation(libs.junit)
     testImplementation(testFixtures(project(":contracts")))
 }

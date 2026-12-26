@@ -1,4 +1,10 @@
 package com.autovoice.server.gateway;
+import com.autovoice.server.contracts.tools.ToolExecutor;
+import com.autovoice.server.contracts.tools.ToolExecutionTraits;
+import com.autovoice.server.contracts.tools.ToolCallTrace;
+import com.autovoice.server.contracts.tools.FunctionTool;
+import com.autovoice.server.contracts.dialogue.Reply;
+import com.autovoice.server.contracts.dialogue.LlmProvider;
 
 import com.autovoice.server.app.GatewayModelTransport;
 

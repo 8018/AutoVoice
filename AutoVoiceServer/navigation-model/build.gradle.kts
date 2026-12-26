@@ -9,6 +9,8 @@ java {
 dependencies {
     implementation(project(":business-catalog"))
     api(project(":contracts"))
+    api(project(":contracts-dialogue"))
+    api(project(":contracts-tools"))
     api(project(":navigation-domain"))
     api(project(":agent-loop"))
     implementation(project(":capability-navigation"))

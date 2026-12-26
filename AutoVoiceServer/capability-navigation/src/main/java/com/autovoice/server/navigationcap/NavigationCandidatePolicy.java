@@ -1,6 +1,6 @@
 package com.autovoice.server.navigationcap;
 
-import com.autovoice.server.contracts.FunctionTool;
+import com.autovoice.server.contracts.tools.FunctionTool;
 import com.autovoice.server.contracts.StageGate;
 import com.autovoice.server.navigationcap.NavigationPlaceConstraintService.Constraints;
 import com.autovoice.server.navigationcap.NavigationPoiParsingSupport.CandidateKey;

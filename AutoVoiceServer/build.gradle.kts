@@ -84,6 +84,18 @@ val verifyServerModuleBoundaries by tasks.registering {
             }
             // S21 bounds the signatures. S17 requires their exact exported SPI set in both
             // declarations and outgoing variants. compileOnlyApi cannot smuggle an extra dependency.
+            val splitPorts = modules.filterValues { spec ->
+                modulePath in (spec["directConsumers"] as? List<*> ?: emptyList<String>())
+            }.keys
+            for (configuration in listOf("compileClasspath", "runtimeClasspath")) {
+                val directPorts = sub.configurations.getByName(configuration).allDependencies
+                    .filterIsInstance<org.gradle.api.artifacts.ProjectDependency>()
+                    .map { it.dependencyProject.path }.filter { modules[it]?.containsKey("directConsumers") == true }.toSet()
+                check(directPorts == splitPorts) {
+                    "[ARCH-GUARD-S26] $modulePath $configuration declares $directPorts, expected $splitPorts. " +
+                        "Remediation: do not promote a transitive contract to a direct dependency."
+                }
+            }
             val ports = when (modulePath) {
                 ":contracts" -> setOf("com.fasterxml.jackson.core:jackson-annotations:2.17.2")
                 ":llm" -> setOf(":agent-loop")
@@ -99,7 +111,7 @@ val verifyServerModuleBoundaries by tasks.registering {
                 else -> emptySet()
             }
             val required = if (sub.plugins.hasPlugin("java-library") && ":contracts" in allowedProjects)
-                ports + ":contracts" else ports
+                ports + ":contracts" + splitPorts else ports
             for (name in listOf("api", "compileOnlyApi", "apiElements")) {
                 val exported = sub.configurations.findByName(name)?.allDependencies ?: continue
                 val actual = exported.map { dep ->

@@ -4,7 +4,7 @@ import com.autovoice.server.agentloop.AgentExecutionRuntime;
 import com.autovoice.server.asrgateway.AliyunAsrProvider;
 import com.autovoice.server.asrgateway.AliyunTokenClient;
 import com.autovoice.server.asrgateway.IflytekIatAsrProvider;
-import com.autovoice.server.contracts.AsrProvider;
+import com.autovoice.server.contracts.asr.AsrProvider;
 import com.autovoice.server.contracts.telemetry.NoopTelemetryRecorder;
 import okhttp3.OkHttpClient;
 import org.junit.jupiter.api.Test;

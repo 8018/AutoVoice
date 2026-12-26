@@ -7,7 +7,7 @@ import com.autovoice.server.llm.DeepSeekPricing;
 import com.autovoice.server.businesscatalog.speech.OperationSink;
 import java.util.concurrent.atomic.AtomicInteger;
 import com.autovoice.server.businesscatalog.speech.OnlineAudioSink;
-import com.autovoice.server.contracts.Reply;
+import com.autovoice.server.contracts.dialogue.Reply;
 import com.autovoice.server.contracts.SessionContext;
 import com.autovoice.server.contracts.SlotValue;
 import com.fasterxml.jackson.databind.ObjectMapper;

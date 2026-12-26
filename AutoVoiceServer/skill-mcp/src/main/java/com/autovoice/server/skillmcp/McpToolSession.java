@@ -2,8 +2,8 @@ package com.autovoice.server.skillmcp;
 
 import com.autovoice.server.contracts.invite.ProviderPricing;
 import com.autovoice.server.contracts.StageGate;
-import com.autovoice.server.contracts.FunctionTool;
-import com.autovoice.server.contracts.ToolExecutionTraits;
+import com.autovoice.server.contracts.tools.FunctionTool;
+import com.autovoice.server.contracts.tools.ToolExecutionTraits;
 import com.fasterxml.jackson.core.type.TypeReference;
 import com.fasterxml.jackson.databind.ObjectMapper;
 import io.modelcontextprotocol.client.McpClient;

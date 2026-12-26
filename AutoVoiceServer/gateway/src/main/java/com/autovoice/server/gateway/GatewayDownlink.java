@@ -266,7 +266,7 @@ final class GatewayDownlink {
     }
 
     void sendNavigation(WebSocketSession session, SessionContext context,
-                        com.autovoice.server.contracts.Reply.NavigationProposal proposal,
+                        com.autovoice.server.contracts.dialogue.Reply.NavigationProposal proposal,
                         String segmentId, String requestId, boolean streamed) {
         write(session, streamed ? "audio_reply_end" : "reply", GatewayCodec.navigationFrame(context, proposal, segmentId, requestId, streamed), null, false);
     }
@@ -316,7 +316,7 @@ final class GatewayDownlink {
             payload.put("kind", "text");
             if (result.text() != null) payload.put("text", result.text());
             String speech = result.speakText();
-            if (com.autovoice.server.contracts.Reply.supportsMarkdown(context) && result.text() != null) {
+            if (com.autovoice.server.contracts.dialogue.Reply.supportsMarkdown(context) && result.text() != null) {
                 payload.put("mime", "text/markdown");
                 speech = MarkdownSpeech.plain(speech == null ? result.text() : speech);
             }

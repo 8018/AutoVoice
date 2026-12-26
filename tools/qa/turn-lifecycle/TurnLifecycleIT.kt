@@ -12,10 +12,10 @@ import com.autovoice.voiceengine.request.CandidateCoordinator
 import com.autovoice.voiceengine.cloud.CloudNluEngine
 import com.autovoice.voicecore.*
 import com.autovoice.voicecore.session.*
-import com.autovoice.server.contracts.AsrProvider
-import com.autovoice.server.contracts.LlmProvider
-import com.autovoice.server.contracts.TtsProvider
-import com.autovoice.server.contracts.Reply as SReply
+import com.autovoice.server.contracts.asr.AsrProvider
+import com.autovoice.server.contracts.dialogue.LlmProvider
+import com.autovoice.server.contracts.dialogue.TtsProvider
+import com.autovoice.server.contracts.dialogue.Reply as SReply
 import com.autovoice.server.gateway.*
 import com.autovoice.server.speechclassic.ClassicOnlineSpeechProvider
 import com.autovoice.server.speechqwenomni.HybridBusinessChatSpeechProvider
