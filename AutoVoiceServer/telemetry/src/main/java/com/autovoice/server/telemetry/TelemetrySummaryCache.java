@@ -3,6 +3,8 @@ package com.autovoice.server.telemetry;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
 
+import java.util.Collections;
+import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
 import java.util.Set;
@@ -32,8 +34,8 @@ final class TelemetrySummaryCache {
      * against the facts' (row count, max updated_ms, sum revision) token; it can never
      * hide a committed write after the writer has been quiet for 500 ms.
      */
-    private final ConcurrentHashMap<String, SummaryCacheEntry> summaryCache = new ConcurrentHashMap<>();
-    private final Set<String> refreshingSummaries = ConcurrentHashMap.newKeySet();
+    private final ConcurrentHashMap<Key, SummaryCacheEntry> summaryCache = new ConcurrentHashMap<>();
+    private final Set<Key> refreshingSummaries = ConcurrentHashMap.newKeySet();
     private final AtomicLong lastFactChangeNanos = new AtomicLong(0L);
     private final ConcurrentLinkedDeque<Long> factChangeTimesNanos = new ConcurrentLinkedDeque<>();
     private final ExecutorService summaryRefresher = Executors.newFixedThreadPool(SUMMARY_REFRESH_THREADS, runnable -> {
@@ -41,6 +43,10 @@ final class TelemetrySummaryCache {
         thread.setDaemon(true);
         return thread;
     });
+
+    sealed interface Key permits Overview, Trends {}
+    record Overview(TelemetryV2QueryService.Filter filter, boolean comparePrevious) implements Key {}
+    record Trends(TelemetryV2QueryService.Filter filter, String granularity) implements Key {}
 
     private record SummaryCacheEntry(String token, Map<String, Object> value, long createdAtNanos,
                                      long factCount) {
@@ -71,7 +77,7 @@ final class TelemetrySummaryCache {
      * waits for a synchronous exact recomputation. This bounds visible lag while keeping
      * the G4 overview/trends SLO independent of corpus size.
      */
-    Map<String, Object> get(String key, Supplier<Map<String, Object>> compute) {
+    Map<String, Object> get(Key key, Supplier<Map<String, Object>> compute) {
         String token = version.get();
         SummaryCacheEntry cached = summaryCache.get(key);
         long now = System.nanoTime();
@@ -87,11 +93,10 @@ final class TelemetrySummaryCache {
             return cached.value();
         }
         Map<String, Object> fresh = compute.get();
-        storeSummary(key, token, fresh);
-        return fresh;
+        return storeSummary(key, token, fresh);
     }
 
-    private void scheduleSummaryRefresh(String key, Supplier<Map<String, Object>> compute) {
+    private void scheduleSummaryRefresh(Key key, Supplier<Map<String, Object>> compute) {
         if (!refreshingSummaries.add(key)) return;
         try {
             summaryRefresher.execute(() -> {
@@ -110,7 +115,23 @@ final class TelemetrySummaryCache {
         }
     }
 
-    private void storeSummary(String key, String token, Map<String, Object> value) {
+    // Null quantiles and insertion order are part of the response. Snapshot once, including
+    // nested maps in trend buckets, for both the first reader and background refreshes.
+    private static Map<String, Object> snapshot(Map<?, ?> source) {
+        var copy = new LinkedHashMap<String, Object>();
+        source.forEach((k, v) -> copy.put((String) k, freeze(v)));
+        return Collections.unmodifiableMap(copy);
+    }
+
+    private static Object freeze(Object value) {
+        if (value instanceof Map<?, ?> map) return snapshot(map);
+        if (value instanceof List<?> list) return list.stream().map(TelemetrySummaryCache::freeze).toList();
+        if (value == null || value instanceof String || value instanceof Boolean
+                || value instanceof Integer || value instanceof Long || value instanceof Double) return value;
+        throw new IllegalArgumentException("Unsupported summary value: " + value.getClass());
+    }
+
+    private Map<String, Object> storeSummary(Key key, String token, Map<String, Object> value) {
         long facts = 0L;
         Object total = value.get("totalTurns");
         if (total instanceof Number number) {
@@ -122,10 +143,11 @@ final class TelemetrySummaryCache {
                 }
             }
         }
-        summaryCache.put(key, new SummaryCacheEntry(token, value, System.nanoTime(), facts));
+        var frozen = snapshot(value);
+        summaryCache.put(key, new SummaryCacheEntry(token, frozen, System.nanoTime(), facts));
         while (summaryCache.size() > MAX_SUMMARY_CACHE_ENTRIES) {
-            Map.Entry<String, SummaryCacheEntry> oldest = null;
-            for (Map.Entry<String, SummaryCacheEntry> entry : summaryCache.entrySet()) {
+            Map.Entry<Key, SummaryCacheEntry> oldest = null;
+            for (Map.Entry<Key, SummaryCacheEntry> entry : summaryCache.entrySet()) {
                 if (entry.getKey().equals(key)) continue;
                 if (oldest == null || entry.getValue().createdAtNanos() < oldest.getValue().createdAtNanos()) {
                     oldest = entry;
@@ -133,6 +155,7 @@ final class TelemetrySummaryCache {
             }
             if (oldest == null || !summaryCache.remove(oldest.getKey(), oldest.getValue())) break;
         }
+        return frozen;
     }
 
     /** True only during a real ingest stream, not after a small functional-test burst. */

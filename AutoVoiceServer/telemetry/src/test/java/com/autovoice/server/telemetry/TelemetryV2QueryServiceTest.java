@@ -66,7 +66,55 @@ class TelemetryV2QueryServiceTest {
 
     @AfterEach
     void tearDown() {
+        service.closeSummaryRefresher();
         broker.close();
+    }
+
+    @Test
+    void filterDimensionsRemainDistinctOnColdAndWarmReads() throws Exception {
+        try (Connection c = open()) {
+            createSchema(c);
+            var row = new Fact("fact", W_FROM + 10);
+            row.appVersion = "one|two";
+            row.entryType = "wake";
+            insertFact(c, row);
+        }
+        var a = new TelemetryV2QueryService.Filter(W_FROM, W_TO, null, "one|two", "wake", null, null);
+        var b = new TelemetryV2QueryService.Filter(W_FROM, W_TO, null, "one", "two|wake", null, null);
+        var cold = new TelemetryV2QueryService(props, broker, new ObjectMapper(),
+                Clock.fixed(Instant.ofEpochMilli(FIXED_NOW), ZoneOffset.UTC));
+        try {
+            for (boolean compare : List.of(true, false)) {
+                assertEquals(1L, number(service.overview(a, compare).get("totalTurns")));
+                var reference = cold.overview(b, compare);
+                assertEquals(0L, number(reference.get("totalTurns")));
+                assertEquals(reference, service.overview(b, compare));
+            }
+            for (String bucket : List.of("5m", "1h", "1d")) {
+                service.trends(a, bucket);
+                assertEquals(cold.trends(b, bucket), service.trends(b, bucket));
+            }
+        } finally {
+            cold.closeSummaryRefresher();
+        }
+    }
+
+    @Test
+    void summarySnapshotsProtectNestedMapsAndListsOnMissAndHit() throws Exception {
+        try (Connection c = open()) {
+            createSchema(c);
+            insertFact(c, new Fact("fact", W_FROM + 10));
+        }
+        var window = TelemetryV2QueryService.Filter.of(W_FROM, W_TO);
+        for (int pass = 0; pass < 2; pass++) {
+            var overview = service.overview(window, true);
+            assertThrows(UnsupportedOperationException.class, () -> overview.put("totalTurns", 999L));
+            assertThrows(UnsupportedOperationException.class, () -> ((Map<?, ?>) overview.get("latency")).clear());
+            var buckets = (List<?>) service.trends(window, "5m").get("buckets");
+            assertThrows(UnsupportedOperationException.class, () -> ((Map<?, ?>) buckets.getFirst()).clear());
+            assertThrows(UnsupportedOperationException.class, buckets::clear);
+            assertEquals(1L, number(overview.get("totalTurns")));
+        }
     }
 
     // ------------------------------------------------------------------ empty schema

@@ -182,7 +182,7 @@ public class TelemetryV2QueryService implements TelemetryV2LivePublisher {
     public Map<String, Object> overview(Filter f, boolean comparePrev) {
         if (f == null) throw new BadRequest("filter is required");
         requireWindow(f.from(), f.to());
-        String key = "overview|" + filterCacheKey(f) + "|" + comparePrev;
+        var key = new TelemetrySummaryCache.Overview(f, comparePrev);
         return summaries.get(key, () -> read(tx -> TelemetryV2OverviewQueries.buildOverview(clock, tx, f, comparePrev)));
     }
 
@@ -201,19 +201,13 @@ public class TelemetryV2QueryService implements TelemetryV2LivePublisher {
             case "1d" -> BUCKET_1D_MS;
             default -> throw new BadRequest("granularity must be one of 5m, 1h, 1d");
         };
-        String key = "trends|" + filterCacheKey(f) + "|" + gran;
+        var key = new TelemetrySummaryCache.Trends(f, gran);
         return summaries.get(key, () -> read(tx -> TelemetryV2OverviewQueries.buildTrends(clock, tx, f, gran, g)));
     }
 
     public Map<String, Object> trends(long from, long to, String flavor, String version, String entry,
                                       String device, String domain, String granularity) {
         return trends(new Filter(from, to, flavor, version, entry, device, domain), granularity);
-    }
-
-    private static String filterCacheKey(Filter f) {
-        return f.from() + "|" + f.to() + "|" + nullToEmpty(f.flavor()) + "|"
-                + nullToEmpty(f.version()) + "|" + nullToEmpty(f.entry()) + "|"
-                + nullToEmpty(f.device()) + "|" + nullToEmpty(f.domain());
     }
 
     /** Cheap change detector; SUM(revision) catches in-place updates with an equal timestamp. */
