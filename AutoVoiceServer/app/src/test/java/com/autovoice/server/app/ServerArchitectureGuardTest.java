@@ -33,6 +33,50 @@ import static org.junit.jupiter.api.Assertions.assertTrue;
  * Replaces fragile raw-text regex checks and freezes legacy debt via one-way baselines.
  */
 class ServerArchitectureGuardTest {
+    @Test
+    void evaluationConsumerCompilesWithOnlyDeclaredApi(@org.junit.jupiter.api.io.TempDir Path dir) throws Exception {
+        var source = dir.resolve("Consumer.java");
+        Files.writeString(source, """
+                import com.autovoice.server.contracts.skill.EvaluationContract;
+                class Consumer {
+                    Object payload(EvaluationContract.Event<?> e) { return e.data(); }
+                }
+                """);
+        var api = List.of(com.autovoice.server.contracts.TtsProvider.class,
+                com.autovoice.server.contracts.skill.EvaluationContract.class);
+        var paths = new ArrayList<String>();
+        for (var type : api) paths.add(Path.of(type.getProtectionDomain().getCodeSource().getLocation().toURI()).toString());
+        int result = javax.tools.ToolProvider.getSystemJavaCompiler().run(null, null, null,
+                "-proc:none", "-classpath", String.join(java.io.File.pathSeparator, paths), source.toString());
+        assertTrue(result == 0, "[ARCH-GUARD-S18] Remediation: keep consumer signatures codec independent.");
+    }
+
+    @Test
+    void contractsExposeNoJacksonSignaturesAndContainNoProviderQuotes() throws Exception {
+        var exposed = new TreeSet<String>();
+        var policy = new TreeSet<String>();
+        for (var type : serverClasses) {
+            String pkg = type.getPackageName();
+            if (!pkg.startsWith("com.autovoice.server.contracts.") && !pkg.equals("com.autovoice.server.contracts")) continue;
+            if (pkg.startsWith("com.autovoice.server.contracts.invite") || pkg.endsWith(".testing")) continue;
+            if (type.getConstructorCallsFromSelf().stream().anyMatch(call ->
+                    call.getTargetOwner().getName().endsWith("CostLedger$Quote"))) policy.add(type.getName());
+            var clazz = type.reflect();
+            if (!java.lang.reflect.Modifier.isPublic(clazz.getModifiers())) continue;
+            Stream.of(java.util.Arrays.stream(clazz.getDeclaredMethods()),
+                      java.util.Arrays.stream(clazz.getDeclaredFields()),
+                      java.util.Arrays.stream(clazz.getDeclaredConstructors()))
+                    .flatMap(stream -> stream)
+                    .filter(member -> java.lang.reflect.Modifier.isPublic(member.getModifiers())
+                            || java.lang.reflect.Modifier.isProtected(member.getModifiers()))
+                    .map(member -> member instanceof java.lang.reflect.Executable e
+                            ? e.toGenericString() : ((java.lang.reflect.Field) member).toGenericString())
+                    .filter(signature -> signature.contains("com.fasterxml.jackson.")).forEach(exposed::add);
+        }
+        assertTrue(exposed.isEmpty(), "[ARCH-GUARD-S18] Remediation: bind codecs at the application edge. " + exposed);
+        assertTrue(policy.isEmpty(), "[ARCH-GUARD-S19] Remediation: price provider calls in contracts-invite. " + policy);
+    }
+
     private static final ObjectMapper JSON = new ObjectMapper();
     private static JavaClasses serverClasses;
     private static Path repoRoot;

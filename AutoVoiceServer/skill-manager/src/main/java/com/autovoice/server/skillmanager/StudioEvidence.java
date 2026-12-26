@@ -21,7 +21,7 @@ final class StudioEvidence {
     }
 
     static JsonNode copy(Object source) {
-        return clean(EvaluationEvidence.copy(source), 0);
+        return clean(StudioEvidenceJson.JSON.valueToTree(EvaluationEvidence.copy(source)), 0);
     }
 
     private static JsonNode clean(JsonNode node, int level) {

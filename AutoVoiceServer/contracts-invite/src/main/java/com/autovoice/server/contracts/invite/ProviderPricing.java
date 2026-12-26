@@ -10,6 +10,7 @@ import com.fasterxml.jackson.databind.JsonNode;
 public final class ProviderPricing {
     private ProviderPricing() {}
 
+    public static final Quote TRAVEL = new Quote(Service.TRAVEL, 100_000_000L, 1);
     public static final Quote ASR = new Quote(Service.XFYUN_ASR, 20_000_000, 1);
     public static final Quote MAP = new Quote(Service.AMAP, 3_000_000, 1);
     public static final Quote MCP = new Quote(Service.MCP, 50_000_000, 1);

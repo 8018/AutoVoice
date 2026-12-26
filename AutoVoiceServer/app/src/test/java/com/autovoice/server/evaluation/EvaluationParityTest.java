@@ -171,7 +171,7 @@ class EvaluationParityTest {
         ctx.putObject("navigationContext").put("turnId","turn").putNull("base");
         var fixed = fixtures("maps_text_search",Map.of("keywords",name,"city","上海"),
                 Map.of("pois",List.of(Map.of("name",name,"city","上海市","location","121.43,31.19"))));
-        var test = new Run("run",id,"candidate",manifest(count,false,"amap"),PROMPT,"导航到"+name,
+        var test = new Run<JsonNode>("run",id,"candidate",manifest(count,false,"amap"),PROMPT,"导航到"+name,
                 ctx,JSON.createArrayNode(),"replay",fixed,CLOCK.instant().toString(),
                 JSON.createArrayNode().add(call("resolve_navigation",args)),Set.of("maps_weather"),Set.of());
         var result = new EvaluationRunner(BUILD,TOKEN,"","","",new OkHttpClient()).run(test);
@@ -230,8 +230,8 @@ class EvaluationParityTest {
                 DeepSeekLlmProvider.MODEL);
     }
 
-    private static Run run(RuntimeManifest m, String mode, JsonNode turns, JsonNode fixtures, Set<String> forbidden) {
-        return new Run("run","G09","candidate",m,PROMPT,"导航到上海天气博物馆",JSON.createObjectNode(),
+    private static Run<JsonNode> run(RuntimeManifest m, String mode, JsonNode turns, JsonNode fixtures, Set<String> forbidden) {
+        return new Run<JsonNode>("run","G09","candidate",m,PROMPT,"导航到上海天气博物馆",JSON.createObjectNode(),
                 JSON.createArrayNode(),mode,fixtures,CLOCK.instant().toString(),turns,forbidden,Set.of(SOURCE+"/maps_weather"));
     }
 
@@ -312,7 +312,7 @@ class EvaluationParityTest {
             ctx.putArray("capabilities").add("navigation_proposal_v1");
             ctx.putObject("navigationContext").put("turnId","turn").putNull("base");
             for (var mode : List.of("replay","model")) {
-                var request = new Run("run",id,"baseline",m,PROMPT,input,ctx,JSON.valueToTree(history),
+                var request = new Run<JsonNode>("run",id,"baseline",m,PROMPT,input,ctx,JSON.valueToTree(history),
                         mode,samples,CLOCK.instant().toString(),JSON.createArrayNode().add(model),Set.of("maps_weather"),Set.of());
                 var result = runner(server).run(request);
                 assertEquals("ok",result.status(),result.toString());
@@ -450,7 +450,7 @@ class EvaluationParityTest {
             var engine = runner(server);
             var m = manifest(8,false,"amap");
             var turns = JSON.createArrayNode().add(answer("相同回复"));
-            var baseline = new Run("run","G09","baseline",m,PROMPT,"导航到上海天气博物馆",
+            var baseline = new Run<JsonNode>("run","G09","baseline",m,PROMPT,"导航到上海天气博物馆",
                     JSON.createObjectNode(),JSON.createArrayNode(),"replay",JSON.createArrayNode(),
                     CLOCK.instant().toString(),turns,Set.of(),Set.of());
             String prompt = PROMPT+"\n唯一候选规则";
@@ -458,7 +458,7 @@ class EvaluationParityTest {
             assertEquals("failed",mismatch.status());
             assertTrue(mismatch.requestHashes().isEmpty());
             var a = engine.run(baseline);
-            var candidate = new Run("run","G09","candidate",m.withPrompt(prompt),prompt,baseline.input(),
+            var candidate = new Run<JsonNode>("run","G09","candidate",m.withPrompt(prompt),prompt,baseline.input(),
                     baseline.context(),baseline.history(),"replay",baseline.fixtures(),baseline.clock(),turns,Set.of(),Set.of());
             var b = engine.run(candidate);
             assertEquals("ok",a.status());
@@ -488,8 +488,8 @@ class EvaluationParityTest {
                     var read = server.takeRequest(2,TimeUnit.SECONDS);
                     assertEquals("/api/internal/evaluations/read",read.getPath());
                     assertEquals("Bearer "+TOKEN,read.getHeader("Authorization"));
-                    assertEquals(new Read("run",SOURCE,"maps_weather",JSON.valueToTree(args)),
-                            JSON.readValue(read.getBody().readByteArray(),Read.class));
+                    assertEquals(new Read<JsonNode>("run",SOURCE,"maps_weather",JSON.valueToTree(args)),
+                            JSON.readValue(read.getBody().readByteArray(), new com.fasterxml.jackson.core.type.TypeReference<Read<JsonNode>>() {}));
                 }
                 var last = server.takeRequest(2,TimeUnit.SECONDS);
                 assertEquals("/model",last.getPath());
@@ -564,7 +564,7 @@ class EvaluationParityTest {
                         "result", Map.of("status","1","pois",List.of(Map.of("name",hub+"T2航站楼",
                                 "location","109.415,18.303","cityname","三亚市"))))));
             }
-            var test = new Run("run","G02","candidate",manifest(9,true,"amap"),PROMPT,"导航到"+hub,
+            var test = new Run<JsonNode>("run","G02","candidate",manifest(9,true,"amap"),PROMPT,"导航到"+hub,
                     JSON.createObjectNode().put("latitude",39.92).put("longitude",116.45),JSON.createArrayNode(),
                     "replay",samples,CLOCK.instant().toString(),JSON.createArrayNode().add(call("resolve_navigation",args)),
                     Set.of(),Set.of());
@@ -637,7 +637,7 @@ class EvaluationParityTest {
                 throw new java.io.IOException("query-secret");
             }).build();
             var engine = new EvaluationRunner(BUILD,TOKEN,"","http://model.invalid/","model-secret",client);
-            var outcome = new AtomicReference<Result>();
+            var outcome = new AtomicReference<Result<JsonNode>>();
             var worker = Thread.ofVirtual().start(()->outcome.set(engine.run(test)));
             assertTrue(started.await(3,TimeUnit.SECONDS));
             if (failure.equals("cancelled")) worker.interrupt();

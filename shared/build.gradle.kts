@@ -1,6 +1,9 @@
 import groovy.json.JsonSlurper
 
+apply(from = "architecture/source-ownership.gradle")
+
 tasks.register("verifySharedBoundaries") {
+    dependsOn("verifySourceOwnership")
     group = "verification"
     doLast {
         val matrix = JsonSlurper().parse(file("architecture/module-graph.json")) as Map<*, *>

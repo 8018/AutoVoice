@@ -1,9 +1,18 @@
 package com.autovoice.server.contracts;
 
-import com.autovoice.server.contracts.cost.CostLedger;
-
 /** TTS Provider SPI：文本 → 音频回复。 */
 public interface TtsProvider {
+    /** Billing is supplied by the admission owner. Never silently bypass a metered call. */
+    interface Meter extends StageGate {
+        Runnable reserveSpeech(String text);
+    }
+
+    private static Runnable admit(StageGate gate, String text) {
+        if (gate instanceof Meter meter) return meter.reserveSpeech(text);
+        if (gate.isMetered() || !gate.tryPaidStart()) throw new StageGate.Revoked();
+        return () -> {};
+    }
+
     interface Streaming extends TtsProvider {
         String CAPABILITY = "tts_pcm_v1";
         int MAX_FRAME_BYTES = 16_384;
@@ -12,22 +21,18 @@ public interface TtsProvider {
 
         default void streamPcm(String text, SessionContext ctx, String utteranceId,
                                java.util.function.Consumer<byte[]> sink, StageGate gate) {
-            long chars = text == null ? 0 : text.codePointCount(0, text.length());
-            var amount = new CostLedger.Amount(chars * 100_000, 0, 0, 0, 0, chars, 1);
-            var ticket = gate.reserve(new CostLedger.Quote(CostLedger.Service.SAMBERT, Math.max(1, amount.nanos()), 1));
+            var settle = TtsProvider.admit(gate, text);
             streamPcm(text, ctx, utteranceId, sink);
-            ticket.settle(amount);
+            settle.run();
         }
     }
 
     Reply synthesize(String text, SessionContext ctx);
 
     default Reply synthesize(String text, SessionContext ctx, String utteranceId, StageGate gate) {
-        long chars = text == null ? 0 : text.codePointCount(0, text.length());
-        var amount = new CostLedger.Amount(chars * 100_000, 0, 0, 0, 0, chars, 1);
-        var ticket = gate.reserve(new CostLedger.Quote(CostLedger.Service.SAMBERT, Math.max(1, amount.nanos()), 1));
+        var settle = TtsProvider.admit(gate, text);
         Reply reply = synthesize(text, ctx, utteranceId);
-        if (reply != null && "audio".equals(reply.kind())) ticket.settle(amount);
+        if (reply != null && "audio".equals(reply.kind())) settle.run();
         return reply;
     }
 

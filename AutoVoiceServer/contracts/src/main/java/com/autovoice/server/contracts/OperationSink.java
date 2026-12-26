@@ -21,9 +21,7 @@ public interface OperationSink extends OnlineAudioSink {
         default java.util.concurrent.CompletionStage<Void> admit(java.util.function.BooleanSupplier nextAttempt) {
             return admit();
         }
-        default CostLedger.Quote firstQuote() {
-            return new CostLedger.Quote(CostLedger.Service.TRAVEL, 100_000_000L, 1);
-        }
+        CostLedger.Quote firstQuote();
         default java.util.concurrent.CompletionStage<Void> admit(CostTicket first,
                 java.util.function.Function<CostLedger.Quote, CostTicket> reserve) {
             return admit(() -> {

@@ -1,5 +1,6 @@
 package com.autovoice.server.gateway;
 
+import com.autovoice.server.contracts.invite.ProviderPricing;
 import com.autovoice.server.businesscatalog.NavigationRoutePreview;
 
 import com.autovoice.server.contracts.cost.CostLedger;
@@ -497,6 +498,7 @@ class InviteJointWssTest implements VoiceAccess {
         var call = http.newCall(new Request.Builder().url(url("/travel")).build());
         // Inject only the prepared guide. Every start frame goes through the wire and the actual gateway.
         assertTrue(ops.prepareTravel(new OperationSink.Travel() {
+            @Override public com.autovoice.server.contracts.cost.CostLedger.Quote firstQuote() { return ProviderPricing.TRAVEL; }
             public CompletionStage<Void> admit() {
                 starts.incrementAndGet();
                 return CompletableFuture.runAsync(() -> {

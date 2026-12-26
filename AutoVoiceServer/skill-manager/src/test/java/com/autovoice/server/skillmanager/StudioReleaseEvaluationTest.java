@@ -1,5 +1,6 @@
 package com.autovoice.server.skillmanager;
 
+import com.fasterxml.jackson.databind.JsonNode;
 import static com.autovoice.server.skillmanager.StudioStore.*;
 import static org.junit.jupiter.api.Assertions.*;
 import com.autovoice.server.contracts.*;
@@ -53,7 +54,7 @@ class StudioReleaseEvaluationTest {
                 [{"name":"maps_weather","enabled":true,"readOnly":true}]
                 """;
         var policy = new ReadOnlyToolPolicy(live, new McpDiscoveryClient(10), "service");
-        var request = new Read("run","amap-maps","maps_weather",JSON.createObjectNode());
+        var request = new Read<JsonNode>("run","amap-maps","maps_weather",JSON.createObjectNode());
         var weather = new FunctionTool("maps_weather","查询天气","{}",ToolExecutionTraits.INDEPENDENT_QUERY);
         var source = new RuntimeManifest.Source("amap-maps",7,"llm",List.of(),List.of(weather),true);
         var runtime=RuntimeManifest.create("a","a".repeat(40),1,1,"ok","",List.of(source),
@@ -83,7 +84,7 @@ class StudioReleaseEvaluationTest {
                 {"type":"reply","payload":{"kind":"navigation","navigationProposal":{"kind":"RESOLVED",
                 "turnId":"t","base":null,"purpose":"NAVIGATE","stops":[{"stopId":"s1","missing":"杭州新闻大厦"}]}}}
                 """);
-        var call = new Event("source",1,"amap-maps","maps_text_search",
+        var call = new Event<JsonNode>("source",1,"amap-maps","maps_text_search",
                 JSON.readTree("""
                 {"arguments":{"keywords":"杭州新闻大厦","city":"杭州","citylimit":true}}
                 """));
@@ -156,12 +157,12 @@ class StudioReleaseEvaluationTest {
         assertFalse(outcome.errors().isEmpty());
     }
 
-    Result result(String hash,com.fasterxml.jackson.databind.JsonNode reply,List<Event> calls) {
-        var events=new ArrayList<Event>();
-        events.add(new Event("context",0,"","",JSON.createObjectNode()));
-        events.add(new Event("model",1,"","test",JSON.createObjectNode().put("requestHash","e".repeat(64))));
+    Result<JsonNode> result(String hash,com.fasterxml.jackson.databind.JsonNode reply,List<Event<JsonNode>> calls) {
+        var events=new ArrayList<Event<JsonNode>>();
+        events.add(new Event<JsonNode>("context",0,"","",JSON.createObjectNode()));
+        events.add(new Event<JsonNode>("model",1,"","test",JSON.createObjectNode().put("requestHash","e".repeat(64))));
         events.addAll(calls);
-        return new Result(hash,List.of("e".repeat(64)),events,reply,Map.of("elapsedMs",6L,"candidateMs",5L,"firstSignalMs",1L),
+        return new Result<JsonNode>(hash,List.of("e".repeat(64)),events,reply,Map.of("elapsedMs",6L,"candidateMs",5L,"firstSignalMs",1L),
                 "ok",List.of());
     }
 
@@ -172,7 +173,7 @@ class StudioReleaseEvaluationTest {
         var test=new EvaluationSuiteStore.Case("G09","导航",null,null,"",null,null,criteria);
         var reply=JSON.createObjectNode().put("kind","text").put("text","天气博物馆");
         assertTrue(StudioRunner.grade(test,result("hash",reply,List.of()),"hash").errors().isEmpty());
-        var call=new Event("source",1,"amap-maps","maps_weather",JSON.createObjectNode());
+        var call=new Event<JsonNode>("source",1,"amap-maps","maps_weather",JSON.createObjectNode());
         assertFalse(StudioRunner.grade(test,result("hash",reply,List.of(call)),"hash").errors().isEmpty());
     }
 
@@ -185,7 +186,7 @@ class StudioReleaseEvaluationTest {
         var reply=JSON.createObjectNode().put("kind","text").put("text","明天带伞");
         var args=JSON.createObjectNode();
         args.putObject("arguments").put("city","杭州");
-        var call=new Event("source",1,"amap-maps","maps_weather",args);
+        var call=new Event<JsonNode>("source",1,"amap-maps","maps_weather",args);
         var ok=result("hash",reply,List.of(call));
         assertTrue(StudioRunner.grade(test,ok,"hash").errors().isEmpty());
         assertFalse(StudioRunner.grade(test,ok,"different").complete());
@@ -197,7 +198,7 @@ class StudioReleaseEvaluationTest {
         reply.put("text","晴天带伞");
         assertFalse(StudioRunner.grade(test,ok,"hash").errors().isEmpty());
         reply.put("text","明天带伞");
-        var incomplete=new Result("hash",ok.requestHashes(),ok.events(),reply,
+        var incomplete=new Result<JsonNode>("hash",ok.requestHashes(),ok.events(),reply,
                 Map.of("elapsedMs",1L,"firstSignalMs",2L),"ok",List.of());
         assertFalse(StudioRunner.grade(test,incomplete,"hash").complete());
     }
@@ -245,14 +246,14 @@ class StudioReleaseEvaluationTest {
                 var candidates=reply.putArray("candidates");
                 a.get("candidateContains").forEach(name->candidates.addObject().put("name",name.asText()));
             }
-            var calls=new ArrayList<Event>();
+            var calls=new ArrayList<Event<JsonNode>>();
             a.path("calls").fields().forEachRemaining(field->{
                 for(int n=0;n<field.getValue().asInt();n++)
-                    calls.add(new Event("source",1,"demo",field.getKey(),
+                    calls.add(new Event<JsonNode>("source",1,"demo",field.getKey(),
                             JSON.createObjectNode().set("arguments",a.path("arguments").path(field.getKey()))));
             });
             if (extraCall && id.equals("W01"))
-                calls.add(new Event("source",1,"demo","maps_weather",JSON.createObjectNode().putObject("arguments")));
+                calls.add(new Event<JsonNode>("source",1,"demo","maps_weather",JSON.createObjectNode().putObject("arguments")));
             var body=JSON.writeValueAsBytes(result(run.at("/manifest/contentHash").asText(),reply,calls));
             return new Response.Builder().request(request).protocol(Protocol.HTTP_1_1).code(200).message("OK")
                     .body(ResponseBody.create(body,MediaType.get("application/json"))).build();
@@ -367,7 +368,7 @@ class StudioReleaseEvaluationTest {
         assertFalse(result.toString().contains("forbidden"));
         assertTrue(fired.isEmpty());
         assertThrows(ResponseStatusException.class,()->policy.read("Bearer secret",
-                new Read("two","amap-maps","maps_weather",JSON.createObjectNode())));
+                new Read<JsonNode>("two","amap-maps","maps_weather",JSON.createObjectNode())));
     }
 
     void compare(long rollback) throws Exception {

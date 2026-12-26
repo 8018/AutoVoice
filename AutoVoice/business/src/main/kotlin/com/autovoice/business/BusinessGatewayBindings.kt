@@ -100,10 +100,13 @@ class BusinessGatewayBindings(
     fun startTravelGuide(turn: String) = travelGuide.admitResolved(turn, guide::resolve)
 
     override fun close() {
-        port.close()
-        newsRegistration.unregister()
-        synchronized(news) { briefing.clear(); news.lost() }
-        documentRegistration.unregister()
-        synchronized(travelGuide) { travelGuide.close(); guide.clear() }
+        try {
+            newsRegistration.unregister()
+            documentRegistration.unregister()
+            synchronized(news) { briefing.clear(); news.lost() }
+            synchronized(travelGuide) { travelGuide.close(); guide.clear() }
+        } finally {
+            port.close()
+        }
     }
 }

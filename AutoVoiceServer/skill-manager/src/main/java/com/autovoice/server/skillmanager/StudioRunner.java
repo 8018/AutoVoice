@@ -39,7 +39,7 @@ final class StudioRunner {
     }
 
     /** Grade the received trace, independently of the worker's own policy checks. */
-    static Grade grade(EvaluationSuiteStore.Case test,EvaluationContract.Result r,String expectedHash) {
+    static Grade grade(EvaluationSuiteStore.Case test,EvaluationContract.Result<JsonNode> r,String expectedHash) {
         var observation=StudioNavigationEvidence.observed(test,r.reply());
         if (!expectedHash.equals(r.contentHash()) || !"ok".equals(r.status()) || r.reasons()==null || !r.reasons().isEmpty()
                 || r.requestHashes()==null || r.requestHashes().isEmpty() || r.events()==null || !validTimings(r.timings())

@@ -82,6 +82,21 @@ class GatewayConnectionOwner(
         }
 
         internal val active = AtomicBoolean(true)
+        private val subscriptions = mutableSetOf<AutoCloseable>()
+
+        internal fun own(handle: AutoCloseable): AutoCloseable {
+            synchronized(subscriptions) {
+                if (active.get()) {
+                    subscriptions.add(handle)
+                    return AutoCloseable {
+                        if (synchronized(subscriptions) { subscriptions.remove(handle) }) handle.close()
+                    }
+                }
+            }
+            handle.close()
+            throw com.autovoice.common.api.GatewayTransportException("gateway lease is closed")
+        }
+
         val client get() = this@GatewayConnectionOwner.client
         val bridge get() = this@GatewayConnectionOwner.bridge
         val protocol get() = this@GatewayConnectionOwner.protocol
@@ -98,7 +113,10 @@ class GatewayConnectionOwner(
             if (active.get()) session.transportFailed(error)
         }
         override fun close() {
-            if (active.getAndSet(false)) leases.remove(this)
+            if (!active.getAndSet(false)) return
+            leases.remove(this)
+            val handles = synchronized(subscriptions) { subscriptions.toList().also { subscriptions.clear() } }
+            handles.forEach { it.close() }
         }
     }
 

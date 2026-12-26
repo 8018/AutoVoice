@@ -1,5 +1,7 @@
 package com.autovoice.server.gateway;
 
+import com.autovoice.server.contracts.TtsProvider;
+import com.autovoice.server.contracts.invite.ProviderPricing;
 import com.autovoice.server.contracts.cost.CostLedger;
 import com.autovoice.server.contracts.cost.CostTicket;
 
@@ -13,7 +15,7 @@ import java.util.function.BiConsumer;
 import java.util.function.Supplier;
 
 /** One independent request, bound to the original socket and authorization generation. */
-final class GatewayOperation implements StageGate, AutoCloseable {
+final class GatewayOperation implements TtsProvider.Meter, AutoCloseable {
     private final GatewayConnection owner;
     private final Object key;
     private final VoiceLease lease;
@@ -39,6 +41,12 @@ final class GatewayOperation implements StageGate, AutoCloseable {
     }
 
     @Override public boolean isMetered() { return lease != null || owner.invited; }
+
+    @Override public Runnable reserveSpeech(String text) {
+        var amount = ProviderPricing.speech(text);
+        var ticket = ProviderPricing.reserveSpeech(this, amount);
+        return () -> ticket.settle(amount);
+    }
 
     @Override public CostTicket reserve(CostLedger.Quote quote) {
         start();

@@ -54,3 +54,18 @@ internal class NavigationWireAdapter(private val savedPlace: (String) -> Place? 
         return Stop(id, place.name, listOf(place))
     }
 }
+
+internal class NavigationEvidenceAdapter(
+    private val query: suspend (Map<String, Any?>) -> com.google.gson.JsonObject?,
+) : com.autovoice.business.navigation.EditEvidencePort {
+    override suspend fun valid(identity: TaskKey, item: com.autovoice.business.navigation.EditEvidence): Boolean {
+        val id = java.util.UUID.randomUUID().toString()
+        val reference = NavigationWire.Reference(id, identity.base(), "edit-" + identity.ver)
+        val response = query(mapOf(
+            "operationId" to id, "navigationContext" to reference, "action" to "REVALIDATE",
+            "queryRef" to item.query, "stopIds" to listOf(item.stop),
+            "candidateIds" to listOf(item.place.id), "evidenceRefs" to listOf(item.place.evidenceRef),
+        ))
+        return response?.get("status")?.takeIf { it.isJsonPrimitive }?.asString == "VALID"
+    }
+}

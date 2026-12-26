@@ -25,8 +25,9 @@ public final class EvaluationEvidence {
         return INLINE.matcher(COORDINATES.matcher(safe).replaceAll("[位置已脱敏]")).replaceAll("$1[已脱敏]");
     }
 
-    public static JsonNode copy(Object source) {
-        return clean(JSON.valueToTree(source),0);
+    /** Return a detached tree of JDK maps, lists and scalars, never codec-specific nodes. */
+    public static Object copy(Object source) {
+        return JSON.convertValue(clean(JSON.valueToTree(source), 0), Object.class);
     }
 
     private static JsonNode clean(JsonNode n,int level) {

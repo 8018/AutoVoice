@@ -54,7 +54,7 @@ class PlatformEvaluationParityTest {
         var fixtures = JSON.valueToTree(List.of(Map.of("source", "weather-src", "name", "maps_weather",
                 "arguments", Map.of("city", "杭州"), "result", Map.of("weather", "小雨"))));
         var turns = JSON.createArrayNode().add(call("maps_weather", Map.of("city", "杭州"))).add(answer("杭州有小雨，建议带伞"));
-        var run = new Run("run-1", "W01", "candidate", manifest, PROMPT, "我明天去杭州，出门得带伞吗？",
+        var run = new Run<JsonNode>("run-1", "W01", "candidate", manifest, PROMPT, "我明天去杭州，出门得带伞吗？",
                 JSON.createObjectNode(), JSON.createArrayNode(), "replay", fixtures,
                 "2026-12-15T00:00:00Z", turns, Set.of("web_search"), Set.of(), 0);
         var result = new EvaluationRunner(BUILD, "token", "", "", "", new OkHttpClient()).run(run);
@@ -76,7 +76,7 @@ class PlatformEvaluationParityTest {
         var manifest = manifest();
         var turns = JSON.createArrayNode().add(call("mcp_tools_execute", Map.of("name", "maps_weather",
                 "arguments", Map.of("city", "杭州")))).add(answer("杭州有小雨"));
-        var run = new Run("run-2", "W01", "candidate", manifest, PROMPT, "我明天去杭州，出门得带伞吗？",
+        var run = new Run<JsonNode>("run-2", "W01", "candidate", manifest, PROMPT, "我明天去杭州，出门得带伞吗？",
                 JSON.createObjectNode(), JSON.createArrayNode(), "replay", JSON.createArrayNode(),
                 "2026-12-15T00:00:00Z", turns, Set.of(), Set.of(), 0);
         var result = new EvaluationRunner(BUILD, "token", "", "", "", new OkHttpClient()).run(run);
@@ -111,7 +111,7 @@ class PlatformEvaluationParityTest {
         var turns = JSON.createArrayNode()
                 .add(call("maps_around_search", Map.of("city", "杭州")))
                 .add(answer("西湖边推荐楼外楼"));
-        var run = new Run("run-poi", "P01", "candidate", manifest, PROMPT, "西湖边有什么好吃的？",
+        var run = new Run<JsonNode>("run-poi", "P01", "candidate", manifest, PROMPT, "西湖边有什么好吃的？",
                 JSON.createObjectNode(), JSON.createArrayNode(), "replay", fixtures,
                 "2026-12-15T00:00:00Z", turns, Set.of(), Set.of(), 0);
         var result = new EvaluationRunner(BUILD, "token", "", "", "", new OkHttpClient()).run(run);
@@ -146,7 +146,7 @@ class PlatformEvaluationParityTest {
 
         var turns = JSON.createArrayNode()
                 .add(call("car_control", Map.of("domain", "window", "action", "power_on")));
-        var run = new Run("run-car", "C01", "candidate", manifest, PROMPT, "打开车窗",
+        var run = new Run<JsonNode>("run-car", "C01", "candidate", manifest, PROMPT, "打开车窗",
                 JSON.createObjectNode(), JSON.createArrayNode(), "replay", JSON.createArrayNode(),
                 "2026-12-15T00:00:00Z", turns, Set.of(), Set.of(), 0);
         var result = new EvaluationRunner(BUILD, "token", "", "", "", new OkHttpClient()).run(run);

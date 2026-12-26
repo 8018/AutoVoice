@@ -35,7 +35,8 @@ final class SkillPlatformReleaseStore {
         long now = clock.getAsLong();
         long seq;
         try (var c = store.connect()) {
-            c.setAutoCommit(false);
+            boolean standalone = c.getAutoCommit();
+            if (standalone) c.setAutoCommit(false);
             try (var q = c.prepareStatement("""
                     INSERT INTO platform_releases(release_id,parent_seq,base_hash,candidate_hash,content_hash,
                     manifest_json,status,rollback_target_seq,reason,actor,session_id,idempotency_key,
@@ -62,7 +63,7 @@ final class SkillPlatformReleaseStore {
                 }
                 q.executeBatch();
             }
-            c.commit();
+            if (standalone) c.commit();
         } catch (SQLException e) {
             if (e.getMessage() != null && e.getMessage().contains("UNIQUE")) {
                 throw new IllegalStateException("idempotent_duplicate", e);

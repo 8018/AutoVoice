@@ -1,0 +1,50 @@
+// Inspect the evaluated source sets, including lazy Provider/File inputs and Android flavors.
+def shared = rootDir.name == 'shared'
+def indexFile = file(shared ? 'build/architecture/packages.json' : '../shared/build/architecture/packages.json')
+
+tasks.register('verifySourceOwnership') {
+    group = 'verification'
+    if (!shared) dependsOn gradle.includedBuild('shared').task(':verifySharedBoundaries')
+    doLast {
+        Map owners = shared ? [:] : new groovy.json.JsonSlurper().parse(indexFile)
+        def claim = { String name, String owner ->
+            def previous = owners.putIfAbsent(name, owner)
+            if (previous && previous != owner) {
+                throw new GradleException("[ARCH-GUARD-B05] Split package $name in $previous and $owner. Remediation: assign a single owning module.")
+            }
+        }
+        subprojects.each { p ->
+            def owner = (shared ? 'shared' : 'consumer') + p.path
+            def roots = [] as Set
+            def production = { name -> !(name.startsWith('test') || name.startsWith('androidTest') || name.startsWith('androidUnitTest')) }
+            ['android','java','kotlin'].each { plugin ->
+                def model = p.extensions.findByName(plugin)
+                if (model != null) {
+                    model.sourceSets.findAll { production(it.name) }.each { source ->
+                        if (plugin != 'kotlin') roots.addAll(source.java.srcDirs)
+                        if (plugin == 'kotlin' || plugin == 'android') roots.addAll(source.kotlin.srcDirs)
+                    }
+                }
+            }
+            def base = p.projectDir.canonicalFile.toPath()
+            def verify = { File f ->
+                def path = f.canonicalFile.toPath()
+                if (!(path.startsWith(base.resolve('src')) || path.startsWith(base.resolve('build/generated')))) {
+                    throw new GradleException("[ARCH-GUARD-B04] $owner mounts $f. Remediation: use an owned source root or a declared module dependency.")
+                }
+            }
+            roots.each { root ->
+                verify(root)
+                p.fileTree(root).matching { include '**/*.kt', '**/*.java' }.each { f ->
+                    verify(f)
+                    def declaration = f.getText('UTF-8') =~ /(?m)^\s*package\s+([\w.]+)/
+                    if (declaration.find()) claim(declaration.group(1), owner)
+                }
+            }
+        }
+        if (shared) {
+            indexFile.parentFile.mkdirs()
+            indexFile.setText(groovy.json.JsonOutput.toJson(owners), 'UTF-8')
+        }
+    }
+}

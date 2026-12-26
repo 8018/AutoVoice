@@ -90,7 +90,7 @@ class UmbrellaReplayTest {
                 context.putArray("capabilities").add("navigation_proposal_v1");
                 context.putObject("navigationContext").put("turnId","turn").putNull("base");
             }
-            var request = new Run("offline-"+id+"-"+variant,id,variant,manifest,prompt,
+            var request = new Run<JsonNode>("offline-"+id+"-"+variant,id,variant,manifest,prompt,
                     row.path("input").asText(),context,row.path("history"),"replay",row.path("fixtures"),
                     row.path("clock").asText(),row.path("modelTurns"),forbidden,Set.of());
             var result = engine.run(request);

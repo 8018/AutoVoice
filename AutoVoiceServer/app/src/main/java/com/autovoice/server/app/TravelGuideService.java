@@ -108,6 +108,7 @@ final class TravelGuideService implements TravelGuideProvider, AutoCloseable {
         var owner = OperationSink.authority(sink);
         if (expiry.isShutdown()) {
             if (owner != null) owner.prepareTravel(new OperationSink.Travel() {
+                @Override public com.autovoice.server.contracts.cost.CostLedger.Quote firstQuote() { return ProviderPricing.TRAVEL; }
                 public CompletableFuture<Void> admit() {
                     task.sink.onDocument("error", "攻略服务繁忙，请稍后重试");
                     return CompletableFuture.completedFuture(null);

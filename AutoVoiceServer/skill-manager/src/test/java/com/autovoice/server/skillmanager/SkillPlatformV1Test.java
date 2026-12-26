@@ -33,6 +33,35 @@ import org.junit.jupiter.api.io.TempDir;
 import org.springframework.web.server.ResponseStatusException;
 
 class SkillPlatformV1Test {
+    @Test void activationRollsBackAndRetryRepairsLegacyPartialWrites() throws Exception {
+        var base = service.activeManifest();
+        var car = vehicleCandidate().manifest().withRelease(1, "windows");
+        recordRelease(car, null, base.contentHash(), "pending");
+        var projection = new ReleaseProjection(store, null, legacy, System::currentTimeMillis);
+        assertThrows(IllegalStateException.class, () -> projection.activate(store.release(1), car));
+        store.setSetting("platform_desired_manifest", canonical(car));
+        store.setSetting("platform_desired_release_seq", "1");
+        runtime.status = new RuntimeManifestClient.Status("active", List.of(
+                installed("gw-east", car), installed("gw-west", car)));
+        try(var conn=legacy.connect(); var sql=conn.createStatement()) {
+            sql.execute("CREATE TRIGGER fail_write BEFORE INSERT ON settings WHEN NEW.key='platform_active_manifest' BEGIN SELECT RAISE(ABORT,'probe'); END");
+            assertThrows(IllegalStateException.class, () -> service.refreshReceipts(1));
+            assertEquals("pending", store.release(1).status());
+            assertEquals(0, service.activeReleaseSeq());
+            assertEquals(base.contentHash(), service.activeManifest().contentHash());
+            sql.execute("DROP TRIGGER fail_write");
+        }
+        assertEquals("active", service.retryRelease(1).status());
+        assertEquals(1, service.activeManifest().releaseSeq());
+        // Simulate a partial write left by a pre-transaction installation.
+        store.setSetting("platform_active_manifest", canonical(base));
+        store.setSetting("platform_active_release_seq", "0");
+        assertEquals("active", service.retryRelease(1).status());
+        assertEquals(1, service.activeReleaseSeq());
+        assertEquals(car.contentHash(), service.activeManifest().contentHash());
+        assertEquals(1, service.refreshReceipts(1).events().stream().filter(e -> e.type().equals("active")).count());
+    }
+
     @TempDir Path dir;
     SqliteSkillStore legacy;
     SkillPlatformStore store;
@@ -933,7 +962,7 @@ class SkillPlatformV1Test {
         }
     }
 
-    @Test void vehicleRollbackAndRecoveryUseCodeCatalogWithoutConnectionRows() {
+    @Test void vehicleRollbackAndRecoveryUseCodeCatalogWithoutConnectionRows() throws Exception {
         var base = service.activeManifest();
         var car = vehicleCandidate().manifest().withRelease(1, "windows");
         recordRelease(car, null, base.contentHash(), "pending");
@@ -945,6 +974,16 @@ class SkillPlatformV1Test {
         runtime.status = new RuntimeManifestClient.Status("partial", List.of(
                 installed("gw-east", failed), installed("gw-west", car)));
         assertEquals("partial", service.refreshReceipts(2).status());
+        var before = service.desiredManifest();
+        try (var db = legacy.connect(); var sql = db.createStatement()) {
+            sql.execute("CREATE TRIGGER fail_recovery BEFORE INSERT ON settings " +
+                    "WHEN NEW.key='platform_chat_prompt' BEGIN SELECT RAISE(ABORT,'probe'); END");
+            assertThrows(IllegalStateException.class, () -> service.recoverRelease(2,
+                    new RecoverRequest(true, "恢复车窗", "admin", "session")));
+            assertEquals(2, store.latestReleaseSeq());
+            assertEquals(before, service.desiredManifest());
+            sql.execute("DROP TRIGGER fail_recovery");
+        }
         var recovery = service.recoverRelease(2, new RecoverRequest(true, "恢复车窗", "admin", "session"));
         assertEquals("recovering", recovery.status());
         var restored = service.desiredManifest();

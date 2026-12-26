@@ -22,8 +22,8 @@ final class EvaluationTrace {
     static final ObjectMapper JSON = new ObjectMapper();
     static final MediaType APPLICATION_JSON = MediaType.get("application/json");
     private final long started = System.nanoTime();
-    private final Run run;
-    private final List<Event> events = new CopyOnWriteArrayList<>();
+    private final Run<JsonNode> run;
+    private final List<Event<JsonNode>> events = new CopyOnWriteArrayList<>();
     private final List<String> hashes = new CopyOnWriteArrayList<>();
     private final Map<String,Long> timings = new ConcurrentHashMap<>();
     private final Set<String> failures = new CopyOnWriteArraySet<>();
@@ -41,13 +41,13 @@ final class EvaluationTrace {
         }
     }
 
-    EvaluationTrace(Run run) { this.run = run; }
+    EvaluationTrace(Run<JsonNode> run) { this.run = run; }
 
     static long millis(long start) { return TimeUnit.NANOSECONDS.toMillis(System.nanoTime()-start); }
 
     void event(String kind, String source, String name, Object data) {
-        events.add(new Event(kind,hashes.size(),EvaluationEvidence.mask(source),EvaluationEvidence.mask(name),
-                EvaluationEvidence.copy(data)));
+        events.add(new Event<JsonNode>(kind,hashes.size(),EvaluationEvidence.mask(source),EvaluationEvidence.mask(name),
+                JSON.valueToTree(EvaluationEvidence.copy(data))));
     }
 
     void fail(String reason) { failures.add(reason); }
@@ -188,7 +188,7 @@ final class EvaluationTrace {
                 .body(ResponseBody.create(body,APPLICATION_JSON)).build();
     }
 
-    Result finish(Reply reply) {
+    Result<JsonNode> finish(Reply reply) {
         var output = JSON.createObjectNode();
         if (reply != null) {
             output.put("kind",reply.kind()).put("text",reply.text()).put("speakText",reply.speakText());
@@ -200,7 +200,7 @@ final class EvaluationTrace {
         timings.put("elapsedMs",millis(started));
         String status = failures.isEmpty() ? "ok" : failures.contains("timeout") ? "timeout" :
                 failures.contains("cancelled") ? "cancelled" : "failed";
-        return new Result(run.manifest()==null ? "" : run.manifest().contentHash(),List.copyOf(hashes),List.copyOf(events),
-                EvaluationEvidence.copy(finalFrame == null ? output : finalFrame),Map.copyOf(timings),status,List.copyOf(failures));
+        return new Result<JsonNode>(run.manifest()==null ? "" : run.manifest().contentHash(),List.copyOf(hashes),List.copyOf(events),
+                JSON.valueToTree(EvaluationEvidence.copy(finalFrame == null ? output : finalFrame)),Map.copyOf(timings),status,List.copyOf(failures));
     }
 }

@@ -1,5 +1,6 @@
 package com.autovoice.server.evaluation;
 
+import com.fasterxml.jackson.databind.JsonNode;
 import com.autovoice.server.businesscatalog.NavigationTurns;
 import com.autovoice.server.businesscatalog.context.RequestLocation;
 import com.autovoice.server.businesscatalog.tools.ToolCapability;
@@ -42,7 +43,7 @@ final class EvaluationRunner {
                 .retryOnConnectionFailure(false).callTimeout(Duration.ofSeconds(10)).build();
     }
 
-    Result run(Run run) {
+    Result<JsonNode> run(Run<JsonNode> run) {
         var trace = new EvaluationTrace(run);
         Reply reply = null;
         try {
@@ -116,7 +117,7 @@ final class EvaluationRunner {
         return trace.finish(reply);
     }
 
-    private boolean valid(Run run) {
+    private boolean valid(Run<JsonNode> run) {
         var m = run.manifest();
         return m != null && !build.isBlank() && build.equals(m.buildSha()) && m.snapshotVersion()>0
                 && "ok".equals(m.lastRefreshStatus()) && DeepSeekLlmProvider.MODEL.equals(m.model())
@@ -159,7 +160,7 @@ final class EvaluationRunner {
         return bindings.equals(manifest.bindings());
     }
 
-    private McpSkillRegistry registry(Run run, EvaluationSources sources, Clock clock, NavigationSearchPolicy policy) {
+    private McpSkillRegistry registry(Run<JsonNode> run, EvaluationSources sources, Clock clock, NavigationSearchPolicy policy) {
         var m = run.manifest();
         var catalog = new LinkedHashMap<String,RuntimeManifest.Source>();
         for (var source : m.sources()) {
@@ -189,7 +190,7 @@ final class EvaluationRunner {
                 BusinessToolAssembly.capabilities(navigation));
     }
 
-    private static SessionContext context(Run run, Clock clock) {
+    private static SessionContext context(Run<JsonNode> run, Clock clock) {
         var payload = JSON.convertValue(run.context(),new TypeReference<Map<String,Object>>(){});
         var history = JSON.convertValue(run.history(),new TypeReference<List<RequestMemory.Turn>>(){});
         var memory = new RequestMemory("evaluation","current",history.size(),history);
