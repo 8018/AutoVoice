@@ -157,7 +157,7 @@ if (mode === "full" && failures.length === 0) {
     runCmd(gradlew, ["verifyServerModuleBoundaries", ":app:test", "--tests", "com.autovoice.server.app.ServerArchitectureGuardTest",
       "--tests", "com.autovoice.server.app.ServerPublicApiTest",
       "--tests", "com.autovoice.server.app.ManagerReadBoundaryTest",
-      "--tests", "com.autovoice.server.gateway.InviteJointWssTest.travelReplay*",
+      "--tests", "com.autovoice.server.app.gateway.InviteJointWssTest.travelReplay*",
       "--tests", "com.autovoice.server.app.ReadDispatchTest",
       "--tests", "com.autovoice.server.app.SkillRuntimeControllerTest",
       "--tests", "com.autovoice.server.app.TravelGuideServiceTest.duplicateTravelCountersNeverReleaseTheReservation",

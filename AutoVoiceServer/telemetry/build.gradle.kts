@@ -1,4 +1,5 @@
 plugins {
+    `java-test-fixtures`
     `java`
     alias(libs.plugins.spring.boot)
     alias(libs.plugins.spring.dependency.management)
@@ -9,6 +10,7 @@ java {
 }
 
 dependencies {
+    testFixturesImplementation(project(":contracts-invite"))
     implementation(project(":contracts-invite"))
     implementation(project(":contracts"))
     implementation(libs.spring.boot.starter.web)

@@ -1,4 +1,8 @@
-package com.autovoice.server.telemetry;
+package com.autovoice.server.app.telemetry;
+
+import com.autovoice.server.telemetry.TelemetryProperties;
+import com.autovoice.server.telemetry.TelemetryService;
+import com.autovoice.server.telemetry.UploadFixture;
 
 import com.autovoice.server.app.GatewayModelTransport;
 
@@ -68,7 +72,7 @@ class InviteModelStorageTest {
                 var owners = List.of(old, other, replacement);
                 for (var id : owners) {
                     long now = System.currentTimeMillis();
-                    db.recordDeviceRound(new UploadOwner(id).round(new TelemetryService.DeviceRoundPayload(
+                    db.recordDeviceRound(UploadFixture.bind(id, new TelemetryService.DeviceRoundPayload(
                             "same", "session", id.deviceId(), "client", now, now,
                             List.of(new TelemetryEvent("vad", now, "info", Map.of())))));
                     OperationSink.stages(sink(id)).scopeRecorder(db).record("same", "cloud", "info", Map.of());
@@ -88,7 +92,7 @@ class InviteModelStorageTest {
                 assertNull(db.queryRound("same"));
                 assertNull(db.queryRound("orphan"));
                 for (var id : owners) {
-                    var key = new UploadOwner(id).turn("same");
+                    var key = id.telemetryId("same");
                     var detail = db.queryRound(key);
                     assertEquals(id.deviceId(), detail.deviceId());
                     assertFalse(detail.toString().contains("marker"));
