@@ -1,4 +1,5 @@
 package com.autovoice.server.businesscatalog;
+import com.autovoice.server.contracts.dialogue.Reply;
 
 import com.autovoice.server.contracts.*;
 
@@ -26,8 +27,7 @@ public final class DialogueControlNlu {
         return understand(text).map(intent -> {
             String speech = EXIT_DIALOGUE.equals(intent.intent()) ? "好的，已退出当前对话" : "正在请求结束导航";
             if (turnId == null || turnId.isBlank()) return Reply.ofAction(intent, speech);
-            return SemanticCandidate.nlu(turnId, SemanticPolicy.action(intent))
-                    .reply(turnId, speech);
+            return Reply.fromCandidate(SemanticCandidate.nlu(turnId, SemanticPolicy.action(intent)), turnId, speech);
         });
     }
 

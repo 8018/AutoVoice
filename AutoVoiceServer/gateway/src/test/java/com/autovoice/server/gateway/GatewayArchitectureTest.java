@@ -25,7 +25,7 @@ class GatewayArchitectureTest {
         }
         Constructor<?> main = VoiceGatewayHandler.class.getConstructor(
                 com.autovoice.server.businesscatalog.speech.OnlineSpeechProvider.class,
-                com.autovoice.server.contracts.TtsProvider.class,
+                com.autovoice.server.contracts.dialogue.TtsProvider.class,
                 com.autovoice.server.nlu.NluService.class,
                 com.autovoice.server.session.SessionRegistry.class,
                 GatewayOptions.class);

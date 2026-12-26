@@ -1,6 +1,6 @@
 package com.autovoice.server.gateway;
 
-import com.autovoice.server.contracts.TtsProvider;
+import com.autovoice.server.contracts.dialogue.TtsProvider;
 import com.autovoice.server.contracts.invite.ProviderPricing;
 import com.autovoice.server.contracts.cost.CostLedger;
 import com.autovoice.server.contracts.AttemptTicket;

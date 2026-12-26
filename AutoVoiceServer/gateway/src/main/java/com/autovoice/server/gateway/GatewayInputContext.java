@@ -1,7 +1,7 @@
 package com.autovoice.server.gateway;
 
-import com.autovoice.server.contracts.BusinessDialogue;
-import com.autovoice.server.contracts.BusinessDialogue.BusinessContext;
+import com.autovoice.server.contracts.dialogue.BusinessDialogue;
+import com.autovoice.server.contracts.dialogue.BusinessDialogue.BusinessContext;
 import com.autovoice.server.businesscatalog.NavigationTurns;
 import com.autovoice.server.contracts.RequestMemory;
 import com.autovoice.server.contracts.SessionContext;
@@ -48,7 +48,7 @@ final class GatewayInputContext {
             try {
                 if (!(payload.get("conversationId") instanceof String scope) || !(payload.get("requestId") instanceof String request))
                     throw new IllegalArgumentException("missing request scope");
-                memory = RequestMemory.parse(payload.get("requestMemory"), scope, request);
+                memory = BusinessDialogue.parseMemory(payload.get("requestMemory"), scope, request);
             } catch (IllegalArgumentException invalid) {
                 error = "INVALID_REQUEST";
             }

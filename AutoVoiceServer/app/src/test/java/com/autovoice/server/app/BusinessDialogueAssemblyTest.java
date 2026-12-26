@@ -1,4 +1,9 @@
 package com.autovoice.server.app;
+import com.autovoice.server.contracts.asr.AsrProvider;
+import com.autovoice.server.contracts.dialogue.TtsProvider;
+import com.autovoice.server.contracts.dialogue.Reply;
+import com.autovoice.server.contracts.dialogue.LlmProvider;
+import com.autovoice.server.contracts.dialogue.BusinessDialogue;
 
 import com.autovoice.server.businesscatalog.NavigationRoutePreview;
 import com.autovoice.server.businesscatalog.context.LocationContextEnricher;

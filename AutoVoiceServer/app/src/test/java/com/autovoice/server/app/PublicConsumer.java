@@ -18,7 +18,10 @@ final class PublicConsumer {
             case Type.ARRAY, Type.OBJECT -> "null";
             default -> "0";
         };
-        return "(" + name(type.getClassName()) + ")" + value;
+        return switch (type.getSort()) {
+            case Type.INT, Type.BOOLEAN -> value;
+            default -> "(" + name(type.getClassName()) + ")" + value;
+        };
     }
 
     static String source(Path output) throws IOException {
@@ -56,7 +59,9 @@ final class PublicConsumer {
             }
         }
         if (calls.isEmpty()) throw new AssertionError("[ARCH-GUARD-S22] Empty public surface " + output);
-        var source = new StringBuilder("class Calls {\n");
+        // ASM descriptors contain erased types. Leave missing-class and annotation
+        // diagnostics enabled for every call. The typed consumer has no suppressions.
+        var source = new StringBuilder("@SuppressWarnings({\"rawtypes\", \"unchecked\"}) class Calls {\n");
         for (int i = 0; i < calls.size(); i++)
             source.append("void call").append(i).append("() throws Throwable { ").append(calls.get(i)).append("; }\n");
         return source.append("}\n").toString();

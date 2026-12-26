@@ -1,4 +1,5 @@
 package com.autovoice.server.evaluation;
+import com.autovoice.server.contracts.dialogue.Reply;
 
 import com.autovoice.server.app.GatewayModelTransport;
 

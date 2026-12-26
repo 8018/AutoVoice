@@ -3,8 +3,8 @@ package com.autovoice.server.speechqwenomni;
 import com.autovoice.server.navigationmodel.NavigationModelPolicy;
 import com.fasterxml.jackson.databind.JsonNode;
 import com.fasterxml.jackson.databind.ObjectMapper;
-import com.autovoice.server.contracts.OnlineSpeechResult;
-import com.autovoice.server.contracts.OnlineAudioSink;
+import com.autovoice.server.businesscatalog.speech.OnlineSpeechResult;
+import com.autovoice.server.businesscatalog.speech.OnlineAudioSink;
 import com.autovoice.server.contracts.Intent;
 import com.autovoice.server.businesscatalog.NavigationTurns;
 import com.autovoice.server.contracts.SessionContext;
@@ -333,9 +333,9 @@ class QwenOmniSpeechProviderTest {
         QwenOmniSpeechProvider provider = new QwenOmniSpeechProvider(NavigationModelPolicy.INSTANCE,
                 new OkHttpClient(), "test-key", server.url("/chat").toString(),
                 null, null,
-                () -> java.util.List.of(new com.autovoice.server.contracts.FunctionTool(
+                () -> java.util.List.of(new com.autovoice.server.contracts.tools.FunctionTool(
                         "weather", "天气", "{\"type\":\"object\"}",
-                        com.autovoice.server.contracts.ToolExecutionTraits.INDEPENDENT_QUERY)),
+                        com.autovoice.server.contracts.tools.ToolExecutionTraits.INDEPENDENT_QUERY)),
                 (name, args) -> {
                     invocation.set(name + ":" + args);
                     return "晴天";
@@ -361,9 +361,9 @@ class QwenOmniSpeechProviderTest {
         QwenOmniSpeechProvider provider = new QwenOmniSpeechProvider(NavigationModelPolicy.INSTANCE,
                 new OkHttpClient(), "test-key", server.url("/chat").toString(),
                 null, null,
-                () -> java.util.List.of(new com.autovoice.server.contracts.FunctionTool(
+                () -> java.util.List.of(new com.autovoice.server.contracts.tools.FunctionTool(
                         "poi_search", "地点搜索", "{\"type\":\"object\"}",
-                        com.autovoice.server.contracts.ToolExecutionTraits.INDEPENDENT_QUERY)),
+                        com.autovoice.server.contracts.tools.ToolExecutionTraits.INDEPENDENT_QUERY)),
                 (name, args) -> {
                     calls.add(name + ":" + args);
                     return "resolved:" + args;
@@ -393,9 +393,9 @@ class QwenOmniSpeechProviderTest {
         QwenOmniSpeechProvider provider = new QwenOmniSpeechProvider(NavigationModelPolicy.INSTANCE,
                 new OkHttpClient(), "test-key", server.url("/chat").toString(),
                 null, null,
-                () -> java.util.List.of(new com.autovoice.server.contracts.FunctionTool(
+                () -> java.util.List.of(new com.autovoice.server.contracts.tools.FunctionTool(
                         "poi_search", "地点搜索", "{\"type\":\"object\"}",
-                        com.autovoice.server.contracts.ToolExecutionTraits.INDEPENDENT_QUERY)),
+                        com.autovoice.server.contracts.tools.ToolExecutionTraits.INDEPENDENT_QUERY)),
                 (name, args) -> {
                     executions.incrementAndGet();
                     return "resolved";
@@ -425,7 +425,7 @@ class QwenOmniSpeechProviderTest {
                 .anyMatch(fn -> "navigate".equals(fn.path("name").asText())));
     }
 
-    private QwenOmniSpeechProvider provider(com.autovoice.server.contracts.ToolExecutor executor) {
+    private QwenOmniSpeechProvider provider(com.autovoice.server.contracts.tools.ToolExecutor executor) {
         // D04:内置工具(已审核提交)+ exit_chat + weather(已审核只读)的完整测试清单
         return new QwenOmniSpeechProvider(NavigationModelPolicy.INSTANCE, new OkHttpClient(), "test-key", server.url("/chat").toString(),
                 null, null,
@@ -433,8 +433,8 @@ class QwenOmniSpeechProviderTest {
                     var tools = new java.util.ArrayList<>(
                             com.autovoice.server.businesscatalog.VehicleAgentTools.definitions());
                     tools.add(QwenOmniSpeechProvider.exitChatTool());
-                    tools.add(new com.autovoice.server.contracts.FunctionTool("weather", "天气", "{\"type\":\"object\"}",
-                            com.autovoice.server.contracts.ToolExecutionTraits.INDEPENDENT_QUERY));
+                    tools.add(new com.autovoice.server.contracts.tools.FunctionTool("weather", "天气", "{\"type\":\"object\"}",
+                            com.autovoice.server.contracts.tools.ToolExecutionTraits.INDEPENDENT_QUERY));
                     return tools;
                 },
                 executor, () -> "测试");
@@ -449,7 +449,7 @@ class QwenOmniSpeechProviderTest {
             public boolean tryStart() { return true; }
             public boolean tryPaidStart() { return attempts.incrementAndGet() == 1; }
         };
-        com.autovoice.server.contracts.OperationSink.StageSource sink = () -> gate;
+        com.autovoice.server.businesscatalog.speech.OperationSink.StageSource sink = () -> gate;
         server.enqueue(sse(toolCall("weather", "{}")));
         server.enqueue(sse(delta("content", "unpaid")));
         try (var model = provider((name, args) -> "local")) {
@@ -570,11 +570,11 @@ class QwenOmniSpeechProviderTest {
         var executed = new java.util.ArrayList<String>();
         try (var provider = new QwenOmniSpeechProvider(NavigationModelPolicy.INSTANCE, new OkHttpClient(), "test-key",
                 server.url("/chat").toString(), null, null,
-                () -> java.util.List.of(new com.autovoice.server.contracts.FunctionTool(
+                () -> java.util.List.of(new com.autovoice.server.contracts.tools.FunctionTool(
                         "resolve_navigation", "导航", "{\"type\":\"object\"}",
-                        com.autovoice.server.contracts.ToolExecutionTraits.INDEPENDENT_QUERY),
-                        new com.autovoice.server.contracts.FunctionTool("navigate", "导航动作", "{\"type\":\"object\"}",
-                                com.autovoice.server.contracts.ToolExecutionTraits.APPROVED_COMMIT)),
+                        com.autovoice.server.contracts.tools.ToolExecutionTraits.INDEPENDENT_QUERY),
+                        new com.autovoice.server.contracts.tools.FunctionTool("navigate", "导航动作", "{\"type\":\"object\"}",
+                                com.autovoice.server.contracts.tools.ToolExecutionTraits.APPROVED_COMMIT)),
                 (name, args) -> {
                     executed.add(name);
                     assertTrue(args.contains("104.06,30.65"));

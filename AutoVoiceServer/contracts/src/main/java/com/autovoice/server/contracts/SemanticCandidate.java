@@ -57,10 +57,4 @@ public record SemanticCandidate(String version, String turnId, Origin origin, Re
             return Optional.empty();
         return Optional.of(new NluHit(transcript, action.intent(), this));
     }
-
-    /** Only final, selectable results may enter the legacy reply channel. */
-    public Reply reply(String expectedTurn, String speakText) {
-        if (!turnId.equals(expectedTurn)) throw new IllegalArgumentException("stale candidate");
-        return Reply.fromCandidate(this, speakText);
-    }
 }

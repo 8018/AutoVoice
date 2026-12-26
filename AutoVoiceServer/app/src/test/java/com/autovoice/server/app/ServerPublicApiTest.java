@@ -62,10 +62,49 @@ class ServerPublicApiTest {
         return (access & (ACC_PUBLIC | ACC_PROTECTED)) != 0;
     }
 
+    private static final Map<String, Set<String>> SPLIT = splitContractConsumers();
+
+    private static Map<String, Set<String>> splitContractConsumers() {
+        try {
+            var policy = ServerArchitectureGuardTest.locateRepoRoot().resolve("shared/architecture/module-graph.json");
+            var modules = new com.fasterxml.jackson.databind.ObjectMapper().readTree(policy.toFile()).at("/server/modules");
+            var result = new HashMap<String, Set<String>>();
+            for (String library : List.of("contracts-asr", "contracts-tools", "contracts-dialogue")) {
+                var consumers = new TreeSet<String>();
+                modules.path(":" + library).path("directConsumers").forEach(n -> consumers.add(n.asText().substring(1)));
+                if (consumers.isEmpty()) throw new AssertionError("Missing direct consumers for " + library);
+                result.put(library, Set.copyOf(consumers));
+            }
+            return Map.copyOf(result);
+        } catch (IOException e) {
+            throw new UncheckedIOException(e);
+        }
+    }
+
+    // Check implementation references too. A library on the transitive classpath is not an import permit.
+    @Test void splitContractsHaveExactlyTheDeclaredBytecodeConsumers() {
+        var found = new TreeMap<String, Set<String>>();
+        SPLIT.keySet().forEach(module -> found.put(module, new TreeSet<>()));
+        for (var key : System.getProperties().stringPropertyNames()) {
+            if (!key.startsWith(PREFIX)) continue;
+            String consumer = key.substring(PREFIX.length());
+            var classes = new com.tngtech.archunit.core.importer.ClassFileImporter()
+                    .importPath(Path.of(System.getProperty(key)));
+            for (var type : classes) for (var dep : type.getDirectDependenciesFromSelf()) {
+                String target = dep.getTargetClass().getPackageName();
+                if (!target.startsWith("com.autovoice.server.contracts.")) continue;
+                String library = "contracts-" + target.substring("com.autovoice.server.contracts.".length()).split("[.]")[0];
+                if (found.containsKey(library) && !library.equals(consumer)) found.get(library).add(consumer);
+            }
+        }
+        assertEquals(SPLIT, found, "[ARCH-GUARD-S26] Remediation: remove unused edges and indirect contract imports.");
+    }
+
     // Module ownership is determined by the actual class file, never by a shared package prefix.
     private static boolean published(String module, String type, String owner) {
         if (type.startsWith("java.") || module.equals(owner)) return true;
         if (owner != null) {
+            if (SPLIT.containsKey(owner)) return SPLIT.get(owner).contains(module);
             if (BOOT.contains(module)) return true;
             if ("contracts".equals(owner)) return !module.equals("navigation-domain");
             return switch (module) {
@@ -82,7 +121,7 @@ class ServerPublicApiTest {
         }
         // Metadata is separate from the JSON tree/mapper. Framework types belong at integration edges.
         if (type.startsWith("com.fasterxml.jackson.annotation."))
-            return Set.of("arbitration", "contracts", "contracts-skill", "telemetry").contains(module);
+            return Set.of("arbitration", "contracts", "contracts-dialogue", "contracts-skill", "telemetry").contains(module);
         if (type.equals("okhttp3.OkHttpClient"))
             return Set.of("app", "skill-manager", "tts-server").contains(module);
         if (type.equals("com.fasterxml.jackson.databind.JsonNode")) return module.equals("skill-manager");
@@ -155,6 +194,9 @@ class ServerPublicApiTest {
             case "capability-navigation" -> "new com.autovoice.server.navigationcap.DeepSeekPlaceSearch(\"\")";
             case "climate-domain" -> "com.autovoice.server.climate.ClimateIntent.decode(\"{}\")";
             case "content-safety" -> "com.autovoice.server.safety.SafetyPolicy.parse(null)";
+            case "contracts-tools" -> "new com.autovoice.server.contracts.tools.FunctionTool(\"f\",\"d\",\"{}\").name()";
+            case "contracts-asr" -> "((com.autovoice.server.contracts.asr.StreamingAsrSession)null).finish()";
+            case "contracts-dialogue" -> "com.autovoice.server.contracts.dialogue.Reply.ofText(\"ok\").text()";
             case "contracts" -> "com.autovoice.server.contracts.SlotValue.number(1).type()";
             case "contracts-invite" -> "com.autovoice.server.contracts.invite.ProviderPricing.deepSeek(1,1)";
             case "contracts-skill" -> "com.autovoice.server.contracts.skill.SkillRouter.isSupportedRange(\"test\")";
@@ -191,12 +233,43 @@ class ServerPublicApiTest {
         }
     }
 
+    @Test void strictTypedConsumerRunsWithoutTheAppClasspath(@TempDir Path dir) throws Exception {
+        String cp = Files.readString(Path.of(System.getProperty("server.consumers"), "contracts-skill.cp"));
+        Path source = dir.resolve("TypedConsumer.java");
+        try (var in = getClass().getResourceAsStream("/architecture/TypedConsumer.java")) {
+            Files.copy(Objects.requireNonNull(in), source);
+        }
+        var errors = new java.io.ByteArrayOutputStream();
+        var compiler = javax.tools.ToolProvider.getSystemJavaCompiler();
+        int code = compiler.run(null, null, errors, "-Xlint:all", "-Werror", "-proc:none",
+                "-classpath", cp, "-d", dir.toString(), source.toString());
+        assertEquals(0, code, () -> errors.toString());
+        String withoutAnnotations = Arrays.stream(cp.split(File.pathSeparator))
+                .filter(path -> !Path.of(path).getFileName().toString().startsWith("jackson-annotations-"))
+                .collect(java.util.stream.Collectors.joining(File.pathSeparator));
+        errors.reset();
+        Path negative = Files.createDirectory(dir.resolve("no-annotations"));
+        int missing = compiler.run(null, null, errors, "-Xlint:all", "-Werror", "-proc:none",
+                "-classpath", withoutAnnotations, "-d", negative.toString(), source.toString());
+        assertNotEquals(0, missing, "The negative control must detect missing annotation metadata");
+        assertTrue(errors.toString().contains("JsonIgnoreProperties"), () -> errors.toString());
+        var urls = new ArrayList<java.net.URL>();
+        urls.add(dir.toUri().toURL());
+        for (String path : Files.readString(Path.of(System.getProperty("server.consumers"), "skill.runtime"))
+                .split(File.pathSeparator)) urls.add(Path.of(path).toUri().toURL());
+        try (var loader = new java.net.URLClassLoader(
+                urls.toArray(java.net.URL[]::new),
+                ClassLoader.getPlatformClassLoader())) {
+            loader.loadClass("TypedConsumer").getMethod("main", String[].class).invoke(null, (Object) new String[0]);
+        }
+    }
+
     @Test void eachLibraryCompilesForAnIsolatedJavaConsumer(@TempDir Path dir) throws Exception {
         var failures = new ArrayList<String>();
         var properties = System.getProperties();
         var libraryNames = properties.stringPropertyNames().stream().filter(k -> k.startsWith(PREFIX))
                 .map(k -> k.substring(PREFIX.length())).filter(m -> !BOOT.contains(m)).sorted().toList();
-        assertTrue(libraryNames.size() >= 21);
+        assertTrue(libraryNames.size() >= 24 && libraryNames.containsAll(SPLIT.keySet()));
         for (String module : libraryNames) {
             String cp = Files.readString(Path.of(System.getProperty("server.consumers"), module + ".cp"));
             Path output = Path.of(System.getProperty(PREFIX + module));
@@ -212,8 +285,7 @@ class ServerPublicApiTest {
                 files.setLocationFromPaths(location, Arrays.stream(cp.split(File.pathSeparator)).map(Path::of).toList());
                 var kind = javax.tools.JavaFileObject.Kind.CLASS;
                 for (String type : types) {
-                    // Jackson annotations supply optional serialization metadata. Never ignore a tree/mapper.
-                    if (type.startsWith("java.") || type.startsWith("com.fasterxml.jackson.annotation.")) continue;
+                    if (type.startsWith("java.")) continue;
                     if (files.getJavaFileForInput(location, type, kind) == null)
                         failures.add(module + " missing " + type);
                 }
@@ -227,7 +299,7 @@ class ServerPublicApiTest {
                             failures.add(module + " exposes " + type);
                 }
                 var diagnostics = new java.io.StringWriter();
-                if (!compiler.getTask(diagnostics, files, null, List.of("-proc:none", "-Werror", "-d", dir.toString()),
+                if (!compiler.getTask(diagnostics, files, null, List.of("-proc:none", "-Xlint:all", "-Werror", "-d", dir.toString()),
                         null, files.getJavaFileObjects(source, calls)).call()) failures.add(module + " " + diagnostics);
             }
         }

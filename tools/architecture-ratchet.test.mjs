@@ -23,7 +23,7 @@ test("missing refs, missing or malformed policies and every kind of loosening fa
   const dir = path.join(root, "shared/architecture");
   fs.mkdirSync(dir, { recursive: true });
   const size = { defaultMaxLines: 800, exemptions: { a: 801 } };
-  const freeze = { maxTotalContractsTypes: 33, maxNamedContractsTypes: 88,
+  const freeze = { maxContractClassFiles: 92, maxTotalContractsTypes: 33, maxNamedContractsTypes: 88,
     allowedConcreteContractClasses: [], allowedServerSplitPackages: [],
     allowedAndroidSplitPackages: [], allowedAndroidUiProtocolFiles: [] };
   const write = (policy, object) => fs.writeFileSync(path.join(dir, policy + ".json"), JSON.stringify(object));
@@ -55,6 +55,10 @@ test("missing refs, missing or malformed policies and every kind of loosening fa
   write("size-ratchet", { defaultMaxLines: 900, exemptions: { a: 802, b: 903 } });
   assert.deepEqual(check(), [10, 12, 11, 13, 13, 14].map(n => "ARCH-GUARD-R" + n));
   write("size-ratchet", { defaultMaxLines: 700, exemptions: {} });
+  write("contracts-freeze", { ...freeze, maxContractClassFiles: 93 });
+  assert.deepEqual(check(), ["ARCH-GUARD-R13"]);
+  write("contracts-freeze", { ...freeze, maxContractClassFiles: undefined });
+  assert.deepEqual(check(), ["ARCH-GUARD-R13"]);
   write("contracts-freeze", { ...freeze, maxNamedContractsTypes: 80 });
   assert.deepEqual(check(), []);
 });

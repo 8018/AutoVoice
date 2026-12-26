@@ -6,10 +6,10 @@ import com.autovoice.server.agentloop.AgentExecutionRuntime;
 import com.autovoice.server.asrgateway.AliyunAsrProvider;
 import com.autovoice.server.asrgateway.AliyunTokenClient;
 import com.autovoice.server.asrgateway.IflytekIatAsrProvider;
-import com.autovoice.server.contracts.AsrProvider;
-import com.autovoice.server.contracts.LlmProvider;
+import com.autovoice.server.contracts.asr.AsrProvider;
+import com.autovoice.server.contracts.dialogue.LlmProvider;
 import com.autovoice.server.businesscatalog.NavigationRoutePreview;
-import com.autovoice.server.contracts.ToolExecutor.ToolProvider;
+import com.autovoice.server.contracts.tools.ToolExecutor.ToolProvider;
 import com.autovoice.server.businesscatalog.TravelGuideProvider;
 import com.autovoice.server.contracts.telemetry.TelemetryRecorder;
 import com.autovoice.server.llm.DeepSeekLlmProvider;
@@ -102,12 +102,12 @@ public class BusinessBackendConfig {
     }
 
     @Bean
-    public com.autovoice.server.contracts.BusinessDialogue businessDialogue(
+    public com.autovoice.server.contracts.dialogue.BusinessDialogue businessDialogue(
             @Value("${autovoice.business-dialogue.enabled:false}") boolean enabled,
             List<com.autovoice.server.businessdialogue.BusinessDomainPolicy> policies) {
         return enabled && !policies.isEmpty()
                 ? new com.autovoice.server.businessdialogue.BusinessDialogueService(policies)
-                : com.autovoice.server.contracts.BusinessDialogue.NONE;
+                : com.autovoice.server.contracts.dialogue.BusinessDialogue.NONE;
     }
 
     @Bean

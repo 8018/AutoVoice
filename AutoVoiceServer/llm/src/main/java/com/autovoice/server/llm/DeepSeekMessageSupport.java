@@ -6,9 +6,9 @@ import com.autovoice.server.agentloop.ModelToolPolicy;
 import com.autovoice.server.businesscatalog.SpeakTexts;
 import com.autovoice.server.businesscatalog.VehicleAgentTools;
 import com.autovoice.server.contracts.ContentSafetyPolicy;
-import com.autovoice.server.contracts.FunctionTool;
+import com.autovoice.server.contracts.tools.FunctionTool;
 import com.autovoice.server.contracts.Intent;
-import com.autovoice.server.contracts.Reply;
+import com.autovoice.server.contracts.dialogue.Reply;
 import com.autovoice.server.contracts.SemanticCandidate;
 import com.autovoice.server.contracts.SessionContext;
 import com.autovoice.server.contracts.SlotValue;
@@ -56,7 +56,7 @@ final class DeepSeekMessageSupport {
 
     static Reply semanticText(String turnId, String kind, String text) {
         if (turnId == null || turnId.isBlank()) return Reply.ofText(text);
-        return SemanticCandidate.llm(turnId, new SemanticCandidate.Text(kind, text)).reply(turnId, text);
+        return Reply.fromCandidate(SemanticCandidate.llm(turnId, new SemanticCandidate.Text(kind, text)), turnId, text);
     }
 
     static Reply terminalReply(JsonNode toolCalls, String turnId, ModelToolPolicy policy) throws IOException {

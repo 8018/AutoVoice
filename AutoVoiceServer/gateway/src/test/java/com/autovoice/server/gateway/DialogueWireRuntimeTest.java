@@ -1,7 +1,10 @@
 package com.autovoice.server.gateway;
+import com.autovoice.server.contracts.dialogue.Reply;
+import com.autovoice.server.contracts.dialogue.DialogueProposal;
+import com.autovoice.server.businesscatalog.speech.OnlineSpeechResult;
 
 import com.autovoice.server.businesscatalog.speech.OnlineSpeechProvider;
-import com.autovoice.server.contracts.BusinessDialogue.BusinessContext;
+import com.autovoice.server.contracts.dialogue.BusinessDialogue.BusinessContext;
 import com.autovoice.server.contracts.*;
 import org.junit.jupiter.api.Test;
 import org.springframework.web.socket.*;

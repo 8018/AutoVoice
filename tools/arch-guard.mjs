@@ -191,8 +191,10 @@ if (mode === "full" && failures.length === 0) {
       "--tests", "com.autovoice.server.skillmanager.StudioReleaseEvaluationTest",
       ":llm:test", "--tests", "com.autovoice.server.llm.BillingReceiptTest",
       ":telemetry:test", "--tests", "com.autovoice.server.telemetry.TelemetryV2QueryServiceTest",
-      ":contracts:test", "--tests", "com.autovoice.server.contracts.TtsProviderMeterTest",
-      "--tests", "com.autovoice.server.contracts.ReplyCompatibilityTest", "--console=plain"], {
+      ":contracts-asr:test", "--tests", "com.autovoice.server.contracts.asr.StreamingAsrLifecycleTest",
+      ":contracts-tools:test", "--tests", "com.autovoice.server.contracts.tools.FunctionToolTest",
+      ":contracts-dialogue:test", "--tests", "com.autovoice.server.contracts.dialogue.TtsProviderMeterTest",
+      "--tests", "com.autovoice.server.contracts.dialogue.ReplyCompatibilityTest", "--console=plain"], {
       cwd: path.join(ROOT, "AutoVoiceServer"),
       env: javaEnv,
       shell: IS_WIN,

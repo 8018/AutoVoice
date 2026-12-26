@@ -4,9 +4,9 @@ import com.autovoice.server.businesscatalog.SemanticPolicy;
 import com.autovoice.server.contracts.SemanticCandidate;
 
 import com.autovoice.server.contracts.Intent;
-import com.autovoice.server.contracts.LlmProvider;
+import com.autovoice.server.contracts.dialogue.LlmProvider;
 import com.autovoice.server.contracts.NluHit;
-import com.autovoice.server.contracts.Reply;
+import com.autovoice.server.contracts.dialogue.Reply;
 import com.autovoice.server.contracts.SessionContext;
 import com.autovoice.server.contracts.SlotValue;
 import com.autovoice.server.contracts.testing.TestClock;
@@ -119,7 +119,7 @@ class RaceArbiterTest {
     void alternateProviderCannotBypassActionPolicyWithABoundCandidate() {
         var intent = Intent.of("1.0", "navigation", "stop_navigation", java.util.Map.of(), 1, "test", null);
         var action = new SemanticCandidate.Action("action", intent);
-        var forged = SemanticCandidate.llm("current", action).reply("current", "stop");
+        var forged = Reply.fromCandidate(SemanticCandidate.llm("current", action), "current", "stop");
         var result = await(eventArbiter.decide(CompletableFuture.completedFuture(null),
                 CompletableFuture.completedFuture(forged), ctx, "current"));
         assertEquals("online_failed", result.reason());

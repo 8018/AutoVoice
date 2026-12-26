@@ -4,20 +4,20 @@ import com.autovoice.server.contracts.StageGate;
 import com.autovoice.server.contracts.AttemptTicket;
 import com.autovoice.server.contracts.cost.CostLedger;
 import com.autovoice.server.contracts.Intent;
-import com.autovoice.server.contracts.BusinessDialogue;
-import com.autovoice.server.contracts.BusinessDialogue.BusinessContext;
+import com.autovoice.server.contracts.dialogue.BusinessDialogue;
+import com.autovoice.server.contracts.dialogue.BusinessDialogue.BusinessContext;
 import com.autovoice.server.businesscatalog.NavigationTurns;
 import com.autovoice.server.businesscatalog.BusinessTurn;
 import com.autovoice.server.businesscatalog.context.LocationContextEnricher;
 import com.autovoice.server.businesscatalog.TravelGuideProvider;
 import com.autovoice.server.contracts.OnlineAsrSink;
-import com.autovoice.server.contracts.OnlineAudioSink;
-import com.autovoice.server.contracts.OnlineSpeechResult;
-import com.autovoice.server.contracts.Reply;
+import com.autovoice.server.businesscatalog.speech.OnlineAudioSink;
+import com.autovoice.server.businesscatalog.speech.OnlineSpeechResult;
+import com.autovoice.server.contracts.dialogue.Reply;
 import com.autovoice.server.contracts.SessionContext;
 import com.autovoice.server.contracts.SlotValue;
-import com.autovoice.server.contracts.StreamingAsrProvider;
-import com.autovoice.server.contracts.StreamingAsrSession;
+import com.autovoice.server.contracts.asr.StreamingAsrProvider;
+import com.autovoice.server.contracts.asr.StreamingAsrSession;
 import org.junit.jupiter.api.Test;
 
 import java.util.Map;
@@ -45,7 +45,7 @@ class ClassicOnlineSpeechProviderTest {
             assertEquals(List.of(new CostLedger.Amount(20_000_000, 0, 0, 0, 0, 0, 1)), receipts);
             return CompletableFuture.completedFuture(Reply.ofText("ok"));
         });
-        com.autovoice.server.contracts.OperationSink.StageSource sink = () -> gate;
+        com.autovoice.server.businesscatalog.speech.OperationSink.StageSource sink = () -> gate;
         provider.process(new byte[320], new SessionContext("s","zh",Map.of()), "u", sink, OnlineAsrSink.NOOP)
                 .get(2, TimeUnit.SECONDS);
         assertEquals(1, receipts.size());

@@ -1,6 +1,6 @@
 package com.autovoice.server.gateway;
 
-import com.autovoice.server.contracts.Reply;
+import com.autovoice.server.contracts.dialogue.Reply;
 import com.autovoice.server.contracts.SessionContext;
 import com.autovoice.server.businesscatalog.context.TaskContext;
 import com.autovoice.server.nlu.NluService;

@@ -1,9 +1,9 @@
 package com.autovoice.server.navigationcap;
 
 import com.autovoice.server.contracts.StageGate;
-import com.autovoice.server.contracts.ToolExecutor.ToolFailure;
+import com.autovoice.server.contracts.tools.ToolExecutor.ToolFailure;
 
-import com.autovoice.server.contracts.FunctionTool;
+import com.autovoice.server.contracts.tools.FunctionTool;
 import com.fasterxml.jackson.databind.ObjectMapper;
 import org.junit.jupiter.api.Test;
 import java.time.Clock;
@@ -83,8 +83,8 @@ class DeepSeekGeocodeRegistryTest {
     }
     private static NavigationCapability.Bound binding(AmapRoutePreview planner) {
         String schema="{\"type\":\"object\",\"properties\":{\"address\":{\"type\":\"string\"},\"city\":{\"type\":\"string\"},\"keywords\":{\"type\":\"string\"}}}";
-        var geo=new FunctionTool("maps_geo","",schema,com.autovoice.server.contracts.ToolExecutionTraits.INDEPENDENT_QUERY);
-        var search=new FunctionTool("maps_text_search","",schema,com.autovoice.server.contracts.ToolExecutionTraits.INDEPENDENT_QUERY);
+        var geo=new FunctionTool("maps_geo","",schema,com.autovoice.server.contracts.tools.ToolExecutionTraits.INDEPENDENT_QUERY);
+        var search=new FunctionTool("maps_text_search","",schema,com.autovoice.server.contracts.tools.ToolExecutionTraits.INDEPENDENT_QUERY);
         return new NavigationCapability((gate,name,args,maps) ->
                 "{\"pois\":[{\"name\":\"北京西站\",\"address\":\"莲花池东路118号\",\"city\":\"北京市\"}]}",
                 NavigationSearchPolicy.DEFAULT, endpoint -> planner)

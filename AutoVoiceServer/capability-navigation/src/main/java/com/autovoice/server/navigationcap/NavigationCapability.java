@@ -1,10 +1,12 @@
 package com.autovoice.server.navigationcap;
+import com.autovoice.server.contracts.tools.ToolCallTrace;
+import com.autovoice.server.contracts.tools.FunctionTool;
 
 import com.autovoice.server.businesscatalog.NavigationRoutePreview;
 import com.autovoice.server.businesscatalog.context.RequestLocation;
-import com.autovoice.server.contracts.FunctionTool.CapabilityDescriptor;
-import com.autovoice.server.contracts.FunctionTool.ToolCapability;
-import com.autovoice.server.contracts.ToolExecutor.ToolFailure;
+import com.autovoice.server.contracts.tools.FunctionTool.CapabilityDescriptor;
+import com.autovoice.server.contracts.tools.FunctionTool.ToolCapability;
+import com.autovoice.server.contracts.tools.ToolExecutor.ToolFailure;
 
 import com.autovoice.server.businesscatalog.VehicleAgentTools;
 import com.autovoice.server.contracts.*;

@@ -1,8 +1,8 @@
 package com.autovoice.server.businesscatalog;
 
-import com.autovoice.server.contracts.LlmProvider;
-import com.autovoice.server.contracts.OperationSink;
-import com.autovoice.server.contracts.Reply;
+import com.autovoice.server.contracts.dialogue.LlmProvider;
+import com.autovoice.server.businesscatalog.speech.OperationSink;
+import com.autovoice.server.contracts.dialogue.Reply;
 import com.autovoice.server.contracts.SessionContext;
 import com.autovoice.server.contracts.StageGate;
 

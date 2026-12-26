@@ -1,6 +1,6 @@
 package com.autovoice.server.ttsserver;
 
-import com.autovoice.server.contracts.TtsProvider;
+import com.autovoice.server.contracts.dialogue.TtsProvider;
 import com.autovoice.server.contracts.telemetry.NoopTelemetryRecorder;
 import com.autovoice.server.contracts.telemetry.TelemetryRecorder;
 import com.autovoice.server.ttsgateway.AliyunTtsProvider;

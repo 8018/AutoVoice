@@ -1,6 +1,6 @@
 package com.autovoice.server.navigationcap;
 
-import com.autovoice.server.contracts.ToolCallTrace;
+import com.autovoice.server.contracts.tools.ToolCallTrace;
 import com.autovoice.server.contracts.telemetry.TelemetryRecorder;
 import com.fasterxml.jackson.databind.JsonNode;
 import com.fasterxml.jackson.databind.ObjectMapper;

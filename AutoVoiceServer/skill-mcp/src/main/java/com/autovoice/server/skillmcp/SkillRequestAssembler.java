@@ -1,6 +1,6 @@
 package com.autovoice.server.skillmcp;
 
-import com.autovoice.server.contracts.FunctionTool;
+import com.autovoice.server.contracts.tools.FunctionTool;
 import com.autovoice.server.contracts.skill.DeviceActionCatalog;
 import com.autovoice.server.contracts.skill.RuntimeManifest;
 import com.autovoice.server.contracts.skill.SkillRouter;

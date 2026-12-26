@@ -1,4 +1,6 @@
 package com.autovoice.server.gateway;
+import com.autovoice.server.contracts.asr.StreamingAsrProvider;
+import com.autovoice.server.contracts.dialogue.Reply;
 
 import com.autovoice.server.contracts.*;
 import com.autovoice.server.nlu.NluService;

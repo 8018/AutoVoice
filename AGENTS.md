@@ -9,7 +9,7 @@
 - **严禁**为了跑通测试而擅自放宽架构守护规则、扩大 `shared/architecture/module-graph.json` 白名单、或上调 `shared/architecture/size-ratchet.json` / `contracts-freeze.json` 中的基线阈值。
 
 ## 2. 模块分层与依赖红线
-两个主构建的 48 个 Gradle 模块（Android 23 + Server 25）及 2 个 shared 子项目的合法依赖闭包统一声明在 `shared/architecture/module-graph.json`，采用 **Default-Deny（未登记即失败）** 策略：
+两个主构建的 51 个 Gradle 模块（Android 23 + Server 28）及 2 个 shared 子项目的合法依赖闭包统一声明在 `shared/architecture/module-graph.json`，采用 **Default-Deny（未登记即失败）** 策略：
 
 ### Android 客户端（`AutoVoice/`）
 - `:dm` 是纯 JVM 对话内核，只能依赖 `:voice-core`、`:engine:api`、`:business:api`、`:tts:api`，严禁引入 Android SDK 或具体业务域分支。
@@ -20,7 +20,7 @@
 
 ### Java 服务端（`AutoVoiceServer/`）
 - `:navigation-domain` 必须保持零外部依赖（纯 JDK）。
-- `:contracts` 处于膨胀冻结期（`shared/architecture/contracts-freeze.json`），**禁止向 `:contracts` 新增业务策略类或状态实现类**；新接口仅限纯 `interface` / `record` / `enum` / 异常。
+- `:contracts` 处于膨胀冻结期（`shared/architecture/contracts-freeze.json`），**禁止向 `:contracts` 新增业务策略类或状态实现类**；新接口仅限纯 `interface` / `record` / `enum` / 异常。对话、工具和流式识别分别归属 `:contracts-dialogue`、`:contracts-tools`、`:contracts-asr`，直接依赖由 S26 独立校验，禁止借传递依赖越界。
 - 通用引擎模块（`:agent-loop`、`:session`、`:arbitration`、`:skill-mcp`、`:llm`、`:speech-qwen-omni`）严禁依赖或引用任何导航实现包（`navigationcap` / `navigation`）。
 - 四个 Spring Boot 可执行入口（`:app`、`:skill-manager`、`:telemetry`、`:tts-server`）之间禁止互相依赖（`:app` 仅装配 `:telemetry` 嵌入模块，绝不依赖 `:skill-manager` 或 `:tts-server`）。
 

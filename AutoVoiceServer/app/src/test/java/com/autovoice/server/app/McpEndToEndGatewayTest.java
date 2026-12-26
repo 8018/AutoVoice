@@ -4,12 +4,12 @@ import static org.junit.jupiter.api.Assertions.*;
 import static org.mockito.ArgumentMatchers.*;
 import static org.mockito.Mockito.*;
 
-import com.autovoice.server.contracts.AsrProvider;
-import com.autovoice.server.contracts.LlmProvider;
-import com.autovoice.server.contracts.OperationSink;
-import com.autovoice.server.contracts.Reply;
+import com.autovoice.server.contracts.asr.AsrProvider;
+import com.autovoice.server.contracts.dialogue.LlmProvider;
+import com.autovoice.server.businesscatalog.speech.OperationSink;
+import com.autovoice.server.contracts.dialogue.Reply;
 import com.autovoice.server.contracts.SessionContext;
-import com.autovoice.server.contracts.TtsProvider;
+import com.autovoice.server.contracts.dialogue.TtsProvider;
 import com.autovoice.server.contracts.telemetry.NoopTelemetryRecorder;
 import com.autovoice.server.gateway.GatewayCodec;
 import com.autovoice.server.llm.DeepSeekLlmProvider;

@@ -63,7 +63,7 @@ class ServerArchitectureGuardTest {
                     }
                 }
                 """);
-        var api = List.of(com.autovoice.server.contracts.TtsProvider.class,
+        var api = List.of(com.autovoice.server.contracts.SessionContext.class,
                 com.autovoice.server.contracts.skill.EvaluationContract.class);
         var paths = new ArrayList<String>();
         for (var type : api) paths.add(Path.of(type.getProtectionDomain().getCodeSource().getLocation().toURI()).toString());
@@ -80,7 +80,7 @@ class ServerArchitectureGuardTest {
         var source = dir.resolve("RegistryConsumer.java");
         Files.writeString(source, """
                 import com.autovoice.server.skillmcp.McpSkillRegistry;
-                import com.autovoice.server.contracts.FunctionTool.CapabilityDescriptor;
+                import com.autovoice.server.contracts.tools.FunctionTool.CapabilityDescriptor;
                 import com.autovoice.server.contracts.skill.RuntimeManifest;
                 import com.autovoice.server.skillmcp.SkillPlatformClient;
                 import com.autovoice.server.skillmcp.McpToolException;
@@ -94,7 +94,8 @@ class ServerArchitectureGuardTest {
                 """);
         var registry = com.autovoice.server.skillmcp.McpSkillRegistry.class;
         var paths = new ArrayList<String>();
-        for (var type : List.of(registry, com.autovoice.server.contracts.FunctionTool.class,
+        for (var type : List.of(registry, com.autovoice.server.contracts.SessionContext.class,
+                com.autovoice.server.contracts.tools.FunctionTool.class,
                 com.autovoice.server.contracts.skill.RuntimeManifest.class))
             paths.add(Path.of(type.getProtectionDomain().getCodeSource().getLocation().toURI()).toString());
         int result = javax.tools.ToolProvider.getSystemJavaCompiler().run(null, null, null,
@@ -124,7 +125,8 @@ class ServerArchitectureGuardTest {
         var policy = new TreeSet<String>();
         for (var type : serverClasses) {
             String pkg = type.getPackageName();
-            if (!pkg.startsWith("com.autovoice.server.contracts.") && !pkg.equals("com.autovoice.server.contracts")) continue;
+            if (!pkg.startsWith("com.autovoice.server.contracts.") && !pkg.equals("com.autovoice.server.contracts")
+                    && !pkg.equals("com.autovoice.server.businesscatalog.speech")) continue;
             if (pkg.startsWith("com.autovoice.server.contracts.invite") || pkg.endsWith(".testing")) continue;
             if (type.getConstructorCallsFromSelf().stream().anyMatch(call ->
                     call.getTargetOwner().getName().endsWith("CostLedger$Quote"))) policy.add(type.getName());
@@ -277,12 +279,26 @@ class ServerArchitectureGuardTest {
     void contractsModuleConcreteClassesAreFrozenAgainstBloat() throws IOException {
         JsonNode freeze = JSON.readTree(repoRoot.resolve("shared/architecture/contracts-freeze.json").toFile());
         int maxTotal = freeze.path("maxTotalContractsTypes").asInt();
-        assertTrue(maxTotal <= 33 && freeze.path("allowedConcreteContractClasses").isEmpty(),
+        assertTrue(maxTotal > 0 && maxTotal <= 16 && freeze.path("allowedConcreteContractClasses").isEmpty(),
                 "[ARCH-GUARD-S14] No concrete implementation exemptions are permitted in :contracts.");
 
         int maxNamed = freeze.path("maxNamedContractsTypes").asInt();
-        assertTrue(maxNamed > 0 && maxNamed <= 87, "[ARCH-GUARD-S13] Freeze all named types, including nested contracts.");
-        verifyContracts(Path.of(System.getProperty("server.api.contracts")), maxTotal, maxNamed);
+        assertTrue(maxNamed > 0 && maxNamed <= 30, "[ARCH-GUARD-S13] Freeze all named types, including nested contracts.");
+        int maxClasses = freeze.path("maxContractClassFiles").asInt();
+        assertTrue(maxClasses >= maxNamed && maxClasses <= 30, "[ARCH-GUARD-S13] Physical type budget");
+        Path output = Path.of(System.getProperty("server.api.contracts"));
+        verifyContracts(output, maxTotal, maxNamed, maxClasses);
+        var core = new ClassFileImporter().importPath(output);
+        assertTrue(core.stream().noneMatch(JavaClass::isAnonymousClass), "No anonymous core implementations");
+        var dialogue = Path.of(System.getProperty("server.api.contracts-dialogue"));
+        verifyContracts(dialogue, 6, 31, 32, Set.of("com.autovoice.server.contracts.dialogue"), core);
+        verifyContracts(Path.of(System.getProperty("server.api.contracts-tools")), 4, 13, 13,
+                Set.of("com.autovoice.server.contracts.tools"), core);
+        verifyContracts(Path.of(System.getProperty("server.api.contracts-asr")), 4, 4, 5,
+                Set.of("com.autovoice.server.contracts.asr"), core);
+        String speech = "com.autovoice.server.businesscatalog.speech";
+        Path speechOutput = Path.of(System.getProperty("server.api.business-catalog"), speech.replace('.', '/'));
+        verifyContracts(speechOutput, 9, 13, 15, Set.of(speech), new ClassFileImporter().importPaths(output, dialogue));
     }
 
     /** A final reference is not necessarily a constant. Check retained state, not method locals. */
@@ -308,26 +324,38 @@ class ServerArchitectureGuardTest {
                 .contains(name)) return false; // ContractCollections verifies each actual write.
         if (type.isInterface() && type.equals(field.getOwner())) return false; // stateless SPI constants
         // Only the actual request lease may retain its release callback and executing port.
-        if (field.getOwner().isEquivalentTo(com.autovoice.server.contracts.ToolExecutor.ToolProvider.Request.class)
-                && (type.isEquivalentTo(com.autovoice.server.contracts.ToolExecutor.class)
+        if (field.getOwner().isEquivalentTo(com.autovoice.server.contracts.tools.ToolExecutor.ToolProvider.Request.class)
+                && (type.isEquivalentTo(com.autovoice.server.contracts.tools.ToolExecutor.class)
                     || type.isEquivalentTo(Runnable.class))) return false;
-        if (field.getOwner().isEquivalentTo(com.autovoice.server.contracts.ToolCallTrace.Scoped.class)
+        if (field.getOwner().isEquivalentTo(com.autovoice.server.contracts.tools.ToolCallTrace.Scoped.class)
                 && (type.isEquivalentTo(com.autovoice.server.contracts.StageGate.class)
-                    || type.isEquivalentTo(com.autovoice.server.contracts.ToolCallTrace.class))) return false;
+                    || type.isEquivalentTo(com.autovoice.server.contracts.tools.ToolCallTrace.class))) return false;
         if (type.isEquivalentTo(com.autovoice.server.contracts.SemanticCandidate.Result.class)
-                || type.isEquivalentTo(com.autovoice.server.contracts.DialogueProposal.Directive.class)) return false;
+                || type.isEquivalentTo(com.autovoice.server.contracts.dialogue.DialogueProposal.Directive.class)) return false;
         return true;
     }
 
     private static void verifyContracts(Path output, int maxTotal) {
-        verifyContracts(output, maxTotal, 87);
+        verifyContracts(output, maxTotal, 35, 35);
     }
 
-    private static void verifyContracts(Path output, int maxTotal, int maxNamed) {
+    private static void verifyContracts(Path output, int maxTotal, int maxNamed, int maxClasses) {
+        verifyContracts(output, maxTotal, maxNamed, maxClasses, Set.of("com.autovoice.server.contracts",
+                "com.autovoice.server.contracts.telemetry"), List.of());
+    }
+
+    private static void verifyContracts(Path output, int maxTotal, int maxNamed, int maxClasses,
+            Set<String> packages, Iterable<JavaClass> dependencies) {
         var contracts = new ClassFileImporter().importPath(output);
+        try (var files = Files.walk(output)) {
+            long count = files.filter(f -> f.toString().endsWith(".class")).count();
+            assertTrue(count == contracts.size() && count <= maxClasses,
+                    "[ARCH-GUARD-S13] physical class files " + count + ", imported " + contracts.size()
+                    + ", budget " + maxClasses + ". Count every nested, local and anonymous implementation.");
+        } catch (IOException e) {
+            throw new java.io.UncheckedIOException(e);
+        }
         var topLevelContracts = contracts.stream().filter(JavaClass::isTopLevelClass).toList();
-        var packages = Set.of("com.autovoice.server.contracts",
-                "com.autovoice.server.contracts.telemetry");
         for (var type : contracts) {
             assertTrue(packages.contains(type.getPackageName()),
                     "[ARCH-GUARD-S13] Move foreign package out of :contracts: " + type.getName());
@@ -344,6 +372,7 @@ class ServerArchitectureGuardTest {
                 + " exceeds " + maxNamed + ". Remediation: move domain types to their owning module.");
         Set<String> values = contracts.stream().filter(type -> type.isRecord() || type.isEnum())
                 .map(JavaClass::getName).collect(java.util.stream.Collectors.toSet());
+        for (var type : dependencies) if (type.isRecord() || type.isEnum()) values.add(type.getName());
         ContractCollections.verify(output, values);
         List<String> unexpectedConcrete = new ArrayList<>();
         for (JavaClass clazz : contracts) {
@@ -351,10 +380,10 @@ class ServerArchitectureGuardTest {
             boolean isPureContract = (clazz.isAnonymousClass() && clazz.getFields().stream().allMatch(field ->
                     field.getModifiers().contains(com.tngtech.archunit.core.domain.JavaModifier.SYNTHETIC)
                     && field.getModifiers().contains(com.tngtech.archunit.core.domain.JavaModifier.FINAL)))
-                    || clazz.isInterface()
+                    || (clazz.isInterface() && !clazz.isAnnotation())
                     || clazz.isEnum()
                     || clazz.isRecord()
-                    || clazz.isAssignableTo(Throwable.class);
+                    || clazz.isAssignableTo(Exception.class);
             boolean mutable = clazz.getFields().stream().anyMatch(field -> retainsState(field, values));
             if (!isPureContract || mutable) {
                 unexpectedConcrete.add(clazz.getName());
@@ -364,6 +393,24 @@ class ServerArchitectureGuardTest {
                 "[ARCH-GUARD-S14] New concrete implementation class(es) added to :contracts: " + unexpectedConcrete +
                         ". Remediation: :contracts only accepts interfaces, records, enums, or exceptions. " +
                         "Move concrete logic/catalogs out of :contracts (never add to contracts-freeze.json).");
+    }
+
+    @Test void nestedAndAnonymousContractsConsumeTheBudget(@org.junit.jupiter.api.io.TempDir Path root) throws Exception {
+        for (String kind : List.of("named", "anonymous")) {
+            var dir = Files.createDirectory(root.resolve(kind));
+            var file = dir.resolve("Probe.java");
+            var source = new StringBuilder("package com.autovoice.server.contracts; public interface Probe {");
+            for (int i = 0; i < 35; i++) {
+                source.append(kind.equals("named") ? "interface Nested" + i + " {}"
+                        : "Probe callback" + i + " = new Probe() {};");
+            }
+            Files.writeString(file, source.append("}").toString());
+            assertTrue(javax.tools.ToolProvider.getSystemJavaCompiler().run(null, null, null,
+                    "-proc:none", "-d", dir.toString(), file.toString()) == 0);
+            var failure = org.junit.jupiter.api.Assertions.assertThrows(AssertionError.class,
+                    () -> verifyContracts(dir, 35));
+            assertTrue(failure.getMessage().contains("S13"), failure.getMessage());
+        }
     }
 
     @Test void freezeRejectsForeignAndNestedImplementations(@org.junit.jupiter.api.io.TempDir Path dir) throws Exception {
@@ -380,6 +427,8 @@ class ServerArchitectureGuardTest {
 
     @org.junit.jupiter.params.ParameterizedTest
     @org.junit.jupiter.params.provider.ValueSource(strings = {
+            "@interface ExtraMetadata {}",
+            "class ErrorState extends Error {}",
             "enum Policy { ONE; final java.util.concurrent.atomic.AtomicInteger n = new java.util.concurrent.atomic.AtomicInteger(); int nextDecision(){return n.incrementAndGet();} }",
             "java.util.concurrent.atomic.AtomicBoolean flag = new java.util.concurrent.atomic.AtomicBoolean();",
             "enum Policy { ONE; final java.util.List<String> cache = new java.util.ArrayList<>(); }",
@@ -559,7 +608,7 @@ class ServerArchitectureGuardTest {
         return out.toString();
     }
 
-    private static Path locateRepoRoot() {
+    static Path locateRepoRoot() {
         Path dir = Path.of("").toAbsolutePath();
         for (int depth = 0; depth < 6 && dir != null; depth++, dir = dir.getParent()) {
             if (Files.isRegularFile(dir.resolve("shared/architecture/contracts-freeze.json"))) {

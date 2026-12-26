@@ -166,8 +166,8 @@ class ExecutionBudgetTest {
         var executor = new RequestToolExecutor(call -> {
             new CountDownLatch(1).await(); return "unreachable";
         }, (call, error) -> error.toString(), ToolExecutionPolicy.declared(List.of(
-                new com.autovoice.server.contracts.FunctionTool("get_place", "", "{}",
-                        com.autovoice.server.contracts.ToolExecutionTraits.INDEPENDENT_QUERY))), runtime);
+                new com.autovoice.server.contracts.tools.FunctionTool("get_place", "", "{}",
+                        com.autovoice.server.contracts.tools.ToolExecutionTraits.INDEPENDENT_QUERY))), runtime);
         assertThrows(TimeoutException.class, () -> budget.run(() -> executor.execute(List.of(
                 new AgentToolCall("1", "get_place", "{}"),
                 new AgentToolCall("2", "get_place", "{}")), budget), () -> {}));

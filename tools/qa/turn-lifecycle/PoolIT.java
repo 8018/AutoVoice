@@ -6,6 +6,8 @@ import com.fasterxml.jackson.databind.ObjectMapper;
 import com.autovoice.server.llm.DeepSeekLlmProvider;
 import com.autovoice.server.arbitration.*;
 import com.autovoice.server.contracts.*;
+import com.autovoice.server.contracts.dialogue.LlmProvider;
+import com.autovoice.server.contracts.dialogue.Reply;
 import com.autovoice.server.contracts.telemetry.TelemetryRecorder;
 import com.autovoice.server.gateway.SegmentPipeline;
 import com.autovoice.server.speechclassic.ClassicOnlineSpeechProvider;

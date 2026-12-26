@@ -1,9 +1,9 @@
 package com.autovoice.server.navigationcap;
 
-import com.autovoice.server.contracts.FunctionTool;
+import com.autovoice.server.contracts.tools.FunctionTool;
 import com.autovoice.server.contracts.StageGate;
-import com.autovoice.server.contracts.FunctionTool.ToolCapability;
-import com.autovoice.server.contracts.ToolExecutor.ToolFailure;
+import com.autovoice.server.contracts.tools.FunctionTool.ToolCapability;
+import com.autovoice.server.contracts.tools.ToolExecutor.ToolFailure;
 import com.autovoice.server.navigationcap.NavigationPlaceConstraintService.Constraints;
 import com.autovoice.server.navigationcap.NavigationPoiParsingSupport.Candidate;
 import com.autovoice.server.navigationcap.NavigationPoiParsingSupport.CandidateKey;

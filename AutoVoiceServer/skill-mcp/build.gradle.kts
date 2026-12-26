@@ -16,6 +16,7 @@ dependencyManagement {
 dependencies {
     implementation(project(":contracts-invite"))
     api(project(":contracts"))
+    api(project(":contracts-tools"))
     api(project(":contracts-skill"))
     implementation(project(":agent-loop"))
     testImplementation(project(":capability-navigation"))

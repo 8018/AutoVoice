@@ -5,6 +5,7 @@ dependencies {
     testImplementation(libs.jackson.databind)
     implementation(project(":content-safety"))
     api(project(":contracts"))
+    api(project(":contracts-dialogue"))
     testImplementation(libs.junit)
 }
 tasks.test { useJUnitPlatform() }
