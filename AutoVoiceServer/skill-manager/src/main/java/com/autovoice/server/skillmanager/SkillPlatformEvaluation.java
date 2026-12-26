@@ -142,7 +142,7 @@ final class SkillPlatformEvaluation {
         if (task.cancelled() || !Set.of("queued", "running").contains(task.status())) return task;
         Candidate candidate = store.candidate(task.candidateHash());
         if (candidate == null) throw missing("缺少候选");
-        RuntimeManifest baseline = manifests.manifestForHash(candidate.baseHash());
+        RuntimeManifest baseline = manifests.evaluationBaseline(candidate);
         RuntimeManifest candidateManifest = candidate.manifest();
         if (baseline == null) throw missing("缺少冻结基线");
         String dependency = task.plan().path("dependencyHash").asText(dependencyHash(candidate));
@@ -158,6 +158,8 @@ final class SkillPlatformEvaluation {
                 for (var row : suites.read(task.suiteHash())) suiteCases.put(row.caseId(), row);
             } catch (Exception e) { throw missing("缺少冻结用例集"); }
         }
+        String baselinePrompt = manifests.promptForManifest(manifests.manifestForHash(candidate.baseHash()), "business");
+        String candidatePrompt = manifests.promptForManifest(candidateManifest, "business");
         boolean cancelled = false;
         for (var item : task.items()) {
             TaskView current = store.task(taskId);
@@ -172,7 +174,7 @@ final class SkillPlatformEvaluation {
             }
             boolean armBaseline = "baseline".equals(item.arm());
             var manifest = armBaseline ? baseline : candidateManifest;
-            String prompt = manifests.promptForManifest(manifest, "business");
+            String prompt = armBaseline ? baselinePrompt : candidatePrompt;
             long start = System.nanoTime();
             boolean unavailable = armBaseline && "regression".equals(task.purpose())
                     && newlyRouted(test, baseline, candidateManifest);
@@ -356,7 +358,7 @@ final class SkillPlatformEvaluation {
             var names = new HashSet<String>();
             changes.fieldNames().forEachRemaining(names::add);
             for (String name : names) {
-                if (!Set.of("skills", "prompts", "connections", "tools", "rollbackTo", "initial").contains(name))
+                if (!Set.of("skills", "prompts", "connections", "tools", "rollbackTo", "initial", "recoveryBuild").contains(name))
                     blockers.add("unsupported_change_type:" + name);
             }
         }
@@ -396,6 +398,9 @@ final class SkillPlatformEvaluation {
             blockers.add("invalid_or_missing_suite");
             return new Readiness(false, List.copyOf(blockers), acceptedTask, "冻结用例集缺失", task.status(), List.of());
         }
+        var baseline = manifests.evaluationBaseline(candidate);
+        if (baseline == null) return new Readiness(false, List.of("baseline_unavailable"), acceptedTask,
+                "冻结基线缺失或撤销水位变化", task.status(), List.of());
         // Formal minimum set cannot be removed or weakened under the same case ID.
         for (var entry : EvaluationPlanCompiler.CRITICAL.entrySet()) {
             var minimum = entry.getValue();
@@ -432,7 +437,7 @@ final class SkillPlatformEvaluation {
         for (var row : cases) {
             for (String arm : List.of("baseline", "candidate")) {
                 boolean oldPositive = !EvaluationPlanCompiler.CRITICAL.containsKey(row.caseId()) && row.group().equals("target")
-                        && !("baseline".equals(arm) && newlyRouted(row, manifests.manifestForHash(candidate.baseHash()), candidate.manifest()))
+                        && !("baseline".equals(arm) && newlyRouted(row, baseline, candidate.manifest()))
                         && (arm.equals("baseline") == !rollback);
                 for (int trial = 0; trial < 3; trial++) {
                     for (String mode : List.of("replay", "model")) {
@@ -441,7 +446,6 @@ final class SkillPlatformEvaluation {
                         var item = items.get(k);
                         if (item == null) { blockers.add("missing_evidence:" + k); missingItems.add(k); continue; }
                         if (!"passed".equals(item.status())) {
-                            if ("passed".equals(item.status())) continue;
                             // Read the frozen report to distinguish the single allowed old-positive gap.
                             JsonNode report = report(item.reportSeq());
                             boolean onlyMissingPositive = oldPositive && report != null
@@ -464,11 +468,12 @@ final class SkillPlatformEvaluation {
                             blockers.add("evidence_not_accepted:" + k);
                         acceptedEvidence.add(new EvidenceView(task.taskId(), row.caseId(), arm, mode, trial,
                                 item.reportSeq(), candidate.candidateHash(), candidate.baseHash(), task.suiteHash(),
-                                dependency, body.path("status").asText(), item.evidenceHash(), true, clock.getAsLong()));
+                                dependency, body.path("status").asText(), item.evidenceHash(), true, task.createdAt()));
                     }
                 }
             }
         }
+        reporting().verifyStoredEvidence(acceptedEvidence, blockers);
         // Gain/stability description uses the same batch; it never substitutes pass/fail.
         String summary = blockerSummary(blockers);
         boolean ready = blockers.isEmpty();
@@ -478,7 +483,7 @@ final class SkillPlatformEvaluation {
 
     private void checkSingle(Candidate candidate, SkillRevision revision, String dependency,
                              List<String> blockers, List<EvidenceView> evidence) {
-        reporting().checkSingle(candidate, revision, dependency, blockers, evidence, this::versionsCurrent, clock);
+        reporting().checkSingle(candidate, revision, dependency, blockers, evidence, this::versionsCurrent);
     }
 
     private static String key(String caseId, String arm, String mode, int trial) {

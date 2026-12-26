@@ -53,7 +53,7 @@ record EvaluationPlanCompiler(SkillPlatformStore store, PlatformManifests manife
         if (!Set.of("regression", "single", "chat", "tool-validation").contains(purpose))
             throw bad("不支持的测试目的 " + purpose);
         if ("chat".equals(purpose)) throw bad("聊天验证使用独立接口");
-        RuntimeManifest baseline = manifests.manifestForHash(candidate.baseHash());
+        RuntimeManifest baseline = manifests.evaluationBaseline(candidate);
         RuntimeManifest candidateManifest = candidate.manifest();
         if (baseline == null) throw missing("缺少冻结基线");
         String dependency = dependencyHash(candidate);

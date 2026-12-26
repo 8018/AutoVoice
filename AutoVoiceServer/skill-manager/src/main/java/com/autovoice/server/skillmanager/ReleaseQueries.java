@@ -46,7 +46,7 @@ record ReleaseQueries(SkillPlatformStore store, PlatformManifests manifests, Run
     }
 
     ReleaseView observe(ReleaseView row, List<String> members, LiveHealth health) {
-        return row.observed(new LiveHealth(health.state(), health.targets(), health.anomalies(), blocker(row, members)));
+        return row.observed(new LiveHealth(health.state(), health.targets(), health.anomalies(), blocker(row, members), "", ""));
     }
 
     private ReleaseView latest(ReleaseView row, List<String> members, RuntimeManifestClient.Status status) {
@@ -56,7 +56,25 @@ record ReleaseQueries(SkillPlatformStore store, PlatformManifests manifests, Run
             throw SkillPlatformRules.conflict("清单与发布记录不一致");
         if (!"active".equals(row.status())) transitions.inspectPending(row.seq(), members);
         var health = ReleaseTransitions.health(row, desired, members, status, clock.getAsLong());
-        return observe(row, members, health);
+        var result = observe(row, members, health);
+        if (!"active".equals(row.status()) || !result.liveHealth().feedBlocker().isEmpty()
+                || !health.anomalies().isEmpty() || status == null || !"pending".equals(status.state())
+                || status.instances() == null || status.instances().size() != row.targets().size()
+                || status.instances().isEmpty()) return result;
+        var build = status.instances().getFirst().buildSha();
+        if (build == null || !build.matches("[0-9a-fA-F]{40}|[0-9a-fA-F]{64}")) return result;
+        boolean revoked = new PublishedConnections(store).revoked(desired);
+        if (!revoked && build.equals(desired.buildSha())) return result;
+        var expected = revoked ? manifests.recoveryBaseline(desired, build)
+                : PlatformManifests.onBuild(desired, build, manifests.promptForManifest(desired, "business"),
+                    manifests.promptForManifest(desired, "chat"));
+        String reason = revoked ? "credential_revoked" : "candidate_digest_changed";
+        for (var receipt : status.instances()) {
+            if (!"pending".equals(receipt.state()) || !reason.equals(receipt.reason())
+                    || receipt.snapshotVersion() < 1 || !ReleaseTransitions.matches(expected, receipt)) return result;
+        }
+        return row.observed(new LiveHealth(health.state(), health.targets(), health.anomalies(), "",
+                revoked ? "" : build, revoked ? build : ""));
     }
 
     List<ReleaseView> releases() {

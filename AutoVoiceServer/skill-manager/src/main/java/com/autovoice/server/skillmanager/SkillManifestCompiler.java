@@ -285,6 +285,10 @@ final class SkillManifestCompiler {
         var toolDeps = dependency.putObject("tools");
         new TreeMap<>(toolRevisionKeys).forEach(toolDeps::put);
         if (!promptRevisions.isEmpty()) dependency.set("promptRevisions", promptRevisions);
+        if (rawChanges != null && rawChanges.has("recoveryBuild")) {
+            dependency.put("recoveryBuild", buildSha);
+            dependency.set("revocations", JSON.valueToTree(new TreeMap<>(store.revocationWatermarks())));
+        }
         dependency.set("changes", changes);
         dependency.set("routes", JSON.valueToTree(sortedRoutes));
         dependency.set("prompts", JSON.valueToTree(Map.of("business", businessPrompt, "chat", chatPrompt)));
