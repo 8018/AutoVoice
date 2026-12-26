@@ -13,6 +13,20 @@
 | D5 | 两个 shared 组件仍由四个直接入口按制品消费。校验越界、重复、延迟挂载与导出负例。遥测 Web 覆盖率去除测试和初始化夹具，保持原有生产阈值。构建后比对 JAR 和 HTTP 输出。 |
 | D6 | 七个指定服务及拆分协作者受 600 行守护。全仓第一方业务源码含样式、脚本及原生源文件受 800 行守护，测试、文档和构建产物单列。遥测样式按原顺序拆为九组。RNNoise 的两个生成表和 SIMD 头仅在路径和标准化内容摘要都匹配时识别为第三方，改动即纳入；大小豁免仍只含 OfflineRecognizer。 |
 
+### D3 契约迁移与计数
+
+对话、工具、ASR 各自只依赖核心项目。这样工具消费者不必引入回复模型，流式识别的取消和超时实现也不会进入核心。原有模块之间的禁边保持不变。模块图的 `allowedProjects` 限制传递闭包，`directConsumers` 列出实际需要直接声明的使用方。S26 对照 Gradle 声明与生产字节码，S17 检查 API 导出范围。
+
+| 位置 | 顶层 / 具名 / 全部 class | 迁移方式 |
+|---|---|---|
+| `:contracts` | 16 / 30 / 30 | 保留跨域值、会话及遥测端口。WireSnapshot 封装传输值快照，Jackson 仅导出 annotations。 |
+| `:contracts-dialogue` | 6 / 31 / 32 | 迁入 `contracts.dialogue`。改用 `Reply.fromCandidate` 和 `BusinessDialogue.parseMemory`。 |
+| `:contracts-tools` | 4 / 13 / 13 | 迁入 `contracts.tools`。由 LLM 侧 `TerminalToolInvocation` 识别终态回复。 |
+| `:contracts-asr` | 4 / 4 / 5 | 迁入 `contracts.asr`。保留流式 Future 的取消、超时语义。 |
+| `:business-catalog` 的 `businesscatalog.speech` | 9 / 13 / 15 | 语音流、结果、音频和操作回调与已有语音端口同包。 |
+
+S13、S14 按编译输出核算，匿名和编译器生成的 class 计入最后一列。核心三个阈值只降不升。S20 与隔离编译检查完整公开签名，R11 另用手写消费方验证实际调用。
+
 ### 本轮反例与永久回归
 
 | 编号 | 验证入口与要求 |
