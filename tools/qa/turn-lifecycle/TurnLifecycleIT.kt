@@ -1,12 +1,13 @@
 package review
-import com.autovoice.voicebusiness.VoiceBusinessService
+import com.autovoice.dm.VoiceBusinessService
 import com.autovoice.voiceengine.api.*
-import com.autovoice.tts.*
-import com.autovoice.business.BusinessHandler
+import com.autovoice.tts.api.*
+import com.autovoice.business.api.BusinessHandler
 import com.autovoice.common.*
 import com.autovoice.gatewayclient.GatewayClient
 import com.autovoice.gatewayclient.OkHttpGatewaySocketTransport
 import com.autovoice.voiceengine.arbiter.*
+import com.autovoice.voiceengine.api.arbiter.DecisionSink
 import com.autovoice.voiceengine.request.CandidateCoordinator
 import com.autovoice.voiceengine.cloud.CloudNluEngine
 import com.autovoice.voicecore.*
@@ -322,7 +323,7 @@ suspend fun testTurns(p: Peer) {
     p.speech.beginStreamingTurn(voice) {true}
     p.speech.appendStreamingAudio(ByteArray(3200))
     p.speech.commitStreamingTurn(voice)
-    p.speech.finishStreamingTurn(voice)
+    p.speech.finishStreamingTurn(voice) { true }
     val answer = withTimeout(5000) {p.speech.run(ByteArray(3200), p.name+"voice")}
     check((answer as TextReply).text=="done")
     check(p.sid()==sid)
@@ -422,7 +423,7 @@ suspend fun testReverse(replay: Boolean) {
         p.speech.beginStreamingTurn(a) {true}
         p.speech.appendStreamingAudio(ByteArray(640))
         p.speech.commitStreamingTurn(a)
-        p.speech.finishStreamingTurn(a)
+        p.speech.finishStreamingTurn(a) { true }
         withTimeout(5000) {p.speech.run(ByteArray(640), a)}
         val oldSeg = p.bridge.segmentForTurn(a)!!
         p.hold(b)
@@ -485,9 +486,10 @@ suspend fun testPcm() {
             val pcm = ByteArray(32000) {if (slow) 42 else 1}
             repeat(10) {route.appendStreamingAudio(pcm.copyOfRange(it*3200, it*3200+3200))}
             coord.confirmTurn(id)
-            route.finishStreamingTurn(id)
+            val submitted = java.util.concurrent.atomic.AtomicBoolean()
+            route.finishStreamingTurn(id) { submitted.get() }
             check(coord.appendCloudSegment(id, pcm))
-            check(coord.submitTurn(id, ByteArray(32)))
+            check(coord.submitTurn(id, ByteArray(32)) { submitted.set(true) })
             if (slow) {
                 // Hybrid may emit pending before ASR has even started the model.
                 eventually { id in p.pending && waiting.containsKey("holdaudio${id.drop(1)}") }
@@ -805,9 +807,10 @@ suspend fun checkDm(p:Peer) {
         eventually {p.bridge.segmentForTurn(b)==null && Snapshot.reservations(p)==0}
         val bc=(System.nanoTime()-t2)/1000000
         check(ab<=1000 && bc<=1000)
-        p.speech.finishStreamingTurn(c)
+        val submitted = java.util.concurrent.atomic.AtomicBoolean()
+        p.speech.finishStreamingTurn(c) { submitted.get() }
         check(p.coord.appendCloudSegment(c,pcm))
-        check(p.coord.submitTurn(c,pcm){dm.conversation.onInputFinalized(c)})
+        check(p.coord.submitTurn(c,pcm){ submitted.set(true); dm.conversation.onInputFinalized(c) })
         eventually {output.spoken.any{it.first==c}}
         waiting.getValue("holda").complete(SReply.ofText("late"))
         waiting.getValue("holdb").complete(SReply.ofText("late"))

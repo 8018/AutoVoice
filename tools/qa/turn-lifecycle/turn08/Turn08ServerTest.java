@@ -1,7 +1,5 @@
 package com.autovoice.server.gateway;
 
-import com.autovoice.server.businesscatalog.speech.OnlineSpeechProvider;
-import com.autovoice.server.businesscatalog.speech.OnlineTextProvider;
 import com.autovoice.server.contracts.*;
 import com.autovoice.server.nlu.NluService;
 import com.autovoice.server.session.SessionRegistry;

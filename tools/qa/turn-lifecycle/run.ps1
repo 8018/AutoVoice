@@ -62,12 +62,12 @@ try {
         & "./$dir/$root/gradlew.bat" -p "$dir/$root" @base @tasks
     }
     Build-Root cloud $server AutoVoiceServer @("-PvoiceBackend=$Backend",':app:reviewPaths')
-    $paths = @('.')
+    # Spring Boot hosts the loopback process. Its SLF4J 2 API must precede Android's transitive 1.7 API.
+    $paths = @('.', (Get-Content -Raw cloud/app.cp))
     if ($Suite -in 'smoke','compat','load','ledger') {
         Build-Root device $client AutoVoice @(':common:reviewPaths',':engine:reviewPaths',':dm:reviewPaths')
         $paths += (Get-Content -Raw device/common.cp),(Get-Content -Raw device/engine.cp),(Get-Content -Raw device/dm.cp)
     }
-    $paths += Get-Content -Raw cloud/app.cp
     $cp = (($paths -split ';' | Select-Object -Unique | Where-Object { Test-Path -LiteralPath $_ }) -join ';').Replace('\','/')
     "-cp `"$cp`"" | Set-Content runtime.args
     if ($Suite -in 'smoke','compat','load','ledger') {
@@ -82,6 +82,18 @@ try {
         "-cp `"$compiler`" org.jetbrains.kotlin.cli.jvm.K2JVMCompiler -no-stdlib -no-reflect -jvm-target 21 -cp `"$cp`" -d . TurnLifecycleIT.kt Load.kt ClientAdapter.kt" | Set-Content build.args
         Copy-Item "$PSScriptRoot/TurnLifecycleIT.kt","$PSScriptRoot/Load.kt" .
         $baseline = 'ea83ea0cfebedd1e3af518d1e9904a66980bd1cd'
+        # Only adapt the temporary probe to the frozen pre-split client/server APIs.
+        $probe = Get-Content -Raw TurnLifecycleIT.kt
+        if ($client -eq $baseline) {
+            $probe = $probe.Replace('dm.VoiceBusinessService','voicebusiness.VoiceBusinessService').
+                Replace('tts.api.*','tts.*').Replace('business.api.BusinessHandler','business.BusinessHandler').
+                Replace('voiceengine.api.arbiter.DecisionSink','voiceengine.arbiter.DecisionSink')
+            $probe = $probe -replace '(finishStreamingTurn\(\w+\)) \{ (true|submitted\.get\(\)) \}', '$1'
+        }
+        if ($server -eq $baseline) {
+            $probe = $probe.Replace('businesscatalog.speech.OnlineSpeechProvider','contracts.OnlineSpeechProvider')
+        }
+        Set-Content TurnLifecycleIT.kt $probe -Encoding utf8
         $adapter = if ($client -eq $baseline -or $Suite -eq 'smoke') { 'Legacy' } else { 'Terminal' }
         Copy-Item "$PSScriptRoot/${adapter}Client.kt" ClientAdapter.kt
         java -XX:TieredStopAtLevel=1 '@build.args'
