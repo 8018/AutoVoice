@@ -49,7 +49,8 @@ internal class AmapStartPolicy(private val stops: List<String>, private val dead
     fun startControl(description: String?, clickable: Boolean) = clickable && description != null &&
         normalize(description) in setOf("开始导航", "开始导航,按钮", "开始导航按钮")
 
-    fun expired(now: Long) = consumed || now >= deadline
+    fun withinDeadline(now: Long) = now < deadline
+    fun expired(now: Long) = consumed || !withinDeadline(now)
 
     enum class Header { MATCH, PARKING_REDIRECT, INCOMPLETE, ORDER_OR_NAME, COUNT, INVALID }
 

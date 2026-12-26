@@ -20,10 +20,7 @@ internal interface AndroidNavigationMap : NavigationMapPort {
     fun releaseView(view: View)
 }
 
-internal interface MapStartJournal {
-    fun read(): PendingMapStart?
-    fun write(value: PendingMapStart?): Boolean
-}
+internal typealias MapStartJournal = com.autovoice.business.navigation.MapStartStore
 
 /** Persist before a physical call. A failed write cannot grant permission to call the SDK. */
 internal class AndroidMapStartJournal(context: Context) : MapStartJournal {

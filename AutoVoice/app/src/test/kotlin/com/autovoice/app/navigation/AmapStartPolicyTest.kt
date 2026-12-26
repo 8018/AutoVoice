@@ -5,6 +5,15 @@ import org.junit.jupiter.api.Assertions.*
 import org.junit.jupiter.api.Test
 
 class AmapStartPolicyTest {
+    @Test fun aClaimDoesNotExtendThePhysicalGestureDeadline() {
+        val claim = AmapStartPolicy(listOf("公园", "车站"), 100)
+        claim.observe(98, 1)
+        assertTrue(claim.claim(99, 1))
+        assertTrue(claim.withinDeadline(99))
+        assertFalse(claim.withinDeadline(100))
+        assertEquals(AmapStartPolicy.Retry.STOP, claim.retry(101, 1))
+    }
+
     private val policy = AmapStartPolicy(listOf("公园", "车站"), 100)
     private val labels = listOf(Label("过路费10元 途经点1个", 1811), Label("起点，我的位置", 139),
         Label("途经点，公园", 232), Label("终点，车站", 295), Label("添加途经点，按钮", 215))
