@@ -1,5 +1,7 @@
 package com.autovoice.server.gateway;
 
+import com.autovoice.server.app.GatewayModelTransport;
+
 import com.autovoice.server.businesscatalog.speech.OnlineSpeechProvider;
 import com.autovoice.server.speechqwenomni.TurnIndex;
 
@@ -311,7 +313,7 @@ class ProviderAuthorityTest {
                 for (int i=0; i<reads.getCorePoolSize(); i++) runtime.submitToolRead(release::join);
             }
             var http = new OkHttpClient.Builder().proxy(java.net.Proxy.NO_PROXY).build();
-            var deep = new com.autovoice.server.llm.DeepSeekLlmProvider(http,"test",
+            var deep = new com.autovoice.server.llm.DeepSeekLlmProvider(new GatewayModelTransport(http),"test",
                     "http://127.0.0.1:"+server.getPort()+"/chat/completions", (id,event) -> {
                         if (stage.equals("afterTool") && "tool".equals(event.payload().get("phase"))) {
                             entered.complete(null);

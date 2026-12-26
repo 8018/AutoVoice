@@ -1,5 +1,7 @@
 package com.autovoice.server.evaluation;
 
+import com.autovoice.server.app.GatewayModelTransport;
+
 import com.fasterxml.jackson.databind.JsonNode;
 import com.autovoice.server.businesscatalog.NavigationTurns;
 import com.autovoice.server.businesscatalog.context.RequestLocation;
@@ -69,7 +71,7 @@ final class EvaluationRunner {
                 // Even a preconfigured client cannot bypass the offline interceptor.
                 http.interceptors().addFirst(trace::model);
                 try (var runtime = new AgentExecutionRuntime();
-                     var model = new DeepSeekLlmProvider(NavigationModelPolicy.INSTANCE, http.build(),replay?"isolated":key,
+                     var model = new DeepSeekLlmProvider(NavigationModelPolicy.INSTANCE, new GatewayModelTransport(http.build()),replay?"isolated":key,
                         replay?"https://model.invalid/":endpoint,(id,event)->{},
                         trace.trace(BusinessToolAssembly.businessTools(registry)),
                         DeepSeekLlmProvider.DEFAULT_TOOL_LOOP_BUDGET_MS,null,null,runtime)) {

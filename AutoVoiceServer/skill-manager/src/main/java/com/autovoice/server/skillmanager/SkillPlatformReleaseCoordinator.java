@@ -17,6 +17,7 @@ import java.util.function.LongSupplier;
  */
 final class SkillPlatformReleaseCoordinator {
     private final ReleaseProjection projection;
+    private final ReleaseTransitions transitions;
     private final SkillCandidates candidates;
     // Serialize publication changes with initial baseline alignment, including refreshes from reads.
     private final PlatformManifests manifests;
@@ -34,6 +35,7 @@ final class SkillPlatformReleaseCoordinator {
                                     SkillWebhookNotifier notifier, LongSupplier clock) {
         this.manifests = manifests;
         this.legacy = legacy;
+        transitions = new ReleaseTransitions(store, manifests);
         projection = new ReleaseProjection(store, manifests, legacy, clock);
         this.store = store;
         this.compiler = compiler;
@@ -92,6 +94,7 @@ final class SkillPlatformReleaseCoordinator {
             store.setSetting("platform_desired_release_seq", Long.toString(next));
             store.addReleaseEvent(next, "build_confirmed", actor, SkillPlatformRules.safeSession(session), reason,
                     Map.of("oldBuild", active.buildSha(), "newBuild", expectedBuild, "targets", targets));
+            transitions.pending(next, targets);
             return null;
         });
         notifier.notifySkillChanged("platform");
@@ -151,7 +154,7 @@ final class SkillPlatformReleaseCoordinator {
         }
         if (runtime == null) throw SkillPlatformRules.conflict("无法核实目标实例");
         var status = runtime.status();
-        if (!"active".equals(status.state()) || status.instances().isEmpty()) {
+        if (status == null || !"active".equals(status.state()) || status.instances() == null || status.instances().isEmpty()) {
             throw SkillPlatformRules.conflict("目标实例未处于一致生效基线");
         }
         RuntimeManifest installedBaseline = null;
@@ -160,19 +163,16 @@ final class SkillPlatformReleaseCoordinator {
         }
         var targets = new TreeSet<String>();
         for (var receipt : status.instances()) {
-            boolean hashMatch = active.contentHash().equals(receipt.contentHash())
-                    || (activeSeq == 0 && installedBaseline != null
-                        && installedBaseline.contentHash().equals(receipt.contentHash()));
-            boolean buildMatch = active.buildSha().equals(receipt.buildSha())
-                    || (activeSeq == 0 && installedBaseline != null
-                        && installedBaseline.buildSha().equals(receipt.buildSha()));
-            if (!"active".equals(receipt.state()) || !hashMatch || !buildMatch) {
+            if (!"active".equals(receipt.state()) || !(ReleaseTransitions.matches(active, receipt)
+                    || (activeSeq == 0 && ReleaseTransitions.matches(installedBaseline, receipt)))) {
                 throw SkillPlatformRules.conflict("目标实例摘要或构建与基线不一致: " + receipt.instanceId());
             }
             if (!targets.add(receipt.instanceId())) {
                 throw SkillPlatformRules.conflict("目标实例重复: " + receipt.instanceId());
             }
         }
+        if (!List.copyOf(targets).equals(runtime.instanceIds().stream().sorted().toList()))
+            throw SkillPlatformRules.conflict("目标成员已变化，请重新核对并确认");
         if (request.targetIds() != null && !request.targetIds().isEmpty()
                 && !new TreeSet<>(request.targetIds()).equals(targets)) {
             throw SkillPlatformRules.conflict("目标成员已变化，请重新核对并确认");
@@ -205,6 +205,7 @@ final class SkillPlatformReleaseCoordinator {
                             "reportSetHash", RuntimeManifest.sha256(canonical(
                                     readiness.evidence().stream().map(EvidenceView::reportSeq).sorted().toList())),
                             "targets", List.copyOf(targets), "taskId", Objects.toString(readiness.taskId(), "")));
+            transitions.pending(seq, List.copyOf(targets));
             return release;
         });
         notifier.notifySkillChanged("platform");
@@ -244,11 +245,13 @@ final class SkillPlatformReleaseCoordinator {
 
     boolean bookkeepingReleaseAllowed() {
         var releases = store.releases();
-        if (releases.isEmpty()) return true;
+        if (releases.isEmpty()) return manifests.activeReleaseSeq() == 0;
         var latest = releases.getFirst();
         long active = manifests.activeReleaseSeq();
-        if (latest.seq() <= active) return true;
-        return "active".equals(latest.status());
+        var baseline = manifests.activeManifest();
+        return latest.seq() == active && "active".equals(latest.status()) && baseline != null
+                && latest.releaseId().equals(baseline.releaseId()) && latest.contentHash().equals(baseline.contentHash())
+                && active == baseline.releaseSeq();
     }
 
     ReleaseView refreshReceipts(long seq) {
@@ -276,11 +279,10 @@ final class SkillPlatformReleaseCoordinator {
             });
         }
         if (runtime == null) return release;
-        var desired = manifests.parseManifest(release.manifestJson());
-        if (desired == null) return release;
+        var members = List.copyOf(runtime.instanceIds());
         var fixedTargets = release.targets().stream().map(TargetView::instanceId).toList();
         var status = runtime.status();
-        var receipts = status.instances() == null ? List.<RuntimeManifestClient.Receipt>of() : status.instances();
+        var receipts = status == null || status.instances() == null ? List.<RuntimeManifestClient.Receipt>of() : status.instances();
         var anomalies = new ArrayList<String>();
         var byId = new LinkedHashMap<String, RuntimeManifestClient.Receipt>();
         for (var receipt : receipts) {
@@ -295,78 +297,26 @@ final class SkillPlatformReleaseCoordinator {
         return legacy.transaction(() -> {
             var current = store.release(seq);
             if (store.latestReleaseSeq() != seq || "active".equals(current.status())) return current;
+            var checked = transitions.pending(seq, members);
+            var desired = checked.manifest();
+            if (!current.targets().equals(release.targets())) throw SkillPlatformRules.conflict("目标已变化");
             int activeCount = 0;
             boolean allUnverified = true;
             boolean anyMismatch = false;
             var states = new LinkedHashMap<String, Object>();
             for (var target : fixedTargets) {
-                var receipt = byId.get(target);
-                var existing = release.targets().stream().filter(t -> t.instanceId().equals(target)).findFirst().orElse(null);
-                var desiredSeq = existing == null ? seq : existing.desiredSeq();
-                var desiredHash = existing == null ? desired.contentHash() : existing.desiredHash();
-                var desiredReleaseId = existing == null ? release.releaseId() : existing.desiredReleaseId();
-                String state;
-                String reason = "";
-                String observedHash = "";
-                long observedSeq = 0;
-                String build = "";
-                long lastObserved = clock.getAsLong();
-                if (receipt == null) {
-                    state = "unverified";
-                    reason = "missing_instance";
-                } else {
-                    observedHash = receipt.contentHash() == null ? "" : receipt.contentHash();
-                    observedSeq = receipt.releaseSeq();
-                    build = receipt.buildSha() == null ? "" : receipt.buildSha();
-                    if (Set.of("unverified", "unreachable").contains(receipt.state())) {
-                        state = "unverified";
-                        reason = receipt.reason().isBlank() ? "unreachable" : receipt.reason();
-                        lastObserved = receipt.releaseSeq() > 0 ? clock.getAsLong() : 0;
-                    } else if (receipt.releaseSeq() > desiredSeq) {
-                        state = "mismatch";
-                        reason = "future_release_version";
-                        anyMismatch = true;
-                    } else if (receipt.releaseSeq() < desiredSeq) {
-                        state = "pending";
-                        reason = "stale_release_seq";
-                    } else if (desiredSeq != seq || desired.releaseSeq() != seq
-                            || !release.releaseId().equals(desiredReleaseId)
-                            || !release.releaseId().equals(desired.releaseId())
-                            || !release.releaseId().equals(receipt.releaseId())) {
-                        state = "mismatch";
-                        reason = "release_id_mismatch";
-                        anyMismatch = true;
-                    } else if (!desired.contentHash().equals(observedHash)
-                            || !release.contentHash().equals(desiredHash) || !release.contentHash().equals(observedHash)) {
-                        state = "mismatch";
-                        reason = "hash_mismatch";
-                        anyMismatch = true;
-                    } else if (!desired.buildSha().equals(build)) {
-                        state = "unverified";
-                        reason = "build_mismatch";
-                    } else if (!"active".equals(receipt.state()) && !"observed".equals(receipt.state())) {
-                        state = "pending";
-                        reason = receipt.reason().isBlank() ? "not_active" : receipt.reason();
-                    } else {
-                        state = "active";
-                    }
-                }
+                var observation = ReleaseTransitions.observe(target, desired, byId.get(target), clock.getAsLong());
+                String state = observation.state();
                 if ("active".equals(state)) activeCount++;
+                if ("mismatch".equals(state)) anyMismatch = true;
                 if (!"unverified".equals(state)) allUnverified = false;
-                states.put(target, state + (reason.isBlank() ? "" : ":" + reason));
-                store.saveTarget(seq, new TargetView(target, desiredHash, desiredSeq, desiredReleaseId, state,
-                        observedHash, observedSeq, build, reason, lastObserved,
-                        "active".equals(state) ? desiredSeq : 0, "active".equals(state) ? desiredHash : ""));
+                states.put(target, state + (observation.reason().isBlank() ? "" : ":" + observation.reason()));
+                store.saveTarget(seq, observation);
             }
-            boolean allActive = !fixedTargets.isEmpty() && activeCount == fixedTargets.size() && anomalies.isEmpty();
-            String nextStatus;
-            if (allActive) nextStatus = "active";
-            else if ("recovering".equals(release.status())) nextStatus = "recovering";
-            else if (activeCount > 0 || anyMismatch || !anomalies.isEmpty()) nextStatus = "partial";
-            else if (allUnverified) nextStatus = "unverified";
-            else nextStatus = "pending";
+            String nextStatus = ReleaseTransitions.next(current.status(), fixedTargets.size(), activeCount,
+                    allUnverified, anyMismatch || !anomalies.isEmpty());
             boolean changed = !nextStatus.equals(release.status());
-            if (allActive) {
+            if ("active".equals(nextStatus)) {
                 projection.activate(release, desired);
             } else {
                 store.updateReleaseStatus(seq, nextStatus, null);
@@ -420,40 +370,20 @@ final class SkillPlatformReleaseCoordinator {
         var failed = store.release(failedSeq);
         if (failed == null) throw SkillPlatformRules.notFound("失败发布不存在");
         if (store.latestReleaseSeq() != failedSeq) throw SkillPlatformRules.conflict("只能恢复当前失败发布");
-        if ("active".equals(failed.status())) {
-            throw SkillPlatformRules.conflict("发布已生效，无需失败恢复；请使用正常回滚");
-        }
-        if (failureInProgressBlocked()) throw SkillPlatformRules.conflict("当前发布尚未达到可恢复状态");
-        long parentSeq = failed.parentSeq() == null ? manifests.activeReleaseSeq() : failed.parentSeq();
-        RuntimeManifest predecessor = parentSeq > 0
-                ? manifests.parseManifest(Objects.requireNonNull(store.release(parentSeq)).manifestJson())
-                : manifests.manifestForHash(failed.baseHash());
-        if (predecessor == null) throw SkillPlatformRules.conflict("缺少直接前序清单，需要人工核对");
-        if (!predecessor.contentHash().equals(failed.baseHash())) {
-            throw SkillPlatformRules.conflict("直接前序摘要不匹配，可能已被篡改");
-        }
-        if (!predecessor.intact()) throw SkillPlatformRules.conflict("直接前序清单完整性校验失败");
+        boolean evidence = failed.targets().stream().anyMatch(t -> Set.of("mismatch", "active").contains(t.state()));
+        if (!ReleaseTransitions.canRecover(failed.status(), evidence))
+            throw SkillPlatformRules.conflict("当前发布状态或实例证据不允许恢复");
+        if (runtime == null) throw SkillPlatformRules.conflict("无法核实目标实例");
+        var members = List.copyOf(runtime.instanceIds());
+        var checked = legacy.transaction(() -> transitions.pending(failedSeq, members));
+        var predecessor = checked.predecessor();
+        long parentSeq = predecessor.releaseSeq();
         var blockers = candidates.rollbackCompatibility(predecessor, predecessor);
         if (!blockers.isEmpty()) throw SkillPlatformRules.conflict("前序依赖不可用：" + String.join("; ", blockers));
-        if (runtime == null) throw SkillPlatformRules.conflict("无法核实目标实例");
         var status = runtime.status();
-        var expectedTargets = failed.targets().stream().map(TargetView::instanceId).sorted().toList();
-        var observedTargets = status.instances().stream().map(RuntimeManifestClient.Receipt::instanceId)
-                .sorted().toList();
-        if (expectedTargets.isEmpty() || !observedTargets.equals(expectedTargets)
-                || new HashSet<>(observedTargets).size() != observedTargets.size()) {
-            throw SkillPlatformRules.conflict("目标成员已漂移，停止自动恢复");
-        }
-        for (var receipt : status.instances()) {
-            if (Set.of("unverified", "unreachable").contains(receipt.state())) continue;
-            boolean isPredecessor = predecessor.contentHash().equals(receipt.contentHash())
-                    && receipt.releaseSeq() == parentSeq;
-            boolean isFailed = failed.contentHash().equals(receipt.contentHash())
-                    && receipt.releaseSeq() == failed.seq();
-            if (!isPredecessor && !isFailed) {
-                throw SkillPlatformRules.conflict("实例 " + receipt.instanceId() + " 处于第三版本，需要人工核对");
-            }
-        }
+        var receipts = status == null || status.instances() == null
+                ? List.<RuntimeManifestClient.Receipt>of() : List.copyOf(status.instances());
+        ReleaseTransitions.requireRecoverable(checked, receipts);
         long seq = store.latestReleaseSeq() + 1;
         String releaseId = "recover-" + failedSeq + "-" + predecessor.contentHash().substring(0, 8) + "-" + seq;
         var business = manifests.promptForManifest(predecessor, "business");
@@ -469,6 +399,8 @@ final class SkillPlatformReleaseCoordinator {
         var businessPrompt = business;
         var chatPrompt = chat;
         var committed = legacy.transaction(() -> {
+            var current = transitions.pending(failedSeq, members);
+            if (!current.equals(checked)) throw SkillPlatformRules.conflict("恢复基线已变化");
             var recoveryManifest = predecessor.withRelease(seq, releaseId);
             manifests.storeManifestArtifacts(recoveryManifest, businessPrompt, chatPrompt);
             store.setSetting("platform_release_meta_" + seq, canonical(Map.of(
@@ -490,18 +422,12 @@ final class SkillPlatformReleaseCoordinator {
                     Map.of("failedReleaseSeq", failedSeq, "predecessorSeq", parentSeq,
                             "beforeHash", failed.contentHash(), "afterHash", predecessor.contentHash(),
                             "targets", targets));
+            transitions.pending(seq, targets);
             return created;
         });
         notifier.notifySkillChanged("platform");
         refreshReceipts(committed.seq());
         return store.release(committed.seq());
-    }
-
-    private boolean failureInProgressBlocked() {
-        var release = store.release(store.latestReleaseSeq());
-        if (release == null) return false;
-        return Set.of("confirmed", "deploying", "pending").contains(release.status())
-                && !release.targets().stream().anyMatch(t -> Set.of("mismatch", "active").contains(t.state()));
     }
 
     CandidateView createRollbackCandidate(long targetSeq) {
@@ -539,6 +465,13 @@ final class SkillPlatformReleaseCoordinator {
         boolean initial = desired.releaseSeq() == 0 && manifests.activeReleaseSeq() == 0;
         var release = initial ? null : store.release(desired.releaseSeq());
         if (!initial && release == null) return null;
+        if (!initial && !"active".equals(release.status())) {
+            if (runtime == null) throw SkillPlatformRules.conflict("无法核实目标实例");
+            var members = List.copyOf(runtime.instanceIds());
+            var checked = legacy.transaction(() -> transitions.pending(desired.releaseSeq(), members));
+            if (!checked.projected() || !checked.manifest().equals(desired))
+                throw SkillPlatformRules.conflict("期望清单尚未完成投影");
+        }
         var accepted = new ArrayList<String>();
         if (!initial && release.baseHash() != null && !release.baseHash().isBlank()) accepted.add(release.baseHash());
         if (!accepted.contains(desired.contentHash())) accepted.add(desired.contentHash());

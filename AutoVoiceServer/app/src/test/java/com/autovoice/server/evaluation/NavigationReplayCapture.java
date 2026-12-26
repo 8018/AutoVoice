@@ -1,5 +1,7 @@
 package com.autovoice.server.evaluation;
 
+import com.autovoice.server.app.GatewayModelTransport;
+
 import com.autovoice.server.businesscatalog.context.LocationContextEnricher;
 import com.autovoice.server.businesscatalog.speech.OnlineSpeechProvider;
 
@@ -108,7 +110,7 @@ final class NavigationReplayCapture {
         try (var registry = registry();
              var runtime = new AgentExecutionRuntime();
              var model = new DeepSeekLlmProvider(com.autovoice.server.navigationmodel.NavigationModelPolicy.INSTANCE,
-                     http,"isolated","https://model.invalid/",(id,event)->{},
+                     new GatewayModelTransport(http),"isolated","https://model.invalid/",(id,event)->{},
                      BusinessToolAssembly.businessTools(registry),5000,null,null,runtime)) {
             var config = new BusinessBackendConfig();
             var flags = new org.springframework.mock.env.MockEnvironment().withProperty(

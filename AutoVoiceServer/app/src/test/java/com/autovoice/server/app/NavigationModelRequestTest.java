@@ -56,7 +56,7 @@ class NavigationModelRequestTest {
         try (var server = new MockWebServer()) {
             server.start();
             server.enqueue(new MockResponse().setBody("{\"choices\":[{\"message\":{\"content\":\"好的\"}}]}"));
-            try (var model = new DeepSeekLlmProvider(NavigationModelPolicy.INSTANCE, new OkHttpClient(), "test", server.url("/").toString(),
+            try (var model = new DeepSeekLlmProvider(NavigationModelPolicy.INSTANCE, new GatewayModelTransport(new OkHttpClient()), "test", server.url("/").toString(),
                     (id, event) -> {}, tools, 5000, null, () -> fallback)) {
                 model.chat("导航到虹桥机场", new SessionContext("test", "zh", Map.of())).get(5, TimeUnit.SECONDS);
                 return server.takeRequest(5, TimeUnit.SECONDS).getBody().readByteArray();

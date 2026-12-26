@@ -1,5 +1,7 @@
 package com.autovoice.server.telemetry;
 
+import com.autovoice.server.app.GatewayModelTransport;
+
 import com.autovoice.server.contracts.OperationSink;
 import com.autovoice.server.contracts.SessionContext;
 import com.autovoice.server.contracts.cost.DeviceIdentity;
@@ -56,7 +58,7 @@ class InviteModelStorageTest {
                 }
             });
             http.start();
-            try (var provider = new DeepSeekLlmProvider(new OkHttpClient(), "fake",
+            try (var provider = new DeepSeekLlmProvider(new GatewayModelTransport(new OkHttpClient()), "fake",
                     http.url("/chat").toString(), InviteRecorder.requireIdentity(db))) {
                 var classic = new ClassicOnlineSpeechProvider((pcm, context) -> "markerVoice", provider);
                 var ctx = new SessionContext("session", "zh", Map.of());

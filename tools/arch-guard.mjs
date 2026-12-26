@@ -95,6 +95,8 @@ function checkSizeRatchet() {
     "GatewayTurnCoordinator.java", "McpSkillRegistry.java", "NavigationToolFacade.java",
     "TelemetryV2QueryService.java", "SkillPlatformService.java", "SkillPlatformStore.java",
     "SkillPlatformEvaluation.java", "SkillPlatformReleaseCoordinator.java",
+    "ReleaseProjection.java", "ReleaseTransitions.java", "TelemetryV2TurnQueries.java",
+    "McpSessionPool.java", "SkillPlatformSyncLoop.java",
   ]);
   const exemptions = ratchet.exemptions || {};
   const seen = new Set();
@@ -285,7 +287,16 @@ if (mode === "full") {
 
   try {
     runCmd(gradlew, ["verifyServerModuleBoundaries", ":app:test", "--tests", "com.autovoice.server.app.ServerArchitectureGuardTest",
+      "--tests", "com.autovoice.server.app.ServerPublicApiTest",
+      ":skill-mcp:test", "--tests", "com.autovoice.server.skillmcp.RegistryLifecycleTest",
+      ":contracts-invite:test", "--tests", "com.autovoice.server.contracts.invite.ProviderPricingTest",
       ":skill-manager:test", "--tests", "com.autovoice.server.skillmanager.PlatformArchitectureTest",
+      "--tests", "com.autovoice.server.skillmanager.ReleaseTransitionsTest",
+      "--tests", "com.autovoice.server.skillmanager.SkillPlatformV1Test.allReceiptEntrypoints*",
+      "--tests", "com.autovoice.server.skillmanager.SkillPlatformV1Test.recovery*",
+      "--tests", "com.autovoice.server.skillmanager.SkillPlatformReleaseTest.fullEvidenceGate*",
+      "--tests", "com.autovoice.server.skillmanager.SkillPlatformV1Test.publishedVehicle*",
+      "--tests", "com.autovoice.server.skillmanager.SkillPlatformReleaseTest.binaryUpgrade*",
       "--tests", "com.autovoice.server.skillmanager.SkillPlatformV1Test.activationRollsBackAndRetryRepairsLegacyPartialWrites",
       "--tests", "com.autovoice.server.skillmanager.SkillPlatformV1Test.retry*",
       "--tests", "com.autovoice.server.skillmanager.SkillPlatformV1Test.vehicleRollbackAndRecoveryUseCodeCatalogWithoutConnectionRows",

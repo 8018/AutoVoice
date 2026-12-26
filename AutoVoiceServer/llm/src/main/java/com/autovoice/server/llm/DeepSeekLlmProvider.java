@@ -35,13 +35,9 @@ import com.fasterxml.jackson.databind.JsonNode;
 import com.fasterxml.jackson.databind.ObjectMapper;
 import com.fasterxml.jackson.databind.node.ArrayNode;
 import com.fasterxml.jackson.databind.node.ObjectNode;
-import okhttp3.MediaType;
-import okhttp3.OkHttpClient;
 import java.util.concurrent.atomic.AtomicBoolean;
-import okhttp3.Call;
-import okhttp3.Request;
-import okhttp3.RequestBody;
-import okhttp3.Response;
+import com.autovoice.server.llm.ModelTransport.Call;
+import com.autovoice.server.llm.ModelTransport.Response;
 
 import java.io.IOException;
 import java.util.ArrayList;
@@ -141,13 +137,12 @@ public final class DeepSeekLlmProvider implements LlmProvider, AutoCloseable {
 
     private static final long CALL_TIMEOUT_MS = 10_000;
     private static final String BEARER_PREFIX = "Bearer ";
-    private static final MediaType JSON_MEDIA_TYPE = MediaType.get("application/json; charset=utf-8");
     private static final ObjectMapper MAPPER = new ObjectMapper();
     private static final AtomicInteger WORKER_SEQ = new AtomicInteger();
     private static final int DEFAULT_WORKERS = 4;
     private static final int DEFAULT_QUEUE_CAPACITY = 32;
 
-    private final OkHttpClient client;
+    private final ModelTransport client;
     private final String apiKey;
     private final String endpoint;
     private final String model;
@@ -197,13 +192,13 @@ public final class DeepSeekLlmProvider implements LlmProvider, AutoCloseable {
      * @param recorder 链路事件记录器（Task 4 起）。llm 事件按调用方透传的 utteranceId 记录
      *                 （时间线"大模型"阶段与 llm_reply 聚合列依赖此贯通）。
      */
-    public DeepSeekLlmProvider(OkHttpClient client, String apiKey, String endpoint,
+    public DeepSeekLlmProvider(ModelTransport client, String apiKey, String endpoint,
                                TelemetryRecorder recorder) {
         this(ModelToolPolicy.NONE, client, apiKey, endpoint, recorder, DeepSeekLlmProvider::defaultTools,
                 DEFAULT_TOOL_LOOP_BUDGET_MS, null, null, new AgentExecutionRuntime(), true, MODEL);
     }
 
-    public DeepSeekLlmProvider(ModelToolPolicy policy, OkHttpClient client, String apiKey, String endpoint,
+    public DeepSeekLlmProvider(ModelToolPolicy policy, ModelTransport client, String apiKey, String endpoint,
                                TelemetryRecorder recorder) {
         this(policy, client, apiKey, endpoint, recorder, DeepSeekLlmProvider::defaultTools,
                 DEFAULT_TOOL_LOOP_BUDGET_MS, null, null, new AgentExecutionRuntime(), true, MODEL);
@@ -219,14 +214,14 @@ public final class DeepSeekLlmProvider implements LlmProvider, AutoCloseable {
      * @param executor 工具执行器；null 时工具调用以固定"不可用"文本回 LLM
      * @param systemPrompt system 提示词提供者；null 或返回 null/空白时回退内置默认文案
      */
-    public DeepSeekLlmProvider(OkHttpClient client, String apiKey, String endpoint, TelemetryRecorder recorder,
+    public DeepSeekLlmProvider(ModelTransport client, String apiKey, String endpoint, TelemetryRecorder recorder,
                                ToolProvider tools, long toolLoopBudgetMs, ToolExecutor executor,
                                Supplier<String> systemPrompt) {
         this(ModelToolPolicy.NONE, client, apiKey, endpoint, recorder, tools, toolLoopBudgetMs, executor, systemPrompt,
                 new AgentExecutionRuntime(), true, MODEL);
     }
 
-    public DeepSeekLlmProvider(ModelToolPolicy policy, OkHttpClient client, String apiKey, String endpoint, TelemetryRecorder recorder,
+    public DeepSeekLlmProvider(ModelToolPolicy policy, ModelTransport client, String apiKey, String endpoint, TelemetryRecorder recorder,
                                ToolProvider tools, long toolLoopBudgetMs, ToolExecutor executor,
                                Supplier<String> systemPrompt) {
         this(policy, client, apiKey, endpoint, recorder, tools, toolLoopBudgetMs, executor, systemPrompt,
@@ -234,42 +229,33 @@ public final class DeepSeekLlmProvider implements LlmProvider, AutoCloseable {
     }
 
     /** Application assembly path: the injected runtime is process-owned and shared across providers. */
-    public DeepSeekLlmProvider(OkHttpClient client, String apiKey, String endpoint, TelemetryRecorder recorder,
+    public DeepSeekLlmProvider(ModelTransport client, String apiKey, String endpoint, TelemetryRecorder recorder,
                                ToolProvider tools, long toolLoopBudgetMs, ToolExecutor executor,
                                Supplier<String> systemPrompt, AgentExecutionRuntime agentRuntime) {
         this(ModelToolPolicy.NONE, client, apiKey, endpoint, recorder, tools, toolLoopBudgetMs, executor, systemPrompt,
                 agentRuntime, false, MODEL);
     }
 
-    public DeepSeekLlmProvider(ModelToolPolicy policy, OkHttpClient client, String apiKey, String endpoint, TelemetryRecorder recorder,
+    public DeepSeekLlmProvider(ModelToolPolicy policy, ModelTransport client, String apiKey, String endpoint, TelemetryRecorder recorder,
                                ToolProvider tools, long toolLoopBudgetMs, ToolExecutor executor,
                                Supplier<String> systemPrompt, AgentExecutionRuntime agentRuntime) {
         this(policy, client, apiKey, endpoint, recorder, tools, toolLoopBudgetMs, executor, systemPrompt,
                 agentRuntime, false, MODEL);
     }
 
-    DeepSeekLlmProvider(OkHttpClient client, String apiKey, String endpoint,
+    DeepSeekLlmProvider(ModelTransport client, String apiKey, String endpoint,
                         TelemetryRecorder recorder, ToolProvider tools, long toolLoopBudgetMs, ToolExecutor executor,
                         Supplier<String> systemPrompt, AgentExecutionRuntime agentRuntime, boolean ownsAgentRuntime, String model) {
         this(ModelToolPolicy.NONE, client, apiKey, endpoint, recorder, tools, toolLoopBudgetMs, executor, systemPrompt, agentRuntime, ownsAgentRuntime, model);
     }
 
-    private DeepSeekLlmProvider(ModelToolPolicy policy, OkHttpClient client, String apiKey, String endpoint,
+    private DeepSeekLlmProvider(ModelToolPolicy policy, ModelTransport client, String apiKey, String endpoint,
                                 TelemetryRecorder recorder, ToolProvider tools,
                                 long toolLoopBudgetMs, ToolExecutor executor,
                                 Supplier<String> systemPrompt, AgentExecutionRuntime agentRuntime,
                                 boolean ownsAgentRuntime, String model) {
         this.model = model;
-        // 派生 callTimeout 10s，不改动调用方传入的 client
-        this.client = client.newBuilder()
-                .retryOnConnectionFailure(false).followRedirects(false)
-                .addNetworkInterceptor(chain -> {
-                    // Retry-After: 0 on a 503 otherwise replays a prepaid POST within execute().
-                    var sent = chain.call().request().tag(AtomicBoolean.class);
-                    if (sent == null || sent.getAndSet(true)) throw new java.io.IOException("paid replay blocked");
-                    return chain.proceed(chain.request());
-                })
-                .callTimeout(CALL_TIMEOUT_MS, TimeUnit.MILLISECONDS).build();
+        this.client = java.util.Objects.requireNonNull(client);
         this.apiKey = apiKey;
         this.endpoint = endpoint;
         this.recorder = recorder;
@@ -674,10 +660,7 @@ public final class DeepSeekLlmProvider implements LlmProvider, AutoCloseable {
             messages.add(assistantToolCallsMessage(message));
             messages.add(toolResultMessage(result.call().id(), result.content()));
             var encoded = metered ? DeepSeekPricing.encode(body) : MAPPER.writeValueAsBytes(body);
-            Call call = client.newCall(new Request.Builder().tag(AtomicBoolean.class, new AtomicBoolean()).url(endpoint)
-                    .post(RequestBody.create(encoded, JSON_MEDIA_TYPE))
-                    .header(HEADER_AUTHORIZATION, BEARER_PREFIX + apiKey).build());
-            call.timeout().timeout(18, java.util.concurrent.TimeUnit.SECONDS);
+            Call call = client.newCall(endpoint, BEARER_PREFIX + apiKey, encoded, 18_000);
             int bytes = encoded.length;
             NewsSlot.Generation generation = new NewsSlot.Generation() {
                 @Override public CostLedger.Quote quote() {
@@ -716,12 +699,7 @@ public final class DeepSeekLlmProvider implements LlmProvider, AutoCloseable {
                               AtomicReference<Call> activeCall, Double temperature, StageGate gate) throws IOException {
         ObjectNode root = DeepSeekMessageSupport.buildChatRequestBody(model, temperature, messages, tools);
         byte[] encoded = gate.isMetered() ? DeepSeekPricing.encode(root) : MAPPER.writeValueAsBytes(root);
-        Request request = new Request.Builder().tag(AtomicBoolean.class, new AtomicBoolean())
-                .url(endpoint)
-                .post(RequestBody.create(encoded, JSON_MEDIA_TYPE))
-                .header(HEADER_AUTHORIZATION, BEARER_PREFIX + apiKey)
-                .build();
-        Call call = client.newCall(request);
+        Call call = client.newCall(endpoint, BEARER_PREFIX + apiKey, encoded, CALL_TIMEOUT_MS);
         if (!gate.isMetered() && !gate.tryPaidStart()) throw new StageGate.Revoked();
         var ticket = !gate.isMetered() ? com.autovoice.server.contracts.cost.CostTicket.FREE
                 : gate.reserve(DeepSeekPricing.quote(encoded.length));
@@ -729,7 +707,7 @@ public final class DeepSeekLlmProvider implements LlmProvider, AutoCloseable {
         if (Thread.currentThread().isInterrupted()) call.cancel();
         try (Response response = call.execute()) {
             if (!response.isSuccessful()) throw new ModelFailure(Failure.HTTP, response.code());
-            String body = response.body() == null ? "" : response.body().string();
+            String body = response.text();
             JsonNode parsed = DeepSeekMessageSupport.parseAndValidateResponse(body);
             if (!call.isCanceled()) DeepSeekPricing.settle(ticket, parsed.path("usage"));
             return parsed.path("choices").get(0).path("message");

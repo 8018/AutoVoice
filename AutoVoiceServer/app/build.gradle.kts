@@ -33,6 +33,7 @@ dependencies {
     implementation(libs.okhttp)
     testImplementation(libs.spring.boot.starter.test)
     testImplementation(libs.archunit.junit5)
+    testImplementation("org.ow2.asm:asm-commons:9.7.1")
     testImplementation(testFixtures(project(":contracts")))
     testImplementation(libs.okhttp)
     testImplementation(libs.mockwebserver)
@@ -42,6 +43,13 @@ dependencies {
 
 tasks.test {
     useJUnitPlatform()
+    // Inspect production bytecode without adding any sibling to the application's classpath.
+    rootProject.subprojects.forEach { module ->
+        val classes = module.layout.buildDirectory.dir("classes/java/main")
+        dependsOn("${module.path}:compileJava")
+        inputs.dir(classes).withPropertyName("api-${module.name}").withPathSensitivity(PathSensitivity.RELATIVE)
+        systemProperty("server.api.${module.name}", classes.get().asFile.absolutePath)
+    }
 }
 
 tasks.named<org.springframework.boot.gradle.tasks.bundling.BootJar>("bootJar") {

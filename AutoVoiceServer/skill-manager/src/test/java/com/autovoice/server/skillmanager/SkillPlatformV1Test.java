@@ -32,6 +32,62 @@ import org.junit.jupiter.api.io.TempDir;
 import org.springframework.web.server.ResponseStatusException;
 
 class SkillPlatformV1Test {
+    @Test void allReceiptEntrypointsRejectBadBaseline() {
+        var car = vehicleCandidate().manifest().withRelease(1, "windows");
+        recordRelease(car, null, "wrong", "confirmed");
+        store.setSetting("platform_desired_manifest", canonical(car));
+        store.setSetting("platform_desired_release_seq","1");
+        runtime.status = new RuntimeManifestClient.Status("active", List.of(
+                installed("gw-east", car), installed("gw-west", car)));
+        assertThrows(ResponseStatusException.class, () -> service.retryRelease(1));
+        assertThrows(ResponseStatusException.class, () -> service.refreshReceipts(1));
+        assertThrows(ResponseStatusException.class, () -> service.release(1));
+        assertThrows(ResponseStatusException.class, service::releases);
+        assertThrows(ResponseStatusException.class, service::runtimePlatformConfig);
+        assertEquals(0, service.activeReleaseSeq());
+        assertEquals("confirmed", store.release(1).status());
+    }
+
+    @org.junit.jupiter.params.ParameterizedTest
+    @org.junit.jupiter.params.provider.ValueSource(strings = {"foreignId", "failedId", "seq", "hash", "build",
+            "unknown", "unverified", "unreachable", "duplicate", "missing", "unexpected", "noStatus"})
+    void recoveryRejectsInconsistentEvidence(String defect) {
+        var base = service.activeManifest();
+        var car = vehicleCandidate().manifest().withRelease(1, "windows");
+        recordRelease(car, null, base.contentHash(), "pending");
+        runtime.status = new RuntimeManifestClient.Status("active", List.of(
+                installed("gw-east", car), installed("gw-west", car)));
+        assertEquals("active", service.refreshReceipts(1).status());
+        var failed = base.withRelease(2, "disable");
+        recordRelease(failed, 1L, car.contentHash(), "pending");
+        var east = installed("gw-east", failed);
+        runtime.status = new RuntimeManifestClient.Status("partial", List.of(east, installed("gw-west", car)));
+        assertEquals("partial", service.refreshReceipts(2).status());
+        var identity = defect.equals("failedId") ? failed : car;
+        var west = new RuntimeManifestClient.Receipt("gw-west", switch (defect) {
+            case "unknown", "unverified", "unreachable" -> defect;
+            default -> "pending";
+        }, defect.equals("build") ? "other" : BUILD, 2,
+                defect.equals("hash") ? "other" : identity.contentHash(), "release_sequence_changed",
+                defect.equals("seq") ? 3 : identity.releaseSeq(),
+                defect.endsWith("Id") ? "foreign" : identity.releaseId());
+        runtime.status = defect.equals("noStatus") ? null : new RuntimeManifestClient.Status("partial", switch (defect) {
+            case "duplicate" -> List.of(east, east);
+            case "missing" -> List.of(east);
+            case "unexpected" -> List.of(east, west, installed("gw-third", car));
+            default -> List.of(east, west);
+        });
+        int notifications = notified.size();
+        var before = store.release(2);
+        var error = assertThrows(ResponseStatusException.class, () -> service.recoverRelease(2,
+                new RecoverRequest(true, "check", "admin", "session")));
+        assertEquals(409, error.getStatusCode().value());
+        assertEquals(notifications, notified.size());
+        assertEquals(before, store.release(2));
+        assertEquals(1, service.activeReleaseSeq());
+        assertEquals(2, store.latestReleaseSeq());
+    }
+
     @Test void activationRollsBackAndRetryRepairsLegacyPartialWrites() throws Exception {
         var base = service.activeManifest();
         var car = vehicleCandidate().manifest().withRelease(1, "windows");
@@ -1000,6 +1056,8 @@ class SkillPlatformV1Test {
         var car = vehicleCandidate().manifest().withRelease(1, "windows");
         recordRelease(car, null, service.activeManifest().contentHash(), "pending");
         store.setSetting("platform_desired_manifest", canonical(car));
+        assertThrows(ResponseStatusException.class, service::runtimePlatformConfig);
+        store.setSetting("platform_desired_release_seq", "1");
         var wire = JSON.writeValueAsBytes(service.runtimePlatformConfig());
         var config = JSON.readValue(wire, PlatformConfig.class);
         var client = new SkillPlatformClient("", "") {
@@ -1065,6 +1123,14 @@ class SkillPlatformV1Test {
                 List.of(), List.of(skill), car.routes(), List.of(new RuntimeManifest.SkillGrant(skill.id(), skill.range(), refs)),
                 car.capabilities(), car.bindings(), car.searchProvider(), car.policy(), car.model(), 1, "old");
         recordRelease(incompatible, null, service.activeManifest().contentHash(), "active");
+        // The historical row is not the current active projection.
+        var current = service.activeManifest().withRelease(2, "current");
+        recordRelease(current, 1L, incompatible.contentHash(), "active");
+        store.setSetting("platform_active_manifest", canonical(current));
+        store.setSetting("platform_active_release_seq", "2");
+        store.setSetting("platform_active_release_id", "current");
+        store.setSetting("platform_desired_manifest", canonical(current));
+        store.setSetting("platform_desired_release_seq", "2");
         var blockers = service.createRollbackCandidate(1).candidate().blockers();
         assertTrue(blockers.contains("rollback_tool_revision_unavailable:car-control:builtin-vehicle/car_control"),
                 blockers.toString());

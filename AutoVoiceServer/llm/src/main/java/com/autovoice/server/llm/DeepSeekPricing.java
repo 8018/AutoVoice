@@ -14,7 +14,12 @@ public final class DeepSeekPricing {
 
     private DeepSeekPricing() {}
 
-    public static byte[] encode(ObjectNode body) throws IOException {
+    public static byte[] encode(byte[] request) throws IOException {
+        if (!(JSON.readTree(request) instanceof ObjectNode body)) throw new IOException("invalid model request");
+        return encode(body);
+    }
+
+    static byte[] encode(ObjectNode body) throws IOException {
         body.put("max_tokens", MAX_OUTPUT);
         if (body.path("stream").asBoolean()) body.withObject("/stream_options").put("include_usage", true);
         byte[] bytes = JSON.writeValueAsBytes(body);
@@ -37,7 +42,22 @@ public final class DeepSeekPricing {
         private JsonNode usage;
         private boolean ambiguous;
 
-        public boolean observe(JsonNode chunk) throws IOException {
+        public record Frame(boolean refused, boolean validDelta, String finish, String content) {}
+
+        /** Parse each SSE payload once. A receipt-only frame has no text to deliver. */
+        public Frame read(String wire) throws IOException {
+            var chunk = JSON.readTree(wire);
+            if (chunk == null) throw new IOException("missing model frame");
+            if (observe(chunk)) return null;
+            var choice = chunk.path("choices").path(0);
+            var delta = choice.path("delta");
+            String finish = choice.path("finish_reason").asText("");
+            return new Frame("content_filter".equals(finish) || !delta.path("refusal").asText("").isBlank(),
+                    delta.isObject() && !delta.hasNonNull("tool_calls") && !delta.hasNonNull("function_call"),
+                    finish, delta.path("content").asText(""));
+        }
+
+        boolean observe(JsonNode chunk) throws IOException {
             if (chunk.hasNonNull("error")) throw new IOException("model stream failed");
             if (usage != null) ambiguous = true; // More data after a purported final receipt.
             if (chunk.hasNonNull("usage")) {
@@ -52,7 +72,16 @@ public final class DeepSeekPricing {
         }
     }
 
-    public static void settle(CostTicket ticket, JsonNode usage) {
-        ProviderPricing.settleDeepSeek(ticket, usage);
+    static void settle(CostTicket ticket, JsonNode usage) {
+        ProviderPricing.settleDeepSeek(ticket, counters(usage));
+    }
+
+    private static ProviderPricing.Usage counters(JsonNode usage) {
+        if (usage == null || !usage.isObject()) return null;
+        return ProviderPricing.Usage.read(key -> {
+            var node = usage.get(key);
+            if (node == null) return null;
+            return node.isIntegralNumber() && node.canConvertToInt() ? node.intValue() : -1;
+        });
     }
 }

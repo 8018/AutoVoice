@@ -82,11 +82,26 @@ val verifyServerModuleBoundaries by tasks.registering {
                     "[ARCH-GUARD-S20] Remediation: depend on the tool SPI in :contracts."
                 }
             }
-            if (modulePath == ":contracts" || modulePath == ":contracts-skill") {
-                val exported = sub.configurations.getByName("api").allDependencies
-                check(exported.none { it.group == "com.fasterxml.jackson.core" || it.name == "business-catalog" }) {
-                    "[ARCH-GUARD-S17] $modulePath exports a codec or business catalog. " +
-                        "Remediation: keep Jackson and catalog implementations out of the contract API."
+            // A clean signature alone does not prevent a transitive SDK on a consumer's compile classpath.
+            for (name in listOf("api", "compileOnlyApi", "apiElements")) {
+                val exported = sub.configurations.findByName(name)?.allDependencies ?: continue
+                val unexpected = exported.filterNot { dep ->
+                    when (dep) {
+                        is org.gradle.api.artifacts.ProjectDependency -> when (dep.dependencyProject.path) {
+                            ":contracts" -> true
+                            ":contracts-skill" -> modulePath == ":skill-mcp"
+                            ":agent-loop" -> modulePath in setOf(":llm", ":navigation-model")
+                            ":navigation-domain" -> modulePath == ":navigation-model"
+                            else -> false
+                        }
+                        else -> dep.group == "com.autovoice.shared" &&
+                            (modulePath == ":gateway" && dep.name == "navigation-wire" ||
+                                modulePath == ":content-safety" && dep.name == "content-safety")
+                    }
+                }
+                check(unexpected.isEmpty()) {
+                    "[ARCH-GUARD-S17] $modulePath exports $unexpected via $name. " +
+                        "Remediation: expose only SPI dependencies and keep SDK implementations internal."
                 }
             }
 

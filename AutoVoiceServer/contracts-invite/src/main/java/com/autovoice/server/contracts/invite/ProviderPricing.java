@@ -4,7 +4,6 @@ import com.autovoice.server.contracts.cost.CostTicket;
 
 import com.autovoice.server.contracts.StageGate;
 import com.autovoice.server.contracts.cost.CostLedger.*;
-import com.fasterxml.jackson.databind.JsonNode;
 
 /** Local estimates in nano-CNY. Every outgoing attempt consumes one model unit. */
 public final class ProviderPricing {
@@ -37,19 +36,27 @@ public final class ProviderPricing {
         return new Quote(Service.DEEPSEEK, (bytes + 1024L) * 2000 + maxOutput * 8000L, 1);
     }
 
-    public static void settleDeepSeek(CostTicket ticket, JsonNode usage) {
-        if (usage == null || !usage.isObject()) return;
-        int input = count(usage.path("prompt_tokens"));
-        int output = count(usage.path("completion_tokens"));
-        int hit = usage.has("prompt_cache_hit_tokens") ? count(usage.path("prompt_cache_hit_tokens")) : 0;
-        if (input <= 0 || output < 0 || hit < 0 || hit > input
-                || (usage.has("prompt_cache_miss_tokens") && count(usage.path("prompt_cache_miss_tokens")) != input - hit)
-                || (usage.has("total_tokens") && count(usage.path("total_tokens")) != (long) input + output)) return;
-        long nanos = (input - hit) * 2000L + hit * 40L + output * 8000L;
-        ticket.settle(new Amount(nanos, input, output, 0, 0, 0, 1, hit));
+    /** Optional counters are absent only when the provider omitted the field. */
+    public record Usage(int input, int output, Integer cacheHit, Integer cacheMiss, Integer total) {
+        /** Missing fields are null. A present but malformed counter must never be treated as missing. */
+        public static Usage read(java.util.function.Function<String, Integer> field) {
+            Integer input = field.apply("prompt_tokens");
+            Integer output = field.apply("completion_tokens");
+            if (input == null || output == null) return null;
+            return new Usage(input, output, field.apply("prompt_cache_hit_tokens"),
+                    field.apply("prompt_cache_miss_tokens"), field.apply("total_tokens"));
+        }
     }
 
-    private static int count(JsonNode node) {
-        return node.isIntegralNumber() && node.canConvertToInt() ? node.intValue() : -1;
+    public static void settleDeepSeek(CostTicket ticket, Usage usage) {
+        if (usage == null) return;
+        int input = usage.input();
+        int output = usage.output();
+        int hit = usage.cacheHit() == null ? 0 : usage.cacheHit();
+        if (input <= 0 || output < 0 || hit < 0 || hit > input
+                || (usage.cacheMiss() != null && usage.cacheMiss() != input - hit)
+                || (usage.total() != null && usage.total() != (long) input + output)) return;
+        long nanos = (input - hit) * 2000L + hit * 40L + output * 8000L;
+        ticket.settle(new Amount(nanos, input, output, 0, 0, 0, 1, hit));
     }
 }

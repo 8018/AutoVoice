@@ -6,6 +6,7 @@
 
 | 类别 | 阅读入口 | 仓库路径 |
 |---|---|---|
+| 架构验收 | [D1 至 D6 目标与回归矩阵](d1-d6-acceptance.md) | [原始解耦方案](architecture-guard-and-decoupling-plan.md) |
 | 架构设计 | [当前架构入口](../current-architecture.md) | `docs/current-architecture.md` |
 | 架构设计 | [客户端通信、TTS 与业务边界](../client-architecture-boundaries.md) | `docs/client-architecture-boundaries.md` |
 | 架构设计 | [对话事件顺序与采集资源归属](../conversation-event-order.md) | `docs/conversation-event-order.md` |

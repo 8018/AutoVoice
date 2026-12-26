@@ -1,5 +1,7 @@
 package com.autovoice.server.evaluation;
 
+import com.autovoice.server.app.GatewayModelTransport;
+
 import com.autovoice.server.businesscatalog.NavigationTurns;
 import com.autovoice.server.businesscatalog.context.RequestLocation;
 
@@ -87,7 +89,7 @@ class EvaluationParityTest {
             String model = call("resolve_navigation",Map.of("city","上海","destinations",
                     List.of("上海虹桥站","静安寺","外滩"),"routePreviewPreference","AVOID_HIGHWAYS")).toString();
             var http = new OkHttpClient.Builder().addInterceptor(chain -> EvaluationTrace.response(chain.request(),model)).build();
-            try (var llm = new DeepSeekLlmProvider(NavigationModelPolicy.INSTANCE, http,"test","https://model.invalid/",(k,v)->{},
+            try (var llm = new DeepSeekLlmProvider(NavigationModelPolicy.INSTANCE, new GatewayModelTransport(http),"test","https://model.invalid/",(k,v)->{},
                     BusinessToolAssembly.businessTools(registry),5000,null,null)) {
                 var reply = service.complete(ctx,"先去上海虹桥站，再去静安寺，最后到外滩，别走高速。","turn",llm)
                         .get(7,TimeUnit.SECONDS);
@@ -297,7 +299,7 @@ class EvaluationParityTest {
                     RequestMemory.FIELD,new RequestMemory("session","req",1,history))),
                     JSON.convertValue(ctx,new com.fasterxml.jackson.core.type.TypeReference<>(){}), CLOCK.millis());
             Reply business;
-            try (var llm = new DeepSeekLlmProvider(NavigationModelPolicy.INSTANCE, new OkHttpClient(),"test",server.url("/model").toString(),
+            try (var llm = new DeepSeekLlmProvider(NavigationModelPolicy.INSTANCE, new GatewayModelTransport(new OkHttpClient()),"test",server.url("/model").toString(),
                     (k,v)->{},provider,5000,null,null)) {
                 var service = new NavigationTurnService(true,registry,null,CLOCK);
                 var negotiated = context.withAttr(NavigationTurns.CONNECTION, new NavigationTurns.Connection("run","evaluation",service))

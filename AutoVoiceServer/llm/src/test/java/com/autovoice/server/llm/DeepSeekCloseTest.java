@@ -35,7 +35,7 @@ class DeepSeekCloseTest {
         });
         server.start();
         try {
-            DeepSeekLlmProvider provider = new DeepSeekLlmProvider(new OkHttpClient(), "k",
+            DeepSeekLlmProvider provider = new DeepSeekLlmProvider(new TestModelTransport(new OkHttpClient()), "k",
                     server.url("/").toString(), NoopTelemetryRecorder.INSTANCE,
                     () -> java.util.List.of(), 5_000, (name, args) -> "x", null);
             CompletableFuture<Reply> inFlight = provider.chat(

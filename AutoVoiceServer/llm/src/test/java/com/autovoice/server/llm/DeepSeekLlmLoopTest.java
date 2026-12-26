@@ -44,7 +44,7 @@ class DeepSeekLlmLoopTest {
             var executed = new AtomicInteger();
             ToolProvider tools = () -> List.of(new FunctionTool("poi_search", "查找", "{\"type\":\"object\"}",
                     com.autovoice.server.contracts.ToolExecutionTraits.INDEPENDENT_QUERY));
-            try (var provider = new DeepSeekLlmProvider(new OkHttpClient(), "test", server.url("/").toString(),
+            try (var provider = new DeepSeekLlmProvider(new TestModelTransport(new OkHttpClient()), "test", server.url("/").toString(),
                     NoopTelemetryRecorder.INSTANCE, tools, 5000, (name, args) -> {
                         executed.incrementAndGet();
                         return "种族歧视";
@@ -88,7 +88,7 @@ class DeepSeekLlmLoopTest {
                         {"mode":"news","results":[{"title":"天气","source":"测试","date":"2026-12-15T11:00:00+08:00","url":"https://example.org"}]}
                         """;
             };
-            try (var model = new DeepSeekLlmProvider(NavigationModelPolicy.INSTANCE, new OkHttpClient(),"test",
+            try (var model = new DeepSeekLlmProvider(NavigationModelPolicy.INSTANCE, new TestModelTransport(new OkHttpClient()),"test",
                     server.url("/chat/completions").toString(),NoopTelemetryRecorder.INSTANCE,tools,5000,executor,null)) {
                 var ctx = new SessionContext("s","zh",java.util.Map.of("news_stream_v1",slot,"markdown_reply",true));
                 com.autovoice.server.contracts.StageGate gate = metered
@@ -149,7 +149,7 @@ class DeepSeekLlmLoopTest {
                     return InviteRecorder.bind(downstream, id);
                 }
             };
-            try (var provider = new DeepSeekLlmProvider(NavigationModelPolicy.INSTANCE, new OkHttpClient(), "test-key", server.url("/chat").toString(),
+            try (var provider = new DeepSeekLlmProvider(NavigationModelPolicy.INSTANCE, new TestModelTransport(new OkHttpClient()), "test-key", server.url("/chat").toString(),
                     InviteRecorder.requireIdentity((key, event) -> events.add(event)), tools, 5_000, (name, args) -> {
                         try {
                             var bound = MAPPER.readTree(args);
@@ -192,7 +192,7 @@ class DeepSeekLlmLoopTest {
                         com.autovoice.server.contracts.ToolExecutionTraits.INDEPENDENT_QUERY),
                         new com.autovoice.server.contracts.FunctionTool("navigate", "导航动作", "{\"type\":\"object\"}",
                                 com.autovoice.server.contracts.ToolExecutionTraits.APPROVED_COMMIT));
-            try (var provider = new DeepSeekLlmProvider(NavigationModelPolicy.INSTANCE, new OkHttpClient(), "test-key",
+            try (var provider = new DeepSeekLlmProvider(NavigationModelPolicy.INSTANCE, new TestModelTransport(new OkHttpClient()), "test-key",
                     server.url("/chat").toString(), NoopTelemetryRecorder.INSTANCE,
                     tools, 5_000, (name, args) -> {
                         executed.add(name);
@@ -256,7 +256,7 @@ class DeepSeekLlmLoopTest {
                 assertEquals("{\"query\":\"西湖\"}", args);
                 return "西湖，国家 5A 级景区";
             };
-            DeepSeekLlmProvider provider = new DeepSeekLlmProvider(NavigationModelPolicy.INSTANCE, new OkHttpClient(), "test-key",
+            DeepSeekLlmProvider provider = new DeepSeekLlmProvider(NavigationModelPolicy.INSTANCE, new TestModelTransport(new OkHttpClient()), "test-key",
                     llm.url("/chat/completions").toString(), NoopTelemetryRecorder.INSTANCE,
                     tools, 5_000, exec, null);
             Reply r = provider.chat("导航去西湖", new SessionContext("s1", "zh", java.util.Map.of()))
@@ -301,7 +301,7 @@ class DeepSeekLlmLoopTest {
         });
         server.start();
         try {
-            DeepSeekLlmProvider provider = new DeepSeekLlmProvider(NavigationModelPolicy.INSTANCE, new OkHttpClient(), "test-key",
+            DeepSeekLlmProvider provider = new DeepSeekLlmProvider(NavigationModelPolicy.INSTANCE, new TestModelTransport(new OkHttpClient()), "test-key",
                     server.url("/").toString(), NoopTelemetryRecorder.INSTANCE);
             Reply r = provider.chat("打开车窗", new SessionContext("s1", "zh", java.util.Map.of()))
                     .get(10, TimeUnit.SECONDS);

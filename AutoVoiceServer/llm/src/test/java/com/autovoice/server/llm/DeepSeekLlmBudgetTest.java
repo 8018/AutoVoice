@@ -42,7 +42,7 @@ class DeepSeekLlmBudgetTest {
                     "null", "{\"prompt_tokens\":2,\"completion_tokens\":3,\"prompt_cache_hit_tokens\":3}")) {
                 server.enqueue(new MockResponse().setBody("{\"choices\":[{\"message\":{\"content\":\"OK\"}}],\"usage\":" + usage + "}"));
             }
-            try (var provider = new DeepSeekLlmProvider(new OkHttpClient(), "k",
+            try (var provider = new DeepSeekLlmProvider(new TestModelTransport(new OkHttpClient()), "k",
                     server.url("/").toString(), NoopTelemetryRecorder.INSTANCE)) {
                 for (int i = 0; i < 3; i++) {
                     provider.chat("你好", new SessionContext("s","zh",Map.of()), "u", gate).get(5, TimeUnit.SECONDS);
@@ -90,7 +90,7 @@ class DeepSeekLlmBudgetTest {
         server.start();
         try {
             ToolProvider tools = () -> List.of(new FunctionTool("t", "d", "{}", com.autovoice.server.contracts.ToolExecutionTraits.INDEPENDENT_QUERY));
-            DeepSeekLlmProvider provider = new DeepSeekLlmProvider(new OkHttpClient(), "k",
+            DeepSeekLlmProvider provider = new DeepSeekLlmProvider(new TestModelTransport(new OkHttpClient()), "k",
                     server.url("/").toString(), NoopTelemetryRecorder.INSTANCE, tools, 0, (n, a) -> "x", null);
             Reply r = provider.chat("hi", new SessionContext("s", "zh", Map.of())).get(5, TimeUnit.SECONDS);
             assertEquals("直答文本", r.text());
@@ -128,7 +128,7 @@ class DeepSeekLlmBudgetTest {
         try {
             ToolProvider tools = () -> List.of(new FunctionTool("t", "d", "{}", com.autovoice.server.contracts.ToolExecutionTraits.INDEPENDENT_QUERY));
             ToolExecutor exec = (n, a) -> "ok";
-            DeepSeekLlmProvider provider = new DeepSeekLlmProvider(new OkHttpClient(), "k",
+            DeepSeekLlmProvider provider = new DeepSeekLlmProvider(new TestModelTransport(new OkHttpClient()), "k",
                     server.url("/").toString(), NoopTelemetryRecorder.INSTANCE, tools, 60_000, exec, null);
             Reply r = provider.chat("hi", new SessionContext("s", "zh", Map.of())).get(5, TimeUnit.SECONDS);
             assertEquals("最终答复", r.text());
@@ -154,7 +154,7 @@ class DeepSeekLlmBudgetTest {
         });
         server.start();
         try {
-            DeepSeekLlmProvider provider = new DeepSeekLlmProvider(new OkHttpClient(), "k",
+            DeepSeekLlmProvider provider = new DeepSeekLlmProvider(new TestModelTransport(new OkHttpClient()), "k",
                     server.url("/").toString(), NoopTelemetryRecorder.INSTANCE, () -> List.of(), 0, (n, a) -> "x", null);
             // join()：future 异常完成 → CompletionException（RuntimeException 子类，与模块既有异常用例一致）
             assertThrows(RuntimeException.class, () -> provider.chat("hi",
@@ -190,7 +190,7 @@ class DeepSeekLlmBudgetTest {
         server.start();
         try {
             ToolExecutor exec = (n, a) -> { throw new RuntimeException("高德服务不可用"); };
-            DeepSeekLlmProvider provider = new DeepSeekLlmProvider(new OkHttpClient(), "k",
+            DeepSeekLlmProvider provider = new DeepSeekLlmProvider(new TestModelTransport(new OkHttpClient()), "k",
                     server.url("/").toString(), NoopTelemetryRecorder.INSTANCE,
                     () -> List.of(new FunctionTool("t", "d", "{}", com.autovoice.server.contracts.ToolExecutionTraits.INDEPENDENT_QUERY)), 5_000, exec, null);
             Reply r = provider.chat("hi", new SessionContext("s", "zh", Map.of())).get(5, TimeUnit.SECONDS);
