@@ -36,6 +36,14 @@ class PublishedConnectionsTest extends SkillPlatformReleaseFixture {
 
     @AfterEach void closeServer() { if (server != null) server.stop(0); }
 
+    static jakarta.servlet.http.HttpServletRequest gatewayRequest() {
+        var request = new org.springframework.mock.web.MockHttpServletRequest();
+        request.addHeader(AdminAuthInterceptor.SERVICE_TOKEN_HEADER, "local-only");
+        var auth = new AdminAuthInterceptor(null, "local-only");
+        assertDoesNotThrow(() -> assertTrue(auth.preHandle(request, new org.springframework.mock.web.MockHttpServletResponse(), null)));
+        return request;
+    }
+
     private void connect(boolean http) throws Exception {
         var skills = new SkillService(legacy, notified::add, System::currentTimeMillis, runtime);
         var list = new SkillController(skills, legacy, null, false);
@@ -66,7 +74,7 @@ class PublishedConnectionsTest extends SkillPlatformReleaseFixture {
                 }
                 Object result = switch (path) {
                     case "/api/skills?enabled=true" -> {
-                        try { yield delayed == null ? list.list(true, null) : delayed; }
+                        try { yield delayed == null ? list.list(true, gatewayRequest()) : delayed; }
                         catch (ResponseStatusException failure) {
                             ex.sendResponseHeaders(failure.getStatusCode().value(), -1);
                             yield List.of();
@@ -76,7 +84,16 @@ class PublishedConnectionsTest extends SkillPlatformReleaseFixture {
                     case "/api/west/api/internal/skills/runtime" ->
                         JSON.valueToTree(observed).<com.fasterxml.jackson.databind.node.ObjectNode>deepCopy()
                                 .put("instanceId", "gw-west");
-                    case "/api/skills/platform-config" -> feed.platformConfig().getBody();
+                    case "/api/skills/platform-config" -> {
+                        try {
+                            var response = feed.platformConfig();
+                            ex.getResponseHeaders().putAll(response.getHeaders());
+                            yield response.getBody();
+                        } catch (ResponseStatusException failure) {
+                            ex.sendResponseHeaders(failure.getStatusCode().value(), -1);
+                            yield null;
+                        }
+                    }
                     case "/api/internal/skills/runtime" -> observed;
                     default -> throw new IllegalArgumentException(path);
                 };
@@ -593,5 +610,92 @@ class PublishedConnectionsTest extends SkillPlatformReleaseFixture {
         assertEquals(List.of("platform"), notified);
         assertThrows(ResponseStatusException.class, this::activate);
         assertEquals(0, service.activeReleaseSeq());
+    }
+
+    @ParameterizedTest @ValueSource(strings = {"mcpUrl", "toolsJson"})
+    void alteredHistoryCannotOpenAnySessionOnHotOrColdGateway(String field) throws Exception {
+        pending();
+        activate();
+        connect(true);
+        try (var hot = registry()) {
+            hot.refresh();
+            assertEquals(1, opened.size());
+            try (var db = legacy.connect(); var st = db.prepareStatement(
+                    "UPDATE platform_connection_revisions SET body=json_set(body,?,?) WHERE revision=1 AND id=?")) {
+                st.setString(1, "$." + field);
+                st.setString(2, field.equals("mcpUrl") ? "https://example.invalid/placeholder" : "[]");
+                st.setString(3, ID);
+                assertEquals(1, st.executeUpdate());
+            }
+            assertThrows(ResponseStatusException.class, service::runtimePlatformConfig);
+            hot.refresh();
+            assertEquals("rejected", hot.runtimeState().status());
+            assertEquals(1, opened.size());
+        }
+        try (var cold = registry()) {
+            cold.refresh();
+            assertEquals("rejected", cold.runtimeState().status());
+            assertEquals(1, opened.size());
+        }
+    }
+
+    @Test void queryCredentialCanRotateWithoutCarryingOldSecret() {
+        setupWeatherSkill();
+        assertEquals("https://mcp.amap.com/mcp?****", service.connections().stream()
+                .filter(c -> ID.equals(c.id())).findFirst().orElseThrow().mcpUrl());
+        service.revokeCredential(ID, "admin", "s");
+        assertEquals("https://mcp.amap.com/mcp", store.connection(ID).mcpUrl());
+        for (String url : List.of("https://other.invalid/mcp?name=t%65st", "https://user:test@other.invalid/")) {
+            var old = new ConnectionInput(ID, 2, null, null, null, url, "Authorization", "env:NEXT", null, true, null);
+            assertThrows(ResponseStatusException.class, () -> service.rotateCredential(ID, old, "admin", "s"));
+        }
+        var moved = new ConnectionInput(ID, 2, null, null, null, null, "Authorization", "test", null, true, null);
+        assertThrows(ResponseStatusException.class, () -> service.rotateCredential(ID, moved, "admin", "s"));
+        var replacement = new ConnectionInput(ID, 2, null, null, null, null, "query:key", "env:NEXT", null, true, null);
+        var view = service.rotateCredential(ID, replacement, "admin", "s");
+        assertEquals("****", view.authValue());
+        assertEquals("https://mcp.amap.com/mcp", view.mcpUrl());
+        var edited = new ConnectionInput(ID, 3, null, null, null, "https://new.invalid/?renamed=t%65st",
+                "x-header", "env:OTHER", null, true, null);
+        assertThrows(ResponseStatusException.class, () -> service.saveConnection(edited));
+    }
+
+    @Test void upgradingManagerAndGatewayRequiresIndependentAgreement() throws Exception {
+        pending();
+        activate();
+        connect(true);
+        var publication = service.desiredManifest();
+        var key = "platform_connection_pins_1_" + publication.releaseId();
+        try (var db = legacy.connect(); var st = db.createStatement()) {
+            st.executeUpdate("DELETE FROM settings WHERE key LIKE 'platform_connection_pins_%'"
+                    + " OR key LIKE 'platform_pinned_revision_%'");
+            for (String table : List.of("platform_connections", "platform_connection_revisions"))
+                st.executeUpdate("UPDATE " + table + " SET body=json_set(body,'$.credentialVersion','"
+                        + RuntimeManifest.sha256("\u0000") + "') WHERE id='amap-maps'");
+            st.executeUpdate("UPDATE platform_connection_revisions SET body=json_set(body,'$.toolsJson','[]')");
+            var history = new ConnectionPinWriter(store);
+            var manifests = new PlatformManifests(store, runtime);
+            assertThrows(ResponseStatusException.class, () -> history.upgrade(manifests));
+            assertNull(store.setting(key, null));
+            st.executeUpdate("UPDATE platform_connection_revisions SET body=(SELECT body FROM platform_connections"
+                    + " WHERE id=platform_connection_revisions.id)");
+            history.upgrade(manifests);
+            assertNotNull(store.setting(key, null));
+            var path = dir.resolve("gateway.json");
+            JSON.writeValue(path.toFile(), Map.of("sequence", 1, "releaseId", publication.releaseId(),
+                    "hash", publication.contentHash(), "revokedThrough", Map.of()));
+            try (var cold = registry()) {
+                cold.refresh();
+                assertEquals("ok", cold.runtimeState().status());
+                assertEquals(1, opened.size());
+                var disk = JSON.readTree(path.toFile());
+                assertFalse(disk.path("legacy").asBoolean(true));
+                assertTrue(disk.path("bindings").has(ID));
+                assertFalse(disk.toString().contains("key=test"));
+            }
+            st.executeUpdate("DELETE FROM settings WHERE key='" + key + "'");
+            history.upgrade(manifests);
+            assertThrows(ResponseStatusException.class, service::runtimePlatformConfig);
+        }
     }
 }

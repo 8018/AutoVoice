@@ -6,6 +6,7 @@ import static com.autovoice.server.skillmanager.SkillPlatformRules.RESERVED_TOOL
 import static com.autovoice.server.skillmanager.StudioStore.JSON;
 
 import com.autovoice.server.contracts.skill.DeviceActionCatalog;
+import com.autovoice.server.skillmcp.EndpointCredentials;
 import com.fasterxml.jackson.databind.JsonNode;
 import java.io.IOException;
 import java.util.*;
@@ -38,7 +39,8 @@ final class SkillConnections {
             }
         }
         return new ConnectionView(connection.id(), connection.revision(), connection.name(), connection.description(),
-                connection.scope(), connection.mcpUrl(), connection.authHeader(),
+                connection.scope(), connection.revoked() ? EndpointCredentials.clean(connection.mcpUrl())
+                        : EndpointCredentials.mask(connection.mcpUrl()), connection.authHeader(),
                 connection.authValue().isBlank() ? "" : "****", connection.toolsJson(), connection.enabled(),
                 connection.capabilities(), connection.revoked(), connection.credentialVersion(),
                 List.copyOf(referencedBy), List.copyOf(affected));
@@ -157,7 +159,14 @@ final class SkillConnections {
         if (scope == null) throw SkillPlatformRules.bad("不支持的模型域");
         String authValue = input.authValue() == null || input.authValue().isBlank()
                 ? (existing == null ? "" : existing.authValue()) : input.authValue();
-        if (store.previouslyRevoked(input.id(), authValue))
+        String savedUrl = existing == null ? "" : existing.mcpUrl();
+        String url = ConnectionSecrets.restore(input.mcpUrl(), rotating ? EndpointCredentials.clean(savedUrl) : savedUrl);
+        String header = input.authHeader() == null ? (existing == null ? "" : existing.authHeader()) : input.authHeader();
+        if (existing != null) ConnectionSecrets.requireExplicitChange(url, header, authValue, savedUrl,
+                existing.authHeader(), existing.authValue());
+        ConnectionSecrets.requireCleanAddress(url);
+        ConnectionSecrets.validate(url, header, authValue);
+        if (ConnectionSecrets.previouslyRevoked(store, input.id(), url, authValue))
             throw SkillPlatformRules.conflict("不能重用已撤销的凭据");
         String toolsJson = input.toolsJson() == null ? (existing == null ? "[]" : existing.toolsJson()) : input.toolsJson();
         try {
@@ -170,8 +179,7 @@ final class SkillConnections {
                 input.name() == null ? (existing == null ? "" : existing.name()) : input.name(),
                 input.description() == null ? (existing == null ? "" : existing.description()) : input.description(),
                 scope,
-                input.mcpUrl() == null ? (existing == null ? "" : existing.mcpUrl()) : input.mcpUrl(),
-                input.authHeader() == null ? (existing == null ? "" : existing.authHeader()) : input.authHeader(),
+                url, header,
                 authValue, toolsJson,
                 input.enabled() == null ? (existing == null || existing.enabled()) : input.enabled(),
                 input.capabilities() == null ? (existing == null ? null : existing.capabilities()) : input.capabilities(),
@@ -241,7 +249,7 @@ final class SkillConnections {
             if (c == null) throw SkillPlatformRules.notFound("连接不存在");
             if (!c.revoked()) {
                 int revision = store.appendConnectionRevision(new ConnectionRevision(c.id(), c.revision() + 1,
-                        c.name(), c.description(), c.scope(), c.mcpUrl(), c.authHeader(), "", c.toolsJson(),
+                        c.name(), c.description(), c.scope(), EndpointCredentials.clean(c.mcpUrl()), c.authHeader(), "", c.toolsJson(),
                         c.enabled(), c.capabilities(), true, ""));
                 store.addReleaseEvent(null, "credential_revoked", actor, SkillPlatformRules.safeSession(sessionId), "",
                         Map.of("connectionId", c.id(), "credentialVersion", c.credentialVersion(), "through", revision));

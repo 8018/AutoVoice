@@ -30,12 +30,18 @@ final class CredentialRevocations {
         if (verifiedAt == null || requestedAt - verifiedAt > 0) verifiedAt = requestedAt;
     }
 
-    Map<String, Long> acknowledged() { return checkpoint.revokedThrough(); }
+    synchronized Map<String, Long> acknowledged() {
+        if (path != null) {
+            try {
+                if (!checkpoint.equals(GatewayCheckpoint.load(path))) return Map.of();
+            } catch (IllegalStateException unavailable) { return Map.of(); }
+        }
+        return checkpoint.revokedThrough();
+    }
 
     synchronized void installed(PlatformConfig feed) {
-        if (path == null || feed.releaseSeq() <= 0) return;
-        checkpoint.verify(feed);
-        persist(new GatewayCheckpoint(feed.releaseSeq(), feed.releaseId(), feed.contentHash(), denied));
+        if (path == null || !feed.managed()) return;
+        persist(checkpoint.install(feed, denied));
     }
 
     synchronized void observe(PlatformConfig feed) {
@@ -49,7 +55,11 @@ final class CredentialRevocations {
         }
         validate(updates);
         merge(updates);
-        if (path != null) checkpoint.verify(feed);
+        if (path != null) {
+            if (checkpoint.legacy() && (verifiedAt == null || clock.getAsLong() - verifiedAt >= MAX_AGE))
+                throw new IllegalStateException("checkpoint upgrade requires fresh revocation history");
+            checkpoint.verify(feed);
+        }
     }
 
     static void validate(Map<String, Long> updates) {
@@ -66,12 +76,20 @@ final class CredentialRevocations {
         var next = new HashMap<>(denied);
         updates.forEach((id, rev) -> next.merge(id, rev, Math::max));
         denied = Map.copyOf(next);
-        persist(new GatewayCheckpoint(checkpoint.sequence(), checkpoint.releaseId(), checkpoint.hash(), denied));
+        persist(checkpoint.merge(denied));
     }
 
     private void persist(GatewayCheckpoint next) {
-        if (next.equals(checkpoint)) return;
-        if (path != null) next.save(path);
+        if (path != null) {
+            var disk = GatewayCheckpoint.load(path);
+            if (!disk.equals(checkpoint) && !checkpoint.supersedes(disk))
+                throw new IllegalStateException("gateway checkpoint changed independently");
+            if (!disk.equals(next)) {
+                next.save(path);
+                if (!next.equals(GatewayCheckpoint.load(path)))
+                    throw new IllegalStateException("gateway checkpoint verification failed");
+            }
+        }
         checkpoint = next;
     }
 
@@ -79,7 +97,8 @@ final class CredentialRevocations {
 
     boolean expired(SkillConfig config) {
         var verified = verifiedAt;
-        return path != null && config.authValue() != null && !config.authValue().isBlank()
+        return path != null && (EndpointCredentials.sensitive(config.mcpUrl())
+                || config.authValue() != null && !config.authValue().isBlank())
                 && (verified == null || clock.getAsLong() - verified >= MAX_AGE);
     }
 

@@ -104,6 +104,10 @@ public class SqliteSkillStore {
         }
     }
 
+    <T> T withinTransaction(java.util.function.Supplier<T> work) {
+        return borrowed.get() == null ? transaction(work) : work.get();
+    }
+
     void requireTransaction() {
         if (borrowed.get() == null) throw new IllegalStateException("release projection requires a transaction");
     }
@@ -178,8 +182,11 @@ public class SqliteSkillStore {
     void disableCredential(String id) {
         requireTransaction();
         try (var c = connect(); var ps = c.prepareStatement(
-                "UPDATE skills SET auth_value='',enabled=0 WHERE id=?")) {
-            ps.setString(1, id);
+                "UPDATE skills SET auth_value='',mcp_url=?,enabled=0 WHERE id=?")) {
+            var row = findById(id);
+            if (row == null) return;
+            ps.setString(1, com.autovoice.server.skillmcp.EndpointCredentials.clean(row.mcpUrl()));
+            ps.setString(2, id);
             ps.executeUpdate();
         } catch (SQLException e) { throw new IllegalStateException("connection disable failed", e); }
     }

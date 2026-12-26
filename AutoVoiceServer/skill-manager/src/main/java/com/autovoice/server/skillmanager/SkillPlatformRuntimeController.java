@@ -21,6 +21,8 @@ public class SkillPlatformRuntimeController {
     @GetMapping("/api/skills/platform-config")
     public ResponseEntity<PlatformConfig> platformConfig() {
         var config = service.runtimePlatformConfig();
-        return config == null ? ResponseEntity.noContent().build() : ResponseEntity.ok(config);
+        if (config == null) return ResponseEntity.noContent().build();
+        return ResponseEntity.ok().cacheControl(org.springframework.http.CacheControl.noStore())
+                .header(PlatformConfig.PINS_HEADER, config.frozenConnections() ? "v2" : "none").body(config);
     }
 }

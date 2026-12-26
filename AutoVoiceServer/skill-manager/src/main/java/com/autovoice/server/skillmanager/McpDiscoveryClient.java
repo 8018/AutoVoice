@@ -1,5 +1,6 @@
 package com.autovoice.server.skillmanager;
 
+import com.autovoice.server.skillmcp.EndpointCredentials;
 import io.modelcontextprotocol.client.McpClient;
 import io.modelcontextprotocol.client.McpSyncClient;
 import io.modelcontextprotocol.client.transport.HttpClientStreamableHttpTransport;
@@ -54,6 +55,7 @@ public final class McpDiscoveryClient {
 
     private <T> T withClient(String mcpUrl,String authHeader,String authValue,
                              java.util.function.Function<McpSyncClient,T> action) throws IOException {
+        mcpUrl = EndpointCredentials.inject(mcpUrl, authHeader, authValue);
         // SDK 2.0.0 实测签名（同 skill-mcp 的 McpToolSession）：builder 只收 String（无 URI 重载）；
         // httpRequestCustomizer 是 5 参 lambda（多一个 McpTransportContext）
         HttpClientStreamableHttpTransport.Builder tb = HttpClientStreamableHttpTransport
@@ -68,7 +70,7 @@ public final class McpDiscoveryClient {
         if (mcpUri.getRawQuery() != null || hasCustomPath) {
             tb.endpoint(mcpUrl);
         }
-        if (authHeader != null && !authHeader.isBlank()) {
+        if (authHeader != null && !authHeader.isBlank() && !EndpointCredentials.query(authHeader)) {
             String header = authHeader;
             String value = authValue == null ? "" : authValue;
             tb.httpRequestCustomizer((HttpRequest.Builder b, String method, URI endpoint,
@@ -86,7 +88,7 @@ public final class McpDiscoveryClient {
             return action.apply(c);
 
         } catch (RuntimeException e) {
-            throw new IOException("mcp discover failed: " + e.getMessage(), e);
+            throw new IOException("mcp discover failed");
         } finally {
             if (c != null) {
                 try {

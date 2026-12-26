@@ -111,23 +111,27 @@ final class SkillPlatformMigrator {
                 }
             } else {
                 initialHash = compiled.manifest().contentHash();
-                store.setSetting("platform_active_manifest", canonical(compiled.manifest()));
-                store.setSetting("platform_active_release_seq", "0");
-                store.setSetting("platform_active_release_id", "initial");
-                store.setSetting("platform_business_prompt", compiled.businessPrompt());
-                store.setSetting("platform_chat_prompt", compiled.chatPrompt());
-                store.setSetting("platform_business_prompt_raw", businessRaw);
-                store.setSetting("platform_chat_prompt_raw", chatRaw);
-                store.setSetting("platform_business_active_revision", Integer.toString(latestPromptRevision("business")));
-                store.setSetting("platform_chat_active_revision", Integer.toString(latestPromptRevision("chat")));
-                store.setSetting("platform_tool_dependencies", canonical(compiled.dependency()));
-                store.setSetting("platform_manifest_by_hash_" + compiled.manifest().contentHash(), canonical(compiled.manifest()));
-                store.setSetting("platform_prompts_by_manifest_" + compiled.manifest().contentHash(),
-                        canonical(Map.of("business", compiled.businessPrompt(), "chat", compiled.chatPrompt())));
-                store.setSetting("platform_release_meta_0", canonical(Map.of(
-                        "prompts", Map.of("business", compiled.businessPrompt(), "chat", compiled.chatPrompt()),
-                        "candidateHash", compiled.manifest().contentHash(), "baselineHash", "",
-                        "dependencyHash", compiled.dependencyHash())));
+                legacy.transaction(() -> {
+                    new ConnectionPinWriter(store).freeze(compiled.manifest());
+                    store.setSetting("platform_active_manifest", canonical(compiled.manifest()));
+                    store.setSetting("platform_active_release_seq", "0");
+                    store.setSetting("platform_active_release_id", "initial");
+                    store.setSetting("platform_business_prompt", compiled.businessPrompt());
+                    store.setSetting("platform_chat_prompt", compiled.chatPrompt());
+                    store.setSetting("platform_business_prompt_raw", businessRaw);
+                    store.setSetting("platform_chat_prompt_raw", chatRaw);
+                    store.setSetting("platform_business_active_revision", Integer.toString(latestPromptRevision("business")));
+                    store.setSetting("platform_chat_active_revision", Integer.toString(latestPromptRevision("chat")));
+                    store.setSetting("platform_tool_dependencies", canonical(compiled.dependency()));
+                    store.setSetting("platform_manifest_by_hash_" + compiled.manifest().contentHash(), canonical(compiled.manifest()));
+                    store.setSetting("platform_prompts_by_manifest_" + compiled.manifest().contentHash(),
+                            canonical(Map.of("business", compiled.businessPrompt(), "chat", compiled.chatPrompt())));
+                    store.setSetting("platform_release_meta_0", canonical(Map.of(
+                            "prompts", Map.of("business", compiled.businessPrompt(), "chat", compiled.chatPrompt()),
+                            "candidateHash", compiled.manifest().contentHash(), "baselineHash", "",
+                            "dependencyHash", compiled.dependencyHash())));
+                    return null;
+                });
             }
         }
         var report = new MigrationReport(clock.getAsLong(), switchAllowed, List.copyOf(issues),

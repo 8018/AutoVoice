@@ -178,8 +178,13 @@ abstract class SkillPlatformReleaseFixture {
 
     void setupWeatherSkill() {
         String tools = "[{\"name\":\"maps_weather\",\"enabled\":true,\"readOnly\":true,\"parallelSafe\":true}]";
-        service.saveConnection(new ConnectionInput("amap-maps", 0, "高德地图", "天气与地点", "llm",
-                "https://mcp.amap.com/mcp?key=test", "", "", tools, true, List.of()));
+        // #259 permitted inline query credentials. Keep exercising that historical shape without
+        // making it possible to create new plaintext URLs through the platform command.
+        var old = new ConnectionInput("amap-maps", 0, "高德地图", "天气与地点", "llm",
+                "https://mcp.amap.com/mcp?key=test", "", "", tools, true, List.of());
+        assertThrows(ResponseStatusException.class, () -> service.saveConnection(old));
+        legacy.transaction(() -> store.appendConnectionRevision(new ConnectionRevision(old.id(), 1, old.name(),
+                old.description(), old.scope(), old.mcpUrl(), "", "", tools, true, List.of(), false, "")));
         service.importTools("amap-maps", List.of(new ToolInfo("maps_weather", "按城市和日期返回天气预报",
                 Map.of("type", "object", "properties", Map.of("city", Map.of("type", "string")), "required", List.of("city")))));
         var examples = List.of(
