@@ -2,6 +2,7 @@ package com.autovoice.server.businesscatalog.tools;
 
 import com.autovoice.server.contracts.FunctionTool;
 import com.autovoice.server.contracts.ToolExecutor;
+import com.autovoice.server.contracts.ToolExecutor.ToolProvider;
 import java.util.List;
 import org.junit.jupiter.api.Test;
 

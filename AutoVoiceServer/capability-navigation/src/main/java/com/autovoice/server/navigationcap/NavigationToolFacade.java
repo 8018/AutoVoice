@@ -4,7 +4,7 @@ import com.autovoice.server.contracts.FunctionTool;
 import com.autovoice.server.businesscatalog.NavigationRoutePreview.Preference;
 import com.autovoice.server.contracts.StageGate;
 import com.autovoice.server.contracts.ToolCallTrace;
-import com.autovoice.server.businesscatalog.tools.ToolCapability;
+import com.autovoice.server.contracts.FunctionTool.ToolCapability;
 import com.autovoice.server.contracts.ToolExecutionTraits;
 import com.autovoice.server.businesscatalog.tools.ToolFailure;
 import com.autovoice.server.navigation.NavigationCity;

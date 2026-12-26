@@ -1,7 +1,5 @@
 package com.autovoice.server.app;
 
-import com.autovoice.server.businesscatalog.tools.ToolCapability;
-
 import com.fasterxml.jackson.databind.JsonNode;
 import com.fasterxml.jackson.databind.ObjectMapper;
 import com.tngtech.archunit.core.domain.JavaClass;
@@ -49,6 +47,33 @@ class ServerArchitectureGuardTest {
         int result = javax.tools.ToolProvider.getSystemJavaCompiler().run(null, null, null,
                 "-proc:none", "-classpath", String.join(java.io.File.pathSeparator, paths), source.toString());
         assertTrue(result == 0, "[ARCH-GUARD-S18] Remediation: keep consumer signatures codec independent.");
+    }
+
+    @Test
+    void registrySnapshotCompilesWithoutBusinessCatalog(@org.junit.jupiter.api.io.TempDir Path dir) throws Exception {
+        var source = dir.resolve("RegistryConsumer.java");
+        Files.writeString(source, """
+                import com.autovoice.server.skillmcp.McpSkillRegistry;
+                import com.autovoice.server.contracts.FunctionTool.CapabilityDescriptor;
+                import com.autovoice.server.contracts.skill.RuntimeManifest;
+                class RegistryConsumer {
+                    CapabilityDescriptor capability(McpSkillRegistry.RuntimeState s) { return s.capabilities().get(0); }
+                    RuntimeManifest.Binding binding(McpSkillRegistry.RuntimeState s) { return s.bindings().get(0); }
+                    Object tools(McpSkillRegistry r) { return r.requestTools("llm", java.util.List.of(), ""); }
+                }
+                """);
+        var registry = com.autovoice.server.skillmcp.McpSkillRegistry.class;
+        var paths = new ArrayList<String>();
+        for (var type : List.of(registry, com.autovoice.server.contracts.FunctionTool.class,
+                com.autovoice.server.contracts.skill.RuntimeManifest.class))
+            paths.add(Path.of(type.getProtectionDomain().getCodeSource().getLocation().toURI()).toString());
+        int result = javax.tools.ToolProvider.getSystemJavaCompiler().run(null, null, null,
+                "-proc:none", "-classpath", String.join(java.io.File.pathSeparator, paths), source.toString());
+        assertTrue(result == 0, "[ARCH-GUARD-S20] Remediation: publish immutable registry data on the API classpath.");
+        for (var member : registry.getConstructors()) {
+            assertTrue(!member.toGenericString().contains(".businesscatalog."),
+                    "[ARCH-GUARD-S20] Remediation: inject capabilities through the tool contract.");
+        }
     }
 
     @Test
@@ -243,25 +268,34 @@ class ServerArchitectureGuardTest {
         Set<String> allowedSplit = new HashSet<>();
         freeze.path("allowedServerSplitPackages").forEach(n -> allowedSplit.add(n.asText()));
 
-        Path serverRoot = repoRoot.resolve("AutoVoiceServer");
-        Pattern pkgPattern = Pattern.compile("^\\s*package\\s+([a-zA-Z0-9_.]+)\\s*;", Pattern.MULTILINE);
         Map<String, Set<String>> packageToModules = new HashMap<>();
-
-        try (Stream<Path> moduleDirs = Files.list(serverRoot)) {
-            for (Path moduleDir : moduleDirs.filter(Files::isDirectory).toList()) {
-                Path javaRoot = moduleDir.resolve("src/main/java");
-                if (!Files.isDirectory(javaRoot)) continue;
-                String moduleName = ":" + moduleDir.getFileName();
-                try (Stream<Path> sources = Files.walk(javaRoot)) {
-                    for (Path source : sources.filter(p -> p.toString().endsWith(".java")).toList()) {
-                        Matcher matcher = pkgPattern.matcher(Files.readString(source));
-                        if (matcher.find()) {
-                            packageToModules.computeIfAbsent(matcher.group(1), k -> new TreeSet<>()).add(moduleName);
-                        }
+        Map<Path, String> owners = new HashMap<>();
+        for (String root : List.of("AutoVoiceServer", "shared")) {
+            try (var modules = Files.list(repoRoot.resolve(root))) {
+                for (Path module : modules.filter(Files::isDirectory).toList()) {
+                    Path src = module.resolve("src/main/java");
+                    if (!Files.isDirectory(src)) continue;
+                    try (var sources = Files.walk(src)) {
+                        sources.filter(f -> f.toString().endsWith(".java")).forEach(f ->
+                                owners.put(f.toAbsolutePath().normalize(), root + ":" + module.getFileName()));
                     }
                 }
             }
         }
+        var compiler = javax.tools.ToolProvider.getSystemJavaCompiler();
+        try (var files = compiler.getStandardFileManager(null, null, java.nio.charset.StandardCharsets.UTF_8)) {
+            var task = (com.sun.source.util.JavacTask) compiler.getTask(null, files, null,
+                    List.of("-proc:none"), null, files.getJavaFileObjectsFromPaths(owners.keySet()));
+            for (var unit : task.parse()) {
+                var file = Path.of(unit.getSourceFile().toUri()).normalize();
+                var name = unit.getPackageName();
+                assertTrue(name != null, "[ARCH-GUARD-S15] Remediation: declare a package in " + file);
+                packageToModules.computeIfAbsent(name.toString(), k -> new TreeSet<>()).add(owners.get(file));
+            }
+        }
+        assertTrue(packageToModules.containsKey("com.autovoice.safety")
+                        && packageToModules.containsKey("com.autovoice.server.contracts"),
+                "[ARCH-GUARD-S15] Remediation: inspect both shared and server sources.");
 
         List<String> violations = new ArrayList<>();
         for (Map.Entry<String, Set<String>> entry : packageToModules.entrySet()) {

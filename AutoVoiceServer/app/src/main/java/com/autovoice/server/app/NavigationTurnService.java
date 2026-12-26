@@ -2,7 +2,7 @@ package com.autovoice.server.app;
 
 import com.autovoice.server.businesscatalog.NavigationTurns;
 import com.autovoice.server.businesscatalog.TurnMessages;
-import com.autovoice.server.businesscatalog.tools.ToolCapability;
+import com.autovoice.server.contracts.FunctionTool.ToolCapability;
 import com.autovoice.server.businesscatalog.tools.ToolFailure;
 
 import com.autovoice.server.agentloop.AgentExecutionRuntime;

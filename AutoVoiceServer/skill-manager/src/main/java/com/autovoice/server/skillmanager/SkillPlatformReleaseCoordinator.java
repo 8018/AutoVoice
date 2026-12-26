@@ -387,7 +387,13 @@ final class SkillPlatformReleaseCoordinator {
         if (release == null) throw SkillPlatformRules.notFound("发布不存在");
         if ("active".equals(release.status())) return refreshReceiptsLocked(seq);
         if (store.latestReleaseSeq() != seq) throw SkillPlatformRules.conflict("只能重试当前期望发布");
-        store.addReleaseEvent(seq, "retry", "", "", "", Map.of("releaseId", release.releaseId()));
+        if (runtime == null) throw SkillPlatformRules.conflict("无法核实目标实例");
+        var targets = List.copyOf(runtime.instanceIds());
+        legacy.transaction(() -> {
+            projection.repairDesired(seq, targets);
+            store.addReleaseEvent(seq, "retry", "", "", "", Map.of("releaseId", release.releaseId()));
+            return null;
+        });
         notifier.notifySkillChanged("platform");
         return refreshReceipts(seq);
     }

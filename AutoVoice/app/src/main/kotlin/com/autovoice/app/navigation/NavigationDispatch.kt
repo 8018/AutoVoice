@@ -14,12 +14,13 @@ internal class NavigationDispatch(
     private val embedded: () -> Boolean,
     convertGps: (NavigationTarget) -> NavigationTarget?,
     private val plan: suspend (MapPlanRequest) -> List<MapRoute>?,
-    private val query: suspend (Map<String, Any?>) -> JsonObject?,
+    query: suspend (Map<String, Any?>) -> JsonObject?,
     private val effects: NavigationEffects,
     private val feedback: (String) -> Unit,
     private val now: () -> Long = System::currentTimeMillis,
     private val audit: NavigationOperationTracker? = null,
 ) {
+    private val evidence = NavigationEvidenceAdapter(query)
     private val adapter = NavigationWireAdapter(saved)
     private val preparation = TripPreparation(saved, { input.current?.key == it }, convertGps, now = now)
 
@@ -57,18 +58,10 @@ internal class NavigationDispatch(
         feedback(message)
     }
 
-    private suspend fun read(op: TripOperation, fields: Map<String, Any?>): JsonObject? {
-        val context = input.contextFor(op) ?: return null
-        val ref = op.trip.queryRef ?: return null
-        val result = query(fields + mapOf("navigationContext" to context, "operationId" to op.effect.operationId,
-            "queryRef" to ref)) ?: return null
-        return result.takeIf { current(op) && it["status"]?.asString == "VALID" }
-    }
-
     private suspend fun refine(op: TripOperation, effect: TripEffect.ResolveStop) {
-        val response = read(op, mapOf("action" to "REFINE", "stopIds" to listOf(effect.stopId),
-            "refinement" to effect.query))
-        val revised = response?.getAsJsonObject("resolution")?.let(adapter::decodeResolution)
+        val context = input.contextFor(op) ?: return
+        val revised = op.trip.queryRef?.let { evidence.refine(context, it, effect, adapter) }
+        if (!current(op)) return
         val stop = revised?.stops?.singleOrNull()
         if (revised == null || stop == null || stop.id != effect.stopId || revised.queryRef.isNullOrBlank() ||
             revised.purpose != op.trip.purpose || revised.requirements != op.trip.requirements ||
@@ -82,14 +75,13 @@ internal class NavigationDispatch(
         if (!preparation.valid(snapshot) || active() != op.replacing) return false
         val before = TripEvidence(op.trip, active(), op.plan?.id, op.pathId)
         if (op.trip.queryRef == null || before.selections.isEmpty()) return true
-        val result = read(op, mapOf("action" to "REVALIDATE",
-            "stopIds" to before.selections.map { it.stopId },
-            "candidateIds" to before.selections.map { it.candidateId },
-            "evidenceRefs" to before.selections.map { it.evidenceRef })) ?: return false
+        val context = input.contextFor(op) ?: return false
+        val verified = evidence.verify(context, requireNotNull(op.trip.queryRef), before.selections) ?: return false
+        if (!current(op)) return false
         val state = input.current?.context ?: return false
         if (!preparation.valid(snapshot)) return false
         val current = TripEvidence(state.trip, active(), state.plan?.id, state.pathId)
-        return before.matches(current, result["status"].asString, result["evidenceRefs"].asJsonArray.map { it.asString })
+        return before.matches(current, "VALID", verified)
     }
 
     private suspend fun prepare(op: TripOperation) {

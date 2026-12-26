@@ -9,8 +9,8 @@ import com.autovoice.server.contracts.RequestMemory;
 import com.autovoice.server.contracts.skill.RuntimeManifest;
 import com.autovoice.server.contracts.SessionContext;
 import com.autovoice.server.contracts.skill.SkillRouter;
-import com.autovoice.server.businesscatalog.tools.ToolCapability;
-import com.autovoice.server.businesscatalog.tools.ToolProvider;
+import com.autovoice.server.contracts.FunctionTool.ToolCapability;
+import com.autovoice.server.contracts.ToolExecutor.ToolProvider;
 import com.autovoice.server.contracts.ToolExecutor;
 import com.autovoice.server.businesscatalog.tools.ToolFailure;
 import com.autovoice.server.contracts.ToolCallTrace;
@@ -69,25 +69,40 @@ public final class McpSkillRegistry implements AutoCloseable {
     private final List<DenialEvent> denials = new CopyOnWriteArrayList<>();
 
     /** No endpoint, authentication, transport or mutable sessions leave the registry. */
-    public record InstalledSource(String id, long revision, String scope, List<String> declarations,
+    record InstalledSource(String id, long revision, String scope, List<String> declarations,
                                   List<FunctionTool> tools, boolean connected, String kind) {}
     public record RuntimeState(long version, long createdAtMs, String status, String systemPrompt,
-                               List<InstalledSource> sources, List<ToolCapability> capabilities,
-                               Map<String,ToolCapability.Binding> bound, PlatformConfig platform) {}
+                               List<RuntimeManifest.Source> sources,
+                               List<FunctionTool.CapabilityDescriptor> capabilities,
+                               List<RuntimeManifest.Binding> bindings, PlatformConfig platform) {
+        public RuntimeState {
+            sources = List.copyOf(sources);
+            capabilities = List.copyOf(capabilities);
+            bindings = List.copyOf(bindings);
+        }
+    }
     /** Sanitized refusal record; never contains arguments, endpoints or credentials. */
     public record DenialEvent(long atMs, String kind, String name, String reason, String range, String skillId) {}
 
     public RuntimeState runtimeState() {
+        RegistrySnapshot current;
+        List<InstalledSource> sources;
+        String status;
         synchronized (publication) {
-            var bound = new LinkedHashMap<String,ToolCapability.Binding>();
-            for (var capability : capabilities) {
-                var binding = snapshot.bindings().get(RequestToolProjector.ownerKey("llm",capability.toolName()));
-                if (binding != null) bound.put(capability.name(),binding);
-            }
-            return new RuntimeState(snapshot.version(),snapshot.createdAtMs(),lastRefreshStatus,
-                    snapshot.systemPrompt(),installed,capabilities,Map.copyOf(bound),snapshot.platform());
+            current = snapshot;
+            sources = installed;
+            status = lastRefreshStatus;
         }
+        // Never call extension code while holding the publication monitor.
+        var bound = new LinkedHashMap<String, ToolCapability.Binding>();
+        for (var capability : capabilities) {
+            var binding = current.bindings().get(RequestToolProjector.ownerKey("llm", capability.toolName()));
+            if (binding != null) bound.put(capability.name(), binding);
+        }
+        return RuntimeReceipt.describe(current.version(), current.createdAtMs(), status,
+                current.systemPrompt(), sources, capabilities, bound, current.platform());
     }
+
     private static final Set<String> RESERVED_TOOL_NAMES = Set.of("car_control", "navigate", "exit_dialogue",
             "exit_chat", SelectorToolInjector.GET, SelectorToolInjector.EXECUTE);
 

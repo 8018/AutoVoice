@@ -20,6 +20,13 @@
 > - D5 / D4 通过 B04、B05 检查配置生效后的生产源码根与 shared 包归属。运行 `python -B tools/test-source-ownership.py` 验证双端负例。
 > - D3 评测端点在应用边界绑定载荷类型。普通合成和 PCM 合成通过 TtsProvider.Meter 预约费用，运行时适配器调用 ProviderPricing。自定义计费网关必须实现 Meter，未接入定价的计费调用会被拒绝。
 > - D2 NavigationEditCoordinator 持有编辑授权与回执状态。NavigationEvidenceAdapter 编解码核验协议，应用层提供调度、平台执行和 UI 反馈。
+>
+> **后续边界与迁移**
+> - D1 TTS 与内容端口共享连接租约机制。关闭租约后，WAV 回调和 PCM 订阅随租约撤销。
+> - D2 导航派发和编辑共用 NavigationEvidenceAdapter。核验结果须为 VALID，且引用与请求顺序一致。
+> - D3 Java 调用方改用 FunctionTool.ToolCapability 和 ToolExecutor.ToolProvider。McpSkillRegistry.RuntimeState 只返回不可变描述数据，评测读取同一份快照。S20 以不含 business-catalog 的消费者验证编译边界。
+> - D4 / D5 除源码根外，B04、B05 还核对生产编译任务的实际输入。S15 使用 Java 语法树读取包声明。
+> - D6 发布重试在事务内核对最新记录、目标和历史基线，恢复缺失的 desired 投影。未确认的发布仍需等待运行时回执。
 
 >
 > 下文保留原始设计方案与历史基线，当前约束以 shared/architecture 和自动化守护为准。

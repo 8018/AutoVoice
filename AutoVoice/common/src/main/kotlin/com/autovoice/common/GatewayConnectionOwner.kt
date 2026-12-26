@@ -1,5 +1,6 @@
 package com.autovoice.common
 
+import com.autovoice.common.api.GatewayTransportException
 import com.autovoice.gatewayclient.*
 import com.autovoice.gatewayclient.GatewayConnectionPolicy
 import com.autovoice.voicecore.CloudConfig
@@ -77,11 +78,17 @@ class GatewayConnectionOwner(
             private set
 
         fun observe(listener: Listener) {
-            check(active.get()) { "gateway lease is closed" }
+            admit()
             this.listener = listener
         }
 
         internal val active = AtomicBoolean(true)
+
+        // No transport or callback runs under the subscriptions monitor.
+        internal fun admit() {
+            if (!active.get()) throw GatewayTransportException("gateway lease is closed")
+        }
+
         private val subscriptions = mutableSetOf<AutoCloseable>()
 
         internal fun own(handle: AutoCloseable): AutoCloseable {
@@ -94,7 +101,7 @@ class GatewayConnectionOwner(
                 }
             }
             handle.close()
-            throw com.autovoice.common.api.GatewayTransportException("gateway lease is closed")
+            throw GatewayTransportException("gateway lease is closed")
         }
 
         val client get() = this@GatewayConnectionOwner.client
@@ -105,9 +112,9 @@ class GatewayConnectionOwner(
         val connectionEpoch get() = if (active.get()) session.connectionEpoch else null
         val readyAttempt get() = if (active.get()) session.currentReadyAttempt else null
         suspend fun ensureReady() {
-            check(active.get()) { "gateway lease is closed" }
+            admit()
             session.ensureReady()
-            check(active.get()) { "gateway lease is closed" }
+            admit()
         }
         fun transportFailed(error: Throwable) {
             if (active.get()) session.transportFailed(error)
@@ -116,7 +123,11 @@ class GatewayConnectionOwner(
             if (!active.getAndSet(false)) return
             leases.remove(this)
             val handles = synchronized(subscriptions) { subscriptions.toList().also { subscriptions.clear() } }
-            handles.forEach { it.close() }
+            handles.forEach { handle ->
+                runCatching { handle.close() }.onFailure {
+                    Logger.getLogger(GatewayConnectionOwner::class.java.name).log(Level.WARNING, "Lease cleanup failed", it)
+                }
+            }
         }
     }
 

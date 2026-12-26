@@ -24,7 +24,7 @@ import com.autovoice.server.contracts.SessionContext;
 import com.autovoice.server.businesscatalog.context.TaskContext;
 import com.autovoice.server.businesscatalog.SpeakTexts;
 import com.autovoice.server.contracts.ToolExecutor;
-import com.autovoice.server.businesscatalog.tools.ToolProvider;
+import com.autovoice.server.contracts.ToolExecutor.ToolProvider;
 import com.autovoice.server.businesscatalog.VehicleAgentTools;
 import com.fasterxml.jackson.databind.JsonNode;
 import com.fasterxml.jackson.databind.ObjectMapper;
