@@ -1,4 +1,4 @@
-// Negative Gradle probes. No edits to production sources or the module graph.
+// Real consumer compilation and negative Gradle probes. No edits to production sources or the module graph.
 import { spawnSync } from "node:child_process";
 import { mkdirSync, mkdtempSync, writeFileSync, rmSync } from "node:fs";
 import { fileURLToPath } from "node:url";
@@ -9,9 +9,40 @@ const dir = mkdtempSync(cwd + "build/probe-");
 const win = process.platform === "win32";
 try {
   writeFileSync(dir + "/negative.gradle", `
+import org.gradle.api.attributes.*
 gradle.projectsEvaluated {
     def root = gradle.rootProject
     if (root.name != 'AutoVoice') return
+    if (System.getenv('ANDROID_PROBE') == 'ports') {
+        root.tasks.register('verifyPortConsumers') {
+            def classpaths = [:]
+            [':business', ':tts', ':common:api'].each { name ->
+                def cp = root.configurations.detachedConfiguration(root.dependencies.project(path: name))
+                cp.attributes.attribute(Usage.USAGE_ATTRIBUTE, root.objects.named(Usage, Usage.JAVA_API))
+                cp.attributes.attribute(Category.CATEGORY_ATTRIBUTE, root.objects.named(Category, Category.LIBRARY))
+                cp.attributes.attribute(LibraryElements.LIBRARY_ELEMENTS_ATTRIBUTE,
+                        root.objects.named(LibraryElements, LibraryElements.JAR))
+                classpaths[name] = cp
+                dependsOn cp
+            }
+            doLast {
+                def dir = new File(System.getenv('CONSUMER_OUT'))
+                def compiler = javax.tools.ToolProvider.systemJavaCompiler
+                [':business': ['com.autovoice.business.BusinessGatewayBindings(null,null,null)', 'ContentStreamGatewayPort'],
+                 ':tts': ['com.autovoice.tts.GatewayTtsSynthesizer(null)', 'TtsGatewayPort']].each { name, spec ->
+                    def src = new File(dir, 'Consumer.java')
+                    src.text = 'class Consumer { Object build() { return new ' + spec[0] + '; } }'
+                    def errors = new ByteArrayOutputStream()
+                    def cp = classpaths[name].asPath
+                    assert compiler.run(null, null, errors, '-proc:none', '-cp', cp, src.path) != 0
+                    assert errors.toString().contains(spec[1])
+                    def rootCp = cp + File.pathSeparator + classpaths[':common:api'].asPath
+                    assert compiler.run(null, null, null, '-proc:none', '-cp', rootCp, src.path) == 0
+                }
+            }
+        }
+        return
+    }
     def target = root.project(':business')
     def lib = target.dependencies.create('com.squareup.okhttp3:okhttp:4.12.0')
     if (System.getenv('ANDROID_PROBE') == 'coordinate') {
@@ -24,12 +55,17 @@ gradle.projectsEvaluated {
     }
 }
 `);
-  for (const [probe, expected] of [["coordinate", "A07"], ["file", "A04"]]) {
-    const args = ["verifyModuleGraph", "-I", dir.slice(cwd.length) + "/negative.gradle", "-PuseIflytekStub=true",
+  for (const [probe, expected] of [["ports", null], ["coordinate", "A07"], ["file", "A04"]]) {
+    const args = [expected ? "verifyModuleGraph" : "verifyPortConsumers", "-I", dir.slice(cwd.length) + "/negative.gradle", "-PuseIflytekStub=true",
       "--console=plain", "--max-workers=2"];
     const result = spawnSync(win ? "cmd.exe" : "./gradlew", win ? ["/d", "/c", "gradlew.bat", ...args] : args,
-      { cwd, encoding: "utf8", env: { ...process.env, ANDROID_PROBE: probe } });
+      { cwd, encoding: "utf8", env: { ...process.env, ANDROID_PROBE: probe, CONSUMER_OUT: dir } });
     const output = result.stdout + result.stderr;
+    if (!expected) {
+      if (result.status !== 0) throw new Error(output);
+      console.log("Both composition roots compile with explicit :common:api");
+      continue;
+    }
     if (result.status !== 1 || !output.split("\n").some(
       line => line.includes("[ARCH-GUARD-" + expected + "]") && line.includes(":business"))) {
       throw new Error(probe + " failed to trigger " + expected + "\n" + output);

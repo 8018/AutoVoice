@@ -237,6 +237,8 @@ if (mode === "full") {
       ":contracts-invite:test", "--tests", "com.autovoice.server.contracts.invite.ProviderPricingTest",
       "--tests", "com.autovoice.server.contracts.cost.CostLedgerTest",
       ":contracts-skill:test", "--tests", "com.autovoice.server.contracts.skill.EvaluationContractTest",
+      ":gateway:test", "--tests", "com.autovoice.server.gateway.ChatBudgetTest",
+      "--tests", "com.autovoice.server.gateway.NewsStreamEndpointTest",
       ":skill-manager:test", "--tests", "com.autovoice.server.skillmanager.PlatformArchitectureTest",
       "--tests", "com.autovoice.server.skillmanager.ReleaseTransitionsTest",
       "--tests", "com.autovoice.server.skillmanager.ReleaseReadIsolationTest",
