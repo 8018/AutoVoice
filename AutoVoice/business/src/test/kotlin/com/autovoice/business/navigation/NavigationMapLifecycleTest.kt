@@ -35,7 +35,7 @@ class NavigationMapLifecycleTest {
     }
     private val edits = NavigationEditCoordinator(
         session, scheduler, { adapter }, { trip.destination }, { true }, { "key" },
-        { session.snapshot.active?.trip }, { null }, { false }, { _, _ -> error("unexpected handoff") },
+        { session.snapshot.active?.trip }, { null }, { false }, { _, _, _ -> error("unexpected handoff") },
         {}, { null }, Int::toString, Int::toString,
     )
     private val journal = object : MapStartStore {

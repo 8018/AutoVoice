@@ -19,11 +19,11 @@ internal object NavigationBytecode {
         fun checkSite(method: String, owner: String, name: String, descriptor: String) {
             val allowed = when {
                 name == "start" && descriptor == "(L${BUSINESS}MapStart;)Z" ->
-                    caller == "${NAV}NavigationRuntime" && method == "launchSdk" && owner == "${NAV}AndroidNavigationMap"
-                name == "dispatchStart" && owner == "${NAV}NavigationRuntime" ->
+                    caller == "${BUSINESS}NavigationMapCoordinator" && method == "launchSdk" && owner == "${BUSINESS}NavigationMapPort"
+                name == "dispatchStart" ->
                     caller.startsWith("${APP}MainViewModel\$navigationDispatch\$") && method == "invoke"
                 name == "handoffUri" && owner == "${BUSINESS}NavigationHandoff" ->
-                    caller == "${NAV}NavigationRuntime" && method == "handoff"
+                    caller == "${BUSINESS}NavigationMapCoordinator" && method == "handoff"
                 owner.startsWith("com/amap/") && name.startsWith("startNavi") ->
                     caller == "${NAV}AmapNavigationMap" && method == "start" && name == "startNaviWithPath"
                 else -> return

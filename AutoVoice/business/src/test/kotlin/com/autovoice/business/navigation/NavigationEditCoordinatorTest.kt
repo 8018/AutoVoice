@@ -40,7 +40,7 @@ class NavigationEditCoordinatorTest {
     }
     private val edits = NavigationEditCoordinator(
         session, scheduler, { adapter }, { trip.destination }, { true }, { "key" },
-        { session.snapshot.active?.trip }, { null }, { false }, { _, _ -> error("unexpected handoff") },
+        { session.snapshot.active?.trip }, { null }, { false }, { _, _, _ -> error("unexpected handoff") },
         { last = it }, { last }, Int::toString, Int::toString,
     )
 

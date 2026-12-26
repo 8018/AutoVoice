@@ -1200,4 +1200,142 @@ class NavigationRuntimeTest {
         main.advance(0)
         assertEquals(listOf<List<MapRoute>?>(null), replies)
     }
+
+    @Test fun permissionLostDuringJournalWrite() {
+        var permission = true
+        val current = NavigationRuntime(
+            main, { permission }, { MapAdapter(it).also { adapter -> map = adapter } }, "key",
+            { location }, { refreshes++ }, { state = it }, { { samples.add(it) } }, journal,
+        ).apply { enableUnifiedNavigation { uris.add(it) }; enableEmbedded() }
+        current.planTrip(MapPlanRequest("plan", trip, null, RoutePreference.DEFAULT)) { assertNotNull(it) }
+        map.routes()
+        journal.onWrite = { if (it != null) permission = false }
+        val status = current.dispatchStart("lease", trip, "plan", "path") { true }.status
+        assertEquals(NavigationActionStatus.FAILED, status)
+        assertNull(journal.saved)
+        assertTrue(samples.none { it.operation == NavigationOperation.SDK_SUBMIT })
+        assertFalse(permission)
+        assertEquals(0, map.starts)
+    }
+
+    @Test fun uriExpiryDuringAuthorizationReport() {
+        val current = NavigationRuntime(
+            main, { true }, { null }, "", { location }, {}, { state = it },
+            { { event -> samples.add(event); if (event.operation == NavigationOperation.TRIP_AUTHORIZATION) main.now += 5 } }
+        ).apply { enableUnifiedNavigation { uris.add(it) } }
+        main.now = 59999
+        val effects = NavigationEffects(current::dispatchStart, main::elapsedMs)
+        val point = Place("A", "车站", Point(31.1, 121.1, Crs.GCJ02), evidenceRef = "synthetic")
+        val op = com.autovoice.business.navigation.NavigationOperation(
+            com.autovoice.business.api.TaskKey("i", "task", 3),
+            Trip(Purpose.NAVIGATE, listOf(Stop("s", "车站", listOf(point), "A"))),
+            com.autovoice.navigation.TripEffect.Start("one"), null, null, null,
+        )
+        val result = effects.dispatch(op, trip) { main.now < 60000 }
+        assertFalse(result.accepted)
+        assertTrue(samples.none { it.operation == NavigationOperation.URI_SUBMIT })
+        assertTrue(main.now >= 60000)
+        assertTrue(uris.isEmpty())
+    }
+
+    @Test fun sdkPermissionExceptionAndCleanupExceptionBlockFurtherLaunches() {
+        var revoked = false
+        val current = NavigationRuntime(
+            main, { if (revoked) throw SecurityException() else true },
+            { MapAdapter(it).also { adapter -> map = adapter } }, "key",
+            { location }, {}, { state = it }, { { samples.add(it) } }, journal,
+        ).apply { enableUnifiedNavigation { uris.add(it) }; enableEmbedded() }
+        current.planTrip(MapPlanRequest("plan", trip, null, RoutePreference.DEFAULT)) { assertNotNull(it) }
+        map.routes()
+        journal.onWrite = { if (it != null) revoked = true else error("cleanup") }
+        assertFalse(current.dispatchStart("first", trip, "plan", "path") { true }.accepted)
+        revoked = false
+        journal.onWrite = {}
+        assertFalse(current.dispatchStart("other", trip, "plan", "path") { true }.accepted)
+        assertEquals("first", journal.saved?.operationId)
+        assertNull(state.snapshot.starting)
+        assertTrue(state.message.orEmpty().contains("未知"))
+        assertEquals(0, map.starts)
+        assertTrue(samples.none { it.operation == NavigationOperation.SDK_SUBMIT })
+    }
+
+    @Test fun journalReentryCannotLaunchOrConfirmBeforeSubmission() {
+        val current = newRuntime()
+        current.planTrip(MapPlanRequest("plan", trip, null, RoutePreference.DEFAULT)) { assertNotNull(it) }
+        map.routes()
+        var nested: NavigationActionResult? = null
+        journal.onWrite = { record ->
+            if (record != null) {
+                nested = current.dispatchStart("nested", trip, "plan", "path") { true }
+                map.emit(NavigationMapEvent.Started(record.start))
+            }
+        }
+        assertEquals(NavigationActionStatus.PENDING, current.dispatchStart("first", trip, "plan", "path") { true }.status)
+        assertEquals(NavigationActionStatus.FAILED, nested?.status)
+        assertNull(state.snapshot.active)
+        assertEquals(1, map.starts)
+        map.emit(NavigationMapEvent.Started(map.start))
+        assertEquals(map.start.tripId, state.snapshot.active?.identity?.tripId)
+        assertEquals(1, samples.count { it.operation == NavigationOperation.SDK_SUBMIT })
+    }
+
+    @Test fun journalCloseDiscardsTheReservedStart() {
+        val current = newRuntime()
+        current.planTrip(MapPlanRequest("plan", trip, null, RoutePreference.DEFAULT)) { assertNotNull(it) }
+        map.routes()
+        journal.onWrite = { if (it != null) current.close() }
+        assertFalse(current.dispatchStart("closed", trip, "plan", "path") { true }.accepted)
+        assertNull(journal.saved)
+        assertTrue(map.closed)
+        assertEquals(0, map.starts)
+    }
+
+    private fun externalRuntime(onAuthorization: () -> Unit) = NavigationRuntime(
+        main, { true }, { MapAdapter(it).also { adapter -> map = adapter } }, "key",
+        { location }, {}, { state = it }, {
+            { sample ->
+                samples.add(sample)
+                if (sample.operation == NavigationOperation.TRIP_AUTHORIZATION) onAuthorization()
+            }
+        },
+    ).apply { enableUnifiedNavigation { uris.add(it) } }
+
+    @Test fun authorizationEnablingSdkCancelsExternalLaunch() {
+        lateinit var current: NavigationRuntime
+        current = externalRuntime { current.enableEmbedded() }
+        assertFalse(current.dispatchStart("first", trip, null, null) { true }.accepted)
+        assertTrue(current.embeddedAvailable)
+        assertTrue(uris.isEmpty())
+        assertEquals(0, map.starts)
+        assertTrue(samples.none { it.operation == NavigationOperation.URI_SUBMIT })
+    }
+
+    @Test fun authorizationReentryCannotOpenTwiceAndThrowingLeaseReleasesLane() {
+        lateinit var current: NavigationRuntime
+        val nested = mutableListOf<NavigationActionResult>()
+        current = externalRuntime {
+            nested += current.dispatchStart("nested-" + nested.size, trip, null, null) { true }
+        }
+        assertFalse(current.dispatchStart("revoked", trip, null, null) {
+            if (nested.isNotEmpty()) error("retired") else true
+        }.accepted)
+        assertTrue(uris.isEmpty())
+        assertEquals(NavigationActionStatus.HANDED_OFF, current.dispatchStart("fresh", trip, null, null) { true }.status)
+        assertEquals(2, nested.size)
+        assertTrue(nested.none { it.accepted })
+        assertEquals(1, uris.size)
+        assertEquals(1, samples.count { it.operation == NavigationOperation.URI_SUBMIT })
+    }
+
+    @Test fun externalEditPreviewCanExpireDuringAuthorizationReport() {
+        val current = externalRuntime { if (uris.isNotEmpty()) main.now += 60_000 }
+        current.dispatchStart("original", trip, null, null) { true }
+        val before = requireNotNull(current.externalTripKey())
+        current.previewEdit(before, modified) { assertNotNull(it) }
+        var failures = 0
+        current.commitEdit(before, modified) { failures++ }
+        assertEquals(1, failures)
+        assertEquals(before, current.externalTripKey())
+        assertEquals(1, uris.size)
+    }
 }

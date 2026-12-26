@@ -66,12 +66,31 @@ class NavigationMapLifecycle(
         }
     }
 
+    private var reserving = false
+
     /** commit() may outlast the plan or the task lease. Recheck both after the write. */
     fun reserve(operationId: String, id: String, planId: String, pathId: String, stillValid: () -> Boolean): MapStart? {
+        if (reserving || pending != null || recoveryBlocked) {
+            operations.finish(id, REJECTED)
+            return null
+        }
+        reserving = true
+        try {
+            return reserveAndCheck(operationId, id, planId, pathId, stillValid)
+        } finally {
+            reserving = false
+        }
+    }
+
+    private fun reserveAndCheck(
+        operationId: String, id: String, planId: String, pathId: String, stillValid: () -> Boolean,
+    ): MapStart? {
         val request = session.reserveStart(id, planId, pathId)
         if (request != null) {
-            val saved = save(PendingMapStart(operationId, request))
-            if (saved && runCatching(stillValid).getOrDefault(false) && session.snapshot.starting == request) {
+            val record = PendingMapStart(operationId, request)
+            val saved = save(record)
+            if (saved && runCatching(stillValid).getOrDefault(false) && !recoveryBlocked &&
+                pending === record && session.snapshot.starting == request) {
                 return request
             }
             session.startFailed(request)
@@ -100,6 +119,7 @@ class NavigationMapLifecycle(
     }
 
     fun reconcile() {
+        if (reserving) return
         val record = pending ?: return
         val adapter = adapter() ?: return
         val result = runCatching { adapter.reconcile(record.start) }.getOrDefault(MapObservation.Unknown)
@@ -136,6 +156,7 @@ class NavigationMapLifecycle(
     }
 
     fun stop(): String {
+        if (reserving) return "正在确认导航状态"
         val record = pending ?: return "当前没有可确认的导航"
         if (record.stopTarget != null) {
             reconcile()
@@ -188,6 +209,7 @@ class NavigationMapLifecycle(
     }
 
     fun onMapEvent(event: NavigationMapEvent) {
+        if (reserving && (event is NavigationMapEvent.Started || event is NavigationMapEvent.StartFailed)) return
         when (event) {
             is NavigationMapEvent.Routes -> {
                 if (session.routes(event.operationId, event.values)) {

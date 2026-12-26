@@ -4,7 +4,6 @@ import com.autovoice.navigation.*
 import com.autovoice.navigation.TripEditPolicy.Placement
 import com.autovoice.business.dialog.DialogActResolver
 import com.autovoice.business.api.TaskKey
-import java.util.UUID
 
 data class EditEvidence(val query: String, val stop: String, val place: Place)
 
@@ -26,66 +25,6 @@ class InTripEditing(
     }
 
     data class Input(val active: String?, val version: Long, val visible: NavigationPanel?, val search: MapSearch?)
-    private data class Candidate(
-        val id: String, val target: NavigationTarget, val proof: EditEvidence? = null, val search: MapSearch? = null,
-    )
-    private sealed class RouteQuestion(val prompt: String) {
-        data object Delete : RouteQuestion("要删除哪个途经点？")
-        class Move(val move: TripEditor.MoveQuestion) : RouteQuestion(move.prompt)
-        class Place(val placement: Placement, val choices: List<Candidate>, val category: MapAlongCategory?) :
-            RouteQuestion(when (placement) {
-                Placement.REPLACE -> "要替换哪个途经点？"
-                Placement.BEFORE -> "要加在哪个途经点前面？"
-                Placement.AFTER -> "要加在哪个途经点后面？"
-                Placement.REMOVE_THEN_ADD -> "要先删除哪个途经点？"
-            })
-    }
-
-    private class Draft(
-        var key: String, var original: NavigationTrip, var base: MapActiveTrip?, val external: Boolean,
-    ) {
-        val id = UUID.randomUUID().toString()
-        val points = original.waypoints.mapIndexed { i, p -> (base?.remainingWaypoints?.getOrNull(i)?.stopId ?: "via$i") to p }.toMap().toMutableMap()
-        val editor = TripEditor(points.map { EditStop(it.key, it.value.name) }) { a, b ->
-            val first = points.getValue(a.id)
-            val second = points.getValue(b.id)
-            first.latitude == second.latitude && first.longitude == second.longitude
-        }
-        val evidence = mutableMapOf<String, EditEvidence>()
-        var replace: String? = null
-        var asking = false
-        var question: RouteQuestion? = null
-        var listingRoute = false
-        var choices = emptyList<Candidate>()
-        val alternatives = mutableMapOf<String, List<Candidate>>()
-        var remove: String? = null
-        var startingSearch = false
-        var searchId: String? = null
-        val searching get() = startingSearch || searchId != null
-        var awaitingProgress = false
-        var before: String? = null
-        var after: String? = null
-        fun suspendSearch() {
-            if (!searching) return
-            startingSearch = false
-            searchId = null
-            asking = true
-        }
-        fun resetQuestion() {
-            question = null
-            listingRoute = false
-            asking = false
-            choices = emptyList()
-            replace = null
-            remove = null
-            startingSearch = false
-            searchId = null
-            before = null
-            after = null
-        }
-        fun route() = original.copy(waypoints = editor.stops.map { points.getValue(it.id) })
-    }
-
     private fun newDraft(key: String, route: NavigationTrip) = Draft(key, route, activeRoute()?.takeIf {
         it.identity.key() == key && it.trip == route && it.remainingWaypoints.map { p -> p.target } == route.waypoints
     }, external())
@@ -377,18 +316,7 @@ class InTripEditing(
             }) return "该地点已在行程中"
         draft = d
         expires = now() + 300_000
-        val id = UUID.randomUUID().toString()
-        val before = d.editor.revision
-        val stop = EditStop(id, point.name)
-        val feedback = d.remove?.let { d.editor.removeThenAdd(it, stop) } ?: d.editor.add(stop, d.replace, d.after, d.before)
-        if (before == d.editor.revision) {
-            d.resetQuestion()
-            return show(d, feedback)
-        }
-        d.points[id] = point
-        d.alternatives[id] = d.choices.filter { it.target != point }
-        if (evidence != null) d.evidence[id] = evidence
-        d.resetQuestion()
+        d.insert(point, evidence)?.let { return show(d, it) }
         return plan(d)
     }
 
@@ -424,34 +352,6 @@ class InTripEditing(
         if (before == d.editor.revision) return show(d, result ?: "请重新选择", d.editor.stops.map { it.id to it.name })
         d.resetQuestion()
         return plan(d)
-    }
-
-    private fun answerList(d: Draft, text: String, shown: NavigationPanel?): String? {
-        val options = when {
-            d.question != null -> d.editor.stops.map { it.id to it.name }
-            d.choices.isNotEmpty() -> d.choices.map { it.id to it.target.name }
-            else -> return null
-        }
-        val resume = Regex("刚才(?:那个|的)?(.+?)[，,]?(?:选|选择)第([一二三四五12345])(?:个|家|站)?").matchEntire(text)
-        if (text in setOf("好", "好的", "确认", "确认修改", "嗯", "就这样", "换一家", "继续修改")) return null
-        val name = text.removePrefix("选择").removePrefix("选")
-        if (name.length < 2 && options.none { it.second == name }) return null
-        val matches = options.indices.filter { name.isNotBlank() && options[it].second.contains(name) }
-        if (resume == null && (shown == null || matches.isEmpty())) return null
-        val index = if (resume == null) matches.singleOrNull() else {
-            val anchor = resume.groupValues[1]
-            val i = "一二三四五12345".indexOf(resume.groupValues[2]) % 5
-            i.takeIf { options.getOrNull(it)?.second?.contains(anchor) == true }
-        }
-        val question = shown ?: pausedList?.takeIf { now() < visibleUntil && panel == null }
-        // A repeated shared name asks for clarification on the existing list.
-        // Keep its original identity, order, evidence and listening deadline.
-        if (index == null && shown != null && shown.options == options) return shown.prompt
-        if (index == null || question?.options != options) {
-            val labels = options.mapIndexed { i, option -> "第${i + 1}个${option.second}" }.joinToString("，")
-            return show(d, "$labels，请重新选择", options)
-        }
-        return choose(d, index)
     }
 
     @Synchronized fun accept(input: Input, raw: String, offer: Trip?): String? {
@@ -522,7 +422,8 @@ class InTripEditing(
         if (d.awaitingProgress) return "请等待核对剩余行程后重新预览"
         val shown = input.visible != null && input.visible === panel && now() < visibleUntil
         if (draft != null && !explicit && !last && !previousChoice && ordinal == null) {
-            answerList(d, text, if (shown) input.visible else null)?.let { return it }
+            val paused = pausedList?.takeIf { now() < visibleUntil && panel == null }
+            d.answerList(text, if (shown) input.visible else null, paused, ::show, ::choose)?.let { return it }
         }
         if (d.asking && !explicit && !last && ordinal == null && offer != null &&
             (!shown || input.visible?.step != Step.NEED_STOP || text.startsWith("导航"))) {
@@ -636,12 +537,7 @@ class InTripEditing(
             d.resetQuestion()
             return askPlace(d, emptyList())
         }
-        val stop = offer?.stops?.singleOrNull()
-        val ref = offer?.queryRef
-        val choices = if (stop == null || ref == null || offer.requirements.isNotEmpty() || offer.preferences.isNotEmpty()) emptyList()
-            else stop.choices.filter { it.evidenceRef != null && it.point.crs == Crs.GCJ02 }.map {
-                Candidate(it.id, NavigationTarget(it.name, it.point.lat, it.point.lon), EditEvidence(ref, stop.id, it))
-            }
+        val choices = editCandidates(offer)
         if (!adding && !change && !replacing && !compound) return askPlace(d, choices)
         d.resetQuestion()
         val reference = intent.reference
@@ -674,12 +570,6 @@ class InTripEditing(
             return show(d, "没有查到可确认的地点，请补充城市和地点全名，原路线保持不变", step = Step.NEED_STOP)
         }
         return resolvePlace(d, choices, category)
-    }
-
-    private fun categoryFor(query: String?): MapAlongCategory? {
-        val name = query?.removePrefix("一")?.removePrefix("个")?.removePrefix("家")?.removeSuffix("吧")
-        if (name == "厕所" || name == "卫生间") return MapAlongCategory.TOILET
-        return MapAlongCategory.entries.firstOrNull { it.label == name }
     }
 
     private fun resolvePlace(d: Draft, choices: List<Candidate>, category: MapAlongCategory?): String {

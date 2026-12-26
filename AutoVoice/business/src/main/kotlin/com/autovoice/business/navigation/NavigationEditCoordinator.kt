@@ -36,7 +36,7 @@ class NavigationEditCoordinator(
     private val verifiedTrip: () -> NavigationTrip?,
     private val externalRoute: () -> ExternalRoute?,
     private val handingOff: () -> Boolean,
-    private val submitExternal: (NavigationTrip, ExternalRoute) -> NavigationActionResult,
+    private val submitExternal: (NavigationTrip, ExternalRoute, () -> Boolean) -> NavigationActionResult,
     private val update: (String) -> Unit,
     private val message: () -> String?,
     private val duration: (Int) -> String,
@@ -174,15 +174,15 @@ class NavigationEditCoordinator(
         if (submitting != null) return "正在核对上次改线，请查看地图"
         externalPreview?.let { confirmation ->
             externalPreview = null
-            val valid = TripEditPolicy.previewValid(
+            fun valid() = TripEditPolicy.previewValid(
                 confirmation.at, main.elapsedMs(), EDIT_CONFIRMATION_MS,
                 sameRoute = confirmation.route === externalRoute() && confirmation.route.key == expected,
                 sameTrip = confirmation.trip == trip,
             )
-            if (!valid) return expired.also { onFailure() }
+            if (!valid()) return expired.also { onFailure() }
             // Consume the preview before crossing the URI boundary. Never stop first
             // and never mutate SDK state based on the external activity's acceptance.
-            val result = submitExternal(confirmation.trip, confirmation.route)
+            val result = submitExternal(confirmation.trip, confirmation.route, ::valid)
             if (result.status == NavigationActionStatus.FAILED) onFailure()
             return result.message
         }

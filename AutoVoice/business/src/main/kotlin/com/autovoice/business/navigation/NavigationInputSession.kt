@@ -200,7 +200,7 @@ open class NavigationInputSession(
         return turn.input.stamp.key to turn.shown?.expectationId
     }
 
-    protected fun owns(operation: NavigationOperation) = tasks.owns(operation)
+    fun owns(operation: NavigationOperation) = tasks.owns(operation)
 
     fun complete(operation: NavigationOperation, event: TripEvent): Admission = tasks.complete(operation, event)
     fun dispatched(operation: NavigationOperation) = tasks.dispatched(operation)
