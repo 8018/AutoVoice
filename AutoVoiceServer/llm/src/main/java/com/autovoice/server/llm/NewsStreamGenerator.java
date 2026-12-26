@@ -19,6 +19,7 @@ final class NewsStreamGenerator {
             var reader = new BufferedReader(response.stream());
             String line;
             while ((line = reader.readLine()) != null) {
+                if (call.isCanceled()) throw new java.util.concurrent.CancellationException();
                 if (!line.startsWith("data:")) continue;
                 String data = line.substring(5).strip();
                 if ("[DONE]".equals(data)) {

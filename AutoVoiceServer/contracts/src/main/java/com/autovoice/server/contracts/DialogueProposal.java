@@ -5,10 +5,10 @@ import com.fasterxml.jackson.databind.JsonNode;
 import java.util.HashSet;
 import java.util.List;
 import java.util.Objects;
-import static com.autovoice.server.contracts.DialogueJson.*;
+import static com.autovoice.server.contracts.WireSnapshot.*;
 
 /** Immutable proposal. Receiving or adopting this value never executes a command. */
-@DialogueJson.OmitNull
+@WireSnapshot.OmitNull
 public record DialogueProposal(String businessTaskId, long baseRevision, long nextRevision,
         String proposalId, String expectationId, String domain, long expiresAtMs, Directive directive) {
     public DialogueProposal {
@@ -49,7 +49,7 @@ public record DialogueProposal(String businessTaskId, long baseRevision, long ne
         }
         public String type(){return "SELECT";}
     }
-    @DialogueJson.OmitNull
+    @WireSnapshot.OmitNull
     public record Confirm(String prompt,String objectId,Command command,Completion completion) implements Directive {
         public Confirm { validatePrompt(prompt);id(objectId);interactiveCompletion(completion);if(completion==Completion.LOCAL_EXECUTE && command==null)throw bad("command required"); }
         public String type(){return "CONFIRM";}
@@ -66,12 +66,12 @@ public record DialogueProposal(String businessTaskId, long baseRevision, long ne
         public Error { validatePrompt(prompt);id(code);requireCompletion(completion,Completion.NONE); }
         public String type(){return "ERROR";}
     }
-    @DialogueJson.OmitNull
+    @WireSnapshot.OmitNull
     public record Candidate(String candidateId,String label,Command command) {
         public Candidate { id(candidateId);text(label,"label",512); }
     }
     public record Command(String commandId,String type,Destination destination,
-                          @DialogueJson.OmitEmpty List<Destination> waypoints) {
+                          @WireSnapshot.OmitEmpty List<Destination> waypoints) {
         public Command(String commandId,String type,Destination destination){this(commandId,type,destination,List.of());}
         public Command {
             id(commandId);Objects.requireNonNull(destination);waypoints=List.copyOf(waypoints);

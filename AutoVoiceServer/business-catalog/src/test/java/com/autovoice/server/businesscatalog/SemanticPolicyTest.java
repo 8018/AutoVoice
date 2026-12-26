@@ -3,7 +3,6 @@ package com.autovoice.server.businesscatalog;
 import com.autovoice.server.contracts.Intent;
 import com.autovoice.server.contracts.Reply;
 import com.autovoice.server.contracts.SemanticCandidate;
-import com.autovoice.server.contracts.TurnContext;
 import java.util.List;
 import java.util.Map;
 import org.junit.jupiter.api.Test;
@@ -32,9 +31,20 @@ class SemanticPolicyTest {
 
     @Test
     void deviceHintRequiresTheSameTurnAndAnOpenQuestion() {
-        var turn = new TurnContext("t", "navigation", true, 1, Map.of("expectation", "select"), null, List.of());
+        var turn = new BusinessTurn("t", "navigation", true, 1, Map.of("expectation", "select"), null, List.of());
         assertTrue(TurnMessages.deviceNavigationAnswer(turn, "t", "第二个"));
         assertFalse(TurnMessages.deviceNavigationAnswer(turn, "stale", "第二个"));
         assertFalse(TurnMessages.deviceNavigationAnswer(turn.filtered(v -> false), "t", "第二个"));
+    }
+    @Test void memoryProjectionHonorsBindingAndOmitsEmptyAssistant() {
+        var memory = new com.autovoice.server.contracts.RequestMemory("c", "r", 1, List.of(
+                new com.autovoice.server.contracts.RequestMemory.Turn("a", "question", "")));
+        var ctx = new com.autovoice.server.contracts.SessionContext("s", "zh",
+                Map.of("requestMemory", memory, "conversationId", "c", "requestId", "r"));
+        var messages = new java.util.ArrayList<String>();
+        TurnMessages.appendMessages(ctx, (role, msg) -> messages.add(role + ":" + msg));
+        assertEquals(List.of("user:question"), messages);
+        assertThrows(IllegalArgumentException.class, () ->
+                TurnMessages.appendMessages(ctx.withAttr("requestId", "other"), (role, msg) -> fail()));
     }
 }

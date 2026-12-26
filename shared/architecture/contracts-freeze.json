@@ -2,7 +2,7 @@
   "schemaVersion": "1.0",
   "description": "AutoVoiceServer :contracts limits count top-level types and all named types (including nested) respectively. All class files are checked for retained state. Limits may only decrease.",
   "maxTotalContractsTypes": 33,
-  "maxNamedContractsTypes": 88,
+  "maxNamedContractsTypes": 87,
   "allowedConcreteContractClasses": [],
   "allowedServerSplitPackages": [],
   "allowedAndroidSplitPackages": [],

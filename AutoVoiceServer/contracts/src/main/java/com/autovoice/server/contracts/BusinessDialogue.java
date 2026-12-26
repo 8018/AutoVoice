@@ -1,6 +1,6 @@
 package com.autovoice.server.contracts;
 
-import static com.autovoice.server.contracts.DialogueJson.*;
+import static com.autovoice.server.contracts.WireSnapshot.*;
 
 import java.util.concurrent.CompletableFuture;
 import java.util.function.BiFunction;
@@ -40,7 +40,7 @@ public interface BusinessDialogue {
         }
     }
 
-    @DialogueJson.OmitNull
+    @WireSnapshot.OmitNull
     public record DialogueEvent(String sessionId,String eventId,Type event,String businessTaskId,long baseRevision,
             String proposalId,String expectationId,String candidateSetId,String candidateId,String objectId,
             String reason,String commandId,ExecutionResult result) {
@@ -79,7 +79,7 @@ public interface BusinessDialogue {
         }
     }
 
-    @DialogueJson.OmitNull
+    @WireSnapshot.OmitNull
     public record DialogueEventResult(String inReplyToEventId,String businessTaskId,Status status,String proposalId,Long committedRevision) {
         public enum Status { ACCEPTED,DUPLICATE,STALE_REVISION,EVENT_CONFLICT,CONTEXT_MISSING,TASK_CLOSED,EXPIRED,BUSY,INVALID_REQUEST,UNSUPPORTED_CAPABILITY }
         public DialogueEventResult { id(inReplyToEventId);id(businessTaskId);if(status==null)throw bad("status required");if(proposalId!=null)id(proposalId);if(committedRevision!=null)integer(committedRevision); }

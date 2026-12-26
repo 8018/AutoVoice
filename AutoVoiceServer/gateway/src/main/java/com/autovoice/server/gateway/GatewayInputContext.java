@@ -6,7 +6,7 @@ import com.autovoice.server.businesscatalog.NavigationTurns;
 import com.autovoice.server.contracts.RequestMemory;
 import com.autovoice.server.contracts.SessionContext;
 import com.autovoice.server.businesscatalog.context.TaskContext;
-import com.autovoice.server.contracts.TurnContext;
+import com.autovoice.server.businesscatalog.BusinessTurn;
 import com.autovoice.server.safety.ContentSafety;
 
 import java.nio.charset.StandardCharsets;
@@ -55,12 +55,12 @@ final class GatewayInputContext {
         } else if (payload.containsKey("requestMemory")) {
             error = "UNSUPPORTED_CAPABILITY";
         }
-        TurnContext turn = null;
-        if (payload.containsKey(TurnContext.FIELD)) {
+        BusinessTurn turn = null;
+        if (payload.containsKey(BusinessTurn.FIELD)) {
             if (!st.turnContext) error = "UNSUPPORTED_CAPABILITY";
             else if (!context.sessionId().equals(payload.get("sessionId"))) error = "BAD_SESSION";
             else {
-                try { turn = TurnContext.parse(payload.get(TurnContext.FIELD), payload.get("utteranceId")); }
+                try { turn = BusinessTurn.parse(payload.get(BusinessTurn.FIELD), payload.get("utteranceId")); }
                 catch (IllegalArgumentException invalid) { error = "INVALID_REQUEST"; }
             }
         }
@@ -117,8 +117,8 @@ final class GatewayInputContext {
         if (st.navigation.proposals()) context = context.withAttr(NavigationTurns.INPUT,
                 GatewayCodec.navigationInput(text ? "text_request" : "audio_start",payload));
         if (turn != null) {
-            context = context.withAttr(TurnContext.FIELD, turn);
-            if (st.navigationEdit) context = context.withAttr(TurnContext.EDIT, true);
+            context = context.withAttr(BusinessTurn.FIELD, turn);
+            if (st.navigationEdit) context = context.withAttr(BusinessTurn.EDIT, true);
         }
         if (st.taskContext) {
             Map<String, Map<String, Object>> active = new LinkedHashMap<>();

@@ -11,7 +11,7 @@ import static org.junit.jupiter.api.Assertions.*;
 
 class NluServiceTest {
     @Test void navigationAnswersBypassUnrelatedNluOnlyOnThisFocusedTurn() {
-        var turn = com.autovoice.server.contracts.TurnContext.parse(java.util.Map.of(
+        var turn = com.autovoice.server.businesscatalog.BusinessTurn.parse(java.util.Map.of(
                 "turnId", "t", "focus", "navigation", "history", java.util.List.of(),
                 "domains", java.util.Map.of("navigation", java.util.Map.of(
                         "status", "ACTIVE", "expectation", "DETAILS"))), "t");

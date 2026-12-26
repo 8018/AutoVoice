@@ -10,6 +10,14 @@ import java.io.IOException;
 public final class DeepSeekPricing {
     private static final ObjectMapper JSON = new ObjectMapper();
 
+    private static final com.fasterxml.jackson.databind.ObjectReader RECEIPT = JSON.reader()
+            .with(com.fasterxml.jackson.core.JsonParser.Feature.STRICT_DUPLICATE_DETECTION)
+            .with(com.fasterxml.jackson.databind.DeserializationFeature.FAIL_ON_TRAILING_TOKENS);
+
+    static JsonNode response(String wire) throws IOException {
+        return RECEIPT.readTree(wire);
+    }
+
     private DeepSeekPricing() {}
 
     public static byte[] encode(byte[] request) throws IOException {
@@ -33,35 +41,40 @@ public final class DeepSeekPricing {
     /** Only an unambiguous receipt from a complete stream can release the hold. */
     public static final class StreamReceipt {
         private JsonNode usage;
-        private boolean ambiguous;
+        private boolean closed;
 
         public record Frame(boolean refused, boolean validDelta, String finish, String content) {}
 
         /** Parse each SSE payload once. A receipt-only frame has no text to deliver. */
         public Frame read(String wire) throws IOException {
-            var chunk = JSON.readTree(wire);
-            if (chunk == null) throw new IOException("missing model frame");
-            if (observe(chunk)) return null;
+            if (usage != null) closed = true; // More data after a purported final receipt.
+            JsonNode chunk;
+            try {
+                chunk = response(wire);
+                if (chunk == null || !chunk.isObject() || chunk.hasNonNull("error"))
+                    throw new IOException("model stream failed");
+            } catch (IOException | RuntimeException failure) {
+                closed = true;
+                throw failure;
+            }
+            if (chunk.hasNonNull("usage")) usage = chunk.get("usage");
+            if (chunk.has("usage") && (!chunk.has("choices")
+                    || (chunk.path("choices").isArray() && chunk.path("choices").isEmpty()))) return null;
             var choice = chunk.path("choices").path(0);
             var delta = choice.path("delta");
             String finish = choice.path("finish_reason").asText("");
-            return new Frame("content_filter".equals(finish) || !delta.path("refusal").asText("").isBlank(),
+            var frame = new Frame("content_filter".equals(finish) || !delta.path("refusal").asText("").isBlank(),
                     delta.isObject() && !delta.hasNonNull("tool_calls") && !delta.hasNonNull("function_call"),
                     finish, delta.path("content").asText(""));
-        }
-
-        boolean observe(JsonNode chunk) throws IOException {
-            if (chunk.hasNonNull("error")) throw new IOException("model stream failed");
-            if (usage != null) ambiguous = true; // More data after a purported final receipt.
-            if (chunk.hasNonNull("usage")) {
-                usage = chunk.get("usage");
-            }
-            return chunk.has("usage") && (!chunk.has("choices")
-                    || (chunk.path("choices").isArray() && chunk.path("choices").isEmpty()));
+            if (frame.refused() || !frame.validDelta() || !java.util.Set.of("", "stop").contains(frame.finish()))
+                closed = true;
+            return frame;
         }
 
         public void complete(AttemptTicket ticket) {
-            if (!ambiguous) settle(ticket, usage);
+            if (closed) return;
+            closed = true;
+            settle(ticket, usage);
         }
     }
 

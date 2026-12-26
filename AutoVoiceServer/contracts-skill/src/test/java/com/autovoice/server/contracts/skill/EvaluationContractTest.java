@@ -51,4 +51,41 @@ class EvaluationContractTest {
             }
         assertEquals(1, mapper.readTree(mapper.writeValueAsBytes(result)).at("/events/0/data/value").intValue());
     }
+
+    @Test void concreteTypesAndMutableLeavesArePreservedAtEveryDepth() {
+        var bytes = new byte[]{7};
+        var map = new TreeMap<>(Map.of("v", bytes));
+        var list = new LinkedList<>(List.of(map));
+        var event = new Event<>("test", 1, "", "", list);
+        var result = new Result<>("id", List.of(), List.of(event), list, Map.of(), "ok", List.of());
+        var run = new Run<>("id", "", "", null, "", "", list, list, "", list, "", list, Set.of(), Set.of());
+        var read = new Read<>("id", "", "", map);
+        list.clear();
+        map.clear();
+        bytes[0] = 0;
+        for (int i = 0; i < 2; i++) {
+            TreeMap<String, byte[]> args = read.arguments();
+            assertEquals(7, args.get("v")[0]);
+            args.get("v")[0] = 2;
+            args.clear();
+            for (LinkedList<TreeMap<String, byte[]>> values : List.of(event.data(), result.reply(), run.context(),
+                    run.history(), run.fixtures(), run.modelTurns(), result.events().getFirst().data())) {
+                TreeMap<String, byte[]> child = values.getFirst();
+                assertEquals(7, child.get("v")[0]);
+                child.get("v")[0] = 3;
+                child.clear();
+                values.clear();
+            }
+        }
+    }
+
+    @Test void rejectUnsupportedTypesBeforeAnyTypedAccessorAndBoundCycles() {
+        class CustomList extends LinkedList<String> {}
+        assertThrows(IllegalArgumentException.class, () -> new Read<>("", "", "", new CustomList()));
+        assertThrows(IllegalArgumentException.class, () -> new Event<>("", 0, "", "", List.of(new CustomList())));
+        var cycle = new ArrayList<>();
+        cycle.add(cycle);
+        assertThrows(IllegalArgumentException.class, () -> new Event<>("", 0, "", "", cycle));
+        assertThrows(IllegalArgumentException.class, () -> new Read<>("", "", "", new TreeMap<>(String.CASE_INSENSITIVE_ORDER)));
+    }
 }
