@@ -1,5 +1,10 @@
 package com.autovoice.server.app;
 
+import com.autovoice.server.businesscatalog.NavigationRoutePreview;
+import com.autovoice.server.businesscatalog.NavigationTurns;
+import com.autovoice.server.businesscatalog.speech.OnlineSpeechProvider;
+import com.autovoice.server.businesscatalog.speech.RealtimeChatProvider;
+import com.autovoice.server.businesscatalog.tools.ToolCapability;
 import com.autovoice.server.contracts.*;
 import com.autovoice.server.contracts.telemetry.NoopTelemetryRecorder;
 import com.autovoice.server.contracts.telemetry.TelemetryRecorder;
@@ -108,7 +113,7 @@ class NavigationTurnAssemblyTest {
         var context = new SessionContext("session","zh-CN",Map.of(
                 NavigationTurns.CONNECTION, new NavigationTurns.Connection("session","epoch",service),
                 NavigationTurns.INPUT, new NavigationTurns.Input("fill",
-                        new NavigationTurns.Base("trip",1,"selection"),"refine-1")));
+                        new Reply.NavigationBase("trip",1,"selection"),"refine-1")));
         var result = service.complete(context,"静安寺","fill",(text,ctx) -> {
             throw new AssertionError("unexpected second search");
         }).join();

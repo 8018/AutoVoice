@@ -25,6 +25,34 @@ class ChatEpochTest {
         override fun cancel() {}
     }
 
+    @Test fun cancelledAudioRequestReleasesOnlyItsOwnSlot() = runTest {
+        lateinit var wire: EpochWire
+        val client = GatewayClient("ws://test", GatewaySocketTransport { _, listener ->
+            EpochWire(listener).also { wire = it }
+        })
+        val bridge = GatewayBridge(client, backgroundScope)
+        val session = GatewaySession(client, backgroundScope, {}, {}, { _, _ -> }) {}
+        val port = ttsGatewayPort(bridge, GatewayProtocolSender(client), session::ensureReady)
+        try {
+            port.ensureReady()
+            val epoch = port.requireEpoch()
+            val other = bridge.newTtsSlot("other", epoch = epoch)
+            val request = async { port.requestAudioTts("hello", "same", "turn", epoch) }
+            runCurrent()
+            assertTrue(wire.sent.last().contains("tts_request"))
+            assertFalse(request.isCompleted)
+            request.cancelAndJoin()
+            assertTrue(request.isCancelled)
+            assertFalse(other.isCompleted)
+            // Reusing the segment ID would fail with a duplicate slot if cleanup was skipped.
+            bridge.clearTtsSlot(bridge.newTtsSlot("same", epoch = epoch))
+            bridge.clearTtsSlot(other)
+        } finally {
+            session.close()
+            bridge.close()
+        }
+    }
+
     @Test fun negotiatedChatRequiresExactReadyAndFailsOnceWithoutReconnect() = runTest {
         lateinit var wire: EpochWire
         val client = GatewayClient("ws://test", GatewaySocketTransport { _, listener ->

@@ -1,5 +1,10 @@
 package com.autovoice.server.app;
 
+import com.autovoice.server.businesscatalog.NavigationTurns;
+import com.autovoice.server.businesscatalog.TurnMessages;
+import com.autovoice.server.businesscatalog.tools.ToolCapability;
+import com.autovoice.server.businesscatalog.tools.ToolFailure;
+
 import com.autovoice.server.agentloop.AgentExecutionRuntime;
 import com.autovoice.server.contracts.*;
 import com.autovoice.server.contracts.skill.*;
@@ -132,7 +137,7 @@ public final class NavigationTurnService implements NavigationTurns {
                                               String utteranceId, LlmProvider model) {
         var snapshot = TurnContext.from(context);
         if (turn != null && snapshot != null && Boolean.TRUE.equals(context.attrs().get(TurnContext.EDIT))
-                && snapshot.deviceNavigationAnswer(utteranceId, text))
+                && TurnMessages.deviceNavigationAnswer(snapshot, utteranceId, text))
             return CompletableFuture.completedFuture(Reply.ofText(CHECK));
         if (turn != null && turn.input().base() != null && (DEVICE_INPUT.matcher(text.strip()).matches()
                 || (NavigationWire.REFINE_EXPECTATION_PREFIX + turn.input().base().revision())
@@ -280,14 +285,14 @@ public final class NavigationTurnService implements NavigationTurns {
         }
     }
 
-    private Proposal finish(AdoptableTurn turn, TrustedResolution read) {
+    private Reply.NavigationProposal finish(AdoptableTurn turn, TrustedResolution read) {
         return publish(turn,read,read.resolution().stops(),clock.instant().plus(TTL));
     }
 
-    private Proposal publish(AdoptableTurn turn, TrustedResolution read, List<NavigationQueries.Stop> stops, Instant expires) {
+    private Reply.NavigationProposal publish(AdoptableTurn turn, TrustedResolution read, List<NavigationQueries.Stop> stops, Instant expires) {
         String ref = UUID.randomUUID().toString();
         var query = read.resolution().query();
-        var proposal = new Proposal(turn.input().turnId(),turn.input().base(),"RESOLVED",query.purpose().name(),
+        var proposal = new Reply.NavigationProposal(turn.input().turnId(),turn.input().base(),"RESOLVED",query.purpose().name(),
                 query.preferences().stream().sorted().map(Enum::name).toList(),
                 query.requirements().stream().sorted().map(Enum::name).toList(),ref,
                 stops.stream().map(NavigationTurnService::wireStop).toList());

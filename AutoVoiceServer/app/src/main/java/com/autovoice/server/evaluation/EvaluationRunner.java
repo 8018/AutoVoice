@@ -1,5 +1,9 @@
 package com.autovoice.server.evaluation;
 
+import com.autovoice.server.businesscatalog.NavigationTurns;
+import com.autovoice.server.businesscatalog.context.RequestLocation;
+import com.autovoice.server.businesscatalog.tools.ToolCapability;
+
 import com.autovoice.server.navigationmodel.NavigationModelPolicy;
 import com.autovoice.server.app.BusinessToolAssembly;
 import com.autovoice.server.agentloop.AgentExecutionRuntime;

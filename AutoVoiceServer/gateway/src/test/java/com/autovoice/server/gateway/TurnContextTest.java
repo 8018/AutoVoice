@@ -1,5 +1,7 @@
 package com.autovoice.server.gateway;
 
+import com.autovoice.server.businesscatalog.TurnMessages;
+
 import com.autovoice.server.contracts.TurnContext;
 import com.autovoice.server.contracts.SessionContext;
 import org.junit.jupiter.api.Test;
@@ -18,14 +20,14 @@ class TurnContextTest {
         var ctx = new SessionContext("s", "zh-CN", Map.of());
         var messages = new ArrayList<String>();
         var unfocused = ctx.withAttr(TurnContext.FIELD, TurnContext.parse(raw, "a"));
-        TurnContext.appendMessages(unfocused, (role, text) -> fail(text));
-        TurnContext.appendMessages(unfocused, "明天气温会降低三度吗", (role, text) -> fail(text));
-        TurnContext.appendMessages(unfocused, "再降一度", (role, text) -> messages.add(text));
+        TurnMessages.appendMessages(unfocused, (role, text) -> fail(text));
+        TurnMessages.appendMessages(unfocused, "明天气温会降低三度吗", (role, text) -> fail(text));
+        TurnMessages.appendMessages(unfocused, "再降一度", (role, text) -> messages.add(text));
         assertEquals(1, messages.size());
         messages.clear();
         raw.put("focus", "climate");
         var snapshot = TurnContext.parse(raw, "a");
-        TurnContext.appendMessages(ctx.withAttr(TurnContext.FIELD, snapshot), (role, text) -> messages.add(text));
+        TurnMessages.appendMessages(ctx.withAttr(TurnContext.FIELD, snapshot), (role, text) -> messages.add(text));
         assertEquals(1, messages.size());
         var message = messages.getFirst();
         assertTrue(message.contains("\"power\":\"on\"") && message.contains("\"driverCelsius\":\"24.0\""));
@@ -42,9 +44,9 @@ class TurnContextTest {
                         "climate", Map.of("power", "on", "driverCelsius", "22"))), "a");
         var ctx = new SessionContext("s", "zh-CN", Map.of()).withAttr(TurnContext.FIELD, snapshot);
         var messages = new ArrayList<String>();
-        TurnContext.appendMessages(ctx, (role, text) -> messages.add(text));
-        TurnContext.appendMessages(ctx, "加一个途经点", (role, text) -> messages.add(text));
-        TurnContext.appendMessages(ctx, "今天天气怎么样", (role, text) -> fail(text));
+        TurnMessages.appendMessages(ctx, (role, text) -> messages.add(text));
+        TurnMessages.appendMessages(ctx, "加一个途经点", (role, text) -> messages.add(text));
+        TurnMessages.appendMessages(ctx, "今天天气怎么样", (role, text) -> fail(text));
         assertEquals(2, messages.size());
         for (String message : messages) {
             assertTrue(message.contains("ACTIVE") && message.contains("waypointCount"));
@@ -53,7 +55,7 @@ class TurnContextTest {
         }
         assertTrue(snapshot.navigation().isEmpty());
         var filtered = snapshot.filtered(value -> !value.equals("ACTIVE"));
-        TurnContext.appendMessages(ctx.withAttr(TurnContext.FIELD, filtered), (role, text) -> fail(text));
+        TurnMessages.appendMessages(ctx.withAttr(TurnContext.FIELD, filtered), (role, text) -> fail(text));
     }
 
     @Test void draftRevisionIsOnlyAnUnsignedFocusedHint() {

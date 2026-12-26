@@ -58,7 +58,7 @@ internal fun AssistantScreen(
     close: () -> Unit,
     onFinish: () -> Unit,
     onContinue: () -> Unit,
-    navigation: (@Composable (com.autovoice.app.navigation.NavigationPanel) -> Unit)? = null,
+    navigation: (@Composable (com.autovoice.voicebusiness.navigation.NavigationPanel) -> Unit)? = null,
 ) {
     val displayedError = error ?: state.chatError
     if (state.travelGuide.visible && displayedError == null) {

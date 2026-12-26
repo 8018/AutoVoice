@@ -1,5 +1,7 @@
 package com.autovoice.server.navigationmodel;
 
+import com.autovoice.server.businesscatalog.NavigationTurns;
+
 import com.autovoice.server.navigation.*;
 
 import com.autovoice.server.navigationcap.NavigationLocationPolicy;
@@ -102,7 +104,7 @@ public enum NavigationModelPolicy implements ModelToolPolicy {
                     + "这些请求禁止调用 navigate。";
         }
         prompt += NavigationLocationPolicy.planningPolicy(ctx);
-        String nearbyLocation = com.autovoice.server.contracts.RequestLocation.nearbyLocation(ctx);
+        String nearbyLocation = com.autovoice.server.businesscatalog.context.RequestLocation.nearbyLocation(ctx);
         if (nearbyLocation != null) {
             prompt += "\n车辆坐标(lon,lat,GCJ02)=" + nearbyLocation + "。";
             if (hasResolver) {
@@ -121,7 +123,7 @@ public enum NavigationModelPolicy implements ModelToolPolicy {
 
     private static String locationPolicy(SessionContext context, List<FunctionTool> enabledTools) {
         String policy = NavigationLocationPolicy.planningPolicy(context);
-        String point = com.autovoice.server.contracts.RequestLocation.nearbyLocation(context);
+        String point = com.autovoice.server.businesscatalog.context.RequestLocation.nearbyLocation(context);
         if (point == null) return policy;
         String location = policy + "\n车辆坐标(lon,lat,GCJ02)=" + point + ". ";
         return enabledTools.stream().anyMatch(t -> "resolve_navigation".equals(t.name()))

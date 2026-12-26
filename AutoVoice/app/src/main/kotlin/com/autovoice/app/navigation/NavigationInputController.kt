@@ -19,22 +19,6 @@ import kotlinx.coroutines.Job
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
 
-/** The UI only receives labels, opaque target IDs and the identity of this exact question. */
-class NavigationPanel internal constructor(
-    val identity: TaskKey,
-    val expectationId: String,
-    val prompt: String,
-    val options: List<Pair<String, String>>,
-    val confirm: String?,
-    internal val step: Step,
-    internal val target: String?,
-    internal val startOffered: Boolean,
-    val cancelLabel: String = "取消草稿",
-) {
-    internal fun choices() = if (options.isEmpty() || target == null) null
-        else PresentedChoices(identity, expectationId, target, options.map { it.first }, startOffered)
-}
-
 private fun DialogueTask<TripState>.panel(): NavigationPanel {
     val state = context
     val trip = state.trip
@@ -180,7 +164,14 @@ internal class NavigationInputController(
         coordinator: TaskCoordinator<Any>,
         sessionId: () -> String? = { null },
     ) {
-        if (sharedTaskCoordinator === coordinator) return
+        if (sharedTaskCoordinator !== coordinator) replaceCoordinator(coordinator, sessionId)
+    }
+
+    @Synchronized fun unbindTaskCoordinator(coordinator: TaskCoordinator<Any>) {
+        if (sharedTaskCoordinator === coordinator) replaceCoordinator(null) { null }
+    }
+
+    private fun replaceCoordinator(coordinator: TaskCoordinator<Any>?, sessionId: () -> String?) {
         cancelExpiry()
         tasks.close()
         sharedTaskCoordinator = coordinator
@@ -432,9 +423,10 @@ internal class NavigationInputController(
             }
             return if (allowed) submit(input, confirmation(shown, turn.turnId)) else ""
         }
-        if (shown?.step == Step.NEED_STOP && shown.target != null && (intent == null || intent.domain == "navigation")) {
+        val refineTarget = shown?.target
+        if (shown?.step == Step.NEED_STOP && refineTarget != null && (intent == null || intent.domain == "navigation")) {
             if (text.isBlank()) return "请补充当前站点"
-            return submit(input, TripEvent.Refine(shown.target, text, turn.turnId))
+            return submit(input, TripEvent.Refine(refineTarget, text, turn.turnId))
         }
         if (!navigation) return null
         val offer = decoded ?: return "暂时无法验证该导航请求，请重新查询"

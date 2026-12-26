@@ -1,6 +1,6 @@
 package com.autovoice.server.navigationcap;
 
-import com.autovoice.server.contracts.NavigationRoutePreview.*;
+import com.autovoice.server.businesscatalog.NavigationRoutePreview.*;
 import com.fasterxml.jackson.databind.ObjectMapper;
 import org.junit.jupiter.api.Test;
 

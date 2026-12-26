@@ -8,7 +8,7 @@ import com.autovoice.server.contracts.cost.CostTicket;
 import java.util.concurrent.TimeUnit;
 import java.util.function.Function;
 
-import static com.autovoice.server.contracts.RealtimeChatSink.RESPONSE_RESERVATION_NANOS;
+import static com.autovoice.server.businesscatalog.speech.RealtimeChatSink.RESPONSE_RESERVATION_NANOS;
 
 /** One generation. No database work under the bridge or segment monitor. */
 final class ChatBudget {

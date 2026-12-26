@@ -52,11 +52,11 @@ class TravelGuideServiceTest {
                     "demo-secret", "llm-key", search.url("/").toString(),
                     llm.url("/chat/completions").toString())) {
                 long now = System.currentTimeMillis();
-                var location = com.autovoice.server.contracts.RequestLocation.parse(Map.of("version", 1,
+                var location = com.autovoice.server.businesscatalog.context.RequestLocation.parse(Map.of("version", 1,
                         "latitude", 31.23, "longitude", 121.47, "coordinateSystem", "GCJ02",
                         "capturedAtEpochMs", now - 3_600_000, "ageMs", 3_600_000,
                         "accuracyMeters", 25, "source", "cached"), now).enriched(31.23, 121.47, "上海市");
-                var planningContext = com.autovoice.server.contracts.RequestLocation.attach(CONTEXT, location);
+                var planningContext = com.autovoice.server.businesscatalog.context.RequestLocation.attach(CONTEXT, location);
                 Reply marker = service.prepare(travelReply(), "北京两日游攻略", planningContext, "u-1", sink);
                 assertEquals("travel", marker.intent().domain());
                 assertEquals(0, search.getRequestCount(), "preparing a marker must not call search");

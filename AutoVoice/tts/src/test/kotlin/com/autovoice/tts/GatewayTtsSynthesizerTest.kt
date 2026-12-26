@@ -1,5 +1,6 @@
 package com.autovoice.tts
 
+import com.autovoice.common.api.TtsGatewayPort
 import com.autovoice.common.GatewayBridge
 import com.autovoice.common.GatewayProtocolSender
 import com.autovoice.common.ttsGatewayPort
@@ -34,6 +35,28 @@ class GatewayTtsSynthesizerTest {
     fun `request deadline includes connection and transfer`() = runTest {
         assertNull(awaitGatewayAudio({ delay(2_000) }) { awaitCancellation() })
         assertEquals(15_000L, testScheduler.currentTime)
+    }
+
+    // Keep the real adapter and bridge. Only the epoch read predates the disconnect.
+    private fun TestScope.disconnectedAfterEpochRead(): GatewayTtsSynthesizer {
+        val client = GatewayClientFactory.create("ws://localhost", null, null)
+        val adapter = ttsGatewayPort(GatewayBridge(client, backgroundScope), GatewayProtocolSender(client)) {}
+        return GatewayTtsSynthesizer(object : TtsGatewayPort by adapter {
+            override val supportsPcmTts = false
+            override fun requireEpoch() = 42L
+        })
+    }
+
+    @Test
+    fun `epoch retired before slot creation returns no audio`() = runTest {
+        assertNull(disconnectedAfterEpochRead().synthesize("hello", "turn"))
+        assertEquals(0L, testScheduler.currentTime)
+    }
+
+    @Test
+    fun `non PCM playback also rejects retired epoch without playing`() = runTest {
+        assertNull(disconnectedAfterEpochRead().synthesizeForPlayback("hello", "turn") { error("unexpected audio") })
+        assertEquals(0L, testScheduler.currentTime)
     }
 
     private fun TestScope.synthesizer(ensureReady: suspend () -> Unit): TtsSynthesizer {

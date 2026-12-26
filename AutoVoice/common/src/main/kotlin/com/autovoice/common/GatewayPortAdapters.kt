@@ -72,14 +72,16 @@ fun ttsGatewayPort(
         }
     }
     override suspend fun requestAudioTts(text: String, ttsId: String, turnId: String?, epoch: Long): AudioReply {
-        val slot = bridge.newTtsSlot(ttsId, turnId.orEmpty(), epoch)
         return try {
-            protocol.tts(text, ttsId, turnId, epoch = epoch)
-            slot.await()
+            val slot = bridge.newTtsSlot(ttsId, turnId.orEmpty(), epoch)
+            try {
+                protocol.tts(text, ttsId, turnId, epoch = epoch)
+                slot.await()
+            } finally {
+                bridge.clearTtsSlot(slot)
+            }
         } catch (error: GatewayException) {
             throw GatewayTransportException(error.message ?: "gateway tts request failed", error)
-        } finally {
-            bridge.clearTtsSlot(slot)
         }
     }
 }

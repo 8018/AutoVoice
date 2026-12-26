@@ -1,15 +1,10 @@
 package com.autovoice.app
-import com.autovoice.business.api.*
 
-import com.autovoice.common.SpeechPosition
 import android.content.Context
-import com.autovoice.voicecore.audio.RenderReferenceFrame
-import com.autovoice.voicecore.audio.RenderReferenceSink
-import com.autovoice.app.navigation.NavigationInputController
+import com.autovoice.business.api.*
+import com.autovoice.common.SpeechPosition
 import com.autovoice.business.*
 import com.autovoice.business.climate.ClimateContextSummary
-import com.autovoice.business.vehicle.MockVehicleState
-import com.autovoice.business.vehicle.VehicleContextProvider
 import com.autovoice.common.GatewayConnectionOwner
 import com.autovoice.common.telemetry.TelemetryClient
 import com.autovoice.common.telemetry.TelemetryStages
@@ -20,14 +15,11 @@ import com.autovoice.dm.VoiceBusinessService
 import com.autovoice.voicebusiness.ContextCoordinator
 import com.autovoice.voicebusiness.ContextualInput
 import com.autovoice.dm.bindTo
-import com.autovoice.dm.dialog.DialogueSnapshot
 import com.autovoice.dm.effect.EffectDispatcher
 import com.autovoice.voicecore.DemoConfig
-import com.autovoice.voicecore.health.ChannelComponentReporting
 import com.autovoice.voiceengine.android.EnginePlatformPorts
 import com.autovoice.voiceengine.android.VoiceEngineFactory
 import com.autovoice.voiceengine.api.*
-import com.autovoice.voiceengine.api.arbiter.DecisionSink
 import java.io.File
 import java.util.concurrent.TimeUnit
 import kotlinx.coroutines.*
@@ -39,41 +31,61 @@ internal class AppVoiceAssembly(private val context: Context) : VoiceSessionFact
         withContext(Dispatchers.IO) {
             File(context.filesDir, "telemetry-v2/telemetry-queue.ndjson").delete()
         }
-        val cfg = request.cfg
-        val reporting = request.reporting
-        val vehicle = request.vehicle
-        val vehicleContext = request.vehicleContext
-        val navigationInput = request.navigationInput
-        val contexts = ContextCoordinator(listOf(
+        return SessionBuilder(request, callbacks).build()
+    }
+
+    private class Gateway(
+        val owner: GatewayConnectionOwner,
+        val telemetry: TelemetryClient,
+        val bindings: ApplicationGatewayBindings,
+    )
+
+    private inner class SessionBuilder(
+        private val request: SessionRequest,
+        private val callbacks: SessionCallbacks,
+    ) {
+        private val cfg = request.cfg
+        private val reporting = request.reporting
+        private val vehicle = request.vehicle
+        private val vehicleContext = request.vehicleContext
+        private val navigationInput = request.navigationInput
+        private val contexts = ContextCoordinator(listOf(
             BusinessContextProvider(navigationInput::capturedSummary),
             ClimateContextSummary.provider(vehicle),
         ))
-        val scope = CoroutineScope(SupervisorJob() + Dispatchers.IO)
-        val sink = callbacks.sink
-        val onVehicleApplied = callbacks.onVehicleApplied
-        val onLocalRecognized = callbacks.onLocalRecognized
-        val onDocumentReply = callbacks.onDocumentReply
-        val onCommandAdmitted = callbacks.onCommandAdmitted
-        val onReplyText = callbacks.onReplyText
-        val onCloudPending = callbacks.onCloudPending
-        val onConversationMode = callbacks.onConversationMode
-        val onDialogueState = callbacks.onDialogueState
-        val onDialogueExit = callbacks.onDialogueExit
-        val onTextInputError = callbacks.onTextInputError
-        val onGuideChanged = callbacks.onGuideChanged
-        val bindGuideDismiss = callbacks.bindGuideDismiss
-        val onReset = callbacks.onReset
-        val onFollowUpUnavailable = callbacks.onFollowUpUnavailable
-        val cleanup = ArrayDeque<suspend () -> Unit>()
-        suspend fun release() {
+        private val scope = CoroutineScope(SupervisorJob() + Dispatchers.IO)
+        private val cleanup = ArrayDeque<suspend () -> Unit>()
+        private val wiring = VoiceSessionWiring()
+
+        private suspend fun release() {
+            wiring.close()
             withContext(NonCancellable) {
                 while (cleanup.isNotEmpty()) {
                     runCatching { cleanup.removeLast().invoke() }.onFailure { android.util.Log.w("AppVoiceAssembly", "Release failed", it) }
                 }
             }
         }
-        cleanup.addLast { scope.cancel() }
-        try {
+
+        suspend fun build(): AppVoiceSession {
+            cleanup.addLast { scope.cancel() }
+            try {
+                val gateway = createGateway()
+                val voice = createEngine(gateway)
+                val output = createPlayback(gateway, voice)
+                val dm = bindDialogue(gateway, voice, output)
+                val initialized = voice.engine.initialize(cfg)
+                check(initialized.lifecycle == EngineLifecycle.INITIALIZED) {
+                    initialized.availability.issue ?: "Engine initialization failed"
+                }
+                callbacks.bindGuideDismiss(wiring::dismissGuide)
+                return AppVoiceSession(voice.engine, voice.app, dm, output, gateway.telemetry, gateway.owner, ::release)
+            } catch (error: Throwable) {
+                release()
+                throw error
+            }
+        }
+
+        private fun createGateway(): Gateway {
             val cloud = request.cloudSession
             val invited = cloud?.takeIf { it.invite != null }
             val owner = GatewayConnectionOwner(cfg.cloud, scope, newsEnabled = BuildConfig.NEWS_STREAM,
@@ -92,44 +104,59 @@ internal class AppVoiceAssembly(private val context: Context) : VoiceSessionFact
             )
             cleanup.addLast { owner.close() }
             val telemetryScope = CoroutineScope(SupervisorJob() + Dispatchers.IO)
+            cleanup.addLast { telemetryScope.cancel() }
             val telemetry = createTelemetry(cfg, owner, telemetryScope, cloud)
             cloud?.telemetry = telemetry
             cleanup.addLast {
-                cloud?.telemetry = null
-                telemetry.finishOpenRounds("engine_closed")
-                telemetry.close()
-                telemetryScope.cancel()
-            }
-            val wiring = VoiceSessionWiring()
-            val bindings = ApplicationGatewayBindings(owner, { guide ->
-                onGuideChanged(guide)
-                if (!guide.generating && guide.turnId.isNotBlank()) {
-                    wiring.completeExternalStream(guide.turnId, failed = guide.error != null)
+                if (cloud?.telemetry === telemetry) cloud.telemetry = null
+                try {
+                    telemetry.finishOpenRounds("engine_closed")
+                } finally {
+                    telemetry.close()
                 }
-            },
-                onLost = {
+            }
+            val bindings = ApplicationGatewayBindings(owner, { guide ->
+                wiring.dispatch {
+                    callbacks.onGuideChanged(guide)
+                    if (!guide.generating && guide.turnId.isNotBlank()) {
+                        streamCompleted(guide.turnId, guide.error != null)
+                    }
+                }
+            }, onLost = {
+                wiring.dispatch {
                     contexts.reset()
                     navigationInput.connectionLost()
-                    wiring.resetDialogue()
-                },
-            )
+                    resetDialogue(null)
+                }
+            })
             cleanup.addLast { bindings.close() }
+            return Gateway(owner, telemetry, bindings)
+        }
+
+        private fun createEngine(gateway: Gateway): EngineBindings {
             val voice = VoiceEngineFactory.create(context, EnginePlatformPorts(
-                owner, telemetry, reporting, sink, BuildConfig.DEBUG, wiring::bindRenderSink,
-                {}, onReset, onFollowUpUnavailable,
+                gateway.owner, gateway.telemetry, reporting, callbacks.sink, BuildConfig.DEBUG,
+                onRenderSink = wiring::bindRenderSink,
+                onReset = { wiring.dispatch { callbacks.onReset() } },
+                onFollowUpUnavailable = { window -> wiring.dispatch { callbacks.onFollowUpUnavailable(window) } },
             ))
-            val engine = voice.engine
-            cleanup.addLast { engine.release() }
+            cleanup.addLast { voice.engine.release() }
+            return voice
+        }
+
+        private fun createPlayback(gateway: Gateway, voice: EngineBindings): TtsPlaybackOutput {
+            val bindings = gateway.bindings
+            val telemetry = gateway.telemetry
             val driver = createPlaybackDriver(
-                PlaybackDriverPorts(context, scope, wiring.renderReferencePort,
-                    wiring::acceptPlaybackEvent,
+                PlaybackDriverPorts(context, scope, wiring,
+                    { stage, level, payload -> wiring.dispatch { playbackEvent(stage, level, payload) } },
                     reporting.reporter("playback"), reporting.reporter("render_reference")))
             cleanup.addLast { driver.close() }
             val output = createTtsOutput(
                 synthesizer = bindings.ttsSynthesizer, cacheDir = File(context.filesDir, "tts_cache"),
                 driver = driver, scope = scope,
                 isCurrentTurn = wiring::isCurrentTurn,
-                isCurrentRealtime = { voice.app.isCurrentRealtimeOutput(it.generation) },
+                isCurrentRealtime = { wiring.isActive && voice.app.isCurrentRealtimeOutput(it.generation) },
                 events = TtsEventSink { stage, level, payload ->
                     val eventTurnId = payload["turnId"] as? String ?: ""
                     telemetry.recordFor(eventTurnId, stage, level, payload - "turnId")
@@ -144,27 +171,37 @@ internal class AppVoiceAssembly(private val context: Context) : VoiceSessionFact
                         )
                     }
                 },
-                onPlaybackStage = { identity, stage -> wiring.onPlaybackLifecycle(identity.turnId, stage) },
-                onEmptyOutput = wiring::onPlaybackEnded,
+                onPlaybackStage = { identity, stage -> wiring.dispatch { playbackStage(identity.turnId, stage) } },
+                onEmptyOutput = { turn -> wiring.dispatch { playbackEnded(turn) } },
             )
-            wiring.bindPlaybackOutput(output)
-            bindings.travelGuide.onNarration = output::narrate
+            bindings.travelGuide.onNarration = { turn, text -> wiring.dispatch { narrate(turn, text) } }
+            return output
+        }
+
+        private fun bindDialogue(
+            gateway: Gateway, voice: EngineBindings, output: TtsPlaybackOutput,
+        ): VoiceBusinessService {
+            val owner = gateway.owner
+            val bindings = gateway.bindings
+            val telemetry = gateway.telemetry
             val business = DefaultBusinessHandler(vehicle,
-                onVehicleApplied = onVehicleApplied,
+                onVehicleApplied = callbacks.onVehicleApplied,
                 onConversationMode = { enabled ->
-                    if (enabled) wiring.resetDialogue { onConversationMode(true) }
-                    else onConversationMode(false)
+                    if (enabled) wiring.reset { callbacks.onConversationMode(true) }
+                    else wiring.dispatch { callbacks.onConversationMode(false) }
                 },
                 onExitDialogue = {
-                    wiring.exitCurrentDialogue()
-                    onDialogueExit()
+                    wiring.dispatch {
+                        exitDialogue()
+                        callbacks.onDialogueExit()
+                    }
                 },
                 onTravelGuideStarted = bindings::startTravelGuide)
-            val tracedNavigationInput = object : com.autovoice.business.api.AdoptedInputHandler {
+            val tracedNavigationInput = object : AdoptedInputHandler {
                 override fun capture(turnId: String, text: String?) = navigationInput.capture(turnId, text)
                 override fun transcript(turnId: String, text: String) = navigationInput.transcript(turnId, text)
                 override fun reply(turnId: String, text: String) = navigationInput.reply(turnId, text)
-                override fun adopt(turn: com.autovoice.business.api.AdoptedTurn): String? {
+                override fun adopt(turn: AdoptedTurn): String? {
                     val response = navigationInput.adopt(turn)
                     if (!response.isNullOrBlank() && turn.turnId.isNotBlank()) {
                         telemetry.recordFor(
@@ -181,11 +218,11 @@ internal class AppVoiceAssembly(private val context: Context) : VoiceSessionFact
             val effectDispatcher = EffectDispatcher(output, voice.dialogue, business)
             val contextEffects = effectDispatcher.observeContext { effect ->
                 when (effect) {
-                    is com.autovoice.business.api.DmEffect.PublishContext -> {
+                    is DmEffect.PublishContext -> {
                         val domain = effect.contextPayload["domain"] as? String ?: "task"
                         owner.publishTaskContext(effect.key.originRecordId, effect.key.ver, domain, effect.contextPayload)
                     }
-                    is com.autovoice.business.api.DmEffect.CloseContext -> {
+                    is DmEffect.CloseContext -> {
                         owner.closeTaskContext(effect.key.originRecordId, effect.key.ver)
                     }
                     else -> Unit
@@ -196,10 +233,10 @@ internal class AppVoiceAssembly(private val context: Context) : VoiceSessionFact
                 documents = bindings.news,
                 tts = output, business = business, scope = scope, engine = voice.dialogue,
                 onTurnAdmitted = { turn ->
-                    onCommandAdmitted(turn)
+                    callbacks.onCommandAdmitted(turn)
                     bindings.travelGuide.confirmTurn(turn)
                 },
-                onCurrentTextFailure = { onTextInputError("云端处理失败，请重试") },
+                onCurrentTextFailure = { callbacks.onTextInputError("云端处理失败，请重试") },
                 onExecution = { turnId, intent, result ->
                     val applied = result.status == BusinessResult.Status.APPLIED
                     if (applied) contexts.applied(turnId, intent.domain)
@@ -229,10 +266,10 @@ internal class AppVoiceAssembly(private val context: Context) : VoiceSessionFact
                 onExecutionFailure = { turnId ->
                     telemetry.recordFor(turnId, TelemetryStages.EXECUTE, "warn", mapOf("result" to "failed"))
                 },
-                onRecognizedText = onLocalRecognized,
+                onRecognizedText = callbacks.onLocalRecognized,
                 adoptedInput = adoptedInput,
                 onInputZoneChanged = adoptedInput::endInteraction,
-                onReplyText = onReplyText,
+                onReplyText = callbacks.onReplyText,
                 onDocumentReply = { documentTurnId, text, done ->
                     // First visible travel-guide / news streaming chunk is a first-feedback anchor.
                     if (documentTurnId.isNotBlank() && text.isNotBlank()) {
@@ -241,28 +278,33 @@ internal class AppVoiceAssembly(private val context: Context) : VoiceSessionFact
                             mapOf("anchor" to "stream_chunk"),
                         )
                     }
-                    onDocumentReply(documentTurnId, text, done)
+                    callbacks.onDocumentReply(documentTurnId, text, done)
                 },
-                onCloudPending = onCloudPending,
-                onDialogueState = onDialogueState,
+                onCloudPending = callbacks.onCloudPending,
+                onDialogueState = callbacks.onDialogueState,
                 finishOpenRounds = telemetry::finishOpenRounds,
                 endRound = telemetry::end,
                 effectDispatcher = effectDispatcher,
             )
-            wiring.bindDialogueService(dm)
+            cleanup.addLast { dm.close() }
+            cleanup.addLast { navigationInput.unbindTaskCoordinator(dm.tasks) }
             navigationInput.bindTaskCoordinator(dm.tasks) {
                 dm.conversation.snapshot.value.sessionId
             }
-            cleanup.addLast { dm.close() }
+            wiring.activate(VoiceSessionWiring.Handlers(
+                playbackEvent = output::acceptPlaybackEvent,
+                isCurrentTurn = dm.conversation::isCurrentRecord,
+                playbackStage = dm::onPlaybackLifecycle,
+                playbackEnded = { dm.conversation.onPlaybackEnded(it) },
+                streamCompleted = dm::completeExternalStream,
+                resetDialogue = dm::resetDialogue,
+                exitDialogue = dm::exitCurrentDialogue,
+                narrate = output::narrate,
+                dismissGuide = bindings.travelGuide::dismiss,
+            ))
             val registration = dm.bindTo(voice.dialogue)
             cleanup.addLast { registration.unregister() }
-            val initialized = engine.initialize(cfg)
-            check(initialized.lifecycle == EngineLifecycle.INITIALIZED) { initialized.availability.issue ?: "Engine initialization failed" }
-            bindGuideDismiss(bindings.travelGuide::dismiss)
-            return AppVoiceSession(engine, voice.app, dm, output, telemetry, owner, ::release)
-        } catch (error: Throwable) {
-            release()
-            throw error
+            return dm
         }
     }
 

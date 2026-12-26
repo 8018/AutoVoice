@@ -7,7 +7,7 @@ import androidx.compose.ui.test.*
 import androidx.compose.ui.test.junit4.createComposeRule
 import com.autovoice.app.ExternalRouteAction
 import com.autovoice.app.createRuntime
-import com.autovoice.app.navigation.NavigationPanel
+import com.autovoice.voicebusiness.navigation.NavigationPanel
 import com.autovoice.app.navigation.NavigationRuntimeUi
 import com.autovoice.navigation.Step
 import com.autovoice.business.api.TaskKey

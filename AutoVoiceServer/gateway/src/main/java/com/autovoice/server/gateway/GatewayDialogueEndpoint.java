@@ -1,5 +1,7 @@
 package com.autovoice.server.gateway;
 
+import com.autovoice.server.contracts.BusinessDialogue.DialogueEvent;
+import com.autovoice.server.contracts.BusinessDialogue.DialogueEventResult;
 import com.autovoice.server.contracts.*;
 import com.fasterxml.jackson.core.type.TypeReference;
 import com.fasterxml.jackson.databind.ObjectMapper;

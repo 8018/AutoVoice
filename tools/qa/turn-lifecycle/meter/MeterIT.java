@@ -1,5 +1,8 @@
 package com.autovoice.server.llm;
 
+import com.autovoice.server.businesscatalog.speech.OnlineSpeechProvider;
+import com.autovoice.server.speechqwenomni.TurnIndex;
+
 import com.autovoice.server.arbitration.*;
 import com.autovoice.server.contracts.*;
 import com.autovoice.server.gateway.SegmentPipeline;
@@ -154,7 +157,9 @@ public final class MeterIT implements AutoCloseable {
                 row.model = llm.chat(text, ctx, id, gate);
                 row.model.whenComplete((v, e) -> {
                     row.modelDone = now();
-                    row.rejected = e instanceof LlmException && e.getCause() instanceof RejectedExecutionException;
+                    // The provider intentionally strips executor causes at the async boundary.
+                    row.rejected = e instanceof LlmException
+                            && "deepseek llm executor overloaded".equals(e.getMessage());
                     row.classified.countDown();
                 });
                 return row.model;

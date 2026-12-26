@@ -4,8 +4,6 @@ import com.autovoice.server.telemetry.TelemetryV2SqlSupport.SqlWork;
 import com.autovoice.server.telemetry.TelemetryV2SqlSupport.Tx;
 import com.autovoice.server.telemetry.TelemetryV2SqlSupport.Where;
 import static com.autovoice.server.telemetry.TelemetryV2SqlSupport.*;
-import com.fasterxml.jackson.core.type.TypeReference;
-import com.fasterxml.jackson.databind.JsonNode;
 import com.fasterxml.jackson.databind.ObjectMapper;
 import jakarta.annotation.PreDestroy;
 import org.slf4j.Logger;
@@ -24,24 +22,14 @@ import java.sql.ResultSet;
 import java.sql.SQLException;
 import java.sql.Statement;
 import java.time.Clock;
-import java.util.ArrayDeque;
 import java.util.ArrayList;
 import java.util.Base64;
-import java.util.HashSet;
 import java.util.LinkedHashMap;
 import java.util.LinkedHashSet;
 import java.util.List;
 import java.util.Map;
-import java.util.Set;
-import java.util.concurrent.ConcurrentHashMap;
-import java.util.concurrent.ConcurrentLinkedDeque;
-import java.util.concurrent.ExecutorService;
-import java.util.concurrent.Executors;
-import java.util.concurrent.RejectedExecutionException;
 import java.util.concurrent.Semaphore;
 import java.util.concurrent.TimeUnit;
-import java.util.concurrent.atomic.AtomicLong;
-import java.util.function.Supplier;
 
 /**
  * Telemetry 2.0 read/query service. All queries are served from a short-lived, read-only
@@ -57,7 +45,6 @@ import java.util.function.Supplier;
 @ConditionalOnProperty(prefix = "autovoice.telemetry", name = {"enabled", "v2-enabled"}, havingValue = "true")
 public class TelemetryV2QueryService implements TelemetryV2LivePublisher {
 
-
     public static final long MAX_WINDOW_MS = 7L * 24L * 60L * 60L * 1000L;
     static final long BUCKET_5M_MS = 300_000L;
     static final long BUCKET_1H_MS = 3_600_000L;
@@ -66,34 +53,12 @@ public class TelemetryV2QueryService implements TelemetryV2LivePublisher {
     public static final int MAX_LIMIT = 200;
 
     private static final Logger log = LoggerFactory.getLogger(TelemetryV2QueryService.class);
-    /** Under sustained writes, serve a recent aggregate immediately and refresh it in the background. */
-    private static final long ACTIVE_WRITE_WINDOW_NANOS = TimeUnit.MILLISECONDS.toNanos(450);
-    private static final long ACTIVE_RATE_WINDOW_NANOS = TimeUnit.SECONDS.toNanos(2);
-    private static final int ACTIVE_RATE_MIN_CHANGES = 5;
-    private static final long STALE_MIN_FACTS = 5_000L;
-    private static final long MAX_STALE_NANOS = TimeUnit.SECONDS.toNanos(60);
-    private static final int MAX_SUMMARY_CACHE_ENTRIES = 64;
-    private static final int SUMMARY_REFRESH_THREADS = 2;
-
     private final TelemetryProperties props;
     private final LiveTailBroker broker;
     private final ObjectMapper mapper;
     private final Clock clock;
     private final Semaphore permits = new Semaphore(4, true);
-    /**
-     * Window/filter → last computed overview/trends response. Every entry is validated
-     * against the facts' (row count, max updated_ms, sum revision) token; it can never
-     * hide a committed write after the writer has been quiet for 500 ms.
-     */
-    private final ConcurrentHashMap<String, SummaryCacheEntry> summaryCache = new ConcurrentHashMap<>();
-    private final Set<String> refreshingSummaries = ConcurrentHashMap.newKeySet();
-    private final AtomicLong lastFactChangeNanos = new AtomicLong(0L);
-    private final ConcurrentLinkedDeque<Long> factChangeTimesNanos = new ConcurrentLinkedDeque<>();
-    private final ExecutorService summaryRefresher = Executors.newFixedThreadPool(SUMMARY_REFRESH_THREADS, runnable -> {
-        Thread thread = new Thread(runnable, "telemetry-summary-refresh");
-        thread.setDaemon(true);
-        return thread;
-    });
+    private final TelemetrySummaryCache summaries = new TelemetrySummaryCache(this::factsVersionToken);
 
     // ------------------------------------------------------------------ construction
 
@@ -221,14 +186,13 @@ public class TelemetryV2QueryService implements TelemetryV2LivePublisher {
         if (f == null) throw new BadRequest("filter is required");
         requireWindow(f.from(), f.to());
         String key = "overview|" + filterCacheKey(f) + "|" + comparePrev;
-        return cachedSummary(key, () -> read(tx -> TelemetryV2OverviewQueries.buildOverview(clock, tx, f, comparePrev)));
+        return summaries.get(key, () -> read(tx -> TelemetryV2OverviewQueries.buildOverview(clock, tx, f, comparePrev)));
     }
 
     public Map<String, Object> overview(long from, long to, String flavor, String version, String entry,
                                         String device, String domain, boolean comparePrev) {
         return overview(new Filter(from, to, flavor, version, entry, device, domain), comparePrev);
     }
-
 
     public Map<String, Object> trends(Filter f, String granularity) {
         if (f == null) throw new BadRequest("filter is required");
@@ -241,7 +205,7 @@ public class TelemetryV2QueryService implements TelemetryV2LivePublisher {
             default -> throw new BadRequest("granularity must be one of 5m, 1h, 1d");
         };
         String key = "trends|" + filterCacheKey(f) + "|" + gran;
-        return cachedSummary(key, () -> read(tx -> TelemetryV2OverviewQueries.buildTrends(clock, tx, f, gran, g)));
+        return summaries.get(key, () -> read(tx -> TelemetryV2OverviewQueries.buildTrends(clock, tx, f, gran, g)));
     }
 
     public Map<String, Object> trends(long from, long to, String flavor, String version, String entry,
@@ -249,98 +213,10 @@ public class TelemetryV2QueryService implements TelemetryV2LivePublisher {
         return trends(new Filter(from, to, flavor, version, entry, device, domain), granularity);
     }
 
-
-    private record SummaryCacheEntry(String token, Map<String, Object> value, long createdAtNanos,
-                                     long factCount) {
-    }
-
     private static String filterCacheKey(Filter f) {
         return f.from() + "|" + f.to() + "|" + nullToEmpty(f.flavor()) + "|"
                 + nullToEmpty(f.version()) + "|" + nullToEmpty(f.entry()) + "|"
                 + nullToEmpty(f.device()) + "|" + nullToEmpty(f.domain());
-    }
-
-    /**
-     * Exact aggregate responses are expensive over 100k facts (multiple exact quantiles).
-     * They are cached per window/filter and validated by a cheap Silver token. During a
-     * sustained ingest stream the previous result is served while one background refresh
-     * computes the next snapshot; after 500 ms without a committed turn the next request
-     * waits for a synchronous exact recomputation. This bounds visible lag while keeping
-     * the G4 overview/trends SLO independent of corpus size.
-     */
-    private Map<String, Object> cachedSummary(String key, Supplier<Map<String, Object>> compute) {
-        String token = factsVersionToken();
-        SummaryCacheEntry cached = summaryCache.get(key);
-        long now = System.nanoTime();
-        if (cached != null && cached.token().equals(token)) {
-            return cached.value();
-        }
-        boolean writesActive = sustainedWritesActive(now);
-        // Small windows stay strongly consistent (exact computation is fast). Stale-while-
-        // revalidate is reserved for large windows under an actual sustained write stream.
-        if (cached != null && cached.factCount() >= STALE_MIN_FACTS && writesActive
-                && now - cached.createdAtNanos() < MAX_STALE_NANOS) {
-            scheduleSummaryRefresh(key, compute);
-            return cached.value();
-        }
-        Map<String, Object> fresh = compute.get();
-        storeSummary(key, token, fresh);
-        return fresh;
-    }
-
-    private void scheduleSummaryRefresh(String key, Supplier<Map<String, Object>> compute) {
-        if (!refreshingSummaries.add(key)) return;
-        try {
-            summaryRefresher.execute(() -> {
-                try {
-                    String token = factsVersionToken();
-                    Map<String, Object> fresh = compute.get();
-                    storeSummary(key, token, fresh);
-                } catch (Throwable failure) {
-                    log.debug("background telemetry summary refresh skipped: {}", failure.toString());
-                } finally {
-                    refreshingSummaries.remove(key);
-                }
-            });
-        } catch (RejectedExecutionException rejected) {
-            refreshingSummaries.remove(key);
-        }
-    }
-
-    private void storeSummary(String key, String token, Map<String, Object> value) {
-        long facts = 0L;
-        Object total = value.get("totalTurns");
-        if (total instanceof Number number) {
-            facts = number.longValue();
-        } else if (value.get("buckets") instanceof List<?> buckets) {
-            for (Object item : buckets) {
-                if (item instanceof Map<?, ?> bucket && bucket.get("totalTurns") instanceof Number number) {
-                    facts += number.longValue();
-                }
-            }
-        }
-        summaryCache.put(key, new SummaryCacheEntry(token, value, System.nanoTime(), facts));
-        while (summaryCache.size() > MAX_SUMMARY_CACHE_ENTRIES) {
-            Map.Entry<String, SummaryCacheEntry> oldest = null;
-            for (Map.Entry<String, SummaryCacheEntry> entry : summaryCache.entrySet()) {
-                if (entry.getKey().equals(key)) continue;
-                if (oldest == null || entry.getValue().createdAtNanos() < oldest.getValue().createdAtNanos()) {
-                    oldest = entry;
-                }
-            }
-            if (oldest == null || !summaryCache.remove(oldest.getKey(), oldest.getValue())) break;
-        }
-    }
-
-    /** True only during a real ingest stream, not after a small functional-test burst. */
-    private boolean sustainedWritesActive(long now) {
-        if (now - lastFactChangeNanos.get() >= ACTIVE_WRITE_WINDOW_NANOS) return false;
-        Long head;
-        while ((head = factChangeTimesNanos.peekFirst()) != null
-                && now - head > ACTIVE_RATE_WINDOW_NANOS) {
-            factChangeTimesNanos.pollFirst();
-        }
-        return factChangeTimesNanos.size() >= ACTIVE_RATE_MIN_CHANGES;
     }
 
     /** Cheap change detector; SUM(revision) catches in-place updates with an equal timestamp. */
@@ -370,7 +246,7 @@ public class TelemetryV2QueryService implements TelemetryV2LivePublisher {
 
     @PreDestroy
     public void closeSummaryRefresher() {
-        summaryRefresher.shutdownNow();
+        summaries.close();
     }
 
     // ------------------------------------------------------------------ turns
@@ -550,7 +426,6 @@ public class TelemetryV2QueryService implements TelemetryV2LivePublisher {
         });
     }
 
-
     // ------------------------------------------------------------------ navigation
 
     /** {@code GET /domains/navigation}. Always returns all 13 operations and all 11 outcomes. */
@@ -611,10 +486,7 @@ public class TelemetryV2QueryService implements TelemetryV2LivePublisher {
     @Override
     public void publishTurnIds(List<String> turnIds) {
         if (turnIds == null || turnIds.isEmpty()) return;
-        long changedAt = System.nanoTime();
-        lastFactChangeNanos.set(changedAt);
-        factChangeTimesNanos.addLast(changedAt);
-        while (factChangeTimesNanos.size() > 128) factChangeTimesNanos.pollFirst();
+        summaries.onWrite();
         List<String> ids = new ArrayList<>(new LinkedHashSet<>(turnIds));
         ids.removeIf(id -> id == null || id.isBlank());
         if (ids.isEmpty()) return;
@@ -649,7 +521,6 @@ public class TelemetryV2QueryService implements TelemetryV2LivePublisher {
         }
         if (!turns.isEmpty()) broker.publish(turns);
     }
-
 
     // ------------------------------------------------------------------ sql execution
 

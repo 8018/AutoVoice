@@ -9,7 +9,7 @@
 - **严禁**为了跑通测试而擅自放宽架构守护规则、扩大 `shared/architecture/module-graph.json` 白名单、或上调 `shared/architecture/size-ratchet.json` / `contracts-freeze.json` 中的基线阈值。
 
 ## 2. 模块分层与依赖红线
-全部 45 个 Gradle 模块（Android 23 + Server 22）的合法依赖闭包统一声明在 `shared/architecture/module-graph.json`，采用 **Default-Deny（未登记即失败）** 策略：
+两个主构建的 48 个 Gradle 模块（Android 23 + Server 25）及 2 个 shared 子项目的合法依赖闭包统一声明在 `shared/architecture/module-graph.json`，采用 **Default-Deny（未登记即失败）** 策略：
 
 ### Android 客户端（`AutoVoice/`）
 - `:dm` 是纯 JVM 对话内核，只能依赖 `:voice-core`、`:engine:api`、`:business:api`、`:tts:api`，严禁引入 Android SDK 或具体业务域分支。

@@ -12,7 +12,7 @@ import com.autovoice.server.contracts.telemetry.TelemetryEvent;
 import com.autovoice.server.contracts.Reply;
 import com.autovoice.server.contracts.SessionContext;
 import com.autovoice.server.contracts.ToolExecutor;
-import com.autovoice.server.contracts.ToolProvider;
+import com.autovoice.server.businesscatalog.tools.ToolProvider;
 import com.autovoice.server.contracts.telemetry.NoopTelemetryRecorder;
 import com.fasterxml.jackson.databind.JsonNode;
 import com.fasterxml.jackson.databind.ObjectMapper;
@@ -135,7 +135,7 @@ class DeepSeekLlmLoopTest {
                     .put("arguments", modelArguments);
             server.enqueue(new MockResponse().setHeader("Content-Type", "application/json").setBody(body.toString()));
             long now = System.currentTimeMillis();
-            var location = com.autovoice.server.contracts.RequestLocation.parse(java.util.Map.of("version", 1,
+            var location = com.autovoice.server.businesscatalog.context.RequestLocation.parse(java.util.Map.of("version", 1,
                     "latitude", 31.23, "longitude", 121.47, "coordinateSystem", "GCJ02",
                     "capturedAtEpochMs", now - 180_000, "ageMs", 180_000,
                     "accuracyMeters", 25, "source", "cached"), now).enriched(31.23, 121.47, "上海市");
@@ -161,7 +161,7 @@ class DeepSeekLlmLoopTest {
                         return "{\"destinations\":[{\"query\":\"博物馆\",\"candidates\":[{\"poiname\":\"上海博物馆\","
                                 + "\"lat\":31.228,\"lon\":121.475}]}]}";
                     }, null)) {
-                var context = com.autovoice.server.contracts.RequestLocation.attach(new SessionContext("s", "zh", java.util.Map.of()), location);
+                var context = com.autovoice.server.businesscatalog.context.RequestLocation.attach(new SessionContext("s", "zh", java.util.Map.of()), location);
                 Reply reply = provider.chat("找博物馆", context, "same", gate).get(5, TimeUnit.SECONDS);
                 assertTrue(events.stream().anyMatch(e -> "navigation_arguments".equals(e.stage())));
                 assertTrue(events.stream().anyMatch(e -> "tool".equals(e.payload().get("phase"))));

@@ -1,10 +1,9 @@
 package com.autovoice.server.gateway;
 
 import com.autovoice.server.contracts.BusinessDialogue;
-import com.autovoice.server.contracts.ConnectionQuota;
-import com.autovoice.server.contracts.NavigationRoutePreview;
-import com.autovoice.server.contracts.NavigationTurns;
-import com.autovoice.server.contracts.RealtimeChatProvider;
+import com.autovoice.server.businesscatalog.NavigationRoutePreview;
+import com.autovoice.server.businesscatalog.NavigationTurns;
+import com.autovoice.server.businesscatalog.speech.RealtimeChatProvider;
 import com.autovoice.server.contracts.telemetry.NoopTelemetryRecorder;
 import com.autovoice.server.contracts.telemetry.TelemetryRecorder;
 

@@ -8,7 +8,7 @@ import java.util.concurrent.TimeUnit
 
 class DeviceWin(private val id: String) : AutoCloseable {
     private val outputs = LinkedBlockingQueue<ArbitrationOutput>()
-    private val race = OnDeviceRaceArbiter(sink = com.autovoice.voiceengine.arbiter.DecisionSink {})
+    private val race = OnDeviceRaceArbiter(sink = com.autovoice.voiceengine.api.arbiter.DecisionSink {})
 
     fun win() {
         race.openTurn(id) { outputs.add(it) }

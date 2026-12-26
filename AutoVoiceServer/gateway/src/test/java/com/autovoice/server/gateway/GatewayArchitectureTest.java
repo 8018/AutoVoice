@@ -24,7 +24,7 @@ class GatewayArchitectureTest {
                     "VoiceGatewayHandler constructor has " + constructor.getParameterCount() + " parameters");
         }
         Constructor<?> main = VoiceGatewayHandler.class.getConstructor(
-                com.autovoice.server.contracts.OnlineSpeechProvider.class,
+                com.autovoice.server.businesscatalog.speech.OnlineSpeechProvider.class,
                 com.autovoice.server.contracts.TtsProvider.class,
                 com.autovoice.server.nlu.NluService.class,
                 com.autovoice.server.session.SessionRegistry.class,

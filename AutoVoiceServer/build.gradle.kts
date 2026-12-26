@@ -40,6 +40,7 @@ subprojects {
 }
 
 val verifyServerModuleBoundaries by tasks.registering {
+    dependsOn(gradle.includedBuild("shared").task(":verifySharedBoundaries"))
     group = "verification"
     description = "Enforce default-deny server module dependency matrix declared in shared/architecture/module-graph.json across full compile and runtime closures."
     doLast {
@@ -52,6 +53,7 @@ val verifyServerModuleBoundaries by tasks.registering {
         @Suppress("UNCHECKED_CAST")
         val modules = serverSection["modules"] as Map<String, Map<String, Any?>>
 
+        val sharedConsumers = rootJson["sharedConsumers"] as Map<*, *>
         val actualSubprojects = subprojects.map { it.path }.toSet()
         val unregistered = (actualSubprojects - modules.keys).sorted()
         require(unregistered.isEmpty()) {
@@ -72,6 +74,14 @@ val verifyServerModuleBoundaries by tasks.registering {
             val pureJdk = (spec["pureJdk"] as? Boolean) ?: false
             val rejectLocalLibraries = (spec["rejectLocalLibraries"] as? Boolean) ?: false
 
+            if (modulePath == ":contracts" || modulePath == ":contracts-skill") {
+                val exported = sub.configurations.getByName("api").allDependencies
+                check(exported.none { it.group == "com.fasterxml.jackson.core" || it.name == "business-catalog" }) {
+                    "[ARCH-GUARD-S17] $modulePath exports a codec or business catalog. " +
+                        "Remediation: keep Jackson and catalog implementations out of the contract API."
+                }
+            }
+
             for (confName in listOf("compileClasspath", "runtimeClasspath")) {
                 val conf = sub.configurations.findByName(confName)
                     ?: error("[ARCH-GUARD-S03] Missing $confName in server module $modulePath.")
@@ -91,6 +101,16 @@ val verifyServerModuleBoundaries by tasks.registering {
                     }
                 }
 
+                for (edge in graph.allDependencies.filterIsInstance<org.gradle.api.artifacts.result.ResolvedDependencyResult>()) {
+                    val target = edge.selected.id as? ProjectComponentIdentifier ?: continue
+                    if (target.build.isCurrentBuild) continue
+                    val owner = edge.from.id as? ProjectComponentIdentifier
+                    val consumers = (sharedConsumers[target.projectPath] as? Map<*, *>)?.get("server") as? List<*>
+                    check(target.build.buildPath == ":shared" && owner != null && owner.build.isCurrentBuild &&
+                        consumers != null && owner.projectPath in consumers) {
+                        "[ARCH-GUARD-B04] Forbidden composite edge $edge. Remediation: use the registered shared adapter."
+                    }
+                }
                 val resolvedProjects = graph.allComponents
                     .mapNotNull { (it.id as? ProjectComponentIdentifier)?.takeIf { id -> id.build.isCurrentBuild }?.projectPath }
                     .filter { it != modulePath }

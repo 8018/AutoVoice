@@ -2,6 +2,8 @@ package com.autovoice.business.vehicle
 
 import com.autovoice.business.api.BusinessCommand
 import com.autovoice.business.api.OperationId
+import com.autovoice.business.climate.ClimateAction
+import com.autovoice.business.climate.ClimateCommandEncoder
 import com.autovoice.business.climate.ClimateHandler
 import com.autovoice.business.window.WindowHandler
 import com.autovoice.voicecore.Intent
@@ -17,7 +19,9 @@ class MockVehicleState(
 
     val climateState get() = climate.state
 
-    fun controlClimate(actions: String) = climate.apply(actions, "面板")
+    fun controlClimate(action: ClimateAction) = controlClimate(ClimateCommandEncoder.encode(action))
+
+    internal fun controlClimate(actions: String) = climate.apply(actions, "面板")
 
     val isAcOn: Boolean get() = climate.state.power
     val acTemperature: Double get() = climate.state.driver

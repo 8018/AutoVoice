@@ -1,7 +1,7 @@
 package com.autovoice.server.navigationcap;
 
 import com.autovoice.server.contracts.FunctionTool;
-import com.autovoice.server.contracts.ToolFailure;
+import com.autovoice.server.businesscatalog.tools.ToolFailure;
 import com.fasterxml.jackson.databind.JsonNode;
 import com.fasterxml.jackson.databind.ObjectMapper;
 import com.fasterxml.jackson.databind.node.ObjectNode;

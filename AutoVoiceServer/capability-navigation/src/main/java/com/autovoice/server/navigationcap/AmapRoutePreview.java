@@ -1,9 +1,9 @@
 package com.autovoice.server.navigationcap;
 
 import com.autovoice.server.contracts.StageGate;
-import com.autovoice.server.contracts.ToolFailure;
+import com.autovoice.server.businesscatalog.tools.ToolFailure;
 
-import com.autovoice.server.contracts.NavigationRoutePreview.*;
+import com.autovoice.server.businesscatalog.NavigationRoutePreview.*;
 import com.fasterxml.jackson.databind.JsonNode;
 import com.fasterxml.jackson.databind.ObjectMapper;
 import okhttp3.HttpUrl;
@@ -122,9 +122,9 @@ final class AmapRoutePreview {
     }
 
     /** Called on the dedicated bounded location pool, never on the WebSocket thread. */
-    com.autovoice.server.contracts.RequestLocation enrichLocation(
-            com.autovoice.server.contracts.RequestLocation input, long deadlineNanos, String requestId, StageGate gate) {
-        if (input == null || input.ageAt(clock.millis()) > com.autovoice.server.contracts.RequestLocation.MAX_AGE_MS) return input;
+    com.autovoice.server.businesscatalog.context.RequestLocation enrichLocation(
+            com.autovoice.server.businesscatalog.context.RequestLocation input, long deadlineNanos, String requestId, StageGate gate) {
+        if (input == null || input.ageAt(clock.millis()) > com.autovoice.server.businesscatalog.context.RequestLocation.MAX_AGE_MS) return input;
         WebQuery boundedQuery = (path, params) -> {
             long remaining = deadlineNanos - System.nanoTime();
             String stage = path.endsWith("/convert") ? "coordinate_conversion" : "reverse_geocode";

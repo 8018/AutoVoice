@@ -274,6 +274,7 @@ tasks.register("verifyTtsBoundary") {
 }
 
 val verifyModuleGraph by tasks.registering {
+    dependsOn(gradle.includedBuild("shared").task(":verifySharedBoundaries"))
     group = "verification"
     description = "Enforce default-deny Android module dependency matrix declared in shared/architecture/module-graph.json."
     doLast {
@@ -286,6 +287,7 @@ val verifyModuleGraph by tasks.registering {
         @Suppress("UNCHECKED_CAST")
         val modules = androidSection["modules"] as Map<String, Map<String, Any?>>
 
+        val sharedConsumers = rootJson["sharedConsumers"] as Map<*, *>
         val actualSubprojects = subprojects.map { it.path }.toSet()
         val unregistered = (actualSubprojects - modules.keys).sorted()
         check(unregistered.isEmpty()) {
@@ -307,13 +309,19 @@ val verifyModuleGraph by tasks.registering {
             val allowedExternalModules = (spec["allowedExternalModules"] as? List<String>)?.toSet()
             val rejectLocalLibraries = (spec["rejectLocalLibraries"] as? Boolean) ?: false
 
-            val compileConfigs = listOf("compileClasspath", "debugCompileClasspath", "iflytekDebugCompileClasspath", "openDebugCompileClasspath")
-                .mapNotNull { sub.configurations.findByName(it) }
-            check(compileConfigs.isNotEmpty()) {
-                "[ARCH-GUARD-A03] No resolvable compileClasspath found for Android module $modulePath."
+            val production = sub.configurations.filter { config ->
+                val name = config.name
+                config.isCanBeResolved && !name.contains("test", ignoreCase = true) &&
+                    (name.endsWith("CompileClasspath", true) || name.endsWith("RuntimeClasspath", true))
+            }
+            for (suffix in listOf("CompileClasspath", "RuntimeClasspath")) {
+                check(production.any { it.name.endsWith(suffix, true) }) {
+                    "[ARCH-GUARD-A03] Missing production $suffix in $modulePath."
+                }
             }
 
-            for (conf in compileConfigs) {
+            for (conf in production) {
+                val runtime = conf.name.endsWith("RuntimeClasspath", true)
                 if (rejectLocalLibraries) {
                     check(conf.allDependencies.none { it is FileCollectionDependency }) {
                         "[ARCH-GUARD-A04] Local file library dependency is forbidden in $modulePath (${conf.name})."
@@ -323,11 +331,28 @@ val verifyModuleGraph by tasks.registering {
                 check(result.allDependencies.none { it is UnresolvedDependencyResult }) {
                     "[ARCH-GUARD-A05] Unresolved dependency in $modulePath (${conf.name})."
                 }
+                for (edge in result.allDependencies.filterIsInstance<org.gradle.api.artifacts.result.ResolvedDependencyResult>()) {
+                    val target = edge.selected.id as? ProjectComponentIdentifier ?: continue
+                    if (target.build.isCurrentBuild) continue
+                    val owner = edge.from.id as? ProjectComponentIdentifier
+                    val consumers = (sharedConsumers[target.projectPath] as? Map<*, *>)?.get("android") as? List<*>
+                    check(target.build.buildPath == ":shared" && owner != null && owner.build.isCurrentBuild &&
+                        consumers != null && owner.projectPath in consumers) {
+                        "[ARCH-GUARD-B04] Forbidden composite edge $edge. Remediation: use the registered shared adapter."
+                    }
+                }
                 val resolvedProjects = result.allComponents
                     .mapNotNull { (it.id as? ProjectComponentIdentifier)?.takeIf { id -> id.build.isCurrentBuild }?.projectPath }
                     .filter { it != modulePath }
                     .toSet()
-                val unexpectedProjects = (resolvedProjects - allowedProjects).sorted()
+                // Runtime includes implementation edges of dependencies. Validate every
+                // direct edge against its own owner, without exposing adapters to app compilation.
+                val checkedProjects = if (runtime) {
+                    result.root.dependencies.filterIsInstance<org.gradle.api.artifacts.result.ResolvedDependencyResult>()
+                        .mapNotNull { it.selected.id as? ProjectComponentIdentifier }
+                        .filter { it.build.isCurrentBuild }.map { it.projectPath }.toSet() - modulePath
+                } else resolvedProjects
+                val unexpectedProjects = (checkedProjects - allowedProjects).sorted()
                 check(unexpectedProjects.isEmpty()) {
                     "[ARCH-GUARD-A06] Module $modulePath (${conf.name}) depends on forbidden project(s): $unexpectedProjects " +
                         "(allowed: ${allowedProjects.sorted()}). " +

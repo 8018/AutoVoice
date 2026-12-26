@@ -266,7 +266,7 @@ final class GatewayDownlink {
     }
 
     void sendNavigation(WebSocketSession session, SessionContext context,
-                        com.autovoice.server.contracts.NavigationTurns.Proposal proposal,
+                        com.autovoice.server.contracts.Reply.NavigationProposal proposal,
                         String segmentId, String requestId, boolean streamed) {
         write(session, streamed ? "audio_reply_end" : "reply", GatewayCodec.navigationFrame(context, proposal, segmentId, requestId, streamed), null, false);
     }

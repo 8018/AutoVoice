@@ -50,7 +50,7 @@ public class BuiltinCarControlSkillSeeder {
                     List.of("空调", "温度"),
                     false);
             var bindings = List.of(new SkillPlatformModel.ToolBinding(
-                    DeviceActionCatalog.VEHICLE_SOURCE_ID, VehicleAgentTools.CAR_CONTROL, 1));
+                    DeviceActionCatalog.VEHICLE_SOURCE_ID, VehicleAgentTools.CAR_CONTROL, DeviceActionCatalog.VEHICLE_REVISION));
             var examples = List.of(
                     new StudioStore.Example("打开车窗", "车窗", VehicleAgentTools.CAR_CONTROL, "", List.of()),
                     new StudioStore.Example("别打开车窗", "", "", VehicleAgentTools.CAR_CONTROL, List.of()),

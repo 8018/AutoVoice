@@ -1,7 +1,9 @@
 package com.autovoice.server.skillmcp;
 
-import static org.junit.jupiter.api.Assertions.*;
+import com.autovoice.server.contracts.FunctionTool.CapabilityDescriptor;
+import com.autovoice.server.businesscatalog.tools.ToolCapability;
 
+import static org.junit.jupiter.api.Assertions.*;
 import com.autovoice.server.contracts.*;
 import com.autovoice.server.contracts.skill.*;
 import java.util.*;

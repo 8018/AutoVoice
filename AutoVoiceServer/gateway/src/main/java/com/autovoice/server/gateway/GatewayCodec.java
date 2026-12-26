@@ -3,13 +3,13 @@ package com.autovoice.server.gateway;
 import com.autovoice.protocol.navigation.NavigationWire;
 
 import com.autovoice.server.contracts.DialogueProposal;
-import com.autovoice.server.contracts.DialogueEvent;
-import com.autovoice.server.contracts.DialogueEventResult;
-import com.autovoice.server.contracts.BusinessContext;
-import com.autovoice.server.contracts.NavigationTurns;
+import com.autovoice.server.contracts.BusinessDialogue.DialogueEvent;
+import com.autovoice.server.contracts.BusinessDialogue.DialogueEventResult;
+import com.autovoice.server.contracts.BusinessDialogue.BusinessContext;
+import com.autovoice.server.businesscatalog.NavigationTurns;
 import com.autovoice.server.contracts.Reply;
 import com.autovoice.server.contracts.SessionContext;
-import com.autovoice.server.contracts.TaskContext;
+import com.autovoice.server.businesscatalog.context.TaskContext;
 
 import com.fasterxml.jackson.core.JsonProcessingException;
 import com.fasterxml.jackson.core.type.TypeReference;
@@ -44,7 +44,7 @@ public final class GatewayCodec {
         if (reference == null) throw new IllegalArgumentException("navigationContext is required");
         var base = reference.base();
         return new NavigationTurns.Input(reference.turnId(), base == null ? null
-                : new NavigationTurns.Base(base.taskId(), base.revision(), base.interactionId()),
+                : new Reply.NavigationBase(base.taskId(), base.revision(), base.interactionId()),
                 reference.expectationId());
     }
 
@@ -59,7 +59,7 @@ public final class GatewayCodec {
     }
 
     /** The same exclusive final frame is used by live admission and offline replay. */
-    static String navigationFrame(SessionContext context, NavigationTurns.Proposal proposal,
+    static String navigationFrame(SessionContext context, Reply.NavigationProposal proposal,
                                          String segmentId, String requestId, boolean streamed) {
         if (NavigationTurns.connection(context) == null
                 || !(context.attrs().get(NavigationTurns.INPUT) instanceof NavigationTurns.Input input)

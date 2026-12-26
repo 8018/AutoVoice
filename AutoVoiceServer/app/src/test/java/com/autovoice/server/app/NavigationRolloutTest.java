@@ -1,6 +1,8 @@
 package com.autovoice.server.app;
 
-import com.autovoice.server.contracts.NavigationTurns;
+import com.autovoice.server.contracts.Reply;
+
+import com.autovoice.server.businesscatalog.NavigationTurns;
 import com.autovoice.server.contracts.SessionContext;
 import java.time.Clock;
 import java.util.Map;
@@ -23,7 +25,7 @@ class NavigationRolloutTest {
             var prior = new NavigationTurns.Connection("session","epoch",service);
             var context = new SessionContext("session","zh-CN",Map.of(
                     NavigationTurns.CONNECTION,prior, NavigationTurns.INPUT,
-                    new NavigationTurns.Input("answer",new NavigationTurns.Base("draft",1,"shown"),"expect-1")));
+                    new NavigationTurns.Input("answer",new Reply.NavigationBase("draft",1,"shown"),"expect-1")));
             env.setProperty("autovoice.navigation.proposal-enabled","false");
             assertFalse(service.available());
             assertSame(prior,NavigationTurns.connection(context));

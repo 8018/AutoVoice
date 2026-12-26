@@ -5,6 +5,7 @@ import static com.autovoice.server.skillmanager.SkillPlatformModel.*;
 import static com.autovoice.server.skillmanager.StudioStore.JSON;
 
 import com.autovoice.server.contracts.FunctionTool;
+import com.autovoice.server.contracts.skill.DeviceActionCatalog;
 import com.autovoice.server.contracts.skill.RuntimeManifest;
 import com.autovoice.server.contracts.skill.SkillRouter;
 import com.autovoice.server.skillmcp.SkillRequestAssembler;
@@ -20,15 +21,15 @@ import org.springframework.web.server.ResponseStatusException;
  * Evaluation cases/suites management and live LLM/chat prompt+tool assembly previews.
  */
 final class SkillPlatformPreviewService {
-    private final SkillPlatformService facade;
+    private final PlatformManifests manifests;
     private final SkillPlatformStore store;
     private final SkillManifestCompiler compiler;
     private final EvaluationSuiteStore suites;
     private final LongSupplier clock;
 
-    SkillPlatformPreviewService(SkillPlatformService facade, SkillPlatformStore store,
+    SkillPlatformPreviewService(PlatformManifests manifests, SkillPlatformStore store,
                                 SkillManifestCompiler compiler, EvaluationSuiteStore suites, LongSupplier clock) {
-        this.facade = facade;
+        this.manifests = manifests;
         this.store = store;
         this.compiler = compiler;
         this.suites = suites;
@@ -43,20 +44,20 @@ final class SkillPlatformPreviewService {
 
     List<CaseRevision> caseHistory(String caseId) {
         var history = store.caseRevisions(caseId);
-        if (history.isEmpty()) throw SkillPlatformService.notFound("用例不存在");
+        if (history.isEmpty()) throw SkillPlatformRules.notFound("用例不存在");
         return history;
     }
 
     CaseRevision saveCase(CaseInput input) {
         if (input == null || input.caseId() == null || !input.caseId().matches("[A-Za-z0-9_-]{1,64}")) {
-            throw SkillPlatformService.bad("用例编号无效");
+            throw SkillPlatformRules.bad("用例编号无效");
         }
-        if (input.body() == null || !input.body().isObject()) throw SkillPlatformService.bad("用例内容无效");
+        if (input.body() == null || !input.body().isObject()) throw SkillPlatformRules.bad("用例内容无效");
         var latest = store.latestCases().stream().filter(c -> c.caseId().equals(input.caseId())).findFirst().orElse(null);
         // baseRevision is the latest revision the author edited; new case uses 0.
         if (input.baseRevision() != null) {
             int current = latest == null ? 0 : latest.revision();
-            if (input.baseRevision() != current) throw SkillPlatformService.conflict("用例版本已变化，请重读");
+            if (input.baseRevision() != current) throw SkillPlatformRules.conflict("用例版本已变化，请重读");
         }
         ObjectNode body = (ObjectNode) input.body().deepCopy();
         body.put("caseId", input.caseId());
@@ -66,11 +67,11 @@ final class SkillPlatformPreviewService {
     }
 
     private JsonNode validateCaseBody(String caseId, JsonNode body) {
-        var minimum = SkillPlatformEvaluation.CRITICAL.get(caseId);
+        var minimum = EvaluationPlanCompiler.CRITICAL.get(caseId);
         if (minimum != null) {
             if (!minimum.path("input").asText().equals(body.path("input").asText())
                     || !includes(body.path("assertions"), minimum.path("assertions"))) {
-                throw SkillPlatformService.bad("不能弱化最低回归用例断言");
+                throw SkillPlatformRules.bad("不能弱化最低回归用例断言");
             }
         }
         ObjectNode doc = JSON.createObjectNode();
@@ -79,15 +80,15 @@ final class SkillPlatformPreviewService {
         try {
             suites.save(doc);
         } catch (EvaluationSuiteStore.InvalidRow invalid) {
-            throw SkillPlatformService.bad(invalid.getMessage());
+            throw SkillPlatformRules.bad(invalid.getMessage());
         } catch (IOException | SQLException e) {
-            throw SkillPlatformService.bad("用例格式无效");
+            throw SkillPlatformRules.bad("用例格式无效");
         }
         return body;
     }
 
     CaseImportResult importCases(List<CaseInput> inputs) {
-        if (inputs == null || inputs.isEmpty()) throw SkillPlatformService.bad("没有可导入的用例");
+        if (inputs == null || inputs.isEmpty()) throw SkillPlatformRules.bad("没有可导入的用例");
         var errors = new ArrayList<Map<String, Object>>();
         var ids = new HashSet<String>();
         for (int i = 0; i < inputs.size(); i++) {
@@ -126,7 +127,7 @@ final class SkillPlatformPreviewService {
 
     CaseRevision archiveCase(String caseId, boolean archived) {
         var latest = store.latestCases().stream().filter(c -> c.caseId().equals(caseId)).findFirst().orElse(null);
-        if (latest == null) throw SkillPlatformService.notFound("用例不存在");
+        if (latest == null) throw SkillPlatformRules.notFound("用例不存在");
         store.setCaseArchived(caseId, archived);
         return store.latestCases().stream().filter(c -> c.caseId().equals(caseId)).findFirst().orElseThrow();
     }
@@ -151,48 +152,49 @@ final class SkillPlatformPreviewService {
     // ---------- preview (shared compiler with gateway/evaluation) ----------
 
     SkillManifestCompiler.Compiled compileTrial(SkillRevision skill) {
-        var active = facade.activeManifest();
+        var active = manifests.activeManifest();
         if (active == null || skill.builtin() || "chat".equals(skill.range())) {
-            throw SkillPlatformService.conflict("此范围不支持业务技能试跑");
+            throw SkillPlatformRules.conflict("此范围不支持业务技能试跑");
         }
         ObjectNode changes = JSON.createObjectNode();
         changes.putArray("skills").addObject().put("id", skill.id()).put("revision", skill.revision())
                 .put("action", "update");
         var sources = changes.putArray("connections");
-        skill.bindings().stream().map(ToolBinding::sourceId).distinct().forEach(sources::add);
-        return compiler.compile(active, facade.rawPrompt("business"), facade.rawPrompt("chat"), changes, 0, "preview",
+        skill.bindings().stream().map(ToolBinding::sourceId).distinct()
+                .filter(id -> !DeviceActionCatalog.isVehicleSource(id)).forEach(sources::add);
+        return compiler.compile(active, manifests.rawPrompt("business"), manifests.rawPrompt("chat"), changes, 0, "preview",
                 active.buildSha(), active.searchProvider(), active.policy(), active.model());
     }
 
     PreviewResult preview(PreviewRequest request) {
-        if (request == null || request.input() == null) throw SkillPlatformService.bad("缺少预览输入");
+        if (request == null || request.input() == null) throw SkillPlatformRules.bad("缺少预览输入");
         RuntimeManifest manifest;
         String business;
         String chat;
         List<String> blockers = List.of();
         if (request.candidateHash() != null && !request.candidateHash().isBlank()) {
             var candidate = store.candidate(request.candidateHash());
-            if (candidate == null) throw SkillPlatformService.notFound("候选不存在");
+            if (candidate == null) throw SkillPlatformRules.notFound("候选不存在");
             manifest = candidate.manifest();
-            business = facade.promptForManifest(manifest, "business");
-            chat = facade.promptForManifest(manifest, "chat");
+            business = manifests.promptForManifest(manifest, "business");
+            chat = manifests.promptForManifest(manifest, "chat");
             blockers = candidate.blockers();
         } else if (request.explicitSkillId() != null && !request.explicitSkillId().isBlank()) {
-            var active = facade.activeManifest();
-            if (active == null) throw SkillPlatformService.conflict("缺少生效基线");
+            var active = manifests.activeManifest();
+            if (active == null) throw SkillPlatformRules.conflict("缺少生效基线");
             ObjectNode changes = JSON.createObjectNode();
             changes.putArray("skills").addObject().put("id", request.explicitSkillId()).put("action", "update");
-            var compiled = compiler.compile(active, facade.rawPrompt("business"), facade.rawPrompt("chat"), changes,
+            var compiled = compiler.compile(active, manifests.rawPrompt("business"), manifests.rawPrompt("chat"), changes,
                     0, "preview", active.buildSha(), active.searchProvider(), active.policy(), active.model());
             manifest = compiled.manifest();
             business = compiled.businessPrompt();
             chat = compiled.chatPrompt();
             blockers = compiled.blockers();
         } else {
-            manifest = facade.desiredManifest();
-            if (manifest == null) throw SkillPlatformService.conflict("缺少生效清单");
-            business = facade.promptForManifest(manifest, "business");
-            chat = facade.promptForManifest(manifest, "chat");
+            manifest = manifests.desiredManifest();
+            if (manifest == null) throw SkillPlatformRules.conflict("缺少生效清单");
+            business = manifests.promptForManifest(manifest, "business");
+            chat = manifests.promptForManifest(manifest, "chat");
         }
         var sources = manifest.sources();
         var available = new LinkedHashMap<String, FunctionTool>();
@@ -225,34 +227,34 @@ final class SkillPlatformPreviewService {
 
     /** Chat-scope preview shares the same assembler but never mixes business tools/rules. */
     PreviewResult previewChat(PreviewRequest request) {
-        if (request == null) throw SkillPlatformService.bad("缺少聊天预览请求");
+        if (request == null) throw SkillPlatformRules.bad("缺少聊天预览请求");
         RuntimeManifest manifest;
         String business;
         String chat;
         List<String> blockers = List.of();
         if (request.candidateHash() != null && !request.candidateHash().isBlank()) {
             var candidate = store.candidate(request.candidateHash());
-            if (candidate == null) throw SkillPlatformService.notFound("候选不存在");
+            if (candidate == null) throw SkillPlatformRules.notFound("候选不存在");
             manifest = candidate.manifest();
-            business = facade.promptForManifest(manifest, "business");
-            chat = facade.promptForManifest(manifest, "chat");
+            business = manifests.promptForManifest(manifest, "business");
+            chat = manifests.promptForManifest(manifest, "chat");
             blockers = candidate.blockers();
         } else if (store.promptCandidate("chat") != null) {
-            var active = facade.activeManifest();
-            if (active == null) throw SkillPlatformService.conflict("缺少生效基线");
+            var active = manifests.activeManifest();
+            if (active == null) throw SkillPlatformRules.conflict("缺少生效基线");
             ObjectNode changes = JSON.createObjectNode();
             changes.putArray("prompts").add("chat");
-            var compiled = compiler.compile(active, facade.rawPrompt("business"), facade.rawPrompt("chat"), changes,
+            var compiled = compiler.compile(active, manifests.rawPrompt("business"), manifests.rawPrompt("chat"), changes,
                     0, "preview", active.buildSha(), active.searchProvider(), active.policy(), active.model());
             manifest = compiled.manifest();
             business = compiled.businessPrompt();
             chat = compiled.chatPrompt();
             blockers = compiled.blockers();
         } else {
-            manifest = facade.desiredManifest();
-            if (manifest == null) throw SkillPlatformService.conflict("缺少生效清单");
-            business = facade.promptForManifest(manifest, "business");
-            chat = facade.promptForManifest(manifest, "chat");
+            manifest = manifests.desiredManifest();
+            if (manifest == null) throw SkillPlatformRules.conflict("缺少生效清单");
+            business = manifests.promptForManifest(manifest, "business");
+            chat = manifests.promptForManifest(manifest, "chat");
         }
         var available = new LinkedHashMap<String, FunctionTool>();
         for (var source : manifest.chatSources()) {

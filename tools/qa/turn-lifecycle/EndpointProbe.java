@@ -1,5 +1,6 @@
 package com.autovoice.server.gateway;
 
+import com.autovoice.server.businesscatalog.NavigationTurns;
 import com.autovoice.server.contracts.*;
 import org.springframework.web.socket.*;
 import java.util.*;
@@ -69,7 +70,7 @@ public final class EndpointProbe {
                     if (out.sendTts(h, ctx, "s", Map.of("segmentId","s")) == full)
                         throw new AssertionError("tts admission");
                 }
-                case "navigation" -> out.sendNavigation(socket, ctx, new NavigationTurns.Proposal(
+                case "navigation" -> out.sendNavigation(socket, ctx, new Reply.NavigationProposal(
                         "u",null,"RESOLVED","NAVIGATE",List.of(),List.of(),"q",List.of(Map.of("stopId","stop-1","missing","museum"))),"s","r",false);
                 case "ack" -> out.send(socket,"dialogue_event_result",Map.of("inReplyToEventId","e","businessTaskId","t","status","ACCEPTED"));
                 case "tail" -> out.send(socket,"audio_reply_end",Map.of("segmentId","s"));

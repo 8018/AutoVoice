@@ -94,7 +94,7 @@ public record DialogueProposal(String businessTaskId, long baseRevision, long ne
         fields(n,"businessTaskId","baseRevision","nextRevision","proposalId","expectationId","domain","expiresAtMs","directive");
         return new DialogueProposal(id(n,"businessTaskId"),integer(n,"baseRevision"),integer(n,"nextRevision"),id(n,"proposalId"),optionalId(n,"expectationId"),id(n,"domain"),integer(n,"expiresAtMs"),directive(n.get("directive")));
     }
-    public static Directive directive(JsonNode raw) {
+    private static Directive directive(JsonNode raw) {
         JsonNode n=node(raw);String type=text(n,"type",128);String prompt=text(n,"prompt",2048);
         Completion completion=enumeration(n,"completion",Completion.class);
         return switch(type) {

@@ -6,14 +6,15 @@ import java.nio.charset.StandardCharsets;
 import java.util.Set;
 
 /** Strict wire primitives. Never coerce strings, floating point revisions, or booleans. */
-final class DialogueJson {
-    static final ObjectMapper MAPPER = new ObjectMapper();
+record DialogueJson(JsonNode object) {
+    private static final ObjectMapper MAPPER = new ObjectMapper();
     static final long MAX_INTEGER = 9_007_199_254_740_991L;
     static JsonNode node(Object value) {
-        JsonNode node = value instanceof JsonNode json ? json : MAPPER.valueToTree(value);
-        if (node == null || !node.isObject()) throw bad("object required");
-        if (node.toString().getBytes(StandardCharsets.UTF_8).length > 65_536) throw bad("payload too large");
-        return node;
+        return new DialogueJson(value instanceof JsonNode json ? json : MAPPER.valueToTree(value)).object();
+    }
+    DialogueJson {
+        if (object == null || !object.isObject()) throw bad("object required");
+        if (object.toString().getBytes(StandardCharsets.UTF_8).length > 65_536) throw bad("payload too large");
     }
     static void fields(JsonNode node, String... allowed) {
         if (node == null || !node.isObject()) throw bad("object required");

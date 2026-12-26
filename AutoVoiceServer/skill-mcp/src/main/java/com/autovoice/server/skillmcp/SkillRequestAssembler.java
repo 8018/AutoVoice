@@ -1,6 +1,7 @@
 package com.autovoice.server.skillmcp;
 
 import com.autovoice.server.contracts.FunctionTool;
+import com.autovoice.server.contracts.skill.DeviceActionCatalog;
 import com.autovoice.server.contracts.skill.RuntimeManifest;
 import com.autovoice.server.contracts.skill.SkillRouter;
 import java.util.*;
@@ -159,6 +160,8 @@ public final class SkillRequestAssembler {
         List<String> keys = new ArrayList<>();
         Set<String> seen = new HashSet<>();
         for (var ref : allowed) {
+            if (DeviceActionCatalog.isVehicleSource(ref.sourceId())
+                    && !DeviceActionCatalog.allowsVehicleBinding(skill.range(), ref.toolName(), ref.toolRevision())) continue;
             var source = sourceMap.get(ref.sourceId());
             if (source == null || !source.connected() || !skill.scope().equals(source.scope())
                     || !skill.bindings().contains(ref)) continue;

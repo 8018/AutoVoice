@@ -9,7 +9,7 @@ import com.autovoice.server.contracts.FunctionTool;
 import com.autovoice.server.contracts.Reply;
 import com.autovoice.server.contracts.SessionContext;
 import com.autovoice.server.contracts.ToolExecutor;
-import com.autovoice.server.contracts.ToolProvider;
+import com.autovoice.server.businesscatalog.tools.ToolProvider;
 import com.autovoice.server.contracts.telemetry.NoopTelemetryRecorder;
 import com.fasterxml.jackson.databind.JsonNode;
 import com.fasterxml.jackson.databind.ObjectMapper;

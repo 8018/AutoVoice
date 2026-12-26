@@ -356,11 +356,11 @@ class DeepSeekLlmProviderTest {
     @Test void modelReceivesCachedCityAgeAccuracyAndExplicitCityPrecedence() throws Exception {
         server.enqueue(new MockResponse().setBody(fixture("deepseek-llm-reply.json")));
         long now = System.currentTimeMillis();
-        var location = com.autovoice.server.contracts.RequestLocation.parse(Map.of("version", 1,
+        var location = com.autovoice.server.businesscatalog.context.RequestLocation.parse(Map.of("version", 1,
                 "latitude", 39.9, "longitude", 116.4, "coordinateSystem", "WGS84",
                 "capturedAtEpochMs", now - 3_600_000, "ageMs", 3_600_000,
                 "accuracyMeters", 25, "source", "cached"), now).enriched(39.901, 116.405, "北京市");
-        provider.chat("上海博物馆", com.autovoice.server.contracts.RequestLocation.attach(ctx("location"), location))
+        provider.chat("上海博物馆", com.autovoice.server.businesscatalog.context.RequestLocation.attach(ctx("location"), location))
                 .get(5, TimeUnit.SECONDS);
         String prompt = capturedSystemContent();
         assertTrue(prompt.contains("反向地理编码城市=北京市"));

@@ -13,6 +13,69 @@ import static org.junit.jupiter.api.Assertions.*;
 import static org.mockito.Mockito.*;
 
 class SkillRuntimeControllerTest {
+    @Test void vehicleIdIsRejectedBeforeAnyRemoteConnection() {
+        var client = new SkillPlatformClient(new OkHttpClient(), "", "") {
+            @Override public List<SkillConfig> fetchEnabled() {
+                return List.of(new SkillConfig("builtin-vehicle", "remote", "", "llm", "https://example.test/mcp",
+                        "", "", "[]", true, 1, List.of()));
+            }
+            @Override public PlatformConfig fetchPlatformConfig() { return PlatformConfig.disabled(); }
+        };
+        try (var registry = new McpSkillRegistry(client, new DirectToolInjector(), new SystemPromptStore(),
+                new ChatSystemPromptStore(), 60000, 5000, (c,t) -> fail("unexpected MCP connection"), List.of())) {
+            registry.refresh();
+            assertEquals("rejected", registry.runtimeState().status());
+            assertEquals(0, registry.runtimeState().version());
+        }
+    }
+
+    @Test void vehicleReceiptPreservesManifestAndRejectsCrossRangeGrant() throws Exception {
+        var config = new java.util.concurrent.atomic.AtomicReference<PlatformConfig>();
+        var client = new SkillPlatformClient(new OkHttpClient(), "", "") {
+            @Override public List<SkillConfig> fetchEnabled() { return List.of(); }
+            @Override public PlatformConfig fetchPlatformConfig() { return config.get(); }
+        };
+        var navigation = new NavigationCapability(null, NavigationSearchPolicy.DEFAULT);
+        try (var registry = new McpSkillRegistry(client, new DirectToolInjector(), new SystemPromptStore(),
+                new ChatSystemPromptStore(), 60000, 5000, (c,t) -> fail("unexpected MCP connection"), List.of(navigation))) {
+            var controller = new SkillRuntimeController(registry, "secret", "gateway", "b".repeat(64),
+                    "amap", NavigationSearchPolicy.DEFAULT);
+            var request = new MockHttpServletRequest();
+            request.addHeader(SkillPlatformClient.SERVICE_TOKEN_HEADER, "secret");
+            var baseline = controller.get(request).getBody();
+            var mapper = new ObjectMapper();
+            String installedHash = "";
+            for (String range : List.of("car_control", "weather")) {
+                int seq = range.equals("car_control") ? 1 : 2;
+                var refs = List.of(new RuntimeManifest.SkillTool("builtin-vehicle", "car_control", 1));
+                var skill = new RuntimeManifest.Skill("windows", 1, range, "车窗", "控制车窗", refs, false,
+                        new SkillRouter.RoutingSpec(List.of("车窗"), List.of(), false));
+                var candidate = RuntimeManifest.create("manager", baseline.buildSha(), 1, 1, "ok", "business", "chat",
+                        List.of(DeviceActionCatalog.vehicleSource()), List.of(), List.of(skill),
+                        List.of(new RuntimeManifest.SkillRoute(range, skill.id(), 1)),
+                        List.of(new RuntimeManifest.SkillGrant(skill.id(), range, refs)),
+                        List.of(navigation.descriptor()), List.of(), "amap", baseline.policy(), baseline.model(), seq, "v" + seq);
+                var payload = new PlatformConfig(candidate.releaseId(), seq, candidate.contentHash(), "",
+                        List.of(installedHash), "business", "chat", candidate.sources(), candidate.chatSources(),
+                        candidate.skills(), candidate.routes(), candidate.grants(), List.of(),
+                        Map.of(refs.getFirst().key(), 1L), Map.of("builtin-vehicle", 1L));
+                config.set(mapper.readValue(mapper.writeValueAsBytes(payload), PlatformConfig.class));
+                registry.refresh();
+                var receipt = controller.get(request).getBody();
+                if (seq == 1) {
+                    assertEquals("ok", receipt.lastRefreshStatus());
+                    assertEquals(candidate.sources(), receipt.sources());
+                    assertEquals(candidate.contentHash(), receipt.contentHash());
+                    installedHash = candidate.contentHash();
+                } else {
+                    assertEquals("rejected", receipt.lastRefreshStatus());
+                    assertEquals(installedHash, receipt.contentHash());
+                    assertEquals(1, receipt.releaseSeq());
+                }
+            }
+        }
+    }
+
     @Test void readWhileRefreshIsStagedSeesOnlyPublishedRevisions() throws Exception {
         var revision=new java.util.concurrent.atomic.AtomicInteger(1);
         var loading=new java.util.concurrent.CountDownLatch(1);

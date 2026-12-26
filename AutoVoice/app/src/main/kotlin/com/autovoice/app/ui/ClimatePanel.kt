@@ -36,14 +36,12 @@ import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
 import com.autovoice.business.climate.ClimateAction
 import com.autovoice.business.climate.ClimateAction.*
-import com.autovoice.business.climate.ClimateCommandEncoder
 import com.autovoice.business.climate.ClimateState
 import com.autovoice.business.vehicle.toDigitsString
 
 @Composable
-internal fun ClimatePanel(state: ClimateState, send: (String) -> Unit) {
+internal fun ClimatePanel(state: ClimateState, dispatch: (ClimateAction) -> Unit) {
     var expanded by rememberSaveable { mutableStateOf(false) }
-    fun dispatch(action: ClimateAction) = send(ClimateCommandEncoder.encode(action))
 
     CockpitCard(
         borderColor = if (state.power) {
@@ -78,7 +76,7 @@ internal fun ClimatePanel(state: ClimateState, send: (String) -> Unit) {
             ) {
                 Text(if (expanded) "收起" else "展开控制")
             }
-            Switch(checked = state.power, onCheckedChange = { dispatch(Toggle("power", state.power)) })
+            Switch(checked = state.power, onCheckedChange = { dispatch(Power(it)) })
         }
 
         Surface(
@@ -105,18 +103,18 @@ internal fun ClimatePanel(state: ClimateState, send: (String) -> Unit) {
                 Stepper("风量", "${state.fan} 档", state.fan > 1, state.fan < 7) { dispatch(Fan(it)) }
             }
             Options {
-                FilterChip(state.sync, { dispatch(Toggle("sync", state.sync)) }, { Text("双区同步") }, shape = CircleShape)
-                FilterChip(state.frontDefrost, { dispatch(Toggle("front_defrost", state.frontDefrost)) }, { Text("前挡除雾") }, shape = CircleShape)
-                FilterChip(state.rearDefrost, { dispatch(Toggle("rear_defrost", state.rearDefrost)) }, { Text("后挡除雾") }, shape = CircleShape)
+                FilterChip(state.sync, { dispatch(Sync(!state.sync)) }, { Text("双区同步") }, shape = CircleShape)
+                FilterChip(state.frontDefrost, { dispatch(FrontDefrost(!state.frontDefrost)) }, { Text("前挡除雾") }, shape = CircleShape)
+                FilterChip(state.rearDefrost, { dispatch(RearDefrost(!state.rearDefrost)) }, { Text("后挡除雾") }, shape = CircleShape)
             }
             Options {
                 ClimateState.modes.forEach { (key, label) ->
-                    FilterChip(state.mode == key, { dispatch(Option("mode", key)) }, { Text(label) }, shape = CircleShape)
+                    FilterChip(state.mode == key, { dispatch(Mode(key)) }, { Text(label) }, shape = CircleShape)
                 }
             }
             Options {
                 mapOf("inside" to "内循环", "outside" to "外循环").forEach { (key, label) ->
-                    FilterChip(state.circulation == key, { dispatch(Option("circulation", key)) }, { Text(label) }, shape = CircleShape)
+                    FilterChip(state.circulation == key, { dispatch(Circulation(key)) }, { Text(label) }, shape = CircleShape)
                 }
             }
             Options {

@@ -8,7 +8,7 @@ import com.autovoice.server.contracts.Intent;
 import com.autovoice.server.businesscatalog.NewsSlot;
 import com.autovoice.server.contracts.OnlineAudioSink;
 import com.autovoice.server.contracts.OperationSink;
-import com.autovoice.server.contracts.OnlineSpeechProvider;
+import com.autovoice.server.businesscatalog.speech.OnlineSpeechProvider;
 import com.autovoice.server.contracts.SessionContext;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;

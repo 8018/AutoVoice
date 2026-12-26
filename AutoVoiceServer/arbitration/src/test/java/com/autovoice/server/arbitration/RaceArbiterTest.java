@@ -1,8 +1,8 @@
 package com.autovoice.server.arbitration;
 
-import com.autovoice.server.contracts.ArbiterDecision;
-import com.autovoice.server.contracts.CloudArbiterEvent;
-import com.autovoice.server.contracts.DecisionEntry;
+import com.autovoice.server.businesscatalog.SemanticPolicy;
+import com.autovoice.server.contracts.SemanticCandidate;
+
 import com.autovoice.server.contracts.Intent;
 import com.autovoice.server.contracts.LlmProvider;
 import com.autovoice.server.contracts.NluHit;
@@ -110,14 +110,25 @@ class RaceArbiterTest {
         var old = com.autovoice.server.businesscatalog.DialogueControlNlu.reply("退出当前对话", "old")
                 .orElseThrow().candidate().hit("old", "退出当前对话").orElseThrow();
         var result = await(eventArbiter.decide(CompletableFuture.completedFuture(old),
-                CompletableFuture.completedFuture(Reply.ofText("当前回答").bindLlm("current")), ctx, "current"));
+                CompletableFuture.completedFuture(SemanticPolicy.bindLlm(Reply.ofText("当前回答"), "current")), ctx, "current"));
         assertEquals("当前回答", result.reply().text());
         assertEquals("current", result.reply().candidate().turnId());
     }
 
     @Test
+    void alternateProviderCannotBypassActionPolicyWithABoundCandidate() {
+        var intent = Intent.of("1.0", "navigation", "stop_navigation", java.util.Map.of(), 1, "test", null);
+        var action = new SemanticCandidate.Action("action", intent);
+        var forged = SemanticCandidate.llm("current", action).reply("current", "stop");
+        var result = await(eventArbiter.decide(CompletableFuture.completedFuture(null),
+                CompletableFuture.completedFuture(forged), ctx, "current"));
+        assertEquals("online_failed", result.reason());
+        assertNull(result.reply().intent());
+    }
+
+    @Test
     void staleBoundActionCannotWinANewTurn() {
-        var stale = Reply.ofAction(windowPowerIntent(), "打开车窗").bindLlm("previous");
+        var stale = SemanticPolicy.bindLlm(Reply.ofAction(windowPowerIntent(), "打开车窗"), "previous");
         var result = await(eventArbiter.decide(CompletableFuture.completedFuture(null),
                 CompletableFuture.completedFuture(stale), ctx, "current"));
         assertEquals("online_failed", result.reason());

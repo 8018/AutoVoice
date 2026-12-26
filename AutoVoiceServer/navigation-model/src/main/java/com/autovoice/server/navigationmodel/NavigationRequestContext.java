@@ -35,11 +35,11 @@ public final class NavigationRequestContext {
             if (transcript != null) retainSpokenCities(args, transcript);
             args.remove("location");
             args.remove("locationReferenceCity");
-            String location = com.autovoice.server.contracts.RequestLocation.nearbyLocation(context);
+            String location = com.autovoice.server.businesscatalog.context.RequestLocation.nearbyLocation(context);
             if (location != null) args.put("location", location);
-            var reference = com.autovoice.server.contracts.RequestLocation.from(context);
+            var reference = com.autovoice.server.businesscatalog.context.RequestLocation.from(context);
             String city = reference == null ? null : reference.referenceCity(
-                    com.autovoice.server.contracts.RequestLocation.now(context));
+                    com.autovoice.server.businesscatalog.context.RequestLocation.now(context));
             // Keep reference separate from explicit city: the facade parses destination city first.
             if (city != null && !city.isBlank()) args.put("locationReferenceCity", city);
             return JSON.writeValueAsString(root);

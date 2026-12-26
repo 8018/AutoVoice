@@ -2,7 +2,6 @@ package com.autovoice.server.skillmanager;
 
 import java.sql.Connection;
 import java.sql.SQLException;
-import java.sql.Statement;
 import java.util.List;
 
 /** Versioned, repeatable schema for the skill platform V1 objects. */

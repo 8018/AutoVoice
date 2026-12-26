@@ -1,23 +1,8 @@
 {
   "schemaVersion": "1.0",
   "description": "Freeze baseline for AutoVoiceServer :contracts concrete implementation classes and split packages. Entries may only be removed as Wave D3/D4 proceed.",
-  "maxTotalContractsTypes": 59,
-  "allowedConcreteContractClasses": [
-    "com.autovoice.server.contracts.AsrException",
-    "com.autovoice.server.contracts.BusinessDialogue",
-    "com.autovoice.server.contracts.ConnectionQuota",
-    "com.autovoice.server.contracts.DialogueJson",
-    "com.autovoice.server.contracts.NavigationTurns",
-    "com.autovoice.server.contracts.Reply",
-    "com.autovoice.server.contracts.RequestKey",
-    "com.autovoice.server.contracts.SessionContext",
-    "com.autovoice.server.contracts.SlotValue",
-    "com.autovoice.server.contracts.TaskContext",
-    "com.autovoice.server.contracts.ToolFailure",
-    "com.autovoice.server.contracts.TurnIndex",
-    "com.autovoice.server.contracts.telemetry.NoopTelemetryRecorder",
-    "com.autovoice.server.contracts.telemetry.TelemetryStages"
-  ],
+  "maxTotalContractsTypes": 35,
+  "allowedConcreteContractClasses": [],
   "allowedServerSplitPackages": [],
   "allowedAndroidSplitPackages": [],
   "allowedAndroidUiProtocolFiles": []

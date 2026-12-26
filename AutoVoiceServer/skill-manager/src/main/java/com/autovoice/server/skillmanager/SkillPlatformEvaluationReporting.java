@@ -19,18 +19,18 @@ import org.springframework.web.server.ResponseStatusException;
  * for {@link SkillPlatformEvaluation}.
  */
 final class SkillPlatformEvaluationReporting {
-    private static final Set<String> RESERVED = SkillPlatformService.RESERVED_TOOL_NAMES;
+    private static final Set<String> RESERVED = SkillPlatformRules.RESERVED_TOOL_NAMES;
 
     private final SqliteSkillStore legacy;
     private final SkillPlatformStore store;
-    private final SkillPlatformService service;
+    private final PlatformManifests manifests;
     private final EvaluationSuiteStore suites;
 
     SkillPlatformEvaluationReporting(SqliteSkillStore legacy, SkillPlatformStore store,
-                                     SkillPlatformService service, EvaluationSuiteStore suites) {
+                                     PlatformManifests manifests, EvaluationSuiteStore suites) {
         this.legacy = legacy;
         this.store = store;
-        this.service = service;
+        this.manifests = manifests;
         this.suites = suites;
     }
 
@@ -148,7 +148,7 @@ final class SkillPlatformEvaluationReporting {
             for (var tool : source.tools()) chatTools.put(source.id() + "/" + tool.name(), tool);
         }
         var assembled = SkillRequestAssembler.assemble("chat", "你好", null,
-                service.promptForManifest(manifest, "business"), service.promptForManifest(manifest, "chat"),
+                manifests.promptForManifest(manifest, "business"), manifests.promptForManifest(manifest, "chat"),
                 "", manifest.skills(), manifest.routes(), manifest.grants(), manifest.chatSources(), chatTools);
         boolean businessToolLeaked = assembled.tools().stream().anyMatch(t ->
                 manifest.sources().stream().anyMatch(s -> s.tools().stream().anyMatch(st -> st.name().equals(t.name()))));
@@ -334,7 +334,7 @@ final class SkillPlatformEvaluationReporting {
                 if (latest != null && "chat".equals(latest.range())) return true;
             }
         }
-        var baseline = service.manifestForHash(candidate.baseHash());
+        var baseline = manifests.manifestForHash(candidate.baseHash());
         return baseline == null || !Objects.equals(baseline.chatPromptHash(), candidate.manifest().chatPromptHash())
                 || !baseline.chatSources().equals(candidate.manifest().chatSources());
     }

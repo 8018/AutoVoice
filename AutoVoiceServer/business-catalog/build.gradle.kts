@@ -8,7 +8,7 @@ java {
 
 dependencies {
     api(project(":contracts"))
-    api(libs.jackson.databind)
+    implementation(libs.jackson.databind)
     testImplementation(libs.junit)
 }
 

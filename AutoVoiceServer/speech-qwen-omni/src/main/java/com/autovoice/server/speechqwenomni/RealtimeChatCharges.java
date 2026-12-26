@@ -1,6 +1,6 @@
 package com.autovoice.server.speechqwenomni;
 
-import com.autovoice.server.contracts.RealtimeChatSink;
+import com.autovoice.server.businesscatalog.speech.RealtimeChatSink;
 import com.autovoice.server.contracts.cost.CostLedger.Amount;
 import com.autovoice.server.contracts.cost.CostTicket;
 import com.fasterxml.jackson.databind.JsonNode;

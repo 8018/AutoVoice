@@ -3,6 +3,7 @@ plugins { `java-library` }
 java { toolchain { languageVersion = JavaLanguageVersion.of(21) } }
 
 dependencies {
+    implementation(libs.jackson.databind)
     api("com.autovoice.shared:content-safety:1.0.0")
     api(project(":contracts"))
     implementation(libs.okhttp)

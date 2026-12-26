@@ -2,7 +2,7 @@ package com.autovoice.server.gateway;
 
 import com.autovoice.server.contracts.DialogueProposal;
 import com.autovoice.server.contracts.Intent;
-import com.autovoice.server.contracts.NavigationTurns;
+import com.autovoice.server.businesscatalog.NavigationTurns;
 import com.autovoice.protocol.navigation.NavigationWire;
 import com.autovoice.server.contracts.SessionContext;
 

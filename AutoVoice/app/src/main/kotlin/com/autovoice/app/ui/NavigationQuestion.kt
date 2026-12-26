@@ -21,7 +21,7 @@ import androidx.compose.ui.draw.drawWithContent
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
 import com.autovoice.app.MainViewModel
-import com.autovoice.app.navigation.NavigationPanel
+import com.autovoice.voicebusiness.navigation.NavigationPanel
 import com.autovoice.navigation.Step
 import com.autovoice.voicebusiness.navigation.SavedPlaceKind
 

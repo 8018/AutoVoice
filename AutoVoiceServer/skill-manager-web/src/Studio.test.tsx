@@ -326,6 +326,23 @@ afterEach(() => {
 })
 
 describe('Skill Platform V1 UI', () => {
+  it('sends only remote connections when creating a vehicle candidate', async () => {
+    const car = skillSummary({
+      id: 'car-control', range: 'car_control', name: '车窗控制',
+      bindings: [{ sourceId: 'builtin-vehicle', toolName: 'car_control', toolRevision: 1 },
+        ...skillSummary().bindings],
+    })
+    const calls = stubFetch(workspaceFixture({ skills: [car] }), url =>
+      url === '/api/admin/platform/skills/car-control' ? json({ ...umbrellaDetail(), summary: car, revisions: [car] }) : undefined)
+    const user = userEvent.setup()
+    render(<Studio dirty={{ current: false }} />)
+    await user.click(within(await screen.findByLabelText('技能列表')).getByRole('button', { name: /车窗控制/ }))
+    expect(await screen.findByText(/此范围必须填写至少/)).toBeVisible()
+    await user.click(screen.getByRole('button', { name: '建立发布候选' }))
+    expect(calls.find(c => c.url === '/api/admin/platform/candidates' && c.method === 'POST')?.body.changes)
+      .toEqual({ connections: ['amap-maps'], skills: [{ id: 'car-control', action: 'update' }] })
+  })
+
   it('shows four main entries with settings independent and walks skill draft/preview', async () => {
     stubFetch()
     const user = userEvent.setup()

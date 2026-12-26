@@ -1,8 +1,8 @@
 package com.autovoice.server.gateway;
 
-import com.autovoice.server.contracts.BusinessContext;
+import com.autovoice.server.contracts.BusinessDialogue.BusinessContext;
 import com.autovoice.server.contracts.BusinessDialogue;
-import com.autovoice.server.contracts.DialogueEvent;
+import com.autovoice.server.contracts.BusinessDialogue.DialogueEvent;
 import com.autovoice.server.contracts.SessionContext;
 
 import java.util.ArrayList;

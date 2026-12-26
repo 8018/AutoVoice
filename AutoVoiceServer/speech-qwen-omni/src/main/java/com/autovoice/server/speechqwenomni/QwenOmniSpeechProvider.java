@@ -1,5 +1,8 @@
 package com.autovoice.server.speechqwenomni;
 
+import com.autovoice.server.businesscatalog.SemanticPolicy;
+import com.autovoice.server.businesscatalog.TurnMessages;
+
 import com.autovoice.server.contracts.cost.CostLedger;
 import com.autovoice.server.contracts.StageGate;
 import com.autovoice.server.agentloop.AgentLoop;
@@ -11,18 +14,17 @@ import com.autovoice.server.agentloop.RequestToolExecutor;
 import com.autovoice.server.agentloop.ToolSchemaCompactor;
 import com.autovoice.server.contracts.FunctionTool;
 import com.autovoice.server.contracts.Intent;
-import com.autovoice.server.contracts.OnlineSpeechProvider;
+import com.autovoice.server.businesscatalog.speech.OnlineSpeechProvider;
 import com.autovoice.server.contracts.OnlineSpeechResult;
 import com.autovoice.server.contracts.OnlineAudioSink;
 import com.autovoice.server.contracts.OperationSink;
 import com.autovoice.server.contracts.ToolCallTrace;
 import com.autovoice.server.contracts.Reply;
 import com.autovoice.server.contracts.SessionContext;
-import com.autovoice.server.contracts.TurnContext;
-import com.autovoice.server.contracts.TaskContext;
+import com.autovoice.server.businesscatalog.context.TaskContext;
 import com.autovoice.server.businesscatalog.SpeakTexts;
 import com.autovoice.server.contracts.ToolExecutor;
-import com.autovoice.server.contracts.ToolProvider;
+import com.autovoice.server.businesscatalog.tools.ToolProvider;
 import com.autovoice.server.businesscatalog.VehicleAgentTools;
 import com.fasterxml.jackson.databind.JsonNode;
 import com.fasterxml.jackson.databind.ObjectMapper;
@@ -231,7 +233,7 @@ public final class QwenOmniSpeechProvider implements OnlineSpeechProvider, AutoC
                 try {
                     OperationSink.stages(sink).start();
                     var completed = runConversation(pcm16k, context, activeCall, sink);
-                    out.complete(new OnlineSpeechResult(completed.reply().bindLlm(utteranceId), completed.asrText()));
+                    out.complete(new OnlineSpeechResult(SemanticPolicy.bindLlm(completed.reply(), utteranceId), completed.asrText()));
                 } catch (Throwable error) {
                     if (!out.isCancelled()) sink.onError(error);
                     if (!out.isCancelled()) out.completeExceptionally(error);
@@ -287,10 +289,10 @@ public final class QwenOmniSpeechProvider implements OnlineSpeechProvider, AutoC
                 : configuredPrompt;
         List<FunctionTool> requestToolSnapshot = ToolSchemaCompactor.compact(request.tools());
         system.put("content", LANGUAGE_POLICY + "\n" + TOOL_OUTPUT_POLICY + "\nRules: " + basePrompt
-                + policy.prompt(ModelToolPolicy.Channel.AUDIO,context,requestToolSnapshot) + TurnContext.policy(context)
+                + policy.prompt(ModelToolPolicy.Channel.AUDIO,context,requestToolSnapshot) + TurnMessages.policy(context)
                 + TaskContext.policy(context));
 
-        TurnContext.appendMessages(context, (role, text) ->
+        TurnMessages.appendMessages(context, (role, text) ->
                 messages.addObject().put("role", role).put("content", text));
         TaskContext.appendMessages(context, (role, text) ->
                 messages.addObject().put("role", role).put("content", text));
