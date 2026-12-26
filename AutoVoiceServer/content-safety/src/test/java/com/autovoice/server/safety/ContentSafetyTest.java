@@ -38,9 +38,7 @@ class ContentSafetyTest {
                 new RequestMemory.Turn("d", "介绍一下政", "")));
         var ctx = new SessionContext("s", "zh", Map.of("requestMemory", memory, "conversationId", "c", "requestId", "r"));
         var safe = ContentSafety.cleanMemory(ctx);
-        var forwarded = new java.util.ArrayList<String>();
-        RequestMemory.appendMessages(safe, (role, msg) -> forwarded.add(msg));
-        assertEquals(List.of("介绍一下政"), forwarded);
+        assertEquals(List.of(memory.turns().getLast()), RequestMemory.boundTurns(safe));
         assertTrue(ContentSafety.blockedInput("治新闻", safe));
         assertFalse(ContentSafety.blockedInput("打开车窗", safe));
     }

@@ -13,7 +13,7 @@ import static org.objectweb.asm.Opcodes.*;
 
 /** Trace the actual value written to each record component, not unrelated copies or local builders. */
 final class ContractCollections extends BasicInterpreter {
-    private static final String JSON = "com/autovoice/server/contracts/DialogueJson";
+    private static final String JSON = "com/autovoice/server/contracts/WireSnapshot";
     private static final Set<String> CONTAINERS = Set.of("java/util/List", "java/util/Set", "java/util/Map");
     private static final Set<String> MUTATIONS = Set.of("add", "addAll", "clear", "remove", "removeIf", "removeAll",
             "set", "sort", "replace", "replaceAll", "retainAll", "put", "putAll", "putIfAbsent", "merge",

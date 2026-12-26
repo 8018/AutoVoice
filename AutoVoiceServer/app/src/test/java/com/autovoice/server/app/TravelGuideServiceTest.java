@@ -324,6 +324,26 @@ class TravelGuideServiceTest {
         }
     }
 
+    @Test void duplicateTravelCountersNeverReleaseTheReservation() throws Exception {
+        try (var server = new MockWebServer()) {
+            server.enqueue(new MockResponse().setBody("""
+                    data: {"choices":[{"delta":{"content":"guide"}}]}
+                    data: {"choices":[],"usage":{"prompt_tokens":500,"prompt_tokens":1,"completion_tokens":2}}
+                    data: [DONE]
+                    """));
+            try (var service = new TravelGuideService(new OkHttpClient(), "", "model",
+                    server.url("/search").toString(), server.url("/generate").toString())) {
+                var out = new Document();
+                service.prepare(travelReply(), "plan", CONTEXT, "u", out);
+                var amounts = new CopyOnWriteArrayList<Amount>();
+                out.guide.admit(amount -> amounts.add((Amount) amount), quote -> fail())
+                        .toCompletableFuture().get(5, TimeUnit.SECONDS);
+                assertEquals(List.of("start", "delta", "error"), out.frames);
+                assertTrue(amounts.isEmpty());
+            }
+        }
+    }
+
     private static Reply travelReply() {
         Intent intent = Intent.of("1.0", "travel", "plan_guide", Map.of(
                 "city", SlotValue.stringValue("北京"), "days", SlotValue.number(2)),

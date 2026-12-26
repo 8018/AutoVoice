@@ -6,7 +6,7 @@ import com.autovoice.server.contracts.Intent;
 import com.autovoice.server.businesscatalog.NavigationTurns;
 import com.autovoice.server.contracts.Reply;
 import com.autovoice.server.contracts.SessionContext;
-import com.autovoice.server.contracts.TurnContext;
+import com.autovoice.server.businesscatalog.BusinessTurn;
 
 import java.util.Map;
 import java.util.Optional;
@@ -41,7 +41,7 @@ public enum ChatEntryPolicy {
         if (context.attrs().get(BusinessDialogue.ATTR_CONTEXT) instanceof BusinessContext) return true;
         if (context.attrs().get(NavigationTurns.INPUT) instanceof NavigationTurns.Input input
                 && (input.base() != null || input.expectationId() != null)) return true;
-        var turn = TurnContext.from(context);
+        var turn = BusinessTurn.from(context);
         return turn != null && (turn.navigation().containsKey("expectation")
                 || turn.navigation().containsKey("pendingEdit"));
     }

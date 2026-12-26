@@ -4,9 +4,8 @@ import com.fasterxml.jackson.databind.JsonNode;
 import java.util.ArrayList;
 import java.util.HashSet;
 import java.util.List;
-import java.util.function.BiConsumer;
 
-import static com.autovoice.server.contracts.DialogueJson.*;
+import static com.autovoice.server.contracts.WireSnapshot.*;
 
 public record RequestMemory(String conversationId, String requestId, long version, List<Turn> turns) {
     public static final String CAPABILITY = "request_memory_v1";
@@ -46,13 +45,10 @@ public record RequestMemory(String conversationId, String requestId, long versio
         return new RequestMemory(conversation, request, integer(n, "version"), turns);
     }
 
-    public static void appendMessages(SessionContext ctx, BiConsumer<String, String> append) {
-        if (ctx == null || !(ctx.attrs().get(FIELD) instanceof RequestMemory memory)) return;
+    public static List<Turn> boundTurns(SessionContext ctx) {
+        if (ctx == null || !(ctx.attrs().get(FIELD) instanceof RequestMemory memory)) return List.of();
         if (!memory.conversationId.equals(ctx.attrs().get("conversationId")) || !memory.requestId.equals(ctx.attrs().get("requestId")))
             throw bad("memory binding");
-        for (var turn : memory.turns) {
-            append.accept("user", turn.userText);
-            if (!turn.replyText.isBlank()) append.accept("assistant", turn.replyText);
-        }
+        return memory.turns;
     }
 }

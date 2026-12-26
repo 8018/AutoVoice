@@ -1,5 +1,7 @@
 package com.autovoice.server.app;
 
+import com.autovoice.server.businesscatalog.BusinessTurn;
+
 import com.autovoice.server.businesscatalog.NavigationRoutePreview;
 import com.autovoice.server.businesscatalog.NavigationTurns;
 import com.autovoice.server.businesscatalog.speech.OnlineSpeechProvider;
@@ -92,12 +94,12 @@ class NavigationTurnAssemblyTest {
     @org.junit.jupiter.api.Test
     void displayedEditAnswersDoNotTriggerAnotherModelOrPlaceLookup() {
         var service = new NavigationTurnService(true, null, null, java.time.Clock.systemUTC());
-        var snapshot = TurnContext.parse(Map.of("turnId", "edit", "history", List.of(), "focus", "navigation",
+        var snapshot = BusinessTurn.parse(Map.of("turnId", "edit", "history", List.of(), "focus", "navigation",
                 "domains", Map.of("navigation", Map.of("status", "ACTIVE", "expectation", "DETAILS"))), "edit");
         var context = new SessionContext("s", "zh-CN", Map.of(
                 NavigationTurns.CONNECTION, new NavigationTurns.Connection("s", "epoch", service),
                 NavigationTurns.INPUT, new NavigationTurns.Input("edit", null, null),
-                TurnContext.FIELD, snapshot, TurnContext.EDIT, true));
+                BusinessTurn.FIELD, snapshot, BusinessTurn.EDIT, true));
         for (var answer : List.of("选第二个", "不对，是第一个", "确认修改", "取消修改")) {
             var result = service.complete(context, answer, "edit", (text, ctx) -> {
                 throw new AssertionError("unexpected model call");
@@ -175,7 +177,7 @@ class NavigationTurnAssemblyTest {
                     app.getBean(NavigationTurnService.class),
                     java.util.Optional.ofNullable(app.getBeanProvider(RealtimeChatProvider.class).getIfAvailable()))) {
                 handler.afterConnectionEstablished(socket);
-                var caps = new java.util.ArrayList<>(List.of("text_recognition_v1", TurnContext.CAPABILITY, TurnContext.EDIT));
+                var caps = new java.util.ArrayList<>(List.of("text_recognition_v1", BusinessTurn.CAPABILITY, BusinessTurn.EDIT));
                 if (offered) caps.add(CAPABILITY);
                 handler.handleMessage(socket,new TextMessage(GatewayCodec.encode("hello",
                         Map.of("client","test","protocolVersion","1.2","capabilities",caps))));
@@ -184,7 +186,7 @@ class NavigationTurnAssemblyTest {
                 assertEquals("ready", first.path("type").asText(), first.toString());
                 var ready = first.path("payload");
                 assertEquals(active,ready.path("capabilities").toString().contains(CAPABILITY));
-                assertEquals(active,ready.path("capabilities").toString().contains(TurnContext.EDIT));
+                assertEquals(active,ready.path("capabilities").toString().contains(BusinessTurn.EDIT));
                 String session = ready.path("sessionId").asText();
                 var input = JSON.createObjectNode().put("sessionId",session).put("text","导航到上海天气博物馆")
                         .put("requestId","request").put("utteranceId","utterance").put("segmentId","segment")
@@ -259,11 +261,11 @@ class NavigationTurnAssemblyTest {
             "超市不去了，再加个加油站,true", "翻译换一家加油站,false", "换个音乐,false",
             "播报天气,false", "翻译添加途经点,false"})
     void explicitEditsDuringActiveNavigationDoNotRequireFocus(String text, boolean editing) {
-        var summary = TurnContext.parse(Map.of("turnId", "input", "history", List.of(),
+        var summary = BusinessTurn.parse(Map.of("turnId", "input", "history", List.of(),
                 "domains", Map.of("navigation", Map.of("status", "ACTIVE"))), "input");
-        var context = new SessionContext("s", "zh-CN", Map.of(TurnContext.FIELD, summary));
+        var context = new SessionContext("s", "zh-CN", Map.of(BusinessTurn.FIELD, summary));
         assertFalse(NavigationTurnService.editingPlace(context, text));
-        assertEquals(editing, NavigationTurnService.editingPlace(context.withAttr(TurnContext.EDIT, true), text));
+        assertEquals(editing, NavigationTurnService.editingPlace(context.withAttr(BusinessTurn.EDIT, true), text));
     }
 
     @org.junit.jupiter.api.Test void afterAnchorSearchesOnlyTheNewPlace() {

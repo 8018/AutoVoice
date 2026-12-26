@@ -12,7 +12,7 @@ import java.util.Map;
  * <p>record 组件名即 schema 字段名；{@link #of} 等价于规范构造函数，
  * {@link #unknown(String)} 用于无意图可用的兜底，{@link #isUnknown()} 判断兜底意图。</p>
  */
-@DialogueJson.OmitNull
+@WireSnapshot.OmitNull
 public record Intent(
         @JsonProperty("schemaVersion") String schemaVersion,
         @JsonProperty("domain") String domain,

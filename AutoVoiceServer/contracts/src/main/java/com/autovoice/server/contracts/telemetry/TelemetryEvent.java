@@ -29,7 +29,7 @@ public record TelemetryEvent(
 
     @JsonCreator
     public TelemetryEvent {
-        payload = payload == null ? Map.of() : com.autovoice.server.contracts.DialogueJson.snapshot(payload);
+        payload = payload == null ? Map.of() : com.autovoice.server.contracts.WireSnapshot.snapshot(payload);
         subject = subject == null ? "" : subject;
         session = session == null ? "" : session;
         turn = turn == null ? "" : turn;

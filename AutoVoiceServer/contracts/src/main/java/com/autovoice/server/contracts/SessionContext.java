@@ -19,11 +19,11 @@ public record SessionContext(String sessionId, String language, Map<String, Obje
 
     // A snapshot can contain arrays and mutable JSON trees, including inside collections.
     @Override public Map<String, Object> attrs() {
-        return attrs.isEmpty() ? attrs : DialogueJson.attributes(attrs);
+        return attrs.isEmpty() ? attrs : WireSnapshot.attributes(attrs);
     }
 
     public SessionContext {
-        attrs = attrs == null ? Map.of() : DialogueJson.attributes(attrs);
+        attrs = attrs == null ? Map.of() : WireSnapshot.attributes(attrs);
         owner = owner == null ? "" : owner;
         resumeToken = resumeToken == null ? "" : resumeToken;
     }

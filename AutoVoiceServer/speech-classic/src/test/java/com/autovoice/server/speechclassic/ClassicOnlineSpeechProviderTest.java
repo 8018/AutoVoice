@@ -7,7 +7,7 @@ import com.autovoice.server.contracts.Intent;
 import com.autovoice.server.contracts.BusinessDialogue;
 import com.autovoice.server.contracts.BusinessDialogue.BusinessContext;
 import com.autovoice.server.businesscatalog.NavigationTurns;
-import com.autovoice.server.contracts.TurnContext;
+import com.autovoice.server.businesscatalog.BusinessTurn;
 import com.autovoice.server.businesscatalog.context.LocationContextEnricher;
 import com.autovoice.server.businesscatalog.TravelGuideProvider;
 import com.autovoice.server.contracts.OnlineAsrSink;
@@ -229,7 +229,7 @@ class ClassicOnlineSpeechProviderTest {
                 context.withAttr(NavigationTurns.INPUT, new NavigationTurns.Input("u",
                         new Reply.NavigationBase("task",1,"pick"), null)),
                 context.withAttr(BusinessDialogue.ATTR_CONTEXT, new BusinessContext("task",1,"confirm")),
-                context.withAttr(TurnContext.FIELD, new TurnContext("u","navigation",true,1,
+                context.withAttr(BusinessTurn.FIELD, new BusinessTurn("u","navigation",true,1,
                         Map.of("expectation","CONFIRM"),null,List.of())))) {
             assertTrue(provider.process(new byte[]{1}, pending, "u").join().reply().text().contains("完成或取消"));
             assertTrue(provider.processText("进入闲聊", pending, "u").join().reply().text().contains("完成或取消"));
