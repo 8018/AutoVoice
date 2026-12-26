@@ -2,7 +2,7 @@ package com.autovoice.server.speechqwenomni;
 
 import com.autovoice.server.businesscatalog.speech.RealtimeChatSink;
 import com.autovoice.server.contracts.cost.CostLedger.Amount;
-import com.autovoice.server.contracts.cost.CostTicket;
+import com.autovoice.server.contracts.AttemptTicket;
 import com.fasterxml.jackson.databind.JsonNode;
 
 import java.nio.charset.StandardCharsets;
@@ -13,7 +13,7 @@ import java.util.Map;
 final class RealtimeChatCharges {
     private final RealtimeChatSink sink;
     private final Map<String, Answer> answers = new HashMap<>();
-    private CostTicket pending;
+    private AttemptTicket pending;
     private int count;
 
     RealtimeChatCharges(RealtimeChatSink sink) { this.sink = sink; }
@@ -68,13 +68,13 @@ final class RealtimeChatCharges {
     }
 
     private static final class Answer {
-        final CostTicket ticket;
+        final AttemptTicket ticket;
         long base64Bytes;
         long textBytes;
         boolean done;
         boolean settled;
 
-        Answer(CostTicket ticket) { this.ticket = ticket; }
+        Answer(AttemptTicket ticket) { this.ticket = ticket; }
     }
 
     static Amount parse(JsonNode usage) {

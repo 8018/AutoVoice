@@ -193,10 +193,12 @@ class StudioReleaseEvaluationTest {
         assertFalse(StudioRunner.grade(test,result("hash",reply,List.of(call,call)),"hash").errors().isEmpty());
         assertFalse(StudioRunner.grade(test,result("hash",reply,List.of()),"hash").errors().isEmpty());
         args.putObject("arguments").put("city","上海");
-        assertFalse(StudioRunner.grade(test,ok,"hash").errors().isEmpty());
-        args.putObject("arguments").put("city","杭州");
+        assertTrue(StudioRunner.grade(test,ok,"hash").errors().isEmpty());
+        var wrongCity = new Event<JsonNode>("source",1,"amap-maps","maps_weather",args);
+        assertFalse(StudioRunner.grade(test,result("hash",reply,List.of(wrongCity)),"hash").errors().isEmpty());
         reply.put("text","晴天带伞");
-        assertFalse(StudioRunner.grade(test,ok,"hash").errors().isEmpty());
+        assertTrue(StudioRunner.grade(test,ok,"hash").errors().isEmpty());
+        assertFalse(StudioRunner.grade(test,result("hash",reply,List.of(call)),"hash").errors().isEmpty());
         reply.put("text","明天带伞");
         var incomplete=new Result<JsonNode>("hash",ok.requestHashes(),ok.events(),reply,
                 Map.of("elapsedMs",1L,"firstSignalMs",2L),"ok",List.of());

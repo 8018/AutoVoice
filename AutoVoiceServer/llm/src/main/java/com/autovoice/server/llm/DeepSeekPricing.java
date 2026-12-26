@@ -1,7 +1,6 @@
 package com.autovoice.server.llm;
 
-import com.autovoice.server.contracts.cost.CostLedger;
-import com.autovoice.server.contracts.cost.CostTicket;
+import com.autovoice.server.contracts.AttemptTicket;
 import com.autovoice.server.contracts.invite.ProviderPricing;
 import com.fasterxml.jackson.databind.JsonNode;
 import com.fasterxml.jackson.databind.ObjectMapper;
@@ -10,7 +9,6 @@ import java.io.IOException;
 
 public final class DeepSeekPricing {
     private static final ObjectMapper JSON = new ObjectMapper();
-    private static final int MAX_OUTPUT = 2048;
 
     private DeepSeekPricing() {}
 
@@ -20,7 +18,7 @@ public final class DeepSeekPricing {
     }
 
     static byte[] encodeBody(ObjectNode body) throws IOException {
-        body.put("max_tokens", MAX_OUTPUT);
+        body.put("max_tokens", ProviderPricing.DEEP_SEEK_MAX_OUTPUT);
         if (body.path("stream").asBoolean()) body.withObject("/stream_options").put("include_usage", true);
         byte[] bytes = JSON.writeValueAsBytes(body);
         quote(bytes.length);
@@ -28,13 +26,8 @@ public final class DeepSeekPricing {
     }
 
     /** At most 256 KiB UTF-8 + 1024 template tokens at 2 CNY/M and 2048 output at 8 CNY/M. */
-    public static CostLedger.Quote quote(int bytes) {
-        return ProviderPricing.deepSeek(bytes, MAX_OUTPUT);
-    }
-
-    public static CostLedger.Quote quote(CostLedger.Service service, int bytes) {
-        var model = quote(bytes);
-        return new CostLedger.Quote(service, model.ceilingNanos(), model.modelUnits());
+    public static AttemptTicket.Reservation quote(int bytes) {
+        return ProviderPricing.deepSeek(bytes, ProviderPricing.DEEP_SEEK_MAX_OUTPUT);
     }
 
     /** Only an unambiguous receipt from a complete stream can release the hold. */
@@ -67,12 +60,12 @@ public final class DeepSeekPricing {
                     || (chunk.path("choices").isArray() && chunk.path("choices").isEmpty()));
         }
 
-        public void complete(CostTicket ticket) {
+        public void complete(AttemptTicket ticket) {
             if (!ambiguous) settle(ticket, usage);
         }
     }
 
-    static void settle(CostTicket ticket, JsonNode usage) {
+    static void settle(AttemptTicket ticket, JsonNode usage) {
         ProviderPricing.settleDeepSeek(ticket, counters(usage));
     }
 

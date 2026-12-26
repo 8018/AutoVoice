@@ -57,10 +57,10 @@ class EvaluationParityTest {
 
     @Test void modelOnlyNavigationClaimProducesAReadOnlyGatewayReply() throws Exception {
         var turns = JSON.createArrayNode().add(answer("已为你启动导航"));
-        var request = run(manifest(8,false,"amap"),"replay",turns,JSON.createArrayNode(),Set.of());
-        var context = (com.fasterxml.jackson.databind.node.ObjectNode)request.context();
+        var context = JSON.createObjectNode();
         context.putArray("capabilities").add("navigation_proposal_v1");
         context.putObject("navigationContext").put("turnId","t").putNull("base");
+        var request = run(manifest(8,false,"amap"),"replay",turns,JSON.createArrayNode(),Set.of(),context);
         var result = new EvaluationRunner(BUILD,TOKEN,"","","",new OkHttpClient()).run(request);
         assertEquals("ok",result.status());
         assertEquals("reply",result.reply().path("type").asText());
@@ -233,7 +233,12 @@ class EvaluationParityTest {
     }
 
     private static Run<JsonNode> run(RuntimeManifest m, String mode, JsonNode turns, JsonNode fixtures, Set<String> forbidden) {
-        return new Run<JsonNode>("run","G09","candidate",m,PROMPT,"导航到上海天气博物馆",JSON.createObjectNode(),
+        return run(m, mode, turns, fixtures, forbidden, JSON.createObjectNode());
+    }
+
+    private static Run<JsonNode> run(RuntimeManifest m, String mode, JsonNode turns, JsonNode fixtures,
+                                     Set<String> forbidden, JsonNode context) {
+        return new Run<JsonNode>("run","G09","candidate",m,PROMPT,"导航到上海天气博物馆",context,
                 JSON.createArrayNode(),mode,fixtures,CLOCK.instant().toString(),turns,forbidden,Set.of(SOURCE+"/maps_weather"));
     }
 
@@ -391,10 +396,10 @@ class EvaluationParityTest {
             for (int count : List.of(8,9)) {
                 var manifest = manifest(count,false,"amap");
                 var turns = JSON.createArrayNode().add(call("resolve_navigation",args));
-                var input = run(manifest,"replay",turns,fixed,Set.of("maps_weather"));
-                var context = (com.fasterxml.jackson.databind.node.ObjectNode)input.context();
+                var context = JSON.createObjectNode();
                 context.putArray("capabilities").add("navigation_proposal_v1");
                 context.putObject("navigationContext").put("turnId","turn").putNull("base");
+                var input = run(manifest,"replay",turns,fixed,Set.of("maps_weather"),context);
                 var clean = engine.run(input);
                 assertEquals("ok",clean.status());
                 assertTrue(clean.reply().at("/payload/navigationProposal/stops").toString().contains(place));
@@ -402,7 +407,7 @@ class EvaluationParityTest {
                         call("mcp_tools_execute",Map.of("name","maps_weather","arguments",Map.of("city","上海")));
                 var weather = (com.fasterxml.jackson.databind.node.ObjectNode)extra.at("/choices/0/message/tool_calls/0");
                 ((ArrayNode)turns.at("/0/choices/0/message/tool_calls")).insert(0,weather.put("id","extra"));
-                var bad = engine.run(input);
+                var bad = engine.run(run(manifest,"replay",turns,fixed,Set.of("maps_weather"),context));
                 assertEquals(clean.reply().at("/payload/navigationProposal/stops/0/candidates/0/name"),bad.reply().at("/payload/navigationProposal/stops/0/candidates/0/name"),bad.toString());
                 assertEquals("failed",bad.status());
                 assertTrue(bad.reasons().contains("forbidden"));
@@ -534,8 +539,8 @@ class EvaluationParityTest {
             var m = manifest(8,true,"deepseek");
             var turns = JSON.createArrayNode().add(call("resolve_navigation",
                     Map.of("destinations",List.of("上海天气博物馆"),"city","上海"))).add(answer("未找到"));
-            var test = run(m,"replay",turns,JSON.createArrayNode(),Set.of());
-            ((com.fasterxml.jackson.databind.node.ObjectNode)test.context()).put("latitude",39.92).put("longitude",116.45);
+            var test = run(m,"replay",turns,JSON.createArrayNode(),Set.of(),
+                    JSON.createObjectNode().put("latitude",39.92).put("longitude",116.45));
             var missing = runner(server).run(test);
             assertEquals("failed",missing.status());
             assertTrue(missing.reasons().contains("missing_fixture"),missing.toString());
@@ -566,13 +571,13 @@ class EvaluationParityTest {
                         "result", Map.of("status","1","pois",List.of(Map.of("name",hub+"T2航站楼",
                                 "location","109.415,18.303","cityname","三亚市"))))));
             }
-            var test = new Run<JsonNode>("run","G02","candidate",manifest(9,true,"amap"),PROMPT,"导航到"+hub,
-                    JSON.createObjectNode().put("latitude",39.92).put("longitude",116.45),JSON.createArrayNode(),
-                    "replay",samples,CLOCK.instant().toString(),JSON.createArrayNode().add(call("resolve_navigation",args)),
-                    Set.of(),Set.of());
-            var context = (com.fasterxml.jackson.databind.node.ObjectNode)test.context();
+            var context = JSON.createObjectNode().put("latitude",39.92).put("longitude",116.45);
             context.putArray("capabilities").add("navigation_proposal_v1");
             context.putObject("navigationContext").put("turnId","turn").putNull("base");
+            var test = new Run<JsonNode>("run","G02","candidate",manifest(9,true,"amap"),PROMPT,"导航到"+hub,
+                    context,JSON.createArrayNode(),
+                    "replay",samples,CLOCK.instant().toString(),JSON.createArrayNode().add(call("resolve_navigation",args)),
+                    Set.of(),Set.of());
             var result = runner(server).run(test);
             assertEquals("ok",result.status(),result.toString());
             assertEquals(hub+"T2航站楼",result.reply().at("/payload/navigationProposal/stops/0/candidates/0/name").asText());

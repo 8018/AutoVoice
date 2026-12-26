@@ -14,6 +14,14 @@ import java.util.Map;
 public record SessionContext(String sessionId, String language, Map<String, Object> attrs,
                              String owner, String resumeToken, long createdAtMs,
                              long lastActiveAtMs, long expiresAtMs) {
+    /** Explicit opt-in for in-process ports and typed immutable domain context. Never serialized. */
+    public interface Attribute {}
+
+    // A snapshot can contain arrays and mutable JSON trees, including inside collections.
+    @Override public Map<String, Object> attrs() {
+        return attrs.isEmpty() ? attrs : DialogueJson.attributes(attrs);
+    }
+
     public SessionContext {
         attrs = attrs == null ? Map.of() : DialogueJson.attributes(attrs);
         owner = owner == null ? "" : owner;

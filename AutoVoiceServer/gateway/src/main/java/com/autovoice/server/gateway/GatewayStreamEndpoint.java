@@ -1,7 +1,6 @@
 package com.autovoice.server.gateway;
 
-import com.autovoice.server.contracts.cost.CostLedger;
-import com.autovoice.server.contracts.cost.CostTicket;
+import com.autovoice.server.contracts.AttemptTicket;
 import com.autovoice.server.contracts.StageGate;
 
 import com.autovoice.server.contracts.Intent;
@@ -101,7 +100,7 @@ final class GatewayStreamEndpoint implements AutoCloseable {
                 permit.revoked().thenRun(operations::finishDocument);
                 java.util.function.BooleanSupplier live = () -> !st.closed && operations.documentActive()
                         && st.travelReady.get(utteranceId) == permit;
-                java.util.function.Function<CostLedger.Quote, CostTicket> reserve = quote -> {
+                java.util.function.Function<AttemptTicket.Reservation, AttemptTicket> reserve = quote -> {
                     if (!live.getAsBoolean()) throw new StageGate.Revoked();
                     var ticket = st.reserve(quote);
                     if (!live.getAsBoolean()) throw new StageGate.Revoked();
@@ -109,7 +108,7 @@ final class GatewayStreamEndpoint implements AutoCloseable {
                 };
                 boolean dispatched = false;
                 try {
-                    CostTicket first;
+                    AttemptTicket first;
                     try { first = reserve.apply(operations.travelQuote()); }
                     catch (StageGate.Revoked denied) { return; }
                     if (st.lease != null) {

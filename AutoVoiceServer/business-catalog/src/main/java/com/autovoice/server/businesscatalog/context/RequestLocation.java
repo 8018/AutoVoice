@@ -7,7 +7,7 @@ import java.util.Map;
 /** Immutable, request-owned position. Only server enrichment may supply city/AMap coordinates. */
 public record RequestLocation(double latitude, double longitude, String coordinateSystem,
         long capturedAtEpochMs, long ageMs, Double accuracyMeters, String source, long receivedAtMs,
-        Double amapLatitude, Double amapLongitude, String city) {
+        Double amapLatitude, Double amapLongitude, String city) implements SessionContext.Attribute {
     public static final long MAX_AGE_MS = 86_400_000;
     public static final long NEARBY_AGE_MS = 120_000;
     private static final long MAX_DEVICE_CLOCK_LEAD_MS = 1_000;

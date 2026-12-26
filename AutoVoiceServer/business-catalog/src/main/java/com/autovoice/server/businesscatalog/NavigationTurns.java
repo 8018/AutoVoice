@@ -10,13 +10,13 @@ import java.util.Map;
 import java.util.concurrent.CompletableFuture;
 
 /** Negotiated gateway port. Only the application can install a turn and a tool invocation. */
-public interface NavigationTurns {
+public interface NavigationTurns extends SessionContext.Attribute {
     String CONNECTION = "navigationConnection";
     String READ_ONLY = "readOnlyNavigationService";
     String INPUT = "navigationInput";
 
-    record Connection(String sessionId, String epoch, NavigationTurns service) {}
-    record Input(String turnId, Reply.NavigationBase base, String expectationId) {}
+    record Connection(String sessionId, String epoch, NavigationTurns service) implements SessionContext.Attribute {}
+    record Input(String turnId, Reply.NavigationBase base, String expectationId) implements SessionContext.Attribute {}
 
     static Connection connection(SessionContext context) {
         return context != null && context.attrs().get(CONNECTION) instanceof Connection c ? c : null;

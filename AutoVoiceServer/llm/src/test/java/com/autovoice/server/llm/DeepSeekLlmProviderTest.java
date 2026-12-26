@@ -131,9 +131,9 @@ class DeepSeekLlmProviderTest {
             server.enqueue(new MockResponse().setBody("data: {\"choices\":[{\"delta\":{\"content\":\"x\"}}]}\n" + tail));
             var call = new OkHttpClient().newCall(new okhttp3.Request.Builder().url(server.url("/")).build());
             var receipts = new java.util.ArrayList<com.autovoice.server.contracts.cost.CostLedger.Amount>();
-            if (tail.endsWith(done)) NewsStreamGenerator.generate(TestModelTransport.wrap(call), text -> {}, receipts::add);
+            if (tail.endsWith(done)) NewsStreamGenerator.generate(TestModelTransport.wrap(call), text -> {}, receipt -> receipts.add((com.autovoice.server.contracts.cost.CostLedger.Amount) receipt));
             else assertThrows(java.io.IOException.class,
-                    () -> NewsStreamGenerator.generate(TestModelTransport.wrap(call), text -> {}, receipts::add));
+                    () -> NewsStreamGenerator.generate(TestModelTransport.wrap(call), text -> {}, receipt -> receipts.add((com.autovoice.server.contracts.cost.CostLedger.Amount) receipt)));
             assertTrue(receipts.isEmpty());
         }
     }

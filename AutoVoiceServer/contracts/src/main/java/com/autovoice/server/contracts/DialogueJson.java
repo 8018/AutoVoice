@@ -7,6 +7,17 @@ import java.util.*;
 
 /** Strict wire primitives. Never coerce strings, floating point revisions, or booleans. */
 public record DialogueJson() {
+    // Bundle optional serialization metadata so javac consumers need no Jackson enum definitions.
+    @java.lang.annotation.Retention(java.lang.annotation.RetentionPolicy.RUNTIME)
+    @com.fasterxml.jackson.annotation.JacksonAnnotationsInside
+    @com.fasterxml.jackson.annotation.JsonInclude(com.fasterxml.jackson.annotation.JsonInclude.Include.NON_NULL)
+    @interface OmitNull {}
+
+    @java.lang.annotation.Retention(java.lang.annotation.RetentionPolicy.RUNTIME)
+    @com.fasterxml.jackson.annotation.JacksonAnnotationsInside
+    @com.fasterxml.jackson.annotation.JsonInclude(com.fasterxml.jackson.annotation.JsonInclude.Include.NON_EMPTY)
+    @interface OmitEmpty {}
+
     private static final ObjectMapper MAPPER = new ObjectMapper();
     static final long MAX_INTEGER = 9_007_199_254_740_991L;
     static JsonNode node(Object value) {
@@ -19,6 +30,15 @@ public record DialogueJson() {
     /** Own every JSON container, including nested arrays and objects, preserving order and JSON nulls. */
     public static Map<String, Object> snapshot(Map<String, ?> source) {
         return snapshotMap(source, 0, false);
+    }
+
+    static Object scalar(Object value) {
+        // intent.schema.json allows scalar slot values only. Number also has mutable implementations.
+        if (!(value instanceof String || value instanceof Boolean || value instanceof Byte
+                || value instanceof Short || value instanceof Integer || value instanceof Long
+                || value instanceof Float || value instanceof Double || (value != null && (value.getClass() == java.math.BigDecimal.class
+                || value.getClass() == java.math.BigInteger.class)))) throw new IllegalArgumentException("non-scalar slot value");
+        return value;
     }
 
     static List<Map<String, Object>> snapshotStops(List<Map<String, Object>> stops) {
@@ -34,9 +54,41 @@ public record DialogueJson() {
         var copy = new LinkedHashMap<String, Object>();
         source.forEach((key, value) -> {
             if (!(key instanceof String name)) throw bad("non-string key");
-            copy.put(name, snapshotValue(value, depth + 1, internal));
+            if (internal && depth == 0 && (value instanceof SessionContext.Attribute
+                    || value instanceof RequestMemory || value instanceof TurnContext
+                    || value instanceof BusinessDialogue.BusinessContext
+                    || ("requestClock".equals(name) && value instanceof java.time.Clock))) {
+                copy.put(name, value);
+            } else {
+                copy.put(name, snapshotValue(value, depth + 1, internal));
+            }
         });
         return Collections.unmodifiableMap(copy);
+    }
+
+    /** Internal JSON-shaped data only. Unlike attributes, no live handles are accepted. */
+    public static Object snapshotData(Object value) {
+        return snapshotValue(value, 1, true);
+    }
+
+    private static JsonNode copyTree(JsonNode node, int depth) {
+        if (depth > 64) throw bad("cyclic or deeply nested tree");
+        var factory = com.fasterxml.jackson.databind.node.JsonNodeFactory.instance;
+        if (node.isObject()) {
+            var copy = factory.objectNode();
+            node.fields().forEachRemaining(e -> copy.set(e.getKey(), copyTree(e.getValue(), depth + 1)));
+            return copy;
+        }
+        if (node.isArray()) {
+            var copy = factory.arrayNode();
+            node.forEach(item -> copy.add(copyTree(item, depth + 1)));
+            return copy;
+        }
+        if (node.isBinary() || node.isPojo() || node.isMissingNode()
+                || node.getClass().getPackage() != factory.getClass().getPackage())
+            throw bad("unsupported tree value");
+        if (node.isNumber()) snapshotValue(node.numberValue(), depth, false);
+        return node;
     }
 
     private static Object snapshotValue(Object value, int depth, boolean internal) {
@@ -49,7 +101,9 @@ public record DialogueJson() {
             for (var item : set) copy.add(snapshotValue(item, depth + 1, true));
             return Collections.unmodifiableSet(copy);
         }
-        if (internal || value == null || value instanceof String || value instanceof Boolean ||
+        if (internal && value instanceof byte[] bytes) return bytes.clone();
+        if (internal && value instanceof JsonNode node) return copyTree(node, depth);
+        if (value == null || value instanceof String || value instanceof Boolean ||
                 value instanceof Byte || value instanceof Short || value instanceof Integer || value instanceof Long ||
                 value instanceof Float || value instanceof Double || value.getClass() == java.math.BigDecimal.class ||
                 value.getClass() == java.math.BigInteger.class) return value;

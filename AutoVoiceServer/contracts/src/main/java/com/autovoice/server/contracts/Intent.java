@@ -2,7 +2,6 @@ package com.autovoice.server.contracts;
 
 import com.fasterxml.jackson.annotation.JsonCreator;
 import com.fasterxml.jackson.annotation.JsonIgnore;
-import com.fasterxml.jackson.annotation.JsonInclude;
 import com.fasterxml.jackson.annotation.JsonProperty;
 
 import java.util.Map;
@@ -13,7 +12,7 @@ import java.util.Map;
  * <p>record 组件名即 schema 字段名；{@link #of} 等价于规范构造函数，
  * {@link #unknown(String)} 用于无意图可用的兜底，{@link #isUnknown()} 判断兜底意图。</p>
  */
-@JsonInclude(JsonInclude.Include.NON_NULL)
+@DialogueJson.OmitNull
 public record Intent(
         @JsonProperty("schemaVersion") String schemaVersion,
         @JsonProperty("domain") String domain,

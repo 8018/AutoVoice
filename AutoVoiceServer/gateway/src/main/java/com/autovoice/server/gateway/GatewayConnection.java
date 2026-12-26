@@ -2,7 +2,7 @@ package com.autovoice.server.gateway;
 
 import com.autovoice.server.contracts.invite.ProviderPricing;
 import com.autovoice.server.contracts.cost.CostLedger;
-import com.autovoice.server.contracts.cost.CostTicket;
+import com.autovoice.server.contracts.AttemptTicket;
 import com.autovoice.server.contracts.StageGate;
 
 import com.autovoice.server.arbitration.DecisionSink;
@@ -61,10 +61,10 @@ final class GatewayConnection {
                 : InviteRecorder.bind(downstream, current == null ? null : current.identity());
     }
 
-    CostTicket reserve(CostLedger.Quote quote) {
+    AttemptTicket reserve(AttemptTicket.Reservation quote) {
         var current = lease;
         if (closed || (invited && current == null)) throw new StageGate.Revoked();
-        var ticket = current == null ? CostTicket.FREE : current.reserve(quote);
+        var ticket = current == null ? AttemptTicket.FREE : current.reserve(quote);
         if (closed || lease != current) throw new StageGate.Revoked();
         return ticket;
     }
@@ -160,9 +160,9 @@ final class GatewayConnection {
 
         @Override public boolean isMetered() { return invited; }
 
-        @Override public CostTicket reserve(CostLedger.Quote quote) {
+        @Override public AttemptTicket reserve(AttemptTicket.Reservation quote) {
             start();
-            if (connection == null) return CostTicket.FREE;
+            if (connection == null) return AttemptTicket.FREE;
             var current = connection.get();
             if (current == null || (invited && (identity == null || current.lease == null
                     || !identity.equals(current.lease.identity())))) throw new StageGate.Revoked();
@@ -244,21 +244,21 @@ final class GatewayConnection {
             return document != null && !document.isDone() && actions != null && permit.allowsOutput();
         }
 
-        synchronized CostLedger.Quote travelQuote() {
+        synchronized AttemptTicket.Reservation travelQuote() {
             return travel != null ? travel.firstQuote()
                     : ProviderPricing.TRAVEL;
         }
 
         java.util.concurrent.CompletionStage<Void> admitTravel(Runnable legacy,
                                                                java.util.function.BooleanSupplier nextAttempt) {
-            return admitTravel(legacy, CostTicket.FREE, quote -> {
+            return admitTravel(legacy, AttemptTicket.FREE, quote -> {
                 if (!nextAttempt.getAsBoolean()) throw new StageGate.Revoked();
-                return CostTicket.FREE;
+                return AttemptTicket.FREE;
             });
         }
 
-        java.util.concurrent.CompletionStage<Void> admitTravel(Runnable legacy, CostTicket first,
-                java.util.function.Function<CostLedger.Quote, CostTicket> reserve) {
+        java.util.concurrent.CompletionStage<Void> admitTravel(Runnable legacy, AttemptTicket first,
+                java.util.function.Function<AttemptTicket.Reservation, AttemptTicket> reserve) {
             OperationSink.Travel operation;
             synchronized (this) {
                 if (!documentActive()) return java.util.concurrent.CompletableFuture.completedFuture(null);
