@@ -85,6 +85,7 @@ val verifyServerModuleBoundaries by tasks.registering {
             // S21 bounds the signatures. S17 requires their exact exported SPI set in both
             // declarations and outgoing variants. compileOnlyApi cannot smuggle an extra dependency.
             val ports = when (modulePath) {
+                ":contracts" -> setOf("com.fasterxml.jackson.core:jackson-annotations:2.17.2")
                 ":llm" -> setOf(":agent-loop")
                 ":skill-mcp" -> setOf(":contracts-skill")
                 ":navigation-model" -> setOf(":navigation-domain", ":agent-loop")

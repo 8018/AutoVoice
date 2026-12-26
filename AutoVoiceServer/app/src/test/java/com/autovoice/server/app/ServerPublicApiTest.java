@@ -191,6 +191,37 @@ class ServerPublicApiTest {
         }
     }
 
+    @Test void strictTypedConsumerRunsWithoutTheAppClasspath(@TempDir Path dir) throws Exception {
+        String cp = Files.readString(Path.of(System.getProperty("server.consumers"), "contracts-skill.cp"));
+        Path source = dir.resolve("TypedConsumer.java");
+        try (var in = getClass().getResourceAsStream("/architecture/TypedConsumer.java")) {
+            Files.copy(Objects.requireNonNull(in), source);
+        }
+        var errors = new java.io.ByteArrayOutputStream();
+        var compiler = javax.tools.ToolProvider.getSystemJavaCompiler();
+        int code = compiler.run(null, null, errors, "-Xlint:all", "-Werror", "-proc:none",
+                "-classpath", cp, "-d", dir.toString(), source.toString());
+        assertEquals(0, code, () -> errors.toString());
+        String withoutAnnotations = Arrays.stream(cp.split(File.pathSeparator))
+                .filter(path -> !Path.of(path).getFileName().toString().startsWith("jackson-annotations-"))
+                .collect(java.util.stream.Collectors.joining(File.pathSeparator));
+        errors.reset();
+        Path negative = Files.createDirectory(dir.resolve("no-annotations"));
+        int missing = compiler.run(null, null, errors, "-Xlint:all", "-Werror", "-proc:none",
+                "-classpath", withoutAnnotations, "-d", negative.toString(), source.toString());
+        assertNotEquals(0, missing, "The negative control must detect missing annotation metadata");
+        assertTrue(errors.toString().contains("JsonIgnoreProperties"), () -> errors.toString());
+        var urls = new ArrayList<java.net.URL>();
+        urls.add(dir.toUri().toURL());
+        for (String path : Files.readString(Path.of(System.getProperty("server.consumers"), "skill.runtime"))
+                .split(File.pathSeparator)) urls.add(Path.of(path).toUri().toURL());
+        try (var loader = new java.net.URLClassLoader(
+                urls.toArray(java.net.URL[]::new),
+                ClassLoader.getPlatformClassLoader())) {
+            loader.loadClass("TypedConsumer").getMethod("main", String[].class).invoke(null, (Object) new String[0]);
+        }
+    }
+
     @Test void eachLibraryCompilesForAnIsolatedJavaConsumer(@TempDir Path dir) throws Exception {
         var failures = new ArrayList<String>();
         var properties = System.getProperties();
@@ -212,8 +243,7 @@ class ServerPublicApiTest {
                 files.setLocationFromPaths(location, Arrays.stream(cp.split(File.pathSeparator)).map(Path::of).toList());
                 var kind = javax.tools.JavaFileObject.Kind.CLASS;
                 for (String type : types) {
-                    // Jackson annotations supply optional serialization metadata. Never ignore a tree/mapper.
-                    if (type.startsWith("java.") || type.startsWith("com.fasterxml.jackson.annotation.")) continue;
+                    if (type.startsWith("java.")) continue;
                     if (files.getJavaFileForInput(location, type, kind) == null)
                         failures.add(module + " missing " + type);
                 }
@@ -227,7 +257,7 @@ class ServerPublicApiTest {
                             failures.add(module + " exposes " + type);
                 }
                 var diagnostics = new java.io.StringWriter();
-                if (!compiler.getTask(diagnostics, files, null, List.of("-proc:none", "-Werror", "-d", dir.toString()),
+                if (!compiler.getTask(diagnostics, files, null, List.of("-proc:none", "-Xlint:all", "-Werror", "-d", dir.toString()),
                         null, files.getJavaFileObjects(source, calls)).call()) failures.add(module + " " + diagnostics);
             }
         }

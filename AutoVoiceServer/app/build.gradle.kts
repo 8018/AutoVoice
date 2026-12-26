@@ -52,6 +52,20 @@ val resolveConsumerPaths = tasks.register("resolveConsumerPaths") {
 rootProject.subprojects.forEach { producer ->
     producer.pluginManager.withPlugin("java-library") {
         val dependency = rootProject.dependencies.project(mapOf("path" to producer.path))
+        if (producer.name == "contracts-skill") {
+            val runtime = rootProject.configurations.detachedConfiguration(dependency).apply {
+                attributes {
+                    attribute(Usage.USAGE_ATTRIBUTE, objects.named(Usage.JAVA_RUNTIME))
+                    attribute(Category.CATEGORY_ATTRIBUTE, objects.named(Category.LIBRARY))
+                    attribute(LibraryElements.LIBRARY_ELEMENTS_ATTRIBUTE, objects.named(LibraryElements.JAR))
+                }
+            }
+            resolveConsumerPaths.configure {
+                inputs.files(runtime).withPropertyName("skill-runtime").withPathSensitivity(PathSensitivity.ABSOLUTE)
+                doLast { consumerPaths.get().file("skill.runtime").asFile.writeText(runtime.asPath) }
+            }
+            tasks.test { inputs.files(runtime).withPropertyName("skill-runtime").withNormalizer(ClasspathNormalizer::class) }
+        }
         val cp = rootProject.configurations.detachedConfiguration(dependency).apply {
             attributes {
                 attribute(Usage.USAGE_ATTRIBUTE, objects.named(Usage.JAVA_API))
