@@ -688,21 +688,8 @@ class AudioRecorder(
         }
     }
 
-    /** 阻塞读满 1024 字节；EOF/错误时返回 false。 */
-    private fun readFully(audioRecord: AudioRecord, buf: ByteArray): Boolean {
-        var offset = 0
-        while (offset < buf.size) {
-            val n = try {
-                audioRecord.read(buf, offset, buf.size - offset)
-            } catch (t: Throwable) {
-                Log.w(TAG, "audio read interrupted (likely stopped), degraded silently", t)
-                return false
-            }
-            if (n <= 0) return false
-            offset += n
-        }
-        return true
-    }
+    private fun readFully(audioRecord: AudioRecord, buf: ByteArray): Boolean =
+        readAudioBlockFully(audioRecord, buf, TAG)
 
     /** 单一采集流扇出：原始 PCM 始终给观察者；只有本轮激活时才进入语音处理分支。 */
     private fun handleCapturedBlock(block: ByteArray) {
@@ -751,65 +738,27 @@ class AudioRecorder(
 
     // ------------------------------------------------------------------ 资源
 
-    // Activity 在调用 start 前负责运行时授权；仍捕获 SecurityException 处理权限被撤回的竞态。
     @SuppressLint("MissingPermission")
-    private fun createAudioRecord(): AudioRecord? {
-        val minBuffer = AudioRecord.getMinBufferSize(
-            AudioFormat.SAMPLE_RATE,
-            AndroidAudioFormat.CHANNEL_IN_MONO,
-            AndroidAudioFormat.ENCODING_PCM_16BIT,
-        )
-        val bufferBytes = maxOf(minBuffer, AudioFormat.BLOCK_BYTES * 2)
-        return try {
-            AudioRecord.Builder()
-                // Channel policy selects the capture source; legacy keeps VOICE_COMMUNICATION.
-                .setAudioSource(audioSource)
-                .setAudioFormat(
-                    AndroidAudioFormat.Builder()
-                        .setSampleRate(AudioFormat.SAMPLE_RATE)
-                        .setChannelMask(AndroidAudioFormat.CHANNEL_IN_MONO)
-                        .setEncoding(AndroidAudioFormat.ENCODING_PCM_16BIT)
-                        .build(),
-                )
-                .setBufferSizeInBytes(bufferBytes)
-                .build()
-        } catch (t: Throwable) {
-            // 缺 RECORD_AUDIO 权限（SecurityException）/ 设备不支持（UnsupportedOperationException 等）
-            t.rethrowCancellationOrFatal()
-            if (t is SecurityException) captureToken?.let { captureReporter.report(it, ComponentUpdate.failed(ComponentError(ErrorCode.MIC_PERMISSION_DENIED, retryable = true))) }
-            Log.w(TAG, "AudioRecord creation failed, degraded silently", t)
-            null
-        }
-    }
+    private fun createAudioRecord(): AudioRecord? =
+        createPlatformAudioRecord(audioSource, captureToken, captureReporter, TAG)
 
     /** 创建一次 AudioRecord 并持续读；唤醒/语音只切换观察分支，不重建麦克风。 */
     private fun ensureMicrophoneCapture(): Boolean {
         if (readJob?.isActive == true && record != null) return true
-        captureToken = captureReporter.start("capture_open")
-        val audioRecord = try { createAudioRecord() } catch (error: Throwable) {
-            error.rethrowCancellationOrFatal()
-            captureReporter.report(requireNotNull(captureToken), ComponentUpdate.failed(initializationError(error, ErrorCode.CAPTURE_OPEN_FAILED)))
-            return false
-        } ?: run {
-            captureReporter.report(requireNotNull(captureToken), ComponentUpdate.failed(ComponentError(ErrorCode.CAPTURE_OPEN_FAILED, retryable = true)))
-            return false
-        }
+        val token = captureReporter.start("capture_open").also { captureToken = it }
+        val audioRecord = startPlatformAudioRecord(
+            createRecord = ::createAudioRecord,
+            captureToken = token,
+            captureReporter = captureReporter,
+            initializationError = ::initializationError,
+            attachEffects = ::attachCaptureEffects,
+            releaseEffects = ::releaseCaptureEffects,
+            tag = TAG,
+        ) ?: return false
         record = audioRecord
-        try {
-            attachCaptureEffects(audioRecord.audioSessionId)
-            audioRecord.startRecording()
-        } catch (t: Throwable) {
-            t.rethrowCancellationOrFatal()
-            captureReporter.report(requireNotNull(captureToken), ComponentUpdate.failed(initializationError(t, ErrorCode.CAPTURE_OPEN_FAILED)))
-            Log.w(TAG, "AudioRecord.startRecording failed, degraded silently", t)
-            audioRecord.release()
-            releaseCaptureEffects()
-            record = null
-            return false
-        }
-        captureReporter.report(requireNotNull(captureToken), ComponentUpdate.ready())
+        captureReporter.report(token, ComponentUpdate.ready())
         val streamEpoch = synchronized(turnProcessingLock) { captureStreamEpoch.incrementAndGet() }
-        readJob = scope.launch { readLoop(audioRecord,streamEpoch) }
+        readJob = scope.launch { readLoop(audioRecord, streamEpoch) }
         return true
     }
 
@@ -845,7 +794,3 @@ class AudioRecorder(
         const val BARGE_IN_PRE_ROLL_BLOCKS = 12
     }
 }
-
-/** Presence metadata is a config-validation concern; legacy only consumes its historical fields. */
-private fun VadConfig.forProcessingComparison() =
-    if (provider == "silero") copy(thresholdProvided = false,aggressiveness = 2) else this

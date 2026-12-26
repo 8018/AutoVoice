@@ -8,7 +8,6 @@ import com.autovoice.app.navigation.NavigationOutcome.UNKNOWN
 import com.autovoice.voicebusiness.navigation.NavigationActionError
 import com.autovoice.voicebusiness.navigation.NavigationActionResult
 import com.autovoice.voicebusiness.navigation.NavigationActionStatus
-import com.autovoice.voicebusiness.navigation.NavigationHandoff
 import com.autovoice.voicebusiness.navigation.NavigationTrip
 import java.util.UUID
 
@@ -62,6 +61,7 @@ internal class ExternalNavigationHandoff(
     fun handoff(
         operationId: String,
         trip: NavigationTrip,
+        uri: String,
         authorization: String,
         previous: ExternalRoute? = null,
         rejected: (String, String) -> NavigationActionResult,
@@ -70,10 +70,6 @@ internal class ExternalNavigationHandoff(
         if (handingOff || isBlocked() || (previous != null && previous !== route())) {
             return rejected(operationId, "行程已变更，请重新确认")
         }
-        if (!NavigationHandoff.canHandoff(trip)) {
-            return rejected(operationId, "外部地图无法使用这些途经点，请重新选择")
-        }
-        val uri = NavigationHandoff.handoffUri(trip)
         handingOff = true
         preview = null
         operations.finish(authorization, SUCCEEDED)

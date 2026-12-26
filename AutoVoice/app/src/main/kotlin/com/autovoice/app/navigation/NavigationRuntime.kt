@@ -206,7 +206,10 @@ internal class NavigationRuntime(
     private fun handoff(
         operationId: String, trip: NavigationTrip, authorization: String, previous: ExternalRoute? = null,
     ): NavigationActionResult {
-        val result = externalHandoff.handoff(operationId, trip, authorization, previous, ::rejected)
+        if (!NavigationHandoff.canHandoff(trip)) return rejected(operationId, "外部地图无法使用这些途经点，请重新选择")
+        val result = externalHandoff.handoff(
+            operationId, trip, NavigationHandoff.handoffUri(trip), authorization, previous, ::rejected,
+        )
         if (result.status != NavigationActionStatus.FAILED || result.error == NavigationActionError.MAP_OPEN_FAILED) {
             lastStart = result
             update(result.message)
