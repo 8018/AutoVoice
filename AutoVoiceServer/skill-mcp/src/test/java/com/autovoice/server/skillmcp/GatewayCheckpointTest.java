@@ -74,6 +74,14 @@ class GatewayCheckpointTest {
     }
 
     @ParameterizedTest
+    @ValueSource(strings = {"{\"a\":2,\"a\":1}", "{\"a\":1.1}", "{\"a\":\"1\"}", "{\"a\":0}"})
+    void malformedLocalHistoryCannotDowngradeARevocation(String entries) throws Exception {
+        var path = dir.resolve("gateway.json");
+        Files.writeString(path, "{\"sequence\":0,\"releaseId\":\"\",\"hash\":\"\",\"revokedThrough\":" + entries + "}");
+        assertThrows(IllegalStateException.class, () -> GatewayCheckpoint.load(path));
+    }
+
+    @ParameterizedTest
     @ValueSource(strings = {"null", "[]", "{\"a\":1.5}", "{\"a\":2,\"a\":1}", "{} {}", "{\"a\":\"2\"}"})
     void malformedRevocationResponsesAreNotAccepted(String body) {
         assertThrows(java.io.IOException.class, () -> GatewayCheckpoint.watermarks(body.getBytes()));

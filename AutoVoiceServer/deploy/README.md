@@ -246,7 +246,7 @@ journalctl -u autovoice-gateway -f   # 实时日志
 
 ### 网关撤销与备份恢复
 
-先升级 skill-manager，再升级网关。使用服务令牌请求管理端 `GET /api/skills/revocations`，
+先升级 skill-manager，再升级网关。使用服务令牌请求管理端 `GET /api/skills/runtime/revocations`，
 核对每个网关 `GET /api/internal/skills/revocations` 返回的各连接已持久化修订不低于管理端。
 旧网关没有独立撤销通道。新网关在首次验证前以及连续 60 秒未能验证撤销记录后暂停使用带认证值的连接。
 独立轮询间隔 15 秒，发布刷新也会立即拉取。网关的首次启动需要可信的管理端历史。

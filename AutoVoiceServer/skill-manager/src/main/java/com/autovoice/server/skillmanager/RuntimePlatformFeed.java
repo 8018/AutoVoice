@@ -12,9 +12,9 @@ record RuntimePlatformFeed(SkillPlatformStore store, PlatformManifests manifests
     static Snapshot verified(SqliteSkillStore legacy, RuntimeManifestClient runtime) {
         legacy.requireTransaction();
         var store = new SkillPlatformStore(legacy);
-        if (!store.migrated() && store.releaseWatermark() == 0 && store.latestReleaseSeq() == 0
-                && legacy.getSetting("platform_active_manifest").isEmpty()
-                && legacy.getSetting("platform_desired_manifest").isEmpty()) return null;
+        if (store.setting("platform_migration_v1", null) == null && store.releaseWatermark() == 0 && store.latestReleaseSeq() == 0
+                && store.setting("platform_active_manifest", null) == null
+                && store.setting("platform_desired_manifest", null) == null) return null;
         var manifests = new PlatformManifests(store, runtime);
         var feed = new RuntimePlatformFeed(store, manifests, new ReleaseEvidence(store, manifests),
                 new ReleaseTransitions(store, manifests));

@@ -3,7 +3,6 @@ package com.autovoice.server.skillmcp;
 import static org.junit.jupiter.api.Assertions.*;
 
 import com.fasterxml.jackson.databind.ObjectMapper;
-import okhttp3.OkHttpClient;
 import okhttp3.mockwebserver.MockResponse;
 import okhttp3.mockwebserver.MockWebServer;
 import okhttp3.mockwebserver.RecordedRequest;
@@ -33,8 +32,7 @@ class SkillPlatformClientTest {
     }
 
     private final MockWebServer server = new MockWebServer();
-    private final SkillPlatformClient client = new SkillPlatformClient(new OkHttpClient(),
-            server.url("/").toString(), "tok-123");
+    private final SkillPlatformClient client = new SkillPlatformClient(server.url("/").toString(), "tok-123");
 
     @AfterEach
     void stop() throws IOException {
@@ -48,8 +46,7 @@ class SkillPlatformClientTest {
                         + "\"mcpUrl\":\"https://mcp.example.com/mcp\",\"authHeader\":\"x-api-key\","
                         + "\"authValue\":\"secret-key\",\"toolsJson\":\"[{\\\"name\\\":\\\"poi_search\\\",\\\"enabled\\\":true}]\","
                         + "\"enabled\":true,\"updatedAt\":1723500000000}]"));
-        SkillPlatformClient client = new SkillPlatformClient(new OkHttpClient(),
-                server.url("/").toString(), "tok-123");
+        SkillPlatformClient client = new SkillPlatformClient(server.url("/").toString(), "tok-123");
         List<SkillConfig> cfgs = client.fetchEnabled();
         assertEquals(1, cfgs.size());
         SkillConfig c = cfgs.get(0);
@@ -63,7 +60,7 @@ class SkillPlatformClientTest {
 
     @Test
     void emptyUrlDisablesClient() throws Exception {
-        SkillPlatformClient client = new SkillPlatformClient(new OkHttpClient(), "  ", "t");
+        SkillPlatformClient client = new SkillPlatformClient("  ", "t");
         assertFalse(client.isEnabled());
         assertTrue(client.fetchEnabled().isEmpty());
     }
@@ -71,8 +68,7 @@ class SkillPlatformClientTest {
     @Test
     void non2xxThrows() throws Exception {
         server.enqueue(new MockResponse().setResponseCode(500));
-        SkillPlatformClient client = new SkillPlatformClient(new OkHttpClient(),
-                server.url("/").toString(), "t");
+        SkillPlatformClient client = new SkillPlatformClient(server.url("/").toString(), "t");
         assertThrows(IOException.class, client::fetchEnabled);
     }
 
@@ -92,8 +88,7 @@ class SkillPlatformClientTest {
 
     @Test
     void fetchSystemPromptNullWhenNotEnabled() {
-        SkillPlatformClient off = new SkillPlatformClient(
-                new okhttp3.OkHttpClient(), "", "t");
+        SkillPlatformClient off = new SkillPlatformClient("", "t");
         assertNull(off.fetchSystemPrompt());
     }
 

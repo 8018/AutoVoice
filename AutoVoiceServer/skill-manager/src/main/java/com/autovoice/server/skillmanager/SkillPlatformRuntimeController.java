@@ -12,7 +12,7 @@ public class SkillPlatformRuntimeController {
 
     public SkillPlatformRuntimeController(SkillPlatformService service) { this.service = service; }
 
-    @GetMapping("/api/skills/revocations")
+    @GetMapping("/api/skills/runtime/revocations")
     public ResponseEntity<java.util.Map<String, Long>> revocations() {
         return ResponseEntity.ok().cacheControl(org.springframework.http.CacheControl.noStore())
                 .body(service.revocations());

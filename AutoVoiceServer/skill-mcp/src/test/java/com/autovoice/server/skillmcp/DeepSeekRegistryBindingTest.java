@@ -4,7 +4,6 @@ import com.autovoice.server.navigationcap.NavigationCapability;
 import com.autovoice.server.navigationcap.NavigationSearchPolicy;
 import com.fasterxml.jackson.databind.JsonNode;
 import com.fasterxml.jackson.databind.ObjectMapper;
-import okhttp3.OkHttpClient;
 import okhttp3.mockwebserver.Dispatcher;
 import okhttp3.mockwebserver.MockResponse;
 import okhttp3.mockwebserver.MockWebServer;
@@ -184,7 +183,7 @@ class DeepSeekRegistryBindingTest {
                     .stream().map(name -> "{\"name\":\"" + name + "\",\"enabled\":true,\"readOnly\":true}").toList()) + "]";
             var cfg = new SkillConfig(skillId, "maps", "public test", scope, server.url("/mcp").toString(),
                     "", "", selections, true, 1L);
-            var platform = new SkillPlatformClient(new OkHttpClient(), "", "") {
+            var platform = new SkillPlatformClient("", "") {
                 @Override public List<SkillConfig> fetchEnabled() { return List.of(cfg); }
                 @Override public String fetchSystemPrompt() { return null; }
                 @Override public String fetchChatSystemPrompt() { return null; }

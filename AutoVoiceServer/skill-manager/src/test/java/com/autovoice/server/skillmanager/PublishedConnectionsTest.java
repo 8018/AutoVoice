@@ -72,7 +72,7 @@ class PublishedConnectionsTest extends SkillPlatformReleaseFixture {
                             yield List.of();
                         }
                     }
-                    case "/api/skills/revocations" -> feed.revocations().getBody();
+                    case "/api/skills/runtime/revocations" -> feed.revocations().getBody();
                     case "/api/west/api/internal/skills/runtime" ->
                         JSON.valueToTree(observed).<com.fasterxml.jackson.databind.node.ObjectNode>deepCopy()
                                 .put("instanceId", "gw-west");

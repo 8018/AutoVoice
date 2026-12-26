@@ -27,25 +27,17 @@ public class SkillPlatformClient {
     private final String serviceToken;
 
     public SkillPlatformClient(String baseUrl, String serviceToken) {
-        this(DefaultClient.INSTANCE, baseUrl, serviceToken);
-    }
-
-    public SkillPlatformClient(String baseUrl, String serviceToken, Path checkpoint) {
-        this(DefaultClient.INSTANCE, baseUrl, serviceToken, checkpoint);
+        this(baseUrl, serviceToken, Path.of(System.getenv().getOrDefault("SKILL_GATEWAY_CHECKPOINT",
+                "gateway-state/skill-checkpoint.json")));
     }
 
     private static final class DefaultClient {
         static final OkHttpClient INSTANCE = new OkHttpClient();
     }
 
-    SkillPlatformClient(OkHttpClient client, String baseUrl, String serviceToken) {
-        this(client, baseUrl, serviceToken, Path.of(System.getenv().getOrDefault("SKILL_GATEWAY_CHECKPOINT",
-                "gateway-state/skill-checkpoint.json")));
-    }
-
-    private SkillPlatformClient(OkHttpClient client, String baseUrl, String serviceToken, Path checkpoint) {
+    public SkillPlatformClient(String baseUrl, String serviceToken, Path checkpoint) {
         this.checkpoint = java.util.Objects.requireNonNull(checkpoint);
-        this.client = client.newBuilder().followRedirects(false).followSslRedirects(false)
+        this.client = DefaultClient.INSTANCE.newBuilder().followRedirects(false).followSslRedirects(false)
                 .callTimeout(CALL_TIMEOUT_MS, java.util.concurrent.TimeUnit.MILLISECONDS).build();
         this.baseUrl = baseUrl == null ? "" : baseUrl.trim().replaceAll("/+$", "");
         this.serviceToken = serviceToken;
@@ -55,7 +47,7 @@ public class SkillPlatformClient {
 
     public Map<String, Long> fetchRevocations() throws IOException {
         if (serviceToken == null || serviceToken.isBlank()) throw new IOException("missing service token");
-        var request = new Request.Builder().url(baseUrl + "/api/skills/revocations")
+        var request = new Request.Builder().url(baseUrl + "/api/skills/runtime/revocations")
                 .header(SERVICE_TOKEN_HEADER, serviceToken).cacheControl(okhttp3.CacheControl.FORCE_NETWORK).build();
         try (var response = client.newCall(request).execute()) {
             if (response.code() != 200 || response.body() == null)

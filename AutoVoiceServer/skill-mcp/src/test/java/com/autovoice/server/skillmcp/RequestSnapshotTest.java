@@ -3,7 +3,6 @@ package com.autovoice.server.skillmcp;
 import com.autovoice.server.contracts.*;
 import com.autovoice.server.navigationcap.NavigationCapability;
 import com.autovoice.server.navigationcap.NavigationSearchPolicy;
-import okhttp3.OkHttpClient;
 import org.junit.jupiter.api.Test;
 import java.util.List;
 import java.util.Map;
@@ -15,7 +14,7 @@ class RequestSnapshotTest {
     @Test void declaredButUnavailableFailsClosed() {
         for (String only : List.of("maps_geo", "maps_text_search", "offline")) {
             var cfg = config("custom", List.of("navigation"));
-            var platform = new SkillPlatformClient(new OkHttpClient(), "", "") {
+            var platform = new SkillPlatformClient("", "") {
                 @Override public List<SkillConfig> fetchEnabled() { return List.of(cfg); }
             };
             try (var reg = new McpSkillRegistry(platform, new DirectToolInjector(), new SystemPromptStore(),
@@ -34,7 +33,7 @@ class RequestSnapshotTest {
 
     @Test void refreshKeepsRequestPolicy() {
         int[] count = {8};
-        var platform = new SkillPlatformClient(new OkHttpClient(), "", "") {
+        var platform = new SkillPlatformClient("", "") {
             @Override public List<SkillConfig> fetchEnabled() { return List.of(config("custom",List.of("navigation"))); }
         };
         try (var reg = new McpSkillRegistry(platform, all->ToolInjectors.forCount(all.size()).inject(all),
@@ -74,7 +73,7 @@ class RequestSnapshotTest {
 
     private static McpSkillRegistry registry(SkillConfig cfg, NavigationCapability.PlaceSearch search) {
         var version = new AtomicInteger();
-        var platform = new SkillPlatformClient(new OkHttpClient(), "", "") {
+        var platform = new SkillPlatformClient("", "") {
             @Override public List<SkillConfig> fetchEnabled() { return List.of(cfg); }
             @Override public String fetchSystemPrompt() { return "prompt-" + version.get(); }
             @Override public String fetchChatSystemPrompt() { return "chat-" + version.get(); }
