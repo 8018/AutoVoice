@@ -1,22 +1,18 @@
-package com.autovoice.app.navigation
+package com.autovoice.business.navigation
 
-import com.autovoice.business.navigation.MapOperation.URI_SUBMIT
+import com.autovoice.business.navigation.MapOperation.START
+import com.autovoice.business.navigation.MapOutcome.REJECTED
 import com.autovoice.business.navigation.MapOutcome.FAILED
 import com.autovoice.business.navigation.MapOutcome.HANDED_OFF
 import com.autovoice.business.navigation.MapOutcome.SUCCEEDED
 import com.autovoice.business.navigation.MapOutcome.UNKNOWN
-import com.autovoice.business.navigation.NavigationActionError
-import com.autovoice.business.navigation.NavigationActionResult
-import com.autovoice.business.navigation.NavigationActionStatus
-import com.autovoice.business.navigation.NavigationTrip
 import java.util.UUID
-
-import com.autovoice.business.navigation.ExternalRoute
 
 /**
  * Coordinates external AMap URI handoff, bounded trip memory, and external route previews.
  */
 internal class ExternalNavigationHandoff(
+    private val assistance: ExternalMapAssistance,
     private val main: NavigationDispatcher,
     private val operations: NavigationOperationTracker,
     private val isBlocked: () -> Boolean,
@@ -57,6 +53,7 @@ internal class ExternalNavigationHandoff(
         trip: NavigationTrip,
         uri: String,
         authorization: String,
+        stillValid: () -> Boolean,
         previous: ExternalRoute? = null,
         rejected: (String, String) -> NavigationActionResult,
     ): NavigationActionResult {
@@ -65,17 +62,26 @@ internal class ExternalNavigationHandoff(
             return rejected(operationId, "行程已变更，请重新确认")
         }
         handingOff = true
-        handoffToken = Any()
-        invalidatePreview()
-        operations.finish(authorization, SUCCEEDED)
-        val id = operations.begin(URI_SUBMIT)
-        val result = try {
+        var id: String? = null
+        var submitted = false
+        return try {
+            invalidatePreview()
+            operations.finish(authorization, SUCCEEDED)
+            id = operations.begin(START)
+            val now = main.elapsedMs()
+            // Invalidation, reporting and recorder capture can synchronously retire this lease.
+            if (!stillValid() || (previous != null && previous !== route()) || isBlocked() || open !== uriOpener) {
+                return rejected(operationId, "行程已变更，请重新确认")
+            }
+            operations.submittingUri(id, now)
+            handoffToken = Any()
+            submitted = true
             if (open(uri)) {
                 if (!isBlocked()) remember(trip, previous)
                 operations.finish(id, HANDED_OFF)
                 val activeRoute = route()
                 val automatic = activeRoute != null && trip.waypoints.isNotEmpty() &&
-                    AmapExitService.requestStart(
+                    assistance.requestStart(
                         trip.waypoints.map { it.name } + trip.destination.name,
                         restore = if (previous == null) null else ({ check(open(uri)) }),
                     ) { route() === activeRoute }
@@ -84,7 +90,7 @@ internal class ExternalNavigationHandoff(
                     NavigationActionStatus.HANDED_OFF,
                     when {
                         automatic -> "已交给高德，正在核对途经点并尝试开始导航"
-                        trip.waypoints.isNotEmpty() && !AmapExitService.enabled.value ->
+                        trip.waypoints.isNotEmpty() && !assistance.enabled ->
                             "已交给外部地图，高德导航辅助未连接，请手动开始导航"
                         else -> "已交给外部地图，请在地图中确认"
                     },
@@ -99,14 +105,15 @@ internal class ExternalNavigationHandoff(
                 )
             }
         } catch (_: Exception) {
+            if (!submitted) return rejected(operationId, "行程已变更，请重新确认")
             onRecoveryBlocked()
             clear()
             operations.finish(id, UNKNOWN)
             NavigationActionResult(operationId, NavigationActionStatus.UNKNOWN, unknownStartMessage)
         } finally {
+            if (!submitted) operations.finish(id, REJECTED)
             handingOff = false
         }
-        return result
     }
 
     private fun remember(trip: NavigationTrip, previous: ExternalRoute?) {

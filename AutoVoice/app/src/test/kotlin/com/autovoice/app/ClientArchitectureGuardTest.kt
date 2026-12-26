@@ -53,7 +53,11 @@ class ClientArchitectureGuardTest {
         val runtime = productionSources("app").single { it.name == "NavigationRuntime.kt" }
         val support = productionSources("app").single { it.name == "NavigationRuntimeSupport.kt" }
         val adapter = stripComments(runtime.readText() + support.readText())
-        assertTrue("voiceCommand(" in adapter && "currentSearch(" in adapter &&
+        val business = productionSources("business").filter { it.parentFile?.name == "navigation" }
+        val mapOwner = stripComments(business.single { it.name == "NavigationMapCoordinator.kt" }.readText())
+        val presentation = stripComments(business.single { it.name == "NavigationPresentation.kt" }.readText())
+        assertTrue("NavigationMapCoordinator<AndroidNavigationMap>" in adapter &&
+            "voiceCommand(" in presentation && "currentSearch(" in mapOwner &&
             listOf("SearchWindow", "parsePresentationVoiceCommand", "NAVIGATION_VOICE_COMMANDS",
                 "navigationVolumePattern", "30_000", "30_001", "12_000", "还剩多少公里", "确认结束导航").none { it in adapter },
             "[ARCH-GUARD-A18] Remediation: keep navigation intent, freshness and expiry in business.")
@@ -63,14 +67,15 @@ class ClientArchitectureGuardTest {
         assertTrue("NavigationEvidenceAdapter" in dispatchCode &&
             listOf("REVALIDATE", "REFINE", "evidenceRefs", "candidateIds").none { it in dispatchCode },
             "[ARCH-GUARD-A15] Remediation: share the evidence codec across edit and departure verification.")
-        assertTrue("RoutePreparation" in dispatchCode &&
+        val dispatchOwner = stripComments(business.single { it.name == "TripDispatcher.kt" }.readText())
+        assertTrue("TripDispatcher(" in dispatchCode && "RoutePreparation(" in dispatchOwner &&
             listOf("RoutePlan(", "provenRequirements", "RoutePreference.", "bindSdkPlan", "Routing.").none { it in dispatchCode },
             "[ARCH-GUARD-A17] Remediation: decide route eligibility and expiry in :business.")
         val routePolicy = stripComments(productionSources("business").single { it.name == "RoutePreparation.kt" }.readText())
         assertTrue(listOf("import android.", "com.autovoice.app.", "com.google.gson", "NavigationWire").none { it in routePolicy },
             "[ARCH-GUARD-A17] Remediation: use the typed route planning port.")
         val code = stripComments(runtime.readText())
-        assertTrue("NavigationEditCoordinator" in code && "TripEditPolicy" !in code &&
+        assertTrue("NavigationEditCoordinator(" in mapOwner && "TripEditPolicy" !in code &&
             "confirmedPreview" !in code && "submitting" !in code &&
             "REVALIDATE" !in stripComments(viewModel.readText()),
             "[ARCH-GUARD-A13] Remediation: own edit authorization in business and encode evidence in the wire adapter.")
@@ -78,6 +83,25 @@ class ClientArchitectureGuardTest {
         val core = stripComments(coordinator.readText())
         assertTrue(listOf("import android.", "com.autovoice.app.", "com.google.gson", "NavigationWire").none { it in core },
             "[ARCH-GUARD-A14] Remediation: use typed map and evidence ports.")
+    }
+
+    @Test
+    fun navigationBusinessIsPlatformFreeAndAppDoesNotOwnLaunchPolicy() {
+        val platform = Regex("""\b(?:android|androidx|com\.amap|com\.autovoice\.(?:app|gatewayclient|protocol)|okhttp3|retrofit2|org\.json)\.""")
+        val policy = Regex("""\b(?:TripPreparation|RoutePreparation|NavigationMapLifecycle|ExternalNavigationHandoff|NavigationEditCoordinator|TripEditPolicy|NavigationRouteSession|TripEvidence|MapOperation\.(?:TRIP_AUTHORIZATION|SDK_SUBMIT|URI_SUBMIT))\b""")
+        for (file in productionSources("business")) {
+            val code = stripComments(file.readText())
+            if (Regex("""package\s+com\.autovoice\.business\.navigation\b""").containsMatchIn(code)) {
+                assertTrue(!platform.containsMatchIn(code) &&
+                    (file.name == "SavedNavigationPlaceStore.kt" || "com.google.gson" !in code),
+                    "[ARCH-GUARD-A22] $file Remediation: inject a typed map, evidence or scheduling port.")
+            }
+        }
+        for (file in productionSources("app")) {
+            val code = stripComments(file.readText())
+            assertTrue(!policy.containsMatchIn(code),
+                "[ARCH-GUARD-A22] $file Remediation: delegate launch and recovery policy to business.")
+        }
     }
 
     private val uiPackage = Regex("""(?m)^\s*package\s+com\.autovoice\.app\.ui\b""")
@@ -226,7 +250,9 @@ class ClientArchitectureGuardTest {
         val app = productionSources("app")
         val runtime = stripComments(app.single { it.name == "NavigationRuntime.kt" }.readText())
         val transitions = Regex("""\.\s*(reserveStop|restoreStart|reserveStart|startFailed|invalidateProgress)\s*\(""")
-        assertTrue("NavigationMapLifecycle(" in runtime && "lifecycle.onMapEvent(" in runtime &&
+        val owner = stripComments(productionSources("business").single { it.name == "NavigationMapCoordinator.kt" }.readText())
+        assertTrue("NavigationMapCoordinator<AndroidNavigationMap>" in runtime &&
+            "NavigationMapLifecycle(" in owner && "lifecycle.onMapEvent(" in owner &&
             app.none { transitions.containsMatchIn(stripComments(it.readText())) },
             "[ARCH-GUARD-A22] Remediation: keep receipt, recovery and stop transitions in :business.")
     }
