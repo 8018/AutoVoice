@@ -1,0 +1,60 @@
+import assert from "node:assert/strict";
+import { execFileSync } from "node:child_process";
+import fs from "node:fs";
+import os from "node:os";
+import path from "node:path";
+import test from "node:test";
+import { checkOneWayRatchet, requiresRatchet } from "./architecture-ratchet.mjs";
+
+test("full always compares, even with the historical escape hatch", () => {
+  process.env.ARCH_GUARD_ALLOW_LOOSEN = "1";
+  assert.equal(requiresRatchet(new Set(["--full"])), true);
+  assert.equal(requiresRatchet(new Set(["--quick", "--check-ratchet"])), true);
+  assert.equal(requiresRatchet(new Set(["--quick"])), false);
+});
+
+test("missing refs, missing or malformed policies and every kind of loosening fail closed", t => {
+  // A pre-commit hook exports its own worktree and index. Never use them for this fixture.
+  const env = Object.fromEntries(Object.entries(process.env).filter(([k]) => !/^GIT_/i.test(k)));
+  const root = fs.mkdtempSync(path.join(os.tmpdir(), "av-ratchet-"));
+  t.after(() => fs.rmSync(root, { recursive: true, force: true }));
+  const git = (...args) => execFileSync("git", args, { cwd: root, env, stdio: "pipe" });
+  git("init", "-q");
+  const dir = path.join(root, "shared/architecture");
+  fs.mkdirSync(dir, { recursive: true });
+  const size = { defaultMaxLines: 800, exemptions: { a: 801 } };
+  const freeze = { maxTotalContractsTypes: 33, maxNamedContractsTypes: 88,
+    allowedConcreteContractClasses: [], allowedServerSplitPackages: [],
+    allowedAndroidSplitPackages: [], allowedAndroidUiProtocolFiles: [] };
+  const write = (policy, object) => fs.writeFileSync(path.join(dir, policy + ".json"), JSON.stringify(object));
+  function save() {
+    git("add", "shared");
+    git("-c", "user.name=fixture", "-c", "user.email=test@example.invalid", "-c", "commit.gpgsign=false",
+      "-c", "core.hooksPath=disabled", "commit", "-qm", "baseline");
+  }
+  function check(ref = "HEAD") {
+    const errors = [];
+    checkOneWayRatchet(root, ref, code => errors.push(code), env);
+    return errors;
+  }
+  write("size-ratchet", size);
+  save();
+  write("contracts-freeze", freeze);
+  assert.deepEqual(check(), ["ARCH-GUARD-R09"]);
+  fs.writeFileSync(path.join(dir, "contracts-freeze.json"), "{");
+  save();
+  write("contracts-freeze", freeze);
+  assert.deepEqual(check(), ["ARCH-GUARD-R09"]);
+  save();
+  assert.deepEqual(check("no-such-branch"), ["ARCH-GUARD-R09"]);
+  assert.deepEqual(check(), []);
+  write("contracts-freeze", { ...freeze, maxNamedContractsTypes: null });
+  assert.deepEqual(check(), ["ARCH-GUARD-R09"]);
+  write("contracts-freeze", { ...freeze, maxNamedContractsTypes: 89,
+    maxTotalContractsTypes: 34, allowedConcreteContractClasses: ["Anything"] });
+  write("size-ratchet", { defaultMaxLines: 900, exemptions: { a: 802, b: 903 } });
+  assert.deepEqual(check(), [10, 12, 11, 13, 13, 14].map(n => "ARCH-GUARD-R" + n));
+  write("size-ratchet", { defaultMaxLines: 700, exemptions: {} });
+  write("contracts-freeze", { ...freeze, maxNamedContractsTypes: 80 });
+  assert.deepEqual(check(), []);
+});

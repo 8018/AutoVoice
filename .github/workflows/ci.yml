@@ -90,8 +90,14 @@ jobs:
           fi
       - name: Run unified cross-Agent architecture guard
         env:
-          ARCH_GUARD_BASE_REF: ${{ github.base_ref != '' && format('origin/{0}', github.base_ref) || 'origin/dev' }}
-        run: node tools/arch-guard.mjs --full --check-ratchet
+          ARCH_GUARD_BASE_REF: ${{ github.event.pull_request.base.sha || github.event.before || 'origin/dev' }}
+        run: |
+          # The last pre-guard main has no policy files. Pin its first promotion to the
+          # reviewed dev policy instead of allowing a missing baseline or comparing HEAD to itself.
+          if [ "$ARCH_GUARD_BASE_REF" = "87987096efa6db62af672a649bbbfb5968e50c0b" ]; then
+            export ARCH_GUARD_BASE_REF=f7bc04b4fe8516b2db6eba5fc047d08604a41169
+          fi
+          node tools/arch-guard.mjs --full --check-ratchet
       - name: Reject cross-project source mounts and split packages
         run: python3 -B tools/test-source-ownership.py
       - name: Verify both packaged web applications
