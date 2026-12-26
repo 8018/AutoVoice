@@ -68,6 +68,8 @@ final class SkillCandidates {
             dep.put("model", active.model());
             dep.put("routingVersion", "router-v1");
             dep.put("rollbackTo", targetSeq);
+            dep.set("connectionFingerprints", JSON.valueToTree(
+                    new PublishedConnections(store).candidateFingerprints(candidateManifest)));
             dep.set("changes", changes);
             dep.set("prompts", JSON.valueToTree(Map.of("business", businessPrompt, "chat", chatPrompt)));
             dependency = dep;

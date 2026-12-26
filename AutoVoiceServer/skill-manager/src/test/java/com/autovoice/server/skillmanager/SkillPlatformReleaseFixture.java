@@ -170,6 +170,12 @@ abstract class SkillPlatformReleaseFixture {
                 .body(ResponseBody.create(JSON.writeValueAsBytes(result), MediaType.get("application/json"))).build();
     }
 
+    // Older fixtures predate evaluated releases. Model a reviewed import explicitly.
+    static void migratedCommand(SkillPlatformStore store, RuntimeManifest manifest, String baseHash) {
+        store.addReleaseEvent(manifest.releaseSeq(), "import_confirmed_v1", "admin", "", "",
+                Map.of("releaseId", manifest.releaseId(), "contentHash", manifest.contentHash(), "baseHash", baseHash));
+    }
+
     void setupWeatherSkill() {
         String tools = "[{\"name\":\"maps_weather\",\"enabled\":true,\"readOnly\":true,\"parallelSafe\":true}]";
         service.saveConnection(new ConnectionInput("amap-maps", 0, "高德地图", "天气与地点", "llm",

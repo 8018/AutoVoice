@@ -214,7 +214,7 @@ export const candidateSummary = (hash: string) => request<TaskSummary>('/candida
 export const validateChat = (hash: string) =>
   request<{ candidateHash: string; passed: boolean; evidenceHash: string; checks: Record<string, unknown>; blockers: string[] }>(
     `/candidates/${encodeURIComponent(hash)}/validate-chat`, { method: 'POST', body: '{}' })
-export const confirmCandidate = (hash: string, body: { confirmed: boolean; reason: string; idempotencyKey: string }) =>
+export const confirmCandidate = (hash: string, body: { confirmed: boolean; reason: string; idempotencyKey: string; targetIds?: string[] }) =>
   request<ReleaseView>(`/candidates/${encodeURIComponent(hash)}/confirm`, { method: 'POST', body: JSON.stringify(body) })
 export const listTasks = () => request<TaskView[]>('/tasks')
 export const createTask = (body: Record<string, unknown>, autoRun = true) =>

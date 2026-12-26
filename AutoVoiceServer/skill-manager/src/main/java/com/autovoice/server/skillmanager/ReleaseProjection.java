@@ -18,15 +18,12 @@ record ReleaseProjection(SkillPlatformStore store, PlatformManifests manifests, 
             projectConnections(checked.manifest());
             return;
         }
-        var release = checked.release();
         var next = checked.manifest();
         var business = checked.business();
         var chat = checked.chat();
         manifests.storeManifestArtifacts(next, business, chat);
         store.setSetting("platform_desired_manifest", canonical(next));
         store.setSetting("platform_desired_release_seq", Long.toString(seq));
-        if ("confirmed".equals(release.status()) && release.confirmedAt() == null)
-            store.setReleaseConfirmed(seq, release.createdAt());
         projectConnections(next);
         store.addReleaseEvent(seq, "desired_repaired", "", "", "", Map.of("contentHash", next.contentHash()));
     }
@@ -81,15 +78,15 @@ record ReleaseProjection(SkillPlatformStore store, PlatformManifests manifests, 
         }
     }
 
+    void repairPrompts(RuntimeManifest manifest) {
+        legacy.requireTransaction();
+        ReleaseEvidence.promptProjection(manifests, manifest).forEach((key, value) -> {
+            if (!value.equals(store.setting(key, null))) store.setSetting(key, value);
+        });
+    }
+
     private void applyReleasePrompts(RuntimeManifest manifest) {
-        for (String scope : List.of("business", "chat")) {
-            var prompt = manifests.publishedPrompt(manifest, scope);
-            store.setSetting("platform_" + scope + "_prompt", prompt.effective());
-            store.setSetting("platform_" + scope + "_prompt_raw", prompt.raw());
-            store.setSetting("platform_" + scope + "_active_revision", Integer.toString(prompt.revision()));
-            store.setSetting(scope.equals("business") ? "system_prompt" : "chat_system_prompt", prompt.effective());
-        }
-        store.setSetting("studio_prompt", "");
+        ReleaseEvidence.promptProjection(manifests, manifest).forEach(store::setSetting);
     }
 
     void projectConnections(RuntimeManifest manifest) {

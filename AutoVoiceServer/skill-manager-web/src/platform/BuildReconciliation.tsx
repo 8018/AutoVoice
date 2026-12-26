@@ -2,7 +2,7 @@ import { useState } from 'react'
 import { confirmBuild, createCandidate, type Candidate, type ReleaseView, type WorkspaceView } from '../platformApi'
 import { errorText } from './ui'
 
-interface Action { kind: 'upgrade' | 'recovery'; build: string; seq: number; pending?: ReleaseView }
+interface Action { kind: 'upgrade' | 'recovery'; build: string; seq: number; baseId: string; baseHash: string; targets: string[]; pending?: ReleaseView }
 
 // Never infer permission from a hash mismatch. The manager checks the full live
 // projection, including revocations, and repeats the checks at command time.
@@ -15,15 +15,25 @@ export function buildAction(row: ReleaseView | null, workspace: WorkspaceView): 
   const pending = row.status !== 'active'
   if (pending) {
     if (!live.recoveryBuild || !['confirmed', 'deploying', 'pending', 'partial', 'unverified'].includes(row.status)
-        || row.parentSeq !== active || row.seq !== active + 1 || row.baseHash !== workspace.activeContentHash) return null
+        || row.seq <= active || row.parentSeq !== row.seq - 1) return null
+    if (row.parentSeq === active) {
+      if (row.baseHash !== workspace.activeContentHash) return null
+    } else {
+      const history = row.events.filter(e => e.type === 'credential_recovery')
+      const data = history[0]?.data as Record<string, unknown> | undefined
+      if (history.length !== 1 || !data || data.baseSeq !== active || data.originalHash !== workspace.activeContentHash ||
+          data.parentSeq !== row.parentSeq || data.parentHash !== row.baseHash || data.newBuild !== live.recoveryBuild) return null
+    }
   } else if (row.seq !== active || row.releaseId !== workspace.activeReleaseId ||
       row.contentHash !== workspace.activeContentHash) return null
   const build = live.availableBuild || live.recoveryBuild || ''
   const expected = new Set(row.targets.map(t => t.instanceId))
-  if (!/^(?:[0-9a-f]{40}|[0-9a-f]{64})$/.test(build) || !expected.size || expected.has('') ||
+  if (!/^(?:[0-9a-f]{40}|[0-9a-f]{64})$/i.test(build) || !expected.size || expected.has('') ||
       expected.size !== row.targets.length || live.targets.length !== expected.size ||
       live.targets.some(t => t.buildSha !== build || t.observedSeq !== row.seq || !expected.delete(t.instanceId))) return null
-  return { kind: live.availableBuild ? 'upgrade' : 'recovery', seq: active, build, pending: pending ? row : undefined }
+  return { kind: live.availableBuild ? 'upgrade' : 'recovery', seq: active, build,
+    baseId: workspace.activeReleaseId, baseHash: workspace.activeContentHash,
+    targets: row.targets.map(t => t.instanceId).sort(), pending: pending ? row : undefined }
 }
 
 export function permitsRecovery(action: Action | null, candidate: Candidate): boolean {
@@ -31,6 +41,9 @@ export function permitsRecovery(action: Action | null, candidate: Candidate): bo
       candidate.baseReleaseSeq !== action.seq) return false
   const parent = action.pending
   const dep = candidate.dependency
+  if (dep?.recoveryBaseSeq != null && (dep.recoveryBaseSeq !== action.seq ||
+      dep.recoveryBaseId !== action.baseId || candidate.baseHash !== action.baseHash ||
+      JSON.stringify(dep.recoveryTargets) !== JSON.stringify(action.targets))) return false
   return parent ? dep?.recoveryParentSeq === parent.seq && dep.recoveryParentHash === parent.contentHash
     && dep.recoveryParentId === parent.releaseId : dep?.recoveryParentSeq == null
 }
@@ -77,7 +90,7 @@ export default function BuildReconciliation({ action, workspace, busy, setBusy, 
   return <section className="p-panel" aria-label="网关构建核对">
     <h3>{recovery ? '撤销后恢复连接' : '确认网关升级'}</h3>
     <p>发布 #{action.seq} · 网关构建 <code>{action.build}</code></p>
-    {action.pending && <p>构建发布 #{action.pending.seq} 尚未激活。恢复将沿用最近生效的评测基线，另建新版本。</p>}
+    {action.pending && <p>发布 #{action.pending.seq} 尚未激活。恢复将以最近生效版本为基线重新评测，仅保留本次选择的变更，另建新版本并替换待激活发布。</p>}
     {recovery && <>
       <p>先在工具页替换已撤销的凭据，再勾选已保存的新连接修订。原凭据保持撤销。</p>
       <div className="p-actions">
