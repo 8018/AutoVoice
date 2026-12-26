@@ -115,6 +115,99 @@ class PublishedConnectionsTest extends SkillPlatformReleaseFixture {
         service.confirmCandidate(view.candidate().candidateHash(), new ConfirmRequest(true, key, key, "admin", "s", null));
     }
 
+    @Test void firstPublishBeforeNextPollSurvivesBinaryUpgrade() throws Exception {
+        var base = service.activeManifest();
+        var business = service.promptForManifest(base, "business");
+        var chat = service.promptForManifest(base, "chat");
+        var old = RuntimeManifest.create("manager", "a".repeat(64), 1, 0, "ok", business, chat,
+                base.sources(), base.chatSources(), base.skills(), base.routes(), base.grants(), base.capabilities(),
+                base.bindings(), base.searchProvider(), base.policy(), base.model(), 0, "initial");
+        service.storeManifestArtifacts(old, business, chat);
+        store.setSetting("platform_active_manifest", SkillPlatformModel.canonical(old));
+        connect(true);
+        try (var hot = registry()) {
+            hot.refresh();
+            assertEquals(old.contentHash(), hot.platformConfig().contentHash());
+            runtime.installation = RuntimeReceipt.from(hot.runtimeState(), "gw-east", "d".repeat(64),
+                    base.searchProvider(), base.policy(), base.model());
+            service.alignInitialBaselineBuild();
+            assertEquals("d".repeat(64), service.activeManifest().buildSha());
+            runtime.installation = receipt(hot);
+            service.alignInitialBaselineBuild();
+            assertEquals(base.contentHash(), service.activeManifest().contentHash());
+            assertTrue(service.activeManifest().managedForRuntime());
+            assertEquals("manager", service.activeManifest().instanceId());
+            assertEquals("active", verifier.status().state());
+            pending();
+            hot.refresh();
+            try (var cold = registry()) {
+                cold.refresh();
+                assertEquals(1, cold.platformConfig().releaseSeq());
+                assertEquals(cold.platformConfig(), hot.platformConfig());
+            }
+            assertEquals("active", receiptAndStatus(hot));
+        }
+    }
+
+    private String receiptAndStatus(McpSkillRegistry registry) {
+        receipt(registry);
+        return verifier.status().state();
+    }
+
+    @ParameterizedTest @ValueSource(booleans = {false, true})
+    void revokedUpgradeRequiresFreshEvaluationAndEveryTarget(boolean revertBinary) throws Exception {
+        pending();
+        activate();
+        connect(true);
+        String build = "c".repeat(64);
+        try (var registry = registry()) {
+            registry.refresh();
+            var active = service.activeManifest();
+            observed = RuntimeReceipt.from(registry.runtimeState(), "gw-east", build,
+                    active.searchProvider(), active.policy(), active.model());
+            assertTrue(PlatformManifests.sameReleaseNewBuild(active, observed));
+            service.revokeCredential(ID, "admin", "s");
+            registry.refresh();
+            evaluatorBuild = revertBinary ? BUILD : build;
+            observed = RuntimeReceipt.from(registry.runtimeState(), "gw-east", evaluatorBuild,
+                    active.searchProvider(), active.policy(), active.model());
+            var east = verifier.status().instances().stream().filter(r -> r.instanceId().equals("gw-east")).findFirst().orElseThrow();
+            assertEquals("credential_revoked", east.reason());
+            runtime.installation = observed;
+            assertThrows(ResponseStatusException.class, () -> service.confirmBuild(1, build, "admin", "s"));
+            service.rotateCredential(ID, new ConnectionInput(ID, 2, null, null, null, null,
+                    "Authorization", "env:REPLACEMENT", null, true, List.of()), "admin", "s");
+            var view = candidate(WEATHER.replace("{", "{\"recoveryBuild\":\"" + evaluatorBuild + "\","));
+            assertEquals(evaluatorBuild, view.candidate().manifest().buildSha());
+            assertFalse(view.readiness().ready());
+            runRegression(view, suite);
+            var hash = view.candidate().candidateHash();
+            assertTrue(service.readiness(hash).ready(), () -> service.readiness(hash).blockers().toString());
+            var request = new ConfirmRequest(true, "rotation", "repair", "admin", "s", null);
+            runtime.status = new RuntimeManifestClient.Status("pending", List.of(east));
+            assertEquals("", service.release(1).liveHealth().recoveryBuild());
+            assertThrows(ResponseStatusException.class, () -> service.confirmCandidate(hash, request));
+            var west = new RuntimeManifestClient.Receipt("gw-west", "pending", evaluatorBuild, 2,
+                    east.contentHash(), "credential_revoked", 1, east.releaseId());
+            runtime.status = new RuntimeManifestClient.Status("pending", List.of(east, west));
+            var live = service.release(1).liveHealth();
+            assertEquals("", live.availableBuild());
+            assertEquals(evaluatorBuild, live.recoveryBuild());
+            assertEquals(2, service.confirmCandidate(hash, request).seq());
+            registry.refresh();
+            observed = RuntimeReceipt.from(registry.runtimeState(), "gw-east", evaluatorBuild,
+                    active.searchProvider(), active.policy(), active.model());
+            assertEquals("active", verifier.status().state());
+            assertEquals(3, observed.sources().getFirst().revision());
+            runtime.status = new RuntimeManifestClient.Status("active", List.of("gw-east", "gw-west").stream()
+                    .map(id -> new RuntimeManifestClient.Receipt(id, "active", evaluatorBuild, 3,
+                            observed.contentHash(), "", 2, observed.releaseId())).toList());
+            assertEquals("active", service.refreshReceipts(2).status());
+            assertTrue(store.revocationWatermarks().containsKey(ID));
+            assertTrue(store.release(2).events().stream().anyMatch(e -> "credential_recovery".equals(e.type())));
+        }
+    }
+
     private void pending() throws Exception {
         setupWeatherSkill();
         suite = suiteHash();
