@@ -1098,7 +1098,7 @@ class SkillPlatformV1Test {
         var before = service.desiredManifest();
         try (var db = legacy.connect(); var sql = db.createStatement()) {
             sql.execute("CREATE TRIGGER fail_recovery BEFORE INSERT ON settings " +
-                    "WHEN NEW.key='platform_chat_prompt' BEGIN SELECT RAISE(ABORT,'probe'); END");
+                    "WHEN NEW.key='platform_release_prompt_3_chat' BEGIN SELECT RAISE(ABORT,'probe'); END");
             assertThrows(IllegalStateException.class, () -> service.recoverRelease(2,
                     new RecoverRequest(true, "恢复车窗", "admin", "session")));
             assertEquals(2, store.latestReleaseSeq());
@@ -1449,7 +1449,7 @@ class SkillPlatformV1Test {
         var base = service.activeManifest();
         var car = vehicleCandidate().manifest().withRelease(1, "windows");
         projectPending(car, null, base.contentHash());
-        var manifests = new PlatformManifests(store, runtime, null);
+        var manifests = new PlatformManifests(store, runtime);
         var transitions = new ReleaseTransitions(store, manifests);
         var members = runtime.instanceIds();
         var bodies = List.of(canonical(car), canonical(base), "", canonical(base.withRelease(0, "foreign")),
@@ -1566,7 +1566,7 @@ class SkillPlatformV1Test {
         var initial = service.activeManifest();
         var car = activateVehicleRelease();
         var row = store.release(1);
-        var evidence = new ReleaseEvidence(store, new PlatformManifests(store, runtime, null));
+        var evidence = new ReleaseEvidence(store, new PlatformManifests(store, runtime));
         // Each field independently holds the committed value, predecessor, absence or a conflict.
         var fields = List.of("platform_active_manifest", "platform_desired_manifest", "platform_active_release_seq",
                 "platform_desired_release_seq", "platform_active_release_id");

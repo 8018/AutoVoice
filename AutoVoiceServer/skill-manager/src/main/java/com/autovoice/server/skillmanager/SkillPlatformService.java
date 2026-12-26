@@ -40,7 +40,7 @@ public final class SkillPlatformService implements AutoCloseable {
         try { new StudioStore(legacy); } catch (Exception e) { throw new IllegalStateException("studio schema", e); }
         this.compiler = new SkillManifestCompiler(store);
         this.migrator = new SkillPlatformMigrator(legacy, store, compiler, clock);
-        this.manifests = new PlatformManifests(store, runtime, compiler);
+        this.manifests = new PlatformManifests(store, runtime);
         SkillWebhookNotifier effectiveNotifier = notifier == null ? id -> {} : notifier;
         EvaluationSuiteStore suites = new EvaluationSuiteStore(legacy);
         this.previewService = new SkillPlatformPreviewService(manifests, store, compiler, suites, clock);
@@ -88,7 +88,7 @@ public final class SkillPlatformService implements AutoCloseable {
 
     // ---------- catalog / workspace / lifecycle delegation ----------
 
-    public WorkspaceView workspace() { return catalog.workspace(); }
+    public WorkspaceView workspace() { return legacy.transaction(catalog::workspace); }
     public List<SkillSummary> skillsForApi() { return catalog.skillsForApi(); }
     public SkillDetail skillDetail(String id) { return catalog.skillDetail(id); }
     public List<ConnectionView> connections() { return sources.connections(); }
@@ -112,9 +112,9 @@ public final class SkillPlatformService implements AutoCloseable {
         return sources.revokeCredential(connectionId, actor, sessionId);
     }
     public PromptState savePrompt(String scope, String value, Integer baseRevision, String actor) {
-        return catalog.savePrompt(scope, value, baseRevision, actor);
+        return legacy.transaction(() -> catalog.savePrompt(scope, value, baseRevision, actor));
     }
-    public PromptState promptState(String scope) { return catalog.promptState(scope); }
+    public PromptState promptState(String scope) { return legacy.transaction(() -> catalog.promptState(scope)); }
 
     // ---------- cases / preview delegation ----------
 

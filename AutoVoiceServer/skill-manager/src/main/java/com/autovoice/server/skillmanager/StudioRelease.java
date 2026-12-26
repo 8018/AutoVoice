@@ -268,38 +268,51 @@ final class StudioRelease {
                 expected=r.getString(1);
                 ids=List.of(JSON.readValue(r.getString(2),String[].class));
             }
-            var receipts=new ArrayList<>(status.instances());
-            for (var target:ids) if(receipts.stream().noneMatch(i->target.equals(i.instanceId())))
-                receipts.add(new RuntimeManifestClient.Receipt(target,"unverified","",0,"","missing_instance"));
-            long matches=receipts.stream().filter(i->"active".equals(i.state()) && expected.equals(i.contentHash())).count();
-            String state=matches==receipts.size() && matches>0 && "active".equals(status.state()) ? "active" :
-                    matches>0 || "partial".equals(status.state()) ? "partial" :
-                    "unverified".equals(status.state()) ? "unverified":"pending";
+            var result=observe(expected,ids,status);
             try(var update=c.prepareStatement("""
                     UPDATE studio_release_targets SET status=?,instances=? WHERE review_seq=?
                     AND (SELECT value FROM settings WHERE key='studio_release')=?
                     """)) {
-                update.setString(1,state);update.setString(2,JSON.writeValueAsString(receipts));
+                update.setString(1,result.state());update.setString(2,JSON.writeValueAsString(result.receipts()));
                 update.setLong(3,id);update.setString(4,Long.toString(id));update.executeUpdate();
             }
         }
     }
 
+    private record Observation(String state,List<RuntimeManifestClient.Receipt> receipts) {}
+
+    private static Observation observe(String expected,List<String> ids,RuntimeManifestClient.Status status) {
+        var receipts=new ArrayList<>(status.instances());
+        for (var target:ids) if(receipts.stream().noneMatch(i->target.equals(i.instanceId())))
+            receipts.add(new RuntimeManifestClient.Receipt(target,"unverified","",0,"","missing_instance"));
+        long matches=receipts.stream().filter(i->"active".equals(i.state()) && expected.equals(i.contentHash())).count();
+        String state=matches==receipts.size() && matches>0 && "active".equals(status.state()) ? "active" :
+                matches>0 || "partial".equals(status.state()) ? "partial" :
+                "unverified".equals(status.state()) ? "unverified":"pending";
+        return new Observation(state,List.copyOf(receipts));
+    }
+
     List<Review> reviews() throws SQLException,IOException {
-        refreshReceipts(Long.parseLong(store.getSetting("studio_release").orElse("0")));
+        long current=Long.parseLong(store.getSetting("studio_release").orElse("0"));
+        var status=runtime!=null && current>0 ? runtime.status() : null;
         var list=new ArrayList<Review>();
         try(var c=store.connect();var st=c.createStatement();var rows=st.executeQuery("""
-                SELECT r.*,t.suite_hash,t.baseline_hash,t.candidate_hash,t.status,t.instances,
+                SELECT r.*,t.suite_hash,t.baseline_hash,t.candidate_hash,t.status,t.instances,t.target_ids,
                     (SELECT json_group_array(run_seq ORDER BY run_seq) FROM studio_review_evidence
                      WHERE review_seq=r.seq) AS report_ids FROM studio_reviews r
                 LEFT JOIN studio_release_targets t ON t.review_seq=r.seq ORDER BY r.seq DESC LIMIT 100
                 """)) {
-            while(rows.next()) list.add(new Review(rows.getLong("seq"),rows.getLong("created"),rows.getString("snapshot"),
+            while(rows.next()) {
+                var observed=status!=null && current==rows.getLong("seq") && rows.getString("target_ids")!=null
+                        ? observe(rows.getString("candidate_hash"),
+                            List.of(JSON.readValue(rows.getString("target_ids"),String[].class)),status)
+                        : new Observation(Objects.toString(rows.getString("status"),"unverified"),List.of(JSON.readValue(
+                            Objects.toString(rows.getString("instances"),"[]"),RuntimeManifestClient.Receipt[].class)));
+                list.add(new Review(rows.getLong("seq"),rows.getLong("created"),rows.getString("snapshot"),
                     rows.getString("label"),rows.getLong("applied"),List.of(JSON.readValue(rows.getString("rules"),Draft[].class)),
                     rows.getString("suite_hash"),rows.getString("baseline_hash"),rows.getString("candidate_hash"),
-                    Objects.toString(rows.getString("status"),"unverified"),List.of(JSON.readValue(
-                    Objects.toString(rows.getString("instances"),"[]"),RuntimeManifestClient.Receipt[].class)),
-                    List.of(JSON.readValue(rows.getString("report_ids"),Long[].class))));
+                    observed.state(),observed.receipts(),List.of(JSON.readValue(rows.getString("report_ids"),Long[].class))));
+            }
         }
         return list;
     }

@@ -2,10 +2,8 @@ package com.autovoice.server.skillmanager;
 
 import static com.autovoice.server.skillmanager.SkillPlatformApi.*;
 import static com.autovoice.server.skillmanager.SkillPlatformModel.*;
-import static com.autovoice.server.skillmanager.StudioStore.JSON;
 
 import com.autovoice.server.contracts.skill.RuntimeManifest;
-import java.io.IOException;
 import java.util.*;
 import java.util.function.LongSupplier;
 
@@ -26,8 +24,6 @@ record ReleaseProjection(SkillPlatformStore store, PlatformManifests manifests, 
         store.setSetting("platform_desired_release_seq", Long.toString(seq));
         if ("confirmed".equals(release.status()) && release.confirmedAt() == null)
             store.setReleaseConfirmed(seq, release.createdAt());
-        store.setSetting("platform_business_prompt", business);
-        store.setSetting("platform_chat_prompt", chat);
         projectConnections();
         store.addReleaseEvent(seq, "desired_repaired", "", "", "", Map.of("contentHash", next.contentHash()));
     }
@@ -56,7 +52,7 @@ record ReleaseProjection(SkillPlatformStore store, PlatformManifests manifests, 
         store.setSetting("platform_active_release_id", release.releaseId());
         store.setSetting("platform_desired_manifest", canonical(desired));
         store.setSetting("platform_desired_release_seq", Long.toString(seq));
-        applyReleasePrompts(seq, desired);
+        applyReleasePrompts(desired);
         projectConnections();
         if (release.events().stream().noneMatch(e -> e.type().equals("active"))) {
             store.addReleaseEvent(seq, "active", "", "", "", Map.of("contentHash", desired.contentHash(),
@@ -64,22 +60,30 @@ record ReleaseProjection(SkillPlatformStore store, PlatformManifests manifests, 
         }
     }
 
-    private void applyReleasePrompts(long seq, RuntimeManifest manifest) {
-        String metaJson = store.setting("platform_release_meta_" + seq, "");
-        String business = manifests.promptForManifest(manifest, "business");
-        String chat = manifests.promptForManifest(manifest, "chat");
-        if (!metaJson.isBlank()) {
-            try {
-                var meta = JSON.readTree(metaJson).path("prompts");
-                if (meta.hasNonNull("business")) business = meta.path("business").asText(business);
-                if (meta.hasNonNull("chat")) chat = meta.path("chat").asText(chat);
-            } catch (IOException ignored) {}
+    void pinPrompts(RuntimeManifest next, RuntimeManifest base, Candidate candidate) {
+        legacy.requireTransaction();
+        if (candidate != null && candidate.changes().has("rollbackTo")) {
+            var target = store.release(candidate.changes().path("rollbackTo").asLong(-1));
+            base = target == null ? null : manifests.parseManifest(target.manifestJson());
+            if (base == null || !base.contentHash().equals(next.contentHash()))
+                throw SkillPlatformRules.conflict("回滚清单缺失或不一致");
         }
-        store.setSetting("platform_business_prompt", business);
-        store.setSetting("platform_chat_prompt", chat);
-        // Keep legacy prompt settings in sync for any old read path.
-        store.setSetting("system_prompt", business);
-        store.setSetting("chat_system_prompt", chat);
+        for (String scope : List.of("business", "chat")) {
+            var selection = candidate == null ? null : candidate.dependency().path("promptRevisions").get(scope);
+            int revision = selection == null ? manifests.publishedPrompt(base, scope).revision() : selection.asInt(-1);
+            manifests.verifiedPrompt(scope, revision, manifests.promptForManifest(next, scope));
+            store.setSetting(PlatformManifests.promptKey(next, scope), Integer.toString(revision));
+        }
+    }
+
+    private void applyReleasePrompts(RuntimeManifest manifest) {
+        for (String scope : List.of("business", "chat")) {
+            var prompt = manifests.publishedPrompt(manifest, scope);
+            store.setSetting("platform_" + scope + "_prompt", prompt.effective());
+            store.setSetting("platform_" + scope + "_prompt_raw", prompt.raw());
+            store.setSetting("platform_" + scope + "_active_revision", Integer.toString(prompt.revision()));
+            store.setSetting(scope.equals("business") ? "system_prompt" : "chat_system_prompt", prompt.effective());
+        }
         store.setSetting("studio_prompt", "");
     }
 

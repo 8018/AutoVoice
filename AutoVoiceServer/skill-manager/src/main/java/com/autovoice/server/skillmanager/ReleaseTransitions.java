@@ -67,8 +67,8 @@ record ReleaseTransitions(SkillPlatformStore store, PlatformManifests manifests)
                     || !restored.contentHash().equals(next.contentHash())
                     || !store.release(parent).baseHash().equals(next.contentHash())) throw inconsistent();
         }
-        var business = manifests.promptForManifest(next, "business");
-        var chat = manifests.promptForManifest(next, "chat");
+        var business = manifests.publishedPrompt(next, "business").effective();
+        var chat = manifests.publishedPrompt(next, "chat").effective();
         if (!next.validAllHashes(business, chat)) throw inconsistent();
         return new Checked(release, next, prior, business, chat,
                 next.equals(desired) && Long.toString(seq).equals(pointer));
@@ -95,8 +95,8 @@ record ReleaseTransitions(SkillPlatformStore store, PlatformManifests manifests)
                 : priorManifest(parent);
         if (base == null || !base.contentHash().equals(current.baseHash())
                 || !ReleaseEvidence.activationRecorded(current) || !ReleaseEvidence.acknowledged(current, manifest)
-                || !manifest.validAllHashes(manifests.promptForManifest(manifest, "business"),
-                        manifests.promptForManifest(manifest, "chat"))) throw inconsistent();
+                || !manifest.validAllHashes(manifests.publishedPrompt(manifest, "business").effective(),
+                        manifests.publishedPrompt(manifest, "chat").effective())) throw inconsistent();
         // Hash-indexed artifacts may have been reissued with another release identity.
         if (parent == 0) base = base.withRelease(0, "initial");
         new ReleaseEvidence(store, manifests).requireRepairable(current, manifest, base);

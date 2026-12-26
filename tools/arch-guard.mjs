@@ -9,6 +9,7 @@
  */
 import { execFileSync } from "node:child_process";
 import fs from "node:fs";
+import { checkSizeRatchet } from "./source-size.mjs";
 import os from "node:os";
 import path from "node:path";
 import { fileURLToPath } from "node:url";
@@ -66,72 +67,6 @@ function detectJavaHome() {
     if (fs.existsSync(path.join(studioJbr, "bin", "java.exe"))) return studioJbr;
   }
   return process.env.JAVA_HOME || "";
-}
-
-function walkSourceFiles(dir, out = []) {
-  if (!fs.existsSync(dir)) return out;
-  const skipDirs = new Set(["build", "node_modules", ".gradle", ".kotlin", ".idea", "coverage", "__pycache__"]);
-  for (const entry of fs.readdirSync(dir, { withFileTypes: true })) {
-    if (skipDirs.has(entry.name)) continue;
-    const full = path.join(dir, entry.name);
-    if (entry.isDirectory()) {
-      walkSourceFiles(full, out);
-    } else if (entry.isFile()) {
-      const rel = path.relative(ROOT, full).replaceAll("\\", "/");
-      if (!/\.(kt|java|ts|tsx|py)$/.test(rel)) continue;
-      if (/\/src\/(test|androidTest|testFixtures|testAmap)\//.test(rel)) continue;
-      if (/(\.test\.|Test\.kt$|Test\.java$|Tests\.kt$|Tests\.java$)/.test(rel)) continue;
-      out.push({ full, rel });
-    }
-  }
-  return out;
-}
-
-function checkSizeRatchet() {
-  const ratchetPath = path.join(ROOT, "shared/architecture/size-ratchet.json");
-  const ratchet = JSON.parse(fs.readFileSync(ratchetPath, "utf8"));
-  const defaultMax = ratchet.defaultMaxLines;
-  const d6Targets = new Set([
-    "NavigationResolution.java", "NavigationToolPayloadMapper.java", "NavigationProposalAdapter.java",
-    "NavigationCandidatePolicy.java", "RuntimePlatformFeed.java", "ReleaseTransitions.java", "ReleaseProjection.java",
-    "GatewayTurnCoordinator.java", "McpSkillRegistry.java", "NavigationToolFacade.java",
-    "TelemetryV2QueryService.java", "SkillPlatformService.java", "SkillPlatformStore.java",
-    "SkillPlatformEvaluation.java", "SkillPlatformReleaseCoordinator.java",
-    "ReleaseEvidence.java", "ReleaseQueries.java", "TelemetryV2TurnQueries.java",
-    "McpSessionPool.java", "SkillPlatformSyncLoop.java",
-  ]);
-  const exemptions = ratchet.exemptions || {};
-  const seen = new Set();
-
-  const files = [
-    ...walkSourceFiles(path.join(ROOT, "AutoVoice")),
-    ...walkSourceFiles(path.join(ROOT, "AutoVoiceServer")),
-  ];
-
-  for (const { full, rel } of files) {
-    const content = fs.readFileSync(full, "utf8");
-    const lines = content.length === 0 ? 0 : content.split(/\r?\n/).length;
-    const limit = Object.hasOwn(exemptions, rel) ? exemptions[rel] :
-      d6Targets.has(path.basename(rel)) ? Math.min(600, defaultMax) : defaultMax;
-    if (Object.hasOwn(exemptions, rel)) seen.add(rel);
-    if (lines > limit) {
-      fail(
-        "ARCH-GUARD-R01",
-        `${rel} has ${lines} lines (limit ${limit}).`,
-        "Split responsibilities into smaller cohesive classes instead of growing large files or raising size-ratchet.json.",
-      );
-    }
-  }
-
-  for (const rel of Object.keys(exemptions)) {
-    if (!seen.has(rel) && !fs.existsSync(path.join(ROOT, rel))) {
-      fail(
-        "ARCH-GUARD-R02",
-        `Stale exemption in shared/architecture/size-ratchet.json: ${rel} no longer exists.`,
-        "Remove the deleted file from shared/architecture/size-ratchet.json.",
-      );
-    }
-  }
 }
 
 function checkNoCrossDirSourceMounts() {
@@ -224,12 +159,15 @@ function checkOneWayRatchetAgainstBase() {
   const baseFreeze = readGitJson(baseRef, "shared/architecture/contracts-freeze.json");
   if (baseFreeze) {
     const currFreeze = JSON.parse(fs.readFileSync(path.join(ROOT, "shared/architecture/contracts-freeze.json"), "utf8"));
-    if (currFreeze.maxTotalContractsTypes > baseFreeze.maxTotalContractsTypes) {
-      fail(
-        "ARCH-GUARD-R13",
-        `contracts-freeze.json maxTotalContractsTypes was loosened (${baseFreeze.maxTotalContractsTypes} -> ${currFreeze.maxTotalContractsTypes}).`,
-        "Do not expand :contracts freeze limits.",
-      );
+    for (const key of ["maxTotalContractsTypes", "maxNamedContractsTypes"]) {
+      if (Object.hasOwn(baseFreeze, key) &&
+          (!Number.isSafeInteger(currFreeze[key]) || currFreeze[key] > baseFreeze[key])) {
+        fail(
+          "ARCH-GUARD-R13",
+          "contracts-freeze.json " + key + " was loosened (" + baseFreeze[key] + " -> " + currFreeze[key] + ").",
+          "Do not remove or expand :contracts freeze limits.",
+        );
+      }
     }
     for (const listKey of [
       "allowedConcreteContractClasses",
@@ -277,7 +215,8 @@ if (!python) {
 
 checkNoCrossDirSourceMounts();
 checkNoCommittedWebBundles();
-checkSizeRatchet();
+checkSizeRatchet(ROOT, fail);
+runCmd("node", ["--test", "tools/source-size.test.mjs"], { silent: true });
 if (checkRatchet) {
   checkOneWayRatchetAgainstBase();
 }
@@ -290,14 +229,21 @@ if (mode === "full") {
   try {
     runCmd(gradlew, ["verifyServerModuleBoundaries", ":app:test", "--tests", "com.autovoice.server.app.ServerArchitectureGuardTest",
       "--tests", "com.autovoice.server.app.ServerPublicApiTest",
+      "--tests", "com.autovoice.server.app.ManagerReadBoundaryTest",
       ":skill-mcp:test", "--tests", "com.autovoice.server.skillmcp.RegistryLifecycleTest",
       "--tests", "com.autovoice.server.skillmcp.PlatformReleaseIdentityTest",
+      "--tests", "com.autovoice.server.skillmcp.CredentialRevocationTest",
       "--tests", "com.autovoice.server.skillmcp.SkillPlatformClientTest",
       ":contracts-invite:test", "--tests", "com.autovoice.server.contracts.invite.ProviderPricingTest",
+      "--tests", "com.autovoice.server.contracts.cost.CostLedgerTest",
+      ":contracts-skill:test", "--tests", "com.autovoice.server.contracts.skill.EvaluationContractTest",
       ":skill-manager:test", "--tests", "com.autovoice.server.skillmanager.PlatformArchitectureTest",
       "--tests", "com.autovoice.server.skillmanager.ReleaseTransitionsTest",
+      "--tests", "com.autovoice.server.skillmanager.ReleaseReadIsolationTest",
+      "--tests", "com.autovoice.server.skillmanager.PublishedConnectionsTest",
       "--tests", "com.autovoice.server.skillmanager.SkillPlatformV1Test",
       "--tests", "com.autovoice.server.skillmanager.SkillPlatformReleaseTest",
+      "--tests", "com.autovoice.server.skillmanager.StudioReleaseEvaluationTest",
       ":contracts:test", "--tests", "com.autovoice.server.contracts.TtsProviderMeterTest",
       "--tests", "com.autovoice.server.contracts.ReplyCompatibilityTest", "--console=plain"], {
       cwd: path.join(ROOT, "AutoVoiceServer"),
@@ -312,6 +258,8 @@ if (mode === "full") {
     runCmd(gradlew, ["verifyArchitecture", ":app:testIflytekDebugUnitTest", "--tests", "com.autovoice.app.ClientArchitectureGuardTest",
       "--tests", "com.autovoice.app.navigation.NavigationEvidenceAdapterTest",
       "--tests", "com.autovoice.app.navigation.NavigationRuntimeTest",
+      "--tests", "com.autovoice.app.navigation.AmapExitPolicyTest",
+      "--tests", "com.autovoice.app.navigation.AmapStartPolicyTest",
       "--tests", "com.autovoice.app.navigation.NavigationDispatchTest",
       "--tests", "com.autovoice.app.NavigationInputParityTest",
       ":business:test", "--tests", "com.autovoice.business.ContentEpochTest.retiredPortCannotUseAnotherLeasesEpoch",
@@ -320,6 +268,7 @@ if (mode === "full") {
       "--tests", "com.autovoice.business.navigation.NavigationInputSessionTest",
       "--tests", "com.autovoice.business.navigation.NavigationMapPortContractTest",
       "--tests", "com.autovoice.business.navigation.NavigationTimingTest",
+      "--tests", "com.autovoice.business.navigation.NavigationMapLifecycleTest",
       "--tests", "com.autovoice.business.navigation.NavigationRouteVoiceCommandTest",
       "--tests", "com.autovoice.business.navigation.RoutePreparationTest",
       ":common:test", "--tests", "com.autovoice.common.GatewayStreamDecoderTest",
@@ -328,6 +277,7 @@ if (mode === "full") {
       env: javaEnv,
       shell: IS_WIN,
     });
+    runCmd("node", ["tools/test-android-boundaries.mjs"], { env: javaEnv });
   } catch (err) {
     fail("ARCH-GUARD-A99", `Android architecture guard failed: ${err.message}`, "Inspect the Gradle/ClientArchitectureGuardTest error above and fix the violating dependency or import.");
   }

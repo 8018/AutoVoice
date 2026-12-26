@@ -5,7 +5,6 @@ import static com.autovoice.server.skillmanager.SkillPlatformModel.*;
 import static com.autovoice.server.skillmanager.StudioStore.JSON;
 
 import com.autovoice.server.contracts.skill.RuntimeManifest;
-import com.fasterxml.jackson.databind.node.ObjectNode;
 import java.io.IOException;
 import java.util.*;
 
@@ -13,12 +12,10 @@ import java.util.*;
 final class PlatformManifests {
     private final SkillPlatformStore store;
     private final RuntimeManifestClient runtime;
-    private final SkillManifestCompiler compiler;
 
-    PlatformManifests(SkillPlatformStore store, RuntimeManifestClient runtime, SkillManifestCompiler compiler) {
+    PlatformManifests(SkillPlatformStore store, RuntimeManifestClient runtime) {
         this.store = store;
         this.runtime = runtime;
-        this.compiler = compiler;
     }
 
     boolean readOnlyAuthorized() {
@@ -94,22 +91,61 @@ final class PlatformManifests {
         return def;
     }
 
-    String rawPrompt(String scope) {
-        String raw = store.setting("platform_" + scope + "_prompt_raw", null);
-        if (raw != null) return raw;
-        int revision = activePromptRevision(scope);
-        if (revision > 0) {
-            String value = store.promptValue(scope, revision);
-            if (value != null) return value;
+    record Prompt(int revision, String raw, String effective) {}
+
+    // Release identity selects a revision even if a later draft has identical text.
+    // Old databases have no per-release pointer. Match history against the manifest,
+    // never against the newest draft or the mutable desired projection.
+    Prompt publishedPrompt(RuntimeManifest manifest, String scope) {
+        String effective = promptForManifest(manifest, scope);
+        if (manifest != null) {
+            String hash = "chat".equals(scope) ? manifest.chatPromptHash() : manifest.promptHash();
+            if (!RuntimeManifest.sha256(effective).equals(hash))
+                throw SkillPlatformRules.conflict("提示词与发布清单不一致");
+            String pinned = store.setting(promptKey(manifest, scope), "");
+            if (!pinned.isEmpty()) {
+                try {
+                    int revision = Integer.parseInt(pinned);
+                    return verifiedPrompt(scope, revision, effective);
+                } catch (NumberFormatException e) {
+                    throw SkillPlatformRules.conflict("发布提示词版本无效");
+                }
+            }
         }
-        return "";
+        var history = store.promptRevisions(scope);
+        String active = store.setting("platform_" + scope + "_active_revision", "");
+        Prompt first = null;
+        for (var row : history) {
+            int revision = ((Number) row.get("revision")).intValue();
+            String value = (String) row.get("value");
+            if (!effective.equals(expand(scope, value))) continue;
+            var match = new Prompt(revision, value, effective);
+            if (active.equals(Integer.toString(revision))) return match;
+            if (first == null) first = match;
+        }
+        return first != null ? first : new Prompt(0, effective.equals(expand(scope, "")) ? "" : effective, effective);
     }
 
-    int activePromptRevision(String scope) {
-        String key = "platform_" + scope + "_active_revision";
-        try { return Integer.parseInt(store.setting(key, "0")); }
-        catch (NumberFormatException e) { return 0; }
+    static String promptKey(RuntimeManifest manifest, String scope) {
+        return "platform_release_prompt_" + manifest.releaseSeq() + "_" + scope;
     }
+
+    Prompt verifiedPrompt(String scope, int revision, String effective) {
+        String raw = revision == 0 ? (effective.equals(expand(scope, "")) ? "" : effective)
+                : store.promptValue(scope, revision);
+        if (raw == null || !effective.equals(expand(scope, raw)))
+            throw SkillPlatformRules.conflict("发布提示词版本与内容不一致");
+        return new Prompt(revision, raw, effective);
+    }
+
+    private static String expand(String scope, String raw) {
+        if (!raw.isBlank()) return raw;
+        return "chat".equals(scope) ? SkillManifestCompiler.CHAT_DEFAULT : SkillManifestCompiler.BUSINESS_DEFAULT;
+    }
+
+    String rawPrompt(String scope) { return publishedPrompt(activeManifest(), scope).raw(); }
+
+    int activePromptRevision(String scope) { return publishedPrompt(activeManifest(), scope).revision(); }
 
     int latestPromptRevision(String scope) {
         var revisions = store.promptRevisions(scope);
@@ -119,13 +155,13 @@ final class PlatformManifests {
     void ensureInitialArtifacts() {
         var active = activeManifest();
         if (active == null) return;
-        if (manifestForHash(active.contentHash()) == null) {
+        if (store.setting("platform_prompts_by_manifest_" + active.contentHash(), "").isBlank()) {
             String business = store.setting("platform_business_prompt",
                     store.setting("platform_business_prompt_raw", ""));
             String chat = store.setting("platform_chat_prompt", store.setting("platform_chat_prompt_raw", ""));
             if (business.isBlank()) business = SkillManifestCompiler.BUSINESS_DEFAULT;
             if (chat.isBlank()) chat = SkillManifestCompiler.CHAT_DEFAULT;
-            storeManifestArtifacts(active, business, chat);
+            if (active.validAllHashes(business, chat)) storeManifestArtifacts(active, business, chat);
         }
         if (store.setting("platform_business_prompt_raw", null) == null) {
             store.setSetting("platform_business_prompt_raw", rawPrompt("business"));
@@ -190,43 +226,17 @@ final class PlatformManifests {
             store.setSetting("platform_active_manifest", canonical(installed));
             return;
         }
-        ObjectNode changes = JSON.createObjectNode();
-        changes.put("initial", true);
-        var tools = changes.putArray("tools");
-        for (var sources : List.of(active.sources(), active.chatSources())) {
-            for (var source : sources) {
-                for (var tool : source.tools()) {
-                    tools.addObject().put("connectionId", source.id()).put("name", tool.name());
-                }
-            }
-        }
-        var connections = changes.putArray("connections");
-        for (var c : store.connections()) connections.add(c.id());
-        changes.putArray("prompts").add("business").add("chat");
-        var skills = changes.putArray("skills");
-        for (var skill : active.skills()) {
-            skills.addObject().put("id", skill.id()).put("revision", skill.revision()).put("action", "update");
-        }
-        String businessRaw = rawPrompt("business");
-        String chatRaw = rawPrompt("chat");
-        var compiled = compiler.compile(null, businessRaw, chatRaw, changes, 0, "initial",
-                installed.buildSha(), installed.searchProvider(), installed.policy(),
-                installed.model(), installed.snapshotVersion());
-        if (!compiled.blockers().isEmpty()) return;
-        var manifest = compiled.manifest();
+        // First gateway handshake. Preserve the migrated catalogue and prompt artifacts,
+        // even if drafts were saved while the gateway was offline.
+        if (installed.releaseSeq() != 0 || !installed.intact() || !"ok".equals(installed.lastRefreshStatus())
+                || !(installed.releaseId().isEmpty() || "initial".equals(installed.releaseId()))) return;
+        String business = promptForManifest(active, "business");
+        String chat = promptForManifest(active, "chat");
+        var manifest = RuntimeManifest.create("manager", installed.buildSha(), installed.snapshotVersion(), 0L,
+                "ok", business, chat, active.sources(), active.chatSources(), active.skills(), active.routes(),
+                active.grants(), active.capabilities(), active.bindings(), installed.searchProvider(),
+                installed.policy(), installed.model(), 0, "initial");
+        storeManifestArtifacts(manifest, business, chat);
         store.setSetting("platform_active_manifest", canonical(manifest));
-        store.setSetting("platform_active_release_seq", "0");
-        store.setSetting("platform_active_release_id", "initial");
-        store.setSetting("platform_business_prompt", compiled.businessPrompt());
-        store.setSetting("platform_chat_prompt", compiled.chatPrompt());
-        store.setSetting("platform_business_prompt_raw", businessRaw);
-        store.setSetting("platform_chat_prompt_raw", chatRaw);
-        store.setSetting("platform_manifest_by_hash_" + manifest.contentHash(), canonical(manifest));
-        store.setSetting("platform_prompts_by_manifest_" + manifest.contentHash(),
-                canonical(Map.of("business", compiled.businessPrompt(), "chat", compiled.chatPrompt())));
-        store.setSetting("platform_release_meta_0", canonical(Map.of(
-                "prompts", Map.of("business", compiled.businessPrompt(), "chat", compiled.chatPrompt()),
-                "candidateHash", manifest.contentHash(), "baselineHash", "",
-                "dependencyHash", compiled.dependencyHash())));
     }
 }

@@ -82,6 +82,7 @@ class InviteJointWssTest implements VoiceAccess {
                 @Override public void callStart(Call call) { pending.set(call); }
             }).build();
     ServletWebServerApplicationContext context;
+    @TempDir Path dir;
     Path database;
     SqliteInviteStore store;
     DeepSeekLlmProvider model;
@@ -131,7 +132,7 @@ class InviteJointWssTest implements VoiceAccess {
         return store.reserve(id, attempt, quote);
     }
 
-    @BeforeEach void open(@TempDir Path dir, TestInfo info) throws Exception {
+    @BeforeEach void open(TestInfo info) throws Exception {
         System.out.println("WSS " + info.getDisplayName());
         database = dir.resolve("db");
         store = new SqliteInviteStore(database, Clock.fixed(java.time.Instant.now(), java.time.ZoneOffset.UTC), 100, 4, 200, 5);
@@ -170,16 +171,30 @@ class InviteJointWssTest implements VoiceAccess {
     @AfterEach void stop() throws Exception {
         release.complete(null);
         for (Peer peer : peers) peer.socket.close(1000, "");
-        if (gateway != null) gateway.close();
-        if (context != null) context.close();
-        if (model != null) model.close();
-        upstream.shutdown();
-        http.connectionPool().evictAll();
+        try {
+            CompletableFuture.allOf(peers.stream().map(peer -> peer.terminated)
+                    .toArray(CompletableFuture[]::new)).get(5, SECONDS);
+        } finally {
+            for (Peer peer : peers) if (!peer.terminated.isDone()) peer.socket.cancel();
+            if (gateway != null) gateway.close();
+            if (context != null) context.close();
+            if (model != null) model.close();
+            upstream.shutdown();
+            http.connectionPool().evictAll();
+            http.dispatcher().executorService().shutdown();
+        }
+    }
+
+    @AfterAll static void closeClient() {
+        if (client == null) return;
+        client.dispatcher().executorService().shutdown();
+        client.connectionPool().evictAll();
     }
 
     class Peer extends WebSocketListener {
         final Queue<String> received = new ConcurrentLinkedQueue<>();
         final BlockingQueue<JsonNode> inbox = new LinkedBlockingQueue<>();
+        final CompletableFuture<Void> terminated = new CompletableFuture<>();
         final CompletableFuture<String> closed = new CompletableFuture<>();
         final WebSocket socket;
         final JsonNode ready;
@@ -228,7 +243,11 @@ class InviteJointWssTest implements VoiceAccess {
             try { inbox.add(json.readTree(text)); }
             catch (IOException e) { closed.completeExceptionally(e); }
         }
-        @Override public void onFailure(WebSocket ws, Throwable t, Response r) { closed.completeExceptionally(t); }
+        @Override public void onFailure(WebSocket ws, Throwable t, Response r) {
+            closed.completeExceptionally(t);
+            terminated.complete(null);
+        }
+        @Override public void onClosed(WebSocket ws, int code, String reason) { terminated.complete(null); }
         @Override public void onClosing(WebSocket ws, int code, String reason) {
             ws.close(1000, "");
             closed.complete(reason);

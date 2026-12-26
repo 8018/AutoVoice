@@ -123,16 +123,20 @@ final class SkillManifestCompiler {
         String businessRaw = baseBusinessRaw == null ? "" : baseBusinessRaw;
         String chatRaw = baseChatRaw == null ? "" : baseChatRaw;
 
+        var promptRevisions = JSON.createObjectNode();
         // Prompt changes are candidates until confirmed as part of this release.
         for (String scope : stringChanges(changes.path("prompts"))) {
             String value = null;
             if ("business".equals(scope) || "chat".equals(scope)) {
                 var candidate = store.promptCandidate(scope);
                 if (candidate != null) value = candidate.value();
-                if (value == null) {
-                    var revisions = store.promptRevisions(scope);
-                    if (!revisions.isEmpty()) value = String.valueOf(revisions.getLast().get("value"));
-                }
+                var revisions = store.promptRevisions(scope);
+                if (!revisions.isEmpty()) {
+                    var latest = revisions.getLast();
+                    if (value == null) value = String.valueOf(latest.get("value"));
+                    if (!value.equals(latest.get("value"))) blockers.add("stale_prompt:" + scope);
+                    promptRevisions.put(scope, ((Number) latest.get("revision")).intValue());
+                } else blockers.add("missing_prompt_revision:" + scope);
             }
             if (value == null) { blockers.add("missing_prompt:" + scope); continue; }
             if ("business".equals(scope)) businessRaw = value;
@@ -280,6 +284,7 @@ final class SkillManifestCompiler {
         }
         var toolDeps = dependency.putObject("tools");
         new TreeMap<>(toolRevisionKeys).forEach(toolDeps::put);
+        if (!promptRevisions.isEmpty()) dependency.set("promptRevisions", promptRevisions);
         dependency.set("changes", changes);
         dependency.set("routes", JSON.valueToTree(sortedRoutes));
         dependency.set("prompts", JSON.valueToTree(Map.of("business", businessPrompt, "chat", chatPrompt)));

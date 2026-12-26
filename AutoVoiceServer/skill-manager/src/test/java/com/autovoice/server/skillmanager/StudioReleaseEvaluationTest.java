@@ -479,6 +479,14 @@ class StudioReleaseEvaluationTest {
         assertEquals("partial",ctl.reviews().getFirst().status());
         removed=false;
         assertEquals("active",ctl.reviews().getFirst().status());
+        try (var db=live.connect(); var sql=db.prepareStatement(
+                "SELECT status FROM studio_release_targets WHERE review_seq=?")) {
+            sql.setLong(1,rollback.seq());
+            try (var rows=sql.executeQuery()) {
+                assertTrue(rows.next());
+                assertEquals("partial",rows.getString(1),"GET must not persist observed receipts");
+            }
+        }
         assertEquals("",config.gatewayPrompt());
         assertEquals(List.of("system-prompt","system-prompt"),fired);
     }

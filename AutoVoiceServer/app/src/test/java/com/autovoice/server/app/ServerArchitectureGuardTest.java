@@ -365,7 +365,7 @@ class ServerArchitectureGuardTest {
     @Test void releaseQueriesCannotIssueCommands() {
         Path path = Path.of(System.getProperty("server.api.skill-manager"));
         var classes = new ClassFileImporter().importPath(path);
-        var reads = Set.of("ReleaseQueries", "ReleaseEvidence", "RuntimePlatformFeed", "ReleaseTransitions");
+        var reads = Set.of("ReleaseQueries", "ReleaseEvidence", "RuntimePlatformFeed", "ReleaseTransitions", "PublishedConnections");
         var seen = new HashSet<String>();
         for (var type : classes) {
             for (var call : type.getMethodCallsFromSelf()) {
@@ -393,12 +393,16 @@ class ServerArchitectureGuardTest {
                 boolean forbidden = Set.of("ReleaseProjection", "SkillPlatformReleaseCoordinator",
                         "SkillWebhookNotifier", "SkillPlatformService").contains(owner)
                         || ("PlatformManifests".equals(owner) && !Set.of("activeManifest", "activeReleaseSeq",
-                        "manifestForHash", "migrationAllowed", "parseManifest", "promptForManifest").contains(method))
+                        "manifestForHash", "migrationAllowed", "parseManifest", "promptForManifest", "publishedPrompt").contains(method))
                         || ("RuntimeManifestClient".equals(owner) && !Set.of("instanceIds", "status").contains(method))
                         || call.getTargetOwner().getPackageName().equals("java.sql")
                         || (owner.endsWith("Store") && !Set.of("legacy", "transaction", "requireTransaction",
                         "release", "releases", "latestReleaseSeq", "releaseWatermark", "setting", "connections")
-                        .contains(method));
+                        .contains(method) && !(owner.equals("SkillPlatformStore")
+                            && (type.getSimpleName().equals("PublishedConnections")
+                                && Set.of("connectionRevision", "revocationWatermarks").contains(method)
+                                || type.getSimpleName().equals("RuntimePlatformFeed")
+                                && method.equals("revocationWatermarks"))));
                 assertTrue(!forbidden, () -> "[ARCH-GUARD-S24] " + call.getDescription()
                         + " Remediation: keep release reads free of commands and projection writes.");
             }
