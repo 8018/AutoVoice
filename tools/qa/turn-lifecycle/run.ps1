@@ -104,6 +104,13 @@ try {
         if ($server -eq $baseline) {
             $probe = $probe.Replace('businesscatalog.speech.OnlineSpeechProvider','contracts.OnlineSpeechProvider')
         }
+        $qwen = 'cloud/AutoVoiceServer/speech-qwen-omni/src/main/java/com/autovoice/server/speechqwenomni/QwenOmniSpeechProvider.java'
+        if (!(Select-String -Quiet -SimpleMatch 'public static QwenOmniSpeechProvider create(' $qwen)) {
+            $probe = $probe -replace '(?m)^val agentRuntime = .*$', ''
+            $probe = $probe.Replace('QwenOmniSpeechProvider.create(', 'QwenOmniSpeechProvider(').
+                Replace('com.autovoice.server.agentloop.ModelToolPolicy.NONE', 'OkHttpClient.Builder().proxy(java.net.Proxy.NO_PROXY).build()').
+                Replace(', agentRuntime)', ')').Replace('agentRuntime.close()', '')
+        }
         Set-Content TurnLifecycleIT.kt $probe -Encoding utf8
         $adapter = if ($client -eq $baseline -or $Suite -eq 'smoke') { 'Legacy' } else { 'Terminal' }
         Copy-Item "$PSScriptRoot/${adapter}Client.kt" ClientAdapter.kt
