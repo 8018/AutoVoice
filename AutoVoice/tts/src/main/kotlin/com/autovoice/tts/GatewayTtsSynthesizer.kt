@@ -5,6 +5,8 @@ import com.autovoice.common.api.GatewayTransportException
 import com.autovoice.common.api.TtsGatewayPort
 import com.autovoice.voicecore.AudioReply
 import com.autovoice.voicecore.StreamingAudioReply
+import kotlinx.coroutines.currentCoroutineContext
+import kotlinx.coroutines.ensureActive
 import kotlinx.coroutines.coroutineScope
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
@@ -36,23 +38,36 @@ class GatewayTtsSynthesizer(
             val listener = port.onPcm(id) {
                 if (it.connectionEpoch == epoch) pcm.accept(it)
             }
-            val hook = port.onEpochClosed(epoch) { _, error -> pcm.fail(error) }
+            val disconnected = java.util.concurrent.atomic.AtomicBoolean()
             val deadline = launch {
                 delay(remaining)
                 pcm.fail(IllegalStateException("PCM transfer timeout"))
             }
+            var hook: AutoCloseable? = null
             try {
+                hook = port.onEpochClosed(epoch) { _, error ->
+                    disconnected.set(true)
+                    pcm.fail(error)
+                }
+                if (disconnected.get()) return@coroutineScope null
                 port.sendPcmTtsRequest(text, id, turnId.takeIf(String::isNotBlank), epoch = epoch)
                 // Don't signal playback STARTED until actual PCM has arrived.
                 val reply = pcm.first.await()
-                if (port.requireEpoch() != epoch) return@coroutineScope null
+                if (port.requireEpoch() != epoch || disconnected.get()) return@coroutineScope null
+                currentCoroutineContext().ensureActive()
                 play(reply)
                 pcm.cachedAudio(text)
             } finally {
                 deadline.cancel()
-                hook.close()
-                listener.unregister()
-                pcm.fail(IllegalStateException("PCM playback stopped"))
+                try {
+                    hook?.close()
+                } finally {
+                    try {
+                        listener.unregister()
+                    } finally {
+                        pcm.fail(IllegalStateException("PCM playback stopped"))
+                    }
+                }
             }
         }
     }

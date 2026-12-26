@@ -1,0 +1,133 @@
+/* ---------- Payload inspector + raw table ---------- */
+
+.inspector {
+  display: flex;
+  flex-direction: column;
+  gap: 9px;
+  padding: 13px;
+  border: 1px solid var(--line);
+  border-radius: 12px;
+  background: var(--surface-2);
+}
+
+.inspector-head {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: flex-start;
+  justify-content: space-between;
+  gap: 8px 12px;
+}
+
+.inspector-title {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 6px 7px;
+  font-size: 12px;
+}
+
+.inspector-title strong {
+  font-size: 12.5px;
+}
+
+.inspector-actions {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 7px;
+}
+
+.inspector-meta {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(205px, 1fr));
+  gap: 7px 12px;
+  margin: 0;
+}
+
+.inspector-meta > div {
+  min-width: 0;
+}
+
+.inspector-meta dt {
+  color: var(--muted);
+  font-family: "Cascadia Code", Consolas, monospace;
+  font-size: 9.5px;
+  letter-spacing: 0.02em;
+}
+
+.inspector-meta dd {
+  margin: 1px 0 0;
+  font-size: 11px;
+  line-height: 1.45;
+  overflow-wrap: anywhere;
+}
+
+.inspector-payload-head {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  color: var(--ink);
+  font-size: 11px;
+  font-weight: 650;
+}
+
+.json-block {
+  max-height: 420px;
+  margin: 0;
+  padding: 11px 12px;
+  overflow: auto;
+  border: 1px solid var(--line);
+  border-radius: 9px;
+  background: color-mix(in srgb, var(--ink) 4%, var(--surface));
+  color: var(--ink);
+  font-family: "JetBrains Mono", "Cascadia Code", Consolas, ui-monospace, monospace;
+  font-size: 11px;
+  line-height: 1.55;
+  tab-size: 2;
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
+}
+
+.inspector-full-event summary {
+  color: var(--muted);
+  font-size: 11px;
+  cursor: pointer;
+}
+
+.inspector-full-event .json-block {
+  margin-top: 6px;
+}
+
+.raw-events {
+  display: flex;
+  flex-direction: column;
+  gap: 9px;
+}
+
+.raw-toolbar {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  font-size: 10.5px;
+}
+
+.raw-stage {
+  font-weight: 600;
+}
+
+.raw-result {
+  font-weight: 560;
+}
+
+.raw-noninfo td {
+  background: color-mix(in srgb, var(--warning) 4%, transparent);
+}
+
+.raw-table .linkish {
+  font-size: 11.5px;
+  font-weight: 600;
+}

@@ -1,6 +1,9 @@
 package com.autovoice.tts
 
 import com.autovoice.common.api.TtsGatewayPort
+import com.autovoice.common.api.GatewayTransportException
+import com.autovoice.common.api.PcmEvent
+import com.autovoice.common.api.SpeechSubscription
 import com.autovoice.common.GatewayBridge
 import com.autovoice.common.GatewayProtocolSender
 import com.autovoice.common.ttsGatewayPort
@@ -19,6 +22,68 @@ import org.junit.jupiter.api.Assertions.assertFalse
 import org.junit.jupiter.api.Test
 
 class GatewayTtsSynthesizerTest {
+    private class Stream(private val mode: String) : TtsGatewayPort {
+        var unregisters = 0
+        var closes = 0
+        var sends = 0
+        private lateinit var frames: (PcmEvent) -> Unit
+        lateinit var disconnect: () -> Unit
+        override val supportsPcmTts = true
+        override suspend fun ensureReady() = Unit
+        override fun requireEpoch() = 7L
+        override fun onPcm(segmentId: String, listener: (PcmEvent) -> Unit): SpeechSubscription {
+            frames = listener
+            return SpeechSubscription { unregisters++ }
+        }
+        override fun onEpochClosed(epoch: Long, onClosed: (Long, Throwable) -> Unit): AutoCloseable {
+            disconnect = { onClosed(epoch, GatewayTransportException("retired")) }
+            if (mode == "throw") throw GatewayTransportException("retired during registration")
+            if (mode == "register") disconnect()
+            return AutoCloseable { closes++ }
+        }
+        override fun sendPcmTtsRequest(text: String, ttsId: String, turnId: String?, epoch: Long) {
+            sends++
+            frames(PcmEvent.Samples(epoch - 1, ttsId, 0, ByteArray(MIN_SPEECH_BYTES)))
+            frames(PcmEvent.Samples(epoch, ttsId, 0, ByteArray(MIN_SPEECH_BYTES)))
+            if (mode == "first") disconnect()
+        }
+        override suspend fun requestAudioTts(text: String, ttsId: String, turnId: String?, epoch: Long): AudioReply =
+            error("unexpected WAV request")
+    }
+
+    @Test fun retiredPcmRegistrationAndFirstFrameCannotStartPlayback() = runTest {
+        for (mode in listOf("throw", "register", "first")) {
+            val port = Stream(mode)
+            val result = runCatching {
+                GatewayTtsSynthesizer(port).synthesizeForPlayback("text", "turn") { error("retired playback") }
+            }
+            if (mode == "throw") assertEquals(GatewayTransportException::class, result.exceptionOrNull()!!::class)
+            else assertNull(result.getOrThrow())
+            assertEquals(if (mode == "throw") 0 else 1, port.closes)
+            assertEquals(if (mode == "first") 1 else 0, port.sends)
+            assertEquals(1, port.unregisters)
+        }
+    }
+
+    @Test fun firstFrameCancellationAndDisconnectReleaseBothHandlesOnce() = runTest {
+        for (cancelFirst in listOf(true, false)) {
+            val port = Stream("play")
+            val playing = CompletableDeferred<Unit>()
+            val job = async {
+                GatewayTtsSynthesizer(port).synthesizeForPlayback("text", "turn") {
+                    playing.complete(Unit)
+                    awaitCancellation()
+                }
+            }
+            playing.await()
+            if (cancelFirst) job.cancel()
+            port.disconnect()
+            job.cancelAndJoin()
+            assertEquals(1, port.closes)
+            assertEquals(1, port.unregisters)
+        }
+    }
+
     @Test
     fun `full news audio can arrive after the old five second limit`() = runTest {
         val audio = AudioReply("audio/wav", ByteArray(1_581_934), "深圳新闻")

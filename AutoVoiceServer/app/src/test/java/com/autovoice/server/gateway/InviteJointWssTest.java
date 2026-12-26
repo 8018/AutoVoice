@@ -531,7 +531,38 @@ class InviteJointWssTest implements VoiceAccess {
         }, () -> state.travelReady.put("travel", permit)));
         var payload = Map.of("utteranceId", "travel", "segmentId", "s");
         var timer = (ScheduledThreadPoolExecutor) ReflectionTestUtils.getField(gateway, "scheduler");
+        // Keep the real shared queue. Count only handles created for this operation,
+        // including any duplicate that has already been cancelled or dequeued.
+        var alarms = new CopyOnWriteArrayList<ScheduledFuture<?>>();
+        var observer = new ScheduledThreadPoolExecutor(1) {
+            @Override public ScheduledFuture<?> schedule(Runnable task, long delay, TimeUnit unit) {
+                var handle = timer.schedule(task, delay, unit);
+                if (task instanceof GatewayStreamEndpoint.TravelTimeout timeout && timeout.operations() == ops)
+                    alarms.add(handle);
+                return handle;
+            }
+            @Override public <V> ScheduledFuture<V> schedule(Callable<V> task, long delay, TimeUnit unit) {
+                return timer.schedule(task, delay, unit);
+            }
+            @Override public boolean remove(Runnable job) { return timer.remove(job); }
+        };
+        ReflectionTestUtils.setField(gateway.streamEndpoint(), "scheduler", observer);
+        try {
+            replayWithLateCleanup(duplicates, timer, state, payload, starts, call, alarms);
+        } finally {
+            ReflectionTestUtils.setField(gateway.streamEndpoint(), "scheduler", timer);
+            observer.shutdownNow();
+        }
+    }
+
+    private void replayWithLateCleanup(int duplicates, ScheduledThreadPoolExecutor timer, GatewayConnection state,
+            Map<String, String> payload, AtomicInteger starts, okhttp3.Call call,
+            List<ScheduledFuture<?>> alarms) throws Exception {
         var existing = Set.copyOf(timer.getQueue());
+        var retention = (GatewayTurnRetention) ReflectionTestUtils.getField(gateway.turnCoordinator(), "retention");
+        retention.schedulePermitCleanup(state, new TurnRef(state.epoch, "previous", "s", null, 1));
+        var unrelated = timer.getQueue().stream().filter(job -> !existing.contains(job)).toList();
+        assertFalse(unrelated.isEmpty());
         int before = frames.get();
         a.send("travel_start", payload);
         until(() -> upstream.getRequestCount() == 4);
@@ -544,10 +575,10 @@ class InviteJointWssTest implements VoiceAccess {
             for (var task : tasks) task.get(3, SECONDS);
         }
         until(() -> frames.get() >= before + duplicates + 1);
-        var alarms = timer.getQueue().stream().filter(task -> !existing.contains(task))
-                .map(task -> (RunnableScheduledFuture<?>) task)
-                .filter(task -> !task.isPeriodic() && task.getDelay(SECONDS) > 40).toList();
         assertEquals(1, alarms.size());
+        assertTrue(timer.getQueue().contains(alarms.getFirst()));
+        assertFalse(unrelated.contains(alarms.getFirst()));
+        assertEquals(4, upstream.getRequestCount());
         System.out.printf("duplicates=%d starts=%d timers=%d%n", duplicates, starts.get(), alarms.size());
         assertEquals(1, starts.get());
         assertEquals(1, gateway.drainStatus().get("travelProducers"));
@@ -556,6 +587,7 @@ class InviteJointWssTest implements VoiceAccess {
         control();
         released(revoke());
         assertTrue(call.isCanceled());
+        assertEquals(1, alarms.size());
         assertTrue(alarms.getFirst().isCancelled());
         assertFalse(timer.getQueue().contains(alarms.getFirst()));
         usage(4, 1, 5);

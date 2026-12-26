@@ -1,19 +1,32 @@
 import fs from "node:fs";
 import path from "node:path";
+import { createHash } from "node:crypto";
+
+// Imported RNNoise tables and SIMD header. Only the audited upstream bytes qualify.
+// A changed file is measured like any other source, even under the same name.
+const upstream = new Map([
+  ["AutoVoice/engine/audio-frontend-legacy/src/main/cpp/vec_avx.h",
+    "8fb02f2f54822e8bf0189c2ccd7e9071d7654d4c0630e2a6a6b15a3accfa7ac2"],
+  ["AutoVoice/engine/audio-frontend-legacy/src/main/cpp/rnnoise_tables.c",
+    "f81353479c6f8912755a4cf5838590c36ba2c523a4a438e4f949743fb4945623"],
+  ["AutoVoice/engine/audio-frontend-legacy/src/main/cpp/rnnoise_data.c",
+    "522b6a64fded05bf85e58c06206eafe57ce7d94f3af58c725b17628b481d7890"],
+]);
 
 function walkSourceFiles(root, dir, out = []) {
   if (!fs.existsSync(dir)) return out;
-  const skipDirs = new Set(["build", "node_modules", ".gradle", ".kotlin", ".idea", "coverage", "__pycache__"]);
+  const skipDirs = new Set([".git", ".cxx", "build", "node_modules", ".gradle", ".kotlin", ".idea", "coverage", "__pycache__"]);
   for (const entry of fs.readdirSync(dir, { withFileTypes: true })) {
-    if (skipDirs.has(entry.name)) continue;
+    if (skipDirs.has(entry.name) || (dir === root && entry.name === "docs")) continue;
     const full = path.join(dir, entry.name);
     if (entry.isDirectory()) {
       walkSourceFiles(root, full, out);
     } else if (entry.isFile()) {
       const rel = path.relative(root, full).replaceAll("\\", "/");
-      if (!/\.(kt|java|ts|tsx|py|js|jsx|mjs|cjs|cpp|cc|hpp)$/.test(rel)) continue;
+      if (!/\.(kt|kts|java|groovy|scala|aidl|ts|tsx|mts|cts|py|js|jsx|mjs|cjs|cpp|cc|cxx|c|h|hpp|hxx|inl|rs|go|swift|m|mm|css|scss|sass|less|styl|vue|svelte|html?|sql|sh|ps1|proto|xml|lua)$/i.test(rel)) continue;
       if (/\/src\/(test|androidTest|testFixtures|testAmap)\//.test(rel)) continue;
       if (!rel.includes("/src/main/") && /(\.test\.|Test\.kt$|Test\.java$|Tests\.kt$|Tests\.java$)/.test(rel)) continue;
+      if (rel.startsWith("tools/") && /(?:^|\/)(?:test_[^/]+\.py|[^/]+IT\.kt)$/.test(rel)) continue;
       out.push({ full, rel });
     }
   }
@@ -37,11 +50,12 @@ export function checkSizeRatchet(root, fail) {
   const exemptions = ratchet.exemptions || {};
   const seen = new Set();
 
-  const files = ["AutoVoice", "AutoVoiceServer", "shared"]
-    .flatMap(dir => walkSourceFiles(root, path.join(root, dir)));
+  const files = walkSourceFiles(root, root);
 
   for (const { full, rel } of files) {
     const content = fs.readFileSync(full, "utf8");
+    if (upstream.has(rel) &&
+        createHash("sha256").update(content.replaceAll("\r\n", "\n")).digest("hex") === upstream.get(rel)) continue;
     const lines = content.length === 0 ? 0 : content.split(/\r?\n/).length;
     // Keep the named targets protected if moved, and cover new and renamed
     // collaborators by module. The telemetry wave covers queries, not ingestion.

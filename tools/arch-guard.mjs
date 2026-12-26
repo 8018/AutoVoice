@@ -157,6 +157,7 @@ if (mode === "full" && failures.length === 0) {
     runCmd(gradlew, ["verifyServerModuleBoundaries", ":app:test", "--tests", "com.autovoice.server.app.ServerArchitectureGuardTest",
       "--tests", "com.autovoice.server.app.ServerPublicApiTest",
       "--tests", "com.autovoice.server.app.ManagerReadBoundaryTest",
+      "--tests", "com.autovoice.server.gateway.InviteJointWssTest.travelReplay*",
       "--tests", "com.autovoice.server.app.ReadDispatchTest",
       "--tests", "com.autovoice.server.app.SkillRuntimeControllerTest",
       "--tests", "com.autovoice.server.app.TravelGuideServiceTest.duplicateTravelCountersNeverReleaseTheReservation",
@@ -198,6 +199,7 @@ if (mode === "full" && failures.length === 0) {
   try {
     runCmd(gradlew, ["verifyArchitecture", ":app:testIflytekDebugUnitTest", "--tests", "com.autovoice.app.ClientArchitectureGuardTest",
       "--tests", "com.autovoice.app.navigation.NavigationEvidenceAdapterTest",
+      "--tests", "com.autovoice.app.VoicePlatformTest",
       "--tests", "com.autovoice.app.navigation.NavigationRuntimeTest",
       "--tests", "com.autovoice.app.navigation.InTripEditingTest",
       "--tests", "com.autovoice.app.navigation.AmapExitPolicyTest",
@@ -211,12 +213,14 @@ if (mode === "full" && failures.length === 0) {
       "--tests", "com.autovoice.business.navigation.NavigationInputSessionTest",
       "--tests", "com.autovoice.business.navigation.NavigationMapPortContractTest",
       "--tests", "com.autovoice.business.navigation.NavigationMapCoordinatorTest",
+      "--tests", "com.autovoice.business.navigation.CurrentNavigationAddressTest",
       "--tests", "com.autovoice.business.navigation.NavigationTimingTest",
       "--tests", "com.autovoice.business.navigation.NavigationMapLifecycleTest",
       "--tests", "com.autovoice.business.navigation.NavigationRouteVoiceCommandTest",
       "--tests", "com.autovoice.business.navigation.RoutePreparationTest",
       ":common:test", "--tests", "com.autovoice.common.GatewayStreamDecoderTest",
-      ":tts:test", "--tests", "com.autovoice.tts.PcmReceptionTest", "-PuseIflytekStub=true", "--console=plain"], {
+      ":tts:test", "--tests", "com.autovoice.tts.PcmReceptionTest",
+      "--tests", "com.autovoice.tts.GatewayTtsSynthesizerTest", "-PuseIflytekStub=true", "--console=plain"], {
       cwd: path.join(ROOT, "AutoVoice"),
       env: javaEnv,
       shell: IS_WIN,
