@@ -176,7 +176,10 @@ public final class QwenOmniRealtimeChatProvider {
 
         @Override public void onMessage(WebSocket webSocket, String text) {
             try {
-                JsonNode event = JSON.readTree(text);
+                JsonNode event = JSON.reader()
+                        .with(com.fasterxml.jackson.core.JsonParser.Feature.STRICT_DUPLICATE_DETECTION)
+                        .with(com.fasterxml.jackson.databind.DeserializationFeature.FAIL_ON_TRAILING_TOKENS)
+                        .readTree(text);
                 String type = event.path("type").asText();
                 if ("error".equals(type)) {
                     failSession(new IllegalStateException("Qwen Realtime upstream error"));

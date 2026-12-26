@@ -127,7 +127,7 @@ export interface ReleaseView {
   reason: string; actor: string; sessionId: string; idempotencyKey: string | null
   createdAt: number; confirmedAt: number | null; activatedAt: number | null
   targets: ReleaseTarget[]; events: ReleaseEvent[]
-  liveHealth?: { state: string; targets: ReleaseTarget[]; anomalies: string[]; feedBlocker?: string } | null
+  liveHealth?: { state: string; targets: ReleaseTarget[]; anomalies: string[]; feedBlocker?: string; availableBuild?: string; recoveryBuild?: string } | null
 }
 export interface CaseRevision {
   caseId: string; revision: number; body: Record<string, unknown>; archived: boolean; createdAt: number
@@ -181,6 +181,8 @@ export const discoverTools = (id: string, body: Record<string, unknown>) =>
     `/connections/${encodeURIComponent(id)}/discover`, { method: 'POST', body: JSON.stringify(body) })
 export const importTools = (id: string, tools: unknown) =>
   request<Record<string, any>>(`/connections/${encodeURIComponent(id)}/import-tools`, { method: 'POST', body: JSON.stringify({ tools }) })
+export const rotateCredential = (id: string, input: unknown) =>
+  request<ConnectionView>(`/connections/${encodeURIComponent(id)}/rotate`, { method: 'POST', body: JSON.stringify(input) })
 export const revokeCredential = (id: string) =>
   request<ConnectionView>(`/connections/${encodeURIComponent(id)}/revoke`, { method: 'POST', body: '{}' })
 export const listTools = () => request<ToolView[]>('/tools')
@@ -224,6 +226,8 @@ export const deriveTask = (id: string) => request<TaskView>(`/tasks/${encodeURIC
 export const taskSummary = (id: string) => request<TaskSummary>(`/tasks/${encodeURIComponent(id)}/summary`)
 export const listReleases = () => request<ReleaseView[]>('/releases')
 export const getRelease = (seq: number) => request<ReleaseView>('/releases/' + seq)
+export const confirmBuild = (seq: number, build: string) =>
+  request<ReleaseView>(`/releases/${seq}/confirm-build/${encodeURIComponent(build)}`, { method: 'POST', body: '{}' })
 export const refreshRelease = (seq: number) => request<ReleaseView>(`/releases/${seq}/refresh`, { method: 'POST', body: '{}' })
 export const retryRelease = (seq: number) => request<ReleaseView>(`/releases/${seq}/retry`, { method: 'POST', body: '{}' })
 export const recoverRelease = (seq: number, body: { confirmed: boolean; reason: string }) =>

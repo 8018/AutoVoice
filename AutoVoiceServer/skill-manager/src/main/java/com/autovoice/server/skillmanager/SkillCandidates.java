@@ -47,6 +47,7 @@ final class SkillCandidates {
         JsonNode dependency;
         List<String> blockers;
         if (changes.has("rollbackTo")) {
+            if (changes.has("recoveryBuild")) throw SkillPlatformRules.bad("撤销恢复不能使用历史回滚候选");
             long targetSeq = changes.path("rollbackTo").asLong(-1);
             var target = store.release(targetSeq);
             if (target == null) throw SkillPlatformRules.bad("回滚目标不存在");
@@ -71,10 +72,7 @@ final class SkillCandidates {
             dep.set("prompts", JSON.valueToTree(Map.of("business", businessPrompt, "chat", chatPrompt)));
             dependency = dep;
         } else {
-            String rawB = manifests.rawPrompt("business");
-            String rawC = manifests.rawPrompt("chat");
-            var compiled = compiler.compile(active, rawB, rawC, changes, 0, "candidate",
-                    active.buildSha(), active.searchProvider(), active.policy(), active.model());
+            var compiled = compile(active, changes);
             candidateManifest = compiled.manifest();
             businessPrompt = compiled.businessPrompt();
             chatPrompt = compiled.chatPrompt();
@@ -91,6 +89,18 @@ final class SkillCandidates {
                 clock.getAsLong(), clock.getAsLong());
         store.saveCandidate(candidate);
         return candidateView(store.candidate(candidateHash));
+    }
+
+    SkillManifestCompiler.Compiled compile(RuntimeManifest active, JsonNode changes) {
+        String build = active.buildSha();
+        if (changes.has("recoveryBuild")) {
+            build = changes.path("recoveryBuild").asText("");
+            if (!build.matches("[0-9a-fA-F]{40}|[0-9a-fA-F]{64}") || changes.has("initial")
+                    || !new PublishedConnections(store).revoked(active))
+                throw SkillPlatformRules.conflict("恢复候选需要已撤销的基线和完整目标构建摘要");
+        }
+        return compiler.compile(active, manifests.rawPrompt("business"), manifests.rawPrompt("chat"),
+                changes, 0, "candidate", build, active.searchProvider(), active.policy(), active.model());
     }
 
     private static JsonNode normalizeChanges(JsonNode raw) {

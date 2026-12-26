@@ -171,30 +171,28 @@ final class PlatformManifests {
         }
     }
 
-    /**
-     * The initial baseline must carry the build and runtime parameters reported by the verified
-     * gateway so that candidate manifests are comparable with instance receipts.
-     */
-    static boolean canRefreshInitialBuild(RuntimeManifest active, RuntimeManifest installed) {
-        return active.releaseSeq() == 0 && installed.releaseSeq() == 0
-                && "initial".equals(installed.releaseId()) && "ok".equals(installed.lastRefreshStatus())
-                && installed.intact() && !Objects.equals(active.buildSha(), installed.buildSha())
-                && Objects.equals(active.promptHash(), installed.promptHash())
-                && Objects.equals(active.chatPromptHash(), installed.chatPromptHash())
-                && Objects.equals(active.catalogHash(), installed.catalogHash())
-                && Objects.equals(active.modelHash(), installed.modelHash())
-                && Objects.equals(active.policyHash(), installed.policyHash());
-    }
-
-    static boolean sameReleaseNewBuild(RuntimeManifest active, RuntimeManifest installed) {
-        return active.intact() && installed.intact() && active.releaseSeq() > 0
-                && installed.releaseSeq() == active.releaseSeq() && active.releaseId().equals(installed.releaseId())
-                && "ok".equals(installed.lastRefreshStatus()) && !active.buildSha().equals(installed.buildSha())
-                && active.promptHash().equals(installed.promptHash())
-                && active.chatPromptHash().equals(installed.chatPromptHash())
-                && active.modelHash().equals(installed.modelHash())
-                && active.policyHash().equals(installed.policyHash())
-                && active.catalogHash().equals(installed.catalogHash());
+    // A revoked receipt keeps historical grants for comparison, but the isolated
+    // evaluator must never receive a grant whose tool source no longer exists.
+    RuntimeManifest evaluationBaseline(Candidate candidate) {
+        var original = manifestForHash(candidate.baseHash());
+        if (original == null || !candidate.changes().has("recoveryBuild")) return original;
+        if (!canonical(store.revocationWatermarks()).equals(canonical(candidate.dependency().path("revocations"))))
+            return null;
+        var effective = new ReleaseBuildEvidence(store, this).recoveryBaseline(original, candidate.manifest().buildSha());
+        var ids = new HashSet<String>();
+        for (var group : List.of(effective.sources(), effective.chatSources()))
+            group.forEach(source -> ids.add(source.id()));
+        var available = new HashSet<String>();
+        var skills = effective.skills().stream()
+                .filter(skill -> skill.bindings().stream().allMatch(b -> ids.contains(b.sourceId()))).toList();
+        skills.forEach(skill -> available.add(skill.id()));
+        return RuntimeManifest.create("manager", effective.buildSha(), effective.snapshotVersion(), 0, "ok",
+                promptForManifest(original, "business"), promptForManifest(original, "chat"),
+                effective.sources(), effective.chatSources(), skills,
+                effective.routes().stream().filter(r -> available.contains(r.skillId())).toList(),
+                effective.grants().stream().filter(g -> available.contains(g.skillId())).toList(),
+                effective.capabilities(), effective.bindings(), effective.searchProvider(), effective.policy(),
+                effective.model(), candidate.baseReleaseSeq(), effective.releaseId());
     }
 
     synchronized void alignInitialBaselineBuild() {
@@ -217,18 +215,31 @@ final class PlatformManifests {
 
     private void alignVerifiedBuild(RuntimeManifest active, RuntimeManifest installed) {
         if (active.buildSha() != null && !active.buildSha().isBlank() && active.snapshotVersion() > 0) {
-            if (!canRefreshInitialBuild(active, installed)) return;
-            // Reuse the attested projection. Never compile newer drafts during a binary upgrade.
-            String prompts = store.setting("platform_prompts_by_manifest_" + active.contentHash(), "");
-            if (prompts.isBlank()) return;
-            store.setSetting("platform_manifest_by_hash_" + installed.contentHash(), canonical(installed));
-            store.setSetting("platform_prompts_by_manifest_" + installed.contentHash(), prompts);
-            store.setSetting("platform_active_manifest", canonical(installed));
+            boolean legacyIdentity = !"manager".equals(active.instanceId()) && installed.intact()
+                    && installed.releaseSeq() == 0 && "initial".equals(installed.releaseId())
+                    && "ok".equals(installed.lastRefreshStatus()) && active.contentHash().equals(installed.contentHash());
+            if ((!legacyIdentity && !ReleaseBuildEvidence.canRefreshInitialBuild(active, installed))
+                    || new PublishedConnections(store).revoked(active)
+                    || store.setting("platform_prompts_by_manifest_" + active.contentHash(), "").isBlank()) return;
+            // Keep the publishing identity. A hot gateway may still hold the previous
+            // config hash until its next poll, even though it attests the new binary.
+            String business = promptForManifest(active, "business");
+            String chat = promptForManifest(active, "chat");
+            if (!installed.validAllHashes(business, chat)) return;
+            var aligned = ReleaseBuildEvidence.onBuild(active, installed.buildSha(), business, chat);
+            var witnesses = new ArrayList<>(new ReleaseBuildEvidence(store, this).initialWitnesses());
+            if (witnesses.stream().noneMatch(m -> m.contentHash().equals(active.contentHash())))
+                witnesses.add(active);
+            store.setSetting("platform_initial_witnesses", canonical(witnesses));
+            store.setSetting("platform_initial_alignment", canonical(aligned));
+            storeManifestArtifacts(aligned, business, chat);
+            store.setSetting("platform_active_manifest", canonical(aligned));
             return;
         }
         // First gateway handshake. Preserve the migrated catalogue and prompt artifacts,
         // even if drafts were saved while the gateway was offline.
-        if (installed.releaseSeq() != 0 || !installed.intact() || !"ok".equals(installed.lastRefreshStatus())
+        if (installed.releaseSeq() != 0 || installed.snapshotVersion() <= 0
+                || new PublishedConnections(store).revoked(active) || !installed.intact() || !"ok".equals(installed.lastRefreshStatus())
                 || !(installed.releaseId().isEmpty() || "initial".equals(installed.releaseId()))) return;
         String business = promptForManifest(active, "business");
         String chat = promptForManifest(active, "chat");
@@ -237,6 +248,12 @@ final class PlatformManifests {
                 active.grants(), active.capabilities(), active.bindings(), installed.searchProvider(),
                 installed.policy(), installed.model(), 0, "initial");
         storeManifestArtifacts(manifest, business, chat);
+        var migration = store.migrationReport();
+        if (migration != null && migration.switchAllowed()
+                && active.contentHash().equals(migration.initialManifestHash())) {
+            store.setSetting("platform_initial_bootstrap", active.contentHash());
+        }
+        store.setSetting("platform_initial_alignment", canonical(manifest));
         store.setSetting("platform_active_manifest", canonical(manifest));
     }
 }

@@ -170,6 +170,12 @@ class ReleaseReadIsolationTest extends SkillPlatformReleaseFixture {
         api.taskSummary(task.taskId());
         api.releases();
         api.release(1);
+        var feed = new SkillPlatformRuntimeController(service);
+        assertTrue(feed.revocations().getBody().isEmpty());
+        var release = feed.platformConfig().getBody();
+        var enabled = new SkillService(legacy, notified::add, System::currentTimeMillis, runtime).list(true);
+        assertEquals(1, enabled.size());
+        assertEquals(release.releaseId(), enabled.getFirst().releaseId());
         assertEquals(original, database());
         assertEquals(notifications, notified);
     }

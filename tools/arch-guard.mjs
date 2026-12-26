@@ -5,11 +5,12 @@
  *
  * Usage:
  *   node tools/arch-guard.mjs --quick [--check-ratchet]
- *   node tools/arch-guard.mjs --full [--check-ratchet]
+ *   node tools/arch-guard.mjs --full  (always compares against the Git baseline)
  */
 import { execFileSync } from "node:child_process";
 import fs from "node:fs";
 import { checkSizeRatchet } from "./source-size.mjs";
+import { checkOneWayRatchet, requiresRatchet } from "./architecture-ratchet.mjs";
 import os from "node:os";
 import path from "node:path";
 import { fileURLToPath } from "node:url";
@@ -19,8 +20,7 @@ const IS_WIN = process.platform === "win32";
 
 const args = new Set(process.argv.slice(2));
 const mode = args.has("--full") ? "full" : "quick";
-const checkRatchet = args.has("--check-ratchet");
-const allowLoosen = process.env.ARCH_GUARD_ALLOW_LOOSEN === "1";
+const checkRatchet = requiresRatchet(args);
 
 const failures = [];
 
@@ -115,79 +115,6 @@ function checkNoCommittedWebBundles() {
   }
 }
 
-function readGitJson(ref, relPath) {
-  try {
-    const raw = execFileSync("git", ["show", `${ref}:${relPath}`], { cwd: ROOT, stdio: ["ignore", "pipe", "ignore"] }).toString("utf8");
-    return JSON.parse(raw);
-  } catch {
-    return null;
-  }
-}
-
-function checkOneWayRatchetAgainstBase() {
-  if (allowLoosen) return;
-  const baseRef = process.env.ARCH_GUARD_BASE_REF || "origin/dev";
-
-  const baseSize = readGitJson(baseRef, "shared/architecture/size-ratchet.json");
-  if (baseSize) {
-    const currSize = JSON.parse(fs.readFileSync(path.join(ROOT, "shared/architecture/size-ratchet.json"), "utf8"));
-    if (currSize.defaultMaxLines > baseSize.defaultMaxLines) {
-      fail(
-        "ARCH-GUARD-R10",
-        `size-ratchet.json defaultMaxLines was loosened (${baseSize.defaultMaxLines} -> ${currSize.defaultMaxLines}).`,
-        "Ratchet limits are one-way (may only decrease). Revert the threshold increase.",
-      );
-    }
-    for (const [file, limit] of Object.entries(currSize.exemptions || {})) {
-      const baseLimit = (baseSize.exemptions || {})[file];
-      if (baseLimit === undefined) {
-        fail(
-          "ARCH-GUARD-R11",
-          `New file size exemption added to size-ratchet.json: ${file} (${limit} lines).`,
-          "Do not add new oversized-file exemptions; refactor the file below 800 lines.",
-        );
-      } else if (limit > baseLimit) {
-        fail(
-          "ARCH-GUARD-R12",
-          `File size ceiling loosened for ${file} (${baseLimit} -> ${limit}).`,
-          "Ratchet ceilings may only decrease.",
-        );
-      }
-    }
-  }
-
-  const baseFreeze = readGitJson(baseRef, "shared/architecture/contracts-freeze.json");
-  if (baseFreeze) {
-    const currFreeze = JSON.parse(fs.readFileSync(path.join(ROOT, "shared/architecture/contracts-freeze.json"), "utf8"));
-    for (const key of ["maxTotalContractsTypes", "maxNamedContractsTypes"]) {
-      if (Object.hasOwn(baseFreeze, key) &&
-          (!Number.isSafeInteger(currFreeze[key]) || currFreeze[key] > baseFreeze[key])) {
-        fail(
-          "ARCH-GUARD-R13",
-          "contracts-freeze.json " + key + " was loosened (" + baseFreeze[key] + " -> " + currFreeze[key] + ").",
-          "Do not remove or expand :contracts freeze limits.",
-        );
-      }
-    }
-    for (const listKey of [
-      "allowedConcreteContractClasses",
-      "allowedServerSplitPackages",
-      "allowedAndroidSplitPackages",
-      "allowedAndroidUiProtocolFiles",
-    ]) {
-      const baseSet = new Set(baseFreeze[listKey] || []);
-      const added = (currFreeze[listKey] || []).filter((item) => !baseSet.has(item));
-      if (added.length > 0) {
-        fail(
-          "ARCH-GUARD-R14",
-          `contracts-freeze.json ${listKey} added forbidden new exemption(s): ${added.join(", ")}.`,
-          "Freeze lists are one-way and may only shrink. Fix the architecture violation in code.",
-        );
-      }
-    }
-  }
-}
-
 console.log(`=== AutoVoice Architecture Guard (${mode}) ===`);
 
 try {
@@ -216,12 +143,12 @@ if (!python) {
 checkNoCrossDirSourceMounts();
 checkNoCommittedWebBundles();
 checkSizeRatchet(ROOT, fail);
-runCmd("node", ["--test", "tools/source-size.test.mjs"], { silent: true });
+runCmd("node", ["--test", "tools/source-size.test.mjs", "tools/architecture-ratchet.test.mjs"], { silent: true });
 if (checkRatchet) {
-  checkOneWayRatchetAgainstBase();
+  checkOneWayRatchet(ROOT, process.env.ARCH_GUARD_BASE_REF ?? "origin/dev", fail);
 }
 
-if (mode === "full") {
+if (mode === "full" && failures.length === 0) {
   const javaHome = detectJavaHome();
   const javaEnv = javaHome ? { JAVA_HOME: javaHome, PATH: `${path.join(javaHome, "bin")}${path.delimiter}${process.env.PATH}` } : {};
   const gradlew = IS_WIN ? "gradlew.bat" : "./gradlew";
@@ -230,13 +157,16 @@ if (mode === "full") {
     runCmd(gradlew, ["verifyServerModuleBoundaries", ":app:test", "--tests", "com.autovoice.server.app.ServerArchitectureGuardTest",
       "--tests", "com.autovoice.server.app.ServerPublicApiTest",
       "--tests", "com.autovoice.server.app.ManagerReadBoundaryTest",
+      "--tests", "com.autovoice.server.app.ReadDispatchTest",
       "--tests", "com.autovoice.server.app.SkillRuntimeControllerTest",
+      "--tests", "com.autovoice.server.app.TravelGuideServiceTest.duplicateTravelCountersNeverReleaseTheReservation",
       "--tests", "com.autovoice.server.app.SkillRuntimePlatformControllerTest",
       "--tests", "com.autovoice.server.app.NavigationInjectionBoundaryTest",
       "--tests", "com.autovoice.server.app.NavigationModelRequestTest",
       ":skill-mcp:test", "--tests", "com.autovoice.server.skillmcp.RegistryLifecycleTest",
       "--tests", "com.autovoice.server.skillmcp.PlatformReleaseIdentityTest",
       "--tests", "com.autovoice.server.skillmcp.CredentialRevocationTest",
+      "--tests", "com.autovoice.server.skillmcp.GatewayCheckpointTest",
       "--tests", "com.autovoice.server.skillmcp.SkillPlatformClientTest",
       ":contracts-invite:test", "--tests", "com.autovoice.server.contracts.invite.ProviderPricingTest",
       "--tests", "com.autovoice.server.contracts.cost.CostLedgerTest",
@@ -245,11 +175,16 @@ if (mode === "full") {
       "--tests", "com.autovoice.server.gateway.NewsStreamEndpointTest",
       ":skill-manager:test", "--tests", "com.autovoice.server.skillmanager.PlatformArchitectureTest",
       "--tests", "com.autovoice.server.skillmanager.ReleaseTransitionsTest",
+      "--tests", "com.autovoice.server.skillmanager.ReleaseAuthorizationTest",
       "--tests", "com.autovoice.server.skillmanager.ReleaseReadIsolationTest",
+      "--tests", "com.autovoice.server.skillmanager.ReadOnlyConnectionTest",
+      "--tests", "com.autovoice.server.skillmanager.AdminAuthTest",
       "--tests", "com.autovoice.server.skillmanager.PublishedConnectionsTest",
       "--tests", "com.autovoice.server.skillmanager.SkillPlatformV1Test",
       "--tests", "com.autovoice.server.skillmanager.SkillPlatformReleaseTest",
       "--tests", "com.autovoice.server.skillmanager.StudioReleaseEvaluationTest",
+      ":llm:test", "--tests", "com.autovoice.server.llm.BillingReceiptTest",
+      ":telemetry:test", "--tests", "com.autovoice.server.telemetry.TelemetryV2QueryServiceTest",
       ":contracts:test", "--tests", "com.autovoice.server.contracts.TtsProviderMeterTest",
       "--tests", "com.autovoice.server.contracts.ReplyCompatibilityTest", "--console=plain"], {
       cwd: path.join(ROOT, "AutoVoiceServer"),
@@ -264,6 +199,7 @@ if (mode === "full") {
     runCmd(gradlew, ["verifyArchitecture", ":app:testIflytekDebugUnitTest", "--tests", "com.autovoice.app.ClientArchitectureGuardTest",
       "--tests", "com.autovoice.app.navigation.NavigationEvidenceAdapterTest",
       "--tests", "com.autovoice.app.navigation.NavigationRuntimeTest",
+      "--tests", "com.autovoice.app.navigation.InTripEditingTest",
       "--tests", "com.autovoice.app.navigation.AmapExitPolicyTest",
       "--tests", "com.autovoice.app.navigation.AmapStartPolicyTest",
       "--tests", "com.autovoice.app.navigation.NavigationDispatchTest",
@@ -271,8 +207,10 @@ if (mode === "full") {
       ":business:test", "--tests", "com.autovoice.business.ContentEpochTest.retiredPortCannotUseAnotherLeasesEpoch",
       "--tests", "com.autovoice.business.ContentEpochTest.retiredTtsCannotSendOrLeaveWaitersOnSharedConnection",
       "--tests", "com.autovoice.business.navigation.NavigationEditCoordinatorTest",
+      "--tests", "com.autovoice.business.navigation.InTripEditingTest",
       "--tests", "com.autovoice.business.navigation.NavigationInputSessionTest",
       "--tests", "com.autovoice.business.navigation.NavigationMapPortContractTest",
+      "--tests", "com.autovoice.business.navigation.NavigationMapCoordinatorTest",
       "--tests", "com.autovoice.business.navigation.NavigationTimingTest",
       "--tests", "com.autovoice.business.navigation.NavigationMapLifecycleTest",
       "--tests", "com.autovoice.business.navigation.NavigationRouteVoiceCommandTest",

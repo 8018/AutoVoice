@@ -8,7 +8,7 @@ import com.fasterxml.jackson.databind.ObjectMapper;
 import java.util.TreeMap;
 import java.util.function.BiConsumer;
 
-import static com.autovoice.server.contracts.TurnContext.from;
+import static com.autovoice.server.businesscatalog.BusinessTurn.from;
 
 /** Business routing and model projection of an already filtered, untrusted snapshot. */
 public final class TurnMessages {
@@ -26,8 +26,8 @@ public final class TurnMessages {
             + "好[的啊]?|就这样|撤销(?:上一步)?|(?:不对[，,]?是?|选|选择)?(?:最后一|上一|第?[一二三四五12345两])(?:个|家|条|站|项)?)[。！？]?");
 
     /** Routing hint only. The device still validates visibility, task version and actual route. */
-    public static boolean deviceNavigationAnswer(TurnContext turn, String utteranceId, String text) {
-        return turn != null && turn.turnId().equals(utteranceId) && "navigation".equals(turn.focus())
+    public static boolean deviceNavigationAnswer(TurnContext context, String utteranceId, String text) {
+        return context instanceof BusinessTurn turn && turn.turnId().equals(utteranceId) && "navigation".equals(turn.focus())
                 && turn.navigation().containsKey("expectation") && text != null && DEVICE_ANSWER.matcher(text.strip()).matches();
     }
 
@@ -45,7 +45,10 @@ public final class TurnMessages {
     public static void appendMessages(SessionContext ctx, String currentText, BiConsumer<String, String> append) {
         var turn = from(ctx);
         if (turn == null) {
-            RequestMemory.appendMessages(ctx, append);
+            for (var item : RequestMemory.boundTurns(ctx)) {
+                append.accept("user", item.userText());
+                if (!item.replyText().isBlank()) append.accept("assistant", item.replyText());
+            }
             return;
         }
         var data = MAPPER.createObjectNode();

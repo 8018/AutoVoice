@@ -13,7 +13,6 @@ import org.springframework.stereotype.Component;
 import org.springframework.web.server.ResponseStatusException;
 
 import java.io.IOException;
-import java.sql.SQLException;
 import java.util.*;
 import java.util.concurrent.TimeUnit;
 
@@ -90,29 +89,14 @@ public class RuntimeManifestClient {
     }
 
     private Expected expected() {
-        try (var c = store.connect(); var query = c.createStatement()) {
-            c.setAutoCommit(false);
-            Map<String,String> settings = new HashMap<>();
-            try (var rows=query.executeQuery("SELECT key,value FROM settings WHERE key IN ('system_prompt','studio_prompt','platform_desired_manifest','platform_active_manifest')")) {
-                while (rows.next()) settings.put(rows.getString(1),rows.getString(2));
-            }
-            var sources = new ArrayList<SkillRecord>();
-            try (var rows=query.executeQuery("SELECT * FROM skills WHERE enabled=1 AND scope='llm' ORDER BY id")) {
-                while (rows.next()) sources.add(SqliteSkillStore.map(rows));
-            }
-            RuntimeManifest platform = null;
-            String stored = settings.get("platform_desired_manifest");
-            if (stored == null || stored.isBlank()) stored = settings.get("platform_active_manifest");
-            if (stored != null && !stored.isBlank()) {
-                try {
-                    platform = JSON.readValue(stored, RuntimeManifest.class);
-                    if (!platform.intact()) platform = null;
-                } catch (IOException ignored) { platform = null; }
-            }
-            return new Expected(ConfigService.compose(settings.getOrDefault("system_prompt",""),
-                    settings.getOrDefault("studio_prompt","")), sources, platform,
-                    platform != null && PublishedConnections.revoked(platform, SkillPlatformStore.revocationWatermarks(c)));
-        } catch (SQLException ignored) { throw unavailable(); }
+        return store.transaction(() -> {
+            var platform = RuntimePlatformFeed.verified(store, this);
+            if (platform != null) return new Expected("", List.of(), platform.manifest(), platform.revoked());
+            return new Expected(ConfigService.compose(store.getSetting("system_prompt").orElse(""),
+                    store.getSetting("studio_prompt").orElse("")), store.findAll(true).stream()
+                    .filter(s -> "llm".equals(s.scope())).sorted(Comparator.comparing(SkillRecord::id)).toList(),
+                    null, false);
+        });
     }
 
     private static String difference(RuntimeManifest actual, Expected desired) {
@@ -147,7 +131,12 @@ public class RuntimeManifestClient {
     }
 
     private Check check() {
-        var desired = expected();
+        Expected desired;
+        try { desired = expected(); }
+        catch (RuntimeException unavailable) {
+            return new Check(new Status("unverified", instances.keySet().stream()
+                    .map(id -> new Receipt(id, "unverified", "", 0, "", "projection_unavailable")).toList()), null);
+        }
         var receipts = new ArrayList<Receipt>();
         RuntimeManifest first = null;
         int matched = 0;

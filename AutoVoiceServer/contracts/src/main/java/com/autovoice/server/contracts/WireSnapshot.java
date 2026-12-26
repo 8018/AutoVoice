@@ -5,8 +5,12 @@ import com.fasterxml.jackson.databind.ObjectMapper;
 import java.nio.charset.StandardCharsets;
 import java.util.*;
 
-/** Strict wire primitives. Never coerce strings, floating point revisions, or booleans. */
-public record DialogueJson() {
+/** Owned JSON object. Only transport-neutral snapshot operations are public. */
+public record WireSnapshot(Map<String, Object> values) {
+    public WireSnapshot {
+        values = snapshot(values);
+    }
+
     // Bundle optional serialization metadata so javac consumers need no Jackson enum definitions.
     @java.lang.annotation.Retention(java.lang.annotation.RetentionPolicy.RUNTIME)
     @com.fasterxml.jackson.annotation.JacksonAnnotationsInside
@@ -18,10 +22,10 @@ public record DialogueJson() {
     @com.fasterxml.jackson.annotation.JsonInclude(com.fasterxml.jackson.annotation.JsonInclude.Include.NON_EMPTY)
     @interface OmitEmpty {}
 
-    private static final ObjectMapper MAPPER = new ObjectMapper();
     static final long MAX_INTEGER = 9_007_199_254_740_991L;
     static JsonNode node(Object value) {
-        JsonNode object = value instanceof JsonNode json ? json : MAPPER.valueToTree(value);
+        // Proposal validation also accepts maps with typed directives. Never retain the codec in a contract.
+        JsonNode object = value instanceof JsonNode json ? json : new ObjectMapper().valueToTree(value);
         if (object == null || !object.isObject()) throw bad("object required");
         if (object.toString().getBytes(StandardCharsets.UTF_8).length > 65_536) throw bad("payload too large");
         return object;
@@ -42,7 +46,7 @@ public record DialogueJson() {
     }
 
     static List<Map<String, Object>> snapshotStops(List<Map<String, Object>> stops) {
-        return stops.stream().map(DialogueJson::snapshot).toList();
+        return stops.stream().map(WireSnapshot::new).map(WireSnapshot::values).toList();
     }
 
     // In-process attributes also hold live SPI handles (clock, connection, invocation).
@@ -55,7 +59,7 @@ public record DialogueJson() {
         source.forEach((key, value) -> {
             if (!(key instanceof String name)) throw bad("non-string key");
             if (internal && depth == 0 && (value instanceof SessionContext.Attribute
-                    || value instanceof RequestMemory || value instanceof TurnContext
+                    || value instanceof RequestMemory
                     || value instanceof BusinessDialogue.BusinessContext
                     || ("requestClock".equals(name) && value instanceof java.time.Clock))) {
                 copy.put(name, value);

@@ -82,8 +82,8 @@ public final class SkillPlatformService implements AutoCloseable {
     int activePromptRevision(String scope) { return manifests.activePromptRevision(scope); }
     int latestPromptRevision(String scope) { return manifests.latestPromptRevision(scope); }
     void ensureInitialArtifacts() { manifests.ensureInitialArtifacts(); }
-    static boolean canRefreshInitialBuild(RuntimeManifest active, RuntimeManifest installed) { return PlatformManifests.canRefreshInitialBuild(active, installed); }
-    static boolean sameReleaseNewBuild(RuntimeManifest active, RuntimeManifest installed) { return PlatformManifests.sameReleaseNewBuild(active, installed); }
+    static boolean canRefreshInitialBuild(RuntimeManifest active, RuntimeManifest installed) { return ReleaseBuildEvidence.canRefreshInitialBuild(active, installed); }
+    static boolean sameReleaseNewBuild(RuntimeManifest active, RuntimeManifest installed) { return ReleaseBuildEvidence.sameReleaseNewBuild(active, installed); }
     void alignInitialBaselineBuild() { manifests.alignInitialBaselineBuild(); }
 
     // ---------- catalog / workspace / lifecycle delegation ----------
@@ -163,6 +163,8 @@ public final class SkillPlatformService implements AutoCloseable {
 
     public List<ReleaseView> releases() { return queries.releases(); }
     public ReleaseView release(long seq) { return queries.release(seq); }
+    Map<String, Long> revocations() { return store.revocationWatermarks(); }
+
     public PlatformConfig runtimePlatformConfig() { return queries.runtimePlatformConfig(); }
 
     // ---------- evaluation delegation ----------

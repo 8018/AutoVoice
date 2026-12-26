@@ -138,7 +138,10 @@ class FireRedAsrEngineTest {
     @Test fun `initialization timeout cannot be revived by late successful native construction or duplicate model load`() {
         ModelFixture().use { f ->
             val events = java.util.concurrent.CopyOnWriteArrayList<ComponentStatusEvent>();val entered = CountDownLatch(1);val proceed = CountDownLatch(1);val d = Decoder();val loads = AtomicInteger()
-            val r = FireRedRuntime({ f.loader().load() },{ loads.incrementAndGet();entered.countDown();proceed.await(2,TimeUnit.SECONDS);d },{})
+            // This race starts inside the decoder constructor. Fixture I/O can itself
+            // exceed the initialization deadline before the constructor is entered.
+            val model = f.loader().load()
+            val r = FireRedRuntime({ model },{ loads.incrementAndGet();entered.countDown();proceed.await(2,TimeUnit.SECONDS);d },{})
             val reporter = ComponentReporter(ComponentDescriptor("local.asr","firered","open"),1,ComponentStatusSink { events.add(it) })
             val old = FireRedAsrEngine(r,admitted,reporter,30);assertTrue(entered.await(2,TimeUnit.SECONDS));assertFalse(old.awaitReady(200))
             val next = engine(r);proceed.countDown();assertTrue(next.awaitReady(2000))

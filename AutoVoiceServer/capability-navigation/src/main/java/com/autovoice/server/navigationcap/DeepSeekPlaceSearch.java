@@ -205,7 +205,10 @@ public final class DeepSeekPlaceSearch implements NavigationCapability.PlaceSear
             if(responseBody.contentLength()>MAX_BODY) throw failure("response_too_large");
             byte[] bytes=responseBody.byteStream().readNBytes(MAX_BODY+1);
             if(bytes.length>MAX_BODY) throw failure("response_too_large");
-            JsonNode parsed=JSON.readTree(bytes);
+            JsonNode parsed=JSON.reader()
+                        .with(com.fasterxml.jackson.core.JsonParser.Feature.STRICT_DUPLICATE_DETECTION)
+                        .with(com.fasterxml.jackson.databind.DeserializationFeature.FAIL_ON_TRAILING_TOKENS)
+                        .readTree(bytes);
             if(parsed==null || !parsed.isObject()) throw failure("invalid_response");
             if (!call.isCanceled() && !parsed.hasNonNull("error")) {
                 if (search) billing.ticket.settle(ProviderPricing.fixed(ProviderPricing.SEARCH));

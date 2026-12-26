@@ -63,13 +63,22 @@ public class SkillRuntimeController {
         }
     }
 
+    private boolean authenticated(HttpServletRequest request) {
+        String given = request.getHeader(SkillPlatformClient.SERVICE_TOKEN_HEADER);
+        return given != null && !given.isBlank() && token != null && !token.isBlank() && MessageDigest.isEqual(
+                token.getBytes(StandardCharsets.UTF_8),given.getBytes(StandardCharsets.UTF_8));
+    }
+
+    @GetMapping("/api/internal/skills/revocations")
+    public ResponseEntity<Map<String, Long>> revocations(HttpServletRequest request) {
+        if (!authenticated(request)) return ResponseEntity.status(401).build();
+        return ResponseEntity.ok().cacheControl(org.springframework.http.CacheControl.noStore())
+                .body(registry.acknowledgedRevocations());
+    }
+
     @GetMapping("/api/internal/skills/runtime")
     public ResponseEntity<RuntimeManifest> get(HttpServletRequest request) {
-        String given = request.getHeader(SkillPlatformClient.SERVICE_TOKEN_HEADER);
-        if (given == null || given.isBlank() || token == null || token.isBlank() || !MessageDigest.isEqual(
-                token.getBytes(StandardCharsets.UTF_8),given.getBytes(StandardCharsets.UTF_8))) {
-            return ResponseEntity.status(401).build();
-        }
+        if (!authenticated(request)) return ResponseEntity.status(401).build();
         var receipt = RuntimeReceipt.from(registry.runtimeState(), instance, build, provider, policy,
                 DeepSeekLlmProvider.MODEL);
         return ResponseEntity.ok().cacheControl(org.springframework.http.CacheControl.noStore()).body(receipt);

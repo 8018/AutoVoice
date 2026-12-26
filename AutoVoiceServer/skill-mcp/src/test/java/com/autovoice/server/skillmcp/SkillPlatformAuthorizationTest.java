@@ -8,7 +8,6 @@ import com.autovoice.server.contracts.*;
 import com.autovoice.server.contracts.skill.*;
 import java.util.*;
 import java.util.concurrent.atomic.AtomicInteger;
-import okhttp3.OkHttpClient;
 import org.junit.jupiter.api.Test;
 
 class SkillPlatformAuthorizationTest {
@@ -63,7 +62,7 @@ class SkillPlatformAuthorizationTest {
 
     static Harness harness(PlatformConfig config, boolean drift) {
         var calls = new LinkedHashMap<String, AtomicInteger>();
-        var client = new SkillPlatformClient(new OkHttpClient(), "", "") {
+        var client = new SkillPlatformClient("", "") {
             @Override public List<SkillConfig> fetchEnabled() {
                 return List.of(cfg("weather-src", "llm"), cfg("time-src", "llm"),
                         cfg("news-src", "llm"), cfg("chat-src", "chat"));
@@ -240,7 +239,7 @@ class SkillPlatformAuthorizationTest {
     @Test void releaseTransitionRequiresMonotonicSequenceAndAcceptedBaseline() {
         var configs = new java.util.concurrent.atomic.AtomicReference<>(config(false, List.of()));
         var calls = new LinkedHashMap<String, AtomicInteger>();
-        var client = new SkillPlatformClient(new OkHttpClient(), "", "") {
+        var client = new SkillPlatformClient("", "") {
             @Override public List<SkillConfig> fetchEnabled() {
                 return List.of(cfg("weather-src", "llm"), cfg("time-src", "llm"),
                         cfg("news-src", "llm"), cfg("chat-src", "chat"));
@@ -330,7 +329,7 @@ class SkillPlatformAuthorizationTest {
                 };
             }
         };
-        var client = new SkillPlatformClient(new OkHttpClient(), "", "") {
+        var client = new SkillPlatformClient("", "") {
             @Override public List<SkillConfig> fetchEnabled() {
                 return List.of(new SkillConfig("amap-maps", "amap-maps", "", "llm", "https://mcp.amap.com/mcp",
                         "", "", "[]", true, 1, List.of("navigation")));

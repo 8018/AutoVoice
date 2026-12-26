@@ -10,6 +10,7 @@ import org.junit.jupiter.api.Test
 class NavigationLaunchBoundaryTest {
     private val app = "app/src/main/kotlin/com/autovoice/app"
     private val runtime = "$app/navigation/NavigationRuntime.kt"
+    private val coordinator = "business/src/main/kotlin/com/autovoice/business/navigation/NavigationMapCoordinator.kt"
     private val assembly = "$app/MainViewModel.kt"
 
     @Test fun productionLaunchSitesAreConfinedToTheMapAdapterAndTheRegisteredEffect() {
@@ -26,7 +27,7 @@ class NavigationLaunchBoundaryTest {
             }
         }
         val sources = files.associate { it.relativeTo(root).invariantSeparatorsPath to it.readText() }
-        assertTrue(runtime in sources && assembly in sources, "missing production sources")
+        assertTrue(runtime in sources && assembly in sources && coordinator in sources, "missing production sources")
         sources.forEach { (path, code) -> verify(path, code) }
         // The root verification task supplies every production variant, even for a filtered test run.
         System.getProperty("navigation.production.classes")?.let { paths ->
@@ -54,6 +55,10 @@ class NavigationLaunchBoundaryTest {
         }
         assertThrows(IllegalStateException::class.java) {
             verify("$app/ui/NavigationRuntimePanel.kt", "runtime.start(plan.request.id, route.id)")
+        }
+        assertThrows(IllegalStateException::class.java) { verify(runtime, "adapter.start(request)") }
+        assertThrows(IllegalStateException::class.java) {
+            verify(coordinator, "adapter.start(request); adapter.start(request)")
         }
         verify(assembly, "NavigationEffects(\n start = navigationRuntime::dispatchStart,\n)")
         assertThrows(IllegalStateException::class.java) { verify(assembly, "val direct = navigationRuntime::dispatchStart") }
@@ -93,7 +98,7 @@ class NavigationLaunchBoundaryTest {
         }.replace(Regex("""\s+"""), "")
         // Remove only one known site, so copying a permitted call in the same file still fails.
         code = when (path) {
-            runtime -> code.replaceFirst("adapter.start(request)", "")
+            coordinator -> code.replaceFirst("adapter.start(request)", "")
                 .replaceFirst("NavigationHandoff.handoffUri(trip)", "")
             sdk -> code.replaceFirst("navi.startNaviWithPath(NaviType.GPS,paths)", "")
             assembly -> code.replaceFirst(Regex("""NavigationEffects\((?:start=)?navigationRuntime::dispatchStart(?=[,)])"""), "")

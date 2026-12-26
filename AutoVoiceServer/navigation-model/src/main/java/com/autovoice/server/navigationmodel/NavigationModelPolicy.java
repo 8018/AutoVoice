@@ -1,5 +1,7 @@
 package com.autovoice.server.navigationmodel;
 
+import com.autovoice.server.businesscatalog.BusinessTurn;
+
 import com.autovoice.server.businesscatalog.NavigationTurns;
 
 import com.autovoice.server.navigation.*;
@@ -79,7 +81,7 @@ public enum NavigationModelPolicy implements ModelToolPolicy {
         boolean hasResolver = enabledTools.stream()
                 .anyMatch(t -> "resolve_navigation".equals(t.name()));
         if (hasResolver) {
-            if (ctx != null && Boolean.TRUE.equals(ctx.attrs().get(TurnContext.EDIT))) {
+            if (ctx != null && Boolean.TRUE.equals(ctx.attrs().get(BusinessTurn.EDIT))) {
                 prompt += "\n编辑已有行程时，添加或替换站点只调用一次 resolve_navigation。destinations 只放本轮新说的一个地点，"
                         + "例如‘添加途经点万达广场’只查询万达广场。‘爱情广场后添加途经点东湖’只查询东湖。不要补入原站、终点或历史地点。"
                         + "‘万达不要了，再帮我找个加油站’只查加油站，‘把学校换成超市’只查超市。"

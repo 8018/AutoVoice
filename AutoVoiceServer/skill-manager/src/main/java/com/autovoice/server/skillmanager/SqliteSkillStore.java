@@ -17,8 +17,15 @@ public class SqliteSkillStore {
 
     private final String dbPath;
 
+    private final java.util.function.BooleanSupplier readOnly;
+
     public SqliteSkillStore(String dbPath) {
+        this(dbPath, () -> false);
+    }
+
+    SqliteSkillStore(String dbPath, java.util.function.BooleanSupplier readOnly) {
         this.dbPath = dbPath;
+        this.readOnly = readOnly;
     }
 
     public void init() {
@@ -107,6 +114,10 @@ public class SqliteSkillStore {
         Connection c = DriverManager.getConnection("jdbc:sqlite:" + dbPath);
         try (Statement st = c.createStatement()) {
             st.execute("PRAGMA busy_timeout=5000");
+            if (readOnly.getAsBoolean()) st.execute("PRAGMA query_only=ON");
+        } catch (SQLException | RuntimeException failure) {
+            try { c.close(); } catch (SQLException close) { failure.addSuppressed(close); }
+            throw failure;
         }
         return c;
     }

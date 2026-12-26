@@ -35,9 +35,32 @@ class ServerArchitectureGuardTest {
     void evaluationConsumerCompilesWithOnlyDeclaredApi(@org.junit.jupiter.api.io.TempDir Path dir) throws Exception {
         var source = dir.resolve("Consumer.java");
         Files.writeString(source, """
-                import com.autovoice.server.contracts.skill.EvaluationContract;
-                class Consumer {
-                    Object payload(EvaluationContract.Event<?> e) { return e.data(); }
+                import com.autovoice.server.contracts.skill.EvaluationContract.*;
+                import java.util.*;
+                public class Consumer {
+                    public static void run() {
+                        var list = new LinkedList<>(List.of("x"));
+                        var map = new TreeMap<>(Map.of("x","y"));
+                        var array = new ArrayList<>(list);
+                        var event = new Event<>("test", 1, "s", "n", list);
+                        var read = new Read<>("id", "source", "test", map);
+                        var other = new Event<>("test", 1, "s", "n", array);
+                        var nested = new Event<>("test", 1, "s", "n", List.of(map));
+                        list.clear();
+                        map.clear();
+                        array.clear();
+                        LinkedList<String> snapshot = event.data();
+                        TreeMap<String,String> arguments = read.arguments();
+                        ArrayList<String> data = other.data();
+                        TreeMap<String,String> child = nested.data().getFirst();
+                        snapshot.clear();
+                        arguments.clear();
+                        data.clear();
+                        child.clear();
+                        if (!event.data().equals(List.of("x")) || !other.data().equals(List.of("x"))
+                                || !read.arguments().equals(Map.of("x","y"))
+                                || !nested.data().equals(List.of(Map.of("x","y")))) throw new AssertionError();
+                    }
                 }
                 """);
         var api = List.of(com.autovoice.server.contracts.TtsProvider.class,
@@ -45,8 +68,11 @@ class ServerArchitectureGuardTest {
         var paths = new ArrayList<String>();
         for (var type : api) paths.add(Path.of(type.getProtectionDomain().getCodeSource().getLocation().toURI()).toString());
         int result = javax.tools.ToolProvider.getSystemJavaCompiler().run(null, null, null,
-                "-proc:none", "-classpath", String.join(java.io.File.pathSeparator, paths), source.toString());
+                "-proc:none", "-Xlint:all", "-Werror", "-classpath", String.join(java.io.File.pathSeparator, paths), source.toString());
         assertTrue(result == 0, "[ARCH-GUARD-S18] Remediation: keep consumer signatures codec independent.");
+        try (var loader = new java.net.URLClassLoader(new java.net.URL[]{dir.toUri().toURL()}, getClass().getClassLoader())) {
+            loader.loadClass("Consumer").getMethod("run").invoke(null);
+        }
     }
 
     @Test
@@ -213,11 +239,12 @@ class ServerArchitectureGuardTest {
     void wireRecordsCannotReintroduceRoutingAndProviderPolicies() throws IOException {
         Path core = repoRoot.resolve("AutoVoiceServer/contracts/src/main/java/com/autovoice/server/contracts");
         String candidate = stripJavaComments(Files.readString(core.resolve("SemanticCandidate.java")));
-        String context = stripJavaComments(Files.readString(core.resolve("TurnContext.java")));
+        String context = stripJavaComments(Files.readString(core.resolve("TurnContext.java"))
+                + Files.readString(core.resolve("RequestMemory.java")));
         assertTrue(!Pattern.compile("\"(navigation|stop_navigation|climate|window|conversation)\"")
                         .matcher(candidate).find(),
                 "[ARCH-GUARD-S14] Remediation: validate provider and action policy in SemanticPolicy.");
-        assertTrue(!Pattern.compile("\\b(appendMessages|Pattern|ROUTE_REFERENCE|CLIMATE_REFERENCE)\\b").matcher(context).find(),
+        assertTrue(!Pattern.compile("\\b(appendMessages|Pattern|ROUTE_REFERENCE|CLIMATE_REFERENCE|navigation|navigationActive|waypointCount|Climate|climate|driverCelsius|draftRevision|navigation_edit_v1)\\b").matcher(context).find(),
                 "[ARCH-GUARD-S14] Remediation: keep prompt and utterance rules outside TurnContext.");
         noClasses().that().resideInAPackage("com.autovoice.server.contracts..")
                 .and().areRecords()
@@ -254,7 +281,7 @@ class ServerArchitectureGuardTest {
                 "[ARCH-GUARD-S14] No concrete implementation exemptions are permitted in :contracts.");
 
         int maxNamed = freeze.path("maxNamedContractsTypes").asInt();
-        assertTrue(maxNamed > 0 && maxNamed <= 88, "[ARCH-GUARD-S13] Freeze all named types, including nested contracts.");
+        assertTrue(maxNamed > 0 && maxNamed <= 87, "[ARCH-GUARD-S13] Freeze all named types, including nested contracts.");
         verifyContracts(Path.of(System.getProperty("server.api.contracts")), maxTotal, maxNamed);
     }
 
@@ -289,14 +316,11 @@ class ServerArchitectureGuardTest {
                     || type.isEquivalentTo(com.autovoice.server.contracts.ToolCallTrace.class))) return false;
         if (type.isEquivalentTo(com.autovoice.server.contracts.SemanticCandidate.Result.class)
                 || type.isEquivalentTo(com.autovoice.server.contracts.DialogueProposal.Directive.class)) return false;
-        return !(field.getOwner().isEquivalentTo(com.autovoice.server.contracts.DialogueJson.class)
-                && type.isEquivalentTo(ObjectMapper.class)
-                && modifiers.contains(com.tngtech.archunit.core.domain.JavaModifier.PRIVATE)
-                && modifiers.contains(com.tngtech.archunit.core.domain.JavaModifier.STATIC));
+        return true;
     }
 
     private static void verifyContracts(Path output, int maxTotal) {
-        verifyContracts(output, maxTotal, 88);
+        verifyContracts(output, maxTotal, 87);
     }
 
     private static void verifyContracts(Path output, int maxTotal, int maxNamed) {
@@ -393,7 +417,7 @@ class ServerArchitectureGuardTest {
     @Test void releaseQueriesCannotIssueCommands() {
         Path path = Path.of(System.getProperty("server.api.skill-manager"));
         var classes = new ClassFileImporter().importPath(path);
-        var reads = Set.of("ReleaseQueries", "ReleaseEvidence", "RuntimePlatformFeed", "ReleaseTransitions", "PublishedConnections");
+        var reads = Set.of("ReleaseQueries", "ReleaseEvidence", "ReleaseBuildEvidence", "RuntimePlatformFeed", "ReleaseTransitions", "PublishedConnections");
         var seen = new HashSet<String>();
         for (var type : classes) {
             for (var call : type.getMethodCallsFromSelf()) {

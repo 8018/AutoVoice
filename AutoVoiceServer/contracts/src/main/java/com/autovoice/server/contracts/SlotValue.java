@@ -5,10 +5,10 @@ package com.autovoice.server.contracts;
  *
  * <p>序列化形状：{@code {"type":"number","value":24.0}}，unit 为空时不输出。</p>
  */
-@DialogueJson.OmitNull
+@WireSnapshot.OmitNull
 public record SlotValue(String type, Object value, String unit) {
     public SlotValue {
-        value = DialogueJson.scalar(value);
+        value = WireSnapshot.scalar(value);
     }
 
     public static SlotValue number(double v) {

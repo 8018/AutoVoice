@@ -139,6 +139,9 @@ class AdminAuthTest {
         mvc.perform(post("/api/admin/platform/candidates/abc/confirm").header("X-Skill-Service-Token", "svc-secret")
                         .contentType(MediaType.APPLICATION_JSON).content("{\"confirmed\":true}"))
                 .andExpect(status().isUnauthorized());
+        mvc.perform(get("/api/skills/runtime/revocations")).andExpect(status().isUnauthorized());
+        mvc.perform(get("/api/skills/runtime/revocations").header("X-Skill-Service-Token", "svc-secret"))
+                .andExpect(status().isOk()).andExpect(jsonPath("$").isMap());
         mvc.perform(get("/api/skills/platform-config"))
                 .andExpect(status().isUnauthorized());
         Cookie cookie = login();

@@ -189,7 +189,7 @@ final class DeepSeekMessageSupport {
     }
 
     static JsonNode parseAndValidateResponse(String body) throws IOException {
-        JsonNode parsed = MAPPER.readTree(body);
+        JsonNode parsed = DeepSeekPricing.response(body);
         if (parsed == null || parsed.isMissingNode()) {
             throw new DeepSeekLlmProvider.ModelFailure(DeepSeekLlmProvider.Failure.INVALID_JSON);
         }

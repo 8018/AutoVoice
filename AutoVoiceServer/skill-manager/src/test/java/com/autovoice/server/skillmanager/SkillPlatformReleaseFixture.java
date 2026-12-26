@@ -30,6 +30,7 @@ abstract class SkillPlatformReleaseFixture {
     List<String> notified = new ArrayList<>();
     JsonNode casesDoc;
     Map<String, JsonNode> caseById = new LinkedHashMap<>();
+    String evaluatorBuild = BUILD;
     volatile boolean extraCallOnG09;
     volatile int failG09ModelTrial = -1;
     volatile boolean includeSensitiveEvents;
@@ -107,12 +108,13 @@ abstract class SkillPlatformReleaseFixture {
             assertEquals("/api/internal/evaluations/health", request.url().encodedPath());
             assertEquals("Bearer isolated", request.header("Authorization"));
             return new Response.Builder().request(request).protocol(Protocol.HTTP_1_1).code(200).message("ok")
-                    .body(ResponseBody.create(JSON.writeValueAsBytes(Map.of("buildSha", BUILD)), MediaType.get("application/json"))).build();
+                    .body(ResponseBody.create(JSON.writeValueAsBytes(Map.of("buildSha", evaluatorBuild)), MediaType.get("application/json"))).build();
         }
         assertEquals("/api/internal/evaluations/run", request.url().encodedPath());
         runCalls.incrementAndGet();
         var buffer = new okio.Buffer(); Objects.requireNonNull(request.body()).writeTo(buffer);
         var run = JSON.readTree(buffer.readUtf8());
+        assertEquals(evaluatorBuild, run.at("/manifest/buildSha").asText());
         String id = run.path("caseId").asText();
         String variant = run.path("variant").asText();
         int trial = run.path("trial").asInt();

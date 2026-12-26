@@ -3,6 +3,7 @@ import {
   confirmCandidate, getRelease, listReleases, recoverRelease, refreshRelease, retryRelease, rollbackCandidate,
   validateChat, type CandidateView, type ReleaseView, type WorkspaceView,
 } from '../platformApi'
+import BuildReconciliation, { buildAction, permitsRecovery } from './BuildReconciliation'
 import RuntimeStatus from '../RuntimeStatus'
 import { Blockers, DataTable, JsonBlock, Notice, Pill, errorText, releaseStatusLabel, short, time } from './ui'
 
@@ -15,7 +16,7 @@ interface Props {
 }
 
 const CHANGE_LABELS: Record<string, string> = {
-  skills: '技能', prompts: '提示词', connections: '连接', tools: '工具', rollbackTo: '回滚目标',
+  recoveryBuild: '恢复构建', skills: '技能', prompts: '提示词', connections: '连接', tools: '工具', rollbackTo: '回滚目标',
 }
 
 function changeSummary(candidate: CandidateView): string {
@@ -76,6 +77,7 @@ export default function ReleasePage({ workspace, targetReleaseSeq, onSelectRelea
   const blocker = latestRelease?.liveHealth?.feedBlocker
   const drift = latestRelease?.status === 'active' && latestRelease.liveHealth && latestRelease.liveHealth.state !== 'active'
   const targets = selectedRelease?.liveHealth?.targets ?? selectedRelease?.targets ?? []
+  const action = loading || loadError ? null : buildAction(latestRelease, workspace)
   const frozen = loading || !!loadError || !!blocker || !!drift || (!!latestRelease && latestRelease.status !== 'active')
   const frozenReason = loading ? '' : loadError ? '发布证据读取失败，暂停发布和回滚。'
     : blocker ? `已停止下发（${blocker}），请核对发布记录、目标实例与历史确认。`
@@ -193,6 +195,16 @@ export default function ReleasePage({ workspace, targetReleaseSeq, onSelectRelea
       </section>
     </div>
 
+    {action && <BuildReconciliation key={[action.seq, action.kind, action.build, action.pending?.releaseId, workspace.snapshot].join('/')}
+      action={action} workspace={workspace} busy={busy} setBusy={setBusy} onNavigate={onNavigate}
+      onDone={async (message, row) => {
+        if (row) updateRelease(row)
+        setInfo(message)
+        setError('')
+        await onReload()
+        await loadReleases()
+      }} />}
+
     <section className="p-panel" aria-label="候选发布">
       <div className="p-toolbar"><h2>发布候选 · {candidates.length}</h2>
         <button onClick={() => onNavigate('settings', '#settings')}>前往设置维护全局提示词</button></div>
@@ -202,7 +214,11 @@ export default function ReleasePage({ workspace, targetReleaseSeq, onSelectRelea
         const blocked = !candidate.readiness.ready || (candidate.candidate.blockers?.length ?? 0) > 0
         const chatMissing = candidate.readiness.blockers.some(b => b.includes('chat'))
         const check = chatChecks[hash]
-        const confirmDisabled = blocked || frozen || busy || !checks[hash]
+        const recovery = candidate.candidate.changes?.recoveryBuild
+        const paused = recovery != null
+          ? !permitsRecovery(action, candidate.candidate)
+          : frozen
+        const confirmDisabled = blocked || paused || busy || !checks[hash]
         return <article className="p-card p-candidate" key={hash} aria-label={'候选 ' + hash.slice(0, 12)}>
           <div className="p-toolbar">
             <b>候选 {hash.slice(0, 16)}…</b>
@@ -220,13 +236,13 @@ export default function ReleasePage({ workspace, targetReleaseSeq, onSelectRelea
           {check && <p className={check.passed ? 'p-info' : 'err'}>聊天装配验证：{check.passed ? '通过' : check.blockers.join('；')}</p>}
           <div className="p-confirm-box">
             <label className="p-check">
-              <input type="checkbox" checked={!!checks[hash]} disabled={blocked || frozen}
+              <input type="checkbox" checked={!!checks[hash]} disabled={blocked || paused}
                 onChange={e => setChecks(prev => ({ ...prev, [hash]: e.target.checked }))} />
               我已核对候选摘要、证据、影响与目标实例（默认不勾选）
             </label>
             <label>确认原因<input value={reasons[hash] || ''} placeholder="填写确认原因（非敏感）"
               onChange={e => setReasons(prev => ({ ...prev, [hash]: e.target.value }))} /></label>
-            {frozen && <p className="err">普通发布已冻结：请先处理当前部分生效/待核实发布。</p>}
+            {paused && <p className="err">{recovery != null ? '恢复条件已变化，请核对当前版本和实例回执。' : '普通发布已冻结，请先处理当前部分生效或待核实的发布。'}</p>}
             <button className="save" disabled={confirmDisabled} onClick={() => void doConfirm(candidate)}>确认发布</button>
           </div>
           {candidate.readiness.evidence?.length ? <JsonBlock label={'证据报告 · ' + candidate.readiness.evidence.length + ' 条'} value={candidate.readiness.evidence} /> : null}

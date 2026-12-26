@@ -1,5 +1,7 @@
 package com.autovoice.server.app;
 
+import com.autovoice.server.businesscatalog.BusinessTurn;
+
 import com.autovoice.server.businesscatalog.NavigationTurns;
 import com.autovoice.server.businesscatalog.TurnMessages;
 import com.autovoice.server.contracts.FunctionTool.ToolCapability;
@@ -135,8 +137,8 @@ public final class NavigationTurnService implements NavigationTurns {
 
     private CompletableFuture<Reply> resolve(AdoptableTurn turn, SessionContext context, String text,
                                               String utteranceId, LlmProvider model) {
-        var snapshot = TurnContext.from(context);
-        if (turn != null && snapshot != null && Boolean.TRUE.equals(context.attrs().get(TurnContext.EDIT))
+        var snapshot = BusinessTurn.from(context);
+        if (turn != null && snapshot != null && Boolean.TRUE.equals(context.attrs().get(BusinessTurn.EDIT))
                 && TurnMessages.deviceNavigationAnswer(snapshot, utteranceId, text))
             return CompletableFuture.completedFuture(Reply.ofText(CHECK));
         if (turn != null && turn.input().base() != null && (DEVICE_INPUT.matcher(text.strip()).matches()
@@ -190,8 +192,8 @@ public final class NavigationTurnService implements NavigationTurns {
     }
 
     static boolean editingPlace(SessionContext context, String text) {
-        var summary = TurnContext.from(context);
-        if (summary == null || !Boolean.TRUE.equals(context.attrs().get(TurnContext.EDIT))
+        var summary = BusinessTurn.from(context);
+        if (summary == null || !Boolean.TRUE.equals(context.attrs().get(BusinessTurn.EDIT))
                 || (!summary.navigationActive() && !"navigation".equals(summary.focus()))) return false;
         String pending = summary.navigation().get("pendingEdit");
         return "ADD".equals(pending) || "REPLACE".equals(pending) || EDIT_PLACE.matcher(text).find()

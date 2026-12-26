@@ -1,25 +1,20 @@
 package com.autovoice.server.contracts.skill;
 
-import com.autovoice.server.contracts.*;
+import static com.autovoice.server.contracts.skill.EvaluationPayload.snapshot;
 
 import java.util.List;
 import java.util.Map;
 import java.util.Set;
 
-/** Authenticated Studio → isolated app contract. No endpoint, credential or grading assertions. */
+/**
+ * Authenticated Studio → isolated app contract. No endpoint, credential or grading assertions.
+ * Payloads support plain JSON trees, immutable scalars, byte arrays, ArrayList, LinkedList,
+ * string-keyed HashMap/LinkedHashMap/TreeMap, HashSet/LinkedHashSet/TreeSet and List/Map/Set.of.
+ * Every level must have a type-preserving detached copy. Unsupported implementations and
+ * custom comparators are rejected during construction, before a typed accessor can escape.
+ */
 public final class EvaluationContract {
     private EvaluationContract() {}
-
-    /** T is a JSON tree, scalar or List/Map view. Detach mutable leaves on both boundaries. */
-    @SuppressWarnings("unchecked")
-    private static <T> T snapshot(T data) {
-        Object copy = DialogueJson.snapshotData(data);
-        // var can infer a concrete mutable type. Preserve it while still detaching each read.
-        if (data instanceof java.util.ArrayList<?>) copy = new java.util.ArrayList<>((List<?>) copy);
-        if (data instanceof java.util.HashMap<?, ?>) copy = new java.util.LinkedHashMap<>((Map<?, ?>) copy);
-        if (data instanceof java.util.HashSet<?>) copy = new java.util.LinkedHashSet<>((Set<?>) copy);
-        return (T) copy;
-    }
 
     public record Run<T>(String runId, String caseId, String variant, RuntimeManifest manifest, String prompt,
                       String input, T context, T history, String mode, T fixtures, String clock,

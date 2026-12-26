@@ -54,7 +54,8 @@ public final class McpSkillRegistry implements AutoCloseable {
     private List<InstalledSource> installed = List.of();
     private String lastRefreshStatus = "starting";
     /** Credential ids emergency-revoked by the platform; checked even by in-flight leases. */
-    private final CredentialRevocations revocations = new CredentialRevocations();
+    private final CredentialRevocations revocations;
+    private final SkillPlatformSyncLoop revocationLoop;
     private final List<DenialEvent> denials = new CopyOnWriteArrayList<>();
 
     /** No endpoint, authentication, transport or mutable sessions leave the registry. */
@@ -82,6 +83,8 @@ public final class McpSkillRegistry implements AutoCloseable {
             current = snapshot;
             sources = installed;
             status = lastRefreshStatus;
+            if ("ok".equals(status) && current.sessions().values().stream()
+                    .anyMatch(session -> revocations.expired(session.config()))) status = "unverified";
             if ("ok".equals(status) && current.sessions().values().stream()
                     .anyMatch(session -> revocations.blocks(session.config()))) status = "revoked";
         }
@@ -150,6 +153,8 @@ public final class McpSkillRegistry implements AutoCloseable {
                             List<ToolCapability> capabilities, ContentSafetyPolicy safety) {
         this.safety = Objects.requireNonNull(safety);
         this.client = client;
+        this.revocations = new CredentialRevocations(client.isEnabled() ? client.checkpoint() : null, System::nanoTime);
+        this.revocationLoop = new SkillPlatformSyncLoop(15_000, this::refreshRevocations);
         this.projector = new RequestToolProjector(injector, this::currentSnapshot, this::acquirePublication, this::dispatch);
         this.promptStore = promptStore;
         this.chatPromptStore = chatPromptStore;
@@ -162,6 +167,7 @@ public final class McpSkillRegistry implements AutoCloseable {
     /** 启动：异步首拉一次 + 按 pollMs 定时轮询（daemon 线程，不阻塞启动）。 */
     public void start() {
         syncLoop.start();
+        if (client.isEnabled()) revocationLoop.startDelayed();
     }
 
     /** webhook 通知后立即异步重拉。 */
@@ -181,7 +187,20 @@ public final class McpSkillRegistry implements AutoCloseable {
         }
     }
 
+    public Map<String, Long> acknowledgedRevocations() { return revocations.acknowledged(); }
+
+    private void refreshRevocations() {
+        if (!client.isEnabled()) return;
+        long requestedAt = System.nanoTime();
+        try {
+            revocations.confirm(client.fetchRevocations(), requestedAt);
+        } catch (IOException | RuntimeException failure) {
+            LOG.warn("credential revocations unavailable, retaining previous fences", failure);
+        }
+    }
+
     private void refreshInternal() {
+        refreshRevocations();
         PlatformConfig nextPlatform;
         try {
             var fetched = client.fetchPlatformConfig();
@@ -219,6 +238,7 @@ public final class McpSkillRegistry implements AutoCloseable {
                 if (!cfg.enabled()) continue;
                 if (DeviceActionCatalog.isVehicleSource(cfg.id()))
                     throw new IllegalArgumentException("reserved device source " + cfg.id());
+                revocations.check(cfg);
                 var session = pool.connect(cfg, next);
                 if (session != null) {
                     if (nextPlatform.managed() && !cfg.equals(session.config()))
@@ -305,6 +325,7 @@ public final class McpSkillRegistry implements AutoCloseable {
                 }
             }
             var projection = List.copyOf(projectionList);
+            revocations.installed(nextPlatform);
             synchronized (publication) {
                 snapshot = candidate;
                 installed = projection;
@@ -506,6 +527,7 @@ public final class McpSkillRegistry implements AutoCloseable {
         if (closed) return;
         closed = true;
         syncLoop.close();
+        revocationLoop.close();
         RegistrySnapshot previous = snapshot;
         synchronized (publication) {
             snapshot = RegistrySnapshot.empty();

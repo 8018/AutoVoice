@@ -41,7 +41,7 @@ class QwenOmniSpeechProviderTest {
     }
 
     @Test void turnSummaryIsSingleUntrustedMessageBeforeInput() throws Exception {
-        var snapshot = com.autovoice.server.contracts.TurnContext.parse(java.util.Map.of(
+        var snapshot = com.autovoice.server.businesscatalog.BusinessTurn.parse(java.util.Map.of(
                 "turnId", "current", "focus", "navigation",
                 "domains", java.util.Map.of("navigation", java.util.Map.of("status", "ACTIVE", "secret", "omit"),
                         "climate", java.util.Map.of("power", "on", "driverCelsius", "24.0", "extra", "omit")),

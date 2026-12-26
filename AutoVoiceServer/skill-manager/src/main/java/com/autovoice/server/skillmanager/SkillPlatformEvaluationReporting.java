@@ -34,12 +34,34 @@ final class SkillPlatformEvaluationReporting {
         this.suites = suites;
     }
 
+    void verifyStoredEvidence(List<EvidenceView> evidence, List<String> blockers) {
+        // Use the original persisted evidence timestamps. A report without its matching
+        // evidence row (or a changed row during gateway I/O) cannot grant a release.
+        var persisted = new HashMap<Long, EvidenceView>();
+        for (String taskId : evidence.stream().map(EvidenceView::taskId).distinct().toList()) {
+            for (var row : store.evidenceForTask(taskId)) {
+                if (persisted.put(row.reportSeq(), row) != null) blockers.add("duplicate_evidence:" + row.reportSeq());
+            }
+        }
+        for (int i = 0; i < evidence.size(); i++) {
+            var expected = evidence.get(i);
+            var saved = persisted.get(expected.reportSeq());
+            if (saved == null || !saved.equals(new EvidenceView(expected.taskId(), expected.caseId(), expected.arm(),
+                    expected.mode(), expected.trial(), expected.reportSeq(), expected.candidateHash(),
+                    expected.baselineHash(), expected.suiteHash(), expected.dependencyHash(), expected.status(),
+                    expected.bodyHash(), expected.complete(), saved.createdAt()))) {
+                blockers.add("missing_or_changed_evidence:" + expected.reportSeq());
+            } else evidence.set(i, saved);
+        }
+    }
+
     String verifyEvidence(TaskItemView item, TaskView task, Candidate candidate, String dependency) {
         if (item.reportSeq() == null) return "missing_report:" + item.caseId();
         try (var c = legacy.connect();
              var q = c.prepareStatement("""
                 SELECT r.body, m.task_id, m.batch_id, m.candidate_hash, m.baseline_hash, m.suite_hash,
-                       m.dependency_hash, m.body_hash, m.parent_task_id
+                       m.dependency_hash, m.body_hash, m.parent_task_id, m.complete,
+                       m.case_id, m.arm, m.mode, m.trial
                 FROM studio_runs r LEFT JOIN platform_run_meta m ON m.run_seq=r.seq WHERE r.seq=?
                 """)) {
             q.setLong(1, item.reportSeq());
@@ -51,6 +73,9 @@ final class SkillPlatformEvaluationReporting {
                 }
                 if (!task.taskId().equals(r.getString("task_id"))
                         || !task.taskId().equals(r.getString("batch_id"))
+                        || r.getInt("complete") != 1 || !item.caseId().equals(r.getString("case_id"))
+                        || !item.arm().equals(r.getString("arm")) || !item.mode().equals(r.getString("mode"))
+                        || item.trial() != r.getInt("trial")
                         || !candidate.candidateHash().equals(r.getString("candidate_hash"))
                         || !candidate.baseHash().equals(r.getString("baseline_hash"))
                         || !task.suiteHash().equals(r.getString("suite_hash"))
@@ -276,8 +301,7 @@ final class SkillPlatformEvaluationReporting {
 
     void checkSingle(Candidate candidate, SkillRevision revision, String dependency,
                      List<String> blockers, List<EvidenceView> evidence,
-                     java.util.function.Predicate<TaskView> versionsCurrent,
-                     java.util.function.LongSupplier clock) {
+                     java.util.function.Predicate<TaskView> versionsCurrent) {
         String id = revision.id();
         TaskView batch = store.tasks().stream().filter(t -> "single".equals(t.purpose())
                 && !t.diagnostic() && t.parentTaskId() == null
@@ -311,7 +335,7 @@ final class SkillPlatformEvaluationReporting {
             checked.add(item.caseId());
             evidence.add(new EvidenceView(batch.taskId(), item.caseId(), item.arm(), item.mode(), item.trial(),
                     item.reportSeq(), candidate.candidateHash(), candidate.baseHash(), batch.suiteHash(),
-                    dependency, "通过", item.evidenceHash(), true, clock.getAsLong()));
+                    dependency, "通过", item.evidenceHash(), true, batch.createdAt()));
         }
         for (int i = 0; i < revision.examples().size(); i++) {
             if (!checked.contains("S" + i + "_" + id)) blockers.add("single_missing_case:" + id + ":" + i);

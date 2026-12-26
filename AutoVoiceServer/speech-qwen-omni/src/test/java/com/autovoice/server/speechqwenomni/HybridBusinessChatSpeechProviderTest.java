@@ -1,7 +1,7 @@
 package com.autovoice.server.speechqwenomni;
 
 import com.autovoice.server.contracts.AsrProvider;
-import com.autovoice.server.contracts.TurnContext;
+import com.autovoice.server.businesscatalog.BusinessTurn;
 import com.autovoice.server.contracts.LlmProvider;
 import com.autovoice.server.contracts.OnlineAsrSink;
 import com.autovoice.server.contracts.OnlineAudioSink;
@@ -37,22 +37,22 @@ class HybridBusinessChatSpeechProviderTest {
         var chat = new OnlineSpeechProvider() {
             @Override public String id() { return "chat-test"; }
             @Override public CompletableFuture<OnlineSpeechResult> process(byte[] pcm, SessionContext ctx, String id) {
-                seen.add("audio-" + TurnContext.from(ctx).turnId());
+                seen.add("audio-" + BusinessTurn.from(ctx).turnId());
                 return CompletableFuture.completedFuture(new OnlineSpeechResult(Reply.ofText("收到"), ""));
             }
         };
         try (var hybrid = new HybridBusinessChatSpeechProvider((pcm, ctx) -> "业务", (text, ctx) -> {
-            seen.add("text-" + TurnContext.from(ctx).turnId());
+            seen.add("text-" + BusinessTurn.from(ctx).turnId());
             return CompletableFuture.completedFuture(Reply.ofText("收到"));
         }, chat)) {
-            var business = TurnContext.parse(Map.of("turnId", "t1", "history", List.of(),
+            var business = BusinessTurn.parse(Map.of("turnId", "t1", "history", List.of(),
                     "domains", Map.of("navigation", Map.of("status", "ACTIVE"))), "t1");
-            var audio = TurnContext.parse(Map.of("turnId", "t2", "history", List.of(), "domains", Map.of()), "t2");
-            hybrid.processText("还有几站", CTX.withAttr(TurnContext.FIELD, business), "t1").get(3, TimeUnit.SECONDS);
+            var audio = BusinessTurn.parse(Map.of("turnId", "t2", "history", List.of(), "domains", Map.of()), "t2");
+            hybrid.processText("还有几站", CTX.withAttr(BusinessTurn.FIELD, business), "t1").get(3, TimeUnit.SECONDS);
             hybrid.processText(HybridBusinessChatSpeechProvider.ENTER_CHAT_PHRASE, CTX, "enter").join();
-            hybrid.process(new byte[]{1}, CTX.withAttr(TurnContext.FIELD, audio), "t2").get(3, TimeUnit.SECONDS);
+            hybrid.process(new byte[]{1}, CTX.withAttr(BusinessTurn.FIELD, audio), "t2").get(3, TimeUnit.SECONDS);
             assertEquals(List.of("text-t1", "audio-t2"), seen);
-            org.junit.jupiter.api.Assertions.assertNull(TurnContext.from(CTX));
+            org.junit.jupiter.api.Assertions.assertNull(BusinessTurn.from(CTX));
         }
     }
 

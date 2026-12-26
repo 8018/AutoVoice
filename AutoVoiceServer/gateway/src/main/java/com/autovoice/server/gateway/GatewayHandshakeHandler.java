@@ -10,7 +10,7 @@ import com.autovoice.server.contracts.RequestMemory;
 import com.autovoice.server.contracts.SessionContext;
 import com.autovoice.server.businesscatalog.context.TaskContext;
 import com.autovoice.server.contracts.TtsProvider;
-import com.autovoice.server.contracts.TurnContext;
+import com.autovoice.server.businesscatalog.BusinessTurn;
 import com.autovoice.server.contracts.telemetry.TelemetryRecorder;
 import com.autovoice.server.session.SessionRegistry;
 import org.slf4j.Logger;
@@ -399,9 +399,9 @@ final class GatewayHandshakeHandler {
             var offered = payload.get("capabilities") instanceof List<?> list ? list : List.of();
             st.realtimeChat.negotiate(offered);
             st.terminalOffered = allowTerminal && offered.contains(TurnCompletion.CAPABILITY);
-            st.turnContext = offered.contains(TurnContext.CAPABILITY);
+            st.turnContext = offered.contains(BusinessTurn.CAPABILITY);
             st.taskContext = offered.contains(TaskContext.CAPABILITY);
-            st.navigationEdit = st.turnContext && st.navigation.proposals() && offered.contains(TurnContext.EDIT);
+            st.navigationEdit = st.turnContext && st.navigation.proposals() && offered.contains(BusinessTurn.EDIT);
             st.requestMemory = st.conversationScoped && payload.get("capabilities") instanceof List<?> memoryCaps
                     && memoryCaps.contains(RequestMemory.CAPABILITY);
             if (st.dialogueNegotiated && !st.conversationScoped) {
@@ -431,9 +431,9 @@ final class GatewayHandshakeHandler {
             capabilities.add(TtsProvider.Streaming.CAPABILITY);
         }
         if (st.dialogueNegotiated) capabilities.add(BusinessDialogue.CAPABILITY);
-        if (st.turnContext) capabilities.add(TurnContext.CAPABILITY);
+        if (st.turnContext) capabilities.add(BusinessTurn.CAPABILITY);
         if (st.taskContext) capabilities.add(TaskContext.CAPABILITY);
-        if (st.navigationEdit) capabilities.add(TurnContext.EDIT);
+        if (st.navigationEdit) capabilities.add(BusinessTurn.EDIT);
         if (st.requestMemory) capabilities.add(RequestMemory.CAPABILITY);
         if (st.conversationScoped) capabilities.add(CONVERSATION_SCOPE);
         if (st.navigation.proposals()) capabilities.add(NavigationWire.CAPABILITY);
