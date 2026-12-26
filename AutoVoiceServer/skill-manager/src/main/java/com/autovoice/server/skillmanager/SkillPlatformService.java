@@ -163,6 +163,8 @@ public final class SkillPlatformService implements AutoCloseable {
 
     public List<ReleaseView> releases() { return queries.releases(); }
     public ReleaseView release(long seq) { return queries.release(seq); }
+    Map<String, Long> revocations() { return store.revocationWatermarks(); }
+
     public PlatformConfig runtimePlatformConfig() { return queries.runtimePlatformConfig(); }
 
     // ---------- evaluation delegation ----------

@@ -29,6 +29,7 @@ class PublishedConnectionsTest extends SkillPlatformReleaseFixture {
     private volatile RuntimeManifest observed;
     private volatile List<SkillResponse> delayed;
     private volatile boolean listUnavailable;
+    private volatile boolean nullBody;
     private SkillPlatformClient client;
     private RuntimeManifestClient verifier;
     private String suite;
@@ -64,11 +65,26 @@ class PublishedConnectionsTest extends SkillPlatformReleaseFixture {
                     return;
                 }
                 Object result = switch (path) {
-                    case "/api/skills?enabled=true" -> delayed == null ? list.list(true, null) : delayed;
+                    case "/api/skills?enabled=true" -> {
+                        try { yield delayed == null ? list.list(true, null) : delayed; }
+                        catch (ResponseStatusException failure) {
+                            ex.sendResponseHeaders(failure.getStatusCode().value(), -1);
+                            yield List.of();
+                        }
+                    }
+                    case "/api/skills/revocations" -> feed.revocations().getBody();
+                    case "/api/west/api/internal/skills/runtime" ->
+                        JSON.valueToTree(observed).<com.fasterxml.jackson.databind.node.ObjectNode>deepCopy()
+                                .put("instanceId", "gw-west");
                     case "/api/skills/platform-config" -> feed.platformConfig().getBody();
                     case "/api/internal/skills/runtime" -> observed;
                     default -> throw new IllegalArgumentException(path);
                 };
+                if (ex.getResponseCode() != -1) return;
+                if (result == null && !nullBody) {
+                    ex.sendResponseHeaders(204, -1);
+                    return;
+                }
                 var body = JSON.writeValueAsBytes(result);
                 ex.getResponseHeaders().add("Content-Type", "application/json");
                 ex.sendResponseHeaders(200, body.length);
@@ -77,8 +93,8 @@ class PublishedConnectionsTest extends SkillPlatformReleaseFixture {
         });
         server.start();
         String url = "http://127.0.0.1:" + server.getAddress().getPort();
-        client = new SkillPlatformClient(url, "local-only");
-        verifier = new RuntimeManifestClient(legacy, "local-only", Map.of("gw-east", url));
+        client = new SkillPlatformClient(url, "local-only", dir.resolve("gateway.json"));
+        verifier = new RuntimeManifestClient(legacy, "local-only", Map.of("gw-east", url, "gw-west", url + "/api/west"));
     }
 
     private McpSkillRegistry registry() {
@@ -273,6 +289,80 @@ class PublishedConnectionsTest extends SkillPlatformReleaseFixture {
             activate();
             assertEquals(2, service.activeReleaseSeq());
             assertFalse(legacy.findById(ID).enabled());
+        }
+    }
+
+    @Test void independentRevocationFencesHeldLeaseAcrossProjectionGapAndRepair() throws Exception {
+        pending();
+        activate();
+        connect(true);
+        try (var registry = registry()) {
+            registry.refresh();
+            receipt(registry);
+            assertEquals("active", verifier.status().state());
+            try (var held = registry.requestTools("llm", List.of(), "").open(null, null, null, INPUT, null)) {
+                held.executor().execute("maps_weather", "{}");
+                store.setSetting("platform_desired_release_seq", "0");
+                assertNull(service.runtimePlatformConfig());
+                assertThrows(java.io.IOException.class, client::fetchEnabled);
+                assertEquals("unverified", verifier.status().state());
+                assertThrows(ResponseStatusException.class, verifier::verified);
+                service.revokeCredential(ID, "admin", "s");
+                registry.refresh();
+                assertEquals(Map.of(ID, 2L), registry.acknowledgedRevocations());
+                nullBody = true;
+                registry.refresh();
+                assertEquals("rejected", registry.runtimeState().status());
+                assertEquals(Map.of(ID, 2L), registry.acknowledgedRevocations());
+                assertThrows(McpToolException.class, () -> held.executor().execute("maps_weather", "{}"));
+                store.setSetting("platform_desired_release_seq", "1");
+                assertTrue(client.fetchEnabled().isEmpty());
+                registry.refresh();
+                assertEquals("revoked", receipt(registry).lastRefreshStatus());
+                assertThrows(McpToolException.class, () -> held.executor().execute("maps_weather", "{}"));
+                assertEquals(1, calls.get());
+            }
+        }
+    }
+
+    @Test void pairedBackupCannotRestoreCredentialsAcrossRestart() throws Exception {
+        pending();
+        activate();
+        connect(true);
+        var live = client;
+        var oldFeed = live.fetchPlatformConfig();
+        var oldList = live.fetchEnabled();
+        var replay = new java.util.concurrent.atomic.AtomicBoolean();
+        client = new SkillPlatformClient("http://127.0.0.1", "local-only", dir.resolve("gateway.json")) {
+            @Override public PlatformConfig fetchPlatformConfig() {
+                return replay.get() ? oldFeed : live.fetchPlatformConfig();
+            }
+            @Override public List<SkillConfig> fetchEnabled() throws java.io.IOException {
+                return replay.get() ? oldList : live.fetchEnabled();
+            }
+            @Override public Map<String, Long> fetchRevocations() throws java.io.IOException {
+                return replay.get() ? Map.of() : live.fetchRevocations();
+            }
+        };
+        try (var hot = registry()) {
+            hot.refresh();
+            assertEquals("ok", hot.runtimeState().status());
+            service.revokeCredential(ID, "admin", "s");
+            hot.refresh();
+            replay.set(true);
+            hot.refresh();
+            assertEquals("rejected", hot.runtimeState().status());
+            assertTrue(hot.revokedConnections().contains(ID));
+        }
+        try (var cold = registry()) {
+            cold.refresh();
+            assertEquals("rejected", cold.runtimeState().status());
+            assertTrue(cold.revokedConnections().contains(ID));
+            assertEquals(1, opened.size());
+            assertEquals(0, calls.get());
+            replay.set(false);
+            cold.refresh();
+            assertEquals("revoked", cold.runtimeState().status());
         }
     }
 

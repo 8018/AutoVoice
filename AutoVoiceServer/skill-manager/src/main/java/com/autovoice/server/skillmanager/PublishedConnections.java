@@ -29,14 +29,6 @@ record PublishedConnections(SkillPlatformStore store) {
         return List.copyOf(configs.values());
     }
 
-    List<SkillResponse> enabled(RuntimeManifest manifest) {
-        if (!manifest.intact()) throw SkillPlatformRules.conflict("发布清单校验失败");
-        return read(manifest, store.revocationWatermarks()).stream()
-                .map(c -> new SkillResponse(c.id(), c.name(), c.description(), c.scope(), c.mcpUrl(),
-                        c.authHeader(), c.authValue(), c.toolsJson(), true, c.updatedAt(), c.capabilities(),
-                        c.releaseId())).toList();
-    }
-
     boolean revoked(RuntimeManifest manifest) {
         return revoked(manifest, store.revocationWatermarks());
     }
