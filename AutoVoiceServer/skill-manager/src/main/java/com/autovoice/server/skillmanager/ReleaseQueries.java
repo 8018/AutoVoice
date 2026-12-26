@@ -65,8 +65,8 @@ record ReleaseQueries(SkillPlatformStore store, PlatformManifests manifests, Run
         if (build == null || !build.matches("[0-9a-fA-F]{40}|[0-9a-fA-F]{64}")) return result;
         boolean revoked = new PublishedConnections(store).revoked(desired);
         if (!revoked && build.equals(desired.buildSha())) return result;
-        var expected = revoked ? manifests.recoveryBaseline(desired, build)
-                : PlatformManifests.onBuild(desired, build, manifests.promptForManifest(desired, "business"),
+        var expected = revoked ? new ReleaseBuildEvidence(store, manifests).recoveryBaseline(desired, build)
+                : ReleaseBuildEvidence.onBuild(desired, build, manifests.promptForManifest(desired, "business"),
                     manifests.promptForManifest(desired, "chat"));
         String reason = revoked ? "credential_revoked" : "candidate_digest_changed";
         for (var receipt : status.instances()) {

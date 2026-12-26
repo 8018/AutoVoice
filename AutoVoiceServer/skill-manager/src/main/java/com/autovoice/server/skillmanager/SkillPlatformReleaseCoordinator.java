@@ -82,7 +82,7 @@ final class SkillPlatformReleaseCoordinator {
         var id = "build-" + next + "-" + expectedBuild.substring(0, 8);
         var business = manifests.promptForManifest(active, "business");
         var chat = manifests.promptForManifest(active, "chat");
-        var manifest = PlatformManifests.onBuild(active, expectedBuild, business, chat).withRelease(next, id);
+        var manifest = ReleaseBuildEvidence.onBuild(active, expectedBuild, business, chat).withRelease(next, id);
         legacy.transaction(() -> {
             if (!queries.publishable(seq) || !active.equals(manifests.activeManifest())
                     || !prior.targets().equals(store.release(seq).targets())
@@ -151,7 +151,7 @@ final class SkillPlatformReleaseCoordinator {
                 || status.instances() == null || status.instances().isEmpty()) {
             throw SkillPlatformRules.conflict("目标实例未处于一致生效基线");
         }
-        var baseline = replacing ? manifests.recoveryBaseline(active, candidate.manifest().buildSha()) : active;
+        var baseline = replacing ? new ReleaseBuildEvidence(store, manifests).recoveryBaseline(active, candidate.manifest().buildSha()) : active;
         var targets = new TreeSet<String>();
         for (var receipt : status.instances()) {
             boolean valid = replacing

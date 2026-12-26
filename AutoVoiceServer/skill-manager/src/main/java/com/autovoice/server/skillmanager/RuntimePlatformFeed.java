@@ -70,7 +70,7 @@ record RuntimePlatformFeed(SkillPlatformStore store, PlatformManifests manifests
         var accepted = new ArrayList<String>();
         if (!initial && release.baseHash() != null && !release.baseHash().isBlank()) accepted.add(release.baseHash());
         if (!accepted.contains(desired.contentHash())) accepted.add(desired.contentHash());
-        if (latest == 1) manifests.addInitialPredecessors(release.baseHash(), accepted);
+        if (latest == 1) new ReleaseBuildEvidence(store, manifests).addInitialPredecessors(release.baseHash(), accepted);
         var revoked = store.revocationWatermarks();
         var fingerprints = new TreeMap<String, String>();
         var connections = new PublishedConnections(store).read(desired, revoked);

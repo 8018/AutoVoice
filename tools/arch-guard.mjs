@@ -175,6 +175,7 @@ if (mode === "full" && failures.length === 0) {
       "--tests", "com.autovoice.server.gateway.NewsStreamEndpointTest",
       ":skill-manager:test", "--tests", "com.autovoice.server.skillmanager.PlatformArchitectureTest",
       "--tests", "com.autovoice.server.skillmanager.ReleaseTransitionsTest",
+      "--tests", "com.autovoice.server.skillmanager.ReleaseAuthorizationTest",
       "--tests", "com.autovoice.server.skillmanager.ReleaseReadIsolationTest",
       "--tests", "com.autovoice.server.skillmanager.ReadOnlyConnectionTest",
       "--tests", "com.autovoice.server.skillmanager.AdminAuthTest",

@@ -181,7 +181,7 @@ class PublishedConnectionsTest extends SkillPlatformReleaseFixture {
             var active = service.activeManifest();
             observed = RuntimeReceipt.from(registry.runtimeState(), "gw-east", build,
                     active.searchProvider(), active.policy(), active.model());
-            assertTrue(PlatformManifests.sameReleaseNewBuild(active, observed));
+            assertTrue(ReleaseBuildEvidence.sameReleaseNewBuild(active, observed));
             service.revokeCredential(ID, "admin", "s");
             registry.refresh();
             evaluatorBuild = revertBinary ? BUILD : build;

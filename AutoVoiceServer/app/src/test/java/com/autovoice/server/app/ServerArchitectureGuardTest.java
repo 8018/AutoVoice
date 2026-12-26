@@ -417,7 +417,7 @@ class ServerArchitectureGuardTest {
     @Test void releaseQueriesCannotIssueCommands() {
         Path path = Path.of(System.getProperty("server.api.skill-manager"));
         var classes = new ClassFileImporter().importPath(path);
-        var reads = Set.of("ReleaseQueries", "ReleaseEvidence", "RuntimePlatformFeed", "ReleaseTransitions", "PublishedConnections");
+        var reads = Set.of("ReleaseQueries", "ReleaseEvidence", "ReleaseBuildEvidence", "RuntimePlatformFeed", "ReleaseTransitions", "PublishedConnections");
         var seen = new HashSet<String>();
         for (var type : classes) {
             for (var call : type.getMethodCallsFromSelf()) {

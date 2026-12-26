@@ -22,7 +22,7 @@ class ReleaseAuthorizationTest extends SkillPlatformReleaseFixture {
         var initial = candidate("{\"connections\":[\"amap-maps\"],\"skills\":[\"umbrella\"]}")
                 .candidate().manifest().withRelease(0, "initial");
         store.setSetting("platform_active_manifest", SkillPlatformModel.canonical(initial));
-        runtime.installation = PlatformManifests.onBuild(initial, "c".repeat(64),
+        runtime.installation = ReleaseBuildEvidence.onBuild(initial, "c".repeat(64),
                 service.promptForManifest(initial, "business"), service.promptForManifest(initial, "chat"));
         service.revokeCredential("amap-maps", "admin", "s");
         service.alignInitialBaselineBuild();
@@ -54,7 +54,7 @@ class ReleaseAuthorizationTest extends SkillPlatformReleaseFixture {
                 members.stream().map(id -> receipt(id, original, "")).toList());
         assertEquals("active", service.refreshReceipts(1).status());
         var build = "c".repeat(single ? 40 : 64);
-        var upgraded = PlatformManifests.onBuild(original, build, service.promptForManifest(original, "business"),
+        var upgraded = ReleaseBuildEvidence.onBuild(original, build, service.promptForManifest(original, "business"),
                 service.promptForManifest(original, "chat"));
         String reason = "candidate_digest_changed";
         for (var bad : List.of(upgraded.withChatPrompt("changed"), upgraded.withRelease(1, "other"), original)) {

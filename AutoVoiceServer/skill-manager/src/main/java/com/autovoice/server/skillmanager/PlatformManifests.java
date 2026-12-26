@@ -171,64 +171,6 @@ final class PlatformManifests {
         }
     }
 
-    /**
-     * The initial baseline must carry the build and runtime parameters reported by the verified
-     * gateway so that candidate manifests are comparable with instance receipts.
-     */
-    static boolean canRefreshInitialBuild(RuntimeManifest active, RuntimeManifest installed) {
-        return active.releaseSeq() == 0 && installed.releaseSeq() == 0
-                && "initial".equals(installed.releaseId()) && "ok".equals(installed.lastRefreshStatus())
-                && installed.intact() && !Objects.equals(active.buildSha(), installed.buildSha())
-                && Objects.equals(active.promptHash(), installed.promptHash())
-                && Objects.equals(active.chatPromptHash(), installed.chatPromptHash())
-                && Objects.equals(active.catalogHash(), installed.catalogHash())
-                && Objects.equals(active.modelHash(), installed.modelHash())
-                && Objects.equals(active.policyHash(), installed.policyHash());
-    }
-
-    static boolean sameReleaseNewBuild(RuntimeManifest active, RuntimeManifest installed) {
-        return active.intact() && installed.intact() && active.releaseSeq() > 0
-                && installed.releaseSeq() == active.releaseSeq() && active.releaseId().equals(installed.releaseId())
-                && "ok".equals(installed.lastRefreshStatus()) && !active.buildSha().equals(installed.buildSha())
-                && active.promptHash().equals(installed.promptHash())
-                && active.chatPromptHash().equals(installed.chatPromptHash())
-                && active.modelHash().equals(installed.modelHash())
-                && active.policyHash().equals(installed.policyHash())
-                && active.catalogHash().equals(installed.catalogHash());
-    }
-
-    static RuntimeManifest onBuild(RuntimeManifest base, String build, String business, String chat) {
-        return RuntimeManifest.create("manager", build, base.snapshotVersion(), 0L, "ok", business, chat,
-                base.sources(), base.chatSources(), base.skills(), base.routes(), base.grants(),
-                base.capabilities(), base.bindings(), base.searchProvider(), base.policy(), base.model(),
-                base.releaseSeq(), base.releaseId());
-    }
-
-    // Only the very first publication can have this additional predecessor. Both
-    // initial artifacts must be intact and identical except for the attested build.
-    void addInitialPredecessors(String baseHash, List<String> accepted) {
-        var base = parseManifest(store.setting("platform_initial_alignment", ""));
-        if (base == null || !baseHash.equals(base.contentHash()) || !"manager".equals(base.instanceId())) return;
-        for (var old : initialWitnesses()) {
-            if ("initial".equals(old.releaseId()) && canRefreshInitialBuild(old, base)
-                    && !accepted.contains(old.contentHash())) accepted.add(old.contentHash());
-        }
-    }
-
-    private List<RuntimeManifest> initialWitnesses() {
-        try {
-            var rows = JSON.readValue(store.setting("platform_initial_witnesses", "[]"), RuntimeManifest[].class);
-            return Arrays.stream(rows).filter(Objects::nonNull).filter(RuntimeManifest::intact).toList();
-        } catch (IOException | RuntimeException invalid) { return List.of(); }
-    }
-
-    RuntimeManifest recoveryBaseline(RuntimeManifest active, String build) {
-        var business = promptForManifest(active, "business");
-        var chat = promptForManifest(active, "chat");
-        var degraded = new PublishedConnections(store).withoutRevoked(active, business, chat);
-        return onBuild(degraded, build, business, chat);
-    }
-
     // A revoked receipt keeps historical grants for comparison, but the isolated
     // evaluator must never receive a grant whose tool source no longer exists.
     RuntimeManifest evaluationBaseline(Candidate candidate) {
@@ -236,7 +178,7 @@ final class PlatformManifests {
         if (original == null || !candidate.changes().has("recoveryBuild")) return original;
         if (!canonical(store.revocationWatermarks()).equals(canonical(candidate.dependency().path("revocations"))))
             return null;
-        var effective = recoveryBaseline(original, candidate.manifest().buildSha());
+        var effective = new ReleaseBuildEvidence(store, this).recoveryBaseline(original, candidate.manifest().buildSha());
         var ids = new HashSet<String>();
         for (var group : List.of(effective.sources(), effective.chatSources()))
             group.forEach(source -> ids.add(source.id()));
@@ -276,7 +218,7 @@ final class PlatformManifests {
             boolean legacyIdentity = !"manager".equals(active.instanceId()) && installed.intact()
                     && installed.releaseSeq() == 0 && "initial".equals(installed.releaseId())
                     && "ok".equals(installed.lastRefreshStatus()) && active.contentHash().equals(installed.contentHash());
-            if ((!legacyIdentity && !canRefreshInitialBuild(active, installed))
+            if ((!legacyIdentity && !ReleaseBuildEvidence.canRefreshInitialBuild(active, installed))
                     || new PublishedConnections(store).revoked(active)
                     || store.setting("platform_prompts_by_manifest_" + active.contentHash(), "").isBlank()) return;
             // Keep the publishing identity. A hot gateway may still hold the previous
@@ -284,8 +226,8 @@ final class PlatformManifests {
             String business = promptForManifest(active, "business");
             String chat = promptForManifest(active, "chat");
             if (!installed.validAllHashes(business, chat)) return;
-            var aligned = onBuild(active, installed.buildSha(), business, chat);
-            var witnesses = new ArrayList<>(initialWitnesses());
+            var aligned = ReleaseBuildEvidence.onBuild(active, installed.buildSha(), business, chat);
+            var witnesses = new ArrayList<>(new ReleaseBuildEvidence(store, this).initialWitnesses());
             if (witnesses.stream().noneMatch(m -> m.contentHash().equals(active.contentHash())))
                 witnesses.add(active);
             store.setSetting("platform_initial_witnesses", canonical(witnesses));
