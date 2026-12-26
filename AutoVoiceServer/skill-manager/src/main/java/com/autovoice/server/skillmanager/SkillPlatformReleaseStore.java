@@ -63,6 +63,16 @@ final class SkillPlatformReleaseStore {
                 }
                 q.executeBatch();
             }
+            // Bind membership before ACK rows can be updated. Same transaction as the release.
+            try (var q = c.prepareStatement("""
+                    INSERT INTO platform_release_events(release_seq,type,data_json,created_at)
+                    VALUES(?,'targets_bound',?,?)
+                    """)) {
+                q.setLong(1, seq);
+                q.setString(2, canonical(Map.of("targets", targets.stream().sorted().toList())));
+                q.setLong(3, now);
+                q.executeUpdate();
+            }
             if (standalone) c.commit();
         } catch (SQLException e) {
             if (e.getMessage() != null && e.getMessage().contains("UNIQUE")) {
@@ -101,6 +111,14 @@ final class SkillPlatformReleaseStore {
             if (row != null) list.add(row);
         }
         return list;
+    }
+
+    // AUTOINCREMENT retains the committed high water mark even when the latest row disappears.
+    long watermark() {
+        try (var c = store.connect(); var st = c.createStatement();
+             var r = st.executeQuery("SELECT seq FROM sqlite_sequence WHERE name='platform_releases'")) {
+            return r.next() ? r.getLong(1) : 0;
+        } catch (SQLException e) { throw new IllegalStateException("release watermark read failed", e); }
     }
 
     long latestReleaseSeq() {

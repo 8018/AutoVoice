@@ -1106,6 +1106,12 @@ class SkillPlatformV1Test {
         service.retryRelease(3);
         assertEquals(3, service.desiredManifest().releaseSeq());
         var restored = service.desiredManifest();
+        runtime.status = new RuntimeManifestClient.Status("partial", List.of(
+                installed("gw-east", restored), installed("gw-west", restored)));
+        var stillRecovering = service.refreshReceipts(3);
+        assertEquals("recovering", stillRecovering.status());
+        assertTrue(stillRecovering.liveHealth().anomalies().contains("runtime_status:partial"));
+        assertEquals(stillRecovering.events(), service.refreshReceipts(3).events());
         assertEquals(car.contentHash(), restored.contentHash());
         runtime.status = new RuntimeManifestClient.Status("active", List.of(
                 installed("gw-east", restored), installed("gw-west", restored)));
@@ -1131,6 +1137,13 @@ class SkillPlatformV1Test {
         store.setSetting("platform_active_release_id", "current");
         store.setSetting("platform_desired_manifest", canonical(current));
         store.setSetting("platform_desired_release_seq", "2");
+        // The current release needs independent activation evidence, unlike the incompatible rollback target.
+        for (var id : runtime.instanceIds()) store.saveTarget(2, ReleaseTransitions.observe(
+                id, current, installed(id, current), 100));
+        store.addReleaseEvent(2L, "active", "", "", "",
+                Map.of("releaseId", current.releaseId(), "contentHash", current.contentHash()));
+        runtime.status = new RuntimeManifestClient.Status("active", List.of(
+                installed("gw-east", current), installed("gw-west", current)));
         var blockers = service.createRollbackCandidate(1).candidate().blockers();
         assertTrue(blockers.contains("rollback_tool_revision_unavailable:car-control:builtin-vehicle/car_control"),
                 blockers.toString());
@@ -1251,5 +1264,121 @@ class SkillPlatformV1Test {
         runtime.status = new RuntimeManifestClient.Status("active", List.of(east, west));
         assertEquals("active", service.refreshReceipts(1).liveHealth().state());
         assertEquals(old, store.release(1));
+    }
+
+    @Test void readingReleasesCannotDowngradeAfterLatestRowLoss() throws Exception {
+        var initial=service.activeManifest();
+        var car=activateVehicleRelease();
+        var disable=initial.withRelease(2,"disable");
+        recordRelease(disable,1L,car.contentHash(),"pending");
+        runtime.status=new RuntimeManifestClient.Status("active",List.of(installed("gw-east",disable),installed("gw-west",disable)));
+        assertEquals("active",service.refreshReceipts(2).status());
+        assertEquals(2,service.runtimePlatformConfig().releaseSeq());
+        try(var db=legacy.connect();var sql=db.createStatement()){
+            sql.executeUpdate("DELETE FROM platform_release_events WHERE release_seq=2");
+            sql.executeUpdate("DELETE FROM platform_release_targets WHERE release_seq=2");
+            sql.executeUpdate("DELETE FROM platform_releases WHERE seq=2");
+        }
+        assertNull(service.runtimePlatformConfig());
+        var before = store.release(1);
+        assertEquals("release_history_gap", service.releases().getFirst().liveHealth().feedBlocker());
+        assertEquals("release_history_gap", service.release(1).liveHealth().feedBlocker());
+        assertEquals("release_history_gap", service.refreshReceipts(1).liveHealth().feedBlocker());
+        assertThrows(ResponseStatusException.class, () -> service.retryRelease(1));
+        assertEquals(2, service.activeReleaseSeq());
+        assertEquals(disable, service.desiredManifest());
+        assertEquals(before, store.release(1));
+        var feed=service.runtimePlatformConfig();
+        assertTrue(feed==null || feed.releaseSeq()>=2,()->"served seq="+feed.releaseSeq()+" after read");
+    }
+    @Test void ackLossStopsPublicationEvenWhenRuntimeHealthy() throws Exception {
+        var car=activateVehicleRelease();
+        try(var db=legacy.connect();var sql=db.createStatement()){
+            sql.executeUpdate("UPDATE platform_release_targets SET ack_seq=0");
+        }
+        assertNull(service.runtimePlatformConfig());
+        var view=service.release(1);
+        assertEquals("active", view.liveHealth().state());
+        assertEquals("ack_evidence_missing", view.liveHealth().feedBlocker());
+        assertNull(service.runtimePlatformConfig());
+        assertFalse(service.bookkeepingReleaseAllowed());
+        assertThrows(ResponseStatusException.class, () -> service.retryRelease(1));
+    }
+    @Test void changingAnomaliesVisibleWhileStillPartial() {
+        var car=vehicleCandidate().manifest().withRelease(1,"windows");
+        recordRelease(car,null,service.activeManifest().contentHash(),"pending");
+        runtime.status=new RuntimeManifestClient.Status("partial",List.of(installed("gw-east",car)));
+        assertEquals("partial",service.refreshReceipts(1).status());
+        runtime.status=new RuntimeManifestClient.Status("partial",List.of(installed("gw-east",car),
+            installed("gw-west",car),installed("gw-foreign",car)));
+        var view=service.refreshReceipts(1);
+        assertEquals("partial",view.status());
+        assertTrue(view.targets().stream().allMatch(t->"active".equals(t.state())));
+        assertTrue(view.liveHealth().anomalies().contains("unexpected_instance:gw-foreign"));
+        assertTrue(service.release(1).liveHealth().anomalies().contains("unexpected_instance:gw-foreign"));
+        assertEquals(view.events(), service.refreshReceipts(1).events());
+        runtime.status = new RuntimeManifestClient.Status("active", List.of(
+                installed("gw-east",car), installed("gw-west",car)));
+        var resolved = service.refreshReceipts(1);
+        assertEquals("active", resolved.status());
+        assertTrue(resolved.liveHealth().anomalies().isEmpty());
+    }
+
+    @Test void missingHistoricalTargetStopsFeed() throws Exception {
+        var car=activateVehicleRelease();
+        assertEquals(2,store.release(1).targets().size());
+        try(var db=legacy.connect();var sql=db.createStatement()){
+            assertEquals(1,sql.executeUpdate("DELETE FROM platform_release_targets WHERE instance_id='gw-west'"));
+        }
+        var view=service.release(1);
+        assertTrue(view.liveHealth().anomalies().contains("membership_changed"));
+        assertTrue(service.runtimePlatformConfig()==null,"feed served with half the original ACK rows missing");
+    }
+
+    @Test void pendingReadsNeverActivateOrWriteEvenWithAllReceipts() {
+        var car = vehicleCandidate().manifest().withRelease(1, "windows");
+        recordRelease(car, null, service.activeManifest().contentHash(), "pending");
+        store.setSetting("platform_desired_manifest", canonical(car));
+        store.setSetting("platform_desired_release_seq", "1");
+        var before = store.release(1);
+        runtime.status = new RuntimeManifestClient.Status("active", List.of(
+                installed("gw-east", car), installed("gw-west", car)));
+        assertEquals("active", service.release(1).liveHealth().state());
+        assertEquals("pending", service.releases().getFirst().status());
+        assertEquals(before, store.release(1));
+        assertEquals(0, service.activeReleaseSeq());
+        assertEquals("active", service.refreshReceipts(1).status());
+    }
+
+    @org.junit.jupiter.params.ParameterizedTest
+    @org.junit.jupiter.params.provider.ValueSource(strings = {"replace", "extra", "empty", "missingEvidence"})
+    void retryCannotManufactureMissingMembership(String defect) throws Exception {
+        activateVehicleRelease();
+        try (var db = legacy.connect(); var sql = db.createStatement()) {
+            sql.executeUpdate(switch (defect) {
+                case "replace" -> "UPDATE platform_release_targets SET instance_id='foreign' WHERE instance_id='gw-east'";
+                case "extra" -> "INSERT INTO platform_release_targets(release_seq,instance_id,desired_hash,desired_seq,desired_release_id) VALUES(1,'foreign','',1,'')";
+                case "empty" -> "DELETE FROM platform_release_targets";
+                default -> "DELETE FROM platform_release_events WHERE type='targets_bound'";
+            });
+        }
+        assertNull(service.runtimePlatformConfig());
+        var before = store.release(1);
+        assertEquals("target_evidence_missing", service.release(1).liveHealth().feedBlocker());
+        assertThrows(ResponseStatusException.class, () -> service.retryRelease(1));
+        assertEquals(before, store.release(1));
+    }
+
+    @org.junit.jupiter.params.ParameterizedTest
+    @org.junit.jupiter.params.provider.ValueSource(strings = {"confirmed", "build_confirmed", "recovery_requested"})
+    void originalCommandSuppliesMembershipForLegacyInstallations(String type) throws Exception {
+        activateVehicleRelease();
+        store.addReleaseEvent(1L, type, "", "", "", Map.of("targets", runtime.instanceIds()));
+        try (var db = legacy.connect(); var sql = db.createStatement()) {
+            sql.executeUpdate("DELETE FROM platform_release_events WHERE type='targets_bound'");
+        }
+        runtime.status = null;
+        assertEquals("unverified", service.release(1).liveHealth().state());
+        assertNotNull(service.runtimePlatformConfig());
     }
 }

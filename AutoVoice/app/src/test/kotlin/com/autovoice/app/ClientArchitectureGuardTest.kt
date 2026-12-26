@@ -28,6 +28,27 @@ class ClientArchitectureGuardTest {
     }
 
     @Test
+    fun navigationInputAndPlanningHaveSingleBusinessOwners() {
+        val app = productionSources("app").filter { it.parentFile?.name == "navigation" }
+        val business = productionSources("business")
+        val adapter = stripComments(app.single { it.name == "NavigationInputController.kt" }.readText())
+        val session = stripComments(business.single { it.name == "NavigationInputSession.kt" }.readText())
+        val routes = stripComments(business.single { it.name == "NavigationRouteSession.kt" }.readText())
+        assertTrue("NavigationInputSession(" in adapter && "override fun adopt(" in session &&
+            "NavigationTiming.PLAN_TIMEOUT_MS" in routes && "elapsedMs()" in routes &&
+            listOf("android.", "com.autovoice.app.", "NavigationWire", "com.google.gson", "GatewayMessage")
+                .none { it in session || it in routes },
+            "[ARCH-GUARD-A19] Remediation: keep input adoption and planning time in JVM navigation.")
+        for (file in app) {
+            val code = stripComments(file.readText())
+            assertTrue(listOf("DialogActResolver.", "SavedPlaceCommand.parse(", "TripEvent.SavedShortcut(",
+                "继续刚才的导航", "返回上一个任务", "刚才(?:那个)", "STOP_NAVIGATION_COMMANDS")
+                .none { it in code },
+                "[ARCH-GUARD-A19] $file Remediation: delegate navigation choices to the business session.")
+        }
+    }
+
+    @Test
     fun navigationEditsAreCoordinatedInBusiness() {
         val runtime = productionSources("app").single { it.name == "NavigationRuntime.kt" }
         val support = productionSources("app").single { it.name == "NavigationRuntimeSupport.kt" }

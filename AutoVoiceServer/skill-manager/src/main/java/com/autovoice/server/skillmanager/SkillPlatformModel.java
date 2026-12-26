@@ -123,7 +123,11 @@ final class SkillPlatformModel {
     record EventView(long seq, Long releaseSeq, String type, String actor, String sessionId,
                      String reason, JsonNode data, long createdAt) {}
 
-    record LiveHealth(String state, List<TargetView> targets, List<String> anomalies) {}
+    record LiveHealth(String state, List<TargetView> targets, List<String> anomalies, String feedBlocker) {
+        LiveHealth(String state, List<TargetView> targets, List<String> anomalies) {
+            this(state, targets, anomalies, "");
+        }
+    }
 
     record ReleaseView(long seq, String releaseId, Long parentSeq, String baseHash, String candidateHash,
                        String contentHash, String manifestJson, String status, Long rollbackTargetSeq,

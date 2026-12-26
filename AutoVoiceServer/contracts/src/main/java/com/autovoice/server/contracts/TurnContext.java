@@ -14,8 +14,12 @@ public record TurnContext(String turnId, String focus, boolean navigationActive,
     public static final String FIELD = "turnContext";
     public static final String CAPABILITY = "turn_context_v1";
     public static final String EDIT = "navigation_edit_v1";
-    private static final Set<String> NAV_KEYS = Set.of(
-            "status", "expectation", "waypointCount", "lastAction", "pendingEdit", "focusedStop");
+    private static boolean navigationKey(String key) {
+        return switch (key) {
+            case "status", "expectation", "waypointCount", "lastAction", "pendingEdit", "focusedStop" -> true;
+            default -> false;
+        };
+    }
 
     public record Exchange(String user, String assistant) {}
 
@@ -51,7 +55,7 @@ public record TurnContext(String turnId, String focus, boolean navigationActive,
             domain.getValue().fields().forEachRemaining(entry -> {
                 String key = id(entry.getKey());
                 if (!entry.getValue().isTextual()) throw bad("summary value");
-                if ("navigation".equals(name) && name.equals(focus) && NAV_KEYS.contains(key))
+                if ("navigation".equals(name) && name.equals(focus) && navigationKey(key))
                     nav.put(key, entry.getValue().textValue());
                 if ("navigation".equals(name) && name.equals(focus) && "draftRevision".equals(key)
                         && entry.getValue().textValue().matches("0|[1-9][0-9]{0,17}"))

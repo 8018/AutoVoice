@@ -1138,4 +1138,14 @@ class NavigationRuntimeTest {
         plan()
         assertEquals(4, failures)
     }
+
+    @Test fun latePlanCannotBeatDelayedTimer() {
+        val current = newRuntime()
+        val replies = mutableListOf<List<MapRoute>?>()
+        current.planTrip(MapPlanRequest("plan", trip, null, RoutePreference.DEFAULT)) { replies.add(it) }
+        main.now += 12_001
+        map.routes()
+        main.advance(0)
+        assertEquals(listOf<List<MapRoute>?>(null), replies)
+    }
 }

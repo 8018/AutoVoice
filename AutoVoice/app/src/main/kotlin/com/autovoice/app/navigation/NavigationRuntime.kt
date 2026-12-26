@@ -502,11 +502,9 @@ internal class NavigationRuntime(
     private fun onMapEvent(event: NavigationMapEvent) = onMain {
         when (event) {
             is NavigationMapEvent.Routes -> {
-                if (event.values.isEmpty()) {
-                    failPlan(event.operationId)
-                } else if (session.routes(event.operationId, event.values)) {
+                if (session.routes(event.operationId, event.values)) {
                     completeSdkPlan(event.operationId, session.snapshot.plan?.routes)
-                }
+                } else failPlan(event.operationId)
             }
             is NavigationMapEvent.PlanFailed -> failPlan(event.operationId)
             is NavigationMapEvent.Started -> {

@@ -14,7 +14,8 @@ record ReleaseTransitions(SkillPlatformStore store, PlatformManifests manifests)
     Checked pending(long seq, List<String> targets) {
         store.legacy().requireTransaction();
         var release = store.release(seq);
-        if (release == null || store.latestReleaseSeq() != seq || !OPEN.contains(release.status())
+        if (release == null || !new ReleaseEvidence(store, manifests).current(seq)
+                || !ReleaseEvidence.completeTargets(release) || !OPEN.contains(release.status())
                 || !manifests.migrationAllowed()) throw inconsistent();
         var next = manifests.parseManifest(release.manifestJson());
         if (next == null || next.releaseSeq() != seq || !release.releaseId().equals(next.releaseId())
@@ -30,6 +31,12 @@ record ReleaseTransitions(SkillPlatformStore store, PlatformManifests manifests)
         var active = manifests.activeManifest();
         if (desired == null || active == null || active.releaseSeq() != manifests.activeReleaseSeq()
                 || active.releaseSeq() >= seq) throw inconsistent();
+        if (!active.releaseId().equals(store.setting("platform_active_release_id", ""))) throw inconsistent();
+        if (active.releaseSeq() > 0) {
+            var baseline = store.release(active.releaseSeq());
+            if (baseline == null || !"active".equals(baseline.status()) || !priorManifest(baseline.seq()).equals(active)
+                    || !ReleaseEvidence.acknowledged(baseline, active)) throw inconsistent();
+        }
         String pointer = store.setting("platform_desired_release_seq", "");
 
         long parent = release.parentSeq() == null ? 0 : release.parentSeq();
@@ -61,22 +68,20 @@ record ReleaseTransitions(SkillPlatformStore store, PlatformManifests manifests)
     RuntimeManifest activation(ReleaseView release) {
         store.legacy().requireTransaction();
         var current = store.release(release.seq());
-        if (current == null || store.latestReleaseSeq() != current.seq()
+        if (current == null || !new ReleaseEvidence(store, manifests).current(current.seq())
                 || !current.releaseId().equals(release.releaseId()) || current.targets().isEmpty())
             throw inconsistent();
         if (!"active".equals(current.status())) {
             var ids = current.targets().stream().map(TargetView::instanceId).toList();
             var checked = pending(current.seq(), ids);
-            if (current.targets().stream().anyMatch(t -> !"active".equals(t.state())
-                    || t.ackSeq() != current.seq() || !current.contentHash().equals(t.ackHash())
-                    || !checked.manifest().buildSha().equals(t.buildSha()))) throw inconsistent();
+            if (!ReleaseEvidence.acknowledged(current, checked.manifest())) throw inconsistent();
             return checked.manifest();
         }
         // Historical activation is authoritative when repairing legacy partial projections.
         var manifest = priorManifest(current.seq());
         long parent = current.parentSeq() == null ? 0 : current.parentSeq();
         var base = parent == 0 ? manifests.manifestForHash(current.baseHash()) : priorManifest(parent);
-        if (parent != current.seq() - 1 || base == null || !base.contentHash().equals(current.baseHash())
+        if (!ReleaseEvidence.acknowledged(current, manifest) || parent != current.seq() - 1 || base == null || !base.contentHash().equals(current.baseHash())
                 || !manifest.validAllHashes(manifests.promptForManifest(manifest, "business"),
                         manifests.promptForManifest(manifest, "chat"))) throw inconsistent();
         return manifest;
@@ -160,6 +165,7 @@ record ReleaseTransitions(SkillPlatformStore store, PlatformManifests manifests)
     static LiveHealth health(ReleaseView release, RuntimeManifest desired, List<String> members,
                              RuntimeManifestClient.Status status, long now) {
         var fixed = release.targets().stream().map(TargetView::instanceId).sorted().toList();
+        if (fixed.isEmpty()) return new LiveHealth("unverified", List.of(), List.of("membership_changed"));
         var anomalies = new ArrayList<String>();
         if (!fixed.equals(members.stream().sorted().toList())) anomalies.add("membership_changed");
         var byId = new HashMap<String, RuntimeManifestClient.Receipt>();
@@ -181,6 +187,7 @@ record ReleaseTransitions(SkillPlatformStore store, PlatformManifests manifests)
         boolean mismatch = observations.stream().anyMatch(t -> "mismatch".equals(t.state()));
         if (active == fixed.size() && status != null && !"active".equals(status.state()))
             anomalies.add("runtime_status:" + status.state());
+        Collections.sort(anomalies);
         return new LiveHealth(next("pending", fixed.size(), active, unknown, mismatch || !anomalies.isEmpty()),
                 observations, List.copyOf(anomalies));
     }

@@ -70,13 +70,16 @@ export default function ReleasePage({ workspace, targetReleaseSeq, onSelectRelea
   }, [targetReleaseSeq])
 
   const candidates = workspace.candidates || []
-  const latestRelease = releases[0] || null
+  const latestRelease = releases.reduce<ReleaseView | null>((latest, row) => !latest || row.seq > latest.seq ? row : latest, null)
   const selectedRelease = releases.find(r => r.seq === selectedSeq) || latestRelease || null
   const activeSeq = workspace.activeReleaseSeq ?? 0
-  const drift = latestRelease?.liveHealth && latestRelease.liveHealth.state !== 'active'
+  const blocker = latestRelease?.liveHealth?.feedBlocker
+  const drift = latestRelease?.status === 'active' && latestRelease.liveHealth && latestRelease.liveHealth.state !== 'active'
   const targets = selectedRelease?.liveHealth?.targets ?? selectedRelease?.targets ?? []
-  const frozen = !!drift || (!!latestRelease && latestRelease.status !== 'active' && latestRelease.seq > activeSeq)
-  const frozenReason = drift
+  const frozen = loading || !!loadError || !!blocker || !!drift || (!!latestRelease && latestRelease.status !== 'active')
+  const frozenReason = loading ? '' : loadError ? '发布证据读取失败，暂停发布和回滚。'
+    : blocker ? `已停止下发（${blocker}），请核对发布记录、目标实例与历史确认。`
+    : drift
     ? '已生效版本的实例观测异常，暂停普通发布和回滚。请核对实例并刷新回执。'
     : frozen
     ? `当前发布 #${latestRelease?.seq} 状态为${releaseStatusLabel[latestRelease?.status || ''] || latestRelease?.status}，普通发布与正常回滚已冻结。请先刷新/重试回执或执行失败恢复。`
@@ -259,7 +262,7 @@ export default function ReleasePage({ workspace, targetReleaseSeq, onSelectRelea
       </DataTable>}
       <div className="p-actions">
         <button disabled={busy} onClick={() => void doRefresh(selectedRelease.seq)}>刷新回执</button>
-        {!['active'].includes(selectedRelease.status) && <button disabled={busy} onClick={() => void doRetry(selectedRelease.seq)}>重试同一发布</button>}
+        {(selectedRelease.status !== 'active' || (selectedRelease.seq === latestRelease?.seq && blocker)) && <button disabled={busy} onClick={() => void doRetry(selectedRelease.seq)}>重试同一发布</button>}
       </div>
       {selectedRelease.status !== 'active' && latestRelease?.seq === selectedRelease.seq && <div className="p-confirm-box" aria-label="失败恢复">
         <h3>失败恢复（仅直接前序）</h3>

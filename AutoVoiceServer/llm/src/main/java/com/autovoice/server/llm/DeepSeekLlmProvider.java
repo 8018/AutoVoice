@@ -659,7 +659,7 @@ public final class DeepSeekLlmProvider implements LlmProvider, AutoCloseable {
             history.forEach(messages::add);
             messages.add(assistantToolCallsMessage(message));
             messages.add(toolResultMessage(result.call().id(), result.content()));
-            var encoded = metered ? DeepSeekPricing.encode(body) : MAPPER.writeValueAsBytes(body);
+            var encoded = metered ? DeepSeekPricing.encodeBody(body) : MAPPER.writeValueAsBytes(body);
             Call call = client.newCall(endpoint, BEARER_PREFIX + apiKey, encoded, 18_000);
             int bytes = encoded.length;
             NewsSlot.Generation generation = new NewsSlot.Generation() {
@@ -698,7 +698,7 @@ public final class DeepSeekLlmProvider implements LlmProvider, AutoCloseable {
     private JsonNode callChat(List<ObjectNode> messages, List<FunctionTool> tools,
                               AtomicReference<Call> activeCall, Double temperature, StageGate gate) throws IOException {
         ObjectNode root = DeepSeekMessageSupport.buildChatRequestBody(model, temperature, messages, tools);
-        byte[] encoded = gate.isMetered() ? DeepSeekPricing.encode(root) : MAPPER.writeValueAsBytes(root);
+        byte[] encoded = gate.isMetered() ? DeepSeekPricing.encodeBody(root) : MAPPER.writeValueAsBytes(root);
         Call call = client.newCall(endpoint, BEARER_PREFIX + apiKey, encoded, CALL_TIMEOUT_MS);
         if (!gate.isMetered() && !gate.tryPaidStart()) throw new StageGate.Revoked();
         var ticket = !gate.isMetered() ? com.autovoice.server.contracts.cost.CostTicket.FREE
