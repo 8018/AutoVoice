@@ -1,5 +1,39 @@
 # D1 至 D6 目标与回归矩阵
 
+## #258 独立复核后的修复与验收入口
+
+基线为 dev 的 `f7bc04b4`。按[原始目标第四、五节](architecture-guard-and-decoupling-plan.md#L121-L209)验收。下方各节是历史快照。本节列出行为判据，本轮实际构建、覆盖率、回放和未验证范围以对应 PR 的记录为准。
+
+| 波次 | 验收内容 |
+|---|---|
+| D1 | 两个传输端口仍由应用组合根注入。检查生产编译和运行路径、两组独立 JVM 消费者及连接 epoch 失效行为。业务和 TTS 均不得解析到网络实现。 |
+| D2 | 强类型车控、地址路由、行程编辑、启动、恢复与会话生命周期按客户端守护和 JVM 行为测试检查。SDK 和 URI 两条路径见 F6。 |
+| D3 | 核心、技能、邀请计费、业务目录及遥测按限界上下文分开。原来 69 个文件的口径对应顶层类型，当前上限 33，低于 35。含嵌套具名类型另从 88 收紧至 87，未将 87 计作小于 35。具体类、分裂包与 UI 协议豁免均为空。对 21 个库的公开 API 编译独立消费者，另运行 F8 类型与快照测试。 |
+| D4 | 对 Android、Server、shared 的生产源码及编译归属检查分裂包，导航模型、音频和评测代码继续各归模块。 |
+| D5 | 两个 shared 组件由四个消费方使用制品。运行源码越界、延迟挂载与错误导出负例。两套 Web 执行 lint、测试、覆盖率、打包，再核对 bootJar 资源。遥测 v1 历史组件保持移除。 |
+| D6 | 七个指定文件及其拆分职责按 600 行上限守护，其他业务源文件上限 800 行。遥测查询、发布证据、管理命令、网关会话和导航门面分别检查实际调用。第三方 OfflineRecognizer 仍为唯一大小例外。 |
+
+### 故障矩阵
+
+| 编号 | 永久回归与判据 |
+|---|---|
+| F1 | `PublishedConnectionsTest` 将期望指针置为不一致，覆盖 204 及 200 空响应。状态须未核验，连接读取拒绝，撤销仍可独立送达，修复投影前后旧租约均不可调用。 |
+| F2 | `ReleaseAuthorizationTest` 在回执等待期间取消、更换评测批次、改变用例或删除证据，提交事务须拒绝。先确认后取消的对照保持幂等。网络读取在事务外。 |
+| F3 | `PublishedConnectionsTest` 连续对齐初始构建后立即发布，热、冷实例接受同一版本。只有首发可引用经核实的同内容初始见证。撤销期间不可凭旧回执对齐。 |
+| F4 | 单实例、多实例、缺失回执、不同构建、回退和轮换后重新评测分别验证。只有服务端返回核实后的构建，管理页面才提供对应操作。普通候选与回滚保持冻结，恢复候选也需要明确确认。见 `ReleaseAuthorizationTest`、`PublishedConnectionsTest` 和 `BuildReconciliation.test.tsx`。 |
+| F5 | 成对恢复旧清单和连接时，热实例及使用原持久文件的新实例都须拒绝。覆盖过期、损坏、写入失败、同序号不同摘要和更新版本。没有可信本地历史时须先核对管理端历史。见 `GatewayCheckpointTest` 及[部署约束](../../AutoVoiceServer/deploy/README.md)。 |
+| F6 | `NavigationRuntimeTest` 覆盖写入日志时丢失定位权限、授权报告导致时限变化等场景。失去资格不得触发地图调用，不能确认清理结果时阻止重复启动。 |
+| F7 | `BillingReceiptTest` 和 `TravelGuideServiceTest` 检查重复用量字段、重复帧、尾随 JSON、取消和正常结算。歧义回执不释放预留，合法回执只结算一次。 |
+| F8 | `ServerArchitectureGuardTest` 使用真实导出的契约独立编译并读取具体返回类型，`EvaluationContractTest` 再验证嵌套、可变叶子与不支持的容器。 |
+| F9 | `TelemetryV2QueryServiceTest` 对比含分隔符的两组筛选条件在概览和三种趋势粒度下的冷热读结果。首次和后续返回的嵌套容器均不可改写。 |
+| G1 | `ManagerReadBoundaryTest` 追踪映射、接口、继承和方法引用。`ReadDispatchTest` 使用真实编译的反例，`ReadOnlyConnectionTest` 在 Spring MVC 请求中验证 SQLite 拒写和后续命令可写。只读连接限制适用于请求线程，不能替代跨线程调用图检查。 |
+| G2 | `--full` 必做单向比较。`architecture-ratchet.test.mjs` 检查无效引用、缺文件、损坏、上调与收紧。CI 用 PR 基准 SHA 或推送前 SHA。首次从无策略文件的旧 main 提升时仅对该确切历史提交采用 #258 的已审核基线。 |
+
+### 兼容性
+
+- Java 调用方由 `TurnContext.parse/EDIT` 改用业务目录的 `BusinessTurn.parse/EDIT`，核心 `TurnContext` 只暴露历史与过滤接口。由 `RequestMemory.appendMessages` 改用 `TurnMessages.appendMessages`。JSON 值所有权由 `WireSnapshot` 取代 `DialogueJson`，不在契约保留映射器实例。旧 Java 调用方需要同步迁移并重新编译。
+- 网关与技能管理端须配套更新，管理端先行。每个网关独占一个持久化检查点。每 15 秒独立轮询，连续 60 秒无法验证撤销状态时暂停带凭据调用。未持久化的撤销不计入已确认水位。不能使用管理端的同一份旧备份覆盖网关检查点。
+
 ## #257 独立复核后的验收
 
 基线为 dev 的 `a07ef1bb`。按[原始目标与门禁](architecture-guard-and-decoupling-plan.md#L125-L209)逐项检查。下方历史记录保留当轮的模块数、接口和行数。
