@@ -31,7 +31,7 @@ open class NavigationInputSession(
     private val editSaved: (String, SavedPlaceCommand) -> String? = { _, _ -> null },
     private val editing: InTripEditing? = null,
     private val supportsEdit: () -> Boolean = { false },
-    private val now: () -> Long = System::currentTimeMillis,
+    private val now: () -> Long = NavigationTiming::monotonicMs,
     private val render: (DialogueTask<TripState>) -> NavigationPanel,
     private val decode: (AdoptedTurn, InputSnapshot) -> TripEvent.Offer?,
     private val schedule: (Long, () -> Unit) -> (() -> Unit)? = { _, _ -> null },
@@ -51,14 +51,19 @@ open class NavigationInputSession(
     @Volatile private var rendered: NavigationPanel? = null
     @Volatile private var paused: NavigationPanel? = null
     @Volatile private var projection: NavigationPanel? = null
-    @Volatile private var expiresAt = 0L
+    private data class Window(val start: Long, val end: Long)
+    @Volatile private var window = Window(0, 0)
+    private var timerRevision = 0L
+
+    private fun accepting(): Boolean = window.let { now() in it.start until it.end }
+
     @Volatile private var tasks = newOwner(epoch)
     val current get() = tasks.current
 
     @Synchronized fun capturedSummary(turnId: String): DomainSummary? = turns[turnId]?.summary
 
     @Synchronized fun summary(): DomainSummary? =
-        summary(rendered?.takeIf { now() < expiresAt }, activeTrip() != null, editing?.activeKey() != null)
+        summary(rendered?.takeIf { accepting() }, activeTrip() != null, editing?.activeKey() != null)
 
     private fun summary(question: NavigationPanel?, sdkActive: Boolean, editable: Boolean): DomainSummary? {
         // Only the editor can reference a handoff. It never becomes an observed SDK
@@ -143,23 +148,30 @@ open class NavigationInputSession(
         if (editing?.presented(panel) == true) return
         val task = current ?: return
         if (projection === panel && panel !== rendered && panel.identity == task.key) {
-            if (paused == null) expiresAt = now() + (task.expectation?.listenWindowMs ?: 30_000L)
+            if (paused == null) {
+                val start = now()
+                window = Window(start, start + (task.expectation?.listenWindowMs ?: 30_000L))
+            }
             paused = null
             rendered = panel
-            armExpiry(epoch, task.key, expiresAt)
+            armExpiry(epoch, task.key, window.end)
         }
     }
 
     private fun cancelExpiry() {
+        ++timerRevision
         cancelTimer?.invoke()
         cancelTimer = null
     }
 
     private fun armExpiry(generation: Long, key: TaskKey, deadline: Long) {
         cancelExpiry()
+        val revision = timerRevision
         cancelTimer = schedule((deadline - now()).coerceAtLeast(0)) {
             synchronized(this@NavigationInputSession) {
-                if (generation == epoch && now() >= deadline && current?.key == key) {
+                // The scheduler signals expiry. A second clock read must never extend the window.
+                if (generation == epoch && revision == timerRevision && current?.key == key) {
+                    ++timerRevision
                     tasks.expireWaiting(key)
                 }
             }
@@ -168,9 +180,9 @@ open class NavigationInputSession(
 
     @Synchronized override fun capture(turnId: String, text: String?) {
         if (turnId in turns || turnId.isBlank()) return
-        val panel = rendered?.takeIf { now() < expiresAt }
+        val panel = rendered?.takeIf { accepting() }
         val suspended = paused
-        val input = tasks.capture(turnId, epoch, (panel ?: suspended?.takeIf { now() < expiresAt })?.choices())
+        val input = tasks.capture(turnId, epoch, (panel ?: suspended?.takeIf { accepting() })?.choices())
         val shown = panel?.takeIf { it.identity == input.stamp.key }
         val active = activeTrip()
         val edit = editing?.capture()
@@ -197,7 +209,7 @@ open class NavigationInputSession(
     fun takeForAddressBook(panel: NavigationPanel, id: String): Place? {
         val task = current ?: return null
         if (panel !== rendered || panel.identity != task.key || panel.step != Step.CHOOSE_STOP ||
-            now() >= expiresAt || panel.options.none { it.first == id }) return null
+            !accepting() || panel.options.none { it.first == id }) return null
         val stop = task.context.trip.stops.singleOrNull { it.id == panel.target } ?: return null
         val place = stop.choices.singleOrNull { it.id == id && it.savedVersion == null } ?: return null
         val input = tasks.capture(UUID.randomUUID().toString(), epoch, panel.choices())
@@ -208,7 +220,7 @@ open class NavigationInputSession(
     fun click(panel: NavigationPanel, id: String?): String {
         editing?.click(panel, id)?.let { return it }
         if (panel !== rendered || panel.identity != current?.key) return ""
-        if (id != null && now() >= expiresAt) return "选择已过期，请重新查询"
+        if (id != null && !accepting()) return "选择已过期，请重新查询"
         val turnId = UUID.randomUUID().toString()
         val input = tasks.capture(turnId, epoch, panel.choices())
         if (input.stamp.key != panel.identity || panel !== rendered) return ""
@@ -232,7 +244,7 @@ open class NavigationInputSession(
         val choice = Regex("刚才(?:那个)?(.+?)选第([一二三123])个").matchEntire(text)
         if (choice == null && text !in setOf("继续导航", "继续刚才的导航", "返回上一个任务")) return null
         val task = current ?: return ""
-        if (paused !== panel || task.key != panel.identity || now() >= expiresAt ||
+        if (paused !== panel || task.key != panel.identity || !accepting() ||
             captured.active != activeTrip() || task.context.replacing != captured.active)
             return "行程或选择已变化，请重新查询"
         if (choice != null && panel.step == Step.CHOOSE_STOP) {
@@ -291,7 +303,7 @@ open class NavigationInputSession(
         if (input.stamp.key != current?.key) {
             return if (navigation || shown != null) "" else null
         }
-        if (shown != null && (shown !== rendered || now() >= expiresAt)) return "选择已过期，请重新查询"
+        if (shown != null && (shown !== rendered || !accepting())) return "选择已过期，请重新查询"
         if (shown != null && shown.options.isNotEmpty() && intent == null)
             DialogActResolver.reminder(shown.prompt, text)?.let { return it }
         val decoded = if (proposal == null) null else {

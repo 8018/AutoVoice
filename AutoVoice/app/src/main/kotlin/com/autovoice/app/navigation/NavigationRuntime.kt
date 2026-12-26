@@ -33,7 +33,8 @@ internal class NavigationRuntime(
         key, position, refreshPosition, publish, captureOperationRecorder, AndroidMapStartJournal(context),
     )
 
-    private val session = NavigationRouteSession(main::elapsedMs)
+    val elapsedMs: () -> Long = main::elapsedMs
+    private val session = NavigationRouteSession(elapsedMs)
     internal val operations = NavigationOperationTracker(main::elapsedMs, captureOperationRecorder)
     private var sdk: AndroidNavigationMap? = null
     @Volatile private var sdkEnabled = false

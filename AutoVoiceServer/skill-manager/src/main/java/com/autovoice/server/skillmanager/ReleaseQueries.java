@@ -29,7 +29,7 @@ record ReleaseQueries(SkillPlatformStore store, PlatformManifests manifests, Run
 
     boolean publishable(long seq) {
         if (!evidence.current(seq)) return false;
-        if (seq == 0) return manifests.activeReleaseSeq() == 0;
+        if (seq == 0) return feed(List.of()) != null;
         var row = store.release(seq);
         return row != null && "active".equals(row.status()) && blocker(row, List.of()).isEmpty();
     }
@@ -54,7 +54,7 @@ record ReleaseQueries(SkillPlatformStore store, PlatformManifests manifests, Run
         if (desired == null || row.seq() != desired.releaseSeq() || !row.releaseId().equals(desired.releaseId())
                 || !row.contentHash().equals(desired.contentHash()))
             throw SkillPlatformRules.conflict("清单与发布记录不一致");
-        if (!"active".equals(row.status())) transitions.pending(row.seq(), members);
+        if (!"active".equals(row.status())) transitions.inspectPending(row.seq(), members);
         var health = ReleaseTransitions.health(row, desired, members, status, clock.getAsLong());
         return observe(row, members, health);
     }

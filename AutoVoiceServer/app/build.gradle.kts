@@ -34,6 +34,7 @@ dependencies {
     testImplementation(libs.spring.boot.starter.test)
     testImplementation(libs.archunit.junit5)
     testImplementation("org.ow2.asm:asm-commons:9.7.1")
+    testImplementation("org.ow2.asm:asm-analysis:9.7.1")
     testImplementation(testFixtures(project(":contracts")))
     testImplementation(testFixtures(project(":tts-gateway")))
     testImplementation(libs.okhttp)

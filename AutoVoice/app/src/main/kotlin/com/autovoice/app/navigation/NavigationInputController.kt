@@ -14,8 +14,7 @@ private fun DialogueTask<TripState>.panel(): NavigationPanel {
     val trip = state.trip
     val stop = trip.stops.firstOrNull { it.id == state.expectedStopId }
     val plan = state.plan
-    val offerStart = state.step == Step.CHOOSE_STOP && trip.purpose == Purpose.NAVIGATE &&
-        trip.stops.size == 1 && state.replacing == null
+    val offerStart = state.canOfferStart
     fun label(value: Routing, hard: Boolean) = when (value) {
         Routing.AVOID_HIGHWAYS -> if (hard) "避开高速" else "少走高速"
         Routing.PREFER_HIGHWAYS -> "高速优先"
@@ -82,7 +81,7 @@ internal class NavigationInputController(
     editSaved: (String, SavedPlaceCommand) -> String? = { _, _ -> null },
     editing: InTripEditing? = null,
     supportsEdit: () -> Boolean = { false },
-    now: () -> Long = System::currentTimeMillis,
+    now: () -> Long = NavigationTiming::monotonicMs,
     timerScope: CoroutineScope? = null,
 ) : NavigationInputSession(
     publish, dispatch, savedPlace, activeTrip, stopNavigation, mapCommand, stopExternal, exitDialogue,

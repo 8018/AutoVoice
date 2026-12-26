@@ -15,7 +15,7 @@ record ReleaseProjection(SkillPlatformStore store, PlatformManifests manifests, 
     /** Reconstruct a pre-transaction desired projection only from a complete, current release. */
     void repairDesired(long seq, List<String> targets) {
         store.legacy().requireTransaction();
-        var checked = new ReleaseTransitions(store, manifests).pending(seq, targets);
+        var checked = new ReleaseTransitions(store, manifests).inspectPending(seq, targets);
         if (checked.projected()) return;
         var release = checked.release();
         var next = checked.manifest();

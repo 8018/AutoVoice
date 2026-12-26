@@ -25,6 +25,7 @@ public record Intent(
 
     @JsonCreator
     public Intent {
+        slots = slots == null ? Map.of() : Map.copyOf(slots);
     }
 
     public static Intent of(String schemaVersion, String domain, String intent,

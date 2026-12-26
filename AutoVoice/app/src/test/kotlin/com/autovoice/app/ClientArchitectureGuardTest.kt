@@ -220,4 +220,23 @@ class ClientArchitectureGuardTest {
         }
         error("Cannot locate repository root containing shared/architecture/contracts-freeze.json from ${File("").canonicalPath}")
     }
+
+    @Test
+    fun navigationDecisionsShareDomainEligibilityAndElapsedTime() {
+        val app = productionSources("app")
+        val root = stripComments(app.single { it.name == "MainViewModel.kt" }.readText())
+        val adapter = stripComments(app.single { it.name == "NavigationInputController.kt" }.readText())
+        val domain = productionSources("navigation-domain").map { stripComments(it.readText()) }.joinToString()
+        val clock = Regex("""\b(?:currentTimeMillis|wallClock|Clock\.system\w*|Instant\.now)\b""")
+        val decisions = productionSources("business").filter { it.parentFile?.name == "navigation" } +
+            app.filter { it.name in setOf("NavigationDispatch.kt", "NavigationInputController.kt", "NavigationRuntime.kt") }
+        for (file in decisions) {
+            assertTrue(!clock.containsMatchIn(stripComments(file.readText())),
+                "[ARCH-GUARD-A20] $file Remediation: use the injected elapsed clock for decisions.")
+        }
+        assertTrue(Regex("""navigationRuntime\.elapsedMs\b""").findAll(root).count() >= 4 &&
+            "state.canOfferStart" in adapter && "state.canOfferStart" in domain &&
+            !Regex("""stops\s*\.\s*(size|singleOrNull)\b""").containsMatchIn(adapter),
+            "[ARCH-GUARD-A20] Remediation: wire dispatcher time and consume domain start eligibility.")
+    }
 }

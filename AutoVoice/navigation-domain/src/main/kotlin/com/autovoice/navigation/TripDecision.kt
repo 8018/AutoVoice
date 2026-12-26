@@ -1,5 +1,10 @@
 package com.autovoice.navigation
 
+/** Shared by the presented question and by adoption of the user's choice. */
+val TripState.canOfferStart: Boolean
+    get() = step == Step.CHOOSE_STOP && trip.purpose == Purpose.NAVIGATE &&
+        trip.stops.size == 1 && replacing == null
+
 /** Only a user event can request preparation. Map callbacks cannot create that permission. */
 fun decide(state: TripState, event: TripEvent): Transition {
     val unchanged = Transition(state)
@@ -20,7 +25,7 @@ fun decide(state: TripState, event: TripEvent): Transition {
             val stop = trip.stops.single { it.id == event.stopId }
             if (stop.choices.none { it.id == event.candidateId }) return unchanged
             val next = state.replace(stop.copy(selectedId = event.candidateId))
-            if (event.startOffered && next.step == Step.CONFIRM_TRIP && trip.stops.size == 1 && state.replacing == null) {
+            if (event.startOffered && state.canOfferStart && next.step == Step.CONFIRM_TRIP) {
                 next.prepare(event.userTurn)
             } else Transition(next)
         }

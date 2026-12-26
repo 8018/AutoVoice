@@ -17,11 +17,9 @@ record RuntimePlatformFeed(SkillPlatformStore store, PlatformManifests manifests
         if (!evidence.current(latest)) return null;
         boolean initial = latest == 0;
         var release = initial ? null : store.release(latest);
-        var raw = store.setting("platform_desired_manifest", "");
-        var desired = initial && raw.isBlank() ? active : manifests.parseManifest(raw);
+        var desired = initial ? active : manifests.parseManifest(store.setting("platform_desired_manifest", ""));
         if (initial) {
-            if (active.releaseSeq() != 0 || !"initial".equals(active.releaseId()) || !active.equals(desired)
-                    || !"0".equals(store.setting("platform_desired_release_seq", "0"))) return null;
+            if (!evidence.initial(active)) return null;
         } else if (release == null) {
             return null;
         } else if ("active".equals(release.status())) {
@@ -30,7 +28,7 @@ record RuntimePlatformFeed(SkillPlatformStore store, PlatformManifests manifests
                     || !transitions.activation(release).equals(desired)) return null;
         } else {
             var checked = transitions.pending(latest, members);
-            if (!checked.projected() || !checked.manifest().equals(desired))
+            if (!checked.manifest().equals(desired))
                 throw SkillPlatformRules.conflict("期望清单尚未完成投影");
         }
         String business = manifests.promptForManifest(desired, "business");
