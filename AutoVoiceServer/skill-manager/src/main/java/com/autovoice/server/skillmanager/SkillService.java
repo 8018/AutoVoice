@@ -77,7 +77,7 @@ public final class SkillService {
                 ? old.scope() : scope(req.scope());
         SkillRecord r = new SkillRecord(id, Objects.requireNonNullElse(req.name(), old.name()),
                 Objects.requireNonNullElse(req.description(), old.description()), targetScope,
-                Objects.requireNonNullElse(req.mcpUrl(), old.mcpUrl()),
+                ConnectionSecrets.restore(req.mcpUrl(), old.mcpUrl()),
                 Objects.requireNonNullElse(req.authHeader(), old.authHeader()),
                 // 留空（null/空串）= 保留旧值
                 (req.authValue() == null || req.authValue().isBlank())
@@ -105,6 +105,12 @@ public final class SkillService {
     }
 
     private SkillResponse save(SkillRecord old, SkillRecord r) {
+        if (old != null) ConnectionSecrets.requireExplicitChange(r.mcpUrl(), r.authHeader(), r.authValue(),
+                old.mcpUrl(), old.authHeader(), old.authValue());
+        if (old == null || !Objects.equals(old.mcpUrl(), r.mcpUrl()))
+            ConnectionSecrets.requireCleanAddress(r.mcpUrl());
+        if (com.autovoice.server.skillmcp.EndpointCredentials.query(r.authHeader()))
+            ConnectionSecrets.validate(r.mcpUrl(), r.authHeader(), r.authValue());
         validate(old, r);
         store.upsert(r);
         notifier.notifySkillChanged(r.id());
@@ -223,7 +229,8 @@ public final class SkillService {
     public SkillResponse toResponse(SkillRecord r, boolean gatewayView) {
         String authValue = gatewayView ? r.authValue()
                 : (r.authValue() == null || r.authValue().isBlank() ? "" : MASKED);
-        return new SkillResponse(r.id(), r.name(), r.description(), r.scope(), r.mcpUrl(),
+        return new SkillResponse(r.id(), r.name(), r.description(), r.scope(),
+                gatewayView ? r.mcpUrl() : com.autovoice.server.skillmcp.EndpointCredentials.mask(r.mcpUrl()),
                 r.authHeader(), authValue, r.toolsJson(), r.enabled(), r.updatedAt(), r.capabilities());
     }
 

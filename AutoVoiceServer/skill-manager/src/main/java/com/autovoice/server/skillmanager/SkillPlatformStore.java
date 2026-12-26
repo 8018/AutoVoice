@@ -111,10 +111,9 @@ final class SkillPlatformStore {
     int appendConnectionRevision(ConnectionRevision revision) {
         store.requireTransaction();
         var current = connection(revision.id());
-        if (current != null && current.revision() == revision.revision()
-                && current.withoutSecret().equals(revision.withoutSecret())
-                && current.authValue().equals(revision.authValue())) return revision.revision();
+        if (revision.equals(current)) return revision.revision();
         int next = current == null ? Math.max(1, revision.revision()) : current.revision() + 1;
+        if (next != revision.revision()) throw SkillPlatformRules.conflict("连接版本不匹配");
         var saved = new ConnectionRevision(revision.id(), next, revision.name(), revision.description(),
                 revision.scope(), revision.mcpUrl(), revision.authHeader(), revision.authValue(),
                 revision.toolsJson(), revision.enabled(), revision.capabilities(), revision.revoked(),
@@ -155,20 +154,6 @@ final class SkillPlatformStore {
             while (rows.next()) result.put(rows.getString(1), rows.getLong(2));
         } catch (SQLException e) { throw new IllegalStateException("credential history unavailable", e); }
         return Map.copyOf(result);
-    }
-
-    boolean previouslyRevoked(String id, String authValue) {
-        long cutoff = revocationWatermarks().getOrDefault(id, -1L);
-        if (cutoff < 0 || authValue.isBlank()) return false;
-        try (var c = store.connect(); var q = c.prepareStatement("""
-                SELECT 1 FROM platform_connection_revisions
-                WHERE id=? AND revision<=? AND json_extract(body, '$.authValue')=? LIMIT 1
-                """)) {
-            q.setString(1, id);
-            q.setLong(2, cutoff);
-            q.setString(3, authValue);
-            try (var rows = q.executeQuery()) { return rows.next(); }
-        } catch (SQLException e) { throw new IllegalStateException("credential history unavailable", e); }
     }
 
     // ---------- tools ----------
@@ -568,9 +553,14 @@ final class SkillPlatformStore {
                               String contentHash, String manifestJson, String status, Long rollbackTargetSeq,
                               String reason, String actor, String sessionId, String idempotencyKey,
                               String sourceCandidateHash, List<String> targets) {
-        return releaseStore().createRelease(releaseId, parentSeq, baseHash, candidateHash, contentHash,
-                manifestJson, status, rollbackTargetSeq, reason, actor, sessionId, idempotencyKey,
-                sourceCandidateHash, targets);
+        var manifest = new PlatformManifests(this, null).parseManifest(manifestJson);
+        if (manifest == null || !manifest.releaseId().equals(releaseId)) throw SkillPlatformRules.conflict("发布清单无效");
+        return store.withinTransaction(() -> {
+            new ConnectionPinWriter(this).freeze(manifest);
+            return releaseStore().createRelease(releaseId, parentSeq, baseHash, candidateHash, contentHash,
+                    manifestJson, status, rollbackTargetSeq, reason, actor, sessionId, idempotencyKey,
+                    sourceCandidateHash, targets);
+        });
     }
 
     ReleaseView release(long seq) { return releaseStore().release(seq); }

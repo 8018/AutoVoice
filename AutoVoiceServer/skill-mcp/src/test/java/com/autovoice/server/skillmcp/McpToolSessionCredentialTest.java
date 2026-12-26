@@ -21,4 +21,16 @@ class McpToolSessionCredentialTest {
                 () -> McpToolSession.connect(withCredential("env:AUTOVOICE_TEST_MISSING_KEY"), 500));
         assertTrue(error.getMessage().contains("credential unresolved"), error.getMessage());
     }
+
+    @Test void queryReferenceResolvedOnlyAtTransport(@org.junit.jupiter.api.io.TempDir java.nio.file.Path dir)
+            throws IOException {
+        var secret = java.nio.file.Files.writeString(dir.resolve("key"), "test &+x");
+        try (var fake = new FakeMcpServer()) {
+            var cfg = new SkillConfig("alpha", "", "", fake.url(), "query:key", "file:" + secret, "", true, 1);
+            try (var session = McpToolSession.connect(cfg, 5000)) {
+                org.junit.jupiter.api.Assertions.assertEquals("test &+x", fake.lastRequest.getRequestUrl().queryParameter("key"));
+                org.junit.jupiter.api.Assertions.assertEquals(fake.url(), session.config().mcpUrl());
+            }
+        }
+    }
 }

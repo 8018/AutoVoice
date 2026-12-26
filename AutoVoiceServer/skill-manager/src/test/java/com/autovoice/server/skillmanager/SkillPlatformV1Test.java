@@ -229,7 +229,7 @@ class SkillPlatformV1Test {
     ConnectionView weatherConnection() {
         String tools = "[{\"name\":\"maps_weather\",\"enabled\":true,\"readOnly\":true,\"parallelSafe\":true}]";
         var view = service.saveConnection(new ConnectionInput("amap-maps", 0, "高德地图", "天气与地点", "llm",
-                "https://mcp.amap.com/mcp?key=test", "", "", tools, true, List.of()));
+                "https://mcp.amap.com/mcp", "query:key", "env:TEST_AMAP_KEY", tools, true, List.of()));
         var imported = service.importTools("amap-maps", List.of(new ToolInfo("maps_weather", "按城市和日期返回天气预报",
                 Map.of("type", "object", "properties", Map.of("city", Map.of("type", "string")), "required", List.of("city")))));
         assertEquals(1, imported.added());

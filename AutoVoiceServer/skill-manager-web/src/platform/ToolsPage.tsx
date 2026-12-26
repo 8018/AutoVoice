@@ -130,7 +130,7 @@ export default function ToolsPage({ workspace, onReload, legacyConnections }: Pr
             {c.revoked ? '已撤销' : c.enabled ? '已启用' : '已停用'}</Pill></span>
           <span className="p-card-meta"><code>{c.id}</code> · {c.scope === 'chat' ? '闲聊域' : '业务域'} · rev {c.revision}</span>
           <span className="p-card-meta">引用技能：{(c.referencedBy || []).map(id => workspace.skills.find(s => s.id === id)?.name ? `${workspace.skills.find(s => s.id === id)!.name}（${id}）` : id).join('、') || '暂无'} · 受变更影响：{(c.affectedSkills || []).map(id => workspace.skills.find(s => s.id === id)?.name || id).join('、') || '无'}</span>
-          <span className="p-card-meta">凭据：{c.revoked ? '已撤销' : c.authValue ? `已配置（${short(c.credentialVersion)}）` : '无认证头'}</span>
+          <span className="p-card-meta">凭据：{c.revoked ? '已撤销' : c.authValue ? `已配置（${short(c.credentialVersion)}）` : c.mcpUrl.endsWith('?****') ? '地址含凭据' : '无认证头'}</span>
         </button>)}
         {selected && <div className="p-actions">
           <button onClick={() => void checkImpact(selected.id)}>查看变更影响</button>
@@ -169,6 +169,8 @@ export default function ToolsPage({ workspace, onReload, legacyConnections }: Pr
             <label>认证头<input value={form.authHeader} onChange={e => update({ authHeader: e.target.value })} /></label>
             <label>{rotating ? '替换凭据值（必填）' : '凭据值（留空保持旧值）'}<input type="password" value={form.authValue} onChange={e => update({ authValue: e.target.value })} /></label>
           </div>
+          <p className="p-note">地址中请勿填写密钥。若服务使用查询参数，在认证头填 <code>query:key</code>（按需替换 key），
+            在凭据值填 <code>env:变量名</code> 或 <code>file:/路径</code>。旧地址中的 <code>?****</code> 须在保存前移除并改用独立引用。</p>
           <label>勾选工具清单 JSON<textarea rows={3} value={form.toolsJson} onChange={e => update({ toolsJson: e.target.value })} /></label>
           <label className="p-check"><input type="checkbox" checked={form.enabled} onChange={e => update({ enabled: e.target.checked })} />启用连接</label>
           <div className="p-actions">
@@ -211,7 +213,7 @@ function DetailsConnection({ connection }: { connection: ConnectionView }) {
     <h3>当前修订 rev {connection.revision}</h3>
     <p><span>状态：{connection.revoked ? '已撤销' : connection.enabled ? '已启用' : '已停用'} · 模型域 {connection.scope}</span></p>
     <p><code>{connection.mcpUrl}</code></p>
-    <small>凭据管理：{connection.authValue || '无'}（凭据版本 {short(connection.credentialVersion)}）。</small>
+    <small>凭据管理：{connection.authValue || (connection.mcpUrl.endsWith('?****') ? '地址含凭据' : '无')}（凭据版本 {short(connection.credentialVersion)}）。</small>
     <Blockers blockers={connection.revoked ? ['连接凭据已撤销，请核对网关回执。回滚不能恢复权限。'] : []} />
   </div>
 }

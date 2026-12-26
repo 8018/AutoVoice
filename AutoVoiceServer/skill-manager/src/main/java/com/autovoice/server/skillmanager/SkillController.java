@@ -44,10 +44,15 @@ public class SkillController {
     }
 
     @GetMapping
+    @AdminAuthInterceptor.GatewayList
     public List<SkillResponse> list(@RequestParam(value = "enabled", required = false) Boolean enabled,
                                     HttpServletRequest request) {
-        boolean gatewayView = Boolean.TRUE.equals(enabled);
-        return service.list(gatewayView, legacyWritesEnabled);
+        boolean gateway = request != null && Boolean.TRUE.equals(request.getAttribute(AdminAuthInterceptor.GATEWAY));
+        if (gateway && !Boolean.TRUE.equals(enabled))
+            throw new ResponseStatusException(HttpStatus.FORBIDDEN, "网关仅可读取已启用的发布视图");
+        var rows = service.list(gateway, legacyWritesEnabled);
+        if (!gateway && Boolean.TRUE.equals(enabled)) return rows.stream().filter(SkillResponse::enabled).toList();
+        return rows;
     }
 
     @GetMapping("/{id}")
@@ -112,13 +117,19 @@ public class SkillController {
         if (r == null) {
             return ResponseEntity.notFound().build();
         }
+        if (new SkillPlatformStore(store).revocationWatermarks().containsKey(id))
+            throw new ResponseStatusException(HttpStatus.CONFLICT, "已撤销连接请在平台重新发现");
         String mcpUrl = body != null && body.mcpUrl() != null ? body.mcpUrl() : r.mcpUrl();
         String authHeader = body != null && body.authHeader() != null ? body.authHeader() : r.authHeader();
         String authValue = body != null && body.authValue() != null ? body.authValue() : r.authValue();
+        if (com.autovoice.server.skillmcp.EndpointCredentials.query(authHeader))
+            throw new ResponseStatusException(HttpStatus.CONFLICT, "查询参数凭据请使用平台工具发现");
+        mcpUrl = ConnectionSecrets.restore(mcpUrl, r.mcpUrl());
+        ConnectionSecrets.requireExplicitChange(mcpUrl, authHeader, authValue, r.mcpUrl(), r.authHeader(), r.authValue());
         try {
             return ResponseEntity.ok(discovery.discover(mcpUrl, authHeader, authValue));
         } catch (Exception e) {
-            LOG.warn("discover failed for skill {}: {}", id, String.valueOf(e.getMessage()));
+            LOG.warn("discover failed for skill {}", id);
             return ResponseEntity.badRequest().body(null);
         }
     }

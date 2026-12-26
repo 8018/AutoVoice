@@ -9,6 +9,29 @@ import java.util.*;
 record PublishedConnections(SkillPlatformStore store) {
     List<SkillConfig> read(RuntimeManifest manifest, Map<String, Long> revokedThrough) {
         store.legacy().requireTransaction();
+        var configs = resolve(manifest, revokedThrough);
+        var key = key(manifest);
+        com.fasterxml.jackson.databind.JsonNode pins;
+        try {
+            pins = SkillPlatformModel.JSON.reader()
+                    .with(com.fasterxml.jackson.databind.DeserializationFeature.FAIL_ON_READING_DUP_TREE_KEY)
+                    .with(com.fasterxml.jackson.databind.DeserializationFeature.FAIL_ON_TRAILING_TOKENS)
+                    .readTree(store.setting(key, "{}"));
+        } catch (java.io.IOException failure) {
+            throw SkillPlatformRules.conflict("发布连接指纹不可用");
+        }
+        for (var config : configs) {
+            if (!config.fingerprint(manifest.releaseId()).equals(pins.path(config.id()).asText()))
+                throw SkillPlatformRules.conflict("发布连接指纹不一致: " + config.id());
+        }
+        return configs;
+    }
+
+    static String key(RuntimeManifest manifest) {
+        return "platform_connection_pins_" + manifest.releaseSeq() + "_" + manifest.releaseId();
+    }
+
+    List<SkillConfig> resolve(RuntimeManifest manifest, Map<String, Long> revokedThrough) {
         var configs = new TreeMap<String, SkillConfig>();
         for (var group : List.of(manifest.sources(), manifest.chatSources())) {
             for (var source : group) {
@@ -18,7 +41,7 @@ record PublishedConnections(SkillPlatformStore store) {
                 if (row == null || !row.enabled() || row.revoked() || row.mcpUrl().isBlank()
                         || !row.id().equals(source.id()) || row.revision() != source.revision()
                         || !row.scope().equals(source.scope()) || !Objects.equals(row.capabilities(), source.declarations())
-                        || !row.credentialDigest().equals(row.credentialVersion()))
+                        || !row.credentialValid())
                     throw SkillPlatformRules.conflict("发布连接修订不可用: " + source.id());
                 var config = new SkillConfig(row.id(), row.name(), row.description(), row.scope(), row.mcpUrl(),
                         row.authHeader(), row.authValue(), row.toolsJson(), true, row.revision(), row.capabilities(),

@@ -112,7 +112,7 @@ public class SkillPlatformClient {
                         || (config.releaseSeq() > 1 && config.parentReleaseId().isBlank())
                         || !config.acceptedFromHashes().contains(config.contentHash()))
                     throw new IOException("incomplete release projection");
-                return config;
+                return "v2".equals(resp.header(PlatformConfig.PINS_HEADER)) ? config.withFrozenConnections() : config;
             }
         } catch (IOException e) {
             throw new IllegalStateException("runtime projection unavailable", e);

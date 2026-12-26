@@ -109,7 +109,11 @@ public class SkillPlatformController {
         String header = body != null && body.hasNonNull("authHeader") ? body.path("authHeader").asText() : connection.authHeader();
         String reference = body != null && body.hasNonNull("authValue") && !body.path("authValue").asText().isBlank()
                 ? body.path("authValue").asText() : connection.authValue();
-        if (service.store().previouslyRevoked(id, reference))
+        mcpUrl = ConnectionSecrets.restore(mcpUrl, connection.mcpUrl());
+        ConnectionSecrets.requireExplicitChange(mcpUrl, header, reference, connection.mcpUrl(),
+                connection.authHeader(), connection.authValue());
+        ConnectionSecrets.validate(mcpUrl, header, reference);
+        if (ConnectionSecrets.previouslyRevoked(service.store(), id, mcpUrl, reference))
             throw SkillPlatformRules.conflict("已撤销凭据不可发现工具");
         String secret = "";
         if (header != null && !header.isBlank()) {
