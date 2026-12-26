@@ -244,6 +244,90 @@ class PublishedConnectionsTest extends SkillPlatformReleaseFixture {
         }
     }
 
+    @Test void revokedPendingBuildNeedsNewEvidenceAndKeepsImmediateParent() throws Exception {
+        pending();
+        activate();
+        connect(true);
+        evaluatorBuild = "c".repeat(64);
+        var active = service.activeManifest();
+        try (var gateway = registry()) {
+            gateway.refresh();
+            observed = RuntimeReceipt.from(gateway.runtimeState(), "gw-east", evaluatorBuild,
+                    active.searchProvider(), active.policy(), active.model());
+            runtime.status = verifier.status();
+            var build = service.confirmBuild(1, evaluatorBuild, "admin", "s");
+            assertEquals(2, build.seq());
+            gateway.refresh();
+            service.revokeCredential(ID, "admin", "s");
+            gateway.refresh();
+            observed = RuntimeReceipt.from(gateway.runtimeState(), "gw-east", evaluatorBuild,
+                    active.searchProvider(), active.policy(), active.model());
+            assertEquals(2, observed.releaseSeq());
+            runtime.installation = observed;
+            var degraded = verifier.status();
+            runtime.status = degraded;
+            service.refreshReceipts(2);
+            assertThrows(ResponseStatusException.class,
+                    () -> service.recoverRelease(2, new RecoverRequest(true, "repair", "admin", "s")));
+            service.rotateCredential(ID, new ConnectionInput(ID, 2, null, null, null, null,
+                    "Authorization", "env:REPLACEMENT", null, true, List.of()), "admin", "s");
+            assertEquals(evaluatorBuild, service.release(2).liveHealth().recoveryBuild());
+            var request = new ConfirmRequest(true, "rotation", "repair", "admin", "s", null);
+            var ordinary = candidate(WEATHER);
+            assertThrows(ResponseStatusException.class, () -> service.confirmCandidate(ordinary.candidate().candidateHash(), request));
+            var view = candidate(WEATHER.replace("{", "{\"recoveryBuild\":\"" + evaluatorBuild + "\","));
+            var mvc = org.springframework.test.web.servlet.setup.MockMvcBuilders
+                    .standaloneSetup(new SkillPlatformController(service)).build();
+            var response = mvc.perform(org.springframework.test.web.servlet.request.MockMvcRequestBuilders
+                    .get("/api/admin/platform/candidates/{hash}", view.candidate().candidateHash()))
+                    .andReturn().getResponse();
+            assertEquals(200, response.getStatus());
+            var dep = JSON.readTree(response.getContentAsByteArray()).path("candidate").path("dependency");
+            assertEquals(1, view.candidate().baseReleaseSeq());
+            assertEquals(2, dep.path("recoveryParentSeq").asLong());
+            assertEquals(build.contentHash(), dep.path("recoveryParentHash").asText());
+            assertEquals(build.releaseId(), dep.path("recoveryParentId").asText());
+            var hash = view.candidate().candidateHash();
+            assertThrows(ResponseStatusException.class, () -> service.confirmCandidate(hash, request));
+            runRegression(view, suite);
+            runtime.status = new RuntimeManifestClient.Status("pending", List.of(degraded.instances().getFirst()));
+            assertEquals("", service.release(2).liveHealth().recoveryBuild());
+            assertThrows(ResponseStatusException.class, () -> service.confirmCandidate(hash, request));
+            var other = degraded.instances().getLast();
+            var mixed = new RuntimeManifestClient.Receipt(other.instanceId(), "pending", BUILD, other.snapshotVersion(),
+                    other.contentHash(), other.reason(), other.releaseSeq(), other.releaseId());
+            runtime.status = new RuntimeManifestClient.Status("pending", List.of(degraded.instances().getFirst(), mixed));
+            assertEquals("", service.release(2).liveHealth().recoveryBuild());
+            assertThrows(ResponseStatusException.class, () -> service.confirmCandidate(hash, request));
+            assertEquals(2, store.latestReleaseSeq());
+            runtime.status = degraded;
+            var replacement = service.confirmCandidate(hash, request);
+            assertEquals(3, replacement.seq());
+            assertEquals(2L, replacement.parentSeq());
+            assertEquals(build.contentHash(), replacement.baseHash());
+            var audit = replacement.events().stream().filter(e -> "credential_recovery".equals(e.type()))
+                    .findFirst().orElseThrow().data();
+            assertEquals(active.contentHash(), audit.path("originalHash").textValue());
+            assertEquals(1, audit.path("baseSeq").asLong());
+            assertEquals(2, audit.path("parentSeq").asLong());
+            assertEquals(3, service.confirmCandidate(hash, request).seq());
+            assertThrows(ResponseStatusException.class, () -> service.retryRelease(2));
+            assertEquals("superseded", store.release(2).status());
+            assertNull(store.release(2).activatedAt());
+            assertEquals(active, service.activeManifest());
+            gateway.refresh();
+            observed = RuntimeReceipt.from(gateway.runtimeState(), "gw-east", evaluatorBuild,
+                    active.searchProvider(), active.policy(), active.model());
+            assertEquals(3, observed.releaseSeq());
+            assertEquals(3, observed.sources().getFirst().revision());
+            runtime.status = verifier.status();
+            assertEquals("active", service.refreshReceipts(3).status());
+            assertEquals(3, service.activeManifest().releaseSeq());
+            assertTrue(store.revocationWatermarks().containsKey(ID));
+            assertEquals("active", verifier.status().state());
+        }
+    }
+
     private void pending() throws Exception {
         setupWeatherSkill();
         suite = suiteHash();

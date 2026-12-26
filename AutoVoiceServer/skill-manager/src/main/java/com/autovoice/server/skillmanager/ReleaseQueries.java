@@ -57,13 +57,15 @@ record ReleaseQueries(SkillPlatformStore store, PlatformManifests manifests, Run
         if (!"active".equals(row.status())) transitions.inspectPending(row.seq(), members);
         var health = ReleaseTransitions.health(row, desired, members, status, clock.getAsLong());
         var result = observe(row, members, health);
-        if (!"active".equals(row.status()) || !result.liveHealth().feedBlocker().isEmpty()
+        if (!result.liveHealth().feedBlocker().isEmpty()
                 || !health.anomalies().isEmpty() || status == null || !"pending".equals(status.state())
                 || status.instances() == null || status.instances().size() != row.targets().size()
                 || status.instances().isEmpty()) return result;
         var build = status.instances().getFirst().buildSha();
         if (build == null || !build.matches("[0-9a-fA-F]{40}|[0-9a-fA-F]{64}")) return result;
         boolean revoked = new PublishedConnections(store).revoked(desired);
+        if (!"active".equals(row.status()) && (!build.equals(desired.buildSha()) || !revoked
+                || !transitions.revokedBuild(manifests.activeManifest(), row, desired))) return result;
         if (!revoked && build.equals(desired.buildSha())) return result;
         var expected = revoked ? new ReleaseBuildEvidence(store, manifests).recoveryBaseline(desired, build)
                 : ReleaseBuildEvidence.onBuild(desired, build, manifests.promptForManifest(desired, "business"),

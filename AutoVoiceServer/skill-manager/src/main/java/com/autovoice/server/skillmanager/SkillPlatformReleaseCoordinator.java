@@ -137,9 +137,7 @@ final class SkillPlatformReleaseCoordinator {
         if (!active.contentHash().equals(candidate.baseHash()) || candidate.baseReleaseSeq() != activeSeq) {
             throw SkillPlatformRules.conflict("基线已变化，请重跑全量评测");
         }
-        if (!bookkeepingReleaseAllowed()) {
-            throw SkillPlatformRules.conflict("存在待核实或部分生效发布，已冻结普通发布与回滚");
-        }
+        var parent = legacy.transaction(() -> confirmationParent(active, candidate));
         var authorization = authorize(candidate, active);
         var readiness = authorization.readiness();
         if (runtime == null) throw SkillPlatformRules.conflict("无法核实目标实例");
@@ -151,7 +149,7 @@ final class SkillPlatformReleaseCoordinator {
                 || status.instances() == null || status.instances().isEmpty()) {
             throw SkillPlatformRules.conflict("目标实例未处于一致生效基线");
         }
-        var baseline = replacing ? new ReleaseBuildEvidence(store, manifests).recoveryBaseline(active, candidate.manifest().buildSha()) : active;
+        var baseline = replacing ? new ReleaseBuildEvidence(store, manifests).recoveryBaseline(parent, candidate.manifest().buildSha()) : active;
         var targets = new TreeSet<String>();
         for (var receipt : status.instances()) {
             boolean valid = replacing
@@ -174,11 +172,11 @@ final class SkillPlatformReleaseCoordinator {
                 && !new TreeSet<>(request.targetIds()).equals(targets)) {
             throw SkillPlatformRules.conflict("目标成员已变化，请重新核对并确认");
         }
-        long seq = store.latestReleaseSeq() + 1;
+        long seq = parent.releaseSeq() + 1;
         String releaseId = "rel-" + seq + "-" + candidateHash.substring(0, 8);
         var committed = legacy.transaction(() -> {
             // No network calls in this transaction. Re-read every mutable input after the receipt wait.
-            if (!queries.publishable(activeSeq) || !active.equals(manifests.activeManifest())
+            if (!parent.equals(confirmationParent(active, candidate)) || !active.equals(manifests.activeManifest())
                     || (activeSeq > 0 && !List.copyOf(targets).equals(store.release(activeSeq).targets().stream()
                         .map(TargetView::instanceId).sorted().toList()))
                     || !watermarks.equals(store.revocationWatermarks())
@@ -195,7 +193,7 @@ final class SkillPlatformReleaseCoordinator {
                     "prompts", prompts, "candidateHash", candidateHash, "baselineHash", active.contentHash(),
                     "dependencyHash", evaluation.dependencyHash(candidate))));
             long now = clock.getAsLong();
-            var release = store.createRelease(releaseId, activeSeq, active.contentHash(), candidateHash,
+            var release = store.createRelease(releaseId, parent.releaseSeq(), parent.contentHash(), candidateHash,
                     releaseManifest.contentHash(), canonical(releaseManifest), "confirmed", null,
                     request.reason() == null ? "" : request.reason(), request.actor() == null ? "" : request.actor(),
                     SkillPlatformRules.safeSession(request.sessionId()), key, candidateHash, List.copyOf(targets));
@@ -216,12 +214,35 @@ final class SkillPlatformReleaseCoordinator {
                     SkillPlatformRules.safeSession(request.sessionId()), request.reason(),
                     Map.of("oldBuild", active.buildSha(), "newBuild", baseline.buildSha(),
                             "originalHash", active.contentHash(), "degradedHash", baseline.contentHash(),
+                            "parentSeq", parent.releaseSeq(), "parentHash", parent.contentHash(), "baseSeq", activeSeq,
                             "revocations", watermarks, "targets", List.copyOf(targets), "taskId", readiness.taskId()));
+            if (parent.releaseSeq() != activeSeq) {
+                store.updateReleaseStatus(parent.releaseSeq(), "superseded", null);
+                store.addReleaseEvent(parent.releaseSeq(), "superseded", request.actor(),
+                        SkillPlatformRules.safeSession(request.sessionId()), request.reason(),
+                        Map.of("releaseId", releaseId, "releaseSeq", seq, "candidateHash", candidateHash));
+            }
             transitions.pending(seq, List.copyOf(targets));
             return release;
         });
         notifier.notifySkillChanged("platform");
         return refreshReceipts(committed.seq());
+    }
+
+    private RuntimeManifest confirmationParent(RuntimeManifest active, Candidate candidate) {
+        if (queries.publishable(active.releaseSeq())) return active;
+        if (candidate.changes().has("recoveryBuild") && store.latestReleaseSeq() == active.releaseSeq() + 1
+                && active.releaseSeq() > 0) {
+            var original = store.release(active.releaseSeq());
+            if (original == null) throw SkillPlatformRules.conflict("缺少生效发布记录");
+            var targets = original.targets().stream().map(TargetView::instanceId).toList();
+            var checked = transitions.pending(active.releaseSeq() + 1, targets);
+            if (active.equals(checked.predecessor())
+                    && transitions.revokedBuild(active, checked.release(), checked.manifest())
+                    && checked.manifest().buildSha().equals(candidate.manifest().buildSha()))
+                return checked.manifest();
+        }
+        throw SkillPlatformRules.conflict("存在待核实或部分生效发布，已冻结普通发布与回滚");
     }
 
     private record Authorization(Readiness readiness, List<TaskView> batches) {}
