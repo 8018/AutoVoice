@@ -2,6 +2,8 @@ package com.autovoice.server.skillmanager;
 
 import org.springframework.context.annotation.Bean;
 import org.springframework.context.annotation.Configuration;
+import org.springframework.web.context.request.RequestContextHolder;
+import org.springframework.web.context.request.ServletRequestAttributes;
 import org.springframework.web.servlet.config.annotation.InterceptorRegistry;
 import org.springframework.web.servlet.config.annotation.WebMvcConfigurer;
 
@@ -75,7 +77,12 @@ public class WebMvcConfig implements WebMvcConfigurer {
 
     @Bean
     public SqliteSkillStore sqliteSkillStore(SkillProperties props) {
-        SqliteSkillStore store = new SqliteSkillStore(props.dbPath());
+        SqliteSkillStore store = new SqliteSkillStore(props.dbPath(), () ->
+                RequestContextHolder.getRequestAttributes() instanceof ServletRequestAttributes attrs
+                        && switch (attrs.getRequest().getMethod()) {
+                            case "GET", "HEAD", "OPTIONS" -> true;
+                            default -> false;
+                        });
         store.init();
         return store;
     }
