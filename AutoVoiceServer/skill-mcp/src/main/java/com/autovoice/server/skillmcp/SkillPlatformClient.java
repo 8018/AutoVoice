@@ -7,7 +7,9 @@ import okhttp3.Request;
 import okhttp3.Response;
 
 import java.io.IOException;
+import java.nio.file.Path;
 import java.util.List;
+import java.util.Map;
 
 /**
  * skill 平台拉取客户端：GET {baseUrl}/api/skills?enabled=true，带 X-Skill-Service-Token。
@@ -21,10 +23,15 @@ public class SkillPlatformClient {
 
     private final OkHttpClient client;
     private final String baseUrl;
+    private final Path checkpoint;
     private final String serviceToken;
 
     public SkillPlatformClient(String baseUrl, String serviceToken) {
         this(DefaultClient.INSTANCE, baseUrl, serviceToken);
+    }
+
+    public SkillPlatformClient(String baseUrl, String serviceToken, Path checkpoint) {
+        this(DefaultClient.INSTANCE, baseUrl, serviceToken, checkpoint);
     }
 
     private static final class DefaultClient {
@@ -32,10 +39,29 @@ public class SkillPlatformClient {
     }
 
     SkillPlatformClient(OkHttpClient client, String baseUrl, String serviceToken) {
+        this(client, baseUrl, serviceToken, Path.of(System.getenv().getOrDefault("SKILL_GATEWAY_CHECKPOINT",
+                "gateway-state/skill-checkpoint.json")));
+    }
+
+    private SkillPlatformClient(OkHttpClient client, String baseUrl, String serviceToken, Path checkpoint) {
+        this.checkpoint = java.util.Objects.requireNonNull(checkpoint);
         this.client = client.newBuilder().followRedirects(false).followSslRedirects(false)
                 .callTimeout(CALL_TIMEOUT_MS, java.util.concurrent.TimeUnit.MILLISECONDS).build();
         this.baseUrl = baseUrl == null ? "" : baseUrl.trim().replaceAll("/+$", "");
         this.serviceToken = serviceToken;
+    }
+
+    Path checkpoint() { return checkpoint; }
+
+    public Map<String, Long> fetchRevocations() throws IOException {
+        if (serviceToken == null || serviceToken.isBlank()) throw new IOException("missing service token");
+        var request = new Request.Builder().url(baseUrl + "/api/skills/revocations")
+                .header(SERVICE_TOKEN_HEADER, serviceToken).cacheControl(okhttp3.CacheControl.FORCE_NETWORK).build();
+        try (var response = client.newCall(request).execute()) {
+            if (response.code() != 200 || response.body() == null)
+                throw new IOException("revocations HTTP " + response.code());
+            return GatewayCheckpoint.watermarks(response.body().bytes());
+        }
     }
 
     public boolean isEnabled() {

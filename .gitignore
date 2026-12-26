@@ -76,3 +76,4 @@ AutoVoiceServer/app/action-ledger.db
 # Built frontend bundles are generated at package time into build/generated-web-resources (never commit)
 /AutoVoiceServer/telemetry/src/main/resources/static/telemetry/
 /AutoVoiceServer/skill-manager/src/main/resources/static/skill-manager/
+**/gateway-state/

@@ -18,10 +18,14 @@ final class SkillPlatformSyncLoop implements AutoCloseable {
         this.refresh = refresh;
     }
 
-    synchronized void start() {
+    void start() { start(0); }
+
+    void startDelayed() { start(interval); }
+
+    private synchronized void start(long delay) {
         if (started || scheduler.isShutdown()) return;
         started = true;
-        scheduler.scheduleWithFixedDelay(refresh, 0, interval, TimeUnit.MILLISECONDS);
+        scheduler.scheduleWithFixedDelay(refresh, delay, interval, TimeUnit.MILLISECONDS);
     }
 
     synchronized void request() {

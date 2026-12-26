@@ -40,6 +40,8 @@ class SkillRuntimeControllerTest {
                     "amap", NavigationSearchPolicy.DEFAULT);
             var request = new MockHttpServletRequest();
             request.addHeader(SkillPlatformClient.SERVICE_TOKEN_HEADER, "secret");
+            assertEquals(401, controller.revocations(new MockHttpServletRequest()).getStatusCode().value());
+            assertEquals(Map.of(), controller.revocations(request).getBody());
             var baseline = controller.get(request).getBody();
             var mapper = new ObjectMapper();
             String installedHash = "";

@@ -31,6 +31,9 @@ User=autovoice
 Group=autovoice
 EnvironmentFile=/etc/autovoice/.env
 WorkingDirectory=/opt/autovoice
+StateDirectory=autovoice-gateway
+StateDirectoryMode=0700
+Environment=SKILL_GATEWAY_CHECKPOINT=/var/lib/autovoice-gateway/skill-checkpoint.json
 ExecStart=/usr/bin/java -XX:MaxRAMPercentage=70 -jar /opt/autovoice/app.jar --spring.profiles.active=demo-full
 Restart=on-failure
 RestartSec=5
