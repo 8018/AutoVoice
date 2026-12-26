@@ -1,7 +1,7 @@
 package com.autovoice.server.contracts;
 
-import com.autovoice.server.contracts.invite.CostLedger;
-import com.autovoice.server.contracts.invite.CostTicket;
+import com.autovoice.server.contracts.cost.CostLedger;
+import com.autovoice.server.contracts.cost.CostTicket;
 import com.autovoice.server.contracts.telemetry.TelemetryRecorder;
 
 /** Per-operation admission. A successful acquisition starts exactly one stage.

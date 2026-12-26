@@ -9,6 +9,8 @@ java {
 }
 
 dependencies {
+    implementation(project(":business-catalog"))
+    implementation(project(":contracts-invite"))
     implementation(libs.sqlite.jdbc)
     implementation(project(":content-safety"))
     implementation(project(":contracts"))

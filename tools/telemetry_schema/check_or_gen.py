@@ -13,7 +13,7 @@ ROOT = Path(__file__).resolve().parents[2]
 SCHEMA_PATH = ROOT / "shared" / "telemetry" / "telemetry-schema.yaml"
 TARGETS = {
     "kotlin": ROOT / "AutoVoice/common/src/main/kotlin/com/autovoice/common/telemetry/TelemetrySchemaV2.kt",
-    "java": ROOT / "AutoVoiceServer/contracts/src/main/java/com/autovoice/server/contracts/telemetry/TelemetrySchemaV2.java",
+    "java": ROOT / "AutoVoiceServer/telemetry/src/main/java/com/autovoice/server/telemetry/TelemetrySchemaV2.java",
     "typescript": ROOT / "AutoVoiceServer/telemetry-web/src/generated/schemaV2.ts",
 }
 
@@ -233,7 +233,7 @@ def emit_java(schema: dict) -> str:
         "// GENERATED FILE - DO NOT EDIT.",
         "// Source: shared/telemetry/telemetry-schema.yaml",
         "// Regenerate: python -B tools/telemetry_schema/check_or_gen.py",
-        "package com.autovoice.server.contracts.telemetry;",
+        "package com.autovoice.server.telemetry;",
         "",
         "import java.util.Collections;",
         "import java.util.LinkedHashMap;",

@@ -1,7 +1,5 @@
 package com.autovoice.server.telemetry;
 
-import com.autovoice.server.contracts.telemetry.TelemetryEnvelopeV2;
-import com.autovoice.server.contracts.telemetry.TelemetryEventV2;
 import com.autovoice.server.telemetry.TelemetryV2Models.RawEventRow;
 
 import java.io.ByteArrayOutputStream;

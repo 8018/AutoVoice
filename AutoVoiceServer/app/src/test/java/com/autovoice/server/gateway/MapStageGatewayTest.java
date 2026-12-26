@@ -1,5 +1,7 @@
 package com.autovoice.server.gateway;
 
+import com.autovoice.server.businesscatalog.TravelGuideProvider;
+
 import com.autovoice.server.contracts.*;
 import com.autovoice.server.app.BusinessBackendConfig;
 import com.autovoice.server.skillmcp.McpSkillRegistry;

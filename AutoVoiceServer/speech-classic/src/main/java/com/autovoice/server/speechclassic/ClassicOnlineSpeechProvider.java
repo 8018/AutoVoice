@@ -1,12 +1,12 @@
 package com.autovoice.server.speechclassic;
 
-import com.autovoice.server.contracts.invite.CostTicket;
+import com.autovoice.server.contracts.cost.CostTicket;
 import com.autovoice.server.contracts.invite.ProviderPricing;
 import com.autovoice.server.safety.ContentSafety;
 
 import com.autovoice.server.contracts.AsrException;
 import com.autovoice.server.contracts.AsrProvider;
-import com.autovoice.server.contracts.DialogueControlNlu;
+import com.autovoice.server.businesscatalog.DialogueControlNlu;
 import com.autovoice.server.contracts.LlmProvider;
 import com.autovoice.server.contracts.NavigationTurns;
 import com.autovoice.server.contracts.OnlineSpeechProvider;
@@ -21,7 +21,7 @@ import com.autovoice.server.contracts.Reply;
 import com.autovoice.server.contracts.SessionContext;
 import com.autovoice.server.contracts.StreamingAsrProvider;
 import com.autovoice.server.contracts.StreamingAsrSession;
-import com.autovoice.server.contracts.TravelGuideProvider;
+import com.autovoice.server.businesscatalog.TravelGuideProvider;
 
 import java.util.Objects;
 import java.util.concurrent.CompletableFuture;

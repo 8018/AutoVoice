@@ -11,7 +11,7 @@ import java.time.Clock;
 import java.util.UUID;
 import java.util.List;
 import com.autovoice.server.contracts.invite.InviteStore;
-import com.autovoice.server.contracts.invite.CostLedger.*;
+import com.autovoice.server.contracts.cost.CostLedger.*;
 import static org.mockito.Mockito.*;
 
 import static org.hamcrest.Matchers.not;

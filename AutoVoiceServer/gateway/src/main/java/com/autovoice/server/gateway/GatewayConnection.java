@@ -1,7 +1,7 @@
 package com.autovoice.server.gateway;
 
-import com.autovoice.server.contracts.invite.CostLedger;
-import com.autovoice.server.contracts.invite.CostTicket;
+import com.autovoice.server.contracts.cost.CostLedger;
+import com.autovoice.server.contracts.cost.CostTicket;
 import com.autovoice.server.contracts.StageGate;
 
 import com.autovoice.server.arbitration.DecisionSink;
@@ -16,7 +16,7 @@ import com.autovoice.server.contracts.RealtimeChatProvider;
 import com.autovoice.server.contracts.RequestLocation;
 import com.autovoice.server.contracts.SessionContext;
 import com.autovoice.server.contracts.invite.InviteRecorder;
-import com.autovoice.server.contracts.invite.DeviceIdentity;
+import com.autovoice.server.contracts.cost.DeviceIdentity;
 import com.autovoice.server.contracts.telemetry.TelemetryRecorder;
 import com.autovoice.server.nlu.NluService;
 import org.springframework.web.socket.WebSocketSession;

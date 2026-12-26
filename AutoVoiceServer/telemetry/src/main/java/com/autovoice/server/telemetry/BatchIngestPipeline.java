@@ -1,8 +1,5 @@
 package com.autovoice.server.telemetry;
 
-import com.autovoice.server.contracts.telemetry.TelemetryEnvelopeV2;
-import com.autovoice.server.contracts.telemetry.TelemetryEventV2;
-import com.autovoice.server.contracts.telemetry.TelemetryFields;
 import com.autovoice.server.telemetry.TelemetryV2Models.DomainOperation;
 import com.autovoice.server.telemetry.TelemetryV2Models.IngestHealthRow;
 import com.autovoice.server.telemetry.TelemetryV2Models.RawEventRow;

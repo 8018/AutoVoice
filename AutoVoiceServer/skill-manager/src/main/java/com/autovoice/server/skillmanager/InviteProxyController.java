@@ -1,6 +1,6 @@
 package com.autovoice.server.skillmanager;
 
-import com.autovoice.server.contracts.invite.CostLedger;
+import com.autovoice.server.contracts.cost.CostLedger;
 import com.autovoice.server.contracts.invite.IssuedInvite;
 import com.fasterxml.jackson.databind.JsonNode;
 import com.autovoice.server.contracts.invite.MemberView;

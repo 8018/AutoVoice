@@ -1,4 +1,4 @@
-package com.autovoice.server.contracts.invite;
+package com.autovoice.server.contracts.cost;
 
 import java.util.List;
 import java.util.Objects;

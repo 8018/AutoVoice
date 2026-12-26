@@ -1,4 +1,4 @@
-package com.autovoice.server.contracts.invite;
+package com.autovoice.server.contracts.cost;
 
 import java.nio.charset.StandardCharsets;
 import java.security.MessageDigest;

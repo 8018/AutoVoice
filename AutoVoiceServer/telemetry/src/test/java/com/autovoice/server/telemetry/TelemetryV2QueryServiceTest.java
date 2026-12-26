@@ -1,6 +1,5 @@
 package com.autovoice.server.telemetry;
 
-import com.autovoice.server.contracts.telemetry.TelemetrySchemaV2;
 import com.fasterxml.jackson.databind.ObjectMapper;
 import org.junit.jupiter.api.AfterEach;
 import org.junit.jupiter.api.BeforeEach;

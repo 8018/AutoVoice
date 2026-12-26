@@ -4,7 +4,7 @@ import com.autovoice.protocol.navigation.NavigationWire;
 import com.autovoice.server.contracts.BusinessDialogue;
 import com.autovoice.server.contracts.ConnectionQuota;
 import com.autovoice.server.contracts.NavigationTurns;
-import com.autovoice.server.contracts.NewsSlot;
+import com.autovoice.server.businesscatalog.NewsSlot;
 import com.autovoice.server.contracts.OnlineSpeechProvider;
 import com.autovoice.server.contracts.Reply;
 import com.autovoice.server.contracts.RequestMemory;

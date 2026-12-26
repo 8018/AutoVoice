@@ -1,5 +1,7 @@
 package com.autovoice.server.gateway;
 
+import com.autovoice.server.contracts.cost.DeviceIdentity;
+
 import com.autovoice.server.contracts.*;
 import com.autovoice.server.contracts.invite.*;
 import com.autovoice.server.nlu.NluService;
@@ -53,10 +55,10 @@ class InviteGatewayTest implements VoiceAccess, OnlineSpeechProvider, RealtimeCh
         return !revoked.contains(id.deviceId());
     }
     @Override public boolean reserve(DeviceIdentity id, String attempt,
-                                     com.autovoice.server.contracts.invite.CostLedger.Quote quote) {
+                                     com.autovoice.server.contracts.cost.CostLedger.Quote quote) {
         return charge(id, 0, quote.modelUnits());
     }
-    @Override public void settle(String attempt, com.autovoice.server.contracts.invite.CostLedger.Amount amount) {}
+    @Override public void settle(String attempt, com.autovoice.server.contracts.cost.CostLedger.Amount amount) {}
     @Override public synchronized boolean charge(DeviceIdentity id, long millis, long units) {
         if (!active(id) || voice + millis > maxVoice || model + units > maxModel) return false;
         voice += millis;

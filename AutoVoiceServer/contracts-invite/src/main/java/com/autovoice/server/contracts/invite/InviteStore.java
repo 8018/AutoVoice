@@ -1,5 +1,9 @@
 package com.autovoice.server.contracts.invite;
 
+import com.autovoice.server.contracts.cost.DeviceIdentity;
+
+import com.autovoice.server.contracts.cost.CostLedger;
+
 import java.util.List;
 
 public interface InviteStore extends CostLedger {

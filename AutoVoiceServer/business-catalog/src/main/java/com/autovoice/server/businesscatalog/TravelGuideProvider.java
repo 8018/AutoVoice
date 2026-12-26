@@ -1,4 +1,6 @@
-package com.autovoice.server.contracts;
+package com.autovoice.server.businesscatalog;
+
+import com.autovoice.server.contracts.*;
 
 /** Prepares an LLM-classified travel task; generation starts only after client business admission. */
 public interface TravelGuideProvider {

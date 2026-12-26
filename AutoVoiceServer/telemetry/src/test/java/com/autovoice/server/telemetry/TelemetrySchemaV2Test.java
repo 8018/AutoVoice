@@ -1,10 +1,11 @@
-package com.autovoice.server.contracts.telemetry;
+package com.autovoice.server.telemetry;
 
 import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertFalse;
 import static org.junit.jupiter.api.Assertions.assertNotNull;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 
+import com.autovoice.server.contracts.telemetry.TelemetryStages;
 import java.util.List;
 import java.util.Map;
 import org.junit.jupiter.api.Test;
@@ -65,5 +66,16 @@ class TelemetrySchemaV2Test {
         assertEquals(1, envelope.events().size());
         assertEquals("client", envelope.events().getFirst().emitter());
         assertEquals(Map.of("bytes", 320), envelope.events().getFirst().payload());
+    }
+
+    @Test
+    void sensitiveKeysAreDetectedCaseAndSeparatorInsensitive() {
+        assertTrue(TelemetryFields.isSensitiveKey("authToken"));
+        assertTrue(TelemetryFields.isSensitiveKey("api_key"));
+        assertTrue(TelemetryFields.isSensitiveKey("X-API-SECRET"));
+        assertTrue(TelemetryFields.isSensitiveKey("password"));
+        assertFalse(TelemetryFields.isSensitiveKey("stage"));
+        assertFalse(TelemetryFields.isSensitiveKey("turn"));
+        assertFalse(TelemetryFields.isSensitiveKey(null));
     }
 }

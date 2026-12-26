@@ -2,7 +2,7 @@ package com.autovoice.server.skillmanager;
 
 import com.autovoice.server.contracts.skill.DeviceActionCatalog;
 import com.autovoice.server.contracts.skill.SkillRouter;
-import com.autovoice.server.contracts.VehicleAgentTools;
+import com.autovoice.server.businesscatalog.VehicleAgentTools;
 import java.util.List;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;

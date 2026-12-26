@@ -5,7 +5,7 @@ import static org.junit.jupiter.api.Assertions.*;
 
 import com.autovoice.server.contracts.FunctionTool;
 import com.autovoice.server.contracts.StageGate;
-import com.autovoice.server.contracts.invite.DeviceIdentity;
+import com.autovoice.server.contracts.cost.DeviceIdentity;
 import com.autovoice.server.contracts.invite.InviteRecorder;
 import com.autovoice.server.contracts.telemetry.TelemetryRecorder;
 import com.autovoice.server.contracts.telemetry.TelemetryEvent;
@@ -77,8 +77,8 @@ class DeepSeekLlmLoopTest {
                     data: [DONE]
 
                     """));
-            var tasks = new ArrayList<com.autovoice.server.contracts.NewsSlot.Generation>();
-            com.autovoice.server.contracts.NewsSlot slot = (task, cancel) -> tasks.add(task);
+            var tasks = new ArrayList<com.autovoice.server.businesscatalog.NewsSlot.Generation>();
+            com.autovoice.server.businesscatalog.NewsSlot slot = (task, cancel) -> tasks.add(task);
             ToolProvider tools = () -> List.of(new FunctionTool("web_search","新闻","{\"type\":\"object\"}",
                     com.autovoice.server.contracts.ToolExecutionTraits.INDEPENDENT_QUERY));
             var searches = new AtomicInteger();
@@ -97,7 +97,7 @@ class DeepSeekLlmLoopTest {
                 assertEquals("read_briefing", reply.intent().intent());
                 assertEquals(1, server.getRequestCount());
                 var out = new ArrayList<String>();
-                var amounts = new ArrayList<com.autovoice.server.contracts.invite.CostLedger.Amount>();
+                var amounts = new ArrayList<com.autovoice.server.contracts.cost.CostLedger.Amount>();
                 if (metered) tasks.getFirst().run(out::add, amounts::add);
                 else tasks.getFirst().run(out::add);
                 assertEquals(List.of("今日","新闻"),out);
@@ -108,7 +108,7 @@ class DeepSeekLlmLoopTest {
                 assertEquals(metered, request.has("max_tokens"));
                 assertEquals(metered, request.at("/stream_options/include_usage").asBoolean());
                 if (metered) {
-                    assertEquals(DeepSeekPricing.quote(com.autovoice.server.contracts.invite.CostLedger.Service.NEWS,
+                    assertEquals(DeepSeekPricing.quote(com.autovoice.server.contracts.cost.CostLedger.Service.NEWS,
                             bytes.length), tasks.getFirst().quote());
                     assertEquals(1, amounts.size());
                     assertEquals(22_000, amounts.getFirst().nanos());

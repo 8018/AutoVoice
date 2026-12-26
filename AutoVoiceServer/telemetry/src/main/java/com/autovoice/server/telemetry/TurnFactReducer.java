@@ -1,6 +1,5 @@
 package com.autovoice.server.telemetry;
 
-import com.autovoice.server.contracts.telemetry.TelemetrySchemaV2;
 import com.autovoice.server.telemetry.TelemetryV2Models.RawEventRow;
 import com.autovoice.server.telemetry.TelemetryV2Models.TurnFact;
 import com.fasterxml.jackson.core.type.TypeReference;

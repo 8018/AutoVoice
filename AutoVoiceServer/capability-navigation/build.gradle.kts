@@ -14,6 +14,8 @@ dependencyManagement {
 }
 
 dependencies {
+    implementation(project(":business-catalog"))
+    implementation(project(":contracts-invite"))
     api(project(":contracts"))
     implementation(project(":navigation-domain"))
     implementation(libs.okhttp)

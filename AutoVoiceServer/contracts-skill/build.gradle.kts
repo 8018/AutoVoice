@@ -7,6 +7,7 @@ java {
 }
 
 dependencies {
+    api(project(":business-catalog"))
     api(project(":contracts"))
     api(libs.jackson.databind)
     testImplementation(libs.junit)

@@ -1,8 +1,8 @@
 package com.autovoice.server.skillmcp;
 
 import com.autovoice.server.contracts.StageGate;
-import com.autovoice.server.contracts.invite.CostTicket;
-import com.autovoice.server.contracts.invite.CostLedger;
+import com.autovoice.server.contracts.cost.CostTicket;
+import com.autovoice.server.contracts.cost.CostLedger;
 import static org.junit.jupiter.api.Assertions.*;
 
 import com.autovoice.server.contracts.FunctionTool;

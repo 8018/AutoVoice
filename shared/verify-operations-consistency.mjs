@@ -14,9 +14,9 @@ export const SOURCES = Object.freeze({
     "AutoVoice/engine/local-command-rules/src/main/kotlin/com/autovoice/localcommandrules/LocalCommandRules.kt",
   devicePriority: "AutoVoice/voice-core/src/main/kotlin/com/autovoice/voicecore/Messages.kt",
   vehicleAgentTools:
-    "AutoVoiceServer/contracts/src/main/java/com/autovoice/server/contracts/VehicleAgentTools.java",
+    "AutoVoiceServer/business-catalog/src/main/java/com/autovoice/server/businesscatalog/VehicleAgentTools.java",
   speakTexts:
-    "AutoVoiceServer/contracts/src/main/java/com/autovoice/server/contracts/SpeakTexts.java",
+    "AutoVoiceServer/business-catalog/src/main/java/com/autovoice/server/businesscatalog/SpeakTexts.java",
   cloudPriority:
     "AutoVoiceServer/arbitration/src/main/java/com/autovoice/server/arbitration/RaceArbiter.java",
   cloudAirConGate:

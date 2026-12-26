@@ -1,4 +1,6 @@
-package com.autovoice.server.contracts;
+package com.autovoice.server.businesscatalog;
+
+import com.autovoice.server.contracts.*;
 
 import java.util.List;
 

@@ -7,6 +7,8 @@ java {
 }
 
 dependencies {
+    implementation(project(":business-catalog"))
+    implementation(project(":contracts-invite"))
     implementation(project(":content-safety"))
     api(project(":contracts"))
     testImplementation(libs.junit)

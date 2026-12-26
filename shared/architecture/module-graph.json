@@ -160,9 +160,17 @@
         "layer": "L1_CONTRACTS",
         "allowedProjects": []
       },
-      ":contracts-skill": {
+      ":contracts-invite": {
         "layer": "L1_CONTRACTS",
         "allowedProjects": [":contracts"]
+      },
+      ":business-catalog": {
+        "layer": "L1_CONTRACTS",
+        "allowedProjects": [":contracts"]
+      },
+      ":contracts-skill": {
+        "layer": "L1_CONTRACTS",
+        "allowedProjects": [":contracts", ":business-catalog"]
       },
       ":agent-loop": {
         "layer": "L2_GENERIC_ENGINE",
@@ -174,7 +182,7 @@
       },
       ":arbitration": {
         "layer": "L2_GENERIC_ENGINE",
-        "allowedProjects": [":contracts"]
+        "allowedProjects": [":contracts", ":business-catalog"]
       },
       ":content-safety": {
         "layer": "L2_GENERIC_ENGINE",
@@ -190,15 +198,15 @@
       },
       ":capability-navigation": {
         "layer": "L3_DOMAIN_CAPABILITY",
-        "allowedProjects": [":contracts", ":navigation-domain"]
+        "allowedProjects": [":contracts", ":contracts-invite", ":business-catalog", ":navigation-domain"]
       },
       ":navigation-model": {
         "layer": "L3_DOMAIN_CAPABILITY",
-        "allowedProjects": [":contracts", ":navigation-domain", ":agent-loop", ":capability-navigation"]
+        "allowedProjects": [":contracts", ":contracts-invite", ":business-catalog", ":navigation-domain", ":agent-loop", ":capability-navigation"]
       },
       ":skill-mcp": {
         "layer": "L3_DOMAIN_CAPABILITY",
-        "allowedProjects": [":contracts", ":contracts-skill", ":agent-loop"],
+        "allowedProjects": [":contracts", ":contracts-invite", ":business-catalog", ":contracts-skill", ":agent-loop"],
         "allowedExternalGroups": [
           "com.fasterxml.jackson",
           "com.fasterxml.jackson.core",
@@ -223,42 +231,44 @@
       },
       ":tts-gateway": {
         "layer": "L4_PROVIDER_GATEWAY",
-        "allowedProjects": [":contracts"]
+        "allowedProjects": [":contracts", ":contracts-invite"]
       },
       ":nlu-gateway": {
         "layer": "L4_PROVIDER_GATEWAY",
-        "allowedProjects": [":contracts", ":climate-domain"]
+        "allowedProjects": [":contracts", ":business-catalog", ":climate-domain"]
       },
       ":llm": {
         "layer": "L4_PROVIDER_GATEWAY",
-        "allowedProjects": [":contracts", ":agent-loop", ":content-safety"],
+        "allowedProjects": [":contracts", ":contracts-invite", ":business-catalog", ":agent-loop", ":content-safety"],
         "rejectLocalLibraries": true
       },
       ":speech-classic": {
         "layer": "L4_PROVIDER_GATEWAY",
-        "allowedProjects": [":contracts", ":content-safety"]
+        "allowedProjects": [":contracts", ":contracts-invite", ":business-catalog", ":content-safety"]
       },
       ":speech-qwen-omni": {
         "layer": "L4_PROVIDER_GATEWAY",
-        "allowedProjects": [":contracts", ":agent-loop", ":content-safety", ":speech-classic"],
+        "allowedProjects": [":contracts", ":contracts-invite", ":business-catalog", ":agent-loop", ":content-safety", ":speech-classic"],
         "rejectLocalLibraries": true
       },
       ":gateway": {
         "layer": "L4_PROVIDER_GATEWAY",
-        "allowedProjects": [":contracts", ":content-safety", ":arbitration", ":session", ":nlu-gateway", ":climate-domain"]
+        "allowedProjects": [":contracts", ":contracts-invite", ":business-catalog", ":content-safety", ":arbitration", ":session", ":nlu-gateway", ":climate-domain"]
       },
       ":telemetry": {
         "layer": "L5_EXECUTABLE_APP",
-        "allowedProjects": [":contracts"]
+        "allowedProjects": [":contracts", ":contracts-invite"]
       },
       ":tts-server": {
         "layer": "L5_EXECUTABLE_APP",
-        "allowedProjects": [":contracts", ":content-safety", ":tts-gateway"]
+        "allowedProjects": [":contracts", ":contracts-invite", ":content-safety", ":tts-gateway"]
       },
       ":skill-manager": {
         "layer": "L5_EXECUTABLE_APP",
         "allowedProjects": [
           ":contracts",
+          ":contracts-invite",
+          ":business-catalog",
           ":contracts-skill",
           ":content-safety",
           ":agent-loop",
@@ -272,6 +282,8 @@
         "layer": "L5_EXECUTABLE_APP",
         "allowedProjects": [
           ":contracts",
+          ":contracts-invite",
+          ":business-catalog",
           ":contracts-skill",
           ":content-safety",
           ":agent-loop",

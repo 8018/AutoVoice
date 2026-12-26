@@ -1,15 +1,15 @@
 package com.autovoice.server.speechclassic;
 
 import com.autovoice.server.contracts.StageGate;
-import com.autovoice.server.contracts.invite.CostTicket;
-import com.autovoice.server.contracts.invite.CostLedger;
+import com.autovoice.server.contracts.cost.CostTicket;
+import com.autovoice.server.contracts.cost.CostLedger;
 import com.autovoice.server.contracts.Intent;
 import com.autovoice.server.contracts.BusinessDialogue;
 import com.autovoice.server.contracts.BusinessContext;
 import com.autovoice.server.contracts.NavigationTurns;
 import com.autovoice.server.contracts.TurnContext;
 import com.autovoice.server.contracts.LocationContextEnricher;
-import com.autovoice.server.contracts.TravelGuideProvider;
+import com.autovoice.server.businesscatalog.TravelGuideProvider;
 import com.autovoice.server.contracts.OnlineAsrSink;
 import com.autovoice.server.contracts.OnlineAudioSink;
 import com.autovoice.server.contracts.OnlineSpeechResult;
@@ -55,7 +55,7 @@ class ClassicOnlineSpeechProviderTest {
         var enriched = original.withAttr("trusted-city", "北京市");
         var pending = new CompletableFuture<SessionContext>();
         var contexts = new ArrayList<SessionContext>();
-        var travel = new com.autovoice.server.contracts.TravelGuideProvider() {
+        var travel = new com.autovoice.server.businesscatalog.TravelGuideProvider() {
             @Override public Reply prepare(Reply reply, String text, SessionContext context, String uid, OnlineAudioSink sink) {
                 contexts.add(context);
                 return reply;

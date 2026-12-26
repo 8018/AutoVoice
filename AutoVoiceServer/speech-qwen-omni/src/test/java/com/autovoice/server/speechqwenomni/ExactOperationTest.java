@@ -37,7 +37,7 @@ class ExactOperationTest {
                 null, null,
                 () -> {
                     var tools = new java.util.ArrayList<>(
-                            com.autovoice.server.contracts.VehicleAgentTools.definitions());
+                            com.autovoice.server.businesscatalog.VehicleAgentTools.definitions());
                     tools.add(QwenOmniSpeechProvider.exitChatTool());
                     tools.add(new com.autovoice.server.contracts.FunctionTool("weather", "天气", "{\"type\":\"object\"}",
                             com.autovoice.server.contracts.ToolExecutionTraits.INDEPENDENT_QUERY));

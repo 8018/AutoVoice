@@ -1,4 +1,4 @@
-package com.autovoice.server.contracts.invite;
+package com.autovoice.server.contracts.cost;
 
 /** One attempt. Late receipts follow the immutable reservation even after disconnect.
  * Missing or ambiguous receipts leave the full amount reserved. */

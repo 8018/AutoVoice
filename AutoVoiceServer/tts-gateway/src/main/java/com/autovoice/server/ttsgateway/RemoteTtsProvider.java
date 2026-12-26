@@ -1,7 +1,7 @@
 package com.autovoice.server.ttsgateway;
 
-import com.autovoice.server.contracts.invite.CostTicket;
-import com.autovoice.server.contracts.invite.CostLedger;
+import com.autovoice.server.contracts.cost.CostTicket;
+import com.autovoice.server.contracts.cost.CostLedger;
 import com.autovoice.server.contracts.invite.ProviderPricing;
 import com.autovoice.server.contracts.Reply;
 import com.autovoice.server.contracts.StageGate;

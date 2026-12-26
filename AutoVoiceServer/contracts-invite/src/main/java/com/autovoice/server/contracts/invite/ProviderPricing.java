@@ -1,7 +1,9 @@
 package com.autovoice.server.contracts.invite;
 
+import com.autovoice.server.contracts.cost.CostTicket;
+
 import com.autovoice.server.contracts.StageGate;
-import com.autovoice.server.contracts.invite.CostLedger.*;
+import com.autovoice.server.contracts.cost.CostLedger.*;
 import com.fasterxml.jackson.databind.JsonNode;
 
 /** Local estimates in nano-CNY. Every outgoing attempt consumes one model unit. */

@@ -1,6 +1,6 @@
 package com.autovoice.server.contracts;
 
-import com.autovoice.server.contracts.invite.CostTicket;
+import com.autovoice.server.contracts.cost.CostTicket;
 
 /** Realtime 模型的多轮事件出口。每个模型回答各自成对调用 onStart/onComplete。 */
 public interface RealtimeChatSink extends OnlineAudioSink {

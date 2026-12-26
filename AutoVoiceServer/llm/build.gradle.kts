@@ -7,6 +7,8 @@ java {
 }
 
 dependencies {
+    implementation(project(":business-catalog"))
+    implementation(project(":contracts-invite"))
     implementation(project(":content-safety"))
     // LlmProvider/Reply/SessionContext 是公开 API 的一部分（implements LlmProvider、返回 CompletableFuture<Reply>）
     api(project(":contracts"))

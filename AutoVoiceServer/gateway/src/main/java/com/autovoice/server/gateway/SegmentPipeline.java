@@ -17,7 +17,7 @@ import com.autovoice.server.contracts.OnlineAsrSink;
 import com.autovoice.server.contracts.NluHit;
 import com.autovoice.server.contracts.Reply;
 import com.autovoice.server.contracts.SessionContext;
-import com.autovoice.server.contracts.SpeakTexts;
+import com.autovoice.server.businesscatalog.SpeakTexts;
 import com.autovoice.server.contracts.telemetry.TelemetryRecorder;
 import com.autovoice.server.contracts.telemetry.TelemetryStages;
 import com.autovoice.server.nlu.NluService;

@@ -1,5 +1,7 @@
 package com.autovoice.server.gateway;
 
+import com.autovoice.server.contracts.cost.DeviceIdentity;
+
 import com.autovoice.server.contracts.*;
 import com.autovoice.server.contracts.invite.*;
 import org.junit.jupiter.api.AfterEach;
@@ -55,10 +57,10 @@ class TravelAdmissionTest implements VoiceAccess, OperationSink.Travel {
     public DeviceIdentity consume(String ticket, String device) { throw new AssertionError(); }
     public boolean active(DeviceIdentity id) { return true; }
     @Override public boolean reserve(DeviceIdentity id, String attempt,
-                                     com.autovoice.server.contracts.invite.CostLedger.Quote quote) {
+                                     com.autovoice.server.contracts.cost.CostLedger.Quote quote) {
         return charge(id, 0, quote.modelUnits());
     }
-    @Override public void settle(String attempt, com.autovoice.server.contracts.invite.CostLedger.Amount amount) {}
+    @Override public void settle(String attempt, com.autovoice.server.contracts.cost.CostLedger.Amount amount) {}
     public boolean charge(DeviceIdentity id, long millis, long units) {
         assertFalse(Thread.holdsLock(ops) || Thread.holdsLock(permit));
         assertEquals(1, units);

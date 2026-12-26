@@ -1,5 +1,7 @@
 package com.autovoice.server.contracts.invite;
 
+import com.autovoice.server.contracts.cost.DeviceIdentity;
+
 import com.autovoice.server.contracts.telemetry.NoopTelemetryRecorder;
 import com.autovoice.server.contracts.telemetry.TelemetryEvent;
 import com.autovoice.server.contracts.telemetry.TelemetryRecorder;

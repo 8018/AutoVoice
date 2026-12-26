@@ -1,6 +1,6 @@
 package com.autovoice.server.speechqwenomni;
 
-import com.autovoice.server.contracts.invite.CostLedger;
+import com.autovoice.server.contracts.cost.CostLedger;
 import com.autovoice.server.contracts.StageGate;
 import com.autovoice.server.agentloop.AgentLoop;
 import com.autovoice.server.agentloop.AgentExecutionRuntime;
@@ -20,10 +20,10 @@ import com.autovoice.server.contracts.Reply;
 import com.autovoice.server.contracts.SessionContext;
 import com.autovoice.server.contracts.TurnContext;
 import com.autovoice.server.contracts.TaskContext;
-import com.autovoice.server.contracts.SpeakTexts;
+import com.autovoice.server.businesscatalog.SpeakTexts;
 import com.autovoice.server.contracts.ToolExecutor;
 import com.autovoice.server.contracts.ToolProvider;
-import com.autovoice.server.contracts.VehicleAgentTools;
+import com.autovoice.server.businesscatalog.VehicleAgentTools;
 import com.fasterxml.jackson.databind.JsonNode;
 import com.fasterxml.jackson.databind.ObjectMapper;
 import com.fasterxml.jackson.databind.node.ArrayNode;

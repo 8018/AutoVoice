@@ -1,8 +1,6 @@
 package com.autovoice.server.telemetry;
 
 import com.autovoice.server.contracts.telemetry.TelemetryEvent;
-import com.autovoice.server.contracts.telemetry.TelemetryEnvelopeV2;
-import com.autovoice.server.contracts.telemetry.TelemetryFields;
 import com.autovoice.server.contracts.telemetry.TelemetryRecorder;
 import com.autovoice.server.contracts.telemetry.TelemetryStages;
 import org.slf4j.Logger;

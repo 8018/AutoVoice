@@ -1,7 +1,7 @@
 package com.autovoice.server.app.invite.core;
 
 import com.autovoice.server.contracts.*;
-import com.autovoice.server.contracts.invite.DeviceIdentity;
+import com.autovoice.server.contracts.cost.DeviceIdentity;
 import com.autovoice.server.contracts.telemetry.NoopTelemetryRecorder;
 import com.autovoice.server.llm.DeepSeekLlmProvider;
 import okhttp3.OkHttpClient;

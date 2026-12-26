@@ -1,5 +1,7 @@
 package com.autovoice.server.app.invite.proof;
 
+import com.autovoice.server.contracts.cost.DeviceIdentity;
+
 import com.autovoice.server.contracts.invite.*;
 import org.junit.jupiter.api.Test;
 import org.springframework.test.web.servlet.setup.MockMvcBuilders;

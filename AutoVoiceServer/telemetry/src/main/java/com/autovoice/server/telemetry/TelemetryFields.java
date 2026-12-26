@@ -1,4 +1,4 @@
-package com.autovoice.server.contracts.telemetry;
+package com.autovoice.server.telemetry;
 
 import java.util.Locale;
 import java.util.ArrayList;

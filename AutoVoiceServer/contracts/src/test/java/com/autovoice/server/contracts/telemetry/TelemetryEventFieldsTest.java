@@ -73,15 +73,4 @@ class TelemetryEventFieldsTest {
         assertEquals("record-2", rebound.recordId());
         assertEquals(8L, rebound.seq());
     }
-
-    @Test
-    void sensitiveKeysAreDetectedCaseAndSeparatorInsensitive() {
-        assertTrue(TelemetryFields.isSensitiveKey("authToken"));
-        assertTrue(TelemetryFields.isSensitiveKey("api_key"));
-        assertTrue(TelemetryFields.isSensitiveKey("X-API-SECRET"));
-        assertTrue(TelemetryFields.isSensitiveKey("password"));
-        assertFalse(TelemetryFields.isSensitiveKey("stage"));
-        assertFalse(TelemetryFields.isSensitiveKey("turn"));
-        assertFalse(TelemetryFields.isSensitiveKey(null));
-    }
 }

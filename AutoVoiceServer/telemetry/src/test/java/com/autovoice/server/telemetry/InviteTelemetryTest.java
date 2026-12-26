@@ -1,9 +1,8 @@
 package com.autovoice.server.telemetry;
 
-import com.autovoice.server.contracts.invite.DeviceIdentity;
+import com.autovoice.server.contracts.cost.DeviceIdentity;
 import com.autovoice.server.contracts.invite.InviteRecorder;
 import com.autovoice.server.contracts.invite.UploadAccess;
-import com.autovoice.server.contracts.telemetry.TelemetryEnvelopeV2;
 import com.fasterxml.jackson.databind.ObjectMapper;
 import org.junit.jupiter.api.Test;
 import org.springframework.beans.factory.support.DefaultListableBeanFactory;

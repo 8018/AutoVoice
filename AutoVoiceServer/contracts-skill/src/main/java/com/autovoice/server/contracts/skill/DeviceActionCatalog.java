@@ -1,5 +1,6 @@
 package com.autovoice.server.contracts.skill;
 
+import com.autovoice.server.businesscatalog.VehicleAgentTools;
 import com.autovoice.server.contracts.*;
 
 import com.fasterxml.jackson.databind.ObjectMapper;

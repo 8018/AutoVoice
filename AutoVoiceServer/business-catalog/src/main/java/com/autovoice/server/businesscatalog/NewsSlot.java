@@ -1,7 +1,9 @@
-package com.autovoice.server.contracts;
+package com.autovoice.server.businesscatalog;
 
-import com.autovoice.server.contracts.invite.CostLedger;
-import com.autovoice.server.contracts.invite.CostTicket;
+import com.autovoice.server.contracts.*;
+
+import com.autovoice.server.contracts.cost.CostLedger;
+import com.autovoice.server.contracts.cost.CostTicket;
 import java.util.function.Consumer;
 
 /** Per-request rendezvous. Captures a single, not-yet-executed final answer. */

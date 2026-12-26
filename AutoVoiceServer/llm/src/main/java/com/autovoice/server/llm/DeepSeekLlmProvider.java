@@ -1,9 +1,9 @@
 package com.autovoice.server.llm;
 
 import com.autovoice.server.contracts.StageGate;
-import com.autovoice.server.contracts.NewsSlot;
-import com.autovoice.server.contracts.invite.CostLedger;
-import com.autovoice.server.contracts.invite.CostTicket;
+import com.autovoice.server.businesscatalog.NewsSlot;
+import com.autovoice.server.contracts.cost.CostLedger;
+import com.autovoice.server.contracts.cost.CostTicket;
 import com.autovoice.server.safety.ContentSafety;
 
 import com.autovoice.server.agentloop.AgentLoop;
@@ -23,11 +23,11 @@ import com.autovoice.server.contracts.SessionContext;
 import com.autovoice.server.contracts.TurnContext;
 import com.autovoice.server.contracts.TaskContext;
 import com.autovoice.server.contracts.SlotValue;
-import com.autovoice.server.contracts.SpeakTexts;
+import com.autovoice.server.businesscatalog.SpeakTexts;
 import com.autovoice.server.contracts.ToolExecutor;
 import com.autovoice.server.contracts.ToolProvider;
 import com.autovoice.server.contracts.ToolCapability;
-import com.autovoice.server.contracts.VehicleAgentTools;
+import com.autovoice.server.businesscatalog.VehicleAgentTools;
 import com.autovoice.server.contracts.telemetry.TelemetryRecorder;
 import com.autovoice.server.contracts.telemetry.TelemetryStages;
 import com.fasterxml.jackson.databind.JsonNode;
@@ -602,8 +602,8 @@ public final class DeepSeekLlmProvider implements LlmProvider, AutoCloseable {
                     public java.util.Optional<Reply> terminalAfterTools(JsonNode message, List<AgentToolResult> results) {
                         var direct = directToolReply(message, results);
                         if (direct.isPresent() || currentRound.get() != 1 || ctx == null
-                                || !(ctx.attrs().get(com.autovoice.server.contracts.NewsSlot.KEY)
-                                instanceof com.autovoice.server.contracts.NewsSlot slot)) return direct;
+                                || !(ctx.attrs().get(com.autovoice.server.businesscatalog.NewsSlot.KEY)
+                                instanceof com.autovoice.server.businesscatalog.NewsSlot slot)) return direct;
                         return prepareNews(slot, results, message, messages, gate.isMetered());
                     }
 
@@ -646,7 +646,7 @@ public final class DeepSeekLlmProvider implements LlmProvider, AutoCloseable {
         }
     }
 
-    private java.util.Optional<Reply> prepareNews(com.autovoice.server.contracts.NewsSlot slot,
+    private java.util.Optional<Reply> prepareNews(com.autovoice.server.businesscatalog.NewsSlot slot,
             List<AgentToolResult> results, JsonNode message, List<ObjectNode> history, boolean metered) {
         if (results.size() != 1) return java.util.Optional.empty();
         var result = results.get(0);
@@ -741,7 +741,7 @@ public final class DeepSeekLlmProvider implements LlmProvider, AutoCloseable {
                 .build();
         Call call = client.newCall(request);
         if (!gate.isMetered() && !gate.tryPaidStart()) throw new StageGate.Revoked();
-        var ticket = !gate.isMetered() ? com.autovoice.server.contracts.invite.CostTicket.FREE
+        var ticket = !gate.isMetered() ? com.autovoice.server.contracts.cost.CostTicket.FREE
                 : gate.reserve(DeepSeekPricing.quote(encoded.length));
         activeCall.set(call);
         if (Thread.currentThread().isInterrupted()) call.cancel();

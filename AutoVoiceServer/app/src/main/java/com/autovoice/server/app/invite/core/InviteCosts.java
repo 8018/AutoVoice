@@ -1,8 +1,8 @@
 package com.autovoice.server.app.invite.core;
 
 import com.autovoice.server.app.invite.core.SqliteInviteStore.Db;
-import com.autovoice.server.contracts.invite.CostLedger.*;
-import com.autovoice.server.contracts.invite.DeviceIdentity;
+import com.autovoice.server.contracts.cost.CostLedger.*;
+import com.autovoice.server.contracts.cost.DeviceIdentity;
 
 import java.sql.SQLException;
 import java.time.LocalDate;
@@ -12,7 +12,7 @@ import java.util.Map;
 import java.util.TreeMap;
 import java.util.UUID;
 
-import static com.autovoice.server.contracts.invite.CostLedger.YUAN;
+import static com.autovoice.server.contracts.cost.CostLedger.YUAN;
 
 /** All mutations run inside the store's IMMEDIATE transaction, including identity and unit checks. */
 final class InviteCosts {

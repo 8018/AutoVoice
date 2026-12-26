@@ -7,6 +7,7 @@ java {
 }
 
 dependencies {
+    implementation(project(":contracts-invite"))
     // TtsProvider/Reply 是公开 API 的一部分（implements TtsProvider、返回 Reply）
     api(project(":contracts"))
     implementation(libs.okhttp)

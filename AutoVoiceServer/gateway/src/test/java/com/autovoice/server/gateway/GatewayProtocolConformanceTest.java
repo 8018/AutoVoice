@@ -3,7 +3,7 @@ package com.autovoice.server.gateway;
 import com.autovoice.server.contracts.Intent;
 import com.autovoice.server.contracts.LlmProvider;
 import com.autovoice.server.contracts.NavigationTurns;
-import com.autovoice.server.contracts.NewsSlot;
+import com.autovoice.server.businesscatalog.NewsSlot;
 import com.autovoice.server.contracts.OnlineAsrSink;
 import com.autovoice.server.contracts.OnlineAudioSink;
 import com.autovoice.server.contracts.OnlineSpeechProvider;

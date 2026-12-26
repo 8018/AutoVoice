@@ -1,4 +1,4 @@
-package com.autovoice.server.contracts.telemetry;
+package com.autovoice.server.telemetry;
 
 import com.fasterxml.jackson.annotation.JsonCreator;
 import com.fasterxml.jackson.annotation.JsonProperty;

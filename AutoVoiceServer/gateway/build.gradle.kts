@@ -14,6 +14,8 @@ dependencyManagement {
 }
 
 dependencies {
+    implementation(project(":business-catalog"))
+    implementation(project(":contracts-invite"))
     implementation(project(":content-safety"))
     api("com.autovoice.shared:navigation-wire:1.0.0")
     implementation("com.atlassian.commonmark:commonmark:0.13.0")

@@ -1,6 +1,5 @@
 package com.autovoice.server.telemetry;
 
-import com.autovoice.server.contracts.telemetry.TelemetrySchemaV2;
 import com.autovoice.server.telemetry.TelemetryV2QueryService.BadRequest;
 import com.autovoice.server.telemetry.TelemetryV2QueryService.Filter;
 import com.autovoice.server.telemetry.TelemetryV2SqlSupport.Quantiles;

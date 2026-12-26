@@ -2,7 +2,7 @@ package com.autovoice.server.telemetry;
 
 import com.autovoice.server.contracts.OperationSink;
 import com.autovoice.server.contracts.SessionContext;
-import com.autovoice.server.contracts.invite.DeviceIdentity;
+import com.autovoice.server.contracts.cost.DeviceIdentity;
 import com.autovoice.server.contracts.invite.InviteRecorder;
 import com.autovoice.server.contracts.telemetry.TelemetryEvent;
 import com.autovoice.server.contracts.telemetry.TelemetryRecorder;
