@@ -23,31 +23,26 @@ private inline fun sendContent(send: () -> Unit) {
 fun GatewayConnectionOwner.openContentStreamPort(): ContentStreamGatewayPort {
     val lease = acquire()
     return object : ContentStreamGatewayPort {
-        // Admission is the linearization point. Never hold a lock over callbacks or transport I/O.
-        private fun admit() {
-            if (!lease.active.get()) throw GatewayTransportException("gateway lease is closed")
-        }
-
         override val connectionEpoch: Long? get() = lease.connectionEpoch
         override fun contentTarget(turnId: String): Pair<Long, String>? =
             if (lease.active.get()) lease.bridge.contentTarget(turnId) else null
 
         override fun onEpochClosed(epoch: Long, onClosed: (Long, Throwable) -> Unit): AutoCloseable {
-            admit()
+            lease.admit()
             return lease.own(lease.client.onEpochClosed(epoch) { id, cause ->
                 if (lease.active.get()) onClosed(id, cause.portFailure())
             })
         }
 
         override fun register(types: Set<String>, listener: (GatewayMessage) -> Unit): SpeechSubscription {
-            admit()
+            lease.admit()
             val registration = lease.bridge.register(types) { if (lease.active.get()) listener(it) }
             val handle = lease.own(AutoCloseable { registration.unregister() })
             return SpeechSubscription { handle.close() }
         }
 
         private inline fun send(action: () -> Unit) {
-            admit()
+            lease.admit()
             sendContent(action)
         }
 
@@ -58,7 +53,7 @@ fun GatewayConnectionOwner.openContentStreamPort(): ContentStreamGatewayPort {
         override fun cancelTurn(segmentId: String, reason: String, epoch: Long) =
             send { lease.protocol.cancelTurn(segmentId, reason, epoch) }
         override fun observeLost(onLost: () -> Unit) {
-            admit()
+            lease.admit()
             lease.observe(object : GatewayConnectionOwner.Listener {
                 override fun onLost() {
                     if (lease.active.get()) onLost()
@@ -76,8 +71,15 @@ fun ttsGatewayPort(
     bridge: GatewayBridge,
     protocol: GatewayProtocolSender,
     ensureReady: suspend () -> Unit,
+): TtsGatewayPort = adaptTts(bridge, protocol, null, ensureReady)
+
+private fun adaptTts(
+    bridge: GatewayBridge,
+    protocol: GatewayProtocolSender,
+    lease: GatewayConnectionOwner.Lease?,
+    ensureReady: suspend () -> Unit,
 ): TtsGatewayPort = object : TtsGatewayPort {
-    override val supportsPcmTts: Boolean get() = protocol.supportsPcmTts
+    override val supportsPcmTts: Boolean get() = lease?.active?.get() != false && protocol.supportsPcmTts
     override suspend fun ensureReady() {
         try {
             ensureReady.invoke()
@@ -86,18 +88,36 @@ fun ttsGatewayPort(
         }
     }
     override fun requireEpoch(): Long = try {
+        lease?.admit()
         bridge.requireEpoch()
     } catch (error: GatewayException) {
         throw GatewayTransportException(error.message ?: "gateway epoch unavailable", error)
     }
     override fun register(types: Set<String>, listener: (GatewayMessage) -> Unit): SpeechSubscription {
-        val registration = bridge.register(types, listener)
-        return SpeechSubscription { registration.unregister() }
+        lease?.admit()
+        val registration = bridge.register(types) { if (lease?.active?.get() != false) listener(it) }
+        val handle = AutoCloseable { registration.unregister() }
+        val owned = lease?.own(handle) ?: handle
+        return SpeechSubscription { owned.close() }
     }
-    override fun onEpochClosed(epoch: Long, onClosed: (Long, Throwable) -> Unit): AutoCloseable =
-        bridge.onEpochClosed(epoch) { id, cause -> onClosed(id, cause.portFailure()) }
+
+    override fun onEpochClosed(epoch: Long, onClosed: (Long, Throwable) -> Unit): AutoCloseable {
+        lease?.admit()
+        val notified = java.util.concurrent.atomic.AtomicBoolean()
+        fun fail(cause: Throwable) {
+            if (notified.compareAndSet(false, true)) onClosed(epoch, cause)
+        }
+        val hook = bridge.onEpochClosed(epoch) { _, cause -> fail(cause.portFailure()) }
+        if (lease == null) return hook
+        return lease.own(AutoCloseable {
+            hook.close()
+            if (!lease.active.get()) fail(GatewayTransportException("gateway lease is closed"))
+        })
+    }
+
     override fun sendPcmTtsRequest(text: String, ttsId: String, turnId: String?, epoch: Long) {
         try {
+            lease?.admit()
             protocol.tts(text, ttsId, turnId, stream = true, epoch = epoch)
         } catch (error: GatewayException) {
             throw GatewayTransportException(error.message ?: "gateway tts send failed", error)
@@ -105,11 +125,18 @@ fun ttsGatewayPort(
     }
     override suspend fun requestAudioTts(text: String, ttsId: String, turnId: String?, epoch: Long): AudioReply {
         return try {
+            lease?.admit()
             val slot = bridge.newTtsSlot(ttsId, turnId.orEmpty(), epoch)
+            var owner: AutoCloseable? = null
             try {
+                owner = lease?.own(AutoCloseable {
+                    if (!lease.active.get()) slot.completeExceptionally(GatewayTransportException("gateway lease is closed"))
+                })
+                lease?.admit()
                 protocol.tts(text, ttsId, turnId, epoch = epoch)
                 slot.await()
             } finally {
+                owner?.close()
                 bridge.clearTtsSlot(slot)
             }
         } catch (error: GatewayException) {
@@ -119,4 +146,4 @@ fun ttsGatewayPort(
 }
 
 fun GatewayConnectionOwner.Lease.asTtsGatewayPort(): TtsGatewayPort =
-    ttsGatewayPort(bridge, protocol, ::ensureReady)
+    adaptTts(bridge, protocol, this, ::ensureReady)

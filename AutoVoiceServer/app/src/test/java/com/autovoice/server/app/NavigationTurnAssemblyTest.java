@@ -4,7 +4,7 @@ import com.autovoice.server.businesscatalog.NavigationRoutePreview;
 import com.autovoice.server.businesscatalog.NavigationTurns;
 import com.autovoice.server.businesscatalog.speech.OnlineSpeechProvider;
 import com.autovoice.server.businesscatalog.speech.RealtimeChatProvider;
-import com.autovoice.server.businesscatalog.tools.ToolCapability;
+import com.autovoice.server.contracts.FunctionTool.ToolCapability;
 import com.autovoice.server.contracts.*;
 import com.autovoice.server.contracts.telemetry.NoopTelemetryRecorder;
 import com.autovoice.server.contracts.telemetry.TelemetryRecorder;

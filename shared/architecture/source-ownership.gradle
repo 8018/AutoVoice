@@ -33,12 +33,30 @@ tasks.register('verifySourceOwnership') {
                     throw new GradleException("[ARCH-GUARD-B04] $owner mounts $f. Remediation: use an owned source root or a declared module dependency.")
                 }
             }
+            def inspected = [] as Set
+            def inspect = { File f ->
+                if (!f.isFile() || !(f.name.endsWith('.kt') || f.name.endsWith('.java'))) return
+                verify(f)
+                if (!inspected.add(f.canonicalFile)) return
+                // Package headers can follow annotations and comments on the same line.
+                def header = f.getText('UTF-8').replaceAll(/(?s)\/\*.*?\*\/|\/\/[^\r\n]*|"(?:[^"\\]++|\\.)*+"/, ' ')
+                def declaration = header =~ /(?m)(?:^|[\s)])package\s+([\p{javaJavaIdentifierPart}\x60]+(?:\s*\.\s*[\p{javaJavaIdentifierPart}\x60]+)*)/
+                if (declaration.find()) claim(declaration.group(1).replaceAll(/[\s\x60]/, ''), owner)
+            }
             roots.each { root ->
                 verify(root)
-                p.fileTree(root).matching { include '**/*.kt', '**/*.java' }.each { f ->
-                    verify(f)
-                    def declaration = f.getText('UTF-8') =~ /(?m)^\s*package\s+([\w.]+)/
-                    if (declaration.find()) claim(declaration.group(1), owner)
+                p.fileTree(root).matching { include '**/*.kt', '**/*.java' }.each(inspect)
+            }
+            // A compile task can append sources without updating any source set.
+            p.tasks.matching { task ->
+                task.name.startsWith('compile') && !task.name.contains('Test') &&
+                    (task instanceof JavaCompile || task.name.endsWith('Kotlin'))
+            }.each { task ->
+                if (task instanceof JavaCompile) {
+                    task.source.each(inspect)
+                } else {
+                    task.sources.each(inspect)
+                    if (task.hasProperty('javaSources')) task.javaSources.each(inspect)
                 }
             }
         }

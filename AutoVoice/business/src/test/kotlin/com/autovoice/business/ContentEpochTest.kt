@@ -52,6 +52,51 @@ class ContentEpochTest {
         } finally { owner.close(); server.shutdown() }
     }
 
+    @Test fun retiredTtsCannotSendOrLeaveWaitersOnSharedConnection() = runBlocking<Unit> {
+        val server = MockWebServer()
+        val peer = Peer()
+        server.enqueue(MockResponse().withWebSocketUpgrade(peer))
+        server.start()
+        val owner = GatewayConnectionOwner(CloudConfig(enabled = true, waitMs = 1000,
+            gatewayUrl = "ws://localhost:${server.port}"), this, newsEnabled = true)
+        try {
+            withTimeout(6000) {
+                owner.acquire().use { live ->
+                    live.ensureReady()
+                    val audio = owner.acquire()
+                    val port = audio.asTtsGatewayPort()
+                    val epoch = port.requireEpoch()
+                    val failures = mutableListOf<Throwable>()
+                    port.onEpochClosed(epoch) { _, error -> failures += error }
+                    val pending = async { runCatching { port.requestAudioTts("wav", "old", "turn", epoch) } }
+                    assertEquals("wav" to "old", peer.requests.receive())
+                    val pcm = async {
+                        runCatching {
+                            GatewayTtsSynthesizer(port).synthesizeForPlayback("pcm", "turn") { error("no audio expected") }
+                        }
+                    }
+                    assertEquals("pcm", peer.requests.receive().first)
+                    audio.close()
+                    audio.close()
+                    assertTrue(pending.await().exceptionOrNull() is GatewayTransportException)
+                    assertTrue(pcm.await().exceptionOrNull() is GatewayTransportException)
+                    assertTrue(failures.single() is GatewayTransportException)
+                    assertTrue(runCatching { port.ensureReady() }.exceptionOrNull() is GatewayTransportException)
+                    assertTrue(runCatching { port.requestAudioTts("wav", "old", "turn", epoch) }
+                        .exceptionOrNull() is GatewayTransportException)
+                    assertThrows(GatewayTransportException::class.java) { port.requireEpoch() }
+                    assertThrows(GatewayTransportException::class.java) { port.register(setOf("error")) {} }
+                    assertThrows(GatewayTransportException::class.java) { port.onEpochClosed(epoch) { _, _ -> } }
+                    assertThrows(GatewayTransportException::class.java) {
+                        port.sendPcmTtsRequest("retired", "old", "turn", epoch)
+                    }
+                    live.asTtsGatewayPort().sendPcmTtsRequest("valid", "live", "turn", epoch)
+                    assertEquals("valid" to "live", peer.requests.receive())
+                }
+            }
+        } finally { owner.close(); server.shutdown() }
+    }
+
     private class Peer : WebSocketListener() {
         lateinit var socket: WebSocket
         val requests = Channel<Pair<String, String>>(8)

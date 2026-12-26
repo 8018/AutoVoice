@@ -1,6 +1,6 @@
 package com.autovoice.server.skillmcp;
 
-import com.autovoice.server.businesscatalog.tools.ToolCapability;
+import com.autovoice.server.contracts.FunctionTool.ToolCapability;
 import com.autovoice.server.contracts.FunctionTool;
 import com.autovoice.server.contracts.skill.RuntimeManifest;
 import java.util.ArrayList;
@@ -10,15 +10,16 @@ import java.util.Map;
 public final class RuntimeReceipt {
     private RuntimeReceipt() {}
 
-    public static RuntimeManifest from(McpSkillRegistry.RuntimeState state, String instance, String build,
-                                       String provider, Map<String, Integer> policy, String model) {
+    static McpSkillRegistry.RuntimeState describe(long version, long createdAt, String status, String prompt,
+            java.util.List<McpSkillRegistry.InstalledSource> installed, java.util.List<ToolCapability> capabilities,
+            Map<String, ToolCapability.Binding> bound, PlatformConfig platform) {
         var sources = new ArrayList<RuntimeManifest.Source>();
         var bindings = new ArrayList<RuntimeManifest.Binding>();
-        for (var source : state.sources()) {
+        for (var source : installed) {
             var features = new java.util.TreeSet<String>();
-            for (var capability : state.capabilities()) {
+            for (var capability : capabilities) {
                 if (!capability.accepts(source.id(),source.scope(),source.declarations())) continue;
-                var binding = state.bound().get(capability.name());
+                var binding = bound.get(capability.name());
                 if (binding != null) features.addAll(binding.features());
                 var missing = capability.descriptor().missingTools(source.tools().stream().map(FunctionTool::name).toList());
                 boolean ready = binding != null && binding.tool().isPresent();
@@ -31,13 +32,19 @@ public final class RuntimeReceipt {
                     sortedTools,source.connected(),java.util.List.copyOf(features),source.kind()));
         }
         sources.sort(java.util.Comparator.comparing(RuntimeManifest.Source::id));
+        return new McpSkillRegistry.RuntimeState(version, createdAt, status, prompt, sources,
+                capabilities.stream().map(ToolCapability::descriptor).toList(), bindings, platform);
+    }
+
+    public static RuntimeManifest from(McpSkillRegistry.RuntimeState state, String instance, String build,
+                                       String provider, Map<String, Integer> policy, String model) {
         var platform = state.platform();
         String prompt = platform.managed() ? platform.businessPrompt() : state.systemPrompt();
         return RuntimeManifest.create(instance,build,state.version(),state.createdAtMs(),state.status(),
                         prompt, platform.managed() ? platform.chatPrompt() : "",
-                        sources, platform.chatSources(), platform.skills(), platform.routes(), platform.grants(),
-                        state.capabilities().stream().map(ToolCapability::descriptor).toList(),
-                        bindings,provider,policy,model,
+                        state.sources(), platform.chatSources(), platform.skills(), platform.routes(), platform.grants(),
+                        state.capabilities(),
+                        state.bindings(),provider,policy,model,
                         platform.releaseSeq(), platform.releaseId());
     }
 }

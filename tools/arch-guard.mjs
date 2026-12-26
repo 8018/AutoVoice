@@ -287,6 +287,8 @@ if (mode === "full") {
     runCmd(gradlew, ["verifyServerModuleBoundaries", ":app:test", "--tests", "com.autovoice.server.app.ServerArchitectureGuardTest",
       ":skill-manager:test", "--tests", "com.autovoice.server.skillmanager.PlatformArchitectureTest",
       "--tests", "com.autovoice.server.skillmanager.SkillPlatformV1Test.activationRollsBackAndRetryRepairsLegacyPartialWrites",
+      "--tests", "com.autovoice.server.skillmanager.SkillPlatformV1Test.retry*",
+      "--tests", "com.autovoice.server.skillmanager.SkillPlatformV1Test.vehicleRollbackAndRecoveryUseCodeCatalogWithoutConnectionRows",
       ":contracts:test", "--tests", "com.autovoice.server.contracts.TtsProviderMeterTest", "--console=plain"], {
       cwd: path.join(ROOT, "AutoVoiceServer"),
       env: javaEnv,
@@ -300,6 +302,7 @@ if (mode === "full") {
     runCmd(gradlew, ["verifyArchitecture", ":app:testIflytekDebugUnitTest", "--tests", "com.autovoice.app.ClientArchitectureGuardTest",
       "--tests", "com.autovoice.app.navigation.NavigationEvidenceAdapterTest",
       ":business:test", "--tests", "com.autovoice.business.ContentEpochTest.retiredPortCannotUseAnotherLeasesEpoch",
+      "--tests", "com.autovoice.business.ContentEpochTest.retiredTtsCannotSendOrLeaveWaitersOnSharedConnection",
       "--tests", "com.autovoice.business.navigation.NavigationEditCoordinatorTest", "-PuseIflytekStub=true", "--console=plain"], {
       cwd: path.join(ROOT, "AutoVoice"),
       env: javaEnv,

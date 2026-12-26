@@ -62,6 +62,41 @@ class SkillPlatformV1Test {
         assertEquals(1, service.refreshReceipts(1).events().stream().filter(e -> e.type().equals("active")).count());
     }
 
+    @Test void retryRepairsLegacyConfirmedBeforeNotifyAndOnlyOnce() throws Exception {
+        var base = service.activeManifest();
+        var car = vehicleCandidate().manifest().withRelease(1, "windows");
+        recordRelease(car, null, base.contentHash(), "confirmed");
+        runtime.status = new RuntimeManifestClient.Status("active", List.of(
+                installed("gw-east", base), installed("gw-west", base)));
+        int sent = notified.size();
+        try (var db = legacy.connect(); var sql = db.createStatement()) {
+            sql.execute("CREATE TRIGGER fail_repair BEFORE INSERT ON settings " +
+                    "WHEN NEW.key='platform_desired_release_seq' BEGIN SELECT RAISE(ABORT,'probe'); END");
+            assertThrows(IllegalStateException.class, () -> service.retryRelease(1));
+            assertEquals(base, service.desiredManifest());
+            assertEquals(sent, notified.size());
+            sql.execute("DROP TRIGGER fail_repair");
+        }
+        service.retryRelease(1);
+        assertEquals(car, service.desiredManifest());
+        assertEquals(0, service.activeReleaseSeq());
+        assertEquals(1, service.retryRelease(1).events().stream().filter(e -> e.type().equals("desired_repaired")).count());
+        runtime.status = new RuntimeManifestClient.Status("active", List.of(
+                installed("gw-east", car), installed("gw-west", car)));
+        assertEquals("active", service.retryRelease(1).status());
+    }
+
+    @Test void retryCannotOverwriteUnrelatedOrNewerRelease() {
+        var car = vehicleCandidate().manifest().withRelease(1, "windows");
+        recordRelease(car, null, "wrong", "confirmed");
+        int sent = notified.size();
+        assertThrows(ResponseStatusException.class, () -> service.retryRelease(1));
+        recordRelease(car.withRelease(2, "next"), 1L, car.contentHash(), "pending");
+        assertThrows(ResponseStatusException.class, () -> service.retryRelease(1));
+        assertEquals(sent, notified.size());
+        assertEquals(0, service.desiredManifest().releaseSeq());
+    }
+
     @TempDir Path dir;
     SqliteSkillStore legacy;
     SkillPlatformStore store;
@@ -986,6 +1021,10 @@ class SkillPlatformV1Test {
         }
         var recovery = service.recoverRelease(2, new RecoverRequest(true, "恢复车窗", "admin", "session"));
         assertEquals("recovering", recovery.status());
+        store.setSetting("platform_desired_manifest", canonical(failed));
+        store.setSetting("platform_desired_release_seq", "2");
+        service.retryRelease(3);
+        assertEquals(3, service.desiredManifest().releaseSeq());
         var restored = service.desiredManifest();
         assertEquals(car.contentHash(), restored.contentHash());
         runtime.status = new RuntimeManifestClient.Status("active", List.of(

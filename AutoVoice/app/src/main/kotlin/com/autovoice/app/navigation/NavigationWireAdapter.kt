@@ -55,17 +55,46 @@ internal class NavigationWireAdapter(private val savedPlace: (String) -> Place? 
     }
 }
 
+/** One wire codec for in-trip edits and departure checks. Preserve order and repeated stops. */
 internal class NavigationEvidenceAdapter(
-    private val query: suspend (Map<String, Any?>) -> com.google.gson.JsonObject?,
+    private val query: suspend (Map<String, Any?>) -> JsonObject?,
 ) : com.autovoice.business.navigation.EditEvidencePort {
+    private suspend fun read(
+        context: NavigationWire.Reference, queryRef: String, fields: Map<String, Any?>,
+    ): JsonObject? {
+        if (queryRef.isBlank()) return null
+        val result = query(fields + mapOf(
+            "operationId" to context.turnId(), "navigationContext" to context, "queryRef" to queryRef,
+        )) ?: return null
+        val status = result["status"]?.takeIf { it.isJsonPrimitive }?.asJsonPrimitive
+        return result.takeIf { status?.isString == true && status.asString == "VALID" }
+    }
+
+    suspend fun refine(
+        context: NavigationWire.Reference, queryRef: String, effect: TripEffect.ResolveStop, adapter: NavigationWireAdapter,
+    ): Trip? = read(context, queryRef, mapOf(
+        "action" to "REFINE", "stopIds" to listOf(effect.stopId), "refinement" to effect.query,
+    ))?.get("resolution")?.takeIf { it.isJsonObject }?.asJsonObject?.let(adapter::decodeResolution)
+
+    suspend fun verify(
+        context: NavigationWire.Reference, queryRef: String, selections: List<SelectionRef>,
+    ): List<String>? {
+        if (selections.isEmpty() || selections.any {
+                it.stopId.isBlank() || it.candidateId.isBlank() || it.evidenceRef.isBlank()
+            }) return null
+        val expected = selections.map { it.evidenceRef }
+        val result = read(context, queryRef, mapOf(
+            "action" to "REVALIDATE", "stopIds" to selections.map { it.stopId },
+            "candidateIds" to selections.map { it.candidateId }, "evidenceRefs" to expected,
+        )) ?: return null
+        val refs = result["evidenceRefs"]?.takeIf { it.isJsonArray }?.asJsonArray ?: return null
+        if (refs.size() != expected.size || refs.any { !it.isJsonPrimitive || !it.asJsonPrimitive.isString }) return null
+        return refs.map { it.asString }.takeIf { it == expected }
+    }
+
     override suspend fun valid(identity: TaskKey, item: com.autovoice.business.navigation.EditEvidence): Boolean {
-        val id = java.util.UUID.randomUUID().toString()
-        val reference = NavigationWire.Reference(id, identity.base(), "edit-" + identity.ver)
-        val response = query(mapOf(
-            "operationId" to id, "navigationContext" to reference, "action" to "REVALIDATE",
-            "queryRef" to item.query, "stopIds" to listOf(item.stop),
-            "candidateIds" to listOf(item.place.id), "evidenceRefs" to listOf(item.place.evidenceRef),
-        ))
-        return response?.get("status")?.takeIf { it.isJsonPrimitive }?.asString == "VALID"
+        val ref = item.place.evidenceRef ?: return false
+        val context = NavigationWire.Reference(java.util.UUID.randomUUID().toString(), identity.base(), "edit-" + identity.ver)
+        return verify(context, item.query, listOf(SelectionRef(item.stop, item.place.id, ref))) != null
     }
 }

@@ -20,6 +20,11 @@ class ClientArchitectureGuardTest {
     fun navigationEditsAreCoordinatedInBusiness() {
         val runtime = productionSources("app").single { it.name == "NavigationRuntime.kt" }
         val viewModel = productionSources("app").single { it.name == "MainViewModel.kt" }
+        val dispatch = productionSources("app").single { it.name == "NavigationDispatch.kt" }
+        val dispatchCode = stripComments(dispatch.readText())
+        assertTrue("NavigationEvidenceAdapter" in dispatchCode &&
+            listOf("REVALIDATE", "REFINE", "evidenceRefs", "candidateIds").none { it in dispatchCode },
+            "[ARCH-GUARD-A15] Remediation: share the evidence codec across edit and departure verification.")
         val code = stripComments(runtime.readText())
         assertTrue("NavigationEditCoordinator" in code && "TripEditPolicy" !in code &&
             "confirmedPreview" !in code && "submitting" !in code &&
@@ -107,11 +112,15 @@ class ClientArchitectureGuardTest {
         val packagePattern = Regex("""^\s*package\s+([a-zA-Z0-9_.]+)""", RegexOption.MULTILINE)
         val packageToModules = linkedMapOf<String, MutableSet<String>>()
 
-        androidRoot.walkTopDown()
-            .onEnter { dir -> dir.name !in setOf("build", ".gradle", ".kotlin", ".idea", "test", "androidTest", "testAmap") }
+        listOf(androidRoot, repoRoot.resolve("shared")).asSequence().flatMap { root ->
+            root.walkTopDown().onEnter { dir ->
+                dir.name !in setOf("build", ".gradle", ".kotlin", ".idea", "node_modules", "test", "androidTest", "testAmap")
+            }
+        }
             .filter { it.isFile && it.extension in setOf("kt", "java") }
             .forEach { file ->
-                val rel = file.relativeTo(androidRoot).invariantSeparatorsPath
+                val rel = if (file.startsWith(androidRoot)) file.relativeTo(androidRoot).invariantSeparatorsPath
+                    else file.relativeTo(repoRoot).invariantSeparatorsPath
                 if (!rel.contains("/src/")) return@forEach
                 val modulePath = ":" + rel.substringBefore("/src/").replace('/', ':')
                 val match = packagePattern.find(stripComments(file.readText())) ?: return@forEach

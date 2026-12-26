@@ -3,7 +3,6 @@ package com.autovoice.server.evaluation;
 import com.fasterxml.jackson.databind.JsonNode;
 import com.autovoice.server.businesscatalog.NavigationTurns;
 import com.autovoice.server.businesscatalog.context.RequestLocation;
-import com.autovoice.server.businesscatalog.tools.ToolCapability;
 
 import com.autovoice.server.navigationmodel.NavigationModelPolicy;
 import com.autovoice.server.app.BusinessToolAssembly;
@@ -135,29 +134,23 @@ final class EvaluationRunner {
 
     private static boolean matches(McpSkillRegistry registry,RuntimeManifest manifest) {
         var state = registry.runtimeState();
-        if (!"ok".equals(state.status()) || !state.capabilities().stream().map(ToolCapability::descriptor).toList()
+        if (!"ok".equals(state.status()) || !state.capabilities()
                 .equals(manifest.capabilities()) || state.sources().size()!=manifest.sources().size()) return false;
-        if ((!manifest.skills().isEmpty() || !manifest.routes().isEmpty()) && registry.platformConfig().managed()) {
-            var platform = registry.platformConfig();
+        if ((!manifest.skills().isEmpty() || !manifest.routes().isEmpty()) && state.platform().managed()) {
+            var platform = state.platform();
             if (!platform.skills().equals(manifest.skills()) || !platform.routes().equals(manifest.routes())
                     || !platform.grants().equals(manifest.grants())
                     || platform.releaseSeq() != manifest.releaseSeq()
                     || !platform.releaseId().equals(manifest.releaseId())) return false;
         }
-        var bindings = new ArrayList<RuntimeManifest.Binding>();
-        for (var source : manifest.sources()) {
-            var features = new java.util.TreeSet<String>();
-            for (var capability : state.capabilities()) {
-                if (!capability.accepts(source.id(),source.scope(),source.declarations())) continue;
-                var bound = state.bound().get(capability.name());
-                if (bound == null || bound.tool().isEmpty()) return false;
-                features.addAll(bound.features());
-                bindings.add(new RuntimeManifest.Binding(source.id(),source.scope(),capability.name(),capability.toolName(),
-                        "active",List.of(),List.copyOf(bound.internalTools())));
-            }
-            if (!source.features().equals(List.copyOf(features))) return false;
+        var bySource = new java.util.HashMap<String, RuntimeManifest.Source>();
+        for (var source : state.sources()) bySource.put(source.id(), source);
+        for (var expected : manifest.sources()) {
+            var observed = bySource.get(expected.id());
+            if (observed == null || !expected.features().equals(observed.features())) return false;
         }
-        return bindings.equals(manifest.bindings());
+        return state.bindings().stream().allMatch(binding -> "active".equals(binding.status()))
+                && state.bindings().equals(manifest.bindings());
     }
 
     private McpSkillRegistry registry(Run<JsonNode> run, EvaluationSources sources, Clock clock, NavigationSearchPolicy policy) {

@@ -9,7 +9,7 @@ import com.autovoice.server.asrgateway.IflytekIatAsrProvider;
 import com.autovoice.server.contracts.AsrProvider;
 import com.autovoice.server.contracts.LlmProvider;
 import com.autovoice.server.businesscatalog.NavigationRoutePreview;
-import com.autovoice.server.businesscatalog.tools.ToolProvider;
+import com.autovoice.server.contracts.ToolExecutor.ToolProvider;
 import com.autovoice.server.businesscatalog.TravelGuideProvider;
 import com.autovoice.server.contracts.telemetry.TelemetryRecorder;
 import com.autovoice.server.llm.DeepSeekLlmProvider;

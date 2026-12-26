@@ -31,6 +31,33 @@ class NavigationEvidenceAdapterTest {
         reply = JsonObject().apply { add("status", JsonObject()) }
         assertFalse(port.valid(task, evidence))
         reply = JsonObject().apply { addProperty("status", "VALID") }
+        assertFalse(port.valid(task, evidence))
+        reply!!.add("evidenceRefs", com.google.gson.JsonArray().apply { add("other") })
+        assertFalse(port.valid(task, evidence))
+        reply!!.add("evidenceRefs", com.google.gson.JsonArray().apply { add("proof") })
         assertTrue(port.valid(task, evidence))
+    }
+
+    @Test fun orderedReferencesAreRequiredForRepeatedStops() = runBlocking {
+        val context = NavigationWire.Reference("op", TaskKey("session", "origin", 2).base(), "expect-2")
+        val selections = listOf(SelectionRef("a", "same", "1"), SelectionRef("b", "same", "2"))
+        var response = JsonObject()
+        val port = NavigationEvidenceAdapter { fields ->
+            assertEquals(listOf("a", "b"), fields["stopIds"])
+            assertEquals(listOf("same", "same"), fields["candidateIds"])
+            assertEquals(listOf("1", "2"), fields["evidenceRefs"])
+            assertEquals(context, fields["navigationContext"])
+            response
+        }
+        for (values in listOf("[1,2]", """["2","1"]""", """["1"]""", "null", "{}")) {
+            response = com.google.gson.JsonParser.parseString(
+                """{"status":"VALID","evidenceRefs":$values}"""
+            ).asJsonObject
+            assertNull(port.verify(context, "query", selections))
+        }
+        response = com.google.gson.JsonParser.parseString("""{"status":"EXPIRED","evidenceRefs":["1","2"]}""").asJsonObject
+        assertNull(port.verify(context, "query", selections))
+        response.addProperty("status", "VALID")
+        assertEquals(listOf("1", "2"), port.verify(context, "query", selections))
     }
 }

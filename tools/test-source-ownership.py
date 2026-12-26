@@ -7,11 +7,11 @@ import tempfile
 ROOT = Path(__file__).resolve().parents[1]
 
 
-def check(build, module, script, expected):
+def check(build, module, script, expected, header="package com.autovoice.safety;"):
     base = ROOT / build
     with tempfile.TemporaryDirectory(dir=base / module / "build" / "generated") as td:
         fixture = Path(td)
-        (fixture / "Sibling.java").write_text("package com.autovoice.safety; class Sibling {}\n", encoding="utf8")
+        (fixture / "Sibling.java").write_text(header + " class Sibling {}\n", encoding="utf8")
         init = fixture / "probe.gradle"
         init.write_text("""
 gradle.projectsEvaluated {
@@ -37,3 +37,8 @@ if __name__ == "__main__":
         (ROOT / build / module / "build/generated").mkdir(parents=True, exist_ok=True)
         check(build, module, "target.sourceSets.main.java.srcDir(target.provider { externalSources })", "ARCH-GUARD-B04")
         check(build, module, "target.sourceSets.main.java.srcDir(duplicate)", "ARCH-GUARD-B05")
+        check(build, module, "target.tasks.named('compileJava').get().source(externalSources)", "ARCH-GUARD-B04")
+        check(build, module, "target.sourceSets.main.java.srcDir(duplicate)", "ARCH-GUARD-B05",
+              "/* header */ package com.autovoice. /* split */ safety;")
+        if build == "AutoVoice":
+            check(build, module, "target.tasks.named('compileKotlin').get().source(externalSources)", "ARCH-GUARD-B04")
