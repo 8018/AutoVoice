@@ -37,7 +37,7 @@ final class PlatformManifests {
         if (json == null || json.isBlank()) return null;
         try {
             RuntimeManifest manifest = JSON.readValue(json, RuntimeManifest.class);
-            return manifest.intact() ? manifest : null;
+            return manifest != null && manifest.intact() ? manifest : null;
         } catch (IOException e) { return null; }
     }
 

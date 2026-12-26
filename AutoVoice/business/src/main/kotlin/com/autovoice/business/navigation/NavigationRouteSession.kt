@@ -44,6 +44,7 @@ data class MapSearch(
     val operationId: String,
     val identity: MapTripIdentity,
     val results: List<MapAlongStop>? = null,
+    val observedAtMs: Long = 0,
 )
 data class NavigationRouteSnapshot(
     val plan: MapPlan? = null,
@@ -168,7 +169,7 @@ class NavigationRouteSession(private val elapsedMs: () -> Long) {
     }
 
     fun freshProgress(): MapProgress? =
-        snapshot.progress?.takeIf { snapshot.stopping == null && elapsedMs() - it.observedAtMs in 0..30_000 }
+        snapshot.progress?.takeIf { snapshot.stopping == null && it.isFresh(elapsedMs()) }
 
     fun invalidateProgress(identity: MapTripIdentity): Boolean {
         if (snapshot.active?.identity != identity || snapshot.stopping != null) return false
@@ -225,17 +226,19 @@ class NavigationRouteSession(private val elapsedMs: () -> Long) {
     fun beginSearch(operationId: String): MapTripIdentity? {
         val identity = snapshot.active?.identity ?: return null
         if (snapshot.stopping != null) return null
-        snapshot = snapshot.copy(search = MapSearch(operationId, identity))
+        snapshot = snapshot.copy(search = MapSearch(operationId, identity, observedAtMs = elapsedMs()))
         return identity
     }
 
     fun searchResults(operationId: String, identity: MapTripIdentity, values: List<MapAlongStop>): Boolean {
-        val search = snapshot.search?.takeIf {
-            it.operationId == operationId && it.identity == identity && it.results == null
-        } ?: return false
-        snapshot = snapshot.copy(search = search.copy(results = values.toList()))
+        val now = elapsedMs()
+        val search = snapshot.currentSearch(now)?.takeIf { it.pending(operationId, identity) } ?: return false
+        snapshot = snapshot.copy(search = search.copy(results = values.toList(), observedAtMs = now))
         return true
     }
+
+    fun expireSearch(expected: MapSearch): Boolean =
+        snapshot.search === expected && !expected.isFresh(elapsedMs()) && cancelSearch()
 
     fun cancelSearch(): Boolean {
         if (snapshot.search == null) return false

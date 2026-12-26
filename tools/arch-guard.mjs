@@ -92,6 +92,8 @@ function checkSizeRatchet() {
   const ratchet = JSON.parse(fs.readFileSync(ratchetPath, "utf8"));
   const defaultMax = ratchet.defaultMaxLines;
   const d6Targets = new Set([
+    "NavigationResolution.java", "NavigationToolPayloadMapper.java", "NavigationProposalAdapter.java",
+    "NavigationCandidatePolicy.java", "RuntimePlatformFeed.java", "ReleaseTransitions.java", "ReleaseProjection.java",
     "GatewayTurnCoordinator.java", "McpSkillRegistry.java", "NavigationToolFacade.java",
     "TelemetryV2QueryService.java", "SkillPlatformService.java", "SkillPlatformStore.java",
     "SkillPlatformEvaluation.java", "SkillPlatformReleaseCoordinator.java",
@@ -289,9 +291,14 @@ if (mode === "full") {
     runCmd(gradlew, ["verifyServerModuleBoundaries", ":app:test", "--tests", "com.autovoice.server.app.ServerArchitectureGuardTest",
       "--tests", "com.autovoice.server.app.ServerPublicApiTest",
       ":skill-mcp:test", "--tests", "com.autovoice.server.skillmcp.RegistryLifecycleTest",
+      "--tests", "com.autovoice.server.skillmcp.PlatformReleaseIdentityTest",
+      "--tests", "com.autovoice.server.skillmcp.SkillPlatformClientTest",
       ":contracts-invite:test", "--tests", "com.autovoice.server.contracts.invite.ProviderPricingTest",
       ":skill-manager:test", "--tests", "com.autovoice.server.skillmanager.PlatformArchitectureTest",
       "--tests", "com.autovoice.server.skillmanager.ReleaseTransitionsTest",
+      "--tests", "com.autovoice.server.skillmanager.SkillPlatformV1Test.active*",
+      "--tests", "com.autovoice.server.skillmanager.SkillPlatformV1Test.feedRead*",
+      "--tests", "com.autovoice.server.skillmanager.SkillPlatformV1Test.freshRuntime*",
       "--tests", "com.autovoice.server.skillmanager.SkillPlatformV1Test.allReceiptEntrypoints*",
       "--tests", "com.autovoice.server.skillmanager.SkillPlatformV1Test.recovery*",
       "--tests", "com.autovoice.server.skillmanager.SkillPlatformReleaseTest.fullEvidenceGate*",
@@ -315,6 +322,8 @@ if (mode === "full") {
       ":business:test", "--tests", "com.autovoice.business.ContentEpochTest.retiredPortCannotUseAnotherLeasesEpoch",
       "--tests", "com.autovoice.business.ContentEpochTest.retiredTtsCannotSendOrLeaveWaitersOnSharedConnection",
       "--tests", "com.autovoice.business.navigation.NavigationEditCoordinatorTest",
+      "--tests", "com.autovoice.business.navigation.NavigationTimingTest",
+      "--tests", "com.autovoice.business.navigation.NavigationRouteVoiceCommandTest",
       "--tests", "com.autovoice.business.navigation.RoutePreparationTest",
       ":common:test", "--tests", "com.autovoice.common.GatewayStreamDecoderTest",
       ":tts:test", "--tests", "com.autovoice.tts.PcmReceptionTest", "-PuseIflytekStub=true", "--console=plain"], {

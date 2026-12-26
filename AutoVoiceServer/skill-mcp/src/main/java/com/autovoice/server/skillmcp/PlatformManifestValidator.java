@@ -18,14 +18,31 @@ final class PlatformManifestValidator {
     static void validateReleaseTransition(PlatformConfig previous, PlatformConfig next) {
         if (previous.managed() && !next.managed())
             throw new IllegalArgumentException("managed release unavailable; keeping previous snapshot");
-        if (!next.managed() || !previous.managed()) return;
+        if (!next.managed()) return;
+        if (next.releaseSeq() < 0 || next.releaseId().isBlank() || !next.contentHash().matches("[a-f0-9]{64}")
+                || (next.releaseSeq() <= 1 && !next.parentReleaseId().isEmpty())
+                || (previous.managed() && next.releaseSeq() > 1 && next.parentReleaseId().isBlank())
+                || next.releaseId().equals(next.parentReleaseId()))
+            throw new IllegalArgumentException("invalid release identity");
+        if (!previous.managed()) return;
         if (next.releaseSeq() < previous.releaseSeq())
             throw new IllegalArgumentException("stale release sequence " + next.releaseSeq());
-        if (next.releaseSeq() == previous.releaseSeq() && !next.contentHash().equals(previous.contentHash())
-                && !previous.sameInitialProjection(next))
-            throw new IllegalArgumentException("conflicting content for release sequence " + next.releaseSeq());
-        if (next.releaseSeq() > previous.releaseSeq() && !next.acceptedFromHashes().isEmpty()
-                && !next.acceptedFromHashes().contains(previous.contentHash()))
+        if (next.releaseSeq() == previous.releaseSeq()) {
+            if (previous.sameInitialProjection(next)) return;
+            if (!next.releaseId().equals(previous.releaseId()) || !next.contentHash().equals(previous.contentHash())
+                    || !next.parentReleaseId().equals(previous.parentReleaseId())
+                    || !next.acceptedFromHashes().equals(previous.acceptedFromHashes()) || !previous.samePayload(next))
+                throw new IllegalArgumentException("conflicting content for release sequence " + next.releaseSeq());
+            return;
+        }
+        // First publication has no release row for its initial baseline. A recovering gateway
+        // can skip the failed parent, but must still be on a hash explicitly admitted by the feed.
+        boolean adjacent = next.releaseSeq() - previous.releaseSeq() == 1;
+        if (next.releaseId().equals(previous.releaseId())
+                || (adjacent && previous.releaseSeq() > 0 && !next.parentReleaseId().equals(previous.releaseId()))
+                || (!adjacent && next.parentReleaseId().equals(previous.releaseId()))
+                || !next.acceptedFromHashes().contains(previous.contentHash())
+                || (previous.contentHash().equals(next.contentHash()) && !previous.samePayload(next)))
             throw new IllegalArgumentException("release precondition mismatch");
     }
 

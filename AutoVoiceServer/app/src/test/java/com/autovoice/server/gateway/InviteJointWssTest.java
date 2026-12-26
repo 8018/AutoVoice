@@ -142,7 +142,7 @@ class InviteJointWssTest implements VoiceAccess {
                 () -> List.of(new FunctionTool("poi_search", "lookup", "{\"type\":\"object\"}",
                         ToolExecutionTraits.INDEPENDENT_QUERY)), 5000, (name, args) -> "local", null);
         gateway = new VoiceGatewayHandler(new ClassicOnlineSpeechProvider((pcm, ctx) -> "test", model),
-                new RemoteTtsProvider(http, url("/tts")), NluService.NONE, registry,
+                com.autovoice.server.ttsgateway.TtsFixture.remote(http, url("/tts")), NluService.NONE, registry,
                 GatewayOptions.builder().voiceAccess(this).authEnabled(true).connectionQuota(quota)
                         .routePreview(new Preview()).build());
         var handler = new WebSocketHandlerDecorator(gateway) {

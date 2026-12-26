@@ -1,0 +1,33 @@
+import { render, screen } from '@testing-library/react'
+import userEvent from '@testing-library/user-event'
+import { expect, it, vi } from 'vitest'
+import type { WorkspaceView } from '../platformApi'
+import ReleasePage from './ReleasePage'
+
+vi.mock('../RuntimeStatus', () => ({ default: () => null }))
+vi.mock('../platformApi', () => {
+  const row = { seq: 2, releaseId: 'two', status: 'active', targets: [], events: [] }
+  return {
+    listReleases: async () => [
+      { ...row, liveHealth: { state: 'partial', anomalies: ['duplicate_instance:east'], targets: [
+        { instanceId: 'east', state: 'mismatch', reason: 'release_id_mismatch' },
+      ] } },
+      { ...row, seq: 1, releaseId: 'one' },
+    ],
+    refreshRelease: async () => ({ ...row, liveHealth: { state: 'active', targets: [], anomalies: [] } }),
+  }
+})
+
+it('keeps activation history and pauses rollback until current receipts recover', async () => {
+  const user = userEvent.setup()
+  render(<ReleasePage workspace={{ activeReleaseSeq: 2, activeReleaseId: 'two' } as WorkspaceView}
+    onSelectRelease={vi.fn()} onReload={vi.fn()} onNavigate={vi.fn()} />)
+  expect(await screen.findByText('release_id_mismatch')).toBeVisible()
+  expect(screen.getByText(/duplicate_instance:east/)).toBeVisible()
+  expect(screen.getByText(/最近确认生效 #2/)).toBeVisible()
+  expect(screen.getByText('发起正常回滚候选')).toBeDisabled()
+  await user.click(screen.getByText('刷新回执'))
+  expect(await screen.findByText(/当前实例状态 · active/)).toBeVisible()
+  expect(screen.getByText('发起正常回滚候选')).toBeEnabled()
+  expect(screen.queryByText('release_id_mismatch')).toBeNull()
+})

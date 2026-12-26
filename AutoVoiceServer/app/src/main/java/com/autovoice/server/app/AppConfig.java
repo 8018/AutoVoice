@@ -240,7 +240,7 @@ public class AppConfig {
     public McpSkillRegistry mcpSkillRegistry(SkillPlatformClient platformClient,
                                              SystemPromptStore promptStore,
                                              ChatSystemPromptStore chatPromptStore,
-                                             AutovoiceProperties props, OkHttpClient client,
+                                             AutovoiceProperties props,
                                              @org.springframework.beans.factory.annotation.Value("${autovoice.navigation.search-provider:${AUTOVOICE_NAVIGATION_SEARCH_PROVIDER:amap}}") String searchProvider) {
         NavigationCapability.PlaceSearch placeSearch = switch (searchProvider) {
             case "amap" -> null;
@@ -249,7 +249,7 @@ public class AppConfig {
                         || props.secrets().deepseekApiKey().isBlank()) {
                     throw new IllegalStateException("DeepSeek search requires a configured API key");
                 }
-                yield new DeepSeekPlaceSearch(client, props.secrets().deepseekApiKey());
+                yield new DeepSeekPlaceSearch(props.secrets().deepseekApiKey());
             }
             default -> throw new IllegalStateException("autovoice.navigation.search-provider must be amap or deepseek");
         };
@@ -294,12 +294,12 @@ public class AppConfig {
 
     /** TTS 转发（M4 独立服务）：网关不本地合成，HTTP 转发 tts-server /tts（RemoteTtsProvider）。 */
     @Bean
-    public TtsProvider ttsProvider(OkHttpClient client, AutovoiceProperties props) {
+    public TtsProvider ttsProvider(AutovoiceProperties props) {
         if (!"aliyun".equals(props.providers().tts())) {
             throw new IllegalArgumentException(
                     "unknown providers.tts: " + props.providers().tts() + " (aliyun)");
         }
-        return new RemoteTtsProvider(client, props.tts().remoteUrl());
+        return new RemoteTtsProvider(props.tts().remoteUrl());
     }
 
     @Bean

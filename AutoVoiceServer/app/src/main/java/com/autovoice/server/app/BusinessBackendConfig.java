@@ -41,20 +41,20 @@ public class BusinessBackendConfig {
     }
 
     @Bean
-    public AliyunTokenClient aliyunTokenClient(OkHttpClient client,
+    public AliyunTokenClient aliyunTokenClient(
                                                 AppConfig.AutovoiceProperties props) {
-        return new AliyunTokenClient(
-                client, props.secrets().aliyunAk(), props.secrets().aliyunSk());
+        return AliyunTokenClient.create(
+                props.secrets().aliyunAk(), props.secrets().aliyunSk());
     }
 
     @Bean
-    public AsrProvider businessAsrProvider(OkHttpClient client, AliyunTokenClient tokenClient,
+    public AsrProvider businessAsrProvider(AliyunTokenClient tokenClient,
                                            Clock clock, AppConfig.AutovoiceProperties props) {
         return switch (props.providers().asr()) {
-            case "iflytek" -> new IflytekIatAsrProvider(client, props.secrets().xfyunAppid(),
+            case "iflytek" -> new IflytekIatAsrProvider(props.secrets().xfyunAppid(),
                     props.secrets().xfyunApiKey(), props.secrets().xfyunApiSecret(),
                     IflytekIatAsrProvider.DEFAULT_ENDPOINT, clock);
-            case "aliyun" -> new AliyunAsrProvider(client, props.secrets().aliyunNlsAppkey(),
+            case "aliyun" -> new AliyunAsrProvider(props.secrets().aliyunNlsAppkey(),
                     AliyunAsrProvider.DEFAULT_ENDPOINT, tokenClient::token);
             default -> throw new IllegalArgumentException(
                     "unknown providers.asr: " + props.providers().asr() + " (iflytek | aliyun)");

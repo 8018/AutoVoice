@@ -48,7 +48,11 @@ public final class RemoteTtsProvider implements TtsProvider.Streaming {
     private final okhttp3.HttpUrl url;
     private final long timeoutMs;
 
-    public RemoteTtsProvider(OkHttpClient client, String remoteUrl) {
+    public RemoteTtsProvider(String remoteUrl) {
+        this(ProviderHttp.CLIENT, remoteUrl);
+    }
+
+    RemoteTtsProvider(OkHttpClient client, String remoteUrl) {
         this(client, remoteUrl, CALL_TIMEOUT_MS);
     }
 

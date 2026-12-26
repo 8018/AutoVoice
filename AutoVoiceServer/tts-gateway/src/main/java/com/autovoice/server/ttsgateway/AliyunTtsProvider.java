@@ -78,7 +78,11 @@ public final class AliyunTtsProvider implements TtsProvider.Streaming {
      * @param endpoint 合成接口地址；生产用 {@link #DEFAULT_ENDPOINT}，测试注入 MockWebServer
      *                 URL（http/https 自动转 ws/wss）
      */
-    public AliyunTtsProvider(OkHttpClient client, String apiKey, String endpoint) {
+    public static AliyunTtsProvider create(String apiKey, String endpoint) {
+        return new AliyunTtsProvider(ProviderHttp.CLIENT, apiKey, endpoint);
+    }
+
+    AliyunTtsProvider(OkHttpClient client, String apiKey, String endpoint) {
         this(client, apiKey, endpoint, CALL_TIMEOUT_MS, NoopTelemetryRecorder.INSTANCE);
     }
 
@@ -88,12 +92,16 @@ public final class AliyunTtsProvider implements TtsProvider.Streaming {
     }
 
     /** 带链路记录器的生产构造（Task 5）：超时用默认 15s。 */
-    public AliyunTtsProvider(OkHttpClient client, String apiKey, String endpoint, TelemetryRecorder recorder) {
+    public static AliyunTtsProvider create(String apiKey, String endpoint, TelemetryRecorder recorder) {
+        return new AliyunTtsProvider(ProviderHttp.CLIENT, apiKey, endpoint, recorder);
+    }
+
+    AliyunTtsProvider(OkHttpClient client, String apiKey, String endpoint, TelemetryRecorder recorder) {
         this(client, apiKey, endpoint, CALL_TIMEOUT_MS, recorder);
     }
 
     /** 完整构造（Task 5）：recorder 为链路事件记录器（B4 插桩：tts_synth_request/ok/failed）。 */
-    public AliyunTtsProvider(OkHttpClient client, String apiKey, String endpoint, long timeoutMs,
+    AliyunTtsProvider(OkHttpClient client, String apiKey, String endpoint, long timeoutMs,
                              TelemetryRecorder recorder) {
         this.client = client; // WS 不受 callTimeout 约束，超时由 future.get 兜底
         this.apiKey = apiKey;

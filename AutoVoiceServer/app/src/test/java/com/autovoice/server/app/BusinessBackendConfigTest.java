@@ -38,8 +38,8 @@ class BusinessBackendConfigTest {
 
     private AsrProvider asr(String provider) {
         AppConfig.AutovoiceProperties props = properties("deepseek", provider);
-        AliyunTokenClient tokenClient = config.aliyunTokenClient(client, props);
-        return config.businessAsrProvider(client, tokenClient, Clock.systemUTC(), props);
+        AliyunTokenClient tokenClient = config.aliyunTokenClient(props);
+        return config.businessAsrProvider(tokenClient, Clock.systemUTC(), props);
     }
 
     private static AppConfig.AutovoiceProperties properties(String llm, String asr) {

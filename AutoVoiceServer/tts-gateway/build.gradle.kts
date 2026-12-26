@@ -1,5 +1,6 @@
 plugins {
     `java-library`
+    `java-test-fixtures`
 }
 
 java {
@@ -11,6 +12,7 @@ dependencies {
     // TtsProvider/Reply 是公开 API 的一部分（implements TtsProvider、返回 Reply）
     api(project(":contracts"))
     implementation(libs.okhttp)
+    testFixturesImplementation(libs.okhttp)
     implementation(libs.jackson.databind)
     implementation(libs.slf4j.api)
     testImplementation(libs.junit)

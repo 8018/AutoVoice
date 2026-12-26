@@ -70,8 +70,8 @@ final class DeepSeekMessageSupport {
                 return policy.terminal(name, arguments, "llm");
             }
             if (DeepSeekLlmProvider.EXIT_DIALOGUE_TOOL_NAME.equals(name)) {
-                JsonNode args = VehicleAgentTools.arguments(arguments);
-                if (!args.isObject() || !args.isEmpty()) {
+                var args = VehicleAgentTools.arguments(arguments);
+                if (!args.isEmpty()) {
                     throw new DeepSeekLlmProvider.ModelFailure(DeepSeekLlmProvider.Failure.INVALID_TOOL);
                 }
                 Intent intent = Intent.of("1.0", "conversation", "exit_dialogue", Map.of(), 1.0,
@@ -95,9 +95,9 @@ final class DeepSeekMessageSupport {
     }
 
     static Reply carControlReply(String arguments, String turnId) throws IOException {
-        JsonNode args = VehicleAgentTools.arguments(arguments);
-        String domain = args.path("domain").asText("");
-        String action = args.path("action").asText("");
+        var args = VehicleAgentTools.arguments(arguments);
+        String domain = args.domain();
+        String action = args.action();
         if (domain.isBlank() || action.isBlank()) {
             throw new DeepSeekLlmProvider.ModelFailure(DeepSeekLlmProvider.Failure.INVALID_TOOL);
         }

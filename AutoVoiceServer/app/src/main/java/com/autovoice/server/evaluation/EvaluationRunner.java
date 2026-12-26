@@ -177,8 +177,7 @@ final class EvaluationRunner {
                         m.skills(), m.routes(), m.grants(), List.of(), Map.of(), Map.of());
             }
         };
-        var search = new OkHttpClient.Builder().addInterceptor(sources::search).build();
-        var navigation = IsolatedNavigation.create(m.searchProvider(),policy,clock,search,sources::map);
+        var navigation = IsolatedNavigation.create(m.searchProvider(),policy,clock,sources::search,sources::map);
         return new McpSkillRegistry(platform,BusinessToolAssembly.dynamicInjector(),
                 new SystemPromptStore(),new ChatSystemPromptStore(),60000,5000,
                 (config,timeout)->sources.session(config,catalog.get(config.id())),

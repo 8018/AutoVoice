@@ -168,7 +168,7 @@ class InviteGatewayTest implements VoiceAccess, OnlineSpeechProvider, RealtimeCh
                         }
                         @Override public void callEnd(okhttp3.Call call) { finished.countDown(); }
                     }).build();
-            var remote = new com.autovoice.server.ttsgateway.RemoteTtsProvider(client,
+            var remote = com.autovoice.server.ttsgateway.TtsFixture.remote(client,
                     "http://127.0.0.1:" + server.getPort() + "/tts");
             try (var gateway = new VoiceGatewayHandler(this, remote, NluService.NONE, registry,
                     GatewayOptions.builder().voiceAccess(this).build())) {

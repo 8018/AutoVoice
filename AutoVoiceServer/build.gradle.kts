@@ -82,26 +82,33 @@ val verifyServerModuleBoundaries by tasks.registering {
                     "[ARCH-GUARD-S20] Remediation: depend on the tool SPI in :contracts."
                 }
             }
-            // A clean signature alone does not prevent a transitive SDK on a consumer's compile classpath.
+            // S21 bounds the signatures. S17 requires their exact exported SPI set in both
+            // declarations and outgoing variants. compileOnlyApi cannot smuggle an extra dependency.
+            val ports = when (modulePath) {
+                ":llm" -> setOf(":agent-loop")
+                ":skill-mcp" -> setOf(":contracts-skill")
+                ":navigation-model" -> setOf(":navigation-domain", ":agent-loop")
+                ":capability-navigation" -> setOf(":navigation-domain", ":business-catalog")
+                ":speech-classic" -> setOf(":business-catalog")
+                ":speech-qwen-omni" -> setOf(":agent-loop", ":business-catalog")
+                ":gateway" -> setOf(":session", ":arbitration", ":nlu-gateway", ":business-catalog",
+                    ":contracts-invite", "com.autovoice.shared:navigation-wire:1.0.0",
+                    "org.springframework:spring-websocket:6.1.13")
+                ":content-safety" -> setOf("com.autovoice.shared:content-safety:1.0.0")
+                else -> emptySet()
+            }
+            val required = if (sub.plugins.hasPlugin("java-library") && ":contracts" in allowedProjects)
+                ports + ":contracts" else ports
             for (name in listOf("api", "compileOnlyApi", "apiElements")) {
                 val exported = sub.configurations.findByName(name)?.allDependencies ?: continue
-                val unexpected = exported.filterNot { dep ->
-                    when (dep) {
-                        is org.gradle.api.artifacts.ProjectDependency -> when (dep.dependencyProject.path) {
-                            ":contracts" -> true
-                            ":contracts-skill" -> modulePath == ":skill-mcp"
-                            ":agent-loop" -> modulePath in setOf(":llm", ":navigation-model")
-                            ":navigation-domain" -> modulePath == ":navigation-model"
-                            else -> false
-                        }
-                        else -> dep.group == "com.autovoice.shared" &&
-                            (modulePath == ":gateway" && dep.name == "navigation-wire" ||
-                                modulePath == ":content-safety" && dep.name == "content-safety")
-                    }
+                val actual = exported.map { dep ->
+                    if (dep is org.gradle.api.artifacts.ProjectDependency) dep.dependencyProject.path
+                    else "${dep.group}:${dep.name}:${dep.version}"
                 }
-                check(unexpected.isEmpty()) {
-                    "[ARCH-GUARD-S17] $modulePath exports $unexpected via $name. " +
-                        "Remediation: expose only SPI dependencies and keep SDK implementations internal."
+                val expected = if (name == "compileOnlyApi") emptySet() else required
+                check(actual.toSet() == expected && actual.size == expected.size) {
+                    "[ARCH-GUARD-S17] $modulePath exports $actual via $name, expected $expected. " +
+                        "Remediation: expose only the declared SPI dependencies and keep SDK implementations internal."
                 }
             }
 

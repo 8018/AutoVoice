@@ -30,6 +30,12 @@ class ClientArchitectureGuardTest {
     @Test
     fun navigationEditsAreCoordinatedInBusiness() {
         val runtime = productionSources("app").single { it.name == "NavigationRuntime.kt" }
+        val support = productionSources("app").single { it.name == "NavigationRuntimeSupport.kt" }
+        val adapter = stripComments(runtime.readText() + support.readText())
+        assertTrue("voiceCommand(" in adapter && "currentSearch(" in adapter &&
+            listOf("SearchWindow", "parsePresentationVoiceCommand", "NAVIGATION_VOICE_COMMANDS",
+                "navigationVolumePattern", "30_000", "30_001", "12_000", "还剩多少公里", "确认结束导航").none { it in adapter },
+            "[ARCH-GUARD-A18] Remediation: keep navigation intent, freshness and expiry in business.")
         val viewModel = productionSources("app").single { it.name == "MainViewModel.kt" }
         val dispatch = productionSources("app").single { it.name == "NavigationDispatch.kt" }
         val dispatchCode = stripComments(dispatch.readText())

@@ -86,7 +86,12 @@ public class SkillPlatformClient {
             try (Response resp = client.newCall(req).execute()) {
                 if (!resp.isSuccessful() || resp.body() == null) throw new IOException("platform HTTP " + resp.code());
                 PlatformConfig config = MAPPER.readValue(resp.body().byteStream(), PlatformConfig.class);
-                if (!config.managed()) throw new IOException("unmanaged projection");
+                // Evaluation snapshots do not use HTTP and have no persisted release lineage.
+                if (config == null || !config.managed() || config.releaseId().isBlank()
+                        || (config.releaseSeq() == 0 && !"initial".equals(config.releaseId()))
+                        || (config.releaseSeq() > 1 && config.parentReleaseId().isBlank())
+                        || !config.acceptedFromHashes().contains(config.contentHash()))
+                    throw new IOException("incomplete release projection");
                 return config;
             }
         } catch (IOException e) {

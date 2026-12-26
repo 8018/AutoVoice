@@ -5,7 +5,6 @@ import com.autovoice.server.skillmcp.McpSkillRegistry;
 import com.autovoice.server.skillmcp.SkillConfig;
 import com.autovoice.server.skillmcp.SkillPlatformClient;
 import com.autovoice.server.skillmcp.SystemPromptStore;
-import okhttp3.OkHttpClient;
 import org.junit.jupiter.api.Test;
 import org.springframework.beans.factory.annotation.Value;
 import org.springframework.mock.env.MockEnvironment;
@@ -15,7 +14,6 @@ import java.util.List;
 import static org.junit.jupiter.api.Assertions.*;
 
 class AppConfigSearchProviderTest {
-    private static final OkHttpClient HTTP = new OkHttpClient();
 
     @Test void invalidNavigationBudgetFailsBeforeStartingRegistry() {
         assertThrows(IllegalArgumentException.class, () -> new AppConfig(new MockEnvironment()
@@ -47,8 +45,8 @@ class AppConfigSearchProviderTest {
     @Test void springConfigurationDefaultsToAmapAndAcceptsExplicitDevEnvironment() throws Exception {
         var method = AppConfig.class.getMethod("mcpSkillRegistry", SkillPlatformClient.class,
                 SystemPromptStore.class, ChatSystemPromptStore.class, AppConfig.AutovoiceProperties.class,
-                OkHttpClient.class, String.class);
-        String placeholder = method.getParameters()[5].getAnnotation(Value.class).value();
+                String.class);
+        String placeholder = method.getParameters()[4].getAnnotation(Value.class).value();
         assertEquals("amap", new MockEnvironment().resolveRequiredPlaceholders(placeholder));
         assertEquals("deepseek", new MockEnvironment().withProperty("AUTOVOICE_NAVIGATION_SEARCH_PROVIDER", "deepseek")
                 .resolveRequiredPlaceholders(placeholder));
@@ -65,6 +63,6 @@ class AppConfigSearchProviderTest {
             @Override public String fetchChatSystemPrompt() { return null; }
         };
         return new AppConfig().mcpSkillRegistry(platform, new SystemPromptStore(), new ChatSystemPromptStore(),
-                props, HTTP, mode);
+                props, mode);
     }
 }

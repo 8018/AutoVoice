@@ -38,11 +38,7 @@ public final class TaskContext {
     private static final Pattern DOMAIN = Pattern.compile("[A-Za-z0-9_.:-]{1,128}");
 
     /** Published task context; {@code context} is the uninterpreted JSON object body. */
-    public record Publish(String sessionId, String originRecordId, long ver, String domain, JsonNode context) {
-        public Publish {
-            context = context == null ? null : context.deepCopy();
-        }
-    }
+    public record Publish(String sessionId, String originRecordId, long ver, String domain, String contextJson) {}
 
     /** Closes the context identified by {@code sessionId + originRecordId} at version {@code ver}. */
     public record Close(String sessionId, String originRecordId, long ver, String reason) {
@@ -84,7 +80,7 @@ public final class TaskContext {
             throw bad(PUBLISH, "context is not serializable");
         }
         if (encoded.length > MAX_CONTEXT_BYTES) throw bad(PUBLISH, "context exceeds " + MAX_CONTEXT_BYTES + " bytes");
-        return new Publish(sessionId, originRecordId, ver, domain, context);
+        return new Publish(sessionId, originRecordId, ver, domain, new String(encoded, StandardCharsets.UTF_8));
     }
 
     /** Strictly validate a context_close payload (extra fields are rejected). */

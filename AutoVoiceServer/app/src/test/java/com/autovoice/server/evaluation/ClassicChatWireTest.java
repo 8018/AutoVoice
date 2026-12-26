@@ -58,7 +58,7 @@ class ClassicChatWireTest {
                 @Override public void onClosing(WebSocket ws, int code, String reason) { ws.close(code, reason); }
             }));
             server.start();
-            var upstream = new QwenOmniRealtimeChatProvider(client, "fixture", "", null, null, null,
+            var upstream = QwenOmniRealtimeChatProvider.create("fixture", "", null, null, null,
                     server.url("/chat").toString().replace("http:", "ws:"));
             var asr = new AtomicInteger();
             var business = new AtomicInteger();

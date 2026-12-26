@@ -35,13 +35,45 @@ dependencies {
     testImplementation(libs.archunit.junit5)
     testImplementation("org.ow2.asm:asm-commons:9.7.1")
     testImplementation(testFixtures(project(":contracts")))
+    testImplementation(testFixtures(project(":tts-gateway")))
     testImplementation(libs.okhttp)
     testImplementation(libs.mockwebserver)
     implementation(project(":speech-classic"))
     implementation(project(":speech-qwen-omni"))
 }
 
+// A detached consumer per library, outside Spring dependency management and app dependencies.
+// Pass a file per configuration to avoid Windows command-line limits.
+val consumerPaths = layout.buildDirectory.dir("architecture/consumers")
+val resolveConsumerPaths = tasks.register("resolveConsumerPaths") {
+    outputs.dir(consumerPaths)
+}
+rootProject.subprojects.forEach { producer ->
+    producer.pluginManager.withPlugin("java-library") {
+        val dependency = rootProject.dependencies.project(mapOf("path" to producer.path))
+        val cp = rootProject.configurations.detachedConfiguration(dependency).apply {
+            attributes {
+                attribute(Usage.USAGE_ATTRIBUTE, objects.named(Usage.JAVA_API))
+                attribute(Category.CATEGORY_ATTRIBUTE, objects.named(Category.LIBRARY))
+                attribute(LibraryElements.LIBRARY_ELEMENTS_ATTRIBUTE, objects.named(LibraryElements.JAR))
+            }
+        }
+        resolveConsumerPaths.configure {
+            inputs.files(cp).withPropertyName("consumer-${producer.name}").withPathSensitivity(PathSensitivity.ABSOLUTE)
+            doLast {
+                consumerPaths.get().file("${producer.name}.cp").asFile.writeText(cp.asPath)
+            }
+        }
+        tasks.test {
+            inputs.files(cp).withPropertyName("api-jars-${producer.name}").withNormalizer(ClasspathNormalizer::class)
+        }
+    }
+}
+
 tasks.test {
+    dependsOn(resolveConsumerPaths)
+    inputs.dir(consumerPaths)
+    systemProperty("server.consumers", consumerPaths.get().asFile.absolutePath)
     useJUnitPlatform()
     // Inspect production bytecode without adding any sibling to the application's classpath.
     rootProject.subprojects.forEach { module ->

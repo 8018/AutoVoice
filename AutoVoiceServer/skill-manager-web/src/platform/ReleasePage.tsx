@@ -73,8 +73,12 @@ export default function ReleasePage({ workspace, targetReleaseSeq, onSelectRelea
   const latestRelease = releases[0] || null
   const selectedRelease = releases.find(r => r.seq === selectedSeq) || latestRelease || null
   const activeSeq = workspace.activeReleaseSeq ?? 0
-  const frozen = !!latestRelease && latestRelease.status !== 'active' && latestRelease.seq > activeSeq
-  const frozenReason = frozen
+  const drift = latestRelease?.liveHealth && latestRelease.liveHealth.state !== 'active'
+  const targets = selectedRelease?.liveHealth?.targets ?? selectedRelease?.targets ?? []
+  const frozen = !!drift || (!!latestRelease && latestRelease.status !== 'active' && latestRelease.seq > activeSeq)
+  const frozenReason = drift
+    ? '已生效版本的实例观测异常，暂停普通发布和回滚。请核对实例并刷新回执。'
+    : frozen
     ? `当前发布 #${latestRelease?.seq} 状态为${releaseStatusLabel[latestRelease?.status || ''] || latestRelease?.status}，普通发布与正常回滚已冻结。请先刷新/重试回执或执行失败恢复。`
     : ''
 
@@ -120,7 +124,7 @@ export default function ReleasePage({ workspace, targetReleaseSeq, onSelectRelea
     try {
       const row = await refreshRelease(seq)
       updateRelease(row)
-      setInfo(`已刷新发布 #${seq} 回执：${releaseStatusLabel[row.status] || row.status}`)
+      setInfo(`已刷新发布 #${seq} 回执：${row.liveHealth?.state ?? releaseStatusLabel[row.status] ?? row.status}`)
       await onReload()
     } catch (e) { setError(errorText(e, '刷新回执失败')) } finally { setBusy(false) }
   }
@@ -162,7 +166,7 @@ export default function ReleasePage({ workspace, targetReleaseSeq, onSelectRelea
   return <div className="p-page">
     <div className="p-toolbar">
       <h2>发布与实例回执</h2>
-      <Pill tone="ok">当前一致生效 #{workspace.activeReleaseSeq ?? 0} · {workspace.activeReleaseId || 'initial'}</Pill>
+      <Pill tone={drift ? 'warn' : 'neutral'}>最近确认生效 #{workspace.activeReleaseSeq ?? 0} · {workspace.activeReleaseId || 'initial'}</Pill>
       <span>内容摘要 {short(workspace.activeContentHash)}</span>
       <button onClick={async () => { setLoading(true); await loadReleases(); await onReload() }}>刷新发布记录</button>
     </div>
@@ -177,7 +181,7 @@ export default function ReleasePage({ workspace, targetReleaseSeq, onSelectRelea
         <p>内容摘要 <code>{workspace.activeContentHash || '未提供'}</code></p>
         {workspace.desiredReleaseSeq != null && workspace.desiredReleaseSeq > (workspace.activeReleaseSeq ?? 0) &&
           <p className="p-warn">期望发布 #{workspace.desiredReleaseSeq} 尚未在全部目标实例生效（期望摘要 {short(workspace.desiredContentHash)}）。</p>}
-        <p>最新发布状态：<Pill tone={workspace.latestReleaseStatus === 'active' ? 'ok' : workspace.latestReleaseStatus === 'none' ? 'neutral' : 'warn'}>
+        <p>历史发布状态：<Pill tone={workspace.latestReleaseStatus === 'active' ? 'ok' : workspace.latestReleaseStatus === 'none' ? 'neutral' : 'warn'}>
           {releaseStatusLabel[workspace.latestReleaseStatus] || workspace.latestReleaseStatus}</Pill></p>
         {frozenReason && <p className="err" role="note">{frozenReason}</p>}
       </section>
@@ -230,7 +234,7 @@ export default function ReleasePage({ workspace, targetReleaseSeq, onSelectRelea
     {selectedRelease && <section className="p-panel" aria-label="发布详情">
       <div className="p-toolbar">
         <h2>发布 #{selectedRelease.seq} · {selectedRelease.releaseId}</h2>
-        <Pill tone={selectedRelease.status === 'active' ? 'ok' : selectedRelease.status === 'partial' ? 'warn' : 'info'}>
+        <Pill tone={selectedRelease.status === 'active' ? 'neutral' : selectedRelease.status === 'partial' ? 'warn' : 'info'}>
           {releaseStatusLabel[selectedRelease.status] || selectedRelease.status}</Pill>
         {selectedRelease.status !== 'active' && <small>未收到全部回执前不显示全量生效</small>}
       </div>
@@ -238,9 +242,11 @@ export default function ReleasePage({ workspace, targetReleaseSeq, onSelectRelea
         {selectedRelease.rollbackTargetSeq != null ? ` · 回滚目标 #${selectedRelease.rollbackTargetSeq}` : ''}</p>
       <p><small>确认人 {selectedRelease.actor || '—'} · 会话事件 {selectedRelease.sessionId || '—'} · 时间 {time(selectedRelease.confirmedAt || selectedRelease.createdAt)} · 原因 {selectedRelease.reason || '—'}</small></p>
       <h3>实例回执 · 期望版本与实际版本</h3>
-      {!selectedRelease.targets?.length && <p className="p-empty">尚无目标实例回执。</p>}
-      {selectedRelease.targets?.length > 0 && <DataTable headers={['实例', '期望版本', '实际版本', '状态', '构建', '最后观测', '原因']}>
-        {selectedRelease.targets.map(target => <tr key={target.instanceId}>
+      {selectedRelease.liveHealth && <p>当前实例状态 · {selectedRelease.liveHealth.state}
+        {selectedRelease.liveHealth.anomalies.map((reason, i) => <small key={i}> · {reason}</small>)}</p>}
+      {!targets.length && <p className="p-empty">尚无目标实例回执。</p>}
+      {targets.length > 0 && <DataTable headers={['实例', '期望版本', '实际版本', '状态', '构建', '最后观测', '原因']}>
+        {targets.map(target => <tr key={target.instanceId}>
           <td><b>{target.instanceId}</b></td>
           <td>#{target.desiredSeq} · {short(target.desiredHash)}</td>
           <td>{target.observedSeq ? '#' + target.observedSeq + ' · ' + short(target.observedHash) : '未观测'}
@@ -283,8 +289,8 @@ export default function ReleasePage({ workspace, targetReleaseSeq, onSelectRelea
         <button className="p-link" aria-pressed={selectedRelease?.seq === row.seq} onClick={() => { setSelectedSeq(row.seq); onSelectRelease(row.seq) }}>
           #{row.seq} · {row.releaseId}
         </button>
-        <Pill tone={row.status === 'active' ? 'ok' : 'warn'}>{releaseStatusLabel[row.status] || row.status}</Pill>
-        <small>{row.reason || '无原因'} · 确认人 {row.actor || '—'} · {time(row.createdAt)} · 回执 {row.targets?.map(t => t.instanceId + ':' + t.state).join('、') || '无'}</small>
+        <Pill tone={row.status === 'active' ? 'neutral' : 'warn'}>{releaseStatusLabel[row.status] || row.status}</Pill>
+        <small>{row.reason || '无原因'} · 确认人 {row.actor || '—'} · {time(row.createdAt)} · 回执 {(row.liveHealth?.targets ?? row.targets)?.map(t => t.instanceId + ':' + t.state).join('、') || '无'}</small>
         {row.status === 'active' && row.seq !== activeSeq && <button disabled={busy || frozen} onClick={() => void doRollback(row.seq)}>发起正常回滚候选</button>}
       </div>)}
       {frozen && <p className="p-note">部分生效/未核实期间冻结正常回滚；请先完成失败恢复或重试当前发布。</p>}

@@ -24,15 +24,19 @@ public final class VehicleAgentTools {
                     .enable(com.fasterxml.jackson.core.JsonParser.Feature.STRICT_DUPLICATE_DETECTION)
                     .enable(com.fasterxml.jackson.databind.DeserializationFeature.FAIL_ON_TRAILING_TOKENS);
 
-    public static com.fasterxml.jackson.databind.JsonNode arguments(String raw) throws java.io.IOException {
-        var args = ARGUMENTS.readTree(raw);
-        if (!args.isObject()) throw new java.io.IOException("invalid tool arguments");
-        return args;
+    public record Arguments(String domain, String action, int size) {
+        public boolean isEmpty() { return size == 0; }
     }
 
-    public static boolean validWindowCommand(com.fasterxml.jackson.databind.JsonNode args) {
-        String action = args.path("action").asText("");
-        return args.size() == 2 && "window".equals(args.path("domain").asText(""))
+    public static Arguments arguments(String raw) throws java.io.IOException {
+        var args = ARGUMENTS.readTree(raw);
+        if (args == null || !args.isObject()) throw new java.io.IOException("invalid tool arguments");
+        return new Arguments(args.path("domain").asText(""), args.path("action").asText(""), args.size());
+    }
+
+    public static boolean validWindowCommand(Arguments args) {
+        String action = args.action();
+        return args.size() == 2 && "window".equals(args.domain())
                 && ("power_on".equals(action) || "power_off".equals(action));
     }
 

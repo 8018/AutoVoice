@@ -67,7 +67,7 @@ final class SkillPlatformReleaseCoordinator {
         if (!manifests.migrationAllowed() || runtime == null || seq <= 0 || prior == null || !"active".equals(prior.status())
                 || store.latestReleaseSeq() != seq || manifests.activeReleaseSeq() != seq || active == null
                 || !active.contentHash().equals(prior.contentHash())
-                || !active.contentHash().equals(manifests.desiredManifest().contentHash())) {
+                || !projection.matches(prior, active) || runtimePlatformConfig() == null) {
             throw SkillPlatformRules.conflict("必须先核对当前生效版本");
         }
         var installed = runtime.installation();
@@ -171,6 +171,9 @@ final class SkillPlatformReleaseCoordinator {
                 throw SkillPlatformRules.conflict("目标实例重复: " + receipt.instanceId());
             }
         }
+        if (activeSeq > 0 && !List.copyOf(targets).equals(store.release(activeSeq).targets().stream()
+                .map(TargetView::instanceId).sorted().toList()))
+            throw SkillPlatformRules.conflict("生效实例集合已变化，请先核对目标成员");
         if (!List.copyOf(targets).equals(runtime.instanceIds().stream().sorted().toList()))
             throw SkillPlatformRules.conflict("目标成员已变化，请重新核对并确认");
         if (request.targetIds() != null && !request.targetIds().isEmpty()
@@ -270,51 +273,42 @@ final class SkillPlatformReleaseCoordinator {
                     || !published.contentHash().equals(release.contentHash())) {
                 throw SkillPlatformRules.conflict("已发布清单与发布记录不一致");
             }
-            return legacy.transaction(() -> {
+            var repaired = legacy.transaction(() -> {
                 var current = store.release(seq);
                 if (store.latestReleaseSeq() != seq || !"active".equals(current.status())
                         || projection.matches(current, published)) return current;
                 projection.activate(current, published);
                 return store.release(seq);
             });
+            if (store.latestReleaseSeq() != seq) return repaired;
+            RuntimeManifestClient.Status live = null;
+            try {
+                if (runtime != null) live = runtime.status();
+            } catch (RuntimeException unavailable) {
+                // Missing observations are reported as unverified, never as a successful ACK.
+            }
+            return repaired.observed(ReleaseTransitions.health(repaired, published,
+                    runtime == null ? List.of() : runtime.instanceIds(), live, clock.getAsLong()));
         }
         if (runtime == null) return release;
         var members = List.copyOf(runtime.instanceIds());
-        var fixedTargets = release.targets().stream().map(TargetView::instanceId).toList();
         var status = runtime.status();
-        var receipts = status == null || status.instances() == null ? List.<RuntimeManifestClient.Receipt>of() : status.instances();
-        var anomalies = new ArrayList<String>();
-        var byId = new LinkedHashMap<String, RuntimeManifestClient.Receipt>();
-        for (var receipt : receipts) {
-            if (byId.putIfAbsent(receipt.instanceId(), receipt) != null) {
-                anomalies.add("duplicate_instance:" + receipt.instanceId());
-                byId.remove(receipt.instanceId());
-            }
-            if (!fixedTargets.contains(receipt.instanceId())) {
-                anomalies.add("unexpected_instance:" + receipt.instanceId());
-            }
-        }
         return legacy.transaction(() -> {
             var current = store.release(seq);
             if (store.latestReleaseSeq() != seq || "active".equals(current.status())) return current;
             var checked = transitions.pending(seq, members);
             var desired = checked.manifest();
             if (!current.targets().equals(release.targets())) throw SkillPlatformRules.conflict("目标已变化");
-            int activeCount = 0;
-            boolean allUnverified = true;
-            boolean anyMismatch = false;
+            var health = ReleaseTransitions.health(current, desired, members, status, clock.getAsLong());
+            var anomalies = health.anomalies();
             var states = new LinkedHashMap<String, Object>();
-            for (var target : fixedTargets) {
-                var observation = ReleaseTransitions.observe(target, desired, byId.get(target), clock.getAsLong());
-                String state = observation.state();
-                if ("active".equals(state)) activeCount++;
-                if ("mismatch".equals(state)) anyMismatch = true;
-                if (!"unverified".equals(state)) allUnverified = false;
-                states.put(target, state + (observation.reason().isBlank() ? "" : ":" + observation.reason()));
+            for (var observation : health.targets()) {
+                states.put(observation.instanceId(), observation.state()
+                        + (observation.reason().isBlank() ? "" : ":" + observation.reason()));
                 store.saveTarget(seq, observation);
             }
-            String nextStatus = ReleaseTransitions.next(current.status(), fixedTargets.size(), activeCount,
-                    allUnverified, anyMismatch || !anomalies.isEmpty());
+            String nextStatus = "recovering".equals(current.status()) && !"active".equals(health.state())
+                    ? current.status() : health.state();
             boolean changed = !nextStatus.equals(release.status());
             if ("active".equals(nextStatus)) {
                 projection.activate(release, desired);
@@ -443,57 +437,22 @@ final class SkillPlatformReleaseCoordinator {
     }
 
     List<ReleaseView> releases() {
-        var latestSeq = store.latestReleaseSeq();
-        if (latestSeq > 0) {
-            var latest = store.release(latestSeq);
-            if (latest != null && !"active".equals(latest.status())) refreshReceipts(latestSeq);
+        synchronized (manifests) {
+            long seq = store.latestReleaseSeq();
+            if (seq == 0) return List.of();
+            var latest = refreshReceiptsLocked(seq);
+            return store.releases().stream().map(row -> row.seq() == seq ? latest : row).toList();
         }
-        return store.releases();
     }
 
     ReleaseView release(long seq) {
-        var release = store.release(seq);
+        var release = refreshReceipts(seq);
         if (release == null) throw SkillPlatformRules.notFound("发布不存在");
-        if (!"active".equals(release.status())) release = refreshReceipts(seq);
         return release;
     }
 
     PlatformConfig runtimePlatformConfig() {
-        var desired = manifests.desiredManifest();
-        if (desired == null || !manifests.migrationAllowed()) return null;
-        // The verified migration snapshot precedes release 1. Never signal a legacy fallback.
-        boolean initial = desired.releaseSeq() == 0 && manifests.activeReleaseSeq() == 0;
-        var release = initial ? null : store.release(desired.releaseSeq());
-        if (!initial && release == null) return null;
-        if (!initial && !"active".equals(release.status())) {
-            if (runtime == null) throw SkillPlatformRules.conflict("无法核实目标实例");
-            var members = List.copyOf(runtime.instanceIds());
-            var checked = legacy.transaction(() -> transitions.pending(desired.releaseSeq(), members));
-            if (!checked.projected() || !checked.manifest().equals(desired))
-                throw SkillPlatformRules.conflict("期望清单尚未完成投影");
-        }
-        var accepted = new ArrayList<String>();
-        if (!initial && release.baseHash() != null && !release.baseHash().isBlank()) accepted.add(release.baseHash());
-        if (!accepted.contains(desired.contentHash())) accepted.add(desired.contentHash());
-        var revoked = new ArrayList<String>();
-        var sourceRevisions = new LinkedHashMap<String, Long>();
-        for (var source : desired.sources()) sourceRevisions.put(source.id(), source.revision());
-        for (var source : desired.chatSources()) sourceRevisions.put(source.id(), source.revision());
-        for (var connection : store.connections()) {
-            if (connection.revoked()) revoked.add(connection.id());
-            if (!sourceRevisions.containsKey(connection.id())) {
-                sourceRevisions.put(connection.id(), (long) connection.revision());
-            }
-        }
-        var toolRevisions = new LinkedHashMap<String, Long>();
-        for (var skill : desired.skills()) {
-            for (var binding : skill.bindings()) toolRevisions.put(binding.key(), binding.toolRevision());
-        }
-        return new PlatformConfig(initial ? "initial" : release.releaseId(), desired.releaseSeq(), desired.contentHash(),
-                initial || release.parentSeq() == null ? "" : store.release(release.parentSeq()) == null ? ""
-                        : store.release(release.parentSeq()).releaseId(),
-                accepted, manifests.promptForManifest(desired, "business"), manifests.promptForManifest(desired, "chat"),
-                desired.sources(), desired.chatSources(), desired.skills(), desired.routes(), desired.grants(),
-                revoked, toolRevisions, sourceRevisions);
+        var members = runtime == null ? List.<String>of() : List.copyOf(runtime.instanceIds());
+        return legacy.transaction(() -> new RuntimePlatformFeed(store, manifests, projection, transitions).read(members));
     }
 }

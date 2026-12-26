@@ -31,7 +31,18 @@ public record SafetyPolicy(long version, Mode semanticMode, List<String> words) 
     }
 
     /** Reject null, missing, coerced or misspelled fields on both sides of the wire. */
-    public static SafetyPolicy parse(JsonNode json) {
+    public static SafetyPolicy parse(String body) {
+        try {
+            return fromTree(JSON.readTree(body));
+        } catch (com.fasterxml.jackson.core.JsonProcessingException invalid) {
+            throw new IllegalArgumentException("invalid policy", invalid);
+        }
+    }
+
+    private static final com.fasterxml.jackson.databind.ObjectMapper JSON = new com.fasterxml.jackson.databind.ObjectMapper()
+            .enable(com.fasterxml.jackson.databind.DeserializationFeature.FAIL_ON_TRAILING_TOKENS);
+
+    static SafetyPolicy fromTree(JsonNode json) {
         if (json == null || !json.isObject() || json.size() != 3
                 || !json.path("version").isIntegralNumber() || !json.path("version").canConvertToLong()
                 || !json.path("semanticMode").isTextual() || !json.path("words").isArray()

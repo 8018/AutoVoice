@@ -61,9 +61,9 @@ public class TtsAppConfig {
     }
 
     @Bean
-    public TtsProvider ttsProvider(OkHttpClient client, TtsProperties props, TelemetryRecorder recorder) {
+    public TtsProvider ttsProvider(TtsProperties props, TelemetryRecorder recorder) {
         // 架构变更：缓存移回端侧（TtsCache），本服务直接合成，无 CachedTtsProvider 包装
-        return new AliyunTtsProvider(client, props.secrets().dashscopeApiKey(),
+        return AliyunTtsProvider.create(props.secrets().dashscopeApiKey(),
                 AliyunTtsProvider.DEFAULT_ENDPOINT, recorder);
     }
 }

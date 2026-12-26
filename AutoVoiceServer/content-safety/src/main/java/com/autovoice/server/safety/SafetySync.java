@@ -46,7 +46,7 @@ public final class SafetySync implements AutoCloseable {
             var body = response.body();
             if (response.code() != 200 || body == null || body.source().request(MAX_BYTES + 1L))
                 throw new IOException();
-            var next = SafetyPolicy.parse(JSON.readTree(body.bytes()));
+            var next = SafetyPolicy.fromTree(JSON.readTree(body.bytes()));
             if (next.equals(active)) return true;
             if ((active != null && next.version() <= active.version())
                     || (next.version() == 0 && !next.equals(SafetyPolicy.defaults())))

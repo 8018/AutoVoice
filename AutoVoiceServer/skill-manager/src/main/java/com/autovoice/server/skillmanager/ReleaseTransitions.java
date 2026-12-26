@@ -156,6 +156,35 @@ record ReleaseTransitions(SkillPlatformStore store, PlatformManifests manifests)
         return receipt.reason() == null || receipt.reason().isBlank() ? fallback : receipt.reason();
     }
 
+    /** A live observation never overwrites historical activation evidence. */
+    static LiveHealth health(ReleaseView release, RuntimeManifest desired, List<String> members,
+                             RuntimeManifestClient.Status status, long now) {
+        var fixed = release.targets().stream().map(TargetView::instanceId).sorted().toList();
+        var anomalies = new ArrayList<String>();
+        if (!fixed.equals(members.stream().sorted().toList())) anomalies.add("membership_changed");
+        var byId = new HashMap<String, RuntimeManifestClient.Receipt>();
+        var seen = new HashSet<String>();
+        if (status != null && status.instances() != null) {
+            for (var receipt : status.instances()) {
+                String id = receipt.instanceId();
+                if (!fixed.contains(id)) anomalies.add("unexpected_instance:" + id);
+                if (seen.add(id)) byId.put(id, receipt);
+                else {
+                    byId.remove(id);
+                    anomalies.add("duplicate_instance:" + id);
+                }
+            }
+        }
+        var observations = fixed.stream().map(id -> observe(id, desired, byId.get(id), now)).toList();
+        int active = (int) observations.stream().filter(t -> "active".equals(t.state())).count();
+        boolean unknown = observations.stream().allMatch(t -> "unverified".equals(t.state()));
+        boolean mismatch = observations.stream().anyMatch(t -> "mismatch".equals(t.state()));
+        if (active == fixed.size() && status != null && !"active".equals(status.state()))
+            anomalies.add("runtime_status:" + status.state());
+        return new LiveHealth(next("pending", fixed.size(), active, unknown, mismatch || !anomalies.isEmpty()),
+                observations, List.copyOf(anomalies));
+    }
+
     static String next(String current, int count, int active, boolean allUnverified, boolean mismatch) {
         if ("active".equals(current)) return current;
         if (!OPEN.contains(current) || count < 1 || active < 0 || active > count) throw inconsistent();
