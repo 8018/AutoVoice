@@ -180,6 +180,7 @@ if (mode === "full" && failures.length === 0) {
       "--tests", "com.autovoice.server.skillmanager.ReleaseEvidenceIntegrityTest",
       "--tests", "com.autovoice.server.skillmanager.ReleaseReplacementTest",
       "--tests", "com.autovoice.server.skillmanager.SkillControllerTest",
+      "--tests", "com.autovoice.server.skillmanager.ConfigControllerTest",
       "--tests", "com.autovoice.server.skillmanager.ReleaseAuthorizationTest",
       "--tests", "com.autovoice.server.skillmanager.ReleaseReadIsolationTest",
       "--tests", "com.autovoice.server.skillmanager.ReadOnlyConnectionTest",

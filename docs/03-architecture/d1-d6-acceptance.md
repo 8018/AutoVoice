@@ -24,7 +24,7 @@
 | R5 | `GatewayCheckpointTest` 在进程内替换、删除或损坏文件，检查持久化回执与磁盘、单调恢复和拒绝覆盖冲突。 |
 | R6 | `ReleaseEvidenceIntegrityTest` 分别删除普通确认、构建确认和恢复事件，检查成员证据不可替代命令，新版确认快照不可降级。 |
 | R7 | 同一套件单独破坏提示词原文、生效文本与修订。GET 仅诊断，显式重试恢复兼容设置并保留草稿。 |
-| R8 | `SkillControllerTest` 检查管理会话、服务令牌与已启用查询参数的组合，含 URL 和认证值掩码。 |
+| R8 | `SkillControllerTest` 和 `ConfigControllerTest` 检查管理会话、服务令牌与已启用查询参数的组合，含 URL 和认证值掩码。 |
 | R9 | `ManagerReadBoundaryTest`、`ReadDispatchTest` 对真实字节码检查继承未覆盖的接收者、接口默认实现、方法引用与组合注解。 |
 | R10 | `InviteJointWssTest.travelReplay` 在共享队列加入许可清理，按操作对象捕获旅行超时句柄。10 和 100 次重放核对创建、取消、出队、生产者、上游与计费。 |
 | R11 | `ServerPublicApiTest` 对隔离类路径执行严格编译。真实消费者构造 Event、Read 和 SessionContext，修改内外层数据并重新读取。从编译路径拿掉注解包的负例须失败。 |

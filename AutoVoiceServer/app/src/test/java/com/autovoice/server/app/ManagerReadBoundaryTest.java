@@ -20,6 +20,14 @@ final class ManagerReadBoundaryTest {
             for (var file : files.filter(f -> f.toString().endsWith(".class")).toList()) {
                 var type = new ClassNode();
                 new ClassReader(Files.readAllBytes(file)).accept(type, ClassReader.SKIP_DEBUG | ClassReader.SKIP_FRAMES);
+                if (type.name.endsWith("Controller")) {
+                    for (var method : type.methods) for (var op : method.instructions) {
+                        if (op instanceof LdcInsnNode constant && constant.cst instanceof String value)
+                            assertFalse(value.equalsIgnoreCase("X-Skill-Service-Token"),
+                                    "[ARCH-GUARD-S24] " + type.name + "." + method.name
+                                    + " Remediation: consume the verified request role from AdminAuthInterceptor.");
+                    }
+                }
                 classes.add(type);
             }
         }
