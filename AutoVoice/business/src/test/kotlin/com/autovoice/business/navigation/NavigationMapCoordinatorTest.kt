@@ -30,11 +30,18 @@ class NavigationMapCoordinatorTest {
         lateinit var plan: MapPlanRequest
         lateinit var start: MapStart
         var starts = 0
+        var onPrepare: (MapStart) -> Unit = {}
         val stops = mutableListOf<MapTripIdentity>()
         var observed: MapObservation = MapObservation.Unknown
         override fun reconcile(start: MapStart) = observed
         override fun plan(request: MapPlanRequest): Boolean { plan = request; return true }
-        override fun start(request: MapStart): Boolean { starts++; start = request; return true }
+        override fun start(request: MapStart, authorize: MapAuthorization): Boolean {
+            onPrepare(request)
+            if (!authorize()) return false
+            starts++
+            start = request
+            return true
+        }
         override fun stop(operationId: String, identity: MapTripIdentity): Boolean {
             stops += identity
             return true
@@ -47,17 +54,21 @@ class NavigationMapCoordinatorTest {
     }
 
     private val main = Dispatcher()
+    private var permissionCheck: () -> Unit = {}
     private var authorized = true
     private var onRecord: (NavigationOperationSample) -> Unit = {}
     private val trip = NavigationTrip(NavigationTarget("车站", 31.1, 121.1))
     private val origin = NavigationTarget("起点", 31.1, 121.2)
     private lateinit var map: MapAdapter
+    private var preparingUri: () -> Unit = {}
     private val opened = mutableListOf<String>()
     private val journal = object : MapStartStore {
         var saved: PendingMapStart? = null
         var onWrite: () -> Unit = {}
+        var cleanup = true
         override fun read() = saved
         override fun write(value: PendingMapStart?): Boolean {
+            if (value == null && !cleanup) return false
             saved = value
             if (value != null) onWrite()
             return true
@@ -65,13 +76,17 @@ class NavigationMapCoordinatorTest {
     }
     private val assistance = object : ExternalMapAssistance {
         override val enabled = false
-        override fun requestStart(stops: List<String>, restore: (() -> Unit)?, valid: () -> Boolean) = false
+        var recovery: ExternalRouteRestore? = null
+        override fun requestStart(stops: List<String>, restore: ExternalRouteRestore?, valid: () -> Boolean): Boolean {
+            recovery = restore
+            return true
+        }
         override fun requestStop(currentTarget: () -> Boolean) = "manual"
     }
     private val coordinator = object : NavigationMapCoordinator<MapAdapter>(
-        main, { authorized }, { MapAdapter(it).also { adapter -> map = adapter } }, true,
+        main, { permissionCheck(); authorized }, { MapAdapter(it).also { adapter -> map = adapter } }, true,
         { origin }, {}, {}, { { onRecord(it) } }, journal, assistance, { _, _ -> "" }, { _, _ -> null }, { _, _ -> },
-    ) {}.apply { enableUnifiedNavigation { opened.add(it) } }
+    ) {}.apply { enableUnifiedNavigation { preparingUri(); PreparedNavigationUri { opened.add(it) } } }
 
     private fun plan(id: String = "plan") {
         coordinator.enableEmbedded()
@@ -86,6 +101,83 @@ class NavigationMapCoordinatorTest {
         assertEquals(1, replies)
         assertNotNull(coordinator.routeSummary(id, route.id))
         assertNull(coordinator.routeSummary("other", route.id))
+    }
+
+    @Test fun finalPermissionCheckTakesPastExpiry() {
+        plan()
+        main.now = 59_999
+        permissionCheck = { if (journal.saved != null) main.now = 60_000 }
+        var checkedAt = -1L
+        val result = coordinator.dispatchStart("slow-permission", trip, "plan", "path") {
+            checkedAt = main.now
+            main.now < 60_000
+        }
+        assertEquals(60_000L, checkedAt)
+        assertEquals(0, map.starts)
+        assertNull(journal.saved)
+        assertEquals(NavigationActionStatus.FAILED, result.status)
+    }
+
+    @Test fun sdkSelectionCanExpireLeaseAndReenterBeforeSubmission() {
+        plan()
+        main.now = 59_999
+        val samples = mutableListOf<NavigationOperationSample>()
+        onRecord = { samples += it }
+        map.onPrepare = {
+            map.emit(NavigationMapEvent.Started(it))
+            map.observed = MapObservation.Active(MapTripIdentity(it.tripId, 1, it.pathId))
+            coordinator.reconcile()
+            main.now++
+        }
+        val result = coordinator.dispatchStart("selection", trip, "plan", "path") { main.now < 60_000 }
+        assertFalse(result.accepted)
+        assertEquals(0, map.starts)
+        assertNull(journal.saved)
+        assertNull(coordinator.activeTrip())
+        assertTrue(samples.none { it.operation == MapOperation.SDK_SUBMIT })
+        assertEquals(MapOutcome.REJECTED, samples.single { it.operation == MapOperation.TRIP_AUTHORIZATION }.outcome)
+    }
+
+    @Test fun uriPreparationConsumesFinalMillisecondOfBothInitialAndEditingGrants() {
+        main.now = 59_999
+        preparingUri = { main.now++ }
+        assertFalse(coordinator.dispatchStart("initial", trip, null, null) { main.now < 60_000 }.accepted)
+        assertTrue(opened.isEmpty())
+        assertTrue(coordinator.dispatchStart("fresh", trip, null, null) { true }.accepted)
+        val key = requireNotNull(coordinator.externalTripKey())
+        val next = trip.copy(waypoints = listOf(origin))
+        coordinator.previewEdit(key, next) { assertNotNull(it) }
+        main.now += 59_999
+        var failures = 0
+        coordinator.commitEdit(key, next) { failures++ }
+        assertEquals(1, failures)
+        assertEquals(1, opened.size)
+        assertEquals(key, coordinator.externalTripKey())
+    }
+
+    @Test fun cleanupFailureAfterSelectionKeepsOtherOperationsBlocked() {
+        plan()
+        journal.cleanup = false
+        map.onPrepare = { authorized = false }
+        assertFalse(coordinator.dispatchStart("stale", trip, "plan", "path") { true }.accepted)
+        journal.cleanup = true
+        authorized = true
+        map.onPrepare = {}
+        assertFalse(coordinator.dispatchStart("new", trip, "plan", "path") { true }.accepted)
+        assertEquals("stale", journal.saved?.operationId)
+        assertEquals(0, map.starts)
+    }
+
+    @Test fun redirectRestoreChecksItsOwnDeadlineAndCannotBeReplayed() {
+        assertTrue(coordinator.dispatchStart("first", trip, null, null) { true }.accepted)
+        val next = trip.copy(waypoints = listOf(origin))
+        val key = requireNotNull(coordinator.externalTripKey())
+        coordinator.previewEdit(key, next) { assertNotNull(it) }
+        coordinator.commitEdit(key, next)
+        val recovery = requireNotNull(assistance.recovery)
+        assertFalse(recovery.reopen { false })
+        assertFalse(recovery.reopen { true })
+        assertEquals(2, opened.size)
     }
 
     @Test fun queuedLaunchRechecksPermissionAndRejectsReplayEvenAfterRegrant() {

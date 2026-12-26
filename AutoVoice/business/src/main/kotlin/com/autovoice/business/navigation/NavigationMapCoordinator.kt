@@ -6,7 +6,7 @@ import com.autovoice.business.navigation.MapOutcome.*
 
 interface ExternalMapAssistance {
     val enabled: Boolean
-    fun requestStart(stops: List<String>, restore: (() -> Unit)?, valid: () -> Boolean): Boolean
+    fun requestStart(stops: List<String>, restore: ExternalRouteRestore?, valid: () -> Boolean): Boolean
     fun requestStop(currentTarget: () -> Boolean): String
 }
 
@@ -56,7 +56,7 @@ abstract class NavigationMapCoordinator<T : NavigationMapPort>(
 
     private var launching = false
 
-    fun enableUnifiedNavigation(opener: (String) -> Boolean) {
+    fun enableUnifiedNavigation(opener: (String) -> PreparedNavigationUri) {
         if (closed || externalHandoff.uriOpener != null) return
         launching = true
         try {
@@ -121,11 +121,10 @@ abstract class NavigationMapCoordinator<T : NavigationMapPort>(
         return formatRouteSummary(route)
     }
 
-    private fun launchSdk(adapter: NavigationMapPort, request: MapStart) {
+    private fun launchSdk(adapter: NavigationMapPort, request: MapStart, authorize: MapAuthorization) {
         val accepted = try {
-            adapter.start(request)
+            adapter.start(request, authorize)
         } catch (_: Exception) {
-            operations.finish(request.tripId, UNKNOWN)
             lifecycle.markUnknown(request)
             return
         }
@@ -157,26 +156,38 @@ abstract class NavigationMapCoordinator<T : NavigationMapPort>(
         fun executeAuthorized(authorization: String): NavigationActionResult {
             if (lifecycle.pending != null || lifecycle.recoveryBlocked || session.snapshot.starting != null ||
                 session.snapshot.active != null) return rejected(operationId, "请先确认当前导航状态")
+            val plan = session.snapshot.plan
             if (!runCatching(stillValid).getOrDefault(false)) return rejected(operationId)
             val adapter = sdk
             if (planId == null && pathId == null && adapter == null) {
                 return handoff(operationId, requested, authorization, stillValid)
             }
             if (adapter == null || planId == null || pathId == null || !runCatching(hasLocation).getOrDefault(false) ||
-                session.snapshot.plan?.request?.trip != requested) return rejected(operationId)
+                session.snapshot.plan !== plan || plan?.request?.trip != requested) return rejected(operationId)
             val id = operations.begin(START)
             var submittedAt = 0L
-            val plan = session.snapshot.plan
-            val request = lifecycle.reserve(operationId, id, planId, pathId) {
+            fun valid(): Boolean {
+                if (!hasLocation()) return false
                 submittedAt = main.elapsedMs()
-                stillValid() && hasLocation() && !closed && sdkEnabled && sdk === adapter &&
-                    session.snapshot.plan === plan && plan?.request?.trip == requested &&
+                return stillValid() && !closed && sdkEnabled && sdk === adapter &&
+                    session.snapshot.plan === plan && plan.request.trip == requested &&
                     session.snapshot.active == null && !externalHandoff.handingOff
-            } ?: return rejected(operationId, if (lifecycle.recoveryBlocked) UNKNOWN_START else "行程已变更，请重新确认")
-            lifecycle.lastStart = waiting
-            val reportAuthorization = operations.submitted(id, authorization, submittedAt)
-            try { launchSdk(adapter, request) }
-            finally { reportAuthorization() }
+            }
+            val claimed = lifecycle.reserve(operationId, id, planId, pathId, ::valid) { request, authorize ->
+                var report: (() -> Unit)? = null
+                try {
+                    launchSdk(adapter, request) {
+                        if (!authorize()) false else {
+                            lifecycle.lastStart = waiting
+                            report = operations.submitted(id, authorization, submittedAt)
+                            true
+                        }
+                    }
+                } finally {
+                    report?.invoke()
+                }
+            }
+            if (!claimed) return rejected(operationId, if (lifecycle.recoveryBlocked) UNKNOWN_START else "行程已变更，请重新确认")
             return lifecycle.lastStart ?: waiting
         }
         fun execute(): NavigationActionResult {

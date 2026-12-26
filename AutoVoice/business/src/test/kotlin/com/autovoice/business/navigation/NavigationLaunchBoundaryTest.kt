@@ -2,6 +2,7 @@ package com.autovoice.business.navigation
 
 import com.google.gson.JsonParser
 import java.io.File
+import org.objectweb.asm.Opcodes.*
 import org.junit.jupiter.api.Assertions.assertThrows
 import org.junit.jupiter.api.Assertions.assertTrue
 import org.junit.jupiter.api.Test
@@ -48,6 +49,7 @@ class NavigationLaunchBoundaryTest {
             "val vendor: AndroidNavigationMap = sdk; vendor.start(request)",
             "navigationRuntime.dispatchStart(op, trip, plan, path) { true }",
             "val direct = runtime::dispatchStart", "runtime.start(plan, path)",
+            "navi.calculateDriveRoute(origin, end, via, mode, listener)", "navi::calculateDriveRoute",
             "navi.startNaviWithPath(mode, paths)", "NavigationHandoff.handoffUri(trip)",
             """open("androidamap://navi?sourceApplication=direct")""",
         )) {
@@ -66,7 +68,15 @@ class NavigationLaunchBoundaryTest {
     }
 
     private class Implicit {
-        fun launch(map: NavigationMapPort, request: MapStart) = with(map) { start(request) }
+        fun launch(map: NavigationMapPort, request: MapStart) = with(map) { start(request) { true } }
+    }
+
+    private class ImplicitEdit {
+        fun launch(map: NavigationMapPort, edit: MapEdit) = with(map) { commitEdit(edit) { true } }
+    }
+
+    private class ImplicitUri {
+        fun launch(intent: PreparedNavigationUri) = with(intent) { open() }
     }
 
     private class Reference {
@@ -74,16 +84,47 @@ class NavigationLaunchBoundaryTest {
     }
 
     @Test fun bytecodeRejectsImplicitReceiversAndCallableReferences() {
-        for (type in listOf(Implicit::class.java, Reference().launchClass())) {
+        for (type in listOf(Implicit::class.java, ImplicitEdit::class.java, ImplicitUri::class.java, Reference().launchClass())) {
             val bytes = requireNotNull(type.getResourceAsStream("/" + type.name.replace('.', '/') + ".class"))
                 .use { it.readBytes() }
             assertThrows(IllegalStateException::class.java) { NavigationBytecode.verify(bytes) }
         }
     }
 
+    @Test fun evenTheRegisteredSdkAdapterCannotSubmitBeforeAuthorizationOrAfterMoreSdkWork() {
+        fun adapter(vararg calls: String): ByteArray {
+            val writer = org.objectweb.asm.ClassWriter(0)
+            writer.visit(V17, ACC_PUBLIC, "com/autovoice/app/navigation/AmapNavigationMap", null, "java/lang/Object", null)
+            val body = writer.visitMethod(ACC_PUBLIC, "start", "()V", null, null)
+            body.visitCode()
+            val denied = org.objectweb.asm.Label()
+            for (call in calls) {
+                body.visitInsn(ACONST_NULL)
+                if (call == "authorize" || call == "ignored") {
+                    body.visitMethodInsn(INVOKEINTERFACE, "com/autovoice/business/navigation/MapAuthorization", "invoke", "()Z", true)
+                } else {
+                    body.visitMethodInsn(INVOKEVIRTUAL, "com/amap/api/navi/AMapNavi", call, "()Z", false)
+                }
+                if (call == "authorize") body.visitJumpInsn(IFEQ, denied) else body.visitInsn(POP)
+            }
+            body.visitLabel(denied)
+            body.visitInsn(RETURN)
+            body.visitMaxs(1, 1)
+            body.visitEnd()
+            writer.visitEnd()
+            return writer.toByteArray()
+        }
+        NavigationBytecode.verify(adapter("authorize", "startNaviWithPath"))
+        assertThrows(IllegalStateException::class.java) { NavigationBytecode.verify(adapter("ignored", "startNaviWithPath")) }
+        assertThrows(IllegalStateException::class.java) { NavigationBytecode.verify(adapter("startNaviWithPath")) }
+        assertThrows(IllegalStateException::class.java) {
+            NavigationBytecode.verify(adapter("authorize", "selectRouteWithIndex", "startNaviWithPath"))
+        }
+    }
+
     // Strip comments and string literals while keeping map URI literals visible to the check.
     private val nonCode = Regex("""/\*[\s\S]*?\*/|//[^\r\n]*|"(?:\\.|[^"\\])*""" + "\"")
-    private val physicalCall = Regex("""(?:\.|::)(?:dispatchStart|startNavi\w*|handoffUri)\b""")
+    private val physicalCall = Regex("""(?:\.|::)(?:dispatchStart|calculateDriveRoute|startNavi\w*|handoffUri)\b""")
     private val namedMap = Regex("""(?:[mM]ap|[rR]untime|sdk|adapter|port)(?:\?|!!)?(?:\.start\(|::start\b)""")
     private val mapType = Regex("""NavigationMapPort|AndroidNavigationMap|AmapNavigationMap|MapStart""")
 
@@ -98,9 +139,10 @@ class NavigationLaunchBoundaryTest {
         }.replace(Regex("""\s+"""), "")
         // Remove only one known site, so copying a permitted call in the same file still fails.
         code = when (path) {
-            coordinator -> code.replaceFirst("adapter.start(request)", "")
+            coordinator -> code.replaceFirst("adapter.start(request,authorize)", "")
                 .replaceFirst("NavigationHandoff.handoffUri(trip)", "")
             sdk -> code.replaceFirst("navi.startNaviWithPath(NaviType.GPS,paths)", "")
+                .replaceFirst("navi.calculateDriveRoute(origin,destination,waypoints,strategy)", "")
             assembly -> code.replaceFirst(Regex("""NavigationEffects\((?:start=)?navigationRuntime::dispatchStart(?=[,)])"""), "")
             else -> code
         }

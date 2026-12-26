@@ -191,7 +191,7 @@ class MainViewModel internal constructor(
         }),
         currentUserId = { "device-local" },
     )
-    private val currentNavigationAddress = CurrentNavigationAddress(application)
+    private val currentNavigationAddress = CurrentNavigationAddress(application::addressLines)
     private var addressResolution: Job? = null
 
     internal val navigationRuntime = com.autovoice.app.navigation.NavigationRuntime(
@@ -457,7 +457,7 @@ class MainViewModel internal constructor(
     )
 
     init {
-        navigationRuntime.enableUnifiedNavigation(navigation::launch)
+        navigationRuntime.enableUnifiedNavigation(navigation::prepare)
         refreshSavedPlaces()
         setMode(modes.load())
     }

@@ -3,6 +3,7 @@ package com.autovoice.app
 import android.content.Context
 import android.content.Intent as AndroidIntent
 import android.net.Uri
+import com.autovoice.business.navigation.PreparedNavigationUri
 
 internal interface ModeRepository {
     fun load(): DemoMode
@@ -38,17 +39,23 @@ internal class PreferencesModeRepository(private val context: Context) : ModeRep
 }
 
 internal fun interface NavigationLauncher {
-    fun launch(uri: String): Boolean
+    fun prepare(uri: String): PreparedNavigationUri
 }
 
 internal class AndroidNavigationLauncher(private val context: Context) : NavigationLauncher {
-    override fun launch(uri: String): Boolean =
-        runCatching {
-            context.startActivity(
-                AndroidIntent(AndroidIntent.ACTION_VIEW, Uri.parse(uri))
-                    .setPackage(com.autovoice.app.navigation.AmapExitPolicy.PACKAGE)
-                    .addFlags(AndroidIntent.FLAG_ACTIVITY_NEW_TASK),
-            )
-            true
-        }.getOrDefault(false)
+    override fun prepare(uri: String): PreparedNavigationUri {
+        val intent = AndroidIntent(AndroidIntent.ACTION_VIEW, Uri.parse(uri))
+            .setPackage(com.autovoice.app.navigation.AmapExitPolicy.PACKAGE)
+            .addFlags(AndroidIntent.FLAG_ACTIVITY_NEW_TASK)
+        return PreparedNavigationUri {
+            try {
+                context.startActivity(intent)
+                true
+            } catch (_: android.content.ActivityNotFoundException) {
+                false
+            } catch (_: SecurityException) {
+                false
+            }
+        }
+    }
 }
