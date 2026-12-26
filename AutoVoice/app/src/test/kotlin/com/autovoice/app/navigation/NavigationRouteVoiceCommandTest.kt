@@ -1,11 +1,11 @@
 package com.autovoice.app.navigation
 
-import com.autovoice.voicebusiness.navigation.MapViewAction
-import com.autovoice.voicebusiness.navigation.MapActiveTrip
-import com.autovoice.voicebusiness.navigation.MapTripIdentity
-import com.autovoice.voicebusiness.navigation.NavigationRouteSnapshot
-import com.autovoice.voicebusiness.navigation.NavigationTarget
-import com.autovoice.voicebusiness.navigation.NavigationTrip
+import com.autovoice.business.navigation.MapViewAction
+import com.autovoice.business.navigation.MapActiveTrip
+import com.autovoice.business.navigation.MapTripIdentity
+import com.autovoice.business.navigation.NavigationRouteSnapshot
+import com.autovoice.business.navigation.NavigationTarget
+import com.autovoice.business.navigation.NavigationTrip
 import org.junit.jupiter.api.Assertions.assertFalse
 import org.junit.jupiter.api.Assertions.assertTrue
 import org.junit.jupiter.api.Assertions.assertEquals

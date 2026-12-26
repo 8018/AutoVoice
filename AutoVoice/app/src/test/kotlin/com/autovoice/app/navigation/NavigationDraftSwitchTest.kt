@@ -2,7 +2,7 @@ package com.autovoice.app.navigation
 
 import com.autovoice.business.api.AdoptedTurn
 import com.autovoice.navigation.*
-import com.autovoice.voicebusiness.navigation.*
+import com.autovoice.business.navigation.*
 import org.junit.jupiter.api.Assertions.*
 import org.junit.jupiter.api.Test
 

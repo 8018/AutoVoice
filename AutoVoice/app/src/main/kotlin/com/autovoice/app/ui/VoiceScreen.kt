@@ -44,8 +44,8 @@ import com.autovoice.app.DemoMode
 import com.autovoice.app.UiState
 import com.autovoice.app.VoiceUiPhase
 import com.autovoice.app.health.ComponentHealthPanel
-import com.autovoice.voicebusiness.navigation.SavedPlaceEdit
-import com.autovoice.voicebusiness.navigation.SavedPlaceKind
+import com.autovoice.business.navigation.SavedPlaceEdit
+import com.autovoice.business.navigation.SavedPlaceKind
 
 internal const val CHAT_MODE_HINT = "可以说“用日语聊”，也可切换中文、英语、泰语或韩语。说“退出闲聊”结束。"
 

@@ -1,4 +1,4 @@
-package com.autovoice.voicebusiness
+package com.autovoice.business
 import com.autovoice.business.api.*
 
 import com.autovoice.business.*

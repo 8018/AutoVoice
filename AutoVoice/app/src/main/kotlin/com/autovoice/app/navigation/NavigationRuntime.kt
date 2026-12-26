@@ -6,7 +6,7 @@ import android.content.pm.PackageManager
 import android.view.View
 import com.autovoice.app.navigation.NavigationOperation.*
 import com.autovoice.app.navigation.NavigationOutcome.*
-import com.autovoice.voicebusiness.navigation.*
+import com.autovoice.business.navigation.*
 
 internal class NavigationRuntime(
     private val main: NavigationDispatcher,

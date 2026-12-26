@@ -1,6 +1,6 @@
 package com.autovoice.app.navigation
 
-import com.autovoice.voicebusiness.navigation.SavedNavigationPlaceStore
+import com.autovoice.business.navigation.SavedNavigationPlaceStore
 import java.io.File
 import java.io.FileOutputStream
 import java.nio.file.Files

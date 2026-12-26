@@ -131,9 +131,10 @@ function checkSizeRatchet() {
 }
 
 function checkNoCrossDirSourceMounts() {
-  const roots = [path.join(ROOT, "AutoVoice"), path.join(ROOT, "AutoVoiceServer")];
+  const roots = [path.join(ROOT, "AutoVoice"), path.join(ROOT, "AutoVoiceServer"), path.join(ROOT, "shared")];
   const skip = new Set(["build", "node_modules", ".gradle", ".kotlin", ".idea"]);
-  const forbidden = /\b(?:java|kotlin)\.srcDir\s*\(\s*["']\.\.\//;
+  // Resource roots may share fixtures. Java/Kotlin sources must be owned by a build.
+  const forbidden = /\b(?:java|kotlin)\s*(?:\.|\{)\s*(?:srcDirs?|setSrcDirs)\s*\([^)]*?["']\.\.[\\/]/;
   function scan(dir) {
     if (!fs.existsSync(dir)) return;
     for (const entry of fs.readdirSync(dir, { withFileTypes: true })) {

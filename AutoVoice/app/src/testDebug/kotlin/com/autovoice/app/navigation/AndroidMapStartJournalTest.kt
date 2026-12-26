@@ -1,9 +1,9 @@
 package com.autovoice.app.navigation
 
 import android.content.Context
-import com.autovoice.voicebusiness.navigation.MapStart
-import com.autovoice.voicebusiness.navigation.MapTripIdentity
-import com.autovoice.voicebusiness.navigation.PendingMapStart
+import com.autovoice.business.navigation.MapStart
+import com.autovoice.business.navigation.MapTripIdentity
+import com.autovoice.business.navigation.PendingMapStart
 import org.junit.Assert.*
 import org.junit.Test
 import org.junit.runner.RunWith

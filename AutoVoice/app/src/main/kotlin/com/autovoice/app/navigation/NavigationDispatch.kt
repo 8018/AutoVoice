@@ -1,8 +1,8 @@
 package com.autovoice.app.navigation
 
 import com.autovoice.navigation.*
-import com.autovoice.voicebusiness.navigation.*
-import com.autovoice.voicebusiness.navigation.NavigationOperation as TripOperation
+import com.autovoice.business.navigation.*
+import com.autovoice.business.navigation.NavigationOperation as TripOperation
 import com.google.gson.JsonObject
 import kotlinx.coroutines.CancellationException
 

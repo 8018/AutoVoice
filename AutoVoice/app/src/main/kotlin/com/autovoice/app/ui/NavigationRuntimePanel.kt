@@ -45,8 +45,8 @@ import androidx.lifecycle.compose.LocalLifecycleOwner
 import com.autovoice.app.ExternalRouteAction
 import com.autovoice.app.navigation.NavigationRuntime
 import com.autovoice.app.navigation.NavigationRuntimeUi
-import com.autovoice.voicebusiness.navigation.MapAlongCategory
-import com.autovoice.voicebusiness.navigation.MapViewAction
+import com.autovoice.business.navigation.MapAlongCategory
+import com.autovoice.business.navigation.MapViewAction
 
 @OptIn(ExperimentalLayoutApi::class)
 @Composable

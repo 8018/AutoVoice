@@ -1,7 +1,7 @@
 package com.autovoice.app.navigation
 
 import android.content.Context
-import com.autovoice.voicebusiness.navigation.NavigationMapEvent
+import com.autovoice.business.navigation.NavigationMapEvent
 
 @Suppress("UNUSED_PARAMETER")
 internal fun createAmapNavigation(

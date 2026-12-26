@@ -2,7 +2,7 @@ package com.autovoice.app
 
 import com.autovoice.navigation.*
 import com.autovoice.business.api.TaskKey
-import com.autovoice.voicebusiness.navigation.*
+import com.autovoice.business.navigation.*
 import org.junit.jupiter.api.Assertions.assertEquals
 import org.junit.jupiter.api.Test
 

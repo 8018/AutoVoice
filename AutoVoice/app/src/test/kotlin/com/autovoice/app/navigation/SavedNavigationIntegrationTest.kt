@@ -1,11 +1,11 @@
 package com.autovoice.app.navigation
 
-import com.autovoice.voicebusiness.navigation.NavigationTarget
-import com.autovoice.voicebusiness.navigation.SavedNavigationCommandRouter
-import com.autovoice.voicebusiness.navigation.SavedNavigationPlace
-import com.autovoice.voicebusiness.navigation.SavedNavigationPlaceStore
-import com.autovoice.voicebusiness.navigation.SavedPlaceCommand
-import com.autovoice.voicebusiness.navigation.SavedPlaceKind
+import com.autovoice.business.navigation.NavigationTarget
+import com.autovoice.business.navigation.SavedNavigationCommandRouter
+import com.autovoice.business.navigation.SavedNavigationPlace
+import com.autovoice.business.navigation.SavedNavigationPlaceStore
+import com.autovoice.business.navigation.SavedPlaceCommand
+import com.autovoice.business.navigation.SavedPlaceKind
 import java.nio.file.Path
 import org.junit.jupiter.api.Assertions.assertEquals
 import org.junit.jupiter.api.Assertions.assertNull

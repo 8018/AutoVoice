@@ -3,13 +3,13 @@ package com.autovoice.app.navigation
 import android.os.Handler
 import android.os.Looper
 import android.os.SystemClock
-import com.autovoice.voicebusiness.navigation.MapAlongCategory
-import com.autovoice.voicebusiness.navigation.MapProgress
-import com.autovoice.voicebusiness.navigation.MapTripIdentity
-import com.autovoice.voicebusiness.navigation.MapViewAction
-import com.autovoice.voicebusiness.navigation.NavigationActionResult
-import com.autovoice.voicebusiness.navigation.NavigationRouteSnapshot
-import com.autovoice.voicebusiness.navigation.NavigationTrip
+import com.autovoice.business.navigation.MapAlongCategory
+import com.autovoice.business.navigation.MapProgress
+import com.autovoice.business.navigation.MapTripIdentity
+import com.autovoice.business.navigation.MapViewAction
+import com.autovoice.business.navigation.NavigationActionResult
+import com.autovoice.business.navigation.NavigationRouteSnapshot
+import com.autovoice.business.navigation.NavigationTrip
 import java.util.Date
 
 data class NavigationRuntimeUi(
@@ -104,7 +104,7 @@ internal fun formatNavigationEta(observed: MapProgress?, nowElapsedMs: Long): St
     return "预计${java.text.DateFormat.getTimeInstance(java.text.DateFormat.SHORT).format(Date(arrival))}到达"
 }
 
-internal fun formatRouteSummary(route: com.autovoice.voicebusiness.navigation.MapRoute): String {
+internal fun formatRouteSummary(route: com.autovoice.business.navigation.MapRoute): String {
     val time = route.seconds?.let(::formatNavigationDuration) ?: "时间未知"
     val length = route.meters?.let(::formatNavigationDistance) ?: "距离未知"
     val toll = route.tollYuan?.let { "收费约${it.toBigDecimal().stripTrailingZeros().toPlainString()}元" } ?: "收费未知"
@@ -129,7 +129,7 @@ internal fun dispatchNavigationVoiceCommand(
     recordUnavailable: (NavigationOperation, NavigationOutcome, String) -> String,
     control: (NavigationRuntimeUi, NavigationOperation, String, () -> String) -> String,
     enqueue: (NavigationOperation, () -> Boolean, () -> String) -> String,
-    isActiveSearch: (com.autovoice.voicebusiness.navigation.MapSearch) -> Boolean,
+    isActiveSearch: (com.autovoice.business.navigation.MapSearch) -> Boolean,
     requestStop: (NavigationRouteSnapshot) -> String,
     cancelSearch: () -> String,
     search: (MapAlongCategory) -> String,

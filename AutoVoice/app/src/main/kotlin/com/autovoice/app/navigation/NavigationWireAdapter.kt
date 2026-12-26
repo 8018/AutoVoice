@@ -4,7 +4,7 @@ import com.autovoice.gatewayclient.NavigationProposalWire
 import com.autovoice.navigation.*
 import com.autovoice.protocol.navigation.NavigationWire
 import com.autovoice.business.api.TaskKey
-import com.autovoice.voicebusiness.navigation.InputSnapshot
+import com.autovoice.business.navigation.InputSnapshot
 import com.autovoice.voicecore.GatewayMessage
 import com.google.gson.JsonObject
 

@@ -3,12 +3,12 @@ package com.autovoice.app
 import androidx.test.platform.app.InstrumentationRegistry
 import com.autovoice.app.navigation.NavigationDispatch
 import com.autovoice.app.navigation.NavigationInputController
-import com.autovoice.voicebusiness.navigation.NavigationPanel
+import com.autovoice.business.navigation.NavigationPanel
 import com.autovoice.business.api.AdoptedTurn
 import com.autovoice.common.GatewayProtocolSender
 import com.autovoice.gatewayclient.GatewayClientFactory
 import com.autovoice.protocol.navigation.NavigationWire
-import com.autovoice.voicebusiness.navigation.*
+import com.autovoice.business.navigation.*
 import com.autovoice.voicecore.GatewayMessage
 import com.google.gson.JsonParser
 import java.util.UUID

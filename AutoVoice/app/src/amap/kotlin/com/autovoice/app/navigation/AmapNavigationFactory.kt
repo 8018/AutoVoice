@@ -5,7 +5,7 @@ import com.amap.api.maps.MapsInitializer
 import com.amap.api.navi.AMapNavi
 import com.amap.api.navi.NaviSetting
 import com.amap.api.services.core.ServiceSettings
-import com.autovoice.voicebusiness.navigation.NavigationMapEvent
+import com.autovoice.business.navigation.NavigationMapEvent
 
 /** Called only after the user has seen and accepted the vendor privacy disclosure. */
 internal fun createAmapNavigation(

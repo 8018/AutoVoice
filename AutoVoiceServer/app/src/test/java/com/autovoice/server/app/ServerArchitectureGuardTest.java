@@ -182,6 +182,18 @@ class ServerArchitectureGuardTest {
     }
 
     @Test
+    void safetyEvaluationCannotBorrowGatewayPackageAccess() throws IOException {
+        Path eval = repoRoot.resolve("AutoVoiceServer/content-safety/eval");
+        Pattern gateway = Pattern.compile("(?m)^\\s*package\\s+com\\.autovoice\\.server\\.gateway\\s*;");
+        try (var files = Files.walk(eval)) {
+            for (Path file : files.filter(p -> p.toString().endsWith(".java")).toList()) {
+                assertTrue(!gateway.matcher(stripJavaComments(Files.readString(file))).find(),
+                        "[ARCH-GUARD-S15] " + file + " Remediation: put gateway probes in :gateway test sources.");
+            }
+        }
+    }
+
+    @Test
     void noUnexpectedSplitPackagesAcrossServerModules() throws IOException {
         JsonNode freeze = JSON.readTree(repoRoot.resolve("shared/architecture/contracts-freeze.json").toFile());
         Set<String> allowedSplit = new HashSet<>();

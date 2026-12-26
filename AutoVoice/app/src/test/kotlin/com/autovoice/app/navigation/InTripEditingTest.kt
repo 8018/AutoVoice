@@ -1,6 +1,6 @@
 package com.autovoice.app.navigation
 
-import com.autovoice.voicebusiness.navigation.*
+import com.autovoice.business.navigation.*
 import com.autovoice.navigation.*
 import org.junit.jupiter.api.Assertions.*
 import org.junit.jupiter.api.Test

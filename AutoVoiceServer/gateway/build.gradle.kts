@@ -49,3 +49,12 @@ tasks.test {
             .orElse(layout.buildDirectory.dir("protocol-recordings").map { it.asFile.absolutePath })
             .get())
 }
+
+// Keep the probe beside its package-private interceptor and out of production jars.
+tasks.register<JavaExec>("documentTiming") {
+    group = "verification"
+    dependsOn(tasks.testClasses)
+    classpath = sourceSets.test.get().runtimeClasspath
+    mainClass.set("com.autovoice.server.gateway.DocumentTiming")
+    maxHeapSize = "192m"
+}

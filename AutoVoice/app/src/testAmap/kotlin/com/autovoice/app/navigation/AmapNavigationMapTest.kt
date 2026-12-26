@@ -13,7 +13,7 @@ import com.amap.api.navi.model.*
 import com.amap.api.services.core.AMapException
 import com.amap.api.services.core.LatLonPoint
 import com.amap.api.services.routepoisearch.*
-import com.autovoice.voicebusiness.navigation.*
+import com.autovoice.business.navigation.*
 import org.junit.jupiter.api.AfterEach
 import org.junit.jupiter.api.Assertions.*
 import org.junit.jupiter.api.BeforeEach

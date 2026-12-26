@@ -3,6 +3,7 @@ package com.autovoice.business
 import com.autovoice.common.GatewayConnectionOwner
 import com.autovoice.common.asTtsGatewayPort
 import com.autovoice.common.openContentStreamPort
+import com.autovoice.common.api.GatewayTransportException
 import com.autovoice.tts.GatewayTtsSynthesizer
 import com.autovoice.voicecore.CloudConfig
 import com.google.gson.JsonParser
@@ -43,6 +44,32 @@ class ContentEpochTest {
 
     @Test fun localCloseDuringContentAndSynthesis() = exercise(false)
     @Test fun fullReaderDuringContentAndSynthesis() = exercise(true)
+
+    @Test fun staleContentRequestsFailThroughThePort() = runBlocking<Unit> {
+        val server = MockWebServer()
+        server.enqueue(MockResponse().withWebSocketUpgrade(Peer()))
+        server.start()
+        val owner = GatewayConnectionOwner(CloudConfig(enabled = true, waitMs = 1000, gatewayUrl = "ws://localhost:${server.port}/"),
+            this, newsEnabled = true)
+        try {
+            owner.acquire().use { lease ->
+                lease.ensureReady()
+                owner.openContentStreamPort().use { port ->
+                    val stale = requireNotNull(port.connectionEpoch) - 1
+                    val closed = CompletableDeferred<Throwable>()
+                    port.onEpochClosed(stale) { _, cause -> closed.complete(cause) }.use {
+                        assertTrue(withTimeout(1000) { closed.await() } is GatewayTransportException)
+                    }
+                    assertThrows(GatewayTransportException::class.java) { port.newsStart("s", "t", stale) }
+                    assertThrows(GatewayTransportException::class.java) { port.travelStart("s", "t", stale) }
+                    assertThrows(GatewayTransportException::class.java) { port.cancelTurn("s", "test", stale) }
+                }
+            }
+        } finally {
+            owner.close()
+            server.shutdown()
+        }
+    }
 
     private fun exercise(flood: Boolean) = runBlocking {
         val server = MockWebServer()
