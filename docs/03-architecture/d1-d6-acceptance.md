@@ -19,10 +19,10 @@
 |---|---|
 | F1 | `PublishedConnectionsTest` 将期望指针置为不一致，覆盖 204 及 200 空响应。状态须未核验，连接读取拒绝，撤销仍可独立送达，修复投影前后旧租约均不可调用。 |
 | F2 | `ReleaseAuthorizationTest` 在回执等待期间取消、更换评测批次、改变用例或删除证据，提交事务须拒绝。先确认后取消的对照保持幂等。网络读取在事务外。 |
-| F3 | `PublishedConnectionsTest` 连续对齐初始构建后立即发布，热、冷实例接受同一版本。只有首发可引用经核实的同内容初始见证。撤销期间不可凭旧回执对齐。 |
-| F4 | 单实例、多实例、缺失回执、不同构建、回退和轮换后重新评测分别验证。只有服务端返回核实后的构建，管理页面才提供对应操作。普通候选与回滚保持冻结，恢复候选也需要明确确认。见 `ReleaseAuthorizationTest`、`PublishedConnectionsTest` 和 `BuildReconciliation.test.tsx`。 |
+| F3 | `PublishedConnectionsTest` 覆盖空构建迁移后的首次握手，以及连续对齐初始构建后立即发布，热、冷实例接受同一版本。只有首发可引用经核实的初始见证。未绑定构建的见证须另与迁移报告、已存清单、目录和双提示词摘要一致。撤销期间不可凭旧回执对齐。 |
+| F4 | 单实例、多实例、缺失回执、不同构建、回退和轮换后重新评测分别验证。只有服务端返回核实后的构建，管理页面才提供对应操作。普通候选与回滚保持冻结，恢复候选也需要明确确认。若构建已确认但仍待激活时发生撤销，恢复须同时绑定生效基线和待激活版本，替换须重新评测，原待激活版本不得伪造成功。见 `ReleaseAuthorizationTest`、`PublishedConnectionsTest` 和 `BuildReconciliation.test.tsx`。 |
 | F5 | 成对恢复旧清单和连接时，热实例及使用原持久文件的新实例都须拒绝。覆盖过期、损坏、写入失败、同序号不同摘要和更新版本。没有可信本地历史时须先核对管理端历史。见 `GatewayCheckpointTest` 及[部署约束](../../AutoVoiceServer/deploy/README.md)。 |
-| F6 | `NavigationRuntimeTest` 覆盖 SDK 写入时撤权、权限与清理异常、重入回执和关闭，也覆盖 URI 报告越期、切换 SDK、嵌套提交、资格异常和外部编辑预览过期。失去资格不得触发地图调用，不能确认清理结果时阻止重复启动。 |
+| F6 | `NavigationMapCoordinatorTest` 在纯业务模块验证主线程排队、权限恢复、操作重放、地图回执和外部行程过期。`NavigationRuntimeTest` 覆盖 SDK 写入时撤权、权限与清理异常、重入回执和关闭，也覆盖 URI 报告越期、切换 SDK、嵌套提交、资格异常和外部编辑预览过期。失去资格不得触发地图调用，不能确认清理结果时阻止重复启动。 |
 | F7 | `BillingReceiptTest` 和 `TravelGuideServiceTest` 检查重复用量字段、重复帧、尾随 JSON、取消和正常结算。歧义回执不释放预留，合法回执只结算一次。 |
 | F8 | `ServerArchitectureGuardTest` 使用真实导出的契约独立编译并读取具体返回类型，`EvaluationContractTest` 再验证嵌套、可变叶子与不支持的容器。 |
 | F9 | `TelemetryV2QueryServiceTest` 对比含分隔符的两组筛选条件在概览和三种趋势粒度下的冷热读结果。首次和后续返回的嵌套容器均不可改写。 |

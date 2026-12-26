@@ -210,6 +210,7 @@ if (mode === "full" && failures.length === 0) {
       "--tests", "com.autovoice.business.navigation.InTripEditingTest",
       "--tests", "com.autovoice.business.navigation.NavigationInputSessionTest",
       "--tests", "com.autovoice.business.navigation.NavigationMapPortContractTest",
+      "--tests", "com.autovoice.business.navigation.NavigationMapCoordinatorTest",
       "--tests", "com.autovoice.business.navigation.NavigationTimingTest",
       "--tests", "com.autovoice.business.navigation.NavigationMapLifecycleTest",
       "--tests", "com.autovoice.business.navigation.NavigationRouteVoiceCommandTest",
