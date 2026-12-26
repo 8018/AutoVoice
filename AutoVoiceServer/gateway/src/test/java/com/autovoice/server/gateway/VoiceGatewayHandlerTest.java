@@ -137,7 +137,7 @@ class VoiceGatewayHandlerTest {
         OnlineSpeechProvider provider = new OnlineSpeechProvider() {
             @Override public String id() { return "news-test"; }
             @Override public CompletableFuture<OnlineSpeechResult> process(byte[] pcm, SessionContext ctx, String uid) {
-                var slot = (com.autovoice.server.contracts.NewsSlot)ctx.attrs().get("news_stream_v1");
+                var slot = (com.autovoice.server.businesscatalog.NewsSlot)ctx.attrs().get("news_stream_v1");
                 if (slot == null) return CompletableFuture.completedFuture(new OnlineSpeechResult(Reply.ofText("旧版"),"新闻"));
                 slot.prepare(out -> out.accept("**杭州**新闻"), () -> {});
                 var intent = Intent.of("1.0","news","read_briefing",Map.of(),1,"llm.news",null);

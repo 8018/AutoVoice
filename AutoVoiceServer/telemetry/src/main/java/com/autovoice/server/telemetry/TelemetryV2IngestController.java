@@ -1,6 +1,5 @@
 package com.autovoice.server.telemetry;
 
-import com.autovoice.server.contracts.telemetry.TelemetryEnvelopeV2;
 import com.fasterxml.jackson.databind.JsonNode;
 import com.fasterxml.jackson.databind.ObjectMapper;
 import jakarta.servlet.http.HttpServletRequest;

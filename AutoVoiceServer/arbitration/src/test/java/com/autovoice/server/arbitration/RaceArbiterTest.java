@@ -107,7 +107,7 @@ class RaceArbiterTest {
 
     @Test
     void staleNluCannotPreemptCurrentAnswer() {
-        var old = com.autovoice.server.contracts.DialogueControlNlu.reply("退出当前对话", "old")
+        var old = com.autovoice.server.businesscatalog.DialogueControlNlu.reply("退出当前对话", "old")
                 .orElseThrow().candidate().hit("old", "退出当前对话").orElseThrow();
         var result = await(eventArbiter.decide(CompletableFuture.completedFuture(old),
                 CompletableFuture.completedFuture(Reply.ofText("当前回答").bindLlm("current")), ctx, "current"));

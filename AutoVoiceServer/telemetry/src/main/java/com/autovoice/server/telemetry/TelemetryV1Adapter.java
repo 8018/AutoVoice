@@ -1,9 +1,6 @@
 package com.autovoice.server.telemetry;
 
-import com.autovoice.server.contracts.telemetry.TelemetryEnvelopeV2;
 import com.autovoice.server.contracts.telemetry.TelemetryEvent;
-import com.autovoice.server.contracts.telemetry.TelemetryEventV2;
-import com.autovoice.server.contracts.telemetry.TelemetrySchemaV2;
 
 import java.nio.charset.StandardCharsets;
 import java.security.MessageDigest;

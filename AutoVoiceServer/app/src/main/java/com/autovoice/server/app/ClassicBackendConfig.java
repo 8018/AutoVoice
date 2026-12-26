@@ -5,7 +5,7 @@ import com.autovoice.server.contracts.BusinessDialogue;
 import com.autovoice.server.contracts.LlmProvider;
 import com.autovoice.server.contracts.LocationContextEnricher;
 import com.autovoice.server.contracts.OnlineSpeechProvider;
-import com.autovoice.server.contracts.TravelGuideProvider;
+import com.autovoice.server.businesscatalog.TravelGuideProvider;
 import com.autovoice.server.speechclassic.ClassicOnlineSpeechProvider;
 import com.autovoice.server.contracts.RealtimeChatProvider;
 import com.autovoice.server.skillmcp.ChatSystemPromptStore;

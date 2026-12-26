@@ -1,7 +1,7 @@
 package com.autovoice.server.app.invite.core;
 
-import com.autovoice.server.contracts.invite.CostLedger.*;
-import com.autovoice.server.contracts.invite.DeviceIdentity;
+import com.autovoice.server.contracts.cost.CostLedger.*;
+import com.autovoice.server.contracts.cost.DeviceIdentity;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.io.TempDir;
 
@@ -16,8 +16,8 @@ import java.util.concurrent.CyclicBarrier;
 import java.util.concurrent.Executors;
 import java.util.function.IntPredicate;
 
-import static com.autovoice.server.contracts.invite.CostLedger.Service.*;
-import static com.autovoice.server.contracts.invite.CostLedger.YUAN;
+import static com.autovoice.server.contracts.cost.CostLedger.Service.*;
+import static com.autovoice.server.contracts.cost.CostLedger.YUAN;
 import static org.junit.jupiter.api.Assertions.*;
 
 class InviteCostsTest {

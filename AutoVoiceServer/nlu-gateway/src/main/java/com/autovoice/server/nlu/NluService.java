@@ -66,7 +66,7 @@ public interface NluService {
                     };
                     case "window" -> "power_on".equals(intent.intent()) || "power_off".equals(intent.intent());
                     case "navigation" -> "stop_navigation".equals(intent.intent())
-                            && com.autovoice.server.contracts.DialogueControlNlu.understand(text)
+                            && com.autovoice.server.businesscatalog.DialogueControlNlu.understand(text)
                                     .filter(hitIntent -> "stop_navigation".equals(hitIntent.intent())).isPresent();
                     case "conversation" -> "exit_dialogue".equals(intent.intent());
                     default -> false;

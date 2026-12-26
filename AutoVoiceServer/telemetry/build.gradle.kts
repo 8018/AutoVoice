@@ -9,6 +9,7 @@ java {
 }
 
 dependencies {
+    implementation(project(":contracts-invite"))
     implementation(project(":contracts"))
     implementation(libs.spring.boot.starter.web)
     implementation(libs.sqlite.jdbc)

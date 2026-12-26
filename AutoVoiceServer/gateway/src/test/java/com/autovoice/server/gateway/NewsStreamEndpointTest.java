@@ -1,9 +1,9 @@
 package com.autovoice.server.gateway;
 
 import static org.junit.jupiter.api.Assertions.*;
-import com.autovoice.server.contracts.NewsSlot;
-import com.autovoice.server.contracts.invite.CostLedger.*;
-import com.autovoice.server.contracts.invite.CostTicket;
+import com.autovoice.server.businesscatalog.NewsSlot;
+import com.autovoice.server.contracts.cost.CostLedger.*;
+import com.autovoice.server.contracts.cost.CostTicket;
 import java.util.function.Consumer;
 import org.junit.jupiter.api.Test;
 import java.util.*;

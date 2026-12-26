@@ -1,7 +1,7 @@
 package com.autovoice.server.llm;
 
-import com.autovoice.server.contracts.invite.CostLedger;
-import com.autovoice.server.contracts.invite.CostTicket;
+import com.autovoice.server.contracts.cost.CostLedger;
+import com.autovoice.server.contracts.cost.CostTicket;
 import com.autovoice.server.contracts.invite.ProviderPricing;
 import com.fasterxml.jackson.databind.JsonNode;
 import com.fasterxml.jackson.databind.ObjectMapper;

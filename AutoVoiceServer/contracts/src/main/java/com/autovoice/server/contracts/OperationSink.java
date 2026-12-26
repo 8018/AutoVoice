@@ -1,7 +1,7 @@
 package com.autovoice.server.contracts;
 
-import com.autovoice.server.contracts.invite.CostLedger;
-import com.autovoice.server.contracts.invite.CostTicket;
+import com.autovoice.server.contracts.cost.CostLedger;
+import com.autovoice.server.contracts.cost.CostTicket;
 
 /** Optional turn capability. Register only an exact operation, never a lookup by business ID. */
 public interface OperationSink extends OnlineAudioSink {

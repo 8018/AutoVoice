@@ -1,5 +1,8 @@
 package com.autovoice.server.app.invite.proof;
 
+import com.autovoice.server.contracts.cost.CostLedger;
+import com.autovoice.server.contracts.cost.DeviceIdentity;
+
 import com.autovoice.server.contracts.invite.*;
 
 import java.net.URI;

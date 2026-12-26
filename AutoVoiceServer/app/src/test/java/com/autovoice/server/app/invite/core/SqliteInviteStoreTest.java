@@ -1,6 +1,6 @@
 package com.autovoice.server.app.invite.core;
 
-import com.autovoice.server.contracts.invite.DeviceIdentity;
+import com.autovoice.server.contracts.cost.DeviceIdentity;
 import com.autovoice.server.contracts.invite.InviteDenied;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.io.TempDir;

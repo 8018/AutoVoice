@@ -1,9 +1,9 @@
 package com.autovoice.server.llm;
 
 import com.autovoice.server.contracts.StageGate;
-import com.autovoice.server.contracts.NewsSlot;
-import com.autovoice.server.contracts.invite.CostLedger;
-import com.autovoice.server.contracts.invite.CostTicket;
+import com.autovoice.server.businesscatalog.NewsSlot;
+import com.autovoice.server.contracts.cost.CostLedger;
+import com.autovoice.server.contracts.cost.CostTicket;
 import com.autovoice.server.safety.ContentSafety;
 
 import com.autovoice.server.agentloop.AgentLoop;
@@ -23,11 +23,11 @@ import com.autovoice.server.contracts.SessionContext;
 import com.autovoice.server.contracts.TurnContext;
 import com.autovoice.server.contracts.TaskContext;
 import com.autovoice.server.contracts.SlotValue;
-import com.autovoice.server.contracts.SpeakTexts;
+import com.autovoice.server.businesscatalog.SpeakTexts;
 import com.autovoice.server.contracts.ToolExecutor;
 import com.autovoice.server.contracts.ToolProvider;
 import com.autovoice.server.contracts.ToolCapability;
-import com.autovoice.server.contracts.VehicleAgentTools;
+import com.autovoice.server.businesscatalog.VehicleAgentTools;
 import com.autovoice.server.contracts.telemetry.TelemetryRecorder;
 import com.autovoice.server.contracts.telemetry.TelemetryStages;
 import com.fasterxml.jackson.databind.JsonNode;
@@ -422,13 +422,13 @@ public final class DeepSeekLlmProvider implements LlmProvider, AutoCloseable {
         return result;
     }
 
-    private enum Failure {
+    enum Failure {
         HTTP, INVALID_JSON, MISSING_CHOICES, MISSING_CONTENT, PROVIDER_ERROR,
         AMBIGUOUS, UNSUPPORTED, INVALID_TOOL, TOOL_LIMIT, TRANSPORT, TIMEOUT, INTERNAL
     }
 
     /** Only these local codes and numeric statuses may cross the asynchronous boundary. */
-    private static final class ModelFailure extends LlmException {
+    static final class ModelFailure extends LlmException {
         private final Failure code;
         private final int status;
 
@@ -602,8 +602,8 @@ public final class DeepSeekLlmProvider implements LlmProvider, AutoCloseable {
                     public java.util.Optional<Reply> terminalAfterTools(JsonNode message, List<AgentToolResult> results) {
                         var direct = directToolReply(message, results);
                         if (direct.isPresent() || currentRound.get() != 1 || ctx == null
-                                || !(ctx.attrs().get(com.autovoice.server.contracts.NewsSlot.KEY)
-                                instanceof com.autovoice.server.contracts.NewsSlot slot)) return direct;
+                                || !(ctx.attrs().get(com.autovoice.server.businesscatalog.NewsSlot.KEY)
+                                instanceof com.autovoice.server.businesscatalog.NewsSlot slot)) return direct;
                         return prepareNews(slot, results, message, messages, gate.isMetered());
                     }
 
@@ -646,7 +646,7 @@ public final class DeepSeekLlmProvider implements LlmProvider, AutoCloseable {
         }
     }
 
-    private java.util.Optional<Reply> prepareNews(com.autovoice.server.contracts.NewsSlot slot,
+    private java.util.Optional<Reply> prepareNews(com.autovoice.server.businesscatalog.NewsSlot slot,
             List<AgentToolResult> results, JsonNode message, List<ObjectNode> history, boolean metered) {
         if (results.size() != 1) return java.util.Optional.empty();
         var result = results.get(0);
@@ -713,26 +713,7 @@ public final class DeepSeekLlmProvider implements LlmProvider, AutoCloseable {
     /** 一次 LLM 调用：组装 messages + tools（空则不设 tools 字段），返回 choices[0].message。 */
     private JsonNode callChat(List<ObjectNode> messages, List<FunctionTool> tools,
                               AtomicReference<Call> activeCall, Double temperature, StageGate gate) throws IOException {
-        ObjectNode root = MAPPER.createObjectNode();
-        root.put("model", model);
-        if (temperature != null) root.put("temperature", temperature);
-        // Flash defaults to thinking; this voice tool loop uses ordinary assistant messages.
-        if (MODEL.equals(model)) root.putObject("thinking").put("type", "disabled");
-        ArrayNode messagesArr = root.putArray("messages");
-        messages.forEach(messagesArr::add);
-        if (!tools.isEmpty()) {
-            ArrayNode toolsArr = root.putArray("tools");
-            for (FunctionTool tool : tools) {
-                ObjectNode toolNode = toolsArr.addObject();
-                toolNode.put("type", "function");
-                ObjectNode fn = toolNode.putObject("function");
-                fn.put("name", tool.name());
-                fn.put("description", tool.description());
-                fn.set("parameters", MAPPER.readTree(tool.parametersJson()));
-            }
-            root.put("parallel_tool_calls", true);
-        }
-        root.put("stream", false);
+        ObjectNode root = DeepSeekMessageSupport.buildChatRequestBody(model, temperature, messages, tools);
         byte[] encoded = gate.isMetered() ? DeepSeekPricing.encode(root) : MAPPER.writeValueAsBytes(root);
         Request request = new Request.Builder().tag(AtomicBoolean.class, new AtomicBoolean())
                 .url(endpoint)
@@ -741,108 +722,35 @@ public final class DeepSeekLlmProvider implements LlmProvider, AutoCloseable {
                 .build();
         Call call = client.newCall(request);
         if (!gate.isMetered() && !gate.tryPaidStart()) throw new StageGate.Revoked();
-        var ticket = !gate.isMetered() ? com.autovoice.server.contracts.invite.CostTicket.FREE
+        var ticket = !gate.isMetered() ? com.autovoice.server.contracts.cost.CostTicket.FREE
                 : gate.reserve(DeepSeekPricing.quote(encoded.length));
         activeCall.set(call);
         if (Thread.currentThread().isInterrupted()) call.cancel();
         try (Response response = call.execute()) {
             if (!response.isSuccessful()) throw new ModelFailure(Failure.HTTP, response.code());
             String body = response.body() == null ? "" : response.body().string();
-            JsonNode parsed = MAPPER.readTree(body);
-            if (parsed == null || parsed.isMissingNode()) throw new ModelFailure(Failure.INVALID_JSON);
-            if (parsed.hasNonNull("error")) throw new ModelFailure(Failure.PROVIDER_ERROR);
-            JsonNode choices = parsed.path("choices");
-            if (!choices.isArray() || choices.isEmpty()) throw new ModelFailure(Failure.MISSING_CHOICES);
-            JsonNode choice = choices.get(0);
-            JsonNode message = choice.path("message");
-            if ("content_filter".equals(choice.path("finish_reason").asText())
-                    || !message.path("refusal").asText("").isBlank()) {
-                throw new com.autovoice.server.contracts.ContentSafetyPolicy.Blocked();
-            }
-            ContentSafety.requireAllowed("model", message.path("content").asText(""));
-            // Review the whole batch before even a terminal or parallel tool can start.
-            for (JsonNode tool : message.path("tool_calls")) {
-                var function = tool.path("function");
-                ContentSafety.requireAllowed("tool-name", function.path("name").asText(""));
-                ContentSafety.requireAllowed("tool-arguments", function.path("arguments").asText(""));
-            }
+            JsonNode parsed = DeepSeekMessageSupport.parseAndValidateResponse(body);
             if (!call.isCanceled()) DeepSeekPricing.settle(ticket, parsed.path("usage"));
-            return message;
+            return parsed.path("choices").get(0).path("message");
         } finally {
             activeCall.compareAndSet(call, null);
         }
     }
 
-    /** 无工具调用 → content → text 回复；content 缺失视为 LLM 侧异常。 */
     private static Reply textReply(JsonNode message) {
-        JsonNode content = message.path("content");
-        if (content.isMissingNode() || content.isNull() || content.asText().isBlank()) {
-            throw new ModelFailure(Failure.MISSING_CONTENT);
-        }
-        return Reply.ofText(content.asText());
+        return DeepSeekMessageSupport.textReply(message);
     }
 
-    /** tool_calls 中任一 function.name 是终局工具（car_control / navigate / exit_dialogue）。 */
     private boolean isTerminalTool(JsonNode toolCalls) {
-        for (JsonNode tc : toolCalls) {
-            String name = tc.path("function").path("name").asText("");
-            if (TOOL_NAME.equals(name) || policy.ownsTerminal(name)
-                    || EXIT_DIALOGUE_TOOL_NAME.equals(name) || PLAN_TRAVEL_TOOL_NAME.equals(name)) {
-                return true;
-            }
-        }
-        return false;
+        return DeepSeekMessageSupport.isTerminalTool(toolCalls, policy);
     }
 
     private static Reply semanticText(String turnId, String kind, String text) {
-        if (turnId == null || turnId.isBlank()) return Reply.ofText(text);
-        return SemanticCandidate.llm(turnId, new SemanticCandidate.Text(kind, text)).reply(turnId, text);
+        return DeepSeekMessageSupport.semanticText(turnId, kind, text);
     }
 
     private Reply terminalReply(JsonNode toolCalls, String turnId) throws IOException {
-        for (JsonNode tc : toolCalls) {
-            String name = tc.path("function").path("name").asText("");
-            String arguments = tc.path("function").path("arguments").asText("");
-            if (TOOL_NAME.equals(name)) {
-                return carControlReply(arguments, turnId);
-            }
-            if (policy.ownsTerminal(name)) {
-                return policy.terminal(name,arguments,"llm");
-            }
-            if (EXIT_DIALOGUE_TOOL_NAME.equals(name)) {
-                JsonNode args = VehicleAgentTools.arguments(arguments);
-                if (!args.isObject() || !args.isEmpty()) throw new ModelFailure(Failure.INVALID_TOOL);
-                Intent intent = Intent.of("1.0", "conversation", "exit_dialogue", Map.of(), 1.0,
-                        "llm.exit-dialogue", arguments);
-                return Reply.ofAction(intent, "好的，已退出当前对话");
-            }
-            if (PLAN_TRAVEL_TOOL_NAME.equals(name)) {
-                JsonNode args = MAPPER.readTree(arguments);
-                String city = args.path("city").asText("").strip();
-                int days = args.path("days").asInt(1);
-                if (city.isBlank() || city.length() > 30 || days < 1 || days > 3) {
-                    throw new ModelFailure(Failure.INVALID_TOOL);
-                }
-                Intent intent = Intent.of("1.0", "travel", "plan_guide",
-                        Map.of("city", SlotValue.stringValue(city), "days", SlotValue.number(days)),
-                        1.0, "llm.plan_travel", arguments);
-                return Reply.ofAction(intent, "正在生成" + city + days + "日游攻略");
-            }
-        }
-        throw new ModelFailure(Failure.UNSUPPORTED);
-    }
-
-    private static Reply carControlReply(String arguments, String turnId) throws IOException {
-        JsonNode args = VehicleAgentTools.arguments(arguments);
-        String domain = args.path("domain").asText("");
-        String action = args.path("action").asText("");
-        if (domain.isBlank() || action.isBlank()) {
-            throw new ModelFailure(Failure.INVALID_TOOL);
-        }
-        if ("climate".equals(domain)) return semanticText(turnId, "clarify", "请再说一次需要的空调设置");
-        if (!VehicleAgentTools.validWindowCommand(args)) throw new ModelFailure(Failure.UNSUPPORTED);
-        Intent intent = Intent.of("1.0", domain, action, Map.of(), 1.0, INTENT_SOURCE, arguments);
-        return Reply.ofAction(intent, SpeakTexts.speak(intent));
+        return DeepSeekMessageSupport.terminalReply(toolCalls, turnId, policy);
     }
 
     private String runTool(ToolExecutor executor, String callId, String name, String argumentsJson,ToolCallTrace trace) {
@@ -869,55 +777,19 @@ public final class DeepSeekLlmProvider implements LlmProvider, AutoCloseable {
         if (ownsAgentRuntime) agentRuntime.close();
     }
 
-    /** system 消息（OpenAI 兼容）；prompt 未配置（null/空白）回退内置默认。 */
     private ObjectNode systemMessage(SessionContext ctx, List<FunctionTool> enabledTools, String prompt) {
-        if (prompt == null || prompt.isBlank()) {
-            prompt = DEFAULT_SYSTEM_PROMPT;
-        }
-        if (enabledTools.stream().anyMatch(t -> EXIT_DIALOGUE_TOOL_NAME.equals(t.name()))) {
-            prompt += DIALOGUE_CONTROL_POLICY;
-        }
-        if (enabledTools.stream().anyMatch(t -> PLAN_TRAVEL_TOOL_NAME.equals(t.name()))) {
-            prompt += "\n用户询问城市有什么好玩的、景点推荐、一日游或多日游攻略时，必须调用 plan_travel 识别城市和天数。"
-                    + "泛问有什么好玩的按一天处理。不要把行程攻略请求识别成导航；不要在这一步写攻略。";
-        }
-        prompt += policy.prompt(ModelToolPolicy.Channel.TEXT,ctx,enabledTools) + TurnContext.policy(ctx)
-                + TaskContext.policy(ctx);
-        if (Reply.supportsMarkdown(ctx)) {
-            prompt += "\n最终文本回复用 Markdown，短答直接写自然段。长答用二级标题、短段落和加粗重点，"
-                    + "不用表格、HTML、图片、代码围栏或裸网址。新闻以二级标题点明范围，"
-                    + "每条用加粗小标题、简短正文和独立一行的来源及日期，条目之间空一行。"
-                    + "保持口语简短，不改变工具调用和操作参数格式。";
-        }
-        ObjectNode m = MAPPER.createObjectNode();
-        m.put("role", "system");
-        m.put("content", prompt);
-        return m;
+        return DeepSeekMessageSupport.systemMessage(ctx, enabledTools, prompt, policy);
     }
 
-    /** user 消息（OpenAI 兼容）。 */
     private static ObjectNode userMessage(String text) {
-        ObjectNode m = MAPPER.createObjectNode();
-        m.put("role", "user");
-        m.put("content", text);
-        return m;
+        return DeepSeekMessageSupport.userMessage(text);
     }
 
-    /** assistant 工具调用消息：同一轮调用整体回传，保持 OpenAI tool batch 语义。 */
     private static ObjectNode assistantToolCallsMessage(JsonNode message) {
-        ObjectNode m = MAPPER.createObjectNode();
-        m.put("role", "assistant");
-        if (message.path("content").isTextual()) m.put("content", message.path("content").asText());
-        m.set("tool_calls", message.path("tool_calls").deepCopy());
-        return m;
+        return DeepSeekMessageSupport.assistantToolCallsMessage(message);
     }
 
-    /** tool 结果消息：工具执行结果文本回 LLM 续轮。 */
     private static ObjectNode toolResultMessage(String toolCallId, String content) {
-        ObjectNode m = MAPPER.createObjectNode();
-        m.put("role", "tool");
-        m.put("tool_call_id", toolCallId);
-        m.put("content", content);
-        return m;
+        return DeepSeekMessageSupport.toolResultMessage(toolCallId, content);
     }
 }

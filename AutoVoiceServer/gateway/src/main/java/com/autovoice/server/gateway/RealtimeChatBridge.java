@@ -1,8 +1,8 @@
 package com.autovoice.server.gateway;
 
 import com.autovoice.server.contracts.StageGate;
-import com.autovoice.server.contracts.invite.CostLedger.Service;
-import com.autovoice.server.contracts.invite.CostTicket;
+import com.autovoice.server.contracts.cost.CostLedger.Service;
+import com.autovoice.server.contracts.cost.CostTicket;
 
 import com.autovoice.server.contracts.Intent;
 import com.autovoice.server.contracts.RealtimeChatProvider;

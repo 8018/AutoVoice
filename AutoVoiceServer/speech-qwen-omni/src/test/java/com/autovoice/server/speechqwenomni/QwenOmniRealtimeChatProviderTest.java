@@ -2,8 +2,8 @@ package com.autovoice.server.speechqwenomni;
 
 import com.autovoice.server.contracts.Intent;
 import com.autovoice.server.contracts.StageGate;
-import com.autovoice.server.contracts.invite.CostLedger.Amount;
-import com.autovoice.server.contracts.invite.CostTicket;
+import com.autovoice.server.contracts.cost.CostLedger.Amount;
+import com.autovoice.server.contracts.cost.CostTicket;
 import com.autovoice.server.contracts.RealtimeChatSession;
 import com.autovoice.server.contracts.RealtimeChatSink;
 import com.autovoice.server.contracts.SessionContext;

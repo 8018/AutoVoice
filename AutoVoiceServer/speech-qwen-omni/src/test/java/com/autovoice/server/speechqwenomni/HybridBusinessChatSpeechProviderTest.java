@@ -67,7 +67,7 @@ class HybridBusinessChatSpeechProviderTest {
             }
         };
         try (var provider = new HybridBusinessChatSpeechProvider((pcm, context) -> HybridBusinessChatSpeechProvider.ENTER_CHAT_PHRASE,
-                (text, context) -> CompletableFuture.completedFuture(Reply.ofText("业务")), chat, null, com.autovoice.server.contracts.TravelGuideProvider.NONE,
+                (text, context) -> CompletableFuture.completedFuture(Reply.ofText("业务")), chat, null, com.autovoice.server.businesscatalog.TravelGuideProvider.NONE,
                 (ignored, gate) -> pending)) {
             provider.processText(HybridBusinessChatSpeechProvider.ENTER_CHAT_PHRASE, CTX, "enter").join();
             var result = provider.process(new byte[]{1}, CTX, "chat");
@@ -80,7 +80,7 @@ class HybridBusinessChatSpeechProviderTest {
         }
         var cancelled = new CompletableFuture<SessionContext>();
         try (var provider = new HybridBusinessChatSpeechProvider((pcm, context) -> "unused",
-                (text, context) -> CompletableFuture.completedFuture(Reply.ofText("业务")), chat, null, com.autovoice.server.contracts.TravelGuideProvider.NONE,
+                (text, context) -> CompletableFuture.completedFuture(Reply.ofText("业务")), chat, null, com.autovoice.server.businesscatalog.TravelGuideProvider.NONE,
                 (ignored, gate) -> cancelled)) {
             provider.processText(HybridBusinessChatSpeechProvider.ENTER_CHAT_PHRASE, CTX, "enter").join();
             provider.process(new byte[]{1}, CTX, "cancel-chat").cancel(true);
@@ -98,7 +98,7 @@ class HybridBusinessChatSpeechProviderTest {
         var enriched = com.autovoice.server.contracts.RequestLocation.attach(CTX, location.enriched(39.901, 116.405, "北京市"));
         var contexts = new java.util.concurrent.CopyOnWriteArrayList<SessionContext>();
         var pending = new java.util.concurrent.CopyOnWriteArrayList<CompletableFuture<SessionContext>>();
-        var travel = new com.autovoice.server.contracts.TravelGuideProvider() {
+        var travel = new com.autovoice.server.businesscatalog.TravelGuideProvider() {
             @Override public Reply prepare(Reply reply, String text, SessionContext context, String uid, OnlineAudioSink sink) {
                 contexts.add(context);
                 return reply;

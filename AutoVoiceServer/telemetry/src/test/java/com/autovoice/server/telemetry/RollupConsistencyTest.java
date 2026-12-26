@@ -1,7 +1,5 @@
 package com.autovoice.server.telemetry;
 
-import com.autovoice.server.contracts.telemetry.TelemetryEnvelopeV2;
-import com.autovoice.server.contracts.telemetry.TelemetryEventV2;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.io.TempDir;
 

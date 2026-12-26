@@ -10,7 +10,7 @@ import com.autovoice.server.contracts.AsrProvider;
 import com.autovoice.server.contracts.LlmProvider;
 import com.autovoice.server.contracts.NavigationRoutePreview;
 import com.autovoice.server.contracts.ToolProvider;
-import com.autovoice.server.contracts.TravelGuideProvider;
+import com.autovoice.server.businesscatalog.TravelGuideProvider;
 import com.autovoice.server.contracts.telemetry.TelemetryRecorder;
 import com.autovoice.server.llm.DeepSeekLlmProvider;
 import com.autovoice.server.skillmcp.McpSkillRegistry;

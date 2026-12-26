@@ -64,7 +64,7 @@ class DeepSeekLlmProviderTest {
                 com.autovoice.server.contracts.ToolExecutionTraits.INDEPENDENT_QUERY);
         DeepSeekLlmProvider.EvaluationTimings local = (id, event) -> events.add(event);
         var invited = com.autovoice.server.contracts.invite.InviteRecorder.bind(local,
-                new com.autovoice.server.contracts.invite.DeviceIdentity("m", "d", 1, "test"));
+                new com.autovoice.server.contracts.cost.DeviceIdentity("m", "d", 1, "test"));
         TelemetryRecorder ordinary = (id, event) -> events.add(event);
         for (var recorder : List.of(local, ordinary, invited)) {
             for (String scenario : List.of("success", "undeclared", "failed")) {
@@ -130,7 +130,7 @@ class DeepSeekLlmProviderTest {
                 "data: {\"choices\":[],\"usage\":{\"prompt_tokens\":-1,\"completion_tokens\":2}}\n" + done)) {
             server.enqueue(new MockResponse().setBody("data: {\"choices\":[{\"delta\":{\"content\":\"x\"}}]}\n" + tail));
             var call = new OkHttpClient().newCall(new okhttp3.Request.Builder().url(server.url("/")).build());
-            var receipts = new java.util.ArrayList<com.autovoice.server.contracts.invite.CostLedger.Amount>();
+            var receipts = new java.util.ArrayList<com.autovoice.server.contracts.cost.CostLedger.Amount>();
             if (tail.endsWith(done)) NewsStreamGenerator.generate(call, text -> {}, receipts::add);
             else assertThrows(java.io.IOException.class,
                     () -> NewsStreamGenerator.generate(call, text -> {}, receipts::add));

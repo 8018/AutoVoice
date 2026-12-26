@@ -128,6 +128,7 @@ class ServerArchitectureGuardTest {
                         || (c.getPackageName().startsWith("com.autovoice.server.contracts.")
                             && !c.getPackageName().equals("com.autovoice.server.contracts.skill")
                             && !c.getPackageName().equals("com.autovoice.server.contracts.secret")
+                            && !c.getPackageName().equals("com.autovoice.server.contracts.invite")
                             && !c.getPackageName().equals("com.autovoice.server.contracts.testing")))
                 .filter(JavaClass::isTopLevelClass)
                 .toList();

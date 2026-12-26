@@ -7,6 +7,8 @@ java {
 }
 
 dependencies {
+    implementation(project(":business-catalog"))
+    implementation(project(":contracts-invite"))
     api(project(":contracts"))
     implementation(project(":speech-classic"))
     implementation(project(":agent-loop"))

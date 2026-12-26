@@ -1,5 +1,7 @@
 package com.autovoice.server.app;
 
+import com.autovoice.server.contracts.cost.DeviceIdentity;
+
 import com.autovoice.server.app.AppConfig.AutovoiceProperties.Gateway;
 import com.autovoice.server.contracts.invite.*;
 import com.autovoice.server.telemetry.TelemetryProperties;

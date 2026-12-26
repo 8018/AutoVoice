@@ -6,6 +6,7 @@ import com.autovoice.server.navigationcap.NavigationLocationPolicy;
 import com.autovoice.server.agentloop.AgentToolCall;
 import com.autovoice.server.agentloop.AgentToolResult;
 import com.autovoice.server.agentloop.ModelToolPolicy;
+import com.autovoice.server.businesscatalog.VehicleAgentTools;
 import com.autovoice.server.contracts.*;
 import com.autovoice.server.contracts.telemetry.TelemetryRecorder;
 import com.autovoice.server.navigationcap.NavigationTrace;

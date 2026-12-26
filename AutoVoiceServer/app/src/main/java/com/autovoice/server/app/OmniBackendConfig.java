@@ -8,7 +8,7 @@ import com.autovoice.server.contracts.LlmProvider;
 import com.autovoice.server.contracts.LocationContextEnricher;
 import com.autovoice.server.contracts.OnlineSpeechProvider;
 import com.autovoice.server.contracts.ToolProvider;
-import com.autovoice.server.contracts.TravelGuideProvider;
+import com.autovoice.server.businesscatalog.TravelGuideProvider;
 import com.autovoice.server.skillmcp.ChatSystemPromptStore;
 import com.autovoice.server.skillmcp.McpSkillRegistry;
 import com.autovoice.server.speechqwenomni.HybridBusinessChatSpeechProvider;

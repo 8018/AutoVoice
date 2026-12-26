@@ -1,4 +1,6 @@
 package com.autovoice.server.speechqwenomni;
+
+import com.autovoice.server.businesscatalog.TravelGuideProvider;
 import com.autovoice.server.contracts.*;
 import org.junit.jupiter.api.Test;
 import java.util.*;

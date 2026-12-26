@@ -3,7 +3,7 @@ package com.autovoice.server.speechqwenomni;
 import com.autovoice.server.contracts.invite.ProviderPricing;
 import com.autovoice.server.contracts.StageGate;
 import com.autovoice.server.contracts.AsrProvider;
-import com.autovoice.server.contracts.DialogueControlNlu;
+import com.autovoice.server.businesscatalog.DialogueControlNlu;
 import com.autovoice.server.contracts.LlmProvider;
 import com.autovoice.server.contracts.OnlineAsrSink;
 import com.autovoice.server.contracts.OnlineAudioSink;
@@ -81,13 +81,13 @@ public final class HybridBusinessChatSpeechProvider
                                             OnlineSpeechProvider chatSpeech,
                                             QwenOmniRealtimeChatProvider realtimeChat) {
         this(asr, businessLlm, chatSpeech, realtimeChat,
-                com.autovoice.server.contracts.TravelGuideProvider.NONE);
+                com.autovoice.server.businesscatalog.TravelGuideProvider.NONE);
     }
 
     public HybridBusinessChatSpeechProvider(AsrProvider asr, LlmProvider businessLlm,
                                             OnlineSpeechProvider chatSpeech,
                                             QwenOmniRealtimeChatProvider realtimeChat,
-                                            com.autovoice.server.contracts.TravelGuideProvider travelGuide) {
+                                            com.autovoice.server.businesscatalog.TravelGuideProvider travelGuide) {
         this(asr, businessLlm, chatSpeech, realtimeChat, travelGuide,
                 com.autovoice.server.contracts.LocationContextEnricher.NONE);
     }
@@ -95,7 +95,7 @@ public final class HybridBusinessChatSpeechProvider
     public HybridBusinessChatSpeechProvider(AsrProvider asr, LlmProvider businessLlm,
             OnlineSpeechProvider chatSpeech,
             QwenOmniRealtimeChatProvider realtimeChat,
-            com.autovoice.server.contracts.TravelGuideProvider travelGuide,
+            com.autovoice.server.businesscatalog.TravelGuideProvider travelGuide,
             com.autovoice.server.contracts.LocationContextEnricher locationEnricher) {
         this(asr, businessLlm, chatSpeech, realtimeChat, travelGuide, locationEnricher, com.autovoice.server.contracts.BusinessDialogue.NONE);
     }
@@ -103,14 +103,14 @@ public final class HybridBusinessChatSpeechProvider
     public HybridBusinessChatSpeechProvider(AsrProvider asr, LlmProvider businessLlm,
             OnlineSpeechProvider chatSpeech,
             QwenOmniRealtimeChatProvider realtimeChat,
-            com.autovoice.server.contracts.TravelGuideProvider travelGuide,
+            com.autovoice.server.businesscatalog.TravelGuideProvider travelGuide,
             com.autovoice.server.contracts.LocationContextEnricher locationEnricher,
             com.autovoice.server.contracts.BusinessDialogue businessDialogue) {
         this.asr = asr;
         this.businessDelegate = new ClassicOnlineSpeechProvider(
                 asr,
                 businessLlm,
-                travelGuide == null ? com.autovoice.server.contracts.TravelGuideProvider.NONE : travelGuide,
+                travelGuide == null ? com.autovoice.server.businesscatalog.TravelGuideProvider.NONE : travelGuide,
                 locationEnricher == null ? com.autovoice.server.contracts.LocationContextEnricher.NONE : locationEnricher,
                 java.util.Objects.requireNonNull(businessDialogue, "businessDialogue"));
         this.chatSpeech = chatSpeech;
@@ -400,7 +400,7 @@ public final class HybridBusinessChatSpeechProvider
         }
         RealtimeChatSink controlled = new RealtimeChatSink() {
             @Override public boolean metered() { return sink.metered(); }
-            @Override public com.autovoice.server.contracts.invite.CostTicket reserveResponse() {
+            @Override public com.autovoice.server.contracts.cost.CostTicket reserveResponse() {
                 return sink.reserveResponse();
             }
             @Override public void onUserTranscript(String text, boolean isFinal) {

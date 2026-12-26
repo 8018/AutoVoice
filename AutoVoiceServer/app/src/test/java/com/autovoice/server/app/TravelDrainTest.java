@@ -1,5 +1,7 @@
 package com.autovoice.server.app;
 
+import com.autovoice.server.businesscatalog.TravelGuideProvider;
+
 import com.autovoice.server.app.health.HealthController;
 import com.autovoice.server.app.health.ServiceReadiness;
 import com.autovoice.server.contracts.*;

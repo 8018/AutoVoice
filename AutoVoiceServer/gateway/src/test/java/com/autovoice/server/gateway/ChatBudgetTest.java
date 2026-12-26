@@ -3,11 +3,11 @@ package com.autovoice.server.gateway;
 import com.autovoice.server.contracts.StageGate;
 import com.autovoice.server.contracts.SessionContext;
 import com.autovoice.server.contracts.RealtimeChatSession;
-import com.autovoice.server.contracts.invite.DeviceIdentity;
+import com.autovoice.server.contracts.cost.DeviceIdentity;
 import com.autovoice.server.contracts.invite.VoiceAccess;
-import com.autovoice.server.contracts.invite.CostLedger.Amount;
-import com.autovoice.server.contracts.invite.CostLedger.Quote;
-import com.autovoice.server.contracts.invite.CostTicket;
+import com.autovoice.server.contracts.cost.CostLedger.Amount;
+import com.autovoice.server.contracts.cost.CostLedger.Quote;
+import com.autovoice.server.contracts.cost.CostTicket;
 import org.junit.jupiter.api.Test;
 
 import java.util.ArrayList;
@@ -16,7 +16,7 @@ import java.util.Map;
 import java.util.UUID;
 import java.util.concurrent.*;
 
-import static com.autovoice.server.contracts.invite.CostLedger.Service.*;
+import static com.autovoice.server.contracts.cost.CostLedger.Service.*;
 import static org.junit.jupiter.api.Assertions.*;
 
 class ChatBudgetTest {

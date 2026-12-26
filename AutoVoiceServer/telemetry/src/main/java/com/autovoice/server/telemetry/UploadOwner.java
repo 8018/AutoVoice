@@ -1,9 +1,7 @@
 package com.autovoice.server.telemetry;
 
-import com.autovoice.server.contracts.invite.DeviceIdentity;
-import com.autovoice.server.contracts.telemetry.TelemetryEnvelopeV2;
+import com.autovoice.server.contracts.cost.DeviceIdentity;
 import com.autovoice.server.contracts.telemetry.TelemetryEvent;
-import com.autovoice.server.contracts.telemetry.TelemetryEventV2;
 import jakarta.servlet.http.HttpServletRequest;
 
 import java.util.HashMap;

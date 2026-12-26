@@ -1,5 +1,7 @@
 package com.autovoice.server.app;
 
+import com.autovoice.server.businesscatalog.TravelGuideProvider;
+
 import com.autovoice.server.agentloop.AgentExecutionRuntime;
 import com.autovoice.server.contracts.*;
 import com.autovoice.server.contracts.telemetry.NoopTelemetryRecorder;

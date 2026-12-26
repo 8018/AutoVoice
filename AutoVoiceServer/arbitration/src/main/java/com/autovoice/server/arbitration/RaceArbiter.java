@@ -8,7 +8,7 @@ import com.autovoice.server.contracts.LlmProvider;
 import com.autovoice.server.contracts.NluHit;
 import com.autovoice.server.contracts.Reply;
 import com.autovoice.server.contracts.SessionContext;
-import com.autovoice.server.contracts.SpeakTexts;
+import com.autovoice.server.businesscatalog.SpeakTexts;
 
 import java.lang.System.Logger;
 import java.lang.System.Logger.Level;

@@ -1,8 +1,8 @@
 package com.autovoice.server.speechqwenomni;
 
 import com.autovoice.server.contracts.RealtimeChatSink;
-import com.autovoice.server.contracts.invite.CostLedger.Amount;
-import com.autovoice.server.contracts.invite.CostTicket;
+import com.autovoice.server.contracts.cost.CostLedger.Amount;
+import com.autovoice.server.contracts.cost.CostTicket;
 import com.fasterxml.jackson.databind.JsonNode;
 
 import java.nio.charset.StandardCharsets;

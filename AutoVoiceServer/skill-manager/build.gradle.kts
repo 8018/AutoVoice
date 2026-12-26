@@ -7,6 +7,8 @@ plugins {
 java { toolchain { languageVersion = JavaLanguageVersion.of(21) } }
 
 dependencies {
+    implementation(project(":business-catalog"))
+    implementation(project(":contracts-invite"))
     implementation(project(":content-safety"))
     implementation(project(":contracts"))
     implementation(project(":contracts-skill"))

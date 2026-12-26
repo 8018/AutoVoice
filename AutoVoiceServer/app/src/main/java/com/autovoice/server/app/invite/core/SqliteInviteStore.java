@@ -1,6 +1,6 @@
 package com.autovoice.server.app.invite.core;
 
-import com.autovoice.server.contracts.invite.DeviceIdentity;
+import com.autovoice.server.contracts.cost.DeviceIdentity;
 import com.autovoice.server.contracts.invite.InviteDenied;
 import com.autovoice.server.contracts.invite.InviteStore;
 import com.autovoice.server.contracts.invite.IssuedInvite;

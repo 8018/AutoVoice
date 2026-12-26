@@ -1,6 +1,6 @@
 package com.autovoice.server.contracts;
 
-import com.autovoice.server.contracts.invite.ProviderPricing;
+import com.autovoice.server.contracts.cost.CostLedger;
 
 /** TTS Provider SPI：文本 → 音频回复。 */
 public interface TtsProvider {
@@ -12,8 +12,9 @@ public interface TtsProvider {
 
         default void streamPcm(String text, SessionContext ctx, String utteranceId,
                                java.util.function.Consumer<byte[]> sink, StageGate gate) {
-            var amount = ProviderPricing.speech(text);
-            var ticket = ProviderPricing.reserveSpeech(gate, amount);
+            long chars = text == null ? 0 : text.codePointCount(0, text.length());
+            var amount = new CostLedger.Amount(chars * 100_000, 0, 0, 0, 0, chars, 1);
+            var ticket = gate.reserve(new CostLedger.Quote(CostLedger.Service.SAMBERT, Math.max(1, amount.nanos()), 1));
             streamPcm(text, ctx, utteranceId, sink);
             ticket.settle(amount);
         }
@@ -22,8 +23,9 @@ public interface TtsProvider {
     Reply synthesize(String text, SessionContext ctx);
 
     default Reply synthesize(String text, SessionContext ctx, String utteranceId, StageGate gate) {
-        var amount = ProviderPricing.speech(text);
-        var ticket = ProviderPricing.reserveSpeech(gate, amount);
+        long chars = text == null ? 0 : text.codePointCount(0, text.length());
+        var amount = new CostLedger.Amount(chars * 100_000, 0, 0, 0, 0, chars, 1);
+        var ticket = gate.reserve(new CostLedger.Quote(CostLedger.Service.SAMBERT, Math.max(1, amount.nanos()), 1));
         Reply reply = synthesize(text, ctx, utteranceId);
         if (reply != null && "audio".equals(reply.kind())) ticket.settle(amount);
         return reply;

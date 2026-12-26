@@ -30,7 +30,6 @@ import com.autovoice.voiceengine.api.*
 import com.autovoice.voiceengine.api.arbiter.DecisionSink
 import java.io.File
 import java.util.concurrent.TimeUnit
-import java.util.concurrent.atomic.AtomicReference
 import kotlinx.coroutines.*
 import okhttp3.OkHttpClient
 
@@ -101,39 +100,35 @@ internal class AppVoiceAssembly(private val context: Context) : VoiceSessionFact
                 telemetry.close()
                 telemetryScope.cancel()
             }
-            val dmRef = AtomicReference<VoiceBusinessService?>()
+            val wiring = VoiceSessionWiring()
             val bindings = ApplicationGatewayBindings(owner, { guide ->
                 onGuideChanged(guide)
                 if (!guide.generating && guide.turnId.isNotBlank()) {
-                    dmRef.get()?.completeExternalStream(guide.turnId, failed = guide.error != null)
+                    wiring.completeExternalStream(guide.turnId, failed = guide.error != null)
                 }
             },
                 onLost = {
                     contexts.reset()
                     navigationInput.connectionLost()
-                    dmRef.get()?.resetDialogue()
+                    wiring.resetDialogue()
                 },
             )
             cleanup.addLast { bindings.close() }
-            val render = AtomicReference<RenderReferenceSink?>()
             val voice = VoiceEngineFactory.create(context, EnginePlatformPorts(
-                owner, telemetry, reporting, sink, BuildConfig.DEBUG, render::set,
+                owner, telemetry, reporting, sink, BuildConfig.DEBUG, wiring::bindRenderSink,
                 {}, onReset, onFollowUpUnavailable,
             ))
             val engine = voice.engine
             cleanup.addLast { engine.release() }
-            val outputRef = AtomicReference<TtsPlaybackOutput?>()
             val driver = createPlaybackDriver(
-                PlaybackDriverPorts(context, scope, object : RenderReferenceSink {
-                    override fun acceptRender(frame: RenderReferenceFrame) = render.get()?.acceptRender(frame) ?: false
-                    override fun invalidateRender(playbackId: Long) { render.get()?.invalidateRender(playbackId) }
-                }, { stage, level, data -> outputRef.get()?.acceptPlaybackEvent(stage, level, data) },
+                PlaybackDriverPorts(context, scope, wiring.renderReferencePort,
+                    wiring::acceptPlaybackEvent,
                     reporting.reporter("playback"), reporting.reporter("render_reference")))
             cleanup.addLast { driver.close() }
             val output = createTtsOutput(
                 synthesizer = bindings.ttsSynthesizer, cacheDir = File(context.filesDir, "tts_cache"),
                 driver = driver, scope = scope,
-                isCurrentTurn = { dmRef.get()?.conversation?.isCurrentRecord(it) == true },
+                isCurrentTurn = wiring::isCurrentTurn,
                 isCurrentRealtime = { voice.app.isCurrentRealtimeOutput(it.generation) },
                 events = TtsEventSink { stage, level, payload ->
                     val eventTurnId = payload["turnId"] as? String ?: ""
@@ -149,19 +144,19 @@ internal class AppVoiceAssembly(private val context: Context) : VoiceSessionFact
                         )
                     }
                 },
-                onPlaybackStage = { identity, stage -> dmRef.get()?.onPlaybackLifecycle(identity.turnId, stage) },
-                onEmptyOutput = { id -> dmRef.get()?.conversation?.onPlaybackEnded(id) },
+                onPlaybackStage = { identity, stage -> wiring.onPlaybackLifecycle(identity.turnId, stage) },
+                onEmptyOutput = wiring::onPlaybackEnded,
             )
-            outputRef.set(output)
+            wiring.bindPlaybackOutput(output)
             bindings.travelGuide.onNarration = output::narrate
             val business = DefaultBusinessHandler(vehicle,
                 onVehicleApplied = onVehicleApplied,
                 onConversationMode = { enabled ->
-                    if (enabled) dmRef.get()?.resetDialogue { onConversationMode(true) }
+                    if (enabled) wiring.resetDialogue { onConversationMode(true) }
                     else onConversationMode(false)
                 },
                 onExitDialogue = {
-                    dmRef.get()?.exitCurrentDialogue()
+                    wiring.exitCurrentDialogue()
                     onDialogueExit()
                 },
                 onTravelGuideStarted = bindings::startTravelGuide)
@@ -254,7 +249,7 @@ internal class AppVoiceAssembly(private val context: Context) : VoiceSessionFact
                 endRound = telemetry::end,
                 effectDispatcher = effectDispatcher,
             )
-            dmRef.set(dm)
+            wiring.bindDialogueService(dm)
             navigationInput.bindTaskCoordinator(dm.tasks) {
                 dm.conversation.snapshot.value.sessionId
             }

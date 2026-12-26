@@ -1,5 +1,8 @@
 package com.autovoice.server.gateway;
 
+import com.autovoice.server.contracts.cost.CostLedger;
+import com.autovoice.server.contracts.cost.DeviceIdentity;
+
 import com.autovoice.server.app.invite.admin.InviteAdminController;
 import org.springframework.test.web.servlet.MockMvc;
 import org.springframework.test.web.servlet.setup.MockMvcBuilders;
@@ -110,12 +113,12 @@ class InviteJointWssTest implements VoiceAccess {
         return store.charge(id, millis, units);
     }
 
-    @Override public void settle(String attempt, com.autovoice.server.contracts.invite.CostLedger.Amount amount) {
+    @Override public void settle(String attempt, com.autovoice.server.contracts.cost.CostLedger.Amount amount) {
         store.settle(attempt, amount);
     }
 
     @Override public boolean reserve(DeviceIdentity id, String attempt,
-                                     com.autovoice.server.contracts.invite.CostLedger.Quote quote) {
+                                     com.autovoice.server.contracts.cost.CostLedger.Quote quote) {
         if (pause && first.equals(id)) {
             entered.countDown();
             release.orTimeout(6, SECONDS).join();
