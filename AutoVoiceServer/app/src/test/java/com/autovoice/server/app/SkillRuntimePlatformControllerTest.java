@@ -8,7 +8,6 @@ import com.autovoice.server.contracts.skill.*;
 import com.autovoice.server.navigationcap.NavigationCapability;
 import com.autovoice.server.navigationcap.NavigationSearchPolicy;
 import com.autovoice.server.skillmcp.*;
-import okhttp3.OkHttpClient;
 import org.junit.jupiter.api.Test;
 import org.springframework.mock.web.MockHttpServletRequest;
 import java.util.*;
@@ -28,7 +27,7 @@ class SkillRuntimePlatformControllerTest {
                 "业务基础提示词", "闲聊基础提示词", List.of(source), List.of(), List.of(skill),
                 List.of(route), List.of(grant), List.of("revoked-src"),
                 Map.of("weather-src/maps_weather", 1L), Map.of("weather-src", 1L));
-        var client = new SkillPlatformClient(new OkHttpClient(), "", "") {
+        var client = new SkillPlatformClient("", "") {
             @Override public List<SkillConfig> fetchEnabled() {
                 return List.of(new SkillConfig("weather-src", "天气", "", "llm", "http://unused",
                         "", "", "[]", true, 1, List.of()));

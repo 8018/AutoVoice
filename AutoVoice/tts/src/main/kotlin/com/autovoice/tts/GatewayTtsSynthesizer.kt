@@ -33,7 +33,7 @@ class GatewayTtsSynthesizer(
         return coroutineScope {
             val id = UUID.randomUUID().toString()
             val pcm = PcmReception(id)
-            val listener = port.register(setOf("tts_response", "error")) {
+            val listener = port.onPcm(id) {
                 if (it.connectionEpoch == epoch) pcm.accept(it)
             }
             val hook = port.onEpochClosed(epoch) { _, error -> pcm.fail(error) }

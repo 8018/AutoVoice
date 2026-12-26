@@ -329,7 +329,15 @@ final class SkillPlatformReleaseCoordinator {
                     } else if (receipt.releaseSeq() < desiredSeq) {
                         state = "pending";
                         reason = "stale_release_seq";
-                    } else if (!desired.contentHash().equals(observedHash)) {
+                    } else if (desiredSeq != seq || desired.releaseSeq() != seq
+                            || !release.releaseId().equals(desiredReleaseId)
+                            || !release.releaseId().equals(desired.releaseId())
+                            || !release.releaseId().equals(receipt.releaseId())) {
+                        state = "mismatch";
+                        reason = "release_id_mismatch";
+                        anyMismatch = true;
+                    } else if (!desired.contentHash().equals(observedHash)
+                            || !release.contentHash().equals(desiredHash) || !release.contentHash().equals(observedHash)) {
                         state = "mismatch";
                         reason = "hash_mismatch";
                         anyMismatch = true;

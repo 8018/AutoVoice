@@ -1,6 +1,6 @@
 package com.autovoice.server.navigationcap;
 
-import com.autovoice.server.businesscatalog.tools.ToolFailure;
+import com.autovoice.server.contracts.ToolExecutor.ToolFailure;
 
 import com.autovoice.server.contracts.FunctionTool;
 import com.fasterxml.jackson.databind.ObjectMapper;

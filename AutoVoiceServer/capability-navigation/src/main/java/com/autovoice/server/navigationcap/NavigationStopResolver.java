@@ -1,7 +1,7 @@
 package com.autovoice.server.navigationcap;
 
 import com.autovoice.server.contracts.FunctionTool;
-import com.autovoice.server.businesscatalog.tools.ToolFailure;
+import com.autovoice.server.contracts.ToolExecutor.ToolFailure;
 import com.autovoice.server.navigationcap.NavigationPlaceConstraintService.Constraints;
 import com.autovoice.server.navigationcap.NavigationPoiParsingSupport.Candidate;
 import com.autovoice.server.navigationcap.NavigationPoiParsingSupport.CandidateKey;

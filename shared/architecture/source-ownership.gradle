@@ -2,67 +2,117 @@
 def shared = rootDir.name == 'shared'
 def indexFile = file(shared ? 'build/architecture/packages.json' : '../shared/build/architecture/packages.json')
 
-tasks.register('verifySourceOwnership') {
-    group = 'verification'
-    if (!shared) dependsOn gradle.includedBuild('shared').task(':verifySharedBoundaries')
-    doLast {
-        Map owners = shared ? [:] : new groovy.json.JsonSlurper().parse(indexFile)
-        def claim = { String name, String owner ->
-            def previous = owners.putIfAbsent(name, owner)
-            if (previous && previous != owner) {
-                throw new GradleException("[ARCH-GUARD-B05] Split package $name in $previous and $owner. Remediation: assign a single owning module.")
+def productionCompiler = { task ->
+    task.name.startsWith('compile') && !task.name.contains('Test') &&
+        (task instanceof JavaCompile || task.name.endsWith('Kotlin'))
+}
+def inputsOf = { task, inspect ->
+    if (task instanceof JavaCompile) task.source.each(inspect)
+    else {
+        task.sources.each(inspect)
+        if (task.hasProperty('javaSources')) task.javaSources.each(inspect)
+    }
+}
+def verifyPath = { p, File f ->
+    def base = p.projectDir.canonicalFile.toPath()
+    def path = f.canonicalFile.toPath()
+    if (!(path.startsWith(base.resolve('src')) || path.startsWith(base.resolve('build/generated')))) {
+        throw new GradleException("[ARCH-GUARD-B04] ${p.path} mounts $f. Remediation: use an owned source root or a declared module dependency.")
+    }
+}
+
+// Recheck after generators, even when the graph-level guard ran on an empty directory.
+subprojects { p ->
+    p.tasks.configureEach { task ->
+        if (productionCompiler(task)) task.doFirst {
+            inputsOf(task) { f -> if (f.name.endsWith('.java') || f.name.endsWith('.kt')) verifyPath(p, f) }
+        }
+    }
+}
+def inspectOwnership = {
+    Map javaOwners = [:]
+    Map owners = shared ? [:] : new groovy.json.JsonSlurper().parse(indexFile)
+    def claim = { String name, String owner ->
+        def previous = owners.putIfAbsent(name, owner)
+        if (previous && previous != owner) {
+            throw new GradleException("[ARCH-GUARD-B05] Split package $name in $previous and $owner. Remediation: assign a single owning module.")
+        }
+    }
+    subprojects.each { p ->
+        def owner = (shared ? 'shared' : 'consumer') + p.path
+        def roots = [] as Set
+        def production = { name -> !(name.startsWith('test') || name.startsWith('androidTest') || name.startsWith('androidUnitTest')) }
+        ['android','java','kotlin'].each { plugin ->
+            def model = p.extensions.findByName(plugin)
+            if (model != null) {
+                model.sourceSets.findAll { production(it.name) }.each { source ->
+                    if (plugin != 'kotlin') roots.addAll(source.java.srcDirs)
+                    if (plugin == 'kotlin' || plugin == 'android') roots.addAll(source.kotlin.srcDirs)
+                }
             }
         }
-        subprojects.each { p ->
-            def owner = (shared ? 'shared' : 'consumer') + p.path
-            def roots = [] as Set
-            def production = { name -> !(name.startsWith('test') || name.startsWith('androidTest') || name.startsWith('androidUnitTest')) }
-            ['android','java','kotlin'].each { plugin ->
-                def model = p.extensions.findByName(plugin)
-                if (model != null) {
-                    model.sourceSets.findAll { production(it.name) }.each { source ->
-                        if (plugin != 'kotlin') roots.addAll(source.java.srcDirs)
-                        if (plugin == 'kotlin' || plugin == 'android') roots.addAll(source.kotlin.srcDirs)
+        def verify = { f -> verifyPath(p, f) }
+        def inspected = [] as Set
+        def inspect = { File f ->
+            if (!f.isFile() || !(f.name.endsWith('.kt') || f.name.endsWith('.java'))) return
+            verify(f)
+            if (!inspected.add(f.canonicalFile)) return
+            if (f.name.endsWith('.java')) {
+                javaOwners[f.canonicalFile] = owner
+                return
+            }
+            // Package headers can follow annotations and comments on the same line.
+            def header = f.getText('UTF-8').replaceAll(/(?s)\/\*.*?\*\/|\/\/[^\r\n]*|"(?:[^"\\]++|\\.)*+"/, ' ')
+            def declaration = header =~ /(?m)(?:^|[\s)])package\s+([\p{javaJavaIdentifierPart}\x60]+(?:\s*\.\s*[\p{javaJavaIdentifierPart}\x60]+)*)/
+            if (declaration.find()) claim(declaration.group(1).replaceAll(/[\s\x60]/, ''), owner)
+        }
+        roots.each { root ->
+            verify(root)
+            p.fileTree(root).matching { include '**/*.kt', '**/*.java' }.each(inspect)
+        }
+        // A compile task can append sources without updating any source set.
+        p.tasks.matching(productionCompiler).each { task ->
+            inputsOf(task, inspect)
+            // Include compiler-generated packages and cached outputs for this build only.
+            if (task.state.executed && !task.state.noSource && task.state.failure == null) {
+                def output = task.destinationDirectory.orNull?.asFile
+                if (output?.isDirectory()) {
+                    p.fileTree(output).matching { include '**/*.class' }.visit { entry ->
+                        if (!entry.directory) {
+                            def pkg = entry.relativePath.parent.pathString.replace('/', '.')
+                            if (pkg) claim(pkg, owner)
+                        }
                     }
                 }
             }
-            def base = p.projectDir.canonicalFile.toPath()
-            def verify = { File f ->
-                def path = f.canonicalFile.toPath()
-                if (!(path.startsWith(base.resolve('src')) || path.startsWith(base.resolve('build/generated')))) {
-                    throw new GradleException("[ARCH-GUARD-B04] $owner mounts $f. Remediation: use an owned source root or a declared module dependency.")
-                }
-            }
-            def inspected = [] as Set
-            def inspect = { File f ->
-                if (!f.isFile() || !(f.name.endsWith('.kt') || f.name.endsWith('.java'))) return
-                verify(f)
-                if (!inspected.add(f.canonicalFile)) return
-                // Package headers can follow annotations and comments on the same line.
-                def header = f.getText('UTF-8').replaceAll(/(?s)\/\*.*?\*\/|\/\/[^\r\n]*|"(?:[^"\\]++|\\.)*+"/, ' ')
-                def declaration = header =~ /(?m)(?:^|[\s)])package\s+([\p{javaJavaIdentifierPart}\x60]+(?:\s*\.\s*[\p{javaJavaIdentifierPart}\x60]+)*)/
-                if (declaration.find()) claim(declaration.group(1).replaceAll(/[\s\x60]/, ''), owner)
-            }
-            roots.each { root ->
-                verify(root)
-                p.fileTree(root).matching { include '**/*.kt', '**/*.java' }.each(inspect)
-            }
-            // A compile task can append sources without updating any source set.
-            p.tasks.matching { task ->
-                task.name.startsWith('compile') && !task.name.contains('Test') &&
-                    (task instanceof JavaCompile || task.name.endsWith('Kotlin'))
-            }.each { task ->
-                if (task instanceof JavaCompile) {
-                    task.source.each(inspect)
-                } else {
-                    task.sources.each(inspect)
-                    if (task.hasProperty('javaSources')) task.javaSources.each(inspect)
-                }
-            }
-        }
-        if (shared) {
-            indexFile.parentFile.mkdirs()
-            indexFile.setText(groovy.json.JsonOutput.toJson(owners), 'UTF-8')
         }
     }
+    // javac performs Unicode translation before tokenization, including generated inputs.
+    if (javaOwners) {
+        def compiler = javax.tools.ToolProvider.systemJavaCompiler
+        compiler.getStandardFileManager(null, null, java.nio.charset.StandardCharsets.UTF_8).withCloseable { manager ->
+            def units = manager.getJavaFileObjectsFromFiles(javaOwners.keySet())
+            def parser = compiler.getTask(null, manager, null, ['-proc:none'], null, units)
+            parser.parse().each { unit ->
+                def file = new File(unit.sourceFile.toUri()).canonicalFile
+                if (unit.packageName != null) claim(unit.packageName.toString(), javaOwners[file])
+            }
+        }
+    }
+    if (shared) {
+        indexFile.parentFile.mkdirs()
+        indexFile.setText(groovy.json.JsonOutput.toJson(owners), 'UTF-8')
+    }
+}
+
+// Include generated files from cached and up-to-date compilers as well as executed tasks.
+def compiled = tasks.register('verifyCompiledSourceOwnership') {
+    subprojects.each { p -> mustRunAfter(p.tasks.matching(productionCompiler)) }
+    doLast { inspectOwnership() }
+}
+tasks.register('verifySourceOwnership') {
+    group = 'verification'
+    if (!shared) dependsOn gradle.includedBuild('shared').task(':verifySharedBoundaries')
+    doLast { inspectOwnership() }
+    finalizedBy(compiled)
 }

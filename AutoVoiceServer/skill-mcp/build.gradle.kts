@@ -14,7 +14,6 @@ dependencyManagement {
 }
 
 dependencies {
-    implementation(project(":business-catalog"))
     implementation(project(":contracts-invite"))
     api(project(":contracts"))
     api(project(":contracts-skill"))

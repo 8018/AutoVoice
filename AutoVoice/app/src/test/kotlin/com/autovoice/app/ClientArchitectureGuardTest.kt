@@ -17,6 +17,17 @@ class ClientArchitectureGuardTest {
     ).asJsonObject
 
     @Test
+    fun streamsExposeTypedFramesOnly() {
+        for (module in listOf("common/api", "business", "tts")) {
+            for (file in productionSources(module)) {
+                val code = stripComments(file.readText())
+                assertTrue(listOf("GatewayMessage", "news_stream", "document_stream", "tts_response", "dataBase64")
+                    .none { it in code }, "[ARCH-GUARD-A16] $file Remediation: decode stream frames in :common.")
+            }
+        }
+    }
+
+    @Test
     fun navigationEditsAreCoordinatedInBusiness() {
         val runtime = productionSources("app").single { it.name == "NavigationRuntime.kt" }
         val viewModel = productionSources("app").single { it.name == "MainViewModel.kt" }
@@ -25,6 +36,12 @@ class ClientArchitectureGuardTest {
         assertTrue("NavigationEvidenceAdapter" in dispatchCode &&
             listOf("REVALIDATE", "REFINE", "evidenceRefs", "candidateIds").none { it in dispatchCode },
             "[ARCH-GUARD-A15] Remediation: share the evidence codec across edit and departure verification.")
+        assertTrue("RoutePreparation" in dispatchCode &&
+            listOf("RoutePlan(", "provenRequirements", "RoutePreference.", "bindSdkPlan", "Routing.").none { it in dispatchCode },
+            "[ARCH-GUARD-A17] Remediation: decide route eligibility and expiry in :business.")
+        val routePolicy = stripComments(productionSources("business").single { it.name == "RoutePreparation.kt" }.readText())
+        assertTrue(listOf("import android.", "com.autovoice.app.", "com.google.gson", "NavigationWire").none { it in routePolicy },
+            "[ARCH-GUARD-A17] Remediation: use the typed route planning port.")
         val code = stripComments(runtime.readText())
         assertTrue("NavigationEditCoordinator" in code && "TripEditPolicy" !in code &&
             "confirmedPreview" !in code && "submitting" !in code &&

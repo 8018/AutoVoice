@@ -1,7 +1,7 @@
 package com.autovoice.server.evaluation;
 
 import com.autovoice.server.contracts.FunctionTool.ToolCapability;
-import com.autovoice.server.businesscatalog.tools.ToolFailure;
+import com.autovoice.server.contracts.ToolExecutor.ToolFailure;
 import com.autovoice.server.contracts.ToolExecutor.ToolProvider;
 import com.autovoice.server.contracts.*;
 import com.autovoice.server.contracts.skill.*;

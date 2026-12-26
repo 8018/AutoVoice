@@ -42,7 +42,6 @@ record ReleaseProjection(SkillPlatformStore store, PlatformManifests manifests, 
         if (desired == null || active == null || active.releaseSeq() != manifests.activeReleaseSeq()
                 || active.releaseSeq() >= seq) throw inconsistent();
         String pointer = store.setting("platform_desired_release_seq", "");
-        if (next.equals(desired) && Long.toString(seq).equals(pointer)) return;
 
         long parent = release.parentSeq() == null ? 0 : release.parentSeq();
         var prior = parent == 0 ? active : priorManifest(parent);
@@ -62,6 +61,7 @@ record ReleaseProjection(SkillPlatformStore store, PlatformManifests manifests, 
         var business = manifests.promptForManifest(next, "business");
         var chat = manifests.promptForManifest(next, "chat");
         if (!next.validAllHashes(business, chat)) throw inconsistent();
+        if (next.equals(desired) && Long.toString(seq).equals(pointer)) return;
         manifests.storeManifestArtifacts(next, business, chat);
         store.setSetting("platform_desired_manifest", canonical(next));
         store.setSetting("platform_desired_release_seq", Long.toString(seq));

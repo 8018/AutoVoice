@@ -6,7 +6,8 @@ import com.autovoice.common.api.SpeechSubscription
 import com.autovoice.common.api.TtsGatewayPort
 import com.autovoice.gatewayclient.GatewayException
 import com.autovoice.voicecore.AudioReply
-import com.autovoice.voicecore.GatewayMessage
+import com.autovoice.common.api.ContentFrame
+import com.autovoice.common.api.PcmEvent
 
 private fun Throwable.portFailure(): Throwable =
     if (this is GatewayException) GatewayTransportException(message ?: "gateway error", this) else this
@@ -34,9 +35,12 @@ fun GatewayConnectionOwner.openContentStreamPort(): ContentStreamGatewayPort {
             })
         }
 
-        override fun register(types: Set<String>, listener: (GatewayMessage) -> Unit): SpeechSubscription {
+        override fun onNews(listener: (ContentFrame) -> Unit) = subscribe("news_stream", listener)
+        override fun onDocument(listener: (ContentFrame) -> Unit) = subscribe("document_stream", listener)
+
+        private fun subscribe(type: String, listener: (ContentFrame) -> Unit): SpeechSubscription {
             lease.admit()
-            val registration = lease.bridge.register(types) { if (lease.active.get()) listener(it) }
+            val registration = lease.bridge.register(setOf(type)) { if (lease.active.get()) it.contentFrame()?.let(listener) }
             val handle = lease.own(AutoCloseable { registration.unregister() })
             return SpeechSubscription { handle.close() }
         }
@@ -93,9 +97,11 @@ private fun adaptTts(
     } catch (error: GatewayException) {
         throw GatewayTransportException(error.message ?: "gateway epoch unavailable", error)
     }
-    override fun register(types: Set<String>, listener: (GatewayMessage) -> Unit): SpeechSubscription {
+    override fun onPcm(segmentId: String, listener: (PcmEvent) -> Unit): SpeechSubscription {
         lease?.admit()
-        val registration = bridge.register(types) { if (lease?.active?.get() != false) listener(it) }
+        val registration = bridge.register(setOf("tts_response", "error")) {
+            if (lease?.active?.get() != false) it.pcmEvent(segmentId)?.let(listener)
+        }
         val handle = AutoCloseable { registration.unregister() }
         val owned = lease?.own(handle) ?: handle
         return SpeechSubscription { owned.close() }

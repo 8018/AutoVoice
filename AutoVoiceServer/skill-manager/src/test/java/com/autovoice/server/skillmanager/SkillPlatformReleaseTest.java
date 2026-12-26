@@ -451,8 +451,8 @@ class SkillPlatformReleaseTest {
         service.confirmCandidate(c2.candidate().candidateHash(), new ConfirmRequest(true, "发布", "k-life", "admin", "s", null));
         var desired = service.desiredManifest();
         runtime.status = new RuntimeManifestClient.Status("active", List.of(
-                new RuntimeManifestClient.Receipt("gw-east", "active", BUILD, 2, desired.contentHash(), "", 1, "rel-1-x"),
-                new RuntimeManifestClient.Receipt("gw-west", "active", BUILD, 2, desired.contentHash(), "", 1, "rel-1-x")));
+                new RuntimeManifestClient.Receipt("gw-east", "active", BUILD, 2, desired.contentHash(), "", 1, desired.releaseId()),
+                new RuntimeManifestClient.Receipt("gw-west", "active", BUILD, 2, desired.contentHash(), "", 1, desired.releaseId())));
         service.refreshReceipts(1);
         // restore checks range occupied/duplicate etc; disabling removes route after confirmation
         var pending = service.changeLifecycle("umbrella", "disable", false, "admin", "s");
@@ -727,8 +727,8 @@ class SkillPlatformReleaseTest {
         service.confirmCandidate(c.candidate().candidateHash(), new ConfirmRequest(true, "发布", "life-1", "admin", "sess", null));
         var desired = service.desiredManifest();
         runtime.status = new RuntimeManifestClient.Status("active", List.of(
-                new RuntimeManifestClient.Receipt("gw-east", "active", BUILD, 2, desired.contentHash(), "", 1, "rel-1-x"),
-                new RuntimeManifestClient.Receipt("gw-west", "active", BUILD, 2, desired.contentHash(), "", 1, "rel-1-x")));
+                new RuntimeManifestClient.Receipt("gw-east", "active", BUILD, 2, desired.contentHash(), "", 1, desired.releaseId()),
+                new RuntimeManifestClient.Receipt("gw-west", "active", BUILD, 2, desired.contentHash(), "", 1, desired.releaseId())));
         assertEquals("active", service.refreshReceipts(1).status());
         // Another skill cannot restore into an occupied range.
         var occupied = service.impactFor("umbrella2", "restore");

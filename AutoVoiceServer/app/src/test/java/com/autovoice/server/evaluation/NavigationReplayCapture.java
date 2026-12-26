@@ -343,7 +343,7 @@ final class NavigationReplayCapture {
 
     private McpSkillRegistry registry() {
         var config = new SkillConfig("test","test","","llm","","","","",true,1,List.of("navigation"));
-        var platform = new SkillPlatformClient(new OkHttpClient(),"","") {
+        var platform = new SkillPlatformClient("","") {
             public List<SkillConfig> fetchEnabled() { return List.of(config); }
             public String fetchSystemPrompt() { return "offline"; }
             public String fetchChatSystemPrompt() { return ""; }

@@ -1,5 +1,7 @@
 package com.autovoice.business
 
+import com.autovoice.common.api.ContentOperation
+
 data class TravelGuideSnapshot(
     val turnId: String = "",
     val visible: Boolean = false,
@@ -53,17 +55,18 @@ class TravelGuideSession(
         }
     }
 
-    @Synchronized fun frame(turn: String, segment: String, operation: String, text: String, speech: String? = null) {
+    @Synchronized fun frame(turn: String, segment: String, operation: ContentOperation, text: String, speech: String? = null) {
         if (segmentId != segment || state.turnId != turn) return
         when (operation) {
-            "start" -> started = true
-            "delta" -> if (started && text.isNotEmpty() && text.length <= 24_000 - state.markdown.length) {
+            ContentOperation.START -> started = true
+            ContentOperation.DELTA -> if (started && text.isNotEmpty() && text.length <= 24_000 - state.markdown.length) {
                 update(state.copy(markdown = state.markdown + text))
                 if (state.visible && !speech.isNullOrBlank() && speech.length <= 512)
                     onNarration(turn, speech)
             }
-            "complete" -> if (started) finish()
-            "error" -> finish(text)
+            ContentOperation.COMPLETE -> if (started) finish()
+            ContentOperation.ERROR -> finish(text)
+            ContentOperation.INVALID -> Unit
         }
     }
 

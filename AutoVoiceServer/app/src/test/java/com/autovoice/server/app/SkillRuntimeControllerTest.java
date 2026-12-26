@@ -5,7 +5,6 @@ import com.autovoice.server.contracts.skill.*;
 import com.autovoice.server.navigationcap.*;
 import com.autovoice.server.skillmcp.*;
 import com.fasterxml.jackson.databind.ObjectMapper;
-import okhttp3.OkHttpClient;
 import org.junit.jupiter.api.Test;
 import org.springframework.mock.web.MockHttpServletRequest;
 import java.util.*;
@@ -14,7 +13,7 @@ import static org.mockito.Mockito.*;
 
 class SkillRuntimeControllerTest {
     @Test void vehicleIdIsRejectedBeforeAnyRemoteConnection() {
-        var client = new SkillPlatformClient(new OkHttpClient(), "", "") {
+        var client = new SkillPlatformClient("", "") {
             @Override public List<SkillConfig> fetchEnabled() {
                 return List.of(new SkillConfig("builtin-vehicle", "remote", "", "llm", "https://example.test/mcp",
                         "", "", "[]", true, 1, List.of()));
@@ -31,7 +30,7 @@ class SkillRuntimeControllerTest {
 
     @Test void vehicleReceiptPreservesManifestAndRejectsCrossRangeGrant() throws Exception {
         var config = new java.util.concurrent.atomic.AtomicReference<PlatformConfig>();
-        var client = new SkillPlatformClient(new OkHttpClient(), "", "") {
+        var client = new SkillPlatformClient("", "") {
             @Override public List<SkillConfig> fetchEnabled() { return List.of(); }
             @Override public PlatformConfig fetchPlatformConfig() { return config.get(); }
         };
@@ -80,7 +79,7 @@ class SkillRuntimeControllerTest {
         var revision=new java.util.concurrent.atomic.AtomicInteger(1);
         var loading=new java.util.concurrent.CountDownLatch(1);
         var resume=new java.util.concurrent.CountDownLatch(1);
-        var client=new SkillPlatformClient(new OkHttpClient(),"","") {
+        var client=new SkillPlatformClient("","") {
             @Override public List<SkillConfig> fetchEnabled() {
                 return List.of(new SkillConfig("svc","test","","llm","https://test.invalid",
                         "","","[]",true,revision.get(),List.of()));
@@ -122,7 +121,7 @@ class SkillRuntimeControllerTest {
         var cfg = new SkillConfig("map","test","","llm","https://mcp.amap.com/mcp?key=test-secret",
                 "X-Key","private-value","[]",true,2,List.of("navigation"));
         var configs = new ArrayList<>(List.of(cfg));
-        var client = new SkillPlatformClient(new OkHttpClient(),"","") {
+        var client = new SkillPlatformClient("","") {
             @Override public List<SkillConfig> fetchEnabled() { return configs; }
             @Override public String fetchSystemPrompt() {return "private-prompt";}
             @Override public String fetchChatSystemPrompt() {return "chat";}

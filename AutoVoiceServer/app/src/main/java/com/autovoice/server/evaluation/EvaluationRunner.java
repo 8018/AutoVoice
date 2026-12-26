@@ -159,7 +159,7 @@ final class EvaluationRunner {
         for (var source : m.sources()) {
             if (catalog.put(source.id(),source)!=null) throw new IllegalArgumentException("duplicate source");
         }
-        var platform = new SkillPlatformClient(client,"","") {
+        var platform = new SkillPlatformClient("","") {
             public List<SkillConfig> fetchEnabled() {
                 return catalog.values().stream()
                         .filter(s -> !DeviceActionCatalog.KIND.equals(s.effectiveKind()))

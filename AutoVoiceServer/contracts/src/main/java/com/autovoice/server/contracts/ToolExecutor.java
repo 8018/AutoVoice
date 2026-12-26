@@ -8,6 +8,12 @@ import com.autovoice.server.contracts.FunctionTool.ToolCapability;
  * 抛 RuntimeException 表示工具失败（错误文本由调用方兜底回 LLM）。
  */
 public interface ToolExecutor {
+    /** Tool failure whose public message can be returned to the agent. */
+    class ToolFailure extends RuntimeException {
+        public ToolFailure(String message) { super(message); }
+        public ToolFailure(String message, Throwable cause) { super(message, cause); }
+    }
+
     String execute(String toolName, String argumentsJson);
 
     /** Request-owned optional diagnostic context; legacy executors remain functional interfaces. */

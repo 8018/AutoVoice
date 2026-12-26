@@ -334,7 +334,7 @@ class EvaluationParityTest {
     private static McpSkillRegistry businessRegistry(RuntimeManifest m, JsonNode samples) {
         var source = m.sources().getFirst();
         var config = new SkillConfig(SOURCE,"maps","","llm","","","","",true,1,List.of("navigation"));
-        var platform = new SkillPlatformClient(new OkHttpClient(),"","") {
+        var platform = new SkillPlatformClient("","") {
             public List<SkillConfig> fetchEnabled() { return List.of(config); }
             public String fetchSystemPrompt() { return PROMPT; }
             public String fetchChatSystemPrompt() { return ""; }

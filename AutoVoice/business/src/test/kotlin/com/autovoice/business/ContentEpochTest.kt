@@ -29,18 +29,18 @@ class ContentEpochTest {
                 val port = owner.openContentStreamPort()
                 val epoch = requireNotNull(port.connectionEpoch)
                 val retired = CompletableDeferred<Unit>()
-                val old = port.register(setOf("document_stream")) { retired.complete(Unit) }
+                val old = port.onDocument { retired.complete(Unit) }
                 port.close()
                 port.close()
                 assertNull(port.connectionEpoch)
                 assertThrows(GatewayTransportException::class.java) { port.travelStart("retired", "turn", epoch) }
                 assertThrows(GatewayTransportException::class.java) { port.newsStart("retired", "turn", epoch) }
                 assertThrows(GatewayTransportException::class.java) { port.cancelTurn("retired", "stop", epoch) }
-                assertThrows(GatewayTransportException::class.java) { port.register(setOf("error")) {} }
+                assertThrows(GatewayTransportException::class.java) { port.onNews {} }
                 assertThrows(GatewayTransportException::class.java) { port.onEpochClosed(epoch) { _, _ -> } }
                 owner.openContentStreamPort().use { live ->
                     val received = CompletableDeferred<Unit>()
-                    live.register(setOf("document_stream")) { received.complete(Unit) }
+                    live.onDocument { received.complete(Unit) }
                     live.travelStart("live", "live", epoch)
                     assertEquals("travel_start" to "live", withTimeout(2000) { peer.requests.receive() })
                     peer.content("document_stream", "live", 0, "start", "")
@@ -85,7 +85,7 @@ class ContentEpochTest {
                     assertTrue(runCatching { port.requestAudioTts("wav", "old", "turn", epoch) }
                         .exceptionOrNull() is GatewayTransportException)
                     assertThrows(GatewayTransportException::class.java) { port.requireEpoch() }
-                    assertThrows(GatewayTransportException::class.java) { port.register(setOf("error")) {} }
+                    assertThrows(GatewayTransportException::class.java) { port.onPcm("closed") {} }
                     assertThrows(GatewayTransportException::class.java) { port.onEpochClosed(epoch) { _, _ -> } }
                     assertThrows(GatewayTransportException::class.java) {
                         port.sendPcmTtsRequest("retired", "old", "turn", epoch)

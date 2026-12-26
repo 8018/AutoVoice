@@ -1,4 +1,6 @@
 package com.autovoice.business
+
+import com.autovoice.common.api.ContentOperation
 import com.autovoice.business.api.*
 
 class NewsBriefingSession(
@@ -34,27 +36,27 @@ class NewsBriefingSession(
         task.emit(if (task.body.isEmpty()) "新闻暂不可用" else task.body.toString() + "\n\n内容未完整生成","")
     }
 
-    @Synchronized fun frame(turn: String, segment: String, seq: Int, operation: String, text: String, speech: String?) {
+    @Synchronized fun frame(turn: String, segment: String, seq: Int, operation: ContentOperation, text: String, speech: String?) {
         val task = active?.takeIf { it.id == turn && it.segment == segment } ?: return
         if (seq in 0 until task.next) return
-        if (seq != task.next++ || (seq == 0) != (operation == "start")) return lost()
+        if (seq != task.next++ || (seq == 0) != (operation == ContentOperation.START)) return lost()
         when (operation) {
-            "start" -> if (text.isNotEmpty()) lost()
-            "delta" -> {
+            ContentOperation.START -> if (text.isNotEmpty()) lost()
+            ContentOperation.DELTA -> {
                 if (text.isEmpty() || text.length > 4096 - task.body.length) return lost()
                 task.emit(task.body.append(text).toString(),null)
             }
-            "complete" -> {
+            ContentOperation.COMPLETE -> {
                 if (text.isBlank() || text != task.body.toString() || speech.isNullOrBlank()) return lost()
                 active = null
                 task.emit(text,speech)
             }
-            "error" -> {
+            ContentOperation.ERROR -> {
                 if (text != com.autovoice.safety.ContentRules.REFUSAL) return lost()
                 active = null
                 task.emit(text, text)
             }
-            else -> lost()
+            ContentOperation.INVALID -> lost()
         }
     }
 }

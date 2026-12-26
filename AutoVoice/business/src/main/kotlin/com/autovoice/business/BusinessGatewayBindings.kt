@@ -57,17 +57,10 @@ class BusinessGatewayBindings(
     private fun startNews(segment: String, turn: String) =
         port.newsStart(segment, turn, briefing.bind(news, news::lost))
 
-    private val newsRegistration = port.register(setOf("news_stream")) { message ->
-        fun field(key: String) = message.payload.get(key)?.takeIf { it.isJsonPrimitive }?.asString
-        // The current Android channel does not negotiate conversation-scoped transport.
-        if (field("conversationId") != null) return@register
-        if (field("segmentId")?.startsWith("text-") == true &&
-            field("requestId") != field("utteranceId")) return@register
+    private val newsRegistration = port.onNews { frame ->
         synchronized(news) {
-            if (!briefing.accepts(message.connectionEpoch)) return@register
-            news.frame(field("utteranceId") ?: return@register, field("segmentId") ?: return@register,
-                field("seq")?.toIntOrNull() ?: -1, field("operation").orEmpty(),
-                field("text").orEmpty(), field("speakText"))
+            if (briefing.accepts(frame.connectionEpoch))
+                news.frame(frame.turnId, frame.segmentId, frame.sequence, frame.operation, frame.text, frame.speech)
         }
     }
     val travelGuide: TravelGuideSession = TravelGuideSession(
@@ -75,16 +68,10 @@ class BusinessGatewayBindings(
         cancelStream = { guide.cancel(it, "new_admitted_turn") },
         publish = onGuideChanged,
     )
-    private val documentRegistration = port.register(setOf("document_stream")) { message ->
-        val payload = message.payload
-        val turn = payload.get("utteranceId")?.takeIf { it.isJsonPrimitive }?.asString ?: return@register
-        val segment = payload.get("segmentId")?.takeIf { it.isJsonPrimitive }?.asString ?: return@register
-        if (payload.get("format")?.asString != "text/markdown") return@register
-        val operation = payload.get("operation")?.asString ?: return@register
-        val text = payload.get("text")?.takeIf { it.isJsonPrimitive }?.asString.orEmpty()
-        val speech = payload.get("speakText")?.takeIf { it.isJsonPrimitive && it.asJsonPrimitive.isString }?.asString
+    private val documentRegistration = port.onDocument { frame ->
         synchronized(travelGuide) {
-            if (guide.accepts(message.connectionEpoch)) travelGuide.frame(turn, segment, operation, text, speech)
+            if (guide.accepts(frame.connectionEpoch))
+                travelGuide.frame(frame.turnId, frame.segmentId, frame.operation, frame.text, frame.speech)
         }
     }
 
