@@ -14,7 +14,7 @@ dependencies {
     testImplementation(libs.coroutines.test)
 }
 
-sourceSets.test { resources.srcDir("../../shared/fixtures") }
+apply(from = rootProject.file("../shared/resource-bundles.gradle"))
 
 tasks.test {
     useJUnitPlatform()

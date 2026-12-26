@@ -11,11 +11,13 @@ dependencies {
     testImplementation(libs.junit)
 }
 
-tasks.processTestResources {
+val stageQaFixtures by tasks.registering(Sync::class) {
+    into(layout.buildDirectory.dir("generated/qaFixtures"))
     from("../../docs/qa") {
         include("navigation-acceptance-corpus.json", "weather-skill-cases.json")
     }
 }
+sourceSets.test { resources.srcDir(stageQaFixtures) }
 
 tasks.test {
     useJUnitPlatform()

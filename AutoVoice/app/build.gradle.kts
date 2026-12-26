@@ -163,7 +163,6 @@ android {
         }
     }
     if (amapEnabled) sourceSets.getByName("test").java.srcDir("src/testAmap/kotlin")
-    sourceSets.getByName("test").resources.srcDir("../../shared/fixtures")
 
     testOptions {
         // Jupiter runs the existing tests. Vintage hosts the Robolectric runner in debug.
@@ -173,6 +172,8 @@ android {
         unitTests.isReturnDefaultValues = true
     }
 }
+
+apply(from = rootProject.file("../shared/resource-bundles.gradle"))
 
 androidComponents.onVariants(androidComponents.selector().withFlavor("speechChannel" to "iflytek")) { variant ->
     // The combined vendor AAR also ships AiSound and XTTS. This channel registers IVW and ESR.

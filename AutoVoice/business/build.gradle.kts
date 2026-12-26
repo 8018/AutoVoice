@@ -20,4 +20,4 @@ dependencies {
 
 tasks.test { useJUnitPlatform() }
 
-sourceSets.test { resources.srcDir("../../shared/fixtures") }
+apply(from = rootProject.file("../shared/resource-bundles.gradle"))
