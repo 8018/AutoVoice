@@ -13,19 +13,36 @@ const upstream = new Map([
     "522b6a64fded05bf85e58c06206eafe57ce7d94f3af58c725b17628b481d7890"],
 ]);
 
-function walkSourceFiles(root, dir, out = []) {
+// Only prune outputs at the project that generates them. A Java package can also be named build.
+function generated(dir, name) {
+  const has = file => fs.existsSync(path.join(dir, file));
+  if (name === "build") return has("build.gradle.kts") || has("build.gradle");
+  if (name === "coverage") return has("package.json");
+  return [".git", ".cxx", "node_modules", ".gradle", ".kotlin", ".idea", "__pycache__"].includes(name);
+}
+
+function physicalLines(text) {
+  if (!text) return 0;
+  const breaks = text.match(/\r\n|[\r\n]/g)?.length ?? 0;
+  return breaks + (/[\r\n]$/.test(text) ? 0 : 1);
+}
+
+function walkSourceFiles(root, dir, out = [], source = false) {
   if (!fs.existsSync(dir)) return out;
-  const skipDirs = new Set([".git", ".cxx", "build", "node_modules", ".gradle", ".kotlin", ".idea", "coverage", "__pycache__"]);
   for (const entry of fs.readdirSync(dir, { withFileTypes: true })) {
-    if (skipDirs.has(entry.name) || (dir === root && entry.name === "docs")) continue;
+    if (dir === root && entry.name === "docs") continue;
     const full = path.join(dir, entry.name);
     if (entry.isDirectory()) {
-      walkSourceFiles(root, full, out);
+      if (!source && generated(dir, entry.name)) continue;
+      walkSourceFiles(root, full, out, source || entry.name === "src");
     } else if (entry.isFile()) {
       const rel = path.relative(root, full).replaceAll("\\", "/");
-      if (!/\.(kt|kts|java|groovy|scala|aidl|ts|tsx|mts|cts|py|js|jsx|mjs|cjs|cpp|cc|cxx|c|h|hpp|hxx|inl|rs|go|swift|m|mm|css|scss|sass|less|styl|vue|svelte|html?|sql|sh|ps1|proto|xml|lua)$/i.test(rel)) continue;
-      if (/\/src\/(test|androidTest|testFixtures|testAmap)\//.test(rel)) continue;
-      if (!rel.includes("/src/main/") && /(\.test\.|Test\.kt$|Test\.java$|Tests\.kt$|Tests\.java$)/.test(rel)) continue;
+      if (!/\.(kt|kts|java|groovy|gradle|gn|bat|scala|aidl|ts|tsx|mts|cts|py|js|jsx|mjs|cjs|cpp|cc|cxx|c|h|hpp|hxx|inl|rs|go|swift|m|mm|css|scss|sass|less|styl|vue|svelte|html?|sql|sh|ps1|proto|xml|lua)$/i.test(rel)) continue;
+      // Only the source-set segment is special. A nested package may itself contain src/test.
+      const sourceSet = rel.match(/(?:^|\/)src\/([^/]+)\//)?.[1];
+      if (/^(?:test|androidTest|testFixtures|testAmap)$/.test(sourceSet)) continue;
+      if (!source && /Tests?\.(?:kt|java)$/.test(rel)) continue;
+      if (sourceSet !== "main" && /\.(test|spec)\.[mc]?[tj]sx?$/.test(rel)) continue;
       if (rel.startsWith("tools/") && /(?:^|\/)(?:test_[^/]+\.py|[^/]+IT\.kt)$/.test(rel)) continue;
       out.push({ full, rel });
     }
@@ -56,7 +73,7 @@ export function checkSizeRatchet(root, fail) {
     const content = fs.readFileSync(full, "utf8");
     if (upstream.has(rel) &&
         createHash("sha256").update(content.replaceAll("\r\n", "\n")).digest("hex") === upstream.get(rel)) continue;
-    const lines = content.length === 0 ? 0 : content.split(/\r?\n/).length;
+    const lines = physicalLines(content);
     // Keep the named targets protected if moved, and cover new and renamed
     // collaborators by module. The telemetry wave covers queries, not ingestion.
     const splitService = /^AutoVoiceServer\/(skill-manager|skill-mcp|capability-navigation|gateway)\/src\//.test(rel)

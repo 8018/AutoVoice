@@ -3,6 +3,6 @@
   "defaultMaxLines": 800,
   "description": "One-way complexity ratchet for production source files. Legacy files above 800 lines are frozen at their current physical line count and may only decrease.",
   "exemptions": {
-    "AutoVoice/engine/adapter-firered/src/main/kotlin/com/k2fsa/sherpa/onnx/OfflineRecognizer.kt": 1523
+    "AutoVoice/engine/adapter-firered/src/main/kotlin/com/k2fsa/sherpa/onnx/OfflineRecognizer.kt": 1522
   }
 }
