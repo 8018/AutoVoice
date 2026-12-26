@@ -1,6 +1,6 @@
 package com.autovoice.server.navigationcap;
 
-import com.autovoice.server.contracts.RequestLocation;
+import com.autovoice.server.businesscatalog.context.RequestLocation;
 import com.autovoice.server.contracts.SessionContext;
 import org.junit.jupiter.api.Test;
 

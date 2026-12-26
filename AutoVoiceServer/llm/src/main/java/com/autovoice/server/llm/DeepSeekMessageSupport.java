@@ -1,5 +1,7 @@
 package com.autovoice.server.llm;
 
+import com.autovoice.server.businesscatalog.TurnMessages;
+
 import com.autovoice.server.agentloop.ModelToolPolicy;
 import com.autovoice.server.businesscatalog.SpeakTexts;
 import com.autovoice.server.businesscatalog.VehicleAgentTools;
@@ -10,8 +12,7 @@ import com.autovoice.server.contracts.Reply;
 import com.autovoice.server.contracts.SemanticCandidate;
 import com.autovoice.server.contracts.SessionContext;
 import com.autovoice.server.contracts.SlotValue;
-import com.autovoice.server.contracts.TaskContext;
-import com.autovoice.server.contracts.TurnContext;
+import com.autovoice.server.businesscatalog.context.TaskContext;
 import com.autovoice.server.safety.ContentSafety;
 import com.fasterxml.jackson.databind.JsonNode;
 import com.fasterxml.jackson.databind.ObjectMapper;
@@ -122,7 +123,7 @@ final class DeepSeekMessageSupport {
             prompt += "\n用户询问城市有什么好玩的、景点推荐、一日游或多日游攻略时，必须调用 plan_travel 识别城市和天数。"
                     + "泛问有什么好玩的按一天处理。不要把行程攻略请求识别成导航；不要在这一步写攻略。";
         }
-        prompt += policy.prompt(ModelToolPolicy.Channel.TEXT, ctx, enabledTools) + TurnContext.policy(ctx)
+        prompt += policy.prompt(ModelToolPolicy.Channel.TEXT, ctx, enabledTools) + TurnMessages.policy(ctx)
                 + TaskContext.policy(ctx);
         if (Reply.supportsMarkdown(ctx)) {
             prompt += "\n最终文本回复用 Markdown，短答直接写自然段。长答用二级标题、短段落和加粗重点，"

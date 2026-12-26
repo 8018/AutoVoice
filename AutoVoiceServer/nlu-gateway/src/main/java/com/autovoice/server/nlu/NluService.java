@@ -1,5 +1,8 @@
 package com.autovoice.server.nlu;
 
+import com.autovoice.server.businesscatalog.SemanticPolicy;
+import com.autovoice.server.businesscatalog.TurnMessages;
+
 import com.autovoice.server.climate.ClimateIntent;
 import com.autovoice.server.contracts.NluHit;
 import com.autovoice.server.contracts.TurnContext;
@@ -26,7 +29,7 @@ public interface NluService {
 
     /** Resolve device-owned answers locally. Do not forward private context to the text-only NLU. */
     default CompletableFuture<Optional<NluHit>> validated(String turnId, String text, TurnContext turn) {
-        if (turn != null && turn.deviceNavigationAnswer(turnId, text))
+        if (turn != null && TurnMessages.deviceNavigationAnswer(turn, turnId, text))
             return CompletableFuture.completedFuture(Optional.empty());
         return validated(turnId, text);
     }
@@ -54,7 +57,7 @@ public interface NluService {
                     if (intent.slots() == null) throw new IllegalArgumentException();
                     intent = ClimateIntent.normalizeTarget(intent).orElseThrow(IllegalArgumentException::new);
                 }
-                var action = new SemanticCandidate.Action("action", intent);
+                var action = SemanticPolicy.action(intent);
                 boolean allowed = switch (intent.domain()) {
                     case "climate" -> switch (intent.intent()) {
                         case "apply" -> {

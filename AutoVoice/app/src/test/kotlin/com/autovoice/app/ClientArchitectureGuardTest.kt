@@ -16,34 +16,42 @@ class ClientArchitectureGuardTest {
         repoRoot.resolve("shared/architecture/contracts-freeze.json").readText(),
     ).asJsonObject
 
+    private val uiPackage = Regex("""(?m)^\s*package\s+com\.autovoice\.app\.ui\b""")
+    private val protocol = Regex(
+        """\b(?:com\.google\.gson|okhttp3|retrofit2|org\.json)\s*\.|\b(?:ActionExecutionGateway|ClimateCommandEncoder)\b""" +
+            """|["'](?:domain|intent|operation|slots|actions)\\?["']\s*:""",
+    )
+
+    private fun productionSources(module: String) = androidRoot.resolve("$module/src")
+        .walkTopDown()
+        .onEnter { !it.name.startsWith("test") && !it.name.startsWith("androidTest") }
+        .filter { it.isFile && it.extension in setOf("kt", "java") }
+
     @Test
-    fun uiPackageNeverImportsNetworkOrJsonProtocolLibrariesOutsideFrozenBaseline() {
-        val allowed = freeze.getAsJsonArray("allowedAndroidUiProtocolFiles")
-            .map { it.asString }.toSet()
-        val uiDir = androidRoot.resolve("app/src/main/kotlin/com/autovoice/app/ui")
-        val forbiddenImport = Regex("""^\s*import\s+(com\.google\.gson\.|okhttp3\.|retrofit2\.|com\.autovoice\.business\.ActionExecutionGateway\b)""", RegexOption.MULTILINE)
-        val violations = mutableListOf<String>()
-        uiDir.walkTopDown().filter { it.isFile && it.extension == "kt" }.forEach { file ->
-            val rel = file.relativeTo(repoRoot).invariantSeparatorsPath
-            if (rel in allowed) return@forEach
-            val stripped = stripComments(file.readText())
-            forbiddenImport.findAll(stripped).forEach { match ->
-                violations += "$rel -> ${match.value.trim()}"
-            }
+    fun uiMustUseTypedActionsInEveryProductionSourceSet() {
+        val sources = productionSources("app").map { it to stripComments(it.readText()) }
+            .filter { uiPackage.containsMatchIn(it.second) }.toList()
+        assertTrue(sources.isNotEmpty(), "No production UI sources inspected")
+        val violations = sources.filter { (_, code) -> protocol.containsMatchIn(code) }
+        assertTrue(violations.isEmpty(), "[ARCH-GUARD-A10] Pass typed actions to business: " +
+            violations.map { it.first.relativeTo(repoRoot) })
+        val panel = sources.single { it.first.name == "ClimatePanel.kt" }.second
+        assertTrue(Regex("""\(\s*ClimateAction\s*\)\s*->\s*Unit""").containsMatchIn(panel))
+    }
+
+    @Test
+    fun protocolCheckCoversQualifiedNamesAndInlinePayloads() {
+        for (code in listOf("com.google.gson.Gson()", "okhttp3.Request()", "org.json.JSONObject()",
+            """{"domain":"window"}""", """{\"actions\":[]}""", "ClimateCommandEncoder.encode(action)")) {
+            assertTrue(protocol.containsMatchIn(code), code)
         }
-        assertTrue(
-            violations.isEmpty(),
-            "[ARCH-GUARD-A10] UI files must not import Gson/OkHttp/Retrofit or protocol executors: $violations. " +
-                "Remediation: emit typed UI actions and encode/execute business commands inside :business.",
-        )
     }
 
     @Test
     fun appModuleNeverDirectlyInstantiatesActionExecutionGateway() {
-        val appDir = androidRoot.resolve("app/src/main/kotlin")
         val forbidden = Regex("""\bActionExecutionGateway\b""")
         val violations = mutableListOf<String>()
-        appDir.walkTopDown().filter { it.isFile && it.extension == "kt" }.forEach { file ->
+        productionSources("app").forEach { file ->
             val stripped = stripComments(file.readText())
             if (forbidden.containsMatchIn(stripped)) {
                 violations += file.relativeTo(repoRoot).invariantSeparatorsPath
@@ -58,13 +66,12 @@ class ClientArchitectureGuardTest {
 
     @Test
     fun dmModuleNeverImportsAndroidOrConcreteBusinessPackages() {
-        val dmDir = androidRoot.resolve("dm/src/main/kotlin")
         val forbiddenImport = Regex(
             """^\s*import\s+(android\.|androidx\.|okhttp3\.|retrofit2\.|com\.autovoice\.business\.(climate|window|vehicle|navigation)\.|com\.autovoice\.voicebusiness\.navigation\.)""",
             RegexOption.MULTILINE,
         )
         val violations = mutableListOf<String>()
-        dmDir.walkTopDown().filter { it.isFile && it.extension == "kt" }.forEach { file ->
+        productionSources("dm").forEach { file ->
             val rel = file.relativeTo(repoRoot).invariantSeparatorsPath
             val stripped = stripComments(file.readText())
             forbiddenImport.findAll(stripped).forEach { match ->

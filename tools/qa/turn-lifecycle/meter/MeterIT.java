@@ -1,5 +1,8 @@
 package com.autovoice.server.llm;
 
+import com.autovoice.server.businesscatalog.speech.OnlineSpeechProvider;
+import com.autovoice.server.speechqwenomni.TurnIndex;
+
 import com.autovoice.server.arbitration.*;
 import com.autovoice.server.contracts.*;
 import com.autovoice.server.gateway.SegmentPipeline;

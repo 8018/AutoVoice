@@ -1,8 +1,8 @@
 package com.autovoice.server.app;
 
 import com.autovoice.server.contracts.StageGate;
-import com.autovoice.server.contracts.LocationContextEnricher;
-import com.autovoice.server.contracts.RequestLocation;
+import com.autovoice.server.businesscatalog.context.LocationContextEnricher;
+import com.autovoice.server.businesscatalog.context.RequestLocation;
 import com.autovoice.server.contracts.SessionContext;
 
 import java.util.concurrent.*;

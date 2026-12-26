@@ -5,9 +5,9 @@ import com.autovoice.server.contracts.cost.CostLedger.Service;
 import com.autovoice.server.contracts.cost.CostTicket;
 
 import com.autovoice.server.contracts.Intent;
-import com.autovoice.server.contracts.RealtimeChatProvider;
-import com.autovoice.server.contracts.RealtimeChatSession;
-import com.autovoice.server.contracts.RealtimeChatSink;
+import com.autovoice.server.businesscatalog.speech.RealtimeChatProvider;
+import com.autovoice.server.businesscatalog.speech.RealtimeChatSession;
+import com.autovoice.server.businesscatalog.speech.RealtimeChatSink;
 import com.autovoice.server.contracts.SessionContext;
 import org.springframework.web.socket.WebSocketSession;
 
@@ -51,7 +51,7 @@ final class RealtimeChatBridge implements AutoCloseable {
     private ScheduledFuture<?> expiry;
 
     RealtimeChatBridge(GatewayConnection connection, GatewayDownlink downlink,
-                       com.autovoice.server.contracts.OnlineSpeechProvider online,
+                       com.autovoice.server.businesscatalog.speech.OnlineSpeechProvider online,
                        RealtimeChatProvider standalone, ScheduledExecutorService scheduler) {
         this.connection = connection;
         this.webSocket = connection.session;

@@ -3,7 +3,6 @@ package com.autovoice.server.skillmanager;
 import static com.autovoice.server.skillmanager.SkillPlatformApi.*;
 import static com.autovoice.server.skillmanager.SkillPlatformModel.*;
 
-import com.autovoice.server.contracts.skill.RuntimeManifest;
 import com.fasterxml.jackson.databind.JsonNode;
 import jakarta.servlet.http.Cookie;
 import jakarta.servlet.http.HttpServletRequest;

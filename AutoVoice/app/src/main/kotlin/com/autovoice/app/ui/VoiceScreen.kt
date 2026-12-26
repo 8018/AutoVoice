@@ -1,5 +1,6 @@
 package com.autovoice.app.ui
 
+import com.autovoice.business.climate.ClimateAction
 import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
@@ -56,7 +57,7 @@ fun VoiceScreen(
     onSelectDoa: (Int) -> Unit = {},
     onWeakNetworkChange: (Boolean) -> Unit,
     onSubmitText: (String) -> Boolean,
-    onClimate: (String) -> Unit = {},
+    onClimate: (ClimateAction) -> Unit = {},
     onSaveCurrentNavigationPlace: (SavedPlaceKind) -> Unit,
     onDeleteSavedNavigationPlace: (SavedPlaceKind) -> Unit,
     onConfirmSavedNavigationPlace: (SavedPlaceEdit) -> Unit,

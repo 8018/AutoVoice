@@ -1,5 +1,8 @@
 package com.autovoice.server.evaluation;
 
+import com.autovoice.server.businesscatalog.NavigationTurns;
+import com.autovoice.server.businesscatalog.context.RequestLocation;
+
 import com.autovoice.server.navigationcap.NavigationLocationPolicy;
 import com.autovoice.server.navigationmodel.NavigationModelPolicy;
 import com.autovoice.server.contracts.*;
@@ -150,7 +153,7 @@ class EvaluationParityTest {
                 assertFalse(reply.text().contains("已启动"));
             }
             var continuation = ctx.withAttr(NavigationTurns.INPUT,new NavigationTurns.Input("t2",
-                    new NavigationTurns.Base("n",2,"i"),"choice"));
+                    new Reply.NavigationBase("n",2,"i"),"choice"));
             assertEquals("text",service.complete(continuation,"第二个","u2",
                     (text,c) -> { throw new AssertionError("must not search"); }).join().kind());
         }

@@ -11,6 +11,22 @@ class SkillRoutingPolicyTest {
         return SkillRoutingPolicy.route(input, ctx);
     }
 
+    @Test void exclusionsPreserveBuiltinDefaultsAndAlsoBlockCustomAndInheritedMatches() {
+        var rules = List.of(
+                new SkillRoutingPolicy.RouteMatcher("weather", "w", "天气",
+                        new SkillRouter.RoutingSpec(List.of(), List.of("室内"), true)),
+                new SkillRoutingPolicy.RouteMatcher("food", "f", "美食",
+                        new SkillRouter.RoutingSpec(List.of("美食"), List.of("菜谱"), true)));
+        var ctx = new SkillRouter.Context("c", "c", "food", true, "推荐美食",
+                false, false, null, null, List.of("weather", "food"));
+        assertEquals("weather", SkillRoutingPolicy.route("明天天气如何", ctx, rules).range());
+        assertEquals(SkillRouter.Kind.NONE, SkillRoutingPolicy.route("室内温度", ctx, rules).kind());
+        assertEquals("food", SkillRoutingPolicy.route("推荐美食", ctx, rules).range());
+        assertEquals(SkillRouter.Kind.NONE, SkillRoutingPolicy.route("推荐美食菜谱", ctx, rules).kind());
+        assertEquals(SkillRouter.Kind.NONE, SkillRoutingPolicy.route("那菜谱呢", ctx, rules).kind());
+        assertEquals("follow_up", SkillRoutingPolicy.route("那川菜呢", ctx, rules).reason());
+    }
+
     @Test void comparisonUsesWeatherButQuotedQuestionsDoNot() {
         var input = "明天苏州和杭州哪儿暖和？按最高温比。";
         assertEquals("weather", route(input, SkillRouter.Context.EMPTY).range());

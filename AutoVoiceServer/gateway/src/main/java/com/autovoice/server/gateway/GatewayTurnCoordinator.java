@@ -1,34 +1,21 @@
 package com.autovoice.server.gateway;
 
 import com.autovoice.server.contracts.BusinessDialogue;
-import com.autovoice.server.contracts.DecisionEntry;
-import com.autovoice.server.contracts.OnlineAsrSink;
 import com.autovoice.server.contracts.OnlineAudioSink;
 import com.autovoice.server.contracts.OperationSink;
-import com.autovoice.server.contracts.OnlineSpeechProvider;
-import com.autovoice.server.contracts.OnlineSpeechResult;
+import com.autovoice.server.businesscatalog.speech.OnlineSpeechProvider;
 import com.autovoice.server.contracts.OnlineSpeechStream;
-import com.autovoice.server.contracts.Reply;
-import com.autovoice.server.contracts.RequestLocation;
+import com.autovoice.server.businesscatalog.context.RequestLocation;
 import com.autovoice.server.contracts.SessionContext;
 import com.autovoice.server.contracts.telemetry.TelemetryRecorder;
 import com.autovoice.server.nlu.NluService;
-import com.autovoice.server.safety.ContentSafety;
-import com.fasterxml.jackson.core.type.TypeReference;
-import com.fasterxml.jackson.databind.ObjectMapper;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
-import org.springframework.web.socket.WebSocketSession;
 
 import java.nio.ByteBuffer;
-import java.util.LinkedHashMap;
 import java.util.concurrent.RejectedExecutionException;
 import java.util.Map;
 import java.util.Objects;
-import java.util.UUID;
-import java.util.concurrent.CompletableFuture;
-import java.util.concurrent.ConcurrentHashMap;
-import java.util.concurrent.ConcurrentMap;
 import java.util.concurrent.ScheduledExecutorService;
 import java.util.concurrent.TimeUnit;
 import java.util.concurrent.atomic.AtomicBoolean;
@@ -44,17 +31,13 @@ import java.util.concurrent.atomic.AtomicBoolean;
 final class GatewayTurnCoordinator {
 
     private static final Logger LOG = LoggerFactory.getLogger(GatewayTurnCoordinator.class);
-    private static final ObjectMapper MAPPER = new ObjectMapper();
-    private static final long TURN_CACHE_TTL_MS = TimeUnit.MINUTES.toMillis(2);
 
     private final GatewayDownlink downlink;
     private final OnlineSpeechProvider online;
-    private final NluService nlu;
     private final GatewayTextEndpoint textEndpoint;
     private final GatewayStreamEndpoint streams;
     private final GatewayHandshakeHandler connections;
     private final GatewayDialogueEndpoint dialogueEndpoint;
-    private final BusinessDialogue businessDialogue;
     private final GatewayInputContext inputContext;
     private final ScheduledExecutorService scheduler;
     private final TelemetryRecorder recorder;
@@ -64,10 +47,8 @@ final class GatewayTurnCoordinator {
     private volatile boolean draining;
     private final long drainTimeoutMs;
 
-    /** Short-lived duplicate marker. Duplicate turns are rejected; business replies are never replayed. */
-    private final ConcurrentMap<TurnKey, Long> completedTurns = new ConcurrentHashMap<>();
-    /** Accepted explicit text IDs are never replayed, including after reconnect. */
-    private final ConcurrentMap<TurnKey, Long> acceptedTextRequests = new ConcurrentHashMap<>();
+    private final GatewayTurnRetention retention;
+    private final GatewaySegmentProcessor processor;
 
     private GatewayConnection.Owner claim(GatewayConnection st, TurnRef ref, SessionContext context,
                                           TurnOutputPermit permit, boolean legacy) {
@@ -83,12 +64,13 @@ final class GatewayTurnCoordinator {
                            long drainTimeoutMs, int maxAudioBytes) {
         this.downlink = downlink;
         this.online = online;
-        this.nlu = nlu;
         this.textEndpoint = textEndpoint;
         this.streams = streams;
         this.connections = connections;
         this.dialogueEndpoint = dialogueEndpoint;
-        this.businessDialogue = businessDialogue;
+        this.retention = new GatewayTurnRetention(scheduler);
+        this.processor = new GatewaySegmentProcessor(downlink, textEndpoint, streams, connections, businessDialogue,
+                nlu, retention, (st, ref) -> confirm(st, ref, TurnAdmission.Evidence.FINAL_ASR));
         this.inputContext = new GatewayInputContext(downlink, businessDialogue);
         this.recorder = recorder;
         this.scheduler = scheduler;
@@ -117,8 +99,7 @@ final class GatewayTurnCoordinator {
     /** Bean 销毁：释放全局重复轮标记。 */
     void close() {
         draining = true;
-        completedTurns.clear();
-        acceptedTextRequests.clear();
+        retention.clear();
     }
 
     /** 二进制帧：优先交给实时聊天会话，否则累积到当前 audio_start 建立的 PCM 段。 */
@@ -159,20 +140,6 @@ final class GatewayTurnCoordinator {
         }
     }
 
-    // Admission can retire before the writer claims the result. Owners survive both phases.
-    private static boolean inFlight(GatewayConnection st, String id, String segment, String request) {
-        if (id == null || segment == null || segment.isBlank()) return false;
-        synchronized (st.turns) {
-            for (var entry : st.owners.entrySet()) {
-                var ref = entry.getKey();
-                if (ref.epoch() == st.epoch && id.equals(ref.utteranceId()) && segment.equals(ref.segmentId())
-                        && Objects.equals(request, ref.requestId()))
-                    return entry.getValue().completion().awaitingCommit();
-            }
-            return false;
-        }
-    }
-
     void sealCapture(GatewayConnection st) {
         synchronized (st.turns) {
             if (st.capture != null) st.capture.sealed = true;
@@ -193,7 +160,7 @@ final class GatewayTurnCoordinator {
                 && Integer.valueOf(1).equals(payload.get("channels"))
                 && "pcm_s16le".equals(payload.get("encoding"));
         synchronized (st.turns) {
-            boolean retry = validSession && validFormat && inFlight(st, id, segment, null);
+            boolean retry = validSession && validFormat && GatewayTurnRetention.inFlight(st, id, segment, null);
             if (retry && st.capture != null && id.equals(st.capture.ref.utteranceId())
                     && segment.equals(st.capture.ref.segmentId())) return;
             sealCapture(st);
@@ -214,7 +181,7 @@ final class GatewayTurnCoordinator {
         }
         boolean legacy = id == null;
         if (legacy) id = "u-" + ++st.segmentSeq;
-        if (completed(st, id)) {
+        if (retention.completed(st, id)) {
             downlink.rejectInput(st, st.ctx, "DUPLICATE_TURN", "turn already completed", segment, null, false);
             return;
         }
@@ -241,7 +208,7 @@ final class GatewayTurnCoordinator {
                 st.owners.put(registration.ref(), owner);
                 previous = st.capture;
                 var trace = new AsrTurnTrace(st.scopeRecorder(recorder), id, providerId,
-                        com.autovoice.server.contracts.NavigationTurns.protects(context));
+                        com.autovoice.server.businesscatalog.NavigationTurns.protects(context));
                 input = new GatewayConnection.Capture(registration.ref(), owner, trace, legacy);
                 st.capture = input;
                 st.anonymous = null;
@@ -289,7 +256,7 @@ final class GatewayTurnCoordinator {
                             documentSink.onDocument(operation, text);
                         }
                     },
-                    asrSink(st, context, input.ref, input.owner.permit(), input.trace));
+                    processor.asrSink(st, context, input.ref, input.owner.permit(), input.trace));
             if (opened == null) {
                 input.trace.useBatch("streaming_unsupported", null);
                 return;
@@ -370,12 +337,6 @@ final class GatewayTurnCoordinator {
         GatewayConnection.cancelStream(input.stream);
     }
 
-    private boolean completed(GatewayConnection st, String id) {
-        var key = new TurnKey(st.deviceId != null ? st.deviceId : st.ctx.sessionId(), id);
-        Long until = completedTurns.get(key);
-        return until != null && until > System.nanoTime();
-    }
-
     /** 显式文本提交：独立于 audio/ASR，但共享本连接的轮次槽与输出许可。 */
     void onTextRequest(GatewayConnection st, Map<String, Object> payload) {
         GatewayTextEndpoint.TextRequest request;
@@ -388,17 +349,16 @@ final class GatewayTurnCoordinator {
                     requestId != null && requestId.length() <= 128 ? requestId : null, true);
             return;
         }
-        if (inFlight(st, request.utteranceId(), request.segmentId(), request.requestId())) return;
-        var key = new TurnKey(st.deviceId != null ? st.deviceId : st.ctx.sessionId(), request.requestId());
-        long token = System.nanoTime();
-        if (acceptedTextRequests.putIfAbsent(key, token) != null) {
+        if (GatewayTurnRetention.inFlight(st, request.utteranceId(), request.segmentId(), request.requestId())) return;
+        var reservation = retention.reserveText(st, request.requestId());
+        if (reservation == null) {
             downlink.rejectInput(st, st.ctx, "DUPLICATE_REQUEST", "request already accepted",
                     request.segmentId(), request.requestId(), true);
             return;
         }
         boolean accepted = false;
         try {
-            if (completed(st, request.utteranceId())) {
+            if (retention.completed(st, request.utteranceId())) {
                 downlink.rejectInput(st, st.ctx, "DUPLICATE_TURN", "turn already completed",
                         request.segmentId(), request.requestId(), true);
                 return;
@@ -447,9 +407,9 @@ final class GatewayTurnCoordinator {
             }
             if (!st.conversationScoped && !st.navigation.proposals() && !st.turnContext) st.ctx = context;
             apply(st, change);
-            schedule(() -> acceptedTextRequests.remove(key, token));
+            retention.release(reservation, true);
         } finally {
-            if (!accepted) acceptedTextRequests.remove(key, token);
+            if (!accepted) retention.release(reservation, false);
         }
     }
 
@@ -567,7 +527,7 @@ final class GatewayTurnCoordinator {
         st.revoke(change);
         for (var slot : change.released()) {
             if (slot.work() != null) slot.work().segment.completion().stopTimer();
-            schedulePermitCleanup(st, slot.ref());
+            retention.schedulePermitCleanup(st, slot.ref());
         }
         var pending = change.start();
         if (pending == null) return;
@@ -592,189 +552,18 @@ final class GatewayTurnCoordinator {
         }
     }
 
-    /**
-     * 工作线程执行段处理：只读快照（不回写当前采集），
-     * Dispatch through the connection writer.
-     * 已全部入队（arbiter 胜方恒先 sink.log 后 complete，迟到者被 CAS 拒绝），drain 无竞态。
-     */
     private void processSegment(GatewayConnection st, SegmentWork work) {
-        WebSocketSession session = st.session;
-        byte[] pcm = work.pcm();
-        SessionContext ctx = work.ctx();
-        String utteranceId = work.utteranceId();
-        String segmentId = work.segmentId();
-        OnlineSpeechStream inputStream = work.inputStream();
         try {
-            if (!work.completion().begin()) {
-                GatewayConnection.cancelStream(inputStream);
-                return;
-            }
-            TurnKey turnKey = new TurnKey(st.deviceId != null ? st.deviceId : st.ctx.sessionId(), utteranceId);
-            Long completedUntil = completedTurns.get(turnKey);
-            if (completedUntil != null && completedUntil > System.nanoTime()) {
-                GatewayConnection.cancelStream(inputStream);
-                if (work.outputPermit().allowsOutput()) {
-                    if (work.textRequest() != null) {
-                        work.completion().error(out -> out.sendTextError(session, ctx, "DUPLICATE_TURN",
-                                "this turn has already completed and will not be replayed",
-                                segmentId, work.textRequest().requestId()));
-                    } else {
-                        work.completion().error(out -> out.sendError(session, ctx, "DUPLICATE_TURN",
-                                "this turn has already completed and will not be replayed", segmentId));
-                    }
-                }
-                return;
-            }
-            if (completedUntil != null) completedTurns.remove(turnKey, completedUntil);
-            var processing = st.processing.apply(work);
-            if (!work.completion().active()) {
-                GatewayConnection.cancelStream(inputStream);
-                return;
-            }
-            SegmentPipeline.SegmentResult result;
-            try {
-                if (work.textRequest() != null) {
-                    if (st.lease != null && !st.lease.revalidate()) return;
-                    result = textEndpoint.process(work.textRequest(), ctx,
-                            work.outputPermit().revoked(),
-                            streams.streamSink(session, st, ctx, work.ref(), work.outputPermit()), nlu, processing.arbiter(), work.deadline());
-                } else {
-                    if (st.lease != null && !st.lease.revalidate()) {
-                        GatewayConnection.cancelStream(inputStream);
-                        return;
-                    }
-                    var output = streams.streamSink(session, st, ctx, work.ref(), work.outputPermit());
-                    CompletableFuture<OnlineSpeechResult> onlineCandidate = null;
-                    if (inputStream != null) {
-                        try {
-                            CompletableFuture<OnlineSpeechResult> streamed = inputStream instanceof OperationSink.Stream owned
-                                    ? owned.finish(OperationSink.documents(output)) : inputStream.finish();
-                            var trace = work.asrTrace();
-                            streamed.whenComplete((value, error) -> {
-                                if (error != null) trace.onFailure(error);
-                            });
-                            onlineCandidate = streamed;
-                        }
-                        catch (RuntimeException error) {
-                            work.asrTrace().onFailure(error);
-                            LOG.warn("streaming ASR finish failed; turn will not be replayed as batch");
-                            onlineCandidate = CompletableFuture.failedFuture(error);
-                        }
-                    }
-                    if (onlineCandidate == null && work.deadline().remainingNanos() == 0) return;
-                    result = processing.pipeline().handleSegment(pcm, ctx, utteranceId, segmentId,
-                            output,
-                            asrSink(st, ctx, work.ref(),
-                                    work.outputPermit(), work.asrTrace()),
-                            onlineCandidate, work.outputPermit().revoked(), work.asrTrace().transcript);
-                }
-            } catch (RuntimeException e) {
-                if (work.textRequest() != null) {
-                    LOG.warn("text request failed: TEXT_PROCESS_FAILED");
-                    if (work.outputPermit().allowsOutput()) {
-                        work.completion().error(out -> out.sendTextError(session, ctx, "TEXT_PROCESS_FAILED",
-                                "text request failed", segmentId, work.textRequest().requestId()));
-                    }
-                    return;
-                }
-                // 防御：pipeline 保证不抛异常；意外失败仍走兜底话术
-                result = SegmentPipeline.timeoutReply();
-            }
-            if (work.deadline().remainingNanos() == 0) return;
-            if (result != null && work.textRequest() == null && result.asrText() != null && !result.asrText().isBlank()) {
-                confirm(st, work.ref(), TurnAdmission.Evidence.FINAL_ASR);
-            }
-            if (result == null || !work.outputPermit().allowsOutput()) {
-                // 会话层已撤销输出：不缓存、不下发决策、不回复；候选仍自然完成。
-                return;
-            }
-            result = GatewayTurnOutputSupport.sanitizeResult(st, work, ctx, result);
-            if (!work.outputPermit().allowsOutput() || st.closed) return;
-            long completedUntilNs = System.nanoTime() + TimeUnit.MILLISECONDS.toNanos(TURN_CACHE_TTL_MS);
-            completedTurns.put(turnKey, completedUntilNs);
-            schedule(() -> completedTurns.remove(turnKey, completedUntilNs));
-            for (DecisionEntry entry : processing.decisions()) {
-                if (!work.outputPermit().allowsOutput() || st.closed) return;
-                downlink.guarded(st.writer, work.ref(), work.outputPermit()::allowsOutput).send(session, "decision", MAPPER.convertValue(entry,
-                        new TypeReference<Map<String, Object>>() {}));
-            }
-            if (result.navigation() != null) {
-                var proposal = result.navigation();
-                work.outputPermit().admit(() -> {
-                    if (!connections.isCurrent(st) || st.closed) return;
-                    if (!st.navigation.proposals()) {
-                        work.completion().error(out -> out.sendError(session,ctx,"UNSUPPORTED_CAPABILITY","proposal not negotiated",segmentId));
-                        return;
-                    }
-                    work.completion().result(out -> out.sendNavigation(session,ctx,proposal,segmentId,
-                            work.textRequest() == null ? null : work.textRequest().requestId(),inputStream != null));
-                });
-                return;
-            }
-            if (!result.streamed() && work.outputPermit().allowsOutput()) {
-                if (result.dialogue() != null) {
-                    var admittedResult = result;
-                    synchronized (st.dialogueGate) {
-                        work.outputPermit().admit(() -> {
-                            if (connections.isCurrent(st) && work.completion().active() && st.dialogueNegotiated
-                                    && businessDialogue.stage(ctx, admittedResult.dialogue())
-                                    && !st.closed && work.outputPermit().allowsOutput()) {
-                                work.completion().result(out -> out.sendReply(session, admittedResult, segmentId,
-                                        work.textRequest() == null ? null : work.textRequest().requestId(), ctx));
-                            }
-                        });
-                    }
-                    return;
-                }
-                var reply = result;
-                work.outputPermit().admit(() -> {
-                    if (!connections.isCurrent(st) || st.closed) return;
-                    if (!work.completion().active()) return;
-                    var delivery = streams.prepareDelivery(st, ctx, utteranceId, segmentId, reply, work.outputPermit());
-                    if (work.outputPermit().allowsOutput())
-                        work.completion().result(out -> out.sendReply(session, delivery, segmentId, work.ref().requestId(), ctx),
-                                work.textRequest() == null && RealtimeChatBridge.entry(delivery));
-                });
-            }
+            processor.process(st, work);
         } finally {
             work.completion().discard();
             apply(st, st.turns.finish(work.ref(), TurnAdmission.Outcome.COMPLETE));
         }
     }
 
-    private void schedule(Runnable cleanup) {
-        try { scheduler.schedule(() -> Thread.startVirtualThread(cleanup), TURN_CACHE_TTL_MS, TimeUnit.MILLISECONDS); }
-        catch (RejectedExecutionException stopped) { LOG.debug("gateway scheduler stopped", stopped); }
-    }
-
-    private void schedulePermitCleanup(GatewayConnection st, TurnRef ref) {
-        var weak = new java.lang.ref.WeakReference<>(st);
-        schedule(() -> {
-            var connection = weak.get();
-            if (connection == null) return;
-            var change = connection.turns.cleanup(ref);
-            if (change.ref() != ref) return;
-            change.wake();
-            connection.travelReady.remove(ref.utteranceId(), change.permit());
-            var owner = connection.owners.remove(ref);
-            if (owner != null) owner.release().getAsBoolean();
-        });
-    }
-
-    private OnlineAsrSink asrSink(GatewayConnection st, SessionContext context,
-                                  TurnRef ref, TurnOutputPermit outputPermit, AsrTurnTrace asrTrace) {
-        return GatewayTurnOutputSupport.createAsrSink(
-                downlink,
-                connections::isCurrent,
-                (conn, turnRef) -> confirm(conn, turnRef, TurnAdmission.Evidence.FINAL_ASR),
-                st, context, ref, outputPermit, asrTrace);
-    }
-
     private static String stringValue(Object value) {
         return value instanceof String text ? text : null;
     }
-
-    private record TurnKey(String ownerId, String utteranceId) {}
 
     record SegmentWork(TurnRef ref, byte[] pcm, SessionContext ctx, String utteranceId, String segmentId,
                        OnlineSpeechStream inputStream, TurnOutputPermit outputPermit,

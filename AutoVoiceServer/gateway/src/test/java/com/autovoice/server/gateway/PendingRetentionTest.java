@@ -1,6 +1,6 @@
 package com.autovoice.server.gateway;
 
-import com.autovoice.server.contracts.OnlineSpeechProvider;
+import com.autovoice.server.businesscatalog.speech.OnlineSpeechProvider;
 import com.autovoice.server.contracts.OnlineSpeechResult;
 import com.autovoice.server.contracts.Reply;
 import com.autovoice.server.contracts.SessionContext;

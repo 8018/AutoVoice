@@ -1,7 +1,7 @@
 package com.autovoice.server.app;
 
 import com.autovoice.server.contracts.SessionContext;
-import com.autovoice.server.contracts.NavigationTurns;
+import com.autovoice.server.businesscatalog.NavigationTurns;
 import com.autovoice.server.skillmcp.RegistrySnapshot;
 import com.autovoice.server.navigation.EvidenceVerifier.Result;
 import com.autovoice.server.navigationmodel.NavigationAttributeSource;

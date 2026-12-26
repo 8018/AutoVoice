@@ -17,6 +17,7 @@ const RANGE_OPTIONS = [
   { value: 'chat', label: '闲聊' },
 ]
 
+const VEHICLE_SOURCE = 'builtin-vehicle'
 const BUILTIN_RANGES = new Set(['weather', 'datetime', 'news', 'car_control', 'chat'])
 const parseTerms = (text: string) => Array.from(new Set(text.split(/[,，\n]/).map(s => s.trim()).filter(Boolean)))
 const formatTerms = (terms?: string[]) => (terms || []).join('，')
@@ -226,7 +227,7 @@ export default function SkillsPage({ workspace, targetId, onSelect, onReload, on
   async function createDraftCandidate() {
     setLocalError(''); setLocalInfo(''); setCandidateResult(null)
     try {
-      const sourceIds = Array.from(new Set(form.bindings.map(b => b.sourceId)))
+      const sourceIds = Array.from(new Set(form.bindings.map(b => b.sourceId).filter(id => id !== VEHICLE_SOURCE)))
       const result = await createCandidate(workspace.activeReleaseSeq || 0, {
         connections: sourceIds, skills: [{ id: form.id, action: 'update' }],
       })
@@ -322,7 +323,7 @@ export default function SkillsPage({ workspace, targetId, onSelect, onReload, on
             {form.range !== 'chat' && <div className="p-card">
               <div className="p-subhead">
                 <h3>路由触发规则</h3>
-                <small>{BUILTIN_RANGES.has(form.range) ? '留空则沿用系统内置路由规则。' : '自定义范围必须填写至少 1 个 2-32 字的触发关键词。'}</small>
+                <small>{BUILTIN_RANGES.has(form.range) && form.range !== 'car_control' ? '留空则沿用系统内置路由规则。' : '此范围必须填写至少 1 个 2-32 字的触发关键词。'}</small>
               </div>
               <label>触发关键词（逗号或换行分隔）
                 <input value={form.routingKeywords} placeholder="如：推荐美食，有什么好吃的，附近咖啡推荐"
@@ -348,9 +349,11 @@ export default function SkillsPage({ workspace, targetId, onSelect, onReload, on
             </div>
             {!tools.length && <p className="p-empty">暂无工具。请先在「工具」页同步工具目录。</p>}
             {tools.map(tool => <label className="p-check p-tool" key={tool.connectionId + '/' + tool.name}>
-              <input type="checkbox" checked={bindingMatches(tool)} onChange={e => toggleTool(tool, e.target.checked)} />
+              <input type="checkbox" checked={bindingMatches(tool)}
+                disabled={tool.connectionId === VEHICLE_SOURCE && form.range !== 'car_control' && !bindingMatches(tool)}
+                onChange={e => toggleTool(tool, e.target.checked)} />
               <span><b>{tool.name}</b> <small>{connectionName(tool.connectionId)} · {tool.connectionId} · rev {tool.revision}</small>
-                <span className="p-tool-desc">{tool.description} {tool.readOnly ? '· 只读' : tool.approvedOperation ? '· 车端动作' : '· 非只读'}</span>
+                <span className="p-tool-desc">{tool.description} {tool.readOnly ? '· 只读' : tool.approvedOperation ? '· 车端动作（仅车控范围）' : '· 非只读'}</span>
                 {form.bindings.some(b => b.sourceId === tool.connectionId && b.toolName === tool.name && b.toolRevision !== tool.revision) &&
                   <span className="p-warn">当前绑定使用旧工具修订，请重新勾选或建立候选更新。</span>}
               </span>

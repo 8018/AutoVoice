@@ -1,13 +1,21 @@
 # AutoVoice 跨 Agent 架构守护与全栈业务解耦实施计划
 
 > [!NOTE]
-> **落地状态（已全部完成并合入 `dev`）**：
+> **历史 PR**
 > - **PR #244**（`e6f8c7a9`）：Stage A（跨 Agent 架构守护底座、`AGENTS.md` / `CLAUDE.md`、`.githooks/pre-commit`、`tools/arch-guard.mjs`、ArchUnit / 客户端架构测试、前端构建期动态注入、CI 独立 `architecture-guard` 门禁）+ Wave D1–D3（`:business`/`:tts` 降级至 `:common:api`、Android `:app` 瘦身、服务端拆出 `:contracts-skill`）。
 > - **PR #246**（`b491a970`）：Wave D4（双端零分裂包）+ Wave D5（`shared/` Gradle Composite Build + 清理 `telemetry-web` v1 死代码）+ Wave D6（5 个服务端超大类拆至 ≤ 800 行）。
 > - **PR #247**（`b2efa8bc`）：Stage B 尾项清零——服务端拆出 `:contracts-invite` / `:business-catalog` 与遥测 v2 归位 `:telemetry`（`:contracts` 收紧至 59 个类型 / 14 个存量具体类）、`AppVoiceAssembly` 解环与 `NavigationRuntime` 瘦身、剩余 7 个超标业务文件拆至 ≤ 800 行（`size-ratchet.json` 业务豁免清零）。
 
+> **本轮复审补充**
+> - D2 将空调操作改为类型化回调，行程编辑状态归入 business。会话集中激活处理器，激活前和关闭后丢弃事件，已进入的调用可以结束。
+> - D3 将核心契约收紧到 35 个顶层类型、零具体类豁免。动作来源限制与上下文提示策略归入 business-catalog，状态由运行模块持有。保留协议字段和仍在使用的 DialogueJson。
+> - D5 覆盖 Android 23、Server 25 和 shared 2 个子项目，检查共享项目的直接消费方和纯 JDK 依赖。CI 检查最终部署包中的前端入口及引用资源。
+> - D6 对下列原始目标类及发布协调器执行 600 行上限。技能管理通过清单、候选、评测和连接组件组合，守护测试检查门面与下游之间的依赖环。
+>
+> 下文保留原始设计方案与历史基线，当前约束以 shared/architecture 和自动化守护为准。
+
 > [!IMPORTANT]
-> **分支规范约束**：严格遵循 [development-workflow.md](../../docs/development-workflow.md)，所有变更从 `dev`（当前基线 `9633582d`）切出独立功能分支、通过全套校验后再以 PR 合入 `dev`，绝不直接向 `dev` 或 `main` 推送。
+> **分支规范约束**：严格遵循 [development-workflow.md](../../docs/development-workflow.md)，所有变更从 `dev` 切出独立功能分支、通过全套校验后再以 PR 合入 `dev`，绝不直接向 `dev` 或 `main` 推送。
 
 ---
 

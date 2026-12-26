@@ -5,7 +5,7 @@ import com.autovoice.server.contracts.TurnContext;
 import com.autovoice.server.contracts.LlmProvider;
 import com.autovoice.server.contracts.OnlineAsrSink;
 import com.autovoice.server.contracts.OnlineAudioSink;
-import com.autovoice.server.contracts.OnlineSpeechProvider;
+import com.autovoice.server.businesscatalog.speech.OnlineSpeechProvider;
 import com.autovoice.server.contracts.OnlineSpeechResult;
 import com.autovoice.server.contracts.Reply;
 import com.autovoice.server.contracts.SessionContext;
@@ -90,12 +90,12 @@ class HybridBusinessChatSpeechProviderTest {
 
     @Test void allBusinessEntriesEnrichBeforeContinuationModelAndSecondaryPlanner() throws Exception {
         long now = System.currentTimeMillis();
-        var location = com.autovoice.server.contracts.RequestLocation.parse(Map.of("version", 1,
+        var location = com.autovoice.server.businesscatalog.context.RequestLocation.parse(Map.of("version", 1,
                 "latitude", 39.9, "longitude", 116.4, "coordinateSystem", "WGS84",
                 "capturedAtEpochMs", now - 1_000, "ageMs", 1_000,
                 "accuracyMeters", 25, "source", "live"), now);
-        var original = com.autovoice.server.contracts.RequestLocation.attach(CTX, location);
-        var enriched = com.autovoice.server.contracts.RequestLocation.attach(CTX, location.enriched(39.901, 116.405, "北京市"));
+        var original = com.autovoice.server.businesscatalog.context.RequestLocation.attach(CTX, location);
+        var enriched = com.autovoice.server.businesscatalog.context.RequestLocation.attach(CTX, location.enriched(39.901, 116.405, "北京市"));
         var contexts = new java.util.concurrent.CopyOnWriteArrayList<SessionContext>();
         var pending = new java.util.concurrent.CopyOnWriteArrayList<CompletableFuture<SessionContext>>();
         var travel = new com.autovoice.server.businesscatalog.TravelGuideProvider() {

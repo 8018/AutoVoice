@@ -9,7 +9,16 @@ import com.autovoice.server.contracts.skill.SkillRouter;
 import com.autovoice.server.contracts.skill.RuntimeManifest;
 import com.autovoice.server.contracts.ToolExecutionTraits;
 import com.autovoice.server.llm.DeepSeekLlmProvider;
+import com.autovoice.server.navigationcap.NavigationCapability;
+import com.autovoice.server.navigationcap.NavigationSearchPolicy;
 import com.autovoice.server.skillmcp.PlatformConfig;
+import com.autovoice.server.skillmcp.ChatSystemPromptStore;
+import com.autovoice.server.skillmcp.DirectToolInjector;
+import com.autovoice.server.skillmcp.McpSkillRegistry;
+import com.autovoice.server.skillmcp.RuntimeReceipt;
+import com.autovoice.server.skillmcp.SkillConfig;
+import com.autovoice.server.skillmcp.SkillPlatformClient;
+import com.autovoice.server.skillmcp.SystemPromptStore;
 import com.autovoice.server.skillmcp.SkillRequestAssembler;
 import com.autovoice.server.skillmcp.SkillRoutingPolicy;
 import com.fasterxml.jackson.databind.JsonNode;
@@ -839,6 +848,20 @@ class SkillPlatformV1Test {
                 && "car_control".equals(t.name()) && t.approvedOperation() && !t.readOnly()));
         assertTrue(service.connections().stream().anyMatch(c -> "builtin-vehicle".equals(c.id())));
 
+        var candidate = vehicleCandidate();
+        assertTrue(candidate.manifest().sources().stream().anyMatch(s -> "builtin-vehicle".equals(s.id())
+                && "device_action".equals(s.effectiveKind())));
+
+        var winPreview = service.preview(new PreviewRequest("打开车窗", Map.of(), candidate.candidateHash(), null));
+        assertEquals("BUSINESS", winPreview.route());
+        assertEquals("car_control", winPreview.range());
+        assertEquals("car-control", winPreview.skillId());
+        assertEquals(List.of("builtin-vehicle/car_control"), winPreview.allowedTools());
+        var acPreview = service.preview(new PreviewRequest("空调温度调到24度", Map.of(), candidate.candidateHash(), null));
+        assertEquals("SYSTEM", acPreview.route());
+    }
+
+    private Candidate vehicleCandidate() {
         var routing = new SkillRouter.RoutingSpec(List.of("车窗", "开窗", "关窗", "摇下"), List.of("空调", "温度"), false);
         var binding = List.of(new ToolBinding("builtin-vehicle", "car_control", 1));
         var examples = List.of(
@@ -848,22 +871,102 @@ class SkillPlatformV1Test {
                 "仅当用户明确要求打开或关闭车窗时调用 car_control，否定句禁止调用。", binding, examples, routing));
 
         var changes = JSON.createObjectNode();
-        changes.putArray("skills").addObject().put("id", "car-control").put("revision", 1);
+        changes.putArray("connections").add("builtin-vehicle");
+        changes.putArray("skills").addObject().put("id", "car-control").put("action", "update");
         var candidate = service.createCandidate(new ChangeRequest(0L, changes)).candidate();
         assertTrue(candidate.blockers().isEmpty(), candidate.blockers().toString());
         assertTrue(candidate.manifest().intact());
-        assertTrue(candidate.manifest().sources().stream().anyMatch(s -> "builtin-vehicle".equals(s.id())
-                && "device_action".equals(s.effectiveKind())));
+        var trial = service.compileTrial(store.latestSkill("car-control"));
+        assertTrue(trial.blockers().isEmpty(), trial.blockers().toString());
+        assertEquals(candidate.manifest().contentHash(), trial.manifest().contentHash());
+        return candidate;
+    }
 
-        // Window command routes to configurable BUSINESS car_control skill with car_control tool.
-        var winPreview = service.preview(new PreviewRequest("打开车窗", Map.of(), candidate.candidateHash(), null));
-        assertEquals("BUSINESS", winPreview.route());
-        assertEquals("car_control", winPreview.range());
-        assertEquals("car-control", winPreview.skillId());
-        assertEquals(List.of("builtin-vehicle/car_control"), winPreview.allowedTools());
+    @Test void externalConnectionCannotShadowBuiltInVehicle() {
+        var error = assertThrows(ResponseStatusException.class, () -> service.saveConnection(new ConnectionInput(
+                "builtin-vehicle", 0, "外部工具", "", "llm", "https://example.test/mcp", "", "", "[]", true, List.of())));
+        assertEquals(400, error.getStatusCode().value());
+        assertNull(store.connection("builtin-vehicle"));
+    }
 
-        // Climate guard still protects AC utterances from misrouting to weather or car-control.
-        var acPreview = service.preview(new PreviewRequest("空调温度调到24度", Map.of(), candidate.candidateHash(), null));
-        assertEquals("SYSTEM", acPreview.route());
+    @Test void weatherCannotBindVehicleEvenThroughLegacyDraft() {
+        var refs = List.of(new ToolBinding("builtin-vehicle", "car_control", 1));
+        assertThrows(ResponseStatusException.class, () -> service.saveSkill(new SkillInput(
+                "unsafe", 0, "weather", "天气", "", "查天气", refs, List.of())));
+        store.insertSkillRevisionIfAbsent(new SkillRevision("unsafe", 1, "weather", "天气", "",
+                "查天气", refs, false, List.of(), "llm"));
+        var trial = service.compileTrial(store.latestSkill("unsafe"));
+        assertTrue(trial.blockers().contains("unapproved_tool:unsafe:builtin-vehicle/car_control"));
+        assertTrue(trial.manifest().grants().stream().flatMap(g -> g.tools().stream()).findAny().isEmpty());
+    }
+
+    private void recordRelease(RuntimeManifest manifest, Long parent, String baseHash, String status) {
+        store.createRelease(manifest.releaseId(), parent, baseHash, manifest.contentHash(), manifest.contentHash(),
+                canonical(manifest), status, null, "test", "admin", "session", null, null, runtime.instanceIds());
+    }
+
+    private RuntimeManifestClient.Receipt installed(String instance, RuntimeManifest manifest) {
+        return new RuntimeManifestClient.Receipt(instance, "active", BUILD, manifest.releaseSeq() + 1,
+                manifest.contentHash(), "", manifest.releaseSeq(), manifest.releaseId());
+    }
+
+    @Test void publishedVehicleCandidateRoundTripsThroughGatewayReceipt() throws Exception {
+        var car = vehicleCandidate().manifest().withRelease(1, "windows");
+        recordRelease(car, null, service.activeManifest().contentHash(), "pending");
+        store.setSetting("platform_desired_manifest", canonical(car));
+        var wire = JSON.writeValueAsBytes(service.runtimePlatformConfig());
+        var config = JSON.readValue(wire, PlatformConfig.class);
+        var client = new SkillPlatformClient(new OkHttpClient(), "", "") {
+            @Override public List<SkillConfig> fetchEnabled() { return List.of(); }
+            @Override public PlatformConfig fetchPlatformConfig() { return config; }
+        };
+        try (var registry = new McpSkillRegistry(client, new DirectToolInjector(), new SystemPromptStore(),
+                new ChatSystemPromptStore(), 60000, 5000, (c,t) -> fail("unexpected MCP connection"),
+                List.of(new NavigationCapability(null, NavigationSearchPolicy.DEFAULT)))) {
+            registry.refresh();
+            var receipt = RuntimeReceipt.from(registry.runtimeState(), "gw-east", BUILD,
+                    car.searchProvider(), car.policy(), car.model());
+            assertEquals("ok", receipt.lastRefreshStatus());
+            assertEquals(car.sources(), receipt.sources());
+            assertEquals(car.contentHash(), receipt.contentHash());
+            assertEquals(car.releaseId(), receipt.releaseId());
+        }
+    }
+
+    @Test void vehicleRollbackAndRecoveryUseCodeCatalogWithoutConnectionRows() {
+        var base = service.activeManifest();
+        var car = vehicleCandidate().manifest().withRelease(1, "windows");
+        recordRelease(car, null, base.contentHash(), "pending");
+        runtime.status = new RuntimeManifestClient.Status("active", List.of(
+                installed("gw-east", car), installed("gw-west", car)));
+        assertEquals("active", service.refreshReceipts(1).status());
+        var failed = base.withRelease(2, "disable");
+        recordRelease(failed, 1L, car.contentHash(), "pending");
+        runtime.status = new RuntimeManifestClient.Status("partial", List.of(
+                installed("gw-east", failed), installed("gw-west", car)));
+        assertEquals("partial", service.refreshReceipts(2).status());
+        var recovery = service.recoverRelease(2, new RecoverRequest(true, "恢复车窗", "admin", "session"));
+        assertEquals("recovering", recovery.status());
+        var restored = service.desiredManifest();
+        assertEquals(car.contentHash(), restored.contentHash());
+        runtime.status = new RuntimeManifestClient.Status("active", List.of(
+                installed("gw-east", restored), installed("gw-west", restored)));
+        assertEquals("active", service.refreshReceipts(3).status());
+        var rollback = service.createRollbackCandidate(1).candidate();
+        assertTrue(rollback.blockers().isEmpty(), rollback.blockers().toString());
+        assertEquals(car.contentHash(), rollback.manifest().contentHash());
+    }
+
+    @Test void rollbackRejectsUnavailableVehicleToolRevision() {
+        var car = vehicleCandidate().manifest();
+        var refs = List.of(new RuntimeManifest.SkillTool("builtin-vehicle", "car_control", 2));
+        var skill = new RuntimeManifest.Skill("car-control", 1, "car_control", "车窗", "控制车窗", refs, false);
+        var incompatible = RuntimeManifest.create("manager", BUILD, 1, 1, "ok", "", "", car.sources(),
+                List.of(), List.of(skill), car.routes(), List.of(new RuntimeManifest.SkillGrant(skill.id(), skill.range(), refs)),
+                car.capabilities(), car.bindings(), car.searchProvider(), car.policy(), car.model(), 1, "old");
+        recordRelease(incompatible, null, service.activeManifest().contentHash(), "active");
+        var blockers = service.createRollbackCandidate(1).candidate().blockers();
+        assertTrue(blockers.contains("rollback_tool_revision_unavailable:car-control:builtin-vehicle/car_control"),
+                blockers.toString());
     }
 }

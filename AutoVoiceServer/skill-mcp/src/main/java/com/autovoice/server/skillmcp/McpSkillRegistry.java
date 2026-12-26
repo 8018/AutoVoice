@@ -9,12 +9,11 @@ import com.autovoice.server.contracts.RequestMemory;
 import com.autovoice.server.contracts.skill.RuntimeManifest;
 import com.autovoice.server.contracts.SessionContext;
 import com.autovoice.server.contracts.skill.SkillRouter;
-import com.autovoice.server.contracts.ToolCapability;
-import com.autovoice.server.contracts.ToolProvider;
+import com.autovoice.server.businesscatalog.tools.ToolCapability;
+import com.autovoice.server.businesscatalog.tools.ToolProvider;
 import com.autovoice.server.contracts.ToolExecutor;
-import com.autovoice.server.contracts.ToolFailure;
+import com.autovoice.server.businesscatalog.tools.ToolFailure;
 import com.autovoice.server.contracts.ToolCallTrace;
-import com.autovoice.server.contracts.TurnContext;
 import com.fasterxml.jackson.databind.ObjectMapper;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
@@ -46,7 +45,7 @@ public final class McpSkillRegistry implements AutoCloseable {
     private static final int SELECTOR_RESULT_LIMIT = 8;
 
     private final SkillPlatformClient client;
-    private final ToolInjector injector;
+    private final RequestToolProjector projector;
     private final SystemPromptStore promptStore;
     private final ChatSystemPromptStore chatPromptStore;
     private final long pollMs;
@@ -71,10 +70,10 @@ public final class McpSkillRegistry implements AutoCloseable {
 
     /** No endpoint, authentication, transport or mutable sessions leave the registry. */
     public record InstalledSource(String id, long revision, String scope, List<String> declarations,
-                                  List<FunctionTool> tools, boolean connected) {}
+                                  List<FunctionTool> tools, boolean connected, String kind) {}
     public record RuntimeState(long version, long createdAtMs, String status, String systemPrompt,
                                List<InstalledSource> sources, List<ToolCapability> capabilities,
-                               Map<String,ToolCapability.Binding> bound) {}
+                               Map<String,ToolCapability.Binding> bound, PlatformConfig platform) {}
     /** Sanitized refusal record; never contains arguments, endpoints or credentials. */
     public record DenialEvent(long atMs, String kind, String name, String reason, String range, String skillId) {}
 
@@ -82,11 +81,11 @@ public final class McpSkillRegistry implements AutoCloseable {
         synchronized (publication) {
             var bound = new LinkedHashMap<String,ToolCapability.Binding>();
             for (var capability : capabilities) {
-                var binding = snapshot.bindings().get(ownerKey("llm",capability.toolName()));
+                var binding = snapshot.bindings().get(RequestToolProjector.ownerKey("llm",capability.toolName()));
                 if (binding != null) bound.put(capability.name(),binding);
             }
             return new RuntimeState(snapshot.version(),snapshot.createdAtMs(),lastRefreshStatus,
-                    snapshot.systemPrompt(),installed,capabilities,Map.copyOf(bound));
+                    snapshot.systemPrompt(),installed,capabilities,Map.copyOf(bound),snapshot.platform());
         }
     }
     private static final Set<String> RESERVED_TOOL_NAMES = Set.of("car_control", "navigate", "exit_dialogue",
@@ -137,7 +136,7 @@ public final class McpSkillRegistry implements AutoCloseable {
                             List<ToolCapability> capabilities, ContentSafetyPolicy safety) {
         this.safety = Objects.requireNonNull(safety);
         this.client = client;
-        this.injector = injector;
+        this.projector = new RequestToolProjector(injector, this::currentSnapshot, this::acquirePublication, this::dispatch);
         this.promptStore = promptStore;
         this.chatPromptStore = chatPromptStore;
         this.pollMs = pollMs < 1 ? 600_000 : pollMs;
@@ -200,6 +199,8 @@ public final class McpSkillRegistry implements AutoCloseable {
         try {
             for (SkillConfig cfg : configs) {
                 if (!cfg.enabled()) continue;
+                if (DeviceActionCatalog.isVehicleSource(cfg.id()))
+                    throw new IllegalArgumentException("reserved device source " + cfg.id());
                 if (next.containsKey(cfg.id())) throw new IllegalArgumentException("duplicate source " + cfg.id());
                 McpToolSession session = null;
                 try {
@@ -213,7 +214,7 @@ public final class McpSkillRegistry implements AutoCloseable {
                 for (String name : tools.keySet()) {
                     if (RESERVED_TOOL_NAMES.contains(name) || capabilities.stream().anyMatch(p -> p.toolName().equals(name)))
                         throw new IllegalArgumentException("reserved tool " + name);
-                    if (nextOwners.putIfAbsent(ownerKey(scope, name), session) != null)
+                    if (nextOwners.putIfAbsent(RequestToolProjector.ownerKey(scope, name), session) != null)
                         throw new IllegalArgumentException("duplicate " + scope + " tool " + name);
                 }
             }
@@ -229,12 +230,12 @@ public final class McpSkillRegistry implements AutoCloseable {
                         if (!tools.containsKey(name)) throw new McpToolException("undeclared source tool " + name);
                         return session.callTool(name, args, gate);
                     });
-                    String key = ownerKey(scope, provider.toolName());
+                    String key = RequestToolProjector.ownerKey(scope, provider.toolName());
                     if (RESERVED_TOOL_NAMES.contains(provider.toolName()) || bindings.putIfAbsent(key, bound) != null
                             || bound.tool().filter(tool -> !tool.name().equals(provider.toolName())).isPresent())
                         throw new IllegalArgumentException("invalid capability binding " + provider.name());
                     bindingSources.put(key, cfg.id());
-                    for (String hidden : bound.internalTools()) nextOwners.remove(ownerKey(scope, hidden), session);
+                    for (String hidden : bound.internalTools()) nextOwners.remove(RequestToolProjector.ownerKey(scope, hidden), session);
                 }
             }
             Set<String> drifted = new LinkedHashSet<>();
@@ -260,7 +261,7 @@ public final class McpSkillRegistry implements AutoCloseable {
                 var session = next.get(c.id());
                 if (nextPlatform.managed()) {
                     var declared = declaredLlm.get(c.id());
-                    if (declared == null || !declared.connected()) continue;
+                    if (declared == null || !declared.connected() || DeviceActionCatalog.KIND.equals(declared.effectiveKind())) continue;
                     var verifiedTools = declared.tools().stream().filter(t -> {
                         String key = declared.id() + "/" + t.name();
                         if (drifted.contains(key) || session == null) return false;
@@ -270,10 +271,10 @@ public final class McpSkillRegistry implements AutoCloseable {
                     }).toList();
                     projectionList.add(new InstalledSource(declared.id(), declared.revision(), declared.scope(),
                             declared.declarations(), verifiedTools, session != null && !verifiedTools.isEmpty()
-                            || session != null && declared.tools().isEmpty()));
+                            || session != null && declared.tools().isEmpty(), declared.kind()));
                 } else {
                     projectionList.add(new InstalledSource(c.id(), c.updatedAt(), c.normalizedScope(), c.capabilities(),
-                            session == null ? List.of() : List.copyOf(session.tools().values()), session != null));
+                            session == null ? List.of() : List.copyOf(session.tools().values()), session != null, null));
                 }
             }
             if (nextPlatform.managed()) {
@@ -284,7 +285,7 @@ public final class McpSkillRegistry implements AutoCloseable {
                                     && DeviceActionCatalog.matches(declared.id(), t))
                             .toList();
                     projectionList.add(new InstalledSource(declared.id(), declared.revision(), declared.scope(),
-                            declared.declarations(), verifiedTools, !verifiedTools.isEmpty()));
+                            declared.declarations(), verifiedTools, !verifiedTools.isEmpty(), declared.kind()));
                 }
             }
             var projection = List.copyOf(projectionList);
@@ -324,275 +325,22 @@ public final class McpSkillRegistry implements AutoCloseable {
         synchronized (publication) { return snapshot.acquire(); }
     }
 
-    public List<FunctionTool> enabledToolSpecs() { return specs(snapshot, "llm", null); }
-    public List<FunctionTool> enabledChatToolSpecs() { return specs(snapshot, "chat", null); }
+    public List<FunctionTool> enabledToolSpecs() { return projector.specs(snapshot, "llm", null); }
+    public List<FunctionTool> enabledChatToolSpecs() { return projector.specs(snapshot, "chat", null); }
 
-    private List<FunctionTool> specs(RegistrySnapshot current, String scope, Set<String> allowed) {
-        List<FunctionTool> raw = rawToolSpecs(current, scope, allowed);
-        List<FunctionTool> visible = new ArrayList<>(injector.inject(raw));
-        if (allowed == null || current.bindings().isEmpty()) {
-            current.bindings().forEach((key, binding) -> {
-                if (key.startsWith(ownerKey(scope, "")) && binding.alwaysDirect()) {
-                    binding.tool().filter(tool -> visible.stream().noneMatch(t -> t.name().equals(tool.name())))
-                            .ifPresent(visible::add);
-                }
-            });
+    private RequestToolProjector.Publication acquirePublication() {
+        synchronized (publication) {
+            return new RequestToolProjector.Publication(snapshot, snapshot.acquire());
         }
-        return ToolSchemaCompactor.compact(visible);
     }
 
     public ToolProvider requestTools(String scope, List<FunctionTool> builtins, String defaultPrompt) {
-        return requestTools(scope, builtins, defaultPrompt, null);
+        return projector.requestTools(scope, builtins, defaultPrompt);
     }
 
-    /**
-     * @param explicitSkill when set (single-skill workspace/evaluation), pins the selected skill;
-     *                      full-path calls leave it null and use deterministic routing.
-     */
     public ToolProvider requestTools(String scope, List<FunctionTool> builtins, String defaultPrompt,
                                      String explicitSkill) {
-        if (!Set.of("llm", "chat").contains(scope)) throw new IllegalArgumentException("unknown scope");
-        var fixed = List.copyOf(builtins);
-        return new ToolProvider() {
-            private List<FunctionTool> combineLegacy(RegistrySnapshot current) {
-                List<FunctionTool> result = new ArrayList<>(fixed);
-                current.bindings().forEach((key, binding) -> {
-                    if (key.startsWith(ownerKey(scope, ""))) {
-                        var suppressed = binding.suppressedBuiltins();
-                        result.removeIf(tool -> suppressed.contains(tool.name()));
-                    }
-                });
-                result.addAll(specs(current, scope, null));
-                return result;
-            }
-            /** System route keeps only trusted builtins and capability facades, never configurable skill tools. */
-            private List<FunctionTool> combineSystem(RegistrySnapshot current) {
-                List<FunctionTool> result = new ArrayList<>(fixed);
-                current.bindings().forEach((key, binding) -> {
-                    if (key.startsWith(ownerKey(scope, ""))) {
-                        var suppressed = binding.suppressedBuiltins();
-                        result.removeIf(tool -> suppressed.contains(tool.name()));
-                        if (binding.alwaysDirect()) {
-                            binding.tool().filter(tool -> result.stream().noneMatch(t -> t.name().equals(tool.name())))
-                                    .ifPresent(result::add);
-                        }
-                    }
-                });
-                return ToolSchemaCompactor.compact(result);
-            }
-            private Set<String> systemAllowed(RegistrySnapshot current) {
-                Set<String> result = new LinkedHashSet<>();
-                current.bindings().forEach((key, binding) -> {
-                    if (key.startsWith(ownerKey(scope, "")) && binding.alwaysDirect()) {
-                        String source = current.bindingSource(key);
-                        String tool = key.substring(ownerKey(scope, "").length());
-                        if (source != null) result.add(source + "/" + tool);
-                    }
-                });
-                return result;
-            }
-            @Override public List<FunctionTool> enabledTools() {
-                var current = snapshot;
-                if (!current.managed()) return combineLegacy(current);
-                if ("llm".equals(scope)) {
-                    var available = availableTools(current, scope);
-                    Set<String> keys = new LinkedHashSet<>();
-                    for (var grant : current.platform().grants()) if (grant != null)
-                        for (var ref : grant.tools()) if (available.containsKey(ref.key())) keys.add(ref.key());
-                    return specs(current, scope, keys);
-                }
-                var available = availableTools(current, scope);
-                Set<String> keys = new LinkedHashSet<>(available.keySet());
-                List<FunctionTool> chatTools = new ArrayList<>(fixed);
-                for (var tool : specs(current, scope, keys))
-                    if (chatTools.stream().noneMatch(t -> t.name().equals(tool.name()))) chatTools.add(tool);
-                return chatTools;
-            }
-            @Override public Request open(ToolExecutor ignored, java.util.function.Supplier<String> unused) {
-                return open(ignored, unused, null);
-            }
-            @Override public Request open(ToolExecutor ignored, java.util.function.Supplier<String> unused,
-                                          ToolCapability.Invocation invocation) {
-                return open(ignored, unused, invocation, null, null);
-            }
-            @Override public Request open(ToolExecutor ignored, java.util.function.Supplier<String> unused,
-                                          ToolCapability.Invocation invocation, String input, SessionContext context) {
-                RegistrySnapshot current;
-                RegistrySnapshot.Lease lease;
-                synchronized (publication) {
-                    current = snapshot;
-                    lease = current.acquire();
-                }
-                try {
-                    String prompt;
-                    List<FunctionTool> visible;
-                    Set<String> allowed;
-                    SkillRouter.Decision decision;
-                    String selectedRange = SkillRouter.RANGE_NONE;
-                    String selectedSkill = "";
-                    if (!current.managed()) {
-                        prompt = "chat".equals(scope) ? current.chatSystemPrompt() : current.systemPrompt();
-                        visible = combineLegacy(current);
-                        allowed = null;
-                        decision = null;
-                    } else if ("chat".equals(scope)) {
-                        var assembled = assembleChat(current, defaultPrompt);
-                        prompt = assembled.prompt().isBlank() ? defaultPrompt : assembled.prompt();
-                        List<FunctionTool> combined = new ArrayList<>(fixed);
-                        for (var tool : assembled.tools())
-                            if (combined.stream().noneMatch(t -> t.name().equals(tool.name()))) combined.add(tool);
-                        visible = applyInjector(current, combined);
-                        allowed = Set.copyOf(assembled.allowedKeys());
-                        decision = assembled.decision();
-                        selectedRange = assembled.range();
-                        selectedSkill = assembled.skillId();
-                    } else {
-                        var assembled = assembleBusiness(current, input, context, defaultPrompt, explicitSkill);
-                        decision = assembled.decision();
-                        selectedRange = assembled.range();
-                        selectedSkill = assembled.skillId();
-                        if (decision.kind() == SkillRouter.Kind.SYSTEM) {
-                            prompt = assembled.prompt().isBlank() ? defaultPrompt : assembled.prompt();
-                            visible = combineSystem(current);
-                            allowed = systemAllowed(current);
-                            if (invocation != null && invocation.requestedSystemTool().isPresent()) {
-                                String requested = invocation.requestedSystemTool().orElseThrow();
-                                visible = visible.stream().filter(t -> requested.equals(t.name())).toList();
-                                allowed = allowed.stream().filter(key -> key.endsWith("/" + requested))
-                                        .collect(java.util.stream.Collectors.toUnmodifiableSet());
-                            }
-                        } else {
-                            prompt = assembled.prompt().isBlank() ? defaultPrompt : assembled.prompt();
-                            visible = applyInjector(current, assembled.tools());
-                            allowed = Set.copyOf(assembled.allowedKeys());
-                        }
-                    }
-                    final String fixedPrompt = prompt == null ? (defaultPrompt == null ? "" : defaultPrompt) : prompt;
-                    final Set<String> fixedAllowed = allowed;
-                    final SkillRouter.Decision fixedDecision = decision;
-                    final String fixedRange = selectedRange;
-                    final String fixedSkill = selectedSkill;
-                    var executor = McpToolExecutor.traced((name, args, trace) -> {
-                        try (var worker = lease.retain()) {
-                            return dispatch(current, scope, name, args, trace, invocation, fixedAllowed,
-                                    fixedRange, fixedSkill);
-                        }
-                    });
-                    return new Request(visible, executor, fixedPrompt.isBlank() && defaultPrompt != null
-                            ? defaultPrompt : fixedPrompt, lease::close,
-                            fixedDecision != null && "llm".equals(scope) ? 0.0 : null);
-                } catch (RuntimeException | Error e) {
-                    lease.close();
-                    throw e;
-                }
-            }
-        };
-    }
-
-    private List<FunctionTool> applyInjector(RegistrySnapshot current, List<FunctionTool> selected) {
-        // Filtering happens before the dynamic injector; the selector only sees this list.
-        return ToolSchemaCompactor.compact(injector.inject(List.copyOf(selected)));
-    }
-
-    private SkillRequestAssembler.Request assembleChat(RegistrySnapshot current, String defaultPrompt) {
-        var platform = current.platform();
-        var available = availableTools(current, "chat");
-        return SkillRequestAssembler.assemble("chat", "", null, platform.businessPrompt(), platform.chatPrompt(),
-                defaultPrompt, platform.skills(), platform.routes(), platform.grants(), platform.chatSources(), available);
-    }
-
-    private SkillRequestAssembler.Request assembleBusiness(RegistrySnapshot current, String input,
-                                                            SessionContext context, String defaultPrompt,
-                                                            String explicitSkill) {
-        var platform = current.platform();
-        var available = availableTools(current, "llm");
-        var routeContext = routeContext(current, input, context, explicitSkill);
-        return SkillRequestAssembler.assemble("llm", input == null ? "" : input, routeContext,
-                platform.businessPrompt(), "", defaultPrompt, platform.skills(), platform.routes(),
-                platform.grants(), platform.sources(), available);
-    }
-
-    private static SkillRouter.Context routeContext(RegistrySnapshot current, String input,
-                                                    SessionContext context, String explicitSkill) {
-        if (context != null && context.attrs().get(SkillRequestAssembler.ROUTE_CONTEXT_ATTR) instanceof SkillRouter.Context c)
-            return c;
-        String conversation = "";
-        String previousConversation = "";
-        String previousInput = "";
-        if (context != null) {
-            Object conv = context.attrs().get("conversationId");
-            conversation = conv != null ? String.valueOf(conv) : Objects.toString(context.sessionId(), "");
-            previousConversation = conversation;
-            if (context.attrs().get(RequestMemory.FIELD) instanceof RequestMemory memory) {
-                previousConversation = memory.conversationId();
-                if (!memory.turns().isEmpty()) previousInput = memory.turns().get(memory.turns().size() - 1).userText();
-            } else {
-                var turn = TurnContext.from(context);
-                if (turn != null && !turn.history().isEmpty())
-                    previousInput = turn.history().get(turn.history().size() - 1).user();
-            }
-        }
-        String previousRange = "";
-        if (!previousInput.isBlank()) {
-            var matchers = SkillRoutingPolicy.fromManifest(current.platform().skills(), current.platform().routes());
-            var prior = SkillRoutingPolicy.route(previousInput, new SkillRouter.Context(previousConversation,
-                    previousConversation, "", false, "", false, false, null, null, List.of()), matchers);
-            previousRange = prior.business() ? prior.range() : "";
-        }
-        boolean contextValid = !previousInput.isBlank() && !conversation.isBlank()
-                && conversation.equals(previousConversation);
-        String explicitRange = null;
-        String skillId = explicitSkill != null && !explicitSkill.isBlank() ? explicitSkill : null;
-        if (skillId == null && context != null) {
-            Object attr = context.attrs().get("explicitSkillId");
-            if (attr == null) attr = context.attrs().get("skillId");
-            if (attr != null && !String.valueOf(attr).isBlank()) skillId = String.valueOf(attr);
-        }
-        if (skillId != null) {
-            var skill = current.platform().skill(skillId).orElse(null);
-            if (skill != null) explicitRange = skill.range();
-        }
-        if (explicitRange == null && context != null) {
-            Object attr = context.attrs().get("explicitRange");
-            if (attr == null) attr = context.attrs().get("skillRange");
-            if (attr != null && SkillRouter.isSupportedRange(String.valueOf(attr)))
-                explicitRange = SkillRouter.normalizeRange(String.valueOf(attr));
-        }
-        var invocation = ToolCapability.Invocation.from(context);
-        boolean chatEvent = context != null && Boolean.TRUE.equals(context.attrs().get("chatEvent"));
-        return new SkillRouter.Context(conversation, previousConversation, previousRange, contextValid,
-                previousInput, invocation != null && invocation.requestedSystemTool().isPresent(),
-                chatEvent, explicitRange, skillId, List.of());
-    }
-
-    private static Map<String, FunctionTool> availableTools(RegistrySnapshot current, String scope) {
-        Map<String, FunctionTool> result = new LinkedHashMap<>();
-        if (!current.managed()) return result;
-        var sources = "chat".equals(scope) ? current.platform().chatSources() : current.platform().sources();
-        for (var source : sources) {
-            if (!source.connected() || !scope.equals(source.scope())) continue;
-            if (DeviceActionCatalog.KIND.equals(source.effectiveKind())) {
-                for (var tool : source.tools()) {
-                    String key = source.id() + "/" + tool.name();
-                    if (current.driftedTools().contains(key)) continue;
-                    if (!DeviceActionCatalog.matches(source.id(), tool)) continue;
-                    result.put(key, tool);
-                }
-                continue;
-            }
-            var session = current.sessions().get(source.id());
-            if (session == null) continue;
-            for (var tool : source.tools()) {
-                String key = source.id() + "/" + tool.name();
-                if (current.driftedTools().contains(key)) continue;
-                var discovered = session.tools().get(tool.name());
-                if (discovered == null) continue;
-                if (!Objects.equals(discovered.description(), tool.description())
-                        || !Objects.equals(discovered.parametersJson(), tool.parametersJson())) continue;
-                result.put(key, tool);
-            }
-        }
-        return result;
+        return projector.requestTools(scope, builtins, defaultPrompt, explicitSkill);
     }
 
     public String callTool(String name, String args) { return callTool("llm", name, args); }
@@ -671,7 +419,7 @@ public final class McpSkillRegistry implements AutoCloseable {
         } catch (IOException ignored) {
             // Argument shape is validated by target tool; non-object JSON is rejected below.
         }
-        var key = ownerKey(scope, name);
+        var key = RequestToolProjector.ownerKey(scope, name);
         var bound = current.bindings().get(key);
         var owner = current.toolOwners().get(key);
         String ownerSource = bound != null ? current.bindingSource(key)
@@ -736,15 +484,7 @@ public final class McpSkillRegistry implements AutoCloseable {
     }
 
     private String searchTools(RegistrySnapshot current, String scope, String argumentsJson, Set<String> allowed) {
-        return McpToolSearchSupport.searchTools(JSON, rawToolSpecs(current, scope, allowed), argumentsJson);
-    }
-
-    private List<FunctionTool> rawToolSpecs(RegistrySnapshot current, String scope, Set<String> allowed) {
-        return McpToolSearchSupport.rawToolSpecs(current, scope, allowed, McpSkillRegistry::availableTools);
-    }
-
-    private static String ownerKey(String scope, String toolName) {
-        return scope + "\u0000" + toolName;
+        return McpToolSearchSupport.searchTools(JSON, RequestToolProjector.rawToolSpecs(current, scope, allowed), argumentsJson);
     }
 
     public long lastRefreshMs() {

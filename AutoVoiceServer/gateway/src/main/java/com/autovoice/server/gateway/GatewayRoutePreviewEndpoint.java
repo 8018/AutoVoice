@@ -1,7 +1,7 @@
 package com.autovoice.server.gateway;
 
-import com.autovoice.server.contracts.NavigationRoutePreview;
-import com.autovoice.server.contracts.NavigationRoutePreview.*;
+import com.autovoice.server.businesscatalog.NavigationRoutePreview;
+import com.autovoice.server.businesscatalog.NavigationRoutePreview.*;
 import com.autovoice.server.contracts.SessionContext;
 import com.fasterxml.jackson.core.type.TypeReference;
 import com.fasterxml.jackson.databind.ObjectMapper;

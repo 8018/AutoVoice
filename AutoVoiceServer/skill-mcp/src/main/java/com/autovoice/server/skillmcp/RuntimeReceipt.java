@@ -1,0 +1,43 @@
+package com.autovoice.server.skillmcp;
+
+import com.autovoice.server.businesscatalog.tools.ToolCapability;
+import com.autovoice.server.contracts.FunctionTool;
+import com.autovoice.server.contracts.skill.RuntimeManifest;
+import java.util.ArrayList;
+import java.util.Map;
+
+/** Build an attestation from one immutable publication, without looking up live connections. */
+public final class RuntimeReceipt {
+    private RuntimeReceipt() {}
+
+    public static RuntimeManifest from(McpSkillRegistry.RuntimeState state, String instance, String build,
+                                       String provider, Map<String, Integer> policy, String model) {
+        var sources = new ArrayList<RuntimeManifest.Source>();
+        var bindings = new ArrayList<RuntimeManifest.Binding>();
+        for (var source : state.sources()) {
+            var features = new java.util.TreeSet<String>();
+            for (var capability : state.capabilities()) {
+                if (!capability.accepts(source.id(),source.scope(),source.declarations())) continue;
+                var binding = state.bound().get(capability.name());
+                if (binding != null) features.addAll(binding.features());
+                var missing = capability.descriptor().missingTools(source.tools().stream().map(FunctionTool::name).toList());
+                boolean ready = binding != null && binding.tool().isPresent();
+                bindings.add(new RuntimeManifest.Binding(source.id(),source.scope(),capability.name(),
+                        capability.toolName(),ready ? "active" : "missing_tools",missing,
+                        binding == null ? java.util.List.of() : java.util.List.copyOf(binding.internalTools())));
+            }
+            var sortedTools = source.tools().stream().sorted(java.util.Comparator.comparing(FunctionTool::name)).toList();
+            sources.add(new RuntimeManifest.Source(source.id(),source.revision(),source.scope(),source.declarations(),
+                    sortedTools,source.connected(),java.util.List.copyOf(features),source.kind()));
+        }
+        sources.sort(java.util.Comparator.comparing(RuntimeManifest.Source::id));
+        var platform = state.platform();
+        String prompt = platform.managed() ? platform.businessPrompt() : state.systemPrompt();
+        return RuntimeManifest.create(instance,build,state.version(),state.createdAtMs(),state.status(),
+                        prompt, platform.managed() ? platform.chatPrompt() : "",
+                        sources, platform.chatSources(), platform.skills(), platform.routes(), platform.grants(),
+                        state.capabilities().stream().map(ToolCapability::descriptor).toList(),
+                        bindings,provider,policy,model,
+                        platform.releaseSeq(), platform.releaseId());
+    }
+}

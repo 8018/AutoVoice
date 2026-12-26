@@ -40,6 +40,9 @@ final class PlatformManifestValidator {
                 throw new IllegalArgumentException("duplicate skill " + skill.id());
             Set<String> names = new LinkedHashSet<>();
             for (var binding : skill.bindings()) {
+                if (DeviceActionCatalog.isVehicleSource(binding.sourceId())
+                        && !DeviceActionCatalog.allowsVehicleBinding(skill.range(), binding.toolName(), binding.toolRevision()))
+                    throw new IllegalArgumentException("unauthorized vehicle binding " + skill.id());
                 if (!names.add(binding.toolName()))
                     throw new IllegalArgumentException("duplicate skill tool " + binding.toolName());
             }
@@ -63,15 +66,12 @@ final class PlatformManifestValidator {
                 Long expectedRevision = platform.sourceRevisions().get(source.id());
                 if (expectedRevision != null && expectedRevision != source.revision())
                     throw new IllegalArgumentException("source revision mismatch " + source.id());
-                if (!source.connected()) continue;
-                if (DeviceActionCatalog.KIND.equals(source.effectiveKind())) {
-                    for (var declaredTool : source.tools()) {
-                        if (!DeviceActionCatalog.matches(source.id(), declaredTool)) {
-                            drifted.add(source.id() + "/" + declaredTool.name());
-                        }
-                    }
+                if (DeviceActionCatalog.isVehicleSource(source.id()) || DeviceActionCatalog.KIND.equals(source.effectiveKind())) {
+                    if (!DeviceActionCatalog.vehicleSource().equals(source) || platform.chatSources().contains(source))
+                        throw new IllegalArgumentException("unverified vehicle source " + source.id());
                     continue;
                 }
+                if (!source.connected()) continue;
                 var session = sessions.get(source.id());
                 if (session == null)
                     throw new IllegalArgumentException("declared source unavailable: " + source.id());

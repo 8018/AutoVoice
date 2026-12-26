@@ -1,5 +1,9 @@
 package com.autovoice.server.contracts;
 
+import com.autovoice.server.contracts.BusinessDialogue.BusinessContext;
+import com.autovoice.server.contracts.BusinessDialogue.DialogueEvent;
+import com.autovoice.server.contracts.BusinessDialogue.DialogueEventResult;
+
 import com.fasterxml.jackson.databind.JsonNode;
 import com.fasterxml.jackson.databind.ObjectMapper;
 import com.fasterxml.jackson.databind.node.ObjectNode;

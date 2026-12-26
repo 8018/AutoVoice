@@ -5,10 +5,10 @@ import com.autovoice.server.contracts.cost.CostTicket;
 import com.autovoice.server.contracts.cost.CostLedger;
 import com.autovoice.server.contracts.Intent;
 import com.autovoice.server.contracts.BusinessDialogue;
-import com.autovoice.server.contracts.BusinessContext;
-import com.autovoice.server.contracts.NavigationTurns;
+import com.autovoice.server.contracts.BusinessDialogue.BusinessContext;
+import com.autovoice.server.businesscatalog.NavigationTurns;
 import com.autovoice.server.contracts.TurnContext;
-import com.autovoice.server.contracts.LocationContextEnricher;
+import com.autovoice.server.businesscatalog.context.LocationContextEnricher;
 import com.autovoice.server.businesscatalog.TravelGuideProvider;
 import com.autovoice.server.contracts.OnlineAsrSink;
 import com.autovoice.server.contracts.OnlineAudioSink;
@@ -226,7 +226,7 @@ class ClassicOnlineSpeechProviderTest {
         var context = new SessionContext("s", "zh", Map.of());
         for (var pending : List.of(
                 context.withAttr(NavigationTurns.INPUT, new NavigationTurns.Input("u",
-                        new NavigationTurns.Base("task",1,"pick"), null)),
+                        new Reply.NavigationBase("task",1,"pick"), null)),
                 context.withAttr(BusinessDialogue.ATTR_CONTEXT, new BusinessContext("task",1,"confirm")),
                 context.withAttr(TurnContext.FIELD, new TurnContext("u","navigation",true,1,
                         Map.of("expectation","CONFIRM"),null,List.of())))) {

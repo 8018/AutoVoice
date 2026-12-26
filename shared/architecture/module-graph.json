@@ -1,6 +1,10 @@
 {
   "schemaVersion": "1.0",
   "description": "Default-deny module dependency matrix for AutoVoice (Android) and AutoVoiceServer (Java). Every subproject must be registered here.",
+  "sharedConsumers": {
+    ":content-safety": {"android": [":voice-core"], "server": [":content-safety"]},
+    ":navigation-wire": {"android": [":common"], "server": [":gateway"]}
+  },
   "android": {
     "modules": {
       ":voice-core": {

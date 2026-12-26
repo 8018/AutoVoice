@@ -6,7 +6,7 @@ import static org.hamcrest.Matchers.containsString;
 import static org.mockito.Mockito.doReturn;
 import static org.mockito.Mockito.doThrow;
 
-import com.autovoice.server.contracts.CapabilityDescriptor;
+import com.autovoice.server.contracts.FunctionTool.CapabilityDescriptor;
 import com.autovoice.server.contracts.FunctionTool;
 import com.autovoice.server.contracts.skill.RuntimeManifest;
 import com.fasterxml.jackson.databind.ObjectMapper;

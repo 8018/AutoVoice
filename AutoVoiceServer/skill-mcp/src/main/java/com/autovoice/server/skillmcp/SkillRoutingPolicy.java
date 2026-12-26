@@ -132,7 +132,8 @@ public final class SkillRoutingPolicy {
         // context and a known business target whose routing allows follow-ups.
         String previous = normalizeRange(ctx.previousRange());
         RouteMatcher prevMatcher = effective.get(previous);
-        if (prevMatcher != null && prevMatcher.routing().allowFollowUp() && inheritAllowed(input, ctx)) {
+        if (prevMatcher != null && prevMatcher.routing().allowFollowUp()
+                && !excluded(input, prevMatcher.routing()) && inheritAllowed(input, ctx)) {
             if (available(ctx, previous)) return decision(ctx, previous, "follow_up");
             return Decision.clarify(List.of(previous), "range_unavailable");
         }
@@ -162,27 +163,32 @@ public final class SkillRoutingPolicy {
     }
 
     private static void classifyClause(String clause, Map<String, RouteMatcher> effective, Set<String> targets) {
-        boolean builtinNews = !effective.get(RANGE_NEWS).routing().hasRules();
-        boolean builtinDatetime = !effective.get(RANGE_DATETIME).routing().hasRules();
-        boolean builtinWeather = !effective.get(RANGE_WEATHER).routing().hasRules();
+        boolean builtinNews = useBuiltin(clause, effective.get(RANGE_NEWS).routing());
+        boolean builtinDatetime = useBuiltin(clause, effective.get(RANGE_DATETIME).routing());
+        boolean builtinWeather = useBuiltin(clause, effective.get(RANGE_WEATHER).routing());
         String builtinHit = classifyBuiltinClause(clause, builtinNews, builtinDatetime, builtinWeather);
         if (builtinHit != null) targets.add(builtinHit);
 
         for (var matcher : effective.values()) {
-            boolean isBuiltin = isBuiltinBusinessRange(matcher.range());
-            if (isBuiltin && !matcher.routing().hasRules()) continue;
             if (matchesRouting(clause, matcher.routing())) {
                 targets.add(matcher.range());
             }
         }
     }
 
+    private static boolean useBuiltin(String clause, RoutingSpec routing) {
+        return routing.keywords().isEmpty() && !excluded(clause, routing);
+    }
+
+    private static boolean excluded(String text, RoutingSpec routing) {
+        if (routing.excludeKeywords().isEmpty()) return false;
+        String lower = text.toLowerCase(Locale.ROOT);
+        return routing.excludeKeywords().stream().anyMatch(term -> lower.contains(term.toLowerCase(Locale.ROOT)));
+    }
+
     private static boolean matchesRouting(String clause, RoutingSpec routing) {
-        if (routing == null || routing.keywords().isEmpty()) return false;
+        if (routing.keywords().isEmpty() || excluded(clause, routing)) return false;
         String lower = clause.toLowerCase(Locale.ROOT);
-        for (String exclude : routing.excludeKeywords()) {
-            if (!exclude.isEmpty() && lower.contains(exclude.toLowerCase(Locale.ROOT))) return false;
-        }
         for (String keyword : routing.keywords()) {
             if (!keyword.isEmpty() && lower.contains(keyword.toLowerCase(Locale.ROOT))) return true;
         }

@@ -3,19 +3,19 @@ package com.autovoice.server.gateway;
 import com.autovoice.server.contracts.AsrException;
 import com.autovoice.server.contracts.AsrProvider;
 import com.autovoice.server.contracts.Intent;
-import com.autovoice.server.contracts.NavigationRoutePreview;
-import com.autovoice.server.contracts.NavigationTurns;
+import com.autovoice.server.businesscatalog.NavigationRoutePreview;
+import com.autovoice.server.businesscatalog.NavigationTurns;
 import com.autovoice.server.contracts.LlmProvider;
-import com.autovoice.server.contracts.OnlineSpeechProvider;
+import com.autovoice.server.businesscatalog.speech.OnlineSpeechProvider;
 import com.autovoice.server.contracts.OnlineSpeechResult;
 import com.autovoice.server.contracts.OnlineSpeechStream;
-import com.autovoice.server.contracts.OnlineTextProvider;
+import com.autovoice.server.businesscatalog.speech.OnlineTextProvider;
 import com.autovoice.server.contracts.OnlineAudioSink;
 import com.autovoice.server.contracts.Reply;
-import com.autovoice.server.contracts.RealtimeChatProvider;
-import com.autovoice.server.contracts.RealtimeChatSession;
-import com.autovoice.server.contracts.RealtimeChatSink;
-import com.autovoice.server.contracts.RequestLocation;
+import com.autovoice.server.businesscatalog.speech.RealtimeChatProvider;
+import com.autovoice.server.businesscatalog.speech.RealtimeChatSession;
+import com.autovoice.server.businesscatalog.speech.RealtimeChatSink;
+import com.autovoice.server.businesscatalog.context.RequestLocation;
 import com.autovoice.server.contracts.SessionContext;
 import com.autovoice.server.contracts.StreamingAsrProvider;
 import com.autovoice.server.contracts.StreamingAsrSession;
@@ -1241,7 +1241,7 @@ class VoiceGatewayHandlerTest {
         VoiceGatewayHandler h = new VoiceGatewayHandler(
                 new ClassicOnlineSpeechProvider(asr("x"), llm("LLM")), bigAudio, noopOffline(),
                 registry, options().nluGraceMs(1500).maxAudioBytes(1_920_000)
-                .connectionQuota(new com.autovoice.server.contracts.ConnectionQuota(4))
+                .connectionQuota(new com.autovoice.server.gateway.ConnectionQuota(4))
                 .helloDeadlineMs(10_000).drainTimeoutMs(30_000).downlinkBudgetBytes(1024)
                 .build()); // 原始音频恰好装满，编码后超限
         StubSession s = open(h);
@@ -1299,7 +1299,7 @@ class VoiceGatewayHandlerTest {
                 new ClassicOnlineSpeechProvider(asr("x"), llm("LLM")), ttsOk(), noopOffline(),
                 clockRegistry, options().nluGraceMs(1500).authEnabled(true)
                 .authDevices(Map.of("device-a", "ta")).maxAudioBytes(1_920_000)
-                .connectionQuota(new com.autovoice.server.contracts.ConnectionQuota(4))
+                .connectionQuota(new com.autovoice.server.gateway.ConnectionQuota(4))
                 .helloDeadlineMs(10_000).drainTimeoutMs(30_000).build());
         StubSession first = open(h);
         receiveAndDrain(h, first, new TextMessage(helloWithAuth("device-a", "ta")));
@@ -1402,7 +1402,7 @@ class VoiceGatewayHandlerTest {
     // ---------- D10a:接入配额与 hello 截止 ----------
 
     private VoiceGatewayHandler quotaHandler(
-            com.autovoice.server.contracts.ConnectionQuota quota, long helloDeadlineMs) {
+            com.autovoice.server.gateway.ConnectionQuota quota, long helloDeadlineMs) {
         return new VoiceGatewayHandler(new ClassicOnlineSpeechProvider(asr("x"), llm("LLM")),
                 ttsOk(), noopOffline(), registry, options().nluGraceMs(1500).authEnabled(true)
                 .authDevices(Map.of("device-a", "ta")).maxAudioBytes(1_920_000)
@@ -1411,7 +1411,7 @@ class VoiceGatewayHandlerTest {
 
     @Test
     void perDeviceQuotaRejectsExcessConnections() {
-        var quota = new com.autovoice.server.contracts.ConnectionQuota(1);
+        var quota = new com.autovoice.server.gateway.ConnectionQuota(1);
         VoiceGatewayHandler h = quotaHandler(quota, 10_000);
         StubSession first = open(h);
         receiveAndDrain(h, first, new TextMessage(helloWithAuth("device-a", "ta")));
@@ -1430,7 +1430,7 @@ class VoiceGatewayHandlerTest {
     void helloDeadlineEnforcementClosesAndRestoresQuotaDeterministically() {
         // 不依赖调度计时(CI 负载下调度延迟不可控):将调度截止设为足够长避免后台定时器抢跑,
         // 再通过包私有状态显式置为已过期并触发截止检查,确定性验证"未过期不关闭 / 过期关闭并归还配额 / 幂等"。
-        var quota = new com.autovoice.server.contracts.ConnectionQuota(4);
+        var quota = new com.autovoice.server.gateway.ConnectionQuota(4);
         VoiceGatewayHandler h = quotaHandler(quota, 60_000);
         StubSession silent = open(h);
         assertEquals(1, quota.activeFor(""), "建连即占用匿名配额");
@@ -1450,7 +1450,7 @@ class VoiceGatewayHandlerTest {
     }
 
     @Test void removedConnectionReturnsQuotaBeforeBlockingUpstreamCleanup() throws Exception {
-        var quota = new com.autovoice.server.contracts.ConnectionQuota(4);
+        var quota = new com.autovoice.server.gateway.ConnectionQuota(4);
         var entered = new CountDownLatch(1);
         var release = new CountDownLatch(1);
         OnlineSpeechProvider provider = new OnlineSpeechProvider() {
@@ -1491,7 +1491,7 @@ class VoiceGatewayHandlerTest {
     }
 
     @Test void handlerDestructionReturnsAnonymousAndAuthenticatedQuotaOnce() throws Exception {
-        var quota = new com.autovoice.server.contracts.ConnectionQuota(4);
+        var quota = new com.autovoice.server.gateway.ConnectionQuota(4);
         var h = quotaHandler(quota, 10_000);
         var anonymous = open(h); var authenticated = open(h);
         receiveAndDrain(h, authenticated, new TextMessage(helloWithAuth("device-a", "ta")));
@@ -1505,7 +1505,7 @@ class VoiceGatewayHandlerTest {
 
     @Test
     void handshakeWithinDeadlineIsNotClosed() throws Exception {
-        var quota = new com.autovoice.server.contracts.ConnectionQuota(4);
+        var quota = new com.autovoice.server.gateway.ConnectionQuota(4);
         VoiceGatewayHandler h = quotaHandler(quota, 300);
         StubSession s = open(h);
         receiveAndDrain(h, s, new TextMessage(helloWithAuth("device-a", "ta")));
@@ -1586,7 +1586,7 @@ class VoiceGatewayHandlerTest {
                 public CompletableFuture<Reply> complete(SessionContext context,String text,String id,LlmProvider model) {
                     var input = (Input)context.attrs().get(INPUT);
                     observed.add(input);
-                    return CompletableFuture.completedFuture(Reply.ofNavigation(new Proposal(input.turnId(),input.base(),
+                    return CompletableFuture.completedFuture(Reply.ofNavigation(new Reply.NavigationProposal(input.turnId(),input.base(),
                             "RESOLVED","NAVIGATE",List.of(),List.of(),"q",
                             List.of(Map.of("stopId","s","missing","展馆")))));
                 }
@@ -1707,7 +1707,7 @@ class VoiceGatewayHandlerTest {
                 new ClassicOnlineSpeechProvider(asr(""), (text, context) ->
                         CompletableFuture.completedFuture(Reply.ofText(""))),
                 ttsOk(), noopOffline(), registry, options().nluGraceMs(1500).maxAudioBytes(1_920_000)
-                .connectionQuota(new com.autovoice.server.contracts.ConnectionQuota(2))
+                .connectionQuota(new com.autovoice.server.gateway.ConnectionQuota(2))
                 .helloDeadlineMs(5000).drainTimeoutMs(5000).routePreview(service).build());
         try {
             var socket = open(handler);

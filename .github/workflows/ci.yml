@@ -92,6 +92,14 @@ jobs:
         env:
           ARCH_GUARD_BASE_REF: ${{ github.base_ref != '' && format('origin/{0}', github.base_ref) || 'origin/dev' }}
         run: node tools/arch-guard.mjs --full --check-ratchet
+      - name: Verify both packaged web applications
+        run: |
+          for web in telemetry-web skill-manager-web; do
+            npm --prefix "AutoVoiceServer/$web" ci
+            npm --prefix "AutoVoiceServer/$web" run build
+          done
+          (cd AutoVoiceServer && ./gradlew :app:bootJar :skill-manager:bootJar -PrequireWebAssets=true)
+          python3 -B tools/verify-packaged-web.py
 
   schema-fixtures:
     name: Schema fixtures

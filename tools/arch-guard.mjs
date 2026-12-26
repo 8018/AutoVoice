@@ -91,6 +91,11 @@ function checkSizeRatchet() {
   const ratchetPath = path.join(ROOT, "shared/architecture/size-ratchet.json");
   const ratchet = JSON.parse(fs.readFileSync(ratchetPath, "utf8"));
   const defaultMax = ratchet.defaultMaxLines;
+  const d6Targets = new Set([
+    "GatewayTurnCoordinator.java", "McpSkillRegistry.java", "NavigationToolFacade.java",
+    "TelemetryV2QueryService.java", "SkillPlatformService.java", "SkillPlatformStore.java",
+    "SkillPlatformEvaluation.java", "SkillPlatformReleaseCoordinator.java",
+  ]);
   const exemptions = ratchet.exemptions || {};
   const seen = new Set();
 
@@ -102,7 +107,8 @@ function checkSizeRatchet() {
   for (const { full, rel } of files) {
     const content = fs.readFileSync(full, "utf8");
     const lines = content.length === 0 ? 0 : content.split(/\r?\n/).length;
-    const limit = Object.hasOwn(exemptions, rel) ? exemptions[rel] : defaultMax;
+    const limit = Object.hasOwn(exemptions, rel) ? exemptions[rel] :
+      d6Targets.has(path.basename(rel)) ? Math.min(600, defaultMax) : defaultMax;
     if (Object.hasOwn(exemptions, rel)) seen.add(rel);
     if (lines > limit) {
       fail(
@@ -253,6 +259,11 @@ if (!python) {
   fail("ARCH-GUARD-C02", "Python 3 not found in PATH.", "Install Python 3 to verify telemetry-schema.yaml bindings.");
 } else {
   try {
+    runCmd(python, ["-B", "-c", "import external_corpus"], { cwd: path.join(ROOT, "AutoVoiceServer/content-safety/eval") });
+  } catch (err) {
+    fail("ARCH-GUARD-C04", 'Content safety corpus import failed: ' + err.message, "Check shared content-safety source paths.");
+  }
+  try {
     runCmd(python, ["-B", "tools/telemetry_schema/check_or_gen.py", "--check"]);
   } catch (err) {
     fail("ARCH-GUARD-C03", `Telemetry schema v2 binding drift: ${err.message}`, "Run 'python3 -B tools/telemetry_schema/check_or_gen.py --write'.");
@@ -272,7 +283,8 @@ if (mode === "full") {
   const gradlew = IS_WIN ? "gradlew.bat" : "./gradlew";
 
   try {
-    runCmd(gradlew, ["verifyServerModuleBoundaries", ":app:test", "--tests", "com.autovoice.server.app.ServerArchitectureGuardTest", "--console=plain"], {
+    runCmd(gradlew, ["verifyServerModuleBoundaries", ":app:test", "--tests", "com.autovoice.server.app.ServerArchitectureGuardTest",
+      ":skill-manager:test", "--tests", "com.autovoice.server.skillmanager.PlatformArchitectureTest", "--console=plain"], {
       cwd: path.join(ROOT, "AutoVoiceServer"),
       env: javaEnv,
       shell: IS_WIN,

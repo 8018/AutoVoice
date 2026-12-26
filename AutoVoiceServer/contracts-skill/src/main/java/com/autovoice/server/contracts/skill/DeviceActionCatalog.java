@@ -18,6 +18,7 @@ import java.util.Optional;
  */
 public final class DeviceActionCatalog {
     public static final String VEHICLE_SOURCE_ID = "builtin-vehicle";
+    public static final int VEHICLE_REVISION = 1;
     public static final String KIND = "device_action";
 
     private static final ObjectMapper CANONICAL = new ObjectMapper()
@@ -43,6 +44,11 @@ public final class DeviceActionCatalog {
         return VEHICLE_SOURCE_ID.equals(sourceId);
     }
 
+    public static boolean allowsVehicleBinding(String range, String toolName, long revision) {
+        return "car_control".equals(range) && revision == VEHICLE_REVISION
+                && find(VEHICLE_SOURCE_ID, toolName).isPresent();
+    }
+
     public static List<FunctionTool> vehicleTools() {
         return VEHICLE_TOOLS;
     }
@@ -62,7 +68,7 @@ public final class DeviceActionCatalog {
     }
 
     public static RuntimeManifest.Source vehicleSource() {
-        return new RuntimeManifest.Source(VEHICLE_SOURCE_ID, 1, "llm", List.of(),
+        return new RuntimeManifest.Source(VEHICLE_SOURCE_ID, VEHICLE_REVISION, "llm", List.of(),
                 VEHICLE_TOOLS, true, List.of(), KIND);
     }
 }

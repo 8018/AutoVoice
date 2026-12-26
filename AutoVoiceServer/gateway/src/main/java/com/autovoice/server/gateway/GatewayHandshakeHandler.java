@@ -2,14 +2,13 @@ package com.autovoice.server.gateway;
 
 import com.autovoice.protocol.navigation.NavigationWire;
 import com.autovoice.server.contracts.BusinessDialogue;
-import com.autovoice.server.contracts.ConnectionQuota;
-import com.autovoice.server.contracts.NavigationTurns;
+import com.autovoice.server.businesscatalog.NavigationTurns;
 import com.autovoice.server.businesscatalog.NewsSlot;
-import com.autovoice.server.contracts.OnlineSpeechProvider;
+import com.autovoice.server.businesscatalog.speech.OnlineSpeechProvider;
 import com.autovoice.server.contracts.Reply;
 import com.autovoice.server.contracts.RequestMemory;
 import com.autovoice.server.contracts.SessionContext;
-import com.autovoice.server.contracts.TaskContext;
+import com.autovoice.server.businesscatalog.context.TaskContext;
 import com.autovoice.server.contracts.TtsProvider;
 import com.autovoice.server.contracts.TurnContext;
 import com.autovoice.server.contracts.telemetry.TelemetryRecorder;

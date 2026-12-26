@@ -1,5 +1,8 @@
 package com.autovoice.server.contracts;
 
+import java.util.List;
+import java.util.Map;
+
 /**
  * 回复，单类 + kind 字段；类型化 dialogue 与旧 text/audio/action 互斥。
  *
@@ -12,22 +15,24 @@ package com.autovoice.server.contracts;
  *
  * <p>所有"不属于本 kind"的访问器均返回 null 而非抛异常，便于网关按 kind 分支后安全读取。</p>
  */
-public final class Reply {
+public record Reply(String kind, String text, String speakText, String mime, byte[] data,
+                    Intent intent, DialogueProposal dialogue, SemanticCandidate candidate,
+                    NavigationProposal navigation) {
+    public record NavigationBase(String taskId, long revision, String interactionId) {}
+    public record NavigationProposal(String turnId, NavigationBase base, String kind, String purpose, List<String> preferences,
+                    List<String> requirements, String queryRef, List<Map<String,Object>> stops) {
+        public NavigationProposal {
+            preferences = List.copyOf(preferences);
+            requirements = List.copyOf(requirements);
+            stops = List.copyOf(stops);
+        }
+    }
+
     public static final String MARKDOWN = "markdown_reply";
 
     public static boolean supportsMarkdown(SessionContext context) {
         return context != null && Boolean.TRUE.equals(context.attrs().get(MARKDOWN));
     }
-
-    private final String kind;
-    private final String text;
-    private final String speakText;
-    private final String mime;
-    private final byte[] data;
-    private final Intent intent;
-    private final DialogueProposal dialogue;
-    private final SemanticCandidate candidate;
-    private final NavigationTurns.Proposal navigation;
 
     private Reply(String kind, String text, String speakText, String mime, byte[] data, Intent intent) {
         this(kind, text, speakText, mime, data, intent, null);
@@ -42,49 +47,38 @@ public final class Reply {
         this(kind, text, speakText, mime, data, intent, dialogue, candidate, null);
     }
 
-    private Reply(String kind, String text, String speakText, String mime, byte[] data, Intent intent,
-                  DialogueProposal dialogue, SemanticCandidate candidate, NavigationTurns.Proposal navigation) {
-        this.navigation = navigation;
-        this.candidate = candidate;
-        this.dialogue = dialogue;
-        this.kind = kind;
-        this.text = text;
-        this.speakText = speakText;
-        this.mime = mime;
-        this.data = data;
-        this.intent = intent;
+    public Reply {
+        // Keep the original factories' mutually exclusive payloads on direct construction too.
+        boolean valid = switch (kind) {
+            case "dialogue" -> dialogue != null && navigation == null && candidate == null;
+            case "navigation" -> navigation != null && dialogue == null && candidate == null;
+            case "action", "text", "audio" -> dialogue == null && navigation == null;
+            default -> false;
+        };
+        if (candidate != null) {
+            valid &= switch (candidate.result()) {
+                case SemanticCandidate.Action a -> a.intent().equals(intent);
+                case SemanticCandidate.Text t -> intent == null && t.text().equals(speakText)
+                        && ("audio".equals(kind) || t.text().equals(text));
+                default -> false;
+            };
+        }
+        if (!valid || (!"audio".equals(kind) && (data != null || mime != null))
+                || (!"text".equals(kind) && text != null)
+                || (intent != null && !"action".equals(kind) && !"audio".equals(kind))
+                || ((dialogue != null || navigation != null) && speakText != null))
+            throw new IllegalArgumentException("inconsistent reply payload");
     }
+
+    @Override public String toString() { return "Reply[kind=" + kind + "]"; }
 
     public static Reply ofDialogue(DialogueProposal dialogue) {
         return new Reply("dialogue", null, null, null, null, null, java.util.Objects.requireNonNull(dialogue));
     }
 
-    public DialogueProposal dialogue() { return dialogue; }
-
-    public static Reply ofNavigation(NavigationTurns.Proposal proposal) {
+    public static Reply ofNavigation(NavigationProposal proposal) {
         return new Reply("navigation", null, null, null, null, null, null, null,
                 java.util.Objects.requireNonNull(proposal));
-    }
-
-    public NavigationTurns.Proposal navigation() { return navigation; }
-
-    public SemanticCandidate candidate() { return candidate; }
-
-    /** Preserve transport-only audio/ASR metadata while binding the final semantics. */
-    public Reply bindLlm(String turnId) {
-        if (turnId == null || turnId.isBlank() || dialogue != null) return this;
-        if (candidate != null) {
-            if (!turnId.equals(candidate.turnId())) throw new IllegalArgumentException("stale candidate");
-            return this;
-        }
-        if (intent == null && (speakText == null || speakText.isBlank())) return this;
-        SemanticCandidate.Result result = intent == null
-                ? new SemanticCandidate.Text("answer", speakText)
-                : new SemanticCandidate.Action("action", intent);
-        var bound = SemanticCandidate.llm(turnId, result);
-        if (!"audio".equals(kind)) return bound.reply(turnId, speakText);
-        return new Reply(kind, text, speakText, mime, data,
-                result instanceof SemanticCandidate.Action a ? a.intent() : null, null, bound);
     }
 
     static Reply fromCandidate(SemanticCandidate candidate, String speakText) {
@@ -111,35 +105,5 @@ public final class Reply {
 
     public static Reply ofAction(Intent intent, String speakText) {
         return new Reply("action", null, speakText, null, null, intent);
-    }
-
-    /** "text" / "audio" / "action" / "dialogue"。 */
-    public String kind() {
-        return kind;
-    }
-
-    /** 仅 text 回复有值，其余为 null。 */
-    public String text() {
-        return text;
-    }
-
-    /** text / action 回复有值；S2S audio 回复可携带最终口语文本。 */
-    public String speakText() {
-        return speakText;
-    }
-
-    /** 仅 audio 回复有值。 */
-    public String mime() {
-        return mime;
-    }
-
-    /** 仅 audio 回复有值。 */
-    public byte[] data() {
-        return data;
-    }
-
-    /** action 或带终局工具调用的 S2S audio 回复有值。 */
-    public Intent intent() {
-        return intent;
     }
 }

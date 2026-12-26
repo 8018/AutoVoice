@@ -9,7 +9,7 @@ java {
 }
 
 dependencies {
-    api(libs.jackson.databind)
+    implementation(libs.jackson.databind)
     testImplementation(libs.junit)
     testImplementation(libs.jackson.datatype.jsr310)
 }

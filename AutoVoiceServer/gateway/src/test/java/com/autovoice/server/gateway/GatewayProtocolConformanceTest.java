@@ -2,11 +2,11 @@ package com.autovoice.server.gateway;
 
 import com.autovoice.server.contracts.Intent;
 import com.autovoice.server.contracts.LlmProvider;
-import com.autovoice.server.contracts.NavigationTurns;
+import com.autovoice.server.businesscatalog.NavigationTurns;
 import com.autovoice.server.businesscatalog.NewsSlot;
 import com.autovoice.server.contracts.OnlineAsrSink;
 import com.autovoice.server.contracts.OnlineAudioSink;
-import com.autovoice.server.contracts.OnlineSpeechProvider;
+import com.autovoice.server.businesscatalog.speech.OnlineSpeechProvider;
 import com.autovoice.server.contracts.OnlineSpeechResult;
 import com.autovoice.server.contracts.OnlineSpeechStream;
 import com.autovoice.server.contracts.Reply;
@@ -357,7 +357,7 @@ class GatewayProtocolConformanceTest {
                                 "point", Map.of("crs", "GCJ02", "lat", 30.25, "lon", 120.15),
                                 "evidenceRef", "evidence-1"))),
                         Map.of("stopId", "stop-2", "missing", "museum"));
-                return CompletableFuture.completedFuture(Reply.ofNavigation(new NavigationTurns.Proposal(
+                return CompletableFuture.completedFuture(Reply.ofNavigation(new Reply.NavigationProposal(
                         input.turnId(), input.base(), "RESOLVED", "NAVIGATE", List.of(),
                         List.of("AVOID_HIGHWAYS"), "query-1", stops)));
             }

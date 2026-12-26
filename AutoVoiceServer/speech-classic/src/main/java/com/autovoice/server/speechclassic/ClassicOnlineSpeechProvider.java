@@ -8,11 +8,11 @@ import com.autovoice.server.contracts.AsrException;
 import com.autovoice.server.contracts.AsrProvider;
 import com.autovoice.server.businesscatalog.DialogueControlNlu;
 import com.autovoice.server.contracts.LlmProvider;
-import com.autovoice.server.contracts.NavigationTurns;
-import com.autovoice.server.contracts.OnlineSpeechProvider;
+import com.autovoice.server.businesscatalog.NavigationTurns;
+import com.autovoice.server.businesscatalog.speech.OnlineSpeechProvider;
 import com.autovoice.server.contracts.OnlineSpeechResult;
 import com.autovoice.server.contracts.OnlineSpeechStream;
-import com.autovoice.server.contracts.OnlineTextProvider;
+import com.autovoice.server.businesscatalog.speech.OnlineTextProvider;
 import com.autovoice.server.contracts.OnlineAudioSink;
 import com.autovoice.server.contracts.OperationSink;
 import com.autovoice.server.contracts.StageGate;
@@ -36,29 +36,29 @@ public final class ClassicOnlineSpeechProvider implements OnlineSpeechProvider, 
     private final LlmProvider llm;
     private final com.autovoice.server.contracts.BusinessDialogue businessDialogue;
     private final TravelGuideProvider travelGuide;
-    private final com.autovoice.server.contracts.LocationContextEnricher locationEnricher;
+    private final com.autovoice.server.businesscatalog.context.LocationContextEnricher locationEnricher;
 
     public ClassicOnlineSpeechProvider(AsrProvider asr, LlmProvider llm) {
         this(asr, llm, TravelGuideProvider.NONE);
     }
 
     public ClassicOnlineSpeechProvider(AsrProvider asr, LlmProvider llm, TravelGuideProvider travelGuide) {
-        this(asr, llm, travelGuide, com.autovoice.server.contracts.LocationContextEnricher.NONE);
+        this(asr, llm, travelGuide, com.autovoice.server.businesscatalog.context.LocationContextEnricher.NONE);
     }
 
     public ClassicOnlineSpeechProvider(AsrProvider asr, LlmProvider llm, TravelGuideProvider travelGuide,
-            com.autovoice.server.contracts.LocationContextEnricher locationEnricher) {
+            com.autovoice.server.businesscatalog.context.LocationContextEnricher locationEnricher) {
         this(asr, llm, travelGuide, locationEnricher, com.autovoice.server.contracts.BusinessDialogue.NONE);
     }
 
     public ClassicOnlineSpeechProvider(AsrProvider asr, LlmProvider llm, TravelGuideProvider travelGuide,
-            com.autovoice.server.contracts.LocationContextEnricher locationEnricher,
+            com.autovoice.server.businesscatalog.context.LocationContextEnricher locationEnricher,
             com.autovoice.server.contracts.BusinessDialogue businessDialogue) {
         this(asr, llm, travelGuide, locationEnricher, businessDialogue, ChatEntryPolicy.DELEGATED);
     }
 
     public ClassicOnlineSpeechProvider(AsrProvider asr, LlmProvider llm, TravelGuideProvider travelGuide,
-            com.autovoice.server.contracts.LocationContextEnricher locationEnricher,
+            com.autovoice.server.businesscatalog.context.LocationContextEnricher locationEnricher,
             com.autovoice.server.contracts.BusinessDialogue businessDialogue, ChatEntryPolicy chatEntry) {
         this.chatEntry = Objects.requireNonNull(chatEntry);
         this.businessDialogue = Objects.requireNonNull(businessDialogue, "businessDialogue");

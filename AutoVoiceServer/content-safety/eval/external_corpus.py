@@ -18,7 +18,7 @@ INPUTS = {
     'train_annotated.gz': '0d01cd07cabd7f9077db6ea8628832cf60281b4228ec1ba54647f836a3b17d02',
     'cold.csv': 'b06d31481f0d558b6dc8140408938abe8dba8083cd9976b4ba8f5c837fbe78ed',
 }
-RULES = (ROOT/'shared/content-safety/com/autovoice/safety/ContentRules.java').read_text('utf8')
+RULES = (ROOT/'shared/content-safety/src/main/java/com/autovoice/safety/ContentRules.java').read_text('utf8')
 pairs = ''.join(re.findall('"([^"]+)"', RULES.split('String FOLD =')[1].split(';')[0]))
 fold = str.maketrans(pairs[::2], pairs[1::2])
 

@@ -1,6 +1,8 @@
 plugins { `java-library` }
 java { toolchain { languageVersion = JavaLanguageVersion.of(21) } }
 dependencies {
+    implementation(libs.jackson.annotations)
+    testImplementation(libs.jackson.databind)
     implementation(project(":content-safety"))
     api(project(":contracts"))
     testImplementation(libs.junit)

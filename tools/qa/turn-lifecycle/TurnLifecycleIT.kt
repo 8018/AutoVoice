@@ -37,7 +37,7 @@ import java.io.File
 import com.google.gson.Gson
 import com.google.gson.JsonParser
 import com.autovoice.server.contracts.SessionContext
-import com.autovoice.server.contracts.OnlineSpeechProvider
+import com.autovoice.server.businesscatalog.speech.OnlineSpeechProvider
 
 // Baseline adapter. Missing probes are fixture errors, never zero counts.
 object Snapshot {

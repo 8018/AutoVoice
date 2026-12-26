@@ -1,5 +1,7 @@
 package com.autovoice.server.app;
 
+import com.autovoice.server.businesscatalog.NavigationTurns;
+
 import com.autovoice.server.navigationmodel.NavigationModelPolicy;
 import com.autovoice.server.contracts.*;
 import com.autovoice.server.llm.DeepSeekLlmProvider;

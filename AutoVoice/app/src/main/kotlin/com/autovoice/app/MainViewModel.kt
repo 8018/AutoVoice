@@ -1,5 +1,6 @@
 package com.autovoice.app
 
+import com.autovoice.business.climate.ClimateAction
 import com.autovoice.voicebusiness.navigation.*
 import com.autovoice.app.navigation.*
 
@@ -170,8 +171,8 @@ class MainViewModel internal constructor(
     @Volatile private var foreground = false
     val vehicleState = MockVehicleState()
 
-    fun controlClimate(actions: String) {
-        vehicleState.controlClimate(actions) ?: return
+    fun controlClimate(action: ClimateAction) {
+        vehicleState.controlClimate(action) ?: return
         _uiState.update { it.copy(vehicle = VehicleUiState.from(vehicleState)) }
     }
 

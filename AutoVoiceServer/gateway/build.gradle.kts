@@ -14,6 +14,7 @@ dependencyManagement {
 }
 
 dependencies {
+    implementation(libs.jackson.databind)
     implementation(project(":business-catalog"))
     implementation(project(":contracts-invite"))
     implementation(project(":content-safety"))

@@ -1,5 +1,7 @@
 package com.autovoice.server.app;
 
+import com.autovoice.server.businesscatalog.tools.ToolCapability;
+
 import com.fasterxml.jackson.databind.JsonNode;
 import com.fasterxml.jackson.databind.ObjectMapper;
 import com.tngtech.archunit.core.domain.JavaClass;
@@ -69,6 +71,12 @@ class ServerArchitectureGuardTest {
 
     @Test
     void domainAndEngineModulesNeverDependOnSpringWebOrJdbc() {
+        for (String module : List.of("contracts", "agentloop", "session", "arbitration", "navigation",
+                "navigationmodel", "navigationcap", "climate", "businessdialogue", "skillmcp", "llm",
+                "speechclassic", "speechqwenomni")) {
+            assertTrue(serverClasses.stream().anyMatch(c -> c.getPackageName().equals("com.autovoice.server." + module)),
+                    "No production classes imported for " + module);
+        }
         noClasses()
                 .that().resideInAnyPackage(
                         "com.autovoice.server.contracts..",
@@ -79,7 +87,7 @@ class ServerArchitectureGuardTest {
                         "com.autovoice.server.navigationmodel..",
                         "com.autovoice.server.navigationcap..",
                         "com.autovoice.server.climate..",
-                        "com.autovoice.server.dialogue..",
+                        "com.autovoice.server.businessdialogue..",
                         "com.autovoice.server.skillmcp..",
                         "com.autovoice.server.llm..",
                         "com.autovoice.server.speechclassic..",
@@ -117,11 +125,28 @@ class ServerArchitectureGuardTest {
     }
 
     @Test
+    void wireRecordsCannotReintroduceRoutingAndProviderPolicies() throws IOException {
+        Path core = repoRoot.resolve("AutoVoiceServer/contracts/src/main/java/com/autovoice/server/contracts");
+        String candidate = stripJavaComments(Files.readString(core.resolve("SemanticCandidate.java")));
+        String context = stripJavaComments(Files.readString(core.resolve("TurnContext.java")));
+        assertTrue(!Pattern.compile("\"(navigation|stop_navigation|climate|window|conversation)\"")
+                        .matcher(candidate).find(),
+                "[ARCH-GUARD-S14] Remediation: validate provider and action policy in SemanticPolicy.");
+        assertTrue(!Pattern.compile("\\b(appendMessages|Pattern|ROUTE_REFERENCE|CLIMATE_REFERENCE)\\b").matcher(context).find(),
+                "[ARCH-GUARD-S14] Remediation: keep prompt and utterance rules outside TurnContext.");
+        noClasses().that().resideInAPackage("com.autovoice.server.contracts..")
+                .and().areRecords()
+                .should().dependOnClassesThat().resideInAPackage("java.util.concurrent.atomic..")
+                .because("[ARCH-GUARD-S14] Remediation: own mutable state in the runtime module.")
+                .check(serverClasses);
+    }
+
+    @Test
     void contractsModuleConcreteClassesAreFrozenAgainstBloat() throws IOException {
         JsonNode freeze = JSON.readTree(repoRoot.resolve("shared/architecture/contracts-freeze.json").toFile());
         int maxTotal = freeze.path("maxTotalContractsTypes").asInt();
-        Set<String> allowedConcrete = new HashSet<>();
-        freeze.path("allowedConcreteContractClasses").forEach(n -> allowedConcrete.add(n.asText()));
+        assertTrue(maxTotal <= 35 && freeze.path("allowedConcreteContractClasses").isEmpty(),
+                "[ARCH-GUARD-S14] No concrete implementation exemptions are permitted in :contracts.");
 
         List<JavaClass> topLevelContracts = serverClasses.stream()
                 .filter(c -> c.getPackageName().equals("com.autovoice.server.contracts")
@@ -146,7 +171,7 @@ class ServerArchitectureGuardTest {
                     || clazz.isEnum()
                     || clazz.isRecord()
                     || clazz.isAssignableTo(Throwable.class);
-            if (!isPureContract && !allowedConcrete.contains(clazz.getName())) {
+            if (!isPureContract) {
                 unexpectedConcrete.add(clazz.getName());
             }
         }

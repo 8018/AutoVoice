@@ -1,8 +1,8 @@
 package com.autovoice.server.speechqwenomni;
 
 import com.autovoice.server.contracts.Intent;
-import com.autovoice.server.contracts.RealtimeChatSession;
-import com.autovoice.server.contracts.RealtimeChatSink;
+import com.autovoice.server.businesscatalog.speech.RealtimeChatSession;
+import com.autovoice.server.businesscatalog.speech.RealtimeChatSink;
 import com.autovoice.server.contracts.SessionContext;
 import com.fasterxml.jackson.databind.JsonNode;
 import com.fasterxml.jackson.databind.ObjectMapper;

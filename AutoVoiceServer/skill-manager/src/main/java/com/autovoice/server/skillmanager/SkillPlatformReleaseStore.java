@@ -199,38 +199,6 @@ final class SkillPlatformReleaseStore {
         return r.wasNull() ? null : value;
     }
 
-    void saveRunMeta(long runSeq, String taskId, String batchId, String caseId, String arm, String mode,
-                     int trial, String candidateHash, String baselineHash, String suiteHash,
-                     String dependencyHash, boolean complete, String bodyHash, String parentTaskId) {
-        try (var c = store.connect(); var q = c.prepareStatement("""
-                INSERT OR REPLACE INTO platform_run_meta(run_seq,task_id,batch_id,case_id,arm,mode,trial,
-                candidate_hash,baseline_hash,suite_hash,dependency_hash,complete,body_hash,parent_task_id)
-                VALUES(?,?,?,?,?,?,?,?,?,?,?,?,?,?)
-                """)) {
-            q.setLong(1, runSeq); q.setString(2, taskId); q.setString(3, batchId); q.setString(4, caseId);
-            q.setString(5, arm); q.setString(6, mode); q.setInt(7, trial); q.setString(8, candidateHash);
-            q.setString(9, baselineHash); q.setString(10, suiteHash); q.setString(11, dependencyHash);
-            q.setInt(12, complete ? 1 : 0); q.setString(13, bodyHash); q.setString(14, parentTaskId);
-            q.executeUpdate();
-        } catch (SQLException e) { throw new IllegalStateException("run meta save failed", e); }
-    }
-
-    void updateTaskStatus(String taskId, String status, boolean cancelled) {
-        try (var c = store.connect(); var q = c.prepareStatement(
-                "UPDATE platform_tasks SET status=?, cancelled=?, updated_at=? WHERE task_id=? AND cancelled=0")) {
-            q.setString(1, status); q.setInt(2, cancelled ? 1 : 0); q.setLong(3, clock.getAsLong());
-            q.setString(4, taskId); q.executeUpdate();
-        } catch (SQLException e) { throw new IllegalStateException("task status update failed", e); }
-    }
-
-    void setTaskDiagnostic(String taskId, boolean diagnostic) {
-        try (var c = store.connect(); var q = c.prepareStatement(
-                "UPDATE platform_tasks SET diagnostic=?, updated_at=? WHERE task_id=?")) {
-            q.setInt(1, diagnostic ? 1 : 0); q.setLong(2, clock.getAsLong()); q.setString(3, taskId);
-            q.executeUpdate();
-        } catch (SQLException e) { throw new IllegalStateException("task diagnostic update failed", e); }
-    }
-
     void saveChatValidation(String candidateHash, String dependencyHash, String evidenceHash, Object summary) {
         try (var c = store.connect(); var q = c.prepareStatement("""
                 INSERT INTO platform_chat_validations(candidate_hash,dependency_hash,evidence_hash,created_at,summary)

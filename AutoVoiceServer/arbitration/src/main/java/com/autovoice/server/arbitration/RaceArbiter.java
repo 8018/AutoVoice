@@ -1,14 +1,12 @@
 package com.autovoice.server.arbitration;
 
-import com.autovoice.server.contracts.ArbiterDecision;
-import com.autovoice.server.contracts.CloudArbiterEvent;
-import com.autovoice.server.contracts.DecisionEntry;
 import com.autovoice.server.contracts.Intent;
 import com.autovoice.server.contracts.LlmProvider;
 import com.autovoice.server.contracts.NluHit;
 import com.autovoice.server.contracts.Reply;
 import com.autovoice.server.contracts.SessionContext;
 import com.autovoice.server.businesscatalog.SpeakTexts;
+import com.autovoice.server.businesscatalog.SemanticPolicy;
 
 import java.lang.System.Logger;
 import java.lang.System.Logger.Level;
@@ -113,7 +111,8 @@ public final class RaceArbiter {
 
     private void onNlu(Turn turn, NluHit hit, Throwable error) {
         turn.nluResolved = true;
-        if (error != null || hit == null || (hit.candidate() != null
+        if (error != null || hit == null || !SemanticPolicy.accepts(hit.candidate())
+                || (hit.candidate() != null
                 && !hit.candidate().turnId().equals(turn.utteranceId)) || !isPriorityNluCommand(hit.intent())) {
             if (!turn.llmFuture.isDone()) {
                 onEvent(turn.utteranceId, CloudArbiterEvent.pending(ROUTE_LLM, turn.segmentId));
@@ -130,7 +129,8 @@ public final class RaceArbiter {
     }
 
     private void onLlm(Turn turn, Reply reply, Throwable error) {
-        if (error != null || reply == null || (reply.candidate() != null
+        if (error != null || reply == null || !SemanticPolicy.accepts(reply.candidate())
+                || (reply.candidate() != null
                 && !reply.candidate().turnId().equals(turn.utteranceId))) {
             turn.onlineFailed = true;
             if (turn.winner != null) return;

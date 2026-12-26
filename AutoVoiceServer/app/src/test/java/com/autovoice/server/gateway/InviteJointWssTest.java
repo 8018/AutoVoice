@@ -1,5 +1,7 @@
 package com.autovoice.server.gateway;
 
+import com.autovoice.server.businesscatalog.NavigationRoutePreview;
+
 import com.autovoice.server.contracts.cost.CostLedger;
 import com.autovoice.server.contracts.cost.DeviceIdentity;
 

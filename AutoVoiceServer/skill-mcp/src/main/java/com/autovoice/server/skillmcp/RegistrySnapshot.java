@@ -2,7 +2,7 @@ package com.autovoice.server.skillmcp;
 
 import java.util.Map;
 import java.util.Set;
-import com.autovoice.server.contracts.ToolCapability;
+import com.autovoice.server.businesscatalog.tools.ToolCapability;
 
 /**
  * D11a 不可变运行时配置快照:工具连接、工具归属、能力绑定与两个 system prompt

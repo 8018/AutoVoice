@@ -1,5 +1,8 @@
 package com.autovoice.server.llm;
 
+import com.autovoice.server.businesscatalog.SemanticPolicy;
+import com.autovoice.server.businesscatalog.TurnMessages;
+
 import com.autovoice.server.contracts.StageGate;
 import com.autovoice.server.businesscatalog.NewsSlot;
 import com.autovoice.server.contracts.cost.CostLedger;
@@ -18,15 +21,13 @@ import com.autovoice.server.contracts.ToolCallTrace;
 import com.autovoice.server.contracts.Intent;
 import com.autovoice.server.contracts.LlmProvider;
 import com.autovoice.server.contracts.Reply;
-import com.autovoice.server.contracts.SemanticCandidate;
 import com.autovoice.server.contracts.SessionContext;
-import com.autovoice.server.contracts.TurnContext;
-import com.autovoice.server.contracts.TaskContext;
+import com.autovoice.server.businesscatalog.context.TaskContext;
 import com.autovoice.server.contracts.SlotValue;
 import com.autovoice.server.businesscatalog.SpeakTexts;
 import com.autovoice.server.contracts.ToolExecutor;
-import com.autovoice.server.contracts.ToolProvider;
-import com.autovoice.server.contracts.ToolCapability;
+import com.autovoice.server.businesscatalog.tools.ToolProvider;
+import com.autovoice.server.businesscatalog.tools.ToolCapability;
 import com.autovoice.server.businesscatalog.VehicleAgentTools;
 import com.autovoice.server.contracts.telemetry.TelemetryRecorder;
 import com.autovoice.server.contracts.telemetry.TelemetryStages;
@@ -513,7 +514,7 @@ public final class DeepSeekLlmProvider implements LlmProvider, AutoCloseable {
                     + "\n用户否定了车窗操作。保持车窗现状，不调用车控，不推断当前开关状态或声称执行了操作。");
         }
         messages.add(system);
-        TurnContext.appendMessages(ctx, text, (role, content) ->
+        TurnMessages.appendMessages(ctx, text, (role, content) ->
                 messages.add(MAPPER.createObjectNode().put("role", role).put("content", content)));
         TaskContext.appendMessages(ctx, (role, content) ->
                 messages.add(MAPPER.createObjectNode().put("role", role).put("content", content)));
@@ -632,7 +633,7 @@ public final class DeepSeekLlmProvider implements LlmProvider, AutoCloseable {
                     }
                 }, agentRuntime, gate);
         try {
-            return loop.run().bindLlm(utteranceId);
+            return SemanticPolicy.bindLlm(loop.run(), utteranceId);
         } catch (java.util.concurrent.CancellationException | LlmException | IOException e) {
             throw e;
         } catch (InterruptedException e) {

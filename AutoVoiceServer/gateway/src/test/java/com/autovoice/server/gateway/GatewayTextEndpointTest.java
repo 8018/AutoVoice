@@ -19,7 +19,7 @@ class GatewayTextEndpointTest {
             public void onReplyText(String text, boolean last) { leaked.add(text); }
             public void onChunk(byte[] pcm) { leaked.add("pcm"); }
         };
-        var provider = new com.autovoice.server.contracts.OnlineTextProvider() {
+        var provider = new com.autovoice.server.businesscatalog.speech.OnlineTextProvider() {
             public CompletableFuture<OnlineSpeechResult> processText(String text, SessionContext ctx, String uid) {
                 throw new AssertionError("streaming entry expected");
             }

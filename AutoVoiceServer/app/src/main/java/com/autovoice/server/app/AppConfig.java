@@ -2,7 +2,7 @@ package com.autovoice.server.app;
 
 import org.springframework.beans.factory.annotation.Value;
 import com.autovoice.server.safety.SafetySync;
-import com.autovoice.server.contracts.OnlineSpeechProvider;
+import com.autovoice.server.businesscatalog.speech.OnlineSpeechProvider;
 import com.autovoice.server.contracts.TtsProvider;
 import com.autovoice.server.contracts.telemetry.TelemetryRecorder;
 import com.autovoice.server.gateway.VoiceGatewayHandler;
@@ -360,7 +360,7 @@ public class AppConfig {
                                                    SessionRegistry registry,
                                                    AutovoiceProperties props,
                                                    TelemetryRecorder recorder,
-                                                   com.autovoice.server.contracts.NavigationRoutePreview routePreview) {
+                                                   com.autovoice.server.businesscatalog.NavigationRoutePreview routePreview) {
         return voiceGatewayHandler(online,tts,nlu,registry,props,recorder,routePreview,
                 com.autovoice.server.contracts.BusinessDialogue.NONE);
     }
@@ -368,7 +368,7 @@ public class AppConfig {
     public VoiceGatewayHandler voiceGatewayHandler(OnlineSpeechProvider online,
             TtsProvider tts, NluService nlu, SessionRegistry registry,
             AutovoiceProperties props, TelemetryRecorder recorder,
-            com.autovoice.server.contracts.NavigationRoutePreview routePreview,
+            com.autovoice.server.businesscatalog.NavigationRoutePreview routePreview,
             com.autovoice.server.contracts.BusinessDialogue businessDialogue) {
         return voiceGatewayHandler(online,tts,nlu,registry,props,recorder,routePreview,businessDialogue,null);
     }
@@ -376,7 +376,7 @@ public class AppConfig {
     public VoiceGatewayHandler voiceGatewayHandler(OnlineSpeechProvider online,
             TtsProvider tts, NluService nlu, SessionRegistry registry,
             AutovoiceProperties props, TelemetryRecorder recorder,
-            com.autovoice.server.contracts.NavigationRoutePreview routePreview,
+            com.autovoice.server.businesscatalog.NavigationRoutePreview routePreview,
             com.autovoice.server.contracts.BusinessDialogue businessDialogue, NavigationTurnService turns) {
         return voiceGatewayHandler(online, tts, nlu, registry, props, recorder, routePreview, businessDialogue, turns, java.util.Optional.empty());
     }
@@ -385,15 +385,15 @@ public class AppConfig {
     public VoiceGatewayHandler voiceGatewayHandler(OnlineSpeechProvider online,
             TtsProvider tts, NluService nlu, SessionRegistry registry,
             AutovoiceProperties props, TelemetryRecorder recorder,
-            com.autovoice.server.contracts.NavigationRoutePreview routePreview,
+            com.autovoice.server.businesscatalog.NavigationRoutePreview routePreview,
             com.autovoice.server.contracts.BusinessDialogue businessDialogue, NavigationTurnService turns,
             @org.springframework.beans.factory.annotation.Qualifier("classicRealtimeChat")
-            java.util.Optional<com.autovoice.server.contracts.RealtimeChatProvider> classicRealtime) {
+            java.util.Optional<com.autovoice.server.businesscatalog.speech.RealtimeChatProvider> classicRealtime) {
         var realtime = classicRealtime.orElse(null);
         System.getLogger(AppConfig.class.getName()).log(System.Logger.Level.INFO,
                 "speech backend={0} classicRealtime={1} realtimeAvailable={2}",
                 online.getClass().getSimpleName(), realtime != null,
-                realtime != null || online instanceof com.autovoice.server.contracts.RealtimeChatProvider);
+                realtime != null || online instanceof com.autovoice.server.businesscatalog.speech.RealtimeChatProvider);
         AutovoiceProperties.Gateway g = props.gateway();
         long safetyTimeoutMs = Math.max(
                 props.arbitration().safetyTimeoutMs(), online.minimumTurnTimeoutMs());
@@ -409,7 +409,7 @@ public class AppConfig {
 
                 .realtimeChatProvider(realtime)
                 .navigationTurns(turns)
-                .connectionQuota(new com.autovoice.server.contracts.ConnectionQuota(g.maxConnectionsPerDevice()))
+                .connectionQuota(new com.autovoice.server.gateway.ConnectionQuota(g.maxConnectionsPerDevice()))
                 .helloDeadlineMs(g.helloDeadlineMs())
                 .drainTimeoutMs(g.drainTimeoutMs())
                 .routePreview(routePreview)

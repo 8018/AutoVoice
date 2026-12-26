@@ -4,12 +4,12 @@ import com.autovoice.server.safety.ContentSafety;
 
 import com.autovoice.server.arbitration.DecisionSink;
 import com.autovoice.server.arbitration.RaceArbiter;
-import com.autovoice.server.contracts.ArbiterDecision;
-import com.autovoice.server.contracts.CloudArbiterEvent;
-import com.autovoice.server.contracts.DecisionEntry;
+import com.autovoice.server.arbitration.ArbiterDecision;
+import com.autovoice.server.arbitration.CloudArbiterEvent;
+import com.autovoice.server.arbitration.DecisionEntry;
 import com.autovoice.server.contracts.Intent;
-import com.autovoice.server.contracts.OnlineSpeechProvider;
-import com.autovoice.server.contracts.NavigationTurns;
+import com.autovoice.server.businesscatalog.speech.OnlineSpeechProvider;
+import com.autovoice.server.businesscatalog.NavigationTurns;
 import com.autovoice.server.contracts.OnlineSpeechResult;
 import com.autovoice.server.contracts.OnlineAudioSink;
 import com.autovoice.server.contracts.OperationSink;
@@ -74,11 +74,11 @@ public final class SegmentPipeline {
     public record SegmentResult(String text, String speakText, Intent intent, String asrText,
                                 String mime, byte[] audio, boolean streamed, String actionId,
                                 long actionExpiresAtMs, com.autovoice.server.contracts.DialogueProposal dialogue,
-                                com.autovoice.server.contracts.NavigationTurns.Proposal navigation, boolean traditionalNlu) {
+                                com.autovoice.server.contracts.Reply.NavigationProposal navigation, boolean traditionalNlu) {
         public SegmentResult(String text, String speakText, Intent intent, String asrText, String mime, byte[] audio,
                              boolean streamed, String actionId, long actionExpiresAtMs,
                              com.autovoice.server.contracts.DialogueProposal dialogue,
-                             com.autovoice.server.contracts.NavigationTurns.Proposal navigation) {
+                             com.autovoice.server.contracts.Reply.NavigationProposal navigation) {
             this(text,speakText,intent,asrText,mime,audio,streamed,actionId,actionExpiresAtMs,dialogue,navigation,false);
         }
         // Only a winning, validated NLU candidate may take this path. Never trust intent.source.

@@ -2,7 +2,7 @@ package com.autovoice.server.gateway;
 
 import com.autovoice.server.contracts.StageGate;
 import com.autovoice.server.contracts.SessionContext;
-import com.autovoice.server.contracts.RealtimeChatSession;
+import com.autovoice.server.businesscatalog.speech.RealtimeChatSession;
 import com.autovoice.server.contracts.cost.DeviceIdentity;
 import com.autovoice.server.contracts.invite.VoiceAccess;
 import com.autovoice.server.contracts.cost.CostLedger.Amount;

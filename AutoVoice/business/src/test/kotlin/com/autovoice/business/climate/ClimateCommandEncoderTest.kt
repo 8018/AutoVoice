@@ -28,9 +28,17 @@ class ClimateCommandEncoderTest {
         assertEquals("face_glass", step(Airflow(listOf("face", "feet", "glass"), "feet"))["value"].asString)
     }
 
-    @Test fun switchesInvertCurrentStateAndOptionsKeepSelectedKey() {
-        assertEquals("off", step(Toggle("sync", true))["value"].asString)
-        assertEquals("on", step(Toggle("power", false))["value"].asString)
-        assertEquals("inside", step(Option("circulation", "inside"))["value"].asString)
+    @Test fun switchesAndOptionsMapToTheirOwnOperation() {
+        fun check(action: ClimateAction, operation: String, value: String) {
+            val result = step(action)
+            assertEquals(operation, result["op"].asString)
+            assertEquals(value, result["value"].asString)
+        }
+        check(Sync(false), "sync", "off")
+        check(Power(true), "power", "on")
+        check(FrontDefrost(true), "front_defrost", "on")
+        check(RearDefrost(false), "rear_defrost", "off")
+        check(Mode("cool"), "mode", "cool")
+        check(Circulation("inside"), "circulation", "inside")
     }
 }

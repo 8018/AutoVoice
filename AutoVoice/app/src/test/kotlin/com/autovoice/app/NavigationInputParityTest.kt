@@ -1,6 +1,7 @@
 package com.autovoice.app
 
 import com.autovoice.app.navigation.*
+import com.autovoice.voicebusiness.navigation.NavigationPanel
 import com.autovoice.business.api.AdoptedTurn
 import com.autovoice.common.GatewayProtocolSender
 import com.autovoice.common.GatewayBridge

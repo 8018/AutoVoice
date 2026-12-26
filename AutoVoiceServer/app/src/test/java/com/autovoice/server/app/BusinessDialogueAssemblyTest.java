@@ -1,5 +1,11 @@
 package com.autovoice.server.app;
 
+import com.autovoice.server.businesscatalog.NavigationRoutePreview;
+import com.autovoice.server.businesscatalog.context.LocationContextEnricher;
+import com.autovoice.server.businesscatalog.speech.OnlineSpeechProvider;
+import com.autovoice.server.businesscatalog.speech.OnlineTextProvider;
+import com.autovoice.server.businessdialogue.BusinessDomainPolicy;
+
 import com.autovoice.server.businesscatalog.TravelGuideProvider;
 
 import com.autovoice.server.agentloop.AgentExecutionRuntime;

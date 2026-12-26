@@ -1,6 +1,6 @@
 package com.autovoice.server.gateway;
 
-import com.autovoice.server.contracts.TaskContext;
+import com.autovoice.server.businesscatalog.context.TaskContext;
 import com.fasterxml.jackson.databind.JsonNode;
 
 import java.util.LinkedHashMap;

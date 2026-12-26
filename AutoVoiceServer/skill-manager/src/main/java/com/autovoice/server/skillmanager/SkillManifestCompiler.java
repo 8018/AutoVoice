@@ -152,6 +152,8 @@ final class SkillManifestCompiler {
             for (var connection : store.connections()) changedConnections.add(connection.id());
         }
         for (String connectionId : changedConnections) {
+            // Older editors sent all bound sources here, including the code-owned catalog.
+            if (DeviceActionCatalog.isVehicleSource(connectionId)) continue;
             var connection = store.connection(connectionId);
             if (connection == null) { blockers.add("missing_connection:" + connectionId); continue; }
             boolean connected = connection.enabled() && !connection.revoked() && !connection.mcpUrl().isBlank();
@@ -345,7 +347,11 @@ final class SkillManifestCompiler {
         Set<String> names = new LinkedHashSet<>();
         for (var binding : revision.bindings()) {
             String key = binding.sourceId() + "/" + binding.toolName();
-            if (!chat && DeviceActionCatalog.isVehicleSource(binding.sourceId())) {
+            if (DeviceActionCatalog.isVehicleSource(binding.sourceId())) {
+                if (!DeviceActionCatalog.allowsVehicleBinding(range, binding.toolName(), binding.toolRevision())) {
+                    blockers.add("unapproved_tool:" + revision.id() + ":" + key);
+                    continue;
+                }
                 sources.putIfAbsent(DeviceActionCatalog.VEHICLE_SOURCE_ID, DeviceActionCatalog.vehicleSource());
             }
             var tool = resolveTool(binding.sourceId(), binding.toolName(), (int) binding.toolRevision());
@@ -400,6 +406,12 @@ final class SkillManifestCompiler {
         var scopeSources = chat ? chatSources : sources;
         for (var ref : refs) {
             String key = ref.sourceId() + "/" + ref.toolName();
+            if (DeviceActionCatalog.isVehicleSource(ref.sourceId())
+                    && !DeviceActionCatalog.allowsVehicleBinding(normalized, ref.toolName(), ref.toolRevision())) {
+                blockers.add(prefix + ":unapproved_tool:" + key);
+                ok = false;
+                continue;
+            }
             var tool = resolveTool(ref.sourceId(), ref.toolName(), (int) ref.toolRevision());
             var source = scopeSources.get(ref.sourceId());
             if (!isToolPermittedForSkill(source, tool)) {
@@ -430,7 +442,7 @@ final class SkillManifestCompiler {
 
     private ToolRevision resolveTool(String sourceId, String toolName, int revision) {
         if (DeviceActionCatalog.isVehicleSource(sourceId)) {
-            if (revision != 1) return null;
+            if (revision != DeviceActionCatalog.VEHICLE_REVISION) return null;
             return DeviceActionCatalog.find(sourceId, toolName)
                     .map(SkillManifestCompiler::toDeviceActionToolRevision)
                     .orElse(null);
@@ -442,9 +454,9 @@ final class SkillManifestCompiler {
         JsonNode schema;
         try { schema = JSON.readTree(tool.parametersJson()); }
         catch (Exception e) { schema = JSON.createObjectNode(); }
-        return new ToolRevision(DeviceActionCatalog.VEHICLE_SOURCE_ID, tool.name(), 1, tool.description(),
+        return new ToolRevision(DeviceActionCatalog.VEHICLE_SOURCE_ID, tool.name(), DeviceActionCatalog.VEHICLE_REVISION, tool.description(),
                 schema, tool.executionTraits().readOnly(), tool.executionTraits().parallelSafe(),
-                tool.executionTraits().cacheSuccess(), tool.executionTraits().approvedOperation(), 1, "active");
+                tool.executionTraits().cacheSuccess(), tool.executionTraits().approvedOperation(), DeviceActionCatalog.VEHICLE_REVISION, "active");
     }
 
     private static void validateRouting(String skillId, String range, SkillRouter.RoutingSpec routing,
