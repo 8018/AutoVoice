@@ -78,7 +78,7 @@ class NavigationInjectionBoundaryTest {
             for (String name : calls) server.enqueue(response(name));
             server.enqueue(response(null));
             var provider = reg.requestTools("llm",DeepSeekLlmProvider.defaultTools(),"");
-            try (var model = new DeepSeekLlmProvider(NavigationModelPolicy.INSTANCE, client,"test",server.url("/").toString(),
+            try (var model = new DeepSeekLlmProvider(NavigationModelPolicy.INSTANCE, new GatewayModelTransport(client),"test",server.url("/").toString(),
                     (id,event)->{},provider,5000,null,()->"")) {
                 var service = new NavigationTurnService(true, reg, null, java.time.Clock.systemUTC());
                 var ctx = new SessionContext("test","zh",Map.of(

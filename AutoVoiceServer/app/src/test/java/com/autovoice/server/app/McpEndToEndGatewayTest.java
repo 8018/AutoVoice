@@ -184,7 +184,7 @@ class McpEndToEndGatewayTest {
         registry.refresh();
 
         // 真 provider：容器外手工构造（真多轮工具循环 + 真工具路由），@MockBean llm 委托给它
-        realProvider = new DeepSeekLlmProvider(new OkHttpClient(), "k",
+        realProvider = new DeepSeekLlmProvider(new GatewayModelTransport(new OkHttpClient()), "k",
                 llmServer.url("/").toString(), NoopTelemetryRecorder.INSTANCE,
                 registry.requestTools("llm", List.of(), ""), 5_000, null, null);
         when(llm.chat(any(), any(), any(), any(OperationSink.Authority.class))).thenAnswer(inv -> realProvider.chat(

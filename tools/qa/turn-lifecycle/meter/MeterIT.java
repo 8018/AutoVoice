@@ -143,10 +143,10 @@ public final class MeterIT implements AutoCloseable {
                 CURRENT.set(row);
             }
         };
-        llm = tool ? new DeepSeekLlmProvider(client, "local-test", url, recorder,
+        llm = tool ? new DeepSeekLlmProvider(new com.autovoice.server.app.GatewayModelTransport(client), "local-test", url, recorder,
                 () -> List.of(new FunctionTool("t","probe","{}",ToolExecutionTraits.INDEPENDENT_QUERY)),
                 DeepSeekLlmProvider.DEFAULT_TOOL_LOOP_BUDGET_MS, this::query, null)
-                : new DeepSeekLlmProvider(client, "local-test", url, recorder);
+                : new DeepSeekLlmProvider(new com.autovoice.server.app.GatewayModelTransport(client), "local-test", url, recorder);
         LlmProvider measured = new LlmProvider() {
             public CompletableFuture<Reply> chat(String text, SessionContext ctx) {
                 throw new AssertionError("missing ID");

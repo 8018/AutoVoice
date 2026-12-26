@@ -74,7 +74,7 @@ public class PoolIT {
             });
             server.start(java.net.InetAddress.getByName("127.0.0.1"), 0);
             String url = "http://127.0.0.1:" + server.getPort() + "/chat/completions";
-            try (var llm = new DeepSeekLlmProvider(http, "local-test", url, recorder)) {
+            try (var llm = new DeepSeekLlmProvider(new com.autovoice.server.app.GatewayModelTransport(http), "local-test", url, recorder)) {
                 var field = llm.getClass().getDeclaredField("executorService");
                 field.setAccessible(true);
                 var pool = (ThreadPoolExecutor) field.get(llm);

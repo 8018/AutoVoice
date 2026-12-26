@@ -346,7 +346,7 @@ final class TravelGuideService implements TravelGuideProvider, AutoCloseable {
         messages.addObject().put("role", "user").put("content", userContent);
         var owner = OperationSink.authority(task.sink);
         boolean metered = owner != null && owner.isMetered();
-        byte[] encoded = metered ? DeepSeekPricing.encode(body) : JSON.writeValueAsBytes(body);
+        byte[] encoded = metered ? DeepSeekPricing.encode(JSON.writeValueAsBytes(body)) : JSON.writeValueAsBytes(body);
         Request request = new Request.Builder().url(llmEndpoint)
                 .header("Authorization", "Bearer " + llmKey)
                 .post(RequestBody.create(encoded, JSON_BODY)).build();
@@ -371,19 +371,15 @@ final class TravelGuideService implements TravelGuideProvider, AutoCloseable {
                     completed = true;
                     break;
                 }
-                JsonNode chunk = JSON.readTree(data);
-                if (receipt.observe(chunk)) continue;
-                JsonNode choice = chunk.path("choices").path(0);
-                if (!choice.isObject()) throw new IOException("invalid travel frame");
-                if ("content_filter".equals(choice.path("finish_reason").asText())
-                        || !choice.path("delta").path("refusal").asText("").isBlank()) {
+                var frame = receipt.read(data);
+                if (frame == null) continue;
+                if (frame.refused()) {
                     if (!task.cancelled.get()) task.sink.onDocument("error", ContentSafety.REFUSAL);
                     return;
                 }
-                if (!choice.path("delta").isObject()
-                        || !java.util.Set.of("", "stop").contains(choice.path("finish_reason").asText("")))
+                if (!frame.validDelta() || !java.util.Set.of("", "stop").contains(frame.finish()))
                     throw new IOException("invalid travel frame");
-                String delta = choice.path("delta").path("content").asText("");
+                String delta = frame.content();
                 if (delta.isEmpty()) continue;
                 int remaining = MAX_MARKDOWN - length;
                 if (remaining <= 0) continue; // A late supplier refusal still vetoes the buffered document.

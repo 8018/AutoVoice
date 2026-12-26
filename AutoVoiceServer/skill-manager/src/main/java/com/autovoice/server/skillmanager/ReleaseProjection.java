@@ -24,44 +24,12 @@ record ReleaseProjection(SkillPlatformStore store, PlatformManifests manifests, 
     /** Reconstruct a pre-transaction desired projection only from a complete, current release. */
     void repairDesired(long seq, List<String> targets) {
         store.legacy().requireTransaction();
-        var release = store.release(seq);
-        if (release == null || store.latestReleaseSeq() != seq || "active".equals(release.status())
-                || !manifests.migrationAllowed()) throw inconsistent();
-        var next = manifests.parseManifest(release.manifestJson());
-        if (next == null || next.releaseSeq() != seq || !release.releaseId().equals(next.releaseId())
-                || !release.contentHash().equals(next.contentHash()) || targets.isEmpty()
-                || !targets.stream().sorted().toList().equals(release.targets().stream()
-                    .map(TargetView::instanceId).sorted().toList())
-                || release.targets().stream().anyMatch(t -> t.desiredSeq() != seq
-                    || !release.releaseId().equals(t.desiredReleaseId())
-                    || !release.contentHash().equals(t.desiredHash()))) throw inconsistent();
-
-        String raw = store.setting("platform_desired_manifest", "");
-        var desired = raw.isBlank() ? manifests.activeManifest() : manifests.parseManifest(raw);
-        var active = manifests.activeManifest();
-        if (desired == null || active == null || active.releaseSeq() != manifests.activeReleaseSeq()
-                || active.releaseSeq() >= seq) throw inconsistent();
-        String pointer = store.setting("platform_desired_release_seq", "");
-
-        long parent = release.parentSeq() == null ? 0 : release.parentSeq();
-        var prior = parent == 0 ? active : priorManifest(parent);
-        if (parent >= seq || prior.releaseSeq() != parent || !prior.contentHash().equals(release.baseHash())
-                || (!desired.equals(next) && !desired.equals(prior))
-                || !(pointer.isBlank() || pointer.equals(Long.toString(parent)) || pointer.equals(Long.toString(seq))))
-            throw inconsistent();
-        if (release.rollbackTargetSeq() == null) {
-            if (!active.equals(prior)) throw inconsistent();
-        } else {
-            var restored = release.rollbackTargetSeq() == 0 ? manifests.manifestForHash(next.contentHash())
-                    : priorManifest(release.rollbackTargetSeq());
-            if (restored == null || release.rollbackTargetSeq() >= parent
-                    || !restored.contentHash().equals(next.contentHash())
-                    || !store.release(parent).baseHash().equals(next.contentHash())) throw inconsistent();
-        }
-        var business = manifests.promptForManifest(next, "business");
-        var chat = manifests.promptForManifest(next, "chat");
-        if (!next.validAllHashes(business, chat)) throw inconsistent();
-        if (next.equals(desired) && Long.toString(seq).equals(pointer)) return;
+        var checked = new ReleaseTransitions(store, manifests).pending(seq, targets);
+        if (checked.projected()) return;
+        var release = checked.release();
+        var next = checked.manifest();
+        var business = checked.business();
+        var chat = checked.chat();
         manifests.storeManifestArtifacts(next, business, chat);
         store.setSetting("platform_desired_manifest", canonical(next));
         store.setSetting("platform_desired_release_seq", Long.toString(seq));
@@ -73,20 +41,10 @@ record ReleaseProjection(SkillPlatformStore store, PlatformManifests manifests, 
         store.addReleaseEvent(seq, "desired_repaired", "", "", "", Map.of("contentHash", next.contentHash()));
     }
 
-    private RuntimeManifest priorManifest(long seq) {
-        var row = store.release(seq);
-        var manifest = row == null ? null : manifests.parseManifest(row.manifestJson());
-        if (manifest == null || manifest.releaseSeq() != seq || !manifest.releaseId().equals(row.releaseId())
-                || !manifest.contentHash().equals(row.contentHash())) throw inconsistent();
-        return manifest;
-    }
-
-    private static RuntimeException inconsistent() {
-        return SkillPlatformRules.conflict("发布清单、目标实例或基线不一致，请人工核对后再重试");
-    }
-
     void activate(ReleaseView release, RuntimeManifest desired) {
         store.legacy().requireTransaction();
+        var verified = new ReleaseTransitions(store, manifests).activation(release);
+        if (!verified.equals(desired)) throw SkillPlatformRules.conflict("发布清单已变化");
         long seq = release.seq();
         var candidate = store.candidate(release.candidateHash());
         if (candidate != null) {

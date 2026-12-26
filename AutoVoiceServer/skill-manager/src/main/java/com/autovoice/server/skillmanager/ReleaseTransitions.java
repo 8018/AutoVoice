@@ -1,0 +1,179 @@
+package com.autovoice.server.skillmanager;
+
+import static com.autovoice.server.skillmanager.SkillPlatformModel.*;
+import com.autovoice.server.contracts.skill.RuntimeManifest;
+import java.util.*;
+
+/** One release identity and lineage policy for confirmation, observation, retries and recovery. */
+record ReleaseTransitions(SkillPlatformStore store, PlatformManifests manifests) {
+    static final Set<String> OPEN = Set.of("confirmed", "deploying", "pending", "partial", "unverified", "recovering");
+
+    record Checked(ReleaseView release, RuntimeManifest manifest, RuntimeManifest predecessor,
+                   String business, String chat, boolean projected) {}
+
+    Checked pending(long seq, List<String> targets) {
+        store.legacy().requireTransaction();
+        var release = store.release(seq);
+        if (release == null || store.latestReleaseSeq() != seq || !OPEN.contains(release.status())
+                || !manifests.migrationAllowed()) throw inconsistent();
+        var next = manifests.parseManifest(release.manifestJson());
+        if (next == null || next.releaseSeq() != seq || !release.releaseId().equals(next.releaseId())
+                || !release.contentHash().equals(next.contentHash()) || targets.isEmpty() || new HashSet<>(targets).size() != targets.size()
+                || !targets.stream().sorted().toList().equals(release.targets().stream()
+                    .map(TargetView::instanceId).sorted().toList())
+                || release.targets().stream().anyMatch(t -> t.desiredSeq() != seq
+                    || !release.releaseId().equals(t.desiredReleaseId())
+                    || !release.contentHash().equals(t.desiredHash()))) throw inconsistent();
+
+        String raw = store.setting("platform_desired_manifest", "");
+        var desired = raw.isBlank() ? manifests.activeManifest() : manifests.parseManifest(raw);
+        var active = manifests.activeManifest();
+        if (desired == null || active == null || active.releaseSeq() != manifests.activeReleaseSeq()
+                || active.releaseSeq() >= seq) throw inconsistent();
+        String pointer = store.setting("platform_desired_release_seq", "");
+
+        long parent = release.parentSeq() == null ? 0 : release.parentSeq();
+        var prior = parent == 0 ? active : priorManifest(parent);
+        if (parent != seq - 1 || prior.releaseSeq() != parent || !prior.contentHash().equals(release.baseHash())
+                || (!raw.isBlank() && !desired.equals(next) && !desired.equals(prior))
+                || !(pointer.isBlank() || pointer.equals(Long.toString(parent)) || pointer.equals(Long.toString(seq))))
+            throw inconsistent();
+        if (release.rollbackTargetSeq() == null) {
+            if (!active.equals(prior) || (parent > 0 && !"active".equals(store.release(parent).status())))
+                throw inconsistent();
+        } else {
+            var restored = release.rollbackTargetSeq() == 0 ? manifests.manifestForHash(next.contentHash())
+                    : priorManifest(release.rollbackTargetSeq());
+            if (restored == null || !active.contentHash().equals(restored.contentHash())
+                    || (release.rollbackTargetSeq() > 0 && !active.equals(restored))
+                    || active.releaseSeq() != release.rollbackTargetSeq() || release.rollbackTargetSeq() >= parent
+                    || !restored.contentHash().equals(next.contentHash())
+                    || !store.release(parent).baseHash().equals(next.contentHash())) throw inconsistent();
+        }
+        var business = manifests.promptForManifest(next, "business");
+        var chat = manifests.promptForManifest(next, "chat");
+        if (!next.validAllHashes(business, chat)) throw inconsistent();
+        return new Checked(release, next, prior, business, chat,
+                next.equals(desired) && Long.toString(seq).equals(pointer));
+    }
+
+    /** Never reconstruct active state from a detached row or an unacknowledged target. */
+    RuntimeManifest activation(ReleaseView release) {
+        store.legacy().requireTransaction();
+        var current = store.release(release.seq());
+        if (current == null || store.latestReleaseSeq() != current.seq()
+                || !current.releaseId().equals(release.releaseId()) || current.targets().isEmpty())
+            throw inconsistent();
+        if (!"active".equals(current.status())) {
+            var ids = current.targets().stream().map(TargetView::instanceId).toList();
+            var checked = pending(current.seq(), ids);
+            if (current.targets().stream().anyMatch(t -> !"active".equals(t.state())
+                    || t.ackSeq() != current.seq() || !current.contentHash().equals(t.ackHash())
+                    || !checked.manifest().buildSha().equals(t.buildSha()))) throw inconsistent();
+            return checked.manifest();
+        }
+        // Historical activation is authoritative when repairing legacy partial projections.
+        var manifest = priorManifest(current.seq());
+        long parent = current.parentSeq() == null ? 0 : current.parentSeq();
+        var base = parent == 0 ? manifests.manifestForHash(current.baseHash()) : priorManifest(parent);
+        if (parent != current.seq() - 1 || base == null || !base.contentHash().equals(current.baseHash())
+                || !manifest.validAllHashes(manifests.promptForManifest(manifest, "business"),
+                        manifests.promptForManifest(manifest, "chat"))) throw inconsistent();
+        return manifest;
+    }
+
+    private RuntimeManifest priorManifest(long seq) {
+        var row = store.release(seq);
+        var manifest = row == null ? null : manifests.parseManifest(row.manifestJson());
+        if (manifest == null || manifest.releaseSeq() != seq || !manifest.releaseId().equals(row.releaseId())
+                || !manifest.contentHash().equals(row.contentHash())) throw inconsistent();
+        return manifest;
+    }
+
+    private static RuntimeException inconsistent() {
+        return SkillPlatformRules.conflict("发布清单、目标实例或基线不一致，请人工核对后再重试");
+    }
+
+    static boolean matches(RuntimeManifest manifest, RuntimeManifestClient.Receipt receipt) {
+        return manifest != null && receipt != null && manifest.releaseSeq() == receipt.releaseSeq()
+                && manifest.releaseId().equals(receipt.releaseId())
+                && manifest.contentHash().equals(receipt.contentHash())
+                && manifest.buildSha().equals(receipt.buildSha());
+    }
+
+    static boolean canRecover(String state, boolean hasMismatchOrAck) {
+        return switch (state) {
+            case "partial", "unverified" -> true;
+            case "confirmed", "deploying", "pending" -> hasMismatchOrAck;
+            default -> false;
+        };
+    }
+
+    /** Compare one observation with the checked manifest. Only a full identity match can write an ACK. */
+    static TargetView observe(String target, RuntimeManifest desired, RuntimeManifestClient.Receipt receipt, long now) {
+        long seq = desired.releaseSeq();
+        String state;
+        String reason;
+        if (receipt == null) {
+            state = "unverified";
+            reason = "missing_instance";
+        } else if (!target.equals(receipt.instanceId())) {
+            throw inconsistent();
+        } else if (receipt.state() == null || "unverified".equals(receipt.state()) || "unreachable".equals(receipt.state())) {
+            state = "unverified";
+            reason = reasonOr(receipt, "unreachable");
+            if (receipt.releaseSeq() <= 0) now = 0;
+        } else if (receipt.releaseSeq() > seq) {
+            state = "mismatch";
+            reason = "future_release_version";
+        } else if (receipt.releaseSeq() < seq) {
+            state = "pending";
+            reason = "stale_release_seq";
+        } else if (!desired.releaseId().equals(receipt.releaseId())) {
+            state = "mismatch";
+            reason = "release_id_mismatch";
+        } else if (!desired.contentHash().equals(receipt.contentHash())) {
+            state = "mismatch";
+            reason = "hash_mismatch";
+        } else if (!matches(desired, receipt)) {
+            state = "unverified";
+            reason = "build_mismatch";
+        } else if (!"active".equals(receipt.state()) && !"observed".equals(receipt.state())) {
+            state = "pending";
+            reason = reasonOr(receipt, "not_active");
+        } else {
+            state = "active";
+            reason = "";
+        }
+        boolean ack = state.equals("active");
+        return new TargetView(target, desired.contentHash(), seq, desired.releaseId(), state,
+                receipt == null ? "" : Objects.toString(receipt.contentHash(), ""), receipt == null ? 0 : receipt.releaseSeq(),
+                receipt == null ? "" : Objects.toString(receipt.buildSha(), ""), reason, now,
+                ack ? seq : 0, ack ? desired.contentHash() : "");
+    }
+
+    private static String reasonOr(RuntimeManifestClient.Receipt receipt, String fallback) {
+        return receipt.reason() == null || receipt.reason().isBlank() ? fallback : receipt.reason();
+    }
+
+    static String next(String current, int count, int active, boolean allUnverified, boolean mismatch) {
+        if ("active".equals(current)) return current;
+        if (!OPEN.contains(current) || count < 1 || active < 0 || active > count) throw inconsistent();
+        if (active == count && !mismatch) return "active";
+        if ("recovering".equals(current)) return current;
+        if (active > 0 || mismatch) return "partial";
+        return allUnverified ? "unverified" : "pending";
+    }
+
+    static void requireRecoverable(Checked checked, List<RuntimeManifestClient.Receipt> receipts) {
+        var release = checked.release();
+        var targets = release.targets().stream().map(TargetView::instanceId).sorted().toList();
+        if (!targets.equals(receipts.stream().map(RuntimeManifestClient.Receipt::instanceId).sorted().toList()))
+            throw inconsistent();
+        for (var receipt : receipts) {
+            if (receipt.state() == null || !Set.of("active", "observed", "pending", "mismatch").contains(receipt.state())
+                    || (!matches(checked.predecessor(), receipt) && !matches(checked.manifest(), receipt)))
+                throw SkillPlatformRules.conflict("实例版本、发布 ID 或构建无法核实，停止自动恢复");
+        }
+    }
+}

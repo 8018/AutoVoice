@@ -53,7 +53,7 @@ class DeepSeekLlmProviderTest {
             recordKeys.add(utt);
             events.add(e);
         };
-        provider = new DeepSeekLlmProvider(NavigationModelPolicy.INSTANCE, new OkHttpClient(), API_KEY,
+        provider = new DeepSeekLlmProvider(NavigationModelPolicy.INSTANCE, new TestModelTransport(new OkHttpClient()), API_KEY,
                 server.url("/chat/completions").toString(), recorder);
     }
 
@@ -77,7 +77,7 @@ class DeepSeekLlmProviderTest {
                 server.enqueue(new MockResponse().setBody("""
                         {"choices":[{"message":{"content":"done"}}]}
                         """));
-                try (var model = new DeepSeekLlmProvider(new OkHttpClient(), API_KEY, server.url("/").toString(),
+                try (var model = new DeepSeekLlmProvider(new TestModelTransport(new OkHttpClient()), API_KEY, server.url("/").toString(),
                         recorder, () -> List.of(tool), 5000, (name, args) -> {
                             if (scenario.equals("failed")) throw new IllegalStateException(SECRET);
                             return "ok";
@@ -106,7 +106,7 @@ class DeepSeekLlmProviderTest {
         server.enqueue(new MockResponse().setResponseCode(502).setBody(SECRET));
         var tool = new com.autovoice.server.contracts.FunctionTool("markerTool", "test", "{\"type\":\"object\"}",
                 com.autovoice.server.contracts.ToolExecutionTraits.INDEPENDENT_QUERY);
-        try (var model = new DeepSeekLlmProvider(new OkHttpClient(), API_KEY, server.url("/").toString(),
+        try (var model = new DeepSeekLlmProvider(new TestModelTransport(new OkHttpClient()), API_KEY, server.url("/").toString(),
                 (id, event) -> events.add(event), () -> List.of(tool), 5000,
                 (name, args) -> { throw new IllegalStateException(SECRET); }, null)) {
             var error = assertThrows(CompletionException.class,
@@ -131,9 +131,9 @@ class DeepSeekLlmProviderTest {
             server.enqueue(new MockResponse().setBody("data: {\"choices\":[{\"delta\":{\"content\":\"x\"}}]}\n" + tail));
             var call = new OkHttpClient().newCall(new okhttp3.Request.Builder().url(server.url("/")).build());
             var receipts = new java.util.ArrayList<com.autovoice.server.contracts.cost.CostLedger.Amount>();
-            if (tail.endsWith(done)) NewsStreamGenerator.generate(call, text -> {}, receipts::add);
+            if (tail.endsWith(done)) NewsStreamGenerator.generate(TestModelTransport.wrap(call), text -> {}, receipts::add);
             else assertThrows(java.io.IOException.class,
-                    () -> NewsStreamGenerator.generate(call, text -> {}, receipts::add));
+                    () -> NewsStreamGenerator.generate(TestModelTransport.wrap(call), text -> {}, receipts::add));
             assertTrue(receipts.isEmpty());
         }
     }
@@ -141,7 +141,7 @@ class DeepSeekLlmProviderTest {
     @Test void sanitizesMalformedNewsFrame() {
         server.enqueue(new MockResponse().setBody("data: {markerAnswer\n"));
         var call = new OkHttpClient().newCall(new okhttp3.Request.Builder().url(server.url("/markerToken")).build());
-        var failure = assertThrows(java.io.IOException.class, () -> NewsStreamGenerator.generate(call, text -> {}));
+        var failure = assertThrows(java.io.IOException.class, () -> NewsStreamGenerator.generate(TestModelTransport.wrap(call), text -> {}));
         assertEquals("deepseek news invalid_json", failure.getMessage());
         assertNull(failure.getCause());
     }
@@ -175,7 +175,7 @@ class DeepSeekLlmProviderTest {
             timeout.addSuppressed(new java.io.IOException(SECRET));
             throw timeout;
         }).build();
-        try (var model = new DeepSeekLlmProvider(client, "markerAuth", server.url("/markerProof").toString(),
+        try (var model = new DeepSeekLlmProvider(new TestModelTransport(client), "markerAuth", server.url("/markerProof").toString(),
                 (id, event) -> events.add(event))) {
             var error = assertThrows(java.util.concurrent.ExecutionException.class,
                     () -> model.chat("markerQuestion", ctx("s"), "turn").get(5, TimeUnit.SECONDS));
@@ -194,7 +194,7 @@ class DeepSeekLlmProviderTest {
             throw new java.io.IOException(chain.request().url() + " " + chain.request().header("Authorization"),
                     new IllegalStateException(SECRET));
         }).build();
-        try (var model = new DeepSeekLlmProvider(client, "markerAuth", server.url("/markerProof").toString(),
+        try (var model = new DeepSeekLlmProvider(new TestModelTransport(client), "markerAuth", server.url("/markerProof").toString(),
                 (id, event) -> { throw new IllegalStateException(SECRET); })) {
             var error = assertThrows(java.util.concurrent.ExecutionException.class,
                     () -> model.chat("markerQuestion", ctx("s"), "turn").get(5, TimeUnit.SECONDS));
@@ -568,7 +568,7 @@ class DeepSeekLlmProviderTest {
                 .setHeader("Content-Type", "application/json")
                 .setBody(fixture("deepseek-llm-reply.json")));
         String custom = "你是高冷助手。";
-        DeepSeekLlmProvider p = new DeepSeekLlmProvider(NavigationModelPolicy.INSTANCE, new OkHttpClient(), API_KEY,
+        DeepSeekLlmProvider p = new DeepSeekLlmProvider(NavigationModelPolicy.INSTANCE, new TestModelTransport(new OkHttpClient()), API_KEY,
                 server.url("/chat/completions").toString(), (utt, e) -> {}, null, 0, null, () -> custom);
         p.chat(USER_TEXT, ctx("s1")).get(5, TimeUnit.SECONDS);
         String prompt = capturedSystemContent();
@@ -583,7 +583,7 @@ class DeepSeekLlmProviderTest {
                 .setResponseCode(200)
                 .setHeader("Content-Type", "application/json")
                 .setBody(fixture("deepseek-llm-reply.json")));
-        DeepSeekLlmProvider p = new DeepSeekLlmProvider(NavigationModelPolicy.INSTANCE, new OkHttpClient(), API_KEY,
+        DeepSeekLlmProvider p = new DeepSeekLlmProvider(NavigationModelPolicy.INSTANCE, new TestModelTransport(new OkHttpClient()), API_KEY,
                 server.url("/chat/completions").toString(), (utt, e) -> {}, null, 0, null, () -> "  ");
         p.chat(USER_TEXT, ctx("s1")).get(5, TimeUnit.SECONDS);
         assertTrue(capturedSystemContent().startsWith(DeepSeekLlmProvider.DEFAULT_SYSTEM_PROMPT
@@ -596,7 +596,7 @@ class DeepSeekLlmProviderTest {
                 .setResponseCode(200)
                 .setHeader("Content-Type", "application/json")
                 .setBody(fixture("deepseek-llm-reply.json")));
-        DeepSeekLlmProvider p = new DeepSeekLlmProvider(NavigationModelPolicy.INSTANCE, new OkHttpClient(), API_KEY,
+        DeepSeekLlmProvider p = new DeepSeekLlmProvider(NavigationModelPolicy.INSTANCE, new TestModelTransport(new OkHttpClient()), API_KEY,
                 server.url("/chat/completions").toString(), (utt, e) -> {}, null, 0, null, null);
         p.chat(USER_TEXT, ctx("s1")).get(5, TimeUnit.SECONDS);
         assertTrue(capturedSystemContent().startsWith(DeepSeekLlmProvider.DEFAULT_SYSTEM_PROMPT

@@ -214,7 +214,7 @@ final class StudioRunner {
         };
         String reply="";
         String status;
-        try (var provider = new DeepSeekLlmProvider(traced,key,endpoint,recorder,()->tools,
+        try (var provider = new DeepSeekLlmProvider(new StudioModelTransport(traced),key,endpoint,recorder,()->tools,
                 DeepSeekLlmProvider.DEFAULT_TOOL_LOOP_BUDGET_MS,executor,prompt::toString)) {
             var result = provider.chat(example.input(),new SessionContext(UUID.randomUUID().toString(),"zh-CN",Map.of()))
                     .get(45,TimeUnit.SECONDS);

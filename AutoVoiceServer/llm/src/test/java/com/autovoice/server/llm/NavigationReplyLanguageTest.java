@@ -14,7 +14,7 @@ import static org.junit.jupiter.api.Assertions.*;
 class NavigationReplyLanguageTest {
     @Test void absentAndNonChineseContextsKeepExistingProviderCompatibility() throws Exception {
         for(SessionContext context:Arrays.asList(null,new SessionContext("public","en",Map.of()))) {
-            try(var server=new MockWebServer();var provider=new DeepSeekLlmProvider(NavigationModelPolicy.INSTANCE, new OkHttpClient(),"test",server.url("/").toString(),
+            try(var server=new MockWebServer();var provider=new DeepSeekLlmProvider(NavigationModelPolicy.INSTANCE, new TestModelTransport(new OkHttpClient()),"test",server.url("/").toString(),
                     NoopTelemetryRecorder.INSTANCE,()->List.of(new FunctionTool("resolve_navigation","resolve","{}",ToolExecutionTraits.INDEPENDENT_QUERY)),
                     3000,(name,args)->"{}",()->"You are a navigation assistant.")) {
                 server.enqueue(new MockResponse().setBody("{\"choices\":[{\"message\":{\"content\":\"Which city?\"}}]}"));
@@ -26,7 +26,7 @@ class NavigationReplyLanguageTest {
     }
     @Test void chineseNavigationSessionPinsClarificationLanguageEvenWithPlatformPrompt() throws Exception {
         for(String language:List.of("zh","zh-CN","zh-Hans")) {
-            try(var server=new MockWebServer();var provider=new DeepSeekLlmProvider(NavigationModelPolicy.INSTANCE, new OkHttpClient(),"test",server.url("/").toString(),
+            try(var server=new MockWebServer();var provider=new DeepSeekLlmProvider(NavigationModelPolicy.INSTANCE, new TestModelTransport(new OkHttpClient()),"test",server.url("/").toString(),
                     NoopTelemetryRecorder.INSTANCE,()->List.of(new FunctionTool("resolve_navigation","resolve","{}",ToolExecutionTraits.INDEPENDENT_QUERY)),
                     3000,(name,args)->"{}",()->"You are a navigation assistant.")) {
                 server.enqueue(new MockResponse().setBody("{\"choices\":[{\"message\":{\"content\":\"请问您在哪个城市？\"}}]}"));

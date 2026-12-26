@@ -1,5 +1,7 @@
 package com.autovoice.server.app.invite.core;
 
+import com.autovoice.server.app.GatewayModelTransport;
+
 import com.autovoice.server.contracts.*;
 import com.autovoice.server.contracts.cost.DeviceIdentity;
 import com.autovoice.server.contracts.telemetry.NoopTelemetryRecorder;
@@ -49,7 +51,7 @@ class PaidAdmissionTest {
     }
 
     private static DeepSeekLlmProvider model(MockWebServer server) {
-        return new DeepSeekLlmProvider(new OkHttpClient(), "test", server.url("/").toString(),
+        return new DeepSeekLlmProvider(new GatewayModelTransport(new OkHttpClient()), "test", server.url("/").toString(),
                 NoopTelemetryRecorder.INSTANCE, () -> List.of(new FunctionTool("poi_search", "lookup",
                 "{\"type\":\"object\"}", ToolExecutionTraits.INDEPENDENT_QUERY)), 5000, (name, args) -> "local", null);
     }

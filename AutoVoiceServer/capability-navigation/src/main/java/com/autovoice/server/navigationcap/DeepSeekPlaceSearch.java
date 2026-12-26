@@ -205,7 +205,7 @@ public final class DeepSeekPlaceSearch implements NavigationCapability.PlaceSear
             if(parsed==null || !parsed.isObject()) throw failure("invalid_response");
             if (!call.isCanceled() && !parsed.hasNonNull("error")) {
                 if (search) billing.ticket.settle(ProviderPricing.fixed(ProviderPricing.SEARCH));
-                else ProviderPricing.settleDeepSeek(billing.ticket, parsed.path("usage"));
+                else ProviderPricing.settleDeepSeek(billing.ticket, counters(parsed.path("usage")));
             }
             return parsed;
         }
@@ -280,4 +280,13 @@ public final class DeepSeekPlaceSearch implements NavigationCapability.PlaceSear
         return value.codePointCount(0,value.length())<=count?value:value.substring(0,value.offsetByCodePoints(0,count));
     }
     private static ToolFailure failure(String code) {return new ToolFailure("DeepSeek place search: "+code);}
+
+    private static ProviderPricing.Usage counters(JsonNode usage) {
+        if (usage == null || !usage.isObject()) return null;
+        return ProviderPricing.Usage.read(key -> {
+            var node = usage.get(key);
+            if (node == null) return null;
+            return node.isIntegralNumber() && node.canConvertToInt() ? node.intValue() : -1;
+        });
+    }
 }

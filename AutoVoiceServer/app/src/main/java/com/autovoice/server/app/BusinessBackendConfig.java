@@ -73,7 +73,7 @@ public class BusinessBackendConfig {
                     "unknown providers.llm: " + props.providers().llm() + " (deepseek)");
         }
         ToolProvider businessTools = BusinessToolAssembly.businessTools(registry);
-        return new DeepSeekLlmProvider(NavigationModelPolicy.INSTANCE, client, props.secrets().deepseekApiKey(),
+        return new DeepSeekLlmProvider(NavigationModelPolicy.INSTANCE, new GatewayModelTransport(client), props.secrets().deepseekApiKey(),
                 DeepSeekLlmProvider.DEFAULT_ENDPOINT,
                 invited ? com.autovoice.server.contracts.invite.InviteRecorder.requireIdentity(recorder) : recorder,
                 businessTools,

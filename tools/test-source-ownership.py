@@ -7,7 +7,8 @@ import tempfile
 ROOT = Path(__file__).resolve().parents[1]
 
 
-def check(build, module, script, expected, header="package com.autovoice.safety;", compile_task=False):
+def check(build, module, script, expected, header="package com.autovoice.safety;", compile_task=False,
+          task="verifySourceOwnership"):
     base = ROOT / build
     with tempfile.TemporaryDirectory(dir=base / module / "build" / "generated") as td:
         fixture = Path(td)
@@ -27,7 +28,7 @@ gradle.projectsEvaluated {
 }
 """ % (module, fixture.as_posix().replace("'", "\\'"), script), encoding="utf8")
         wrapper = base / ("gradlew.bat" if os.name == "nt" else "gradlew")
-        result = subprocess.run([str(wrapper), "-I", str(init), "verifySourceOwnership",
+        result = subprocess.run([str(wrapper), "-I", str(init), task,
                                  *([f":{module}:compileJava", "--rerun-tasks"] if compile_task else []),
                                  "-PuseIflytekStub=true", "--console=plain"], cwd=base,
                                 stdout=subprocess.PIPE, stderr=subprocess.STDOUT)
@@ -37,6 +38,14 @@ gradle.projectsEvaluated {
 
 
 if __name__ == "__main__":
+    for module, scope, dep in [
+        ("contracts-invite", "api", "target.project(':business-catalog')"),
+        ("llm", "compileOnlyApi", "'com.squareup.okhttp3:okhttp:4.12.0'"),
+    ]:
+        (ROOT / "AutoVoiceServer" / module / "build/generated").mkdir(parents=True, exist_ok=True)
+        check("AutoVoiceServer", module, f"target.dependencies.add('{scope}', {dep})", "ARCH-GUARD-S17",
+              task="verifyServerModuleBoundaries")
+
     for build, module in [("AutoVoiceServer", "navigation-domain"), ("AutoVoice", "voice-core")]:
         (ROOT / build / module / "build/generated").mkdir(parents=True, exist_ok=True)
         check(build, module, "target.sourceSets.main.java.srcDir(target.provider { externalSources })", "ARCH-GUARD-B04")

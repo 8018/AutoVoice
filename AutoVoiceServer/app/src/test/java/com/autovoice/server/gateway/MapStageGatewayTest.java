@@ -1,5 +1,7 @@
 package com.autovoice.server.gateway;
 
+import com.autovoice.server.app.GatewayModelTransport;
+
 import com.autovoice.server.businesscatalog.speech.OnlineSpeechProvider;
 import com.autovoice.server.speechqwenomni.TurnIndex;
 
@@ -268,7 +270,7 @@ class MapStageGatewayTest {
                     }
                 }
             };
-            var deep = new com.autovoice.server.llm.DeepSeekLlmProvider(new OkHttpClient.Builder().proxy(java.net.Proxy.NO_PROXY).build(),"test",url+"outer",(id,event)->{},
+            var deep = new com.autovoice.server.llm.DeepSeekLlmProvider(new GatewayModelTransport(new OkHttpClient.Builder().proxy(java.net.Proxy.NO_PROXY).build()),"test",url+"outer",(id,event)->{},
                 ()->List.of(new FunctionTool("t","probe","{}",ToolExecutionTraits.INDEPENDENT_QUERY)),20000,tool,null,runtime);
             var classic = new ClassicOnlineSpeechProvider((p,c)->"找上海博物馆",deep);
             try (deep; var hybrid = new HybridBusinessChatSpeechProvider((p,c) -> "找上海博物馆", deep, classic);

@@ -1,5 +1,7 @@
 package com.autovoice.server.gateway;
 
+import com.autovoice.server.app.GatewayModelTransport;
+
 import com.autovoice.server.contracts.invite.ProviderPricing;
 import com.autovoice.server.businesscatalog.NavigationRoutePreview;
 
@@ -136,7 +138,7 @@ class InviteJointWssTest implements VoiceAccess {
         first = store.activate(store.create("").code(), "a", "k1", "");
         other = store.activate(store.create("").code(), "b", "k2", "");
         upstream.start(InetAddress.getByName("127.0.0.1"), 0);
-        model = new DeepSeekLlmProvider(http, "test", url("/chat"), NoopTelemetryRecorder.INSTANCE,
+        model = new DeepSeekLlmProvider(new GatewayModelTransport(http), "test", url("/chat"), NoopTelemetryRecorder.INSTANCE,
                 () -> List.of(new FunctionTool("poi_search", "lookup", "{\"type\":\"object\"}",
                         ToolExecutionTraits.INDEPENDENT_QUERY)), 5000, (name, args) -> "local", null);
         gateway = new VoiceGatewayHandler(new ClassicOnlineSpeechProvider((pcm, ctx) -> "test", model),

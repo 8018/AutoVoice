@@ -1,0 +1,168 @@
+package com.autovoice.server.app;
+
+import java.io.File;
+import java.io.IOException;
+import java.io.UncheckedIOException;
+import java.nio.file.*;
+import java.util.*;
+import org.objectweb.asm.*;
+import org.objectweb.asm.commons.ClassRemapper;
+import org.objectweb.asm.commons.Remapper;
+import static org.objectweb.asm.Opcodes.*;
+import org.junit.jupiter.api.Test;
+import org.junit.jupiter.api.io.TempDir;
+import static org.junit.jupiter.api.Assertions.*;
+
+/** Guard the published surface, including type arguments, superclass, throws and protected members. */
+class ServerPublicApiTest {
+    private static final String PREFIX = "server.api.";
+    private static final Set<String> BOOT = Set.of("app", "skill-manager", "telemetry", "tts-server");
+
+    private static Set<String> references(Path classes) {
+        var types = new TreeSet<String>();
+        var collector = new Remapper() {
+            @Override public String map(String name) {
+                types.add(name.replace('/', '.'));
+                return name;
+            }
+        };
+        try (var files = Files.walk(classes)) {
+            for (var file : files.filter(p -> p.toString().endsWith(".class")).toList()) {
+                var reader = new ClassReader(Files.readAllBytes(file));
+                if (!visible(reader.getAccess())) continue;
+                // ClassRemapper visits descriptors, generic signatures (including extends/implements),
+                // annotations, declared exceptions and record components. Ignore private implementation.
+                reader.accept(new ClassRemapper(ASM9, new ClassVisitor(ASM9) {
+                    @Override public FieldVisitor visitField(int access, String name, String desc, String sig, Object value) {
+                        return new FieldVisitor(ASM9) {};
+                    }
+                    @Override public MethodVisitor visitMethod(int access, String name, String desc, String sig, String[] errors) {
+                        return new MethodVisitor(ASM9) {};
+                    }
+                }, collector) {
+                    @Override public FieldVisitor visitField(int access, String name, String desc, String sig, Object value) {
+                        return visible(access) ? super.visitField(access, name, desc, sig, value) : null;
+                    }
+                    @Override public MethodVisitor visitMethod(int access, String name, String desc, String sig, String[] errors) {
+                        return visible(access) ? super.visitMethod(access, name, desc, sig, errors) : null;
+                    }
+                    @Override public void visitInnerClass(String name, String outer, String inner, int access) {}
+                    @Override public void visitNestMember(String member) {}
+                    @Override public void visitNestHost(String host) {}
+                }, ClassReader.SKIP_CODE | ClassReader.SKIP_DEBUG | ClassReader.SKIP_FRAMES);
+            }
+        } catch (IOException e) {
+            throw new UncheckedIOException(e);
+        }
+        assertFalse(types.isEmpty(), () -> "No public API inspected in " + classes);
+        return types;
+    }
+
+    private static boolean visible(int access) {
+        return (access & (ACC_PUBLIC | ACC_PROTECTED)) != 0;
+    }
+
+    // Module ownership is determined by the actual class file, never by a shared package prefix.
+    private static boolean published(String module, String type, String owner) {
+        if (type.startsWith("java.") || module.equals(owner)) return true;
+        if (owner != null) {
+            if (BOOT.contains(module)) return true;
+            if ("contracts".equals(owner)) return !module.equals("navigation-domain");
+            return switch (module) {
+                case "llm" -> owner.equals("agent-loop");
+                case "skill-mcp" -> owner.equals("contracts-skill");
+                case "navigation-model" -> Set.of("navigation-domain", "agent-loop").contains(owner);
+                case "capability-navigation" -> Set.of("navigation-domain", "business-catalog").contains(owner);
+                case "speech-classic" -> owner.equals("business-catalog");
+                case "speech-qwen-omni" -> Set.of("agent-loop", "business-catalog").contains(owner);
+                case "gateway" -> Set.of("session", "arbitration", "nlu-gateway", "business-catalog",
+                        "contracts-invite").contains(owner);
+                default -> false;
+            };
+        }
+        // Metadata is separate from the JSON tree/mapper. Framework types belong at integration edges.
+        if (type.startsWith("com.fasterxml.jackson.annotation."))
+            return Set.of("arbitration", "contracts", "contracts-skill", "telemetry").contains(module);
+        if (type.equals("okhttp3.OkHttpClient"))
+            return Set.of("app", "skill-manager", "tts-server", "asr-gateway", "tts-gateway",
+                    "capability-navigation", "speech-qwen-omni").contains(module);
+        if (type.equals("com.fasterxml.jackson.databind.JsonNode"))
+            return Set.of("business-catalog", "capability-navigation", "content-safety", "skill-manager").contains(module);
+        if (type.equals("com.fasterxml.jackson.databind.ObjectMapper"))
+            return Set.of("skill-manager", "telemetry").contains(module);
+        if (module.equals("content-safety")) return type.equals("com.autovoice.safety.ContentRules$Category");
+        if (module.equals("gateway")) return type.startsWith("org.springframework.web.socket.");
+        return BOOT.contains(module) && (type.startsWith("org.springframework.") || type.startsWith("jakarta."));
+    }
+
+    @Test void everyProductionModuleUsesOnlyPublishedTypes() throws Exception {
+        var modules = new TreeMap<String, Path>();
+        System.getProperties().stringPropertyNames().stream().filter(k -> k.startsWith(PREFIX))
+                .forEach(k -> modules.put(k.substring(PREFIX.length()), Path.of(System.getProperty(k))));
+        assertTrue(modules.keySet().containsAll(Set.of("contracts", "contracts-invite", "contracts-skill",
+                "business-catalog", "skill-mcp", "llm", "app")));
+        var owners = new HashMap<String, String>();
+        for (var module : modules.entrySet()) {
+            Path root = module.getValue();
+            try (var files = Files.walk(root)) {
+                files.filter(p -> p.toString().endsWith(".class")).forEach(p -> {
+                    String name = root.relativize(p).toString().replace(File.separatorChar, '.').replaceFirst("\\.class$", "");
+                    assertNull(owners.put(name, module.getKey()), name);
+                });
+            }
+        }
+        var violations = new ArrayList<String>();
+        modules.forEach((name, path) -> references(path).forEach(type -> {
+            if (!published(name, type, owners.get(type))) violations.add(name + " -> " + type);
+        }));
+        assertTrue(violations.isEmpty(), () -> "[ARCH-GUARD-S21] " + violations
+                + " Remediation: move SDK adapters to integration boundaries and expose port types.");
+    }
+
+    @Test void catchesHiddenDependenciesButIgnoresPrivateCode(@TempDir Path dir) throws Exception {
+        var file = dir.resolve("Probe.java");
+        Files.writeString(file, """
+                package probe;
+                public class Probe extends java.util.ArrayList<foreign.Base> {
+                    public Probe(foreign.Client client) {}
+                    protected java.util.List<? extends foreign.Tree> values;
+                    public void call() throws foreign.Failure {}
+                    private foreign.Internal hidden;
+                }
+                """);
+        var args = new ArrayList<>(List.of("-proc:none", "-d", dir.toString(), file.toString()));
+        for (var name : List.of("Base", "Tree", "Failure", "Client", "Internal")) {
+            var source = dir.resolve(name + ".java");
+            Files.writeString(source, "package foreign; public class " + name + " extends Exception {}");
+            args.add(source.toString());
+        }
+        assertEquals(0, javax.tools.ToolProvider.getSystemJavaCompiler().run(null, null, null, args.toArray(String[]::new)));
+        var types = references(dir.resolve("probe"));
+        types.removeIf(t -> published("llm", t, t.equals("probe.Probe") ? "llm" : null));
+        assertEquals(Set.of("foreign.Base", "foreign.Client", "foreign.Tree", "foreign.Failure"), types);
+        for (String module : List.of("llm", "skill-mcp", "contracts", "contracts-invite", "contracts-skill", "new-module")) {
+            assertFalse(published(module, "okhttp3.OkHttpClient", null));
+            assertFalse(published(module, "com.fasterxml.jackson.databind.JsonNode", null));
+            assertFalse(published(module, "example.Catalog", "business-catalog"));
+        }
+    }
+
+    @Test void modelConsumerNeedsNoJsonOrHttpLibrary(@TempDir Path dir) throws Exception {
+        Path file = dir.resolve("Consumer.java");
+        Files.writeString(file, """
+                import com.autovoice.server.llm.*;
+                import com.autovoice.server.contracts.invite.ProviderPricing;
+                class Consumer {
+                    DeepSeekLlmProvider create(ModelTransport transport, ProviderPricing.Usage usage) {
+                        ProviderPricing.settleDeepSeek(amount -> {}, usage);
+                        DeepSeekPricing.quote(512);
+                        return new DeepSeekLlmProvider(transport, "test", "http://localhost", null);
+                    }
+                }
+                """);
+        String cp = String.join(File.pathSeparator, List.of("contracts", "contracts-invite", "agent-loop", "llm")
+                .stream().map(m -> System.getProperty(PREFIX + m)).toList());
+        assertEquals(0, javax.tools.ToolProvider.getSystemJavaCompiler().run(null, null, null,
+                "-proc:none", "-classpath", cp, file.toString()));
+    }
+}

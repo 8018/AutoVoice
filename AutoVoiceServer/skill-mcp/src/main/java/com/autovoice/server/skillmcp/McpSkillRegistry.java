@@ -28,9 +28,6 @@ import java.util.Objects;
 import java.util.Set;
 import java.util.concurrent.ConcurrentHashMap;
 import java.util.concurrent.CopyOnWriteArrayList;
-import java.util.concurrent.Executors;
-import java.util.concurrent.ScheduledExecutorService;
-import java.util.concurrent.TimeUnit;
 import java.util.function.BiFunction;
 
 /**
@@ -48,18 +45,11 @@ public final class McpSkillRegistry implements AutoCloseable {
     private final RequestToolProjector projector;
     private final SystemPromptStore promptStore;
     private final ChatSystemPromptStore chatPromptStore;
-    private final long pollMs;
-    private final long connectTimeoutMs;
-    private final BiFunction<SkillConfig, Long, McpToolSession> sessionFactory;
+    private final SkillPlatformSyncLoop syncLoop;
+    private final McpSessionPool pool;
     private final List<ToolCapability> capabilities;
     private final Object publication = new Object();
     private boolean closed;
-
-    private final ScheduledExecutorService scheduler = Executors.newSingleThreadScheduledExecutor(r -> {
-        Thread t = new Thread(r, "skill-registry");
-        t.setDaemon(true);
-        return t;
-    });
 
     private volatile RegistrySnapshot snapshot = RegistrySnapshot.empty();
     private List<InstalledSource> installed = List.of();
@@ -154,22 +144,20 @@ public final class McpSkillRegistry implements AutoCloseable {
         this.projector = new RequestToolProjector(injector, this::currentSnapshot, this::acquirePublication, this::dispatch);
         this.promptStore = promptStore;
         this.chatPromptStore = chatPromptStore;
-        this.pollMs = pollMs < 1 ? 600_000 : pollMs;
-        this.connectTimeoutMs = connectTimeoutMs < 1 ? 5_000 : connectTimeoutMs;
-        this.sessionFactory = sessionFactory;
+        this.syncLoop = new SkillPlatformSyncLoop(pollMs, this::refresh);
+        this.pool = new McpSessionPool(sessionFactory, connectTimeoutMs);
         this.capabilities = List.copyOf(capabilities);
         snapshot = new RegistrySnapshot(0, Map.of(), Map.of(), Map.of(), promptStore.get(), chatPromptStore.get(), 0);
     }
 
     /** 启动：异步首拉一次 + 按 pollMs 定时轮询（daemon 线程，不阻塞启动）。 */
     public void start() {
-        scheduler.execute(this::refresh);
-        scheduler.scheduleWithFixedDelay(this::refresh, pollMs, pollMs, TimeUnit.MILLISECONDS);
+        syncLoop.start();
     }
 
     /** webhook 通知后立即异步重拉。 */
     public void refreshAsync() {
-        scheduler.execute(this::refresh);
+        syncLoop.request();
     }
 
     /** 同步重拉（start 的调度与测试都走它）。 */
@@ -216,14 +204,7 @@ public final class McpSkillRegistry implements AutoCloseable {
                 if (!cfg.enabled()) continue;
                 if (DeviceActionCatalog.isVehicleSource(cfg.id()))
                     throw new IllegalArgumentException("reserved device source " + cfg.id());
-                if (next.containsKey(cfg.id())) throw new IllegalArgumentException("duplicate source " + cfg.id());
-                McpToolSession session = null;
-                try {
-                    session = sessionFactory.apply(cfg, connectTimeoutMs);
-                    next.put(cfg.id(), session);
-                } catch (RuntimeException e) {
-                    LOG.warn("skill {} mcp connect failed, skip", cfg.id(), e);
-                }
+                var session = pool.connect(cfg, next);
                 var tools = session == null ? Map.<String,FunctionTool>of() : session.tools();
                 var scope = cfg.normalizedScope();
                 for (String name : tools.keySet()) {
@@ -313,10 +294,10 @@ public final class McpSkillRegistry implements AutoCloseable {
                         || !drifted.isEmpty() ? "degraded" : "ok";
             }
         } catch (RuntimeException failure) {
-            next.values().stream().filter(session -> !previous.sessions().containsValue(session)).forEach(McpToolSession::close);
+            pool.discard(previous, next);
             throw failure;
         }
-        retire(previous, next);
+        pool.retire(previous, next);
         // prompt store 只在确有新值时写入:拉取失败(null)保留旧值(既有语义)
         if (prompt != null && !prompt.equals(previous.systemPrompt())) {
             promptStore.set(prompt);
@@ -328,12 +309,6 @@ public final class McpSkillRegistry implements AutoCloseable {
         }
         LOG.info("skill registry refreshed: v{} {} sessions ({} tools)",
                 snapshot.version(), next.size(), snapshot.toolCount());
-    }
-
-    private static void retire(RegistrySnapshot previous, Map<String,McpToolSession> next) {
-        var retiring = previous.sessions().values().stream().filter(s -> !next.containsValue(s)).toList();
-        if (!previous.isIdle()) LOG.info("deferring retirement of {} sessions for v{}", retiring.size(), previous.version());
-        previous.retire(() -> retiring.forEach(McpToolSession::close));
     }
 
     public RegistrySnapshot.Lease lease() {
@@ -510,13 +485,13 @@ public final class McpSkillRegistry implements AutoCloseable {
     public synchronized void close() {
         if (closed) return;
         closed = true;
-        scheduler.shutdownNow();
+        syncLoop.close();
         RegistrySnapshot previous = snapshot;
         synchronized (publication) {
             snapshot = RegistrySnapshot.empty();
             installed = List.of();
             lastRefreshStatus = "closed";
         }
-        retire(previous, Map.of());
+        pool.retire(previous, Map.of());
     }
 }
