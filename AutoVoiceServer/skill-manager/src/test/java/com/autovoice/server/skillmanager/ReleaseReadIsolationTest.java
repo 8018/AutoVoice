@@ -227,7 +227,8 @@ class ReleaseReadIsolationTest extends SkillPlatformReleaseFixture {
         var desired = service.desiredManifest();
         receipts(desired, desired);
         store.setSetting(PlatformManifests.promptKey(desired, "business"), "1");
-        assertNull(service.runtimePlatformConfig());
+        var rejected = assertThrows(ResponseStatusException.class, service::runtimePlatformConfig);
+        assertEquals(409, rejected.getStatusCode().value());
         assertThrows(ResponseStatusException.class, () -> service.refreshReceipts(desired.releaseSeq()));
         assertEquals(0, service.activeReleaseSeq());
     }
