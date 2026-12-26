@@ -3,13 +3,7 @@ package com.autovoice.app.navigation
 import android.os.Handler
 import android.os.Looper
 import android.os.SystemClock
-import com.autovoice.business.navigation.MapAlongCategory
-import com.autovoice.business.navigation.MapProgress
-import com.autovoice.business.navigation.MapTripIdentity
-import com.autovoice.business.navigation.MapViewAction
-import com.autovoice.business.navigation.NavigationActionResult
-import com.autovoice.business.navigation.NavigationRouteSnapshot
-import com.autovoice.business.navigation.NavigationTrip
+import com.autovoice.business.navigation.*
 import java.util.Date
 
 data class NavigationRuntimeUi(
@@ -44,51 +38,6 @@ internal class AndroidNavigationDispatcher : NavigationDispatcher {
     override fun clear() { handler.removeCallbacksAndMessages(null) }
 }
 
-internal sealed interface PresentationVoiceCommand {
-    data class Mute(val muted: Boolean) : PresentationVoiceCommand
-    data class Volume(val percent: Int) : PresentationVoiceCommand
-    data class AdjustVolume(val delta: Int) : PresentationVoiceCommand
-    data class View(val action: MapViewAction) : PresentationVoiceCommand
-    data object ClearHistory : PresentationVoiceCommand
-}
-
-private val navigationVolumePattern = Regex("导航音量(?:调到|设为|调成|到)?(?:百分之)?([0-9]{1,3})%?")
-
-internal fun parsePresentationVoiceCommand(text: String): PresentationVoiceCommand? = when (text) {
-    "导航静音", "关闭导航播报", "导航别说话" -> PresentationVoiceCommand.Mute(true)
-    "恢复导航播报", "打开导航播报", "恢复导航语音", "导航取消静音" -> PresentationVoiceCommand.Mute(false)
-    "导航声音小一点", "导航音量小一点" -> PresentationVoiceCommand.AdjustVolume(-10)
-    "导航声音大一点", "导航音量大一点" -> PresentationVoiceCommand.AdjustVolume(10)
-    "放大地图" -> PresentationVoiceCommand.View(MapViewAction.ZOOM_IN)
-    "缩小地图" -> PresentationVoiceCommand.View(MapViewAction.ZOOM_OUT)
-    "查看全程", "全程总览", "看看全程" -> PresentationVoiceCommand.View(MapViewAction.OVERVIEW)
-    "切换路况图" -> PresentationVoiceCommand.View(MapViewAction.TRAFFIC)
-    "显示路况", "显示路况图", "打开路况" -> PresentationVoiceCommand.View(MapViewAction.TRAFFIC_ON)
-    "关闭路况", "关闭路况图", "关掉路况" -> PresentationVoiceCommand.View(MapViewAction.TRAFFIC_OFF)
-    "切换卫星图" -> PresentationVoiceCommand.View(MapViewAction.SATELLITE)
-    "显示卫星图", "打开卫星图" -> PresentationVoiceCommand.View(MapViewAction.SATELLITE_ON)
-    "关闭卫星图", "关掉卫星图", "显示普通地图" -> PresentationVoiceCommand.View(MapViewAction.SATELLITE_OFF)
-    "清除导航记录", "清除搜索记录", "清除导航搜索记录", "删除导航搜索记录" ->
-        PresentationVoiceCommand.ClearHistory
-    else -> navigationVolumePattern.matchEntire(text)?.groupValues?.get(1)?.toIntOrNull()
-        ?.let { PresentationVoiceCommand.Volume(it) }
-}
-
-internal fun acceptsNavigationControl(snapshot: NavigationRouteSnapshot, identity: MapTripIdentity): Boolean =
-    snapshot.active?.identity == identity && snapshot.stopping == null
-
-internal val NAVIGATION_VOICE_COMMANDS: Set<String> = setOf(
-    "剩余里程", "还剩多少公里", "还要走多远", "导航还剩多远", "还剩多远",
-    "剩余时间", "还要多久", "还有多久", "还要多久到", "导航还剩多久",
-    "几点到", "预计几点到", "预计到达时间", "什么时候到",
-    "确认结束导航", "继续导航", "恢复导航", "继续刚才的导航", "按原目的地重新规划",
-    "取消沿途搜索", "放弃沿途搜索",
-)
-
-internal fun MapAlongCategory.voiceCommands(): List<String> =
-    (listOf(label) + if (this == MapAlongCategory.TOILET) listOf("厕所", "卫生间") else emptyList())
-        .flatMap { name -> listOf("沿途找$name", "沿途找个$name", "找个沿途$name", "找沿途$name", "搜沿途$name") }
-
 internal fun formatNavigationDistance(meters: Int): String = if (meters < 1_000) {
     "${meters}米"
 } else {
@@ -112,12 +61,7 @@ internal fun formatRouteSummary(route: com.autovoice.business.navigation.MapRout
 }
 
 internal fun NavigationRuntimeUi.liveProgress(nowElapsedMs: Long): MapProgress? =
-    freshProgress?.takeIf { nowElapsedMs - it.observedAtMs in 0..30_000 }
-
-internal fun NavigationRouteSnapshot.tripKey(): String? {
-    val identity = active?.identity ?: starting?.let { MapTripIdentity(it.tripId, 1, it.pathId) }
-    return identity?.let { "${it.tripId}:${it.revision}:${it.pathId}" }
-}
+    freshProgress?.takeIf { it.isFresh(nowElapsedMs) }
 
 internal fun dispatchNavigationVoiceCommand(
     expectedTrip: String?,
@@ -129,7 +73,7 @@ internal fun dispatchNavigationVoiceCommand(
     recordUnavailable: (NavigationOperation, NavigationOutcome, String) -> String,
     control: (NavigationRuntimeUi, NavigationOperation, String, () -> String) -> String,
     enqueue: (NavigationOperation, () -> Boolean, () -> String) -> String,
-    isActiveSearch: (com.autovoice.business.navigation.MapSearch) -> Boolean,
+    isActiveSearch: (MapSearch) -> Boolean,
     requestStop: (NavigationRouteSnapshot) -> String,
     cancelSearch: () -> String,
     search: (MapAlongCategory) -> String,
@@ -137,50 +81,37 @@ internal fun dispatchNavigationVoiceCommand(
     volume: (Int) -> String,
     mapAction: (MapViewAction) -> String,
 ): String? {
-    val normalized = text.filterNot(Char::isWhitespace).trim { it in "。！？!?.，," }
-    val presentation = parsePresentationVoiceCommand(normalized)
-    if (presentation == null && normalized !in NAVIGATION_VOICE_COMMANDS &&
-        MapAlongCategory.entries.none { normalized in it.voiceCommands() }) return null
-    if (closed || expectedTrip != state.snapshot.tripKey()) return "导航行程已变更"
-    if (presentation != null) {
-        return when (presentation) {
-            is PresentationVoiceCommand.Mute ->
-                control(state, NavigationOperation.AUDIO_MUTE, "当前无法调整导航播报") { mute(presentation.muted) }
-            is PresentationVoiceCommand.Volume ->
-                control(state, NavigationOperation.AUDIO_VOLUME, "当前无法调整导航播报音量") { volume(presentation.percent) }
-            is PresentationVoiceCommand.AdjustVolume ->
-                control(state, NavigationOperation.AUDIO_VOLUME, "当前无法调整导航播报音量") {
-                    volume((currentGuidanceVolume() + presentation.delta).coerceIn(0, 100))
-                }
-            is PresentationVoiceCommand.View ->
-                control(state, NavigationOperation.MAP_CONTROL, "当前无法调整地图") { mapAction(presentation.action) }
-            PresentationVoiceCommand.ClearHistory ->
-                "AutoVoice没有保存导航搜索历史。如需清除高德地图的记录，请在高德地图内操作。"
-        }
-    }
     val now = elapsedMs()
-    return when (normalized) {
-        "剩余里程", "还剩多少公里", "还要走多远", "导航还剩多远", "还剩多远" ->
+    return when (val command = state.snapshot.voiceCommand(expectedTrip, text, closed, now)) {
+        null -> null
+        NavigationVoiceCommand.Changed -> "导航行程已变更"
+        is PresentationVoiceCommand.Mute ->
+            control(state, NavigationOperation.AUDIO_MUTE, "当前无法调整导航播报") { mute(command.muted) }
+        is PresentationVoiceCommand.Volume ->
+            control(state, NavigationOperation.AUDIO_VOLUME, "当前无法调整导航播报音量") { volume(command.percent) }
+        is PresentationVoiceCommand.AdjustVolume ->
+            control(state, NavigationOperation.AUDIO_VOLUME, "当前无法调整导航播报音量") {
+                volume(command.applyTo(currentGuidanceVolume()))
+            }
+        is PresentationVoiceCommand.View ->
+            control(state, NavigationOperation.MAP_CONTROL, "当前无法调整地图") { mapAction(command.action) }
+        PresentationVoiceCommand.ClearHistory ->
+            "AutoVoice没有保存导航搜索历史。如需清除高德地图的记录，请在高德地图内操作。"
+        NavigationVoiceCommand.Distance ->
             state.liveProgress(now)?.meters?.let { "剩余${formatNavigationDistance(it)}" } ?: "当前无法确认导航剩余里程"
-        "剩余时间", "还要多久", "还有多久", "还要多久到", "导航还剩多久" ->
+        NavigationVoiceCommand.Duration ->
             state.liveProgress(now)?.seconds?.let { "预计还要${formatNavigationDuration(it)}" } ?: "当前无法确认导航剩余时间"
-        "几点到", "预计几点到", "预计到达时间", "什么时候到" ->
-            formatNavigationEta(state.liveProgress(now), now)
-        "确认结束导航" ->
+        NavigationVoiceCommand.Eta -> formatNavigationEta(state.liveProgress(now), now)
+        NavigationVoiceCommand.Stop ->
             control(state, NavigationOperation.STOP, "当前没有可结束的应用内导航") { requestStop(state.snapshot) }
-        "继续导航", "恢复导航", "继续刚才的导航", "按原目的地重新规划" ->
-            if (expectedTrip != null) "当前行程状态尚未结束" else "请重新确认行程"
-        "取消沿途搜索", "放弃沿途搜索" -> {
-            val activeSearch = state.snapshot.search
+        is NavigationVoiceCommand.Resume -> if (command.stillActive) "当前行程状态尚未结束" else "请重新确认行程"
+        is NavigationVoiceCommand.Cancel -> {
+            val activeSearch = command.search
                 ?: return recordUnavailable(NavigationOperation.CANCEL_SEARCH, NavigationOutcome.REJECTED, "当前没有沿途搜索")
             enqueue(NavigationOperation.CANCEL_SEARCH, { isActiveSearch(activeSearch) }, cancelSearch)
         }
-        else -> {
-    val category = MapAlongCategory.entries.firstOrNull { normalized in it.voiceCommands() }
-            if (category != null) {
-                control(state, NavigationOperation.SEARCH, "当前无法搜索高德路线沿途地点") { search(category) }
-            } else null
-        }
+        is NavigationVoiceCommand.Search ->
+            control(state, NavigationOperation.SEARCH, "当前无法搜索高德路线沿途地点") { search(command.category) }
     }
 }
 
@@ -223,7 +154,7 @@ internal fun executeGuidanceVolume(
     onApplied: (Int) -> Unit,
 ): String {
     val id = operations.begin(NavigationOperation.AUDIO_VOLUME)
-    if (percent !in 0..100) {
+    if (percent !in PresentationVoiceCommand.Volume.range) {
         operations.finish(id, NavigationOutcome.REJECTED)
         return "导航音量请输入0到100"
     }

@@ -309,20 +309,24 @@ export function parseVehicleAgentTools(source) {
     throw new Error("CAR_SCHEMA must enumerate domain and action");
   }
 
-  const validatorSignature = /public\s+static\s+boolean\s+validWindowCommand\s*\(\s*(?:com\.fasterxml\.jackson\.databind\.)?JsonNode\s+args\s*\)\s*\{/;
+  const validatorSignature = /public\s+static\s+boolean\s+validWindowCommand\s*\(\s*Arguments\s+args\s*\)\s*\{/;
   const validatorMatch = validatorSignature.exec(source);
-  if (!validatorMatch) throw new Error("cannot locate VehicleAgentTools.validWindowCommand(JsonNode)");
+  if (!validatorMatch) throw new Error("cannot locate VehicleAgentTools.validWindowCommand(Arguments)");
   const validator = braceBlock(
     source,
     validatorMatch.index + validatorMatch[0].length - 1,
     "VehicleAgentTools.validWindowCommand",
   );
   const validatorDomains = [
-    ...validator.matchAll(/"([^"]+)"\.equals\(args\.path\("domain"\)\.asText\(""\)\)/g),
+    ...validator.matchAll(/"([^"]+)"\.equals\(args\.domain\(\)\)/g),
   ].map((match) => match[1]);
   const validatorActions = [...validator.matchAll(/"([^"]+)"\.equals\(action\)/g)].map(
     (match) => match[1],
   );
+  const projection = /return\s+new\s+Arguments\(\s*args\.path\("domain"\)\.asText\(""\),\s*args\.path\("action"\)\.asText\(""\),\s*args\.size\(\)\s*\);/;
+  if (!projection.test(source) || !validator.includes("String action = args.action();")) {
+    throw new Error("car_control must preserve domain, action and actual argument count");
+  }
   if (!validator.includes("args.size() == 2")) {
     throw new Error("validWindowCommand no longer enforces its closed two-field arguments");
   }

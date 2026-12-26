@@ -84,10 +84,8 @@ class ServerPublicApiTest {
         if (type.startsWith("com.fasterxml.jackson.annotation."))
             return Set.of("arbitration", "contracts", "contracts-skill", "telemetry").contains(module);
         if (type.equals("okhttp3.OkHttpClient"))
-            return Set.of("app", "skill-manager", "tts-server", "asr-gateway", "tts-gateway",
-                    "capability-navigation", "speech-qwen-omni").contains(module);
-        if (type.equals("com.fasterxml.jackson.databind.JsonNode"))
-            return Set.of("business-catalog", "capability-navigation", "content-safety", "skill-manager").contains(module);
+            return Set.of("app", "skill-manager", "tts-server").contains(module);
+        if (type.equals("com.fasterxml.jackson.databind.JsonNode")) return module.equals("skill-manager");
         if (type.equals("com.fasterxml.jackson.databind.ObjectMapper"))
             return Set.of("skill-manager", "telemetry").contains(module);
         if (module.equals("content-safety")) return type.equals("com.autovoice.safety.ContentRules$Category");
@@ -145,6 +143,68 @@ class ServerPublicApiTest {
             assertFalse(published(module, "com.fasterxml.jackson.databind.JsonNode", null));
             assertFalse(published(module, "example.Catalog", "business-catalog"));
         }
+    }
+
+    private static String example(String module) {
+        return switch (module) {
+            case "agent-loop" -> "com.autovoice.server.agentloop.ToolSchemaCompactor.compact(java.util.List.of())";
+            case "arbitration" -> "new com.autovoice.server.arbitration.ArbiterDecision(null,\"\",\"\").reply()";
+            case "asr-gateway" -> "com.autovoice.server.asrgateway.AliyunTokenClient.create(\"\",\"\",\"\")";
+            case "business-catalog" -> "com.autovoice.server.businesscatalog.VehicleAgentTools.arguments(\"{}\")";
+            case "business-dialogue" -> "new com.autovoice.server.businessdialogue.BusinessTaskStore.Connection(\"a\",\"b\",\"c\").owner()";
+            case "capability-navigation" -> "new com.autovoice.server.navigationcap.DeepSeekPlaceSearch(\"\")";
+            case "climate-domain" -> "com.autovoice.server.climate.ClimateIntent.decode(\"{}\")";
+            case "content-safety" -> "com.autovoice.server.safety.SafetyPolicy.parse(null)";
+            case "contracts" -> "com.autovoice.server.contracts.ToolExecutionTraits.APPROVED_COMMIT";
+            case "contracts-invite" -> "com.autovoice.server.contracts.invite.ProviderPricing.deepSeek(1,1)";
+            case "contracts-skill" -> "com.autovoice.server.contracts.skill.SkillRouter.isSupportedRange(\"test\")";
+            case "gateway" -> "com.autovoice.server.gateway.GatewayOptions.builder().build().navigationTurns()";
+            case "llm" -> "com.autovoice.server.llm.DeepSeekPricing.quote(123)";
+            case "navigation-domain" -> "((com.autovoice.server.navigation.NavigationQuery)null).purpose()";
+            case "navigation-model" -> "com.autovoice.server.navigationmodel.NavigationModelPolicy.INSTANCE.beforeAudio(null)";
+            case "nlu-gateway" -> "com.autovoice.server.nlu.NluService.NONE.recognize(\"\")";
+            case "session" -> "new com.autovoice.server.session.SessionRegistry().create(\"zh\")";
+            case "skill-mcp" -> "((com.autovoice.server.skillmcp.McpSkillRegistry)null).currentSnapshot()";
+            case "speech-classic" -> "new com.autovoice.server.speechclassic.ClassicOnlineSpeechProvider(null,null,null)";
+            case "speech-qwen-omni" -> "new com.autovoice.server.speechqwenomni.HybridBusinessChatSpeechProvider(null,null,null)";
+            case "tts-gateway" -> "new com.autovoice.server.ttsgateway.RemoteTtsProvider(\"\")";
+            default -> throw new AssertionError("Add a standalone consumer for " + module);
+        };
+    }
+
+    @Test void eachLibraryCompilesForAnIsolatedJavaConsumer(@TempDir Path dir) throws Exception {
+        var failures = new ArrayList<String>();
+        var properties = System.getProperties();
+        var libraryNames = properties.stringPropertyNames().stream().filter(k -> k.startsWith(PREFIX))
+                .map(k -> k.substring(PREFIX.length())).filter(m -> !BOOT.contains(m)).sorted().toList();
+        assertTrue(libraryNames.size() >= 21);
+        for (String module : libraryNames) {
+            String cp = Files.readString(Path.of(System.getProperty("server.consumers"), module + ".cp"));
+            var types = references(Path.of(System.getProperty(PREFIX + module)));
+            var source = dir.resolve("Consumer.java");
+            Files.writeString(source, "class Consumer { Object use() throws Exception { return "
+                    + example(module) + "; } }");
+            var compiler = javax.tools.ToolProvider.getSystemJavaCompiler();
+            try (var files = compiler.getStandardFileManager(null, null, null)) {
+                var location = javax.tools.StandardLocation.CLASS_PATH;
+                files.setLocationFromPaths(location, Arrays.stream(cp.split(File.pathSeparator)).map(Path::of).toList());
+                var kind = javax.tools.JavaFileObject.Kind.CLASS;
+                for (String type : types) {
+                    // Jackson annotations supply optional serialization metadata. Never ignore a tree/mapper.
+                    if (type.startsWith("java.") || type.startsWith("com.fasterxml.jackson.annotation.")) continue;
+                    if (files.getJavaFileForInput(location, type, kind) == null)
+                        failures.add(module + " missing " + type);
+                }
+                for (String forbidden : List.of("okhttp3.OkHttpClient", "com.fasterxml.jackson.databind.JsonNode"))
+                    if (files.getJavaFileForInput(location, forbidden, kind) != null)
+                        failures.add(module + " exports " + forbidden);
+                var diagnostics = new java.io.StringWriter();
+                if (!compiler.getTask(diagnostics, files, null, List.of("-proc:none", "-d", dir.toString()),
+                        null, files.getJavaFileObjects(source)).call()) failures.add(module + " " + diagnostics);
+            }
+        }
+        assertTrue(failures.isEmpty(), () -> "[ARCH-GUARD-S22] " + failures
+                + " Remediation: publish the required SPI or narrow the adapter signature.");
     }
 
     @Test void modelConsumerNeedsNoJsonOrHttpLibrary(@TempDir Path dir) throws Exception {

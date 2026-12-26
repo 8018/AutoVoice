@@ -1,11 +1,5 @@
-package com.autovoice.app.navigation
+package com.autovoice.business.navigation
 
-import com.autovoice.business.navigation.MapViewAction
-import com.autovoice.business.navigation.MapActiveTrip
-import com.autovoice.business.navigation.MapTripIdentity
-import com.autovoice.business.navigation.NavigationRouteSnapshot
-import com.autovoice.business.navigation.NavigationTarget
-import com.autovoice.business.navigation.NavigationTrip
 import org.junit.jupiter.api.Assertions.assertFalse
 import org.junit.jupiter.api.Assertions.assertTrue
 import org.junit.jupiter.api.Assertions.assertEquals

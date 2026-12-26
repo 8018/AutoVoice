@@ -144,7 +144,7 @@ final class SkillPlatformReleaseStore {
                 r.getString("manifest_json"), r.getString("status"), nullableLong(r, "rollback_target_seq"),
                 r.getString("reason"), r.getString("actor"), r.getString("session_id"),
                 r.getString("idempotency_key"), r.getLong("created_at"), nullableLong(r, "confirmed_at"),
-                nullableLong(r, "activated_at"), List.copyOf(targets), List.copyOf(events));
+                nullableLong(r, "activated_at"), List.copyOf(targets), List.copyOf(events), null);
     }
 
     void updateReleaseStatus(long seq, String status, Long activatedAt) {

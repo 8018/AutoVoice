@@ -10,7 +10,6 @@ import com.autovoice.server.skillmcp.SkillConfig;
 import com.fasterxml.jackson.databind.JsonNode;
 import com.fasterxml.jackson.databind.node.ObjectNode;
 import okhttp3.*;
-import okio.Buffer;
 
 import java.io.IOException;
 import java.io.InterruptedIOException;
@@ -62,18 +61,16 @@ final class EvaluationSources implements AutoCloseable {
         });
     }
 
-    JsonNode map(String path, Map<String,String> arguments) {
+    String map(String path, Map<String,String> arguments) {
+        String data = invoke("amap-rest", path, JSON.valueToTree(arguments), null);
         try {
-            return JSON.readTree(invoke("amap-rest",path,JSON.valueToTree(arguments),null));
+            JSON.readTree(data);
+            return data;
         } catch (IOException invalid) { throw reject("invalid_map_response"); }
     }
 
-    Response search(Interceptor.Chain chain) throws IOException {
-        var body = new Buffer();
-        var request = chain.request();
-        Objects.requireNonNull(request.body()).writeTo(body);
-        String data = invoke("deepseek-search",request.url().encodedPath(),JSON.readTree(body.readUtf8()),null);
-        return response(request,data);
+    String search(String path, String body) throws IOException {
+        return invoke("deepseek-search", path, JSON.readTree(body), null);
     }
 
     private McpToolException reject(String reason) {

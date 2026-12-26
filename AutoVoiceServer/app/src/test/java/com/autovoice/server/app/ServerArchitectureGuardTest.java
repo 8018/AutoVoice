@@ -226,6 +226,26 @@ class ServerArchitectureGuardTest {
                 .check(serverClasses);
     }
 
+    @Test void navigationFacadeDelegatesMappingAndSelection() {
+        var classes = new ClassFileImporter().importPath(Path.of(System.getProperty("server.api.capability-navigation")));
+        noClasses().that().haveSimpleName("NavigationToolFacade").should().dependOnClassesThat()
+                .resideInAPackage("com.fasterxml.jackson..")
+                .because("[ARCH-GUARD-S23] Remediation: keep wire parsing in navigation adapters.")
+                .check(classes);
+        noClasses().that().haveSimpleName("NavigationToolPayloadMapper").should().dependOnClassesThat()
+                .haveNameMatching(".*[.](NavigationPoiGateway|NavigationStopResolver|StageGate|HubAccessPoints)")
+                .because("[ARCH-GUARD-S23] Remediation: perform supplier calls in the candidate policy.")
+                .check(classes);
+        noClasses().that().haveNameMatching(".*[.](NavigationResolution|NavigationCandidatePolicy|NavigationToolFacade)")
+                .should().callMethodWhere(new com.tngtech.archunit.base.DescribedPredicate<com.tngtech.archunit.core.domain.JavaMethodCall>("assemble response JSON") {
+                    @Override public boolean test(com.tngtech.archunit.core.domain.JavaMethodCall call) {
+                        return call.getTargetOwner().getName().startsWith("com.fasterxml.jackson.databind.node.")
+                                && call.getName().matches("(put|set|add).*");
+                    }
+                }).because("[ARCH-GUARD-S23] Remediation: use NavigationToolPayloadMapper.")
+                .check(classes);
+    }
+
     @Test
     void contractsModuleConcreteClassesAreFrozenAgainstBloat() throws IOException {
         JsonNode freeze = JSON.readTree(repoRoot.resolve("shared/architecture/contracts-freeze.json").toFile());
@@ -233,16 +253,18 @@ class ServerArchitectureGuardTest {
         assertTrue(maxTotal <= 35 && freeze.path("allowedConcreteContractClasses").isEmpty(),
                 "[ARCH-GUARD-S14] No concrete implementation exemptions are permitted in :contracts.");
 
-        List<JavaClass> topLevelContracts = serverClasses.stream()
-                .filter(c -> c.getPackageName().equals("com.autovoice.server.contracts")
-                        || (c.getPackageName().startsWith("com.autovoice.server.contracts.")
-                            && !c.getPackageName().equals("com.autovoice.server.contracts.skill")
-                            && !c.getPackageName().equals("com.autovoice.server.contracts.secret")
-                            && !c.getPackageName().equals("com.autovoice.server.contracts.invite")
-                            && !c.getPackageName().equals("com.autovoice.server.contracts.testing")))
-                .filter(JavaClass::isTopLevelClass)
-                .toList();
+        verifyContracts(Path.of(System.getProperty("server.api.contracts")), maxTotal);
+    }
 
+    private static void verifyContracts(Path output, int maxTotal) {
+        var contracts = new ClassFileImporter().importPath(output);
+        var topLevelContracts = contracts.stream().filter(JavaClass::isTopLevelClass).toList();
+        var packages = Set.of("com.autovoice.server.contracts", "com.autovoice.server.contracts.cost",
+                "com.autovoice.server.contracts.telemetry");
+        for (var type : contracts) {
+            assertTrue(packages.contains(type.getPackageName()),
+                    "[ARCH-GUARD-S13] Move foreign package out of :contracts: " + type.getName());
+        }
         assertTrue(!topLevelContracts.isEmpty(),
                 "[ARCH-GUARD-S13] ArchUnit imported 0 classes from com.autovoice.server.contracts");
         assertTrue(topLevelContracts.size() <= maxTotal,
@@ -251,12 +273,18 @@ class ServerArchitectureGuardTest {
                         "Remediation: place new domain/business contracts in a dedicated domain contract module instead of :contracts.");
 
         List<String> unexpectedConcrete = new ArrayList<>();
-        for (JavaClass clazz : topLevelContracts) {
-            boolean isPureContract = clazz.isInterface()
+        for (JavaClass clazz : contracts) {
+            // Local anonymous callbacks can only capture final compiler-generated fields.
+            boolean isPureContract = (clazz.isAnonymousClass() && clazz.getFields().stream().allMatch(field ->
+                    field.getModifiers().contains(com.tngtech.archunit.core.domain.JavaModifier.SYNTHETIC)
+                    && field.getModifiers().contains(com.tngtech.archunit.core.domain.JavaModifier.FINAL)))
+                    || clazz.isInterface()
                     || clazz.isEnum()
                     || clazz.isRecord()
                     || clazz.isAssignableTo(Throwable.class);
-            if (!isPureContract) {
+            boolean mutable = clazz.getFields().stream().anyMatch(field ->
+                    !field.getModifiers().contains(com.tngtech.archunit.core.domain.JavaModifier.FINAL));
+            if (!isPureContract || mutable) {
                 unexpectedConcrete.add(clazz.getName());
             }
         }
@@ -264,6 +292,18 @@ class ServerArchitectureGuardTest {
                 "[ARCH-GUARD-S14] New concrete implementation class(es) added to :contracts: " + unexpectedConcrete +
                         ". Remediation: :contracts only accepts interfaces, records, enums, or exceptions. " +
                         "Move concrete logic/catalogs out of :contracts (never add to contracts-freeze.json).");
+    }
+
+    @Test void freezeRejectsForeignAndNestedImplementations(@org.junit.jupiter.api.io.TempDir Path dir) throws Exception {
+        for (String pkg : List.of("com.autovoice.server.contractprobe", "com.autovoice.server.contracts")) {
+            var root = Files.createDirectory(dir.resolve(pkg));
+            var file = root.resolve("Probe.java");
+            Files.writeString(file, "package " + pkg + "; public interface Probe { class State { int mutable; } }");
+            assertTrue(javax.tools.ToolProvider.getSystemJavaCompiler().run(null, null, null,
+                    "-proc:none", "-d", root.toString(), file.toString()) == 0);
+            var error = org.junit.jupiter.api.Assertions.assertThrows(AssertionError.class, () -> verifyContracts(root, 35));
+            assertTrue(error.getMessage().contains(pkg.endsWith("probe") ? "S13" : "S14"));
+        }
     }
 
     @Test

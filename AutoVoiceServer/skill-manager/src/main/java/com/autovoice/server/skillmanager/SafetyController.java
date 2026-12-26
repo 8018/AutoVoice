@@ -28,7 +28,7 @@ public class SafetyController {
 
     @PutMapping(ADMIN)
     public SafetyPolicyStore.Workspace publish(@RequestBody JsonNode body) {
-        var policy = SafetyPolicy.parse(body);
+        var policy = SafetyPolicy.parse(body.toString());
         return store.publish(policy.version(), policy, null);
     }
 
@@ -47,7 +47,7 @@ public class SafetyController {
     public SafetyEngine.Decision preview(@RequestBody JsonNode body) {
         String text = body.path("text").textValue();
         if (text == null || text.isBlank() || text.length() > 4096) throw new IllegalArgumentException();
-        return new SafetyEngine(SafetyPolicy.parse(body.path("policy"))).review(text);
+        return new SafetyEngine(SafetyPolicy.parse(body.path("policy").toString())).review(text);
     }
 
     @ExceptionHandler(IllegalArgumentException.class)

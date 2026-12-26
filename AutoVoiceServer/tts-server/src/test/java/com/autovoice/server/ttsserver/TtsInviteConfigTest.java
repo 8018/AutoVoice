@@ -114,7 +114,7 @@ class TtsInviteConfigTest {
                     ws.close(code, reason);
                 }
             }));
-            var provider = new AliyunTtsProvider(new OkHttpClient(), "test", speech.url("/").toString(), recorder);
+            var provider = AliyunTtsProvider.create("test", speech.url("/").toString(), recorder);
             assertThat(provider.synthesize("test", null, "synthetic").data()).isEqualTo(audio);
             assertThat(speech.getRequestCount()).isOne();
         }

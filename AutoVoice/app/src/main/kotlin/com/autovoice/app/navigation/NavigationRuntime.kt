@@ -50,7 +50,7 @@ internal class NavigationRuntime(
         isBlocked = { closed || sdkEnabled || recoveryBlocked || pending != null },
         onStateChanged = { msg, keep -> update(msg, keep) },
         onRecoveryBlocked = { recoveryBlocked = true },
-        memoryMs = EXTERNAL_MEMORY_MS,
+        memoryMs = NavigationTiming.EXTERNAL_MEMORY_MS,
         unknownStartMessage = UNKNOWN_START,
     )
     private var sdkPlan: Pair<String, (List<MapRoute>?) -> Unit>? = null
@@ -109,7 +109,7 @@ internal class NavigationRuntime(
             if (sdkPlan?.first != request.id) return@onMain
             val plan = requireNotNull(session.snapshot.plan).request
             if (!runCatching { adapter.plan(plan) }.getOrDefault(false)) failPlan(request.id)
-            else main.postDelayed({ failPlan(request.id) }, PLAN_TIMEOUT_MS)
+            else main.postDelayed({ failPlan(request.id) }, NavigationTiming.PLAN_TIMEOUT_MS)
         }
     }
 
@@ -146,7 +146,7 @@ internal class NavigationRuntime(
                 operations.finish(request.tripId, TIMEOUT)
                 markUnknown(request)
             }
-        }, PLAN_TIMEOUT_MS)
+        }, NavigationTiming.PLAN_TIMEOUT_MS)
     }
 
     /** Invoked by NavigationEffects. SDK, URI and recovery share the same serialized map lane. */
@@ -365,17 +365,7 @@ internal class NavigationRuntime(
 
     fun report(message: String) { update(message) }
 
-    // Handler deadlines can pause in deep sleep. Also check elapsed time when consuming
-    // a response or resolving a displayed candidate, including off-main voice input.
-    private data class SearchWindow(val operationId: String, val untilMs: Long)
-    @Volatile private var searchWindow: SearchWindow? = null
-
-    fun currentSearch(): MapSearch? {
-        val window = searchWindow ?: return null
-        return latest.snapshot.search?.takeIf {
-            !closed && it.operationId == window.operationId && main.elapsedMs() < window.untilMs
-        }
-    }
+    fun currentSearch(): MapSearch? = if (closed) null else latest.snapshot.currentSearch(main.elapsedMs())
 
     fun search(category: MapAlongCategory): String {
         val id = operations.begin(SEARCH)
@@ -383,7 +373,6 @@ internal class NavigationRuntime(
         val previous = session.snapshot.search
         val identity = session.beginSearch(id) ?: return finish(id, REJECTED, "当前没有可查询的活动路线")
         operations.finish(previous?.operationId, CANCELLED)
-        searchWindow = SearchWindow(id, main.elapsedMs() + PLAN_TIMEOUT_MS)
         val accepted = runCatching { adapter.search(id, identity, category) }.getOrDefault(false)
         // A synchronous result (or cancellation) takes precedence over the SDK return value.
         val search = session.snapshot.search
@@ -397,7 +386,7 @@ internal class NavigationRuntime(
         update("正在搜索沿途${category.label}")
         main.postDelayed({
             failSearch(id, identity, TIMEOUT)
-        }, PLAN_TIMEOUT_MS)
+        }, search.expiryDelay(main.elapsedMs()))
         return "正在搜索沿途${category.label}"
     }
 
@@ -462,8 +451,7 @@ internal class NavigationRuntime(
         control = ::control,
         enqueue = ::enqueue,
         isActiveSearch = { activeSearch ->
-            session.snapshot.active?.identity == activeSearch.identity &&
-                session.snapshot.search?.operationId == activeSearch.operationId
+            session.snapshot.currentSearch(main.elapsedMs()) === activeSearch
         },
         requestStop = ::requestStop,
         cancelSearch = ::cancelSearch,
@@ -505,7 +493,7 @@ internal class NavigationRuntime(
 
     private fun failSearch(id: String, identity: MapTripIdentity, outcome: NavigationOutcome) {
         val search = session.snapshot.search
-        if (search?.operationId != id || search.identity != identity || search.results != null) return
+        if (search?.pending(id, identity) != true) return
         session.cancelSearch()
         operations.finish(id, outcome)
         update("暂未取得沿途地点")
@@ -541,7 +529,7 @@ internal class NavigationRuntime(
                     update(keepMessage = !event.value.remainingVerified || latest.message != CHECKING_ROUTE)
                     if (!event.value.remainingVerified) invalidatePreview()
                     main.removeCallbacks(expireProgress)
-                    main.postDelayed(expireProgress, 30_001)
+                    main.postDelayed(expireProgress, event.value.expiryDelay(main.elapsedMs()))
                 }
             }
             is NavigationMapEvent.RouteUnverified -> {
@@ -583,20 +571,16 @@ internal class NavigationRuntime(
             }
             is NavigationMapEvent.SearchResults -> {
                 val values = event.values
-                val window = searchWindow
-                if (window == null || window.operationId != event.operationId || main.elapsedMs() >= window.untilMs) {
-                    failSearch(event.operationId, event.identity, TIMEOUT)
-                } else if (values == null) {
+                if (values == null) {
                     failSearch(event.operationId, event.identity, FAILED)
                 } else if (session.searchResults(event.operationId, event.identity, values)) {
-                    val candidates = SearchWindow(event.operationId, main.elapsedMs() + SEARCH_RESULTS_MS)
-                    searchWindow = candidates
+                    val candidates = requireNotNull(session.snapshot.search)
                     main.postDelayed({
-                        if (searchWindow === candidates && session.cancelSearch()) update(keepMessage = true)
-                    }, SEARCH_RESULTS_MS)
+                        if (session.expireSearch(candidates)) update(keepMessage = true)
+                    }, candidates.expiryDelay(main.elapsedMs()))
                     operations.finish(event.operationId, if (values.isEmpty()) NO_RESULTS else SUCCEEDED)
                     update(if (values.isEmpty()) "这段剩余路线没有返回符合类别的地点" else null)
-                }
+                } else failSearch(event.operationId, event.identity, TIMEOUT)
             }
         }
     }
@@ -645,9 +629,6 @@ internal class NavigationRuntime(
     companion object {
         private const val UNKNOWN_START = "导航状态未知，请到地图确认，暂不能再次启动"
         private const val CHECKING_ROUTE = "正在核对剩余路线"
-        private const val PLAN_TIMEOUT_MS = 12_000L
-        private const val EXTERNAL_MEMORY_MS = 4 * 60 * 60 * 1000L
-        private const val SEARCH_RESULTS_MS = 30_000L
         fun distance(meters: Int) = formatNavigationDistance(meters)
         fun duration(seconds: Int) = formatNavigationDuration(seconds)
     }

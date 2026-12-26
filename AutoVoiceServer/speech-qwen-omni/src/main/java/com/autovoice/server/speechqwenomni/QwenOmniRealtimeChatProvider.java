@@ -64,12 +64,23 @@ public final class QwenOmniRealtimeChatProvider {
     private final String endpointTemplate;
     private final Supplier<String> systemPrompt;
 
-    public QwenOmniRealtimeChatProvider(OkHttpClient client, String apiKey, String workspaceId,
+    public static QwenOmniRealtimeChatProvider create(String apiKey, String workspaceId,
+                                        String model, String voice, Supplier<String> systemPrompt) {
+        return new QwenOmniRealtimeChatProvider(ProviderHttp.CLIENT, apiKey, workspaceId, model, voice, systemPrompt);
+    }
+
+    QwenOmniRealtimeChatProvider(OkHttpClient client, String apiKey, String workspaceId,
                                         String model, String voice, Supplier<String> systemPrompt) {
         this(client, apiKey, workspaceId, model, voice, systemPrompt, DEFAULT_ENDPOINT_TEMPLATE);
     }
 
-    public QwenOmniRealtimeChatProvider(OkHttpClient client, String apiKey, String workspaceId,
+    public static QwenOmniRealtimeChatProvider create(String apiKey, String workspaceId,
+                                        String model, String voice, Supplier<String> systemPrompt,
+                                        String endpointTemplate) {
+        return new QwenOmniRealtimeChatProvider(ProviderHttp.CLIENT, apiKey, workspaceId, model, voice, systemPrompt, endpointTemplate);
+    }
+
+    QwenOmniRealtimeChatProvider(OkHttpClient client, String apiKey, String workspaceId,
                                         String model, String voice, Supplier<String> systemPrompt,
                                         String endpointTemplate) {
         this.client = Objects.requireNonNull(client, "client").newBuilder()

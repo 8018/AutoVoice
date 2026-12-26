@@ -32,11 +32,11 @@ public class SafetyPolicyStore {
         try (var c = db.connect(); var query = c.prepareStatement("SELECT snapshot FROM content_policies " + selector)) {
             if (version != null) query.setLong(1, version);
             try (var rows = query.executeQuery()) {
-                if (rows.next()) return SafetyPolicy.parse(json.readTree(rows.getString(1)));
+                if (rows.next()) return SafetyPolicy.parse(rows.getString(1));
                 if (version == null) return SafetyPolicy.defaults();
                 throw new IllegalArgumentException("unknown revision");
             }
-        } catch (SQLException | IOException e) {
+        } catch (SQLException | IllegalArgumentException e) {
             throw new IllegalStateException("cannot read policy");
         }
     }

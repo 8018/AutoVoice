@@ -203,6 +203,14 @@ test("VehicleAgentTools car_control schema drift is rejected", (t) => {
   );
 });
 
+test("typed vehicle arguments cannot hide additional fields", (t) => {
+  expectDrift(
+    t,
+    ({ edit }) => edit(SOURCES.vehicleAgentTools, (text) => text.replace("args.size());", "2);")),
+    /must preserve domain, action and actual argument count/,
+  );
+});
+
 test("SpeakTexts template drift is rejected", (t) => {
   expectDrift(
     t,

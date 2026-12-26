@@ -23,6 +23,15 @@ class SkillPlatformClientTest {
         org.junit.jupiter.api.Assertions.assertThrows(IllegalStateException.class, client::fetchPlatformConfig);
     }
 
+    @Test void coldPullRejectsMissingOrIncompleteReleaseIdentity() throws Exception {
+        for (var body : List.of("null", "{}", "{\"releaseSeq\":2,\"releaseId\":\"rel-2\"}")) {
+            server.enqueue(new MockResponse().setBody(body));
+            assertThrows(IllegalStateException.class, client::fetchPlatformConfig);
+        }
+        server.enqueue(new MockResponse().setResponseCode(204));
+        assertThrows(IllegalStateException.class, client::fetchPlatformConfig);
+    }
+
     private final MockWebServer server = new MockWebServer();
     private final SkillPlatformClient client = new SkillPlatformClient(new OkHttpClient(),
             server.url("/").toString(), "tok-123");

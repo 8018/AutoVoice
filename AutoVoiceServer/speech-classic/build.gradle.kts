@@ -8,7 +8,7 @@ java {
 
 dependencies {
     implementation(libs.jackson.annotations)
-    implementation(project(":business-catalog"))
+    api(project(":business-catalog"))
     implementation(project(":contracts-invite"))
     implementation(project(":content-safety"))
     api(project(":contracts"))

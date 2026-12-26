@@ -76,7 +76,12 @@ public final class IflytekIatAsrProvider implements StreamingAsrProvider {
      * @param endpoint 听写地址；测试注入 MockWebServer URL，生产用 {@link #DEFAULT_ENDPOINT}
      * @param clock    签名时间源（测试注入固定时间校验 URL）
      */
-    public IflytekIatAsrProvider(OkHttpClient client, String appId, String apiKey, String apiSecret,
+    public IflytekIatAsrProvider(String appId, String apiKey, String apiSecret,
+                                 String endpoint, Clock clock) {
+        this(ProviderHttp.CLIENT, appId, apiKey, apiSecret, endpoint, clock);
+    }
+
+    IflytekIatAsrProvider(OkHttpClient client, String appId, String apiKey, String apiSecret,
                                  String endpoint, Clock clock) {
         this(client, appId, apiKey, apiSecret, endpoint, DEFAULT_BUSINESS_JSON, clock, DEFAULT_TIMEOUT_MS);
     }

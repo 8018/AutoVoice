@@ -127,6 +127,7 @@ export interface ReleaseView {
   reason: string; actor: string; sessionId: string; idempotencyKey: string | null
   createdAt: number; confirmedAt: number | null; activatedAt: number | null
   targets: ReleaseTarget[]; events: ReleaseEvent[]
+  liveHealth?: { state: string; targets: ReleaseTarget[]; anomalies: string[] } | null
 }
 export interface CaseRevision {
   caseId: string; revision: number; body: Record<string, unknown>; archived: boolean; createdAt: number

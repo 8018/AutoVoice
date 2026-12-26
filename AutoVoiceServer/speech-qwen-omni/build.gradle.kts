@@ -7,11 +7,11 @@ java {
 }
 
 dependencies {
-    implementation(project(":business-catalog"))
+    api(project(":business-catalog"))
     implementation(project(":contracts-invite"))
     api(project(":contracts"))
     implementation(project(":speech-classic"))
-    implementation(project(":agent-loop"))
+    api(project(":agent-loop"))
     testImplementation(project(":navigation-model"))
     implementation(libs.okhttp)
     implementation(libs.jackson.databind)

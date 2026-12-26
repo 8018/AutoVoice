@@ -44,7 +44,11 @@ public final class AliyunTokenClient {
     /**
      * @param endpoint token 接口地址；测试注入 MockWebServer URL，生产用 {@link #DEFAULT_ENDPOINT}
      */
-    public AliyunTokenClient(OkHttpClient client, String accessKeyId, String accessKeySecret, String endpoint) {
+    public static AliyunTokenClient create(String accessKeyId, String accessKeySecret, String endpoint) {
+        return new AliyunTokenClient(ProviderHttp.CLIENT, accessKeyId, accessKeySecret, endpoint);
+    }
+
+    AliyunTokenClient(OkHttpClient client, String accessKeyId, String accessKeySecret, String endpoint) {
         // 派生 callTimeout 10s，不改动调用方传入的 client
         this.client = client.newBuilder().callTimeout(CALL_TIMEOUT_MS, TimeUnit.MILLISECONDS).build();
         this.accessKeyId = accessKeyId;
@@ -53,7 +57,11 @@ public final class AliyunTokenClient {
     }
 
     /** 默认端点便捷构造。 */
-    public AliyunTokenClient(OkHttpClient client, String accessKeyId, String accessKeySecret) {
+    public static AliyunTokenClient create(String accessKeyId, String accessKeySecret) {
+        return new AliyunTokenClient(ProviderHttp.CLIENT, accessKeyId, accessKeySecret);
+    }
+
+    AliyunTokenClient(OkHttpClient client, String accessKeyId, String accessKeySecret) {
         this(client, accessKeyId, accessKeySecret, DEFAULT_ENDPOINT);
     }
 

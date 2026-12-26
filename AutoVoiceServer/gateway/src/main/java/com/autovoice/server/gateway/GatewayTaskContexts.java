@@ -20,6 +20,8 @@ final class GatewayTaskContexts {
     record Snapshot(String domain, long ver, JsonNode context) {
     }
 
+    private static final com.fasterxml.jackson.databind.ObjectMapper JSON = new com.fasterxml.jackson.databind.ObjectMapper();
+
     private record Entry(long ver, String domain, JsonNode context, boolean closed) {
     }
 
@@ -39,8 +41,12 @@ final class GatewayTaskContexts {
         if (!publish.sessionId().equals(connectionSessionId)) return "BAD_SESSION";
         Entry previous = entries.get(publish.originRecordId());
         if (previous != null && publish.ver() <= previous.ver()) return TaskContext.STALE_CONTEXT;
-        entries.put(publish.originRecordId(),
-                new Entry(publish.ver(), publish.domain(), publish.context().deepCopy(), false));
+        try {
+            entries.put(publish.originRecordId(),
+                    new Entry(publish.ver(), publish.domain(), JSON.readTree(publish.contextJson()), false));
+        } catch (com.fasterxml.jackson.core.JsonProcessingException invalid) {
+            return "INVALID_REQUEST";
+        }
         return null;
     }
 

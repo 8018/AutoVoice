@@ -117,7 +117,7 @@ final class NavigationReplayCapture {
                     "autovoice.navigation.proposal-enabled",Boolean.toString(!variant.equals("disabled")));
             var service = variant.equals("legacy-server") ? null : config.navigationTurns(flags,
                     registry,runtime,evidence.clock,evidence.attributes,evidence.charging,config.navigationVerifier());
-            var online = provider(http,registry,runtime,caseId.equals("A06") || caseId.equals("X02")
+            var online = provider(registry,runtime,caseId.equals("A06") || caseId.equals("X02")
                     ? safetyModel() : model);
             var options = GatewayOptions.builder().navigationTurns(service)
                     .realtimeChatProvider(chatEnabled ? (context, sink) -> {
@@ -296,7 +296,7 @@ final class NavigationReplayCapture {
         }
     }
 
-    private OnlineSpeechProvider provider(OkHttpClient http, McpSkillRegistry registry, AgentExecutionRuntime runtime,
+    private OnlineSpeechProvider provider(McpSkillRegistry registry, AgentExecutionRuntime runtime,
                                            LlmProvider model) {
         AsrProvider asr = (pcm,ctx) -> input.text();
         if ("stream".equals(variant)) asr = (StreamingAsrProvider)(ctx,sink) -> new StreamingAsrSession() {
@@ -312,7 +312,7 @@ final class NavigationReplayCapture {
                 TravelGuideProvider.NONE,LocationContextEnricher.NONE,BusinessDialogue.NONE,chatEnabled);
         var props = new AppConfig.AutovoiceProperties(null,null,
                 new AppConfig.AutovoiceProperties.Secrets("","","","offline","","","","offline","test"),null,null,null,null);
-        return new OmniBackendConfig().onlineSpeechProvider(http,asr,model,props,registry,new ChatSystemPromptStore(),
+        return new OmniBackendConfig().onlineSpeechProvider(asr,model,props,registry,new ChatSystemPromptStore(),
                 runtime,TravelGuideProvider.NONE,LocationContextEnricher.NONE,BusinessDialogue.NONE);
     }
 

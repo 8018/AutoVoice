@@ -1,8 +1,48 @@
 # D1 至 D6 目标与回归矩阵
 
-本轮基于 dev 的 `13a6344e`，批次 `arch1226/matrix`。对照[原始方案第四、五节](architecture-guard-and-decoupling-plan.md)，按实际职责、依赖和行为验收。旧方案中的文件名是拆分建议，下面列出当前入口。范围为本地构建与自动化验证，部署和真实供应商调用不在本轮范围内。
+## #254 合并后复核与修复
 
-## 逐项核对
+批次 `arch1226/consumer` 基于 dev 的 `0b5e5bce`。验收范围沿用[原始方案第四、五节](architecture-guard-and-decoupling-plan.md)。下文按 #254 之后的实现更新结论，上一批次的实测单独保留。
+
+| 波次 | 复核项 | 证据和边界 |
+|---|---|---|
+| D1 | 内容流、语音合成与租约 | `ApplicationGatewayBindings` 在组合根注入端口。`business` 和 `tts` 生产依赖均为 `common:api`，对 `common` 的直接依赖仅用于测试。运行 `verifyArchitecture` 和两端口的失效租约、帧及取消测试。 |
+| D2 | 车控、导航、语音装配 | 车控命令、常用地址、行程编辑、路线准备和会话装配沿用下表。新增 `NavigationVoiceCommand` 和 `NavigationTiming`，应用只执行指令、调度定时任务与显示文案。路线身份、搜索回调及过期规则在业务层判定。A18 和两组 JVM 测试保护边界。 |
+| D3 | 契约归属、冻结、下游实际可见性 | 35 个核心顶层类型。遥测、业务目录、技能、邀请归属及保留项见下文。S13/S14 直接读取 contracts 的生产 class 输出，检查命名空间、总数、嵌套实现和可变字段。S17、S21、S22 分别检查精确导出、签名边界和独立消费方。 |
+| D4 | 包归属 | 当前 644 份生产 Java/Kotlin 源码按模块扫描无分裂包。双端编译输出和源码归属检查继续运行，跨端口测试所用 TTS 客户端注入仅在 tts-gateway 的 testFixtures 中。 |
+| D5 | 共享构建与 Web | 两端继续通过 includeBuild 引入 shared。telemetry-web 仅排除入口和测试目录。两套前端按 lint、test、coverage、build 验收，`verify-packaged-web.py` 核实生成资源随 JAR 交付。 |
+| D6 | 发布、导航、遥测、MCP、网关 | `RuntimePlatformFeed` 负责原子读取，`ReleaseTransitions` 负责回执分类。导航门面 120 行，委托 `NavigationProposalAdapter`、`NavigationResolution`、`NavigationCandidatePolicy` 与 `NavigationToolPayloadMapper`。S23 约束依赖方向和响应写入。遥测查询、技能 Service / Store / Evaluation / ReleaseCoordinator、MCP 注册表、网关协调器分别为 426、183 / 574 / 522 / 458、497、572 行。 |
+
+### 七项反例及验收口径
+
+1. **下发快照**。在同一 SQLite 事务里比对最新行、活动与期望指针、清单、摘要、提示词、构建和确认记录。初始态允许没有期望投影，在途版本复用待发布校验，已生效版本缺失证据则停止下发。显式修复和只读拉取分开。覆盖历史回退、同序号替换、坏 JSON、丢行、提示词或确认损坏、并发提交。
+2. **网关采用**。同序号只允许相同身份、谱系和发布内容，紧急撤销和无关草稿可变。普通相邻升级校验父 ID 与允许的基线。离线追赶和失败恢复允许越过未安装的版本，仍须命中明示的来源摘要。保留初始构建对齐。注册表冲突保留原快照并标记 rejected。HTTP 冷启动要求完整身份，离线评测使用隔离清单。
+3. **生效后的漂移**。激活记录和 ACK 保持不变。最新详情、列表和刷新返回独立的 `liveHealth`，包含当前实例的观察时间、状态、原因和成员异常。管理页在异常时暂停普通发布和回滚。正常确认在服务端重新核对实际实例集合及身份。失败恢复、构建对齐沿用各自前置条件。
+4. **独立消费方**。`:app:resolveConsumerPaths` 逐库解析 java-api 的 JAR 变体。每个库只使用自己及传递 API 的类路径，编译一个真实调用并核对公开和受保护签名引用。四个 Boot 入口检查签名和装配，不作为可发布库。序列化注解按元数据处理。21 个库均不得向消费方传递 OkHttpClient 或 JsonNode。
+5. **冻结绕过**。在临时目录编译异包类型和嵌套有状态实现，调用同一生产输出检查并断言 S13/S14 拒绝。未提高数量上限、添加具体类豁免或调整模块图。
+6. **导航时效**。进度在 30 秒整仍有效，搜索响应在 12 秒整失效，候选从收到结果起 30 秒整失效。读取和回调使用单调时钟，旧定时器不能清掉新搜索。语音命令覆盖行程替换、否定句、音量边界和沿途搜索取消。
+7. **导航门面**。查询参数转换、站点筛选、交通枢纽扩展及响应提示分工独立。门面不依赖 Jackson，输出映射不访问供应商。使用原有黄金样本与跨端回放比较载荷、顺序和确认行为。
+
+### 调用方迁移
+
+* 业务目录以 `VehicleAgentTools.Arguments` 暴露命令字段和实际参数数目，`TaskContext.Publish.contextJson()` 返回已校验的紧凑 JSON，`SafetyPolicy.parse` 接收字符串。车控一致性检查同时约束字段提取、参数数目和动作枚举。
+* 供应商模块内部复用各自的 HTTP 客户端。外部 Java 调用方须重新编译，去掉具体 OkHttpClient 参数。阿里云令牌、阿里云 TTS、Omni 语音及实时聊天使用 `create` 工厂。隔离导航通过路径和 JSON 文本回调访问评测数据源。WebSocket 网关公开 Spring WebSocket 接口，Spring Boot 启动器和 JSON 实现保留在内部。
+
+### 本批次本地实测
+
+2026-12-26 在 Windows、JDK 21 验证。原生脚本以 Git 中的 LF 行尾在 WSL 运行。发布链路的 8 个原始失败断言、10 个独立消费方编译失败均已转绿。
+
+* 快速与完整架构守护含棘轮均通过。22 个错误导出或越界挂载反例全部被拒绝，32 个共享契约与回放工具测试通过。
+* Classic 与 Omni 分别通过 check 和三个 bootJar，行覆盖率均为 22,131 / 25,420（87.06%）。发布状态策略 70 项、技能平台两个集成测试类共 100 项、网关发布身份 9 项通过。
+* Android check、JVM 测试、8 组覆盖率门槛、Lint、双 Debug APK 和 Release 明文禁用检查通过。Iflytek、Open 的 Debug 与 Release 分别通过 82/82 个回放。原生工具 33 项通过。
+* 两套 Web 的 lint、112 个测试、coverage、build 及包内资源核验通过。网关协议 13 场景通过，9 份篡改载荷全部被拒绝。邀请制本地 TLS 联调通过。
+* 仅覆盖本地与模拟服务验证，未执行真机、付费供应商、线上环境验证或全量压测。本次交付到 PR。
+
+## #254 历史验收
+
+该轮基于 dev 的 `13a6344e`，批次 `arch1226/matrix`。对照[原始方案第四、五节](architecture-guard-and-decoupling-plan.md)，按实际职责、依赖和行为验收。旧方案中的文件名是拆分建议，下面列出当前入口。范围为本地构建与自动化验证，部署和真实供应商调用不在本轮范围内。
+
+### 逐项核对
 
 | 目标 | 当前实现 | 可重复验证 |
 |---|---|---|
@@ -22,7 +62,7 @@
 * 调用方给 DeepSeekLlmProvider 注入 `ModelTransport`，由网关和 Studio 适配各自的 HTTP 客户端。计费入口接收 `ProviderPricing.Usage`。旧 Java 调用方需重新编译并迁移参数。流式请求按帧一次解析，缺失、歧义和不一致的用量均不能用于释放预留。
 * Gradle 检查 api、compileOnlyApi 和 apiElements。ASM 从各生产模块的编译输出检查公开与受保护的构造参数、字段、继承、泛型、异常及注解，并用隔离类路径编译消费方。组件入口和已有协议适配器可使用各自的框架类型，契约及通用模型接口不得暴露 Jackson 树、HTTP 客户端或业务目录。序列化注解单独处理。
 
-## D6 发布状态矩阵
+### D6 发布状态矩阵
 
 单实例先比对目标、序号、发布 ID、内容摘要和构建。只有精确匹配的 active 或 observed 能写确认。过旧为 pending，未来序号、错误 ID 或摘要为 mismatch，缺失、不可达或错误构建为 unverified。
 
@@ -39,7 +79,7 @@
 
 执行入口为 [完整守护](../../tools/arch-guard.mjs) 的 `--full --check-ratchet`、双后端与 Android 的 Gradle `check` 以及原始方案第五节的打包和覆盖率命令。PR 的 CI 记录对应提交及每项运行结果。
 
-## 本批次本地实测
+### #254 本地实测
 
 2026-12-26 在 Windows、JDK 21 上执行，原生工具测试使用 WSL。quick、full、棘轮检查均通过。19 组错误依赖或源码挂载均被拒绝。未提高基线、增加豁免或修改模块依赖白名单。
 

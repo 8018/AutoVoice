@@ -36,6 +36,14 @@ public record PlatformConfig(String releaseId, long releaseSeq, String contentHa
                 List.of(), List.of(), List.of(), List.of(), Map.of(), Map.of());
     }
 
+    // Emergency revocations and draft connection revisions can change independently of publication.
+    boolean samePayload(PlatformConfig next) {
+        return businessPrompt.equals(next.businessPrompt) && chatPrompt.equals(next.chatPrompt)
+                && sources.equals(next.sources) && chatSources.equals(next.chatSources)
+                && skills.equals(next.skills) && routes.equals(next.routes) && grants.equals(next.grants)
+                && toolRevisions.equals(next.toolRevisions);
+    }
+
     boolean sameInitialProjection(PlatformConfig next) {
         return releaseSeq == 0 && next.releaseSeq == 0 && "initial".equals(releaseId)
                 && next.acceptedFromHashes.equals(List.of(next.contentHash))

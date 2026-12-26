@@ -123,11 +123,19 @@ final class SkillPlatformModel {
     record EventView(long seq, Long releaseSeq, String type, String actor, String sessionId,
                      String reason, JsonNode data, long createdAt) {}
 
+    record LiveHealth(String state, List<TargetView> targets, List<String> anomalies) {}
+
     record ReleaseView(long seq, String releaseId, Long parentSeq, String baseHash, String candidateHash,
                        String contentHash, String manifestJson, String status, Long rollbackTargetSeq,
                        String reason, String actor, String sessionId, String idempotencyKey,
                        long createdAt, Long confirmedAt, Long activatedAt,
-                       List<TargetView> targets, List<EventView> events) {}
+                       List<TargetView> targets, List<EventView> events, LiveHealth liveHealth) {
+        ReleaseView observed(LiveHealth health) {
+            return new ReleaseView(seq, releaseId, parentSeq, baseHash, candidateHash, contentHash, manifestJson,
+                    status, rollbackTargetSeq, reason, actor, sessionId, idempotencyKey, createdAt, confirmedAt,
+                    activatedAt, targets, events, health);
+        }
+    }
 
     record TaskItemView(int itemId, String caseId, String arm, String mode, int trial,
                         String status, Long reportSeq, String error, String evidenceHash, int attempts) {}

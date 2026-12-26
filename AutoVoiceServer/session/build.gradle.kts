@@ -7,7 +7,7 @@ java {
 }
 
 dependencies {
-    implementation(project(":contracts"))
+    api(project(":contracts"))
     testImplementation(libs.junit)
     // D01b 测试夹具(TestClock 等)
     testImplementation(testFixtures(project(":contracts")))

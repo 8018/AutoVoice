@@ -14,7 +14,6 @@ import com.autovoice.server.skillmcp.McpSkillRegistry;
 import com.autovoice.server.speechqwenomni.HybridBusinessChatSpeechProvider;
 import com.autovoice.server.speechqwenomni.QwenOmniRealtimeChatProvider;
 import com.autovoice.server.speechqwenomni.QwenOmniSpeechProvider;
-import okhttp3.OkHttpClient;
 import org.springframework.boot.autoconfigure.condition.ConditionalOnProperty;
 import org.springframework.context.annotation.Bean;
 import org.springframework.context.annotation.Configuration;
@@ -32,7 +31,7 @@ public class OmniBackendConfig {
         if (enabled) throw new IllegalStateException("autovoice.chat.realtime.enabled conflicts with omni backend");
     }
 
-    private OnlineSpeechProvider createOnlineSpeechProvider(OkHttpClient client, AsrProvider asr,
+    private OnlineSpeechProvider createOnlineSpeechProvider(AsrProvider asr,
                                                             LlmProvider businessLlm,
                                                             AppConfig.AutovoiceProperties props,
                                                             McpSkillRegistry registry,
@@ -43,13 +42,13 @@ public class OmniBackendConfig {
                                                             BusinessDialogue businessDialogue) {
         ToolProvider chatTools = registry.requestTools("chat", List.of(QwenOmniSpeechProvider.exitChatTool()),
                 QwenOmniSpeechProvider.DEFAULT_CHAT_SYSTEM_PROMPT);
-        OnlineSpeechProvider qwen = new QwenOmniSpeechProvider(NavigationModelPolicy.INSTANCE, client,
+        OnlineSpeechProvider qwen = QwenOmniSpeechProvider.create(NavigationModelPolicy.INSTANCE,
                 props.secrets().dashscopeApiKey(), QwenOmniSpeechProvider.DEFAULT_ENDPOINT,
                 QwenOmniSpeechProvider.DEFAULT_MODEL, QwenOmniSpeechProvider.DEFAULT_VOICE,
                 chatTools,
                 null, null, agentRuntime);
-        QwenOmniRealtimeChatProvider realtime = new QwenOmniRealtimeChatProvider(
-                client, props.secrets().dashscopeApiKey(), props.secrets().dashscopeWorkspaceId(),
+        QwenOmniRealtimeChatProvider realtime = QwenOmniRealtimeChatProvider.create(
+                props.secrets().dashscopeApiKey(), props.secrets().dashscopeWorkspaceId(),
                 QwenOmniRealtimeChatProvider.DEFAULT_MODEL,
                 QwenOmniRealtimeChatProvider.DEFAULT_VOICE,
                 () -> {
@@ -62,7 +61,7 @@ public class OmniBackendConfig {
     }
 
     @Bean(destroyMethod = "close")
-    public OnlineSpeechProvider onlineSpeechProvider(OkHttpClient client, AsrProvider asr,
+    public OnlineSpeechProvider onlineSpeechProvider(AsrProvider asr,
                                                      LlmProvider businessLlm,
                                                      AppConfig.AutovoiceProperties props,
                                                      McpSkillRegistry registry,
@@ -71,11 +70,11 @@ public class OmniBackendConfig {
                                                      TravelGuideProvider travelGuide,
                                                      LocationContextEnricher locationEnricher,
                                                      BusinessDialogue businessDialogue) {
-        return createOnlineSpeechProvider(client, asr, businessLlm, props, registry, chatPromptStore,
+        return createOnlineSpeechProvider(asr, businessLlm, props, registry, chatPromptStore,
                 agentRuntime, travelGuide, locationEnricher, businessDialogue);
     }
 
-    public OnlineSpeechProvider onlineSpeechProvider(OkHttpClient client, AsrProvider asr,
+    public OnlineSpeechProvider onlineSpeechProvider(AsrProvider asr,
                                                      LlmProvider businessLlm,
                                                      AppConfig.AutovoiceProperties props,
                                                      McpSkillRegistry registry,
@@ -83,7 +82,7 @@ public class OmniBackendConfig {
                                                      AgentExecutionRuntime agentRuntime,
                                                      TravelGuideProvider travelGuide,
                                                      LocationContextEnricher locationEnricher) {
-        return createOnlineSpeechProvider(client, asr, businessLlm, props, registry, chatPromptStore,
+        return createOnlineSpeechProvider(asr, businessLlm, props, registry, chatPromptStore,
                 agentRuntime, travelGuide, locationEnricher, BusinessDialogue.NONE);
     }
 }

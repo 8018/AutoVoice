@@ -52,7 +52,11 @@ public final class AliyunAsrProvider implements AsrProvider {
      * @param endpoint      一句话识别地址；测试注入 MockWebServer URL，生产用 {@link #DEFAULT_ENDPOINT}
      * @param tokenSupplier 返回 {@code X-NLS-Token} 的值（生产接 {@link AliyunTokenClient#token()}，测试传 lambda）
      */
-    public AliyunAsrProvider(OkHttpClient client, String appkey, String endpoint, Supplier<String> tokenSupplier) {
+    public AliyunAsrProvider(String appkey, String endpoint, Supplier<String> tokenSupplier) {
+        this(ProviderHttp.CLIENT, appkey, endpoint, tokenSupplier);
+    }
+
+    AliyunAsrProvider(OkHttpClient client, String appkey, String endpoint, Supplier<String> tokenSupplier) {
         // 派生 callTimeout 10s，不改动调用方传入的 client
         this.client = client.newBuilder()
                 .retryOnConnectionFailure(false).followRedirects(false)

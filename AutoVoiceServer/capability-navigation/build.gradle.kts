@@ -14,10 +14,10 @@ dependencyManagement {
 }
 
 dependencies {
-    implementation(project(":business-catalog"))
+    api(project(":business-catalog"))
     implementation(project(":contracts-invite"))
     api(project(":contracts"))
-    implementation(project(":navigation-domain"))
+    api(project(":navigation-domain"))
     implementation(libs.okhttp)
     implementation(libs.jackson.databind)
     implementation(libs.slf4j.api)

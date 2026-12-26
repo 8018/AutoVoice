@@ -44,7 +44,6 @@ class NavigationEditCoordinator(
 ) {
     companion object {
         const val UNKNOWN_EDIT = "改线结果未知，请在地图中确认"
-        private const val PLAN_TIMEOUT_MS = 12_000L
         private const val EDIT_CONFIRMATION_MS = 60_000L
     }
 
@@ -128,7 +127,7 @@ class NavigationEditCoordinator(
                 if (preview !== attempt) return
                 preview = null
                 val now = main.elapsedMs()
-                if (now - requestedAtMs !in 0L until PLAN_TIMEOUT_MS ||
+                if (now - requestedAtMs !in 0L until NavigationTiming.PLAN_TIMEOUT_MS ||
                     route == null || route.id.isBlank() || !route.provenRequirements.containsAll(active.requirements) ||
                     expected != activeTrip() || editableTrip() != remaining) {
                     done(null)
@@ -144,7 +143,7 @@ class NavigationEditCoordinator(
             val accepted = runCatching {
                 adapter.previewEdit(edit) { route -> onMain { finish(route) } }
             }.getOrDefault(false)
-            if (!accepted) finish(null) else main.postDelayed({ finish(null) }, PLAN_TIMEOUT_MS)
+            if (!accepted) finish(null) else main.postDelayed({ finish(null) }, NavigationTiming.PLAN_TIMEOUT_MS)
         }
     }
 
@@ -209,7 +208,7 @@ class NavigationEditCoordinator(
         }
         main.postDelayed({
             if (submitting === attempt && session.snapshot.stopping == null) update(UNKNOWN_EDIT)
-        }, PLAN_TIMEOUT_MS)
+        }, NavigationTiming.PLAN_TIMEOUT_MS)
         return if (accepted == true) "已提交改线，等待地图确认" else UNKNOWN_EDIT
     }
 

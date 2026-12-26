@@ -39,6 +39,9 @@ gradle.projectsEvaluated {
 
 if __name__ == "__main__":
     for module, scope, dep in [
+        ("session", "api", "target.project(':business-catalog')"),
+        ("tts-gateway", "api", "'com.squareup.okhttp3:okhttp:4.12.0'"),
+        ("business-catalog", "api", "'com.fasterxml.jackson.core:jackson-databind:2.17.2'"),
         ("contracts-invite", "api", "target.project(':business-catalog')"),
         ("llm", "compileOnlyApi", "'com.squareup.okhttp3:okhttp:4.12.0'"),
     ]:

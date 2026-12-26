@@ -49,6 +49,11 @@ import static com.autovoice.server.navigationcap.NavigationSearchCriteria.sameCi
  * Rate-limited POI/geocode/detail tool gateway shared across stops in a navigation resolution invocation.
  */
 final class NavigationPoiGateway {
+    @FunctionalInterface
+    interface Sleeper {
+        void sleep(long millis) throws InterruptedException;
+    }
+
     private static final Logger LOG = LoggerFactory.getLogger(NavigationPoiGateway.class);
     // Leave time for the other stops and the gateway response. This bounds scheduling
     // of optional geocodes, not the duration of an upstream call already in flight.
@@ -66,14 +71,14 @@ final class NavigationPoiGateway {
     private final ToolCapability.Source caller;
     private final NavigationSearchPolicy policy;
     private final LongSupplier nanoTime;
-    private final NavigationToolFacade.Sleeper sleeper;
+    private final Sleeper sleeper;
     private final PoiRateGate poiRateGate;
     private final NavigationTrace trace;
     private final StageGate stages;
 
     NavigationPoiGateway(Map<String, FunctionTool> tools, ToolCapability.Source caller,
                          NavigationSearchPolicy policy, LongSupplier nanoTime,
-                         NavigationToolFacade.Sleeper sleeper, PoiRateGate poiRateGate,
+                         Sleeper sleeper, PoiRateGate poiRateGate,
                          NavigationTrace trace, StageGate stages) {
         this.tools = tools;
         this.caller = caller;

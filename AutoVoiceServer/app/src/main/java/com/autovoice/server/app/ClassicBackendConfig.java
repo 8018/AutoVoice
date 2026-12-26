@@ -11,7 +11,6 @@ import com.autovoice.server.businesscatalog.speech.RealtimeChatProvider;
 import com.autovoice.server.skillmcp.ChatSystemPromptStore;
 import com.autovoice.server.speechclassic.ChatEntryPolicy;
 import com.autovoice.server.speechqwenomni.QwenOmniRealtimeChatProvider;
-import okhttp3.OkHttpClient;
 import org.springframework.beans.factory.annotation.Value;
 import org.springframework.boot.autoconfigure.condition.ConditionalOnProperty;
 import org.springframework.context.annotation.Bean;
@@ -53,7 +52,7 @@ public class ClassicBackendConfig {
 
     @Bean
     @ConditionalOnProperty(name = "autovoice.chat.realtime.enabled", havingValue = "true")
-    public RealtimeChatProvider classicRealtimeChat(OkHttpClient client, AppConfig.AutovoiceProperties props,
+    public RealtimeChatProvider classicRealtimeChat(AppConfig.AutovoiceProperties props,
             ChatSystemPromptStore prompts,
             @Value("${autovoice.chat.realtime.model:" + QwenOmniRealtimeChatProvider.DEFAULT_MODEL + "}") String model) {
         var secrets = props.secrets();
@@ -63,7 +62,7 @@ public class ClassicBackendConfig {
         if (!model.matches("[a-zA-Z0-9._-]+-realtime(?:-[a-zA-Z0-9._-]+)?")) {
             throw new IllegalStateException("Invalid autovoice.chat.realtime.model");
         }
-        var qwenRealtime = new QwenOmniRealtimeChatProvider(client, secrets.dashscopeApiKey(),
+        var qwenRealtime = QwenOmniRealtimeChatProvider.create(secrets.dashscopeApiKey(),
                 secrets.dashscopeWorkspaceId(), model, QwenOmniRealtimeChatProvider.DEFAULT_VOICE, () -> {
                     String prompt = prompts.get();
                     return prompt == null || prompt.isBlank()

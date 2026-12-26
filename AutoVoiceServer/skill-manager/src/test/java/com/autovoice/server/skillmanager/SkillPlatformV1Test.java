@@ -1135,4 +1135,121 @@ class SkillPlatformV1Test {
         assertTrue(blockers.contains("rollback_tool_revision_unavailable:car-control:builtin-vehicle/car_control"),
                 blockers.toString());
     }
+    private RuntimeManifest activateVehicleRelease() {
+        var base = service.activeManifest();
+        var car = vehicleCandidate().manifest().withRelease(1, "windows");
+        recordRelease(car, null, base.contentHash(), "pending");
+        runtime.status = new RuntimeManifestClient.Status("active", List.of(
+                installed("gw-east", car), installed("gw-west", car)));
+        assertEquals("active",service.refreshReceipts(1).status());
+        return car;
+    }
+    @Test void activeFeedCannotServeDetachedContent() {
+        var initial=service.activeManifest();
+        var car=activateVehicleRelease();
+        store.setSetting("platform_desired_manifest", canonical(initial.withRelease(1,"windows")));
+        var feed=service.runtimePlatformConfig();
+        assertTrue(feed==null || feed.contentHash().equals(car.contentHash()), "feed sent different content under the active ID and sequence");
+    }
+    @Test void freshRuntimeDriftIsVisible() {
+        var car=activateVehicleRelease();
+        var old=store.release(1);
+        runtime.status=new RuntimeManifestClient.Status("partial",List.of(installed("gw-east",car),
+                installed("gw-west", car.withRelease(1,"foreign"))));
+        var view=service.refreshReceipts(1);
+        assertEquals("active", view.status());
+        assertEquals("partial", view.liveHealth().state());
+        assertEquals("release_id_mismatch", view.liveHealth().targets().getLast().reason());
+        assertEquals("partial", service.release(1).liveHealth().state());
+        assertEquals("partial", service.releases().getFirst().liveHealth().state());
+        assertEquals(old, store.release(1));
+    }
+    @Test void feedReadDoesNotExposeHistoricalReleaseAfterNewerActivation() {
+        var initial=service.activeManifest();
+        var car=activateVehicleRelease();
+        var disable=initial.withRelease(2,"disable");
+        recordRelease(disable, 1L, car.contentHash(), "pending");
+        runtime.status=new RuntimeManifestClient.Status("active",List.of(installed("gw-east",disable),installed("gw-west",disable)));
+        assertEquals("active",service.refreshReceipts(2).status());
+        store.setSetting("platform_desired_manifest",canonical(car));
+        var feed=service.runtimePlatformConfig();
+        assertTrue(feed==null || feed.releaseSeq()==2, "feed served obsolete release despite sequence projection 2");
+    }
+
+    @org.junit.jupiter.params.ParameterizedTest
+    @org.junit.jupiter.params.provider.ValueSource(strings = {"broken", "null", "missing", "seq", "activeSeq",
+            "activeId", "activeBody", "prompt", "ack", "deleted"})
+    void activeFeedRejectsIncompleteOrDetachedProjections(String defect) throws Exception {
+        var car = activateVehicleRelease();
+        var current = service.runtimePlatformConfig();
+        assertEquals(car.contentHash(), current.contentHash());
+        switch (defect) {
+            case "broken" -> store.setSetting("platform_desired_manifest", "{");
+            case "null" -> store.setSetting("platform_desired_manifest", "null");
+            case "missing" -> store.setSetting("platform_desired_manifest", "");
+            case "seq" -> store.setSetting("platform_desired_release_seq", "0");
+            case "activeSeq" -> store.setSetting("platform_active_release_seq", "bad");
+            case "activeId" -> store.setSetting("platform_active_release_id", "foreign");
+            case "activeBody" -> store.setSetting("platform_active_manifest", canonical(car.withRelease(1, "foreign")));
+            case "prompt" -> store.setSetting("platform_prompts_by_manifest_" + car.contentHash(),
+                    canonical(Map.of("business", "substituted")));
+            case "ack", "deleted" -> {
+                try (var db = legacy.connect(); var sql = db.createStatement()) {
+                    if (defect.equals("deleted")) {
+                        sql.executeUpdate("DELETE FROM platform_release_events");
+                        sql.executeUpdate("DELETE FROM platform_release_targets");
+                        sql.executeUpdate("DELETE FROM platform_releases");
+                    } else sql.executeUpdate("UPDATE platform_release_targets SET ack_seq=0");
+                }
+            }
+        }
+        try {
+            assertNull(service.runtimePlatformConfig());
+        } catch (ResponseStatusException rejected) {
+            assertEquals(409, rejected.getStatusCode().value());
+        }
+    }
+
+    @Test void activeFeedReadsOnlyCommittedProjectionsDuringPublication() throws Exception {
+        var car = activateVehicleRelease();
+        var next = car.withRelease(2, "next");
+        try (var workers = java.util.concurrent.Executors.newSingleThreadExecutor()) {
+            legacy.transaction(() -> {
+                recordRelease(next, 1L, car.contentHash(), "pending");
+                store.setSetting("platform_desired_manifest", canonical(next));
+                try {
+                    var old = workers.submit(service::runtimePlatformConfig).get(5, java.util.concurrent.TimeUnit.SECONDS);
+                    assertEquals(1, old.releaseSeq());
+                    assertEquals(car.releaseId(), old.releaseId());
+                } catch (Exception error) { throw new AssertionError(error); }
+                store.setSetting("platform_desired_release_seq", "2");
+                return null;
+            });
+        }
+        var published = service.runtimePlatformConfig();
+        assertEquals(2, published.releaseSeq());
+        assertEquals(car.releaseId(), published.parentReleaseId());
+    }
+
+    @org.junit.jupiter.params.ParameterizedTest
+    @org.junit.jupiter.params.provider.ValueSource(strings = {"absent", "missing", "duplicate", "extra", "status"})
+    void activeHealthDoesNotRewriteActivationOrDuplicateEvents(String defect) {
+        var car = activateVehicleRelease();
+        var old = store.release(1);
+        var east = installed("gw-east", car);
+        var west = installed("gw-west", car);
+        runtime.status = defect.equals("absent") ? null : new RuntimeManifestClient.Status(
+                defect.equals("status") ? "partial" : "active", switch (defect) {
+                    case "missing" -> List.of(east);
+                    case "duplicate" -> List.of(east, west, west, west);
+                    case "extra" -> List.of(east, west, installed("unknown", car));
+                    default -> List.of(east, west);
+                });
+        var live = service.refreshReceipts(1).liveHealth();
+        assertEquals(defect.equals("absent") ? "unverified" : "partial", live.state());
+        if (defect.equals("duplicate")) assertEquals("unverified", live.targets().getLast().state());
+        runtime.status = new RuntimeManifestClient.Status("active", List.of(east, west));
+        assertEquals("active", service.refreshReceipts(1).liveHealth().state());
+        assertEquals(old, store.release(1));
+    }
 }

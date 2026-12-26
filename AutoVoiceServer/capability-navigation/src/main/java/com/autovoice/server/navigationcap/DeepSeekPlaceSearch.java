@@ -55,7 +55,11 @@ public final class DeepSeekPlaceSearch implements NavigationCapability.PlaceSear
     private record Entry(long at,String result) { }
     private record Source(int sourceIndex,String evidenceField,String text,String sourceUrl) { }
 
-    public DeepSeekPlaceSearch(OkHttpClient client, String key) {
+    public DeepSeekPlaceSearch(String key) {
+        this(ProviderHttp.CLIENT, key);
+    }
+
+    DeepSeekPlaceSearch(OkHttpClient client, String key) {
         this(client,key,"https://api.deepseek.com/v1/",Clock.systemUTC());
     }
     DeepSeekPlaceSearch(OkHttpClient client, String key, String baseUrl, Clock clock) {

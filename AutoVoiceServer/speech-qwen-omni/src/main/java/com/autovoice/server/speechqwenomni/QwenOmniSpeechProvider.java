@@ -127,14 +127,14 @@ public final class QwenOmniSpeechProvider implements OnlineSpeechProvider, AutoC
     private final ConcurrentMap<String, CompletableFuture<OnlineSpeechResult>> active =
             new ConcurrentHashMap<>();
 
-    public QwenOmniSpeechProvider(OkHttpClient client, String apiKey, String endpoint,
+    QwenOmniSpeechProvider(OkHttpClient client, String apiKey, String endpoint,
                                   String model, String voice, ToolProvider tools,
                                   ToolExecutor toolExecutor, Supplier<String> systemPrompt) {
         this(ModelToolPolicy.NONE, client, apiKey, endpoint, model, voice, tools, toolExecutor, systemPrompt,
                 new AgentExecutionRuntime(), true);
     }
 
-    public QwenOmniSpeechProvider(ModelToolPolicy policy, OkHttpClient client, String apiKey, String endpoint,
+    QwenOmniSpeechProvider(ModelToolPolicy policy, OkHttpClient client, String apiKey, String endpoint,
                                   String model, String voice, ToolProvider tools,
                                   ToolExecutor toolExecutor, Supplier<String> systemPrompt) {
         this(policy, client, apiKey, endpoint, model, voice, tools, toolExecutor, systemPrompt,
@@ -142,7 +142,7 @@ public final class QwenOmniSpeechProvider implements OnlineSpeechProvider, AutoC
     }
 
     /** Application assembly path: the injected runtime is process-owned and shared across providers. */
-    public QwenOmniSpeechProvider(OkHttpClient client, String apiKey, String endpoint,
+    QwenOmniSpeechProvider(OkHttpClient client, String apiKey, String endpoint,
                                   String model, String voice, ToolProvider tools,
                                   ToolExecutor toolExecutor, Supplier<String> systemPrompt,
                                   AgentExecutionRuntime agentRuntime) {
@@ -150,7 +150,14 @@ public final class QwenOmniSpeechProvider implements OnlineSpeechProvider, AutoC
                 agentRuntime, false);
     }
 
-    public QwenOmniSpeechProvider(ModelToolPolicy policy, OkHttpClient client, String apiKey, String endpoint,
+    public static QwenOmniSpeechProvider create(ModelToolPolicy policy, String apiKey, String endpoint,
+                                  String model, String voice, ToolProvider tools,
+                                  ToolExecutor toolExecutor, Supplier<String> systemPrompt,
+                                  AgentExecutionRuntime agentRuntime) {
+        return new QwenOmniSpeechProvider(policy, ProviderHttp.CLIENT, apiKey, endpoint, model, voice, tools, toolExecutor, systemPrompt, agentRuntime);
+    }
+
+    QwenOmniSpeechProvider(ModelToolPolicy policy, OkHttpClient client, String apiKey, String endpoint,
                                   String model, String voice, ToolProvider tools,
                                   ToolExecutor toolExecutor, Supplier<String> systemPrompt,
                                   AgentExecutionRuntime agentRuntime) {
@@ -674,7 +681,7 @@ public final class QwenOmniSpeechProvider implements OnlineSpeechProvider, AutoC
     }
 
     private static Intent parseTerminal(ToolCall call) throws IOException {
-        JsonNode args = VehicleAgentTools.arguments(call.arguments);
+        var args = VehicleAgentTools.arguments(call.arguments);
         if ((VehicleAgentTools.EXIT_DIALOGUE.equals(call.name) || EXIT_CHAT_TOOL.equals(call.name))
                 && !args.isEmpty()) throw new IOException("invalid exit arguments");
         if (VehicleAgentTools.EXIT_DIALOGUE.equals(call.name)) {
@@ -686,8 +693,8 @@ public final class QwenOmniSpeechProvider implements OnlineSpeechProvider, AutoC
                     "qwen-omni.exit-chat", call.arguments);
         }
         if ("car_control".equals(call.name)) {
-            String domain = args.path("domain").asText("");
-            String action = args.path("action").asText("");
+            String domain = args.domain();
+            String action = args.action();
             if (!VehicleAgentTools.validWindowCommand(args)) throw new IOException("invalid car_control arguments");
             return Intent.of("1.0", domain, action, Map.of(), 1.0, "qwen-omni.car_control", call.arguments);
         }
