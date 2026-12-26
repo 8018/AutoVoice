@@ -1,5 +1,6 @@
 package com.autovoice.server.gateway;
 
+import com.autovoice.server.contracts.invite.ProviderPricing;
 import com.autovoice.server.contracts.cost.CostLedger;
 import com.autovoice.server.contracts.cost.CostTicket;
 import com.autovoice.server.contracts.StageGate;
@@ -245,7 +246,7 @@ final class GatewayConnection {
 
         synchronized CostLedger.Quote travelQuote() {
             return travel != null ? travel.firstQuote()
-                    : new CostLedger.Quote(CostLedger.Service.TRAVEL, 100_000_000L, 1);
+                    : ProviderPricing.TRAVEL;
         }
 
         java.util.concurrent.CompletionStage<Void> admitTravel(Runnable legacy,

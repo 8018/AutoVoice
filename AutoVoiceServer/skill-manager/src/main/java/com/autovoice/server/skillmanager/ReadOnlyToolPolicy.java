@@ -1,5 +1,6 @@
 package com.autovoice.server.skillmanager;
 
+import com.fasterxml.jackson.databind.JsonNode;
 import com.autovoice.server.contracts.skill.EvaluationContract.*;
 import com.autovoice.server.contracts.skill.RuntimeManifest;
 import java.io.IOException;
@@ -118,7 +119,7 @@ public final class ReadOnlyToolPolicy {
     void close(String runId) { active.remove(runId); }
 
     @PostMapping("/api/internal/evaluations/read")
-    public ReadResult read(@RequestHeader(value="Authorization",defaultValue="") String auth,@RequestBody Read request) {
+    public ReadResult read(@RequestHeader(value="Authorization",defaultValue="") String auth,@RequestBody Read<JsonNode> request) {
         if (token.isBlank() || !MessageDigest.isEqual(("Bearer "+token).getBytes(StandardCharsets.UTF_8),
                 auth.getBytes(StandardCharsets.UTF_8))) throw new ResponseStatusException(HttpStatus.UNAUTHORIZED);
         if (request.runId()==null || request.arguments()==null || !request.arguments().isObject()) throw forbidden();

@@ -23,24 +23,45 @@ private inline fun sendContent(send: () -> Unit) {
 fun GatewayConnectionOwner.openContentStreamPort(): ContentStreamGatewayPort {
     val lease = acquire()
     return object : ContentStreamGatewayPort {
-        override val connectionEpoch: Long? get() = lease.connectionEpoch
-        override fun contentTarget(turnId: String): Pair<Long, String>? = lease.bridge.contentTarget(turnId)
-        override fun onEpochClosed(epoch: Long, onClosed: (Long, Throwable) -> Unit): AutoCloseable =
-            lease.client.onEpochClosed(epoch) { id, cause -> onClosed(id, cause.portFailure()) }
-        override fun register(types: Set<String>, listener: (GatewayMessage) -> Unit): SpeechSubscription {
-            val registration = lease.bridge.register(types, listener)
-            return SpeechSubscription { registration.unregister() }
+        // Admission is the linearization point. Never hold a lock over callbacks or transport I/O.
+        private fun admit() {
+            if (!lease.active.get()) throw GatewayTransportException("gateway lease is closed")
         }
+
+        override val connectionEpoch: Long? get() = lease.connectionEpoch
+        override fun contentTarget(turnId: String): Pair<Long, String>? =
+            if (lease.active.get()) lease.bridge.contentTarget(turnId) else null
+
+        override fun onEpochClosed(epoch: Long, onClosed: (Long, Throwable) -> Unit): AutoCloseable {
+            admit()
+            return lease.own(lease.client.onEpochClosed(epoch) { id, cause ->
+                if (lease.active.get()) onClosed(id, cause.portFailure())
+            })
+        }
+
+        override fun register(types: Set<String>, listener: (GatewayMessage) -> Unit): SpeechSubscription {
+            admit()
+            val registration = lease.bridge.register(types) { if (lease.active.get()) listener(it) }
+            val handle = lease.own(AutoCloseable { registration.unregister() })
+            return SpeechSubscription { handle.close() }
+        }
+
+        private inline fun send(action: () -> Unit) {
+            admit()
+            sendContent(action)
+        }
+
         override fun newsStart(segmentId: String, turnId: String, epoch: Long) =
-            sendContent { lease.protocol.newsStart(segmentId, turnId, epoch) }
+            send { lease.protocol.newsStart(segmentId, turnId, epoch) }
         override fun travelStart(segmentId: String, turnId: String, epoch: Long) =
-            sendContent { lease.protocol.travelStart(segmentId, turnId, epoch) }
+            send { lease.protocol.travelStart(segmentId, turnId, epoch) }
         override fun cancelTurn(segmentId: String, reason: String, epoch: Long) =
-            sendContent { lease.protocol.cancelTurn(segmentId, reason, epoch) }
+            send { lease.protocol.cancelTurn(segmentId, reason, epoch) }
         override fun observeLost(onLost: () -> Unit) {
+            admit()
             lease.observe(object : GatewayConnectionOwner.Listener {
                 override fun onLost() {
-                    onLost()
+                    if (lease.active.get()) onLost()
                 }
             })
         }

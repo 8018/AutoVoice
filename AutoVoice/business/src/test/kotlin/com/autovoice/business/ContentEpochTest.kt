@@ -17,6 +17,41 @@ import org.junit.jupiter.api.Assertions.*
 import org.junit.jupiter.api.Test
 
 class ContentEpochTest {
+    @Test fun retiredPortCannotUseAnotherLeasesEpoch() = runBlocking<Unit> {
+        val server = MockWebServer()
+        val peer = Peer()
+        server.enqueue(MockResponse().withWebSocketUpgrade(peer))
+        server.start()
+        val owner = GatewayConnectionOwner(CloudConfig(enabled = true, waitMs = 1000, gatewayUrl = "ws://localhost:${server.port}/"), this, newsEnabled = true)
+        try {
+            owner.acquire().use { lease ->
+                lease.ensureReady()
+                val port = owner.openContentStreamPort()
+                val epoch = requireNotNull(port.connectionEpoch)
+                val retired = CompletableDeferred<Unit>()
+                val old = port.register(setOf("document_stream")) { retired.complete(Unit) }
+                port.close()
+                port.close()
+                assertNull(port.connectionEpoch)
+                assertThrows(GatewayTransportException::class.java) { port.travelStart("retired", "turn", epoch) }
+                assertThrows(GatewayTransportException::class.java) { port.newsStart("retired", "turn", epoch) }
+                assertThrows(GatewayTransportException::class.java) { port.cancelTurn("retired", "stop", epoch) }
+                assertThrows(GatewayTransportException::class.java) { port.register(setOf("error")) {} }
+                assertThrows(GatewayTransportException::class.java) { port.onEpochClosed(epoch) { _, _ -> } }
+                owner.openContentStreamPort().use { live ->
+                    val received = CompletableDeferred<Unit>()
+                    live.register(setOf("document_stream")) { received.complete(Unit) }
+                    live.travelStart("live", "live", epoch)
+                    assertEquals("travel_start" to "live", withTimeout(2000) { peer.requests.receive() })
+                    peer.content("document_stream", "live", 0, "start", "")
+                    withTimeout(2000) { received.await() }
+                    assertFalse(retired.isCompleted)
+                    old.unregister()
+                }
+            }
+        } finally { owner.close(); server.shutdown() }
+    }
+
     private class Peer : WebSocketListener() {
         lateinit var socket: WebSocket
         val requests = Channel<Pair<String, String>>(8)

@@ -1,5 +1,6 @@
 package com.autovoice.server.skillmanager;
 
+import com.fasterxml.jackson.databind.JsonNode;
 import com.autovoice.server.contracts.skill.EvaluationContract.*;
 import com.autovoice.server.contracts.skill.RuntimeManifest;
 import okhttp3.*;
@@ -46,12 +47,12 @@ final class StudioEvaluationClient {
         } catch (IOException | RuntimeException unavailable) { return false; }
     }
 
-    Result execute(String id,String variant,RuntimeManifest manifest,String prompt,
+    Result<JsonNode> execute(String id,String variant,RuntimeManifest manifest,String prompt,
                    EvaluationSuiteStore.Case test,String mode) {
         return execute(id, variant, manifest, prompt, test, mode, 0);
     }
 
-    Result execute(String id,String variant,RuntimeManifest manifest,String prompt,
+    Result<JsonNode> execute(String id,String variant,RuntimeManifest manifest,String prompt,
                    EvaluationSuiteStore.Case test,String mode,int trial) {
         try {
             if (url.isBlank() || token.isBlank()) return failed("failed","未配置隔离评测实例");
@@ -62,7 +63,7 @@ final class StudioEvaluationClient {
             test.assertions().path("calls").fields().forEachRemaining(e -> {
                 if (e.getValue().asInt()==0) forbidden.add(e.getKey());
             });
-            var run = new Run(id,test.caseId(),variant,manifest,prompt,test.input(),test.context(),test.history(),
+            var run = new Run<JsonNode>(id,test.caseId(),variant,manifest,prompt,test.input(),test.context(),test.history(),
                     mode,live ? JSON.createArrayNode() : test.fixtures(),test.clock(),
                     mode.equals("replay") ? test.modelTurns() : JSON.createArrayNode(),forbidden,
                     live ? policy.open(id,manifest,forbidden) : Set.of(), trial);
@@ -71,7 +72,7 @@ final class StudioEvaluationClient {
                     .post(RequestBody.create(JSON.writeValueAsBytes(run),MediaType.get("application/json"))).build();
             try (var response=http.newCall(request).execute()) {
                 if (response.isSuccessful() && response.body()!=null)
-                    return Objects.requireNonNull(JSON.readValue(response.body().byteStream(),Result.class));
+                    return Objects.requireNonNull(JSON.readValue(response.body().byteStream(), new com.fasterxml.jackson.core.type.TypeReference<Result<JsonNode>>() {}));
                 return failed("failed","评测实例拒绝请求");
             }
         } catch(java.io.InterruptedIOException timeout) {
@@ -83,7 +84,7 @@ final class StudioEvaluationClient {
         }
     }
 
-    private static Result failed(String status,String reason) {
-        return new Result("",List.of(),List.of(),JSON.createObjectNode(),Map.of(),status,List.of(reason));
+    private static Result<JsonNode> failed(String status,String reason) {
+        return new Result<JsonNode>("",List.of(),List.of(),JSON.createObjectNode(),Map.of(),status,List.of(reason));
     }
 }

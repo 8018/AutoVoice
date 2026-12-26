@@ -1,5 +1,6 @@
 package com.autovoice.server.gateway;
 
+import com.autovoice.server.contracts.invite.ProviderPricing;
 import com.autovoice.server.contracts.cost.DeviceIdentity;
 
 import com.autovoice.server.contracts.*;
@@ -15,6 +16,7 @@ import static java.util.concurrent.TimeUnit.SECONDS;
 import static org.junit.jupiter.api.Assertions.*;
 
 class TravelAdmissionTest implements VoiceAccess, OperationSink.Travel {
+    @Override public com.autovoice.server.contracts.cost.CostLedger.Quote firstQuote() { return ProviderPricing.TRAVEL; }
     final AtomicInteger charges = new AtomicInteger(), starts = new AtomicInteger(), cancels = new AtomicInteger();
     final AtomicReference<String> denial = new AtomicReference<>();
     final CompletableFuture<Void> worker = new CompletableFuture<>();

@@ -11,16 +11,7 @@ import com.autovoice.business.navigation.NavigationActionStatus
 import com.autovoice.business.navigation.NavigationTrip
 import java.util.UUID
 
-internal data class ExternalRoute(
-    val id: String,
-    val revision: Long,
-    val trip: NavigationTrip,
-    val sentAt: Long,
-) {
-    val key: String = "$id:$revision:handoff"
-}
-
-internal data class ExternalPreview(val route: ExternalRoute, val trip: NavigationTrip, val at: Long)
+import com.autovoice.business.navigation.ExternalRoute
 
 /**
  * Coordinates external AMap URI handoff, bounded trip memory, and external route previews.
@@ -37,7 +28,7 @@ internal class ExternalNavigationHandoff(
     @Volatile var uriOpener: ((String) -> Boolean)? = null
     @Volatile var external: ExternalRoute? = null
         private set
-    var preview: ExternalPreview? = null
+    var invalidatePreview: () -> Unit = {}
     var handingOff: Boolean = false
         private set
 
@@ -49,7 +40,7 @@ internal class ExternalNavigationHandoff(
 
     fun clear() {
         external = null
-        preview = null
+        invalidatePreview()
     }
 
     fun forget(expected: String): String {
@@ -71,7 +62,7 @@ internal class ExternalNavigationHandoff(
             return rejected(operationId, "行程已变更，请重新确认")
         }
         handingOff = true
-        preview = null
+        invalidatePreview()
         operations.finish(authorization, SUCCEEDED)
         val id = operations.begin(URI_SUBMIT)
         val result = try {

@@ -16,6 +16,21 @@ class ClientArchitectureGuardTest {
         repoRoot.resolve("shared/architecture/contracts-freeze.json").readText(),
     ).asJsonObject
 
+    @Test
+    fun navigationEditsAreCoordinatedInBusiness() {
+        val runtime = productionSources("app").single { it.name == "NavigationRuntime.kt" }
+        val viewModel = productionSources("app").single { it.name == "MainViewModel.kt" }
+        val code = stripComments(runtime.readText())
+        assertTrue("NavigationEditCoordinator" in code && "TripEditPolicy" !in code &&
+            "confirmedPreview" !in code && "submitting" !in code &&
+            "REVALIDATE" !in stripComments(viewModel.readText()),
+            "[ARCH-GUARD-A13] Remediation: own edit authorization in business and encode evidence in the wire adapter.")
+        val coordinator = productionSources("business").single { it.name == "NavigationEditCoordinator.kt" }
+        val core = stripComments(coordinator.readText())
+        assertTrue(listOf("import android.", "com.autovoice.app.", "com.google.gson", "NavigationWire").none { it in core },
+            "[ARCH-GUARD-A14] Remediation: use typed map and evidence ports.")
+    }
+
     private val uiPackage = Regex("""(?m)^\s*package\s+com\.autovoice\.app\.ui\b""")
     private val protocol = Regex(
         """\b(?:com\.google\.gson|okhttp3|retrofit2|org\.json)\s*\.|\b(?:ActionExecutionGateway|ClimateCommandEncoder)\b""" +

@@ -65,7 +65,45 @@ public class SqliteSkillStore {
         }
     }
 
+    private final ThreadLocal<Connection> borrowed = new ThreadLocal<>();
+
+    /** Synchronous local work only. DAOs close their handles, the outer scope owns commit. */
+    <T> T transaction(java.util.function.Supplier<T> work) {
+        if (borrowed.get() != null) throw new IllegalStateException("nested transaction");
+        try (var db = connect()) {
+            db.setAutoCommit(false);
+            borrowed.set((Connection) java.lang.reflect.Proxy.newProxyInstance(
+                    Connection.class.getClassLoader(), new Class<?>[]{Connection.class}, (proxy, method, args) -> {
+                        switch (method.getName()) {
+                            case "close": return null;
+                            case "commit", "rollback", "setAutoCommit": throw new SQLException("transaction owned by caller");
+                            default:
+                                try { return method.invoke(db, args); }
+                                catch (java.lang.reflect.InvocationTargetException e) { throw e.getCause(); }
+                        }
+                    }));
+            try {
+                T result = work.get();
+                db.commit();
+                return result;
+            } catch (RuntimeException | Error | SQLException failure) {
+                try { db.rollback(); } catch (SQLException rollback) { failure.addSuppressed(rollback); }
+                throw failure;
+            } finally {
+                borrowed.remove();
+            }
+        } catch (SQLException error) {
+            throw new IllegalStateException("platform transaction failed", error);
+        }
+    }
+
+    void requireTransaction() {
+        if (borrowed.get() == null) throw new IllegalStateException("release projection requires a transaction");
+    }
+
     Connection connect() throws SQLException {
+        var current = borrowed.get();
+        if (current != null) return current;
         Connection c = DriverManager.getConnection("jdbc:sqlite:" + dbPath);
         try (Statement st = c.createStatement()) {
             st.execute("PRAGMA busy_timeout=5000");

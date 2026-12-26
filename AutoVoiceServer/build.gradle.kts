@@ -39,7 +39,10 @@ subprojects {
     }
 }
 
+apply(from = "../shared/architecture/source-ownership.gradle")
+
 val verifyServerModuleBoundaries by tasks.registering {
+    dependsOn("verifySourceOwnership")
     dependsOn(gradle.includedBuild("shared").task(":verifySharedBoundaries"))
     group = "verification"
     description = "Enforce default-deny server module dependency matrix declared in shared/architecture/module-graph.json across full compile and runtime closures."

@@ -16,6 +16,7 @@ import java.util.function.LongSupplier;
  * rollback, and runtime platform config projection.
  */
 final class SkillPlatformReleaseCoordinator {
+    private final ReleaseProjection projection;
     private final SkillCandidates candidates;
     // Serialize publication changes with initial baseline alignment, including refreshes from reads.
     private final PlatformManifests manifests;
@@ -33,6 +34,7 @@ final class SkillPlatformReleaseCoordinator {
                                     SkillWebhookNotifier notifier, LongSupplier clock) {
         this.manifests = manifests;
         this.legacy = legacy;
+        projection = new ReleaseProjection(store, manifests, legacy, clock);
         this.store = store;
         this.compiler = compiler;
         this.evaluation = evaluation;
@@ -78,17 +80,20 @@ final class SkillPlatformReleaseCoordinator {
         var manifest = installed.withRelease(next, id);
         var business = manifests.promptForManifest(active, "business");
         var chat = manifests.promptForManifest(active, "chat");
-        manifests.storeManifestArtifacts(manifest, business, chat);
-        String reason = "更新网关构建，保留已发布技能及工具";
-        var release = store.createRelease(id, seq, active.contentHash(), manifest.contentHash(),
-                manifest.contentHash(), canonical(manifest), "confirmed", null, reason, actor,
-                SkillPlatformRules.safeSession(session), null, null, targets);
-        if (release.seq() != next) throw SkillPlatformRules.conflict("发布序号变化，请重新核对");
-        store.setReleaseConfirmed(next, clock.getAsLong());
-        store.setSetting("platform_desired_manifest", canonical(manifest));
-        store.setSetting("platform_desired_release_seq", Long.toString(next));
-        store.addReleaseEvent(next, "build_confirmed", actor, SkillPlatformRules.safeSession(session), reason,
-                Map.of("oldBuild", active.buildSha(), "newBuild", expectedBuild, "targets", targets));
+        legacy.transaction(() -> {
+            manifests.storeManifestArtifacts(manifest, business, chat);
+            String reason = "更新网关构建，保留已发布技能及工具";
+            var release = store.createRelease(id, seq, active.contentHash(), manifest.contentHash(),
+                    manifest.contentHash(), canonical(manifest), "confirmed", null, reason, actor,
+                    SkillPlatformRules.safeSession(session), null, null, targets);
+            if (release.seq() != next) throw SkillPlatformRules.conflict("发布序号变化，请重新核对");
+            store.setReleaseConfirmed(next, clock.getAsLong());
+            store.setSetting("platform_desired_manifest", canonical(manifest));
+            store.setSetting("platform_desired_release_seq", Long.toString(next));
+            store.addReleaseEvent(next, "build_confirmed", actor, SkillPlatformRules.safeSession(session), reason,
+                    Map.of("oldBuild", active.buildSha(), "newBuild", expectedBuild, "targets", targets));
+            return null;
+        });
         notifier.notifySkillChanged("platform");
         return refreshReceipts(next);
     }
@@ -174,36 +179,37 @@ final class SkillPlatformReleaseCoordinator {
         }
         long seq = store.latestReleaseSeq() + 1;
         String releaseId = "rel-" + seq + "-" + candidateHash.substring(0, 8);
-        var releaseManifest = candidate.manifest().withRelease(seq, releaseId);
         var prompts = Map.of("business", manifests.promptForManifest(candidate.manifest(), "business"),
                 "chat", manifests.promptForManifest(candidate.manifest(), "chat"));
-        manifests.storeManifestArtifacts(releaseManifest, prompts.get("business"), prompts.get("chat"));
-        store.setSetting("platform_release_meta_" + seq, canonical(Map.of(
-                "prompts", prompts, "candidateHash", candidateHash, "baselineHash", active.contentHash(),
-                "dependencyHash", evaluation.dependencyHash(candidate))));
-        long now = clock.getAsLong();
-        var release = store.createRelease(releaseId, activeSeq, active.contentHash(), candidateHash,
-                releaseManifest.contentHash(), canonical(releaseManifest), "confirmed", null,
-                request.reason() == null ? "" : request.reason(), request.actor() == null ? "" : request.actor(),
-                SkillPlatformRules.safeSession(request.sessionId()), key, candidateHash, List.copyOf(targets));
-        if (release.seq() != seq) {
-            releaseManifest = releaseManifest.withRelease(release.seq(), releaseId);
-        }
-        store.setReleaseConfirmed(release.seq(), now);
-        store.setSetting("platform_desired_manifest", canonical(releaseManifest));
-        store.setSetting("platform_desired_release_seq", Long.toString(release.seq()));
-        updateRawPrompts(candidate.changes(), prompts);
-        projectConnections();
-        store.addReleaseEvent(release.seq(), "confirmed", request.actor(),
-                SkillPlatformRules.safeSession(request.sessionId()), request.reason(),
-                Map.of("candidateHash", candidateHash, "baselineHash", active.contentHash(),
-                        "afterHash", releaseManifest.contentHash(),
-                        "reportSetHash", RuntimeManifest.sha256(canonical(
-                                readiness.evidence().stream().map(EvidenceView::reportSeq).sorted().toList())),
-                        "targets", List.copyOf(targets), "taskId", Objects.toString(readiness.taskId(), "")));
+        var committed = legacy.transaction(() -> {
+            var releaseManifest = candidate.manifest().withRelease(seq, releaseId);
+            manifests.storeManifestArtifacts(releaseManifest, prompts.get("business"), prompts.get("chat"));
+            store.setSetting("platform_release_meta_" + seq, canonical(Map.of(
+                    "prompts", prompts, "candidateHash", candidateHash, "baselineHash", active.contentHash(),
+                    "dependencyHash", evaluation.dependencyHash(candidate))));
+            long now = clock.getAsLong();
+            var release = store.createRelease(releaseId, activeSeq, active.contentHash(), candidateHash,
+                    releaseManifest.contentHash(), canonical(releaseManifest), "confirmed", null,
+                    request.reason() == null ? "" : request.reason(), request.actor() == null ? "" : request.actor(),
+                    SkillPlatformRules.safeSession(request.sessionId()), key, candidateHash, List.copyOf(targets));
+            if (release.seq() != seq) throw SkillPlatformRules.conflict("发布序号变化，请重新核对");
+            store.setReleaseConfirmed(release.seq(), now);
+            store.setSetting("platform_desired_manifest", canonical(releaseManifest));
+            store.setSetting("platform_desired_release_seq", Long.toString(release.seq()));
+            updateRawPrompts(candidate.changes(), prompts);
+            projectConnections();
+            store.addReleaseEvent(release.seq(), "confirmed", request.actor(),
+                    SkillPlatformRules.safeSession(request.sessionId()), request.reason(),
+                    Map.of("candidateHash", candidateHash, "baselineHash", active.contentHash(),
+                            "afterHash", releaseManifest.contentHash(),
+                            "reportSetHash", RuntimeManifest.sha256(canonical(
+                                    readiness.evidence().stream().map(EvidenceView::reportSeq).sorted().toList())),
+                            "targets", List.copyOf(targets), "taskId", Objects.toString(readiness.taskId(), "")));
+            return release;
+        });
         notifier.notifySkillChanged("platform");
-        refreshReceipts(release.seq());
-        return store.release(release.seq());
+        refreshReceipts(committed.seq());
+        return store.release(committed.seq());
     }
 
     private void updateRawPrompts(JsonNode changes, Map<String, String> prompts) {
@@ -254,7 +260,21 @@ final class SkillPlatformReleaseCoordinator {
     private ReleaseView refreshReceiptsLocked(long seq) {
         var release = store.release(seq);
         if (release == null) return null;
-        if ("active".equals(release.status()) || seq != store.latestReleaseSeq()) return release;
+        if (seq != store.latestReleaseSeq()) return release;
+        if ("active".equals(release.status())) {
+            var published = manifests.parseManifest(release.manifestJson());
+            if (published == null || published.releaseSeq() != seq || !published.releaseId().equals(release.releaseId())
+                    || !published.contentHash().equals(release.contentHash())) {
+                throw SkillPlatformRules.conflict("已发布清单与发布记录不一致");
+            }
+            return legacy.transaction(() -> {
+                var current = store.release(seq);
+                if (store.latestReleaseSeq() != seq || !"active".equals(current.status())
+                        || projection.matches(current, published)) return current;
+                projection.activate(current, published);
+                return store.release(seq);
+            });
+        }
         if (runtime == null) return release;
         var desired = manifests.parseManifest(release.manifestJson());
         if (desired == null) return release;
@@ -272,136 +292,89 @@ final class SkillPlatformReleaseCoordinator {
                 anomalies.add("unexpected_instance:" + receipt.instanceId());
             }
         }
-        int activeCount = 0;
-        boolean allUnverified = true;
-        boolean anyMismatch = false;
-        var states = new LinkedHashMap<String, Object>();
-        for (var target : fixedTargets) {
-            var receipt = byId.get(target);
-            var existing = release.targets().stream().filter(t -> t.instanceId().equals(target)).findFirst().orElse(null);
-            var desiredSeq = existing == null ? seq : existing.desiredSeq();
-            var desiredHash = existing == null ? desired.contentHash() : existing.desiredHash();
-            var desiredReleaseId = existing == null ? release.releaseId() : existing.desiredReleaseId();
-            String state;
-            String reason = "";
-            String observedHash = "";
-            long observedSeq = 0;
-            String build = "";
-            long lastObserved = clock.getAsLong();
-            if (receipt == null) {
-                state = "unverified";
-                reason = "missing_instance";
-            } else {
-                observedHash = receipt.contentHash() == null ? "" : receipt.contentHash();
-                observedSeq = receipt.releaseSeq();
-                build = receipt.buildSha() == null ? "" : receipt.buildSha();
-                if (Set.of("unverified", "unreachable").contains(receipt.state())) {
+        return legacy.transaction(() -> {
+            var current = store.release(seq);
+            if (store.latestReleaseSeq() != seq || "active".equals(current.status())) return current;
+            int activeCount = 0;
+            boolean allUnverified = true;
+            boolean anyMismatch = false;
+            var states = new LinkedHashMap<String, Object>();
+            for (var target : fixedTargets) {
+                var receipt = byId.get(target);
+                var existing = release.targets().stream().filter(t -> t.instanceId().equals(target)).findFirst().orElse(null);
+                var desiredSeq = existing == null ? seq : existing.desiredSeq();
+                var desiredHash = existing == null ? desired.contentHash() : existing.desiredHash();
+                var desiredReleaseId = existing == null ? release.releaseId() : existing.desiredReleaseId();
+                String state;
+                String reason = "";
+                String observedHash = "";
+                long observedSeq = 0;
+                String build = "";
+                long lastObserved = clock.getAsLong();
+                if (receipt == null) {
                     state = "unverified";
-                    reason = receipt.reason().isBlank() ? "unreachable" : receipt.reason();
-                    lastObserved = receipt.releaseSeq() > 0 ? clock.getAsLong() : 0;
-                } else if (receipt.releaseSeq() > desiredSeq) {
-                    state = "mismatch";
-                    reason = "future_release_version";
-                    anyMismatch = true;
-                } else if (receipt.releaseSeq() < desiredSeq) {
-                    state = "pending";
-                    reason = "stale_release_seq";
-                } else if (!desired.contentHash().equals(observedHash)) {
-                    state = "mismatch";
-                    reason = "hash_mismatch";
-                    anyMismatch = true;
-                } else if (!desired.buildSha().equals(build)) {
-                    state = "unverified";
-                    reason = "build_mismatch";
-                } else if (!"active".equals(receipt.state()) && !"observed".equals(receipt.state())) {
-                    state = "pending";
-                    reason = receipt.reason().isBlank() ? "not_active" : receipt.reason();
+                    reason = "missing_instance";
                 } else {
-                    state = "active";
-                }
-            }
-            if ("active".equals(state)) activeCount++;
-            if (!"unverified".equals(state)) allUnverified = false;
-            states.put(target, state + (reason.isBlank() ? "" : ":" + reason));
-            store.saveTarget(seq, new TargetView(target, desiredHash, desiredSeq, desiredReleaseId, state,
-                    observedHash, observedSeq, build, reason, lastObserved,
-                    "active".equals(state) ? desiredSeq : 0, "active".equals(state) ? desiredHash : ""));
-        }
-        boolean allActive = !fixedTargets.isEmpty() && activeCount == fixedTargets.size() && anomalies.isEmpty();
-        String nextStatus;
-        if (allActive) nextStatus = "active";
-        else if ("recovering".equals(release.status())) nextStatus = "recovering";
-        else if (activeCount > 0 || anyMismatch || !anomalies.isEmpty()) nextStatus = "partial";
-        else if (allUnverified) nextStatus = "unverified";
-        else nextStatus = "pending";
-        boolean changed = !nextStatus.equals(release.status());
-        if (allActive) {
-            var candidate = store.candidate(release.candidateHash());
-            if (candidate != null) {
-                for (var change : candidate.changes().path("skills")) {
-                    String id = change.path("id").asText();
-                    if (!id.isBlank()) {
-                        store.setSkillStatus(id, switch (change.path("action").asText()) {
-                            case "disable" -> "disabled";
-                            case "delete" -> "deleted";
-                            default -> "active";
-                        });
+                    observedHash = receipt.contentHash() == null ? "" : receipt.contentHash();
+                    observedSeq = receipt.releaseSeq();
+                    build = receipt.buildSha() == null ? "" : receipt.buildSha();
+                    if (Set.of("unverified", "unreachable").contains(receipt.state())) {
+                        state = "unverified";
+                        reason = receipt.reason().isBlank() ? "unreachable" : receipt.reason();
+                        lastObserved = receipt.releaseSeq() > 0 ? clock.getAsLong() : 0;
+                    } else if (receipt.releaseSeq() > desiredSeq) {
+                        state = "mismatch";
+                        reason = "future_release_version";
+                        anyMismatch = true;
+                    } else if (receipt.releaseSeq() < desiredSeq) {
+                        state = "pending";
+                        reason = "stale_release_seq";
+                    } else if (!desired.contentHash().equals(observedHash)) {
+                        state = "mismatch";
+                        reason = "hash_mismatch";
+                        anyMismatch = true;
+                    } else if (!desired.buildSha().equals(build)) {
+                        state = "unverified";
+                        reason = "build_mismatch";
+                    } else if (!"active".equals(receipt.state()) && !"observed".equals(receipt.state())) {
+                        state = "pending";
+                        reason = receipt.reason().isBlank() ? "not_active" : receipt.reason();
+                    } else {
+                        state = "active";
                     }
                 }
+                if ("active".equals(state)) activeCount++;
+                if (!"unverified".equals(state)) allUnverified = false;
+                states.put(target, state + (reason.isBlank() ? "" : ":" + reason));
+                store.saveTarget(seq, new TargetView(target, desiredHash, desiredSeq, desiredReleaseId, state,
+                        observedHash, observedSeq, build, reason, lastObserved,
+                        "active".equals(state) ? desiredSeq : 0, "active".equals(state) ? desiredHash : ""));
             }
-            store.updateReleaseStatus(seq, "active", clock.getAsLong());
-            store.setSetting("platform_active_manifest", canonical(desired));
-            store.setSetting("platform_active_release_seq", Long.toString(seq));
-            store.setSetting("platform_active_release_id", release.releaseId());
-            store.setSetting("platform_desired_manifest", canonical(desired));
-            store.setSetting("platform_desired_release_seq", Long.toString(seq));
-            applyReleasePrompts(seq, desired);
-            projectConnections();
-            if (changed) {
-                store.addReleaseEvent(seq, "active", "", "", "", Map.of("contentHash", desired.contentHash(),
-                        "releaseId", release.releaseId()));
+            boolean allActive = !fixedTargets.isEmpty() && activeCount == fixedTargets.size() && anomalies.isEmpty();
+            String nextStatus;
+            if (allActive) nextStatus = "active";
+            else if ("recovering".equals(release.status())) nextStatus = "recovering";
+            else if (activeCount > 0 || anyMismatch || !anomalies.isEmpty()) nextStatus = "partial";
+            else if (allUnverified) nextStatus = "unverified";
+            else nextStatus = "pending";
+            boolean changed = !nextStatus.equals(release.status());
+            if (allActive) {
+                projection.activate(release, desired);
+            } else {
+                store.updateReleaseStatus(seq, nextStatus, null);
+                if (changed) {
+                    store.addReleaseEvent(seq, "receipt_status", "", "", "", Map.of("status", nextStatus,
+                            "targets", states, "anomalies", anomalies));
+                }
             }
-        } else {
-            store.updateReleaseStatus(seq, nextStatus, null);
-            if (changed) {
-                store.addReleaseEvent(seq, "receipt_status", "", "", "", Map.of("status", nextStatus,
-                        "targets", states, "anomalies", anomalies));
+            if (!anomalies.isEmpty() && changed) {
+                store.addReleaseEvent(seq, "anomaly", "", "", "", Map.of("anomalies", anomalies, "targets", states));
             }
-        }
-        if (!anomalies.isEmpty() && changed) {
-            store.addReleaseEvent(seq, "anomaly", "", "", "", Map.of("anomalies", anomalies, "targets", states));
-        }
-        return store.release(seq);
+            return store.release(seq);
+        });
     }
 
-    private void applyReleasePrompts(long seq, RuntimeManifest manifest) {
-        String metaJson = store.setting("platform_release_meta_" + seq, "");
-        String business = manifests.promptForManifest(manifest, "business");
-        String chat = manifests.promptForManifest(manifest, "chat");
-        if (!metaJson.isBlank()) {
-            try {
-                var meta = JSON.readTree(metaJson).path("prompts");
-                if (meta.hasNonNull("business")) business = meta.path("business").asText(business);
-                if (meta.hasNonNull("chat")) chat = meta.path("chat").asText(chat);
-            } catch (IOException ignored) {}
-        }
-        store.setSetting("platform_business_prompt", business);
-        store.setSetting("platform_chat_prompt", chat);
-        // Keep legacy prompt settings in sync for any old read path.
-        store.setSetting("system_prompt", business);
-        store.setSetting("chat_system_prompt", chat);
-        store.setSetting("studio_prompt", "");
-    }
-
-    void projectConnections() {
-        for (var connection : store.connections()) {
-            legacy.upsert(new SkillRecord(connection.id(), connection.name(), connection.description(),
-                    connection.scope(), connection.mcpUrl(), connection.authHeader(),
-                    connection.revoked() ? "" : connection.authValue(), connection.toolsJson(),
-                    connection.enabled() && !connection.revoked(), connection.revision(),
-                    connection.capabilities()));
-        }
-    }
+    void projectConnections() { projection.projectConnections(); }
 
     ReleaseView retryRelease(long seq) {
         synchronized (manifests) {
@@ -412,7 +385,7 @@ final class SkillPlatformReleaseCoordinator {
     private ReleaseView retryReleaseLocked(long seq) {
         var release = store.release(seq);
         if (release == null) throw SkillPlatformRules.notFound("发布不存在");
-        if ("active".equals(release.status())) return release;
+        if ("active".equals(release.status())) return refreshReceiptsLocked(seq);
         if (store.latestReleaseSeq() != seq) throw SkillPlatformRules.conflict("只能重试当前期望发布");
         store.addReleaseEvent(seq, "retry", "", "", "", Map.of("releaseId", release.releaseId()));
         notifier.notifySkillChanged("platform");
@@ -469,7 +442,6 @@ final class SkillPlatformReleaseCoordinator {
         }
         long seq = store.latestReleaseSeq() + 1;
         String releaseId = "recover-" + failedSeq + "-" + predecessor.contentHash().substring(0, 8) + "-" + seq;
-        var recoveryManifest = predecessor.withRelease(seq, releaseId);
         var business = manifests.promptForManifest(predecessor, "business");
         var chat = manifests.promptForManifest(predecessor, "chat");
         String metaJson = store.setting("platform_release_meta_" + parentSeq, "");
@@ -480,29 +452,35 @@ final class SkillPlatformReleaseCoordinator {
                 if (meta.hasNonNull("chat")) chat = meta.path("chat").asText(chat);
             } catch (IOException ignored) {}
         }
-        manifests.storeManifestArtifacts(recoveryManifest, business, chat);
-        store.setSetting("platform_release_meta_" + seq, canonical(Map.of(
-                "prompts", Map.of("business", business, "chat", chat),
-                "candidateHash", predecessor.contentHash(), "baselineHash", failed.contentHash(),
-                "dependencyHash", "", "recoveryOf", failedSeq, "predecessorSeq", parentSeq)));
-        var targets = failed.targets().stream().map(TargetView::instanceId).toList();
-        var created = store.createRelease(releaseId, failedSeq, failed.contentHash(), predecessor.contentHash(),
-                recoveryManifest.contentHash(), canonical(recoveryManifest), "recovering", parentSeq,
-                request.reason(), request.actor() == null ? "" : request.actor(),
-                SkillPlatformRules.safeSession(request.sessionId()), null, null, targets);
-        if (created.seq() != seq) recoveryManifest = recoveryManifest.withRelease(created.seq(), releaseId);
-        store.setSetting("platform_desired_manifest", canonical(recoveryManifest));
-        store.setSetting("platform_desired_release_seq", Long.toString(created.seq()));
-        store.setSetting("platform_business_prompt", business);
-        store.setSetting("platform_chat_prompt", chat);
-        store.addReleaseEvent(created.seq(), "recovery_requested", request.actor(),
-                SkillPlatformRules.safeSession(request.sessionId()), request.reason(),
-                Map.of("failedReleaseSeq", failedSeq, "predecessorSeq", parentSeq,
-                        "beforeHash", failed.contentHash(), "afterHash", predecessor.contentHash(),
-                        "targets", targets));
+        var businessPrompt = business;
+        var chatPrompt = chat;
+        var committed = legacy.transaction(() -> {
+            var recoveryManifest = predecessor.withRelease(seq, releaseId);
+            manifests.storeManifestArtifacts(recoveryManifest, businessPrompt, chatPrompt);
+            store.setSetting("platform_release_meta_" + seq, canonical(Map.of(
+                    "prompts", Map.of("business", businessPrompt, "chat", chatPrompt),
+                    "candidateHash", predecessor.contentHash(), "baselineHash", failed.contentHash(),
+                    "dependencyHash", "", "recoveryOf", failedSeq, "predecessorSeq", parentSeq)));
+            var targets = failed.targets().stream().map(TargetView::instanceId).toList();
+            var created = store.createRelease(releaseId, failedSeq, failed.contentHash(), predecessor.contentHash(),
+                    recoveryManifest.contentHash(), canonical(recoveryManifest), "recovering", parentSeq,
+                    request.reason(), request.actor() == null ? "" : request.actor(),
+                    SkillPlatformRules.safeSession(request.sessionId()), null, null, targets);
+            if (created.seq() != seq) throw SkillPlatformRules.conflict("发布序号变化，请重新核对");
+            store.setSetting("platform_desired_manifest", canonical(recoveryManifest));
+            store.setSetting("platform_desired_release_seq", Long.toString(created.seq()));
+            store.setSetting("platform_business_prompt", businessPrompt);
+            store.setSetting("platform_chat_prompt", chatPrompt);
+            store.addReleaseEvent(created.seq(), "recovery_requested", request.actor(),
+                    SkillPlatformRules.safeSession(request.sessionId()), request.reason(),
+                    Map.of("failedReleaseSeq", failedSeq, "predecessorSeq", parentSeq,
+                            "beforeHash", failed.contentHash(), "afterHash", predecessor.contentHash(),
+                            "targets", targets));
+            return created;
+        });
         notifier.notifySkillChanged("platform");
-        refreshReceipts(created.seq());
-        return store.release(created.seq());
+        refreshReceipts(committed.seq());
+        return store.release(committed.seq());
     }
 
     private boolean failureInProgressBlocked() {

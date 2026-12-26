@@ -1,6 +1,6 @@
 package com.autovoice.app.navigation
 
-import com.autovoice.navigation.TripEditPolicy
+import com.autovoice.business.navigation.NavigationEditCoordinator.Companion.UNKNOWN_EDIT
 import android.content.Context
 import android.content.pm.PackageManager
 import android.view.View
@@ -266,7 +266,7 @@ internal class NavigationRuntime(
         if (outstanding != null && outstanding.previous.tripId != identity.tripId) return
         if (!session.started(request, identity, recovered)) return
         // Restore the receipt guard only. Never restore a preview, action or failure callback.
-        submitting = outstanding?.let { Submission(it) {} }
+        edits.restore(outstanding)
         operations.finish(request.tripId, SUCCEEDED)
         lastStart = NavigationActionResult(record.operationId, NavigationActionStatus.STARTED, "已确认导航开始")
         mapVisible = true
@@ -281,157 +281,39 @@ internal class NavigationRuntime(
     /** A pending start and its first confirmed route share one stop subject. */
     fun activeTrip(): String? = latest.snapshot.tripKey()
 
-    private data class Preview(val edit: MapEdit, val done: (String?) -> Unit)
-    private data class ConfirmedPreview(val edit: MapEdit, val confirmedAtMs: Long)
-    private var preview: Preview? = null
-    private var confirmedPreview: ConfirmedPreview? = null
-    private class Submission(val edit: MapEdit, val onFailure: () -> Unit)
-    @Volatile private var submitting: Submission? = null
-
-    fun editableTrip(): NavigationTrip? {
-        externalRoute()?.trip?.let { return it.copy(waypoints = it.waypoints.toList()) }
-        val state = latest
-        if (!embeddedAvailable || recoveryBlocked || submitting != null || state.snapshot.stopping != null ||
-            state.liveProgress(main.elapsedMs())?.remainingVerified != true) return null
-        return state.snapshot.active?.trip?.let { it.copy(waypoints = it.waypoints.toList()) }
-    }
-
-    private fun invalidatePreview() {
-        externalHandoff.preview = null
-        confirmedPreview = null
-        val old = preview
-        preview = null
-        old?.done?.invoke(null)
-    }
-
-    fun previewEdit(expected: String, trip: NavigationTrip, done: (String?) -> Unit) {
-        val frozen = trip.copy(waypoints = trip.waypoints.toList())
-        onMain(onClosed = { done(null) }) {
-            invalidatePreview()
-            val outside = externalRoute()
-            if (outside != null) {
-                // External AMap can only plan after handoff. Show the exact ordered
-                // stops for approval without claiming a calculated route or ETA.
-                if (externalHandoff.handingOff || outside.key != expected || frozen.destination != outside.trip.destination ||
-                    frozen == outside.trip || !NavigationHandoff.canHandoff(frozen)) {
-                    done(null)
-                } else {
-                    externalHandoff.preview = ExternalPreview(outside, frozen, main.elapsedMs())
-                    done("外部高德路线")
-                }
-                return@onMain
-            }
-            val active = session.snapshot.active
-            val remaining = editableTrip()
-            val origin = position()
-            val adapter = sdk
-            if (active == null || remaining == null || adapter == null || expected != activeTrip() ||
-                frozen == remaining || frozen.waypoints.size > 4 || origin == null || !hasLocation() ||
-                (frozen.waypoints + frozen.destination).any { it.coordinateSystem != NavigationCoordinateSystem.GCJ02 }) {
-                done(null)
-                return@onMain
-            }
-            val edit = MapEdit(active.identity, remaining, MapPlanRequest(
-                java.util.UUID.randomUUID().toString(), frozen, origin, active.preference,
-                requirements = active.requirements,
-            ))
-            val attempt = Preview(edit, done)
-            preview = attempt
-            // Handler timers pause during deep sleep. Check elapsed time at both authorization points.
-            val requestedAtMs = main.elapsedMs()
-            fun finish(route: MapRoute?) {
-                if (preview !== attempt) return
-                preview = null
-                val now = main.elapsedMs()
-                if (now - requestedAtMs !in 0L until PLAN_TIMEOUT_MS ||
-                    route == null || route.id.isBlank() || !route.provenRequirements.containsAll(active.requirements) ||
-                    expected != activeTrip() || editableTrip() != remaining) {
-                    done(null)
-                    return
-                }
-                val confirmed = ConfirmedPreview(edit, now)
-                confirmedPreview = confirmed
-                main.postDelayed({ if (confirmedPreview === confirmed) confirmedPreview = null }, EDIT_CONFIRMATION_MS)
-                val time = route.seconds?.takeIf { it > 0 }?.let(::duration) ?: "时间未知"
-                val length = route.meters?.takeIf { it > 0 }?.let(::distance) ?: "距离未知"
-                done("$time · $length · ${active.preference.label}")
-            }
-            val accepted = runCatching {
-                adapter.previewEdit(edit) { route -> onMain { finish(route) } }
-            }.getOrDefault(false)
-            if (!accepted) finish(null) else main.postDelayed({ finish(null) }, PLAN_TIMEOUT_MS)
-        }
-    }
-
-    /** Bind the lookup to the exact map preview, even if a later preview has identical stops. */
-    fun editVerification(expected: String, trip: NavigationTrip, ticket: InTripEditing.Ticket): (Boolean) -> String? {
-        val embedded = confirmedPreview
-        val outside = externalHandoff.preview
-        return { verified ->
-            val result = ticket.finish(verified) { failed ->
-                if ((embedded == null && outside == null) ||
-                    embedded !== confirmedPreview || outside !== externalHandoff.preview) {
-                    failed()
-                    "行程或预览已变更，请重新预览"
-                } else {
-                    commitEdit(expected, trip, failed)
-                }
-            }
-            // A rejected verification must not leave a reusable map authorization.
-            if (confirmedPreview === embedded) confirmedPreview = null
-            if (externalHandoff.preview === outside) externalHandoff.preview = null
-            result
-        }
-    }
-
-    fun commitEdit(expected: String, trip: NavigationTrip, onFailure: () -> Unit = {}): String {
-        val expired = "行程或预览已变更，请重新预览"
-        if (!main.isMainThread()) return expired
-        if (submitting != null) return "正在核对上次改线，请查看地图"
-        externalHandoff.preview?.let { confirmation ->
-            externalHandoff.preview = null
-            val valid = TripEditPolicy.previewValid(
-                confirmation.at, main.elapsedMs(), EDIT_CONFIRMATION_MS,
-                sameRoute = confirmation.route === externalRoute() && confirmation.route.key == expected,
-                sameTrip = confirmation.trip == trip,
-            )
-            if (!valid) return expired.also { onFailure() }
-            // Consume the preview before crossing the URI boundary. Never stop first
-            // and never mutate SDK state based on the external activity's acceptance.
+    private val edits = NavigationEditCoordinator(
+        session, object : EditScheduler {
+            override fun elapsedMs() = main.elapsedMs()
+            override fun isMainThread() = main.isMainThread()
+            override fun postDelayed(task: Runnable, delayMs: Long) = main.postDelayed(task, delayMs)
+            override fun dispatch(onClosed: () -> Unit, action: () -> Unit) = onMain(onClosed, action)
+        },
+        { sdk }, position, hasLocation, ::activeTrip, ::verifiedTrip, ::externalRoute,
+        { externalHandoff.handingOff }, { trip, previous ->
             val authorization = operations.begin(TRIP_AUTHORIZATION)
-            val result = try {
-                handoff(authorization, confirmation.trip, authorization, confirmation.route)
-            } finally {
-                operations.finish(authorization, REJECTED)
-            }
-            if (result.status == NavigationActionStatus.FAILED) onFailure()
-            return result.message
-        }
-        val confirmed = confirmedPreview ?: return expired
-        confirmedPreview = null
-        val edit = confirmed.edit
-        val adapter = sdk ?: return expired.also { onFailure() }
-        val valid = TripEditPolicy.previewValid(
-            confirmed.confirmedAtMs, main.elapsedMs(), EDIT_CONFIRMATION_MS,
-            sameRoute = expected == activeTrip() && session.snapshot.active?.identity == edit.previous,
-            sameTrip = edit.request.trip == trip && editableTrip() == edit.remaining,
-        )
-        if (!valid || !hasLocation()) return expired.also { onFailure() }
-        val attempt = Submission(edit, onFailure)
-        submitting = attempt
-        val accepted = runCatching { adapter.commitEdit(edit) }.getOrNull()
-        // The provider can deliver a terminal receipt before returning from commitEdit.
-        if (submitting !== attempt) return latest.message ?: UNKNOWN_EDIT
-        if (accepted == false) {
-            submitting = null
-            onFailure()
-            return "地图未受理改线，请重新预览"
-        }
-        main.postDelayed({
-            if (submitting === attempt && session.snapshot.stopping == null) update(UNKNOWN_EDIT)
-        }, PLAN_TIMEOUT_MS)
-        return if (accepted == true) "已提交改线，等待地图确认" else UNKNOWN_EDIT
+            try { handoff(authorization, trip, authorization, previous) }
+            finally { operations.finish(authorization, REJECTED) }
+        }, { update(it) }, { latest.message }, ::formatNavigationDuration, ::formatNavigationDistance,
+    ).also { externalHandoff.invalidatePreview = it::invalidatePreview }
+
+    private fun verifiedTrip(): NavigationTrip? {
+        val state = latest
+        if (!embeddedAvailable || recoveryBlocked || state.snapshot.stopping != null ||
+            state.liveProgress(main.elapsedMs())?.remainingVerified != true) return null
+        return state.snapshot.active?.trip
     }
+
+    fun editableTrip() = edits.editableTrip()
+    private fun invalidatePreview() = edits.invalidatePreview()
+    fun previewEdit(expected: String, trip: NavigationTrip, done: (String?) -> Unit) =
+        edits.previewEdit(expected, trip, done)
+    fun editVerification(expected: String, trip: NavigationTrip, ticket: InTripEditing.Ticket) =
+        edits.editVerification(expected, trip, ticket)
+    fun commitEdit(expected: String, trip: NavigationTrip, onFailure: () -> Unit = {}) =
+        edits.commitEdit(expected, trip, onFailure)
+    fun prepareEditVerification(expected: String, trip: NavigationTrip, evidence: List<EditEvidence>,
+                           identity: com.autovoice.business.api.TaskKey, ticket: InTripEditing.Ticket, port: EditEvidencePort) =
+        edits.prepareVerification(expected, trip, evidence, identity, ticket, port)
 
     fun stopTrip(expected: String): String {
         if (closed || externalHandoff.uriOpener == null || activeTrip() != expected) return "导航行程已变更"
@@ -464,7 +346,7 @@ internal class NavigationRuntime(
         if (!save(record.copy(stopTarget = identity))) return UNKNOWN_START
         invalidatePreview()
         val accepted = runCatching { adapter.stop(stopId, identity) }.getOrNull()
-        if (accepted == true) submitting = null
+        if (accepted == true) edits.restore(null)
         operations.finish(stopId, when (accepted) {
             true -> ACCEPTED
             false -> FAILED
@@ -666,7 +548,7 @@ internal class NavigationRuntime(
                 val search = session.snapshot.search
                 if (session.invalidateProgress(event.identity)) {
                     operations.finish(search?.operationId, CANCELLED)
-                    update(if (submitting != null) UNKNOWN_EDIT else CHECKING_ROUTE)
+                    update(if (edits.pending) UNKNOWN_EDIT else CHECKING_ROUTE)
                     invalidatePreview()
                 }
             }
@@ -674,35 +556,17 @@ internal class NavigationRuntime(
                 val search = session.snapshot.search
                 if (session.passed(event.previous, event.count)) {
                     operations.finish(search?.operationId, CANCELLED)
-                    update(if (submitting != null) UNKNOWN_EDIT else "已更新剩余途经点")
+                    update(if (edits.pending) UNKNOWN_EDIT else "已更新剩余途经点")
                     invalidatePreview()
                 }
             }
-            is NavigationMapEvent.EditApplied -> {
-                val search = session.snapshot.search
-                if (submitting?.edit == event.edit && session.snapshot.stopping == null &&
-                    event.observed.tripId == event.edit.previous.tripId &&
-                    session.changeRoute(event.observed, event.pathId, event.edit.request.trip)) {
-                    submitting = null
-                    operations.finish(search?.operationId, CANCELLED)
-                    update("已确认改线")
-                }
-            }
-            is NavigationMapEvent.EditFailed -> {
-                val attempt = submitting
-                if (attempt != null && attempt.edit == event.edit && session.snapshot.stopping == null &&
-                    event.observed.tripId == event.edit.previous.tripId &&
-                    session.snapshot.active?.identity == event.observed) {
-                    submitting = null
-                    update("地图改线失败，请重新预览")
-                    if (event.observed == event.edit.previous) attempt.onFailure()
-                }
-            }
+            is NavigationMapEvent.EditApplied -> edits.applied(event) { operations.finish(it, CANCELLED) }
+            is NavigationMapEvent.EditFailed -> edits.failed(event)
             is NavigationMapEvent.RouteChanged -> {
                 val search = session.snapshot.search
                 if (session.changeRoute(event.previous, event.pathId)) {
                     operations.finish(search?.operationId, CANCELLED)
-                    update(if (submitting == null) "高德已更新当前路线" else UNKNOWN_EDIT)
+                    update(if (!edits.pending) "高德已更新当前路线" else UNKNOWN_EDIT)
                     invalidatePreview()
                 }
             }
@@ -712,7 +576,7 @@ internal class NavigationRuntime(
                     operations.finish(search?.operationId, CANCELLED)
                     mapVisible = false
                     save(null)
-                    submitting = null
+                    edits.restore(null)
                     update("已确认行程结束")
                     invalidatePreview()
                 }
@@ -766,7 +630,7 @@ internal class NavigationRuntime(
         clearExternal()
         sdkPlan?.first?.let { completeSdkPlan(it, null) }
         invalidatePreview()
-        submitting = null
+        edits.restore(null)
         operations.finishPending(UNKNOWN)
         main.clear()
         val active = session.snapshot.active
@@ -780,10 +644,8 @@ internal class NavigationRuntime(
 
     companion object {
         private const val UNKNOWN_START = "导航状态未知，请到地图确认，暂不能再次启动"
-        private const val UNKNOWN_EDIT = "改线结果未知，请在地图中确认"
         private const val CHECKING_ROUTE = "正在核对剩余路线"
         private const val PLAN_TIMEOUT_MS = 12_000L
-        private const val EDIT_CONFIRMATION_MS = 60_000L
         private const val EXTERNAL_MEMORY_MS = 4 * 60 * 60 * 1000L
         private const val SEARCH_RESULTS_MS = 30_000L
         fun distance(meters: Int) = formatNavigationDistance(meters)

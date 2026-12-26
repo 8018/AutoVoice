@@ -27,14 +27,14 @@ final class EvaluationSources implements AutoCloseable {
     }
     private final Map<Key,Queue<JsonNode>> fixtures = new HashMap<>();
     private final Set<Call> active = ConcurrentHashMap.newKeySet();
-    private final Run run;
+    private final Run<JsonNode> run;
     private final EvaluationTrace trace;
     private final OkHttpClient client;
     private final String manager;
     private final String token;
     private volatile boolean closed;
 
-    EvaluationSources(Run run, EvaluationTrace trace, OkHttpClient client, String manager, String token) {
+    EvaluationSources(Run<JsonNode> run, EvaluationTrace trace, OkHttpClient client, String manager, String token) {
         this.run = run;
         this.trace = trace;
         this.client = client;
@@ -110,7 +110,7 @@ final class EvaluationSources implements AutoCloseable {
                 // Direct REST and search APIs have no manager-approved MCP identity. Fail closed.
                 if (tool == null || !tool.executionTraits().readOnly() || !run.allowedTools().contains(source+"/"+name))
                     throw reject("not_approved");
-                var read = read(new Read(run.runId(),source,name,arguments));
+                var read = read(new Read<JsonNode>(run.runId(),source,name,arguments));
                 if (read.error() || read.content()==null) throw reject("read_failed");
                 value = JSON.valueToTree(read.content());
                 error = false;
@@ -138,7 +138,7 @@ final class EvaluationSources implements AutoCloseable {
         }
     }
 
-    private ReadResult read(Read query) {
+    private ReadResult read(Read<JsonNode> query) {
         if (manager.isBlank() || token.isBlank()) throw reject("manager_unconfigured");
         try {
             var request = new Request.Builder().url(manager+"/api/internal/evaluations/read")

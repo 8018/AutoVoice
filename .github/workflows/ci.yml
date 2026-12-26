@@ -92,6 +92,8 @@ jobs:
         env:
           ARCH_GUARD_BASE_REF: ${{ github.base_ref != '' && format('origin/{0}', github.base_ref) || 'origin/dev' }}
         run: node tools/arch-guard.mjs --full --check-ratchet
+      - name: Reject cross-project source mounts and split packages
+        run: python3 -B tools/test-source-ownership.py
       - name: Verify both packaged web applications
         run: |
           for web in telemetry-web skill-manager-web; do

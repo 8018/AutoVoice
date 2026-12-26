@@ -236,25 +236,11 @@ class MainViewModel internal constructor(
         expected: String, route: NavigationTrip, evidence: List<EditEvidence>,
         identity: com.autovoice.business.api.TaskKey, ticket: InTripEditing.Ticket,
     ) {
-        val finish = navigationRuntime.editVerification(expected, route, ticket)
-        viewModelScope.launch(Dispatchers.Main) {
-            for (item in evidence) {
-                if (!ticket.pending()) return@launch
-                val id = java.util.UUID.randomUUID().toString()
-                val reference = com.autovoice.protocol.navigation.NavigationWire.Reference(
-                    id, identity.base(), "edit-" + identity.ver)
-                val response = session?.navigationGateway?.navigationQuery(mapOf(
-                    "operationId" to id, "navigationContext" to reference, "action" to "REVALIDATE",
-                    "queryRef" to item.query, "stopIds" to listOf(item.stop),
-                    "candidateIds" to listOf(item.place.id), "evidenceRefs" to listOf(item.place.evidenceRef),
-                ))
-                if (response?.payload?.get("status")?.asString != "VALID") {
-                    finish(false)?.let(::showDraftFeedback)
-                    return@launch
-                }
-            }
-            finish(true)?.let(::showDraftFeedback)
-        }
+        val verify = navigationRuntime.prepareEditVerification(
+            expected, route, evidence, identity, ticket,
+            NavigationEvidenceAdapter { session?.navigationGateway?.navigationQuery(it)?.payload },
+        )
+        viewModelScope.launch(Dispatchers.Main) { verify()?.let(::showDraftFeedback) }
     }
 
     private val navigationInput = NavigationInputController(

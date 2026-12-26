@@ -273,7 +273,10 @@ tasks.register("verifyTtsBoundary") {
     }
 }
 
+apply(from = "../shared/architecture/source-ownership.gradle")
+
 val verifyModuleGraph by tasks.registering {
+    dependsOn("verifySourceOwnership")
     dependsOn(gradle.includedBuild("shared").task(":verifySharedBoundaries"))
     group = "verification"
     description = "Enforce default-deny Android module dependency matrix declared in shared/architecture/module-graph.json."

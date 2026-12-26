@@ -1,5 +1,6 @@
 package com.autovoice.server.evaluation;
 
+import com.fasterxml.jackson.databind.JsonNode;
 import com.autovoice.server.contracts.skill.EvaluationContract.Result;
 import com.autovoice.server.contracts.skill.EvaluationContract.Run;
 import org.springframework.beans.factory.annotation.Value;
@@ -31,8 +32,8 @@ final class EvaluationController {
     }
 
     @PostMapping("/api/internal/evaluations/run")
-    ResponseEntity<Result> run(@RequestHeader(value = "Authorization", required = false) String provided,
-                               @RequestBody Run request) {
+    ResponseEntity<Result<JsonNode>> run(@RequestHeader(value = "Authorization", required = false) String provided,
+                               @RequestBody Run<JsonNode> request) {
         if (!authorized(provided))
             return ResponseEntity.status(401).build();
         return ResponseEntity.ok().cacheControl(CacheControl.noStore()).body(runner.run(request));

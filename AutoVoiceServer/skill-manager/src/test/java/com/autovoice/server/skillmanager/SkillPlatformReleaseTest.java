@@ -140,7 +140,7 @@ class SkillPlatformReleaseTest {
             var candidates = reply.putArray("candidates");
             a.get("candidateContains").forEach(n -> candidates.addObject().put("name", n.asText()));
         }
-        var calls = new ArrayList<Event>();
+        var calls = new ArrayList<Event<JsonNode>>();
         a.path("calls").fields().forEachRemaining(field -> {
             for (int n = 0; n < field.getValue().asInt(); n++) {
                 ObjectNode data = JSON.createObjectNode();
@@ -153,16 +153,16 @@ class SkillPlatformReleaseTest {
                     data.put("phone", "13800138000");
                     data.put("note", "请联系 13912345678 地址 https://example.test/mcp?key=query-secret");
                 }
-                calls.add(new Event("source", 1, "amap-maps", field.getKey(), data));
+                calls.add(new Event<JsonNode>("source", 1, "amap-maps", field.getKey(), data));
             }
         });
         if (extraCallOnG09 && id.equals("G09") && variant.equals("candidate"))
-            calls.add(new Event("source", 1, "amap-maps", "maps_weather", JSON.createObjectNode().putObject("arguments")));
+            calls.add(new Event<JsonNode>("source", 1, "amap-maps", "maps_weather", JSON.createObjectNode().putObject("arguments")));
         if (failG09ModelTrial >= 0 && id.equals("G09") && variant.equals("candidate")
                 && run.path("mode").asText().equals("model") && trial == failG09ModelTrial)
-            calls.add(new Event("source", 1, "amap-maps", "maps_weather", JSON.createObjectNode().putObject("arguments")));
-        var events = new ArrayList<Event>();
-        events.add(new Event("context", 0, "", "", JSON.createObjectNode()));
+            calls.add(new Event<JsonNode>("source", 1, "amap-maps", "maps_weather", JSON.createObjectNode().putObject("arguments")));
+        var events = new ArrayList<Event<JsonNode>>();
+        events.add(new Event<JsonNode>("context", 0, "", "", JSON.createObjectNode()));
         var model = JSON.createObjectNode().put("requestHash", "e".repeat(64));
         model.putArray("tools");
         if ("baseline".equals(variant) && "W01".equals(id) && run.path("fixtures").isEmpty()
@@ -171,9 +171,9 @@ class SkillPlatformReleaseTest {
             reply = JSON.createObjectNode().put("kind", "text").put("text",
                     com.autovoice.server.skillmcp.SkillRequestAssembler.UNAVAILABLE);
         }
-        events.add(new Event("model", 1, "", "test", model));
+        events.add(new Event<JsonNode>("model", 1, "", "test", model));
         events.addAll(calls);
-        var result = new Result(run.at("/manifest/contentHash").asText(), List.of("e".repeat(64)), events, reply,
+        var result = new Result<JsonNode>(run.at("/manifest/contentHash").asText(), List.of("e".repeat(64)), events, reply,
                 Map.of("elapsedMs", 6L, "candidateMs", 5L, "firstSignalMs", 1L), "ok", List.of());
         return new Response.Builder().request(request).protocol(Protocol.HTTP_1_1).code(200).message("ok")
                 .body(ResponseBody.create(JSON.writeValueAsBytes(result), MediaType.get("application/json"))).build();
@@ -284,6 +284,17 @@ class SkillPlatformReleaseTest {
         assertEquals(400, assertThrows(ResponseStatusException.class, () -> service.confirmCandidate(
                 c.candidate().candidateHash(), new ConfirmRequest(false, "ok", "k1", "admin", "s", null))).getStatusCode().value());
         var baseline = service.activeManifest();
+        int sent = notified.size();
+        try (var db = store.legacy().connect(); var sql = db.createStatement()) {
+            sql.execute("CREATE TRIGGER fail_desired BEFORE INSERT ON settings " +
+                    "WHEN NEW.key='platform_desired_release_seq' BEGIN SELECT RAISE(ABORT,'probe'); END");
+            assertThrows(IllegalStateException.class, () -> service.confirmCandidate(c.candidate().candidateHash(),
+                    new ConfirmRequest(true, "发布带伞 v1", "confirm-1", "admin", "sess-xyz", null)));
+            assertEquals(sent, notified.size());
+            assertTrue(store.releases().isEmpty());
+            assertEquals(baseline, service.desiredManifest());
+            sql.execute("DROP TRIGGER fail_desired");
+        }
         var release = service.confirmCandidate(c.candidate().candidateHash(),
                 new ConfirmRequest(true, "发布带伞 v1", "confirm-1", "admin", "sess-xyz", null));
         assertEquals(1, release.seq());
