@@ -12,6 +12,7 @@ import com.autovoice.server.contracts.SessionContext;
 import com.autovoice.server.businesscatalog.TravelGuideProvider;
 import com.autovoice.server.skillmcp.ChatSystemPromptStore;
 import com.autovoice.server.skillmcp.McpSkillRegistry;
+import com.autovoice.server.skillmcp.SkillPlatformClient;
 import com.autovoice.server.skillmcp.SystemPromptStore;
 import com.autovoice.server.speechclassic.ClassicOnlineSpeechProvider;
 import com.autovoice.server.speechqwenomni.HybridBusinessChatSpeechProvider;
@@ -48,7 +49,7 @@ class SpeechBackendSelectionTest {
             .withBean(LocationContextEnricher.class, () -> LocationContextEnricher.NONE)
             .withBean(BusinessDialogue.class, () -> BusinessDialogue.NONE)
             .withBean(McpSkillRegistry.class, () -> new McpSkillRegistry(
-                    null, null, new SystemPromptStore(),
+                    new SkillPlatformClient("", ""), null, new SystemPromptStore(),
                     600_000L, 1_000L, (cfg, timeout) -> null))
             .withBean(ChatSystemPromptStore.class, ChatSystemPromptStore::new)
             .withBean(AgentExecutionRuntime.class, AgentExecutionRuntime::new)

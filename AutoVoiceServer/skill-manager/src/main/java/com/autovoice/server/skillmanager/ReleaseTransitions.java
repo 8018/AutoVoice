@@ -104,13 +104,23 @@ record ReleaseTransitions(SkillPlatformStore store, PlatformManifests manifests)
 
     private boolean verifiedReplacement(RuntimeManifest active, RuntimeManifest prior, ReleaseView row, RuntimeManifest next) {
         var parent = store.release(prior.releaseSeq());
-        var candidate = store.candidate(row.candidateHash());
-        if (parent == null || !"superseded".equals(parent.status()) || !revokedBuild(active, parent, prior)
-                || candidate == null || candidate.baseReleaseSeq() != active.releaseSeq()
-                || !candidate.baseHash().equals(active.contentHash())
-                || !next.equals(candidate.manifest().withRelease(row.seq(), row.releaseId()))
-                || !prior.buildSha().equals(candidate.changes().path("recoveryBuild").textValue())) return false;
-        var dependency = candidate.dependency();
+        if (parent == null || !"superseded".equals(parent.status()) || !revokedBuild(active, parent, prior))
+            return false;
+        // The published projection must remain verifiable even after candidate archival.
+        com.fasterxml.jackson.databind.JsonNode dependency;
+        try {
+            var meta = JSON.readTree(store.setting("platform_release_meta_" + row.seq(), ""));
+            dependency = meta.path("replacementDependency");
+            var digest = hash(dependency);
+            if (!digest.equals(meta.path("dependencyHash").textValue())
+                    || !active.contentHash().equals(meta.path("baselineHash").textValue())
+                    || !active.contentHash().equals(dependency.path("baseHash").textValue())
+                    || !next.contentHash().equals(dependency.path("candidateHash").textValue())
+                    || !prior.buildSha().equals(dependency.path("recoveryBuild").textValue())
+                    || !row.candidateHash().equals(meta.path("candidateHash").textValue())
+                    || !row.candidateHash().equals(hash(Map.of("manifest", next.contentHash(), "dependency", digest))))
+                return false;
+        } catch (java.io.IOException | RuntimeException malformed) { return false; }
         return dependency.path("recoveryParentSeq").asLong(-1) == parent.seq()
                 && parent.contentHash().equals(dependency.path("recoveryParentHash").textValue())
                 && parent.releaseId().equals(dependency.path("recoveryParentId").textValue())

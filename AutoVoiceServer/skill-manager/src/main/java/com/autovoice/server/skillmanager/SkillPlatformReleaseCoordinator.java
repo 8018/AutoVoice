@@ -189,9 +189,11 @@ final class SkillPlatformReleaseCoordinator {
             if (connections.revoked(releaseManifest) || connections.revoked(active) != replacing)
                 throw SkillPlatformRules.conflict("连接凭据已撤销，请重新确认候选");
             manifests.storeManifestArtifacts(releaseManifest, prompts.get("business"), prompts.get("chat"));
-            store.setSetting("platform_release_meta_" + seq, canonical(Map.of(
+            var metadata = new LinkedHashMap<String, Object>(Map.of(
                     "prompts", prompts, "candidateHash", candidateHash, "baselineHash", active.contentHash(),
-                    "dependencyHash", evaluation.dependencyHash(candidate))));
+                    "dependencyHash", evaluation.dependencyHash(candidate)));
+            if (parent.releaseSeq() != activeSeq) metadata.put("replacementDependency", candidate.dependency());
+            store.setSetting("platform_release_meta_" + seq, canonical(metadata));
             long now = clock.getAsLong();
             var release = store.createRelease(releaseId, parent.releaseSeq(), parent.contentHash(), candidateHash,
                     releaseManifest.contentHash(), canonical(releaseManifest), "confirmed", null,

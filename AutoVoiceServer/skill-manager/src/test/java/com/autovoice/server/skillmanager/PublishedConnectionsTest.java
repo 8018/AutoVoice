@@ -315,6 +315,18 @@ class PublishedConnectionsTest extends SkillPlatformReleaseFixture {
             assertEquals("superseded", store.release(2).status());
             assertNull(store.release(2).activatedAt());
             assertEquals(active, service.activeManifest());
+            String frozen = store.setting("platform_release_meta_3", "");
+            var corrupt = JSON.readTree(frozen);
+            ((com.fasterxml.jackson.databind.node.ObjectNode) corrupt.path("replacementDependency"))
+                    .put("recoveryParentSeq", 1);
+            store.setSetting("platform_release_meta_3", corrupt.toString());
+            assertThrows(ResponseStatusException.class, service::runtimePlatformConfig);
+            store.setSetting("platform_release_meta_3", frozen);
+            try (var db = legacy.connect();
+                 var delete = db.prepareStatement("DELETE FROM platform_candidates WHERE candidate_hash=?")) {
+                delete.setString(1, hash);
+                assertEquals(1, delete.executeUpdate());
+            }
             gateway.refresh();
             observed = RuntimeReceipt.from(gateway.runtimeState(), "gw-east", evaluatorBuild,
                     active.searchProvider(), active.policy(), active.model());
