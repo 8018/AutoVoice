@@ -1,5 +1,44 @@
 # D1 至 D6 目标与回归矩阵
 
+## #255 合并后复核与修复
+
+基线为 dev 的 `8520fd45`。验收范围沿用[原始方案第四、五节](architecture-guard-and-decoupling-plan.md#L125-L209)。下文的文件行数按当前物理行统计，历史章节保留当时结果。
+
+| 阶段 | 核对内容 | 验收依据 |
+|---|---|---|
+| D1 | business 和 tts 的生产代码通过 common:api 访问通信端口，组合根注入实现 | 通信依赖闭包、ContentEpochTest、GatewayStreamDecoderTest、PcmReceptionTest |
+| D2 | 车控编码、常用地址、行程编辑、输入采纳与首次规划时效归 business。应用适配器负责地图、协议、界面和调度。语音装配沿用显式生命周期 | A13–A19、NavigationInputSessionTest、NavigationMapPortContractTest、NavigationRuntimeTest、NavigationInputParityTest、跨端回放 |
+| D3 | 核心契约上限仍为 35，具体类豁免为零。遥测、技能、邀请和业务目录的分包及保留原因见下方历史差异 | S13/S14 冻结，S17 导出，S21 签名归属，S22 实际调用。SlotValue 按 intent schema 只保存标量，Reply 音频在输入与读取时复制 |
+| D4 | 核对 dm、business、API、音频、navigationmodel 及评测包归属，无分裂包豁免 | 源码所有权、编译输出及双端包检查 |
+| D5 | shared 的两个库由双端 includeBuild 引入，Web 入口与测试目录之外不恢复旧版排除 | test-source-ownership.py、两套 Web 门禁及 verify-packaged-web.py |
+| D6 | 遥测查询 426 行，技能 Service / Store / Evaluation / ReleaseCoordinator 为 186 / 575 / 522 / 423 行。导航门面、MCP 注册表和网关协调器为 120 / 497 / 572 行。查询、证据与投影分离 | 600 行目标、通用 800 行上限、S16、S23、S24 及下表。保留第三方 OfflineRecognizer 豁免 |
+
+### 本轮七项验收
+
+| 复核问题 | 约束与反例 |
+|---|---|
+| 1. 读取导致历史回退 | 版本 2 丢行后保留高水位。依次列出、查看、刷新、重试版本 1，均不能改变投影或恢复旧版下发。在途发布即使收齐回执，GET 也不写 ACK 或激活 |
+| 2. 目标集合残缺 | 新发布在创建事务中写 targets_bound。旧记录从 confirmed、build_confirmed、recovery_requested 读取原始集合。缺失、替换、额外、清空或缺少来源证据均停止下发。实例暂时离线独立上报，不篡改历史 |
+| 3. 重载导致下游缺类 | 为每个 java-library 分别解析 Java API 类路径。保留手写调用，并按编译结果为公开字段、可实例化类的公开构造器和公开方法生成独立源码，显式使用声明参数的擦除类型。覆盖同名不可见重载。DeepSeekPricing 内部实现改用 encodeBody，未导出 Jackson。受保护成员、继承、泛型和异常继续检查签名。四个 Boot 入口由装配测试覆盖 |
+| 4. 发布阻断原因丢失 | liveHealth.state 表示当前观测，feedBlocker 表示下发阻断原因。历史 ACK 缺失时即使实例全部正常也冻结普通发布与回滚。连续 partial 或 recovering 保留最新异常，内容相同不重复写事件。管理页面单测覆盖冻结和解除 |
+| 5. 首次规划过期 | 单调时钟在 11,999 毫秒仍接受，12,000 毫秒起拒绝。覆盖时钟倒退、深睡、替换请求、延迟定时任务及单次回调 |
+| 6. 输入决策归属 | NavigationInputSession 拥有采纳顺序、暂停恢复、常用地址行程和取消逻辑。测试插话、名称加序号、行程替换和过期。NavigationInputController 只适配表现、定时及线协议 |
+| 7. 可变状态绕过冻结 | 在临时输出目录编译嵌套枚举、接口、record 反例。检查 final 字段保留的原子对象、集合、数组和擦除类型。区分方法局部变量与长期状态，对数组检查两端复制并运行行为测试 |
+
+### 管理端行为变化
+
+查询详情和列表只展示证据。需要持久化回执或推进在途发布时调用 POST /releases/{seq}/refresh。已生效版本的刷新只返回观测。修复投影通过 POST /releases/{seq}/retry 显式发起，须有完整的成员与确认记录，且不得覆盖更高序号、异源清单或未核实的发布身份。缺失原始证据时需先核对历史数据，不能根据当前在线实例推断历史确认。
+
+### 本轮本地验证
+
+2026-12-26 使用 JDK 21。生产源码扫描包含 647 份 Java/Kotlin 文件，按端和包分为 93 组，未发现分裂包。两端未增加模块图、契约冻结或文件行数豁免。
+
+* Classic 和 Omni 的 check、三个 bootJar 及两套包内资源核验通过。两个后端聚合行覆盖率均为 22,212 / 25,509（87.08%）。状态转换套件 70 项、SkillPlatformV1Test 95 项通过。
+* S22 对 21 个库分别编译，另用复核时的独立脚本验证 2,056 个公开调用。22 个错误导出、越界或重复挂载反例被拒绝。
+* Android check、JVM、Lint、两个 Debug APK、Release 清单、8 组覆盖率及 33 项原生工具测试通过。四个变体各用独立目录回放两种网关的 82 个样本，全部通过。
+* 两套 Web 的 lint、113 个测试、覆盖率及构建通过。网关协议 13 个场景及 9 个篡改反例通过。
+* 使用本地测试夹具及 SDK stub。未执行真机、在线付费供应商、部署或全量压测。
+
 ## #254 合并后复核与修复
 
 批次 `arch1226/consumer` 基于 dev 的 `0b5e5bce`。验收范围沿用[原始方案第四、五节](architecture-guard-and-decoupling-plan.md)。下文按 #254 之后的实现更新结论，上一批次的实测单独保留。

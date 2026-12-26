@@ -12,15 +12,6 @@ import java.util.function.LongSupplier;
 /** Local projection of a verified release. Caller owns the SQLite transaction. */
 record ReleaseProjection(SkillPlatformStore store, PlatformManifests manifests, SqliteSkillStore legacy,
                          LongSupplier clock) {
-    boolean matches(ReleaseView release, RuntimeManifest desired) {
-        return desired.equals(manifests.activeManifest())
-                && desired.equals(manifests.parseManifest(store.setting("platform_desired_manifest", "")))
-                && release.seq() == manifests.activeReleaseSeq()
-                && release.releaseId().equals(store.setting("platform_active_release_id", ""))
-                && Long.toString(release.seq()).equals(store.setting("platform_desired_release_seq", ""))
-                && release.events().stream().anyMatch(e -> e.type().equals("active"));
-    }
-
     /** Reconstruct a pre-transaction desired projection only from a complete, current release. */
     void repairDesired(long seq, List<String> targets) {
         store.legacy().requireTransaction();

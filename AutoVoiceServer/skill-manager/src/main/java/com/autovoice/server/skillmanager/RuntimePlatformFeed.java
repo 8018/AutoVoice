@@ -4,7 +4,7 @@ import com.autovoice.server.skillmcp.PlatformConfig;
 import java.util.*;
 
 /** One database snapshot. Never use the permissive desired-to-active fallback for a runtime pull. */
-record RuntimePlatformFeed(SkillPlatformStore store, PlatformManifests manifests, ReleaseProjection projection,
+record RuntimePlatformFeed(SkillPlatformStore store, PlatformManifests manifests, ReleaseEvidence evidence,
                            ReleaseTransitions transitions) {
     PlatformConfig read(List<String> members) {
         store.legacy().requireTransaction();
@@ -14,6 +14,7 @@ record RuntimePlatformFeed(SkillPlatformStore store, PlatformManifests manifests
                 || !Long.toString(active.releaseSeq()).equals(store.setting("platform_active_release_seq", "")))
             return null;
         long latest = store.latestReleaseSeq();
+        if (!evidence.current(latest)) return null;
         boolean initial = latest == 0;
         var release = initial ? null : store.release(latest);
         var raw = store.setting("platform_desired_manifest", "");
@@ -24,14 +25,9 @@ record RuntimePlatformFeed(SkillPlatformStore store, PlatformManifests manifests
         } else if (release == null) {
             return null;
         } else if ("active".equals(release.status())) {
-            if (desired == null || !projection.matches(release, desired)
-                    || !transitions.activation(release).equals(desired)
-                    || release.targets().stream().anyMatch(target ->
-                            !"active".equals(target.state()) || target.desiredSeq() != latest
-                            || !desired.releaseId().equals(target.desiredReleaseId())
-                            || !desired.contentHash().equals(target.desiredHash())
-                            || target.ackSeq() != latest || !desired.contentHash().equals(target.ackHash())
-                            || !desired.buildSha().equals(target.buildSha()))) return null;
+            if (desired == null || !evidence.matches(release, desired)
+                    || !ReleaseEvidence.acknowledged(release, desired)
+                    || !transitions.activation(release).equals(desired)) return null;
         } else {
             var checked = transitions.pending(latest, members);
             if (!checked.projected() || !checked.manifest().equals(desired))

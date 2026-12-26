@@ -4,12 +4,13 @@ import { expect, it, vi } from 'vitest'
 import type { WorkspaceView } from '../platformApi'
 import ReleasePage from './ReleasePage'
 
+const controls = vi.hoisted(() => ({ blocker: '' }))
 vi.mock('../RuntimeStatus', () => ({ default: () => null }))
 vi.mock('../platformApi', () => {
   const row = { seq: 2, releaseId: 'two', status: 'active', targets: [], events: [] }
   return {
     listReleases: async () => [
-      { ...row, liveHealth: { state: 'partial', anomalies: ['duplicate_instance:east'], targets: [
+      { ...row, liveHealth: { state: controls.blocker ? 'active' : 'partial', feedBlocker: controls.blocker, anomalies: controls.blocker ? [] : ['duplicate_instance:east'], targets: [
         { instanceId: 'east', state: 'mismatch', reason: 'release_id_mismatch' },
       ] } },
       { ...row, seq: 1, releaseId: 'one' },
@@ -30,4 +31,17 @@ it('keeps activation history and pauses rollback until current receipts recover'
   expect(await screen.findByText(/当前实例状态 · active/)).toBeVisible()
   expect(screen.getByText('发起正常回滚候选')).toBeEnabled()
   expect(screen.queryByText('release_id_mismatch')).toBeNull()
+})
+
+it('blocks publication when live instances are healthy but stored ACKs are missing', async () => {
+  controls.blocker = 'ack_evidence_missing'
+  try {
+    render(<ReleasePage workspace={{ activeReleaseSeq: 2, activeReleaseId: 'two' } as WorkspaceView}
+      onSelectRelease={vi.fn()} onReload={vi.fn()} onNavigate={vi.fn()} />)
+    expect(await screen.findByText(/已停止下发（ack_evidence_missing）/)).toBeVisible()
+    expect(screen.getByText(/当前实例状态 · active/)).toBeVisible()
+    expect(screen.getByText('发起正常回滚候选')).toBeDisabled()
+  } finally {
+    controls.blocker = ''
+  }
 })

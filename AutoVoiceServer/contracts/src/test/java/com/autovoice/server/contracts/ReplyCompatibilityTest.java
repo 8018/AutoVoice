@@ -8,6 +8,21 @@ import org.junit.jupiter.api.Test;
 import static org.junit.jupiter.api.Assertions.*;
 
 class ReplyCompatibilityTest {
+    @Test void slotsCannotRetainMutableObjectsThroughErasedValueType() {
+        assertThrows(IllegalArgumentException.class, () -> new SlotValue("number", new java.util.concurrent.atomic.AtomicInteger(), null));
+        assertThrows(IllegalArgumentException.class, () -> new SlotValue("string", new byte[1], null));
+        assertEquals(12, new SlotValue("number", 12, null).value());
+    }
+
+    @Test void audioCannotBeChangedThroughTheInputOrTheAccessor() {
+        byte[] data = {1, 2};
+        var reply = Reply.ofAudio("audio/wav", data);
+        data[0] = 3;
+        reply.data()[1] = 4;
+        assertArrayEquals(new byte[] {1, 2}, reply.data());
+        assertNull(Reply.ofText("hello").data());
+    }
+
     @Test
     void sessionSnapshotAllowsNullAttributesAndRedactsPrivateData() throws Exception {
         var attrs = new HashMap<String, Object>();

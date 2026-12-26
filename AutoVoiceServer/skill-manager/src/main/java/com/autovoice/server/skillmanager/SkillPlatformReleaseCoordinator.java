@@ -13,13 +13,14 @@ import java.util.function.LongSupplier;
 
 /**
  * Candidate creation, release confirmation, receipt verification, retry, failure recovery,
- * rollback, and runtime platform config projection.
+ * rollback and explicit projection repair. ReleaseQueries owns all read endpoints.
  */
 final class SkillPlatformReleaseCoordinator {
+    private final ReleaseQueries queries;
     private final ReleaseProjection projection;
     private final ReleaseTransitions transitions;
     private final SkillCandidates candidates;
-    // Serialize publication changes with initial baseline alignment, including refreshes from reads.
+    // Serialize command execution with initial baseline alignment.
     private final PlatformManifests manifests;
     private final SqliteSkillStore legacy;
     private final SkillPlatformStore store;
@@ -32,10 +33,11 @@ final class SkillPlatformReleaseCoordinator {
     SkillPlatformReleaseCoordinator(PlatformManifests manifests, SqliteSkillStore legacy,
                                     SkillPlatformStore store, SkillManifestCompiler compiler,
                                     SkillPlatformEvaluation evaluation, RuntimeManifestClient runtime,
-                                    SkillWebhookNotifier notifier, LongSupplier clock) {
+                                    SkillWebhookNotifier notifier, LongSupplier clock, ReleaseQueries queries) {
+        this.queries = queries;
         this.manifests = manifests;
         this.legacy = legacy;
-        transitions = new ReleaseTransitions(store, manifests);
+        transitions = queries.transitions();
         projection = new ReleaseProjection(store, manifests, legacy, clock);
         this.store = store;
         this.compiler = compiler;
@@ -67,7 +69,7 @@ final class SkillPlatformReleaseCoordinator {
         if (!manifests.migrationAllowed() || runtime == null || seq <= 0 || prior == null || !"active".equals(prior.status())
                 || store.latestReleaseSeq() != seq || manifests.activeReleaseSeq() != seq || active == null
                 || !active.contentHash().equals(prior.contentHash())
-                || !projection.matches(prior, active) || runtimePlatformConfig() == null) {
+                || !queries.evidence().matches(prior, active) || queries.runtimePlatformConfig() == null) {
             throw SkillPlatformRules.conflict("必须先核对当前生效版本");
         }
         var installed = runtime.installation();
@@ -83,6 +85,7 @@ final class SkillPlatformReleaseCoordinator {
         var business = manifests.promptForManifest(active, "business");
         var chat = manifests.promptForManifest(active, "chat");
         legacy.transaction(() -> {
+            if (!queries.publishable(seq)) throw SkillPlatformRules.conflict("发布基线已变化");
             manifests.storeManifestArtifacts(manifest, business, chat);
             String reason = "更新网关构建，保留已发布技能及工具";
             var release = store.createRelease(id, seq, active.contentHash(), manifest.contentHash(),
@@ -185,6 +188,7 @@ final class SkillPlatformReleaseCoordinator {
         var prompts = Map.of("business", manifests.promptForManifest(candidate.manifest(), "business"),
                 "chat", manifests.promptForManifest(candidate.manifest(), "chat"));
         var committed = legacy.transaction(() -> {
+            if (!queries.publishable(activeSeq)) throw SkillPlatformRules.conflict("发布基线已变化");
             var releaseManifest = candidate.manifest().withRelease(seq, releaseId);
             manifests.storeManifestArtifacts(releaseManifest, prompts.get("business"), prompts.get("chat"));
             store.setSetting("platform_release_meta_" + seq, canonical(Map.of(
@@ -212,8 +216,7 @@ final class SkillPlatformReleaseCoordinator {
             return release;
         });
         notifier.notifySkillChanged("platform");
-        refreshReceipts(committed.seq());
-        return store.release(committed.seq());
+        return refreshReceipts(committed.seq());
     }
 
     private void updateRawPrompts(JsonNode changes, Map<String, String> prompts) {
@@ -247,14 +250,7 @@ final class SkillPlatformReleaseCoordinator {
     }
 
     boolean bookkeepingReleaseAllowed() {
-        var releases = store.releases();
-        if (releases.isEmpty()) return manifests.activeReleaseSeq() == 0;
-        var latest = releases.getFirst();
-        long active = manifests.activeReleaseSeq();
-        var baseline = manifests.activeManifest();
-        return latest.seq() == active && "active".equals(latest.status()) && baseline != null
-                && latest.releaseId().equals(baseline.releaseId()) && latest.contentHash().equals(baseline.contentHash())
-                && active == baseline.releaseSeq();
+        return legacy.transaction(() -> queries.publishable(store.latestReleaseSeq()));
     }
 
     ReleaseView refreshReceipts(long seq) {
@@ -267,29 +263,7 @@ final class SkillPlatformReleaseCoordinator {
         var release = store.release(seq);
         if (release == null) return null;
         if (seq != store.latestReleaseSeq()) return release;
-        if ("active".equals(release.status())) {
-            var published = manifests.parseManifest(release.manifestJson());
-            if (published == null || published.releaseSeq() != seq || !published.releaseId().equals(release.releaseId())
-                    || !published.contentHash().equals(release.contentHash())) {
-                throw SkillPlatformRules.conflict("已发布清单与发布记录不一致");
-            }
-            var repaired = legacy.transaction(() -> {
-                var current = store.release(seq);
-                if (store.latestReleaseSeq() != seq || !"active".equals(current.status())
-                        || projection.matches(current, published)) return current;
-                projection.activate(current, published);
-                return store.release(seq);
-            });
-            if (store.latestReleaseSeq() != seq) return repaired;
-            RuntimeManifestClient.Status live = null;
-            try {
-                if (runtime != null) live = runtime.status();
-            } catch (RuntimeException unavailable) {
-                // Missing observations are reported as unverified, never as a successful ACK.
-            }
-            return repaired.observed(ReleaseTransitions.health(repaired, published,
-                    runtime == null ? List.of() : runtime.instanceIds(), live, clock.getAsLong()));
-        }
+        if ("active".equals(release.status())) return queries.release(seq);
         if (runtime == null) return release;
         var members = List.copyOf(runtime.instanceIds());
         var status = runtime.status();
@@ -319,10 +293,13 @@ final class SkillPlatformReleaseCoordinator {
                             "targets", states, "anomalies", anomalies));
                 }
             }
-            if (!anomalies.isEmpty() && changed) {
+            var last = current.events().stream().filter(e -> "anomaly".equals(e.type()))
+                    .reduce((first, second) -> second);
+            if (last.map(e -> !e.data().path("anomalies").equals(JSON.valueToTree(anomalies)))
+                    .orElse(!anomalies.isEmpty())) {
                 store.addReleaseEvent(seq, "anomaly", "", "", "", Map.of("anomalies", anomalies, "targets", states));
             }
-            return store.release(seq);
+            return queries.observe(store.release(seq), members, health);
         });
     }
 
@@ -337,7 +314,16 @@ final class SkillPlatformReleaseCoordinator {
     private ReleaseView retryReleaseLocked(long seq) {
         var release = store.release(seq);
         if (release == null) throw SkillPlatformRules.notFound("发布不存在");
-        if ("active".equals(release.status())) return refreshReceiptsLocked(seq);
+        if ("active".equals(release.status())) {
+            legacy.transaction(() -> {
+                var desired = transitions.activation(release);
+                queries.evidence().requireRepairable(release, desired);
+                if (!queries.evidence().matches(release, desired)) projection.activate(release, desired);
+                if (!queries.publishable(seq)) throw SkillPlatformRules.conflict("发布证据不完整");
+                return null;
+            });
+            return queries.release(seq);
+        }
         if (store.latestReleaseSeq() != seq) throw SkillPlatformRules.conflict("只能重试当前期望发布");
         if (runtime == null) throw SkillPlatformRules.conflict("无法核实目标实例");
         var targets = List.copyOf(runtime.instanceIds());
@@ -420,8 +406,7 @@ final class SkillPlatformReleaseCoordinator {
             return created;
         });
         notifier.notifySkillChanged("platform");
-        refreshReceipts(committed.seq());
-        return store.release(committed.seq());
+        return refreshReceipts(committed.seq());
     }
 
     CandidateView createRollbackCandidate(long targetSeq) {
@@ -434,25 +419,5 @@ final class SkillPlatformReleaseCoordinator {
         if (target == null) throw SkillPlatformRules.notFound("历史版本不存在");
         var changes = JSON.createObjectNode().put("rollbackTo", targetSeq);
         return createCandidate(new ChangeRequest(manifests.activeReleaseSeq(), changes));
-    }
-
-    List<ReleaseView> releases() {
-        synchronized (manifests) {
-            long seq = store.latestReleaseSeq();
-            if (seq == 0) return List.of();
-            var latest = refreshReceiptsLocked(seq);
-            return store.releases().stream().map(row -> row.seq() == seq ? latest : row).toList();
-        }
-    }
-
-    ReleaseView release(long seq) {
-        var release = refreshReceipts(seq);
-        if (release == null) throw SkillPlatformRules.notFound("发布不存在");
-        return release;
-    }
-
-    PlatformConfig runtimePlatformConfig() {
-        var members = runtime == null ? List.<String>of() : List.copyOf(runtime.instanceIds());
-        return legacy.transaction(() -> new RuntimePlatformFeed(store, manifests, projection, transitions).read(members));
     }
 }

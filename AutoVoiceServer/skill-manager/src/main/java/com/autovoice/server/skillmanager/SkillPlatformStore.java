@@ -558,6 +558,7 @@ final class SkillPlatformStore {
     ReleaseView release(long seq) { return releaseStore().release(seq); }
     ReleaseView releaseByIdempotency(String key) { return releaseStore().releaseByIdempotency(key); }
     List<ReleaseView> releases() { return releaseStore().releases(); }
+    long releaseWatermark() { return releaseStore().watermark(); }
     long latestReleaseSeq() { return releaseStore().latestReleaseSeq(); }
     ReleaseView mapRelease(Connection c, ResultSet r) throws SQLException { return releaseStore().mapRelease(c, r); }
     void updateReleaseStatus(long seq, String status, Long activatedAt) { releaseStore().updateReleaseStatus(seq, status, activatedAt); }

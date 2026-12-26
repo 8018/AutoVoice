@@ -180,7 +180,10 @@ class ServerPublicApiTest {
         assertTrue(libraryNames.size() >= 21);
         for (String module : libraryNames) {
             String cp = Files.readString(Path.of(System.getProperty("server.consumers"), module + ".cp"));
-            var types = references(Path.of(System.getProperty(PREFIX + module)));
+            Path output = Path.of(System.getProperty(PREFIX + module));
+            var types = references(output);
+            var calls = dir.resolve("Calls.java");
+            Files.writeString(calls, PublicConsumer.source(output));
             var source = dir.resolve("Consumer.java");
             Files.writeString(source, "class Consumer { Object use() throws Exception { return "
                     + example(module) + "; } }");
@@ -200,11 +203,38 @@ class ServerPublicApiTest {
                         failures.add(module + " exports " + forbidden);
                 var diagnostics = new java.io.StringWriter();
                 if (!compiler.getTask(diagnostics, files, null, List.of("-proc:none", "-d", dir.toString()),
-                        null, files.getJavaFileObjects(source)).call()) failures.add(module + " " + diagnostics);
+                        null, files.getJavaFileObjects(source, calls)).call()) failures.add(module + " " + diagnostics);
             }
         }
         assertTrue(failures.isEmpty(), () -> "[ARCH-GUARD-S22] " + failures
                 + " Remediation: publish the required SPI or narrow the adapter signature.");
+    }
+
+    @Test void hiddenConstructorAndMethodOverloadsBreakRealConsumers(@TempDir Path dir) throws Exception {
+        var producer = dir.resolve("Producer.java");
+        var hidden = dir.resolve("Hidden.java");
+        Files.writeString(hidden, "package internal; public class Hidden {}");
+        Files.writeString(producer, """
+                package probe;
+                public class Producer {
+                    public Producer(String id, String secret, String endpoint) {}
+                    Producer(internal.Hidden client, String id, String secret) {}
+                    public static byte[] encode(byte[] request) { return request; }
+                    static byte[] encode(internal.Hidden request) { return null; }
+                }
+                """);
+        var compiler = javax.tools.ToolProvider.getSystemJavaCompiler();
+        assertEquals(0, compiler.run(null, null, null, "-proc:none", "-d", dir.toString(),
+                producer.toString(), hidden.toString()));
+        var calls = dir.resolve("Calls.java");
+        var generated = PublicConsumer.source(dir.resolve("probe"));
+        assertTrue(generated.contains("new probe.Producer") && generated.contains("probe.Producer.encode"));
+        Files.writeString(calls, generated);
+        Files.delete(dir.resolve("internal/Hidden.class"));
+        var errors = new java.io.ByteArrayOutputStream();
+        assertNotEquals(0, compiler.run(null, null, errors, "-proc:none", "-classpath", dir.toString(),
+                "-sourcepath", dir.resolve("missing").toString(), calls.toString()));
+        assertTrue(errors.toString().contains("Hidden"), errors::toString);
     }
 
     @Test void modelConsumerNeedsNoJsonOrHttpLibrary(@TempDir Path dir) throws Exception {

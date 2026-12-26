@@ -338,4 +338,24 @@ class NavigationMapPortContractTest {
         val selection = state.reserveStart("trip", "p1", "42")!!
         assertTrue(state.started(selection))
     }
+
+    @org.junit.jupiter.params.ParameterizedTest
+    @org.junit.jupiter.params.provider.ValueSource(longs = [-1L, 11_999L, 12_000L, 12_001L, 90_000L])
+    fun firstPlanChecksElapsedTimeEvenWithoutTimer(elapsed: Long) {
+        assertTrue(state.beginPlan(request))
+        now += elapsed
+        val fresh = elapsed == 11_999L
+        assertEquals(fresh, state.routes(request.id, listOf(option)))
+        assertEquals(fresh, state.reserveStart("s", request.id, option.id) != null)
+        assertFalse(state.routes(request.id, listOf(option)))
+    }
+
+    @Test fun expiredPlanCannotInvalidateItsReplacement() {
+        state.beginPlan(request)
+        now += 12_000L
+        assertTrue(state.beginPlan(request.copy(id = "new")))
+        assertFalse(state.routes(request.id, listOf(option)))
+        assertFalse(state.planFailed(request.id))
+        assertTrue(state.routes("new", listOf(option)))
+    }
 }

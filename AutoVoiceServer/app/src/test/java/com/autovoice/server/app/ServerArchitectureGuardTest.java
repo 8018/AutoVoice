@@ -256,6 +256,36 @@ class ServerArchitectureGuardTest {
         verifyContracts(Path.of(System.getProperty("server.api.contracts")), maxTotal);
     }
 
+    /** A final reference is not necessarily a constant. Check retained state, not method locals. */
+    private static boolean retainsState(com.tngtech.archunit.core.domain.JavaField field) {
+        var modifiers = field.getModifiers();
+        if (!modifiers.contains(com.tngtech.archunit.core.domain.JavaModifier.FINAL)) return true;
+        if (modifiers.contains(com.tngtech.archunit.core.domain.JavaModifier.SYNTHETIC)) return false;
+        var type = field.getRawType();
+        String name = type.getName();
+        boolean component = field.getOwner().isRecord()
+                && !modifiers.contains(com.tngtech.archunit.core.domain.JavaModifier.STATIC);
+        // A record's Object component can be a protocol scalar. Reject mutable initializers
+        // even when the declared field type hides the concrete implementation.
+        if (field.getOwner().getConstructorCallsFromSelf().stream().anyMatch(call ->
+                Set.of("<init>", "<clinit>").contains(call.getOrigin().getName())
+                && call.getTargetOwner().getName().startsWith("java.util.concurrent.atomic."))) return true;
+        if (type.isArray()) {
+            // Only primitive value components with defensive copies on both boundaries.
+            if (!component || !type.getComponentType().isPrimitive()) return true;
+            var copies = field.getOwner().getMethodCallsFromSelf().stream()
+                    .filter(call -> call.getTarget().getName().equals("clone") && call.getTargetOwner().equals(type))
+                    .map(call -> call.getOrigin().getName()).toList();
+            return !copies.contains("<init>") || !copies.contains(field.getName());
+        }
+        if (name.startsWith("java.util.concurrent.") || (!component && name.equals("java.lang.Object"))
+                || name.equals("java.lang.StringBuilder") || name.equals("java.lang.StringBuffer")
+                || type.isAssignableTo(ThreadLocal.class)) return true;
+        if (type.isAssignableTo(java.util.Collection.class) || type.isAssignableTo(Map.class))
+            return !component || !type.isInterface();
+        return false;
+    }
+
     private static void verifyContracts(Path output, int maxTotal) {
         var contracts = new ClassFileImporter().importPath(output);
         var topLevelContracts = contracts.stream().filter(JavaClass::isTopLevelClass).toList();
@@ -282,8 +312,7 @@ class ServerArchitectureGuardTest {
                     || clazz.isEnum()
                     || clazz.isRecord()
                     || clazz.isAssignableTo(Throwable.class);
-            boolean mutable = clazz.getFields().stream().anyMatch(field ->
-                    !field.getModifiers().contains(com.tngtech.archunit.core.domain.JavaModifier.FINAL));
+            boolean mutable = clazz.getFields().stream().anyMatch(ServerArchitectureGuardTest::retainsState);
             if (!isPureContract || mutable) {
                 unexpectedConcrete.add(clazz.getName());
             }
@@ -304,6 +333,53 @@ class ServerArchitectureGuardTest {
             var error = org.junit.jupiter.api.Assertions.assertThrows(AssertionError.class, () -> verifyContracts(root, 35));
             assertTrue(error.getMessage().contains(pkg.endsWith("probe") ? "S13" : "S14"));
         }
+    }
+
+    @org.junit.jupiter.params.ParameterizedTest
+    @org.junit.jupiter.params.provider.ValueSource(strings = {
+            "enum Policy { ONE; final java.util.concurrent.atomic.AtomicInteger n = new java.util.concurrent.atomic.AtomicInteger(); int nextDecision(){return n.incrementAndGet();} }",
+            "java.util.concurrent.atomic.AtomicBoolean flag = new java.util.concurrent.atomic.AtomicBoolean();",
+            "enum Policy { ONE; final java.util.List<String> cache = new java.util.ArrayList<>(); }",
+            "int[] counter = {0};",
+            "record Bytes(byte[] counter) {}",
+            "record Bytes(byte[] counter) { public Bytes { counter = counter.clone(); } }",
+            "enum Policy { ONE; final Object state = new java.util.concurrent.atomic.AtomicInteger(); }",
+            "record State(java.util.concurrent.atomic.AtomicLong count) {}"
+    })
+    void freezeRejectsMutableFinalState(String field, @org.junit.jupiter.api.io.TempDir Path dir) throws Exception {
+        var file = dir.resolve("Probe.java");
+        Files.writeString(file, "package com.autovoice.server.contracts; public interface Probe { " + field + " }");
+        assertTrue(javax.tools.ToolProvider.getSystemJavaCompiler().run(null, null, null,
+                "-proc:none", "-d", dir.toString(), file.toString()) == 0);
+        var error = org.junit.jupiter.api.Assertions.assertThrows(AssertionError.class, () -> verifyContracts(dir, 35));
+        assertTrue(error.getMessage().contains("S14"));
+    }
+
+    @Test void releaseQueriesCannotIssueCommands() {
+        Path path = Path.of(System.getProperty("server.api.skill-manager"));
+        var classes = new ClassFileImporter().importPath(path);
+        var reads = Set.of("ReleaseQueries", "ReleaseEvidence", "RuntimePlatformFeed", "ReleaseTransitions");
+        var seen = new HashSet<String>();
+        for (var type : classes) {
+            if (!reads.contains(type.getSimpleName())) continue;
+            seen.add(type.getSimpleName());
+            for (var call : type.getMethodCallsFromSelf()) {
+                String owner = call.getTargetOwner().getSimpleName();
+                String method = call.getTarget().getName();
+                boolean forbidden = Set.of("ReleaseProjection", "SkillPlatformReleaseCoordinator",
+                        "SkillWebhookNotifier", "SkillPlatformService").contains(owner)
+                        || ("PlatformManifests".equals(owner) && !Set.of("activeManifest", "activeReleaseSeq",
+                        "manifestForHash", "migrationAllowed", "parseManifest", "promptForManifest").contains(method))
+                        || ("RuntimeManifestClient".equals(owner) && !Set.of("instanceIds", "status").contains(method))
+                        || call.getTargetOwner().getPackageName().equals("java.sql")
+                        || (owner.endsWith("Store") && !Set.of("legacy", "transaction", "requireTransaction",
+                        "release", "releases", "latestReleaseSeq", "releaseWatermark", "setting", "connections")
+                        .contains(method));
+                assertTrue(!forbidden, () -> "[ARCH-GUARD-S24] " + call.getDescription()
+                        + " Remediation: keep release reads free of commands and projection writes.");
+            }
+        }
+        assertTrue(seen.equals(reads), "Missing read-side production bytecode: " + seen);
     }
 
     @Test

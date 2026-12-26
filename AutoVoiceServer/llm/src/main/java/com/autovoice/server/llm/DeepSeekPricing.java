@@ -16,10 +16,10 @@ public final class DeepSeekPricing {
 
     public static byte[] encode(byte[] request) throws IOException {
         if (!(JSON.readTree(request) instanceof ObjectNode body)) throw new IOException("invalid model request");
-        return encode(body);
+        return encodeBody(body);
     }
 
-    static byte[] encode(ObjectNode body) throws IOException {
+    static byte[] encodeBody(ObjectNode body) throws IOException {
         body.put("max_tokens", MAX_OUTPUT);
         if (body.path("stream").asBoolean()) body.withObject("/stream_options").put("include_usage", true);
         byte[] bytes = JSON.writeValueAsBytes(body);

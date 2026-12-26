@@ -59,10 +59,10 @@ class DeepSeekLlmBudgetTest {
 
     @Test void streamRequestsUsageAndRejectsOversizedInputs() throws Exception {
         var root = MAPPER.createObjectNode().put("stream", true);
-        var encoded = MAPPER.readTree(DeepSeekPricing.encode(root));
+        var encoded = MAPPER.readTree(DeepSeekPricing.encodeBody(root));
         assertTrue(encoded.at("/stream_options/include_usage").asBoolean());
         root.put("content", "中".repeat(100_000));
-        assertThrows(IllegalArgumentException.class, () -> DeepSeekPricing.encode(root));
+        assertThrows(IllegalArgumentException.class, () -> DeepSeekPricing.encodeBody(root));
     }
 
 

@@ -4,6 +4,7 @@ data class MapPlan(
     val request: MapPlanRequest,
     val routes: List<MapRoute>? = null,
     val selectable: Boolean = true,
+    val requestedAtMs: Long,
 )
 data class MapWaypoint(val stopId: String, val target: NavigationTarget)
 enum class MapNavigationStatus { NAVIGATING, STOPPING }
@@ -99,12 +100,14 @@ class NavigationRouteSession(private val elapsedMs: () -> Long) {
             request.copy(trip = request.trip.copy(waypoints = request.trip.waypoints.toList()),
                 requirements = request.requirements.toSet()),
             selectable = selectable,
+            requestedAtMs = elapsedMs(),
         ))
         return true
     }
 
     fun routes(operationId: String, routes: List<MapRoute>): Boolean {
         val plan = pendingPlan(operationId) ?: return false
+        if (elapsedMs() - plan.requestedAtMs !in 0L until NavigationTiming.PLAN_TIMEOUT_MS) return false
         if (routes.isEmpty() || routes.map { it.id }.distinct().size != routes.size) return false
         snapshot = snapshot.copy(plan = plan.copy(routes = routes.map { route ->
             route.copy(meters = route.meters?.takeIf { it > 0 }, seconds = route.seconds?.takeIf { it > 0 },

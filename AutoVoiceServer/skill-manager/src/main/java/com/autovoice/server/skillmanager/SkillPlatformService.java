@@ -22,6 +22,7 @@ public final class SkillPlatformService implements AutoCloseable {
     private final SkillPlatformCatalogService catalog;
     private final SkillConnections sources;
     private final SkillPlatformPreviewService previewService;
+    private final ReleaseQueries queries;
     private final SkillPlatformReleaseCoordinator releaseCoordinator;
 
     SkillPlatformService(SqliteSkillStore legacy, SkillPlatformStore store, ConfigService config,
@@ -44,8 +45,10 @@ public final class SkillPlatformService implements AutoCloseable {
         EvaluationSuiteStore suites = new EvaluationSuiteStore(legacy);
         this.previewService = new SkillPlatformPreviewService(manifests, store, compiler, suites, clock);
         this.evaluation = new SkillPlatformEvaluation(legacy, store, manifests, previewService, evaluations, runtime, clock);
+        this.queries = new ReleaseQueries(store, manifests, runtime, clock,
+                new ReleaseEvidence(store, manifests), new ReleaseTransitions(store, manifests));
         this.releaseCoordinator = new SkillPlatformReleaseCoordinator(
-                manifests, legacy, store, compiler, evaluation, runtime, effectiveNotifier, clock);
+                manifests, legacy, store, compiler, evaluation, runtime, effectiveNotifier, clock, queries);
         this.sources = new SkillConnections(manifests, store, releaseCoordinator, effectiveNotifier);
         this.catalog = new SkillPlatformCatalogService(manifests, releaseCoordinator, legacy, store, sources);
         if (!store.migrated()) migrator.migrate();
@@ -155,9 +158,9 @@ public final class SkillPlatformService implements AutoCloseable {
         return releaseCoordinator.createRollbackCandidate(targetSeq);
     }
 
-    public List<ReleaseView> releases() { return releaseCoordinator.releases(); }
-    public ReleaseView release(long seq) { return releaseCoordinator.release(seq); }
-    public PlatformConfig runtimePlatformConfig() { return releaseCoordinator.runtimePlatformConfig(); }
+    public List<ReleaseView> releases() { return queries.releases(); }
+    public ReleaseView release(long seq) { return queries.release(seq); }
+    public PlatformConfig runtimePlatformConfig() { return queries.runtimePlatformConfig(); }
 
     // ---------- evaluation delegation ----------
 
