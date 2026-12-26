@@ -534,11 +534,14 @@ class ServerArchitectureGuardTest {
         for (String root : List.of("AutoVoiceServer", "shared")) {
             try (var modules = Files.list(repoRoot.resolve(root))) {
                 for (Path module : modules.filter(Files::isDirectory).toList()) {
-                    Path src = module.resolve("src/main/java");
+                    Path src = module.resolve("src");
                     if (!Files.isDirectory(src)) continue;
                     try (var sources = Files.walk(src)) {
-                        sources.filter(f -> f.toString().endsWith(".java")).forEach(f ->
-                                owners.put(f.toAbsolutePath().normalize(), root + ":" + module.getFileName()));
+                        // Include test, testFixtures and variants, but not Java samples under resources.
+                        sources.filter(f -> f.toString().endsWith(".java"))
+                                .filter(f -> src.relativize(f).getNameCount() >= 3)
+                                .filter(f -> Set.of("java", "kotlin").contains(src.relativize(f).getName(1).toString()))
+                                .forEach(f -> owners.put(f.toAbsolutePath().normalize(), root + ":" + module.getFileName()));
                     }
                 }
             }

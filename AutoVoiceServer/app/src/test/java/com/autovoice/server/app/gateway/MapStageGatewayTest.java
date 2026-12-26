@@ -1,4 +1,8 @@
-package com.autovoice.server.gateway;
+package com.autovoice.server.app.gateway;
+
+import com.autovoice.server.gateway.GatewayProbe;
+import com.autovoice.server.gateway.GatewayOptions;
+import com.autovoice.server.gateway.VoiceGatewayHandler;
 import com.autovoice.server.contracts.tools.ToolExecutor;
 import com.autovoice.server.contracts.tools.ToolExecutionTraits;
 import com.autovoice.server.contracts.tools.ToolCallTrace;
@@ -135,32 +139,32 @@ class MapStageGatewayTest {
                 && segment.equals(f.at("/payload/segmentId").asText())).count();
     }
 
-    private static void stop(Client a, String kind, GatewayConnection.Owner owner) throws Exception {
+    private static void stop(Client a, String kind, GatewayProbe.Owner owner) throws Exception {
         if (kind.endsWith("control")) return;
         if (kind.endsWith("deadline")) a.waitFor("reply");
         else if (kind.endsWith("disconnect")) a.handler.afterConnectionClosed(a.socket, CloseStatus.NORMAL);
         else if (kind.endsWith("replace")) a.next();
         else a.send("cancel_turn", Map.of("segmentId", "seg-u", "reason", "user"));
-        var reason = owner.permit().revoked().get(3, TimeUnit.SECONDS);
+        var reason = owner.revocation().get(3, TimeUnit.SECONDS);
         assertEquals(kind.endsWith("replace") ? "SUPERSEDED" :
-                kind.endsWith("disconnect") ? "CONNECTION_CLOSED" : "CANCELLED", reason.name());
+                kind.endsWith("disconnect") ? "CONNECTION_CLOSED" : "CANCELLED", reason);
         assertFalse(owner.operations().tryStart());
-        if (kind.endsWith("deadline")) assertEquals(0, owner.operations().deadline().remainingNanos());
+        if (kind.endsWith("deadline")) assertEquals(0, owner.deadline().remainingNanos());
     }
 
-    private static void checkNext(Client a, String kind, GatewayConnection state,
+    private static void checkNext(Client a, String kind, GatewayProbe state,
                                   HybridBusinessChatSpeechProvider hybrid) throws Exception {
         var next = kind.endsWith("disconnect") ? new Client(a.handler, a.sid) : a;
         if (!kind.endsWith("replace")) next.next();
         await().until(() -> replies(next, "seg-new") == 1);
-        var current = a.handler.handshake().connection(next.socket);
+        var current = GatewayProbe.connection(a.handler, next.socket);
         var active = (TurnIndex<?>) fieldValue(hybrid, "active");
-        await().until(() -> active.size() == 0 && current.turns.snapshot().processing() == null
-                && current.turns.snapshot().queued() == null);
-        assertTrue(state.travelReady.isEmpty() && current.travelReady.isEmpty());
+        await().until(() -> active.size() == 0 && !current.snapshot().processing()
+                && !current.snapshot().queued());
+        assertTrue(state.travelReadyEmpty() && current.travelReadyEmpty());
         assertEquals(kind.endsWith("control") || kind.endsWith("deadline") ? 1 : 0, replies(a, "seg-u"));
         a.handler.afterConnectionClosed(next.socket, CloseStatus.NORMAL);
-        assertTrue(state.owners.isEmpty() && current.owners.isEmpty());
+        assertTrue(state.ownersEmpty() && current.ownersEmpty());
     }
 
     @ParameterizedTest @MethodSource("locations")
@@ -200,12 +204,12 @@ class MapStageGatewayTest {
                 await().until(() -> pool.getActiveCount() == 4);
             }
             boolean absent = kind.startsWith("absent"), gcj = kind.startsWith("gcj");
-            var original = h.handshake().connection(a.socket);
+            var original = GatewayProbe.connection(h, a.socket);
             a.audio(absent ? null : gcj ? "GCJ02" : "WGS84");
             if (queued) await().until(() -> pool.getQueue().size() == 1);
             else if (!absent) entered.get(4, TimeUnit.SECONDS);
             if (!absent) {
-                var owner = h.handshake().connection(a.socket).owners.values().iterator().next();
+                var owner = GatewayProbe.connection(h, a.socket).firstOwner();
                 stop(a, kind, owner);
             }
             assertEquals(queued || absent ? 0 : 1, calls.size());
@@ -284,8 +288,8 @@ class MapStageGatewayTest {
                 var a = new Client(h, "");
                 a.audio(null);
                 entered.get(6,TimeUnit.SECONDS);
-                var state = h.handshake().connection(a.socket);
-                var owner = state.owners.values().iterator().next();
+                var state = GatewayProbe.connection(h, a.socket);
+                var owner = state.firstOwner();
                 assertSame(owner.operations(), scoped.get());
                 stop(a, kind, owner);
                 release.complete(null);

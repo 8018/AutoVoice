@@ -1,4 +1,8 @@
-package com.autovoice.server.gateway;
+package com.autovoice.server.app.gateway;
+
+import com.autovoice.server.gateway.GatewayProbe;
+import com.autovoice.server.gateway.GatewayOptions;
+import com.autovoice.server.gateway.VoiceGatewayHandler;
 import com.autovoice.server.contracts.asr.StreamingAsrSession;
 import com.autovoice.server.contracts.asr.StreamingAsrProvider;
 import com.autovoice.server.contracts.tools.ToolExecutor;
@@ -120,8 +124,8 @@ class ProviderAuthorityTest {
                 assertEquals(resume, b.sid.equals(a.sid));
                 b.audio();
                 b.waitFor("reply");
-                var tickets = h.handshake().connection(b.socket).travelReady;
-                assertEquals(1,tickets.size());
+                var connection = GatewayProbe.connection(h, b.socket);
+                assertEquals(1,connection.travelReadyCount());
                 var task = tasks.values().iterator().next();
                 assertTrue(pending.complete(reply));
                 if (overlap) {
@@ -132,7 +136,7 @@ class ProviderAuthorityTest {
                 assertEquals(1,tasks.size());
                 assertTrue(tasks.containsValue(task),"late A removed B");
                 for (int i=0; i<2; i++) b.send("travel_start",Map.of("segmentId","seg-u","utteranceId","u"));
-                await().until(() -> tasks.isEmpty() && tickets.isEmpty());
+                await().until(() -> tasks.isEmpty() && connection.travelReadyEmpty());
                 await().until(() -> b.frames.stream().anyMatch(f -> "complete".equals(f.at("/payload/operation").asText())));
                 var frames = b.frames.stream().filter(f -> "document_stream".equals(f.path("type").asText())).toList();
                 assertEquals(List.of("start","delta","complete"),frames.stream().map(f -> f.at("/payload/operation").asText()).toList());
@@ -179,7 +183,7 @@ class ProviderAuthorityTest {
             var a = new Client(h,"");
             a.audio();
             await().until(() -> source.getNumberOfDependents() > 0);
-            var state = h.handshake().connection(a.socket);
+            var state = GatewayProbe.connection(h, a.socket);
             switch (reason) {
                 case "cancel" -> {
                     a.send("cancel_turn",Map.of("segmentId","seg-u","reason","user"));
@@ -194,14 +198,14 @@ class ProviderAuthorityTest {
                 case "disconnect" -> h.afterConnectionClosed(a.socket,CloseStatus.NORMAL);
                 default -> fail(reason);
             }
-            if (reason.equals("disconnect")) assertTrue(state.connExecutor.awaitTermination(3,TimeUnit.SECONDS));
-            else state.connExecutor.submit(() -> {}).get(3,TimeUnit.SECONDS);
+            if (reason.equals("disconnect")) assertTrue(state.executor().awaitTermination(3,TimeUnit.SECONDS));
+            else state.executor().submit(() -> {}).get(3,TimeUnit.SECONDS);
             assertTrue(source.complete(mode.equals("chat") ? "陪我聊聊天" : "今天温度如何"));
             var expected = reason.equals("replace") ? List.of("新的文本") : List.<String>of();
             assertEquals(expected,model,"late ASR started model");
             assertEquals(expected,tools);
             assertEquals(expected,prepared);
-            assertTrue(state.travelReady.isEmpty());
+            assertTrue(state.travelReadyEmpty());
             assertEquals(reason.equals("timeout") ? 1 : 0,replies(a,"seg-u"));
             if (reason.equals("replace")) assertEquals(1,replies(a,"seg-new"));
 
@@ -213,7 +217,7 @@ class ProviderAuthorityTest {
                         "segmentId","seg-last","text","继续","language","zh-CN","inputSource","text",
                         "contextVersion",1,"context",Map.of()));
             } else next.next();
-            h.handshake().connection(next.socket).connExecutor.submit(() -> {}).get(3,TimeUnit.SECONDS);
+            GatewayProbe.connection(h, next.socket).executor().submit(() -> {}).get(3,TimeUnit.SECONDS);
             assertEquals(before + 1,model.size(),"next request lost business route");
             var segment = reason.equals("replace") ? "seg-last" : "seg-new";
             await().until(() -> replies(next,segment) == 1);
@@ -334,10 +338,10 @@ class ProviderAuthorityTest {
                  var h = gateway(mode.equals("classic") ? classic : hybrid,reason.equals("deadline") ? 1400 : 10000)) {
                 var a = new Client(h,"");
                 a.audio();
-                var state = h.handshake().connection(a.socket);
+                var state = GatewayProbe.connection(h, a.socket);
                 if (queued) await().until(() -> reads.getQueue().size() == 2);
                 else entered.get(5,TimeUnit.SECONDS);
-                var owner = state.owners.values().iterator().next();
+                var owner = state.firstOwner();
                 switch (reason) {
                     case "cancel" -> a.send("cancel_turn", Map.of("segmentId","seg-u","reason","user"));
                     case "disconnect" -> h.afterConnectionClosed(a.socket,CloseStatus.NORMAL);
@@ -352,11 +356,11 @@ class ProviderAuthorityTest {
                         case "disconnect" -> "CONNECTION_CLOSED";
                         default -> "CANCELLED";
                     };
-                    assertEquals(expected,owner.permit().revoked().get(4,TimeUnit.SECONDS).name());
+                    assertEquals(expected,owner.revocation().get(4,TimeUnit.SECONDS));
                 }
                 if (!control) assertFalse(owner.operations().tryStart());
                 if (reason.equals("deadline")) {
-                    var deadline = owner.operations().deadline();
+                    var deadline = owner.deadline();
                     assertEquals(0,deadline.remainingNanos());
                     System.out.printf("%s %s deadlineNs=%d nowNs=%d%n",mode,stage,deadline.expiresAt(),System.nanoTime());
                 }
@@ -367,7 +371,7 @@ class ProviderAuthorityTest {
                 for (var executor : List.of(model,pool(runtime,"budgets"),reads))
                     await().until(() -> executor.getActiveCount()==0 && executor.getQueue().isEmpty());
                 System.out.printf("%s %s %s reason=%s tools=%d http=%d replies=%d%n",
-                        mode,stage,reason,owner.permit().reason(),tools.get(),requests.get(),replies(a,"seg-u"));
+                        mode,stage,reason,owner.revocationReason(),tools.get(),requests.get(),replies(a,"seg-u"));
                 assertEquals(stage.equals("afterTool") ? 1 : 0,started);
                 assertEquals(control ? (queued ? 2 : 1) : started,tools.get());
                 assertEquals(control ? 2 : 1,requests.get());
@@ -375,18 +379,18 @@ class ProviderAuthorityTest {
                 var next = reason.equals("disconnect") ? new Client(h,a.sid) : a;
                 if (!reason.equals("replace")) next.next();
                 await().until(() -> replies(next,"seg-new")==1);
-                var current = h.handshake().connection(next.socket);
-                await().until(() -> current.turns.snapshot().processing() == null
-                        && current.turns.snapshot().queued() == null);
-                assertTrue(state.travelReady.isEmpty() && current.travelReady.isEmpty());
+                var current = GatewayProbe.connection(h, next.socket);
+                await().until(() -> !current.snapshot().processing()
+                        && !current.snapshot().queued());
+                assertTrue(state.travelReadyEmpty() && current.travelReadyEmpty());
                 var index = (TurnIndex<?>) fieldValue(hybrid,"active");
                 await().until(() -> index.size() == 0 && model.getActiveCount() == 0);
                 assertTrue(((Set<?>) fieldValue(runtime,"pending")).isEmpty());
                 assertTrue(((Set<?>) fieldValue(deep,"pending")).isEmpty());
                 // Completed owners remain in the two-minute deduplication cache until teardown.
                 h.afterConnectionClosed(next.socket,CloseStatus.NORMAL);
-                assertTrue(state.owners.isEmpty() && current.owners.isEmpty());
-                assertTrue(state.travelReady.isEmpty() && current.travelReady.isEmpty());
+                assertTrue(state.ownersEmpty() && current.ownersEmpty());
+                assertTrue(state.travelReadyEmpty() && current.travelReadyEmpty());
                 assertEquals(1,replies(next,"seg-new"));
                 assertEquals(requests.get()+1,server.getRequestCount());
                 assertEquals(control || reason.equals("deadline") ? 1 : 0,replies(a,"seg-u"));

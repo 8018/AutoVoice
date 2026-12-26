@@ -37,6 +37,25 @@ gradle.projectsEvaluated {
         print(build, expected, "rejected")
 
 
+def check_test_packages():
+    for build, module in [("AutoVoiceServer", "navigation-domain"), ("AutoVoice", "voice-core")]:
+        (ROOT / build / module / "build/generated").mkdir(parents=True, exist_ok=True)
+        # Test code has the same package owner as production. Include task-only inputs.
+        check(build, module, "target.sourceSets.test.java.srcDir(duplicate)", "ARCH-GUARD-B05")
+        check(build, module, "target.tasks.named('compileTestJava').get().source(duplicate)", "ARCH-GUARD-B05")
+    for build, module in [("AutoVoiceServer", "gateway"), ("AutoVoice", "app")]:
+        (ROOT / build / module / "build/generated").mkdir(parents=True, exist_ok=True)
+    # This package exists only in :contracts test fixtures.
+    check("AutoVoiceServer", "gateway", "target.sourceSets.test.java.srcDir(duplicate)",
+          "ARCH-GUARD-B05", header="package com.autovoice.server.contracts.testing;")
+    check("AutoVoiceServer", "gateway", "target.sourceSets.testFixtures.java.srcDir(duplicate)",
+          "ARCH-GUARD-B05", header=r"package com.autovoice.server.\u0074elemetry;")
+    check("AutoVoice", "app", """
+        new File(duplicate, 'Probe.kt').text = '/* comment */ package com.autovoice.`safety`'
+        target.android.sourceSets.getByName('androidTestOpen').java.srcDir(duplicate)
+    """, "ARCH-GUARD-B05", header="package internal.probe;")
+
+
 if __name__ == "__main__":
     for module, scope, dep in [
         ("session", "api", "target.project(':business-catalog')"),
@@ -98,3 +117,5 @@ if __name__ == "__main__":
                   "ARCH-GUARD-B04", compile_task=True)
         if build == "AutoVoice":
             check(build, module, "target.tasks.named('compileKotlin').get().source(externalSources)", "ARCH-GUARD-B04")
+
+    check_test_packages()
