@@ -7,8 +7,10 @@
 > - **PR #247**（`b2efa8bc`）：Stage B 尾项清零——服务端拆出 `:contracts-invite` / `:business-catalog` 与遥测 v2 归位 `:telemetry`（`:contracts` 收紧至 59 个类型 / 14 个存量具体类）、`AppVoiceAssembly` 解环与 `NavigationRuntime` 瘦身、剩余 7 个超标业务文件拆至 ≤ 800 行（`size-ratchet.json` 业务豁免清零）。
 
 > **本轮复审补充**
+> - D1 的新闻、旅行和语音合成端口在连接失效时统一转换传输异常，原始异常保留在 cause。
 > - D2 将空调操作改为类型化回调，行程编辑状态归入 business。会话集中激活处理器，激活前和关闭后丢弃事件，已进入的调用可以结束。
 > - D3 将核心契约收紧到 35 个顶层类型、零具体类豁免。动作来源限制与上下文提示策略归入 business-catalog，状态由运行模块持有。保留协议字段和仍在使用的 DialogueJson。
+> - D4 将 ContextCoordinator 和导航业务归入 com.autovoice.business，网关文档评测迁入网关测试源码，可运行 `:gateway:documentTiming`。
 > - D5 覆盖 Android 23、Server 25 和 shared 2 个子项目，检查共享项目的直接消费方和纯 JDK 依赖。CI 检查最终部署包中的前端入口及引用资源。
 > - D6 对下列原始目标类及发布协调器执行 600 行上限。技能管理通过清单、候选、评测和连接组件组合，守护测试检查门面与下游之间的依赖环。
 >

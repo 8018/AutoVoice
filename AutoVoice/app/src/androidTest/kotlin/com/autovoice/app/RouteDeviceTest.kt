@@ -2,7 +2,7 @@ package com.autovoice.app
 
 import android.content.Intent
 import com.autovoice.app.navigation.AmapExitService
-import com.autovoice.voicebusiness.navigation.*
+import com.autovoice.business.navigation.*
 import androidx.test.platform.app.InstrumentationRegistry
 import kotlinx.coroutines.*
 import kotlinx.coroutines.flow.first

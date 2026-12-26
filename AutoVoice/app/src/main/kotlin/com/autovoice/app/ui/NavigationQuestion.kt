@@ -21,9 +21,9 @@ import androidx.compose.ui.draw.drawWithContent
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
 import com.autovoice.app.MainViewModel
-import com.autovoice.voicebusiness.navigation.NavigationPanel
+import com.autovoice.business.navigation.NavigationPanel
 import com.autovoice.navigation.Step
-import com.autovoice.voicebusiness.navigation.SavedPlaceKind
+import com.autovoice.business.navigation.SavedPlaceKind
 
 /** Keep the exact rendered object in every callback, even across a concurrent recomposition. */
 @Composable

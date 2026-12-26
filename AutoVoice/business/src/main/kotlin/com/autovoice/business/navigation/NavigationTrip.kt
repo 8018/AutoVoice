@@ -1,4 +1,4 @@
-package com.autovoice.voicebusiness.navigation
+package com.autovoice.business.navigation
 
 enum class NavigationCoordinateSystem { GCJ02, WGS84 }
 

@@ -8,6 +8,17 @@ import com.autovoice.gatewayclient.GatewayException
 import com.autovoice.voicecore.AudioReply
 import com.autovoice.voicecore.GatewayMessage
 
+private fun Throwable.portFailure(): Throwable =
+    if (this is GatewayException) GatewayTransportException(message ?: "gateway error", this) else this
+
+private inline fun sendContent(send: () -> Unit) {
+    try {
+        send()
+    } catch (error: GatewayException) {
+        throw error.portFailure()
+    }
+}
+
 /** Adapts a leased GatewayConnectionOwner to :business's transport-agnostic ContentStreamGatewayPort. */
 fun GatewayConnectionOwner.openContentStreamPort(): ContentStreamGatewayPort {
     val lease = acquire()
@@ -15,17 +26,17 @@ fun GatewayConnectionOwner.openContentStreamPort(): ContentStreamGatewayPort {
         override val connectionEpoch: Long? get() = lease.connectionEpoch
         override fun contentTarget(turnId: String): Pair<Long, String>? = lease.bridge.contentTarget(turnId)
         override fun onEpochClosed(epoch: Long, onClosed: (Long, Throwable) -> Unit): AutoCloseable =
-            lease.client.onEpochClosed(epoch, onClosed)
+            lease.client.onEpochClosed(epoch) { id, cause -> onClosed(id, cause.portFailure()) }
         override fun register(types: Set<String>, listener: (GatewayMessage) -> Unit): SpeechSubscription {
             val registration = lease.bridge.register(types, listener)
             return SpeechSubscription { registration.unregister() }
         }
         override fun newsStart(segmentId: String, turnId: String, epoch: Long) =
-            lease.protocol.newsStart(segmentId, turnId, epoch)
+            sendContent { lease.protocol.newsStart(segmentId, turnId, epoch) }
         override fun travelStart(segmentId: String, turnId: String, epoch: Long) =
-            lease.protocol.travelStart(segmentId, turnId, epoch)
+            sendContent { lease.protocol.travelStart(segmentId, turnId, epoch) }
         override fun cancelTurn(segmentId: String, reason: String, epoch: Long) =
-            lease.protocol.cancelTurn(segmentId, reason, epoch)
+            sendContent { lease.protocol.cancelTurn(segmentId, reason, epoch) }
         override fun observeLost(onLost: () -> Unit) {
             lease.observe(object : GatewayConnectionOwner.Listener {
                 override fun onLost() {
@@ -63,7 +74,7 @@ fun ttsGatewayPort(
         return SpeechSubscription { registration.unregister() }
     }
     override fun onEpochClosed(epoch: Long, onClosed: (Long, Throwable) -> Unit): AutoCloseable =
-        bridge.onEpochClosed(epoch, onClosed)
+        bridge.onEpochClosed(epoch) { id, cause -> onClosed(id, cause.portFailure()) }
     override fun sendPcmTtsRequest(text: String, ttsId: String, turnId: String?, epoch: Long) {
         try {
             protocol.tts(text, ttsId, turnId, stream = true, epoch = epoch)

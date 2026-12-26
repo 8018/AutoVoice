@@ -22,7 +22,7 @@ import com.amap.api.services.core.LatLonPoint
 import com.amap.api.services.routepoisearch.RoutePOISearch
 import com.amap.api.services.routepoisearch.RoutePOISearch.RoutePOISearchType
 import com.amap.api.services.routepoisearch.RoutePOISearchQuery
-import com.autovoice.voicebusiness.navigation.*
+import com.autovoice.business.navigation.*
 import java.lang.ref.WeakReference
 
 @Suppress("DEPRECATION", "OVERRIDE_DEPRECATION")

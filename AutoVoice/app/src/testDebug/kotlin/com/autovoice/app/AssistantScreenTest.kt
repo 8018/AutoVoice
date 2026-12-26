@@ -3,7 +3,7 @@ package com.autovoice.app
 import androidx.compose.runtime.*
 import androidx.compose.ui.test.*
 import androidx.compose.ui.test.junit4.createComposeRule
-import com.autovoice.voicebusiness.navigation.NavigationPanel
+import com.autovoice.business.navigation.NavigationPanel
 import com.autovoice.business.api.TaskKey
 import com.autovoice.navigation.Step
 import org.junit.Assert.assertEquals

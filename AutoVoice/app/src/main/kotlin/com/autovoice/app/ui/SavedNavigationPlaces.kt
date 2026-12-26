@@ -18,8 +18,8 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
 import com.autovoice.app.SavedPlacesUiState
-import com.autovoice.voicebusiness.navigation.SavedPlaceEdit
-import com.autovoice.voicebusiness.navigation.SavedPlaceKind
+import com.autovoice.business.navigation.SavedPlaceEdit
+import com.autovoice.business.navigation.SavedPlaceKind
 
 @Composable
 internal fun SavedNavigationPlacesSection(

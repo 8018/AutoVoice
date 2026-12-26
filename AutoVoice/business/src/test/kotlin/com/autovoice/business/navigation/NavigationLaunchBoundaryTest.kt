@@ -1,4 +1,4 @@
-package com.autovoice.voicebusiness.navigation
+package com.autovoice.business.navigation
 
 import java.io.File
 import org.junit.jupiter.api.Assertions.assertThrows
@@ -51,7 +51,7 @@ class NavigationLaunchBoundaryTest {
     private val mapType = Regex("""NavigationMapPort|AndroidNavigationMap|AmapNavigationMap|MapStart""")
 
     private fun verify(path: String, source: String) {
-        val handoff = "business/src/main/kotlin/com/autovoice/voicebusiness/navigation/NavigationHandoff.kt"
+        val handoff = "business/src/main/kotlin/com/autovoice/business/navigation/NavigationHandoff.kt"
         val sdk = "app/src/amap/kotlin/com/autovoice/app/navigation/AmapNavigationMap.kt"
         var code = nonCode.replace(source) { token ->
             if (token.value.startsWith('"') && path != handoff) {

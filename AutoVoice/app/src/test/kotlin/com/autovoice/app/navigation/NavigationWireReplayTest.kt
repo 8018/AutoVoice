@@ -12,8 +12,8 @@ import com.autovoice.gatewayclient.*
 import com.autovoice.navigation.*
 import com.autovoice.tts.*
 import com.autovoice.dm.ResponseDispatcher
-import com.autovoice.voicebusiness.navigation.*
-import com.autovoice.voicebusiness.navigation.NavigationOperation as TripOperation
+import com.autovoice.business.navigation.*
+import com.autovoice.business.navigation.NavigationOperation as TripOperation
 import com.autovoice.voicecore.*
 import com.google.gson.GsonBuilder
 import com.google.gson.JsonObject

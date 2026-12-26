@@ -1,4 +1,4 @@
-package com.autovoice.voicebusiness.navigation
+package com.autovoice.business.navigation
 
 import org.junit.jupiter.api.Test
 import org.junit.jupiter.api.Assertions.assertEquals

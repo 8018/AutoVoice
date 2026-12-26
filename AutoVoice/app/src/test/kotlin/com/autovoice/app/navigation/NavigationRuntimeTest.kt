@@ -8,7 +8,7 @@ import com.autovoice.navigation.Point
 import com.autovoice.navigation.Purpose
 import com.autovoice.navigation.Stop
 import com.autovoice.navigation.Trip
-import com.autovoice.voicebusiness.navigation.*
+import com.autovoice.business.navigation.*
 import org.junit.jupiter.api.Assertions.*
 import org.junit.jupiter.api.Test
 

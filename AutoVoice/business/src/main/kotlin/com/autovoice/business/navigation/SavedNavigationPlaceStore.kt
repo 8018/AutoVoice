@@ -1,4 +1,4 @@
-package com.autovoice.voicebusiness.navigation
+package com.autovoice.business.navigation
 
 import com.google.gson.JsonObject
 import com.google.gson.JsonParser

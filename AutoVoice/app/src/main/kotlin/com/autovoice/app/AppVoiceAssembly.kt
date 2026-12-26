@@ -12,8 +12,8 @@ import com.autovoice.tts.*
 import com.autovoice.tts.android.PlaybackDriverPorts
 import com.autovoice.tts.android.createPlaybackDriver
 import com.autovoice.dm.VoiceBusinessService
-import com.autovoice.voicebusiness.ContextCoordinator
-import com.autovoice.voicebusiness.ContextualInput
+import com.autovoice.business.ContextCoordinator
+import com.autovoice.business.ContextualInput
 import com.autovoice.dm.bindTo
 import com.autovoice.dm.effect.EffectDispatcher
 import com.autovoice.voicecore.DemoConfig

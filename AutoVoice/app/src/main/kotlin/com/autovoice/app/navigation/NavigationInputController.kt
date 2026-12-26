@@ -11,8 +11,8 @@ import com.autovoice.protocol.navigation.NavigationWire
 import com.autovoice.voicecore.Intent
 import com.autovoice.business.api.DialogueTask
 import com.autovoice.business.api.TaskKey
-import com.autovoice.voicebusiness.navigation.*
-import com.autovoice.voicebusiness.navigation.NavigationOperation as TripOperation
+import com.autovoice.business.navigation.*
+import com.autovoice.business.navigation.NavigationOperation as TripOperation
 import java.util.UUID
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Job

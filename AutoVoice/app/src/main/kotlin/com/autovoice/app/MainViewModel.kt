@@ -1,7 +1,7 @@
 package com.autovoice.app
 
 import com.autovoice.business.climate.ClimateAction
-import com.autovoice.voicebusiness.navigation.*
+import com.autovoice.business.navigation.*
 import com.autovoice.app.navigation.*
 
 import com.autovoice.dm.dialog.microphoneRoute
@@ -20,7 +20,7 @@ import com.autovoice.app.BuildConfig
 import com.autovoice.app.health.*
 import com.autovoice.dm.dialog.DialogueSnapshot
 import com.autovoice.dm.dialog.DialogueState
-import com.autovoice.voicebusiness.navigation.NavigationOperation as TripOperation
+import com.autovoice.business.navigation.NavigationOperation as TripOperation
 import com.autovoice.voicecore.DemoConfig
 import com.autovoice.voicecore.DecisionEntry
 import com.autovoice.voicecore.health.*
@@ -197,7 +197,7 @@ class MainViewModel internal constructor(
     internal val navigationRuntime = com.autovoice.app.navigation.NavigationRuntime(
         getApplication(), BuildConfig.AMAP_ANDROID_KEY,
         position = { vehicleContext.routeOriginPosition()?.let {
-            com.autovoice.voicebusiness.navigation.NavigationTarget("当前位置", it.latitude, it.longitude)
+            com.autovoice.business.navigation.NavigationTarget("当前位置", it.latitude, it.longitude)
         } },
         refreshPosition = { vehicleContext.refresh(forSavedAddress = true) },
         publish = { state ->

@@ -2,8 +2,8 @@ package com.autovoice.app.navigation
 
 import com.autovoice.business.api.AdoptedTurn
 import com.autovoice.navigation.*
-import com.autovoice.voicebusiness.navigation.*
-import com.autovoice.voicebusiness.navigation.NavigationOperation as TripOperation
+import com.autovoice.business.navigation.*
+import com.autovoice.business.navigation.NavigationOperation as TripOperation
 import com.autovoice.voicecore.GatewayMessage
 import com.google.gson.JsonParser
 import kotlinx.coroutines.runBlocking

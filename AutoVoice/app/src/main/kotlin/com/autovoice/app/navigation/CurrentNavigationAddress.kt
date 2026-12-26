@@ -3,8 +3,8 @@ package com.autovoice.app.navigation
 import android.content.Context
 import android.location.Geocoder
 import com.autovoice.business.vehicle.VehiclePosition
-import com.autovoice.voicebusiness.navigation.NavigationTarget
-import com.autovoice.voicebusiness.navigation.SavedNavigationPlace
+import com.autovoice.business.navigation.NavigationTarget
+import com.autovoice.business.navigation.SavedNavigationPlace
 import java.util.Locale
 
 /** Reverse geocoding supplies the display address. The confirmed GPS point remains the destination. */

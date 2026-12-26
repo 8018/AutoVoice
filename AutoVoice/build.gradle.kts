@@ -206,7 +206,7 @@ val verifyNavigationLaunchBoundary by tasks.registering(Test::class) {
     reports.junitXml.outputLocation.set(layout.buildDirectory.dir("test-results/$name"))
     reports.html.outputLocation.set(layout.buildDirectory.dir("reports/tests/$name"))
     useJUnitPlatform()
-    filter { includeTestsMatching("com.autovoice.voicebusiness.navigation.NavigationLaunchBoundaryTest") }
+    filter { includeTestsMatching("com.autovoice.business.navigation.NavigationLaunchBoundaryTest") }
     for (module in listOf("app", "business", "dm")) {
         inputs.files(fileTree("$module/src") { include("**/*.kt", "**/*.java") })
             .withPathSensitivity(PathSensitivity.RELATIVE)

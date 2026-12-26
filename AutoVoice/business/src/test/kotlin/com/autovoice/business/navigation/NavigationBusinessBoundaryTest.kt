@@ -1,4 +1,4 @@
-package com.autovoice.voicebusiness.navigation
+package com.autovoice.business.navigation
 
 import com.autovoice.business.api.BusinessCommand
 import com.autovoice.business.api.BusinessResult

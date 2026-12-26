@@ -1,14 +1,14 @@
 package com.autovoice.app
 
 import com.autovoice.app.navigation.*
-import com.autovoice.voicebusiness.navigation.NavigationPanel
+import com.autovoice.business.navigation.NavigationPanel
 import com.autovoice.business.api.AdoptedTurn
 import com.autovoice.common.GatewayProtocolSender
 import com.autovoice.common.GatewayBridge
 import com.autovoice.gatewayclient.*
 import com.autovoice.navigation.*
 import com.autovoice.protocol.navigation.NavigationWire
-import com.autovoice.voicebusiness.navigation.NavigationOperation
+import com.autovoice.business.navigation.NavigationOperation
 import com.autovoice.voicecore.*
 import com.google.gson.JsonObject
 import com.google.gson.JsonParser
@@ -25,7 +25,7 @@ class NavigationInputParityTest {
         inputs.capture("frozen")
         inputs.click(shown, "B")
         assertNull(inputs.summary())
-        val coordinator = com.autovoice.voicebusiness.ContextCoordinator(listOf(
+        val coordinator = com.autovoice.business.ContextCoordinator(listOf(
             com.autovoice.business.api.BusinessContextProvider(inputs::capturedSummary)))
         val snapshot = coordinator.freeze("frozen")
         assertEquals("navigation", snapshot["focus"])

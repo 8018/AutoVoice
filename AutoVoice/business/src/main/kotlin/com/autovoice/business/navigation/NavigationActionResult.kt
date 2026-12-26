@@ -1,4 +1,4 @@
-package com.autovoice.voicebusiness.navigation
+package com.autovoice.business.navigation
 
 enum class NavigationActionStatus {
     UNSUPPORTED, PENDING, ACCEPTED, SUCCEEDED, FAILED,

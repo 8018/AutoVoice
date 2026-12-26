@@ -103,6 +103,12 @@ class ClientArchitectureGuardTest {
                 packageToModules.getOrPut(match.groupValues[1]) { sortedSetOf() }.add(modulePath)
             }
 
+        assertTrue(packageToModules["com.autovoice.business.navigation"] == setOf(":business"),
+            "[ARCH-GUARD-A12] Remediation: keep navigation business logic in :business.")
+        assertTrue(packageToModules.keys.none { it == "com.autovoice.voicebusiness" ||
+            it.startsWith("com.autovoice.voicebusiness.") },
+            "[ARCH-GUARD-A12] Remediation: use com.autovoice.business or com.autovoice.dm.")
+
         val violations = packageToModules
             .filter { (pkg, modules) -> modules.size > 1 && pkg !in allowedSplits }
             .map { (pkg, modules) -> "$pkg -> $modules" }

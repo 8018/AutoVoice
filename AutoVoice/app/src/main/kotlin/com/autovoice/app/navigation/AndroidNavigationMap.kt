@@ -2,12 +2,12 @@ package com.autovoice.app.navigation
 
 import android.content.Context
 import android.view.View
-import com.autovoice.voicebusiness.navigation.MapStart
-import com.autovoice.voicebusiness.navigation.MapActiveTrip
-import com.autovoice.voicebusiness.navigation.MapTripIdentity
-import com.autovoice.voicebusiness.navigation.NavigationMapPort
-import com.autovoice.voicebusiness.navigation.NavigationTarget
-import com.autovoice.voicebusiness.navigation.PendingMapStart
+import com.autovoice.business.navigation.MapStart
+import com.autovoice.business.navigation.MapActiveTrip
+import com.autovoice.business.navigation.MapTripIdentity
+import com.autovoice.business.navigation.NavigationMapPort
+import com.autovoice.business.navigation.NavigationTarget
+import com.autovoice.business.navigation.PendingMapStart
 
 internal interface AndroidNavigationMap : NavigationMapPort {
     /** Release the UI and listeners without issuing an unverified stop. */

@@ -1,4 +1,4 @@
-package com.autovoice.voicebusiness.navigation
+package com.autovoice.business.navigation
 
 import com.autovoice.business.api.TaskKey
 import com.autovoice.navigation.Step

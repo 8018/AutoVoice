@@ -5,10 +5,10 @@ import com.autovoice.app.navigation.NavigationOutcome.FAILED
 import com.autovoice.app.navigation.NavigationOutcome.HANDED_OFF
 import com.autovoice.app.navigation.NavigationOutcome.SUCCEEDED
 import com.autovoice.app.navigation.NavigationOutcome.UNKNOWN
-import com.autovoice.voicebusiness.navigation.NavigationActionError
-import com.autovoice.voicebusiness.navigation.NavigationActionResult
-import com.autovoice.voicebusiness.navigation.NavigationActionStatus
-import com.autovoice.voicebusiness.navigation.NavigationTrip
+import com.autovoice.business.navigation.NavigationActionError
+import com.autovoice.business.navigation.NavigationActionResult
+import com.autovoice.business.navigation.NavigationActionStatus
+import com.autovoice.business.navigation.NavigationTrip
 import java.util.UUID
 
 internal data class ExternalRoute(

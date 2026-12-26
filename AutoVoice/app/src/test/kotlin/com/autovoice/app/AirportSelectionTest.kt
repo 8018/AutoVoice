@@ -2,9 +2,9 @@ package com.autovoice.app
 
 import com.autovoice.app.navigation.NavigationDispatch
 import com.autovoice.app.navigation.NavigationInputController
-import com.autovoice.voicebusiness.navigation.NavigationPanel
+import com.autovoice.business.navigation.NavigationPanel
 import com.autovoice.business.api.AdoptedTurn
-import com.autovoice.voicebusiness.navigation.*
+import com.autovoice.business.navigation.*
 import com.autovoice.voicecore.GatewayMessage
 import com.google.gson.JsonParser
 import kotlinx.coroutines.runBlocking
