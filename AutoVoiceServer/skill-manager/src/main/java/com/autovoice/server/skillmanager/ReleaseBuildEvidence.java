@@ -41,15 +41,37 @@ record ReleaseBuildEvidence(SkillPlatformStore store, PlatformManifests manifest
                 base.releaseSeq(), base.releaseId());
     }
 
-    // Only the very first publication can have this additional predecessor. Both
-    // initial artifacts must be intact and identical except for the attested build.
+    // At publication #1 a hot gateway may still hold the unbound migration or an older attested build.
     void addInitialPredecessors(String baseHash, List<String> accepted) {
         var base = manifests.parseManifest(store.setting("platform_initial_alignment", ""));
         if (base == null || !baseHash.equals(base.contentHash()) || !"manager".equals(base.instanceId())) return;
+        var original = verifiedBootstrap(base);
+        if (original != null && !accepted.contains(original)) accepted.add(original);
         for (var old : initialWitnesses()) {
             if ("initial".equals(old.releaseId()) && canRefreshInitialBuild(old, base)
                     && !accepted.contains(old.contentHash())) accepted.add(old.contentHash());
         }
+    }
+
+    // The first verified gateway supplies the runtime parameters absent from the
+    // migration. Never extend that exception to subsequent binary changes.
+    private String verifiedBootstrap(RuntimeManifest base) {
+        String hash = store.setting("platform_initial_bootstrap", "");
+        if (hash.isBlank() || base.releaseSeq() != 0 || !"initial".equals(base.releaseId())
+                || base.snapshotVersion() <= 0 || base.buildSha().isBlank()) return null;
+        try {
+            var migration = JSON.readValue(store.setting("platform_migration_v1", ""),
+                    SkillPlatformModel.MigrationReport.class);
+            if (migration == null || !migration.switchAllowed() || !hash.equals(migration.initialManifestHash()))
+                return null;
+            var old = manifests.parseManifest(store.setting("platform_manifest_by_hash_" + hash, ""));
+            return old != null && hash.equals(old.contentHash()) && "manager".equals(old.instanceId())
+                    && old.releaseSeq() == 0 && "initial".equals(old.releaseId())
+                    && old.snapshotVersion() == 0 && old.buildSha().isEmpty()
+                    && "candidate".equals(old.searchProvider()) && old.policy().isEmpty()
+                    && old.promptHash().equals(base.promptHash()) && old.chatPromptHash().equals(base.chatPromptHash())
+                    && old.catalogHash().equals(base.catalogHash()) ? hash : null;
+        } catch (IOException | RuntimeException invalid) { return null; }
     }
 
     List<RuntimeManifest> initialWitnesses() {

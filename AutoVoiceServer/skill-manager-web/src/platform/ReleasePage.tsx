@@ -3,7 +3,7 @@ import {
   confirmCandidate, getRelease, listReleases, recoverRelease, refreshRelease, retryRelease, rollbackCandidate,
   validateChat, type CandidateView, type ReleaseView, type WorkspaceView,
 } from '../platformApi'
-import BuildReconciliation, { buildAction } from './BuildReconciliation'
+import BuildReconciliation, { buildAction, permitsRecovery } from './BuildReconciliation'
 import RuntimeStatus from '../RuntimeStatus'
 import { Blockers, DataTable, JsonBlock, Notice, Pill, errorText, releaseStatusLabel, short, time } from './ui'
 
@@ -195,7 +195,7 @@ export default function ReleasePage({ workspace, targetReleaseSeq, onSelectRelea
       </section>
     </div>
 
-    {action && <BuildReconciliation key={[action.seq, action.kind, action.build, workspace.snapshot].join('/')}
+    {action && <BuildReconciliation key={[action.seq, action.kind, action.build, action.pending?.releaseId, workspace.snapshot].join('/')}
       action={action} workspace={workspace} busy={busy} setBusy={setBusy} onNavigate={onNavigate}
       onDone={async (message, row) => {
         if (row) updateRelease(row)
@@ -216,7 +216,7 @@ export default function ReleasePage({ workspace, targetReleaseSeq, onSelectRelea
         const check = chatChecks[hash]
         const recovery = candidate.candidate.changes?.recoveryBuild
         const paused = recovery != null
-          ? action?.kind !== 'recovery' || action.build !== recovery || action.seq !== candidate.candidate.baseReleaseSeq
+          ? !permitsRecovery(action, candidate.candidate)
           : frozen
         const confirmDisabled = blocked || paused || busy || !checks[hash]
         return <article className="p-card p-candidate" key={hash} aria-label={'候选 ' + hash.slice(0, 12)}>

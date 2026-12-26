@@ -131,28 +131,48 @@ class PublishedConnectionsTest extends SkillPlatformReleaseFixture {
         service.confirmCandidate(view.candidate().candidateHash(), new ConfirmRequest(true, key, key, "admin", "s", null));
     }
 
-    @Test void firstPublishBeforeNextPollSurvivesBinaryUpgrade() throws Exception {
+    @ParameterizedTest @ValueSource(ints = {0, 1, 2})
+    void firstPublishBeforeNextPollSurvivesBinaryUpgrade(int buildsBeforeFinal) throws Exception {
         var base = service.activeManifest();
         var business = service.promptForManifest(base, "business");
         var chat = service.promptForManifest(base, "chat");
         var old = RuntimeManifest.create("manager", "a".repeat(64), 1, 0, "ok", business, chat,
                 base.sources(), base.chatSources(), base.skills(), base.routes(), base.grants(), base.capabilities(),
                 base.bindings(), base.searchProvider(), base.policy(), base.model(), 0, "initial");
+        if (buildsBeforeFinal < 2) {
+            var migration = store.migrationReport();
+            old = service.manifestForHash(migration.initialManifestHash());
+            assertEquals("", old.buildSha());
+            assertEquals("candidate", old.searchProvider());
+            assertEquals(0, old.snapshotVersion());
+        }
         service.storeManifestArtifacts(old, business, chat);
         store.setSetting("platform_active_manifest", SkillPlatformModel.canonical(old));
         connect(true);
         try (var hot = registry()) {
             hot.refresh();
             assertEquals(old.contentHash(), hot.platformConfig().contentHash());
-            runtime.installation = RuntimeReceipt.from(hot.runtimeState(), "gw-east", "d".repeat(64),
+            if (buildsBeforeFinal > 0) {
+                runtime.installation = RuntimeReceipt.from(hot.runtimeState(), "gw-east", "d".repeat(64),
+                        base.searchProvider(), base.policy(), base.model());
+                service.alignInitialBaselineBuild();
+                assertEquals("d".repeat(64), service.activeManifest().buildSha());
+            }
+            runtime.installation = RuntimeReceipt.from(hot.runtimeState(), "gw-east", BUILD,
                     base.searchProvider(), base.policy(), base.model());
-            service.alignInitialBaselineBuild();
-            assertEquals("d".repeat(64), service.activeManifest().buildSha());
-            runtime.installation = receipt(hot);
+            observed = runtime.installation;
             service.alignInitialBaselineBuild();
             assertEquals(base.contentHash(), service.activeManifest().contentHash());
             assertTrue(service.activeManifest().managedForRuntime());
             assertEquals("manager", service.activeManifest().instanceId());
+            if (buildsBeforeFinal < 2) {
+                var evidence = new ReleaseBuildEvidence(store, new PlatformManifests(store, runtime));
+                var accepted = new ArrayList<String>();
+                store.setSetting("platform_initial_bootstrap", base.contentHash());
+                evidence.addInitialPredecessors(base.contentHash(), accepted);
+                assertFalse(accepted.contains(old.contentHash()));
+                store.setSetting("platform_initial_bootstrap", old.contentHash());
+            }
             assertEquals("active", verifier.status().state());
             pending();
             hot.refresh();

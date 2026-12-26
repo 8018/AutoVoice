@@ -238,7 +238,8 @@ final class PlatformManifests {
         }
         // First gateway handshake. Preserve the migrated catalogue and prompt artifacts,
         // even if drafts were saved while the gateway was offline.
-        if (installed.releaseSeq() != 0 || !installed.intact() || !"ok".equals(installed.lastRefreshStatus())
+        if (installed.releaseSeq() != 0 || installed.snapshotVersion() <= 0
+                || new PublishedConnections(store).revoked(active) || !installed.intact() || !"ok".equals(installed.lastRefreshStatus())
                 || !(installed.releaseId().isEmpty() || "initial".equals(installed.releaseId()))) return;
         String business = promptForManifest(active, "business");
         String chat = promptForManifest(active, "chat");
@@ -247,6 +248,12 @@ final class PlatformManifests {
                 active.grants(), active.capabilities(), active.bindings(), installed.searchProvider(),
                 installed.policy(), installed.model(), 0, "initial");
         storeManifestArtifacts(manifest, business, chat);
+        var migration = store.migrationReport();
+        if (migration != null && migration.switchAllowed()
+                && active.contentHash().equals(migration.initialManifestHash())) {
+            store.setSetting("platform_initial_bootstrap", active.contentHash());
+        }
+        store.setSetting("platform_initial_alignment", canonical(manifest));
         store.setSetting("platform_active_manifest", canonical(manifest));
     }
 }

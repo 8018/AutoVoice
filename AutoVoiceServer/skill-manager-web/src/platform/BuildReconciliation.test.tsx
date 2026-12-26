@@ -1,8 +1,8 @@
 import { render, screen, within } from '@testing-library/react'
 import userEvent from '@testing-library/user-event'
 import { afterEach, expect, it, vi } from 'vitest'
-import type { ReleaseView, WorkspaceView } from '../platformApi'
-import { buildAction } from './BuildReconciliation'
+import type { Candidate, ReleaseView, WorkspaceView } from '../platformApi'
+import { buildAction, permitsRecovery } from './BuildReconciliation'
 import ReleasePage from './ReleasePage'
 import ToolsPage from './ToolsPage'
 
@@ -49,6 +49,23 @@ it('requires the same complete cohort, baseline and exactly one server-authorize
     expect(buildAction({ ...row, liveHealth: { ...live, ...patch } as typeof live }, workspace)).toBeNull()
   }
   expect(buildAction(row, { ...workspace, desiredReleaseSeq: 3 })).toBeNull()
+})
+
+it('binds a pending upgrade recovery to the active baseline and observed parent', () => {
+  const pending = { ...row, seq: 3, parentSeq: 2, status: 'partial', releaseId: 'upgrade', baseHash: 'hash',
+    contentHash: 'new', liveHealth: { ...row.liveHealth!, targets: row.targets.map(t => ({ ...t, observedSeq: 3 })) } }
+  const current = { ...workspace, desiredReleaseSeq: 3, desiredReleaseId: 'upgrade', desiredContentHash: 'new' }
+  const action = buildAction(pending, current)
+  expect(action?.seq).toBe(2)
+  const draft = candidate('evaluated', build).candidate as unknown as Candidate
+  expect(permitsRecovery(action, draft)).toBe(false)
+  draft.dependency = { recoveryParentSeq: 3, recoveryParentId: 'upgrade', recoveryParentHash: 'new' }
+  expect(permitsRecovery(action, draft)).toBe(true)
+  expect(permitsRecovery(buildAction(row, workspace), draft)).toBe(false)
+  expect(buildAction({ ...pending, baseHash: 'other' }, current)).toBeNull()
+  expect(buildAction({ ...pending, liveHealth: { ...pending.liveHealth, availableBuild: build, recoveryBuild: '' } }, current)).toBeNull()
+  draft.dependency.recoveryParentId = 'other'
+  expect(permitsRecovery(action, draft)).toBe(false)
 })
 
 it('keeps ordinary candidates frozen and only permits the evaluated matching recovery', async () => {
