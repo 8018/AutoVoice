@@ -3,7 +3,7 @@ package com.autovoice.server.gateway;
 import com.autovoice.server.contracts.TtsProvider;
 import com.autovoice.server.contracts.invite.ProviderPricing;
 import com.autovoice.server.contracts.cost.CostLedger;
-import com.autovoice.server.contracts.cost.CostTicket;
+import com.autovoice.server.contracts.AttemptTicket;
 
 import com.autovoice.server.contracts.StageGate;
 
@@ -48,7 +48,7 @@ final class GatewayOperation implements TtsProvider.Meter, AutoCloseable {
         return () -> ticket.settle(amount);
     }
 
-    @Override public CostTicket reserve(CostLedger.Quote quote) {
+    @Override public AttemptTicket reserve(AttemptTicket.Reservation quote) {
         start();
         var ticket = owner.reserve(quote);
         start();

@@ -56,7 +56,7 @@ public record FunctionTool(String name, String description, String parametersJso
         Binding bind(String endpoint, Map<String, FunctionTool> tools, Source source);
 
         /** Invoked only after normal tool lookup, scope checks and acquisition of a snapshot lease. */
-        interface Invocation {
+        interface Invocation extends SessionContext.Attribute {
             String ATTR = "toolInvocation";
             static Invocation from(SessionContext context) {
                 return context != null && context.attrs().get(ATTR) instanceof Invocation i ? i : null;

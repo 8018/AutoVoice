@@ -13,11 +13,11 @@ class ProviderPricingTest {
                 new Usage(10,3,11,null,null), new Usage(10,3,-1,null,null),
                 new Usage(10,3,4,5,13), new Usage(10,3,4,6,12),
                 new Usage(Integer.MAX_VALUE,1,0,null,Integer.MIN_VALUE)}) {
-            ProviderPricing.settleDeepSeek(charges::add, usage);
+            ProviderPricing.settleDeepSeek(receipt -> charges.add((Amount) receipt), usage);
         }
         assertTrue(charges.isEmpty());
-        ProviderPricing.settleDeepSeek(charges::add, new Usage(10,3,4,6,13));
-        ProviderPricing.settleDeepSeek(charges::add, new Usage(10,3,null,null,null));
+        ProviderPricing.settleDeepSeek(receipt -> charges.add((Amount) receipt), new Usage(10,3,4,6,13));
+        ProviderPricing.settleDeepSeek(receipt -> charges.add((Amount) receipt), new Usage(10,3,null,null,null));
         assertEquals(36160L, charges.getFirst().nanos());
         assertEquals(44000L, charges.getLast().nanos());
     }

@@ -50,7 +50,7 @@ public record Reply(String kind, String text, String speakText, String mime, byt
     @Override public byte[] data() { return data == null ? null : data.clone(); }
 
     public Reply {
-        if (data != null) data = data.clone();
+        data = data == null ? null : data.clone();
         // Keep the original factories' mutually exclusive payloads on direct construction too.
         boolean valid = switch (kind) {
             case "dialogue" -> dialogue != null && navigation == null && candidate == null;

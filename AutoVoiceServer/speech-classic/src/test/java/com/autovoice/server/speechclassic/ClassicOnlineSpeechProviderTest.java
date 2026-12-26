@@ -1,7 +1,7 @@
 package com.autovoice.server.speechclassic;
 
 import com.autovoice.server.contracts.StageGate;
-import com.autovoice.server.contracts.cost.CostTicket;
+import com.autovoice.server.contracts.AttemptTicket;
 import com.autovoice.server.contracts.cost.CostLedger;
 import com.autovoice.server.contracts.Intent;
 import com.autovoice.server.contracts.BusinessDialogue;
@@ -35,9 +35,10 @@ class ClassicOnlineSpeechProviderTest {
         var receipts = new ArrayList<CostLedger.Amount>();
         var gate = new StageGate() {
             public boolean tryStart() { return true; }
-            public CostTicket reserve(CostLedger.Quote quote) {
+            public AttemptTicket reserve(AttemptTicket.Reservation reservation) {
+                var quote = (CostLedger.Quote) reservation;
                 assertEquals(new CostLedger.Quote(CostLedger.Service.XFYUN_ASR, 20_000_000, 1), quote);
-                return receipts::add;
+                return amount -> receipts.add((CostLedger.Amount) amount);
             }
         };
         var provider = new ClassicOnlineSpeechProvider((pcm, ctx) -> "测试", (text, ctx) -> {

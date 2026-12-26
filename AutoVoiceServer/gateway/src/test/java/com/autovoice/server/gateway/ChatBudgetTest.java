@@ -7,7 +7,7 @@ import com.autovoice.server.contracts.cost.DeviceIdentity;
 import com.autovoice.server.contracts.invite.VoiceAccess;
 import com.autovoice.server.contracts.cost.CostLedger.Amount;
 import com.autovoice.server.contracts.cost.CostLedger.Quote;
-import com.autovoice.server.contracts.cost.CostTicket;
+import com.autovoice.server.contracts.AttemptTicket;
 import org.junit.jupiter.api.Test;
 
 import java.util.ArrayList;
@@ -20,6 +20,31 @@ import static com.autovoice.server.contracts.cost.CostLedger.Service.*;
 import static org.junit.jupiter.api.Assertions.*;
 
 class ChatBudgetTest {
+    @Test void unrecognizedMeteringMessagesCannotReachTheLedger() {
+        var quotes = new ArrayList<Quote>();
+        var settled = new ArrayList<Amount>();
+        var ledger = new VoiceAccess() {
+            public DeviceIdentity consume(String ticket, String device) { throw new AssertionError(); }
+            public boolean active(DeviceIdentity id) { return true; }
+            public boolean charge(DeviceIdentity id, long ms, long units) { throw new AssertionError(); }
+            public boolean reserve(DeviceIdentity id, String attempt, Quote quote) { return quotes.add(quote); }
+            public void settle(String attempt, Amount amount) { settled.add(amount); }
+        };
+        try (var timer = Executors.newSingleThreadScheduledExecutor()) {
+            var lease = new VoiceLease(ledger, new DeviceIdentity("m","d",1,"key"), reason -> fail(reason), timer);
+            try {
+                assertThrows(StageGate.Revoked.class, () -> lease.reserve(new AttemptTicket.Reservation() {}));
+                var valid = new Quote(CHAT_OPEN, 1, 1);
+                var ticket = lease.reserve(valid);
+                assertEquals(List.of(valid), quotes);
+                assertThrows(StageGate.Revoked.class, () -> ticket.settle(new AttemptTicket.Receipt() {}));
+                assertTrue(settled.isEmpty());
+            } finally {
+                lease.stop();
+            }
+        }
+    }
+
     @Test void unitPerMinuteIndependentAsrAndOnlyOneIncludedAnswer() {
         var quotes = new ArrayList<Quote>();
         var settled = new ArrayList<Integer>();
@@ -112,7 +137,7 @@ class ChatBudgetTest {
     @Test void noReservationNoSegment() {
         var budget = new ChatBudget(quote -> {
             if (quote.service() == CHAT_OPEN) throw new StageGate.Revoked();
-            return CostTicket.FREE;
+            return AttemptTicket.FREE;
         });
         assertThrows(StageGate.Revoked.class, () -> budget.begin(CHAT_OPEN));
         assertFalse(budget.accept(1));

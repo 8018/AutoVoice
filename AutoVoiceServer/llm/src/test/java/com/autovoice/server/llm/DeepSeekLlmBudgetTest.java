@@ -1,7 +1,7 @@
 package com.autovoice.server.llm;
 
 import com.autovoice.server.contracts.StageGate;
-import com.autovoice.server.contracts.cost.CostTicket;
+import com.autovoice.server.contracts.AttemptTicket;
 import com.autovoice.server.contracts.cost.CostLedger;
 import static org.junit.jupiter.api.Assertions.*;
 
@@ -33,7 +33,10 @@ class DeepSeekLlmBudgetTest {
         var gate = new StageGate() {
             public boolean tryStart() { return true; }
             public boolean tryPaidStart() { throw new AssertionError("duplicate unit"); }
-            public CostTicket reserve(CostLedger.Quote q) { quotes.add(q); return amounts::add; }
+            public AttemptTicket reserve(AttemptTicket.Reservation reservation) {
+                quotes.add((CostLedger.Quote) reservation);
+                return amount -> amounts.add((CostLedger.Amount) amount);
+            }
         };
         try (var server = new MockWebServer()) {
             server.start();

@@ -1,7 +1,7 @@
 package com.autovoice.server.gateway;
 
 import com.autovoice.server.contracts.cost.CostLedger;
-import com.autovoice.server.contracts.cost.CostTicket;
+import com.autovoice.server.contracts.AttemptTicket;
 import com.autovoice.server.contracts.StageGate;
 
 import com.autovoice.server.contracts.cost.DeviceIdentity;
@@ -71,15 +71,19 @@ final class VoiceLease {
         return false;
     }
 
-    CostTicket reserve(CostLedger.Quote quote) {
+    AttemptTicket reserve(AttemptTicket.Reservation quote) {
         if (timer.isCancelled()) throw new StageGate.Revoked();
         String attempt = java.util.UUID.randomUUID().toString();
         VoiceAccess ledger = access; // never capture the socket in a late receipt
         String reason;
         try {
-            if (ledger.reserve(identity, attempt, quote)) {
+            if (!(quote instanceof CostLedger.Quote priced)) throw new StageGate.Revoked();
+            if (ledger.reserve(identity, attempt, priced)) {
                 if (timer.isCancelled()) throw new StageGate.Revoked();
-                return amount -> ledger.settle(attempt, amount);
+                return receipt -> {
+                    if (!(receipt instanceof CostLedger.Amount amount)) throw new StageGate.Revoked();
+                    ledger.settle(attempt, amount);
+                };
             }
             reason = ledger.active(identity) ? "QUOTA_EXCEEDED" : "DEVICE_REVOKED";
         } catch (StageGate.Revoked cancelled) {

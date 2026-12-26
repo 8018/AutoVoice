@@ -3,7 +3,7 @@ package com.autovoice.server.navigationcap;
 import com.autovoice.server.businesscatalog.context.LocationContextEnricher;
 
 import com.autovoice.server.contracts.StageGate;
-import com.autovoice.server.contracts.cost.CostTicket;
+import com.autovoice.server.contracts.AttemptTicket;
 import com.autovoice.server.contracts.cost.CostLedger;
 import com.autovoice.server.contracts.*;
 import com.fasterxml.jackson.databind.ObjectMapper;
@@ -25,10 +25,11 @@ class MapStageBoundaryTest {
         var receipts = new java.util.ArrayList<CostLedger.Amount>();
         var gate = new StageGate() {
             public boolean tryStart() { return true; }
-            public CostTicket reserve(CostLedger.Quote quote) {
+            public AttemptTicket reserve(AttemptTicket.Reservation reservation) {
+                var quote = (CostLedger.Quote) reservation;
                 assertEquals(1, quote.modelUnits());
                 services.add(quote.service());
-                return receipts::add;
+                return amount -> receipts.add((CostLedger.Amount) amount);
             }
         };
         try (var server = new okhttp3.mockwebserver.MockWebServer()) {

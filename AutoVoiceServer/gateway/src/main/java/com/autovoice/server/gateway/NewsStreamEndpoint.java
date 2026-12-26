@@ -1,8 +1,8 @@
 package com.autovoice.server.gateway;
 
 import com.autovoice.server.businesscatalog.NewsSlot;
-import com.autovoice.server.contracts.cost.CostLedger;
-import com.autovoice.server.contracts.cost.CostTicket;
+import com.autovoice.server.contracts.invite.ProviderPricing;
+import com.autovoice.server.contracts.AttemptTicket;
 import java.util.LinkedHashMap;
 import java.util.Map;
 import java.util.concurrent.Executor;
@@ -14,7 +14,7 @@ final class NewsStreamEndpoint implements NewsSlot {
     private final Consumer<Map<String,Object>> send;
     private final AtomicBoolean started = new AtomicBoolean();
     private volatile Generation task;
-    private CostTicket ticket = CostTicket.FREE;
+    private AttemptTicket ticket = AttemptTicket.FREE;
 
     private volatile Runnable cancel;
     private volatile boolean armed;
@@ -32,8 +32,9 @@ final class NewsStreamEndpoint implements NewsSlot {
         return true;
     }
 
-    void reserve(java.util.function.Function<CostLedger.Quote, CostTicket> reserve) {
-        ticket = reserve.apply(task.quote());
+    void reserve(java.util.function.Function<AttemptTicket.Reservation, AttemptTicket> reserve) {
+        var quote = task.quote();
+        ticket = reserve.apply(quote == null ? ProviderPricing.NEWS : quote);
     }
 
     boolean active() { return armed && permit.allowsOutput(); }

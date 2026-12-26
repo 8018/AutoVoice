@@ -20,12 +20,17 @@ public record RuntimeManifest(int schemaVersion, String instanceId, String build
         List<Skill> skills, List<SkillRoute> routes, List<SkillGrant> grants,
         List<CapabilityDescriptor> capabilities, List<Binding> bindings,
         String searchProvider, Map<String,Integer> policy, String model, long releaseSeq, String releaseId) {
+    @java.lang.annotation.Retention(java.lang.annotation.RetentionPolicy.RUNTIME)
+    @com.fasterxml.jackson.annotation.JacksonAnnotationsInside
+    @com.fasterxml.jackson.annotation.JsonInclude(com.fasterxml.jackson.annotation.JsonInclude.Include.NON_NULL)
+    @interface OmitNull {}
+
     public static final int SCHEMA_VERSION = 3;
     private static final ObjectMapper JSON = new ObjectMapper().enable(SerializationFeature.ORDER_MAP_ENTRIES_BY_KEYS);
 
     public record Source(String id, long revision, String scope, List<String> declarations,
                          List<FunctionTool> tools, boolean connected, List<String> features,
-                         @com.fasterxml.jackson.annotation.JsonInclude(com.fasterxml.jackson.annotation.JsonInclude.Include.NON_NULL)
+                         @OmitNull
                          String kind) {
         public Source {
             declarations = declarations == null ? null : List.copyOf(declarations);
@@ -74,7 +79,7 @@ public record RuntimeManifest(int schemaVersion, String instanceId, String build
     /** One active configurable skill revision. Built-in code abilities are declared read-only. */
     public record Skill(String id, long revision, String range, String name, String instructions,
                         List<SkillTool> bindings, boolean builtin,
-                        @com.fasterxml.jackson.annotation.JsonInclude(com.fasterxml.jackson.annotation.JsonInclude.Include.NON_NULL)
+                        @OmitNull
                         SkillRouter.RoutingSpec routing) {
         public Skill {
             bindings = bindings == null ? List.of() : List.copyOf(bindings);

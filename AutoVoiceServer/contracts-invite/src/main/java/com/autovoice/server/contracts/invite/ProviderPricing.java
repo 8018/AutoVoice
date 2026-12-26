@@ -1,6 +1,6 @@
 package com.autovoice.server.contracts.invite;
 
-import com.autovoice.server.contracts.cost.CostTicket;
+import com.autovoice.server.contracts.AttemptTicket;
 
 import com.autovoice.server.contracts.StageGate;
 import com.autovoice.server.contracts.cost.CostLedger.*;
@@ -9,6 +9,8 @@ import com.autovoice.server.contracts.cost.CostLedger.*;
 public final class ProviderPricing {
     private ProviderPricing() {}
 
+    public static final int DEEP_SEEK_MAX_OUTPUT = 2048;
+    public static final Quote NEWS = new Quote(Service.NEWS, 100_000_000L, 1);
     public static final Quote TRAVEL = new Quote(Service.TRAVEL, 100_000_000L, 1);
     public static final Quote ASR = new Quote(Service.XFYUN_ASR, 20_000_000, 1);
     public static final Quote MAP = new Quote(Service.AMAP, 3_000_000, 1);
@@ -24,7 +26,7 @@ public final class ProviderPricing {
         return new Amount(chars * 100_000, 0, 0, 0, 0, chars, 1);
     }
 
-    public static CostTicket reserveSpeech(StageGate gate, Amount amount) {
+    public static AttemptTicket reserveSpeech(StageGate gate, Amount amount) {
         return gate.reserve(new Quote(Service.SAMBERT, Math.max(1, amount.nanos()), 1));
     }
 
@@ -34,6 +36,11 @@ public final class ProviderPricing {
         if (bytes <= 0 || bytes > 256 * 1024 || maxOutput <= 0 || maxOutput > 4096)
             throw new IllegalArgumentException("model request exceeds local limit");
         return new Quote(Service.DEEPSEEK, (bytes + 1024L) * 2000 + maxOutput * 8000L, 1);
+    }
+
+    public static Quote deepSeekFor(Service service, int bytes) {
+        var model = deepSeek(bytes, DEEP_SEEK_MAX_OUTPUT);
+        return new Quote(service, model.ceilingNanos(), model.modelUnits());
     }
 
     /** Optional counters are absent only when the provider omitted the field. */
@@ -48,7 +55,7 @@ public final class ProviderPricing {
         }
     }
 
-    public static void settleDeepSeek(CostTicket ticket, Usage usage) {
+    public static void settleDeepSeek(AttemptTicket ticket, Usage usage) {
         if (usage == null) return;
         int input = usage.input();
         int output = usage.output();

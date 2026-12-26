@@ -1,7 +1,7 @@
 package com.autovoice.server.skillmcp;
 
 import com.autovoice.server.contracts.StageGate;
-import com.autovoice.server.contracts.cost.CostTicket;
+import com.autovoice.server.contracts.AttemptTicket;
 import com.autovoice.server.contracts.cost.CostLedger;
 import static org.junit.jupiter.api.Assertions.*;
 
@@ -17,9 +17,10 @@ class McpToolSessionTest {
         var receipts = new java.util.ArrayList<CostLedger.Amount>();
         var gate = new StageGate() {
             public boolean tryStart() { return true; }
-            public CostTicket reserve(CostLedger.Quote quote) {
+            public AttemptTicket reserve(AttemptTicket.Reservation reservation) {
+                var quote = (CostLedger.Quote) reservation;
                 assertEquals(new CostLedger.Quote(CostLedger.Service.MCP, 50_000_000, 1), quote);
-                return receipts::add;
+                return amount -> receipts.add((CostLedger.Amount) amount);
             }
         };
         try (var fake = new FakeMcpServer();

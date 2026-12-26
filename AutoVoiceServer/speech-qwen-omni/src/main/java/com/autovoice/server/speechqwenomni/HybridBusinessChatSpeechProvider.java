@@ -400,7 +400,7 @@ public final class HybridBusinessChatSpeechProvider
         }
         RealtimeChatSink controlled = new RealtimeChatSink() {
             @Override public boolean metered() { return sink.metered(); }
-            @Override public com.autovoice.server.contracts.cost.CostTicket reserveResponse() {
+            @Override public com.autovoice.server.contracts.AttemptTicket reserveResponse() {
                 return sink.reserveResponse();
             }
             @Override public void onUserTranscript(String text, boolean isFinal) {

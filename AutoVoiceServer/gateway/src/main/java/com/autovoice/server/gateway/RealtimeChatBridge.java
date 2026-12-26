@@ -2,7 +2,7 @@ package com.autovoice.server.gateway;
 
 import com.autovoice.server.contracts.StageGate;
 import com.autovoice.server.contracts.cost.CostLedger.Service;
-import com.autovoice.server.contracts.cost.CostTicket;
+import com.autovoice.server.contracts.AttemptTicket;
 
 import com.autovoice.server.contracts.Intent;
 import com.autovoice.server.businesscatalog.speech.RealtimeChatProvider;
@@ -265,7 +265,7 @@ final class RealtimeChatBridge implements AutoCloseable {
             if (connection.invited || connection.lease != null) {
                 generation.budget = new ChatBudget(quote -> {
                     if (!live(generation)) throw new StageGate.Revoked();
-                    CostTicket ticket = connection.reserve(quote);
+                    AttemptTicket ticket = connection.reserve(quote);
                     if (!live(generation)) throw new StageGate.Revoked();
                     return ticket;
                 });
@@ -329,9 +329,9 @@ final class RealtimeChatBridge implements AutoCloseable {
         return new RealtimeChatSink() {
             @Override public boolean metered() { return generation.budget != null; }
 
-            @Override public CostTicket reserveResponse() {
+            @Override public AttemptTicket reserveResponse() {
                 if (!live(generation)) throw new StageGate.Revoked();
-                return metered() ? generation.budget.response() : CostTicket.FREE;
+                return metered() ? generation.budget.response() : AttemptTicket.FREE;
             }
 
             private String responseSegment;
