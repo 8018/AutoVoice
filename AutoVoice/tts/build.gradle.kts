@@ -8,7 +8,6 @@ dependencies {
     api(project(":tts:api"))
     implementation(project(":common:api"))
     implementation(libs.coroutines.core)
-    testImplementation(project(":common"))
     testImplementation(libs.junit)
     testImplementation(libs.coroutines.test)
 }

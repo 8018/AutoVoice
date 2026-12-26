@@ -43,7 +43,26 @@ gradle.projectsEvaluated {
         }
         return
     }
-    def target = root.project(':business')
+    def probe = System.getenv('ANDROID_PROBE')
+    def target = root.project(System.getenv('ANDROID_MODULE'))
+    if (probe == 'test-compile' || probe == 'test-runtime') {
+        target.dependencies.add(probe == 'test-compile' ? 'testCompileOnly' : 'testRuntimeOnly',
+            target.project(':common'))
+        return
+    }
+    if (probe == 'test-transitive') {
+        // Only the test variant re-exports :common. Its direct dependency is an allowed API.
+        def api = root.project(':common:api')
+        api.configurations.create('probeRuntime') { canBeResolved = false }
+        api.dependencies.add('probeRuntime', root.project(':common'))
+        target.dependencies.add('testRuntimeOnly', target.dependencies.project(
+            path: api.path, configuration: 'probeRuntime'))
+        return
+    }
+    if (probe == 'test-network') {
+        target.dependencies.add('testRuntimeOnly', 'com.squareup.okhttp3:mockwebserver:4.12.0')
+        return
+    }
     def lib = target.dependencies.create('com.squareup.okhttp3:okhttp:4.12.0')
     if (System.getenv('ANDROID_PROBE') == 'coordinate') {
         target.dependencies.add('implementation', lib)
@@ -55,11 +74,17 @@ gradle.projectsEvaluated {
     }
 }
 `);
-  for (const [probe, expected] of [["ports", null], ["coordinate", "A07"], ["file", "A04"]]) {
+  for (const [probe, expected, target = ":business", configuration = ""] of [
+    ["ports", null], ["coordinate", "A07"], ["file", "A04"],
+    ["test-compile", "A06", ":business", "testCompileClasspath"],
+    ["test-runtime", "A06", ":tts", "testRuntimeClasspath"],
+    ["test-transitive", "A06", ":business", "testRuntimeClasspath"],
+    ["test-network", "A07", ":business", "testRuntimeClasspath"],
+  ]) {
     const args = [expected ? "verifyModuleGraph" : "verifyPortConsumers", "-I", dir.slice(cwd.length) + "/negative.gradle", "-PuseIflytekStub=true",
       "--console=plain", "--max-workers=2"];
     const result = spawnSync(win ? "cmd.exe" : "./gradlew", win ? ["/d", "/c", "gradlew.bat", ...args] : args,
-      { cwd, encoding: "utf8", env: { ...process.env, ANDROID_PROBE: probe, CONSUMER_OUT: dir } });
+      { cwd, encoding: "utf8", env: { ...process.env, ANDROID_PROBE: probe, ANDROID_MODULE: target, CONSUMER_OUT: dir } });
     const output = result.stdout + result.stderr;
     if (!expected) {
       if (result.status !== 0) throw new Error(output);
@@ -67,7 +92,7 @@ gradle.projectsEvaluated {
       continue;
     }
     if (result.status !== 1 || !output.split("\n").some(
-      line => line.includes("[ARCH-GUARD-" + expected + "]") && line.includes(":business"))) {
+      line => line.includes("[ARCH-GUARD-" + expected + "]") && line.includes(target + " (" + configuration))) {
       throw new Error(probe + " failed to trigger " + expected + "\n" + output);
     }
     console.log(probe + " rejected by " + expected);
