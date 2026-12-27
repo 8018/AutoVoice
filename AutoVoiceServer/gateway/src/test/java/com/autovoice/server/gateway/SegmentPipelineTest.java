@@ -20,7 +20,6 @@ import com.autovoice.server.contracts.SlotValue;
 import com.autovoice.server.contracts.telemetry.TelemetryEvent;
 import com.autovoice.server.contracts.telemetry.TelemetryRecorder;
 import com.autovoice.server.contracts.telemetry.TelemetryStages;
-import com.autovoice.server.nlu.NluService;
 import com.autovoice.server.speechclassic.ClassicOnlineSpeechProvider;
 import com.autovoice.server.speechqwenomni.BusinessSpeechDelegate;
 import com.autovoice.server.speechqwenomni.HybridBusinessChatSpeechProvider;
@@ -63,7 +62,7 @@ class SegmentPipelineTest {
             }
             public String id(){return "failure-test";}
         };
-        var pipeline=new SegmentPipeline(provider,arbiter(),input -> offlineRaw.thenApply(raw -> Optional.empty()), sink,recorder);
+        var pipeline=new SegmentPipeline(provider,arbiter(),(turnId, input, context) -> offlineRaw.thenApply(raw -> Optional.empty()), sink,recorder);
         var audio=new OnlineAudioSink(){
             public void onStart(int rate,int channels,String encoding){audioEvents.add("start");}
             public void onChunk(byte[] pcm){audioEvents.add("chunk");}
@@ -149,17 +148,17 @@ class SegmentPipelineTest {
     }
 
     /** 模拟 NLU 返回优先候选。 */
-    static NluService offline(String text) {
-        return input -> java.util.concurrent.CompletableFuture.completedFuture(
+    static TurnRecognizer offline(String text) {
+        return (turnId, input, context) -> java.util.concurrent.CompletableFuture.completedFuture(
                 java.util.Optional.of(new com.autovoice.server.contracts.NluHit(input,
                     com.autovoice.server.contracts.Intent.of("1.0", "climate", "power_on", java.util.Map.of(), 1.0, "rexuninlu", null))));
     }
 
-    static NluService offlineMiss() {
-        return NluService.NONE;
+    static TurnRecognizer offlineMiss() {
+        return TurnRecognizer.NONE;
     }
 
-    SegmentPipeline pipeline(AsrProvider asr, NluService offline) {
+    SegmentPipeline pipeline(AsrProvider asr, TurnRecognizer offline) {
         return new SegmentPipeline(new ClassicOnlineSpeechProvider(asr, llmAction()), arbiter(),
                 offline, sink, recorder);
     }
@@ -180,7 +179,7 @@ class SegmentPipelineTest {
             llmText.complete(text);
             return llmReply;
         });
-        var pipeline = new SegmentPipeline(online, arbiter(), text -> {
+        var pipeline = new SegmentPipeline(online, arbiter(), (turnId, text, turnContext) -> {
             nluText.complete(text);
             return nluReply;
         }, sink, recorder);
@@ -347,7 +346,7 @@ class SegmentPipelineTest {
             for (var reply : List.of(Reply.ofAction(windowIntent(), "车窗已打开"),
                     Reply.ofAudio("audio/wav", PCM, "车窗已打开", windowIntent()))) {
                 var candidate = CompletableFuture.completedFuture(new OnlineSpeechResult(reply, "打开车窗"));
-                NluService nlu = text -> "打开空调。".equals(text)
+                TurnRecognizer nlu = (turnId, text, context) -> "打开空调。".equals(text)
                         ? new CompletableFuture<>() : CompletableFuture.completedFuture(Optional.empty());
                 var pipeline = new SegmentPipeline(online(candidate), arbiter(), nlu, sink, recorder);
                 var result = pipeline.handleSegment(PCM, CTX, "turn", "seg", OnlineAudioSink.NOOP,
@@ -468,7 +467,7 @@ class SegmentPipelineTest {
     @Test
     void s2sChunksStayBehindCloudGateUntilOfflineMissIsKnown() throws Exception {
         CompletableFuture<Optional<String>> offlineRaw = new CompletableFuture<>();
-        NluService delayedOffline = input -> offlineRaw.thenApply(raw -> Optional.empty());
+        TurnRecognizer delayedOffline = (turnId, input, context) -> offlineRaw.thenApply(raw -> Optional.empty());
         List<String> audioEvents = new java.util.concurrent.CopyOnWriteArrayList<>();
         OnlineSpeechProvider streaming = new OnlineSpeechProvider() {
             @Override public CompletableFuture<OnlineSpeechResult> process(
@@ -505,7 +504,7 @@ class SegmentPipelineTest {
     @Test
     void s2sChunksReleaseWhenCloudArbiterGraceExpires() {
         CompletableFuture<Optional<String>> offlineRaw = new CompletableFuture<>();
-        NluService delayedOffline = input -> offlineRaw.thenApply(raw -> Optional.empty());
+        TurnRecognizer delayedOffline = (turnId, input, context) -> offlineRaw.thenApply(raw -> Optional.empty());
         List<String> audioEvents = new java.util.concurrent.CopyOnWriteArrayList<>();
         OnlineSpeechProvider streaming = new OnlineSpeechProvider() {
             @Override public CompletableFuture<OnlineSpeechResult> process(
@@ -615,7 +614,7 @@ class SegmentPipelineTest {
         };
         RaceArbiter arb = arbiter();
         CompletableFuture<Optional<String>> offlineRaw = new CompletableFuture<>();
-        NluService pendingOffline = input -> offlineRaw.thenApply(raw -> Optional.empty());
+        TurnRecognizer pendingOffline = (turnId, input, context) -> offlineRaw.thenApply(raw -> Optional.empty());
         SegmentPipeline p = new SegmentPipeline(hung, arb, pendingOffline, sink, recorder);
         CompletableFuture<Void> stopWaiting = new CompletableFuture<>();
 
@@ -636,7 +635,7 @@ class SegmentPipelineTest {
     void stopWaitingNeverReleasesBufferedAudioPastGate() throws Exception {
         // 输出权限撤销后，即使在线候选自行完成，缓冲音频也永不过仲裁门。
         CompletableFuture<Optional<String>> offlineRaw = new CompletableFuture<>();
-        NluService delayedOffline = input -> offlineRaw.thenApply(raw -> Optional.empty());
+        TurnRecognizer delayedOffline = (turnId, input, context) -> offlineRaw.thenApply(raw -> Optional.empty());
         List<String> audioEvents = new java.util.concurrent.CopyOnWriteArrayList<>();
         CountDownLatch entered = new CountDownLatch(1);
         OnlineSpeechProvider streaming = new OnlineSpeechProvider() {
@@ -684,7 +683,7 @@ class SegmentPipelineTest {
 
     @Test
     void asrFailureCannotStartNlu() {
-        var p = pipeline(asrFails(), input -> { throw new AssertionError("no ASR final"); });
+        var p = pipeline(asrFails(), (turnId, input, context) -> { throw new AssertionError("no ASR final"); });
         assertNull(p.handleSegment(PCM, CTX, "u-1").intent());
         assertEquals("asr_failed_fallback", log.get(0).reason());
     }
@@ -704,7 +703,7 @@ class SegmentPipelineTest {
     @Test
     void asrFailureOfflineSlowTimesOutFallsBack() {
         // ASR 失败 + 离线在 ASR_FAIL_WAIT 之后才到 → 窗口超时，仍走 asr_failed_fallback
-        NluService slowOffline = input -> new CompletableFuture<>();
+        TurnRecognizer slowOffline = (turnId, input, context) -> new CompletableFuture<>();
         SegmentPipeline p = pipeline(asrFails(), slowOffline);
         SegmentPipeline.SegmentResult r = p.handleSegment(PCM, CTX, "u-1");
         assertEquals("asr_failed_fallback", log.get(0).reason());

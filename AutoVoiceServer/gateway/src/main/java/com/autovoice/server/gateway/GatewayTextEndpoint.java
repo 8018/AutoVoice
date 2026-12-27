@@ -72,12 +72,12 @@ final class GatewayTextEndpoint {
 
     SegmentPipeline.SegmentResult process(TextRequest request, SessionContext context,
                                           CompletableFuture<?> stopWaiting, OnlineAudioSink sink) {
-        return process(request, context, stopWaiting, sink, com.autovoice.server.nlu.NluService.NONE, null, null);
+        return process(request, context, stopWaiting, sink, TurnRecognizer.NONE, null, null);
     }
 
     SegmentPipeline.SegmentResult process(TextRequest request, SessionContext context,
             CompletableFuture<?> stopWaiting, OnlineAudioSink sink,
-            com.autovoice.server.nlu.NluService nlu, com.autovoice.server.arbitration.RaceArbiter arbiter,
+            TurnRecognizer nlu, com.autovoice.server.arbitration.RaceArbiter arbiter,
             TurnDeadline deadline) {
         if (stopWaiting.isDone()) return null;
         long start = System.nanoTime();

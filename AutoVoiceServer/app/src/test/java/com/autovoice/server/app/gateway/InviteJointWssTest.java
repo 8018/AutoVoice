@@ -26,7 +26,7 @@ import com.autovoice.server.contracts.*;
 import com.autovoice.server.contracts.invite.*;
 import com.autovoice.server.contracts.telemetry.NoopTelemetryRecorder;
 import com.autovoice.server.llm.DeepSeekLlmProvider;
-import com.autovoice.server.nlu.NluService;
+import com.autovoice.server.gateway.TurnRecognizer;
 import com.autovoice.server.session.SessionRegistry;
 import com.autovoice.server.speechclassic.ClassicOnlineSpeechProvider;
 import com.autovoice.server.ttsgateway.RemoteTtsProvider;
@@ -149,7 +149,7 @@ class InviteJointWssTest implements VoiceAccess {
                 () -> List.of(new FunctionTool("poi_search", "lookup", "{\"type\":\"object\"}",
                         ToolExecutionTraits.INDEPENDENT_QUERY)), 5000, (name, args) -> "local", null);
         gateway = new VoiceGatewayHandler(new ClassicOnlineSpeechProvider((pcm, ctx) -> "test", model),
-                com.autovoice.server.ttsgateway.TtsFixture.remote(http, url("/tts")), NluService.NONE, registry,
+                com.autovoice.server.ttsgateway.TtsFixture.remote(http, url("/tts")), TurnRecognizer.NONE, registry,
                 GatewayOptions.builder().voiceAccess(this).authEnabled(true).connectionQuota(quota)
                         .routePreview(new Preview()).build());
         var handler = new WebSocketHandlerDecorator(gateway) {

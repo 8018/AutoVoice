@@ -272,7 +272,7 @@
       },
       ":gateway": {
         "layer": "L4_PROVIDER_GATEWAY",
-        "allowedProjects": [":contracts", ":contracts-dialogue", ":contracts-tools", ":contracts-invite", ":business-catalog", ":content-safety", ":arbitration", ":session", ":nlu-gateway", ":climate-domain"]
+        "allowedProjects": [":contracts", ":contracts-dialogue", ":contracts-tools", ":contracts-invite", ":business-catalog", ":content-safety", ":arbitration", ":session"]
       },
       ":telemetry": {
         "layer": "L5_EXECUTABLE_APP",

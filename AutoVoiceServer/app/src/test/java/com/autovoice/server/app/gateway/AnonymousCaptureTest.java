@@ -14,7 +14,7 @@ import com.autovoice.server.businesscatalog.speech.OnlineSpeechProvider;
 
 import com.autovoice.server.businesscatalog.TravelGuideProvider;
 import com.autovoice.server.contracts.*;
-import com.autovoice.server.nlu.NluService;
+import com.autovoice.server.gateway.TurnRecognizer;
 import com.autovoice.server.session.SessionRegistry;
 import com.autovoice.server.speechclassic.ClassicOnlineSpeechProvider;
 import com.autovoice.server.speechqwenomni.BusinessSpeechDelegate;
@@ -40,7 +40,7 @@ class AnonymousCaptureTest {
 
     private static VoiceGatewayHandler gateway(OnlineSpeechProvider provider) {
         return new VoiceGatewayHandler(provider, (t,c) -> Reply.ofAudio("audio/wav", new byte[]{1}),
-                NluService.NONE, new SessionRegistry(), GatewayOptions.builder()
+                TurnRecognizer.NONE, new SessionRegistry(), GatewayOptions.builder()
                 .safetyTimeoutMs(5000).build());
     }
 

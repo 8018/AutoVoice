@@ -14,7 +14,6 @@ import com.autovoice.server.businesscatalog.speech.RealtimeChatSink;
 import com.autovoice.server.contracts.cost.DeviceIdentity;
 import com.autovoice.server.contracts.*;
 import com.autovoice.server.contracts.invite.*;
-import com.autovoice.server.nlu.NluService;
 import com.autovoice.server.session.SessionRegistry;
 import com.fasterxml.jackson.databind.JsonNode;
 import com.fasterxml.jackson.databind.ObjectMapper;
@@ -46,7 +45,7 @@ class InviteGatewayTest implements VoiceAccess, OnlineSpeechProvider, RealtimeCh
     private final VoiceGatewayHandler handler = new VoiceGatewayHandler(this, (text, ctx) -> {
         tts.incrementAndGet();
         return Reply.ofAudio("audio/wav", new byte[]{0});
-    }, NluService.NONE, registry, GatewayOptions.builder().authEnabled(true)
+    }, TurnRecognizer.NONE, registry, GatewayOptions.builder().authEnabled(true)
             .authDevices(Map.of("a", "legacy")).voiceAccess(this).connectionQuota(quota).build());
 
     @AfterEach void close() { handler.close(); }
@@ -175,7 +174,7 @@ class InviteGatewayTest implements VoiceAccess, OnlineSpeechProvider, RealtimeCh
                     }).build();
             var remote = com.autovoice.server.ttsgateway.TtsFixture.remote(client,
                     "http://127.0.0.1:" + server.getPort() + "/tts");
-            try (var gateway = new VoiceGatewayHandler(this, remote, NluService.NONE, registry,
+            try (var gateway = new VoiceGatewayHandler(this, remote, TurnRecognizer.NONE, registry,
                     GatewayOptions.builder().voiceAccess(this).build())) {
                 var socket = open(gateway);
                 gateway.handleMessage(socket, new TextMessage(new ObjectMapper().writeValueAsString(Map.of(
@@ -220,7 +219,7 @@ class InviteGatewayTest implements VoiceAccess, OnlineSpeechProvider, RealtimeCh
             }
         };
         try (var gateway = new VoiceGatewayHandler(this, (text, context) -> Reply.ofAudio("audio/wav", new byte[2]),
-                NluService.NONE, registry, GatewayOptions.builder().voiceAccess(this).routePreview(preview).build())) {
+                TurnRecognizer.NONE, registry, GatewayOptions.builder().voiceAccess(this).routePreview(preview).build())) {
             var socket = open(gateway);
             var other = open(gateway);
             for (var client : List.of(socket, other)) {

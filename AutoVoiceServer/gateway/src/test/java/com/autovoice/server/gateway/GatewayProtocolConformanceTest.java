@@ -13,7 +13,6 @@ import com.autovoice.server.businesscatalog.speech.OnlineSpeechStream;
 import com.autovoice.server.contracts.dialogue.Reply;
 import com.autovoice.server.contracts.SessionContext;
 import com.autovoice.server.contracts.dialogue.TtsProvider;
-import com.autovoice.server.nlu.NluService;
 import com.autovoice.server.session.SessionRegistry;
 import com.autovoice.server.speechclassic.ClassicOnlineSpeechProvider;
 import com.fasterxml.jackson.databind.JsonNode;
@@ -97,7 +96,7 @@ class GatewayProtocolConformanceTest {
 
     private void recordHelloReady() throws Exception {
         try (var handler = new VoiceGatewayHandler(classic("hello", "hello reply"), ttsOk(),
-                NluService.NONE, new SessionRegistry(), options().build())) {
+                TurnRecognizer.NONE, new SessionRegistry(), options().build())) {
             StubSession s = open(handler);
             handler.handleMessage(s, new TextMessage(TestFixtures.HELLO_JSON));
             awaitType(s, "ready");
@@ -110,7 +109,7 @@ class GatewayProtocolConformanceTest {
         try (var handler = new VoiceGatewayHandler(
                 new ClassicOnlineSpeechProvider((pcm, ctx) -> {
                     throw new AssertionError("text scenario must not enter audio ASR");
-                }, textReply), ttsOk(), NluService.NONE, new SessionRegistry(), options().build())) {
+                }, textReply), ttsOk(), TurnRecognizer.NONE, new SessionRegistry(), options().build())) {
             StubSession s = open(handler);
             String sid = handshake(handler, s);
             Map<String, Object> payload = new LinkedHashMap<>();
@@ -137,7 +136,7 @@ class GatewayProtocolConformanceTest {
             return held;
         };
         try (var handler = new VoiceGatewayHandler(new ClassicOnlineSpeechProvider((pcm, ctx) -> "speech", llm),
-                ttsOk(), NluService.NONE, new SessionRegistry(), options().build())) {
+                ttsOk(), TurnRecognizer.NONE, new SessionRegistry(), options().build())) {
             var s = open(handler);
             var sid = handshake(handler, s);
             var start = new TextMessage(text ? VoiceGatewayHandlerTest.textRequest(sid, "retry", "original", "hello")
@@ -167,7 +166,7 @@ class GatewayProtocolConformanceTest {
                 Reply.ofAction(intent, "Setting temperature to 24"));
         try (var handler = new VoiceGatewayHandler(
                 new ClassicOnlineSpeechProvider((pcm, ctx) -> "set temperature to 24", action),
-                ttsOk(), NluService.NONE, new SessionRegistry(), options().build())) {
+                ttsOk(), TurnRecognizer.NONE, new SessionRegistry(), options().build())) {
             StubSession s = open(handler);
             String sid = handshake(handler, s);
             handler.handleMessage(s, new TextMessage(audioStart(sid, "seg-audio-1", "utt-audio-1")));
@@ -226,7 +225,7 @@ class GatewayProtocolConformanceTest {
                 sink.onDocument("complete", "");
             }
         };
-        try (var handler = new VoiceGatewayHandler(provider, ttsOk(), NluService.NONE,
+        try (var handler = new VoiceGatewayHandler(provider, ttsOk(), TurnRecognizer.NONE,
                 new SessionRegistry(), options().build())) {
             StubSession s = open(handler);
             String sid = handshake(handler, s);
@@ -271,7 +270,7 @@ class GatewayProtocolConformanceTest {
                         Reply.ofAction(intent, "Preparing news"), "news briefing"));
             }
         };
-        try (var handler = new VoiceGatewayHandler(provider, ttsOk(), NluService.NONE,
+        try (var handler = new VoiceGatewayHandler(provider, ttsOk(), TurnRecognizer.NONE,
                 new SessionRegistry(), options().newsEnabled(true).build())) {
             StubSession s = open(handler);
             String sid = handshakeWithCapabilities(handler, s, "1.1",
@@ -304,7 +303,7 @@ class GatewayProtocolConformanceTest {
             return CompletableFuture.completedFuture(Reply.ofText("next reply"));
         };
         try (var handler = new VoiceGatewayHandler(new ClassicOnlineSpeechProvider((pcm, ctx) -> "", llm),
-                ttsOk(), NluService.NONE, new SessionRegistry(), options().turnTerminalEnabled(true).build())) {
+                ttsOk(), TurnRecognizer.NONE, new SessionRegistry(), options().turnTerminalEnabled(true).build())) {
             StubSession s = open(handler);
             String sid = handshakeWithCapabilities(handler, s, "1.1", List.of("turn_terminal_v1"));
             for (String id : List.of("first", "next")) {
@@ -340,7 +339,7 @@ class GatewayProtocolConformanceTest {
                         Reply.ofText("second turn reply"), "second asr"));
             }
         };
-        try (var handler = new VoiceGatewayHandler(provider, ttsOk(), NluService.NONE,
+        try (var handler = new VoiceGatewayHandler(provider, ttsOk(), TurnRecognizer.NONE,
                 new SessionRegistry(), options().turnTerminalEnabled(enabled).build())) {
             StubSession s = open(handler);
             String sid = offer ? handshakeWithCapabilities(handler, s, "1.1", List.of("turn_terminal_v1"))
@@ -393,7 +392,7 @@ class GatewayProtocolConformanceTest {
                 (text, ctx) -> {
                     throw new AssertionError("navigation proposal must not call the legacy model");
                 });
-        try (var handler = new VoiceGatewayHandler(online, ttsOk(), NluService.NONE,
+        try (var handler = new VoiceGatewayHandler(online, ttsOk(), TurnRecognizer.NONE,
                 new SessionRegistry(), options().navigationTurns(turns).build())) {
             StubSession s = open(handler);
             String sid = handshakeWithCapabilities(handler, s, "1.2",
@@ -435,7 +434,7 @@ class GatewayProtocolConformanceTest {
                         Reply.ofText("audio reply"), "audio asr"));
             }
         };
-        try (var handler = new VoiceGatewayHandler(provider, ttsOk(), NluService.NONE,
+        try (var handler = new VoiceGatewayHandler(provider, ttsOk(), TurnRecognizer.NONE,
                 new SessionRegistry(), options().build())) {
             StubSession s = open(handler);
             String sid = handshake(handler, s);

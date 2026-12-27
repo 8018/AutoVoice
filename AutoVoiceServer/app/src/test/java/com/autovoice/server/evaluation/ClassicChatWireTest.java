@@ -12,7 +12,7 @@ import com.autovoice.server.contracts.*;
 import com.autovoice.server.gateway.GatewayCodec;
 import com.autovoice.server.gateway.GatewayOptions;
 import com.autovoice.server.gateway.VoiceGatewayHandler;
-import com.autovoice.server.nlu.NluService;
+import com.autovoice.server.gateway.TurnRecognizer;
 import com.autovoice.server.session.SessionRegistry;
 import com.autovoice.server.speechqwenomni.QwenOmniRealtimeChatProvider;
 import com.fasterxml.jackson.databind.JsonNode;
@@ -73,7 +73,7 @@ class ClassicChatWireTest {
                     }, TravelGuideProvider.NONE, LocationContextEnricher.NONE, BusinessDialogue.NONE, true);
             var options = GatewayOptions.builder().authEnabled(true).authDevices(Map.of("fixture", "test"))
                     .realtimeChatProvider(upstream::open).build();
-            try (var gateway = new VoiceGatewayHandler(classic, mock(TtsProvider.class), NluService.NONE,
+            try (var gateway = new VoiceGatewayHandler(classic, mock(TtsProvider.class), TurnRecognizer.NONE,
                     new SessionRegistry(), options)) {
                 var socket = mock(WebSocketSession.class);
                 when(socket.isOpen()).thenReturn(true);

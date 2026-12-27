@@ -74,7 +74,7 @@ class WindowAuthorizationTest {
                                     "name":"car_control","arguments":"{\\"domain\\":\\"window\\",\\"action\\":\\"%s\\"}"}}]}}]}
                                     """.formatted(action)));
                             var pipeline = new SegmentPipeline(backend, new RaceArbiter(5000, 20, timer, e -> {}),
-                                    input -> new CompletableFuture<>(), e -> {}, recorder);
+                                    (turnId, input, turnContext) -> new CompletableFuture<>(), e -> {}, recorder);
                             var result = pipeline.handleSegment(new byte[]{0, 0}, context, id);
                             var request = json.readTree(server.takeRequest(2, TimeUnit.SECONDS).getBody().readUtf8());
                             assertTrue(request.at("/messages/1/content").asText().contains("打开车窗"));

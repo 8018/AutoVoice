@@ -137,7 +137,7 @@ val verifyServerModuleBoundaries by tasks.registering {
                 ":capability-navigation" -> setOf(":navigation-domain", ":business-catalog")
                 ":speech-classic" -> setOf(":business-catalog")
                 ":speech-qwen-omni" -> setOf(":agent-loop", ":business-catalog")
-                ":gateway" -> setOf(":session", ":arbitration", ":nlu-gateway", ":business-catalog",
+                ":gateway" -> setOf(":session", ":arbitration", ":business-catalog",
                     ":contracts-invite", "com.autovoice.shared:navigation-wire:1.0.0",
                     "org.springframework:spring-websocket:6.1.13")
                 ":content-safety" -> setOf("com.autovoice.shared:content-safety:1.0.0")

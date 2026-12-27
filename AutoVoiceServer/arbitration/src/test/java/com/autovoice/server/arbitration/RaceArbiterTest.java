@@ -222,6 +222,19 @@ class RaceArbiterTest {
     }
 
     @Test
+    void simultaneousArrivalsAndLateCancellationDoNotDuplicateDecisions() {
+        for (int i = 0; i < 16; i++) {
+            var online = llm("online", 3).chat("x", ctx);
+            var result = arbiter.decide(offlineAt(3, hit("打开空调")), online, ctx, "equal-" + i);
+            scheduler.advance(3);
+            assertEquals("nlu_won", await(result).reason());
+            assertFalse(result.cancel(false));
+            assertEquals(i + 1, log.size());
+            assertNoPendingTimers();
+        }
+    }
+
+    @Test
     void offlineHitBeatsFasterLlm() {
         // LLM 50ms 到达，离线 200ms 命中 → 离线胜出（命中即胜，不看先后）
         var decision = arbiter.decide(offlineAt(200, hit("关闭空调")),

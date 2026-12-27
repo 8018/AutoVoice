@@ -9,7 +9,6 @@ import com.autovoice.server.businesscatalog.ActionPolicy;
 import com.autovoice.server.businesscatalog.context.RequestLocation;
 import com.autovoice.server.contracts.SessionContext;
 import com.autovoice.server.contracts.telemetry.TelemetryRecorder;
-import com.autovoice.server.nlu.NluService;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
 
@@ -57,7 +56,7 @@ final class GatewayTurnCoordinator {
                 new GatewayConnection.Operations(st));
     }
 
-    GatewayTurnCoordinator(GatewayDownlink downlink, OnlineSpeechProvider online, NluService nlu,
+    GatewayTurnCoordinator(GatewayDownlink downlink, OnlineSpeechProvider online, TurnRecognizer nlu,
                            GatewayTextEndpoint textEndpoint, GatewayStreamEndpoint streams,
                            GatewayHandshakeHandler connections, GatewayDialogueEndpoint dialogueEndpoint,
                            BusinessDialogue businessDialogue, TelemetryRecorder recorder,

@@ -70,5 +70,17 @@ class RaceArbiterDrainTest {
         assertTrue(thirdRan.get(), "the message posted during the second drain is drained by that same consumer");
         assertFalse(draining.get(), "ownership is released once the queue is empty");
         assertEquals(0, scheduler.pendingTimers());
+        assertTrue(messages.isEmpty());
+        for (int i = 0; i < 8; i++) {
+            AtomicBoolean once = new AtomicBoolean();
+            assertTrue(messages.offer(() -> assertTrue(once.compareAndSet(false, true))));
+            assertTrue(draining.compareAndSet(false, true));
+            scheduler.execute(drain);
+            scheduler.runReady();
+            assertTrue(once.get());
+            assertTrue(messages.isEmpty());
+            assertFalse(draining.get());
+            assertEquals(0, scheduler.pendingTimers());
+        }
     }
 }

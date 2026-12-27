@@ -3,7 +3,6 @@ package com.autovoice.server.gateway;
 import com.autovoice.server.contracts.dialogue.Reply;
 import com.autovoice.server.contracts.SessionContext;
 import com.autovoice.server.businesscatalog.context.TaskContext;
-import com.autovoice.server.nlu.NluService;
 import com.autovoice.server.session.SessionRegistry;
 import com.autovoice.server.speechclassic.ClassicOnlineSpeechProvider;
 import com.fasterxml.jackson.databind.JsonNode;
@@ -201,7 +200,7 @@ class GatewayTaskContextTest {
         ClassicOnlineSpeechProvider online = new ClassicOnlineSpeechProvider(
                 (pcm, ctx) -> "hello", (text, ctx) -> CompletableFuture.completedFuture(Reply.ofText("ok")));
         return new VoiceGatewayHandler(online, (text, ctx) -> Reply.ofAudio("audio/wav", new byte[]{1}),
-                NluService.NONE, new SessionRegistry(),
+                TurnRecognizer.NONE, new SessionRegistry(),
                 GatewayOptions.builder().safetyTimeoutMs(1000).asrFailWaitMs(100).newsEnabled(false).build());
     }
 

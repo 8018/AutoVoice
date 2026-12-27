@@ -27,7 +27,6 @@ dependencies {
     testImplementation(project(":contracts-asr"))
     api(project(":arbitration"))
     api(project(":session"))
-    api(project(":nlu-gateway"))
     // VoiceGatewayHandler implements WebSocketHandler. Keep Boot, servlet and JSON stacks private.
     api("org.springframework:spring-websocket:6.1.13")
     implementation(libs.spring.boot.starter.websocket)

@@ -19,7 +19,7 @@ export const SOURCES = Object.freeze({
   speakTexts:
     "AutoVoiceServer/business-catalog/src/main/java/com/autovoice/server/businesscatalog/SpeakTexts.java",
   cloudPriority:
-    "AutoVoiceServer/arbitration/src/main/java/com/autovoice/server/arbitration/RaceArbiter.java",
+    "AutoVoiceServer/arbitration/src/main/java/com/autovoice/server/arbitration/CandidateRules.java",
   cloudAirConGate:
     "AutoVoiceServer/gateway/src/main/java/com/autovoice/server/gateway/SegmentPipeline.java",
 });
@@ -186,11 +186,11 @@ export function parseDevicePriority(source) {
   }));
 }
 
-/** RaceArbiter.isPriorityNluCommand(Intent) -> cloud NLU priority operation ids. */
+/** CandidateRules.isPriorityNluCommand(Intent) -> cloud NLU priority operation ids. */
 export function parseCloudPriority(source) {
   const signature = /(?:private|public|protected)?\s*static\s+boolean\s+isPriorityNluCommand\s*\(\s*Intent\s+intent\s*\)\s*\{/g;
   const match = signature.exec(source);
-  if (!match) throw new Error("cannot locate RaceArbiter.isPriorityNluCommand(Intent)");
+  if (!match) throw new Error("cannot locate CandidateRules.isPriorityNluCommand(Intent)");
   let body = braceBlock(source, match.index + match[0].length - 1, "isPriorityNluCommand");
   body = body.replace(/^ *\/\/ (?:BEGIN|END) generated operations\r?$/gm, "");
   const operations = new Set();
@@ -219,7 +219,7 @@ export function parseCloudPriority(source) {
     /if\s*\(\s*!"([^"]+)"\.equals\(intent\.domain\(\)\)\s*\)\s*return\s+false\s*;\s*return\s+([^;]+);/,
   );
   if (!domainDefault) {
-    throw new Error("cannot locate RaceArbiter priority domain-default branch");
+    throw new Error("cannot locate CandidateRules priority domain-default branch");
   }
   const [, domain, intentExpression] = domainDefault;
   const intents = [...intentExpression.matchAll(/"([^"]+)"\.equals\(intent\.intent\(\)\)/g)].map(
@@ -553,10 +553,10 @@ export function verifyOperationsConsistency(rootDir = DEFAULT_ROOT) {
       expectedDevicePriority,
     );
   });
-  check("RaceArbiter.java cloud priority", () => {
+  check("CandidateRules.java cloud priority", () => {
     reportSetDiff(
       issues,
-      "RaceArbiter.isPriorityNluCommand vs catalog cloud priority classes",
+      "CandidateRules.isPriorityNluCommand vs catalog cloud priority classes",
       parseCloudPriority(readSource(root, "cloudPriority")),
       expectedCloudPriority,
     );

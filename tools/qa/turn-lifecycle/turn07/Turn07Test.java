@@ -1,10 +1,14 @@
 package com.autovoice.server.gateway;
 
 import com.autovoice.server.contracts.*;
-import com.autovoice.server.nlu.NluService;
+import com.autovoice.server.businesscatalog.TravelGuideProvider;
+import com.autovoice.server.contracts.asr.*;
+import com.autovoice.server.contracts.dialogue.*;
+import com.autovoice.server.businesscatalog.speech.*;
 import com.autovoice.server.session.SessionRegistry;
 import com.autovoice.server.speechclassic.ClassicOnlineSpeechProvider;
 import com.autovoice.server.speechqwenomni.HybridBusinessChatSpeechProvider;
+import com.autovoice.server.speechqwenomni.BusinessSpeechDelegate;
 import org.junit.jupiter.api.Test;
 import com.fasterxml.jackson.databind.node.ObjectNode;
 import org.springframework.web.socket.CloseStatus;
@@ -91,11 +95,12 @@ class Turn07Test {
         var options = GatewayOptions.builder().authEnabled(true)
                 .authDevices(Map.of("A", "fixture-A", "B", "fixture-B"))
                 .turnTerminalEnabled(true).safetyTimeoutMs(10000).build();
-        try (var hybrid = backend.equals("omni") ? new HybridBusinessChatSpeechProvider(asr, model,
-                     new ClassicOnlineSpeechProvider(asr, model), null, travel) : null;
+        try (var hybrid = backend.equals("omni") ? new HybridBusinessChatSpeechProvider(asr,
+                     BusinessSpeechDelegate.bind(classic, classic::completeBusinessText),
+                     new ClassicOnlineSpeechProvider(asr, model)) : null;
              var h = new VoiceGatewayHandler(hybrid == null ? classic : hybrid,
                      (value, ctx) -> Reply.ofAudio("audio/wav", new byte[]{1}),
-                     NluService.NONE, new SessionRegistry(), options)) {
+                     TurnRecognizer.NONE, new SessionRegistry(), options)) {
             System.out.printf("provider=%s resume=%s interfere=%s negotiated=%s%n",
                     (hybrid == null ? classic : hybrid).getClass(), resume, interfere, negotiated);
             var old = connect(h, "A", null, negotiated);

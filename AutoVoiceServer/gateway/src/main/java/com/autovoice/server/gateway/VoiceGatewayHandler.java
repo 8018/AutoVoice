@@ -5,7 +5,6 @@ import com.autovoice.server.businesscatalog.speech.OnlineSpeechProvider;
 import com.autovoice.server.businesscatalog.speech.OnlineTextProvider;
 import com.autovoice.server.contracts.SessionContext;
 import com.autovoice.server.contracts.dialogue.TtsProvider;
-import com.autovoice.server.nlu.NluService;
 import com.autovoice.server.session.SessionRegistry;
 import org.springframework.web.socket.BinaryMessage;
 import org.springframework.web.socket.CloseStatus;
@@ -69,7 +68,7 @@ public final class VoiceGatewayHandler implements WebSocketHandler, AutoCloseabl
 
     /** 推荐主构造器：通过 {@link GatewayOptions} Builder 注入参数，替代多层重载的构造器。 */
     public VoiceGatewayHandler(OnlineSpeechProvider online, TtsProvider tts,
-                               NluService nlu, SessionRegistry registry,
+                               TurnRecognizer nlu, SessionRegistry registry,
                                GatewayOptions options) {
         long downlinkBudgetBytes = options.downlinkBudgetBytes() < 1
                 ? DEFAULT_DOWNLINK_BUDGET_BYTES : options.downlinkBudgetBytes();
@@ -99,7 +98,7 @@ public final class VoiceGatewayHandler implements WebSocketHandler, AutoCloseabl
 
     /** demo 默认仲裁参数（安全兜底 4s，NLU 宽限期 450ms）；鉴权关、连接上限 32。 */
     public VoiceGatewayHandler(OnlineSpeechProvider online, TtsProvider tts,
-                               NluService nlu, SessionRegistry registry) {
+                               TurnRecognizer nlu, SessionRegistry registry) {
         this(online, tts, nlu, registry, GatewayOptions.builder().newsEnabled(false).build());
     }
 

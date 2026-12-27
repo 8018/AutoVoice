@@ -6,7 +6,6 @@ import com.autovoice.server.businesscatalog.speech.OnlineAudioSink;
 
 import com.autovoice.server.businesscatalog.speech.OnlineSpeechProvider;
 import com.autovoice.server.contracts.*;
-import com.autovoice.server.nlu.NluService;
 import com.autovoice.server.session.SessionRegistry;
 import org.junit.jupiter.params.ParameterizedTest;
 import org.junit.jupiter.params.provider.CsvSource;
@@ -67,7 +66,7 @@ class FinalOrderTest {
                 Intent.of("1.0", "climate", "power_on", Map.of(), 1.0, "nlu", input)));
         var decision = new CompletableFuture<Optional<NluHit>>();
         if (scenario == Scenario.SYNC_HIT) decision.complete(hit);
-        NluService nlu = text -> {
+        TurnRecognizer nlu = (turnId, text, context) -> {
             observed.complete(text);
             return decision;
         };

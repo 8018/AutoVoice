@@ -1,7 +1,6 @@
 package com.autovoice.server.gateway;
 
 import com.autovoice.server.contracts.dialogue.Reply;
-import com.autovoice.server.nlu.NluService;
 import com.autovoice.server.session.SessionRegistry;
 import com.autovoice.server.speechclassic.ClassicOnlineSpeechProvider;
 import org.junit.jupiter.api.Test;
@@ -29,7 +28,7 @@ class RetransmissionTest {
             return answer;
         });
         try (var h = new VoiceGatewayHandler(provider, (input, ctx) -> Reply.ofText("unused"),
-                NluService.NONE, new SessionRegistry(), GatewayOptions.builder().build())) {
+                TurnRecognizer.NONE, new SessionRegistry(), GatewayOptions.builder().build())) {
             var s = open(h);
             receiveAndDrain(h, s, terminalHello(false));
             var sid = parse(s.sent.getFirst()).at("/payload/sessionId").asText();
@@ -67,7 +66,7 @@ class RetransmissionTest {
                 return answer;
             });
             try (var h = new VoiceGatewayHandler(provider, (input, ctx) -> Reply.ofText("unused"),
-                    NluService.NONE, new SessionRegistry(), GatewayOptions.builder().turnTerminalEnabled(true).build())) {
+                    TurnRecognizer.NONE, new SessionRegistry(), GatewayOptions.builder().turnTerminalEnabled(true).build())) {
                 var s = open(h);
                 receiveAndDrain(h, s, terminalHello(negotiated));
                 var sid = parse(s.sent.getFirst()).at("/payload/sessionId").asText();

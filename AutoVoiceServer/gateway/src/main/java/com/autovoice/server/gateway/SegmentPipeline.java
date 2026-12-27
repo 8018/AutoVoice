@@ -22,7 +22,6 @@ import com.autovoice.server.contracts.SessionContext;
 import com.autovoice.server.businesscatalog.SpeakTexts;
 import com.autovoice.server.contracts.telemetry.TelemetryRecorder;
 import com.autovoice.server.contracts.telemetry.TelemetryStages;
-import com.autovoice.server.nlu.NluService;
 
 import java.util.Map;
 import java.util.ArrayList;
@@ -49,7 +48,7 @@ public final class SegmentPipeline {
 
     private final OnlineSpeechProvider online;
     private final RaceArbiter arbiter;
-    private final NluService nlu;
+    private final TurnRecognizer nlu;
     private final DecisionSink sink;
     /** 链路事件记录器（Task 4 插桩：cloud_asr / cloud_arbiter_received|won|lost；禁用时 Noop）。 */
     private final TelemetryRecorder recorder;
@@ -60,7 +59,7 @@ public final class SegmentPipeline {
      * @param recorder     链路事件记录器（Task 4 起；telemetry 未启用时由装配层注入 Noop）
      */
     public SegmentPipeline(OnlineSpeechProvider online, RaceArbiter arbiter,
-                           NluService nlu, DecisionSink sink,
+                           TurnRecognizer nlu, DecisionSink sink,
                            TelemetryRecorder recorder) {
         this.online = online;
         this.arbiter = arbiter;
@@ -188,7 +187,7 @@ public final class SegmentPipeline {
         SessionContext turn = streamingOnline == null ? ActionPolicy.beginTurn(ctx) : ctx;
         var trustedInput = new java.util.concurrent.atomic.AtomicReference<>("");
         var nluF = transcript.thenCompose(text -> text.isBlank()
-                ? NluService.NONE.recognize(text) : recognizer.validated(utteranceId, text,
+                ? TurnRecognizer.NONE.validated(utteranceId, text, null) : recognizer.validated(utteranceId, text,
                 com.autovoice.server.contracts.TurnContext.from(ctx)));
         OnlineAsrSink fork = new OnlineAsrSink() {
             public void onTurnEstablished() { downstreamAsr.onTurnEstablished(); }

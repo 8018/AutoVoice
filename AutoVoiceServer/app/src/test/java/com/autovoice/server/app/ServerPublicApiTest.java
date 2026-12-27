@@ -114,7 +114,7 @@ class ServerPublicApiTest {
                 case "capability-navigation" -> Set.of("navigation-domain", "business-catalog").contains(owner);
                 case "speech-classic" -> owner.equals("business-catalog");
                 case "speech-qwen-omni" -> Set.of("agent-loop", "business-catalog").contains(owner);
-                case "gateway" -> Set.of("session", "arbitration", "nlu-gateway", "business-catalog",
+                case "gateway" -> Set.of("session", "arbitration", "business-catalog",
                         "contracts-invite").contains(owner);
                 default -> false;
             };
@@ -277,7 +277,11 @@ class ServerPublicApiTest {
             var calls = dir.resolve("Calls.java");
             Files.writeString(calls, PublicConsumer.source(output));
             var source = dir.resolve("Consumer.java");
-            Files.writeString(source, "class Consumer { Object use() throws Exception { return "
+            String port = module.equals("gateway")
+                    ? "com.autovoice.server.gateway.TurnRecognizer recognition = (turn, text, context) -> "
+                        + "java.util.concurrent.CompletableFuture.completedFuture(java.util.Optional.empty());"
+                    : "";
+            Files.writeString(source, "class Consumer { " + port + " Object use() throws Exception { return "
                     + example(module) + "; } }");
             var compiler = javax.tools.ToolProvider.getSystemJavaCompiler();
             try (var files = compiler.getStandardFileManager(null, null, null)) {
@@ -292,6 +296,9 @@ class ServerPublicApiTest {
                 for (String forbidden : List.of("okhttp3.OkHttpClient", "com.fasterxml.jackson.databind.JsonNode"))
                     if (files.getJavaFileForInput(location, forbidden, kind) != null)
                         failures.add(module + " exports " + forbidden);
+                if (module.equals("gateway") && files.getJavaFileForInput(location,
+                        "com.autovoice.server.nlu.NluService", kind) != null)
+                    failures.add("gateway exports NluService");
                 if (!Set.of("contracts-invite", "gateway").contains(module)) {
                     for (String type : List.of("cost.CostLedger", "cost.CostLedger$Summary", "cost.CostLedger$Quote",
                             "cost.CostTicket", "cost.DeviceIdentity", "invite.ProviderPricing", "invite.InviteStore"))
