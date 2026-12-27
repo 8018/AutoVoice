@@ -21,14 +21,19 @@ internal class TaskCoordinator<T : Any>(
     private val effects = ArrayDeque<() -> Unit>()
     private var draining = false
     private var observation = 0L
-    private val observers = CopyOnWriteArrayList<(DialogueTask<T>?, TaskEnd?) -> Unit>()
+    private val observers = CopyOnWriteArrayList<(DialogueTask<T>?, TaskEnd?, Any) -> Unit>()
+    // Stable across advances, fresh even when a replacement reuses the exact same TaskKey.
+    private var taskGeneration = Any()
 
     @Volatile
     var active: DialogueTask<T>? = null
         private set
 
     /** Additional projections (for example a domain presenter) share the same serialized state. */
-    fun observe(listener: (DialogueTask<T>?, TaskEnd?) -> Unit): AutoCloseable {
+    fun observe(listener: (DialogueTask<T>?, TaskEnd?) -> Unit): AutoCloseable =
+        observeGeneration { task, end, _ -> listener(task, end) }
+
+    private fun observeGeneration(listener: (DialogueTask<T>?, TaskEnd?, Any) -> Unit): AutoCloseable {
         observers.add(listener)
         return AutoCloseable { observers.remove(listener) }
     }
@@ -84,9 +89,10 @@ internal class TaskCoordinator<T : Any>(
         active = next
         observation++
         if (previous != null && keep == null) {
-            effects.add { publish(null, TaskEnd(previous.key, TaskEndReason.REPLACED)) }
+            enqueue(null, TaskEnd(previous.key, TaskEndReason.REPLACED))
         }
-        effects.add { publish(next, null) }
+        if (keep == null) taskGeneration = Any()
+        enqueue(next, null)
         effects.add {
             if (owner == null || owner.active === next) update.afterCommit(next)
         }
@@ -103,7 +109,7 @@ internal class TaskCoordinator<T : Any>(
         if (active !== current) return null
         active = next
         observation++
-        effects.add { publish(next, null) }
+        enqueue(next, null)
         return next
     }
 
@@ -157,8 +163,9 @@ internal class TaskCoordinator<T : Any>(
         )
         active = next
         observation++
-        previous?.let { effects.add { publish(null, TaskEnd(it.key, TaskEndReason.REPLACED)) } }
-        effects.add { publish(next, null) }
+        previous?.let { enqueue(null, TaskEnd(it.key, TaskEndReason.REPLACED)) }
+        taskGeneration = Any()
+        enqueue(next, null)
         return next
     }
 
@@ -179,7 +186,7 @@ internal class TaskCoordinator<T : Any>(
         )
         active = next
         observation++
-        effects.add { publish(next, null) }
+        enqueue(next, null)
         next
     }
 
@@ -217,7 +224,7 @@ internal class TaskCoordinator<T : Any>(
     private fun endLocked(key: TaskKey, reason: TaskEndReason): Boolean {
         active = null
         observation++
-        effects.add { publish(null, TaskEnd(key, reason)) }
+        enqueue(null, TaskEnd(key, reason))
         return true
     }
 
@@ -260,12 +267,12 @@ internal class TaskCoordinator<T : Any>(
 
         override fun observe(listener: (DialogueTask<T>?, TaskEnd?) -> Unit): AutoCloseable = synchronized(lock) {
             check(binding === this)
-            var shown = active?.key
-            this@TaskCoordinator.observe { task, end ->
+            var shown = active?.let { taskGeneration }
+            observeGeneration { task, end, eventGeneration ->
                 if (task != null && task === active) {
-                    shown = task.key
+                    shown = eventGeneration
                     listener(task, null)
-                } else if (end != null && shown == end.key && synchronized(lock) { binding === this }) {
+                } else if (end != null && shown === eventGeneration && synchronized(lock) { binding === this }) {
                     shown = null
                     listener(null, end)
                 }
@@ -332,7 +339,12 @@ internal class TaskCoordinator<T : Any>(
         Unit
     }
 
-    private fun publish(task: DialogueTask<T>?, end: TaskEnd?) {
+    private fun enqueue(task: DialogueTask<T>?, end: TaskEnd?) {
+        val generation = taskGeneration
+        effects.add { publish(task, end, generation) }
+    }
+
+    private fun publish(task: DialogueTask<T>?, end: TaskEnd?, generation: Any) {
         var failure: Throwable? = null
         try {
             onChanged(task, end)
@@ -341,7 +353,7 @@ internal class TaskCoordinator<T : Any>(
         }
         for (observer in observers) {
             try {
-                observer(task, end)
+                observer(task, end, generation)
             } catch (error: Throwable) {
                 if (failure == null) failure = error
             }

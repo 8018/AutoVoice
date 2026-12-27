@@ -183,6 +183,66 @@ class TaskCoordinatorTest {
         assertEquals(next, owner.active)
     }
 
+    @Test fun abortedWhilePublishingAdvanceRetiresTheShownTask() = blockedAdvance(false)
+
+    @Test fun replacementWhilePublishingAdvanceSurvivesTheOldEnd() = blockedAdvance(true)
+
+    private fun blockedAdvance(replace: Boolean) {
+        val publishing = CountDownLatch(1)
+        val release = CountDownLatch(1)
+        val owner = TaskCoordinator<String> { task, _ ->
+            if (task?.context == "v2") {
+                publishing.countDown()
+                check(release.await(5, TimeUnit.SECONDS))
+            }
+        }
+        val port = owner.factory("a", { "s" }, { true }).open()
+        val events = mutableListOf<String>()
+        port.observe { task, end -> events += task?.context ?: "${end!!.reason}:${end.key.ver}" }
+        val first = owner.offer("s", "first", "a", expectation, "v1")!!
+        val pool = Executors.newSingleThreadExecutor()
+        try {
+            val advance = pool.submit { check(port.advance(first.key) { "v2" } != null) }
+            assertTrue(publishing.await(5, TimeUnit.SECONDS))
+            if (replace) {
+                owner.offer("s", "second", "a", expectation, "replacement")
+            } else {
+                assertTrue(owner.abortActive())
+            }
+            release.countDown()
+            advance.get(5, TimeUnit.SECONDS)
+            if (replace) {
+                assertEquals(listOf("v1", "REPLACED:2", "replacement"), events)
+                assertEquals("replacement", port.active?.context)
+            } else {
+                assertEquals(listOf("v1", "ABORTED:2"), events)
+                assertNull(port.active)
+            }
+        } finally {
+            release.countDown()
+            pool.shutdownNow()
+        }
+    }
+
+    @Test fun queuedEndCannotClearReboundTaskWithIdenticalKey() {
+        var onEnd = {}
+        val owner = TaskCoordinator<String> { _, end -> if (end != null) onEnd() }
+        val factory = owner.factory("a", { "s" }, { true })
+        val port = factory.open()
+        val first = owner.offer("s", "same", "a", expectation, "first")!!
+        val events = mutableListOf<String>()
+        onEnd = {
+            port.close()
+            val next = factory.open()
+            val replacement = owner.offer("s", "same", "a", expectation, "replacement")!!
+            assertEquals(first.key, replacement.key)
+            next.observe { task, end -> events += task?.context ?: end!!.reason.name }
+            Unit
+        }
+        assertTrue(owner.abortActive())
+        assertEquals(listOf("replacement"), events)
+    }
+
     @Test fun onlyAuthorizedInputCanReplaceAndEffectsCannotSurviveRetirement() {
         val owner = TaskCoordinator<String>()
         val port = owner.factory("a", { "s" }, { it == "authorized" }).open()
