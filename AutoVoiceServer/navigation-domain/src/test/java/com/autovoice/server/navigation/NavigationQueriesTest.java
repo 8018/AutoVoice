@@ -10,15 +10,19 @@ import static com.autovoice.server.navigation.NavigationQuery.*;
 import static org.junit.jupiter.api.Assertions.*;
 
 class NavigationQueriesTest {
-    @Test void onlyOneUnambiguousRefinementCanReplaceAMissingStop() {
-        assertEquals("东湖", refinementName(" 导航到东湖。 "));
-        assertEquals("爱情广场", refinementName("请帮我导航至：爱情广场！"));
-        assertEquals("导航大厦", refinementName("导航大厦"));
+    @Test void onlyOneUnambiguousRefinementCanReplaceAMissingStop() throws Exception {
+        var path = java.nio.file.Path.of("../../shared/fixtures/navigation-refinements.tsv");
+        var cases = java.nio.file.Files.readAllLines(path);
+        assertFalse(cases.isEmpty());
+        for (String row : cases) {
+            var parts = row.split("\t", -1);
+            assertEquals(2, parts.length, row);
+            if (parts[1].equals("<reject>"))
+                assertThrows(IllegalArgumentException.class, () -> refinementName(parts[0]), row);
+            else assertEquals(parts[1], refinementName(parts[0]), row);
+        }
         assertEquals("东湖 路", refinementName("带我去东湖 路"));
         assertEquals("home", NavigationQueries.savedRef(refinementName("导航到我家。")));
-        for (String text : List.of("导航到。", "导航", "不要导航到东湖", "别去东湖", "去东湖？",
-                "导航到东湖，再去机场", "导航到东湖，先去学校", "导航到东湖有多远", "导航到导航到东湖"))
-            assertThrows(IllegalArgumentException.class, () -> refinementName(text), text);
     }
 
     @Test void destinationBeforeWaypointsIsStillTheLastStop() {
