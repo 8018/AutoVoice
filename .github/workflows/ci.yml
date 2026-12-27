@@ -201,7 +201,8 @@ jobs:
           - backend: omni
     env:
       AUTOVOICE_SPEECH_BACKEND: ${{ matrix.backend }}
-      RUN_SERVER: ${{ needs.changes.outputs.shared_or_ci == 'true' || needs.changes.outputs.server == 'true' }}
+      # Android replay consumes fresh gateway frames from both server backends.
+      RUN_SERVER: ${{ needs.changes.outputs.shared_or_ci == 'true' || needs.changes.outputs.server == 'true' || needs.changes.outputs.android == 'true' }}
       GRADLE_OPTS: "-Dorg.gradle.jvmargs=-Xmx4096m -XX:MaxMetaspaceSize=1024m -Dfile.encoding=UTF-8"
     defaults:
       run:
@@ -430,7 +431,7 @@ jobs:
   android-navigation-replay:
     name: Android navigation replay (82 variants)
     needs: [changes, server-gradle]
-    if: needs.changes.outputs.shared_or_ci == 'true' || needs.changes.outputs.server == 'true'
+    if: needs.changes.outputs.shared_or_ci == 'true' || needs.changes.outputs.server == 'true' || needs.changes.outputs.android == 'true'
     runs-on: ubuntu-latest
     env:
       AUTOVOICE_APP_ENV: ${{ (github.ref_name == 'dev' || github.base_ref == 'dev') && 'dev' || 'prod' }}
@@ -530,7 +531,7 @@ jobs:
   gateway-protocol-conformance:
     name: Gateway protocol conformance (real handler harness)
     needs: changes
-    if: needs.changes.outputs.shared_or_ci == 'true' || needs.changes.outputs.server == 'true'
+    if: needs.changes.outputs.shared_or_ci == 'true' || needs.changes.outputs.server == 'true' || needs.changes.outputs.android == 'true'
     runs-on: ubuntu-latest
     env:
       GRADLE_OPTS: "-Dorg.gradle.jvmargs=-Xmx4096m -XX:MaxMetaspaceSize=1024m -Dfile.encoding=UTF-8"

@@ -10,7 +10,7 @@ export function gateErrors(needs) {
   if (missing.length) return ['Invalid path flags: ' + missing.join(', ')];
   const changed = key => changes.outputs[key] === 'true';
   const android = changed('shared_or_ci') || changed('android');
-  const server = changed('shared_or_ci') || changed('server');
+  const server = android || changed('server');
   const required = {
     'android-test-and-apk': android,
     'android-lint-and-manifest': android,

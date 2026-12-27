@@ -11,7 +11,7 @@ const all = [guard, protocol, replay, ...android];
 
 for (const [label, changed, required] of [
   ['documentation', [], []],
-  ['client', ['android'], [guard, ...android]],
+  ['client', ['android'], all],
   ['server', ['server'], [guard, protocol, replay]],
   ['manager', ['skill_manager_web'], [guard]],
   ['telemetry', ['telemetry_web'], [guard]],
