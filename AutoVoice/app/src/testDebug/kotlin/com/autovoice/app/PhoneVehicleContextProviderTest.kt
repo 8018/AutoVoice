@@ -70,6 +70,28 @@ class PhoneVehicleContextProviderTest {
         assertTrue(hints.last()!!.contains("正在刷新"))
     }
 
+    @Test fun lateFixAfterStopCannotCompleteTheNextRefresh() {
+        shadowOf(app).grantPermissions(ACCESS_FINE_LOCATION)
+        locations.setProviderEnabled(GPS_PROVIDER, true)
+        provider.refresh()
+        val stale = locations.getLocationUpdateListeners(GPS_PROVIDER).single()
+        provider.stopRefresh()
+        provider.refresh()
+        val active = locations.getLocationUpdateListeners(GPS_PROVIDER).single()
+        assertNotSame(stale, active)
+
+        stale.onLocationChanged(Location(GPS_PROVIDER).apply {
+            accuracy = 5f
+            elapsedRealtimeNanos = SystemClock.elapsedRealtimeNanos()
+        })
+        assertEquals(2, hints.size)
+        assertSame(active, locations.getLocationUpdateListeners(GPS_PROVIDER).single())
+        shadowOf(Looper.getMainLooper()).idleFor(Duration.ofSeconds(8))
+        assertEquals(3, hints.size)
+        assertTrue(hints.last()!!.contains("未取得有效定位"))
+        assertTrue(locations.getLocationUpdateListeners(GPS_PROVIDER).isEmpty())
+    }
+
     @Test fun disabledProvidersShowAnImmediateHintInsteadOfInventingAPosition() {
         shadowOf(app).grantPermissions(ACCESS_FINE_LOCATION)
         locations.setProviderEnabled(GPS_PROVIDER, false)

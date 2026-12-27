@@ -13,6 +13,8 @@ class LocationQualityTest {
         assertFalse(LocationQuality.usable(-1, 10f))
         assertFalse(LocationQuality.usable(0, 501f))
         assertFalse(LocationQuality.usable(0, Float.NaN))
+        assertFalse(LocationQuality.usable(0, Float.POSITIVE_INFINITY))
+        assertFalse(LocationQuality.usable(0, Float.NEGATIVE_INFINITY))
         assertFalse(LocationQuality.usable(0, -1f))
     }
 }
