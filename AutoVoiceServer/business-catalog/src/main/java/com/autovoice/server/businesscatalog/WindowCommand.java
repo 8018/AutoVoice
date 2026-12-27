@@ -35,8 +35,8 @@ public enum WindowCommand {
         // Require a completion marker, whether the object precedes or follows the verb.
         String scope = "(?:都|全部|全都|完全|全部都)?";
         String completed = "(?:已(?:经)?|成功)(?:为|帮)?[你您]?(?:把|将)?(?:成功)?" + scope;
-        return Pattern.compile(completed + "(?:" + change + "了?" + TARGET + "|" + TARGET + scope + change + ")"
-                + "|" + TARGET + "(?:" + completed + change + "|" + scope + change + "(?:[了啦]|成功))"
+        return Pattern.compile(completed + "(?:" + change + "了?" + TARGET + "|" + TARGET + scope + "被?" + change + ")"
+                + "|" + TARGET + scope + "(?:" + completed + "被?" + change + "|被?" + change + "(?:[了啦]|成功))"
                 + "|" + change + "了" + TARGET);
     }
 

@@ -36,6 +36,15 @@ class GatewayTextEndpointTest {
         assertEquals(java.util.List.of(), leaked);
     }
 
+    @Test void textWithoutAnActionCannotClaimWindowSuccess() {
+        for (String receipt : java.util.List.of("车窗都已打开", "车窗全部已经关闭", "车窗已被打开", "车窗都已经被打开了")) {
+            var endpoint = new GatewayTextEndpoint((text, context, id) -> CompletableFuture.completedFuture(
+                    new OnlineSpeechResult(Reply.ofText(receipt), "")));
+            var request = endpoint.validate(changed(payload(), "text", "今天几号"), session);
+            assertEquals("请再说一次需要的车辆操作", endpoint.process(request, session, new CompletableFuture<>()).speakText());
+        }
+    }
+
     @Test void textProviderCannotSubstituteItsOwnTranscriptForWindowPermission() {
         var endpoint = new GatewayTextEndpoint((text, context, id) -> {
             com.autovoice.server.businesscatalog.ActionPolicy.forRequest("开窗", context,

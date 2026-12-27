@@ -51,9 +51,10 @@ class WindowCommandTest {
     @Test void distinguishCommonReceiptsFromQuestionsAndNegativeStatus() {
         var open = Intent.of("1.0", "window", "power_on", Map.of(), 1, "test", null);
         var close = Intent.of("1.0", "window", "power_off", Map.of(), 1, "test", null);
-        for (var speech : List.of("车窗已为您打开", "车窗打开了", "已关窗", "已经帮您关好车窗",
+        for (var speech : List.of("车窗都已打开", "车窗全部已经关闭", "车窗已被打开", "车窗都已经被打开了",
+                "车窗全部已关", "车窗都已开", "车窗已被关上", "车窗已为您打开", "车窗打开了", "已关窗", "已经帮您关好车窗",
                 "我帮您打开了车窗", "车窗已经全部关闭", "已成功打开车窗", "我已经帮您把车窗全部关闭了")) {
-            boolean opening = speech.contains("打开");
+            boolean opening = speech.contains("开");
             assertFalse(NONE.permitsOutput(null, speech), speech);
             assertFalse(OPEN.permitsOutput(null, speech), speech);
             assertFalse(CLOSE.permitsOutput(null, speech), speech);
@@ -66,10 +67,25 @@ class WindowCommandTest {
 
     @Test void aNegativeOrQuestionOnlyExemptsItsOwnReceipt() {
         for (var text : List.of("未成功打开车窗", "没能成功关闭车窗", "没有成功打开了车窗", "你打开了车窗吗？",
-                "车窗已经打开了吗", "您是否已经关闭车窗？", "你打开了车窗？")) {
+                "车窗都已打开了吗", "车窗全部已经关闭了？", "车窗已被打开吗", "车窗都已经被打开了么",
+                "车窗都未被打开", "车窗都没有关闭", "车窗已经打开了吗", "您是否已经关闭车窗？", "你打开了车窗？")) {
             assertTrue(NONE.permitsOutput(null, text), text);
             assertFalse(NONE.permitsOutput(null, text + "，但现在车窗已打开。"), text);
+            assertFalse(NONE.permitsOutput(null, text + "，但现在车窗都已经被打开了。"), text);
             assertFalse(NONE.permitsOutput(null, "已关窗。" + text), text);
+        }
+    }
+
+    @Test void unverifiedFinalReceiptDiscardsBufferedPcm() {
+        for (String text : List.of("车窗都已打开", "车窗全部已经关闭", "车窗已被打开", "车窗都已经被打开了")) {
+            var speech = new PendingSpeech();
+            speech.chunk(new byte[]{1, 2});
+            var events = new java.util.ArrayList<String>();
+            speech.deliver(new com.autovoice.server.businesscatalog.speech.OnlineAudioSink() {
+                public void onChunk(byte[] pcm) { events.add("pcm"); }
+                public void onComplete(String caption, Intent intent) { events.add(caption); }
+            }, text, null, "");
+            assertEquals(List.of(CLARIFICATION), events);
         }
     }
 

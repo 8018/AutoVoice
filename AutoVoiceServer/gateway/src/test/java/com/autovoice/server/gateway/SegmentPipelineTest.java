@@ -231,6 +231,12 @@ class SegmentPipelineTest {
     }
 
     @Test void benignFirstFrameCannotReleaseUnverifiedSpeechOrActions() {
+        for (String receipt : List.of("好的，车窗已打开", "车窗都已打开", "车窗全部已经关闭", "车窗已被打开", "车窗都已经被打开了")) {
+            verifyBlockedReceipt(receipt);
+        }
+    }
+
+    private void verifyBlockedReceipt(String receipt) {
         for (boolean action : List.of(true, false)) {
             var events = new ArrayList<String>();
             var streaming = new OnlineSpeechProvider() {
@@ -244,10 +250,10 @@ class SegmentPipelineTest {
                     out.onStart(24000, 1, "pcm_s16le");
                     out.onReplyText("好的", false);
                     out.onChunk(new byte[]{1, 2});
-                    out.onReplyText("好的，车窗已打开", true);
-                    out.onComplete("好的，车窗已打开", action ? windowIntent() : null, "开窗");
+                    out.onReplyText(receipt, true);
+                    out.onComplete(receipt, action ? windowIntent() : null, "开窗");
                     return CompletableFuture.completedFuture(new OnlineSpeechResult(
-                            Reply.ofAudio("audio/wav", PCM, "好的，车窗已打开", action ? windowIntent() : null), "开窗"));
+                            Reply.ofAudio("audio/wav", PCM, receipt, action ? windowIntent() : null), "开窗"));
                 }
             };
             var pipeline = new SegmentPipeline(streaming, arbiter(), offlineMiss(), sink, recorder);
@@ -255,7 +261,7 @@ class SegmentPipelineTest {
                 public void onChunk(byte[] data) { events.add("pcm"); }
                 public void onReplyText(String text, boolean last) { events.add(text); }
                 public void onComplete(String text, Intent intent, String transcript) {
-                    if (intent != null || text.contains("已打开")) events.add("action");
+                    if (intent != null || text.contains("车窗")) events.add("action");
                 }
             });
             assertEquals(List.of(), events);
