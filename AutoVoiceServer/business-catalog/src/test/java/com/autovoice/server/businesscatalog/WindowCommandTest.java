@@ -234,6 +234,34 @@ class WindowCommandTest {
         }
     }
 
+    @Test void timingAndRetriesDoNotConvertFailureOrANewTopicIntoAReceipt() {
+        for (String text : List.of("打开车窗时失败了", "关闭后排车窗的时候失败了", "打开车窗的操作没有执行成功",
+                "打开车窗的操作未能执行成功", "打开车窗的操作没有执行成功，后来没有关上",
+                "打开车窗失败了，重试一次后还是没成功", "打开车窗失败了，第二次尝试后空调已关闭",
+                "打开车窗失败了，后来已关闭了吗？", "打开车窗失败了，第二次尝试成功了吗？", "打开车窗失败了，重试后仍未成功",
+                "打开车窗失败了，不过还没有关上", "打开车窗失败了，不过可以重试吗？", "打开车窗失败了不过空调已关闭",
+                "打开车窗没成功，可是新闻播报已经完成了", "打开车窗失败了，后来售票窗口已关闭")) {
+            assertEquals(NONE, from(text), text);
+            assertTrue(NONE.permitsOutput(null, text), text);
+            assertTrue(new PendingSpeech().permits(text, null), text);
+        }
+    }
+
+    @Test void anImpliedRetryReceiptStillNeedsEvidence() {
+        for (String text : List.of("打开车窗时失败了后来已经关好", "打开车窗的操作没有执行成功，现在已关闭",
+                "打开车窗失败了，不过现在已经关上了", "打开车窗失败了不过车窗已经关闭了", "打开车窗失败了，可现在已打开",
+                "打开车窗失败了，重试了两次后终于成功了", "打开车窗失败了，我又试了一次已经打开了",
+                "打开车窗失败了，我已经为您重新打开了", "打开车窗失败了，后来已关闭", "打开车窗失败了，重试后已关好哦",
+                "打开车窗失败了，但最终还是关好了", "打开车窗没成功，后来已关闭您满意吗？", "打开车窗没成功。第二次尝试已成功",
+                "打开车窗失败了，可是第二次就成功了", "打开车窗失败了。第三次尝试后终于打开了", "打开车窗没成功，不过重试已经成功了")) {
+            assertFalse(NONE.permitsOutput(null, text), text);
+            var speech = new PendingSpeech();
+            speech.chunk(new byte[]{1, 2});
+            speech.text(text, true);
+            assertFalse(speech.permits("好的", null), text);
+        }
+    }
+
     @Test void aFollowUpQuestionDoesNotTurnAPrecedingReceiptIntoAQuestion() {
         for (String statement : List.of("车窗已打开", "所有车窗均已关闭了", "**车窗已经开启**")) {
             for (String boundary : List.of("\n", "\r\n", "\u2028", "。", "")) {

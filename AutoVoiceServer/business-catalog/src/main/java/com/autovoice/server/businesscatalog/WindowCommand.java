@@ -50,8 +50,12 @@ public enum WindowCommand {
     // position of the subject, aspect marker, modifiers or verb. A second clause
     // can omit the subject. Neither negation nor interrogation carries over.
     private static final Pattern SUBJECT = Pattern.compile("窗(?!口|帘|台|外|边|旁|前(?!排)|花|景)");
+    private static final String COUNT = "[一二两三四五六七八九十0-9]{1,2}次";
+    private static final String RETRY = "后来|之后|稍后|过后|最终|最后|终于|还是|就|重新|再次|第" + COUNT
+            + "|(?:重试|再试|尝试|试)(?:了?" + COUNT + ")?后?";
     // ASR can omit punctuation between an answer and a follow-up question.
     private static final Pattern CLAUSE = Pattern.compile("[，,。.!！；;：:]|(?<=[?？])|但是?|却|随后|然而|而是|而且|接着|放心|担心"
+            + "|不过|可是|可(?=[现已我又]|" + RETRY + ")"
             + "|(?=请问|还(?:需要|有|想|要)|是否还)");
     // Output descriptions are broader than command verbs. Do not grant extra inputs
     // or interpret a single character inside 开关, 开始, 开裂 or 关注 as an action.
@@ -65,8 +69,8 @@ public enum WindowCommand {
     private static final String ATTEMPT = "(?:(?:[一二两三四1-4]扇)?(?:[前后]排的?|[左右]?[前后]的)?"
             + TARGET + ")?(?:的?(?:操作|动作|尝试|指令))?";
     private static final Pattern FAILED = Pattern.compile(ATTEMPT
-            + "[也都均又]?(?:并|仍然|仍|还是|还|已(?:经)?|再次|最终)?(?:执行)?"
-            + "(?:不了|失败|(?:没有|没|未|不)(?:能(?:成功|完成|生效)?|成功|完成|生效))[了啦]?");
+            + "(?:的?时候?)?[也都均又]?(?:并|仍然|仍|还是|还|已(?:经)?|再次|最终)?(?:执行)?"
+            + "(?:不了|失败|(?:没有|没|未|不)(?:能?(?:执行)?(?:成功|完成|生效)|能))[了啦]?");
     private static final Pattern QUESTION = Pattern.compile("[吗么嘛?？][?？]*$");
 
     // A question marker can qualify the outcome or its object, not a later predicate.
@@ -79,9 +83,13 @@ public enum WindowCommand {
         return input != null && SUBJECT.matcher(input).find();
     }
 
+    // Keep the implied subject only through bounded timing, retry and aspect
+    // modifiers. A new noun such as 空调 or 新闻 must break this match.
+    private static final String MODIFIER = RETRY + "|现在|已经|[已现我替帮为给您你又再]";
+    private static final String ENDING = "[了啦]?[哦啊呀]?";
     private static final Pattern IMPLIED = Pattern.compile(
-            "(?:重试后|好[的嘞]?|我|已经是|已经|现在|[已现均都替帮为给您你又再]|全部|完全|成功|处于){0,10}"
-                    + "(?:" + OUTCOME + ")(?:来|去|顶|底|顶部|底部|状态|成功|完毕|完成)?[了啦]?");
+            "(?:已经是|" + MODIFIER + "|好[的嘞]?|均|都|全部|完全|成功|处于){0,10}"
+                    + "(?:" + OUTCOME + ")(?:来|去|顶|底|顶部|底部|状态|成功|完毕|完成)?" + ENDING);
 
     private static final Pattern OPERATION = Pattern.compile(
             "(?:操作|指令|控制|执行|处理|办|重试)(?:已(?:经)?)?(?:成功|完成|完毕|好了)|完成.{0,12}窗操作");
@@ -91,7 +99,7 @@ public enum WindowCommand {
     // A bare "now succeeded" can refer back to a stated window attempt. Only
     // accept that interpretation for a complete continuation with no new subject.
     private static final Pattern CONTINUATION = Pattern.compile(
-            "(?:重试后?|现在|现|已(?:经)?|指令|操作|执行|终于|再次){0,6}(?:成功|完成|完毕)[了啦]?");
+            "(?:" + MODIFIER + "|指令|操作|执行){0,10}(?:成功|完成|完毕)" + ENDING);
 
     private static boolean claimsContinuation(String clause, int start, int end, boolean question) {
         var result = CONTINUATION.matcher(clause).region(start, end);
