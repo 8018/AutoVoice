@@ -14,7 +14,7 @@ public final class ActionPolicy {
             "你是车载语音助手。仅车窗调用 car_control，空调由独立服务处理，不得声称已经执行空调操作；导航遵守本轮提供的工具与候选确认规则。"
                     + "其他回答简短自然，不超过两句。";
     public static final String CLARIFICATION = WindowCommand.CLARIFICATION;
-    public static final ActionPolicy NONE = new ActionPolicy(WindowCommand.NONE, "", null);
+    public static final ActionPolicy NONE = new ActionPolicy(WindowCommand.NONE, "", null, false);
     private static final String GRANTS = ActionPolicy.class.getName();
 
     // The model may narrow a turn's ceiling, never authorize an action. No transcript or
@@ -32,9 +32,11 @@ public final class ActionPolicy {
 
     private final WindowCommand command;
     private final String constraint;
+    private final boolean windowInput;
     private final Set<FunctionTool> snapshot;
 
-    private ActionPolicy(WindowCommand command, String constraint, Set<FunctionTool> snapshot) {
+    private ActionPolicy(WindowCommand command, String constraint, Set<FunctionTool> snapshot, boolean windowInput) {
+        this.windowInput = windowInput;
         this.snapshot = snapshot;
         this.command = command;
         this.constraint = constraint;
@@ -82,7 +84,7 @@ public final class ActionPolicy {
     private static ActionPolicy evaluate(String input, WindowCommand command, Set<FunctionTool> snapshot) {
         String constraint = command == WindowCommand.NONE && input != null && input.contains("窗")
                 ? "\n本轮未授权车窗操作。保持车窗现状，不调用车控，不推断当前开关状态或声称执行了操作。" : "";
-        return new ActionPolicy(command, constraint, snapshot);
+        return new ActionPolicy(command, constraint, snapshot, WindowCommand.mentionsWindow(input));
     }
 
     public static boolean controlsVehicle(String name) {
@@ -93,10 +95,28 @@ public final class ActionPolicy {
     public List<FunctionTool> visible(List<FunctionTool> tools) {
         return command.visible(snapshot == null ? List.copyOf(tools) : tools.stream().filter(snapshot::contains).toList());
     }
+    boolean windowInput() { return windowInput; }
+
     public boolean permitsReply(Reply reply) {
         return permitsOutput(reply.intent(), reply.speakText()) && permitsOutput(reply.intent(), reply.text());
     }
-    public Reply guard(Reply reply) { return permitsReply(reply) ? reply : Reply.ofText(CLARIFICATION); }
+    public Reply guard(Reply reply) {
+        if (!permitsReply(reply)) return Reply.ofText(CLARIFICATION);
+        var intent = reply.intent();
+        if (intent == null || !"window".equals(intent.domain())) return reply;
+        // Only the checked action supplies the receipt. Synthesise it locally
+        // instead of forwarding provider prose or an unverifiable audio payload.
+        String speech = SpeakTexts.speak(intent);
+        return reply.candidate() == null ? Reply.ofAction(intent, speech)
+                : Reply.fromCandidate(reply.candidate(), reply.candidate().turnId(), speech);
+    }
     public boolean permits(Intent intent) { return command.permits(intent); }
-    public boolean permitsOutput(Intent intent, String speech) { return command.permitsOutput(intent, speech); }
+    public boolean permitsOutput(Intent intent, String speech) {
+        return command.permitsOutput(intent, speech, windowInput);
+    }
+
+    /** An early end frame cannot assume an unrelated topic before the ASR final. */
+    public static boolean permitsBeforeInput(String speech) {
+        return WindowCommand.NONE.permitsOutput(null, speech, true);
+    }
 }

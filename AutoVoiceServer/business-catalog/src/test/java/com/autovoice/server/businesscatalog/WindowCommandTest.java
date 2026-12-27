@@ -129,4 +129,56 @@ class WindowCommandTest {
         assertTrue(NONE.permits(null));
         assertTrue(OPEN.visible(List.of()).isEmpty());
     }
+
+    @Test void aGrantDoesNotAuthorizeFreeFormSpeechOrASecondAction() {
+        var open = Intent.of("1.0", "window", "power_on", Map.of(), 1, "test", null);
+        var close = Intent.of("1.0", "window", "power_off", Map.of(), 1, "test", null);
+        for (var receipt : List.of("车窗已打开。随后又关上了", "已打开车窗，但车窗均已关闭", "车窗已打开并关闭",
+                "已关好并锁车", "已为您降下车窗，同时开启空调", "车窗关闭了吗？", "车窗并未打开", "已经执行成功")) {
+            assertFalse(OPEN.permitsOutput(open, receipt), receipt);
+            assertFalse(CLOSE.permitsOutput(close, receipt), receipt);
+        }
+        assertTrue(CLOSE.permitsOutput(close, "关好了"));
+        assertFalse(OPEN.permitsOutput(open, "关好了"));
+        assertFalse(CLOSE.permitsOutput(null, "关好了"));
+        for (var receipt : List.of("车窗现在已经打开了", "车窗已经为您打开了", "已经为您把车窗打开了",
+                "全部车窗均已打开", "为您打开车窗了", "已经把车窗给您打开了", "车窗已经是打开状态了")) {
+            assertTrue(OPEN.permitsOutput(open, receipt), receipt);
+            assertFalse(CLOSE.permitsOutput(close, receipt), receipt);
+            assertFalse(NONE.permitsOutput(null, receipt), receipt);
+        }
+        for (var receipt : List.of("车窗现已关闭", "所有车窗均已关闭", "车窗现在已经关上了", "我已帮您把车窗给关好了",
+                "车窗已全部关上", "前排车窗已关闭")) {
+            assertTrue(CLOSE.permitsOutput(close, receipt), receipt);
+            assertFalse(OPEN.permitsOutput(open, receipt), receipt);
+            assertFalse(NONE.permitsOutput(null, receipt), receipt);
+        }
+    }
+
+    @Test void noActionRequiresCheckingEachClauseAndItsImpliedTarget() {
+        for (var text : List.of("车窗，现已关闭", "车窗没有打开，但已经关闭了", "车窗打开了吗？已为您关好",
+                "车窗还没开，但是已经关好了", "车窗没有打开但现在已经关上了", "已经替您将四扇车窗全部升起来了", "车窗已处于开启状态",
+                "车窗操作已完成", "车窗已经处理好了", "车窗已经慢慢地降下来了", "已为您关妥车窗", "**车窗** 现已 **关闭**")) {
+            assertFalse(NONE.permitsOutput(null, text), text);
+        }
+        for (var text : List.of("车窗并没有被关闭", "请问车窗现在已经打开了吗？", "所有车窗均已打开了吗？",
+                "车窗还没打开", "车窗现在无法关闭", "车窗是否已经打开", "新闻称列车开通了新线路", "购票窗口已经关闭了",
+                "车窗开关坏了", "车窗开关已经损坏", "车窗还没开，新闻发布会开始了", "新闻发布会已经开始了", "车窗旁开了一朵花", "请在停车后再打开车窗")) {
+            assertTrue(NONE.permitsOutput(null, text), text);
+        }
+    }
+
+    @Test void independentSnapshotsCannotHideSplitReceiptsByOverwritingTheFinal() {
+        for (var fragments : List.of(List.of("车窗", "均已关闭"), List.of("所有车", "窗现", "已关闭"))) {
+            var speech = new PendingSpeech();
+            speech.chunk(new byte[]{1, 2});
+            fragments.forEach(part -> speech.text(part, false));
+            speech.text("今天天气晴朗", true);
+            assertFalse(speech.permits("今天天气晴朗", null));
+        }
+        var question = new PendingSpeech();
+        question.text("车窗已经打开", false);
+        question.text("车窗已经打开了吗？", true);
+        assertTrue(question.permits("车窗已经打开了吗？", null));
+    }
 }

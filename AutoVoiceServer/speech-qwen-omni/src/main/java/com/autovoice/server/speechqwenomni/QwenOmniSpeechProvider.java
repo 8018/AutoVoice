@@ -1,6 +1,7 @@
 package com.autovoice.server.speechqwenomni;
 
 import com.autovoice.server.businesscatalog.ActionPolicy;
+import com.autovoice.server.businesscatalog.PendingSpeech;
 import com.autovoice.server.businesscatalog.SemanticPolicy;
 import com.autovoice.server.businesscatalog.TurnMessages;
 
@@ -516,6 +517,7 @@ public final class QwenOmniSpeechProvider implements OnlineSpeechProvider, AutoC
         StringBuilder text = new StringBuilder();
         StreamOutputArbiter output = new StreamOutputArbiter(audioSink, arbitrateToolOutput);
         StringBuilder audioBase64 = new StringBuilder();
+        StringBuilder transcript = new StringBuilder();
         Map<Integer, MutableToolCall> calls = new LinkedHashMap<>();
         String line;
         while ((line = reader.readLine()) != null) {
@@ -541,6 +543,10 @@ public final class QwenOmniSpeechProvider implements OnlineSpeechProvider, AutoC
             }
             JsonNode content = delta.path("content");
             if (content.isTextual()) text.append(content.asText());
+            String fragment = delta.path("audio").path("transcript").asText("");
+            if (fragment.length() > PendingSpeech.MAX_TEXT_LENGTH - transcript.length())
+                throw new IOException("qwen omni audio transcript exceeded limit");
+            transcript.append(fragment);
             JsonNode audioData = delta.path("audio").path("data");
             if (audioData.isTextual() && !audioData.asText().isEmpty()) {
                 // audio.data is one continuous Base64 value split across SSE deltas.
@@ -560,6 +566,10 @@ public final class QwenOmniSpeechProvider implements OnlineSpeechProvider, AutoC
         }
         if (output.ignoredLateToolCalls()
                 && calls.values().stream().anyMatch(call -> ActionPolicy.controlsVehicle(call.name.toString())))
+            return new StreamResult(ActionPolicy.CLARIFICATION, new byte[0], List.of());
+        // The audio transcript can differ from the assistant content. Neither
+        // channel may authorize playback of an unverified receipt.
+        if (!ActionPolicy.NONE.permitsOutput(null, transcript.toString()))
             return new StreamResult(ActionPolicy.CLARIFICATION, new byte[0], List.of());
         output.finish(text.toString());
         List<ToolCall> complete = new ArrayList<>();

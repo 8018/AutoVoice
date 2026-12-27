@@ -225,13 +225,13 @@ public final class SegmentPipeline {
             String input = transcript.state() == Future.State.SUCCESS ? transcript.resultNow() : "";
             trustedInput.set(input);
             var actions = ActionPolicy.current(input, turn);
-            if (!actions.permitsReply(value.reply()) || !audioGate.seal()) {
+            if (!actions.permitsReply(value.reply()) || !audioGate.seal(actions, value.reply().intent())) {
                 audioGate.clarify();
                 transcript.complete("");
                 return new OnlineSpeechResult(Reply.ofText(ActionPolicy.CLARIFICATION), input);
             }
             transcript.complete(value.asrText());
-            return value;
+            return new OnlineSpeechResult(actions.guard(value.reply()), value.asrText());
         });
         try {
             CompletableFuture<ArbiterDecision> decisionFuture = arbiter.decide(
@@ -419,6 +419,7 @@ public final class SegmentPipeline {
         private boolean denied;
         private Consumer<OnlineAudioSink> completion;
         private boolean closedStream;
+        private String terminalSpeech;
 
         CloudAudioGate(CompletableFuture<Optional<NluHit>> nlu,
                        OnlineAudioSink downstream) {
@@ -443,9 +444,11 @@ public final class SegmentPipeline {
             }
         }
 
-        synchronized boolean seal() {
+        synchronized boolean seal(ActionPolicy actions, Intent selected) {
             sealed = true;
-            return !denied && speech.permits(null, null);
+            // A later action cannot legitimize a separately buffered model stream.
+            if (!speech.empty() && !ActionPolicy.NONE.permits(selected)) return false;
+            return !denied && speech.permits(terminalSpeech, null, actions);
         }
 
         synchronized void clarify() {
@@ -529,7 +532,8 @@ public final class SegmentPipeline {
             if (denied) return; // Never retain rejected or oversized terminal content in a callback.
             // An empty, independently checked end frame can close a stream even if
             // the provider's future remains pending. A later cancellation cannot replace it.
-            if (speech.empty() && intent == null) {
+            terminalSpeech = speakText;
+            if (speech.empty() && intent == null && ActionPolicy.permitsBeforeInput(speakText)) {
                 closedStream = true;
                 submit(sink -> sink.onComplete(speakText, null, asrText));
             } else {

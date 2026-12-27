@@ -282,7 +282,10 @@ public final class QwenOmniRealtimeChatProvider {
                             pending.deny();
                     }
                     case "response.content_part.done" -> inspectOutput(type, event.path("part"));
-                    case "response.text.delta" -> checkFragment(type, event.path("delta").asText(""));
+                    // A delta is not a sentence. Wait for the question suffix or
+                    // negation before judging this channel, still before playback.
+                    case "response.text.delta" -> appendBounded(
+                            fragments.computeIfAbsent(type, ignored -> new StringBuilder()), event.path("delta").asText(""));
                     case "response.text.done" -> inspectOutput(type, event);
                     case "response.output_item.done" -> inspectOutput(type, event.path("item"));
                     case "response.done" -> {
@@ -361,6 +364,8 @@ public final class QwenOmniRealtimeChatProvider {
         }
 
         private void finishResponse() {
+            var text = fragments.get("response.text.delta");
+            if (text != null && !ActionPolicy.NONE.permitsOutput(null, text.toString())) pending.deny();
             Intent intent = exitRequested
                     ? Intent.of("1.0", "conversation", "exit_chat", Map.of(), 1.0,
                             "qwen-realtime", null)

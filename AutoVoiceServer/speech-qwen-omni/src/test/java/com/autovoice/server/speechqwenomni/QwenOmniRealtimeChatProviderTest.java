@@ -253,7 +253,7 @@ class QwenOmniRealtimeChatProviderTest {
             "caption", "item-tool", "output-tool", "item-caption", "output-caption", "split-output", "part", "arguments",
             "split-part", "split-item", "split-text", "split-transcript", "split-delta", "split-independent",
             "blank-deltas", "blank-final", "long-parts", "masked-message", "masked-composite",
-            "masked-part", "masked-field", "joined-messages", "question-suffix"})
+            "masked-part", "masked-field", "joined-messages", "question-suffix", "late-status", "split-status"})
     void lateDenialDiscardsEarlierAudioAndResetsForNextResponse(String variant) throws Exception {
         var update = peer();
         update.thenAccept(ws -> ws.send(UPDATED));
@@ -289,6 +289,7 @@ class QwenOmniRealtimeChatProviderTest {
             if ((variant.startsWith("split-") && !variant.equals("split-output")) || variant.equals("long-parts")) {
                 var fragments = switch (variant) {
                     case "long-parts" -> List.of(" ".repeat(65536), " ");
+                    case "split-status" -> List.of("所有车窗均", "已关闭");
                     case "split-independent" -> List.of("未", "成功打开车窗");
                     default -> List.of("车窗已", "打开");
                 };
@@ -297,7 +298,7 @@ class QwenOmniRealtimeChatProviderTest {
                     var fragment = switch (variant) {
                         case "split-part", "split-independent", "long-parts" -> Map.of("type", "response.content_part.done", "part", content);
                         case "split-item" -> Map.of("type", "response.output_item.done", "item", Map.of("content", List.of(content)));
-                        case "split-text" -> Map.of("type", "response.text.done", "text", value);
+                        case "split-text", "split-status" -> Map.of("type", "response.text.done", "text", value);
                         case "split-transcript" -> Map.of("type", "response.audio_transcript.done", "transcript", value);
                         case "split-delta" -> Map.of("type", "response.text.delta", "delta", value);
                         default -> throw new AssertionError(variant);
@@ -318,6 +319,7 @@ class QwenOmniRealtimeChatProviderTest {
             var output = switch (variant) {
                 case "output-tool" -> List.of(tool);
                 case "output-caption" -> List.of(message);
+                case "late-status" -> List.of(outputMessage("车窗现在已经打开了"));
                 case "split-output" -> List.of(split);
                 case "masked-message" -> List.of(outputMessage("未"), outputMessage("成功打开车窗"));
                 case "masked-composite" -> List.of(outputMessage("未"), outputMessage("成功打开", "车窗"));
@@ -334,6 +336,30 @@ class QwenOmniRealtimeChatProviderTest {
             ws.send(done("b", "completed", "null"));
             assertTrue(done.await(2, TimeUnit.SECONDS));
             assertEquals(List.of("请再说一次需要的车辆操作", "pcm", ""), events);
+        }
+    }
+
+    @Test void aQuestionSplitAcrossDeltasStillPlays() throws Exception {
+        var update = peer();
+        update.thenAccept(ws -> ws.send(UPDATED));
+        var events = new CopyOnWriteArrayList<String>();
+        var done = new CountDownLatch(1);
+        try (var session = provider().open(context(), new RealtimeChatSink() {
+            public void onChunk(byte[] pcm) { events.add("pcm"); }
+            public void onComplete(String text, Intent intent, String asr) {
+                events.add(text);
+                done.countDown();
+            }
+        })) {
+            var ws = update.get();
+            ws.send(created("q"));
+            ws.send("{\"type\":\"response.audio.delta\",\"response_id\":\"q\",\"delta\":\"AQI=\"}");
+            for (var type : List.of("response.text.delta", "response.audio_transcript.delta"))
+                for (var fragment : List.of("车窗已经打开", "了吗？"))
+                    ws.send(JSON.writeValueAsString(Map.of("type", type, "response_id", "q", "delta", fragment)));
+            ws.send(done("q", "completed", "null"));
+            assertTrue(done.await(2, TimeUnit.SECONDS));
+            assertEquals(List.of("pcm", "车窗已经打开了吗？"), events);
         }
     }
 

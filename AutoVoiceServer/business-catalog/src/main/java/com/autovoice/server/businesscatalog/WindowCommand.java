@@ -29,32 +29,66 @@ public enum WindowCommand {
     private static final String CLOSE_VERBS = "关闭|关上|关好|关掉|关|升起(?:来)?|升上(?:去|来)?|摇上(?:去|来)?|拉上|合上";
     private static final Pattern CLOSE_REQUEST = instruction(CLOSE_VERBS);
     private static final Pattern SPACES = Pattern.compile("[\\s\\p{Z}]+");
+    private static final Pattern FORMATTING = Pattern.compile("[\\s\\p{Z}\\p{Cf}*_`]+");
 
-    private static Pattern receipt(String verbs) {
-        String change = "(?:" + verbs + ")";
-        // Require a completion marker, whether the object precedes or follows the verb.
-        String scope = "(?:都|全部|全都|完全|全部都)?";
-        String completed = "(?:已(?:经)?|成功)(?:为|帮)?[你您]?(?:把|将)?(?:成功)?" + scope;
-        return Pattern.compile(completed + "(?:" + change + "了?" + TARGET + "|" + TARGET + scope + "被?" + change + ")"
-                + "|" + TARGET + scope + "(?:" + completed + "被?" + change + "|被?" + change + "(?:[了啦]|成功))"
-                + "|" + change + "了" + TARGET);
+    // Feedback for a structured action must be one complete, direction-matched
+    // acknowledgement. Do not authorize arbitrary prose by looking for a safe prefix.
+    private static Pattern acknowledgement(String verbs) {
+        String modifier = "(?:现在|现|已(?:经)?|均|都|全部|全都|完全|全|成功|被我?|是|处于|给|[替帮为给][您你]|把|将)";
+        String target = "(?:[前后]排)?" + TARGET;
+        String verb = "(?:" + verbs + ")(?:状态)?[了啦]?";
+        return Pattern.compile("(?:好的[，,]?)?我?" + modifier + "{0,6}(?:" + target + modifier + "{0,6}" + verb
+                + "|" + verb + "(?:" + target + "[了啦]?)?)[。.!！]?");
     }
 
-    private static final Pattern OPENED = receipt(OPEN_VERBS);
-    private static final Pattern CLOSED = receipt(CLOSE_VERBS);
+    private static final Pattern OPENED = acknowledgement(OPEN_VERBS);
+    private static final Pattern CLOSED = acknowledgement(CLOSE_VERBS);
 
-    // Exempt only the matched statement. A subsequent claim in the same reply
-    // must still be checked, even if the first was a question or reported failure.
-    private static final Pattern NEGATED = Pattern.compile("(?:没有|没能|未能|并非|尚未|未|没|是否|有没有|是不是)$");
-    private static final Pattern QUESTION = Pattern.compile("(?:了|啦)?(?:吗|么|嘛|[?？])");
+    // Without an action, look for an asserted outcome, independently of the
+    // position of the subject, aspect marker, modifiers or verb. A second clause
+    // can omit the subject. Neither negation nor interrogation carries over.
+    private static final Pattern SUBJECT = Pattern.compile("窗(?!口|帘|台|外|边|旁|前(?!排)|花|景)");
+    private static final Pattern CLAUSE = Pattern.compile("[，,。.!！；;：:\\n]|(?<=[?？])|但是?|却|随后|然而|放心|担心");
+    private static final Pattern CHANGE = Pattern.compile("(?!开关)(?<!开)(?:" + OPEN_VERBS + "|" + CLOSE_VERBS + ")");
+    private static final Pattern RESULT = Pattern.compile("已|成功|完毕|完成|到位|状态|[了啦]|开着|关着|关好|关妥");
+    private static final Pattern NEGATED = Pattern.compile("没|未|不|无法|失败|并非|别|勿|是否|有无|能否|是不是|并无");
+    private static final Pattern FAILED = Pattern.compile("不了|失败|未成功|没有成功|不成功|未完成");
+    private static final Pattern QUESTION = Pattern.compile("[吗么嘛?？][?？]*$");
 
-    private static boolean claims(Pattern receipt, String text) {
-        var matches = receipt.matcher(text);
-        while (matches.find()) {
-            int start = matches.start();
-            if (NEGATED.matcher(text).region(Math.max(0, start - 3), start).find()) continue;
-            if (QUESTION.matcher(text).region(matches.end(), text.length()).lookingAt()) continue;
-            return true;
+    static boolean mentionsWindow(String input) {
+        return input != null && SUBJECT.matcher(input).find();
+    }
+
+    private static final Pattern IMPLIED = Pattern.compile(
+            "(?:好[的嘞]?|我|已经是|已经|现在|[已现均都替帮为给您你又再]|全部|完全|成功|处于){0,10}"
+                    + "(?:" + OPEN_VERBS + "|" + CLOSE_VERBS + ")(?:状态|成功|完毕|完成)?[了啦]?");
+
+    private static final Pattern OPERATION = Pattern.compile(
+            "(?:操作|指令|控制|执行|处理|办)(?:已(?:经)?)?(?:成功|完成|完毕|好了)|完成.{0,12}窗操作");
+    private static final Pattern COMPLETED = Pattern.compile(
+            "(?:好的?|我|已经|现在|[已现替帮为给您你]|成功){0,8}(?:执行|操作|处理|办)(?:好|完成|完毕|成功)?[了啦]?");
+
+    private static boolean claims(String text, boolean windowInput) {
+        boolean topic = false;
+        for (String clause : CLAUSE.split(text)) {
+            if (clause.isBlank()) continue;
+            boolean explicit = mentionsWindow(clause);
+            topic |= explicit;
+            if (QUESTION.matcher(clause).find() || !RESULT.matcher(clause).find()) continue;
+            if (explicit && OPERATION.matcher(clause).find() && !NEGATED.matcher(clause).find()) return true;
+            if (!explicit) {
+                if (!topic && !windowInput) continue;
+                if (COMPLETED.matcher(clause).matches()) return true;
+                if (!IMPLIED.matcher(clause).matches()) continue;
+            }
+            var change = CHANGE.matcher(clause);
+            int start = 0;
+            while (change.find()) {
+                if (!NEGATED.matcher(clause).region(start, change.end()).find()
+                        && !FAILED.matcher(clause).region(change.end(), clause.length()).lookingAt())
+                    return true;
+                start = change.end();
+            }
         }
         return false;
     }
@@ -82,12 +116,17 @@ public enum WindowCommand {
 
     /** A standalone success message is not a vehicle execution receipt. */
     public boolean permitsOutput(Intent intent, String speech) {
+        return permitsOutput(intent, speech, this != NONE);
+    }
+
+    boolean permitsOutput(Intent intent, String speech, boolean windowInput) {
         if (!permits(intent)) return false;
-        if (speech == null || !speech.contains("窗")) return true;
-        String text = SPACES.matcher(speech).replaceAll("");
+        if (speech == null) return true;
         boolean action = intent != null && "window".equals(intent.domain());
-        return (action && this == OPEN || !claims(OPENED, text))
-                && (action && this == CLOSE || !claims(CLOSED, text));
+        if (!action && !windowInput && !speech.contains("窗")) return true;
+        String text = FORMATTING.matcher(speech).replaceAll("");
+        if (!action) return !claims(text, windowInput);
+        return (this == OPEN ? OPENED : CLOSED).matcher(text).matches();
     }
 
     public boolean permits(Intent intent) {

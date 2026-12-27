@@ -18,8 +18,11 @@ public final class PendingSpeech {
     private int parts;
     private int bytes;
     private String preview;
+    private String snapshot = "";
+    private final StringBuilder evidence = new StringBuilder();
     private String caption;
     private boolean denied;
+    private boolean implicitReceipt;
 
     public void chunk(byte[] pcm) {
         if (denied || pcm.length == 0) return;
@@ -39,21 +42,52 @@ public final class PendingSpeech {
     public void text(String text, boolean last) {
         if (text == null || denied) return;
         if (text.length() > MAX_TEXT_LENGTH) throw new IllegalStateException("caption exceeded buffer");
-        if (!ActionPolicy.NONE.permitsOutput(null, text)) denied = true;
-        else if (last) caption = text;
-        else preview = text;
+        // Providers normally send cumulative previews. Keep only their suffix,
+        // but check and join independent fragments before they can be overwritten.
+        int offset = text.startsWith(snapshot) ? snapshot.length() : 0;
+        if (offset == 0 && !snapshot.isEmpty()) {
+            if (!permits(snapshot, null)) {
+                deny();
+                return;
+            }
+            implicitReceipt |= !ActionPolicy.permitsBeforeInput(snapshot);
+        }
+        if (text.length() - offset > MAX_TEXT_LENGTH - evidence.length()) {
+            deny();
+            return;
+        }
+        evidence.append(text, offset, text.length());
+        snapshot = text;
+        if (last) {
+            caption = text;
+            if (!permits(text, null)) deny();
+        } else {
+            // A partial assertion might grow into a question. Never emit it as a preview.
+            preview = ActionPolicy.permitsBeforeInput(text) ? text : null;
+        }
     }
 
     /** A forbidden tool or final caption invalidates all earlier speech for this response. */
     public void deny() { denied = true; }
 
     public boolean empty() {
-        return bytes == 0 && preview == null && caption == null && !denied;
+        return bytes == 0 && evidence.isEmpty() && preview == null && caption == null && !denied;
     }
 
     public boolean permits(String speech, Intent intent) {
-        return !denied && (speech == null || speech.length() <= MAX_TEXT_LENGTH)
-                && ActionPolicy.NONE.permitsOutput(intent, speech);
+        return permits(speech, intent, ActionPolicy.NONE);
+    }
+
+    public boolean permits(String speech, Intent intent, ActionPolicy policy) {
+        if (denied || (implicitReceipt && policy.windowInput())
+                || (speech != null && speech.length() > MAX_TEXT_LENGTH)) return false;
+        if (!ActionPolicy.NONE.permits(intent) || !policy.permitsOutput(intent, speech)) return false;
+        if (evidence.isEmpty()) return true;
+        if (speech != null && speech.startsWith(snapshot)) {
+            return policy.permitsOutput(null, evidence + speech.substring(snapshot.length()));
+        }
+        return policy.permitsOutput(null, snapshot) && policy.permitsOutput(null, evidence.toString())
+                && (speech == null || policy.permitsOutput(null, evidence.toString() + speech));
     }
 
     public void deliver(OnlineAudioSink sink, String speech, Intent intent, String asr) {

@@ -231,7 +231,8 @@ class SegmentPipelineTest {
     }
 
     @Test void benignFirstFrameCannotReleaseUnverifiedSpeechOrActions() {
-        for (String receipt : List.of("好的，车窗已打开", "车窗都已打开", "车窗全部已经关闭", "车窗已被打开", "车窗都已经被打开了")) {
+        for (String receipt : List.of("好的，车窗已打开", "车窗都已打开", "车窗全部已经关闭", "车窗已被打开", "车窗都已经被打开了",
+                "车窗现已关闭", "所有车窗均已关闭", "车窗现在已经打开了", "车窗没有打开，但已经关闭了", "已经为您打开了")) {
             verifyBlockedReceipt(receipt);
         }
     }
@@ -268,6 +269,44 @@ class SegmentPipelineTest {
             assertNull(result.intent());
             assertNull(result.audio());
             assertEquals("请再说一次需要的车辆操作", result.speakText());
+        }
+    }
+
+    @Test void anUnrelatedFinalCannotOverwriteSplitOrImplicitStreamReceipts() {
+        for (var fragments : List.of(List.of("车窗", "均已关闭"), List.of("已为您关闭了"), List.of("好的"))) {
+            var streaming = new OnlineSpeechProvider() {
+                public String id() { return "test"; }
+                public CompletableFuture<OnlineSpeechResult> process(byte[] pcm, SessionContext ctx, String id) {
+                    throw new AssertionError("expected stream");
+                }
+                public CompletableFuture<OnlineSpeechResult> process(byte[] pcm, SessionContext ctx, String id,
+                        OnlineAudioSink out, OnlineAsrSink asr) {
+                    out.onStart(24000, 1, "pcm_s16le");
+                    out.onChunk(new byte[]{1, 2});
+                    fragments.forEach(part -> out.onReplyText(part, false));
+                    out.onReplyText("晴天", true);
+                    out.onComplete("晴天", null);
+                    if (fragments.equals(List.of("好的"))) {
+                        asr.onResult("开窗", true);
+                        ActionPolicy.forRequest("开窗", ctx, com.autovoice.server.businesscatalog.VehicleAgentTools.definitions());
+                        return CompletableFuture.completedFuture(new OnlineSpeechResult(
+                                Reply.ofAction(windowIntent(), "车窗已打开"), "开窗"));
+                    }
+                    asr.onResult("不要开窗", true);
+                    return CompletableFuture.completedFuture(new OnlineSpeechResult(
+                            Reply.ofAudio("audio/wav", PCM, "晴天", null), ""));
+                }
+            };
+            var events = new ArrayList<String>();
+            var pipeline = new SegmentPipeline(streaming, arbiter(), offlineMiss(), sink, recorder);
+            var result = pipeline.handleSegment(PCM, CTX, "turn", "seg", new OnlineAudioSink() {
+                public void onChunk(byte[] data) { events.add("pcm"); }
+                public void onReplyText(String text, boolean last) { events.add(text); }
+                public void onComplete(String text, Intent intent) { events.add(text); }
+            });
+            assertEquals(List.of(ActionPolicy.CLARIFICATION), events);
+            assertEquals(ActionPolicy.CLARIFICATION, result.speakText());
+            assertNull(result.audio());
         }
     }
 
@@ -772,5 +811,25 @@ class SegmentPipelineTest {
         assertTrue(asrEvent.payload().containsKey("error"), "ASR 失败事件应带 error");
 
         assertTrue(events.stream().noneMatch(e -> "nlu-traditional".equals(e.payload().get("route"))));
+    }
+
+    @Test void bothBusinessBackendsRejectContradictionsInVoiceAndText() throws Exception {
+        for (String receipt : List.of("车窗现已关闭", "所有车窗均已关闭", "车窗现在已经关上了", "车窗已打开。随后又关上了")) {
+            LlmProvider model = (t, ctx) -> {
+                ActionPolicy.forRequest(t, ctx, com.autovoice.server.businesscatalog.VehicleAgentTools.definitions());
+                return CompletableFuture.completedFuture(Reply.ofAction(windowIntent(), receipt));
+            };
+            var classic = new ClassicOnlineSpeechProvider(asr("打开车窗"), model);
+            try (var hybrid = new HybridBusinessChatSpeechProvider(asr("打开车窗"),
+                    BusinessSpeechDelegate.bind(classic, classic::completeBusinessText), null)) {
+                for (var result : List.of(classic.process(PCM, CTX, "classic").get(2, TimeUnit.SECONDS),
+                        hybrid.process(PCM, CTX, "hybrid").get(2, TimeUnit.SECONDS),
+                        classic.processText("打开车窗", CTX, "ct").get(2, TimeUnit.SECONDS),
+                        hybrid.processText("打开车窗", CTX, "ht").get(2, TimeUnit.SECONDS))) {
+                    assertNull(result.reply().intent());
+                    assertEquals(ActionPolicy.CLARIFICATION, result.reply().speakText());
+                }
+            }
+        }
     }
 }

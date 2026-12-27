@@ -547,8 +547,11 @@ class QwenOmniSpeechProviderTest {
         }
     }
 
-    @Test void lateSuccessCannotCommitEarlierPcm() throws Exception {
-        server.enqueue(sse(delta("content", "好的"), audio(new byte[24_000]), delta("content", "，车窗已打开")));
+    @org.junit.jupiter.params.ParameterizedTest
+    @org.junit.jupiter.params.provider.ValueSource(strings = {"，车窗已打开", "，所有车窗均已关闭", "，车窗现在已经打开了", "audio"})
+    void lateSuccessCannotCommitEarlierPcm(String text) throws Exception {
+        server.enqueue(sse(delta("content", "好的"), audio(new byte[24_000]), "audio".equals(text)
+                ? "{\"choices\":[{\"delta\":{\"audio\":{\"transcript\":\"车窗现已关闭\"}}}]}" : delta("content", text)));
         var leaked = new CopyOnWriteArrayList<String>();
         try (var model = provider((name, args) -> { throw new AssertionError("no tool execution"); })) {
             var result = model.process(new byte[]{1, 2}, context(), "current", new OnlineAudioSink() {

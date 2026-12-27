@@ -37,7 +37,8 @@ class GatewayTextEndpointTest {
     }
 
     @Test void textWithoutAnActionCannotClaimWindowSuccess() {
-        for (String receipt : java.util.List.of("车窗都已打开", "车窗全部已经关闭", "车窗已被打开", "车窗都已经被打开了")) {
+        for (String receipt : java.util.List.of("车窗都已打开", "车窗全部已经关闭", "车窗已被打开", "车窗都已经被打开了",
+                "车窗现已关闭", "所有车窗均已关闭", "车窗现在已经打开了", "车窗没有打开，但已经关闭了")) {
             var endpoint = new GatewayTextEndpoint((text, context, id) -> CompletableFuture.completedFuture(
                     new OnlineSpeechResult(Reply.ofText(receipt), "")));
             var request = endpoint.validate(changed(payload(), "text", "今天几号"), session);
@@ -126,5 +127,16 @@ class GatewayTextEndpointTest {
         return Map.of("sessionId", "session-1", "requestId", "req-1", "utteranceId", "req-1",
                 "segmentId", "text-seg-1", "text", "导航到公司", "language", "zh-CN",
                 "inputSource", "text", "contextVersion", 1, "context", Map.of());
+    }
+
+    @Test void omittedSubjectsAreCheckedAgainstTheOriginalTopicEvenWithoutAGrant() {
+        for (String input : java.util.List.of("开窗", "不要开窗", "车窗是否打开")) {
+            for (String receipt : java.util.List.of("已为您关闭了", "好的，已经打开了", "车窗处于关闭状态", "车窗关好了", "已完成开窗操作", "已经为您执行了")) {
+                var endpoint = new GatewayTextEndpoint((text, context, id) -> CompletableFuture.completedFuture(
+                        new OnlineSpeechResult(Reply.ofText(receipt), "")));
+                var request = endpoint.validate(changed(payload(), "text", input), session);
+                assertEquals("请再说一次需要的车辆操作", endpoint.process(request, session, new CompletableFuture<>()).speakText(), receipt);
+            }
+        }
     }
 }
