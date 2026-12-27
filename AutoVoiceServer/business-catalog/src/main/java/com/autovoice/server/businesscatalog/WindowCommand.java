@@ -54,20 +54,25 @@ public enum WindowCommand {
     private static final String RETRY = "后来|之后|稍后|过后|最终|最后|终于|还是|就|重新|再次|第" + COUNT
             + "|(?:重试|再试|尝试|试)(?:了?" + COUNT + ")?后?";
     // ASR can omit punctuation between an answer and a follow-up question.
-    private static final Pattern CLAUSE = Pattern.compile("[，,。.!！；;：:]|(?<=[?？])|但是?|却|随后|然而|而是|而且|接着|放心|担心"
+    private static final Pattern CLAUSE = Pattern.compile("[，,。.!！；;：:]|(?<=[?？])|但是?|却|随后|然而|而是|而且|接着|(?:请?[您你]?|[您你]请)放心|担心"
             + "|不过|可是|可(?=[现已我又]|" + RETRY + ")"
             + "|(?=请问|还(?:需要|有|想|要)|是否还)");
+    // A degree can follow the verb or its object. Keep it bounded so an unrelated
+    // object (e.g. 音量) or another predicate cannot be part of the same result.
+    private static final String DEGREE = "(?:到位|[到至]?(?:一半|一点点?儿?|一些|一条?缝(?:隙)?|[顶底]部?|最[高低大小](?:处|点|位置)?"
+            + "|[0-9０-９]{1,3}[%％]|百分之[零一二三四五六七八九十百0-9]{1,3}))";
     // Output descriptions are broader than command verbs. Do not grant extra inputs
     // or interpret a single character inside 开关, 开始, 开裂 or 关注 as an action.
+    private static final String POSITION = "(?<![安完])[半全][开闭关](?=的?状态|[了啦吗么嘛?？您你]|$)";
     private static final String OUTCOME = "打开|开启|开好|关闭|关[上好掉严妥紧牢死]|合[上拢]|闭合|摇[上下]|拉[开上]|放下"
-            + "|[升降](?:起|上|下|到|至|高|低)|(?<!开)[开关](?=车?窗|[了啦着好完到至]|$)";
+            + "|[升降](?:起|上|下|到|至|高|低)|" + POSITION + "|(?<!开)[开关](?=车?窗|[了啦着好完到至]|" + DEGREE + "|$)";
     private static final Pattern CHANGE = Pattern.compile(OUTCOME);
-    private static final Pattern RESULT = Pattern.compile("已|成功|完毕|完成|到位|状态|[了啦]|开着|关着|关好|关妥");
+    private static final Pattern RESULT = Pattern.compile("已|成功|完毕|完成|到位|状态|[了啦]|开着|关着|关好|关妥|" + POSITION);
     private static final Pattern NEGATED = Pattern.compile("没|未|不|无法|失败|并非|别|勿|是否|有无|能否|是不是|并无");
     // Match only the object and qualifiers of this predicate. An arbitrary gap
     // before a failure could swallow a separate successful action.
     private static final String ATTEMPT = "(?:(?:[一二两三四1-4]扇)?(?:[前后]排的?|[左右]?[前后]的)?"
-            + TARGET + ")?(?:的?(?:操作|动作|尝试|指令))?";
+            + TARGET + ")?(?:了?" + DEGREE + ")?(?:的?(?:操作|动作|尝试|指令))?";
     private static final Pattern FAILED = Pattern.compile(ATTEMPT
             + "(?:的?时候?)?[也都均又]?(?:并|仍然|仍|还是|还|已(?:经)?|再次|最终)?(?:执行)?"
             + "(?:不了|失败|(?:没有|没|未|不)(?:能?(?:执行)?(?:成功|完成|生效)|能))[了啦]?");
@@ -75,8 +80,8 @@ public enum WindowCommand {
 
     // A question marker can qualify the outcome or its object, not a later predicate.
     private static final Pattern ASK_ABOUT_CHANGE = Pattern.compile(
-            "(?:了|啦|去|来|到|至|最|大|小|高|低|顶|底|部|好|着|的|状态|成功|完成|完毕|操作){0,8}"
-                    + ATTEMPT + "(?:(?:已(?:经)?)?(?:成功|完成|完毕))?(?:了|啦)?(?:这?是真的|没有|没|对|是|吧|呢|了没)?"
+            "(?:了|啦|去|来|好|着|的|状态|成功|完成|完毕|操作){0,8}"
+                    + ATTEMPT + "(?:的?状态)?(?:(?:已(?:经)?)?(?:成功|完成|完毕))?(?:了|啦)?(?:这?是真的|没有|没|对|是|吧|呢|了没)?"
                     + "(?:[吗么嘛]?[?？]+|[吗么嘛])");
 
     static boolean mentionsWindow(String input) {
@@ -89,7 +94,8 @@ public enum WindowCommand {
     private static final String ENDING = "[了啦]?[哦啊呀]?";
     private static final Pattern IMPLIED = Pattern.compile(
             "(?:已经是|" + MODIFIER + "|好[的嘞]?|均|都|全部|完全|成功|处于){0,10}"
-                    + "(?:" + OUTCOME + ")(?:来|去|顶|底|顶部|底部|状态|成功|完毕|完成)?" + ENDING);
+                    + "(?:" + OUTCOME + ")(?:来|去|着|了?" + DEGREE + ")?"
+                    + "(?:的?状态|成功|完毕|完成)?" + ENDING);
 
     private static final Pattern OPERATION = Pattern.compile(
             "(?:操作|指令|控制|执行|处理|办|重试)(?:已(?:经)?)?(?:成功|完成|完毕|好了)|完成.{0,12}窗操作");

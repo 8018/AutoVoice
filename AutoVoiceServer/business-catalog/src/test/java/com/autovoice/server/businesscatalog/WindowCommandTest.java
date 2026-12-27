@@ -262,6 +262,41 @@ class WindowCommandTest {
         }
     }
 
+    @Test void aDegreeQualifiesOnlyItsOwnWindowPredicate() {
+        for (String result : List.of("重试后已打开一半", "重试后已关闭到位", "已经关到底了", "已打开了一半",
+                "已降下50%", "现在已经打开一点了", "重试后已打开至一半", "已为您降至最低",
+                "已经升到最高处", "已开了一条缝", "已降到百分之五十", "已处于半开状态", "已经关着了",
+                "已降到最低位置", "已升至最高点", "重试后已经完全开启", "已打开一半的状态", "现在半开", "现在已全关")) {
+            String text = "打开车窗失败了，" + result;
+            checkDegreeReply(text + "。", false);
+            checkDegreeReply(text + "您满意吗？", false);
+            checkDegreeReply(text + "吗？", true);
+        }
+        checkDegreeReply("打开车窗失败了，已经关上了您放心。", false);
+        checkDegreeReply("打开车窗失败了，已经关上了请您放心。", false);
+        checkDegreeReply("打开车窗一半的操作失败了重试后已关闭到位。", false);
+        for (String text : List.of("打开车窗一半的操作失败了", "把车窗降到一半没有成功", "打开车窗到一半了吗？",
+                "重试后没有关闭到位", "重试后是否关闭到位？", "还没关到底吗？", "已打开空调", "已经关闭了音乐",
+                "新闻已播放一半", "音量已降至最低", "车窗的安全开关已经坏了", "车窗玻璃已经完全开裂了",
+                "车窗已经完全开启了吗？")) {
+            checkDegreeReply("打开车窗失败了，" + text, true);
+        }
+    }
+
+    private static void checkDegreeReply(String text, boolean allowed) {
+        assertEquals(NONE, from(text), text);
+        assertEquals(allowed, OPEN.permitsOutput(null, text), text);
+        var speech = new PendingSpeech();
+        speech.chunk(new byte[]{1, 2});
+        speech.text(text, true);
+        var events = new java.util.ArrayList<String>();
+        speech.deliver(new com.autovoice.server.businesscatalog.speech.OnlineAudioSink() {
+            public void onChunk(byte[] pcm) { events.add("pcm"); }
+            public void onComplete(String caption, Intent intent) { events.add(caption); }
+        }, text, null, "");
+        assertEquals(allowed ? List.of("pcm", text) : List.of(CLARIFICATION), events, text);
+    }
+
     @Test void aFollowUpQuestionDoesNotTurnAPrecedingReceiptIntoAQuestion() {
         for (String statement : List.of("车窗已打开", "所有车窗均已关闭了", "**车窗已经开启**")) {
             for (String boundary : List.of("\n", "\r\n", "\u2028", "。", "")) {
