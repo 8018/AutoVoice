@@ -40,6 +40,13 @@ internal object DmBytecodeBoundary {
         override fun copyOperation(insn: AbstractInsnNode, value: SourceValue) = value
         override fun unaryOperation(insn: AbstractInsnNode, value: SourceValue): SourceValue =
             if (insn.opcode == Opcodes.CHECKCAST) value else super.unaryOperation(insn, value)
+
+        // Kotlin lowercase/uppercase compile to String methods. The first value is
+        // the receiver for both the no-argument and explicit Locale overloads.
+        override fun naryOperation(insn: AbstractInsnNode, values: MutableList<out SourceValue>): SourceValue =
+            if (insn is MethodInsnNode && insn.owner == "java/lang/String" &&
+                (insn.name == "toLowerCase" || insn.name == "toUpperCase")
+            ) values.first() else super.naryOperation(insn, values)
     }
 
     private fun AbstractInsnNode.readsDomain() = this is MethodInsnNode && owner == TASK &&
