@@ -25,7 +25,7 @@ class DmPerformanceTest {
             val record = "record-$index"
             dialogue.onSpeechCommitted(record, inputFinalized = true)
             dialogue.onFinalSemantic(record)
-            val task = tasks.offer("session-$index", record, "benchmark", expectation, "context")
+            val task = tasks.offer("session-$index", record, "benchmark", expectation, "context")!!
             val claimed = tasks.claim(task.key)!!
             tasks.finish(claimed.key, TaskEndReason.COMPLETED)
             dialogue.onPlaybackEnded(record)

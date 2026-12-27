@@ -3,8 +3,7 @@ package com.autovoice.business.navigation
 import com.autovoice.business.api.AdoptedInputHandler
 import com.autovoice.business.api.AdoptedTurn
 import com.autovoice.business.api.DomainSummary
-import com.autovoice.business.api.TaskCoordinator
-import com.autovoice.business.api.TaskEndReason
+import com.autovoice.business.api.TaskPortFactory
 import com.autovoice.business.dialog.DialogActResolver
 import com.autovoice.navigation.*
 import com.autovoice.voicecore.DeviceCommand
@@ -53,6 +52,7 @@ open class NavigationInputSession(
     private val editing: InTripEditing? = null,
     private val supportsEdit: () -> Boolean = { false },
     private val now: () -> Long = NavigationTiming::monotonicMs,
+    localPorts: (acceptsInput: (String) -> Boolean) -> TaskPortFactory<Any>,
     private val render: (DialogueTask<TripState>) -> NavigationPanel,
     private val decode: (AdoptedTurn, InputSnapshot) -> TripEvent.Offer?,
     private val schedule: (Long, () -> Unit) -> (() -> Unit)? = { _, _ -> null },
@@ -65,8 +65,9 @@ open class NavigationInputSession(
         var finalText: String? = null,
     )
     private val turns = linkedMapOf<String, Turn>()
-    private var sharedTaskCoordinator: TaskCoordinator<Any>? = null
-    private var sessionIdProvider: () -> String? = { null }
+    @Volatile private var latestInput: String? = null
+    private val disconnected = localPorts { it == latestInput }
+    private var ports = disconnected
     @Volatile private var epoch = 1L
     private var cancelTimer: (() -> Unit)? = null
     @Volatile private var rendered: NavigationPanel? = null
@@ -104,8 +105,7 @@ open class NavigationInputSession(
 
     private fun newOwner(generation: Long) = NavigationTaskUseCase(
         generation,
-        sharedTasks = sharedTaskCoordinator,
-        currentSessionId = { sessionIdProvider() ?: "navigation-session-$generation" },
+        tasks = ports.open(),
         onChanged = { task, _ -> project(generation, task) },
         dispatch = { op ->
             if (generation == epoch) {
@@ -144,54 +144,34 @@ open class NavigationInputSession(
         }
     }
 
-    /**
-     * Attaches this UI boundary to the single TaskCoordinator owned by the active DM instance.
-     * Called by the composition root before the engine starts accepting input.
-     */
-    @Synchronized fun bindTaskCoordinator(
-        coordinator: TaskCoordinator<Any>,
-        sessionId: () -> String? = { null },
-    ) {
-        if (sharedTaskCoordinator !== coordinator) replaceCoordinator(coordinator, sessionId)
+    /** Opening is deferred until the previous port has been retired. */
+    @Synchronized fun bindTasks(factory: TaskPortFactory<Any>) {
+        if (ports !== factory) replaceBinding(factory)
     }
 
-    @Synchronized fun unbindTaskCoordinator(coordinator: TaskCoordinator<Any>) {
-        if (sharedTaskCoordinator === coordinator) replaceCoordinator(null) { null }
+    @Synchronized fun unbindTasks(factory: TaskPortFactory<Any>) {
+        if (ports === factory) replaceBinding(disconnected)
     }
 
-    private fun replaceCoordinator(coordinator: TaskCoordinator<Any>?, sessionId: () -> String?) {
-        cancelExpiry()
-        finishRefinement()
-        tasks.close()
-        sharedTaskCoordinator = coordinator
-        sessionIdProvider = sessionId
-        ++epoch
-        editing?.clear()
-        turns.clear()
-        rendered = null
-        paused = null
-        projection = null
-        tasks = newOwner(epoch)
-        publish(null)
-    }
-
-    /** An online reconnection never reactivates a pending offer or authorization. */
     fun connectionLost() = reset()
 
     override fun endInteraction() = reset()
 
-    @Synchronized fun reset() {
+    @Synchronized fun reset() = replaceBinding(ports)
+
+    private fun replaceBinding(factory: TaskPortFactory<Any>) {
+        ++epoch
+        tasks.close()
         cancelExpiry()
         finishRefinement()
-        tasks.close()
-        ++epoch
-        sharedTaskCoordinator?.abortActive(TaskEndReason.CANCELLED)
         editing?.clear()
+        latestInput = null
         turns.clear()
-        tasks = newOwner(epoch)
         rendered = null
         paused = null
         projection = null
+        ports = factory
+        tasks = newOwner(epoch)
         publish(null)
     }
 
@@ -231,6 +211,7 @@ open class NavigationInputSession(
 
     @Synchronized override fun capture(turnId: String, text: String?) {
         if (turnId in turns || turnId.isBlank()) return
+        latestInput = turnId
         val panel = rendered?.takeIf { accepting() }
         val suspended = paused
         val input = tasks.capture(turnId, epoch, (panel ?: suspended?.takeIf { accepting() })?.choices())

@@ -23,7 +23,7 @@ class TaskCoordinatorTest {
 
     @Test fun `advance keeps session and origin while ver increases from one`() {
         val coordinator = TaskCoordinator<String>()
-        val first = coordinator.offer("session", "record-1", "navigation", expectation, "a")
+        val first = coordinator.offer("session", "record-1", "navigation", expectation, "a")!!
         assertEquals(TaskKey("session", "record-1", 1), first.key)
 
         val next = coordinator.advance(first.key) { "b" }!!
@@ -39,14 +39,14 @@ class TaskCoordinatorTest {
     @Test fun `startExecuting publishes one executing state without a transient waiting input`() {
         val events = mutableListOf<Pair<TaskStatus?, TaskEnd?>>()
         val coordinator = TaskCoordinator<String>(onChanged = { task, end -> events += task?.status to end })
-        val first = coordinator.startExecuting("session", "record-1", "stream", "context")
+        val first = coordinator.startExecuting("session", "record-1", "stream", "context", { _, _ -> true })!!
 
         assertEquals(TaskStatus.EXECUTING, first.status)
         assertEquals(1, first.key.ver)
         assertNull(first.expectation)
         assertEquals(listOf<TaskStatus?>(TaskStatus.EXECUTING), events.map { it.first })
 
-        val second = coordinator.startExecuting("session", "record-2", "stream", "next")
+        val second = coordinator.startExecuting("session", "record-2", "stream", "next", { _, _ -> true })!!
         assertEquals(TaskEndReason.REPLACED, events[1].second?.reason)
         assertEquals(TaskStatus.EXECUTING to null, events[2])
         assertTrue(coordinator.finish(second.key, TaskEndReason.COMPLETED))
@@ -74,8 +74,8 @@ class TaskCoordinatorTest {
     @Test fun `replacement ends the old key once and starts at ver one`() {
         val ended = mutableListOf<com.autovoice.business.api.TaskEnd>()
         val coordinator = TaskCoordinator<String>(onChanged = { _, end -> end?.let(ended::add) })
-        val first = coordinator.offer("session", "record-1", "domain-a", expectation, "old")
-        val second = coordinator.offer("session", "record-2", "domain-a", expectation, "new")
+        val first = coordinator.offer("session", "record-1", "domain-a", expectation, "old")!!
+        val second = coordinator.offer("session", "record-2", "domain-a", expectation, "new")!!
 
         assertEquals(TaskEndReason.REPLACED, ended.single().reason)
         assertEquals(first.key, ended.single().key)
@@ -87,7 +87,7 @@ class TaskCoordinatorTest {
 
     @Test fun `AC-RACE-4 click and voice claim a waiting key exactly once under real contention`() {
         val coordinator = TaskCoordinator<String>()
-        val task = coordinator.offer("session", "record", "domain", expectation, "candidate")
+        val task = coordinator.offer("session", "record", "domain", expectation, "candidate")!!
         val ready = CountDownLatch(2)
         val start = CountDownLatch(1)
         val success = AtomicInteger()
@@ -116,9 +116,9 @@ class TaskCoordinatorTest {
     @Test fun `AC-RACE-5 stale timer cannot expire a replacement and end is emitted once`() {
         val ended = mutableListOf<com.autovoice.business.api.TaskEnd>()
         val coordinator = TaskCoordinator<String>(onChanged = { _, end -> end?.let(ended::add) })
-        val old = coordinator.offer("session", "old-record", "domain", expectation, "old")
+        val old = coordinator.offer("session", "old-record", "domain", expectation, "old")!!
         assertTrue(coordinator.finishWaiting(old.key, TaskEndReason.EXPIRED))
-        val current = coordinator.offer("session", "new-record", "domain", expectation, "new")
+        val current = coordinator.offer("session", "new-record", "domain", expectation, "new")!!
         assertFalse(coordinator.finishWaiting(old.key, TaskEndReason.EXPIRED))
         assertFalse(coordinator.finishWaiting(old.key, TaskEndReason.EXPIRED))
         assertEquals(TaskEndReason.EXPIRED, ended.single().reason)
@@ -130,7 +130,7 @@ class TaskCoordinatorTest {
     @Test fun `AC-RACE-3 stale candidate click is rejected after ver advances`() {
         val guard = IdentityGuard()
         val coordinator = TaskCoordinator<String>()
-        val task = coordinator.offer("session", "record", "navigation", expectation, "candidate")
+        val task = coordinator.offer("session", "record", "navigation", expectation, "candidate")!!
         val claimed = coordinator.claim(task.key)!!
         val rejection = guard.checkTask(
             "session", "record", task.key.ver, "session", claimed, setOf(TaskStatus.WAITING_INPUT),
@@ -144,7 +144,7 @@ class TaskCoordinatorTest {
     @Test fun `stamp taken before a completed task cannot create a task after the slot empties`() {
         val coordinator = TaskCoordinator<String>()
         val stale = coordinator.stamp("old-record")
-        val task = coordinator.offer("session", "first-record", "domain", expectation, "context")
+        val task = coordinator.offer("session", "first-record", "domain", expectation, "context")!!
         assertTrue(coordinator.finish(task.key, TaskEndReason.COMPLETED))
 
         assertEquals(CommitResult.STALE,
@@ -152,5 +152,94 @@ class TaskCoordinatorTest {
                 TaskUpdate("must not start", expectation)
             })
         assertNull(coordinator.active)
+    }
+
+    @Test fun boundStampCannotCrossSessionRecordGenerationOrEmptySlotCycle() {
+        val owner = TaskCoordinator<String>()
+        var session = "one"
+        val factory = owner.factory("a", { session }, { true })
+        val first = factory.open()
+        org.junit.jupiter.api.Assertions.assertThrows(IllegalStateException::class.java) { factory.open() }
+        val old = first.stamp("same")
+        session = "two"
+        assertEquals(CommitResult.STALE, first.commit(old, "same") { error("other session") })
+        val current = first.stamp("same")
+        assertEquals(CommitResult.STALE, first.commit(current.copy(recordId = "fake"), "fake") { error("forged") })
+        first.close()
+        val second = factory.open()
+        assertEquals(CommitResult.STALE, second.commit(current, "same") { error("old binding") })
+        val empty = second.stamp("same")
+        val other = owner.startExecuting(session, "same", "b", "foreign", { _, _ -> true })!!
+        assertNull(second.active)
+        assertEquals(CommitResult.REJECTED, second.commit(second.stamp("same"), "same") {
+            TaskUpdate("steal", expectation, replace = true)
+        })
+        assertFalse(second.finish(other.key, TaskEndReason.ABORTED))
+        assertNull(second.advance(other.key) { error("foreign") })
+        assertTrue(owner.finish(other.key, TaskEndReason.COMPLETED))
+        assertEquals(CommitResult.STALE, second.commit(empty, "same") { error("empty ABA") })
+        val next = owner.startExecuting(session, "same", "b", "foreign", { _, _ -> true })!!
+        second.close()
+        assertEquals(next, owner.active)
+    }
+
+    @Test fun onlyAuthorizedInputCanReplaceAndEffectsCannotSurviveRetirement() {
+        val owner = TaskCoordinator<String>()
+        val port = owner.factory("a", { "s" }, { it == "authorized" }).open()
+        val task = owner.offer("s", "first", "a", expectation, "old")!!
+        val stale = port.stamp("authorized")
+        assertFalse(port.finish(task.key, TaskEndReason.COMPLETED))
+        val advanced = requireNotNull(port.advance(task.key) { "updated" })
+        assertEquals(CommitResult.STALE, port.commit(stale, "authorized") { error("changed") })
+        assertFalse(port.finishWaiting(task.key, TaskEndReason.EXPIRED))
+        assertEquals(CommitResult.REJECTED, port.commit(port.stamp("bad"), "bad") {
+            TaskUpdate("denied", expectation, replace = true)
+        })
+        assertEquals(advanced, owner.active)
+        val events = mutableListOf<String>()
+        port.observe { next, end ->
+            if (end != null) events += end.reason.name
+            if (next != null) {
+                events += next.key.originRecordId
+                port.close()
+            }
+        }
+        assertEquals(CommitResult.ACCEPTED, port.commit(port.stamp("authorized"), "authorized") {
+            TaskUpdate("new", null, replace = true) { error("late effect") }
+        })
+        assertEquals(listOf("REPLACED", "authorized"), events)
+        assertNull(owner.active)
+    }
+
+    @Test fun globalStartsRejectMismatchedIdentityTransitionAndClosedOwnerWithoutPublishing() {
+        val owner = TaskCoordinator<String> { _, _ -> error("rejected task was published") }
+        fun start(session: String, record: String) = owner.startExecuting(session, record, "stream", "data") { s, r ->
+            s == "current" && r == "record"
+        }
+        assertNull(start("old", "record"))
+        assertNull(start("current", "old"))
+        fun rejected() {
+            assertNull(start("current", "record"))
+            assertNull(owner.offer("current", "record", "other", expectation, "data"))
+            assertEquals(CommitResult.STALE, owner.commit(owner.stamp("record"), "current", "other", "record") {
+                error("rejected input was evaluated")
+            })
+            assertNull(owner.active)
+        }
+        owner.switchSession(TaskEndReason.ABORTED) { rejected() }
+        owner.close()
+        rejected()
+    }
+
+    @Test fun changingRecordWhilePublishingCannotLeaveAnOrphanedStream() {
+        var current = "old"
+        val ended = mutableListOf<TaskEnd>()
+        val owner = TaskCoordinator<String> { task, end ->
+            if (task != null) current = "new"
+            end?.let(ended::add)
+        }
+        assertNull(owner.startExecuting("session", "old", "stream", "data") { _, id -> id == current })
+        assertNull(owner.active)
+        assertEquals(TaskEndReason.ABORTED, ended.single().reason)
     }
 }

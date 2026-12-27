@@ -1,5 +1,9 @@
 package com.autovoice.dm
 
+import com.autovoice.business.api.BoundTaskPort
+import com.autovoice.business.api.CommitResult
+import com.autovoice.business.api.TaskStamp
+import com.autovoice.business.api.TaskUpdate
 import com.autovoice.business.api.BusinessHandler
 import com.autovoice.business.api.AdoptedInputHandler
 import com.autovoice.business.api.AdoptedTurn
@@ -45,6 +49,98 @@ import org.junit.jupiter.api.Test
 
 @OptIn(ExperimentalCoroutinesApi::class)
 class VoiceBusinessServiceTest {
+    @Test fun streamStartCannotReenterWakeOrCloseWithTheOutgoingRecord() = runTest {
+        lateinit var service: VoiceBusinessService
+        val attempts = mutableListOf<Boolean>()
+        val published = mutableListOf<String>()
+        service = VoiceBusinessService(
+            tts = RecordingOutput(), scope = backgroundScope,
+            business = BusinessHandler { error("unexpected business") },
+            engine = object : FakeEngine() {
+                override fun restartRecognitionForWake(doa: Int): EngineCommandResult {
+                    if (doa == 2) attempts += service.beginExternalStream("old")
+                    return EngineCommandResult.Accepted
+                }
+            },
+            onTaskChanged = { task, end ->
+                task?.let { published += it.key.originRecordId }
+                if (end?.reason == TaskEndReason.CANCELLED) attempts += service.beginExternalStream("new")
+            },
+        )
+        service.onWake(WakeEvent("", 1, "first"))
+        assertTrue(service.conversation.beginExplicitText("old"))
+        service.onWake(WakeEvent("", 2, "second"))
+        assertEquals(listOf(false), attempts)
+        assertEquals(null, service.activeTask)
+        assertTrue(service.conversation.beginExplicitText("new"))
+        assertTrue(service.beginExternalStream("new"))
+        service.close()
+        assertEquals(listOf(false, false), attempts)
+        assertEquals(listOf("new"), published)
+        assertEquals(null, service.activeTask)
+    }
+
+    @Test fun wakeRejectsPriorAndReentrantEmptySlotWritesUntilTheSessionChanges() = runTest {
+        lateinit var port: BoundTaskPort<Any>
+        lateinit var before: TaskStamp
+        lateinit var during: TaskStamp
+        val results = mutableListOf<CommitResult>()
+        val effects = mutableListOf<String>()
+        fun write(stamp: TaskStamp) = port.commit(stamp, stamp.recordId) {
+            TaskUpdate("context", InputExpectation("ask", 1000)) { effects += stamp.recordId }
+        }
+        val service = VoiceBusinessService(
+            tts = RecordingOutput(), scope = backgroundScope,
+            business = BusinessHandler { error("unexpected business") },
+            engine = object : FakeEngine() {
+                override fun restartRecognitionForWake(doa: Int): EngineCommandResult {
+                    results += write(before)
+                    during = port.stamp("during")
+                    results += write(during)
+                    return EngineCommandResult.Accepted
+                }
+            },
+        )
+        port = service.taskPorts("example").open()
+        before = port.stamp("old")
+        service.onWake(WakeEvent("", 2, "wake"))
+        assertEquals(listOf(CommitResult.STALE, CommitResult.STALE), results)
+        assertEquals(CommitResult.STALE, write(during))
+        assertEquals(null, service.activeTask)
+        assertEquals(CommitResult.ACCEPTED, write(port.stamp("new")))
+        assertEquals(listOf("new"), effects)
+        service.close()
+    }
+
+    @Test fun onlyTheAdmittedTextCanCarryItsEmptyStampAcrossWake() = runTest {
+        lateinit var port: BoundTaskPort<Any>
+        lateinit var captured: TaskStamp
+        val service = VoiceBusinessService(
+            tts = RecordingOutput(), scope = backgroundScope,
+            business = BusinessHandler { error("unexpected business") },
+            engine = object : FakeEngine() {
+                override fun reserveText(requestId: String, text: String) = TextSubmission.ACCEPTED
+                override fun commitText(requestId: String) = true
+            },
+            adoptedInput = object : AdoptedInputHandler {
+                override fun capture(turnId: String, text: String?) { captured = port.stamp(turnId) }
+                override fun transcript(turnId: String, text: String) = Unit
+                override fun adopt(turn: AdoptedTurn): String? = null
+            },
+        )
+        port = service.taskPorts("example").open()
+        val other = port.stamp("other")
+        assertEquals(TextSubmission.ACCEPTED, service.submitText("request"))
+        assertEquals(CommitResult.STALE, port.commit(other, "other") { error("stale") })
+        assertEquals(CommitResult.ACCEPTED, port.commit(captured, captured.recordId) {
+            TaskUpdate("choice", InputExpectation("ask", 1000))
+        })
+        assertEquals(service.conversation.snapshot.value.sessionId, requireNotNull(port.active).key.sessionId)
+        service.close()
+        assertEquals(null, port.active)
+        assertEquals(CommitResult.STALE, port.commit(port.stamp("late"), "late") { error("closed") })
+    }
+
     @Test fun zoneChangeRevokesTasksBeforeCaptureButManualAndTypedContinuationKeepThem() = runTest {
         val events = mutableListOf<String>()
         val input = HistoryInput(events)
@@ -469,13 +565,13 @@ class VoiceBusinessServiceTest {
         service.conversation.onInputFinalized(turn)
         val intent = com.autovoice.voicecore.Intent("1.0","news","read_briefing",emptyMap(),1.0,"llm.news")
         service.onTurnResult(turn,EngineResult.Cloud(com.autovoice.voicecore.ActionReply(intent,"正在整理新闻")))
-        assertEquals(com.autovoice.business.api.TaskStatus.EXECUTING, service.tasks.active?.status)
-        assertEquals("document", service.tasks.active?.domain)
+        assertEquals(com.autovoice.business.api.TaskStatus.EXECUTING, service.activeTask?.status)
+        assertEquals("document", service.activeTask?.domain)
         emit("今日", null)
         advanceTimeBy(17_900)
         assertEquals(0, output.spoken.size)
         repeat(2) { emit("今日新闻", "新闻口播") }
-        assertEquals(null, service.tasks.active)
+        assertEquals(null, service.activeTask)
         assertEquals(listOf(TaskEndReason.COMPLETED), taskEvents.map { it.reason })
         advanceTimeBy(12_000)
         assertEquals(listOf(turn to "新闻口播"),output.spoken)
@@ -585,11 +681,11 @@ class VoiceBusinessServiceTest {
             onTaskChanged = { _, end -> end?.let(ended::add) },
         )
         service.onWake(WakeEvent("wake", 1, "fixture"))
-        service.tasks.offer(
-            requireNotNull(service.conversation.snapshot.value.sessionId),
-            "origin-record", "navigation", InputExpectation("choice", 30_000), "context",
-        )
-        val activeKey = requireNotNull(service.tasks.active).key
+        val tasks = service.taskPorts("navigation").open()
+        tasks.commit(tasks.stamp("origin-record"), "origin-record") {
+            TaskUpdate("context", InputExpectation("choice", 30_000))
+        }
+        val activeKey = requireNotNull(service.activeTask).key
 
         service.exitCurrentDialogue()
         service.exitCurrentDialogue()
@@ -597,7 +693,7 @@ class VoiceBusinessServiceTest {
 
         assertEquals(listOf(activeKey to TaskEndReason.CANCELLED), ended.map { it.key to it.reason })
         assertEquals(DialogueState.LISTENING, service.conversation.snapshot.value.state)
-        assertEquals(null, service.tasks.active)
+        assertEquals(null, service.activeTask)
         service.close()
     }
 
@@ -614,14 +710,14 @@ class VoiceBusinessServiceTest {
         val record = requireNotNull(service.conversation.snapshot.value.recordId)
 
         assertTrue(service.beginExternalStream(record))
-        assertEquals("external_stream", service.tasks.active?.domain)
-        assertEquals(com.autovoice.business.api.TaskStatus.EXECUTING, service.tasks.active?.status)
+        assertEquals("external_stream", service.activeTask?.domain)
+        assertEquals(com.autovoice.business.api.TaskStatus.EXECUTING, service.activeTask?.status)
         service.completeExternalStream(record)
-        assertEquals(null, service.tasks.active)
+        assertEquals(null, service.activeTask)
 
         assertTrue(service.beginExternalStream(record))
         advanceTimeBy(60_001)
-        assertEquals(null, service.tasks.active)
+        assertEquals(null, service.activeTask)
         assertEquals(listOf(TaskEndReason.COMPLETED, TaskEndReason.EXPIRED), ended.map { it.reason })
         service.close()
     }
@@ -700,16 +796,16 @@ class VoiceBusinessServiceTest {
         service.conversation.openCapture(turn)
         service.onAsrTurnEstablished(turn, RecognitionSource.LOCAL)
         assertTrue(service.beginExternalStream(turn))
-        assertEquals("external_stream", service.tasks.active?.domain)
+        assertEquals("external_stream", service.activeTask?.domain)
 
         advanceTimeBy(10_000)
         runCurrent()
         assertEquals(DialogueState.DORMANT, service.conversation.snapshot.value.state)
-        assertEquals("external_stream", service.tasks.active?.domain)
-        assertEquals(com.autovoice.business.api.TaskStatus.EXECUTING, service.tasks.active?.status)
+        assertEquals("external_stream", service.activeTask?.domain)
+        assertEquals(com.autovoice.business.api.TaskStatus.EXECUTING, service.activeTask?.status)
 
         service.onWake(WakeEvent("wake", 2, "fixture"))
-        assertEquals(null, service.tasks.active)
+        assertEquals(null, service.activeTask)
         assertEquals(TaskEndReason.ABORTED, ended.last().reason)
         service.close()
     }

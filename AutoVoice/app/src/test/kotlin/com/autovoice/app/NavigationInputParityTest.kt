@@ -456,8 +456,8 @@ class NavigationInputParityTest {
 
     @Test fun replySurvivesWhenTheSharedTaskCoordinatorIsStillPublishingTheQuestion() = runTest {
         val f = Fixture()
-        val shared = com.autovoice.business.api.TaskCoordinator<Any>()
-        f.inputs.bindTaskCoordinator(shared)
+        lateinit var shared: com.autovoice.business.api.BoundTaskPort<Any>
+        f.inputs.bindTasks { com.autovoice.dm.dialog.localTaskPorts("navigation") { false }.open().also { shared = it } }
         with(Voice(f)) {
             shared.observe { task, _ ->
                 if (task?.key?.ver == 1) {

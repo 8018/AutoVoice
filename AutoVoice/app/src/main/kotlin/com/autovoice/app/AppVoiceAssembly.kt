@@ -287,10 +287,9 @@ internal class AppVoiceAssembly(private val context: Context) : VoiceSessionFact
                 effectDispatcher = effectDispatcher,
             )
             cleanup.addLast { dm.close() }
-            cleanup.addLast { navigationInput.unbindTaskCoordinator(dm.tasks) }
-            navigationInput.bindTaskCoordinator(dm.tasks) {
-                dm.conversation.snapshot.value.sessionId
-            }
+            val ports = dm.taskPorts("navigation")
+            cleanup.addLast { navigationInput.unbindTasks(ports) }
+            navigationInput.bindTasks(ports)
             wiring.activate(VoiceSessionWiring.Handlers(
                 playbackEvent = output::acceptPlaybackEvent,
                 isCurrentTurn = dm.conversation::isCurrentRecord,

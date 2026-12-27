@@ -156,9 +156,9 @@ class DmArchitectureTest {
             "src/main/kotlin/com/autovoice/dm/dialog/DialogueStateMachine.kt",
             "src/main/kotlin/com/autovoice/dm/dialog/TaskCoordinator.kt",
             "src/main/kotlin/com/autovoice/dm/dialog/TurnAdmissionGate.kt",
-            "../business/api/src/main/kotlin/com/autovoice/business/api/TaskCoordinator.kt",
             "../business/api/src/main/kotlin/com/autovoice/business/api/TaskContracts.kt",
         )
+        assertFalse(File("../business/api/src/main/kotlin/com/autovoice/business/api/TaskCoordinator.kt").exists())
         val aliases = listOf("interactionid", "turnid", "listenwindowgeneration", "taskid", "planid", "effectid")
         for (name in files) {
             val file = File(name)

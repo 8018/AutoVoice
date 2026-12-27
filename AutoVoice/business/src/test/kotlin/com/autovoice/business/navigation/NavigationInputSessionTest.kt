@@ -18,6 +18,7 @@ class NavigationInputSessionTest {
         Place("p$index", name, Point(31.2, 121.5, Crs.GCJ02), evidenceRef = "proof-$index")
     }
     private val session = NavigationInputSession(
+        localPorts = { com.autovoice.business.api.TaskPortFactory { FakeTaskPort() } },
         schedule = { delay, callback -> delayMs = delay; onTimeout = callback; null },
         publish = { shown = it }, dispatch = { error("no start without confirmation") },
         activeTrip = { active }, now = { now }, stopNavigation = { stops += it; "stop" },
@@ -63,7 +64,7 @@ class NavigationInputSessionTest {
         val state = NavigationMapState(snapshot = snapshot)
         val editor = InTripEditing({ "trip:1:path" }, { route }, { shown = it },
             { _, _, done -> done("预览") }, { _ -> error("must not submit") })
-        val inputs = NavigationInputSession({}, {}, editing = editor, render = { error("unexpected task") },
+        val inputs = NavigationInputSession({}, {}, localPorts = { com.autovoice.business.api.TaskPortFactory { FakeTaskPort() } }, editing = editor, render = { error("unexpected task") },
             decode = { _, _ -> null })
         inputs.editRoute(state, state.copy(snapshot = snapshot.copy(stopping = "stop")), null)
         inputs.editRoute(state, NavigationMapState(), null)
@@ -169,5 +170,23 @@ class NavigationInputSessionTest {
                 assertFalse(choice.effects.any { it is TripEffect.Start })
             }
         }
+    }
+
+    @Test fun oldTimerClickAndCapturedTurnCannotAffectAReboundQuestionWithTheSameKey() {
+        say("导航到车站", true)
+        val old = requireNotNull(shown)
+        session.presented(old)
+        val timer = requireNotNull(onTimeout)
+        session.capture("late", "选第一个")
+        session.bindTasks { FakeTaskPort() }
+        say("导航到车站", true)
+        val next = requireNotNull(shown)
+        session.presented(next)
+        assertEquals(old.identity, next.identity)
+        timer()
+        session.click(old, "p0")
+        session.adopt(AdoptedTurn("late", "选第一个"))
+        assertSame(next, shown)
+        assertNull(session.current!!.context.trip.stops.single().selected)
     }
 }
