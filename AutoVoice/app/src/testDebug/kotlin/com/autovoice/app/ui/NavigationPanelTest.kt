@@ -5,7 +5,7 @@ import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.test.*
 import androidx.compose.ui.test.junit4.createComposeRule
-import com.autovoice.app.ExternalRouteAction
+import com.autovoice.business.navigation.ExternalRouteAction
 import com.autovoice.app.createRuntime
 import com.autovoice.business.navigation.NavigationPanel
 import com.autovoice.app.navigation.NavigationRuntimeUi
@@ -63,6 +63,19 @@ class NavigationPanelTest {
         compose.onNodeWithText("确认清除").assertDoesNotExist()
         compose.onNodeWithText("删除途经点").assertDoesNotExist()
         compose.runOnIdle { assertEquals(listOf(ExternalRouteAction.ADD, ExternalRouteAction.DELETE), actions) }
+    }
+
+    @Test fun staleHandoffButtonReachesTheViewModelAndCannotOpenADraft() {
+        val shown = NavigationRuntimeUi(externalKey = "expired",
+            externalTrip = NavigationTrip(NavigationTarget("南站", 31.1, 121.4)))
+        compose.setContent {
+            NavigationRuntimePanel(shown, model.navigationRuntime, editExternal = model::editExternalRoute)
+        }
+        compose.onNodeWithText("添加途经点").performClick()
+        compose.runOnIdle {
+            assertEquals("行程记录已变化，请重新选择", model.uiState.value.lastReplyText)
+            assertNull(model.uiState.value.navigationPanel)
+        }
     }
 
     @Test fun activeTripShowsFreshProgressAndRequiresStopConfirmation() {

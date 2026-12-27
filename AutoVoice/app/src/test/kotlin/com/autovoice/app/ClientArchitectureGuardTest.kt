@@ -49,6 +49,25 @@ class ClientArchitectureGuardTest {
     }
 
     @Test
+    fun onlyVoiceTurnsMayEnterTheTripEditParser() {
+        val policy = Regex("""\b(?:TripEditPolicy|TripEditor|RouteQuestion)\b|\benum\s+class\s+ExternalRouteAction\b""")
+        val parser = Regex("""\baccept\s*\(|::\s*accept\b""")
+        val bypass = Regex("""(?:\.|::)\s*(?:fromMap|fromExternal)\b""")
+        for (file in productionSources("app")) {
+            val source = stripComments(file.readText())
+            assertTrue(!policy.containsMatchIn(source) && !bypass.containsMatchIn(source) &&
+                !(("InTripEditing" in source || "ExternalRouteAction" in source) && parser.containsMatchIn(source)),
+                "[ARCH-GUARD-A22] $file Remediation: pass typed route actions to the business session.")
+        }
+        val navigation = productionSources("business").filter { it.parentFile.name == "navigation" }
+        val owners = navigation.flatMap { file ->
+            parser.findAll(stripComments(file.readText())).map { file.name }
+        }.sorted().toList()
+        assertTrue(owners == listOf("InTripEditing.kt", "NavigationInputSession.kt"),
+            "[ARCH-GUARD-A22] $owners Remediation: declare the edit parser once and enter it only on voice adoption.")
+    }
+
+    @Test
     fun navigationEditsAreCoordinatedInBusiness() {
         val runtime = productionSources("app").single { it.name == "NavigationRuntime.kt" }
         val support = productionSources("app").single { it.name == "NavigationRuntimeSupport.kt" }
