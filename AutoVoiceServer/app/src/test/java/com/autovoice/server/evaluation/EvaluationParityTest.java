@@ -72,9 +72,11 @@ class EvaluationParityTest {
         assertFalse(result.reply().path("payload").has("navigationProposal"));
     }
 
-    @Test void onlyOneFrozenSourceCanRefineTheMissingStopAndRevalidationFailsClosed() throws Exception {
+    @ParameterizedTest
+    @CsvSource({"静安寺地铁站,静安寺地铁站", "导航到东湖。,东湖", "导航到爱情广场。,爱情广场"})
+    void onlyOneFrozenSourceCanRefineTheMissingStopAndRevalidationFailsClosed(String spoken, String expected) throws Exception {
         var samples = JSON.createArrayNode();
-        for (String place : List.of("上海虹桥站","静安寺","外滩","静安寺地铁站")) {
+        for (String place : List.of("上海虹桥站","静安寺","外滩",expected)) {
             var pois = JSON.createArrayNode();
             if (!place.equals("静安寺")) pois.addObject().put("name",place).put("city","上海市").put("location","121.43,31.19");
             samples.addAll(fixtures("maps_text_search", Map.of("keywords",place,"city","上海"),Map.of("pois",pois)));
@@ -105,7 +107,7 @@ class EvaluationParityTest {
                 Map<String,Object> query = Map.of("action","REFINE","sessionId","session","operationId","op",
                         "navigationContext",Map.of("turnId","t2","expectationId","which",
                                 "base",Map.of("taskId","task","revision",2,"interactionId","i")),
-                        "queryRef",proposal.queryRef(),"stopIds",List.of("s2"),"refinement","静安寺地铁站");
+                        "queryRef",proposal.queryRef(),"stopIds",List.of("s2"),"refinement",spoken);
                 var other = new NavigationTurns.Connection("session","reconnected",service);
                 assertEquals("EXPIRED",service.query(other,query).join().get("status"));
                 var res = JSON.valueToTree(service.query(connection,query).join());
@@ -115,7 +117,7 @@ class EvaluationParityTest {
                 assertNotEquals(proposal.queryRef(),res.at("/resolution/queryRef").asText());
                 assertEquals(1,res.at("/resolution/stops").size());
                 assertEquals("s2",res.at("/resolution/stops/0/stopId").asText());
-                assertEquals("静安寺地铁站",res.at("/resolution/stops/0/candidates/0/name").asText());
+                assertEquals(expected,res.at("/resolution/stops/0/candidates/0/name").asText());
                 assertEquals("AVOID_HIGHWAYS",res.at("/resolution/requirements/0").asText());
                 var verify = new LinkedHashMap<>(query);
                 verify.remove("refinement");

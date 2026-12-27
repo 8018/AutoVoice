@@ -2,6 +2,8 @@ package com.autovoice.app
 
 import com.autovoice.app.navigation.*
 import com.autovoice.business.navigation.NavigationPanel
+import com.autovoice.business.navigation.NavigationEffects
+import com.autovoice.dm.ResponseDispatcher
 import com.autovoice.business.api.AdoptedTurn
 import com.autovoice.common.GatewayProtocolSender
 import com.autovoice.common.GatewayBridge
@@ -19,6 +21,7 @@ import kotlinx.coroutines.test.runTest
 import org.junit.jupiter.api.Assertions.*
 import org.junit.jupiter.api.Test
 
+@OptIn(ExperimentalCoroutinesApi::class)
 class NavigationInputParityTest {
     @Test fun delayedContextReadUsesThePanelAtInputEvenAfterSelection() = with(Fixture()) {
         val shown = offer()
@@ -332,6 +335,259 @@ class NavigationInputParityTest {
         })
         body.getAsJsonArray("requirements").add("AVOID_HIGHWAYS")
         return frame
+    }
+
+    private fun Fixture.missingStop() {
+        inputs.capture("offer")
+        val frame = proposal()
+        val stop = frame.payload.getAsJsonObject("navigationProposal").getAsJsonArray("stops")[0].asJsonObject
+        stop.remove("candidates")
+        stop.addProperty("missing", "东湖路")
+        inputs.adopt(AdoptedTurn("offer", "导航到东湖路。", proposal = frame))
+        inputs.presented(requireNotNull(panel))
+    }
+
+    @Test fun repeatedNavigationUsesPlaceOnly() {
+        for ((words, expected) in listOf(
+            "导航到东湖。" to "东湖", "导航到爱情广场。" to "爱情广场",
+            "请帮我导航去东湖路！" to "东湖路", "导航至武汉东湖" to "武汉东湖",
+            "导航大厦" to "导航大厦",
+        )) with(Fixture()) {
+            missingStop()
+            assertEquals(Step.NEED_STOP, panel?.step)
+            inputs.capture("next")
+            receiveFinal("next", words)
+            assertEquals(TripEffect.ResolveStop("next", "shop", expected), effects.single().effect, words)
+        }
+    }
+
+    @Test fun incompleteDestinationDoesNotSubmitTheVerbAsAPlace() = with(Fixture()) {
+        missingStop()
+        inputs.capture("empty", "请导航到。")
+        assertTrue(inputs.adopt(AdoptedTurn("empty", "")).orEmpty().contains("补充"))
+        assertTrue(effects.isEmpty())
+    }
+
+    @Test fun onlyAnUnambiguousSinglePlaceCanFillTheMissingStop() = with(Fixture()) {
+        missingStop()
+        val original = panel
+        for ((i, words) in listOf(
+            "导航到东湖？", "去东湖?", "不要导航到东湖。", "别导航到东湖", "导航到东湖怎么走",
+            "预览去东湖", "导航到东湖再去爱情广场。", "导航到东湖，途中经过爱情广场",
+            "导航到导航去东湖", "导航", "导航到东湖，别走高速",
+        ).withIndex()) {
+            inputs.capture("invalid$i", words)
+            inputs.adopt(AdoptedTurn("invalid$i", ""))
+            assertTrue(effects.isEmpty(), words)
+            assertSame(original, panel)
+        }
+    }
+
+    private inner class Voice(val fixture: Fixture) {
+        var current = ""
+        val spoken = mutableListOf<Pair<String, String>>()
+        val displayed = mutableListOf<String>()
+        val outcomes = mutableListOf<ResponseDispatcher.Outcome>()
+        val contexts = com.autovoice.business.ContextCoordinator(emptyList())
+        private val input = com.autovoice.business.ContextualInput(fixture.inputs, contexts)
+        private val dispatcher = ResponseDispatcher(
+            output = com.autovoice.tts.createTtsOutput(
+                synthesizer = com.autovoice.tts.TtsSynthesizer { _, _ -> null },
+                cacheDir = null, driver = com.autovoice.tts.TtsPlaybackDriver { _, _ -> },
+                scope = CoroutineScope(Dispatchers.Unconfined), isCurrentTurn = { it == current }, onEmptyOutput = {},
+            ),
+            business = com.autovoice.business.api.BusinessHandler { error("unexpected command") },
+            isCurrentRecord = { it == current }, onRecognized = {}, onReplyText = displayed::add,
+            speakDelegate = { id, text -> spoken += id to text }, adoptedInput = input,
+        )
+        fun say(id: String, words: String) {
+            current = id
+            input.capture(id)
+            input.transcript(id, words)
+            dispatcher.dispatchCloud(id, TextReply("已收到"), outcomes::add)
+        }
+
+        suspend fun dispatch(query: suspend (Map<String, Any?>) -> JsonObject?) {
+            val handler = NavigationDispatch(fixture.inputs, { null }, { null }, { false }, { null },
+                plan = { error("unexpected plan") }, query = query,
+                effects = NavigationEffects({ _, _, _, _, _ -> error("unexpected launch") }),
+                feedback = displayed::add,
+            )
+            handler.dispatch(fixture.effects.removeAt(0))
+        }
+    }
+
+    @Test fun repeatedMissingStopsSpeakTheFinalQuestionAndCandidatesOncePerTurn() = runTest {
+        val f = Fixture()
+        f.missingStop()
+        with(Voice(f)) {
+            for ((i, place) in listOf("东湖", "东湖", "东湖", "爱情广场").withIndex()) {
+                val id = "turn$i"
+                say(id, "导航到$place。")
+                assertEquals(Step.RESOLVING, f.panel?.step)
+                assertEquals(i, outcomes.size)
+                assertEquals(i, spoken.size)
+                dispatch { args ->
+                    assertEquals(place, args["refinement"])
+                    assertEquals("REFINE", args["action"])
+                    assertEquals(if (i == 0) "q" else "q$i", args["queryRef"])
+                    val resolution = proposal().payload.getAsJsonObject("navigationProposal")
+                    resolution.addProperty("queryRef", "q${i + 1}")
+                    val stop = resolution.getAsJsonArray("stops")[0].asJsonObject
+                    if (i < 3) {
+                        stop.remove("candidates")
+                        stop.addProperty("missing", place)
+                    } else stop.getAsJsonArray("candidates")[0].asJsonObject.addProperty("name", "爱情广场")
+                    JsonObject().apply { addProperty("status", "VALID"); add("resolution", resolution) }
+                }
+                val next = requireNotNull(f.panel)
+                assertEquals(if (i < 3) Step.NEED_STOP else Step.CHOOSE_STOP, next.step)
+                assertTrue(next.prompt.contains(if (i < 3) "城市" else "爱情广场"), next.prompt)
+                assertEquals(id to next.prompt, spoken[i])
+                assertEquals(ResponseDispatcher.Outcome.OUTPUT_REQUESTED, outcomes[i])
+                assertEquals(spoken.map { it.second }, displayed)
+                assertEquals(next.prompt, (contexts.freeze("after$i")["history"] as List<*>)
+                    .last().let { (it as Map<*, *>)["assistant"] })
+                f.inputs.presented(next)
+            }
+            assertEquals(4, spoken.size)
+        }
+    }
+
+    @Test fun replySurvivesWhenTheSharedTaskCoordinatorIsStillPublishingTheQuestion() = runTest {
+        val f = Fixture()
+        val shared = com.autovoice.business.api.TaskCoordinator<Any>()
+        f.inputs.bindTaskCoordinator(shared)
+        with(Voice(f)) {
+            shared.observe { task, _ ->
+                if (task?.key?.ver == 1) {
+                    f.inputs.presented(requireNotNull(f.panel))
+                    say("queued", "导航到东湖。")
+                }
+            }.use { f.missingStop() }
+            dispatch {
+                JsonObject().apply {
+                    addProperty("status", "VALID")
+                    add("resolution", proposal().payload.getAsJsonObject("navigationProposal"))
+                }
+            }
+            assertEquals(Step.CHOOSE_STOP, f.panel?.step)
+            assertEquals(listOf("queued" to f.panel!!.prompt), spoken)
+            assertEquals(listOf(ResponseDispatcher.Outcome.OUTPUT_REQUESTED), outcomes)
+        }
+    }
+
+    @Test fun failedOrUnavailableRefinementSpeaksActionableFailureOnlyOnce() = runTest {
+        for (failure in listOf("throw", "null", "expired")) {
+            val f = Fixture()
+            f.missingStop()
+            with(Voice(f)) {
+                say("next", "东湖")
+                dispatch {
+                    when (failure) {
+                        "throw" -> error("network")
+                        "null" -> null
+                        else -> JsonObject().apply { addProperty("status", "EXPIRED") }
+                    }
+                }
+                assertEquals(Step.BLOCKED, f.panel?.step)
+                assertTrue(spoken.single().second.contains("重新查询"), spoken.toString())
+                assertEquals(listOf(spoken.single().second), displayed)
+                assertEquals(listOf(ResponseDispatcher.Outcome.OUTPUT_REQUESTED), outcomes)
+            }
+        }
+    }
+
+    @Test fun aSilentGatewayEndsTheAdoptedTurnBeforeTheLocalWatchdog() = runTest {
+        val socket = RecordingSocket()
+        val client = GatewayClient("ws://test", socket, navigationProposals = true)
+        client.connect()
+        val bridge = GatewayBridge(client, backgroundScope)
+        try {
+            val f = Fixture(timerScope = backgroundScope)
+            f.missingStop()
+            with(Voice(f)) {
+                say("timeout", "导航到东湖。")
+                f.inputs.presented(requireNotNull(f.panel))
+                dispatch { args -> bridge.navigationQuery(args)?.payload }
+                assertEquals("navigation_query", socket.frames.last()["type"].asString)
+                assertEquals("东湖", socket.frames.last()["payload"].asJsonObject["refinement"].asString)
+                assertTrue(testScheduler.currentTime < 12_000)
+                assertTrue(spoken.single().second.contains("重新查询"), spoken.toString())
+                advanceTimeBy(15_000)
+                assertEquals(listOf(ResponseDispatcher.Outcome.OUTPUT_REQUESTED), outcomes)
+                assertEquals(1, spoken.size)
+            }
+        } finally {
+            bridge.close()
+            client.disconnect()
+        }
+    }
+
+    @Test fun timeoutFinishesTheTurnAndLateCompletionCannotSpeakOrChangeThePanel() = runTest {
+        val f = Fixture(timerScope = backgroundScope)
+        f.missingStop()
+        with(Voice(f)) {
+            say("waiting", "东湖")
+            val pending = f.effects.single()
+            f.inputs.presented(requireNotNull(f.panel))
+            advanceTimeBy(15_000)
+            runCurrent()
+            assertTrue(spoken.single().second.contains("重新查询"), spoken.toString())
+            val failure = f.panel
+            assertEquals(Step.BLOCKED, failure?.step)
+            f.inputs.complete(pending, TripEvent.ResolvedStop("waiting", Stop("shop", "东湖", emptyList()), "q2"))
+            assertSame(failure, f.panel)
+            assertEquals(1, spoken.size)
+        }
+    }
+
+    @Test fun cancelledResetOrSupersededRefinementCannotSpeakInAnotherTurn() = runTest {
+        for (change in listOf("cancel", "reset", "new-turn", "replaced")) {
+            val f = Fixture()
+            f.missingStop()
+            with(Voice(f)) {
+                say("waiting", "东湖")
+                dispatch {
+                    when (change) {
+                        "cancel" -> f.respond("取消")
+                        "reset" -> f.inputs.connectionLost()
+                        "new-turn" -> current = "other"
+                        "replaced" -> { f.inputs.reset(); f.offer() }
+                    }
+                    JsonObject().apply {
+                        addProperty("status", "VALID")
+                        add("resolution", proposal().payload.getAsJsonObject("navigationProposal"))
+                    }
+                }
+                assertTrue(spoken.isEmpty(), change)
+                assertTrue(displayed.isEmpty(), change)
+                assertEquals(1, outcomes.size)
+                assertNotEquals(ResponseDispatcher.Outcome.OUTPUT_REQUESTED, outcomes.single())
+            }
+        }
+    }
+
+    @Test fun aResolvedIntermediateStopReadsBackTheWholeItineraryBeforeStarting() = runTest {
+        val f = Fixture()
+        f.inputs.capture("offer")
+        f.inputs.adopt(AdoptedTurn("offer", "先去甲再去乙最后去丙", proposal = multi("offer", true)))
+        f.inputs.presented(requireNotNull(f.panel))
+        with(Voice(f)) {
+            say("next", "导航到东湖。")
+            dispatch {
+                val resolution = multi("next").payload.getAsJsonObject("navigationProposal")
+                val stops = resolution.getAsJsonArray("stops")
+                stops.remove(2)
+                stops.remove(0)
+                stops[0].asJsonObject.getAsJsonArray("candidates")[0].asJsonObject.addProperty("name", "东湖")
+                JsonObject().apply { addProperty("status", "VALID"); add("resolution", resolution) }
+            }
+            assertEquals(Step.CONFIRM_TRIP, f.panel?.step)
+            val prompt = spoken.single().second
+            for (word in listOf("示例A", "东湖", "示例C", "避开高速", "确认")) assertTrue(prompt.contains(word), prompt)
+            assertTrue(f.effects.isEmpty())
+        }
     }
 
     @Test fun explicitChatEntryLeavesMissingStopAvailableForTheNextPlace() = with(Fixture()) {

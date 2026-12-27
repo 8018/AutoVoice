@@ -36,6 +36,17 @@ class GatewayTextEndpointTest {
         assertEquals(java.util.List.of(), leaked);
     }
 
+    @Test void textProviderCannotSubstituteItsOwnTranscriptForWindowPermission() {
+        var endpoint = new GatewayTextEndpoint((text, context, id) -> CompletableFuture.completedFuture(
+                new OnlineSpeechResult(Reply.ofAction(SegmentPipelineTest.windowIntent(), "车窗已打开"), "打开车窗")));
+        for (String text : java.util.List.of("打开空调。", "关窗", "开窗")) {
+            var request = endpoint.validate(changed(payload(), "text", text), session);
+            var result = endpoint.process(request, session, new CompletableFuture<>());
+            assertEquals("开窗".equals(text), result.intent() != null);
+            assertEquals("开窗".equals(text), result.speakText().contains("已打开"));
+        }
+    }
+
     @Test void safetyRejectsEmbeddedAudioFromTextModelBeforeDelivery() {
         var provider = new GatewayTextEndpoint((text, ctx, uid) -> CompletableFuture.completedFuture(
                 new OnlineSpeechResult(Reply.ofAudio("audio/wav", new byte[]{1,2}, "政治", null), "")));

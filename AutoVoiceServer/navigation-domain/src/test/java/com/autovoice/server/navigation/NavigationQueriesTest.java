@@ -10,6 +10,21 @@ import static com.autovoice.server.navigation.NavigationQuery.*;
 import static org.junit.jupiter.api.Assertions.*;
 
 class NavigationQueriesTest {
+    @Test void onlyOneUnambiguousRefinementCanReplaceAMissingStop() throws Exception {
+        var path = java.nio.file.Path.of("../../shared/fixtures/navigation-refinements.tsv");
+        var cases = java.nio.file.Files.readAllLines(path);
+        assertFalse(cases.isEmpty());
+        for (String row : cases) {
+            var parts = row.split("\t", -1);
+            assertEquals(2, parts.length, row);
+            if (parts[1].equals("<reject>"))
+                assertThrows(IllegalArgumentException.class, () -> refinementName(parts[0]), row);
+            else assertEquals(parts[1], refinementName(parts[0]), row);
+        }
+        assertEquals("东湖 路", refinementName("带我去东湖 路"));
+        assertEquals("home", NavigationQueries.savedRef(refinementName("导航到我家。")));
+    }
+
     @Test void destinationBeforeWaypointsIsStillTheLastStop() {
         var text = "导航回家，先去超市，再去学校，然后去加油站";
         var route = List.of("超市", "学校", "加油站", "家");

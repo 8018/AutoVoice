@@ -50,14 +50,36 @@ class ResponseDispatcher(
 ) {
     enum class Outcome { OUTPUT_REQUESTED, NO_OUTPUT, STALE }
 
-    private fun dispatchAdopted(recordId: String, turn: AdoptedTurn): Outcome? {
-        if (recordId.isBlank() || !isCurrentRecord(recordId)) return Outcome.STALE
-        val response = adoptedInput?.adopt(turn) ?: return null
-        if (response.isBlank()) return Outcome.NO_OUTPUT
-        adoptedInput?.reply(recordId, response)
-        onReplyText(response)
-        speakDelegate(recordId, response)
-        return Outcome.OUTPUT_REQUESTED
+    private fun dispatchAdopted(turn: AdoptedTurn, onOutcome: (Outcome) -> Unit): Boolean {
+        val recordId = turn.turnId
+        if (recordId.isBlank() || !isCurrentRecord(recordId)) {
+            onOutcome(Outcome.STALE)
+            return true
+        }
+        val input = adoptedInput ?: return false
+        val completed = java.util.concurrent.atomic.AtomicBoolean()
+        fun deliver(response: String) {
+            if (!completed.compareAndSet(false, true)) return
+            when {
+                !isCurrentRecord(recordId) -> onOutcome(Outcome.STALE)
+                response.isBlank() -> onOutcome(Outcome.NO_OUTPUT)
+                else -> {
+                    input.reply(recordId, response)
+                    onReplyText(response)
+                    speakDelegate(recordId, response)
+                    onOutcome(Outcome.OUTPUT_REQUESTED)
+                }
+            }
+        }
+        var deferred = false
+        val response = input.adopt(turn.copy(deferReply = {
+            deferred = true
+            ::deliver
+        }))
+        if (deferred) return true
+        if (response == null) return false
+        deliver(response)
+        return true
     }
 
     fun dispatchCloud(recordId: String, reply: Reply): Outcome {
@@ -76,8 +98,7 @@ class ResponseDispatcher(
         val intent = (reply as? ActionReply)?.intent ?: (reply as? AudioReply)?.intent
         // The negotiated flow already holds the submitted text or the final ASR event.
         // A model's echoed asrText is not permission to select, confirm or stop.
-        dispatchAdopted(recordId, AdoptedTurn(recordId, "", intent, (reply as? ProposalReply)?.frame))
-            ?.let { onOutcome(it); return }
+        if (dispatchAdopted(AdoptedTurn(recordId, "", intent, (reply as? ProposalReply)?.frame), onOutcome)) return
         when (reply) {
             is ProposalReply -> onOutcome(Outcome.NO_OUTPUT)
             is AudioReply -> {
@@ -177,8 +198,8 @@ class ResponseDispatcher(
             return
         }
         nlu.recognizedText?.takeIf(String::isNotBlank)?.let(onRecognized)
-        dispatchAdopted(recordId, AdoptedTurn(recordId, nlu.recognizedText.orEmpty(), nlu.intent, cloud = false))
-            ?.let { onOutcome(it); return }
+        val turn = AdoptedTurn(recordId, nlu.recognizedText.orEmpty(), nlu.intent, cloud = false)
+        if (dispatchAdopted(turn, onOutcome)) return
         if (nlu.intent.isUnknown()) {
             onReplyText(LOCAL_UNKNOWN_PHRASE)
             adoptedInput?.reply(recordId, LOCAL_UNKNOWN_PHRASE)

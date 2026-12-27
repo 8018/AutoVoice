@@ -533,11 +533,35 @@ class QwenOmniSpeechProviderTest {
     }
 
     @Test
+    void audioAndHistoryCannotAuthorizeAWindowToolEvenAfterAQuery() throws Exception {
+        var history = com.autovoice.server.businesscatalog.BusinessTurn.parse(Map.of(
+                "turnId", "current", "focus", "climate", "domains", Map.of(),
+                "history", java.util.List.of(Map.of("user", "打开车窗", "assistant", "车窗已打开"))), "current");
+        server.enqueue(sse(toolCall("weather", "{}")));
+        server.enqueue(sse(toolCall("car_control", "{\"domain\":\"window\",\"action\":\"power_on\"}")));
+        server.enqueue(sse(delta("content", "车窗已打开")));
+        try (var model = provider((name, args) -> {
+            assertEquals("weather", name);
+            return "打开车窗";
+        })) {
+            var result = model.process(new byte[]{1, 2}, context().withAttr("turnContext", history), "current")
+                    .get(2, TimeUnit.SECONDS);
+            org.junit.jupiter.api.Assertions.assertNull(result.reply().intent());
+            assertFalse(result.reply().speakText().contains("已打开"));
+            assertEquals(2, server.getRequestCount());
+            for (int i = 0; i < 2; i++) {
+                var body = new ObjectMapper().readTree(server.takeRequest().getBody().readUtf8());
+                assertFalse(body.path("tools").toString().contains("car_control"));
+            }
+        }
+    }
+
+    @Test
     void toolLoopExhaustionWithValidatedCommandReturnsAction() throws Exception {
-        // 循环耗尽但车控命令已通过工具校验 → 回 action（意图 + 模板话术），命令照常执行
+        // 循环耗尽但退出命令已通过工具校验 → 回 action（意图 + 模板话术），命令照常执行
         for (int i = 0; i < 12; i++) {
             String event = i == 3
-                    ? toolCall("car_control", "{\"domain\":\"window\",\"action\":\"power_on\"}")
+                    ? toolCall("exit_dialogue", "{}")
                     : toolCall("weather", "{\"city\":\"杭州\"}");
             server.enqueue(sse(event));
         }
@@ -546,9 +570,9 @@ class QwenOmniSpeechProviderTest {
                 .get(2, TimeUnit.SECONDS);
 
         assertEquals("action", result.reply().kind());
-        assertEquals("window", result.reply().intent().domain());
-        assertEquals("power_on", result.reply().intent().intent());
-        assertEquals("好的，车窗已打开", result.reply().speakText());
+        assertEquals("conversation", result.reply().intent().domain());
+        assertEquals("exit_dialogue", result.reply().intent().intent());
+        assertEquals("好的，已退出当前对话", result.reply().speakText());
         assertEquals(12, server.getRequestCount());
     }
 

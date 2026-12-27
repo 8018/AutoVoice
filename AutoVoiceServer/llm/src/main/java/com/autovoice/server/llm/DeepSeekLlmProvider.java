@@ -1,5 +1,6 @@
 package com.autovoice.server.llm;
 
+import com.autovoice.server.businesscatalog.WindowCommand;
 import com.autovoice.server.contracts.invite.ProviderPricing;
 import com.autovoice.server.businesscatalog.SemanticPolicy;
 import com.autovoice.server.businesscatalog.TurnMessages;
@@ -112,17 +113,6 @@ public final class DeepSeekLlmProvider implements LlmProvider, AutoCloseable {
 
     /** 车控 skill：结构化语义由模型以工具调用产出（skill 定义见 {@link #defaultTools()}）。 */
     static final String TOOL_NAME = VehicleAgentTools.CAR_CONTROL;
-
-    // Limit negation to a window action in the same clause. Never invert a
-    // negative instruction into an instruction to perform the opposite action.
-    private static final String WINDOW_NEGATION = "(?:(?<!分)别|不要|不用|不许|禁止|无需|不能|勿)";
-    private static final String WINDOW_ACTION = "(?:打开|[开关升降摇拉合])";
-    private static final String WINDOW_NOUN = "窗(?:户|子|玻璃)?";
-    private static final java.util.regex.Pattern NEGATED_WINDOW = java.util.regex.Pattern.compile(
-            WINDOW_NEGATION + "(?:再|去|帮我|给我|自动|把|将|请|先){0,5}"
-                    + "(?:" + WINDOW_ACTION + "[^，。！？、,;；!?]{0,8}窗"
-                    + "|[^，。！？、,;；!?]{0,6}" + WINDOW_NOUN + WINDOW_ACTION + ")"
-                    + "|" + WINDOW_NOUN + WINDOW_NEGATION + "(?:再|自动|去){0,3}" + WINDOW_ACTION);
 
     /** 退出当前普通语音对话；由客户端会话状态机执行，不关闭应用。 */
     static final String EXIT_DIALOGUE_TOOL_NAME = VehicleAgentTools.EXIT_DIALOGUE;
@@ -489,16 +479,16 @@ public final class DeepSeekLlmProvider implements LlmProvider, AutoCloseable {
             throws IOException {
         List<FunctionTool> compactTools = ToolSchemaCompactor.compact(request.tools());
         var invocation = ToolCapability.Invocation.from(ctx);
-        boolean negatedWindow = NEGATED_WINDOW.matcher(text.replaceAll("\\s+", "")).find();
-        List<FunctionTool> requestToolSnapshot = policy.visible(compactTools, ctx).stream()
-                .filter(tool -> !negatedWindow || !TOOL_NAME.equals(tool.name()))
-                .toList();
+        var command = WindowCommand.from(text);
+        List<FunctionTool> requestToolSnapshot = command.visible(policy.visible(compactTools, ctx));
+        var windowGrant = requestToolSnapshot.stream().anyMatch(t -> TOOL_NAME.equals(t.name()))
+                ? command : WindowCommand.NONE;
         AtomicInteger currentRound = new AtomicInteger();
         List<ObjectNode> messages = new ArrayList<>();
         ObjectNode system = systemMessage(ctx, requestToolSnapshot, request.prompt());
-        if (negatedWindow) {
+        if (windowGrant == WindowCommand.NONE && text.contains("窗")) {
             system.put("content", system.path("content").asText()
-                    + "\n用户否定了车窗操作。保持车窗现状，不调用车控，不推断当前开关状态或声称执行了操作。");
+                    + "\n本轮未授权车窗操作。保持车窗现状，不调用车控，不推断当前开关状态或声称执行了操作。");
         }
         messages.add(system);
         TurnMessages.appendMessages(ctx, text, (role, content) ->
@@ -580,10 +570,8 @@ public final class DeepSeekLlmProvider implements LlmProvider, AutoCloseable {
                         if (calls.stream().anyMatch(call -> policy.rejection(call.name(), requestToolSnapshot)
                                 .isPresent())) return java.util.Optional.empty();
                         if (!isTerminalTool(raw)) return java.util.Optional.empty();
-                        String name = raw.get(0).path("function").path("name").asText();
-                        if (requestToolSnapshot.stream().noneMatch(t -> t.name().equals(name)))
-                            throw new ModelFailure(Failure.UNSUPPORTED);
-                        return java.util.Optional.of(terminalReply(raw, utteranceId));
+                        return java.util.Optional.of(DeepSeekMessageSupport.terminalReply(
+                                raw, utteranceId, policy, requestToolSnapshot));
                     }
 
                     @Override
@@ -620,7 +608,10 @@ public final class DeepSeekLlmProvider implements LlmProvider, AutoCloseable {
                     }
                 }, agentRuntime, gate);
         try {
-            return SemanticPolicy.bindLlm(loop.run(), utteranceId);
+            // Also cover direct replies from invocation and policy hooks after non-terminal tools.
+            Reply reply = loop.run();
+            if (!windowGrant.permits(reply.intent())) throw new ModelFailure(Failure.UNSUPPORTED);
+            return SemanticPolicy.bindLlm(windowGrant.guard(reply), utteranceId);
         } catch (java.util.concurrent.CancellationException | LlmException | IOException e) {
             throw e;
         } catch (InterruptedException e) {
@@ -727,10 +718,6 @@ public final class DeepSeekLlmProvider implements LlmProvider, AutoCloseable {
 
     private static Reply semanticText(String turnId, String kind, String text) {
         return DeepSeekMessageSupport.semanticText(turnId, kind, text);
-    }
-
-    private Reply terminalReply(JsonNode toolCalls, String turnId) throws IOException {
-        return DeepSeekMessageSupport.terminalReply(toolCalls, turnId, policy);
     }
 
     private String runTool(ToolExecutor executor, String callId, String name, String argumentsJson,ToolCallTrace trace) {

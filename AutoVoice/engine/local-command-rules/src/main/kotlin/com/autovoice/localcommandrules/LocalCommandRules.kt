@@ -107,6 +107,10 @@ object LocalCommandRules {
         )
     }
 
+    /** A veto only. Free-form speech cannot grant a local action or take priority over cloud NLU. */
+    fun excludedDomains(text: String?): Set<String> =
+        if (!text.isNullOrBlank() && '窗' !in text) setOf("window") else emptySet()
+
     /** SDK output may contain spaces or sentence punctuation; keep matching exact after normalization. */
     private fun normalizeControlPhrase(command: String): String = command
         .lowercase()

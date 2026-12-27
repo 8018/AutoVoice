@@ -15,6 +15,9 @@ dependencies {
     testImplementation(libs.coroutines.test)
 }
 
-tasks.test { useJUnitPlatform() }
+tasks.test {
+    inputs.file("../../shared/fixtures/navigation-refinements.tsv")
+    useJUnitPlatform()
+}
 
 apply(from = rootProject.file("../shared/resource-bundles.gradle"))

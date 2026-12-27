@@ -1757,12 +1757,16 @@ class VoiceGatewayHandlerTest {
         }
     }
 
-    @Test
-    void nonAirconOfflineHitEmitsPendingFrameBeforeLlmDecision() throws InterruptedException {
-        // B5 端到端：离线命中"打开车窗"（非空调 → 按未命中处理）+ LLM 慢 → 仲裁先发 pending 占位帧
-        // （带 segmentId，端侧对账用），随后 decision + reply 正常下发——占位不替代最终结果
-        VoiceGatewayHandler h = newHandler(asr("x"), slowLlm(300, "已为您打开车窗"), ttsOk(),
-                NluService.NONE);
+    @org.junit.jupiter.params.ParameterizedTest
+    @org.junit.jupiter.params.provider.CsvSource({
+            "今天天气,今天多云,今天多云",
+            "x,已为您打开车窗,请再说一次需要的车辆操作",
+            "打开空调。,已为你打开车窗,请再说一次需要的车辆操作"
+    })
+    void nonAirconOfflineHitEmitsPendingFrameBeforeLlmDecision(String input, String generated, String expected)
+            throws InterruptedException {
+        // B5: pending precedes the final decision even if ungrounded completion text needs clarification.
+        VoiceGatewayHandler h = newHandler(asr(input), slowLlm(300, generated), ttsOk(), NluService.NONE);
         StubSession s = open(h);
         receiveAndDrain(h, s, new TextMessage(hello()));
         String sid = parse(s.sent.get(0)).get("payload").get("sessionId").asText();
@@ -1784,7 +1788,8 @@ class VoiceGatewayHandlerTest {
         assertEquals("decision", parse(s.sent.get(4)).get("type").asText());
         JsonNode reply = parse(s.sent.get(5));
         assertEquals("reply", reply.get("type").asText());
-        assertEquals("已为您打开车窗", reply.get("payload").get("speakText").asText());
+        assertEquals(expected, reply.get("payload").get("speakText").asText());
+        assertFalse(reply.get("payload").hasNonNull("intent"));
     }
 
     @Test void traditionalCloudCommandSurvivesDeniedModelInput() throws Exception {

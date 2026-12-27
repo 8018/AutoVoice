@@ -19,6 +19,23 @@ public record NavigationQuery(Purpose purpose, List<StopQuery> stops, Set<Routin
             + "([^，,。！？]{1,256}?)[，,]?(?:路上|中途|途中|顺路|顺便)?(?:先去|先到|先回|途[经径]|经过|路过|顺路去|顺便去)(.+)$");
     private static final Pattern NEGATION = Pattern.compile("不要(?:去|导航)|别(?:去|导航)|不用导航|翻译|是什么意思");
 
+    private static final Pattern REFINE_PREFIX = Pattern.compile(
+            "^(?:请)?(?:帮我)?(?:导航到|导航去|导航至|带我去|我要去|去)[，,：:]*");
+    private static final Pattern REFINE_CONFLICT = Pattern.compile("[？?]|(?:别走|不走|不要走|避开)高速");
+    private static final Pattern END_MARKS = Pattern.compile("[。.!！]+$");
+
+    /** Older clients send the entire utterance when asked to replace a missing stop. */
+    public static String refinementName(String transcript) {
+        String text = END_MARKS.matcher(transcript.strip()).replaceFirst("").strip();
+        String name = REFINE_PREFIX.matcher(text).replaceFirst("").strip();
+        if (name.isEmpty() || name.length() > 256 || name.equals("导航") || NEGATION.matcher(text).find()
+                || PREVIEW.matcher(text).find() || NEXT_STOP.matcher(text).find()
+                || DESTINATION_FIRST.matcher(text).matches() || REFINE_PREFIX.matcher(name).find()
+                || REFINE_CONFLICT.matcher(text).find())
+            throw new IllegalArgumentException("请明确一个地点。");
+        return name;
+    }
+
     /** Distinct filters on the same name must never share results. */
     public record StopQuery(String name, String filterKey) {
         public StopQuery {

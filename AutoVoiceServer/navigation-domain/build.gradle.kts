@@ -12,5 +12,6 @@ dependencies {
 }
 
 tasks.test {
+    inputs.file("../../shared/fixtures/navigation-refinements.tsv")
     useJUnitPlatform()
 }

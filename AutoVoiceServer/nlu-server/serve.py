@@ -6,7 +6,7 @@ from climate import infer
 
 
 class NluServer(ThreadingHTTPServer):
-    """Let grammar misses finish while the single model worker is occupied."""
+    """Serve grammar misses and precomputed commands while the model is occupied."""
     def __init__(self, *args):
         super().__init__(*args)
         self.slots = BoundedSemaphore(8)
@@ -29,11 +29,18 @@ class NluServer(ThreadingHTTPServer):
 
 
 class SerialModel:
+    # Only fixed classifier inputs, never user transcripts. infer() still parses
+    # the entire request and applies both score checks, including for rejections.
+    POWER_COMMANDS = ("打开空调", "开启空调", "开空调", "关闭空调", "关掉空调", "关空调")
+
     def __init__(self, model):
         self.model = model
         self.lock = Lock()
+        self._power_scores = {text: tuple(model.scores(text)) for text in self.POWER_COMMANDS}
 
     def scores(self, text):
+        if text in self._power_scores:
+            return self._power_scores[text]
         with self.lock:
             return self.model.scores(text)
 
@@ -58,13 +65,19 @@ class Handler(BaseHTTPRequestHandler):
         self.send_response(200)
         self.send_header("Content-Type", "application/json")
         self.send_header("Content-Length", str(len(data)))
-        self.end_headers()
-        self.wfile.write(data)
+        try:
+            self.end_headers()
+            self.wfile.write(data)
+        except ConnectionError:
+            # The gateway can abandon a slow inference before headers or body.
+            self.close_connection = True
 
 
 if __name__ == "__main__":
     from classifier import Classifier
 
+    # Start accepting requests only after the current model is warm.
+    model = SerialModel(Classifier())
     with NluServer(("127.0.0.1", 8094), Handler) as server:
-        server.model = SerialModel(Classifier())
+        server.model = model
         server.serve_forever()

@@ -6,7 +6,7 @@ from climate import parse, infer
 
 
 class ClimateTest(unittest.TestCase):
-    def test_non_command_does_not_queue_behind_model(self):
+    def test_non_commands_and_repeated_power_do_not_queue_behind_model(self):
         import threading
         from http.client import HTTPConnection
         from concurrent.futures import ThreadPoolExecutor
@@ -15,6 +15,8 @@ class ClimateTest(unittest.TestCase):
         busy, resume = threading.Event(), threading.Event()
         class Model:
             def scores(self,text):
+                if text != "风量三档":
+                    return [.89, .05, .01]
                 busy.set()
                 if not resume.wait(5):
                     raise TimeoutError()
@@ -25,8 +27,8 @@ class ClimateTest(unittest.TestCase):
             worker = threading.Thread(target=server.serve_forever,daemon=True)
             worker.start()
 
-            def call(text):
-                conn = HTTPConnection(*server.server_address,timeout=3)
+            def call(text, timeout=3):
+                conn = HTTPConnection(*server.server_address, timeout=timeout)
                 try:
                     conn.request("POST","/infer",json.dumps({"text":text}))
                     return json.loads(conn.getresponse().read())
@@ -35,17 +37,64 @@ class ClimateTest(unittest.TestCase):
 
             try:
                 with ThreadPoolExecutor(1) as pool:
-                    command = pool.submit(call,"打开空调")
+                    command = pool.submit(call, "风量三档")
                     try:
                         self.assertTrue(busy.wait(2))
                         self.assertEqual(call("讲故事"),{})
+                        for text, value in (("打开空调。", "on"), ("打开空调。", "on"),
+                                            ("小麦，小麦，打开空调！", "on"), ("关闭空调。", "off")):
+                            self.assertEqual(call(text, timeout=.45), {
+                                "confidence": .89, "actions": [{"op": "power", "value": value}]
+                            })
                         self.assertFalse(command.done())
                     finally:
                         resume.set()
-                    self.assertEqual(command.result()["actions"],[{"op":"power","value":"on"}])
+                    self.assertEqual(command.result()["actions"], [{"op": "fan", "value": 3}])
             finally:
                 server.shutdown()
                 worker.join()
+
+    def test_precomputed_scores_are_exact_per_model_and_still_require_confidence(self):
+        from unittest.mock import Mock
+        from serve import SerialModel
+
+        model = Mock()
+        model.scores.return_value = [.87, .12, .01]
+        worker = SerialModel(model)
+        commands = ("打开空调", "开启空调", "开空调", "关闭空调", "关掉空调", "关空调")
+        self.assertCountEqual([c.args[0] for c in model.scores.call_args_list], commands)
+        model.scores.reset_mock()
+        for text in commands:
+            self.assertEqual(infer(worker, text + "。"), {"confidence": .87, "actions": parse(text)})
+        for text in ("不要打开空调。", "小麦小麦，别打开空调", "打开空调吗？", "如果打开空调",
+                     "打开空调，打开车窗", "打开空调，风量九档", "导航到空调城"):
+            self.assertEqual(infer(worker, text), {}, text)
+        model.scores.assert_not_called()
+        for _ in range(2):
+            self.assertEqual(len(infer(worker, "打开空调，风量三档。")["actions"]), 2)
+        self.assertEqual([c.args[0] for c in model.scores.call_args_list], ["打开空调，风量三档"] * 2)
+
+        for scores in ([.44, .05, .01], [.75, .75, .01], [.75, .01, .8]):
+            model.scores.return_value = scores
+            self.assertEqual(infer(SerialModel(model), "打开空调。"), {})
+        self.assertEqual(infer(worker, "打开空调。")["confidence"], .87)
+
+    def test_disconnect_during_response_does_not_escape_request_handler(self):
+        from io import BytesIO
+        from unittest.mock import Mock
+        from serve import Handler
+
+        body = json.dumps({"text": "打开空调。"}).encode()
+        request = f"POST /infer HTTP/1.0\r\nContent-Length: {len(body)}\r\n\r\n".encode() + body
+        server = Mock()
+        server.model.scores.return_value = [.9, .05, .01]
+        for writes in ([ConnectionResetError()], [None, BrokenPipeError()]):
+            with self.subTest(writes=writes):
+                client = Mock()
+                client.makefile.return_value = BytesIO(request)
+                client.sendall.side_effect = writes
+                Handler(client, ("127.0.0.1", 0), server)
+                self.assertEqual(client.sendall.call_count, len(writes))
 
     def test_no_inference_for_non_commands_and_no_action_without_confidence(self):
         class LowConfidence:
@@ -103,7 +152,11 @@ class ClimateTest(unittest.TestCase):
     @unittest.skipUnless(Path("rex.ort").exists(), "offline model not built")
     def test_real_cpu_model(self):
         from classifier import Classifier
+        from serve import SerialModel
         model = Classifier()
+        worker = SerialModel(model)
+        for text in SerialModel.POWER_COMMANDS:
+            self.assertEqual(infer(worker, text + "。"), infer(model, text), text)
         for text in ["打开空调。", "你好麦麦，打开空调", "小麦小麦，打开空调。", "小麦小麦打开空调"]:
             self.assertEqual(infer(model, text).get("actions"), [{"op": "power", "value": "on"}], text)
         for text in ["打开空调", "打开空调，23度，风量三档", "副驾调到24度", "风小一点", "我有点冷", "吹脸吹脚", "吹窗"]:
