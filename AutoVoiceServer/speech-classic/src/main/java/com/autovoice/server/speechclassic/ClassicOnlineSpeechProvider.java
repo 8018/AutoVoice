@@ -7,7 +7,7 @@ import com.autovoice.server.safety.ContentSafety;
 import com.autovoice.server.contracts.asr.AsrException;
 import com.autovoice.server.contracts.asr.AsrProvider;
 import com.autovoice.server.businesscatalog.DialogueControlNlu;
-import com.autovoice.server.businesscatalog.WindowCommand;
+import com.autovoice.server.businesscatalog.ActionPolicy;
 import com.autovoice.server.contracts.dialogue.LlmProvider;
 import com.autovoice.server.businesscatalog.NavigationTurns;
 import com.autovoice.server.businesscatalog.speech.OnlineSpeechProvider;
@@ -156,7 +156,7 @@ public final class ClassicOnlineSpeechProvider implements OnlineSpeechProvider, 
             String text, SessionContext context, String utteranceId, String asrText, OnlineAudioSink sink) {
         var gate = OperationSink.stages(sink);
         if (!gate.tryStart()) return OperationSink.revoked();
-        var safe = ContentSafety.cleanMemory(context);
+        var safe = ActionPolicy.ensureTurn(text, ContentSafety.cleanMemory(context));
         if (ContentSafety.blockedInput(text, safe)) {
             return CompletableFuture.completedFuture(new OnlineSpeechResult(Reply.ofText(ContentSafety.REFUSAL), ""));
         }
@@ -174,17 +174,17 @@ public final class ClassicOnlineSpeechProvider implements OnlineSpeechProvider, 
             var entry = chatEntry.reply(text, context, utteranceId, asrText != null && !asrText.isBlank());
             if (entry.isPresent()) {
                 if (!gate.tryStart()) return OperationSink.revoked();
-                return CompletableFuture.completedFuture(new OnlineSpeechResult(entry.get(), asrText));
+                return CompletableFuture.completedFuture(new OnlineSpeechResult(ActionPolicy.current(text, context).guard(entry.get()), asrText));
             }
         }
         var connection = NavigationTurns.connection(context);
         // Navigation and business dialogue can defer their model fallback.
         LlmProvider model = new LlmProvider() {
             @Override public CompletableFuture<Reply> chat(String input, SessionContext fixed) {
-                return llm.chat(input, fixed, null, gate);
+                return llm.chat(input, ActionPolicy.modelContext(text, input, fixed), null, gate);
             }
             @Override public CompletableFuture<Reply> chat(String input, SessionContext fixed, String id) {
-                return llm.chat(input, fixed, id, gate);
+                return llm.chat(input, ActionPolicy.modelContext(text, input, fixed), id, gate);
             }
         };
         CompletableFuture<com.autovoice.server.contracts.dialogue.Reply> source = control
@@ -213,7 +213,7 @@ public final class ClassicOnlineSpeechProvider implements OnlineSpeechProvider, 
             else {
                 // Use the original utterance even if a dialogue fallback rewrote the model input.
                 var prepared = reply.navigation() != null ? reply : travelGuide.prepare(reply, text, context, utteranceId, sink);
-                out.complete(new OnlineSpeechResult(WindowCommand.from(text).guard(prepared), asrText));
+                out.complete(new OnlineSpeechResult(ActionPolicy.current(text, context).guard(prepared), asrText));
             }
         });
         return out;

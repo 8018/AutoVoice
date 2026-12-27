@@ -598,6 +598,33 @@ class VoiceGatewayHandlerTest {
         public void close() { handler.close(); }
     }
 
+    @Test void realtimeBridgeChecksAlternateProviderBeforeReleasingPcm() throws Exception {
+        try (var f = new ChatFixture(true, () -> {})) {
+            f.enter();
+            f.command("chat_start", java.util.UUID.randomUUID().toString());
+            f.await("chat_ready");
+            var sink = f.sinks.getFirst();
+            for (boolean withAction : List.of(true, false)) {
+                sink.onStart(24000, 1, "pcm_s16le");
+                sink.onReplyText("好的", false);
+                sink.onChunk(new byte[]{1, 2});
+                sink.onComplete(withAction ? "好的" : "我帮您打开了车窗",
+                        withAction ? SegmentPipelineTest.windowIntent() : null, "开窗");
+                var end = awaitType(f.socket, "audio_reply_end").path("payload");
+                assertEquals("请再说一次需要的车辆操作", end.path("speakText").asText());
+                assertFalse(end.has("intent"));
+                assertNull(findTextFrame(f.socket, "reply_partial"));
+                assertFalse(f.socket.sent.stream().anyMatch(m -> m instanceof BinaryMessage));
+                f.socket.sent.clear();
+            }
+            sink.onStart(24000, 1, "pcm_s16le");
+            sink.onChunk(new byte[]{3, 4});
+            sink.onComplete("晴天", null, "");
+            assertEquals("晴天", awaitType(f.socket, "audio_reply_end").at("/payload/speakText").asText());
+            assertTrue(f.socket.sent.stream().anyMatch(m -> m instanceof BinaryMessage));
+        }
+    }
+
     @Test void standaloneChatRequiresDeliveredVoiceTurnAndNegotiation() throws Exception {
         String id = java.util.UUID.randomUUID().toString();
         try (var f = new ChatFixture(false, () -> {})) {

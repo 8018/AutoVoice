@@ -147,6 +147,24 @@ class ServerArchitectureGuardTest {
         assertTrue(policy.isEmpty(), "[ARCH-GUARD-S19] Remediation: price provider calls in contracts-invite. " + policy);
     }
 
+    @Test void actionAuthorizationBelongsToBusinessCatalog() throws IOException {
+        var violations = new ArrayList<String>();
+        for (var module : List.of("llm", "speech-classic", "speech-qwen-omni", "gateway")) {
+            try (var files = Files.walk(repoRoot.resolve("AutoVoiceServer/" + module + "/src/main/java"))) {
+                for (var file : files.filter(p -> p.toString().endsWith(".java")).toList()) {
+                    var source = Files.readString(file);
+                    if (source.contains("businesscatalog.WindowCommand")) violations.add(file.getFileName() + ": parser");
+                    if (Pattern.compile("\"[^\"\n]*(车窗|开窗|关窗)").matcher(source).find())
+                        violations.add(file.getFileName() + ": prompt");
+                }
+            }
+        }
+        assertTrue(violations.isEmpty(), "Use per-turn ActionPolicy for tools, replies and prompts. " + violations);
+        noClasses().that().resideInAnyPackage("..llm..", "..speechclassic..", "..speechqwenomni..", "..gateway..")
+                .should().dependOnClassesThat().haveFullyQualifiedName("com.autovoice.server.businesscatalog.WindowCommand")
+                .check(serverClasses);
+    }
+
     private static final ObjectMapper JSON = new ObjectMapper();
     private static JavaClasses serverClasses;
     private static Path repoRoot;

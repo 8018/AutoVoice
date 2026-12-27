@@ -37,8 +37,12 @@ class GatewayTextEndpointTest {
     }
 
     @Test void textProviderCannotSubstituteItsOwnTranscriptForWindowPermission() {
-        var endpoint = new GatewayTextEndpoint((text, context, id) -> CompletableFuture.completedFuture(
-                new OnlineSpeechResult(Reply.ofAction(SegmentPipelineTest.windowIntent(), "车窗已打开"), "打开车窗")));
+        var endpoint = new GatewayTextEndpoint((text, context, id) -> {
+            com.autovoice.server.businesscatalog.ActionPolicy.forRequest("开窗", context,
+                    com.autovoice.server.businesscatalog.VehicleAgentTools.definitions());
+            return CompletableFuture.completedFuture(new OnlineSpeechResult(
+                    Reply.ofAction(SegmentPipelineTest.windowIntent(), "车窗已打开"), "打开车窗"));
+        });
         for (String text : java.util.List.of("打开空调。", "关窗", "开窗")) {
             var request = endpoint.validate(changed(payload(), "text", text), session);
             var result = endpoint.process(request, session, new CompletableFuture<>());

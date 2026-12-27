@@ -3,6 +3,8 @@ package com.autovoice.server.speechqwenomni;
 import com.autovoice.server.contracts.Intent;
 import com.autovoice.server.businesscatalog.speech.RealtimeChatSession;
 import com.autovoice.server.businesscatalog.speech.RealtimeChatSink;
+import com.autovoice.server.businesscatalog.ActionPolicy;
+import com.autovoice.server.businesscatalog.PendingSpeech;
 import com.autovoice.server.contracts.SessionContext;
 import com.fasterxml.jackson.databind.JsonNode;
 import com.fasterxml.jackson.databind.ObjectMapper;
@@ -142,8 +144,12 @@ public final class QwenOmniRealtimeChatProvider {
         private boolean updateSent;
         private String responseId;
         private boolean audioStarted;
+        private PendingSpeech pending = new PendingSpeech();
         private boolean exitRequested;
         private final StringBuilder transcript = new StringBuilder();
+        // Each provider channel repeats or fragments the same speech differently.
+        // Keys are the fixed event types below, never peer-supplied item IDs.
+        private final Map<String, StringBuilder> fragments = new java.util.HashMap<>();
 
         private RealtimeSession(SessionContext context, RealtimeChatSink sink) {
             this.sink = sink;
@@ -253,27 +259,38 @@ public final class QwenOmniRealtimeChatProvider {
                         byte[] pcm = Base64.getDecoder().decode(event.path("delta").asText());
                         if (pcm.length > 0) {
                             if (outputs.incrementAndGet() == 1) trace("first_output");
-                            sink.onChunk(pcm);
+                            pending.chunk(pcm);
                         }
                     }
                     case "response.audio_transcript.delta" -> {
                         String delta = event.path("delta").asText("");
-                        transcript.append(delta);
-                        if (!delta.isBlank()) sink.onReplyText(transcript.toString(), false);
+                        if (!appendBounded(transcript, delta)) break;
+                        if (!delta.isBlank()) pending.text(transcript.toString(), false);
                     }
                     case "response.audio_transcript.done" -> {
                         String complete = event.path("transcript").asText(transcript.toString());
-                        if (charges != null && complete.getBytes(java.nio.charset.StandardCharsets.UTF_8).length > 4096)
+                        if (charges != null && (complete.length() > 4096
+                                || complete.getBytes(java.nio.charset.StandardCharsets.UTF_8).length > 4096))
                             throw new IllegalStateException("chat transcript limit");
+                        if (!checkFragment(type, complete)) break;
                         transcript.setLength(0);
                         transcript.append(complete);
-                        if (!complete.isBlank()) sink.onReplyText(complete, true);
+                        if (!complete.isBlank()) pending.text(complete, true);
                     }
-                    case "response.output_item.done" -> inspectToolCall(event.path("item"));
+                    case "response.function_call_arguments.done" -> {
+                        if (event.has("name") && !QwenOmniSpeechProvider.EXIT_CHAT_TOOL.equals(event.path("name").asText()))
+                            pending.deny();
+                    }
+                    case "response.content_part.done" -> inspectOutput(type, event.path("part"));
+                    case "response.text.delta" -> checkFragment(type, event.path("delta").asText(""));
+                    case "response.text.done" -> inspectOutput(type, event);
+                    case "response.output_item.done" -> inspectOutput(type, event.path("item"));
                     case "response.done" -> {
                         String status = event.at("/response/status").asText("completed");
-                        if ("completed".equals(status)) finishResponse();
-                        else if ("cancelled".equals(status)) resetResponse(null);
+                        if ("completed".equals(status)) {
+                            inspectOutput(type, event.at("/response/output"));
+                            finishResponse();
+                        } else if ("cancelled".equals(status)) resetResponse(null);
                         else failSession(new IllegalStateException("Qwen Realtime response unsuccessful"));
                     }
                     default -> { }
@@ -283,17 +300,63 @@ public final class QwenOmniRealtimeChatProvider {
             }
         }
 
-        private void inspectToolCall(JsonNode item) {
-            if ("function_call".equals(item.path("type").asText())
-                    && QwenOmniSpeechProvider.EXIT_CHAT_TOOL.equals(item.path("name").asText())) {
-                exitRequested = true;
+        // Final output may supply tools or captions absent from the deltas. It may
+        // invalidate buffered audio, but cannot grant any vehicle action.
+        private void inspectOutput(String type, JsonNode item) {
+            var speech = new StringBuilder();
+            collectOutput(item, speech);
+            checkFragment(type, speech.toString());
+        }
+
+        private boolean appendBounded(StringBuilder target, String value) {
+            if (value.length() > PendingSpeech.MAX_TEXT_LENGTH - target.length()) {
+                pending.deny();
+                return false;
             }
+            target.append(value);
+            return true;
+        }
+
+        private boolean checkFragment(String type, String value) {
+            if (value.isEmpty()) return true;
+            var accumulated = fragments.computeIfAbsent(type, ignored -> new StringBuilder());
+            if (!appendBounded(accumulated, value)) return false;
+            if (!ActionPolicy.NONE.permitsOutput(null, value)
+                    || !ActionPolicy.NONE.permitsOutput(null, accumulated.toString())) pending.deny();
+            return true;
+        }
+
+        private void collectOutput(JsonNode item, StringBuilder speech) {
+            if (item.isArray()) {
+                for (var part : item) {
+                    int start = speech.length();
+                    collectOutput(part, speech);
+                    // A sibling's negation or question suffix cannot qualify this item.
+                    // Keep the shared buffer for claims split across adjacent items.
+                    if (speech.length() > start && !ActionPolicy.NONE.permitsOutput(null, speech.substring(start)))
+                        pending.deny();
+                }
+                return;
+            }
+            if ("function_call".equals(item.path("type").asText())) {
+                if (QwenOmniSpeechProvider.EXIT_CHAT_TOOL.equals(item.path("name").asText())) exitRequested = true;
+                else pending.deny();
+                return;
+            }
+            for (String key : java.util.List.of("transcript", "text")) {
+                String value = item.path(key).asText("");
+                if (!appendBounded(speech, value)) return;
+                if (!ActionPolicy.NONE.permitsOutput(null, value)) pending.deny();
+            }
+            if (item.has("content")) collectOutput(item.path("content"), speech);
         }
 
         private void resetResponse(String id) {
             responseId = id;
             exitRequested = false;
             audioStarted = false;
+            pending = new PendingSpeech();
+            fragments.clear();
             transcript.setLength(0);
         }
 
@@ -302,7 +365,7 @@ public final class QwenOmniRealtimeChatProvider {
                     ? Intent.of("1.0", "conversation", "exit_chat", Map.of(), 1.0,
                             "qwen-realtime", null)
                     : null;
-            sink.onComplete(transcript.toString(), intent, "");
+            pending.deliver(sink, transcript.toString(), intent, "");
             resetResponse(null);
         }
 

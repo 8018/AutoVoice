@@ -7,6 +7,7 @@ import com.autovoice.server.contracts.asr.AsrProvider;
 import com.autovoice.server.arbitration.DecisionEntry;
 import com.autovoice.server.contracts.Intent;
 import com.autovoice.server.contracts.dialogue.LlmProvider;
+import com.autovoice.server.businesscatalog.ActionPolicy;
 import com.autovoice.server.businesscatalog.speech.OnlineSpeechProvider;
 import com.autovoice.server.businesscatalog.speech.OnlineSpeechResult;
 import com.autovoice.server.businesscatalog.speech.OnlineAudioSink;
@@ -114,8 +115,10 @@ class SegmentPipelineTest {
     }
 
     static LlmProvider llmAction() {
-        return (t, ctx) -> CompletableFuture.completedFuture(
-                Reply.ofAction(windowIntent(), "好的，车窗已打开"));
+        return (t, ctx) -> {
+            ActionPolicy.forRequest(t, ctx, com.autovoice.server.businesscatalog.VehicleAgentTools.definitions());
+            return CompletableFuture.completedFuture(Reply.ofAction(windowIntent(), "好的，车窗已打开"));
+        };
     }
 
     static LlmProvider llmText(String text) {
@@ -211,12 +214,12 @@ class SegmentPipelineTest {
     }
 
     @Test void bothBusinessBackendsCheckCurrentVoiceAndTextEvenForAnAlternateModel() throws Exception {
-        for (String text : List.of("打开空调。", "关窗", "打开车窗。")) {
+        for (String text : List.of("打开空调。", "关窗", "打开车窗。", "开窗", "不要开窗", "“开窗”")) {
             var classic = new ClassicOnlineSpeechProvider(asr(text), llmAction());
             try (var hybrid = new HybridBusinessChatSpeechProvider(asr(text),
                     BusinessSpeechDelegate.bind(classic, classic::completeBusinessText),
                     online(CompletableFuture.failedFuture(new AssertionError("unexpected chat"))))) {
-                boolean authorized = "打开车窗。".equals(text);
+                boolean authorized = "打开车窗。".equals(text) || "开窗".equals(text);
                 for (var result : List.of(classic.process(PCM, CTX, "classic").get(2, TimeUnit.SECONDS),
                         hybrid.process(PCM, CTX, "hybrid").get(2, TimeUnit.SECONDS),
                         classic.processText(text, CTX, "classic-text").get(2, TimeUnit.SECONDS),
@@ -226,6 +229,73 @@ class SegmentPipelineTest {
                 }
             }
         }
+    }
+
+    @Test void benignFirstFrameCannotReleaseUnverifiedSpeechOrActions() {
+        for (boolean action : List.of(true, false)) {
+            var events = new ArrayList<String>();
+            var streaming = new OnlineSpeechProvider() {
+                public String id() { return "test"; }
+                public CompletableFuture<OnlineSpeechResult> process(byte[] pcm, SessionContext ctx, String id) {
+                    throw new AssertionError("expected stream");
+                }
+                public CompletableFuture<OnlineSpeechResult> process(byte[] pcm, SessionContext ctx, String id,
+                        OnlineAudioSink out, OnlineAsrSink asr) {
+                    asr.onResult("不要开窗", true);
+                    out.onStart(24000, 1, "pcm_s16le");
+                    out.onReplyText("好的", false);
+                    out.onChunk(new byte[]{1, 2});
+                    out.onReplyText("好的，车窗已打开", true);
+                    out.onComplete("好的，车窗已打开", action ? windowIntent() : null, "开窗");
+                    return CompletableFuture.completedFuture(new OnlineSpeechResult(
+                            Reply.ofAudio("audio/wav", PCM, "好的，车窗已打开", action ? windowIntent() : null), "开窗"));
+                }
+            };
+            var pipeline = new SegmentPipeline(streaming, arbiter(), offlineMiss(), sink, recorder);
+            var result = pipeline.handleSegment(PCM, CTX, "turn", "seg", new OnlineAudioSink() {
+                public void onChunk(byte[] data) { events.add("pcm"); }
+                public void onReplyText(String text, boolean last) { events.add(text); }
+                public void onComplete(String text, Intent intent, String transcript) {
+                    if (intent != null || text.contains("已打开")) events.add("action");
+                }
+            });
+            assertEquals(List.of(), events);
+            assertNull(result.intent());
+            assertNull(result.audio());
+            assertEquals("请再说一次需要的车辆操作", result.speakText());
+        }
+    }
+
+    @Test void alternateProvidersCannotRegrantMissingToolsForTextOrIndependentAsr() {
+        var provider = new OnlineSpeechProvider() {
+            public String id() { return "alternate"; }
+            public CompletableFuture<OnlineSpeechResult> process(byte[] pcm, SessionContext ctx, String id) {
+                if (!"missing".equals(id))
+                    ActionPolicy.forRequest("开窗", ctx, com.autovoice.server.businesscatalog.VehicleAgentTools.definitions());
+                if ("revoked".equals(id)) ActionPolicy.forRequest("开窗", ctx, List.of());
+                return CompletableFuture.completedFuture(new OnlineSpeechResult(
+                        Reply.ofAction(windowIntent(), "车窗已打开"), "开窗"));
+            }
+            public CompletableFuture<OnlineSpeechResult> process(byte[] pcm, SessionContext ctx, String id,
+                    OnlineAudioSink out, OnlineAsrSink asr) {
+                asr.onResult("开窗", true);
+                return process(pcm, ctx, id);
+            }
+        };
+        var pipeline = new SegmentPipeline(provider, arbiter(), offlineMiss(), sink, recorder);
+        var endpoint = new GatewayTextEndpoint((text, ctx, id) -> provider.process(PCM, ctx, id));
+        int actions = 0;
+        for (String id : List.of("allowed", "revoked", "missing", "fresh")) {
+            var request = new GatewayTextEndpoint.TextRequest("r", id, "s", "开窗");
+            for (var result : List.of(pipeline.handleSegment(PCM, CTX, id),
+                    endpoint.process(request, CTX, new CompletableFuture<>()))) {
+                boolean allowed = "allowed".equals(id) || "fresh".equals(id);
+                assertEquals(allowed, result.intent() != null);
+                assertEquals(allowed, result.speakText().contains("已打开"));
+                if (result.intent() != null) actions++;
+            }
+        }
+        assertEquals(4, actions);
     }
 
     @Test void audioCompletionCannotSmuggleWindowBeforeTheFinalReply() {

@@ -1,6 +1,6 @@
 package com.autovoice.server.llm;
 
-import com.autovoice.server.businesscatalog.WindowCommand;
+import com.autovoice.server.businesscatalog.ActionPolicy;
 import com.autovoice.server.contracts.invite.ProviderPricing;
 import com.autovoice.server.businesscatalog.SemanticPolicy;
 import com.autovoice.server.businesscatalog.TurnMessages;
@@ -102,9 +102,7 @@ public final class DeepSeekLlmProvider implements LlmProvider, AutoCloseable {
     public static final String MODEL = "deepseek-flash";
 
     /** 系统提示词：车控指令 → car_control 工具，其余口语回答。 */
-    public static final String DEFAULT_SYSTEM_PROMPT =
-            "你是车载语音助手。仅车窗调用 car_control，空调由独立服务处理，不得声称已经执行空调操作；导航遵守本轮提供的工具与候选确认规则。"
-                    + "其他回答简短自然，不超过两句。";
+    public static final String DEFAULT_SYSTEM_PROMPT = ActionPolicy.DEFAULT_PROMPT;
 
     /** Platform prompt may change, but the local lifecycle control contract is non-configurable. */
     static final String DIALOGUE_CONTROL_POLICY =
@@ -477,19 +475,15 @@ public final class DeepSeekLlmProvider implements LlmProvider, AutoCloseable {
                               String utteranceId, long submittedAt, long requestBudgetMs, ToolProvider.Request request, StageGate gate,
                               TelemetryRecorder recorder)
             throws IOException {
-        List<FunctionTool> compactTools = ToolSchemaCompactor.compact(request.tools());
+        List<FunctionTool> compactTools = List.copyOf(ToolSchemaCompactor.compact(request.tools()));
         var invocation = ToolCapability.Invocation.from(ctx);
-        var command = WindowCommand.from(text);
-        List<FunctionTool> requestToolSnapshot = command.visible(policy.visible(compactTools, ctx));
-        var windowGrant = requestToolSnapshot.stream().anyMatch(t -> TOOL_NAME.equals(t.name()))
-                ? command : WindowCommand.NONE;
+        var candidates = policy.visible(compactTools, ctx).stream().filter(compactTools::contains).toList();
+        var actions = ActionPolicy.forRequest(text, ctx, candidates);
+        List<FunctionTool> requestToolSnapshot = actions.visible(candidates);
         AtomicInteger currentRound = new AtomicInteger();
         List<ObjectNode> messages = new ArrayList<>();
         ObjectNode system = systemMessage(ctx, requestToolSnapshot, request.prompt());
-        if (windowGrant == WindowCommand.NONE && text.contains("窗")) {
-            system.put("content", system.path("content").asText()
-                    + "\n本轮未授权车窗操作。保持车窗现状，不调用车控，不推断当前开关状态或声称执行了操作。");
-        }
+        system.put("content", system.path("content").asText() + actions.promptConstraint());
         messages.add(system);
         TurnMessages.appendMessages(ctx, text, (role, content) ->
                 messages.add(MAPPER.createObjectNode().put("role", role).put("content", content)));
@@ -610,8 +604,8 @@ public final class DeepSeekLlmProvider implements LlmProvider, AutoCloseable {
         try {
             // Also cover direct replies from invocation and policy hooks after non-terminal tools.
             Reply reply = loop.run();
-            if (!windowGrant.permits(reply.intent())) throw new ModelFailure(Failure.UNSUPPORTED);
-            return SemanticPolicy.bindLlm(windowGrant.guard(reply), utteranceId);
+            if (!actions.permits(reply.intent())) throw new ModelFailure(Failure.UNSUPPORTED);
+            return SemanticPolicy.bindLlm(actions.guard(reply), utteranceId);
         } catch (java.util.concurrent.CancellationException | LlmException | IOException e) {
             throw e;
         } catch (InterruptedException e) {

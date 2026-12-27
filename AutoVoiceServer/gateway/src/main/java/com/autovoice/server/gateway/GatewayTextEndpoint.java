@@ -1,6 +1,6 @@
 package com.autovoice.server.gateway;
 
-import com.autovoice.server.businesscatalog.WindowCommand;
+import com.autovoice.server.businesscatalog.ActionPolicy;
 import com.autovoice.server.safety.ContentSafety;
 
 import com.autovoice.server.businesscatalog.speech.OnlineSpeechResult;
@@ -87,7 +87,8 @@ final class GatewayTextEndpoint {
                 com.autovoice.server.contracts.TurnContext.from(context));
         if (TIMING) candidate = candidate.whenComplete((v,e) -> nluEnd.set(System.nanoTime()));
         long submitted = System.nanoTime();
-        SessionContext inputContext = ContentSafety.cleanMemory(context).withAttr("businessContext", request.businessContext());
+        SessionContext inputContext = ActionPolicy.beginTurn(
+                ContentSafety.cleanMemory(context).withAttr("businessContext", request.businessContext()));
         boolean denied = ContentSafety.blockedInput(request.text(), inputContext);
         long reviewed = System.nanoTime();
         if (deadline != null && deadline.remainingNanos() == 0) return null;
@@ -122,7 +123,8 @@ final class GatewayTextEndpoint {
         Reply reply = result.reply();
         // A text provider cannot opt into native supplier moderation by returning an audio payload.
         if ("audio".equals(reply.kind())) return SegmentPipeline.refusal();
-        reply = WindowCommand.from(request.text()).guard(reply);
+        if (!OperationSink.active(sink)) return null;
+        reply = ActionPolicy.current(request.text(), inputContext).guard(reply);
         return new SegmentPipeline.SegmentResult(reply.text(), reply.speakText(), reply.intent(), "",
                 reply.mime(), reply.data(), false, null, 0L, reply.dialogue(), reply.navigation());
     }

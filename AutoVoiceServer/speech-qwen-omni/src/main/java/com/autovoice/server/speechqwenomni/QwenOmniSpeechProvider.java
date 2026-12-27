@@ -1,6 +1,6 @@
 package com.autovoice.server.speechqwenomni;
 
-import com.autovoice.server.businesscatalog.WindowCommand;
+import com.autovoice.server.businesscatalog.ActionPolicy;
 import com.autovoice.server.businesscatalog.SemanticPolicy;
 import com.autovoice.server.businesscatalog.TurnMessages;
 
@@ -196,7 +196,7 @@ public final class QwenOmniSpeechProvider implements OnlineSpeechProvider, AutoC
     }
 
     public static List<FunctionTool> defaultTools() {
-        return WindowCommand.NONE.visible(VehicleAgentTools.definitions());
+        return ActionPolicy.NONE.visible(VehicleAgentTools.definitions());
     }
 
     public static FunctionTool exitChatTool() {
@@ -215,7 +215,7 @@ public final class QwenOmniSpeechProvider implements OnlineSpeechProvider, AutoC
         // Direct audio can win before a later tool delta. Reject before opening the SSE call.
         var refused = policy.beforeAudio(context);
         if (refused.isPresent())
-            return CompletableFuture.completedFuture(new OnlineSpeechResult(WindowCommand.NONE.guard(refused.get()), ""));
+            return CompletableFuture.completedFuture(new OnlineSpeechResult(ActionPolicy.NONE.guard(refused.get()), ""));
         if (closed.get()) {
             return CompletableFuture.failedFuture(new IllegalStateException("qwen omni provider is closed"));
         }
@@ -242,7 +242,7 @@ public final class QwenOmniSpeechProvider implements OnlineSpeechProvider, AutoC
                     OperationSink.stages(sink).start();
                     var completed = runConversation(pcm16k, context, activeCall, sink);
                     out.complete(new OnlineSpeechResult(
-                            SemanticPolicy.bindLlm(WindowCommand.NONE.guard(completed.reply()), utteranceId), completed.asrText()));
+                            SemanticPolicy.bindLlm(ActionPolicy.NONE.guard(completed.reply()), utteranceId), completed.asrText()));
                 } catch (Throwable error) {
                     if (!out.isCancelled()) sink.onError(error);
                     if (!out.isCancelled()) out.completeExceptionally(error);
@@ -298,7 +298,7 @@ public final class QwenOmniSpeechProvider implements OnlineSpeechProvider, AutoC
                 : configuredPrompt;
         // This audio-only channel has no independent final ASR. The hybrid business
         // route handles explicit window commands through its transcribed text path.
-        List<FunctionTool> requestToolSnapshot = WindowCommand.NONE.visible(ToolSchemaCompactor.compact(request.tools()));
+        List<FunctionTool> requestToolSnapshot = ActionPolicy.NONE.visible(ToolSchemaCompactor.compact(request.tools()));
         system.put("content", LANGUAGE_POLICY + "\n" + TOOL_OUTPUT_POLICY + "\nRules: " + basePrompt
                 + policy.prompt(ModelToolPolicy.Channel.AUDIO,context,requestToolSnapshot) + TurnMessages.policy(context)
                 + TaskContext.policy(context));
@@ -327,7 +327,7 @@ public final class QwenOmniSpeechProvider implements OnlineSpeechProvider, AutoC
             ToolCall qwenCall = new ToolCall(call.id(), call.name(), policy.bind(call,context,null));
             if (isTerminal(call.name())) {
                 if (policy.ownsTerminal(call.name())) {
-                    var action = WindowCommand.NONE.guard(policy.terminal(call.name(),qwenCall.arguments,"qwen-omni"));
+                    var action = ActionPolicy.NONE.guard(policy.terminal(call.name(),qwenCall.arguments,"qwen-omni"));
                     directReply.set(action);
                     terminalIntent.set(action.intent());
                 } else {
@@ -378,8 +378,8 @@ public final class QwenOmniSpeechProvider implements OnlineSpeechProvider, AutoC
                         if (calls.stream().anyMatch(call -> isTerminal(call.name()))) {
                             if (calls.size() != 1 || terminalIntent.get() != null)
                                 throw new IllegalArgumentException("ambiguous terminal actions");
-                            if (VehicleAgentTools.CAR_CONTROL.equals(calls.getFirst().name()))
-                                return Optional.of(new OnlineSpeechResult(Reply.ofText(WindowCommand.CLARIFICATION), ""));
+                            if (ActionPolicy.controlsVehicle(calls.getFirst().name()))
+                                return Optional.of(new OnlineSpeechResult(Reply.ofText(ActionPolicy.CLARIFICATION), ""));
                             if (requestToolSnapshot.stream().noneMatch(t -> t.name().equals(calls.get(0).name())))
                                 throw new IllegalArgumentException("unsupported terminal tool");
                         }
@@ -415,6 +415,8 @@ public final class QwenOmniSpeechProvider implements OnlineSpeechProvider, AutoC
                     @Override
                     public OnlineSpeechResult finish(StreamResult result) throws Exception {
                         Intent intent = terminalIntent.get();
+                        if (!ActionPolicy.NONE.permitsOutput(intent, result.text))
+                            return new OnlineSpeechResult(Reply.ofText(ActionPolicy.CLARIFICATION), "");
                         if (result.audio.length > 0) {
                             audioSink.onComplete(result.text, intent);
                             return new OnlineSpeechResult(Reply.ofAudio("audio/wav",
@@ -433,6 +435,8 @@ public final class QwenOmniSpeechProvider implements OnlineSpeechProvider, AutoC
                         String lastText = lastAssistantText.get();
                         if (intent != null) {
                             String speak = lastText.isBlank() ? SpeakTexts.speak(intent) : lastText;
+                            if (!ActionPolicy.NONE.permitsOutput(intent, speak))
+                                return new OnlineSpeechResult(Reply.ofText(ActionPolicy.CLARIFICATION), "");
                             audioSink.onReplyText(speak, true);
                             return new OnlineSpeechResult(Reply.ofAction(intent, speak), "");
                         }
@@ -520,27 +524,23 @@ public final class QwenOmniSpeechProvider implements OnlineSpeechProvider, AutoC
             if (data.isEmpty() || "[DONE]".equals(data)) continue;
             JsonNode delta = MAPPER.readTree(data).path("choices").path(0).path("delta");
             JsonNode toolCalls = delta.path("tool_calls");
-            boolean acceptToolCalls = false;
             if (toolCalls.isArray() && !toolCalls.isEmpty()) {
-                acceptToolCalls = output.onToolCallDelta();
-            }
-            if (acceptToolCalls) {
+                // Reassemble late names too: a forbidden action invalidates the response
+                // even after lane selection. Late calls are never dispatched.
+                boolean acceptToolCalls = output.onToolCallDelta();
                 for (JsonNode tc : toolCalls) {
                     int index = tc.path("index").asInt(0);
                     MutableToolCall target = calls.computeIfAbsent(index, ignored -> new MutableToolCall());
                     if (tc.path("id").isTextual()) target.id = tc.path("id").asText();
                     JsonNode function = tc.path("function");
                     if (function.path("name").isTextual()) target.name.append(function.path("name").asText());
-                    if (function.path("arguments").isTextual()) {
+                    if (acceptToolCalls && function.path("arguments").isTextual()) {
                         target.arguments.append(function.path("arguments").asText());
                     }
                 }
             }
             JsonNode content = delta.path("content");
-            if (content.isTextual()) {
-                text.append(content.asText());
-                output.onReplyText(text.toString());
-            }
+            if (content.isTextual()) text.append(content.asText());
             JsonNode audioData = delta.path("audio").path("data");
             if (audioData.isTextual() && !audioData.asText().isEmpty()) {
                 // audio.data is one continuous Base64 value split across SSE deltas.
@@ -558,6 +558,9 @@ public final class QwenOmniSpeechProvider implements OnlineSpeechProvider, AutoC
             byte[] tail = Base64.getDecoder().decode(audioBase64.toString());
             output.onAudio(tail);
         }
+        if (output.ignoredLateToolCalls()
+                && calls.values().stream().anyMatch(call -> ActionPolicy.controlsVehicle(call.name.toString())))
+            return new StreamResult(ActionPolicy.CLARIFICATION, new byte[0], List.of());
         output.finish(text.toString());
         List<ToolCall> complete = new ArrayList<>();
         if (output.toolsWon()) {
@@ -572,7 +575,7 @@ public final class QwenOmniSpeechProvider implements OnlineSpeechProvider, AutoC
                     output.suppressedAudioBytes());
         }
         if (output.ignoredLateToolCalls()) {
-            LOG.warn("qwen omni audio output was already committed; ignored late tool_calls");
+            LOG.warn("qwen omni audio lane already selected; ignored late tool_calls");
         }
         return new StreamResult(text.toString(), output.resultAudio(), complete);
     }
@@ -584,9 +587,7 @@ public final class QwenOmniSpeechProvider implements OnlineSpeechProvider, AutoC
         private final OnlineAudioSink sink;
         private final ByteArrayOutputStream audio = new ByteArrayOutputStream();
         private Lane lane;
-        private boolean streamStarted;
         private boolean ignoredLateToolCalls;
-        private String latestText = "";
 
         StreamOutputArbiter(OnlineAudioSink sink, boolean arbitrateToolOutput) {
             this.sink = sink;
@@ -597,7 +598,7 @@ public final class QwenOmniSpeechProvider implements OnlineSpeechProvider, AutoC
             if (lane == Lane.AUDIO) {
                 // 即使请求已禁用工具，模型仍可能违规返回纯 tool_calls。只要还没有
                 // 向客户端提交音频，就允许工具通道接管，交给 AgentLoop 上限收敛。
-                if (!streamStarted && audio.size() == 0) {
+                if (audio.size() == 0) {
                     lane = Lane.TOOLS;
                     return true;
                 }
@@ -608,38 +609,28 @@ public final class QwenOmniSpeechProvider implements OnlineSpeechProvider, AutoC
             return true;
         }
 
-        void onReplyText(String text) {
-            latestText = text;
-            if (lane == Lane.AUDIO) sink.onReplyText(text, false);
-        }
-
         void onAudio(byte[] chunk) throws IOException {
             if (chunk.length == 0) return;
             if (audio.size() + chunk.length > MAX_OUTPUT_AUDIO_BYTES) {
                 throw new IOException("qwen omni audio exceeded " + MAX_OUTPUT_AUDIO_BYTES + " bytes");
             }
             audio.write(chunk);
-            if (lane == Lane.AUDIO) {
-                startIfNeeded();
-                sink.onChunk(chunk);
-            } else if (lane == Lane.UNDECIDED && audio.size() >= TOOL_DECISION_AUDIO_BYTES) {
-                lane = Lane.AUDIO;
-                startIfNeeded();
-                if (!latestText.isBlank()) sink.onReplyText(latestText, false);
-                sink.onChunk(audio.toByteArray());
-            }
+            // Retain lane selection and late-tool semantics, but hold playback until
+            // the final cumulative text has been checked against the audio-only policy.
+            if (lane == Lane.UNDECIDED && audio.size() >= TOOL_DECISION_AUDIO_BYTES) lane = Lane.AUDIO;
         }
 
         void finish(String text) {
-            if (lane == Lane.UNDECIDED) {
-                lane = Lane.AUDIO;
-                if (audio.size() > 0) {
-                    startIfNeeded();
-                    if (!latestText.isBlank()) sink.onReplyText(latestText, false);
-                    sink.onChunk(audio.toByteArray());
-                }
+            if (lane == Lane.UNDECIDED) lane = Lane.AUDIO;
+            if (lane != Lane.AUDIO || !ActionPolicy.NONE.permitsOutput(null, text)) return;
+            if (audio.size() > 0) {
+                sink.onStart(24_000, 1, "pcm_s16le");
+                if (!text.isBlank()) sink.onReplyText(text, false);
+                byte[] pcm = audio.toByteArray();
+                for (int i = 0; i < pcm.length; i += TOOL_DECISION_AUDIO_BYTES)
+                    sink.onChunk(java.util.Arrays.copyOfRange(pcm, i, Math.min(pcm.length, i + TOOL_DECISION_AUDIO_BYTES)));
             }
-            if (lane == Lane.AUDIO && !text.isBlank()) sink.onReplyText(text, true);
+            if (!text.isBlank()) sink.onReplyText(text, true);
         }
 
         boolean toolsWon() {
@@ -658,11 +649,6 @@ public final class QwenOmniSpeechProvider implements OnlineSpeechProvider, AutoC
             return toolsWon() ? new byte[0] : audio.toByteArray();
         }
 
-        private void startIfNeeded() {
-            if (streamStarted) return;
-            sink.onStart(24_000, 1, "pcm_s16le");
-            streamStarted = true;
-        }
     }
 
     /** Provider lifecycle only: cancel in-flight HTTP work and stop its private request workers. */
@@ -682,7 +668,7 @@ public final class QwenOmniSpeechProvider implements OnlineSpeechProvider, AutoC
     }
 
     private boolean isTerminal(String name) {
-        return VehicleAgentTools.CAR_CONTROL.equals(name) || policy.ownsTerminal(name)
+        return ActionPolicy.controlsVehicle(name) || policy.ownsTerminal(name)
                 || VehicleAgentTools.EXIT_DIALOGUE.equals(name) || EXIT_CHAT_TOOL.equals(name);
     }
 

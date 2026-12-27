@@ -53,6 +53,38 @@ class ConnectionWriterTest {
         }
     }
 
+    @Test void boundedSpeechFlushSurvivesBlockedTransport() throws Exception {
+        var output = new java.io.ByteArrayOutputStream();
+        var done = new CountDownLatch(1);
+        var writer = writer(frame -> {
+            release.await();
+            if (frame.kind() == BINARY) output.writeBytes(frame.binary());
+            else done.countDown();
+        });
+        var speech = new com.autovoice.server.businesscatalog.PendingSpeech();
+        var expected = new java.io.ByteArrayOutputStream();
+        var pcm = new byte[960];
+        for (int part = 0; part < 300; part++) {
+            java.util.Arrays.fill(pcm, (byte) part);
+            expected.writeBytes(pcm);
+            speech.chunk(pcm);
+        }
+        speech.deliver(new com.autovoice.server.businesscatalog.speech.OnlineAudioSink() {
+            public void onChunk(byte[] bytes) {
+                assertTrue(bytes.length <= 24_000);
+                assertEquals(ACCEPTED, writer.tryEnqueue(OutboundFrame.binary(1, bytes, () -> SEND, results::add)));
+            }
+            public void onComplete(String value, com.autovoice.server.contracts.Intent action, String transcript) {
+                assertEquals(ACCEPTED, writer.tryEnqueue(text(STREAM_END, null, 0, value)));
+            }
+        }, "晴天", null, "");
+        assertEquals(13, writer.snapshot().frames());
+        assertNull(writer.snapshot().cause());
+        release.countDown();
+        assertTrue(done.await(2, java.util.concurrent.TimeUnit.SECONDS));
+        assertArrayEquals(expected.toByteArray(), output.toByteArray());
+    }
+
     @Test
     void twoBlockedConnectionsLeaveHealthyWriterFree() throws Exception {
         var entered = new CountDownLatch(2);

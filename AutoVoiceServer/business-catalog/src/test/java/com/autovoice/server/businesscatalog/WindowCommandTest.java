@@ -11,6 +11,76 @@ import static com.autovoice.server.businesscatalog.WindowCommand.*;
 import static org.junit.jupiter.api.Assertions.*;
 
 class WindowCommandTest {
+    @Test void onlyMatchingDirectionsCanAuthorizeAReceipt() {
+        var open = Intent.of("1.0", "window", "power_on", Map.of(), 1, "test", null);
+        for (String text : List.of("开窗", "不要开窗", "“开窗”", "关窗", "")) {
+            var command = from(text);
+            assertEquals("开窗".equals(text), command.permitsOutput(open, "车窗已打开"));
+            assertFalse(command.permitsOutput(null, "好的，今天天气不错。车窗已打开。"));
+            assertFalse(command.permitsOutput(open, "车窗已关闭"));
+        }
+    }
+
+    @Test void onlyAnExplicitFreshTurnCanRestoreRevokedTools() {
+        var session = new com.autovoice.server.contracts.SessionContext("s", "zh", Map.of());
+        var turn = ActionPolicy.beginTurn(session);
+        var open = Intent.of("1.0", "window", "power_on", Map.of(), 1, "test", null);
+        var tools = VehicleAgentTools.definitions();
+        for (String text : List.of("开窗", "不要开窗", "“开窗”", "关窗", "")) {
+            var actions = ActionPolicy.forRequest(text, ActionPolicy.beginTurn(session), tools);
+            boolean explicit = "开窗".equals(text) || "关窗".equals(text);
+            assertEquals(explicit, actions.visible(tools).stream().anyMatch(t -> "car_control".equals(t.name())));
+            assertEquals("开窗".equals(text), actions.permitsOutput(open, "车窗已打开"));
+        }
+        ActionPolicy.forRequest("开窗", turn, tools);
+        var rewritten = ActionPolicy.modelContext("不要开窗", "开窗", turn);
+        assertFalse(ActionPolicy.forRequest("开窗", rewritten, tools).permits(open));
+        assertTrue(ActionPolicy.current("开窗", turn).permits(open));
+        var denied = ActionPolicy.forRequest("开窗", turn, List.of());
+        assertTrue(denied.visible(tools).isEmpty());
+        assertFalse(denied.promptConstraint().isEmpty());
+        assertFalse(ActionPolicy.current("开窗", turn).permits(open));
+        assertFalse(ActionPolicy.forRequest("开窗", turn, tools).permits(open));
+        var fresh = ActionPolicy.beginTurn(turn);
+        assertFalse(ActionPolicy.current("开窗", fresh).permits(open));
+        assertFalse(ActionPolicy.current("开窗", session).permits(open));
+        ActionPolicy.forRequest("开窗", fresh, tools);
+        assertTrue(ActionPolicy.current("开窗", fresh).permits(open));
+    }
+
+    @Test void distinguishCommonReceiptsFromQuestionsAndNegativeStatus() {
+        var open = Intent.of("1.0", "window", "power_on", Map.of(), 1, "test", null);
+        var close = Intent.of("1.0", "window", "power_off", Map.of(), 1, "test", null);
+        for (var speech : List.of("车窗已为您打开", "车窗打开了", "已关窗", "已经帮您关好车窗",
+                "我帮您打开了车窗", "车窗已经全部关闭", "已成功打开车窗", "我已经帮您把车窗全部关闭了")) {
+            boolean opening = speech.contains("打开");
+            assertFalse(NONE.permitsOutput(null, speech), speech);
+            assertFalse(OPEN.permitsOutput(null, speech), speech);
+            assertFalse(CLOSE.permitsOutput(null, speech), speech);
+            assertEquals(opening, OPEN.permitsOutput(open, speech), speech);
+            assertEquals(!opening, CLOSE.permitsOutput(close, speech), speech);
+        }
+        for (var speech : List.of("车窗还没打开", "是否打开车窗", "车窗打不开了", "车窗尚未关闭"))
+            assertTrue(NONE.permitsOutput(null, speech), speech);
+    }
+
+    @Test void aNegativeOrQuestionOnlyExemptsItsOwnReceipt() {
+        for (var text : List.of("未成功打开车窗", "没能成功关闭车窗", "没有成功打开了车窗", "你打开了车窗吗？",
+                "车窗已经打开了吗", "您是否已经关闭车窗？", "你打开了车窗？")) {
+            assertTrue(NONE.permitsOutput(null, text), text);
+            assertFalse(NONE.permitsOutput(null, text + "，但现在车窗已打开。"), text);
+            assertFalse(NONE.permitsOutput(null, "已关窗。" + text), text);
+        }
+    }
+
+    @Test void finalSpeechCannotBypassTheCaptionLimit() {
+        var speech = new PendingSpeech();
+        assertTrue(speech.permits(" ".repeat(65536), null));
+        assertFalse(speech.permits(" ".repeat(65537), null));
+        speech.deny();
+        assertFalse(speech.permits(" ".repeat(65537), null));
+    }
+
     @Test void requiresAnExplicitDirectionInTheWholeUtterance() {
         for (String text : List.of("打开车窗。", "开窗", "你好麦麦，打开车窗！", "小麦小麦开窗", "开 窗 户！", "请帮我打开一下车窗吧", "把车窗摇下来",
                 "请降下左前车窗", "分别打开左右车窗", "别开空调，打开车窗", "把所有的车窗都打开"))

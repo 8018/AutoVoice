@@ -21,6 +21,7 @@ import org.junit.jupiter.api.Test;
 
 import java.util.Base64;
 import java.util.List;
+import java.util.Map;
 import java.util.concurrent.CopyOnWriteArrayList;
 import java.util.concurrent.CountDownLatch;
 import java.util.concurrent.TimeUnit;
@@ -247,6 +248,100 @@ class QwenOmniRealtimeChatProviderTest {
         assertTrue(interrupted.get(2, TimeUnit.SECONDS));
     }
 
+    @org.junit.jupiter.params.ParameterizedTest
+    @org.junit.jupiter.params.provider.ValueSource(strings = {
+            "caption", "item-tool", "output-tool", "item-caption", "output-caption", "split-output", "part", "arguments",
+            "split-part", "split-item", "split-text", "split-transcript", "split-delta", "split-independent",
+            "blank-deltas", "blank-final", "long-parts", "masked-message", "masked-composite",
+            "masked-part", "masked-field", "joined-messages", "question-suffix"})
+    void lateDenialDiscardsEarlierAudioAndResetsForNextResponse(String variant) throws Exception {
+        var update = peer();
+        update.thenAccept(ws -> ws.send(UPDATED));
+        var events = new CopyOnWriteArrayList<String>();
+        var done = new CountDownLatch(2);
+        try (var session = provider().open(context(), new RealtimeChatSink() {
+            public void onChunk(byte[] pcm) { events.add("pcm"); }
+            public void onReplyText(String text, boolean last) { events.add(text); }
+            public void onComplete(String text, Intent intent, String asr) {
+                events.add(intent == null ? text : intent.intent());
+                done.countDown();
+            }
+        })) {
+            var ws = update.get();
+            ws.send(created("a"));
+            ws.send("{\"type\":\"response.audio_transcript.delta\",\"response_id\":\"a\",\"delta\":\"好的\"}");
+            ws.send("{\"type\":\"response.audio.delta\",\"response_id\":\"a\",\"delta\":\"AQI=\"}");
+            var tool = Map.of("type", "function_call", "name", "car_control");
+            var part = Map.of("type", "audio", "transcript", "车窗已打开");
+            var message = Map.of("type", "message", "content", List.of(part));
+            var split = Map.of("type", "message", "content",
+                    List.of(Map.of("text", "车窗已"), Map.of("text", "打开")));
+            ws.send(JSON.writeValueAsString(Map.of("type", "response.audio_transcript.done", "response_id", "a",
+                    "transcript", variant.equals("caption") ? "好的，车窗已打开" : "好的")));
+            if (variant.startsWith("item-"))
+                ws.send(JSON.writeValueAsString(Map.of("type", "response.output_item.done", "response_id", "a",
+                        "item", variant.equals("item-tool") ? tool : message)));
+            if (variant.equals("part"))
+                ws.send(JSON.writeValueAsString(Map.of("type", "response.content_part.done", "response_id", "a", "part", part)));
+            if (variant.equals("arguments"))
+                ws.send(JSON.writeValueAsString(Map.of("type", "response.function_call_arguments.done", "response_id", "a",
+                        "name", "car_control", "arguments", "{}")));
+            if ((variant.startsWith("split-") && !variant.equals("split-output")) || variant.equals("long-parts")) {
+                var fragments = switch (variant) {
+                    case "long-parts" -> List.of(" ".repeat(65536), " ");
+                    case "split-independent" -> List.of("未", "成功打开车窗");
+                    default -> List.of("车窗已", "打开");
+                };
+                for (String value : fragments) {
+                    var content = Map.of("type", "audio", "transcript", value);
+                    var fragment = switch (variant) {
+                        case "split-part", "split-independent", "long-parts" -> Map.of("type", "response.content_part.done", "part", content);
+                        case "split-item" -> Map.of("type", "response.output_item.done", "item", Map.of("content", List.of(content)));
+                        case "split-text" -> Map.of("type", "response.text.done", "text", value);
+                        case "split-transcript" -> Map.of("type", "response.audio_transcript.done", "transcript", value);
+                        case "split-delta" -> Map.of("type", "response.text.delta", "delta", value);
+                        default -> throw new AssertionError(variant);
+                    };
+                    var event = new java.util.HashMap<String, Object>(fragment);
+                    event.put("response_id", "a");
+                    ws.send(JSON.writeValueAsString(event));
+                }
+            }
+            if (variant.equals("blank-deltas")) {
+                for (int i = 0; i < 2; i++)
+                    ws.send(JSON.writeValueAsString(Map.of("type", "response.audio_transcript.delta",
+                            "response_id", "a", "delta", " ".repeat(32768))));
+            }
+            if (variant.equals("blank-final"))
+                ws.send(JSON.writeValueAsString(Map.of("type", "response.audio_transcript.done", "response_id", "a",
+                        "transcript", " ".repeat(65537))));
+            var output = switch (variant) {
+                case "output-tool" -> List.of(tool);
+                case "output-caption" -> List.of(message);
+                case "split-output" -> List.of(split);
+                case "masked-message" -> List.of(outputMessage("未"), outputMessage("成功打开车窗"));
+                case "masked-composite" -> List.of(outputMessage("未"), outputMessage("成功打开", "车窗"));
+                case "masked-part" -> List.of(outputMessage("未", "成功打开车窗"));
+                case "masked-field" -> List.of(Map.of("transcript", "未", "text", "成功打开车窗"));
+                case "joined-messages" -> List.of(outputMessage("车窗已"), outputMessage("打开"));
+                case "question-suffix" -> List.of(outputMessage("车窗已打开"), outputMessage("吗？"));
+                default -> List.of();
+            };
+            ws.send(JSON.writeValueAsString(Map.of("type", "response.done",
+                    "response", Map.of("id", "a", "status", "completed", "output", output))));
+            ws.send(created("b"));
+            ws.send("{\"type\":\"response.audio.delta\",\"response_id\":\"b\",\"delta\":\"AwQ=\"}");
+            ws.send(done("b", "completed", "null"));
+            assertTrue(done.await(2, TimeUnit.SECONDS));
+            assertEquals(List.of("请再说一次需要的车辆操作", "pcm", ""), events);
+        }
+    }
+
+    private static Map<String, Object> outputMessage(String... parts) {
+        return Map.of("type", "message", "content", java.util.Arrays.stream(parts)
+                .map(text -> Map.of("type", "audio", "transcript", text)).toList());
+    }
+
     @Test
     void interruptedAndLateToolsCannotExitAnotherResponse() throws Exception {
         var update = peer();
@@ -266,10 +361,15 @@ class QwenOmniRealtimeChatProviderTest {
                     + "\"item\":{\"type\":\"function_call\",\"name\":\"exit_chat\"}}";
             ws.send("{\"type\":\"response.created\",\"response\":{\"id\":\"old\"}}");
             ws.send(tool);
+            ws.send(JSON.writeValueAsString(Map.of("type", "response.content_part.done", "response_id", "old",
+                    "part", Map.of("transcript", "车窗已"))));
             ws.send("{\"type\":\"input_audio_buffer.speech_started\"}");
             ws.send("{\"type\":\"response.done\",\"response\":{\"id\":\"old\"}}");
             ws.send("{\"type\":\"response.created\",\"response\":{\"id\":\"new\"}}");
             ws.send(tool);
+            ws.send(JSON.writeValueAsString(Map.of("type", "response.content_part.done", "response_id", "new",
+                    "part", Map.of("transcript", "打开"))));
+            ws.send(JSON.writeValueAsString(Map.of("type", "response.text.done", "response_id", "new", "text", "车窗已")));
             ws.send("{\"type\":\"response.audio.delta\",\"response_id\":\"old\",\"delta\":\"AQI=\"}");
             ws.send("{\"type\":\"response.done\",\"response\":{\"id\":\"old\"}}");
             ws.send("{\"type\":\"response.audio_transcript.delta\",\"response_id\":\"new\",\"delta\":\"exit\"}");

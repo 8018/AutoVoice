@@ -1,7 +1,6 @@
 package com.autovoice.server.businesscatalog;
 
 import com.autovoice.server.contracts.Intent;
-import com.autovoice.server.contracts.dialogue.Reply;
 import com.autovoice.server.contracts.tools.FunctionTool;
 
 import java.util.List;
@@ -25,15 +24,40 @@ public enum WindowCommand {
             + "(?:麻烦你?|请你?)?(?:帮我|给我|替我)?(?:现在|先|再|分别)?";
     private static final String TARGET = "(?:所有的?|全部的?|两边的?|左右|[左右]?[前后]|[左右]侧?|[主副]驾(?:驶)?的?)?"
             + "车?窗(?:户|子|玻璃)?";
-    private static final Pattern OPEN_REQUEST = instruction("打开|开启|开|降下(?:去|来)?|摇下(?:去|来)?|放下|拉开");
-    private static final Pattern CLOSE_REQUEST = instruction("关闭|关上|关好|关掉|关|升起(?:来)?|升上(?:去|来)?|摇上(?:去|来)?|拉上|合上");
+    private static final String OPEN_VERBS = "打开|开启|开|降下(?:去|来)?|摇下(?:去|来)?|放下|拉开";
+    private static final Pattern OPEN_REQUEST = instruction(OPEN_VERBS);
+    private static final String CLOSE_VERBS = "关闭|关上|关好|关掉|关|升起(?:来)?|升上(?:去|来)?|摇上(?:去|来)?|拉上|合上";
+    private static final Pattern CLOSE_REQUEST = instruction(CLOSE_VERBS);
     private static final Pattern SPACES = Pattern.compile("[\\s\\p{Z}]+");
 
-    private static final String CHANGE = "(?:打开|开启|关闭|关上|升起|降下|摇下|摇上)";
-    private static final Pattern SUCCESS = Pattern.compile(
-            "^(?:(?:好的?|收到|没问题)[，,。！!]?)?(?:我)?(?:已(?:经)?(?:为|帮)?[你您]?(?:把|将)?"
-                    + "(?:" + CHANGE + "了?" + TARGET + "|" + TARGET + CHANGE + ")|"
-                    + TARGET + "已(?:经)?" + CHANGE + ")(?:了|啦)?[。！!，,]*$");
+    private static Pattern receipt(String verbs) {
+        String change = "(?:" + verbs + ")";
+        // Require a completion marker, whether the object precedes or follows the verb.
+        String scope = "(?:都|全部|全都|完全|全部都)?";
+        String completed = "(?:已(?:经)?|成功)(?:为|帮)?[你您]?(?:把|将)?(?:成功)?" + scope;
+        return Pattern.compile(completed + "(?:" + change + "了?" + TARGET + "|" + TARGET + scope + change + ")"
+                + "|" + TARGET + "(?:" + completed + change + "|" + scope + change + "(?:[了啦]|成功))"
+                + "|" + change + "了" + TARGET);
+    }
+
+    private static final Pattern OPENED = receipt(OPEN_VERBS);
+    private static final Pattern CLOSED = receipt(CLOSE_VERBS);
+
+    // Exempt only the matched statement. A subsequent claim in the same reply
+    // must still be checked, even if the first was a question or reported failure.
+    private static final Pattern NEGATED = Pattern.compile("(?:没有|没能|未能|并非|尚未|未|没|是否|有没有|是不是)$");
+    private static final Pattern QUESTION = Pattern.compile("(?:了|啦)?(?:吗|么|嘛|[?？])");
+
+    private static boolean claims(Pattern receipt, String text) {
+        var matches = receipt.matcher(text);
+        while (matches.find()) {
+            int start = matches.start();
+            if (NEGATED.matcher(text).region(Math.max(0, start - 3), start).find()) continue;
+            if (QUESTION.matcher(text).region(matches.end(), text.length()).lookingAt()) continue;
+            return true;
+        }
+        return false;
+    }
 
     private static Pattern instruction(String verbs) {
         String verb = "(?:" + verbs + ")(?:一下)?";
@@ -56,16 +80,14 @@ public enum WindowCommand {
                 .filter(t -> !VehicleAgentTools.CAR_CONTROL.equals(t.name())).toList() : tools;
     }
 
-    public Reply guard(Reply reply) {
-        return permitsOutput(reply.intent(), reply.speakText()) ? reply : Reply.ofText(CLARIFICATION);
-    }
-
     /** A standalone success message is not a vehicle execution receipt. */
     public boolean permitsOutput(Intent intent, String speech) {
         if (!permits(intent)) return false;
-        if (intent != null && "window".equals(intent.domain())) return true;
-        return speech == null || !speech.contains("窗")
-                || !SUCCESS.matcher(SPACES.matcher(speech).replaceAll("")).matches();
+        if (speech == null || !speech.contains("窗")) return true;
+        String text = SPACES.matcher(speech).replaceAll("");
+        boolean action = intent != null && "window".equals(intent.domain());
+        return (action && this == OPEN || !claims(OPENED, text))
+                && (action && this == CLOSE || !claims(CLOSED, text));
     }
 
     public boolean permits(Intent intent) {
