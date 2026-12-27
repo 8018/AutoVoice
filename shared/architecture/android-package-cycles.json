@@ -1,0 +1,58 @@
+{
+  "iflytekDebug": [
+    "com.autovoice.app -> com.autovoice.app.health",
+    "com.autovoice.app -> com.autovoice.app.navigation",
+    "com.autovoice.app -> com.autovoice.app.ui",
+    "com.autovoice.app.health -> com.autovoice.app.ui",
+    "com.autovoice.app.navigation -> com.autovoice.app",
+    "com.autovoice.app.ui -> com.autovoice.app",
+    "com.autovoice.app.ui -> com.autovoice.app.health",
+    "com.autovoice.app.ui -> com.autovoice.app.navigation",
+    "com.autovoice.business -> com.autovoice.business.adapters",
+    "com.autovoice.business.adapters -> com.autovoice.business",
+    "com.autovoice.business.climate -> com.autovoice.business.vehicle",
+    "com.autovoice.business.vehicle -> com.autovoice.business.climate"
+  ],
+  "iflytekRelease": [
+    "com.autovoice.app -> com.autovoice.app.health",
+    "com.autovoice.app -> com.autovoice.app.navigation",
+    "com.autovoice.app -> com.autovoice.app.ui",
+    "com.autovoice.app.health -> com.autovoice.app.ui",
+    "com.autovoice.app.navigation -> com.autovoice.app",
+    "com.autovoice.app.ui -> com.autovoice.app",
+    "com.autovoice.app.ui -> com.autovoice.app.health",
+    "com.autovoice.app.ui -> com.autovoice.app.navigation",
+    "com.autovoice.business -> com.autovoice.business.adapters",
+    "com.autovoice.business.adapters -> com.autovoice.business",
+    "com.autovoice.business.climate -> com.autovoice.business.vehicle",
+    "com.autovoice.business.vehicle -> com.autovoice.business.climate"
+  ],
+  "openDebug": [
+    "com.autovoice.app -> com.autovoice.app.health",
+    "com.autovoice.app -> com.autovoice.app.navigation",
+    "com.autovoice.app -> com.autovoice.app.ui",
+    "com.autovoice.app.health -> com.autovoice.app.ui",
+    "com.autovoice.app.navigation -> com.autovoice.app",
+    "com.autovoice.app.ui -> com.autovoice.app",
+    "com.autovoice.app.ui -> com.autovoice.app.health",
+    "com.autovoice.app.ui -> com.autovoice.app.navigation",
+    "com.autovoice.business -> com.autovoice.business.adapters",
+    "com.autovoice.business.adapters -> com.autovoice.business",
+    "com.autovoice.business.climate -> com.autovoice.business.vehicle",
+    "com.autovoice.business.vehicle -> com.autovoice.business.climate"
+  ],
+  "openRelease": [
+    "com.autovoice.app -> com.autovoice.app.health",
+    "com.autovoice.app -> com.autovoice.app.navigation",
+    "com.autovoice.app -> com.autovoice.app.ui",
+    "com.autovoice.app.health -> com.autovoice.app.ui",
+    "com.autovoice.app.navigation -> com.autovoice.app",
+    "com.autovoice.app.ui -> com.autovoice.app",
+    "com.autovoice.app.ui -> com.autovoice.app.health",
+    "com.autovoice.app.ui -> com.autovoice.app.navigation",
+    "com.autovoice.business -> com.autovoice.business.adapters",
+    "com.autovoice.business.adapters -> com.autovoice.business",
+    "com.autovoice.business.climate -> com.autovoice.business.vehicle",
+    "com.autovoice.business.vehicle -> com.autovoice.business.climate"
+  ]
+}

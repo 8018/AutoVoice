@@ -8,6 +8,7 @@
  *   node tools/arch-guard.mjs --full  (always compares against the Git baseline)
  */
 import { execFileSync } from "node:child_process";
+import { randomUUID } from "node:crypto";
 import fs from "node:fs";
 import { checkSizeRatchet } from "./source-size.mjs";
 import { checkOneWayRatchet, requiresRatchet } from "./architecture-ratchet.mjs";
@@ -143,10 +144,11 @@ if (!python) {
 checkNoCrossDirSourceMounts();
 checkNoCommittedWebBundles();
 checkSizeRatchet(ROOT, fail);
-runCmd("node", ["--test", "tools/source-size.test.mjs", "tools/architecture-ratchet.test.mjs",
+runCmd("node", ["--test", "tools/android-package-graph.test.mjs", "tools/source-size.test.mjs", "tools/architecture-ratchet.test.mjs",
   "tools/ci-architecture-gate.test.mjs", "tools/guard-governance.test.mjs",
   "tools/run-navigation-replay.test.mjs", "shared/verify-jacoco-coverage.test.mjs"], { silent: true });
 if (checkRatchet) {
+  runCmd("node", ["tools/android-package-graph.mjs", "--policy"]);
   checkOneWayRatchet(ROOT, process.env.ARCH_GUARD_BASE_REF ?? "origin/dev", fail);
 }
 
@@ -215,7 +217,8 @@ if (mode === "full" && failures.length === 0) {
   }
 
   try {
-    runCmd(gradlew, ["verifyArchitecture", ":app:testIflytekDebugUnitTest", "--tests", "com.autovoice.app.ClientArchitectureGuardTest",
+    const buildId = randomUUID();
+    runCmd(gradlew, ["writeAndroidClassInputs", "-ParchitectureBuildId=" + buildId, "verifyArchitecture", ":app:testIflytekDebugUnitTest", "--tests", "com.autovoice.app.ClientArchitectureGuardTest",
       "--tests", "com.autovoice.app.navigation.NavigationEvidenceAdapterTest",
       "--tests", "com.autovoice.app.VoicePlatformTest",
       "--tests", "com.autovoice.app.ui.NavigationPanelTest",
@@ -246,6 +249,7 @@ if (mode === "full" && failures.length === 0) {
       env: javaEnv,
       shell: IS_WIN,
     });
+    runCmd("node", ["tools/android-package-graph.mjs"], { env: { ...javaEnv, ARCHITECTURE_BUILD_ID: buildId } });
     runCmd("node", ["tools/test-android-boundaries.mjs"], { env: javaEnv });
   } catch (err) {
     fail("ARCH-GUARD-A99", `Android architecture guard failed: ${err.message}`, "Inspect the Gradle/ClientArchitectureGuardTest error above and fix the violating dependency or import.");
