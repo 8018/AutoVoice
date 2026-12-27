@@ -56,6 +56,26 @@ jobs:
             echo "$group=true" >> "$GITHUB_OUTPUT"
           done
 
+  workspace-regression:
+    name: Workspace regression (${{ matrix.os }})
+    needs: changes
+    if: needs.changes.outputs.shared_or_ci == 'true'
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [windows-latest, macos-latest]
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.12'
+      - run: git --version
+      - run: python -B tools/test-workspace.py -v
+
   architecture-guard:
     name: Architecture guard (cross-Agent boundaries & ratchets)
     needs: changes
@@ -408,7 +428,7 @@ jobs:
     name: Android tests, lint and build
     # Preserve the existing required status name for dev/main. This aggregate
     # also rejects missing path flags and unexpected skips of independent jobs.
-    needs: [changes, android-test-and-apk, android-lint-and-manifest, architecture-guard, gateway-protocol-conformance, android-navigation-replay]
+    needs: [changes, android-test-and-apk, android-lint-and-manifest, architecture-guard, gateway-protocol-conformance, android-navigation-replay, workspace-regression]
     if: always()
     runs-on: ubuntu-latest
     steps:
@@ -440,6 +460,11 @@ jobs:
         run: |
           node --test tools/ci-architecture-gate.test.mjs
           node tools/ci-architecture-gate.mjs
+      - name: Require both workspace platforms for shared or CI changes
+        if: needs.changes.outputs.shared_or_ci == 'true'
+        env:
+          WORKSPACE_RESULT: ${{ needs.workspace-regression.result }}
+        run: test "$WORKSPACE_RESULT" = success
 
   android-navigation-replay:
     name: Android navigation replay (82 variants)

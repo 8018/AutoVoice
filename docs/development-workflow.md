@@ -23,6 +23,7 @@ codex/feature-* ──PR──▶ dev ──(发布 train PR)──▶ main ─�
 
 - `main` / `dev` 均要求 PR 合并。原有六项必过检查包括 Schema、Classic、Omni、Android 汇总和两个 Web。
 - `dev` 额外要求架构守护、网关协议一致性和导航回放三项检查。保留严格更新要求。
+- 涉及 `tools/**`、共享文件或 CI 配置等命中 `shared_or_ci` 的改动，以及推送到 `dev` 或 `main` 时，Windows 和 macOS 分别运行 `python -B tools/test-workspace.py -v`。测试只操作临时仓库。两端均成功才能通过 Android 汇总检查。
 - 为兼容分支保护，`Android tests, lint and build` 沿用原检查名，同时核对路径检测和上述三项的执行结果。单独改动 Android 也要从双后端重新采集网关帧，执行协议检查和导航回放。纯文档改动允许按路径跳过。缺少路径标记、检查失败、取消或应跑未跑均阻止合并。
 - 架构守护以目标分支为基线比较依赖许可。新增模块或扩权须先单独评审。不要在功能改动中删除禁用组、移除消费者约束或扩大依赖白名单。
 - 必过的 Android 汇总作业始终执行基线自测。CI 从目标提交取出 `tools/guard-baseline.py`、测试与夹具，在临时目录校验候选守护。首次引入时，仅对旧 dev `691b00a1`、`d77e5c5c` 和旧 main `87987096` 使用校验摘要固定的引导脚本与 dev 原始测试，补齐 R15 所需模块图夹具。后续缺少脚本、测试或基线时失败。

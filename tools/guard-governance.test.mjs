@@ -54,6 +54,14 @@ test("both backends, four APK variants and protected tests remain mandatory in C
   assert.match(server, /verify-jacoco-coverage.mjs 75 \./);
   assert.match(job("android-navigation-replay"), /run: node tools\/run-navigation-replay.mjs /);
   const required = job("android-gradle");
+  const workspace = job("workspace-regression");
+  assert.match(workspace, /os: \[windows-latest, macos-latest\]/);
+  assert.match(workspace, /runs-on: \$\{\{ matrix\.os \}\}/);
+  assert.match(workspace, /run: python -B tools\/test-workspace\.py -v/);
+  assert.doesNotMatch(workspace, /continue-on-error/);
+  assert.match(required, /needs: \[.*\bworkspace-regression\b/);
+  assert.match(required, /WORKSPACE_RESULT: \$\{\{ needs\.workspace-regression\.result \}\}/);
+  assert.match(required, /run: test "\$WORKSPACE_RESULT" = success/);
   assert.match(required, /if: always\(\)/);
   assert.match(required, /git show .*:tools\/guard-baseline.py/);
   assert.match(required, /python3 -I -B .*guard-baseline.py/);
