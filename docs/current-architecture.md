@@ -10,7 +10,7 @@ DM 通过 `:business:api` 的 `BusinessHandler.handle(BusinessCommand)` 执行�
 
 导航域管理候选任务、版本校验、选择与取消。App 将界面事件交给业务；DM 根据已接受的取消及对应交互决定是否结束追问。`TravelGuideSession` 管理旅行指南的任务身份、文档拼接、长度上限和结束状态。界面展示业务发布的快照，网关适配层负责传递流消息。Engine 的 `:engine:audio-frontend` 持有 Android 录音驱动、预置 PCM 输入和 `RecordingCapture` 采集接口。Engine 的 `MicrophoneRouter` 将共享麦克风分配给唤醒、普通录音、追问监听和实时对话。DM 的 `RecordingSession` 根据会话状态和追问窗口代次给出路由，并处理采集失败、退后台和退出实时对话。App 装配两者并转发权限和生命周期事件。`GatewayRealtimeChatChannel` 的 desired/ready 与 generation 只表示上游传输事实。普通会话状态仍由 `ConversationController` 管理，导航多轮状态仍由 `NavigationSession` 管理，三者不是同一个状态机。
 
-`:common` 管理网关 WebSocket、消息分发、请求关联和遥测上传。遥测事件按轮聚合后进入有界队列，JSON 和音频分别调度；App 提供生命周期、时钟和日志。App 在装配时将同一个 `SpeechCommunication` 实例注入 `CloudAsrEngine` 和 `CloudNluEngine`。两个代理只依赖 `:common:api` 的类型化事件与音频请求接口。ASR 订阅识别文本和话语成立事件，NLU 发起共享请求、接收语义回复并订阅 pending、回复文本和决策事件。一轮录音共用一次音频上行。网关协议解析和回复槽匹配在通信侧完成，识别与语义仲裁在 Engine 内完成。DM 通过 `:engine:api` 接收采用后的结果。
+`:common` 管理网关 WebSocket、消息分发、请求关联和遥测上传。遥测事件按轮聚合后进入有界队列，JSON 和音频分别调度；App 提供生命周期、时钟和日志。App 向引擎提供识别租约工厂和遥测写入接口。`GatewayRecognitionRuntime` 将同一租约的 `SpeechCommunication` 交给 `CloudAsrEngine` 和 `CloudNluEngine`。关闭租约只撤销本代等待和订阅，应用仍持有共享连接。两个代理只依赖 `:common:api` 的类型化事件与音频请求接口。ASR 订阅识别文本和话语成立事件，NLU 发起共享请求、接收语义回复并订阅 pending、回复文本和决策事件。一轮录音共用一次音频上行。网关协议解析和回复槽匹配在通信侧完成，识别与语义仲裁在 Engine 内完成。DM 通过 `:engine:api` 接收采用后的结果。
 
 `:tts` 的 `GatewayTtsSynthesizer` 单独管理 TTS 请求超时；`GatewayNavigationContextChannel` 管导航上下文发布和缺失反馈；`GatewayRealtimeChatChannel` 管闲聊连接、重连和输出代次。它们复用同一 WebSocket。闲聊输出使用 `RealtimePlaybackToken(generation,responseId)`，不伪造普通 turnId。新版端云协议还回显 `chatId`，客户端拒绝带旧 `chatId` 的迟到回复；旧服务端不回显时仍走兼容路径，不保证同等隔离。
 
