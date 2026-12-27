@@ -97,6 +97,7 @@ class DmArchitectureTest {
         }
 
         fun copy(t: DialogueTask<*>) = t.domain in listOf("window", "other").toMutableSet()
+        fun constructed(t: DialogueTask<*>) = t.domain in HashSet(listOf("window", "misc"))
         fun bulk(t: DialogueTask<*>): Boolean {
             val names = mutableListOf<String>()
             names.addAll(setOf("navigation").toHashSet())
@@ -117,11 +118,11 @@ class DmArchitectureTest {
     }
 
     private class TaskForwarder {
-        fun cleared(t: DialogueTask<*>): Boolean {
+        fun cleared(t: DialogueTask<*>): Int {
             val names = mutableSetOf("window")
             names.clear()
             names.add("external_stream")
-            return t.domain in names
+            return if (t.domain in names) 1 else 2
         }
 
         fun generic(t: DialogueTask<*>, listenWindow: String, emit: (Set<String>) -> Unit): Boolean {
@@ -163,7 +164,8 @@ class DmArchitectureTest {
         val calls = violations(Membership::class.java)
         for ((method, domain) in listOf("direct" to "window", "direct" to "conversation",
                 "alias" to "CLIMATE", "single" to "navigation", "reverse" to "news",
-                "initializedField" to "travel", "copy" to "window", "bulk" to "navigation", "conditional" to "conversation",
+                "initializedField" to "travel", "copy" to "window", "constructed" to "window",
+                "bulk" to "navigation", "conditional" to "conversation",
                 "jdk" to "window", "field" to "window", "array" to "travel", "mutable" to "climate")) {
             assertTrue(calls.any { "[ARCH-GUARD-A24]" in it && "Membership.$method:" in it &&
                 Regex(""":\d+ """).containsMatchIn(it) && domain in it }, "missed $method/$domain in $calls")

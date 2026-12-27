@@ -75,14 +75,14 @@ internal object DmBytecodeBoundary {
     ): List<String> = buildList {
         if (method.name !in initializers && method.instructions.none { it.readsDomain() }) return@buildList
         val frames = Analyzer(Producers()).analyze(owner, method)
-        val straightLine = method.tryCatchBlocks.isEmpty() && method.instructions.none {
-            it.type == AbstractInsnNode.JUMP_INSN || it.type == AbstractInsnNode.TABLESWITCH_INSN ||
-                it.type == AbstractInsnNode.LOOKUPSWITCH_INSN
-        }
+        var straightLine = method.tryCatchBlocks.isEmpty()
         var line = -1
         method.instructions.forEachIndexed { index, instruction ->
             if (instruction is LineNumberNode) line = instruction.line
             val frame = frames[index] ?: return@forEachIndexed
+            if (instruction.type == AbstractInsnNode.JUMP_INSN || instruction.type == AbstractInsnNode.TABLESWITCH_INSN ||
+                instruction.type == AbstractInsnNode.LOOKUPSWITCH_INSN
+            ) straightLine = false
             collections.record(instruction, frame, straightLine)
             val elements = collections.comparedElements(instruction, frame)
             val offset = if (elements != null) 2 else instruction.comparisonOffset() ?: return@forEachIndexed
@@ -183,7 +183,8 @@ private class CollectionMembers(private val owner: String) {
                 }
                 val added = when (insn.name + insn.desc) {
                     "add(Ljava/lang/Object;)Z" -> frame.fromTop(1)
-                    "addAll(Ljava/util/Collection;)Z" -> elements(frame.fromTop(1))
+                    "addAll(Ljava/util/Collection;)Z", "<init>(Ljava/util/Collection;)V" ->
+                        elements(frame.fromTop(1))
                     else -> return
                 }
                 for (receiver in frame.fromTop(2)) {
