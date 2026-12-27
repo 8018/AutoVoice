@@ -2,6 +2,9 @@ package com.autovoice.server.contracts.telemetry;
 
 import com.fasterxml.jackson.annotation.JsonCreator;
 import com.fasterxml.jackson.annotation.JsonProperty;
+import java.util.Collections;
+import java.util.LinkedHashMap;
+import java.util.List;
 import java.util.Map;
 
 /**
@@ -29,7 +32,7 @@ public record TelemetryEvent(
 
     @JsonCreator
     public TelemetryEvent {
-        payload = payload == null ? Map.of() : com.autovoice.server.contracts.WireSnapshot.snapshot(payload);
+        payload = snapshotPayload(payload);
         subject = subject == null ? "" : subject;
         session = session == null ? "" : session;
         turn = turn == null ? "" : turn;
@@ -39,6 +42,36 @@ public record TelemetryEvent(
         reason = reason == null ? "" : reason;
         sessionId = sessionId == null ? "" : sessionId;
         recordId = recordId == null ? "" : recordId;
+    }
+
+    // Telemetry owns only JSON data. Keep this leaf independent of admission and session contracts.
+    private static Map<String, Object> snapshotPayload(Map<String, Object> payload) {
+        return payload == null ? Map.of() : snapshot(payload, 0);
+    }
+
+    private static Map<String, Object> snapshot(Map<?, ?> source, int depth) {
+        var copy = new LinkedHashMap<String, Object>();
+        source.forEach((key, value) -> {
+            if (!(key instanceof String name)) throw invalid("non-string key");
+            copy.put(name, snapshotValue(value, depth + 1));
+        });
+        return Collections.unmodifiableMap(copy);
+    }
+
+    private static Object snapshotValue(Object value, int depth) {
+        if (depth > 64) throw invalid("cyclic or deeply nested value");
+        if (value instanceof Map<?, ?> map) return snapshot(map, depth);
+        if (value instanceof List<?> list)
+            return list.stream().map(item -> snapshotValue(item, depth + 1)).toList();
+        if (value == null || value instanceof String || value instanceof Boolean ||
+                value instanceof Byte || value instanceof Short || value instanceof Integer || value instanceof Long ||
+                value instanceof Float || value instanceof Double || value.getClass() == java.math.BigDecimal.class ||
+                value.getClass() == java.math.BigInteger.class) return value;
+        throw invalid("unsupported wire value");
+    }
+
+    private static IllegalArgumentException invalid(String reason) {
+        return new IllegalArgumentException("invalid business dialogue: " + reason);
     }
 
     /** 兼容构造:历史调用方仅携带 stage/时刻/级别/payload。 */

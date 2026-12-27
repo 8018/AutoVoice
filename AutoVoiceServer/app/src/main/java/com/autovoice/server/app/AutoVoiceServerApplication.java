@@ -1,5 +1,6 @@
 package com.autovoice.server.app;
 
+import java.util.ServiceLoader;
 import org.springframework.boot.SpringApplication;
 import org.springframework.boot.autoconfigure.SpringBootApplication;
 
@@ -22,11 +23,23 @@ public class AutoVoiceServerApplication {
 
     public static void main(String[] args) {
         String mode = System.getenv().getOrDefault("AUTOVOICE_RUN_MODE", "gateway");
-        Class<?> application = switch (mode) {
+        SpringApplication.run(applicationFor(mode), args);
+    }
+
+    static Class<?> applicationFor(String mode) {
+        return switch (mode) {
             case "gateway", "" -> AutoVoiceServerApplication.class;
-            case "evaluation" -> com.autovoice.server.evaluation.EvaluationApplication.class;
+            case "evaluation" -> evaluationConfiguration();
             default -> throw new IllegalArgumentException("Unknown AUTOVOICE_RUN_MODE");
         };
-        SpringApplication.run(application, args);
+    }
+
+    // Discover the isolated Spring source only in evaluation mode. Spring owns its lifecycle.
+    private static Class<?> evaluationConfiguration() {
+        var providers = ServiceLoader.load(EvaluationConfiguration.class).stream().toList();
+        if (providers.size() != 1) {
+            throw new IllegalStateException("Expected exactly one evaluation configuration");
+        }
+        return providers.getFirst().type();
     }
 }

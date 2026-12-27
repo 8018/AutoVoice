@@ -24,6 +24,7 @@ import java.util.regex.Pattern;
 import java.util.stream.Stream;
 
 import static com.tngtech.archunit.lang.syntax.ArchRuleDefinition.noClasses;
+import static com.tngtech.archunit.library.dependencies.SlicesRuleDefinition.slices;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 
 /**
@@ -158,6 +159,14 @@ class ServerArchitectureGuardTest {
                 .importPackages("com.autovoice.server");
         repoRoot = locateRepoRoot();
         assertTrue(!serverClasses.isEmpty(), "ArchUnit failed to import com.autovoice.server production classes");
+    }
+
+    @Test
+    void productionPackagesAreAcyclic() {
+        slices().matching("com.autovoice.server.(**)")
+                .should().beFreeOfCycles()
+                .because("[ARCH-GUARD-S27] Remediation: keep package dependencies one-way, including subpackages.")
+                .check(serverClasses);
     }
 
     @Test
@@ -423,6 +432,31 @@ class ServerArchitectureGuardTest {
             var error = org.junit.jupiter.api.Assertions.assertThrows(AssertionError.class, () -> verifyContracts(root, 35));
             assertTrue(error.getMessage().contains(pkg.endsWith("probe") ? "S13" : "S14"));
         }
+    }
+
+    @org.junit.jupiter.params.ParameterizedTest
+    @org.junit.jupiter.params.provider.ValueSource(strings = {
+            "other = Map.of();",
+            "payload = Map.copyOf(payload); other = Map.of();",
+            "payload = snapshotPayload(payload); other = snapshotPayload(other);"
+    })
+    void telemetrySnapshotIsRequiredAndCannotAuthorizeOtherFields(String assignments,
+            @org.junit.jupiter.api.io.TempDir Path dir) throws Exception {
+        var file = dir.resolve("TelemetryEvent.java");
+        Files.writeString(file, """
+                package com.autovoice.server.contracts.telemetry;
+                import java.util.Map;
+                public record TelemetryEvent(Map<String,Object> payload, Map<String,Object> other) {
+                    public TelemetryEvent { %s }
+                    private static Map<String,Object> snapshotPayload(Map<String,Object> source) { return Map.of(); }
+                }
+                """.formatted(assignments));
+        assertTrue(javax.tools.ToolProvider.getSystemJavaCompiler().run(null, null, null,
+                "-proc:none", "-d", dir.toString(), file.toString()) == 0);
+        var error = org.junit.jupiter.api.Assertions.assertThrows(AssertionError.class,
+                () -> ContractCollections.verify(dir, Set.of()));
+        assertTrue(error.getMessage().contains("S14") && error.getMessage().contains(
+                assignments.contains("snapshotPayload") ? "TelemetryEvent.other" : "TelemetryEvent.payload"));
     }
 
     @org.junit.jupiter.params.ParameterizedTest
