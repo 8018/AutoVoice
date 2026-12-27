@@ -84,6 +84,13 @@ class GatewayConnectionOwner(
             this.listener = listener
         }
 
+        // Keep the loss-only adapter with Listener so its default method bridges track API changes.
+        internal fun observeLost(callback: () -> Unit) = observe(object : Listener {
+            override fun onLost() {
+                if (active.get()) callback()
+            }
+        })
+
         internal val active = AtomicBoolean(true)
 
         // No transport or callback runs under the subscriptions monitor.
