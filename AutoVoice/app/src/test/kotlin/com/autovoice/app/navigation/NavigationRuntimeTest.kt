@@ -130,6 +130,62 @@ class NavigationRuntimeTest {
     private val modified = trip.copy(waypoints = listOf(NavigationTarget("学校", 31.11, 121.11)))
     private val estimate = MapRoute("preview", 1500, 120, null)
 
+    private inner class EditDialog(
+        private val current: NavigationRuntime,
+        remove: Boolean = false,
+        transform: (NavigationTrip) -> NavigationTrip = { it },
+    ) {
+        var panel: NavigationPanel? = null
+        var failures = 0
+        private var pending: InTripEditing.Ticket? = null
+        private var lookup: (suspend () -> String?)? = null
+        private val editor = InTripEditing(
+            active = { current.activeTrip() ?: current.externalTripKey() },
+            remaining = current::editableTrip,
+            publish = {
+                panel = it
+                if (pending != null && it != null) failures++
+            },
+            preview = { key, requested, done -> current.previewEdit(key, transform(requested), done) },
+            commit = { ticket ->
+                assertNull(pending)
+                pending = ticket
+                lookup = current.prepareEditVerification(ticket) { _, item -> item.place.evidenceRef == "proof" }
+            },
+            now = main::elapsedMs,
+            external = { current.externalTripKey() != null },
+        )
+
+        init {
+            if (remove) {
+                editor.accept(editor.capture(), "删除学校", null)
+            } else {
+                val offer = Trip(Purpose.SEARCH, listOf(Stop("stop", "学校", listOf(
+                    Place("school", "学校", Point(31.11, 121.11, Crs.GCJ02), evidenceRef = "proof"),
+                ))), queryRef = "query")
+                editor.accept(editor.capture(), "添加学校", offer)
+            }
+        }
+
+        fun confirmWithoutVerification() {
+            val shown = requireNotNull(panel)
+            assertTrue(editor.presented(shown))
+            editor.click(shown, requireNotNull(shown.confirm))
+            assertNotNull(pending)
+        }
+
+        fun confirm(): String {
+            confirmWithoutVerification()
+            return requireNotNull(verify())
+        }
+
+        fun verify() = kotlinx.coroutines.runBlocking { lookup?.invoke() }
+
+        fun verifyOn(restored: NavigationRuntime) = kotlinx.coroutines.runBlocking {
+            restored.prepareEditVerification(requireNotNull(pending)) { _, _ -> error("stale lookup") }()
+        }
+    }
+
     private fun NavigationRuntime.driving(id: String = "one"): String {
         map.emit(NavigationMapEvent.Started(launch(this, id)))
         assertNull(editableTrip())
@@ -143,14 +199,14 @@ class NavigationRuntimeTest {
         val current = newRuntime(::EditingMap)
         val key = current.driving()
         val adapter = map as EditingMap
-        current.previewEdit(key, modified) { assertNotNull(it) }
+        val wrong = EditDialog(current) { it.copy(destination = modified.waypoints.single()) }
         adapter.complete(estimate)
-        current.commitEdit(key, modified.copy(destination = modified.waypoints.single()))
+        wrong.confirm()
         assertTrue(adapter.commits.isEmpty())
-        current.previewEdit(key, modified) { assertNotNull(it) }
+        val editDialog = EditDialog(current)
         adapter.complete(estimate)
-        assertTrue(current.commitEdit(key, modified).contains("等待"))
-        current.commitEdit(key, modified)
+        assertTrue(editDialog.confirm().contains("等待"))
+        assertNull(editDialog.verify())
         val edit = adapter.commits.single()
         assertNull(current.editableTrip())
         assertEquals(trip, state.snapshot.active?.trip)
@@ -171,9 +227,9 @@ class NavigationRuntimeTest {
 
     @Test fun yawInvalidatesConfirmationBeforeNewPathEvenIfOldProgressReturns() {
         val current = newRuntime(::EditingMap)
-        val key = current.driving()
+        current.driving()
         val adapter = map as EditingMap
-        current.previewEdit(key, modified) { assertNotNull(it) }
+        val dialog = EditDialog(current)
         adapter.complete(estimate)
         val identity = requireNotNull(state.snapshot.active).identity
         adapter.emit(NavigationMapEvent.RouteUnverified(identity))
@@ -181,17 +237,17 @@ class NavigationRuntimeTest {
         main.advance(1)
         adapter.emit(NavigationMapEvent.Progress(MapProgress(identity, main.now, 999, 99, true)))
         assertEquals(trip, current.editableTrip())
-        assertTrue(current.commitEdit(key, modified).contains("重新预览"))
+        assertTrue(dialog.confirm().contains("重新预览"))
         assertTrue(adapter.commits.isEmpty())
     }
 
     @Test fun timedOutEditAfterDetourRequiresProofOnTheCurrentRevision() {
         val current = newRuntime(::EditingMap)
-        val key = current.driving()
+        current.driving()
         val adapter = map as EditingMap
-        current.previewEdit(key, modified) { assertNotNull(it) }
+        val dialog = EditDialog(current)
         adapter.complete(estimate)
-        current.commitEdit(key, modified)
+        dialog.confirm()
         val edit = adapter.commits.single()
         main.advance(12_001)
         adapter.emit(NavigationMapEvent.RouteChanged(edit.previous, "detour"))
@@ -212,18 +268,18 @@ class NavigationRuntimeTest {
 
     @Test fun passageDuringCommitRequiresFreshRejectionAndCannotRestoreObsoleteDraft() {
         val current = newRuntime(::EditingMap)
-        val key = current.driving()
+        current.driving()
         val adapter = map as EditingMap
-        current.previewEdit(key, modified) { assertNotNull(it) }
+        val addition = EditDialog(current)
         adapter.complete(estimate)
-        current.commitEdit(key, modified)
+        addition.confirm()
         adapter.emit(NavigationMapEvent.EditApplied(adapter.commits.single(), "edited"))
         val active = requireNotNull(state.snapshot.active)
         adapter.emit(NavigationMapEvent.Progress(MapProgress(active.identity, main.now, 999, 99, true)))
-        val next = requireNotNull(current.activeTrip())
-        current.previewEdit(next, trip) { assertNotNull(it) }
+        requireNotNull(current.activeTrip())
+        val removal = EditDialog(current, remove = true)
         adapter.complete(estimate)
-        current.commitEdit(next, trip) { fail<Unit>("Old draft must not be restored") }
+        removal.confirm()
         val pending = adapter.commits.last()
         adapter.emit(NavigationMapEvent.WaypointsPassed(active.identity, 1))
         val passed = requireNotNull(state.snapshot.active)
@@ -233,17 +289,18 @@ class NavigationRuntimeTest {
         adapter.emit(NavigationMapEvent.EditFailed(pending, passed.identity))
         assertEquals(trip, current.editableTrip())
         assertEquals(active.remainingWaypoints, passed.passedWaypoints)
-        assertTrue(current.commitEdit(requireNotNull(current.activeTrip()), trip).contains("重新预览"))
+        assertNull(removal.verify())
+        assertNull(removal.panel, "Old draft must not be restored")
         assertEquals(2, adapter.commits.size)
     }
 
     @Test fun liveRecoveryRestoresOutstandingReceiptGuardButNeverRestoresAuthorization() {
         val first = newRuntime(::EditingMap)
-        val key = first.driving()
+        first.driving()
         val original = map as EditingMap
-        first.previewEdit(key, modified) { assertNotNull(it) }
+        val dialog = EditDialog(first)
         original.complete(estimate)
-        first.commitEdit(key, modified)
+        dialog.confirm()
         val edit = original.commits.single()
         val active = requireNotNull(state.snapshot.active)
         first.close()
@@ -255,54 +312,54 @@ class NavigationRuntimeTest {
         assertEquals(active, state.snapshot.active)
         adapter.emit(NavigationMapEvent.EditFailed(edit))
         assertEquals(trip, restored.editableTrip())
-        assertTrue(restored.commitEdit(key, modified).contains("重新预览"))
+        assertNull(dialog.verifyOn(restored))
         assertTrue(adapter.commits.isEmpty())
         assertEquals(0, adapter.starts)
     }
 
     @Test fun previewReceiptAtDeadlineCannotAuthorizeEditBeforeTimeoutCallbackRuns() {
         val current = newRuntime(::EditingMap)
-        val key = current.driving()
+        current.driving()
         val adapter = map as EditingMap
-        val replies = mutableListOf<String?>()
-        current.previewEdit(key, modified) { replies += it }
+        val dialog = EditDialog(current)
         main.now += 12_000 // Simulate a delayed timer with still-fresh progress.
         adapter.complete(estimate)
         main.advance(0)
-        assertEquals(listOf<String?>(null), replies)
-        assertTrue(current.commitEdit(key, modified).contains("重新预览"))
+        assertTrue(requireNotNull(dialog.panel).prompt.contains("无法核对"))
+        assertNull(dialog.panel?.confirm)
+        assertNull(dialog.verify())
         assertTrue(adapter.commits.isEmpty())
     }
 
     @Test fun freshProgressAfterSleepCannotReviveExpiredEditConfirmation() {
         val current = newRuntime(::EditingMap)
-        val key = current.driving()
+        current.driving()
         val adapter = map as EditingMap
-        current.previewEdit(key, modified) { assertNotNull(it) }
+        val expired = EditDialog(current)
         adapter.complete(estimate)
         main.now += 60_000 // elapsedRealtime advances during sleep while Handler timers pause.
         val active = requireNotNull(state.snapshot.active)
         map.emit(NavigationMapEvent.Progress(MapProgress(active.identity, main.now, 500, 60, true)))
         assertEquals(trip, current.editableTrip())
-        assertTrue(current.commitEdit(key, modified).contains("重新预览"))
+        assertTrue(expired.confirm().contains("重新预览"))
         assertTrue(adapter.commits.isEmpty())
 
-        current.previewEdit(key, modified) { assertNotNull(it) }
+        val fresh = EditDialog(current)
         adapter.complete(estimate)
         main.advance(0)
-        current.commitEdit(key, modified)
+        fresh.confirm()
         assertEquals(adapter.preview, adapter.commits.single())
     }
 
     @Test fun unsupportedMapAndStaleProgressNeverAuthorizeEdits() {
         val current = newRuntime()
-        val key = current.driving()
-        var failed = 0
-        current.previewEdit(key, modified) { assertNull(it); failed++ }
-        assertEquals(1, failed)
+        current.driving()
+        val dialog = EditDialog(current)
+        assertTrue(requireNotNull(dialog.panel).prompt.contains("无法核对"))
+        assertNull(dialog.panel?.confirm)
         main.advance(30_001)
         assertNull(current.editableTrip())
-        assertTrue(current.commitEdit(key, modified).contains("重新预览"))
+        assertNull(dialog.verify())
     }
 
     @Test fun routeChangeRetiresOutstandingPreviewAndIgnoresLateResult() {
@@ -313,22 +370,21 @@ class NavigationRuntimeTest {
         current.previewEdit(key, modified) { replies += it }
         map.emit(NavigationMapEvent.RouteChanged(adapter.preview.previous, "detour"))
         adapter.complete(estimate)
-        current.commitEdit(key, modified)
         assertEquals(listOf<String?>(null), replies)
         assertTrue(adapter.commits.isEmpty())
     }
 
     @Test fun exceptionDuringSubmissionDoesNotAuthorizeAnotherAttemptAfterTimeout() {
         val current = newRuntime(::EditingMap)
-        val key = current.driving()
+        current.driving()
         val adapter = map as EditingMap
-        current.previewEdit(key, modified) { assertNotNull(it) }
+        val dialog = EditDialog(current)
         adapter.complete(estimate)
         adapter.crash = true
-        assertTrue(current.commitEdit(key, modified).contains("未知"))
+        assertTrue(dialog.confirm().contains("未知"))
         main.advance(12_000)
         assertNull(current.editableTrip())
-        current.commitEdit(key, modified)
+        assertNull(dialog.verify())
         assertEquals(1, adapter.commits.size)
         assertEquals(trip, state.snapshot.active?.trip)
     }
@@ -352,11 +408,15 @@ class NavigationRuntimeTest {
         val feedback = mutableListOf<String>()
         lateinit var resume: (Boolean) -> Unit
         val editing = InTripEditing(current::activeTrip, current::editableTrip, { panel = it }, current::previewEdit,
-            { expected, route, evidence, _, ticket ->
-                assertEquals("proof", evidence.single().place.evidenceRef)
+            { ticket ->
+                assertEquals("proof", ticket.evidence.single().place.evidenceRef)
                 assertTrue(ticket.pending())
-                val finish = current.editVerification(expected, route, ticket)
-                resume = { ok -> finish(ok)?.let { feedback.add(it) } }
+                var valid = false
+                val verify = current.prepareEditVerification(ticket) { _, _ -> valid }
+                resume = { ok ->
+                    valid = ok
+                    kotlinx.coroutines.runBlocking { verify() }?.let { feedback.add(it) }
+                }
             }, now = main::elapsedMs, activeRoute = { state.snapshot.active })
         fun refresh() {
             val active = requireNotNull(state.snapshot.active)
@@ -400,7 +460,8 @@ class NavigationRuntimeTest {
             assertNull(restored.confirm)
             refresh()
             assertNull(editing.click(original, original.confirm))
-            if (!replace) assertTrue(current.commitEdit(key, modified).contains("重新预览"))
+            first(true)
+            assertEquals(1, feedback.size)
             editing.presented(restored)
             editing.accept(editing.capture(), "确认", null)
             assertTrue(adapter.commits.isEmpty())
@@ -429,10 +490,11 @@ class NavigationRuntimeTest {
         var panel: NavigationPanel? = null
         lateinit var editing: InTripEditing
         editing = InTripEditing(current::activeTrip, current::editableTrip, { panel = it }, current::previewEdit,
-            { key, route, evidence, _, ticket ->
+            { ticket ->
                 assertTrue(ticket.pending())
-                assertEquals("proof", evidence.single().place.evidenceRef)
-                current.editVerification(key, route, ticket)(true)
+                assertEquals("proof", ticket.evidence.single().place.evidenceRef)
+                val verify = current.prepareEditVerification(ticket) { _, _ -> true }
+                kotlinx.coroutines.runBlocking { verify() }
             }, now = main::elapsedMs)
         val offer = Trip(Purpose.SEARCH, listOf(Stop("stop", "学校", listOf(
             Place("school", "学校", Point(31.11, 121.11, Crs.GCJ02), evidenceRef = "proof"),
@@ -475,7 +537,7 @@ class NavigationRuntimeTest {
             var panel: NavigationPanel? = null
             lateinit var pending: InTripEditing.Ticket
             val editing = InTripEditing({ key }, { modified }, { panel = it },
-                { _, _, done -> done("新路线") }, { _, _, _, _, ticket -> pending = ticket }, now = { now })
+                { _, _, done -> done("新路线") }, { ticket -> pending = ticket }, now = { now })
             editing.accept(editing.capture(), "删除学校", null)
             val question = requireNotNull(panel)
             editing.presented(question)
@@ -489,8 +551,8 @@ class NavigationRuntimeTest {
             }
             val before = panel
             assertFalse(pending.pending(), reason)
-            assertNull(pending.finish(true) { error("旧提交不可执行") }, reason)
-            assertNull(pending.finish(false) { error("旧提交不可执行") }, reason)
+            val verify = runtime.prepareEditVerification(pending) { _, _ -> error("旧提交不可执行") }
+            repeat(2) { assertNull(kotlinx.coroutines.runBlocking { verify() }, reason) }
             editing.submissionFailed(question.identity)
             assertSame(before, panel, reason)
         }
@@ -500,22 +562,21 @@ class NavigationRuntimeTest {
         val current = newRuntime(::EditingMap)
         val key = current.driving()
         val adapter = map as EditingMap
-        current.previewEdit(key, modified) { assertNotNull(it) }
+        val first = EditDialog(current)
         adapter.complete(estimate)
         adapter.inlineFailure = true
-        var failures = 0
-        assertTrue(current.commitEdit(key, modified) { failures++ }.contains("失败"))
-        assertEquals(1, failures)
+        assertTrue(first.confirm().contains("失败"))
+        assertEquals(1, first.failures)
         val old = adapter.commits.single()
         assertEquals(trip, current.editableTrip())
         adapter.inlineFailure = false
-        current.previewEdit(key, modified) { assertNotNull(it) }
+        val retry = EditDialog(current)
         adapter.complete(estimate)
-        current.commitEdit(key, modified)
+        retry.confirm()
         main.advance(12_000)
         map.emit(NavigationMapEvent.EditApplied(old, "late"))
         map.emit(NavigationMapEvent.EditFailed(old))
-        assertEquals(1, failures)
+        assertEquals(1, first.failures)
         assertNull(current.editableTrip())
         assertEquals(key, current.activeTrip())
         map.emit(NavigationMapEvent.EditApplied(adapter.commits.last(), "confirmed"))
@@ -524,18 +585,18 @@ class NavigationRuntimeTest {
 
     @Test fun timedOutEditAndLateEventsAreIsolatedFromNextTripOnSamePath() {
         val current = newRuntime(::EditingMap)
-        val key = current.driving()
+        current.driving()
         val adapter = map as EditingMap
-        current.previewEdit(key, modified) { assertNotNull(it) }
+        val first = EditDialog(current)
         adapter.complete(estimate)
-        current.commitEdit(key, modified)
+        first.confirm()
         val old = adapter.commits.single()
         main.advance(12_000)
         map.emit(NavigationMapEvent.Arrived(old.previous))
         val next = current.driving("two")
-        current.previewEdit(next, modified) { assertNotNull(it) }
+        val second = EditDialog(current)
         adapter.complete(estimate)
-        current.commitEdit(next, modified)
+        second.confirm()
         map.emit(NavigationMapEvent.EditApplied(old, "late"))
         map.emit(NavigationMapEvent.EditFailed(old))
         map.emit(NavigationMapEvent.Arrived(old.previous))
@@ -550,9 +611,9 @@ class NavigationRuntimeTest {
         val current = newRuntime(::EditingMap)
         val key = current.driving()
         val adapter = map as EditingMap
-        current.previewEdit(key, modified) { assertNotNull(it) }
+        val dialog = EditDialog(current)
         adapter.complete(estimate)
-        current.commitEdit(key, modified)
+        dialog.confirm()
         val edit = adapter.commits.single()
         current.stopTrip(key)
         map.emit(NavigationMapEvent.RouteChanged(edit.previous, "detour"))
@@ -679,8 +740,8 @@ class NavigationRuntimeTest {
             active = runtime::externalTripKey, external = { runtime.externalTripKey() != null },
             remaining = runtime::editableTrip, now = runtime.elapsedMs,
             publish = { panel = it }, preview = runtime::previewEdit,
-            commit = { key, route, evidence, identity, ticket ->
-                val verify = runtime.prepareEditVerification(key, route, evidence, identity, ticket) { _, _ ->
+            commit = { ticket ->
+                val verify = runtime.prepareEditVerification(ticket) { _, _ ->
                     error("Removing a stop does not add a place")
                 }
                 kotlinx.coroutines.runBlocking { verify() }
@@ -724,11 +785,11 @@ class NavigationRuntimeTest {
         assertEquals(key, state.externalKey)
         assertEquals(trip, state.externalTrip)
         val points = modified.waypoints.toMutableList()
-        runtime.previewEdit(key, modified.copy(waypoints = points)) { assertNotNull(it) }
+        val addition = EditDialog(runtime) { it.copy(waypoints = points) }
         points.clear()
         assertEquals(1, uris.size)
         assertEquals(trip, runtime.editableTrip())
-        assertTrue(runtime.commitEdit(key, modified).contains("外部地图"))
+        assertTrue(addition.confirm().contains("外部地图"))
         assertTrue(uris.last().startsWith("amapuri://route/plan?"))
         assertTrue(uris.last().contains("&vian=1&vialons=121.11&vialats=31.11"))
         assertEquals(modified, runtime.editableTrip())
@@ -737,11 +798,11 @@ class NavigationRuntimeTest {
         val next = requireNotNull(runtime.externalTripKey())
         assertNotEquals(next, key)
         assertEquals(key.substringBefore(':'), next.substringBefore(':'))
-        runtime.commitEdit(key, modified)
+        assertNull(addition.verify())
         runtime.previewEdit(key, trip) { assertNull(it) }
         assertEquals(2, uris.size)
-        runtime.previewEdit(next, trip) { assertNotNull(it) }
-        runtime.commitEdit(next, trip)
+        val removal = EditDialog(runtime, remove = true)
+        removal.confirm()
         assertEquals(3, uris.size)
         assertEquals(uris.first(), uris.last())
         assertEquals(NavigationActionStatus.HANDED_OFF, state.lastStart?.status)
@@ -757,15 +818,16 @@ class NavigationRuntimeTest {
         for (invalid in listOf(trip, other, gps, modified.copy(waypoints = List(5) { location!! }))) {
             runtime.previewEdit(key, invalid) { assertNull(it) }
         }
-        runtime.previewEdit(key, modified) { assertNotNull(it) }
-        runtime.commitEdit(key, other)
-        runtime.commitEdit(key, modified)
-        runtime.previewEdit(key, modified) { assertNotNull(it) }
+        val mismatch = EditDialog(runtime) { it.copy(waypoints = listOf(location!!)) }
+        assertTrue(mismatch.confirm().contains("重新预览"))
+        assertNull(mismatch.verify())
+        val expired = EditDialog(runtime)
         main.now += 60_000
-        runtime.commitEdit(key, modified)
-        runtime.previewEdit(key, modified) { assertNotNull(it) }
+        assertTrue(expired.confirm().contains("重新预览"))
+        val stale = EditDialog(runtime)
+        stale.confirmWithoutVerification()
         runtime.dispatchStart("fresh", trip, null, null) { true }
-        runtime.commitEdit(key, modified)
+        assertNull(stale.verify())
         runtime.forgetExternal(key)
         assertEquals(2, uris.size)
         assertEquals(trip, runtime.editableTrip())
@@ -787,21 +849,20 @@ class NavigationRuntimeTest {
         } }
         runtime.dispatchStart("original", trip, null, null) { true }
         val key = requireNotNull(runtime.externalTripKey())
-        runtime.previewEdit(key, modified) { assertNotNull(it) }
-        var failures = 0
-        runtime.commitEdit(key, modified) { failures++ }
-        runtime.commitEdit(key, modified) { failures++ }
-        assertEquals(1, failures)
+        val failed = EditDialog(runtime)
+        failed.confirm()
+        assertNull(failed.verify())
+        assertEquals(1, failed.failures)
         assertEquals(2, uris.size)
         assertEquals(key, runtime.externalTripKey())
         assertEquals(trip, runtime.editableTrip())
-        runtime.previewEdit(key, modified) { assertNotNull(it) }
-        runtime.commitEdit(key, modified) { failures++ }
-        assertEquals(1, failures)
+        val unknown = EditDialog(runtime)
+        unknown.confirm()
+        assertEquals(0, unknown.failures)
         assertEquals(NavigationActionStatus.UNKNOWN, state.lastStart?.status)
         assertNull(runtime.externalTripKey())
         assertNull(runtime.editableTrip())
-        runtime.commitEdit(key, modified)
+        assertNull(unknown.verify())
         assertEquals(3, uris.size)
     }
 
@@ -813,12 +874,13 @@ class NavigationRuntimeTest {
         assertNull(runtime.editableTrip())
         assertNull(state.externalKey)
         runtime.dispatchStart("fresh", trip, null, null) { true }
-        val key = requireNotNull(runtime.externalTripKey())
-        runtime.previewEdit(key, modified) { assertNotNull(it) }
+        requireNotNull(runtime.externalTripKey())
+        val stale = EditDialog(runtime)
+        stale.confirmWithoutVerification()
         runtime.enableEmbedded()
         assertNull(runtime.externalTripKey())
         assertNull(state.externalTrip)
-        runtime.commitEdit(key, modified)
+        assertNull(stale.verify())
         assertEquals(2, uris.size)
     }
 
@@ -1380,10 +1442,9 @@ class NavigationRuntimeTest {
         val current = externalRuntime { if (uris.isNotEmpty()) main.now += 60_000 }
         current.dispatchStart("original", trip, null, null) { true }
         val before = requireNotNull(current.externalTripKey())
-        current.previewEdit(before, modified) { assertNotNull(it) }
-        var failures = 0
-        current.commitEdit(before, modified) { failures++ }
-        assertEquals(1, failures)
+        val dialog = EditDialog(current)
+        dialog.confirm()
+        assertEquals(1, dialog.failures)
         assertEquals(before, current.externalTripKey())
         assertEquals(1, uris.size)
     }

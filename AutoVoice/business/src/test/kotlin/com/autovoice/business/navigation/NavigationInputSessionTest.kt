@@ -62,7 +62,7 @@ class NavigationInputSessionTest {
         val snapshot = NavigationRouteSnapshot(active = MapActiveTrip(id, route))
         val state = NavigationMapState(snapshot = snapshot)
         val editor = InTripEditing({ "trip:1:path" }, { route }, { shown = it },
-            { _, _, done -> done("预览") }, { _, _, _, _, _ -> error("must not submit") })
+            { _, _, done -> done("预览") }, { _ -> error("must not submit") })
         val inputs = NavigationInputSession({}, {}, editing = editor, render = { error("unexpected task") },
             decode = { _, _ -> null })
         inputs.editRoute(state, state.copy(snapshot = snapshot.copy(stopping = "stop")), null)

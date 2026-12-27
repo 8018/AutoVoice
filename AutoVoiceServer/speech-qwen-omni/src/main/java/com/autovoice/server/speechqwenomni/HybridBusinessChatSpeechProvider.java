@@ -65,6 +65,7 @@ public final class HybridBusinessChatSpeechProvider
     private final LocationContextEnricher locationEnricher;
     /** Active chat domains, ordered by admission sequence for deterministic bounded eviction. */
     private final ConcurrentHashMap<String, Long> chatSessions = new ConcurrentHashMap<>();
+    private final AtomicLong streamSequence = new AtomicLong();
     private final AtomicLong chatSequence = new AtomicLong();
     private final AtomicBoolean closed = new AtomicBoolean();
     /** D06a 在途索引:复合键(主体/会话/轮次),消除跨设备同名轮次的登记冲突。 */
@@ -164,25 +165,17 @@ public final class HybridBusinessChatSpeechProvider
         }
         var ticket = OperationSink.stages(audioSink).reserve(ProviderPricing.ASR);
         StreamingAsrSession session = streaming.start(context, asrSink);
-        return new OperationSink.Stream() {
-            @Override public synchronized void append(byte[] chunk) {
-                if (chunk == null || chunk.length == 0) return;
-                session.append(chunk);
-            }
-            @Override public CompletableFuture<OnlineSpeechResult> finish(OperationSink documents) {
-                OnlineAudioSink output = documents == null ? audioSink : documents;
-                return session.finishWithin(streaming.finishTimeoutMs(), TimeUnit.MILLISECONDS)
-                        .thenCompose(text -> {
-                    if (text == null || text.isBlank()) {
-                        return CompletableFuture.failedFuture(new IllegalStateException("ASR returned blank text"));
-                    }
-                    ticket.settle(ProviderPricing.fixed(ProviderPricing.ASR));
-                    return track(context, utteranceId, output, route(
-                            context, utteranceId, text.trim(), text.trim(), output));
-                });
-            }
-            @Override public void cancel() { session.cancel(); }
-        };
+        var stream = new HybridInputStream(session, streaming.finishTimeoutMs(), audioSink, (text, output) -> {
+            if (closed.get() || !OperationSink.active(output)) return OperationSink.revoked();
+            ticket.settle(ProviderPricing.fixed(ProviderPricing.ASR));
+            return route(context, utteranceId, text, text, output);
+        });
+        var key = requestKey(context, utteranceId);
+        active.put(RequestKey.of(key.subject(), key.session(), key.turn(),
+                "stream-" + streamSequence.incrementAndGet()), stream.result());
+        // close() may have drained the index while the provider was opening the session.
+        if (closed.get()) stream.cancel();
+        return stream;
     }
 
     private CompletableFuture<OnlineSpeechResult> track(

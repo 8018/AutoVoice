@@ -1,7 +1,7 @@
 import { useEffect, useMemo, useRef, useState } from 'react'
 import {
   confirmCandidate, getRelease, listReleases, recoverRelease, refreshRelease, retryRelease, rollbackCandidate,
-  validateChat, type CandidateView, type ReleaseView, type WorkspaceView,
+  validateChat, type CandidateView, type ReleaseTarget, type ReleaseView, type WorkspaceView,
 } from '../platformApi'
 import BuildReconciliation, { buildAction, permitsRecovery } from './BuildReconciliation'
 import RuntimeStatus from '../RuntimeStatus'
@@ -34,6 +34,31 @@ function changeSummary(candidate: CandidateView): string {
   return parts.join('；') || '无显式变更'
 }
 
+function validRelease(row: ReleaseView) {
+  const live = row?.liveHealth
+  const targets = (items: ReleaseTarget[]) => Array.isArray(items) && items.every(t => typeof t?.instanceId === 'string')
+  return Number.isSafeInteger(row?.seq) && row.seq > 0 && typeof row.releaseId === 'string' && !!row.releaseId.trim()
+    && typeof row.status === 'string' && targets(row.targets) && Array.isArray(row.events)
+    && (live == null || (typeof live.state === 'string' && targets(live.targets)
+      && Array.isArray(live.anomalies) && live.anomalies.every(reason => typeof reason === 'string')))
+}
+
+// A historical active row can also be returned by a deep link. Only a complete,
+// matching observation of the current target set can authorize ordinary actions.
+function currentReceipts(row: ReleaseView) {
+  const live = row.liveHealth
+  if (live?.state !== 'active' || live.anomalies.length || live.feedBlocker || live.availableBuild || live.recoveryBuild
+      || !/^[0-9a-f]{64}$/i.test(row.contentHash) || !row.targets.length || live.targets.length !== row.targets.length
+      || !/^(?:[0-9a-f]{40}|[0-9a-f]{64})$/i.test(row.targets[0].buildSha)) return false
+  const matches = (t: ReleaseTarget) => !!t.instanceId.trim() && t.state === 'active'
+    && t.desiredSeq === row.seq && t.desiredReleaseId === row.releaseId && t.desiredHash === row.contentHash
+    && t.observedSeq === row.seq && t.observedHash === row.contentHash && t.ackSeq === row.seq && t.ackHash === row.contentHash
+    && Number.isSafeInteger(t.lastObservedAt) && t.lastObservedAt > 0 && t.buildSha === row.targets[0].buildSha
+  const expected = new Set(row.targets.map(t => t.instanceId))
+  return expected.size === row.targets.length && row.targets.every(matches)
+    && live.targets.every(t => matches(t) && expected.delete(t.instanceId))
+}
+
 export default function ReleasePage({ workspace, targetReleaseSeq, onSelectRelease, onReload, onNavigate }: Props) {
   const [releases, setReleases] = useState<ReleaseView[]>([])
   const [selectedSeq, setSelectedSeq] = useState<number | undefined>(targetReleaseSeq)
@@ -59,7 +84,8 @@ export default function ReleasePage({ workspace, targetReleaseSeq, onSelectRelea
     try {
       const loaded = await listReleases()
       if (request !== listRequest.current) return false
-      if (!Array.isArray(loaded) || !loaded.every(row => Number.isSafeInteger(row?.seq))) {
+      if (!Array.isArray(loaded) || !loaded.every(validRelease)
+          || new Set(loaded.map(row => row.seq)).size !== loaded.length) {
         throw new Error('发布记录格式错误')
       }
       // A newer request can still return an older snapshot, including after a deep link.
@@ -88,11 +114,11 @@ export default function ReleasePage({ workspace, targetReleaseSeq, onSelectRelea
   useEffect(() => {
     setDetailError('')
     if (listing || listError || !missing || selectedSeq == null) return
-    const request = listRequest.current
+    const request = ++listRequest.current
     let cancelled = false
     getRelease(selectedSeq).then(row => {
       if (cancelled || request !== listRequest.current) return
-      if (row.seq !== selectedSeq) throw new Error('发布详情与请求序号不符')
+      if (!validRelease(row) || row.seq !== selectedSeq) throw new Error('发布详情与请求序号不符')
       highestSeenSeq.current = Math.max(highestSeenSeq.current, row.seq)
       setReleases(prev => [row, ...prev])
     }).catch(e => {
@@ -110,7 +136,7 @@ export default function ReleasePage({ workspace, targetReleaseSeq, onSelectRelea
   const loadError = listError || detailError || (!loading && workspaceSeq > (latestRelease?.seq ?? 0)
     ? `发布记录尚未同步到工作区的发布 #${workspaceSeq}，请重试。` : '')
   const blocker = latestRelease?.liveHealth?.feedBlocker
-  const drift = latestRelease?.status === 'active' && latestRelease.liveHealth && latestRelease.liveHealth.state !== 'active'
+  const drift = latestRelease?.status === 'active' && !currentReceipts(latestRelease)
   const targets = selectedRelease?.liveHealth?.targets ?? selectedRelease?.targets ?? []
   const action = loading || loadError ? null : buildAction(latestRelease, workspace)
   const frozen = loading || !!loadError || !!blocker || !!drift || (!!latestRelease && latestRelease.status !== 'active')
@@ -122,8 +148,11 @@ export default function ReleasePage({ workspace, targetReleaseSeq, onSelectRelea
     ? `当前发布 #${latestRelease?.seq} 状态为${releaseStatusLabel[latestRelease?.status || ''] || latestRelease?.status}，普通发布与正常回滚已冻结。请先刷新/重试回执或执行失败恢复。`
     : ''
 
-  function updateRelease(row: ReleaseView) {
-    // A command result supersedes reads started before its receipt, including their finally blocks.
+  function updateRelease(row: ReleaseView, request: number) {
+    // Compare request order, not arrival order. A newly created higher sequence
+    // remains authoritative even when an overlapping list predates its commit.
+    if (!validRelease(row)) throw new Error('发布记录格式错误')
+    if (request !== listRequest.current && row.seq <= highestSeenSeq.current) return false
     ++listRequest.current
     highestSeenSeq.current = Math.max(highestSeenSeq.current, row.seq)
     setListing(false)
@@ -133,6 +162,7 @@ export default function ReleasePage({ workspace, targetReleaseSeq, onSelectRelea
     })
     setSelectedSeq(row.seq)
     onSelectRelease(row.seq)
+    return true
   }
 
   async function doConfirm(candidate: CandidateView) {
@@ -140,11 +170,12 @@ export default function ReleasePage({ workspace, targetReleaseSeq, onSelectRelea
     if (!checks[hash]) return
     setBusy(true); setError(''); setInfo('')
     try {
+      const request = listRequest.current
       const release = await confirmCandidate(hash, {
         confirmed: true, reason: reasons[hash] || '', idempotencyKey: 'ui-' + candidate.candidate.baseReleaseSeq + '-' + hash,
         targetIds: candidate.candidate.changes.recoveryBuild ? action?.targets : undefined,
       })
-      updateRelease(release)
+      if (!updateRelease(release, request)) return
       setChecks(prev => ({ ...prev, [hash]: false }))
       setInfo(`已确认发布 #${release.seq}（${release.releaseId}）。在收到目标实例全部回执前不会宣布全量生效。`)
       await onReload()
@@ -164,32 +195,33 @@ export default function ReleasePage({ workspace, targetReleaseSeq, onSelectRelea
     finally { setBusy(false) }
   }
 
-  async function doRefresh(seq: number) {
+  async function doReceipts(release: ReleaseView, retry = false) {
+    const request = listRequest.current
+    const { seq } = release
     setBusy(true); setError(''); setInfo('')
     try {
-      const row = await refreshRelease(seq)
-      updateRelease(row)
-      setInfo(`已刷新发布 #${seq} 回执：${row.liveHealth?.state ?? releaseStatusLabel[row.status] ?? row.status}`)
+      const row = await (retry ? retryRelease(seq) : refreshRelease(seq))
+      if (request !== listRequest.current) return
+      if (!validRelease(row) || row.seq !== seq || row.releaseId !== release.releaseId || row.contentHash !== release.contentHash) {
+        setListError('回执与请求的发布不符，请重新读取发布记录。')
+        return
+      }
+      updateRelease(row, request)
+      setInfo(retry ? `已重试同一发布 #${seq}，不会重复创建发布记录。`
+        : `已刷新发布 #${seq} 回执：${row.liveHealth?.state ?? releaseStatusLabel[row.status] ?? row.status}`)
       await onReload()
-    } catch (e) { setError(errorText(e, '刷新回执失败')) } finally { setBusy(false) }
-  }
-
-  async function doRetry(seq: number) {
-    setBusy(true); setError(''); setInfo('')
-    try {
-      const row = await retryRelease(seq)
-      updateRelease(row)
-      setInfo(`已重试同一发布 #${seq}，不会重复创建发布记录。`)
-      await onReload()
-    } catch (e) { setError(errorText(e, '重试发布失败')) } finally { setBusy(false) }
+    } catch (e) {
+      if (request === listRequest.current) setListError(errorText(e, retry ? '重试发布失败' : '刷新回执失败'))
+    } finally { setBusy(false) }
   }
 
   async function doRecover(seq: number) {
     if (!recoverChecks[seq] || !recoverReasons[seq]?.trim()) return
     setBusy(true); setError(''); setInfo('')
     try {
+      const request = listRequest.current
       const row = await recoverRelease(seq, { confirmed: true, reason: recoverReasons[seq].trim() })
-      updateRelease(row)
+      if (!updateRelease(row, request)) return
       setRecoverChecks(prev => ({ ...prev, [seq]: false }))
       setInfo(`已创建失败恢复记录 #${row.seq}，恢复到直接前序内容摘要；需等待全部目标新回执。`)
       await onReload(); await loadReleases()
@@ -238,7 +270,7 @@ export default function ReleasePage({ workspace, targetReleaseSeq, onSelectRelea
     {action && <BuildReconciliation key={[action.seq, action.kind, action.build, action.pending?.releaseId, workspace.snapshot].join('/')}
       action={action} workspace={workspace} busy={busy} setBusy={setBusy} onNavigate={onNavigate}
       onDone={async (message, row) => {
-        if (row) updateRelease(row)
+        if (row && row.seq > highestSeenSeq.current) updateRelease(row, listRequest.current)
         setInfo(message)
         setError('')
         await onReload()
@@ -305,7 +337,7 @@ export default function ReleasePage({ workspace, targetReleaseSeq, onSelectRelea
         {selectedRelease.liveHealth.anomalies.map((reason, i) => <small key={i}> · {reason}</small>)}</p>}
       {!targets.length && <p className="p-empty">尚无目标实例回执。</p>}
       {targets.length > 0 && <DataTable headers={['实例', '期望版本', '实际版本', '状态', '构建', '最后观测', '原因']}>
-        {targets.map(target => <tr key={target.instanceId}>
+        {targets.map((target, index) => <tr key={target.instanceId + '/' + index}>
           <td><b>{target.instanceId}</b></td>
           <td>#{target.desiredSeq} · {short(target.desiredHash)}</td>
           <td>{target.observedSeq ? '#' + target.observedSeq + ' · ' + short(target.observedHash) : '未观测'}
@@ -317,8 +349,8 @@ export default function ReleasePage({ workspace, targetReleaseSeq, onSelectRelea
         </tr>)}
       </DataTable>}
       <div className="p-actions">
-        <button disabled={busy} onClick={() => void doRefresh(selectedRelease.seq)}>刷新回执</button>
-        {(selectedRelease.status !== 'active' || (selectedRelease.seq === latestRelease?.seq && blocker)) && <button disabled={busy} onClick={() => void doRetry(selectedRelease.seq)}>重试同一发布</button>}
+        <button disabled={busy} onClick={() => void doReceipts(selectedRelease)}>刷新回执</button>
+        {(selectedRelease.status !== 'active' || (selectedRelease.seq === latestRelease?.seq && blocker)) && <button disabled={busy} onClick={() => void doReceipts(selectedRelease, true)}>重试同一发布</button>}
       </div>
       {selectedRelease.status !== 'active' && latestRelease?.seq === selectedRelease.seq && <div className="p-confirm-box" aria-label="失败恢复">
         <h3>失败恢复（仅直接前序）</h3>

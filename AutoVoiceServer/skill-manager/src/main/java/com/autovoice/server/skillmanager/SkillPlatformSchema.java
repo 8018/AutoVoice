@@ -96,8 +96,12 @@ final class SkillPlatformSchema {
                         rollback_target_seq INTEGER, reason TEXT NOT NULL DEFAULT '',
                         actor TEXT NOT NULL DEFAULT '', session_id TEXT NOT NULL DEFAULT '',
                         idempotency_key TEXT UNIQUE, created_at INTEGER NOT NULL, confirmed_at INTEGER,
-                        activated_at INTEGER, updated_at INTEGER NOT NULL, source_candidate_hash TEXT)
+                        activated_at INTEGER, updated_at INTEGER NOT NULL, source_candidate_hash TEXT,
+                        receipt_version INTEGER NOT NULL DEFAULT 0)
                     """);
+            if (!SqliteSkillStore.hasColumn(c, "platform_releases", "receipt_version")) {
+                st.execute("ALTER TABLE platform_releases ADD COLUMN receipt_version INTEGER NOT NULL DEFAULT 0");
+            }
             st.execute("""
                     CREATE TABLE IF NOT EXISTS platform_release_targets (
                         release_seq INTEGER NOT NULL, instance_id TEXT NOT NULL, desired_hash TEXT NOT NULL,

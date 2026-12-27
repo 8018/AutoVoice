@@ -68,7 +68,9 @@ class ClientArchitectureGuardTest {
                 !(("InTripEditing" in source || "ExternalRouteAction" in source) && parser.containsMatchIn(source)),
                 "[ARCH-GUARD-A22] $file Remediation: pass typed route actions to the business session.")
         }
-        val navigation = productionSources("business").filter { it.parentFile.name == "navigation" }
+        val navigation = productionSources("business").filter {
+            it.parentFile?.name == "navigation" || "com/autovoice/business/navigation/" in it.invariantSeparatorsPath
+        }
         val owners = navigation.flatMap { file ->
             parser.findAll(stripComments(file.readText())).map { file.name }
         }.sorted().toList()
@@ -138,10 +140,29 @@ class ClientArchitectureGuardTest {
             """|["'](?:domain|intent|operation|slots|actions)\\?["']\s*:""",
     )
 
-    private fun productionSources(module: String) = androidRoot.resolve("$module/src")
-        .walkTopDown()
-        .onEnter { !it.name.startsWith("test") && !it.name.startsWith("androidTest") }
+    // Only the immediate child of src denotes a source set. Package names are unrestricted.
+    private val testSourceSet = Regex("""(?:test|androidTest)(?:Amap|Open|Iflytek)?(?:Debug|Release)?""")
+
+    private fun productionSources(module: String) = productionFiles(androidRoot.resolve("$module/src"))
+
+    private fun productionFiles(src: File) = src.walkTopDown()
+        .onEnter { it.parentFile != src || !testSourceSet.matches(it.name) }
         .filter { it.isFile && it.extension in setOf("kt", "java") }
+
+    @Test
+    fun productionPackagesNamedLikeTestsStillReceiveProtocolChecks(@org.junit.jupiter.api.io.TempDir src: File) {
+        val report = "kotlin/com/autovoice/app/ui/testdrive/Report.kt"
+        for (set in listOf("main", "testdrive", "test", "testDebug", "testAmap", "androidTestIflytek")) {
+            val file = src.resolve("$set/$report")
+            file.parentFile!!.mkdirs()
+            file.writeText("package com.autovoice.app.ui.testdrive\nimport com.google.gson.Gson")
+        }
+        val violations = productionFiles(src).filter {
+            val code = stripComments(it.readText())
+            uiPackage.containsMatchIn(code) && protocol.containsMatchIn(code)
+        }.map { it.relativeTo(src).invariantSeparatorsPath }.toSet()
+        assertTrue(violations == setOf("main/$report", "testdrive/$report"), violations.toString())
+    }
 
     @Test
     fun uiMustUseTypedActionsInEveryProductionSourceSet() {

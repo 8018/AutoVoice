@@ -88,6 +88,11 @@ class NavigationMapCoordinatorTest {
         { origin }, {}, {}, { { onRecord(it) } }, journal, assistance, { _, _ -> "" }, { _, _ -> null }, { _, _ -> },
     ) {}.apply { enableUnifiedNavigation { preparingUri(); PreparedNavigationUri { opened.add(it) } } }
 
+    private fun externalEdit() = EditConfirmation(
+        coordinator::externalTripKey, coordinator::editableTrip, main::elapsedMs,
+        coordinator::previewEdit, coordinator::prepareEditVerification, external = true,
+    ).apply { add(origin) }
+
     private fun plan(id: String = "plan") {
         coordinator.enableEmbedded()
         val route = MapRoute("path", 1200, 130, null)
@@ -145,12 +150,12 @@ class NavigationMapCoordinatorTest {
         assertTrue(opened.isEmpty())
         assertTrue(coordinator.dispatchStart("fresh", trip, null, null) { true }.accepted)
         val key = requireNotNull(coordinator.externalTripKey())
-        val next = trip.copy(waypoints = listOf(origin))
-        coordinator.previewEdit(key, next) { assertNotNull(it) }
-        main.now += 59_999
-        var failures = 0
-        coordinator.commitEdit(key, next) { failures++ }
-        assertEquals(1, failures)
+        val dialog = externalEdit()
+        main.now += 30_000
+        dialog.confirm()
+        main.now += 29_999
+        dialog.verify()
+        assertEquals(1, dialog.failures)
         assertEquals(1, opened.size)
         assertEquals(key, coordinator.externalTripKey())
     }
@@ -170,10 +175,9 @@ class NavigationMapCoordinatorTest {
 
     @Test fun redirectRestoreChecksItsOwnDeadlineAndCannotBeReplayed() {
         assertTrue(coordinator.dispatchStart("first", trip, null, null) { true }.accepted)
-        val next = trip.copy(waypoints = listOf(origin))
-        val key = requireNotNull(coordinator.externalTripKey())
-        coordinator.previewEdit(key, next) { assertNotNull(it) }
-        coordinator.commitEdit(key, next)
+        val dialog = externalEdit()
+        dialog.confirm()
+        dialog.verify()
         val recovery = requireNotNull(assistance.recovery)
         assertFalse(recovery.reopen { false })
         assertFalse(recovery.reopen { true })
@@ -209,7 +213,7 @@ class NavigationMapCoordinatorTest {
         coordinator.setMapVisible(true)
         assertEquals("正在搜索沿途加油站", coordinator.mapCommand(key, "沿途找个加油站"))
         assertNotNull(coordinator.currentSearch())
-        coordinator.cancelSearch()
+        coordinator.cancelSearch(requireNotNull(coordinator.currentSearch()))
         assertNull(coordinator.currentSearch())
         coordinator.stopTrip("stale")
         assertTrue(map.stops.isEmpty())
@@ -234,5 +238,71 @@ class NavigationMapCoordinatorTest {
         coordinator.close()
         main.drain()
         assertEquals(1, opened.size)
+    }
+
+    @Test fun staleCancellationMustNotCancelNewerSearch() {
+        plan()
+        assertTrue(coordinator.dispatchStart("fresh", trip, "plan", "path") { true }.accepted)
+        map.emit(NavigationMapEvent.Started(map.start))
+        val samples = mutableListOf<NavigationOperationSample>()
+        onRecord = { samples += it }
+        val key = requireNotNull(coordinator.activeTrip())
+        coordinator.search(MapAlongCategory.GAS)
+        val shown = requireNotNull(coordinator.currentSearch())
+        val oldClick = { coordinator.cancelSearch(shown) }
+        coordinator.mapCommand(key, "沿途找个加油站")
+        val newer = requireNotNull(coordinator.currentSearch())
+        assertNotEquals(shown.operationId, newer.operationId)
+        oldClick()
+        coordinator.cancelSearch(newer.copy(identity = newer.identity.copy(revision = 99)))
+        assertEquals(newer, coordinator.currentSearch())
+        assertTrue(samples.none { it.id == newer.operationId })
+        coordinator.cancelSearch(newer)
+        assertNull(coordinator.currentSearch())
+        assertEquals(MapOutcome.CANCELLED, samples.single { it.id == newer.operationId }.outcome)
+    }
+
+    @Test fun externalMapRequiresPresentedConfirmationAndConsumesItOnce() {
+        assertTrue(coordinator.dispatchStart("first", trip, null, null) { true }.accepted)
+        val key = requireNotNull(coordinator.externalTripKey())
+        val next = trip.copy(waypoints = listOf(origin))
+        coordinator.previewEdit(key, next) { assertNotNull(it) }
+        assertEquals(1, opened.size)
+        assertEquals(trip, coordinator.editableTrip())
+
+        val dialog = externalEdit()
+        dialog.confirm(present = false)
+        assertNull(dialog.verify())
+        assertEquals(1, opened.size)
+        dialog.confirm()
+        assertNotNull(dialog.verify())
+        assertNull(dialog.verify())
+        assertEquals(1, dialog.lookups)
+        assertEquals(2, opened.size)
+        assertEquals(next, coordinator.editableTrip())
+    }
+
+    @Test fun replacementBeforeConfirmationCannotBorrowThePresentedPreview() {
+        assertTrue(coordinator.dispatchStart("first", trip, null, null) { true }.accepted)
+        val dialog = externalEdit()
+        val key = requireNotNull(coordinator.externalTripKey())
+        coordinator.previewEdit(key, trip.copy(waypoints = listOf(origin))) { assertNotNull(it) }
+        dialog.confirm()
+        assertTrue(dialog.verify()!!.contains("重新预览"))
+        assertEquals(1, opened.size)
+        assertEquals(trip, coordinator.editableTrip())
+    }
+
+    @Test fun reentrantVerificationCannotConsumeTheSameTicketTwice() {
+        assertTrue(coordinator.dispatchStart("first", trip, null, null) { true }.accepted)
+        val dialog = externalEdit()
+        dialog.confirm()
+        dialog.onLookup = {
+            dialog.onLookup = {}
+            assertNull(dialog.verify())
+        }
+        assertNotNull(dialog.verify())
+        assertEquals(1, dialog.lookups)
+        assertEquals(2, opened.size)
     }
 }

@@ -234,12 +234,7 @@ jobs:
         if: env.RUN_SERVER == 'true'
         env:
           NAV_REPLAY_DIR: ${{ runner.temp }}/navigation-replay
-        run: |
-          if [ "${{ matrix.backend }}" = "classic" ]; then
-            ./gradlew verifyServerModuleBoundaries :speech-classic:test :gateway:test :app:test
-          else
-            ./gradlew verifyServerModuleBoundaries test :app:bootJar
-          fi
+        run: ./gradlew verifyServerModuleBoundaries check :app:bootJar :skill-manager:bootJar :tts-server:bootJar --no-build-cache
       - name: Enforce aggregate server line coverage
         if: env.RUN_SERVER == 'true'
         run: node ../shared/verify-jacoco-coverage.mjs 75 .
@@ -418,9 +413,27 @@ jobs:
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+          persist-credentials: false
       - uses: actions/setup-node@v4
         with:
           node-version: 22
+      - name: Exercise candidate guards with protected baseline tests
+        env:
+          BASE: ${{ github.event.pull_request.base.sha || github.event.before || 'origin/dev' }}
+        run: |
+          set -euo pipefail
+          base=$(git rev-parse --verify --end-of-options "$BASE^{commit}")
+          case "$base" in
+            691b00a16a78f2d0b7c1b6c44288aeb39274bd99|87987096efa6db62af672a649bbbfb5968e50c0b)
+              # Bootstrap only the two protected branches which predate the runner.
+              echo "7de241cf6baf94b57da07f121694d8636a043b7d63c9c361e87b3e1b9e8e637d  tools/guard-baseline.py" | sha256sum -c -
+              cp tools/guard-baseline.py "$RUNNER_TEMP/guard-baseline.py"
+              ;;
+            *) git show "$base:tools/guard-baseline.py" > "$RUNNER_TEMP/guard-baseline.py" ;;
+          esac
+          python3 -I -B "$RUNNER_TEMP/guard-baseline.py" "$base"
       - name: Enforce Android and architecture merge checks
         env:
           CI_JOB_RESULTS: ${{ toJSON(needs) }}
@@ -462,20 +475,15 @@ jobs:
           if [ ! -d "$ANDROID_HOME/platforms/android-34" ] || [ ! -d "$ANDROID_HOME/build-tools/34.0.0" ]; then
             sdkmanager "platforms;android-34" "build-tools;34.0.0"
           fi
-      - name: Replay both backends through Android
-        working-directory: AutoVoice
-        run: |
-          ./gradlew :app:testIflytekDebugUnitTest --tests '*NavigationWireReplayTest' --rerun \
-            -PuseIflytekStub=true
-      - name: Verify every frozen variant against its gateway and device evidence
-        run: node shared/verify-navigation-replay.mjs "$NAV_REPLAY_DIR"
+      - name: Verify both backends independently for every Android variant
+        run: node tools/run-navigation-replay.mjs "$RUNNER_TEMP/verified-navigation"
       - name: Archive verified synthetic replay records
         uses: actions/upload-artifact@v4
         with:
           name: navigation-evidence-${{ github.sha }}
           if-no-files-found: error
           retention-days: 7
-          path: ${{ env.NAV_REPLAY_DIR }}/
+          path: ${{ runner.temp }}/verified-navigation/
 
   web:
     name: ${{ matrix.name }} lint, test, coverage and build

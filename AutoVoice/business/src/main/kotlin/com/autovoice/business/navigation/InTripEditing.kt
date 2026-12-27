@@ -15,7 +15,7 @@ class InTripEditing(
     private val remaining: () -> NavigationTrip?,
     private val publish: (NavigationPanel?) -> Unit,
     private val preview: (String, NavigationTrip, (String?) -> Unit) -> Unit,
-    private val commit: (String, NavigationTrip, List<EditEvidence>, TaskKey, Ticket) -> Unit,
+    private val commit: (Ticket) -> Unit,
     private val now: () -> Long = NavigationTiming::monotonicMs,
     private val along: () -> MapSearch? = { null },
     private val searchAlong: ((MapAlongCategory, () -> Boolean, (MapSearch?) -> Unit) -> Unit)? = null,
@@ -54,15 +54,42 @@ class InTripEditing(
         return show(d, "还有未提交的途经点修改，放弃修改并查看前往${destination.ifBlank { "新地点" }}的行程吗？", switch = submit)
     }
 
-    class Ticket(
-        val pending: () -> Boolean,
-        val authorized: () -> Boolean = pending,
-        val finish: (verified: Boolean, submit: (onFailure: () -> Unit) -> String) -> String?,
-    )
+    /** Only confirm can create a submission. Callers cannot supply an authorization or swap its evidence. */
+    class Ticket private constructor(private val editor: InTripEditing, private val attempt: Submitted) {
+        internal companion object {
+            fun issue(editor: InTripEditing): Ticket = synchronized(editor) {
+                val attempt = checkNotNull(editor.submitted)
+                check(!attempt.issued)
+                attempt.issued = true
+                Ticket(editor, attempt)
+            }
+        }
 
-    private class Submitted(val question: NavigationPanel, val grant: TripEditPolicy.Snapshot, val draft: Draft) {
+        // Claim before the evidence port can suspend or call back into the coordinator.
+        private val started = java.util.concurrent.atomic.AtomicBoolean()
+        internal fun beginVerification() = started.compareAndSet(false, true) && pending()
+
+        internal val key get() = attempt.draft.key
+        internal val identity get() = attempt.identity
+        val trip get() = attempt.trip.copy(waypoints = attempt.trip.waypoints.toList())
+        val evidence get() = attempt.evidence.toList()
+        fun pending() = editor.owns(attempt)
+        internal fun matches(receipt: ((String?) -> Unit)?) = receipt === attempt.receipt
+        internal fun authorized() = synchronized(editor) {
+            editor.active() == key && editor.now() < attempt.grant.expiresAt && editor.submitted === attempt &&
+                attempt.claimed && editor.version == attempt.version && editor.draft == null
+        }
+        internal fun finish(verified: Boolean, submit: (() -> Unit) -> String) =
+            editor.finishVerification(attempt, verified, submit)
+    }
+
+    private class Submitted(
+        val question: NavigationPanel, val grant: TripEditPolicy.Snapshot, val draft: Draft,
+        val trip: NavigationTrip, val evidence: List<EditEvidence>, val receipt: (String?) -> Unit,
+    ) {
         val identity = question.identity
         val version = grant.version
+        var issued = false
         var claimed = false
     }
 
@@ -94,6 +121,7 @@ class InTripEditing(
     }
 
     private var submitted: Submitted? = null
+    private var previewReceipt: ((String?) -> Unit)? = null
     private var version = 0L
     private var expires = 0L
     private var visibleUntil = 0L
@@ -177,6 +205,7 @@ class InTripEditing(
     @Synchronized fun clear() {
         version++
         submitted = null
+        previewReceipt = null
         switchRequest = null
         pausedList = null
         recent = null
@@ -330,22 +359,13 @@ class InTripEditing(
         val trip = d.route()
         val added = trip.waypoints.filterNot { it in route.waypoints }.singleOrNull()
         val refs = d.editor.stops.mapNotNull { d.evidence[it.id] }
+        val receipt = previewReceipt ?: return "请先查看最新路线并确认"
         clear()
         if (added != null) recent = Recent(key, trip, added, now() + 120_000)
-        val ticket = version
         d.editor.submitted()
         // Clearing consumes the displayed version. Only this submission may survive the lookup.
-        val grant = snapshot.copy(version = ticket)
-        val attempt = Submitted(question, grant, d)
-        submitted = attempt
-        commit(key, trip, refs, question.identity, Ticket(
-            pending = { owns(attempt) },
-            authorized = { synchronized(this) {
-                active() == d.key && now() < grant.expiresAt && submitted === attempt &&
-                    attempt.claimed && version == attempt.version && draft == null
-            } },
-            finish = { verified, submit -> finishVerification(attempt, verified, submit) },
-        ))
+        submitted = Submitted(question, snapshot.copy(version = version), d, trip, refs, receipt)
+        commit(Ticket.issue(this))
         return if (d.external) "正在核对站点，准备重新发起高德路线" else "正在核对修改后的路线"
     }
 
@@ -372,7 +392,8 @@ class InTripEditing(
         val order = (trip.waypoints + trip.destination).joinToString("，再到") { it.name }
         val pending = show(d, if (d.external) "正在核对待发送的站点" else "拟先到$order，正在预览路线", step = Step.PLANNING)
         val expected = version
-        preview(d.key, trip) { summary ->
+        // Each request has a distinct receipt, even when a replacement has identical stops.
+        val receipt: (String?) -> Unit = { summary ->
             synchronized(this) {
                 if (expected == version && active() == d.key && now() < expires) {
                     when {
@@ -389,6 +410,8 @@ class InTripEditing(
                 }
             }
         }
+        previewReceipt = receipt
+        preview(d.key, trip, receipt)
         return panel?.prompt ?: pending
     }
 

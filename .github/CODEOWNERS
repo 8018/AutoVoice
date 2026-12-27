@@ -19,3 +19,17 @@
 **/DmBytecodeBoundary.kt @8018
 /AutoVoice/build.gradle.kts @8018
 /AutoVoiceServer/build.gradle.kts @8018
+**/ContractCollections.java @8018
+**/NavigationBytecode.kt @8018
+**/ServerPublicApiTest.java @8018
+**/NavigationWireReplayTest.* @8018
+**/GatewayProtocolConformanceTest.java @8018
+**/*.gradle.kts @8018
+/shared/*.mjs @8018
+/shared/verify-jacoco-coverage.py @8018
+/shared/navigation-replay-cases.json @8018
+/tools/guard-baseline.py @8018
+/tools/guard-governance.test.mjs @8018
+/tools/run-navigation-replay*.mjs @8018
+/tools/test-server-boundaries.mjs @8018
+/tools/verify-packaged-web.py @8018

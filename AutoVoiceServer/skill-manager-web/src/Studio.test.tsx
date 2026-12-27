@@ -155,7 +155,7 @@ function umbrellaDetail() {
 }
 
 function releaseFixture(overrides: Record<string, unknown> = {}) {
-  return {
+  const release = {
     seq: 2, releaseId: 'rel-2026.12.17-2', parentSeq: 1, baseHash: HASH_A, candidateHash: 'date-v2-hash',
     contentHash: HASH_A, manifestJson: '{}', status: 'active', rollbackTargetSeq: null, reason: '发布日期 v2',
     actor: 'admin', sessionId: 'sess-abc', idempotencyKey: 'key-2', createdAt: 1000, confirmedAt: 1100, activatedAt: 1200,
@@ -169,6 +169,7 @@ function releaseFixture(overrides: Record<string, unknown> = {}) {
     ],
     ...overrides,
   }
+  return { ...release, liveHealth: release.seq === 2 ? { state: release.status, targets: release.targets, anomalies: [] } : null }
 }
 
 function summaryFixture() {

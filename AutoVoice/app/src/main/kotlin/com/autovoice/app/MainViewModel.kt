@@ -239,12 +239,9 @@ class MainViewModel internal constructor(
         tripEditing.routeUpdated(snapshot)
     }
 
-    private fun commitEdit(
-        expected: String, route: NavigationTrip, evidence: List<EditEvidence>,
-        identity: com.autovoice.business.api.TaskKey, ticket: InTripEditing.Ticket,
-    ) {
+    private fun commitEdit(ticket: InTripEditing.Ticket) {
         val verify = navigationRuntime.prepareEditVerification(
-            expected, route, evidence, identity, ticket,
+            ticket,
             NavigationEvidenceAdapter { session?.navigationGateway?.navigationQuery(it)?.payload },
         )
         viewModelScope.launch(Dispatchers.Main) { verify()?.let(::showDraftFeedback) }

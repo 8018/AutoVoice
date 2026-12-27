@@ -163,6 +163,28 @@ final class SkillPlatformReleaseStore {
                 nullableLong(r, "activated_at"), List.copyOf(targets), List.copyOf(events), null);
     }
 
+    long receiptVersion(long seq) {
+        store.requireTransaction();
+        try (var c = store.connect(); var q = c.prepareStatement(
+                "SELECT receipt_version FROM platform_releases WHERE seq=?")) {
+            q.setLong(1, seq);
+            try (var r = q.executeQuery()) {
+                if (!r.next()) throw SkillPlatformRules.conflict("发布记录已变化");
+                return r.getLong(1);
+            }
+        } catch (SQLException e) { throw new IllegalStateException("receipt version read failed", e); }
+    }
+
+    // Even an identical unreachable observation supersedes every earlier in-flight poll.
+    void advanceReceiptVersion(long seq) {
+        store.requireTransaction();
+        try (var c = store.connect(); var q = c.prepareStatement(
+                "UPDATE platform_releases SET receipt_version=receipt_version+1 WHERE seq=?")) {
+            q.setLong(1, seq);
+            if (q.executeUpdate() != 1) throw SkillPlatformRules.conflict("发布记录已变化");
+        } catch (SQLException e) { throw new IllegalStateException("receipt version update failed", e); }
+    }
+
     void updateReleaseStatus(long seq, String status, Long activatedAt) {
         try (var c = store.connect(); var q = c.prepareStatement(
                 "UPDATE platform_releases SET status=?, activated_at=COALESCE(?,activated_at), updated_at=? WHERE seq=?")) {

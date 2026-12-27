@@ -48,7 +48,7 @@ final class SkillPlatformReleaseCoordinator {
     CandidateView createCandidate(ChangeRequest request) {
         // Alignment may contact the gateway. Serialize only its validated write.
         manifests.alignInitialBaselineBuild();
-        return legacy.serializedTransaction(() -> candidates.createCandidate(request));
+        return legacy.transaction(() -> candidates.createCandidate(request));
     }
 
     CandidateView candidateView(String hash) { return candidates.candidateView(hash); }
@@ -69,7 +69,7 @@ final class SkillPlatformReleaseCoordinator {
             throw SkillPlatformRules.conflict("必须先核对当前生效版本");
         }
         var targets = prior.targets().stream().map(TargetView::instanceId).sorted().toList();
-        var before = legacy.transaction(() -> queries.baseline(prior));
+        var before = legacy.readTransaction(() -> queries.baseline(prior));
         var health = queries.release(seq).liveHealth();
         if (health == null || health.availableBuild().isEmpty() || !health.availableBuild().equals(expectedBuild))
             throw SkillPlatformRules.conflict("所有目标实例必须使用同一新构建，且保留原发布内容");
@@ -78,7 +78,7 @@ final class SkillPlatformReleaseCoordinator {
         var business = manifests.promptForManifest(active, "business");
         var chat = manifests.promptForManifest(active, "chat");
         var manifest = ReleaseBuildEvidence.onBuild(active, expectedBuild, business, chat).withRelease(next, id);
-        legacy.serializedTransaction(() -> {
+        legacy.transaction(() -> {
             if (!queries.publishable(seq) || !before.equals(queries.baseline(store.release(seq)))
                     || !active.equals(manifests.activeManifest())
                     || new PublishedConnections(store).revoked(active))
@@ -119,13 +119,13 @@ final class SkillPlatformReleaseCoordinator {
         if (request == null || !Boolean.TRUE.equals(request.confirmed()))
             throw SkillPlatformRules.bad("请先主动勾选并确认候选摘要、证据、影响与目标实例");
         String key = request.idempotencyKey();
-        var plan = legacy.transaction(() -> {
+        var plan = legacy.readTransaction(() -> {
             if (!manifests.migrationAllowed()) throw SkillPlatformRules.conflict("迁移存在未解决冲突，已暂停切换");
             return submitted(candidateHash, key) == null ? prepareConfirmation(candidateHash) : null;
         });
         if (plan == null) return submitted(candidateHash, key);
         var status = runtime.status();
-        var result = legacy.serializedTransaction(() -> {
+        var result = legacy.transaction(() -> {
             // A competing request may have committed this key while the poll was in flight.
             var existing = submitted(candidateHash, key);
             if (existing != null) return new Submission(existing, false);
@@ -292,11 +292,11 @@ final class SkillPlatformReleaseCoordinator {
     }
 
     boolean bookkeepingReleaseAllowed() {
-        return legacy.transaction(() -> queries.publishable(store.latestReleaseSeq()));
+        return legacy.readTransaction(() -> queries.publishable(store.latestReleaseSeq()));
     }
 
     ReleaseView refreshReceipts(long seq) {
-        var before = legacy.transaction(() -> {
+        var before = legacy.readTransaction(() -> {
             var row = store.release(seq);
             return row == null || seq != store.latestReleaseSeq() ? null : queries.baseline(row);
         });
@@ -304,7 +304,7 @@ final class SkillPlatformReleaseCoordinator {
         if ("active".equals(before.row().status())) return queries.release(seq);
         if (runtime == null) return before.row();
         var status = runtime.status();
-        return legacy.serializedTransaction(() -> refreshReceiptsLocked(seq, before, status));
+        return legacy.transaction(() -> refreshReceiptsLocked(seq, before, status));
     }
 
     private ReleaseView refreshReceiptsLocked(long seq, ReleaseQueries.Baseline before,
@@ -317,6 +317,7 @@ final class SkillPlatformReleaseCoordinator {
         var checked = transitions.pending(seq, members);
         var desired = checked.manifest();
         var health = ReleaseTransitions.health(current, desired, members, status, clock.getAsLong());
+        store.releaseStore().advanceReceiptVersion(seq);
         var anomalies = health.anomalies();
         var states = new LinkedHashMap<String, Object>();
         for (var observation : health.targets()) {
@@ -346,7 +347,7 @@ final class SkillPlatformReleaseCoordinator {
     }
 
     ReleaseView retryRelease(long seq) {
-        boolean notify = legacy.serializedTransaction(() -> retryReleaseLocked(seq));
+        boolean notify = legacy.transaction(() -> retryReleaseLocked(seq));
         if (!notify) return queries.release(seq);
         notifier.notifySkillChanged("platform");
         return refreshReceipts(seq);
@@ -385,7 +386,7 @@ final class SkillPlatformReleaseCoordinator {
             throw SkillPlatformRules.conflict("当前发布状态或实例证据不允许恢复");
         if (runtime == null) throw SkillPlatformRules.conflict("无法核实目标实例");
         record Recovery(ReleaseQueries.Baseline before, ReleaseTransitions.Checked checked) {}
-        var plan = legacy.transaction(() -> {
+        var plan = legacy.readTransaction(() -> {
             var before = queries.baseline(failed);
             return new Recovery(before, transitions.pending(failedSeq, before.members()));
         });
@@ -404,7 +405,7 @@ final class SkillPlatformReleaseCoordinator {
         String releaseId = "recover-" + failedSeq + "-" + predecessor.contentHash().substring(0, 8) + "-" + seq;
         var businessPrompt = manifests.publishedPrompt(predecessor, "business").effective();
         var chatPrompt = manifests.publishedPrompt(predecessor, "chat").effective();
-        var committed = legacy.serializedTransaction(() -> {
+        var committed = legacy.transaction(() -> {
             var current = transitions.pending(failedSeq, members);
             if (!current.equals(checked) || !before.equals(queries.baseline(current.release()))
                     || !candidates.rollbackCompatibility(predecessor, predecessor).isEmpty())

@@ -89,7 +89,7 @@ public final class SkillPlatformService implements AutoCloseable {
 
     // ---------- catalog / workspace / lifecycle delegation ----------
 
-    public WorkspaceView workspace() { return legacy.transaction(catalog::workspace); }
+    public WorkspaceView workspace() { return legacy.readTransaction(catalog::workspace); }
     public List<SkillSummary> skillsForApi() { return catalog.skillsForApi(); }
     public SkillDetail skillDetail(String id) { return catalog.skillDetail(id); }
     public List<ConnectionView> connections() { return sources.connections(); }
@@ -119,7 +119,7 @@ public final class SkillPlatformService implements AutoCloseable {
     public PromptState savePrompt(String scope, String value, Integer baseRevision, String actor) {
         return legacy.transaction(() -> catalog.savePrompt(scope, value, baseRevision, actor));
     }
-    public PromptState promptState(String scope) { return legacy.transaction(() -> catalog.promptState(scope)); }
+    public PromptState promptState(String scope) { return legacy.readTransaction(() -> catalog.promptState(scope)); }
 
     // ---------- cases / preview delegation ----------
 

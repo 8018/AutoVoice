@@ -12,12 +12,20 @@ class DmArchitectureTest {
     private class WindowBranch { fun decide(intent: Intent) = intent.domain == "window" }
     private class NavigationBranch { fun decide(intent: Intent) = intent.domain == "navigation" }
     private class ActionBranch { fun decide(intent: Intent) = intent.intent == "power_on" }
+    private class DestructuredBranch {
+        fun decide(input: Intent): Boolean {
+            val (_, domain, action) = input
+            return domain == "window" && action == "power_on"
+        }
+    }
     private class WindowHelper { fun decide(intent: Intent) = intent.isWindowPower() }
     private class StopHelper { fun decide(intent: Intent) = intent.isNavigationStop() }
     private class OperationBranch { fun operation() = OperationId.WINDOW_POWER_ON }
     private class Forwarder {
         // Forward window, navigation and news without branching.
         fun forward(intent: Intent) = intent
+        fun schema(input: Intent) = input.component1()
+        fun generic(input: Triple<String, String, String>) = input.component2() to input.component3()
         fun unknown(intent: Intent) = intent.isUnknown()
         fun exit() = OperationId.CONVERSATION_EXIT_CHAT
         val domain = "generic"
@@ -33,6 +41,8 @@ class DmArchitectureTest {
                 WindowHelper::class.java, StopHelper::class.java, OperationBranch::class.java)) {
             assertTrue(violations(type).isNotEmpty(), type.name)
         }
+        val calls = violations(DestructuredBranch::class.java)
+        for (component in listOf("component2", "component3")) assertTrue(calls.any { it.endsWith("Intent.$component") })
         assertTrue(violations(Forwarder::class.java).isEmpty())
     }
 

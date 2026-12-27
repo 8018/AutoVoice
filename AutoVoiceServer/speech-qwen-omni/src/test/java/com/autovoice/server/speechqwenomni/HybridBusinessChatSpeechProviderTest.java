@@ -396,4 +396,49 @@ class HybridBusinessChatSpeechProviderTest {
         };
         return HybridFixture.create(asr, llm, chat);
     }
+
+    @org.junit.jupiter.params.ParameterizedTest
+    @org.junit.jupiter.params.provider.ValueSource(strings = {"beforeFinish", "close", "scoped", "stream", "result", "otherTurn"})
+    void streamingFinalRespectsOperationLifetime(String cancellation) {
+        var transcription = new CompletableFuture<String>();
+        var calls = new AtomicInteger();
+        var cancels = new AtomicInteger();
+        StreamingAsrProvider asr = new StreamingAsrProvider() {
+            @Override public StreamingAsrSession start(SessionContext context, OnlineAsrSink sink) {
+                return new StreamingAsrSession() {
+                    @Override public void append(byte[] pcm16k) { }
+                    @Override public CompletableFuture<String> finish() { return transcription; }
+                    @Override public void cancel() { cancels.incrementAndGet(); }
+                };
+            }
+            @Override public long finishTimeoutMs() { return 10000; }
+        };
+        var hybrid = HybridFixture.create(asr, (text, ctx) -> {
+            calls.incrementAndGet();
+            return CompletableFuture.completedFuture(Reply.ofText("ok"));
+        }, unusedChat());
+        var stream = hybrid.openStream(CTX, "u-c", OnlineAudioSink.NOOP, OnlineAsrSink.NOOP);
+        try (hybrid) {
+            if (cancellation.equals("beforeFinish")) hybrid.close();
+            var result = stream.finish();
+            switch (cancellation) {
+                case "close" -> hybrid.close();
+                case "scoped" -> hybrid.cancel(CTX, "u-c");
+                case "stream" -> stream.cancel();
+                case "result" -> result.cancel(true);
+                case "otherTurn" -> hybrid.cancel(CTX, "other");
+            }
+            transcription.complete("导航去机场");
+            if (cancellation.equals("otherTurn")) {
+                result.orTimeout(3, TimeUnit.SECONDS).join();
+                assertEquals(1, calls.get());
+                assertEquals(0, cancels.get());
+            } else {
+                stream.cancel();
+                assertTrue(result.isCancelled());
+                assertEquals(0, calls.get());
+                assertEquals(1, cancels.get());
+            }
+        }
+    }
 }

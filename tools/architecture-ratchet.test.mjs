@@ -74,6 +74,11 @@ test("missing refs, missing or malformed policies and every kind of loosening fa
   change(a => a[":business"].forbiddenGroups.shift());
   change((a, s) => s[":contracts-asr"].directConsumers.push(":gateway"));
   change((a, s) => delete s[":contracts-tools"].directConsumers);
+  // :nlu-gateway already consumes :climate-domain internally. S17 must not gain an API export.
+  change((a, s) => s[":climate-domain"].directConsumers = [":nlu-gateway"]);
+  change((a, s) => s[":climate-domain"].directConsumers = [], []);
+  change((a, s) => s[":contracts-asr"].directConsumers.pop(), []);
+  change((a, s) => s[":contracts-tools"].directConsumers.reverse(), []);
   change((a, s) => s[":skill-mcp"].allowedExternalGroups.push("unreviewed.library"));
   change((a, s) => delete s[":skill-mcp"].allowedExternalGroups);
   change(a => delete a[":voice-core"]);

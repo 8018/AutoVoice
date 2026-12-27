@@ -2,6 +2,7 @@ package com.autovoice.business.navigation
 
 import com.autovoice.navigation.TripEditPolicy
 import com.autovoice.business.api.TaskKey
+import com.autovoice.business.navigation.InTripEditing.Ticket
 
 data class ExternalRoute(
     val id: String,
@@ -12,7 +13,9 @@ data class ExternalRoute(
     val key: String = "$id:$revision:handoff"
 }
 
-private data class ExternalPreview(val route: ExternalRoute, val trip: NavigationTrip, val at: Long)
+private class ExternalPreview(
+    val route: ExternalRoute, val trip: NavigationTrip, val at: Long, val receipt: (String?) -> Unit,
+)
 
 fun interface EditEvidencePort {
     suspend fun valid(identity: TaskKey, item: EditEvidence): Boolean
@@ -53,22 +56,33 @@ class NavigationEditCoordinator(
     private fun onMain(onClosed: () -> Unit = {}, action: () -> Unit) = main.dispatch(onClosed, action)
 
     /** Capture the authorization immediately, before dispatching the asynchronous lookup. */
-    fun prepareVerification(
-        expected: String, trip: NavigationTrip, evidence: List<EditEvidence>,
-        identity: TaskKey, ticket: InTripEditing.Ticket, port: EditEvidencePort,
-    ): suspend () -> String? {
-        val finish = editVerification(expected, trip, ticket)
+    fun prepareVerification(ticket: Ticket, port: EditEvidencePort): suspend () -> String? {
+        val embedded = confirmedPreview?.takeIf { ticket.matches(it.receipt) }
+        val outside = externalPreview?.takeIf { ticket.matches(it.receipt) }
         return verify@{
-            for (item in evidence) {
+            if (!ticket.beginVerification()) return@verify null
+            val verified = ticket.evidence.all { item ->
                 if (!ticket.pending()) return@verify null
-                if (!port.valid(identity, item)) return@verify finish(false)
+                port.valid(ticket.identity, item)
             }
-            finish(true)
+            val result = ticket.finish(verified) { failed ->
+                if ((embedded == null && outside == null) ||
+                    embedded !== confirmedPreview || outside !== externalPreview) {
+                    failed()
+                    "行程或预览已变更，请重新预览"
+                } else {
+                    commitEdit(ticket, failed)
+                }
+            }
+            // A rejected verification retires only the preview that issued this ticket.
+            if (confirmedPreview === embedded) confirmedPreview = null
+            if (externalPreview === outside) externalPreview = null
+            result
         }
     }
 
     private data class Preview(val edit: MapEdit, val done: (String?) -> Unit)
-    private data class ConfirmedPreview(val edit: MapEdit, val confirmedAtMs: Long)
+    private class ConfirmedPreview(val edit: MapEdit, val confirmedAtMs: Long, val receipt: (String?) -> Unit)
     private var preview: Preview? = null
     private var confirmedPreview: ConfirmedPreview? = null
     private class Submission(val edit: MapEdit, val onFailure: () -> Unit)
@@ -101,7 +115,7 @@ class NavigationEditCoordinator(
                     frozen == outside.trip || !NavigationHandoff.canHandoff(frozen)) {
                     done(null)
                 } else {
-                    externalPreview = ExternalPreview(outside, frozen, main.elapsedMs())
+                    externalPreview = ExternalPreview(outside, frozen, main.elapsedMs(), done)
                     done("外部高德路线")
                 }
                 return@onMain
@@ -134,7 +148,7 @@ class NavigationEditCoordinator(
                     done(null)
                     return
                 }
-                val confirmed = ConfirmedPreview(edit, now)
+                val confirmed = ConfirmedPreview(edit, now, done)
                 confirmedPreview = confirmed
                 main.postDelayed({ if (confirmedPreview === confirmed) confirmedPreview = null }, EDIT_CONFIRMATION_MS)
                 val time = route.seconds?.takeIf { it > 0 }?.let(duration) ?: "时间未知"
@@ -148,42 +162,18 @@ class NavigationEditCoordinator(
         }
     }
 
-    /** Bind the lookup to the exact map preview, even if a later preview has identical stops. */
-    fun editVerification(expected: String, trip: NavigationTrip, ticket: InTripEditing.Ticket): (Boolean) -> String? {
-        val embedded = confirmedPreview
-        val outside = externalPreview
-        return { verified ->
-            val result = ticket.finish(verified) { failed ->
-                if ((embedded == null && outside == null) ||
-                    embedded !== confirmedPreview || outside !== externalPreview) {
-                    failed()
-                    "行程或预览已变更，请重新预览"
-                } else {
-                    commitEdit(expected, trip, failed, ticket.authorized)
-                }
-            }
-            // A rejected verification must not leave a reusable map authorization.
-            if (confirmedPreview === embedded) confirmedPreview = null
-            if (externalPreview === outside) externalPreview = null
-            result
-        }
-    }
-
-    fun commitEdit(expected: String, trip: NavigationTrip, onFailure: () -> Unit = {}): String =
-        commitEdit(expected, trip, onFailure) { true }
-
     private var preparing = false
     private var previewGeneration = 0L
 
-    private fun commitEdit(
-        expected: String, trip: NavigationTrip, onFailure: () -> Unit, authorized: () -> Boolean,
-    ): String {
+    private fun commitEdit(ticket: Ticket, onFailure: () -> Unit): String {
+        val expected = ticket.key
+        val trip = ticket.trip
         val expired = "行程或预览已变更，请重新预览"
         if (!main.isMainThread()) return expired.also { onFailure() }
         if (preparing || submitting != null) return "正在核对上次改线，请查看地图"
         externalPreview?.let { confirmation ->
             externalPreview = null
-            fun valid() = confirmation.route === externalRoute() && authorized() && TripEditPolicy.previewValid(
+            fun valid() = confirmation.route === externalRoute() && ticket.authorized() && TripEditPolicy.previewValid(
                 confirmation.at, main.elapsedMs(), EDIT_CONFIRMATION_MS,
                 sameRoute = confirmation.route.key == expected,
                 sameTrip = confirmation.trip == trip,
@@ -202,7 +192,7 @@ class NavigationEditCoordinator(
         val generation = previewGeneration
         val attempt = Submission(edit, onFailure)
         fun valid() = runCatching {
-            hasLocation() && verifiedTrip() == edit.remaining && expected == activeTrip() && authorized() &&
+            hasLocation() && verifiedTrip() == edit.remaining && expected == activeTrip() && ticket.authorized() &&
                 TripEditPolicy.previewValid(
                     confirmed.confirmedAtMs, main.elapsedMs(), EDIT_CONFIRMATION_MS,
                     sameRoute = session.snapshot.active?.identity == edit.previous && session.snapshot.stopping == null,

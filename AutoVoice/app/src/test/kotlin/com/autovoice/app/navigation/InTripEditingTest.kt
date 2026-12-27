@@ -17,13 +17,13 @@ class InTripEditingTest {
     private var time = 0L
     private val edit = InTripEditing({ active }, { current }, { panel = it },
         { _, _, done -> previews.add(done) },
-        { _, trip, refs, _, ticket -> ticket.finish(true) { evidence = refs; sent.add(trip); "已提交" } }, now = { time })
+        { ticket -> assertTrue(ticket.pending()); evidence = ticket.evidence; sent.add(ticket.trip) }, now = { time })
 
     private fun say(text: String) = edit.accept(edit.capture(), text, null)
 
     private fun externalEditor() = InTripEditing({ active }, { current }, { panel = it },
         { _, _, done -> done("外部高德路线") },
-        { _, trip, refs, _, ticket -> ticket.finish(true) { evidence = refs; sent.add(trip); "已提交" } },
+        { ticket -> assertTrue(ticket.pending()); evidence = ticket.evidence; sent.add(ticket.trip) },
         now = { time }, searchAlong = { _, _, _ -> error("外部地图不能调用应用内的沿途查找") },
         external = { true })
 

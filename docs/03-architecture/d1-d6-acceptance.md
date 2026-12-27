@@ -1,5 +1,19 @@
 # D1 至 D6 目标与回归矩阵
 
+## #262 独立评审整改
+
+对照 `b2c64aab` 的六组 P1 和五组 P2。以下是持续验收条件，运行结果见 PR。
+
+| 目标 | 编号 | 验收与永久反例 |
+|---|---|---|
+| D1 通信与生命周期 | P2-3 | Omni 从打开流起按主体、会话、轮次和请求跟踪操作。关闭、按轮次取消、流和结果取消后，迟到的 ASR 结果不得触发业务。保留其他轮次与超时用例。见 `HybridBusinessChatSpeechProviderTest`。 |
+| D2 导航下沉 | P1-3、P2-4 | 业务层要求一次性确认票据，地图协调器无裸提交入口。A21 拒绝直接调用、默认参数桥接和方法引用。搜索取消绑定可见的行程与操作，A 的旧回调不得清除 B。见导航边界、协调器和运行时测试。 |
+| D3 契约与依赖 | P1-4、P2-2 | R15 禁止首次借消费者字段扩大导出，S17 独立限制可导出的契约。S05 检查生产编译器实际输入，包含延迟追加。见 `architecture-ratchet.test.mjs` 和 `test-server-boundaries.mjs`。网关从同一 TravelPlan 校验动作和文档许可，协议测试拒绝缺失、小数、越界及字符串天数。 |
+| D4 包归属与生产代码 | P1-5 | S27 从模块图检查全部服务端生产输出，含独立应用中的包环。DM 解构、子包语音解析、生产 UI 的 testdrive 子包引用协议库均须被拦截。见 ServerArchitectureGuardTest、DmArchitectureTest、NavigationLaunchBoundaryTest 和 ClientArchitectureGuardTest。 |
+| D5 资源与持续验证 | P1-6 | Classic、Omni 均执行完整 check 和三个 bootJar。覆盖率按模块图核对服务端报告，显式输入逐份核验。缺失、重复、零行或根计数无效均失败。四个 Android 变体分别从原始帧回放并验收 82 项。见覆盖率、回放与 CI 守护自测。 |
+| D6 发布与职责拆分 | P1-1、P1-2、P2-1 | 离线观测即便没有改变业务字段也使旧轮询失效。写事务在读取前争取写锁，网关轮询在事务外，读快照可并行。管理端拒绝迟到的同序号回执，证据不全时保持冻结。见 ReleaseReadIsolationTest 与 ReleasePage.order.test.tsx。 |
+| D1–D6 守护变更 | P2-5 | 原必过汇总检查另从受保护基线取自测，验证候选判定器。缺失基线或基线测试均失败。CI 摘要列出守护文件和策略差异。人工审批条件见[开发流程](../development-workflow.md)。 |
+
 ## #262 追加验收
 
 | 范围 | 必须满足的条件 |

@@ -23,7 +23,7 @@ function validate(size, freeze) {
 }
 
 const projectKeys = { android: "allowedCompileProjects", server: "allowedProjects" };
-const optionalAllow = ["allowedExternalModules", "allowedExternalGroups", "directConsumers"];
+const optionalAllow = ["allowedExternalModules", "allowedExternalGroups"];
 const switches = ["pureJdk", "rejectLocalLibraries"];
 
 function validateGraph(graph) {
@@ -36,7 +36,7 @@ function validateGraph(graph) {
     if (!table(modules)) throw new Error("invalid " + platform + " module table");
     for (const [id, spec] of Object.entries(modules)) {
       if (!names(spec?.[projects]) ||
-          [...optionalAllow, "forbiddenGroups"].some(k => Object.hasOwn(spec, k) && !names(spec[k])) ||
+          [...optionalAllow, "directConsumers", "forbiddenGroups"].some(k => Object.hasOwn(spec, k) && !names(spec[k])) ||
           switches.some(k => Object.hasOwn(spec, k) && typeof spec[k] !== "boolean")) {
         throw new Error("invalid module policy for " + platform + id);
       }
@@ -66,6 +66,12 @@ function compareModuleGraph(base, current, fail) {
         continue;
       }
       checkRefs(label, [...next[projects], ...(next.directConsumers ?? [])]);
+      // S17 takes export grants from this list (none when absent), while removing
+      // an existing list would also remove S26's declaration constraint.
+      rejectAdditions(label + " added directConsumers", prior.directConsumers ?? [], next.directConsumers ?? []);
+      if (Object.hasOwn(prior, "directConsumers") && !Object.hasOwn(next, "directConsumers")) {
+        violations.push(label + " removed directConsumers");
+      }
       for (const key of [projects, ...optionalAllow]) {
         // An absent optional allowlist is unrestricted. Removing it opens the boundary.
         if (!Object.hasOwn(prior, key)) continue;

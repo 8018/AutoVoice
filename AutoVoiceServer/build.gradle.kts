@@ -11,9 +11,48 @@ plugins {
     alias(libs.plugins.spring.dependency.management) apply false
 }
 
+val moduleGraph by lazy {
+    val file = rootProject.file("../shared/architecture/module-graph.json")
+    require(file.isFile) { "[ARCH-GUARD-S00] Missing module matrix: ${file.absolutePath}" }
+    JsonSlurper().parse(file) as Map<*, *>
+}
+val serverModules by lazy {
+    @Suppress("UNCHECKED_CAST")
+    (moduleGraph["server"] as Map<*, *>)["modules"] as Map<String, Map<String, Any?>>
+}
+
+// Keep test dependencies isolated. A new JavaCompile task is production by default.
+fun Project.productionCompilers() = tasks.withType<JavaCompile>().matching {
+    it.name != "compileTestJava" && it.name != "compileTestFixturesJava"
+}
+
+// Task-level files and javac options need not appear in any dependency configuration.
+fun verifyJdkOnly(task: JavaCompile) {
+    val options = task.options
+    val files = task.classpath.files + options.annotationProcessorPath?.files.orEmpty() +
+        options.bootstrapClasspath?.files.orEmpty() + options.sourcepath?.files.orEmpty()
+    val pathOptions = setOf("-cp", "-classpath", "--class-path", "-p", "--module-path",
+        "--upgrade-module-path", "--patch-module", "-processorpath", "--processor-path",
+        "--processor-module-path", "-sourcepath", "--source-path", "--module-source-path", "-bootclasspath")
+    val extra = options.allCompilerArgs.filter {
+        it.substringBefore('=') in pathOptions || it.startsWith("-Xbootclasspath") || it.startsWith("@")
+    }
+    check(files.isEmpty() && extra.isEmpty()) {
+        "[ARCH-GUARD-S05] ${task.path} has non-JDK compiler inputs: $files $extra. " +
+            "Remediation: remove external class, processor and source paths from the pure JDK module."
+    }
+}
+
 subprojects {
     pluginManager.withPlugin("java") {
         apply(plugin = "jacoco")
+
+        if (serverModules[path]?.get("pureJdk") == true) {
+            productionCompilers().configureEach {
+                // Run after doFirst actions added by individual modules, immediately before javac.
+                doFirst { verifyJdkOnly(this as JavaCompile) }
+            }
+        }
 
         tasks.withType<Test>().configureEach {
             finalizedBy(tasks.named("jacocoTestReport"))
@@ -47,16 +86,8 @@ val verifyServerModuleBoundaries by tasks.registering {
     group = "verification"
     description = "Enforce default-deny server module dependency matrix declared in shared/architecture/module-graph.json across full compile and runtime closures."
     doLast {
-        val matrixFile = rootProject.file("../shared/architecture/module-graph.json")
-        require(matrixFile.isFile) { "[ARCH-GUARD-S00] Missing module matrix: ${matrixFile.absolutePath}" }
-        @Suppress("UNCHECKED_CAST")
-        val rootJson = JsonSlurper().parse(matrixFile) as Map<String, Any?>
-        @Suppress("UNCHECKED_CAST")
-        val serverSection = rootJson["server"] as Map<String, Any?>
-        @Suppress("UNCHECKED_CAST")
-        val modules = serverSection["modules"] as Map<String, Map<String, Any?>>
-
-        val sharedConsumers = rootJson["sharedConsumers"] as Map<*, *>
+        val modules = serverModules
+        val sharedConsumers = moduleGraph["sharedConsumers"] as Map<*, *>
         val actualSubprojects = subprojects.map { it.path }.toSet()
         val unregistered = (actualSubprojects - modules.keys).sorted()
         require(unregistered.isEmpty()) {
@@ -68,6 +99,7 @@ val verifyServerModuleBoundaries by tasks.registering {
             "[ARCH-GUARD-S02] Stale server module(s) in shared/architecture/module-graph.json: $stale."
         }
 
+        val splitContracts = setOf(":contracts-asr", ":contracts-dialogue", ":contracts-tools")
         for ((modulePath, spec) in modules) {
             val sub = project(modulePath)
             @Suppress("UNCHECKED_CAST")
@@ -76,6 +108,7 @@ val verifyServerModuleBoundaries by tasks.registering {
             val allowedExternalGroups = (spec["allowedExternalGroups"] as? List<String>)?.toSet()
             val pureJdk = (spec["pureJdk"] as? Boolean) ?: false
             val rejectLocalLibraries = (spec["rejectLocalLibraries"] as? Boolean) ?: false
+            if (pureJdk) sub.productionCompilers().forEach(::verifyJdkOnly)
 
             if (modulePath == ":skill-mcp") {
                 check(sub.configurations.getByName("compileClasspath").allDependencies.none { it.name == "business-catalog" }) {
@@ -110,8 +143,9 @@ val verifyServerModuleBoundaries by tasks.registering {
                 ":content-safety" -> setOf("com.autovoice.shared:content-safety:1.0.0")
                 else -> emptySet()
             }
+            // S26 declarations for other internal dependencies cannot grant new API exports.
             val required = if (sub.plugins.hasPlugin("java-library") && ":contracts" in allowedProjects)
-                ports + ":contracts" + splitPorts else ports
+                ports + ":contracts" + splitPorts.intersect(splitContracts) else ports
             for (name in listOf("api", "compileOnlyApi", "apiElements")) {
                 val exported = sub.configurations.findByName(name)?.allDependencies ?: continue
                 val actual = exported.map { dep ->

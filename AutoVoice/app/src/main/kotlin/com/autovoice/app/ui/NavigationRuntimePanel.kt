@@ -199,7 +199,7 @@ internal fun NavigationRuntimePanel(
                             }
                         }
                     }
-                    TextButton(onClick = { runtime.cancelSearch() }) { Text("放弃沿途搜索") }
+                    TextButton(onClick = { runtime.cancelSearch(search) }) { Text("放弃沿途搜索") }
                 }
             }
         }

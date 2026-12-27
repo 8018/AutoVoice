@@ -144,7 +144,8 @@ checkNoCrossDirSourceMounts();
 checkNoCommittedWebBundles();
 checkSizeRatchet(ROOT, fail);
 runCmd("node", ["--test", "tools/source-size.test.mjs", "tools/architecture-ratchet.test.mjs",
-  "tools/ci-architecture-gate.test.mjs"], { silent: true });
+  "tools/ci-architecture-gate.test.mjs", "tools/guard-governance.test.mjs",
+  "tools/run-navigation-replay.test.mjs", "shared/verify-jacoco-coverage.test.mjs"], { silent: true });
 if (checkRatchet) {
   checkOneWayRatchet(ROOT, process.env.ARCH_GUARD_BASE_REF ?? "origin/dev", fail);
 }
@@ -178,6 +179,7 @@ if (mode === "full" && failures.length === 0) {
       ":contracts-skill:test", "--tests", "com.autovoice.server.contracts.skill.EvaluationContractTest",
       ":gateway:test", "--tests", "com.autovoice.server.gateway.ChatBudgetTest",
       "--tests", "com.autovoice.server.gateway.NewsStreamEndpointTest",
+      "--tests", "com.autovoice.server.gateway.GatewayProtocolConformanceTest",
       ":skill-manager:test", "--tests", "com.autovoice.server.skillmanager.PlatformArchitectureTest",
       "--tests", "com.autovoice.server.skillmanager.ReleaseTransitionsTest",
       "--tests", "com.autovoice.server.skillmanager.ReleaseEvidenceIntegrityTest",
@@ -206,6 +208,7 @@ if (mode === "full" && failures.length === 0) {
       env: javaEnv,
       shell: IS_WIN,
     });
+    runCmd("node", ["tools/test-server-boundaries.mjs"], { env: javaEnv });
   } catch (err) {
     fail("ARCH-GUARD-S99", `Server architecture guard failed: ${err.message}`, "Inspect the Gradle/ArchUnit error above and fix the violating dependency or class.");
   }
