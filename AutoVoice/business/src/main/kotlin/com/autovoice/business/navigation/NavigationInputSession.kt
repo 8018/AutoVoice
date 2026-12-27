@@ -12,6 +12,8 @@ import com.autovoice.business.api.DialogueTask
 import com.autovoice.business.api.TaskKey
 import java.util.UUID
 
+enum class ExternalRouteAction { ADD, DELETE, FORGET }
+
 // Keep exact command matching aligned with Classic ChatEntryPolicy.
 private val chatEntrySeparators = Regex("""[\p{P}\p{Z}\s]+""")
 private val chatEntryCommands = setOf(
@@ -215,6 +217,27 @@ open class NavigationInputSession(
         val input = tasks.capture(UUID.randomUUID().toString(), epoch, panel.choices())
         if (input.stamp.key != panel.identity || panel !== rendered) return null
         return place.takeIf { tasks.submit(input, TripEvent.Cancel) == Admission.ACCEPTED }
+    }
+
+    @Synchronized fun editExternalRoute(
+        shown: NavigationMapState, action: ExternalRouteAction, forget: (String) -> String,
+    ): String {
+        val key = shown.externalKey ?: return "行程记录已变化，请重新选择"
+        val edit = when (action) {
+            ExternalRouteAction.FORGET -> return forget(key)
+            ExternalRouteAction.ADD -> WaypointEdit.ADD
+            ExternalRouteAction.DELETE -> WaypointEdit.DELETE
+        }
+        if (current != null) return "请先完成或取消当前导航任务"
+        return editing?.fromExternal(key, shown.externalTrip, edit) ?: "行程记录已变化，请重新选择"
+    }
+
+    @Synchronized fun editRoute(shown: NavigationMapState, latest: NavigationMapState, index: Int?): String? {
+        val snapshot = shown.snapshot
+        val live = latest.snapshot
+        if (current != null || live.active != snapshot.active || live.stopping != null ||
+            (index != null && live.search != snapshot.search)) return "当前任务或行程已变化，请重新选择"
+        return editing?.fromMap(snapshot, index)
     }
 
     fun click(panel: NavigationPanel, id: String?): String {

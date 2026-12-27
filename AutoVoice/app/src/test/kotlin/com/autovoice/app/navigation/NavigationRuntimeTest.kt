@@ -670,6 +670,53 @@ class NavigationRuntimeTest {
         assertNull(journal.read())
     }
 
+    @Test fun externalButtonsUseTheRenderedHandoffAndOnlyCommitOnePresentedPreview() {
+        runtime.enableUnifiedNavigation { PreparedNavigationUri { uris.add(it) } }
+        runtime.dispatchStart("original", modified, null, null) { true }
+        val shown = state
+        var panel: NavigationPanel? = null
+        val editor = InTripEditing(
+            active = runtime::externalTripKey, external = { runtime.externalTripKey() != null },
+            remaining = runtime::editableTrip, now = runtime.elapsedMs,
+            publish = { panel = it }, preview = runtime::previewEdit,
+            commit = { key, route, evidence, identity, ticket ->
+                val verify = runtime.prepareEditVerification(key, route, evidence, identity, ticket) { _, _ ->
+                    error("Removing a stop does not add a place")
+                }
+                kotlinx.coroutines.runBlocking { verify() }
+            },
+        )
+        val inputs = NavigationInputController({ panel = it }, { error("new task") }, editing = editor)
+        fun press(action: ExternalRouteAction) = inputs.editExternalRoute(shown, action, runtime::forgetExternal)
+        press(ExternalRouteAction.ADD)
+        assertEquals(com.autovoice.navigation.Step.NEED_STOP, panel?.step)
+        press(ExternalRouteAction.DELETE)
+        val options = requireNotNull(panel)
+        val id = options.options.single().first
+        inputs.click(options, id)
+        assertSame(options, panel)
+        inputs.presented(options)
+        inputs.click(options, id)
+        val preview = requireNotNull(panel)
+        assertEquals(com.autovoice.navigation.Step.CONFIRM_TRIP, preview.step)
+        inputs.click(preview, preview.confirm)
+        assertEquals(1, uris.size)
+        inputs.presented(preview)
+        inputs.click(preview, preview.confirm)
+        inputs.click(preview, preview.confirm)
+        assertEquals(trip, runtime.editableTrip())
+        assertEquals(2, uris.size)
+        assertNull(panel)
+        for (action in ExternalRouteAction.entries) {
+            assertTrue(press(action).contains("变化"))
+            assertNull(panel)
+            assertEquals(trip, runtime.editableTrip())
+        }
+        inputs.editExternalRoute(state, ExternalRouteAction.FORGET, runtime::forgetExternal)
+        assertNull(runtime.externalTripKey())
+        assertEquals(2, uris.size)
+    }
+
     @Test fun externalReplanIsOneHandoffWithTheSameDestinationAndNoStop() {
         runtime.enableUnifiedNavigation { PreparedNavigationUri { uris.add(it) } }
         runtime.dispatchStart("original", trip, null, null) { true }

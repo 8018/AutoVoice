@@ -43,6 +43,44 @@ class NavigationInputSessionTest {
         assertNull(shown)
     }
 
+    @Test fun pendingTaskBlocksBothMapEditorsButForgettingOnlyClearsTheDisplayedRecord() {
+        say("导航到车站", true)
+        val task = requireNotNull(session.current)
+        val shown = NavigationMapState(externalKey = "old")
+        for (action in listOf(ExternalRouteAction.ADD, ExternalRouteAction.DELETE)) {
+            assertTrue(session.editExternalRoute(shown, action) { error("unexpected forget") }.contains("任务"))
+        }
+        assertTrue(session.editRoute(shown, shown, null)!!.contains("任务"))
+        assertEquals("old", session.editExternalRoute(shown, ExternalRouteAction.FORGET) { it })
+        assertSame(task, session.current)
+    }
+
+    @Test fun embeddedDeleteRequiresTheSameLiveRouteAndRendersFreshOptions() {
+        val id = MapTripIdentity("trip", 1, "path")
+        val stop = NavigationTarget("学校", 31.2, 121.5)
+        val route = NavigationTrip(NavigationTarget("家", 31.1, 121.4), listOf(stop))
+        val snapshot = NavigationRouteSnapshot(active = MapActiveTrip(id, route))
+        val state = NavigationMapState(snapshot = snapshot)
+        val editor = InTripEditing({ "trip:1:path" }, { route }, { shown = it },
+            { _, _, done -> done("预览") }, { _, _, _, _, _ -> error("must not submit") })
+        val inputs = NavigationInputSession({}, {}, editing = editor, render = { error("unexpected task") },
+            decode = { _, _ -> null })
+        inputs.editRoute(state, state.copy(snapshot = snapshot.copy(stopping = "stop")), null)
+        inputs.editRoute(state, NavigationMapState(), null)
+        assertNull(shown)
+        inputs.editRoute(state, state, null)
+        val options = requireNotNull(shown)
+        inputs.presented(options)
+        inputs.editRoute(state, state, null)
+        inputs.click(options, options.options.single().first)
+        val current = requireNotNull(shown)
+        assertNotSame(options, current)
+        assertEquals("学校", current.options.single().second)
+        inputs.presented(current)
+        inputs.click(current, current.options.single().first)
+        assertEquals(Step.CONFIRM_TRIP, shown?.step)
+    }
+
     @Test fun pausedChoiceRequiresItsOriginalTripAndDeadline() {
         pause()
         active = "replacement"

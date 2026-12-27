@@ -72,9 +72,10 @@ class TripEditorTest {
         val other = EditStop("x", "小区超市")
         editor.add(other)
         val source = requireNotNull(editor.moveQuestion("把超市放到超市后面"))
-        val anchor = requireNotNull(editor.moveQuestion(source.answers.first()))
+        lateinit var anchor: TripEditor.MoveQuestion
+        editor.answerMove(source, other.id) { anchor = it; it.prompt }
         assertEquals(1L, editor.revision)
-        editor.edit(anchor.answers[2])
+        editor.answerMove(anchor, shop.id) { error("already resolved") }
         assertEquals(listOf(mall, shop, other, fuel), editor.stops)
         editor.edit("撤销")
         assertEquals(listOf(other) + original, editor.stops)
