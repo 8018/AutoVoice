@@ -1,5 +1,6 @@
 package com.autovoice.dm
 
+import com.autovoice.business.api.DialogueTask
 import com.autovoice.business.api.OperationId
 import com.autovoice.voicecore.Intent
 import java.io.File
@@ -32,11 +33,58 @@ class DmArchitectureTest {
         fun listenWindow() = domain
     }
 
+    private class TaskDecisions {
+        fun allow(t: DialogueTask<*>) = t.domain == "window"
+        fun alias(t: DialogueTask<*>, fallback: Boolean): Boolean {
+            val domain = if (fallback) "generic" else t.domain
+            return "navigation".equals(domain)
+        }
+
+        fun destructure(t: DialogueTask<*>): Boolean {
+            val (_, domain) = t
+            return domain.equals("climate", ignoreCase = true)
+        }
+
+        fun dispatch(t: DialogueTask<*>) = when (t.domain) {
+            "window" -> 1
+            "news" -> 2
+            "travel" -> 3
+            else -> 0
+        }
+    }
+
+    private class TaskForwarder {
+        fun forward(t: DialogueTask<*>, emit: (String) -> Unit, listenWindow: String): Boolean {
+            emit(t.domain)
+            println("window: ${t.domain}")
+            return t.domain == "external_stream" && listenWindow == "window"
+        }
+    }
+
+    @Test
+    fun rejectsTaskDomainDecision() {
+        val calls = violations(TaskDecisions::class.java)
+        for ((method, domain) in listOf("allow" to "window", "alias" to "navigation", "destructure" to "climate",
+                "dispatch" to "window", "dispatch" to "news", "dispatch" to "travel")) {
+            assertTrue(calls.any { "[ARCH-GUARD-A24]" in it && "TaskDecisions.$method:" in it &&
+                Regex(""":\d+ """).containsMatchIn(it) && domain in it }, "missed $method/$domain in $calls")
+        }
+        val allowed = violations(TaskForwarder::class.java)
+        assertTrue(allowed.isEmpty(), allowed.toString())
+    }
+
+    @Test
+    fun rejectsIntentMethodReference() {
+        val calls = violations((Intent::isWindowPower)::class.java)
+        assertTrue(calls.any { it.endsWith("Intent.isWindowPower") }, calls.toString())
+    }
+
+    private fun violations(type: Class<*>) = DmBytecodeBoundary.violations(
+        type.getResourceAsStream("/" + type.name.replace('.', '/') + ".class")!!.use { it.readBytes() }
+    )
+
     @Test
     fun `detects business decisions but permits forwarding and dialogue control`() {
-        fun violations(type: Class<*>) = DmBytecodeBoundary.violations(
-            type.getResourceAsStream("/" + type.name.replace('.', '/') + ".class")!!.use { it.readBytes() }
-        )
         for (type in listOf(WindowBranch::class.java, NavigationBranch::class.java, ActionBranch::class.java,
                 WindowHelper::class.java, StopHelper::class.java, OperationBranch::class.java)) {
             assertTrue(violations(type).isNotEmpty(), type.name)

@@ -1,5 +1,8 @@
 package com.autovoice.app
 
+import com.autovoice.business.api.DialogueTask
+import com.autovoice.business.api.TaskKey
+import com.autovoice.business.api.TaskStatus
 import com.google.gson.JsonParser
 import org.junit.jupiter.api.Assertions.assertTrue
 import org.junit.jupiter.api.Test
@@ -199,6 +202,15 @@ class ClientArchitectureGuardTest {
             "[ARCH-GUARD-A13] :app must not directly use ActionExecutionGateway: $violations. " +
                 "Remediation: keep command idempotency and routing inside :business.",
         )
+    }
+
+    @Test
+    fun taskDomainAccessorsMatchDmBytecodeGuard() {
+        // A24 tracks getDomain and component2. A reordered data class must update the guard too.
+        val task = DialogueTask(TaskKey("session", "record", 1), "window", TaskStatus.EXECUTING, null, "context")
+        assertTrue(task.component2() == task.domain &&
+            task.javaClass.getMethod("getDomain").invoke(task) == task.domain,
+            "[ARCH-GUARD-A24] Remediation: align DmBytecodeBoundary with DialogueTask domain accessors.")
     }
 
     @Test
