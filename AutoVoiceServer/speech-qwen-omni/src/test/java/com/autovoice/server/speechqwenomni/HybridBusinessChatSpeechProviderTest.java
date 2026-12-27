@@ -35,7 +35,7 @@ class HybridBusinessChatSpeechProviderTest {
     @Test void injectedBusinessPortReceivesOriginalTurnAndScopedLifecycle() throws Exception {
         var events = new java.util.concurrent.CopyOnWriteArrayList<String>();
         var pending = new CompletableFuture<OnlineSpeechResult>();
-        var business = new com.autovoice.server.businesscatalog.speech.BusinessSpeechDelegate() {
+        var business = new BusinessSpeechDelegate() {
             @Override public CompletableFuture<OnlineSpeechResult> completeBusinessText(
                     String text, SessionContext context, String id, String asrText, OnlineAudioSink sink) {
                 org.junit.jupiter.api.Assertions.assertSame(CTX, context);

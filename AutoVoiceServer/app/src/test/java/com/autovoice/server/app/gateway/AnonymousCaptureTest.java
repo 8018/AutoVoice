@@ -17,6 +17,7 @@ import com.autovoice.server.contracts.*;
 import com.autovoice.server.nlu.NluService;
 import com.autovoice.server.session.SessionRegistry;
 import com.autovoice.server.speechclassic.ClassicOnlineSpeechProvider;
+import com.autovoice.server.speechqwenomni.BusinessSpeechDelegate;
 import com.autovoice.server.speechqwenomni.HybridBusinessChatSpeechProvider;
 import com.fasterxml.jackson.databind.JsonNode;
 import com.fasterxml.jackson.databind.ObjectMapper;
@@ -137,7 +138,9 @@ class AnonymousCaptureTest {
                 return reply;
             }
         };
-        try (var hybrid = new HybridBusinessChatSpeechProvider(asr, new ClassicOnlineSpeechProvider(asr, model, travel), classic);
+        var business = new ClassicOnlineSpeechProvider(asr, model, travel);
+        try (var hybrid = new HybridBusinessChatSpeechProvider(asr,
+                BusinessSpeechDelegate.bind(business, business::completeBusinessText), classic);
              var handler = gateway(hybrid)) {
             var client = new Client(handler, "");
             var state = GatewayProbe.connection(handler, client.socket);
@@ -189,7 +192,8 @@ class AnonymousCaptureTest {
             return pending;
         };
         var classic = new ClassicOnlineSpeechProvider(asr, model);
-        try (var hybrid = new HybridBusinessChatSpeechProvider(asr, classic, classic);
+        try (var hybrid = new HybridBusinessChatSpeechProvider(asr,
+                BusinessSpeechDelegate.bind(classic, classic::completeBusinessText), classic);
              var handler = gateway(hybrid)) {
             var client = new Client(handler, "");
             var state = GatewayProbe.connection(handler, client.socket);
@@ -219,7 +223,8 @@ class AnonymousCaptureTest {
         };
         LlmProvider model = (text, ctx) -> CompletableFuture.completedFuture(Reply.ofText("正常回复"));
         var classic = new ClassicOnlineSpeechProvider(asr, model);
-        try (var hybrid = new HybridBusinessChatSpeechProvider(asr, classic, classic);
+        try (var hybrid = new HybridBusinessChatSpeechProvider(asr,
+                BusinessSpeechDelegate.bind(classic, classic::completeBusinessText), classic);
              var handler = gateway(hybrid)) {
             var first = new Client(handler, "");
             var state = GatewayProbe.connection(handler, first.socket);

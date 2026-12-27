@@ -1,5 +1,6 @@
 package com.autovoice.server.app;
 
+import com.autovoice.server.speechqwenomni.BusinessSpeechDelegate;
 import com.autovoice.server.speechqwenomni.HybridBusinessChatSpeechProvider;
 import com.autovoice.server.speechclassic.ClassicOnlineSpeechProvider;
 import com.autovoice.server.businesscatalog.speech.OnlineAudioSink;
@@ -66,7 +67,8 @@ class BusinessDialogueProviderTest {
     private HybridBusinessChatSpeechProvider provider(BusinessDialogue port) {
         var classic = new ClassicOnlineSpeechProvider(asr, llm, TravelGuideProvider.NONE,
                 LocationContextEnricher.NONE, port);
-        return new HybridBusinessChatSpeechProvider(asr, classic, null);
+        return new HybridBusinessChatSpeechProvider(asr,
+                BusinessSpeechDelegate.bind(classic, classic::completeBusinessText), null);
     }
 
     @Test void allBusinessEntriesEnrichBeforeContinuationModelAndSecondaryPlanner() throws Exception {
@@ -99,7 +101,8 @@ class BusinessDialogueProviderTest {
             pending.add(future);
             return future;
         });
-        try (var provider = new HybridBusinessChatSpeechProvider(asr, classic, null)) {
+        try (var provider = new HybridBusinessChatSpeechProvider(asr,
+                BusinessSpeechDelegate.bind(classic, classic::completeBusinessText), null)) {
             for (int entry = 0; entry < 3; entry++) {
                 var result = switch (entry) {
                     case 0 -> provider.processText("找博物馆", original, "text");

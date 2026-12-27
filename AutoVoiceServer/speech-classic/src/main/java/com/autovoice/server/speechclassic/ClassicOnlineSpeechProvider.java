@@ -9,7 +9,6 @@ import com.autovoice.server.contracts.asr.AsrProvider;
 import com.autovoice.server.businesscatalog.DialogueControlNlu;
 import com.autovoice.server.contracts.dialogue.LlmProvider;
 import com.autovoice.server.businesscatalog.NavigationTurns;
-import com.autovoice.server.businesscatalog.speech.BusinessSpeechDelegate;
 import com.autovoice.server.businesscatalog.speech.OnlineSpeechProvider;
 import com.autovoice.server.businesscatalog.speech.OnlineSpeechResult;
 import com.autovoice.server.businesscatalog.speech.OnlineSpeechStream;
@@ -30,7 +29,7 @@ import java.util.concurrent.CompletionException;
 import java.util.concurrent.TimeUnit;
 
 /** 现有在线链路适配器：PCM → ASR → DeepSeek；不改变原有请求和工具循环。 */
-public final class ClassicOnlineSpeechProvider implements OnlineSpeechProvider, OnlineTextProvider, BusinessSpeechDelegate {
+public final class ClassicOnlineSpeechProvider implements OnlineSpeechProvider, OnlineTextProvider {
 
     private final ChatEntryPolicy chatEntry;
     private final AsrProvider asr;
@@ -147,7 +146,6 @@ public final class ClassicOnlineSpeechProvider implements OnlineSpeechProvider, 
      * 执行业务域文本理解（位置补全 → 对话控制 → 业务对话/导航 → LLM → 旅游攻略预备）。
      * 供经典链路与混合闲聊链路共同复用，避免业务编排逻辑重复。
      */
-    @Override
     public CompletableFuture<OnlineSpeechResult> completeBusinessText(
             String text, SessionContext context, String utteranceId, String asrText, OnlineAudioSink sink) {
         return completeFromText(text, context, utteranceId, asrText, sink);

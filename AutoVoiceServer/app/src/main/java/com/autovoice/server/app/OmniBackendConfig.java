@@ -12,6 +12,7 @@ import com.autovoice.server.businesscatalog.TravelGuideProvider;
 import com.autovoice.server.skillmcp.ChatSystemPromptStore;
 import com.autovoice.server.skillmcp.McpSkillRegistry;
 import com.autovoice.server.speechclassic.ClassicOnlineSpeechProvider;
+import com.autovoice.server.speechqwenomni.BusinessSpeechDelegate;
 import com.autovoice.server.speechqwenomni.HybridBusinessChatSpeechProvider;
 import com.autovoice.server.speechqwenomni.QwenOmniRealtimeChatProvider;
 import com.autovoice.server.speechqwenomni.QwenOmniSpeechProvider;
@@ -61,7 +62,8 @@ public class OmniBackendConfig {
                             ? QwenOmniRealtimeChatProvider.DEFAULT_SYSTEM_PROMPT : configured;
                 });
         return new HybridBusinessChatSpeechProvider(
-                asr, business, qwen, realtime, locationEnricher);
+                asr, BusinessSpeechDelegate.bind(business, business::completeBusinessText),
+                qwen, realtime, locationEnricher);
     }
 
     @Bean(destroyMethod = "close")
