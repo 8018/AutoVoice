@@ -1,4 +1,4 @@
-import { render, screen, within } from '@testing-library/react'
+import { act, render, screen, within } from '@testing-library/react'
 import userEvent from '@testing-library/user-event'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import Studio from './Studio'
@@ -325,6 +325,25 @@ afterEach(() => {
   vi.unstubAllGlobals()
 })
 
+it('keeps the latest workspace summary across overlapping release refreshes', async () => {
+  let request = 0
+  let reply!: (res: Response) => void
+  const stale = new Promise<Response>(resolve => { reply = resolve })
+  stubFetch(workspaceFixture(), url => {
+    if (url !== '/api/admin/platform/workspace') return
+    request++
+    if (request === 2) return stale
+    if (request === 3) return json(workspaceFixture({ activeReleaseId: 'current' }))
+  })
+  const user = userEvent.setup()
+  render(<Studio page="#release" />)
+  await user.click(await screen.findByText('刷新发布记录'))
+  await user.click(screen.getByText('刷新发布记录'))
+  expect(await screen.findByText(/最近确认生效 #2 · current/)).toBeVisible()
+  await act(async () => reply(await json(workspaceFixture({ activeReleaseId: 'obsolete' }))))
+  expect(screen.getByText(/最近确认生效 #2 · current/)).toBeVisible()
+})
+
 describe('Skill Platform V1 UI', () => {
   it('sends only remote connections when creating a vehicle candidate', async () => {
     const car = skillSummary({
@@ -458,6 +477,10 @@ describe('Skill Platform V1 UI', () => {
     expect(call?.body).toMatchObject({ confirmed: true, reason: '确认日期 v3' })
     expect(call?.body.idempotencyKey).toBeTruthy()
     expect(await screen.findByText(/在收到目标实例全部回执前不会宣布全量生效/)).toBeVisible()
+    // The fixture's list still ends at #2 after confirmation. Do not regress or unfreeze.
+    expect(await screen.findByRole('alert')).toHaveTextContent('发布列表尚未包含已确认的发布 #3')
+    expect(screen.getByText('发布 #3 · rel-2026.12.17-3')).toBeVisible()
+    expect(screen.getByRole('button', { name: '发起正常回滚候选' })).toBeDisabled()
     expect((await screen.findAllByText(/期望版本/)).length).toBeGreaterThan(0)
     expect(screen.getAllByText(/gw-east/).length).toBeGreaterThan(0)
     // History exposes normal rollback candidate separate from failure recovery.
