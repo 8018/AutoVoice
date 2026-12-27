@@ -13,18 +13,25 @@ import java.io.File
  * Strips comments before checking imports/packages so comments never trigger false positives.
  */
 class ClientArchitectureGuardTest {
-    private val commandDecision = Regex(
-        """\b(?:domain|getDomain|isWindowPower|isDialogueExit|isNavigationStop|isImmediateLocalCommand|""" +
-            """LocalCommandRules|DeviceCandidate|DeviceCommand)\b|"(?:window|conversation|退出)"""",
-    )
-
     @Test
     fun arbitersDelegateBusinessDecisions() {
+        val commands = JsonParser.parseString(repoRoot.resolve("shared/contracts/operations.json").readText())
+            .asJsonObject.getAsJsonArray("operations").map { it.asJsonObject }
+            .filter { it["localRule"].asBoolean }
+        val literals = commands.flatMap { listOf(it["domain"].asString, it["intent"].asString) } + "退出"
+        val commandDecision = Regex(
+            """\b(?:domain|getDomain|isWindowPower|isDialogueExit|isNavigationStop|isImmediateLocalCommand|""" +
+                """LocalCommandRules|DeviceCandidate|DeviceCommand)\b|"(?:${literals.distinct().joinToString("|") { Regex.escape(it) }})"""",
+        )
         for (sample in listOf("""intent.domain == "window" """, """"conversation" == intent.domain""",
-                "intent.isDialogueExit()", "val d = intent.domain")) {
+                "intent.isDialogueExit()", "val d = intent.domain",
+                """nlu.intent.intent == "exit_dialogue" """, """intent.component2() == "navigation" """)) {
             assertTrue(commandDecision.containsMatchIn(sample), sample)
         }
-        val arbiters = productionSources("engine").filter { it.parentFile?.name == "arbiter" }.toList()
+        val arbiters = productionSources("engine").filter {
+            "/voiceengine/arbiter/" in it.invariantSeparatorsPath ||
+                Regex("""(?m)^\s*package\s+com\.autovoice\.voiceengine\.arbiter\b""").containsMatchIn(stripComments(it.readText()))
+        }.toList()
         assertTrue(arbiters.map { it.name }.containsAll(listOf("OnDeviceRaceArbiter.kt", "TranscriptArbiter.kt")))
         val violations = arbiters.flatMap { file ->
             stripComments(file.readText()).lines().mapNotNull { line ->
