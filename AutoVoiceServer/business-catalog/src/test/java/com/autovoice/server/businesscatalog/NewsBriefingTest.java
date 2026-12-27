@@ -46,6 +46,19 @@ class NewsBriefingTest {
     }
 
     @Test
+    void nullOrNonTextFieldsCannotIdentifyASourceOrLocality() {
+        var ctx = context((generation, cancel) -> fail("invalid search"));
+        for (String bad : List.of("null", "true", "123")) {
+            for (String field : List.of("天气", "测试")) {
+                String data = RESULT.replace("\"" + field + "\"", bad);
+                assertTrue(NewsBriefing.from(ctx, 1, "web_search", REQUEST, data).isEmpty(), data);
+            }
+            String local = RESULT.replace("news", "local").replace("\"上海\"", bad);
+            assertTrue(NewsBriefing.from(ctx, 1, "web_search", REQUEST.replace("news", "local"), local).isEmpty());
+        }
+    }
+
+    @Test
     void admissionPrecedesActionAndForwardsCancellationWithoutRunningTheGeneration() {
         NewsSlot.Generation deferred = out -> fail("generation must wait for dispatch");
         var cancelled = new AtomicBoolean();

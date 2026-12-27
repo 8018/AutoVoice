@@ -30,11 +30,11 @@ public final class NewsBriefing {
             var mode = data.path("mode").asText();
             if (!List.of("news", "city", "local", "international").contains(mode)
                     || !mode.equals(MAPPER.readTree(arguments).path("mode").asText())
-                    || (List.of("city", "local").contains(mode) && data.path("city").asText().isBlank())
+                    || (List.of("city", "local").contains(mode) && missingText(data, "city"))
                     || !data.path("results").isArray() || data.path("results").isEmpty()) return Optional.empty();
             for (var item : data.path("results")) {
                 for (String field : List.of("title", "source", "date", "url"))
-                    if (item.path(field).asText().isBlank()) return Optional.empty();
+                    if (missingText(item, field)) return Optional.empty();
                 OffsetDateTime.parse(item.path("date").asText());
                 var uri = URI.create(item.path("url").asText());
                 if (uri.getHost() == null || !List.of("https", "http").contains(uri.getScheme()))
@@ -44,6 +44,11 @@ public final class NewsBriefing {
         } catch (IOException | RuntimeException invalid) {
             return Optional.empty();
         }
+    }
+
+    private static boolean missingText(com.fasterxml.jackson.databind.JsonNode object, String field) {
+        String value = object.path(field).textValue();
+        return value == null || value.isBlank();
     }
 
     /** Publish the action only after this request's slot has accepted the generator. */
