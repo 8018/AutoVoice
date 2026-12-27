@@ -30,8 +30,17 @@ export function gateErrors(needs) {
   return errors;
 }
 
+// The job result alone cannot prove Gradle selected a particular test.
+export function proofErrors(guard, commit) {
+  if (guard?.result === 'skipped') return []; // gateErrors checks path eligibility.
+  return ['A23', 'A24', 'A25', 'A26', 'S28']
+    .filter(rule => !commit || guard?.outputs?.[rule] !== commit)
+    .map(rule => rule + ' did not supply evidence for ' + commit);
+}
+
 if (process.argv[1] && import.meta.url === pathToFileURL(process.argv[1]).href) {
-  const errors = gateErrors(JSON.parse(process.env.CI_JOB_RESULTS));
+  const needs = JSON.parse(process.env.CI_JOB_RESULTS);
+  const errors = [...gateErrors(needs), ...proofErrors(needs['architecture-guard'], process.env.GITHUB_SHA)];
   for (const error of errors) console.error('::error::' + error);
   if (errors.length) process.exitCode = 1;
 }

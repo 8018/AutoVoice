@@ -101,3 +101,26 @@ test("missing refs, missing or malformed policies and every kind of loosening fa
   fs.unlinkSync(path.join(dir, "module-graph.json"));
   assert.deepEqual(check(), ["ARCH-GUARD-R09"]);
 });
+
+test("rejectsNewTransitiveUse without widening the project graph", async () => {
+  const { checkUsagePolicy } = await import("./architecture-ratchet.mjs");
+  const existing = "android/:engine/com.autovoice.voiceengine.local/com.autovoice.safety.ContentRules";
+  for (const added of ["android/:dm/com.autovoice.dm/com.autovoice.safety.ContentRules",
+    "server/:business-dialogue/com.autovoice.server.dialogue/com.autovoice.protocol.navigation.NavigationWire"]) {
+    assert.throws(() => checkUsagePolicy([existing, added], [existing]), /added shared/);
+  }
+  assert.throws(() => checkUsagePolicy([existing, existing], [existing]), /invalid/);
+  assert.throws(() => checkUsagePolicy([existing], null), /invalid/);
+  checkUsagePolicy([existing], [existing]);
+});
+
+test('only the pinned pre-guard main gets distinct reviewed bootstrap policies', async () => {
+  const { policyTargets } = await import('./architecture-ratchet.mjs');
+  assert.deepEqual(policyTargets('87987096efa6db62af672a649bbbfb5968e50c0b'), {
+    original: 'f7bc04b4fe8516b2db6eba5fc047d08604a41169',
+    inventory: 'a0165bb62573674a4ecd8d63f626e8a15e1ff02d',
+  });
+  for (const sha of ['f7bc04b4fe8516b2db6eba5fc047d08604a41169', 'other']) {
+    assert.deepEqual(policyTargets(sha), { original: sha, inventory: sha });
+  }
+});

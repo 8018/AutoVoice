@@ -161,7 +161,7 @@ function main() {
   const report = path.join(reports, "android-package-graph.json");
   fs.rmSync(report, { force: true });
   const manifest = read(path.join(reports, "android-class-inputs.json"));
-  const buildId = process.env.ARCHITECTURE_BUILD_ID ?? manifest.buildId;
+  const buildId = process.env.ARCHITECTURE_BUILD_ID;
   checkInputs(manifest, commit, buildId);
   const results = {};
   for (const v of variants) {

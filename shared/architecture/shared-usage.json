@@ -1,0 +1,14 @@
+[
+  "android/:app/com.autovoice.app.navigation/com.autovoice.protocol.navigation.NavigationWire",
+  "android/:app/com.autovoice.app/com.autovoice.protocol.navigation.NavigationWire",
+  "android/:business/com.autovoice.business/com.autovoice.safety.ContentRules",
+  "android/:common/com.autovoice.common/com.autovoice.protocol.navigation.NavigationWire",
+  "android/:common/com.autovoice.gatewayclient/com.autovoice.protocol.navigation.NavigationWire",
+  "android/:engine/com.autovoice.voiceengine.arbiter/com.autovoice.safety.ContentRules",
+  "android/:engine/com.autovoice.voiceengine.local/com.autovoice.safety.ContentRules",
+  "android/:tts/com.autovoice.tts/com.autovoice.safety.ContentRules",
+  "server/:app/com.autovoice.server.app/com.autovoice.protocol.navigation.NavigationWire",
+  "server/:app/com.autovoice.server.evaluation/com.autovoice.protocol.navigation.NavigationWire",
+  "server/:content-safety/com.autovoice.server.safety/com.autovoice.safety.ContentRules",
+  "server/:gateway/com.autovoice.server.gateway/com.autovoice.protocol.navigation.NavigationWire"
+]

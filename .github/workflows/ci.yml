@@ -77,6 +77,12 @@ jobs:
       - run: python -B tools/test-workspace.py -v
 
   architecture-guard:
+    outputs:
+      A23: ${{ steps.boundaries.outputs.A23 }}
+      A24: ${{ steps.boundaries.outputs.A24 }}
+      A25: ${{ steps.boundaries.outputs.A25 }}
+      A26: ${{ steps.boundaries.outputs.A26 }}
+      S28: ${{ steps.boundaries.outputs.S28 }}
     name: Architecture guard (cross-Agent boundaries & ratchets)
     needs: changes
     if: >-
@@ -109,15 +115,10 @@ jobs:
             sdkmanager "platforms;android-34" "build-tools;34.0.0"
           fi
       - name: Run unified cross-Agent architecture guard
+        id: boundaries
         env:
           ARCH_GUARD_BASE_REF: ${{ github.event.pull_request.base.sha || github.event.before || 'origin/dev' }}
-        run: |
-          # The last pre-guard main has no policy files. Pin its first promotion to the
-          # reviewed dev policy instead of allowing a missing baseline or comparing HEAD to itself.
-          if [ "$ARCH_GUARD_BASE_REF" = "87987096efa6db62af672a649bbbfb5968e50c0b" ]; then
-            export ARCH_GUARD_BASE_REF=f7bc04b4fe8516b2db6eba5fc047d08604a41169
-          fi
-          node tools/arch-guard.mjs --full --check-ratchet
+        run: node tools/arch-guard.mjs --full --check-ratchet
       - name: Reject cross-project source mounts and split packages
         run: python3 -B tools/test-source-ownership.py
       - name: Verify both packaged web applications
@@ -452,8 +453,8 @@ jobs:
           case "$base" in
             d77e5c5c35bc4c2e51a294874acd61320ab2865c|691b00a16a78f2d0b7c1b6c44288aeb39274bd99|87987096efa6db62af672a649bbbfb5968e50c0b)
               # Bootstrap only the two protected branches which predate the runner.
-              echo "e93f8bf74b291b855bb65abaf31cb44e27de2263eac26564240a2ad81a3d4844  tools/guard-baseline.py" | sha256sum -c -
-              cp tools/guard-baseline.py "$RUNNER_TEMP/guard-baseline.py"
+              git show a0165bb62573674a4ecd8d63f626e8a15e1ff02d:tools/guard-baseline.py > "$RUNNER_TEMP/guard-baseline.py"
+              echo "e93f8bf74b291b855bb65abaf31cb44e27de2263eac26564240a2ad81a3d4844  $RUNNER_TEMP/guard-baseline.py" | sha256sum -c -
               ;;
             *) git show "$base:tools/guard-baseline.py" > "$RUNNER_TEMP/guard-baseline.py" ;;
           esac

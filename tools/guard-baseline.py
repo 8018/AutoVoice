@@ -25,6 +25,9 @@ def run(ref):
     bootstrap = base in (DEV, REVIEW_BASE, MAIN)
     source = DEV if base == MAIN else base
     guards = CORE if bootstrap else CORE + ADDED
+    extended = not bootstrap and base != "a0165bb62573674a4ecd8d63f626e8a15e1ff02d"
+    if extended:
+        guards += ("tools/android-package-graph",)
     summary = os.environ.get("GITHUB_STEP_SUMMARY")
     if summary:
         changes = git("diff", "--name-status", base, "HEAD", "--", ".github", ".githooks", "tools",
@@ -57,6 +60,14 @@ def run(ref):
             for ext in (".mjs", ".py") if guard.endswith("jacoco-coverage") else (".mjs",):
                 name = guard + ext
                 (root / name).write_bytes(Path(name).read_bytes())
+        if extended:
+            # Read tests and fixtures from the parent, implementations from the candidate.
+            for name in ("shared/architecture/shared-usage.json", "shared/architecture/android-package-cycles.json",
+                         "tools/test-guard-evidence.py"):
+                (root / name).write_bytes(git("show", source + ":" + name))
+            (root / "tools/guard_evidence.py").write_bytes(Path("tools/guard_evidence.py").read_bytes())
+            subprocess.run([sys.executable, "-E", "-s", "-B", "tools/test-guard-evidence.py", "-v"],
+                           cwd=root, check=True)
         print("Protected self-tests from", source, *guards, flush=True)
         subprocess.run(["node", "--test", *tests], check=True)
 

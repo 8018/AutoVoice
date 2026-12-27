@@ -43,3 +43,16 @@ for (const [label, changed, required] of [
     }
   });
 }
+
+test('rejectsMissingGuardRun even when the job reports success', async () => {
+  const { proofErrors } = await import('./ci-architecture-gate.mjs');
+  const required = ['A23', 'A24', 'A25', 'A26', 'S28'];
+  const proof = Object.fromEntries(required.map(k => [k, 'head']));
+  for (const key of required) {
+    for (const value of [undefined, '', 'failure', 'skipped', 'cancelled', 'old']) {
+      assert.ok(proofErrors({ result: 'success', outputs: { ...proof, [key]: value } }, 'head').length);
+    }
+  }
+  assert.deepEqual(proofErrors({ result: 'success', outputs: proof }, 'head'), []);
+  assert.deepEqual(proofErrors({ result: 'skipped' }, 'head'), []);
+});

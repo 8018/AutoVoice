@@ -33,3 +33,7 @@
 /tools/run-navigation-replay*.mjs @8018
 /tools/test-server-boundaries.mjs @8018
 /tools/verify-packaged-web.py @8018
+/tools/android-package-graph*.mjs @8018
+/tools/test-transport-boundaries.mjs @8018
+/tools/guard_evidence.py @8018
+/tools/test-guard-evidence.py @8018
