@@ -51,17 +51,24 @@ public enum WindowCommand {
     // can omit the subject. Neither negation nor interrogation carries over.
     private static final Pattern SUBJECT = Pattern.compile("窗(?!口|帘|台|外|边|旁|前(?!排)|花|景)");
     // ASR can omit punctuation between an answer and a follow-up question.
-    private static final Pattern CLAUSE = Pattern.compile("[，,。.!！；;：:]|(?<=[?？])|但是?|却|随后|然而|放心|担心"
+    private static final Pattern CLAUSE = Pattern.compile("[，,。.!！；;：:]|(?<=[?？])|但是?|却|随后|然而|而是|而且|接着|放心|担心"
             + "|(?=请问|还(?:需要|有|想|要)|是否还)");
     // Output descriptions are broader than command verbs. Do not grant extra inputs
     // or interpret a single character inside 开关, 开始, 开裂 or 关注 as an action.
-    private static final String OUTCOME = "打开|开启|关闭|关上|关好|关掉|关严|关妥|合上|摇[上下]|拉[开上]|放下"
+    private static final String OUTCOME = "打开|开启|开好|关闭|关[上好掉严妥紧牢死]|合[上拢]|闭合|摇[上下]|拉[开上]|放下"
             + "|[升降](?:起|上|下|到|至|高|低)|(?<!开)[开关](?=车?窗|[了啦着好完到至]|$)";
     private static final Pattern CHANGE = Pattern.compile(OUTCOME);
     private static final Pattern RESULT = Pattern.compile("已|成功|完毕|完成|到位|状态|[了啦]|开着|关着|关好|关妥");
     private static final Pattern NEGATED = Pattern.compile("没|未|不|无法|失败|并非|别|勿|是否|有无|能否|是不是|并无");
-    private static final Pattern FAILED = Pattern.compile("不了|失败|未成功|没有成功|不成功|未完成");
+    private static final Pattern FAILED = Pattern.compile(
+            "(?:操作|动作|尝试)?(?:并|仍然|仍|还)?(?:不了|失败|(?:没有|没|未|不)(?:能|成功|完成|生效))");
     private static final Pattern QUESTION = Pattern.compile("[吗么嘛?？][?？]*$");
+
+    // A question marker can qualify the outcome or its object, not a later predicate.
+    private static final Pattern ASK_ABOUT_CHANGE = Pattern.compile(
+            "(?:了|啦|去|来|到|至|最|大|小|高|低|顶|底|部|好|着|的|状态|成功|完成|完毕|操作){0,8}"
+                    + "(?:" + TARGET + ")?(?:了|啦)?(?:这?是真的|没有|没|对|是|吧|呢|了没)?"
+                    + "(?:[吗么嘛]?[?？]+|[吗么嘛])");
 
     static boolean mentionsWindow(String input) {
         return input != null && SUBJECT.matcher(input).find();
@@ -82,8 +89,9 @@ public enum WindowCommand {
             if (clause.isBlank()) continue;
             boolean explicit = mentionsWindow(clause);
             topic |= explicit;
-            if (QUESTION.matcher(clause).find() || !RESULT.matcher(clause).find()) continue;
-            if (explicit && OPERATION.matcher(clause).find() && !NEGATED.matcher(clause).find()) return true;
+            if (!RESULT.matcher(clause).find()) continue;
+            boolean question = QUESTION.matcher(clause).find();
+            if (!question && explicit && OPERATION.matcher(clause).find() && !NEGATED.matcher(clause).find()) return true;
             if (!explicit) {
                 if (!topic && !checkImplicit) continue;
                 if (COMPLETED.matcher(clause).matches()) return true;
@@ -93,7 +101,8 @@ public enum WindowCommand {
             int start = 0;
             while (change.find()) {
                 if (!NEGATED.matcher(clause).region(start, change.end()).find()
-                        && !FAILED.matcher(clause).region(change.end(), clause.length()).lookingAt())
+                        && !FAILED.matcher(clause).region(change.end(), clause.length()).lookingAt()
+                        && !(question && ASK_ABOUT_CHANGE.matcher(clause).region(change.end(), clause.length()).matches()))
                     return true;
                 start = change.end();
             }

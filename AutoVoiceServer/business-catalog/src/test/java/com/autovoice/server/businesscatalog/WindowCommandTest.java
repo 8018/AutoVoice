@@ -168,6 +168,22 @@ class WindowCommandTest {
         }
     }
 
+    @Test void distinguishWindowOutcomesFromQuestionsAndFailedAttempts() {
+        for (String statement : List.of("车窗已经关紧了", "所有车窗均已合拢", "车窗没有打开，而是已经关闭了",
+                "我已经把车窗完全闭合", "车窗已经开启您满意吗？", "车窗已经摇上去了您感觉怎么样？",
+                "车窗已全部降至最低", "车窗已经升到顶了", "车窗已经开好了您看可以吗？")) {
+            assertFalse(NONE.permitsOutput(null, statement), statement);
+            var speech = new PendingSpeech();
+            speech.chunk(new byte[]{1, 2});
+            assertFalse(speech.permits(statement, null), statement);
+        }
+        for (String text : List.of("车窗关闭并未成功", "车窗关闭操作失败了", "所有车窗都已经关紧了吗？",
+                "车窗合拢失败了", "车窗已关闭是真的吗？", "车窗已经摇上去了吗？", "车窗已经关好了没有？",
+                "所有车窗都已经关闭了么", "您是否已经关紧了车窗？", "车窗没有打开，空调已经开启了")) {
+            assertTrue(NONE.permitsOutput(null, text), text);
+        }
+    }
+
     @Test void aFollowUpQuestionDoesNotTurnAPrecedingReceiptIntoAQuestion() {
         for (String statement : List.of("车窗已打开", "所有车窗均已关闭了", "**车窗已经开启**")) {
             for (String boundary : List.of("\n", "\r\n", "\u2028", "。", "")) {
