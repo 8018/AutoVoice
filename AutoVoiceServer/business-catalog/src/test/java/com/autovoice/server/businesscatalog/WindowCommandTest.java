@@ -185,6 +185,55 @@ class WindowCommandTest {
         }
     }
 
+    @Test void aFailedAttemptWithAnObjectIsNeitherAReceiptNorACommand() {
+        var open = Intent.of("1.0", "window", "power_on", Map.of(), 1, "test", null);
+        var close = Intent.of("1.0", "window", "power_off", Map.of(), 1, "test", null);
+        for (String text : List.of("打开车窗失败了", "关闭车窗的操作失败了", "打开全部车窗没有成功", "打开车窗没成功",
+                "打开左前车窗的操作并没有成功", "降下前排车窗的指令未能完成", "关上副驾驶的车窗没有成功",
+                "打开车窗失败了，重试也没有成功", "打开全部车窗失败了，新闻播放已经完成",
+                "关闭两扇后排车窗的操作失败了", "打开所有车窗都没成功", "打开左前的车窗失败了", "打开车窗的操作执行失败了",
+                "打开车窗的操作已经失败了", "打开车窗已失败", "关闭车窗再次失败了", "打开车窗的尝试最终没有成功",
+                "打开前排的车窗失败了", "打开所有车窗的操作还是失败了", "打开车窗没成功现在车窗也没有关上",
+                "打开后排车窗的尝试仍然失败了", "开窗失败了", "打开车窗失败了，新闻发布会已经开始了")) {
+            assertEquals(NONE, from(text), text);
+            assertFalse(OPEN.permitsOutput(open, text), text);
+            assertFalse(CLOSE.permitsOutput(close, text), text);
+            assertTrue(NONE.permitsOutput(null, text), text);
+            var speech = new PendingSpeech();
+            speech.chunk(new byte[]{1, 2});
+            speech.text(text, true);
+            assertTrue(speech.permits(text, null), text);
+        }
+    }
+
+    @Test void anObjectCanPrecedeAQuestionAboutTheAttempt() {
+        for (String text : List.of("打开四扇车窗的操作完成了吗？", "打开车窗的操作成功了吗？", "关闭车窗的操作已经成功了吗？",
+                "打开车窗失败了，重试后成功了吗？", "打开车窗没成功车窗操作已经成功了吗？",
+                "打开车窗失败了车窗已经关闭了吗？", "关闭后排车窗的指令完成了吗？", "打开车窗的操作失败了吗？")) {
+            assertTrue(NONE.permitsOutput(null, text), text);
+            assertFalse(NONE.permitsOutput(null, text + "已经打开了"), text);
+        }
+    }
+
+    @Test void aFailedPredicateCannotMaskAnotherReceipt() {
+        for (String text : List.of("打开车窗没成功现在已经关闭了", "打开车窗失败了重试后已关好", "打开车窗失败了车窗已关闭",
+                "打开车窗的操作已经失败了但已关闭", "关闭车窗再次失败了重试后已成功",
+                "打开四扇车窗没有成功现在已经关闭了", "关闭前排车窗也没成功，现已打开",
+                "关闭车窗失败了随后已打开", "打开车窗失败了，重试后已关好", "打开车窗失败了，操作已经成功",
+                "打开车窗失败了车窗操作已完成", "车窗操作已成功关闭车窗失败了", "打开车窗没成功，重试成功了",
+                "打开车窗失败了但现已成功", "打开车窗失败了，重试后成功了", "打开车窗失败了重试后成功了",
+                "打开车窗失败了。指令已完成", "打开车窗失败了重试成功了", "打开车窗失败了重试后操作已完成",
+                "打开车窗失败了重试成功了您满意吗？", "打开车窗失败了，车窗操作已完成您满意吗？",
+                "打开车窗失败了，重试后成功了您满意吗？", "打开车窗没成功。已经关好了", "打开车窗失败了，已关闭您满意吗？",
+                "车窗已经打开了关闭车窗的操作失败了", "车窗已关闭。打开车窗没成功", "打开车窗没成功，已为您关好了")) {
+            assertFalse(NONE.permitsOutput(null, text), text);
+            var speech = new PendingSpeech();
+            speech.chunk(new byte[]{1, 2});
+            speech.text(text, true);
+            assertFalse(speech.permits("好的", null), text);
+        }
+    }
+
     @Test void aFollowUpQuestionDoesNotTurnAPrecedingReceiptIntoAQuestion() {
         for (String statement : List.of("车窗已打开", "所有车窗均已关闭了", "**车窗已经开启**")) {
             for (String boundary : List.of("\n", "\r\n", "\u2028", "。", "")) {

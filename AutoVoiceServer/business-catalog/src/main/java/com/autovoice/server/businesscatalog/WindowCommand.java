@@ -60,14 +60,19 @@ public enum WindowCommand {
     private static final Pattern CHANGE = Pattern.compile(OUTCOME);
     private static final Pattern RESULT = Pattern.compile("已|成功|完毕|完成|到位|状态|[了啦]|开着|关着|关好|关妥");
     private static final Pattern NEGATED = Pattern.compile("没|未|不|无法|失败|并非|别|勿|是否|有无|能否|是不是|并无");
-    private static final Pattern FAILED = Pattern.compile(
-            "(?:操作|动作|尝试)?(?:并|仍然|仍|还)?(?:不了|失败|(?:没有|没|未|不)(?:能|成功|完成|生效))");
+    // Match only the object and qualifiers of this predicate. An arbitrary gap
+    // before a failure could swallow a separate successful action.
+    private static final String ATTEMPT = "(?:(?:[一二两三四1-4]扇)?(?:[前后]排的?|[左右]?[前后]的)?"
+            + TARGET + ")?(?:的?(?:操作|动作|尝试|指令))?";
+    private static final Pattern FAILED = Pattern.compile(ATTEMPT
+            + "[也都均又]?(?:并|仍然|仍|还是|还|已(?:经)?|再次|最终)?(?:执行)?"
+            + "(?:不了|失败|(?:没有|没|未|不)(?:能(?:成功|完成|生效)?|成功|完成|生效))[了啦]?");
     private static final Pattern QUESTION = Pattern.compile("[吗么嘛?？][?？]*$");
 
     // A question marker can qualify the outcome or its object, not a later predicate.
     private static final Pattern ASK_ABOUT_CHANGE = Pattern.compile(
             "(?:了|啦|去|来|到|至|最|大|小|高|低|顶|底|部|好|着|的|状态|成功|完成|完毕|操作){0,8}"
-                    + "(?:" + TARGET + ")?(?:了|啦)?(?:这?是真的|没有|没|对|是|吧|呢|了没)?"
+                    + ATTEMPT + "(?:(?:已(?:经)?)?(?:成功|完成|完毕))?(?:了|啦)?(?:这?是真的|没有|没|对|是|吧|呢|了没)?"
                     + "(?:[吗么嘛]?[?？]+|[吗么嘛])");
 
     static boolean mentionsWindow(String input) {
@@ -75,13 +80,31 @@ public enum WindowCommand {
     }
 
     private static final Pattern IMPLIED = Pattern.compile(
-            "(?:好[的嘞]?|我|已经是|已经|现在|[已现均都替帮为给您你又再]|全部|完全|成功|处于){0,10}"
+            "(?:重试后|好[的嘞]?|我|已经是|已经|现在|[已现均都替帮为给您你又再]|全部|完全|成功|处于){0,10}"
                     + "(?:" + OUTCOME + ")(?:来|去|顶|底|顶部|底部|状态|成功|完毕|完成)?[了啦]?");
 
     private static final Pattern OPERATION = Pattern.compile(
-            "(?:操作|指令|控制|执行|处理|办)(?:已(?:经)?)?(?:成功|完成|完毕|好了)|完成.{0,12}窗操作");
+            "(?:操作|指令|控制|执行|处理|办|重试)(?:已(?:经)?)?(?:成功|完成|完毕|好了)|完成.{0,12}窗操作");
     private static final Pattern COMPLETED = Pattern.compile(
             "(?:好的?|我|已经|现在|[已现替帮为给您你]|成功){0,8}(?:执行|操作|处理|办)(?:好|完成|完毕|成功)?[了啦]?");
+
+    // A bare "now succeeded" can refer back to a stated window attempt. Only
+    // accept that interpretation for a complete continuation with no new subject.
+    private static final Pattern CONTINUATION = Pattern.compile(
+            "(?:重试后?|现在|现|已(?:经)?|指令|操作|执行|终于|再次){0,6}(?:成功|完成|完毕)[了啦]?");
+
+    private static boolean claimsContinuation(String clause, int start, int end, boolean question) {
+        var result = CONTINUATION.matcher(clause).region(start, end);
+        if (!question) return result.matches();
+        return result.lookingAt() && !ASK_ABOUT_CHANGE.matcher(clause).region(result.end(), end).matches();
+    }
+
+    private static boolean claimsOperation(String clause, int start, int end, boolean question) {
+        if (start > 0 && claimsContinuation(clause, start, end, question)) return true;
+        var operation = OPERATION.matcher(clause).region(start, end);
+        return operation.find() && !NEGATED.matcher(clause).region(start, end).find()
+                && !(question && ASK_ABOUT_CHANGE.matcher(clause).region(operation.end(), end).matches());
+    }
 
     private static boolean claims(String text, boolean checkImplicit) {
         boolean topic = false;
@@ -91,9 +114,9 @@ public enum WindowCommand {
             topic |= explicit;
             if (!RESULT.matcher(clause).find()) continue;
             boolean question = QUESTION.matcher(clause).find();
-            if (!question && explicit && OPERATION.matcher(clause).find() && !NEGATED.matcher(clause).find()) return true;
             if (!explicit) {
                 if (!topic && !checkImplicit) continue;
+                if (topic && claimsContinuation(clause, 0, clause.length(), question)) return true;
                 if (COMPLETED.matcher(clause).matches()) return true;
                 // Test an implied predicate before the question suffix just as for an
                 // explicit subject. A follow-up question cannot mask a completed change.
@@ -101,14 +124,24 @@ public enum WindowCommand {
                 if (!(question ? implied.lookingAt() : implied.matches())) continue;
             }
             var change = CHANGE.matcher(clause);
+            var failed = FAILED.matcher(clause);
+            int segment = 0;
             int start = 0;
             while (change.find()) {
+                if (failed.region(change.end(), clause.length()).lookingAt()) {
+                    // ASR may join two predicates without punctuation. Consume the
+                    // failure so its negation cannot qualify the next change.
+                    if (claimsOperation(clause, segment, change.start(), false)) return true;
+                    segment = failed.end();
+                    start = segment;
+                    continue;
+                }
                 if (!NEGATED.matcher(clause).region(start, change.end()).find()
-                        && !FAILED.matcher(clause).region(change.end(), clause.length()).lookingAt()
                         && !(question && ASK_ABOUT_CHANGE.matcher(clause).region(change.end(), clause.length()).matches()))
                     return true;
                 start = change.end();
             }
+            if (explicit && claimsOperation(clause, segment, clause.length(), question)) return true;
         }
         return false;
     }
