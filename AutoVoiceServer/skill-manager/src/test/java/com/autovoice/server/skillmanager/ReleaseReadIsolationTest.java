@@ -5,7 +5,11 @@ import static org.junit.jupiter.api.Assertions.*;
 
 import com.autovoice.server.contracts.skill.RuntimeManifest;
 import java.util.*;
+import java.util.concurrent.*;
+import java.util.concurrent.atomic.AtomicBoolean;
 import org.junit.jupiter.api.Test;
+import org.junit.jupiter.params.ParameterizedTest;
+import org.junit.jupiter.params.provider.ValueSource;
 import org.springframework.web.server.ResponseStatusException;
 
 class ReleaseReadIsolationTest extends SkillPlatformReleaseFixture {
@@ -237,5 +241,89 @@ class ReleaseReadIsolationTest extends SkillPlatformReleaseFixture {
         assertEquals(409, rejected.getStatusCode().value());
         assertThrows(ResponseStatusException.class, () -> service.refreshReceipts(desired.releaseSeq()));
         assertEquals(0, service.activeReleaseSeq());
+    }
+
+    // Hold only the GET's response. Commands and other reads must remain free to use the same client.
+    private <T> T whileObserving(Callable<T> query, Runnable command) throws Exception {
+        var entered = new CountDownLatch(1);
+        var resume = new CountDownLatch(1);
+        var first = new AtomicBoolean(true);
+        runtime.beforeReturn = () -> {
+            if (!first.compareAndSet(true, false)) return;
+            entered.countDown();
+            try { assertTrue(resume.await(30, TimeUnit.SECONDS)); }
+            catch (InterruptedException ex) { throw new AssertionError(ex); }
+        };
+        try (var pool = Executors.newFixedThreadPool(2)) {
+            var pending = pool.submit(query);
+            try {
+                assertTrue(entered.await(10, TimeUnit.SECONDS), "query did not reach runtime");
+                pool.submit(command).get(8, TimeUnit.SECONDS);
+            } finally {
+                resume.countDown();
+                runtime.beforeReturn = () -> {};
+            }
+            return pending.get(10, TimeUnit.SECONDS);
+        }
+    }
+
+    @ParameterizedTest
+    @ValueSource(booleans = {true, false})
+    void slowObservationDoesNotSerializeReceiptsOrAttachStaleHealth(boolean list) throws Exception {
+        setupWeatherSkill();
+        confirm(WEATHER, "one");
+        var desired = service.desiredManifest();
+        receipts(desired, desired);
+        var observed = whileObserving(() -> list ? service.releases().getFirst() : service.release(1),
+                this::activate);
+        assertEquals("active", observed.status());
+        assertEquals("unverified", observed.liveHealth().state());
+        assertTrue(observed.liveHealth().targets().stream().allMatch(t -> t.ackSeq() == 0));
+        assertEquals("active", service.release(1).liveHealth().state());
+        assertEquals(store.release(1).events(), observed.events());
+    }
+
+    @ParameterizedTest
+    @ValueSource(booleans = {true, false})
+    void rolloverDuringObservationKeepsHealthOffHistoryAndNewHead(boolean list) throws Exception {
+        var initial = service.activeManifest();
+        setupWeatherSkill();
+        confirm(WEATHER, "one");
+        receipts(service.desiredManifest(), initial);
+        assertEquals("partial", service.refreshReceipts(1).status());
+        var result = whileObserving(() -> list ? service.releases() : List.of(service.release(1)),
+                () -> service.recoverRelease(1, new RecoverRequest(true, "restore", "admin", "session")));
+        if (list) {
+            assertEquals(2, result.getFirst().seq());
+            assertEquals("unverified", result.getFirst().liveHealth().state());
+            assertEquals("", result.getFirst().liveHealth().availableBuild());
+        }
+        assertEquals(store.release(1), result.getLast());
+        runtime.beforeReturn = () -> fail("historical detail must be local");
+        assertEquals(result.getLast(), service.release(1));
+    }
+
+    @Test void stableSequenceDoesNotPermitStaleMembersOrRevocationState() throws Exception {
+        setupWeatherSkill();
+        confirm(WEATHER, "one");
+        activate();
+        var original = store.release(1);
+        var members = runtime.configuredInstances;
+        var drift = whileObserving(() -> service.release(1), () -> runtime.configuredInstances = List.of("gw-west"));
+        assertTrue(drift.liveHealth().anomalies().contains("membership_changed"));
+        assertTrue(drift.liveHealth().targets().stream().allMatch(target -> target.ackSeq() == 0));
+        runtime.configuredInstances = members;
+        var stale = whileObserving(() -> service.releases().getFirst(),
+                () -> service.revokeCredential("amap-maps", "admin", "s"));
+        assertEquals(original, store.release(1));
+        assertEquals("unverified", stale.liveHealth().state());
+        assertEquals("", stale.liveHealth().availableBuild());
+        assertEquals("", stale.liveHealth().recoveryBuild());
+    }
+
+    @Test void emptyOrUnknownReleaseDoesNotPollInstances() {
+        runtime.beforeReturn = () -> fail("no release to observe");
+        assertTrue(service.releases().isEmpty());
+        assertThrows(ResponseStatusException.class, () -> service.release(99));
     }
 }

@@ -1,4 +1,9 @@
-package com.autovoice.server.gateway;
+package com.autovoice.server.app.gateway;
+
+import com.autovoice.server.gateway.ConnectionQuota;
+import com.autovoice.server.gateway.GatewayProbe;
+import com.autovoice.server.gateway.GatewayOptions;
+import com.autovoice.server.gateway.VoiceGatewayHandler;
 import com.autovoice.server.contracts.tools.ToolExecutionTraits;
 import com.autovoice.server.contracts.tools.FunctionTool;
 import com.autovoice.server.businesscatalog.speech.OperationSink;
@@ -40,8 +45,6 @@ import org.springframework.web.socket.WebSocketSession;
 import org.springframework.web.socket.config.annotation.*;
 import org.springframework.web.socket.handler.WebSocketHandlerDecorator;
 
-import org.springframework.test.util.ReflectionTestUtils;
-
 import javax.net.ssl.*;
 import java.io.IOException;
 import java.net.InetAddress;
@@ -69,7 +72,7 @@ class InviteJointWssTest implements VoiceAccess {
     static Path key;
     static OkHttpClient client;
     final Map<String, DeviceIdentity> tickets = new ConcurrentHashMap<>();
-    final Map<String, GatewayConnection> states = new ConcurrentHashMap<>();
+    final Map<String, GatewayProbe> states = new ConcurrentHashMap<>();
     final SessionRegistry registry = new SessionRegistry();
     final ConnectionQuota quota = new ConnectionQuota(1);
     final MockWebServer upstream = new MockWebServer();
@@ -153,8 +156,8 @@ class InviteJointWssTest implements VoiceAccess {
             @Override public void handleMessage(WebSocketSession s, org.springframework.web.socket.WebSocketMessage<?> m)
                     throws Exception {
                 super.handleMessage(s, m);
-                var state = gateway.handshake().connection(s);
-                if (state != null && state.ctx != null) states.put(state.ctx.sessionId(), state);
+                var state = GatewayProbe.connection(gateway, s);
+                if (state != null && state.sessionId() != null) states.put(state.sessionId(), state);
                 frames.incrementAndGet();
             }
         };
@@ -286,15 +289,15 @@ class InviteJointWssTest implements VoiceAccess {
         var state = states.get(a.sid);
         assertEquals("DEVICE_REVOKED", a.closed.get(5, SECONDS));
         long closed = System.nanoTime();
-        until(() -> state.closed && state.independent.isEmpty() && state.travelReady.isEmpty()
-                && state.routePreviewPending.get() == null && http.dispatcher().runningCallsCount() == 0
+        until(() -> state.closed() && state.independentEmpty() && state.travelReadyEmpty()
+                && !state.previewPending() && http.dispatcher().runningCallsCount() == 0
                 && gateway.drainStatus().get("producers").equals(0));
         long elapsed = System.nanoTime() - commit;
         System.out.printf("closeMs=%d releasedByMs=%d calls=0 producers=0 handles=0%n",
                 NANOSECONDS.toMillis(closed - commit), NANOSECONDS.toMillis(elapsed));
         assertTrue(elapsed < SECONDS.toNanos(5));
         assertNull(registry.get(a.sid));
-        assertNull(state.beginIndependent("late"));
+        assertFalse(state.beginIndependent("late"));
         assertTrue(a.inbox.isEmpty());
         assertFalse(b.closed.isDone());
         assertEquals(1, quota.activeFor(other.memberId()));
@@ -511,17 +514,11 @@ class InviteJointWssTest implements VoiceAccess {
     void travelReplay(int duplicates) throws Exception {
         threeRounds();
         var state = states.get(a.sid);
-        var permit = new TurnOutputPermit("travel", "s");
-        var ops = new GatewayConnection.Operations(state);
-        var ref = new TurnRef(state.epoch, "travel", "s", null, 2);
-        var link = (GatewayDownlink) ReflectionTestUtils.getField(gateway, "downlink");
-        var completion = new TurnCompletion(state, ref, permit, link, false);
-        state.owners.put(ref, new GatewayConnection.Owner(state.ctx, permit, completion, ops));
         upstream.enqueue(new MockResponse().setSocketPolicy(SocketPolicy.NO_RESPONSE));
         var starts = new AtomicInteger();
         var call = http.newCall(new Request.Builder().url(url("/travel")).build());
         // Inject only the prepared guide. Every start frame goes through the wire and the actual gateway.
-        assertTrue(ops.prepareTravel(new OperationSink.Travel() {
+        try (var replay = state.travelReplay(new OperationSink.Travel() {
             @Override public com.autovoice.server.contracts.cost.CostLedger.Quote firstQuote() { return ProviderPricing.TRAVEL; }
             public CompletionStage<Void> admit() {
                 starts.incrementAndGet();
@@ -531,39 +528,18 @@ class InviteJointWssTest implements VoiceAccess {
                 });
             }
             public void cancel() { call.cancel(); }
-        }, () -> state.travelReady.put("travel", permit)));
-        var payload = Map.of("utteranceId", "travel", "segmentId", "s");
-        var timer = (ScheduledThreadPoolExecutor) ReflectionTestUtils.getField(gateway, "scheduler");
-        // Keep the real shared queue. Count only handles created for this operation,
-        // including any duplicate that has already been cancelled or dequeued.
-        var alarms = new CopyOnWriteArrayList<ScheduledFuture<?>>();
-        var observer = new ScheduledThreadPoolExecutor(1) {
-            @Override public ScheduledFuture<?> schedule(Runnable task, long delay, TimeUnit unit) {
-                var handle = timer.schedule(task, delay, unit);
-                if (task instanceof GatewayStreamEndpoint.TravelTimeout timeout && timeout.operations() == ops)
-                    alarms.add(handle);
-                return handle;
-            }
-            @Override public <V> ScheduledFuture<V> schedule(Callable<V> task, long delay, TimeUnit unit) {
-                return timer.schedule(task, delay, unit);
-            }
-            @Override public boolean remove(Runnable job) { return timer.remove(job); }
-        };
-        ReflectionTestUtils.setField(gateway.streamEndpoint(), "scheduler", observer);
-        try {
-            replayWithLateCleanup(duplicates, timer, state, payload, starts, call, alarms);
-        } finally {
-            ReflectionTestUtils.setField(gateway.streamEndpoint(), "scheduler", timer);
-            observer.shutdownNow();
+        })) {
+            assertTrue(replay.prepared());
+            var payload = Map.of("utteranceId", "travel", "segmentId", "s");
+            replayWithLateCleanup(duplicates, replay.timer(), state, payload, starts, call, replay.alarms());
         }
     }
 
-    private void replayWithLateCleanup(int duplicates, ScheduledThreadPoolExecutor timer, GatewayConnection state,
+    private void replayWithLateCleanup(int duplicates, ScheduledThreadPoolExecutor timer, GatewayProbe state,
             Map<String, String> payload, AtomicInteger starts, okhttp3.Call call,
             List<ScheduledFuture<?>> alarms) throws Exception {
         var existing = Set.copyOf(timer.getQueue());
-        var retention = (GatewayTurnRetention) ReflectionTestUtils.getField(gateway.turnCoordinator(), "retention");
-        retention.schedulePermitCleanup(state, new TurnRef(state.epoch, "previous", "s", null, 1));
+        state.schedulePreviousCleanup();
         var unrelated = timer.getQueue().stream().filter(job -> !existing.contains(job)).toList();
         assertFalse(unrelated.isEmpty());
         int before = frames.get();

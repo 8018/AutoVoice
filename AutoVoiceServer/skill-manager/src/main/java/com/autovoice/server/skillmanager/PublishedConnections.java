@@ -28,7 +28,19 @@ record PublishedConnections(SkillPlatformStore store) {
     }
 
     static String key(RuntimeManifest manifest) {
-        return "platform_connection_pins_" + manifest.releaseSeq() + "_" + manifest.releaseId();
+        return key(manifest.releaseSeq(), manifest.releaseId());
+    }
+
+    private static String key(long seq, String releaseId) {
+        return "platform_connection_pins_" + seq + "_" + releaseId;
+    }
+
+    /** The release can stay put while its published connections change availability. */
+    record Version(String pins, Map<String, Long> revokedThrough) {}
+
+    Version version(long seq, String releaseId) {
+        store.legacy().requireTransaction();
+        return new Version(store.setting(key(seq, releaseId), null), store.revocationWatermarks());
     }
 
     List<SkillConfig> resolve(RuntimeManifest manifest, Map<String, Long> revokedThrough) {

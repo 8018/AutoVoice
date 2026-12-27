@@ -15,7 +15,7 @@ dependencies {
     testImplementation(libs.jackson.datatype.jsr310)
 }
 
-sourceSets.test { resources.srcDir("../../shared/fixtures") }
+apply(from = rootProject.file("../shared/resource-bundles.gradle"))
 
 tasks.test {
     useJUnitPlatform()

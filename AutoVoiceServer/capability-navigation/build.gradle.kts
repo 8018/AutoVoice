@@ -1,4 +1,5 @@
 plugins {
+    `java-test-fixtures`
     `java-library`
     alias(libs.plugins.spring.dependency.management)
 }
@@ -14,6 +15,8 @@ dependencyManagement {
 }
 
 dependencies {
+    testFixturesImplementation(libs.okhttp)
+    testFixturesImplementation(libs.jackson.databind)
     api(project(":business-catalog"))
     implementation(project(":contracts-invite"))
     api(project(":contracts"))

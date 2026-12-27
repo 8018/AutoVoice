@@ -1,4 +1,8 @@
-package com.autovoice.server.gateway;
+package com.autovoice.server.app.gateway;
+
+import com.autovoice.server.gateway.GatewayProbe;
+import com.autovoice.server.gateway.GatewayOptions;
+import com.autovoice.server.gateway.VoiceGatewayHandler;
 import com.autovoice.server.contracts.asr.StreamingAsrSession;
 import com.autovoice.server.contracts.asr.StreamingAsrProvider;
 import com.autovoice.server.contracts.asr.AsrProvider;
@@ -136,18 +140,18 @@ class AnonymousCaptureTest {
         try (var hybrid = new HybridBusinessChatSpeechProvider(asr, model, classic, null, travel);
              var handler = gateway(hybrid)) {
             var client = new Client(handler, "");
-            var state = handler.handshake().connection(client.socket);
+            var state = GatewayProbe.connection(handler, client.socket);
             client.record("old", explicit, new byte[]{1, 2});
             assertEquals(fallback ? 1 : 0, starts.get());
             client.text("new", "新的文本");
-            assertEquals(!explicit, state.anonymous != null);
+            assertEquals(!explicit, state.hasAnonymous());
             int beforeEnd = client.frames.size();
             var end = new HashMap<String, Object>(Map.of("sessionId", client.sid, "durationMs", 640));
             if (tagged) end.put("segmentId", "old");
             client.send("audio_end", end);
             client.send("audio_end", end);
             // Drain late-end work before sending the next text, even on the vulnerable implementation.
-            state.connExecutor.submit(() -> {}).get(3, TimeUnit.SECONDS);
+            state.executor().submit(() -> {}).get(3, TimeUnit.SECONDS);
             assertEquals(0, recognitions.get());
             assertEquals(List.of("新的文本"), prepared);
             var sessions = hybrid.getClass().getDeclaredField("chatSessions");
@@ -155,13 +159,13 @@ class AnonymousCaptureTest {
             assertTrue(((Map<?, ?>) sessions.get(hybrid)).isEmpty());
             assertTrue(client.frames.stream().skip(beforeEnd).noneMatch(f ->
                     "old".equals(f.at("/payload/segmentId").asText())));
-            assertNull(state.capture);
-            assertNull(state.anonymous);
-            assertTrue(state.travelReady.isEmpty());
-            var slots = state.turns.snapshot();
-            assertNull(slots.recording());
-            assertNull(slots.processing());
-            assertNull(slots.queued());
+            assertFalse(state.hasCapture());
+            assertFalse(state.hasAnonymous());
+            assertTrue(state.travelReadyEmpty());
+            var slots = state.snapshot();
+            assertFalse(slots.recording());
+            assertFalse(slots.processing());
+            assertFalse(slots.queued());
             client.text("last", "继续");
             assertEquals(List.of("新的文本", "继续"), calls);
             assertEquals(calls, prepared);
@@ -187,19 +191,19 @@ class AnonymousCaptureTest {
         try (var hybrid = new HybridBusinessChatSpeechProvider(asr, model, new ClassicOnlineSpeechProvider(asr, model));
              var handler = gateway(hybrid)) {
             var client = new Client(handler, "");
-            var state = handler.handshake().connection(client.socket);
+            var state = GatewayProbe.connection(handler, client.socket);
             client.record("old", false, new byte[]{1, 2});
             client.sendText("new", "新的文本");
             assertTrue(entered.await(3, TimeUnit.SECONDS));
-            var slots = state.turns.snapshot();
-            assertEquals("new", slots.processing().segmentId());
-            assertNull(slots.recording());
-            assertNull(slots.queued());
+            var slots = state.snapshot();
+            assertEquals("new", slots.processingSegmentId());
+            assertFalse(slots.recording());
+            assertFalse(slots.queued());
             client.send("audio_end", Map.of("sessionId", client.sid, "durationMs", 640, "segmentId", "old"));
-            assertEquals(slots, state.turns.snapshot());
+            assertEquals(slots, state.snapshot());
             assertTrue(pending.complete(Reply.ofText("正常回复")));
             await().until(() -> client.replies("new") == 1);
-            state.connExecutor.submit(() -> {}).get(3, TimeUnit.SECONDS);
+            state.executor().submit(() -> {}).get(3, TimeUnit.SECONDS);
             assertEquals(0, recognitions.get());
         }
     }
@@ -216,23 +220,23 @@ class AnonymousCaptureTest {
         try (var hybrid = new HybridBusinessChatSpeechProvider(asr, model, new ClassicOnlineSpeechProvider(asr, model));
              var handler = gateway(hybrid)) {
             var first = new Client(handler, "");
-            var state = handler.handshake().connection(first.socket);
+            var state = GatewayProbe.connection(handler, first.socket);
             first.record("old", false, new byte[]{1, 2});
             first.text("new", "新的文本");
-            assertNotNull(state.anonymous);
+            assertTrue(state.hasAnonymous());
             var stale = Map.of("sessionId", first.sid, "durationMs", 640, "segmentId", "old");
             if (disconnect) {
                 handler.afterConnectionClosed(first.socket, CloseStatus.NORMAL);
-                assertNull(state.anonymous);
+                assertFalse(state.hasAnonymous());
                 first.send("audio_end", stale);
             }
             var current = disconnect ? new Client(handler, first.sid) : first;
             assertEquals(first.sid, current.sid);
             current.record("fresh", true, new byte[]{3, 4});
-            assertNull(state.anonymous);
+            assertFalse(state.hasAnonymous());
             current.send("audio_end", stale);
-            var active = handler.handshake().connection(current.socket);
-            assertEquals("fresh", active.capture.ref.segmentId());
+            var active = GatewayProbe.connection(handler, current.socket);
+            assertEquals("fresh", active.captureSegmentId());
             current.send("audio_end", Map.of("sessionId", current.sid, "durationMs", 640, "segmentId", "fresh"));
             await().until(() -> current.replies("fresh") == 1);
             assertEquals(1, recognized.size());

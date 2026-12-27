@@ -43,6 +43,7 @@ final class ManagerReadBoundaryTest {
         private final Map<String, ClassNode> types = new HashMap<>();
         private final Map<Method, Set<Method>> graph = new HashMap<>();
         private final Set<Method> roots = new HashSet<>();
+        private final Set<Method> locking = new HashSet<>();
 
         ReadGraph(List<ClassNode> classes) {
             classes.forEach(type -> types.put(type.name, type));
@@ -51,8 +52,13 @@ final class ManagerReadBoundaryTest {
                     var origin = new Method(type.name, method.name, method.desc);
                     if (readMapping(method.visibleAnnotations, new HashSet<>())) roots.add(origin);
                     var calls = graph.computeIfAbsent(origin, ignored -> new HashSet<>());
+                    if ((method.access & Opcodes.ACC_SYNCHRONIZED) != 0) locking.add(origin);
                     for (var op : method.instructions) {
+                        if (op.getOpcode() == Opcodes.MONITORENTER) locking.add(origin);
                         if (op instanceof MethodInsnNode call) {
+                            if (call.owner.startsWith("java/util/concurrent/locks/")
+                                    && Set.of("lock", "lockInterruptibly", "tryLock", "writeLock", "readLock")
+                                            .contains(call.name)) locking.add(origin);
                             if (call.owner.equals("java/sql/Statement") && call.name.equals("execute")
                                     && op.getPrevious() instanceof LdcInsnNode arg
                                     && Set.of("PRAGMA busy_timeout=5000", "PRAGMA query_only=ON").contains(arg.cst)) continue;
@@ -139,8 +145,31 @@ final class ManagerReadBoundaryTest {
         }
 
         void check(String name) {
-            assertReadOnly(graph, roots.stream().filter(m -> name == null || m.name.equals(name))
-                    .collect(java.util.stream.Collectors.toSet()));
+            var selected = roots.stream().filter(m -> name == null || m.name.equals(name))
+                    .collect(java.util.stream.Collectors.toSet());
+            assertReadOnly(graph, selected);
+            // A helper reachable with and without the lock must be checked in both contexts.
+            record Step(Method method, boolean held) {}
+            var visited = new HashSet<Step>();
+            var queue = new ArrayDeque<Step>();
+            selected.forEach(root -> queue.add(new Step(root, false)));
+            while (!queue.isEmpty()) {
+                var step = queue.remove();
+                if (!visited.add(step)) continue;
+                boolean held = step.held || locking.contains(step.method);
+                for (var target : graph.getOrDefault(step.method, Set.of())) {
+                    if (held && remote(target)) fail("[ARCH-GUARD-S24] " + step.method + " -> " + target
+                            + " Remediation: move gateway polling out of locking read methods, then recheck the snapshot.");
+                    queue.add(new Step(target, held));
+                }
+            }
+        }
+
+        private static boolean remote(Method method) {
+            return (method.owner.endsWith("/RuntimeManifestClient") && !method.name.equals("instanceIds")
+                        && !method.name.startsWith("<"))
+                    || (method.owner.equals("okhttp3/Call") && Set.of("execute", "enqueue").contains(method.name))
+                    || (method.owner.equals("java/net/http/HttpClient") && method.name.startsWith("send"));
         }
     }
 
@@ -166,6 +195,35 @@ final class ManagerReadBoundaryTest {
         }
         assertTrue(violations.isEmpty(), "[ARCH-GUARD-S24] " + violations
                 + " Remediation: move writes, publication and notifications to an explicit command.");
+    }
+
+    static class PollRoutes {
+        okhttp3.Call call;
+        void poll() throws java.io.IOException { call.execute(); }
+        @org.springframework.web.bind.annotation.GetMapping
+        void unlocked() throws java.io.IOException { poll(); }
+        @org.springframework.web.bind.annotation.GetMapping
+        synchronized void synchronizedMethod() throws java.io.IOException { poll(); }
+        @org.springframework.web.bind.annotation.GetMapping
+        void block() throws java.io.IOException { synchronized (this) { poll(); } }
+        @org.springframework.web.bind.annotation.GetMapping
+        void explicit(java.util.concurrent.locks.Lock lock) throws java.io.IOException {
+            lock.lock();
+            try { poll(); } finally { lock.unlock(); }
+        }
+    }
+
+    @Test void getMethodsMustNotSerializeRemoteObservations() throws Exception {
+        var type = new ClassNode();
+        try (var in = PollRoutes.class.getResourceAsStream("/" + Type.getInternalName(PollRoutes.class) + ".class")) {
+            new ClassReader(in).accept(type, 0);
+        }
+        var graph = new ReadGraph(List.of(type));
+        graph.check("unlocked");
+        for (var method : List.of("block", "synchronizedMethod", "explicit")) {
+            var failure = assertThrows(AssertionError.class, () -> graph.check(method));
+            assertTrue(failure.getMessage().contains("Call.execute"));
+        }
     }
 
     interface Query { void load() throws java.sql.SQLException; }

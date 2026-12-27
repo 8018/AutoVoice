@@ -3,8 +3,48 @@ import os
 from pathlib import Path
 import subprocess
 import tempfile
+from zipfile import ZipFile
 
 ROOT = Path(__file__).resolve().parents[1]
+
+
+def check_resource_mounts():
+    server = ROOT / "AutoVoiceServer"
+    wrapper = server / ("gradlew.bat" if os.name == "nt" else "gradlew")
+    subprocess.run([str(wrapper), ":climate-domain:jar", ":gateway:processTestResources"], cwd=server, check=True)
+    schema = "climate-actions.schema.json"
+    with ZipFile(server / "climate-domain/build/libs/climate-domain.jar") as jar:
+        if ([name for name in jar.namelist() if name.endswith(".json")] != [schema]
+                or jar.read(schema) != (ROOT / "shared/contracts" / schema).read_bytes()):
+            raise AssertionError("Only the original climate schema belongs in the production JAR")
+    for bundle in ("fixtures", "contracts"):
+        source = ROOT / "shared" / bundle
+        for resource in source.rglob("*"):
+            if resource.is_file() and resource.suffix in {".json", ".md"}:
+                output = server / "gateway/build/resources/test" / resource.relative_to(source)
+                if output.read_bytes() != resource.read_bytes():
+                    raise AssertionError(f"Gateway resource drift: {resource}")
+
+    for build, module, sets in [
+        ("AutoVoiceServer", "climate-domain", "target.sourceSets.main"),
+        ("AutoVoice", "app", "target.android.sourceSets.test"),
+    ]:
+        (ROOT / build / module / "build/generated").mkdir(parents=True, exist_ok=True)
+        check(build, module,
+              f"{sets}.resources.srcDir(target.provider {{ target.rootProject.file('../shared/fixtures') }})",
+              "ARCH-GUARD-B06")
+
+    # Neither a direct copy nor a provider changing after the initial scan may bypass ownership.
+    check("AutoVoiceServer", "climate-domain",
+          "target.tasks.processTestResources.from(target.rootProject.file('../shared/contracts'))",
+          "ARCH-GUARD-B06")
+    check("AutoVoiceServer", "climate-domain", """
+        def dir = duplicate
+        target.sourceSets.test.resources.srcDir(target.provider { dir })
+        target.rootProject.tasks.named('verifySourceOwnership').configure {
+            doLast { dir = target.rootProject.file('../shared/fixtures') }
+        }
+    """, "ARCH-GUARD-B06")
 
 
 def check(build, module, script, expected, header="package com.autovoice.safety;", compile_task=False,
@@ -37,7 +77,27 @@ gradle.projectsEvaluated {
         print(build, expected, "rejected")
 
 
+def check_test_packages():
+    for build, module in [("AutoVoiceServer", "navigation-domain"), ("AutoVoice", "voice-core")]:
+        (ROOT / build / module / "build/generated").mkdir(parents=True, exist_ok=True)
+        # Test code has the same package owner as production. Include task-only inputs.
+        check(build, module, "target.sourceSets.test.java.srcDir(duplicate)", "ARCH-GUARD-B05")
+        check(build, module, "target.tasks.named('compileTestJava').get().source(duplicate)", "ARCH-GUARD-B05")
+    for build, module in [("AutoVoiceServer", "gateway"), ("AutoVoice", "app")]:
+        (ROOT / build / module / "build/generated").mkdir(parents=True, exist_ok=True)
+    # This package exists only in :contracts test fixtures.
+    check("AutoVoiceServer", "gateway", "target.sourceSets.test.java.srcDir(duplicate)",
+          "ARCH-GUARD-B05", header="package com.autovoice.server.contracts.testing;")
+    check("AutoVoiceServer", "gateway", "target.sourceSets.testFixtures.java.srcDir(duplicate)",
+          "ARCH-GUARD-B05", header=r"package com.autovoice.server.\u0074elemetry;")
+    check("AutoVoice", "app", """
+        new File(duplicate, 'Probe.kt').text = '/* comment */ package com.autovoice.`safety`'
+        target.android.sourceSets.getByName('androidTestOpen').java.srcDir(duplicate)
+    """, "ARCH-GUARD-B05", header="package internal.probe;")
+
+
 if __name__ == "__main__":
+    check_resource_mounts()
     for module, scope, dep in [
         ("session", "api", "target.project(':business-catalog')"),
         ("tts-gateway", "api", "'com.squareup.okhttp3:okhttp:4.12.0'"),
@@ -98,3 +158,5 @@ if __name__ == "__main__":
                   "ARCH-GUARD-B04", compile_task=True)
         if build == "AutoVoice":
             check(build, module, "target.tasks.named('compileKotlin').get().source(externalSources)", "ARCH-GUARD-B04")
+
+    check_test_packages()

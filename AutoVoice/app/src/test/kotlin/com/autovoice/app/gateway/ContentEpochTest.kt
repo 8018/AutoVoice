@@ -1,4 +1,7 @@
-package com.autovoice.business
+package com.autovoice.app.gateway
+
+import com.autovoice.business.BusinessGatewayBindings
+import com.autovoice.business.TravelGuideSnapshot
 
 import com.autovoice.common.GatewayConnectionOwner
 import com.autovoice.common.asTtsGatewayPort

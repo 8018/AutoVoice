@@ -6,5 +6,4 @@ dependencies {
     testImplementation(libs.junit)
 }
 tasks.test { useJUnitPlatform() }
-sourceSets.main { resources { srcDir("../../shared/contracts"); include("climate-actions.schema.json") } }
-sourceSets.test { resources.srcDir("../../shared/fixtures") }
+apply(from = rootProject.file("../shared/resource-bundles.gradle"))

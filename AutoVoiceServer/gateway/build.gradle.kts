@@ -1,4 +1,5 @@
 plugins {
+    `java-test-fixtures`
     `java-library`
     alias(libs.plugins.spring.dependency.management)
 }
@@ -14,6 +15,7 @@ dependencyManagement {
 }
 
 dependencies {
+    testFixturesImplementation("org.springframework:spring-test")
     implementation(libs.jackson.databind)
     api(project(":business-catalog"))
     api(project(":contracts-invite"))
@@ -40,10 +42,7 @@ dependencies {
     testImplementation(project(":speech-qwen-omni"))
 }
 
-sourceSets.test {
-    resources.srcDir("../../shared/fixtures")
-    resources.srcDir("../../shared/contracts")
-}
+apply(from = rootProject.file("../shared/resource-bundles.gradle"))
 
 tasks.test {
     useJUnitPlatform()

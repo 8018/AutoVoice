@@ -2,8 +2,8 @@
 def shared = rootDir.name == 'shared'
 def indexFile = file(shared ? 'build/architecture/packages.json' : '../shared/build/architecture/packages.json')
 
-def productionCompiler = { task ->
-    task.name.startsWith('compile') && !task.name.contains('Test') &&
+def sourceCompiler = { task ->
+    task.name.startsWith('compile') &&
         (task instanceof JavaCompile || task.name.endsWith('Kotlin'))
 }
 def inputsOf = { task, inspect ->
@@ -24,7 +24,7 @@ def verifyPath = { p, File f ->
 // Recheck after generators, even when the graph-level guard ran on an empty directory.
 subprojects { p ->
     p.tasks.configureEach { task ->
-        if (productionCompiler(task)) task.doFirst {
+        if (sourceCompiler(task)) task.doFirst {
             inputsOf(task) { f -> if (f.name.endsWith('.java') || f.name.endsWith('.kt')) verifyPath(p, f) }
         }
     }
@@ -41,11 +41,10 @@ def inspectOwnership = {
     subprojects.each { p ->
         def owner = (shared ? 'shared' : 'consumer') + p.path
         def roots = [] as Set
-        def production = { name -> !(name.startsWith('test') || name.startsWith('androidTest') || name.startsWith('androidUnitTest')) }
         ['android','java','kotlin'].each { plugin ->
             def model = p.extensions.findByName(plugin)
             if (model != null) {
-                model.sourceSets.findAll { production(it.name) }.each { source ->
+                model.sourceSets.each { source ->
                     if (plugin != 'kotlin') roots.addAll(source.java.srcDirs)
                     if (plugin == 'kotlin' || plugin == 'android') roots.addAll(source.kotlin.srcDirs)
                 }
@@ -70,8 +69,13 @@ def inspectOwnership = {
             verify(root)
             p.fileTree(root).matching { include '**/*.kt', '**/*.java' }.each(inspect)
         }
+        // Include dormant source sets too (e.g. testAmap without the optional SDK).
+        // Skip resources: protocol fixtures may contain Java samples that are never compiled.
+        p.fileTree('src').matching {
+            include '*/java/**/*.java', '*/java/**/*.kt', '*/kotlin/**/*.java', '*/kotlin/**/*.kt'
+        }.each(inspect)
         // A compile task can append sources without updating any source set.
-        p.tasks.matching(productionCompiler).each { task ->
+        p.tasks.matching(sourceCompiler).each { task ->
             inputsOf(task, inspect)
             // Include compiler-generated packages and cached outputs for this build only.
             if (task.state.executed && !task.state.noSource && task.state.failure == null) {
@@ -107,7 +111,7 @@ def inspectOwnership = {
 
 // Include generated files from cached and up-to-date compilers as well as executed tasks.
 def compiled = tasks.register('verifyCompiledSourceOwnership') {
-    subprojects.each { p -> mustRunAfter(p.tasks.matching(productionCompiler)) }
+    subprojects.each { p -> mustRunAfter(p.tasks.matching(sourceCompiler)) }
     doLast { inspectOwnership() }
 }
 tasks.register('verifySourceOwnership') {
@@ -116,3 +120,4 @@ tasks.register('verifySourceOwnership') {
     doLast { inspectOwnership() }
     finalizedBy(compiled)
 }
+apply(from: shared ? 'architecture/resource-ownership.gradle' : '../shared/architecture/resource-ownership.gradle')

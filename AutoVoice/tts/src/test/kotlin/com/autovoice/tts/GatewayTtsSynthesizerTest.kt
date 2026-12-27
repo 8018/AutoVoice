@@ -4,23 +4,20 @@ import com.autovoice.common.api.TtsGatewayPort
 import com.autovoice.common.api.GatewayTransportException
 import com.autovoice.common.api.PcmEvent
 import com.autovoice.common.api.SpeechSubscription
-import com.autovoice.common.GatewayBridge
-import com.autovoice.common.GatewayProtocolSender
-import com.autovoice.common.ttsGatewayPort
-import com.autovoice.gatewayclient.GatewayClientFactory
 import kotlinx.coroutines.CompletableDeferred
 import kotlinx.coroutines.async
 import kotlinx.coroutines.delay
 import com.autovoice.voicecore.AudioReply
 import kotlinx.coroutines.awaitCancellation
 import kotlinx.coroutines.cancelAndJoin
-import kotlinx.coroutines.test.TestScope
 import kotlinx.coroutines.test.runTest
+import org.junit.jupiter.api.Assertions.assertArrayEquals
 import org.junit.jupiter.api.Assertions.assertEquals
 import org.junit.jupiter.api.Assertions.assertNull
 import org.junit.jupiter.api.Assertions.assertFalse
 import org.junit.jupiter.api.Test
 
+@OptIn(kotlinx.coroutines.ExperimentalCoroutinesApi::class)
 class GatewayTtsSynthesizerTest {
     private class Stream(private val mode: String) : TtsGatewayPort {
         var unregisters = 0
@@ -43,12 +40,25 @@ class GatewayTtsSynthesizerTest {
         }
         override fun sendPcmTtsRequest(text: String, ttsId: String, turnId: String?, epoch: Long) {
             sends++
-            frames(PcmEvent.Samples(epoch - 1, ttsId, 0, ByteArray(MIN_SPEECH_BYTES)))
+            frames(PcmEvent.Samples(epoch - 1, ttsId, 0, ByteArray(MIN_SPEECH_BYTES) { 1 }))
             frames(PcmEvent.Samples(epoch, ttsId, 0, ByteArray(MIN_SPEECH_BYTES)))
             if (mode == "first") disconnect()
+            if (mode == "complete") frames(PcmEvent.End(epoch, ttsId, 1))
         }
         override suspend fun requestAudioTts(text: String, ttsId: String, turnId: String?, epoch: Long): AudioReply =
             error("unexpected WAV request")
+    }
+
+    @Test fun playbackAndCacheOnlyReceiveCurrentEpochSamples() = runTest {
+        val port = Stream("complete")
+        val played = mutableListOf<Byte>()
+        val audio = GatewayTtsSynthesizer(port).synthesizeForPlayback("text", "turn") { reply ->
+            for (chunk in reply.chunks) played.addAll(chunk.toList())
+        }
+        assertArrayEquals(ByteArray(MIN_SPEECH_BYTES), played.toByteArray())
+        assertArrayEquals(played.toByteArray(), audio?.data)
+        assertEquals(1, port.closes)
+        assertEquals(1, port.unregisters)
     }
 
     @Test fun retiredPcmRegistrationAndFirstFrameCannotStartPlayback() = runTest {
@@ -102,37 +112,22 @@ class GatewayTtsSynthesizerTest {
         assertEquals(15_000L, testScheduler.currentTime)
     }
 
-    // Keep the real adapter and bridge. Only the epoch read predates the disconnect.
-    private fun TestScope.disconnectedAfterEpochRead(): GatewayTtsSynthesizer {
-        val client = GatewayClientFactory.create("ws://localhost", null, null)
-        val adapter = ttsGatewayPort(GatewayBridge(client, backgroundScope), GatewayProtocolSender(client)) {}
-        return GatewayTtsSynthesizer(object : TtsGatewayPort by adapter {
+    private fun synthesizer(ready: suspend () -> Unit = {}): TtsSynthesizer =
+        GatewayTtsSynthesizer(object : TtsGatewayPort by Stream("wav") {
             override val supportsPcmTts = false
-            override fun requireEpoch() = 42L
+            override suspend fun ensureReady() = ready()
+            override suspend fun requestAudioTts(text: String, ttsId: String, turnId: String?, epoch: Long): AudioReply {
+                assertEquals(7L, epoch)
+                assertEquals("turn", turnId)
+                throw GatewayTransportException("retired before slot creation")
+            }
         })
-    }
 
-    @Test
-    fun `epoch retired before slot creation returns no audio`() = runTest {
-        assertNull(disconnectedAfterEpochRead().synthesize("hello", "turn"))
+    @Test fun retiredWavRequestReturnsNoAudioWithoutPlayback() = runTest {
+        val tts = synthesizer()
+        assertNull(tts.synthesize("hello", "turn"))
+        assertNull(tts.synthesizeForPlayback("hello", "turn") { error("unexpected audio") })
         assertEquals(0L, testScheduler.currentTime)
-    }
-
-    @Test
-    fun `non PCM playback also rejects retired epoch without playing`() = runTest {
-        assertNull(disconnectedAfterEpochRead().synthesizeForPlayback("hello", "turn") { error("unexpected audio") })
-        assertEquals(0L, testScheduler.currentTime)
-    }
-
-    private fun TestScope.synthesizer(ensureReady: suspend () -> Unit): TtsSynthesizer {
-        val client = GatewayClientFactory.create("ws://localhost", null, null)
-        return GatewayTtsSynthesizer(
-            ttsGatewayPort(
-                GatewayBridge(client, backgroundScope),
-                GatewayProtocolSender(client),
-                ensureReady,
-            ),
-        )
     }
 
     @Test

@@ -13,7 +13,21 @@ test("size limits cover shared, split collaborators and renamed or new productio
     fs.writeFileSync(path.join(root, relative), content);
   }
   file("shared/architecture/size-ratchet.json", JSON.stringify({ defaultMaxLines: 800 }));
+  file("example/build.gradle.kts", "");
+  file("example/build/generated/java/Foo.java", "// generated\n".repeat(1000));
+  file("example/src/test/java/ExampleTest.java", "// tests\n".repeat(1000));
+  file("another/package.json", "{}");
+  file("another/coverage/html/index.html", "<!-- coverage -->\n".repeat(1000));
   const cases = new Map([
+    ["shared/navigation-wire/src/main/java/com/autovoice/build/C.java", 800],
+    ["shared/navigation-wire/src/main/java/com/autovoice/model/D.java", 800],
+    ["example/src/open/kotlin/com/autovoice/build/ReleaseTest.kt", 800],
+    ["AutoVoiceServer/gateway/src/main/java/com/autovoice/build/BuildInfo.java", 600],
+    ["another/src/coverage/index.ts", 800],
+    ["example/src/open/script.spec.ts", 800],
+    ["tools/build/task.mjs", 800],
+    ["shared/architecture/ownership.gradle", 800],
+    ["example/src/main/java/com/foo/src/test/Example.java", 800],
     ["AutoVoiceServer/telemetry-web/src/index.css", 800],
     ["AutoVoiceServer/skill-manager-web/src/panels.scss", 800],
     ["AutoVoice/engine/audio-frontend-legacy/src/main/cpp/vec_avx.h", 800],
@@ -36,13 +50,24 @@ test("size limits cover shared, split collaborators and renamed or new productio
     checkSizeRatchet(root, (code, message) => violations.push([code, message]));
     return violations;
   };
-  for (const [relative, limit] of cases) file(relative, "// x\n".repeat(limit - 1));
-  assert.deepEqual(scan(), []);
-  for (const [relative, limit] of cases) file(relative, "// x\n".repeat(limit));
-  const errors = scan();
-  assert.equal(errors.length, cases.size);
-  for (const [relative, limit] of cases) {
-    assert.ok(errors.some(([code, message]) => code === "ARCH-GUARD-R01"
-      && message === `${relative} has ${limit + 1} lines (limit ${limit}).`), relative);
+  for (const eol of ["\n", "\r\n", "\r"]) {
+    for (const terminated of [false, true]) {
+      for (const delta of [-1, 0, 1]) {
+        for (const [relative, limit] of cases) {
+          const lines = limit + delta;
+          file(relative, ("// x" + eol).repeat(lines - 1) + "// x" + (terminated ? eol : ""));
+        }
+        const errors = scan();
+        if (delta <= 0) {
+          assert.deepEqual(errors, []);
+          continue;
+        }
+        assert.equal(errors.length, cases.size);
+        for (const [relative, limit] of cases) {
+          assert.ok(errors.some(([code, message]) => code === "ARCH-GUARD-R01"
+            && message === `${relative} has ${limit + 1} lines (limit ${limit}).`), relative);
+        }
+      }
+    }
   }
 });

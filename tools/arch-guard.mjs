@@ -72,22 +72,22 @@ function detectJavaHome() {
 function checkNoCrossDirSourceMounts() {
   const roots = [path.join(ROOT, "AutoVoice"), path.join(ROOT, "AutoVoiceServer"), path.join(ROOT, "shared")];
   const skip = new Set(["build", "node_modules", ".gradle", ".kotlin", ".idea"]);
-  // Resource roots may share fixtures. Java/Kotlin sources must be owned by a build.
-  const forbidden = /\b(?:java|kotlin)\s*(?:\.|\{)\s*(?:srcDirs?|setSrcDirs)\s*\([^)]*?["']\.\.[\\/]/;
+  // Literal mounts fail fast. The Gradle model also catches aliases and lazy providers.
+  const forbidden = /\b(?:srcDirs?|setSrcDirs)\s*(?:\(|\+?=)\s*[^);]*?["']\.\.[\\/]/;
   function scan(dir) {
     if (!fs.existsSync(dir)) return;
     for (const entry of fs.readdirSync(dir, { withFileTypes: true })) {
       if (skip.has(entry.name)) continue;
       const full = path.join(dir, entry.name);
       if (entry.isDirectory()) scan(full);
-      else if (entry.name === "build.gradle.kts") {
+      else if (/\.gradle(?:\.kts)?$/.test(entry.name)) {
         const text = fs.readFileSync(full, "utf8");
         if (forbidden.test(text)) {
           const rel = path.relative(ROOT, full).replaceAll("\\", "/");
           fail(
             "ARCH-GUARD-B01",
             `Cross-directory source mount detected in ${rel}.`,
-            "Share JVM code via Gradle composite build (includeBuild(\"../shared\")) instead of mounting ../../shared source directories.",
+            "Consume shared JVM libraries or resource bundles through the included build.",
           );
         }
       }
@@ -157,7 +157,7 @@ if (mode === "full" && failures.length === 0) {
     runCmd(gradlew, ["verifyServerModuleBoundaries", ":app:test", "--tests", "com.autovoice.server.app.ServerArchitectureGuardTest",
       "--tests", "com.autovoice.server.app.ServerPublicApiTest",
       "--tests", "com.autovoice.server.app.ManagerReadBoundaryTest",
-      "--tests", "com.autovoice.server.gateway.InviteJointWssTest.travelReplay*",
+      "--tests", "com.autovoice.server.app.gateway.InviteJointWssTest.travelReplay*",
       "--tests", "com.autovoice.server.app.ReadDispatchTest",
       "--tests", "com.autovoice.server.app.SkillRuntimeControllerTest",
       "--tests", "com.autovoice.server.app.TravelGuideServiceTest.duplicateTravelCountersNeverReleaseTheReservation",
@@ -213,8 +213,9 @@ if (mode === "full" && failures.length === 0) {
       "--tests", "com.autovoice.app.navigation.AmapStartPolicyTest",
       "--tests", "com.autovoice.app.navigation.NavigationDispatchTest",
       "--tests", "com.autovoice.app.NavigationInputParityTest",
-      ":business:test", "--tests", "com.autovoice.business.ContentEpochTest.retiredPortCannotUseAnotherLeasesEpoch",
-      "--tests", "com.autovoice.business.ContentEpochTest.retiredTtsCannotSendOrLeaveWaitersOnSharedConnection",
+      "--tests", "com.autovoice.app.gateway.ContentEpochTest",
+      "--tests", "com.autovoice.app.gateway.GatewayTtsAdapterTest",
+      ":business:test", "--tests", "com.autovoice.business.BusinessGatewayBindingsTest",
       "--tests", "com.autovoice.business.navigation.NavigationEditCoordinatorTest",
       "--tests", "com.autovoice.business.navigation.InTripEditingTest",
       "--tests", "com.autovoice.business.navigation.NavigationInputSessionTest",
