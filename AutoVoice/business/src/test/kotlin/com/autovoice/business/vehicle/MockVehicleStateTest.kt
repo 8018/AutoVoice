@@ -1,5 +1,7 @@
 package com.autovoice.business.vehicle
 
+import com.autovoice.business.format.toDigitsString
+
 import com.autovoice.voicecore.Intent
 import com.autovoice.voicecore.SlotValue
 import org.junit.jupiter.api.Assertions.assertEquals

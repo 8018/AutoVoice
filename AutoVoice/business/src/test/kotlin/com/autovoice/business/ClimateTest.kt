@@ -1,5 +1,8 @@
 package com.autovoice.business
 
+import com.autovoice.business.api.DomainSummary
+import com.autovoice.business.climate.ClimateContextSummary
+import com.autovoice.business.climate.ClimateState
 import com.autovoice.business.vehicle.MockVehicleState
 import com.autovoice.voicecore.Intent
 import com.autovoice.voicecore.SlotValue
@@ -8,7 +11,21 @@ import org.junit.jupiter.api.Assertions.*
 import org.junit.jupiter.api.Test
 
 class ClimateTest {
-    private val car = MockVehicleState()
+    @Test fun summaryUsesOneFreshSnapshot() {
+        var reads = 0
+        var state = ClimateState()
+        val context = ClimateContextSummary.provider { reads++; state }
+        assertNull(context.snapshot("off"))
+        assertEquals(1, reads)
+        for (driver in listOf(22.5, 24.0)) {
+            state = ClimateState(power = true, driver = driver, passenger = 25.0, sync = false)
+            assertEquals(DomainSummary("climate", mapOf("power" to "on", "driverCelsius" to driver.toString())),
+                context.snapshot("on-$driver"))
+        }
+        assertEquals(3, reads)
+    }
+
+    private val car by lazy { MockVehicleState() }
 
     @Test fun legacyZonedTemperaturePreservesScopeAndRejectsLossyConversions() {
         val vehicle = MockVehicleState(acTemperatureC = 21.0)

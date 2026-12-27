@@ -1,7 +1,7 @@
 package com.autovoice.business.climate
 
 import com.autovoice.business.api.BusinessCommand
-import com.autovoice.business.vehicle.toDigitsString
+import com.autovoice.business.format.toDigitsString
 import com.autovoice.voicecore.SlotValue
 import com.google.gson.JsonObject
 import com.google.gson.GsonBuilder

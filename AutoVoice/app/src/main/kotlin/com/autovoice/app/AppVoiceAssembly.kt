@@ -51,7 +51,7 @@ internal class AppVoiceAssembly(private val context: Context) : VoiceSessionFact
         private val navigationInput = request.navigationInput
         private val contexts = ContextCoordinator(listOf(
             BusinessContextProvider(navigationInput::capturedSummary),
-            ClimateContextSummary.provider(vehicle),
+            ClimateContextSummary.provider { vehicle.climateState },
         ))
         private val scope = CoroutineScope(SupervisorJob() + Dispatchers.IO)
         private val cleanup = ArrayDeque<suspend () -> Unit>()

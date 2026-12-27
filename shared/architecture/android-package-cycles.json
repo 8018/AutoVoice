@@ -9,9 +9,7 @@
     "com.autovoice.app.ui -> com.autovoice.app.health",
     "com.autovoice.app.ui -> com.autovoice.app.navigation",
     "com.autovoice.business -> com.autovoice.business.adapters",
-    "com.autovoice.business.adapters -> com.autovoice.business",
-    "com.autovoice.business.climate -> com.autovoice.business.vehicle",
-    "com.autovoice.business.vehicle -> com.autovoice.business.climate"
+    "com.autovoice.business.adapters -> com.autovoice.business"
   ],
   "iflytekRelease": [
     "com.autovoice.app -> com.autovoice.app.health",
@@ -23,9 +21,7 @@
     "com.autovoice.app.ui -> com.autovoice.app.health",
     "com.autovoice.app.ui -> com.autovoice.app.navigation",
     "com.autovoice.business -> com.autovoice.business.adapters",
-    "com.autovoice.business.adapters -> com.autovoice.business",
-    "com.autovoice.business.climate -> com.autovoice.business.vehicle",
-    "com.autovoice.business.vehicle -> com.autovoice.business.climate"
+    "com.autovoice.business.adapters -> com.autovoice.business"
   ],
   "openDebug": [
     "com.autovoice.app -> com.autovoice.app.health",
@@ -37,9 +33,7 @@
     "com.autovoice.app.ui -> com.autovoice.app.health",
     "com.autovoice.app.ui -> com.autovoice.app.navigation",
     "com.autovoice.business -> com.autovoice.business.adapters",
-    "com.autovoice.business.adapters -> com.autovoice.business",
-    "com.autovoice.business.climate -> com.autovoice.business.vehicle",
-    "com.autovoice.business.vehicle -> com.autovoice.business.climate"
+    "com.autovoice.business.adapters -> com.autovoice.business"
   ],
   "openRelease": [
     "com.autovoice.app -> com.autovoice.app.health",
@@ -51,8 +45,6 @@
     "com.autovoice.app.ui -> com.autovoice.app.health",
     "com.autovoice.app.ui -> com.autovoice.app.navigation",
     "com.autovoice.business -> com.autovoice.business.adapters",
-    "com.autovoice.business.adapters -> com.autovoice.business",
-    "com.autovoice.business.climate -> com.autovoice.business.vehicle",
-    "com.autovoice.business.vehicle -> com.autovoice.business.climate"
+    "com.autovoice.business.adapters -> com.autovoice.business"
   ]
 }
