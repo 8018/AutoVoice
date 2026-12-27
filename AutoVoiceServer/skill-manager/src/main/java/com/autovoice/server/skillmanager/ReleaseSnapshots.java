@@ -14,7 +14,7 @@ final class ReleaseSnapshots {
 
     ReleaseSnapshots(SkillPlatformStore store) {
         legacy = store.legacy();
-        view = store.releaseView();
+        view = ReleaseSnapshots.view(store);
     }
 
     <T> T read(Function<ReleaseReadView, T> reader) {
@@ -22,14 +22,14 @@ final class ReleaseSnapshots {
     }
 
     static ReleaseReadView view(SkillPlatformStore store) {
-        return new View(store);
+        return new SnapshotView(store);
     }
 
-    private static final class View implements ReleaseReadView {
+    private static final class SnapshotView implements ReleaseReadView {
         private final SkillPlatformStore store;
         private final PlatformManifests manifests;
 
-        View(SkillPlatformStore store) {
+        SnapshotView(SkillPlatformStore store) {
             this.store = store;
             manifests = new PlatformManifests(store, null);
         }
@@ -49,7 +49,7 @@ final class ReleaseSnapshots {
         @Override public long releaseWatermark() {
             return store.releaseWatermark();
         }
-        @Override public Watermark releaseWatermark(long seq) {
+        @Override public ReleaseWatermark releaseWatermark(long seq) {
             return store.releaseWatermark(seq);
         }
         @Override public String setting(String key, String fallback) {

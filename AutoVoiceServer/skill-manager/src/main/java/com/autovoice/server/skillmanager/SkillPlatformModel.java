@@ -131,6 +131,8 @@ final class SkillPlatformModel {
         }
     }
 
+    record ReleaseWatermark(long sequence, long receiptVersion) {}
+
     record ReleaseView(long seq, String releaseId, Long parentSeq, String baseHash, String candidateHash,
                        String contentHash, String manifestJson, String status, Long rollbackTargetSeq,
                        String reason, String actor, String sessionId, String idempotencyKey,

@@ -170,7 +170,7 @@ final class PlatformManifests {
         if (original == null || !candidate.changes().has("recoveryBuild")) return original;
         if (!canonical(store.revocationWatermarks()).equals(canonical(candidate.dependency().path("revocations"))))
             return null;
-        var effective = new ReleaseBuildEvidence(store.releaseView()).recoveryBaseline(original, candidate.manifest().buildSha());
+        var effective = new ReleaseBuildEvidence(ReleaseSnapshots.view(store)).recoveryBaseline(original, candidate.manifest().buildSha());
         var ids = new HashSet<String>();
         for (var group : List.of(effective.sources(), effective.chatSources()))
             group.forEach(source -> ids.add(source.id()));
@@ -195,7 +195,7 @@ final class PlatformManifests {
             var installed = runtime.installation();
             if (installed == null || installed.buildSha() == null || installed.buildSha().isBlank()) return;
             store.legacy().serializedTransaction(() -> {
-                if (store.latestReleaseSeq() != 0 || !active.equals(activeManifest()) || !new ReleaseEvidence(store.releaseView()).initial(active)) return null;
+                if (store.latestReleaseSeq() != 0 || !active.equals(activeManifest()) || !new ReleaseEvidence(ReleaseSnapshots.view(store)).initial(active)) return null;
                 boolean projected = !store.setting("platform_desired_manifest", "").isEmpty();
                 alignVerifiedBuild(active, installed);
                 if (projected && !active.equals(activeManifest()))
@@ -211,7 +211,7 @@ final class PlatformManifests {
                     && installed.releaseSeq() == 0 && "initial".equals(installed.releaseId())
                     && "ok".equals(installed.lastRefreshStatus()) && active.contentHash().equals(installed.contentHash());
             if ((!legacyIdentity && !ReleaseBuildEvidence.canRefreshInitialBuild(active, installed))
-                    || new PublishedConnections(store.releaseView()).revoked(active)
+                    || new PublishedConnections(ReleaseSnapshots.view(store)).revoked(active)
                     || store.setting("platform_prompts_by_manifest_" + active.contentHash(), "").isBlank()) return;
             // Keep the publishing identity. A hot gateway may still hold the previous
             // config hash until its next poll, even though it attests the new binary.
@@ -219,7 +219,7 @@ final class PlatformManifests {
             String chat = promptForManifest(active, "chat");
             if (!installed.validAllHashes(business, chat)) return;
             var aligned = ReleaseBuildEvidence.onBuild(active, installed.buildSha(), business, chat);
-            var witnesses = new ArrayList<>(new ReleaseBuildEvidence(store.releaseView()).initialWitnesses());
+            var witnesses = new ArrayList<>(new ReleaseBuildEvidence(ReleaseSnapshots.view(store)).initialWitnesses());
             if (witnesses.stream().noneMatch(m -> m.contentHash().equals(active.contentHash())))
                 witnesses.add(active);
             store.setSetting("platform_initial_witnesses", canonical(witnesses));
@@ -231,7 +231,7 @@ final class PlatformManifests {
         // First gateway handshake. Preserve the migrated catalogue and prompt artifacts,
         // even if drafts were saved while the gateway was offline.
         if (installed.releaseSeq() != 0 || installed.snapshotVersion() <= 0
-                || new PublishedConnections(store.releaseView()).revoked(active) || !installed.intact() || !"ok".equals(installed.lastRefreshStatus())
+                || new PublishedConnections(ReleaseSnapshots.view(store)).revoked(active) || !installed.intact() || !"ok".equals(installed.lastRefreshStatus())
                 || !(installed.releaseId().isEmpty() || "initial".equals(installed.releaseId()))) return;
         String business = promptForManifest(active, "business");
         String chat = promptForManifest(active, "chat");

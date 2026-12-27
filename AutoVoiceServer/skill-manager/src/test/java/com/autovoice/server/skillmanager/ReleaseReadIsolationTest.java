@@ -370,7 +370,7 @@ class ReleaseReadIsolationTest extends SkillPlatformReleaseFixture {
         receipts(desired, complete ? desired : service.activeManifest());
         var result = whileObserving(() -> service.refreshReceipts(1),
                 () -> service.revokeCredential("amap-maps", "admin", "local"));
-        assertTrue(new PublishedConnections(store.releaseView()).revoked(desired));
+        assertTrue(new PublishedConnections(ReleaseSnapshots.view(store)).revoked(desired));
         assertEquals(original, store.release(1), "no ACK, status, event or timestamp from a stale poll");
         assertEquals("unverified", result.liveHealth().state());
         assertEquals(0, service.activeReleaseSeq());

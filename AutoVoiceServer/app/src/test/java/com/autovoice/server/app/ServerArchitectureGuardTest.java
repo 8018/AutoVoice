@@ -606,7 +606,9 @@ class ServerArchitectureGuardTest {
     @Test void releaseQueriesCannotIssueCommands() {
         Path path = Path.of(System.getProperty("server.api.skill-manager"));
         var classes = new ClassFileImporter().importPath(path);
-        var reads = Set.of("ManifestCodec", "ReleaseQueries", "ReleaseEvidence", "ReleaseBuildEvidence", "ReleaseCommandEvidence", "RuntimePlatformFeed", "ReleaseTransitions", "PublishedConnections");
+        var reads = Set.of("ManifestCodec", "ReleaseQueries", "ReleaseEvidence", "ReleaseBuildEvidence",
+                "ReleaseCommandEvidence", "RuntimePlatformFeed", "ReleaseTransitions", "PublishedConnections",
+                "ReleaseObservation", "ReleaseReadView", "ReleaseSnapshots", "SnapshotView");
         var seen = new HashSet<String>();
         for (var type : classes) {
             for (var call : type.getMethodCallsFromSelf()) {
@@ -628,22 +630,28 @@ class ServerArchitectureGuardTest {
             }
             if (!reads.contains(type.getSimpleName())) continue;
             seen.add(type.getSimpleName());
+            boolean adapter = type.getName().equals("com.autovoice.server.skillmanager.ReleaseSnapshots$SnapshotView");
+            var storeReads = switch (type.getName()) {
+                case "com.autovoice.server.skillmanager.ReleaseSnapshots" ->
+                        Set.of("SkillPlatformStore.legacy", "SqliteSkillStore.transaction");
+                case "com.autovoice.server.skillmanager.ReleaseSnapshots$SnapshotView" ->
+                        Set.of("SqliteSkillStore.requireTransaction", "SkillPlatformStore.legacy",
+                                "SkillPlatformStore.release", "SkillPlatformStore.releases",
+                                "SkillPlatformStore.latestReleaseSeq", "SkillPlatformStore.releaseWatermark",
+                                "SkillPlatformStore.setting", "SkillPlatformStore.connectionRevision",
+                                "SkillPlatformStore.revocationWatermarks");
+                default -> Set.<String>of();
+            };
             for (var call : type.getMethodCallsFromSelf()) {
                 String owner = call.getTargetOwner().getSimpleName();
                 String method = call.getTarget().getName();
-                boolean forbidden = Set.of("ReleaseProjection", "ReleaseWriter", "ConnectionPinWriter", "SkillPlatformReleaseCoordinator",
-                        "SkillWebhookNotifier", "SkillPlatformService").contains(owner)
-                        || ("PlatformManifests".equals(owner) && !Set.of("activeManifest", "activeReleaseSeq",
-                        "manifestForHash", "migrationAllowed", "promptForManifest", "publishedPrompt").contains(method))
-                        || ("RuntimeManifestClient".equals(owner) && !Set.of("instanceIds", "status").contains(method))
+                boolean forbidden = Set.of("ReleaseProjection", "ReleaseWriter", "ConnectionPinWriter",
+                        "SkillPlatformReleaseCoordinator", "SkillWebhookNotifier", "SkillPlatformService",
+                        "RuntimeManifestClient").contains(owner)
+                        || ("PlatformManifests".equals(owner) && !(adapter && Set.of("activeManifest",
+                        "manifestForHash", "migrationAllowed", "promptForManifest", "publishedPrompt").contains(method)))
                         || call.getTargetOwner().getPackageName().equals("java.sql")
-                        || (owner.endsWith("Store") && !Set.of("legacy", "transaction", "requireTransaction",
-                        "release", "releases", "latestReleaseSeq", "releaseWatermark", "setting", "connections")
-                        .contains(method) && !(owner.equals("SkillPlatformStore")
-                            && (type.getSimpleName().equals("PublishedConnections")
-                                && Set.of("connectionRevision", "revocationWatermarks").contains(method)
-                                || type.getSimpleName().equals("RuntimePlatformFeed")
-                                && method.equals("revocationWatermarks"))));
+                        || (owner.endsWith("Store") && !storeReads.contains(owner + "." + method));
                 assertTrue(!forbidden, () -> "[ARCH-GUARD-S24] " + call.getDescription()
                         + " Remediation: keep release reads free of commands and projection writes.");
             }
