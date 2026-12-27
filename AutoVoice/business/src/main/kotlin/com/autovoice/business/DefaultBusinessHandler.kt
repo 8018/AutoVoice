@@ -5,6 +5,8 @@ import com.autovoice.business.adapters.ConversationDomainAdapter
 import com.autovoice.business.adapters.NewsDomainAdapter
 import com.autovoice.business.adapters.TravelDomainAdapter
 import com.autovoice.business.adapters.VehicleDomainAdapter
+import com.autovoice.business.execution.ActionExecutor
+import com.autovoice.business.execution.ActionOutcome
 import com.autovoice.business.vehicle.MockVehicleState
 
 /**
@@ -19,6 +21,15 @@ class DefaultBusinessHandler(
     onExitDialogue: () -> Unit = {},
     onTravelGuideStarted: (String) -> Unit = {},
 ) : BusinessHandler {
+    private val executor = ActionExecutor { recordId, action ->
+        when (actionGateway.execute(recordId, action)) {
+            ActionExecutionGateway.Result.APPLIED -> ActionOutcome.APPLIED
+            ActionExecutionGateway.Result.FAILED -> ActionOutcome.FAILED
+            ActionExecutionGateway.Result.DUPLICATE -> ActionOutcome.DUPLICATE
+            ActionExecutionGateway.Result.INVALID_TURN -> ActionOutcome.INVALID_TURN
+        }
+    }
+
     private val registry = DomainAdapterRegistry(listOf(
         VehicleDomainAdapter(
             "climate",
@@ -28,16 +39,16 @@ class DefaultBusinessHandler(
                 OperationId.CLIMATE_POWER_OFF,
                 OperationId.CLIMATE_SET_TEMPERATURE,
             ),
-            vehicle, actionGateway, onVehicleApplied,
+            vehicle, executor, onVehicleApplied,
         ),
         VehicleDomainAdapter(
             "window",
             setOf(OperationId.WINDOW_POWER_ON, OperationId.WINDOW_POWER_OFF),
-            vehicle, actionGateway, onVehicleApplied,
+            vehicle, executor, onVehicleApplied,
         ),
-        ConversationDomainAdapter(actionGateway, onConversationMode, onExitDialogue),
-        NewsDomainAdapter(actionGateway),
-        TravelDomainAdapter(actionGateway, onTravelGuideStarted),
+        ConversationDomainAdapter(executor, onConversationMode, onExitDialogue),
+        NewsDomainAdapter(executor),
+        TravelDomainAdapter(executor, onTravelGuideStarted),
     ))
 
     override fun handle(command: BusinessCommand): BusinessResult = registry.handle(command)
