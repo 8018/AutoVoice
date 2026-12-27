@@ -76,7 +76,37 @@ class DmArchitectureTest {
         }
     }
 
+    private object Membership {
+        private val reserved = setOf("window", "conversation")
+        fun direct(t: DialogueTask<*>) = if (t.domain in setOf("window", "conversation")) 1 else 2
+        fun field(t: DialogueTask<*>) = t.domain !in reserved
+        fun reverse(t: DialogueTask<*>) = "news" in setOf(t.domain, "misc")
+        fun single(t: DialogueTask<*>) = setOf("navigation").contains(t.domain)
+        fun array(t: DialogueTask<*>) = t.domain in arrayOf("travel", "other")
+        fun jdk(t: DialogueTask<*>) = t.domain in java.util.Set.of("window", "other")
+        fun mutable(t: DialogueTask<*>): Boolean {
+            val names = mutableSetOf<String>()
+            names.add("climate")
+            return names.contains(t.domain)
+        }
+
+        fun alias(t: DialogueTask<*>, flag: Boolean): Boolean {
+            val (_, domain) = t
+            val names = listOf("other", "CLIMATE")
+            val choices = if (flag) listOf("generic") else names
+            return domain.uppercase() !in choices
+        }
+    }
+
     private class TaskForwarder {
+        fun generic(t: DialogueTask<*>, listenWindow: String, emit: (Set<String>) -> Unit): Boolean {
+            val names = setOf("window", "conversation")
+            emit(setOf("window", t.domain))
+            val controls = arrayOf("external_stream", "other")
+            val nested = listOf<Any>(names)
+            return listenWindow in names && t.domain !in controls && t.domain !in nested
+        }
+
         fun compare(t: DialogueTask<*>, listenWindow: String) =
             t.domain.compareTo("external_stream", ignoreCase = true) == 0 &&
                 listenWindow.compareTo("window", ignoreCase = true) == 0
@@ -99,8 +129,19 @@ class DmArchitectureTest {
             assertTrue(calls.any { "[ARCH-GUARD-A24]" in it && "TaskDecisions.$method:" in it &&
                 Regex(""":\d+ """).containsMatchIn(it) && domain in it }, "missed $method/$domain in $calls")
         }
+        checkMembership()
         val allowed = violations(TaskForwarder::class.java)
         assertTrue(allowed.isEmpty(), allowed.toString())
+    }
+
+    private fun checkMembership() {
+        val calls = violations(Membership::class.java)
+        for ((method, domain) in listOf("direct" to "window", "direct" to "conversation",
+                "alias" to "CLIMATE", "single" to "navigation", "reverse" to "news",
+                "jdk" to "window", "field" to "window", "array" to "travel", "mutable" to "climate")) {
+            assertTrue(calls.any { "[ARCH-GUARD-A24]" in it && "Membership.$method:" in it &&
+                Regex(""":\d+ """).containsMatchIn(it) && domain in it }, "missed $method/$domain in $calls")
+        }
     }
 
     @Test

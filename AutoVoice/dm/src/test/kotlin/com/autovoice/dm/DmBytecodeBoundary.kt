@@ -7,11 +7,13 @@ import org.objectweb.asm.Opcodes
 import org.objectweb.asm.Type
 import org.objectweb.asm.tree.AbstractInsnNode
 import org.objectweb.asm.tree.ClassNode
+import org.objectweb.asm.tree.FieldInsnNode
 import org.objectweb.asm.tree.LdcInsnNode
 import org.objectweb.asm.tree.LineNumberNode
 import org.objectweb.asm.tree.MethodInsnNode
 import org.objectweb.asm.tree.MethodNode
 import org.objectweb.asm.tree.analysis.Analyzer
+import org.objectweb.asm.tree.analysis.Frame
 import org.objectweb.asm.tree.analysis.SourceInterpreter
 import org.objectweb.asm.tree.analysis.SourceValue
 
@@ -66,19 +68,25 @@ internal object DmBytecodeBoundary {
         else -> null
     }
 
-    private fun taskDecisions(owner: String, method: MethodNode): List<String> = buildList {
-        if (method.instructions.none { it.readsDomain() }) return@buildList
+    private val initializers = setOf("<clinit>", "<init>")
+
+    private fun taskDecisions(
+        owner: String, method: MethodNode, collections: CollectionMembers,
+    ): List<String> = buildList {
+        if (method.name !in initializers && method.instructions.none { it.readsDomain() }) return@buildList
         val frames = Analyzer(Producers()).analyze(owner, method)
         var line = -1
         method.instructions.forEachIndexed { index, instruction ->
             if (instruction is LineNumberNode) line = instruction.line
-            val offset = instruction.comparisonOffset() ?: return@forEachIndexed
             val frame = frames[index] ?: return@forEachIndexed
-            val first = frame.getStack(frame.stackSize - offset)
-            val second = frame.getStack(frame.stackSize - offset + 1)
-            fun checkOperands(value: SourceValue, other: SourceValue) {
-                if (value.insns.none { it.readsDomain() }) return
-                for (producer in other.insns.filterIsInstance<LdcInsnNode>()) {
+            collections.record(instruction, frame)
+            val elements = collections.comparedElements(instruction, frame)
+            val offset = if (elements != null) 2 else instruction.comparisonOffset() ?: return@forEachIndexed
+            val first = elements ?: frame.getStack(frame.stackSize - offset).insns
+            val second = frame.getStack(frame.stackSize - offset + 1).insns
+            fun checkOperands(value: Set<AbstractInsnNode>, other: Set<AbstractInsnNode>) {
+                if (value.none { it.readsDomain() }) return
+                for (producer in other.filterIsInstance<LdcInsnNode>()) {
                     val literal = producer.cst as? String ?: continue
                     if (literal.lowercase() in domains) {
                         add("[ARCH-GUARD-A24] $owner.${method.name}:$line compares DialogueTask.domain to $literal. " +
@@ -94,8 +102,10 @@ internal object DmBytecodeBoundary {
     fun violations(bytes: ByteArray): List<String> = buildList {
         val type = ClassNode()
         ClassReader(bytes).accept(type, ClassReader.SKIP_FRAMES)
-        for (method in type.methods) {
-            addAll(taskDecisions(type.name, method))
+        val collections = CollectionMembers(type.name)
+        // Kotlin object and top-level properties are often assigned in a trailing <clinit>.
+        for (method in type.methods.sortedBy { it.name !in initializers }) {
+            addAll(taskDecisions(type.name, method, collections))
             val caller = "${type.name}.${method.name}"
             method.accept(object : MethodVisitor(Opcodes.ASM9) {
                 override fun visitMethodInsn(
@@ -124,5 +134,67 @@ internal object DmBytecodeBoundary {
                 }
             })
         }
+    }
+}
+
+// SourceInterpreter tracks the array reference, but AASTORE does not produce a value.
+// Associate elements with that allocation, never with all literals in the enclosing method.
+private class CollectionMembers(private val owner: String) {
+    private val members = mutableMapOf<AbstractInsnNode, MutableSet<AbstractInsnNode>>()
+    private val fields = mutableMapOf<String, MutableSet<AbstractInsnNode>>()
+
+    private fun Frame<SourceValue>.fromTop(n: Int) = getStack(stackSize - n).insns
+
+    private fun elements(sources: Set<AbstractInsnNode>) = sources.flatMapTo(mutableSetOf()) {
+        if (it is FieldInsnNode && it.owner == owner) fields[it.name].orEmpty()
+        else members[it].orEmpty()
+    }
+
+    fun record(insn: AbstractInsnNode, frame: Frame<SourceValue>) {
+        when {
+            insn.opcode == Opcodes.AASTORE -> {
+                for (array in frame.fromTop(3)) members.getOrPut(array, ::mutableSetOf) += frame.fromTop(1)
+            }
+            insn is FieldInsnNode && insn.owner == owner &&
+                insn.opcode in setOf(Opcodes.PUTFIELD, Opcodes.PUTSTATIC) -> {
+                fields.getOrPut(insn.name, ::mutableSetOf) += elements(frame.fromTop(1))
+            }
+            insn is MethodInsnNode && insn.isFactory() -> {
+                val result = members.getOrPut(insn, ::mutableSetOf)
+                val types = Type.getArgumentTypes(insn.desc)
+                for ((index, type) in types.withIndex()) {
+                    val arg = frame.fromTop(types.size - index)
+                    // Only spread varargs and copies. A nested collection is itself a single item.
+                    if (type.sort == Type.ARRAY || type.internalName in setOf("java/lang/Iterable", "java/util/Collection")) {
+                        result += elements(arg)
+                    } else {
+                        result += arg
+                    }
+                }
+            }
+            insn is MethodInsnNode && insn.owner.startsWith("java/util/") &&
+                insn.name == "add" && insn.desc == "(Ljava/lang/Object;)Z" -> {
+                for (receiver in frame.fromTop(2)) members.getOrPut(receiver, ::mutableSetOf) += frame.fromTop(1)
+            }
+        }
+    }
+
+    fun comparedElements(insn: AbstractInsnNode, frame: Frame<SourceValue>): Set<AbstractInsnNode>? {
+        if (insn !is MethodInsnNode || insn.name != "contains") return null
+        val instance = insn.owner.startsWith("java/util/") && insn.desc == "(Ljava/lang/Object;)Z"
+        val extension = insn.owner.startsWith("kotlin/collections/") &&
+            insn.desc in setOf("([Ljava/lang/Object;Ljava/lang/Object;)Z", "(Ljava/lang/Iterable;Ljava/lang/Object;)Z")
+        return if (instance || extension) elements(frame.fromTop(2)) else null
+    }
+
+    private fun MethodInsnNode.isFactory(): Boolean = opcode == Opcodes.INVOKESTATIC && when {
+        owner.startsWith("kotlin/collections/") -> name in setOf(
+            "setOf", "mutableSetOf", "hashSetOf", "linkedSetOf", "sortedSetOf",
+            "listOf", "mutableListOf", "arrayListOf", "toSet", "toList", "asList",
+        )
+        owner == "java/util/Set" || owner == "java/util/List" -> name == "of" || name == "copyOf"
+        owner == "java/util/Arrays" -> name == "asList"
+        owner == "java/util/Collections" -> name == "singleton" || name == "singletonList"
+        else -> false
     }
 }

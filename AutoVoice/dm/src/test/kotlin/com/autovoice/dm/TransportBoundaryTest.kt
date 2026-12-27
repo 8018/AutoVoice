@@ -39,6 +39,7 @@ class TransportBoundaryTest {
                     new Socket("localhost", 80);
                     c.send(r, h);
                     c.sendAsync(r, h);
+                    c.newWebSocketBuilder().buildAsync(URI.create("ws://localhost"), new WebSocket.Listener() {});
                 }
                 void refs(HttpClient c) {
                     Ref<URL, InputStream> stream = URL::openStream;
@@ -50,7 +51,16 @@ class TransportBoundaryTest {
                     Pair<HttpRequest, HttpResponse.BodyHandler<String>, ?> sync = c::send;
                     Pair<HttpRequest, HttpResponse.BodyHandler<String>, ?> async = c::sendAsync;
                 }
-                void local(String value) throws Exception {
+                void webSocketRefs(HttpClient c) {
+                    Pair<URI, WebSocket.Listener, ?> bound = c.newWebSocketBuilder()::buildAsync;
+                    WebSocketConnect unbound = WebSocket.Builder::buildAsync;
+                }
+                interface WebSocketConnect {
+                    Object apply(WebSocket.Builder builder, URI address, WebSocket.Listener listener);
+                }
+                void local(String value, HttpClient c) throws Exception {
+                    c.newWebSocketBuilder().header("name", value);
+                    java.util.function.Supplier<WebSocket.Builder> factory = c::newWebSocketBuilder;
                     new Socket();
                     SocketFactory.getDefault().createSocket();
                     ((SSLSocketFactory) SSLSocketFactory.getDefault()).createSocket();
@@ -69,7 +79,10 @@ class TransportBoundaryTest {
                 assertTrue(issues.any { "Calls.$method(" in it && "$target(" in it }, "$method $target: $issues")
             }
         }
-        assertEquals(2 * targets.size, issues.size, issues.toString())
+        val sockets = issues.filter { "java/net/http/WebSocket\$Builder.buildAsync(" in it }
+        assertEquals(1, sockets.count { "Calls.direct(" in it }, issues.toString())
+        assertEquals(2, sockets.count { "Calls.webSocketRefs(" in it }, issues.toString())
+        assertEquals(2 * targets.size + 3, issues.size, issues.toString())
     }
 
     @Test
@@ -138,6 +151,8 @@ class TransportBoundaryTest {
         "javax/net/SocketFactory", "javax/net/ssl/SSLSocketFactory" ->
             name == "createSocket" && !descriptor.startsWith("()")
         "java/net/http/HttpClient" -> name == "send" || name == "sendAsync"
+        "java/net/http/WebSocket\$Builder" -> name == "buildAsync" &&
+            descriptor == "(Ljava/net/URI;Ljava/net/http/WebSocket\$Listener;)Ljava/util/concurrent/CompletableFuture;"
         "java/nio/channels/SocketChannel", "java/nio/channels/AsynchronousSocketChannel" ->
             name == "connect" || (name == "open" && descriptor.startsWith("(Ljava/net/SocketAddress;"))
         "java/net/DatagramSocket", "java/net/MulticastSocket", "java/nio/channels/DatagramChannel" ->
