@@ -66,4 +66,23 @@ class BillingReceiptTest {
         valid.complete(amount -> fail());
         assertEquals(1, payments.size());
     }
+
+    @Test void timeoutDoesNotCreateAReceipt() {
+        var call = new ModelTransport.Call() {
+            public ModelTransport.Response execute() throws IOException { throw new java.net.SocketTimeoutException(); }
+            public void cancel() {}
+            public boolean isCanceled() { return false; }
+        };
+        assertThrows(IOException.class, () -> NewsStreamGenerator.generate(call, text -> fail(),
+                receipt -> payments.add((Amount) receipt)));
+        assertTrue(payments.isEmpty());
+    }
+
+    @Test void contradictoryCacheCountsAndDuplicateReceiptsKeepTheHold() throws IOException {
+        for (var field : List.of("prompt_cache_hit_tokens", "prompt_cache_miss_tokens", "total_tokens")) {
+            generate(FINAL.replace("500", "500,\"" + field + "\":503"), false);
+        }
+        generate(FINAL + "\n\ndata: " + FINAL, false);
+        assertTrue(payments.isEmpty());
+    }
 }

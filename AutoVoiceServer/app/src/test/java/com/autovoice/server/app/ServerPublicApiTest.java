@@ -301,7 +301,8 @@ class ServerPublicApiTest {
                     failures.add("gateway exports NluService");
                 if (!Set.of("contracts-invite", "gateway").contains(module)) {
                     for (String type : List.of("cost.CostLedger", "cost.CostLedger$Summary", "cost.CostLedger$Quote",
-                            "cost.CostTicket", "cost.DeviceIdentity", "invite.ProviderPricing", "invite.InviteStore"))
+                            "cost.CostTicket", "cost.DeviceIdentity", "invite.ProviderPricing", "invite.InviteStore",
+                            "invite.DeviceAccess"))
                         if (files.getJavaFileForInput(location, "com.autovoice.server.contracts." + type, kind) != null)
                             failures.add(module + " exposes " + type);
                 }

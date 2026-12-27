@@ -1,5 +1,6 @@
 package com.autovoice.server.app.invite.proof;
 
+import com.autovoice.server.contracts.cost.CostLedger;
 import com.autovoice.server.contracts.cost.DeviceIdentity;
 
 import com.autovoice.server.contracts.invite.*;
@@ -29,7 +30,7 @@ class InviteProofServiceTest {
     private static final String TOKEN = BASE + "token";
     private static final String TICKET = BASE + "ticket";
     private final AtomicLong now = new AtomicLong(1700000000000L);
-    private final InviteStore store = mock(InviteStore.class);
+    private final DeviceAccess store = mock(DeviceAccess.class);
     private final InviteProofService service;
     private final DeviceIdentity id;
     private final KeyPair keys;
@@ -38,7 +39,7 @@ class InviteProofServiceTest {
     InviteProofServiceTest() throws Exception {
         Clock clock = mock(Clock.class);
         when(clock.millis()).thenAnswer(call -> now.get());
-        service = new InviteProofService(store, clock, ORIGIN);
+        service = new InviteProofService(store, mock(CostLedger.class), clock, ORIGIN);
         KeyPairGenerator generator = KeyPairGenerator.getInstance("EC");
         generator.initialize(new ECGenParameterSpec("secp256r1"));
         keys = generator.generateKeyPair();

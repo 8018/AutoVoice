@@ -52,6 +52,7 @@ public interface CostLedger {
     }
 
     /** Unavailable implementations must not admit traffic. */
+    boolean charge(DeviceIdentity id, long voiceMillis, long modelUnits);
     default boolean reserve(DeviceIdentity id, String attemptId, Quote quote) { throw new UnsupportedOperationException(); }
     default void settle(String attemptId, Amount amount) { throw new UnsupportedOperationException(); }
     default Summary costs() { throw new UnsupportedOperationException(); }

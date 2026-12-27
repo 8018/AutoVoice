@@ -330,7 +330,7 @@ class InviteJointWssTest implements VoiceAccess {
     }
 
     @Test void reconcileProviderReceiptsAndBlockBothMembersAcrossReset() throws Exception {
-        var admin = MockMvcBuilders.standaloneSetup(new InviteAdminController(store, token)).build();
+        var admin = MockMvcBuilders.standaloneSetup(new InviteAdminController(store, store, token)).build();
         upstream.enqueue(new MockResponse().setBody("""
                 {"choices":[{"message":{"role":"assistant","content":"ok"}}],
                  "usage":{"prompt_tokens":20,"completion_tokens":3,"prompt_cache_hit_tokens":10,
