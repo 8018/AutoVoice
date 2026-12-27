@@ -14,7 +14,7 @@ TYPES = ("com.autovoice.safety.ContentRules", "com.autovoice.protocol.navigation
 
 def code_only(text):
     """Remove literals/comments, retaining code in nested Kotlin templates."""
-    tokens = re.compile(r'//|/\*|\*/|"""|"|\x27|\$\{|[{}]|\\\\.|\n')
+    tokens = re.compile(r'//|/\*|\*/|"""|"|\x27|\$\{|[{}]|\\.|\n')
     stack = ['code']
     start = 0
     result = []

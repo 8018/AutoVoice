@@ -27,6 +27,7 @@ class EvidenceTest(unittest.TestCase):
                 with self.assertRaisesRegex(ValueError, code):
                     check_usage(usage, [])
                 check_usage(usage, sorted(usage))
+        self.assertTrue(source_types(r'package demo; val label = "a\"b"; val v = com.autovoice.safety.ContentRules.REFUSAL'))
         self.assertFalse(source_types('package demo\n// com.autovoice.safety.ContentRules.REFUSAL'))
 
     def test_rejectsMissingGuardRun(self):
