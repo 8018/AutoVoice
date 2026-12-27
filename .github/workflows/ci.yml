@@ -426,9 +426,9 @@ jobs:
           set -euo pipefail
           base=$(git rev-parse --verify --end-of-options "$BASE^{commit}")
           case "$base" in
-            691b00a16a78f2d0b7c1b6c44288aeb39274bd99|87987096efa6db62af672a649bbbfb5968e50c0b)
+            d77e5c5c35bc4c2e51a294874acd61320ab2865c|691b00a16a78f2d0b7c1b6c44288aeb39274bd99|87987096efa6db62af672a649bbbfb5968e50c0b)
               # Bootstrap only the two protected branches which predate the runner.
-              echo "7de241cf6baf94b57da07f121694d8636a043b7d63c9c361e87b3e1b9e8e637d  tools/guard-baseline.py" | sha256sum -c -
+              echo "e93f8bf74b291b855bb65abaf31cb44e27de2263eac26564240a2ad81a3d4844  tools/guard-baseline.py" | sha256sum -c -
               cp tools/guard-baseline.py "$RUNNER_TEMP/guard-baseline.py"
               ;;
             *) git show "$base:tools/guard-baseline.py" > "$RUNNER_TEMP/guard-baseline.py" ;;

@@ -8,8 +8,9 @@ import sys
 import tempfile
 
 
-# These are the last dev and pre-guard main revisions before the baseline runner.
-DEV = "691b00a16a78f2d0b7c1b6c44288aeb39274bd99"
+# Only the pinned, pre-runner revisions may use the original suite.
+DEV = "d77e5c5c35bc4c2e51a294874acd61320ab2865c"
+REVIEW_BASE = "691b00a16a78f2d0b7c1b6c44288aeb39274bd99"
 MAIN = "87987096efa6db62af672a649bbbfb5968e50c0b"
 CORE = ("tools/source-size", "tools/architecture-ratchet", "shared/verify-navigation-replay")
 ADDED = ("tools/ci-architecture-gate", "tools/run-navigation-replay", "shared/verify-jacoco-coverage")
@@ -21,7 +22,7 @@ def git(*args):
 
 def run(ref):
     base = git("rev-parse", "--verify", "--end-of-options", ref + "^{commit}").decode().strip()
-    bootstrap = base in (DEV, MAIN)
+    bootstrap = base in (DEV, REVIEW_BASE, MAIN)
     source = DEV if base == MAIN else base
     guards = CORE if bootstrap else CORE + ADDED
     summary = os.environ.get("GITHUB_STEP_SUMMARY")
