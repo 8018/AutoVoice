@@ -1,5 +1,6 @@
 package com.autovoice.app
 
+import com.autovoice.app.presentation.DemoMode
 import android.app.Application
 import android.content.Context
 import android.content.pm.PackageManager
@@ -53,6 +54,8 @@ class MainViewModelSessionTest {
         }
         try {
             val vm = ViewModelProvider(store, factory)[MainViewModel::class.java]
+            assertEquals(BuildConfig.AMAP_ANDROID_KEY.isNotBlank(), vm.uiState.value.embedded.sdkConfigured)
+            assertSame(vm, ViewModelProvider(store, factory)[MainViewModel::class.java])
             runCurrent()
             assertFalse(vm.uiState.value.assemblyReady)
             assertFalse(vm.submitText("打开车窗"))

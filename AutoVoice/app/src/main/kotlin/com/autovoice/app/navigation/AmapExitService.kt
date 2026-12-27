@@ -12,7 +12,6 @@ import android.os.PowerManager
 import android.os.SystemClock
 import android.view.accessibility.AccessibilityEvent
 import android.view.accessibility.AccessibilityNodeInfo
-import com.autovoice.app.AssistantService
 import com.autovoice.business.navigation.ExternalRouteRestore
 import com.autovoice.app.navigation.AmapStartJournal.Stage
 import android.util.Log
@@ -29,6 +28,7 @@ class AmapExitService : AccessibilityService() {
     private var restoreOverlay: (() -> Unit)? = null
 
     override fun onServiceConnected() {
+        if (current !== this) current?.cancel()
         current = this
         connected.value = true
     }
@@ -148,7 +148,7 @@ class AmapExitService : AccessibilityService() {
     private fun begin(authorization: AmapExitPolicy.Authorization) {
         if (current !== this || pending || !authorization.valid(SystemClock.elapsedRealtime())) return
         pending = true
-        restoreOverlay = runCatching { AssistantService.suspendOverlay?.invoke() }.getOrNull()
+        restoreOverlay = runCatching { mapOverlay.suspendForMap() }.getOrNull()
         Log.i(TAG, "request overlaySuppressed=" + (restoreOverlay != null))
         handler.postDelayed({ poll(authorization, AmapExitPolicy.Stage.FIND, 0) }, 400L)
     }
@@ -416,7 +416,7 @@ class AmapExitService : AccessibilityService() {
             service.pending = true
             service.starting = true
             service.journal.record(Stage.REQUEST, stops.size - 1)
-            service.restoreOverlay = runCatching { AssistantService.suspendOverlay?.invoke() }.getOrNull()
+            service.restoreOverlay = runCatching { mapOverlay.suspendForMap() }.getOrNull()
             service.handler.postDelayed({ service.pollStart(policy, valid, restore) }, 700L)
             return true
         }

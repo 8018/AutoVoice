@@ -10,6 +10,40 @@ import com.autovoice.app.navigation.AmapExitPolicy.Step
 class AmapExitPolicyTest {
     private val amap = AmapExitPolicy.PACKAGE
 
+    @Test fun disconnectedStopReturnsBeforeEvaluatingTargetOrTouchingOverlay() {
+        val message = AmapExitService.requestStop { error("Unexpected authorization") }
+        assertTrue(message.contains("未连接"))
+    }
+
+    @Test fun missingOrReleasedWindowIsHarmlessAndEachRestoreRunsOnce() {
+        val overlays = OverlayRegistry()
+        assertEquals(null, overlays.suspendForMap())
+        var restores = 0
+        val unregister = overlays.register { { restores++; Unit } }
+        val restore = requireNotNull(overlays.suspendForMap())
+        restore()
+        restore()
+        assertEquals(1, restores)
+        unregister()
+        assertEquals(null, overlays.suspendForMap())
+    }
+
+    @Test fun lateDestructionCannotUnregisterANewShowingEvenWithTheSameControl() {
+        val overlays = OverlayRegistry()
+        var restores = 0
+        val control = OverlayControl { { restores++; Unit } }
+        val oldRelease = overlays.register(control)
+        val oldRestore = requireNotNull(overlays.suspendForMap())
+        val release = overlays.register(control)
+        oldRelease()
+        oldRestore()
+        assertEquals(0, restores)
+        requireNotNull(overlays.suspendForMap())()
+        assertEquals(1, restores)
+        release()
+        assertEquals(null, overlays.suspendForMap())
+    }
+
     @Test fun delayedStopExpiresAcrossSleepAndCannotFollowANewHandoff() {
         var token = "first"
         val permission = AmapExitPolicy.Authorization(100) { token == "first" }

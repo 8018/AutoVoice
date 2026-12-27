@@ -2,7 +2,7 @@ package com.autovoice.app.ui
 
 import org.junit.jupiter.api.Assertions.*
 import org.junit.jupiter.api.Test
-import com.autovoice.app.UiState
+import com.autovoice.app.presentation.UiState
 import com.autovoice.app.withDocument
 import com.autovoice.app.withReply
 

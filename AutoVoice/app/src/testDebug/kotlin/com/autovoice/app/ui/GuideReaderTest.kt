@@ -1,5 +1,6 @@
 package com.autovoice.app.ui
 
+import com.autovoice.app.setAppContent
 import android.text.Spanned
 import android.text.style.ClickableSpan
 import android.widget.TextView
@@ -23,7 +24,7 @@ class GuideReaderTest {
 
     @Test fun streamSamplesTheLatestTextThenImmediatelySwitchesToTheFinalDocument() {
         var guide by mutableStateOf(TravelGuideSnapshot("t1", visible = true, generating = true))
-        compose.setContent { GuideReader(guide) {} }
+        compose.setAppContent { GuideReader(guide) {} }
         compose.onNodeWithText("正在整理景点", substring = true).assertIsDisplayed()
         compose.mainClock.autoAdvance = false
         try {
@@ -47,7 +48,7 @@ class GuideReaderTest {
         val body = "步行前往下一站。\n\n".repeat(40)
         var guide by mutableStateOf(TravelGuideSnapshot("t1", visible = true,
             markdown = "# 上海\n## Day 1 外滩\n$body\n## Day 2 豫园\n逛园林"))
-        compose.setContent { GuideReader(guide) {} }
+        compose.setAppContent { GuideReader(guide) {} }
         compose.onNode(hasText("第一天") and hasClickAction()).assertIsSelected()
         compose.onNode(hasText("第二天") and hasClickAction()).performClick().assertIsSelected()
         compose.onNodeWithText("豫园").assertIsDisplayed()
@@ -60,7 +61,7 @@ class GuideReaderTest {
     @Test fun ordinaryReplyRetainsTheLinkLabelButOnlyTheGuideHasAClickableLink() {
         val markdown = "交通\n\n查看[路线](https://example.org/trip)"
         var reading by mutableStateOf(false)
-        compose.setContent {
+        compose.setAppContent {
             if (reading) GuideReader(TravelGuideSnapshot("t1", visible = true, markdown = markdown)) {}
             else ReplyMarkdown(markdown)
         }

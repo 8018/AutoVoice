@@ -1,5 +1,6 @@
 package com.autovoice.app
 
+import com.autovoice.app.presentation.routeSummaries
 import android.Manifest
 import android.content.Intent
 import android.content.pm.PackageManager
@@ -128,7 +129,7 @@ class MainActivity : ComponentActivity() {
             }
 
             var setup by rememberSaveable { mutableStateOf(false) }
-            com.autovoice.app.ui.AutoVoiceTheme {
+            com.autovoice.app.ui.AutoVoiceTheme(appDisplayOptions) {
                 Surface(Modifier.fillMaxSize(), color = MaterialTheme.colorScheme.background) {
                     androidx.activity.compose.BackHandler(enabled = state.chatMode) { viewModel.endAssistantInput() }
                     if (state.embedded.showMap) {
@@ -217,3 +218,8 @@ class MainActivity : ComponentActivity() {
         )
     }
 }
+
+internal val appDisplayOptions = com.autovoice.app.ui.DisplayOptions(
+    avatar = R.drawable.xiaomai,
+    longTextReveal = BuildConfig.LONG_TEXT_REVEAL,
+)

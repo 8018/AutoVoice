@@ -1,42 +1,6 @@
 {
-  "iflytekDebug": [
-    "com.autovoice.app -> com.autovoice.app.health",
-    "com.autovoice.app -> com.autovoice.app.navigation",
-    "com.autovoice.app -> com.autovoice.app.ui",
-    "com.autovoice.app.health -> com.autovoice.app.ui",
-    "com.autovoice.app.navigation -> com.autovoice.app",
-    "com.autovoice.app.ui -> com.autovoice.app",
-    "com.autovoice.app.ui -> com.autovoice.app.health",
-    "com.autovoice.app.ui -> com.autovoice.app.navigation"
-  ],
-  "iflytekRelease": [
-    "com.autovoice.app -> com.autovoice.app.health",
-    "com.autovoice.app -> com.autovoice.app.navigation",
-    "com.autovoice.app -> com.autovoice.app.ui",
-    "com.autovoice.app.health -> com.autovoice.app.ui",
-    "com.autovoice.app.navigation -> com.autovoice.app",
-    "com.autovoice.app.ui -> com.autovoice.app",
-    "com.autovoice.app.ui -> com.autovoice.app.health",
-    "com.autovoice.app.ui -> com.autovoice.app.navigation"
-  ],
-  "openDebug": [
-    "com.autovoice.app -> com.autovoice.app.health",
-    "com.autovoice.app -> com.autovoice.app.navigation",
-    "com.autovoice.app -> com.autovoice.app.ui",
-    "com.autovoice.app.health -> com.autovoice.app.ui",
-    "com.autovoice.app.navigation -> com.autovoice.app",
-    "com.autovoice.app.ui -> com.autovoice.app",
-    "com.autovoice.app.ui -> com.autovoice.app.health",
-    "com.autovoice.app.ui -> com.autovoice.app.navigation"
-  ],
-  "openRelease": [
-    "com.autovoice.app -> com.autovoice.app.health",
-    "com.autovoice.app -> com.autovoice.app.navigation",
-    "com.autovoice.app -> com.autovoice.app.ui",
-    "com.autovoice.app.health -> com.autovoice.app.ui",
-    "com.autovoice.app.navigation -> com.autovoice.app",
-    "com.autovoice.app.ui -> com.autovoice.app",
-    "com.autovoice.app.ui -> com.autovoice.app.health",
-    "com.autovoice.app.ui -> com.autovoice.app.navigation"
-  ]
+  "iflytekDebug": [],
+  "iflytekRelease": [],
+  "openDebug": [],
+  "openRelease": []
 }

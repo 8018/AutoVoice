@@ -1,5 +1,6 @@
 package com.autovoice.app.ui
 
+import com.autovoice.app.setAppContent
 import androidx.compose.foundation.layout.Column
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
@@ -25,7 +26,7 @@ class AssistantSetupPanelTest {
     private val events = mutableListOf<SetupAction>()
 
     private fun show() {
-        compose.setContent { Column { AssistantSetupPanel(state) { events += it } } }
+        compose.setAppContent { Column { AssistantSetupPanel(state) { events += it } } }
     }
 
     @Test fun chatOffersOnlyExplicitExitForManualInput() {

@@ -1,5 +1,6 @@
 package com.autovoice.app
 
+import com.autovoice.app.presentation.DemoMode
 import android.content.Context
 import android.content.Intent
 import org.junit.Assert.assertEquals

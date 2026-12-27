@@ -1,5 +1,8 @@
 package com.autovoice.app
 
+import com.autovoice.app.presentation.FollowUpPhase
+import com.autovoice.app.presentation.UiState
+import com.autovoice.app.presentation.VoiceUiPhase
 import androidx.compose.runtime.*
 import androidx.compose.ui.test.*
 import androidx.compose.ui.test.junit4.createComposeRule
@@ -16,8 +19,24 @@ import org.robolectric.RobolectricTestRunner
 class AssistantScreenTest {
     @get:Rule val compose = createComposeRule()
 
+    @Test fun followUpSurvivesRecompositionAndClosesOnlyWhenExpired() {
+        var state by mutableStateOf(UiState(sessionState = VoiceUiPhase.LISTENING,
+            followUp = FollowUpPhase.LISTENING, lastReplyText = "本地新闻"))
+        var closes = 0
+        compose.setAppContent { AssistantScreen(state, null, { closes++ }, {}, {}) }
+        compose.onNodeWithText("可以继续说").assertIsDisplayed()
+        compose.runOnIdle { state = state.copy(engineReady = true) }
+        compose.mainClock.advanceTimeBy(8_100)
+        compose.onNodeWithText("可以继续说").assertIsDisplayed()
+        compose.runOnIdle {
+            assertEquals(0, closes)
+            state = state.copy(sessionState = VoiceUiPhase.IDLE, followUp = FollowUpPhase.ENDED)
+        }
+        compose.runOnIdle { assertEquals(1, closes) }
+    }
+
     @Test fun failedStartClearsChatAndShowsRetryInsteadOfListening() {
-        compose.setContent {
+        compose.setAppContent {
             AssistantScreen(UiState(chatError = "连接中断，请重新进入"), null, {}, {}, {})
         }
         compose.onNodeWithText("连接中断，请重新进入").assertIsDisplayed()
@@ -28,7 +47,7 @@ class AssistantScreenTest {
     @Test fun connectingDoesNotShowListeningOrCloseAtOrdinaryTimeout() {
         compose.mainClock.autoAdvance = false
         var closed = false
-        compose.setContent {
+        compose.setAppContent {
             AssistantScreen(UiState(chatMode = true, recording = true), null, { closed = true }, {}, {})
         }
         compose.mainClock.advanceTimeBy(8_100)
@@ -40,7 +59,7 @@ class AssistantScreenTest {
 
     @Test fun chatKeepsPhaseVisibleAndHidesManualActionsUntilExit() {
         var state by mutableStateOf(UiState(chatMode = true, chatReady = true, recording = true, engineReady = true))
-        compose.setContent { AssistantScreen(state, null, {}, {}, {}) }
+        compose.setAppContent { AssistantScreen(state, null, {}, {}, {}) }
         compose.onNodeWithText("闲聊模式").assertIsDisplayed()
         compose.onNodeWithText("正在听").assertIsDisplayed()
         compose.onNodeWithText("退出闲聊", substring = true).assertIsDisplayed()
@@ -55,7 +74,7 @@ class AssistantScreenTest {
     @Test fun finishAndContinueFollowTheDisplayedRecordingState() {
         var state by mutableStateOf(UiState(recording = true, engineReady = true))
         val actions = mutableListOf<String>()
-        compose.setContent {
+        compose.setAppContent {
             AssistantScreen(state, null, {},
                 onFinish = { actions += "finish" }, onContinue = { actions += "continue" })
         }
@@ -74,7 +93,7 @@ class AssistantScreenTest {
         )
         var displayed by mutableStateOf(panel(1))
         val selections = mutableListOf<NavigationPanel>()
-        compose.setContent {
+        compose.setAppContent {
             AssistantScreen(UiState(navigationPanel = displayed), null, {}, {}, {}) { current ->
                 androidx.compose.material3.Button(onClick = { selections += current }) {
                     androidx.compose.material3.Text(current.options.single().second)

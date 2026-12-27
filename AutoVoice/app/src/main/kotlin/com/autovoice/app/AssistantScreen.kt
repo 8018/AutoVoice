@@ -1,5 +1,6 @@
 package com.autovoice.app
 
+import com.autovoice.app.presentation.UiState
 import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
@@ -43,7 +44,7 @@ import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
-import com.autovoice.app.ui.AutoVoiceColors
+import com.autovoice.app.theme.AutoVoiceColors
 import com.autovoice.app.ui.CHAT_MODE_HINT
 import com.autovoice.app.ui.GuideReader
 import com.autovoice.app.ui.ReplyBody

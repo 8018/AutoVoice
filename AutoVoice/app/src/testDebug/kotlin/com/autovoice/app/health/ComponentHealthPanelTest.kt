@@ -16,6 +16,19 @@ import org.robolectric.RuntimeEnvironment
 class ComponentHealthPanelTest {
     @get:Rule val compose = createComposeRule()
 
+    @Test fun recreatedExpandedPanelResetsItsLocalCollapseState() {
+        val generation = androidx.compose.runtime.mutableIntStateOf(0)
+        compose.setContent {
+            androidx.compose.runtime.key(generation.intValue) {
+                ComponentHealthPanel(ComponentHealthSnapshot(), alwaysExpanded = true)
+            }
+        }
+        compose.onNodeWithText("收起组件状态").performClick()
+        compose.onNodeWithText("复制脱敏诊断").assertDoesNotExist()
+        compose.runOnIdle { generation.intValue++ }
+        compose.onNodeWithText("复制脱敏诊断").assertIsDisplayed()
+    }
+
     @Test fun panelPrioritizesFailuresAndRedactsVendorDetailsOnScreenAndInClipboard() {
         val error = ComponentError(ErrorCode.MODEL_MISSING, message = "secret/model.bin", suggestion = "secret/key")
         val model = ComponentStatus(ComponentDescriptor("local.asr", "firered.ctc.int8", "open"), 1,

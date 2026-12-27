@@ -4,7 +4,6 @@ import android.text.method.LinkMovementMethod
 import android.text.SpannableStringBuilder
 import android.text.Spanned
 import android.text.style.LineHeightSpan
-import com.autovoice.app.BuildConfig
 import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.lazy.LazyColumn
@@ -34,20 +33,21 @@ private val paper = Color(0xFFF1F5F3)
 
 @Composable
 internal fun GuideReader(guide: TravelGuideSnapshot, onDismiss: () -> Unit) = key(guide.turnId) {
+    val longTextReveal = LocalDisplayOptions.current.longTextReveal
     // Sample a continuous stream without restarting the delay on every token.
     val latest by rememberUpdatedState(guide)
     var sampled by remember { mutableStateOf(guide.markdown) }
-    LaunchedEffect(guide.generating) {
+    LaunchedEffect(guide.generating, longTextReveal) {
         while (latest.generating) {
-            delay(if (BuildConfig.LONG_TEXT_REVEAL) 48 else 160)
+            delay(if (longTextReveal) 48 else 160)
             sampled = latest.markdown
         }
     }
     var skip by remember { mutableStateOf(false) }
-    val animate = !skip && BuildConfig.LONG_TEXT_REVEAL && LocalContext.current.motionAllowed() && guide.error == null
+    val animate = !skip && longTextReveal && LocalContext.current.motionAllowed() && guide.error == null
     val source = if (guide.generating && !skip) sampled else guide.markdown
-    val text = remember(source, guide.generating) {
-        if (guide.generating && BuildConfig.LONG_TEXT_REVEAL) safeTail(source) else source
+    val text = remember(source, guide.generating, longTextReveal) {
+        if (guide.generating && longTextReveal) safeTail(source) else source
     }
     var frontier by remember { mutableIntStateOf(0) }
     val document = remember(text) { parseGuide(text) }
@@ -169,10 +169,11 @@ private fun GuideTitle(title: String) {
 
 @Composable
 internal fun ReplyBody(text: String, turn: String?, complete: Boolean, claim: java.util.concurrent.atomic.AtomicBoolean?, color: Color = MaterialTheme.colorScheme.onSurface) = key(turn) {
+    val longTextReveal = LocalDisplayOptions.current.longTextReveal
     val context = LocalContext.current
     var skip by remember { mutableStateOf(false) }
     val firstAppearance = remember(claim) { turn != null && claim?.compareAndSet(false, true) == true }
-    val animate = turn != null && firstAppearance && BuildConfig.LONG_TEXT_REVEAL && !skip &&
+    val animate = turn != null && firstAppearance && longTextReveal && !skip &&
         context.motionAllowed() && (!complete || longAnswer(text))
     if (animate) {
         Column(

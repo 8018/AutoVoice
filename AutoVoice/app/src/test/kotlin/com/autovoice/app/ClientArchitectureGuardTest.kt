@@ -20,6 +20,26 @@ class ClientArchitectureGuardTest {
     ).asJsonObject
 
     @Test
+    fun appConsumersDoNotDependOnRootAssembly() {
+        val consumer = Regex("""(?m)^\s*package\s+com\.autovoice\.app\.(?:ui|health|navigation|presentation|theme)\b""")
+        val rootReference = Regex("""\bcom\.autovoice\.app\.(?:[A-Z]\w*|\*|[a-z]\w*(?![\w.]))""")
+        fun rootDependency(code: String): String? {
+            if (!consumer.containsMatchIn(code)) return null
+            return rootReference.find(code.replace(consumer, ""))?.value
+        }
+        for (pkg in listOf("ui", "health", "navigation", "presentation", "theme")) {
+            val header = "package com.autovoice.app.$pkg\n"
+            assertTrue(rootDependency(header + "import com.autovoice.app.R") != null)
+            assertTrue(rootDependency(header + "val flag = com.autovoice.app.BuildConfig.DEBUG") != null)
+            assertTrue(rootDependency(header + "import com.autovoice.app.theme.AutoVoiceColors") == null)
+        }
+        val violations = productionSources("app").mapNotNull { file ->
+            rootDependency(stripComments(file.readText()))?.let { "${file.name}: $it" }
+        }.toList()
+        assertTrue(violations.isEmpty(), "Inject root dependencies into app consumers: $violations")
+    }
+
+    @Test
     fun navigationQuestionOnlyRendersPresentationAndForwardsEvents() {
         val question = productionSources("app").single { it.name == "NavigationQuestion.kt" }
         val code = stripComments(question.readText())
@@ -137,7 +157,7 @@ class ClientArchitectureGuardTest {
         }
     }
 
-    private val uiPackage = Regex("""(?m)^\s*package\s+com\.autovoice\.app\.ui\b""")
+    private val uiPackage = Regex("""(?m)^\s*package\s+com\.autovoice\.app\.(?:ui|presentation|theme)\b""")
     private val protocol = Regex(
         """\b(?:com\.google\.gson|okhttp3|retrofit2|org\.json)\s*\.|\b(?:ActionExecutionGateway|ClimateCommandEncoder)\b""" +
             """|["'](?:domain|intent|operation|slots|actions)\\?["']\s*:""",

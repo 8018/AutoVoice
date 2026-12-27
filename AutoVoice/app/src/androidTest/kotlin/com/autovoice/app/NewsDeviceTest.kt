@@ -1,5 +1,6 @@
 package com.autovoice.app
 
+import com.autovoice.app.presentation.DemoMode
 import android.content.Intent
 import androidx.test.platform.app.InstrumentationRegistry
 import kotlinx.coroutines.*

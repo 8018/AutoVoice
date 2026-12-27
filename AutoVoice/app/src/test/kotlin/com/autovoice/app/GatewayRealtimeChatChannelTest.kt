@@ -1,5 +1,6 @@
 package com.autovoice.app
 
+import com.autovoice.app.presentation.UiState
 import com.autovoice.common.GatewayRealtimeChatChannel
 import com.autovoice.common.GatewayProtocolSender
 import com.autovoice.gatewayclient.GatewayClient

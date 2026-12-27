@@ -1,13 +1,15 @@
 package com.autovoice.app.ui
 
+import com.autovoice.app.setAppContent
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.test.*
 import androidx.compose.ui.test.junit4.createComposeRule
-import com.autovoice.app.DemoMode
-import com.autovoice.app.UiState
-import com.autovoice.app.VoiceUiPhase
+import com.autovoice.app.presentation.DemoMode
+import com.autovoice.app.presentation.FollowUpPhase
+import com.autovoice.app.presentation.UiState
+import com.autovoice.app.presentation.VoiceUiPhase
 import com.autovoice.app.health.CapabilitySummary
 import com.autovoice.business.TravelGuideSnapshot
 import org.junit.Assert.assertEquals
@@ -28,7 +30,7 @@ class VoiceScreenTest {
         navigation: @androidx.compose.runtime.Composable () -> Unit = {},
         dismissGuide: (String) -> Unit = { error("Unexpected dismissal") },
     ) {
-        compose.setContent {
+        compose.setAppContent {
             VoiceScreen(
                 state = state,
                 systemAssistant = systemAssistant,
@@ -45,6 +47,17 @@ class VoiceScreenTest {
                 onDismissTravelGuide = dismissGuide,
             )
         }
+    }
+
+    @Test fun followUpProjectsListeningAndReturnsToIdle() {
+        state = state.copy(sessionState = VoiceUiPhase.LISTENING, followUp = FollowUpPhase.LISTENING)
+        showScreen()
+        compose.onNodeWithText("聆听中…").assertIsDisplayed()
+        compose.runOnIdle {
+            state = state.copy(sessionState = VoiceUiPhase.IDLE, followUp = FollowUpPhase.ENDED)
+        }
+        compose.onNodeWithText("聆听中…").assertDoesNotExist()
+        compose.onNodeWithText("空闲").assertIsDisplayed()
     }
 
     @Test fun connectingHeaderAndFailureRemainVisibleWithoutConversationCard() {
