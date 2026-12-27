@@ -22,7 +22,6 @@ public final class PendingSpeech {
     private final StringBuilder evidence = new StringBuilder();
     private String caption;
     private boolean denied;
-    private boolean implicitReceipt;
 
     public void chunk(byte[] pcm) {
         if (denied || pcm.length == 0) return;
@@ -45,12 +44,9 @@ public final class PendingSpeech {
         // Providers normally send cumulative previews. Keep only their suffix,
         // but check and join independent fragments before they can be overwritten.
         int offset = text.startsWith(snapshot) ? snapshot.length() : 0;
-        if (offset == 0 && !snapshot.isEmpty()) {
-            if (!permits(snapshot, null)) {
-                deny();
-                return;
-            }
-            implicitReceipt |= !ActionPolicy.permitsBeforeInput(snapshot);
+        if (offset == 0 && !snapshot.isEmpty() && !permits(snapshot, null)) {
+            deny();
+            return;
         }
         if (text.length() - offset > MAX_TEXT_LENGTH - evidence.length()) {
             deny();
@@ -62,8 +58,9 @@ public final class PendingSpeech {
             caption = text;
             if (!permits(text, null)) deny();
         } else {
-            // A partial assertion might grow into a question. Never emit it as a preview.
-            preview = ActionPolicy.permitsBeforeInput(text) ? text : null;
+            // A partial assertion may grow into a question. Review the retained
+            // preview once, at release, instead of scanning every cumulative delta.
+            preview = text;
         }
     }
 
@@ -79,8 +76,7 @@ public final class PendingSpeech {
     }
 
     public boolean permits(String speech, Intent intent, ActionPolicy policy) {
-        if (denied || (implicitReceipt && policy.windowInput())
-                || (speech != null && speech.length() > MAX_TEXT_LENGTH)) return false;
+        if (denied || (speech != null && speech.length() > MAX_TEXT_LENGTH)) return false;
         if (!ActionPolicy.NONE.permits(intent) || !policy.permitsOutput(intent, speech)) return false;
         if (evidence.isEmpty()) return true;
         if (speech != null && speech.startsWith(snapshot)) {
@@ -95,7 +91,7 @@ public final class PendingSpeech {
             sink.onComplete(ActionPolicy.CLARIFICATION, null, "");
             return;
         }
-        if (preview != null) sink.onReplyText(preview, false);
+        if (preview != null && ActionPolicy.NONE.permitsOutput(null, preview)) sink.onReplyText(preview, false);
         int remaining = bytes;
         for (byte[] chunk : chunks) {
             sink.onChunk(remaining < FRAME_BYTES ? java.util.Arrays.copyOf(chunk, remaining) : chunk);

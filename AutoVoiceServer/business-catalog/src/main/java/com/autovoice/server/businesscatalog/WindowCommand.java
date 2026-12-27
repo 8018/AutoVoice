@@ -31,6 +31,8 @@ public enum WindowCommand {
     private static final Pattern SPACES = Pattern.compile("[\\s\\p{Z}]+");
     private static final Pattern FORMATTING = Pattern.compile("[\\s\\p{Z}\\p{Cf}*_`]+");
 
+    private static final Pattern LINE_BREAK = Pattern.compile("\\R+");
+
     // Feedback for a structured action must be one complete, direction-matched
     // acknowledgement. Do not authorize arbitrary prose by looking for a safe prefix.
     private static Pattern acknowledgement(String verbs) {
@@ -48,8 +50,14 @@ public enum WindowCommand {
     // position of the subject, aspect marker, modifiers or verb. A second clause
     // can omit the subject. Neither negation nor interrogation carries over.
     private static final Pattern SUBJECT = Pattern.compile("窗(?!口|帘|台|外|边|旁|前(?!排)|花|景)");
-    private static final Pattern CLAUSE = Pattern.compile("[，,。.!！；;：:\\n]|(?<=[?？])|但是?|却|随后|然而|放心|担心");
-    private static final Pattern CHANGE = Pattern.compile("(?!开关)(?<!开)(?:" + OPEN_VERBS + "|" + CLOSE_VERBS + ")");
+    // ASR can omit punctuation between an answer and a follow-up question.
+    private static final Pattern CLAUSE = Pattern.compile("[，,。.!！；;：:]|(?<=[?？])|但是?|却|随后|然而|放心|担心"
+            + "|(?=请问|还(?:需要|有|想|要)|是否还)");
+    // Output descriptions are broader than command verbs. Do not grant extra inputs
+    // or interpret a single character inside 开关, 开始, 开裂 or 关注 as an action.
+    private static final String OUTCOME = "打开|开启|关闭|关上|关好|关掉|关严|关妥|合上|摇[上下]|拉[开上]|放下"
+            + "|[升降](?:起|上|下|到|至|高|低)|(?<!开)[开关](?=车?窗|[了啦着好完到至]|$)";
+    private static final Pattern CHANGE = Pattern.compile(OUTCOME);
     private static final Pattern RESULT = Pattern.compile("已|成功|完毕|完成|到位|状态|[了啦]|开着|关着|关好|关妥");
     private static final Pattern NEGATED = Pattern.compile("没|未|不|无法|失败|并非|别|勿|是否|有无|能否|是不是|并无");
     private static final Pattern FAILED = Pattern.compile("不了|失败|未成功|没有成功|不成功|未完成");
@@ -61,14 +69,14 @@ public enum WindowCommand {
 
     private static final Pattern IMPLIED = Pattern.compile(
             "(?:好[的嘞]?|我|已经是|已经|现在|[已现均都替帮为给您你又再]|全部|完全|成功|处于){0,10}"
-                    + "(?:" + OPEN_VERBS + "|" + CLOSE_VERBS + ")(?:状态|成功|完毕|完成)?[了啦]?");
+                    + "(?:" + OUTCOME + ")(?:来|去|顶|底|顶部|底部|状态|成功|完毕|完成)?[了啦]?");
 
     private static final Pattern OPERATION = Pattern.compile(
             "(?:操作|指令|控制|执行|处理|办)(?:已(?:经)?)?(?:成功|完成|完毕|好了)|完成.{0,12}窗操作");
     private static final Pattern COMPLETED = Pattern.compile(
             "(?:好的?|我|已经|现在|[已现替帮为给您你]|成功){0,8}(?:执行|操作|处理|办)(?:好|完成|完毕|成功)?[了啦]?");
 
-    private static boolean claims(String text, boolean windowInput) {
+    private static boolean claims(String text, boolean checkImplicit) {
         boolean topic = false;
         for (String clause : CLAUSE.split(text)) {
             if (clause.isBlank()) continue;
@@ -77,7 +85,7 @@ public enum WindowCommand {
             if (QUESTION.matcher(clause).find() || !RESULT.matcher(clause).find()) continue;
             if (explicit && OPERATION.matcher(clause).find() && !NEGATED.matcher(clause).find()) return true;
             if (!explicit) {
-                if (!topic && !windowInput) continue;
+                if (!topic && !checkImplicit) continue;
                 if (COMPLETED.matcher(clause).matches()) return true;
                 if (!IMPLIED.matcher(clause).matches()) continue;
             }
@@ -119,13 +127,19 @@ public enum WindowCommand {
         return permitsOutput(intent, speech, this != NONE);
     }
 
-    boolean permitsOutput(Intent intent, String speech, boolean windowInput) {
+    boolean permitsOutput(Intent intent, String speech, boolean checkImplicit) {
         if (!permits(intent)) return false;
         if (speech == null) return true;
         boolean action = intent != null && "window".equals(intent.domain());
-        if (!action && !windowInput && !speech.contains("窗")) return true;
+        if (!action && !checkImplicit && !speech.contains("窗")) return true;
         String text = FORMATTING.matcher(speech).replaceAll("");
-        if (!action) return !claims(text, windowInput);
+        if (!action) {
+            // Check both line-wrapped words and distinct sentences. Markdown paragraphs
+            // must not let the last question mark qualify an earlier assertion.
+            if (claims(text, checkImplicit)) return false;
+            var breaks = LINE_BREAK.matcher(speech);
+            return !breaks.find() || !claims(FORMATTING.matcher(breaks.replaceAll("。")).replaceAll(""), checkImplicit);
+        }
         return (this == OPEN ? OPENED : CLOSED).matcher(text).matches();
     }
 

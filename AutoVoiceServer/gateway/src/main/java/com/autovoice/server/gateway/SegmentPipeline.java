@@ -533,7 +533,7 @@ public final class SegmentPipeline {
             // An empty, independently checked end frame can close a stream even if
             // the provider's future remains pending. A later cancellation cannot replace it.
             terminalSpeech = speakText;
-            if (speech.empty() && intent == null && ActionPolicy.permitsBeforeInput(speakText)) {
+            if (speech.empty() && intent == null) {
                 closedStream = true;
                 submit(sink -> sink.onComplete(speakText, null, asrText));
             } else {

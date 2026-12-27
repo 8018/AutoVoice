@@ -1,5 +1,6 @@
 package com.autovoice.server.gateway;
 
+import com.autovoice.server.businesscatalog.ActionPolicy;
 import com.autovoice.server.safety.ContentSafety;
 
 import java.util.function.BiConsumer;
@@ -46,7 +47,7 @@ final class TravelDocumentInterceptor {
             case "complete" -> {
                 if (state != State.STREAMING) return false;
                 String full = document.toString();
-                if (ContentSafety.blocked("document", full) || blockedSpeech(full)) {
+                if (blocked("document", full) || blockedSpeech(full)) {
                     return reject();
                 }
                 if (!drain(true) || state == State.CLOSED) return false;
@@ -55,7 +56,7 @@ final class TravelDocumentInterceptor {
             }
             case "error" -> {
                 state = State.CLOSED;
-                if (ContentSafety.blocked("document", body)) body = ContentSafety.REFUSAL;
+                if (blocked("document", body)) body = ContentSafety.REFUSAL;
             }
             default -> { return false; }
         }
@@ -80,13 +81,15 @@ final class TravelDocumentInterceptor {
             if (Character.isHighSurrogate(document.charAt(end-1))) end--;
             if (end == released) return last ? reject() : true;
             String history = document.substring(Math.max(0,released-CONTEXT),end);
-            if (ContentSafety.blocked("document",history)) return reject();
+            if (ContentSafety.blocked("document", history)) return reject();
             if (!last && boundary == released && end == document.length() && end-released < CHUNK) return true;
+            // Let an incomplete status grow into a question before deciding on narration.
+            if (!ActionPolicy.NONE.permitsOutput(null, history)) return reject();
             String raw = document.substring(released,end);
             String speech = MarkdownSpeech.plainFragment(raw);
             String joined = speechTail + speech;
             if (blockedSpeech(history) || (!joined.equals(history)
-                    && ContentSafety.blocked("document-speech",joined))) return reject();
+                    && blocked("document-speech",joined))) return reject();
             speechTail = joined.substring(Math.max(0,joined.length()-CONTEXT));
             if (!permitted.getAsBoolean()) return false;
             released = end;
@@ -95,8 +98,14 @@ final class TravelDocumentInterceptor {
         return true;
     }
 
+    // News and travel documents can be narrated independently of the main reply.
+    // Neither a generated heading nor its plain speech carries a vehicle grant.
+    private static boolean blocked(String channel, String text) {
+        return !ActionPolicy.NONE.permitsOutput(null, text) || ContentSafety.blocked(channel, text);
+    }
+
     private static boolean blockedSpeech(String full) {
         String speech = MarkdownSpeech.plain(full);
-        return !speech.equals(full) && ContentSafety.blocked("document", speech);
+        return !speech.equals(full) && blocked("document", speech);
     }
 }

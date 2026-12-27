@@ -158,14 +158,29 @@ class WindowCommandTest {
     @Test void noActionRequiresCheckingEachClauseAndItsImpliedTarget() {
         for (var text : List.of("车窗，现已关闭", "车窗没有打开，但已经关闭了", "车窗打开了吗？已为您关好",
                 "车窗还没开，但是已经关好了", "车窗没有打开但现在已经关上了", "已经替您将四扇车窗全部升起来了", "车窗已处于开启状态",
-                "车窗操作已完成", "车窗已经处理好了", "车窗已经慢慢地降下来了", "已为您关妥车窗", "**车窗** 现已 **关闭**")) {
+                "所有车窗已升至顶部", "车窗已降到底了", "车窗操作已完成", "车窗已经处理好了", "车窗已经慢慢地降下来了", "已为您关妥车窗", "**车窗** 现已 **关闭**")) {
             assertFalse(NONE.permitsOutput(null, text), text);
         }
         for (var text : List.of("车窗并没有被关闭", "请问车窗现在已经打开了吗？", "所有车窗均已打开了吗？",
                 "车窗还没打开", "车窗现在无法关闭", "车窗是否已经打开", "新闻称列车开通了新线路", "购票窗口已经关闭了",
-                "车窗开关坏了", "车窗开关已经损坏", "车窗还没开，新闻发布会开始了", "新闻发布会已经开始了", "车窗旁开了一朵花", "请在停车后再打开车窗")) {
+                "新款车窗膜已经开始销售", "车窗玻璃已经开裂了", "车窗开关坏了", "车窗开关已经损坏", "车窗还没开，新闻发布会开始了", "新闻发布会已经开始了", "车窗旁开了一朵花", "请在停车后再打开车窗")) {
             assertTrue(NONE.permitsOutput(null, text), text);
         }
+    }
+
+    @Test void aFollowUpQuestionDoesNotTurnAPrecedingReceiptIntoAQuestion() {
+        for (String statement : List.of("车窗已打开", "所有车窗均已关闭了", "**车窗已经开启**")) {
+            for (String boundary : List.of("\n", "\r\n", "\u2028", "。", "")) {
+                var speech = new PendingSpeech();
+                speech.chunk(new byte[]{1, 2});
+                speech.text(statement, false);
+                String reply = statement + boundary + "还需要其他帮助吗？";
+                assertFalse(NONE.permitsOutput(null, reply), reply);
+                assertFalse(speech.permits(reply, null), reply);
+            }
+        }
+        for (String question : List.of("车窗已经打开了吗？", "车窗已关闭是真的吗？", "请问车窗现在关好了吗？"))
+            assertTrue(NONE.permitsOutput(null, question), question);
     }
 
     @Test void independentSnapshotsCannotHideSplitReceiptsByOverwritingTheFinal() {

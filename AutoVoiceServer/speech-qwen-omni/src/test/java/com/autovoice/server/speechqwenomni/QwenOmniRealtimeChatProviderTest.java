@@ -253,7 +253,7 @@ class QwenOmniRealtimeChatProviderTest {
             "caption", "item-tool", "output-tool", "item-caption", "output-caption", "split-output", "part", "arguments",
             "split-part", "split-item", "split-text", "split-transcript", "split-delta", "split-independent",
             "blank-deltas", "blank-final", "long-parts", "masked-message", "masked-composite",
-            "masked-part", "masked-field", "joined-messages", "question-suffix", "late-status", "split-status"})
+            "masked-part", "masked-field", "joined-messages", "question-suffix", "late-status", "split-status", "implicit-status"})
     void lateDenialDiscardsEarlierAudioAndResetsForNextResponse(String variant) throws Exception {
         var update = peer();
         update.thenAccept(ws -> ws.send(UPDATED));
@@ -319,6 +319,7 @@ class QwenOmniRealtimeChatProviderTest {
             var output = switch (variant) {
                 case "output-tool" -> List.of(tool);
                 case "output-caption" -> List.of(message);
+                case "implicit-status" -> List.of(outputMessage("已为您打开了"));
                 case "late-status" -> List.of(outputMessage("车窗现在已经打开了"));
                 case "split-output" -> List.of(split);
                 case "masked-message" -> List.of(outputMessage("未"), outputMessage("成功打开车窗"));
