@@ -12,6 +12,7 @@ export const SOURCES = Object.freeze({
   operationId: "AutoVoice/business/api/src/main/kotlin/com/autovoice/business/api/OperationId.kt",
   localCommandRules:
     "AutoVoice/engine/local-command-rules/src/main/kotlin/com/autovoice/localcommandrules/LocalCommandRules.kt",
+  deviceCommands: "AutoVoice/voice-core/src/main/kotlin/com/autovoice/voicecore/DeviceCommand.kt",
   devicePriority: "AutoVoice/voice-core/src/main/kotlin/com/autovoice/voicecore/Messages.kt",
   vehicleAgentTools:
     "AutoVoiceServer/business-catalog/src/main/java/com/autovoice/server/businesscatalog/VehicleAgentTools.java",
@@ -174,14 +175,8 @@ function kotlinBooleanExpression(source, name) {
 
 export function parseDevicePriority(source) {
   const code = source.replace(/\/\*[\s\S]*?\*\/|\/\/[^\n]*/g, " ");
-  // These public helpers are still used outside the generated arbitration predicate.
-  for (const [name, expected] of [
-    ["isWindowPower", 'domain == "window" && (intent == "power_on" || intent == "power_off")'],
-    ["isDialogueExit", 'domain == "conversation" && intent == "exit_dialogue"'],
-    ["isNavigationStop", 'domain == "navigation" && intent == "stop_navigation"'],
-  ]) {
-    if (kotlinBooleanExpression(code, name) !== expected) throw new Error(`unexpected predicate in ${name}`);
-  }
+  const legacy = code.match(/\bfun\s+(isWindowPower|isNavigationStop|isDialogueExit)\b/);
+  if (legacy) throw new Error("obsolete Intent predicate " + legacy[1]);
   const expression = kotlinBooleanExpression(code, "isImmediateLocalCommand");
   if (expression === "false") return [];
   return sorted(expression.split(" || ").map(term => {
@@ -432,6 +427,16 @@ export function validateCatalog(catalog, issues) {
     if (typeof entry.businessOperation !== "boolean") {
       issues.push(`${id}: businessOperation must be boolean`);
     }
+    if (id === "navigation.stop_navigation") {
+      const phrases = entry.localPhrases;
+      if (!entry.localRule || !Array.isArray(phrases) || !phrases.length ||
+          phrases.some(p => typeof p !== "string" || !/^\p{Script=Han}+$/u.test(p)) ||
+          new Set(phrases).size !== phrases.length) {
+        issues.push(`${id}: invalid localPhrases`);
+      }
+    } else if (Object.hasOwn(entry, "localPhrases")) {
+      issues.push(`${id}: unexpected localPhrases`);
+    }
     if (typeof entry.localRule !== "boolean") {
       issues.push(`${id}: localRule must be boolean`);
     }
@@ -521,6 +526,24 @@ export function verifyOperationsConsistency(rootDir = DEFAULT_ROOT) {
       parseLocalRuleOperations(readSource(root, "localCommandRules")),
       expectedLocalRules,
     );
+  });
+  check("DeviceCommand.kt", () => {
+    const source = readSource(root, "deviceCommands").replace(/\/\*[\s\S]*?\*\/|\/\/[^\n]*/g, " ");
+    const matcher = source.match(/\bfun\s+matches\(input: Intent\): Boolean =\s*([^}]+)\}/);
+    if (matcher?.[1].trim() !== "input.domain == domain && input.intent == action") {
+      throw new Error("unexpected DeviceCommand.matches predicate");
+    }
+    const pairs = [...source.matchAll(/^\s*([A-Z0-9_]+)\("(\w+)", "(\w+)"\)[,;]\s*$/gm)];
+    const ids = pairs.map(([, name, domain, intent]) => {
+      if (name !== (domain + "_" + intent).toUpperCase()) throw new Error("incorrect command " + name);
+      return domain + "." + intent;
+    });
+    reportSetDiff(issues, "DeviceCommand vs localRule", ids, expectedLocalRules);
+    const phrases = source.match(/^\s*val STOP_NAVIGATION_COMMANDS = setOf\((.*)\)\s*$/m);
+    const expected = entries.find(e => e.operationId === "navigation.stop_navigation")?.localPhrases;
+    if (!phrases || JSON.stringify(JSON.parse("[" + phrases[1] + "]")) !== JSON.stringify(expected)) {
+      throw new Error("STOP_NAVIGATION_COMMANDS differs from localPhrases");
+    }
   });
   check("Messages.kt device priority", () => {
     reportSetDiff(

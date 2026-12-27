@@ -259,6 +259,7 @@
       "operationId": "navigation.stop_navigation",
       "domain": "navigation",
       "intent": "stop_navigation",
+      "localPhrases": ["退出导航", "停止导航", "关闭导航", "结束导航"],
       "priorityClass": "device_and_cloud_priority",
       "businessOperation": false,
       "localRule": true,

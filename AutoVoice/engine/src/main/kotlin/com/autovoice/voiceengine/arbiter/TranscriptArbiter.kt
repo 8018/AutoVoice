@@ -1,10 +1,9 @@
 package com.autovoice.voiceengine.arbiter
 
-import com.autovoice.localcommandrules.LocalCommandRules
+import com.autovoice.localcommandrules.CandidatePolicy
 import com.autovoice.voicecore.ActionReply
 import com.autovoice.voicecore.AsrResult
 import com.autovoice.voicecore.AudioReply
-import com.autovoice.voicecore.Intent
 import com.autovoice.voicecore.StreamingAudioReply
 import com.autovoice.voiceengine.api.EngineResult
 import kotlinx.coroutines.CoroutineScope
@@ -20,15 +19,13 @@ internal class TranscriptArbiter(submittedText: String? = null) {
         private set
     private var permit: (() -> Boolean)? = null
     private var partialSource: RecognitionSource? = null
-    private var finalCommand: Intent? = command(submittedText)
-    private var excludedDomains = LocalCommandRules.excludedDomains(submittedText)
+    private var evidence = CandidatePolicy.evidence(submittedText)
     private var localFinal = false
     private var lastPartial: String? = null
 
     @Synchronized
     fun begin(id: String, doa: Int = MONO_INPUT_ZONE, valid: (() -> Boolean)? = null) {
-        finalCommand = null
-        excludedDomains = emptySet()
+        evidence = CandidatePolicy.evidence(null)
         turnId = id
         zone = doa
         permit = valid
@@ -54,8 +51,7 @@ internal class TranscriptArbiter(submittedText: String? = null) {
                     localFinal = true
                 }
             }
-            finalCommand = command(result.text)
-            excludedDomains = LocalCommandRules.excludedDomains(result.text)
+            evidence = CandidatePolicy.evidence(result.text)
         } else {
             if (localFinal) return false
             if (partialSource != null && partialSource != source || lastPartial == result.text) return false
@@ -70,7 +66,6 @@ internal class TranscriptArbiter(submittedText: String? = null) {
      * leaves the turn open for the other route. Capture replacement never changes this evidence. */
     @Synchronized
     fun select(candidate: EngineResult, scope: CoroutineScope): EngineResult? {
-        val expected = finalCommand
         val intent = when (candidate) {
             is EngineResult.Local -> candidate.nlu.intent
             is EngineResult.Cloud -> when (val reply = candidate.reply) {
@@ -83,29 +78,18 @@ internal class TranscriptArbiter(submittedText: String? = null) {
             is EngineResult.Local -> candidate.nlu.recognizedText
             is EngineResult.Cloud -> candidate.reply.asrText
         }
-        val embedded = command(text)
-        val excluded = excludedDomains + LocalCommandRules.excludedDomains(text)
-        if (intent?.domain in excluded) return null
-        if (conflicts(expected, embedded) || conflicts(expected, intent) || conflicts(embedded, intent)) return null
+        val accepted = evidence.accept(text, intent) ?: return null
         clear()
         val stream = (candidate as? EngineResult.Cloud)?.reply as? StreamingAudioReply ?: return candidate
         // Streaming actions arrive at EOF, after the semantic winner has already been emitted.
         val completion = scope.async {
             val end = stream.completion.await()
-            val endCommand = command(end.asrText)
-            val evidence = expected ?: embedded
-            val domain = end.intent?.domain
-            if (domain in excluded || domain in LocalCommandRules.excludedDomains(end.asrText) ||
-                conflicts(evidence, endCommand) || conflicts(evidence, end.intent) || conflicts(endCommand, end.intent))
+            if (accepted.accept(end.asrText, end.intent) == null)
                 end.copy(intent = null, asrText = "", speakText = "")
             else end
         }
         return EngineResult.Cloud(stream.copy(completion = completion))
     }
-
-    private fun command(text: String?): Intent? =
-        text?.let(LocalCommandRules::strict)?.takeUnless(Intent::isUnknown)
-
 
     @Synchronized
     fun finish(id: String) {
@@ -119,16 +103,5 @@ internal class TranscriptArbiter(submittedText: String? = null) {
         localFinal = false
         partialSource = null
         lastPartial = null
-    }
-}
-
-/** Only compare slots that both canonical intents supply. Missing data cannot establish a conflict. */
-internal fun conflicts(evidence: Intent?, other: Intent?): Boolean {
-    if (evidence == null || other == null) return false
-    if (evidence.domain != other.domain || evidence.intent != other.intent) return true
-    return evidence.slots.any { (key, value) ->
-        val candidate = other.slots[key] ?: return@any false
-        value.type != candidate.type || value.value != candidate.value ||
-            (value.unit != null && candidate.unit != null && value.unit != candidate.unit)
     }
 }

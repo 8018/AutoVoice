@@ -13,6 +13,27 @@ import java.io.File
  * Strips comments before checking imports/packages so comments never trigger false positives.
  */
 class ClientArchitectureGuardTest {
+    private val commandDecision = Regex(
+        """\b(?:domain|getDomain|isWindowPower|isDialogueExit|isNavigationStop|isImmediateLocalCommand|""" +
+            """LocalCommandRules|DeviceCandidate|DeviceCommand)\b|"(?:window|conversation|退出)"""",
+    )
+
+    @Test
+    fun arbitersDelegateBusinessDecisions() {
+        for (sample in listOf("""intent.domain == "window" """, """"conversation" == intent.domain""",
+                "intent.isDialogueExit()", "val d = intent.domain")) {
+            assertTrue(commandDecision.containsMatchIn(sample), sample)
+        }
+        val arbiters = productionSources("engine").filter { it.parentFile?.name == "arbiter" }.toList()
+        assertTrue(arbiters.map { it.name }.containsAll(listOf("OnDeviceRaceArbiter.kt", "TranscriptArbiter.kt")))
+        val violations = arbiters.flatMap { file ->
+            stripComments(file.readText()).lines().mapNotNull { line ->
+                if (commandDecision.containsMatchIn(line)) "${file.name} ${line.trim()}" else null
+            }
+        }
+        assertTrue(violations.isEmpty(), "Delegate command decisions to CandidatePolicy: $violations")
+    }
+
     private val repoRoot: File = locateRepoRoot()
     private val androidRoot: File = repoRoot.resolve("AutoVoice")
     private val freeze = JsonParser.parseString(

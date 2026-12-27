@@ -18,7 +18,14 @@ import org.objectweb.asm.tree.analysis.SourceValue
 internal object DmBytecodeBoundary {
     private const val INTENT = "com/autovoice/voicecore/Intent"
     private const val OPERATION = "com/autovoice/business/api/OperationId"
-    private val decisions = setOf("getDomain", "getIntent", "component2", "component3", "isWindowPower", "isNavigationStop")
+    private val decisions = setOf("getDomain", "getIntent", "component2", "component3", "isWindowPower",
+        "isNavigationStop", "isDialogueExit", "isImmediateLocalCommand")
+
+    private val commandOwners = setOf("com/autovoice/voicecore/DeviceCommand", "com/autovoice/voicecore/DeviceCandidate")
+
+    private fun decision(owner: String, name: String): Boolean =
+        (owner == INTENT && name in decisions) ||
+            owner.substringBefore('$') in commandOwners
 
     private const val TASK = "com/autovoice/business/api/DialogueTask"
     private val domains by lazy {
@@ -87,12 +94,12 @@ internal object DmBytecodeBoundary {
                 override fun visitMethodInsn(
                     opcode: Int, owner: String, name: String, descriptor: String, isInterface: Boolean,
                 ) {
-                    if (owner == INTENT && name in decisions) add("$caller calls Intent.$name")
+                    if (decision(owner, name)) add("$caller calls ${owner.substringAfterLast('/')}.$name")
                 }
 
                 private fun inspect(value: Any) {
-                    if (value is Handle && value.owner == INTENT && value.name in decisions)
-                        add("$caller references Intent.${value.name}")
+                    if (value is Handle && decision(value.owner, value.name))
+                        add("$caller references ${value.owner.substringAfterLast('/')}.${value.name}")
                 }
 
                 override fun visitLdcInsn(value: Any) = inspect(value)
@@ -103,6 +110,7 @@ internal object DmBytecodeBoundary {
                 }
 
                 override fun visitFieldInsn(opcode: Int, owner: String, name: String, descriptor: String) {
+                    if (decision(owner, name)) add("$caller reads $owner.$name")
                     if (opcode == Opcodes.GETSTATIC && owner == OPERATION && descriptor == "L$OPERATION;" &&
                         name != "CONVERSATION_EXIT_CHAT"
                     ) add("$caller reads OperationId.$name")

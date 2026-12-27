@@ -7,7 +7,7 @@ import com.autovoice.business.api.TaskCoordinator
 import com.autovoice.business.api.TaskEndReason
 import com.autovoice.business.dialog.DialogActResolver
 import com.autovoice.navigation.*
-import com.autovoice.voicecore.Intent
+import com.autovoice.voicecore.DeviceCommand
 import com.autovoice.business.api.DialogueTask
 import com.autovoice.business.api.TaskKey
 import java.util.UUID
@@ -355,8 +355,9 @@ open class NavigationInputSession(
             exitDialogue()
             return ""
         }
-        val localStop = !turn.cloud && intent?.isNavigationStop() == true && intent.slots.isEmpty()
-        if (text in Intent.STOP_NAVIGATION_COMMANDS || (text.isEmpty() && localStop)) {
+        val localStop = !turn.cloud && intent != null && intent.slots.isEmpty() &&
+            DeviceCommand.NAVIGATION_STOP_NAVIGATION.matches(intent)
+        if (text in DeviceCommand.STOP_NAVIGATION_COMMANDS || (text.isEmpty() && localStop)) {
             if (captured.active != activeTrip() || captured.edit?.active != editing?.activeKey())
                 return "导航行程已变更"
             editing?.clear()

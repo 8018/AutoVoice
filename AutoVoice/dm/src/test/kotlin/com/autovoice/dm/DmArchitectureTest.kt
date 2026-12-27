@@ -2,6 +2,7 @@ package com.autovoice.dm
 
 import com.autovoice.business.api.DialogueTask
 import com.autovoice.business.api.OperationId
+import com.autovoice.voicecore.DeviceCommand
 import com.autovoice.voicecore.Intent
 import java.io.File
 import org.junit.jupiter.api.Assertions.assertFalse
@@ -10,6 +11,25 @@ import org.junit.jupiter.api.Test
 
 /** Machine-checkable architectural constraints for the DM kernel. */
 class DmArchitectureTest {
+    private class ImmediateBranch { fun decide(intent: Intent) = intent.isImmediateLocalCommand() }
+    private class CandidateBranch {
+        fun decide(intent: Intent) = com.autovoice.voicecore.DeviceCandidate.from("t", intent).result
+    }
+    private class ClassifierBranch {
+        fun decide(intent: Intent) = com.autovoice.voicecore.DeviceCandidate.classify(intent)
+    }
+    private class StopTextBranch {
+        fun decide(text: String) = text in DeviceCommand.STOP_NAVIGATION_COMMANDS
+    }
+
+    @Test
+    fun rejectsCandidateShortcuts() {
+        for (type in listOf(ImmediateBranch::class.java, CandidateBranch::class.java,
+                ClassifierBranch::class.java, StopTextBranch::class.java)) {
+            assertTrue(violations(type).isNotEmpty(), type.name)
+        }
+    }
+
     private class WindowBranch { fun decide(intent: Intent) = intent.domain == "window" }
     private class NavigationBranch { fun decide(intent: Intent) = intent.domain == "navigation" }
     private class ActionBranch { fun decide(intent: Intent) = intent.intent == "power_on" }
@@ -19,8 +39,8 @@ class DmArchitectureTest {
             return domain == "window" && action == "power_on"
         }
     }
-    private class WindowHelper { fun decide(intent: Intent) = intent.isWindowPower() }
-    private class StopHelper { fun decide(intent: Intent) = intent.isNavigationStop() }
+    private class WindowHelper { fun decide(intent: Intent) = DeviceCommand.WINDOW_POWER_ON.matches(intent) }
+    private class StopHelper { fun decide(intent: Intent) = DeviceCommand.NAVIGATION_STOP_NAVIGATION.matches(intent) }
     private class OperationBranch { fun operation() = OperationId.WINDOW_POWER_ON }
     private class Forwarder {
         // Forward window, navigation and news without branching.
@@ -80,8 +100,8 @@ class DmArchitectureTest {
 
     @Test
     fun rejectsIntentMethodReference() {
-        val calls = violations((Intent::isWindowPower)::class.java)
-        assertTrue(calls.any { it.endsWith("Intent.isWindowPower") }, calls.toString())
+        val calls = violations((Intent::isImmediateLocalCommand)::class.java)
+        assertTrue(calls.any { it.endsWith("Intent.isImmediateLocalCommand") }, calls.toString())
     }
 
     private fun violations(type: Class<*>) = DmBytecodeBoundary.violations(
