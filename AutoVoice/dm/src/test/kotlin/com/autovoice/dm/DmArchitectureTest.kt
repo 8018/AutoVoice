@@ -35,6 +35,7 @@ class DmArchitectureTest {
 
     private class TaskDecisions {
         fun allow(t: DialogueTask<*>) = t.domain == "window"
+        fun compare(t: DialogueTask<*>) = t.domain.compareTo("window", ignoreCase = true) == 0
         fun alias(t: DialogueTask<*>, fallback: Boolean): Boolean {
             val domain = if (fallback) "generic" else t.domain
             return "navigation".equals(domain)
@@ -54,6 +55,10 @@ class DmArchitectureTest {
     }
 
     private class TaskForwarder {
+        fun compare(t: DialogueTask<*>, listenWindow: String) =
+            t.domain.compareTo("external_stream", ignoreCase = true) == 0 &&
+                listenWindow.compareTo("window", ignoreCase = true) == 0
+
         fun forward(t: DialogueTask<*>, emit: (String) -> Unit, listenWindow: String): Boolean {
             emit(t.domain)
             println("window: ${t.domain}")
@@ -65,7 +70,7 @@ class DmArchitectureTest {
     fun rejectsTaskDomainDecision() {
         val calls = violations(TaskDecisions::class.java)
         for ((method, domain) in listOf("allow" to "window", "alias" to "navigation", "destructure" to "climate",
-                "dispatch" to "window", "dispatch" to "news", "dispatch" to "travel")) {
+                "compare" to "window", "dispatch" to "window", "dispatch" to "news", "dispatch" to "travel")) {
             assertTrue(calls.any { "[ARCH-GUARD-A24]" in it && "TaskDecisions.$method:" in it &&
                 Regex(""":\d+ """).containsMatchIn(it) && domain in it }, "missed $method/$domain in $calls")
         }

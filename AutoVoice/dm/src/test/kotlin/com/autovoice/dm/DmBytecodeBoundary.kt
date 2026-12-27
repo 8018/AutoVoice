@@ -46,7 +46,8 @@ internal object DmBytecodeBoundary {
         owner == "java/util/Objects" && name == "equals" -> 2
         owner in setOf("java/lang/String", "java/lang/Object") &&
             name in setOf("equals", "equalsIgnoreCase", "compareTo", "compareToIgnoreCase") -> 2
-        owner.startsWith("kotlin/text/StringsKt") && name in setOf("equals", "equals\$default") ->
+        owner.startsWith("kotlin/text/StringsKt") &&
+            name in setOf("equals", "equals\$default", "compareTo", "compareTo\$default") ->
             Type.getArgumentTypes(desc).size
         else -> null
     }
