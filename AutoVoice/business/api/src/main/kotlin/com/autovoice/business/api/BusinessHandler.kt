@@ -20,6 +20,8 @@ data class AdoptedTurn(
     val intent: Intent? = null,
     val proposal: GatewayMessage? = null,
     val cloud: Boolean = true,
+    /** Claim the reply during adoption. Deliver the final text once, or empty text on cancellation. */
+    val deferReply: (() -> (String) -> Unit)? = null,
 )
 
 /**

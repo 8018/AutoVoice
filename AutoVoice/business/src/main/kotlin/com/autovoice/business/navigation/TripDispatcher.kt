@@ -54,7 +54,8 @@ class TripDispatcher(
         if (!current(op)) return
         if (op.effect is TripEffect.Start) input.dispatched(op)
         else input.complete(op, TripEvent.OperationFailed(op.effect.operationId))
-        feedback(message)
+        // The committed panel supplies the single final reply for an adopted place query.
+        if (op.effect !is TripEffect.ResolveStop) feedback(message)
     }
 
     private suspend fun refine(op: NavigationOperation, effect: TripEffect.ResolveStop) {

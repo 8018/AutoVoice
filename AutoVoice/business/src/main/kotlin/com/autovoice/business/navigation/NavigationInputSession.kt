@@ -20,6 +20,25 @@ private val chatEntryCommands = setOf(
     "进入闲聊", "进入闲聊模式", "陪我聊会天", "陪我聊会儿天", "陪我聊天", "陪我聊聊天", "我们聊聊天吧",
 )
 
+// Keep the missing-stop grammar aligned with NavigationQuery.refinementName on the gateway.
+private val destinationPrefix = Regex("^(?:请)?(?:帮我)?(?:导航到|导航去|导航至|带我去|我要去|去)[，,：:]*")
+
+private val notSinglePlace = Regex(
+    "[？?]|不要(?:去|导航)|别(?:去|导航)|不用导航|翻译|是什么意思|只看|看看|预览|比较路线|怎么走|多远|多久|路线有几" +
+        "|(?:再|然后|接着|最后)(?:去|到|回|前往)|(?:别走|不走|不要走|避开)高速",
+)
+private val destinationFirst = Regex(
+    "^(?:请|帮我|麻烦|我要|我想|带我|开车|现在|直接|开始)*+(?:导航(?:去|到|至|回)?|去|回)" +
+        "[^，,。！？]{1,256}?[，,]?(?:路上|中途|途中|顺路|顺便)?(?:先去|先到|先回|途[经径]|经过|路过|顺路去|顺便去).+$",
+)
+
+internal fun refinementName(transcript: String): String? {
+    val text = transcript.trim().trimEnd('。', '！', '!', '.').trimEnd()
+    if (notSinglePlace.containsMatchIn(text) || destinationFirst.matches(text)) return null
+    val name = text.replaceFirst(destinationPrefix, "").trim()
+    return name.takeIf { it.length in 1..256 && it != "导航" && !destinationPrefix.containsMatchIn(it) }
+}
+
 /** Freezes input evidence before any suspension. Only adopt() or an actual rendered button submits. */
 open class NavigationInputSession(
     private val publish: (NavigationPanel?) -> Unit,
@@ -56,6 +75,8 @@ open class NavigationInputSession(
     private data class Window(val start: Long, val end: Long)
     @Volatile private var window = Window(0, 0)
     private var timerRevision = 0L
+    private class RefinementReply(val key: TaskKey, val deliver: (String) -> Unit)
+    private var refinementReply: RefinementReply? = null
 
     private fun accepting(): Boolean = window.let { now() in it.start until it.end }
 
@@ -85,17 +106,43 @@ open class NavigationInputSession(
         generation,
         sharedTasks = sharedTaskCoordinator,
         currentSessionId = { sessionIdProvider() ?: "navigation-session-$generation" },
-        onChanged = { task, _ ->
+        onChanged = { task, _ -> project(generation, task) },
+        dispatch = { op ->
             if (generation == epoch) {
-                cancelExpiry()
-                rendered = null
-                paused = null
-                projection = task?.let(render)
-                publish(projection)
+                if (op.effect is TripEffect.ResolveStop) armResolutionTimeout(op)
+                dispatch(op)
             }
         },
-        dispatch = { if (generation == epoch) dispatch(it) },
     )
+
+    @Synchronized private fun project(generation: Long, task: DialogueTask<TripState>?) {
+        if (generation != epoch) return
+        cancelExpiry()
+        rendered = null
+        paused = null
+        val panel = task?.let(render)
+        projection = panel
+        val pending = refinementReply
+        publish(panel)
+        if (pending != null && pending === refinementReply && panel?.identity != pending.key) {
+            finishRefinement(panel)
+        }
+    }
+
+    private fun finishRefinement(panel: NavigationPanel? = null) {
+        val pending = refinementReply ?: return
+        refinementReply = null
+        val next = pending.key.copy(ver = pending.key.ver + 1)
+        val valid = panel?.identity == next && current?.key == next && projection === panel
+        pending.deliver(if (valid) panel.prompt else "")
+    }
+
+    @Synchronized private fun armResolutionTimeout(op: NavigationOperation) {
+        if (!owns(op)) return
+        cancelTimer = schedule(NavigationTiming.SEARCH_RESPONSE_MS) {
+            complete(op, TripEvent.OperationFailed(op.effect.operationId))
+        }
+    }
 
     /**
      * Attaches this UI boundary to the single TaskCoordinator owned by the active DM instance.
@@ -114,6 +161,7 @@ open class NavigationInputSession(
 
     private fun replaceCoordinator(coordinator: TaskCoordinator<Any>?, sessionId: () -> String?) {
         cancelExpiry()
+        finishRefinement()
         tasks.close()
         sharedTaskCoordinator = coordinator
         sessionIdProvider = sessionId
@@ -134,6 +182,7 @@ open class NavigationInputSession(
 
     @Synchronized fun reset() {
         cancelExpiry()
+        finishRefinement()
         tasks.close()
         ++epoch
         sharedTaskCoordinator?.abortActive(TaskEndReason.CANCELLED)
@@ -156,7 +205,7 @@ open class NavigationInputSession(
             }
             paused = null
             rendered = panel
-            armExpiry(epoch, task.key, window.end)
+            if (task.expectation != null) armExpiry(epoch, task.key, window.end)
         }
     }
 
@@ -387,8 +436,8 @@ open class NavigationInputSession(
         }
         val refineTarget = shown?.target
         if (shown?.step == Step.NEED_STOP && refineTarget != null && (intent == null || intent.domain == "navigation")) {
-            if (text.isBlank()) return "请补充当前站点"
-            return submit(input, TripEvent.Refine(refineTarget, text, turn.turnId))
+            val place = refinementName(text) ?: return "请补充当前站点的城市和地点全名"
+            return refine(input, TripEvent.Refine(refineTarget, place, turn.turnId), turn)
         }
         if (!navigation) return null
         val offer = decoded ?: return "暂时无法验证该导航请求，请重新查询"
@@ -399,6 +448,19 @@ open class NavigationInputSession(
         if (Regex("(别走|不走|不要走|避开)高速").containsMatchIn(text) &&
             Routing.AVOID_HIGHWAYS !in trip.requirements) return "无法确认避开高速，请重新查询"
         return propose(captured, trip.stops.lastOrNull()?.query.orEmpty(), offer.copy(replacing = captured.active))
+    }
+
+    /** Register before commit: the coordinator can either complete inline or queue its notifications. */
+    @Synchronized private fun refine(input: InputSnapshot, event: TripEvent.Refine, turn: AdoptedTurn): String {
+        val defer = turn.deferReply ?: return submit(input, event)
+        val key = input.stamp.key ?: return ""
+        if (input.sessionEpoch != epoch || current?.key != key || refinementReply != null) return ""
+        refinementReply = RefinementReply(key.copy(ver = key.ver + 1), defer())
+        if (tasks.submit(input, event) != Admission.ACCEPTED) {
+            finishRefinement()
+            return ""
+        }
+        return projection?.prompt.orEmpty()
     }
 
     private fun propose(captured: Turn, destination: String, event: TripEvent): String {
