@@ -160,3 +160,10 @@ if __name__ == "__main__":
             check(build, module, "target.tasks.named('compileKotlin').get().source(externalSources)", "ARCH-GUARD-B04")
 
     check_test_packages()
+
+    # The preceding probes remove the final temporary Java source from the
+    # Kotlin-only voice-core module. Verify the next incremental manifest too.
+    android = ROOT / "AutoVoice"
+    wrapper = android / ("gradlew.bat" if os.name == "nt" else "gradlew")
+    subprocess.run([str(wrapper), "writeAndroidClassInputs", "-PuseIflytekStub=true"],
+                   cwd=android, check=True)

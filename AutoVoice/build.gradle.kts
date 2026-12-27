@@ -562,7 +562,11 @@ tasks.register("writeAndroidClassInputs") {
                     dependsOn(task)
                     outputs.add {
                         check(task.state.executed && task.state.failure == null) { "[ARCH-GUARD-A23] Missing ${task.path}" }
-                        if (task.state.noSource) null else mapOf("module" to module, "task" to task.path,
+                        // After the last Java source is removed Gradle may execute compileJava
+                        // solely to delete stale outputs, without reporting NO-SOURCE.
+                        val removedJava = task is JavaCompile && task.source.isEmpty &&
+                            directory.get().asFile.walkTopDown().none { it.extension == "class" }
+                        if (task.state.noSource || removedJava) null else mapOf("module" to module, "task" to task.path,
                             "sourceSet" to source, "compiler" to compiler, "directory" to directory.get().asFile.absolutePath)
                     }
                 }
