@@ -3,6 +3,9 @@
 本文件是本仓库所有开发代理（Claude Code、Codex、DeepSeek Harness、Antigravity 等）与人类开发者的共同架构契约。所有代理在修改代码、测试或提交前必须遵守以下红线。
 
 ## 1. 工作流与分支红线
+
+所有 Agent 开工、复核、交接和清理前，读取仓库内的 [工作区与交付技能](.agents/skills/autovoice-workspaces/SKILL.md)。没有技能加载器时直接读取该 Markdown。新任务按 `<agent>-<任务号>-<用途>` 放在主克隆同级的 `AutoVoice-worktrees/`，同任务复用原工作树。已分配的隔离环境保留原位。清理须确认空闲，保留分支和提交。重要报告按 [文档中心](docs/README.md) 分类提交，原始日志和构建产物留在本机。
+
 - 日常开发必须从 `dev` 切出功能分支，以 PR 合并回 `dev`；**禁止直接向 `dev` 或 `main` 推送**（见 `docs/development-workflow.md`）。
 - **严禁**使用 `git commit --no-verify` 跳过本地钩子。
 - **严禁**在包含源码、构建脚本或契约改动的提交/PR 中附带 `[skip ci]`。

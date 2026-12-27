@@ -4,6 +4,8 @@
 
 ## 按工作阶段查找
 
+[跨 Agent 工作区与换机](../.agents/skills/autovoice-workspaces/SKILL.md) · [独立评审](reviews/README.md) · [架构验收](architecture/README.md) · [交付记录](deliveries/README.md)
+
 | 阶段 | 常用入口 |
 |---|---|
 | [开发规范](00-standards/README.md) | [分支与发布流程(dev 工作流)](development-workflow.md) · [测试覆盖率基线](test-coverage.md) · [AutoVoice GitHub CI 性能优化方案（2026-12-19）](superpowers/plans/2026-12-19-ci-optimization.md) |

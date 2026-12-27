@@ -1,0 +1,6 @@
+# 交付记录
+
+[文档中心](../README.md) · [独立评审](../reviews/README.md) · [验收与交付指南](../05-releases/README.md)
+
+- [#261 邀请制 dev 交付与复核](pr-261.md)
+- [#260 合并、邀请制 dev 验收及 D1–D6 复核](pr-260.md)
