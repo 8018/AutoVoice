@@ -22,10 +22,54 @@ function pending<T>() {
   return { promise, resolve, reject }
 }
 
-function page(targetReleaseSeq?: number, onReload = vi.fn()) {
-  return <ReleasePage workspace={{ snapshot: 'ws', activeReleaseSeq: 2, activeReleaseId: 'two' } as WorkspaceView}
+function page(targetReleaseSeq?: number, onReload = vi.fn(), workspace: Partial<WorkspaceView> = {}) {
+  return <ReleasePage workspace={{ snapshot: 'ws', activeReleaseSeq: 2, activeReleaseId: 'two', ...workspace } as WorkspaceView}
     targetReleaseSeq={targetReleaseSeq} onSelectRelease={vi.fn()} onReload={onReload} onNavigate={vi.fn()} />
 }
+
+it.each(['list', 'detail'])('preserves a pending release seen in the %s when a later refresh falls behind', async source => {
+  const previous = rows('active')
+  const next = { ...previous[0], seq: 3, releaseId: 'three', status: 'pending' }
+  api.listReleases.mockResolvedValueOnce(source === 'list' ? [next, ...previous] : previous)
+    .mockResolvedValueOnce(previous)
+  if (source === 'detail') api.getRelease.mockResolvedValueOnce(next)
+  const user = userEvent.setup()
+  const view = render(page(source === 'detail' ? 3 : undefined))
+  expect(await screen.findByText('发布 #3 · three')).toBeVisible()
+  expect(screen.getByText('发起正常回滚候选')).toBeDisabled()
+  view.rerender(page())
+  await user.click(screen.getByText('刷新发布记录'))
+  expect(screen.getByText('发起正常回滚候选')).toBeDisabled()
+  expect(screen.getByText('发布 #3 · three')).toBeVisible()
+  expect(screen.getByRole('alert')).toHaveTextContent('#3')
+})
+
+it('rejects an unnumbered row instead of losing the latest pending release', async () => {
+  const previous = rows('active')
+  const next = { ...previous[0], seq: 3, releaseId: 'three', status: 'pending' }
+  api.listReleases.mockResolvedValueOnce([next, ...previous]).mockResolvedValueOnce([...previous, { status: 'active' }])
+  const user = userEvent.setup()
+  render(page())
+  await screen.findByText('发布 #3 · three')
+  await user.click(screen.getByText('刷新发布记录'))
+  expect(screen.getByText('发布 #3 · three')).toBeVisible()
+  expect(screen.getByText('发起正常回滚候选')).toBeDisabled()
+})
+
+it.each(['activeReleaseSeq', 'desiredReleaseSeq'])('freezes rollback until the list catches up to workspace %s', async field => {
+  const previous = rows('active')
+  const next = { ...previous[0], seq: 3, releaseId: 'three' }
+  api.listReleases.mockResolvedValueOnce(previous)
+  const user = userEvent.setup()
+  render(page(undefined, vi.fn(), { [field]: 3 }))
+  for (const rollback of await screen.findAllByText('发起正常回滚候选')) expect(rollback).toBeDisabled()
+  expect(screen.getByRole('alert')).toHaveTextContent('#3')
+  api.listReleases.mockResolvedValueOnce([next, ...previous])
+  await user.click(screen.getByText('重试'))
+  expect(await screen.findByText('发布 #3 · three')).toBeVisible()
+  expect(screen.queryByRole('alert')).toBeNull()
+  for (const rollback of screen.getAllByText('发起正常回滚候选')) expect(rollback).toBeEnabled()
+})
 
 it.each(['success', 'failure'])('ignores stale list %s after a newer observation freezes rollback', async outcome => {
   const earlier = pending<ReturnType<typeof rows>>()

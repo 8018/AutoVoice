@@ -38,7 +38,7 @@ export default function ReleasePage({ workspace, targetReleaseSeq, onSelectRelea
   const [releases, setReleases] = useState<ReleaseView[]>([])
   const [selectedSeq, setSelectedSeq] = useState<number | undefined>(targetReleaseSeq)
   const listRequest = useRef(0)
-  const confirmedSeq = useRef(0)
+  const highestSeenSeq = useRef(0)
   const [listing, setListing] = useState(true)
   const [listError, setListError] = useState('')
   const [detailError, setDetailError] = useState('')
@@ -59,11 +59,15 @@ export default function ReleasePage({ workspace, targetReleaseSeq, onSelectRelea
     try {
       const loaded = await listReleases()
       if (request !== listRequest.current) return false
-      if (!Array.isArray(loaded)) throw new Error('发布记录格式错误')
-      // A refresh immediately after confirmation may still return the previous head.
-      if (confirmedSeq.current && !loaded.some(row => row.seq >= confirmedSeq.current)) {
-        throw new Error(`发布列表尚未包含已确认的发布 #${confirmedSeq.current}，请重试。`)
+      if (!Array.isArray(loaded) || !loaded.every(row => Number.isSafeInteger(row?.seq))) {
+        throw new Error('发布记录格式错误')
       }
+      // A newer request can still return an older snapshot, including after a deep link.
+      const head = loaded.reduce((seq, row) => Math.max(seq, row.seq), 0)
+      if (head < highestSeenSeq.current) {
+        throw new Error(`发布列表尚未包含已确认的发布 #${highestSeenSeq.current}，请重试。`)
+      }
+      highestSeenSeq.current = head
       setReleases(loaded)
     } catch (e) {
       if (request !== listRequest.current) return false
@@ -89,6 +93,7 @@ export default function ReleasePage({ workspace, targetReleaseSeq, onSelectRelea
     getRelease(selectedSeq).then(row => {
       if (cancelled || request !== listRequest.current) return
       if (row.seq !== selectedSeq) throw new Error('发布详情与请求序号不符')
+      highestSeenSeq.current = Math.max(highestSeenSeq.current, row.seq)
       setReleases(prev => [row, ...prev])
     }).catch(e => {
       if (!cancelled && request === listRequest.current) setDetailError(errorText(e, '发布记录不存在或读取失败'))
@@ -96,12 +101,14 @@ export default function ReleasePage({ workspace, targetReleaseSeq, onSelectRelea
     return () => { cancelled = true }
   }, [listing, listError, missing, selectedSeq, releases])
 
-  const loadError = listError || detailError
-  const loading = listing || (missing && !loadError)
   const candidates = workspace.candidates || []
   const latestRelease = releases.reduce<ReleaseView | null>((latest, row) => !latest || row.seq > latest.seq ? row : latest, null)
   const selectedRelease = selectedSeq == null ? latestRelease : releases.find(r => r.seq === selectedSeq)
   const activeSeq = workspace.activeReleaseSeq ?? 0
+  const workspaceSeq = Math.max(activeSeq, workspace.desiredReleaseSeq ?? 0)
+  const loading = listing || (missing && !listError && !detailError)
+  const loadError = listError || detailError || (!loading && workspaceSeq > (latestRelease?.seq ?? 0)
+    ? `发布记录尚未同步到工作区的发布 #${workspaceSeq}，请重试。` : '')
   const blocker = latestRelease?.liveHealth?.feedBlocker
   const drift = latestRelease?.status === 'active' && latestRelease.liveHealth && latestRelease.liveHealth.state !== 'active'
   const targets = selectedRelease?.liveHealth?.targets ?? selectedRelease?.targets ?? []
@@ -118,7 +125,7 @@ export default function ReleasePage({ workspace, targetReleaseSeq, onSelectRelea
   function updateRelease(row: ReleaseView) {
     // A command result supersedes reads started before its receipt, including their finally blocks.
     ++listRequest.current
-    confirmedSeq.current = Math.max(confirmedSeq.current, row.seq)
+    highestSeenSeq.current = Math.max(highestSeenSeq.current, row.seq)
     setListing(false)
     setReleases(prev => {
       const exists = prev.some(r => r.seq === row.seq)
