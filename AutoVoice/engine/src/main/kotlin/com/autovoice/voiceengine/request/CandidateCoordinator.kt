@@ -375,7 +375,10 @@ class CandidateCoordinator(
         candidateScope.launch(requireNotNull(owner.wait)) {
             if (!owner.attach()) return@launch
             try {
-                val reply = runner.understand(requestId, request.text)
+                val raw = runner.understand(requestId, request.text)
+                val selected = TranscriptArbiter(request.text).select(EngineResult.Cloud(raw), candidateScope)
+                val reply = (selected as? EngineResult.Cloud)?.reply
+                    ?: throw CloudRequestFailedException("conflicting command")
                 if (!owner.claimCloud()) return@launch
                 synchronized(ownership) {
                     if (!eligible(owner)) return@launch

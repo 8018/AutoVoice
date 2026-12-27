@@ -57,6 +57,29 @@ import org.junit.jupiter.api.Test
 /** Candidate production tests. Dialogue lifecycle is deliberately tested in dialog/, not here. */
 class CandidateCoordinatorTest {
     @Test
+    fun `text admission binds the original request even when the response rewrites it`() = runBlocking {
+        val outcomes = Channel<String>(Channel.UNLIMITED)
+        val open = LocalCommandRules.strict("打开车窗")
+        val c = CandidateCoordinator(
+            cfg = cfg(), arbiter = OnDeviceRaceArbiter(sink = DecisionSink {}),
+            local = LocalChainRunner { error("audio") }, cloud = CloudRunner { error("audio") },
+            cloudText = CloudTextNluEngine { _, _ -> ActionReply(open, "已为您打开车窗", "打开车窗") },
+            resultListener = ResultListener { id, _ -> outcomes.trySend("winner:$id") },
+            onTextFailure = { id, _ -> outcomes.trySend("failed:$id") },
+        )
+        try {
+            for ((id, text) in listOf("a" to "打开空调", "b" to "打开车窗")) {
+                assertEquals(TextSubmission.ACCEPTED, c.reserveText(id, text))
+                c.confirmTurn(id)
+                assertTrue(c.commitText(id))
+                assertEquals(if (id == "a") "failed:a" else "winner:b", withTimeout(2000) { outcomes.receive() })
+            }
+        } finally {
+            c.close()
+        }
+    }
+
+    @Test
     fun `completed producer retains its stream owner until another admission`() = runBlocking {
         val retired = AtomicInteger()
         val producer = CompletableDeferred<Job>()

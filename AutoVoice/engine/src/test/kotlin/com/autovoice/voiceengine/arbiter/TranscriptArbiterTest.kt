@@ -6,6 +6,8 @@ import com.autovoice.voicecore.SlotValue
 import org.junit.jupiter.api.Assertions.assertFalse
 import org.junit.jupiter.api.Assertions.assertTrue
 import com.autovoice.voicecore.AsrResult
+import com.autovoice.voicecore.ActionReply
+import com.autovoice.voicecore.AudioReply
 import com.autovoice.voicecore.AudioStreamEnd
 import com.autovoice.voicecore.StreamingAudioReply
 import com.autovoice.voiceengine.api.EngineResult
@@ -20,6 +22,42 @@ import org.junit.jupiter.api.Assertions.assertEquals
 import org.junit.jupiter.api.Test
 
 class TranscriptArbiterTest {
+    @Test
+    fun `final input rules out an unrelated action even if an older server echoes a different command`() = runBlocking {
+        val arbiter = TranscriptArbiter()
+        val open = LocalCommandRules.strict("打开车窗")
+        val climate = open.copy(domain = "climate", intent = "apply")
+        val correct = EngineResult.Cloud(ActionReply(climate, "已为您打开空调", "打开空调。"))
+        for (source in listOf(LOCAL, CLOUD)) {
+            arbiter.begin("climate")
+            arbiter.submit("climate", source, AsrResult("打 开 空 调。")) {}
+            assertNull(arbiter.select(EngineResult.Cloud(ActionReply(open, "已为您打开车窗", "打开车窗")), this))
+            assertNull(arbiter.select(EngineResult.Cloud(AudioReply("audio/pcm", byteArrayOf(), intent = open)), this))
+            assertEquals(correct, arbiter.select(correct, this))
+        }
+        arbiter.begin("fresh")
+        assertNull(arbiter.select(EngineResult.Cloud(ActionReply(open, "", "打开空调。")), this))
+        arbiter.submit("fresh", CLOUD, AsrResult("别开空调，打开车窗")) {}
+        val allowed = EngineResult.Cloud(ActionReply(open, "已为您打开车窗"))
+        assertEquals(allowed, arbiter.select(allowed, this))
+    }
+
+    @Test
+    fun `stream completion cannot switch a climate request to a window action or announce success`() = runBlocking {
+        val arbiter = TranscriptArbiter()
+        val open = LocalCommandRules.strict("打开车窗")
+        for (final in listOf("打开空调", "")) {
+            arbiter.begin("climate")
+            arbiter.submit("climate", CLOUD, AsrResult(final)) {}
+            val end = CompletableDeferred<AudioStreamEnd>()
+            val stream = StreamingAudioReply("audio/pcm", 16000, 1, "pcm16", Channel(), end)
+            val selected = arbiter.select(EngineResult.Cloud(stream), this) as EngineResult.Cloud
+            arbiter.begin("next")
+            end.complete(AudioStreamEnd("已为您打开车窗", open, if (final.isBlank()) "打开空调。" else "打开车窗"))
+            assertEquals(AudioStreamEnd(), (selected.reply as StreamingAudioReply).completion.await())
+        }
+    }
+
     @Test
     fun `local final stops partials and accepts one cloud correction before semantics`() {
         val arbiter = TranscriptArbiter()
