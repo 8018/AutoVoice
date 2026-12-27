@@ -143,7 +143,8 @@ if (!python) {
 checkNoCrossDirSourceMounts();
 checkNoCommittedWebBundles();
 checkSizeRatchet(ROOT, fail);
-runCmd("node", ["--test", "tools/source-size.test.mjs", "tools/architecture-ratchet.test.mjs"], { silent: true });
+runCmd("node", ["--test", "tools/source-size.test.mjs", "tools/architecture-ratchet.test.mjs",
+  "tools/ci-architecture-gate.test.mjs"], { silent: true });
 if (checkRatchet) {
   checkOneWayRatchet(ROOT, process.env.ARCH_GUARD_BASE_REF ?? "origin/dev", fail);
 }
@@ -155,12 +156,14 @@ if (mode === "full" && failures.length === 0) {
 
   try {
     runCmd(gradlew, ["verifyServerModuleBoundaries", ":app:test", "--tests", "com.autovoice.server.app.ServerArchitectureGuardTest",
+      "--tests", "com.autovoice.server.app.AutoVoiceServerApplicationTest",
+      "--tests", "com.autovoice.server.app.BusinessDialogueProviderTest",
       "--tests", "com.autovoice.server.app.ServerPublicApiTest",
       "--tests", "com.autovoice.server.app.ManagerReadBoundaryTest",
       "--tests", "com.autovoice.server.app.gateway.InviteJointWssTest.travelReplay*",
       "--tests", "com.autovoice.server.app.ReadDispatchTest",
       "--tests", "com.autovoice.server.app.SkillRuntimeControllerTest",
-      "--tests", "com.autovoice.server.app.TravelGuideServiceTest.duplicateTravelCountersNeverReleaseTheReservation",
+      "--tests", "com.autovoice.server.app.TravelGuideServiceTest",
       "--tests", "com.autovoice.server.app.SkillRuntimePlatformControllerTest",
       "--tests", "com.autovoice.server.app.NavigationInjectionBoundaryTest",
       "--tests", "com.autovoice.server.app.NavigationModelRequestTest",
@@ -190,7 +193,11 @@ if (mode === "full" && failures.length === 0) {
       "--tests", "com.autovoice.server.skillmanager.SkillPlatformReleaseTest",
       "--tests", "com.autovoice.server.skillmanager.StudioReleaseEvaluationTest",
       ":llm:test", "--tests", "com.autovoice.server.llm.BillingReceiptTest",
+      "--tests", "com.autovoice.server.llm.DeepSeekLlmProviderTest.*Travel*",
+      ":business-catalog:test", "--tests", "com.autovoice.server.businesscatalog.TravelPlanTest",
+      ":speech-qwen-omni:test", "--tests", "com.autovoice.server.speechqwenomni.HybridBusinessChatSpeechProviderTest",
       ":telemetry:test", "--tests", "com.autovoice.server.telemetry.TelemetryV2QueryServiceTest",
+      ":contracts:test", "--tests", "com.autovoice.server.contracts.telemetry.TelemetryEventFieldsTest",
       ":contracts-asr:test", "--tests", "com.autovoice.server.contracts.asr.StreamingAsrLifecycleTest",
       ":contracts-tools:test", "--tests", "com.autovoice.server.contracts.tools.FunctionToolTest",
       ":contracts-dialogue:test", "--tests", "com.autovoice.server.contracts.dialogue.TtsProviderMeterTest",
@@ -207,6 +214,7 @@ if (mode === "full" && failures.length === 0) {
     runCmd(gradlew, ["verifyArchitecture", ":app:testIflytekDebugUnitTest", "--tests", "com.autovoice.app.ClientArchitectureGuardTest",
       "--tests", "com.autovoice.app.navigation.NavigationEvidenceAdapterTest",
       "--tests", "com.autovoice.app.VoicePlatformTest",
+      "--tests", "com.autovoice.app.ui.NavigationPanelTest",
       "--tests", "com.autovoice.app.navigation.NavigationRuntimeTest",
       "--tests", "com.autovoice.app.navigation.InTripEditingTest",
       "--tests", "com.autovoice.app.navigation.AmapExitPolicyTest",
@@ -215,6 +223,7 @@ if (mode === "full" && failures.length === 0) {
       "--tests", "com.autovoice.app.NavigationInputParityTest",
       "--tests", "com.autovoice.app.gateway.ContentEpochTest",
       "--tests", "com.autovoice.app.gateway.GatewayTtsAdapterTest",
+      ":dm:test", "--tests", "com.autovoice.dm.DmArchitectureTest",
       ":business:test", "--tests", "com.autovoice.business.BusinessGatewayBindingsTest",
       "--tests", "com.autovoice.business.navigation.NavigationEditCoordinatorTest",
       "--tests", "com.autovoice.business.navigation.InTripEditingTest",
