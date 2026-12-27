@@ -1,4 +1,4 @@
-import { useEffect, useMemo, useState } from 'react'
+import { useEffect, useMemo, useRef, useState } from 'react'
 import {
   confirmCandidate, getRelease, listReleases, recoverRelease, refreshRelease, retryRelease, rollbackCandidate,
   validateChat, type CandidateView, type ReleaseView, type WorkspaceView,
@@ -37,8 +37,11 @@ function changeSummary(candidate: CandidateView): string {
 export default function ReleasePage({ workspace, targetReleaseSeq, onSelectRelease, onReload, onNavigate }: Props) {
   const [releases, setReleases] = useState<ReleaseView[]>([])
   const [selectedSeq, setSelectedSeq] = useState<number | undefined>(targetReleaseSeq)
-  const [loading, setLoading] = useState(true)
-  const [loadError, setLoadError] = useState('')
+  const listRequest = useRef(0)
+  const confirmedSeq = useRef(0)
+  const [listing, setListing] = useState(true)
+  const [listError, setListError] = useState('')
+  const [detailError, setDetailError] = useState('')
   const [error, setError] = useState('')
   const [info, setInfo] = useState('')
   const [busy, setBusy] = useState(false)
@@ -50,29 +53,54 @@ export default function ReleasePage({ workspace, targetReleaseSeq, onSelectRelea
   const [rollbackInfo, setRollbackInfo] = useState<{ seq: number; hash: string; blockers: string[] } | null>(null)
 
   async function loadReleases() {
-    setLoadError('')
+    const request = ++listRequest.current
+    setListing(true)
+    setListError('')
     try {
       const loaded = await listReleases()
-      const rows = Array.isArray(loaded) ? loaded : []
-      setReleases(rows)
-      return rows
+      if (request !== listRequest.current) return false
+      if (!Array.isArray(loaded)) throw new Error('发布记录格式错误')
+      // A refresh immediately after confirmation may still return the previous head.
+      if (confirmedSeq.current && !loaded.some(row => row.seq >= confirmedSeq.current)) {
+        throw new Error(`发布列表尚未包含已确认的发布 #${confirmedSeq.current}，请重试。`)
+      }
+      setReleases(loaded)
     } catch (e) {
-      setLoadError(errorText(e, '发布记录读取失败'))
-      return []
-    } finally { setLoading(false) }
-  }
-  useEffect(() => { void loadReleases() }, [workspace.snapshot])
-  useEffect(() => {
-    setSelectedSeq(targetReleaseSeq)
-    if (targetReleaseSeq != null && !releases.some(r => r.seq === targetReleaseSeq)) {
-      getRelease(targetReleaseSeq).then(row => setReleases(prev => prev.some(r => r.seq === row.seq) ? prev : [row, ...prev]))
-        .catch(e => setLoadError(errorText(e, '发布记录不存在或读取失败')))
+      if (request !== listRequest.current) return false
+      setListError(errorText(e, '发布记录读取失败'))
+    } finally {
+      if (request === listRequest.current) setListing(false)
     }
-  }, [targetReleaseSeq])
+    return true
+  }
+  useEffect(() => {
+    void loadReleases()
+    return () => { ++listRequest.current }
+  }, [workspace.snapshot])
+  useEffect(() => { setSelectedSeq(targetReleaseSeq) }, [targetReleaseSeq])
 
+  // A deep link can point outside the list. Only fetch missing rows for the current selection.
+  const missing = selectedSeq != null && !releases.some(row => row.seq === selectedSeq)
+  useEffect(() => {
+    setDetailError('')
+    if (listing || listError || !missing || selectedSeq == null) return
+    const request = listRequest.current
+    let cancelled = false
+    getRelease(selectedSeq).then(row => {
+      if (cancelled || request !== listRequest.current) return
+      if (row.seq !== selectedSeq) throw new Error('发布详情与请求序号不符')
+      setReleases(prev => [row, ...prev])
+    }).catch(e => {
+      if (!cancelled && request === listRequest.current) setDetailError(errorText(e, '发布记录不存在或读取失败'))
+    })
+    return () => { cancelled = true }
+  }, [listing, listError, missing, selectedSeq, releases])
+
+  const loadError = listError || detailError
+  const loading = listing || (missing && !loadError)
   const candidates = workspace.candidates || []
   const latestRelease = releases.reduce<ReleaseView | null>((latest, row) => !latest || row.seq > latest.seq ? row : latest, null)
-  const selectedRelease = releases.find(r => r.seq === selectedSeq) || latestRelease || null
+  const selectedRelease = selectedSeq == null ? latestRelease : releases.find(r => r.seq === selectedSeq)
   const activeSeq = workspace.activeReleaseSeq ?? 0
   const blocker = latestRelease?.liveHealth?.feedBlocker
   const drift = latestRelease?.status === 'active' && latestRelease.liveHealth && latestRelease.liveHealth.state !== 'active'
@@ -88,6 +116,10 @@ export default function ReleasePage({ workspace, targetReleaseSeq, onSelectRelea
     : ''
 
   function updateRelease(row: ReleaseView) {
+    // A command result supersedes reads started before its receipt, including their finally blocks.
+    ++listRequest.current
+    confirmedSeq.current = Math.max(confirmedSeq.current, row.seq)
+    setListing(false)
     setReleases(prev => {
       const exists = prev.some(r => r.seq === row.seq)
       return exists ? prev.map(r => r.seq === row.seq ? row : r) : [row, ...prev]
@@ -174,11 +206,11 @@ export default function ReleasePage({ workspace, targetReleaseSeq, onSelectRelea
       <h2>发布与实例回执</h2>
       <Pill tone={drift ? 'warn' : 'neutral'}>最近确认生效 #{workspace.activeReleaseSeq ?? 0} · {workspace.activeReleaseId || 'initial'}</Pill>
       <span>内容摘要 {short(workspace.activeContentHash)}</span>
-      <button onClick={async () => { setLoading(true); await loadReleases(); await onReload() }}>刷新发布记录</button>
+      <button onClick={async () => { if (await loadReleases()) await onReload() }}>刷新发布记录</button>
     </div>
     <Notice error={error} info={info} />
     {loadError && <div className="p-panel"><p className="err p-alert" role="alert">{loadError}</p>
-      <button onClick={() => { setLoading(true); void loadReleases() }}>重试</button></div>}
+      <button onClick={() => void loadReleases()}>重试</button></div>}
     {loading && <p className="p-panel">正在加载发布记录…</p>}
     <div className="p-grid2">
       <section className="p-panel" aria-label="当前生效清单">

@@ -1,5 +1,5 @@
 import InvitePage from './platform/InvitePage'
-import { useCallback, useEffect, useState, type ReactNode } from 'react'
+import { useCallback, useEffect, useRef, useState, type ReactNode } from 'react'
 import { getWorkspace, type WorkspaceView } from './platformApi'
 import SkillsPage from './platform/SkillsPage'
 import ToolsPage from './platform/ToolsPage'
@@ -76,15 +76,18 @@ export default function Studio(props: {
   const [error, setError] = useState('')
   const [info, setInfo] = useState('')
 
+  const workspaceRequest = useRef(0)
   const loadWorkspace = useCallback(async () => {
+    const request = ++workspaceRequest.current
     try {
       const raw = await getWorkspace()
+      if (request !== workspaceRequest.current) return
       setWorkspace(normalizeWorkspace(raw))
       setError('')
     } catch (e) {
-      setError(errorText(e, '工作区加载失败，请重试。'))
+      if (request === workspaceRequest.current) setError(errorText(e, '工作区加载失败，请重试。'))
     } finally {
-      setLoading(false)
+      if (request === workspaceRequest.current) setLoading(false)
     }
   }, [])
 
