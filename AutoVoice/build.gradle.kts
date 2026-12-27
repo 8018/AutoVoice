@@ -288,29 +288,72 @@ tasks.register("verifyTtsBoundary") {
 
 apply(from = "../shared/architecture/source-ownership.gradle")
 
+val matrixFile = rootProject.file("../shared/architecture/module-graph.json")
+check(matrixFile.isFile) { "[ARCH-GUARD-A00] Missing module matrix: ${matrixFile.absolutePath}" }
+@Suppress("UNCHECKED_CAST")
+val graphJson = JsonSlurper().parse(matrixFile) as Map<String, Any?>
+@Suppress("UNCHECKED_CAST")
+val androidSection = graphJson["android"] as Map<String, Any?>
+@Suppress("UNCHECKED_CAST")
+val androidModules = androidSection["modules"] as Map<String, Map<String, Any?>>
+
+// Test.classpath can include detached configurations, files and providers absent from
+// the dependency graph. Accept only resolved runtime artifacts and owned compiler outputs.
+fun checkTestClasspath(owner: Project, worker: Test) {
+    val spec = androidModules.getValue(owner.path)
+    val forbidden = spec["forbiddenGroups"] as List<*>
+    val projects = spec["allowedCompileProjects"] as List<*>
+    val runtime = owner.configurations.getByName("testRuntimeClasspath")
+    val allowed = runtime.incoming.artifacts.artifacts.filter { artifact ->
+        when (val id = artifact.id.componentIdentifier) {
+            is ModuleComponentIdentifier -> id.group !in forbidden
+            is ProjectComponentIdentifier -> if (id.build.isCurrentBuild) id.projectPath in projects
+                else id.build.buildPath == ":shared" && id.projectPath in (graphJson["sharedConsumers"] as Map<*, *>).keys
+            else -> false
+        }
+    }.map { it.file.canonicalFile }.toMutableSet()
+    val build = owner.layout.buildDirectory.get().asFile.canonicalFile.toPath()
+    for (source in owner.extensions.getByType<SourceSetContainer>()) {
+        val output = source.output
+        for (dir in output.classesDirs.files + listOfNotNull(output.resourcesDir)) {
+            val path = dir.canonicalFile.toPath()
+            if (path.startsWith(build.resolve("classes")) || path.startsWith(build.resolve("resources"))) {
+                allowed += path.toFile()
+            }
+        }
+    }
+    val extra = worker.classpath.files.filter { it.canonicalFile !in allowed }
+    check(extra.isEmpty()) {
+        "[ARCH-GUARD-A04] ${owner.path} (${worker.name}) has unapproved Test.classpath entries: $extra. " +
+            "Remediation: declare test dependencies on the verified test runtime and use API ports."
+    }
+}
+
+val transportFreeProjects = androidModules.filterValues { (it["forbiddenGroups"] as? List<*>)?.isNotEmpty() == true }
+    .keys.map { project(it) }
+for (owner in transportFreeProjects) {
+    owner.tasks.withType<Test>().configureEach {
+        doFirst { checkTestClasspath(owner, this as Test) }
+    }
+}
+verifyNavigationLaunchBoundary.configure {
+    doFirst { checkTestClasspath(project(":business"), this as Test) }
+}
+
 val verifyModuleGraph by tasks.registering {
     dependsOn("verifySourceOwnership")
     dependsOn(gradle.includedBuild("shared").task(":verifySharedBoundaries"))
     group = "verification"
     description = "Enforce default-deny Android module dependency matrix declared in shared/architecture/module-graph.json."
     doLast {
-        val matrixFile = rootProject.file("../shared/architecture/module-graph.json")
-        check(matrixFile.isFile) { "[ARCH-GUARD-A00] Missing module matrix: ${matrixFile.absolutePath}" }
-        @Suppress("UNCHECKED_CAST")
-        val rootJson = JsonSlurper().parse(matrixFile) as Map<String, Any?>
-        @Suppress("UNCHECKED_CAST")
-        val androidSection = rootJson["android"] as Map<String, Any?>
-        @Suppress("UNCHECKED_CAST")
-        val modules = androidSection["modules"] as Map<String, Map<String, Any?>>
-
-        val sharedConsumers = rootJson["sharedConsumers"] as Map<*, *>
+        val sharedConsumers = graphJson["sharedConsumers"] as Map<*, *>
         val actualSubprojects = subprojects.map { it.path }.toSet()
-        val unregistered = (actualSubprojects - modules.keys).sorted()
+        val unregistered = (actualSubprojects - androidModules.keys).sorted()
         check(unregistered.isEmpty()) {
             "[ARCH-GUARD-A01] Unregistered Android subproject(s): $unregistered. " +
                 "Remediation: declare each module's layer and allowedCompileProjects in shared/architecture/module-graph.json."
         }
-        val stale = (modules.keys - actualSubprojects).sorted()
+        val stale = (androidModules.keys - actualSubprojects).sorted()
         check(stale.isEmpty()) {
             "[ARCH-GUARD-A02] Stale Android module(s) in shared/architecture/module-graph.json: $stale."
         }
@@ -318,7 +361,7 @@ val verifyModuleGraph by tasks.registering {
         val scanned = mutableSetOf<Pair<File, Set<String>>>()
         val transportPackages = mapOf("com.squareup.okhttp3" to "okhttp3/",
             "com.squareup.retrofit2" to "retrofit2/", "com.nimbusds" to "com/nimbusds/")
-        for ((modulePath, spec) in modules) {
+        for ((modulePath, spec) in androidModules) {
             val sub = project(modulePath)
             @Suppress("UNCHECKED_CAST")
             val allowedProjects = (spec["allowedCompileProjects"] as? List<String> ?: emptyList()).toSet()
@@ -440,6 +483,10 @@ val verifyModuleGraph by tasks.registering {
                 }
             }
         }
+        for (owner in transportFreeProjects) {
+            owner.tasks.withType<Test>().forEach { checkTestClasspath(owner, it) }
+        }
+        checkTestClasspath(project(":business"), verifyNavigationLaunchBoundary.get())
     }
 }
 
