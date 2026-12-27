@@ -75,11 +75,15 @@ internal object DmBytecodeBoundary {
     ): List<String> = buildList {
         if (method.name !in initializers && method.instructions.none { it.readsDomain() }) return@buildList
         val frames = Analyzer(Producers()).analyze(owner, method)
+        val straightLine = method.tryCatchBlocks.isEmpty() && method.instructions.none {
+            it.type == AbstractInsnNode.JUMP_INSN || it.type == AbstractInsnNode.TABLESWITCH_INSN ||
+                it.type == AbstractInsnNode.LOOKUPSWITCH_INSN
+        }
         var line = -1
         method.instructions.forEachIndexed { index, instruction ->
             if (instruction is LineNumberNode) line = instruction.line
             val frame = frames[index] ?: return@forEachIndexed
-            collections.record(instruction, frame)
+            collections.record(instruction, frame, straightLine)
             val elements = collections.comparedElements(instruction, frame)
             val offset = if (elements != null) 2 else instruction.comparisonOffset() ?: return@forEachIndexed
             val first = elements ?: frame.getStack(frame.stackSize - offset).insns
@@ -150,7 +154,7 @@ private class CollectionMembers(private val owner: String) {
         else members[it].orEmpty()
     }
 
-    fun record(insn: AbstractInsnNode, frame: Frame<SourceValue>) {
+    fun record(insn: AbstractInsnNode, frame: Frame<SourceValue>, straightLine: Boolean) {
         when {
             insn.opcode == Opcodes.AASTORE -> {
                 for (array in frame.fromTop(3)) members.getOrPut(array, ::mutableSetOf) += frame.fromTop(1)
@@ -172,9 +176,23 @@ private class CollectionMembers(private val owner: String) {
                     }
                 }
             }
-            insn is MethodInsnNode && insn.owner.startsWith("java/util/") &&
-                insn.name == "add" && insn.desc == "(Ljava/lang/Object;)Z" -> {
-                for (receiver in frame.fromTop(2)) members.getOrPut(receiver, ::mutableSetOf) += frame.fromTop(1)
+            insn is MethodInsnNode && insn.owner.startsWith("java/util/") -> {
+                // A conditional clear cannot erase evidence from the path that skipped it.
+                if (straightLine && insn.name == "clear" && insn.desc == "()V") {
+                    frame.fromTop(1).singleOrNull()?.let { members.remove(it) }
+                }
+                val added = when (insn.name + insn.desc) {
+                    "add(Ljava/lang/Object;)Z" -> frame.fromTop(1)
+                    "addAll(Ljava/util/Collection;)Z" -> elements(frame.fromTop(1))
+                    else -> return
+                }
+                for (receiver in frame.fromTop(2)) {
+                    if (receiver is FieldInsnNode && receiver.owner == owner) {
+                        fields.getOrPut(receiver.name, ::mutableSetOf) += added
+                    } else {
+                        members.getOrPut(receiver, ::mutableSetOf) += added
+                    }
+                }
             }
         }
     }
@@ -191,6 +209,7 @@ private class CollectionMembers(private val owner: String) {
         owner.startsWith("kotlin/collections/") -> name in setOf(
             "setOf", "mutableSetOf", "hashSetOf", "linkedSetOf", "sortedSetOf",
             "listOf", "mutableListOf", "arrayListOf", "toSet", "toList", "asList",
+            "toMutableSet", "toMutableList", "toHashSet", "toSortedSet",
         )
         owner == "java/util/Set" || owner == "java/util/List" -> name == "of" || name == "copyOf"
         owner == "java/util/Arrays" -> name == "asList"

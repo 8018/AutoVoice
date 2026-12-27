@@ -78,6 +78,12 @@ class DmArchitectureTest {
 
     private object Membership {
         private val reserved = setOf("window", "conversation")
+        private val initialized = mutableSetOf<String>()
+        init {
+            initialized.add("travel")
+        }
+
+        fun initializedField(t: DialogueTask<*>) = t.domain in initialized
         fun direct(t: DialogueTask<*>) = if (t.domain in setOf("window", "conversation")) 1 else 2
         fun field(t: DialogueTask<*>) = t.domain !in reserved
         fun reverse(t: DialogueTask<*>) = "news" in setOf(t.domain, "misc")
@@ -90,6 +96,18 @@ class DmArchitectureTest {
             return names.contains(t.domain)
         }
 
+        fun copy(t: DialogueTask<*>) = t.domain in listOf("window", "other").toMutableSet()
+        fun bulk(t: DialogueTask<*>): Boolean {
+            val names = mutableListOf<String>()
+            names.addAll(setOf("navigation").toHashSet())
+            return t.domain !in names
+        }
+        fun conditional(t: DialogueTask<*>, reset: Boolean): Boolean {
+            val names = listOf("conversation").toMutableList()
+            if (reset) names.clear()
+            return t.domain in names
+        }
+
         fun alias(t: DialogueTask<*>, flag: Boolean): Boolean {
             val (_, domain) = t
             val names = listOf("other", "CLIMATE")
@@ -99,6 +117,13 @@ class DmArchitectureTest {
     }
 
     private class TaskForwarder {
+        fun cleared(t: DialogueTask<*>): Boolean {
+            val names = mutableSetOf("window")
+            names.clear()
+            names.add("external_stream")
+            return t.domain in names
+        }
+
         fun generic(t: DialogueTask<*>, listenWindow: String, emit: (Set<String>) -> Unit): Boolean {
             val names = setOf("window", "conversation")
             emit(setOf("window", t.domain))
@@ -138,6 +163,7 @@ class DmArchitectureTest {
         val calls = violations(Membership::class.java)
         for ((method, domain) in listOf("direct" to "window", "direct" to "conversation",
                 "alias" to "CLIMATE", "single" to "navigation", "reverse" to "news",
+                "initializedField" to "travel", "copy" to "window", "bulk" to "navigation", "conditional" to "conversation",
                 "jdk" to "window", "field" to "window", "array" to "travel", "mutable" to "climate")) {
             assertTrue(calls.any { "[ARCH-GUARD-A24]" in it && "Membership.$method:" in it &&
                 Regex(""":\d+ """).containsMatchIn(it) && domain in it }, "missed $method/$domain in $calls")
