@@ -1,6 +1,5 @@
 package com.autovoice.localcommandrules
 
-import com.autovoice.safety.ContentRules
 import com.autovoice.voicecore.DeviceCandidate
 import com.autovoice.voicecore.DeviceCommand
 import com.autovoice.voicecore.Intent
@@ -18,10 +17,10 @@ object CandidatePolicy {
         }
     }
 
-    fun normalize(nlu: NluResult): NluResult {
+    fun normalize(nlu: NluResult, canDisplay: (String) -> Boolean): NluResult {
         val intent = normalize(nlu.intent)
         val text = if (intent.isImmediateLocalCommand()) {
-            nlu.recognizedText?.takeIf { ContentRules.classify(it) == null }
+            nlu.recognizedText?.takeIf(canDisplay)
         } else nlu.recognizedText
         return nlu.copy(intent = intent, recognizedText = text)
     }

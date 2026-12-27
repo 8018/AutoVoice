@@ -5,6 +5,7 @@ import com.autovoice.voiceengine.api.EngineResult
 
 import com.autovoice.voicecore.DecisionEntry
 import com.autovoice.localcommandrules.CandidatePolicy
+import com.autovoice.safety.ContentRules
 import com.autovoice.voicecore.NluResult
 import com.autovoice.voicecore.Reply
 import java.util.LinkedHashMap
@@ -150,7 +151,7 @@ class OnDeviceRaceArbiter(
         immediateReason: String,
     ) {
         if (turnId.isBlank()) return
-        val normalized = CandidatePolicy.normalize(nlu)
+        val normalized = CandidatePolicy.normalize(nlu) { ContentRules.classify(it) == null }
         enqueue(Message.Local(turnId, normalized, admission, immediateReason))
     }
 
