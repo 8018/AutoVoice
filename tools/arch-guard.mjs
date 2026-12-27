@@ -275,7 +275,7 @@ if (mode === "full" && failures.length === 0) {
     });
     runCmd("node", ["tools/android-package-graph.mjs"], { env: { ...javaEnv, ARCHITECTURE_BUILD_ID: buildId } });
     runCmd("node", ["tools/test-transport-boundaries.mjs"], { env: javaEnv });
-    runCmd(python, ["-B", "tools/guard_evidence.py"], { env: javaEnv });
+    runCmd(python, ["-B", "tools/guard_evidence.py"], { env: { ...javaEnv, ARCHITECTURE_BUILD_ID: buildId } });
     runCmd("node", ["tools/test-android-boundaries.mjs"], { env: javaEnv });
   } catch (err) {
     fail("ARCH-GUARD-A99", `Android architecture guard failed: ${err.message}`, "Inspect the Gradle/ClientArchitectureGuardTest error above and fix the violating dependency or import.");

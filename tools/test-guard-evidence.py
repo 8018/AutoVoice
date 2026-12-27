@@ -2,12 +2,14 @@ import tempfile
 import unittest
 from pathlib import Path
 
-from guard_evidence import check_usage, source_types, require_case, check_graph
+from guard_evidence import VARIANTS, check_usage, source_types, require_case, check_graph
 
 
 class EvidenceTest(unittest.TestCase):
     def test_rejectsNewTransitiveUse(self):
         for source, build, module, code in [
+            ('fun refusal() = "${com.autovoice.safety.ContentRules.REFUSAL}"', 'android', ':dm', 'A26'),
+            ('fun raw() = """${com.autovoice.safety.ContentRules.REFUSAL}"""', 'android', ':dm', 'A26'),
             ('fun invoke() = com.autovoice.safety.ContentRules.classify("test")', 'android', ':dm', 'A26'),
             ('import com.autovoice.protocol.navigation.NavigationWire as Wire\nval v = Wire.CAPABILITY',
              'android', ':business', 'A26'),
@@ -40,7 +42,13 @@ class EvidenceTest(unittest.TestCase):
             require_case(path, 'Suite', 'probe')
         for graph in [{}, {'commit': 'old'}, {'commit': 'head', 'variants': {}}]:
             with self.assertRaises(ValueError):
-                check_graph(graph, {'commit': 'head'}, 'head')
+                check_graph(graph, {'commit': 'head'}, 'head', 'fresh')
+
+    def test_rejectsOldPairOnSameCommit(self):
+        record = {'commit': 'head', 'buildId': 'old', 'variants': {k: [1] for k in VARIANTS}}
+        with self.assertRaisesRegex(ValueError, 'A23'):
+            check_graph(record, record, 'head', 'fresh')
+        check_graph(record, record, 'head', 'old')
 
 
 if __name__ == '__main__':

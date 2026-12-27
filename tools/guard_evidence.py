@@ -15,7 +15,14 @@ TYPES = ("com.autovoice.safety.ContentRules", "com.autovoice.protocol.navigation
 def source_types(source):
     # javac and kotlinc inline public constants. Imports (including aliases and
     # static imports) and qualified names survive only in the source.
-    source = re.sub(r'(?s)/\*.*?\*/|//[^\n]*|"""[\s\S]*?"""|"(?:\\.|[^"\\])*"', ' ', source)
+    # Keep Kotlin template expressions: both ordinary and raw strings can
+    # compile down to just an ldc, with no reference in the constant pool.
+    def expression(match):
+        text = match[0]
+        if text.startswith('"') and '${' in text:
+            return ' '.join(re.findall(r'\$\{([^}]*)}', text))
+        return ' '
+    source = re.sub(r'(?s)/\*.*?\*/|//[^\n]*|""".*?"""|"(?:\\.|[^"\\])*"', expression, source)
     source = re.sub(r'\s*\.\s*', '.', source.replace('`', ''))
     package = re.search(r'\bpackage\s+([\w.]+)', source)
     found = set()
@@ -102,8 +109,8 @@ def require_case(path, suite, case):
     print(f'{suite}.{case} verified ({len(cases)} cases in suite)')
 
 
-def check_graph(graph, inputs, commit):
-    if (not inputs.get('buildId') or graph.get('buildId') != inputs['buildId']
+def check_graph(graph, inputs, commit, build_id):
+    if (not build_id or inputs.get('buildId') != build_id or graph.get('buildId') != build_id
             or any(data.get('commit') != commit or set(data.get('variants', {})) != VARIANTS
                    or not all(data['variants'].values()) for data in [graph, inputs])):
         raise ValueError('[ARCH-GUARD-A23] Missing or stale variant graph')
@@ -114,7 +121,7 @@ def main():
     reports = ROOT / 'AutoVoice/build/reports/architecture'
     inputs = json.loads((reports / 'android-class-inputs.json').read_text())
     graph = json.loads((reports / 'android-package-graph.json').read_text())
-    check_graph(graph, inputs, commit)
+    check_graph(graph, inputs, commit, os.environ.get('ARCHITECTURE_BUILD_ID'))
     for name, case in [('DmArchitectureTest', 'rejectsTaskDomainDecision'),
                        ('DmArchitectureTest', 'AC-ARCH-3 DM contains no domain branches or domain state'),
                        ('TransportBoundaryTest', 'rejectsJdkIoAndMethodReferences'),
