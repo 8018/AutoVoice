@@ -37,6 +37,8 @@ test("missing refs, missing or malformed policies and every kind of loosening fa
     checkOneWayRatchet(root, ref, code => errors.push(code), env);
     return errors;
   }
+  const graph = JSON.parse(fs.readFileSync(new URL("../shared/architecture/module-graph.json", import.meta.url)));
+  write("module-graph", graph);
   write("size-ratchet", size);
   save();
   write("contracts-freeze", freeze);
@@ -61,4 +63,34 @@ test("missing refs, missing or malformed policies and every kind of loosening fa
   assert.deepEqual(check(), ["ARCH-GUARD-R13"]);
   write("contracts-freeze", { ...freeze, maxNamedContractsTypes: 80 });
   assert.deepEqual(check(), []);
+
+  const change = (edit, expected = ["ARCH-GUARD-R15"]) => {
+    const next = structuredClone(graph);
+    edit(next.android.modules, next.server.modules, next.sharedConsumers, next);
+    write("module-graph", next);
+    assert.deepEqual(check(), expected);
+  };
+  change(a => a[":dm"].allowedCompileProjects.push(":navigation-domain"));
+  change(a => a[":business"].forbiddenGroups.shift());
+  change((a, s) => s[":contracts-asr"].directConsumers.push(":gateway"));
+  change((a, s) => delete s[":contracts-tools"].directConsumers);
+  change((a, s) => s[":skill-mcp"].allowedExternalGroups.push("unreviewed.library"));
+  change((a, s) => delete s[":skill-mcp"].allowedExternalGroups);
+  change(a => delete a[":voice-core"]);
+  change((a, s) => s[":navigation-domain"].pureJdk = false);
+  change(a => delete a[":navigation-domain"].allowedExternalModules);
+  change(a => a[":navigation-domain"].rejectLocalLibraries = false);
+  change((a, s) => s[":session"].allowedProjects.push(":navigation-domain"));
+  change((a, s, shared) => shared[":navigation-wire"].server.push(":app"));
+  change(a => { a[":new"] = structuredClone(a[":dm"]); });
+  change(a => { a[":new"] = a[":dm"]; delete a[":dm"]; });
+  change(a => { a[":dm"].allowedCompileProjects.pop(); a[":business"].forbiddenGroups.pop(); });
+  change(a => { a[":dm"].allowedCompileProjects.reverse(); a[":business"].forbiddenGroups.push("test"); }, []);
+  change(a => a[":dm"].allowedCompileProjects.pop(), []);
+  change((a, s, shared) => { shared[":navigation-wire"].server = []; }, []);
+  change(a => a[":dm"].allowedCompileProjects = {}, ["ARCH-GUARD-R09"]);
+  change((a, s, shared, g) => delete g.server.modules, ["ARCH-GUARD-R09"]);
+  change((a, s, shared) => shared[":navigation-wire"].android = [1], ["ARCH-GUARD-R09"]);
+  fs.unlinkSync(path.join(dir, "module-graph.json"));
+  assert.deepEqual(check(), ["ARCH-GUARD-R09"]);
 });

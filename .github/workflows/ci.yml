@@ -37,7 +37,7 @@ jobs:
           predicate-quantifier: 'every'
           filters: |
             shared_or_ci:
-              - '{shared,tools,.github/workflows}/**'
+              - '{shared/**,tools/**,.github/workflows/**,.github/CODEOWNERS,.githooks/**,AGENTS.md,CLAUDE.md}'
             android:
               - 'AutoVoice/**'
             server:
@@ -410,32 +410,22 @@ jobs:
 
   android-gradle:
     name: Android tests, lint and build
-    needs: [changes, android-test-and-apk, android-lint-and-manifest]
+    # Preserve the existing required status name for dev/main. This aggregate
+    # also rejects missing path flags and unexpected skips of independent jobs.
+    needs: [changes, android-test-and-apk, android-lint-and-manifest, architecture-guard, gateway-protocol-conformance, android-navigation-replay]
     if: always()
     runs-on: ubuntu-latest
     steps:
-      - name: Require both Android jobs to pass or be skipped together
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+      - name: Enforce Android and architecture merge checks
         env:
-          CHANGES_RESULT: ${{ needs.changes.result }}
-          TEST_RESULT: ${{ needs.android-test-and-apk.result }}
-          LINT_RESULT: ${{ needs.android-lint-and-manifest.result }}
+          CI_JOB_RESULTS: ${{ toJSON(needs) }}
         run: |
-          echo "changes: $CHANGES_RESULT"
-          echo "android-test-and-apk: $TEST_RESULT"
-          echo "android-lint-and-manifest: $LINT_RESULT"
-          if [ "$CHANGES_RESULT" != "success" ]; then
-            echo "::error::Changed-path detection did not succeed"
-            exit 1
-          fi
-          if [ "$TEST_RESULT" = "success" ] && [ "$LINT_RESULT" = "success" ]; then
-            exit 0
-          fi
-          if [ "$TEST_RESULT" = "skipped" ] && [ "$LINT_RESULT" = "skipped" ]; then
-            echo "Skipped: no relevant files changed"
-            exit 0
-          fi
-          echo "::error::Android tests, lint and build failed or were only partially run"
-          exit 1
+          node --test tools/ci-architecture-gate.test.mjs
+          node tools/ci-architecture-gate.mjs
 
   android-navigation-replay:
     name: Android navigation replay (82 variants)
