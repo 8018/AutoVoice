@@ -7,7 +7,7 @@
 > - **PR #247**（`b2efa8bc`）：Stage B 尾项清零——服务端拆出 `:contracts-invite` / `:business-catalog` 与遥测 v2 归位 `:telemetry`（`:contracts` 收紧至 59 个类型 / 14 个存量具体类）、`AppVoiceAssembly` 解环与 `NavigationRuntime` 瘦身、剩余 7 个超标业务文件拆至 ≤ 800 行（`size-ratchet.json` 业务豁免清零）。
 
 > **本轮复审补充**
-> - #260 复核后的[逐项验收与回归矩阵](d1-d6-acceptance.md)覆盖发布读写隔离、测试依赖与分裂包、共享资源制品和生产源码行数统计。
+> - #261 复核后的[逐项验收与回归矩阵](d1-d6-acceptance.md)覆盖发布回执并发、管理端请求顺序、导航按钮、测试进程类路径和 Android 变体资源。
 > - D1 的新闻、旅行和语音合成端口在连接失效时统一转换传输异常，原始异常保留在 cause。
 > - D2 将空调操作改为类型化回调，行程编辑状态归入 business。会话集中激活处理器，激活前和关闭后丢弃事件，已进入的调用可以结束。
 > - D3 将核心契约收紧到 16 个顶层、30 个含嵌套的具名类型、30 个 class 文件，零具体类豁免。动作来源限制、业务摘要解析与上下文提示策略归入 business-catalog。WireSnapshot 负责传输值快照。详见[逐项验收和 API 迁移](d1-d6-acceptance.md)。
