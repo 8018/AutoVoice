@@ -9,7 +9,7 @@
 ```
 codex/feature-* ──PR──▶ dev ──(发布 train PR)──▶ main ──自动部署──▶ 生产(8080)
                           │
-                          └── 验收后本机发布 dev 栈（8090/8092/8093）
+                          └── 验收后发布邀请制 dev 栈（8090/8092/8093）
 ```
 
 1. **日常开发**:feature 分支(`codex/*`)→ PR 目标 `dev` → CI 全绿 → 合并。
@@ -40,25 +40,23 @@ dev 使用独立云服务器 `8.153.153.77`，生产继续使用 `47.94.4.204`�
 | | 生产 | dev |
 |---|---|---|
 | 端口 | 8080 / 8082 / 8083 | 8090 / 8092 / 8093 |
-| systemd | autovoice-gateway / tts / skill-manager | autovoice-dev-* |
-| 目录 | /opt/autovoice/ | /opt/autovoice-dev/ |
-| .env | /etc/autovoice/.env | /etc/autovoice-dev/.env |
-| 状态(遥测/缓存/Skill DB/离线 work) | 独立 | 独立 |
+| systemd | autovoice-gateway / tts / skill-manager | av-invite-gateway / av-invite-tts / av-invite-skills |
+| 目录 | /opt/autovoice/ | /opt/av-invite/ |
+| 配置 | /etc/autovoice/.env | /etc/av-invite/ |
+| 数据 | 生产路径 | /var/lib/av-invite/ |
 
-dev 网关的 `SKILL_MANAGER_URL` 必须是 `http://127.0.0.1:8093`。初始化 dev
-环境时只能从生产 `.env` 复制供应商密钥和令牌，不能整文件覆盖，否则会把内部路由带成
-8083，形成 dev 静默读取生产 Skill/Prompt 的跨环境依赖。发布脚本会在重启前拒绝该配置。
-
-部署细节(初始化、密钥配置、运维命令)见 `AutoVoiceServer/deploy/README.md`。
+邀请制网关的 `autovoice.skill-manager.url` 必须是 `http://127.0.0.1:8093`。保留每个进程的独立配置。详见[部署、健康检查和回滚](../AutoVoiceServer/deploy/README.md#dev-邀请制服务)。
 
 ## CI 与部署触发
 
 - CI 在 `push: main/dev` 和所有 PR 上运行,检查内容相同。
 - 生产:CI(main)成功 + `AUTO_DEPLOY_PRODUCTION=true` → 自动部署。
-- dev 默认采用本机直发。首次切换前将仓库级 AUTO_DEPLOY_DEV 设为 false 并回读，确认没有在途发布。设置为 true 时旧工作流仍会在 CI 成功后发布，不能并行执行两条路径。
+- dev 默认采用本机直发。首次切换前将仓库级 AUTO_DEPLOY_DEV 设为 false 并回读，确认没有在途发布。设置为 true 后，dev 推送的 CI 成功会触发邀请制服务更新，不能并行执行两条路径。
 - 两者都可手动触发(Deploy production / Deploy dev),互不影响。
 
 ## Android 连 dev
+
+邀请制客户端使用 HTTPS/WSS 和设备票据，见[邀请制 Android 说明](invite/android.md)。下述直连配置仅供旧版隔离环境参考，不适用于邀请制主机。
 
 构建期即绑定环境:本地 `debug` APK 默认加载 `demo-dev.json`,连接
 `ws://8.153.153.77:8090/ws`;CI 对 dev 分支及目标为 dev 的 PR 同样固定为 dev，

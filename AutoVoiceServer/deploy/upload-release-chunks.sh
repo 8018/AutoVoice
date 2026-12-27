@@ -13,6 +13,17 @@ upload_release_chunks() {
     return 2
   fi
 
+  # The default-branch workflow also sources this helper from the chosen dev
+  # commit. Supply the activation program and digests for both workflow versions.
+  if [[ "${1:-}" == AutoVoiceServer/app/build/libs/app.jar ]]; then
+    local script=AutoVoiceServer/deploy/deploy_invite.py
+    local manifest="$RUNNER_TEMP/autovoice-ssh/release.json"
+    [[ "${DEPLOY_SHA:-}" =~ ^[0-9a-f]{40}$ && "$staging_dir" == */incoming/"$DEPLOY_SHA" &&
+       "${DEPLOY_HOST:-}" == 8.153.153.77 ]] || return 2
+    python3 -I -B "$script" prepare "$DEPLOY_SHA" "$@" > "$manifest" || return 2
+    set -- "$@" "$script" "$manifest"
+  fi
+
   retry_ssh_operation 5 30 "Prepare dev staging directory" \
     ssh "${SSH_ARGS[@]}" "$target" \
       "install -d -m 700 '$staging_dir' && df -h '$staging_dir' && command -v sha256sum >/dev/null"
