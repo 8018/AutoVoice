@@ -90,6 +90,14 @@ data class SavedPlacesUiState(
     val readFailed: Boolean = false,
 )
 
+internal fun UiState.routeSummaries(panel: NavigationPanel): Map<String, String> {
+    if (navigationPanel !== panel || panel.step != com.autovoice.navigation.Step.ROUTES) return emptyMap()
+    val plan = panel.target ?: return emptyMap()
+    return buildMap {
+        for ((id, _) in panel.options) embedded.routeSummaries[plan to id]?.let { put(id, it) }
+    }
+}
+
 data class UiState(
     val savedPlaces: SavedPlacesUiState = SavedPlacesUiState(),
     val locationHint: String? = null,

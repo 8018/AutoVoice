@@ -979,6 +979,7 @@ class NavigationRuntimeTest {
         current.planTrip(MapPlanRequest("replacement", trip, null, RoutePreference.DEFAULT)) {}
         map.emit(NavigationMapEvent.Routes("replacement", listOf(MapRoute("path", 800, 40, 2.0))))
         assertNull(current.routeSummary("preview", "path"))
+        assertEquals(mapOf(("replacement" to "path") to "40秒 · 800米 · 收费约2元"), state.routeSummaries)
         assertEquals("40秒 · 800米 · 收费约2元", current.routeSummary("replacement", "path"))
         assertFalse(current.dispatchStart("stale", trip, "preview", "path") { true }.accepted)
         assertNull(state.snapshot.starting)

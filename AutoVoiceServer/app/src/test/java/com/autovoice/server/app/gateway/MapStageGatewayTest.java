@@ -194,7 +194,7 @@ class MapStageGatewayTest {
         };
         var classic = new ClassicOnlineSpeechProvider((pcm,c)->"查天气",llm,TravelGuideProvider.NONE,loc);
         boolean deadline=kind.contains("deadline"), queued=kind.contains("queued"), control=kind.contains("control");
-        try(var close=(AutoCloseable)loc;var hybrid=new HybridBusinessChatSpeechProvider((pcm,c)->"查天气",llm,classic,null,TravelGuideProvider.NONE,loc);
+        try(var close=(AutoCloseable)loc;var hybrid=new HybridBusinessChatSpeechProvider((pcm,c)->"查天气", classic, classic, null, loc);
                 var h=gateway(kind.contains("classic")?classic:hybrid,deadline?1100:6000)){
             var a=new Client(h,"");
             var pool = pool(loc, "workers");
@@ -283,7 +283,7 @@ class MapStageGatewayTest {
             var deep = new com.autovoice.server.llm.DeepSeekLlmProvider(new GatewayModelTransport(new OkHttpClient.Builder().proxy(java.net.Proxy.NO_PROXY).build()),"test",url+"outer",(id,event)->{},
                 ()->List.of(new FunctionTool("t","probe","{}",ToolExecutionTraits.INDEPENDENT_QUERY)),20000,tool,null,runtime);
             var classic = new ClassicOnlineSpeechProvider((p,c)->"找上海博物馆",deep);
-            try (deep; var hybrid = new HybridBusinessChatSpeechProvider((p,c) -> "找上海博物馆", deep, classic);
+            try (deep; var hybrid = new HybridBusinessChatSpeechProvider((p,c) -> "找上海博物馆", classic, classic);
                  var h = gateway(kind.contains("classic") ? classic : hybrid, deadline ? 1700 : 9000)) {
                 var a = new Client(h, "");
                 a.audio(null);

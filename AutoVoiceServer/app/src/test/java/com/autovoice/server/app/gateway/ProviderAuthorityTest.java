@@ -178,7 +178,7 @@ class ProviderAuthorityTest {
             return CompletableFuture.completedFuture(Reply.ofText(tool.execute("echo", t)));
         };
         var classic = new ClassicOnlineSpeechProvider(asr,llm,guides);
-        try (var hybrid = new HybridBusinessChatSpeechProvider(asr,llm,classic,null,guides);
+        try (var hybrid = new HybridBusinessChatSpeechProvider(asr, classic, classic);
              var h = gateway(mode.equals("classic") ? classic : hybrid,reason.equals("timeout") ? 800 : 5000)) {
             var a = new Client(h,"");
             a.audio();
@@ -256,7 +256,7 @@ class ProviderAuthorityTest {
         var classic = new ClassicOnlineSpeechProvider((pcm,ctx) -> "打开空调",llm);
         NluService nlu = input -> CompletableFuture.completedFuture(Optional.of(new NluHit(input,
                 Intent.of("1.0","climate","power_on",Map.of(),1,"rexuninlu",null))));
-        try (var hybrid = new HybridBusinessChatSpeechProvider((pcm,ctx) -> "打开空调",llm,classic);
+        try (var hybrid = new HybridBusinessChatSpeechProvider((pcm,ctx) -> "打开空调", classic, classic);
              var h = new VoiceGatewayHandler(omni ? hybrid : classic,(t,c) -> Reply.ofAudio("audio/wav",new byte[]{1}),
                      nlu,new SessionRegistry(),GatewayOptions.builder().safetyTimeoutMs(5000).build())) {
             var a = new Client(h,"");
@@ -334,7 +334,7 @@ class ProviderAuthorityTest {
                     }, () -> List.of(new FunctionTool("t","probe","{}",ToolExecutionTraits.INDEPENDENT_QUERY)),
                     20000, (name,input) -> { tools.incrementAndGet(); return "ok"; }, null, runtime);
             var classic = new ClassicOnlineSpeechProvider((pcm,c) -> "查天气",deep);
-            try (deep; var hybrid = new HybridBusinessChatSpeechProvider((pcm,c) -> "查天气",deep,classic);
+            try (deep; var hybrid = new HybridBusinessChatSpeechProvider((pcm,c) -> "查天气", classic, classic);
                  var h = gateway(mode.equals("classic") ? classic : hybrid,reason.equals("deadline") ? 1400 : 10000)) {
                 var a = new Client(h,"");
                 a.audio();

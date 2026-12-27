@@ -11,6 +11,8 @@ data class NavigationMapState(
     // Last requested route only. External maps do not report actual guidance or progress.
     val externalKey: String? = null,
     val externalTrip: NavigationTrip? = null,
+    /** Only formatted estimates leave the coordinator. A path ID may recur in another plan. */
+    val routeSummaries: Map<Pair<String, String>, String> = emptyMap(),
 )
 
 interface NavigationDispatcher : MapTimer {

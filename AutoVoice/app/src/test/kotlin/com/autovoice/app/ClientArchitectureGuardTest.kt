@@ -17,6 +17,15 @@ class ClientArchitectureGuardTest {
     ).asJsonObject
 
     @Test
+    fun navigationQuestionOnlyRendersPresentationAndForwardsEvents() {
+        val question = productionSources("app").single { it.name == "NavigationQuestion.kt" }
+        val code = stripComments(question.readText())
+        assertTrue(listOf("MainViewModel", "NavigationRuntime", "navigationRuntime", "routeSummary(", "uiState")
+            .none { it in code },
+            "NavigationQuestion must receive projected summaries and callbacks from its host.")
+    }
+
+    @Test
     fun streamsExposeTypedFramesOnly() {
         for (module in listOf("common/api", "business", "tts")) {
             for (file in productionSources(module)) {

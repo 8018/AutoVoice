@@ -4,7 +4,8 @@ import com.autovoice.server.contracts.invite.ProviderPricing;
 import com.autovoice.server.contracts.StageGate;
 import com.autovoice.server.contracts.asr.AsrProvider;
 import com.autovoice.server.businesscatalog.DialogueControlNlu;
-import com.autovoice.server.contracts.dialogue.LlmProvider;
+import com.autovoice.server.businesscatalog.speech.BusinessSpeechDelegate;
+import com.autovoice.server.businesscatalog.context.LocationContextEnricher;
 import com.autovoice.server.contracts.OnlineAsrSink;
 import com.autovoice.server.businesscatalog.speech.OnlineAudioSink;
 import com.autovoice.server.businesscatalog.speech.OperationSink;
@@ -20,7 +21,6 @@ import com.autovoice.server.contracts.SessionContext;
 import com.autovoice.server.contracts.asr.StreamingAsrProvider;
 import com.autovoice.server.contracts.asr.StreamingAsrSession;
 import com.autovoice.server.contracts.Intent;
-import com.autovoice.server.speechclassic.ClassicOnlineSpeechProvider;
 
 import java.util.Locale;
 import java.util.Map;
@@ -60,10 +60,10 @@ public final class HybridBusinessChatSpeechProvider
             "退出闲聊", "结束闲聊", "不聊了", "先不聊了", "停止聊天", "结束聊天");
 
     private final AsrProvider asr;
-    private final ClassicOnlineSpeechProvider businessDelegate;
+    private final BusinessSpeechDelegate businessDelegate;
     private final OnlineSpeechProvider chatSpeech;
     private final QwenOmniRealtimeChatProvider realtimeChat;
-    private final com.autovoice.server.businesscatalog.context.LocationContextEnricher locationEnricher;
+    private final LocationContextEnricher locationEnricher;
     /** Active chat domains, ordered by admission sequence for deterministic bounded eviction. */
     private final ConcurrentHashMap<String, Long> chatSessions = new ConcurrentHashMap<>();
     private final AtomicLong chatSequence = new AtomicLong();
@@ -72,51 +72,20 @@ public final class HybridBusinessChatSpeechProvider
     private final com.autovoice.server.speechqwenomni.TurnIndex<OnlineSpeechResult> active =
             new com.autovoice.server.speechqwenomni.TurnIndex<>();
 
-    public HybridBusinessChatSpeechProvider(AsrProvider asr, LlmProvider businessLlm,
+    public HybridBusinessChatSpeechProvider(AsrProvider asr, BusinessSpeechDelegate business,
                                             OnlineSpeechProvider chatSpeech) {
-        this(asr, businessLlm, chatSpeech, null);
+        this(asr, business, chatSpeech, null, LocationContextEnricher.NONE);
     }
 
-    public HybridBusinessChatSpeechProvider(AsrProvider asr, LlmProvider businessLlm,
-                                            OnlineSpeechProvider chatSpeech,
-                                            QwenOmniRealtimeChatProvider realtimeChat) {
-        this(asr, businessLlm, chatSpeech, realtimeChat,
-                com.autovoice.server.businesscatalog.TravelGuideProvider.NONE);
-    }
-
-    public HybridBusinessChatSpeechProvider(AsrProvider asr, LlmProvider businessLlm,
-                                            OnlineSpeechProvider chatSpeech,
-                                            QwenOmniRealtimeChatProvider realtimeChat,
-                                            com.autovoice.server.businesscatalog.TravelGuideProvider travelGuide) {
-        this(asr, businessLlm, chatSpeech, realtimeChat, travelGuide,
-                com.autovoice.server.businesscatalog.context.LocationContextEnricher.NONE);
-    }
-
-    public HybridBusinessChatSpeechProvider(AsrProvider asr, LlmProvider businessLlm,
-            OnlineSpeechProvider chatSpeech,
-            QwenOmniRealtimeChatProvider realtimeChat,
-            com.autovoice.server.businesscatalog.TravelGuideProvider travelGuide,
-            com.autovoice.server.businesscatalog.context.LocationContextEnricher locationEnricher) {
-        this(asr, businessLlm, chatSpeech, realtimeChat, travelGuide, locationEnricher, com.autovoice.server.contracts.dialogue.BusinessDialogue.NONE);
-    }
-
-    public HybridBusinessChatSpeechProvider(AsrProvider asr, LlmProvider businessLlm,
-            OnlineSpeechProvider chatSpeech,
-            QwenOmniRealtimeChatProvider realtimeChat,
-            com.autovoice.server.businesscatalog.TravelGuideProvider travelGuide,
-            com.autovoice.server.businesscatalog.context.LocationContextEnricher locationEnricher,
-            com.autovoice.server.contracts.dialogue.BusinessDialogue businessDialogue) {
-        this.asr = asr;
-        this.businessDelegate = new ClassicOnlineSpeechProvider(
-                asr,
-                businessLlm,
-                travelGuide == null ? com.autovoice.server.businesscatalog.TravelGuideProvider.NONE : travelGuide,
-                locationEnricher == null ? com.autovoice.server.businesscatalog.context.LocationContextEnricher.NONE : locationEnricher,
-                java.util.Objects.requireNonNull(businessDialogue, "businessDialogue"));
+    /** The composition root owns shared business dependencies. This router owns the chat HTTP provider. */
+    public HybridBusinessChatSpeechProvider(AsrProvider asr, BusinessSpeechDelegate business,
+            OnlineSpeechProvider chatSpeech, QwenOmniRealtimeChatProvider realtimeChat,
+            LocationContextEnricher locationEnricher) {
+        this.asr = java.util.Objects.requireNonNull(asr, "asr");
+        this.businessDelegate = java.util.Objects.requireNonNull(business, "business");
         this.chatSpeech = chatSpeech;
         this.realtimeChat = realtimeChat;
-        this.locationEnricher = locationEnricher == null
-                ? com.autovoice.server.businesscatalog.context.LocationContextEnricher.NONE : locationEnricher;
+        this.locationEnricher = locationEnricher == null ? LocationContextEnricher.NONE : locationEnricher;
     }
 
     @Override

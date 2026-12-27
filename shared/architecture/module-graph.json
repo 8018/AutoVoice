@@ -267,7 +267,7 @@
       },
       ":speech-qwen-omni": {
         "layer": "L4_PROVIDER_GATEWAY",
-        "allowedProjects": [":contracts", ":contracts-asr", ":contracts-dialogue", ":contracts-tools", ":contracts-invite", ":business-catalog", ":agent-loop", ":content-safety", ":speech-classic"],
+        "allowedProjects": [":contracts", ":contracts-asr", ":contracts-dialogue", ":contracts-tools", ":contracts-invite", ":business-catalog", ":agent-loop"],
         "rejectLocalLibraries": true
       },
       ":gateway": {

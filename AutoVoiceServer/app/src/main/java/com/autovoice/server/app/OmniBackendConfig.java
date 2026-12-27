@@ -11,6 +11,7 @@ import com.autovoice.server.contracts.tools.ToolExecutor.ToolProvider;
 import com.autovoice.server.businesscatalog.TravelGuideProvider;
 import com.autovoice.server.skillmcp.ChatSystemPromptStore;
 import com.autovoice.server.skillmcp.McpSkillRegistry;
+import com.autovoice.server.speechclassic.ClassicOnlineSpeechProvider;
 import com.autovoice.server.speechqwenomni.HybridBusinessChatSpeechProvider;
 import com.autovoice.server.speechqwenomni.QwenOmniRealtimeChatProvider;
 import com.autovoice.server.speechqwenomni.QwenOmniSpeechProvider;
@@ -40,6 +41,9 @@ public class OmniBackendConfig {
                                                             TravelGuideProvider travelGuide,
                                                             LocationContextEnricher locationEnricher,
                                                             BusinessDialogue businessDialogue) {
+        var business = new ClassicOnlineSpeechProvider(
+                asr, businessLlm, travelGuide == null ? TravelGuideProvider.NONE : travelGuide,
+                locationEnricher == null ? LocationContextEnricher.NONE : locationEnricher, businessDialogue);
         ToolProvider chatTools = registry.requestTools("chat", List.of(QwenOmniSpeechProvider.exitChatTool()),
                 QwenOmniSpeechProvider.DEFAULT_CHAT_SYSTEM_PROMPT);
         OnlineSpeechProvider qwen = QwenOmniSpeechProvider.create(NavigationModelPolicy.INSTANCE,
@@ -57,7 +61,7 @@ public class OmniBackendConfig {
                             ? QwenOmniRealtimeChatProvider.DEFAULT_SYSTEM_PROMPT : configured;
                 });
         return new HybridBusinessChatSpeechProvider(
-                asr, businessLlm, qwen, realtime, travelGuide, locationEnricher, businessDialogue);
+                asr, business, qwen, realtime, locationEnricher);
     }
 
     @Bean(destroyMethod = "close")

@@ -108,7 +108,11 @@ private class AssistantWindow(private val host: Context) : VoiceInteractionSessi
                     state, problem, close,
                     onFinish = { model?.finishManualInput() },
                     onContinue = { runtime?.let { keyword = false; begin(it) } },
-                    navigation = if (model == null) null else { panel -> com.autovoice.app.ui.NavigationQuestion(panel, model) },
+                    navigation = if (model == null) null else { panel ->
+                        com.autovoice.app.ui.NavigationQuestion(
+                            panel, state.routeSummaries(panel), model::navigationDrawn, model::navigationClick,
+                        )
+                    },
                 )
             }
         }

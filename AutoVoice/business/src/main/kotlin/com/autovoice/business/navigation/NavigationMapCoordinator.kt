@@ -99,6 +99,7 @@ abstract class NavigationMapCoordinator<T : NavigationMapPort>(
             }
             val previous = sdkPlan
             sdkPlan = request.id to complete
+            if (latest.routeSummaries.isNotEmpty()) update(keepMessage = true)
             previous?.second?.invoke(null)
             if (sdkPlan?.first != request.id) return@onMain
             val plan = requireNotNull(session.snapshot.plan).request
@@ -110,15 +111,14 @@ abstract class NavigationMapCoordinator<T : NavigationMapPort>(
     private fun completeSdkPlan(id: String, routes: List<MapRoute>?) {
         val callback = sdkPlan?.takeIf { it.first == id }?.second ?: return
         sdkPlan = null
+        if (routes != null) update(keepMessage = true)
         callback(routes)
     }
 
     /** A path ID can recur in later plans. Never look up an estimate by ordinal or path alone. */
     fun routeSummary(planId: String, pathId: String): String? {
         if (closed || !main.isMainThread()) return null
-        val plan = session.snapshot.plan?.takeIf { it.request.id == planId } ?: return null
-        val route = plan.routes?.singleOrNull { it.id == pathId } ?: return null
-        return formatRouteSummary(route)
+        return latest.routeSummaries[planId to pathId]
     }
 
     private fun launchSdk(adapter: NavigationMapPort, request: MapStart, authorize: MapAuthorization) {
@@ -423,6 +423,9 @@ abstract class NavigationMapCoordinator<T : NavigationMapPort>(
             externalTrip = outside?.trip?.let { it.copy(waypoints = it.waypoints.toList()) },
             sdkConfigured = configured, embeddedEnabled = sdkEnabled,
             snapshot = session.snapshot.copy(plan = null),
+            routeSummaries = session.snapshot.plan?.let { plan ->
+                plan.routes?.associate { (plan.request.id to it.id) to formatRouteSummary(it) }
+            }.orEmpty(),
             lastStart = lifecycle.lastStart,
             message = if (keepMessage) latest.message else message, showMap = mapVisible,
             freshProgress = session.freshProgress(),

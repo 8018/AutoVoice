@@ -85,7 +85,7 @@ class ExactOperationTest {
             }
         });
         try (var chat = provider((name,args) -> { tools.incrementAndGet(); return "late"; });
-             var hybrid = new HybridBusinessChatSpeechProvider((pcm,ctx) -> "业务",
+             var hybrid = HybridFixture.create((pcm,ctx) -> "业务",
                      (t,c) -> CompletableFuture.completedFuture(Reply.ofText("business")),chat)) {
             hybrid.processText(HybridBusinessChatSpeechProvider.ENTER_CHAT_PHRASE,context(),"enter").join();
             var result = hybrid.process(new byte[]{1,2},context(),"old",(OperationSink) () -> owner,
@@ -129,7 +129,7 @@ class ExactOperationTest {
             }
         });
         try (var chat = provider((name, args) -> "unused");
-             var hybrid = new HybridBusinessChatSpeechProvider((pcm, ctx) -> "业务",
+             var hybrid = HybridFixture.create((pcm, ctx) -> "业务",
                      (text, ctx) -> CompletableFuture.completedFuture(Reply.ofText("business")), chat)) {
             hybrid.processText(HybridBusinessChatSpeechProvider.ENTER_CHAT_PHRASE, context(), "enter").join();
             var old = hybrid.process(new byte[]{1,2}, context(), "same", oldSink,
@@ -171,7 +171,7 @@ class ExactOperationTest {
         var pending = new CompletableFuture<Reply>();
         var routed = new CountDownLatch(1);
         try (var chat = provider((name, args) -> "unused");
-             var hybrid = new HybridBusinessChatSpeechProvider((pcm, ctx) -> "业务", (text, ctx) -> {
+             var hybrid = HybridFixture.create((pcm, ctx) -> "业务", (text, ctx) -> {
                  routed.countDown();
                  return pending;
              }, chat)) {

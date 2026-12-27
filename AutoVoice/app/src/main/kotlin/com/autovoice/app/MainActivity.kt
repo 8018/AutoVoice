@@ -135,7 +135,12 @@ class MainActivity : ComponentActivity() {
                         com.autovoice.app.ui.EmbeddedNavigationMap(state.embedded, viewModel.navigationRuntime)
                     } else VoiceScreen(
                         navigationPanel = {
-                            state.navigationPanel?.let { com.autovoice.app.ui.NavigationQuestion(it, viewModel, allowSave = true) }
+                            state.navigationPanel?.let { panel ->
+                                com.autovoice.app.ui.NavigationQuestion(
+                                    panel, state.routeSummaries(panel), viewModel::navigationDrawn,
+                                    viewModel::navigationClick, viewModel::saveNavigationCandidate,
+                                )
+                            }
                             com.autovoice.app.ui.NavigationRuntimePanel(
                                 state.embedded, viewModel.navigationRuntime, viewModel::editRoute, viewModel::editExternalRoute,
                             )
