@@ -88,3 +88,28 @@ for (const [key, before, after, expected] of [
     assert.throws(() => verifyOperationsConsistency(root), expected);
   });
 }
+
+for (const key of ["vehicleAgentTools", "deviceActionCatalog"]) {
+  test("reject execution trait drift in " + key, t => {
+    const { root, edit } = fixture(t);
+    edit(key, "ToolExecutionTraits.APPROVED_COMMIT", "ToolExecutionTraits.UNKNOWN");
+    assert.throws(() => verifyOperationsConsistency(root), /device tool metadata/);
+    assert.throws(() => generateOperations(root), /drift/);
+    assert.equal(generateOperations(root, true), 1);
+    verifyOperationsConsistency(root);
+  });
+}
+
+test("reject swapped signed parameter order even when the same fields are required", t => {
+  const { root, edit } = fixture(t);
+  edit("deviceActionCatalog", '["domain","action"]', '["action","domain"]');
+  assert.throws(() => verifyOperationsConsistency(root), /device tool metadata/);
+});
+
+test("one description edit updates both catalogs and preserves handwritten definitions", t => {
+  const { root, edit } = fixture(t);
+  edit("catalog", "控制车窗", "控制车窗 (window)");
+  assert.equal(generateOperations(root, true), 2);
+  verifyOperationsConsistency(root);
+  assert.equal(generateOperations(root, true), 0);
+});

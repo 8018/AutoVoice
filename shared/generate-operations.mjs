@@ -9,6 +9,20 @@ function devicePredicate(entries) {
   return "    fun isImmediateLocalCommand(): Boolean =\n        " + (terms.join(" ||\n        ") || "false");
 }
 
+function deviceToolFields(tool, skill) {
+  // Preserve the original model adapter's whitespace and the compact signed skill payload.
+  const compact = JSON.stringify(tool.parameters);
+  const schema = skill ? compact : compact.replace(/"(domain|action)":/g, '\n             "$1":');
+  return [
+    `    ${skill ? "private" : "public"} static final String CAR_CONTROL = ${JSON.stringify(tool.name)};`,
+    `    private static final String CAR_DESCRIPTION = ${JSON.stringify(tool.description)};`,
+    `    private static final ToolExecutionTraits CAR_TRAITS = ToolExecutionTraits.${tool.executionTraits};`,
+    '    private static final String CAR_SCHEMA = """',
+    "            " + schema,
+    '            """' + (skill ? ".strip()" : "") + ";",
+  ].join("\n");
+}
+
 function render(catalog) {
   const issues = [];
   const entries = validateCatalog(catalog, issues);
@@ -30,6 +44,8 @@ function render(catalog) {
   if (!climate.length) throw new Error("missing cloud climate operations");
   const climateTerms = climate.map(e => `"${e.intent}".equals(intent.intent())`).join(" || ");
   return {
+    vehicleAgentTools: deviceToolFields(catalog.deviceTool, false),
+    deviceActionCatalog: deviceToolFields(catalog.deviceTool, true),
     operationId: business.map((e, i) => `    ${names[i]}("${e.operationId}")`).join(",\n") + ";",
     devicePriority: devicePredicate(device),
     deviceCommands: [

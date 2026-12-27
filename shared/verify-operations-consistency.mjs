@@ -14,6 +14,8 @@ export const SOURCES = Object.freeze({
     "AutoVoice/engine/local-command-rules/src/main/kotlin/com/autovoice/localcommandrules/LocalCommandRules.kt",
   deviceCommands: "AutoVoice/voice-core/src/main/kotlin/com/autovoice/voicecore/DeviceCommand.kt",
   devicePriority: "AutoVoice/voice-core/src/main/kotlin/com/autovoice/voicecore/Messages.kt",
+  deviceActionCatalog:
+    "AutoVoiceServer/contracts-skill/src/main/java/com/autovoice/server/contracts/skill/DeviceActionCatalog.java",
   vehicleAgentTools:
     "AutoVoiceServer/business-catalog/src/main/java/com/autovoice/server/businesscatalog/VehicleAgentTools.java",
   speakTexts:
@@ -387,6 +389,18 @@ export function validateCatalog(catalog, issues) {
   if (!Array.isArray(catalog.operations) || catalog.operations.length === 0) {
     throw new Error("operations.json operations must be a non-empty array");
   }
+  const tool = catalog.deviceTool;
+  const schema = tool?.parameters;
+  if (tool?.name !== "car_control" || tool.executionTraits !== "APPROVED_COMMIT" ||
+      typeof tool.description !== "string" || !tool.description.trim() || schema?.type !== "object" ||
+      !["domain", "action"].every(key => {
+        const field = schema.properties?.[key];
+        return field?.type === "string" && Array.isArray(field.enum) && field.enum.length &&
+          field.enum.every(value => typeof value === "string" && /^[a-z][a-z0-9_]*$/.test(value));
+      }) ||
+      JSON.stringify(schema.required) !== '["domain","action"]') {
+    issues.push("invalid device tool metadata");
+  }
   const requiredStrings = [
     "operationId",
     "domain",
@@ -569,6 +583,21 @@ export function verifyOperationsConsistency(rootDir = DEFAULT_ROOT) {
       expectedAirConGate,
     );
   });
+  for (const key of ["vehicleAgentTools", "deviceActionCatalog"]) {
+    check(key + " device tool metadata", () => {
+      const source = readSource(root, key);
+      const name = source.match(/String CAR_CONTROL = "([^"]+)";/)?.[1];
+      const description = source.match(/String CAR_DESCRIPTION = "((?:\\.|[^"\\])*)";/)?.[1];
+      const traits = source.match(/CAR_TRAITS = ToolExecutionTraits\.(\w+);/)?.[1];
+      const schema = source.match(/String CAR_SCHEMA = """([\s\S]*?)"""/)?.[1];
+      const expected = catalog.deviceTool;
+      if (!source.includes("new FunctionTool(CAR_CONTROL, CAR_DESCRIPTION, CAR_SCHEMA, CAR_TRAITS)") ||
+          name !== expected.name || javaStringLiteral(description) !== expected.description || traits !== expected.executionTraits ||
+          JSON.stringify(JSON.parse(schema)) !== JSON.stringify(expected.parameters)) {
+        throw new Error("device tool metadata differs from operations.json");
+      }
+    });
+  }
   check("VehicleAgentTools.java", () => {
     const tools = parseVehicleAgentTools(readSource(root, "vehicleAgentTools"));
     reportSetDiff(

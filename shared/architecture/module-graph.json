@@ -188,7 +188,7 @@
       },
       ":contracts-skill": {
         "layer": "L1_CONTRACTS",
-        "allowedProjects": [":contracts", ":contracts-dialogue", ":contracts-tools", ":business-catalog"]
+        "allowedProjects": [":contracts", ":contracts-tools"]
       },
       ":agent-loop": {
         "layer": "L2_GENERIC_ENGINE",
@@ -224,7 +224,7 @@
       },
       ":skill-mcp": {
         "layer": "L3_DOMAIN_CAPABILITY",
-        "allowedProjects": [":contracts", ":contracts-dialogue", ":contracts-tools", ":contracts-invite", ":business-catalog", ":contracts-skill", ":agent-loop"],
+        "allowedProjects": [":contracts", ":contracts-dialogue", ":contracts-tools", ":contracts-invite", ":contracts-skill", ":agent-loop"],
         "allowedExternalGroups": [
           "com.fasterxml.jackson",
           "com.fasterxml.jackson.core",

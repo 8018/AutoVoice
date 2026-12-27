@@ -8,16 +8,21 @@ import java.util.List;
 
 /** Compact built-in terminal tool definitions shared by classic and Omni model adapters. */
 public final class VehicleAgentTools {
+    // BEGIN generated operations
     public static final String CAR_CONTROL = "car_control";
-    public static final String NAVIGATE = "navigate";
-    public static final String EXIT_DIALOGUE = "exit_dialogue";
-    public static final String PLAN_TRAVEL = "plan_travel";
-
+    private static final String CAR_DESCRIPTION = "控制车窗";
+    private static final ToolExecutionTraits CAR_TRAITS = ToolExecutionTraits.APPROVED_COMMIT;
     private static final String CAR_SCHEMA = """
             {"type":"object","properties":{
              "domain":{"type":"string","enum":["window"]},
              "action":{"type":"string","enum":["power_on","power_off"]}},"required":["domain","action"]}
             """;
+    // END generated operations
+
+    public static final String NAVIGATE = "navigate";
+    public static final String EXIT_DIALOGUE = "exit_dialogue";
+    public static final String PLAN_TRAVEL = "plan_travel";
+
     private VehicleAgentTools() {
     }
 
@@ -46,8 +51,7 @@ public final class VehicleAgentTools {
         // D04:内置终局工具是"已审核提交操作"——模型只产出待执行计划,实际执行在
         // 输出准入层之后的客户端;D07 将其改造为计划生成端口并撤销此批准
         return List.of(
-                new FunctionTool(CAR_CONTROL, "控制车窗", CAR_SCHEMA,
-                        ToolExecutionTraits.APPROVED_COMMIT),
+                new FunctionTool(CAR_CONTROL, CAR_DESCRIPTION, CAR_SCHEMA, CAR_TRAITS),
                 new FunctionTool(EXIT_DIALOGUE,
                         "仅当用户明确要求退出或结束当前语音对话时调用；不要用于退出导航或其他业务",
                         "{\"type\":\"object\",\"properties\":{}}",
