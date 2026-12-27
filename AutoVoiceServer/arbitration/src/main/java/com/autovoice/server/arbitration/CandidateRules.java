@@ -22,11 +22,11 @@ final class CandidateRules {
     }
 
     static Reply fallback() {
-        return Reply.ofText("网络开小差了，请稍后再试");
+        return Reply.ofText(SpeakTexts.NETWORK_FALLBACK);
     }
 
     static Reply reply(NluHit hit, String turnId) {
-        String speech = "apply".equals(hit.intent().intent()) ? "收到空调指令" : SpeakTexts.speak(hit.intent());
+        String speech = SpeakTexts.speak(hit.intent());
         return hit.candidate() == null ? Reply.ofAction(hit.intent(), speech)
                 : Reply.fromCandidate(hit.candidate(), turnId, speech);
     }

@@ -6,6 +6,7 @@ import com.autovoice.server.businesscatalog.SemanticPolicy;
 import com.autovoice.server.businesscatalog.TurnMessages;
 
 import com.autovoice.server.contracts.StageGate;
+import com.autovoice.server.businesscatalog.NewsBriefing;
 import com.autovoice.server.businesscatalog.NewsSlot;
 import com.autovoice.server.contracts.cost.CostLedger;
 import com.autovoice.server.contracts.AttemptTicket;
@@ -103,11 +104,6 @@ public final class DeepSeekLlmProvider implements LlmProvider, AutoCloseable {
 
     /** 系统提示词：车控指令 → car_control 工具，其余口语回答。 */
     public static final String DEFAULT_SYSTEM_PROMPT = ActionPolicy.DEFAULT_PROMPT;
-
-    /** Platform prompt may change, but the local lifecycle control contract is non-configurable. */
-    static final String DIALOGUE_CONTROL_POLICY =
-            "\n用户明确要求退出或结束当前语音对话时必须调用 exit_dialogue；"
-                    + "不要用它退出导航或其他业务。";
 
     /** 车控 skill：结构化语义由模型以工具调用产出（skill 定义见 {@link #defaultTools()}）。 */
     static final String TOOL_NAME = VehicleAgentTools.CAR_CONTROL;
@@ -520,7 +516,7 @@ public final class DeepSeekLlmProvider implements LlmProvider, AutoCloseable {
                 },
                 (call, error) -> {
                     ContentSafety.requireAllowed("tool-error", error.getMessage());
-                    return "工具执行失败，服务不可用";
+                    return SpeakTexts.TOOL_UNAVAILABLE;
                 },
                 com.autovoice.server.agentloop.ToolExecutionPolicy.declared(requestToolSnapshot),
                 agentRuntime);
@@ -558,7 +554,7 @@ public final class DeepSeekLlmProvider implements LlmProvider, AutoCloseable {
                             throws Exception {
                         JsonNode raw = message.path("tool_calls");
                         if (invocation != null && calls.stream().anyMatch(c -> policy.ownsTerminal(c.name())))
-                            return java.util.Optional.of(Reply.ofText("没有可确认的候选地点，请重新说出目的地。"));
+                            return java.util.Optional.of(Reply.ofText(SpeakTexts.NO_CONFIRMED_DESTINATION));
                         if (isTerminalTool(raw) && raw.size() != 1)
                             throw new ModelFailure(Failure.AMBIGUOUS);
                         if (calls.stream().anyMatch(call -> policy.rejection(call.name(), requestToolSnapshot)
@@ -570,17 +566,13 @@ public final class DeepSeekLlmProvider implements LlmProvider, AutoCloseable {
 
                     @Override
                     public java.util.Optional<Reply> terminalAfterTools(JsonNode message, List<AgentToolResult> results) {
-                        var direct = directToolReply(message, results);
-                        if (direct.isPresent() || currentRound.get() != 1 || ctx == null
-                                || !(ctx.attrs().get(com.autovoice.server.businesscatalog.NewsSlot.KEY)
-                                instanceof com.autovoice.server.businesscatalog.NewsSlot slot)) return direct;
-                        return prepareNews(slot, results, message, messages, gate.isMetered());
-                    }
-
-                    private java.util.Optional<Reply> directToolReply(
-                            JsonNode message, List<AgentToolResult> results) {
-                        return invocation instanceof TerminalToolInvocation terminal ? terminal.terminal()
+                        var direct = invocation instanceof TerminalToolInvocation terminal ? terminal.terminal()
                                 : policy.afterTools(results, requestToolSnapshot);
+                        if (direct.isPresent() || results.size() != 1 || results.getFirst().error()) return direct;
+                        var result = results.getFirst();
+                        return NewsBriefing.from(ctx, currentRound.get(), result.call().name(),
+                                        result.call().argumentsJson(), result.content())
+                                .flatMap(briefing -> prepareNews(briefing, result, message, messages, gate.isMetered()));
                     }
 
                     @Override
@@ -619,26 +611,9 @@ public final class DeepSeekLlmProvider implements LlmProvider, AutoCloseable {
         }
     }
 
-    private java.util.Optional<Reply> prepareNews(com.autovoice.server.businesscatalog.NewsSlot slot,
-            List<AgentToolResult> results, JsonNode message, List<ObjectNode> history, boolean metered) {
-        if (results.size() != 1) return java.util.Optional.empty();
-        var result = results.get(0);
-        if (result.error() || !"web_search".equals(result.call().name())) return java.util.Optional.empty();
+    private java.util.Optional<Reply> prepareNews(NewsBriefing briefing, AgentToolResult result,
+            JsonNode message, List<ObjectNode> history, boolean metered) {
         try {
-            var data = MAPPER.readTree(result.content());
-            var mode = data.path("mode").asText();
-            if (!List.of("news","city","local","international").contains(mode)
-                    || !mode.equals(MAPPER.readTree(result.call().argumentsJson()).path("mode").asText())
-                    || (List.of("city","local").contains(mode) && data.path("city").asText().isBlank())
-                    || !data.path("results").isArray() || data.path("results").isEmpty()) return java.util.Optional.empty();
-            for (var item : data.path("results")) {
-                for (String field : List.of("title","source","date","url"))
-                    if (item.path(field).asText().isBlank()) return java.util.Optional.empty();
-                java.time.OffsetDateTime.parse(item.path("date").asText());
-                var uri = java.net.URI.create(item.path("url").asText());
-                if (uri.getHost() == null || !List.of("https","http").contains(uri.getScheme()))
-                    return java.util.Optional.empty();
-            }
             var body = MAPPER.createObjectNode().put("model", MODEL).put("stream", true);
             body.putObject("thinking").put("type","disabled");
             var messages = body.putArray("messages");
@@ -660,10 +635,7 @@ public final class DeepSeekLlmProvider implements LlmProvider, AutoCloseable {
                     NewsStreamGenerator.generate(call, out, ticket);
                 }
             };
-            if (!slot.prepare(generation, call::cancel))
-                return java.util.Optional.empty();
-            return java.util.Optional.of(Reply.ofAction(Intent.of("1.0","news","read_briefing",
-                    Map.of(),1.0,"llm.news","{}"), "正在整理新闻"));
+            return briefing.prepare(generation, call::cancel);
         } catch (IOException | RuntimeException invalid) {
             return java.util.Optional.empty();
         }

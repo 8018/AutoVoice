@@ -19,6 +19,11 @@ import java.util.List;
  */
 public final class SpeakTexts {
 
+    public static final String CLIMATE_CLARIFICATION = "请再说一次需要的空调设置";
+    public static final String NETWORK_FALLBACK = "网络开小差了，请稍后再试";
+    public static final String NO_CONFIRMED_DESTINATION = "没有可确认的候选地点，请重新说出目的地。";
+    public static final String TOOL_UNAVAILABLE = "工具执行失败，服务不可用";
+
     private static final ObjectMapper MAPPER = new ObjectMapper();
 
     /** temperature 槽位名（与 shared/contracts 的 slots 命名对齐）。 */

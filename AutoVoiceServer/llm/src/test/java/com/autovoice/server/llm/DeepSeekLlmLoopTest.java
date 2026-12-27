@@ -95,7 +95,13 @@ class DeepSeekLlmLoopTest {
                 com.autovoice.server.contracts.StageGate gate = metered
                         ? () -> true : com.autovoice.server.contracts.StageGate.OPEN;
                 var reply = model.chat("今日新闻",ctx,"u",gate).get(8,TimeUnit.SECONDS);
+                assertEquals("news", reply.intent().domain());
                 assertEquals("read_briefing", reply.intent().intent());
+                assertEquals("llm.news", reply.intent().source());
+                assertTrue(reply.intent().slots().isEmpty());
+                assertEquals("正在整理新闻", reply.speakText());
+                assertEquals("u", reply.candidate().turnId());
+                assertEquals(1, tasks.size());
                 assertEquals(1, server.getRequestCount());
                 var out = new ArrayList<String>();
                 var amounts = new ArrayList<com.autovoice.server.contracts.cost.CostLedger.Amount>();
@@ -106,6 +112,9 @@ class DeepSeekLlmLoopTest {
                 server.takeRequest();
                 var bytes = server.takeRequest().getBody().readByteArray();
                 var request = MAPPER.readTree(bytes);
+                assertTrue(request.at("/messages/0/content").asText().contains("新闻以二级标题点明范围"));
+                assertEquals("assistant", request.at("/messages/2/role").asText());
+                assertEquals("a", request.at("/messages/3/tool_call_id").asText());
                 assertEquals(metered, request.has("max_tokens"));
                 assertEquals(metered, request.at("/stream_options/include_usage").asBoolean());
                 if (metered) {

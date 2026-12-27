@@ -34,6 +34,10 @@ import static org.junit.jupiter.api.Assertions.assertThrows;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 
 class DeepSeekLlmProviderTest {
+    /** Platform prompt may change, but the local lifecycle control contract is non-configurable. */
+    private static final String DIALOGUE_CONTROL_POLICY =
+            "\n用户明确要求退出或结束当前语音对话时必须调用 exit_dialogue；"
+                    + "不要用它退出导航或其他业务。";
 
     static final String API_KEY = "test-deepseek-apikey";
     static final String USER_TEXT = "明天上海天气怎么样";
@@ -319,7 +323,7 @@ class DeepSeekLlmProviderTest {
         assertEquals(2, body.path("messages").size());
         assertEquals("system", body.path("messages").get(0).path("role").asText());
         assertTrue(body.path("messages").get(0).path("content").asText().startsWith(
-                DeepSeekLlmProvider.DEFAULT_SYSTEM_PROMPT + DeepSeekLlmProvider.DIALOGUE_CONTROL_POLICY));
+                DeepSeekLlmProvider.DEFAULT_SYSTEM_PROMPT + DIALOGUE_CONTROL_POLICY));
         assertTrue(body.path("messages").get(0).path("content").asText().contains("plan_travel"));
         assertEquals("user", body.path("messages").get(1).path("role").asText());
         assertEquals(USER_TEXT, body.path("messages").get(1).path("content").asText());
@@ -703,7 +707,7 @@ class DeepSeekLlmProviderTest {
         p.chat(USER_TEXT, ctx("s1")).get(5, TimeUnit.SECONDS);
         String prompt = capturedSystemContent();
         assertTrue(prompt.startsWith(
-                custom + DeepSeekLlmProvider.DIALOGUE_CONTROL_POLICY));
+                custom + DIALOGUE_CONTROL_POLICY));
         assertTrue(prompt.contains("plan_travel"));
     }
 
@@ -717,7 +721,7 @@ class DeepSeekLlmProviderTest {
                 server.url("/chat/completions").toString(), (utt, e) -> {}, null, 0, null, () -> "  ");
         p.chat(USER_TEXT, ctx("s1")).get(5, TimeUnit.SECONDS);
         assertTrue(capturedSystemContent().startsWith(DeepSeekLlmProvider.DEFAULT_SYSTEM_PROMPT
-                + DeepSeekLlmProvider.DIALOGUE_CONTROL_POLICY));
+                + DIALOGUE_CONTROL_POLICY));
     }
 
     @Test
@@ -730,7 +734,7 @@ class DeepSeekLlmProviderTest {
                 server.url("/chat/completions").toString(), (utt, e) -> {}, null, 0, null, null);
         p.chat(USER_TEXT, ctx("s1")).get(5, TimeUnit.SECONDS);
         assertTrue(capturedSystemContent().startsWith(DeepSeekLlmProvider.DEFAULT_SYSTEM_PROMPT
-                + DeepSeekLlmProvider.DIALOGUE_CONTROL_POLICY));
+                + DIALOGUE_CONTROL_POLICY));
     }
 
     private static SessionContext ctx(String sessionId) {
