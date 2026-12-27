@@ -60,11 +60,17 @@ public class TelemetryConfig implements WebMvcConfigurer {
                 .addPathPatterns("/api/telemetry/**", "/api/v2/telemetry/**");
     }
 
+    @Bean
+    @ConditionalOnExpression("${autovoice.telemetry.enabled:true} and ${autovoice.telemetry.quality-enabled:false}")
+    QualityQueryService qualityQueries(TelemetryService service) {
+        return service.qualityQueries();
+    }
+
     /**
      * The single v2 writer pipeline is owned by TelemetryService (so manually constructed
-     * services and Spring share the same lifecycle). Expose that instance to HTTP controllers.
+     * services and Spring share the same lifecycle). Disable inferred close on the alias bean.
      */
-    @Bean
+    @Bean(destroyMethod = "")
     @ConditionalOnExpression("${autovoice.telemetry.enabled:true} and ${autovoice.telemetry.v2-enabled:false}")
     public BatchIngestPipeline batchIngestPipeline(ObjectProvider<TelemetryService> services,
                                                    ObjectProvider<TelemetryV2LivePublisher> publishers) {

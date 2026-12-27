@@ -15,11 +15,9 @@ import org.springframework.stereotype.Service;
 import java.nio.file.Files;
 import java.nio.file.Path;
 import java.sql.Connection;
-import java.sql.DriverManager;
 import java.sql.PreparedStatement;
 import java.sql.ResultSet;
 import java.sql.SQLException;
-import java.sql.Statement;
 import java.time.Clock;
 import java.util.ArrayList;
 import java.util.LinkedHashSet;
@@ -40,7 +38,7 @@ import java.util.concurrent.TimeUnit;
  */
 @Service
 @ConditionalOnProperty(prefix = "autovoice.telemetry", name = {"enabled", "v2-enabled"}, havingValue = "true")
-public class TelemetryV2QueryService implements TelemetryV2LivePublisher {
+public class TelemetryV2QueryService implements TelemetryHttpPorts.Queries {
 
     public static final long MAX_WINDOW_MS = 7L * 24L * 60L * 60L * 1000L;
     static final long BUCKET_5M_MS = 300_000L;
@@ -51,7 +49,6 @@ public class TelemetryV2QueryService implements TelemetryV2LivePublisher {
 
     private static final Logger log = LoggerFactory.getLogger(TelemetryV2QueryService.class);
     private final TelemetryProperties props;
-    private final LiveTailBroker broker;
     private final ObjectMapper mapper;
     private final Clock clock;
     private final Semaphore permits = new Semaphore(4, true);
@@ -59,32 +56,19 @@ public class TelemetryV2QueryService implements TelemetryV2LivePublisher {
 
     // ------------------------------------------------------------------ construction
 
-    /** Standalone constructor (tests / explicit wiring). Creates a private broker. */
     public TelemetryV2QueryService(TelemetryProperties props) {
-        this(props, new LiveTailBroker(), new ObjectMapper(), Clock.systemUTC());
+        this(props, new ObjectMapper(), Clock.systemUTC());
     }
 
-    public TelemetryV2QueryService(TelemetryProperties props, LiveTailBroker broker) {
-        this(props, broker, new ObjectMapper(), Clock.systemUTC());
-    }
-
-    /** Spring wiring: inject the shared broker and Jackson mapper. */
     @Autowired
-    public TelemetryV2QueryService(TelemetryProperties props, LiveTailBroker broker, ObjectMapper mapper) {
-        this(props, broker, mapper, Clock.systemUTC());
+    public TelemetryV2QueryService(TelemetryProperties props, ObjectMapper mapper) {
+        this(props, mapper, Clock.systemUTC());
     }
 
-    /** Test overload with a fixed clock. */
-    public TelemetryV2QueryService(TelemetryProperties props, LiveTailBroker broker, ObjectMapper mapper,
-                                   Clock clock) {
+    TelemetryV2QueryService(TelemetryProperties props, ObjectMapper mapper, Clock clock) {
         this.props = props;
-        this.broker = broker == null ? new LiveTailBroker() : broker;
         this.mapper = mapper == null ? new ObjectMapper() : mapper;
         this.clock = clock == null ? Clock.systemUTC() : clock;
-    }
-
-    public LiveTailBroker liveTailBroker() {
-        return broker;
     }
 
     // ------------------------------------------------------------------ public value types
@@ -236,7 +220,7 @@ public class TelemetryV2QueryService implements TelemetryV2LivePublisher {
     }
 
     @PreDestroy
-    public void closeSummaryRefresher() {
+    void closeSummaryRefresher() {
         summaries.close();
     }
 
@@ -314,18 +298,13 @@ public class TelemetryV2QueryService implements TelemetryV2LivePublisher {
         });
     }
 
-    /**
-     * Loads the updated turn facts after an ingest commit and fans them out through the
-     * broker. Live Tail is best-effort: a busy/timed-out read or a missing table never throws
-     * back into the ingest thread.
-     */
-    @Override
-    public void publishTurnIds(List<String> turnIds) {
-        if (turnIds == null || turnIds.isEmpty()) return;
+    /** Invalidate summaries and read committed facts. Failure never propagates to ingest. */
+    List<Map<String, Object>> committedTurns(List<String> turnIds) {
+        if (turnIds == null || turnIds.isEmpty()) return List.of();
         summaries.onWrite();
         List<String> ids = new ArrayList<>(new LinkedHashSet<>(turnIds));
         ids.removeIf(id -> id == null || id.isBlank());
-        if (ids.isEmpty()) return;
+        if (ids.isEmpty()) return List.of();
         List<Map<String, Object>> turns = new ArrayList<>();
         try {
             for (int start = 0; start < ids.size(); start += 400) {
@@ -350,12 +329,12 @@ public class TelemetryV2QueryService implements TelemetryV2LivePublisher {
             }
         } catch (Busy busy) {
             log.debug("live tail publish skipped: telemetry read pool busy");
-            return;
+            return List.of();
         } catch (RuntimeException e) {
             log.warn("live tail publish failed: {}", e.toString());
-            return;
+            return List.of();
         }
-        if (!turns.isEmpty()) broker.publish(turns);
+        return turns;
     }
 
     // ------------------------------------------------------------------ sql execution
@@ -381,11 +360,7 @@ public class TelemetryV2QueryService implements TelemetryV2LivePublisher {
             if (!Files.isRegularFile(path)) {
                 return work.run(new Tx(null));
             }
-            try (Connection c = DriverManager.getConnection("jdbc:sqlite:" + path)) {
-                try (Statement st = c.createStatement()) {
-                    st.execute("PRAGMA query_only=ON");
-                    st.execute("PRAGMA busy_timeout=2000");
-                }
+            try (Connection c = TelemetryReadConnection.open(path.toString(), 2000)) {
                 final long deadline = System.nanoTime() + 5_000_000_000L;
                 org.sqlite.ProgressHandler.setHandler(c, 10_000, new org.sqlite.ProgressHandler() {
                     @Override
@@ -393,7 +368,6 @@ public class TelemetryV2QueryService implements TelemetryV2LivePublisher {
                         return System.nanoTime() > deadline ? 1 : 0;
                     }
                 });
-                c.setAutoCommit(false);
                 try {
                     T result = work.run(new Tx(c));
                     c.commit();

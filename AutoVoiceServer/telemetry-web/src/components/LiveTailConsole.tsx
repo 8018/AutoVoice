@@ -175,8 +175,7 @@ export default function LiveTailConsole({
           signal: controller.signal,
           onOpen: () => {
             if (disposed) return;
-            attemptCount = 0;
-            setAttempt(0);
+            // A full broker can return HTTP 200 followed by EOF. Only data proves recovery.
             setStatus("open");
             setError(null);
           },
@@ -185,7 +184,10 @@ export default function LiveTailConsole({
             if (frame.event === "heartbeat") {
               try {
                 const heartbeat = JSON.parse(frame.data) as { asOfMs?: number };
-                if (typeof heartbeat.asOfMs === "number") setLastHeartbeat(heartbeat.asOfMs);
+                if (typeof heartbeat.asOfMs === "number" && Number.isFinite(heartbeat.asOfMs)) {
+                  attemptCount = 0;
+                  setLastHeartbeat(heartbeat.asOfMs);
+                }
               } catch {
                 // Ignore a malformed heartbeat; it must never break the stream.
               }
@@ -198,7 +200,8 @@ export default function LiveTailConsole({
             } catch {
               return;
             }
-            if (!turn || typeof turn.turnId !== "string") return;
+            if (!turn || typeof turn.turnId !== "string" || !turn.turnId.trim()) return;
+            attemptCount = 0;
             if (pausedRef.current) {
               bufferRef.current = mergeTurns(bufferRef.current, [turn], Math.max(maxItems, 500));
               setBufferedCount(bufferRef.current.length);

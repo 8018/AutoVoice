@@ -55,6 +55,51 @@ afterEach(() => {
 });
 
 describe("Telemetry 2.0 shell", () => {
+  it("ignores a late turn list after switching windows even if fetch ignores abort", async () => {
+    window.history.replaceState(null, "", "/telemetry/?tab=turns");
+    const fallback = installAppFetch();
+    let finish!: (response: Response) => void;
+    const pending = new Promise<Response>((resolve) => { finish = resolve; });
+    let oldSignal: AbortSignal | null | undefined;
+    vi.stubGlobal("fetch", (input: RequestInfo | URL, init?: RequestInit) => {
+      if (!oldSignal && String(input).includes("/turns?")) {
+        oldSignal = init?.signal;
+        return pending;
+      }
+      return fallback(input, init);
+    });
+    render(<App />);
+    expect(oldSignal?.aborted).toBe(false);
+    fireEvent.click(screen.getByRole("button", { name: "最近 1 小时" }));
+    await screen.findByRole("button", { name: "查看轮次 turn-1" });
+    expect(oldSignal?.aborted).toBe(true);
+    await act(async () => finish(Response.json({ ...makeTurnsResponse(), items: [], total: 0 })));
+    expect(screen.getByRole("button", { name: "查看轮次 turn-1" })).toBeInTheDocument();
+  });
+
+  it("cancels the live reader on tab change and the next subscription on unmount", async () => {
+    const fallback = installAppFetch();
+    const cancel = vi.fn();
+    const signals: AbortSignal[] = [];
+    vi.stubGlobal("fetch", (input: RequestInfo | URL, init?: RequestInit) => {
+      if (!String(input).includes("/telemetry/live")) return fallback(input, init);
+      signals.push(init!.signal!);
+      return Promise.resolve(new Response(new ReadableStream<Uint8Array>({ cancel })));
+    });
+    const view = render(<App />);
+    const live = screen.getByRole("tab", { name: "实时联调" });
+    await userEvent.click(live);
+    expect(signals[0].aborted).toBe(false);
+    await userEvent.click(screen.getByRole("tab", { name: "总览" }));
+    expect(signals[0].aborted).toBe(true);
+    expect(cancel).toHaveBeenCalledTimes(1);
+    await userEvent.click(live);
+    expect(signals[1].aborted).toBe(false);
+    view.unmount();
+    expect(signals[1].aborted).toBe(true);
+    expect(cancel).toHaveBeenCalledTimes(2);
+  });
+
   it.each([
     [401, "需要遥测查看权限 (401)"],
     [403, "当前令牌无权访问 (403)"],

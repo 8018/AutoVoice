@@ -17,12 +17,16 @@ final class QualityQueryService {
     static final class Missing extends RuntimeException {}
     static final class Busy extends RuntimeException {}
     private final Semaphore permits = new Semaphore(2);
-    private final SqliteTelemetryStore store;
+    @FunctionalInterface
+    private interface Reader {
+        Connection open() throws SQLException;
+    }
+    private final Reader reader;
 
     private final boolean transcripts;
     QualityQueryService(SqliteTelemetryStore store) { this(store, false); }
     QualityQueryService(SqliteTelemetryStore store, boolean transcripts) {
-        this.store = store;
+        this.reader = store::qualityRead;
         this.transcripts = transcripts;
     }
 
@@ -57,7 +61,7 @@ final class QualityQueryService {
 
     private <T> T read(Read<T> work) {
         if (!permits.tryAcquire()) throw new Busy();
-        try (var c = store.qualityRead()) {
+        try (var c = reader.open()) {
             long deadline = System.nanoTime() + 5_000_000_000L;
             org.sqlite.ProgressHandler.setHandler(c, 10000, new org.sqlite.ProgressHandler() {
                 protected int progress() { return System.nanoTime() > deadline ? 1 : 0; }

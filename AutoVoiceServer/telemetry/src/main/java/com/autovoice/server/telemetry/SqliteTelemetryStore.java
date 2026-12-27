@@ -406,15 +406,7 @@ public class SqliteTelemetryStore {
     }
 
     Connection qualityRead() throws SQLException {
-        Connection c = connect();
-        try (Statement st = c.createStatement()) {
-            st.execute("PRAGMA query_only=ON");
-            c.setAutoCommit(false);
-            return c;
-        } catch (SQLException e) {
-            c.close();
-            throw e;
-        }
+        return TelemetryReadConnection.open(dbPath, 5000);
     }
 
     static Map<String, Object> parsePayload(String json) {

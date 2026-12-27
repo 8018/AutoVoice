@@ -35,10 +35,10 @@ public class TelemetryV2IngestController {
     /** Maximum accepted request body (compressed and decompressed). */
     public static final int MAX_BODY_BYTES = 2 * 1024 * 1024;
 
-    private final BatchIngestPipeline pipeline;
+    private final TelemetryHttpPorts.Ingest pipeline;
     private final ObjectMapper objectMapper;
 
-    public TelemetryV2IngestController(BatchIngestPipeline pipeline, ObjectMapper objectMapper) {
+    public TelemetryV2IngestController(TelemetryHttpPorts.Ingest pipeline, ObjectMapper objectMapper) {
         this.pipeline = pipeline;
         this.objectMapper = objectMapper;
     }

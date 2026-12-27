@@ -60,7 +60,7 @@ class TelemetryV2QueryServiceTest {
         props = new TelemetryProperties(true, db, tmp.resolve("audio").toString(), 7,
                 "", "", false, 1L << 30, "", true, true);
         broker = new LiveTailBroker();
-        service = new TelemetryV2QueryService(props, broker, new ObjectMapper(),
+        service = new TelemetryV2QueryService(props, new ObjectMapper(),
                 Clock.fixed(Instant.ofEpochMilli(FIXED_NOW), ZoneOffset.UTC));
     }
 
@@ -68,6 +68,29 @@ class TelemetryV2QueryServiceTest {
     void tearDown() {
         service.closeSummaryRefresher();
         broker.close();
+    }
+
+    @Test
+    void queryConnectionsCannotWriteEvenIfQueryOnlyPragmaIsReset() throws Exception {
+        var store = new SqliteTelemetryStore(db);
+        store.init();
+        store.enableQualityReads();
+        TelemetryV2SqlSupport.SqlWork<Void> probe = tx -> {
+            assertReadOnly(tx.c);
+            return null;
+        };
+        org.springframework.test.util.ReflectionTestUtils.invokeMethod(service, "read", probe);
+        try (var connection = store.qualityRead()) {
+            assertReadOnly(connection);
+        }
+    }
+
+    private static void assertReadOnly(Connection connection) throws SQLException {
+        try (var statement = connection.createStatement()) {
+            statement.execute("PRAGMA query_only=OFF");
+            var error = assertThrows(SQLException.class, () -> statement.execute("CREATE TABLE probe(id INTEGER)"));
+            assertEquals(8, error.getErrorCode(), "SQLite must refuse the write with SQLITE_READONLY");
+        }
     }
 
     @Test
@@ -81,7 +104,7 @@ class TelemetryV2QueryServiceTest {
         }
         var a = new TelemetryV2QueryService.Filter(W_FROM, W_TO, null, "one|two", "wake", null, null);
         var b = new TelemetryV2QueryService.Filter(W_FROM, W_TO, null, "one", "two|wake", null, null);
-        var cold = new TelemetryV2QueryService(props, broker, new ObjectMapper(),
+        var cold = new TelemetryV2QueryService(props, new ObjectMapper(),
                 Clock.fixed(Instant.ofEpochMilli(FIXED_NOW), ZoneOffset.UTC));
         try {
             for (boolean compare : List.of(true, false)) {
@@ -1145,8 +1168,8 @@ class TelemetryV2QueryServiceTest {
         }
         CapturingEmitter viewer = new CapturingEmitter();
         broker.register(viewer, "d1", "open", List.of(), false);
-        service.publishTurnIds(List.of("live-1", "live-1", "missing"));
-        assertEquals(1, viewer.events.size());
+        new CommittedTurnPublisher(service, broker).publishTurnIds(List.of("live-1", "live-1", "missing"));
+        org.awaitility.Awaitility.await().untilAsserted(() -> assertEquals(1, viewer.events.size()));
         String event = viewer.events.get(0);
         assertTrue(event.contains("event:turn"), event);
         assertTrue(event.contains("\"turnId\":\"live-1\""), event);
@@ -1155,8 +1178,8 @@ class TelemetryV2QueryServiceTest {
 
         CapturingEmitter admin = new CapturingEmitter();
         broker.register(admin, null, null, List.of(), true);
-        service.publishTurnIds(List.of("live-1", "live-2"));
-        assertEquals(2, admin.events.size());
+        new CommittedTurnPublisher(service, broker).publishTurnIds(List.of("live-1", "live-2"));
+        org.awaitility.Awaitility.await().untilAsserted(() -> assertEquals(2, admin.events.size()));
         // Facts are emitted in start DESC, turn_id DESC order: live-2 (start 6000) then live-1.
         assertTrue(admin.events.get(0).contains("\"turnId\":\"live-2\""), admin.events.get(0));
         assertTrue(admin.events.get(1).contains("\"turnId\":\"live-1\""), admin.events.get(1));
@@ -1167,8 +1190,8 @@ class TelemetryV2QueryServiceTest {
                 tmp.resolve("audio2").toString(), 7, "", "", false, 1L << 30, "", true, true);
         LiveTailBroker otherBroker = new LiveTailBroker();
         try {
-            TelemetryV2QueryService other = new TelemetryV2QueryService(noDb, otherBroker);
-            other.publishTurnIds(List.of("x"));
+            TelemetryV2QueryService other = new TelemetryV2QueryService(noDb);
+            new CommittedTurnPublisher(other, otherBroker).publishTurnIds(List.of("x"));
             assertEquals(List.of(), other.recentLiveTurns(null, null));
         } finally {
             otherBroker.close();

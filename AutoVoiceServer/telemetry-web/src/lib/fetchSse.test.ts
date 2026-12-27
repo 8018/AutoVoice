@@ -81,6 +81,18 @@ describe("fetchSse", () => {
     expect(headers["X-Telemetry-Token"]).toBe("secret-token");
   });
 
+  it("stops dispatching the current chunk when the first event cancels", async () => {
+    const controller = new AbortController();
+    const onEvent = vi.fn(() => controller.abort());
+    await fetchSse("/api/v2/telemetry/live", {
+      signal: controller.signal,
+      fetchImpl: async () => streamResponse(["data: first\n\ndata: second\n\n"]),
+      onEvent,
+    });
+    expect(onEvent).toHaveBeenCalledTimes(1);
+    expect(onEvent).toHaveBeenCalledWith({ event: "message", data: "first" });
+  });
+
   it("omits X-Telemetry-Token when the token is empty", async () => {
     const fetchMock = vi.fn(async (input: RequestInfo | URL, init?: RequestInit) => {
       void input;
@@ -123,6 +135,22 @@ describe("fetchSse", () => {
         onEvent,
       }),
     ).rejects.toMatchObject({ name: "ApiError", status: 503 });
+  });
+
+  it.each(["pending", "opened"])("cancels the body when aborted while %s", async (phase) => {
+    const controller = new AbortController();
+    const cancel = vi.fn();
+    const onOpen = vi.fn(() => controller.abort());
+    const request = fetchSse("/api/v2/telemetry/live", {
+      signal: controller.signal,
+      fetchImpl: async () => new Response(new ReadableStream<Uint8Array>({ cancel })),
+      onOpen,
+      onEvent: vi.fn(),
+    });
+    if (phase === "pending") controller.abort();
+    await vi.waitFor(() => expect(cancel).toHaveBeenCalledTimes(1));
+    await request;
+    expect(onOpen).toHaveBeenCalledTimes(phase === "opened" ? 1 : 0);
   });
 
   it("builds the live URL without any credential and includes optional filters", () => {
