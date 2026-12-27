@@ -111,7 +111,7 @@ final class SkillPlatformMigrator {
                 }
             } else {
                 initialHash = compiled.manifest().contentHash();
-                legacy.transaction(() -> {
+                legacy.serializedTransaction(() -> {
                     new ConnectionPinWriter(store).freeze(compiled.manifest());
                     store.setSetting("platform_active_manifest", canonical(compiled.manifest()));
                     store.setSetting("platform_active_release_seq", "0");
@@ -158,7 +158,7 @@ final class SkillPlatformMigrator {
                 var revision = new ConnectionRevision(record.id(), 1, record.name(), record.description(),
                         record.scope(), record.mcpUrl(), record.authHeader(), record.authValue(),
                         record.toolsJson(), record.enabled(), record.capabilities(), false, "");
-                legacy.transaction(() -> store.appendConnectionRevision(revision));
+                legacy.serializedTransaction(() -> store.appendConnectionRevision(revision));
                 count++;
             }
         }

@@ -1235,7 +1235,7 @@ class SkillPlatformV1Test {
         var car = activateVehicleRelease();
         var next = car.withRelease(2, "next");
         try (var workers = java.util.concurrent.Executors.newSingleThreadExecutor()) {
-            legacy.transaction(() -> {
+            legacy.serializedTransaction(() -> {
                 recordRelease(next, 1L, car.contentHash(), "pending");
                 store.setSetting("platform_desired_manifest", canonical(next));
                 try {
@@ -1457,7 +1457,7 @@ class SkillPlatformV1Test {
         var bodies = List.of(canonical(car), canonical(base), "", canonical(base.withRelease(0, "foreign")),
                 canonical(car.withRelease(1, "foreign")), canonical(car.withRelease(9, "future")), "{", "null", " ");
         var pointers = List.of("1", "0", "", "9", "-1", "01", "bad", " ");
-        legacy.transaction(() -> {
+        legacy.serializedTransaction(() -> {
             for (String state : ReleaseTransitions.OPEN) {
                 store.updateReleaseStatus(1, state, null);
                 for (int i = 0; i < bodies.size(); ++i) for (int j = 0; j < pointers.size(); ++j) {
@@ -1576,7 +1576,7 @@ class SkillPlatformV1Test {
         var pointers = List.of("1", "0", "", "9");
         var ids = List.of("windows", "initial", "", "foreign");
         var values = List.of(bodies, bodies, pointers, pointers, ids);
-        legacy.transaction(() -> {
+        legacy.serializedTransaction(() -> {
             for (int mask = 0; mask < 1024; ++mask) {
                 boolean conflict = false;
                 for (int i = 0; i < fields.size(); ++i) {

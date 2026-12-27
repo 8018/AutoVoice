@@ -557,9 +557,9 @@ class ReleaseReadIsolationTest extends SkillPlatformReleaseFixture {
         legacy.init();
         legacy.init();
         assertEquals(original, store.release(1));
-        assertEquals(0L, legacy.readTransaction(() -> store.releaseStore().receiptVersion(1)));
+        assertEquals(0L, legacy.transaction(() -> store.releaseStore().receiptVersion(1)));
         activate();
         legacy.init();
-        assertEquals(1L, legacy.readTransaction(() -> store.releaseStore().receiptVersion(1)));
+        assertEquals(1L, legacy.transaction(() -> store.releaseStore().receiptVersion(1)));
     }
 }

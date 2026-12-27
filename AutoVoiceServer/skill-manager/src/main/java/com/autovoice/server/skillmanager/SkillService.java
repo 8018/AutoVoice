@@ -38,7 +38,7 @@ public final class SkillService {
     }
 
     List<SkillResponse> list(boolean gatewayView, boolean allowLegacyBootstrap) {
-        if (gatewayView) return store.readTransaction(() -> {
+        if (gatewayView) return store.transaction(() -> {
             var projection = RuntimePlatformFeed.verified(store, runtime);
             if (projection == null || (allowLegacyBootstrap && projection.manifest().releaseSeq() == 0
                     && projection.manifest().sources().isEmpty() && projection.manifest().chatSources().isEmpty()))

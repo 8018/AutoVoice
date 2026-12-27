@@ -77,14 +77,15 @@ public class SqliteSkillStore {
 
     private final ThreadLocal<Connection> borrowed = new ThreadLocal<>();
 
-    <T> T readTransaction(Supplier<T> work) {
+    /** Queries always run on a read-only snapshot. Writers must explicitly reserve a write transaction. */
+    <T> T transaction(Supplier<T> work) {
         return transaction(work, true);
     }
 
     /** Local writes only. BEGIN IMMEDIATE reserves the writer before any reads, even
      * across store instances. A deferred read-to-write upgrade can fail without
      * invoking busy_timeout when the competing writer needs our read lock. */
-    <T> T transaction(Supplier<T> work) {
+    <T> T serializedTransaction(Supplier<T> work) {
         return transaction(work, false);
     }
 
@@ -124,7 +125,7 @@ public class SqliteSkillStore {
     }
 
     <T> T withinTransaction(Supplier<T> work) {
-        return borrowed.get() == null ? transaction(work) : work.get();
+        return borrowed.get() == null ? serializedTransaction(work) : work.get();
     }
 
     void requireTransaction() {

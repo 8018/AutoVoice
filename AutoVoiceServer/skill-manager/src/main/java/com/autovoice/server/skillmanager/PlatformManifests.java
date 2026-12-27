@@ -194,7 +194,7 @@ final class PlatformManifests {
         try {
             var installed = runtime.installation();
             if (installed == null || installed.buildSha() == null || installed.buildSha().isBlank()) return;
-            store.legacy().transaction(() -> {
+            store.legacy().serializedTransaction(() -> {
                 if (store.latestReleaseSeq() != 0 || !active.equals(activeManifest()) || !new ReleaseEvidence(store, this).initial(active)) return null;
                 boolean projected = !store.setting("platform_desired_manifest", "").isEmpty();
                 alignVerifiedBuild(active, installed);

@@ -20,7 +20,7 @@ record ReleaseQueries(SkillPlatformStore store, PlatformManifests manifests, Run
 
     PlatformConfig runtimePlatformConfig() {
         var members = members();
-        return store.legacy().readTransaction(() -> feed(members));
+        return store.legacy().transaction(() -> feed(members));
     }
 
     PlatformConfig feed(List<String> members) {
@@ -88,14 +88,14 @@ record ReleaseQueries(SkillPlatformStore store, PlatformManifests manifests, Run
 
     // The sequence alone cannot detect activation, an ACK refresh or revocation during the poll.
     record Baseline(ReleaseView row, List<String> members, String desired, String active,
-                    PublishedConnections.Version connections, long receiptVersion) {}
+                    PublishedConnections.Version connections, SkillPlatformStore.ReleaseWatermark watermark) {}
 
     Baseline baseline(ReleaseView row) {
         store.legacy().requireTransaction();
         return new Baseline(row, members(), store.setting("platform_desired_manifest", null),
                 store.setting("platform_active_manifest", null),
                 new PublishedConnections(store).version(row.seq(), row.releaseId()),
-                store.releaseStore().receiptVersion(row.seq()));
+                store.releaseWatermark(row.seq()));
     }
 
     private ReleaseView required(long seq) {
@@ -119,10 +119,10 @@ record ReleaseQueries(SkillPlatformStore store, PlatformManifests manifests, Run
     }
 
     List<ReleaseView> releases() {
-        var before = store.legacy().readTransaction(this::head);
+        var before = store.legacy().transaction(this::head);
         if (before == null) return List.of();
         var polled = status();
-        return store.legacy().readTransaction(() -> {
+        return store.legacy().transaction(() -> {
             var rows = store.releases();
             if (rows.isEmpty()) throw SkillPlatformRules.conflict("缺少发布记录");
             var current = reconcile(before, rows.getFirst(), polled);
@@ -132,13 +132,13 @@ record ReleaseQueries(SkillPlatformStore store, PlatformManifests manifests, Run
 
     ReleaseView release(long seq) {
         record Detail(ReleaseView row, Baseline current) {}
-        var detail = store.legacy().readTransaction(() -> {
+        var detail = store.legacy().transaction(() -> {
             var row = required(seq);
             return new Detail(row, seq == store.latestReleaseSeq() ? baseline(row) : null);
         });
         if (detail.current() == null) return detail.row();
         var polled = status();
-        return store.legacy().readTransaction(() -> {
+        return store.legacy().transaction(() -> {
             var row = required(seq);
             return seq == store.latestReleaseSeq() ? reconcile(detail.current(), row, polled) : row;
         });

@@ -38,6 +38,8 @@ test("missing refs, missing or malformed policies and every kind of loosening fa
     return errors;
   }
   const graph = JSON.parse(fs.readFileSync(new URL("../shared/architecture/module-graph.json", import.meta.url)));
+  // Freeze the pre-probe state inside the disposable fixture even when the candidate adds this grant.
+  delete graph.server.modules[":climate-domain"].directConsumers;
   write("module-graph", graph);
   write("size-ratchet", size);
   save();

@@ -189,7 +189,7 @@ abstract class SkillPlatformReleaseFixture {
         var old = new ConnectionInput("amap-maps", 0, "高德地图", "天气与地点", "llm",
                 "https://mcp.amap.com/mcp?key=test", "", "", tools, true, List.of());
         assertThrows(ResponseStatusException.class, () -> service.saveConnection(old));
-        legacy.transaction(() -> store.appendConnectionRevision(new ConnectionRevision(old.id(), 1, old.name(),
+        legacy.serializedTransaction(() -> store.appendConnectionRevision(new ConnectionRevision(old.id(), 1, old.name(),
                 old.description(), old.scope(), old.mcpUrl(), "", "", tools, true, List.of(), false, "")));
         service.importTools("amap-maps", List.of(new ToolInfo("maps_weather", "按城市和日期返回天气预报",
                 Map.of("type", "object", "properties", Map.of("city", Map.of("type", "string")), "required", List.of("city")))));
